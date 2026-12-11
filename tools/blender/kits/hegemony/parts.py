@@ -60,12 +60,13 @@ MATS = {
     'hnozzle': ((0.62, 0.86, 1.0), 6.0),     # nozzle throat glow, blue-white
     'hlining': ((0.18, 0.40, 0.85), 1.2),    # nozzle inner walls, a dimmer blue so the dark lip reads
     'hwin': ((0.72, 0.88, 1.0), 1.4),        # blue-white windows
+    'hinlay': ((0.26, 0.34, 0.46), 0),       # FS-hegemony (issue 2916 run 3): thin polished blue-steel inlay in the existing seams
     # insides (cutaway only; factions.md "Inside: white corridors, blue emergency light, racks of identical equipment")
     'hcorr': ((0.70, 0.73, 0.76), 0),        # white corridors and crew decks
     'hrack': ((0.30, 0.38, 0.48), 0),        # racks of identical equipment
     'hemerg': ((0.15, 0.40, 0.95), 0.6),     # blue emergency light strips
 }
-METALLIC = ('hmetal', 'htrim')
+METALLIC = ('hmetal', 'htrim', 'hinlay')
 
 SUBPARTS = {
     'engine': ['housing', 'lip', 'lining', 'throat', 'vane', 'band'],
@@ -404,7 +405,9 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
     # R540: the straight seams are cut into the housing's hgrey2 finish.
     # The sleeve and its structural bands stay, but not the surface appliques.
     p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((t * 1.2 + body_len, 0, 0)),
-                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True)
+                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True,
+                 shape='rect', width=w, height=h, aspect=w / max(h, 1e-6),
+                 recess=depth * 0.62, inner_r=min(hw, hh) * throat)
     return p
 
 
@@ -916,6 +919,47 @@ def slit(w, h, depth=0.06, fr=0.035, back=0.02, pane=0.006, panes=None):
     return p
 
 
+
+def pocket_slit(w, h, fr, depth, back, pane, recess):
+    """Three-pane viewport for a cut pocket. Frame and mullions are one closed piece of machined alloy."""
+    # Local X is up, local Y is along the hull, local Z points out.
+    mw = w * .02
+    xs = [-h / 2 - fr, -h / 2, h / 2, h / 2 + fr]
+    ys = [-w / 2 - fr, -w / 2, -w / 6 - mw / 2, -w / 6 + mw / 2,
+          w / 6 - mw / 2, w / 6 + mw / 2, w / 2, w / 2 + fr]
+    metal = {(i, j) for i in range(3) for j in range(7) if i != 1 or j % 2 == 0}
+    verts, faces, indices = [], [], {}
+
+    def point(i, j, front):
+        key = i, j, front
+        if key not in indices:
+            x, y = xs[i], ys[j]
+            if front:  # a shallow bevel on the outside shoulder, not on the aperture walls
+                x = x + .008 if i == 0 else x - .008 if i == 3 else x
+                y = y + .008 if j == 0 else y - .008 if j == 7 else y
+            indices[key] = len(verts)
+            verts.append(Vector((x, y, depth if front else -back)))
+        return indices[key]
+
+    for i, j in sorted(metal):
+        corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+        front = [point(*p, True) for p in corners]
+        rear = [point(*p, False) for p in corners]
+        faces.extend((tuple(front), tuple(reversed(rear))))
+        neighbours = ((i, j - 1), (i + 1, j), (i, j + 1), (i - 1, j))
+        for k, neighbour in enumerate(neighbours):
+            if neighbour not in metal:
+                n = (k + 1) % 4
+                faces.append((rear[k], rear[n], front[n], front[k]))
+
+    p = Part('slit')
+    p.add('frame', 'mount', 'htrim', (verts, faces))
+    # The glazing extends into the alloy seat past all four aperture edges, with no coplanar walls.
+    p.add('glass', 'body', 'hwin', _zblock(-h / 2 - .009, h / 2 + .009,
+                                          -w / 2 - .009, w / 2 + .009, pane, -recess))
+    return p
+
+
 def thruster(r=0.3, nozzles=2):
     """an attitude or retro thruster (local +Z out; lore 3.4: retro thrusters make backing off cheap): a machined block with
     rectangular nozzle throats that have depth (R244: an opening is never a flat disc), a lip and a dark bore with a blue glow"""
@@ -931,7 +975,8 @@ def thruster(r=0.3, nozzles=2):
         p.add('nozzleglow%d' % i, 'body', 'hlining', moved(_zblock(-r * 0.2, r * 0.2, -r * 0.12, r * 0.12, r * 0.44, r * 0.445), q))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
-    p.fit = dict(out=D((0, 0, 1)))
+    mouths = [P(((i - (nozzles - 1) / 2) * r * 0.78, 0.0, r * 0.60)) for i in range(nozzles)]
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.26)
     return p
 
 
@@ -1173,5 +1218,8 @@ def craft_drive(w, h, body_len, depth=None, cells=3):
     xb = xs + t * 0.4
     for (y0, y1, z0, z1) in ((-ow, ow, bz - t * 0.1, oz), (-ow, ow, -oz, -bz + t * 0.1), (bh - t * 0.1, ow, -bz, bz), (-ow, -bh + t * 0.1, -bz, bz)):
         p.add('band', 'mount', 'htrim', _zblock(xb, xb + t * 1.1, y0, y1, z0, z1))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((body_len, 0, 0)), body_r=max(bh, bz), w=w, h=h)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((body_len, 0, 0)),
+                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True,
+                 shape='rect', width=w, height=h, aspect=w / max(h, 1e-6),
+                 recess=dp * 0.62, inner_r=min(hw * 0.9, hh * th))
     return p

@@ -165,13 +165,22 @@ def build(K):
         s = _k.sec_at(HULL, x); zb = s[3]
         th = -math.pi / 2 + (0.2 if y > 0 else -0.2)
         pos, nrm = K.hpt(x, th, out=-0.06)
-        hang = (Vector(nrm) * 0.4 + Vector((0, 0, -1))).normalized()
         fid = 'H%d' % (i + 1)
-        K.organ(fid, HP.sac(rr * 1.1, h=rr * 1.4, seed=80 + i, kind='sac', glow=1, rim=0.45, hang=1.35, creases=5, veins=5, window='slit'), pos, hang, fwd=(1, 0, 0), inv='hanging_sacs',
-                what='hanging sac, %.1f across' % (2 * rr), note='a bile sac hanging under the belly: the spitter\'s deep reserve')
-        K.mass('Hanging sac %d' % (i + 1), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac')
         if grown:
-            caps.append(((fid + '_',), tuple(pos + hang * (rr * 0.33)), tuple(hang), rr * 1.1, 1.55, 0.45))
+            # Issue 3551 r2: reshape dangling belly globes into swept-aft hull-hugging armored ventral reserve pods.
+            pod_ax = (Vector(nrm) * 0.90 + Vector((-0.16, 0, -0.35))).normalized()
+            part = HP.armoured_pod(rr * 1.05, length=rr * 2.35, height=rr * 0.78, width=rr * 0.82,
+                                   seed=80 + i, kind='sac', dorsal_sign=0, glow=1, window='slit')
+            K.organ(fid, part, pos, pod_ax, fwd=(1, 0, 0), inv='hanging_sacs',
+                    what='armored ventral reserve pod, %.1f long' % (2.35 * rr),
+                    note='swept-aft hull-hugging armored chitin bile-reserve pod tucked along the ventral keel')
+            K.mass('Ventral reserve pod %d' % (i + 1), _bpy.data.objects['%s_mount_flesh' % fid], 'armored chitin pod')
+            caps.append(((fid + '_',), tuple(pos), tuple(pod_ax), rr * 1.05, 1.50, 0.30))
+        else:
+            hang = (Vector(nrm) * 0.4 + Vector((0, 0, -1))).normalized()
+            K.organ(fid, HP.sac(rr * 1.1, h=rr * 1.4, seed=80 + i, kind='sac', glow=1, rim=0.45, hang=1.35, creases=5, veins=5, window='slit'), pos, hang, fwd=(1, 0, 0), inv='hanging_sacs',
+                    what='hanging sac, %.1f across' % (2 * rr), note='a bile sac hanging under the belly: the spitter\'s deep reserve')
+            K.mass('Hanging sac %d' % (i + 1), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac')
 
     # ---------------- siphons ----------------
     for side in (1, -1):
@@ -251,9 +260,7 @@ def build(K):
     for i, (x, th, sec, side) in enumerate(((3.6, 0.2, 'prow', 1), (0.5, -0.1, 'mid', -1), (-2.72, 0.62, 'eng', 1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide between the sacs')
-    for i, (x, th, side) in enumerate(((3.55, -0.15, 1), (3.55, -0.15, -1), (-2.45, 0.35, 1), (-2.45, 0.35, -1))):
-        pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-        K.point('rcs', 'hp_rcs_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     # boarding origins (export7: one port, one starboard on the mid hull): where a boarding party leaves the body
     for i, side in enumerate((1, -1)):
         pos, nrm = K.hpt(1.3, side_th(0.45, side), out=0.02)

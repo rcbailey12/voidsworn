@@ -6,7 +6,7 @@
       "sector": [
         "Jump complete out of Vesper orbit. Warm the flank batteries and double-check your firing arcs.",
         "Deeper into contested space, and the relays are dead. Keep escorts tucked close to the heavies.",
-        "There's the Hollow Sun on forward scopes. Check your bulkheads, everyone; we're finishing this here."
+        "There's the Hollow Sun on forward scopes. Check your bulkheads, everyone, we're finishing this here."
       ],
       "start": [
         "Lock bearings on my flagship and roll into firing lanes on my mark.",
@@ -16,10 +16,10 @@
       ],
       "boss": [
         "Big armored brick dead ahead. Good, we've got enough iron on our flanks to crack it.",
-        "There's their command ship. Don't scatter; walk every flank gun down its mid-hull together."
+        "There's their command ship. Don't scatter. Walk every flank gun down its mid-hull together."
       ],
       "nemesis": [
-        "There you are, {rival}. Chalked your hull code on my bulkhead back home; today I scrub it off.",
+        "There you are, {rival}. Chalked your hull code on my bulkhead back home. Today I scrub it off.",
         "So that's {rival}. Every gunner in this fleet has your ship's profile pinned up by now."
       ],
       "kill_flag": [
@@ -28,7 +28,7 @@
         "Reactor's gone on their lead ship! Good shooting, everybody, finish the lane."
       ],
       "lost": [
-        "We just lost a hull. Close the gap right now; we'll chalk their names after!",
+        "We just lost a hull. Close the gap right now, we'll chalk their names after!",
         "Hull down on the flank! Don't stare at the debris, tighten the line!",
         "Lost a good crew there. Hold your bearings and make whoever fired pay for it."
       ],
@@ -56,7 +56,7 @@
     "malek": {
       "pick": "Deserters and raiders always leave a sloppy drive trail. Give me fast hulls and full tubes.",
       "sector": [
-        "Fresh lanes out of Vesper. Pull local beacon traffic; whoever's flying clean is hiding something.",
+        "Fresh lanes out of Vesper. Pull local beacon traffic. Whoever's flying clean is hiding something.",
         "Every relay in this sector's been tampered with. Keep active pings low and watch our wake.",
         "Hollow Sun's right ahead, and every liar in three sectors is running toward it."
       ],
@@ -80,7 +80,7 @@
         "That's their flagship cracked open. Nobody lets an escort slip off the plot."
       ],
       "lost": [
-        "We're down one hunter. Tag the hull that fired; I want it burning this round.",
+        "We're down one hunter. Tag the hull that fired. I want it burning this round.",
         "Lost a fast escort. Watch your flank arcs and don't fly predictable lines.",
         "Good crew gone. Note who took that shot and put the next salvo in their engines."
       ],
@@ -110,7 +110,7 @@
       "sector": [
         "Clear of jump wake. Wing leaders, check launch rails and oxygen seals before we pick a lane.",
         "Tight debris belts in this sector, just how my bombers like it. Keep the bays hot.",
-        "The Hollow Sun's dead ahead, kids. One last stretch; fly sharp and watch each other's tails."
+        "The Hollow Sun's dead ahead, kids. One last stretch. Fly sharp and watch each other's tails."
       ],
       "start": [
         "Hangar bays open, scramble all wings! Get eyes on their carrier before they form up.",
@@ -119,7 +119,7 @@
         "All callsigns green! Swarm their heavy hulls before their escorts close ranks."
       ],
       "boss": [
-        "Look at that slow command hull. Wide blind spots; my bombers are going to love this.",
+        "Look at that slow command hull. Wide blind spots, so my bombers are going to love this.",
         "Heavy flagship ahead! Fighters, chew up its escort screen so bombers get a clean run."
       ],
       "nemesis": [
@@ -134,7 +134,7 @@
       "lost": [
         "Hull down! Search-and-rescue, mark every escape beacon the second firing slows!",
         "We just lost a ship! Wings, tighten cover before they pick off another!",
-        "Bad break on the flank. Keep flying, kids; we'll pull survivors out after."
+        "Bad break on the flank. Keep flying, kids. We'll pull survivors out after."
       ],
       "flag_hurt": [
         "{flagship}'s taking heavy fire! Pull second and third wings back on close screen now!",
@@ -147,10 +147,10 @@
         "Bays wide open! Double sortie on my mark, hit them while they're reloading!"
       ],
       "win": [
-        "All wings, RTB and cycle down. Nice work; hangar crews have hot rations waiting.",
+        "All wings, RTB and cycle down. Nice work. Hangar crews have hot rations waiting.",
         "Clear flight lanes! Bring the birds home and check every wing for flak holes.",
         "Couldn't ask for better flying. Re-arm the bays and let the pilots catch their breath.",
-        "Hostiles cleared. Good tally today, everyone; get back in the cradles."
+        "Hostiles cleared. Good tally today, everyone. Get back in the cradles."
       ],
       "loss": [
         "Bays are empty and half my callsigns aren't answering. I sent them out there... damn it.",
@@ -175,7 +175,7 @@
         "Big command ship dead ahead. Lean on its shields until something cracks."
       ],
       "nemesis": [
-        "So you're the one hunting us, {rival}? Dump your magazines into our screens; let's see what's left after.",
+        "So you're the one hunting us, {rival}? Dump your magazines into our screens and see what's left after.",
         "First look at you, {rival}. Hope you brought heavier guns than the rumors say."
       ],
       "kill_flag": [
@@ -185,7 +185,7 @@
       ],
       "lost": [
         "Lost a good captain there. Close the formation so the rest of us get through.",
-        "One hull down. Steady on the helm; panicking only loses a second.",
+        "One hull down. Steady on the helm. Panicking only loses a second.",
         "Tough hit on the flank. Pull the survivors tighter behind our screens."
       ],
       "flag_hurt": [
@@ -213,7 +213,7 @@
       "pick": "A fleet firing out of sequence wastes half its mass. Synchronize the clocks and hold interval.",
       "sector": [
         "Transition complete. Meridian projects a favorable attrition curve provided every captain preserves spacing.",
-        "Mid-sector transit underway. Tighten escort intervals; hostile contact density increases from this relay onward.",
+        "Mid-sector transit underway. Tighten escort intervals. Hostile contact density increases from this relay onward.",
         "We have reached the Hollow Sun perimeter. Maintain textbook synchronization regardless of interference."
       ],
       "start": [
@@ -323,7 +323,7 @@
       "start": [
         "Strike group, clear the bays and sweep their outer picket lanes.",
         "Wings deployed. Pin their escorts down so the heavy hulls can work undisturbed.",
-        "Interceptors ahead on screen; bombers hold until ion fire drops their shields.",
+        "Interceptors ahead on screen, bombers hold until ion fire drops their shields.",
         "Clear flight corridors first. Nobody commits bombers into active point defense."
       ],
       "boss": [
@@ -335,7 +335,7 @@
         "{rival} is on the plot. Keep wings dispersed until we read their flak coverage."
       ],
       "kill_flag": [
-        "Enemy flagship confirmed destroyed. Good run, strike group; return to screen.",
+        "Enemy flagship confirmed destroyed. Good run, strike group. Return to screen.",
         "Command hull down. Recall the bombers and let fighters mop up their stragglers.",
         "Primary target cracked on schedule. Commendation noted for the lead bomber wing."
       ],
@@ -361,7 +361,7 @@
         "Hostiles eliminated. Bring the squadrons home and log flight hours."
       ],
       "loss": [
-        "The strike group is spent. Meridian will close their serials; I will remember the names.",
+        "The strike group is spent. Meridian will close their serials. I will remember the names.",
         "Carriers lost and flight lanes broken. Order surviving pilots to clear the sector."
       ]
     },
@@ -379,7 +379,7 @@
         "Keep every deflector grid balanced. Steady pressure breaks light fleets every time."
       ],
       "boss": [
-        "They brought a heavy capital hull. Good; it means they cannot outrun our guns.",
+        "They brought a heavy capital hull. Good, it means they cannot outrun our guns.",
         "Massive flagship ahead. Match armor against armor and push straight in."
       ],
       "nemesis": [
@@ -389,7 +389,7 @@
       "kill_flag": [
         "Their command vessel is broken. Maintain pace and clear the remaining hulls.",
         "Opposing flagship neutralized. Advance steadily through the debris.",
-        "Heavy armor endured; theirs did not. Finish the remaining escorts."
+        "Heavy armor endured, and theirs did not. Finish the remaining escorts."
       ],
       "lost": [
         "One hull lost in the advance. Close the gap and protect damaged flanks.",
@@ -432,7 +432,7 @@
       ],
       "boss": [
         "Look at the mass on that flagship! Think how many trophy plates we're prying off it!",
-        "Huge command hull ahead! Leave the escorts for later; I want the big wreck!"
+        "Huge command hull ahead! Leave the escorts for later. I want the big wreck!"
       ],
       "nemesis": [
         "Hey, {rival}! Tracked your sloppy ion wake two jumps out! Hold still for a hull breach!",
@@ -444,7 +444,7 @@
         "Ha! Folded like cheap tin! Run down the little ones before they jump!"
       ],
       "lost": [
-        "Lost one hull. Captain turned slow; rest of you, burn harder!",
+        "Lost one hull. Captain turned slow. Rest of you, burn harder!",
         "One of ours just popped! Grab their scrap after and hit twice as hard!",
         "Weak welds gave out on that ship. Close the gap before they reload!"
       ],
@@ -456,7 +456,7 @@
       "command": [
         "Push every thruster past the safeties! Burn in and hit them all at once!",
         "Full overburn across the whole pack! Close the gap and rip them open!",
-        "Redline the drives! Nobody holds back; slam head-on into their formation!"
+        "Redline the drives! Nobody holds back. Slam head-on into their formation!"
       ],
       "win": [
         "Strip the reactors, pry the emitters, and bolt the clean plates onto our bows!",
@@ -569,21 +569,21 @@
         "Good haul, cheap ammo. Tell the welders they earned extra rations."
       ],
       "loss": [
-        "Well... guess somebody finally got my ship. Took the Reach long enough.",
+        "Well... guess somebody finally cracked my hull. Took the belt long enough.",
         "Hulk's breaking in half. Alright, pack, scatter before they strip my harness."
       ]
     },
     "vesh": {
       "pick": "Every hull out here carries hardware I haven't bolted to my fleet yet, especially yours.",
       "sector": [
-        "Fresh sector, fresh parts list. Aim for bridges and drives; don't vaporize good armor plate.",
+        "Fresh sector, fresh parts list. Aim for bridges and drives, don't vaporize good armor plate.",
         "Rare alloy hulls operate along these routes. Tell gunners to shoot clean and spare the trim.",
         "All six factions converging on the Hollow Sun! Do you know how much rare plate is drifting here?"
       ],
       "start": [
         "Keep hull patches hot and shoot carefully! I want their emitters intact when they fold.",
         "Don't waste heavy rockets on salvageable cruisers. Crack the cockpits and spare the plating!",
-        "Hold tidy fire lanes; slagged metal isn't worth half what a clean panel brings.",
+        "Hold tidy fire lanes. Slagged metal isn't worth half what a clean panel brings.",
         "Tag their shield arrays first so we can pry them loose without scorching the coils."
       ],
       "boss": [
@@ -626,48 +626,48 @@
       ]
     },
     "matriarch": {
-      "pick": "Nine brood-chambers swell. The young stir when a warm reactor jumps near.",
+      "pick": "Nine nursery sacs swell. Fresh spore-craft stir when a warm reactor jumps near.",
       "sector": [
         "Fresh heat on the dark. Open the nursery valves. Let the young stir.",
         "Thicker hulls cross here. Hotter cores. Bigger clutches.",
-        "Ardent's dead halo warms our brood-sacs. The surviving cores are close."
+        "Ardent's dead halo warms our carrier sacs. The surviving cores are close."
       ],
       "start": [
-        "Loose the broods. Crack their plating. Bring the warm cores home.",
+        "Loose the bio-ships. Crack their plating. Bring the warm cores home.",
         "The young press against our membranes. Open the pores. Let them feed.",
         "Spread the young around those slow hulls. Feed when their shields fail.",
         "Follow the young slowly. Let them peel the hot shells first."
       ],
       "boss": [
         "That huge shell hums with heat. Our young will peel it layer by layer.",
-        "Deep heat behind thick bulkheads. Swarm the seams. Split the armor."
+        "Deep heat behind thick bulkheads. Rush the seams. Split the armor."
       ],
       "nemesis": [
-        "We taste your drive-burn, {rival}. You scorched our brood-fields. Feed the next clutch.",
+        "We taste your drive-burn, {rival}. You scorched our growth cradles. Feed the next clutch.",
         "We taste your heat, {rival}. We hatched thicker shells for those guns."
       ],
       "kill_flag": [
-        "The great shell cracks. Swarm the warm hull. Waste nothing.",
+        "The great shell cracks. Rush the warm hull. Waste nothing.",
         "Their lead core cools in our sacs. Catch the little hulls before they jump.",
         "A feast of loose alloy. Bring every surviving spore to the wreck."
       ],
       "lost": [
-        "A brood-hull went cold. Take its spores back. Hatch thicker shells.",
-        "A sister hull burst into the cold. Close the brood around the gap.",
+        "A bio-ship went cold. Take its spores back. Grow thicker shells.",
+        "A sister bio-ship burst into the cold. Close the bio-fleet around the gap.",
         "Our flank tissue cools. Feed faster. Grow back what tore."
       ],
       "flag_hurt": [
         "{flagship}'s chitin tears. Seal the sacs. Rush the burning guns!",
         "{flagship}'s nurseries burn. Surge in. Silence those guns!",
-        "{flagship} spills warm ichor. Swarm their flagship before they fire again!"
+        "{flagship} spills warm ichor. Rush their flagship before they fire again!"
       ],
       "command": [
         "Open all chambers at once. Flood the cold with young!",
-        "Every brood spawns now. Let the young eat through their defenses together!",
-        "Empty the warm nursery sacs. Swarm every warm hull!"
+        "Every carrier launches now. Let the spore-craft eat through their defenses together!",
+        "Empty the warm nursery sacs. Rush every warm hull!"
       ],
       "win": [
-        "Our sacs are heavy with hot alloy. The next brood hatches larger.",
+        "Our sacs are heavy with hot alloy. The next bio-fleet grows larger.",
         "Nothing warm outside our hulls. Swallow the slag. Drift on.",
         "Rich pickings in the wreckage. Seal the warm chambers for the jump.",
         "The young come home full and heavy. Follow the heat toward the cores."
@@ -716,7 +716,7 @@
       "command": [
         "Every thruster sac at full burn. Close and tear!",
         "Run every hunter red hot. Close around their flanks. Shred them!",
-        "All broods, full burn. Run too fast for their guns to lock!"
+        "All bio-ships, full burn. Run too fast for their guns to lock!"
       ],
       "win": [
         "Nothing moves. Swallow the hot slag. Move on.",
@@ -767,8 +767,8 @@
       ],
       "command": [
         "Open every mending gland. Seal every warm wound at once!",
-        "Regrowth floods the brood. Seal the chitin. Rebuild each torn sac!",
-        "Flood the swarm with warm tissue. Nothing stays broken this round!"
+        "Regrowth floods the bio-fleet. Seal the carapace. Rebuild each torn sac!",
+        "Flood the bio-fleet with warm tissue. Nothing stays broken this round!"
       ],
       "win": [
         "Our hulls knit whole on hot alloy. Move on.",
@@ -799,8 +799,8 @@
         "Memory knows that flagship's shape. Hunger wants to melt its bridge."
       ],
       "nemesis": [
-        "Memory knows faces like yours, {rival}. From before the fall. Hunger will melt you anyway.",
-        "Your hull codes echo in old maker logs, {rival}. Open the acid sacs."
+        "Memory tastes your heat, {rival}. You crossed our hunting ground. Hunger will melt you.",
+        "Your drives ring loud on our trace, {rival}. Open the acid sacs."
       ],
       "kill_flag": [
         "Their flagship softens and folds. Drink the warm slurry before it freezes.",
@@ -825,7 +825,7 @@
       "win": [
         "The hulls melted. We took the heat. Memory quiets for another hour.",
         "Only cooling slurry in the jump lane. Not a sound.",
-        "We stripped every alloy bare. Memory dims. The swarm feeds full.",
+        "We stripped every alloy bare. Memory dims. The bio-fleet feeds full.",
         "A full melt. Gather the warm metals. Move toward Ardent."
       ],
       "loss": [
@@ -834,15 +834,15 @@
       ]
     },
     "aelith": {
-      "pick": "Clear the apertures and let my starlings take high angles; metal hulls never track speed.",
+      "pick": "Clear the apertures and let my starlings take high angles. Metal hulls never track speed.",
       "sector": [
         "Another dark stretch between dead stars. Release scout starlings to map every reflection first.",
         "Dense debris in sector two gives my flight wings clean cover along the glare lines.",
-        "Ardent's dead halo catches every crystal vane. Starlings, fly clean; this is home."
+        "Ardent's dead halo catches every crystal vane. Starlings, fly clean. This is home."
       ],
       "start": [
         "Starlings away. Split across both flanks and force their point defense to turn in circles.",
-        "Open the launch apertures and keep moving; stillness is how fragile hulls die.",
+        "Open the launch apertures and keep moving. Stillness is how fragile hulls die.",
         "Fan the wings out wide and draw their turrets away from our cruisers.",
         "High burn on the opening turn. Let our starlings test their outer screens."
       ],
@@ -894,7 +894,7 @@
       ],
       "start": [
         "Align primary lenses and walk the lances onto their weakest shield quadrant.",
-        "Hold steady on the focal line; let the beam cut without rushing the shot.",
+        "Hold steady on the focal line. Let the beam cut without rushing the shot.",
         "Measure their speed first, then place every lance true along the same seam.",
         "Maintain optimal focal range. Force them to cross open space under our beams."
       ],
@@ -948,7 +948,7 @@
         "Project decoy signatures along the main lane while real hulls slip around their flank.",
         "Keep moving at two-hex burns and let their targeting computers chase reflections.",
         "Stay out of straight lanes. Give them four mirages and strike from the blind fifth.",
-        "Angle outer vanes into the glare; never give a heavy battery a clean lock."
+        "Angle outer vanes into the glare. Never give a heavy battery a clean lock."
       ],
       "boss": [
         "Look at that proud flagship aiming at our decoy shimmer while we sit behind its engines.",
@@ -999,11 +999,11 @@
       "start": [
         "Prism wards raised. Absorb their opening volley and keep damaged flanks rotated away.",
         "Interlock shield arcs and refuse them a single clean hull hit.",
-        "Watch capacitor draw closely; never let an escort stand outside prism cover.",
+        "Watch capacitor draw closely. Never let an escort stand outside prism cover.",
         "Hold tight defensive spacing until their opening torpedoes spend themselves."
       ],
       "boss": [
-        "Their flagship puts out terrifying raw fire; cycle wards before any pool runs dry.",
+        "Their flagship puts out terrifying raw fire. Cycle wards before any pool runs dry.",
         "Heavy command hull ahead. Protect our fragile escorts while we whittle its shields down."
       ],
       "nemesis": [
@@ -1017,7 +1017,7 @@
       ],
       "lost": [
         "No... my ward wasn't fast enough. Tighten shields around the survivors, please!",
-        "We lost a ship! Close ranks right now; we can't afford another empty berth!",
+        "We lost a ship! Close ranks right now. We can't afford another empty berth!",
         "A hull shattered under fire. Shift every ward to cover the damaged ships!"
       ],
       "flag_hurt": [
@@ -1042,11 +1042,11 @@
       ]
     },
     "nekhet": {
-      "pick": "My ninth chassis in a thousand years, and Ardent's replacement frame is nearly finished.",
+      "pick": "My ninth chassis in four millennia, and Ardent's replacement frame is nearly finished.",
       "sector": [
         "One jump closer to home. The local star is dim, yet it still feeds our frame.",
         "Hostile fleets thicken along the middle siphon relays. Clear them without wasting chassis.",
-        "Ardent's black hole fills our scopes again. A thousand years of cold ends at this rim."
+        "Ardent's black hole fills our scopes again. Four millennia of cold ends at this rim."
       ],
       "start": [
         "Advance in order. Any mind lost today returns from the Archive once rebuilt.",
@@ -1060,7 +1060,7 @@
       ],
       "nemesis": [
         "You keep stepping between us and a living sun, {rival}. You don't know real cold.",
-        "Still trying to stop the Homecoming, {rival}? A single fleet won't halt a millennium's work."
+        "Still trying to stop the Homecoming, {rival}? A single fleet won't halt four millennia of work."
       ],
       "kill_flag": [
         "Their flagship is dark. Unlike us, its crew has nowhere to wake up.",
@@ -1069,8 +1069,8 @@
       ],
       "lost": [
         "One chassis broken. Confirm the mind's last backup stamp and mark the wreck.",
-        "Frame lost. Ensure repair swarms stand clear to recover its core after.",
-        "A hull goes dark. Keep advancing; the Archive holds its crew."
+        "Frame lost. Ensure repair swarms stand clear to recover its mind-stamp after.",
+        "A hull goes dark. Keep advancing. The Archive holds its crew."
       ],
       "flag_hurt": [
         "{flagship}'s armor bands are cracked. Divert repair drones to the breach and hold.",
@@ -1086,7 +1086,7 @@
         "The lane is clear, and the new sun sits one step closer to ignition.",
         "Opposing signatures extinguished. Recover damaged frames and resume transit.",
         "Another contested orbit secured. Confirm every mind's backup stamp before jumping.",
-        "Engagement closed. One fewer obstacle between Eclipse and noon."
+        "Engagement closed. One fewer obstacle between the Eclipse and noon."
       ],
       "loss": [
         "This frame goes dark here. The Archive will wake us, though I tire of restarting.",
@@ -1094,17 +1094,17 @@
       ]
     },
     "sekhmar": {
-      "pick": "I cut the original Ardent arrays a millennium ago. Now this third frame finishes the build.",
+      "pick": "I cut the original Ardent arrays four millennia ago. Now this third frame finishes the build.",
       "sector": [
         "Another modest star along the siphon route. Bring corona capacitors up and check drift.",
-        "Heavier hulls patrol sector two. Good; thick armor gives our null cannons real work.",
+        "Heavier hulls patrol sector two. Good, thick armor gives our null cannons real work.",
         "Ardent's dead rim sits straight ahead. Charge every corona arc to full threshold."
       ],
       "start": [
         "Corona arcs charged. Wait for clean sight lines and punch through their armor.",
         "No wasted shots. Put every null volley into their heaviest bulkheads.",
         "Hold fire until armor angles flatten, then shear through with corona arcs.",
-        "Target their toughest cruisers first; light hulls fold once their heavies break."
+        "Target their toughest cruisers first. Light hulls fold once their heavies break."
       ],
       "boss": [
         "Thick hull, well built. I have watched heavier ships shear apart two bodies ago.",
@@ -1122,7 +1122,7 @@
       "lost": [
         "One frame silenced. Keep remaining arcs locked on target.",
         "Chassis broken on the flank. Do not break firing rhythm.",
-        "Frame down; Archive recovery can wait until the guns cool."
+        "Frame down. Archive recovery can wait until the guns cool."
       ],
       "flag_hurt": [
         "{flagship} has taken deep structural hits. Ignore hull alerts and keep firing.",
@@ -1200,8 +1200,8 @@
     "khepra": {
       "pick": "Restored twice since Ardent died, and neither defeat taught me to hurry. Hold behind the plates.",
       "sector": [
-        "Another contested lane. Keep sunshade bows angled forward; we have centuries more patience.",
-        "Rough opposition ahead in sector two. Good; thick sunshade bows earn their mass here.",
+        "Another contested lane. Keep sunshade bows angled forward. We have centuries more patience.",
+        "Rough opposition ahead in sector two. Good, thick sunshade bows earn their mass here.",
         "We stand at Ardent's rim at last. Nothing left to outwait except the fleet ahead."
       ],
       "start": [
@@ -1215,7 +1215,7 @@
         "Heavy command hull ahead. Trade blows calmly until their plates fail first."
       ],
       "nemesis": [
-        "Your civilization is younger than my second restoration, {rival}. You can't outlast us.",
+        "I have endured two restorations across four millennia, {rival}. Your fleet cannot outlast us.",
         "So you're {rival}? Our bow plates were thickened for ships like yours."
       ],
       "kill_flag": [
@@ -1226,7 +1226,7 @@
       "lost": [
         "One hull down. The rest of the wall hasn't budged an inch.",
         "Frame breached on the flank. Close spacing and keep the bows forward.",
-        "A chassis fails; the Archive will rebuild it while we hold the lane."
+        "A chassis fails. The Archive will rebuild it while we hold the lane."
       ],
       "flag_hurt": [
         "{flagship}'s forward plates are cracking, same as four centuries ago. Hold steady.",
@@ -1302,13 +1302,13 @@
       "boss_down": "The main core burst. Pull the spores back into the cold.",
       "boss_hail_pool": [
         "The Ninefold Maw tastes your reactors in the cold. Memory knows your shapes. Hunger wants what's hot inside.",
-        "The Ninefold Maw tastes warm metal. Open every brood-sac!",
+        "The Ninefold Maw tastes warm metal. Open every carrier sac!",
         "Nine mouths, one hunger. The Ninefold Maw wakes hungry. You will do.",
         "We are the Ninefold Maw. Your hulls ring hollow and warm. We will keep the warm parts."
       ],
       "boss_down_pool": [
         "The main core burst. Pull the spores back into the cold.",
-        "The central cluster cools. Other broods will finish the hunt."
+        "The central cluster cools. Other bio-fleets will finish the hunt."
       ],
       "boss_ship": "Ninefold Maw"
     },
@@ -1317,13 +1317,13 @@
       "boss_down": "Primary mirror shattering... let the remaining vessels jump clear.",
       "boss_hail_pool": [
         "This is the Unfinished. Turn your ships around while your hulls stay whole. We have returned enough crews to the light here.",
-        "The Unfinished has crossed this graveyard for three centuries. Stand down before we cut your drives.",
-        "Our grandmothers began the Unfinished and never saw it done. Do not force us to scar it on your hulls.",
+        "The Unfinished has crossed this graveyard for forty centuries. Stand down before we cut your drives.",
+        "Our ancestors began the Unfinished ten generations ago. Do not force us to scar it on your hulls.",
         "The Unfinished carries every family line still flying. Break off, and we let your escorts pass unburned."
       ],
       "boss_down_pool": [
         "Primary mirror shattering... let the remaining vessels jump clear.",
-        "Three centuries of light going dark... save the escorts..."
+        "Forty centuries of light going dark... save the escorts..."
       ],
       "boss_ship": "Unfinished"
     },
@@ -1332,9 +1332,9 @@
       "boss_down": "Frame integrity lost. Upload final combat stamp before cutoff...",
       "boss_hail_pool": [
         "The Unsetting addresses you. You are delaying the ignition of Ardent's successor. Clear the vector or be dismantled.",
-        "The Unsetting waited ten centuries for this rim. A short-lived fleet won't halt the Homecoming.",
+        "The Unsetting waited forty centuries for this rim. No single fleet will halt the Homecoming.",
         "This is the Unsetting. Your crews are logged. The Archive will keep a record of how briefly you lasted.",
-        "The Unsetting has held this rim for a thousand years. Stand aside, or your hulls join the stellar frame as raw alloy."
+        "The Unsetting has held this rim for four millennia. Stand aside, or your hulls join the stellar frame as raw alloy."
       ],
       "boss_down_pool": [
         "Frame integrity lost. Upload final combat stamp before cutoff...",

@@ -1253,14 +1253,24 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 		props.add_child(mi)
 
 
-# Issue 2459 (RC6): the loose pieces round a hulk hex and on a debris hex come from the one wreck piece source
-# (world_living.gd wreck_pieces), with the same random draws as _rocks so the board's other props do not shift.
-func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float) -> void:
-	var pieces: Array = BV.LIVING.wreck_pieces()
+# Issue 2459 (RC6) + 1362: loose pieces round a hulk hex and on a debris hex draw faction-matched ship-kit scraps
+# via the shared resolver (BV.LIVING.resolve_debris_factions) so populated and empty/unknown rosters use the same
+# authored scraps as world_living.gd and blocker_visuals.gd, with the same random draws as _rocks.
+func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "") -> void:
+	var raw_facs: Variant = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
+	var facs := BV.LIVING.resolve_debris_factions(raw_facs)
+	var faction_entries: Array = BV.LIVING.faction_wreck_entries(facs)
+	var pieces: Array = BV.LIVING.wreck_pieces() if faction_entries.is_empty() else []
 	for i in n:
 		var mi := MeshInstance3D.new()
-		mi.mesh = pieces[rng.randi() % pieces.size()]
-		mi.material_override = BV.wreck_material()
+		if not faction_entries.is_empty():
+			var entry: Dictionary = faction_entries[rng.randi() % faction_entries.size()]
+			mi.mesh = entry["mesh"] as Mesh
+			mi.material_override = null
+			mi.set_meta("wreck_faction", String(entry["faction"]))
+		else:
+			mi.mesh = pieces[rng.randi() % pieces.size()]
+			mi.material_override = BV.wreck_material()
 		mi.set_meta("wreck_bit", true)
 		var s := rng.randf_range(s0, s1)
 		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
@@ -1383,8 +1393,9 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk
 func _unit_faction(id: String) -> String:
+	var base_id := id.trim_suffix(":bow")
 	for u in VW.get("units", []):
-		if u is Dictionary and str(u.get("id", "")) == id and u.get("fac") != null:
+		if u is Dictionary and str(u.get("id", "")) == base_id and u.get("fac") != null:
 			return str(u["fac"])
 	return ""
 
@@ -1697,7 +1708,7 @@ func _put_wreck(id: String, q: int, r: int, hull: bool, fac: String) -> bool:
 	rng.seed = hash("wreck|%s|%s" % [id, k])
 	var c := hex_world(q, r)
 	if fresh:
-		_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6, Neon on PR 2462): a kill's hulk gets torn pieces, not asteroids
+		_wreck_bits(c, rng, 2, 1.5, 3.0, fac if fac != "" else _unit_faction(id))   # issue 2459 + 1362: kill hulk gets faction torn pieces, not asteroids
 	if hull and not wreck_hulls.has(id):
 		wreck_hulls[id] = true
 		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)
@@ -1754,10 +1765,20 @@ func set_reach(keys: Dictionary) -> void:
 	reach_edge = _edge_mesh(self, "ReachEdge", LS.material(true), keys, LS.ROLE["edge_reach_enemy"])
 
 
-func show_blockers(hexes: Array) -> void:
+# area (issue 3111 run 2, Ryan Dec 11 polish): every cell of a map hole the blocked line crosses, a subtle perimeter rim
+# around the stronger on-line blockers, so a station's whole blocking area shows without overpowering the 3D scene
+func show_blockers(hexes: Array, area: Array = []) -> void:
 	if not is_instance_valid(blocker_highlights): return
 	for child in blocker_highlights.get_children():
 		blocker_highlights.remove_child(child)
 		child.queue_free()
+	var on_line := {}
+	for h in hexes: on_line[key(h["q"], h["r"])] = true
+	var faint: Color = LS.ROLE["blocker"]
+	faint.a = 0.26
+	var line_col: Color = LS.ROLE["blocker"]
+	line_col.a = 0.78
+	for h in area:
+		if not on_line.has(key(h["q"], h["r"])): BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), faint, 0.34, true, 0)
 	for h in hexes:
-		BV.outline(blocker_highlights, hex_world(h.q, h.r), LS.ROLE["blocker"], 0.9)
+		BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), line_col, 0.56, true, 1)

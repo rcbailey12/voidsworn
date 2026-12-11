@@ -119,9 +119,41 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    share is measured and printed by the kit review (`hull.mosaic_share`, `hull.mosaic_report`) as a report line only: the
    old 0.42 cap (`stack.MOSAIC_MAX`) was removed by R555 (Ryan Dec 6 2026) for the blown-glass B "drawn cane" pick; a slender spindle, about 4 to 1; stones are cut and
    glowing, and optics are small glints, never domes (round 5 outside read, Nov 19). Judge each round at camera 170 beside the
-   concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up. Glasswright refraction is allowed again (R555); 2964 run 13 owns it.
+   concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up. Glasswright refraction is allowed again (R555). **Blown body (Ryan Dec 6 2026 pick B "Drawn cane", issue 2964 run 13):** the hull is one blown gather, never parts laid on a body: `kits/ithar/blown_body.py` meshes each pod, the pulled bridge arches, the O1 swan neck and the cane lance as one signed-distance field joined with smooth fillets, then splits it into named objects only for export. Canes are swells of that one wall that spiral and pull to points; the coloured glass is the wall rolled inward in meniscus coves (`gw_blown` opens the lead lines, no Voronoi crackle); the O1 crown is cut level at the waist on an exact circle so it turns rigidly over a flexing neck (`weapons.blown_crown`, gw_flex 0 on the rim). The Prism (`ithar_GP1.py` BLOWN) is the pilot; the other hulls follow after Ryan's OK on it.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
+   **Glasswright weapons** (Ryan Dec 5, issues 2959 and 2964): fixed fore lances roll the bow pearl ribbon into a long fluted
+   barrel (R1B) with an Iris at its tip. Keep an exposed length of flute beyond the bow ribbon. Rake the mouth up so the
+   seven solid pearl leaves read from above without tilting the gun or its shot. The leaves close flush and open by at least
+   a third of the barrel width on fire. Keep the firing glint inside the aperture. Fixed Irises do not draw the charge hex,
+   the travelling harmonic hexes, or a smoke puff. On every tracking gun and point defence
+   mount, including the former Needle domes, a pearl ribbon loops over and under itself around the gun head. Grow the knot
+   straight out of the hull ribbon without dark collars or brackets. Its flexing root stays seated while the head aims about
+   the fitted normal and fires from its own muzzle. No plating fallback for a jam or missing mount. Do not move a fitted
+   point or add hardware around a non-weapon lens. Grow the Ark's raised dorsal leaves into their host ribbons, not over
+   a second layer of faces. Keep the visible shoulders clear of the pane mesh, sink only the returns, and inlay the dorsal
+   silver in the pearl. The Prism's two bridges are slim, banked pearl ribbons that taper out of the pods (no drum,
+   flap or slab); the forward one swells only under its knot, and the knot's land follows that ribbon alone, inset in it.
+   Shade every thick pearl ribbon from its own surface (issue 2964 run 10): its side walls are split off by sharp
+   edges and its face takes relaxed grid normals (`kits/ithar/hull.py` relax_ribbon_normals), because under the battle
+   key (7.5 degrees up, almost no ambient) a normal bent by a wall or a folded quad turns black. The Glasswright stack
+   packs islands with a 12 texel pad and floors the baked occlusion at 0.4 (`AO_FLOOR`); bake_margin_check.py --pad 8 passes.
+   Bank every upward pearl crown toward the ship's up in its shading normals (issue 2964 run 11, `hull.crown_normals`):
+   tilts under 22 degrees keep 0.15 of their angle, fading back to the surface by 72, so the crown stays lit from any
+   heading and the terminator falls on the shoulders; the detail normal's grain keeps 0.25 of its strength on those
+   crowns (`stack.bump_strength`). The satin pearl carries nacre streaks along each strand and a cool silver edge line
+   (`stack.NACRE`, colour only). Ribbon tips near a lance root are drawn in under the barrel (`weapons.sink_into_root`).
+   The Prism's bridges cross the cleft on a diagonal (`BRIDGE_SWEEP`), their seat under the knot stays level, and the
+   stored-light strip runs tucked into the middle of the underside. The other knots seat their land 0.30 deep and rise on
+   a concave curve (`KNOT_INSET`, `KNOT_FLARE`), so the knot flares out of the ribbon instead of sitting on a puck.
+   Run 12: the silver lines keep one satin roughness (`stack.SILVER_SATIN` 0.30, twist spread 0.06) and 0.30 of their
+   detail normal, and the pearl grain also fades wherever the shading normal leans over 12 to 30 degrees off the face
+   (`LEAN_FADE`), so ribbon edges never read as black-and-white speckle at full metal. A lance's land outline is eased
+   round the barrel (`HEEL_EASE`, `HEEL_LEAD`: no flat flap where the bow skin falls away), and ribbon tips are held under
+   the barrel skin in their own direction (no splinters over the narrow top). The Prism's knot bridge sweeps both arms aft
+   from the knot (`SEAT_SWEEP`, never past it); every bridge dives into its pods past the cleft (`ROOT_SINK`) and closes
+   to a rounded buried tip (`END_ROUND`).
+
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
    two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
    value, with `PEARL_LIFT` 1.0; the two are the dials the pilot tunes in the game light, never per ship; rev 1's 0.86 greyed

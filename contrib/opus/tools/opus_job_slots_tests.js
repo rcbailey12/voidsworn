@@ -1086,6 +1086,328 @@ function pullHeadSlot({ tmp, source, attempt, run }, { one, two }) {
   console.log('PASS 3423 pull head slot: refs/pull/7/head staged, verified and cached as refs/slot-pr-head/<sha>; cached-tip ancestor, moved head, local receipt, squashed tree, unpublished commit, and ls-remote or delete failure keep the slot');
 }
 
+function quarantineRecovery({ tmp, source, run, runScript }, { two }) {
+  const rootDir = path.join(tmp, 'quarantine-3657');
+  const origin = path.join(rootDir, 'origin.git');
+  const mirror = path.join(rootDir, 'repo-mirror.git');
+  const relayWork = path.join(rootDir, 'relay-work');
+  const relayRemote = path.join(rootDir, 'relay-source.git');
+  const relayMirror = path.join(rootDir, 'relay2-mirror.git');
+  fs.mkdirSync(rootDir, { recursive: true });
+  git(['clone', '-q', '--bare', source, origin]);
+
+  // Advance origin/main with a tracked ship asset while keeping quarantined original_repo at published ancestor `two`.
+  const mainWork = path.join(rootDir, 'main-work');
+  const mainOnlyRel = 'godot/assets/ships/V16_37/main_only.glb';
+  const mainOnlyBytes = Buffer.from('main tracked ship bytes\n');
+  git(['clone', '-q', origin, mainWork]);
+  write(path.join(mainWork, mainOnlyRel), mainOnlyBytes);
+  git(['add', '-f', mainOnlyRel], mainWork);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '-m', 'add main ship'], mainWork);
+  git(['push', '-q', origin, 'HEAD:refs/heads/main'], mainWork);
+  git(['clone', '-q', '--bare', origin, mirror]);
+
+  const qEnv = {
+    PC_RUNNER_TEST: '1',
+    PC_TEST_HELPER: '1',
+    PC_TEST_HELPER_VT: rootDir,
+    PC_TEST_SOURCE: origin,
+    PC_TEST_MIRROR: mirror,
+    PC_TEST_RELAY2_SOURCE: relayRemote,
+    PC_TEST_COMMAND_LINES: '',
+    OJ_SLOT_KIND: 'gpu',
+    PC_TEST_SLOT_OWNER_PID: String(process.pid),
+  };
+
+  // Seed build/ copies for recovery verification.
+  const installedRel = 'godot/assets/ships/V16_37/installed.glb';
+  const installedBytes = Buffer.from('installed hull v1\n');
+  const sameSizeRel = 'godot/assets/ships/V16_37/same_size_diff.glb';
+  const buildSameSizeBytes = Buffer.from('BUILD_BYTES_1234\n');
+  const localSameSizeBytes = Buffer.from('LOCAL_BYTES_9876\n');
+  write(path.join(rootDir, 'build', installedRel), installedBytes);
+  write(path.join(rootDir, 'build', sameSizeRel), buildSameSizeBytes);
+
+  // 1. Quarantined slot checkout with unmatched ship/gen files plus build/- and main-identical files.
+  const id = 'a'.repeat(32);
+  const archive = path.join(rootDir, 'slots', 'slot_gpu_1', 'saved-leftovers', id);
+  const qRepo = path.join(archive, 'original_repo');
+  fs.mkdirSync(archive, { recursive: true });
+  write(path.join(archive, 'released_hold.txt'), 'released fixture\n');
+  git(['clone', '-q', '--local', mirror, qRepo]);
+  git(['-C', qRepo, 'checkout', '-q', '--detach', two]);
+
+  const unmatchedShipRel = 'godot/assets/ships/V16_37/unmatched_ship.glb';
+  const unmatchedShipBytes = Buffer.from('unmatched ship artifact\n');
+  const unmatchedGenRel = 'godot/gen/ships/unmatched_gen.scn';
+  const unmatchedGenBytes = Buffer.from('unmatched gen scene\n');
+  const manifestBakRel = 'godot/assets/ships/manifest.json.bak_main';
+  write(path.join(qRepo, unmatchedShipRel), unmatchedShipBytes);
+  write(path.join(qRepo, unmatchedGenRel), unmatchedGenBytes);
+  write(path.join(qRepo, sameSizeRel), localSameSizeBytes);
+  write(path.join(qRepo, installedRel), installedBytes);
+  write(path.join(qRepo, mainOnlyRel), mainOnlyBytes);
+  write(path.join(qRepo, manifestBakRel), '{"ships":{}}\n');
+
+  const futureIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+  const savesRoot = path.join(rootDir, 'board', 'saved_slot_leftovers');
+
+  // Dry mode: must NOT throw Looked, must report would save and verify, must keep quarantine and write no save.
+  let result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', id, 'dry', futureIso);
+  assert.equal(result.status, 0, result.out);
+  assert(!/Looked/i.test(result.out), 'dry quarantine trim must not hit Looked error: ' + result.out);
+  assert(!/kept quarantined slot/i.test(result.out), 'dry quarantine trim must not keep valid quarantine: ' + result.out);
+  assert.match(result.out, new RegExp(`would save and verify quarantined slot:.*HEAD ${two} confirmed on GitHub`), result.out);
+  assert(fs.existsSync(archive), 'dry mode keeps quarantine folder');
+  assert(!fs.existsSync(savesRoot), 'dry mode does not create board/saved_slot_leftovers');
+
+  // Live mode: must save and verify unmatched ship/gen files while skipping build/- and main-identical copies.
+  result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', id, 'live', futureIso);
+  assert.equal(result.status, 0, result.out);
+  assert(!/Looked/i.test(result.out), 'live quarantine trim must not hit Looked error: ' + result.out);
+  assert.match(result.out, new RegExp(`removed .*HEAD ${two} on GitHub`), result.out);
+  assert.match(result.out, /slot quarantine freed bytes: [1-9][0-9]*/, result.out);
+  assert(!fs.existsSync(archive), 'live mode removes verified quarantine folder');
+
+  const savedDirs = fs.readdirSync(savesRoot);
+  assert.equal(savedDirs.length, 1, 'exactly one quarantine leftover save directory');
+  const savedDir = path.join(savesRoot, savedDirs[0]);
+  assert.deepEqual(fs.readFileSync(path.join(savedDir, 'files', unmatchedShipRel)), unmatchedShipBytes, 'unmatched ship file saved and verified');
+  assert.deepEqual(fs.readFileSync(path.join(savedDir, 'files', unmatchedGenRel)), unmatchedGenBytes, 'unmatched gen file saved and verified');
+  assert.deepEqual(fs.readFileSync(path.join(savedDir, 'files', sameSizeRel)), localSameSizeBytes, 'same-size differing ship file saved and verified');
+  assert(fs.existsSync(path.join(savedDir, 'quarantine', 'released_hold.txt')), 'quarantine evidence preserved');
+  assert(!fs.existsSync(path.join(savedDir, 'files', installedRel)), 'build-identical ship file recognized as explained');
+  assert(!fs.existsSync(path.join(savedDir, 'files', mainOnlyRel)), 'main-identical ship file recognized as explained');
+  assert(!fs.existsSync(path.join(savedDir, 'files', manifestBakRel)), 'main-identical manifest backup recognized as explained');
+
+  // 2. Direct Set-StrictMode -Version Latest proof for New-SlotRelayProbe, Test-SlotRecoveryRelayCopy, and Test-SlotRecoveryCopy.
+  const attemptDir = path.join(rootDir, 'job3657', 'out_20261211_100001_1');
+  const slotDir = path.join(rootDir, 'slots', 'slot_gpu_2');
+  const relayRef = 'pc-out-job3657';
+  const relayTree = path.basename(attemptDir);
+  const relayedRel1 = 'godot/assets/ships/V16_37/relayed_one.glb';
+  const relayedRel2 = 'godot/assets/ships/V16_37/relayed_two.glb';
+  const relayedWrongRel = 'godot/assets/ships/V16_37/relayed_wrong.glb';
+  const relayedBytes1 = Buffer.from('confirmed relay payload one\n');
+  const relayedBytes2 = Buffer.from('confirmed relay payload two\n');
+  const relayedRemoteWrongBytes = Buffer.from('REMOTE_WRONG_1234\n');
+  const relayedLocalWrongBytes = Buffer.from('LOCAL_WRONG_98765\n');
+  assert.equal(relayedRemoteWrongBytes.length, relayedLocalWrongBytes.length);
+
+  fs.mkdirSync(attemptDir, { recursive: true });
+  write(path.join(attemptDir, 'relay_receipt.txt'), `relay2/${relayRef} ${relayTree}\n`);
+  write(path.join(slotDir, 'last_use.txt'), `attempt ${attemptDir}\nname new\n`);
+
+  git(['init', '-q', '-b', relayRef, relayWork], rootDir);
+  const relayFilesRoot = path.join(relayWork, relayTree, 'out_new', 'slot_leftovers', 'files');
+  write(path.join(relayFilesRoot, relayedRel1), relayedBytes1);
+  write(path.join(relayFilesRoot, relayedRel2), relayedBytes2);
+  write(path.join(relayFilesRoot, relayedWrongRel), relayedRemoteWrongBytes);
+  git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'seed relay leftovers'], relayWork);
+  git(['clone', '-q', '--bare', relayWork, relayRemote], rootDir);
+  git(['clone', '-q', '--mirror', relayRemote, relayMirror], rootDir);
+
+  const probeDir = path.join(rootDir, 'probe_files');
+  const fUnmatched = path.join(probeDir, 'unmatched.glb');
+  const fRelayed1 = path.join(probeDir, 'relayed_one.glb');
+  const fRelayed2 = path.join(probeDir, 'relayed_two.glb');
+  const fWrong = path.join(probeDir, 'relayed_wrong.glb');
+  const fInstalled = path.join(probeDir, 'installed.glb');
+  const fMain = path.join(probeDir, 'main_only.glb');
+  write(fUnmatched, unmatchedShipBytes);
+  write(fRelayed1, relayedBytes1);
+  write(fRelayed2, relayedBytes2);
+  write(fWrong, relayedLocalWrongBytes);
+  write(fInstalled, installedBytes);
+  write(fMain, mainOnlyBytes);
+
+  // Load real functions from opus_job_head.ps1 without running switch ($Action), then enable Set-StrictMode -Version Latest.
+  const headText = fs.readFileSync(headScript, 'utf8');
+  const switchIdx = headText.search(/\r?\nswitch \(\$Action\) \{/);
+  assert(switchIdx > 0, 'found switch ($Action) in opus_job_head.ps1');
+  const headLibPath = path.join(rootDir, 'opus_job_head_lib.ps1');
+  const escapedJobsDir = jobs.replace(/'/g, "''");
+  fs.writeFileSync(headLibPath, headText.slice(0, switchIdx).replace(/\$PSScriptRoot/g, `'${escapedJobsDir}'`) + '\n');
+
+  const strictHarness = path.join(rootDir, 'strict_probe_test.ps1');
+  const psLit = s => `'${s.replace(/'/g, "''")}'`;
+  write(strictHarness, [
+    `$ErrorActionPreference = 'Stop'`,
+    `. ${psLit(headLibPath)} live`,
+    `Set-StrictMode -Version Latest`,
+    `function Assert-Eq($actual, $expected, $label) { if ($actual -ne $expected) { throw "ASSERT FAILED ($label): expected '$expected', got '$actual'" } }`,
+    `# pwsh 7.x ConditionalWeakTable implements IEnumerable: Get-SlotRelayProbeTable must never unroll to $null when empty`,
+    `$tbl0 = Get-SlotRelayProbeTable`,
+    `if (-not ($tbl0 -is [Runtime.CompilerServices.ConditionalWeakTable[object,object]])) { throw 'empty Get-SlotRelayProbeTable returned null or wrong type' }`,
+    `$fUnmatched = Get-Item -LiteralPath ${psLit(fUnmatched)} -Force`,
+    `$fRelayed1 = Get-Item -LiteralPath ${psLit(fRelayed1)} -Force`,
+    `$fRelayed2 = Get-Item -LiteralPath ${psLit(fRelayed2)} -Force`,
+    `$fWrong = Get-Item -LiteralPath ${psLit(fWrong)} -Force`,
+    `$fInstalled = Get-Item -LiteralPath ${psLit(fInstalled)} -Force`,
+    `$fMain = Get-Item -LiteralPath ${psLit(fMain)} -Force`,
+    `# Guard null, non-hashtable, and incomplete probe hashtables under StrictMode`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} $null) $false 'null probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} 'bad') $false 'string probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{}) $false 'empty probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Use = @{} }) $false 'empty use probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Looked = $true }) $false 'looked-only probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Looked = $true; Blobs = 'bad' }) $false 'bad blobs probe'`,
+    `# Blocker 1: incomplete or ungrounded probes with Looked/Checked/Confirmed=$true and matching blob must NEVER short-circuit to $true`,
+    `$relayedSha1 = Get-BlobSha $fRelayed1.FullName`,
+    `$matchDict = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)`,
+    `$matchDict[${psLit(relayedRel1)}] = $relayedSha1`,
+    `$validUse = Get-SlotLastUse ${psLit(slotDir)}`,
+    `$fakeTip = 'a' * 40`,
+    `$validRef = ${psLit(`relay2/${relayRef}`)}`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Looked = $true; Blobs = $matchDict; Checked = $true; Confirmed = $true }) $false 'missing Use/Tip/Ref keys rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $null; Looked = $true; Blobs = $matchDict; Tip = ''; Ref = ''; Checked = $true; Confirmed = $true }) $false 'null Use and empty Tip/Ref rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = @{}; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'empty Use hashtable rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = @{ attempt = 'relative'; name = 'new' }; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'relative Use attempt rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = 'not-a-sha'; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'non-sha Tip rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = 'not-a-relay'; Checked = $true; Confirmed = $true }) $false 'invalid Ref rejected'`,
+    `# Run 2 blocker: complete 7-key spoofed probe with real rooted Use, typed Blobs, syntactically valid unrelated Ref, 40-hex Tip, and Looked/Checked/Confirmed=$true must fail closed without touching origin`,
+    `$origLsRemote = (Get-Item Function:Invoke-LsRemote).ScriptBlock`,
+    `Set-Item Function:Invoke-LsRemote -Value { param($ref, $seconds) throw "unexpected Invoke-LsRemote call for $ref" }`,
+    `try {`,
+    `  $unrelatedRef = 'relay2/pc-out-unrelated'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $unrelatedRef; Checked = $true; Confirmed = $true }) $false 'spoofed 7-key probe with unrelated Ref rejected'`,
+    `  $tamperedPre = New-SlotRelayProbe $validUse`,
+    `  $tamperedPre['Looked'] = $true; $tamperedPre['Blobs'] = $matchDict; $tamperedPre['Tip'] = $fakeTip; $tamperedPre['Ref'] = $unrelatedRef; $tamperedPre['Checked'] = $true; $tamperedPre['Confirmed'] = $true`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $tamperedPre) $false 'pre-lookup tampered genuine probe rejected'`,
+    `} finally { Set-Item Function:Invoke-LsRemote -Value $origLsRemote }`,
+    `# Blocker 2a: OrderedDictionary and plain hashtable Blobs must fail closed without throwing on ContainsKey under PS 5.1 StrictMode`,
+    `$orderedBlobs = [ordered]@{ ${psLit(relayedRel1)} = $relayedSha1 }`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $orderedBlobs; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'ordered dictionary Blobs rejected without throw'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = @{ ${psLit(relayedRel1)} = $relayedSha1 }; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'plain hashtable Blobs rejected without throw'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '') $false '3-arg recovery copy unmatched'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '' $null) $false '4-arg null recovery copy unmatched'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fInstalled ${psLit(installedRel)} '' $null) $true 'build match with null probe'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fMain ${psLit(mainOnlyRel)} '' $null) $true 'main match with null probe'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fInstalled 'godot/.stage7-replaced-test/previous/V16_37/installed.glb' '' $null) $false 'stage7 rollback never recovery-explained'`,
+    `# Verify New-SlotRelayProbe initializes all fields`,
+    `$probe = New-SlotRelayProbe (Get-SlotLastUse ${psLit(slotDir)})`,
+    `$tblN = Get-SlotRelayProbeTable`,
+    `if (-not ($tblN -is [Runtime.CompilerServices.ConditionalWeakTable[object,object]]) -or -not [object]::ReferenceEquals($tbl0, $tblN)) { throw 'populated Get-SlotRelayProbeTable unrolled or changed instance' }`,
+    `foreach ($k in @('Use', 'Looked', 'Blobs', 'Tip', 'Ref', 'Checked', 'Confirmed')) { if (-not $probe.ContainsKey($k)) { throw "missing key $k" } }`,
+    `Assert-Eq $probe['Looked'] $false 'initial Looked'`,
+    `Assert-Eq $probe['Checked'] $false 'initial Checked'`,
+    `Assert-Eq $probe['Confirmed'] $false 'initial Confirmed'`,
+    `# Unmatched and wrong-bytes files return $false without prematurely confirming origin`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '' $probe) $false 'unmatched with relay probe'`,
+    `Assert-Eq $probe['Looked'] $true 'Looked set after first check'`,
+    `Assert-Eq $probe['Checked'] $false 'origin not checked on unmatched file'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fWrong ${psLit(relayedWrongRel)} '' $probe) $false 'same-size wrong bytes rejected'`,
+    `Assert-Eq $probe['Checked'] $false 'origin not checked on wrong-bytes file'`,
+    `# Confirmed relay match returns $true and caches origin confirmation`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fRelayed1 ${psLit(relayedRel1)} '' $probe) $true 'confirmed relay copy 1'`,
+    `Assert-Eq $probe['Checked'] $true 'Checked set after origin confirm'`,
+    `Assert-Eq $probe['Confirmed'] $true 'Confirmed true after origin confirm'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed2 ${psLit(relayedRel2)} $probe) $true 'confirmed relay copy 2 reuses probe'`,
+    `# Post-confirmation tampering of Ref, Tip, Blobs, or Use must fail closed without calling origin`,
+    `Set-Item Function:Invoke-LsRemote -Value { param($ref, $seconds) throw "unexpected Invoke-LsRemote call on tampered probe for $ref" }`,
+    `try {`,
+    `  $savedRef = $probe['Ref']; $savedTip = $probe['Tip']; $savedBlobs = $probe['Blobs']`,
+    `  $probe['Ref'] = 'relay2/pc-out-unrelated'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'post-confirm swapped Ref rejected'`,
+    `  $probe['Ref'] = $savedRef; $probe['Tip'] = 'b' * 40`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'post-confirm swapped Tip rejected'`,
+    `  $probe['Tip'] = $savedTip; $probe['Blobs'] = $matchDict`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'post-confirm swapped Blobs dict rejected'`,
+    `  $probe['Blobs'] = $savedBlobs; $probe['Blobs'][${psLit(unmatchedShipRel)}] = Get-BlobSha $fUnmatched.FullName`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} $probe) $false 'in-place injected blob key rejected'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place blob count mismatch rejected'`,
+    `  $null = $probe['Blobs'].Remove(${psLit(unmatchedShipRel)})`,
+    `  $probe['Blobs'][${psLit(relayedRel1)}] = 'c' * 40`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place overwritten blob sha rejected'`,
+    `  $probe['Blobs'][${psLit(relayedRel1)}] = $relayedSha1`,
+    `  $relayedSha2 = Get-BlobSha $fRelayed2.FullName`,
+    `  $probe['Blobs'][${psLit(relayedRel2)}] = 'd' * 40`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place overwritten sibling blob sha rejects untouched row'`,
+    `  $null = $probe['Blobs'].Remove(${psLit(relayedRel2)})`,
+    `  $probe['Blobs'][${psLit(unmatchedShipRel)}] = Get-BlobSha $fUnmatched.FullName`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'same-count swapped sibling blob key rejects untouched row'`,
+    `  $null = $probe['Blobs'].Remove(${psLit(unmatchedShipRel)})`,
+    `  $probe['Blobs'][${psLit(relayedRel2)}] = $relayedSha2`,
+    `  $probe['Use']['name'] = 'other'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place mutated Use rejected'`,
+    `} finally { Set-Item Function:Invoke-LsRemote -Value $origLsRemote }`,
+    `Write-Output 'STRICT_PROBE_PASS'`,
+  ].join('\n') + '\n');
+
+  result = runScript(strictHarness, qEnv);
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /STRICT_PROBE_PASS/, result.out);
+
+  // Move origin relay tip without updating local relay mirror: fresh probe MUST fail origin ls-remote check!
+  write(path.join(relayWork, 'moved.txt'), 'tip advanced\n');
+  git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'move origin tip'], relayWork);
+  git(['--git-dir', relayRemote, 'fetch', '-q', relayWork, `+${relayRef}:refs/heads/${relayRef}`], rootDir);
+
+  const staleHarness = path.join(rootDir, 'strict_probe_stale.ps1');
+  write(staleHarness, [
+    `$ErrorActionPreference = 'Stop'`,
+    `. ${psLit(headLibPath)} live`,
+    `Set-StrictMode -Version Latest`,
+    `$fRelayed1 = Get-Item -LiteralPath ${psLit(fRelayed1)} -Force`,
+    `$stale = New-SlotRelayProbe (Get-SlotLastUse ${psLit(slotDir)})`,
+    `if (Test-SlotRecoveryCopy $fRelayed1 ${psLit(relayedRel1)} '' $stale) { throw 'stale relay tip must not confirm' }`,
+    `if (-not $stale['Checked'] -or $stale['Confirmed']) { throw 'stale relay probe state wrong' }`,
+    `$stale['Confirmed'] = $true`,
+    `if (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $stale) { throw 'tampered Confirmed=$true on failed probe must not confirm' }`,
+    `Write-Output 'STRICT_STALE_PASS'`,
+  ].join('\n') + '\n');
+
+  result = runScript(staleHarness, qEnv);
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /STRICT_STALE_PASS/, result.out);
+
+  // Blocker 2b: Get-SlotUnexplained under Set-StrictMode -Version Latest with missing/partial last_use.txt and legacy ships_copied.txt.
+  const strictSlot = path.join(rootDir, 'slots', 'slot_gpu_3');
+  const strictRepo = path.join(strictSlot, 'repo');
+  const legacyFleetRel = 'godot/assets/ships/V16_37/legacy_fleet.glb';
+  const legacyFleetBytes = Buffer.from('legacy fleet copy bytes\n');
+  const strictUnmatchedRel = 'godot/assets/ships/V16_37/unmatched_strict.glb';
+  const strictUnmatchedBytes = Buffer.from('strict unexplained ship bytes\n');
+  fs.mkdirSync(strictSlot, { recursive: true });
+  git(['clone', '-q', '--local', mirror, strictRepo]);
+  git(['-C', strictRepo, 'checkout', '-q', '--detach', two]);
+  write(path.join(strictRepo, installedRel), installedBytes);
+  write(path.join(strictRepo, legacyFleetRel), legacyFleetBytes);
+  write(path.join(strictRepo, strictUnmatchedRel), strictUnmatchedBytes);
+  const legacyFleetSha = createHash('sha256').update(legacyFleetBytes).digest('hex');
+
+  const unexplainedHarness = path.join(rootDir, 'strict_unexplained_test.ps1');
+  write(unexplainedHarness, [
+    `$ErrorActionPreference = 'Stop'`,
+    `. ${psLit(headLibPath)} live`,
+    `Set-StrictMode -Version Latest`,
+    `$slot = ${psLit(strictSlot)}`,
+    `$repo = ${psLit(strictRepo)}`,
+    `# Case 1: no write_ledger.json and no last_use.txt (Get-SlotLastUse returns empty hashtable)`,
+    `$rows1 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows1 -join '|') -cne ('new: ' + ${psLit(legacyFleetRel)} + '|new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows1: " + ($rows1 -join ',')) }`,
+    `# Case 2: partial last_use.txt with attempt only (missing name key)`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'last_use.txt'), ('attempt ' + ${psLit(attemptDir)} + "\`n"))`,
+    `$rows2 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows2 -join '|') -cne ('new: ' + ${psLit(legacyFleetRel)} + '|new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows2: " + ($rows2 -join ',')) }`,
+    `# Case 3: legacy ships_copied.txt fallback without write_ledger.json explains recorded fleet file without StrictMode error`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'last_use.txt'), ('attempt ' + ${psLit(attemptDir)} + "\`nname new\`n"))`,
+    `$stamp = Get-SlotUseStamp $slot`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'ships_copied.txt'), "last use $stamp\`n${legacyFleetSha} ${legacyFleetBytes.length} ${legacyFleetRel}\`n")`,
+    `$rows3 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows3 -join '|') -cne ('new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows3: " + ($rows3 -join ',')) }`,
+    `Write-Output 'STRICT_UNEXPLAINED_PASS'`,
+  ].join('\n') + '\n');
+
+  result = runScript(unexplainedHarness, qEnv);
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /STRICT_UNEXPLAINED_PASS/, result.out);
+
+  console.log('PASS 3657 quarantine & strict relay probe: unmatched ship/gen files save and verify without Looked error, build/main copies explain, and New-SlotRelayProbe passes under StrictMode');
+}
+
 function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
   const origin = path.join(tmp, 'origin.git');
   const mirror = path.join(tmp, 'repo-mirror.git');
@@ -2282,6 +2604,7 @@ const cases = {
   benchPinSwitch,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
   pullHead: pullHeadSlot,
+  quarantineRecovery,
   publication: codexPublished,
   pins: comparePins,
   base: baseConflict,
@@ -2324,12 +2647,12 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--pull-head-only') ? ['pullHead'] : process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
+  const order = process.argv.includes('--quarantine-only') ? ['quarantineRecovery'] : process.argv.includes('--pull-head-only') ? ['pullHead'] : process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
     process.argv.includes('--imports-only') ? ['imports', 'checkpoint', 'freshCheckpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
-    ? ['stage7', ...origins, 'pullHead', 'publication', 'pins', 'base', 'fleet', 'sky']
+    ? ['stage7', ...origins, 'pullHead', 'quarantineRecovery', 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'freshCheckpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'pullHead', 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'freshCheckpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'pullHead', 'quarantineRecovery', 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

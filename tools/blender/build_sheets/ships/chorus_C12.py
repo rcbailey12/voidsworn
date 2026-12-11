@@ -85,8 +85,14 @@ def build(K):
 
     # issue 1291 (R349, C13 round G accepted Nov 20): lumpy fused swellings and deep folds grown into the skin itself; calm round
     # the knoll, the tendril knot, the domes, the sacs, the siphons and the vent ring
-    calm = [(2.2, 0.0, 0.5), (2.2, math.pi, 0.5), (2.2, math.pi / 2, 0.5), (2.2, -math.pi / 2, 0.5), (MOUND_X, math.pi / 2, 0.5),
+    calm = [(2.2, 0.0, 0.5), (2.2, math.pi, 0.5), (2.2, math.pi / 2, 0.5), (2.2, -math.pi / 2, 0.5),
+            (-0.15, -math.pi / 2, 0.45) if grown else (MOUND_X, math.pi / 2, 0.5),
             (1.75, -0.55, 0.3), (1.75, math.pi + 0.55, 0.3), (-1.5, 0.6, 0.3), (-1.5, math.pi - 0.6, 0.3)]
+    if grown:
+        calm += [(x, math.pi / 2, 0.62) for x in (1.45, 0.85, 0.25, -0.35, -0.95, -1.35)]
+        # Calm the upper shoulders beside the dorsal spine ridge so asymmetric skin blisters never
+        # rise beside or obscure the carapace-aligned dorsal spikes (issue 3551).
+        calm += [(x, math.pi / 2 + s * 0.65, 0.55) for x in (0.25, -0.35, -0.95) for s in (-1, 1)]
     calm += [(x, th, 0.5) for x in DOMES for th in (-0.12, math.pi + 0.12)]
     calm += [(x, -1.2 if side > 0 else math.pi + 1.2, r * 1.6) for (x, side, r) in SACS]
     K.wob_fn = body.field(1153, 2.3, -1.75, swell=18, folds=20, wrinkles=100, sweeps=28, depth=0.11, height=(0.1, 0.24),
@@ -111,47 +117,52 @@ def build(K):
                 ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Prow knoll', _bpy.data.objects['M1_mount_tissue'], 'raw flesh, bone hooks', note='the gun and nothing else at the prow (Ryan\'s edits, issue 631)')
 
-    # ---------------- the tendril knot (tendril T, fixed) ----------------
-    zm = K.deck_z(MOUND_X, 0.0)
-    mpos = Vector((MOUND_X, 0.0, zm - 0.05))
-    rnd = random.Random(1153)
-
-    def lay(xs, ths, side, hang=None):
-        """a tendril's path laid on the hull (out by its radius and a gap), then hanging free at its end"""
-        pts = [Vector((MOUND_X + 0.12 * (xs[0] - MOUND_X), 0.0, zm + (0.14 if grown else 0.3)))]
-        n_ = 14
-        for j in range(n_ + 1):
-            t = j / n_
-            arch = ARCH * math.sin(math.pi * min(1.0, t * 1.6)) * (1 - t) ** 0.5   # the cables rise out of the knot before they lie down
-            x = xs[0] + (xs[1] - xs[0]) * t + 0.09 * math.sin(t * 6.5 + 2 * side + xs[0])
-            th = ths[0] + (ths[1] - ths[0]) * t + 0.06 * math.sin(t * 4 + side)
-            p_, n0 = K.hpt(x, side_th(th, side) if side else th, out=R_T + 0.15 + arch)
-            pts.append(p_)
-        if hang:
-            e = pts[-1]; d0 = (pts[-1] - pts[-2]).normalized()
-            for j in range(1, 7):
-                t = j / 6
-                d = (d0 * (1 - t) + Vector((hang[1] * t * 0.6, side * 0.08, -1.0)) * t).normalized()
-                e = e + d * hang[0] / 6
-                pts.append(e.copy())
-        return [tuple(p_ - mpos) for p_ in pts]
-    drape = []
-    for side in (1, -1):
-        # fore: across the flank just behind the knot and down below the waterline, the tip hanging free
-        drape.append(dict(pts=lay((MOUND_X + 0.25, MOUND_X + 0.5), (math.pi / 2 - 0.2, -0.32), side, hang=(0.5, 0.5)), r=R_T * rnd.uniform(0.95, 1.1)))
-        # aft: back and down the rear flank, hanging below the stern quarter
-        drape.append(dict(pts=lay((MOUND_X - 0.1, MOUND_X - 0.25), (math.pi / 2 - 0.25, -0.25), side, hang=(0.45, 0.4)), r=R_T * rnd.uniform(0.9, 1.0)))
-    # the fifth lies straight back along the spine and down over the stern, stopping short of the vents
-    drape.append(dict(pts=lay((MOUND_X - 0.2, -1.35), (math.pi / 2, math.pi / 2), 0), r=R_T * 0.92))
-    K.gun('T1', tuple(mpos), 0, 0, barrels=2, cal=2 * R_T, blen=1.5, size=1.45, slot='T', weapon='tendril', inv='tendril_knot', fixed=True,
-          kw=dict(drape=drape, seed=5),
-          note='boarding tendrils: a low mound of knotted muscle holding five heavy tendrils with blunt rounded tips and no claws, draped back over the hull and down its flanks at rest (fixed: they reach every way at once)')
+    # ---------------- boarding tendrils (tendril T) ----------------
+    # Issue 3551 (Ryan Dec 10, Option B on frigate): remove the dorsal knotted spider-mound and 5 long
+    # draped lashes; tuck T1 into a compact armored ventral grappling socket on the belly keel clear of B-1.
     if grown:
-        for suf in ('T1_mount_flesh', 'T1_mount_flesh2'):
-            ob_ = _bpy.data.objects.get(suf)
-            if ob_ is not None:
-                ob_.data.materials[0] = _k.mat('carapace')
-    K.mass('Tendril knot', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='the knot with a crown on the back: the frigate\'s mark from above (R233)')
+        zb_t1 = K.hpt(-0.15, -math.pi / 2)[0].z
+        K.gun('T1', (-0.15, 0.0, zb_t1 - 0.02), 0, 0, barrels=2, cal=0.06, blen=0.36, size=0.40, normal=(0, 0, -1),
+              slot='T', weapon='tendril', inv='tendril_knot', kw=dict(count=6, seed=5, compact=True),
+              note='boarding tendrils: compact armored ventral grappling socket with six short hooked chitin prongs hugging the lower keel (turns)')
+        K.mass('Ventral grappling socket', _bpy.data.objects['T1_mount_carapace'], 'armored grappling socket',
+               note='compact armored grappling socket tucked tightly under the frigate belly keel')
+    else:
+        zm = K.deck_z(MOUND_X, 0.0)
+        mpos = Vector((MOUND_X, 0.0, zm - 0.05))
+        rnd = random.Random(1153)
+
+        def lay(xs, ths, side, hang=None):
+            """a tendril's path laid on the hull (out by its radius and a gap), then hanging free at its end"""
+            pts = [Vector((MOUND_X + 0.12 * (xs[0] - MOUND_X), 0.0, zm + 0.3))]
+            n_ = 14
+            for j in range(n_ + 1):
+                t = j / n_
+                arch = ARCH * math.sin(math.pi * min(1.0, t * 1.6)) * (1 - t) ** 0.5   # the cables rise out of the knot before they lie down
+                x = xs[0] + (xs[1] - xs[0]) * t + 0.09 * math.sin(t * 6.5 + 2 * side + xs[0])
+                th = ths[0] + (ths[1] - ths[0]) * t + 0.06 * math.sin(t * 4 + side)
+                p_, n0 = K.hpt(x, side_th(th, side) if side else th, out=R_T + 0.15 + arch)
+                pts.append(p_)
+            if hang:
+                e = pts[-1]; d0 = (pts[-1] - pts[-2]).normalized()
+                for j in range(1, 7):
+                    t = j / 6
+                    d = (d0 * (1 - t) + Vector((hang[1] * t * 0.6, side * 0.08, -1.0)) * t).normalized()
+                    e = e + d * hang[0] / 6
+                    pts.append(e.copy())
+            return [tuple(p_ - mpos) for p_ in pts]
+        drape = []
+        for side in (1, -1):
+            # fore: across the flank just behind the knot and down below the waterline, the tip hanging free
+            drape.append(dict(pts=lay((MOUND_X + 0.25, MOUND_X + 0.5), (math.pi / 2 - 0.2, -0.32), side, hang=(0.5, 0.5)), r=R_T * rnd.uniform(0.95, 1.1)))
+            # aft: back and down the rear flank, hanging below the stern quarter
+            drape.append(dict(pts=lay((MOUND_X - 0.1, MOUND_X - 0.25), (math.pi / 2 - 0.25, -0.25), side, hang=(0.45, 0.4)), r=R_T * rnd.uniform(0.9, 1.0)))
+        # the fifth lies straight back along the spine and down over the stern, stopping short of the vents
+        drape.append(dict(pts=lay((MOUND_X - 0.2, -1.35), (math.pi / 2, math.pi / 2), 0), r=R_T * 0.92))
+        K.gun('T1', tuple(mpos), 0, 0, barrels=2, cal=2 * R_T, blen=1.5, size=1.45, slot='T', weapon='tendril', inv='tendril_knot', fixed=True,
+              kw=dict(drape=drape, seed=5),
+              note='boarding tendrils: a low mound of knotted muscle holding five heavy tendrils with blunt rounded tips and no claws, draped back over the hull and down its flanks at rest (fixed: they reach every way at once)')
+        K.mass('Tendril knot', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='the knot with a crown on the back: the frigate\'s mark from above (R233)')
 
     # ---------------- the domes on the flanks (bile stores) ----------------
     caps = []   # issue 1291 round G (Ryan: "caps, but flatter"): flat chitin caps over the domes' tops, the crowns open
@@ -166,17 +177,30 @@ def build(K):
             K.mass('Bile dome %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh dome', note='a dome on the flank')
             caps.append(((fid + '_',), tuple(pos), tuple(nrm), r, 1.2, 0.5))   # the crown's bile window open
 
-    # ---------------- the hanging sacs (the regrow reserve, regen 3) ----------------
+    # ---------------- the reserve pods (the regrow reserve, regen 3) ----------------
+    # Issue 3551 r2: under C1+A3b, reshape the two hanging belly balls into streamlined,
+    # swept-aft, hull-hugging armored chitin ventral-flank reserve pods.
     for i, (x, side, r) in enumerate(SACS):
         sn = 'p' if side > 0 else 's'
-        pos, nrm = K.hpt(x, side_th(-1.2, side), out=-0.02)
-        hang = (Vector(nrm) * 0.45 + Vector((0, 0, -0.9))).normalized()
         fid = 'R%d%s' % (i + 1, sn)
-        K.organ(fid, HP.sac(r, h=r * 2.0, seed=90 + i, kind='sac', glow=1, hang=1.9), pos, hang, fwd=(1, 0, 0), inv='reserve_sacs',
-                what='regrowth sac, %.1f across, hanging' % (2 * r), note='the regrow reserve: flesh the body draws on to close its wounds (regen 3)')
-        K.mass('Reserve sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac', note='hanging below the hull')
         if grown:
-            caps.append(((fid + '_',), tuple(pos + hang * r), tuple(hang), r, 1.65, 0.45))
+            pos, nrm = K.hpt(x, side_th(-1.02, side), out=-0.03)
+            pod_ax = (Vector(nrm) * 0.88 + Vector((-0.14, 0, -0.28))).normalized()
+            part = HP.armoured_pod(r, length=r * 2.40, height=r * 0.82, width=r * 0.80,
+                                   seed=90 + i, kind='sac', dorsal_sign=-side, glow=1, window='slit')
+            K.organ(fid, part, pos, pod_ax, fwd=(1, 0, 0), inv='reserve_sacs',
+                    what='armored regrowth pod, %.1f long' % (2.40 * r),
+                    note='swept-aft hull-hugging armored chitin regrowth pod tucked under the lower flank (regen 3)')
+            K.mass('Reserve pod %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'),
+                   _bpy.data.objects['%s_mount_flesh' % fid], 'armored chitin pod',
+                   note='tucked against the lower flank-keel')
+            caps.append(((fid + '_',), tuple(pos), tuple(pod_ax), r, 1.55, 0.30))
+        else:
+            pos, nrm = K.hpt(x, side_th(-1.2, side), out=-0.02)
+            hang = (Vector(nrm) * 0.45 + Vector((0, 0, -0.9))).normalized()
+            K.organ(fid, HP.sac(r, h=r * 2.0, seed=90 + i, kind='sac', glow=1, hang=1.9), pos, hang, fwd=(1, 0, 0), inv='reserve_sacs',
+                    what='regrowth sac, %.1f across, hanging' % (2 * r), note='the regrow reserve: flesh the body draws on to close its wounds (regen 3)')
+            K.mass('Reserve sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac', note='hanging below the hull')
 
     # ---------------- siphons ----------------
     for side in (1, -1):
@@ -194,6 +218,16 @@ def build(K):
                  kw=dict(trail='veil', trails=3, trail_len=1.55, veil=2.7, fan=0.52, splay=30.0, out_dir=(0, math.cos(a), math.sin(a)), seed=k, clean_veil=grown),
                  note='pulse vent with three wide flowing veils that fan, cup and curl, splayed away from the ring\'s centre')
     K.mass('Vent ring', _bpy.data.objects['E1_mount_flesh'], 'flesh', note='four pulse vents round the stern\'s end, their veils streaming aft')
+
+    # ---------------- dorsal carapace-rhythm spine row (issue 3551, Ryan Dec 10 Option B on frigate) ----------------
+    # Ship sheet owns its dorsal spine layout spec (RECIPE.md); under C1+A3b (grown),
+    # armour_variants.fuse_spines extrudes continuous shell-welded blades clear of B-1 (R550).
+    if grown:
+        K.dorsal_spines = dict(
+            x_fore=1.60, x_aft=-1.30, peak_height=0.46, mode='fleet',
+            bow_ratio=0.42, aft_ratio=0.40, peak_at=0.52,
+            sweep_range=(0.90, 1.25), width_ratio=0.24, frac=0.48,
+        )
 
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin wrapping the body down to the keel (plates.WRAP), broken round the
@@ -228,7 +262,9 @@ def build(K):
     K.organ_room('gut', 'gut', (0.95, 0.0, -0.4), (0.55, 0.34, 0.2), note='the gut (kept well off the belly skin: death seam check, issue 1153 run 1)', seed=21)
     for i, (x, side, r) in enumerate(SACS):
         K.organ_room('regrowth_%d' % (i + 1), 'organ', (x, side * 0.32, -0.5), (0.26, 0.2, 0.16), note='regrowth tissue over the reserve sac (regen 3)', seed=23 + i)
-    K.organ_room('knot_muscle', 'organ', (MOUND_X, 0.0, 0.52), (0.42, 0.3, 0.16), note='the knot\'s root muscle: it throws the tendrils', seed=25)
+    K.organ_room('knot_muscle', 'organ', (-0.15, 0.0, -0.52) if grown else (MOUND_X, 0.0, 0.52),
+                 (0.26, 0.22, 0.12) if grown else (0.42, 0.3, 0.16),
+                 note='the ventral grappling socket\'s root muscle' if grown else 'the knot\'s root muscle: it throws the tendrils', seed=25)
     K.organ_room('pulse_bladder', 'engroom', (-1.3, 0.0, 0.0), (0.28, 0.26, 0.22), note='the pulse bladder: fills and squeezes the four vents (the engine room)', seed=26)
     K.armour('prow and knoll', 0.2, 'the thickest flesh, over the knoll\'s root')
     K.armour('back (the knot)', 0.18, 'thick folded flesh under the knot\'s root')
@@ -246,15 +282,15 @@ def build(K):
     for i, (x, th, sec, side) in enumerate(((1.5, 0.15, 'prow', 1), (-0.95, -0.5, 'eng', -1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide beside a dome')
-    for i, (x, th, side) in enumerate(((1.75, -0.55, 1), (1.75, -0.55, -1), (-1.5, 0.6, 1), (-1.5, 0.6, -1))):
-        pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-        K.point('rcs', 'hp_rcs_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     # boarding origins (export7: one port, one starboard on the mid hull): where the boarding parties leave the body
     for i, side in enumerate((1, -1)):
         pos, nrm = K.hpt(0.55, side_th(0.35, side), out=0.02)
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    K.change('Issue 3551 (Ryan Dec 10, Option B on frigate): replaced the dorsal knotted tendril mound and 5 draped lashes with a compact armored ventral grappling socket at x=-0.15 and continuous shell-welded carapace-plate-aligned dorsal blades clear of B-1',
+             'Ryan, Dec 10 2026: requested the exact same Option B lash fix on the frigate for cohesive fleet silhouette (R550 continuous shell growth).')
     K.change('The C13 round G look on the shared kit: lumpy swellings and folds grown into the skin (body.field), armadillo bands of grown '
              'chitin down to the keel, flat chitin caps over the domes, the belly banded too (Ryan, Nov 20: armour almost everywhere); the R341 scute shell removed',
              'Ryan, Nov 20 (R349; C13 round G accepted in game, PR 1308): armour across the entire body, grown not tiled, "caps, but flatter"; '

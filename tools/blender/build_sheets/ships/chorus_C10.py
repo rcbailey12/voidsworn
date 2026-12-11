@@ -267,7 +267,8 @@ def build(K):
     # round every organ's foot (the organs keep the original surface), the folds faded under the armadillo shell
     def mirror(spots):
         return [(x, t, r) for (x, t0, r) in spots for t in (t0, math.pi - t0)]
-    calm = mirror([(1.7, math.pi / 2, 1.6), (8.6, -0.45, 0.9), (-7.4, 0.55, 0.9)])
+    calm = mirror([(8.6, -0.45, 0.9), (-7.4, 0.55, 0.9)])
+    calm += [(2.55, -math.pi / 2, 1.2)] if grown else mirror([(1.7, math.pi / 2, 1.6)])
     calm += [(x, -math.pi / 2, 1.3) for x in GLANDS]
     calm += mirror([(x, th, r * 1.5) for (x, r, th) in SACS])
     calm += [(-9.6, t, 1.3) for t in (0.0, math.pi / 2, math.pi, -math.pi / 2)]
@@ -312,20 +313,25 @@ def build(K):
     K.mass('Mouth, port throat', _bpy.data.objects['M1_mount_' + maw_root_mat], 'flesh folds', note='the port lobe of the double mouth')
     K.mass('Mouth, starboard throat', _bpy.data.objects['M2_mount_' + maw_root_mat], 'flesh folds', note='the starboard lobe')
 
-    # ---------------- the tendril crown (tendril T) ----------------
-    K.gun('T1', (1.7, 0.0, K.deck_z(1.7, 0.0) - (0.12 if grown else 0.06)), 0, 0, barrels=3, cal=0.17, blen=3.7, size=1.07, slot='T', weapon='tendril', inv='crown',
-          kw=dict(count=13, spread=1.0, seed=5), note='boarding tendrils: a crown of fourteen hooked tendrils on a muscle mound; it leans toward its prey (turns)')
+    # ---------------- boarding tendrils (tendril T) ----------------
+    # Issue 3551 (Ryan Dec 10, Option B): remove the upright 13-tendril dorsal plant-tuft and tuck T1 into a
+    # compact armored ventral grappling socket between G1 (x=4.9) and G2 (x=0.2), leaving the dorsal spine clean.
     if grown:
-        for suf in ('T1_mount_flesh', 'T1_mount_flesh2'):
-            ob_ = _bpy.data.objects.get(suf)
-            if ob_ is not None:
-                ob_.data.materials[0] = _k.mat('carapace')
-    K.mass('Tendril crown', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='a muscle mound with radial welts, the crown on it')
+        zb_t1 = K.hpt(2.55, -math.pi / 2)[0].z
+        K.gun('T1', (2.55, 0.0, zb_t1 - 0.04), 0, 0, barrels=3, cal=0.14, blen=0.65, size=0.92, normal=(0, 0, -1),
+              slot='T', weapon='tendril', inv='crown', kw=dict(count=6, seed=5, compact=True),
+              note='boarding tendrils: compact armored ventral grappling socket with six coiled hooked chitin prongs hugging the keel (turns)')
+        K.mass('Ventral grappling socket', _bpy.data.objects['T1_mount_carapace'], 'armored grappling socket',
+               note='low-profile armored chitin grappling socket tucked under the belly keel')
+    else:
+        K.gun('T1', (1.7, 0.0, K.deck_z(1.7, 0.0) - 0.06), 0, 0, barrels=3, cal=0.17, blen=3.7, size=1.07, slot='T', weapon='tendril', inv='crown',
+              kw=dict(count=13, spread=1.0, seed=5), note='boarding tendrils: a crown of fourteen hooked tendrils on a muscle mound; it leans toward its prey (turns)')
+        K.mass('Tendril crown', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='a muscle mound with radial welts, the crown on it')
 
     # ---------------- the spore glands under the belly (spores T) ----------------
     for i, x in enumerate(GLANDS):
         zb = K.hpt(x, -math.pi / 2)[0].z   # the belly's skin, swell included
-        gpart = HP.gun(1, 0.06, 0.6, 1.15, 'turret', weapon='spores', seed=20 + i) if grown else None
+        gpart = HP.gun(1, 0.06, 0.6, 1.15, 'turret', weapon='spores', seed=20 + i, compact=True) if grown else None
         if gpart is not None:
             for c_ in gpart.comps:
                 if c_['name'].startswith('vein'):
@@ -333,25 +339,43 @@ def build(K):
                 elif c_['mat'] in ('flesh', 'flesh2'):
                     c_['mat'] = 'carapace'
         K.gun('G%d' % (i + 1), (x, 0.0, zb - 0.04), 0, 0, barrels=1, cal=0.06, blen=0.6, size=1.15, normal=(0, 0, -1), slot='T', weapon='spores',
-              inv='spore_glands', part=gpart, kw=None if grown else dict(seed=20 + i), note='spore gland on its neck under the belly, the spout curled forward to a rosette of pores')
-        K.mass('Spore gland %d' % (i + 1), _bpy.data.objects['G%d_turn_%s' % (i + 1, 'carapace' if grown else 'flesh')], 'flesh sac', note='hanging on its neck under the belly')
+              inv='spore_glands', part=gpart, kw=None if grown else dict(seed=20 + i), note='spore gland on its armored ventral collar, the spout curled forward to a rosette of pores')
+        K.mass('Spore gland %d' % (i + 1), _bpy.data.objects['G%d_turn_%s' % (i + 1, 'carapace' if grown else 'flesh')], 'armored spore pod', note='compact armored spore pod under the belly')
 
     # ---------------- brood sacs: the hangar (hangar 3) ----------------
+    # Issue 3551 r2: under C1+A3b, reshape the three pairs of dangling spherical flank sacs into
+    # streamlined, elongated, swept-aft, hull-hugging armored chitin brood-pods sheathed by
+    # overlapping sculpted chitin armor shoulder-hoods and ribbed socket-collars.
     brood_caps = []
+    bay_dirs = {}
     for i, (x, r, th) in enumerate(SACS):
         for side in (1, -1):
             sn = 'p' if side > 0 else 's'
-            pos, nrm = K.hpt(x, side_th(th, side), out=-0.05)
-            # the sac hangs: its axis leans from the flank's normal toward straight down, so from above only its curve shows
-            hang = (Vector(nrm) * 0.7 + Vector((0, 0, -0.9))).normalized()
             fid = 'B%d%s' % (i + 1, sn)
-            part = HP.sac(r, h=r * 1.9, seed=40 + i * 2 + (side > 0), kind='brood', slit=0.55, glow=2, hang=1.45)
-            K.organ(fid, part, pos, hang, fwd=(1, 0, 0), inv='brood_sacs', what='brood sac, %.1f across, birth slit' % (2 * r),
-                    note='brood sac on the lower flank: the spore swarms grow in it and are born through the slit', aperture=(2.0, 0.0))
-            K.mass('Brood sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac',
-                   note='bulging out and down from the lower flank')
             if grown:
-                brood_caps.append(((fid + '_',), tuple(pos + hang * (r * 0.9)), tuple(hang), r, 1.65, 0.58))
+                pos, nrm = K.hpt(x, side_th(-0.56, side), out=-0.04)
+                pod_ax = (Vector(nrm) * 0.95 + Vector((-0.10, 0, -0.14))).normalized()
+                part = HP.armoured_pod(r, length=r * 2.95, height=r * 0.78, width=r * 0.74,
+                                       seed=40 + i * 2 + (side > 0), kind='brood', dorsal_sign=-side, slit=0.55, glow=2)
+                K.organ(fid, part, pos, pod_ax, fwd=(1, 0, 0), inv='brood_sacs',
+                        what='armored brood pod, %.1f long, hooded birth slit' % (2.95 * r),
+                        note='streamlined swept-aft armored chitin brood pod tucked into the lower flank; spore swarms launch through the hooded birth slit',
+                        aperture=(2.0, 0.0))
+                bay_dirs[fid] = tuple(part.fit['axis'][1])
+                K.mass('Brood pod %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'),
+                       _bpy.data.objects['%s_mount_flesh' % fid], 'armored chitin brood pod',
+                       note='swept-aft hull-hugging armored brood pod on the lower flank')
+                brood_caps.append(((fid + '_',), tuple(pos), tuple(pod_ax), r, 1.55, 0.30))
+            else:
+                pos, nrm = K.hpt(x, side_th(th, side), out=-0.05)
+                # the sac hangs: its axis leans from the flank's normal toward straight down, so from above only its curve shows
+                hang = (Vector(nrm) * 0.7 + Vector((0, 0, -0.9))).normalized()
+                part = HP.sac(r, h=r * 1.9, seed=40 + i * 2 + (side > 0), kind='brood', slit=0.55, glow=2, hang=1.45)
+                K.organ(fid, part, pos, hang, fwd=(1, 0, 0), inv='brood_sacs', what='brood sac, %.1f across, birth slit' % (2 * r),
+                        note='brood sac on the lower flank: the spore swarms grow in it and are born through the slit', aperture=(2.0, 0.0))
+                bay_dirs[fid] = tuple(hang)
+                K.mass('Brood sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac',
+                       note='bulging out and down from the lower flank')
 
     # ---------------- siphons (attitude) ----------------
     for side in (1, -1):
@@ -390,11 +414,16 @@ def build(K):
             sv = tang.cross(d).normalized()
             env = math.sin(math.pi * min(1.0, f * 1.15)) ** 0.5
             if grown:
-                hgt = (0.12 + 0.24 * env) * (1 + 0.12 * math.sin(x * 2.3 + side))
-                w = 0.64 * (0.65 + 0.35 * env)
-                tip = b + d * hgt + sv * 0.02 * math.sin(x * 3.1)
-                rings.append([b - sv * w / 2, b + d * hgt * 0.55 - sv * w * 0.36, tip - sv * 0.10, tip + sv * 0.10, b + d * hgt * 0.55 + sv * w * 0.36, b + sv * w / 2])
-                edge.append(tip - d * 0.015)
+                # Issue 3551 r2: crisply segmented shingled armored flank shoulder-chine plates framing
+                # dorsal carapace above and the reshaped hull-hugging armored brood pods below.
+                seg_p = ((x + 10.5) / 1.48) % 1.0
+                # Asymmetric sawtooth plate overlap: sharp notch drop at aft edge, rising bevel lip toward fore.
+                notch = 0.52 + 0.62 * (seg_p ** 0.65) * (1.0 - max(0.0, (seg_p - 0.86) / 0.14))
+                hgt = (0.12 + 0.30 * env) * notch
+                w = 0.62 * (0.62 + 0.38 * env) * (0.86 + 0.22 * notch)
+                tip = b + d * hgt + sv * 0.015 * math.sin(x * 3.1)
+                rings.append([b - sv * w / 2, b + d * hgt * 0.72 - sv * w * 0.36, tip - sv * 0.09, tip + sv * 0.09, b + d * hgt * 0.72 + sv * w * 0.36, b + sv * w / 2])
+                edge.append(tip - d * 0.010)
             else:
                 hgt = (0.12 + 0.5 * env) * (1 + 0.15 * math.sin(x * 2.3 + side))
                 w = 0.34 * (0.6 + 0.4 * env)
@@ -429,6 +458,24 @@ def build(K):
             o = len(V); V.extend(vv); F.extend([tuple(q + o for q in f) for f in ff])
         hf = K.hull_detail('head_folds_%s' % ('p' if side > 0 else 's'), (V, F), 'carapace' if grown else ('flesh2' if side > 0 else 'flesh'), inv='head_folds', kind='welt', subs=['welt'])
         K.mass('Head folds (%s)' % ('port' if side > 0 else 'starboard'), hf, 'flesh folds', note='fold rolls running back over the head')
+    if grown:
+        # Armored prow brow-crests sweeping back above the twin open maws (issue 3551: the old mid-back
+        # dorsal crown socket loop is removed along with the upright plant-tuft).
+        CV, CF = [], []
+        for bi, (bx, bw, bh) in enumerate(((11.05, 0.42, 0.24), (10.35, 0.46, 0.26), (9.68, 0.44, 0.22))):
+            bpts, bnrms, bws, bhs = [], [], [], []
+            for j in range(25):
+                f_b = (j - 12) / 12.0
+                th_b = math.pi / 2 - f_b * 1.18
+                x_b = bx - 0.32 * (f_b * f_b)
+                p_, n_ = K.hpt(x_b, th_b, out=-0.04)
+                bpts.append(p_); bnrms.append(n_)
+                env_b = math.cos(math.pi * 0.46 * f_b) ** 0.65
+                bws.append(bw * env_b)
+                bhs.append(bh * env_b * (1.0 + 0.16 * math.cos(6.0 * f_b)))
+            vv, ff = HP.welt(bpts, bnrms, bws, bhs, n=7)
+            o_ = len(CV); CV.extend(vv); CF.extend([tuple(q + o_ for q in f_) for f_ in ff])
+        K.hull_detail('prow_and_crown_collars', (CV, CF), 'carapace', inv='head_folds', kind='welt', subs=['welt'])
     # pore fields: the head behind the mouths, round the vent crown
     for name, x0, x1, t0, t1, nper in (('head', 9.7, 11.3, -0.3, 1.45, 30), ('tail', -9.9, -8.7, -0.6, 1.5, 14)):
         V, F = [], []
@@ -493,6 +540,16 @@ def build(K):
         o = len(V); V.extend(vv); F.extend([tuple(q + o for q in f) for f in ff])
     K.hull_detail('tail_folds', (V, F), 'carapace' if grown else 'flesh2', inv='tail_folds', kind='welt', subs=['welt'])
 
+    # ---------------- dorsal carapace-rhythm spine row (issue 3551, Ryan Dec 10 Option B) ----------------
+    # Ship sheet owns its dorsal spine layout spec (RECIPE.md); under C1+A3b (grown),
+    # armour_variants.fuse_spines extrudes continuous shell-welded blades clear of B-1, B-2, and B-3 (R550).
+    if grown:
+        K.dorsal_spines = dict(
+            x_fore=9.0, x_aft=-7.6, peak_height=1.45, mode='fleet',
+            bow_ratio=0.58, aft_ratio=0.30, peak_at=0.28,
+            sweep_range=(0.95, 1.30), width_ratio=0.21, frac=0.48,
+        )
+
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin from behind the head to the tail, wrapping down both flanks to the keel (the kit's
     # default, Ryan Nov 20: "c10 needs the armor all around ... run it down low too"); broken only round the flank folds, the
@@ -534,7 +591,9 @@ def build(K):
     for i, x in enumerate(GLANDS):
         zb = _k.sec_at(HULL, x)[3]
         K.organ_room('spore_store_%d' % (i + 1), 'gland', (x, 0.0, zb + 0.62), (0.55, 0.42, 0.3), note='spore store over the gland below', seed=20 + i)
-    K.organ_room('tendril_muscle', 'organ', (1.7, 0.0, 1.0), (0.7, 0.6, 0.35), note='the crown\'s root muscle', seed=30)
+    K.organ_room('tendril_muscle', 'organ', (2.55, 0.0, -1.20) if grown else (1.7, 0.0, 1.0),
+                 (0.55, 0.42, 0.22) if grown else (0.7, 0.6, 0.35),
+                 note='the ventral grappling socket\'s root muscle' if grown else 'the crown\'s root muscle', seed=30)
     K.organ_room('heart_vat', 'vat', (0.1, 0.0, -0.05), (1.15, 0.9, 0.75), note='the heart vat: the core (hp_core), lit bile-green', seed=31)
     K.organ_room('gut_aft', 'gut', (-2.9, 0.0, 0.35), (1.6, 0.95, 0.65), note='the second stomach', seed=32)
     K.organ_room('regrowth_aft_p', 'organ', (-5.0, 0.52, 0.6), (0.55, 0.3, 0.28), note='regrowth tissue', seed=33)
@@ -558,28 +617,26 @@ def build(K):
     # nine breach anchors (Bio-titan base 8, Chorus +1 on the big ones): prow 3, mid 3, engine 3, alternating sides, next to the sacs
     for i, (x, th, sec, side) in enumerate(((9.6, -0.35, 'prow', 1), (8.0, -0.45, 'prow', -1), (6.6, 0.95, 'prow', 1),
                                             (2.9, -0.15, 'mid', -1), (-1.0, -0.2, 'mid', 1), (-2.2, 0.85, 'mid', -1),
-                                            (-4.9, -0.1, 'eng', 1), (-7.0, 0.55, 'eng', -1), (-8.9, -0.45, 'eng', 1))):
+                                            (-4.9, -0.1, 'eng', 1), (-6.6, 0.45, 'eng', -1), (-8.5, -0.20, 'eng', 1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide beside a sac or the trim')
-    for i, (x, th, side) in enumerate(((8.6, -0.45, 1), (8.6, -0.45, -1), (-7.4, 0.55, 1), (-7.4, 0.55, -1))):
-        pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-        K.point('rcs', 'hp_rcs_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
-    # launch mouths (hangar 3): each brood sac's birth slit, on its skin, launching along the sac's hang (out and down)
+    K.rcs_from_thrusters()
+    # launch mouths (hangar 3): each brood pod's birth slit, on its skin, launching along its hooded exit axis
     for i, (x, r, th) in enumerate(SACS):
         for side in (1, -1):
             fid = 'B%d%s' % (i + 1, 'p' if side > 0 else 's')
             ob = _bpy.data.objects['%s_body_maw' % fid]
             vs = [ob.matrix_world @ v.co for v in ob.data.vertices]
             c = sum(vs, Vector()) / len(vs); q = min(vs, key=lambda v: (v - c).length)
-            pos, nrm = K.hpt(x, side_th(th, side), out=-0.05)
-            hang = (Vector(nrm) * 0.7 + Vector((0, 0, -0.9))).normalized()
-            K.point('bay', 'hp_bay_%d' % (2 * i + (side < 0)), tuple(q), side='port' if side > 0 else 'stbd', note='brood sac birth slit', dir=tuple(hang))
+            K.point('bay', 'hp_bay_%d' % (2 * i + (side < 0)), tuple(q), side='port' if side > 0 else 'stbd', note='brood pod birth slit', dir=bay_dirs[fid])
     # boarding origins (export7: one port, one starboard on the mid hull): where the boarding tendrils' parties leave the body
     for i, side in enumerate((1, -1)):
         pos, nrm = K.hpt(2.0, side_th(0.35, side), out=0.02)
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    K.change('Issue 3551 (Ryan Dec 10, Option B): removed the upright 13-tendril dorsal plant-tuft and dorsal crown socket collar, relocated T1 (boarding tendrils) to a compact armored ventral grappling socket at x=2.55, and added continuous shell-welded carapace-plate-aligned dorsal blades clear of B-1, B-2, and B-3',
+             'Ryan, Dec 10 2026: the upright dorsal plant-tuft read as odd in space; Option B moves T1 into a compact armored ventral socket and grows a clean, predatory carapace-rhythm dorsal spine row directly out of the shell (R550).')
     K.change('Armour almost everywhere: the armadillo bands run from behind the head (x 9.6) to the tail (x -8.6) and down both flanks to the keel (the kit default plates.WRAP); the fused belly clusters removed (the belly is banded); the head folds shortened to the head, the head pores, the scar and the tail folds moved clear of the bands',
              'Ryan, Nov 20 4:18 PM CT, on run C: "c10 needs the armor all around, it randomly stops near the top of the spine? run it down low too. we should cover the chorus ships in armor almost everywhere"')
     K.change('The C13 round G look on the shared kit: lumpy swellings grown into the skin behind the head (body.field), armadillo bands of grown '

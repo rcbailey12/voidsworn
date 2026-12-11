@@ -434,6 +434,17 @@ render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shado
 """ + COMMON + WEAPON_MASKS.SPRITE + ("\nconst int SPR_NOVA_LEGACY = %d;\n" % SPR_NOVA_LEGACY) + """
 uniform float gate = 1.0;
 uniform bool hit_vent = false; // only the hull-local hit pool, never the death jet
+uniform float throat_mode = 0.0; // issue 3140: 1.0 for recessed faction-matched engine throat glow
+uniform float throat_burn = 0.0; // 0 parked banked interior -> 1 full cruise drive heart
+uniform float throat_style = 0.0; // 0 Sunward, 1 Meridian rect, 2 Hullbreaker soot-rimmed, 3 Chorus bio vent, 4 Glasswright optic, 5 Eclipse violet ring
+uniform float throat_aspect = 1.0; // physical nozzle width/height ratio from hp_eng extras
+uniform vec3 throat_deep = vec3(0.42, 0.09, 0.015);
+uniform vec3 throat_mid = vec3(0.96, 0.34, 0.05);
+uniform vec3 throat_hot = vec3(1.0, 0.62, 0.16);
+uniform vec3 throat_burn_col = vec3(1.0, 0.92, 0.72);
+uniform vec3 throat_base = vec3(0.05, 0.025, 0.015);
+uniform sampler2D throat_atlas : filter_linear, repeat_disable;
+uniform sampler2D throat_thick : filter_linear, repeat_disable;
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
@@ -487,6 +498,7 @@ void vertex() {
 		// grown to the floor dims as it grows, but by less than its area (pops and bolts get f times their light, the rest
 		// f^0.8), so distant and small effects read brighter without blowing out. Smoke, soot and gas have no floor (no haze).
 		float flo = 0.0;
+		bool throat_no_spin = false;
 		if (k == 24) { flo = %.1f; }
 		else if (k == 25 || k == 26) { flo = 24.0; }
 		else if (k == 0 || k == 17) { flo = %.1f; }
@@ -498,7 +510,7 @@ void vertex() {
 		else if (k == 1) { flo = 8.0; }
 		else if (k == 22) { flo = 6.0; }
 		else if (k == 19 || k == 21 || k == 38) { flo = 4.5; }
-		else if (k == 4 || k == 11) { flo = 3.0; }
+		else if (k == 4 || k == 11) { flo = throat_mode > 0.5 ? 2.0 : 3.0; throat_no_spin = throat_mode > 0.5 && throat_style > 0.5; }
 		if (wet_drop) { flo = 3.0; }
 		bool own = fpx > flo;
 		bool glob = k == 15 || k == 39; // Bio globs and acid droplets have the same vertex motion and floor response.
@@ -539,8 +551,9 @@ void vertex() {
 				q = dx * VERTEX.x * stretch + dy * VERTEX.y * (k == 37 ? 0.78 : 1.0);
 			}
 		} else {
-			float cs = cos(ang);
-			float sn = sin(ang);
+			float spin_a = throat_no_spin ? 0.0 : ang;
+			float cs = cos(spin_a);
+			float sn = sin(spin_a);
 			q = vec2(cs * VERTEX.x - sn * VERTEX.y, sn * VERTEX.x + cs * VERTEX.y);
 		}
 		vp.xy += q * size;
@@ -640,7 +653,85 @@ void fragment() {
 		// the white centre can never add up to a general flash at the close cameras (60 and 26) with many engines on screen
 		float fl = flick(0.95 + 0.05 * vnoise(vec2(scene_t * 31.0, seed * 9.0)), scene_t, seed);
 		if (k == 11) { fl *= mix(cough(scene_t, seed), 0.7, fx_calm); }
-		add = (vCol.rgb * exp(-r * r * 4.0) + mix(vec3(1.0), vCol.rgb, 0.12) * exp(-r * r * 14.0) * 1.6) * I * fl;
+		vec3 std_add = (vCol.rgb * exp(-r * r * 4.0) + mix(vec3(1.0), vCol.rgb, 0.12) * exp(-r * r * 14.0) * 1.6) * I * fl;
+		if (throat_mode > 0.5) {
+			// Issue 3140 (RULEBOOK 6.9a): 6-faction recessed engine interior sampled from the RTX 5080 Cycles-baked
+			// lw_muzzle_heat atlas, shaped to each faction's physical nozzle geometry and canon palette.
+			int ts = int(throat_style + 0.5);
+			float asp = clamp(throat_aspect, 0.45, 3.0);
+			vec2 sp = p;
+			if (ts == 1) {
+				sp = asp >= 1.0 ? vec2(p.x, p.y * asp) : vec2(p.x / asp, p.y);
+			}
+			float bio_breath = (ts == 3) ? (0.88 + 0.12 * sin(scene_t * 3.4 + seed * 6.2831853)) : 1.0;
+			vec2 tuv = clamp(sp * (0.28 / bio_breath) + 0.5, vec2(0.01), vec2(0.99));
+			float f_phase = fract(scene_t * mix(0.14, 0.55, throat_burn) + seed) * 15.0;
+			float fi0 = floor(f_phase);
+			float fi1 = mod(fi0 + 1.0, 16.0);
+			vec2 uv0 = (vec2(mod(fi0, 4.0), floor(fi0 / 4.0)) + tuv) * 0.25;
+			vec2 uv1 = (vec2(mod(fi1, 4.0), floor(fi1 / 4.0)) + tuv) * 0.25;
+			float fb = fract(f_phase);
+			vec4 ta = mix(texture(throat_atlas, uv0), texture(throat_atlas, uv1), fb);
+			vec4 th = mix(texture(throat_thick, uv0), texture(throat_thick, uv1), fb);
+			float body = ta.a;
+			float core_heat = clamp(th.r * 1.45 + ta.r * 0.35, 0.0, 1.0) * body;
+			float liner_heat = clamp(th.g * 0.90 + th.b * 0.45, 0.0, 1.0) * body;
+			vec3 hot_col = mix(throat_hot, throat_burn_col, throat_burn);
+			if (ts == 1) {
+				// Meridian Directorate: crisp rectangular/slotted naval drive bell, cool blue-white core -> pale cyan lip.
+				vec2 half_box = asp >= 1.0 ? vec2(0.62, 0.62 / asp) : vec2(0.62 * asp, 0.62);
+				float box_d = length(max(abs(p) - half_box, vec2(0.0)));
+				float slot_mask = (1.0 - smoothstep(0.04, 0.24, box_d));
+				float lip_band = (1.0 - smoothstep(0.08, 0.24, box_d)) * smoothstep(0.0, 0.14, box_d) * body;
+				vec3 core_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (lip_band * 0.72 + liner_heat * mix(0.80, 1.25, throat_burn)) + hot_col * (core_heat * mix(1.05, 1.95, throat_burn));
+				alpha = clamp(slot_mask * body * 0.24 * (1.0 - throat_burn * 0.45), 0.0, 0.32);
+				base = throat_base;
+				add = core_lit * slot_mask * I * fl;
+			} else if (ts == 2) {
+				// Ashfall Hullbreakers: hot-orange/amber recessed industrial throat -> darkened soot-rimmed nozzle lip.
+				float soot_rim = smoothstep(0.48, 0.88, r) * body;
+				vec3 industrial = throat_deep * (liner_heat * 0.95) + throat_mid * (liner_heat * mix(0.95, 1.45, throat_burn)) + hot_col * (core_heat * mix(0.90, 1.85, throat_burn));
+				alpha = clamp((body * 0.38 + soot_rim * 0.32) * (1.0 - throat_burn * 0.35), 0.0, 0.58);
+				base = throat_base;
+				add = industrial * (1.0 - soot_rim * 0.42) * I * fl;
+			} else if (ts == 3) {
+				// Chorus: organic peristaltic siphon vent (zero metal), bioluminescent amber-lime recessed organ glow.
+				float organ = clamp(liner_heat * 0.85 + core_heat * 0.95, 0.0, 1.2) * bio_breath;
+				vec3 bio_lit = throat_deep * (liner_heat * 0.80) + throat_mid * (organ * mix(0.85, 1.35, throat_burn)) + hot_col * (core_heat * mix(0.80, 1.65, throat_burn) * bio_breath);
+				alpha = clamp(body * 0.42 * (1.0 - throat_burn * 0.35), 0.0, 0.48);
+				base = throat_base;
+				add = bio_lit * I * fl;
+			} else if (ts == 4) {
+				// Glasswrights: faceted kiln-focus optical emitter ring, warm gold-white / cyan-prismatic focus core, zero soot.
+				float fd = (r - 0.52) / 0.14;
+				float focus_ring = exp(-(fd * fd)) * body;
+				vec3 optic_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (focus_ring * mix(0.95, 1.45, throat_burn) + liner_heat * 0.55) + hot_col * (core_heat * mix(1.05, 1.90, throat_burn));
+				alpha = 0.0;
+				base = throat_base;
+				add = optic_lit * I * fl;
+			} else if (ts == 5) {
+				// Eclipse: dark monolithic shade disc ringed by pure violet corona only (R372: zero orange, zero green).
+				float shade_disc = (1.0 - smoothstep(0.42, 0.56, r)) * body;
+				float ed = (r - 0.64) / 0.11;
+				float ec_ring = exp(-(ed * ed)) * body;
+				float id = (r - 0.52) / 0.08;
+				float inner_lip = exp(-(id * id)) * liner_heat;
+				vec3 ec_lit = throat_deep * (liner_heat * 0.55 * (1.0 - shade_disc * 0.82)) + throat_mid * (ec_ring * mix(1.05, 1.65, throat_burn)) + hot_col * ((ec_ring * 0.72 + inner_lip * 0.45) * mix(0.90, 1.75, throat_burn));
+				alpha = clamp(shade_disc * 0.78 * (1.0 - throat_burn * 0.18), 0.0, 0.82);
+				base = throat_base;
+				add = ec_lit * I * fl;
+			} else {
+				// Sunward Crusade (ts == 0): banked deep-amber coal bed -> white-gold furnace heart.
+				vec3 deep_coal = throat_deep;
+				vec3 ember_liner = throat_mid;
+				vec3 furnace = deep_coal * (liner_heat * 0.85) + ember_liner * (liner_heat * mix(0.85, 1.35, throat_burn)) + hot_col * (core_heat * mix(0.95, 1.85, throat_burn));
+				alpha = clamp(body * 0.36 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
+				base = throat_base;
+				add = furnace * I * fl;
+			}
+		} else {
+			add = std_add;
+		}
 	} else if (k == 5) {
 		float f = (1.0 - t) * (1.0 - t) * I;
 		add = vec3(1.0, 0.6, 0.25) * exp(-r * r * 6.0) * f + vec3(exp(-r * r * 30.0)) * f + vec3(1.0, 0.7, 0.4) * star * f * 0.6;
@@ -732,7 +823,8 @@ void fragment() {
 	add *= win * win;
 #ifdef SOFT
 	float scene_z = -scene_view_pos(SCREEN_UV, INV_PROJECTION_MATRIX).z;
-	float soft = clamp((scene_z - vDepth) / 0.6, 0.0, 1.0);
+	float soft = clamp((scene_z - vDepth) / mix(0.6, 0.08, throat_mode), 0.0, 1.0);
+	soft = mix(soft, max(soft, 0.38), throat_mode);
 	add *= soft;
 	alpha *= soft;
 #endif
@@ -741,20 +833,36 @@ void fragment() {
 }
 """
 
-# Issue 2048: layered faction idle motion pieces (fx/fx_idle.gd, off by default until Ryan picks).
-# One draw call per ship: each spot packs Layer 0 (emitter anchor/core) and Layer 1 (faction motion piece),
-# aligned to the hull normal in view space, using a smooth sin(PI * t) comfort envelope (zero hard peak).
-# style: 0 Hegemony radar sweep, 1 Crusade furnace breath, 2 Hullbreaker smelter flicker,
-#        3 Glasswright optic shimmer, 4 Eclipse violet corona pulse, 5 Chorus bio-sac swell.
+# Issue 3157 (was 2048): faction running lights for ship idle motion (fx/fx_idle.gd), on by default (Ryan Dec 7 2026).
+# One draw call per ship: each lamp packs Layer 0 (hot core) and Layer 1 (soft halo),
+# aligned to the hull normal in view space, sampled from authored RTX 5080 Cycles atlases (RULEBOOK 6.9a),
+# using a smooth sin(PI * t) comfort envelope (zero hard peak).
+# style: 0 Directorate strobe, 1 Sunward furnace beacon, 2 Hullbreaker work lamp,
+#        3 Glasswright prism glint, 4 Eclipse null lamp, 5 Chorus flank glow.
 const IDLE_MOTION := """
 shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float gate = 1.0;
+// Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for running-light cores, halos, beacons and rings.
+uniform sampler2D lamp_atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D lamp_thick : filter_linear, repeat_disable;
+uniform sampler2D heat_atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D ring_atlas : source_color, filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
 varying vec4 vInfo;
 varying vec4 vStyle;
+vec4 idle_tile(sampler2D tex, vec2 tile, vec2 local_uv) {
+	if (local_uv.x < 0.0 || local_uv.x > 1.0 || local_uv.y < 0.0 || local_uv.y > 1.0) {
+		return vec4(0.0);
+	}
+	vec2 pad = clamp(local_uv, vec2(0.015), vec2(0.985));
+	return texture(tex, (tile + pad) * 0.25);
+}
+float idle_luma(vec4 c) {
+	return max(max(c.r, c.g), c.b) * c.a;
+}
 void vertex() {
 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
 	float a = scene_t - a0.w;
@@ -808,103 +916,74 @@ void fragment() {
 	float env = sin(3.14159265 * t) * I;
 	float ang = atan(p.y, p.x);
 	vec3 add = vec3(0.0);
+	// Issue 3157 (RULEBOOK 6.9a): running lights sampled from authored Cycles optical atlases. Layer 0 is the lamp's
+	// hot core, layer 1 its soft halo; each faction samples its own optical profile so the lights read as that fleet's
+	// fittings, never as an untextured analytic blob.
+	vec2 uv_core = p * 0.44 + 0.5;
+	vec4 core_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), uv_core);
+	vec4 core_t = idle_tile(lamp_thick, vec2(0.0, 0.0), uv_core);
+	float core = clamp(idle_luma(core_c) * 0.72 + core_t.r * core_c.a * 0.48, 0.0, 1.0);
+	vec2 uv_halo = p * 0.18 + 0.5;
+	vec4 halo_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), uv_halo);
+	vec4 halo_t = idle_tile(lamp_thick, vec2(1.0, 0.0), p * 0.24 + 0.5);
+	float halo = clamp(idle_luma(halo_c) * 0.70 + halo_t.b * halo_t.a * 0.30, 0.0, 1.0);
+	vec3 hot = mix(vCol.rgb, vec3(1.0), 0.55);
 	if (st == 0) {
-		// Hegemony radar sweep: Layer 0 sensor beacon + range tick; Layer 1 rotating directional sweep cone.
-		if (layer < 0.5) {
-			float pip = exp(-r * r * 16.0) * 1.15;
-			float rd0 = (r - 0.52) / 0.075;
-			float ring = exp(-rd0 * rd0) * 0.55;
-			add = (vCol.rgb * (pip + ring) + vec3(0.85, 0.95, 1.0) * pip * 0.35) * env;
-		} else {
-			if (still > 0.5) {
-				float rds = (r - 0.68) / 0.08;
-				float steady_ring = exp(-rds * rds) * 0.65 + exp(-r * r * 5.0) * 0.30;
-				add = vCol.rgb * steady_ring * env;
-			} else {
-				float sweep_a = scene_t * 1.8 + slot * 6.2831853;
-				float da = mod(sweep_a - ang + 6.2831853, 6.2831853);
-				float cone = exp(-da * 2.4) * smoothstep(0.08, 0.25, r) * (1.0 - smoothstep(0.65, 1.0, r));
-				float lead = exp(-da * 14.0) * smoothstep(0.10, 0.85, r) * (1.0 - smoothstep(0.85, 1.0, r));
-				float rdt = (r - 0.72) / 0.055;
-				float ticks = exp(-rdt * rdt) * (0.35 + 0.65 * cone);
-				add = (vCol.rgb * (cone * 0.85 + ticks * 0.50) + vec3(0.82, 0.94, 1.0) * lead * 0.75) * env;
-			}
-		}
+		// Meridian Directorate navigation strobe: a crisp white-blue optical point with a thin level lens glint.
+		vec4 gl_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 0.14, 0.5 + p.y * 1.45));
+		float glint = idle_luma(gl_c);
+		add = layer < 0.5 ? (hot * core * 1.3) * env : (vCol.rgb * (halo * 0.35 + glint * 0.65)) * env;
 	} else if (st == 1) {
-		// Sunward Crusade furnace-vent ember breath: Layer 0 glowing louver grate; Layer 1 rising ember shimmer.
-		if (layer < 0.5) {
-			float ribs = 0.55 + 0.45 * cos(p.x * 16.0 + seed * 6.0);
-			float bed = exp(-r * r * 4.5) * ribs;
-			vec3 warm = mix(vCol.rgb, vec3(1.0, 0.86, 0.62), bed * 0.45);
-			add = warm * bed * 1.15 * env;
-		} else {
-			float rise = p.y - (t - 0.35) * 0.75;
-			float n = fbm(vec2(p.x * 3.0 + seed * 9.0, rise * 2.6 - scene_t * 0.55));
-			float plume = exp(-p.x * p.x * 4.8) * exp(-rise * rise * 2.4) * (0.45 + 0.85 * n);
-			float mote = pow(clamp(fbm(vec2(p.x * 9.0 + seed * 13.0, p.y * 9.0 - t * 3.2)), 0.0, 1.0), 4.0) * (1.0 - r);
-			add = (vCol.rgb * plume * 0.95 + mix(vCol.rgb, vec3(1.0, 0.92, 0.75), 0.5) * mote * 1.6) * env;
-		}
+		// Sunward furnace beacon: warm round Cycles ember lamp from heat_atlas, amber optical halo.
+		vec2 uv_f = p * 0.32 + 0.5;
+		vec4 f0 = idle_tile(heat_atlas, vec2(0.0, 0.0), uv_f);
+		vec4 f1 = idle_tile(heat_atlas, vec2(1.0, 0.0), uv_f);
+		float fb = 0.5 + 0.5 * sin(scene_t * 1.4 + seed * 6.2831853);
+		vec4 fc = mix(f0, f1, fb);
+		float f_core = clamp(idle_luma(fc) * 0.85 + core * 0.35, 0.0, 1.0);
+		vec3 warm = mix(vCol.rgb, vec3(1.0, 0.86, 0.62), 0.5);
+		add = layer < 0.5 ? (warm * f_core * 1.25) * env : (vCol.rgb * (halo * 0.40 + fc.a * 0.18)) * env;
 	} else if (st == 2) {
-		// Ashfall Hullbreakers smelter flicker: Layer 0 rough slag mouth; Layer 1 turbulent heat-haze + ash flecks.
-		if (layer < 0.5) {
-			float n = fbm(p * 3.2 + vec2(seed * 11.0, scene_t * 1.1));
-			float core = exp(-r * r * 5.2) * (0.60 + 0.75 * n);
-			add = vCol.rgb * core * 1.2 * env;
-		} else {
-			float n = fbm(vec2(p.x * 3.8 + seed * 7.0, p.y * 3.4 - t * 2.4));
-			float haze = exp(-r * r * 2.6) * smoothstep(0.28, 0.82, n);
-			float fleck = pow(clamp(fbm(vec2(p.x * 10.0 - seed * 5.0, p.y * 10.0 - t * 3.6)), 0.0, 1.0), 5.0) * (1.0 - r);
-			add = (vCol.rgb * haze * 0.9 + mix(vCol.rgb, vec3(1.0, 0.65, 0.30), 0.45) * fleck * 1.8) * env;
-		}
+		// Hullbreaker work lamp: rough sputtering lamp cycling across irregular baked heat_atlas frames.
+		vec2 uv_w = p * 0.30 + 0.5;
+		float sp_ph = fract(scene_t * 0.42 + seed * 3.17) * 4.0;
+		float fi0 = floor(sp_ph);
+		float fi1 = mod(fi0 + 1.0, 4.0);
+		vec4 w0 = idle_tile(heat_atlas, vec2(fi0, 1.0), uv_w);
+		vec4 w1 = idle_tile(heat_atlas, vec2(fi1, 1.0), uv_w);
+		vec4 wc = mix(w0, w1, fract(sp_ph));
+		float sp = 0.62 + 0.52 * idle_luma(idle_tile(heat_atlas, vec2(fi0, 2.0), vec2(0.5 + 0.12 * sin(scene_t * 1.9 + seed * 9.0), 0.5)));
+		float w_core = clamp(idle_luma(wc) * 0.78 + core * 0.40, 0.0, 1.0);
+		add = layer < 0.5 ? (hot * w_core * 1.2 * sp) * env : (vCol.rgb * (halo * 0.36 + wc.a * 0.14) * sp) * env;
 	} else if (st == 3) {
-		// Glasswrights optic shimmer: Layer 0 faceted crystal star; Layer 1 pale rainbow dispersion halo.
-		if (layer < 0.5) {
-			float s4 = exp(-abs(p.x) * 18.0) * exp(-abs(p.y) * 2.8) + exp(-abs(p.y) * 18.0) * exp(-abs(p.x) * 2.8);
-			vec2 dp = vec2(p.x + p.y, p.x - p.y) * 0.7071;
-			float s45 = exp(-abs(dp.x) * 22.0) * exp(-abs(dp.y) * 3.5) + exp(-abs(dp.y) * 22.0) * exp(-abs(dp.x) * 3.5);
-			float core = exp(-r * r * 14.0);
-			add = mix(vCol.rgb, vec3(1.0), 0.45) * (core * 1.1 + s4 * 0.7 + s45 * 0.45) * env;
-		} else {
-			float hue = fract(ang / 6.2831853 + r * 0.65 + t * 0.45 + seed);
-			vec3 prism = clamp(abs(fract(hue + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-			vec3 pale = mix(vCol.rgb, mix(vec3(0.95), prism, 0.42), 0.55);
-			float bnd = (r - mix(0.22, 0.76, t)) / 0.16;
-			float band = exp(-bnd * bnd);
-			float glint = (0.65 + 0.35 * cos(ang * 6.0 + seed * 12.0)) * band;
-			add = pale * (glint * 0.85 + exp(-r * r * 3.5) * 0.25) * env;
-		}
+		// Glasswright prism glint: four-point crossed optical diffraction star from lamp_atlas, pale rainbow halo.
+		float sx = idle_luma(idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 0.18, 0.5 + p.y * 1.25)));
+		float sy = idle_luma(idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 1.25, 0.5 + p.y * 0.18)));
+		float s4 = clamp(sx + sy, 0.0, 1.2);
+		float hue = fract(ang / 6.2831853 + r * 0.6 + seed);
+		vec3 prism = clamp(abs(fract(hue + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+		vec3 pale = mix(vCol.rgb, mix(vec3(0.95), prism, 0.42), 0.5);
+		add = layer < 0.5 ? (hot * (core * 1.1 + s4 * 0.75)) * env : (pale * halo * 0.42) * env;
 	} else if (st == 4) {
-		// Eclipse corona pulse (R372 all violet, zero green/orange): Layer 0 violet null ring; Layer 1 twisting violet arcs.
+		// Eclipse null lamp (R372 all violet): a dim violet optical point inside a thin dark-violet baked ring.
 		vec3 v_deep = vec3(vCol.r * 0.72, vCol.g * 0.45, max(vCol.b, vCol.r * 1.15));
 		vec3 v_pale = mix(vCol.rgb, vec3(0.86, 0.74, 1.0), 0.45);
-		if (layer < 0.5) {
-			float rde = (r - 0.38) / 0.16;
-			float ring = exp(-rde * rde) * 0.95;
-			float inner = exp(-r * r * 9.0) * 0.55;
-			add = (v_deep * ring + v_pale * inner) * env;
-		} else {
-			float n = fbm(p * 2.8 + vec2(scene_t * 0.35 + seed * 9.0, -scene_t * 0.25));
-			float rda = (r - 0.62 - (n - 0.5) * 0.22) / 0.12;
-			float arc_band = exp(-rda * rda);
-			float cw = 0.5 + 0.5 * sin(ang * 3.0 + r * 5.0 - scene_t * 1.4 + seed * 11.0);
-			float curl = cw * cw;
-			add = mix(v_deep, v_pale, curl) * (arc_band * (0.45 + 0.75 * curl) + exp(-r * r * 3.0) * 0.20) * env;
-		}
+		vec2 uv_ring = p * 0.36 + 0.5;
+		vec4 r0 = idle_tile(ring_atlas, vec2(1.0, 1.0), uv_ring);
+		vec4 r1 = idle_tile(ring_atlas, vec2(2.0, 1.0), uv_ring);
+		float ring = idle_luma(mix(r0, r1, t * 0.65));
+		add = layer < 0.5 ? (v_pale * core * 1.1) * env : (v_deep * (ring * 0.62 + halo * 0.15)) * env;
 	} else {
-		// Chorus spore-sac swell: Layer 0 pulsing bioluminescent sac; Layer 1 branching veins & spore motes (no metal sparks).
-		if (layer < 0.5) {
-			float n = fbm(p * 2.6 + vec2(seed * 8.0, t * 0.8));
-			float sac = 1.0 - smoothstep(0.35, 0.82, r + (n - 0.5) * 0.28);
-			float heart = exp(-r * r * 8.5);
-			float rdw = (r - 0.54 + (n - 0.5) * 0.14) / 0.11;
-			float wall = exp(-rdw * rdw);
-			add = vCol.rgb * (heart * 0.95 + wall * 0.60 + sac * 0.22) * env;
-		} else {
-			float vein_n = 1.0 - abs(fbm(p * 4.2 + vec2(seed * 13.0, -t * 0.6)) * 2.0 - 1.0);
-			float veins = pow(clamp(vein_n, 0.0, 1.0), 5.0) * (1.0 - smoothstep(0.35, 0.95, r));
-			float spores = pow(clamp(fbm(p * 9.5 + vec2(-seed * 7.0, t * 1.4)), 0.0, 1.0), 5.0) * (1.0 - r);
-			add = vCol.rgb * (veins * 1.15 + spores * 1.35 + exp(-r * r * 3.2) * 0.25) * env;
-		}
+		// Chorus flank glow: a soft living lamp (no white-hot core), the halo veined from baked organic filaments.
+		float ca = cos(seed * 6.2831853 + t * 0.35);
+		float sa = sin(seed * 6.2831853 + t * 0.35);
+		vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+		vec2 uv_v = rp * 0.34 + 0.5;
+		vec4 v0 = idle_tile(lamp_atlas, vec2(0.0, 2.0), uv_v);
+		vec4 v1 = idle_tile(lamp_atlas, vec2(1.0, 2.0), uv_v);
+		float veins = clamp(idle_luma(mix(v0, v1, t)), 0.0, 1.0);
+		float soft = idle_luma(idle_tile(lamp_atlas, vec2(1.0, 0.0), p * 0.26 + 0.5));
+		add = layer < 0.5 ? (vCol.rgb * soft * 1.1) * env : (vCol.rgb * (halo * 0.28 + veins * 0.58)) * env;
 	}
 	float win = 1.0 - r * r;
 	add *= win * win;
@@ -1332,6 +1411,8 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 """ + COMMON + """
 uniform float gate = 1.0;
 uniform sampler2D kit_flow : filter_linear, repeat_enable;
+uniform sampler2D plume_atlas : filter_linear, repeat_disable;
+uniform sampler2D plume_thick : filter_linear, repeat_disable;
 #ifdef NULL_LANCE
 uniform vec3 eclipse_sheath;
 uniform vec3 eclipse_core;
@@ -1562,7 +1643,32 @@ void fragment() {
 			}
 			float sputter = k == 3 ? mix(cough(scene_t - s * 0.2, seed), 0.8, fx_calm) : 1.0;
 			float plume_end = 1.0 - smoothstep(0.72, 1.0, s);
-			colour = (core_col * inner_core * 1.65 + tint * mid_stream * (0.75 + 0.45 * flow_fast) + wash_col * outer_wash * 0.95) * sputter * plume_end;
+			if (pstyle == 0) {
+				// Issue 3140 (RULEBOOK 6.9a): Sunward forged-iron combustion plume sampled from the RTX 5080 Mantaflow
+				// exhaust flipbook (hot white-gold core -> molten forge-orange sheath -> ember-red taper -> cooling soot tip).
+				vec2 puv = vec2(0.5 + vSide * 0.065, mix(0.525, 0.865, s));
+				float pf = fract(scene_t * mix(2.2, 4.4, clamp(tk * 0.65, 0.0, 1.0)) + seed) * 7.0;
+				float p0 = floor(pf);
+				float p1 = mod(p0 + 1.0, 8.0);
+				vec2 pv0 = (vec2(mod(p0, 4.0), floor(p0 / 4.0)) + puv) * 0.25;
+				vec2 pv1 = (vec2(mod(p1, 4.0), floor(p1 / 4.0)) + puv) * 0.25;
+				float pb = fract(pf);
+				vec4 pa = mix(texture(plume_atlas, pv0), texture(plume_atlas, pv1), pb);
+				vec4 pt = mix(texture(plume_thick, pv0), texture(plume_thick, pv1), pb);
+				float jet_body = pa.a * smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.74, 1.0, s));
+				float sun_core = clamp(pt.r * 3.8 + pa.r * pt.g * 0.85, 0.0, 1.4) * jet_body * (1.0 - smoothstep(0.18, 0.72, s)) * (0.78 + 0.52 * tk);
+				float sun_sheath = clamp(pt.g * 1.35, 0.0, 1.3) * jet_body * (0.68 + 0.42 * tk);
+				float sun_ember = clamp(pt.b * 1.45, 0.0, 1.2) * jet_body * (0.52 + 0.30 * tk);
+				float soot_tip = smoothstep(0.56, 0.96, s);
+				vec3 forge_orange = mix(tint, vec3(1.0, 0.44, 0.08), 0.52);
+				vec3 ember_red = mix(wash_col, vec3(0.68, 0.13, 0.025), 0.55);
+				vec3 tip_soot = vec3(0.16, 0.04, 0.015);
+				vec3 sheath_col = mix(forge_orange, ember_red, smoothstep(0.22, 0.74, s));
+				vec3 outer_col = mix(ember_red, tip_soot, soot_tip);
+				colour = (core_col * sun_core * 1.65 + sheath_col * sun_sheath * 1.15 + outer_col * sun_ember * 0.95) * sputter;
+			} else {
+				colour = (core_col * inner_core * 1.65 + tint * mid_stream * (0.75 + 0.45 * flow_fast) + wash_col * outer_wash * 0.95) * sputter * plume_end;
+			}
 		} else if (k == 0 || k == 3) {
 			// One-shot light shafts and tethers keep the original ribbon profile and lifetime envelope.
 			float turbulence = fbm(vec2(s * 9.0 - age * 8.0, vSide * 3.0 + seed));
@@ -1622,6 +1728,8 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float jet_kind = 0.0;
+uniform sampler2D rcs_atlas : filter_linear, repeat_disable;
+uniform sampler2D rcs_thick : filter_linear, repeat_disable;
 instance uniform vec3 jet_dir = vec3(-1.0, 0.0, 0.0);
 instance uniform float jet_len = 1.6;
 instance uniform float w_root = 0.28;
@@ -1631,6 +1739,7 @@ instance uniform float alpha_k = 1.0;
 instance uniform float jet_seed = 0.0;
 instance uniform vec3 core_col = vec3(1.0, 0.96, 0.88);
 instance uniform vec3 wash_col = vec3(0.85, 0.9, 1.0);
+instance uniform float authored_gas = 0.0; // issue 3140: 1.0 for authored Mantaflow gas bore jets (Sunward twin-bore RCS)
 varying vec2 vUv;
 void vertex() {
 	vec3 origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -1650,7 +1759,9 @@ void vertex() {
 	} else {
 		float ext = jet_len;
 		if (kind == 0) {
-			ext = jet_len * (0.62 + 0.48 * smoothstep(0.0, 0.22, u)) * (1.0 - 0.14 * u);
+			float ext_std = jet_len * (0.62 + 0.48 * smoothstep(0.0, 0.22, u)) * (1.0 - 0.14 * u);
+			float ext_auth = jet_len * (0.72 + 0.34 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
+			ext = mix(ext_std, ext_auth, authored_gas);
 		} else if (kind == 1) {
 			ext = jet_len * 0.72;
 		} else {
@@ -1667,8 +1778,9 @@ void vertex() {
 		float px1 = max(px_world(1.0, depth, PROJECTION_MATRIX), frame_world(1.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y));
 		float w = w_root;
 		if (kind == 0) {
-			w = mix(w_root, w_tip * (1.0 + 0.32 * u), spow(s, 0.85));
-			w = max(w, mix(4.0, 9.5, s) * px1);
+			float w_std = max(mix(w_root, w_tip * (1.0 + 0.32 * u), spow(s, 0.85)), mix(4.0, 9.5, s) * px1);
+			float w_auth = max(mix(w_root, w_tip * (1.0 + 0.22 * u), spow(s, 0.90)), mix(2.4, 4.8, s) * px1);
+			w = mix(w_std, w_auth, authored_gas);
 		} else if (kind == 1) {
 			w = mix(w_root * 0.85, w_tip * 0.45, s);
 			w = max(w, 6.0 * px1);
@@ -1688,16 +1800,36 @@ void fragment() {
 	int kind = int(jet_kind + 0.5);
 	vec3 col = vec3(0.0);
 	if (kind == 0) {
-		// Short directional cone jet: hot nozzle core, soft turbulent conical wash, quick fade.
-		float root_in = smoothstep(0.0, 0.08, s);
-		float tip_out = spow(1.0 - s, 1.35);
-		float turb = fbm(vec2(s * 7.0 - scene_t * 14.0 + jet_seed * 5.0, vUv.y * 4.0 + jet_seed * 3.0));
-		float core_r = x / mix(0.28, 0.08, spow(s, 0.6));
-		float core = exp(-core_r * core_r * 2.2) * spow(1.0 - clamp(s * 1.85, 0.0, 1.0), 1.5) * root_in;
-		float wash_r = x / mix(0.72, 0.96, s);
-		float wash = exp(-wash_r * wash_r * 2.6) * tip_out * root_in * (0.55 + 0.65 * turb);
-		float env = spow(1.0 - u, 1.65);
-		col = (core_col * core * 2.1 + wash_col * wash * 1.15) * env;
+		if (authored_gas > 0.5) {
+			// Issue 3140 (RULEBOOK 6.9a): single physical bore compressed-gas jet sampled from the RTX 5080 Mantaflow
+			// vent flipbook; twin-bore Sunward blocks place two real emitters at the physical twin bore origins.
+			vec2 ruv = vec2(0.5 + vUv.y * 0.24, mix(0.81, 0.51, s));
+			float rf = clamp(u * 7.0 + jet_seed * 0.8, 0.0, 7.0);
+			float r0 = floor(rf);
+			float r1 = min(r0 + 1.0, 7.0);
+			vec2 rv0 = (vec2(mod(r0, 4.0), floor(r0 / 4.0)) + ruv) * 0.25;
+			vec2 rv1 = (vec2(mod(r1, 4.0), floor(r1 / 4.0)) + ruv) * 0.25;
+			float rb = fract(rf);
+			vec4 ra = mix(texture(rcs_atlas, rv0), texture(rcs_atlas, rv1), rb);
+			vec4 rt = mix(texture(rcs_thick, rv0), texture(rcs_thick, rv1), rb);
+			float root_in = smoothstep(0.0, 0.07, s) * (1.0 - smoothstep(0.78, 1.0, s));
+			float kick = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.18, 0.52, u));
+			float throat_core = clamp(rt.b * 1.45 + ra.g * 0.45, 0.0, 1.2) * ra.a * (1.0 - smoothstep(0.12, 0.52, s)) * (0.45 + 0.85 * kick);
+			float steam = ra.a * (0.55 + 0.65 * rt.g) * root_in;
+			float env = 1.0 - smoothstep(0.45, 1.0, u);
+			col = (core_col * throat_core * 1.45 + wash_col * steam * 0.82) * env;
+		} else {
+			// Short directional cone jet: hot nozzle core, soft turbulent conical wash, quick fade.
+			float root_in = smoothstep(0.0, 0.08, s);
+			float tip_out = spow(1.0 - s, 1.35);
+			float turb = fbm(vec2(s * 7.0 - scene_t * 14.0 + jet_seed * 5.0, vUv.y * 4.0 + jet_seed * 3.0));
+			float core_r = x / mix(0.28, 0.08, spow(s, 0.6));
+			float core = exp(-core_r * core_r * 2.2) * spow(1.0 - clamp(s * 1.85, 0.0, 1.0), 1.5) * root_in;
+			float wash_r = x / mix(0.72, 0.96, s);
+			float wash = exp(-wash_r * wash_r * 2.6) * tip_out * root_in * (0.55 + 0.65 * turb);
+			float env = spow(1.0 - u, 1.65);
+			col = (core_col * core * 2.1 + wash_col * wash * 1.15) * env;
+		}
 	} else if (kind == 1) {
 		// Glasswrights: prismatic crystal vane shimmer, no white cold gas.
 		float diamond = exp(-abs(s - 0.22) * 5.5 - x * 6.5);
@@ -1720,8 +1852,12 @@ void fragment() {
 		vec2 p = vec2(s * 2.0 - 1.0, vUv.y * 2.0);
 		float r = length(p);
 		if (r > 1.0) { discard; }
-		float r1 = exp(-spow((r - 0.78) / 0.08, 2.0));
-		float r2 = exp(-spow((r - 0.56) / 0.05, 2.0)) * 0.55;
+		// issue 3157 (Neon r3, Artoo 7475435832): square the signed ring distance; spow clamps negatives to 0, which
+		// filled every disc inside the ring solid (huge lavender discs on Eclipse turns and trims)
+		float d1 = (r - 0.78) / 0.08;
+		float d2 = (r - 0.56) / 0.05;
+		float r1 = exp(-d1 * d1);
+		float r2 = exp(-d2 * d2) * 0.55;
 		float env = spow(1.0 - u, 1.8);
 		col = (core_col * r1 * 1.5 + wash_col * r2 * 1.2) * env;
 	}
@@ -2514,10 +2650,105 @@ void fragment() {
 # point inside that the scene's lights cannot give; deeper is darker. Fires settle to a smoulder; a lance cut glows
 # white, then red, then goes black; acid keeps a faint green working glow.
 # HOLE and MARK share BreachStyle in fx.gd.
+# Issue 2966 r6 (Ryan Dec 4 2026: one model, never paint standing in for shape): torn plate, breach lips, rim frames and
+# hull back faces wear the hull's own finish: the faction's plate tone (faction_looks.json wound.plate, the exterior
+# plating's mean linear albedo) under the same micro grain and grain relief as the exterior detail layer (render/look.gd
+# _detail_layer), at the same grain size in game units. A faction without wound.plate keeps plate_on false (old look).
+# Issue 2966 r7 (Neon look r6, FIX FIRST 1): the r6 bump took screen derivatives of the grain's own height (dFdx(h)) at
+# full strength against a tiny view-space det, so every 2x2 pixel quad got a random normal: black and white static.
+# Now the relief is the hull's own detail normal map (render/look.gd detail_maps()[1], the map the exterior detail layer
+# uses), sampled triplanar with mipmaps (mip-safe: far away it flattens instead of aliasing), whiteout blended in model
+# space, then carried to view space through the surface's own geometric Jacobian (dFdx of the position, which is smooth;
+# never of a texture). The grain runs at the exterior's size in game units: the p to game scale k is read from the same
+# Jacobian, so no fitted scale has to be passed in. The albedo is the plate tone under the grain normalised to its mean:
+# the same dark forged iron as the exterior, with no edge brightening.
+# Issue 2966 r7: see INTERIOR's fragment and fx_hull.gd's wreck damage code: a back face's depth scale (a string so it
+# splices into shader source). 0.99985 moves it 0.015 percent of its distance farther, about 3 mm at camera 26.
+const BACK_FACE_DEPTH := "0.99985"
+
+const PLATE_FINISH := """
+uniform bool plate_on = false;
+uniform vec3 plate_tone = vec3(0.05);
+uniform sampler2D plate_grain : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plate_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool plate_has_normal = false;
+uniform float plate_tiles = 0.9;
+uniform float plate_relief = 0.6;
+uniform float plate_grain_mean = 0.85;
+vec3 plate_tn(vec2 uv) {
+	vec2 t = (texture(plate_normal, uv).rg * 2.0 - 1.0) * plate_relief;
+	return vec3(t, sqrt(max(1.0 - dot(t, t), 0.0)));
+}
+// Issue 2966 r8 (Neon look r7, FIX FIRST 2): one grain octave at the exterior's size left a torn petal (a few tenths
+// of a game unit) inside one smooth patch of grain, and metal 0.55 at roughness 0.5 lit every flat facet as one pale
+// sheen under the 6.9 key. A second, finer octave (hammer and scale marks) rides on the first in colour and relief, and
+// the grain also sets the roughness: forged iron is rough and dull, with only its worn high spots a little smoother.
+vec2 plate_t2(vec2 uv, vec2 uv2) {
+	return ((texture(plate_normal, uv).rg * 2.0 - 1.0) + (texture(plate_normal, uv2).rg * 2.0 - 1.0) * 0.8) * plate_relief;
+}
+vec3 plate_tn2(vec2 uv, vec2 uv2) {
+	vec2 t = plate_t2(uv, uv2);
+	t *= min(1.0, 0.92 / max(length(t), 1e-4));
+	return vec3(t, sqrt(max(1.0 - dot(t, t), 0.0)));
+}
+vec3 plate_forged(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n, inout float rough) {
+	vec3 dpx = dFdx(view_pos);
+	vec3 dpy = dFdy(view_pos);
+	vec3 dmx = dFdx(p);
+	vec3 dmy = dFdy(p);
+	float lm = length(dmx) + length(dmy);
+	float k = lm > 1e-9 ? (length(dpx) + length(dpy)) / lm : 1.0;
+	vec3 q = p * plate_tiles * k;
+	vec3 q2 = q * 3.7 + vec3(0.37, 0.11, 0.73);
+	vec3 nm = normalize(n_model);
+	vec3 w = pow(abs(nm), vec3(4.0));
+	w /= max(dot(w, vec3(1.0)), 1e-4);
+	vec4 g = texture(plate_grain, q.xy) * w.z + texture(plate_grain, q.xz) * w.y + texture(plate_grain, q.zy) * w.x;
+	vec4 g2 = texture(plate_grain, q2.xy) * w.z + texture(plate_grain, q2.xz) * w.y + texture(plate_grain, q2.zy) * w.x;
+	vec3 grain = mix(vec3(1.0), g.rgb, g.a) / max(plate_grain_mean, 0.2);
+	vec3 grain2 = mix(vec3(1.0), g2.rgb, g2.a) / max(plate_grain_mean, 0.2);
+	grain *= mix(vec3(1.0), grain2, 0.7);
+	float gl = dot(grain, vec3(0.3333));
+	rough = clamp(0.86 - 0.16 * smoothstep(0.85, 1.25, gl), 0.6, 0.9);
+	if (plate_has_normal && plate_relief > 0.0) {
+		vec3 tx = plate_tn2(q.zy, q2.zy);
+		vec3 ty = plate_tn2(q.xz, q2.xz);
+		vec3 tz = plate_tn2(q.xy, q2.xy);
+		tx = vec3(tx.xy + nm.zy, abs(tx.z) * nm.x);
+		ty = vec3(ty.xy + nm.xz, abs(ty.z) * nm.y);
+		tz = vec3(tz.xy + nm.xy, abs(tz.z) * nm.z);
+		vec3 bent = normalize(tx.zyx * w.x + ty.xzy * w.y + tz.xyz * w.z);
+		vec3 dn = bent - nm * dot(bent, nm);
+		// dn = a * dmx + b * dmy in the surface plane; the same a, b on dpx, dpy give it in view space
+		float e = dot(dmx, dmx);
+		float f = dot(dmx, dmy);
+		float gg = dot(dmy, dmy);
+		float det2 = e * gg - f * f;
+		if (det2 > 1e-24 * max(e * gg, 1e-30)) {
+			float r1 = dot(dn, dmx);
+			float r2 = dot(dn, dmy);
+			float a = (r1 * gg - r2 * f) / det2;
+			float b = (r2 * e - r1 * f) / det2;
+			vec3 dv = (a * dpx + b * dpy) / max(k, 1e-6);
+			// a back face (cull_disabled) or a mirrored hull flips the normal; the bend flips with it
+			float s = sign(dot(cross(dmx, dmy), nm)) * sign(dot(cross(dpx, dpy), view_n));
+			vec3 bn = view_n + dv * (s == 0.0 ? 1.0 : s);
+			view_n = dot(bn, bn) > 1e-8 ? normalize(bn) : view_n;
+		}
+	}
+	return plate_tone * grain;
+}
+vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
+	float rough = 0.8;
+	return plate_forged(p, n_model, view_pos, view_n, rough);
+}
+"""
+
+
 const HOLE := """
 shader_type spatial;
 render_mode cull_disabled, fog_disabled;
-""" + COMMON + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
+""" + COMMON + PLATE_FINISH + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
 uniform int wound_kind = 0;
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
@@ -2651,7 +2882,61 @@ void fragment() {
 			if (seam) { em += mix(v2_interior_accent, vec3(0.63, 0.49, 1.0), vC.g) * 0.25; }
 			em_hdr = vec3(0.0);
 		}
-		if (wound_v2 != 3 && style != 14) {
+		// Issue 2966 r6 (one model): with the faction's plate finish on, the cut thickness, the plate's back, the cavity and
+		// the frames are the hull's own iron under its grain, never the painted section layer below.
+		bool plate_part = plate_on && metalk && style != 14;
+		if (plate_part) {
+			vec3 plate_n = NORMAL;
+			float plate_r = 0.8;
+			vec3 plate = plate_forged(vL, vNl, VERTEX, plate_n, plate_r);
+			NORMAL = plate_n;
+			// Issue 2966 r7: the lip is the same iron as the plate (no 2.2x edge lift: it read chalky silver at cam 26)
+			// Issue 2966 r8: forged iron is dull (the grain's roughness, metal 0.35 to 0.45), and the torn lip is
+			// scorched darker than the plate behind it, never paler.
+			// Issue 2966 r10 (Neon look r9: the breach rows were pixel-identical to r8; r9 only changed the split's
+			// rims): the breach lip, plate back and struts take the split rim's dark forged iron too: metal 0.6 (0.4
+			// lit flat facets pale under the 6.9 key), scorched darker toward the torn lip, never paler than the plate.
+			float lip_n = clamp(0.55 + 0.3 * (n2 - 0.5), 0.0, 1.0);
+			if (wound_v2 == 0) {
+				if (part > 0.95) {
+					// Sunward 3-strip forged bevel: dark charred inner/outer tear seams framing a worked iron middle.
+					float bev = clamp(vC.g, 0.0, 1.0);
+					base = plate * mix(0.28, 0.78, bev) * mix(1.0, 0.58, lip_n) * vec3(1.04, 0.96, 0.88);
+					rough = min(1.0, plate_r * mix(1.16, 0.96, bev));
+					metal = mix(0.28, 0.72, bev);
+					ao = mix(0.52, 0.88, bev);
+				} else if (part > 0.2 && part < 0.3) {
+					// Curled plate back: deeply scorched charcoal at the sheared tip, darker forged iron toward the hinge.
+					float tip_scorch = 1.0 - clamp(vC.g, 0.0, 1.0);
+					base = plate * mix(0.54, 0.20, tip_scorch) * (0.80 + 0.26 * n1);
+					rough = mix(max(plate_r * 0.86, 0.56), 0.90, tip_scorch);
+					metal = mix(0.72, 0.22, tip_scorch);
+					ao = mix(0.62, 0.86, 0.5 * tip_scorch + 0.5 * n2);
+				} else if (dress > 0.2 && dress < 0.3) {
+					base = plate * mix(0.42, 0.66, vC.g);
+					rough = max(plate_r, 0.72);
+					metal = 0.65;
+					ao = 0.72;
+				} else if (part < 0.2) {
+					base = plate * mix(0.28, 0.70, vC.g);
+					rough = max(plate_r, 0.82);
+					metal = 0.35;
+				}
+			} else {
+				if (part > 0.95) { base = plate * mix(1.0, 0.45, lip_n) * 0.85; rough = min(1.0, plate_r * 1.08); metal = 0.6; ao = 0.8; }
+				else if (part > 0.2 && part < 0.3) { base = plate * 0.7; rough = plate_r; metal = 0.6; }
+				else if (dress > 0.2 && dress < 0.3) { base = plate * 0.75; rough = min(1.0, plate_r * 1.05); metal = 0.6; ao = 0.8; }
+				else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = max(plate_r, 0.8); metal = 0.35; }
+			}
+			// Issue 2966 r10 (Neon: a harsh aliased silver streak on the pinched bevel, a white hotspot on the lip): a
+			// thin bevel's normal turns faster than a pixel, so its highlight sparkles. Widen the roughness by the
+			// normal's change across the pixel (geometric specular antialiasing) so it reads as a dull worked edge.
+			// Issue 2966 r11 (Neon look r10: two pure white blooms in the cavity): forged iron never goes under 0.55 rough,
+			// so a curved lip or strut cannot focus the 6.9 key into a 255 highlight.
+			// Neon look r13b still found a small glint on a torn lip, so keep the lip at the same matte floor as the split.
+			rough = max(rough, part > 0.95 ? 0.78 : 0.55);
+		}
+		if (wound_v2 != 3 && style != 14 && !plate_part) {
 			vec4 finish;
 			int layer_role = part > 0.95 ? 3 : (dress > 0.2 ? 2 : (part > 0.3 ? 1 : 0));
 			float depth = clamp(deep, 0.0, 1.0);
@@ -2694,6 +2979,11 @@ void fragment() {
 		em = vec3(0.0);
 		em_hdr = vec3(0.0);
 	}
+	// Issue 2966 r10/r11 (Neon look r10: an aliased white triangle on the pinched bevel beside the breach, outside the
+	// plate finish): a thin bevel's normal turns faster than a pixel, so its highlight sparkles. Every part of the wound
+	// widens its roughness by the normal's change across the pixel (geometric specular antialiasing), not only the plate.
+	vec3 dn = fwidth(NORMAL);
+	rough = sqrt(clamp(rough * rough + min(2.0 * dot(dn, dn), 0.25), 0.0, 1.0));
 	ALBEDO = base;
 	ROUGHNESS = rough;
 	METALLIC = metal;
@@ -3306,6 +3596,14 @@ void fragment() {
 	// a dark halo light grey on the PC frigate, so the darkening never showed
 	METALLIC = mix(0.35, 0.0, hs);
 	SPECULAR = mix(0.5, 0.1, hs);
+	if (wound_v2 == 0) {
+		// Issue 2966 r12b + polish: burnt Sunward slag and soot stay dark matte charcoal crust with specular AA.
+		vec3 mk_dn = fwidth(NORMAL);
+		ALBEDO *= 0.68;
+		ROUGHNESS = sqrt(clamp(max(rough, 0.8) * max(rough, 0.8) + min(2.0 * dot(mk_dn, mk_dn), 0.35), 0.0, 1.0));
+		METALLIC = min(METALLIC, 0.08);
+		SPECULAR = min(SPECULAR, 0.2);
+	}
 	EMISSION = em * fx_gain;
 }
 """
@@ -3320,14 +3618,22 @@ shader_type spatial;
 render_mode cull_disabled, fog_disabled;
 """ + COMMON + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 uniform vec4 base_albedo : source_color = vec4(0.5, 0.5, 0.5, 1.0);
-uniform sampler2D base_tex : source_color, hint_default_white;
+uniform sampler2D base_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 base_emission : source_color = vec4(0.0);
 uniform float base_emission_energy = 1.0;
-uniform sampler2D base_em_tex : source_color, hint_default_white;
-uniform sampler2D base_normal : hint_normal;
+uniform sampler2D base_em_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D base_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
-uniform sampler2D base_orm : hint_default_white;
+uniform sampler2D base_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_orm = false;
+uniform bool stock_trim = false;
+// Issue 2966 r6: a modelled lens or core keeps this share of its own emission map on a powered-down wreck.
+uniform float fixture_floor = 0.0;
+// Issue 2966 r10b (Board on R556/R555: R420's 0.25 is art direction, not flash comfort): an open-bay lamp lens is a
+// small HDR light like the core, so it reads as glowing even under the battle key. lamp_hdr scales its own emission map.
+uniform float lamp_hdr = 1.0;
+const vec3 LAMP_DEEPEN = vec3(1.0, 0.7, 0.45);
+const float WRECK_SHADOW_FILL = 0.22;   // issue 2966 r2: dark forged-iron cavity fill (~1/5 of lit deck) so shadow ribs read clearly without pale wash
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
 // Fable review B3: the surface's role (0 wall, deck, frame or machinery; 1 bone; 2 core; 3 glass; 4 organ or gland) and
@@ -3382,6 +3688,7 @@ void vertex() {
 	vN = normalize(mat3(fx_hull_frame) * NORMAL);
 }
 void fragment() {
+	// WRECK_BACK_DEPTH (INTERIOR_WRECK only; live rooms keep early depth)
 	// how open this spot is to the outside: near an open mouth and below it
 	float open_f = fx_mouth_count < 0 ? 1.0 : 0.0;
 	float near = 0.0;
@@ -3498,10 +3805,43 @@ void fragment() {
 	}
 	if (wound_v2 == 4) { wreck = mix(lit, v2_rim_metal * vec3(1.0, 0.97, 0.93) * 0.4 * (0.6 + 0.4 * r.x), 0.4); }   // pale frosted pearl glass, never dark grey (Ryan Nov 24)
 	lit = mix(lit, wreck, wr);
-	// Light the modeled kit's relief, not a second panel pattern projected over the slabs.
+	// The open-bay kit has real plates, ribs and lamps. Sunward open bays add cavity shadowing,
+	// forged-iron soot mottling, and dark break-edge charring right at the rupture plane.
+	// Untagged rooms and unpainted liners keep the older section fallback.
 	vec4 section_finish = vec4(1.0, 0.5, 0.0, 0.0);
-	if (wound_v2 != 3 && open_f > 0.0) {
+	float tear_char = 0.0;
+	float sunward_depth = 0.5;
+	float wr_eff = wr;
+	if (stock_trim && open_f > 0.0) {
 		float depth = section_depth(rupture_depth_plane, vP, live_depth);
+		sunward_depth = depth;
+		if (wound_v2 == 0) {
+			// On a split wreck, blast soot lands right away instead of waiting 4 s (showcase is at split + 2 s).
+			float w_now = clamp(fx_wreck, 0.0, 1.0);
+			wr_eff = max(wr, 0.55 * w_now);
+			float extra_wr = clamp(wr_eff - wr, 0.0, 1.0);
+			lit *= 1.0 - extra_wr * v2_wreck_soot * 0.40;
+			float soot_n = 0.5 + 0.5 * sin(vP.x * 5.7 + sin(vP.y * 8.3 + vP.z * 6.1) * 1.4) * sin(vP.z * 7.1 - vP.y * 4.9);
+			float soot_fine = 0.5 + 0.5 * sin(vP.x * 16.3 - vP.z * 13.7 + vP.y * 11.1);
+			// Concentrate deep blast-scorch darkening toward the rupture core while keeping deeper decks/ribs legible.
+			tear_char = (1.0 - smoothstep(0.0, 0.36 + 0.14 * soot_n, depth)) * (0.50 + 0.42 * soot_n);
+			float char_w = tear_char * (fx_wreck > 0.0 ? 0.68 : 0.42);
+			lit = mix(lit, v2_scorch_col * 0.22, char_w);
+			lit *= mix(1.06, 0.58, smoothstep(0.08, 1.0, depth));
+			lit *= mix(0.80, 1.10, 0.65 * soot_n + 0.35 * soot_fine);
+			if (has_orm) {
+				float trim_ao = texture(base_orm, UV).r;
+				lit *= mix(0.82, 1.0, trim_ao);
+			}
+			// Keep forged structural ribs and machinery housings readable against recessed wall/deck panels.
+			if (section_role == 2) { lit *= 1.24; }
+			else if (section_role == 4) { lit *= 1.14; }
+		} else {
+			lit *= mix(1.0, 0.52, depth);
+		}
+	} else if (wound_v2 != 3 && open_f > 0.0) {
+		float depth = section_depth(rupture_depth_plane, vP, live_depth);
+		sunward_depth = depth;
 		bool hardware = section_role >= 4 || role == 2;
 		vec3 stock = section_role == 5 || role == 2 ? interior_hardware[1] : interior_hardware[0];
 		mat3 roles = mat3(interior_hardware[2], interior_roles[1], hardware ? stock : interior_roles[2]);
@@ -3520,6 +3860,16 @@ void fragment() {
 			* mix(1.0, stock_value, relief);
 		if (glass_reveal > 0.0 && role == 3) { lit = mix(lit, glass_pearl, 0.18 * glass_reveal); }
 		lit *= mix(1.0, 1.0 - v2_wreck_soot * (1.0 - depth * 0.6), wr);
+		if (wound_v2 == 0) {
+			// Issue 2966 r2: deepen Sunward blast-scorch darkening toward the rupture core on non-open-bay ships
+			// (Bastion V17_37 and #3156) while preserving crisp metallic rib contrast.
+			float soot_n = 0.5 + 0.5 * sin(vP.x * 5.7 + sin(vP.y * 8.3 + vP.z * 6.1) * 1.4) * sin(vP.z * 7.1 - vP.y * 4.9);
+			float w_now = clamp(fx_wreck, 0.0, 1.0);
+			tear_char = (1.0 - smoothstep(0.0, 0.38 + 0.16 * soot_n, depth)) * (0.46 + 0.44 * soot_n) * w_now;
+			lit = mix(lit, v2_scorch_col * 0.20, tear_char * 0.72);
+			if (section_role == 2) { lit *= mix(1.22, 0.92, tear_char); }
+			else if (section_role == 4) { lit *= mix(1.12, 0.88, tear_char); }
+		}
 		ao *= section_finish.x;
 	}
 	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
@@ -3533,7 +3883,7 @@ void fragment() {
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
 	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
-	float trim_weight = exposed_stock && section_role == 0 ? 0.55 : 1.0;
+	float trim_weight = exposed_stock && !stock_trim && section_role == 0 ? 0.55 : 1.0;
 	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
 		texture(base_orm, UV).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
 	// Keep even the exposed muscle satin. The light must not turn a torn lip into a mirror.
@@ -3554,20 +3904,45 @@ void fragment() {
 		ROUGHNESS = role == 1 ? 0.88 : 0.78;
 		METALLIC = 0.0;
 		SPECULAR = (role == 1 ? 0.04 : 0.12) * ao;
+	} else if (stock_trim) {
+		if (wound_v2 == 0) {
+			vec3 in_dn = fwidth(NORMAL);
+			bool rib_or_mach = section_role == 2 || section_role == 4;
+			float in_rough = rib_or_mach ? clamp(orm.g * 0.82, 0.38, 0.72) : max(orm.g, 0.60);
+			in_rough = mix(in_rough, 0.88, max(wr_eff * v2_wreck_soot * 0.55, tear_char * 0.72));
+			ROUGHNESS = sqrt(clamp(in_rough * in_rough + min(2.0 * dot(in_dn, in_dn), 0.28), 0.0, 1.0));
+			float base_m = max(orm.b, section_role == 2 ? 0.68 : 0.52);
+			METALLIC = clamp(base_m * (1.0 - 0.50 * tear_char) * (1.0 - 0.22 * wr_eff * v2_wreck_soot), 0.14, 0.88);
+			SPECULAR = mix(section_role == 2 ? 0.52 : 0.38, 0.14, tear_char) * ao;
+		} else {
+			ROUGHNESS = orm.g;
+			METALLIC = orm.b;
+			SPECULAR = 0.5;
+		}
 	} else {
 		float rough = clamp(v2_rough + r.w, 0.04, 1.0);
 		if (has_orm) { rough = mix(rough, orm.g, 0.5); }
 		if (role == 1) { rough = 0.55; }
 		if (wound_v2 <= 2) { rough = mix(rough, 0.92, wr * v2_wreck_soot); }
 		rough = mix(rough * 0.75, min(1.0, rough * 1.22), section_finish.y);
+		if (wound_v2 == 0) {
+			if (section_role == 2) { rough = min(rough, 0.58); }
+			rough = mix(rough, 0.90, tear_char * 0.72);
+		}
 		ROUGHNESS = mix(base_rough, rough, open_f);
 		float metal = (role == 1 || role == 4) ? 0.0 : ((wound_v2 <= 2 || wound_v2 == 5) ? 0.45 : 0.0);
 		if (has_orm) { metal = mix(metal, orm.b, 0.5); }
+		if (wound_v2 == 0) {
+			if (section_role == 2) { metal = max(metal, 0.62); }
+			metal *= 1.0 - 0.45 * tear_char;
+		}
 		METALLIC = mix(base_metal, metal, open_f) * (1.0 - glass_reveal);
-		SPECULAR = mix(0.5 - 0.40 * glass_reveal, 0.26, wound_v2 == 1 ? wr : 0.0) * ao;
+		float spec_base = mix(0.5 - 0.40 * glass_reveal, 0.26, wound_v2 == 1 ? wr : 0.0);
+		if (wound_v2 == 0) { spec_base = mix(section_role == 2 ? 0.54 : spec_base, 0.14, tear_char); }
+		SPECULAR = spec_base * ao;
 	}
 	AO = ao * (has_orm ? orm.r : 1.0);
-	AO_LIGHT_AFFECT = 0.6;
+	AO_LIGHT_AFFECT = (stock_trim && wound_v2 == 0) ? 0.72 : 0.6;
 	// Authored tangent-space relief stays in the wound and wreck. Do not project fake seams on new faces.
 	if (has_normal) {
 		NORMAL_MAP = texture(base_normal, UV).rgb;
@@ -3588,7 +3963,7 @@ void fragment() {
 	float fade = wound_v2 == 4 ? mix(1.0, 0.25, wr) : (1.0 - wr * 0.85);
 	float pw = clamp(fx_power, 0.0, 1.0);
 	vec3 em = v2_interior_accent * r.z * pulse * fade * open_f * 0.35 * pw;
-	em += v2_interior_accent * near * 0.04 * (1.0 - wr);
+	if (!stock_trim) { em += v2_interior_accent * near * 0.04 * (1.0 - wr); }
 	em += glass_pearl * 0.08 * glass_reveal;
 	// The small physical core can retain light. Do not emit from the whole housing or wall.
 	if (wound_v2 == 4 && role == 2 && wr > 0.0) {
@@ -3599,22 +3974,65 @@ void fragment() {
 	// Cut full-face Directorate emission on the first wreck frame. A 0.8 s fade could still light the entire box.
 	// Keep the narrow blue strips above, which still pulse and fade on the death clock.
 	bool directorate_wreck = wound_v2 == 1 && fx_wreck > 0.0;
+	float lens = 0.0;   // issue 2966 r10b: how much of this texel is a lamp lens (open-bay kit only)
 	vec3 bem = vec3(0.0);
 	if (!directorate_wreck) {
 		// H3: legacy surfaces keep only authored brightness, in faction colour. Role-table colour is already correct.
 		vec3 bsrc = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb;
 		float bl = max(bsrc.r, max(bsrc.g, bsrc.b));
 		float am = max(v2_interior_accent.r, max(v2_interior_accent.g, v2_interior_accent.b));
-		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * pw * (1.0 - wr) * mix(0.15, 1.0, open_f);
+		// Issue 2966 r6: only an open-bay lens or core (fixture_floor > 0) keeps a faint glow once the wreck is dark.
+		float keep = max(pw * (1.0 - wr), fixture_floor);
+		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * keep * mix(0.15, 1.0, open_f);
+		// Issue 2966 r10b: a lamp lens (open-bay kit, role wall, its own emission map) joins the HDR band. Its diffuser
+		// takes little of the key (the map's lit texels only, so the bezel round it is unchanged), so it reads as a light,
+		// not as lit tan plastic.
+		if (role == 0 && fixture_floor > 0.0 && lamp_hdr > 1.5) {
+			lens = clamp(max(texture(base_em_tex, UV).r, max(texture(base_em_tex, UV).g, texture(base_em_tex, UV).b)) * 1.5, 0.0, 1.0);
+			// Issue 2966 r11 (Neon look r10: two 255-white blooms in the live breach cavity, a headlight at cam 60): on a
+			// powered live hull keep was 1, so the lens burned at 6x its map, 1.4x the wreck lamp Neon passed, and AgX
+			// and glow turned it white. A lens holds the passed wreck level (floor x lamp_hdr) whatever the power.
+			bem *= lamp_hdr * fixture_floor / max(keep, 1e-3) * mix(vec3(1.0), LAMP_DEEPEN, lens);   // deeper orange, so AgX keeps it amber
+			ALBEDO *= mix(1.0, 0.1, lens);
+		}
 	}
-	bool hdr_core = role == 2 && !directorate_wreck;
-	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes
+	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
+	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
+	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady).
+	// Issue 2966 r9/r2: broken-open Sunward cavities are occluded from the direct sun by the surrounding hull armor.
+	// Fold the dark-iron shadow fill and localized warm internal amber bounce into soft BEFORE R420's 0.25 non-HDR clamp
+	// so saturated non-HDR strips never exceed 0.25, while HDR core and lamp_hdr > 1.5 lenses remain separated after it.
 	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
+	if (fx_wreck > 0.0 && wound_v2 == 0) {
+		float w_clamp = clamp(fx_wreck, 0.0, 1.0);
+		float rib_boost = section_role == 2 ? 1.32 : (section_role == 4 ? 1.16 : 1.0);
+		float ember_band = 1.0 - smoothstep(0.12, 0.88, sunward_depth);
+		float steel_ao = AO * AO;
+		if (stock_trim) {
+			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.45) * rib_boost;
+			vec3 warm_bounce = v2_interior_accent * (0.002 + 0.005 * ember_band) * steel_ao * (1.0 - tear_char * 0.55) * rib_boost;
+			soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;
+		} else if (open_f > 0.0) {
+			vec3 warm_cavity = (ALBEDO * AO * 0.22 + v2_interior_accent * (0.001 + 0.003 * ember_band) * steel_ao) * (1.0 - tear_char * 0.55) * rib_boost;
+			soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
+		}
+	}
 	float pk = max(soft.r, max(soft.g, soft.b));
 	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
+	soft = min(soft, vec3(0.25));
 	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
 }
 """
+
+
+# Issue 2966 r7 (Neon look r6, FIX FIRST 3; Artoo on PR 3028: wreck rooms only): rooms draw both sides, and a deck's
+# underside or a wall's back can sit in the same plane as the next part's lit face (wreck_overlap_probe: opposite-facing
+# pairs under 1 mm apart). On a wreck the back face lost its light and won the depth tie on whole triangles (black bands
+# across a grey plate). In this wreck variant it sits a hair behind (reversed Z: a smaller depth is farther), so the lit
+# face always wins. A mirrored ship flips sides. Live breach rooms use INTERIOR and keep early depth.
+# fx_hull.gd interior_material_v2 swaps this mark in INTERIOR for the depth line on a wreck room.
+const WRECK_BACK_MARK := "\t// WRECK_BACK_DEPTH (INTERIOR_WRECK only; live rooms keep early depth)\n"
+const WRECK_BACK_LINES := "\tbool depth_back = FRONT_FACING == (determinant(mat3(MODEL_MATRIX)) < 0.0);\n\tDEPTH = FRAGCOORD.z * (depth_back ? " + BACK_FACE_DEPTH + " : 1.0);\n"
 
 # Issue 462, the tell: a tear along one or two break lines (a capital has two), drawn as an overlay on the dying hull. It
 # grows across the hull from the hit side (grow, half_span: -1 at the hit side, +1 across), white-hot at its moving tip

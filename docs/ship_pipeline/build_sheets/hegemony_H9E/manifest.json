@@ -2,7 +2,7 @@
  "code": "hegemony_H9E",
  "sheet_version": 2,
  "kit": "tools/blender/kits/hegemony/parts.py",
- "routes_note": "Kit parts use the shared Directorate builders. The saddle, jacket, collar, octagonal bore liner, hoops, module rings and flank strips are authored for H9E.",
+ "routes_note": "Kit parts use the shared Directorate builders. The saddle, jacket, collar, octagonal bore liner, hoops, module rings, viewport sashes and flank channels are authored for H9E. The crew panes and mullions use the Directorate slit builder.",
  "turret_marking": "T1 and T2 pivot at their kit rings with parented turning meshes. I1 is a fixed accelerator.",
  "parts": [
   {
@@ -116,7 +116,7 @@
   {
    "id": "V",
    "what": "Cooling louvres",
-   "count": 4,
+   "count": 6,
    "route": "kit",
    "kind": "vent",
    "source": "designed",
@@ -127,7 +127,7 @@
   {
    "id": "H",
    "what": "Access hatches",
-   "count": 2,
+   "count": 4,
    "route": "kit",
    "kind": "hatch",
    "source": "designed",

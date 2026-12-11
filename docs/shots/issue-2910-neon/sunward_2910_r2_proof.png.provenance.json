@@ -1,0 +1,54 @@
+{
+  "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+  "source_dirty": true,
+  "source_diff_sha256": "29fe967f6608c8d402a677496483240be289f32caaee4048a2e9399e97530992",
+  "source_dirty_files": {
+    "tools/blender/build_sheets/ships/voidsworn_V18.py": "4f4c55c9de6dfab73c39207ea5713fc91347148b",
+    "tools/blender/build_sheets/voidsworn_capital.py": "53917e4162ef628379d9caef915321cf6c6ee36a",
+    "tools/blender/kits/voidsworn/README.md": "db7f88f18ef245287b4f5dda427e5fb82101b329",
+    "tools/blender/kits/voidsworn/parts.py": "816bfc39aa826943bb11415f3b21af27b7d11143",
+    "tools/blender/kits/voidsworn/stack.py": "fb878c720f190947d645be60dc5788519f55dfed",
+    "tools/blender/kits/voidsworn/warm_shell.py": "27ef407ec3babea875f2c688558c4bb143187998",
+    "tools/blender/kits/voidsworn/warm_shell_selftest.py": "17916800481d320abb94183b18a728851f978570"
+  },
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "sunward_2910_r2_proof.png",
+  "date": "2026-12-10T06:01:34Z",
+  "sources": [
+    {
+      "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+      "source_dirty": true,
+      "source_diff_sha256": "29fe967f6608c8d402a677496483240be289f32caaee4048a2e9399e97530992",
+      "source_dirty_files": {
+        "tools/blender/build_sheets/ships/voidsworn_V18.py": "4f4c55c9de6dfab73c39207ea5713fc91347148b",
+        "tools/blender/build_sheets/voidsworn_capital.py": "53917e4162ef628379d9caef915321cf6c6ee36a",
+        "tools/blender/kits/voidsworn/README.md": "db7f88f18ef245287b4f5dda427e5fb82101b329",
+        "tools/blender/kits/voidsworn/parts.py": "816bfc39aa826943bb11415f3b21af27b7d11143",
+        "tools/blender/kits/voidsworn/stack.py": "fb878c720f190947d645be60dc5788519f55dfed",
+        "tools/blender/kits/voidsworn/warm_shell.py": "27ef407ec3babea875f2c688558c4bb143187998",
+        "tools/blender/kits/voidsworn/warm_shell_selftest.py": "17916800481d320abb94183b18a728851f978570"
+      },
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    564,
+    720
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "5366f8c547daa98f5c10dfd0e5304ecaa8f4d7262c6f7cecbbee12b7b63a4cfa"
+  ],
+  "stamp_template_sha256": "5366f8c547daa98f5c10dfd0e5304ecaa8f4d7262c6f7cecbbee12b7b63a4cfa",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAYAAABHw0nAAAAB0UlEQVR4nO3WsQ3AIADAMMoFLF37/5dwBEMVyb4gY571fnsAAITNvwMAAG4ZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAIy6AzH9AgZYkBc/AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "c64b8353d2388bd6054d39a804ec42e6682591a6864200c42bec85740bc26141"
+}

@@ -21,7 +21,7 @@ const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC
 const JSM = preload("res://rules/jsm.gd")
 
 var TB: Dictionary = {}
-const ARC_USAGE_KEY := {"F": "Prow", "P": "Port broadside", "S": "Starboard broadside", "T": "Turret (all arcs)"}   # usage.fire keys, fixed per arc; ARC_NAME is display only (issue 1551)
+const ARC_USAGE_KEY := {"F": "Prow", "P": "Port broadside", "S": "Starboard broadside", "T": "Turret (all arcs)", "R": "Rear"}   # usage.fire keys, fixed per arc; ARC_NAME is display only (issue 1551)
 var WPN; var ARC_NAME; var FAC_WNAMES; var FAC_WTRAIT; var HULLS; var MOVE_RULES; var FACTIONS; var ABILITIES; var ORDERS; var MODULES; var PERKS
 var RANK_XP; var RELICS; var ADMIRALS; var SHIP_NAMES; var CAPTAINS; var MORE_SHIP_NAMES; var SECTOR_CONDS; var RARITY; var ASPECTS
 var DIRS; var PACE; var BLOCKING; var SHAPES; var BEVENTS; var ENC_ARENA; var FAC_MAP; var ENCOUNTERS; var CREW_MULT; var BOARD_MULT; var RAM_FAC
@@ -1655,23 +1655,24 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		if ship["hp"] <= 0: continue
 		B["units"].append(makeUnit("player", ship["tpl"], {"ship": ship}))
 	var blocked := {"cp": 0.0}
-	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked)
+	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked, float(cfg.get("budgetMult", 1.0)), boss_grade)
 	var sc = 1.0 + 0.12 * (s - 1); var dm = 1.0 + 0.08 * (s - 1)
 	var bf = at([0, 6, 9, 12], s); var bossFit: float = max(0.55, min(1.0, playerStrength() / (bf if jt(bf) else 12)))
 	var eliteIdx: Variant = null
-	if cfg.get("kind") == "elite":
+	if cfg.get("kind") == "elite" and not boss_grade:
 		var pairs = []
 		for i in range(eList.size()): pairs.append([i, HULLS[eList[i]["tpl"]]["cp"] if jt(HULLS[eList[i]["tpl"]].get("cp")) else 1])
 		JSM.ssort(pairs, func(x, y): return y[1] - x[1])
 		eliteIdx = {}
 		for i in range(int(ceil(eList.size() / 2.0))): eliteIdx[pairs[i][0]] = true
-	var thin = 1.0 if jt(cfg.get("enemies")) else (float(at(RAMP.thin, s)) if jt(at(RAMP.thin, s)) else 1.0) * (RAMP.escort if cfg.get("kind") == "boss" else 1.0)
+	var thin = 1.0 if jt(cfg.get("enemies")) else (float(at(RAMP.thin, s)) if jt(at(RAMP.thin, s)) else 1.0) * (RAMP.escort if boss_grade else 1.0)
 	for ei in range(eList.size()):
 		var e = eList[ei]; var isb: bool = jt(HULLS[e["tpl"]].get("boss"))
 		var scale = sc * (float(at(BOSS_SCALE, s)) * bossFit * (BOSS_FAC[cfg["fac"]] if jt(BOSS_FAC.get(cfg["fac"])) else 1.0) * (1.2 if heatOn("h_flag") else 1.0) if isb else thin)
 		var dmg = dm * (float(at(BOSS_DMG, s)) if isb else thin)
 		var elite: bool = (eliteIdx != null and eliteIdx.has(ei))
-		if not elite: elite = cfg.get("kind") == "boss" and not isb and rnd() < 0.3
+		if not elite: elite = boss_grade and not isb and rnd() < 0.3
 		if not elite and heatOn("h_elite"): elite = ei == (1 if (jt(HULLS[eList[0]["tpl"]].get("boss")) and eList.size() > 1) else 0)
 		if not elite and cfg.get("mod") == "veteran":
 			var pr = []
@@ -1766,7 +1767,7 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		for u in B["units"]:
 			if u["side"] == "player": pl.append(u)
 		deploy(pl, "player")
-		if cfg.get("kind") == "boss" and B["deployMode"] == "line":
+		if boss_grade and B["deployMode"] == "line":
 			var bl = []; var esc = []
 			for u in B["units"]:
 				if u["side"] == "enemy" and jt(u["t"].get("boss")): bl.append(u)
@@ -1784,7 +1785,7 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 			if jt(u.get("transport")): tr.append(u)
 		deploy(tr, "enemy", func(h): return h.r <= bb.r0 + 1 and h.c >= 13 + CX and h.c <= 18 + CX)
 	if map_trial and enc == "ambush": _map_trial_ambush(caps("player"), caps("enemy"))
-	if map_trial and enc == "rout" and cfg.get("kind") == "boss": _map_trial_screen_boss(caps("player"), caps("enemy"))
+	if map_trial and enc == "rout" and boss_grade: _map_trial_screen_boss(caps("player"), caps("enemy"))
 	clearSpawns()
 	treeBattleStart(pick_skills)
 	if B.has("skillTarget"):
@@ -1815,8 +1816,9 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	var F = FACTIONS[cfg["fac"]]
 	logm("Contact: " + String(F["n"]) + ". " + ns(enemy_count) + " ship" + ("s" if enemy_count > 1 else "") + " on the scanners.", "s")
 	if jt(B.get("well")): log_well("The ", " warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim.", "ember")
-	if cfg.get("kind") == "elite": logm("Elite captains command this fleet.", "e")
-	if cfg.get("kind") == "boss": logm(String(HULLS[F["boss"]]["n"]) + " is here. Everything else is escort.", "e")
+	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	if cfg.get("kind") == "elite" and not boss_grade: logm("Elite captains command this fleet.", "e")
+	if boss_grade: logm(String(HULLS[F["boss"]]["n"]) + " is here. Everything else is escort.", "e")
 	for line in storyModifierLines(): logm(line, "ember")
 func storyDamageMult(u) -> float:
 	var m = B.get("cfg", {}).get("storyMods") if B != null else null
@@ -1884,12 +1886,15 @@ static func encounter_budget(ramp: Dictionary, run, s: int, col: float, kind, ai
 func enemy_budget(s: int, col: float, kind, mod, teaching: bool = false) -> float:
 	return encounter_budget(RAMP, RUN, s, col, kind, AI_LEVEL, fleetPower, mod, teaching)
 
-func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked: Dictionary = {}) -> Array:
+func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked: Dictionary = {}, budget_mult: float = 1.0, include_boss: bool = false) -> Array:
 	arch = effArch(arch, fac)
 	var F = FACTIONS[fac]; s = int(s)
-	var budget = enemy_budget(s, col, kind, mod, teaching)
+	var has_boss: bool = kind == "boss" or include_boss
+	var budget = enemy_budget(s, col, "boss" if has_boss else kind, mod, teaching)
+	if budget_mult != 1.0:
+		budget *= budget_mult
 	var list = []
-	if kind == "boss": list.append({"tpl": F["boss"]})
+	if has_boss: list.append({"tpl": F["boss"]})
 	var roster = []
 	for id in F["roster"]: roster.append({"id": id, "cp": HULLS[id]["cp"], "car": HULLS[id].get("ab") == "launch"})
 	if arch == "swarm":
@@ -1920,7 +1925,7 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 				if x.cp < 2 and not x.car:
 					nr.append(x); break
 			roster = nr
-	if arch == "carrier" and kind != "boss":
+	if arch == "carrier" and not has_boss:
 		var crs = []
 		for x in roster:
 			if x.car and x.cp <= budget + 0.3: crs.append(x)
@@ -3243,7 +3248,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	# issue 3111: every torpedo that reached the target missed, so Spread Pattern bursts on it and its neighbours below;
 	# the volley reads "Near miss", not "Miss", since the burst still damages the target
 	var burst: bool = not shots.has(true) and shots.size() - int(z0(res.get("pd"))) > 0 and jt(g(gh.get("fx"), "spread"))
-	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad, "burst": burst}); hook("fire", shooter)
+	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad, "burst": burst, "hc": hc, "blocked": blockedFor(gh, w)}); hook("fire", shooter)
 	B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if is_same(B, b0) and real != null:
@@ -3356,13 +3361,29 @@ func hitChance(u, w, t) -> float:
 				c = _hitChance_raw(u, w, t); _hc[k] = c
 			return c
 	return _hitChance_raw(u, w, t)
+# R560 (Ryan, Dec 6 2026, issue 3111 run 2): RANGE_STEP per hex past the first, up to the gun's best range (past it the
+# weapon's own falloff takes over), so the nearer of two targets is always a little easier. Squadron guns at 1 hex pay nothing.
+# Issue 3111 run 2 telemetry (event only, never battle state): the enemies this gun could reach but cannot see, at fire time
+func blockedFor(u, w) -> Array:
+	var out := []
+	if not events_on or B == null: return out
+	for x in B["units"]:
+		if jt(x.get("dead")) or x["side"] == u["side"] or jt(x.get("isSq")): continue
+		var d = hdist(u, x)
+		if d < 1 or d > w["r"] or not (inArc(u, x, w["arc"]) or chaserArc(u, w, x)): continue
+		if not los(u, x): out.append(x["id"])
+	return out
+func nearRangeCost(u, w, d) -> float:
+	var best := float(w["opt"]) + float(z0(g(u.get("fx"), "longAim")))
+	return maxf(0.0, minf(float(d), best) - 1.0) * float(TB.RANGE_STEP)
 func _hitChance_raw(u, w, t) -> float:
 	var d = hdist(u, t); var over: float = max(0, d - w["opt"] - z0(u["fx"].get("longAim")))
 	var noFall = u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("sunTarget") == t["id"] and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player"   # Saro capstone 1: no range falloff
 	var evT = min(45, t["ev"] + z0(t.get("evBuff")) + treeScreenEv(t))
 	var cutT = riderEvCut(t)
 	if cutT > 0: evT = max(0.0, evT - cutT)   # issue 1651 Vorn rider
-	var c: float = w["acc"] + u["aim"] + (15 if jt(u.get("lockOn")) else 0) - (15 if jt(u.get("fullAhead")) else 0) - (0.0 if noFall else over * w["fall"]) - evT * (w["evMult"] if jt(w.get("evMult")) else 1)
+	var near: float = 0.0 if noFall else nearRangeCost(u, w, d)   # R560 (Ryan, Dec 6 2026): distance costs a little inside the gun's best range too
+	var c: float = w["acc"] + u["aim"] + (15 if jt(u.get("lockOn")) else 0) - (15 if jt(u.get("fullAhead")) else 0) - (0.0 if noFall else over * w["fall"]) - near - evT * (w["evMult"] if jt(w.get("evMult")) else 1)
 	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): c -= riderN("sekhmar")   # issue 1651 Sekhmar rider
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": c -= 15
 	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]   # Umbra T3a
@@ -3453,13 +3474,14 @@ func hitWhy(u, w, t, shown: float = -1.0) -> Array:
 	if jt(u.get("fullAhead")): add.call("Full ahead", -15.0)
 	var d = hdist(u, t); var best := float(w["opt"]) + float(z0(g(u.get("fx"), "longAim")))
 	var noFall = u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("sunTarget") == t.get("id") and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player"
-	if not noFall and d > best: add.call("Range %d (this gun's best is %d)" % [int(d), int(best)], -(d - best) * float(w["fall"]))
+	if not noFall: add.call("Distance %d hex%s" % [int(d), "" if int(d) == 1 else "es"], -nearRangeCost(u, w, d))
+	if not noFall and d > best: add.call("Past this gun's best range %d" % int(best), -(d - best) * float(w["fall"]))
 	var evT = min(45, t["ev"] + z0(t.get("evBuff")) + treeScreenEv(t))
 	var cutT = riderEvCut(t)
 	if cutT > 0: evT = max(0.0, evT - cutT)
 	var em: float = float(w["evMult"]) if jt(w.get("evMult")) else 1.0
 	var cls_name := str(TB.CLS_NAME.get(t.get("cls"), t.get("cls", "ship"))).to_lower()
-	add.call(("Target evasion (%s, doubled against torpedoes)" if em == 2.0 else "Target evasion (%s)") % cls_name, -evT * em)
+	add.call(("Target evasion (%s, x" + str(em) + " against this weapon)" if em != 1.0 else "Target evasion (%s)") % cls_name, -evT * em)
 	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): add.call("Dazzled", -float(riderN("sekhmar")))
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": add.call("Small craft", -15.0)
 	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]
@@ -4311,7 +4333,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 			if jt(shots[mi2]): halfShot = mi2
 			treeFx(u, "frameZero", "the frame zero shot is recorded")   # Eclipse shared C1b
 	if not jt(opts.get("intercept")) and t["side"] != u["side"] and foldMiss(t, shots): halfShot = -1   # issue 1649: Fold skip
-	emit({"t": "fire", "unit": u["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad}); hook("fire", u)
+	emit({"t": "fire", "unit": u["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad, "hc": hc, "blocked": blockedFor(u, w)}); hook("fire", u)
 	if B != null: B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if not jt(opts.get("intercept")) and is_same(B, b0):
@@ -4632,7 +4654,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if jt(u.get("isSq")) and u["side"] == "player" and riderOn("matriarch"):   # Matriarch: the swarm feeds its brood (the shared Chorus feed cap holds)
 			for xMa in B["units"]:
 				if xMa["id"] == u.get("parent") and not jt(xMa.get("dead")):
-					if chorusRegrow(xMa, JSM.jsround(xMa["maxHp"] * riderN("matriarch")), "Brood feeds") > 0: riderCount()
+					if chorusRegrow(xMa, JSM.jsround(xMa["maxHp"] * riderN("matriarch")), "Bio-ship feeds") > 0: riderCount()
 					break
 	if res.hits > 0 and u["side"] == "player" and not jt(u.get("isSq")) and not jt(o.get("torp")) and not jt(o.get("intercept")) and (u.get("ab") == "launch" or z0(u.get("hangar")) > 0): B["tr"]["carrierHit"][u["id"]] = t["id"]   # Ashgrove T3b
 	var rw = treeSkill("rollWings")
@@ -5376,7 +5398,7 @@ func liveFrom(u) -> Callable:
 	return func(): return is_same(B, b0) and (z0(B.get("epoch")) if B != null else 0) == ep and (u == null or not jt(u.get("dead")))
 func cmdDesc(c, tier, fac) -> String:
 	if c == null: return ""
-	var v = cmdPow(c["id"], tier); var car = "brood" if fac == "chorus" else "launch ship"; var sq = "swarm" if fac == "chorus" else "squadron"
+	var v = cmdPow(c["id"], tier); var car = "carrier" if fac == "chorus" else "launch ship"; var sq = "spore wing" if fac == "chorus" else "squadron"
 	var pct = func(x): return ns(JSM.jsround(x * 100.0)) + "%"
 	match c["id"]:
 		"barrage": return "Every ship fires a free extra volley right now at the best target in range" + ((", with +" + pct.call(v) + " damage") if jt(v) else "") + ". Its normal shots this round still happen."
@@ -5732,8 +5754,8 @@ func treeNoStop(s) -> bool:   # Matriarch capstone 2: an extra swarm that destro
 		if treeExtraShot(s, i, bt, {"half": true}): fired = true
 	var chainK = s.get("treeNoStopKill")
 	s["treeNoStopKill"] = null
-	if fired: treeFx(s, "broodNoStop", "the brood strikes again")
-	if fired and again: m3Fx(s, "broodNoStop", "the swarm chains a second time")
+	if fired: treeFx(s, "broodNoStop", "the spore wing strikes again")
+	if fired and again: m3Fx(s, "broodNoStop", "the spore wing chains a second time")
 	if chainK != null and not again and capM3("broodNoStop"): s["treeNoStopKill"] = chainK; treeNoStop(s)
 	return fired
 func treePrey() -> Variant:
@@ -6335,7 +6357,7 @@ func treeBattleStart(pick_skills := false) -> void:
 		if who2 != null:
 			who2["treeOff"] = 1; who2["treeReserve"] = 1
 			if B.get("treeReserve") == null: B["treeReserve"] = []
-			B["treeReserve"].append(who2["id"]); treeFx(who2, "broodReserve", "the brood is held back")
+			B["treeReserve"].append(who2["id"]); treeFx(who2, "broodReserve", "the bio-ship is held back")
 	if treeSkill("roles") != null:   # Chorus shared B1a: strike by default; the prompt or a fixture may answer
 		var preR = B["cfg"].get("treeRoles") if (B.get("cfg") is Dictionary and B["cfg"].get("treeRoles") is Dictionary) else {}
 		for uR in alive("player"):
@@ -6966,7 +6988,7 @@ func runCommand(side, c, tier) -> bool:
 					ids.append(k); var tm = null
 					for x in B["units"]:
 						if x["id"] == k: tm = x; break
-					if tm != null: treeFx(tm, "manyMouths", "four broods converge on one hull")
+					if tm != null: treeFx(tm, "manyMouths", "four bio-ships converge on one hull")
 			if ids.size() > 0:
 				if B.get("treePending") == null: B["treePending"] = []
 				B["treePending"].append({"k": "manyMouths", "r": B["round"], "ids": ids})
@@ -7460,7 +7482,7 @@ func runCommand(side, c, tier) -> bool:
 		for u in cars:
 			if brood != null and u["id"] != brood["id"]: continue   # Matriarch T1a: the other broods release none extra
 			var count = 2 if tier >= 2 else 1
-			if brood != null and u["id"] == brood["id"]: count += 1; treeFx(u, "chooseBrood", "the chosen brood swells")
+			if brood != null and u["id"] == brood["id"]: count += 1; treeFx(u, "chooseBrood", "the chosen carrier swells")
 			if aloft != null and side == "player" and z0(u.get("hexMoved")) == 0: count += 1; treeFx(u, "lensAloft", "one more wing aloft")
 			if gen != null and z0(u.get("hexMoved")) == 0: count += 1; treeFx(u, "generation", "one more generation aloft")
 			if yard != null and (squadronsOf(u).size() + count) >= z0(u.get("hangar")): count += 1; treeFx(u, "wholeYard", "the whole yard flies")   # Mott T3a

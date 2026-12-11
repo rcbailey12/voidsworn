@@ -42,7 +42,7 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 	_k = ui_scale
 	if not full:
 		var flags := int(state["disabled"]) + int(state["crippled"]) + int(state["spent"])
-		size = Vector2(ceilf(_px(50.0 + 12.0 * flags)), ceilf(_px(19)))
+		size = Vector2(ceilf(_px(50.0 + 12.0 * flags) + _odds_w()), ceilf(_px(19)))
 		queue_redraw()
 		return
 	var parts: Array[Dictionary] = state["sections"]
@@ -166,6 +166,16 @@ func _draw_marker() -> void:
 		x += 12.0
 	if state["spent"]:
 		_mark_glyph(x, [Vector2(1, 9), Vector2(4, 12), Vector2(9, 6)], GS.TEXT2)
+		x += 12.0
+	# Issue 3111 run 2 (R560, Ryan: "a way to make that clear in the arcs/UI hit percentages"): while you plan, an enemy your
+	# ready guns can hit carries the best gun's chance on its marker; the hover breaks it down.
+	if int(state.get("odds", -1)) >= 0:
+		_word("%d%%" % int(state["odds"]), _num, 15, Vector2(_px(x + 2.0), -_px(1)), _odds_w(), GS.MAP_EMBER)
+
+
+func _odds_w() -> float:
+	if int(state.get("odds", -1)) < 0: return 0.0
+	return ceilf(_num.get_string_size("%d%%" % int(state["odds"]), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(15)).x) + _px(6)
 
 
 func _pips(y: float, fraction: float, col: Color) -> void:

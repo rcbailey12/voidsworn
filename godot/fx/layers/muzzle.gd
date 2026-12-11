@@ -60,27 +60,18 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 	var u: float = fx.unit
 	# 1. today's booked core at the mouth (the one flash this shot spends)
 	W._burst(fx, p + dir * 0.5 * k, dir, t, 1.8 * k, "flash", 0.20, hot, 5.5, px)
-	# 2. today's baked gas jet, kept lower for Sunward (smoke kept low) and dropped where faction rules forbid gas
-	if not dry:
-		var op := 0.4 if faction == "voidsworn" else 0.7
-		BOOK.draw(fx, "muzzle", p + dir * 0.5 * k, dir, t + 0.02, 1.5 * k * W.WEAPON_GAS_SCALE, 0.26, col, 1.5,
-			dir * 5.0 * k, op, 1.0, 0.0, src)
-	else:
-		fx.record_spawn(src, p, true)
+	fx.record_spawn(src, p, true)
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
 	var sz: float = k * BOOK.size(fx)
+	# 2. One canonical Stage 2 heavy muzzle flipbook (replaces duplicate muzzle + lw_muzzle_tongue_macro aliases).
 	if not dry:
-		# 3. the flame tongue down the barrel line, and 4. a shorter, hotter tongue inside it (white root, orange tip)
-		BOOK.draw(fx, "lw_muzzle_tongue_macro", p, dir, t, 2.6 * sz, 0.16, col.lerp(Color.WHITE, 0.45), 3.4 * c,
-			dir * 7.0 * sz * u, 0.9, 1.0, px * 0.9)
-		BOOK.draw(fx, "lw_muzzle_tongue_macro", p, dir, t, 1.3 * sz, 0.10, col.lerp(Color.WHITE, 0.75), 3.0 * c,
-			dir * 5.0 * sz * u, 1.0, 1.0, px * 0.5)
-	# 5. a soft pressure hoop across the bore, just past the mouth
-	# (run 2 PC clips: at 2.4 the hoop read as a big ring beside the barrel; sheets_run2/LW2_lw_macro_muzzle__c26)
-	BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.6 * sz * u, dir, 1.3 * sz), dir, t, 1.3 * sz, 0.18,
-		col.lerp(Color.WHITE, 0.6), 1.2 * c, Vector3.ZERO, 0.5, 1.0, px * 0.4)
+		load("res://fx/fx_combat_vfx.gd").heavy_muzzle(fx, p, dir, t, col, k, w, src)
+	# 3. a soft pressure hoop across the bore, skipped under Reduce Flashing
+	if not fx.reduce_flashing:
+		BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.6 * sz * u, dir, 1.3 * sz), dir, t, 1.3 * sz, 0.18,
+			col.lerp(Color.WHITE, 0.6), 1.2 * c, Vector3.ZERO, 0.5, 1.0, px * 0.4)
 	# 6. the barrel mouth glows and cools (heat, not flame: no light, no flash)
 	if dry:
 		BOOK.draw(fx, "lw_muzzle_heat", p, dir, t + 0.03, 0.8 * sz, 0.45, col, 1.1 * c, Vector3.ZERO, 1.0, 0.0)
@@ -197,15 +188,15 @@ static func hatch(fx, lk: String, from: Vector3, mn: Vector3, ed: Vector3, tl: f
 	var W = _w()
 	var cold := Color(0.85, 0.9, 1.0)
 	var sz: float = k * BOOK.size(fx)
-	# today's faint hatch flash at the mount
-	W._burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, cold, 1.4, 6.0)
-	if _dry(faction):
-		fx.record_spawn(src, from, true)
+	var fac_spill: Color = W._torp_hatch_fx(fx, from, mn, ed, tl, k, faction, src) if lk == "torp" else Color.TRANSPARENT
+	if fac_spill.a > 0.0:
+		cold = fac_spill
 	else:
-		# the cold gas puff (no sparks), kept low for Sunward
-		var op := 0.32 if faction == "voidsworn" else 0.45
-		BOOK.draw(fx, "lw_muzzle_puff_torp", from + mn * 0.3 * k, mn, tl, 1.4 * sz, 0.5, Color(0.55, 0.56, 0.58), 0.5,
-			ed * 2.0 * k, op, 1.0, 0.0, src)
+		# today's faint hatch flash at the mount
+		W._burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, cold, 1.4, 6.0)
+		# Stage 2 (Issue 3563): skip legacy lw_muzzle_puff_torp alias (byte-identical to wpn_trail_exhaust_plume);
+		# canonical trail_exhaust owns ignition and spaced flight wake without hatch alias duplication.
+		fx.record_spawn(src, from, true)
 	if fx.quality == "low":
 		return
 	# the hatch light spill on the hull round the tube mouth
@@ -231,12 +222,7 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 		return
 	# today's short flash at the nozzle
 	W._burst(fx, nozzle, -d, t0, 1.1 * k, "flash", 0.10, fac_engine, 2.4, 8.0)
-	# backblast gas: low for Sunward, sooty for Ashfall, none on the dry factions
-	if not dry:
-		var gas := Color(0.3, 0.28, 0.27) if faction == "corsair" else Color(0.4, 0.4, 0.42)
-		var op := 0.35 if faction == "corsair" else 0.2
-		BOOK.draw(fx, "lw_muzzle_backblast_torp", nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.4 * k, 0.45, gas, 0.5,
-			-d * 3.0 * k, op, 1.0)
+	var handled_torp: bool = lk == "torp" and W._torp_ignite_fx(fx, nozzle, d, t0, k, faction)
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
@@ -246,13 +232,14 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
 	BOOK.draw(fx, "lw_muzzle_pop", nozzle, -d, t0, 0.8 * sz, 0.11 if lk == "rockets" else 0.16, hot, 3.0 * c,
 		Vector3.ZERO, 1.0, 0.0, 12.0)
-	if dry:
-		# no flame on the dry factions: an aperture hoop opens across the nozzle instead
+	if dry or handled_torp:
+		# no combustion flame on dry factions or non-combustion destroyer torpedoes: an aperture hoop opens across the nozzle
 		BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle, -d, 1.3 * sz), -d, t0, 1.3 * sz, 0.16, hot, 3.0 * c,
 			-d * 0.5 * u, 1.0, 1.0, 14.0)
 	else:
-		# the ignition kick: a hot tongue out of the nozzle, and a small hoop pushed back by the blast
-		var kick := "lw_muzzle_kick_rockets" if lk == "rockets" else "lw_muzzle_kick_torp"
-		BOOK.draw(fx, kick, nozzle, -d, t0, 1.7 * sz, 0.16, hot, 3.4 * c, -d * 7.0 * kk * u, 1.0, 1.0, 16.0)
-		BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle - d * 0.2 * kk * u, -d, 1.2 * sz), -d, t0, 1.2 * sz, 0.2, hot,
-			1.4 * c, -d * 2.5 * kk * u, 0.8, 1.0, 14.0)
+		# One canonical Stage 2 exhaust ignition plume (replaces duplicate lw_muzzle_backblast_torp / lw_muzzle_kick_* aliases).
+		if lk in ["torp", "rockets"]:
+			load("res://fx/fx_combat_vfx.gd").trail_exhaust(fx, nozzle, -d, t0 + 0.01, k, fac_engine, lk, true)
+		if not fx.reduce_flashing:
+			BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle - d * 0.2 * kk * u, -d, 1.2 * sz), -d, t0, 1.2 * sz, 0.2, hot,
+				1.4 * c, -d * 2.5 * kk * u, 0.8, 1.0, 14.0)

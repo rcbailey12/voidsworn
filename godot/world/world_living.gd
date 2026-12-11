@@ -28,7 +28,16 @@ const STORM_TICK_LIFE := 0.45
 const HD := preload("res://world/hull_debris.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FX := preload("res://fx/fx.gd")
+const HULL := preload("res://fx/fx_hull.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
+const NEBULA_BILLOW_A_PATH := "res://world/gas/nebula_billow_a.png"
+const NEBULA_BILLOW_B_PATH := "res://world/gas/nebula_billow_b.png"
+const NEBULA_BILLOW_C_PATH := "res://world/gas/nebula_billow_c.png"
+const ION_FILAMENT_FLOW_PATH := "res://world/gas/ion_filament_flow.png"
+const STORM_CORONA_LIFE := 0.35
+const STORM_CORONA_POOL := 24
+const FILAMENT_SUBDIV := 24
+const CORONA_SUBDIV := 12
 var _chunk_task := -1
 var _chunk_job := {}
 var _wreck_slots: Array = []  # one replaceable kit slot per hex for issue 49's painted hull chunks
@@ -48,13 +57,22 @@ var _cl_pos: Array[Vector3] = []
 var _cl_col: Array[Color] = []
 var _cl_int: PackedFloat32Array = PackedFloat32Array()
 var _cl_rad: PackedFloat32Array = PackedFloat32Array()
-var bolts: Array = []        # {mi, light, pos, next, start, soft, variant, strikes, frame, gain}
+var bolts: Array = []        # legacy baked/ribbon only: {mi, light, pos, next, start, soft, variant, strikes, frame, gain}
 var _storm_bursts: Array = []
+var _filament_patches: Array = []   # issue 3129 S2: {mmi, mm, mat, slots, lights, next, center}
+var _filament_mats: Array[ShaderMaterial] = []
+var _mote_mats: Array[ShaderMaterial] = []
+var _corona_mmi: MultiMeshInstance3D = null
+var _corona_mm: MultiMesh = null
+var _corona_mat: ShaderMaterial = null
+var _corona_arcs: Array = []        # active brief 0.35 s St. Elmo's fire hull corona arcs on storm_drained
+var _gas_k := 1.0
 var clock := 0.0
 var _external_combat_lights: Array = [] # optional explicit lights [{pos, col, energy, range}] for tests/captures
-# Issue 1360: "baked" plays the Blender flipbooks; "ribbon" (VS_STORM_BOLTS=ribbon) the old ribbon, for before shots.
+# Issue 3129 S2: "filament" plays batched curved 3D braided plasma filaments inside storm clouds (zero vertical
+# bolt_a/b/c clipart). Legacy "baked" (VS_STORM_BOLTS=baked) and "ribbon" (VS_STORM_BOLTS=ribbon) stay opt-in only.
 var bolt_style := selected_bolt_style()
-var _bolt_mats: Array[ShaderMaterial] = []   # one per BOLT_VARIANTS entry
+var _bolt_mats: Array[ShaderMaterial] = []   # legacy baked mode only: one per BOLT_VARIANTS entry
 static var _bolt_card: QuadMesh = null
 static var _shared_bolt_mats: Array[ShaderMaterial] = []
 static var _shared_gas_lattice: ImageTexture3D = null
@@ -63,7 +81,12 @@ static var _shared_fog_noise: ImageTexture3D = null
 
 
 static func selected_bolt_style() -> String:
-	return "ribbon" if OS.get_environment("VS_STORM_BOLTS") == "ribbon" else "baked"
+	var env_style := OS.get_environment("VS_STORM_BOLTS")
+	if env_style == "ribbon":
+		return "ribbon"
+	if env_style == "baked":
+		return "baked"
+	return "filament"
 
 
 static func bolt_atlas(variant: String) -> Texture2D:
@@ -83,13 +106,22 @@ static func selected_route() -> String:
 
 
 # has_volumes (issue 1780): false on a board with no gas hexes, so the empty froxel pass is skipped.
+# Issue 3129 N2: ambient volumetric fog density floor is strictly 0.0 so fog lives only inside local patch FogVolumes
+# (RULEBOOK 10.4 zero full-screen fog) and LookFogKey aligns to the live Hollow Sun / planet landmark.
 static func apply_fog(parent: Node, env: Environment, camera_radius: float, quality: String, has_volumes := true) -> void:
 	env.volumetric_fog_enabled = quality == "max" and selected_route() == "fog" and has_volumes
-	LOOK.apply_fog_key(parent, env.volumetric_fog_enabled)
+	var sun_dir := Vector3.ZERO
+	var sun_col := LOOK.KEY_COL
+	var w = parent.get("world") if parent != null else null
+	if w != null and w.has_method("landmark_info"):
+		var lm: Dictionary = w.landmark_info()
+		sun_dir = lm.get("key_dir", Vector3.ZERO)
+		sun_col = lm.get("sun_col", LOOK.KEY_COL)
+	LOOK.apply_fog_key(parent, env.volumetric_fog_enabled, sun_dir, sun_col)
 	if not env.volumetric_fog_enabled:
 		return
 	RenderingServer.environment_set_volumetric_fog_volume_size(128, 128)
-	env.volumetric_fog_density = 0.0001
+	env.volumetric_fog_density = 0.0
 	env.volumetric_fog_length = maxf(250.0, camera_radius + 200.0)
 	# Short electrical flashes must not leave temporal ghosts.
 	env.volumetric_fog_temporal_reprojection_enabled = false
@@ -113,8 +145,8 @@ const GAS_CLOUD_SCALE := 3.0
 const GAS_FIELD_SIG2 := 84.0 * GAS_CLOUD_SCALE * GAS_CLOUD_SCALE
 const GAS_FIELD_FADE := 14.0 * GAS_CLOUD_SCALE   # the old hard reach: inside it the field is unchanged
 const GAS_FIELD_REACH := 56.0
-const GAS_FEATHER_END := 1.6
-const GAS_FEATHER_REACH := GAS_FEATHER_END * 8.660254 * GAS_CLOUD_SCALE / 0.8660254   # 48 units
+const GAS_FEATHER_END := 1.35
+const GAS_FEATHER_REACH := GAS_FEATHER_END * 8.660254 * GAS_CLOUD_SCALE / 0.8660254   # 40.5 units (tighter cover hex read, issue 3129 N2)
 const GAS_WARP := 4.5                            # GAS_SHADER: wv = (noise - 0.5) * 9.0
 const GAS_CLOUD_MARGIN := GAS_FIELD_REACH + 2.0
 const COMBAT_LIGHT_SLOTS := 4
@@ -167,6 +199,8 @@ uniform vec3 c_dark;
 uniform vec3 c_shadow;
 uniform vec3 c_lit;
 uniform vec3 c_glow;
+uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
+uniform vec3 sun_col = vec3(1.0, 0.78, 0.56);
 uniform float gas_time = 0.0;
 uniform float gain_a = 1.0;
 uniform float storm = 0.0;
@@ -185,29 +219,33 @@ void fog() {
 		vec3 p_alt = p + vec3(0.055, -0.018, 0.038) * alt + vec3(0.0005, 0.0, 0.0003) * gas_time * (alt - 0.35);
 		float warp = texture(noise_tex, p_alt * 0.55 + 0.31).r;
 		float n = texture(noise_tex, p_alt + vec3(warp - 0.5) * 0.16).r;
+		float n_sun = texture(noise_tex, p_alt + normalize(sun_v) * 0.045).r;
 		vec2 wv = vec2(warp - 0.5, n - 0.5) * 9.0 + vec2(alt - 0.5, 0.5 - alt) * 2.6;
 		vec2 uv = (WORLD_POSITION.xz + wv - mask_box.xy) * mask_box.zw;
 		vec2 foot = texture(mask_tex, uv).rg;
 		foot *= step(vec2(0.0), uv).x * step(vec2(0.0), uv).y * step(uv, vec2(1.0)).x * step(uv, vec2(1.0)).y;
 		float strata = 0.78 + 0.22 * cos((alt - 0.30) * 6.28318);
 		float shape = foot.g * smoothstep(0.08, 0.62, foot.r) * height * strata;
-		float field = smoothstep(0.32, 0.68, n);
-		DENSITY = field * shape * 0.038 * gain_a;
+		float field = smoothstep(0.42, 0.76, n);
+		float sun_rim = clamp(0.45 + (n - n_sun) * 2.4, 0.0, 1.0);
+		DENSITY = field * shape * 0.032 * gain_a;
 		// WAKE_THIN: issue 1079, the wake's thinning goes here when it is on
-		ALBEDO = mix(c_lit, c_glow, smoothstep(0.60, 0.86, n));
-		EMISSION = mix(c_dark, c_shadow, n) * mix(0.45, 0.65, alt);
-		EMISSION += c_glow * smoothstep(0.71, 0.91, n) * (0.16 + storm * 0.25) * mix(0.75, 1.0, alt);
+		vec3 crest_c = mix(c_glow, sun_col, 0.42);
+		ALBEDO = mix(c_lit, crest_c, smoothstep(0.58, 0.86, n) * (0.55 + 0.45 * sun_rim));
+		EMISSION = mix(c_dark, c_shadow, n) * mix(0.42, 0.64, alt);
+		EMISSION += crest_c * smoothstep(0.68, 0.90, n) * (0.14 + 0.18 * sun_rim + storm * 0.25) * mix(0.65, 1.05, alt);
 		EMISSION += combat_scatter(WORLD_POSITION, field) * field * 0.48;
 	}
 }
 """
 
-# Issue 1268 (Ryan, Nov 20 2026, replaces R82's violet): one rose nebula in every region and against every faction, the
-# hydrogen pink of real glowing gas, so it reads apart from the teal ion storm. Linear RGB, from the NEB1268 r1 sheet (E).
-const NEBULA_LIT := Vector3(0.50, 0.12, 0.20)
+# Issue 1268 + issue 3129 N2 (RULEBOOK 10.9): one hydrogen-rose nebula in every region and against every faction,
+# split into dark absorption dust cores (NEBULA_DUST) and ionized hydrogen-rose emission ridges (NEBULA_LIT -> crest).
+const NEBULA_LIT := Vector3(0.55, 0.13, 0.22)
 const NEBULA_GLOW := Vector3(1.0, 0.72, 0.76)
 const NEBULA_SHADOW := Vector3(0.09, 0.015, 0.04)
 const NEBULA_DARK := Vector3(0.014, 0.002, 0.006)
+const NEBULA_DUST := Vector3(0.018, 0.006, 0.012)
 # The one scale table's terrain sizes (issue 710, R247; docs/playbooks/scale.md), world units, HEX_S = 10.
 const GAS_PUFF_MIN := 24.0       # a nebula or storm puff's width
 const GAS_PUFF_MAX := 34.0
@@ -336,12 +374,17 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabl
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 // r: the round field, g: smooth organic feather of the union boundary, zero outside.
 uniform sampler2D mask_tex : filter_linear, repeat_disable;
+uniform sampler2D billow_a : filter_linear_mipmap, repeat_enable;
+uniform sampler2D billow_b : filter_linear_mipmap, repeat_enable;
+uniform sampler2D billow_c : filter_linear_mipmap, repeat_enable;
 uniform vec4 mask_box = vec4(0.0, 0.0, 1.0, 1.0);
-uniform vec3 c_dark = vec3(0.006, 0.002, 0.014);
-uniform vec3 c_shadow = vec3(0.055, 0.012, 0.14);
-uniform vec3 c_lit = vec3(0.43, 0.20, 0.80);
-uniform vec3 c_glow = vec3(0.88, 0.72, 1.0);
+uniform vec3 c_dark = vec3(0.014, 0.002, 0.006);
+uniform vec3 c_shadow = vec3(0.09, 0.015, 0.04);
+uniform vec3 c_lit = vec3(0.55, 0.13, 0.22);
+uniform vec3 c_glow = vec3(1.0, 0.72, 0.76);
+uniform vec3 c_dust = vec3(0.018, 0.006, 0.012);
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
+uniform vec3 sun_col = vec3(1.0, 0.78, 0.56);
 uniform float dens = 0.5;
 uniform float gas_time = 0.0;
 uniform float height_scale = 1.0;
@@ -369,6 +412,10 @@ vec2 foot_at(vec2 xz) {
 	vec2 s = texture(mask_tex, uv).rg;
 	float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
 	return s * inside;
+}
+float hg_phase(float cos_t, float g) {
+	float g2 = g * g;
+	return (1.0 - g2) / (12.5663706 * pow(max(1.0 + g2 - 2.0 * g * cos_t, 0.04), 1.5));
 }
 void fragment() {
 	float r = length(vQ);
@@ -415,9 +462,23 @@ void fragment() {
 	vec2 cn = gas_cloud3(pl + warp_v, close_k);
 	float n = cn.x;
 	float n_macro = cn.y;
+	// Issue 3129 N2 (RULEBOOK 6.9a): sample authored volumetric cauliflower cloud maps in advected world+card UV
+	// so neighbouring cards fuse seamlessly into one sculpted 3D cloud bank with real ridges and dust pockets.
+	vec2 buv = pl.xz * 0.22 + warp_v.xz * 0.14 + vec2(vI.y * 0.37, -vI.y * 0.29) + vQ * 0.16;
+	vec4 bsample;
+	if (band < 0.5) {
+		bsample = texture(billow_a, buv);
+	} else if (band < 1.5) {
+		bsample = mix(texture(billow_a, buv), texture(billow_b, buv * 1.08 + vec2(0.19, 0.31)), 0.45);
+	} else if (band < 2.5) {
+		bsample = mix(texture(billow_b, buv * 1.05), texture(billow_c, buv * 1.18 - vec2(0.27, 0.14)), 0.48);
+	} else {
+		bsample = texture(billow_c, buv * 1.12);
+	}
+	float n_sculpt = clamp(mix(n, n * 0.44 + bsample.a * 0.62, 0.72), 0.0, 1.0);
 	float breath = band > 0.5 && band < 1.5 ? sin(gas_time * 0.785398 + phase) * 0.025 : 0.0;
-	float lo_cut = (band < 0.5 ? 0.27 : (band < 1.5 ? 0.28 : (band < 2.5 ? 0.34 : 0.38))) + breath;
-	float field = smoothstep(lo_cut, lo_cut + 0.42, n);
+	float lo_cut = (band < 0.5 ? 0.24 : (band < 1.5 ? 0.26 : (band < 2.5 ? 0.32 : 0.36))) + breath;
+	float field = smoothstep(lo_cut, lo_cut + 0.40, n_sculpt);
 #ifdef HIGH_GAS_CARDS
 	if (shape * fmask.g * layer * field * near_cam * vI.z < GAS_DENSITY_BOUND) { discard; }
 #endif
@@ -429,30 +490,57 @@ void fragment() {
 	d *= clamp((-vv.z / vv.w + VERTEX.z) / 5.0, 0.0, 1.0);
 	// WAKE_THIN: issue 1079, the wake's thinning goes here when it is on
 	if (d <= MIN_GAS_DENSITY) { discard; }
-	float n2 = wvn3(gas_rot0(pl + normalize(sun_v) * 0.38 + warp_v));
-	float lit = clamp(0.50 + (n_macro - n2) * 2.4, 0.0, 1.0);
-	float density = clamp((n - 0.22) / 0.70, 0.0, 1.0);
-	// Multi-height tonal separation inside the faction-neutral rose palette:
-	// deep dark-rose cushion below ships, sunlit mid billows, airy upper wisps (preserving dark space contrast).
+	// Issue 3129 N2: live Hollow Sun + Planet volumetric lighting with 3-step Beer-Lambert + powder self-shadowing
+	// and dual-lobe Henyey-Greenstein phase scatter.
+	vec3 sdir = normalize(sun_v);
+	vec3 p_base = pl + warp_v;
+	vec3 sstep = sdir * 0.24;
+	float tau_sun = smoothstep(0.28, 0.78, wvn3(gas_rot0(p_base + sstep * 1.0))) * 0.42
+		+ smoothstep(0.28, 0.78, wvn3(gas_rot0(p_base + sstep * 2.2))) * 0.36
+		+ smoothstep(0.28, 0.78, wvn3(gas_rot0(p_base + sstep * 3.8))) * 0.28;
+	float density = clamp((n_sculpt - 0.18) / 0.74, 0.0, 1.0);
+	float beer = exp(-tau_sun * 2.35);
+	float powder = 1.0 - exp(-max(density * 1.25, 0.04) * 2.4);
+	float sun_scatter = beer * mix(0.45, 1.35, powder);
+	// Baked 3D directional billow normal aligned against the live landmark light in view space.
+	vec3 b_norm = normalize(vec3(bsample.r * 2.0 - 1.0, bsample.g * 2.0 - 1.0, 0.74));
+	vec3 sun_view = normalize((VIEW_MATRIX * vec4(sdir, 0.0)).xyz);
+	float n_dot_s = clamp(dot(b_norm, sun_view) * 0.5 + 0.5, 0.0, 1.0);
+	float lit = clamp(sun_scatter * (0.48 + 0.52 * n_dot_s), 0.0, 1.35);
+	// Dual-lobe Henyey-Greenstein forward amber-rose lining + warm back-scatter rim.
+	vec3 view_dir = normalize(vW - CAMERA_POSITION_WORLD);
+	float cos_t = dot(view_dir, sdir);
+	float phase_hg = clamp(0.65 * hg_phase(cos_t, 0.62) + 0.35 * hg_phase(cos_t, -0.28), 0.08, 2.4);
+	float phase_rim = clamp((phase_hg - 0.10) * 1.15, 0.0, 1.6);
+	// Multi-height tonal separation inside the faction-neutral rose palette (RULEBOOK 10.9):
+	// dark sculptural dust cushion below ships, ionized rose-lit billows, warm Hollow Sun crests.
 	float alt_k = clamp((vW.y / height_scale + 6.0) / 22.0, 0.0, 1.0);
-	float stratum_lit = band < 0.5 ? 0.65 : (band < 1.5 ? 0.98 : (band < 2.5 ? 1.04 : 0.90));
+	float stratum_lit = band < 0.5 ? 0.58 : (band < 1.5 ? 0.96 : (band < 2.5 ? 1.08 : 0.92));
+	vec3 crest_col = mix(c_glow, sun_col, 0.45);
 	vec3 col = mix(c_dark, c_shadow, smoothstep(0.0, 0.34, density));
-	col = mix(col, c_lit, smoothstep(0.32, 0.68, density) * mix(0.72, 1.0, alt_k));
-	col = mix(col, c_glow, smoothstep(0.68, 0.94, density) * mix(0.50, 0.85, alt_k));
-	col *= (0.22 + 0.78 * lit) * stratum_lit;
+	col = mix(col, c_lit, smoothstep(0.28, 0.68, density) * mix(0.68, 1.02, alt_k));
+	col = mix(col, crest_col, smoothstep(0.62, 0.92, density) * mix(0.45, 0.92, alt_k) * clamp(0.45 + 0.55 * lit, 0.0, 1.2));
+	col *= (0.18 + 0.82 * lit) * stratum_lit;
+	// Dark absorption dust cores in lower/interior pockets carve negative space and darken stars behind the cloud.
+	float dust_pocket = smoothstep(0.36, 0.80, bsample.b) * smoothstep(0.28, 0.70, n_sculpt) * mix(1.0, 0.18, alt_k) * (1.0 - clamp(sun_scatter * 0.55, 0.0, 0.65));
+	col = mix(col, c_dust * (0.40 + 0.60 * beer), dust_pocket * 0.84);
+	// Sunward ionized hydrogen-rose crest rim glow (warm amber-gold-to-rose along backlit ridges).
+	float ridge_edge = pow(clamp(1.0 - density * 0.62, 0.0, 1.0), 1.55) * smoothstep(0.22, 0.68, n_sculpt);
+	vec3 rim_glow = crest_col * ridge_edge * sun_scatter * (0.28 + 0.42 * phase_rim) * mix(0.28, 1.12, alt_k) * (1.0 - dust_pocket * 0.65);
 	// R289: calm gas has broad soft radiance, never fine isocontours or electrical veins.
-	vec3 energy = c_glow * smoothstep(0.69, 0.88, n) * 0.18 * mix(0.65, 1.0, alt_k);
+	vec3 energy = mix(c_glow, crest_col, 0.5) * smoothstep(0.68, 0.88, n_sculpt) * 0.16 * mix(0.60, 1.0, alt_k) * (1.0 - dust_pocket * 0.7);
 	vec3 c_flash = combat_scatter(vW, field) * (0.48 * field);
-	float layer_gain = band < 0.5 ? 0.52 : (band < 1.5 ? 0.92 : (band < 2.5 ? 0.44 : 0.12));
-	// Optical depth accumulates across overlapping strata rather than a flat tint.
-	float a = 1.0 - exp(-d * dens * layer_gain * 3.2);
-	float ship_band = 1.0 - smoothstep(3.0, 4.5, vW.y);
-	a = min(a, mix(0.62, 0.36, ship_band));
+	float layer_gain = band < 0.5 ? 0.68 : (band < 1.5 ? 0.92 : (band < 2.5 ? 0.48 : 0.16));
+	// Optical depth accumulates across overlapping strata; dust cores reach higher occlusion behind ships (never over hulls).
+	float a = 1.0 - exp(-d * dens * layer_gain * (3.1 + dust_pocket * 1.4));
+	float ship_band = smoothstep(-0.5, 2.5, vW.y) * (1.0 - smoothstep(3.5, 6.0, vW.y));
+	float max_a = mix(mix(0.64, 0.78, dust_pocket), 0.42, ship_band);
+	a = min(a, max_a);
 	// issue 3062: over a hull, keep only the densest strands of this layer, capped low
-	a = mix(a, min(a * smoothstep(0.52, 0.82, n), hull_wisp_cap), over_hull);
+	a = mix(a, min(a * smoothstep(0.52, 0.82, n_sculpt), hull_wisp_cap), over_hull);
 	// Unshaded gas carries its internal light in the final radiance.
-	ALBEDO = col + energy + c_flash;
-	ALPHA = clamp(a * gain_a, 0.0, 0.62);
+	ALBEDO = col + rim_glow + energy + c_flash;
+	ALPHA = clamp(a * gain_a, 0.0, 0.78);
 }
 """
 
@@ -761,9 +849,14 @@ func build(world) -> void:
 
 
 func set_gas_k(k: float) -> void:
+	_gas_k = k
 	for g in gas_mats:
 		(g[0] as ShaderMaterial).set_shader_parameter("gain_a", float(g[1]) * k)
 	for m in fog_mats:
+		m.set_shader_parameter("gain_a", k)
+	for m in _filament_mats:
+		m.set_shader_parameter("gain_a", k)
+	for m in _mote_mats:
 		m.set_shader_parameter("gain_a", k)
 
 
@@ -805,14 +898,36 @@ const HULL_WISP := {"gas": 0.038, "storm": 0.034}
 const HULL_WISP_STACK := 5
 
 
-# Issue 3062 (Neon blocker 8): the gas is lit from the board's live landmark light (LOOK.landmark_rig's key_dir: the
-# dead-star disc's bearing from just above the plane, else the key on the sky's Hollow Sun), not a fixed sun; world.gd SUN when the
-# world has none (a bench without the landmark rig).
+# Issue 3062 + issue 3129 N2/S2: the gas and storm clouds are lit from the board's live landmark light
+# (LOOK.landmark_rig's key_dir and sun_col: the Hollow Sun disc amber on deadstar, planet tint on planet boards,
+# sky Hollow Sun on open boards), never a static hardcoded sun vector.
 func gas_sun() -> Vector3:
 	var d := Vector3.ZERO
 	if W != null and W.has_method("landmark_info"):
 		d = (W.landmark_info() as Dictionary).get("key_dir", Vector3.ZERO)
-	return d.normalized() if d.length() > 0.001 else Vector3(0.45, 0.70, 0.55)
+	return d.normalized() if d.length() > 0.001 else Vector3(0.45, 0.70, 0.55).normalized()
+
+
+func gas_sun_color() -> Vector3:
+	if W != null and W.has_method("landmark_info"):
+		var c = (W.landmark_info() as Dictionary).get("sun_col", null)
+		if c is Color:
+			return Vector3((c as Color).r, (c as Color).g, (c as Color).b)
+		if c is Vector3:
+			return c as Vector3
+	return Vector3(1.0, 0.88, 0.72)
+
+
+func sync_landmark_light() -> void:
+	var sun_dir := gas_sun()
+	var sun_col := gas_sun_color()
+	for g in gas_mats:
+		var sm := g[0] as ShaderMaterial
+		sm.set_shader_parameter("sun_v", sun_dir)
+		sm.set_shader_parameter("sun_col", sun_col)
+	for fm in fog_mats:
+		fm.set_shader_parameter("sun_v", sun_dir)
+		fm.set_shader_parameter("sun_col", sun_col)
 
 
 static func wisps_on() -> bool:
@@ -836,56 +951,71 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	var low: bool = W.quality == "low"
 	var expanded := gas_route != "today"
 	var volume: bool = gas_route == "fog" and W.quality == "max"
-	# step 2 + issue 2035 (run 3): keep Max card count lean (2 per hex, matching main's budget) while
-	# cycling primary height bands (0, 1, 2) across hexes plus the high tying veil (band 3) so all four
-	# strata give parallax depth without extra overdraw or C26 pale-pink wash.
+	# Issue 3129 (Directions N2 and S2): restore multi-strata Max volumetric layering.
+	# Nebula Max uses 5 sculpted cards per hex across all 4 depth strata plus up to 2 hero dark-dust core cards;
+	# Storm Max uses 4 dense dark Prussian-indigo strata cards per hex plus the high canopy veil.
 	var per := 3 if low else 5
 	if expanded:
-		per = 2 if volume or low else 5
+		if low:
+			per = 2
+		elif volume:
+			per = 4 if storm else 5
+		else:
+			per = 5
 	var n_big := maxi(1, ps.size() / 3) if broad_count < 0 else maxi(1, broad_count)
-	var mm := _quad_mm(ps.size() * per + n_big)
+	var n_dust_cores := mini(2, ps.size()) if (expanded and volume and not storm) else 0
+	var mm := _quad_mm(ps.size() * per + n_big + n_dust_cores)
 	var i := 0
 	var band_counts := {}
 	var y_min := INF
 	var y_max := -INF
 	var size_k := GAS_CLOUD_SCALE if expanded else 1.0
-	var dens_k := 0.55 if (expanded and volume) else 1.0
-	const MAX_BAND_PAIRS := [[0, 1], [1, 2], [0, 2]]
-	var hex_idx := 0
+	var dens_k := (0.82 if storm else 0.78) if (expanded and volume) else 1.0
+	const NEBULA_STRATA := [0, 1, 1, 2, 2]
+	const STORM_STRATA := [0, 1, 1, 2]
 	for p in ps:
 		for k in per:
 			var a := rng.randf() * TAU
 			var rr := sqrt(rng.randf()) * GAS_PUFF_REACH
-			# Preserve the count and size; split the existing puffs into height bands.
-			var layer: int = [0, 1, 2, 1, 2][k % 5]
-			if expanded and volume:
-				layer = MAX_BAND_PAIRS[hex_idx % 3][k % 2]
-			elif expanded and low:
+			var layer: int = NEBULA_STRATA[k % 5]
+			if expanded and low:
 				# Low drops the dim bottom puff, retaining the core and upper layer.
 				layer = k + 1
-			var y := rng.randf_range(-2.5, 0.5) if layer == 0 else (rng.randf_range(2.5, 6.5) if layer == 1 else rng.randf_range(8.0, 12.0))
+			elif expanded and volume and storm:
+				layer = STORM_STRATA[k % 4]
+			var y := rng.randf_range(-3.2, -0.4) if layer == 0 else (rng.randf_range(0.4, 4.4) if layer == 1 else rng.randf_range(5.2, 9.6))
 			if expanded:
 				y *= GAS_HEIGHT
 			var pos := (p as Vector3) + Vector3(cos(a) * rr, y, sin(a) * rr)
 			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
 			mm.set_instance_custom_data(i, Color(rng.randf_range(GAS_PUFF_MIN, GAS_PUFF_MAX) * size_k, rng.randf(),
-				rng.randf_range(0.55, 0.85) * dens_k, layer + rng.randf() * 0.9))
+				rng.randf_range(0.58, 0.88) * dens_k, layer + rng.randf() * 0.9))
 			band_counts[layer] = int(band_counts.get(layer, 0)) + 1
 			y_min = minf(y_min, pos.y)
 			y_max = maxf(y_max, pos.y)
 			i += 1
-		hex_idx += 1
-	# One or two existing broad puffs become a very faint high tying veil.
+	# Hero dark-dust core cards tucked into the lower/interior pocket of Max nebula patches (N2).
+	for k in n_dust_cores:
+		var p: Vector3 = ps[(k * 3 + ps.size() / 2) % ps.size()]
+		var cpos := p + Vector3(rng.randf_range(-3.5, 3.5), rng.randf_range(-3.0, -0.8) * GAS_HEIGHT, rng.randf_range(-3.5, 3.5))
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, cpos))
+		mm.set_instance_custom_data(i, Color(rng.randf_range(GAS_PUFF_MIN * 1.05, GAS_PUFF_MAX * 1.15) * size_k, rng.randf(),
+			rng.randf_range(0.82, 0.98) * dens_k, 0.0 + rng.randf() * 0.9))
+		band_counts[0] = int(band_counts.get(0, 0)) + 1
+		y_min = minf(y_min, cpos.y)
+		y_max = maxf(y_max, cpos.y)
+		i += 1
+	# One or two broad puffs form the airy sunlit high canopy veil (band 3).
 	for k in n_big:
 		var p: Vector3 = ps[rng.randi() % ps.size()]
 		var vlayer := 3 if k < 2 else 1
-		var vy := rng.randf_range(13.5, 16.5) if k < 2 else rng.randf_range(2.5, 6.5)
+		var vy := rng.randf_range(12.5, 16.0) if k < 2 else rng.randf_range(2.0, 5.5)
 		var vpos := p + Vector3(rng.randf_range(-4, 4), vy, rng.randf_range(-4, 4))
 		if expanded:
 			vpos.y *= GAS_HEIGHT
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, vpos))
 		mm.set_instance_custom_data(i, Color(rng.randf_range(GAS_VEIL_MIN, GAS_VEIL_MAX) * size_k, rng.randf(),
-			rng.randf_range(0.3, 0.4) * dens_k, vlayer + rng.randf() * 0.9))
+			rng.randf_range(0.32, 0.44) * dens_k, vlayer + rng.randf() * 0.9))
 		band_counts[vlayer] = int(band_counts.get(vlayer, 0)) + 1
 		y_min = minf(y_min, vpos.y)
 		y_max = maxf(y_max, vpos.y)
@@ -915,7 +1045,10 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		m.set_shader_parameter("gas_hash_origin", _gas_lattice_origin)
 	if expanded:
 		m.set_shader_parameter("height_scale", GAS_HEIGHT)
-	m.set_shader_parameter("sun_v", gas_sun())
+	var sun_dir := gas_sun()
+	var sun_col := gas_sun_color()
+	m.set_shader_parameter("sun_v", sun_dir)
+	m.set_shader_parameter("sun_col", sun_col)
 	if OS.get_environment("VS_GAS_FLAT") == "1":
 		m.set_shader_parameter("flat_rates", 1.0)   # capture variant only (#230 NB8); never set in play
 	if wisps_on():
@@ -940,16 +1073,23 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		"bands": band_counts, "y_min": y_min, "y_max": y_max}
 	_gas_patches.append(patch_rec)
 	if storm:
-		# R282: the cloud carries broad cool charge, not the old warm contour veins.
+		# Issue 3129 S2: authored volumetric storm cloud + braided plasma current flow map.
+		m.set_shader_parameter("billow_a", load(NEBULA_BILLOW_A_PATH))
+		m.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
 		storm_mats.append(m)
 		_storm_patches.append({"mat": m, "points": ps, "pending": [], "flares": []})
 		_set_flashes([])
 	else:
+		# Issue 3129 N2: three authored seamless volumetric billow maps + dark dust core separation (RULEBOOK 10.9).
+		m.set_shader_parameter("billow_a", load(NEBULA_BILLOW_A_PATH))
+		m.set_shader_parameter("billow_b", load(NEBULA_BILLOW_B_PATH))
+		m.set_shader_parameter("billow_c", load(NEBULA_BILLOW_C_PATH))
 		m.set_shader_parameter("c_dark", NEBULA_DARK)
 		m.set_shader_parameter("c_shadow", NEBULA_SHADOW)
 		m.set_shader_parameter("c_lit", NEBULA_LIT)
 		m.set_shader_parameter("c_glow", NEBULA_GLOW)
-		m.set_shader_parameter("dens", 0.5)
+		m.set_shader_parameter("c_dust", NEBULA_DUST)
+		m.set_shader_parameter("dens", 0.54)
 		_sheet_colour_override(m)
 	# drawn before the board's own fills, so a move hex inside the gas still shows on top
 	m.render_priority = -5
@@ -991,13 +1131,15 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 	mat.set_shader_parameter("noise_tex", _fog_noise)
 	mat.set_shader_parameter("mask_tex", mk[0])
 	mat.set_shader_parameter("mask_box", mk[1])
+	mat.set_shader_parameter("sun_v", gas_sun())
+	mat.set_shader_parameter("sun_col", gas_sun_color())
 	mat.set_shader_parameter("combat_light_count", 0)
 	for key in ["c_dark", "c_shadow", "c_lit", "c_glow"]:
 		if storm: continue
 		# Shader defaults are not returned by get_shader_parameter until set.
 		var value = card.get_shader_parameter(key)
 		if value == null:
-			value = Vector3(0.055, 0.012, 0.14) if key == "c_shadow" else Vector3(0.006, 0.002, 0.014)
+			value = NEBULA_SHADOW if key == "c_shadow" else (NEBULA_LIT if key == "c_lit" else (NEBULA_GLOW if key == "c_glow" else NEBULA_DARK))
 		mat.set_shader_parameter(key, value)
 	if not patch_rec.is_empty():
 		patch_rec["fog_mat"] = mat
@@ -1076,8 +1218,9 @@ func _mask(ps: Array, feather := 2.0) -> Array:
 		for xi in w:
 			var j := (zi * w + xi) * 2 + 1
 			if gas_route != "today":
-				# The marked hex samples a larger cloud. Feather past the union, including its outside.
-				f[j] = 1.0 - smoothstep(0.65, GAS_FEATHER_END, f[j])
+				# The marked hex samples a larger cloud. Feather past the union, including its outside,
+				# with a wide enough ramp (0.55..GAS_FEATHER_END) so the outer texel step stays strictly smooth.
+				f[j] = 1.0 - smoothstep(0.55, GAS_FEATHER_END, f[j])
 				continue
 			if f[j] >= 1.0:
 				f[j] = 0.0
@@ -1115,9 +1258,14 @@ func _set_flashes(fs: Array) -> void:
 		mat.set_shader_parameter("flashes", arr)
 
 
-# Run 6: every patch has several channels, each with clearly separated forks.
-# Reuse the accepted cloud and scene bloom. Geometry lives inside the gas.
+# Issue 3129 (Direction S2): batched curved 3D braided magnetic plasma filaments + drifting charged ion motes
+# inside the storm cloud height band (y = -1..+11), retiring vertical cartoon bolt_a/b/c clipart cards by default.
+# Legacy VS_STORM_BOLTS=baked / VS_STORM_BOLTS=ribbon remain opt-in only for historical comparison captures.
 func _bolts(ps: Array) -> void:
+	if bolt_style == "filament":
+		_build_ion_filaments(ps)
+		_build_ion_motes(ps)
+		return
 	var bm := ShaderMaterial.new()
 	bm.shader = SHADER_CACHE.for_code(BOLT_SHADER)
 	var baked := bolt_style == "baked" and _bolt_materials()
@@ -1351,6 +1499,334 @@ static func _instance_shader_ready(mi: MeshInstance3D) -> bool:
 	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy" and is_instance_valid(mi) and mi.material_override != null
 
 
+# Issue 3129 (Direction S2): build 1 batched MultiMeshInstance3D of 6 to 10 curved horizontal/oblique braided
+# plasma ribbons embedded inside each storm patch's cloud strata (y = -1..+11), backed by authored ion_filament_flow.png.
+func _build_ion_filaments(ps: Array) -> void:
+	var lit := 0
+	var now := _bolt_now()
+	var low: bool = W.quality == "low"
+	for patch in _patches(ps):
+		var center := Vector3.ZERO
+		var lo: Vector3 = patch[0]
+		var hi := lo
+		for point in patch:
+			center += point as Vector3
+			lo = lo.min(point as Vector3)
+			hi = hi.max(point as Vector3)
+		center /= float(patch.size())
+		var count := clampi(patch.size() * 2 + 4, 6, 10)
+		if low:
+			count = clampi(count / 2 + 2, 4, 6)
+		var mat := ShaderMaterial.new()
+		mat.shader = HULL.shared_shader(ION.FILAMENT, "ion filament")
+		mat.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
+		mat.set_shader_parameter("gas_time", clock)
+		mat.set_shader_parameter("gain_a", _gas_k)
+		mat.set_shader_parameter("calm", 0.0)
+		if wisps_on():
+			mat.set_shader_parameter("hull_wisp_cap", float(HULL_WISP["storm"]))
+		mat.render_priority = -4
+		_filament_mats.append(mat)
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		qm.subdivide_width = FILAMENT_SUBDIV
+		qm.material = mat
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = qm
+		mm.instance_count = count
+		var slots: Array = []
+		for idx in count:
+			var p0: Vector3 = patch[idx % patch.size()]
+			var p1: Vector3 = patch[(idx + 1 + (idx / maxi(patch.size(), 1))) % patch.size()]
+			var ang := float(idx) * TAU / float(count) + rng.randf_range(-0.35, 0.35)
+			var dir_xz := Vector3(cos(ang), 0.0, sin(ang))
+			if patch.size() > 1 and p0.distance_to(p1) > 4.0:
+				var delta_xz := Vector3(p1.x - p0.x, 0.0, p1.z - p0.z).normalized()
+				dir_xz = (delta_xz + dir_xz * 0.35).normalized()
+			var span := rng.randf_range(11.0, 24.0)
+			var mid_xz := (p0 + p1) * 0.5 + Vector3(rng.randf_range(-4.5, 4.5), 0.0, rng.randf_range(-4.5, 4.5))
+			var ay := rng.randf_range(0.0, 7.2)
+			var by := clampf(ay + rng.randf_range(-2.8, 2.8), -0.4, 7.8)
+			var a := Vector3(mid_xz.x, ay, mid_xz.z) - dir_xz * (span * 0.5)
+			var b := Vector3(mid_xz.x, by, mid_xz.z) + dir_xz * (span * 0.5)
+			var mid := (a + b) * 0.5
+			var chord := (b - a) * 0.5
+			var perp := Vector3(-dir_xz.z, 0.0, dir_xz.x)
+			var arch_y := rng.randf_range(1.1, minf(2.8, 10.6 - maxf(ay, by)))
+			var arch_v := Vector3(perp.x * rng.randf_range(-1.6, 1.6), arch_y, perp.z * rng.randf_range(-1.6, 1.6))
+			var curl_v := perp * rng.randf_range(1.1, 2.4) * (1.0 if idx % 2 == 0 else -1.0)
+			var seed_v := rng.randf()
+			var base_amp := rng.randf_range(0.09, 0.16)
+			var half_w := rng.randf_range(1.35, 2.25)
+			mm.set_instance_transform(idx, Transform3D(Basis(chord, arch_v, curl_v), mid))
+			mm.set_instance_custom_data(idx, Color(base_amp, seed_v, seed_v, half_w))
+			slots.append({
+				"a": a, "b": b, "pos": mid + arch_v * 0.5,
+				"min_y": minf(a.y, b.y) - 0.5, "max_y": maxf(a.y, b.y) + maxf(arch_y, 0.0),
+				"start": -1e9, "dur": 0.60, "soft": false,
+				"base_amp": base_amp, "seed": seed_v, "half_w": half_w,
+				"amp": base_amp, "travel": seed_v,
+			})
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "IonFilaments"
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.custom_aabb = AABB(lo - Vector3(32.0, 6.0, 32.0), (hi - lo) + Vector3(64.0, 24.0, 64.0))
+		add_child(mmi)
+		var patch_lights: Array = []
+		if lit < 4:
+			var light := OmniLight3D.new()
+			light.light_color = Color(0.35, 0.78, 1.0)
+			light.omni_range = 42.0
+			light.omni_attenuation = 1.35
+			light.shadow_enabled = false
+			light.light_volumetric_fog_energy = 1.4 if gas_route == "fog" and W.quality == "max" and lit < 2 else 0.0
+			light.light_energy = 0.0
+			light.position = center + Vector3(0.0, 5.0, 0.0)
+			add_child(light)
+			patch_lights.append(light)
+			lit += 1
+		_filament_patches.append({
+			"mmi": mmi, "mm": mm, "mat": mat, "slots": slots, "lights": patch_lights,
+			"center": center, "next": now + rng.randf_range(0.35, 2.4), "cursor": 0,
+		})
+
+
+# Issue 3129 (Direction S2): batched MultiMeshInstance3D of sheared electric-cyan drifting ion motes inside storm hexes.
+func _build_ion_motes(ps: Array) -> void:
+	var per_hex := 10 if W.quality == "low" else 24
+	for patch in _patches(ps):
+		var count: int = patch.size() * per_hex
+		var lo: Vector3 = patch[0]
+		var hi := lo
+		for pt in patch:
+			lo = lo.min(pt as Vector3)
+			hi = hi.max(pt as Vector3)
+		var mat := ShaderMaterial.new()
+		mat.shader = HULL.shared_shader(ION.MOTES, "ion storm motes")
+		mat.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
+		mat.set_shader_parameter("gas_time", clock)
+		mat.set_shader_parameter("gain_a", _gas_k)
+		mat.set_shader_parameter("calm", 0.0)
+		mat.render_priority = -4
+		_mote_mats.append(mat)
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		qm.material = mat
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = qm
+		mm.instance_count = count
+		var idx := 0
+		for p in patch:
+			var hp := p as Vector3
+			for _k in per_hex:
+				var off := Vector3(rng.randf_range(-8.0, 8.0), rng.randf_range(-2.2, 11.5), rng.randf_range(-8.0, 8.0))
+				mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY, hp + off))
+				mm.set_instance_custom_data(idx, Color(rng.randf_range(0.32, 0.78), rng.randf(), hp.x, hp.z))
+				idx += 1
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "IonMotes"
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.custom_aabb = AABB(lo - Vector3(14.0, 5.0, 14.0), (hi - lo) + Vector3(28.0, 22.0, 28.0))
+		add_child(mmi)
+
+
+static func _filament_envelope(age: float, dur: float, soft: bool) -> float:
+	if age < 0.0 or age >= dur or dur <= 0.0:
+		return 0.0
+	var u := clampf(age / dur, 0.0, 1.0)
+	if soft:
+		return smoothstep(0.0, 0.28, u) * (1.0 - smoothstep(0.55, 1.0, u)) * 0.22
+	return smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.36, 1.0, u)) * exp(-u * 0.55)
+
+
+func _start_filament_cascade(fp: Dictionary) -> void:
+	var effects = _find_effects()
+	var now := _bolt_now()
+	var slots: Array = fp.slots
+	if slots.is_empty():
+		fp.next = now + 3.0
+		return
+	var chain := mini(slots.size(), rng.randi_range(2, 3))
+	var start_idx := int(fp.cursor) % slots.size()
+	fp.cursor = (start_idx + chain) % slots.size()
+	for k in chain:
+		var slot: Dictionary = slots[(start_idx + k) % slots.size()]
+		var delay := float(k) * rng.randf_range(0.11, 0.16)
+		var dur := rng.randf_range(0.45, 0.75)
+		slot.start = now + delay
+		slot.dur = dur
+		slot.soft = false
+		if is_instance_valid(effects):
+			# Book on the shared WCAG 2.3.1 flash-area counter (< 3 flashes/s across weapons and storms).
+			slot.soft = not effects.flash_at(slot.pos, now + delay, 42.0, 0.0, dur)
+	fp.next = now + rng.randf_range(1.6, 3.8)
+
+
+func _ensure_storm_corona() -> void:
+	if _corona_mmi != null and is_instance_valid(_corona_mmi):
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = HULL.shared_shader(ION.CORONA, "ion hull corona")
+	mat.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
+	mat.set_shader_parameter("gas_time", clock)
+	mat.set_shader_parameter("calm", 0.0)
+	mat.render_priority = 4
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 1.0)
+	qm.subdivide_width = CORONA_SUBDIV
+	qm.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = qm
+	mm.instance_count = STORM_CORONA_POOL
+	mm.visible_instance_count = 0
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "StormHullCorona"
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.extra_cull_margin = 200.0
+	mmi.visible = false
+	add_child(mmi)
+	_corona_mat = mat
+	_corona_mm = mm
+	_corona_mmi = mmi
+
+
+func _find_drained_ship(pos: Vector3):
+	var effects = _find_effects()
+	if is_instance_valid(effects):
+		var ships = effects.get("ships")
+		if ships is Dictionary:
+			var best = null
+			var best_d2 := 100.0
+			for s in (ships as Dictionary).values():
+				if s == null or not is_instance_valid(s.get("root")):
+					continue
+				var sp: Vector3 = (s.root as Node3D).global_position if (s.root as Node3D).is_inside_tree() else (s.root as Node3D).position
+				var d2 := Vector2(sp.x - pos.x, sp.z - pos.z).length_squared()
+				if d2 < best_d2:
+					best_d2 = d2
+					best = s
+			if best != null:
+				return best
+	return null
+
+
+func _spawn_storm_corona(pos: Vector3, soft := false) -> void:
+	_ensure_storm_corona()
+	var ship = _find_drained_ship(pos)
+	var use_surface := ship != null and ship.get("hull") != null and not (ship.hull.sp as PackedVector3Array).is_empty()
+	var xf: Transform3D = ship.xf() if use_surface else Transform3D(Basis.IDENTITY, pos)
+	var reach := clampf(float(ship.hull.L) * 0.18, 1.6, 5.2) if use_surface else 2.8
+	var shielded := false
+	if ship != null:
+		var frac := float(ship.get("_shield_fraction"))
+		shielded = frac > 0.0 or (bool(ship.get("shielded")) and frac < 0.0)
+	for j in 3:
+		if _corona_arcs.size() >= STORM_CORONA_POOL:
+			_corona_arcs.pop_front()
+		var arc := {"start": clock, "seed": rng.randf(), "half_w": rng.randf_range(0.22, 0.36), "ship": ship if use_surface else null, "soft": soft}
+		if use_surface:
+			var sp_arr: PackedVector3Array = ship.hull.sp
+			var sn_arr: PackedVector3Array = ship.hull.sn
+			var i0 := rng.randi() % sp_arr.size()
+			var lp0: Vector3 = sp_arr[i0]
+			var ln0: Vector3 = sn_arr[i0].normalized() if i0 < sn_arr.size() and sn_arr[i0].length() > 0.001 else Vector3.UP
+			var best_i := (i0 + 1) % sp_arr.size()
+			var best_err := INF
+			for _t in mini(24, sp_arr.size()):
+				var cand := rng.randi() % sp_arr.size()
+				var d := lp0.distance_to(sp_arr[cand])
+				if d >= 0.6 and d <= reach * 1.4:
+					var err := absf(d - reach * 0.75)
+					if err < best_err:
+						best_err = err
+						best_i = cand
+			var lp1: Vector3 = sp_arr[best_i]
+			var ln1: Vector3 = sn_arr[best_i].normalized() if best_i < sn_arr.size() and sn_arr[best_i].length() > 0.001 else ln0
+			if shielded and ship.has_method("shield_point"):
+				var w0: Vector3 = xf * lp0
+				var n0: Vector3 = (xf.basis * ln0).normalized()
+				var w1: Vector3 = xf * lp1
+				var n1: Vector3 = (xf.basis * ln1).normalized()
+				var sh0: Dictionary = ship.shield_point(w0 + n0 * 12.0)
+				var sh1: Dictionary = ship.shield_point(w1 + n1 * 12.0)
+				var inv := xf.affine_inverse()
+				if sh0.has("p"):
+					lp0 = inv * (sh0["p"] as Vector3)
+				if sh1.has("p"):
+					lp1 = inv * (sh1["p"] as Vector3)
+			arc["lp0"] = lp0
+			arc["lp1"] = lp1
+			arc["ln"] = (ln0 + ln1).normalized() if (ln0 + ln1).length() > 0.001 else Vector3.UP
+			arc["w0"] = xf * lp0
+			arc["w1"] = xf * lp1
+			arc["wn"] = (xf.basis * (arc["ln"] as Vector3)).normalized()
+		else:
+			var ang := float(j) * TAU / 3.0 + rng.randf_range(-0.3, 0.3)
+			var r0 := Vector3(cos(ang) * reach * 0.65, rng.randf_range(0.3, 1.4), sin(ang) * reach * 0.65)
+			var r1 := Vector3(cos(ang + 1.1) * reach * 0.65, rng.randf_range(0.5, 1.8), sin(ang + 1.1) * reach * 0.65)
+			arc["w0"] = pos + r0
+			arc["w1"] = pos + r1
+			arc["wn"] = Vector3.UP
+		_corona_arcs.append(arc)
+
+
+func _update_storm_corona(reduced: bool) -> void:
+	if _corona_mmi == null or not is_instance_valid(_corona_mmi):
+		return
+	_corona_mat.set_shader_parameter("gas_time", clock)
+	_corona_mat.set_shader_parameter("calm", 1.0 if reduced else 0.0)
+	var alive: Array = []
+	for arc in _corona_arcs:
+		var age := clock - float(arc["start"])
+		if age >= 0.0 and age < STORM_CORONA_LIFE:
+			alive.append(arc)
+	_corona_arcs = alive
+	if _corona_arcs.is_empty():
+		_corona_mm.visible_instance_count = 0
+		_corona_mmi.visible = false
+		return
+	var count := mini(_corona_arcs.size(), STORM_CORONA_POOL)
+	for i in count:
+		var arc: Dictionary = _corona_arcs[i]
+		var arc_soft := reduced or bool(arc.get("soft", false))
+		var intensity := 0.22 if arc_soft else 1.0
+		var w0: Vector3 = arc["w0"]
+		var w1: Vector3 = arc["w1"]
+		var wn: Vector3 = arc["wn"]
+		var ship = arc["ship"]
+		if ship != null and is_instance_valid(ship.get("root")):
+			var xf: Transform3D = ship.xf()
+			w0 = xf * (arc["lp0"] as Vector3)
+			w1 = xf * (arc["lp1"] as Vector3)
+			wn = (xf.basis * (arc["ln"] as Vector3)).normalized()
+		var offset := wn * 0.14
+		var p0 := w0 + offset
+		var p1 := w1 + offset
+		var mid := (p0 + p1) * 0.5
+		var chord := (p1 - p0) * 0.5
+		var lift := wn * clampf(chord.length() * 0.24, 0.22, 0.85)
+		var side_v := chord.cross(wn)
+		side_v = side_v.normalized() * clampf(chord.length() * 0.16, 0.14, 0.55) if side_v.length() > 0.001 else Vector3(0.2, 0.0, 0.0)
+		var age_n := clampf((clock - float(arc["start"])) / STORM_CORONA_LIFE, 0.0, 1.0)
+		arc["intensity"] = intensity
+		_corona_mm.set_instance_transform(i, Transform3D(Basis(chord, lift, side_v), mid))
+		_corona_mm.set_instance_custom_data(i, Color(age_n, intensity, float(arc["seed"]), float(arc["half_w"])))
+	_corona_mm.visible_instance_count = count
+	_corona_mmi.visible = true
+
+
 func _queue_storm_tick(pos: Vector3) -> void:
 	if not visible:
 		return
@@ -1376,6 +1852,7 @@ func _present_storm_ticks(reduced: bool) -> void:
 			var pos: Vector3 = pending.pop_front()
 			var soft: bool = is_instance_valid(effects) and not effects.flash_at(pos, effects.now, 36.0, 0.0, STORM_TICK_LIFE)
 			flares.append({"pos": pos, "start": clock, "soft": soft})
+			_spawn_storm_corona(pos, soft)
 		var values := PackedVector4Array()
 		if not flares.is_empty():
 			values.resize(ION.TICK_FLARE_SLOTS)
@@ -1566,35 +2043,74 @@ func _process(dt: float) -> void:
 	var effects = _find_effects()
 	var reduced := (is_instance_valid(_tick_presenter) and bool(_tick_presenter.get("reduce_flashing"))) \
 		or (is_instance_valid(effects) and bool(effects.get("reduce_flashing")))
+	var calm_f := 1.0 if reduced else 0.0
+	for fm in _filament_mats:
+		fm.set_shader_parameter("gas_time", clock)
+		fm.set_shader_parameter("calm", calm_f)
+	for mm_mat in _mote_mats:
+		mm_mat.set_shader_parameter("gas_time", clock)
+		mm_mat.set_shader_parameter("calm", calm_f)
 	_present_storm_ticks(reduced)
+	_update_storm_corona(reduced)
 	_present_combat_lights(effects, reduced)
 	var now := _bolt_now()
-	for burst in _storm_bursts:
-		if now >= float(burst.next): _start_storm_burst(burst)
 	var fs: Array = []
-	var baked := bolt_style == "baked"
-	for b in bolts:
-		var age := now - float(b["start"])
-		var soft := bool(b.get("soft", false)) or reduced
-		# The light on the gas and ships keeps the old envelope; the baked strike draws the bolt itself.
-		var v := _flash(age, soft)
-		var mi := b["mi"] as MeshInstance3D
-		if baked:
-			var fg := bolt_frame(age, soft, int(b["variant"]))
-			b["frame"] = fg.x
-			b["gain"] = fg.y
-			if _instance_shader_ready(mi):
-				mi.set_instance_shader_parameter("frame", fg.x)
-				mi.set_instance_shader_parameter("gain", fg.y)
-				mi.set_instance_shader_parameter("mirror", float(int(b["strikes"]) % 2))
-		elif _instance_shader_ready(mi):
-			mi.set_instance_shader_parameter("flash", v)
-			mi.set_instance_shader_parameter("branch_flash", _flash(age * 1.6, soft))
-		if b["light"] != null:
-			(b["light"] as OmniLight3D).light_energy = v * 1.2
-		if v > 0.0:
-			var p: Vector3 = b["pos"]
-			fs.append(Vector4(p.x, p.y, p.z, v))
+	if bolt_style == "filament":
+		for fp in _filament_patches:
+			if now >= float(fp.next):
+				_start_filament_cascade(fp)
+			var mm: MultiMesh = fp.mm
+			var slots: Array = fp.slots
+			var peak_v := 0.0
+			var peak_pos: Vector3 = fp.center + Vector3(0.0, 5.0, 0.0)
+			for idx in slots.size():
+				var slot: Dictionary = slots[idx]
+				var age := now - float(slot.start)
+				var dur := float(slot.dur)
+				var soft := bool(slot.soft) or reduced
+				var surge_v := _filament_envelope(age, dur, soft)
+				var base_a := float(slot.base_amp) * (0.65 if reduced else 1.0)
+				var amp := maxf(base_a, surge_v)
+				var travel := clampf(age / maxf(dur, 0.001), 0.0, 1.0) if surge_v > 0.001 else fposmod(clock * 0.14 + float(slot.seed), 1.0)
+				slot.amp = amp
+				slot.travel = travel
+				mm.set_instance_custom_data(idx, Color(amp, travel, float(slot.seed), float(slot.half_w)))
+				if surge_v > 0.001:
+					var sp: Vector3 = slot.pos
+					fs.append(Vector4(sp.x, sp.y, sp.z, surge_v))
+					if surge_v > peak_v:
+						peak_v = surge_v
+						peak_pos = sp
+			for l in fp.lights:
+				var ol := l as OmniLight3D
+				ol.position = peak_pos
+				ol.light_energy = peak_v * 1.15
+	else:
+		for burst in _storm_bursts:
+			if now >= float(burst.next): _start_storm_burst(burst)
+		var baked := bolt_style == "baked"
+		for b in bolts:
+			var age := now - float(b["start"])
+			var soft := bool(b.get("soft", false)) or reduced
+			# The light on the gas and ships keeps the old envelope; the baked strike draws the bolt itself.
+			var v := _flash(age, soft)
+			var mi := b["mi"] as MeshInstance3D
+			if baked:
+				var fg := bolt_frame(age, soft, int(b["variant"]))
+				b["frame"] = fg.x
+				b["gain"] = fg.y
+				if _instance_shader_ready(mi):
+					mi.set_instance_shader_parameter("frame", fg.x)
+					mi.set_instance_shader_parameter("gain", fg.y)
+					mi.set_instance_shader_parameter("mirror", float(int(b["strikes"]) % 2))
+			elif _instance_shader_ready(mi):
+				mi.set_instance_shader_parameter("flash", v)
+				mi.set_instance_shader_parameter("branch_flash", _flash(age * 1.6, soft))
+			if b["light"] != null:
+				(b["light"] as OmniLight3D).light_energy = v * 1.2
+			if v > 0.0:
+				var p: Vector3 = b["pos"]
+				fs.append(Vector4(p.x, p.y, p.z, v))
 	if not storm_mats.is_empty():
 		_set_flashes(fs)
 
@@ -1648,28 +2164,42 @@ func _debris(ps: Array) -> void:
 				_legacy_debris_mats.append(old)
 	_sync_legacy_debris()
 	var low: bool = W.quality == "low"
-	var shard_meshes := _shard_meshes()
-	var metal := ShaderMaterial.new()
-	metal.shader = SHADER_CACHE.for_code(WRECK_SHADER.replace("%NOISE%", WS.NOISE))
-	var hot := ShaderMaterial.new()
-	hot.shader = metal.shader
-	hot.set_shader_parameter("hot", 1.0)
-	var sun := LOOK.sky_sun_direction()
-	for wm in [metal, hot]:
-		(wm as ShaderMaterial).set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
-		(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)
-		(wm as ShaderMaterial).set_shader_parameter("detail_k", 0.0 if low else 1.0)
+	var active_factions := resolve_debris_factions(W, int(W.setting.get("seed", 7)))
+	var by_faction := {}
+	var faction_ready := true
+	for fac in active_factions:
+		var entries := faction_wreck_entries([fac])
+		if entries.is_empty():
+			faction_ready = false
+			break
+		by_faction[fac] = entries
+	var wreck_base := ShaderMaterial.new()
+	wreck_base.shader = SHADER_CACHE.for_code(WRECK_SHADER.replace("%NOISE%", WS.NOISE))
+	wreck_base.set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
+	var shard_meshes: Array = []
+	var metal: ShaderMaterial = null
 	var hot_materials := {}
-	for mk in shard_meshes.size():
-		var hm := hot.duplicate() as ShaderMaterial
-		var points := _hot_points(shard_meshes[mk])
-		for i in 3: hm.set_shader_parameter("hot_p%d" % i, points[i])
-		hot_materials[mk] = hm
-	var shards := {}     # "mesh|mat" -> [{xf, cd}]
+	if not faction_ready:
+		shard_meshes = _shard_meshes()
+		metal = wreck_base
+		var hot := wreck_base.duplicate() as ShaderMaterial
+		hot.set_shader_parameter("hot", 1.0)
+		var sun := LOOK.sky_sun_direction()
+		for wm in [metal, hot]:
+			(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)
+			(wm as ShaderMaterial).set_shader_parameter("detail_k", 0.0 if low else 1.0)
+		for mk in shard_meshes.size():
+			var hm := hot.duplicate() as ShaderMaterial
+			var points := _hot_points(shard_meshes[mk])
+			for i in 3: hm.set_shader_parameter("hot_p%d" % i, points[i])
+			hot_materials[mk] = hm
+	var shards := {}     # "fac|piece" (issue 1362) or "mesh|mat" (fallback) -> [{xf, cd}]
+	var key_meta := {}   # key -> {mesh, faction, name, authored}
 	var slots: Array = []
 	var dust: Array = []
 	var raised := {}
 	for patch in _patches(ps): raised[patch[0]] = true
+	var hex_idx := 0
 	for p in ps:
 		var clumps: Array[Vector3] = []
 		var phase := rng.randf() * TAU
@@ -1687,46 +2217,81 @@ func _debris(ps: Array) -> void:
 		if orbiting:
 			var radial: Vector3 = (p as Vector3) - W._well
 			tangent = Vector3(-radial.z, 0, radial.x).normalized()
-		# step 1 (issue 2459, RC6 in contrib/opus/plans/playtest_1130_root_causes.md): the loose scatter is small torn pieces
-		# from the one wreck piece source (wreck_pieces), not the rock library, so a wreck field reads as wreckage and never
-		# as one hulk ringed by asteroids
+		# step 1 (issue 1362 + 2459): loose small torn scraps matched to the participating factions in this fight
 		for i in (rng.randi_range(5, 7) if low else rng.randi_range(9, 13)):
-			var mk := rng.randi() % shard_meshes.size()
-			var key := "%d|0" % mk
+			var key := ""
+			var piece_mesh: Mesh = null
+			var piece_phase := 0.0
+			if faction_ready:
+				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
+				var fac_entries: Array = by_faction[fac]
+				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
+				var pname := String(entry["name"])
+				key = "%s|%s" % [fac, pname]
+				piece_mesh = _faction_tumble_mesh(fac, pname, entry["mesh"] as Mesh, wreck_base)
+				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(pname)) / float(FACTION_SCRAP_PIECES.size())
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
+			else:
+				var mk := rng.randi() % shard_meshes.size()
+				key = "%d|0" % mk
+				piece_mesh = shard_meshes[mk]
+				piece_phase = 0.0 if orbiting else float(mk) / 6.0
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "mt": 0}
 			if not shards.has(key):
 				shards[key] = []
 			var sc := WRECK_BIT_MIN + (WRECK_BIT_MAX - WRECK_BIT_MIN) * pow(rng.randf(), 2.0)
 			var basis: Basis = W._rand_basis(rng)
 			if orbiting: basis = Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), atan2(-tangent.z, tangent.x), rng.randf_range(-0.2, 0.2)))
 			var b := basis.scaled(Vector3.ONE * sc)
-			var radius := _piece_radius(shard_meshes[mk]) * sc
+			var radius := _piece_radius(piece_mesh) * sc
 			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, false))
 			var spin := wreck_tumble(sc, xf.origin)
-			var axis := (basis.inverse() * Vector3.UP if orbiting else b.x.normalized()) * spin
-			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, 0.0 if orbiting else float(mk) / 6.0)})
-		# step 2: wreckage that reads as wreckage: mostly mid-size pieces, and often one big one that carries the patch's
-		# silhouette at battle distance
+			var axis := (basis.inverse() * Vector3.UP if orbiting else basis.x).normalized() * spin
+			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase)})
+		# step 2: mid-size and hero faction hull/part-kit scraps carrying the patch silhouette at c100 and c170
 		var last_slot := {}
 		for i in rng.randi_range(3, 5) + (1 if rng.randf() < 0.55 else 0):
-			var mk := rng.randi() % shard_meshes.size()
-			var mt := 1 if rng.randf() < 0.22 else 0
-			var key := "%d|%d" % [mk, mt]
+			var key := ""
+			var piece_mesh: Mesh = null
+			var piece_phase := 0.0
+			if faction_ready:
+				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
+				var fac_entries: Array = by_faction[fac]
+				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
+				var pname := String(entry["name"])
+				key = "%s|%s" % [fac, pname]
+				piece_mesh = _faction_tumble_mesh(fac, pname, entry["mesh"] as Mesh, wreck_base)
+				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(pname)) / float(FACTION_SCRAP_PIECES.size())
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
+			else:
+				var mk := rng.randi() % shard_meshes.size()
+				var mt := 1 if rng.randf() < 0.22 else 0
+				key = "%d|%d" % [mk, mt]
+				piece_mesh = shard_meshes[mk]
+				piece_phase = 0.0 if orbiting else float(mk) / 6.0
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "mt": mt}
 			if not shards.has(key):
 				shards[key] = []
 			var sc := rng.randf_range(1.3, 2.6) if i > 0 else rng.randf_range(2.6, 3.8)
 			if i == 0:
-				var size_v: Vector3 = (shard_meshes[mk] as Mesh).get_aabb().size
+				var size_v: Vector3 = piece_mesh.get_aabb().size
 				sc = maxf(sc, 4.0 / maxf(size_v.x, maxf(size_v.y, size_v.z)))
-			var b := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * sc)
+			var base_rot := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
 			if orbiting:
-				b = Basis.from_euler(Vector3(rng.randf_range(-0.25, 0.25), atan2(-tangent.z, tangent.x), rng.randf_range(-0.25, 0.25))).scaled(Vector3.ONE * sc)
-			var radius := _piece_radius(shard_meshes[mk]) * sc
+				base_rot = Basis.from_euler(Vector3(rng.randf_range(-0.25, 0.25), atan2(-tangent.z, tangent.x), rng.randf_range(-0.25, 0.25)))
+			var b := base_rot.scaled(Vector3.ONE * sc)
+			var radius := _piece_radius(piece_mesh) * sc
 			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, i == 0 and raised.has(p)))
 			# Derive the animation from the pose, without changing the seeded layout.
 			var spin := wreck_tumble(sc, xf.origin)
-			var axis := (b.orthonormalized().inverse() * Vector3.UP if orbiting else b.x.normalized()) * spin
-			last_slot = {"key": key, "index": shards[key].size(), "xf": xf, "scale": sc, "axis": axis, "rate": spin, "orbiting": orbiting}
-			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, 0.0 if orbiting else float(mk) / 6.0)})
+			var axis := (base_rot.orthonormalized().inverse() * Vector3.UP if orbiting else base_rot.x).normalized() * spin
+			var cd := Color(axis.x, axis.y, axis.z, piece_phase)
+			last_slot = {"key": key, "index": shards[key].size(), "xf": xf, "scale": sc, "axis": axis, "rate": spin, "orbiting": orbiting, "cd": cd}
+			shards[key].append({"xf": xf, "cd": cd})
 		slots.append(last_slot)
 		for j in (16 if low else 48):
 			var clump: Vector3 = clumps[j % count]
@@ -1735,25 +2300,37 @@ func _debris(ps: Array) -> void:
 		# The same sparse tan haze on both tiers. Particle count is reduced before presence.
 		for clump in clumps:
 			dust.append({"at": p + clump + Vector3(0, -2.5, 0), "size": 4.5, "alpha": 0.06, "hex": p})
+		hex_idx += 1
 	var n := 0
 	var instances := {}
 	for key in shards:
-		var parts: PackedStringArray = str(key).split("|")
+		var km: Dictionary = key_meta[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
-		mm.mesh = shard_meshes[int(parts[0])]
+		mm.mesh = km["mesh"] as Mesh
 		var xs: Array = shards[key]
 		mm.instance_count = xs.size()
 		for i in xs.size():
 			mm.set_instance_transform(i, xs[i].xf)
 			mm.set_instance_custom_data(i, xs[i].cd)
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "WreckKit_%s_%s" % [WRECK_NAMES[int(parts[0])], parts[1]]
-		mmi.set_meta("wreck_piece", WRECK_NAMES[int(parts[0])])
-		mmi.multimesh = mm
-		mmi.material_override = hot_materials[int(parts[0])] if parts[1] == "1" else metal
-		mmi.extra_cull_margin = 8.0     # the shader tumbles each piece about its middle
+		if bool(km["authored"]):
+			var fac := String(km["faction"])
+			var pname := String(km["name"])
+			mmi.name = "WreckScrap_%s_%s" % [fac, pname]
+			mmi.set_meta("wreck_piece", "%s/%s" % [fac, pname])
+			mmi.set_meta("wreck_faction", fac)
+			mmi.multimesh = mm
+			mmi.material_override = null   # per-surface GPU PBR tumble materials live on mm.mesh
+		else:
+			var mk := int(km["mk"])
+			var mt := int(km["mt"])
+			mmi.name = "WreckKit_%s_%d" % [WRECK_NAMES[mk], mt]
+			mmi.set_meta("wreck_piece", WRECK_NAMES[mk])
+			mmi.multimesh = mm
+			mmi.material_override = hot_materials[mk] if mt == 1 else metal
+		mmi.extra_cull_margin = 8.0     # tumbling piece clearance
 		add_child(mmi)
 		instances[key] = mmi
 		n += xs.size()
@@ -1775,8 +2352,8 @@ func _debris(ps: Array) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 10.0
 		add_child(mi)
-	W.notes.append("living debris: %d wreck pieces on %d hexes" % [n, ps.size()])
-	W.notes.append("debris: 2 to 3 sub-clumps, four-unit ship gaps, tan dust %d, sun glints, three hot points per heated kit piece" % dust.size())
+	W.notes.append("living debris: %d wreck pieces on %d hexes (factions: %s)" % [n, ps.size(), ",".join(active_factions)])
+	W.notes.append("debris: 2 to 3 sub-clumps, four-unit ship gaps, tan dust %d, faction part-kit scraps (%s)" % [dust.size(), "authored" if faction_ready else "fallback"])
 	W.notes.append("legacy debris: %d materials hidden in living/cine and restored in today/holo" % _legacy_debris_mats.size())
 
 
@@ -1814,7 +2391,8 @@ static func _hot_points(mesh: Mesh) -> Array[Vector3]:
 	return points
 
 
-# Six Blender ship-kit pieces. RGB stores paint; alpha marks hot torn edges.
+# Six Blender ship-kit pieces and Issue #1362 multi-material PBR faction scraps.
+# GPU vertex tumble rotates VERTEX/NORMAL/TANGENT/BINORMAL continuously from t=0 with zero per-frame CPU updates.
 const WRECK_SHADER := """
 shader_type spatial;
 render_mode cull_disabled;
@@ -1823,6 +2401,24 @@ uniform float hot = 0.0;
 uniform bool use_faction_paint = false;
 uniform vec4 faction_paint : source_color = vec4(1.0);
 uniform float tumble_k = 0.10;   // TUMBLE_K, the #230 figure of record; the periods capture variant lifts it
+uniform float tumble_clock = -1.0;   // < 0 uses live TIME on GPU; >= 0 allows deterministic test queries
+uniform bool use_pbr_maps = false;
+uniform sampler2D pbr_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pbr_orm : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pbr_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pbr_emission : source_color, hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform vec4 pbr_albedo_col : source_color = vec4(1.0);
+uniform float pbr_roughness = 1.0;
+uniform float pbr_metallic = 0.0;
+uniform float pbr_normal_scale = 1.0;
+uniform vec3 pbr_emission_col : source_color = vec3(0.0);
+uniform float pbr_emission_energy = 0.0;
+uniform bool pbr_has_albedo = false;
+uniform bool pbr_has_orm = false;
+uniform bool pbr_has_normal = false;
+uniform bool pbr_has_emission = false;
+uniform bool pbr_emission_add = false;
+uniform bool pbr_use_vcol = true;
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform float detail_k = 1.0;
 uniform vec3 hot_p0 = vec3(100.0);
@@ -1831,12 +2427,12 @@ uniform vec3 hot_p2 = vec3(100.0);
 varying vec3 lp;
 
 void vertex() {
-	// a slow tumble, each piece its own axis and speed, about the piece's own middle
+	// a slow tumble, each piece its own axis and speed, about the piece's own middle (phase applied at t = 0)
 	float h = INSTANCE_CUSTOM.w;
 	float rate = length(INSTANCE_CUSTOM.xyz);
 	vec3 ax = INSTANCE_CUSTOM.xyz / max(rate, 0.000001);
 	float scale_v = length(MODEL_MATRIX[0].xyz);
-	float an = TIME * min(rate, tumble_k / max(1.0, scale_v)) + h * 6.2831;
+	float an = (tumble_clock >= 0.0 ? tumble_clock * min(rate, tumble_k / max(1.0, scale_v)) : TIME * min(rate, tumble_k / max(1.0, scale_v))) + h * 6.2831;
 	float c = cos(an);
 	float s = sin(an);
 	mat3 R = mat3(vec3(c + ax.x * ax.x * (1.0 - c), ax.y * ax.x * (1.0 - c) + ax.z * s, ax.z * ax.x * (1.0 - c) - ax.y * s),
@@ -1845,57 +2441,236 @@ void vertex() {
 	lp = VERTEX;
 	VERTEX = R * VERTEX;
 	NORMAL = R * NORMAL;
+	TANGENT = R * TANGENT;
+	BINORMAL = R * BINORMAL;
 }
 void fragment() {
 	if (!FRONT_FACING) { NORMAL = -NORMAL; }
-	float g = wfbm3(lp * 2.3);
-	float dirt = wfbm3(lp * 19.0 + 7.1);
-	float pits = detail_k > 0.5 ? wfbm3(lp * 83.0) : 0.5;
-	// panel seams on the plates, and grime and wear
-	vec3 q = abs(fract(lp * vec3(1.6, 1.25, 1.6)) - 0.5);
-	float seam = 1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.035, 0.5 - max(max(q.x, q.y), q.z)));
-	vec3 paint = use_faction_paint ? faction_paint.rgb : COLOR.rgb;
-	ALBEDO = paint * mix(0.38, 1.05, g) * mix(0.65, 1.15, dirt) * seam;
-	// Local pitting stays attached to the metal during tumble. Fade the finest
-	// layer below a pixel rather than letting it shimmer at battle distance.
-	float fine_k = 1.0 - smoothstep(0.3, 1.2, length(fwidth(lp * 83.0)));
-	float height = dirt * 0.006 + pits * 0.002 * fine_k;
-	vec3 dx = dFdx(VERTEX);
-	vec3 dy = dFdy(VERTEX);
-	vec3 rx = cross(dy, NORMAL);
-	vec3 ry = cross(NORMAL, dx);
-	float det = dot(dx, rx);
-	vec3 bumped = abs(det) * NORMAL - sign(det) * (dFdx(height) * rx + dFdy(height) * ry);
-	if (dot(bumped, bumped) > 0.000000000001) { NORMAL = normalize(bumped); }
-	METALLIC = 0.6;
-	float worn = smoothstep(0.52, 0.78, dirt);
-	ROUGHNESS = mix(0.68, 0.24, worn);
-	float hot_radius = min(0.12, min(distance(hot_p0, hot_p1), min(distance(hot_p1, hot_p2), distance(hot_p2, hot_p0))) * 0.3);
-	float near_hot = min(distance(lp, hot_p0), min(distance(lp, hot_p1), distance(lp, hot_p2)));
-	float points = 1.0 - smoothstep(hot_radius * 0.4, max(hot_radius, 0.0001), near_hot);
-	vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
-	float glint = pow(max(dot(NORMAL, normalize(sun + VIEW)), 0.0), 96.0) * max(dot(NORMAL, sun), 0.0);
-	// There is no victim ship on a map. Use the kit's authored vertex colour.
-	vec3 authored_heat = mix(COLOR.rgb, normalize(COLOR.rgb + vec3(0.001)), 0.62);
-	EMISSION = authored_heat * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
-	EMISSION += paint * glint * worn;
+	if (use_pbr_maps) {
+		vec3 base = pbr_albedo_col.rgb;
+		if (pbr_has_albedo) {
+			base *= texture(pbr_albedo, UV).rgb;
+		}
+		if (pbr_use_vcol) {
+			base *= COLOR.rgb;
+		}
+		ALBEDO = base;
+		if (pbr_has_orm) {
+			vec3 orm = texture(pbr_orm, UV).rgb;
+			AO = orm.r;
+			ROUGHNESS = clamp(orm.g * pbr_roughness, 0.04, 1.0);
+			METALLIC = clamp(orm.b * pbr_metallic, 0.0, 1.0);
+		} else {
+			AO = 1.0;
+			ROUGHNESS = clamp(pbr_roughness, 0.04, 1.0);
+			METALLIC = clamp(pbr_metallic, 0.0, 1.0);
+		}
+		if (pbr_has_normal) {
+			NORMAL_MAP = texture(pbr_normal, UV).rgb;
+			NORMAL_MAP_DEPTH = pbr_normal_scale;
+		}
+		if (pbr_has_emission) {
+			vec3 et = texture(pbr_emission, UV).rgb;
+			vec3 em = pbr_emission_add ? (pbr_emission_col + et) : (pbr_emission_col * et);
+			EMISSION = em * pbr_emission_energy;
+		} else if (pbr_emission_energy > 0.0) {
+			EMISSION = pbr_emission_col * pbr_emission_energy;
+		}
+	} else {
+		float g = wfbm3(lp * 2.3);
+		float dirt = wfbm3(lp * 19.0 + 7.1);
+		float pits = detail_k > 0.5 ? wfbm3(lp * 83.0) : 0.5;
+		// panel seams on the plates, and grime and wear
+		vec3 q = abs(fract(lp * vec3(1.6, 1.25, 1.6)) - 0.5);
+		float seam = 1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.035, 0.5 - max(max(q.x, q.y), q.z)));
+		vec3 paint = use_faction_paint ? faction_paint.rgb : COLOR.rgb;
+		ALBEDO = paint * mix(0.38, 1.05, g) * mix(0.65, 1.15, dirt) * seam;
+		// Local pitting stays attached to the metal during tumble. Fade the finest
+		// layer below a pixel rather than letting it shimmer at battle distance.
+		float fine_k = 1.0 - smoothstep(0.3, 1.2, length(fwidth(lp * 83.0)));
+		float height = dirt * 0.006 + pits * 0.002 * fine_k;
+		vec3 dx = dFdx(VERTEX);
+		vec3 dy = dFdy(VERTEX);
+		vec3 rx = cross(dy, NORMAL);
+		vec3 ry = cross(NORMAL, dx);
+		float det = dot(dx, rx);
+		vec3 bumped = abs(det) * NORMAL - sign(det) * (dFdx(height) * rx + dFdy(height) * ry);
+		if (dot(bumped, bumped) > 0.000000000001) { NORMAL = normalize(bumped); }
+		METALLIC = 0.6;
+		float worn = smoothstep(0.52, 0.78, dirt);
+		ROUGHNESS = mix(0.68, 0.24, worn);
+		float hot_radius = min(0.12, min(distance(hot_p0, hot_p1), min(distance(hot_p1, hot_p2), distance(hot_p2, hot_p0))) * 0.3);
+		float near_hot = min(distance(lp, hot_p0), min(distance(lp, hot_p1), distance(lp, hot_p2)));
+		float points = 1.0 - smoothstep(hot_radius * 0.4, max(hot_radius, 0.0001), near_hot);
+		vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
+		float glint = pow(max(dot(NORMAL, normalize(sun + VIEW)), 0.0), 96.0) * max(dot(NORMAL, sun), 0.0);
+		// There is no victim ship on a map. Use the kit's authored vertex colour.
+		vec3 authored_heat = mix(COLOR.rgb, normalize(COLOR.rgb + vec3(0.001)), 0.62);
+		EMISSION = authored_heat * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
+		EMISSION += paint * glint * worn;
+	}
 }
 """
 
 const WRECK_NAMES := ["hull_fragment", "broken_frame", "truss", "hull_section", "engine_bell", "weapon_sponson"]
 const WRECK_DIR := "res://world/wreckage/"
+# Issue 1362: faction-authentic torn ship-kit scraps across all 6 factions (tools/blender/vfx/build_debris_scraps_1362.py).
+const FACTION_SCRAP_FACTIONS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]
+const FACTION_SCRAP_PIECES := ["armor_plate", "rib_frame", "conduit_module"]
+const FACTION_SCRAP_FALLBACK := ["voidsworn", "corsair"]
 static var _wreck_mesh_cache: Array = []
+static var _wreck_kit_strict_cache: Array = []
+static var _faction_wreck_cache: Dictionary = {}
+static var _faction_tumble_cache: Dictionary = {}
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
 static func clear_static() -> void:
 	_wreck_mesh_cache = []
+	_wreck_kit_strict_cache = []
+	_faction_wreck_cache.clear()
+	_faction_tumble_cache.clear()
 	_piece_radii.clear()   # keyed by those meshes' instance ids
 	_bolt_card = null   # issue 1360: the shared bolt card
 	_shared_bolt_mats.clear()
 	_shared_gas_lattice = null
 	_shared_gas_lattice_origin = Vector3.ZERO
 	_shared_fog_noise = null
+
+
+static func _faction_tumble_mesh(faction: String, piece_name: String, src_mesh: Mesh, base_mat: ShaderMaterial) -> Mesh:
+	var cache_key := "%s|%s|%s" % [faction, piece_name, tumble_mode]
+	if _faction_tumble_cache.has(cache_key):
+		return _faction_tumble_cache[cache_key] as Mesh
+	var copy := src_mesh.duplicate(false) as Mesh
+	if copy == null:
+		return src_mesh
+	var tk := TUMBLE_K if tumble_mode == "cap" else 1000.0
+	for si in copy.get_surface_count():
+		var src := src_mesh.surface_get_material(si) as BaseMaterial3D
+		if src == null:
+			continue
+		var sm := base_mat.duplicate() as ShaderMaterial
+		sm.set_shader_parameter("use_pbr_maps", true)
+		sm.set_shader_parameter("tumble_k", tk)
+		sm.set_shader_parameter("tumble_clock", -1.0)
+		sm.set_shader_parameter("pbr_albedo_col", src.albedo_color)
+		sm.set_shader_parameter("pbr_roughness", src.roughness)
+		sm.set_shader_parameter("pbr_metallic", src.metallic)
+		sm.set_shader_parameter("pbr_normal_scale", src.normal_scale if src.normal_enabled else 1.0)
+		sm.set_shader_parameter("pbr_use_vcol", src.vertex_color_use_as_albedo)
+		if src.albedo_texture != null:
+			sm.set_shader_parameter("pbr_albedo", src.albedo_texture)
+			sm.set_shader_parameter("pbr_has_albedo", true)
+		else:
+			sm.set_shader_parameter("pbr_has_albedo", false)
+		var orm_tex: Texture2D = src.roughness_texture if src.roughness_texture != null else (src.ao_texture if src.ao_texture != null else src.metallic_texture)
+		if orm_tex != null:
+			sm.set_shader_parameter("pbr_orm", orm_tex)
+			sm.set_shader_parameter("pbr_has_orm", true)
+		else:
+			sm.set_shader_parameter("pbr_has_orm", false)
+		if src.normal_enabled and src.normal_texture != null:
+			sm.set_shader_parameter("pbr_normal", src.normal_texture)
+			sm.set_shader_parameter("pbr_has_normal", true)
+		else:
+			sm.set_shader_parameter("pbr_has_normal", false)
+		if src.emission_enabled:
+			sm.set_shader_parameter("pbr_emission_col", Vector3(src.emission.r, src.emission.g, src.emission.b))
+			sm.set_shader_parameter("pbr_emission_energy", src.emission_energy_multiplier)
+			sm.set_shader_parameter("pbr_emission_add", src.emission_operator == BaseMaterial3D.EMISSION_OP_ADD)
+			if src.emission_texture != null:
+				sm.set_shader_parameter("pbr_emission", src.emission_texture)
+				sm.set_shader_parameter("pbr_has_emission", true)
+			else:
+				sm.set_shader_parameter("pbr_has_emission", false)
+		else:
+			sm.set_shader_parameter("pbr_emission_energy", 0.0)
+			sm.set_shader_parameter("pbr_has_emission", false)
+		copy.surface_set_material(si, sm)
+	_faction_tumble_cache[cache_key] = copy
+	return copy
+
+
+# Mirror of WRECK_SHADER vertex() tumble math for deterministic continuity and AS14 cap verification.
+static func wreck_tumble_angle(custom: Color, scale_v: float, time_s: float, cap_k := -1.0) -> float:
+	var tk := cap_k if cap_k >= 0.0 else (TUMBLE_K if tumble_mode == "cap" else 1000.0)
+	var rate := Vector3(custom.r, custom.g, custom.b).length()
+	var eff_rate := minf(rate, tk / maxf(1.0, scale_v))
+	return time_s * eff_rate + custom.a * 6.2831
+
+
+static func is_valid_scrap_faction(faction: String) -> bool:
+	return FACTION_SCRAP_FACTIONS.has(faction.strip_edges().to_lower())
+
+
+static func faction_wreck_paths(faction: String) -> Array[String]:
+	var fac := faction.strip_edges().to_lower()
+	var out: Array[String] = []
+	if not is_valid_scrap_faction(fac):
+		return out
+	for piece in FACTION_SCRAP_PIECES:
+		out.append(WRECK_DIR.path_join(fac).path_join(String(piece) + ".glb"))
+	return out
+
+
+static func faction_wreck_pieces(faction: String) -> Array:
+	var fac := faction.strip_edges().to_lower()
+	if not is_valid_scrap_faction(fac):
+		return []
+	if not _faction_wreck_cache.has(fac):
+		var loaded: Array = []
+		for piece in FACTION_SCRAP_PIECES:
+			var path := WRECK_DIR.path_join(fac).path_join(String(piece) + ".glb")
+			var mesh := _load_wreck_glb_mesh(path)
+			if mesh != null:
+				loaded.append({"faction": fac, "name": String(piece), "path": path, "mesh": mesh})
+		_faction_wreck_cache[fac] = loaded
+	return _faction_wreck_cache[fac]
+
+
+static func faction_wreck_entries(factions: Array) -> Array:
+	var out: Array = []
+	var seen := {}
+	for raw in factions:
+		var fac := String(raw).strip_edges().to_lower()
+		if seen.has(fac) or not is_valid_scrap_faction(fac):
+			continue
+		seen[fac] = true
+		out.append_array(faction_wreck_pieces(fac))
+	return out
+
+
+# Issue 1362: THE one shared faction resolver across world.gd, world_living.gd, blocker_visuals.gd, and board.gd.
+# Accepts an Array, a String, or an Object exposing battle_factions()/_battle_factions(). Never reads sky theme
+# opts["fac"]; empty or unknown rosters resolve deterministically to FACTION_SCRAP_FALLBACK (voidsworn + corsair).
+static func resolve_debris_factions(source, _seed_v: int = 7) -> Array[String]:
+	var out: Array[String] = []
+	var seen := {}
+	var raw_list: Array = []
+	if source is Array:
+		raw_list = source
+	elif source is String:
+		if not source.is_empty():
+			raw_list = [source]
+	elif source != null and source is Object:
+		if source.has_method("battle_factions"):
+			var bf = source.call("battle_factions")
+			if bf is Array:
+				raw_list = bf
+		elif source.has_method("_battle_factions"):
+			var bf2 = source.call("_battle_factions")
+			if bf2 is Array:
+				raw_list = bf2
+	for raw in raw_list:
+		var fac := String(raw).strip_edges().to_lower()
+		if is_valid_scrap_faction(fac) and not seen.has(fac):
+			seen[fac] = true
+			out.append(fac)
+	if out.is_empty():
+		for fallback_fac in FACTION_SCRAP_FALLBACK:
+			out.append(String(fallback_fac))
+	return out
 
 
 # Issue #230 AS14: the one tumble figure of record (contrib/opus/briefs/environment_reconciliation.md section 1). A
@@ -1956,13 +2731,20 @@ static func add_debris_rocks(batch, pieces: Array, mat: Material) -> void:
 			rock_tumble(float(piece.rate), scale_v, float(piece.seed)), piece.seed)
 
 
-# Issue 2459 (RC6): THE one source of wreck pieces for debris terrain. Living wreck fields (_debris), void hole scatter and
-# solid derelict piles (world/blocker_visuals.gd) and the board's hulk-hex bits (render/board.gd _wreck_bits) all draw
-# from it. Today it is the wreck kit (tools/blender/wreck_kit.py, WRECK_DIR); issue 1362's scraps rebuilt from the ship
-# part kits replace its contents here, in one place.
+# Issue 2459 (RC6) + 1362: THE one source of default wreck pieces for debris terrain. Loads the 6 default
+# authored kit-sourced scraps (FACTION_SCRAP_FALLBACK: voidsworn + corsair, 6 meshes matching WRECK_NAMES.size())
+# so empty/unknown rosters across world_living.gd, blocker_visuals.gd, and board.gd all share one authored source,
+# falling back to _load_wreck_kit(WRECK_DIR) only when the faction kit GLBs are absent.
 static func wreck_pieces() -> Array:
 	if _wreck_mesh_cache.is_empty():
-		_wreck_mesh_cache = _load_wreck_kit(WRECK_DIR)
+		var authored := faction_wreck_entries(FACTION_SCRAP_FALLBACK)
+		if authored.size() == WRECK_NAMES.size():
+			var loaded: Array = []
+			for entry in authored:
+				loaded.append(entry["mesh"])
+			_wreck_mesh_cache = loaded
+		else:
+			_wreck_mesh_cache = _load_wreck_kit(WRECK_DIR)
 	return _wreck_mesh_cache
 
 
@@ -1970,28 +2752,55 @@ static func _shard_meshes() -> Array:
 	return wreck_pieces()
 
 
+static func _load_wreck_glb_mesh(path: String) -> Mesh:
+	var node: Node = null
+	if ResourceLoader.exists(path, "PackedScene"):
+		var scene := ResourceLoader.load(path, "PackedScene") as PackedScene
+		if scene != null:
+			node = scene.instantiate()
+	if node == null and FileAccess.file_exists(path):
+		# Also work in the runner's fresh checkout before editor import; keep embedded PNG maps uncompressed.
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
+		if doc.append_from_buffer(FileAccess.get_file_as_bytes(path), "", state) == OK:
+			node = doc.generate_scene(state)
+	var mi := WR._find_mesh(node) if node != null else null
+	var mesh: Mesh = mi.mesh if mi != null else null
+	if node != null:
+		node.free()
+	if mesh == null or mesh is PrimitiveMesh or mesh.get_faces().size() < 3 or not mesh.get_aabb().has_surface():
+		return null
+	return mesh
+
+
+# Issue 3614: strictly authored Blender wreckage kit meshes only, with zero rock or BoxMesh fallback.
+# Returns [] when no intact kit GLBs exist in directory so callers can skip decorative dressing cleanly.
+static func wreck_pieces_strict(directory: String = WRECK_DIR) -> Array:
+	if directory == WRECK_DIR:
+		if _wreck_kit_strict_cache.is_empty():
+			var loaded: Array = []
+			for piece in WRECK_NAMES:
+				var mesh := _load_wreck_glb_mesh(directory.path_join(piece + ".glb"))
+				if mesh != null:
+					loaded.append(mesh)
+			_wreck_kit_strict_cache = loaded
+		return _wreck_kit_strict_cache
+	var out: Array = []
+	for piece in WRECK_NAMES:
+		var mesh := _load_wreck_glb_mesh(directory.path_join(piece + ".glb"))
+		if mesh != null:
+			out.append(mesh)
+	return out
+
+
 static func _load_wreck_kit(directory: String) -> Array:
 	var meshes: Array = []
 	for piece in WRECK_NAMES:
 		var path := directory.path_join(piece + ".glb")
-		var node: Node = null
-		if ResourceLoader.exists(path, "PackedScene"):
-			var scene := ResourceLoader.load(path, "PackedScene") as PackedScene
-			if scene != null:
-				node = scene.instantiate()
-		if node == null and FileAccess.file_exists(path):
-			# Also work in the runner's fresh checkout before editor import.
-			var doc := GLTFDocument.new()
-			var state := GLTFState.new()
-			if doc.append_from_buffer(FileAccess.get_file_as_bytes(path), "", state) == OK:
-				node = doc.generate_scene(state)
-		var mi := WR._find_mesh(node) if node != null else null
-		var mesh: Mesh = mi.mesh if mi != null else null
-		if node != null:
-			node.free()
-		if mesh == null or mesh.get_faces().size() < 3 or not mesh.get_aabb().has_surface():
+		var mesh := _load_wreck_glb_mesh(path)
+		if mesh == null:
 			push_warning("Wreck kit is missing or empty at %s. Standing in an authored piece." % path)
-			mesh = null
 		meshes.append(mesh)
 	# Astra on PR 2462 (R492: no code-drawn shapes the player sees): a gap keeps the kit's own intact pieces in the gap's
 	# slots (so piece indices stay aligned with WRECK_NAMES); a kit with no intact piece stands in the rock library's

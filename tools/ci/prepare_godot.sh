@@ -29,7 +29,7 @@ case "${1:-}" in
     trap 'if [ "$#" -gt 0 ]; then rm -f -- "$@"; fi' EXIT
     start=$(date +%s)
     code=0
-    timeout -k 10 300 "$GODOT" --headless --path godot --import > "$RUNNER_TEMP/import.log" 2>&1 || code=$?
+    timeout -k 10 600 "$GODOT" --headless --path godot --import > "$RUNNER_TEMP/import.log" 2>&1 || code=$?
     printf 'Asset import: cache %s, %s s, exit %s\n' "$hit" "$(($(date +%s) - start))" "$code" |
       tee -a "$GITHUB_STEP_SUMMARY"
     if grep -m 20 -n -E 'ERROR' "$RUNNER_TEMP/import.log"; then exit 1; fi

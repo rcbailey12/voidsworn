@@ -72,7 +72,7 @@ const ROLE := {
 	"blast": Color(1.0, 0.82, 0.45, 0.9),
 	"blast_fill": Color(1.0, 0.7, 0.3, 0.3),
 	"danger": Color(1.0, 0.12, 0.18, 1.0),
-	"blocker": Color(1.0, 0.38, 0.08, 1.0),
+	"blocker": Color(0.75, 0.27, 0.05, 1.0),   # issue 3111 (Ryan Dec 11): deeper burnt orange for hover blocker rims
 	# terrain, hazard and objective edges, by kind
 	"edge_neb": Color(0.93, 0.55, 0.65, 0.75),   # R353: rose, like the lit nebula
 	"edge_storm": Color(1.0, 0.88, 0.45, 0.7),
@@ -107,11 +107,11 @@ const ROLE := {
 	"footprint_enemy": Color(0.62, 0.22, 1.0, 0.9),
 	"ghost": Color(0.45, 0.78, 1.0, 0.6),
 	"ghost_ring": Color(0.6, 0.85, 1.0, 1.0),
-	# storm lightning (issue 1360 colours its baked bolts with these; the old ribbon too): hot channel, cyan skirt, cool
-	# cyan-white corona (HDR values)
-	"bolt_core": Color(2.2, 2.1, 2.4, 1.0),
-	"bolt_skirt": Color(0.005, 0.8, 2.0, 1.0),
-	"bolt_corona": Color(0.40, 0.72, 1.10, 1.0),
+	# storm plasma filaments (issue 3129 S2; issue 1360 legacy bolts): saturated ice-cyan core (no flat white AgX clip),
+	# deep electric sapphire-cyan skirt, cool ionized cyan corona (HDR values)
+	"bolt_core": Color(0.68, 1.24, 1.42, 1.0),
+	"bolt_skirt": Color(0.04, 0.62, 1.38, 1.0),
+	"bolt_corona": Color(0.18, 0.56, 0.96, 1.0),
 }
 
 # roles drawn as a core line only (no glow band)

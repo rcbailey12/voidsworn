@@ -172,7 +172,7 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 # The config is the one input the rules take from outside (G3's campaign, G2's scenes, saves). The rules compare these fields with
 # string literals, and GDScript stops the call on a cross-type ==, so a wrong type is reported here and dropped (treated as unset,
 # as JS would treat an unknown value) instead of stopping a battle halfway through its setup. StringName becomes String.
-const CFG_STRINGS := ["kind", "fac", "obj", "shape", "map", "dep", "arch", "mod", "verb", "event_force", "biome", "approach", "arena"]
+const CFG_STRINGS := ["kind", "fac", "obj", "shape", "map", "dep", "arch", "mod", "verb", "event_force", "biome", "approach", "arena", "fightGrade"]
 var cfg_errors: Array = []   # what _clean_cfg dropped in the last new_battle (also pushed as engine errors)
 func _clean_cfg(cfg: Dictionary) -> Dictionary:
 	cfg_errors = []
@@ -183,7 +183,7 @@ func _clean_cfg(cfg: Dictionary) -> Dictionary:
 		elif not (c[k] is String):
 			cfg_errors.append("battle config %s must be a String or null, got %s (%s): dropped" % [k, type_string(typeof(c[k])), str(c[k]).left(60)])
 			c.erase(k)
-	for k in ["seed", "col"]:
+	for k in ["seed", "col", "budgetMult"]:
 		if c.has(k) and c[k] != null and not (c[k] is int or c[k] is float):
 			cfg_errors.append("battle config %s must be a number, got %s: dropped" % [k, type_string(typeof(c[k]))]); c.erase(k)
 	for k in ["enemies"]:
@@ -1316,6 +1316,38 @@ func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 		var h = line[i]
 		if R.sightBlocked(h.q, h.r):
 			out.append({"q": int(h.q), "r": int(h.r), "kind": _blocker_kind(h.q, h.r)})
+	_leave(false)
+	return out
+
+# Issue 3111 run 2 (Ryan, Dec 6 playtest: "couldnt shoot the pyre barge... blocked by station"): a map hole (station,
+# asteroid, moon, hulk, comet) blocks every one of its cells, though it draws as one piece plus loose rocks (2459). The
+# whole area of each hole a blocked line crosses, so the board can show what actually blocks. The station map's big station
+# (R314, 19 hexes of station terrain) counts as one area too; other single terrain cells: none.
+func blocker_area(blockers: Array) -> Array:
+	_enter()
+	var out: Array = []; var seen := {}
+	var terrain: Dictionary = R.B.get("terrain", {})
+	var holes: Array = R.B.get("map", {}).get("holes", [])
+	for h in blockers:
+		var hq := int(h["q"]); var hr := int(h["r"])
+		# the station map's big station (R314) is terrain, not a hole: it blocks every hex within 2 of its centre
+		if str(R.terr(hq, hr)) == "station" and not seen.has("station"):
+			seen["station"] = true
+			for k in terrain:
+				if str(terrain[k]) != "station": continue
+				var qr := String(k).split(",")
+				out.append({"q": int(qr[0]), "r": int(qr[1]), "kind": "station"})
+			continue
+		for hole_idx in holes.size():
+			if seen.has(hole_idx): continue
+			var hole: Dictionary = holes[hole_idx]
+			var cells: Array = hole.get("cells", [])
+			var inside := false
+			for cell in cells:
+				if int(cell[0]) == hq and int(cell[1]) == hr: inside = true; break
+			if not inside: continue
+			seen[hole_idx] = true
+			for cell in cells: out.append({"q": int(cell[0]), "r": int(cell[1]), "kind": str(hole.get("kind", "asteroid"))})
 	_leave(false)
 	return out
 

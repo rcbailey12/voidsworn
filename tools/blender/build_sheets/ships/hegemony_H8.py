@@ -239,7 +239,12 @@ def build(K):
         F.append(((m - 1) * n + i, (m - 1) * n + j, (2 * m - 1) * n + j, (2 * m - 1) * n + i))
         F.append((j, i, m * n + i, m * n + j))
     bowf = K._obj(CODE + '_bowframe', V, F, 'hgrey', grp='hull')
-    panels('bow', BLOCK, None, tuple(reversed(xs_b)))
+    # Issue 3124 (R526): the bow module's panels clip to the bow frame's outer skin too, like the block and aft body. The
+    # frame's mesh also holds the trench lining, so the clip reads a skin of its outer rings only (no object, never exported).
+    bow_skin = bpy.data.meshes.new('H8_bow_skin')
+    bow_skin.from_pydata(V[:m * n], [], [f for f in F if max(f) < m * n])
+    bow_skin.update()
+    panels('bow', BLOCK, bow_skin, tuple(reversed(xs_b)))
     # open the accelerator's roof within the bow module (R287 run 2, as the Dominion and the Iron Mandate): the lens reads from above
     cutter = K.box('ion_roof_cutter', XB + 0.15, XF - 0.08, -tw + 0.06, tw - 0.06, tz + th - 0.02, 1.2, 'hgrey', grp='hull')
     cut = bowf.modifiers.new('ion roof window', 'BOOLEAN')
@@ -439,8 +444,8 @@ def build(K):
     for i, (x, sec, side, m) in enumerate(((BANDS_B[0], 'prow', 1, BLOCK), (BANDS_A[0], 'mid', -1, AFT), (BANDS_A[1], 'eng', 1, AFT))):
         h = half_ring(x, m=m)
         K.point('breach', 'hp_breach_%d' % i, (x, side * (h[5][0] + 0.07), (h[5][1] + h[6][1]) / 2 + 0.15), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (XF + 0.12, side * 0.88, 0.42), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, (-1.2, side * (AFT['keys'][0][1] + 0.06), 0.0), side='port' if side > 0 else 'stbd')
 
     for m_ in getattr(HP, 'METALLIC', ()):

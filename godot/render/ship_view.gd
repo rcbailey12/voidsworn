@@ -17,6 +17,7 @@ const LINE_STYLE := preload("res://render/line_style.gd")   # issue 1582: the dr
 const STAGE_IN := preload("res://render/stage_in.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
+const IDLE_MOTION := preload("res://fx/fx_idle.gd")   # issue 3157: station keeping (sway) and its trim jets, on by default
 var squad_kind := ""
 
 var u: Dictionary
@@ -120,6 +121,7 @@ static func clear_static() -> void:
 	_keep_tex = null
 	_pm = null
 	_gt = null
+	_sunward_throat_tex = null
 	_rt = null
 	_rm = null
 	_rcs_mesh = null
@@ -640,6 +642,20 @@ func _fit() -> void:
 		var bb := xf * mi.get_aabb()
 		box = bb if first else box.merge(bb)
 		first = false
+	# The fixed Iris replaces a projecting lance. Keep the original fitted
+	# envelope so the refit does not rescale the hull and every other socket.
+	if a4 and fac == "ithar":
+		for child in hull.find_children("*", "Node3D", true, false):
+			var asset := child as Node3D
+			var extra: Dictionary = asset.get_meta("extras", {})
+			var fit: Array = extra.get("weapon_fit_bounds", [])
+			if fit.size() == 6:
+				var low := Vector3(fit[0], fit[1], fit[2])
+				var high := Vector3(fit[3], fit[4], fit[5])
+				if low.is_finite() and high.is_finite() and (high - low).x > 0.0:
+					var xf := hull.global_transform.affine_inverse() * asset.global_transform if asset.is_inside_tree() else _rel(asset)
+					box = xf * AABB(low, high - low)
+					break
 	var k := L / maxf(box.size.x, 1e-3)
 	var yaw_fix := 0.0
 	if HT.AI_HULL_YAW.has(code) and not a4:
@@ -989,6 +1005,115 @@ func _rel(n: Node3D) -> Transform3D:
 
 
 const PILOT_GLOW := 0.3  # fallback sprites at rest, like G4's pilot glow
+var nozzle_glows: Array = []
+static var _sunward_throat_tex: Texture2D = null
+
+
+static func nozzle_float(extras: Dictionary, nozzle: Node3D, key: String, fallback: float) -> float:
+	var raw: Variant = extras.get(key)
+	if raw is float or raw is int:
+		var fv := float(raw)
+		if is_finite(fv) and absf(fv) <= 1e30:
+			return fv
+	raw = nozzle.get_meta(key, fallback)
+	if raw is float or raw is int:
+		var mv := float(raw)
+		if is_finite(mv) and absf(mv) <= 1e30:
+			return mv
+	return fallback
+
+
+# Issue 3140 (RULEBOOK 6.9a): shared RTX 5080 Cycles-baked Sunward recessed furnace-throat texture
+# (tightly cropped to tile (0, 1)'s [0.22..0.78] circular coal-bed silhouette; zero img.set_pixel sprites).
+static func sunward_throat_texture() -> Texture2D:
+	if _sunward_throat_tex != null:
+		return _sunward_throat_tex
+	var atlas := load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png") as Texture2D
+	if atlas == null:
+		return null
+	var tw := float(atlas.get_width()) * 0.25
+	var th := float(atlas.get_height()) * 0.25
+	var region := AtlasTexture.new()
+	region.atlas = atlas
+	region.region = Rect2(tw * 0.22, th + th * 0.22, tw * 0.56, th * 0.56)
+	_sunward_throat_tex = region
+	return _sunward_throat_tex
+
+
+func _build_sunward_nozzle_glows() -> void:
+	_build_nozzle_glows()
+
+
+func _build_nozzle_glows() -> void:
+	for raw_g in nozzle_glows:
+		if is_instance_valid(raw_g):
+			(raw_g as Node).queue_free()
+	nozzle_glows.clear()
+	if not is_instance_valid(hull) or not is_instance_valid(hull_pivot):
+		return
+	var tex := sunward_throat_texture()
+	if tex == null or tex.get_width() <= 0:
+		return
+	var tpal := THRUST.throat_palette(fac)
+	var default_shape := str(tpal.get("shape", "circle"))
+	var parked_col: Color = tpal["parked_col"]
+	var nozzles := hull.find_children("hp_eng*", "Node3D", true, false)
+	for node in nozzles:
+		var nozzle := node as Node3D
+		if nozzle == null or String(nozzle.name).begins_with("fx_"):
+			continue
+		var xf_pivot: Transform3D = hull.transform * _rel(nozzle)
+		if not xf_pivot.is_finite():
+			continue
+		var k: float = (-xf_pivot.basis.z).length()
+		if not is_finite(k) or k <= 1e-6:
+			continue
+		var scale_k: float = k
+		var extras_raw: Variant = nozzle.get_meta("extras", {})
+		var extras: Dictionary = extras_raw as Dictionary if extras_raw is Dictionary else {}
+		var radius: float = nozzle_float(extras, nozzle, "radius", 0.0) * k
+		if not is_finite(radius) or radius < 0.0:
+			radius = 0.0
+		var raw_shape: Variant = extras.get("shape")
+		if not (raw_shape is String or raw_shape is StringName):
+			raw_shape = nozzle.get_meta("shape", "")
+		var shape := String(raw_shape).strip_edges().to_lower() if (raw_shape is String or raw_shape is StringName) else ""
+		if not ATTACH.VALID_NOZZLE_SHAPES.has(shape):
+			shape = default_shape
+		var nz_w: float = nozzle_float(extras, nozzle, "width", 0.0) * k
+		var nz_h: float = nozzle_float(extras, nozzle, "height", 0.0) * k
+		var inner_r: float = nozzle_float(extras, nozzle, "inner_r", 0.0) * k
+		if not is_finite(inner_r) or inner_r <= 0.0:
+			inner_r = (minf(nz_w, nz_h) * 0.45 if (shape == "rect" and nz_w > 0.0 and nz_h > 0.0) else radius * 0.50)
+		var recess: float = nozzle_float(extras, nozzle, "recess", -1.0) * k
+		if not is_finite(recess) or recess < 0.0:
+			recess = radius * (0.25 if (shape == "optic" or shape == "vent") else 0.44)
+		var diameter: float = clampf(inner_r * 1.9, L * 0.016, maxf(L * 0.016, minf(radius * 1.48, L * 0.062) if radius > 0.0 else L * 0.036))
+		var inset_k: float = 0.35 if (shape == "optic" or shape == "vent") else 0.40
+		var inset: float = minf(recess * inset_k, L * 0.012) if radius > 0.0 else 0.0
+		var px_size: float = (diameter / scale_k) / float(tex.get_width())
+		var local_pos := Vector3(0.0, 0.0, inset / scale_k)
+		if not is_finite(px_size) or px_size <= 0.0 or not local_pos.is_finite():
+			continue
+		if nozzle.is_inside_tree() and not (nozzle.global_transform * local_pos).is_finite():
+			continue
+		var glow := Sprite3D.new()
+		glow.name = "fx_nozzle_throat_" + str(nozzle.name)
+		glow.texture = tex
+		glow.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		glow.shaded = false
+		glow.transparent = true
+		glow.no_depth_test = false
+		glow.render_priority = 0
+		# Parent directly under hp_eng* so the throat inherits hull bob, rest_xf and _guard_local_offset with zero drift;
+		# compensate pixel_size and local +Z recess for the nozzle's inherited hull scale k (local -Z points out of the bell).
+		glow.pixel_size = px_size
+		glow.set_meta("base_pixel_size", glow.pixel_size)
+		glow.set_meta("throat_shape", shape)
+		glow.modulate = parked_col
+		glow.position = local_pos
+		nozzle.add_child(glow)
+		nozzle_glows.append(glow)
 
 
 func _engines() -> void:
@@ -1007,16 +1132,36 @@ func _engines() -> void:
 		s.position = Vector3(-L * 0.52, hull_lift, zoff) + foot_shift
 		hull_pivot.add_child(s)
 		engines.append(s)
+	_build_sunward_nozzle_glows()
 	set_fallback_drive(0.0)
 
 
 # The campaign token flies as a parent formation and feeds its burn here directly.
 func set_fallback_drive(burn: float) -> void:
-	var level := lerpf(PILOT_GLOW, 1.0, clampf(burn, 0.0, 1.0))
+	var b := clampf(burn, 0.0, 1.0)
+	var level := lerpf(PILOT_GLOW, 1.0, b)
+	# Issue 3140: hulls with authored hp_eng* bells hide detached floating fallback stern dots and instead light the
+	# faction-matched recessed throat glows seated inside the real bells; legacy/box meshes without hp_eng keep PILOT_GLOW.
+	var parked_sunward := fac == "voidsworn" and b <= 0.01
+	var has_authored_bells := not nozzle_glows.is_empty()
 	for e: Sprite3D in engines:
-		e.visible = not fx_engines and not dead
+		var hide_dot := fx_engines or dead or parked_sunward or has_authored_bells
+		e.visible = not hide_dot
 		e.pixel_size = L * 0.0014 * level
-		e.modulate.a = level
+		e.modulate.a = 0.0 if (parked_sunward or has_authored_bells) else level
+	var tpal := THRUST.throat_palette(fac)
+	var parked_col: Color = tpal["parked_col"]
+	var burn_col: Color = tpal["burn_col"]
+	for raw_g in nozzle_glows:
+		if not is_instance_valid(raw_g):
+			continue
+		var g := raw_g as Sprite3D
+		if g == null:
+			continue
+		g.visible = not fx_engines and not dead
+		var base_px := float(g.get_meta("base_pixel_size", g.pixel_size))
+		g.pixel_size = base_px * lerpf(1.0, 1.24, b)
+		g.modulate = parked_col.lerp(burn_col, b)
 
 
 static var _gt: Texture2D = null
@@ -1208,6 +1353,11 @@ func die(as_wreck: bool) -> void:
 	ring.visible = false
 	for e in engines:
 		(e as Sprite3D).visible = false
+	for raw_g in nozzle_glows:
+		if is_instance_valid(raw_g):
+			var g := raw_g as Sprite3D
+			if g != null:
+				g.visible = false
 	if as_wreck:
 		hull.rotation.z = 0.22
 		hull.rotation.x = 0.08
@@ -1253,7 +1403,12 @@ func revive() -> void:
 		m.transparency = 0.0
 		m.visible = true
 	for e in engines:
-		(e as Sprite3D).visible = not fx_engines
+		(e as Sprite3D).visible = not fx_engines and not (fac == "voidsworn" and not nozzle_glows.is_empty())
+	for raw_g in nozzle_glows:
+		if is_instance_valid(raw_g):
+			var g := raw_g as Sprite3D
+			if g != null:
+				g.visible = not fx_engines
 	if marker != null:
 		marker.visible = true
 
@@ -1403,7 +1558,20 @@ var thrust := 0.0             # main drive 0..1, only while it is actually pushi
 var segs: Array = []
 var seg_i := 0
 var seg_t := 0.0
-var fx_engines := false       # G4 draws the engines at the real nozzles: the old guessed glows stay hidden
+var fx_engines := false:       # G4 draws the engines at the real nozzles: the old guessed glows stay hidden
+	set(value):
+		fx_engines = value
+		if fx_engines:
+			for raw_e in engines:
+				if is_instance_valid(raw_e):
+					var es := raw_e as Sprite3D
+					if es != null:
+						es.visible = false
+			for raw_g in nozzle_glows:
+				if is_instance_valid(raw_g):
+					var gs := raw_g as Sprite3D
+					if gs != null:
+						gs.visible = false
 var campaign_map := false     # the map moves the formation and feeds the drive; ships only drift at rest
 var half_w := 1.0             # half the hull's beam and height (from the fitted box), to aim the jets (issue 370)
 var half_h := 0.6
@@ -1424,7 +1592,32 @@ var _yaw_a := 0.0
 var _puff_cd := {}
 var _idle_time := 0.0
 var _bob_time := 0.0
+# Issue 3157 (R474 redo): station keeping behind VS_IDLE_MOTION / rendering/effects/idle_motion (fx/fx_idle.gd sway), read
+# once per ship. _sway_mix fades the sway in after a move settles and out when the next one starts; _sway_last and _sway_v
+# find each turn of the drift, where a trim jet fires.
+var idle_sway := IDLE_MOTION.enabled()
+var _sway_mix := 0.0
+var _sway_last := {}
+var _sway_v := Vector3.ZERO
+var _trim_cool := 0.0
+var _sway_level := -1         # 1 for a capital class (no roll at rest, RULEBOOK 7.5), read on first use
+# Issue 3157: how far the sway can carry the drawn hull past its rest box (zero with the flag off, for a wing, or under
+# Reduce motion); battle.gd _flight_half adds it so clearance holds while the hull wanders.
+func idle_reach() -> Vector3:
+	if not idle_sway or not squad_kind.is_empty() or campaign_map or calm or flight_half == Vector3.ZERO:
+		return Vector3.ZERO
+	var cls := str(u.get("cls", ""))
+	return IDLE_MOTION.reach(fac, L, cls in ALT_BAND.PLANE or cls == "Carrier", flight_half)
+
+
+var _jets_hp_only := false    # set only while a station-keeping trim fires: authored hp_rcs nozzles only (Neon r3)
+var trim_jets := 0            # station-keeping trim jets that found an authored nozzle (the clip bench counts them)
+var trim_asked := 0           # station-keeping trim jets asked for, one per distinct nozzle of a burst (placed = trim_jets)
+var _trim_burst := {}         # the authored nozzles one trim burst has already fired (a pair's two aims may find one nozzle)
 var puffs: Array = []
+var last_puff_rcs: Dictionary = {}
+var puff_emitted_count := 0
+var puff_fallback_count := 0
 var _thrust_spark_sink := Callable()
 
 
@@ -3269,14 +3462,21 @@ func _jet_motion() -> Transform3D:
 	return _jet_hull_pose() * _attach_pose_inverse
 
 
-func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
+func _jet_analysed_hit(aim: Vector3, out: Vector3, want_dir := Vector3.ZERO) -> Dictionary:
 	var a = _attach_hull()
 	if a == null:
-		return Vector3.INF
+		return {}
 	aim.y += _attach_band_y
 	var o := out.normalized()
 	var through := aim - o * (aim - (a.core as Vector3)).dot(o)
-	var h: Dictionary = a.jet(aim, through, o)
+	var h: Dictionary = a.jet(aim, through, o, want_dir, _jets_hp_only)
+	if _jets_hp_only and String(h.get("src", "")) != "hp":
+		return {}   # issue 3157: a station-keeping trim fires only from an authored nozzle, never a ray onto armour
+	return h
+
+
+func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
+	var h := _jet_analysed_hit(aim, out)
 	return Vector3.INF if h.is_empty() else h["p"]
 
 
@@ -3284,6 +3484,38 @@ func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
 func jet_point(aim: Vector3, out: Vector3) -> Vector3:
 	var p := _jet_analysed_point(aim, out)
 	return p if p == Vector3.INF else _jet_motion() * p
+
+
+# Issue 3140: exact physical RCS bore origins in this ShipView's live frame (modeled hp_rcs_* mouths when exported).
+func jet_bore_origins(aim: Vector3, out: Vector3, dir := Vector3.ZERO) -> Array[Vector3]:
+	var want_dir := dir if dir != Vector3.ZERO else out
+	var hit := _jet_analysed_hit(aim, out, want_dir)
+	if hit.is_empty():
+		return []
+	var a = _attach_hull()
+	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
+	var emit_dir := want_dir
+	var origins: Array[Vector3] = []
+	if fac == "voidsworn":
+		emit_dir = sunward_rcs_emit_dir(hit, want_dir, allow_fallback)
+		if emit_dir == Vector3.ZERO:
+			return []
+		origins = sunward_rcs_bore_origins(hit, emit_dir, L, allow_fallback)
+	else:
+		origins.append(hit["p"] as Vector3)
+	if origins.is_empty():
+		return []
+	var motion := _jet_motion()
+	if not motion.is_finite():
+		return []
+	var live: Array[Vector3] = []
+	for origin in origins:
+		var live_p: Vector3 = motion * origin
+		var world_p: Vector3 = to_global(live_p) if is_inside_tree() else live_p
+		if not live_p.is_finite() or not world_p.is_finite():
+			return []
+		live.append(live_p)
+	return live
 
 
 static var _rcs_mesh: ArrayMesh = null
@@ -3323,17 +3555,197 @@ static func _rcs_jet_mat(kind: int) -> ShaderMaterial:
 	mat.shader = SHADER_CACHE.for_code(SH.RCS_JET)
 	mat.render_priority = 1
 	mat.set_shader_parameter("jet_kind", float(kind))
+	# Issue 3140 (RULEBOOK 6.9a): bind RTX 5080 Mantaflow pressurized vent flipbooks for authored RCS gas bores.
+	mat.set_shader_parameter("rcs_atlas", load("res://fx/atlases/death/cruiser/vent_color.png"))
+	mat.set_shader_parameter("rcs_thick", load("res://fx/atlases/death/cruiser/vent_thickness.png"))
 	_rcs_mats[kind] = mat
 	return mat
 
 
-# Issue 2042: shared directional RCS cone-jet builder (hot core, soft wash, quick fade) tinted from faction_looks.json.
+# Issue 3140: fallback local twin-bore offset vector pair used ONLY for older pre-export GLBs lacking hp_rcs_* extras.mouths.
+static func sunward_rcs_bore_offsets(out_local: Vector3, hull_len: float) -> Array[Vector3]:
+	var o := out_local.normalized() if out_local.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+	var axis := Vector3(1.0, 0.0, 0.0) - o * o.x
+	if axis.length() < 0.3:
+		axis = Vector3(0.0, 0.0, 1.0) - o * o.z
+	axis = axis.normalized()
+	var half_sep := clampf(hull_len * 0.0065, 0.06, 0.22)
+	return [-axis * half_sep, axis * half_sep]
+
+
+static func finite_unit_dir(v: Vector3) -> Vector3:
+	if not v.is_finite():
+		return Vector3.ZERO
+	var vl := v.length()
+	if not is_finite(vl) or vl <= 1e-5:
+		return Vector3.ZERO
+	var vn := v / vl
+	return vn if vn.is_finite() else Vector3.ZERO
+
+
+# Issue 3140: shared physical RCS bore emission axis gate for all 6 factions across movement (_puff) and recoil (fx_ship._emit_recoil_rcs).
+# When hit carries an exported mouth_dir, only emit if the physical bore aligns with want_dir (dot > 0.25), and ALWAYS
+# emit strictly along mouth_dir (0 deg off the modeled bore); otherwise return Vector3.ZERO to skip cross-bore fire.
+# A modeled mount (hit.has("mouths")) or fresh export (allow_legacy_fallback == false) requires a usable non-zero
+# mouth_dir; missing or zero-length mouth_dir returns Vector3.ZERO instead of falling back to fallback_d.
+static func rcs_emit_dir(hit: Dictionary, want_dir: Vector3, allow_legacy_fallback := true) -> Vector3:
+	var fallback_d := want_dir.normalized() if (want_dir.is_finite() and is_finite(want_dir.length()) and want_dir.length() > 1e-5) else Vector3(0.0, 0.0, 1.0)
+	var raw_mdir: Variant = hit.get("mouth_dir")
+	if raw_mdir is Vector3:
+		var mdir := raw_mdir as Vector3
+		var mlen := mdir.length()
+		if mdir.is_finite() and is_finite(mlen) and mlen > 1e-5:
+			var mn := mdir / mlen
+			if mn.is_finite() and mn.dot(fallback_d) > 0.25:
+				return mn
+			return Vector3.ZERO
+	if hit.has("mouths") or hit.has("mouth_dir") or not allow_legacy_fallback:
+		return Vector3.ZERO
+	return fallback_d
+
+
+static func sunward_rcs_emit_dir(hit: Dictionary, want_dir: Vector3, allow_legacy_fallback := true) -> Vector3:
+	return rcs_emit_dir(hit, want_dir, allow_legacy_fallback)
+
+
+# Issue 3140: shared physical RCS bore origin resolver across all 6 factions for movement (_puff) and recoil (_emit_recoil_rcs).
+# Consumes exact Blender-exported hp_rcs_* extras.mouths when present (Eclipse ripple validates every mouth finite and
+# emits one hollow violet ring at their centroid); legacy unbaked GLBs fall back cleanly per faction.
+static func rcs_bore_origins(fac_id: String, hit: Dictionary, out_local: Vector3, hull_len: float,
+		allow_legacy_fallback := true) -> Array[Vector3]:
+	var fid := fac_id.to_lower()
+	var raw_mouths: Variant = hit.get("mouths")
+	if raw_mouths is Array and not (raw_mouths as Array).is_empty():
+		var origins: Array[Vector3] = []
+		var all_finite := true
+		for raw_m in (raw_mouths as Array):
+			if raw_m is Vector3 and (raw_m as Vector3).is_finite():
+				origins.append(raw_m as Vector3)
+			else:
+				all_finite = false
+				break
+		if all_finite and not origins.is_empty():
+			if fid == "deathless" and origins.size() > 1:
+				var cen := Vector3.ZERO
+				for o in origins:
+					cen += o
+				cen /= float(origins.size())
+				if not cen.is_finite():
+					return []
+				var single: Array[Vector3] = [cen]
+				return single
+			return origins
+		return []
+	if hit.has("mouths") or hit.has("mouth_dir") or not allow_legacy_fallback:
+		return []
+	var base_p: Vector3 = hit.get("p", Vector3.ZERO) as Vector3
+	if not base_p.is_finite():
+		return []
+	if fid == "voidsworn":
+		var offsets := sunward_rcs_bore_offsets(out_local, hull_len)
+		var fallback: Array[Vector3] = []
+		for off in offsets:
+			fallback.append(base_p + off)
+		return fallback
+	var legacy: Array[Vector3] = [base_p]
+	return legacy
+
+
+static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_len: float,
+		allow_legacy_fallback := true) -> Array[Vector3]:
+	return rcs_bore_origins("voidsworn", hit, out_local, hull_len, allow_legacy_fallback)
+
+
+# Issue 3140: paired physical RCS bore {p, d} resolver across all 6 factions. Preserves per-bore modeled splayed axes
+# from extras.mouth_dirs (e.g. Hullbreaker 4-bell quads splayed ~26.6 deg off pod normal) with strict finiteness and
+# non-zero length guards falling back cleanly to the pod's out_local axis.
+static func rcs_bore_samples(fac_id: String, hit: Dictionary, out_local: Vector3, hull_len: float,
+		allow_legacy_fallback := true) -> Array[Dictionary]:
+	var origins := rcs_bore_origins(fac_id, hit, out_local, hull_len, allow_legacy_fallback)
+	if origins.is_empty():
+		return []
+	var base_d := finite_unit_dir(out_local)
+	if base_d == Vector3.ZERO:
+		return []
+	var fid := fac_id.to_lower()
+	var raw_mdirs: Variant = hit.get("mouth_dirs")
+	var use_per_bore := (fid != "deathless") and (raw_mdirs is Array) and (raw_mdirs as Array).size() == origins.size()
+	var samples: Array[Dictionary] = []
+	for bi in origins.size():
+		var bd := base_d
+		if use_per_bore:
+			var cand_raw: Variant = (raw_mdirs as Array)[bi]
+			if cand_raw is Vector3:
+				var cand := finite_unit_dir(cand_raw as Vector3)
+				if cand != Vector3.ZERO:
+					bd = cand
+		samples.append({"p": origins[bi], "d": bd})
+	return samples
+
+
+# Issue 3140: shared RCS sizing contract for movement turns (_puff) and weapon/hit recoil (fx_ship._rcs).
+static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, active_move: bool,
+		mk := 0.0, esc := 0.0, use_glide := false, rough := 1.0, station_k := 0.55, bore_count_override := 0) -> Dictionary:
+	var fid := fac_id.to_lower()
+	var prof: Dictionary = THRUST.of(fid)
+	var style := str(prof.get("style", "gas"))
+	var k := maxf(strength, lerpf(strength, 0.6, esc))
+	var fk := float(prof.get("size", 1.0)) * rough
+	var jet_len := clampf(hull_len * lerpf(0.16, 0.24, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if use_glide else 1.4,
+		maxf(lerpf(4.8, 7.6, mk), PUFF_MIN_ESCORT * 1.4) * maxf(fk, 1.0)) * (0.65 + 0.35 * k)
+	if not active_move:  # station-keeping puffs are smaller than a movement jet (issue 3157: 0.8 with idle_sway so trims read)
+		jet_len *= station_k
+	var w_root := jet_len * (0.20 if style == "gas" else 0.28)
+	var w_tip := jet_len * (0.58 if style == "gas" else (0.34 if style == "glint" else 0.52))
+	var alpha := minf(0.88 * k + esc * 0.16, 1.15)
+	if style == "pulse":
+		alpha = minf(0.68 * k + 0.22, 0.95)
+	elif style == "ripple":
+		alpha = minf(0.45 * k + 0.16, 0.65)
+	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if use_glide else 0.22
+	var life := base_life * float(prof.get("life", 1.0)) * rough
+	if style == "glint":
+		life = 0.16 * float(prof.get("life", 1.0))
+	var authored_gas := 0.0
+	var bore_count := 1
+	if fid == "voidsworn":
+		# Compact high-pressure single-bore compressed-gas jet; Sunward blocks emit two real jets at physical twin bore origins.
+		jet_len = minf(jet_len, maxf(hull_len * 0.125, 1.15))
+		w_root = jet_len * 0.14
+		w_tip = jet_len * 0.28
+		alpha = minf(0.74 * k + esc * 0.10, 0.90)
+		authored_gas = 1.0
+		bore_count = bore_count_override if bore_count_override > 0 else 2
+	elif fid == "hegemony":
+		# Meridian Directorate: crisp precision twin-port compressed-gas clusters from modeled rectangular ports.
+		jet_len = minf(jet_len, maxf(hull_len * 0.135, 1.25))
+		w_root = jet_len * 0.14
+		w_tip = jet_len * 0.27
+		alpha = minf(0.76 * k + esc * 0.10, 0.92)
+		authored_gas = 1.0
+		bore_count = bore_count_override if bore_count_override > 0 else 2
+	elif fid == "corsair":
+		# Ashfall Hullbreakers: coarse industrial 4-port splayed mini-bell clusters with punchier width.
+		bore_count = bore_count_override if bore_count_override > 0 else 4
+		var w_scale := 0.78 if bore_count >= 4 else 1.0
+		jet_len = minf(jet_len, maxf(hull_len * 0.145, 1.30))
+		w_root = jet_len * 0.16 * w_scale
+		w_tip = jet_len * 0.34 * w_scale
+		alpha = minf(0.72 * k + esc * 0.10, 0.88)
+		authored_gas = 1.0
+	return {"len": jet_len, "w_root": w_root, "w_tip": w_tip, "alpha": alpha, "life": life,
+		"style": style, "authored_gas": authored_gas, "bore_count": bore_count, "fk": fk, "k": k}
+
+
+# Issue 2042 / 3140: shared directional RCS jet builder tinted from faction_looks.json (authored Mantaflow gas for mechanical factions).
 static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
 	var pal: Dictionary = THRUST.palette(fac_id)
 	var core: Color = pal["core"]
 	var wash: Color = pal["wash"]
 	var kind := int(pal["kind"])
-	var nd := dir.normalized() if dir.length() > 1e-5 else Vector3(-1, 0, 0)
+	var nd := finite_unit_dir(dir)
+	if nd == Vector3.ZERO:
+		nd = Vector3(-1, 0, 0)
 	var mi := MeshInstance3D.new()
 	mi.mesh = _rcs_quad_mesh()
 	mi.material_override = _rcs_jet_mat(kind)
@@ -3346,6 +3758,7 @@ static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: f
 	mi.set_instance_shader_parameter("jet_seed", seed_val)
 	mi.set_instance_shader_parameter("core_col", Vector3(core.r, core.g, core.b))
 	mi.set_instance_shader_parameter("wash_col", Vector3(wash.r, wash.g, wash.b))
+	mi.set_instance_shader_parameter("authored_gas", 1.0 if kind == 0 else 0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 16.0
 	return mi
@@ -3359,54 +3772,113 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var style := str(tp.get("style", "gas"))
 	if fac == "chorus" and style == "gas":
 		return
-	jet_count += 1
-	if dead or not visible or DisplayServer.get_name() == "headless":
+	if dead or not visible:
 		return
-	var nozzle := _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
-	if nozzle == Vector3.INF:
+	var hit := _jet_analysed_hit(aim, out if out != Vector3.ZERO else dir, dir)
+	if _jets_hp_only:
+		# issue 3157 run 6: a trim fires each authored nozzle once a burst; the pair's second aim landing on the same
+		# nozzle (a hull with one nozzle on that side) is not a second jet and not a dropped one
+		if not hit.is_empty():
+			var np: Vector3 = hit["p"] as Vector3
+			if np.is_finite() and absf(np.x) < 1e5 and absf(np.y) < 1e5 and absf(np.z) < 1e5:
+				var key := Vector3i((np * 1000.0).round())
+				if _trim_burst.has(key):
+					return
+				_trim_burst[key] = true
+		trim_asked += 1
+	if hit.is_empty():
 		return
+	var nozzle: Vector3 = hit["p"] as Vector3
+	var a = _attach_hull()
+	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
+	var emit_dir := dir.normalized() if dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+	if fac == "voidsworn" or hit.has("mouths") or hit.has("mouth_dir") or not allow_fallback:
+		emit_dir = rcs_emit_dir(hit, emit_dir, allow_fallback)
+		if emit_dir == Vector3.ZERO:
+			return
 	var motion := _jet_motion()
-	var at := motion * nozzle
+	if not motion.is_finite() or not nozzle.is_finite():
+		return
+	var jet_dir := finite_unit_dir(motion.basis * emit_dir)
+	if jet_dir == Vector3.ZERO:
+		return
+	var world_basis: Basis = global_transform.basis.orthonormalized() if is_inside_tree() else Basis.IDENTITY
+	if not world_basis.is_finite():
+		return
+	var vw := finite_unit_dir(world_basis * jet_dir)
+	if vw == Vector3.ZERO:
+		return
+	var bore_samples: Array[Dictionary] = rcs_bore_samples(fac, hit, emit_dir, L, allow_fallback)
+	if bore_samples.is_empty():
+		return
+	var bore_origins: Array[Vector3] = []
+	var bore_dirs: Array[Vector3] = []
+	var bore_worlds: Array[Vector3] = []
+	var bore_world_dirs: Array[Vector3] = []
+	for bs in bore_samples:
+		var origin: Vector3 = bs["p"]
+		var bore_local_d: Vector3 = bs["d"]
+		var live_p: Vector3 = motion * origin
+		var world_p: Vector3 = to_global(live_p) if is_inside_tree() else live_p
+		if not live_p.is_finite() or not world_p.is_finite():
+			return
+		var bd_motion := finite_unit_dir(motion.basis * bore_local_d)
+		var bd_world := finite_unit_dir(world_basis * bd_motion) if bd_motion != Vector3.ZERO else Vector3.ZERO
+		if bd_world == Vector3.ZERO:
+			bore_local_d = emit_dir
+			bd_world = vw
+		bore_origins.append(origin)
+		bore_dirs.append(bore_local_d)
+		bore_worlds.append(world_p)
+		bore_world_dirs.append(bd_world)
+	jet_count += 1
+	puff_emitted_count += 1
+	if _jets_hp_only:
+		trim_jets += 1
+	if not hit.has("mouths"):
+		puff_fallback_count += 1
+	last_puff_rcs = {
+		"p": nozzle, "bore_origins": bore_origins, "bore_worlds": bore_worlds,
+		"bore_dirs": bore_dirs, "bore_world_dirs": bore_world_dirs,
+		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")), "dir": emit_dir,
+		"mouth_dir": hit.get("mouth_dir", Vector3.ZERO), "world_dir": vw,
+	}
+	if DisplayServer.get_name() == "headless":
+		return
 	# issue 1581: an escort's movement jets read at r 170: a floor on their strength, brighter and bigger at the nozzle
 	var esc := (1.0 - clampf(mass, 0.0, 1.0)) if glide else 0.0
-	k = maxf(k, lerpf(k, 0.6, esc))
 	# issue 1582: the faction's jet (fx/thrust_profile.gd): its gas or light, size, life, spread and roughness
 	var jit := float(tp.get("jitter", 0.0))
 	var rough := 1.0 + jit * (_jet_rng.randf() * 2.0 - 1.0)
 	var mk := clampf(mass / MASS_MAX, 0.0, 1.0) if glide else 0.0
-	var fk := float(tp.get("size", 1.0)) * rough
-	var jet_len := clampf(L * lerpf(0.16, 0.24, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
-		maxf(lerpf(4.8, 7.6, mk), PUFF_MIN_ESCORT * 1.4) * maxf(fk, 1.0)) * (0.65 + 0.35 * k)
-	if path_dur <= 0.0:  # station-keeping puffs are smaller than a movement jet
-		jet_len *= 0.55
-	var w_root := jet_len * (0.20 if style == "gas" else 0.28)
-	var w_tip := jet_len * (0.58 if style == "gas" else (0.34 if style == "glint" else 0.52))
-	var alpha := minf(0.88 * k + esc * 0.16, 1.15)
-	if style == "pulse":
-		alpha = minf(0.68 * k + 0.22, 0.95)
-	elif style == "ripple":
-		alpha = minf(0.45 * k + 0.16, 0.65)
-	var jet_dir := (motion.basis * dir).normalized()
-	var vw: Vector3 = global_transform.basis.orthonormalized() * jet_dir
+	var spec := rcs_jet_spec(fac, L, k, path_dur > 0.0, mk, esc, glide, rough, 0.8 if idle_sway else 0.55, bore_origins.size())
+	var jet_len: float = float(spec["len"])
+	var w_root: float = float(spec["w_root"])
+	var w_tip: float = float(spec["w_tip"])
+	var alpha: float = float(spec["alpha"])
+	var fk: float = float(spec["fk"])
+	k = float(spec["k"])
 	var seed_val := _jet_rng.randf()
-	var mi := build_rcs_jet(fac, vw, jet_len, w_root, w_tip, alpha, seed_val)
-	mi.top_level = true
-	add_child(mi)
-	mi.global_position = to_global(at)
-	# Issue 2042: short, crisp directional fade anchored to the live nozzle (no floating string of dots).
-	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if glide else 0.22
-	var life := base_life * float(tp.get("life", 1.0)) * rough
-	if style == "glint":
-		life = 0.16 * float(tp.get("life", 1.0))
-	var entry := {"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
-		"nozzle": nozzle, "out": dir}
-	puffs.append(entry)
+	var life: float = float(spec["life"])
+	var first_world := bore_worlds[0]
+	for bi in bore_origins.size():
+		var bore_nozzle: Vector3 = bore_origins[bi]
+		var bore_world: Vector3 = bore_worlds[bi]
+		var bore_local_d: Vector3 = bore_dirs[bi]
+		var bore_world_d: Vector3 = bore_world_dirs[bi]
+		var mi := build_rcs_jet(fac, bore_world_d, jet_len, w_root, w_tip, alpha, fposmod(seed_val + float(bi) * 0.37, 1.0))
+		mi.top_level = true
+		add_child(mi)
+		mi.global_position = bore_world
+		# Issue 2042 / 3140: short, crisp directional fade anchored to each real physical bore origin and modeled bore axis.
+		puffs.append({"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
+			"nozzle": bore_nozzle, "out": bore_local_d})
 	# the Hullbreakers' overburn throws a little bright grit with each rough blast (sparks owned by issue 2018)
 	var n_sp := 0 if calm else int(tp.get("sparks", 0))   # Reduce motion: no thrown grit
 	if n_sp > 0:
 		var spark_px := clampf(L * lerpf(0.07, 0.1, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
 			maxf(lerpf(2.8, 4.6, mk), PUFF_MIN_ESCORT) * maxf(fk, 1.0)) / 64.0 * (0.6 + 0.4 * k) * (0.5 if path_dur <= 0.0 else 1.0)
-		_emit_thrust_grit(mi.global_position, vw, spark_px, n_sp)
+		_emit_thrust_grit(first_world, vw, spark_px, n_sp)
 
 
 # Isolated nozzle-grit seam for issue 2018 / PR #2049 shared sparks integration (no new sparks added here).
@@ -3466,33 +3938,54 @@ static func _puff_mat() -> StandardMaterial3D:
 
 func clear_rcs_puffs() -> void:
 	for puff in puffs:
-		var node := puff.n as Node3D
-		if is_instance_valid(node):
-			# These jets are top-level. Hide them now rather than waiting for the queued free.
-			node.hide()
-			node.queue_free()
+		var raw_n: Variant = puff.get("n")
+		if is_instance_valid(raw_n):
+			var node := raw_n as Node3D
+			if node != null:
+				# These jets are top-level. Hide them now rather than waiting for the queued free.
+				node.hide()
+				node.queue_free()
 	puffs.clear()
 
 
 func _puffs_step(dt: float) -> void:
 	var motion := _jet_motion()
+	var motion_ok: bool = motion.is_finite()
+	var world_basis: Basis = global_transform.basis.orthonormalized() if is_inside_tree() else Basis.IDENTITY
+	var basis_ok: bool = world_basis.is_finite()
 	for i in range(puffs.size() - 1, -1, -1):
 		var pf: Dictionary = puffs[i]
 		pf.t += dt
 		var life: float = maxf(float(pf.get("life", 0.3)), 1e-4)
 		var u := clampf(float(pf.t) / life, 0.0, 1.0)
 		if pf.get("rcs", false):
-			var mi := pf.n as GeometryInstance3D
-			if is_instance_valid(mi):
-				mi.set_instance_shader_parameter("age_u", u)
-				if is_inside_tree():
-					mi.global_position = to_global(motion * (pf["nozzle"] as Vector3))
-					var direction := (motion.basis * (pf["out"] as Vector3)).normalized()
-					mi.set_instance_shader_parameter("jet_dir", global_transform.basis.orthonormalized() * direction)
-			if float(pf.t) >= life:
-				if is_instance_valid(mi):
-					mi.queue_free()
+			var raw_n: Variant = pf.get("n")
+			var valid_n: bool = is_instance_valid(raw_n)
+			if float(pf.t) >= life or not valid_n:
+				if valid_n:
+					var dead_mi := raw_n as GeometryInstance3D
+					if dead_mi != null:
+						dead_mi.hide()
+						dead_mi.queue_free()
 				puffs.remove_at(i)
+				continue
+			var mi := raw_n as GeometryInstance3D
+			if mi == null:
+				puffs.remove_at(i)
+				continue
+			if is_inside_tree():
+				var live_p: Vector3 = motion * (pf["nozzle"] as Vector3) if motion_ok else Vector3.INF
+				var world_p: Vector3 = to_global(live_p) if (motion_ok and live_p.is_finite()) else Vector3.INF
+				var dir_local := finite_unit_dir(motion.basis * (pf["out"] as Vector3)) if motion_ok else Vector3.ZERO
+				var dir_world := finite_unit_dir(world_basis * dir_local) if (basis_ok and dir_local != Vector3.ZERO) else Vector3.ZERO
+				if not world_p.is_finite() or dir_world == Vector3.ZERO:
+					mi.hide()
+					mi.queue_free()
+					puffs.remove_at(i)
+					continue
+				mi.global_position = world_p
+				mi.set_instance_shader_parameter("jet_dir", dir_world)
+			mi.set_instance_shader_parameter("age_u", u)
 			continue
 		var sp: Sprite3D = pf.n
 		sp.global_position += (pf.v as Vector3) * dt * (1.0 - float(pf.t) / life)
@@ -3528,6 +4021,39 @@ func _process(dt: float) -> void:
 		hull.step(elapsed)
 	if trace_us >= 0:
 		_trace_motion_cpu(trace_us, flying)
+
+
+# Issue 3157: a station-keeping trim at each turn of the drift. Where the sway's sideways or yaw speed changes sign, the
+# hull is being pushed back the other way: fire that push's own jets (the side pair or the yaw couple, the same pieces a
+# move uses) at the faction's trim strength, only from authored hp_rcs nozzles (Neon r3: ray fallbacks put jets through
+# decks and turrets). An aim with no authored nozzle at its own end takes the nearest one on its side (run 6), and each
+# nozzle fires once a burst. The heave fires nothing: no hull has dorsal or ventral nozzles. One burst per TRIM_GAP at most.
+func _sway_trims(sw: Dictionary, step: float) -> void:
+	_trim_cool = maxf(_trim_cool - step, 0.0)
+	if _sway_last.is_empty():
+		_sway_last = sw
+		return
+	if step <= 0.0:
+		return
+	var o: Vector3 = sw["off"]
+	var o0: Vector3 = _sway_last["off"]
+	var v := Vector3(o.z - o0.z, 0.0, float(sw["yaw"]) - float(_sway_last["yaw"]))
+	_sway_last = sw
+	var k := float(IDLE_MOTION.sway_of(fac)["trim"]) * _sway_mix
+	for axis in 3:
+		var was := _sway_v[axis]
+		var now := v[axis]
+		if absf(now) < 1e-7:
+			continue
+		if was != 0.0 and signf(was) != signf(now) and _trim_cool <= 0.0:
+			_jets_hp_only = true
+			_trim_burst.clear()
+			match axis:
+				0: _side_puffs(signf(now), k)
+				2: _couple_puffs(signf(now), k)
+			_jets_hp_only = false
+			_trim_cool = IDLE_MOTION.TRIM_GAP
+		_sway_v[axis] = now
 
 
 func _trace_motion_cpu(start_us: int, flying: bool) -> void:
@@ -3592,7 +4118,7 @@ func _step_motion(dt: float) -> void:
 	if not squad_kind.is_empty() and (is_instance_valid(guard_carrier) or _guard_mix > 0.0):
 		_step_guard_orbit(fx_dt)
 	# Let a battle ship settle before it vents a small pair. Each ship has its own cadence.
-	if not campaign_map and not dead and visible and path_dur <= 0.0 and squad_kind.is_empty():
+	if not idle_sway and not campaign_map and not dead and visible and path_dur <= 0.0 and squad_kind.is_empty():
 		_idle_time += fx_dt
 		if _idle_time >= lerpf(8.0, 15.0, bob_seed * 0.1):
 			var phase := _bob_time + bob_seed
@@ -3606,15 +4132,36 @@ func _step_motion(dt: float) -> void:
 	var bob := Vector3.ZERO if calm or _guard_mix > 0.0 else Vector3(0, sin(tt * 0.6 + bob_seed) * 0.25, 0)
 	if not calm and not campaign_map and squad_kind.is_empty():
 		bob += Vector3(sin(tt * 0.21 + bob_seed * 1.7) * 0.14, 0, sin(tt * 0.17 + bob_seed * 2.3) * 0.12)
+	# Issue 3157: station keeping (on by default, VS_IDLE_MOTION=0 forces off). At rest the hull drifts, heaves, rolls,
+	# pitches and yaws on its station and its own jets fire at each turn of the drift; a move fades it out first, Reduce
+	# motion holds the hull still.
+	var sw := {}
+	if idle_sway and squad_kind.is_empty() and not campaign_map:
+		var want := 0.0 if calm or dead or path_dur > 0.0 or not visible else 1.0
+		_sway_mix = move_toward(_sway_mix, want, fx_dt / (3.0 if want > _sway_mix else 0.5))
+		if _sway_mix > 0.0:
+			if _sway_level < 0:
+				var cls := str(u.get("cls", ""))
+				_sway_level = 1 if cls in ALT_BAND.PLANE or cls == "Carrier" else 0
+			sw = IDLE_MOTION.sway(fac, tt, bob_seed, L, _sway_level == 1)
+			bob += (sw["off"] as Vector3) * _sway_mix
+			if want > 0.0:
+				_sway_trims(sw, fx_dt)
+		else:
+			_sway_last = {}
 	# a boarding ship trims its height toward its target's hull before the breach (issue 1581 item 4)
 	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
 	bob.y += elev
 	if not dead:
 		if squad_kind.is_empty():
 			_ease_rest(dt)
-		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0):
+		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0 or not sw.is_empty()):
 			# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
 			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
+			if not sw.is_empty():
+				var m := _sway_mix
+				nb = Basis(Vector3.UP, float(sw["yaw"]) * m) * Basis(Vector3(0, 0, 1), nod + float(sw["pitch"]) * m) \
+					* Basis(Vector3.RIGHT, bank + float(sw["roll"]) * m) * Basis.from_scale(Vector3.ONE * lerpf(1.0, float(sw["scale"]), m))
 			var centre := Vector3.UP * (hull_lift + band_y)
 			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
 			_sync_rest_followers()

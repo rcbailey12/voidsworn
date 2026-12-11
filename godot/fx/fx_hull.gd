@@ -43,6 +43,7 @@ var mounts = {}                    # "port", "stb", "top" -> Array of {p, n}
 var tri_count = 0
 var bvh_ranges: Array = []         # The BVH's face ranges, with original geometry and paint for hit fragments.
 var authored := false
+var wreck_skin_ratio := 0.0  # opt-in from the export with open, modeled bays
 var seams: Array = []             # version 1, transformed into this hull analysis frame
 var machines: Array = []          # issue 600: {name, kind, box (AABB)} from the export, in this hull analysis frame
 var destruct_v2 := {}             # nested stage 7 label contract, empty on legacy or unreadable hulls
@@ -50,6 +51,10 @@ var destruct_node: Node3D         # the origin of the segment extents and author
 var destruct_faces := {}          # exported node name -> hidden MeshInstance3D, resolved during analysis
 var _rng := RandomNumberGenerator.new()
 var _contact_rng := RandomNumberGenerator.new()  # secondary contacts do not advance the weapon aim stream
+# Issue 2966 r11: wound sites draw from their own stream, so a change in how many shots were aimed before a section
+# opened (the weapons work merged between runs 9 and 10) never moves where its second hole tears.
+var _site_rng := RandomNumberGenerator.new()
+var _site_seed := 0
 var stb_z = 1.0                    # +1: root +Z is starboard (G2), -1: +Z is port
 # the attach point service (issue 370)
 var code := ""                     # the hull's code (ShipView.code), for the log lines
@@ -58,6 +63,7 @@ var cache_geometry := false         # FxShip opts in. Standalone analysers do no
 var points := {}                   # point type -> Array of {name, p, n (+Y), f (-Z), i, and for guns slot, weapon, arc}
 var core := Vector3.ZERO           # hp_core; else the triangles' centre of volume (a load error, logged); see _find_core
 var core_authored := false
+var rcs_mouths_authored := false   # issue 3140: true when any hp_rcs_* carries modeled extras.mouths (fresh export)
 var attach_counts := {}            # point type -> {"hp", "ray", "centre", "skip"}: what every request was answered with
 var _attach_logged := {}
 var _gun_turn := {}                # per slot: the rotating first point (HARDPOINTS.md "When shots outnumber points" 2)
@@ -233,6 +239,14 @@ void fragment() {
 	EMISSION = (hull_emission_multiply ? hull_emission_color.rgb * em : hull_emission_color.rgb + em) * hull_emission_energy;
 }
 """
+
+# Issue 2966 r7: reversed-Z depth scale for a back face on a two-sided wreck or interior surface, so a coplanar front
+# face always wins the depth tie (fx_shaders.gd INTERIOR uses the same number).
+const BACK_FACE_DEPTH := SHD.BACK_FACE_DEPTH
+
+# Issue 2966 r6: the hull finish for torn plate (fx_shaders.gd PLATE_FINISH, bound by bind_plate below).
+const PLATE_FINISH := SHD.PLATE_FINISH
+
 
 const DAMAGE_UNIFORMS := """
 uniform float fx_weather = 0.0;
@@ -537,6 +551,54 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 	mat.set_shader_parameter("fx_v2", int(wv.get("kind", 0)))
 	mat.set_shader_parameter("fx_v2_soot", float(wv.get("soot_weight", 1.0)))
 	RUPTURE.bind_interior(mat, wv.get("interior", {}))
+	if wv.has("faction"):
+		bind_plate(mat, String(wv["faction"]), wv)
+
+
+# Issue 2966 r6: bind the hull finish (PLATE_FINISH) for a faction. Off, and unchanged, for a faction with no wound.plate.
+static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}) -> bool:
+	if wv.is_empty():
+		wv = (load("res://fx/faction_look.gd").of(faction) as Dictionary).get("wound", {})
+	var tone = wv.get("plate")
+	var look := load("res://render/look.gd")
+	var maps: Array = look.detail_maps(faction)
+	if not tone is Array or (tone as Array).size() < 3 or maps.is_empty():
+		mat.set_shader_parameter("plate_on", false)
+		return false
+	mat.set_shader_parameter("plate_on", true)
+	mat.set_shader_parameter("plate_tone", Vector3(float(tone[0]), float(tone[1]), float(tone[2])))
+	mat.set_shader_parameter("plate_grain", maps[0])
+	mat.set_shader_parameter("plate_tiles", float(look.v2_of("tiles")))
+	# Issue 2966 r7: the exterior's own detail normal map carries the relief (no screen-derivative bump on the grain),
+	# and the grain is divided by its own mean so the plate keeps the exterior's tone instead of a fixed 1.35 lift.
+	mat.set_shader_parameter("plate_normal", maps[1])
+	mat.set_shader_parameter("plate_has_normal", maps[1] != null)
+	mat.set_shader_parameter("plate_grain_mean", grain_mean(maps[0] as Texture2D, float(maps[2])))
+	return true
+
+
+# Issue 2966 r7: the mean the grain layer multiplies a surface by (mix(1, linear grain, its alpha)), read once per map.
+static var _grain_means := {}   # not GPU: texture id -> float
+static func grain_mean(t: Texture2D, a: float) -> float:
+	if t == null:
+		return 1.0
+	var key := t.get_instance_id()
+	if not _grain_means.has(key):
+		var img := t.get_image()
+		var m := 1.0
+		if img != null:
+			if img.is_compressed():
+				img.decompress()
+			var small := img.duplicate() as Image
+			small.resize(16, 16, Image.INTERPOLATE_BILINEAR)
+			var sum := 0.0
+			for y in 16:
+				for x in 16:
+					var c := small.get_pixel(x, y).srgb_to_linear()
+					sum += (c.r + c.g + c.b) / 3.0
+			m = lerpf(1.0, sum / 256.0, clampf(a, 0.0, 1.0))
+		_grain_means[key] = clampf(m, 0.2, 1.0)
+	return _grain_means[key]
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
@@ -578,7 +640,7 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + flick)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + PLATE_FINISH + flick)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
@@ -586,6 +648,7 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	var soot := """
 float fx_soot = 0.0;
 float fx_lip = 0.0;   // issue 3019 run 2: the hull's own skin at a heavy wound's torn edge
+float fx_buckle = 0.0;   // issue 2966 r12: the buckled plating round a hole (fx_breach buckle_at reaches 1.4 R)
 float fx_crack = 0.0;   // issue 3019 run 6: cracks and fragment seams in the broken armour round a heavy wound
 vec3 fx_tilt = vec3(0.0);   // run 6: hull-frame lean of the broken plates round a heavy wound
 float fx_near = 0.0;
@@ -600,6 +663,13 @@ float fx_wound_back = 0.0;   // run 8: the hull's inside seen through a heavy wo
 float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where grazing sheen is held off (white speckle)
 float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where it curves off (matte, no sheen, rim or coat)
 """
+	if fixed_wreck:
+		# Issue 2966 r7 (Neon look r6, FIX FIRST 3): a wreck piece draws both sides, and the Vigil's layered plates touch
+		# back to back (wreck_overlap_probe: hundreds of opposite-facing pairs at gap 0). The back face (painted dark
+		# below) then tied the lit face in depth and won on whole triangles: the black bands on the bow plate. A back
+		# face now sits a hair behind (0.015 percent of its distance, about 3 mm at camera 26), so a front face always
+		# wins a tie and nothing else moves.
+		soot += "DEPTH = FRAGCOORD.z * (fx_back_face ? %s : 1.0);\n" % BACK_FACE_DEPTH
 	if not fixed_wreck:
 		soot += """for (int i = 0; i < 64; i++) {
 	if (i >= fx_mouth_count) { break; }
@@ -636,6 +706,13 @@ float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where 
 	vec3 plane_d = d - fx_axes[i].xyz * h;
 	// Issue 3019 run 2: a heavy wound's bowl lies under its mouth, so every face inside the mouth down to the cut depth
 	// goes, rib sides and walls included; a wall left standing crossed the bowl and z-fought with it.
+	float edge = fx_mouth_edge(i, x, y, R);
+	// Issue 2966 r12c (PILOT2966R12 and R12B: the glare boxes unchanged by the r12 matte): the buckle ring was only
+	// reached below the facing test, which skips faces at right angles to the cut out past 0.6 R. Steeply buckled
+	// apron plating and the side of the deck box beside the hole are exactly those faces, so they kept the hull's
+	// polished bare-iron roughness (0.16) and mirrored the sky. The matte buckle term now covers every face round the
+	// hole; the cut and the soot keep the facing test.
+	fx_buckle = max(fx_buckle, 1.0 - smoothstep(R * 0.9, R * 1.6, max(edge, 0.0)));
 	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
 	// Issue 3019 run 9 (Neon look r8: B21_11's pale pod bulge at 7:30): where the skin falls well below the hit plane and
 	// turns away from it (a tight pod curving off), the wound mesh finds no skin and draws no bowl, so the cut there only
@@ -649,7 +726,6 @@ float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where 
 	// Run 11b (Artoo on PR 3045): the cut is decided in hull space only (no view term), so skin never pops in and out as the
 	// camera turns: the kept skin must curve off the wound's plane (its normal between the plane and the axis, mostly
 	// outward along the plane), not stand as a wall facing back across it.
-	float edge = fx_mouth_edge(i, x, y, R);
 	float fx_ax = dot(normalize(fx_hull_n), fx_axes[i].xyz);
 	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
 			&& fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75
@@ -684,6 +760,31 @@ float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 fx_surface_tone *= 1.0 - 0.15 * fx_lip;
 // Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
 ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Issue 2966 r12 (Neon look r11, FIX FIRST 1: wet-mercury smears and an aliased white triangle on the bevel, apron
+// and deck box round a breach). fx_breach buckles the plating out to 1.4 R and gives it fast-turning normals, while
+// only a heavy wound's bowl lip went matte: the soot round a plain hole kept the hull's own gloss and metal, so its
+// near-black buckled faces mirrored the sky and caught the key as white scanline glints. Burnt, buckled plate is dull:
+// soot and buckle push it toward rough, less metallic iron, and geometric specular antialiasing (roughness rises where
+// the normal turns within a pixel) covers the buckled ring. Plating away from a wound is unchanged (both terms 0).
+vec3 fx_dn = fwidth(NORMAL);
+if (fx_v2 == 0) {
+	// Issue 2966 polish: Sunward torn tear lips char dark matte soot while the bent armor hinge keeps controlled
+	// forged-iron metallic sheen (still widened by geometric specular AA so curved edges never sparkle white).
+	float fx_bend_hinge = clamp(fx_buckle * (1.0 - fx_soot * 0.85), 0.0, 1.0);
+	float fx_lip_char = smoothstep(0.18, 0.85, fx_soot);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.62), fx_bend_hinge);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.86), fx_lip_char);
+	METALLIC = mix(METALLIC, max(METALLIC, 0.68), fx_bend_hinge * 0.65);
+	METALLIC *= 1.0 - 0.72 * fx_lip_char;
+	CLEARCOAT *= 1.0 - max(fx_soot, fx_buckle * 0.75);
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_lip_char));
+} else {
+	float fx_matte = max(fx_soot, fx_buckle * 0.75);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
+	METALLIC *= 1.0 - 0.6 * fx_matte;
+	CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), fx_buckle);
+}
 // Run 7: no sheen right at the broken edge either (white 1 px speckle at grazing view on B21_11, Neon look r6).
 SPECULAR *= 1.0 - 0.8 * fx_lip;
 // Run 8: the curved skin round a heavy wound (B21_11's pod rim) loses its sheen at grazing view, where one pixel's
@@ -764,8 +865,22 @@ if (fx_back_face) {
 		AO = 1.0;
 		EMISSION = mix(liner, interior_roles[0] * 0.03 + interior_light * 0.01, live);
 	} else if (fx_v2 == 0 || fx_v2 == 2) {
-		float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
-		EMISSION += section_light(interior_light, ember, 0.055);
+		if (plate_on) {
+			// Issue 2966 r6: the back of a torn plate is the same iron as its face, not a painted section layer; it
+			// darkens into the opening's depth and keeps no glowing cells.
+			vec3 fx_bn = NORMAL;
+			float fx_pr = 0.8;
+			ALBEDO = plate_forged(fx_hull_p, fx_hull_n, VERTEX, fx_bn, fx_pr) * mix(0.55, 1.0, 1.0 - depth * 0.6);
+			NORMAL = fx_bn;
+			// Issue 2966 r8: dull forged iron, like the torn lip (fx_shaders.gd plate_forged)
+			ROUGHNESS = fx_pr;
+			METALLIC = 0.4;
+			SPECULAR = 0.35;
+			AO = mix(1.0, 0.6, depth);
+		} else {
+			float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
+			EMISSION += section_light(interior_light, ember, 0.055);
+		}
 	}
 }
 """
@@ -773,6 +888,9 @@ if (fx_back_face) {
 	# already-instanced mesh. Only zero the back face when the source actually writes SSS.
 	if not source.contains("SSS_STRENGTH"):
 		inside = inside.replace(" SSS_STRENGTH = 0.0;", "")
+	# Issue 2966 r12c: likewise only damp a clearcoat the source draws (a write turns the coat pass on).
+	if not source.contains("CLEARCOAT"):
+		inside = inside.replace("CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
 	var LYS = FX_LAYERS.mod("scorch")
@@ -784,6 +902,20 @@ if (fx_back_face) {
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")
 	_dmg_code[key] = code
 	return code
+
+
+# Issue 2966 r8 (Neon look r7, FIX FIRST 1): a painted Sunward or Glasswright wreck keeps the live plating's shader
+# (fx_death.gd _prepare_wreck_surface), which never carried the fixed wreck's back-face depth line, so back-to-back
+# plates still drew black bands on the bow. The same live shader with that one line, shared per source shader.
+const _BACK_FACE_MARK := "bool fx_back_face = FRONT_FACING == fx_mirrored;\n"
+static var _wreck_copy := {}   # not GPU: live shader code -> its wreck copy's code
+static func wreck_copy_shader(shader: Shader) -> Shader:
+	if shader == null: return shader
+	var code := shader.code
+	if not code.contains(_BACK_FACE_MARK) or code.contains("DEPTH = FRAGCOORD.z"): return shader
+	if not _wreck_copy.has(code):
+		_wreck_copy[code] = code.replace(_BACK_FACE_MARK, _BACK_FACE_MARK + "DEPTH = FRAGCOORD.z * (fx_back_face ? %s : 1.0);\n" % BACK_FACE_DEPTH)
+	return shared_shader(_wreck_copy[code], "wreck paint copy " + str(code.hash()))
 
 
 static func _exterior(src: Material) -> ShaderMaterial:
@@ -867,11 +999,23 @@ static func interior_orm(m: BaseMaterial3D) -> Texture2D:
 # R416 5.3 (issue 1741, Wounds V2): the shared interior shader (fx_shaders INTERIOR) for one authored inside surface,
 # with the source's own colour and glow kept underneath. It keeps the source as fx_hull_source, so interior_material()
 # still knows it for an inside surface. wreck 1: a dead hull's piece (every surface open, settled into the wreck look).
+# Issue 2966 r7: the INTERIOR source for a live room, or for a wreck room with the back-face depth line.
+static func interior_code(wreck_room: bool) -> String:
+	return SHD.INTERIOR.replace(SHD.WRECK_BACK_MARK, SHD.WRECK_BACK_LINES) if wreck_room else SHD.INTERIOR
+
+
 static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dictionary, wv: Dictionary, L: float, wreck := 0.0) -> ShaderMaterial:
+	# Issue 2966 r7 (Neon look r6, FIX FIRST 2): the death power-down hands the wreck fx.dark_interior's copy (emission
+	# off), so the lamp lenses never bound base_em_tex or fixture_floor. Read the lit source; the shader does the dimming.
+	if src != null and src.has_meta("fx_lit_source"):
+		src = src.get_meta("fx_lit_source")
 	if src != null and src.has_meta("fx_hull_source"):
 		src = src.get_meta("fx_hull_source")
 	var m := ShaderMaterial.new()
-	m.shader = shared_shader(SHD.INTERIOR, "interior v2")
+	# Issue 2966 r7 (Artoo on PR 3028): only a wreck room (wreck > 0, or a wreck piece with no mouths) pushes its back
+	# faces behind in depth; a live breach room keeps early depth (no DEPTH write in its shader).
+	var wreck_room := wreck > 0.0 or int(mouths.get("count", 0)) < 0
+	m.shader = shared_shader(interior_code(wreck_room), "interior v2 wreck" if wreck_room else "interior v2")
 	var rl := interior_role(src)
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
@@ -892,6 +1036,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		m.set_shader_parameter("base_albedo", b.albedo_color)
 		if b.albedo_texture != null:
 			m.set_shader_parameter("base_tex", b.albedo_texture)
+			m.set_shader_parameter("stock_trim", bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)))
 		m.set_shader_parameter("base_rough", b.roughness)
 		m.set_shader_parameter("base_metal", b.metallic)
 		# Fable review B3: the trim's own maps are read, not dropped (glTF packs occlusion, roughness, metal in one map)
@@ -907,6 +1052,19 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 			m.set_shader_parameter("base_emission_energy", b.emission_energy_multiplier)
 			if b.emission_texture != null:
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
+				# Issue 2966 r6/r2: an open-bay kit keeps HDR glow on its modelled lamp lenses (section_role 0) and core
+				# (role 2), while machinery/console conduit strips (section_role 4) keep a subtle non-HDR emergency floor
+				# inside R420's 0.25 cap so consoles and power trunks read warmly without neon washout.
+				if bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)) and int(rl[0]) in [0, 2]:
+					var srole := _section_role(src)
+					if int(rl[0]) == 2:
+						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+					elif srole == 0:
+						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+						m.set_shader_parameter("lamp_hdr", LAMP_HDR)
+					elif srole == 4:
+						m.set_shader_parameter("fixture_floor", 0.35)
+						m.set_shader_parameter("lamp_hdr", 1.0)
 	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
 	for key in ["scorch_col", "rim_metal"]:
@@ -938,6 +1096,16 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 # material extras (interior_role), and its colour came from the faction role table, so it is trusted and kept; an older
 # surface is read from its name and light, and only its texture's light and dark are kept. Godot does not import glTF
 # material extras, so _authored copies the role from the hull contract's interior_roles {material name: role} as meta.
+# Issue 2966 r6: share of a modelled lamp lens or core's own emission kept on a powered-down wreck.
+# Issue 2966 r8 (Neon look r7: lamps still dark): 0.22 of the lamp's 0.34 was 0.075, under what reads at camera 26; 0.45
+# keeps it faint (0.15, inside R420's 0.25 for a non-core light) but seen, now that the lens stands proud of its bezel.
+# Issue 2966 r9 (Neon look r8: still no lamp reads on the wreck): 0.72 of the lamp's 0.34 is 0.245, at R420's 0.25 cap
+# for a non-core light, and the kit now also hangs lamps on the bay walls, facing across the room.
+const FIXTURE_FLOOR := 0.72
+# Issue 2966 r10b (Board, Dec 6: R420's 0.25 does not bind the wreck lamps under R556/R555; flash comfort still holds):
+# the r10 lens under the battle key read lit tan (sRGB 211, 173, 151), not lit. A lamp lens is now a small steady HDR
+# light like the core: this scales its own emission (0.34 x 0.72 floor on a wreck), no pulse, so nothing flashes.
+const LAMP_HDR := 6.0
 const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
 
 
@@ -990,6 +1158,8 @@ static func _mark_interior(part: MeshInstance3D, contract: Dictionary) -> void:
 		if mat == null or mat.resource_name not in contract.get("interior_materials", []):
 			continue
 		mat.set_meta("fx_authored_interior", true)
+		if int(contract.get("interior_kit", 0)) == 3:
+			mat.set_meta("fx_open_bay_trim", true)
 		# Godot drops glTF material extras. Roles ride in the hull contract.
 		var roles = contract.get("interior_roles", {})
 		if roles is Dictionary and roles.has(mat.resource_name):
@@ -1301,6 +1471,7 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 
 func _authored(root: Node3D) -> void:
 	authored = false
+	wreck_skin_ratio = 0.0
 	seams.clear()
 	machines.clear()
 	destruct_v2 = {}
@@ -1356,6 +1527,8 @@ func _authored(root: Node3D) -> void:
 				bb = AABB(xf * p, Vector3.ZERO) if k == 0 else bb.expand(xf * p)
 			machines.append({"name": str(m.get("name", "")), "kind": str(m.get("kind", "")), "box": bb})
 		authored = not seams.is_empty()
+		if authored and int(contract.get("interior_kit", 0)) == 3:
+			wreck_skin_ratio = clampf(float(contract.get("wreck_skin_ratio", 0.0)), 0.0, 0.03)
 		var labels := preload("res://fx/fx_destruct_labels.gd")
 		destruct_v2 = labels.read(contract, seams.size())
 		if not destruct_v2.is_empty():
@@ -1450,6 +1623,7 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	_rng.seed = seed_v
 	_rng.state = samples["aim_state"]
 	_contact_rng.seed = seed_v
+	_site_seed = seed_v
 	tm = geo["tm"]
 	tri_count = (geo["faces"] as PackedVector3Array).size() / 3
 	bvh_ranges.clear()
@@ -2096,31 +2270,92 @@ func _find_nozzles() -> void:
 		nozzles.append({"p": Vector3(mx - 0.05, cen[k].x, cen[k].y), "r": r, "d": Vector3(-1, 0, 0)})
 
 
+const VALID_NOZZLE_SHAPES := ["circle", "rect", "ring", "optic", "vent"]
+
+
+static func _nozzle_float(ex: Dictionary, n3: Node3D, key: String, fallback: float) -> float:
+	var raw: Variant = ex.get(key)
+	if raw is float or raw is int:
+		var fv := float(raw)
+		if is_finite(fv) and absf(fv) <= 1e30:
+			return fv
+	raw = n3.get_meta(key, fallback)
+	if raw is float or raw is int:
+		var mv := float(raw)
+		if is_finite(mv) and absf(mv) <= 1e30:
+			return mv
+	return fallback
+
+
 # A4's kit ships carry an empty node per engine exit, hp_eng_<n> (tools/blender/a4/K1_DECISIONS.md: -Z points out of the
-# bell along the plume, extras.radius is the bell radius). When a hull has them, the engines and trails come out of those
-# real nozzles instead of the stern-face guess above (Ryan, r12: trails did not line up with the engines).
+# bell along the plume, extras.radius is the bell radius; issue 3140 adds optional shape, width, height, aspect, recess,
+# inner_r across all six factions with backwards-compatible inference for already-installed GLBs that only carry radius or aperture).
 func _kit_nozzles(root: Node3D) -> void:
-	var inv = root.global_transform.affine_inverse()
+	var inv: Transform3D = root.global_transform.affine_inverse()
+	if not inv.is_finite():
+		return
 	var found: Array = []
 	for nd in root.find_children("hp_eng*", "Node3D", true, false):
-		var n3 = nd as Node3D
+		var n3: Node3D = nd as Node3D
 		if n3 == null or String(n3.name).begins_with("fx_"):
 			continue
 		var xf: Transform3D = inv * n3.global_transform
+		if not xf.is_finite():
+			continue
 		var d: Vector3 = -(xf.basis.z)
 		var k: float = d.length()
-		if k < 1e-6:
+		if not is_finite(k) or k < 1e-6 or k > 1e30:
 			continue
 		d /= k
-		var r = 0.0
-		var ex = n3.get_meta("extras", {})
-		if ex is Dictionary and (ex as Dictionary).has("radius"):
-			r = float(ex["radius"]) * k
-		elif n3.has_meta("radius"):
-			r = float(n3.get_meta("radius")) * k
-		if r <= 0.0:
+		if not d.is_finite():
+			continue
+		var ex_raw: Variant = n3.get_meta("extras", {})
+		var ex: Dictionary = ex_raw as Dictionary if ex_raw is Dictionary else {}
+		var r: float = _nozzle_float(ex, n3, "radius", 0.0) * k
+		if not is_finite(r) or r <= 0.0 or r > 1e30:
 			r = clampf(0.12 * minf(W, H), 0.05, 3.0)
-		found.append({"p": xf.origin, "r": r, "d": d})
+		var ap_w: float = 0.0
+		var ap_h: float = 0.0
+		var ap_raw: Variant = ex.get("aperture")
+		if not (ap_raw is Array):
+			ap_raw = n3.get_meta("aperture", [])
+		if ap_raw is Array and (ap_raw as Array).size() >= 2:
+			var ap_arr: Array = ap_raw as Array
+			if (ap_arr[0] is float or ap_arr[0] is int) and (ap_arr[1] is float or ap_arr[1] is int):
+				var aw := float(ap_arr[0]) * k
+				var ah := float(ap_arr[1]) * k
+				if is_finite(aw) and is_finite(ah) and aw > 0.0 and ah > 0.0 and aw <= 1e30 and ah <= 1e30:
+					ap_w = aw
+					ap_h = ah
+		var raw_shape: Variant = ex.get("shape")
+		if not (raw_shape is String or raw_shape is StringName):
+			raw_shape = n3.get_meta("shape", "")
+		var shape: String = String(raw_shape).strip_edges().to_lower() if (raw_shape is String or raw_shape is StringName) else ""
+		if not VALID_NOZZLE_SHAPES.has(shape):
+			shape = "rect" if (ap_w > 0.0 and ap_h > 0.0) else "circle"
+		var width: float = _nozzle_float(ex, n3, "width", 0.0) * k
+		if not is_finite(width) or width <= 0.0 or width > 1e30:
+			width = ap_w if ap_w > 0.0 else r * 2.0
+		var height: float = _nozzle_float(ex, n3, "height", 0.0) * k
+		if not is_finite(height) or height <= 0.0 or height > 1e30:
+			height = ap_h if ap_h > 0.0 else r * 2.0
+		var aspect: float = _nozzle_float(ex, n3, "aspect", 0.0)
+		if not is_finite(aspect) or aspect <= 0.0 or aspect > 1e30:
+			aspect = width / maxf(height, 1e-4)
+		var recess: float = _nozzle_float(ex, n3, "recess", -1.0) * k
+		if not is_finite(recess) or recess < 0.0 or recess > 1e30:
+			recess = r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)
+		var inner_r: float = _nozzle_float(ex, n3, "inner_r", 0.0) * k
+		if not is_finite(inner_r) or inner_r <= 0.0 or inner_r > 1e30:
+			inner_r = minf(width, height) * 0.45 if shape == "rect" else r * 0.50
+		var entry: Dictionary = {
+			"p": xf.origin, "r": r, "d": d, "shape": shape,
+			"width": width, "height": height, "aspect": aspect,
+			"recess": recess, "inner_r": inner_r,
+		}
+		if ap_w > 0.0 and ap_h > 0.0:
+			entry["aperture"] = Vector2(ap_w, ap_h)
+		found.append(entry)
 	if not found.is_empty():
 		nozzles = found
 		nozzles_from_kit = true
@@ -2278,6 +2513,29 @@ func random_sample(sec: int, up_bias := 0.0) -> Dictionary:
 	return {"p": sp[best], "n": sn[best]}
 
 
+# Issue 2966 r11: a seen plating sample of a section for a wound site, from a stream seeded by the hull and the site
+# alone (the same site on the same hull every battle, whatever was fired before), facing part way up (ny range).
+func site_sample(sec: int, key: int, ny := Vector2(-2.0, 2.0), up_bias := 0.0) -> Dictionary:
+	if tm == null or sp.is_empty():
+		return {}
+	_site_rng.seed = hash([_site_seed, sec, key])
+	var best := -1
+	var bs := -1e9
+	for k in 48:
+		var i: int = _site_rng.randi() % sp.size()
+		if sec >= 0 and ssec[i] != sec:
+			continue
+		var y: float = sn[i].y
+		var s: float = _site_rng.randf() + y * up_bias - (0.0 if (y > ny.x and y < ny.y) else 2.0)
+		if s > bs:
+			bs = s
+			best = i
+	if best < 0:
+		return {}
+	_took("breach", "ray")
+	return {"p": sp[best], "n": sn[best], "f": sn[best], "src": "ray"}
+
+
 func shield_radii() -> Vector3:
 	# issue 370: the bubble is centred on the core (shield_centre); it grows by the core's offset from the box centre so
 	# it still covers the whole hull (its shape is issue 371's: a skin on the hull, HARDPOINTS.md "The shield surface")
@@ -2320,6 +2578,7 @@ const HP_RE := {
 
 func _read_points(root: Node3D) -> void:
 	points = {}
+	rcs_mouths_authored = false
 	for k in HP_RE:
 		points[k] = []
 	var inv := root.global_transform.affine_inverse()
@@ -2335,23 +2594,37 @@ func _read_points(root: Node3D) -> void:
 			var m: RegExMatch = (res[k] as RegEx).search(nm)
 			if m == null:
 				continue
-			var xf: Transform3D = inv * n3.global_transform
-			var f: Vector3 = -xf.basis.z
-			var u: Vector3 = xf.basis.y
-			if f.length() < 1e-6 or u.length() < 1e-6:
-				break   # a point with no axes is a broken point (HARDPOINTS.md "The frame and the node axes")
 			var ex = n3.get_meta("extras", {})
 			if not ex is Dictionary:
 				ex = {}
+			# Issue 3140: detect authored mouths/mouth_dir/mouth_dirs BEFORE the zero-axis guard so a broken/zero-scale modern
+			# hp_rcs_* node still marks rcs_mouths_authored = true and skips cleanly instead of falling back to legacy.
+			if k == "rcs" and (ex.has("mouths") or n3.has_meta("mouths") or ex.has("mouth_dir") or n3.has_meta("mouth_dir") or ex.has("mouth_dirs") or n3.has_meta("mouth_dirs")):
+				rcs_mouths_authored = true
+			var xf: Transform3D = inv * n3.global_transform
+			var f: Vector3 = -xf.basis.z
+			var u: Vector3 = xf.basis.y
+			if not xf.is_finite() or f.length() < 1e-6 or u.length() < 1e-6:
+				break   # a point with no axes is a broken point (HARDPOINTS.md "The frame and the node axes")
 			var row := {"name": nm, "p": xf.origin, "n": u.normalized(), "f": f.normalized(), "ex": ex, "i": 0}
 			# Issue 2292: extras.radius is in the glb's own units; "r" is it in this frame, like "p" (the ship is scaled
 			# to its game length under the root, so a 1.6-long craft drawn 23 long has a bore radius 15 times its extras)
-			row["r"] = float(ex.get("radius", 0.0)) * xf.basis.get_scale().x
+			var r_raw: Variant = ex.get("radius")
+			var r_base: float = float(r_raw) if (r_raw is float or r_raw is int) else 0.0
+			var r_scale: float = xf.basis.get_scale().x
+			var r_scaled: float = r_base * r_scale if (is_finite(r_base) and r_base >= 0.0 and r_base <= 1e30 and is_finite(r_scale)) else 0.0
+			row["r"] = r_scaled if (is_finite(r_scaled) and r_scaled >= 0.0 and r_scaled <= 1e30) else 0.0
 			if k == "gun":
 				row["slot"] = int(ex.get("slot", m.get_string(1)))
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
 				row["arc"] = str(ex.get("arc", m.get_string(3)))
 				row["i"] = int(m.get_string(4))
+				if ex.has("iris") and ex.has("iris_exit"):
+					var blades := root.find_child(str(ex["iris"]), true, false) as MeshInstance3D
+					var exit_: Array = ex["iris_exit"]
+					if blades != null and blades.find_blend_shape_by_name(&"IrisOpen") >= 0 and exit_.size() == 3:
+						row["iris"] = blades
+						row["iris_p"] = inv * blades.global_transform * Vector3(exit_[0], exit_[1], exit_[2])
 				# issue 560: a muzzle under a turret node turns with it; keep it in the turret's own frame (at rest)
 				var tk := _turret_above(n3, root)
 				if tk >= 0:
@@ -2360,11 +2633,134 @@ func _read_points(root: Node3D) -> void:
 					row["lp"] = ti * xf.origin
 					row["lf"] = (ti.basis * f).normalized()
 					row["ln"] = (ti.basis * u).normalized()
-					if turrets[tk].has("rig"):
+					if tk in flank_sacs:
+						# Chorus mouths are posed attachment nodes. Glasswright
+						# authoring points stay fixed and muzzle_at poses their FX.
 						(turrets[tk]["mouth_nodes"] as Array).append([n3, n3.transform])
 					(turrets[tk]["muzzles"] as Array).append(nm)
 			elif k != "core":
 				row["i"] = int(m.get_string(1))
+				if k == "rcs":
+					# Issue 3140: preserve exact modeled twin-bore RCS mouth origins/direction when exported on hp_rcs_*.
+					# rcs_mouths_authored was already set above (before the zero-axis guard) whenever mouths or mouth_dir
+					# is present, so any malformed or non-finite mount skips cleanly instead of falling back to legacy.
+					var rcs_radius_ok := true
+					for rk in ["radius", "bore_radius"]:
+						if ex.has(rk):
+							var rv: Variant = ex[rk]
+							if not (rv is float or rv is int):
+								rcs_radius_ok = false
+							else:
+								var rf := float(rv)
+								var r_sc := rf * xf.basis.get_scale().x
+								if not is_finite(rf) or rf < 0.0 or rf > 1e30 or not is_finite(r_sc) or r_sc > 1e30:
+									rcs_radius_ok = false
+					if not rcs_radius_ok and rcs_mouths_authored:
+						break
+					var raw_mouths: Variant = ex.get("mouths")
+					if raw_mouths == null and n3.has_meta("mouths"):
+						raw_mouths = n3.get_meta("mouths")
+					if raw_mouths is Array and not (raw_mouths as Array).is_empty():
+						var parsed_mouths: Array[Vector3] = []
+						var mouths_valid := true
+						for raw_m in (raw_mouths as Array):
+							if raw_m is Array and (raw_m as Array).size() == 3:
+								var ma := raw_m as Array
+								if (ma[0] is float or ma[0] is int) and (ma[1] is float or ma[1] is int) and (ma[2] is float or ma[2] is int):
+									var mv_x := float(ma[0])
+									var mv_y := float(ma[1])
+									var mv_z := float(ma[2])
+									if is_finite(mv_x) and is_finite(mv_y) and is_finite(mv_z) and absf(mv_x) <= 1e30 and absf(mv_y) <= 1e30 and absf(mv_z) <= 1e30:
+										var local_m := Vector3(mv_x, mv_y, mv_z)
+										var xform_m: Vector3 = xf * local_m
+										if local_m.is_finite() and xform_m.is_finite() and absf(xform_m.x) <= 1e30 and absf(xform_m.y) <= 1e30 and absf(xform_m.z) <= 1e30:
+											parsed_mouths.append(xform_m)
+										else:
+											mouths_valid = false
+											break
+									else:
+										mouths_valid = false
+										break
+								else:
+									mouths_valid = false
+									break
+							elif raw_m is Vector3:
+								var mv3 := raw_m as Vector3
+								var xform_m3: Vector3 = xf * mv3
+								if mv3.is_finite() and xform_m3.is_finite() and absf(xform_m3.x) <= 1e30 and absf(xform_m3.y) <= 1e30 and absf(xform_m3.z) <= 1e30:
+									parsed_mouths.append(xform_m3)
+								else:
+									mouths_valid = false
+									break
+							else:
+								mouths_valid = false
+								break
+						if mouths_valid and not parsed_mouths.is_empty():
+							row["mouths"] = parsed_mouths
+					var raw_mdir: Variant = ex.get("mouth_dir")
+					if raw_mdir == null and n3.has_meta("mouth_dir"):
+						raw_mdir = n3.get_meta("mouth_dir")
+					if raw_mdir is Array and (raw_mdir as Array).size() == 3:
+						var da := raw_mdir as Array
+						if (da[0] is float or da[0] is int) and (da[1] is float or da[1] is int) and (da[2] is float or da[2] is int):
+							var dx := float(da[0])
+							var dy := float(da[1])
+							var dz := float(da[2])
+							if is_finite(dx) and is_finite(dy) and is_finite(dz) and absf(dx) <= 1e30 and absf(dy) <= 1e30 and absf(dz) <= 1e30:
+								var local_d := Vector3(dx, dy, dz)
+								var mv: Vector3 = xf.basis * local_d
+								if local_d.is_finite() and mv.is_finite():
+									var mlen := mv.length()
+									if is_finite(mlen) and mlen > 1e-6:
+										var mn := mv / mlen
+										if mn.is_finite():
+											row["mouth_dir"] = mn
+					elif raw_mdir is Vector3:
+						var dv3 := raw_mdir as Vector3
+						var mv2: Vector3 = xf.basis * dv3
+						if dv3.is_finite() and mv2.is_finite():
+							var mlen2 := mv2.length()
+							if is_finite(mlen2) and mlen2 > 1e-6:
+								var mn2 := mv2 / mlen2
+								if mn2.is_finite():
+									row["mouth_dir"] = mn2
+					var raw_mdirs: Variant = ex.get("mouth_dirs")
+					if raw_mdirs == null and n3.has_meta("mouth_dirs"):
+						raw_mdirs = n3.get_meta("mouth_dirs")
+					if raw_mdirs is Array and row.has("mouths") and (raw_mdirs as Array).size() == (row["mouths"] as Array).size():
+						var parsed_mdirs: Array[Vector3] = []
+						var any_valid_mdir := false
+						for raw_bd in (raw_mdirs as Array):
+							var bd_n := Vector3.ZERO
+							if raw_bd is Array and (raw_bd as Array).size() == 3:
+								var bda := raw_bd as Array
+								if (bda[0] is float or bda[0] is int) and (bda[1] is float or bda[1] is int) and (bda[2] is float or bda[2] is int):
+									var bdx := float(bda[0])
+									var bdy := float(bda[1])
+									var bdz := float(bda[2])
+									if is_finite(bdx) and is_finite(bdy) and is_finite(bdz) and absf(bdx) <= 1e30 and absf(bdy) <= 1e30 and absf(bdz) <= 1e30:
+										var lbd := Vector3(bdx, bdy, bdz)
+										var xbd: Vector3 = xf.basis * lbd
+										if lbd.is_finite() and xbd.is_finite():
+											var xbl := xbd.length()
+											if is_finite(xbl) and xbl > 1e-6:
+												var xbn := xbd / xbl
+												if xbn.is_finite():
+													bd_n = xbn
+													any_valid_mdir = true
+							elif raw_bd is Vector3:
+								var bdv3 := raw_bd as Vector3
+								var xbd2: Vector3 = xf.basis * bdv3
+								if bdv3.is_finite() and xbd2.is_finite():
+									var xbl2 := xbd2.length()
+									if is_finite(xbl2) and xbl2 > 1e-6:
+										var xbn2 := xbd2 / xbl2
+										if xbn2.is_finite():
+											bd_n = xbn2
+											any_valid_mdir = true
+							parsed_mdirs.append(bd_n)
+						if any_valid_mdir:
+							row["mouth_dirs"] = parsed_mdirs
 			(points[k] as Array).append(row)
 			break
 	for k in points:
@@ -2492,13 +2888,17 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 					aims[tk] = turret_aim(tk, target_local, turret_clock)
 				out.append(_turned(pt, aims[tk]))
 			else:
-				out.append(_hp(pt))
+				var muzzle := _hp(pt)
+				if pt.has("iris"):
+					muzzle["p"] = pt["iris_p"]
+					muzzle["iris"] = pt["iris"]
+				out.append(muzzle)
 			_took("gun", "hp")
 		_gun_turn[key] = off + 1
 		return out
-	if not flank_sacs.is_empty():
-		# A missing or jammed mouth must not turn into a gun on the skin.
-		_attach_note("gun", "skip", "hp_w on %s: no authored muzzle bears; no surface ray for flank-skin guns" % _who())
+	if not flank_sacs.is_empty() or uses_fitted_weapon(slot, weapon):
+		# A missing or jammed flexing muzzle must not turn into a gun on the skin.
+		_attach_note("gun", "skip", "hp_w on %s: no authored flex-skin muzzle bears; no surface ray" % _who())
 		for i in n:
 			out.append({})
 			_took("gun", "skip")
@@ -2535,15 +2935,29 @@ func _unjammed_points(pts: Array) -> Array:
 	return pts.filter(func(pt: Dictionary) -> bool: return not (pt.has("tur") and turret_jammed(int(pt["tur"]))))
 
 
+func uses_fitted_weapon(slot: int, weapon: String) -> bool:
+	for t in turrets:
+		if t.get("fitted_weapon", false) and (t["slot"] == slot if slot >= 0 else t["weapon"] == weapon):
+			return true
+	return false
+
+
 # Every tier checks bearing and reach. The exact slot and weapon win among usable muzzles, followed by the weapon on
 # another slot, then another weapon on the requested slot. An empty list sends guns() to the plating fallback.
 func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -> Array:
 	var same: Array = []
 	var by_weapon: Array = []
 	var by_slot: Array = []
+	var fitted := uses_fitted_weapon(slot, weapon)
 	for pt in points.get("gun", []):
 		var ws: bool = weapon != "" and str(pt["weapon"]) == weapon
 		var matches_slot: bool = slot >= 0 and int(pt["slot"]) == slot
+		var k := int(pt.get("tur", -1))
+		var weapon_skin: bool = k >= 0 and turrets[k].get("fitted_weapon", false)
+		if fitted and (not weapon_skin or k not in flex_mounts):
+			continue
+		if (fitted or weapon_skin) and slot >= 0 and not matches_slot:
+			continue  # do not borrow a different socket, including a fixed lance with the same weapon id
 		if not flank_sacs.is_empty() and str(pt["weapon"]) == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
 			continue  # refuse obsolete deck points on earlier versions of this rig
 		if not (ws or matches_slot) or not _bears(pt, target_local, d):
@@ -2645,22 +3059,66 @@ func surface_sample(sec: int, up_bias := 0.0, kind := "breach") -> Dictionary:
 # A braking, side or turning jet: the authored hp_rcs on that side nearest `near` (and on the same end of the hull);
 # else the plating on the line through `through` seen from the `out` side; else nothing. `out` is the side the gas
 # leaves from. near and through are aims only: what comes back is an authored point or a ray hit.
-func jet(near: Vector3, through: Vector3, out: Vector3) -> Dictionary:
+# Issue 3140: optional `want_dir` filters fresh exports carrying modeled `mouth_dir` so only nozzles aligned with
+# the requested jet axis (dot > 0.25) are selected instead of firing sideways across the bore.
+# any_end (issue 3157 run 6, idle station-keeping trims): the nearest authored nozzle on that side wherever it sits along
+# the hull. The hard point contract asks only for one forward pair (tools/blender/kits/shared/hardpoints.py), so on a hull
+# without aft nozzles the aft aim of a pair found no authored point and the trim dropped it (Neon idle r5: V17_37, I16_11,
+# C16s_23 lost half their trims).
+func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO, any_end := false) -> Dictionary:
+	var dir_check := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3.ZERO
 	var best := {}
 	var bd := INF
 	for pt in points.get("rcs", []):
 		var p: Vector3 = pt["p"]
 		if (p - core).dot(out) <= 0.0:
 			continue
-		if signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
+		if not any_end and signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
+		if rcs_mouths_authored:
+			var raw_mouths: Variant = pt.get("mouths")
+			if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
+				continue
+			var mouths_ok := true
+			for raw_m in (raw_mouths as Array):
+				if not (raw_m is Vector3) or not (raw_m as Vector3).is_finite():
+					mouths_ok = false
+					break
+			if not mouths_ok:
+				continue
+			var raw_mdir: Variant = pt.get("mouth_dir")
+			if not (raw_mdir is Vector3):
+				continue
+			var mdir := raw_mdir as Vector3
+			var mlen := mdir.length()
+			if not mdir.is_finite() or not is_finite(mlen) or mlen <= 1e-5:
+				continue
+			var mn := mdir / mlen
+			if not mn.is_finite():
+				continue
+			if dir_check != Vector3.ZERO and mn.dot(dir_check) <= 0.25:
+				continue
 		var dd := p.distance_to(near)
 		if dd < bd:
 			bd = dd
 			best = pt
 	if not best.is_empty():
 		_took("rcs", "hp")
-		return {"p": best["p"], "n": out.normalized(), "f": best["f"], "src": "hp"}
+		var hit := {"p": best["p"], "n": out.normalized(), "f": best["f"], "src": "hp"}
+		if best.has("mouths"):
+			hit["mouths"] = best["mouths"]
+		if best.has("mouth_dir"):
+			hit["mouth_dir"] = best["mouth_dir"]
+		if best.has("mouth_dirs"):
+			hit["mouth_dirs"] = best["mouth_dirs"]
+		if float(best.get("r", 0.0)) > 0.0:
+			hit["r"] = float(best["r"])
+		return hit
+	# Issue 3140: a fresh export carrying modeled hp_rcs_* mouths never falls back to a bare-plating surface ray
+	# when no modeled block sits at the requested end/side (legacy pre-export GLBs keep the surface-ray fallback).
+	if rcs_mouths_authored:
+		_took("rcs", "skip")
+		return {}
 	var h := surface(through, out)
 	if h.is_empty() and tm != null:
 		# a tower's spire or a ring's hole: the seen sample (a ray hit) nearest the aim whose plating faces the gas's way
@@ -2730,6 +3188,8 @@ var turrets: Array = []      # {node, name, id, rest (its local transform), xf (
 var turret_clock := 0.0      # the effect clock now (fx.now): fx_ship.update and every volley set it before guns()
 var _turret_of := {}         # turret node instance id -> index
 var flank_sacs: Array[int] = []
+var flex_mounts: Array[int] = []
+var _iris_fire := {}
 var _flank_target := Callable()
 var _flank_until := -INF
 var _flank_next := -INF
@@ -2739,6 +3199,8 @@ func _read_turrets(root: Node3D) -> void:
 	turrets = []
 	_turret_of = {}
 	flank_sacs.clear()
+	flex_mounts.clear()
+	_iris_fire.clear()
 	_flank_target = Callable()
 	var inv := root.global_transform.affine_inverse()
 	var re := RegEx.new()
@@ -2763,21 +3225,26 @@ func _read_turrets(root: Node3D) -> void:
 			var rig := rigs[0] as Skeleton3D if rigs.size() == 1 else null
 			var bone := rig.find_bone(str(ex["skin_bone"])) if rig != null else -1
 			var limit := float(ex.get("skin_yaw", 0.0))
-			if bone < 0 or limit < 30.0 or limit > 40.0:
-				push_error("Invalid flank sac rig %s on %s" % [n3.name, code])
+			var fitted := str(ex.get("skin_role", "")) == "weapon"
+			var valid_limit := is_equal_approx(limit, 180.0) if fitted else (limit >= 30.0 and limit <= 40.0)
+			if bone < 0 or not valid_limit:
+				push_error("Invalid flexing mount rig %s on %s" % [n3.name, code])
 			else:
 				var bind := rig.get_bone_rest(bone).basis
 				var axis := (bind.inverse() * rig.global_basis.inverse() * n3.global_basis.y).normalized()
 				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": axis, "skin_yaw": limit,
-					"full": false, "ymin": -limit, "ymax": limit, "mouth_nodes": [], "seat": int(ex.get("flank_seat", 0))}
+					"full": fitted, "ymin": -limit, "ymax": limit, "mouth_nodes": [], "seat": int(ex.get("flank_seat", 0))}
 				if ex.has("skin_contact") and ex.has("skin_normal"):
 					var p: Array = ex["skin_contact"]
 					var n: Array = ex["skin_normal"]
 					skin["contact"] = Vector3(p[0], p[1], p[2])
 					skin["normal"] = Vector3(n[0], n[1], n[2])
-				flank_sacs.append(turrets.size())
+				flex_mounts.append(turrets.size())
+				if not fitted:
+					flank_sacs.append(turrets.size())
 		_turret_of[n3.get_instance_id()] = turrets.size()
 		turrets.append({"node": n3, "name": String(n3.name), "id": str(ex.get("id", n3.name)), "rest": n3.transform,
+			"fitted_weapon": str(ex.get("skin_role", "")) == "weapon", "slot": int(ex.get("slot", -1)), "weapon": str(ex.get("weapon", "")),
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
 		(turrets[-1] as Dictionary).merge(skin, true)
@@ -2815,7 +3282,7 @@ func turret_xf(k: int, yaw: float) -> Transform3D:
 func flank_contact_near(point: Vector3) -> int:
 	var nearest := -1
 	var best := pow(L * 0.038, 2)
-	for k in flank_sacs:
+	for k in flex_mounts:
 		var t: Dictionary = turrets[k]
 		if not t.has("contact"):
 			continue
@@ -2838,7 +3305,34 @@ func flank_delta(k: int) -> Transform3D:
 
 
 func drops_from_wreck(mi: MeshInstance3D, root: Node3D) -> bool:
-	return _turret_above(mi, root) in flank_sacs
+	return _turret_above(mi, root) in flex_mounts or mi.has_meta("extras") and (mi.get_meta("extras") as Dictionary).has("gw_iris")
+
+
+# Same effect clock as the lance. The original hard point and the shot's
+# scheduled fire time are unchanged, but the flash comes out of the skin.
+func iris_fire(blades: MeshInstance3D, t: float) -> void:
+	if not is_instance_valid(blades):
+		return
+	if not _iris_fire.has(blades):
+		_iris_fire[blades] = []
+	(_iris_fire[blades] as Array).append(t)
+
+
+func _iris_step(t: float) -> void:
+	for blades in _iris_fire.keys():
+		if not is_instance_valid(blades):
+			_iris_fire.erase(blades)
+			continue
+		var times: Array = _iris_fire[blades]
+		var aperture := 0.0
+		for at in times:
+			aperture = maxf(aperture, smoothstep(at - 0.10, at, t) * (1.0 - smoothstep(at + 0.10, at + 0.28, t)))
+		blades.set_blend_shape_value(blades.find_blend_shape_by_name(&"IrisOpen"), aperture)
+		times = times.filter(func(at: float) -> bool: return t < at + 0.28)
+		if times.is_empty():
+			_iris_fire.erase(blades)
+		else:
+			_iris_fire[blades] = times
 
 
 # Where a turret muzzle is, and where it points, with its turret at a yaw: {"p", "n", "f"} in the root frame.
@@ -2884,7 +3378,7 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 		var flex := float(t.get("skin_yaw", 0.0))
 		if flex > 0.0:
 			# No rigid barrel to probe. The skin travel is checked on the exported mesh.
-			t["full"] = false
+			t["full"] = is_equal_approx(flex, 180.0)
 			t["ymin"] = -flex
 			t["ymax"] = flex
 			continue
@@ -3021,7 +3515,7 @@ func gun_turrets(slot: int, weapon: String, target_local: Vector3, n: int) -> Ar
 func turret_need(k: int, target_local: Vector3, now: float) -> float:
 	var t: Dictionary = turrets[k]
 	var want := _want_yaw(k, target_local)
-	if t.has("rig"):
+	if t.has("rig") and not bool(t["full"]):
 		want = clampf(want, float(t["ymin"]), float(t["ymax"]))
 	var y0 := turret_yaw(k, now)
 	var goal := want + 360.0 * roundf((y0 - want) / 360.0) if bool(t["full"]) else want
@@ -3032,7 +3526,7 @@ func turret_need(k: int, target_local: Vector3, now: float) -> float:
 
 func _turret_traverse(t: Dictionary, dy: float, v0: float) -> float:
 	var dur := _traverse_time(dy, v0)
-	return maxf(dur, absf(dy) / 64.0) if t.has("rig") else dur
+	return maxf(dur, absf(dy) / 64.0) if t.has("rig") and not bool(t["full"]) else dur
 
 
 func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
@@ -3243,6 +3737,7 @@ func _turret_kick(tt: Dictionary, t: float) -> void:
 # Every frame (fx_ship.update): put each turret's node at its pose for the effect clock and drop finished segments.
 func turret_step(t: float) -> void:
 	turret_clock = t
+	_iris_step(t)
 	for k in turrets.size():
 		var tt: Dictionary = turrets[k]
 		var n = tt["node"]
@@ -3265,7 +3760,7 @@ func turret_step(t: float) -> void:
 			bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
 		if tt.has("rig"):
 			var rig: Skeleton3D = tt["rig"]
-			var pose := clampf(y, float(tt["ymin"]), float(tt["ymax"]))
+			var pose := wrapf(y, -180.0, 180.0) if bool(tt["full"]) else clampf(y, float(tt["ymin"]), float(tt["ymax"]))
 			tt["yaw"] = pose
 			if pose != float(tt.get("applied_yaw", INF)):
 				rig.set_bone_pose_rotation(int(tt["bone"]), (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose)))

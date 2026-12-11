@@ -190,15 +190,21 @@ def open_rectangular_exhaust(p, fwd, up, aperture, vertices, tol):
     quadrants = len(set(map(tuple, span[corners] > 0)))
     throat = int(((axis < -plane) & (axis > -2 * height) & (extent < .9)).sum())
     plug = int(((axis > plane) & (axis < 2 * height) & (extent < .8)).sum())
+    # Issue 3124: a thin slice at the mouth, as open_bell's clear mouth. Nozzle pods side by side (H4_11's six) let an
+    # opening recorded too wide find its neighbour's rim at every corner; the pod walls inside the claimed opening still
+    # give it away. Every true Meridian aperture (H4_11, H7, H8, H10) has 0 points there, a doubled one 30 or more.
+    mouth = int(((np.abs(axis) <= plane * .25) & (extent < .7)).sum())
     why = []
     if quadrants != 4:
         why.append(f'its rectangular rim covers {quadrants} of 4 corners on the exit plane')
+    if mouth:
+        why.append(f'{mouth} mesh points inside the claimed opening on the exit plane')
     if not throat:
         why.append('no throat upstream of the exit')
     if plug:
         why.append(f'{plug} mesh points in the exhaust path')
     return dict(ok=not why, why='; '.join(why), aperture=list(aperture), rim_corners=quadrants,
-                plane_tolerance=round(plane, 6), throat_vertices=throat, exhaust_vertices=plug)
+                plane_tolerance=round(plane, 6), throat_vertices=throat, exhaust_vertices=plug, mouth_vertices=mouth)
 
 def image_size(path):
     """(width, height) read from a PNG or JPEG header, without decoding; None when the header cannot be read
@@ -530,6 +536,28 @@ def main():
             row['bomb_tube'] = tube
             if not tube['ok']:
                 probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}) and is not the centre of an open bomb tube: {tube["why"]}')
+        elif 'iris' in extras or 'iris_exit' in extras:
+            # The fixed socket frame stays fitted to the legacy lance. The
+            # visual muzzle must meet its own inset, animated blade mesh.
+            blades = [c for c in kids if nodes[c].get('name') == extras.get('iris')]
+            e = np.asarray(extras.get('iris_exit', []), dtype=float)
+            if (fac != 'ithar' or not m or m.group(2, 3) != ('pulsar', 'F') or under is not None or
+                    len(blades) != 1 or e.shape != (3,) or not np.isfinite(e).all()):
+                probs.append(f'{nm}: incomplete fixed bow Iris')
+            else:
+                bn = nodes[blades[0]]
+                bm = g.get('meshes', [])[bn['mesh']] if 'mesh' in bn else {}
+                if bm.get('extras', {}).get('targetNames') != ['IrisOpen'] or bn.get('extras', {}).get('gw_iris') != extras.get('socket'):
+                    probs.append(f'{nm}: no matching IrisOpen blade mesh')
+                else:
+                    mat = WM[blades[0]]
+                    pos = mat[:3, :3] @ e + mat[:3, 3]
+                    ix = [pr['attributes']['POSITION'] for pr in bm['primitives']]
+                    dist = min(float(np.linalg.norm(accessor(g, blob, i) @ mat[:3, :3].T + mat[:3, 3] - pos,
+                                                    axis=1).min()) for i in ix)
+                    row['iris_off_mesh'] = round(dist, 5)
+                    if dist > TOL:
+                        probs.append(f'{nm}: Iris exit is {dist:.4f} off the mesh of its blades (limit {TOL:.4f})')
         elif d > TOL: probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f})')
         if m:
             slot, wk, arc = int(m.group(1)), m.group(2), m.group(3); count['gun'] = count.get('gun', 0) + 1
@@ -549,6 +577,7 @@ def main():
             count['engine'] = count.get('engine', 0) + 1
             if fwd[0] > -.7: probs.append(f'{nm}: an engine exit must point aft')
             if not n.get('extras', {}).get('radius'): probs.append(f'{nm} has no extras.radius')
+            probs.extend(HP_CONTRACT.engine_metadata_problems(nm, n.get('extras') or {}))
         elif nm.startswith('hp_breach_'):
             count['breach'] = count.get('breach', 0) + 1; row['normal'] = [round(v, 3) for v in up]; ex = n.get('extras', {})
             sec, side = ex.get('section'), ex.get('side')
@@ -570,6 +599,7 @@ def main():
             if side not in ('P', 'S'): probs.append(f'{nm}: extras.side is {side!r}, not P or S')
             elif not p[2] * (-1 if side == 'P' else 1) > 0: probs.append(f'{nm}: a {"port" if side == "P" else "starboard"} braking origin sits on the other side (z {p[2]:+.3f})')
             if not fwd[0] >= .5: probs.append(f'{nm}: a braking origin must point forward (+X, thrust against the motion)')
+            probs.extend(HP_CONTRACT.rcs_metadata_problems(nm, ex))
             if len(probs) == before: origin_sides['rcs'].add(side)
         elif nm.startswith('hp_board_'):
             count['board'] = count.get('board', 0) + 1; ex = n.get('extras', {})
@@ -601,19 +631,26 @@ def main():
                     moving.append(c)
             skin = g.get('skins', [])[nodes[moving[0]]['skin']] if len(moving) == 1 and 'skin' in nodes[moving[0]] else {}
             names = {nodes[j].get('name') for j in skin.get('joints', [])}
-            if code != 'B21_11' or len(mz) != 1 or names != {ex['skin_bone'], ex.get('skin_anchor')} or not 30 <= ex.get('skin_yaw', 0) <= 40:
-                probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and one fitted mouth')
-            flank_seats.append(ex.get('flank_seat', 0))
-            for c in mz:
-                point = nodes[c]; hx = point.get('extras') or {}
-                f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
-                if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
-                        or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
-                    probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
-                flank_muzzles.append(c)
-            tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
-            continue
-        has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
+            joints_ok = names == {ex['skin_bone'], ex.get('skin_anchor')} and len(skin.get('joints', [])) == 2
+            if ex.get('skin_role') != 'weapon':
+                if code != 'B21_11' or len(mz) != 1 or not joints_ok or not 30 <= ex.get('skin_yaw', 0) <= 40:
+                    probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and one fitted mouth')
+                flank_seats.append(ex.get('flank_seat', 0))
+                for c in mz:
+                    point = nodes[c]; hx = point.get('extras') or {}
+                    f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
+                    if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
+                            or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
+                        probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
+                    flank_muzzles.append(c)
+                tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
+                continue
+            has_mesh = joints_ok and nodes[moving[0]].get('name') == nm + '_turn'
+            # R1B and R2B still identify the run 2 comparison exports.
+            if fac != 'ithar' or ex.get('weapon_skin') not in ('R1B', 'R2B', 'ribbon_knot') or ex.get('skin_yaw') != 180.:
+                probs.append(f'{nm}: invalid tracking ribbon rig')
+        else:
+            has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
         trows.append(dict(name=nm, extras=ex, has_mesh=has_mesh, muzzles=len(mz)))
         d = float(tri_dist(p, A, B, C).min())
         if d > TOL: probs.append(f'{nm}: its pivot is {d:.4f} off the mesh (limit {TOL:.4f}): the turret must turn about its own ring')

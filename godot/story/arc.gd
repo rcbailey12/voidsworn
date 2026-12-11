@@ -81,17 +81,21 @@ static func _atom(a: String, ctx: Dictionary) -> bool:
 	return v != neg
 
 
-func segments(list: Array, ctx: Dictionary, max_cond: int = MAX_COND) -> String:
+func segments(list: Array, ctx: Dictionary, max_cond: int = MAX_COND, joiner: String = " ") -> String:
 	var out: Array = []
 	var shown := 0
 	for s in list:
 		if s is String:
-			out.append(s)
+			var filled := Tokens.fill(s, ctx).strip_edges()
+			if filled != "":
+				out.append(filled)
 		elif s is Dictionary:
 			if shown < max_cond and cond(str(s.get("if", "")), ctx):
-				out.append(str(s.get("t", "")))
-				shown += 1
-	return Tokens.fill(" ".join(PackedStringArray(out)), ctx)
+				var filled := Tokens.fill(str(s.get("t", "")), ctx).strip_edges()
+				if filled != "":
+					out.append(filled)
+					shown += 1
+	return joiner.join(PackedStringArray(out))
 
 
 # ---------------------------------------------------------------- variants
@@ -161,8 +165,8 @@ func render(beat_no: int, ctx: Dictionary) -> Dictionary:
 		outs[e["k"]] = Tokens.fill(str(o.get("out", "")), c)
 		labels[e["k"]] = e["l"]
 	var fin: int = int(ctx.get("arcs_finished", 0))
-	return {"id": "%s%s" % [prefix, v], "t": Tokens.fill(str(beat.get("title", "")), c), "b": segments(text, c), "skim": Tokens.fill(str(beat.get("skim", "")), c),
-		"skim_first": fin >= SKIM_AFTER, "o": opts, "outs": outs, "labels": labels, "variant": v, "charge": str(A.get("charge", "")) if beat_no == 1 else "", "arc": true}
+	return {"id": "%s%s" % [prefix, v], "t": Tokens.fill(str(beat.get("title", "")), c), "b": segments(text, c, MAX_COND, "\n\n"), "skim": Tokens.fill(str(beat.get("skim", "")), c),
+		"skim_first": fin >= SKIM_AFTER, "o": opts, "outs": outs, "labels": labels, "variant": v, "charge": str(A.get("charge", "")) if beat_no == 1 else "", "arc_name": str(A.get("arc", "")), "arc": true}
 
 
 # The win or loss text, with the lines the run's choices earned.

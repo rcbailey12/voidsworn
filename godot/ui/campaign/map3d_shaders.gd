@@ -186,8 +186,11 @@ void vertex() { lp = VERTEX; wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz; wp = (
 void fragment() {
 	vec3 p = normalize(lp);
 	int o = q > 0.5 ? 6 : 4;
-	float dark = smoothstep(0.05, -0.3, dot(normalize(wn), normalize(sun_pos - wp)));   // the night side
+	float dark = 1.0 - smoothstep(-0.3, 0.05, dot(normalize(wn), normalize(sun_pos - wp)));   // the night side
 	float city = 0.0;
+	float city_halo = 0.0;
+	float land_k = 0.0;
+	float cloud_k = 0.0;
 	vec3 s = p * 2.3 + seed;
 	vec3 col; float rough = 0.85; vec3 em = vec3(0.0);
 	if (kind > 1.5 && kind < 2.5) {
@@ -201,10 +204,23 @@ void fragment() {
 		float det = mfbm(p * 11.0 + seed, o);
 		if (kind > 0.5 && kind < 1.5) {
 			float land = smoothstep(0.49, 0.53, h);
-			city = land * step(0.74, mn3(p * 46.0 + seed)) * smoothstep(0.55, 0.62, det + 0.2);
+			float coast = 1.0 - smoothstep(0.0, 0.08, max(h - 0.50, 0.0));
+			float lowland = 1.0 - smoothstep(0.57, 0.66, h);
+			float lat_band = 1.0 - smoothstep(0.38, 0.68, p.y * p.y);
+			float habitable = land * lat_band * clamp(coast * 0.82 + lowland * 0.48, 0.0, 1.0);
+			vec3 uw = vec3(mfbm(p * 3.0 + seed + 3.1, 3), mfbm(p * 3.0 + seed + 9.7, 3), mfbm(p * 3.0 + seed + 17.3, 3)) - 0.5;
+			float basin_raw = mfbm(p * 4.4 + uw * 0.7 + seed + 5.2, 4);
+			float basin = smoothstep(0.44, 0.62, basin_raw);
+			float artery_n = 1.0 - abs(mfbm(p * 8.2 + uw * 0.85 + seed + 13.7, 4) * 2.0 - 0.94);
+			float artery = smoothstep(0.84, 0.985, artery_n) * smoothstep(0.38, 0.56, basin_raw);
+			float sprawl = smoothstep(0.46, 0.64, mfbm(p * 11.5 + uw * 0.5 + seed + 23.1, 4));
+			float cl = smoothstep(0.5, 0.75, mfbm(p * 3.2 + vec3(TIME * 0.004, 0.0, seed), o));
+			land_k = land;
+			cloud_k = cl;
+			city_halo = habitable * clamp(basin * 0.75 + artery * 0.45, 0.0, 1.0);
+			city = habitable * clamp(basin * sprawl * 0.92 + artery * 0.48, 0.0, 1.0);
 			col = mix(b, mix(a, a * 0.6, det), land);
 			rough = mix(0.3, 0.9, land);
-			float cl = smoothstep(0.5, 0.75, mfbm(p * 3.2 + vec3(TIME * 0.004, 0.0, seed), o));
 			col = mix(col, vec3(0.92), cl * 0.75);
 			col = mix(col, vec3(0.95), smoothstep(0.78, 0.9, abs(p.y)));
 		} else if (kind > 2.5 && kind < 3.5) {
@@ -224,7 +240,13 @@ void fragment() {
 	ROUGHNESS = rough;
 	SPECULAR = 0.3;
 	float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + vec3(1.0, 0.72, 0.38) * city * dark * night * 2.4;
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float city_limb = smoothstep(0.12, 0.56, ndv);
+	float halo_limb = smoothstep(0.06, 0.42, ndv);
+	float clear_sky = 1.0 - smoothstep(0.16, 0.66, cloud_k);
+	float halo_sky = 1.0 - smoothstep(0.40, 0.90, cloud_k) * 0.72;
+	vec3 city_glow = vec3(1.0, 0.68, 0.34) * city * clear_sky * city_limb * 1.15 + vec3(0.84, 0.42, 0.14) * city_halo * halo_sky * halo_limb * 0.46;
+	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + city_glow * dark * night;
 }
 """
 
@@ -234,7 +256,9 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 uniform vec3 atmo : source_color = vec3(0.45, 0.7, 1.0);
 uniform vec3 sun_pos = vec3(0.0);
+uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
 uniform float gain = 1.0;
+uniform float sun_ground = 0.0;
 varying vec3 wn;
 varying vec3 wp;
 void vertex() { wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz); wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -242,30 +266,63 @@ void fragment() {
 	vec3 n = normalize(wn);
 	vec3 v = normalize(CAMERA_POSITION_WORLD - wp);
 	float f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
-	float lit = clamp(dot(n, normalize(sun_pos - wp)) * 0.9 + 0.2, 0.0, 1.0);
-	float rim = pow(f, 7.0) * (1.0 - smoothstep(0.93, 1.0, f));   // a thin bright limb, clear over the face
-	ALBEDO = atmo * rim * lit * 4.0 * gain;
+	vec3 L_raw = sun_pos - wp;
+	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
+	float ndl = dot(n, L);
+	if (sun_ground > 0.5) {
+		float lit = smoothstep(-0.18, 0.48, ndl);
+		float rim = pow(max(f, 0.0), 5.5) * (1.0 - smoothstep(0.92, 1.0, f));
+		vec3 rim_col = mix(atmo, sun_col, 0.35 * smoothstep(0.1, 0.7, ndl));
+		ALBEDO = rim_col * rim * lit * 3.0 * gain;
+	} else {
+		float lit = clamp(ndl * 0.9 + 0.2, 0.0, 1.0);
+		float rim = pow(f, 7.0) * (1.0 - smoothstep(0.93, 1.0, f));   // a thin bright limb, clear over the face
+		ALBEDO = atmo * rim * lit * 4.0 * gain;
+	}
 }
 """
 
-# Lit rocks and hull scraps for belts, wreck fields and the debris ring. INSTANCE_CUSTOM.r > 0.5 makes a scrap smoulder.
+# Lit rocks and hull scraps for belts and wreck fields. INSTANCE_CUSTOM.r > 0.5 makes a scrap smoulder.
 const ROCK := """
 shader_type spatial;
 render_mode shadows_disabled;
 """ + NOISE + """
-uniform vec3 tint : source_color = vec3(0.2, 0.19, 0.18);
+uniform vec3 tint : source_color = vec3(0.18, 0.17, 0.16);
 uniform float metal = 0.1;
 uniform float ember = 0.0;
+uniform vec3 sun_pos = vec3(0.0);
+uniform vec3 rim_col : source_color = vec3(1.0, 0.70, 0.34);
+uniform float rim_strength = 0.0;
 varying vec3 lp;
+varying vec3 wp;
+varying vec3 wn;
 varying float smoulder;
-void vertex() { lp = VERTEX; smoulder = INSTANCE_CUSTOM.r; }
+void vertex() {
+	lp = VERTEX;
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wn_raw = transpose(inverse(mat3(MODEL_MATRIX))) * NORMAL;
+	wn = dot(wn_raw, wn_raw) > 1e-8 ? normalize(wn_raw) : vec3(0.0, 1.0, 0.0);
+	smoulder = INSTANCE_CUSTOM.r;
+}
 void fragment() {
 	float n = mfbm(lp * 3.0, 4);
-	ALBEDO = tint * (0.6 + 0.8 * n);
-	ROUGHNESS = 0.85 - metal * 0.4;
-	METALLIC = metal;
-	float e = smoulder * ember * smoothstep(0.55, 0.7, n) * (0.7 + 0.3 * sin(TIME * 1.3 + lp.x * 5.0));
-	EMISSION = vec3(1.0, 0.36, 0.08) * e * 2.0;
+	float g = mfbm(lp * 9.5 + 2.7, 3);
+	ALBEDO = tint * (0.48 + 0.72 * n) * (0.82 + 0.36 * g);
+	ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, 0.34, 0.96);
+	METALLIC = metal * (0.65 + 0.35 * g);
+	SPECULAR = mix(0.14, 0.36, metal);
+	AO = mix(0.32, 0.78, n);
+	AO_LIGHT_AFFECT = 0.0;
+	vec3 nw = dot(wn, wn) > 1e-8 ? normalize(wn) : vec3(0.0, 1.0, 0.0);
+	vec3 v_raw = CAMERA_POSITION_WORLD - wp;
+	vec3 vw = dot(v_raw, v_raw) > 1e-8 ? normalize(v_raw) : vec3(0.0, 0.0, 1.0);
+	vec3 l_raw = sun_pos - wp;
+	vec3 lw = dot(l_raw, l_raw) > 1e-6 ? normalize(l_raw) : vec3(1.0, 0.0, 0.0);
+	float fr = pow(max(1.0 - clamp(dot(nw, vw), 0.0, 1.0), 0.0), 2.6);
+	float sun_arc = smoothstep(-0.22, 0.48, dot(nw, lw));
+	vec3 sun_rim = rim_col * fr * (sun_arc * 0.88 + 0.12) * rim_strength;
+	float e = smoulder * ember * smoothstep(0.58, 0.76, n) * (0.72 + 0.28 * sin(TIME * 1.1 + lp.x * 5.0));
+	EMISSION = vec3(0.95, 0.30, 0.06) * e * 1.1 + sun_rim;
 }
 """
 
@@ -607,6 +664,7 @@ vec3 bump_normal(vec3 n, vec3 pos, float h, float k) {
 # windows. Lit by the Hollow Sun (PBR).
 const HULL := """
 shader_type spatial;
+render_mode cull_back;
 """ + NOISE + BUMP + """
 uniform vec3 base : source_color = vec3(0.45, 0.47, 0.5);
 uniform vec3 accent : source_color = vec3(0.3, 0.45, 0.7);
@@ -655,28 +713,205 @@ void fragment() {
 }
 """
 
-# Neutral map wrecks reuse the plated hull shader, clipped into two solid-ended halves.
+# Broken map wrecks reuse the plated hull shader (and sample real ship albedo textures when present),
+# carrying warm directional Hollow Sun Fresnel rim lighting on cold dead steel (zero lit windows, zero embers),
+# and when split, clipped along an asymmetric jagged oblique fracture plane in the hull's own normalized space
+# so each torn section can drift, roll, pitch and yaw independently without looking evenly sliced in half.
 static func dead_hull(split: bool) -> String:
-	if not split: return HULL
-	return HULL.replace("void fragment() {", """
-uniform float cut_side = 1.0;
-uniform vec3 cut_origin = vec3(0.0);
-uniform vec3 cut_normal = vec3(1.0, 0.0, 0.0);
+	var code := HULL.replace("\r\n", "\n")
+	var old_vert := "varying vec3 lp;\nvarying vec3 ln;\nvoid vertex() { lp = VERTEX; ln = NORMAL; }"
+	var new_vert := """uniform sampler2D hull_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform float has_tex = 0.0;
+uniform vec3 sun_pos = vec3(0.0);
+uniform vec3 rim_col : source_color = vec3(1.0, 0.70, 0.34);
+uniform float rim_strength = 0.0;
+varying vec3 lp;
+varying vec3 ln;
+varying vec3 wp;
+varying vec3 wn;
+void vertex() {
+	lp = VERTEX;
+	ln = NORMAL;
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wn_raw = MODEL_NORMAL_MATRIX * NORMAL;
+	wn = dot(wn_raw, wn_raw) > 1e-8 ? normalize(wn_raw) : vec3(0.0, 1.0, 0.0);
+}""".replace("\r\n", "\n")
+	code = code.replace(old_vert, new_vert)
+	if split:
+		code = code.replace("render_mode cull_back;", "render_mode cull_disabled;")
+		code = code.replace("void fragment() {", """uniform float cut_side = 1.0;
+uniform mat4 hull_inv = mat4(1.0);
+uniform float cut_offset = 0.0;
+uniform vec3 cut_dir = vec3(1.0, 0.0, 0.0);
+uniform float cut_jag = 0.14;
+uniform float cut_seed = 0.0;
 void fragment() {
 	vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	if (dot(world - cut_origin, cut_normal) * cut_side < 0.0) discard;
-""")
+	vec3 hp = (hull_inv * vec4(world, 1.0)).xyz;
+	float jag = (mfbm(hp * 7.5 + vec3(cut_seed, cut_seed * 0.7, -cut_seed * 0.4), 3) - 0.5) * cut_jag;
+	jag += (mn3(hp * 19.0 + vec3(cut_seed * 2.1, -cut_seed, cut_seed * 1.3)) - 0.5) * cut_jag * 0.45;
+	float d_cut = (dot(hp, normalize(cut_dir)) - cut_offset + jag) * cut_side;
+	if (d_cut < 0.0) discard;
+""".replace("\r\n", "\n"))
+	code = code.replace("	NORMAL = bump_normal(NORMAL, VERTEX, ht, 0.35);",
+		"	NORMAL = bump_normal(NORMAL, VERTEX, ht, has_tex > 0.5 ? 0.12 : 0.35);")
+	var old_albedo := "	ALBEDO = col;\n	METALLIC = metal * (0.5 + 0.5 * h1);"
+	var new_albedo := """	vec3 hull_col = col;
+	if (has_tex > 0.5) {
+		vec3 tex_c = texture(hull_albedo, UV).rgb;
+		hull_col = mix(tex_c * 0.48, base * 0.42, 0.22) * (0.74 + 0.40 * grime);
+	}
+	float edge_char = 0.0;
+	ALBEDO = hull_col;
+	METALLIC = metal * (0.45 + 0.45 * h1);
+	SPECULAR = 0.24;""".replace("\r\n", "\n")
+	if split:
+		new_albedo = """	vec3 hull_col = col;
+	if (has_tex > 0.5) {
+		vec3 tex_c = texture(hull_albedo, UV).rgb;
+		hull_col = mix(tex_c * 0.48, base * 0.42, 0.22) * (0.74 + 0.40 * grime);
+	}
+	float edge_char = 1.0 - smoothstep(0.0, 0.11, d_cut);
+	hull_col *= mix(1.0, 0.22, edge_char);
+	ALBEDO = hull_col;
+	METALLIC = metal * (0.45 + 0.45 * h1) * (1.0 - edge_char * 0.75);
+	SPECULAR = 0.24;""".replace("\r\n", "\n")
+	code = code.replace(old_albedo, new_albedo)
+	code = code.replace("	ROUGHNESS = clamp(0.42 + 0.3 * grime + 0.28 * (wear - 0.5) * 2.0 * 0.5 + seam * 0.2 + h2 * 0.12, 0.25, 0.95);",
+		"	ROUGHNESS = clamp(mix(0.56 + 0.26 * grime + 0.22 * (wear - 0.5) + seam * 0.18 + h2 * 0.10, 0.96, edge_char), 0.38, 0.98);")
+	var old_emit := ("""	// a warm rim from the Hollow Sun's disc, so the silhouette reads at full-map distance
+	float fr = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.5);
+	EMISSION = (win_col * wmask * 1.6 + accent * glow * (1.0 - seam) * 0.6 + vec3(1.0, 0.62, 0.34) * fr * 0.22) * gain;""").replace("\r\n", "\n")
+	var back_block := ""
+	if split:
+		back_block = """	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+		ALBEDO *= 0.24;
+		METALLIC = 0.08;
+		ROUGHNESS = 0.96;
+	}
+"""
+	var new_emit := (back_block + """	vec3 nw = (dot(wn, wn) > 1e-8 ? normalize(wn) : vec3(0.0, 1.0, 0.0)) * (FRONT_FACING ? 1.0 : -1.0);
+	vec3 v_raw = CAMERA_POSITION_WORLD - wp;
+	vec3 vw = dot(v_raw, v_raw) > 1e-8 ? normalize(v_raw) : vec3(0.0, 0.0, 1.0);
+	vec3 l_raw = sun_pos - wp;
+	vec3 lw = dot(l_raw, l_raw) > 1e-6 ? normalize(l_raw) : vec3(1.0, 0.0, 0.0);
+	float ndv = clamp(dot(nw, vw), 0.0, 1.0);
+	float fr = pow(max(1.0 - ndv, 0.0), 2.4);
+	float sun_arc = smoothstep(-0.24, 0.46, dot(nw, lw));
+	float sun_rim = fr * (sun_arc * 0.90 + 0.10) * (FRONT_FACING ? 1.0 : 0.25);
+	EMISSION = rim_col * sun_rim * rim_strength;""").replace("\r\n", "\n")
+	code = code.replace(old_emit, new_emit)
+	return code.replace("\r\n", "\n")
 
-# No circular polar ice mask or ocean specular disc on the Briefing landmark.
-# Warped continents and drifting clouds describe one continuous surface.
+# Issue 3114 Run 2/3: unshaded Hollow-Sun-grounded surface for the contested world landmark.
+# Patches PLANET to give a crisp sunlit crescent facing sun_pos, warm twilight terminator scatter,
+# deep shadowed night side melting into the sector nebula backdrop (neb_amb), sun-facing limb only,
+# and physically integrated coastal/arterial night-side basins masked through the synchronized cloud deck.
 static func briefing_world() -> String:
-	return PLANET.replace("col = mix(col, vec3(0.95), smoothstep(0.78, 0.9, abs(p.y)));", "").replace("vec3(0.92)", "vec3(0.32, 0.36, 0.4)").replace("ALBEDO = col;", "ALBEDO = col * 0.55;").replace("SPECULAR = 0.3;", "SPECULAR = 0.0;")
+	var code := PLANET
+	code = code.replace("render_mode shadows_disabled;", "render_mode unshaded, cull_back, shadows_disabled, fog_disabled;")
+	code = code.replace("uniform float night = 1.0;", """uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
+uniform vec3 neb_amb : source_color = vec3(0.08, 0.10, 0.16);
+uniform float cloud_seed = 11.0;
+uniform float cloud_cover = 0.48;
+uniform float night = 0.26;
+uniform float light = 1.65;""")
+	code = code.replace("float cl = smoothstep(0.5, 0.75, mfbm(p * 3.2 + vec3(TIME * 0.004, 0.0, seed), o));", """float cn = mfbm(p * 3.0 + vec3(TIME * 0.006, 0.0, cloud_seed) + mfbm(p * 6.0 + cloud_seed, 3) * 0.5, q > 0.5 ? 5 : 3);
+			float cl = smoothstep(1.0 - cloud_cover, 1.0 - cloud_cover + 0.25, cn);""")
+	code = code.replace("""			col = mix(col, vec3(0.92), cl * 0.75);
+			col = mix(col, vec3(0.95), smoothstep(0.78, 0.9, abs(p.y)));""", """			col = mix(col, vec3(0.26, 0.29, 0.33), cl * 0.62);""")
+	code = code.replace("""	ALBEDO = col;
+	ROUGHNESS = rough;
+	SPECULAR = 0.3;
+	float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float city_limb = smoothstep(0.12, 0.56, ndv);
+	float halo_limb = smoothstep(0.06, 0.42, ndv);
+	float clear_sky = 1.0 - smoothstep(0.16, 0.66, cloud_k);
+	float halo_sky = 1.0 - smoothstep(0.40, 0.90, cloud_k) * 0.72;
+	vec3 city_glow = vec3(1.0, 0.68, 0.34) * city * clear_sky * city_limb * 1.15 + vec3(0.84, 0.42, 0.14) * city_halo * halo_sky * halo_limb * 0.46;
+	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + city_glow * dark * night;""", """	vec3 N = normalize(wn);
+	vec3 L_raw = sun_pos - wp;
+	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
+	vec3 V = normalize(CAMERA_POSITION_WORLD - wp);
+	float ndl = dot(N, L);
+	float day = smoothstep(-0.14, 0.24, ndl);
+	float lam = max(ndl, 0.0);
+	float diff = mix(lam, day * lam + day * 0.05, 0.45);
+	float tw = (ndl + 0.02) / 0.14;
+	float twilight = exp(-(tw * tw)) * 0.18;
+	vec3 lit = col * (diff * sun_col + twilight * mix(sun_col, vec3(1.0, 0.46, 0.18), 0.55));
+	vec3 H_raw = L + V;
+	vec3 H = dot(H_raw, H_raw) > 1e-6 ? normalize(H_raw) : N;
+	float ocean_glint = pow(max(dot(N, H), 0.0), 48.0) * (1.0 - land_k) * (1.0 - cloud_k * 0.75) * day;
+	lit += sun_col * ocean_glint * 0.12;
+	vec3 night_floor = col * max(neb_amb, vec3(0.012, 0.016, 0.024)) * 0.10;
+	float dark_side = 1.0 - smoothstep(-0.24, 0.02, ndl);
+	float ndv = clamp(dot(N, V), 0.0, 1.0);
+	float city_limb = smoothstep(0.12, 0.56, ndv);
+	float halo_limb = smoothstep(0.06, 0.42, ndv);
+	float clear_sky = 1.0 - smoothstep(0.16, 0.66, cloud_k);
+	float halo_sky = 1.0 - smoothstep(0.40, 0.90, cloud_k) * 0.72;
+	float under_cloud = smoothstep(0.14, 0.52, cloud_k) * (1.0 - smoothstep(0.56, 0.94, cloud_k)) * 0.32;
+	vec3 city_core_col = vec3(1.0, 0.68, 0.34) * city * clear_sky * city_limb * 0.92;
+	vec3 city_halo_col = vec3(0.84, 0.42, 0.14) * city_halo * (halo_sky * 0.38 + under_cloud) * halo_limb;
+	vec3 cities = (city_core_col + city_halo_col) * dark_side * night;
+	float fres = 1.0 - ndv;
+	float sun_rim = smoothstep(-0.20, 0.42, ndl);
+	vec3 limb = mix(atmo, sun_col, 0.32) * pow(max(fres, 0.0), 3.6) * sun_rim * 0.75;
+	vec3 shadow_melt = neb_amb * pow(max(fres, 0.0), 4.5) * (1.0 - sun_rim) * 0.06;
+	ALBEDO = (lit + night_floor + limb + shadow_melt + cities) * light;""")
+	return code
+
+# Sun-grounded cloud shell for the contested world landmark: patches CLOUDS to light strictly from sun_pos.
+static func briefing_clouds() -> String:
+	var code := CLOUDS
+	code = code.replace("render_mode depth_draw_never, cull_back;", "render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;")
+	code = code.replace("""uniform float q = 1.0;
+varying vec3 lp;
+void vertex() { lp = VERTEX; }""", """uniform float q = 1.0;
+uniform vec3 sun_pos = vec3(0.0);
+uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
+uniform vec3 neb_amb : source_color = vec3(0.08, 0.10, 0.16);
+uniform float light = 1.15;
+varying vec3 lp;
+varying vec3 wn;
+varying vec3 wp;
+void vertex() {
+	lp = VERTEX;
+	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}""")
+	code = code.replace("""	ALBEDO = vec3(0.95);
+	ROUGHNESS = 0.9;
+	ALPHA = c * 0.85;""", """	vec3 N = normalize(wn);
+	vec3 L_raw = sun_pos - wp;
+	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
+	float ndl = dot(N, L);
+	float day = smoothstep(-0.12, 0.28, ndl);
+	float lam = max(ndl, 0.0);
+	vec3 day_col = vec3(0.32, 0.34, 0.37) * sun_col * (0.06 + 0.94 * lam) * day;
+	vec3 night_col = max(neb_amb, vec3(0.01, 0.014, 0.02)) * 0.045;
+	ALBEDO = (day_col + night_col) * light;
+	ALPHA = c * mix(0.55, 0.74, day);""")
+	return code
 
 static func hollow_rock() -> String:
-	return ROCK_HI.replace("void fragment() {", """
+	var code := ROCK_HI.replace("render_mode cull_back;", "render_mode cull_disabled;")
+	code = code.replace("void fragment() {", """
 void fragment() {
-	if (length(lp.xz) < 0.34 + 0.045 * sin(lp.y * 16.0)) discard;
+	float bore_jag = (mfbm(lp * 6.5 + vec3(1.7, -2.3, 0.9), 3) - 0.5) * 0.075;
+	if (length(lp.xz) < 0.25 + bore_jag) discard;
 """)
+	code = code.replace("	EMISSION = vec3(0.0);", """	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+		ALBEDO *= 0.26;
+		ROUGHNESS = 0.96;
+		METALLIC = 0.02;
+	}
+	EMISSION = vec3(0.0);""")
+	return code
 
 # Solar arrays: dark blue cells in a silver grid, a glossy sheen.
 const SOLAR := """
@@ -711,34 +946,53 @@ void fragment() {
 }
 """
 
-# Asteroid rock at full finish: strata and dust from 3D noise, fine grit and pitting in the lighting (bump), darker in
-# the craters the mesh carries (COLOR.r is the crater depth), a faint rim from the sun. kind 0 stone, 1 iron, 2 ice.
+# Asteroid rock at full finish: angular mineral ridges, hairline cracks and pitted rock bump over scanned/faceted
+# asteroid geometry (COLOR.r = cavity AO, COLOR.b = ridge convexity, COLOR.a = mineral patch). Dark space contrast lit by
+# the Hollow Sun without flat clay rim wash. kind 0 carbonaceous-silicate stone, 1 nickel-iron, 2 dusty frost.
 const ROCK_HI := """
 shader_type spatial;
+render_mode cull_back;
 """ + NOISE + BUMP + """
-uniform vec3 tint : source_color = vec3(0.3, 0.27, 0.24);
+uniform vec3 tint : source_color = vec3(0.24, 0.20, 0.17);
 uniform float kind = 0.0;
 uniform float q = 1.0;
 varying vec3 lp;
-varying float crater;
-void vertex() { lp = VERTEX; crater = COLOR.r; }
+varying vec4 vc;
+void vertex() { lp = VERTEX; vc = COLOR; }
 void fragment() {
 	int o = q > 0.5 ? 5 : 3;
-	float strata = 0.5 + 0.5 * sin(lp.y * 9.0 + mfbm(lp * 2.0, 3) * 6.0);
-	float dust = mfbm(lp * 3.5 + 2.0, o);
-	float grit = mfbm(lp * 6.5, o);
-	vec3 col = tint * (0.7 + 0.35 * dust) * (0.88 + 0.18 * strata);
-	col *= 1.0 - crater * 0.45;
-	if (kind > 1.5) col = mix(col, vec3(0.75, 0.82, 0.9), smoothstep(0.45, 0.7, dust) * 0.6);
-	if (kind > 0.5 && kind < 1.5) col = mix(col, vec3(0.42, 0.3, 0.22), smoothstep(0.55, 0.8, grit) * 0.5);
-	float ht = grit * 0.35 + dust * 0.4 + smoothstep(0.6, 0.72, mfbm(lp * 4.0 + 5.0, 3)) * -0.2;
-	NORMAL = bump_normal(NORMAL, VERTEX, ht, q > 0.5 ? 0.45 : 0.25);
+	bool is_ice = kind > 1.5;
+	bool is_iron = kind > 0.5 && kind < 1.5;
+	float cav = clamp(vc.r, 0.0, 1.0);
+	float facet = clamp(vc.b, 0.0, 1.0);
+	float patchv = clamp(vc.a, 0.0, 1.0);
+	float dust = mfbm(lp * 3.4 + 2.1, o);
+	float grit = mfbm(lp * 7.2 + 0.7, o);
+	float ridge_n = 1.0 - abs(mfbm(lp * 5.2 + 1.3, o) * 2.0 - 1.0);
+	float crack = smoothstep(0.92, 0.985, 1.0 - abs(mfbm(lp * 9.5 + 3.7, 3) * 2.0 - 1.0));
+	float fresh_edge = clamp(facet * 0.82 + smoothstep(0.62, 0.84, ridge_n) * 0.28, 0.0, 1.0);
+	vec3 col = tint * mix(0.76, 1.22, patchv) * (0.64 + 0.52 * dust) * (0.86 + 0.24 * grit);
+	col *= mix(0.42, 1.0, cav);
+	if (is_ice) {
+		float frost = clamp(smoothstep(0.18, 0.72, fresh_edge) * (0.62 + 0.38 * dust), 0.0, 1.0);
+		col = mix(col * 0.78, vec3(0.42, 0.48, 0.56) * (0.75 + 0.35 * grit), frost * 0.72);
+	} else if (is_iron) {
+		float glint_m = clamp(smoothstep(0.56, 0.92, fresh_edge) + smoothstep(0.70, 0.86, grit) * 0.20, 0.0, 1.0);
+		col = mix(col * 0.85, vec3(0.36, 0.34, 0.32) * (0.82 + 0.30 * grit), glint_m * 0.75);
+	} else {
+		col = mix(col, tint * 1.48 * (0.85 + 0.25 * grit), smoothstep(0.42, 0.94, fresh_edge) * 0.55);
+	}
+	col *= 1.0 - crack * 0.46;
+	float ht = ridge_n * 0.42 + grit * 0.32 + dust * 0.24 - crack * 0.28;
+	NORMAL = bump_normal(NORMAL, VERTEX, ht, q > 0.5 ? 0.62 : 0.36);
 	ALBEDO = col;
-	METALLIC = kind > 0.5 && kind < 1.5 ? 0.55 : 0.05;
-	ROUGHNESS = kind > 1.5 ? 0.45 : 0.9;
-	float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	RIM = 0.4; RIM_TINT = 0.6;
-	EMISSION = vec3(1.0, 0.55, 0.3) * pow(f, 5.0) * 0.08;
+	float iron_k = clamp(smoothstep(0.58, 0.92, fresh_edge), 0.0, 1.0);
+	METALLIC = is_iron ? mix(0.14, 0.76, iron_k) : 0.04;
+	ROUGHNESS = is_ice ? mix(0.84, 0.52, smoothstep(0.35, 0.85, fresh_edge)) : (is_iron ? mix(0.86, 0.38, iron_k) : clamp(0.92 - fresh_edge * 0.08, 0.80, 0.96));
+	SPECULAR = is_ice ? 0.38 : (is_iron ? 0.34 : 0.14);
+	AO = mix(0.24, 0.74, cav);
+	AO_LIGHT_AFFECT = 0.0;
+	EMISSION = vec3(0.0);
 }
 """
 
@@ -776,6 +1030,8 @@ uniform float r_shadow = 0.25;
 uniform float gain = 1.0;
 uniform float exposure_gain = 1.0;
 uniform float spin = 0.3;
+uniform float use_local_t = 0.0;
+uniform float local_t = 0.0;
 uniform float tilt_dir = 0.0;   // screen angle of the disc's long axis (radians); arcs sit across it
 void vertex() {
 	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
@@ -792,7 +1048,8 @@ void fragment() {
 	float w_out = mix(1.32, 1.44, up);   // a defined band, not a halo (NASA Goddard 2019: thin arcs hugging the shadow)
 	float band = smoothstep(1.035, 1.06, th) * (1.0 - smoothstep(w_out - 0.06, w_out, th));
 	float u = clamp((th - 1.05) / (w_out - 1.05), 0.0, 1.0);
-	float a2 = ang * 3.0 + TIME * spin * 2.0;
+	float t = use_local_t > 0.5 ? local_t : TIME;
+	float a2 = ang * 3.0 + t * spin * 2.0;
 	float sp = mfbm2(vec2(a2 * 4.0 + log(max(th, 1.0)) * 8.0, th * 7.0), 4);   // streaks along the arc, like the disc's own
 	vec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp, 0.35)) * (2.2 - 1.6 * u);
 	// the lower arc (the far side seen under the shadow) is thinner and a little fainter than the upper one

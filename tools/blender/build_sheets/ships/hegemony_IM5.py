@@ -300,10 +300,12 @@ def build(K):
     grid = [x for x in grid if x >= XS + 0.05] + [XS + 0.05]
     grid = [x for x in grid if not (CAN0 - 0.08 < x < CAN0 + 0.06 or CAN1 - 0.08 < x < CAN1 + 0.06)]
     rg = [ring(x) for x in grid]
-    plate_jobs.append(('deck', rg, dict(faces=both(E_DECK, E_TERRACE), inv='deck_panels')))
-    plate_jobs.append(('canyon', rg, dict(faces=both(E_FLOOR, E_WALL1, E_LEDGE, E_WALL2), inv='canyon_panels')))
-    plate_jobs.append(('flank', rg, dict(faces=both(E_UPPER, E_LOWER), inv='flank_panels')))
-    plate_jobs.append(('belly', rg, dict(faces=both(E_BELLY), inv='belly_panels')))
+    # Issue 3124 (R540, R551): clip each module to the hull skin, as the Dominion H10 does, so the flush panels follow the
+    # deck, canyon and shoulder breaks between the grid stations instead of spanning them.
+    plate_jobs.append(('deck', rg, dict(faces=both(E_DECK, E_TERRACE), inv='deck_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('canyon', rg, dict(faces=both(E_FLOOR, E_WALL1, E_LEDGE, E_WALL2), inv='canyon_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('flank', rg, dict(faces=both(E_UPPER, E_LOWER), inv='flank_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('belly', rg, dict(faces=both(E_BELLY), inv='belly_panels', skin_mesh=hull.data)))
 
     # ---------------- the bow: a blunt armoured face round the ion trench (R183 (1)) at the canyon's mouth ----------------
     tw, th, tz = TRENCH['w'] / 2, TRENCH['h'] / 2, TRENCH['zc']
@@ -521,8 +523,9 @@ def build(K):
     for x, kk in ((13.0, 0.0), (12.4, 1.0), (6.0, 1.0), (-6.5, 1.0), (-12.0, 1.0), (-13.4, 1.0), (-13.9, 0.0)):
         zb = belly_z(x); bw = par(x)['bw'] - 0.7
         belly.append([(x, bw, zb + 0.02), (x, bw - 0.12 * kk, zb - 0.12 * kk), (x, -bw + 0.12 * kk, zb - 0.12 * kk), (x, -bw, zb + 0.02)])
-    K.mass('Belly armour step', K.loft_rings('IM5_belly', belly, 'hgrey2'), 'recessed grey', note='a second armour layer under the hull (a worked belly)')
-    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False)))
+    belly_skin = K.loft_rings('IM5_belly', belly, 'hgrey2')
+    K.mass('Belly armour step', belly_skin, 'recessed grey', note='a second armour layer under the hull (a worked belly)')
+    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False, skin_mesh=belly_skin.data)))
 
     # ---------------- fittings ----------------
     for side in (1, -1):
@@ -702,10 +705,8 @@ def build(K):
                                         (-6.4, 'eng', 1), (-11.4, 'eng', -1))):
         h = half_ring(x); y, z = h[10][0], (h[10][1] + h[11][1]) / 2 + 0.25
         K.point('breach', 'hp_breach_%d' % i, (x, side * (y + 0.08), z), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (XF + 0.1, side * 2.05, -0.35), side='port' if side > 0 else 'stbd')
-        h = half_ring(-12.9)
-        K.point('rcs', 'hp_rcs_%d' % (i + 2), (-12.9, side * (h[10][0] + 0.2), h[10][1] + 0.3), side='port' if side > 0 else 'stbd')
         h = half_ring(-2.4)
         K.point('board', 'hp_board_%d' % i, (-2.4, side * (h[10][0] + 0.05), (h[10][1] + h[11][1]) / 2), side='port' if side > 0 else 'stbd')
 
@@ -720,10 +721,11 @@ def build(K):
                 return True
         return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.45, keep=keep, closed=spec.get('closed', True))
+        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.45, keep=keep, closed=spec.get('closed', True),
+                                    skin_mesh=spec.get('skin_mesh'))
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('IM5_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                K._obj('IM5_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
         K.built.append(dict(id='IM5_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 

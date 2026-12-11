@@ -94,6 +94,8 @@ var out := ""
 var vp: SubViewport
 var world: Node3D
 var env: Environment
+var moment_key: DirectionalLight3D
+var moment_key_bias: Vector2
 var cam
 var fx
 var wld = null
@@ -365,6 +367,8 @@ func _setup_view() -> void:
 	# effects keep quality max. The PC never passes it.
 	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
+	moment_key = key
+	moment_key_bias = Vector2(key.shadow_bias, key.shadow_normal_bias)
 	key_light = key
 	cam = CAMRIG.new()
 	world.add_child(cam)
@@ -837,7 +841,8 @@ func _moments_part() -> void:
 	for row in cfg.get("rows", []):
 		if not only.is_empty() and not only.has(str(row["id"])):
 			continue
-		for c in cams:
+		var row_cams: Array = row.get("cameras", cams)
+		for c in row_cams:
 			var key := str(int(c))
 			var crop_a: Array = row.get("crop", {}).get(key, cfg["crop"].get(key, cfg["cell"]))
 			var ok: bool = await _moment(row, float(c), Vector2i(int(crop_a[0]), int(crop_a[1])), cell, d)
@@ -845,6 +850,7 @@ func _moments_part() -> void:
 				return
 		_save_report()
 	_clear()
+	_reset_moment_probe()
 
 
 func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
@@ -895,6 +901,19 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	anchors["flight"] = t_ev + lerpf(fire, float(impacts[0]), 0.5)
 	var focus := muzzle
 	var shot_focus := str(row["shot_focus"])
+	if shot_focus == "aperture_front":
+		var points: Array[Node] = A.find_children("hp_w%d_*" % int(row["slot"]), "Node3D", true, false)
+		if points.size() != 1 or int(res["muzzles"][0].get("tur", -1)) != -1:
+			return _fail_moment(id, r, "front aperture framing needs one fixed socket in this slot")
+		var forward := -(points[0] as Node3D).global_basis.z.normalized()
+		var side := forward.cross(Vector3.UP).normalized()
+		var eye := (forward + side * 0.42 + Vector3.UP * 0.30).normalized()
+		cam.a = atan2(-eye.z, eye.x)
+		cam.b = acos(eye.y)
+		cam.r = r
+		cam.t = muzzle
+		cam.snap()
+		return true
 	if shot_focus == "ordnance" or shot_focus == "intercept":
 		var rounds: Array = fx.dstate.get("proj", [])
 		if rounds.is_empty():
@@ -912,6 +931,57 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 		focus = muzzle.lerp(res["points"][0], float(row.get("flight_focus", 0.5)))
 	_cam(focus, r)
 	return true
+
+
+func _reset_moment_probe() -> void:
+	moment_key.shadow_bias = moment_key_bias.x
+	moment_key.shadow_normal_bias = moment_key_bias.y
+	vp.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+
+
+# Scope the diagnostic to this bench row. Keep the original color pass in the
+# front-faces case, and draw a separate caster with the same rig and transform.
+func _moment_shadow_probe(mode: String) -> Array[Array]:
+	var casters: Array[Array] = []
+	if mode == "high_bias":
+		moment_key.shadow_bias = maxf(moment_key_bias.x * 2.5, 0.15)
+		moment_key.shadow_normal_bias = maxf(moment_key_bias.y * 2.0, 2.0)
+	elif mode == "normals":
+		vp.debug_draw = Viewport.DEBUG_DRAW_NORMAL_BUFFER
+	elif mode == "no_ship_shadows" or mode == "front_face_shadows":
+		for candidate in A.meshes:
+			var source := candidate as MeshInstance3D
+			if source == null or source.mesh == null or not source.is_visible_in_tree():
+				continue
+			if source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				continue
+			if mode == "no_ship_shadows":
+				source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
+			var materials: Array[BaseMaterial3D] = []
+			for i in source.mesh.get_surface_count():
+				var original := source.get_active_material(i) as BaseMaterial3D
+				if original == null:
+					break
+				var single := original.duplicate() as BaseMaterial3D
+				single.cull_mode = BaseMaterial3D.CULL_BACK
+				materials.append(single)
+			if materials.size() != source.mesh.get_surface_count():
+				continue
+			var caster := MeshInstance3D.new()
+			caster.mesh = source.mesh
+			caster.skin = source.skin
+			caster.layers = source.layers
+			caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			source.add_child(caster)
+			var rig := source.get_node_or_null(source.skeleton) as Skeleton3D
+			if rig != null:
+				caster.skeleton = caster.get_path_to(rig)
+			for i in materials.size():
+				caster.set_surface_override_material(i, materials[i])
+			source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			casters.append([source, caster])
+	return casters
 
 
 # Issue 3019 run 7: "crit_all" makes every shot of a crit row a heavy hit (run 6's rows left shots 2 and 3 as plain
@@ -1117,10 +1187,24 @@ func _flank_frame_fits(ship_view, offset: Vector3, crop: Vector2i) -> bool:
 	return true
 
 
+func _start_bench_turn(row: Dictionary) -> void:
+	if not is_instance_valid(A):
+		return
+	# Issue 3140: drive a real ShipView.play_glide yaw spin so the hull rotates through the turn while
+	# _glide_thrusters / _emit_glide_jets fire twin-bore RCS puffs anchored to the rotating hp_rcs_* blocks.
+	var turn_deg := float(row.get("turn_deg", 60.0))
+	var turn_dur := float(row.get("turn_dur", 0.90))
+	var turn_yaw: float = A.cur_yaw - deg_to_rad(turn_deg)
+	var mass_k := float(row.get("turn_mass", 0.72 if float(A.L) < 18.0 else 0.95))
+	A.play_glide([{"kind": "turn", "yaw": turn_yaw, "w": 1.0}], 0.65,
+		{"mass": mass_k, "thrusters": true, "duration": turn_dur})
+
+
 func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: String, keep := true) -> bool:
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
 	_clear()
+	_reset_moment_probe()
 	var deadstar := bool(row.get("deadstar", false))
 	if deadstar != moment_deadstar:
 		await _moment_world(deadstar)
@@ -1391,6 +1475,13 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	elif what == "move":
 		# issue 2042: drive A forward along +X so moving nozzle trails build and taper cleanly behind the stern
 		fx.set_engine("A", float(row.get("engine", 1.6)))
+	elif what == "turn":
+		# issue 3140: real ShipView.play_glide yaw turn driving _glide_thrusters and live nozzle-locked RCS puffs.
+		fx.set_engine("A", float(row.get("engine", 0.3)))
+		_start_bench_turn(row)
+	elif what == "thruster_states":
+		# issue 3140: three-state thruster capture row (parked -> cruise -> real play_glide turn) in one timeline.
+		fx.set_engine("A", float(row.get("parked_engine", 0.3)))
 	elif what == "wing":
 		# issue 2042: step a live patrol SquadronWing so its craft weave and draw trails on the shared kit
 		if A.hull != null and A.hull.has_method("step"):
@@ -1477,6 +1568,21 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var also: Array = row.get("also", [])
 	if what == "volley" and row.has("shot_focus") and not _frame_moment_volley(row, res, anchors, r):
 		return false
+	var shadow_probe := str(row.get("shadow_probe", ""))
+	if shadow_probe not in ["", "no_ship_shadows", "high_bias", "front_face_shadows", "normals"]:
+		return _fail_moment(id, r, "unknown shadow probe " + shadow_probe)
+	var casters := _moment_shadow_probe(shadow_probe)
+	if shadow_probe == "front_face_shadows" and casters.is_empty():
+		return _fail_moment(id, r, "no standard ship casters for the shadow face comparison")
+	var iris: MeshInstance3D
+	var iris_state := str(row.get("aperture_state", ""))
+	if not iris_state.is_empty():
+		for point in fx.ship("A").hull.points["gun"]:
+			if point["slot"] == int(row["slot"]) and point.has("iris"):
+				iris = point["iris"]
+				break
+		if iris == null or iris_state not in ["closed", "open"]:
+			return _fail_moment(id, r, "aperture state check needs a fixed Iris and an open or closed row")
 	var wins: Array = []
 	var total := 0
 	for wv in row.get("windows", [["impact", -0.07, 12]]):
@@ -1506,6 +1612,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var wi := 0
 	var step_jets := what == "jets" and bool(row.get("step_jets", false))
 	var jet_burst_t := 0.0
+	var ts_stage := 0
+	var ts_cruise_at := float(row.get("cruise_at", 0.35))
+	var ts_turn_at := float(row.get("turn_at", 1.15))
 	var move_speed := float(row.get("move_speed", 22.0))
 	var move_dur := float(row.get("move_dur", 0.75))
 	var brake_at := float(row.get("brake_at", 0.55))
@@ -1559,6 +1668,30 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 						sum2 += sa2.to_world(nz["p"])
 					track_p = sum2 / float(sa2.hull.nozzles.size())
 			_cam(track_p + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+		elif what == "turn" and is_instance_valid(A):
+			A._step_motion(STEP)
+			_cam(A.global_position + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+		elif what == "thruster_states" and is_instance_valid(A):
+			var elapsed_ts: float = float(fx.now) - t_ev
+			if elapsed_ts >= ts_turn_at:
+				if ts_stage < 2:
+					ts_stage = 2
+					fx.set_engine("A", float(row.get("parked_engine", 0.3)))
+					_start_bench_turn(row)
+				A._step_motion(STEP)
+				_cam(A.global_position + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+			elif elapsed_ts >= ts_cruise_at:
+				if ts_stage < 1:
+					ts_stage = 1
+					fx.set_engine("A", float(row.get("cruise_engine", 1.6)))
+				A.position.x += move_speed * STEP
+				var track_ts: Vector3 = A.global_position
+				if fx.ship("A") != null and fx.ship("A").hull.nozzles.size() > 0:
+					var sum_ts := Vector3.ZERO
+					for nz in fx.ship("A").hull.nozzles:
+						sum_ts += fx.ship("A").to_world(nz["p"])
+					track_ts = sum_ts / float(fx.ship("A").hull.nozzles.size())
+				_cam(track_ts + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
 		elif what == "wing" and is_instance_valid(A) and A.hull != null and A.hull.has_method("step"):
 			A.hull.step(STEP)
 		if fx.now + 1e-4 >= wound_at:
@@ -1621,8 +1754,22 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 					return _fail_moment(id, r, "no target hulk at %.2f s" % (fx.now - t_ev))
 				_cam(hulk.global_position, r)
 				await _step()
+			var fx_rows := OS.get_environment("VS_LB_FX_TRACE")
+			if fx_rows != "" and int(w["got"]) == 0 and (fx_rows == "1" or id in fx_rows.split(",")):
+				if headless:
+					_cam(event_target if str(focus_by_window[wi] if wi < focus_by_window.size() else "") == "target" else focus, r)
+				preload("res://bench/wreck_pixel_dump.gd").fx_trace(self, vp, "%s__c%d_w%d t %.4f" % [id, int(r), wi, fx.now - t_ev])
+			if OS.get_environment("VS_LB_DUMP") != "" and int(w["got"]) == 0:
+				if headless:
+					_cam(event_target if str(focus_by_window[wi] if wi < focus_by_window.size() else "") == "target" else focus, r)
+				preload("res://bench/wreck_pixel_dump.gd").dump(self, vp, "%s/%s__c%d_w%d" % [OS.get_environment("VS_LB_DUMP"), id, int(r), wi])
 			var img := _grab() if keep and not headless else null
 			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
+			if iris != null:
+				var weight := iris.get_blend_shape_value(iris.find_blend_shape_by_name(&"IrisOpen"))
+				if not iris.is_visible_in_tree() or (weight < 0.99 if iris_state == "open" else weight > 0.01):
+					return _fail_moment(id, r, "Iris %s is not visibly %s (blend %.3f)" % [iris.name, iris_state, weight])
+				sample["aperture"] = {"node": str(iris.name), "open_weight": weight}
 			if track_sacs and flank_verified > 0 and first_shot_still.is_empty() and bool(row.get("flank_first_shot_still", false)) \
 					and int(r) == int(row.get("flank_sac_still_camera", -1)) and keep and not headless:
 				var name := "%s__c%d__first_shot.png" % [id, int(r)]
@@ -1693,6 +1840,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			T.global_position = start_pos + offset
 			_cam(focus + offset, r)
 		await _step()
+		for pair in casters:
+			var source: MeshInstance3D = pair[0]
+			var caster: MeshInstance3D = pair[1]
+			for i in source.get_blend_shape_count():
+				caster.set_blend_shape_value(i, source.get_blend_shape_value(i))
 		if hit_probe != null: hit_probe.sample_hit_origins(cam, fx, hit_ship)
 		guard += 1
 	if hit_probe != null and not hit_probe.finish_hit_origins(cam, hit_ship):

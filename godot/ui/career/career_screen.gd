@@ -158,8 +158,10 @@ func _build() -> Button:
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(close)
 	v.add_child(head)
-	tab_row = HFlowContainer.new() if _layout_size.x / k < 700 else HBoxContainer.new()
+	tab_row = HFlowContainer.new() if _layout_size.x / k < 860 else HBoxContainer.new()
 	tab_row.add_theme_constant_override("h_separation" if tab_row is HFlowContainer else "separation", px(18))
+	if tab_row is HFlowContainer:
+		tab_row.add_theme_constant_override("v_separation", px(8))
 	v.add_child(tab_row)
 	v.add_child(_lifetime())
 	v.add_child(_rule())
@@ -218,7 +220,7 @@ func _P() -> Dictionary:
 func _tile(label: String, value: String, col := BONE) -> Control:
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.custom_minimum_size.x = px(124)
+	v.custom_minimum_size.x = px(144)
 	v.add_theme_constant_override("separation", px(4))
 	var number := Kit.role_label(value, "Career", "value", k, col, figures)
 	number.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -233,9 +235,11 @@ func _n(x) -> String:
 
 func _lifetime() -> Control:
 	var T: Dictionary = _P().get("totals", {})
-	var f: Container = HFlowContainer.new() if _layout_size.x / k < 1220 else HBoxContainer.new()
+	var f: Container = HFlowContainer.new() if _layout_size.x / k < 1300 else HBoxContainer.new()
 	f.name = "Lifetime"
 	f.add_theme_constant_override("h_separation" if f is HFlowContainer else "separation", px(24))
+	if f is HFlowContainer:
+		f.add_theme_constant_override("v_separation", px(10))
 	f.add_child(_tile("Runs", _n(T.get("runs"))))
 	f.add_child(_tile("Victories", _n(T.get("wins")), GILT))
 	f.add_child(_tile("Battles", _n(T.get("battles"))))
@@ -258,10 +262,10 @@ func _served(a: Dictionary) -> bool:
 	return int(a.get("runs", 0)) > 0 or int(a.get("battles", 0)) > 0
 
 
-func _grid(columns: int, gap := 40.0) -> GridContainer:
+func _grid(columns: int, gap := 40.0, min_col_w := 355.0) -> GridContainer:
 	var g := GridContainer.new()
 	var available := _layout_size.x / k - 144.0
-	g.columns = mini(columns, maxi(1, int(available / 315.0)))
+	g.columns = mini(columns, maxi(1, int(available / min_col_w)))
 	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	g.add_theme_constant_override("h_separation", px(gap))
 	g.add_theme_constant_override("v_separation", px(24))
@@ -376,12 +380,19 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	var fac: String = story.admiral_fac(id)
 	v.add_child(lbl((str(parts[1]) + " · " if parts[1] != "" else "") + str(story.FAC.get(fac, {}).get("n", fac)), 17, BONE2))
 	var best := int(a.get("best", 0))
-	var stats := _grid(3, 16)
+	var available := _layout_size.x / k - 144.0
+	var hero_cols := mini(3, maxi(1, int(available / 355.0)))
+	var card_w := (available - 40.0 * float(hero_cols - 1)) / float(hero_cols)
+	var stats := GridContainer.new()
 	stats.name = "Figures"
+	stats.columns = 3 if card_w >= 390.0 else 2
+	stats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats.add_theme_constant_override("h_separation", px(16))
 	stats.add_theme_constant_override("v_separation", px(12))
 	for stat in [["RUNS", _n(a.get("runs"))], ["WON", _n(a.get("wins"))], ["BEST SECTOR", ROMAN[clampi(best, 0, 5)]], ["BATTLES", _n(a.get("battles"))], ["KILLS", _n(a.get("kills"))], ["SHIPS LOST", _n(a.get("lost"))]]:
 		var group := VBoxContainer.new()
 		group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		group.custom_minimum_size.x = px(82)
 		group.add_theme_constant_override("separation", 0)
 		group.add_child(lbl(stat[1], 34, BONE, figures, false))
 		group.add_child(lbl(stat[0], 17, BONE3))
@@ -485,8 +496,12 @@ func _history() -> void:
 		v.add_child(lbl("%s %s: %s" % [who, str(r.get("title_name", "")), res], 18, GILT if bool(r.get("victory", false)) else BONE, semi))
 		var flag := str(r.get("flagship", ""))
 		var date := Time.get_date_string_from_unix_time(int(r.get("t", 0)))
+		var flag_label := ""
+		if flag != "":
+			var flag_text := flag if (flag.begins_with("The ") or flag.begins_with("MDV ") or flag.begins_with("HNS ")) else ("the " + flag)
+			flag_label = ". Flagship: " + flag_text
 		v.add_child(lbl("%s. %d battles, %d kills, %d ships lost, %d prizes%s%s." % [date, int(r.get("battles", 0)), int(r.get("kills", 0)), int(r.get("lost", 0)), int(r.get("captures", 0)),
-			(". Flagship: the " + flag) if flag != "" else "", (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2))
+			flag_label, (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2))
 		row.add_child(v)
 		p.add_child(row)
 		body.add_child(p)

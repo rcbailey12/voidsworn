@@ -677,9 +677,9 @@ def build(K):
     # breaks lean across the band like the concept's facets, each a real recessed cut, and the plates step: dusk violet and deep
     # satin violet in turn, the odd ones a real step below. The individual flank pockets stop clear of the solid crown.
     hoop_seams = [(t_, .006, B) for t_ in HOOP_BREAKS]
-    band(K, 'Guard hoop', guard, hoop_seams, [(.07, CORONA_COURSE, B), (.93, CORONA_COURSE, B)],
-         .28, ('shade2', 'violet'), wrap_base=88, bevel=HOOP_BEVEL, shear=HOOP_SHEAR, step=HOOP_STEP,
-         pockets=HOOP_PORTS, fairings=BARBETTES)
+    hoop_ob = band(K, 'Guard hoop', guard, hoop_seams, [(.07, CORONA_COURSE, B), (.93, CORONA_COURSE, B)],
+                   .28, ('shade2', 'violet'), wrap_base=88, bevel=HOOP_BEVEL, shear=HOOP_SHEAR, step=HOOP_STEP,
+                   pockets=HOOP_PORTS, fairings=BARBETTES)
     # Run 12 (Neon look on pc-out-1423r11: white tape clipping through the guard, a white tab behind TS): each corona line is
     # seated on the floor of its recessed edge course, built on the hoop's own stations and its own (across, inset) frame,
     # so it can never cut a plate. A closed ring (no end caps to stack into a tab), narrow, its lit top below the plate face.
@@ -702,17 +702,79 @@ def build(K):
                     drive(-1.20 if side > 0 else -math.pi+1.20, 0, .13), w=.28,
                     r=.05, inv='drive_yoke')
 
-    # Fit the bearings onto the sloped belt while keeping the pivot upright for full traverse.
+    def _teardrop_fairing(name, p_root, p_top, rx_f, rx_a, ry_f, r_top, mat_name='violet',
+                          tail_taper=0.38, host_ob=None, n=44):
+        """Sculpted C1 concave-flared teardrop hull-blending barbette/blister molded out of the hoop or spine.
+        When host_ob is given, raycasts each perimeter station directly onto host_ob's top and underside skins so
+        the buried root sits cleanly inside the host wall (zero underside poke-through, zero uphill/downhill air gap)."""
+        from mathutils.bvhtree import BVHTree
+        bvh = None
+        if host_ob is not None:
+            me = host_ob.data
+            mw = host_ob.matrix_world
+            bvh = BVHTree.FromPolygons([mw @ v.co for v in me.vertices], [tuple(f.vertices) for f in me.polygons])
+        z0_def, z1 = p_root.z, p_top.z
+        # (s_blend from host surface to top lip, radius flare, buried_mid_wall flag)
+        prof = [
+            (0.00, 1.00, True),
+            (0.02, 1.00, False),
+            (0.16, 0.78, False),
+            (0.34, 0.52, False),
+            (0.56, 0.28, False),
+            (0.78, 0.10, False),
+            (1.00, 0.00, False),
+        ]
+        rings = []
+        for s_h, fl, buried in prof:
+            rxf = r_top + (rx_f - r_top) * fl
+            rxa = r_top + (rx_a - r_top) * fl
+            ryt = r_top + (ry_f - r_top) * fl
+            ring = []
+            for j in range(n):
+                ang = TAU * j / n
+                c, sn = math.cos(ang), math.sin(ang)
+                if c >= 0.0:
+                    px = p_top.x + rxf * c
+                    dy = ryt * sn
+                else:
+                    ac = -c
+                    ym = 1.0 - tail_taper * fl * (ac ** 1.32)
+                    px = p_top.x + rxa * c
+                    dy = ryt * ym * sn
+                py = p_top.y + dy
+                if bvh is not None:
+                    hit_top = bvh.ray_cast(Vector((px, py, z1 + 1.2)), Vector((0.0, 0.0, -1.0)), 4.0)
+                    hit_bot = bvh.ray_cast(Vector((px, py, z1 - 2.2)), Vector((0.0, 0.0, 1.0)), 4.0)
+                    z_surf = hit_top[0].z if hit_top[0] is not None else z0_def
+                    z_bot = hit_bot[0].z if hit_bot[0] is not None else (z_surf - 0.16)
+                    if buried:
+                        # Seat root safely inside the host wall (mid-thickness, guaranteed above underside skin)
+                        zt = max(z_bot + 0.045, min(z_surf - 0.045, 0.5 * (z_surf + z_bot)))
+                    else:
+                        # Blend smoothly from exact curved host surface up to level horizontal turret lip at z1
+                        z_start = min(z1 - 0.012, z_surf - 0.008)
+                        zt = z_start + (z1 - z_start) * (s_h ** 0.85)
+                else:
+                    zt = (z0_def - 0.12) if buried else (z0_def + (z1 - z0_def) * s_h)
+                ring.append((px, py, zt))
+            rings.append(ring)
+        ob = K.loft_rings(name, rings, mat_name)
+        disc_frame(ob, p_root, p_top)
+        crisp(ob)
+        return ob
+
+    # Fit the bearings onto the sloped belt as sculpted C1 teardrop barbettes while keeping the pivot upright for full traverse.
     for letter, theta, _ in TURRETS:
         p = Vector(guard(theta, -.29, .027))
-        # Run 11: no tall pedestals stacked into a spire. Both guns ride the hoop's crown a quarter turn apart: the starboard
-        # gun on a low saddle, the port gun on a short slim neck that just clears the rising hoop through its traverse.
-        base = p + Vector((0, 0, .32 if letter == 'P' else .16))
-        K.cyl('Faired bearing ' + letter, p - Vector((0, 0, .17)), base,
-              .27 if letter == 'P' else .32, 'shade2', r1=.29, n=36)
+        # EW-1 run 5: sculpted wide concave-flared violet teardrop hoop-blister fairing conforming directly to the canted
+        # guard hoop skin (mid-wall buried root: zero underside poke-through, zero gap) and sweeping generously aft.
+        base = p + Vector((0, 0, .215 if letter == 'P' else .09))
+        _teardrop_fairing('Faired bearing ' + letter, p - Vector((0, 0, .06)), base,
+                          rx_f=.56, rx_a=1.08, ry_f=.50, r_top=.33, mat_name='violet',
+                          tail_taper=0.42, host_ob=hoop_ob, n=44)
         K.gun('T' + letter, base, 0, barrels=1, cal=.087, blen=1.26, size=.72,
               slot='T', weapon='gauss', inv='null_cannons',
-              note='Fixed flared saddle, single tracking rail pair')
+              note='EW-1 hull-fused teardrop fairing and compact shrouded twin rail pair')
     for side, letter in ((1, 'P'), (-1, 'S')):
         K.spinal('A' + letter, (x(3.56), side*1.05, 0), 1.20,
                  r=.155, collar_r=.24, collar_len=.38, block_len=.27, block_r=.21,
@@ -720,13 +782,14 @@ def build(K):
                  note='Fixed lens behind open cheeks')
     K.seat('AP', 'P bow shade', 'The port breech flange is bedded in the upper cheek, clear of the lens.',
            ['breech0_plate_mauve'])
-    K.cyl('Spire footing', (x(7.50), 0, .83), (x(7.50), 0, 1.03),
-          .32, 'gunv', r1=.24, n=32)
-    # Run 17 (Neon #3162: a single plain cylinder on the spine): a stepped dusk violet blister under the spire's bearing
-    disc_frame(K.cyl('Spire blister', (x(7.50), 0, .70), (x(7.50), 0, .93), .66, 'violet', r1=.40, n=40),
-               (x(7.50), 0, .70), (x(7.50), 0, .93))
-    K.gun('G1', (x(7.50), 0, 1.03), 0, barrels=2, cal=.047, blen=.64, size=.57,
-          slot='T', weapon='gsentry', inv='null_spire')
+    # EW-1 run 5: one seamless wide low C1-faired teardrop dorsal spine blister (zero stacked footing stalk, zero shelf),
+    # conforming directly to the forward spine skin and seating G1's wide low dome-blister flush while clearing B-1 and Guard peels.
+    _teardrop_fairing('Spire blister', Vector((x(7.50), 0, .82)), Vector((x(7.50), 0, .88)),
+                      rx_f=.66, rx_a=1.00, ry_f=.60, r_top=.35, mat_name='violet',
+                      tail_taper=0.36, host_ob=spine, n=44)
+    K.gun('G1', (x(7.50), 0, .88), 0, barrels=2, cal=.047, blen=.64, size=.68,
+          slot='T', weapon='gsentry', inv='null_spire',
+          note='EW-1 wide low hull-fused dome-blister seated flush on the forward dorsal spine')
 
     for i, side in enumerate((1, -1)):
         K.engine('E%d' % i, (x(21), side*1.30, 0), .71, 2.85, bell=1,
@@ -766,10 +829,11 @@ def build(K):
                .45, .25, slats=5, inv='vents')
         K.hatch('Service_dock%d' % i, (x(15.55), side*1.36, -.38), (0, side, 0),
                 .31, .23, inv='boarding')
-        K.thruster('Brake%d' % i, (x(4.76), side*2.26, -.27), (.45, side*.893, 0),
-                   r=.17, inv='brakes')
+        tf = K.thruster('Brake%d' % i, (x(4.76), side*2.26, -.27), (.45, side*.893, 0),
+                        r=.17, inv='brakes')
         name = 'port' if side > 0 else 'stbd'
-        K.point('rcs', 'hp_rcs_%d' % i, (x(4.75), side*2.29, -.27), side=name)
+        K.point('rcs', 'hp_rcs_%d' % i, tf['pos'], side=name,
+                mouths=tf.get('mouths'), mouth_dir=tf.get('mouth_dir'), radius=tf.get('bore_radius'))
         K.point('board', 'hp_board_%d' % i, (x(15.55), side*1.35, -.38), side=name)
         for j, (section, pos) in enumerate((
                 ('prow', (x(4.0), side*1.54, .76)),
@@ -811,6 +875,183 @@ def build(K):
                  path=[(x(s), z) for s, z in ((7.1, 1.36), (8.6, 1.40), (10.0, 1.38),
                                                 (12.5, 1.40), (15.1, 1.36))], kind='long')
     K.colour('Dark gunmetal machined metal, violet only in the lights', x(0), x(21), 'violet-black spine bands, gunmetal mandibles and guard, dark recessed courses')
+
+    # ---------------- sculptural 3D Eclipse trim (Issue #2916 R2 fleet rollout, R372 violet-only) ----------------
+    from eclipse import identity as FS
+    FS.ensure_materials()
+
+    # 1) Sculpted obsidian-violet crown ridges & canted armor-break bevel rails on clear Guard hoop sectors
+    # (preserves Guard hoop mesh, HOOP_PORTS, TP/TS barbettes, corona courses, and hp_breach_2/3 100%).
+    def _hoop_frame(t_, u_):
+        p = Vector(hoop_surface(t_, u_, 0.0))
+        n = Vector(_out_normal(hoop_surface, t_, u_))
+        pa = Vector(hoop_surface(t_, min(0.98, u_ + 0.04), 0.0))
+        pb = Vector(hoop_surface(t_, max(0.02, u_ - 0.04), 0.0))
+        acr = (pa - pb)
+        acr = (acr - n * acr.dot(n)).normalized()
+        return p, n, acr
+
+    hoop_sectors = [
+        ('up_p',  0.070, 0.185, 0.74, 2),   # upper port hero flank (between HOOP_PORTS and TP)
+        ('crown', 0.295, 0.370, 0.78, 2),   # aft dorsal crown between TP and TS barbettes
+        ('lo_s',  0.580, 0.720, 0.74, 3),   # lower starboard arc
+        ('lo_p',  0.780, 0.920, 0.74, 3),   # lower port arc
+    ]
+    for tag, t0, t1, u_pos, segs in hoop_sectors:
+        ts_h = [t0 + (t1 - t0) * i / 12 for i in range(13)]
+        h_pts, h_nrm, h_acr, h_hw = [], [], [], []
+        for t_ in ts_h:
+            p_, n_, a_ = _hoop_frame(t_, u_pos)
+            h_pts.append(p_)
+            h_nrm.append(n_)
+            h_acr.append(a_)
+            h_hw.append(0.135)
+        FS.surface_crown_ridge(K, 'E15_trim_hoop_crown_%s' % tag, h_pts, h_nrm, h_acr, h_hw,
+                               h=0.115, sink=0.042, segments=segs)
+    # Matching fore-edge armored curb rails on the upper-port and lower-arc hoop sectors (inboard of fore corona course)
+    for tag, t0, t1 in (('up_p', 0.070, 0.185), ('lo_s', 0.580, 0.720), ('lo_p', 0.780, 0.920)):
+        ts_c = [t0 + (t1 - t0) * i / 10 for i in range(11)]
+        c_pts, c_nrm, c_acr = [], [], []
+        for t_ in ts_c:
+            p_, n_, a_ = _hoop_frame(t_, 0.19)
+            c_pts.append(p_)
+            c_nrm.append(n_)
+            c_acr.append(a_)
+        FS.bevel_curb_rail(K, 'E15_trim_hoop_curb_%s' % tag, c_pts, c_nrm, c_acr, [0.090] * len(ts_c),
+                           h=0.056, sink=0.036)
+    # Canted satin metallic bevel trim ribs accenting the Guard hoop's signature diagonal armor breaks (clear of TP/TS/ports)
+    for bi, t_brk in enumerate((0.17, 0.67, 0.83)):
+        us_b = [0.15 + 0.70 * i / 6 for i in range(7)]
+        b_pts, b_nrm, b_up = [], [], []
+        for u_ in us_b:
+            p_ = Vector(hoop_surface(t_brk + 0.011, u_, 0.0))
+            n_ = Vector(_out_normal(hoop_surface, t_brk + 0.011, u_))
+            pt_a = Vector(hoop_surface(t_brk + 0.025, u_, 0.0))
+            pt_b = Vector(hoop_surface(t_brk - 0.003, u_, 0.0))
+            up_ = (pt_a - pt_b)
+            up_ = (up_ - n_ * up_.dot(n_)).normalized()
+            b_pts.append(p_)
+            b_nrm.append(n_)
+            b_up.append(up_)
+        FS.seam_bevel_rail(K, 'E15_trim_hoop_brk_%d' % bi, b_pts, b_nrm, b_up,
+                           w=0.058, t=0.042, sink=0.036, taper=0.09)
+
+    # 2) Bow mandible sculpted dorsal crown spines, outer cheek bevel rails, and faceted prow collar cuffs
+    # (clear of hp_breach_0/1 at s=4.0, Brake0/1 at s=4.76 z=-0.27, AP/AS at s=3.56, and strict tip x=10.50).
+    for side, sn in ((1, 'p'), (-1, 's')):
+        b_fn = bow_skin(side, 1)
+
+        def _bow_pt(s_, t_, cut_=0.0):
+            return Vector(b_fn(s_, blend(BOW, s_), TAU * t_, cut_))
+
+        def _bow_nrm(s_, t_):
+            a_ = _bow_pt(s_, t_, 0.0)
+            b_ = _bow_pt(s_, t_, 0.02)
+            d_ = a_ - b_
+            return d_.normalized() if d_.length > 1e-6 else Vector((0.0, 0.0, 1.0))
+
+        # Fore & aft dorsal mandible crown spines split cleanly around hp_breach_0/1 at s=4.0
+        for tag, s0, s1, segs in (('fore', 1.15, 3.45, 3), ('aft', 4.55, 6.45, 2)):
+            ss = [s0 + (s1 - s0) * i / 10 for i in range(11)]
+            m_pts, m_nrm, m_acr, m_hw = [], [], [], []
+            for s_ in ss:
+                p_ = _bow_pt(s_, 0.25)
+                n_ = _bow_nrm(s_, 0.25)
+                pa = _bow_pt(s_, 0.18)
+                pb = _bow_pt(s_, 0.32)
+                acr = (pa - pb)
+                hw = max(0.065, min(0.135, acr.length * 0.42))
+                m_pts.append(p_)
+                m_nrm.append(n_)
+                m_acr.append(acr.normalized())
+                m_hw.append(hw)
+            FS.surface_crown_ridge(K, 'E15_trim_bow_crown_%s_%s' % (tag, sn), m_pts, m_nrm, m_acr, m_hw,
+                                   h=0.105, sink=0.038, segments=segs)
+
+        # Outer cheek stepped ledge satin metallic bevel rail (t = 0.09, well above Brake0/1 at z=-0.27)
+        cs = [1.05 + 5.30 * i / 10 for i in range(11)]
+        ck_pts = [_bow_pt(s_, 0.085) for s_ in cs]
+        ck_nrm = [_bow_nrm(s_, 0.085) for s_ in cs]
+        ck_up = [(0.0, 0.0, 1.0)] * len(cs)
+        FS.seam_bevel_rail(K, 'E15_trim_bow_cheek_%s' % sn, ck_pts, ck_nrm, ck_up,
+                           w=0.052, t=0.036, sink=0.036, taper=0.09)
+
+        # Faceted obsidian + satin metallic dorsal prow collar arch inboard of mandible tip (s = 0.75, x <= 9.95);
+        # stays strictly on the upper mandible crown/cheeks (t = 0.06..0.44, z > 0.06) so AP/AS el=0 firing lane stays 100% clear.
+        ts_cuff = [0.06 + 0.38 * j / 10.0 for j in range(11)]
+        cf_pts = [_bow_pt(0.75, t_) for t_ in ts_cuff]
+        cf_nrm = [_bow_nrm(0.75, t_) for t_ in ts_cuff]
+        cf_acr = [(_bow_pt(0.55, t_) - _bow_pt(0.95, t_)).normalized() for t_ in ts_cuff]
+        FS.bevel_curb_rail(K, 'E15_trim_cuff_bow_%s' % sn, cf_pts, cf_nrm, cf_acr,
+                           [0.18] * len(ts_cuff), h=0.052, sink=0.030)
+
+    # 3) 3-tier sculpted obsidian + satin metallic pressure-spine transition collars + Drive collar rim crowns.
+    def _spine_ring(x_, out):
+        s_ = LENGTH / 2.0 - x_
+        data = blend(SPINE, s_)
+        return [archive_spine(s_, data, TAU * j / 48, -out) for j in range(48)]
+
+    FS.ring_step_collar(K, 'E15_trim_collar_fore', x(9.40), 0.160, _spine_ring, proud=0.145, sink=0.020, clasps=8)
+    FS.ring_step_collar(K, 'E15_trim_collar_aft', x(16.40), 0.130, _spine_ring, proud=0.064, sink=0.046, clasps=8)
+
+    # Dual burnished satin metallic rim bevel collars crowning Drive collar's fore & aft edges (clear of YokeP/S mounts)
+    for tag, ac0, ac1 in (('fore', -0.96, -0.72), ('aft', 0.72, 0.96)):
+        acm = 0.5 * (ac0 + ac1)
+        d_rings = []
+        for k in range(48):
+            th = TAU * k / 48.0
+            d_rings.append([
+                Vector(drive(th, ac0, 0.014)),
+                Vector(drive(th, ac0, -0.024)),
+                Vector(drive(th, acm, -0.056)),
+                Vector(drive(th, ac1, -0.024)),
+                Vector(drive(th, ac1, 0.014)),
+            ])
+        FS._make_trim_obj(K, 'E15_trim_drive_' + tag, *FS._torus_closed(d_rings), 'etrim')
+
+    # 4) Sculpted dorsal Archive spine crown ridge (s = 9.85..15.95, clear of G1 at 7.5 and well below Guard peels z=1.36)
+    # plus signature Eclipse split-diamond monolith dorsal crest on aft spine crown (s = 16.65..17.65, x = -6.15..-7.15).
+    sp_ss = [9.85 + 6.05 * i / 14 for i in range(15)]
+    sp_pts = [Vector(archive_spine(s_, blend(SPINE, s_), TAU * 0.25, 0.0)) for s_ in sp_ss]
+    FS.surface_crown_ridge(
+        K, 'E15_trim_crown_spine',
+        sp_pts, [(0.0, 0.0, 1.0)] * len(sp_ss), [(0.0, 1.0, 0.0)] * len(sp_ss), [0.165] * len(sp_ss),
+        h=0.105, sink=0.038, segments=4,
+    )
+    FS.stern_crest_monolith(
+        K, 'E15_trim_crest_stern',
+        x_fore=x(16.65), x_aft=x(17.65), z_sink=0.52, z_deck=0.76, z_peak=1.46,
+        scale_y=1.18, corona_gain=0.70,
+    )
+
+    # 5) Beveled smoked-glass architectural flank viewbands on mid pressure spine (s = 9.86..11.30, cleanly between
+    # Spine collar 0 at 9.40 and Archive pod flare at 11.38; clear of BRIDGE_PORTS, ARCHIVE_SLITS, foreP/S, and breach anchors).
+    e15_breach_pts = [Vector(p['pos']) for p in K.points if p.get('kind') == 'breach']
+    E15_PORT_CLEAR = 0.078 * LENGTH  # >= 1.638m breach-anchor clearance for lens ports
+    for side, sn, t_fl in ((1, 'p', 0.0), (-1, 's', 0.5)):
+        g_ss = [9.86 + 1.44 * i / 3 for i in range(4)]
+        g_pts = [archive_spine(s_, blend(SPINE, s_), TAU * t_fl, 0.0) for s_ in g_ss]
+        g_nrm = [(0.0, float(side), 0.0)] * len(g_ss)
+        g_up = [(0.0, 0.0, 1.0)] * len(g_ss)
+        FS.glass_band(K, 'E15_fs_mid_%s' % sn, g_pts, g_nrm, g_up, scale=1.08)
+        FS.edge_light(K, 'E15_fs_mid_%s_edge' % sn, g_pts, g_nrm, g_up, scale=1.08, corona_gain=0.68)
+        p_pts = []
+        for i in range(len(g_ss) - 1):
+            sm = 0.5 * (g_ss[i] + g_ss[i + 1])
+            pm = Vector(archive_spine(sm, blend(SPINE, sm), TAU * t_fl, 0.0))
+            if min((pm - bp).length for bp in e15_breach_pts) >= E15_PORT_CLEAR:
+                p_pts.append(tuple(pm))
+        if p_pts:
+            FS.ports(K, 'E15_fs_mid_%s_port' % sn,
+                     p_pts, [(0.0, float(side), 0.0)] * len(p_pts),
+                     [(-1.0, 0.0, 0.0)] * len(p_pts), [(0.0, 0.0, 1.0)] * len(p_pts), scale=1.08)
+        # Archive pod upper-shoulder satin metallic framing bevel rails (s = 11.75..15.95, below ARCHIVE_SLITS at t=0.122/0.378)
+        ar_t = 0.045 if side > 0 else 0.455
+        ar_ss = [11.75 + 4.15 * i / 8 for i in range(9)]
+        ar_pts = [archive_spine(s_, blend(SPINE, s_), TAU * ar_t, 0.0) for s_ in ar_ss]
+        ar_nrm = [_out_normal(spine_surface, spine_u(s_), ar_t) for s_ in ar_ss]
+        FS.seam_bevel_rail(K, 'E15_trim_bevel_arch_%s' % sn, ar_pts, ar_nrm,
+                           [(0.0, 0.0, 1.0)] * len(ar_ss), w=0.058, t=0.040, sink=0.042, taper=0.10)
     K.change('The guard drifts axially around its canted section', 'The oval closes lengthwise without filling the side windows.')
     K.change('Shoes rise out of the guard at the gun seats', 'The rail pairs stay clear of the shade at rest and across traverse.')
     K.change('Both hoop barbettes are faired into solid plate', 'The dark port bezels and smoked bridge panes are cut into the skins.')

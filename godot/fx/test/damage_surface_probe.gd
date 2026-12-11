@@ -19,6 +19,7 @@ func _init() -> void:
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 func _run() -> void:
+	OS.set_environment("VS_IDLE_MOTION", "0")   # Keep the damage stills and fleet timings isolated from idle motion.
 	out = OS.get_environment("DAMAGE_OUT")
 	if out == "":
 		push_error("Set DAMAGE_OUT to a scratch folder")
@@ -209,7 +210,7 @@ func _profile_wounds(ships: Array) -> Dictionary:
 		for mi: MeshInstance3D in s.meshes:
 			for i in mi.get_surface_override_material_count():
 				var mat := mi.get_surface_override_material(i) as ShaderMaterial
-				if mat != null and mat.shader.code == SH.INTERIOR:
+				if mat != null and mat.shader.code in [SH.INTERIOR, preload("res://fx/fx_hull.gd").interior_code(true)]:
 					interiors.append([mi, i, mat])
 		for node in s._hole_nodes:
 			var mi := node as MeshInstance3D

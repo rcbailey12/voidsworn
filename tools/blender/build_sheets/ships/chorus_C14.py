@@ -309,40 +309,52 @@ def build(K):
         root = '%s_mount_%s' % (fid, 'carapace' if grown else 'flesh')
         K.mass('Launch opening %s' % fid, _bpy.data.objects[root], 'grown chitin neck and flesh lip', note='thick rolled rim, drawn empty')
 
-    # ---------------- the teardrop sacs under the belly (spore feed storage, regrowth flesh) ----------------
+    # ---------------- the ventral keel brood pods (spore feed storage, regrowth flesh) ----------------
+    # Issue 3551 r2: under C1+A3b, reshape the 18 long-neck dangling belly globes into a tight row
+    # of swept-aft, hull-hugging armored chitin ventral keel-pods tucked cleanly along the belly rim.
     caps = []   # Ryan (Nov 20, "armour the sacs"): each bulb capped, flat round G caps as C12 and C13
     for i, (x, th, r) in enumerate(SACS):
         for side in (1, -1):
             sn = 'p' if side > 0 else 's'
             pos, nrm = K.hpt(x, side_th(th, side), out=-0.05)
-            hang = (Vector(nrm) * 0.3 + Vector((0, 0, -1))).normalized()   # straight down, a little out
             fid = 'S%d%s' % (i + 1, sn)
-            sac = HP.sac(r, h=r * SAC_HANG[i], seed=70 + 2 * i + (side > 0), kind='sac', glow=1, hang=3.0, creases=1, veins=2, armour=True)
-            for c_ in sac.comps:   # pale smooth teardrops (Board v2 note 4): the bulb in pale hide, nothing standing off it
-                if c_['name'] == 'sac':
-                    c_['mat'] = 'hide'
-            cz_ = r * SAC_HANG[i] - r
-            # the neck: the sac hangs from the belly on a thin soft stalk that swells into the bulb (a teardrop, never a ball floating free)
-            sac.add('root_neck', 'mount', 'flesh', HP.tube([Vector((0, 0, -0.05)), Vector((0, 0, cz_ * 0.3)), Vector((0, 0, cz_ * 0.55)), Vector((0, 0, cz_ * 0.75)), Vector((0, 0, cz_ * 0.9)), Vector((0, 0, cz_ - r * 0.2))],
-                                                          [r * 0.5, r * 0.24, r * 0.3, r * 0.45, r * 0.68, r * 0.88], n=14))
-            # the bare neck under the caps keeps its detail: two veins running down it into the bulb, a crease ring where it swells
-            def neck_r(z):   # the stalk's radius at height z (the root_neck profile above)
-                zs = [0.0, cz_ * 0.3, cz_ * 0.55, cz_ * 0.75]; rs = [r * 0.5, r * 0.24, r * 0.3, r * 0.45]
-                for k_ in range(3):
-                    if z <= zs[k_ + 1]:
-                        u_ = (z - zs[k_]) / max(1e-6, zs[k_ + 1] - zs[k_]); return rs[k_] + (rs[k_ + 1] - rs[k_]) * u_
-                return rs[-1]
-            for k_, a_ in enumerate((0.7 + i, 3.9 + i)):
-                pts_ = [Vector((math.cos(a_ + 0.15 * j) * neck_r(cz_ * (0.36 + 0.36 * j / 7)) * 1.02, math.sin(a_ + 0.15 * j) * neck_r(cz_ * (0.36 + 0.36 * j / 7)) * 1.02,
-                                cz_ * (0.36 + 0.36 * j / 7))) for j in range(8)]
-                sac.add('vein%d' % k_, 'body', 'bilewet' if k_ else 'flesh2', HP.tube(pts_, [r * 0.035] * 8, n=5))
-            zc_ = cz_ * 0.62
-            sac.add('crease0', 'body', 'flesh2', HP.tube([Vector((neck_r(zc_) * math.cos(2 * math.pi * j / 24), neck_r(zc_) * math.sin(2 * math.pi * j / 24), zc_)) for j in range(25)],
-                                                    [r * 0.04] * 25, n=5, cap0=False, cap1=False))
-            K.organ(fid, sac, pos, hang, fwd=(1, 0, 0), inv='teardrop_sacs',
-                    what='teardrop sac, %.1f across' % (2 * r), note='spore feed for the squadrons and regrowth flesh (regen 6), hanging from the belly')
-            caps.append(((fid + '_mount_hide',), tuple(Vector(pos) + hang * cz_), tuple(hang), r, 1.75, 0.5))   # the bulb, crown at its foot, the bile slit open
-    K.mass('Teardrop sacs', _bpy.data.objects['S3p_mount_flesh'], 'flesh sacs', note='a fringe of teardrops under the belly')
+            if grown:
+                pod_ax = (Vector(nrm) * 0.80 + Vector((-0.24, 0, -0.52))).normalized()
+                pod = HP.armoured_pod(r, length=r * 1.66, height=r * 1.04, width=r * 0.74,
+                                      seed=70 + 2 * i + (side > 0), kind='sac', dorsal_sign=-side,
+                                      glow=1, window='slit', mat_core='hide', sleek=True)
+                K.organ(fid, pod, pos, pod_ax, fwd=(1, 0, 0), inv='teardrop_sacs',
+                        what='armored ventral keel pod, %.1f long' % (1.66 * r),
+                        note='swept-aft hull-hugging armored chitin spore-feed pod tucked along the belly rim (regen 6)')
+                caps.append(((fid + '_mount_hide',), tuple(pos), tuple(pod_ax), r, 1.65, 0.35))
+            else:
+                hang = (Vector(nrm) * 0.3 + Vector((0, 0, -1))).normalized()   # straight down, a little out
+                sac = HP.sac(r, h=r * SAC_HANG[i], seed=70 + 2 * i + (side > 0), kind='sac', glow=1, hang=3.0, creases=1, veins=2, armour=True)
+                for c_ in sac.comps:   # pale smooth teardrops (Board v2 note 4): the bulb in pale hide, nothing standing off it
+                    if c_['name'] == 'sac':
+                        c_['mat'] = 'hide'
+                cz_ = r * SAC_HANG[i] - r
+                # the neck: the sac hangs from the belly on a thin soft stalk that swells into the bulb (a teardrop, never a ball floating free)
+                sac.add('root_neck', 'mount', 'flesh', HP.tube([Vector((0, 0, -0.05)), Vector((0, 0, cz_ * 0.3)), Vector((0, 0, cz_ * 0.55)), Vector((0, 0, cz_ * 0.75)), Vector((0, 0, cz_ * 0.9)), Vector((0, 0, cz_ - r * 0.2))],
+                                                              [r * 0.5, r * 0.24, r * 0.3, r * 0.45, r * 0.68, r * 0.88], n=14))
+                # the bare neck under the caps keeps its detail: two veins running down it into the bulb, a crease ring where it swells
+                def neck_r(z):   # the stalk's radius at height z (the root_neck profile above)
+                    zs = [0.0, cz_ * 0.3, cz_ * 0.55, cz_ * 0.75]; rs = [r * 0.5, r * 0.24, r * 0.3, r * 0.45]
+                    for k_ in range(3):
+                        if z <= zs[k_ + 1]:
+                            u_ = (z - zs[k_]) / max(1e-6, zs[k_ + 1] - zs[k_]); return rs[k_] + (rs[k_ + 1] - rs[k_]) * u_
+                    return rs[-1]
+                for k_, a_ in enumerate((0.7 + i, 3.9 + i)):
+                    pts_ = [Vector((math.cos(a_ + 0.15 * j) * neck_r(cz_ * (0.36 + 0.36 * j / 7)) * 1.02, math.sin(a_ + 0.15 * j) * neck_r(cz_ * (0.36 + 0.36 * j / 7)) * 1.02,
+                                    cz_ * (0.36 + 0.36 * j / 7))) for j in range(8)]
+                    sac.add('vein%d' % k_, 'body', 'bilewet' if k_ else 'flesh2', HP.tube(pts_, [r * 0.035] * 8, n=5))
+                zc_ = cz_ * 0.62
+                sac.add('crease0', 'body', 'flesh2', HP.tube([Vector((neck_r(zc_) * math.cos(2 * math.pi * j / 24), neck_r(zc_) * math.sin(2 * math.pi * j / 24), zc_)) for j in range(25)],
+                                                        [r * 0.04] * 25, n=5, cap0=False, cap1=False))
+                K.organ(fid, sac, pos, hang, fwd=(1, 0, 0), inv='teardrop_sacs',
+                        what='teardrop sac, %.1f across' % (2 * r), note='spore feed for the squadrons and regrowth flesh (regen 6), hanging from the belly')
+                caps.append(((fid + '_mount_hide',), tuple(Vector(pos) + hang * cz_), tuple(hang), r, 1.75, 0.5))   # the bulb, crown at its foot, the bile slit open
+    K.mass('Ventral keel pods' if grown else 'Teardrop sacs', _bpy.data.objects['S3p_mount_flesh'], 'armored keel pods' if grown else 'flesh sacs', note='swept-aft armored ventral pods under the belly rim' if grown else 'a fringe of teardrops under the belly')
 
     # ---------------- siphons ----------------
     for k, (x, th, r) in enumerate(SIPHONS):
@@ -429,11 +441,7 @@ def build(K):
                                             (-1.3, -0.35, 'mid', 1), (-2.5, -0.35, 'eng', -1), (-3.9, -0.6, 'eng', 1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide between the folds')
-    k = 0
-    for x, th, r in SIPHONS:
-        for side in (1, -1):
-            pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-            K.point('rcs', 'hp_rcs_%d' % k, tuple(pos), side='port' if side > 0 else 'stbd'); k += 1
+    K.rcs_from_thrusters()
     # launch mouths (hangar 3): one bay point on each opening's floor, launching out along its neck
     for i, (fid, x, th, lean) in enumerate(MOUTHS):
         pos, nrm = K.hpt(x, th, out=-0.05)

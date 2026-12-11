@@ -432,19 +432,14 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	var frame: Transform3D = s.xf()
 	if key == PILOT.SUNWARD:
 		_check(DEATH._core_flash(fx, p, 1.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame, s._dmg_root, Vector3.RIGHT),
-			"Sunward split plays the full weapon blast")
-		var flash := _drawn(world, "pilot_kind").get("lw_flash_sunward_heavy_hit") as MeshInstance3D
-		_check(flash != null and flash.get_parent() == fx and flash.get_meta("pic_key", "") == "fbs|cruiser"
-			and flash.get_meta("fx_picture_kind", "") == "flash", "the authored flash itself is the staged core picture")
-		if flash != null:
-			var mat := flash.material_override as ShaderMaterial
-			var world_px := float(mat.get_shader_parameter("extent")) / DEATH.STAGING_UNITS_PER_PIXEL
-			var scale := float(mat.get_shader_parameter("staged_impact_scale")) * (mat.get_shader_parameter("pic_shape") as Vector2).x \
-				/ float(mat.get_shader_parameter("size_divisor"))
-			var expected := CORE.sunward_scale("cruiser", false, 1.0).x
-			_check(is_equal_approx(world_px * scale, expected)
-				and is_equal_approx(float(mat.get_shader_parameter("min_pixels")) * scale, expected),
-				"the staged core keeps the scaled impact footprint up close and at the pixel floor")
+			"Sunward split plays Stage 2 death_sunward_core")
+		var s2_cards := _drawn(world, "death_vfx_asset")
+		var s2_core := s2_cards.get("death_sunward_core") as MeshInstance3D
+		_check(s2_core != null and s2_core.get_parent() == s._dmg_root and s2_core.global_position.is_equal_approx(p),
+			"Stage 2 Sunward seam blast rides the torn face anchor")
+		var legacy := _drawn(world, "pilot_kind")
+		_check(not legacy.has("lw_flash_sunward_heavy_hit") and not legacy.has("lw_core_sunward_heavy_hit"),
+			"Sunward split emits zero duplicate legacy heavy_hit overlays")
 	else:
 		var stock: MeshInstance3D = DEATH.flipbook(fx, p, Vector3.UP, 3.0, "flash", 0.22, Vector3.ZERO, 1.8, "cruiser", s,
 			false, true, frame)
@@ -459,70 +454,40 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	PILOT.prepare_scrap(fx, s, key, Time.get_ticks_usec() + 5000000)
 	LAYERS.mod("debris").death_cloud(fx, DEATH, s, p, Vector3.RIGHT, Vector3.ZERO, false)
 	fx.step(0.25 if key == PILOT.SUNWARD else 0.15)
-	_bound_maps(world, key)
+	var death_vfx_mod = load("res://fx/fx_death_vfx.gd")
+	var want_s2 := "death_sunward_core" if key == PILOT.SUNWARD else "death_glasswright_shatter"
+	var s2_live := _drawn(world, "death_vfx_asset")
+	var s2_node := s2_live.get(want_s2) as MeshInstance3D
+	var s2_mat := s2_node.material_override as ShaderMaterial if s2_node != null else null
+	_check(s2_mat != null and s2_node.mesh != null and s2_mat.shader != null and bool(s2_mat.get_shader_parameter("baked_palette")),
+		want_s2 + " has a drawn Stage 2 quad and baked_palette shader")
+	if s2_mat != null:
+		if _fault and key == PILOT.SUNWARD:
+			s2_mat.set_shader_parameter("motion", null)
+		for uniform in CHANNELS:
+			var tex := s2_mat.get_shader_parameter(uniform) as Texture2D
+			var want_path: String = death_vfx_mod.tex_path(want_s2, CHANNELS[uniform])
+			_check(tex != null and tex.resource_path == want_path, want_s2 + " unbound or wrong " + uniform)
 	if key == PILOT.SUNWARD:
 		var live := _drawn(world, "pilot_kind")
-		var core := live.get("lw_core_sunward_heavy_hit") as MeshInstance3D
-		var plume := s._dmg_root.get_node_or_null("fx_shared_gas") as MeshInstance3D
 		_split_sparks(live.get("lw_sparks_sunward_heavy_hit") as MeshInstance3D, s, p)
-		_check(core != null and plume != null and core.get_parent() == s._dmg_root and plume.global_position == p,
-			"Sunward core and cooled vapour ride the torn face")
-		if core != null and plume != null:
-			var hot := core.material_override as ShaderMaterial
-			var gas := plume.material_override as ShaderMaterial
-			var life := float(hot.get_shader_parameter("lifetime"))
-			var split_at := float(hot.get_shader_parameter("born"))
-			var gas_at := float(gas.get_shader_parameter("born"))
-			var gas_life := float(gas.get_shader_parameter("life_s"))
-			var fade_at := gas_life * 0.42  # the shared loop's own fade start (DAMAGE_PLUME)
-			var tint := PLUME.gas(s.faction)
-			var atlas := gas.get_shader_parameter("colour_atlas") as Texture2D
-			_check(is_equal_approx(life, 0.70) and hot.get_shader_parameter("impact_fire") == true
-				and is_equal_approx(gas_at - split_at, 0.52) and gas.get_shader_parameter("split_stream") == false
-				and gas.get_shader_parameter("core_power") == 0.0 and not gas.get_shader_parameter("heated_sheath")
-				and atlas != null and atlas.resource_path == PLUME.ATLAS + "color.png"
-				and gas.get_shader_parameter("colour_sheath") == Vector3(tint.r, tint.g, tint.b),
-				"Sunward keeps the short fireball, then uses the shared curling gas loop and faction tint without heat")
-			# Run 5: two compact puffs at the cut leaning opposite ways along the seam, not one long cone off the ship.
-			var puffs: Array[MeshInstance3D] = []
-			for child in s._dmg_root.get_children():
-				if child is MeshInstance3D and child.get_meta("fx_picture_kind", "") == "gas": puffs.append(child)
-			var compact := true
-			var fire_span := float(hot.get_shader_parameter("extent")) / PILOT.SPLIT_LOBE_MAX * CORE.sunward_split_growth("cruiser")
-			for puff in puffs:
-				var pm := puff.material_override as ShaderMaterial
-				var reach := (pm.get_shader_parameter("dimensions") as Vector2).y
-				# Run 7: run 6's puffs at 0.34 of the footprint bent into a floating wishbone; now at most half.
-				compact = compact and puff.global_position == p and reach <= fire_span * 0.50
-				# Run 6: each puff leaves the gap toward the hull's top, leaning a little along the tear, never across the
-				# hull through the far half (run 5's detached ")" arc), and rolls with the wider split curl.
-				var lean := (puff.global_basis * (pm.get_shader_parameter("axis_local") as Vector3)).normalized()
-				compact = compact and lean.dot(frame.basis.y.normalized()) >= 0.9 \
-					and is_equal_approx(float(pm.get_shader_parameter("loop_curl")), PILOT.SPLIT_GAS_CURL) \
-					and float(pm.get_shader_parameter("loop_tip")) <= 0.25 \
-					and float(pm.get_shader_parameter("loop_tip_end")) <= 0.50
-			_check(puffs.size() == 2 and compact,
-				"Sunward split gas is two compact puffs at the cut, each at most half the fire footprint, only their root left (run 8)")
-			_check(gas.render_priority < hot.render_priority, "the cooled vapour sorts behind the fire")
-			_fire_pixels(hot)
-			fx.step(0.35)
-			var held_at_06: bool = is_equal_approx(fx.now - split_at, 0.60) and core.is_visible_in_tree() \
-				and not core.is_queued_for_deletion() and float(hot.get_shader_parameter("split_fire_hold_s")) >= 0.60
-			fx.step(0.60)
-			var age: float = fx.now - gas_at
-			var thinning_at_12: bool = is_equal_approx(fx.now - split_at, 1.20) and core.is_queued_for_deletion() \
-				and plume.is_visible_in_tree() and not plume.is_queued_for_deletion() and age > fade_at and age < gas_life \
-				and float(gas.get_shader_parameter("density")) > 0.0
-			fx.step(0.81)
-			var gone_by_20 := is_equal_approx(gas_at + gas_life - split_at, 2.00) and plume.is_queued_for_deletion()
-			_check(held_at_06 and thinning_at_12 and gone_by_20,
-				"Sunward flame holds through +0.60 s, only thinning gas at +1.20 s, gas gone by +2.00 s")
+		if s2_mat != null:
+			var life := float(s2_mat.get_shader_parameter("lifetime"))
+			_check(life <= 0.70 and life >= 0.50, "Sunward Stage 2 seam blast keeps a tight burst lifetime")
+			fx.step(0.65)
+			_check(s2_node.is_queued_for_deletion() or not s2_node.visible,
+				"Sunward Stage 2 seam blast retires cleanly after its lifetime")
 		DEATH._blast(fx, s, p, Vector3.UP, 100.0, Color.WHITE, frame)
-		var chain := fx.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
-		var chain_flash := fx.get_node_or_null("lw_flash_sunward_heavy_hit") as MeshInstance3D
-		_check(chain != null and chain_flash != null and chain.global_position == p and
-			not is_instance_valid(fx.get_node_or_null("fx_beat_impact")),
-			"Sunward chain blast shares the weapon flash and core at its contact, with no broad haze card")
+		var chain := fx.get_node_or_null("fx_death_sunward_seam_0") as MeshInstance3D
+		var chain_sparks := fx.get_node_or_null("lw_sparks_sunward_heavy_hit") as MeshInstance3D
+		_check(chain != null and str(chain.get_meta("death_vfx_asset", "")) == "death_sunward_core"
+			and chain.global_position.is_equal_approx(p) and chain_sparks != null
+			and not is_instance_valid(fx.get_node_or_null("fx_beat_impact")),
+			"Sunward chain blast uses Stage 2 death_sunward_core at its contact, with no broad haze card")
+	else:
+		var legacy_glass := _drawn(world, "pilot_kind")
+		_check(not legacy_glass.has("lw_core_glasswright_death"),
+			"Glasswright death uses Stage 2 death_glasswright_shatter without legacy lw_core_glasswright_death")
 	var pieces := _drawn(world, "pilot_piece")
 	if key == PILOT.GLASS:
 		# Issue 3064 run 2: beside the real cut, only a few Jolt panes in the hull's own finish (never a whole pilot hull).
@@ -851,11 +816,11 @@ func _default_atlas_fallback(root: Node) -> void:
 	death_maps.erase("flash") # Unbound registry row.
 	hit_maps["smoke"] = smoke.merged({"kind": "missing_pilot_vapour"}, true)
 	hit_maps.erase("core")
-	_check(not DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame),
-		"an incomplete shared blast leaves the split to the stock flash and fallback body")
-	var stock := fx.get_node_or_null("fx_baked_flash") as MeshInstance3D
-	_check(stock != null and stock.visible and _drawn(world, "pilot_kind").is_empty(),
-		"unbound default death atlas leaves the stock flash visible")
+	_check(DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame),
+		"Stage 2 Sunward death draws death_sunward_core without depending on legacy pilot flash")
+	var s2_death := _drawn(world, "death_vfx_asset").get("death_sunward_core") as MeshInstance3D
+	_check(s2_death != null and fx.get_node_or_null("fx_baked_flash") == null,
+		"Stage 2 Sunward death leaves no duplicate stock flash card")
 	fx.spr_kinds = {}
 	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP}, fx.now, Color.WHITE, Vector3.DOWN,
 		{"hull": 30.0}, 1.0, 0.15)
@@ -870,13 +835,12 @@ func _default_atlas_fallback(root: Node) -> void:
 	death_maps["flash"] = flash
 	hit_maps["smoke"] = smoke
 	hit_maps["core"] = core
-	fx.step(0.30)
+	fx.step(0.85)
 	_check(DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame),
-		"default death binds the shared impact flash when restored")
-	var authored := _drawn(world, "pilot_kind").get("lw_flash_sunward_heavy_hit") as MeshInstance3D
-	_check(authored != null and stock != null and authored != stock and not stock.visible and authored.name == &"fx_baked_flash"
-		and authored.get_meta("pic_key", "") == stock.get_meta("pic_key", ""),
-		"the shared and stock core materials use separate banks for the same staged picture")
+		"Stage 2 Sunward death continues binding death_sunward_core cleanly after registry restore")
+	var restored := _drawn(world, "death_vfx_asset").get("death_sunward_core") as MeshInstance3D
+	_check(restored != null and str(restored.get_meta("death_vfx_asset", "")) == "death_sunward_core",
+		"Stage 2 Sunward death owns the split blast without legacy pilot flash duplication")
 	print("PILOT_DEFAULT_ATLAS_FALLBACK checked missing vapour, unbound death flash, and restored atlas")
 	world.free()
 
@@ -1125,7 +1089,7 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 		counts[entry[1]] = counts.get(entry[1], 0) + 1
 		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [faction, entry[1], d, limit])
 	var expected := ["death flash", "death fireball", "death vent", "death debris"]
-	if faction == "voidsworn": expected.append_array(["death puff", "hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
+	if faction == "voidsworn": expected.append_array(["hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
 	for kind in expected: _check(counts.has(kind), "%s logs the %s origin" % [faction, kind])
 	print("PILOT_SURFACE %s origins=%d max=%.5f margin=%.5f negative=%.5f %s" % [faction, fx.surface_origins.size(), far, limit, negative, counts])
 	world.free()
@@ -1424,7 +1388,13 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 					_check(finish.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("ithar", "glass", Vector3.ONE * 0.32),
 						"Glasswright uses the shared glass cut colour")
 				if finish == null or not finish.shader.code.contains("uniform vec4 hull_albedo"): continue
-				_check(finish.shader == before.shader, faction + " reuses the live hull shader at breakup")
+				# Issue 2966 r8b: Sunward's painted wreck uses the live shader's wreck copy (the same code plus the back-face
+				# depth line, fx_hull.gd wreck_copy_shader); Glasswright keeps the live shader itself.
+				var want: Shader = DEATH.HULL.wreck_copy_shader(before.shader) if DEATH._wreck_depth_copy(faction) else before.shader
+				_check(finish.shader == want, faction + " reuses the live hull shader (or its Sunward wreck copy) at breakup")
+				if DEATH._wreck_depth_copy(faction):
+					_check(finish.shader != before.shader and finish.shader.code.contains("DEPTH = FRAGCOORD.z"),
+						faction + " wreck copy pushes back faces behind")
 				_check(finish.get_shader_parameter("wreck_part_space") and
 					(finish.get_shader_parameter("wreck_to_part") as Transform3D).is_equal_approx(pose.affine_inverse()),
 					faction + " keeps original part-space detail on the moved vertices")

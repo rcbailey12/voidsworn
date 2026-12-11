@@ -179,9 +179,11 @@ def build(K):
     for i, (x, side, sec) in enumerate(((breach_x[0], 1, 'prow'), (breach_x[1], -1, 'prow'), (breach_x[2], 1, 'mid'),
                                         (breach_x[3], -1, 'mid'), (breach_x[4], 1, 'eng'))):
         K.point('breach', 'hp_breach_%d' % i, skin(x, 0.55 if side > 0 else math.pi - 0.55), side='port' if side > 0 else 'stbd', section=sec)
+    for i, (x, side) in enumerate(((-5.0, 1), (-5.0, -1), (4.0, 1), (4.0, -1))):
+        a = 0.0 if side > 0 else math.pi
+        hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, 'port' if side > 0 else 'stbd', radius=0.10)
     for i, (x, side) in enumerate(((-5.0, 1), (4.0, -1))):
         a = 0.0 if side > 0 else math.pi
-        K.point('rcs', 'hp_rcs_%d' % i, skin(x, a), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, skin(x + 0.8, a), side='port' if side > 0 else 'stbd')
     K.colour('opaque pearl ribbons, silver edges', XB, XS, 'thirteen long ribbons and three crest leaves sweep stern to bow')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')

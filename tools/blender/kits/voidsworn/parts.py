@@ -595,7 +595,8 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
         c, s = math.cos(a), math.sin(a)
         r1 = rt + (r_exit - rt) * 0.55 ** 1.5 + t
         p.add('strut%d' % i, 'mount', 'sworn', rod((bl + r_exit * 0.25, br * 0.97 * c, br * 0.97 * s), (bl * 0.45, r1 * c, r1 * s), 0.045, 6))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.2, front=P((xf, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.2, front=P((xf, 0, 0)), body_r=br,
+                 shape='circle', width=2.0 * r_exit, height=2.0 * r_exit, aspect=1.0, recess=bl * 0.48, inner_r=rt)
     return p
 
 
@@ -1764,6 +1765,7 @@ def thruster(r=0.3, nozzles=2):
     never a flat disc): a rolled lip, a dark bore"""
     p = Part('thruster')
     p.add('block', 'mount', 'siron2', block(-r, r, r * 0.7, r * 0.36, r * 0.14, zo=r * 0.2))
+    mouths = []
     for i in range(nozzles):
         y = (i - (nozzles - 1) / 2) * r * 0.75
         # a forged foot flange on the block, the barrel, a flared mouth with a rolled lip, then the bore narrowing to a throat
@@ -1772,9 +1774,11 @@ def thruster(r=0.3, nozzles=2):
                                                             (r * 0.5, r * 0.36), (r * 0.54, r * 0.33), (r * 0.52, r * 0.25), (r * 0.18, r * 0.13)],
                                                            12, closed=True), Matrix.Translation((0, y, r * 0.5))))
         p.add('nozzlebore%d' % i, 'body', 'embar', moved(_zrev([(r * 0.19, r * 0.14), (r * 0.19, 0.001)], 12), Matrix.Translation((0, y, r * 0.5))))
+        # After the (v.y, v.x, v.z) swap below, nozzle i's inner exit lip (r * 0.52 above the r * 0.5 translation) sits at (y, 0, r * 1.02).
+        mouths.append(P((y, 0.0, r * 1.02)))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
-    p.fit = dict(out=D((0, 0, 1)))
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.25)
     return p
 
 
@@ -1959,7 +1963,8 @@ def craft_drive(r_exit, body_len, bell_len=None, cowl_r=None, throat=0.55, reces
         a = 2 * math.pi * (i + 0.5) / 8 + ph
         st.append(_stud((xa, (rb + cr) / 2 * math.cos(a), (rb + cr) / 2 * math.sin(a)), (-1, 0, 0), r * 0.06))
     p.add('facestud', 'mount', 'sworn', _join(st))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t * 1.1, front=P((body_len, 0, 0)), body_r=cr)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t * 1.1, front=P((body_len, 0, 0)), body_r=cr,
+                 shape='circle', width=2.0 * r, height=2.0 * r, aspect=1.0, recess=bl * 0.48, inner_r=rt)
     return p
 
 
@@ -2643,20 +2648,30 @@ def collar_band(section, x, width, rise, faces, *, tiers=2, sink=.02, rivet_r=.0
 
 
 def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet_pitch=.22, sink=.02, closed=True, dome=False):
-    """A forged steel rail along one narrow facet (a chamfer) from x0 to x1: a bevelled bar, `share` of the facet wide,
-    with a rivet every `rivet_pitch`. Returns (V, F), rivets (V, F)."""
+    """A forged steel rail along one narrow facet (a chamfer) from x0 to x1: a bevelled bar with chamfered end-caps,
+    `share` of the facet wide, with a rivet every `rivet_pitch`. Returns (V, F), rivets (V, F)."""
     n = len(rings[0])
     ch = _Chart(rings, face, (face + 1) % n)
     xs = [r[0][0] for r in rings]
     x0, x1 = min(x0, xs[0]), max(x1, xs[-1])
-    k = max(2, int(math.ceil((x0 - x1) / .5)))
-    samp = sorted({x0 - (x0 - x1) * s / k for s in range(k + 1)} | {x for x in xs if x1 < x < x0}, reverse=True)
+    span = x0 - x1
+    end_ch = min(height * 1.4, span * .22) if span > height * 3.0 else 0.
+    k = max(2, int(math.ceil(span / .5)))
+    pts_x = {x0 - span * s / k for s in range(k + 1)} | {x for x in xs if x1 < x < x0}
+    if end_ch > 1e-4:
+        pts_x.add(x0 - end_ch)
+        pts_x.add(x1 + end_ch)
+    samp = sorted(pts_x, reverse=True)
     a0, a1 = .5 - share / 2, .5 + share / 2
     b = (a1 - a0) * .22
     prof = [(a0, -sink), (a0, height * .55), (a0 + b, height), (a1 - b, height), (a1, height * .55), (a1, -sink)]
+    prof_end = [(a0, -sink), (a0 + b * .35, height * .08), (a0 + b * 1.15, height * .14),
+                (a1 - b * 1.15, height * .14), (a1 - b * .35, height * .08), (a1, -sink)]
     V, F = [], []
-    for x in samp:
-        for v, h in prof:
+    last = len(samp) - 1
+    for idx, x in enumerate(samp):
+        use_prof = prof_end if (end_ch > 1e-4 and idx in (0, last)) else prof
+        for v, h in use_prof:
             V.append(tuple(ch.at(x, v) + ch.normal(x, v) * h))
     P = len(prof)
     for r in range(len(samp) - 1):
@@ -2667,11 +2682,13 @@ def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet
     e = (len(samp) - 1) * P
     F.append(tuple(e + q for q in reversed(range(P))))
     studs = []
-    m = max(1, round((x0 - x1) / rivet_pitch))
-    for s in range(m):
-        x = x0 - (x0 - x1) * (s + .5) / m
-        studs.append((_dome6 if dome else _stud3)(ch.at(x, .5) + ch.normal(x, .5) * height, ch.normal(x, .5), rivet_r))
-    return (V, F), _join(studs)
+    rx0, rx1 = (x0 - end_ch, x1 + end_ch) if end_ch > 1e-4 else (x0, x1)
+    if rx0 - rx1 > rivet_r * 2.5:
+        m = max(1, round((rx0 - rx1) / rivet_pitch))
+        for s in range(m):
+            x = rx0 - (rx0 - rx1) * (s + .5) / m
+            studs.append((_dome6 if dome else _stud3)(ch.at(x, .5) + ch.normal(x, .5) * height, ch.normal(x, .5), rivet_r))
+    return (V, F), _join(studs) if studs else ([], [])
 
 
 # Issue 3155 (D2, Ryan's R547 OK on the Vigil Dec 6 2026 17:34 UTC): forged scale is the Sunward kit DEFAULT. The Vigil's
@@ -2726,7 +2743,8 @@ def _ring_section(rings):
 
 def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, keep=None, tri=False, offset=True,
                  step_every=5, rr=.026, closed=True, unit=SCALE_UNIT, *, clear=(), bands=None, audit=None, frames=None,
-                 openings=(), seats=(), quarters='auto', max_courses=None, force_clinker=False, **_old):
+                 openings=(), seats=(), quarters='auto', max_courses=None, force_clinker=False, accent_mat='sun_gold',
+                 **_old):
     """Sunward forged scale over a loft's facets (see the note above). Same arguments and return as forged_plates:
     ({mat: (V, F)}, rivets (V, F), laid). clear: fittings (centre, radius[, half length]) the cladding is cut round (pass the
     sheet kit's keepouts); keep is the old strake test and is not used. bands: x stations for clean bands, None to place
@@ -2888,7 +2906,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
                 if max_courses is not None:
                     courses = min(courses, max_courses)
                 emit(clinker(sub, [j], 1.1 * s, courses, names, spec=c_spec, stations=edges, skip=skip,
-                             sub_courses=3, accent_mat='sun_gold', **common))
+                             sub_courses=3, accent_mat=accent_mat, **common))
     # issue 3155 run 2: the Vigil's riveted steel rail (voidsworn_S10.py: edge_rail down the deck edge and the chine chamfers)
     # on every narrow chamfer that follows a clad face, so the rolled-out hulls carry it too (their chamfers were bare shell
     # strips: V18_51's long chines read as the flat clay the detail check flags). Each chamfer is railed once (by the job
@@ -2911,7 +2929,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
         trim_faces.append(j)
         stepsr = max(8, int(L / .05))
         xx = [x0 - L * q / stepsr for q in range(stepsr + 1)]
-        free = [not _blocked(ch, x, x, .20, .80, clear, margin * .25) for x in xx]
+        free = [not _blocked(ch, x, x, .04, .96, clinker_clear, margin * .45) for x in xx]
         q = 0
         while q <= stepsr:
             e = q
@@ -2919,9 +2937,9 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
                 e += 1
             a, b = xx[q], xx[e - 1]
             if free[q] and a - b >= .12 * s:
-                rail, rv = edge_rail(rings, j, a - .015, b + .015, rivet_r=.02 * s, rivet_pitch=.34 * s, closed=closed, dome=True,
+                rail, rv = edge_rail(rings, j, a - .005, b + .005, rivet_r=.02 * s, rivet_pitch=.34 * s, closed=closed, dome=True,
                                      share=.94 if wmax > .1 * s else .7)
-                save('sun_gold', rail)
+                save(accent_mat or 'sworn', rail)
                 if rv[1]:
                     studs.append(rv)
                 railed += 1

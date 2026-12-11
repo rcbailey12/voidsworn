@@ -1,0 +1,38 @@
+{
+  "source_commit": "089c9ce3ff6fd667ebb1ed888e3660157c29ac80",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "sunward_2910_r3_cohesive_windows_proof.png",
+  "date": "2026-12-10T12:48:23Z",
+  "sources": [
+    {
+      "source_commit": "089c9ce3ff6fd667ebb1ed888e3660157c29ac80",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    528,
+    720
+  ],
+  "strip_size": [
+    528,
+    98
+  ],
+  "strip_sha256": [
+    "d21aa155181f9822fc3ec68acc0d7f01e1552fe8813e0434b3ec22fe4c0a53e3"
+  ],
+  "stamp_template_sha256": "d21aa155181f9822fc3ec68acc0d7f01e1552fe8813e0434b3ec22fe4c0a53e3",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAhAAAABiCAIAAACOF309AAABeklEQVR4nO3XoRHAMBADQccVmISm/zJdwh8I3MXiN3rO+y0AmOxxAQCCAUDlYQCQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgAJAIBgCJYACQCAYAiWAAkAgGAIlgACAYAPzHwwAgEQwAEsEAIBEMABLBACARDAASwQAgEQwAEsEAIBEMABLBACARDAASwQAgEQwAEsEAIBEMABLBACARDAASwQAgEQwAEsEAIBEMABLBACARDAASwQAgEQwAEsEAIBEMABLBACARDAASwQAgEQwAEsEAIBEMABLBAGAVF4g/AQcwkOqTAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "d30f13b8b844c0df763e9260af992848491adb0fabc164f3fc4013ad2d13254d"
+}

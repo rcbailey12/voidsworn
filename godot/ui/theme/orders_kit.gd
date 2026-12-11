@@ -86,6 +86,7 @@ static func theme(k: float) -> Theme:
 # use separate blocks rather than taking space away from their opener or action.
 const TEXT_ROLES := {
 	"title": [44, 48, 2], "display": [34, 36, 2], "heading": [24, 36, 2],
+	"choice": [19, 48, 2],
 	"label": [18, 42, 2], "body": [18, 144, 4], "hint": [17, 72, 2],
 	"detail": [18, 180, 5], "action": [18, 32, 2], "value": [30, 8, 1],
 	"number": [17, 12, 1], "key": [17, 18, 1],
@@ -100,15 +101,15 @@ const SCREEN_TEXT_CAPS := {
 		"action": [26, 1], "heading": [36, 1], "detail": [144, 4],
 	},
 	"Sector intro": {
-		"title": [34, 2], "label": [60, 2], "body": [58, 2], "command points": [28, 1],
-		"briefing": [220, 5], "detail": [144, 4], "voice": [180, 5], "action": [20, 1],
+		"title": [36, 2], "kicker": [48, 1], "label": [60, 2], "speaker": [64, 2], "body": [58, 2],
+		"command points": [28, 1], "briefing": [240, 6], "detail": [180, 5], "voice": [180, 5], "action": [20, 1],
 	},
 	"Shipyard list": {
-		"heading": [26, 1], "mark": [8, 1], "stock name": [36, 2], "class": [16, 1],
+		"heading": [26, 1], "name": [36, 2], "mark": [8, 1], "stock name": [36, 2], "class": [16, 1],
 		"stats": [80, 2], "action": [40, 2], "hint": [72, 2], "detail": [160, 4],
 	},
 	"Shipyard summary": {
-		"class": [36, 2], "mark": [8, 1], "stats": [64, 2], "stat label": [16, 1],
+		"name": [36, 2], "class": [36, 2], "mark": [8, 1], "stats": [64, 2], "stat label": [16, 1],
 		"ability": [36, 2], "captain": [42, 2], "action": [28, 2],
 	},
 	"Full specs": {
@@ -141,13 +142,13 @@ const SCREEN_TEXT_CAPS := {
 		"heading": [22, 1], "label": [22, 1], "lead": [132, 3], "admiral": [36, 2],
 		"faction": [30, 2], "medal": [30, 2], "requirement": [110, 3], "alias": [32, 2],
 		"rule": [120, 3], "count": [18, 1], "outcome": [52, 2], "stats": [120, 3],
-		"empty": [90, 2], "action": [16, 1],
+		"empty": [90, 2], "action": [16, 1], "name": [36, 2],
 	},
 	"Help": {"heading": [34, 2], "action": [16, 1], "disclosure": [24, 1], "body": [220, 5], "label": [42, 2], "detail": [144, 4]},
 	"Modals": {
-		"body": [180, 5], "story": [260, 6], "choice": [48, 2], "consequence": [110, 3],
-		"requirement": [56, 2], "detail": [200, 5], "fleet fit": [180, 5], "action": [28, 2],
-		"field": [28, 1], "rename prompt": [132, 3], "settings": [38, 2], "status": [64, 2],
+		"body": [180, 5], "story": [260, 6], "kicker": [48, 1], "speaker": [64, 2], "choice": [48, 2],
+		"consequence": [110, 3], "requirement": [56, 2], "detail": [200, 5], "fleet fit": [180, 5],
+		"action": [28, 2], "field": [28, 1], "rename prompt": [132, 3], "settings": [38, 2], "status": [64, 2],
 	},
 }
 
@@ -171,7 +172,7 @@ static func role_label(value: String, screen: String, role: String, k: float, co
 	var l := Label.new()
 	l.text = value
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF if role in ["value", "number"] else TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_override("font", face if face != null else body_font())
 	l.add_theme_color_override("font_color", col)
 	set_text_role(l, screen, role, k, style)

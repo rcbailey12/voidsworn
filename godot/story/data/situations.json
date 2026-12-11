@@ -38,7 +38,7 @@
       ],
       "corsair": [
         "Class-Four Ashfall raiders inbound. Maintain tight point-defense overlap and punish any closing prows.",
-        "Hullbreaker salvage packs ahead. Do not break formation; their crews rely on isolated targets."
+        "Hullbreaker salvage packs ahead. Do not break formation. Their crews rely on isolated targets."
       ],
       "chorus": [
         "Quarantined bio-constructs verified across the lane. Apply sustained thermal fire and seal exterior vents.",
@@ -68,10 +68,10 @@
       ],
       "chorus": [
         "Ugh, Chorus meat-ships. Barely any good metal on them, just acid and teeth. Blast them from range!",
-        "Bio-swarms ahead, and not a single clean bolt to salvage. Burn them quick so we can move on!"
+        "Bio-ships ahead, and not a single clean bolt to salvage. Burn them quick so we can move on!"
       ],
       "ithar": [
-        "Glasswright mirrors! Careful with the rockets, one intact crystal lens buys three whole frigates!",
+        "Glasswright mirrors! Careful with the rockets, one intact optical lens buys three whole frigates!",
         "Fancy optical hulls trying to snipe us from across the board. Rush inside their glare and crack them!"
       ],
       "deathless": [
@@ -93,16 +93,16 @@
         "Loud raiders in stolen plate. Crack their bows. Drink the hot drives."
       ],
       "chorus": [
-        "A rival brood feeds in our lane. Eat its spores before it takes the reactors.",
-        "Foreign chitin on our heat trail. One swarm survives here. Tear them open."
+        "A rival bio-fleet feeds in our lane. Eat its spores before it takes the reactors.",
+        "Foreign carapace on our heat trail. One bio-fleet survives here. Tear them open."
       ],
       "ithar": [
         "Our makers' kin shine behind thin glass. Memory knows the lenses. Hunger tastes prey.",
-        "Glasswright mirrors ahead. Old reflex wakes in the brood. Close before their beams burn."
+        "Glasswright mirrors ahead. Old reflex wakes in our bio-fleet. Close before their beams burn."
       ],
       "deathless": [
-        "Violet-black shells. We were grown to crack them a thousand years ago. Their cold signal wakes every spore.",
-        "Eclipse frames ahead. Old war-code burns through the brood. Tear their repair swarms apart!"
+        "Violet-black shells. We were grown to crack them four millennia ago. Their cold signal wakes every spore.",
+        "Eclipse frames ahead. Old war-code burns through our bio-fleet. Tear their repair swarms apart!"
       ]
     },
     "ithar": {
@@ -119,8 +119,8 @@
         "Crude welded prows charging through the dust. Shear their drives cleanly before they close."
       ],
       "chorus": [
-        "Our dead cousins' living weapon, still hunting a millennium later. Burn the brood cleanly before it spreads.",
-        "Chorus bio-hulls drifting across the lane. Never let them touch crystal plating; focus beams at range."
+        "Our dead cousins' living weapon, still hunting four millennia later. Burn their bio-ships cleanly before they spread.",
+        "Chorus bio-hulls drifting across the lane. Never let them touch pearl plating. Focus beams at range."
       ],
       "ithar": [
         "Rival Glasswrights reaching for cores we agreed to seal. Watch their arcs. They know our prism tricks.",
@@ -128,13 +128,13 @@
       ],
       "deathless": [
         "Our estranged kin, still trying to steal another star to replace the one they killed. Stop them here.",
-        "Eclipse frames ahead. They burned Ardent to fuel their archives; shatter every hull before the swarms rebuild!"
+        "Eclipse frames ahead. They burned Ardent to fuel their archives. Shatter every hull before the swarms rebuild!"
       ]
     },
     "deathless": {
       "voidsworn": [
         "Warm frontier crews fighting to save forty cold worlds while blocking a new sun. Clear them aside.",
-        "Sunward Crusade ships ahead. Brief lives make for reckless charges; hold steady and let them break."
+        "Sunward Crusade ships ahead. Brief lives make for reckless charges. Hold steady and let them break."
       ],
       "hegemony": [
         "Short-lived Directorate clerks patrolling Starwright ruins. Dismantle their column and continue the approach.",
@@ -150,11 +150,11 @@
       ],
       "ithar": [
         "Our Glasswright siblings, still guarding ashes instead of building dawn. Break their mirror line and press on.",
-        "Kindred optics locking onto our bows. They chose mourning over Homecoming; shatter their lenses."
+        "Kindred optics locking onto our bows. They chose mourning over Homecoming. Shatter their lenses."
       ],
       "deathless": [
         "A drifted Archive branch out of sync with the Homecoming. Overwrite their frames and reclaim the cores.",
-        "Rogue Eclipse hulls blocking our corridor. Expect identical restore cycles; sever their command link first."
+        "Rogue Eclipse hulls blocking our corridor. Expect identical restore cycles. Sever their command link first."
       ]
     }
   },
@@ -251,8 +251,8 @@
     },
     "chorus": {
       "ambush": [
-        "Heat closes from both sides. Crush the nearer brood before their fire crosses.",
-        "Prey circles our brood. Rush one side together. Feed before the other arrives."
+        "Heat closes from both sides. Crush the nearer column before their fire crosses.",
+        "Prey circles our bio-fleet. Rush one side together. Feed before the other arrives."
       ],
       "defend": [
         "Cling to the friendly station. Melt any shell that comes close.",
@@ -290,7 +290,7 @@
       ],
       "hunt": [
         "Their flagship is charging an escape burn. Focus long lenses on her drives before round six expires.",
-        "Pin that fleeing command vessel quickly; once she clears jump cooldown, this entire chase is wasted."
+        "Pin that fleeing command vessel quickly. Once she clears jump cooldown, this entire chase is wasted."
       ],
       "intercept": [
         "Unarmed transports crossing toward the far rim. Slice through their lane and stop them before they exit.",
@@ -369,11 +369,11 @@
         "Victory confirmed, though attrition exceeded projection. Consolidate surviving crews and proceed."
       ],
       "win_fast": [
-        "Hostile resistance collapsed well ahead of schedule. Minimal ordnance expended; advance immediately.",
+        "Hostile resistance collapsed well ahead of schedule. Minimal ordnance expended. Advance immediately.",
         "Rapid neutralization confirmed. Record the intercept duration for Meridian review."
       ],
       "win_last_stand": [
-        "Single surviving vessel holding the field. Objective achieved; request immediate reinforcement at the next berth.",
+        "Single surviving vessel holding the field. Objective achieved. Request immediate reinforcement at the next berth.",
         "All escorts lost, command vessel still operational. The lane remains under Directorate control."
       ]
     },
@@ -398,10 +398,10 @@
     "chorus": {
       "win_clean": [
         "Not one spore lost. The field is thick with split alloy. Feed before we jump.",
-        "Our hulls are whole. Their hulls cool into food. The swarm grows heavier."
+        "Our carapaces hold. Their hulls cool into food. The bio-fleet grows heavier."
       ],
       "win_bloody": [
-        "Deep cuts in the brood. Still enough warm tissue to feed and regrow.",
+        "Deep cuts in the bio-fleet. Still enough warm tissue to feed and regrow.",
         "A costly bite. Draw our torn shells and their broken metal into the vats."
       ],
       "win_fast": [
@@ -409,8 +409,8 @@
         "They broke fast. Strip the warm metal. Follow the next heat trail."
       ],
       "win_last_stand": [
-        "One shell among cold wrecks. Enough warm flesh to grow a new brood.",
-        "Nearly burned away. One core still beats. Feed until the swarm returns."
+        "One bio-ship among cold wrecks. Enough warm flesh to grow a new bio-fleet.",
+        "Nearly burned away. One core still beats. Feed until the bio-fleet returns."
       ]
     },
     "ithar": {
@@ -423,7 +423,7 @@
         "A steep price in ancient glass. Stabilize the surviving hulls before we move deeper."
       ],
       "win_fast": [
-        "Three cycles and the alignment was never even threatened. Clean work; keep our edge sharp.",
+        "Three cycles and the alignment was never even threatened. Clean work. Keep our edge sharp.",
         "Resolved with minimal waste and crisp focus. Let the drives cool and advance."
       ],
       "win_last_stand": [
@@ -445,7 +445,7 @@
         "Cleared inside three cycles. Their hurried maneuvers barely scratched our bows."
       ],
       "win_last_stand": [
-        "One chassis still operational over silent space. As long as one core stands, the Archive endures.",
+        "One chassis still operational over silent space. As long as one mind-stamp stands, the Archive endures.",
         "Every escort reduced to slag, yet our hull remains standing. Upload the stamps and press onward."
       ]
     }
@@ -508,7 +508,7 @@
       ],
       "enemy_flee": [
         "One hostile vessel has broken formation and exited the grid. Maintain pressure on remaining contacts.",
-        "Enemy withdrawal logged. Do not pursue; consolidate fire on active threats."
+        "Enemy withdrawal logged. Do not pursue. Consolidate fire on active threats."
       ],
       "reinf_enemy": [
         "Additional enemy tonnage detected entering the perimeter. Recalculate target priority immediately.",
@@ -571,15 +571,15 @@
         "Their hull is ours. The guns feed our hunt now."
       ],
       "ram_kill": [
-        "Our bone-plate split their hot reactor. The brood gets the splinters.",
+        "Our bone-plate split their hot reactor. The bio-fleet gets the splinters.",
         "Their shell cracked on impact. Taste the heat. Push into the gap!"
       ],
       "enemy_risen": [
-        "Dead violet-black metal knits again. Swarm it. Choke its cold repair dust!",
+        "Dead violet-black metal knits again. Rush it. Choke its cold repair dust!",
         "That Eclipse shell rises again. Bite deeper into the core. Keep it cold."
       ],
       "enemy_cmd_warn": [
-        "Heat builds in their lead hull. Spread the brood before it bursts.",
+        "Heat builds in their lead hull. Spread the bio-fleet before it bursts.",
         "Their command core runs hot. Brace our chitin for the wave."
       ],
       "enemy_flee": [
@@ -588,7 +588,7 @@
       ],
       "reinf_enemy": [
         "More warm metal drops out of jump. Fresh cores in our feeding ground.",
-        "Another enemy hull. Shift a flank brood toward the fresh heat."
+        "Another enemy hull. Shift a flank bio-ship toward the fresh heat."
       ],
       "reinf_ally": [
         "A friendly hull breaks cover. Close the ring on that warm flank.",
@@ -609,12 +609,12 @@
         "An intact capture. Seal their internal corridors and bring their batteries into our firing net."
       ],
       "ram_kill": [
-        "Brute impact shattered their frame. Crude work, yet decisive; inspect our bow prism for fractures.",
+        "Brute impact shattered their frame. Crude work, yet decisive. Inspect our bow prism for fractures.",
         "Their hull split cleanly on contact. Re-establish optical distance before the debris settles."
       ],
       "enemy_risen": [
         "An Eclipse frame is reassembling from its own slag. Focus beam fire before its swarms finish!",
-        "Their dead vessel rises again. Burn straight through its archive core this time."
+        "Their dead vessel rises again. Burn straight through its archive stamp this time."
       ],
       "enemy_cmd_warn": [
         "Command surge building on their flagship. Shift prism angles and prepare to absorb the stroke.",
@@ -630,7 +630,7 @@
       ],
       "reinf_ally": [
         "An allied patrol has joined our alignment. Share targeting telemetry and tighten the net.",
-        "Friendly hull arriving on our flank. Welcome support; let them cover the outer arc."
+        "Friendly hull arriving on our flank. Welcome support. Let them cover the outer arc."
       ],
       "flare": [
         "A stellar flare has stripped every shield on the board. Rely on evasion and clean range until it passes.",
@@ -647,7 +647,7 @@
         "Prize captured intact. Redirect its mounts against its former companions."
       ],
       "ram_kill": [
-        "Target hull collapsed under impact. Forward sunshade plates held; resume formation.",
+        "Target hull collapsed under impact. Forward sunshade plates held. Resume formation.",
         "Direct ram extinguished their reactor. Repair swarms will polish the bow after the lane clears."
       ],
       "enemy_risen": [
@@ -659,24 +659,24 @@
         "Enemy commander preparing a concentrated strike. Adjust formation spacing before next round."
       ],
       "enemy_flee": [
-        "One short-lived crew chose survival over duty and jumped clear. Focus on the remaining hulls.",
-        "Hostile morale slipping; one ship exited the lane. Press steadily forward."
+        "One enemy crew chose survival over duty and jumped clear. Focus on the remaining hulls.",
+        "Hostile morale slipping as one ship exited the lane. Press steadily forward."
       ],
       "reinf_enemy": [
         "Fresh enemy signature clearing jump on the far side. Recalculate firing arcs without breaking stride.",
-        "Hostile reinforcements arriving. More delay, nothing more; adjust target sequence."
+        "Hostile reinforcements arriving. More delay, nothing more. Adjust target sequence."
       ],
       "reinf_ally": [
         "Allied patrol vessel exiting jump on our side. Synchronize targeting clocks and advance.",
         "A garrison frame joins the column. Assign them to screen our outer flank."
       ],
       "flare": [
-        "Solar flare has collapsed every energy screen on the grid. Our armor endures without them; press the attack.",
+        "Solar flare has collapsed every energy screen on the grid. Our armor endures without them. Press the attack.",
         "Shield grids offline across both fleets. Punish their bare hulls before the radiation clears."
       ],
       "deadstar": [
         "Ardent's collapsed gravity well bends every burn here. Ride its outer slingshot and stay off the rim.",
-        "Tidal shear ahead. Even our sunshade plates fracture on that inner ring; keep disciplined orbits."
+        "Tidal shear ahead. Even our sunshade plates fracture on that inner ring. Keep disciplined orbits."
       ]
     }
   },
@@ -714,12 +714,12 @@
       "dark": "Few beacons still burn along these lanes. Keep our inlays dimmed until we choose the firing angle.",
       "wreck": "Old war debris crowds these orbits. Read the reflections carefully before committing our ships.",
       "war": "Contested space ahead. Expect reinforcements to drop into ongoing clashes with little warning.",
-      "scarce": "Sparse depots along this crossing. Preserve every hull; replacements will not come easily here."
+      "scarce": "Sparse depots along this crossing. Preserve every hull. Replacements will not come easily here."
     },
     "deathless": {
-      "ion": "Ion storms sweep this corridor. Our sunshade plates ignore the static; keep targeting clocks synchronized.",
+      "ion": "Ion storms sweep this corridor. Our sunshade plates ignore the static. Keep targeting clocks synchronized.",
       "dark": "Unlit sector ahead, quiet as the long centuries. Proceed on inertial plots and hold formation.",
-      "wreck": "Shattered hulks drift across every lane here. Remnants of earlier wars; steer clear and use their shadow.",
+      "wreck": "Shattered hulks drift across every lane here. Remnants of earlier wars. Steer clear and use their shadow.",
       "war": "Open fighting fills this sector. Anticipate reinforcement jumps during engagements and hold reserve power.",
       "scarce": "Depleted logistics throughout this region. Avoid needless frame loss while repair berths remain thin."
     }

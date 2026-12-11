@@ -42,6 +42,7 @@ KEYS = ('normal', 'albedo', 'rough')
 # same detail at any bake resolution. Nov 20: the same round 10 paint measured 0.063 albedo contrast at the cloud's 1024
 # bake and 0.021 at the PC's 4096, because a few texels of a 4096 atlas are a quarter of the skin a 1024 one covers.
 REF = 1024
+FLOOR_MISS = 'MEASURED FLOOR MISS:'   # its own line, only for a measured ship under a floor (5_paint_bake.bat RECIPE_DETAIL_PILOT)
 VERDICT = re.compile(r'^(PASS detail check|detail check FAIL|OPT-OUT detail check)\b', re.M)
 
 
@@ -344,9 +345,15 @@ def main(job, cell, ship_json, masks=None):
             ', '.join(low), ship.get('faction') or 'default', line)
     else:
         verdict, msg = 'PASS', 'PASS detail check: ' + line
-    rec.update(low=low, verdict=verdict, line=msg)
+    # Issue 3124 run 2 (Artoo on PR 3143): a pilot may go on past a true floor miss only, never past a check that could not
+    # measure (unreadable json, a missing map, no skin, a bad opt-out), which uses the same FAIL prefix. So a measured miss
+    # also prints its own marker line, which is not a verdict line (VERDICT does not match it).
+    floor_miss = verdict == 'FAIL' and not problem and m is not None and bool(low)
+    rec.update(low=low, verdict=verdict, line=msg, floor_miss=floor_miss)
     with open(os.path.join(job, 'detail_check.json'), 'w', encoding='utf-8') as f:
         json.dump(rec, f, indent=1)
+    if floor_miss:
+        print(FLOOR_MISS + ' ' + ', '.join(low))
     print(msg)
     return 1 if verdict == 'FAIL' else 0
 

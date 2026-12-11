@@ -166,9 +166,10 @@ def build(K):
     K.mark('rails', 'rail', ['facet', 'step', 'strip'])
     grid = [XF - 0.15 - 0.5 * i for i in range(21)]
     grid = [x for x in grid if x >= XA + 0.05 and not (2.2 < x < 2.45) and not (-2.35 < x < -2.15)] + [XA + 0.05]
-    plate_jobs.append(('deck', [ring(x) for x in grid], dict(faces=[0, 17, 2, 15], inv='deck_panels')))
-    plate_jobs.append(('flank', [ring(x) for x in grid], dict(faces=[4, 13, 6, 11], inv='flank_panels')))
-    plate_jobs.append(('belly', [ring(x) for x in grid], dict(faces=[8, 9], inv='belly_panels')))
+    # Issue 3124 (R540, R526, R551): clip each module to the hull skin, as the Dominion H10 does.
+    plate_jobs.append(('deck', [ring(x) for x in grid], dict(faces=[0, 17, 2, 15], inv='deck_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('flank', [ring(x) for x in grid], dict(faces=[4, 13, 6, 11], inv='flank_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('belly', [ring(x) for x in grid], dict(faces=[8, 9], inv='belly_panels', skin_mesh=hull.data)))
     # the well's end walls: a trim lip on each
     for i, (x0, x1) in enumerate(((2.3, 2.38), (-2.32, -2.24))):
         K.box('O2_welllip_%d' % i, x0, x1, -1.0, 1.0, 0.6, 0.66, 'htrim', grp='hull')
@@ -233,8 +234,9 @@ def build(K):
     for x, k in ((4.2, 0.0), (3.9, 1.0), (2.6, 1.0), (0.4, 1.0), (-1.8, 1.0), (-3.9, 1.0), (-4.3, 0.0)):
         zb = belly_z(x); bw = st_at(x)[7] - 0.3
         belly.append([(x, bw, zb + 0.015), (x, bw - 0.06 * k, zb - 0.06 * k), (x, -bw + 0.06 * k, zb - 0.06 * k), (x, -bw, zb + 0.015)])
-    K.mass('Belly armour step', K.loft_rings('O2_belly', belly, 'hgrey2'), 'recessed grey', note='a second plate under the holds')
-    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False)))
+    belly_skin = K.loft_rings('O2_belly', belly, 'hgrey2')
+    K.mass('Belly armour step', belly_skin, 'recessed grey', note='a second plate under the holds')
+    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False, skin_mesh=belly_skin.data)))
 
     # ---------------- fittings ----------------
     for side in (1, -1):
@@ -353,11 +355,13 @@ def build(K):
     K.inside.append(dict(kind='note', name='insides', note='Full interiors (R215), hidden until a piece breaks: white corridors, blue emergency light, the bridge, the holds of identical sealed crates, the reactor, the engine room. Each loaded cargo module breaks off as its own piece; the hull breaks in modules at the bands (factions.md).'))
     K.point('core', 'hp_core', (-3.1, 0, 0.15))
     # four breach anchors on the module joints (transport base 4, Hegemony +0; HARDPOINTS.md), port and starboard alternating
-    for i, (x, sec, side) in enumerate(((2.42, 'prow', 1), (0.0, 'mid', -1), (0.0, 'mid', 1), (-2.42, 'eng', -1))):
+    # Issue 3124: the port mid anchor sits 0.6 aft of the starboard one. The export keeps anchors 0.05 ship lengths apart in
+    # x and z whatever their side, so two at (0.0, same height) could not both be placed and the export stopped (main too).
+    for i, (x, sec, side) in enumerate(((2.42, 'prow', 1), (0.0, 'mid', -1), (-0.6, 'mid', 1), (-2.42, 'eng', -1))):
         h = half_ring(x); y, z = h[5][0], (h[5][1] + h[6][1]) / 2 + 0.12
         K.point('breach', 'hp_breach_%d' % i, (x, side * (y + 0.06), z), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (XF + 0.25, side * 0.72, 0.0), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, (-1.2, side * (st_at(-1.2)[1] + 0.05), -0.12), side='port' if side > 0 else 'stbd')
 
     for m_ in getattr(HP, 'METALLIC', ()):
@@ -370,10 +374,11 @@ def build(K):
             return True   # the well floor and walls: the modules stand there
         return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True))
+        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True),
+                                    skin_mesh=spec.get('skin_mesh'))
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('O2_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                K._obj('O2_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
         K.built.append(dict(id='O2_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 

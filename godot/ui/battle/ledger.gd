@@ -854,7 +854,7 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 	if bearing <= 0:
 		return _paragraph(x, y + px(61), plain(str(target.get("line", ""))), w, 3)
 	var yy := y + px(58)
-	var ow := _text(x, yy, "%d%%" % int(target.get("hit", 0)), f_num, 34, EMBER, "focus")
+	var ow := _text(x, yy, odds_text(target), f_num, 34, EMBER, "focus")
 	var shield := int(target.get("exp_shields", 0))
 	var hull := int(target.get("exp_hull", 0))
 	var summary := "About %d damage" % (shield + hull)
@@ -893,10 +893,7 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 			by += px(23)
 		else:
 			by = yy + px(68 if not inline else 40)
-	var gun := str(target.get("gun", ""))
-	var tip := "%d%% to hit%s." % [int(target.get("hit", 0)), " with " + gun if gun != "" else ""]
-	if bearing > 1:
-		tip += " Damage is for all %d bearing guns." % bearing
+	var tip := odds_tip(target)
 	_hit(Rect2(x, yy, w, by - yy), "", null, tip + "\n" + _target_tip() + ("\n" + _called_tip(called) if cost_inline else ""))
 	if not opts.is_empty() and not cost_inline:
 		var picked := str(called.get("sec", ""))
@@ -1366,3 +1363,22 @@ func _gui_input(e: InputEvent) -> void:
 				mark()
 			else:
 				act.emit(h.act, h.arg)
+
+
+# Issue 3111 run 2 (Dec 5 verified list item 10): the big number beside the volley's total damage covers every bearing gun,
+# so with guns at different odds it shows their range ("53-82%"), and the tip lists each gun's own chance.
+static func odds_text(target: Dictionary) -> String:
+	var hi := int(target.get("hit", 0))
+	var lo := int(target.get("hit_lo", hi))
+	return "%d%%" % hi if lo >= hi or int(target.get("bearing", 0)) <= 1 else "%d-%d%%" % [lo, hi]
+
+
+static func odds_tip(target: Dictionary) -> String:
+	var bearing := int(target.get("bearing", 0))
+	var gun := str(target.get("gun", ""))
+	if bearing <= 1:
+		return "%d%% to hit%s." % [int(target.get("hit", 0)), " with " + gun if gun != "" else ""]
+	var bits: Array = []
+	for g in target.get("per_gun", []):
+		bits.append("%s %d%%" % [str(g[0]), int(g[1])])
+	return "To hit: %s. Damage is the expected total of all %d bearing guns." % [", ".join(bits), bearing]

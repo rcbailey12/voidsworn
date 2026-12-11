@@ -796,7 +796,7 @@ Set: Ryan, Oct 24 (R216).
 pinpoints in a 45-degree battle frame (about 96% fewer than the Nov 22 sky; Ryan picked 400 over 1,200, R421), faint stars gathered along a tilted galactic band,
 a steep brightness curve so only a few hero stars gleam, and opaque dark dust lanes (`star_floor = 0.0`; the `VS_STAR_FLOOR`
 override stays for tuning sheets) that black out the stars behind them. No mustard fog and no purple Eclipse nebula (10.9).
-Every battle sky shows the distant Hollow Sun changing across campaign stages 1 to 3, paired with the P1 spiral galaxy and ST-B stars (R512, R517).
+Every battle sky shows the distant Hollow Sun changing across campaign stages 1 to 3, paired with ST-B stars (R512, R517) and a seeded 5-plate galaxy choice (`p1_galaxy`, `p2_sombrero`, `p3_barred`, `p4_elliptical`, `p5_dwarf`; Ryan, Dec 10 2026, issue #3635). Battle skies (`world.gd` via `SKY.galaxy_plate_for_seed`) and campaign map skies (`SKY.campaign_map_sky_composition`) select deterministically per battle/map seed across quality tiers (`512` on Low, `1024` on Medium, `2048` on High/Ultra/Max, lossless mipmapped imports with zero outer-ring leakage, issue #3120), while fixed `P1` preview callers, the Shipyard Bay (`build_bay_sky`), and Sector II `"world"` campaign maps (omitted galaxy so the planet remains the landmark) remain unchanged.
 Keep nebula and storm layers on the board. Build the Sun from the live core, disc and lens look and the galaxy from a high-resolution master.
 Before stage wiring, Neon and Muse review a Forward+ sheet at camera 170, camera 26 and in a 4K close crop. Ryan signs off on both hero assets (`contrib/codex/plans/sky_r512_design_1201.md`, Quality bar).
 Planets, rocks, comets, stations and hulks are lifted to one bar across every region: the 8K rocky planet maps (godot/world/rocks/r01) and all
@@ -810,7 +810,7 @@ as white static behind ships, hexes and arcs; Ryan approved Option A on all four
 
 ## 11. Story, names and the campaign
 
-11.1 **The lore is lore_bible_r8.md; display names follow it and rename_map_final.md; ids never change.** Why: saves, sims and
+11.1 **The lore is lore_bible_r9.md (superseding lore_bible_r8.md, issue 3616), display names follow it and rename_map_final.md, and ids never change.** Why: saves, sims and
 parity hashes stay untouched (lore_roles brief). Set: Ryan, Oct 27 (R59). Ids: R59a, R59b, R44b, agents-22, lore-01.
 
 11.2 **Science fiction, not fantasy: nothing that echoes Warhammer 40k in names, motifs or look.** Why: he rejected two lore
@@ -840,10 +840,8 @@ retreat never completes the node or clears a Nemesis meeting. Why: an independen
 retreat skipped any non-boss fight for 10% hull and could lock out Nemesis-held service stops. This is a Godot rule (3.1).
 Set: Ryan (R381, issue 1480).
 
-11.9 **Chorus biomass pays for refits, upgrade tracks, rerolls and the late market, as credits do for other fleets.** Why:
-Chorus turns its whole purse and payouts into biomass, so credit-only shops starved it (audit F-13). Set: Ryan (R382,
-issue 1484). How: biomass pays when it covers the price, otherwise credits, one purse per purchase; a Chorus run still earns
-credits (repair stipends, ransoms, scrap, declined protocols), so biomass only would strand them (Board reading, Nov 22, PR 1627).
+11.9 **Chorus uses biomass only across the whole campaign (hull work, refits, upgrade tracks, protocol rerolls, events, prizes, and the late market), as credits do for other fleets.** Why:
+Chorus turns its whole purse and payouts into biomass, so credit-only shops starved it (audit F-13, R382, issue 1484) and mixed credit leaks broke Chorus fiction (Ryan, Dec 10, issue 3627). How: Chorus shop and event checks always read and spend `bio` (never falling back to `credits`), all Chorus payouts route to `bio`, non-Chorus steel prize captures and crew ransoms are blocked, and legacy Chorus saves fold any stray `credits` into `bio` once on load.
 
 11.10 **Overrunning the Nemesis flagship, a hunt target or a convoy transport by boarding counts as destroying it** for
 kills, loot and objectives. The hull does not join your fleet. Why: a capture broke Nemesis outcomes and hunt and intercept wins (audit F-01). Set: Ryan

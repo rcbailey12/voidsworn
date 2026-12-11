@@ -12,6 +12,13 @@ INVENTORY = [
          note='the picture draws seven (one stern arc, starboard); the build has the matching port one'),
     dict(id='arc_plates', job='armour over the arcs', type='plate', what='plates over the arcs\' upper faces and outer walls', count=1, cells=['bow/top', 'mid/top', 'stern/top'],
          reads='chamfered slabs with steps and fasteners', src='picture'),
+    # FS-deathless (issue 2916 run 3; Ryan Dec 5 2026 01:52 UTC "Build those three"): the identity supplement, designed
+    dict(id='fs_glass', job='FS-deathless: smoked glass in the arcs\' lower band and a faint violet edge light along it, the fine layer of the Eclipse finish (Ryan Dec 5 2026)', type='belt',
+         what='a dark glossy glass inlay between violet-metal lips along each arc\'s outer wall, a hairline violet edge light on its upper lip', count=1,
+         cells=['bow/side', 'mid/side', 'stern/side'], reads='a glass band between two lips', src='designed'),
+    dict(id='fs_ports', job='FS-deathless: violet port rows seen through the smoked glass, so the ring reads crewed and gives scale (Ryan Dec 5 2026)', type='lamp',
+         what='small round violet ports in a bezel, two under each clamp of the arcs\' outer walls, none near a breach anchor', count=1,
+         cells=['bow/side', 'mid/side', 'stern/side'], reads='a bezel and a violet lens', src='designed'),
     dict(id='struts', job='carry the arcs to the spine (R207: every arc structurally joined)', type='strut', what='truss struts from the spine to the arcs (four in the picture; every arc gets its own, R207)', count=8,
          cells=['bow/top', 'mid/top', 'stern/top'], reads='two rails, a zigzag web, end lugs', src='picture',
          note='the picture shows four struts; the arcs it leaves floating get theirs (R207)'),

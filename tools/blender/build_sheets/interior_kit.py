@@ -36,6 +36,9 @@ MARGIN = 0.006        # of the ship's length: the closest a point added outside 
 SEG = 0.03            # of the ship's length: the longest segment of a long piece (death seam tearing)
 CHORUS_ORGANS = ('organ', 'gut', 'gland', 'brood', 'vat', 'ganglion')
 THIN_KINDS = ('hemerg',)   # light strips the sheet builds as rooms: nothing to furnish
+# Open bays are opt-in by ship. Future machine or optical kits supply their
+# own layout; an unlisted faction never inherits Sunward crew spaces.
+OPEN_BAYS = {('voidsworn', 'voidsworn_S10'): 'VIGIL'}
 
 
 class Mesh:
@@ -140,7 +143,7 @@ def path_tube(pts, r, n=6):
 
 # ------------------------------------------------------------------------------------------------------------ the pass
 class Dresser:
-    def __init__(self, K, faction):
+    def __init__(self, K, faction, profile=None):
         self.K = K; self.fac = faction; self.L = K.length
         self.seg = SEG * K.length; self.margin = MARGIN * K.length
         self.kept = 0; self.dropped = 0; self.added = {}; self.why = {}; self.room_box = None
@@ -149,6 +152,7 @@ class Dresser:
         self.glass = faction == 'ithar'
         self.nr = 6 if self.glass else 16
         self.crys = None
+        self.profile = profile
         if self.glass:
             _gw_zones()
         self.tree = self._outer_tree()
@@ -219,6 +223,122 @@ class Dresser:
         finally:
             self.room_box = None
 
+    def open_room(self, ob, profile, habitable):
+        """Turn the sheet's solid room envelope into framed, open geometry."""
+        lo, hi = bounds(ob)
+        self.room_box = (lo, hi)
+        d = hi - lo
+        c = (hi + lo) / 2
+        frames, panels, cables, lamps = Mesh(), Mesh(), Mesh(), Mesh()
+        t = min(d.y, d.z) * profile['plate']
+        r = min(d.y, d.z) * profile['rib']
+        def member(out, at, half, seg=None):
+            v, f = box(at, half, seg)
+            if max(range(3), key=half.__getitem__) == 1:
+                f = [face[::-1] for face in f]
+            self.piece(out, (v, f))
+
+        # Each shell member sits inside the original envelope. Stagger the
+        # plate joins against the frames, and leave the room mouths open.
+        bays = max(1, math.ceil(d.x / (self.seg * 1.6)))
+        dx = d.x / bays
+        for i in range(bays):
+            x = lo.x + (i + 0.5) * dx
+            reach = dx * 0.5 - min(t * 0.2, dx * 0.05)
+            has_frame = i in (0, bays - 1) or i % 3 == 1
+            head = lo.z + d.z * profile['hatch_height']
+            if habitable:
+                for z in (lo.z + t, hi.z - t):
+                    member(panels, (x, c.y, z), (reach, d.y * 0.5 - t, t), self.seg)
+                for side in (-1, 1):
+                    y = c.y + side * (d.y * 0.5 - 2 * t)
+                    # Keep the sill and lintel at inspection bays. A wound
+                    # through the flank can see between them into the room.
+                    if i % 3 == 1:
+                        member(panels, (x, y, c.z), (reach * 0.97, t * 0.92, d.z * 0.5 - 1.8 * t), self.seg)
+                    else:
+                        for z in (lo.z + 3 * t, hi.z - 3 * t):
+                            member(panels, (x, y, z), (reach * 0.97, t * 0.92, 1.2 * t), self.seg)
+                if i % 2 == 0:
+                    z = head + 0.3 * t if has_frame else hi.z - 1.72 * t
+                    self.fixture(frames, lamps, (x, c.y, z), (1, 0, 0), (0, 0, -1),
+                                 min(dx * 0.37, 4.5 * t), 1.65 * t, 1.05 * t)
+                # Issue 2966 r10 (Neon look r9: still no lamp in any pilot frame). A replay of the pilot rows traced
+                # it: 640 of the 650 lens faces survive the cut and sit inside the frame, but only one lamp's faces are
+                # not hidden behind decks and walls, because the break shows the side walls, their sills and lintels
+                # and the bulkhead faces, and the lamps hung under the ceilings and high on odd lintels. Every bay
+                # now carries a lamp on each side wall where the cameras look in: a big sconce at mid wall on an
+                # inspection bay (tilted up into the room), else one on the lintel or the sill, alternating.
+                for side in (-1, 1):
+                    y = c.y + side * (d.y * 0.5 - 2.92 * t)
+                    if i % 3 == 1:
+                        self.fixture(frames, lamps, (x, y, c.z + 0.08 * d.z), (1, 0, 0),
+                                     Vector((0, -side, 0.42)).normalized(), min(dx * 0.36, 5.5 * t), 2.2 * t, 1.2 * t)
+                    elif (i + (side > 0)) % 2:
+                        self.fixture(frames, lamps, (x, y, hi.z - 3 * t), (1, 0, 0), (0, -side, 0),
+                                     min(dx * 0.36, 5.0 * t), 1.15 * t, 1.0 * t)
+                    else:
+                        self.fixture(frames, lamps, (x, y, lo.z + 3 * t), (1, 0, 0),
+                                     Vector((0, -side, 0.3)).normalized(), min(dx * 0.36, 5.0 * t), 1.15 * t, 1.0 * t)
+            if has_frame:
+                # A bulkhead has an actual hatch throat. The crosspiece and
+                # two cheeks are thick enough to cast distinct shadows.
+                throat = d.y * profile['hatch_width'] * 0.5
+                for side in (-1, 1):
+                    width = (d.y * 0.5 - throat - t) * (1.0 if habitable else 0.42)
+                    y = c.y + side * (throat + width * 0.5)
+                    member(frames, (x, y, (head + lo.z) * 0.5 + 1.3 * t),
+                           (r, width * 0.45, (head - lo.z) * 0.5 - 0.7 * t))
+                    if habitable:
+                        # Issue 2966 r10: a bulkhead faces along the ship, so a break across the hull looks straight
+                        # at it. A lamp on each face of each cheek, upright, at shoulder height.
+                        for f in (-1, 1):
+                            self.fixture(frames, lamps, (x + f * r, y, lo.z + (head - lo.z) * 0.58), (0, 0, 1), (f, 0, 0),
+                                         min((head - lo.z) * 0.16, 3.4 * t), min(width * 0.16, 1.3 * t), 1.0 * t)
+                member(frames, (x, c.y, (head + hi.z) * 0.5 - t),
+                       (r * 0.85, d.y * 0.5 - 1.35 * t, (hi.z - head) * 0.5 - 1.2 * t))
+        # Services run down the upper corners, not across the walkway. The
+        # doglegs carry the loom down to its junction box at each end.
+        for side in profile['risers']:
+            for k in range(profile['cable_count']):
+                y = c.y + side * d.y + (k - 1) * t * 1.6
+                z = hi.z - (2.8 + k * 0.55) * t
+                pts = [(lo.x + (i + 0.5) * dx, y, z) for i in range(bays)]
+                pts = [(lo.x + dx * 0.16, y, z - 4 * t), *pts,
+                       (hi.x - dx * 0.16, y, z - 4 * t)]
+                self.piece(cables, path_tube(pts, t * 0.43), True)
+        self.room_box = None
+        self.emit(ob, panels, profile['panel'])
+        self.emit(ob, frames, profile['frame'])
+        self.emit(ob, cables, profile['hardware'])
+        self.emit(ob, lamps, profile['lamp'])
+
+    def fixture(self, housing, glass, centre, length_axis, facing, hx, hy, depth):
+        """One iron bezel with a recessed lens. The only emissive face sits inside the opening."""
+        c, u, n = map(Vector, (centre, length_axis, facing))
+        v = n.cross(u)
+        corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+
+        def loop(x, y, z):
+            return [c + u * (a * x) + v * (b * y) + n * z for a, b in corners]
+
+        verts = loop(hx, hy, 0) + loop(hx * 0.91, hy * 0.9, depth)
+        verts += loop(hx * 0.76, hy * 0.62, depth) + loop(hx * 0.73, hy * 0.56, depth * 0.47)
+        faces = [(3, 2, 1, 0)]
+        for k in (0, 4, 8):
+            for i in range(4):
+                j = (i + 1) % 4
+                faces.append((k + i, k + j, k + 4 + j, k + 4 + i))
+        if self.piece(housing, (verts, faces)):
+            # Issue 2966 r8 (Neon look r7, FIX FIRST 3): a lens set flat at the top of the recess faced only straight
+            # down out of its bezel, so the battle cameras (26 and 60, looking in from above and the side) never saw it.
+            # The lens is now a shallow block that stands proud of the bezel's lip: its sides show from any angle into
+            # the bay, its face still points out of the fixture.
+            # Issue 2966 r10: the lens fills its recess (was 0.62 by 0.46 of the bezel), so more of each lamp is light.
+            lens = loop(hx * 0.71, hy * 0.53, depth * 0.47) + loop(hx * 0.71, hy * 0.53, depth * 1.22)
+            sides = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
+            self.piece(glass, (lens, sides + [(4, 5, 6, 7)]))
+
     def _room(self, ob, kind):
         lo, hi = bounds(ob)
         self.room_box = (lo.copy(), hi.copy())
@@ -250,7 +370,8 @@ class Dresser:
     def _furnish(self, ob, kind, lo, hi, frame_mat, mach, furn, glow):
         if kind in ('core', 'ecore'):
             self.reactor(lo, hi, mach, glow)
-            made = self.emit(ob, mach, 'machinery'); self.emit(ob, glow, kind)
+            made = self.emit(ob, mach, 'machinery')
+            self.emit(ob, glow, self.profile['core_lens'] if self.profile else kind)
             if made is not None and glow.F:
                 # the core's light now shows through the vessel's slits (and the vessel when it breaks open); the room around it
                 # stops glowing all over, which washed the whole compartment out to white in the cutaway
@@ -276,9 +397,23 @@ class Dresser:
         a = c.copy(); a[ax] -= Lh; b = c.copy(); b[ax] += Lh
         e = Vector((0, 0, 0)); e[ax] = 1
         ia = a + e * (0.12 * Lh); ib = b - e * (0.12 * Lh)
-        self.piece(mach, tube(ia, ib, r, self.nr, self.seg), not self.glass)
-        self.piece(mach, tube(a, ia, 0.6 * r, self.nr, None, True, r), not self.glass)    # domed ends (frustums)
-        self.piece(mach, tube(ib, b, r, self.nr, None, True, 0.6 * r), not self.glass)
+        if self.profile:
+            # Join the domed ends to the barrel without buried, coincident caps.
+            m = max(1, math.ceil((ib - ia).length / self.seg))
+            stations = [(a, 0.6 * r), *((ia.lerp(ib, k / m), r) for k in range(m + 1)), (b, 0.6 * r)]
+            side = e.orthogonal().normalized()
+            up = e.cross(side)
+            n = self.nr
+            verts = [p + rr * (side * math.cos(math.tau * j / n) + up * math.sin(math.tau * j / n))
+                     for p, rr in stations for j in range(n)]
+            faces = [(k * n + j, k * n + (j + 1) % n, (k + 1) * n + (j + 1) % n, (k + 1) * n + j)
+                     for k in range(len(stations) - 1) for j in range(n)]
+            faces.extend((tuple(range(n - 1, -1, -1)), tuple(range(len(verts) - n, len(verts)))))
+            self.piece(mach, (verts, faces), True)
+        else:
+            self.piece(mach, tube(ia, ib, r, self.nr, self.seg), not self.glass)
+            self.piece(mach, tube(a, ia, 0.6 * r, self.nr, None, True, r), not self.glass)
+            self.piece(mach, tube(ib, b, r, self.nr, None, True, 0.6 * r), not self.glass)
         nr = 4
         for k in range(nr):
             p = ia + (ib - ia) * ((k + 0.5) / nr)
@@ -291,6 +426,10 @@ class Dresser:
             p0 = ia + (ib - ia) * ((k + 0.5) / nr) + e * (0.05 * Lh); p1 = ia + (ib - ia) * ((k + 1.5) / nr) - e * (0.05 * Lh)
             for j in range(4):
                 ang = j * math.pi / 2; nrm = u * math.cos(ang) + v * math.sin(ang); tg = nrm.cross(e)
+                if self.profile:
+                    self.fixture(mach, glow, (p0 + p1) / 2 + nrm * (0.99 * r), e, nrm,
+                                 (p1 - p0).length * 0.43, 0.13 * r, 0.09 * r)
+                    continue
                 cc = (p0 + p1) / 2 + nrm * (0.985 * r)
                 V = [cc + e * s1 * ((p1 - p0).length / 2) + tg * s2 * 0.07 * r + nrm * s3 * 0.03 * r
                      for s1 in (-1, 1) for s2 in (-1, 1) for s3 in (-1, 1)]
@@ -460,7 +599,7 @@ class Dresser:
             ys = [lo.y + dims.y * j / 40 for j in range(41)]
             hit = [y for y in ys if at(x, y)]
             edges.append((x, min(hit), max(hit)) if hit else (x, None, None))
-        def run(yfun, tag):
+        def run(yfun):
             seg = []
             for (x, ya, yb) in edges:
                 y = yfun(ya, yb) if ya is not None else None
@@ -468,15 +607,21 @@ class Dresser:
                 if h and at(x, y - w) and at(x, y + w):
                     seg.append((x, y, h[1]))
                 else:
-                    self._beam(out, seg, w, depth); seg = []
-            self._beam(out, seg, w, depth)
+                    beam(out, seg, w, depth); seg = []
+            beam(out, seg, w, depth)
         cy = (lo.y + hi.y) / 2
-        run(lambda a, b: cy, 'keel')
-        run(lambda a, b: a + 0.33 * (b - a), 'stbd')
-        run(lambda a, b: a + 0.67 * (b - a), 'port')
-        run(lambda a, b: a + 3.5 * w, 'stbd edge')           # the edge flanges, held in from the edge (a flange at the very edge
-        # tore past its piece's broken hull on A16's castle deck)
-        run(lambda a, b: b - 3.5 * w, 'port edge')
+        beam = self._deck_stringer if self.profile else self._beam
+        if self.profile:
+            # Load paths are spaced across the tapered deck. A narrow station
+            # gets only the middle runner, so the flanges never sit in each other.
+            for fraction in (0.15, 0.33, 0.5, 0.67, 0.85):
+                run(lambda a, b: a + fraction * (b - a) if b - a > 13 * w or fraction == 0.5 else None)
+        else:
+            run(lambda a, b: cy)
+            run(lambda a, b: a + 0.33 * (b - a))
+            run(lambda a, b: a + 0.67 * (b - a))
+            run(lambda a, b: a + 3.5 * w)
+            run(lambda a, b: b - 3.5 * w)
         step = max(1, int(round(nx / max(2, dims.x / (0.05 * self.L)))))
         for i in range(step // 2, nx, step):                    # transverse beams
             x, ya, yb = edges[i]
@@ -485,8 +630,27 @@ class Dresser:
             h = at(x, (ya + yb) / 2)
             if not h:
                 continue
-            self.piece(out, box((x, (ya + yb) / 2, h[1] - 0.7 * depth / 2), (w * 0.8, (yb - ya) / 2 - 2.2 * w, 0.7 * depth / 2), self.seg))
+            seat = depth * 0.035 if self.profile else 0.0
+            half = (w * 0.8, (yb - ya) / 2 - 2.2 * w, 0.7 * depth / 2)
+            verts, faces = box((x, (ya + yb) / 2, h[1] + seat - half[2]), half, self.seg)
+            if self.profile and max(range(3), key=half.__getitem__) == 1:
+                faces = [f[::-1] for f in faces]
+            self.piece(out, (verts, faces))
         self.emit(ob, out, 'frame')
+
+    def _deck_stringer(self, out, stations, w, depth):
+        """Extrude one web and flange with no shared end caps or flush web/flange faces."""
+        if len(stations) < 2:
+            return
+        top, fillet, bottom = depth * 0.075, -depth + w * 0.4, -depth
+        section = ((-w, bottom), (w, bottom), (w, fillet), (0.3 * w, fillet),
+                   (0.3 * w, top), (-0.3 * w, top), (-0.3 * w, fillet), (-w, fillet))
+        n = len(section)
+        verts = [(x, y + sy, z + sz) for x, y, z in stations for sy, sz in section]
+        faces = [(k * n + i, k * n + (i + 1) % n, (k + 1) * n + (i + 1) % n, (k + 1) * n + i)
+                 for k in range(len(stations) - 1) for i in range(n)]
+        faces.extend((tuple(range(n - 1, -1, -1)), tuple(range(len(verts) - n, len(verts)))))
+        self.piece(out, (verts, faces))
 
     def _beam(self, out, seg, w, depth):
         """a girder under the deck through the stations of seg ((x, y, deck bottom z)), its top on the deck's bottom; an I section
@@ -531,7 +695,10 @@ class Dresser:
             for i in range(n):
                 j = (i + 1) % n
                 F += [(2 * n + i, 2 * n + j, 3 * n + j, 3 * n + i), (i, j, 2 * n + j, 2 * n + i), (n + i, 3 * n + i, 3 * n + j, n + j)]
-            self.piece(out, (V, F))
+            if not self.profile:
+                self.piece(out, (V, F))
+            # The Vigil's sheet already builds a closed outer collar. Only
+            # its inset hatch bracing is added here, not a second ring over it.
             # two stanchions, a cross beam and the framed pass-through arch, proud of the plate
             xm = xc + side * (t / 2 + tc / 2)
             def zspan(y):
@@ -545,14 +712,14 @@ class Dresser:
             for s in (-1, 1):
                 y = cen.x + s * 0.42 * hy; zz = zspan(y)
                 if zz:
-                    self.piece(out, box((xm, y, (zz[0] + zz[1]) / 2), (tc / 2, 0.35 * cw, (zz[1] - zz[0]) / 2 - 0.2 * cw)))
+                    self.piece(out, box((xm, y, (zz[0] + zz[1]) / 2), (tc * (0.44 if self.profile else 0.5), 0.35 * cw, (zz[1] - zz[0]) / 2 - 0.2 * cw)))
             zz = zspan(cen.x)
             if zz:
                 zb = zz[0]; ah = 0.5 * (zz[1] - zz[0]); aw = 0.24 * hy
-                self.piece(out, box((xm, cen.x, zb + 0.62 * (zz[1] - zz[0])), (tc / 2, 0.42 * hy, 0.3 * cw)))      # cross beam
+                self.piece(out, box((xm, cen.x, zb + 0.62 * (zz[1] - zz[0])), (tc * (0.37 if self.profile else 0.5), 0.42 * hy, 0.3 * cw)))      # cross beam
                 for s in (-1, 1):
                     self.piece(out, box((xm, cen.x + s * aw, zb + ah / 2), (tc / 2 * 1.3, 0.25 * cw, ah / 2)))    # arch posts
-                self.piece(out, box((xm, cen.x, zb + ah), (tc / 2 * 1.3, aw + 0.25 * cw, 0.25 * cw)))              # lintel
+                self.piece(out, box((xm, cen.x, zb + ah), (tc * (0.53 if self.profile else 0.65), aw + 0.25 * cw, 0.25 * cw)))              # lintel
         self.emit(ob, out, 'frame')
 
     # ---------------------------------------------------------------------------------------------------- the Chorus
@@ -708,8 +875,17 @@ def faction_of(K, kit_name):
 def dress(K, kit_name):
     """the pass: add the modeled interior, then UVs and the V2 mark on every inside. Returns a summary for the sheet's INSIDE."""
     fac = faction_of(K, kit_name)
-    D = Dresser(K, fac)
     src = [ob for ob in list(K.cin.objects) if ob.type == 'MESH']
+    profile = None
+    layout = OPEN_BAYS.get((fac, K.code))
+    if layout:
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), '..', 'kits', fac, 'rooms.py')
+        spec = importlib.util.spec_from_file_location('faction_rooms', path)
+        rooms = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rooms)
+        profile = getattr(rooms, layout)
+    D = Dresser(K, fac, profile)
     skins = getattr(K, 'gw_skins', ())
     hoops = []
     for ob in src:
@@ -733,7 +909,13 @@ def dress(K, kit_name):
         elif m in CHORUS_ORGANS:
             D.organ(ob, m)
         elif m:
-            D.room(ob, m)
+            if not profile or ob.name not in profile['clear_passages']:
+                D.room(ob, m)
+            if profile and m not in THIN_KINDS:
+                D.open_room(ob, profile, m in profile['open_kinds'])
+                # The box was a volume marker. Keeping it would hide all
+                # the equipment and turn the breach back into a flat wall.
+                bpy.data.objects.remove(ob, do_unlink=True)
     if hoops:
         D.hoops(hoops)
     if skins:
@@ -743,10 +925,24 @@ def dress(K, kit_name):
         if bad or not count:
             raise ValueError(f'{K.code} rooms: {bad} of {count} inside parts past the inner skin')
     tile = TILE * K.length
+    version = VERSION + int(profile is not None)
+    skin_ratio = 0.0
+    if profile:
+        skin_ratio = next(m.thickness / K.length for o in K.coll.all_objects
+                          for m in o.modifiers if m.name == 'shell' and m.type == 'SOLIDIFY')
     for ob in K.cin.objects:
         if ob.type == 'MESH':
-            box_uv(ob, tile); ob['interior_kit'] = VERSION
-    summary = dict(version=VERSION, faction=fac, pieces=D.kept, dropped_outside=D.dropped, dropped_points=D.why, faces_by_material=D.added,
+            if profile and ob.data.materials and ob.data.materials[0].name in (profile['lamp'], profile['core_lens']):
+                uv = ob.data.uv_layers.new(name='UVMap').data
+                for face in ob.data.polygons:
+                    for i, j in enumerate(face.loop_indices):
+                        uv[j].uv = ((0, 0), (1, 0), (1, 1), (0, 1))[i]
+            else:
+                box_uv(ob, tile)
+            ob['interior_kit'] = version
+            if skin_ratio:
+                ob['wreck_skin_ratio'] = skin_ratio
+    summary = dict(version=version, faction=fac, pieces=D.kept, dropped_outside=D.dropped, dropped_points=D.why, faces_by_material=D.added,
                    tile=round(tile, 3))
     print('[interior_kit] %s' % summary)
     return summary

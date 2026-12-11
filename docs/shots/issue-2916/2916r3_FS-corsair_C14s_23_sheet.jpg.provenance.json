@@ -1,0 +1,38 @@
+{
+  "source_commit": "bdb3c4b692c87a57611a9215fcf602a3bee50373",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "2916r3_FS-corsair_C14s_23_sheet.jpg",
+  "date": "2026-12-07T17:13:59Z",
+  "sources": [
+    {
+      "source_commit": "bdb3c4b692c87a57611a9215fcf602a3bee50373",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "bc9aa9532cb40c7d16f172491653040a7088913da9368711536750608ae47f5e"
+  ],
+  "stamp_template_sha256": "3e3e7b9945b8569d3bb69cfab23ab4fcc78bdd5f9f89741eef391fb2fdac30ac",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3VMQHAIADAMEABBx/+fc5FOZYo6Ne5zx0AUFmvAwD4F+MBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AqQ9+2gED2aB9pAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "218bd3e194d15f2e5f2eeba77bbb2c28751b0cc6e6637c799dd9a69bb3e53c81"
+}

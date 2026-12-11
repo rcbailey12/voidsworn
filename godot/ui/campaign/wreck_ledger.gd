@@ -61,7 +61,7 @@ func availability(i: int) -> String:
 	var kinds: Array = options(i)
 	var words := []
 	if "mod" in kinds: words.append("Refit")
-	if "cred" in kinds: words.append("credits")
+	if "cred" in kinds: words.append(C.hullWord())
 	if "tow" in kinds: words.append("tow")
 	if words.size() == 1: return words[0].capitalize() + " only"
 	var text: String = ", ".join(PackedStringArray(words.slice(0, words.size() - 1))) + " or " + words.back()
@@ -109,7 +109,7 @@ func summary() -> String:
 	var w: Dictionary = wrecks[selected]; var y: Dictionary = w["yield"]
 	match pick:
 		"mod": return C.modName(y["mod"]) + " goes to the hold."
-		"cred": return "+" + C.numstr(y["cred"]) + " credits go to your fleet."
+		"cred": return ("+" + C.numstr(y["cred"]) + " biomass goes to your bio-fleet.") if C._is_chorus() else ("+" + C.numstr(y["cred"]) + " credits go to your fleet.")
 		"tow": return C.ship_with_article(str(w["name"]), true) + " joins your fleet at 35% hull."
 	return "Nothing to salvage."
 
@@ -179,7 +179,7 @@ func _cause(w: Dictionary) -> String:
 	cause = cause.substr(0, 1).to_upper() + cause.substr(1)
 	var bonus: int = C.wreck_credit_bonus(w.get("cause"))
 	if bonus > 0:
-		return "%s: no module or hull recovered, +%d%% credits." % [cause, bonus]
+		return "%s: no module or hull recovered, +%d%% %s." % [cause, bonus, C.hullWord()]
 	var by: String = " by " + C.ship_with_article(str(w["by"])) if C.jt(w.get("by")) else ""
 	return cause + by + "." + (" No refit recoverable." if y.get("mod") == null else "")
 
@@ -243,11 +243,12 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	row.add_child(ui.lbl("■" if on else "□", 17, ui.BONE, null, false))
 	var words := ui.vbox(1) as VBoxContainer
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	words.add_child(ui.lbl(PICK_WORDS[kind], 18, ui.BONE, ui.font_semi, false))
+	var pick_title: String = "Digest for biomass" if (kind == "cred" and C._is_chorus()) else PICK_WORDS[kind]
+	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))
 	var value := ""
 	match kind:
 		"mod": value = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"])
-		"cred": value = "+" + C.numstr(y["cred"]) + " credits"
+		"cred": value = "+" + C.numstr(y["cred"]) + " " + C.hullWord()
 		"tow": value = "Joins your fleet at 35% hull"
 	var small := ui.lbl(value, 17, ui.BONE2, null) as Label
 	small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

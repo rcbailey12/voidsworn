@@ -1,0 +1,99 @@
+{
+  "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+  "source_commit_date": "2026-12-04T01:36:31Z",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FI-chorus-C.jpg",
+  "date": "2026-12-04T12:24:52Z",
+  "sources": [
+    {
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_commit_date": "2026-12-04T01:36:31Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "installed in game"
+    },
+    {
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_commit_date": "2026-12-04T01:36:31Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "B21_11_finalists.png",
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:15:38Z",
+      "image_sha256": "0cf9b4b1971b1fdb14233167d2b7650f7aa1d2fdd6d5fc57dc9bafcd1d25d72e",
+      "sources": [
+        {
+          "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+          "source_commit_date": "2026-12-04T01:36:31Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "installed in game"
+        }
+      ],
+      "source_commit_date": "2026-12-04T01:36:31Z"
+    },
+    {
+      "picture_name": "B21_11_preview_anchors.png",
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T09:29:53Z",
+      "image_sha256": "5c02ecb77e2a4dc438f14bc38cd11a3d97b168b3962ee13abfb4b2578f7a46ff",
+      "sources": [
+        {
+          "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+          "source_commit_date": "2026-12-04T01:36:31Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "pre-merge capture"
+        }
+      ],
+      "source_commit_date": "2026-12-04T01:36:31Z"
+    }
+  ],
+  "stamp_box": [
+    0,
+    1205,
+    552,
+    1329
+  ],
+  "strip_size": [
+    552,
+    124
+  ],
+  "strip_sha256": [
+    "aa8f18ff3df8f11159098fc255faddbaaad03311c8cacfa61b0ed0602325222c"
+  ],
+  "stamp_template_sha256": "6f2652b11e8dc08d679d96ae8bc1c923149e257e34770777258ac1b3676f4ae3",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAAB8CAIAAADM79waAAAB4klEQVR4nO3XMREAIBADwQcDVNT4d4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBYEofF7ABO19N+0MAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "d47d87b055548dd094bf7c5a37fd6919fb60f44c298a0f9294122eda082602a0",
+  "issue": 2916,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "chorus",
+  "ship": "B21_11",
+  "code": "C",
+  "generation_method": "OpenAI built-in imagegen using the real cam 26 and cam 170 views as edit targets",
+  "reference_detail": "C1+A3b shell | preview export 07364693",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "concept_thumbnails": true,
+  "recipe_export_commit": "2d0c41e2bdeb78fddc8877b67567023758cd4396",
+  "supporting_shell_preview_export": "07364693",
+  "raw_output_sha256": "19444428943f205d8e44628c36fd2d839aa88b1044f90423be54673362350ab9"
+}

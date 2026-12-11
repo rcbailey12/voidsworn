@@ -228,9 +228,39 @@ def build(K):
             K.loft_rings('E14_cage_%d_web%s' % (j, 'f' if xx > 0 else 'a'), web, 'gunv')
         K.built.append(dict(id='cage_%d' % j, kind='feather', inv=['cage'], shaped=True, detailed=True, subs=['blade', 'step']))
 
-    # ---------------- the weapon, by data.js slot: the null lance, the one big gun (issue 784's nlance F) ----------------
+    # ---------------- the weapons, by data.js slots: null lance (nlance F) and Shade torpedo launcher (torp F) ----------------
     K.spinal('L1', (XL, 0.0, 0.0), LL, r=RL, slot='F', weapon='nlance', inv='lance', kind='lance',
-             note='the null lance (data.js nlance F, issue 784): one fixed spinal rail gun on the gun heart\'s face, firing forward through the ring\'s centre; its muzzle, a recessed aperture with a glowing lens and a green focus ring, is the ship\'s bow')
+             note='the null lance (data.js nlance F, issue 784): one fixed spinal rail gun on the gun heart\'s face, firing forward through the ring\'s centre; its muzzle, a recessed aperture with a glowing lens and a violet focus ring, is the ship\'s bow')
+    # Forward Shade torpedo bow launcher (data.js torp F, issue #1988, 1 shot): twin recessed tubes in one hull-fused
+    # EW-1 carapace seated on the gun heart focus collar, firing forward through the open upright annulus ring.
+    tp_pos = Vector((XS, 0.0, COLLAR[0][4]))
+    tp_part = EP.bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30)
+    tp_part = K.emit('TP1', tp_part, EP.frame(tp_pos, (1, 0, 0), (0, 0, 1)), 'gun_heart')
+    for ob in K.coll.objects:
+        if ob.get('grp') == 'TP1' and ob.get('role') != 'mount':
+            ob['gun_fixed'] = 1
+            ob['turret'] = 0
+    tp_ex = [dict(pos=tuple(e['pos'][1]), axis=tuple(e['axis'][1]), r=e['radius']) for e in tp_part.fit['exits']]
+    tp_dv, tp_uv, tp_wv = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
+    tp_lanes = [
+        dict(apex=e['pos'], dir=tuple(tp_dv), u=tuple(tp_uv), w=tuple(tp_wv),
+             hu=e['r'] + 0.04, hw=e['r'] + 0.04, half=3.0, length=K.length * 0.8, what='firing lane')
+        for e in tp_ex
+    ]
+    K.fitdata.append(dict(
+        id='TP1', kind='launcher', slot='F', lanes=tp_lanes,
+        apertures=[
+            dict(pos=e['pos'], dir=e['axis'], r=e['r'], length=K.length * 0.8, cone=4.0, what='launch tube')
+            for e in tp_ex
+        ],
+    ))
+    K.features.append(dict(
+        id='TP1', kind='launcher',
+        what='twin Shade torpedo bow launcher in a hull-fused carapace (one launcher, fixed forward)',
+        count=2, pos=tuple(tp_pos), aim=(0.0, 0.0), slot='F', weapon='torp', src='designed',
+        note='Shade torpedo salvo (data.js torp F, issue #1988, 1 shot: leaves either recessed tube in turn); seated on the gun heart focus collar firing forward through the open upright ring',
+        muzzle=[e['pos'] for e in tp_ex], normal=(1, 0, 0), fixed=True, inv=['gun_heart'],
+    ))
 
     # ---------------- the dorsal housing on the spar: the lance's capacitor bank ----------------
     cap = K.loft('E14_capbank', [(-0.25, 0.2, 0.2, 0.44, 0.62, 0.06, 0.0), (-0.45, 0.4, 0.4, 0.42, 0.76, 0.13, 0.03), (-2.0, 0.4, 0.4, 0.42, 0.76, 0.13, 0.03),
@@ -282,6 +312,133 @@ def build(K):
     for name, rings, faces, inv_id, mats in panel_jobs:
         EP.lay_panels(K, name, rings, faces, inv_id, size=PANEL, thick=0.024, gap=0.024, mats=mats, band=3)
 
+    # ---------------- sculptural 3D Eclipse trim (Issue #2916 R2 fleet rollout, R372 violet-only) ----------------
+    from eclipse import identity as FS
+    FS.ensure_materials()
+
+    def _hull_sec(x):
+        s = _k.sec_at(HULL, x)
+        return (s[1], s[2], s[3], s[4], s[5], s[6])
+
+    def _drum_sec(x):
+        s = _k.sec_at(DRUM, x)
+        return (s[1], s[2], s[3], s[4], s[5], s[6])
+
+    # 1) Sculpted obsidian-violet outer crown ridges & chamfer bevel rails on all 12 upright annulus ring plates.
+    # Sits strictly between corona_back (x=3.145) and corona_front (x=3.755), split at midpoint so hp_breach_0/1 stay clear.
+    for k in range(NPLATE):
+        c_deg = 360.0 * k / NPLATE
+        h_deg = 180.0 / NPLATE - GAP / 2
+        # Segmented twin obsidian monolith crown ridges atop E14_plate_XX_band (r = R_OUT + 0.05)
+        ts_cr = [c_deg - h_deg * 0.54 + 2.0 * h_deg * 0.54 * i / 8 for i in range(9)]
+        cr_pts = [rp(XR, R_OUT + 0.05, t) for t in ts_cr]
+        cr_nrm = [(0.0, math.cos(math.radians(t)), math.sin(math.radians(t))) for t in ts_cr]
+        cr_acr = [(1.0, 0.0, 0.0)] * len(ts_cr)
+        cr_hw = [0.115] * len(ts_cr)
+        FS.surface_crown_ridge(
+            K, 'E14_trim_ringcrown_%02d' % k,
+            cr_pts, cr_nrm, cr_acr, cr_hw,
+            h=0.068, sink=0.024, segments=2, lug_scale=0.0 if k in (0, 6) else 0.9,
+        )
+        # Front & aft dish-rim satin metallic bevel rails framing the ring's outer edge (strictly inside corona bounds)
+        ts_rv = [c_deg - h_deg * 0.84 + 2.0 * h_deg * 0.84 * i / 6 for i in range(7)]
+        rv_nrm_f = [(0.82, 0.57 * math.cos(math.radians(t)), 0.57 * math.sin(math.radians(t))) for t in ts_rv]
+        rv_up_f = [(-0.57, 0.82 * math.cos(math.radians(t)), 0.82 * math.sin(math.radians(t))) for t in ts_rv]
+        FS.seam_bevel_rail(
+            K, 'E14_trim_ringrim_f_%02d' % k,
+            [rp(XR + D / 2 + LIP - CH * 0.36, R_OUT - CH * 0.64, t) for t in ts_rv],
+            rv_nrm_f, rv_up_f, w=0.032, t=0.022, sink=0.024, taper=0.045,
+        )
+        rv_nrm_b = [(-0.82, 0.57 * math.cos(math.radians(t)), 0.57 * math.sin(math.radians(t))) for t in ts_rv]
+        rv_up_b = [(0.57, 0.82 * math.cos(math.radians(t)), 0.82 * math.sin(math.radians(t))) for t in ts_rv]
+        FS.seam_bevel_rail(
+            K, 'E14_trim_ringrim_b_%02d' % k,
+            [rp(XR - D / 2 + CH * 0.36, R_OUT - CH * 0.64, t) for t in ts_rv],
+            rv_nrm_b, rv_up_b, w=0.032, t=0.022, sink=0.024, taper=0.045,
+        )
+
+    # 2) Sculpted obsidian + satin metallic spine curbs crowning all 6 armored core-cage petals.
+    for j, a in enumerate((30.0, 90.0, 150.0, 210.0, 270.0, 330.0)):
+        rad_a = math.radians(a)
+        n_rad = (0.0, math.cos(rad_a), math.sin(rad_a))
+        t_acr = (0.0, -math.sin(rad_a), math.cos(rad_a))
+        cg_xs = [XC + 0.36 - 0.72 * i / 4 for i in range(5)]
+        FS.bevel_curb_rail(
+            K, 'E14_trim_cage_%d' % j,
+            [(x, 0.758 * math.cos(rad_a), 0.758 * math.sin(rad_a)) for x in cg_xs],
+            [n_rad] * len(cg_xs), [t_acr] * len(cg_xs), [0.056] * len(cg_xs),
+            h=0.034, sink=0.024,
+        )
+
+    # 3) 3-tier sculpted faceted obsidian + satin metallic collars on hull steps, stern shoulder, and gun-heart drum.
+    FS.step_collar(K, 'E14_trim_collar_drum', 2.72, 0.064, _drum_sec, proud=0.034, sink=0.028)
+    FS.step_collar(K, 'E14_trim_collar_fore', 1.00, 0.096, _hull_sec, proud=0.044, sink=0.034)
+    FS.step_collar(K, 'E14_trim_collar_mid', -0.95, 0.096, _hull_sec, proud=0.046, sink=0.034)
+    FS.step_collar(K, 'E14_trim_collar_stern', -2.56, 0.082, _hull_sec, proud=0.042, sink=0.034)
+
+    # 4) Sculpted dorsal crown spine + signature split-diamond monolith dorsal crest atop E14_capbank
+    # (keeps stern block roof x=-2.4..-3.62 completely clear for Archive Guard variant G1 at (-3.1, 0, 0.7)).
+    cap_xs = [-0.48 - 0.74 * i / 6 for i in range(7)]
+    FS.surface_crown_ridge(
+        K, 'E14_trim_crown_cap',
+        [(x, 0.0, 0.76) for x in cap_xs],
+        [(0.0, 0.0, 1.0)] * len(cap_xs),
+        [(0.0, 1.0, 0.0)] * len(cap_xs),
+        [0.115] * len(cap_xs),
+        h=0.072, sink=0.026, segments=2,
+    )
+    FS.stern_crest_monolith(
+        K, 'E14_trim_crest_dorsal',
+        x_fore=-1.32, x_aft=-1.86, z_sink=0.56, z_deck=0.76, z_peak=1.18,
+        scale_y=0.76, corona_gain=0.72,
+    )
+
+    # 5) Beveled smoked-glass architectural flank viewbands with angled mullions, hairline violet corona, and recessed ports
+    # seated cleanly onto the stepped flank armor blocks (E14_flank0_step, E14_flank1_step), plus hull seam bevel rails.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # Forward flank armor viewband (x = 0.56..-0.52, outer face y = side * 0.63, z = 0.01)
+        f0_xs = [0.56 - 1.08 * i / 4 for i in range(5)]
+        f0_pts = [(x, side * 0.63, 0.01) for x in f0_xs]
+        f0_nrm = [(0.0, float(side), 0.0)] * len(f0_xs)
+        f0_up = [(0.0, 0.0, 1.0)] * len(f0_xs)
+        FS.glass_band(K, 'E14_fs_fore_%s' % sn, f0_pts, f0_nrm, f0_up, scale=0.68)
+        FS.edge_light(K, 'E14_fs_fore_%s_edge' % sn, f0_pts, f0_nrm, f0_up, scale=0.68, corona_gain=0.70)
+        p0_xs = [0.5 * (f0_xs[i] + f0_xs[i + 1]) for i in range(len(f0_xs) - 1)]
+        FS.ports(K, 'E14_fs_fore_%s_port' % sn,
+                 [(x, side * 0.63, 0.01) for x in p0_xs],
+                 [(0.0, float(side), 0.0)] * len(p0_xs),
+                 [(-1.0, 0.0, 0.0)] * len(p0_xs), [(0.0, 0.0, 1.0)] * len(p0_xs), scale=0.68)
+        # Aft flank armor viewband (x = -1.38..-1.86, outer face y = side * 0.69, z = 0.01)
+        f1_xs = [-1.38 - 0.48 * i / 2 for i in range(3)]
+        f1_pts = [(x, side * 0.69, 0.01) for x in f1_xs]
+        f1_nrm = [(0.0, float(side), 0.0)] * len(f1_xs)
+        f1_up = [(0.0, 0.0, 1.0)] * len(f1_xs)
+        FS.glass_band(K, 'E14_fs_aft_%s' % sn, f1_pts, f1_nrm, f1_up, scale=0.68)
+        FS.edge_light(K, 'E14_fs_aft_%s_edge' % sn, f1_pts, f1_nrm, f1_up, scale=0.68, corona_gain=0.70)
+        p1_xs = [0.5 * (f1_xs[i] + f1_xs[i + 1]) for i in range(len(f1_xs) - 1)]
+        FS.ports(K, 'E14_fs_aft_%s_port' % sn,
+                 [(x, side * 0.69, 0.01) for x in p1_xs],
+                 [(0.0, float(side), 0.0)] * len(p1_xs),
+                 [(-1.0, 0.0, 0.0)] * len(p1_xs), [(0.0, 0.0, 1.0)] * len(p1_xs), scale=0.68)
+        # Spar & stern-block upper chamfer bevel rails
+        for tag, xs_r in (('sparu', (0.84, 0.00, -0.78)), ('midu', (-1.12, -1.68, -2.20)), ('sternu', (-2.68, -3.10, -3.50))):
+            r_pts, r_nrm, r_up = [], [], []
+            for x in xs_r:
+                p_c, n_c = chamfer_pt(HULL, x, side, lower=False)
+                r_pts.append(p_c)
+                r_nrm.append(n_c)
+                r_up.append((0.0, -side * n_c[2], abs(n_c[1])))
+            FS.seam_bevel_rail(K, 'E14_trim_bevel_%s_%s' % (tag, sn), r_pts, r_nrm, r_up, w=0.030, t=0.022, sink=0.022)
+        # Capacitor housing upper cheek bevel rails
+        cb_pts = [(-0.48, side * 0.335, 0.695), (-1.22, side * 0.335, 0.695), (-1.96, side * 0.335, 0.695)]
+        FS.seam_bevel_rail(K, 'E14_trim_bevel_cap_%s' % sn, cb_pts,
+                           [(0.0, side * 0.707, 0.707)] * 3, [(0.0, -side * 0.707, 0.707)] * 3, w=0.026, t=0.020, sink=0.022)
+    # Ventral keel bevel rail
+    FS.seam_bevel_rail(K, 'E14_trim_bevel_keel',
+                       [(0.60, 0.0, -0.60), (-0.70, 0.0, -0.62), (-1.98, 0.0, -0.64)],
+                       [(0.0, 0.0, -1.0)] * 3, [(0.0, 1.0, 0.0)] * 3, w=0.036, t=0.024, sink=0.024)
+
     # ---------------- colour zones ----------------
     K.colour('violet-black shade plates, deep violet spar and gun heart (paint stage)', 4.75, -4.75, 'whole ship')
     K.colour('green-white corona line', XR + D / 2 + LIP, XR - D / 2, 'every ring plate\'s rim, front and back edges, and its layer\'s rim')
@@ -332,9 +489,7 @@ def build(K):
     K.point('breach', 'hp_breach_0', (XR + 0.05, R_OUT + 0.002, 0.0), side='port', section='prow', note='on the ring\'s port beam plate, its outer rim')
     K.point('breach', 'hp_breach_1', (XR - 0.05, -R_OUT - 0.002, 0.0), side='stbd', section='mid', note='on the ring\'s starboard beam plate, its outer rim')
     K.point('breach', 'hp_breach_2', (-3.1, 0.25, _k.sec_at(HULL, -3.1)[4] + 0.002), side='port', section='eng', note='on the stern block\'s roof (no shade plate reaches the engine third)')
-    for i, side in enumerate((1, -1)):
-        p_, n_ = chamfer_pt(HULL, 0.55, side)
-        K.point('rcs', 'hp_rcs_%d' % i, p_, side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
         K.point('board', 'hp_board_%d' % i, (-0.5, side * _k.sec_at(HULL, -0.5)[1], 0.0), side='port' if side > 0 else 'stbd')
 

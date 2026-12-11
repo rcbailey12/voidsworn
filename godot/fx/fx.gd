@@ -882,6 +882,24 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 		m.set_shader_parameter("kit_tail", load("res://fx/textures/hot_tail.png"))
 	if code.contains("uniform sampler2D kit_flake"):
 		m.set_shader_parameter("kit_flake", load("res://fx/textures/lit_flake.png"))
+	# Issue 3140 (RULEBOOK 6.9a): authored RTX 5080 Cycles/Mantaflow atlases for Sunward furnace throat & cruise plume.
+	if code.contains("uniform sampler2D throat_atlas"):
+		m.set_shader_parameter("throat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+	if code.contains("uniform sampler2D throat_thick"):
+		m.set_shader_parameter("throat_thick", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_thickness.png"))
+	if code.contains("uniform sampler2D plume_atlas"):
+		m.set_shader_parameter("plume_atlas", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_color.png"))
+	if code.contains("uniform sampler2D plume_thick"):
+		m.set_shader_parameter("plume_thick", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_thickness.png"))
+	# Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for faction running lights (SH.IDLE_MOTION).
+	if code.contains("uniform sampler2D lamp_atlas"):
+		m.set_shader_parameter("lamp_atlas", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_color.png"))
+	if code.contains("uniform sampler2D lamp_thick"):
+		m.set_shader_parameter("lamp_thick", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_thickness.png"))
+	if code.contains("uniform sampler2D heat_atlas"):
+		m.set_shader_parameter("heat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+	if code.contains("uniform sampler2D ring_atlas"):
+		m.set_shader_parameter("ring_atlas", load("res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_color.png"))
 	return m
 
 
@@ -1410,17 +1428,21 @@ func rcone(axis: Vector3, spread: float) -> Vector3:
 # Issue 504: flash_ok(T) still counts unconditionally (a flash whose area is unknown always counts: the vent ignition,
 # the death core, a big light). Given where it is (p, its world size, its pixel floor, its life) a counted flash is also
 # remembered for the area sums of flash_at, so a small flash beside it adds up with it.
-func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false) -> bool:
+func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false,
+		max_extent := 0.0) -> bool:
 	if reduce_flashing:
 		return false
-	var ok := _flash_count(T, hero)
 	var c := PackedFloat64Array([-1.0, -1.0, -1.0])
 	if p != Vector3.INF:
-		var cd := _flash_disc(p, size, px)
+		var has_cam: bool = camera != null and is_instance_valid(camera) and camera.is_inside_tree()
+		var cd := _flash_disc(p, size, px, max_extent)
+		if has_cam and cd.is_empty():
+			return true   # behind the camera: not on screen, spends no flash slot
 		if not cd.is_empty():
 			c = cd
-			if ok:
-				_flash_remember(T, life, c)
+	var ok := _flash_count(T, hero)
+	if ok and c[2] >= 0.0:
+		_flash_remember(T, life, c)
 	_flash_note(T, c, -1.0, 1 if ok else 0, 1 if ok else 0, life)
 	return ok
 
@@ -1485,13 +1507,23 @@ func _flash_count(T: float, hero: bool) -> bool:
 # and a cruiser's core flash were then turned soft. Its log row is marked as yielded (flash_area_log column 9).
 # Hero beats can book the reserved third slot, never a fourth. Small, uncounted flashes keep their area test.
 func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, 0.0)
+
+
+func flash_at_capped(p: Vector3, T: float, size: float, px := 0.0, max_extent := 0.0, life := FLASH_WINDOW,
+		yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, max_extent)
+
+
+func _flash_at_impl(p: Vector3, T: float, size: float, px: float, life: float, yield_last: bool, hero: bool,
+		max_extent: float) -> bool:
 	flash_lift = false
 	if reduce_flashing:
 		return false
 	if camera == null or not is_instance_valid(camera):
 		return flash_ok(T, Vector3.INF, 0.0, 0.0, life, hero)   # no camera: every bright flash counts
 	var t0 := Time.get_ticks_usec()
-	var c := _flash_disc(p, size, px)
+	var c := _flash_disc(p, size, px, max_extent)
 	if c.is_empty():
 		pend("flash", t0)
 		return true   # behind the camera: not on screen
@@ -1575,7 +1607,8 @@ func _flash_vh() -> float:
 
 # [Screen x, y, diameter]. Like the billboard shaders, project a camera-facing extent at its view-space Z.
 # Match px_world in fx_shaders.gd for the floor, including orthographic cameras and the near-depth clamp.
-func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
+# When max_extent > 0, mirror layers/core.gd's `size = min(size, max_extent)` cap so capped cards never over-book.
+func _flash_disc(p: Vector3, size: float, px: float, max_extent := 0.0) -> PackedFloat64Array:
 	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree() or camera.is_position_behind(p):
 		return PackedFloat64Array()
 	var projection := camera.get_camera_projection()
@@ -1589,8 +1622,12 @@ func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
 	var vh := _flash_vh()
 	var world_px := size * float(unit) * p11 * vh / (2.0 * clip_w)
 	var floor_px := px * float(min_px) * (vh / 1080.0) * (floor_depth / clip_w) * (p11 / maxf(p11, 0.0001))
+	var diam_px := maxf(world_px, floor_px)
+	if max_extent > 0.0:
+		var cap_px := max_extent * float(unit) * p11 * vh / (2.0 * clip_w)
+		diam_px = minf(diam_px, cap_px)
 	var sp := camera.unproject_position(p)
-	return PackedFloat64Array([sp.x, sp.y, ceilf(maxf(world_px, floor_px))])
+	return PackedFloat64Array([sp.x, sp.y, ceilf(diam_px)])
 
 
 func _flash_remember(T: float, life: float, c: PackedFloat64Array) -> void:
@@ -2124,6 +2161,10 @@ func dark_interior(source: Material) -> Material:
 		var dark: Material = source.duplicate()
 		if dark is BaseMaterial3D:
 			dark.emission_enabled = false
+		# Issue 2966 r7: the wreck's v2 interior (HULL.interior_material_v2) reads the lit source through this, so the
+		# modelled lamp lenses and core keep their emission map and fixture_floor glow after the power-down.
+		if source != null:
+			dark.set_meta("fx_lit_source", source)
 		_dark_interiors[source] = dark
 	return _dark_interiors[source]
 
@@ -2416,7 +2457,10 @@ func _prepare_battle_hulls() -> bool:
 				if inside:
 					dark_interior(source)
 				if not inside:
-					hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					var power_mat: ShaderMaterial = hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					# Issue 2966 r8: a painted wreck copies this shader with a back-face depth line; make it now, not at death.
+					if DEATH._wreck_depth_copy(ship.faction):
+						HULL.wreck_copy_shader(power_mat.shader)
 				if not inside or original.resource_name.ends_with("_inside_skin"):
 					ship.damage_surface(self, mi, si, source)
 		pending.append(ship)
@@ -2771,9 +2815,7 @@ func pd_flak(ship_id: String, toward: Vector3) -> void:
 	var defender = ship(ship_id)
 	if defender == null or defender.dead or not is_instance_valid(defender.root):
 		return
-	var muzzle := WEAP._pd_origin(defender, toward)
-	if muzzle.is_finite():
-		WEAP.pd_flak(self, muzzle, toward, now, defender.faction)
+	WEAP.pd_defender_cue(self, defender, toward)
 
 
 func volley_at(from: Vector3, kind: String, to: Vector3, opts := {}) -> Dictionary:
@@ -3121,8 +3163,11 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
 	var shared_core = load("res://fx/layers/core.gd")
 	var shared_debris = load("res://fx/layers/debris.gd")
+	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 	mats.append_array(shared_core.warm_mats(self))
 	mats.append_array(shared_debris.warm_mats(self))
+	if quality != "low":
+		mats.append_array(combat_vfx.warm_mats(self))
 	for lname in FX_LAYERS.LAYERS:
 		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
@@ -3171,7 +3216,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]):
+		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]) or combat_vfx.is_combat_mat(mats[i]):
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]

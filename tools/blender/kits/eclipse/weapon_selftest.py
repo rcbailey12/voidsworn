@@ -87,6 +87,28 @@ def check_turret_envelope(label, part, size, max_h_ratio, hood_prefix):
     assert min(hdx, hdy) > hdz, (
         f'{label}: {hood_prefix} is taller than wide (dx={hdx:.3f}, dy={hdy:.3f}, dz={hdz:.3f})'
     )
+
+    # Run 5 hull-fusion invariants: concave-flared stationary fairing + zero pinched mushroom undercut
+    fairings = [c for c in part.comps if c['role'] == 'mount' and c['name'] == 'fairing']
+    assert fairings, f'{label}: missing stationary hull-blending fairing cradle'
+    fvs = fairings[0]['verts']
+    fz_min, fz_max = min(v.z for v in fvs), max(v.z for v in fvs)
+    assert fz_min < -0.05 * size, f'{label}: fairing does not sink into hull ({fz_min:.4f})'
+    r_root = max(math.hypot(v.x, v.y) for v in fvs if v.z <= 0.01 * size)
+    r_lip = max(math.hypot(v.x, v.y) for v in fvs if v.z >= fz_max - 0.008 * size)
+    assert r_root >= r_lip * 1.12, (
+        f'{label}: stationary fairing does not flare outward into hull (r_root={r_root:.4f}, r_lip={r_lip:.4f})'
+    )
+    skirt = next((c for c in turn_comps if c['name'] == f'{hood_prefix}_skirt'), None)
+    assert skirt is not None, f'{label}: missing zero-undercut {hood_prefix}_skirt'
+    svs = skirt['verts']
+    sz_lo, sz_hi = min(v.z for v in svs), max(v.z for v in svs)
+    # Compare lateral half-width at bottom vs top skirt ring (unaffected by aft-tail deck clearance lift)
+    y_bot = max(abs(v.y) for v in svs if v.z <= sz_lo + 0.015 * size)
+    y_top = max(abs(v.y) for v in svs if v.z >= sz_hi - 0.015 * size)
+    assert y_bot >= y_top * 0.98, (
+        f'{label}: pinched mushroom undercut detected on {hood_prefix}_skirt (y_bot={y_bot:.4f} < y_top={y_top:.4f})'
+    )
     return h_ratio
 
 
@@ -208,9 +230,31 @@ def check_gauss():
             r_eff = 0.5 * min(rhi.y - rlo.y, rhi.z - rlo.z)
             floor = max(cal * 0.24, 0.018 * size)
             assert r_eff >= floor, f'{tag}: rail {rl["name"]} half-span {r_eff:.4f} below floor {floor:.4f}'
-        assert any(c['mat'] == 'corona' for c in part.comps), f'{tag}: missing razor brow corona line'
+        corona = next((c for c in part.comps if c['mat'] == 'corona'), None)
+        assert corona is not None, f'{tag}: missing continuous horseshoe corona rim'
+        emb = next(c for c in part.comps if c['name'] == 'embrasure')
+        clo, chi = bounds(corona['verts'])
+        elo, ehi = bounds(emb['verts'])
+        # Continuous horseshoe rim wraps both above and below the embrasure mouth, with dark throat recessed behind it
+        assert chi.z > ehi.z and clo.z < elo.z, (
+            f'{tag}: horseshoe corona does not wrap full embrasure mouth (corona z=[{clo.z:.3f},{chi.z:.3f}], emb=[{elo.z:.3f},{ehi.z:.3f}])'
+        )
+        assert ehi.x < chi.x - 0.01 * size, (
+            f'{tag}: dark embrasure pokes past horseshoe rim (emb x_max={ehi.x:.3f}, corona x_max={chi.x:.3f})'
+        )
         assert len(part.fit['muzzles']) == barrels, f'{tag}: muzzle count mismatch'
-    print(f'PASS EW-1 W.gauss (_null_cannon): all {len(cases)} sheet scales/pitches <= 0.50x height (max {max_hr:.2f}x), fit radius exact, embrasure and brow clear')
+    print(f'PASS EW-1 W.gauss (_null_cannon): all {len(cases)} sheet scales/pitches <= 0.50x height (max {max_hr:.2f}x), hull-fused fairing, full horseshoe corona, recessed embrasure')
+
+    # Flank casemate W.gauss (P/S broadside adaptation, EW-1 Close-up 2)
+    for tag, barrels in (('Flank_single', 1), ('Flank_twin', 2)):
+        size = 0.80
+        cas = ep.gun(barrels=barrels, cal=0.08, blen=1.30, size=size, mount='casemate', pitch=90.0, weapon='gauss')
+        check_common(tag, cas)
+        assert not [c for c in cas.comps if c['role'] == 'turn'], f'{tag}: casemate must stay fixed (no turn role)'
+        clo, chi = bounds(next(c for c in cas.comps if c['mat'] == 'corona')['verts'])
+        assert (chi.x - clo.x) > 0.50 * size and (chi.y - clo.y) > 0.35 * size, f'{tag}: missing full oval flank corona rim'
+        assert len(cas.fit['muzzles']) == barrels, f'{tag}: casemate muzzle count mismatch'
+    print('PASS EW-1 W.gauss (flank casemate P/S): flush teardrop cheek blister + glowing oval rim + shrouded rails')
 
 
 def check_pd():
@@ -405,8 +449,99 @@ def check_doom_and_nlance():
     print('PASS EW-1 W.nlance (_null_lance): recessed matte shade disc + 8-seg corona + 4 flush shrouded ribs')
 
 
+def check_bow_launcher():
+    # W.torp Shade torpedo bow launcher (issue #1988, E14 Flare & E14 Guard)
+    import bmesh
+    tp = ep.bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30)
+    names = [c['name'] for c in tp.comps]
+    assert ep.detail_ok(tp.type, names), f'E14_TP1: detail_ok failed for type={tp.type!r}, names={names}'
+    for c in tp.comps:
+        assert c['mat'] in ALLOWED_MATS, f'E14_TP1: unexpected material {c["mat"]!r} on {c["name"]}'
+        base = c['name'].split('_')[-1]
+        for bad in BANNED_PREFIXES:
+            assert not (c['name'].startswith(bad) or base.startswith(bad)), (
+                f'E14_TP1: banned legacy component {c["name"]!r}'
+            )
+        # Watertight manifold + positive signed volume on every component solid
+        bm = bmesh.new()
+        try:
+            bvs = [bm.verts.new(tuple(v)) for v in c['verts']]
+            for f in c['faces']:
+                bm.faces.new([bvs[idx] for idx in f])
+            bm.normal_update()
+            nm = sum(1 for e in bm.edges if not e.is_manifold)
+            zf = sum(1 for f in bm.faces if f.calc_area() <= 1e-8)
+            sv = bm.calc_volume(signed=True)
+            assert nm == 0, f'E14_TP1 {c["name"]}: {nm} non-manifold edges'
+            assert zf == 0, f'E14_TP1 {c["name"]}: {zf} zero-area faces'
+            assert sv > 1e-9, f'E14_TP1 {c["name"]}: non-positive signed volume {sv:.3e}'
+        finally:
+            bm.free()
+    mount_verts = [v for c in tp.comps if c['role'] == 'mount' for v in c['verts']]
+    body_verts = [v for c in tp.comps if c['role'] == 'body' for v in c['verts']]
+    assert mount_verts and min(v.z for v in mount_verts) < -0.02, 'E14_TP1: mount base does not sink into hull'
+    assert body_verts and min(v.z for v in body_verts) > 0.01, 'E14_TP1: body piece dips into hull surface'
+    exits = tp.fit.get('exits') or []
+    assert len(exits) == 2, f'E14_TP1: expected 2 launch exits, got {len(exits)}'
+    assert any(c['mat'] == 'corona' for c in tp.comps), 'E14_TP1: missing corona muzzle ring'
+    assert any(c['mat'] == 'lens' for c in tp.comps), 'E14_TP1: missing recessed warhead lens band'
+
+    # Bore visibility ray check: cast inward (-X) from just ahead of each muzzle along the center axis,
+    # inner warhead ring (0.35*r), and outer bore channel ring (0.80*r). First hit must ALWAYS be the
+    # recessed warhead/warhead_lens or dark bore interior, NEVER hood/violet casing or collar!
+    comp_bvhs = [(c['name'], c['mat'], comp_bvh(c)) for c in tp.comps]
+    ray_dir = Vector((-1.0, 0.0, 0.0))
+    center_hits = []
+    outer_hits = []
+    for idx, ex in enumerate(exits):
+        epos = Vector(ex['pos'][1])
+        er = float(ex['radius'])
+        # 1) Center axis ray + 8 inner ring rays (0.35*r): must hit warhead or warhead_lens FIRST
+        inner_offsets = [(0.0, 0.0)] + [
+            (0.35 * er * math.cos(2.0 * math.pi * k / 8), 0.35 * er * math.sin(2.0 * math.pi * k / 8))
+            for k in range(8)
+        ]
+        for dy, dz in inner_offsets:
+            origin = Vector((epos.x + 0.05, epos.y + dy, epos.z + dz))
+            best = None
+            for cname, cmat, cbvh in comp_bvhs:
+                loc, _, _, dist = cbvh.ray_cast(origin, ray_dir, 1.0)
+                if loc is not None and (best is None or dist < best[0]):
+                    best = (dist, cname, cmat, loc)
+            assert best is not None, f'E14_TP1 tube {idx} inner ray ({dy:.3f},{dz:.3f}) missed all geometry'
+            assert best[1].startswith('warhead'), (
+                f'E14_TP1 tube {idx} inner ray ({dy:.3f},{dz:.3f}) blocked by {best[1]} ({best[2]}) '
+                f'at x={best[3].x:.4f} before recessed warhead'
+            )
+            if dy == 0.0 and dz == 0.0:
+                center_hits.append((idx, best[1], best[3].x))
+        # 2) Outer bore channel ring rays (8 rays at 0.80*r, between warhead 0.64*r and bore wall 0.93*r):
+        #    must travel all the way down the open tube to the dark bore breech plug (NEVER hood!)
+        for k in range(8):
+            a = 2.0 * math.pi * k / 8
+            dy, dz = 0.80 * er * math.cos(a), 0.80 * er * math.sin(a)
+            origin = Vector((epos.x + 0.05, epos.y + dy, epos.z + dz))
+            best = None
+            for cname, cmat, cbvh in comp_bvhs:
+                loc, _, _, dist = cbvh.ray_cast(origin, ray_dir, 1.0)
+                if loc is not None and (best is None or dist < best[0]):
+                    best = (dist, cname, cmat, loc)
+            assert best is not None, f'E14_TP1 tube {idx} outer bore ray k={k} missed all geometry'
+            assert best[1].startswith('bore') and best[2] == 'dark', (
+                f'E14_TP1 tube {idx} outer bore ray k={k} blocked by {best[1]} ({best[2]}) at x={best[3].x:.4f}'
+            )
+            if k == 0:
+                outer_hits.append((idx, best[1], best[3].x))
+    print(
+        'PASS EW-1 W.torp (bow_launcher): open twin bores + positive-volume solids, '
+        f'center_hits={[(i, n, round(x, 4)) for i, n, x in center_hits]}, '
+        f'outer_bore_hits={[(i, n, round(x, 4)) for i, n, x in outer_hits]}'
+    )
+
+
 if __name__ == '__main__':
     check_gauss()
     check_pd()
     check_doom_and_nlance()
+    check_bow_launcher()
     print('PASS Eclipse EW-1 weapon selftest: all builders verified')

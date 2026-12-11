@@ -266,14 +266,12 @@ func _run() -> void:
 	var before_callbacks: int = fx._later_serial
 	DEATH.death(fx, wing, "blast")
 	var spores := _particles(fx, "smk")
+	var ruptures := fx.get_children().filter(func(node): return str(node.get_meta("death_vfx_asset", "")) == "death_chorus_rupture")
 	var scutes := fx.get_children().filter(func(node): return node.get_meta("rupture_part", "") == "scute_chip")
 	var callbacks := fx._later.filter(func(row): return int(row[2]) >= before_callbacks)
-	_check(spores.size() == 1 and scutes.size() == 2 and fx.pools["stk"].emitted == before_sparks and fx.pools["shd"].emitted == before_shards
-		and callbacks.size() == 2 and callbacks.all(func(row): return (row[1] as Callable).get_method() == &"_expire"),
-		"Chorus wing releases spores and wet flecks without metal or a delayed fire picture")
-	for row in spores:
-		_check(row.w == 20 and Vector3(row.x, row.y, row.z).is_equal_approx(_rgb(LOOK.ichor("chorus"))),
-			"Chorus wing spills muted ichor-coloured organic sprites")
+	_check(spores.is_empty() and ruptures.size() == 1 and scutes.size() == 2 and fx.pools["stk"].emitted == before_sparks and fx.pools["shd"].emitted == before_shards
+		and callbacks.size() == 3 and callbacks.all(func(row): return (row[1] as Callable).get_method() in [&"_expire", &"free_picture"]),
+		"Chorus wing emits Stage 2 death_chorus_rupture and wet flecks without metal or a delayed fire picture")
 	for scute in scutes:
 		var finish := (scute as MeshInstance3D).material_override as ShaderMaterial
 		_check(finish.get_shader_parameter("painted") == true, "Chorus wing flecks keep the live scute finish")

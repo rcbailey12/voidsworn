@@ -1,0 +1,95 @@
+{
+  "source_commit": "7462d9d08b060b883108bc343425931c74ec11b3",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "INT-GLW3.png",
+  "date": "2026-12-05T00:17:59Z",
+  "sources": [
+    {
+      "source_commit": "7462d9d08b060b883108bc343425931c74ec11b3",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "66ff85620e369aec87200166f2bf5efe0f4bc99f4dabd03a11f57a37cfc61f3a"
+  ],
+  "stamp_template_sha256": "66ff85620e369aec87200166f2bf5efe0f4bc99f4dabd03a11f57a37cfc61f3a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFNLT4l4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdorQEHIqUUkAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "1e4aea76ccc73c97f0f68cc10e9e7ed720d77e46ef4742f0094e0bd032ac9f16",
+  "concept": {
+    "label": "concept only, not in game",
+    "issue": 2966,
+    "run": 3,
+    "generator": "Codex built-in image generation",
+    "faction": "The Glasswrights",
+    "ship": "Prism",
+    "hull": "I15_11",
+    "reference": {
+      "path": "relay_stage_2914/out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "view": "Camera 26, installed G3s pearl and solid pearl lattice crossbar from 2914 r4, built from 9563f51030e6",
+      "sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea",
+      "receipt": null
+    },
+    "layout_reference": {
+      "path": "contrib/codex/concepts/issue-2966/INT-GLW2.png",
+      "sha256": "ad31eb145faae2f62ee1d038f945ba227d0161841a8babe0d3b86c4c49b9398a"
+    },
+    "generator_output_sha256": "d344d1785a0a3f85d0af1b1796e082a22b22e216cdc4dd18e5e42166736a606e",
+    "prompt": "Create a photoreal production concept triptych for Embers of the Hollow Sun. One very wide landscape art plate at roughly 3.33:1, EXACTLY three equal-width camera panels side by side at the exact thirds, no gaps, no frame, NOT a single panoramic scene. No labels, letters or captions, since the review layout supplies them. The three views show the same wreck and consistent materials at three distinct distances. Keep the most important subject in each panel safely clear of its top and bottom edges for a minor crop. Late wreck after the hit, not a live explosion. Hard cool-white battle key from space grazes the exposed materials, dark negative space and subdued fill, dim but independently legible details. Realistic photographed-object VFX, sharp fine geometry, believable layer thickness and snapped material, no flat slabs, no painted grid. No people, no human-scale visual cues. Ignore planets, overlays and typography in the references. The second input is strictly a camera framing and triptych reference, its old interior is rejected and must be entirely replaced.\n\nInput 1 is the current Prism I15_11 game capture and governs the ship's geometry and materials. Preserve TWO long parallel spindle hull bodies separated by open space, joined by solid curved pearl lattice crossbars, with one inset violet optic. Broad seamless etched satin ivory-nacre ribbons wrap each spindle. Between them are narrower single-colour amber, violet, green and sapphire leaf panes. Keep those panes in the exterior seams only, no mirror chrome or grey industrial skeleton. A transverse break at a lens bay has shorn the ship into two uneven pieces, not a pristine slice. In view A, keep the twin spindles, solid curved crossbar and intact inset optic recognizable like input 1.\n\nDesign the interior as the inside of a gigantic ALIEN OPTICAL INSTRUMENT. Every cavity exists to focus, fold, split or route light, and is molded around that optical path. Use tilted nested lens galleries, unevenly curved and non-rectilinear enclosed volumes whose dimensions fit the assemblies, not a person. No line of sight down a human-height passage. A few massive faceted translucent prisms and crystal nodes are load-bearing machinery fused directly to shaped nacre and smoked-glass walls at several orientations, not decorative gems or lamps held on platforms. Thick grown dark smoked-glass lenses merge seamlessly into pearlescent nacre channel walls, catching small residual pencil-thin rays that change direction exactly at a lens or prism. Show beam channels as narrow optical paths through the body of the object, never as a passable tunnel. Neutral warm ivory nacre and charcoal smoked glass stay dim. INSIDE, hue occurs only in a handful of physically lit crystalline elements and their immediate thin redirected beams, in muted sapphire, violet, fern green and amber. Non-active optics remain dark or neutral. No luminous fog, smoke, flames, spa, hospitality, display, shelves, furniture, tables, counters, pedestals, tiles, usable floors, stacked horizontal decks, arches, walkways, human doors, corridor perspective or repeating human-scale bays.\n\nA LEFT / CUT FACE: close three-quarter exterior looking into the main broken spindle. Show the cross-section populated by tilted nested lens sheets and deep unequal curved optical pockets, intersecting narrow physical channels, and the twin spindle and lattice crossbar identity around the break. The matching aft wreck is visible across a dark separation gap.\nB CENTER / ROOM BREACH: frame a jagged tear that opens directly onto one oblique interior optical chamber like a cross section into a camera's lens assembly, not a room to walk into. One large, irregular faceted prism grown into opposite walls splits a residual narrow beam, and a bank of smaller concave smoked-glass lenses bends the strands into pearl channels at visibly different inclinations. Curves grow directly into working lenses, no architecture, gadget stands or furniture.\nC RIGHT / TORN EDGE: tight grazing macro of scored opaque pearl laminations visibly distinct from thick broken smoked glass, crystalline fracture and a broken guide ending at a dark void. The narrow edge of one lit crystal or ray is all the colour inside this view. Give the fracture a physically thick edge with shattered ivory laminae, transparent dark chisel shards and coherent continuity into the instrument behind.",
+    "views": [
+      {
+        "code": "INT-GLW-a",
+        "view": "cut face",
+        "native_crop": [
+          0,
+          55,
+          724,
+          631
+        ]
+      },
+      {
+        "code": "INT-GLW-b",
+        "view": "room breach",
+        "native_crop": [
+          724,
+          72,
+          1448,
+          648
+        ]
+      },
+      {
+        "code": "INT-GLW-c",
+        "view": "torn edge",
+        "native_crop": [
+          1448,
+          74,
+          2172,
+          650
+        ]
+      }
+    ],
+    "refinement": {
+      "prompt": "Use case: precise-object-edit. Image 1 is the edit target, an approved direction for all but one small region of this realistic three-camera alien optical spacecraft wreck concept. Image 2 is the intact in-game Prism I15_11 exterior for identity only. Preserve image 1's exact canvas and three equal camera panels, both separator positions, camera framing, light, pearl ribbons, coloured exterior inlays, all foreground optics, and ALL of the center and right panels. The only change is the cross section on the distant, separate aft wreck in the upper-right corner of the LEFT panel. In image 1 that small far cut shows three little horizontal shelf-like decks. Remove all of those horizontal shelf forms and tiny furniture-like lights, replace those far cut surfaces with the same kind of packed curved smoke-glass optics and molded satin-pearl channels visible in the near break in the very same panel: three or four dark obliquely intersecting concave lens slices, one or two large tilted broken lens slivers visibly grown into the shell, a small faintly violet faceted node. The tear must show dark smoke glass lens stacks and torn stepped nacre shell laminate, appearing to match the opposite break across the gap. Avoid decks, floors, arches, doors, walkways, shelving or planar floor-like structures anywhere. Change only the contents of the distant cut at upper-right of left third. Leave the nearest cut face, all outer hull materials, and the other two panels absolutely unchanged. No added text, no new motifs, no marks. Return the complete original triptych with this one local replacement.",
+      "initial_sha256": "04cd352673fa64bc1ec6e48c5798e53f1e02a9ed17484ac688d42caa8a20b8e4"
+    }
+  }
+}

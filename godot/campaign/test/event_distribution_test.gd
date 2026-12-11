@@ -42,6 +42,16 @@ const SAVED_KEYS := {
 	"saboteur": ["search", "face", "ignore"],
 	"veterans": ["pay", "oath", "leave"],
 	"haven": ["raid", "tribute", "recruit", "leave"],
+	"chain_tender_1": ["escort", "strip", "leave"],
+	"chain_tender_2": ["note", "crate", "logs"],
+	"chain_factor_1": ["large", "small", "refuse"],
+	"chain_factor_2": ["pay", "salvage", "run"],
+	"chain_factor_3": ["broker", "clear"],
+	"chain_chart_1": ["buy", "take", "leave"],
+	"chain_chart_2": ["push", "skim", "burn"],
+	"chain_vault_1": ["lock", "sell", "wipe"],
+	"chain_vault_2": ["silence", "dark"],
+	"chain_vault_3": ["clear", "rake", "leave"],
 	"quiet": ["rest", "drill"],
 }
 const FACTION_CARDS := ["merc", "mutiny", "pilot", "deserters", "veterans", "reactor", "convoy", "auction"]
@@ -152,8 +162,11 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 		c.seed_rng(1)
 		c.newRun("vex", faction)
 		var eligible := {}
+		var queued_only := []
 		for id in cards:
-			if id != c.EVENT_FALLBACK and faction not in cards[id].get("not", []):
+			if cards[id].get("queuedOnly", false):
+				queued_only.append(id)
+			elif id != c.EVENT_FALLBACK and faction not in cards[id].get("not", []):
 				eligible[id] = true
 		var draws := eligible.size()
 		for i in range(draws + 1):
@@ -163,12 +176,21 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 			if i == draws:
 				check(id == c.EVENT_FALLBACK, "%s never reached the quiet fallback" % faction)
 			else:
+				check(not cards[id].get("queuedOnly", false), "%s randomly drew queuedOnly event: %s" % [faction, id])
 				check(eligible.erase(id), "%s drew an ineligible or repeated event: %s" % [faction, id])
 			if cards.has(id):
 				check_card(c, cards[id], card)
 		check(eligible.is_empty(), "%s did not draw these eligible events: %s" % [faction, eligible.keys()])
+		# Verify every queuedOnly follow-up card surfaces cleanly when due in RUN.eventQueue.
+		for qid in queued_only:
+			c.RUN["eventQueue"] = [{"evId": qid, "afterStops": 0}]
+			c.eventScreen(null)
+			var drawn_id: String = c.RUN["seenEvents"].back()
+			var qcard: Dictionary = c.modal_d["data"]["ev"]
+			check(drawn_id == qid, "%s queued event %s did not surface when due (got %s)" % [faction, qid, drawn_id])
+			check_card(c, cards[qid], qcard)
 
-	check(CampaignScript.BattleAPI.nem_entry(c.NEM_TRAITS, "boarders", "chorus")["n"] == "Breach broods",
+	check(CampaignScript.BattleAPI.nem_entry(c.NEM_TRAITS, "boarders", "chorus")["n"] == "Breach pods",
 		"Chorus boarders retain their key and use the biological name")
 	check(CampaignScript.BattleAPI.nem_entry(c.NEM_WEAK, "flank", "chorus")["n"] == "Thin aft hide",
 		"Chorus flank retains its key and uses the biological name")

@@ -228,6 +228,10 @@ static func _save(image: Image, path: String, stage: String, jpeg: bool, quality
 	if manifest == null:
 		return _failed(path)
 	manifest.store_string(JSON.stringify(record, "\t") + "\n")
+	var manifest_err := manifest.get_error()
+	manifest.close()
+	if manifest_err != OK:
+		return _failed(path)
 	return OK
 
 static func _failed(path: String) -> Error:

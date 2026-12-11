@@ -2,8 +2,8 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "voidsworn",
   "arc": "The Oath at the Hollow Sun",
-  "charge": "Push sunward, burn out whatever's draining Vesper's stars, and make sure the people who paid for the jump aren't forgotten.",
-  "prior_loss": "Two captains chalk {fallen_name} from the last expedition lost.",
+  "charge": "Cross three contested sectors and shatter the Eclipse siphon at the Hollow Sun before Vesper freezes.",
+  "prior_loss": "Two captains add {fallen_name} to the chalk list beside the dorsal hatch.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,15 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your fleet holds orbit over Vesper's outer belt, where the core Seren drifted after the collapse and gave the Reach its first real plasma coils. Before the jump clocks hit zero, every captain chalks one name on the flagship's outer hull so no name gets struck the way Meridian struck the Reach. {best_captain} steps up first.",
-          "Then the belt wardens hail with worse news: {rival} hit their forge station six hours ago. {rival_deed} {He} left one warm shard of Seren's casing sitting untouched on the loading bay, like a dare. The wardens want it carried sunward; your quartermasters want it sold before it pulls {rival} straight onto your wake."
+          "Before leaving Vesper Reach, crews chalk their dead onto the hull. {best_captain} steps up first.",
+          "A belt warden breaks through on the distress band. {rival} hit their forge an hour ago. {rival_deed}",
+          "One warm shard of core S-6 Seren survived the fire. Carry it sunward with vault salvage, or sell it before its signal draws {rival}."
         ],
         "options": [
           {
             "k": "carry",
-            "l": "Carry the shard sunward",
-            "s": "Gain a piece of salvage: Seren's shard. {rival} tracks its thermal ping: Nemesis clock moves on 1.",
-            "out": "The wardens seal the warm shard inside a lead quench-box and bolt it into your flagship's bay.",
+            "l": "Carry Seren's shard sunward",
+            "s": "Keep the shard for later and take their vault salvage. Its core signal pulls your hunter closer.",
+            "out": "The wardens seal Seren's glowing fragment in a lead quench-box aboard your flagship and load a crate of vault salvage beside it.",
             "r": {
               "relic": 1,
               "nemClock": 1
@@ -30,11 +31,11 @@
           },
           {
             "k": "sell",
-            "l": "Sell it to the foundries",
-            "s": "+60 credits. The wardens scrape your name off the hull until you earn it back.",
-            "out": "The foundry transfers hard credits within ten minutes. None of the belt wardens wave as you break orbit.",
+            "l": "Sell the shard to the belt foundries",
+            "s": "The wardens strike your name from Vesper's honor roll.",
+            "out": "Foundry credits clear in ten minutes. From the airlock, the wardens scrub your hull code off the launch wall as you jump.",
             "r": {
-              "cred": 60
+              "cred": 100
             },
             "flag": "vs_sold",
             "fl": {
@@ -51,25 +52,24 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "A shattered bastion from an older crusade tumbles out of the dark, its hull frozen solid while an automated dawn-watch beacon still broadcasts jump coordinates toward the Hollow Sun on an emergency battery. {rival} towed the wreck straight across your lane and waits behind the debris field.",
+          "A frozen Bastion wreck from an earlier crusade drifts dead across your lane. Its beacon still broadcasts jump routes toward the Hollow Sun, and {rival} is waiting behind it.",
           "{rival_line}",
-          "Your signals officer says pulling the full route table will buy clean lanes, though sitting still gives {him} time to form up. Your captains want to burn in hard right now and skip the codes.",
+          "Pulling the route codes buys safer lanes ahead, though holding station gives {rival} room to close the trap. Your captains want to burn in now.",
           {
-            "t": "Seren's casing is pulsing hot inside the bay, and {rival}'s scopes already have it tagged.",
+            "t": "Seren's shard runs hot beside the beacon, pulling {rival} straight onto your bearing.",
             "if": "flag:vs_hand"
           },
           {
-            "t": "The foundry money's spent, and {rival} just beamed a mocking receipt across open comms.",
+            "t": "Word of your foundry sale beat you here. Belt beacons go dark as {rival} moves onto your flank.",
             "if": "flag:vs_sold"
-          },
-          "Every chalked name on that frozen bastion is still readable through the ice."
+          }
         ],
         "options": [
           {
             "k": "codes",
-            "l": "Pull the route codes",
-            "s": "Clean jump paths save fuel: +50 credits. {He} tightens {his} screen while you wait: Nemesis clock moves on 1.",
-            "out": "The coordinates finish downloading right as the bastion's dying battery finally cuts out.",
+            "l": "Hold position and pull the route codes",
+            "s": "Download clean jump tables before the batteries die. Holding still gives your hunter time.",
+            "out": "The jump tables finish downloading right as the frozen bastion's last battery dies.",
             "r": {
               "cred": 50,
               "nemClock": 1
@@ -81,9 +81,9 @@
           },
           {
             "k": "burn",
-            "l": "Burn in now",
-            "s": "Every captain gains 15 XP.",
-            "out": "You hit {his} outer pickets mid-turn while the dead bastion keeps broadcasting into empty space behind you.",
+            "l": "Skip the codes and burn in now",
+            "s": "Leave the wreck dark and hit their vanguard while they are still turning.",
+            "out": "Your fleet slashes into {rival}'s vanguard mid-turn while the frozen wreck drifts dark behind you.",
             "r": {
               "xp": 15
             },
@@ -95,8 +95,8 @@
           {
             "k": "ring",
             "l": "Overcharge the beacon with Seren's shard",
-            "s": "Spend a piece of salvage (the shard cracks): Nemesis clock back 2, and every captain gains 15 XP.",
-            "out": "The surge blasts clean route tables across the whole sector and scrambles {his} pickets before the shard splits cold.",
+            "s": "Crack the shard through the relay to blind enemy trackers and broadcast clean routes.",
+            "out": "The core surge blasts clean route data across the sector and blinds {rival}'s trackers before Seren's shard splits cold.",
             "r": {
               "payRelic": 1,
               "nemClock": -2,
@@ -106,15 +106,15 @@
             "if": "flag:vs_hand",
             "need": {
               "flag": "vs_hand",
-              "say": "Seren's shard",
+              "say": "Seren's shard + 1 salvage",
               "relic": 1
             }
           },
           {
             "k": "cutter",
-            "l": "Hire a belt salvage cutter to pull the codes (40 credits)",
-            "s": "They pull the route drive quietly while you attack: every captain gains 15 XP, {rival} hears nothing, and Nemesis clock goes back 1.",
-            "out": "The belt cutters weld onto the frozen hulk under fire and copy every crew name off its flank before jumping out.",
+            "l": "Hire a salvage cutter for the codes (40 cr)",
+            "s": "They haul the route drive clear while your ships keep the enemy pinned.",
+            "out": "The cutter crew clamps onto the frozen hull under fire, pulling the route drive and every chalked name off its flank.",
             "r": {
               "cost": 40,
               "xp": 15,
@@ -124,7 +124,7 @@
             "if": "flag:vs_sold",
             "need": {
               "flag": "vs_sold",
-              "say": "the foundry sale"
+              "say": "Foundry credits"
             }
           }
         ]

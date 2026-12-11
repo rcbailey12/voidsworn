@@ -101,6 +101,9 @@ assert(/\$state -ne 'PASS'[\s\S]*Assert-Relayed \$attempt[\s\S]*HEAD is no longe
 assert(/\$code\[0\] -ne ' '[^\n]*staged: /.test(psCode), 'a staged change is listed as staged, which Save-Leftovers refuses');
 assert(/Assert-Relayed \(Join-Path \$jobDir 'out'\)[\s\S]*Get-KeptWork \$repo \$null/.test(psCode.slice(psCode.indexOf("'droprepo' {"))), 'the publish removes the clone only after the relay');
 assert(/\[IO\.File\]::AppendAllText\(\(Join-Path \$attempt 'checkouts\.txt'\)/.test(psCode), 'the checkout step lists what it made');
+assert(/function New-SlotRelayProbe\(\$use\)[\s\S]*Looked = \$false[\s\S]*Blobs = \$null[\s\S]*Tip = \$null[\s\S]*Ref = \$null[\s\S]*Checked = \$false[\s\S]*Confirmed = \$false/.test(psCode), 'New-SlotRelayProbe initializes every relay probe key (issue 3657)');
+assert(/\$relayProbe = New-SlotRelayProbe \(Get-SlotLastUse \$dir\)/.test(psCode), 'Get-SlotUnexplained initializes its relay probe via New-SlotRelayProbe (issue 3657)');
+assert(/Test-SlotRecoveryCopy \$file \$rel '' \$null/.test(psCode), 'Get-QuarantineWork passes explicit $null relay probe to Test-SlotRecoveryCopy (issue 3657)');
 console.log('PASS ps1: shared mirror lock, full pins, deletes only through the link-safe walk of its own checkouts');
 
 const windows = process.platform === 'win32';

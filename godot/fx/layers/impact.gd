@@ -267,9 +267,9 @@ static func contact(fx, W, lk: String, _w: int, Tg, tg: Dictionary, T: float, _c
 	var torp := fam == "torp"
 	var wk: float = BOOK.size(fx, hd)
 	var st: int = fx.rng.state
-	# 1. the hot core on the plate: a sharp short burst of the baked impact gas under the flash, outlasting it a beat
-	if fam != "lance":
-		var s: float = (1.8 if torp else (1.1 if lk == "gauss" else 1.0)) * k * wk * 0.55
+	# 1. Stage 2 kinetic_impact already draws wpn_impact_kinetic_core on macro/gauss entry contact; skip duplicate "impact" alias.
+	if fam != "lance" and not (lk in ["macro", "gauss"]):
+		var s: float = (1.8 if torp else 1.0) * k * wk * 0.55
 		var cpx: float = (22.0 if torp else 12.0) * float(tg.get("tk", 1.0))
 		var origin := p + n * LIFT * k
 		_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg)
@@ -313,7 +313,8 @@ static func _gauss_exit(fx, W, Tg, tg: Dictionary, T: float, k: float, wk: float
 		W._refresh_surface_contact(Tg, ex)
 		var xp: Vector3 = ex["p"]
 		var xn: Vector3 = ex["n"]
-		_core(fx, xp + xn * LIFT * k, xn, at, glow, calm, 0.6 * k * wk, 10.0, Tg)
+		if W._metal_hit(Tg.faction) and fx.quality != "low":
+			_core(fx, xp + xn * LIFT * k, xn, at, glow, calm, 0.6 * k * wk, 10.0, Tg)
 		# The old jet bake contains threads. On metal the exit already throws compact droplets.
 		if not W._metal_hit(Tg.faction):
 			_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), at, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),

@@ -8,6 +8,7 @@ KIT = 'voidsworn'
 FACTION = 'Sunward Crusade (voidsworn)'
 CLASS = 'Battleship'
 LENGTH = 21.0
+WRECK_SKIN_RATIO = 0.18 / LENGTH
 BEAUTY = 'docs/ship_pipeline/build_sheets/voidsworn_V17/concept_beauty.png'
 GAME = 'data.js cathedral (Godot tables.json, Battleship)'
 
@@ -101,23 +102,29 @@ def build(K):
     armour.append(('lower_belt', belly, (2, 3, 4, 5), {}))
     ship.engine_bank(1.53, 1.45, 1.24, -0.10)
     ship.fittings(20, 82, (14, 20, 25, 33, 40, 54, 67, 81, 90), (33, 81),
-                  ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)))
+                  ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)),
+                  rcs_aft_station=76)
 
     K.armour('Gallery belt', 0.32, 'Continuous gun wall and keyed lips, chamfered into the bow cheeks.')
     ship.inside_rooms(
         [
             ('lance_charge_racks', 'magazine', 13, 25, -0.39, 0.39, -0.25, 0.21),
             ('fire_control', 'bridge', 31, 64, -0.53, 0.53, 0.38, 0.74),
+            ('gun_deck_hoist_fwd', 'machinery', 33, 48, -0.66, 0.66, -0.44, 0.32),
+            ('gun_deck_hoist_aft', 'machinery', 49, 64, -0.66, 0.66, -0.44, 0.32),
             ('magazine_port', 'magazine', 33, 64, 0.75, 1.58, -0.45, 0.32),
             ('magazine_stbd', 'magazine', 33, 64, -1.58, -0.75, -0.45, 0.32),
             ('drive_feed', 'machinery', 70, 87, -0.58, 0.58, 0.31, 0.73),
             ('reactor', 'core', 70, 81, -0.96, 0.96, -0.77, 0.27),
             ('couplings', 'engroom', 82, 92, -1.41, 1.41, -0.48, 0.39),
         ],
-        [(f'frame_{s}', s, 0.24) for s in (17, 27, 30, 41, 53, 65.6, 68.8, 80, 92)],
+        [(f'frame_{s}', s, 0.24) for s in (17, 27, 30, 35.5, 41, 47, 53, 59, 65.6, 68.8, 80, 92)],
         [('bow', 12, 27, -0.30, 0.42), ('fire_control', 30, 66, 0.37, 1.20),
          ('gun_deck', 30, 66, -0.48, 1.32), ('drive_deck', 69, 93, -0.61, 1.11)],
     )
+    for ob in K.cin.objects:
+        if ob.type == 'MESH':
+            ob['wreck_skin_ratio'] = WRECK_SKIN_RATIO
     ship.transverse('B1', 28, 0.23, 'Stepped joint behind the lance buttress.')
     ship.transverse('B2', 67, 0.11, 'Curved aft magazine bulkhead.')
     ship.peel('B3', 31, 65, 0.67, 'Gun roof peels above the fixed casemates.')
