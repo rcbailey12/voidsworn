@@ -1224,11 +1224,149 @@ func effArch(arch, fac) -> Variant:
 
 # ---------------- sector map generation ----------------
 func _is(n, types: Array) -> bool: return types.has(n["type"])
+# Issue 3615: count stops of one type in a column.
+func _col_type_count(col: Array, t: String) -> int:
+	var n := 0
+	for stop in col:
+		if stop["type"] == t: n += 1
+	return n
+# Issue 3615: check per-column encounter invariants before committing an inter-column swap.
+func _col_constraints_ok(col: Array, ci: int) -> bool:
+	var fights := 0
+	var rests := 0
+	var has_shipyard := false
+	var has_elite := false
+	for stop in col:
+		var t: String = str(stop["type"])
+		if ci == 1 and (t == "elite" or t == "drydock" or t == "field"): return false
+		if t == "battle" or t == "elite": fights += 1
+		if t == "shipyard" or t == "drydock": rests += 1
+		if t == "shipyard": has_shipyard = true
+		if t == "elite": has_elite = true
+	return fights >= 1 and rests <= 1 and (ci != 3 or has_shipyard) and (ci != 4 or has_elite)
+# Issue 3615: satisfy per-column copy limits (<= ceil(N/2)) via type-conserving swaps across columns 1..4 first,
+# preserving the sector encounter mix without consuming RNG; fall back to a single-stop rewrite only when no legal swap exists.
+func _rebalance_sector_types(cols: Array) -> void:
+	const SWAP_PREF := ["battle", "event", "field", "elite", "shipyard"]
+	for ci in range(1, 5):
+		var col: Array = cols[ci]
+		var max_c := mini(cols[ci - 1].size(), ceili(float(col.size()) * 0.5))
+		for stop in col:
+			var t: String = str(stop["type"])
+			if _col_type_count(col, t) <= max_c: continue
+			var swapped := false
+			for want_t in SWAP_PREF:
+				if want_t == t or _col_type_count(col, want_t) >= max_c: continue
+				for cj in range(1, 5):
+					if cj == ci: continue
+					var other: Array = cols[cj]
+					var max_other := mini(cols[cj - 1].size(), ceili(float(other.size()) * 0.5))
+					if _col_type_count(other, t) >= max_other: continue
+					for o in other:
+						if o["type"] != want_t: continue
+						stop["type"] = want_t
+						o["type"] = t
+						if _col_constraints_ok(col, ci) and _col_constraints_ok(other, cj):
+							swapped = true
+							break
+						stop["type"] = t
+						o["type"] = want_t
+					if swapped: break
+				if swapped: break
+			if not swapped:
+				stop["type"] = "event" if t == "battle" else "battle"
+	var c5: Array = cols[5]
+	var max_c5 := mini(cols[4].size(), ceili(float(c5.size()) * 0.5))
+	for stop in c5:
+		var t5: String = str(stop["type"])
+		if _col_type_count(c5, t5) <= max_c5: continue
+		var best_r := "drydock"
+		var best_cnt := 99
+		for cand_r in ["shipyard", "drydock", "field"]:
+			if cand_r == t5: continue
+			var cnt := _col_type_count(c5, cand_r)
+			if cnt < best_cnt:
+				best_cnt = cnt
+				best_r = cand_r
+		stop["type"] = best_r
+# Issue 3615: interleave repeated stop types so adjacent lanes stay distinct without consuming RNG.
+func _interleave_col(col: Array) -> Array:
+	var n := col.size()
+	if n <= 2: return col
+	var adjacent_repeat := false
+	for i in range(n - 1):
+		if col[i]["type"] == col[i + 1]["type"]:
+			adjacent_repeat = true
+			break
+	if not adjacent_repeat: return col
+	var buckets := {}
+	var order: Array = []
+	for stop in col:
+		var t: String = str(stop["type"])
+		if not buckets.has(t):
+			buckets[t] = []
+			order.append(t)
+		buckets[t].append(stop)
+	var out: Array = []
+	var prev_type := ""
+	for _k in range(n):
+		var best_t := ""
+		var best_cnt := -1
+		for t in order:
+			if buckets[t].is_empty() or t == prev_type: continue
+			if buckets[t].size() > best_cnt:
+				best_cnt = buckets[t].size()
+				best_t = t
+		if best_t.is_empty():
+			for t in order:
+				if not buckets[t].is_empty():
+					best_t = t
+					break
+		out.append(buckets[best_t].pop_front())
+		prev_type = best_t
+	return out
+# Exact zero-crossing bipartite route solver between consecutive columns (M <= 4, N <= 4).
+# Maximizes distinct-type 2-exit forks, minimizes vertical lane travel, and alternates equal-cost bias by column.
+func _planar_gap_routes(from_col: Array, to_col: Array, prefer_bottom: bool) -> Array:
+	var best := [-1e9, []]
+	_planar_gap_dfs(0, 0, from_col, to_col, prefer_bottom, [], 0, 0, 0.0, best)
+	return best[1]
+func _planar_gap_dfs(i: int, min_j: int, from_col: Array, to_col: Array, prefer_bottom: bool, cur: Array, two_cnt: int, two_row_sum: int, dy_cost: float, best: Array) -> void:
+	var m := from_col.size()
+	var n := to_col.size()
+	if i == m:
+		if min_j != n - 1: return
+		var bias := (1e-4 if prefer_bottom else -1e-4) * float(two_row_sum)
+		var score := float(two_cnt) * 100.0 - dy_cost + bias
+		if score > float(best[0]):
+			best[0] = score
+			best[1] = cur.duplicate(true)
+		return
+	var ay := float(from_col[i]["y"])
+	var start_lo := 0 if i == 0 else min_j
+	var start_hi := 0 if i == 0 else mini(n - 1, min_j + 1)
+	for j1 in range(start_lo, start_hi + 1):
+		var dy1 := absf(float(to_col[j1]["y"]) - ay)
+		cur.append([j1])
+		_planar_gap_dfs(i + 1, j1, from_col, to_col, prefer_bottom, cur, two_cnt, two_row_sum, dy_cost + dy1, best)
+		cur.pop_back()
+		var j2 := j1 + 1
+		if j2 < n and to_col[j1]["type"] != to_col[j2]["type"]:
+			var dy2 := absf(float(to_col[j2]["y"]) - ay)
+			cur.append([j1, j2])
+			_planar_gap_dfs(i + 1, j2, from_col, to_col, prefer_bottom, cur, two_cnt + 1, two_row_sum + i, dy_cost + dy1 + dy2, best)
+			cur.pop_back()
 func genSector(s: int) -> Dictionary:
 	var fac = RUN["foes"][s - 1] if RUN != null and RUN.get("foes") is Array and s - 1 < RUN["foes"].size() and jt(RUN["foes"][s - 1]) else pick(SECTOR_POOL[s - 1])
 	var cols = []; var COLS = 7
 	for c in range(COLS):
-		var n = 1 if (c == 0 or c == COLS - 1) else int(ri(2, 4))
+		# Issue 3615: expanding planar funnel [1, 2, 3, 3..4, 3..4, 4, 1] preserves >=80% two-exit choices with zero crossings.
+		var n: int
+		if c == 0 or c == COLS - 1: n = 1
+		elif c == 1: n = 2
+		elif c == 2: n = 3
+		elif c == COLS - 2: n = 4
+		else: n = int(ri(3, 4))
 		var col = []
 		for i in range(n):
 			var type
@@ -1273,6 +1411,7 @@ func genSector(s: int) -> Dictionary:
 		var cand = col.filter(func(n): return n["type"] == "event" or (n["type"] == "battle" and fights.size() > 1))
 		if cand.size() > 0:
 			var nf = pick(cand); nf["type"] = "field"
+	_rebalance_sector_types(cols)
 	var edges = []
 	for c in range(COLS - 1):
 		var from_col: Array = cols[c]
@@ -1281,30 +1420,19 @@ func genSector(s: int) -> Dictionary:
 			for a in from_col:
 				for b in to_col: edges.append([a["id"], b["id"]])
 			continue
-		# Keep two types available and give each repeated type enough distinct origins.
-		var max_copies := mini(from_col.size(), to_col.size() - 1)
-		var counts := {}
-		for b in to_col:
-			if counts.get(b["type"], 0) == max_copies:
-				if c == COLS - 3: b["type"] = "shipyard" if b["type"] == "drydock" else "drydock"
-				else: b["type"] = "event" if b["type"] == "battle" else "battle"
-			counts[b["type"]] = counts.get(b["type"], 0) + 1
-		var routes := from_col.map(func(a): return {"a": a, "stops": []})
-		# Cover every stop, placing repeated types first while the most origins are free.
-		for b in ssort(to_col.duplicate(), func(x, y): return counts[y["type"]] - counts[x["type"]]):
-			var nearest = ssort(routes.duplicate(), func(x, y): return absf(x["a"]["y"] - b["y"]) - absf(y["a"]["y"] - b["y"]))
-			for route in nearest:
-				var stops: Array = route["stops"]
-				if stops.size() < 2 and stops.all(func(n): return n["type"] != b["type"]):
-					stops.append(b)
-					break
-		for route in routes:
-			var a: Dictionary = route["a"]
-			var stops: Array = route["stops"]
-			var nearest = ssort(to_col.duplicate(), func(x, y): return absf(x["y"] - a["y"]) - absf(y["y"] - a["y"]))
-			for b in nearest:
-				if stops.size() == 2: break
-				if stops.all(func(n): return n["type"] != b["type"]): stops.append(b)
+		to_col = _interleave_col(to_col)
+		var to_n := to_col.size()
+		for i in range(to_n):
+			to_col[i]["row"] = i
+			to_col[i]["y"] = (float(i) + 0.5) / float(to_n)
+			to_col[i]["id"] = str(c + 1) + "-" + str(i)
+		cols[c + 1] = to_col
+		var plan := _planar_gap_routes(from_col, to_col, (c % 2) == 1)
+		assert(not plan.is_empty(), "Planar gap routes solver failed to find a valid route plan between column %d and %d" % [c, c + 1])
+		for i in range(from_col.size()):
+			var a: Dictionary = from_col[i]
+			var stops: Array = []
+			for j in plan[i]: stops.append(to_col[j])
 			stops = ssort(stops, func(x, y):
 				var distance := absf(x["y"] - a["y"]) - absf(y["y"] - a["y"])
 				return distance if distance != 0.0 else x["row"] - y["row"])
