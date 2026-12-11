@@ -271,6 +271,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	var use_legacy := bool(opts.get("title_backdrop", false)) or bool(opts.get("legacy_sky_control", false))
 	_sky_player_cfg = {} if use_legacy else {
 		"stage": sky_stage(opts.get("sky_stage", 1)), "companion": "P1",
+		"galaxy_plate": String(opts.get("galaxy_plate", SKY.galaxy_plate_for_seed(bseed))),
 		"star_style": "STB", "reduce_motion": bool(opts.get("reduce_motion", false)),
 		"reduce_flashing": bool(opts.get("reduce_flashing", false)), "force_on_deadstar": true,
 	}
@@ -574,7 +575,8 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		bake_q = "low"
 	quality = bake_q
-	var shader_q := "low" if (quality == "low" or String(opts.get("quality", quality)) == "low") else quality
+	var req_q := String(opts.get("quality", quality))
+	var shader_q := "low" if (quality == "low" or req_q.to_lower() == "low") else ("medium" if req_q.to_lower() == "medium" else quality)
 	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
@@ -596,6 +598,7 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	# galaxy slot/tilt/aspect/scale or clean dust-veiled/omitted sky per sector).
 	var comp: Dictionary = SKY.campaign_map_sky_composition(int(setting["seed"]), stage, region, layout_hash, setting, cam_dir, fov)
 	var companion := String(opts.get("companion", comp["companion"]))
+	var gal_plate := String(opts.get("galaxy_plate", "" if opts.has("companion") else comp.get("gal_plate", "")))
 	var gal_dir_world: Vector3 = opts["gal_dir_world"] if opts.get("gal_dir_world") is Vector3 else comp["gal_dir_world"]
 	var gal_roll_deg := float(opts.get("gal_roll_deg", comp["gal_roll_deg"]))
 	var gal_width_deg := float(opts.get("gal_width_deg", comp["gal_width_deg"]))
@@ -608,6 +611,7 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	_sky_player_cfg = {
 		"stage": stage,
 		"companion": companion,
+		"galaxy_plate": gal_plate,
 		"star_style": "STB",
 		"quality": shader_q,
 		"reduce_motion": bool(opts.get("reduce_motion", false)),
@@ -848,7 +852,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 
 
 func has_player_sky() -> bool:
-	var wants_gal := String(_sky_player_cfg.get("companion", "")) == "P1"
+	var wants_gal := SKY.is_galaxy_companion(String(_sky_player_cfg.get("companion", "")))
 	return not _sky_player_cfg.is_empty() and _sky_preview_cfg.is_empty() and _sky_mat != null \
 		and _sky_mat.shader.code == SKY.SKY_PREVIEW and float(_sky_mat.get_shader_parameter("hs_enabled")) > 0.5 \
 		and (not wants_gal or float(_sky_mat.get_shader_parameter("gal_enabled")) > 0.5)
@@ -951,10 +955,13 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	# The foreground gas remains at the same bearing with or without the P1 emission.
 	_sky_mat.set_shader_parameter("gal_dir", lm["gal_dir"])
 	_sky_mat.set_shader_parameter("nebula_bank_dir", lm["bank_dir"])
-	var gal_res := int(cfg.get("galaxy_res", 2048))
-	if gal_res not in [512, 1024, 2048]: gal_res = 2048
-	if companion == "P1":
-		var gtex := _sky_asset("res://world/sky/p1_galaxy_%d.png" % gal_res)
+	var default_gal_res := SKY.galaxy_res_for_quality(q)
+	var gal_res := int(cfg.get("galaxy_res", default_gal_res))
+	if gal_res not in [512, 1024, 2048]: gal_res = default_gal_res
+	var gal_plate := SKY.resolve_galaxy_plate(companion, String(cfg.get("galaxy_plate", "")))
+	if not gal_plate.is_empty():
+		var gal_path := SKY.galaxy_plate_path(gal_plate, gal_res)
+		var gtex := _sky_asset(gal_path)
 		var gw_half := float(lm["gal_half_w"])
 		var gh_half := float(lm["gal_half_h"])
 		var gcone := float(lm["gal_support"])
@@ -969,9 +976,14 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 1.38)))
 		lm["gal_cone"] = gcone
 		lm["galaxy_res"] = gal_res
+		lm["gal_plate"] = gal_plate
+		lm["gal_tex_path"] = gal_path
 	else:
 		_sky_mat.set_shader_parameter("gal_enabled", 0.0)
+		_sky_mat.set_shader_parameter("gal_tex", null)
 		lm["gal_cone"] = 0.0
+		lm["gal_plate"] = ""
+		lm["gal_tex_path"] = ""
 
 	var stb := star_mode.to_upper() == "STB" or star_mode.to_upper() == "ST-B"
 	_sky_mat.set_shader_parameter("star_style", 1.0 if stb else 0.0)
@@ -1004,8 +1016,9 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	_apply_landmark_sky()   # issue 3062: a preview shader swap above drops uniforms it does not carry
 	if not _sky_refl_logged:
 		_sky_refl_logged = true
-		print("[world] sky reflection capture: stage=%d companion=%s star=%s galaxy_res=%d quality=%s reduce_motion=%s" % [
-			stage if show_sun else 0, companion if companion != "" else "none", "ST-B" if stb else "legacy", gal_res, q, str(reduce_motion)])
+		print("[world] sky reflection capture: stage=%d companion=%s plate=%s star=%s galaxy_res=%d quality=%s reduce_motion=%s" % [
+			stage if show_sun else 0, companion if companion != "" else "none",
+			gal_plate if gal_plate != "" else "none", "ST-B" if stb else "legacy", gal_res, q, str(reduce_motion)])
 	return lm
 
 

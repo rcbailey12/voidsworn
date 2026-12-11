@@ -371,9 +371,19 @@ static func peel_at(P: Vector3, ents: Array) -> Vector3:
 			continue
 		var a := atan2(ly, lx)
 		var s := clampf(E.w - e, 0.0, E.w * 1.25)
-		var ang := E.bend * E.petal(a) * (s / E.w)
 		var rad := (E.t1 * lx + E.t2 * ly) / r
-		out += E.n * (s * sin(ang)) + rad * (s * (1.0 - cos(ang)))
+		if E.v2 == 0:
+			# Issue 2966 polish: Sunward heavy forged armor rolls progressively from its hinge rather than tilting
+			# linearly as stiff flat triangles, with slight hammered lip rollover at the sheared edge.
+			var u := clampf(s / maxf(E.w, 1e-4), 0.0, 1.25)
+			var curl := u * (0.30 + 0.70 * u)
+			var twist := 0.88 + 0.24 * _nz(P * (7.0 / maxf(E.R, 1e-3)) + Vector3(E.p[2], E.p[4], E.p[6]))
+			var ang := clampf(E.bend * E.petal(a) * curl * twist, -1.35, 1.35)
+			var lip_roll := maxf(0.0, u - 0.65) * E.th * 0.35
+			out += E.n * (s * sin(ang) * 0.82 + lip_roll) + rad * (s * (1.0 - cos(ang)) * 0.65)
+		else:
+			var ang := E.bend * E.petal(a) * (s / E.w)
+			out += E.n * (s * sin(ang)) + rad * (s * (1.0 - cos(ang)))
 	return out
 
 
@@ -487,8 +497,9 @@ static func removed_by(Q: Vector3, ents: Array) -> int:
 		if e < 0.0:
 			return i
 		if E.kind == K_HOLE and E.bend > 0.3:
-			var tw := E.w * 0.85
-			if e < tw and E.tear(atan2(ly, lx)) < 0.1 * (1.0 - e / tw) + 0.01:
+			var tw := maxf(E.w * (0.48 if E.v2 == 0 else 0.85), 1e-4)
+			var tear_lim := (0.065 * (1.0 - e / tw) + 0.008) if E.v2 == 0 else (0.1 * (1.0 - e / tw) + 0.01)
+			if e < tw and E.tear(atan2(ly, lx)) < tear_lim:
 				return i
 	return -1
 
@@ -622,6 +633,31 @@ static func _want_split(pa: Vector3, pb: Vector3, ents: Array, tess_min: float, 
 				if _seg_pt_d2(sp, pa, pb) < r2:
 					return true
 		elif _seg_pt_d2(E.c, pa, pb) < r2:
+			if E.v2 == 0 and E.kind == K_HOLE:
+				# Keep full fine tessellation across the sheared mouth and curled petal tips; grade smoothly
+				# across the outer curl hinge and keep deep cut walls, removed interior, and far flat hull coarse.
+				var da: Vector3 = pa - E.c
+				var db: Vector3 = pb - E.c
+				var nda: float = da.dot(E.n)
+				var ndb: float = db.dot(E.n)
+				var cut_lo: float = -maxf(E.cut, E.R * 0.6) - E.R * 0.15
+				var cut_hi: float = E.R * 0.85 + E.depth
+				if maxf(nda, ndb) < cut_lo or minf(nda, ndb) > cut_hi:
+					continue
+				var d: Vector3 = (da + db) * 0.5
+				var nd: float = (nda + ndb) * 0.5
+				var e: float = E.edge(d.dot(E.t1), d.dot(E.t2))
+				var tl_sw: float = maxf(tl, E.R * 0.42)
+				if nd >= -E.R * 0.50 and nd <= E.R * 0.85:
+					if e >= -E.R * 0.22 and e <= E.w * 0.60:
+						tl_sw = tl
+					elif e > E.w * 0.60 and e <= E.w * 1.10:
+						var frac: float = clampf((e - E.w * 0.60) / maxf(E.w * 0.50, 1e-4), 0.0, 1.0)
+						tl_sw = maxf(tl, lerpf(E.tess, E.R * 0.32, frac))
+				elif e >= -E.R * 0.22 and e <= E.R * 0.25:
+					tl_sw = maxf(tl, E.R * 0.24)
+				if l2 <= tl_sw * tl_sw:
+					continue
 			return true
 	return false
 
@@ -895,6 +931,440 @@ static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dic
 	return active
 
 
+const SW_BEVEL_WELD := 0.00001
+
+
+static func _sw_tri_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, want: Vector3, col: Color) -> void:
+	var gn: Vector3 = (c - a).cross(b - a)
+	var nrm: Vector3 = want
+	if gn.length_squared() > 1e-12:
+		var gdir: Vector3 = gn.normalized()
+		if nrm.length_squared() < 1e-8 or gdir.dot(nrm) <= 0.25:
+			nrm = gdir
+	elif nrm.length_squared() < 1e-8:
+		nrm = Vector3.UP
+	pt.pos.append(a)
+	pt.pos.append(b)
+	pt.pos.append(c)
+	pt.nrm.append(nrm)
+	pt.nrm.append(nrm)
+	pt.nrm.append(nrm)
+	pt.col.append(col)
+	pt.col.append(col)
+	pt.col.append(col)
+
+
+static func _sw_skin_tri_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, col: Color) -> void:
+	pt.pos.append(a)
+	pt.pos.append(b)
+	pt.pos.append(c)
+	pt.nrm.append(na)
+	pt.nrm.append(nb)
+	pt.nrm.append(nc)
+	pt.col.append(col)
+	pt.col.append(col)
+	pt.col.append(col)
+
+
+static func _sw_quad_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, d: Vector3, want: Vector3, col: Color) -> void:
+	# (a -> b) follows the kept outer hull triangle's CW boundary, with (d, c) stepped inward along -na/-nb:
+	# (a, d, c) and (a, c, b) wind clockwise facing into the breach opening with opposite diagonal directions.
+	_sw_tri_exact(pt, a, d, c, want, col)
+	_sw_tri_exact(pt, a, c, b, want, col)
+
+
+# Issue 2966 polish: pre-accumulate Sunward 3-strip forged-bevel offsets per welded rim endpoint so every
+# adjacent rim edge reuses the exact same (hi, lo) bevel vertices with zero split bevel corners, splitting
+# degree-4+ bowtie/pinch vertices into manifold (in, out) sector pairs so no lip edge exceeds incidence 2.
+static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: Array) -> void:
+	var n_raw: int = sw_edges.size()
+	var e_own := PackedInt32Array()
+	var e_a := PackedVector3Array()
+	var e_b := PackedVector3Array()
+	var e_na := PackedVector3Array()
+	var e_nb := PackedVector3Array()
+	var e_a2 := PackedVector3Array()
+	var e_b2 := PackedVector3Array()
+	var e_en := PackedVector3Array()
+	var e_inw := PackedVector3Array()
+	var e_bhi := PackedVector3Array()
+	var e_blo := PackedVector3Array()
+	var e_th := PackedFloat32Array()
+	var grp_na := PackedVector3Array()
+	var grp_th := PackedFloat32Array()
+	var grp_in: Array[PackedInt32Array] = []
+	var grp_out: Array[PackedInt32Array] = []
+	var buckets := {}
+	for ei_raw: int in n_raw:
+		var ed: Dictionary = sw_edges[ei_raw]
+		var own: int = int(ed["own"])
+		var E: Ent = ents[own]
+		var a: Vector3 = ed["a"]
+		var b: Vector3 = ed["b"]
+		var na: Vector3 = ed["na"]
+		var nb: Vector3 = ed["nb"]
+		var kc: Vector3 = ed["kc"]
+		if not a.is_finite() or not b.is_finite() or not na.is_finite() or not nb.is_finite() or not kc.is_finite():
+			continue
+		var en: Vector3 = na + nb
+		en = en.normalized() if en.length_squared() > 1e-8 else na
+		var a2: Vector3 = a - na * E.th
+		var b2: Vector3 = b - nb * E.th
+		var mid: Vector3 = (a + b) * 0.5
+		var inw: Vector3 = mid - kc
+		inw = (inw - en * inw.dot(en)).normalized()
+		var rag: float = 0.24 + 0.26 * absf(_nz(mid * (11.0 / maxf(E.R, 1e-3))))
+		var bulge_hi: Vector3 = inw * E.th * (0.20 + rag * 0.45)
+		var bulge_lo: Vector3 = inw * E.th * (0.34 + rag * 0.55)
+		var ei: int = e_own.size()
+		e_own.append(own)
+		e_a.append(a)
+		e_b.append(b)
+		e_na.append(na)
+		e_nb.append(nb)
+		e_a2.append(a2)
+		e_b2.append(b2)
+		e_en.append(en)
+		e_inw.append(inw)
+		e_bhi.append(bulge_hi)
+		e_blo.append(bulge_lo)
+		e_th.append(E.th)
+		for side: int in 2:
+			var p: Vector3 = a if side == 0 else b
+			var pn: Vector3 = na if side == 0 else nb
+			var key: Vector3i = _qk(p, SW_BEVEL_WELD)
+			var list := PackedInt32Array()
+			if buckets.has(key):
+				list = buckets[key]
+			var found: int = -1
+			for li: int in list.size():
+				var gi: int = list[li]
+				if grp_na[gi].dot(pn) >= -0.25 and absf(grp_th[gi] - E.th) <= 1e-4:
+					found = gi
+					break
+			if found < 0:
+				found = grp_na.size()
+				grp_na.append(pn)
+				grp_th.append(E.th)
+				grp_in.append(PackedInt32Array())
+				grp_out.append(PackedInt32Array())
+				list.append(found)
+				buckets[key] = list
+			if side == 0:
+				var gl: PackedInt32Array = grp_out[found]
+				gl.append(ei)
+				grp_out[found] = gl
+			else:
+				var gl: PackedInt32Array = grp_in[found]
+				gl.append(ei)
+				grp_in[found] = gl
+	var n_edges: int = e_own.size()
+	var e_ia := PackedInt32Array()
+	var e_ib := PackedInt32Array()
+	e_ia.resize(n_edges)
+	e_ib.resize(n_edges)
+	var sw_a := PackedVector3Array()
+	var sw_a2 := PackedVector3Array()
+	var sw_na := PackedVector3Array()
+	var sw_en := PackedVector3Array()
+	var sw_inw := PackedVector3Array()
+	var sw_bhi := PackedVector3Array()
+	var sw_blo := PackedVector3Array()
+	var sw_own := PackedInt32Array()
+	var sw_cnt := PackedInt32Array()
+	var sw_hi := PackedVector3Array()
+	var sw_lo := PackedVector3Array()
+	var used_bevel_keys := {}
+	var n_grps: int = grp_na.size()
+	for gi: int in n_grps:
+		var ins: PackedInt32Array = grp_in[gi]
+		var outs: PackedInt32Array = grp_out[gi]
+		var ni: int = ins.size()
+		var no: int = outs.size()
+		var pair_in := PackedInt32Array()
+		var pair_out := PackedInt32Array()
+		if ni <= 1 and no <= 1:
+			pair_in.append(ins[0] if ni == 1 else -1)
+			pair_out.append(outs[0] if no == 1 else -1)
+		elif ni == 2 and no == 2:
+			var i0: int = ins[0]
+			var i1: int = ins[1]
+			var o0: int = outs[0]
+			var o1: int = outs[1]
+			var s_same: float = (e_inw[i0].dot(e_inw[o0]) + e_inw[i1].dot(e_inw[o1])) * 2.0 + (e_nb[i0].dot(e_na[o0]) + e_nb[i1].dot(e_na[o1])) * 0.5
+			var s_swap: float = (e_inw[i0].dot(e_inw[o1]) + e_inw[i1].dot(e_inw[o0])) * 2.0 + (e_nb[i0].dot(e_na[o1]) + e_nb[i1].dot(e_na[o0])) * 0.5
+			if s_swap > s_same:
+				pair_in.append(i0); pair_out.append(o1)
+				pair_in.append(i1); pair_out.append(o0)
+			else:
+				pair_in.append(i0); pair_out.append(o0)
+				pair_in.append(i1); pair_out.append(o1)
+		else:
+			var used_in := PackedByteArray()
+			var used_out := PackedByteArray()
+			used_in.resize(ni)
+			used_out.resize(no)
+			var n_pairs: int = mini(ni, no)
+			for _pk: int in n_pairs:
+				var best_ii: int = -1
+				var best_oi: int = -1
+				var best_sc: float = -INF
+				for ii: int in ni:
+					if used_in[ii] != 0:
+						continue
+					var ei_in: int = ins[ii]
+					for oi: int in no:
+						if used_out[oi] != 0:
+							continue
+						var ei_out: int = outs[oi]
+						var sc: float = e_inw[ei_in].dot(e_inw[ei_out]) * 2.0 + e_nb[ei_in].dot(e_na[ei_out]) * 0.5
+						if sc > best_sc:
+							best_sc = sc
+							best_ii = ii
+							best_oi = oi
+				if best_ii < 0 or best_oi < 0:
+					break
+				used_in[best_ii] = 1
+				used_out[best_oi] = 1
+				pair_in.append(ins[best_ii])
+				pair_out.append(outs[best_oi])
+			for ii: int in ni:
+				if used_in[ii] == 0:
+					pair_in.append(ins[ii])
+					pair_out.append(-1)
+			for oi: int in no:
+				if used_out[oi] == 0:
+					pair_in.append(-1)
+					pair_out.append(outs[oi])
+		for pi_local: int in pair_in.size():
+			var ei_in: int = pair_in[pi_local]
+			var ei_out: int = pair_out[pi_local]
+			var sum_a := Vector3.ZERO
+			var sum_a2 := Vector3.ZERO
+			var sum_en := Vector3.ZERO
+			var sum_inw := Vector3.ZERO
+			var sum_bhi := Vector3.ZERO
+			var sum_blo := Vector3.ZERO
+			var first_na := Vector3.UP
+			var own_pick: int = 0
+			var cnt: int = 0
+			var pi: int = sw_cnt.size()
+			if ei_out >= 0:
+				sum_a += e_a[ei_out]
+				sum_a2 += e_a2[ei_out]
+				sum_en += e_na[ei_out]
+				sum_inw += e_inw[ei_out]
+				sum_bhi += e_bhi[ei_out]
+				sum_blo += e_blo[ei_out]
+				first_na = e_na[ei_out]
+				own_pick = e_own[ei_out]
+				cnt += 1
+				e_ia[ei_out] = pi
+			if ei_in >= 0:
+				sum_a += e_b[ei_in]
+				sum_a2 += e_b2[ei_in]
+				sum_en += e_nb[ei_in]
+				sum_inw += e_inw[ei_in]
+				sum_bhi += e_bhi[ei_in]
+				sum_blo += e_blo[ei_in]
+				if cnt == 0:
+					first_na = e_nb[ei_in]
+					own_pick = e_own[ei_in]
+				cnt += 1
+				e_ib[ei_in] = pi
+			var inv: float = 1.0 / float(cnt)
+			var avg_a: Vector3 = sum_a * inv
+			var avg_a2: Vector3 = sum_a2 * inv
+			var base_hi: Vector3 = avg_a.lerp(avg_a2, 0.32) + sum_bhi * inv
+			var base_lo: Vector3 = avg_a.lerp(avg_a2, 0.72) + sum_blo * inv
+			var hi_pos: Vector3 = base_hi
+			var lo_pos: Vector3 = base_lo
+			var hi_key: Vector3i = _qk(hi_pos, SW_BEVEL_WELD)
+			var lo_key: Vector3i = _qk(lo_pos, SW_BEVEL_WELD)
+			# Ensure sibling sectors never collapse onto any previously accepted welded bevel slot.
+			if used_bevel_keys.has(hi_key) or used_bevel_keys.has(lo_key):
+				var sep_dir: Vector3 = (e_b[ei_out] - e_a[ei_out]) if ei_out >= 0 else (e_a[ei_in] - e_b[ei_in])
+				sep_dir -= first_na * sep_dir.dot(first_na)
+				if sep_dir.length_squared() < 1e-12:
+					sep_dir = first_na.cross(Vector3.UP if absf(first_na.y) < 0.9 else Vector3.RIGHT)
+				var t1: Vector3 = sep_dir.normalized()
+				var t2: Vector3 = first_na.cross(t1)
+				t2 = t2.normalized() if t2.length_squared() > 1e-12 else t1
+				var max_attempts: int = used_bevel_keys.size() * 2 + 32
+				for attempt: int in range(1, max_attempts + 1):
+					var ring: float = float(1 + ((attempt - 1) >> 2)) * (SW_BEVEL_WELD * 4.0)
+					var quad_i: int = (attempt - 1) & 3
+					var offset := Vector3.ZERO
+					if quad_i == 0:
+						offset = t1 * ring
+					elif quad_i == 1:
+						offset = -t1 * ring
+					elif quad_i == 2:
+						offset = t2 * ring
+					else:
+						offset = -t2 * ring
+					hi_pos = base_hi + offset
+					lo_pos = base_lo + offset
+					hi_key = _qk(hi_pos, SW_BEVEL_WELD)
+					lo_key = _qk(lo_pos, SW_BEVEL_WELD)
+					if not used_bevel_keys.has(hi_key) and not used_bevel_keys.has(lo_key):
+						break
+			used_bevel_keys[hi_key] = true
+			used_bevel_keys[lo_key] = true
+			sw_a.append(sum_a)
+			sw_a2.append(sum_a2)
+			sw_na.append(first_na)
+			sw_en.append(sum_en)
+			sw_inw.append(sum_inw)
+			sw_bhi.append(sum_bhi)
+			sw_blo.append(sum_blo)
+			sw_own.append(own_pick)
+			sw_cnt.append(cnt)
+			sw_hi.append(hi_pos)
+			sw_lo.append(lo_pos)
+	var n_pts: int = sw_cnt.size()
+	for ei: int in n_edges:
+		var own: int = e_own[ei]
+		var E: Ent = ents[own]
+		var pt: Part = parts[own]
+		var a: Vector3 = e_a[ei]
+		var b: Vector3 = e_b[ei]
+		var a2: Vector3 = e_a2[ei]
+		var b2: Vector3 = e_b2[ei]
+		var en: Vector3 = e_en[ei]
+		var inw: Vector3 = e_inw[ei]
+		var a_hi: Vector3 = sw_hi[e_ia[ei]]
+		var b_hi: Vector3 = sw_hi[e_ib[ei]]
+		var a_lo: Vector3 = sw_lo[e_ia[ei]]
+		var b_lo: Vector3 = sw_lo[e_ib[ei]]
+		var mid: Vector3 = (a + b) * 0.5
+		var nz_v: float = 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3))
+		var col_out := Color(PART_LIP, clampf(0.22 + 0.20 * nz_v, 0.0, 1.0), 0, 1)
+		var col_mid := Color(PART_LIP, clampf(0.62 + 0.32 * nz_v, 0.0, 1.0), 0, 1)
+		var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
+		_sw_quad_exact(pt, a, b, b_hi, a_hi, (inw * 0.8 + en * 0.6).normalized(), col_out)
+		_sw_quad_exact(pt, a_hi, b_hi, b_lo, a_lo, inw, col_mid)
+		_sw_quad_exact(pt, a_lo, b_lo, b2, a2, (inw * 0.8 - en * 0.6).normalized(), col_in)
+	# Close crease inner-bevel joins where one welded lower bevel vertex meets distinct inner-skin endpoints
+	# (a2_1 != a2_2) across a hull crease, orienting each closing miter triangle directly from the emitted
+	# directed half-edges (lo -> a2 outgoing on side 0, b2 -> lo incoming on side 1) so shared edges cancel.
+	var first_k2: Array[Vector3i] = []
+	first_k2.resize(n_pts)
+	var has_k2 := PackedByteArray()
+	has_k2.resize(n_pts)
+	var split_pts := PackedByteArray()
+	split_pts.resize(n_pts)
+	var any_split := false
+	for ei: int in n_edges:
+		for side: int in 2:
+			var pi: int = e_ia[ei] if side == 0 else e_ib[ei]
+			var p2: Vector3 = e_a2[ei] if side == 0 else e_b2[ei]
+			var k2: Vector3i = _qk(p2, SW_BEVEL_WELD)
+			if has_k2[pi] == 0:
+				has_k2[pi] = 1
+				first_k2[pi] = k2
+			elif first_k2[pi] != k2:
+				split_pts[pi] = 1
+				any_split = true
+	if not any_split:
+		return
+	var split_k2 := {}
+	var split_p2 := {}
+	var split_cnt := {}
+	var split_dir := {}
+	for ei: int in n_edges:
+		for side: int in 2:
+			var pi: int = e_ia[ei] if side == 0 else e_ib[ei]
+			if split_pts[pi] == 0:
+				continue
+			var p2: Vector3 = e_a2[ei] if side == 0 else e_b2[ei]
+			var k2: Vector3i = _qk(p2, SW_BEVEL_WELD)
+			# Inner-strip quad emits directed edge (lo -> a2) for side 0 (+1) and (b2 -> lo) for side 1 (-1).
+			var hdir: int = 1 if side == 0 else -1
+			var klist: Array[Vector3i] = []
+			var plist := PackedVector3Array()
+			var clist := PackedInt32Array()
+			var dlist := PackedInt32Array()
+			if split_k2.has(pi):
+				klist = split_k2[pi]
+				plist = split_p2[pi]
+				clist = split_cnt[pi]
+				dlist = split_dir[pi]
+			var found: int = -1
+			for ki: int in klist.size():
+				if klist[ki] == k2:
+					found = ki
+					break
+			if found < 0:
+				klist.append(k2)
+				plist.append(p2)
+				clist.append(1)
+				dlist.append(hdir)
+				split_k2[pi] = klist
+				split_p2[pi] = plist
+				split_cnt[pi] = clist
+				split_dir[pi] = dlist
+			else:
+				clist[found] += 1
+				dlist[found] += hdir
+				split_cnt[pi] = clist
+				split_dir[pi] = dlist
+	for pi_key in split_p2:
+		var pi: int = int(pi_key)
+		var plist: PackedVector3Array = split_p2[pi]
+		var clist: PackedInt32Array = split_cnt[pi]
+		var dlist: PackedInt32Array = split_dir[pi]
+		var in_p2 := PackedVector3Array()
+		var out_p2 := PackedVector3Array()
+		for ki: int in clist.size():
+			if (clist[ki] & 1) == 0:
+				continue
+			if dlist[ki] < 0:
+				in_p2.append(plist[ki])
+			elif dlist[ki] > 0:
+				out_p2.append(plist[ki])
+		var n_in: int = in_p2.size()
+		var n_out: int = out_p2.size()
+		if n_in == 0 or n_out == 0:
+			continue
+		var inv: float = 1.0 / float(sw_cnt[pi])
+		var avg_a: Vector3 = sw_a[pi] * inv
+		var avg_en: Vector3 = sw_en[pi]
+		avg_en = avg_en.normalized() if avg_en.length_squared() > 1e-8 else sw_na[pi]
+		var avg_inw: Vector3 = sw_inw[pi]
+		avg_inw = avg_inw.normalized() if avg_inw.length_squared() > 1e-8 else Vector3.ZERO
+		var want: Vector3 = (avg_inw * 0.8 - avg_en * 0.6).normalized()
+		if want.length_squared() < 1e-8:
+			want = -avg_en
+		var lo: Vector3 = sw_lo[pi]
+		var own: int = sw_own[pi]
+		var E: Ent = ents[own]
+		var pt: Part = parts[own]
+		var nz_v: float = 0.5 + 0.5 * _nz(avg_a * 9.0 / maxf(E.R, 1e-3))
+		var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
+		var used_out := PackedByteArray()
+		used_out.resize(n_out)
+		for ii: int in n_in:
+			var p2_in: Vector3 = in_p2[ii]
+			var best_oi: int = -1
+			var best_d2: float = INF
+			for oi: int in n_out:
+				if used_out[oi] != 0:
+					continue
+				var d2: float = p2_in.distance_squared_to(out_p2[oi])
+				if d2 < best_d2:
+					best_d2 = d2
+					best_oi = oi
+			if best_oi < 0:
+				break
+			used_out[best_oi] = 1
+			var p2_out: Vector3 = out_p2[best_oi]
+			# Miter (lo, p2_in, p2_out) emits (lo -> p2_in) opposing (p2_in -> lo) and (p2_out -> lo) opposing (lo -> p2_out).
+			var tri_n: Vector3 = (p2_out - lo).cross(p2_in - lo)
+			var nrm: Vector3 = tri_n.normalized() if tri_n.length_squared() > 1e-12 else want
+			_sw_tri_exact(pt, lo, p2_in, p2_out, nrm, col_in)
+
+
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
 static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HULL.GeometryCancel = null) -> Dictionary:
@@ -920,12 +1390,17 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		return {}
 	var t_surf := Time.get_ticks_msec() - t_ms
 	# the cut edge: the skin's thickness along every edge between a kept and a removed triangle
+	var sw_edges: Array[Dictionary] = []
 	for key in edges:
 		var ed: Dictionary = edges[key]
 		if int(ed.get("k", 0)) < 1 or int(ed.get("r", 0)) < 1:
 			continue
-		var E: Ent = ents[int(ed["own"])]
-		var pt: Part = parts[int(ed["own"])]
+		var own: int = int(ed["own"])
+		var E: Ent = ents[own]
+		if E.v2 == 0:
+			sw_edges.append(ed)
+			continue
+		var pt: Part = parts[own]
 		var a: Vector3 = ed["a"]
 		var b: Vector3 = ed["b"]
 		var na: Vector3 = ed["na"]
@@ -936,7 +1411,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		var inw: Vector3 = mid - (ed["kc"] as Vector3)
 		inw = (inw - na * inw.dot(na)).normalized()
 		var col := Color(PART_LIP, 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3)), 0, 1)
-		if E.v2 >= 0 and E.v2 <= 2:
+		if E.v2 >= 1 and E.v2 <= 2:
 			# Issue 2966 r6: a metal cut edge is bevelled, not one flat strip: the torn face bulges a little into the
 			# opening between the outer and inner skin, so the plate's thickness catches light from both sides.
 			var bulge := inw * E.th * 0.3
@@ -947,6 +1422,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 			continue
 		_quad(pt, a, b, b2, a2, inw, col)
 		_quad(pt, a, b, b2, a2, -inw, col)
+	if not sw_edges.is_empty():
+		_emit_sunward_rim(sw_edges, ents, parts)
 	for i in ents.size():
 		var E: Ent = ents[i]
 		var authored := bool(job.get("hull").get("authored")) if job.get("hull") is Object else false
@@ -1240,17 +1717,31 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	# the hull while the triangle still faced out (PC dump r12c: 633 hull and 91 part triangles round the breach). The
 	# outside plating then took the inside lamps head on and read as cool silver puddles. Check each moved vertex
 	# against the faces it really sits on (front faces wind clockwise) and take their normal when the two disagree.
+	var n_cand: int = cand.size()
+	var tri_ri := PackedInt32Array()
+	tri_ri.resize(n_cand)
+	for ci: int in n_cand:
+		var t: int = cand[ci]
+		var i0: int = idx[t * 3]
+		var i1: int = idx[t * 3 + 1]
+		var i2: int = idx[t * 3 + 2]
+		if near[i0] == 2 or near[i1] == 2 or near[i2] == 2:
+			var lents: Array = lists[tl[t]]
+			var ri: int = removed_by((P[i0] + P[i1] + P[i2]) / 3.0, lents)
+			tri_ri[ci] = (maps[tl[t]] as PackedInt32Array)[ri] if ri >= 0 else -1
+		else:
+			tri_ri[ci] = -1
 	if changed:
 		var FN := PackedVector3Array()
 		FN.resize(nv)
-		for t in cand:
-			var j0 := idx[t * 3]
-			var j1 := idx[t * 3 + 1]
-			var j2 := idx[t * 3 + 2]
-			if near[j0] == 0 and near[j1] == 0 and near[j2] == 0:
+		for ci: int in n_cand:
+			if tri_ri[ci] >= 0:
 				continue
-			# a triangle the cut removes below is left out: only the skin that stays sets the shading
-			if (near[j0] == 2 or near[j1] == 2 or near[j2] == 2) and removed_by((P[j0] + P[j1] + P[j2]) / 3.0, lists[tl[t]]) >= 0:
+			var t: int = cand[ci]
+			var j0: int = idx[t * 3]
+			var j1: int = idx[t * 3 + 1]
+			var j2: int = idx[t * 3 + 2]
+			if near[j0] == 0 and near[j1] == 0 and near[j2] == 0:
 				continue
 			var fn := (Dp[j2] - Dp[j0]).cross(Dp[j1] - Dp[j0])
 			FN[j0] += fn
@@ -1267,20 +1758,23 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	var nidx := idx.duplicate()
 	var removed_any := false
 	var tri_i := PackedInt32Array([0, 0, 0])
-	for t in cand:
+	var qk: Array[Vector3i] = []
+	qk.resize(nv)
+	var qk_done := PackedByteArray()
+	qk_done.resize(nv)
+	for ci: int in n_cand:
+		var t: int = cand[ci]
 		var lents: Array = lists[tl[t]]
 		var lmap: PackedInt32Array = maps[tl[t]]
-		var i0 := idx[t * 3]
-		var i1 := idx[t * 3 + 1]
-		var i2 := idx[t * 3 + 2]
+		var i0: int = idx[t * 3]
+		var i1: int = idx[t * 3 + 1]
+		var i2: int = idx[t * 3 + 2]
 		var a := P[i0]
 		var b := P[i1]
 		var c := P[i2]
 		var Q := (a + b + c) / 3.0
 		var cz := near[i0] == 2 or near[i1] == 2 or near[i2] == 2
-		var ri := removed_by(Q, lents) if cz else -1
-		if ri >= 0:
-			ri = lmap[ri]
+		var ri: int = tri_ri[ci]
 		var n0 := NR[i0]
 		var n1 := NR[i1]
 		var n2 := NR[i2]
@@ -1290,12 +1784,24 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			nidx[t * 3 + 1] = i0
 			nidx[t * 3 + 2] = i0
 			var E: Ent = ents[ri]
-			for pr in [[a, b], [b, c], [c, a]]:
-				var key := _edge_key(pr[0], pr[1], q)
-				var ed: Dictionary = edges.get(key, {})
-				ed["r"] = int(ed.get("r", 0)) + 1
-				ed["own"] = ri
-				edges[key] = ed
+			tri_i[0] = i0
+			tri_i[1] = i1
+			tri_i[2] = i2
+			for e3: int in 3:
+				var vi: int = tri_i[e3]
+				if qk_done[vi] == 0:
+					qk[vi] = _qk(P[vi], q)
+					qk_done[vi] = 1
+			for e3: int in 3:
+				var ka: Vector3i = qk[tri_i[e3]]
+				var kb: Vector3i = qk[tri_i[(e3 + 1) % 3]]
+				var key: Array = [ka, kb] if ka < kb else [kb, ka]
+				if edges.has(key):
+					var ed: Dictionary = edges[key]
+					ed["r"] = int(ed.get("r", 0)) + 1
+					ed["own"] = ri
+				else:
+					edges[key] = {"r": 1, "own": ri}
 			if not E.through and not bool(sd.get("authored", false)):
 				_cup_tri(parts[ri], E, lents, a, b, c, n0 + n1 + n2)
 			continue
@@ -1317,19 +1823,37 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		tri_i[0] = i0
 		tri_i[1] = i1
 		tri_i[2] = i2
-		for e3 in 3:
-			var ia := tri_i[e3]
-			var ib := tri_i[(e3 + 1) % 3]
-			var key := _edge_key(P[ia], P[ib], q)
-			var ed: Dictionary = edges.get(key, {})
-			ed["k"] = int(ed.get("k", 0)) + 1
-			ed["a"] = Dp[ia]
-			ed["b"] = Dp[ib]
-			ed["na"] = NR[ia]
-			ed["nb"] = NR[ib]
-			ed["kc"] = DQ
-			edges[key] = ed
+		for e3: int in 3:
+			var vi: int = tri_i[e3]
+			if qk_done[vi] == 0:
+				qk[vi] = _qk(P[vi], q)
+				qk_done[vi] = 1
+		for e3: int in 3:
+			var ia: int = tri_i[e3]
+			var ib: int = tri_i[(e3 + 1) % 3]
+			var ka: Vector3i = qk[ia]
+			var kb: Vector3i = qk[ib]
+			var key: Array = [ka, kb] if ka < kb else [kb, ka]
+			if edges.has(key):
+				var ed: Dictionary = edges[key]
+				ed["k"] = int(ed.get("k", 0)) + 1
+				ed["a"] = Dp[ia]
+				ed["b"] = Dp[ib]
+				ed["na"] = NR[ia]
+				ed["nb"] = NR[ib]
+				ed["kc"] = DQ
+			else:
+				edges[key] = {"k": 1, "a": Dp[ia], "b": Dp[ib], "na": NR[ia], "nb": NR[ib], "kc": DQ}
 		var ow := owner_of(Q, lents)
+		if ow < 0:
+			# A boundary kept triangle with a vertex inside cutr2 can have centroid Q just outside cutr2;
+			# for Sunward (v2 == 0), still emit its PART_SKIN backing so every inner bevel join meets skin.
+			for vi_ow: int in tri_i:
+				if near[vi_ow] == 2:
+					var ow_v: int = owner_of(P[vi_ow], lents)
+					if ow_v >= 0 and (ents[lmap[ow_v]] as Ent).v2 == 0:
+						ow = ow_v
+						break
 		if ow < 0:
 			continue
 		ow = lmap[ow]
@@ -1338,7 +1862,16 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		# the back of the skin round the cut (and of the peeled plates), a plate's thickness in
 		var pt: Part = parts[ow]
 		var shade := 0.35 + 0.3 * _nz(Q * 5.0 / maxf(Eo.R, 1e-3))
-		_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
+		if Eo.v2 == 0:
+			var qd := Q - Eo.c
+			var qe := maxf(Eo.edge(qd.dot(Eo.t1), qd.dot(Eo.t2)), 0.0)
+			var tip := clampf(1.0 - qe / maxf(Eo.w, 1e-4), 0.0, 1.0)
+			shade = clampf((1.0 - tip * 0.82) * (0.65 + 0.35 * _nz(Q * 5.0 / maxf(Eo.R, 1e-3))), 0.05, 1.0)
+			# Preserve exact reversed topological winding from outer CW (i0, i1, i2) so inner skin joins
+			# the Sunward bevel rim and adjacent inner-skin faces with consistent opposite half-edge directions.
+			_sw_skin_tri_exact(pt, Dp[i0] - n0 * Eo.th, Dp[i2] - n2 * Eo.th, Dp[i1] - n1 * Eo.th, -n0, -n2, -n1, Color(PART_SKIN, shade, 0, 1))
+		else:
+			_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
 		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not bool(sd.get("authored", false)):
 			_cup_tri(pt, Eo, lents, a, b, c, nsum)
 	if not changed and not removed_any:
@@ -2309,11 +2842,16 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 	var L: float = hull.L if hull != null else r * 20.0
 	e.th = minf(maxf(Dt * 0.14, L * 0.008), r * 0.24) if Dt < 1e8 else r * 0.24
 	if faction == "voidsworn" and absf(bend) > 0.05:
-		# Issue 2966 r12 (Neon look r11, FIX FIRST 2: the breach lip read as flat paper and origami triangles): the peeled
-		# plating bends across the hull's own coarse triangles, so each bent petal was one or two flat facets. Sunward
-		# plating is split finer round its holes (edges over a fifth of R, not two fifths), so the petals curl as bent
-		# plate with their real thickness behind them (the back of the skin, th in).
-		e.tess = r * 0.2
+		# Issue 2966 r12 + polish: refine Sunward plating around breaches so peeled armor rolls smoothly as thick
+		# bent forged plate rather than 1 to 2 coarse angular triangles.
+		e.tess = r * 0.13
+		e.w = r * 0.56
+		e.bend = 0.88
+		e.buckle = 0.16
+		e.th = minf(maxf(Dt * 0.18, L * 0.011), r * 0.24) if Dt < 1e8 else r * 0.24
+		var cr_sw := r * 1.35 + e.w
+		e.cutr2 = cr_sw * cr_sw
+		e.treach = cr_sw
 	if bool(fp["thin"]):
 		# R416 4.1: a thin structure chips its outer layer over a frame strip; nothing cuts through to open space
 		e.thin_shear = true

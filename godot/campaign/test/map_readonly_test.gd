@@ -410,7 +410,7 @@ func _run() -> void:
 					built = bare_skipped and authored_ok
 			"nebula": built = parts["vis"].size() >= 20 and landmark.get_child_count() >= 4
 			"world": built = landmark.has_node("body/spin") and landmark.get_child_count() == 4 and is_equal_approx(landmark.get_node("body/spin").mesh.radius, ui.map3d.WORLD_PLANET_RADIUS) and landmark.get_node("body/spin").mesh.radius <= 7.0 and not landmark.get_node("body/spin").material_override.shader.code.contains("abs(p.y)")
-			"frontier": built = landmark.get_child(0).material_override.shader.code.contains("discard") and landmark.get_child(0).mesh.surface_get_array_index_len(0) >= 20480 * 3 and scenery.get_child_count() >= 15
+			"frontier": built = landmark.get_child(0).material_override.shader.code.contains("discard") and landmark.get_child(0).mesh.surface_get_array_index_len(0) >= 20480 * 3 and scenery.has_node("HeroMonolithA") and scenery.has_node("HeroMonolithB") and scenery.has_node("FrontierCluster0") and scenery.has_node("FrontierDrift") and scenery.get_child_count() >= 11 and parts["vis"].size() >= 20
 			"deep": built = not landmark.visible and scenery.get_child_count() == 5 and is_zero_approx(ui.map3d.env.sky.sky_material.get_shader_parameter("neb_gain")) and ui.map3d.props.blinkers.any(func(b): return is_equal_approx(b[2], 7.0))
 		check(built, region + ": the expected landmark and dressing were actually built")
 		seen_regions[region] = true

@@ -804,6 +804,67 @@ def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, vari
     if weapon == 'tendril' and mane_len <= 0:
         p.type = 'tendril'
         R = 0.42 * s
+        if compact:
+            # Issue 3551 (Ryan Dec 10, Option B): low-profile armored ventral grappling socket with
+            # short, coiled/hooked armored chitin prongs hugging the socket collar (zero upright plant tuft
+            # or flailing whips sticking into space). Clears curved belly across 360 deg turret sweep.
+            p.add('root', 'mount', 'carapace',
+                  blob(R * 1.48, R * 1.16, R * 0.44, centre=(-0.06 * R, 0, 0.02 * R), nu=28, nv=12, seed=seed, amp=0.06))
+            # Ribbed sculpted chitin collar buttresses anchoring the grappling socket into the keel.
+            for k in range(6):
+                a = 2 * math.pi * k / 6
+                pts = [
+                    Vector((R * 0.82 * math.cos(a), R * 0.72 * math.sin(a), R * 0.40)),
+                    Vector((R * 1.38 * math.cos(a), R * 1.12 * math.sin(a), R * 0.04)),
+                ]
+                p.add('rootr%d' % k, 'mount', 'carapace', tube(pts, [R * 0.14, R * 0.18], n=6, flat=0.70))
+            # Armored chitin forward cowl lip arching tightly over the socket rim.
+            cpts = [Vector((R * 0.65 - 0.30 * R * ((j - 3) / 3.0) ** 2, R * 0.86 * (j - 3) / 3.0,
+                            R * 0.34 - 0.14 * R * ((j - 3) / 3.0) ** 2)) for j in range(7)]
+            cnrms = [Vector((0.30, 0.35 * (j - 3) / 3.0, 1.0)).normalized() for j in range(7)]
+            p.add('rootc', 'mount', 'carapace', welt(cpts, cnrms, R * 0.34, R * 0.16, n=6))
+            zt = R * 0.46
+            # Recessed muscular sphincter collar + dark inner grappling orifice (turns with prongs).
+            p.add('sphincter', 'turn', 'tissue',
+                  revolve([(zt - 0.04 * R, R * 0.74), (zt + 0.12 * R, R * 0.70), (zt + 0.18 * R, R * 0.50),
+                           (zt + 0.08 * R, R * 0.34), (zt - 0.04 * R, R * 0.36)], 24, closed=True, axis='Z'))
+            p.add('bore', 'turn', 'maw',
+                  revolve([(zt + 0.06 * R, R * 0.35), (zt - 0.05 * R, R * 0.24), (zt - 0.12 * R, 0.002)], 16, axis='Z'))
+            n_prongs = max(4, min(8, count))
+            tips = []
+            for i in range(n_prongs):
+                a = 2 * math.pi * (i + 0.5) / n_prongs
+                ca, sa = math.cos(a), math.sin(a)
+                out_v = Vector((ca, sa, 0.0))
+                tan_v = Vector((-sa, ca, 0.0))
+                # Short heavy armored curved grappling prong emerging from the sphincter, arching low
+                # and curling tightly inward-and-tangentially like a retracted predatory claw.
+                p0 = Vector((R * 0.48 * ca, R * 0.48 * sa, zt + 0.02 * R))
+                p1 = p0 + out_v * (R * 0.28) + tan_v * (R * 0.06) + Vector((0, 0, R * 0.24))
+                p2 = p0 + out_v * (R * 0.52) + tan_v * (R * 0.18) + Vector((0, 0, R * 0.40))
+                p3 = p0 + out_v * (R * 0.42) + tan_v * (R * 0.30) + Vector((0, 0, R * 0.52))
+                p4 = p0 + out_v * (R * 0.16) + tan_v * (R * 0.32) + Vector((0, 0, R * 0.56))
+                pts = [p0, p1, p2, p3, p4]
+                r0 = max(cal * 0.72, R * 0.16)
+                rads = [r0, r0 * 0.88, r0 * 0.70, r0 * 0.48, r0 * 0.24]
+                p.add('stalk%02d' % i, 'turn', 'carapace', tube(pts, rads, n=7, cap0=True))
+                _add_tube_rings(p, 'ring%02d' % i, pts, rads, 1, r0 * 0.32, k=1.20, mat='chitin', role='turn', n=7)
+                # Hooked calcified chitin/bone grappling barb curled tight at the prong tip.
+                tt = (p4 - p3).normalized()
+                in_dir = (-out_v * 0.75 + Vector((0, 0, -0.35))).normalized()
+                barb_pts = [p4 - tt * (r0 * 0.2), p4 + tt * (r0 * 0.65) + in_dir * (r0 * 0.25),
+                            p4 + tt * (r0 * 1.05) + in_dir * (r0 * 0.85)]
+                p.add('barb%02d' % i, 'turn', 'bone', tube(barb_pts, [r0 * 0.30, r0 * 0.18, 0.004], n=5))
+                # Matte recessed acid pore seated behind the barb (no neon glow flare).
+                p.add('pore%02d' % i, 'turn', 'pore', pore(p3 + out_v * (rads[3] * 0.80), out_v, rads[3] * 0.44, n=6))
+                tips.append(barb_pts[-1])
+            pivot = Vector((0, 0, zt + 0.26 * R))
+            reach = max((t - pivot).length for t in tips)
+            step = max(1, len(tips) // max(1, barrels))
+            p.fit = dict(pivot=P(pivot), trunnion=P(pivot),
+                         muzzles=[P(t) for t in tips[::step][:max(1, barrels)]],
+                         reach=reach, aim=D((1, 0, 0)), up=D((0, 0, 1)), mount=mount, radius=R * 1.48)
+            return p
         p.add('root', 'mount', 'flesh', blob(R * 1.9, R * 1.9, R * 0.7, centre=(0, 0, -0.05), nu=28, nv=12, seed=seed, amp=0.08))
         for k in range(12):
             a = 2 * math.pi * k / 12
@@ -833,6 +894,70 @@ def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, vari
     if weapon == 'tendril':
         # the mane (C11): a crest of muscle along the back, the tendrils rooted in rows along it, streaming up and aft
         p.type = 'mane'
+        if compact:
+            # Issue 3551 (Ryan Dec 10): tamed low-slung armored aft-swept grappling crest hugging the stern
+            # carapace slope smoothly behind the dorsal spike row (organic curved tapered barbs, zero hair broom
+            # or flat comb silhouette).
+            Lm = mane_len; W = 0.25 * s
+            sec = []
+            for i in range(17):
+                t = i / 16; x = -Lm * t
+                k_ = math.sin(math.pi * (0.08 + 0.84 * t)) ** 0.55
+                # Armored ridge mount spans deep into the hull (-0.34*s) up to the barb roots (+0.18*s) so
+                # the crest sits flush on the sculpted stern carapace with zero floating gap or body-hull clash.
+                sec.append((x, [(W * k_ * math.cos(a),
+                                 (0.18 * s + W * 0.65 * k_) * max(0.0, math.sin(a)) ** 0.75 - 0.34 * s * (1.0 - max(0.0, math.sin(a))) - mane_drop * t)
+                                for a in [math.pi * j / 15 for j in range(16)]]))
+            V, F = prism([(x, [(y, z) for (y, z) in ring]) for x, ring in sec])
+            p.add('root', 'mount', 'flesh', (V, F))
+            p.add('crest', 'mount', 'tissue',
+                  welt([Vector((-Lm * t, 0, (0.14 * s + W * 0.55 * math.sin(math.pi * (0.08 + 0.84 * t)) ** 0.55) - mane_drop * t))
+                        for t in [j / 16 for j in range(17)]], [Vector((0, 0, 1))] * 17, W * 0.52, 0.06 * s))
+            n_barbs = max(6, count)
+            tips = []
+            for i in range(n_barbs):
+                t = i / max(1, n_barbs - 1)
+                tx = 0.08 + 0.78 * t
+                x = -Lm * tx
+                sg = 1 if i % 2 else -1
+                # Organic staggered pair width tapering smoothly into the stern spine.
+                y = sg * W * (0.18 * (1.0 - 0.55 * t))
+                crest_z = 0.14 * s + W * 0.45 * math.sin(math.pi * (0.08 + 0.84 * tx)) ** 0.55 - mane_drop * tx
+                z_root = max(crest_z, -mane_drop * tx + 0.21 * s)
+                # Graceful organically arching, progressively shorter & flatter swept barbs continuing the dorsal taper.
+                el = math.radians(22.0 * (1.0 - 0.58 * t) + (2.5 if i % 2 == 0 else -2.0))
+                az = math.radians(180.0 + sg * (16.0 - 10.0 * t))
+                d0 = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el))).normalized()
+                Ln = blen * (1.10 - 0.48 * (t ** 0.85))
+                r0 = cal * (1.26 - 0.40 * t)
+                k_seg = 14
+                pts = []; rads = []
+                pos = Vector((x, y, z_root))
+                h_step = Ln / k_seg
+                slope_z = -mane_drop / max(0.5, Lm)
+                for j in range(k_seg + 1):
+                    u = j / k_seg
+                    pts.append(pos.copy())
+                    rads.append(r0 * (1.0 - 0.86 * (u ** 1.15)) + 0.006)
+                    # Curved organic arch: rises gently off the crest then arcs sleekly aft along the tail slope.
+                    arch_z = 0.18 * (1.0 - 1.9 * u) * (1.0 - 0.45 * t) + slope_z * 0.25 * u
+                    wiggle_y = sg * (0.08 * math.sin(math.pi * u) - 0.05 * u * u)
+                    dd = (d0 + Vector((-0.75 * u, wiggle_y, arch_z))).normalized()
+                    pos = pos + dd * h_step
+                p.add('stalkm%02d' % i, 'body', 'carapace', tube(pts, rads, n=7, cap0=True))
+                _add_tube_rings(p, 'ringm%02d' % i, pts, rads, 4, r0 * 0.30, k=1.18, mat='chitin', role='body', n=7)
+                pts2, T_f, N_f, _B_f = _frames(pts)
+                tp = pts2[-1]; tt = T_f[-1]; bn = N_f[-1]
+                hook = [tp - tt * r0 * 0.30, tp + tt * r0 * 0.95, tp + tt * r0 * 1.65 + Vector((0, 0, -r0 * 0.35))]
+                p.add('barbm%02d' % i, 'body', 'bone', tube(hook, [r0 * 0.30, r0 * 0.18, 0.004], n=5))
+                p.add('porem%02d' % i, 'body', 'pore', pore(pts2[-3] + bn * rads[-3] * 0.80, bn, rads[-3] * 0.38, n=6))
+                tips.append(hook[-1])
+            pivot = Vector((-Lm * 0.38, 0, W * 0.68 - 0.08 * s - mane_drop * 0.38 + 0.64 * s))
+            p.fit = dict(pivot=P(pivot), trunnion=P(pivot),
+                         muzzles=[P(t) for t in sorted(tips, key=lambda v: -v.z)[:max(1, barrels)]],
+                         reach=max((t - pivot).length for t in tips), aim=D((1, 0, 0)), up=D((0, 0, 1)),
+                         mount='spinal', radius=W * 1.45)
+            return p
         Lm = mane_len; W = 0.32 * s
         sec = []
         for i in range(17):
