@@ -1443,6 +1443,65 @@ func _sunward_polish_2966() -> void:
 				int(jn_stats["over_inc"]), int(jn_stats["bad_signed_edge"]),
 				int(jn_stats["degen"]), int(jn_stats["bad_winding"])])
 
+	# PR 3604 regression (Codex sol Run 10): equal-distance midpoint sliver [A,B,C] + [M,C,D] (M=(A+B)*0.5) must
+	# break ties purely geometrically (outward normal dot, winding-independent) so all 18 cyclic rotations and
+	# triangle orders yield identical inc2=1, open=4, over=0, bad_signed=0, while all 18 flipped [A,C,B] + [M,C,D]
+	# permutations still catch bad_signed_edge == 1.
+	var jn_m: Vector3 = (jn_a + jn_b) * 0.5
+	var eq_t1_rots: Array = [
+		[jn_a, jn_b, jn_c],
+		[jn_b, jn_c, jn_a],
+		[jn_c, jn_a, jn_b],
+	]
+	var eq_t2_rots: Array = [
+		[jn_m, jn_c, jn_d],
+		[jn_c, jn_d, jn_m],
+		[jn_d, jn_m, jn_c],
+	]
+	var eq_ok_count := 0
+	for r1_i: int in 3:
+		var t1: Array = eq_t1_rots[r1_i]
+		for r2_i: int in 3:
+			var t2: Array = eq_t2_rots[r2_i]
+			for swap_o: int in 2:
+				var eq_pt := BREACH.Part.new()
+				if swap_o == 0:
+					eq_pt.pos = PackedVector3Array([t1[0], t1[1], t1[2], t2[0], t2[1], t2[2]])
+				else:
+					eq_pt.pos = PackedVector3Array([t2[0], t2[1], t2[2], t1[0], t1[1], t1[2]])
+				eq_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+				eq_pt.col = PackedColorArray([lcol, lcol, lcol, lcol, lcol, lcol])
+				var eq_stats := _rim_edge_incidence({"parts": [eq_pt], "surfs": []}, 0.00001)
+				if int(eq_stats["inc_two"]) == 1 and int(eq_stats["open_total"]) == 4 and int(eq_stats["over_inc"]) == 0 and int(eq_stats["over_inc_join"]) == 0 and int(eq_stats["bad_signed_edge"]) == 0 and int(eq_stats["degen"]) == 0 and int(eq_stats["bad_winding"]) == 0:
+					eq_ok_count += 1
+	_check(eq_ok_count == 18,
+		"equal-distance midpoint sliver [A,B,C]+[M,C,D] passes all 18 cyclic rotations and triangle orders (%d/18)" % eq_ok_count)
+
+	var eq_flip_rots: Array = [
+		[jn_a, jn_c, jn_b],
+		[jn_c, jn_b, jn_a],
+		[jn_b, jn_a, jn_c],
+	]
+	var eq_flip_caught := 0
+	for r1_i: int in 3:
+		var ft1: Array = eq_flip_rots[r1_i]
+		for r2_i: int in 3:
+			var ft2: Array = eq_t2_rots[r2_i]
+			for swap_o: int in 2:
+				var fp_pt := BREACH.Part.new()
+				if swap_o == 0:
+					fp_pt.pos = PackedVector3Array([ft1[0], ft1[1], ft1[2], ft2[0], ft2[1], ft2[2]])
+					fp_pt.nrm = PackedVector3Array([Vector3.DOWN, Vector3.DOWN, Vector3.DOWN, Vector3.UP, Vector3.UP, Vector3.UP])
+				else:
+					fp_pt.pos = PackedVector3Array([ft2[0], ft2[1], ft2[2], ft1[0], ft1[1], ft1[2]])
+					fp_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.DOWN, Vector3.DOWN, Vector3.DOWN])
+				fp_pt.col = PackedColorArray([lcol, lcol, lcol, lcol, lcol, lcol])
+				var fp_stats := _rim_edge_incidence({"parts": [fp_pt], "surfs": []}, 0.00001)
+				if int(fp_stats["inc_two"]) == 1 and int(fp_stats["open_total"]) == 4 and int(fp_stats["over_inc"]) == 0 and int(fp_stats["bad_signed_edge"]) == 1 and int(fp_stats["degen"]) == 0 and int(fp_stats["bad_winding"]) == 0:
+					eq_flip_caught += 1
+	_check(eq_flip_caught == 18,
+		"negative control flipped midpoint sliver [A,C,B]+[M,C,D] catches bad_signed_edge=1 on all 18 rotations/orders (%d/18)" % eq_flip_caught)
+
 	# PR 3604 regression (Codex sol Run 5): synthetic degree-6 pinch vertex with 6 directed edges at P=ZERO must
 	# separate every sibling sector into distinct welded (hi, lo) slots with zero n>2 over-incident lip edges.
 	var p6_ent := BREACH.Ent.new()
@@ -1655,8 +1714,65 @@ static func _rim_cell(p: Vector3, cell: float) -> Vector3i:
 	return Vector3i(floori(p.x / cell), floori(p.y / cell), floori(p.z / cell))
 
 
-static func _rim_add_adj_edge(eid: int, fid: int, kind: int, pa: Vector3, pb: Vector3, ka: Vector3i, kb: Vector3i, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> Array:
-	var rec: Array = [eid, fid, kind, pa, pb, ka, kb]
+static func _rim_vec3_cmp(a: Vector3, b: Vector3) -> int:
+	if a.x != b.x:
+		return -1 if a.x < b.x else 1
+	if a.y != b.y:
+		return -1 if a.y < b.y else 1
+	if a.z != b.z:
+		return -1 if a.z < b.z else 1
+	return 0
+
+
+static func _rim_gk_cmp(a: Array, b: Array) -> int:
+	for i: int in 3:
+		var c: int = _rim_vec3_cmp(a[i], b[i])
+		if c != 0:
+			return c
+	return 0
+
+
+static func _rim_dist2(a: Vector3, b: Vector3) -> float:
+	var dx: float = float(a.x) - float(b.x)
+	var dy: float = float(a.y) - float(b.y)
+	var dz: float = float(a.z) - float(b.z)
+	return dx * dx + dy * dy + dz * dz
+
+
+static func _rim_edge_out_dir(c_lo: Vector3, c_hi: Vector3, opp: Vector3) -> Vector3:
+	# Pure geometric outward half-edge normal in the triangle plane from canonical endpoints (c_lo, c_hi) and
+	# opposite vertex opp: invariant under edge reversal, cyclic vertex rotation, and triangle winding.
+	var ex: float = float(c_hi.x) - float(c_lo.x)
+	var ey: float = float(c_hi.y) - float(c_lo.y)
+	var ez: float = float(c_hi.z) - float(c_lo.z)
+	var el2: float = ex * ex + ey * ey + ez * ez
+	if el2 <= 1e-24:
+		return Vector3.ZERO
+	var inv_el: float = 1.0 / sqrt(el2)
+	ex *= inv_el
+	ey *= inv_el
+	ez *= inv_el
+	var ox: float = float(opp.x) - float(c_lo.x)
+	var oy: float = float(opp.y) - float(c_lo.y)
+	var oz: float = float(opp.z) - float(c_lo.z)
+	var proj: float = ox * ex + oy * ey + oz * ez
+	var ix: float = ox - ex * proj
+	var iy: float = oy - ey * proj
+	var iz: float = oz - ez * proj
+	var il2: float = ix * ix + iy * iy + iz * iz
+	if il2 <= 1e-24:
+		return Vector3.ZERO
+	var inv_il: float = -1.0 / sqrt(il2)
+	return Vector3(ix * inv_il, iy * inv_il, iz * inv_il)
+
+
+static func _rim_add_adj_edge(eid: int, fid: int, kind: int, pa: Vector3, pb: Vector3, opp: Vector3, ka: Vector3i, kb: Vector3i, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> Array:
+	var pa_first: bool = _rim_vec3_cmp(pa, pb) <= 0
+	var c_lo: Vector3 = pa if pa_first else pb
+	var c_hi: Vector3 = pb if pa_first else pa
+	var out_dir: Vector3 = _rim_edge_out_dir(c_lo, c_hi, opp)
+	var geom_key: Array = [c_lo, c_hi, opp]
+	var rec: Array = [eid, fid, kind, pa, pb, ka, kb, out_dir, geom_key]
 	var ca := _rim_cell(pa, cell)
 	if not adj_out.has(ca):
 		adj_out[ca] = [rec]
@@ -1671,19 +1787,23 @@ static func _rim_add_adj_edge(eid: int, fid: int, kind: int, pa: Vector3, pb: Ve
 
 
 static func _rim_edge_match(u: Vector3, v: Vector3, ku: Vector3i, kv: Vector3i, p: Vector3, q: Vector3, kp: Vector3i, kq: Vector3i, w2: float) -> Array:
-	var m_fwd: bool = (kp == ku or p.distance_squared_to(u) <= w2) and (kq == kv or q.distance_squared_to(v) <= w2)
-	var m_rev: bool = (kq == ku or q.distance_squared_to(u) <= w2) and (kp == kv or p.distance_squared_to(v) <= w2)
+	var d_pu: float = _rim_dist2(p, u)
+	var d_qv: float = _rim_dist2(q, v)
+	var d_qu: float = _rim_dist2(q, u)
+	var d_pv: float = _rim_dist2(p, v)
+	var m_fwd: bool = (kp == ku or d_pu <= w2) and (kq == kv or d_qv <= w2)
+	var m_rev: bool = (kq == ku or d_qu <= w2) and (kp == kv or d_pv <= w2)
 	if not m_fwd and not m_rev:
-		return [0, 0.0, 0]
+		return [0, 0.0]
 	if m_fwd and not m_rev:
-		return [1, p.distance_squared_to(u) + q.distance_squared_to(v), int(kp == ku) + int(kq == kv)]
+		return [1, d_pu + d_qv]
 	if m_rev and not m_fwd:
-		return [-1, q.distance_squared_to(u) + p.distance_squared_to(v), int(kq == ku) + int(kp == kv)]
-	var d_fwd: float = p.distance_squared_to(u) + q.distance_squared_to(v)
-	var d_rev: float = q.distance_squared_to(u) + p.distance_squared_to(v)
+		return [-1, d_qu + d_pv]
+	var d_fwd: float = d_pu + d_qv
+	var d_rev: float = d_qu + d_pv
 	if d_fwd <= d_rev:
-		return [1, d_fwd, int(kp == ku) + int(kq == kv)]
-	return [-1, d_rev, int(kq == ku) + int(kp == kv)]
+		return [1, d_fwd]
+	return [-1, d_rev]
 
 
 static func _rim_collect_pairs(rec: Array, same_group: bool, w2: float, cell: float, adj_out: Dictionary, adj_in: Dictionary, seen_pair: Dictionary, exact_pairs: Array, near_pairs: Array) -> void:
@@ -1693,6 +1813,9 @@ static func _rim_collect_pairs(rec: Array, same_group: bool, w2: float, cell: fl
 	var v: Vector3 = rec[4]
 	var ku: Vector3i = rec[5]
 	var kv: Vector3i = rec[6]
+	var out_a: Vector3 = rec[7]
+	var gk_a: Array = rec[8]
+	var inv_w2: float = 1.0 / maxf(w2, 1e-30)
 	var cu0 := _rim_cell(u, cell)
 	for dx: int in [-1, 0, 1]:
 		for dy: int in [-1, 0, 1]:
@@ -1712,7 +1835,11 @@ static func _rim_collect_pairs(rec: Array, same_group: bool, w2: float, cell: fl
 							if cost == 0.0:
 								exact_pairs.append([eid, ceid, rel])
 							else:
-								near_pairs.append([cost, -int(m[2]), eid, ceid, rel])
+								var cost_q: int = roundi(cost * inv_w2 * 1e13)
+								var dot_q: int = roundi(out_a.dot(cand[7] as Vector3) * 1e8)
+								var gk_b: Array = cand[8]
+								var pair_gk: Array = [gk_a, gk_b] if _rim_gk_cmp(gk_a, gk_b) <= 0 else [gk_b, gk_a]
+								near_pairs.append([cost_q, dot_q, pair_gk, mini(eid, ceid), maxi(eid, ceid), rel])
 				if adj_in.has(cu):
 					var in_list: Array = adj_in[cu]
 					for cand: Array in in_list:
@@ -1727,21 +1854,33 @@ static func _rim_collect_pairs(rec: Array, same_group: bool, w2: float, cell: fl
 							if cost == 0.0:
 								exact_pairs.append([eid, ceid, rel])
 							else:
-								near_pairs.append([cost, -int(m[2]), eid, ceid, rel])
+								var cost_q: int = roundi(cost * inv_w2 * 1e13)
+								var dot_q: int = roundi(out_a.dot(cand[7] as Vector3) * 1e8)
+								var gk_b: Array = cand[8]
+								var pair_gk: Array = [gk_a, gk_b] if _rim_gk_cmp(gk_a, gk_b) <= 0 else [gk_b, gk_a]
+								near_pairs.append([cost_q, dot_q, pair_gk, mini(eid, ceid), maxi(eid, ceid), rel])
 
 
 static func _rim_pair_less(a: Array, b: Array) -> bool:
-	var ca: float = a[0]
-	var cb: float = b[0]
+	var ca: int = a[0]
+	var cb: int = b[0]
 	if ca != cb:
 		return ca < cb
-	var ka: int = a[1]
-	var kb: int = b[1]
-	if ka != kb:
-		return ka < kb
-	if int(a[2]) != int(b[2]):
-		return int(a[2]) < int(b[2])
-	return int(a[3]) < int(b[3])
+	var da: int = a[1]
+	var db: int = b[1]
+	if da != db:
+		return da < db
+	var ga: Array = a[2]
+	var gb: Array = b[2]
+	var c0: int = _rim_gk_cmp(ga[0], gb[0])
+	if c0 != 0:
+		return c0 < 0
+	var c1: int = _rim_gk_cmp(ga[1], gb[1])
+	if c1 != 0:
+		return c1 < 0
+	if int(a[3]) != int(b[3]):
+		return int(a[3]) < int(b[3])
+	return int(a[4]) < int(b[4])
 
 
 static func _rim_try_union(eid1: int, eid2: int, rel: int, parent: PackedInt32Array, dir_to_root: PackedInt32Array, edge_fid: PackedInt32Array, comp_members: Dictionary, comp_fids: Dictionary) -> void:
@@ -1834,7 +1973,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			var tri_p: Array[Vector3] = [p0, p1, p2]
 			var tri_k: Array[Vector3i] = [k0, k1, k2]
 			for e3: int in 3:
-				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_OUTER, tri_p[e3], tri_p[(e3 + 1) % 3], tri_k[e3], tri_k[(e3 + 1) % 3], cell, outer_adj_out, outer_adj_in)
+				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_OUTER, tri_p[e3], tri_p[(e3 + 1) % 3], tri_p[(e3 + 2) % 3], tri_k[e3], tri_k[(e3 + 1) % 3], cell, outer_adj_out, outer_adj_in)
 				all_edges.append(rec)
 				edge_fid.append(fid)
 				next_eid += 1
@@ -1869,7 +2008,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			var s_pts: Array[Vector3] = [a, b, d]
 			var s_ks: Array[Vector3i] = [ka, kb, kd]
 			for e3: int in 3:
-				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_SKIN, s_pts[e3], s_pts[(e3 + 1) % 3], s_ks[e3], s_ks[(e3 + 1) % 3], cell, skin_adj_out, skin_adj_in)
+				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_SKIN, s_pts[e3], s_pts[(e3 + 1) % 3], s_pts[(e3 + 2) % 3], s_ks[e3], s_ks[(e3 + 1) % 3], cell, skin_adj_out, skin_adj_in)
 				all_edges.append(rec)
 				edge_fid.append(fid)
 				skin_edges.append(rec)
@@ -1899,7 +2038,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			for e3: int in 3:
 				var eid: int = next_eid
 				next_eid += 1
-				var rec: Array = _rim_add_adj_edge(eid, fid, KIND_LIP, tri_pts[e3], tri_pts[(e3 + 1) % 3], tri_ks[e3], tri_ks[(e3 + 1) % 3], cell, lip_adj_out, lip_adj_in)
+				var rec: Array = _rim_add_adj_edge(eid, fid, KIND_LIP, tri_pts[e3], tri_pts[(e3 + 1) % 3], tri_pts[(e3 + 2) % 3], tri_ks[e3], tri_ks[(e3 + 1) % 3], cell, lip_adj_out, lip_adj_in)
 				all_edges.append(rec)
 				edge_fid.append(fid)
 				lip_edges.append(rec)
@@ -1929,7 +2068,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 	for ep: Array in exact_pairs:
 		_rim_try_union(int(ep[0]), int(ep[1]), int(ep[2]), parent, dir_to_root, edge_fid, comp_members, comp_fids)
 	for np: Array in near_pairs:
-		_rim_try_union(int(np[2]), int(np[3]), int(np[4]), parent, dir_to_root, edge_fid, comp_members, comp_fids)
+		_rim_try_union(int(np[3]), int(np[4]), int(np[5]), parent, dir_to_root, edge_fid, comp_members, comp_fids)
 	var open_total := 0
 	var open_outer := 0
 	var open_inner := 0
