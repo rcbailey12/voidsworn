@@ -1065,15 +1065,15 @@ func _is_chorus() -> bool: return RUN != null and RUN.get("fac") == "chorus"
 func _add_currency(amount: float) -> void:
 	var k := hullKey()
 	RUN[k] = float(z0(RUN.get(k))) + amount
-# issue 1484 (R382): the Chorus pay for refits, class refit tracks, protocol rerolls and the late market in biomass when it covers the
-# price, otherwise in credits. Every other fleet pays these in credits. One purse per purchase. Twin of core.js shopKey/shopCan/shopPay/shopWord.
-func shopKey(c) -> String: return "bio" if RUN != null and RUN.get("fac") == "chorus" and float(z0(RUN.get("bio"))) >= float(c) else "credits"
+# issue 1484 (R382) & issue 3627: the Chorus pay for refits, class refit tracks, protocol rerolls and the late market in biomass only.
+# Every other fleet pays these in credits.
+func shopKey(_c = 0) -> String: return "bio" if RUN != null and RUN.get("fac") == "chorus" else "credits"
 func shopCan(c) -> bool: return RUN != null and float(z0(RUN.get(shopKey(c)))) >= float(c)
 func shopPay(c) -> void:
 	var k = shopKey(c); RUN[k] = float(z0(RUN.get(k))) - float(c)
-func shopWord(c) -> String:
+func shopWord(_c = 0) -> String:
 	if RUN == null or RUN.get("fac") != "chorus": return ""
-	return " biomass" if shopKey(c) == "bio" or float(z0(RUN.get("credits"))) < float(c) else " credits"
+	return " biomass"
 func mkCost(s) -> float: return jsround((40.0 * float(HULLS[s["tpl"]]["cp"]) * float(s["mk"]) + 30.0) * priceMult())
 func addXp(ship, n) -> void:
 	var c = ship["cap"]; c["xp"] = float(c["xp"]) + jsround(float(n) * (1.0 + float(z0(runFx().get("xpPct")))))
@@ -3681,7 +3681,7 @@ func applyOutcome(r) -> Array:
 			var s = newShip(tp, r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
-			_add_currency(float(z0(r.get("cost")))); out.append("You don’t have the command points to add this ship." + ((" Your biomass is returned." if _is_chorus() else " Your credits are returned.") if float(z0(r.get("cost"))) > 0 else ""))
+			_add_currency(float(z0(r.get("cost")))); out.append("You donâ€™t have the command points to add this ship." + ((" Your biomass is returned." if _is_chorus() else " Your credits are returned.") if float(z0(r.get("cost"))) > 0 else ""))
 	var upgraded_uid = null   # R1 (TXT-2, Codex PR #1): the shipwright's repair goes to the next most damaged ship, not back to the one he upgraded
 	if jt(r.get("upgradeOne")):
 		var s = ssort(RUN["fleet"].duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))[0]
@@ -3699,7 +3699,7 @@ func applyOutcome(r) -> Array:
 			out.append("Luck holds. Every ship repairs 30% of its hull.")
 		else: out.append("Nothing answers except static across the empty berth.")
 	if jt(r.get("mod")):
-		var m = randomModule(); RUN["inventory"].append(m); out.append("Found: " + modName(m) + ". It’s in the hold.")
+		var m = randomModule(); RUN["inventory"].append(m); out.append("Found: " + modName(m) + ". Itâ€™s in the hold.")
 	if jt(r.get("ambush")): RUN["ambush"] = true
 	# B4 outcome kinds: more currencies and the Nemesis
 	if jt(r.get("payMod")):
@@ -3731,7 +3731,7 @@ func applyOutcome(r) -> Array:
 		if srt.size() > 0:
 			var s = srt[0]; addXp(s, r["xpTop"]); out.append(str(s["cap"]["full_name"]) + " of the " + str(s["name"]) + " gains " + numstr(r["xpTop"]) + " experience.")
 	if jt(r.get("modId")) and MODULES.has(r["modId"]):
-		RUN["inventory"].append(r["modId"]); out.append("Found: " + modName(r["modId"]) + ". It’s in the hold.")
+		RUN["inventory"].append(r["modId"]); out.append("Found: " + modName(r["modId"]) + ". Itâ€™s in the hold.")
 	if jt(r.get("shipRaw")) and HULLS.has(r["shipRaw"]):
 		if fleetCP() + float(or_(HULLS[r["shipRaw"]].get("cp"), 1)) <= float(RUN["cpCap"]):
 			var s = newShip(r["shipRaw"], r.get("vet")); RUN["fleet"].append(s)
@@ -3742,7 +3742,7 @@ func applyOutcome(r) -> Array:
 		var cs = ssort(RUN["fleet"].filter(func(s): return jt(HULLS[s["tpl"]].get("hangar"))), func(a, b): return float(or_(HULLS[b["tpl"]].get("cp"), 1)) - float(or_(HULLS[a["tpl"]].get("cp"), 1)))
 		if cs.size() > 0:
 			var c = cs[0]; var got = wingPerkGrant(c)
-			out.append((ship_with_article(c["name"], true) + "’s wings gain a veteran perk: " + str(WING_PERKS[got]["n"]) + ".") if got != null else (ship_with_article(c["name"], true) + "’s wings already hold every perk they can."))
+			out.append((ship_with_article(c["name"], true) + "â€™s wings gain a veteran perk: " + str(WING_PERKS[got]["n"]) + ".") if got != null else (ship_with_article(c["name"], true) + "â€™s wings already hold every perk they can."))
 	if jt(r.get("nemIntel")):
 		var w = nemReveal()
 		var entry = BattleAPI.nem_entry(NEM_WEAK, w, nemRead()["fac"]) if w != null else null

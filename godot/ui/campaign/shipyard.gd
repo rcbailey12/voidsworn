@@ -136,7 +136,7 @@ func _build_head(page: VBoxContainer) -> void:
 	var info := Kit.disclosure(page, "Shipyard details", "Shipyard list", k)
 	var biomass: bool = C.hullKey() == "bio"
 	if biomass:
-		Kit.append_text(info, "The Chorus regrow with biomass: repairs, new hulls and Marks are paid in biomass. Refits, upgrade tracks, protocol rerolls and the late market take biomass first, then credits.", "Shipyard list", "detail", k)
+		Kit.append_text(info, "The Chorus pay everything in biomass: repairs, new hulls, Marks, refits, upgrade tracks, protocol rerolls, and the late market.", "Shipyard list", "detail", k)
 	var pm: float = C.priceMult()
 	var rate: String = C.numstr(snappedf(pm, 0.0001))
 	var unit: String = "biomass" if biomass else ("credit" if pm == 1.0 else "credits")

@@ -840,10 +840,8 @@ retreat never completes the node or clears a Nemesis meeting. Why: an independen
 retreat skipped any non-boss fight for 10% hull and could lock out Nemesis-held service stops. This is a Godot rule (3.1).
 Set: Ryan (R381, issue 1480).
 
-11.9 **Chorus biomass pays for refits, upgrade tracks, rerolls and the late market, as credits do for other fleets.** Why:
-Chorus turns its whole purse and payouts into biomass, so credit-only shops starved it (audit F-13). Set: Ryan (R382,
-issue 1484). How: biomass pays when it covers the price, otherwise credits, one purse per purchase; a Chorus run still earns
-credits (repair stipends, ransoms, scrap, declined protocols), so biomass only would strand them (Board reading, Nov 22, PR 1627).
+11.9 **Chorus uses biomass only across the whole campaign (hull work, refits, upgrade tracks, protocol rerolls, events, prizes, and the late market), as credits do for other fleets.** Why:
+Chorus turns its whole purse and payouts into biomass, so credit-only shops starved it (audit F-13, R382, issue 1484) and mixed credit leaks broke Chorus fiction (Ryan, Dec 10, issue 3627). How: Chorus shop and event checks always read and spend `bio` (never falling back to `credits`), all Chorus payouts route to `bio`, non-Chorus steel prize captures and crew ransoms are blocked, and legacy Chorus saves fold any stray `credits` into `bio` once on load.
 
 11.10 **Overrunning the Nemesis flagship, a hunt target or a convoy transport by boarding counts as destroying it** for
 kills, loot and objectives. The hull does not join your fleet. Why: a capture broke Nemesis outcomes and hunt and intercept wins (audit F-01). Set: Ryan

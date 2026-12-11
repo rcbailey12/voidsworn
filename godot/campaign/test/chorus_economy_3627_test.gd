@@ -83,6 +83,7 @@ func _act_state(c, act_name: String, arg: String) -> int:
 func _run() -> void:
 	await _test_chorus_events()
 	await _test_chorus_prizes_and_legacy_continue()
+	await _test_chorus_shop_biomass_only()
 	_test_chorus_hidden_paths_and_save_repair()
 	_test_balance_tweaks_and_polish()
 	_test_other_five_factions()
@@ -226,8 +227,89 @@ func _test_chorus_prizes_and_legacy_continue() -> void:
 	await process_frame
 
 
+func _test_chorus_shop_biomass_only() -> void:
+	# 2b. Chorus shop currency is biomass-only: low-biomass (0/0) and mixed-purse (0 bio / 500 credits)
+	var c = _new_campaign(362712)
+	var ui := _make_ui(c)
+	c.newRun("matriarch", "chorus")
+	c.RUN["sector"] = 3.0
+	c.RUN["map"]["cond"] = null
+	var yn: Dictionary = c.RUN["map"]["cols"][0][0]
+	yn["type"] = "shipyard"
+	yn.erase("stock")
+	c.yard_node = yn
+	c.shipyardStock(yn)
+
+	# Case A: 0 bio / 0 credits -> normal refit preview must say "Not enough biomass." (not credits)
+	c.RUN["bio"] = 0.0
+	c.RUN["credits"] = 0.0
+	var p_zero: Array = c.preview_op("buyMod", "", 0)
+	check(p_zero.size() > 0 and str(p_zero[0]["disabled_reason"]) == "Not enough biomass.",
+		"Chorus refit preview at 0 bio / 0 credits reports Not enough biomass. (got: %s)" % str(p_zero[0]["disabled_reason"] if p_zero.size() > 0 else "empty"))
+	check(c.shopKey(50.0) == "bio" and not c.shopCan(50.0) and c.shopWord(50.0) == " biomass",
+		"Chorus shop helpers select bio and biomass even at 0 bio / 0 credits")
+	var inv_zero: int = c.RUN["inventory"].size()
+	c.ACT_buyMod("0")
+	check(c.RUN["inventory"].size() == inv_zero and float(c.RUN["bio"]) == 0.0 and float(c.RUN["credits"]) == 0.0,
+		"Chorus buyMod at 0 bio / 0 credits does not purchase")
+
+	# Verify shipyard UI details never claim credit fallback
+	c.shipyardScreen(yn)
+	ui.render()
+	await process_frame
+	var yd_txt := _ui_text(ui)
+	check(not yd_txt.contains("then credits"), "Chorus shipyard details omit credit fallback text")
+
+	# Case B: mixed purse (0 bio / 500 credits) -> must still reject for biomass and never spend credits
+	c.RUN["bio"] = 0.0
+	c.RUN["credits"] = 500.0
+	var p_mix: Array = c.preview_op("buyMod", "", 0)
+	check(p_mix.size() > 0 and str(p_mix[0]["disabled_reason"]) == "Not enough biomass.",
+		"Chorus refit preview at 0 bio / 500 credits reports Not enough biomass. (got: %s)" % str(p_mix[0]["disabled_reason"] if p_mix.size() > 0 else "empty"))
+	check(c.shopKey(50.0) == "bio" and not c.shopCan(50.0) and c.shopWord(50.0) == " biomass",
+		"Chorus shop helpers never fall back to credits with mixed purse (0 bio / 500 credits)")
+	var cls: String = c.HULLS[c.RUN["fleet"][0]["tpl"]]["cls"]
+	var track0: int = c.classTrack(cls)
+	var cap0: float = float(c.RUN["cpCap"])
+	var inv_mix: int = c.RUN["inventory"].size()
+	c.ACT_buyMod("0")
+	c.ACT_buyTrack(cls)
+	c.ACT_lateBuy("cp")
+	c.ensurePatrons()
+	var pat: String = c.RUN["patrons"][0]
+	c.RUN["reward"] = {"kind": "story", "rw": {"k": "boon", "p": pat}, "stage": "pick", "relics": [], "wrecks": [], "prizes": [], "boonOffer": c.rollBoonOffer(pat, 0), "modOffer": null}
+	var reroll_res = c.boonReroll(pat, 0)
+	check(c.RUN["inventory"].size() == inv_mix and c.classTrack(cls) == track0 and float(c.RUN["cpCap"]) == cap0 and reroll_res == null,
+		"Chorus mixed purse (0 bio / 500 credits) rejects refit, track, late market, and protocol reroll")
+	check(float(c.RUN["bio"]) == 0.0 and float(c.RUN["credits"]) == 500.0,
+		"Chorus mixed purse leaves both bio (0) and credits (500) untouched")
+	ui.queue_free()
+	await process_frame
+
+
 func _test_chorus_hidden_paths_and_save_repair() -> void:
-	# 3a. Loose battle spoils (rw.k == "cred") + Continue retry idempotency
+	# 3a. Loose battle spoils (rw.k == "cred") compared against exact ordinary victory baseline + Continue retry idempotency
+	var c_base = _new_campaign(362703)
+	c_base.newRun("matriarch", "chorus")
+	c_base.RUN["sector"] = 2.0
+	c_base.RUN["bio"] = 100.0
+	c_base.RUN["credits"] = 0.0
+	var b_node: Dictionary = c_base.RUN["map"]["cols"][0][0]
+	b_node["type"] = "battle"
+	b_node["rw"] = {"k": "repair"}
+	c_base.RUN["curNode"] = b_node["id"]
+	var base_summary := {
+		"cfg": {"kind": "battle", "col": 0, "node": b_node["id"]},
+		"kills": 2,
+		"rounds": 4,
+		"lost": [],
+		"xp": [],
+		"wrecks": [],
+		"prizes": [],
+	}
+	c_base.rewardFlow(base_summary)
+	var ordinary_bio_after: float = float(c_base.RUN["bio"])
+
 	var c = _new_campaign(362703)
 	c.newRun("matriarch", "chorus")
 	c.RUN["sector"] = 2.0
@@ -248,8 +330,9 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 	}
 	c.rewardFlow(summary)
 	var bio_after_spoils: float = float(c.RUN["bio"])
-	check(bio_after_spoils > 155.0 and float(c.RUN["credits"]) == 0.0,
-		"Chorus loose battle spoils pay into bio and 0 credits")
+	var spoils_delta: float = bio_after_spoils - ordinary_bio_after
+	check(is_equal_approx(spoils_delta, 55.0) and float(c.RUN["credits"]) == 0.0,
+		"Chorus loose battle spoils add exact +55.0 bio above ordinary victory (got delta %s) and 0 credits" % str(spoils_delta))
 	check(str(c.RUN["reward"]["victory"]["extra"]).contains("+55 biomass"),
 		"Chorus loose battle spoils text names +55 biomass")
 	c.SAVED_RUN = c.clone(c.RUN)
@@ -301,7 +384,31 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 	check(float(c2.RUN["bio"]) == 100.0 + decline_amt and float(c2.RUN["credits"]) == 0.0,
 		"Chorus boonDecline pays bio and 0 credits")
 
-	# 3c. Over-cap captured hull auto-scrap pays bio and 0 credits
+	# 3c. Over-cap captured hull auto-scrap compared against exact ordinary victory baseline (0 credits)
+	var c3_base = _new_campaign(362705)
+	c3_base.newRun("matriarch", "chorus")
+	c3_base.RUN["cpCap"] = c3_base.fleetCP()
+	c3_base.RUN["bio"] = 10.0
+	c3_base.RUN["credits"] = 0.0
+	var bnode0: Dictionary = c3_base.RUN["map"]["cols"][0][0]
+	bnode0["type"] = "battle"
+	bnode0["rw"] = {"k": "repair"}
+	c3_base.RUN["curNode"] = bnode0["id"]
+	var cfg0 := {"kind": "battle", "fac": "voidsworn", "col": 0, "node": bnode0["id"], "obj": "rout"}
+	var pl_ship0: Dictionary = c3_base.RUN["fleet"][0]
+	c3_base.B = {
+		"campaign": true,
+		"finished": false,
+		"round": 3,
+		"cfg": cfg0,
+		"units": [
+			{"id": "p0", "side": "player", "tpl": pl_ship0["tpl"], "name": pl_ship0["name"], "ship": pl_ship0,
+				"hp": pl_ship0["hp"], "maxHp": c3_base.derive(pl_ship0)["maxHp"], "dead": false, "pflag": true, "weapons": []},
+		],
+	}
+	c3_base.finishBattle("win")
+	var ordinary_win_bio: float = float(c3_base.RUN["bio"])
+
 	var c3 = _new_campaign(362705)
 	c3.newRun("matriarch", "chorus")
 	c3.RUN["cpCap"] = c3.fleetCP()
@@ -327,8 +434,9 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 	}
 	var scrap_val: float = c3.prizeScrap("warden")
 	c3.finishBattle("win")
-	check(float(c3.RUN["credits"]) == 0.0 and float(c3.RUN["bio"]) >= 10.0 + scrap_val,
-		"Chorus over-cap auto-scrap pays bio (%s) and 0 credits" % str(scrap_val))
+	var scrap_delta: float = float(c3.RUN["bio"]) - ordinary_win_bio
+	check(float(c3.RUN["credits"]) == 0.0 and is_equal_approx(scrap_delta, scrap_val),
+		"Chorus over-cap auto-scrap adds exact +%s bio above ordinary victory (got delta %s) and 0 credits" % [str(scrap_val), str(scrap_delta)])
 
 	# Also verify Chorus wreck salvage scrap & repairStop stipend pay bio and 0 credits
 	var c4 = _new_campaign(362706)
