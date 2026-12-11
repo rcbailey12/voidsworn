@@ -207,10 +207,10 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	var core_mod = load("res://fx/layers/core.gd")
 	var floor_px: float = float(core_mod.death_pixels(str(s.death_tier)))
 	var low_q: bool = String(fx.quality) == "low"
-	var fp: Vector2 = DEATH_VFX.meridian_footprint(s, blast_extent, floor_px, 1.0, low_q)
+	var fp: Vector3 = DEATH_VFX.meridian_footprint(s, blast_extent, floor_px, 1.0, low_q)
 	var hero: bool = str(s.death_tier) == "capital" or bool(s.flagship) or bool(s.death_big)
 	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
-		and fx.flash_ok(fx.now, bar + lift, fp.x, fp.y, SPLIT_BLAST_LIFE, hero)
+		and fx.flash_ok(fx.now, bar + lift, fp.x, fp.y, SPLIT_BLAST_LIFE, hero, fp.z)
 	soft = not booked
 	var power := 5.0 if not soft else 2.4
 	var blast := DEATH_VFX.emit_meridian_blast(fx, s, bar + lift, along, fx.now, blast_extent, floor_px, power, soft, frame,
@@ -243,9 +243,9 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 	var core_mod = load("res://fx/layers/core.gd")
 	var floor_px: float = float(core_mod.death_pixels(str(src.death_tier))) * b * 0.65
 	var low_q: bool = String(fx.quality) == "low"
-	var fp: Vector2 = DEATH_VFX.meridian_footprint(src, extent, floor_px, b, low_q)
+	var fp: Vector3 = DEATH_VFX.meridian_footprint(src, extent, floor_px, b, low_q)
 	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
-		and fx.flash_ok(at, p, fp.x, fp.y, POP_BLAST_LIFE, false)
+		and fx.flash_ok(at, p, fp.x, fp.y, POP_BLAST_LIFE, false, fp.z)
 	var effective_soft := not booked
 	DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not effective_soft else 2.2,
 		effective_soft, frame, b, null, "meridian_pop", POP_BLAST_LIFE)

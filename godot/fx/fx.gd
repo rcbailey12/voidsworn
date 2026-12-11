@@ -1386,13 +1386,14 @@ func rcone(axis: Vector3, spread: float) -> Vector3:
 # Issue 504: flash_ok(T) still counts unconditionally (a flash whose area is unknown always counts: the vent ignition,
 # the death core, a big light). Given where it is (p, its world size, its pixel floor, its life) a counted flash is also
 # remembered for the area sums of flash_at, so a small flash beside it adds up with it.
-func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false) -> bool:
+func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false,
+		max_extent := 0.0) -> bool:
 	if reduce_flashing:
 		return false
 	var ok := _flash_count(T, hero)
 	var c := PackedFloat64Array([-1.0, -1.0, -1.0])
 	if p != Vector3.INF:
-		var cd := _flash_disc(p, size, px)
+		var cd := _flash_disc(p, size, px, max_extent)
 		if not cd.is_empty():
 			c = cd
 			if ok:
@@ -1551,7 +1552,8 @@ func _flash_vh() -> float:
 
 # [Screen x, y, diameter]. Like the billboard shaders, project a camera-facing extent at its view-space Z.
 # Match px_world in fx_shaders.gd for the floor, including orthographic cameras and the near-depth clamp.
-func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
+# When max_extent > 0, mirror layers/core.gd's `size = min(size, max_extent)` cap so capped cards never over-book.
+func _flash_disc(p: Vector3, size: float, px: float, max_extent := 0.0) -> PackedFloat64Array:
 	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree() or camera.is_position_behind(p):
 		return PackedFloat64Array()
 	var projection := camera.get_camera_projection()
@@ -1565,8 +1567,12 @@ func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
 	var vh := _flash_vh()
 	var world_px := size * float(unit) * p11 * vh / (2.0 * clip_w)
 	var floor_px := px * float(min_px) * (vh / 1080.0) * (floor_depth / clip_w) * (p11 / maxf(p11, 0.0001))
+	var diam_px := maxf(world_px, floor_px)
+	if max_extent > 0.0:
+		var cap_px := max_extent * float(unit) * p11 * vh / (2.0 * clip_w)
+		diam_px = minf(diam_px, cap_px)
 	var sp := camera.unproject_position(p)
-	return PackedFloat64Array([sp.x, sp.y, ceilf(maxf(world_px, floor_px))])
+	return PackedFloat64Array([sp.x, sp.y, ceilf(diam_px)])
 
 
 func _flash_remember(T: float, life: float, c: PackedFloat64Array) -> void:

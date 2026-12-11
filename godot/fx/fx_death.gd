@@ -7322,9 +7322,9 @@ static func _sunward_extra_seam_blast(fx, s, node_ref: WeakRef, local: Vector3, 
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -piece_cen)
 	var nw: Vector3 = (frame.basis * seam_n).normalized() if seam_n.length_squared() > 1e-6 else frame.basis.y.normalized()
 	var low_q: bool = String(fx.quality) == "low"
-	var fp: Vector2 = DEATH_VFX.sunward_seam_footprint(s, tl.tier, 0.86, low_q)
+	var fp: Vector3 = DEATH_VFX.sunward_seam_footprint(s, tl.tier, 0.86, low_q)
 	var booked: bool = not low_q and not bool(fx.reduce_flashing) \
-		and fx.flash_ok(fx.now, p, fp.x, fp.y, SUNWARD_EXTRA_SEAM_LIFE, false)
+		and fx.flash_ok(fx.now, p, fp.x, fp.y, SUNWARD_EXTRA_SEAM_LIFE, false, fp.z)
 	var soft: bool = not booked
 	DEATH_VFX.emit_sunward_seam_blast(fx, s, p, nw, fx.now, tl.tier, 0.86, soft, frame, node,
 		"seam_break_blast", seam_index, SUNWARD_EXTRA_SEAM_LIFE)
@@ -8223,12 +8223,17 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var core = load("res://fx/layers/core.gd")
 		impact = core.sunward_scale(band, src.flagship, 1.0)
 		growth = core.sunward_split_growth(band)
-		allowed = core.sunward_flash_ok(fx, p, impact.x * growth * PILOT.IMPACT_FIRE_SHARE, SUNWARD_SPLIT_LIFE, hero or src.death_big)
+		var sun_fp: Vector3 = DEATH_VFX.sunward_seam_footprint(src, band, 1.0, String(fx.quality) == "low")
+		allowed = fx.flash_ok(fx.now, p, sun_fp.x, sun_fp.y, SUNWARD_SPLIT_LIFE, hero or src.death_big, sun_fp.z)
 	else:
 		var core = load("res://fx/layers/core.gd")
 		var span: float = core.death_pixels(band) if staged else px
 		var book_life: float = core.DEATH_LIFE if staged else float(row[1])
-		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, book_life, hero)
+		var beat_val: float = 1.0 if staged else px / float(core.death_pixels(band))
+		var hull_cap: float = float(src.hull.L) * float(core.DEATH_BODY_MAX_L) * clampf(beat_val, 0.0, 1.0) \
+			if (src != null and src.hull != null) else 0.0
+		var book_world: float = minf(span * STAGING_UNITS_PER_PIXEL, hull_cap) if hull_cap > 0.0 else span * STAGING_UNITS_PER_PIXEL
+		allowed = fx.flash_ok(fx.now, p, book_world, span, book_life, hero, hull_cap)
 	if src != null:
 		src.set_meta("ls_core_refused", not allowed)
 	if not sunward_staged:
@@ -8635,9 +8640,9 @@ static func _snap(fx, s, wreck: Dictionary, child, bu: Dictionary) -> void:
 				var surf_at := _sunward_seam_surface_point(s, child_pc, jbrs[snap_bi], snap_peer)
 				snap_p = snap_frame * surf_at
 		var snap_low: bool = String(fx.quality) == "low"
-		var snap_fp: Vector2 = DEATH_VFX.sunward_seam_footprint(s, str(s.death_tier), 0.82, snap_low)
+		var snap_fp: Vector3 = DEATH_VFX.sunward_seam_footprint(s, str(s.death_tier), 0.82, snap_low)
 		var snap_booked: bool = not snap_low and not bool(fx.reduce_flashing) \
-			and fx.flash_ok(fx.now, snap_p, snap_fp.x, snap_fp.y, SUNWARD_SNAP_LIFE, false)
+			and fx.flash_ok(fx.now, snap_p, snap_fp.x, snap_fp.y, SUNWARD_SNAP_LIFE, false, snap_fp.z)
 		DEATH_VFX.emit_sunward_seam_blast(fx, s, snap_p, snap_frame.basis.y.normalized(), fx.now, str(s.death_tier),
 			0.82, not snap_booked, snap_frame, child,
 			"seam_snap_blast", snap_bi, SUNWARD_SNAP_LIFE)

@@ -302,24 +302,26 @@ static func emit_chorus_ichor(fx, src, p: Vector3, aim: Vector3, at: float, reac
 	return mi
 
 
-static func sunward_seam_footprint(src, tier: String, beat: float, low := false) -> Vector2:
+static func sunward_seam_footprint(src, tier: String, beat: float, low := false) -> Vector3:
 	var core_mod = load("res://fx/layers/core.gd")
 	var death_mod = load("res://fx/fx_death.gd")
 	var b := clampf(beat, 0.22, 1.15)
 	var px: float = float(core_mod.death_pixels(tier)) * b * (0.82 if low else 1.0)
 	var world: float = px * float(death_mod.STAGING_UNITS_PER_PIXEL)
+	var cap := 0.0
 	if is_instance_valid(src) and src.hull != null:
-		var cap := float(src.hull.L) * float(core_mod.DEATH_BODY_MAX_L) * clampf(b, 0.25, 1.0)
+		cap = float(src.hull.L) * float(core_mod.DEATH_BODY_MAX_L) * clampf(b, 0.25, 1.0)
 		world = minf(world, cap)
-	return Vector2(world, px)
+	return Vector3(world, px, cap)
 
 
-static func meridian_footprint(src, extent: float, floor_px: float, beat := 1.0, low := false) -> Vector2:
+static func meridian_footprint(src, extent: float, floor_px: float, beat := 1.0, low := false) -> Vector3:
 	var size := extent * (0.84 if low else 1.0)
+	var cap := 0.0
 	if is_instance_valid(src) and src.hull != null:
-		var cap := float(src.hull.L) * 0.58 * clampf(beat, 0.25, 1.0)
+		cap = float(src.hull.L) * 0.58 * clampf(beat, 0.25, 1.0)
 		size = minf(size, cap)
-	return Vector2(size, floor_px * (0.84 if low else 1.0))
+	return Vector3(size, floor_px * (0.84 if low else 1.0), cap)
 
 
 static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
@@ -331,9 +333,7 @@ static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, 
 	var fp := sunward_seam_footprint(src, tier, b, low)
 	var world := fp.x
 	var px := fp.y
-	var cap := 0.0
-	if is_instance_valid(src) and src.hull != null:
-		cap = float(src.hull.L) * float(core_mod.DEATH_BODY_MAX_L) * clampf(b, 0.25, 1.0)
+	var cap := fp.z
 	var vel := Vector3.ZERO
 	if is_instance_valid(src) and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
@@ -362,9 +362,7 @@ static func emit_meridian_blast(fx, src, p: Vector3, along: Vector3, at: float, 
 	var low: bool = String(fx.quality) == "low"
 	var fp := meridian_footprint(src, extent, floor_px, beat, low)
 	var size := fp.x
-	var cap := 0.0
-	if is_instance_valid(src) and src.hull != null:
-		cap = float(src.hull.L) * 0.58 * clampf(beat, 0.25, 1.0)
+	var cap := fp.z
 	var vel := Vector3.ZERO
 	if is_instance_valid(src) and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)

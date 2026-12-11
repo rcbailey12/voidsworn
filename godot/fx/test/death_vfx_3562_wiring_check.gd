@@ -489,13 +489,20 @@ func _verify_flash_budget_saturation() -> void:
 
 
 func _verify_meridian_split_single_booking() -> void:
-	# 1. High quality via live _core_flash entry point: exactly 1 slot, 1 remembered overlap area, matching lifetime.
+	# 1. High quality via live _core_flash entry point at cam radius 170 in a 1080p viewport:
+	#    exactly 1 slot, 1 remembered overlap area, matching lifetime, booked diameter capped by max_extent (~49 px,
+	#    NOT uncapped 273 px), and a nearby gun flash at +0.25s is NOT falsely muted.
+	var vp_hi := SubViewport.new()
+	vp_hi.size = Vector2i(1920, 1080)
+	vp_hi.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp_hi)
 	var world_hi := Node3D.new()
-	root.add_child(world_hi)
+	vp_hi.add_child(world_hi)
 	var cam_hi := Camera3D.new()
 	world_hi.add_child(cam_hi)
-	cam_hi.position = Vector3(0.0, 60.0, 60.0)
+	cam_hi.position = Vector3(0.0, 0.0, 170.0)
 	cam_hi.look_at(Vector3.ZERO, Vector3.UP)
+	cam_hi.current = true
 	var fx_hi := FX.new()
 	world_hi.add_child(fx_hi)
 	fx_hi.manual = true
@@ -511,6 +518,7 @@ func _verify_meridian_split_single_booking() -> void:
 	fx_hi.flash_area_log.clear()
 	fx_hi.flash_log.clear()
 	fx_hi._refused.clear()
+	var t_split_hi: float = fx_hi.now
 
 	DEATH._core_flash(fx_hi, Vector3(0.0, 1.5, 0.0), 8.0, 70.0, Color(0.4, 0.8, 1.0),
 		null, Vector3.ZERO, s_hi, "cruiser", s_hi.xf(), null, Vector3.UP, Vector3.ZERO)
@@ -520,26 +528,45 @@ func _verify_meridian_split_single_booking() -> void:
 			hi_card = ch as MeshInstance3D
 	var hi_mat := hi_card.material_override as ShaderMaterial if hi_card != null else null
 	var hi_life := float(hi_mat.get_shader_parameter("lifetime")) if hi_mat != null else 0.0
+	var hi_max_ext := float(hi_mat.get_shader_parameter("max_extent")) if hi_mat != null else 0.0
 	var hi_cand_life := float(fx_hi.flash_cands[0][1]) if fx_hi.flash_cands.size() == 1 else -1.0
+	var hi_cand_diam := float(fx_hi.flash_cands[0][4]) if fx_hi.flash_cands.size() == 1 else -1.0
+	var cap_disc: PackedFloat64Array = fx_hi._flash_disc(hi_card.global_position, hi_max_ext, 0.0) if hi_card != null else PackedFloat64Array()
+	var want_cap_diam := float(cap_disc[2]) if cap_disc.size() >= 3 else -1.0
 	_check(fx_hi._flashes.size() == 1 and fx_hi.flash_cands.size() == 1 and fx_hi.flash_area_log.size() == 1
 		and hi_mat != null and float(hi_mat.get_shader_parameter("soft_flash")) < 0.01
 		and is_equal_approx(hi_cand_life, hi_life) and is_equal_approx(hi_life, MERIDIAN.SPLIT_BLAST_LIFE)
+		and hi_cand_diam >= 45.0 and hi_cand_diam <= 55.0 and absf(hi_cand_diam - want_cap_diam) <= 1.0
 		and not bool(s_hi.get_meta("ls_core_refused", true)),
-		"Meridian split High (_core_flash): books exactly 1 slot, 1 area (life=%.2f == card %.2f), bright card (slots=%d cands=%d log=%d)" % [
-			hi_cand_life, hi_life, fx_hi._flashes.size(), fx_hi.flash_cands.size(), fx_hi.flash_area_log.size()])
+		"Meridian split High (_core_flash, cam 170, 1080p): 1 slot, 1 area (life=%.2f == card %.2f), capped diam=%.0f px (want %.0f px, <=55 px)" % [
+			hi_cand_life, hi_life, hi_cand_diam, want_cap_diam])
+
+	# A nearby moderate gun flash (120 px) at +0.25s stays bright because the split booked its capped ~49 px disc, not 273 px.
+	var limit_1080: float = fx_hi.flash_limit_px2()
+	var gun_ok: bool = fx_hi.flash_at(Vector3(14.0, 1.5, 0.0), t_split_hi + 0.25, 0.0, 120.0, 0.14, true, false)
+	var gun_row: Array = fx_hi.flash_area_log[fx_hi.flash_area_log.size() - 1] if not fx_hi.flash_area_log.is_empty() else []
+	var gun_lit := float(gun_row[4]) if gun_row.size() >= 5 else INF
+	_check(gun_ok and gun_lit <= limit_1080,
+		"Meridian split High (cam 170, 1080p): nearby gun flash at +0.25s stays bright (ok=%s, lit=%.0f <= limit=%.0f)" % [
+			str(gun_ok), gun_lit, limit_1080])
 
 	fx_hi.release()
-	world_hi.queue_free()
+	vp_hi.queue_free()
 	await process_frame
 	await process_frame
 
 	# 2. Low quality via live _core_flash entry point: 0 bright slots, 0 remembered areas, soft card + unbooked lights.
+	var vp_lo := SubViewport.new()
+	vp_lo.size = Vector2i(1920, 1080)
+	vp_lo.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp_lo)
 	var world_lo := Node3D.new()
-	root.add_child(world_lo)
+	vp_lo.add_child(world_lo)
 	var cam_lo := Camera3D.new()
 	world_lo.add_child(cam_lo)
-	cam_lo.position = Vector3(0.0, 60.0, 60.0)
+	cam_lo.position = Vector3(0.0, 0.0, 170.0)
 	cam_lo.look_at(Vector3.ZERO, Vector3.UP)
+	cam_lo.current = true
 	var fx_lo := FX.new()
 	world_lo.add_child(fx_lo)
 	fx_lo.manual = true
@@ -577,22 +604,27 @@ func _verify_meridian_split_single_booking() -> void:
 			fx_lo._flashes.size(), fx_lo.flash_cands.size(), fx_lo.flash_area_log.size()])
 
 	fx_lo.release()
-	world_lo.queue_free()
+	vp_lo.queue_free()
 	await process_frame
 	await process_frame
 
 
 func _verify_flash_window_overlap_accounting() -> void:
-	# Verify Meridian tell_beat/split and Sunward extra seam blast / late snap remember their full bright lifetime
-	# so a later overlapping sub-limit flash at t + 0.25s (past 0.18s but inside bright playback) is accounted cleanly.
+	# Verify Meridian tell_beat/split and Sunward extra seam blast / late snap remember their capped footprint
+	# across their full bright lifetime at 1080p so a later overlapping near-limit flash at t + 0.25s is accounted cleanly.
 	var cases := ["meridian_tell", "meridian_split", "sunward_break", "sunward_snap"]
 	for case_name in cases:
+		var vp := SubViewport.new()
+		vp.size = Vector2i(1920, 1080)
+		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		root.add_child(vp)
 		var world := Node3D.new()
-		root.add_child(world)
+		vp.add_child(world)
 		var cam := Camera3D.new()
 		world.add_child(cam)
 		cam.position = Vector3(0.0, 60.0, 60.0)
 		cam.look_at(Vector3.ZERO, Vector3.UP)
+		cam.current = true
 		var fx := FX.new()
 		world.add_child(fx)
 		fx.manual = true
@@ -666,14 +698,18 @@ func _verify_flash_window_overlap_accounting() -> void:
 
 		var mat := card.material_override as ShaderMaterial if card != null else null
 		var card_life := float(mat.get_shader_parameter("lifetime")) if mat != null else 0.0
+		var card_cap := float(mat.get_shader_parameter("max_extent")) if mat != null else 0.0
 		var cand_life := float(fx.flash_cands[0][1]) if fx.flash_cands.size() == 1 else -1.0
+		var cand_diam := float(fx.flash_cands[0][4]) if fx.flash_cands.size() == 1 else -1.0
+		var cap_disc: PackedFloat64Array = fx._flash_disc(card.global_position, card_cap, 0.0) if (card != null and card_cap > 0.0) else PackedFloat64Array()
+		var cap_diam := float(cap_disc[2]) if cap_disc.size() >= 3 else INF
 		var cover_ok := fx._flashes.size() == 1 and fx.flash_cands.size() == 1 and card_life >= 0.40 \
-			and cand_life >= card_life - 0.001
+			and cand_life >= card_life - 0.001 and cand_diam <= cap_diam + 1.0 and cand_diam < 120.0
 
-		# Choose a sub-limit probe disc (lone area ~85% of flash_limit_px2, so alone it would NOT cross the limit).
+		# Choose a sub-limit probe disc (lone area ~94% of flash_limit_px2, so alone it would NOT cross the limit).
 		var limit_px2: float = fx.flash_limit_px2()
 		var vh: float = fx._flash_vh()
-		var probe_px := floorf(sqrt(limit_px2 * 0.85 * 4.0 / PI) * (1080.0 / vh))
+		var probe_px := floorf(sqrt(limit_px2 * 0.94 * 4.0 / PI) * (1080.0 / vh))
 		var probe_disc: PackedFloat64Array = fx._flash_disc(probe_p, 0.0, probe_px)
 		var lone_area := PI * 0.25 * float(probe_disc[2]) * float(probe_disc[2]) if probe_disc.size() >= 3 else INF
 		var t_overlap := t0 + 0.25
@@ -691,11 +727,11 @@ func _verify_flash_window_overlap_accounting() -> void:
 
 		_check(cover_ok and lone_area < limit_px2 and not yield_ok and yield_lit > limit_px2
 			and count_ok and count_lit > limit_px2 and count_flag == 1 and fx._flashes.size() == 2,
-			"overlap accounting [%s] at t+0.25s: cand_life=%.2f >= card=%.2f, lone=%.0f < limit=%.0f, overlap_lit=%.0f > limit, yield=false, counted=%d (slots=%d)" % [
-				case_name, cand_life, card_life, lone_area, limit_px2, count_lit, count_flag, fx._flashes.size()])
+			"overlap accounting [%s] at t+0.25s (1080p): cand_life=%.2f >= card=%.2f, diam=%.0f <= cap=%.0f, lone=%.0f < limit=%.0f, overlap_lit=%.0f > limit, yield=false, counted=%d (slots=%d)" % [
+				case_name, cand_life, card_life, cand_diam, cap_diam, lone_area, limit_px2, count_lit, count_flag, fx._flashes.size()])
 
 		fx.release()
-		world.queue_free()
+		vp.queue_free()
 		await process_frame
 		await process_frame
 
