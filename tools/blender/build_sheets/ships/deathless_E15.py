@@ -829,10 +829,11 @@ def build(K):
                .45, .25, slats=5, inv='vents')
         K.hatch('Service_dock%d' % i, (x(15.55), side*1.36, -.38), (0, side, 0),
                 .31, .23, inv='boarding')
-        K.thruster('Brake%d' % i, (x(4.76), side*2.26, -.27), (.45, side*.893, 0),
-                   r=.17, inv='brakes')
+        tf = K.thruster('Brake%d' % i, (x(4.76), side*2.26, -.27), (.45, side*.893, 0),
+                        r=.17, inv='brakes')
         name = 'port' if side > 0 else 'stbd'
-        K.point('rcs', 'hp_rcs_%d' % i, (x(4.75), side*2.29, -.27), side=name)
+        K.point('rcs', 'hp_rcs_%d' % i, tf['pos'], side=name,
+                mouths=tf.get('mouths'), mouth_dir=tf.get('mouth_dir'), radius=tf.get('bore_radius'))
         K.point('board', 'hp_board_%d' % i, (x(15.55), side*1.35, -.38), side=name)
         for j, (section, pos) in enumerate((
                 ('prow', (x(4.0), side*1.54, .76)),

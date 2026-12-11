@@ -444,8 +444,8 @@ def build(K):
     for i, (x, sec, side, m) in enumerate(((BANDS_B[0], 'prow', 1, BLOCK), (BANDS_A[0], 'mid', -1, AFT), (BANDS_A[1], 'eng', 1, AFT))):
         h = half_ring(x, m=m)
         K.point('breach', 'hp_breach_%d' % i, (x, side * (h[5][0] + 0.07), (h[5][1] + h[6][1]) / 2 + 0.15), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (XF + 0.12, side * 0.88, 0.42), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, (-1.2, side * (AFT['keys'][0][1] + 0.06), 0.0), side='port' if side > 0 else 'stbd')
 
     for m_ in getattr(HP, 'METALLIC', ()):

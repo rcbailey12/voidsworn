@@ -138,8 +138,9 @@ def build(K):
     hl.ragged_break(K, 'B1', breaks[0], 1.6, 'ragged shatter path aft of the cleft; the shard needles and the stern optic stay whole')
     K.point('core', 'hp_core', (-0.3, 0, 0.0))
     K.point('breach', 'hp_breach_0', skin(breach_x[0], theta(breach_x[0]) + 0.40), side='port', section='mid')
+    for i, (x, a, side) in enumerate(((-1.9, 0.0, 'port'), (-1.9, math.pi, 'stbd'), (1.5, 0.0, 'port'), (1.5, math.pi, 'stbd'))):
+        hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, side, radius=0.048)
     for i, (x, a, side) in enumerate(((-1.9, 0.0, 'port'), (1.5, math.pi, 'stbd'))):
-        K.point('rcs', 'hp_rcs_%d' % i, skin(x, a), side=side)
         K.point('board', 'hp_board_%d' % i, skin(x - 0.3, a), side=side)
     K.colour('opaque pearl ribbons, silver edges', XB, XS, 'eight long ribbons over the twisted core, two bracketing each lobe\'s crest')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')

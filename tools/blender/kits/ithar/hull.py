@@ -1165,12 +1165,34 @@ def stern_drive(K, fid, c, R, attach=None):
                grp=fid, role='mount')
     smooth_group(K, fid)
     K.features.append(dict(id=fid, kind='engine', what='grown stern drive optic, white bloom', count=1, pos=(ex, y, z),
-                           exit=(ex, y, z), radius=0.86 * R, aim=(180, 0), src='picture',
+                           exit=(ex, y, z), radius=0.86 * R, shape='optic',
+                           width=round(2.0 * 0.86 * R, 6), height=round(2.0 * 0.88 * R, 6),
+                           aspect=round(0.86 / 0.88, 6), recess=round(0.31 * R, 6), inner_r=round(0.45 * R, 6),
+                           aim=(180, 0), src='picture',
                            note='Drive lens only; no flame, exhaust mesh or weapon.', inv=['stern_drive']))
     K.fitdata.append(dict(id=fid, kind='engine', cones=[dict(apex=(ex, y, z), dir=(-1, 0, 0), r0=0.86 * R, half=10,
                                                              length=max(2.0, K.length * 0.2))]))
     K.built.append(dict(id=fid, kind='engine', inv=['stern_drive'], shaped=True, detailed=True,
                         subs=['grown root', 'recessed lens', 'stored light', 'bloom']))
+
+
+def rcs_vent(K, name, skin_fn, x, a, side, radius=0.08):
+    """Authored flush optical RCS crystal glint vent on a seamless Glasswright hull (issue 3140; no bolted pod, R196)."""
+    from mathutils import Vector
+    p0 = Vector(skin_fn(x, a))
+    dx, da = 0.04, 0.04
+    tx = Vector(skin_fn(x + dx, a)) - Vector(skin_fn(x - dx, a))
+    ta = Vector(skin_fn(x, a + da)) - Vector(skin_fn(x, a - da))
+    n = ta.cross(tx)
+    want_y = 1.0 if side in ('port', 'P') else -1.0
+    if n.length < 1e-6:
+        n = Vector((0.0, want_y, 0.0))
+    else:
+        n.normalize()
+        if n.y * want_y < 0.0:
+            n = -n
+    pos = tuple(p0)
+    K.point('rcs', name, pos, side=side, mouths=[pos], mouth_dir=tuple(n), radius=radius)
 
 
 def lens_bay(K, fid, rim, floor, side, craft=3, s=1.0, hangar_index=0, launch=None):

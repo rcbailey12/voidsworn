@@ -197,6 +197,7 @@ def to_recipe(K, ship):
             if p['kind'] == 'rcs':
                 mouths = p.get('mouths')
                 mouth_dir = p.get('mouth_dir') or p.get('dir')
+                mouth_dirs = p.get('mouth_dirs')
                 bore_r = p.get('radius')
                 if not mouths and thrusters:
                     pv = Vector(p['pos'])
@@ -205,6 +206,7 @@ def to_recipe(K, ship):
                     if best_t is not None and (Vector(best_t['pos']) - pv).length <= 0.6:
                         mouths = best_t.get('mouths')
                         mouth_dir = mouth_dir or best_t.get('mouth_dir')
+                        mouth_dirs = mouth_dirs or best_t.get('mouth_dirs')
                         if bore_r is None:
                             bore_r = best_t.get('bore_radius')
                 if mouths:
@@ -213,6 +215,14 @@ def to_recipe(K, ship):
                     dv = Vector(mouth_dir)
                     if dv.length > 1e-6:
                         row['mouth_dir'] = [float(c) for c in dv.normalized()]
+                if mouth_dirs and mouths:
+                    norm_dirs = []
+                    for md in mouth_dirs:
+                        dv = Vector(md)
+                        if dv.length > 1e-6:
+                            norm_dirs.append([float(c) for c in dv.normalized()])
+                    if len(norm_dirs) == len(mouths):
+                        row['mouth_dirs'] = norm_dirs
                 if bore_r is not None and float(bore_r) > 0.0:
                     row['bore_radius'] = float(bore_r) * s
             pts.append(row)

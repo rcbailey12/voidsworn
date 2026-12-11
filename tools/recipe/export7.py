@@ -345,6 +345,8 @@ def authored(kind):
             row['mouths'] = [Vector(m) for m in p['mouths']]
         if p.get('mouth_dir'):
             row['mouth_dir'] = Vector(p['mouth_dir']).normalized()
+        if p.get('mouth_dirs'):
+            row['mouth_dirs'] = [Vector(md).normalized() for md in p['mouth_dirs'] if Vector(md).length > 1e-6]
         if p.get('bore_radius') is not None:
             row['bore_radius'] = float(p['bore_radius'])
         out.append(row)
@@ -619,7 +621,8 @@ for k, b in enumerate(BREACH):
 HPS.append(dict(name='hp_core', p=list(CORE), fwd=(0, 1, 0), up=(0, 0, 1), extras=dict(kind='core')))   # identity in the game frame
 for k, b in enumerate(RCS):
     ex = HP_CONTRACT.rcs_node_extras('P' if b['side'] > 0 else 'S', b['p'], (1, 0, 0), (0, 0, 1),
-                                     mouths=b.get('mouths'), mouth_dir=b.get('mouth_dir'), bore_radius=b.get('bore_radius', 0.0))
+                                     mouths=b.get('mouths'), mouth_dir=b.get('mouth_dir'),
+                                     mouth_dirs=b.get('mouth_dirs'), bore_radius=b.get('bore_radius', 0.0))
     HPS.append(dict(name=f'hp_rcs_{k}', p=list(b['p']), fwd=(1, 0, 0), up=(0, 0, 1), extras=ex))
 for k, b in enumerate(BOARD):
     HPS.append(dict(name=f'hp_board_{k}', p=list(b['p']), fwd=(0, b['side'], 0), up=(0, 0, 1),

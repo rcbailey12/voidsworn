@@ -669,8 +669,7 @@ def build(K):
     for i, (t, sec, side) in enumerate(breach_slots):
         x, y = ring_pt(t, 0.3)
         K.point('breach', 'hp_breach_%d' % i, (x, y, zt + 0.01), side=side, section=sec, note='on a shade arc')
-    for i, (x, y, z) in enumerate(((-4.3, 0.585, 0.72), (-4.3, -0.585, 0.72), (-4.3, 0.6, -0.52), (-4.3, -0.6, -0.52))):
-        K.point('rcs', 'hp_rcs_%d' % i, (x, y, z), side='port' if y > 0 else 'stbd')
+    K.rcs_from_thrusters()
     # issue 618: the boarding origins the game contract needs (HARDPOINTS.md: one a side, mid hull): the centre arcs' outer
     # walls, where the reclaim swarms leave the open bays
     for i, t in enumerate((85.0, -85.0)):
