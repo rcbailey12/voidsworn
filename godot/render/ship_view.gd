@@ -3387,14 +3387,14 @@ func _jet_motion() -> Transform3D:
 	return _jet_hull_pose() * _attach_pose_inverse
 
 
-func _jet_analysed_hit(aim: Vector3, out: Vector3) -> Dictionary:
+func _jet_analysed_hit(aim: Vector3, out: Vector3, want_dir := Vector3.ZERO) -> Dictionary:
 	var a = _attach_hull()
 	if a == null:
 		return {}
 	aim.y += _attach_band_y
 	var o := out.normalized()
 	var through := aim - o * (aim - (a.core as Vector3)).dot(o)
-	return a.jet(aim, through, o)
+	return a.jet(aim, through, o, want_dir)
 
 
 func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
@@ -3410,14 +3410,18 @@ func jet_point(aim: Vector3, out: Vector3) -> Vector3:
 
 # Issue 3140: exact physical RCS bore origins in this ShipView's live frame (modeled hp_rcs_* mouths when exported).
 func jet_bore_origins(aim: Vector3, out: Vector3, dir := Vector3.ZERO) -> Array[Vector3]:
-	var hit := _jet_analysed_hit(aim, out)
+	var want_dir := dir if dir != Vector3.ZERO else out
+	var hit := _jet_analysed_hit(aim, out, want_dir)
 	if hit.is_empty():
 		return []
 	var a = _attach_hull()
 	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
-	var emit_dir := (dir if dir != Vector3.ZERO else out)
+	var emit_dir := want_dir
 	var origins: Array[Vector3] = []
 	if fac == "voidsworn":
+		emit_dir = sunward_rcs_emit_dir(hit, want_dir, allow_fallback)
+		if emit_dir == Vector3.ZERO:
+			return []
 		origins = sunward_rcs_bore_origins(hit, emit_dir, L, allow_fallback)
 	else:
 		origins.append(hit["p"] as Vector3)
@@ -3483,6 +3487,23 @@ static func sunward_rcs_bore_offsets(out_local: Vector3, hull_len: float) -> Arr
 	axis = axis.normalized()
 	var half_sep := clampf(hull_len * 0.0065, 0.06, 0.22)
 	return [-axis * half_sep, axis * half_sep]
+
+
+# Issue 3140: shared physical RCS bore emission axis gate for movement (_puff) and recoil (fx_ship._emit_sunward_recoil_rcs).
+# When hit carries an exported mouth_dir, only emit if the physical bore aligns with want_dir (dot > 0.25), and ALWAYS
+# emit strictly along mouth_dir (0 deg off the modeled bore); otherwise return Vector3.ZERO to skip cross-bore fire.
+static func sunward_rcs_emit_dir(hit: Dictionary, want_dir: Vector3, allow_legacy_fallback := true) -> Vector3:
+	var fallback_d := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+	if hit.has("mouth_dir"):
+		var mdir: Vector3 = hit["mouth_dir"] as Vector3
+		if mdir.length() > 1e-5:
+			var mn := mdir.normalized()
+			if mn.dot(fallback_d) > 0.25:
+				return mn
+			return Vector3.ZERO
+	if not allow_legacy_fallback and not hit.has("mouths"):
+		return Vector3.ZERO
+	return fallback_d
 
 
 # Issue 3140: shared physical RCS bore origin resolver for movement (_puff) and recoil (fx_ship._emit_sunward_recoil_rcs).
@@ -3581,18 +3602,18 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	jet_count += 1
 	if dead or not visible:
 		return
-	var hit := _jet_analysed_hit(aim, out if out != Vector3.ZERO else dir)
+	var hit := _jet_analysed_hit(aim, out if out != Vector3.ZERO else dir, dir)
 	if hit.is_empty():
 		return
 	var nozzle: Vector3 = hit["p"] as Vector3
-	var emit_dir := dir.normalized() if dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
-	if fac == "voidsworn" and hit.has("mouth_dir"):
-		var mdir: Vector3 = hit["mouth_dir"] as Vector3
-		if mdir.length() > 1e-5 and mdir.normalized().dot(emit_dir) > 0.25:
-			emit_dir = mdir.normalized()
-	var motion := _jet_motion()
 	var a = _attach_hull()
 	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
+	var emit_dir := dir.normalized() if dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+	if fac == "voidsworn":
+		emit_dir = sunward_rcs_emit_dir(hit, emit_dir, allow_fallback)
+		if emit_dir == Vector3.ZERO:
+			return
+	var motion := _jet_motion()
 	var bore_origins: Array[Vector3] = []
 	if fac == "voidsworn":
 		bore_origins = sunward_rcs_bore_origins(hit, emit_dir, L, allow_fallback)
@@ -3609,6 +3630,7 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	last_puff_rcs = {
 		"p": nozzle, "bore_origins": bore_origins, "bore_worlds": bore_worlds,
 		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")), "dir": emit_dir,
+		"mouth_dir": hit.get("mouth_dir", Vector3.ZERO),
 	}
 	if DisplayServer.get_name() == "headless":
 		return

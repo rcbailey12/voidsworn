@@ -593,14 +593,30 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	sv._puff(sv._jet_aim_in_view(Vector3(-sv.L * 0.4, 0.2, -sv.half_w)), Vector3(0, 0, -1), 1.0, Vector3(0, 0, -1))
 	var sp_worlds: Array = sv.last_puff_rcs.get("bore_worlds", [])
 	var sp_err: float = maxf((sp_worlds[0] as Vector3).distance_to(want_stern_port_0), (sp_worlds[1] as Vector3).distance_to(want_stern_port_1)) if sp_worlds.size() == 2 else 999.0
+	var sp_align: float = (sv.last_puff_rcs.get("dir", Vector3.ZERO) as Vector3).normalized().dot((sv.last_puff_rcs.get("mouth_dir", Vector3.ZERO) as Vector3).normalized())
 	sv._puff(sv._jet_aim_in_view(Vector3(-sv.L * 0.4, 0.2, sv.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
 	var ss_worlds: Array = sv.last_puff_rcs.get("bore_worlds", [])
 	var ss_err: float = maxf((ss_worlds[0] as Vector3).distance_to(want_stern_stbd_0), (ss_worlds[1] as Vector3).distance_to(want_stern_stbd_1)) if ss_worlds.size() == 2 else 999.0
+	var ss_align: float = (sv.last_puff_rcs.get("dir", Vector3.ZERO) as Vector3).normalized().dot((sv.last_puff_rcs.get("mouth_dir", Vector3.ZERO) as Vector3).normalized())
 	_check(bool(sv.last_puff_rcs.get("from_mouths", false)) and str(sv.last_puff_rcs.get("src", "")) == "hp"
-		and sp_err < 1e-4 and ss_err < 1e-4 and sv.puff_fallback_count == 0
-		and int(sv.attach.attach_counts.get("rcs", {}).get("ray", 0)) == 0,
-		"4-block fresh export stern turn jets fire strictly from exact exported stern mouths (sp_err=%.6f, ss_err=%.6f, fallback=%d, ray=%d)"
-		% [sp_err, ss_err, sv.puff_fallback_count, int(sv.attach.attach_counts.get("rcs", {}).get("ray", 0))])
+		and sp_err < 1e-4 and ss_err < 1e-4 and sp_align > 0.9998 and ss_align > 0.9998
+		and sv.puff_fallback_count == 0 and int(sv.attach.attach_counts.get("rcs", {}).get("ray", 0)) == 0,
+		"4-block fresh export stern turn jets align within <1 deg of mouth_dir and exact mouths (sp_err=%.6f, ss_err=%.6f, align=%.5f/%.5f)"
+		% [sp_err, ss_err, sp_align, ss_align])
+	# Codex Run 4 Blocker: longitudinal Vector3(-1, 0, +-0.2) aft requests against transverse-only stern mounts
+	# (dot <= 0.25) MUST skip cleanly (0 cross-bore jets, never fire ~84 deg sideways across the modeled twin bores).
+	var pre_aft_emitted: int = sv.puff_emitted_count
+	sv._aft_puffs(1.0)
+	var cross_probe := sv.jet_bore_origins(sv._jet_aim_in_view(Vector3(-sv.L * 0.48, sv.half_h * 0.6, sv.half_w * 0.7)), Vector3(-1, 0, 0), Vector3(-1, 0, 0.2))
+	var v17_bevel_hit := {"p": Vector3(-5.5, -0.76, 2.37), "mouths": [Vector3(-5.5, -0.72, 2.31), Vector3(-5.5, -0.80, 2.43)],
+		"mouth_dir": Vector3(0.0, -0.854, 0.520).normalized(), "src": "hp"}
+	var bevel_cross_dir := SV.sunward_rcs_emit_dir(v17_bevel_hit, Vector3(-1.0, 0.0, 0.2), false)
+	var bevel_turn_dir := SV.sunward_rcs_emit_dir(v17_bevel_hit, Vector3(0.0, 0.0, 1.0), false)
+	_check(sv.puff_emitted_count == pre_aft_emitted and cross_probe.is_empty()
+		and bevel_cross_dir == Vector3.ZERO
+		and bevel_turn_dir.dot((v17_bevel_hit["mouth_dir"] as Vector3).normalized()) > 0.9998
+		and sv.puff_fallback_count == 0,
+		"Longitudinal Vector3(-1,0,0.2) against transverse aft/V17-bevel mounts skips with 0 cross-bore fire while turns lock to mouth_dir")
 	# Recoil path (fx_ship._rcs -> _emit_sunward_recoil_rcs): attach FX ship to sv and trigger recoil RCS on bow + stern pods.
 	var mesh_list: Array = []
 	for m in sv.meshes:
@@ -608,34 +624,50 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	fx.add_ship("v16_mouths_fx", sv, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0,
 		"meshes": mesh_list, "cut_on_arrival": false})
 	var fs = fx.ships["v16_mouths_fx"]
-	var hit_stbd: Dictionary = fs.hull.jet(Vector3(sv.L * 0.4, 0.2, sv.half_w), fs.hull.c, Vector3(0, 0, 1))
+	var hit_stbd: Dictionary = fs.hull.jet(Vector3(sv.L * 0.4, 0.2, sv.half_w), fs.hull.c, Vector3(0, 0, 1), Vector3(0, 0, 1))
 	var wp_stbd: Vector3 = fs.to_world(hit_stbd["p"] as Vector3)
 	var wd_stbd: Vector3 = fs.dir_world(Vector3(0, 0, 1))
-	fs._emit_sunward_recoil_rcs(fx, hit_stbd, Vector3(0, 0, 1), wp_stbd, wd_stbd, 0.85)
+	var emitted_ok: bool = fs._emit_sunward_recoil_rcs(fx, hit_stbd, Vector3(0, 0, 1), wp_stbd, wd_stbd, 0.85)
 	var rec_err0 := 999.0
 	var rec_err1 := 999.0
+	var rec_align: float = (fs.last_recoil_rcs.get("d", Vector3.ZERO) as Vector3).normalized().dot((fs.last_recoil_rcs.get("mouth_dir", Vector3.ZERO) as Vector3).normalized())
 	if fs._recoil_jets.size() == 2:
 		var rmi0 := fs._recoil_jets[0]["n"] as Node3D
 		var rmi1 := fs._recoil_jets[1]["n"] as Node3D
 		rec_err0 = rmi0.global_position.distance_to(want_stbd_0)
 		rec_err1 = rmi1.global_position.distance_to(want_stbd_1)
-	_check(bool(fs.last_recoil_rcs.get("from_mouths", false)) and fs._recoil_jets.size() == 2
-		and rec_err0 < 1e-4 and rec_err1 < 1e-4,
-		"Recoil RCS (_emit_sunward_recoil_rcs) spawns jets at exact exported twin mouths (err=%.6f/%.6f)"
-		% [rec_err0, rec_err1])
-	# Also verify full fs._rcs(fx) across yaw + slide recoil uses exported bow & stern mouths with zero ray/fallback leaks.
-	fs._rv = Vector3(0.08, 0.08, 0.0)
+	_check(emitted_ok and bool(fs.last_recoil_rcs.get("from_mouths", false)) and fs._recoil_jets.size() == 2
+		and rec_err0 < 1e-4 and rec_err1 < 1e-4 and rec_align > 0.9998,
+		"Recoil RCS (_emit_sunward_recoil_rcs) spawns at exact mouths within <1 deg of mouth_dir (err=%.6f/%.6f, align=%.5f)"
+		% [rec_err0, rec_err1, rec_align])
+	# Cross-bore recoil request (longitudinal against transverse stern mount) MUST return false and emit 0 jets.
+	var pre_cross_rec: int = fs._recoil_jets.size()
+	var cross_rec_ok: bool = fs._emit_sunward_recoil_rcs(fx, v17_bevel_hit, Vector3(-1.0, 0.0, 0.2), wp_stbd, wd_stbd, 0.85)
+	_check(not cross_rec_ok and fs._recoil_jets.size() == pre_cross_rec and fs.recoil_rcs_fallback_count == 0,
+		"Cross-bore recoil request against V17 transverse bevel mount returns false and emits 0 jets")
+	# Also verify full fs._rcs(fx) across yaw + lateral slide recoil uses exported bow & stern mouths aligned within <1 deg.
+	fs._rv = Vector3(0.0, 0.09, 0.0)
 	fs._pv = Vector3(0.0, 0.0, 2.0)
 	fs._rcs_next = -1.0
 	fs._rcs(fx)
-	fs._rv = Vector3(-0.08, -0.08, 0.0)
+	fs._rv = Vector3(0.0, -0.09, 0.0)
 	fs._pv = Vector3(0.0, 0.0, -2.0)
 	fs._rcs_next = -1.0
 	fs._rcs(fx)
+	var all_rec_aligned := true
+	for rj in fs._recoil_jets:
+		var rd := (rj["d"] as Vector3).normalized()
+		# Every emitted recoil jet must align with one of the fixture's exported mouth_dirs (< 1 deg).
+		var best_dot := 0.0
+		for pt in fs.hull.points.get("rcs", []):
+			if pt.has("mouth_dir"):
+				best_dot = maxf(best_dot, rd.dot((pt["mouth_dir"] as Vector3).normalized()))
+		all_rec_aligned = all_rec_aligned and best_dot > 0.9998
 	_check(bool(fs.last_recoil_rcs.get("from_mouths", false)) and fs.recoil_rcs_fallback_count == 0
-		and int(fs.hull.attach_counts.get("rcs", {}).get("ray", 0)) == 0 and fs._recoil_jets.size() == 10,
-		"Full 4-block fx_ship._rcs(fx) routes bow and stern recoil strictly through exported hp_rcs_* mouths (jets=%d, fallback=%d, ray=%d)"
-		% [fs._recoil_jets.size(), fs.recoil_rcs_fallback_count, int(fs.hull.attach_counts.get("rcs", {}).get("ray", 0))])
+		and int(fs.hull.attach_counts.get("rcs", {}).get("ray", 0)) == 0
+		and fs._recoil_jets.size() == 10 and all_rec_aligned,
+		"Full 4-block fx_ship._rcs(fx) routes yaw+slide recoil strictly along exported mouth_dir (jets=%d, aligned=%s, fallback=%d, ray=%d)"
+		% [fs._recoil_jets.size(), all_rec_aligned, fs.recoil_rcs_fallback_count, int(fs.hull.attach_counts.get("rcs", {}).get("ray", 0))])
 	fx.remove_ship("v16_mouths_fx")
 
 	# Codex Run 3 Blocker: 2-forward-block-only fresh export (V17's earlier 2-bow-only layout) must NEVER fire guessed

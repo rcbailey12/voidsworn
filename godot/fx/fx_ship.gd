@@ -2166,7 +2166,11 @@ func _rcs(fx) -> void:
 		# the attach point service starts it at the authored hp_rcs nearest that corner, else on the plating a ray
 		# finds on the line from the corner to the hull centre (the run 7 ray), else nowhere (skipped and counted).
 		var outward: Vector3 = rp - hull.c
-		var h: Dictionary = hull.jet(rp, hull.c, outward)
+		var out_n: Vector3 = outward.normalized() if outward.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+		var want_gd: Vector3 = -t
+		if want_gd.dot(out_n) < 0.15:
+			want_gd = out_n
+		var h: Dictionary = hull.jet(rp, hull.c, outward, want_gd)
 		if h.is_empty():
 			continue
 		var wp: Vector3 = to_world(h["p"])
@@ -2176,11 +2180,13 @@ func _rcs(fx) -> void:
 		if gd.dot(n) < 0.15:
 			gd = n
 		var axis := dir_world(gd)
-		fx.record_spawn(self, wp)
+		if faction != "voidsworn":
+			fx.record_spawn(self, wp)
 		match faction:
 			"voidsworn":
 				# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's compact twin-bore RCS_JET emitter.
-				_emit_sunward_recoil_rcs(fx, h, gd, wp, axis, 0.85 if braking else 0.55)
+				if _emit_sunward_recoil_rcs(fx, h, gd, wp, axis, 0.85 if braking else 0.55):
+					fx.record_spawn(self, wp)
 			"ithar":
 				# R412: keep the pale-gold correction glints until Ryan picks a new jet colour.
 				fx.spr(wp, fx.now, 0.14, Color(1.0, 0.86, 0.57), 1.5, 0.65 * k, 0.18 * k, 16, axis * k, 0.0, 0.0, 0.0, 13.0)
@@ -2195,19 +2201,17 @@ func _rcs(fx) -> void:
 				fx.spr(wp, fx.now, 0.06, core, 1.5, 0.08 * k, 0.15 * k, 18)
 
 
-func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> void:
+func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
 	var local_p: Vector3 = hit["p"] as Vector3
-	var emit_local_d := local_d.normalized() if local_d.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
-	if hit.has("mouth_dir"):
-		var mdir: Vector3 = hit["mouth_dir"] as Vector3
-		if mdir.length() > 1e-5 and mdir.normalized().dot(emit_local_d) > 0.25:
-			emit_local_d = mdir.normalized()
+	var allow_fallback: bool = not bool(hull.rcs_mouths_authored)
+	var emit_local_d: Vector3 = SHIP_VIEW.sunward_rcs_emit_dir(hit, local_d, allow_fallback)
+	if emit_local_d == Vector3.ZERO:
+		return false
 	var emit_world_d: Vector3 = dir_world(emit_local_d) if (is_instance_valid(root) and root.is_inside_tree()) else world_d
 	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec("voidsworn", hull.L, strength, true, 0.0, 0.0, false, 1.0)
-	var allow_fallback: bool = not bool(hull.rcs_mouths_authored)
 	var bore_origins: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_origins(hit, emit_local_d, hull.L, allow_fallback)
 	if bore_origins.is_empty():
-		return
+		return false
 	var bore_offsets: Array[Vector3] = []
 	for origin in bore_origins:
 		bore_offsets.append(origin - local_p)
@@ -2216,14 +2220,15 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 	if not hit.has("mouths"):
 		recoil_rcs_fallback_count += 1
 	last_recoil_rcs = {
-		"p": local_p, "d": emit_local_d, "len": float(spec["len"]), "w_root": float(spec["w_root"]),
+		"p": local_p, "d": emit_local_d, "mouth_dir": hit.get("mouth_dir", Vector3.ZERO),
+		"len": float(spec["len"]), "w_root": float(spec["w_root"]),
 		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
 		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
 		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")),
 		"authored_gas": float(spec["authored_gas"]), "shader": "SH.RCS_JET",
 	}
 	if dead or gone or not is_instance_valid(root):
-		return
+		return true
 	for bi in bore_origins.size():
 		var bore_local: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = to_world(bore_local) if root.is_inside_tree() else world_p
@@ -2234,6 +2239,7 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 		root.add_child(mi)
 		mi.global_position = bore_world
 		_recoil_jets.append({"n": mi, "p": bore_local, "d": emit_local_d, "t": 0.0, "life": float(spec["life"])})
+	return true
 
 
 func _step_recoil_jets(dt: float) -> void:
