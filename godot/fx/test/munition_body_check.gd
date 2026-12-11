@@ -3,7 +3,7 @@ extends SceneTree
 # faction part kits and take the hull finish. Checks, headless: all five powered munition GLBs (voidsworn_torp,
 # corsair_rockets, hegemony_torp, chorus_torp, deathless_torp) load through fx_weapons.gd _kit_body with real authored
 # ArrayMesh geometry (zero PrimitiveMesh fallback), keep the code casing's frame (+X the nose, about 2.3 long, round about X),
-# carry the faction's hull look (LOOK.hull's "look_hull" mark), preserve Chorus metallic == 0.0 and Eclipse violet-only
+# carry the faction's hull look (LOOK.hull's "look_hull" mark), preserve Chorus metallic == 0.0 (including chorus_bolt.glb) and Eclipse violet-only
 # emission (R372), toggle only the stern drive glow via _kit_nozzle_dark, and leave factions without a body on the code casing.
 # Rebuild the files: tools/blender/build_sheets/munitions/munitions.py.
 
@@ -55,7 +55,7 @@ func _channel_offset(ch: BaseMaterial3D.TextureChannel) -> int:
 	return 2
 
 
-func _check_chorus_nonmetal(body: Node3D) -> void:
+func _check_chorus_nonmetal(body: Node3D, label: String) -> void:
 	var mats_checked := 0
 	var max_factor := 0.0
 	var max_tex_metal := 0
@@ -63,18 +63,19 @@ func _check_chorus_nonmetal(body: Node3D) -> void:
 		for i in m.mesh.get_surface_count():
 			var mt := m.get_surface_override_material(i) as BaseMaterial3D
 			if mt == null:
+				_ok(false, "%s missing material on %s[%d]" % [label, m.name, i])
 				continue
 			mats_checked += 1
-			max_factor = maxf(max_factor, mt.metallic)
+			max_factor = maxf(max_factor, absf(mt.metallic))
 			if mt.metallic_texture != null:
 				var raw := _rgba8_bytes(mt.metallic_texture)
-				_ok(not raw.is_empty(), "chorus torp ORM texture readable on %s[%d]" % [m.name, i])
+				_ok(not raw.is_empty(), "%s ORM texture readable on %s[%d]" % [label, m.name, i])
 				var off := _channel_offset(mt.metallic_texture_channel)
 				for p in range(off, raw.size(), 4):
 					if raw[p] > max_tex_metal:
 						max_tex_metal = raw[p]
-	_ok(mats_checked > 0 and max_factor <= 0.0001, "chorus torp metallic == 0.0 across all %d surfaces (max=%.4f)" % [mats_checked, max_factor])
-	_ok(max_tex_metal <= 1, "chorus torp ORM metal channel == 0 across all textures (max_byte=%d)" % max_tex_metal)
+	_ok(mats_checked > 0 and max_factor == 0.0, "%s metallic == 0.0 across all %d surfaces (max=%.4f)" % [label, mats_checked, max_factor])
+	_ok(max_tex_metal == 0, "%s ORM metal channel == 0 across all textures (max_byte=%d)" % [label, max_tex_metal])
 
 
 func _check_eclipse_violet_only(body: Node3D) -> void:
@@ -115,7 +116,8 @@ func _check_eclipse_violet_only(body: Node3D) -> void:
 
 
 func _init() -> void:
-	for f in BODIES:
+	# The Acid Thorn shares the frame and hull finish, but has no ignition cycle.
+	for f in BODIES + [["chorus", "bolt"]]:
 		var path := W.MUNITIONS_DIR + "%s_%s.glb" % f
 		_ok(FileAccess.file_exists(path), "%s exists" % path)
 		var body: Node3D = W._build_munition(W._load_munition(path, f[0]))
@@ -150,7 +152,7 @@ func _init() -> void:
 		_ok(box.size.y < 1.0 and box.size.z < 1.0, "%s %s stays slim (%.2f x %.2f)" % [f[0], f[1], box.size.y, box.size.z])
 		_ok(surfaces > 0 and finished == surfaces, "%s %s: %d of %d surfaces take the hull finish" % [f[0], f[1], finished, surfaces])
 		if f[0] == "chorus":
-			_check_chorus_nonmetal(body)
+			_check_chorus_nonmetal(body, "%s %s" % f)
 		elif f[0] == "deathless":
 			_check_eclipse_violet_only(body)
 		body.free()

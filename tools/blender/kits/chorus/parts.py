@@ -2047,9 +2047,14 @@ def bone_crest(length, h, w=None, knuckles=3, seed=0, jagged=0.0):
     V, F = prism(secs)
     V = [(x, y * (1 + 0.12 * math.sin(7 * x + seed)), z) for (x, y, z) in V]
     p.add('blade', 'body', 'bone', (V, F))
-    for i, (pk, hk) in enumerate(zip(peaks, hts)):
-        t = pk + 0.5; x = -length / 2 + length * t
-        p.add('edge%d' % i, 'body', 'bone', blob(w * 0.22, w * 0.2, h * 0.12, centre=(x, 0, top(t) - h * 0.02), nu=12, nv=8, seed=seed + i, amp=0.2))
+    for i, pk in enumerate(peaks):
+        t = pk + 0.5
+        # The centre of the blade runs between equal-height vertices 4 and 5.
+        # Interpolate the built sections, leaving half a knob radius in the bone.
+        j = int(t * k)
+        z0, z1 = (secs[s][1][4][1] for s in (j, j + 1))
+        ridge = z0 + (z1 - z0) * (t * k - j)
+        p.add('edge%d' % i, 'body', 'bone', blob(w * 0.22, w * 0.2, h * 0.12, centre=(length * pk, 0, ridge + h * 0.06), nu=12, nv=8, seed=seed + i, amp=0.2))
     for g in range(int(length / 0.12)):
         t = (g + 0.5) * 0.12 / length
         x = -length / 2 + length * t; zt = top(t)
