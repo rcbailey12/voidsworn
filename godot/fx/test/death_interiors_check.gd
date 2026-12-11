@@ -2527,6 +2527,26 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 		"Sunward worker helpers strip out-of-range indices and NaN vertices directly from dirty outputs (ok=%s bad=%s comp=%d carve=%d jf=%d cm=%d cu=%d moved_d=%.4f)" % [
 			str(neg_ok), neg_bad, comp_idx_n, carve_idx_n, jf_idx_n, cm_idx_n, cu_idx_n, curl_moved_delta])
 
+	# 5. Regression for v2 label-split transverse breaks with no "k" / "side" / "zk" / "waves" keys
+	# (both plain planar seams and raw h.seams path seams without _cut wave metadata).
+	var v2_trans_plan := {
+		"L": L_ship, "n_main": 2, "n_frag": 0, "scorch": [], "authored": true, "bite": {}, "chips": {},
+		"breaks": [
+			{"at": Vector3(0.0, 0.0, 0.0), "n": Vector3.RIGHT, "label_joint": 0, "label_pairs": [Vector2i(0, 1)]},
+			{"at": Vector3(-3.0, 0.0, 0.0), "n": Vector3.RIGHT,
+				"path": PackedVector2Array([Vector2(-3.1, -2.0), Vector2(-2.9, 0.0), Vector2(-3.1, 2.0)]),
+				"label_joint": 1, "label_pairs": [Vector2i(0, 1)]},
+		],
+	}
+	var sdf_plane: float = DEATH._sunward_break_blast_sdf(Vector3(0.05, 0.35, 0.4), v2_trans_plan, L_ship, false)
+	var sdf_path: float = DEATH._sunward_break_blast_sdf(Vector3(-2.92, 0.35, 0.1), v2_trans_plan, L_ship, true)
+	var v2_job: Dictionary = make_peel_job.call("voidsworn")
+	(v2_job["labels"] as Dictionary)["plan"] = v2_trans_plan
+	var v2_pieces: Array = DEATH._split_labels(v2_job, null)
+	_check(is_finite(sdf_plane) and is_finite(sdf_path) and v2_pieces.size() == 2,
+		"Sunward v2 label-split transverse breaks without 'k'/'waves' keys evaluate and split cleanly (sdf_plane=%.3f sdf_path=%.3f pieces=%d)" % [
+			sdf_plane, sdf_path, v2_pieces.size()])
+
 
 static func _compact_vi_baseline(arr: Array) -> Dictionary:
 	var old_v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]

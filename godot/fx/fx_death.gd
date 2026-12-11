@@ -4008,13 +4008,33 @@ static func _open_bay_point_enclosed(tm: TriangleMesh, p: Vector3, tol: float) -
 	return false
 
 
+static func _sunward_break_dist(br: Dictionary, p: Vector3) -> float:
+	if br.has("waves"):
+		if br.has("path"):
+			if br.has("xmin") and br.has("xmax") and br.has("near") and br.has("cz") and br.has("hw") and br.has("cy"):
+				return _break_f(br, p)
+		elif br.has("at") and br.has("n") and br.has("k") and br.has("side") and br.has("zk"):
+			return _break_f(br, p)
+	var at_v: Variant = br.get("at", Vector3.ZERO)
+	var n_v: Variant = br.get("n", Vector3.RIGHT)
+	var at_p: Vector3 = (at_v as Vector3) if at_v is Vector3 else Vector3.ZERO
+	var n_p: Vector3 = (n_v as Vector3) if n_v is Vector3 else Vector3.RIGHT
+	if br.has("path") and br["path"] is PackedVector2Array and (br["path"] as PackedVector2Array).size() >= 2 and br.has("at") and br["at"] is Vector3:
+		var sign_x: float = -1.0 if n_p.x < 0.0 else 1.0
+		return (p.x - _break_x(br, p.z)) * sign_x
+	var n_len: float = n_p.length()
+	if n_len > 1e-6:
+		return (p - at_p).dot(n_p / n_len)
+	return p.x - at_p.x
+
+
 static func _open_bay_near_any_break(plan: Dictionary, p: Vector3, band: float) -> bool:
 	var breaks: Array = plan.get("breaks", [])
 	for bi: int in breaks.size():
 		var br: Dictionary = breaks[bi]
 		if br.has("parent"):
 			continue
-		if absf(_break_f(br, p)) < band:
+		if absf(_sunward_break_dist(br, p)) < band:
 			return true
 	return false
 
@@ -4033,7 +4053,7 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 		var br: Dictionary = breaks[bi]
 		if br.has("parent") or br.has("span"):
 			continue
-		var f: float = _break_f(br, p)
+		var f: float = _sunward_break_dist(br, p)
 		var af: float = absf(f)
 		if af < best_dist:
 			best_dist = af
@@ -4050,7 +4070,8 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 		var br: Dictionary = breaks[best_idx]
 		var t: float = clampf(1.0 - best_dist / band, 0.0, 1.0)
 		var w: float = t * t
-		var n_br: Vector3 = br["n"]
+		var n_raw_br: Variant = br.get("n", Vector3.RIGHT)
+		var n_br: Vector3 = (n_raw_br as Vector3).normalized() if (n_raw_br is Vector3 and (n_raw_br as Vector3).length_squared() > 1e-8) else Vector3.RIGHT
 		var inward_n: Vector3 = n_br if best_f >= 0.0 else -n_br
 		var setback: float = L * 0.017 * w * (0.40 + 0.60 * jag1)
 		var to_cy: float = center.y - p.y
@@ -4061,7 +4082,7 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 		for frac: float in [1.0, 0.5, 0.25]:
 			var cand: Vector3 = out_p + disp * frac
 			if hbox.has_point(cand) and _open_bay_in_slice(slices, cand, 0.0) and _open_bay_point_enclosed(piece_tm, cand, check_tol):
-				var new_f: float = _break_f(br, cand)
+				var new_f: float = _sunward_break_dist(br, cand)
 				if (best_f >= 0.0 and new_f > 0.0) or (best_f < 0.0 and new_f < 0.0):
 					out_p = cand
 					break
@@ -4122,8 +4143,8 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 						var br2: Dictionary = breaks[bi2]
 						if br2.has("parent") or br2.has("span"):
 							continue
-						var f0: float = _break_f(br2, out_p)
-						var f1: float = _break_f(br2, cand_b)
+						var f0: float = _sunward_break_dist(br2, out_p)
+						var f1: float = _sunward_break_dist(br2, cand_b)
 						if (f0 >= 0.0 and f1 <= 0.0) or (f0 < 0.0 and f1 >= 0.0):
 							ok_breaks = false
 							break
@@ -4175,7 +4196,7 @@ static func _open_bay_solve_bends(surf_verts: Array, tris_per_surf: Array, plan:
 					var br: Dictionary = breaks[bi]
 					if br.has("parent") or br.has("span"):
 						continue
-					if absf(_break_f(br, p)) < band:
+					if absf(_sunward_break_dist(br, p)) < band:
 						maybe_active = true
 						break
 			if not maybe_active:
@@ -4735,10 +4756,12 @@ static func _sunward_peel_spec(base_pc: Dictionary, cap_pc: Dictionary, br: Dict
 		return {}
 	var x0: float = minf(s0, s1)
 	var x1: float = maxf(s0, s1)
-	var at_p: Vector3 = br["at"]
-	var n_raw: Vector3 = (br["n"] as Vector3).normalized()
-	if n_raw.length_squared() < 1e-8:
-		n_raw = Vector3.UP
+	var at_raw: Variant = br.get("at", Vector3.INF)
+	var n_raw_v: Variant = br.get("n", Vector3.UP)
+	if not (at_raw is Vector3) or not (at_raw as Vector3).is_finite():
+		return {}
+	var at_p: Vector3 = at_raw
+	var n_raw: Vector3 = (n_raw_v as Vector3).normalized() if (n_raw_v is Vector3 and (n_raw_v as Vector3).length_squared() > 1e-8) else Vector3.UP
 	var cap_sum := Vector3.ZERO
 	var cap_cnt := 0
 	var base_sum := Vector3.ZERO
@@ -5360,7 +5383,7 @@ static func _sunward_break_blast_sdf(p: Vector3, plan: Dictionary, L: float, is_
 		var br: Dictionary = breaks[bi]
 		if br.has("parent") or br.has("span"):
 			continue
-		var f: float = absf(_break_f(br, p))
+		var f: float = absf(_sunward_break_dist(br, p))
 		if f > max_reach * 1.35:
 			continue
 		var k: float = 18.0 / maxf(L, 0.1)
@@ -5398,7 +5421,9 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 	for bi: int in breaks.size():
 		var br_chk: Dictionary = breaks[bi]
 		if not br_chk.has("parent") and not br_chk.has("span"):
-			break_xs.append((br_chk["at"] as Vector3).x)
+			var at_chk: Variant = br_chk.get("at", Vector3.INF)
+			if at_chk is Vector3 and (at_chk as Vector3).is_finite():
+				break_xs.append((at_chk as Vector3).x)
 	var has_transverse: bool = not break_xs.is_empty()
 	if not has_peel and not has_transverse:
 		return arr

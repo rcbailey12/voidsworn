@@ -26,7 +26,7 @@ const WORKER_FUNCS := [
 	"_refine", "_torn", "_cut_lane_budget", "cut_lanes", "_reserve_cut_lanes", "CutBatch", "_run_cut_batch",
 	"_small_parts", "_whole_quads", "_uf_find", "_inside_piece", "_calm_plan", "_along_break",
 	"_cut", "_trace_tell", "_blank_pieces", "_split_labels", "_label_surface", "_label_rim", "_cut_surface",
-	"_open_bay_bite_eval", "_open_bay_hull_slices", "_open_bay_in_slice", "_open_bay_near_hull",
+	"_sunward_break_dist", "_open_bay_bite_eval", "_open_bay_hull_slices", "_open_bay_in_slice", "_open_bay_near_hull",
 	"_open_bay_append_skin", "_open_bay_point_enclosed", "_open_bay_near_any_break",
 	"_open_bay_bend_vertex", "_open_bay_solve_bends", "_open_bay_compact_surface", "_polish_open_bay_piece",
 	"_sunward_valid_tri", "_sunward_peel_reach", "_sunward_peel_y_wave", "_sunward_peel_field", "_sunward_peel_spec",
