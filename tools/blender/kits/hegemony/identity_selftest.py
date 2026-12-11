@@ -15,6 +15,7 @@ Hard assertions enforced on every ship:
   8. Direct weapon_match.run() PASS on every hull (and any registered VARIANTS) plus Stage-4 plumbing.audit() PASS.
   9. Every evaluated trim island connects to the hull, both alignment ticks are exposed, and H8's L1 openings
      have real recesses and clear the game's Meridian torpedo mesh throughout the launch slide.
+ 10. Stage 7 projected breach, boarding and RCS positions, surface normals and clearance against bee3db9bca.
 
 Run with Blender in background mode (CPU only, --threads 4) and --python-exit-code 1:
   blender -b --factory-startup --threads 4 --python-exit-code 1 -P tools/blender/kits/hegemony/identity_selftest.py
@@ -622,6 +623,132 @@ def _assert_close(actual, expected, path, tol=1e-4):
         assert actual == expected, f'{path}: value mismatch actual={actual!r} expected={expected!r}'
 
 
+# Isolated bee3db9bca Stage 7 after contract.to_recipe. Only the absent H8 L1 slot
+# was removed from the baseline rules table. Values are xyz, surface normal, clearance.
+PROJECTED_MAIN = {
+    "hegemony_H7": {
+        "hp_breach_0": [-0.2706027, -0.17154032, -0.00768758, -0.1022021, -0.99476373, 0, 0.0977],
+        "hp_breach_1": [0.24138992, 0.14617929, -0.00768758, 0.21951103, 0.97561008, 0, 0.0769],
+        "hp_board_0": [-0.00307503, -0.17638713, -0.0053813, 0.00555537, -0.99998462, -8.7e-7, 0.0023],
+        "hp_board_1": [-0.00307503, 0.17638719, -0.0053813, 0.00555537, 0.99998462, -8.7e-7, 0.0023],
+        "hp_rcs_0": [0.49236163, -0.07488221, -0.0053813, 0.32297963, -0.94640601, 0, 0.0068],
+        "hp_rcs_1": [0.35362855, -0.1075975, 0.02048705, 0.24498256, -0.8004213, 0.54709172, 0.0012],
+        "hp_rcs_2": [-0.39975399, -0.13742065, 0.02864818, -0.29869452, -0.8333869, 0.46502444, 0.0012],
+        "hp_rcs_3": [0.49236163, 0.07488221, -0.0053813, 0.32297963, 0.94640601, 0, 0.0068],
+        "hp_rcs_4": [0.35362855, 0.10761034, 0.02048705, 0.24498256, 0.8004213, 0.54709172, 0.0012],
+        "hp_rcs_5": [-0.39975399, 0.13743091, 0.02864818, -0.29869452, 0.8333869, 0.46502444, 0.0012],
+    },
+    "hegemony_H8": {
+        "hp_breach_0": [0.28280702, 0.17368421, 0.00842105, 0, 1, 0, 0.0316],
+        "hp_breach_1": [0.1448421, -0.10189474, 0.00842105, 0, -1, 0, 0.0693],
+        "hp_breach_2": [-0.19252631, 0.10189468, 0.00842105, 0, 1, 0, 0.0499],
+        "hp_board_0": [-0.12631579, 0.10000002, 0, 0, 1, 0, 0.056],
+        "hp_board_1": [-0.12631579, -0.10000002, 0, 0, -1, 0, 0.056],
+        "hp_rcs_0": [0.49719301, 0.12182611, 0.04421052, 0.44320971, 0.80933881, 0.38540354, 0.0177],
+        "hp_rcs_1": [0.50052631, 0.06842107, -0.04421052, 0, 1, 0, 0.012],
+        "hp_rcs_2": [0.34736842, 0.15782461, 0.04384908, 0, 0.92015451, 0.39155537, 0.0018],
+        "hp_rcs_3": [-0.3736842, 0.09355432, 0.02126926, 0, 0.85749292, 0.51449573, 0.0016],
+        "hp_rcs_4": [0.49719301, -0.12173977, 0.04421052, 0.41144848, -0.82289582, 0.39185768, 0.0176],
+        "hp_rcs_5": [0.50052631, -0.06842107, -0.04421052, 0, -1, 0, 0.012],
+        "hp_rcs_6": [0.34736842, -0.15782461, 0.04384908, 0, -0.92015451, 0.39155537, 0.0018],
+        "hp_rcs_7": [-0.3736842, -0.09355432, 0.02126926, 0, -0.85749292, 0.51449573, 0.0016],
+    },
+    "hegemony_H9E": {
+        "hp_breach_1p": [0.04305709, 0.15450019, -0.01104972, 0, 1, 0, 0.0302],
+        "hp_breach_2p": [-0.21627992, 0.14536834, -0.01104972, 0.21550401, 0.97650301, 0, 0.0306],
+        "hp_breach_1s": [-0.00709024, -0.13736349, -0.01104972, -0.26879901, -0.96319628, 0, 0.0665],
+        "hp_breach_2s": [-0.25309393, -0.15095836, 0.02395028, 0.14032997, -0.99010479, 0, 0.0315],
+        "hp_board_p": [-0.10359116, 0.12624305, -0.005, 0, 1, 0, 0.0834],
+        "hp_board_s": [-0.10359116, -0.12624305, -0.005, 0, -1, 0, 0.0834],
+        "hp_rcs_p": [0.40953037, 0.09426576, -0.00828729, 0.39538714, 0.91851461, 0, 0.001],
+        "hp_rcs_s": [0.40953037, -0.09426576, -0.00828729, 0.39538714, -0.91851461, 0, 0.001],
+    },
+    "hegemony_H10": {
+        "hp_breach_0": [0.3138338, 0.14866525, -0.00176443, 0.16251609, 0.98670596, 0, 0.0301],
+        "hp_breach_1": [0.22426817, -0.16437033, 0.00201734, 0, -1, 0, 0.0551],
+        "hp_breach_2": [-0.00944287, 0.16643059, 0.00188857, 0, 1, 0, 0.0411],
+        "hp_breach_3": [-0.14164306, -0.15604347, 0.00152502, 0, -1, 0, 0.0322],
+        "hp_breach_4": [-0.28106704, 0.1529572, -0.01347498, 0, 0.65079153, 0.75925654, 0.0305],
+        "hp_breach_5": [-0.40715769, -0.15138808, 0.03652502, 0, -0.70710695, 0.70710659, 0.0301],
+        "hp_board_0": [-0.10387158, 0.15486306, 0.00944287, 0, 1, 0, 0.0118],
+        "hp_board_1": [-0.10387158, -0.15486306, 0.00944287, 0, -1, 0, 0.0118],
+        "hp_rcs_0": [0.4957507, 0.11095372, -0.01180359, 0.2538985, 0.96723092, 0, 0.0236],
+        "hp_rcs_1": [0.37771481, 0.12686777, 0.02385714, 0.14186607, 0.68274844, 0.71674865, 0.0018],
+        "hp_rcs_2": [-0.36591125, 0.15486303, 0.01983003, 0, 1, 0, 0.0018],
+        "hp_rcs_3": [0.4957507, -0.11095372, -0.01180359, 0.2538985, -0.96723092, 0, 0.0236],
+        "hp_rcs_4": [0.37771481, -0.12686777, 0.02385714, 0.14180814, -0.6823076, 0.71717972, 0.0018],
+        "hp_rcs_5": [-0.36591125, -0.15486306, 0.01983003, 0, -1, 0, 0.0018],
+    },
+    "hegemony_IM5": {
+        "hp_breach_0": [0.32713276, 0.13178319, 0.00070896, 0, 1, 0, 0.0343],
+        "hp_breach_1": [0.2904661, -0.13352251, -0.03429104, 0.20531489, -0.61348128, -0.76255268, 0.0354],
+        "hp_breach_2": [0.19525978, 0.16131219, 0.00006752, 0.22414817, 0.97455502, 0, 0.0316],
+        "hp_breach_3": [0.03848621, -0.18365711, 0, 0, -1, 0, 0.0565],
+        "hp_breach_4": [0.07848621, 0.17742679, -0.03, 0.13448027, 0.99091631, 0, 0.0351],
+        "hp_breach_5": [-0.0192431, -0.19726467, 0, 0, -1, 0, 0.0369],
+        "hp_breach_6": [-0.20525979, 0.19804364, 0, 0, 1, 0, 0.0308],
+        "hp_breach_7": [-0.36561897, -0.18180358, 0, 0, -1, 0, 0.0506],
+        "hp_board_0": [-0.07697242, 0.2029506, -0.00801796, 0, 1, 0, 0.0103],
+        "hp_board_1": [-0.07697242, -0.2029506, -0.00801796, 0, -1, 0, 0.0103],
+        "hp_rcs_0": [0.49711353, 0.08338678, -0.01122514, 0.27753979, 0.96071416, 0, 0.008],
+        "hp_rcs_1": [0.37203336, 0.10972372, 0.02869703, 0.25226146, 0.82639861, 0.50341779, 0.0013],
+        "hp_rcs_2": [-0.41372672, 0.16417295, 0.03463759, -0.1706287, 0.87210423, 0.45860675, 0.0013],
+        "hp_rcs_3": [0.49711353, -0.08338678, -0.01122514, 0.27753979, -0.96071416, 0, 0.008],
+        "hp_rcs_4": [0.37203336, -0.10975459, 0.02869703, 0.25226146, -0.82639861, 0.50341779, 0.0014],
+        "hp_rcs_5": [-0.41372672, -0.16417295, 0.03463759, -0.1706287, -0.87210423, 0.45860675, 0.0013],
+    },
+}
+
+
+def _project(sc):
+    """Run the Stage 7 surface pass only. Importing export7 would publish a GLB."""
+    import numpy as np
+
+    def die(message):
+        raise AssertionError(message)
+
+    source = (RECIPE / 'export7.py').read_text(encoding='utf-8')
+
+    def block(start, end):
+        i = source.index(start)
+        return source[i:source.index(end, i)]
+
+    scope = dict(sc=sc, bpy=bpy, bmesh=bmesh, BVHTree=BVHTree, Vector=Vector,
+                 np=np, json=json, die=die, WING=False)
+    exec(block('BREACH_CLEAR =', '\n') + '\n' +
+         block('src = [o for o in sc.objects', 'if not hull_src:') +
+         block('def world_bvh(', 'def core_point(') +
+         block('HULL_Z =', 'def breach_anchors(') +
+         block('def authored(', 'AUTHORED = json.loads') +
+         block('AUTHORED = json.loads', '\n'), scope)
+    try:
+        rows = [row for kind in ('breach', 'board', 'rcs') for row in scope['authored'](kind)]
+        projected = {row['name']: [*row['p'], *row['n'], row['clear']] for row in rows}
+        assert len(projected) == len(rows), 'duplicate projected anchor name'
+        return projected
+    finally:
+        for skin, viewport, render in scope['skin_states']:
+            skin.show_viewport, skin.show_render = viewport, render
+        scope['hbm'].free()
+        scope['pbm'].free()
+
+
+def _check_projection(sc, ship_name):
+    actual = _project(sc)
+    expected = PROJECTED_MAIN[ship_name]
+    assert actual.keys() == expected.keys(), f'{ship_name}: changed anchors {actual.keys() ^ expected.keys()}'
+    for name, ref in expected.items():
+        point = actual[name]
+        path = f'{ship_name}.projected.{name}'
+        _assert_close(point[:3], ref[:3], path + '.position', tol=1e-7)
+        _assert_close(point[6], ref[6], path + '.clearance', tol=0)
+        # H10's starboard ray hits the same point with a 0.036 degree normal
+        # difference. Stage 7 uses fixed forward/up axes for RCS, never this normal.
+        tol = 0.00045 if (ship_name, name) == ('hegemony_H10', 'hp_rcs_4') else 1e-7
+        _assert_close(point[3:6], ref[3:6], path + '.normal', tol=tol)
+    print(f'PASS projected: {ship_name}, {len(actual)} anchors, 0 position or clearance drift', flush=True)
+
+
 def _check_stack(heg_parts):
     heg_stack = _load('hegemony_stack', HERE / 'stack.py')
     covered = set(heg_stack.ZONES) | set(heg_stack.GLOW)
@@ -825,6 +952,7 @@ def _build_sheet(ship_name, spec, production_only):
     rec = contract.to_recipe(K, ship_json)
     sc = bpy.context.scene
     base = ORIGIN_MAIN_PARITY[ship_name]
+    _check_projection(sc, ship_name)
 
     _assert_close(rec['model_length'], base['model_length'], f'{ship_name}.model_length', tol=1e-4)
     _assert_close(rec['scale'], base['scale'], f'{ship_name}.scale', tol=1e-6)

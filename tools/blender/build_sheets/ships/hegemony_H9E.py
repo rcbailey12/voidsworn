@@ -450,7 +450,8 @@ def meridian_trim(K, HP):
         lp = [(y, z) for _, y, z in ring(jx)]
         ID.stepped_collar_band(
             K, 'H9E_fs_collar_%d' % i, jx, lp, clamp_indices=(1, 9, 4, 6),
-            crown_out=0.096, base_in=0.048, strap=(0.042, 0.122), lip=(0.030, 0.048),
+            # Leave the first joint's projected port breach at x=0.623 clear.
+            crown_out=0.096, base_in=0.048, strap=(0.042, 0.062 if i == 0 else 0.122), lip=(0.030, 0.048),
             bevel_x=0.012, clamp_x=0.138, clamp_w=0.092, clamp_out=0.020, clamp_in=0.010,
             stud_r=0.015, stud_h=0.013,
         )

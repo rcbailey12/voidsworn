@@ -647,7 +647,8 @@ def build(K):
             K, 'H8_fs_collar_b%d' % i, bx, lp, clamp_indices=(3, 15, 7, 11),
             crown_out=0.078, base_in=0.036,
             skip_fn=lambda y, z: abs(y) < 0.64 and z > 0.55,
-            strap=(0.036, 0.104), lip=(0.024, 0.040), bevel_x=0.010,
+            # Keep the aft edge inside the breach_0 ray at x=2.687.
+            strap=(0.036, 0.054), lip=(0.024, 0.040), bevel_x=0.005,
             clamp_x=0.118, clamp_w=0.072, clamp_out=0.016, clamp_in=0.008,
             stud_r=0.012, stud_h=0.010,
         )
