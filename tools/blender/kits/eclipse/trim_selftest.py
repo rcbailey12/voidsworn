@@ -1,11 +1,16 @@
-"""Eclipse sculptural 3D trim fleet selftest (Issue #2916 R2).
+"""Eclipse sculptural 3D trim fleet selftest (Issue #2916 R2 + #1988 E14 torp F).
 
 Run with Blender 4.5.14 CPU in background mode:
   blender -b --threads 4 --python-exit-code 1 -P tools/blender/kits/eclipse/trim_selftest.py
 
+Optional flags after `--`:
+  --compare-ref <git-ref>   Build baseline live from <git-ref> via `git show` and assert exact parity
+                            against both the live git ref and trim_main_baseline.json (e.g. origin/main)
+  --write-baseline <ref>    Regenerate trim_main_baseline.json from <ref> (default origin/main) and exit
+
 Verifies across all 5 Eclipse capital ship build sheets AND all 3 Godot variants (8 recipes total):
   - deathless_E13 (D9_23 Mote Frigate: base d_scythe + variant d_scythe_s)
-  - deathless_E14 (D20_23 Flare Destroyer: base d_jackal + variant d_jackal_h)
+  - deathless_E14 (D20_23 Flare Destroyer: base d_jackal + variant d_jackal_h, incl. #1988 torp F)
   - deathless_E12 (D21_23 Zenith Cruiser: base d_harvester + variant d_harvester_t)
   - deathless_E11 (D22_23 The Unsetting Flagship Tomb-ark: base d_boss)
   - deathless_E15 (E15 Totality Battleship: base d_totality)
@@ -13,50 +18,67 @@ Verifies across all 5 Eclipse capital ship build sheets AND all 3 Godot variants
 Checks on every build (all 8 recipes):
   - All new trim objects (E1*_trim_*, E1*_fs_*) are closed manifold meshes (non_manifold == 0, zero_faces == 0)
   - Every trim mesh island is seated solidly on the hull (zero floating trim, connected to main hull masses)
-  - Direct per-object-pair BVH overlap test: every trim mesh vs every non-hull fitting/weapon/turret/engine/RCS/part
-    mesh (never masked by clash.py grouping!) and vs host hull sglass bezels/pockets
+  - Direct per-object-pair BVH overlap test: every trim mesh vs every non-hull fitting/weapon/turret/launcher/
+    engine/RCS/part mesh (never masked by clash.py grouping!) and vs host hull sglass bezels/pockets
   - Every trim material is covered by eclipse/stack.py ZONES | GLOW, with local ps_frame in the hull's domain
-  - Strict R372 violet-only unbaked preview emitters AND stack palette (B > R > G, zero green/amber/orange/cyan)
-  - Nonzero trim lens ports asserted per hull + exact triangle-surface BVH breach-anchor clearance (never vertices-only)
-  - Full clash.py fit check (zero trim clashes; zero baseline regressions)
-  - Real contract.to_recipe() + Stage 4 plumbing.audit() + exact origin/main hardpoint parity (K.points & r209_guns)
-    on ALL 5 base hulls AND ALL 3 variants
+  - Strict R372 violet-only unbaked preview emitters AND stack palette: explicit material-name classification
+    FIRST (requiring all 3 glow mats corona/lens/ecore with B > R > G, and asserting em_strength == 0.0 FIRST
+    on every non-glow coat so an emissive etrim/eobs/esmoke/sglass coat always fails)
+  - Nonzero trim lens ports asserted per hull + exact triangle-surface BVH breach-anchor clearance
+  - Full clash.py fit check: zero trim clashes, zero new CLASH hits, and per-weapon ARC & SWEEP blocked-bearing
+    sets compared directly against origin/main on ALL 5 base hulls AND ALL 3 variants (zero new blocked bearings)
+  - Explicit weapon_match.run() PASS (0 problems) on ALL 8 recipes (including E14 d_jackal & d_jackal_h torp F)
+  - True full unrounded hardpoint parity (<= 1e-6) against origin/main on K.points (using p['name']),
+    r209_points, r209_hp (muzzles, engines, bays, RCS mouths/dirs/radii), and r209_guns, plus Stage 4 audit
 """
-import hashlib
+import importlib.util
 import json
+import math
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import bmesh
 import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-KITS = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+KITS = HERE.parent
 SHEETS = KITS.parent / 'build_sheets'
 RECIPE = KITS.parents[1] / 'recipe'
-sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(SHEETS), str(SHEETS / 'ships')]
+REPO = KITS.parents[2]
+BASELINE_PATH = HERE / 'trim_main_baseline.json'
+sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(SHEETS), str(SHEETS / 'ships'), str(RECIPE)]
 
 import clash
 import contract
+import gamedata
 import plumbing as PB
 import variants
+import weapon_match
 from eclipse import identity, stack
 from ships import deathless_E11, deathless_E12, deathless_E13, deathless_E14, deathless_E15
+
+GLOW_MATS = ('corona', 'lens', 'ecore')
+NON_GLOW_MATS = (
+    'esmoke', 'etrim', 'eobs', 'dark', 'sglass',
+    'shade', 'shade2', 'violet', 'mauve', 'gunv', 'steel', 'iron', 'lilac',
+)
+FLOAT_TOL = 1e-6
 
 FLEET_SPECS = [
     dict(
         mod=deathless_E13, prefix='E13',
         min_objs=45, expected_lens_ports=6, breach_count=2,
         model_length=6.53795, scale=0.15295319,
-        strict_zero_clash=True, strict_zero_arc=True, strict_zero_sweep=True,
+        scale_parity_mode='exact',
         allowed_mount_pairs=set(),
         builds=[
-            dict(game=None, recipe='deathless_E13.json', guns=1, engines=1, muzzles=2,
-                 points_count=9, points_sha='40f27384cecc1d6e', guns_sha='9bbf638c41cce9c7'),
-            dict(game='d_scythe_s', recipe='deathless_E13_sentinel.json', guns=2, engines=1, muzzles=4,
-                 points_count=9, points_sha='40f27384cecc1d6e', guns_sha='6214dab82ddd3d8d'),
+            dict(game=None, recipe='deathless_E13.json', guns=1, engines=1, muzzles=2),
+            dict(game='d_scythe_s', recipe='deathless_E13_sentinel.json', guns=2, engines=1, muzzles=4),
         ],
         required=(
             'E13_trim_crown_arch_', 'E13_trim_crest_dorsal_obsidian', 'E13_trim_crest_dorsal_trim',
@@ -69,13 +91,11 @@ FLEET_SPECS = [
         mod=deathless_E14, prefix='E14',
         min_objs=90, expected_lens_ports=12, breach_count=3,
         model_length=9.53618, scale=0.10486379,
-        strict_zero_clash=True, strict_zero_arc=True, strict_zero_sweep=True,
+        scale_parity_mode='e14_torp_1988',
         allowed_mount_pairs=set(),
         builds=[
-            dict(game=None, recipe='deathless_E14.json', guns=1, engines=1, muzzles=1,
-                 points_count=10, points_sha='83401af4a7d6720b', guns_sha='003fda6f19053514'),
-            dict(game='d_jackal_h', recipe='deathless_E14_guard.json', guns=2, engines=1, muzzles=3,
-                 points_count=10, points_sha='83401af4a7d6720b', guns_sha='d50d77f082961a82'),
+            dict(game=None, recipe='deathless_E14.json', guns=2, engines=1, muzzles=3),
+            dict(game='d_jackal_h', recipe='deathless_E14_guard.json', guns=3, engines=1, muzzles=5),
         ],
         required=(
             'E14_trim_ringcrown_00_', 'E14_trim_ringrim_f_00', 'E14_trim_cage_0_',
@@ -89,14 +109,12 @@ FLEET_SPECS = [
         mod=deathless_E12, prefix='E12',
         min_objs=100, expected_lens_ports=39, breach_count=4,
         model_length=14.54814, scale=0.06873732,
-        strict_zero_clash=False, strict_zero_arc=True, strict_zero_sweep=True,
+        scale_parity_mode='world_scaled_bow_cap',
         # A1_mount_mauve is A1's buried breech foot seated inside E12_collar0, which E12_trim_spcollar_0 wraps.
         allowed_mount_pairs={('E12_trim_spcollar_0', 'A1_mount_mauve')},
         builds=[
-            dict(game=None, recipe='deathless_E12.json', guns=4, engines=3, muzzles=7,
-                 points_count=11, points_sha='206048963ecca4a7', guns_sha='9d006495c0237959'),
-            dict(game='d_harvester_t', recipe='deathless_E12_turreted.json', guns=3, engines=3, muzzles=5,
-                 points_count=11, points_sha='206048963ecca4a7', guns_sha='ef9dffec66f34d82'),
+            dict(game=None, recipe='deathless_E12.json', guns=4, engines=3, muzzles=7),
+            dict(game='d_harvester_t', recipe='deathless_E12_turreted.json', guns=3, engines=3, muzzles=5),
         ],
         required=(
             'E12_trim_crown_fore_p_', 'E12_trim_rim_fore_p_', 'E12_trim_cap_bow_p_', 'E12_trim_cap_stern_p_',
@@ -111,11 +129,10 @@ FLEET_SPECS = [
         mod=deathless_E11, prefix='E11',
         min_objs=55, expected_lens_ports=16, breach_count=8,
         model_length=28.07424, scale=0.03561984,
-        strict_zero_clash=True, strict_zero_arc=True, strict_zero_sweep=True,
+        scale_parity_mode='exact',
         allowed_mount_pairs=set(),
         builds=[
-            dict(game=None, recipe='deathless_E11.json', guns=4, engines=3, muzzles=10,
-                 points_count=15, points_sha='69f3c7d3b3ce8b29', guns_sha='bd2a9f91f5a5f689'),
+            dict(game=None, recipe='deathless_E11.json', guns=4, engines=3, muzzles=10),
         ],
         required=(
             'E11_trim_crown_cres_p_', 'E11_trim_rim_cres_p_', 'E11_trim_inner_cres_p_',
@@ -129,11 +146,10 @@ FLEET_SPECS = [
         mod=deathless_E15, prefix='E15',
         min_objs=50, expected_lens_ports=5, breach_count=6,
         model_length=21.02840, scale=0.04755473,
-        strict_zero_clash=True, strict_zero_arc=False, strict_zero_sweep=True,
+        scale_parity_mode='exact',
         allowed_mount_pairs=set(),
         builds=[
-            dict(game=None, recipe='deathless_E15.json', guns=5, engines=2, muzzles=6,
-                 points_count=11, points_sha='e39319c53582f8c4', guns_sha='27a5a6a7226eabcf'),
+            dict(game=None, recipe='deathless_E15.json', guns=5, engines=2, muzzles=6),
         ],
         required=(
             'E15_trim_hoop_crown_up_p_', 'E15_trim_hoop_curb_up_p_', 'E15_trim_hoop_brk_0',
@@ -158,9 +174,246 @@ def _assert_violet_rgb(rgb, context_label):
     )
 
 
+def _normalize_k_points(points):
+    """Extract the full unrounded K.points payload using p['name'] (never p.get('id'))."""
+    out = []
+    for p in points:
+        assert p.get('name'), f'K.point missing name field: {p!r}'
+        row = dict(
+            name=str(p['name']),
+            kind=str(p['kind']),
+            side=str(p.get('side') or ''),
+            section=str(p.get('section') or ''),
+            pos=[float(c) for c in p['pos']],
+        )
+        if p.get('dir') is not None:
+            row['dir'] = [float(c) for c in p['dir']]
+        if p.get('mouths'):
+            row['mouths'] = [[float(c) for c in m] for m in p['mouths']]
+        if p.get('mouth_dir'):
+            row['mouth_dir'] = [float(c) for c in p['mouth_dir']]
+        if p.get('mouth_dirs'):
+            row['mouth_dirs'] = [[float(c) for c in d] for d in p['mouth_dirs']]
+        if p.get('radius') is not None:
+            row['radius'] = float(p['radius'])
+        out.append(row)
+    return out
+
+
+def _extract_blocked_sets(fit):
+    """Extract per-weapon ARC and SWEEP blocked bearing sets (plus any non-bearing hits) from clash.py."""
+    arc_by_gun = {}
+    sweep_by_gun = {}
+    arc_non_bearing = []
+    sweep_non_bearing = []
+    for c in fit['clashes']:
+        chk = c['check']
+        if chk not in ('ARC', 'SWEEP'):
+            continue
+        bs = [round(float(b), 2) for b in c.get('bearings', [])]
+        if chk == 'ARC':
+            if bs:
+                arc_by_gun.setdefault(c['part'], set()).update(bs)
+            else:
+                arc_non_bearing.append([c['part'], c['other']])
+        else:
+            if bs:
+                sweep_by_gun.setdefault(c['part'], set()).update(bs)
+            else:
+                sweep_non_bearing.append([c['part'], c['other']])
+    return dict(
+        arc_by_gun={k: sorted(v) for k, v in sorted(arc_by_gun.items())},
+        sweep_by_gun={k: sorted(v) for k, v in sorted(sweep_by_gun.items())},
+        arc_non_bearing=sorted(arc_non_bearing),
+        sweep_non_bearing=sorted(sweep_non_bearing),
+    )
+
+
+def _max_struct_diff(a, b, path=''):
+    """Exact recursive unrounded float/structure diff between two JSON-like payloads."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        if a != b:
+            return float('inf'), f'{path}: {a!r} != {b!r}'
+        return 0.0, ''
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        d = abs(float(a) - float(b))
+        return d, (f'{path}: {a!r} vs {b!r} (diff={d:.3e})' if d > 0 else '')
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return float('inf'), f'{path}: len {len(a)} != {len(b)}'
+        worst, msg = 0.0, ''
+        for idx, (xa, xb) in enumerate(zip(a, b)):
+            d, m = _max_struct_diff(xa, xb, f'{path}[{idx}]')
+            if d > worst:
+                worst, msg = d, m
+        return worst, msg
+    if isinstance(a, dict) and isinstance(b, dict):
+        if set(a.keys()) != set(b.keys()):
+            return float('inf'), f'{path}: keys {sorted(a.keys())} != {sorted(b.keys())}'
+        worst, msg = 0.0, ''
+        for k in sorted(a.keys()):
+            d, m = _max_struct_diff(a[k], b[k], f'{path}.{k}' if path else k)
+            if d > worst:
+                worst, msg = d, m
+        return worst, msg
+    if a != b:
+        return float('inf'), f'{path}: {a!r} != {b!r}'
+    return 0.0, ''
+
+
+def _scale_payload_lengths(obj, factor, length_keys):
+    """Unscale positional/radius/length fields by `factor` (e.g. 1/scale = model_length) while keeping unit dirs raw."""
+    if isinstance(obj, list):
+        return [_scale_payload_lengths(x, factor, length_keys) for x in obj]
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in length_keys:
+                if isinstance(v, (int, float)):
+                    out[k] = float(v) * factor
+                elif isinstance(v, list) and v and isinstance(v[0], (int, float)):
+                    out[k] = [float(c) * factor for c in v]
+                elif isinstance(v, list) and v and isinstance(v[0], list):
+                    out[k] = [[float(c) * factor for c in row] for row in v]
+                else:
+                    out[k] = v
+            else:
+                out[k] = _scale_payload_lengths(v, factor, length_keys)
+        return out
+    return obj
+
+
+def _load_git_module(ref, rel_path, mod_name, tmp_dir):
+    src = subprocess.check_output(['git', '-C', str(REPO), 'show', f'{ref}:{rel_path}'], text=True, encoding='utf-8')
+    p = tmp_dir / f'{mod_name}.py'
+    p.write_text(src, encoding='utf-8')
+    spec = importlib.util.spec_from_file_location(mod_name, str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def build_git_baseline(ref='origin/main'):
+    """Build complete unrounded baseline for all 8 Eclipse recipes directly from a git ref."""
+    commit = subprocess.check_output(['git', '-C', str(REPO), 'rev-parse', ref], text=True).strip()
+    out = dict(git_ref=ref, commit=commit, recipes={})
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_p = Path(tmp)
+        mod_id = _load_git_module(ref, 'tools/blender/kits/eclipse/identity.py', 'eclipse_identity_ref', tmp_p)
+        mod_parts = _load_git_module(ref, 'tools/blender/kits/eclipse/parts.py', 'eclipse_parts_ref', tmp_p)
+        import eclipse
+        import kit as _kit
+        orig_id, orig_sys_id = getattr(eclipse, 'identity', None), sys.modules.get('eclipse.identity')
+        orig_parts, orig_sys_parts = getattr(eclipse, 'parts', None), sys.modules.get('eclipse.parts')
+        orig_hp = getattr(_kit, 'HP', None)
+        eclipse.identity = mod_id
+        sys.modules['eclipse.identity'] = mod_id
+        eclipse.parts = mod_parts
+        sys.modules['eclipse.parts'] = mod_parts
+        try:
+            loaded = {}
+            for spec in FLEET_SPECS:
+                code = spec['mod'].CODE
+                if code not in loaded:
+                    loaded[code] = _load_git_module(
+                        ref, f'tools/blender/build_sheets/ships/{code}.py', f'{code}_ref', tmp_p,
+                    )
+                mod = loaded[code]
+                for bcfg in spec['builds']:
+                    game = bcfg['game']
+                    label = f'{spec["prefix"]}:{game or "base"}'
+                    bpy.ops.wm.read_factory_settings(use_empty=True)
+                    ship = variants.build(mod, game=game)
+                    k_points = _normalize_k_points(ship.points)
+                    fit = clash.run(ship, tmp, mod.CODE, mod.LENGTH, verbose=False)
+                    blocked = _extract_blocked_sets(fit)
+                    ship_json = json.loads((RECIPE / 'ships' / bcfg['recipe']).read_text(encoding='utf-8'))
+                    has_torp = any(f.get('weapon') == 'torp' for f in ship.features)
+                    if code == 'deathless_E14' and not has_torp:
+                        orig_weapons = gamedata.weapons
+                        def _pre_1988_weapons(g):
+                            return [w for w in orig_weapons(g) if w[0] != 'torp']
+                        with patch.object(gamedata, 'weapons', side_effect=_pre_1988_weapons):
+                            rec = contract.to_recipe(ship, ship_json)
+                    else:
+                        rec = contract.to_recipe(ship, ship_json)
+                    sc = bpy.context.scene
+                    out['recipes'][label] = dict(
+                        recipe=bcfg['recipe'],
+                        model_length=float(rec['model_length']),
+                        scale=float(rec['scale']),
+                        guns=int(rec['guns']),
+                        engines=int(rec['engines']),
+                        k_points=k_points,
+                        r209_points=json.loads(sc.get('r209_points', '[]')),
+                        r209_hp=json.loads(sc.get('r209_hp', '{}')),
+                        r209_guns=json.loads(sc.get('r209_guns', '[]')),
+                        clash_counts=fit['counts'],
+                        **blocked,
+                    )
+        finally:
+            if orig_id is not None:
+                eclipse.identity = orig_id
+            if orig_sys_id is not None:
+                sys.modules['eclipse.identity'] = orig_sys_id
+            if orig_parts is not None:
+                eclipse.parts = orig_parts
+            if orig_sys_parts is not None:
+                sys.modules['eclipse.parts'] = orig_sys_parts
+            if orig_hp is not None:
+                _kit.HP = orig_hp
+    return out
+
+
+def write_formatted_baseline(data, out_path):
+    """Write baseline JSON with one compact line per leaf record and full unrounded floats."""
+    lines = ['{']
+    lines.append('  "commit": ' + json.dumps(data['commit']) + ',')
+    lines.append('  "git_ref": ' + json.dumps(data['git_ref']) + ',')
+    lines.append('  "recipes": {')
+    keys = sorted(data['recipes'].keys())
+    for ki, label in enumerate(keys):
+        r = data['recipes'][label]
+        lines.append('    ' + json.dumps(label) + ': {')
+        rkeys = sorted(r.keys())
+        for ri, rk in enumerate(rkeys):
+            val = r[rk]
+            comma = ',' if ri < len(rkeys) - 1 else ''
+            if rk in ('k_points', 'r209_points', 'r209_guns'):
+                lines.append('      ' + json.dumps(rk) + ': [')
+                for idx, item in enumerate(val):
+                    ic = ',' if idx < len(val) - 1 else ''
+                    lines.append('        ' + json.dumps(item, sort_keys=True, ensure_ascii=True) + ic)
+                lines.append('      ]' + comma)
+            elif rk == 'r209_hp':
+                lines.append('      "r209_hp": {')
+                hpkeys = sorted(val.keys())
+                for hi, hk in enumerate(hpkeys):
+                    hc = ',' if hi < len(hpkeys) - 1 else ''
+                    hlist = val[hk]
+                    if not hlist:
+                        lines.append('        ' + json.dumps(hk) + ': []' + hc)
+                    else:
+                        lines.append('        ' + json.dumps(hk) + ': [')
+                        for idx, item in enumerate(hlist):
+                            ic = ',' if idx < len(hlist) - 1 else ''
+                            lines.append('          ' + json.dumps(item, sort_keys=True, ensure_ascii=True) + ic)
+                        lines.append('        ]' + hc)
+                lines.append('      }' + comma)
+            else:
+                lines.append('      ' + json.dumps(rk) + ': ' + json.dumps(val, sort_keys=True, ensure_ascii=True) + comma)
+        rcomma = ',' if ki < len(keys) - 1 else ''
+        lines.append('    }' + rcomma)
+    lines.append('  }')
+    lines.append('}')
+    txt = '\n'.join(lines) + '\n'
+    assert json.loads(txt) == data, 'Baseline JSON roundtrip mismatch'
+    out_path.write_text(txt, encoding='utf-8', newline='\n')
+
+
 def check_stack_and_palette():
     covered = set(stack.ZONES) | set(stack.GLOW)
-    for mat_name in ('esmoke', 'etrim', 'eobs', 'dark', 'corona', 'lens'):
+    for mat_name in ('esmoke', 'etrim', 'eobs', 'dark', 'corona', 'lens', 'ecore'):
         assert mat_name in covered, f'{mat_name} missing from eclipse/stack.py ZONES | GLOW'
     for z in ('etrim', 'eobs'):
         assert z in stack.SURFACE_DUTIES, f'{z} missing from eclipse/stack.py SURFACE_DUTIES'
@@ -172,8 +425,10 @@ def check_stack_and_palette():
     assert stack.ZONES['eobs']['rough'] <= 0.25 and stack.ZONES['eobs']['rust'] == 0
     for mat_name, spec in identity.TRIM_SPECS.items():
         _assert_violet_rgb(spec['rgb'], f'identity.TRIM_SPECS[{mat_name}]')
-    for mat_name, spec in identity._glow_preview_specs().items():
-        _assert_violet_rgb(spec['rgb'], f'identity._glow_preview_specs[{mat_name}]')
+    glow_specs = identity._glow_preview_specs()
+    assert set(GLOW_MATS) <= set(glow_specs.keys()), f'Missing glow specs: {set(GLOW_MATS) - set(glow_specs.keys())}'
+    for mat_name in GLOW_MATS:
+        _assert_violet_rgb(glow_specs[mat_name]['rgb'], f'identity._glow_preview_specs[{mat_name}]')
     print('PASS Eclipse trim: stack zones (etrim, eobs, esmoke) and R372 violet preview emitters verified', flush=True)
 
 
@@ -272,39 +527,160 @@ def _mesh_islands(ob):
         bm.free()
 
 
-def _check_preview_emitters(label, trim_objs):
-    """Assert every emissive preview material on trim objects (and hull glow zones) is strictly R372 violet."""
-    seen_mats = set()
-    for ob in trim_objs:
-        for m in ob.data.materials:
-            if m is not None:
-                seen_mats.add(m)
-    for glow_name in ('corona', 'lens', 'ecore'):
+def _check_preview_emitters(label, trim_objs, extra_objs=()):
+    """Explicit material-name classification FIRST (Codex Run 2 Blocking #3):
+    1) Require ALL THREE glow materials (corona, lens, ecore) to exist with strictly violet RGB (B > R > G).
+    2) For EVERY non-glow coat (etrim, eobs, esmoke, sglass, dark, armor zones, etc.), assert em_strength == 0.0
+       FIRST without ever routing by `em_strength > 0.0`."""
+    # Step 1: Require all 3 glow materials present and strictly R372 violet
+    for glow_name in GLOW_MATS:
         gm = bpy.data.materials.get(glow_name)
-        if gm is not None:
-            seen_mats.add(gm)
-    assert any(m.name == 'corona' for m in seen_mats), f'{label}: missing corona preview material'
-    assert any(m.name == 'lens' for m in seen_mats), f'{label}: missing lens preview material'
-    for m in seen_mats:
-        bsdf = m.node_tree.nodes.get('Principled BSDF') if m.use_nodes and m.node_tree else None
-        assert bsdf is not None, f'{label}: material {m.name} has no Principled BSDF'
+        assert gm is not None, f'{label}: missing required glow preview material {glow_name!r}'
+        bsdf = gm.node_tree.nodes.get('Principled BSDF') if gm.use_nodes and gm.node_tree else None
+        assert bsdf is not None, f'{label}: glow material {glow_name!r} has no Principled BSDF'
         em_strength = float(bsdf.inputs['Emission Strength'].default_value)
-        if m.name in ('corona', 'lens', 'ecore') or em_strength > 0.0:
-            assert em_strength > 0.0, f'{label}: glow preview material {m.name} has zero Emission Strength'
-            _assert_violet_rgb(bsdf.inputs['Emission Color'].default_value, f'{label} {m.name} Emission Color')
-            _assert_violet_rgb(bsdf.inputs['Base Color'].default_value, f'{label} {m.name} Base Color')
-            _assert_violet_rgb(m.diffuse_color, f'{label} {m.name} diffuse_color')
-        elif m.name in ('esmoke', 'etrim', 'eobs', 'dark'):
-            assert em_strength == 0.0, f'{label}: non-glow trim material {m.name} must not emit ({em_strength})'
+        assert em_strength > 0.0, f'{label}: glow preview material {glow_name!r} has zero Emission Strength'
+        _assert_violet_rgb(bsdf.inputs['Emission Color'].default_value, f'{label} {glow_name} Emission Color')
+        _assert_violet_rgb(bsdf.inputs['Base Color'].default_value, f'{label} {glow_name} Base Color')
+        _assert_violet_rgb(gm.diffuse_color, f'{label} {glow_name} diffuse_color')
+
+    # Step 2: Check every material on trim objects (and extra launcher objects) + every present non-glow coat
+    checked_non_glow = set()
+    for ob in list(trim_objs) + list(extra_objs):
+        for m in ob.data.materials:
+            assert m is not None, f'{label}: {ob.name} has empty material slot'
+            if m.name in GLOW_MATS:
+                continue  # Already verified strictly violet in Step 1
+            assert m.name in NON_GLOW_MATS, (
+                f'{label}: unexpected non-glow material {m.name!r} on {ob.name}'
+            )
+            checked_non_glow.add(m)
+    for coat_name in NON_GLOW_MATS:
+        cm = bpy.data.materials.get(coat_name)
+        if cm is not None:
+            checked_non_glow.add(cm)
+
+    for m in checked_non_glow:
+        bsdf = m.node_tree.nodes.get('Principled BSDF') if m.use_nodes and m.node_tree else None
+        assert bsdf is not None, f'{label}: non-glow material {m.name!r} has no Principled BSDF'
+        em_strength = float(bsdf.inputs['Emission Strength'].default_value)
+        assert em_strength == 0.0, (
+            f'{label}: non-glow coat {m.name!r} must have Emission Strength == 0.0 (got {em_strength})'
+        )
 
 
-def check_ship(spec, build_cfg):
+def _verify_hardpoint_parity(label, spec, rec, k_points_head, r209_points_head, r209_hp_head, r209_guns_head, main_rec):
+    """Compare COMPLETE unrounded K.points, r209_points, r209_hp, and r209_guns payloads against origin/main."""
+    mode = spec['scale_parity_mode']
+
+    # 1) K.points (sheet world coordinates, full unrounded floats with p['name']) must match origin/main on ALL 8 recipes
+    d_kp, msg_kp = _max_struct_diff(k_points_head, main_rec['k_points'], 'K.points')
+    assert d_kp <= FLOAT_TOL, f'{label}: K.points drift against origin/main ({msg_kp})'
+
+    if mode == 'exact':
+        assert abs(rec['model_length'] - main_rec['model_length']) <= 1e-5, (
+            f'{label}: model_length drifted ({rec["model_length"]:.5f} vs origin/main {main_rec["model_length"]:.5f})'
+        )
+        assert abs(rec['scale'] - main_rec['scale']) <= 1e-8, (
+            f'{label}: scale drifted ({rec["scale"]:.9f} vs origin/main {main_rec["scale"]:.9f})'
+        )
+        for tag, hv, mv in (
+            ('r209_points', r209_points_head, main_rec['r209_points']),
+            ('r209_hp', r209_hp_head, main_rec['r209_hp']),
+            ('r209_guns', r209_guns_head, main_rec['r209_guns']),
+        ):
+            d, msg = _max_struct_diff(hv, mv, tag)
+            assert d <= FLOAT_TOL, f'{label}: {tag} drift against origin/main ({msg})'
+        return 'EXACT'
+
+    if mode == 'e14_torp_1988':
+        # E14 keeps exact model_length, scale, K.points, r209_points, engines, bays, and every pre-existing gun/muzzle,
+        # plus the single new #1988 forward Shade torpedo bow launcher TP1 (slot 1, 2 muzzles TP1_0/TP1_1).
+        assert abs(rec['model_length'] - main_rec['model_length']) <= 1e-5, (
+            f'{label}: model_length drifted ({rec["model_length"]:.5f} vs origin/main {main_rec["model_length"]:.5f})'
+        )
+        assert abs(rec['scale'] - main_rec['scale']) <= 1e-8, (
+            f'{label}: scale drifted ({rec["scale"]:.9f} vs origin/main {main_rec["scale"]:.9f})'
+        )
+        for tag, hv, mv in (
+            ('r209_points', r209_points_head, main_rec['r209_points']),
+            ('r209_hp.engines', r209_hp_head.get('engines', []), main_rec['r209_hp'].get('engines', [])),
+            ('r209_hp.bays', r209_hp_head.get('bays', []), main_rec['r209_hp'].get('bays', [])),
+        ):
+            d, msg = _max_struct_diff(hv, mv, tag)
+            assert d <= FLOAT_TOL, f'{label}: {tag} drift against origin/main ({msg})'
+
+        # Split guns into pre-existing vs new TP1 launcher
+        head_guns_old = [g for g in r209_guns_head if g[0] != 'TP1']
+        head_guns_tp1 = [g for g in r209_guns_head if g[0] == 'TP1']
+        d_go, msg_go = _max_struct_diff(head_guns_old, main_rec['r209_guns'], 'r209_guns(pre-1988)')
+        assert d_go <= FLOAT_TOL, f'{label}: pre-existing r209_guns drifted ({msg_go})'
+        assert len(head_guns_tp1) == 1, f'{label}: expected 1 new TP1 entry in r209_guns, got {head_guns_tp1}'
+        d_gt, msg_gt = _max_struct_diff(head_guns_tp1[0], ['TP1', [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], 'r209_guns.TP1')
+        assert d_gt <= FLOAT_TOL, f'{label}: TP1 gun entry mismatch ({msg_gt})'
+
+        # Split muzzles into pre-existing vs new TP1_0 / TP1_1 muzzles
+        head_mz_old = [dict(m) for m in r209_hp_head.get('muzzles', []) if m.get('socket') != 'TP1']
+        head_mz_tp1 = [m for m in r209_hp_head.get('muzzles', []) if m.get('socket') == 'TP1']
+        # On d_jackal_h, #1988 inserted torp F at slot 1, shifting G1 from slot 1 to slot 2 in tables.json
+        main_mz_expected = []
+        for m in main_rec['r209_hp'].get('muzzles', []):
+            mc = dict(m)
+            if mc.get('socket') == 'G1':
+                mc['slot'] = 2
+            main_mz_expected.append(mc)
+        d_mo, msg_mo = _max_struct_diff(head_mz_old, main_mz_expected, 'r209_hp.muzzles(pre-1988)')
+        assert d_mo <= FLOAT_TOL, f'{label}: pre-existing r209_hp.muzzles drifted ({msg_mo})'
+        assert [m['name'] for m in head_mz_tp1] == ['TP1_0', 'TP1_1'], (
+            f'{label}: expected TP1_0/TP1_1 muzzles, got {head_mz_tp1}'
+        )
+        s = float(rec['scale'])
+        for m in head_mz_tp1:
+            assert m['slot'] == 1 and m['part'] == 'drum_rack', f'{label}: unexpected TP1 muzzle metadata {m}'
+            d_a, _ = _max_struct_diff(m['aim'], [1.0, 0.0, 0.0])
+            d_n, _ = _max_struct_diff(m['normal'], [0.0, 0.0, 1.0])
+            assert d_a <= FLOAT_TOL and d_n <= FLOAT_TOL, f'{label}: TP1 muzzle aim/normal mismatch {m}'
+            assert abs(m['radius'] - 0.114 * s) <= FLOAT_TOL, f'{label}: TP1 muzzle radius mismatch {m}'
+        return 'EXACT(+TP1_1988)'
+
+    if mode == 'world_scaled_bow_cap':
+        # E12 Phase 1 bow ring-tip cap trims outer X extent by -0.02238m (14.57052 -> 14.54814);
+        # verify exact <= 1e-6 match on raw r209_guns and exact <= 1e-6 match on EVERY hardpoint/mouth/engine/dir
+        # after unscaling recipe-frame lengths by each build's own 1/scale (= true sheet world space).
+        assert abs(rec['model_length'] - spec['model_length']) < 1e-4, (
+            f'{label}: model_length drifted ({rec["model_length"]:.5f} vs {spec["model_length"]:.5f})'
+        )
+        assert abs(rec['scale'] - spec['scale']) < 1e-7, (
+            f'{label}: scale drifted ({rec["scale"]:.8f} vs {spec["scale"]:.8f})'
+        )
+        d_g, msg_g = _max_struct_diff(r209_guns_head, main_rec['r209_guns'], 'r209_guns')
+        assert d_g <= FLOAT_TOL, f'{label}: r209_guns drift against origin/main ({msg_g})'
+        head_L = 1.0 / float(rec['scale'])
+        main_L = 1.0 / float(main_rec['scale'])
+        pts_len_keys = {'pos', 'mouths', 'bore_radius'}
+        hp_len_keys = {'tip', 'radius', 'pos', 'aperture', 'width', 'height', 'recess', 'inner_r'}
+        head_rpts_w = _scale_payload_lengths(r209_points_head, head_L, pts_len_keys)
+        main_rpts_w = _scale_payload_lengths(main_rec['r209_points'], main_L, pts_len_keys)
+        d_rp, msg_rp = _max_struct_diff(head_rpts_w, main_rpts_w, 'r209_points(world)')
+        assert d_rp <= FLOAT_TOL, f'{label}: r209_points world-space drift ({msg_rp})'
+        head_hp_w = _scale_payload_lengths(r209_hp_head, head_L, hp_len_keys)
+        main_hp_w = _scale_payload_lengths(main_rec['r209_hp'], main_L, hp_len_keys)
+        d_hp, msg_hp = _max_struct_diff(head_hp_w, main_hp_w, 'r209_hp(world)')
+        assert d_hp <= FLOAT_TOL, f'{label}: r209_hp world-space drift ({msg_hp})'
+        return 'EXACT(world)'
+
+    raise ValueError(f'Unknown scale_parity_mode: {mode}')
+
+
+def check_ship(spec, build_cfg, main_baseline):
     mod = spec['mod']
     prefix = spec['prefix']
     game = build_cfg['game']
+    label = f'{prefix}:{game or "base"}'
+    main_rec = main_baseline['recipes'][label]
+
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ship = variants.build(mod, game=game)
-    label = f'{prefix}:{game or "base"}'
     objs = list(ship.coll.objects)
     total_tris = 0
     for o in objs:
@@ -320,8 +696,16 @@ def check_ship(spec, build_cfg):
     for req in spec['required']:
         assert any(n.startswith(req) for n in names), f'{label}: missing trim family {req}'
 
-    # 1. R372 violet-only unbaked preview emitter verification (zero green/amber/cyan in bpy.data.materials)
-    _check_preview_emitters(label, trim_objs)
+    tp_objs = [o for o in objs if o.type == 'MESH' and o.get('grp') == 'TP1']
+    if prefix == 'E14':
+        assert len(tp_objs) >= 8, f'{label}: missing E14 #1988 TP1 bow launcher meshes (got {len(tp_objs)})'
+        for to in tp_objs:
+            assert to.get('part_kind') == 'bow_launcher' and int(to.get('machine', 0)) == 1, (
+                f'{label}: {to.name} missing bow_launcher machine metadata'
+            )
+
+    # 1. R372 violet-only preview emitters & explicit non-glow em_strength == 0.0 check FIRST (Blocking #3)
+    _check_preview_emitters(label, trim_objs, extra_objs=tp_objs)
 
     # 2. Watertight closed manifold, zero degenerate faces, material coverage, and ps_frame domain check
     covered = set(stack.ZONES) | set(stack.GLOW)
@@ -353,8 +737,21 @@ def check_ship(spec, build_cfg):
         finally:
             bm.free()
 
-    # 3. Direct per-object-pair BVH overlap test (unmasked by clash.py grouping!):
-    # every trim object vs every non-hull fitting/weapon/turret/engine/RCS/part mesh AND host sglass bezels/pockets
+    # Also assert watertight manifold on E14's new TP1 bow launcher meshes
+    for ob in tp_objs:
+        for m in ob.data.materials:
+            assert m and m.name in covered, f'{ob.name}: uncovered material {m.name if m else None}'
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(ob.data)
+            nm = sum(1 for e in bm.edges if not e.is_manifold)
+            zf = sum(1 for f in bm.faces if f.calc_area() <= 1e-8)
+            assert nm == 0, f'{ob.name}: {nm} non-manifold edges'
+            assert zf == 0, f'{ob.name}: {zf} zero-area faces'
+        finally:
+            bm.free()
+
+    # 3. Direct per-object-pair BVH overlap test (unmasked by clash.py grouping!)
     dg = bpy.context.evaluated_depsgraph_get()
     part_meshes = [o for o in objs if o.type == 'MESH' and o.get('grp', 'hull') != 'hull']
     host_objs = [o for o in objs if o.type == 'MESH' and o.get('role') == 'hull' and not is_trim_obj(o, prefix)]
@@ -423,7 +820,7 @@ def check_ship(spec, build_cfg):
     floating = [tag for tag, _, _, _ in islands_all if tag not in seated]
     assert not floating, f'{label}: floating trim islands detected: {floating[:10]}'
 
-    # 5. Nonzero lens port presence + exact triangle-surface BVH breach-anchor clearance (never vertices-only!)
+    # 5. Nonzero lens port presence + exact triangle-surface BVH breach-anchor clearance
     breach_pts = [Vector(p['pos']) for p in ship.points if p.get('kind') == 'breach']
     assert len(breach_pts) == spec['breach_count'], (
         f'{label}: expected {spec["breach_count"]} breach anchors, got {len(breach_pts)}'
@@ -441,36 +838,23 @@ def check_ship(spec, build_cfg):
             assert hit[0] is not None, f'{label}: BVH find_nearest failed on {ob.name}'
             if hit[3] < min_breach_d:
                 min_breach_d = hit[3]
-    assert min_breach_d < 1e6, f'{label}: breach-lens distance not measured'
+    assert math.isfinite(min_breach_d) and min_breach_d < 1e6, f'{label}: breach-lens distance not measured'
     assert min_breach_d >= 0.035 * ship.length, (
         f'{label}: lens triangle surface too close to breach anchor ({min_breach_d:.4f} < {0.035 * ship.length:.4f})'
     )
 
-    # 6. Exact origin/main sheet-space hardpoint (K.points) parity before contract scaling
-    pts_canonical = [
-        dict(id=p.get('id'), kind=p.get('kind'), side=p.get('side'), section=p.get('section'),
-             pos=[round(float(c), 6) for c in p['pos']])
-        for p in ship.points
-    ]
-    assert len(pts_canonical) == build_cfg['points_count'], (
-        f'{label}: K.points count drifted ({len(pts_canonical)} vs {build_cfg["points_count"]})'
-    )
-    pts_sha = hashlib.sha256(json.dumps(pts_canonical, sort_keys=True).encode()).hexdigest()[:16]
-    assert pts_sha == build_cfg['points_sha'], (
-        f'{label}: K.points hardpoint drift detected (sha {pts_sha} != origin/main {build_cfg["points_sha"]})'
-    )
+    # 6. Capture full unrounded sheet-space K.points (using p['name']) before contract scaling
+    k_points_head = _normalize_k_points(ship.points)
 
-    # 7. Run full clash.py fit check
+    # 7. Run full clash.py fit check AND compare ARC / SWEEP blocked-bearing sets against origin/main on ALL 8 recipes!
     with tempfile.TemporaryDirectory() as tmp:
         fit = clash.run(ship, tmp, mod.CODE, mod.LENGTH, verbose=False)
     for k in ('MOUNT', 'STRUT', 'DRESS', 'SENSOR', 'EXHAUST', 'EXIT', 'LANE'):
         assert fit['counts'][k] == 0, f'{label}: clash.py {k}={fit["counts"][k]}: {fit["clashes"][:5]}'
-    if game is None and spec['strict_zero_clash']:
-        assert fit['counts']['CLASH'] == 0, f'{label}: CLASH={fit["counts"]["CLASH"]}: {fit["clashes"][:5]}'
-    if game is None and spec['strict_zero_arc']:
-        assert fit['counts']['ARC'] == 0, f'{label}: ARC={fit["counts"]["ARC"]}: {fit["clashes"][:5]}'
-    if game is None and spec['strict_zero_sweep']:
-        assert fit['counts']['SWEEP'] == 0, f'{label}: SWEEP={fit["counts"]["SWEEP"]}: {fit["clashes"][:5]}'
+    assert fit['counts']['CLASH'] <= main_rec['clash_counts']['CLASH'], (
+        f'{label}: CLASH regressed ({fit["counts"]["CLASH"]} > origin/main {main_rec["clash_counts"]["CLASH"]}): {fit["clashes"][:5]}'
+    )
+
     p_trim = prefix + '_trim_'
     p_fs = prefix + '_fs_'
     trim_clashes = [
@@ -482,53 +866,107 @@ def check_ship(spec, build_cfg):
     ]
     assert not trim_clashes, f'{label}: trim clashes detected: {trim_clashes}'
 
-    # 8. Real contract.to_recipe(), r209_guns parity, and Stage 4 plumbing.audit() on EVERY build (base AND variants!)
+    # Artoo Run 2: NEVER skip ARC/SWEEP on variants; assert zero new blocked bearings per weapon vs origin/main!
+    blocked = _extract_blocked_sets(fit)
+    main_arc = main_rec['arc_by_gun']
+    main_sweep = main_rec['sweep_by_gun']
+    for gun_id, head_bs in blocked['arc_by_gun'].items():
+        new_arc = sorted(set(head_bs) - set(main_arc.get(gun_id, [])))
+        assert not new_arc, (
+            f'{label}: ARC regression on {gun_id}: newly blocked bearings {new_arc} '
+            f'(head={head_bs}, origin/main={main_arc.get(gun_id, [])})'
+        )
+    new_arc_nb = set(map(tuple, blocked['arc_non_bearing'])) - set(map(tuple, main_rec['arc_non_bearing']))
+    assert not new_arc_nb, f'{label}: new non-bearing ARC hits vs origin/main: {sorted(new_arc_nb)}'
+    for gun_id, head_bs in blocked['sweep_by_gun'].items():
+        new_sw = sorted(set(head_bs) - set(main_sweep.get(gun_id, [])))
+        assert not new_sw, (
+            f'{label}: SWEEP regression on {gun_id}: newly blocked bearings {new_sw} '
+            f'(head={head_bs}, origin/main={main_sweep.get(gun_id, [])})'
+        )
+    new_sw_nb = set(map(tuple, blocked['sweep_non_bearing'])) - set(map(tuple, main_rec['sweep_non_bearing']))
+    assert not new_sw_nb, f'{label}: new non-bearing SWEEP hits vs origin/main: {sorted(new_sw_nb)}'
+
+    # 8. Explicit weapon_match check against tables.json (incl. #1988 torp F on E14/E14_guard)
     ship_json = json.loads((RECIPE / 'ships' / build_cfg['recipe']).read_text(encoding='utf-8'))
+    wm_res, wm_probs = weapon_match.run(ship, ship_json['game_ship'])
+    assert wm_res['result'] == 'PASS' and not wm_probs, (
+        f'{label}: weapon_match FAIL ({len(wm_probs)} problems): {wm_probs}'
+    )
+
+    # 9. Real contract.to_recipe(), full unrounded payload parity vs origin/main, and Stage 4 plumbing.audit()
     rec = contract.to_recipe(ship, ship_json)
     assert rec['guns'] == build_cfg['guns'] and rec['engines'] == build_cfg['engines'], f'{label}: {rec}'
-    assert abs(rec['model_length'] - spec['model_length']) < 1e-4, (
-        f'{label}: model_length drifted ({rec["model_length"]:.5f} vs {spec["model_length"]:.5f})'
-    )
-    assert abs(rec['scale'] - spec['scale']) < 1e-7, (
-        f'{label}: scale drifted ({rec["scale"]:.8f} vs {spec["scale"]:.8f})'
-    )
     sc = bpy.context.scene
-    hp_rec = json.loads(sc.get('r209_hp', '{}'))
-    assert len(hp_rec.get('muzzles', [])) == build_cfg['muzzles'], (
-        f'{label}: muzzle hardpoint count drifted ({len(hp_rec.get("muzzles", []))} vs {build_cfg["muzzles"]})'
+    r209_hp_head = json.loads(sc.get('r209_hp', '{}'))
+    r209_points_head = json.loads(sc.get('r209_points', '[]'))
+    r209_guns_head = json.loads(sc.get('r209_guns', '[]'))
+    assert len(r209_hp_head.get('muzzles', [])) == build_cfg['muzzles'], (
+        f'{label}: muzzle hardpoint count drifted ({len(r209_hp_head.get("muzzles", []))} vs {build_cfg["muzzles"]})'
     )
-    assert len(hp_rec.get('engines', [])) == build_cfg['engines'], (
-        f'{label}: engine hardpoint count drifted ({len(hp_rec.get("engines", []))} vs {build_cfg["engines"]})'
+    assert len(r209_hp_head.get('engines', [])) == build_cfg['engines'], (
+        f'{label}: engine hardpoint count drifted ({len(r209_hp_head.get("engines", []))} vs {build_cfg["engines"]})'
     )
-    guns_raw = json.loads(sc.get('r209_guns', '[]'))
-    guns_sha = hashlib.sha256(json.dumps(guns_raw, sort_keys=True).encode()).hexdigest()[:16]
-    assert guns_sha == build_cfg['guns_sha'], (
-        f'{label}: r209_guns aim/normal drift detected (sha {guns_sha} != origin/main {build_cfg["guns_sha"]})'
+    hp_tag = _verify_hardpoint_parity(
+        label, spec, rec, k_points_head, r209_points_head, r209_hp_head, r209_guns_head, main_rec,
     )
+
     mesh_objs = [o for o in sc.objects if o.type == 'MESH']
     s4_hull = [o for o in mesh_objs if o.get('role') == 'hull']
     s4_parts = [o for o in mesh_objs if o.get('role') not in ('hull', 'glow', 'interior')]
-    guns_rec = [(g[0], Vector(g[1]), Vector(g[2]) if len(g) > 2 and g[2] is not None else None) for g in guns_raw]
+    guns_rec = [(g[0], Vector(g[1]), Vector(g[2]) if len(g) > 2 and g[2] is not None else None) for g in r209_guns_head]
     t_paths = json.loads(sc.get('r209_t_paths', 'null')) or None
     l_lines = [tuple(v) for v in json.loads(sc['r209_l_lines'])] if 'r209_l_lines' in sc else []
     au = PB.audit(s4_hull, s4_parts, guns_rec, t_lines=tuple(sc['r209_t_lines']),
                   l_line=tuple(sc.get('r209_l_line', ())), t_paths=t_paths, l_lines=l_lines)
     assert not au['problems'] and not au['crossing_break_lines'], f'{label}: stage 4 audit failed: {au}'
 
+    arc_n = sum(len(v) for v in blocked['arc_by_gun'].values())
+    sw_n = sum(len(v) for v in blocked['sweep_by_gun'].values())
     print(
         f'PASS Eclipse trim ({label}): {len(trim_objs)} trim objs ({len(trim_lens_objs)} lens ports), '
         f'{len(islands_all)} islands seated (0 floating), direct_ov=0, sglass_ov=0, '
         f'non_manifold={non_manifold_total}, zero_faces={zero_faces_total}, '
-        f'total_tris={total_tris}, trim_tris={trim_tris}, '
-        f'breach_surf_dist={min_breach_d:.3f}, hp_parity=EXACT, CLASH={fit["counts"]["CLASH"]}, '
-        f'trim_clashes=0, stage4_audit=PASS ({build_cfg["recipe"]})',
+        f'total_tris={total_tris}, trim_tris={trim_tris}, breach_surf_dist={min_breach_d:.3f}, '
+        f'weapon_match=PASS, hp_parity={hp_tag}, CLASH={fit["counts"]["CLASH"]}, '
+        f'ARC_bearings={arc_n}(+0), SWEEP_bearings={sw_n}(+0), trim_clashes=0, '
+        f'stage4_audit=PASS ({build_cfg["recipe"]})',
+        flush=True,
+    )
+
+
+def main():
+    args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    if '--write-baseline' in args:
+        idx = args.index('--write-baseline')
+        ref = args[idx + 1] if idx + 1 < len(args) and not args[idx + 1].startswith('--') else 'origin/main'
+        data = build_git_baseline(ref)
+        write_formatted_baseline(data, BASELINE_PATH)
+        print(f'WROTE {BASELINE_PATH} from {ref} ({data["commit"][:10]}, {len(data["recipes"])} recipes)', flush=True)
+        return
+
+    assert BASELINE_PATH.exists(), f'Missing baseline snapshot {BASELINE_PATH}'
+    baseline = json.loads(BASELINE_PATH.read_text(encoding='utf-8'))
+
+    if '--compare-ref' in args:
+        idx = args.index('--compare-ref')
+        ref = args[idx + 1] if idx + 1 < len(args) else 'origin/main'
+        live = build_git_baseline(ref)
+        d, msg = _max_struct_diff(live['recipes'], baseline['recipes'], f'baseline({ref})')
+        assert d <= 1e-9, f'trim_main_baseline.json differs from live {ref}: {msg}'
+        print(f'PASS Eclipse trim: trim_main_baseline.json matches live {ref} ({live["commit"][:10]}) to {d:.2e}', flush=True)
+        baseline = live
+
+    check_stack_and_palette()
+    for spec in FLEET_SPECS:
+        for bcfg in spec['builds']:
+            check_ship(spec, bcfg, baseline)
+    print(
+        f'PASS Eclipse trim_selftest: all 5 capital hulls and all 3 variants green '
+        f'(8/8 recipes, baseline={baseline["commit"][:10]})',
         flush=True,
     )
 
 
 if __name__ == '__main__':
-    check_stack_and_palette()
-    for spec in FLEET_SPECS:
-        for bcfg in spec['builds']:
-            check_ship(spec, bcfg)
-    print('PASS Eclipse trim_selftest: all 5 capital hulls and all 3 variants green (8/8 recipes)', flush=True)
+    main()

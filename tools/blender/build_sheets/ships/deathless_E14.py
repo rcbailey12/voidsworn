@@ -228,9 +228,39 @@ def build(K):
             K.loft_rings('E14_cage_%d_web%s' % (j, 'f' if xx > 0 else 'a'), web, 'gunv')
         K.built.append(dict(id='cage_%d' % j, kind='feather', inv=['cage'], shaped=True, detailed=True, subs=['blade', 'step']))
 
-    # ---------------- the weapon, by data.js slot: the null lance, the one big gun (issue 784's nlance F) ----------------
+    # ---------------- the weapons, by data.js slots: null lance (nlance F) and Shade torpedo launcher (torp F) ----------------
     K.spinal('L1', (XL, 0.0, 0.0), LL, r=RL, slot='F', weapon='nlance', inv='lance', kind='lance',
-             note='the null lance (data.js nlance F, issue 784): one fixed spinal rail gun on the gun heart\'s face, firing forward through the ring\'s centre; its muzzle, a recessed aperture with a glowing lens and a green focus ring, is the ship\'s bow')
+             note='the null lance (data.js nlance F, issue 784): one fixed spinal rail gun on the gun heart\'s face, firing forward through the ring\'s centre; its muzzle, a recessed aperture with a glowing lens and a violet focus ring, is the ship\'s bow')
+    # Forward Shade torpedo bow launcher (data.js torp F, issue #1988, 1 shot): twin recessed tubes in one hull-fused
+    # EW-1 carapace seated on the gun heart focus collar, firing forward through the open upright annulus ring.
+    tp_pos = Vector((XS, 0.0, COLLAR[0][4]))
+    tp_part = EP.bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30)
+    tp_part = K.emit('TP1', tp_part, EP.frame(tp_pos, (1, 0, 0), (0, 0, 1)), 'gun_heart')
+    for ob in K.coll.objects:
+        if ob.get('grp') == 'TP1' and ob.get('role') != 'mount':
+            ob['gun_fixed'] = 1
+            ob['turret'] = 0
+    tp_ex = [dict(pos=tuple(e['pos'][1]), axis=tuple(e['axis'][1]), r=e['radius']) for e in tp_part.fit['exits']]
+    tp_dv, tp_uv, tp_wv = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
+    tp_lanes = [
+        dict(apex=e['pos'], dir=tuple(tp_dv), u=tuple(tp_uv), w=tuple(tp_wv),
+             hu=e['r'] + 0.04, hw=e['r'] + 0.04, half=3.0, length=K.length * 0.8, what='firing lane')
+        for e in tp_ex
+    ]
+    K.fitdata.append(dict(
+        id='TP1', kind='launcher', slot='F', lanes=tp_lanes,
+        apertures=[
+            dict(pos=e['pos'], dir=e['axis'], r=e['r'], length=K.length * 0.8, cone=4.0, what='launch tube')
+            for e in tp_ex
+        ],
+    ))
+    K.features.append(dict(
+        id='TP1', kind='launcher',
+        what='twin Shade torpedo bow launcher in a hull-fused carapace (one launcher, fixed forward)',
+        count=2, pos=tuple(tp_pos), aim=(0.0, 0.0), slot='F', weapon='torp', src='designed',
+        note='Shade torpedo salvo (data.js torp F, issue #1988, 1 shot: leaves either recessed tube in turn); seated on the gun heart focus collar firing forward through the open upright ring',
+        muzzle=[e['pos'] for e in tp_ex], normal=(1, 0, 0), fixed=True, inv=['gun_heart'],
+    ))
 
     # ---------------- the dorsal housing on the spar: the lance's capacitor bank ----------------
     cap = K.loft('E14_capbank', [(-0.25, 0.2, 0.2, 0.44, 0.62, 0.06, 0.0), (-0.45, 0.4, 0.4, 0.42, 0.76, 0.13, 0.03), (-2.0, 0.4, 0.4, 0.42, 0.76, 0.13, 0.03),

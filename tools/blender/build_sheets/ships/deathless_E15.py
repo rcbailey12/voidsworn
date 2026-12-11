@@ -976,11 +976,14 @@ def build(K):
         FS.seam_bevel_rail(K, 'E15_trim_bow_cheek_%s' % sn, ck_pts, ck_nrm, ck_up,
                            w=0.052, t=0.036, sink=0.036, taper=0.09)
 
-        # Faceted obsidian + satin metallic prow collar cuff inboard of mandible tip (s = 0.55..0.95, x <= 9.95)
-        def _bow_ring(s_):
-            return [_bow_pt(s_, j / 20.0) for j in range(20)]
-        FS.prow_collar_cuff(K, 'E15_trim_cuff_bow_%s' % sn,
-                            _bow_ring(0.55), _bow_ring(0.75), _bow_ring(0.95), lift=0.030, sink=0.022)
+        # Faceted obsidian + satin metallic dorsal prow collar arch inboard of mandible tip (s = 0.75, x <= 9.95);
+        # stays strictly on the upper mandible crown/cheeks (t = 0.06..0.44, z > 0.06) so AP/AS el=0 firing lane stays 100% clear.
+        ts_cuff = [0.06 + 0.38 * j / 10.0 for j in range(11)]
+        cf_pts = [_bow_pt(0.75, t_) for t_ in ts_cuff]
+        cf_nrm = [_bow_nrm(0.75, t_) for t_ in ts_cuff]
+        cf_acr = [(_bow_pt(0.55, t_) - _bow_pt(0.95, t_)).normalized() for t_ in ts_cuff]
+        FS.bevel_curb_rail(K, 'E15_trim_cuff_bow_%s' % sn, cf_pts, cf_nrm, cf_acr,
+                           [0.18] * len(ts_cuff), h=0.052, sink=0.030)
 
     # 3) 3-tier sculpted obsidian + satin metallic pressure-spine transition collars + Drive collar rim crowns.
     def _spine_ring(x_, out):

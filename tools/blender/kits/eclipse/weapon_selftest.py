@@ -449,8 +449,32 @@ def check_doom_and_nlance():
     print('PASS EW-1 W.nlance (_null_lance): recessed matte shade disc + 8-seg corona + 4 flush shrouded ribs')
 
 
+def check_bow_launcher():
+    # W.torp Shade torpedo bow launcher (issue #1988, E14 Flare & E14 Guard)
+    tp = ep.bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30)
+    names = [c['name'] for c in tp.comps]
+    assert ep.detail_ok(tp.type, names), f'E14_TP1: detail_ok failed for type={tp.type!r}, names={names}'
+    for c in tp.comps:
+        assert c['mat'] in ALLOWED_MATS, f'E14_TP1: unexpected material {c["mat"]!r} on {c["name"]}'
+        base = c['name'].split('_')[-1]
+        for bad in BANNED_PREFIXES:
+            assert not (c['name'].startswith(bad) or base.startswith(bad)), (
+                f'E14_TP1: banned legacy component {c["name"]!r}'
+            )
+    mount_verts = [v for c in tp.comps if c['role'] == 'mount' for v in c['verts']]
+    body_verts = [v for c in tp.comps if c['role'] == 'body' for v in c['verts']]
+    assert mount_verts and min(v.z for v in mount_verts) < -0.02, 'E14_TP1: mount base does not sink into hull'
+    assert body_verts and min(v.z for v in body_verts) > 0.01, 'E14_TP1: body piece dips into hull surface'
+    exits = tp.fit.get('exits') or []
+    assert len(exits) == 2, f'E14_TP1: expected 2 launch exits, got {len(exits)}'
+    assert any(c['mat'] == 'corona' for c in tp.comps), 'E14_TP1: missing corona muzzle ring'
+    assert any(c['mat'] == 'lens' for c in tp.comps), 'E14_TP1: missing recessed warhead lens band'
+    print('PASS EW-1 W.torp (bow_launcher): hull-fused twin Shade torpedo cassette, 2 recessed bores + seated warheads, strictly Eclipse mats')
+
+
 if __name__ == '__main__':
     check_gauss()
     check_pd()
     check_doom_and_nlance()
+    check_bow_launcher()
     print('PASS Eclipse EW-1 weapon selftest: all builders verified')
