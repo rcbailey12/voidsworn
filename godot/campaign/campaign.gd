@@ -219,10 +219,14 @@ func wName(fac, id) -> Variant:
 	if fw != null and jt(fw.get(id)): return fw[id]
 	if W_.has(id) and jt(W_[id].get("n")): return W_[id]["n"]
 	return id
-# B3 roster gates: what a faction cannot field (Corsairs and lance weapons). Returns the reason, or null.
+# B3 roster gates: what a faction cannot field (Corsairs and lance weapons, Chorus and steel hulls). Returns the reason, or null.
 func factionGate(fac, tpl) -> Variant:
-	var G = FAC_GATES.get(fac) if fac != null else null; var h = HULLS.get(tpl) if tpl != null else null
-	if G == null or h == null: return null
+	var h = HULLS.get(tpl) if tpl != null else null
+	if h == null: return null
+	if fac == "chorus" and h.get("fac") != "chorus":
+		return "The Chorus cannot crew steel hulls."
+	var G = FAC_GATES.get(fac) if fac != null else null
+	if G == null: return null
 	if jt(G.get("noKind")):
 		for e in h["w"]:
 			if W_.has(e[0]) and G["noKind"].has(W_[e[0]].get("k")): return G["d"]
@@ -404,8 +408,17 @@ func repairRunIds(r) -> Variant:
 			if s.get("uid") == r["flagUid"]: ok = true
 		if not ok: r["flagUid"] = null
 	if not (r.get("credits") is int or r.get("credits") is float) or is_nan(float(r["credits"])) or is_inf(float(r["credits"])): rep.append("credits"); r["credits"] = 0
-	if r.get("fac") == "chorus" and not (r.get("bio") is int or r.get("bio") is float):   # issue 1178: a Chorus run saved before biomass moves its purse to biomass
-		r["bio"] = float(r["credits"]); r["credits"] = 0.0
+	if r.get("fac") == "chorus":   # issues 1178 & 3627: Chorus keeps a single biomass purse; fold legacy or stray credits into bio once
+		var bio_ok := (r.get("bio") is int or r.get("bio") is float) and not is_nan(float(r["bio"])) and not is_inf(float(r["bio"]))
+		var stray := float(r["credits"])
+		if not bio_ok:
+			r["bio"] = stray
+			r["credits"] = 0.0
+		elif stray > 0.0:
+			r["bio"] = float(r["bio"]) + stray
+			r["credits"] = 0.0
+		elif stray < 0.0:
+			r["credits"] = 0.0
 	if r.get("reward") != null:
 		var R = r["reward"]
 		if not (R is Dictionary): r["reward"] = null
@@ -1048,6 +1061,10 @@ func hullKey() -> String: return "bio" if RUN != null and RUN.get("fac") == "cho
 func hullFunds() -> float: return float(z0(RUN.get(hullKey()))) if RUN != null else 0.0
 func hullPay(c) -> void: RUN[hullKey()] = hullFunds() - float(c)
 func hullWord() -> String: return "biomass" if hullKey() == "bio" else "credits"
+func _is_chorus() -> bool: return RUN != null and RUN.get("fac") == "chorus"
+func _add_currency(amount: float) -> void:
+	var k := hullKey()
+	RUN[k] = float(z0(RUN.get(k))) + amount
 # issue 1484 (R382): the Chorus pay for refits, class refit tracks, protocol rerolls and the late market in biomass when it covers the
 # price, otherwise in credits. Every other fleet pays these in credits. One purse per purchase. Twin of core.js shopKey/shopCan/shopPay/shopWord.
 func shopKey(c) -> String: return "bio" if RUN != null and RUN.get("fac") == "chorus" and float(z0(RUN.get("bio"))) >= float(c) else "credits"
@@ -2789,11 +2806,11 @@ func ACT_repairStop(choice: String) -> void:
 	for i in range(RUN["fleet"].size()):
 		var s = RUN["fleet"][i]
 		s["hp"] = float(s["hp"]) + opt["gains"][i]
-	RUN["credits"] = float(RUN["credits"]) + opt["credits"]
+	_add_currency(float(opt["credits"]))
 	if n["type"] == "field": tel("field_repairs", {})
 	completeNode(); mapScreen()
 	var result := "+" + numstr(opt["hp"]) + " hull across the fleet"
-	if opt["credits"] > 0: result += " and +" + numstr(opt["credits"]) + " credits"
+	if opt["credits"] > 0: result += " and +" + numstr(opt["credits"]) + " " + hullWord()
 	toast(result + ".")
 func _ev_fits(e) -> bool: return not (jt(e.get("not")) and e["not"].has(RUN["fac"])) and e["id"] != EVENT_FALLBACK
 # B4: blue options. needMet says whether the fleet meets a requirement; needText says it in plain words (shown on the option either way)
@@ -2812,7 +2829,7 @@ func needMet(nd) -> bool:
 			if RUN["relics"].size() == 0: return false
 		elif not RUN["relics"].has(nd["relic"]): return false
 	if jt(nd.get("mod")) and RUN["inventory"].size() == 0: return false
-	if jt(nd.get("cred")) and float(RUN["credits"]) < float(nd["cred"]): return false
+	if jt(nd.get("cred")) and hullFunds() < float(nd["cred"]): return false
 	if jt(nd.get("vet")) and not RUN["fleet"].any(func(s): return float(z0(s["cap"].get("rank"))) >= float(nd["vet"])): return false
 	if jt(nd.get("flag")) and not flagIs(nd["flag"], nd.get("flagK")): return false
 	if jt(nd.get("lock")): return false   # issue 1990: a beat 3 choice an earlier story choice closed
@@ -2833,7 +2850,7 @@ func needText(nd) -> String:
 	if jt(nd.get("shields")): p.append("a shielded ship")
 	if jt(nd.get("relic")): p.append("a piece of salvage" if ((nd["relic"] is float or nd["relic"] is int) and float(nd["relic"]) == 1.0) else relicName(nd["relic"]))
 	if jt(nd.get("mod")): p.append("a refit in the hold")
-	if jt(nd.get("cred")): p.append(numstr(nd["cred"]) + " credits")
+	if jt(nd.get("cred")): p.append(numstr(nd["cred"]) + " " + hullWord())
 	if jt(nd.get("vet")):
 		var fac = RUN["fac"]
 		var ranks = CAPTAINS[fac]["ranks"] if fac in ["chorus", "deathless"] else RANKS
@@ -2854,7 +2871,7 @@ func nextEvent() -> Dictionary:
 	RUN["seenEvents"].append(ev["id"]); return ev
 func eventOptOk(o) -> bool:
 	var cost = o["r"].get("cost") if o.get("r") is Dictionary else null
-	return (not jt(cost) or float(RUN["credits"]) >= float(cost)) and needMet(o.get("need"))
+	return (not jt(cost) or hullFunds() >= float(cost)) and needMet(o.get("need"))
 func _event_for_faction(ev: Dictionary) -> Dictionary:
 	var out = ev.duplicate(false)
 	if jt(ev.get("v")) and jt(ev["v"].get(RUN["fac"])): out.merge(ev["v"][RUN["fac"]], true)
@@ -3105,7 +3122,7 @@ func nemWarnLine(N) -> String:
 	if nemBossOnly(N) or jt(RUN.get("nemStrike")) or float(N["met"]) >= float(RUN["sector"]) or nemClockGet() + float(or_(nemBeh(N).get("clock"), 1)) < float(NEM_CLOCK): return ""
 	if st == "raid":
 		var canTow = RUN["fleet"].size() >= 3   # NEM-5: the warning names the tow when the fleet is big enough, since the fight can cripple a ship before the strike lands
-		return nemSay("Your next win fills his clock: he will raid", N) + " " + (numstr(jsround(float(RUN["credits"]) * 0.25)) + " credits" if float(RUN["credits"]) >= 30 else ("your most damaged ship (repair it above 25% hull, or keep 30 credits, to stop it)" if canTow else "and find nothing to take")) + "."
+		return nemSay("Your next win fills his clock: he will raid", N) + " " + (numstr(jsround(hullFunds() * 0.25)) + " " + hullWord() if hullFunds() >= 30 else ("your most damaged ship (repair it above 25% hull, or keep 30 " + hullWord() + ", to stop it)" if canTow else "and find nothing to take")) + "."
 	if st == "tithe": return "Your next win fills the clock: every ship will lose 6% of its hull (never below 1)."
 	return nemSay("Your next win fills the clock: your next fight will be his.", N)
 func nemFull(N0 = null) -> String:
@@ -3159,16 +3176,16 @@ func nemStrike() -> String:
 	var N = nemActive(); var st = nemBeh().get("strike")
 	if st == "raid" or st == "tithe": nemSignature(str(st), N)
 	if st == "raid":
-		if float(RUN["credits"]) >= 30:
-			var cr = jsround(float(RUN["credits"]) * 0.25); RUN["credits"] = float(RUN["credits"]) - cr; N["loot"] = float(z0(N.get("loot"))) + cr
-			return "His raiders hit your supply line: -" + numstr(cr) + " credits. He holds them. Kill him to take them back."
+		if hullFunds() >= 30:
+			var cr = jsround(hullFunds() * 0.25); hullPay(cr); N["loot"] = float(z0(N.get("loot"))) + cr
+			return "His raiders hit your supply line: -" + numstr(cr) + " " + hullWord() + ". He holds them. Kill him to take them back."
 		var cand = null
 		if RUN["fleet"].size() >= 3:
 			var cs = ssort(RUN["fleet"].filter(func(x): return x["uid"] != RUN["flagUid"] and float(x["hp"]) < float(derive(x)["maxHp"]) * 0.25), func(a, b): return float(a["hp"]) - float(b["hp"]))
 			if cs.size() > 0: cand = cs[0]
 		if cand != null and not jt(N.get("held")):
 			RUN["fleet"] = RUN["fleet"].filter(func(x): return not is_same(x, cand)); N["held"] = cand; N["riches"] = float(z0(N.get("riches"))) + 1
-			return "With your credits empty, his raiders clamp onto the crippled " + str(cand["name"]) + " and tow it away. Kill him and you take it back."
+			return "With your " + hullWord() + " empty, his raiders clamp onto the crippled " + str(cand["name"]) + " and tow it away. Kill him and you take it back."
 		return "His raiders find nothing worth taking."
 	if st == "tithe":
 		for x in RUN["fleet"]: x["hp"] = max(1.0, float(x["hp"]) - jsround(float(derive(x)["maxHp"]) * 0.06))
@@ -3342,9 +3359,9 @@ func nemAfterBattle(result: String, flagDead: bool, o: Dictionary = {}) -> Array
 			nemScar(o.get("cause") if jt(o.get("cause")) else "big"); nemEscape(N, "flagship"); out.append(nemSay(nemFull() + "'s flagship breaks apart, " + ("and he withdraws" if (jt(beh.get("noFlee")) or jt(beh.get("revive"))) else "but he escapes") + ", scarred and furious. He will be back.", N))
 			_speak(out, N, "fall")
 		else: out.append(nemSay(nemFull() + " withdraws to fight another day.", N))
-		# R49 fairness: what a Corsair raid took (credits and a towed ship) comes back when he dies
+		# R49 fairness: what a Corsair raid took (credits or biomass, and a towed ship) comes back when he dies
 		if jt(N.get("dead")) and jt(N.get("loot")):
-			RUN["credits"] = float(RUN["credits"]) + float(N["loot"]); out.append(nemSay("You take back " + numstr(N["loot"]) + " credits from his hold.", N)); N["loot"] = 0
+			_add_currency(float(N["loot"])); out.append(nemSay("You take back " + numstr(N["loot"]) + " " + hullWord() + " from his hold.", N)); N["loot"] = 0
 		if jt(N.get("dead")) and jt(N.get("held")):
 			var held: Dictionary = N["held"]
 			held["cap"] = CaptainData.migrate(held.get("cap"), "captain:" + str(held["uid"]), RUN["fac"], PERKS)
@@ -3618,16 +3635,16 @@ func applyOutcome(r) -> Array:
 	var out = []
 	if r is String and r == "derelictBoard":
 		if rnd() < 0.6:
-			var m = randomModule(); RUN["inventory"].append(m); RUN["credits"] = float(RUN["credits"]) + 40
-			out.append("Your boarding parties return with a " + modName(m) + " and 40 credits in spoils.")
+			var m = randomModule(); RUN["inventory"].append(m); _add_currency(40.0)
+			out.append(("Spore-borers return with a " + modName(m) + " and 40 biomass.") if _is_chorus() else ("Your boarding parties return with a " + modName(m) + " and 40 credits in spoils."))
 		else:
-			var s = randShip(); var d = derive(s); var dm = jsround(float(d["maxHp"]) * 0.25); s["hp"] = max(1.0, float(s["hp"]) - dm); RUN["credits"] = float(RUN["credits"]) + 20
-			out.append("Something was awake. " + str(s["name"]) + " takes " + numstr(dm) + " hull damage covering the retreat. You pull 20 credits in spoils.")
+			var s = randShip(); var d = derive(s); var dm = jsround(float(d["maxHp"]) * 0.25); s["hp"] = max(1.0, float(s["hp"]) - dm); _add_currency(20.0)
+			out.append(("Something woke inside. " + str(s["name"]) + " takes " + numstr(dm) + " hull damage pulling back. You pull 20 biomass.") if _is_chorus() else ("Something was awake. " + str(s["name"]) + " takes " + numstr(dm) + " hull damage covering the retreat. You pull 20 credits in spoils."))
 		return out
 	if not (r is Dictionary): r = {}
-	if jt(r.get("cost")): RUN["credits"] = float(RUN["credits"]) - float(r["cost"])
+	if jt(r.get("cost")): hullPay(float(r["cost"]))
 	if jt(r.get("cred")):
-		RUN["credits"] = float(RUN["credits"]) + float(r["cred"]); out.append("+" + numstr(r["cred"]) + " credits.")
+		_add_currency(float(r["cred"])); out.append("+" + numstr(r["cred"]) + " " + hullWord() + ".")
 	if jt(r.get("xp")):
 		for s in RUN["fleet"]: addXp(s, r["xp"])
 		if RUN["fac"] in ["chorus", "deathless"]:
@@ -3651,7 +3668,7 @@ func applyOutcome(r) -> Array:
 		if rl != null:
 			addRelic(rl); changeFleet(_noop); out.append("Salvage gained: " + relicName(rl) + ". " + str(RELICS[rl]["d"]))
 		else:
-			RUN["credits"] = float(RUN["credits"]) + 80; out.append("No salvage left to find. +80 credits instead.")
+			_add_currency(80.0); out.append("No salvage left to find. +80 " + hullWord() + " instead.")
 	if jt(r.get("dmgOne")):
 		var s = randShip(); var d = derive(s); var dm = jsround(float(d["maxHp"]) * float(r["dmgOne"])); s["hp"] = max(1.0, float(s["hp"]) - dm)
 		out.append(ship_with_article(s["name"], true) + " takes " + numstr(dm) + " hull damage.")
@@ -3664,7 +3681,7 @@ func applyOutcome(r) -> Array:
 			var s = newShip(tp, r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
-			RUN["credits"] = float(RUN["credits"]) + float(z0(r.get("cost"))); out.append("You don’t have the command points to add this ship." + (" Your credits are returned." if float(z0(r.get("cost"))) > 0 else ""))
+			_add_currency(float(z0(r.get("cost")))); out.append("You don’t have the command points to add this ship." + ((" Your biomass is returned." if _is_chorus() else " Your credits are returned.") if float(z0(r.get("cost"))) > 0 else ""))
 	var upgraded_uid = null   # R1 (TXT-2, Codex PR #1): the shipwright's repair goes to the next most damaged ship, not back to the one he upgraded
 	if jt(r.get("upgradeOne")):
 		var s = ssort(RUN["fleet"].duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))[0]
@@ -3720,7 +3737,7 @@ func applyOutcome(r) -> Array:
 			var s = newShip(r["shipRaw"], r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
-			RUN["credits"] = float(RUN["credits"]) + 40; out.append("No command points to add this ship. You sell the berth for 40 credits.")
+			_add_currency(40.0); out.append("No command points to add this ship. " + ("You digest the hull for +40 biomass." if _is_chorus() else "You sell the berth for 40 credits."))
 	if jt(r.get("wingPerk")):
 		var cs = ssort(RUN["fleet"].filter(func(s): return jt(HULLS[s["tpl"]].get("hangar"))), func(a, b): return float(or_(HULLS[b["tpl"]].get("cp"), 1)) - float(or_(HULLS[a["tpl"]].get("cp"), 1)))
 		if cs.size() > 0:
@@ -3731,8 +3748,15 @@ func applyOutcome(r) -> Array:
 		var entry = BattleAPI.nem_entry(NEM_WEAK, w, nemRead()["fac"]) if w != null else null
 		out.append(("Nemesis weakness revealed: " + str(entry["n"]) + ". " + str(entry["d"])) if entry is Dictionary else (("Nemesis weakness revealed: " + str(w) + ".") if w != null else "You learn nothing new about the enemy commander."))
 	if jt(r.get("nemClock")):
+		var before_clk := nemClockGet()
 		var m2 = nemClockAdd(r["nemClock"])
 		if m2 != "": out.append(m2)
+		elif float(r["nemClock"]) < 0:
+			var delta := before_clk - nemClockGet()
+			if delta > 0.0:
+				out.append(("Hunter clock cooled by -" if _is_chorus() else "Nemesis clock cooled by -") + numstr(delta) + ".")
+			else:
+				out.append("Hunter clock stays at 0." if _is_chorus() else "Nemesis clock stays at 0.")
 	if jt(r.get("power")) or jt(r.get("syncDown")) or jt(r.get("dmgPctUp")) or jt(r.get("dmgPctDown")):
 		RUN["storyNext"] = _story_modifiers(r, or_(RUN.get("storyNext"), {}))
 		if jt(r.get("power")):
@@ -3751,7 +3775,7 @@ func applyOutcome(r) -> Array:
 			if alt != null: p = alt
 		if p != null:
 			RUN["reward"] = {"kind": "story", "rw": {"k": "boon", "p": p}, "stage": "pick", "relics": [], "wrecks": [], "prizes": [], "boonOffer": null, "modOffer": null}
-			out.append("1 free protocol offer from " + str(PATRONS[p]["short"]) + ". Choose 1 protocol or decline for " + numstr(boonDeclineCred()) + " credits.")
+			out.append("1 free protocol offer from " + str(PATRONS[p]["short"]) + ". Choose 1 protocol or decline for " + numstr(boonDeclineCred()) + " " + hullWord() + ".")
 	if out.size() == 0 and not jt(r.get("fight")): out.append("You move on.")
 	return out
 
@@ -4000,7 +4024,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	var flagMoved = flagshipOf() if (jt(fl0) and RUN.get("flagUid") != fl0) else null
 	var extra = ""
 	if rw["k"] == "cred":
-		var v = 35.0 + 10.0 * s; RUN["credits"] = float(RUN["credits"]) + v; extra = "Spoils: +" + numstr(v) + " credits."
+		var v = 35.0 + 10.0 * s; _add_currency(v); extra = "Spoils: +" + numstr(v) + " " + hullWord() + "."
 	if rw["k"] == "repair":
 		for sh in RUN["fleet"]:
 			var d = derive(sh); sh["hp"] = min(float(d["maxHp"]), float(sh["hp"]) + jsround(float(d["maxHp"]) * 0.25 * repairMult()))
@@ -4096,6 +4120,7 @@ func prizeOffer(p: Dictionary, nR) -> Dictionary:
 	return {"fits": fleetCP() + float(or_(p.get("cp"), 1)) <= float(RUN["cpCap"]), "ransom": prizeRansom(p, RUN.get("ransoms") if nR == null else nR), "strip": {"mod": mod, "cred": jsround(v * 0.15)}}
 func prizePlan(R: Dictionary) -> Array:
 	var sel = or_(R.get("prizeSel"), []); var cp = fleetCP(); var nR = float(z0(RUN.get("ransoms")))
+	var allow_ransom := not _is_chorus()
 	var rows = []
 	for i in range(R["prizes"].size()):
 		var p = R["prizes"][i]; var o = prizeOffer(p, nR); var c = float(or_(p.get("cp"), 1)); var gate = factionGate(RUN["fac"], p["tpl"])
@@ -4104,13 +4129,14 @@ func prizePlan(R: Dictionary) -> Array:
 		var cinder = rip and not cinderOpen()   # R78 Q9: before run 3 the Crusade cannot keep a Hegemony or Eclipse prize
 		var room = cp + c <= float(RUN["cpCap"]) and gate == null and not cinder   # B3: a prize your faction cannot field can only be stripped or ransomed
 		var sv = float(o["strip"]["cred"]) + (jsround(float(MODULES[o["strip"]["mod"]]["cost"]) * 0.5) if jt(o["strip"]["mod"]) else 0.0)
-		var dk = "add" if (room and float(or_(p.get("hpf"), 1)) >= 0.4) else ("strip" if sv >= float(o["ransom"]) else "ransom")
+		var dk = "add" if (room and float(or_(p.get("hpf"), 1)) >= 0.4) else ("strip" if (not allow_ransom or sv >= float(o["ransom"])) else "ransom")
 		var s_i = sel[i] if i < sel.size() else null
 		var k = s_i if jt(s_i) else dk
-		if k == "add" and not room: k = ("strip" if sv >= float(o["ransom"]) else "ransom") if dk == "add" else dk
+		if k == "add" and not room: k = ("strip" if (not allow_ransom or sv >= float(o["ransom"])) else "ransom") if dk == "add" else dk
+		if k == "ransom" and not allow_ransom: k = "strip"
 		if k == "add": cp += c
 		if k == "ransom": nR += 1
-		rows.append({"p": p, "o": o, "room": room, "gate": gate, "cinder": cinder, "rip": rip, "k": k, "mine": jt(s_i) and s_i == k})
+		rows.append({"p": p, "o": o, "room": room, "gate": gate, "cinder": cinder, "rip": rip, "allow_ransom": allow_ransom, "k": k, "mine": jt(s_i) and s_i == k})
 	return rows
 func ACT_prizeStep() -> void:
 	var R = RUN.get("reward")
@@ -4122,7 +4148,8 @@ func ACT_prizeStep() -> void:
 	var rows = prizePlan(R)
 	var acts = []
 	for i in range(rows.size()):
-		A(acts, "prizeSet", str(i) + ":add", rows[i]["room"]); A(acts, "prizeSet", str(i) + ":strip"); A(acts, "prizeSet", str(i) + ":ransom")
+		A(acts, "prizeSet", str(i) + ":add", rows[i]["room"]); A(acts, "prizeSet", str(i) + ":strip")
+		if rows[i].get("allow_ransom", true): A(acts, "prizeSet", str(i) + ":ransom")
 	A(acts, "prizeConfirm")
 	show_modal("prize", {"rows": rows}, acts)
 func ACT_prizeSet(a: String) -> void:
@@ -4130,6 +4157,11 @@ func ACT_prizeSet(a: String) -> void:
 	if R == null or or_(R.get("prizes"), []).size() == 0: return
 	var p = a.split(":"); var i = int(p[0]); var k = p[1] if p.size() > 1 else ""
 	if i < 0 or i >= R["prizes"].size() or not (k in ["add", "strip", "ransom"]): return
+	if _is_chorus():
+		if k == "ransom": return
+		if k == "add":
+			var rows = prizePlan(R)
+			if i >= rows.size() or not rows[i]["room"]: return
 	R["prizeSel"] = or_(R.get("prizeSel"), [])
 	while R["prizeSel"].size() <= i: R["prizeSel"].append(null)
 	R["prizeSel"][i] = k; saveRun(); ACT_prizeStep()
@@ -4143,9 +4175,13 @@ func ACT_prizeConfirm() -> void:
 			var sh = newShip(p["tpl"]); sh["name"] = p["name"]; var mx = float(derive(sh)["maxHp"]); sh["hp"] = clampv(jsround(mx * float(or_(p.get("hpf"), 1))), 1, mx)
 			if jt(r.get("rip")): sh["ripped"] = true   # R78 Q9: a kept Hegemony or Eclipse prize joins with its links ripped out
 			RUN["fleet"].append(sh); got.append(ship_with_article(p["name"]) + " joins")
-		elif r["k"] == "strip":
+		elif r["k"] == "strip" or _is_chorus():
 			if jt(o["strip"]["mod"]): RUN["inventory"].append(o["strip"]["mod"])
-			RUN["credits"] = float(RUN["credits"]) + float(o["strip"]["cred"]); got.append("the " + str(p["name"]) + " is stripped (+" + numstr(o["strip"]["cred"]) + ")")
+			_add_currency(float(o["strip"]["cred"]))
+			if _is_chorus():
+				got.append("the " + str(p["name"]) + " is harvested (+" + numstr(o["strip"]["cred"]) + " biomass)")
+			else:
+				got.append("the " + str(p["name"]) + " is stripped (+" + numstr(o["strip"]["cred"]) + ")")
 		else:
 			RUN["credits"] = float(RUN["credits"]) + float(o["ransom"]); RUN["ransoms"] = float(z0(RUN.get("ransoms"))) + 1; got.append("the " + str(p["name"]) + " is ransomed (+" + numstr(o["ransom"]) + ")")
 		tel("prize_pick", {"k": r["k"], "tpl": p["tpl"], "def": not r["mine"]})
@@ -4200,12 +4236,12 @@ func ACT_takeSalvage(a: String, fit := false) -> void:
 	elif k == "mod" and jt(y.get("mod")):
 		RUN["inventory"].append(y["mod"]); toast(modName(y["mod"]) + " stripped from the " + str(w["name"]) + " and stowed in the hold.")
 	elif k == "tow" and jt(y.get("tow")) and wreck_tow_over_cap(w):
-		RUN["credits"] = float(RUN["credits"]) + float(y["cred"]); toast("No command points to crew " + ship_with_article(w["name"]) + ". She is broken up for scrap: +" + numstr(y["cred"]) + " credits.")
+		_add_currency(float(y["cred"])); toast("No command points to crew " + ship_with_article(w["name"]) + ". She is broken up for scrap: +" + numstr(y["cred"]) + " " + hullWord() + ".")
 	elif k == "tow" and jt(y.get("tow")):
 		var sh = newShip(w["tpl"]); sh["name"] = w["name"]; sh["hp"] = max(1.0, jsround(float(derive(sh)["maxHp"]) * 0.35)); RUN["fleet"].append(sh)
 		toast(ship_with_article(w["name"], true) + " is under tow. Patch her up at a shipyard.")
 	else:
-		RUN["credits"] = float(RUN["credits"]) + float(y["cred"]); toast(ship_with_article(w["name"], true) + " is broken up for scrap: +" + numstr(y["cred"]) + " credits.")
+		_add_currency(float(y["cred"])); toast(ship_with_article(w["name"], true) + ((" is digested for biomass: +" + numstr(y["cred"]) + " biomass.") if _is_chorus() else (" is broken up for scrap: +" + numstr(y["cred"]) + " credits.")))
 	tel("salvage_pick", {"k": k, "cause": w.get("cause")})
 	W["wrecks"] = []
 	R["wrecks"] = []; R["stage"] = "pick"
@@ -4253,13 +4289,13 @@ func boonStep(p, minR) -> void:
 	W["boonOffer"] = offer
 	if RUN.get("reward") != null and RUN["reward"].get("boonOffer") == null:
 		RUN["reward"]["boonOffer"] = offer; saveRun()
-	if offer.size() < 3 and not (RUN.get("reward") != null and jt(RUN["reward"].get("shortPaid"))):   # R1 (R64): a short offer pays 60 credits, once per reward
-		RUN["credits"] = float(RUN["credits"]) + 60
+	if offer.size() < 3 and not (RUN.get("reward") != null and jt(RUN["reward"].get("shortPaid"))):   # R1 (R64): a short offer pays 60 credits (biomass for Chorus), once per reward
+		_add_currency(60.0)
 		if RUN.get("reward") != null:
 			RUN["reward"]["shortPaid"] = 1; saveRun()
-		if offer.size() > 0: toast("Only " + str(offer.size()) + " on offer: +60 credits.")
+		if offer.size() > 0: toast("Only " + str(offer.size()) + " on offer: +60 " + hullWord() + ".")
 	if offer.size() == 0:
-		toast("Nothing left to offer. +60 credits."); relicStep(); return
+		toast("Nothing left to offer. +60 " + hullWord() + "."); relicStep(); return
 	var acts = []
 	for i in range(offer.size()): A(acts, "takeBoon", i)
 	A(acts, "boonReroll", str(p) + ":" + numstr(z0(minR)), boonRerollOk(p, minR)); A(acts, "boonDecline")
@@ -4291,7 +4327,7 @@ func boonReroll(p, minR) -> Variant:
 		off = rollBoonOffer(p, minR); k += 1
 	RUN["reward"]["boonOffer"] = off; return off
 func boonDecline() -> float:
-	var c = boonDeclineCred(); RUN["credits"] = float(RUN["credits"]) + c; return c
+	var c = boonDeclineCred(); _add_currency(c); return c
 func ACT_boonReroll(a: String) -> void:
 	var parts = a.split(":"); var p = parts[0]; var m = (float(parts[1]) if parts.size() > 1 and parts[1].is_valid_float() else 0.0)
 	if boonReroll(p, m) == null: return
@@ -4299,7 +4335,7 @@ func ACT_boonReroll(a: String) -> void:
 func ACT_boonDecline() -> void:
 	if modal_d == null or modal_d["kind"] != "boon" or W.get("boonOffer") == null: return
 	W["boonOffer"] = null
-	var c = boonDecline(); tel("boon_decline", {"cred": c}); toast("You decline. +" + numstr(c) + " credits."); close_modal(); relicStep()
+	var c = boonDecline(); tel("boon_decline", {"cred": c}); toast("You decline. +" + numstr(c) + " " + hullWord() + "."); close_modal(); relicStep()
 func _add_boon(o) -> void:
 	RUN["boons"] = or_(RUN.get("boons"), []); RUN["boons"].append({"id": o["id"], "r": z0(o.get("r"))})
 func ACT_takeBoon(a: String) -> void:
@@ -4665,7 +4701,7 @@ func finishBattle(result: String) -> void:
 			var H = HULLS.get(u["tpl"])
 			if H == null or jt(H.get("boss")) or jt(u.get("boss")): continue
 			if fleetCP() + float(or_(H.get("cp"), 1)) > float(RUN["cpCap"]):
-				var v = prizeScrap(u["tpl"]); RUN["credits"] = float(RUN["credits"]) + v
+				var v = prizeScrap(u["tpl"]); _add_currency(v)
 				summary["scrapped"] = or_(summary.get("scrapped"), []); summary["scrapped"].append({"name": u["name"], "cred": v}); continue
 			summary["prizes"].append({"tpl": u["tpl"], "name": u["name"], "hpf": clampv(float(u["hp"]) / max(1.0, float(u["maxHp"])), 0.05, 1), "fac": u.get("fac"), "wk": _kinds(u["weapons"]),
 				"ab": u.get("ab") if jt(u.get("ab")) else null, "regen": jt(u.get("hullRegen")) or (jt(u.get("regen")) and not jt(u.get("shMax"))), "sh": z0(u.get("shMax")), "cp": or_(H.get("cp"), 1)})
@@ -4727,7 +4763,7 @@ func finishBattle(result: String) -> void:
 		var tot = 0.0; var names = []
 		for x in summary["scrapped"]:
 			tot += float(x["cred"]); names.append(x["name"])
-		toast("No command points to crew " + ", ".join(PackedStringArray(names)) + ": scrapped for " + numstr(tot) + " credits.")
+		toast(("No command points to crew " if not _is_chorus() else "Over command cap for ") + ", ".join(PackedStringArray(names)) + (": harvested for " if _is_chorus() else ": scrapped for ") + numstr(tot) + " " + hullWord() + ".")
 
 # ---------------- the stub battle (test/node/golden_campaign.js has the same, line for line) ----------------
 func stub_start(cfg: Dictionary) -> void:

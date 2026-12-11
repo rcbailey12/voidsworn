@@ -88,9 +88,9 @@
           },
           {
             "k": "hunt",
-            "l": "Cut off the mine-laying pickets",
+            "l": "Cut off {his} mine-laying pickets",
             "s": "Every hull burns 8%. Expose a Nemesis weakness.",
-            "out": "We burst from the cloud behind their pickets. We taste weak seams.",
+            "out": "We burst from the cloud behind {his} pickets. We taste weak seams.",
             "r": {
               "dmgAll": 0.08,
               "nemIntel": 1

@@ -2366,7 +2366,7 @@ func _end_nem(v: VBoxContainer, R: Dictionary) -> void:
 		for ad in N.get("adapt", []):
 			v.add_child(rich("Nemesis lesson: " + who + " adapted. " + esc(C.nemAdaptName(ad, N["fac"])) + ": " + esc(C.nemAdaptWhyLine(ad, N)) + ".", 18)); shown = true
 		if float(N.get("loot", 0)) > 0:
-			v.add_child(rich("Raided: " + c(esc(N["name"]), GS.NEM) + "'s Hullbreakers took " + C.numstr(N["loot"]) + " credits this run. One raider line crossed.", 18)); shown = true
+			v.add_child(rich("Raided: " + c(esc(N["name"]), GS.NEM) + "'s Hullbreakers took " + C.numstr(N["loot"]) + " " + C.hullWord() + " this run. One raider line crossed.", 18)); shown = true
 		if N.get("dead", false): v.add_child(rich("Nemesis lesson: " + who + " is destroyed. Everything you learned fighting them carries forward.", 18)); shown = true
 	if not shown: v.add_child(lbl("No Nemesis meeting this run." if int(nz.get("met", 0)) == 0 else "No weakness was taught this run.", 18, GS.TEXT2))
 
@@ -2757,8 +2757,8 @@ func _modal(md: Dictionary) -> void:
 			for i in range(d["options"].size()):
 				var opt: Dictionary = d["options"][i]
 				var detail := "%s of each ship's %s hull. +%s hull across the fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])]
-				if opt["credits"] > 0: detail += " and +" + C.numstr(opt["credits"]) + " credits"
-				add(v, choice("Repairs and credits" if i else "Take the full service", detail + ".", "repairStop", "stipend" if i else "service", acts))
+				if opt["credits"] > 0: detail += " and +" + C.numstr(opt["credits"]) + " " + C.hullWord()
+				add(v, choice(("Repairs and " + C.hullWord()) if i else "Take the full service", detail + ".", "repairStop", "stipend" if i else "service", acts))
 		"event":
 			var ev = d["ev"]
 			v.add_child(_event_header(ev, screen))
@@ -2771,9 +2771,9 @@ func _modal(md: Dictionary) -> void:
 				var o = ev["o"][i]
 				var r_val = o.get("r")
 				var cost = r_val.get("cost") if r_val is Dictionary else null
-				var ok = not C.jt(cost) or float(R["credits"]) >= float(cost)
+				var ok = not C.jt(cost) or C.hullFunds() >= float(cost)
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(choices, choice(str(o.get("l", "")), str(o.get("s", "")) + C.relicTradeNote(o) + ("" if ok else " (not enough credits)"), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE))
+				add(choices, choice(str(o.get("l", "")), str(o.get("s", "")) + C.relicTradeNote(o) + ("" if ok else (" (not enough " + C.hullWord() + ")")), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE))
 			v.add_child(choices)
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
 			v.add_child(_event_header(d["ev"], screen, false))
@@ -2817,7 +2817,7 @@ func _modal(md: Dictionary) -> void:
 						lost.append(ship_name + " and " + str(loss["cap"]["full_name"]))
 			var econ: Dictionary = d["econ"] if d.get("econ") is Dictionary else {}   # issue 1178: faction economies on the victory card
 			if econ.has("cullet"): p.call("Cullet from the lost glass: +" + C.numstr(econ["cullet"]) + " credits.", VERD)
-			if econ.has("core"): p.call("Core recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be regrown at a shipyard.", VERD)
+			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
 			if d.get("extra", "") != "": p.call(d["extra"], VERD)
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 			var has_table := AfterAction.append(self, v, AfterAction.source(sm, R), width, _report_killmail)
@@ -2842,13 +2842,13 @@ func _modal(md: Dictionary) -> void:
 					elif rw.get("k") == "mod": next = "Choose a refit"
 				v.add_child(foot([fin(next, "rewardNext" if victory else "closeModal", "", acts)]))
 		"prize":
-			var rows = d["rows"]; var n = rows.size()
+			var rows = d["rows"]; var n = rows.size(); var is_ch: bool = R.get("fac") == "chorus"
 			h2.call("Prize ship" + ("s" if n > 1 else ""))
-			p.call("Your boarders took " + ((str(n) + " enemy ships") if n > 1 else "an enemy ship") + ". Keep, strip or sell back each one, then confirm once.", BONE3)
+			p.call(("Your boarders took " + ((str(n) + " enemy hulls") if n > 1 else "an enemy hull") + ". Harvest each for parts and biomass, then confirm once.") if is_ch else ("Your boarders took " + ((str(n) + " enemy ships") if n > 1 else "an enemy ship") + ". Keep, strip or sell back each one, then confirm once."), BONE3)
 			var cpAfter = C.fleetCP(); var cred = 0.0; var refits = 0; var joins = 0
 			for r in rows:
 				if r["k"] == "add": cpAfter += float(C.or_(r["p"].get("cp"), 1)); joins += 1
-				if r["k"] == "ransom": cred += float(r["o"]["ransom"])
+				if r["k"] == "ransom" and not is_ch: cred += float(r["o"]["ransom"])
 				if r["k"] == "strip":
 					cred += float(r["o"]["strip"]["cred"])
 					if C.jt(r["o"]["strip"]["mod"]): refits += 1
@@ -2862,9 +2862,17 @@ func _modal(md: Dictionary) -> void:
 				pv.add_child(_plain(C.numstr(C.or_(H.get("cp"), 1)) + " command point" + ("s" if float(C.or_(H.get("cp"), 1)) > 1 else "") + " · " + str(hp) + "% hull", screen, "label", BONE2))
 				if C.jt(r.get("rip")) and not C.jt(r.get("cinder")): pv.add_child(lbl("Kept, she joins with her links ripped out.", 17, VERD))
 				_spec_drawer(pv, FleetManifest.preview_ship(C, r["p"]["tpl"], C.jt(r.get("rip")), rows.slice(0, i).filter(func(x): return x["k"] == "add").size()), "prize:" + str(i) + ":" + str(r["p"]["tpl"]))   # issue 1449
-				var g = GridContainer.new(); g.columns = 3 if width >= 620 else 1; g.add_theme_constant_override("h_separation", px(6))
+				var allow_ransom: bool = r.get("allow_ransom", not is_ch)
+				var g = GridContainer.new(); g.columns = (3 if allow_ransom else 2) if width >= 620 else 1; g.add_theme_constant_override("h_separation", px(6))
 				var sm2 = (C.modName(r["o"]["strip"]["mod"]) + " + ") if C.jt(r["o"]["strip"]["mod"]) else ""
-				for opt in [["add", "Add", ("Joins at " + str(hp) + "% hull") if r["room"] else ("The Cinder Line opens from run 3" if C.jt(r.get("cinder")) else ("Your faction cannot field it" if r.get("gate") != null else "No command points left"))], ["strip", "Strip", sm2 + C.numstr(r["o"]["strip"]["cred"]) + " credits"], ["ransom", "Ransom", C.numstr(r["o"]["ransom"]) + " credits"]]:
+				var gate_msg: String = str(r["gate"]) if (is_ch and r.get("gate") != null) else "Your faction cannot field it"
+				var prize_opts := [
+					["add", "Add", ("Joins at " + str(hp) + "% hull") if r["room"] else ("The Cinder Line opens from run 3" if C.jt(r.get("cinder")) else (gate_msg if r.get("gate") != null else "No command points left"))],
+					["strip", "Harvest" if is_ch else "Strip", sm2 + C.numstr(r["o"]["strip"]["cred"]) + " " + C.hullWord()],
+				]
+				if allow_ransom:
+					prize_opts.append(["ransom", "Ransom", C.numstr(r["o"]["ransom"]) + " credits"])
+				for opt in prize_opts:
 					var b = choice(opt[1], opt[2], "prizeSet", str(i) + ":" + opt[0], acts, null, "", BONE2, r["k"] == opt[0])
 					if b != null:
 						b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2873,10 +2881,11 @@ func _modal(md: Dictionary) -> void:
 			var parts = []
 			if joins > 0: parts.append(str(joins) + " ship" + ("s join" if joins > 1 else " joins"))
 			if refits > 0: parts.append(str(refits) + " refit" + ("s" if refits > 1 else "") + " for the hold")
-			if cred > 0: parts.append("+" + C.numstr(cred) + " credits")
+			if cred > 0: parts.append("+" + C.numstr(cred) + " " + C.hullWord())
 			v.add_child(_plain("You get: " + (", ".join(PackedStringArray(parts)) if parts.size() > 0 else "Nothing") + ".", screen, "total", BONE2))
-			var ransom := Kit.disclosure(v, "Ransom details", screen, k)
-			Kit.append_text(ransom, "Owners pay less for each ship you sell back to them.", screen, "ransom", k)
+			if not is_ch:
+				var ransom := Kit.disclosure(v, "Ransom details", screen, k)
+				Kit.append_text(ransom, "Owners pay less for each ship you sell back to them.", screen, "ransom", k)
 			v.add_child(foot([fin("Confirm", "prizeConfirm", "", acts)]))
 		"mod":
 			h2.call("Recovered refits"); p.call("Choose one refit. Fit it now or keep it in the hold.")
@@ -2907,7 +2916,7 @@ func _modal(md: Dictionary) -> void:
 				add(v, choice(b["n"], detail, "takeBoon", i, acts, Color(C.PATRONS[duo[0]]["col"]) if C.jt(duo) else pc,
 					tag, EMBER if C.jt(duo) else Color(R0["col"]), false, fleet_line))
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts),
-				abtn("Decline: take " + C.numstr(d.get("declineCred", 0)) + " credits", "boonDecline", "", false, false, acts)]))
+				abtn("Decline: take " + C.numstr(d.get("declineCred", 0)) + " " + C.hullWord(), "boonDecline", "", false, false, acts)]))
 		"eatCore":
 			h2.call("The swarm hungers.")
 			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)

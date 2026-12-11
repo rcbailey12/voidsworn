@@ -194,7 +194,7 @@ static func nem_dossier(C) -> Array:
 		out.append(["text", "Riches: " + str(rc) + str(C.nemSay(" (" + ("no extra ships yet" if rc == 0 else str(rc) + " extra ship" + ("s" if rc > 1 else "") + " in his fleet") + ", each escape or ship he tows adds one)", N))])
 	if _jt(N.get("loot")) or _jt(N.get("held")):
 		var hs: Array = []
-		if _jt(N.get("loot")): hs.append(str(C.numstr(N["loot"])) + " of your credits")
+		if _jt(N.get("loot")): hs.append(str(C.numstr(N["loot"])) + " of your " + C.hullWord())
 		if _jt(N.get("held")): hs.append("the " + str(N["held"]["name"]))
 		out.append(["text", str(C.nemPr(N)["He"]) + " holds " + " and ".join(PackedStringArray(hs)) + ": it all comes back when " + str(C.nemPr(N)["he"]) + " dies."])
 	if beh.get("strike") == "duel" and _jt(N.get("honed")):
@@ -429,6 +429,6 @@ static func reward_label(C, rw) -> String:
 	if rw.get("k") == "boon" and C.PATRONS.has(rw.get("p")): return "Signal of " + str(C.PATRONS[rw["p"]]["short"])
 	match rw.get("k"):
 		"mod": return "Refit"
-		"cred": return "Credits"
+		"cred": return "Biomass" if C.RUN != null and C.RUN.get("fac") == "chorus" else "Credits"
 		"repair": return "Repairs"
 	return ""

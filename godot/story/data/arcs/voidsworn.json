@@ -32,10 +32,10 @@
           {
             "k": "sell",
             "l": "Sell the shard to the belt foundries",
-            "s": "+60 credits for repairs and hulls. The wardens strike your name from Vesper's honor roll.",
+            "s": "+100 credits for repairs and hulls. The wardens strike your name from Vesper's honor roll.",
             "out": "Foundry credits clear in ten minutes. From the airlock, the wardens scrub your hull code off the launch wall as you jump.",
             "r": {
-              "cred": 60
+              "cred": 100
             },
             "flag": "vs_sold",
             "fl": {
