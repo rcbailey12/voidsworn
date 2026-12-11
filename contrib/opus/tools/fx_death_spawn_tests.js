@@ -16,21 +16,37 @@ const fails = [];
 const ok = (cond, msg) => { if (!cond) fails.push(msg); };
 
 const deathPath = path.join(ROOT, 'godot/fx/fx_death.gd');
+const deathVfxPath = path.join(ROOT, 'godot/fx/fx_death_vfx.gd');
 const corePath = path.join(ROOT, 'godot/fx/layers/core.gd');
+const meridianPath = path.join(ROOT, 'godot/fx/layers/meridian.gd');
 const checkPath = path.join(ROOT, 'godot/fx/test/death_spawn_check.gd');
 ok(fs.existsSync(deathPath), 'missing godot/fx/fx_death.gd');
+ok(fs.existsSync(deathVfxPath), 'missing godot/fx/fx_death_vfx.gd');
 ok(fs.existsSync(corePath), 'missing godot/fx/layers/core.gd');
+ok(fs.existsSync(meridianPath), 'missing godot/fx/layers/meridian.gd');
 ok(fs.existsSync(checkPath), 'missing godot/fx/test/death_spawn_check.gd');
 const src = fs.existsSync(deathPath) ? fs.readFileSync(deathPath, 'utf8') : '';
+const deathVfx = fs.existsSync(deathVfxPath) ? fs.readFileSync(deathVfxPath, 'utf8') : '';
 const core = fs.existsSync(corePath) ? fs.readFileSync(corePath, 'utf8') : '';
+const meridian = fs.existsSync(meridianPath) ? fs.readFileSync(meridianPath, 'utf8') : '';
 
 function body(script, name) {
   return (script.split(`\nstatic func ${name}(`)[1] || '').split(/\r?\n\S/)[0];
 }
 
 const flash = body(src, '_core_flash_inner');
-ok(/flipbook\(fx, p,[^\r\n]*"flash"[^\r\n]*band, src, false, true, frame/.test(flash), 'the authored flash does not pass its ship and frame');
+ok(/DEATH_VFX\.emit_sunward_seam_blast\(fx, src,[^\r\n]*band, 1\.0, soft, frame/.test(flash),
+   'the authored Sunward flash does not pass its ship and frame');
+ok(/MERIDIAN\.split\(fx, src,[^\r\n]*soft, frame/.test(flash)
+   && /DEATH_VFX\.emit_meridian_blast\(fx, s,[^\r\n]*soft, frame/.test(body(meridian, 'split')),
+   'the authored Meridian split blast does not pass its ship and frame');
 ok(/core\.death_body\(fx, src,[^\r\n]*band, soft, frame/.test(flash), 'the shared death flash does not pass its ship and frame');
+ok(/_spawn_card\(fx, src,[\s\S]*frame,/.test(body(deathVfx, 'emit_sunward_seam_blast'))
+   && /_spawn_card\(fx, src,[\s\S]*frame,/.test(body(deathVfx, 'emit_meridian_blast'))
+   && /_spawn_card\(fx, src,[\s\S]*frame,/.test(body(deathVfx, 'emit_chorus_rupture'))
+   && /_spawn_card\(fx, src,[\s\S]*frame,/.test(body(deathVfx, 'emit_chorus_ichor'))
+   && /if is_instance_valid\(src\):\s*\r?\n\s*fx\.record_spawn\(src, p, false, frame\)/.test(body(deathVfx, '_spawn_card')),
+   'Stage 2 death VFX emitters do not record their picture and source frame');
 const flipbook = body(src, 'flipbook');
 ok(/const VENT_ROOT_FRAC := 0\.40/.test(src), 'the remaining flipbook vent no longer uses its measured root');
 ok(/fx\.record_spawn\(src, mi\.get_meta\("gas_root"\), false, frame\)/.test(flipbook)
