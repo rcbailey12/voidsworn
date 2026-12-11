@@ -681,8 +681,8 @@ void fragment() {
 				// Meridian Directorate: crisp rectangular/slotted naval drive bell, cool blue-white core -> pale cyan lip.
 				vec2 half_box = asp >= 1.0 ? vec2(0.62, 0.62 / asp) : vec2(0.62 * asp, 0.62);
 				float box_d = length(max(abs(p) - half_box, vec2(0.0)));
-				float slot_mask = smoothstep(0.24, 0.04, box_d);
-				float lip_band = smoothstep(0.24, 0.08, box_d) * smoothstep(0.0, 0.14, box_d) * body;
+				float slot_mask = (1.0 - smoothstep(0.04, 0.24, box_d));
+				float lip_band = (1.0 - smoothstep(0.08, 0.24, box_d)) * smoothstep(0.0, 0.14, box_d) * body;
 				vec3 core_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (lip_band * 0.72 + liner_heat * mix(0.80, 1.25, throat_burn)) + hot_col * (core_heat * mix(1.05, 1.95, throat_burn));
 				alpha = clamp(slot_mask * body * 0.24 * (1.0 - throat_burn * 0.45), 0.0, 0.32);
 				base = throat_base;
@@ -711,7 +711,7 @@ void fragment() {
 				add = optic_lit * I * fl;
 			} else if (ts == 5) {
 				// Eclipse: dark monolithic shade disc ringed by pure violet corona only (R372: zero orange, zero green).
-				float shade_disc = smoothstep(0.56, 0.42, r) * body;
+				float shade_disc = (1.0 - smoothstep(0.42, 0.56, r)) * body;
 				float ed = (r - 0.64) / 0.11;
 				float ec_ring = exp(-(ed * ed)) * body;
 				float id = (r - 0.52) / 0.08;

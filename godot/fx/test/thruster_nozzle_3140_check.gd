@@ -1364,19 +1364,30 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	fx.remove_ship("eclipse_ember_r372")
 	(ec_rec["body"] as Node).free()
 
-	# Blocker #3 regression (RULEBOOK 6.9a): every throat_mode style must be 100% authored-atlas gated with zero non-zero procedural ring floor.
+	# Blocker #3 + Run 2 SPIR-V regression (RULEBOOK 6.9a / SmoothStep edge0 < edge1): every throat_mode style must be
+	# 100% authored-atlas gated with zero non-zero procedural floor, zero negative-base pow, and strictly ascending smoothstep edges.
 	var tm_idx := SH.SPRITE.find("if (throat_mode > 0.5)")
 	var tm_end := SH.SPRITE.find("} else if (k == 5)", tm_idx)
 	var tm_src := SH.SPRITE.substr(tm_idx, tm_end - tm_idx) if (tm_idx >= 0 and tm_end > tm_idx) else ""
+	var ss_re := RegEx.new()
+	ss_re.compile("smoothstep\\(\\s*([-+]?[0-9]*\\.?[0-9]+)\\s*,\\s*([-+]?[0-9]*\\.?[0-9]+)\\s*,")
+	var ss_matches := ss_re.search_all(tm_src)
+	var ss_ascending := ss_matches.size() >= 5
+	for sm in ss_matches:
+		if float(sm.get_string(1)) >= float(sm.get_string(2)):
+			ss_ascending = false
+			break
 	_check(not tm_src.is_empty()
 		and not tm_src.contains("(0.45 +") and not tm_src.contains("(0.52 +") and not tm_src.contains("(0.35 +")
 		and not tm_src.contains("pow((r -")
+		and ss_ascending
+		and tm_src.contains("float slot_mask = (1.0 - smoothstep(0.04, 0.24, box_d));")
+		and tm_src.contains("float lip_band = (1.0 - smoothstep(0.08, 0.24, box_d)) * smoothstep(0.0, 0.14, box_d) * body;")
 		and tm_src.contains("float focus_ring = exp(-(fd * fd)) * body;")
-		and tm_src.contains("float shade_disc = smoothstep(0.56, 0.42, r) * body;")
+		and tm_src.contains("float shade_disc = (1.0 - smoothstep(0.42, 0.56, r)) * body;")
 		and tm_src.contains("float ec_ring = exp(-(ed * ed)) * body;")
-		and tm_src.contains("float inner_lip = exp(-(id * id)) * liner_heat;")
-		and tm_src.contains("float lip_band = smoothstep(0.24, 0.08, box_d) * smoothstep(0.0, 0.14, box_d) * body;"),
-		"SH.SPRITE throat_mode styles 0..5 are 100% authored-atlas gated with zero procedural floor and zero negative-base pow (RULEBOOK 6.9a / issue 2092)")
+		and tm_src.contains("float inner_lip = exp(-(id * id)) * liner_heat;"),
+		"SH.SPRITE throat_mode styles 0..5 are 100%% atlas-gated with zero procedural floor, zero negative-base pow, and %d strictly ascending smoothstep(low, high) calls" % ss_matches.size())
 
 	# 4. Chorus zero-metal organic profile guard.
 	var ch_tp := TP.throat_palette("chorus")
