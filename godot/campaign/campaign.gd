@@ -3681,7 +3681,7 @@ func applyOutcome(r) -> Array:
 			var s = newShip(tp, r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
-			_add_currency(float(z0(r.get("cost")))); out.append("You donâ€™t have the command points to add this ship." + ((" Your biomass is returned." if _is_chorus() else " Your credits are returned.") if float(z0(r.get("cost"))) > 0 else ""))
+			_add_currency(float(z0(r.get("cost")))); out.append("You don’t have the command points to add this ship." + ((" Your biomass is returned." if _is_chorus() else " Your credits are returned.") if float(z0(r.get("cost"))) > 0 else ""))
 	var upgraded_uid = null   # R1 (TXT-2, Codex PR #1): the shipwright's repair goes to the next most damaged ship, not back to the one he upgraded
 	if jt(r.get("upgradeOne")):
 		var s = ssort(RUN["fleet"].duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))[0]
@@ -3699,7 +3699,7 @@ func applyOutcome(r) -> Array:
 			out.append("Luck holds. Every ship repairs 30% of its hull.")
 		else: out.append("Nothing answers except static across the empty berth.")
 	if jt(r.get("mod")):
-		var m = randomModule(); RUN["inventory"].append(m); out.append("Found: " + modName(m) + ". Itâ€™s in the hold.")
+		var m = randomModule(); RUN["inventory"].append(m); out.append("Found: " + modName(m) + ". It’s in the hold.")
 	if jt(r.get("ambush")): RUN["ambush"] = true
 	# B4 outcome kinds: more currencies and the Nemesis
 	if jt(r.get("payMod")):
@@ -3731,7 +3731,7 @@ func applyOutcome(r) -> Array:
 		if srt.size() > 0:
 			var s = srt[0]; addXp(s, r["xpTop"]); out.append(str(s["cap"]["full_name"]) + " of the " + str(s["name"]) + " gains " + numstr(r["xpTop"]) + " experience.")
 	if jt(r.get("modId")) and MODULES.has(r["modId"]):
-		RUN["inventory"].append(r["modId"]); out.append("Found: " + modName(r["modId"]) + ". Itâ€™s in the hold.")
+		RUN["inventory"].append(r["modId"]); out.append("Found: " + modName(r["modId"]) + ". It’s in the hold.")
 	if jt(r.get("shipRaw")) and HULLS.has(r["shipRaw"]):
 		if fleetCP() + float(or_(HULLS[r["shipRaw"]].get("cp"), 1)) <= float(RUN["cpCap"]):
 			var s = newShip(r["shipRaw"], r.get("vet")); RUN["fleet"].append(s)
@@ -3742,7 +3742,7 @@ func applyOutcome(r) -> Array:
 		var cs = ssort(RUN["fleet"].filter(func(s): return jt(HULLS[s["tpl"]].get("hangar"))), func(a, b): return float(or_(HULLS[b["tpl"]].get("cp"), 1)) - float(or_(HULLS[a["tpl"]].get("cp"), 1)))
 		if cs.size() > 0:
 			var c = cs[0]; var got = wingPerkGrant(c)
-			out.append((ship_with_article(c["name"], true) + "â€™s wings gain a veteran perk: " + str(WING_PERKS[got]["n"]) + ".") if got != null else (ship_with_article(c["name"], true) + "â€™s wings already hold every perk they can."))
+			out.append((ship_with_article(c["name"], true) + "’s wings gain a veteran perk: " + str(WING_PERKS[got]["n"]) + ".") if got != null else (ship_with_article(c["name"], true) + "’s wings already hold every perk they can."))
 	if jt(r.get("nemIntel")):
 		var w = nemReveal()
 		var entry = BattleAPI.nem_entry(NEM_WEAK, w, nemRead()["fac"]) if w != null else null
