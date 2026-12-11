@@ -1228,6 +1228,49 @@ const GALAXY_WIDTH_MAX_DEG := 14.0
 const GALAXY_HERO_RADIUS_DEG := 10.0
 const GALAXY_VEIL_RADIUS_DEG := 12.0
 const NEBULA_HERO_RADIUS_DEG := 14.0
+# Issue 3635: approved 5-galaxy variety pack (p1_galaxy untouched; p2..p5 added).
+const GALAXY_PLATES: Array[String] = [
+	"p1_galaxy",
+	"p2_sombrero",
+	"p3_barred",
+	"p4_elliptical",
+	"p5_dwarf",
+]
+const GALAXY_COMPANION_ALIASES := {
+	"P2": "p2_sombrero",
+	"P3": "p3_barred",
+	"P4": "p4_elliptical",
+	"P5": "p5_dwarf",
+}
+
+
+static func is_galaxy_companion(companion: String) -> bool:
+	return companion == "P1" or GALAXY_PLATES.has(companion) or GALAXY_COMPANION_ALIASES.has(companion)
+
+
+static func galaxy_plate_for_seed(plate_seed: int, salt := "") -> String:
+	# Independent hash draw so choosing a galaxy plate never perturbs gameplay/campaign RNG
+	# or shifts existing landmark rolls in place_landmarks() / campaign_map_sky_composition().
+	var key := "%d|galaxy-plate-3635" % plate_seed if salt.is_empty() else "%d|%s|galaxy-plate-3635" % [plate_seed, salt]
+	return GALAXY_PLATES[posmod(hash(key), GALAXY_PLATES.size())]
+
+
+static func resolve_galaxy_plate(companion: String, explicit_plate: String, plate_seed: int, salt := "") -> String:
+	if not is_galaxy_companion(companion):
+		return ""
+	if GALAXY_PLATES.has(explicit_plate):
+		return explicit_plate
+	if GALAXY_PLATES.has(companion):
+		return companion
+	if GALAXY_COMPANION_ALIASES.has(companion):
+		return String(GALAXY_COMPANION_ALIASES[companion])
+	return galaxy_plate_for_seed(plate_seed, salt)
+
+
+static func galaxy_plate_path(plate_id: String, gal_res := 2048) -> String:
+	var res := gal_res if gal_res in [512, 1024, 2048] else 2048
+	var stem := plate_id if GALAXY_PLATES.has(plate_id) else GALAXY_PLATES[0]
+	return "res://world/sky/%s_%d.png" % [stem, res]
 
 
 static func _dir_from_az_el(az_deg: float, el_deg: float) -> Vector3:
@@ -1352,6 +1395,8 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 	var gal_half_w := deg_to_rad(gal_width_deg * 0.5)
 	var gal_aspect := clampf(float(preview.get("gal_aspect", 0.5)), 0.28, 0.82)
 	var gal_half_h := gal_half_w * gal_aspect
+	var explicit_plate := String(preview.get("galaxy_plate", ""))
+	var gal_plate := explicit_plate if GALAXY_PLATES.has(explicit_plate) else galaxy_plate_for_seed(battle_seed)
 	return {
 		"hs_world": hs_world,
 		"hs_dir": hs_sky,
@@ -1366,6 +1411,7 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		"gal_half_h": gal_half_h,
 		"gal_support": galaxy_support_radius(gal_half_w, gal_half_h),
 		"gal_roll_deg": rad_to_deg(gal_roll),
+		"gal_plate": gal_plate,
 		"bank_world": bank_world,
 		"bank_dir": (turn_inv * bank_world).normalized(),
 	}
@@ -1515,14 +1561,17 @@ static func campaign_map_sky_composition(sector_seed: int, stage: int, region: S
 	var map_plane_n := Vector4(plane_n.x, plane_n.y, plane_n.z, 0.0)
 
 	var companion := "P1"
+	var gal_plate := galaxy_plate_for_seed(sector_seed, "%d|%s|%d|map" % [st, region, layout_hash])
 	var gal_dir_world := (fwd + right * (nx * tan_x) + up * (ny * tan_y)).normalized()
 	if gal_mode == "omitted":
 		companion = ""
+		gal_plate = ""
 		# Park the unused galaxy/veil bearing behind the downward map camera cone (>100 deg from hs_dir) so preview_veil stays off-screen.
 		gal_dir_world = Vector3(-0.65, 0.60, -0.46).normalized()
 
 	return {
 		"companion": companion,
+		"gal_plate": gal_plate,
 		"gal_mode": gal_mode,
 		"slot_id": slot_id,
 		"gal_nx": nx,
