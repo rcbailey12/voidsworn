@@ -62,15 +62,31 @@ def _shader_types(mat) -> set[str]:
     return {n.bl_idname for n in mat.node_tree.nodes}
 
 
-def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
-    """Measure per-pixel Chorus acid yellow-green bile, red-blood, emerald, and dark-carapace shares.
+def _rgb_to_hsv_deg(r: np.ndarray, g: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized exact RGB [0, 1] -> HSV (hue_deg in [0, 360), sat in [0, 1], val in [0, 1])."""
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    df = mx - mn
+    sat = np.where(mx > 1e-6, df / np.maximum(mx, 1e-6), 0.0)
+    hue = np.zeros_like(mx)
+    nz = df > 1e-6
+    r_max = nz & (mx == r)
+    g_max = nz & ~r_max & (mx == g)
+    b_max = nz & ~r_max & ~g_max
+    hue[r_max] = 60.0 * (((g[r_max] - b[r_max]) / df[r_max]) % 6.0)
+    hue[g_max] = 60.0 * (((b[g_max] - r[g_max]) / df[g_max]) + 2.0)
+    hue[b_max] = 60.0 * (((r[b_max] - g[b_max]) / df[b_max]) + 4.0)
+    return hue % 360.0, sat, mx
 
-    Partitions all visible pixels (a > 0.08 and max(r, g, b) > 0.12) cleanly into dark_carapace
-    (demonstrably dark weathered warm olive-brown armor/horn/husk only) and non_carapace = vis & ~dark_carapace.
+
+def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
+    """Measure per-pixel Chorus acid yellow-green bile, red-blood, emerald, and dark-carapace shares via exact HSV.
+
+    Partitions all visible pixels (a > 0.08 and val > 0.12) into dark_carapace (strictly dark low-value
+    g >= b weathered olive-brown armor/horn/husk or dark charcoal only) and non_carapace = vis & ~dark_carapace.
     Uses non_carapace as the single denominator for bile_share, red_share, and emerald_share so NO bright
-    off-palette color (blue, off-target yellow, cyan, magenta, teal) can drop out of the denominator,
-    with zero luminance blind spot above 0.12 and strict disjointness between qual_bile, pure_emerald,
-    red_blood, and dark_carapace.
+    or off-palette color (pink, near-neutral yellow, spring-green, teal, blue, magenta) can drop out of the
+    denominator or spoof qualifying bile, with zero luminance blind spot above 0.12.
     """
     raw = np.asarray(rgba)
     if raw.ndim != 3 or raw.shape[2] != 4:
@@ -83,34 +99,41 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
     g = arr[:, :, 1]
     b = arr[:, :, 2]
     a = arr[:, :, 3]
-    mx = np.maximum(np.maximum(r, g), b)
-    rg = r / np.maximum(g, 1e-6)
+    hue, sat, val = _rgb_to_hsv_deg(r, g, b)
 
-    vis = (a > 0.08) & (mx > 0.12)
+    vis = (a > 0.08) & (val > 0.12)
     n_vis = int(vis.sum())
     if n_vis == 0:
         raise AssertionError(f"{label}: no visible pixels above alpha/dark floor")
 
-    red_blood = vis & (r > 0.12) & (r >= b) & (r > g * 1.35)
-    pure_emerald = vis & (g > 0.12) & (g >= b) & (r < g * 0.42)
+    # Exact disjoint HSV hue arcs across the full visible range (val > 0.12):
+    # - red_blood: crimson/red/maroon/pink (hue < 24 or >= 325 deg, sat >= 0.25)
+    # - pure_emerald: forest green, pure emerald, spring-green, green-blue teal (96 < hue <= 175 deg, sat >= 0.25)
+    # - dark_carapace: strictly dark weathered olive-brown (g >= b, val <= 0.46, hue in [24, 58] deg with muted
+    #   chroma sat <= 0.72 or very dark val <= 0.30) or very dark neutral charcoal (g >= b, val <= 0.28, sat <= 0.18)
+    # - qual_bile: authentic Chorus acid yellow-green (r > b, hue in [64, 96] deg, sat >= 0.28)
+    red_blood = vis & ((hue < 24.0) | (hue >= 325.0)) & (sat >= 0.25)
+    pure_emerald = vis & (hue > 96.0) & (hue <= 175.0) & (sat >= 0.25)
     dark_carapace = (
         vis
         & ~red_blood
         & ~pure_emerald
-        & (r >= g)
-        & (r <= g * 1.35)
-        & (b <= mx * 0.80)
-        & ((mx <= 0.32) | ((mx <= 0.58) & (b >= mx * 0.15)))
+        & (g >= b)
+        & (val <= 0.46)
+        & (
+            ((val <= 0.28) & (sat <= 0.18))
+            | ((hue >= 24.0) & (hue <= 58.0) & ((val <= 0.30) | (sat <= 0.72)))
+        )
     )
     non_carapace = vis & ~dark_carapace
     qual_bile = (
         non_carapace
         & ~pure_emerald
         & ~red_blood
-        & (g > r)
-        & (g > b * 1.4)
-        & (rg >= 0.42)
-        & (rg <= 0.92)
+        & (r > b)
+        & (hue >= 64.0)
+        & (hue <= 96.0)
+        & (sat >= 0.28)
     )
 
     n_dark = int(dark_carapace.sum())
@@ -143,12 +166,12 @@ def _validate_chorus_bile_pixels(
     max_red_share: float = 0.02,
     max_emerald_share: float = 0.02,
 ) -> dict:
-    """Validate visible Chorus bile pixels per pixel over non-carapace visible pixels.
+    """Validate visible Chorus bile pixels per pixel using exact HSV hue/sat/val over non-carapace pixels.
 
-    Rejects red-blood/venous hues (r > 0.12, r >= b, r > 1.35*g), pure emerald and green-blue teal
-    (g > 0.12, g >= b, r < 0.42*g), bright off-palette colors (blue, bright yellow, cyan, magenta),
-    synthetic red+green mixes, and near-neutral yellow (r/g > 0.92), while accepting authentic Chorus
-    acid yellow-green bile (g > r, g > 1.4*b, 0.42 <= r/g <= 0.92) paired with dark weathered carapace.
+    Rejects red-blood/pink (hue < 24 or >= 325 deg), pure emerald/forest/spring-green/teal (96 < hue <= 175 deg),
+    bright or mid-value off-palette colors (blue, pink, yellow, cyan, magenta), synthetic red+green mixes,
+    and near-neutral yellow (hue < 64 deg), while accepting authentic Chorus acid yellow-green bile
+    (r > b, hue in [64, 96] deg, sat >= 0.28) paired with dark weathered olive-brown carapace.
     """
     stats = _measure_chorus_bile_pixels(rgba, label)
     if stats["bile"] < min_bile_pixels:
@@ -169,8 +192,8 @@ def _validate_chorus_bile_pixels(
 
 
 def _check_chorus_pixel_hue_validator_unit():
-    """Unit-test _validate_chorus_bile_pixels against adversarial synthetic pixel arrays."""
-    valid_bile = (140, 190, 20)  # r/g = 0.737, authentic Chorus acid yellow-green bile
+    """Unit-test HSV _validate_chorus_bile_pixels against all adversarial synthetic fixtures and passing controls."""
+    valid_bile = (140, 190, 20)  # hue = 77.6 deg, sat = 0.895, authentic Chorus acid yellow-green bile
 
     def _solid(rgb, n=8):
         a = np.zeros((n, n, 4), dtype=np.uint8)
@@ -195,64 +218,83 @@ def _check_chorus_pixel_hue_validator_unit():
     # 1. Mixed red (100, 10, 0) + pure green (0, 150, 0) must be REJECTED (even though mean is yellow-green).
     _expect_reject(_mix((100, 10, 0), (0, 150, 0), 32), "synthetic_red_green_mix")
 
-    # 2. Nearly neutral yellow (99, 100, 0) must be REJECTED (r/g = 0.99 > 0.92).
+    # 2. Nearly neutral yellow (99, 100, 0) (hue 60.6 deg) and forest/emerald greens must be REJECTED.
     _expect_reject(_solid((99, 100, 0), 8), "synthetic_near_neutral_yellow")
-
-    # 3. Pure emerald green (0, 150, 0) and forest green (30, 100, 0) (r/g = 0.30 < 0.42) must be REJECTED.
     _expect_reject(_solid((0, 150, 0), 8), "synthetic_pure_emerald")
     _expect_reject(_solid((30, 100, 0), 8), "synthetic_forest_30_100_0")
 
-    # 4. 52 valid bile + 12 dim pure green (0, 38, 0) -> MUST FAIL emerald share (18.75% > 18%).
+    # 3. 52 valid bile + 12 dim pure green (0, 38, 0) (120 deg) -> MUST FAIL emerald share (18.75% > 18%).
     mix_em38 = _mix(valid_bile, (0, 38, 0), 12)
     em38_stats = _measure_chorus_bile_pixels(mix_em38, "synthetic_52_bile_12_emerald_38")
     if em38_stats["bile_share"] < 0.80 or em38_stats["emerald"] != 12 or em38_stats["emerald_share"] <= 0.18:
         raise AssertionError(f"unexpected mixed dim emerald fixture stats: {em38_stats}")
     _expect_reject(mix_em38, "synthetic_52_bile_12_emerald_38", "pure-emerald pixel share")
 
-    # 5. 52 valid bile + 12 dim red (38, 0, 0) -> MUST FAIL red share (18.75% > 18%).
+    # 4. 52 valid bile + 12 dim red (38, 0, 0) (0 deg) -> MUST FAIL red share (18.75% > 18%).
     mix_rd38 = _mix(valid_bile, (38, 0, 0), 12)
     rd38_stats = _measure_chorus_bile_pixels(mix_rd38, "synthetic_52_bile_12_red_38")
     if rd38_stats["bile_share"] < 0.80 or rd38_stats["red"] != 12 or rd38_stats["red_share"] <= 0.18:
         raise AssertionError(f"unexpected mixed dim red fixture stats: {rd38_stats}")
     _expect_reject(mix_rd38, "synthetic_52_bile_12_red_38", "red-blood pixel share")
 
-    # 6. Codex Run 4 regression: 52 valid bile + 12 green-blue teal (0, 100, 72) -> MUST FAIL emerald share (NOT bile).
+    # 5. Codex Run 4: 52 valid bile + 12 green-blue teal (0, 100, 72) (163 deg) -> MUST FAIL emerald share (NOT bile).
     mix_teal = _mix(valid_bile, (0, 100, 72), 12)
     teal_stats = _measure_chorus_bile_pixels(mix_teal, "synthetic_52_bile_12_teal_0_100_72")
     if teal_stats["bile"] != 52 or teal_stats["emerald"] != 12 or teal_stats["emerald_share"] <= 0.18:
         raise AssertionError(f"unexpected mixed teal fixture stats: {teal_stats}")
     _expect_reject(mix_teal, "synthetic_52_bile_12_teal_0_100_72", "pure-emerald pixel share")
 
-    # 7. Codex Run 4 regression: 52 valid bile + 12 low-red green (12, 38, 0) -> MUST FAIL emerald share (NOT bile).
+    # 6. Codex Run 4: 52 valid bile + 12 low-red green (12, 38, 0) (101 deg) -> MUST FAIL emerald share (NOT bile).
     mix_lowr = _mix(valid_bile, (12, 38, 0), 12)
     lowr_stats = _measure_chorus_bile_pixels(mix_lowr, "synthetic_52_bile_12_lowred_green_12_38_0")
     if lowr_stats["bile"] != 52 or lowr_stats["emerald"] != 12 or lowr_stats["emerald_share"] <= 0.18:
         raise AssertionError(f"unexpected mixed low-red green fixture stats: {lowr_stats}")
     _expect_reject(mix_lowr, "synthetic_52_bile_12_lowred_green_12_38_0", "pure-emerald pixel share")
 
-    # 8. Artoo + Codex Run 4 regression: 12 valid bile + 52 bright blue (25, 25, 255) -> MUST FAIL bile share (~18.75%).
+    # 7. Artoo + Codex Run 4: 12 valid bile + 52 bright blue (25, 25, 255) -> MUST FAIL bile share (18.75%).
     mix_blue = _mix((25, 25, 255), valid_bile, 12)
     blue_stats = _measure_chorus_bile_pixels(mix_blue, "synthetic_12_bile_52_blue")
     if blue_stats["dark_carapace"] != 0 or blue_stats["non_carapace"] != 64 or blue_stats["bile_share"] >= 0.20:
         raise AssertionError(f"unexpected bright-blue fixture stats: {blue_stats}")
     _expect_reject(mix_blue, "synthetic_12_bile_52_blue", "qualifying acid yellow-green bile share")
 
-    # 9. Artoo + Codex Run 4 regression: 12 valid bile + 52 bright off-target yellow (210, 200, 0) -> MUST FAIL bile share (~18.75%).
+    # 8. Artoo + Codex Run 4: 12 valid bile + 52 bright off-target yellow (210, 200, 0) -> MUST FAIL bile share (18.75%).
     mix_yel = _mix((210, 200, 0), valid_bile, 12)
     yel_stats = _measure_chorus_bile_pixels(mix_yel, "synthetic_12_bile_52_yellow")
     if yel_stats["dark_carapace"] != 0 or yel_stats["non_carapace"] != 64 or yel_stats["bile_share"] >= 0.20:
         raise AssertionError(f"unexpected bright-yellow fixture stats: {yel_stats}")
     _expect_reject(mix_yel, "synthetic_12_bile_52_yellow", "qualifying acid yellow-green bile share")
 
-    # 10. Valid passing fixtures: solid acid yellow-green bile + dark weathered carapace paired with valid bile.
+    # 9. Codex Run 5: 12 valid bile + 52 opaque pink (147, 110, 117) (hue 349 deg, b > g) -> MUST FAIL (dark_carapace == 0, bile_share == 18.75%).
+    mix_pink = _mix((147, 110, 117), valid_bile, 12)
+    pink_stats = _measure_chorus_bile_pixels(mix_pink, "synthetic_12_bile_52_pink_147_110_117")
+    if pink_stats["dark_carapace"] != 0 or pink_stats["non_carapace"] != 64 or abs(pink_stats["bile_share"] - 0.1875) > 1e-6:
+        raise AssertionError(f"unexpected pink fixture stats: {pink_stats}")
+    _expect_reject(mix_pink, "synthetic_12_bile_52_pink_147_110_117", "qualifying acid yellow-green bile share")
+
+    # 10. Codex Run 5: 12 valid bile + 52 opaque near-neutral yellow (147, 145, 23) (hue 59 deg, val 0.576) -> MUST FAIL (dark_carapace == 0, bile_share == 18.75%).
+    mix_nyel = _mix((147, 145, 23), valid_bile, 12)
+    nyel_stats = _measure_chorus_bile_pixels(mix_nyel, "synthetic_12_bile_52_yellow_147_145_23")
+    if nyel_stats["dark_carapace"] != 0 or nyel_stats["non_carapace"] != 64 or abs(nyel_stats["bile_share"] - 0.1875) > 1e-6:
+        raise AssertionError(f"unexpected olive-yellow fixture stats: {nyel_stats}")
+    _expect_reject(mix_nyel, "synthetic_12_bile_52_yellow_147_145_23", "qualifying acid yellow-green bile share")
+
+    # 11. Codex Run 5: 64 opaque spring-green (108, 255, 181) (hue 150 deg, b > r) -> MUST FAIL (bile_share == 0.0%).
+    sg = _solid((108, 255, 181), 8)
+    sg_stats = _measure_chorus_bile_pixels(sg, "synthetic_spring_green_108_255_181")
+    if sg_stats["bile"] != 0 or sg_stats["bile_share"] != 0.0 or sg_stats["emerald_share"] != 1.0:
+        raise AssertionError(f"unexpected spring-green fixture stats: {sg_stats}")
+    _expect_reject(sg, "synthetic_spring_green_108_255_181")
+
+    # 12. Valid passing controls: solid acid yellow-green bile + dark weathered carapace paired with valid bile.
     s_acid = _validate_chorus_bile_pixels(_solid(valid_bile, 8), "synthetic_acid_140_190_20")
     s_bile = _validate_chorus_bile_pixels(_solid((65, 100, 15), 8), "synthetic_bile_65_100_15")
     if s_acid["bile_share"] != 1.0 or s_bile["bile_share"] != 1.0:
         raise AssertionError(f"unexpected accepted solid bile stats: {s_acid}, {s_bile}")
 
     mix_valid = _solid(valid_bile, 8).reshape(-1, 4)
-    mix_valid[:16, :3] = (52, 46, 6)    # shadowed dark weathered olive-brown carapace
-    mix_valid[16:32, :3] = (96, 84, 34) # lit weathered olive-brown carapace
+    mix_valid[:16, :3] = (52, 46, 6)    # shadowed dark weathered olive-brown carapace (val 0.204, hue 52 deg)
+    mix_valid[16:32, :3] = (96, 84, 34) # lit weathered olive-brown carapace (val 0.376, hue 48 deg, sat 0.646)
     mix_valid = mix_valid.reshape(8, 8, 4)
     s_mix = _validate_chorus_bile_pixels(mix_valid, "synthetic_dark_carapace_plus_bile")
     if s_mix["dark_carapace"] != 32 or s_mix["non_carapace"] != 32 or s_mix["bile_share"] != 1.0:
@@ -368,6 +410,8 @@ def _check_scenes_and_shaders_in_cwd():
                 raise AssertionError(f"{label}: light {lo.name} is red-dominant ({r:.2f}, {g:.2f}, {b:.2f})")
         for mat in ctx["materials"]:
             if any(tok in mat.name for tok in ("chitin", "horn_rib", "membrane", "husk")):
+                if not (mat.use_nodes and mat.node_tree is not None):
+                    raise AssertionError(f"{label}: dark carapace/horn material {mat.name} missing shader node tree")
                 for n in mat.node_tree.nodes:
                     if n.bl_idname == "ShaderNodeValToRGB":
                         for el in n.color_ramp.elements:
@@ -541,7 +585,7 @@ def check_fast_cpu_sanity_renders():
                     be = _validate_chorus_bile_pixels(
                         arr_e,
                         f"{asset_key} f{extra_i:02d}",
-                        min_bile_share=0.80 if extra_i == 0 else 0.70,
+                        min_bile_share=0.80 if extra_i == 0 else 0.60,
                     )
                     print(
                         f"BILE_PIXELS {asset_key} f{extra_i:02d}: bile={be['bile']}/{be['non_carapace']} ({be['bile_share']*100:.1f}%) "
