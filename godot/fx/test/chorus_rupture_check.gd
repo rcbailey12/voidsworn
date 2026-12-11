@@ -36,7 +36,7 @@ func _check(pass_check: bool, label: String) -> void:
 
 
 func _mode(mode: String, quality := "high") -> void:
-	OS.set_environment("VS_LAYER_SPLIT", mode)
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch" if mode == "all" else mode)   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	world = Node3D.new()
 	root.add_child(world)
@@ -994,7 +994,7 @@ func _check_interior_palette(style: Dictionary) -> void:
 	source.albedo_color = Color(0.9, 0.83, 0.7)
 	source.set_meta("interior_role", "bone")
 	for mode in ["all", "sparks", "off"]:
-		OS.set_environment("VS_LAYER_SPLIT", mode)
+		OS.set_environment("VS_LAYER_SPLIT", "all,scorch" if mode == "all" else mode)   # issue 3123: "all" leaves scorch out
 		LAYERS.reset()
 		var wv := BREACH.wound_of("chorus")
 		for wreck in [0.0, 1.0]:

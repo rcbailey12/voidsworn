@@ -8,6 +8,7 @@ extends RefCounted
 # fx/test/weapon_layer_atlas_check.gd fails while any recipe kind has no packed atlas.
 
 const FXW := preload("res://fx/fx_weapons.gd")
+const FX_LAYERS := preload("res://fx/fx_layers.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DIR := "res://fx/atlases/weapons/"
 const WW := preload("res://fx/weapon_weight.gd")
@@ -31,6 +32,64 @@ static func size(fx, hd := {}, force := -1.0) -> float:
 # The round carries its shot's force and visual pulse through to the pictures drawn later in flight.
 static func flight_size(fx, shot: Dictionary) -> float:
 	return size(fx, {}, float(shot["force"])) * float(shot["layer_pulse"])
+
+
+# Issue 3123 / 3130: warm weapon layer atlases in the background during battle warm-up so no piece stalls mid-fight.
+static func warm_paths() -> Array:
+	var out: Array = []
+	for kind in DirAccess.get_directories_at(DIR):
+		var parts: PackedStringArray = kind.split("_")
+		if parts.size() < 3 or parts[0] != "lw" or not FX_LAYERS.on(parts[1]) or not has(kind):
+			continue
+		for ch in ["color", "flow", "thickness"]:
+			var path: String = FXW.WATLAS_DIR + kind + "/" + kind + "_" + ch + ".png"
+			if ResourceLoader.exists(path):
+				out.append(path)
+	return out
+
+
+static var _pending: Array = []   # not GPU: threaded atlas path strings
+
+
+static func warm_request(fx) -> int:
+	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
+	var asked := 0
+	for path in warm_paths():
+		if textures.get(path) is Texture2D or path in _pending:
+			continue
+		if ResourceLoader.load_threaded_request(path) == OK:
+			_pending.append(path)
+			asked += 1
+	return asked
+
+
+static func warm_collect(fx) -> int:
+	return _take(fx, true)
+
+
+static func warm_settle(fx) -> int:
+	return _take(fx, false)
+
+
+static func _take(fx, wait: bool) -> int:
+	var textures: Dictionary = fx.dstate.get("weapon_atlases", {}) if fx != null else {}
+	var took := 0
+	for path in _pending.duplicate():
+		if not wait and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		var tex = ResourceLoader.load_threaded_get(path)
+		_pending.erase(path)
+		if fx != null and tex is Texture2D and not (textures.get(path) is Texture2D):
+			textures[path] = tex
+			took += 1
+	if fx != null:
+		fx.dstate["weapon_atlases"] = textures
+	return took
+
+
+static func clear_static() -> void:
+	_take(null, true)
+	_pending.clear()
 
 
 static func has(kind: String) -> bool:
@@ -86,6 +145,37 @@ static func fit_row(fx, p: Vector3, size: float, floor_kind: int, row_px: float)
 # as today's heat ring does (fx_weapons._heat_spot, parented to the ship's damage root). Its own quad, not a pooled
 # picture (a pooled node must stay under fx), shaded exactly as fx_weapons._weapon_gas shades a piece. Skipped when the
 # ship is dead or gone by the time it starts, like today's guard; freed with the ship if the ship goes first.
+# Issue 3123 (issue 1558 item 10, fx_audit_1558_check): reuse a bounded ring of wound nodes per hull and kind.
+const ATTACHED_RING := 16
+
+
+static func _attached_node(fx, src, kind: String) -> MeshInstance3D:
+	var rings: Dictionary = fx.dstate.get("lw_attached", {})
+	var key := "%s|%s" % [str(src.id), kind]
+	var ring: Array = (rings.get(key, []) as Array).filter(func(n): return is_instance_valid(n) and n.get_parent() == src._dmg_root)
+	var mi: MeshInstance3D = null
+	for n in ring:
+		if not n.visible:
+			mi = n
+			break
+	if mi == null and ring.size() >= ATTACHED_RING:
+		mi = ring[0]
+	if mi != null:
+		ring.erase(mi)
+	else:
+		mi = MeshInstance3D.new()
+		mi.name = "fx_weapon_" + kind
+		mi.set_meta("lw_kind", kind)
+		mi.mesh = fx.pictures().quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = FXW._weapon_gas_material(fx, kind)
+		src._dmg_root.add_child(mi)
+	ring.append(mi)
+	rings[key] = ring
+	fx.dstate["lw_attached"] = rings
+	return mi
+
+
 static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
 		strength := 1.0, opacity := 1.0, directional := 1.0, px := 0.0) -> bool:
 	if src == null or src.get("_dmg_root") == null:
@@ -104,12 +194,10 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		if src.dead or src.gone or not is_instance_valid(src._dmg_root):
 			return
 		var now_axis: Vector3 = (src._dmg_root.global_transform.basis * la).normalized() if src._dmg_root.is_inside_tree() else axis
-		var mi := MeshInstance3D.new()
-		mi.name = "fx_weapon_" + kind
-		mi.mesh = fx.pictures().quad
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mi := _attached_node(fx, src, kind)
 		mi.extra_cull_margin = size * 3.0
-		var m: ShaderMaterial = FXW._weapon_gas_material(fx, kind)
+		mi.set_meta("lw_born", T)
+		var m := mi.material_override as ShaderMaterial
 		m.set_shader_parameter("born", T)
 		m.set_shader_parameter("lifetime", life)
 		m.set_shader_parameter("extent", size * fx.unit)
@@ -126,14 +214,13 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		m.set_shader_parameter("soft_flash", 0.0)
 		m.set_shader_parameter("calm_intensity", 0.0)
 		m.set_shader_parameter("fade_soft_opacity", false)
-		mi.material_override = m
-		src._dmg_root.add_child(mi)
 		mi.position = lp
+		mi.visible = true
 		var ref := weakref(mi)
 		fx.later(T + life + 0.1, func l_wgas_attached_end() -> void:
 			var node = ref.get_ref()
-			if is_instance_valid(node):
-				node.queue_free()
+			if is_instance_valid(node) and float(node.get_meta("lw_born", -1.0)) == T:
+				node.visible = false
 		)
 	)
 	return true

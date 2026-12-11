@@ -192,7 +192,7 @@ func _run() -> void:
 
 
 func _check_rupture_fallback(fx, s, t: float) -> void:
-	OS.set_environment("VS_LAYER_SPLIT", "all")
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	var h = s.hull
 	if h.flank_sacs.is_empty():

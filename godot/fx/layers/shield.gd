@@ -214,11 +214,20 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 			axis = (n + along.normalized() * lean).normalized()
 	# book.draw sets the quad centre size * 0.42 along the axis; put the tree's root (the tile centre) on the contact
 	var at := centre - axis * size * 0.42
-	# Codex on PR 2461: one footprint. At the pixel floor the lit tree (its measured share of the quad, with the quad's 1.45
-	# growth) is exactly the booked row, so nothing lit reaches past the booking; refused or under Reduce Flashing it draws
-	# as the soft lift (BOOK.draw_flash)
-	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 0.85 if torp else 1.6, 13,
-		floor_px(spec, row_px), Tg, not torp, hero, row_px)
+	# Issue 3130: shade shield crackle arcs through the additive emissive shader instead of blend_mix smoke wash,
+	# keeping the shield hex/ripple pattern and forked arcs sharp without a flat white contact disc while honoring
+	# exact RULEBOOK 6.2 flash booking (same centre, footprint, pixel floor and calm softening).
+	var row_floor: float = SH.flash_sprite_floor(13, row_px)
+	var booked: bool = fx.flash_at(at + axis * size * 0.42, T, size / FXW.BURST_PX_K, row_floor, float(spec["alife"]), not torp, hero)
+	var strength: float = 0.72 if torp else 1.15
+	var life: float = float(spec["alife"])
+	if not booked:
+		strength = FXW.FLASH_LIFT_POWER if fx.flash_lift else minf(strength, FXW.SOFT_FLASH_POWER)
+		life = maxf(life, 1.2 if fx.flash_lift else 0.4)
+	var soft: bool = not booked or fx.reduce_flashing
+	draw_emissive(fx, String(spec["kind"]), at, axis, T, size, life, col, strength, Vector3.ZERO, 1.0, 1.0,
+		floor_px(spec, row_px), Tg, 1.0 if soft else 0.0)
+	return booked
 
 
 # The drawing pixel floor whose lit tree fits the booked row on screen. The counter books whole pixels

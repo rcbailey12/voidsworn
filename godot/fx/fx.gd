@@ -9,6 +9,7 @@ extends Node3D
 const BREACH := preload("res://fx/fx_breach.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
+const LW_BOOK := preload("res://fx/layers/book.gd")   # issue 3123 / 3130: weapon layer atlas warm-up
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -397,6 +398,7 @@ func release(wait := true) -> void:
 	closed = true
 	cut_abort.cancel()
 	attach_report(true)
+	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
 	_end_dim()
 	var tids: Array = []
 	var keep: Array = []
@@ -572,7 +574,7 @@ func reset_encounter() -> void:
 const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial",
-	"body_plate_materials", "missing_volley_ships"]   # plate materials hold the last battle's hull textures
+	"body_plate_materials", "missing_volley_ships", "w2_rounds", "w2_beams", "w2_petals"]   # plate materials hold the last battle's hull textures
 
 
 # The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
@@ -727,6 +729,7 @@ static func clear_static() -> void:
 		drain_retired()
 	_live_ids.clear()
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
+	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit
 
 
 func setup(opts := {}) -> void:
@@ -858,6 +861,9 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 		m.set_shader_parameter("kit_tail", load("res://fx/textures/hot_tail.png"))
 	if code.contains("uniform sampler2D kit_flake"):
 		m.set_shader_parameter("kit_flake", load("res://fx/textures/lit_flake.png"))
+	# Issue 3130: authored pure-CPU Blender 4-channel weapon flow texture (braided cores, sheaths, wakes, shimmer)
+	if code.contains("uniform sampler2D w2_flow"):
+		m.set_shader_parameter("w2_flow", load("res://fx/textures/w2_weapon_flow.png"))
 	# Issue 3140 (RULEBOOK 6.9a): authored RTX 5080 Cycles/Mantaflow atlases for Sunward furnace throat & cruise plume.
 	if code.contains("uniform sampler2D throat_atlas"):
 		m.set_shader_parameter("throat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
@@ -1372,12 +1378,13 @@ func hit_fragment(p: Vector3, t: float, life: float, vel: Vector3, size: float, 
 	(pools["plate"] as FRAGMENTS.Pool).emit(particle, finish)
 
 
-func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, strength: float) -> void:
+func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, strength: float, axis := Vector3.UP) -> void:
 	if not pools.has("dst"):
 		return
 	if not director.lens_ok(p):   # issue 3063: no heat distortion away from the key shot once the background thins
 		return
-	(pools["dst"] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(0, 1, 0, life), Vector4(1, 1, 1, 1),
+	var ax := axis.normalized() if axis.length_squared() > 1e-6 else Vector3.UP
+	(pools["dst"] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(ax.x, ax.y, ax.z, life), Vector4(1, 1, 1, 1),
 		Vector4(s0 * unit, s1 * unit, kind, strength), Vector4.ZERO))
 
 
@@ -3031,6 +3038,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return
 	_warm_hull_adapters()
+	LW_BOOK.warm_request(self)   # issue 3123: load weapon layer atlases in background during warm-up
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -3123,6 +3131,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 	mats.append_array(shared_core.warm_mats(self))
 	mats.append_array(shared_debris.warm_mats(self))
+	LW_BOOK.warm_collect(self)   # issue 3123: every weapon layer atlas is cached before the first shot
+	WEAP.warm_w2_meshes(self, tmp)   # issue 3130: warm 3D beam tube, muzzle petals, and W2 mesh round GLBs
 	if quality != "low":
 		mats.append_array(combat_vfx.warm_mats(self))
 	for lname in FX_LAYERS.LAYERS:

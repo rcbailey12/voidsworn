@@ -270,8 +270,10 @@ func _ram_kill() -> void:
 
 func _live_wgas(fx: RecordFX, kind: String) -> MeshInstance3D:
 	for node in fx.get_children():
-		if node is MeshInstance3D and node.visible and node.get_meta("pic_key", "") == "wgas|" + kind:
-			return node
+		if node is MeshInstance3D and node.visible:
+			var pk := String(node.get_meta("pic_key", ""))
+			if pk == "wgas|" + kind or pk == "wgas_add|" + kind:
+				return node
 	return null
 
 
@@ -424,8 +426,25 @@ func _ordnance_impact_ladder() -> void:
 	_check(widths[0] < widths[1] and widths[1] < widths[2], "rocket < torpedo < star hull flash widths: %s" % [widths])
 
 
+# Issue 3123 / 3130: with nothing set the game draws the weapon layers (R485); "off" is the control arm.
+func _switch_default() -> void:
+	var cases := [["", LAYERS.DEFAULT], ["off", []], ["none", []], ["weapons", LAYERS.DEFAULT],
+		["weapons,sparks", ["sparks"] + LAYERS.DEFAULT], ["all", LAYERS.LAYERS.filter(func(l): return l != "scorch")], ["all,scorch", LAYERS.LAYERS], ["muzzle,impact", ["muzzle", "impact"]]]
+	for c in cases:
+		OS.set_environment("VS_LAYER_SPLIT", c[0])
+		LAYERS.reset()
+		var got: Array = LAYERS.resolved()
+		_check(got == c[1], "VS_LAYER_SPLIT=%s resolves to %s (got %s)" % [c[0] if c[0] != "" else "<unset>", c[1], got])
+	var opt_in := ["flash", "core", "debris", "smoke", "sparks", "scorch"]
+	_check(opt_in.all(func(l): return not LAYERS.DEFAULT.has(l)), "the 2419 death and hit layers (scorch too) stay opt-in")
+	OS.set_environment("VS_LAYER_SPLIT", "")
+	LAYERS.reset()
+	_check(not LAYERS.on("scorch") and LAYERS.mod("scorch") == null, "unset leaves the scorch layer off and unloaded")
+
+
 func _run() -> void:
 	var old := OS.get_environment("VS_LAYER_SPLIT")
+	_switch_default()
 	OS.set_environment("VS_LAYER_SPLIT", "off")
 	LAYERS.reset()
 	_bolts()
@@ -441,6 +460,10 @@ func _run() -> void:
 	_wave_two()
 	_star_impact(true)
 	_ordnance_impact_ladder()
+	OS.set_environment("VS_LAYER_SPLIT", "")
+	LAYERS.reset()
+	_wave_two()
+	_star_impact(true)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PASS shared weapon layers" if failures == 0 else "FAIL shared weapon layers: %d" % failures)
