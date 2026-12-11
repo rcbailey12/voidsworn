@@ -54,12 +54,23 @@ static var _pending: Array = []   # not GPU: threaded atlas path strings
 static func warm_request(fx) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
 	var asked := 0
+	# Issue 3212: Godot's headless dummy renderer uses non-thread-safe TextureStorage RID_Owner tables
+	# (texture_2d_initialize: Parameter "t" is null). Load synchronously on the main thread headless
+	# while keeping threaded background prefetch on real windowed GPUs.
+	var headless := DisplayServer.get_name() == "headless"
 	for path in warm_paths():
 		if textures.get(path) is Texture2D or path in _pending:
 			continue
-		if ResourceLoader.load_threaded_request(path) == OK:
+		if headless:
+			var tex = ResourceLoader.load(path)
+			if tex is Texture2D:
+				textures[path] = tex
+				asked += 1
+		elif ResourceLoader.load_threaded_request(path) == OK:
 			_pending.append(path)
 			asked += 1
+	if headless:
+		fx.dstate["weapon_atlases"] = textures
 	return asked
 
 

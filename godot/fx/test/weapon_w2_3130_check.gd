@@ -17,6 +17,23 @@ const POOLS := preload("res://fx/fx_pool.gd")
 var failures := 0
 
 
+class ErrWatch extends Logger:
+	var errors: Array[String] = []
+	var _mutex := Mutex.new()
+
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _script_backtraces: Array) -> void:
+		if error_type == Logger.ERROR_TYPE_WARNING:
+			return
+		var msg := "%s (%s:%d) %s" % [rationale if rationale != "" else code, file.get_file(), line, function]
+		_mutex.lock()
+		errors.append(msg)
+		_mutex.unlock()
+
+	func _log_message(_message: String, _error: bool) -> void:
+		pass
+
+
 func _init() -> void:
 	GUARD.arm(self, "weapon_w2_3130_check")
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
@@ -160,7 +177,52 @@ func _check_glb_assets_and_constraints() -> void:
 		"munition_kits() preserves torpedo kits cleanly without picking up rounds/ bodies")
 
 
+func _check_shader_gating_and_safety() -> void:
+	# Issue 3130 audit regression guard: zero ungated additive floors when authored flow sample is zero,
+	# strictly ascending smoothstep(edge0, edge1, x), zero raw pow(), and safe length-guarded DISTORT normalization.
+	var k13: String = SH.SPRITE.get_slice("} else if (k == 13) {", 1).get_slice("} else if (k == 14) {", 0)
+	var streak_w2: String = SH.STREAK.get_slice("} else if (k >= 9 && k <= 12) {", 1).get_slice("} else {", 0)
+	var distort_frag: String = SH.DISTORT.get_slice("void fragment()", 1)
+	var floor_re := RegEx.create_from_string("0\\.\\d+\\s*\\+\\s*[\\d.]+\\s*\\*\\s*(?:braid|conv|wf\\.[rgba]|swirl)")
+	var cover_floor_re := RegEx.create_from_string("cover\\s*=\\s*0\\.\\d+\\s*\\*\\s*cyl")
+	var raw_pow_re := RegEx.create_from_string("\\bpow\\s*\\(")
+	var ss_re := RegEx.create_from_string("smoothstep\\s*\\(\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)\\s*,")
+	var blocks := {
+		"W2_BEAM_TUBE": SH.W2_BEAM_TUBE.get_slice("void vertex()", 1),
+		"W2_MUZZLE_PETALS": SH.W2_MUZZLE_PETALS.get_slice("void vertex()", 1),
+		"DISTORT": distort_frag,
+		"STREAK_W2": streak_w2,
+		"SPRITE_K13": k13,
+	}
+	for name in blocks.keys():
+		var src: String = blocks[name]
+		var fhit := floor_re.search(src)
+		_check(fhit == null, "%s has zero ungated additive shader floors (%s)" % [name, fhit.get_string() if fhit != null else "clean"])
+		var phit := raw_pow_re.search(src)
+		_check(phit == null, "%s uses spow() with zero raw pow() calls" % name)
+		var bad_ss: Array[String] = []
+		for m in ss_re.search_all(src):
+			var e0 := float(m.get_string(1))
+			var e1 := float(m.get_string(2))
+			if e0 >= e1:
+				bad_ss.append("%s >= %s" % [m.get_string(1), m.get_string(2)])
+		_check(bad_ss.is_empty(), "%s smoothstep() edges are strictly ascending (%s)" % [name, str(bad_ss)])
+	_check(cover_floor_re.search(SH.W2_BEAM_TUBE) == null and SH.W2_BEAM_TUBE.contains("core_mask")
+		and SH.W2_BEAM_TUBE.contains("float density = conv * cyl;"),
+		"W2_BEAM_TUBE gates outer sheath and inner core cover/colour strictly by authored w2_flow")
+	_check(SH.W2_MUZZLE_PETALS.contains("petal_mask") and SH.W2_MUZZLE_PETALS.contains("collar_mask")
+		and SH.W2_MUZZLE_PETALS.contains("ALPHA = clamp(body * fade"),
+		"W2_MUZZLE_PETALS gates petals and collar ALBEDO/ALPHA strictly by authored w2_flow")
+	var ribbon_beams: String = SH.RIBBON.get_slice("vec3 beam_layers(", 1).get_slice("void fragment()", 0)
+	var wf_floor_re := RegEx.create_from_string("0\\.\\d+\\s*\\+\\s*[\\d.]+\\s*\\*\\s*wf\\.[rgba]")
+	_check(wf_floor_re.search(ribbon_beams) == null, "SH.RIBBON beam_layers has zero ungated w2_flow additive floors")
+	_check(not SH.DISTORT.contains("normalize(p + 1e-5)") and SH.DISTORT.contains("plen > 1e-5 ? p / plen : vec2(0.0)")
+		and SH.DISTORT.contains("shimmer_gate"),
+		"SH.DISTORT uses explicit zero-length guard (no normalize(p + 1e-5)) and gates shimmer by w2_flow")
+
+
 func _check_volumetric_beams_and_shimmer() -> void:
+	_check_shader_gating_and_safety()
 	# Shader contracts: premul-alpha occluding sheath on RIBBON and W2_BEAM_TUBE, non-beam RIBBON ALPHA=0.0,
 	# SPRITE kind 13 removes 4-point star, DISTORT aligns along beam axis and obeys fx_calm.
 	_check(SH.RIBBON.contains("blend_premul_alpha") and SH.RIBBON.contains("ALPHA = 0.0;") and SH.RIBBON.contains("w2_flow"),
@@ -368,6 +430,7 @@ func _check_warmup_zero_late_shaders() -> void:
 	_add_ship(world, fx, "W1", "voidsworn", Vector3(-28, 0, 0), false)
 	_add_ship(world, fx, "W2", "deathless", Vector3(28, 0, 0), false)
 	await fx.warmup(cam, 0)
+	_check(BOOK._pending.is_empty(), "headless warmup keeps weapon atlas loads synchronous off worker threads (pending=%d)" % BOOK._pending.size())
 	fx.volley("W1", "lance", "W2", {"weapon_id": "lance", "shots": [true], "hits": [{"shield": 0, "hull": 10, "section": "mid"}]})
 	fx.volley("W1", "battery", "W2", {"weapon_id": "hbattery", "shots": [true], "hits": [{"shield": 0, "hull": 10, "section": "mid"}]})
 	fx.volley("W2", "lance", "W1", {"weapon_id": "nlance", "shots": [true], "hits": [{"shield": 0, "hull": 10, "section": "mid"}]})
@@ -379,6 +442,8 @@ func _check_warmup_zero_late_shaders() -> void:
 
 
 func _run() -> void:
+	var watch := ErrWatch.new()
+	OS.add_logger(watch)
 	var old_split := OS.get_environment("VS_LAYER_SPLIT")
 	_check_default_layers()
 	OS.set_environment("VS_LAYER_SPLIT", "")
@@ -390,5 +455,8 @@ func _run() -> void:
 	await _check_warmup_zero_late_shaders()
 	OS.set_environment("VS_LAYER_SPLIT", old_split)
 	LAYERS.reset()
+	FX.drain_retired()
+	OS.remove_logger(watch)
+	_check(watch.errors.is_empty(), "zero Godot runtime errors during W2 check (got %d: %s)" % [watch.errors.size(), str(watch.errors)])
 	print("PASS weapon_w2_3130_check" if failures == 0 else "FAIL weapon_w2_3130_check: %d" % failures)
 	quit(0 if failures == 0 else 1)
