@@ -300,7 +300,7 @@ varying float smoulder;
 void vertex() {
 	lp = VERTEX;
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	vec3 wn_raw = MODEL_NORMAL_MATRIX * NORMAL;
+	vec3 wn_raw = transpose(inverse(mat3(MODEL_MATRIX))) * NORMAL;
 	wn = dot(wn_raw, wn_raw) > 1e-8 ? normalize(wn_raw) : vec3(0.0, 1.0, 0.0);
 	smoulder = INSTANCE_CUSTOM.r;
 }

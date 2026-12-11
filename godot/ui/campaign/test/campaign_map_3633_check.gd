@@ -322,10 +322,41 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		and MapSH.ROCK.contains("sun_pos") and MapSH.ROCK.contains("rim_col") and MapSH.ROCK.contains("rim_strength")
 		and MapSH.ROCK.contains("sun_rim"),
 		"dead_hull(false/true) and ROCK shaders include warm Hollow Sun rim terms and CRLF-safe LF output")
-	_check(MapSH.ROCK.contains("MODEL_NORMAL_MATRIX") and not MapSH.ROCK.contains("MODEL_MATRIX * vec4(NORMAL")
+	_check(MapSH.ROCK.contains("transpose(inverse(mat3(MODEL_MATRIX))) * NORMAL")
+		and not MapSH.ROCK.contains("MODEL_NORMAL_MATRIX")
+		and not MapSH.ROCK.contains("MODEL_MATRIX * vec4(NORMAL")
 		and dh_intact.contains("MODEL_NORMAL_MATRIX") and not dh_intact.contains("MODEL_MATRIX * vec4(NORMAL")
 		and dh_split.contains("MODEL_NORMAL_MATRIX") and not dh_split.contains("MODEL_MATRIX * vec4(NORMAL"),
-		"ROCK and dead_hull(false/true) use inverse-transpose MODEL_NORMAL_MATRIX for non-uniformly scaled rim normals")
+		"ROCK uses explicit transpose(inverse(mat3(MODEL_MATRIX))) * NORMAL for MultiMesh instances and dead_hull uses MODEL_NORMAL_MATRIX")
+	# Programmatically verify inverse-transpose normal accuracy on a non-uniformly scaled MultiMesh scrap instance
+	# matching map3d_system.gd:456-458 (basis.scaled(aspect * sc)): 0 deg error vs ~35 deg error from raw basis.
+	var scrap_rot := Basis.from_euler(Vector3(0.45, 1.10, -0.62))
+	var scrap_aspect := Vector3(1.35, 0.70, 0.75)
+	var scrap_sc := 0.40
+	var scrap_basis := scrap_rot.scaled(scrap_aspect * scrap_sc)
+	var scrap_xf := Transform3D(scrap_basis, Vector3(2.4, -0.3, 1.6))
+	var scrap_mm := MultiMesh.new()
+	scrap_mm.transform_format = MultiMesh.TRANSFORM_3D
+	scrap_mm.instance_count = 1
+	scrap_mm.set_instance_transform(0, scrap_xf)
+	var mm_xf := scrap_mm.get_instance_transform(0)
+	if mm_xf == Transform3D.IDENTITY:
+		mm_xf = scrap_xf
+	var parent_rot := Basis.from_euler(Vector3(-0.18, 0.52, 0.24))
+	var model_m := parent_rot * mm_xf.basis
+	var n_local := (scrap_rot.inverse() * Vector3(1.0, 1.0, 0.0).normalized()).normalized()
+	var t1 := (scrap_rot.inverse() * Vector3(1.0, -1.0, 0.0).normalized()).normalized()
+	var t2 := n_local.cross(t1).normalized()
+	var n_true := (model_m * t1).cross(model_m * t2).normalized()
+	if n_true.dot((model_m * n_local).normalized()) < 0.0:
+		n_true = -n_true
+	var n_inv_t := (model_m.inverse().transposed() * n_local).normalized()
+	var n_raw := (model_m * n_local).normalized()
+	var inv_t_err_deg := rad_to_deg(n_inv_t.angle_to(n_true))
+	var raw_err_deg := rad_to_deg(n_raw.angle_to(n_true))
+	_check(inv_t_err_deg < 0.01 and raw_err_deg >= 30.0,
+		"Non-uniformly scaled MultiMesh scrap normal matches exact inverse-transpose (inv_t_err=%.4f deg, raw_basis_err=%.2f deg)" % [
+			inv_t_err_deg, raw_err_deg])
 
 	# 2. Live boneyard on Sectors 1 and 2: cold metal (ember == 0.0) + warm directional Hollow Sun rim parameters.
 	for sector: int in [1, 2]:
