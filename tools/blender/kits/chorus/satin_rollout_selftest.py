@@ -18,6 +18,7 @@ import json
 import math
 import os
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -631,11 +632,15 @@ def _find_seam_crossings(wpts, polys, sids, t_lines, t_paths):
     return plane_hits, edge_hits, vert_in_tri_hits
 
 
-def _vsub(a, b):
+_ZERO_Q = Fraction(0)
+_ZERO3_Q = (_ZERO_Q, _ZERO_Q, _ZERO_Q)
+
+
+def _sub_q(a, b):
     return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
 
-def _vcross(a, b):
+def _cross_q(a, b):
     return (
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -643,236 +648,182 @@ def _vcross(a, b):
     )
 
 
-def _vdot(a, b):
+def _dot_q(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def _vlen(a):
-    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+def _orient2d_q(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
-def _seg_tri_intersect_3d(p0, p1, t0, t1, t2, tol=1e-9, exclude_t0=False):
-    """Exact float64 3D segment-triangle intersection (Moller-Trumbore) with scale-invariant det threshold."""
-    d = _vsub(p1, p0)
-    e1 = _vsub(t1, t0)
-    e2 = _vsub(t2, t0)
-    d_len = _vlen(d)
-    tri_n_len = _vlen(_vcross(e1, e2))
-    if d_len <= 1e-15 or tri_n_len <= 1e-15:
-        return False
-    h = _vcross(d, e2)
-    det = _vdot(e1, h)
-    if abs(det) <= 1e-12 * d_len * tri_n_len:
-        return False
-    inv_det = 1.0 / det
-    s = _vsub(p0, t0)
-    u = inv_det * _vdot(s, h)
-    if u < -tol or u > 1.0 + tol:
-        return False
-    q = _vcross(s, e1)
-    v = inv_det * _vdot(d, q)
-    if v < -tol or u + v > 1.0 + tol:
-        return False
-    t = inv_det * _vdot(e2, q)
-    if t < -tol or t > 1.0 + tol:
-        return False
-    if exclude_t0 and (u + v) <= 1e-7:
-        return False
-    return True
+def _coplanar_overlap_exact_q(va, vb, na):
+    """Exact rational 2D coplanar triangle-triangle positive-area overlap via Sutherland-Hodgman clipping.
 
-
-def _poly_area_2d(poly):
-    """Positive area of a 2D polygon via shoelace formula."""
-    n = len(poly)
-    if n < 3:
-        return 0.0
-    s = 0.0
-    for i in range(n):
-        x0, y0 = poly[i]
-        x1, y1 = poly[(i + 1) % n]
-        s += x0 * y1 - x1 * y0
-    return 0.5 * abs(s)
-
-
-def _coplanar_tri_overlap_area_2d(tri_a, tri_b):
-    """Exact float64 2D convex triangle-triangle intersection area via strict Sutherland-Hodgman clipping."""
-    a0, a1, a2 = tri_a
-    if (a1[0] - a0[0]) * (a2[1] - a0[1]) - (a1[1] - a0[1]) * (a2[0] - a0[0]) < 0.0:
-        a1, a2 = a2, a1
-    clip_edges = ((a0, a1), (a1, a2), (a2, a0))
-    poly = list(tri_b)
-    for e0, e1 in clip_edges:
+    Projects losslessly onto the dominant coordinate plane (dropping the axis with max |na[k]|),
+    orients both triangles CCW, clips triangle A against all 3 edges of triangle B in exact
+    Fraction arithmetic, and returns True iff the clipped polygon has strictly positive area.
+    """
+    ax0, ax1, ax2 = abs(na[0]), abs(na[1]), abs(na[2])
+    if ax0 >= ax1 and ax0 >= ax2:
+        ix, iy = 1, 2
+    elif ax1 >= ax2:
+        ix, iy = 0, 2
+    else:
+        ix, iy = 0, 1
+    pa2 = [(p[ix], p[iy]) for p in va]
+    pb2 = [(p[ix], p[iy]) for p in vb]
+    if _orient2d_q(pa2[0], pa2[1], pa2[2]) < 0:
+        pa2[1], pa2[2] = pa2[2], pa2[1]
+    if _orient2d_q(pb2[0], pb2[1], pb2[2]) < 0:
+        pb2[1], pb2[2] = pb2[2], pb2[1]
+    poly = pa2
+    for e0, e1 in ((pb2[0], pb2[1]), (pb2[1], pb2[2]), (pb2[2], pb2[0])):
         if not poly:
-            return 0.0
-        ex = e1[0] - e0[0]
-        ey = e1[1] - e0[1]
-
-        def _side(pt):
-            return ex * (pt[1] - e0[1]) - ey * (pt[0] - e0[0])
-
+            return False
         out = []
         prev = poly[-1]
-        prev_s = _side(prev)
-        prev_in = prev_s >= 0.0
+        prev_s = _orient2d_q(e0, e1, prev)
+        prev_in = prev_s >= 0
         for cur in poly:
-            cur_s = _side(cur)
-            cur_in = cur_s >= 0.0
+            cur_s = _orient2d_q(e0, e1, cur)
+            cur_in = cur_s >= 0
             if cur_in:
                 if not prev_in:
-                    denom = prev_s - cur_s
-                    if denom != 0.0:
-                        t = prev_s / denom
-                        out.append((prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1])))
-                out.append(cur)
+                    t = prev_s / (prev_s - cur_s)
+                    pt = (prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1]))
+                    if not out or out[-1] != pt:
+                        out.append(pt)
+                if not out or out[-1] != cur:
+                    out.append(cur)
             elif prev_in:
-                denom = prev_s - cur_s
-                if denom != 0.0:
-                    t = prev_s / denom
-                    out.append((prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1])))
+                t = prev_s / (prev_s - cur_s)
+                pt = (prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1]))
+                if not out or out[-1] != pt:
+                    out.append(pt)
             prev, prev_s, prev_in = cur, cur_s, cur_in
         poly = out
-    return _poly_area_2d(poly)
+    n = len(poly)
+    if n < 3:
+        return False
+    area2 = _ZERO_Q
+    for i in range(n):
+        p0 = poly[i]
+        p1 = poly[(i + 1) % n]
+        area2 += p0[0] * p1[1] - p1[0] * p0[1]
+    return area2 > 0
 
 
-def _coplanar_wedges_overlap_2d(a1, a2, b1, b2, eps=1e-12):
-    """Return True if two non-degenerate coplanar 2D wedges sharing origin (0, 0) overlap with positive angle."""
-    def _c2(p, q):
-        return p[0] * q[1] - p[1] * q[0]
-
-    def _d2(p, q):
-        return p[0] * q[0] + p[1] * q[1]
-
-    def _unit2(p):
-        ln = math.hypot(p[0], p[1])
-        return (p[0] / ln, p[1] / ln) if ln > 0.0 else (0.0, 0.0)
-
-    if _c2(a1, a2) < 0.0:
-        a1, a2 = a2, a1
-    if _c2(b1, b2) < 0.0:
-        b1, b2 = b2, b1
-    ua1, ua2 = _unit2(a1), _unit2(a2)
-    ub1, ub2 = _unit2(b1), _unit2(b2)
-    if (_c2(ua1, ub1) > eps and _c2(ub1, ua2) > eps) or (_c2(ua1, ub2) > eps and _c2(ub2, ua2) > eps):
-        return True
-    if (_c2(ub1, ua1) > eps and _c2(ua1, ub2) > eps) or (_c2(ub1, ua2) > eps and _c2(ua2, ub2) > eps):
-        return True
-    if abs(_c2(ua1, ub1)) <= eps and _d2(ua1, ub1) > 0.0 and abs(_c2(ua2, ub2)) <= eps and _d2(ua2, ub2) > 0.0:
-        return True
-    return False
+def _tri_plane_interval_q(verts, orients, line_dir):
+    """Exact 1D projection interval [t_min, t_max] of a non-coplanar triangle's intersection with another plane."""
+    ts = []
+    for k in range(3):
+        if orients[k] == 0:
+            ts.append(_dot_q(line_dir, verts[k]))
+    for i, j in ((0, 1), (1, 2), (2, 0)):
+        oi, oj = orients[i], orients[j]
+        if (oi > 0 and oj < 0) or (oi < 0 and oj > 0):
+            vi, vj = verts[i], verts[j]
+            t = oi / (oi - oj)
+            pt = (
+                vi[0] + t * (vj[0] - vi[0]),
+                vi[1] + t * (vj[1] - vi[1]),
+                vi[2] + t * (vj[2] - vi[2]),
+            )
+            ts.append(_dot_q(line_dir, pt))
+    return min(ts), max(ts)
 
 
-def _tris_intersect_3d(vi_a, vi_b, vco):
-    """Exact float64 3D triangle-triangle intersection test for 0, 1, 2, or 3 shared vertices.
+def _tris_intersect_exact_q(vi_a, vi_b, na, nb, vco_q):
+    """100% mathematically exact rational (Fraction) 3D triangle-triangle intersection test.
 
-    Uses strict plane-distance separation (1e-12 * scale) so tilted shared-edge faces and separated
-    parallel faces are never misclassified as coplanar; tests truly coplanar shared-edge pairs via
-    exact signed cross products (same-side fold regardless of edge length), truly coplanar 0/1-shared
-    pairs via strict Sutherland-Hodgman clipping + angular wedge test, and non-coplanar straddling
-    pairs via exact float64 Moller-Trumbore.
+    Zero floating-point tolerances or epsilons:
+    - Exact orient3d signs determine strict 3D separation and exact coplanarity.
+    - Coplanar pairs (0, 1, or 2 shared vertices) run exact Fraction Sutherland-Hodgman 2D
+      clipping and return True iff the clipped intersection area2 > 0.
+    - Non-coplanar 2-shared-vertex pairs meet strictly along their legal shared edge -> False.
+    - Non-coplanar 1-shared-vertex pairs intersect beyond shared vertex vc iff both triangles'
+      exact intersection rays with the opposite plane extend along the same direction from vc.
+    - Non-coplanar 0-shared-vertex pairs intersect iff their exact 1D intervals along the
+      intersection line L = plane(A) ^ plane(B) overlap.
     """
+    if na == _ZERO3_Q or nb == _ZERO3_Q:
+        return False
     shared = [i for i in vi_a if i in vi_b]
     n_sh = len(shared)
     if n_sh >= 3:
         return True
-    va = (vco[vi_a[0]], vco[vi_a[1]], vco[vi_a[2]])
-    vb = (vco[vi_b[0]], vco[vi_b[1]], vco[vi_b[2]])
-    ea0, ea1, ea2 = _vsub(va[1], va[0]), _vsub(va[2], va[1]), _vsub(va[0], va[2])
-    eb0, eb1, eb2 = _vsub(vb[1], vb[0]), _vsub(vb[2], vb[1]), _vsub(vb[0], vb[2])
-    scale_a = max(_vlen(ea0), _vlen(ea1), _vlen(ea2), 1e-12)
-    scale_b = max(_vlen(eb0), _vlen(eb1), _vlen(eb2), 1e-12)
-    scale = max(scale_a, scale_b)
-    na = _vcross(ea0, _vsub(va[2], va[0]))
-    nb = _vcross(eb0, _vsub(vb[2], vb[0]))
-    na_len = _vlen(na)
-    nb_len = _vlen(nb)
-    if na_len <= 1e-15 * scale_a * scale_a or nb_len <= 1e-15 * scale_b * scale_b:
-        return False
-    na_u = (na[0] / na_len, na[1] / na_len, na[2] / na_len)
-    nb_u = (nb[0] / nb_len, nb[1] / nb_len, nb[2] / nb_len)
-    plane_tol = 1e-12 * scale
+    va = (vco_q[vi_a[0]], vco_q[vi_a[1]], vco_q[vi_a[2]])
+    vb = (vco_q[vi_b[0]], vco_q[vi_b[1]], vco_q[vi_b[2]])
+    a0, b0 = va[0], vb[0]
 
     if n_sh == 2:
         e0_i, e1_i = shared[0], shared[1]
-        e0, e1 = vco[e0_i], vco[e1_i]
-        pa = vco[next(i for i in vi_a if i != e0_i and i != e1_i)]
-        pb = vco[next(i for i in vi_b if i != e0_i and i != e1_i)]
-        d_pb_a = _vdot(_vsub(pb, e0), na_u)
-        d_pa_b = _vdot(_vsub(pa, e0), nb_u)
-        if abs(d_pb_a) > plane_tol or abs(d_pa_b) > plane_tol:
-            # Non-coplanar triangles sharing an edge meet strictly along that legal shared edge in 3D.
+        pb = vco_q[next(i for i in vi_b if i != e0_i and i != e1_i)]
+        if _dot_q(na, _sub_q(pb, a0)) != 0:
+            # Non-coplanar triangles sharing an edge meet strictly along that legal shared edge.
             return False
-        # Truly coplanar 2-shared-vertex pair: same-side fold iff both opposite tips lie on the same side of edge.
-        edge = _vsub(e1, e0)
-        s_a = _vdot(_vcross(edge, _vsub(pa, e0)), na_u)
-        s_b = _vdot(_vcross(edge, _vsub(pb, e0)), na_u)
-        return (s_a > 0.0 and s_b > 0.0) or (s_a < 0.0 and s_b < 0.0)
+        return _coplanar_overlap_exact_q(va, vb, na)
 
     if n_sh == 1:
         sh_i = shared[0]
-        vc = vco[sh_i]
-        a1, a2 = [vco[i] for i in vi_a if i != sh_i]
-        b1, b2 = [vco[i] for i in vi_b if i != sh_i]
-        da_b1 = _vdot(_vsub(b1, vc), na_u)
-        da_b2 = _vdot(_vsub(b2, vc), na_u)
-        db_a1 = _vdot(_vsub(a1, vc), nb_u)
-        db_a2 = _vdot(_vsub(a2, vc), nb_u)
-        if (abs(da_b1) <= plane_tol and abs(da_b2) <= plane_tol
-                and abs(db_a1) <= plane_tol and abs(db_a2) <= plane_tol):
-            best_e = max((ea0, ea1, ea2), key=_vlen)
-            be_len = _vlen(best_e)
-            u_ax = (best_e[0] / be_len, best_e[1] / be_len, best_e[2] / be_len)
-            w_ax = _vcross(na_u, u_ax)
-            a1_2d = (_vdot(_vsub(a1, vc), u_ax), _vdot(_vsub(a1, vc), w_ax))
-            a2_2d = (_vdot(_vsub(a2, vc), u_ax), _vdot(_vsub(a2, vc), w_ax))
-            b1_2d = (_vdot(_vsub(b1, vc), u_ax), _vdot(_vsub(b1, vc), w_ax))
-            b2_2d = (_vdot(_vsub(b2, vc), u_ax), _vdot(_vsub(b2, vc), w_ax))
-            if _coplanar_wedges_overlap_2d(a1_2d, a2_2d, b1_2d, b2_2d):
-                return True
-            tri_a_2d = ((0.0, 0.0), a1_2d, a2_2d)
-            tri_b_2d = ((0.0, 0.0), b1_2d, b2_2d)
-            area_max = max(_poly_area_2d(tri_a_2d), _poly_area_2d(tri_b_2d), 1e-30)
-            return _coplanar_tri_overlap_area_2d(tri_a_2d, tri_b_2d) > 1e-15 * area_max
-        if (da_b1 > plane_tol and da_b2 > plane_tol) or (da_b1 < -plane_tol and da_b2 < -plane_tol):
+        vc = vco_q[sh_i]
+        a1, a2 = [vco_q[i] for i in vi_a if i != sh_i]
+        b1, b2 = [vco_q[i] for i in vi_b if i != sh_i]
+        sb1 = _dot_q(na, _sub_q(b1, vc))
+        sb2 = _dot_q(na, _sub_q(b2, vc))
+        if (sb1 > 0 and sb2 > 0) or (sb1 < 0 and sb2 < 0):
             return False
-        if (db_a1 > plane_tol and db_a2 > plane_tol) or (db_a1 < -plane_tol and db_a2 < -plane_tol):
+        if sb1 == 0 and sb2 == 0:
+            return _coplanar_overlap_exact_q(va, vb, na)
+        sa1 = _dot_q(nb, _sub_q(a1, vc))
+        sa2 = _dot_q(nb, _sub_q(a2, vc))
+        if (sa1 > 0 and sa2 > 0) or (sa1 < 0 and sa2 < 0):
             return False
-        return (
-            _seg_tri_intersect_3d(a1, a2, vc, b1, b2, exclude_t0=True)
-            or _seg_tri_intersect_3d(b1, b2, vc, a1, a2, exclude_t0=True)
-        )
+        if sb1 == 0:
+            pb_hit = b1
+        elif sb2 == 0:
+            pb_hit = b2
+        else:
+            tb = sb1 / (sb1 - sb2)
+            pb_hit = (
+                b1[0] + tb * (b2[0] - b1[0]),
+                b1[1] + tb * (b2[1] - b1[1]),
+                b1[2] + tb * (b2[2] - b1[2]),
+            )
+        if sa1 == 0:
+            pa_hit = a1
+        elif sa2 == 0:
+            pa_hit = a2
+        else:
+            ta = sa1 / (sa1 - sa2)
+            pa_hit = (
+                a1[0] + ta * (a2[0] - a1[0]),
+                a1[1] + ta * (a2[1] - a1[1]),
+                a1[2] + ta * (a2[2] - a1[2]),
+            )
+        return _dot_q(_sub_q(pa_hit, vc), _sub_q(pb_hit, vc)) > 0
 
-    # n_sh == 0: check strict coplanarity first, then strict plane-side separation, then exact 3D edge crossings.
-    da_b = (_vdot(_vsub(vb[0], va[0]), na_u), _vdot(_vsub(vb[1], va[0]), na_u), _vdot(_vsub(vb[2], va[0]), na_u))
-    db_a = (_vdot(_vsub(va[0], vb[0]), nb_u), _vdot(_vsub(va[1], vb[0]), nb_u), _vdot(_vsub(va[2], vb[0]), nb_u))
-    if all(abs(d) <= plane_tol for d in da_b) and all(abs(d) <= plane_tol for d in db_a):
-        best_e = max((ea0, ea1, ea2), key=_vlen)
-        be_len = _vlen(best_e)
-        u_ax = (best_e[0] / be_len, best_e[1] / be_len, best_e[2] / be_len)
-        w_ax = _vcross(na_u, u_ax)
-        origin = va[0]
-        tri_a_2d = [(_vdot(_vsub(p, origin), u_ax), _vdot(_vsub(p, origin), w_ax)) for p in va]
-        tri_b_2d = [(_vdot(_vsub(p, origin), u_ax), _vdot(_vsub(p, origin), w_ax)) for p in vb]
-        area_max = max(_poly_area_2d(tri_a_2d), _poly_area_2d(tri_b_2d), 1e-30)
-        if _coplanar_tri_overlap_area_2d(tri_a_2d, tri_b_2d) > 1e-15 * area_max:
-            return True
-        edges_a = ((tri_a_2d[0], tri_a_2d[1]), (tri_a_2d[1], tri_a_2d[2]), (tri_a_2d[2], tri_a_2d[0]))
-        edges_b = ((tri_b_2d[0], tri_b_2d[1]), (tri_b_2d[1], tri_b_2d[2]), (tri_b_2d[2], tri_b_2d[0]))
-        for pa0, pa1 in edges_a:
-            for pb0, pb1 in edges_b:
-                if _seg2d_intersect(pa0, pa1, pb0, pb1):
-                    return True
+    # n_sh == 0
+    sb = (
+        _dot_q(na, _sub_q(vb[0], a0)),
+        _dot_q(na, _sub_q(vb[1], a0)),
+        _dot_q(na, _sub_q(vb[2], a0)),
+    )
+    if (sb[0] > 0 and sb[1] > 0 and sb[2] > 0) or (sb[0] < 0 and sb[1] < 0 and sb[2] < 0):
         return False
-    if all(d > plane_tol for d in da_b) or all(d < -plane_tol for d in da_b):
+    if sb[0] == 0 and sb[1] == 0 and sb[2] == 0:
+        return _coplanar_overlap_exact_q(va, vb, na)
+    sa = (
+        _dot_q(nb, _sub_q(va[0], b0)),
+        _dot_q(nb, _sub_q(va[1], b0)),
+        _dot_q(nb, _sub_q(va[2], b0)),
+    )
+    if (sa[0] > 0 and sa[1] > 0 and sa[2] > 0) or (sa[0] < 0 and sa[1] < 0 and sa[2] < 0):
         return False
-    if all(d > plane_tol for d in db_a) or all(d < -plane_tol for d in db_a):
-        return False
-    for e0, e1 in ((va[0], va[1]), (va[1], va[2]), (va[2], va[0])):
-        if _seg_tri_intersect_3d(e0, e1, vb[0], vb[1], vb[2]):
-            return True
-    for e0, e1 in ((vb[0], vb[1]), (vb[1], vb[2]), (vb[2], vb[0])):
-        if _seg_tri_intersect_3d(e0, e1, va[0], va[1], va[2]):
-            return True
-    return False
+    line_dir = _cross_q(na, nb)
+    ta_min, ta_max = _tri_plane_interval_q(va, sa, line_dir)
+    tb_min, tb_max = _tri_plane_interval_q(vb, sb, line_dir)
+    return ta_min <= tb_max and tb_min <= ta_max
 
 
 def _count_blade_self_intersections_bmesh(bm):
@@ -880,8 +831,8 @@ def _count_blade_self_intersections_bmesh(bm):
 
     Requires the dorsal_spine_id vertex layer with nonzero blade IDs (raises ValueError if missing).
     Combines BVHTree.overlap, explicit shared-vertex adjacency over blade faces, and a per-blade AABB
-    sweep against all mesh faces so coplanar overlaps (0, 1, or 2 shared vertices, all omitted by
-    Blender 4.5.14's BVHTree.overlap) are guaranteed to be tested in float64 precision.
+    sweep against all mesh faces, then evaluates every candidate pair with 100% exact Fraction
+    rational geometry (zero tolerances or epsilons).
     """
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bm.verts.ensure_lookup_table()
@@ -947,9 +898,19 @@ def _count_blade_self_intersections_bmesh(bm):
                 if ai != bi:
                     candidates.add((ai, bi) if ai < bi else (bi, ai))
 
+    if not candidates:
+        return 0
+    used_fi = {fi for pair in candidates for fi in pair}
+    used_vi = {vi for fi in used_fi for vi in fvi[fi]}
+    vco_q = {vi: (Fraction(vco[vi][0]), Fraction(vco[vi][1]), Fraction(vco[vi][2])) for vi in used_vi}
+    fna_q = {}
+    for fi in used_fi:
+        p0, p1, p2 = vco_q[fvi[fi][0]], vco_q[fvi[fi][1]], vco_q[fvi[fi][2]]
+        fna_q[fi] = _cross_q(_sub_q(p1, p0), _sub_q(p2, p0))
+
     hits = 0
     for a, b in candidates:
-        if _tris_intersect_3d(fvi[a], fvi[b], vco):
+        if _tris_intersect_exact_q(fvi[a], fvi[b], fna_q[a], fna_q[b], vco_q):
             hits += 1
     return hits
 
@@ -1161,6 +1122,42 @@ def check_spine_selftest_negative_fixtures():
     bmb.free()
     check(hits_b == 0,
           f'positive control Case B (clean parallel separated triangles, dz=5e-7): 0 false positives (hits={hits_b})')
+
+    # Positive control Case C: thin non-coplanar ~18 deg shared edge ((0,0,0)-(1,0,0) with tips
+    # (0.5, 1.5e-12, 0) and (0.5, 1.5e-12, 5e-13)) meets strictly along the legal shared edge -> 0 hits.
+    bmc = bmesh.new()
+    sidc = bmc.verts.layers.int.new('dorsal_spine_id')
+    v0 = bmc.verts.new((0.0, 0.0, 0.0))
+    va1 = bmc.verts.new((1.0, 0.0, 0.0))
+    va2 = bmc.verts.new((0.5, 1.5e-12, 0.0))
+    vb2 = bmc.verts.new((0.5, 1.5e-12, 5e-13))
+    bmc.faces.new((v0, va1, va2))
+    bmc.faces.new((v0, va1, vb2))
+    for v in bmc.verts:
+        v[sidc] = 1
+    hits_c = _count_blade_self_intersections_bmesh(bmc)
+    bmc.free()
+    check(hits_c == 0,
+          f'positive control Case C (thin non-coplanar ~18 deg shared edge): 0 false positives (hits={hits_c})')
+
+    # Negative fixture 9: tiny coplanar 2^-25 triangle fully inside (-2,0,0),(2,0,0),(0,1,0) -> 1 hit.
+    bm9 = bmesh.new()
+    sid9 = bm9.verts.layers.int.new('dorsal_spine_id')
+    d_tiny = 2.0 ** -25
+    oa0 = bm9.verts.new((-2.0, 0.0, 0.0))
+    oa1 = bm9.verts.new((2.0, 0.0, 0.0))
+    oa2 = bm9.verts.new((0.0, 1.0, 0.0))
+    ib0 = bm9.verts.new((0.25, 0.25, 0.0))
+    ib1 = bm9.verts.new((0.25 + d_tiny, 0.25, 0.0))
+    ib2 = bm9.verts.new((0.25, 0.25 + d_tiny, 0.0))
+    bm9.faces.new((oa0, oa1, oa2))
+    bm9.faces.new((ib0, ib1, ib2))
+    for v in bm9.verts:
+        v[sid9] = 1
+    hits9 = _count_blade_self_intersections_bmesh(bm9)
+    bm9.free()
+    check(hits9 == 1,
+          f'negative fixture 9 (tiny 2^-25 coplanar triangle inside outer triangle): caught (hits={hits9})')
 
 
 def check_welded_dorsal_spines(ship_name, body, min_blades):
