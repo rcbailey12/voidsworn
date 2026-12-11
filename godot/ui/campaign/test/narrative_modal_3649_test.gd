@@ -321,6 +321,286 @@ func _run() -> void:
 	check(vs_yard_txt.contains("SHIPYARD") and vs_yard_txt.contains("LEAVE SHIPYARD"),
 		"Non-Chorus faction keeps SHIPYARD and LEAVE SHIPYARD")
 
+	# 5. Incoming sector transit repair rate readout (issue 3649 Artoo follow-up: campaign.gd:1055-1057, 4524-4528)
+	var find_sector2_seed := func(fac: String, adm: String, want_scarce: bool) -> int:
+		for sd in range(1, 300):
+			c.META = c.defaultMeta()
+			c.META["admirals"][adm] = true
+			c.rng.rnd_seed(sd)
+			c.newRun(adm, fac)
+			c.modal_d = null
+			c._advance_sector()
+			var cond = c.sectorCond()
+			var is_scarce: bool = cond is Dictionary and str(cond.get("n", "")) == "Scarcity"
+			if is_scarce == want_scarce:
+				return sd
+		return -1
+
+	var seed_vs_normal: int = find_sector2_seed.call("voidsworn", "vex", false)
+	var seed_vs_scarce: int = find_sector2_seed.call("voidsworn", "vex", true)
+	var seed_ch_scarce: int = find_sector2_seed.call("chorus", "matriarch", true)
+	check(seed_vs_normal > 0 and seed_vs_scarce > 0 and seed_ch_scarce > 0,
+		"Found deterministic seeds for normal (%d), Scarcity (%d), and Chorus Scarcity (%d) Sector II transitions" % [seed_vs_normal, seed_vs_scarce, seed_ch_scarce])
+
+	var transit_cases := [
+		["vs_normal", "voidsworn", "vex", seed_vs_normal, [], "TRANSIT REPAIRS +40%", "TRANSIT REPAIRS +30%"],
+		["vs_scarce", "voidsworn", "vex", seed_vs_scarce, [], "TRANSIT REPAIRS +30%", "TRANSIT REPAIRS +40%"],
+		["vs_normal_heat", "voidsworn", "vex", seed_vs_normal, ["h_repair"], "TRANSIT REPAIRS +20%", "TRANSIT REPAIRS +40%"],
+		["vs_scarce_heat", "voidsworn", "vex", seed_vs_scarce, ["h_repair"], "TRANSIT REPAIRS +15%", "TRANSIT REPAIRS +40%"],
+		["ch_scarce", "chorus", "matriarch", seed_ch_scarce, [], "REGROWTH +30%", "REGROWTH +40%"],
+		["ch_scarce_heat", "chorus", "matriarch", seed_ch_scarce, ["h_repair"], "REGROWTH +15%", "REGROWTH +40%"],
+	]
+	for tc in transit_cases:
+		var t_tag: String = tc[0]
+		var t_fac: String = tc[1]
+		var t_adm: String = tc[2]
+		var t_seed: int = tc[3]
+		var t_heat: Array = tc[4]
+		var want_chip: String = tc[5]
+		var forbid_chip: String = tc[6]
+		if t_seed <= 0:
+			continue
+		for t_sz in [["1080p", Vector2i(1920, 1080), 1.0], ["1024x768_larger", Vector2i(1024, 768), 1.3]]:
+			root.size = t_sz[1]
+			UiScale.set_player(t_sz[2])
+			await settle()
+			c.META = c.defaultMeta()
+			c.META["admirals"][t_adm] = true
+			c.rng.rnd_seed(t_seed)
+			c.newRun(t_adm, t_fac)
+			c.RUN["heat"] = t_heat.duplicate()
+			c.modal_d = null
+			for sh in c.RUN["fleet"]:
+				sh["hp"] = 1.0
+			c._advance_sector()
+			await settle()
+			var expected_rate: float = 0.4 * c.repairMult()
+			var expected_pct: String = c.pct(expected_rate)
+			check(want_chip.ends_with("+" + expected_pct),
+				"%s %s: expected chip '%s' matches campaign.gd 0.4 * repairMult() (%s)" % [t_tag, t_sz[0], want_chip, expected_pct])
+			for sh in c.RUN["fleet"]:
+				var max_hp := float(c.derive(sh)["maxHp"])
+				var want_hp := minf(max_hp, 1.0 + float(c.jsround(max_hp * expected_rate)))
+				check(is_equal_approx(float(sh["hp"]), want_hp),
+					"%s %s: real _advance_sector HP %.1f matches %.1f" % [t_tag, t_sz[0], float(sh["hp"]), want_hp])
+			var sec_dlg := ui.modal_box.find_child("CampaignDialog", true, false) as Control
+			_check_geometry(ui, "transit_" + t_tag + "_" + t_sz[0])
+			var sec_strips := _find_meta(sec_dlg, "conditions_strip")
+			check(sec_strips.size() == 1, t_tag + " " + t_sz[0] + ": sector transition has conditions_strip")
+			if not sec_strips.is_empty():
+				var st_txt := _all_text(sec_strips[0])
+				check(st_txt.contains(want_chip) and not st_txt.contains(forbid_chip),
+					"%s %s: sector strip shows '%s' and not '%s' (got '%s')" % [t_tag, t_sz[0], want_chip, forbid_chip, st_txt.replace("\n", " | ")])
+				if t_fac == "chorus":
+					check(not st_txt.to_lower().contains("transit repairs") and not st_txt.to_lower().contains("credits"),
+						t_tag + " " + t_sz[0] + ": Chorus sector transition strip avoids transit repairs and credits")
+
+	# 5b. Read-only preview of an incoming Scarcity sector never mutates live run state
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	await settle()
+	c.META = c.defaultMeta()
+	c.META["admirals"]["vex"] = true
+	c.rng.rnd_seed(3649)
+	c.newRun("vex", "voidsworn")
+	c.RUN["map"]["cond"] = null
+	c.RUN["heat"] = []
+	c.RUN["fleet"][0]["hp"] = 10.0
+	var pre_cond = c.RUN["map"].get("cond")
+	var pre_hp: float = float(c.RUN["fleet"][0]["hp"])
+	var pre_cred: float = float(c.RUN["credits"])
+	var pre_cap: float = float(c.RUN["cpCap"])
+	var preview_strip := ui._sector_conditions_strip("hegemony", c.FACTIONS["hegemony"], c.SECTOR_CONDS["scarce"], false, false)
+	host.add_child(preview_strip)
+	await settle()
+	var prev_txt := _all_text(preview_strip)
+	check(prev_txt.contains("TRANSIT REPAIRS +30%") and not prev_txt.contains("TRANSIT REPAIRS +40%"),
+		"Incoming Scarcity preview computes +30% without installing Scarcity on RUN.map")
+	check(c.RUN["map"].get("cond") == pre_cond and is_equal_approx(float(c.RUN["fleet"][0]["hp"]), pre_hp)
+		and is_equal_approx(float(c.RUN["credits"]), pre_cred) and is_equal_approx(float(c.RUN["cpCap"]), pre_cap),
+		"Incoming Scarcity preview does not mutate live run state")
+	preview_strip.queue_free()
+	await settle()
+
+	# 6. Conditional ship-grant and relic outcome chips (issue 3649 Artoo follow-up: campaign.gd:3825-3830, 3768-3774, 3756-3761)
+	var find_event := func(ev_id: String) -> Dictionary:
+		for ev_row in c.EVENTS:
+			if ev_row is Dictionary and str(ev_row.get("id", "")) == ev_id:
+				return ev_row
+		return {}
+
+	var tombhome_ev: Dictionary = find_event.call("tombhome")
+	var haven_ev: Dictionary = find_event.call("haven")
+	var merc_ev: Dictionary = find_event.call("merc")
+	var wright_ev: Dictionary = find_event.call("wright")
+	check(not tombhome_ev.is_empty() and not haven_ev.is_empty() and not merc_ev.is_empty() and not wright_ev.is_empty(),
+		"campaign_tables.json includes tombhome, haven, merc, and wright events")
+
+	# 6a. Eclipse reserve berth (tombhome) below cap vs at cap across 1080p and 1024x768 Larger
+	if not tombhome_ev.is_empty():
+		for e_sz in [["1080p", Vector2i(1920, 1080), 1.0], ["1024x768_larger", Vector2i(1024, 768), 1.3]]:
+			root.size = e_sz[1]
+			UiScale.set_player(e_sz[2])
+			await settle()
+
+			# Below cap: fleet can fit d_scythe (1 CP) -> shows +1 SHIP, executing adds ship with +0 credits
+			c.META = c.defaultMeta()
+			c.META["admirals"]["nekhet"] = true
+			c.rng.rnd_seed(3649)
+			c.newRun("nekhet", "deathless")
+			c.RUN["cpCap"] = c.fleetCP() + 1.0
+			var pre_n_below: int = c.RUN["fleet"].size()
+			var pre_c_below: float = float(c.RUN["credits"])
+			c.show_event(c._event_for_faction(tombhome_ev))
+			await settle()
+			_check_geometry(ui, "tombhome_below_" + e_sz[0])
+			var tb_below_txt := _all_text(ui.modal_box)
+			check(tb_below_txt.contains("+1 SHIP") and not tb_below_txt.contains("+40 CREDITS") and not tb_below_txt.contains("NO COMMAND POINTS"),
+				e_sz[0] + ": Eclipse tombhome below cap shows +1 SHIP and not +40 CREDITS")
+			check(c.RUN["fleet"].size() == pre_n_below and is_equal_approx(float(c.RUN["credits"]), pre_c_below),
+				e_sz[0] + ": Eclipse tombhome below cap preview leaves live state untouched")
+			c.act("eventChoice", "0")
+			check(c.RUN["fleet"].size() == pre_n_below + 1 and is_equal_approx(float(c.RUN["credits"]), pre_c_below),
+				e_sz[0] + ": Eclipse tombhome below cap execution adds 1 ship and 0 credits")
+
+			# At cap: fleet cannot fit d_scythe (1 CP) -> shows NO COMMAND POINTS + +40 CREDITS (NOT +1 SHIP), executing pays +40 credits
+			c.META = c.defaultMeta()
+			c.META["admirals"]["nekhet"] = true
+			c.rng.rnd_seed(3649)
+			c.newRun("nekhet", "deathless")
+			c.RUN["cpCap"] = c.fleetCP()
+			var pre_n_cap: int = c.RUN["fleet"].size()
+			var pre_c_cap: float = float(c.RUN["credits"])
+			c.show_event(c._event_for_faction(tombhome_ev))
+			await settle()
+			_check_geometry(ui, "tombhome_atcap_" + e_sz[0])
+			var tb_cap_txt := _all_text(ui.modal_box)
+			check(tb_cap_txt.contains("+40 CREDITS") and tb_cap_txt.contains("NO COMMAND POINTS") and not tb_cap_txt.contains("+1 SHIP"),
+				e_sz[0] + ": Eclipse tombhome at cap shows NO COMMAND POINTS and +40 CREDITS, not +1 SHIP")
+			check(c.RUN["fleet"].size() == pre_n_cap and is_equal_approx(float(c.RUN["credits"]), pre_c_cap),
+				e_sz[0] + ": Eclipse tombhome at cap preview leaves live state untouched")
+			c.act("eventChoice", "0")
+			check(c.RUN["fleet"].size() == pre_n_cap and is_equal_approx(float(c.RUN["credits"]), pre_c_cap + 40.0),
+				e_sz[0] + ": Eclipse tombhome at cap execution adds 0 ships and +40 credits")
+
+	# 6b. Eclipse Story Beat 3 lawful perimeter guard mote (shipRaw: d_scythe) below cap vs at cap
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	await settle()
+	for at_cap in [false, true]:
+		c.META = c.defaultMeta()
+		c.META["admirals"]["nekhet"] = true
+		c.rng.rnd_seed(3649)
+		c.newRun("nekhet", "deathless")
+		c.RUN["sector"] = 3.0
+		c.RUN["flags"] = {"dd_lawful": 1}
+		c.RUN["cpCap"] = c.fleetCP() + (0.0 if at_cap else 1.0)
+		var b3_pre_n: int = c.RUN["fleet"].size()
+		var b3_pre_c: float = float(c.RUN["credits"])
+		check(c.showBeat3(), "Eclipse Beat 3 opens (at_cap=%s)" % str(at_cap))
+		await settle()
+		_check_geometry(ui, "eclipse_beat3_" + ("atcap" if at_cap else "below"))
+		var b3_txt := _all_text(ui.modal_box)
+		if at_cap:
+			check(b3_txt.contains("+40 CREDITS") and b3_txt.contains("NO COMMAND POINTS") and not b3_txt.contains("+1 SHIP"),
+				"Eclipse Beat 3 reserve guard at cap shows NO COMMAND POINTS and +40 CREDITS, not +1 SHIP")
+		else:
+			check(b3_txt.contains("+1 SHIP") and not b3_txt.contains("+40 CREDITS") and not b3_txt.contains("NO COMMAND POINTS"),
+				"Eclipse Beat 3 reserve guard below cap shows +1 SHIP and not +40 CREDITS")
+		var guard_idx := -1
+		for oi in range(c.cur_event["o"].size()):
+			if str(c.cur_event["o"][oi].get("k", "")) == "dd_guard":
+				guard_idx = oi
+				break
+		check(guard_idx >= 0, "Eclipse Beat 3 includes dd_guard option")
+		if guard_idx >= 0:
+			c.act("eventChoice", str(guard_idx))
+			if at_cap:
+				check(c.RUN["fleet"].size() == b3_pre_n and is_equal_approx(float(c.RUN["credits"]), b3_pre_c + 40.0),
+					"Eclipse Beat 3 reserve guard at cap executes +40 credits and 0 ships")
+			else:
+				check(c.RUN["fleet"].size() == b3_pre_n + 1 and is_equal_approx(float(c.RUN["credits"]), b3_pre_c),
+					"Eclipse Beat 3 reserve guard below cap executes +1 ship and 0 credits")
+
+	# 6c. Audit regressions: Chorus shipRaw biomass fallback, 2-CP ship with cost refund (merc), ship without cost (Eclipse Beat 2), exhausted relic pool, Chorus upgradeOne
+	if not haven_ev.is_empty():
+		c.META = c.defaultMeta()
+		c.META["admirals"]["matriarch"] = true
+		c.rng.rnd_seed(3649)
+		c.newRun("matriarch", "chorus")
+		c.RUN["cpCap"] = c.fleetCP()
+		c.show_event(c._event_for_faction(haven_ev))
+		await settle()
+		var haven_txt := _all_text(ui.modal_box)
+		check(haven_txt.contains("NO COMMAND POINTS") and haven_txt.contains("+40 BIOMASS") and not haven_txt.contains("+1 VETERAN BIO-SHIP") and not haven_txt.to_lower().contains("credits"),
+			"Chorus shipRaw at cap shows NO COMMAND POINTS and +40 BIOMASS without credits")
+
+	if not merc_ev.is_empty():
+		c.META = c.defaultMeta()
+		c.META["admirals"]["vex"] = true
+		c.rng.rnd_seed(3649)
+		c.newRun("vex", "voidsworn")
+		c.RUN["credits"] = 200.0
+		# 1 CP free cannot fit 2-CP harrow destroyer
+		c.RUN["cpCap"] = c.fleetCP() + 1.0
+		var m_pre_n: int = c.RUN["fleet"].size()
+		var m_pre_c: float = float(c.RUN["credits"])
+		c.show_event(c._event_for_faction(merc_ev))
+		await settle()
+		var merc_cap_txt := _all_text(ui.modal_box)
+		check(merc_cap_txt.contains("NO COMMAND POINTS") and merc_cap_txt.contains("80 CREDITS RETURNED") and not merc_cap_txt.contains("-80 CREDITS") and not merc_cap_txt.contains("+1 VETERAN SHIP"),
+			"Merc 2-CP ship with 1 CP free shows NO COMMAND POINTS and 80 CREDITS RETURNED, not -80 CREDITS or +1 VETERAN SHIP")
+		c.act("eventChoice", "0")
+		check(c.RUN["fleet"].size() == m_pre_n and is_equal_approx(float(c.RUN["credits"]), m_pre_c),
+			"Merc at insufficient CP refunds 80 credits and adds 0 ships")
+
+		c.RUN["cpCap"] = c.fleetCP() + 2.0
+		c.show_event(c._event_for_faction(merc_ev))
+		await settle()
+		var merc_ok_txt := _all_text(ui.modal_box)
+		check(merc_ok_txt.contains("-80 CREDITS") and merc_ok_txt.contains("+1 VETERAN SHIP") and not merc_ok_txt.contains("RETURNED"),
+			"Merc 2-CP ship with 2 CP free shows -80 CREDITS and +1 VETERAN SHIP")
+
+	# Eclipse Beat 2 (ship without cost, plus nemClock +1)
+	c.META = c.defaultMeta()
+	c.META["admirals"]["nekhet"] = true
+	c.rng.rnd_seed(3649)
+	c.newRun("nekhet", "deathless")
+	c.RUN["flags"] = {"dd_patient": 1}
+	c.RUN["cpCap"] = c.fleetCP()
+	c.show_event(story.arc_beat(2))
+	await settle()
+	var dd_b2_cap_txt := _all_text(ui.modal_box)
+	check(dd_b2_cap_txt.contains("NO COMMAND POINTS") and dd_b2_cap_txt.contains("HUNTER CLOCK +1") and not dd_b2_cap_txt.contains("+1 SHIP") and not dd_b2_cap_txt.contains("+40 CREDITS"),
+		"Eclipse Beat 2 ship choice at cap shows NO COMMAND POINTS and HUNTER CLOCK +1, not +1 SHIP or +40 CREDITS")
+	c.RUN["cpCap"] = c.fleetCP() + 1.0
+	c.show_event(story.arc_beat(2))
+	await settle()
+	var dd_b2_ok_txt := _all_text(ui.modal_box)
+	check(dd_b2_ok_txt.contains("+1 SHIP") and dd_b2_ok_txt.contains("HUNTER CLOCK +1") and not dd_b2_ok_txt.contains("NO COMMAND POINTS"),
+		"Eclipse Beat 2 ship choice below cap shows +1 SHIP and HUNTER CLOCK +1")
+
+	# Relic fallback when all relics are owned (+80 credits / +80 biomass)
+	c.META = c.defaultMeta()
+	c.META["admirals"]["vex"] = true
+	c.rng.rnd_seed(3649)
+	c.newRun("vex", "voidsworn")
+	c.RUN["relics"] = c.RELICS.keys()
+	var relic_chips := ui._event_outcome_chips({"r": {"relic": 1}})
+	check(relic_chips.size() == 1 and str(relic_chips[0][0]) == "+80 credits",
+		"Exhausted relic pool previews +80 credits instead of Vault salvage (got %s)" % str(relic_chips))
+
+	if not wright_ev.is_empty():
+		c.META = c.defaultMeta()
+		c.META["admirals"]["matriarch"] = true
+		c.rng.rnd_seed(3649)
+		c.newRun("matriarch", "chorus")
+		c.show_event(c._event_for_faction(wright_ev))
+		await settle()
+		var wr_ch_txt := _all_text(ui.modal_box)
+		check(wr_ch_txt.contains("MK UPGRADE + REGROWTH") and not wr_ch_txt.contains("MK UPGRADE + REPAIR"),
+			"Chorus upgradeOne chip uses MK UPGRADE + REGROWTH")
+
 	UiScale.set_player(1.0)
 	host.queue_free()
 	await settle()

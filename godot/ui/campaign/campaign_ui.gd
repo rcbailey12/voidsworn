@@ -3172,6 +3172,25 @@ func _sector_cond_chips(cond, is_ch: bool) -> Array:
 			return [["Reinforcements active", EMBER, EMBER], ["Battle pay +20%", VERD, VERD]]
 	return [[cn, EMBER, EMBER]]
 
+func _transit_repair_rate(cond) -> float:
+	var heat_mult: float = 0.5 if (C != null and C.heatOn("h_repair")) else 1.0
+	var raw_rep = cond.get("repair") if cond is Dictionary else null
+	var cond_mult: float = float(C.or_(raw_rep, 1)) if C != null else (float(raw_rep) if raw_rep != null else 1.0)
+	return 0.4 * (heat_mult * cond_mult)
+
+func _ship_fits_cap(tpl: String, use_default_cp: bool) -> bool:
+	if C == null or C.RUN == null or not C.HULLS.has(tpl): return true
+	var raw_cp = C.HULLS[tpl].get("cp")
+	var ship_cp: float = float(C.or_(raw_cp, 1)) if use_default_cp else float(raw_cp)
+	return C.fleetCP() + ship_cp <= float(C.RUN["cpCap"])
+
+func _has_available_relic() -> bool:
+	if C == null or C.RUN == null: return true
+	var owned: Array = C.RUN.get("relics", [])
+	for rk in C.RELICS.keys():
+		if not owned.has(rk) and C.relicUseful(rk): return true
+	return false
+
 func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.set_meta("keep", true); p.set_meta("conditions_strip", true)
@@ -3193,7 +3212,9 @@ func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: boo
 	chips.add_child(_tactical_chip("Held by " + str(F.get("n", "")), _fac_bar_col(enemy_fac), UiF2.TEXT_BRIGHT))
 	if not intro:
 		chips.add_child(_tactical_chip("Command points +3", VERD, VERD))
-		chips.add_child(_tactical_chip("Regrowth +40%" if is_ch else "Transit repairs +40%", VERD, VERD))
+		var transit_rate := _transit_repair_rate(cond)
+		var transit_pct: String = C.pct(transit_rate) if C != null else (str(int(round(transit_rate * 100.0))) + "%")
+		chips.add_child(_tactical_chip(("Regrowth +" if is_ch else "Transit repairs +") + transit_pct, VERD, VERD))
 	for ch in _sector_cond_chips(cond, is_ch):
 		chips.add_child(_tactical_chip(str(ch[0]), ch[1], ch[2]))
 	inner.add_child(chips)
@@ -3211,7 +3232,12 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		out.append(["40%: +20 " + cur, VERD, VERD])
 		return out
 	if r is Dictionary:
-		if C.jt(r.get("cost")): out.append(["-" + C.numstr(r["cost"]) + " " + cur, EMBER, EMBER])
+		var has_ship: bool = C.jt(r.get("ship")) and C.HULLS.has(r["ship"])
+		var ship_tp: String = str(C.equivHull(r["ship"], C.RUN.get("fac"))) if (has_ship and C.RUN != null) else (str(r["ship"]) if has_ship else "")
+		var ship_fits: bool = (not has_ship) or _ship_fits_cap(ship_tp, false)
+		var ship_refunds_cost: bool = has_ship and (not ship_fits) and C.jt(r.get("cost"))
+		if C.jt(r.get("cost")) and not ship_refunds_cost:
+			out.append(["-" + C.numstr(r["cost"]) + " " + cur, EMBER, EMBER])
 		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER])
 		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER])
 		if C.jt(r.get("loseMod")): out.append(["Lose 1 refit", EMBER, EMBER])
@@ -3224,14 +3250,30 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 			var h_lbl: String = ("Full regrowth" if is_ch else "Full repair") if float(r["healAll"]) >= 1.0 else ("+" + str(C.pct(r["healAll"])) + (" regrowth" if is_ch else " repair"))
 			out.append([h_lbl, VERD, VERD])
 		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD])
-		if C.jt(r.get("upgradeOne")): out.append(["Mk upgrade + repair", VERD, VERD])
+		if C.jt(r.get("upgradeOne")): out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD])
 		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER])
 		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD])
 		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + C.modName(r["modId"]), VERD, VERD])
-		if C.jt(r.get("relic")): out.append(["Vault salvage", VERD, VERD])
-		if C.jt(r.get("ship")) or C.jt(r.get("shipRaw")):
-			var ship_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
-			out.append([ship_lbl, VERD, VERD])
+		if C.jt(r.get("relic")):
+			if _has_available_relic():
+				out.append(["Vault salvage", VERD, VERD])
+			else:
+				out.append(["+80 " + cur, VERD, VERD])
+		if has_ship:
+			if ship_fits:
+				var ship_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
+				out.append([ship_lbl, VERD, VERD])
+			else:
+				out.append(["No command points", EMBER, EMBER])
+				if ship_refunds_cost:
+					out.append([C.numstr(r["cost"]) + " " + cur + " returned", UiF2.STEEL_LIGHT, BONE])
+		if C.jt(r.get("shipRaw")) and C.HULLS.has(r["shipRaw"]):
+			if _ship_fits_cap(str(r["shipRaw"]), true):
+				var raw_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
+				out.append([raw_lbl, VERD, VERD])
+			else:
+				out.append(["No command points", EMBER, EMBER])
+				out.append(["+40 " + cur, VERD, VERD])
 		if C.jt(r.get("wingPerk")): out.append(["Wing veteran perk", VERD, VERD])
 		if C.jt(r.get("nemIntel")): out.append(["Hunter weakness", VERD, VERD])
 		if C.jt(r.get("nemClock")):
