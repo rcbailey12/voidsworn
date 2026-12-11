@@ -77,6 +77,12 @@ const CAREER_PICTURE := Color("#171b20")
 # Glacier: shield readouts and nothing else, on every screen that moves to the orders sheet (R191, Ryan's pick R210). The
 # shields drawn around ships in space keep their faction colours (owner, Oct 24); this is the interface's shield colour.
 const GLACIER := Color("#92b8e8")
+# Faction comms and tactical chip accent bars (issue 3649).
+const FAC_HEGEMONY := Color("#5c8ec4")
+const FAC_CORSAIR := Color("#d9583c")
+const FAC_CHORUS := Color("#b8b044")
+const FAC_ITHAR := Color("#d7c88a")
+const FAC_DEATHLESS := Color("#9f68f0")
 
 static func sheet_name() -> Font:
 	return _variant("sheet800", _font_file("BigShouldersDisplay-VF.ttf"), 0, 800)

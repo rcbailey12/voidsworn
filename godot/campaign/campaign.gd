@@ -2416,7 +2416,7 @@ func _enter_battle_node(n: Dictionary) -> void:
 		battleScreen(nc); return
 	if n["type"] == "battle" and kind == "elite":
 		fac = RUN["map"]["fac"] if RUN["fac"] == "hegemony" else "hegemony"; RUN["ambush"] = false
-		var ambush_who: String = str({"voidsworn": "A Sunward Crusade ambush", "hegemony": "A Meridian Directorate ambush", "corsair": "An Ashfall Hullbreaker ambush", "chorus": "A Chorus ambush brood", "ithar": "A Glasswright ambush wing", "deathless": "An Eclipse ambush wing"}.get(fac, "An enemy ambush"))
+		var ambush_who: String = str({"voidsworn": "A Sunward Crusade ambush", "hegemony": "A Meridian Directorate ambush", "corsair": "An Ashfall Hullbreaker ambush", "chorus": "A Chorus ambush bio-fleet", "ithar": "A Glasswright ambush wing", "deathless": "An Eclipse ambush wing"}.get(fac, "An enemy ambush"))
 		toast(ambush_who + " has tracked your fleet down.")
 	battleScreen({"kind": kind, "fac": fac, "col": n["col"], "node": n["id"]})
 
@@ -3282,7 +3282,7 @@ func nemStrike() -> String:
 		return "The hunt wears on your fleet: every ship loses 6% of its hull."
 	# NEM-4: the four battle strikes are ruled effects that land in the meeting (rules.gd applyNemesis / campaign.gd's round 3 reinforcement); the clock line names the one coming
 	if st == "duel": return "He will meet you with a small elite fleet, keep his range and cut out your damaged ships."
-	if st == "swarm": return "He will come at you in numbers, and his swarm grows tougher with every ship you lose."
+	if st == "swarm": return "He will come at you in numbers, and his bio-fleet grows tougher with every ship you lose."
 	if st == "reinforce": return "His line will bring reinforcements in round 3. End the fight before the line doubles."
 	if st == "challenge": return "His flagship will challenge yours to single combat. Screen your flagship."
 	return ""
@@ -4814,7 +4814,7 @@ func finishBattle(result: String) -> void:
 			wr.append(w)
 		summary["wrecks"] = wr
 	if summary.get("escaped") != null:
-		var esc_tail: String = {"chorus": " survived in a warm, detached spore-node. It bonds to your next hull.", "deathless": " streamed its backup clear before hull loss and awaits a fresh frame."}.get(str(RUN["fac"]), " escaped in a life pod and will take command of your next hull.")
+		var esc_tail: String = {"chorus": " survived in a warm, detached spore-node. It bonds to your next bio-ship.", "deathless": " streamed its backup clear before hull loss and awaits a fresh frame."}.get(str(RUN["fac"]), " escaped in a life pod and will take command of your next hull.")
 		toast(" and ".join(PackedStringArray(summary["escaped"])) + esc_tail)
 	if B.has("combat_events") or battle_mode == "external":
 		summary["ship_rollups"] = CombatRecords.rollups(B)
@@ -4837,7 +4837,7 @@ func finishBattle(result: String) -> void:
 	fleet_results.emit(not summary["lost"].is_empty(), summary["xp"].any(func(entry): return entry["up"]))
 	if result == "win" and RUN["fleet"].size() == 0:
 		var sh2 = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh2); ensureFlagship()
-		var p_line: String = str({"chorus": "Warm spores grew a fresh " + ship_bare(str(sh2["name"])) + ". It carries the brood.", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh2["name"])) + " to hold the uplink.", "corsair": "A straggling raider from the outer belt joins your pack to carry the flag: " + ship_with_article(str(sh2["name"])) + ".", "ithar": "A distant picket answers your distress pulse to carry the standard: " + ship_with_article(str(sh2["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh2["name"])) + " to carry the flag."))
+		var p_line: String = str({"chorus": "Warm spores grew a fresh " + ship_bare(str(sh2["name"])) + ". It leads the bio-fleet.", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh2["name"])) + " to hold the uplink.", "corsair": "A straggling raider from the outer belt joins your pack to carry the flag: " + ship_with_article(str(sh2["name"])) + ".", "ithar": "A distant picket answers your distress pulse to carry the standard: " + ship_with_article(str(sh2["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh2["name"])) + " to carry the flag."))
 		toast("The last ships traded themselves for the win. " + p_line); tel("reinforced", {"why": "pyrrhic"})
 	if result == "loss" or RUN["fleet"].size() == 0:
 		endRun(false)

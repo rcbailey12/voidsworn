@@ -86,7 +86,7 @@ var _map_focus_key := ""
 var _sector_detail_run
 var _sector_detail_number := 0
 var _sector_extra := PackedStringArray()
-const ROUTE_TEACHING := "Fight your way to the enemy command fleet holding the jump gate. Battles marked with a Lattice core's signal award run-long system protocols."
+const ROUTE_TEACHING := "Cut through to the command fleet holding the jump gate. Stops carrying a Lattice core signal award run-long system protocols."
 
 
 func _plain(value: String, screen: String, role: String, col := BONE, face: Font = null, style := "") -> Label:
@@ -378,7 +378,7 @@ func foot(buttons: Array) -> HBoxContainer:
 # A choice (the browser's .choice): a bold line and a small line under it on a well. The selected one is lit; an accent
 # (a core's colour, BLUE for a requirement you meet) is the well's left bar; in a dialog its number key shows on the right.
 # Disabled (MN12): the words dim and a LOCKED tag says so; the backing keeps its alpha (ui_style.md 3), no 50% fade.
-func choice(title: String, small: String, act: String, arg = "", list = null, accent = null, tag_t: String = "", tagcol: Color = BONE2, sel: bool = false, fleet_fit := "") -> Control:
+func choice(title: String, small: String, act: String, arg = "", list = null, accent = null, tag_t: String = "", tagcol: Color = BONE2, sel: bool = false, fleet_fit := "", chips: Array = []) -> Control:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var off = found[2] == 0
@@ -391,7 +391,7 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
 	b.ring = GS.focus_ring(k)
 	var row = hbox(12); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v = vbox(3 if screen == "Prizes" else 5); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var v = vbox(3 if screen == "Prizes" else 6); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, font_caps, "hint"))
 	var title_col := BONE3 if off else (UiF2.TEXT_BRIGHT if screen != "Prizes" else BONE)
 	v.add_child(_plain(title, screen, "choice", title_col, font_semi))
@@ -410,7 +410,18 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 		else:
 			Kit.append_text(v, small, screen, c_role, k, detail_col)
 	for l in v.get_children():
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if l is Label:
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not chips.is_empty():
+		var chip_row := flow(6)
+		chip_row.add_theme_constant_override("v_separation", px(6))
+		chip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for ch in chips:
+			var c_col: Color = BONE3 if off else ch[1]
+			var t_col: Color = BONE3 if off else ch[2]
+			chip_row.add_child(_tactical_chip(str(ch[0]), c_col, t_col))
+		v.add_child(chip_row)
 	row.add_child(v)
 	if off: row.add_child(tagl("Locked", BONE3))
 	else:
@@ -712,7 +723,7 @@ func _pin_foot(cardp: Node) -> void:
 func _page_finish(kind: String) -> void:
 	var b: Button = null
 	match kind:
-		"shipyard": b = fin("Leave shipyard", "leaveYard")
+		"shipyard": b = fin("Leave shipyard" if not C._is_chorus() else "Leave Growth Cradle", "leaveYard")
 	if b == null: return
 	b.anchor_left = 1.0; b.anchor_top = 1.0; b.anchor_right = 1.0; b.anchor_bottom = 1.0
 	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN; b.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -915,8 +926,9 @@ func _admiral_card(id, w: float, accent: Color) -> Control:
 			var st = TextureRect.new(); st.texture = tex; st.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; st.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			var sh = float(px(26)); var asp = float(tex.get_width()) / maxf(1.0, float(tex.get_height()))
 			st.custom_minimum_size = Vector2(minf(clampf(sh * asp, sh, px(90)), sil_w), sh); st.modulate = GS.TEXT2; st.mouse_filter = Control.MOUSE_FILTER_IGNORE; sil.add_child(st)
-	var fl = VBoxContainer.new(); fl.add_theme_constant_override("separation", px(4)); fl.tooltip_text = "Starting fleet: " + ", ".join(PackedStringArray(names)); fl.mouse_filter = Control.MOUSE_FILTER_PASS
-	fl.add_child(Kit.label("STARTING FLEET  " + str(names.size()) + " SHIPS", 17, k, GS.TEXT3, Kit.medium_font(), false))
+	var _sf_ch: bool = str(C.picked_faction) == "chorus"
+	var fl = VBoxContainer.new(); fl.add_theme_constant_override("separation", px(4)); fl.tooltip_text = ("Starting bio-fleet: " if _sf_ch else "Starting fleet: ") + ", ".join(PackedStringArray(names)); fl.mouse_filter = Control.MOUSE_FILTER_PASS
+	fl.add_child(Kit.label(("STARTING BIO-FLEET  " + str(names.size()) + " BIO-SHIPS") if _sf_ch else ("STARTING FLEET  " + str(names.size()) + " SHIPS"), 17, k, GS.TEXT3, Kit.medium_font(), false))
 	if sil.get_child_count() > 0: fl.add_child(sil)
 	else: fl.add_child(Kit.label(", ".join(PackedStringArray(names)), 17, k, GS.TEXT2, null, true, inner / k))
 	body.add_child(fl)
@@ -1529,15 +1541,16 @@ func _route_details() -> Control:
 			Kit.append_text(body, field, "Campaign map", "route detail", k)
 		var reward := str(r["reward"])
 		if reward.is_empty():
-			reward = "Unknown" if r["kind"] == "event" else ("Repairs" if r["kind"] in ["field", "drydock"] else "Shipyard access")
+			reward = "Unknown" if r["kind"] == "event" else ("Repairs" if r["kind"] in ["field", "drydock"] else ("Growth Cradle access" if C._is_chorus() else "Shipyard access"))
 		Kit.append_text(body, "Pays " + reward, "Campaign map", "reward", k)
 		if map3d.intel != null:
+			var _shop_w := "Growth Cradle" if C._is_chorus() else "shipyard"
 			for way in map3d.intel.routes_through(picked):
 				var stats: Dictionary = way["st"]
-				Kit.append_text(body, "%s way on: %d fight%s, %d repair stop%s, %d shipyard%s. Worst: %s." % [
+				Kit.append_text(body, "%s way on: %d fight%s, %d repair stop%s, %d %s%s. Worst: %s." % [
 					way["name"], stats["fights"], "" if stats["fights"] == 1 else "s",
 					stats["repairs"], "" if stats["repairs"] == 1 else "s",
-					stats["shops"], "" if stats["shops"] == 1 else "s", stats["worst_name"]], "Campaign map", "detail", k)
+					stats["shops"], _shop_w, "" if stats["shops"] == 1 else "s", stats["worst_name"]], "Campaign map", "detail", k)
 				for stop_id in way["path"].slice(1):
 					var stop = C.findNode(stop_id)
 					if stop != null:
@@ -1801,12 +1814,16 @@ func _map_key() -> Control:
 	body.add_child(_key_mark("nem", "The Nemesis meets you at this stop."))
 	body.add_child(_over_text("Stops further on are smaller and darker. Point at any stop for its card: what it is, its danger, its reward and the route on from it.", 17))
 	head.call("Stops")
+	var _ch_map: bool = C._is_chorus()
 	for icon_kind in GS.STOP_ICONS:
-		var icon_row = row0(8); icon_row.add_child(GS.stop_key(icon_kind, k)); icon_row.add_child(tl(GS.STOP_ICONS[icon_kind], 17, 26, GS.TEXT))
+		var _ic_lbl: String = "Growth Cradle" if (_ch_map and icon_kind == "shipyard") else str(GS.STOP_ICONS[icon_kind])
+		var icon_row = row0(8); icon_row.add_child(GS.stop_key(icon_kind, k)); icon_row.add_child(tl(_ic_lbl, 17, 26, GS.TEXT))
 		body.add_child(icon_row)
-	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "buy, repair, upgrade", "drydock": View.KIND_NOTE["drydock"], "field": View.KIND_NOTE["field"], "event": "anything can happen", "boss": "ends the sector"}
+	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": "regrowth or regrowth with biomass" if _ch_map else View.KIND_NOTE["drydock"], "field": "a carapace patch or a smaller patch with biomass" if _ch_map else View.KIND_NOTE["field"], "event": "anything can happen", "boss": "ends the sector"}
 	var st: Array = []
-	for kk in C.NODE_INFO.keys(): st.append("[b]" + esc(C.NODE_INFO[kk]["n"]) + "[/b] " + esc(LEG.get(kk, "")))
+	for kk in C.NODE_INFO.keys():
+		var _stop_nm: String = "Growth Cradle" if (_ch_map and kk == "shipyard") else str(C.NODE_INFO[kk]["n"])
+		st.append("[b]" + esc(_stop_nm) + "[/b] " + esc(LEG.get(kk, "")))
 	body.add_child(_over_text(". ".join(PackedStringArray(st)) + ".", 17))
 	head.call("Danger against your fleet now")
 	var dr = vbox(8)
@@ -2535,7 +2552,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		v.add_child(lbl(_story_text(), 18, _story_col()))
 		var payoff: String = C.beat3Payoff(R)
 		if payoff != "": v.add_child(lbl(payoff, 18, GS.TEXT))
-		if C.jt(R.get("eatenCore")) and C.PATRONS.has(R["eatenCore"]): v.add_child(lbl("The swarm ate " + str(C.PATRONS[R["eatenCore"]]["n"]) + ". Its heat stays with us.", 18, GS.TEXT2))
+		if C.jt(R.get("eatenCore")) and C.PATRONS.has(R["eatenCore"]): v.add_child(lbl("Our bio-fleet ate " + str(C.PATRONS[R["eatenCore"]]["n"]) + ". Its heat stays with us.", 18, GS.TEXT2))
 		if first: v.add_child(lbl("Your first expedition did not reach the rim, and Vesper always knew it might take more than one push. Every credit of renown, every admiral XP point, and every enemy weakness you exposed carries straight into the next fleet." if crusade else "Your fleet fell short, though the effort stays with you. Keep the renown you earned, the admiral XP you banked, and the tactical weaknesses you uncovered, and take a sharper build into the next run.", 18, GS.TEXT))
 		if victory:
 			var wf = []
@@ -2591,7 +2608,7 @@ func _lineage(id) -> Control:
 	var v = vbox(12); var tree = C.LINEAGE_TREES[id]; var build = C.lineageBuild(id); var nodes = C.lineageNodes(id); var level = C.masteryLevel(id)
 	v.add_child(Kit.section("Lineage", k))
 	v.add_child(_plain(str(C.ADMIRALS[id]["n"]).to_upper(), "Lineage", "title", BONE, Kit.head_font()))
-	var _lin_lead: String = {"voidsworn": "Chalked into Vesper's fleet doctrine.", "hegemony": "Logged into Meridian command doctrine.", "corsair": "Passed down through the Ashfall dens.", "chorus": "The next brood keeps the taste in its neural sacs.", "ithar": "Recorded in optical glass.", "deathless": "Committed permanently to the Archive."}.get(str(C.ADMIRALS[id].get("fac", "")), "Recorded in fleet doctrine.")
+	var _lin_lead: String = {"voidsworn": "Chalked into Vesper's fleet doctrine.", "hegemony": "Logged into Meridian command doctrine.", "corsair": "Passed down through the Ashfall dens.", "chorus": "The next bio-fleet keeps the taste in its neural sacs.", "ithar": "Recorded in optical glass.", "deathless": "Committed permanently to the Archive."}.get(str(C.ADMIRALS[id].get("fac", "")), "Recorded in fleet doctrine.")
 	v.add_child(_plain("Pick one branch skill at levels 5, 6, and 7. Its partner locks until you reset this line.", "Lineage", "body", BONE2))
 	v.add_child(_mastery_bar(id))
 	v.add_child(_plain(str(maxi(0, mini(3, level - 4) - build["picks"].size())) + " branch picks ready. Capstone at level 8 (230 XP).", "Lineage", "hint", BONE2))
@@ -2655,9 +2672,9 @@ const Killmail = preload("res://ui/campaign/killmail.gd")
 func _modal(md: Dictionary) -> void:
 	_modal_acts = md["acts"].duplicate(); var acts = _modal_acts; var d = md["data"]
 	var report: bool = md["kind"] in ["victory", "defeat_report"]
-	var narrative_modal: bool = md["kind"] in ["event", "event_result", "relic_pick"]
+	var narrative_modal: bool = md["kind"] in ["intro", "sector", "event", "event_result", "relic_pick"]
 	var view_size := get_viewport().get_visible_rect().size
-	var width := minf(1040.0 if report else (640.0 if narrative_modal else 700.0), maxf(160.0, view_size.x / k - 72.0))
+	var width := minf(1040.0 if report else (660.0 if narrative_modal else 700.0), maxf(160.0, view_size.x / k - 72.0))
 	if md["kind"] == "victory":
 		# Taking a prize can fill the room a tow had when the battle ended.
 		for i in range(d["wrecks"].size()):
@@ -2675,7 +2692,7 @@ func _modal(md: Dictionary) -> void:
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.follow_focus = true
 	_modal_scroll = sc
-	var v = vbox(8); v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(v); stack.add_child(sc); cc.add_child(box)
+	var v = vbox(12 if narrative_modal else 8); v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(v); stack.add_child(sc); cc.add_child(box)
 	sc.custom_minimum_size.x = px(width)
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 	var screen := "Sector intro" if md["kind"] in ["intro", "sector"] else ("Prizes" if md["kind"] == "prize" else "Modals")
@@ -2692,61 +2709,128 @@ func _modal(md: Dictionary) -> void:
 		"intro", "sector":
 			var F = C.FACTIONS[d["fac"]]
 			var intro: bool = md["kind"] == "intro"
+			var is_ch_run: bool = str(R.get("fac", "")) == "chorus"
 			var region := str(d.get("region", R["map"].get("region", "")))
 			var region_name := str(C.REGIONS.get(region, {}).get("n", ""))
-			h2.call("Sector " + C.roman(R["sector"]) + (": " + region_name if region_name != "" else ""))
+			var sec_hdr := vbox(4); sec_hdr.set_meta("keep", true); sec_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var sec_kicker: String = ("SECTOR " + str(C.roman(R["sector"])) + (" · SECTOR BRIEFING" if intro else " · JUMP COMPLETE")) if region_name != "" else ("SECTOR BRIEFING" if intro else "JUMP COMPLETE")
+			var k_lbl := _plain(sec_kicker.to_upper(), screen, "kicker", UiF2.EMBER_CORE, font_caps, "hint")
+			k_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sec_hdr.add_child(k_lbl)
+			var sec_title: String = region_name.to_upper() if region_name != "" else ("SECTOR " + str(C.roman(R["sector"]))).to_upper()
+			var t_lbl := _plain(sec_title, screen, "title", UiF2.TEXT_BRIGHT, font_goth, "display")
+			t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sec_hdr.add_child(t_lbl)
+			v.add_child(sec_hdr)
+			var story_w = blk(Color.TRANSPARENT, 14, 20, 16)
+			story_w[0].set_meta("keep", true); story_w[0].set_meta("story_block", true)
+			story_w[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var story_v: VBoxContainer = story_w[1]; story_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			if intro:
 				var stakes: String = str({
-					"voidsworn": "Three sectors lie between the freezing worlds of the Vesper Reach and the Hollow Sun, where the Eclipse drains your stars.",
-					"hegemony": "Three contested sectors lie between Meridian space and the Hollow Sun, where the remaining Lattice cores await under Order 41.",
-					"corsair": "Three scrap-choked sectors lie between the Ashfall belt and the Hollow Sun, where R-5 Rook and the richest wrecks wait.",
-					"chorus": "Three cold sectors lie between us and Ardent. Five hot Lattice cores burn at the rim. We push inward.",
-					"ithar": "Three contested sectors lie between your kiln-flock and Ardent's dead rim, where the last primary lens still hangs.",
-					"deathless": "Three contested sectors lie between the outer relays and Ardent's dark rim, where the stellar frame awaits the remaining cores.",
+					"voidsworn": "Three contested sectors lie between the freezing worlds of the Vesper Reach and the Hollow Sun. Every week the Eclipse drains our stars, another outer colony goes dark.",
+					"hegemony": "Three contested sectors stand between Meridian space and the Hollow Sun. Order 41 is active, and the Directorate expects every remaining Lattice core secured.",
+					"corsair": "Three salvage-choked sectors separate the Ashfall belt from the Hollow Sun. R-5 Rook waits at the rim, and every clan wants first claim on the wrecks.",
+					"chorus": "Three cold sectors lie between us and Ardent. Five warm cores pulse at the rim. Our bio-fleet moves inward.",
+					"ithar": "Three contested sectors lie between your kiln-flock and Ardent's rim. The last primary lens still hangs above the dead star, waiting to be shut down.",
+					"deathless": "Three contested sectors separate the outer relays from Ardent's dark rim. The stellar frame stands ready to receive the remaining cores.",
 				}.get(str(R.get("fac", "")), "Three contested sectors lie between your fleet and the Hollow Sun."))
-				Kit.append_text(v, stakes, screen, "briefing", k, BONE)
-				Kit.append_text(v, ROUTE_TEACHING, screen, "briefing", k, BONE2)
+				for block in Kit.text_blocks(stakes, Kit.text_cap(screen, "briefing")[0]):
+					var sl := _plain(block, screen, "briefing", BONE, null, "body")
+					sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					sl.add_theme_constant_override("line_spacing", px(5))
+					story_v.add_child(sl)
+				for block in Kit.text_blocks(ROUTE_TEACHING, Kit.text_cap(screen, "briefing")[0]):
+					var rl := _plain(block, screen, "briefing", BONE2, null, "body")
+					rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					rl.add_theme_constant_override("line_spacing", px(5))
+					story_v.add_child(rl)
 			else:
-				Kit.append_text(v, "With the flagship broken, the fleet jumps deeper.", screen, "briefing", k, BONE2)
-			var enemy_line: String = str({
-				"voidsworn": "Scans confirm the Sunward Crusade holds these lanes.",
-				"hegemony": "Scans confirm the Meridian Directorate holds these lanes.",
-				"corsair": "Scans confirm Ashfall Hullbreakers hold these lanes.",
-				"chorus": "Scans confirm the Chorus holds these lanes.",
-				"ithar": "Scans confirm the Glasswrights hold these lanes.",
-				"deathless": "Scans confirm the Eclipse holds these lanes.",
-			}.get(str(d["fac"]), "Scans confirm " + str(F["n"]) + " ahead."))
-			v.add_child(_plain(enemy_line, screen, "label", BONE))
-			if not intro:
-				v.add_child(_plain("Command points: +3", screen, "command points", VERD))
-				v.add_child(_plain("Crews patch 40% of every hull during the transit.", screen, "body", BONE2))
-			if d["cond"] != null:
-				var effects: String = {
-					"Ion season": "Shields recharge 25% slower on both sides.",
-					"Dark sector": "More nebula hexes. −15 to hit inside.",
-					"Wreck belt": "More debris hexes. −10 to hit inside. Battle pay +15%.",
-					"War zone": "Reinforcements may help either side. Battle pay +20%.",
-					"Scarcity": "Yard prices +20%. Repairs restore 25% less. Battle pay +25%.",
-				}.get(d["cond"]["n"], d["cond"]["d"])
-				v.add_child(_plain(str(d["cond"]["n"]) + ": " + effects, screen, "detail", BONE2))
+				var jump_txt := "The jump gate opens onto fresh dark. Our bio-fleet knits torn carapace in transit." if is_ch_run else "The enemy flagship is gone and the jump gate is yours. Damage-control crews work across the fleet before the next contact."
+				for block in Kit.text_blocks(jump_txt, Kit.text_cap(screen, "briefing")[0]):
+					var jl := _plain(block, screen, "briefing", BONE, null, "body")
+					jl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					jl.add_theme_constant_override("line_spacing", px(5))
+					story_v.add_child(jl)
+			v.add_child(story_w[0])
+			# Dedicated Tactical Conditions / Modifiers Strip (issue 3649)
+			var cond_strip := _sector_conditions_strip(str(d["fac"]), F, d.get("cond"), intro, is_ch_run)
+			v.add_child(cond_strip)
 			_sector_detail_run = R
 			_sector_detail_number = int(R["sector"])
 			_sector_extra = _story_text().split("\n", false)
+			var adapt_quote := ""
 			if md["kind"] == "sector" and d.get("adapt") != null and d.get("adaptFac") != null and C.nemCanReturn(d["adaptFac"]):
 				var na = d["adapt"]; var nf = d["adaptFac"]
-				# the Nemesis adaptation: its own well with the reserved red bar and the NEMESIS tag, as the battle's Nemesis block
-				var aw = blk(ALERT, 5, 14, 10); aw[0].set_meta("keep", true)
+				var aw = blk(ALERT, 6, 16, 12); aw[0].set_meta("keep", true)
+				aw[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				var ah = hbox(8); ah.add_child(tagl("Nemesis", ALERT, true)); ah.add_child(lbl("ADAPTED TO YOU", 17, BONE, font_caps, false)); aw[1].add_child(ah)
-				Kit.append_text(aw[1], str(d.get("adaptWho", "")) + " has adapted: " + str(C.nemAdaptName(na, nf)), screen, "detail", k)
-				Kit.append_text(aw[1], "If you meet this hunter again: " + str(C.nemAdaptDesc(na, nf)), screen, "detail", k)
-				_sector_extra.append(str(d.get("adaptWhy", "")))
-				_sector_extra.append(str(d.get("adaptLine", "")))
+				Kit.append_text(aw[1], str(d.get("adaptWho", "")) + " has adapted: " + str(C.nemAdaptName(na, nf)), screen, "detail", k, BONE)
+				Kit.append_text(aw[1], "If you meet this hunter again: " + str(C.nemAdaptDesc(na, nf)), screen, "detail", k, BONE2)
+				var adapt_why := str(d.get("adaptWhy", "")).strip_edges()
+				if adapt_why != "":
+					Kit.append_text(aw[1], adapt_why, screen, "detail", k, BONE2)
+				adapt_quote = str(d.get("adaptLine", "")).strip_edges()
 				v.add_child(aw[0])
-			for line in _sector_extra: Kit.append_text(v, line, screen, "voice", k, BONE2)
-			var briefing := Kit.disclosure(v, "Enemy dossier", screen, k)
-			Kit.append_text(briefing, F.get("blurb", ""), screen, "briefing", k)
-			if d["cond"] != null: Kit.append_text(briefing, d["cond"]["d"], screen, "detail", k)
-			v.add_child(foot([fin("Plot a course", "beat3" if float(R["sector"]) == 3 else "closeModal", "", acts)]))
+			for line in _sector_extra:
+				var cleaned := str(line).strip_edges()
+				if cleaned.is_empty(): continue
+				if _is_comms_quote(cleaned):
+					var parsed := _parse_comms_quote(cleaned)
+					v.add_child(_comms_quote_box(parsed[0], parsed[1], screen, "voice", _comms_accent(parsed[0], str(R.get("fac", "")))))
+				else:
+					v.add_child(_event_callout(cleaned, screen, "voice", BONE2, UiF2.STEEL_BORDER, "body", 5))
+			if adapt_quote != "":
+				if _is_comms_quote(adapt_quote):
+					var parsed_a := _parse_comms_quote(adapt_quote)
+					v.add_child(_comms_quote_box(parsed_a[0], parsed_a[1], screen, "voice", ALERT))
+				else:
+					v.add_child(_event_callout(adapt_quote, screen, "voice", BONE, ALERT, "body", 5))
+			# Collapsible Enemy Dossier Drawer toggled by the styled footer action button (issue 3649)
+			var dossier_box := PanelContainer.new()
+			dossier_box.set_meta("keep", true); dossier_box.set_meta("enemy_dossier_drawer", true)
+			dossier_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var dsb := StyleBoxFlat.new()
+			dsb.bg_color = Color(0.055, 0.068, 0.088, 0.96)
+			dsb.border_color = _fac_bar_col(str(d["fac"]))
+			dsb.set_border_width_all(0); dsb.border_width_left = maxi(3, px(3)); dsb.set_corner_radius_all(0)
+			dsb.content_margin_left = px(16); dsb.content_margin_right = px(16); dsb.content_margin_top = px(12); dsb.content_margin_bottom = px(12)
+			dossier_box.add_theme_stylebox_override("panel", dsb)
+			var dv := vbox(8); dv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			dv.add_child(sec_head("Enemy dossier", str(F["n"]).to_upper(), BONE2))
+			for block in Kit.text_blocks(str(F.get("blurb", "")), Kit.text_cap(screen, "briefing")[0]):
+				var bl := _plain(block, screen, "briefing", BONE, null, "body")
+				bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				bl.add_theme_constant_override("line_spacing", px(4))
+				dv.add_child(bl)
+			if d["cond"] != null:
+				for block in Kit.text_blocks(str(d["cond"]["n"]) + ": " + str(d["cond"]["d"]), Kit.text_cap(screen, "detail")[0]):
+					var cl2 := _plain(block, screen, "detail", BONE2, null, "body")
+					cl2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					cl2.add_theme_constant_override("line_spacing", px(4))
+					dv.add_child(cl2)
+			dossier_box.add_child(dv)
+			dossier_box.visible = false
+			v.add_child(dossier_box)
+			var dossier_btn := Kit.button("Enemy dossier", k, "quiet", Callable(), 18.0)
+			dossier_btn.toggle_mode = true
+			dossier_btn.focus_mode = Control.FOCUS_ALL
+			dossier_btn.set_meta("disclosure", "Enemy dossier")
+			dossier_btn.set_meta("dossier_footer_btn", true)
+			dossier_btn.pressed.connect(func():
+				dossier_box.visible = not dossier_box.visible
+				dossier_btn.button_pressed = dossier_box.visible
+				dossier_btn.text = "Hide dossier" if dossier_box.visible else "Enemy dossier")
+			var sec_foot := hbox(10)
+			sec_foot.set_meta("modal_actions", true)
+			dossier_btn.size_flags_vertical = Control.SIZE_SHRINK_END
+			sec_foot.add_child(dossier_btn)
+			sec_foot.add_child(spacer())
+			var plot_btn := fin("Plot a course", "beat3" if float(R["sector"]) == 3 else "closeModal", "", acts)
+			if plot_btn != null:
+				plot_btn.size_flags_vertical = Control.SIZE_SHRINK_END
+				sec_foot.add_child(plot_btn)
+			v.add_child(sec_foot)
 		"abandon":
 			h2.call("Abandon the current run?"); p.call("Starting over ends your saved run. Your best result so far is kept either way.", BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Abandon and start over", "abandonRun", "", acts)]))
@@ -2756,17 +2840,18 @@ func _modal(md: Dictionary) -> void:
 		"sell":
 			var _s_fac := str(R.get("fac", "")); var _s_nm := str(d["ship"]["name"])
 			h2.call(("Reabsorb " if _s_fac == "chorus" else "Decommission ") + _s_nm + "?")
-			var _s_body: String = ("Its refits return to the hold and you recover " if _s_fac == "chorus" else ("Its mind-core returns to the Archive and its refits return to the hold. You recover " if _s_fac == "deathless" else "Its crew stands down and its refits return to the hold. You recover ")) + C.numstr(d["value"]) + " " + str(d.get("word", "credits")) + "." + ((" A regrown hull has nothing to strip until it has fought." if _s_fac == "chorus" else " A rebuilt ship has nothing to strip until it has fought.") if d["ship"].get("regrown") else "")
+			var _s_body: String = ("Its refits return to the hold and you recover " if _s_fac == "chorus" else ("Its mind-core returns to the Archive and its refits return to the hold. You recover " if _s_fac == "deathless" else "Its crew stands down and its refits return to the hold. You recover ")) + C.numstr(d["value"]) + " " + str(d.get("word", "credits")) + "." + ((" A regrown bio-ship has nothing to harvest until it has fought." if _s_fac == "chorus" else " A rebuilt ship has nothing to strip until it has fought.") if d["ship"].get("regrown") else "")
 			p.call(_s_body, BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Reabsorb" if _s_fac == "chorus" else "Decommission", "sellConfirm", d["ship"]["uid"], acts)]))
 		"repair_stop":
 			var drydock: bool = d["kind"] == "drydock"
+			var is_ch_rep: bool = str(R.get("fac", "")) == "chorus"
 			h2.call("Repair dock" if drydock else "Field repairs")
 			for i in range(d["options"].size()):
 				var opt: Dictionary = d["options"][i]
-				var detail := "%s of each ship's %s hull. +%s hull across the fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])]
+				var detail := ("%s of each bio-ship's %s carapace. +%s hull across the bio-fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])]) if is_ch_rep else ("%s of each ship's %s hull. +%s hull across the fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])])
 				if opt["credits"] > 0: detail += " and +" + C.numstr(opt["credits"]) + " " + C.hullWord()
-				add(v, choice(("Repairs and " + C.hullWord()) if i else "Take the full service", detail + ".", "repairStop", "stipend" if i else "service", acts))
+				add(v, choice((("Regrowth and " if is_ch_rep else "Repairs and ") + C.hullWord()) if i else ("Take full regrowth" if is_ch_rep else "Take the full service"), detail + ".", "repairStop", "stipend" if i else "service", acts))
 		"event":
 			var ev = d["ev"]
 			v.add_child(_event_header(ev, screen))
@@ -2781,7 +2866,7 @@ func _modal(md: Dictionary) -> void:
 				var cost = r_val.get("cost") if r_val is Dictionary else null
 				var ok = not C.jt(cost) or C.hullFunds() >= float(cost)
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(choices, choice(str(o.get("l", "")), str(o.get("s", "")) + C.relicTradeNote(o) + ("" if ok else (" (not enough " + C.hullWord() + ")")), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE))
+				add(choices, choice(str(o.get("l", "")), str(o.get("s", "")) + C.relicTradeNote(o) + ("" if ok else (" (not enough " + C.hullWord() + ")")), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, "", _event_outcome_chips(o)))
 			v.add_child(choices)
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
 			v.add_child(_event_header(d["ev"], screen, false))
@@ -2926,11 +3011,11 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts),
 				abtn("Decline: take " + C.numstr(d.get("declineCred", 0)) + " " + C.hullWord(), "boonDecline", "", false, false, acts)]))
 		"eatCore":
-			h2.call("The swarm hungers.")
+			h2.call("The bio-fleet hungers.")
 			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)
 			for core in d["cores"]:
 				var P = C.PATRONS[core]; var pc = Color(P["col"])
-				add(v, choice("Eat " + str(P["n"]), "Every ship +10% hull for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, str(P["glyph"])))
+				add(v, choice("Eat " + str(P["n"]), "Every bio-ship +10% carapace for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, str(P["glyph"])))
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), BONE3); p.call("Choose one.")
@@ -2973,7 +3058,8 @@ func _modal(md: Dictionary) -> void:
 	fit.call()
 	var first: Control
 	if is_instance_valid(actions) and md["kind"] in ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]:
-		first = ModalFocus.first_focusable(actions)
+		first = _finish_button(actions) if md["kind"] in ["intro", "sector"] else ModalFocus.first_focusable(actions)
+		if first == null: first = ModalFocus.first_focusable(actions)
 	ModalFocus.attach(box, first)
 
 func _report_killmail(record: Dictionary) -> void:
@@ -3012,15 +3098,168 @@ func _well_text(v: VBoxContainer) -> void:
 			var w = blk(Color(0, 0, 0, 0), 8, 16, 12); v.add_child(w[0]); v.move_child(w[0], ch.get_index()); cur = w[1]
 		v.remove_child(ch); cur.add_child(ch)
 
-# Narrative modal layout helpers (issue 3597): clear header/directive hierarchy,
-# paragraph breathing room, and subtle comms-quote indentation without changing copy.
+# Narrative modal layout helpers (issues 3597 & 3649): clear header/directive hierarchy,
+# paragraph breathing room, tactical conditions strip, faction comms boxes, and outcome chips.
+func _finish_button(host: Control) -> Control:
+	for ch in host.get_children():
+		if ch is Button and ch.visible and not ch.disabled and ch.get_meta("finish", false):
+			return ch
+	return null
+
+func _fac_bar_col(fac: String) -> Color:
+	match fac:
+		"voidsworn": return UiF2.EMBER
+		"hegemony": return GS.FAC_HEGEMONY
+		"corsair": return GS.FAC_CORSAIR
+		"chorus": return GS.FAC_CHORUS
+		"ithar": return GS.FAC_ITHAR
+		"deathless": return GS.FAC_DEATHLESS
+	return UiF2.STEEL_LIGHT
+
+func _comms_accent(speaker: String, default_fac: String) -> Color:
+	var sp := speaker.strip_edges()
+	if sp == "Hunger": return BLOOD
+	if sp == "Memory": return GS.FAC_CHORUS
+	if C != null and C.RUN != null:
+		var N = C.nemRead()
+		if N is Dictionary:
+			var nm := str(N.get("name", "")).strip_edges()
+			if nm != "" and sp.contains(nm):
+				return _fac_bar_col(str(N.get("fac", "")))
+	return _fac_bar_col(default_fac)
+
+func _tactical_chip(text: String, accent_col: Color, text_col := BONE) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.set_meta("keep", true)
+	p.set_meta("tactical_chip", true)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(lerpf(0.055, accent_col.r, 0.14), lerpf(0.068, accent_col.g, 0.14), lerpf(0.088, accent_col.b, 0.14), 0.96)
+	sb.border_color = Color(accent_col, 0.65)
+	sb.border_width_left = maxi(3, px(3))
+	sb.border_width_top = maxi(1, px(1))
+	sb.border_width_right = maxi(1, px(1))
+	sb.border_width_bottom = maxi(1, px(1))
+	sb.set_corner_radius_all(0)
+	sb.content_margin_left = px(10)
+	sb.content_margin_right = px(10)
+	sb.content_margin_top = px(4)
+	sb.content_margin_bottom = px(4)
+	p.add_theme_stylebox_override("panel", sb)
+	var l := lbl(text.to_upper(), 17, text_col, font_caps, false)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(l)
+	return p
+
+func _sector_cond_chips(cond, is_ch: bool) -> Array:
+	if cond == null or not (cond is Dictionary): return []
+	var cn := str(cond.get("n", ""))
+	match cn:
+		"Scarcity":
+			return [
+				["Cradle costs +20%" if is_ch else "Yard prices +20%", EMBER, EMBER],
+				["Regrowth -25%" if is_ch else "Repairs -25%", BLOOD, BLOOD],
+				["Battle pay +25%", VERD, VERD],
+			]
+		"Ion season":
+			return [["Shield recharge -25%", EMBER, EMBER]]
+		"Dark sector":
+			return [["Extra nebula", UiF2.STEEL_LIGHT, BONE], ["Nebula aim -15", EMBER, EMBER]]
+		"Wreck belt":
+			return [["Extra debris", UiF2.STEEL_LIGHT, BONE], ["Debris aim -10", EMBER, EMBER], ["Battle pay +15%", VERD, VERD]]
+		"War zone":
+			return [["Reinforcements active", EMBER, EMBER], ["Battle pay +20%", VERD, VERD]]
+	return [[cn, EMBER, EMBER]]
+
+func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.set_meta("keep", true); p.set_meta("conditions_strip", true)
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.068, 0.088, 0.96)
+	sb.border_color = UiF2.STEEL_MUTED
+	sb.set_border_width_all(maxi(1, px(1)))
+	sb.set_corner_radius_all(0)
+	sb.content_margin_left = px(16); sb.content_margin_right = px(16)
+	sb.content_margin_top = px(12); sb.content_margin_bottom = px(12)
+	p.add_theme_stylebox_override("panel", sb)
+	var inner := vbox(8); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cond_tag := str(cond["n"]).to_upper() if (cond is Dictionary and str(cond.get("n", "")) != "") else "CLEAR LANES"
+	inner.add_child(sec_head("Sector conditions", cond_tag, EMBER if cond is Dictionary else BONE3))
+	var chips := flow(8); chips.add_theme_constant_override("v_separation", px(8))
+	chips.mouse_filter = Control.MOUSE_FILTER_IGNORE; chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chips.add_child(_tactical_chip("Held by " + str(F.get("n", "")), _fac_bar_col(enemy_fac), UiF2.TEXT_BRIGHT))
+	if not intro:
+		chips.add_child(_tactical_chip("Command points +3", VERD, VERD))
+		chips.add_child(_tactical_chip("Regrowth +40%" if is_ch else "Transit repairs +40%", VERD, VERD))
+	for ch in _sector_cond_chips(cond, is_ch):
+		chips.add_child(_tactical_chip(str(ch[0]), ch[1], ch[2]))
+	inner.add_child(chips)
+	p.add_child(inner)
+	return p
+
+func _event_outcome_chips(o: Dictionary) -> Array:
+	var out: Array = []
+	var is_ch: bool = C != null and bool(C._is_chorus())
+	var cur := "biomass" if is_ch else "credits"
+	var r = o.get("r")
+	if r is String and r == "derelictBoard":
+		out.append(["60%: Refit +40 " + cur, VERD, VERD])
+		out.append(["40%: 1 Bio-Ship -25% Carapace" if is_ch else "40%: 1 Ship -25% Hull", BLOOD, BLOOD])
+		out.append(["40%: +20 " + cur, VERD, VERD])
+		return out
+	if r is Dictionary:
+		if C.jt(r.get("cost")): out.append(["-" + C.numstr(r["cost"]) + " " + cur, EMBER, EMBER])
+		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER])
+		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER])
+		if C.jt(r.get("loseMod")): out.append(["Lose 1 refit", EMBER, EMBER])
+		if C.jt(r.get("payXp")): out.append(["Flagship -" + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD])
+		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD])
+		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD])
+		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD])
+		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD])
+		if C.jt(r.get("healAll")):
+			var h_lbl: String = ("Full regrowth" if is_ch else "Full repair") if float(r["healAll"]) >= 1.0 else ("+" + str(C.pct(r["healAll"])) + (" regrowth" if is_ch else " repair"))
+			out.append([h_lbl, VERD, VERD])
+		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD])
+		if C.jt(r.get("upgradeOne")): out.append(["Mk upgrade + repair", VERD, VERD])
+		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER])
+		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD])
+		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + C.modName(r["modId"]), VERD, VERD])
+		if C.jt(r.get("relic")): out.append(["Vault salvage", VERD, VERD])
+		if C.jt(r.get("ship")) or C.jt(r.get("shipRaw")):
+			var ship_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
+			out.append([ship_lbl, VERD, VERD])
+		if C.jt(r.get("wingPerk")): out.append(["Wing veteran perk", VERD, VERD])
+		if C.jt(r.get("nemIntel")): out.append(["Hunter weakness", VERD, VERD])
+		if C.jt(r.get("nemClock")):
+			var clk := float(r["nemClock"])
+			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD])
+			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD])
+		if C.jt(r.get("dmgOne")): out.append([("1 Bio-ship -" if is_ch else "1 Ship -") + C.pct(r["dmgOne"]), BLOOD, BLOOD])
+		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship -" if is_ch else "Heaviest -") + C.pct(r["dmgBig"]), BLOOD, BLOOD])
+		if C.jt(r.get("dmgAll")): out.append([("Bio-fleet -" if is_ch else "Fleet -") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD])
+		if C.jt(r.get("ambush")): out.append(["Ambush risk", BLOOD, BLOOD])
+		if C.jt(r.get("fight")): out.append(["Battle", BLOOD, BLOOD])
+		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD])
+		if C.jt(r.get("dmgPctUp")): out.append(["Fleet +10% dmg", VERD, VERD])
+		if C.jt(r.get("dmgPctDown")): out.append(["Fleet -10% dmg", BLOOD, BLOOD])
+		if C.jt(r.get("syncDown")): out.append(["Sync off rd 1", BLOOD, BLOOD])
+		if C.jt(r.get("core")): out.append(["Free protocol offer", VERD, VERD])
+	var fl = o.get("fl")
+	if (fl is Dictionary and C.jt(fl.get("ch_hunger"))) or str(o.get("flag", "")) == "ch_hunger":
+		out.append(["Silences Memory", BLOOD, BLOOD])
+	return out
+
 func _event_header(ev: Dictionary, screen: String, show_charge := true) -> Control:
 	var box := vbox(6); box.set_meta("keep", true); box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var arc_name := str(ev.get("arc_name", "")).strip_edges()
-	if arc_name != "":
-		var kicker := _plain(arc_name.to_upper(), screen, "requirement", BONE3, font_caps, "hint")
-		kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		box.add_child(kicker)
+	var kicker_txt := arc_name.to_upper() if arc_name != "" else "SECTOR ENCOUNTER"
+	var kicker := _plain(kicker_txt, screen, "kicker", UiF2.EMBER_CORE if arc_name != "" else BONE3, font_caps, "hint")
+	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(kicker)
 	var title_txt := str(ev.get("t", "")).strip_edges()
 	if title_txt != "":
 		var heading := _plain(title_txt.to_upper(), screen, "title", UiF2.TEXT_BRIGHT, font_goth, "display")
@@ -3029,24 +3268,24 @@ func _event_header(ev: Dictionary, screen: String, show_charge := true) -> Contr
 	var charge := str(ev.get("charge", "")).strip_edges() if show_charge else ""
 	if charge != "":
 		box.add_child(gap(2))
-		box.add_child(_event_callout(charge, screen, "body", BONE2, UiF2.EMBER_DEEP, "hint", 3))
+		box.add_child(_event_callout(charge, screen, "body", BONE, UiF2.EMBER, "hint", 4, Color(0.08, 0.068, 0.055, 0.85)))
 	box.add_child(gap(2))
 	return box
 
-func _event_callout(text: String, screen: String, role: String, col: Color, bar_col: Color, style := "body", line_sp: int = 4) -> Control:
+func _event_callout(text: String, screen: String, role: String, col: Color, bar_col: Color, style := "body", line_sp: int = 4, bg_col := Color.TRANSPARENT) -> Control:
 	var p := PanelContainer.new(); p.set_meta("keep", true)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color.TRANSPARENT
+	sb.bg_color = bg_col
 	sb.border_color = bar_col
 	sb.set_border_width_all(0)
-	sb.border_width_left = maxi(2, px(2))
+	sb.border_width_left = maxi(3, px(3))
 	sb.set_corner_radius_all(0)
-	sb.content_margin_left = px(12)
-	sb.content_margin_right = px(2)
-	sb.content_margin_top = px(2)
-	sb.content_margin_bottom = px(2)
+	sb.content_margin_left = px(14)
+	sb.content_margin_right = px(12 if bg_col.a > 0.0 else 2)
+	sb.content_margin_top = px(8 if bg_col.a > 0.0 else 2)
+	sb.content_margin_bottom = px(8 if bg_col.a > 0.0 else 2)
 	p.add_theme_stylebox_override("panel", sb)
 	var inner := vbox(6); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for block in Kit.text_blocks(text, Kit.text_cap(screen, role)[0]):
@@ -3062,17 +3301,52 @@ func _is_comms_quote(line: String) -> bool:
 	var sep := line.find(": \"")
 	return sep > 0 and sep <= 64 and not line.left(sep).contains(".")
 
+func _parse_comms_quote(line: String) -> Array:
+	var sep := line.find(": \"")
+	return [line.left(sep).strip_edges(), line.substr(sep + 2).strip_edges()]
+
+func _comms_quote_box(speaker: String, dialogue: String, screen: String, role: String, accent_col: Color) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.set_meta("keep", true); p.set_meta("comms_box", true)
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.052, 0.064, 0.084, 0.96)
+	sb.border_color = accent_col
+	sb.set_border_width_all(0)
+	sb.border_width_left = maxi(3, px(3))
+	sb.set_corner_radius_all(0)
+	sb.content_margin_left = px(16)
+	sb.content_margin_right = px(14)
+	sb.content_margin_top = px(10)
+	sb.content_margin_bottom = px(12)
+	p.add_theme_stylebox_override("panel", sb)
+	var inner := vbox(6); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sp_col := accent_col.lerp(UiF2.TEXT_BRIGHT, 0.50)
+	var sp_lbl := _plain(speaker.to_upper(), screen, "speaker", sp_col, font_caps, "hint")
+	sp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inner.add_child(sp_lbl)
+	for block in Kit.text_blocks(dialogue, Kit.text_cap(screen, role)[0]):
+		var dl := _plain(block, screen, role, UiF2.TEXT_BRIGHT, null, "body")
+		dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dl.add_theme_constant_override("line_spacing", px(5))
+		inner.add_child(dl)
+	p.add_child(inner)
+	return p
+
 func _event_story_well(body: String, screen: String) -> Control:
 	var w = blk(Color.TRANSPARENT, 14, 20, 16)
-	w[0].set_meta("keep", true)
+	w[0].set_meta("keep", true); w[0].set_meta("story_block", true)
 	w[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var inner: VBoxContainer = w[1]
 	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var def_fac := str(C.RUN.get("fac", "")) if (C != null and C.RUN != null) else ""
 	for raw in body.split("\n", false):
 		var para_txt := raw.strip_edges()
 		if para_txt.is_empty(): continue
 		if _is_comms_quote(para_txt):
-			inner.add_child(_event_callout(para_txt, screen, "story", UiF2.TEXT_BRIGHT, UiF2.STEEL_BORDER, "body", 5))
+			var parsed := _parse_comms_quote(para_txt)
+			inner.add_child(_comms_quote_box(parsed[0], parsed[1], screen, "story", _comms_accent(parsed[0], def_fac)))
 		else:
 			for block in Kit.text_blocks(para_txt, Kit.text_cap(screen, "story")[0]):
 				var l := _plain(block, screen, "story", BONE, null, "body")

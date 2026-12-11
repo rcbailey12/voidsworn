@@ -3,7 +3,7 @@
   "fac": "ithar",
   "arc": "The Last Lens",
   "charge": "Recover the Lattice's last primary lens before the Eclipse mounts it on a stolen star.",
-  "prior_loss": "Nobody mentions the earlier voyage that never came home.",
+  "prior_loss": "Nobody speaks of the earlier voyage that never came home.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,15 +13,15 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Four millennia ago, the Eclipse shattered Ardent while your ancestors kept A-4 Astra caged. Now the Lens-keepers send you for the last primary lens.",
-          "An ancient optical buoy flashes warning code: {rival} passed first. {rival_deed}",
-          "Drain its four-millennia reservoir to trace the hunter's lane, leaving it dark forever, or study its warning angles instead."
+          "Four millennia ago, the Eclipse shattered Ardent while your ancestors kept A-4 Astra locked away. Now the Lens-keepers send you for the last primary lens.",
+          "Ahead, an ancient optical buoy flashes warning code. {rival} passed here first. {rival_deed}",
+          "Drain its stored starlight to trace the hunter's lane and leave it dark forever, or study its warning angles instead."
         ],
         "options": [
           {
             "k": "song",
             "l": "Draw the buoy's stored light",
-            "s": "Trace the lane: hunter's clock back 1. The buoy dims forever.",
+            "s": "Pull the last starlight to trace your hunter's lane. The buoy goes dark forever.",
             "out": "Your flagship drains the buoy's last starlight while your cataloger marks it irreplaceable in violet.",
             "r": {
               "nemClock": -1
@@ -31,7 +31,7 @@
           {
             "k": "mercy",
             "l": "Leave the buoy lit",
-            "s": "Study its warning angles: every captain gains 15 XP.",
+            "s": "Study its warning angles and sharpen your captains' plots without spending its light.",
             "out": "The buoy settles onto its quiet orbit while your cataloger logs two stiff footnotes of protest.",
             "r": {
               "xp": 15
@@ -51,15 +51,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Your route crosses the Ringing Field, a drift of shattered Glasswright hulls. {rival} cracks wrecks ahead to flood your sensors with glare.",
+          "Your route crosses the Ringing Field, a drift of shattered Glasswright hulls. {rival} breaks wrecks ahead to blind your optics with glare.",
           "{rival_line}",
-          "Your eldest Mirror offers one synchronized damping tone to quiet the shards, though pausing gives {rival} time to maneuver.",
+          "Your eldest Mirror can pulse one damping tone to quiet the shards, though holding station gives {rival} room to flank.",
           {
-            "t": "The buoy's resonance maps which shards {rival} plans to shatter next.",
+            "t": "The buoy's resonance maps which wrecks {rival} plans to shatter next.",
             "if": "flag:it_song"
           },
           {
-            "t": "The spared buoy's warning marks a clear corridor around the worst debris.",
+            "t": "The spared buoy's angles mark a clear corridor around the glare.",
             "if": "flag:it_mercy"
           }
         ],
@@ -67,7 +67,7 @@
           {
             "k": "lament",
             "l": "Pulse the damping tone",
-            "s": "Every captain gains 20 XP. Pausing reveals your fix: hunter's clock moves on 1.",
+            "s": "Quiet the shards and log every dead hull. Pausing hands your bearing to the hunter.",
             "out": "The fractured hulls absorb the tone and dim one by one as your cataloger logs each hull code.",
             "r": {
               "xp": 20,
@@ -78,7 +78,7 @@
           {
             "k": "dark",
             "l": "Cut emissions and burn blind",
-            "s": "Every ship takes 5% debris damage. Catch the hunter mid-turn: Nemesis weakness revealed.",
+            "s": "Slip through the glare on inertial drift to catch your hunter mid-turn. Hulls take shard hits.",
             "out": "You fly on inertial drift through blinding glass, emerging close enough to read their hull weaknesses.",
             "r": {
               "dmgAll": 0.05,
@@ -92,7 +92,7 @@
           {
             "k": "vent",
             "l": "Vent the stored light across the field",
-            "s": "Shards go dark with no damage: hunter's clock back 1. The stored light is spent.",
+            "s": "Spend the buoy's reserve to snuff the glare cleanly and throw off your hunter.",
             "out": "The glare dies in half a second, and your cataloger strikes a neat line through the entry.",
             "r": {
               "nemClock": -1
@@ -107,7 +107,7 @@
           {
             "k": "path",
             "l": "Thread the warned corridor",
-            "s": "Clean transit, no damage or clock gain: every captain gains 10 XP.",
+            "s": "Ride the spared buoy's lane past the glare with zero hull damage.",
             "out": "The clear lane holds to the exact arc, earning a rare note of praise from your cataloger.",
             "r": {
               "xp": 10

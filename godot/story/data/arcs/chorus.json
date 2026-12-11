@@ -3,7 +3,7 @@
   "fac": "chorus",
   "arc": "Consume the Cores",
   "charge": "We slept cold around Calyx. The Siphoning woke us. Five cores call.",
-  "prior_loss": "Our outer spores still taste an earlier brood. It failed here.",
+  "prior_loss": "Our outer spores taste an earlier bio-fleet. It went cold here.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "We slept cold around Calyx for millennia. The Siphoning woke us starving. Memory recalls our makers under Ardent.",
-          "A Chorus nursery node floats sliced open. {rival} cut it. {rival_deed}",
-          "Hunger wants the dead meat. Memory wants to taste the hot wake. Choose which leads."
+          "We slept cold around Calyx for millennia. The Siphoning woke us hungry. Memory recalls our makers at Ardent.",
+          "A Chorus growth pod drifts sliced open. {rival} cut it. {rival_deed}",
+          "Hunger wants the dead meat. Memory wants to taste the hot wake. Choose which voice leads."
         ],
         "options": [
           {
             "k": "ate",
-            "l": "Consume the dead node",
-            "s": "Every hull regrows 30%. Hunger grows louder.",
-            "out": "Acid vats drink the frozen meat. Our hides thicken.",
+            "l": "Consume the dead pod",
+            "s": "Acid vats drink the dead pod. Hunger grows louder.",
+            "out": "Acid vats drink the frozen meat. Our carapaces thicken.",
             "r": {
               "healAll": 0.3
             },
@@ -30,8 +30,8 @@
           },
           {
             "k": "smell",
-            "l": "Sample the trace and leave the dead",
-            "s": "Hunter's clock goes back 1. Memory sharpens.",
+            "l": "Sample the wake and leave the dead",
+            "s": "We slip past the hunter's scent. Memory grows sharper.",
             "out": "We taste the hot drive trail. We slip onto the wake.",
             "r": {
               "nemClock": -1
@@ -48,15 +48,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Dormant Chorus spawn pulse beneath an ocean moon's clouds. {rival} seeded the cloud layer with mines. The hunter waits above.",
+          "Dormant Chorus buds pulse beneath an ocean moon's clouds. {rival} seeded the storm deck with mines. The hunter waits above.",
           "{rival_line}",
-          "Hunger wants to dive through blasts and gorge. Memory wants to seed fresh hulls.",
+          "Hunger wants to dive through blasts and feed. Memory wants to grow fresh bio-ships.",
           {
-            "t": "Our gorged hulls run hot across this sector. Mines choke the thickest spawn.",
+            "t": "Our gorged bio-ships run hot across this sector. Mines choke the thickest buds.",
             "if": "flag:ch_ate"
           },
           {
-            "t": "Our cold spores drift unseen. The mine-laying pickets still burn bright ahead.",
+            "t": "Our cold spores drift unseen. The mine-laying pickets burn bright ahead.",
             "if": "flag:ch_smell"
           }
         ],
@@ -64,8 +64,8 @@
           {
             "k": "dove",
             "l": "Dive and feed",
-            "s": "Every hull regrows 30%. Hunter's clock moves on 1.",
-            "out": "We drop through the mines. Acid vats digest steel and warm spawn alike.",
+            "s": "We gorge on the live buds. Our wake burns bright.",
+            "out": "We drop through the blasts. Acid vats dissolve steel and buds alike.",
             "r": {
               "healAll": 0.3,
               "nemClock": 1
@@ -77,9 +77,9 @@
           },
           {
             "k": "spawn",
-            "l": "Seed the spawn with our tissue",
-            "s": "Every hull sheds 5% mass. A Chorus drone-spawn joins.",
-            "out": "Our membranes split over the tide. A new brood-hull climbs into vacuum.",
+            "l": "Seed the buds with our tissue",
+            "s": "Our carapaces split to grow a fresh Chorus bud-drone.",
+            "out": "Our membranes split over the tide. A fresh bio-ship climbs into vacuum.",
             "r": {
               "dmgAll": 0.05,
               "ship": "b_drone"
@@ -89,8 +89,8 @@
           {
             "k": "hunt",
             "l": "Cut off {his} mine-laying pickets",
-            "s": "Every hull burns 8%. Expose a Nemesis weakness.",
-            "out": "We burst from the cloud behind {his} pickets. We taste weak seams.",
+            "s": "Acid tears through the picket screen and reveals weak seams.",
+            "out": "We burst from the clouds behind {his} pickets. We taste weak seams.",
             "r": {
               "dmgAll": 0.08,
               "nemIntel": 1
@@ -105,8 +105,8 @@
           {
             "k": "hunger",
             "l": "Give full control to Hunger",
-            "s": "Every hull takes 10% damage, then regrows 40%. Memory goes silent for this run.",
-            "out": "We swallow mines, plasma, and spawn. The makers' voices drown under appetite.",
+            "s": "Gorging scars our shells, then knits them thick. Memory goes silent for this run.",
+            "out": "We swallow mines, plasma, and buds. Our makers' voices drown under hunger.",
             "r": {
               "dmgAll": 0.1,
               "healAll": 0.4
@@ -115,7 +115,7 @@
             "if": "flag:ch_ate",
             "need": {
               "flag": "ch_ate",
-              "say": "the dead node consumed"
+              "say": "the dead pod consumed"
             }
           }
         ]
