@@ -954,6 +954,18 @@ static func _sw_tri_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, want: Ve
 	pt.col.append(col)
 
 
+static func _sw_skin_tri_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, col: Color) -> void:
+	pt.pos.append(a)
+	pt.pos.append(b)
+	pt.pos.append(c)
+	pt.nrm.append(na)
+	pt.nrm.append(nb)
+	pt.nrm.append(nc)
+	pt.col.append(col)
+	pt.col.append(col)
+	pt.col.append(col)
+
+
 static func _sw_quad_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, d: Vector3, want: Vector3, col: Color) -> void:
 	# (a -> b) follows the kept outer hull triangle's CW boundary, with (d, c) stepped inward along -na/-nb:
 	# (a, d, c) and (a, c, b) wind clockwise facing into the breach opening with opposite diagonal directions.
@@ -962,31 +974,29 @@ static func _sw_quad_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, d: Vect
 
 
 # Issue 2966 polish: pre-accumulate Sunward 3-strip forged-bevel offsets per welded rim endpoint so every
-# adjacent rim edge reuses the exact same (hi, lo) bevel vertices with zero split bevel corners.
+# adjacent rim edge reuses the exact same (hi, lo) bevel vertices with zero split bevel corners, splitting
+# degree-4+ bowtie/pinch vertices into manifold (in, out) sector pairs so no lip edge exceeds incidence 2.
 static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: Array) -> void:
 	var n_raw: int = sw_edges.size()
 	var e_own := PackedInt32Array()
-	var e_ia := PackedInt32Array()
-	var e_ib := PackedInt32Array()
 	var e_a := PackedVector3Array()
 	var e_b := PackedVector3Array()
+	var e_na := PackedVector3Array()
+	var e_nb := PackedVector3Array()
 	var e_a2 := PackedVector3Array()
 	var e_b2 := PackedVector3Array()
 	var e_en := PackedVector3Array()
 	var e_inw := PackedVector3Array()
-	var sw_a := PackedVector3Array()
-	var sw_a2 := PackedVector3Array()
-	var sw_na := PackedVector3Array()
-	var sw_en := PackedVector3Array()
-	var sw_inw := PackedVector3Array()
-	var sw_bhi := PackedVector3Array()
-	var sw_blo := PackedVector3Array()
-	var sw_th := PackedFloat32Array()
-	var sw_own := PackedInt32Array()
-	var sw_cnt := PackedInt32Array()
+	var e_bhi := PackedVector3Array()
+	var e_blo := PackedVector3Array()
+	var e_th := PackedFloat32Array()
+	var grp_na := PackedVector3Array()
+	var grp_th := PackedFloat32Array()
+	var grp_in: Array[PackedInt32Array] = []
+	var grp_out: Array[PackedInt32Array] = []
 	var buckets := {}
-	for ei: int in n_raw:
-		var ed: Dictionary = sw_edges[ei]
+	for ei_raw: int in n_raw:
+		var ed: Dictionary = sw_edges[ei_raw]
 		var own: int = int(ed["own"])
 		var E: Ent = ents[own]
 		var a: Vector3 = ed["a"]
@@ -1006,11 +1016,21 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 		var rag: float = 0.24 + 0.26 * absf(_nz(mid * (11.0 / maxf(E.R, 1e-3))))
 		var bulge_hi: Vector3 = inw * E.th * (0.20 + rag * 0.45)
 		var bulge_lo: Vector3 = inw * E.th * (0.34 + rag * 0.55)
-		var ia_w: int = -1
-		var ib_w: int = -1
+		var ei: int = e_own.size()
+		e_own.append(own)
+		e_a.append(a)
+		e_b.append(b)
+		e_na.append(na)
+		e_nb.append(nb)
+		e_a2.append(a2)
+		e_b2.append(b2)
+		e_en.append(en)
+		e_inw.append(inw)
+		e_bhi.append(bulge_hi)
+		e_blo.append(bulge_lo)
+		e_th.append(E.th)
 		for side: int in 2:
 			var p: Vector3 = a if side == 0 else b
-			var p2: Vector3 = a2 if side == 0 else b2
 			var pn: Vector3 = na if side == 0 else nb
 			var key: Vector3i = _qk(p, SW_BEVEL_WELD)
 			var list := PackedInt32Array()
@@ -1018,57 +1038,167 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 				list = buckets[key]
 			var found: int = -1
 			for li: int in list.size():
-				var idx: int = list[li]
-				if sw_na[idx].dot(pn) >= -0.25 and absf(sw_th[idx] - E.th) <= 1e-4:
-					found = idx
+				var gi: int = list[li]
+				if grp_na[gi].dot(pn) >= -0.25 and absf(grp_th[gi] - E.th) <= 1e-4:
+					found = gi
 					break
 			if found < 0:
-				found = sw_cnt.size()
-				sw_a.append(p)
-				sw_a2.append(p2)
-				sw_na.append(pn)
-				sw_en.append(pn)
-				sw_inw.append(inw)
-				sw_bhi.append(bulge_hi)
-				sw_blo.append(bulge_lo)
-				sw_th.append(E.th)
-				sw_own.append(own)
-				sw_cnt.append(1)
+				found = grp_na.size()
+				grp_na.append(pn)
+				grp_th.append(E.th)
+				grp_in.append(PackedInt32Array())
+				grp_out.append(PackedInt32Array())
 				list.append(found)
 				buckets[key] = list
-			else:
-				sw_a[found] += p
-				sw_a2[found] += p2
-				sw_en[found] += pn
-				sw_inw[found] += inw
-				sw_bhi[found] += bulge_hi
-				sw_blo[found] += bulge_lo
-				sw_cnt[found] += 1
 			if side == 0:
-				ia_w = found
+				var gl: PackedInt32Array = grp_out[found]
+				gl.append(ei)
+				grp_out[found] = gl
 			else:
-				ib_w = found
-		e_own.append(own)
-		e_ia.append(ia_w)
-		e_ib.append(ib_w)
-		e_a.append(a)
-		e_b.append(b)
-		e_a2.append(a2)
-		e_b2.append(b2)
-		e_en.append(en)
-		e_inw.append(inw)
-	var n_pts: int = sw_cnt.size()
+				var gl: PackedInt32Array = grp_in[found]
+				gl.append(ei)
+				grp_in[found] = gl
+	var n_edges: int = e_own.size()
+	var e_ia := PackedInt32Array()
+	var e_ib := PackedInt32Array()
+	e_ia.resize(n_edges)
+	e_ib.resize(n_edges)
+	var sw_a := PackedVector3Array()
+	var sw_a2 := PackedVector3Array()
+	var sw_na := PackedVector3Array()
+	var sw_en := PackedVector3Array()
+	var sw_inw := PackedVector3Array()
+	var sw_bhi := PackedVector3Array()
+	var sw_blo := PackedVector3Array()
+	var sw_own := PackedInt32Array()
+	var sw_cnt := PackedInt32Array()
 	var sw_hi := PackedVector3Array()
 	var sw_lo := PackedVector3Array()
-	sw_hi.resize(n_pts)
-	sw_lo.resize(n_pts)
-	for pi: int in n_pts:
-		var inv: float = 1.0 / float(sw_cnt[pi])
-		var avg_a: Vector3 = sw_a[pi] * inv
-		var avg_a2: Vector3 = sw_a2[pi] * inv
-		sw_hi[pi] = avg_a.lerp(avg_a2, 0.32) + sw_bhi[pi] * inv
-		sw_lo[pi] = avg_a.lerp(avg_a2, 0.72) + sw_blo[pi] * inv
-	var n_edges: int = e_own.size()
+	var n_grps: int = grp_na.size()
+	for gi: int in n_grps:
+		var ins: PackedInt32Array = grp_in[gi]
+		var outs: PackedInt32Array = grp_out[gi]
+		var ni: int = ins.size()
+		var no: int = outs.size()
+		var pair_in := PackedInt32Array()
+		var pair_out := PackedInt32Array()
+		if ni <= 1 and no <= 1:
+			pair_in.append(ins[0] if ni == 1 else -1)
+			pair_out.append(outs[0] if no == 1 else -1)
+		elif ni == 2 and no == 2:
+			var i0: int = ins[0]
+			var i1: int = ins[1]
+			var o0: int = outs[0]
+			var o1: int = outs[1]
+			var s_same: float = (e_inw[i0].dot(e_inw[o0]) + e_inw[i1].dot(e_inw[o1])) * 2.0 + (e_nb[i0].dot(e_na[o0]) + e_nb[i1].dot(e_na[o1])) * 0.5
+			var s_swap: float = (e_inw[i0].dot(e_inw[o1]) + e_inw[i1].dot(e_inw[o0])) * 2.0 + (e_nb[i0].dot(e_na[o1]) + e_nb[i1].dot(e_na[o0])) * 0.5
+			if s_swap > s_same:
+				pair_in.append(i0); pair_out.append(o1)
+				pair_in.append(i1); pair_out.append(o0)
+			else:
+				pair_in.append(i0); pair_out.append(o0)
+				pair_in.append(i1); pair_out.append(o1)
+		else:
+			var used_in := PackedByteArray()
+			var used_out := PackedByteArray()
+			used_in.resize(ni)
+			used_out.resize(no)
+			var n_pairs: int = mini(ni, no)
+			for _pk: int in n_pairs:
+				var best_ii: int = -1
+				var best_oi: int = -1
+				var best_sc: float = -INF
+				for ii: int in ni:
+					if used_in[ii] != 0:
+						continue
+					var ei_in: int = ins[ii]
+					for oi: int in no:
+						if used_out[oi] != 0:
+							continue
+						var ei_out: int = outs[oi]
+						var sc: float = e_inw[ei_in].dot(e_inw[ei_out]) * 2.0 + e_nb[ei_in].dot(e_na[ei_out]) * 0.5
+						if sc > best_sc:
+							best_sc = sc
+							best_ii = ii
+							best_oi = oi
+				if best_ii < 0 or best_oi < 0:
+					break
+				used_in[best_ii] = 1
+				used_out[best_oi] = 1
+				pair_in.append(ins[best_ii])
+				pair_out.append(outs[best_oi])
+			for ii: int in ni:
+				if used_in[ii] == 0:
+					pair_in.append(ins[ii])
+					pair_out.append(-1)
+			for oi: int in no:
+				if used_out[oi] == 0:
+					pair_in.append(-1)
+					pair_out.append(outs[oi])
+		var grp_start_pi: int = sw_cnt.size()
+		for pi_local: int in pair_in.size():
+			var ei_in: int = pair_in[pi_local]
+			var ei_out: int = pair_out[pi_local]
+			var sum_a := Vector3.ZERO
+			var sum_a2 := Vector3.ZERO
+			var sum_en := Vector3.ZERO
+			var sum_inw := Vector3.ZERO
+			var sum_bhi := Vector3.ZERO
+			var sum_blo := Vector3.ZERO
+			var first_na := Vector3.UP
+			var own_pick: int = 0
+			var cnt: int = 0
+			var pi: int = sw_cnt.size()
+			if ei_out >= 0:
+				sum_a += e_a[ei_out]
+				sum_a2 += e_a2[ei_out]
+				sum_en += e_na[ei_out]
+				sum_inw += e_inw[ei_out]
+				sum_bhi += e_bhi[ei_out]
+				sum_blo += e_blo[ei_out]
+				first_na = e_na[ei_out]
+				own_pick = e_own[ei_out]
+				cnt += 1
+				e_ia[ei_out] = pi
+			if ei_in >= 0:
+				sum_a += e_b[ei_in]
+				sum_a2 += e_b2[ei_in]
+				sum_en += e_nb[ei_in]
+				sum_inw += e_inw[ei_in]
+				sum_bhi += e_bhi[ei_in]
+				sum_blo += e_blo[ei_in]
+				if cnt == 0:
+					first_na = e_nb[ei_in]
+					own_pick = e_own[ei_in]
+				cnt += 1
+				e_ib[ei_in] = pi
+			var inv: float = 1.0 / float(cnt)
+			var avg_a: Vector3 = sum_a * inv
+			var avg_a2: Vector3 = sum_a2 * inv
+			var hi_pos: Vector3 = avg_a.lerp(avg_a2, 0.32) + sum_bhi * inv
+			var lo_pos: Vector3 = avg_a.lerp(avg_a2, 0.72) + sum_blo * inv
+			# Ensure sibling sectors at a pinch vertex never collapse onto the same welded (hi, lo).
+			for prev_pi: int in range(grp_start_pi, pi):
+				if _qk(hi_pos, SW_BEVEL_WELD) == _qk(sw_hi[prev_pi], SW_BEVEL_WELD) or _qk(lo_pos, SW_BEVEL_WELD) == _qk(sw_lo[prev_pi], SW_BEVEL_WELD):
+					var sep: Vector3 = (e_b[ei_out] - e_a[ei_out]) if ei_out >= 0 else (e_a[ei_in] - e_b[ei_in])
+					if sep.length_squared() < 1e-12:
+						sep = first_na.cross(Vector3.UP if absf(first_na.y) < 0.9 else Vector3.RIGHT)
+					sep = sep.normalized() * (SW_BEVEL_WELD * 4.0)
+					hi_pos += sep
+					lo_pos += sep
+					break
+			sw_a.append(sum_a)
+			sw_a2.append(sum_a2)
+			sw_na.append(first_na)
+			sw_en.append(sum_en)
+			sw_inw.append(sum_inw)
+			sw_bhi.append(sum_bhi)
+			sw_blo.append(sum_blo)
+			sw_own.append(own_pick)
+			sw_cnt.append(cnt)
+			sw_hi.append(hi_pos)
+			sw_lo.append(lo_pos)
+	var n_pts: int = sw_cnt.size()
 	for ei: int in n_edges:
 		var own: int = e_own[ei]
 		var E: Ent = ents[own]
@@ -1704,7 +1834,11 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			var qe := maxf(Eo.edge(qd.dot(Eo.t1), qd.dot(Eo.t2)), 0.0)
 			var tip := clampf(1.0 - qe / maxf(Eo.w, 1e-4), 0.0, 1.0)
 			shade = clampf((1.0 - tip * 0.82) * (0.65 + 0.35 * _nz(Q * 5.0 / maxf(Eo.R, 1e-3))), 0.05, 1.0)
-		_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
+			# Preserve exact reversed topological winding from outer CW (i0, i1, i2) so inner skin joins
+			# the Sunward bevel rim and adjacent inner-skin faces with consistent opposite half-edge directions.
+			_sw_skin_tri_exact(pt, Dp[i0] - n0 * Eo.th, Dp[i2] - n2 * Eo.th, Dp[i1] - n1 * Eo.th, -n0, -n2, -n1, Color(PART_SKIN, shade, 0, 1))
+		else:
+			_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
 		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not bool(sd.get("authored", false)):
 			_cup_tri(pt, Eo, lents, a, b, c, nsum)
 	if not changed and not removed_any:

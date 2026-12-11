@@ -9,6 +9,8 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
+const ROOT := preload("res://tools/ci/world_root.gd")
+const V2_FIXTURE := "res://fx/test/fixtures/destruct_v2_fixture.glb.gz"
 
 var failures := 0
 
@@ -1154,19 +1156,25 @@ func _sunward_polish_2966() -> void:
 		and int(sw_stats["open_bevel"]) == 0
 		and int(sw_stats["odd_inner_verts"]) == 0
 		and int(sw_stats["bad_winding"]) == 0
+		and int(sw_stats["over_inc"]) == 0
 		and int(sw_stats["bad_signed_edge"]) == 0
+		and int(sw_stats["bad_skin_join_winding"]) == 0
+		and int(sw_stats["skin_bad_internal"]) == 0
 		and int(sw_stats["open_outer"]) == sw_rim_edges
 		and int(sw_stats["open_inner"]) == sw_rim_edges
 		and int(sw_stats["inc_two"]) == sw_rim_edges * 8,
-		"Sunward authored slab rim welds every shared bevel corner at 0.00001 with zero open non-boundary or bad signed edges (open_nb=%d open_bevel=%d odd_in=%d bad_w=%d bad_signed=%d outer=%d/%d inner=%d/%d inc2=%d/%d)" % [
+		"Sunward authored slab rim welds every shared bevel corner at 0.00001 with zero over-incidence, open non-boundary, or bad join winding (open_nb=%d open_bevel=%d odd_in=%d bad_w=%d over_inc=%d bad_signed=%d bad_join=%d skin_int=%d outer=%d/%d inner=%d/%d inc2=%d/%d)" % [
 			int(sw_stats["open_non_boundary"]), int(sw_stats["open_bevel"]), int(sw_stats["odd_inner_verts"]),
-			int(sw_stats["bad_winding"]), int(sw_stats["bad_signed_edge"]), int(sw_stats["open_outer"]), sw_rim_edges,
-			int(sw_stats["open_inner"]), sw_rim_edges, int(sw_stats["inc_two"]), sw_rim_edges * 8])
-	print("DEATH_INTERIORS sunward_rim_weld lip_tris=%d rim_edges=%d open_total=%d open_outer=%d open_inner=%d open_non_boundary=%d open_bevel=%d inc2=%d bad_signed=%d" % [
+			int(sw_stats["bad_winding"]), int(sw_stats["over_inc"]), int(sw_stats["bad_signed_edge"]),
+			int(sw_stats["bad_skin_join_winding"]), int(sw_stats["skin_bad_internal"]),
+			int(sw_stats["open_outer"]), sw_rim_edges, int(sw_stats["open_inner"]), sw_rim_edges,
+			int(sw_stats["inc_two"]), sw_rim_edges * 8])
+	print("DEATH_INTERIORS sunward_rim_weld lip_tris=%d rim_edges=%d open_total=%d open_outer=%d open_inner=%d open_non_boundary=%d open_bevel=%d over_inc=%d inc2=%d bad_signed=%d bad_skin_join=%d skin_int=%d" % [
 		int(sw_stats["lip_tris"]), sw_rim_edges, int(sw_stats["open_total"]),
 		int(sw_stats["open_outer"]), int(sw_stats["open_inner"]),
 		int(sw_stats["open_non_boundary"]), int(sw_stats["open_bevel"]),
-		int(sw_stats["inc_two"]), int(sw_stats["bad_signed_edge"])])
+		int(sw_stats["over_inc"]), int(sw_stats["inc_two"]), int(sw_stats["bad_signed_edge"]),
+		int(sw_stats["bad_skin_join_winding"]), int(sw_stats["skin_bad_internal"])])
 
 	var crease_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 1.8), Vector3(0.0, 0.8, 0.6).normalized(), 0.55, 7.0, "voidsworn")
 	var crease_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
@@ -1180,24 +1188,93 @@ func _sunward_polish_2966() -> void:
 		and int(crease_stats["open_non_skin_inner"]) == 0
 		and int(crease_stats["odd_inner_verts"]) == 0
 		and int(crease_stats["bad_winding"]) == 0
+		and int(crease_stats["over_inc"]) == 0
 		and int(crease_stats["bad_signed_edge"]) == 0
+		and int(crease_stats["bad_skin_join_winding"]) == 0
+		and int(crease_stats["skin_bad_internal"]) == 0
 		and int(crease_stats["miter_repaired_ok"]) == crease_miters * 2
 		and int(crease_stats["degen"]) == 0
 		and int(crease_stats["non_finite"]) == 0
 		and int(crease_stats["open_inner"]) >= crease_rim_edges - 1,
-		"Sunward crease-crossing breach closes every inner bevel join with opposite directed edge winding (tris=%d rim=%d miters=%d miter_ok=%d/%d open_bevel=%d open_nb=%d non_skin=%d odd_in=%d bad_w=%d bad_signed=%d inner=%d degen=%d)" % [
+		"Sunward crease-crossing breach closes every inner bevel join with zero over-incidence and opposite join winding (tris=%d rim=%d miters=%d miter_ok=%d/%d open_bevel=%d open_nb=%d non_skin=%d odd_in=%d bad_w=%d over_inc=%d bad_signed=%d bad_join=%d skin_int=%d inner=%d degen=%d)" % [
 			int(crease_stats["lip_tris"]), crease_rim_edges, crease_miters,
 			int(crease_stats["miter_repaired_ok"]), crease_miters * 2,
 			int(crease_stats["open_bevel"]), int(crease_stats["open_non_boundary"]),
 			int(crease_stats["open_non_skin_inner"]), int(crease_stats["odd_inner_verts"]),
-			int(crease_stats["bad_winding"]), int(crease_stats["bad_signed_edge"]),
-			int(crease_stats["open_inner"]), int(crease_stats["degen"])])
-	print("DEATH_INTERIORS sunward_crease_weld lip_tris=%d rim_edges=%d miters=%d miter_ok=%d open_total=%d open_outer=%d open_inner=%d open_non_boundary=%d open_skin_bridge=%d open_bevel=%d odd_inner_verts=%d inc2=%d bad_signed=%d" % [
+			int(crease_stats["bad_winding"]), int(crease_stats["over_inc"]),
+			int(crease_stats["bad_signed_edge"]), int(crease_stats["bad_skin_join_winding"]),
+			int(crease_stats["skin_bad_internal"]), int(crease_stats["open_inner"]), int(crease_stats["degen"])])
+	print("DEATH_INTERIORS sunward_crease_weld lip_tris=%d rim_edges=%d miters=%d miter_ok=%d open_total=%d open_outer=%d open_inner=%d open_non_boundary=%d open_skin_bridge=%d open_bevel=%d odd_inner_verts=%d over_inc=%d inc2=%d bad_signed=%d bad_skin_join=%d skin_int=%d" % [
 		int(crease_stats["lip_tris"]), crease_rim_edges, crease_miters, int(crease_stats["miter_repaired_ok"]),
 		int(crease_stats["open_total"]), int(crease_stats["open_outer"]), int(crease_stats["open_inner"]),
 		int(crease_stats["open_non_boundary"]), int(crease_stats["open_skin_bridge"]),
 		int(crease_stats["open_bevel"]), int(crease_stats["odd_inner_verts"]),
-		int(crease_stats["inc_two"]), int(crease_stats["bad_signed_edge"])])
+		int(crease_stats["over_inc"]), int(crease_stats["inc_two"]), int(crease_stats["bad_signed_edge"]),
+		int(crease_stats["bad_skin_join_winding"]), int(crease_stats["skin_bad_internal"])])
+
+	# PR 3604 regression (Codex sol Run 4): verify wk_cross_joint (multi-surface V2 fixture) at 0.00001 weld
+	# has zero over-incident lip edges, zero bad internal signed edges, and zero same-direction skin joins.
+	var wk_world := Node3D.new()
+	root.add_child(wk_world)
+	var wk_fx := FX.new()
+	wk_world.add_child(wk_fx)
+	wk_fx.manual = true
+	wk_fx.setup({"quality": "high", "shake": 0.0, "reduce_flashing": false, "seed": 35502126})
+	var wk_doc := GLTFDocument.new()
+	var wk_state := GLTFState.new()
+	var wk_raw := FileAccess.get_file_as_bytes(V2_FIXTURE)
+	var wk_bytes := wk_raw.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	var wk_err := wk_doc.append_from_buffer(wk_bytes, V2_FIXTURE.get_base_dir(), wk_state)
+	var wk_scene := wk_doc.generate_scene(wk_state) as Node3D if wk_err == OK else null
+	_check(wk_scene != null, "wk_cross_joint V2 fixture loads for Sunward rim join winding check")
+	if wk_scene != null:
+		HULL.separate_imported_rooms(wk_scene)
+		var wk_holder := ROOT.hold(wk_world, wk_scene, 20.0)
+		wk_fx.add_ship("wk_cross_joint_rim", wk_holder, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+		var wk_s = wk_fx.ship("wk_cross_joint_rim")
+		for _wi in 2:
+			wk_fx.step(1.0 / 60.0)
+		var wk_j0: Dictionary = wk_s.hull.seams[0]
+		var wk_p: Vector3 = wk_j0["at"]
+		wk_p.z += wk_s.hull.W * 0.25
+		wk_p.x = DEATH._break_x(wk_j0, wk_p.z)
+		var wk_hit: Dictionary = wk_s.hull.ray(wk_p + Vector3.UP * 30.0, Vector3.DOWN)
+		var wk_orig := BREACH.gather(wk_s)
+		var wk_hole := BREACH.place_hole(wk_s.hull, wk_hit["p"], wk_hit["n"], wk_s.hull.L * 0.09, wk_fx.now + 1.0, "voidsworn")
+		var wk_out := BREACH.compute({
+			"surfs": wk_orig, "ents": [wk_hole], "q": wk_s.hull.L * 2e-4, "cell": wk_s.hull.L / 16.0,
+			"ovl": wk_s.hull.L * 0.0006, "hull": wk_s.hull, "organic": false, "wound_kind": 0, "flat": false, "mesh_on_worker": false
+		})
+		var wk_stats := _rim_edge_incidence(wk_out, 0.00001, wk_orig)
+		var wk_rim_edges: int = int(wk_stats["lip_tris"]) / 6
+		_check(int(wk_stats["lip_tris"]) > 0
+			and int(wk_stats["open_outer"]) == wk_rim_edges
+			and int(wk_stats["open_inner"]) == wk_rim_edges
+			and int(wk_stats["open_non_boundary"]) == 0
+			and int(wk_stats["open_bevel"]) == 0
+			and int(wk_stats["over_inc"]) == 0
+			and int(wk_stats["bad_signed_edge"]) == 0
+			and int(wk_stats["bad_skin_join_winding"]) == 0
+			and int(wk_stats["skin_bad_internal"]) == 0
+			and int(wk_stats["bad_winding"]) == 0
+			and int(wk_stats["degen"]) == 0
+			and int(wk_stats["non_finite"]) == 0,
+			"Sunward wk_cross_joint breach has zero over-incidence, zero bad signed lip edges, and zero same-direction skin joins (tris=%d outer=%d/%d inner=%d/%d open_nb=%d open_bevel=%d over_inc=%d inc2=%d bad_signed=%d bad_outer_join=%d bad_inner_join=%d skin_int=%d bad_w=%d degen=%d)" % [
+				int(wk_stats["lip_tris"]), int(wk_stats["open_outer"]), wk_rim_edges,
+				int(wk_stats["open_inner"]), wk_rim_edges, int(wk_stats["open_non_boundary"]),
+				int(wk_stats["open_bevel"]), int(wk_stats["over_inc"]), int(wk_stats["inc_two"]),
+				int(wk_stats["bad_signed_edge"]), int(wk_stats["bad_outer_join_winding"]),
+				int(wk_stats["bad_inner_join_winding"]), int(wk_stats["skin_bad_internal"]),
+				int(wk_stats["bad_winding"]), int(wk_stats["degen"])])
+		print("DEATH_INTERIORS sunward_wk_cross_joint_weld lip_tris=%d open_outer=%d open_inner=%d open_non_boundary=%d open_bevel=%d over_inc=%d inc2=%d bad_signed=%d bad_outer_join=%d bad_inner_join=%d bad_skin_join=%d skin_int=%d" % [
+			int(wk_stats["lip_tris"]), int(wk_stats["open_outer"]), int(wk_stats["open_inner"]),
+			int(wk_stats["open_non_boundary"]), int(wk_stats["open_bevel"]), int(wk_stats["over_inc"]),
+			int(wk_stats["inc_two"]), int(wk_stats["bad_signed_edge"]),
+			int(wk_stats["bad_outer_join_winding"]), int(wk_stats["bad_inner_join_winding"]),
+			int(wk_stats["bad_skin_join_winding"]), int(wk_stats["skin_bad_internal"])])
+	wk_fx.release(true)
+	root.remove_child(wk_world)
+	wk_world.free()
 
 	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 128, "deathless": 176, "chorus": 156}
 	for fac: String in other_expected:
@@ -1217,39 +1294,90 @@ static func _rim_vkey(p: Vector3, weld: float) -> Vector3i:
 	return Vector3i(roundi(p.x / weld), roundi(p.y / weld), roundi(p.z / weld))
 
 
-static func _rim_edge_key(a: Vector3, b: Vector3, weld: float) -> Array:
-	var ka := _rim_vkey(a, weld)
-	var kb := _rim_vkey(b, weld)
-	return [ka, kb] if ka < kb else [kb, ka]
+static func _rim_match_outer_mask(u_pos: Vector3, v_pos: Vector3, weld: float, outer_dir_mask: Dictionary, outer_vpos: Dictionary) -> int:
+	# Handle sub-1e-6 xf * xf.affine_inverse() round-trip drift crossing a quantization midpoint.
+	var ku0 := _rim_vkey(u_pos, weld)
+	var kv0 := _rim_vkey(v_pos, weld)
+	var u_cands: Array[Vector3i] = []
+	var v_cands: Array[Vector3i] = []
+	var w2: float = weld * weld
+	for dx: int in [-1, 0, 1]:
+		for dy: int in [-1, 0, 1]:
+			for dz: int in [-1, 0, 1]:
+				var off := Vector3i(dx, dy, dz)
+				var cu: Vector3i = ku0 + off
+				if outer_vpos.has(cu) and (outer_vpos[cu] as Vector3).distance_squared_to(u_pos) <= w2:
+					u_cands.append(cu)
+				var cv: Vector3i = kv0 + off
+				if outer_vpos.has(cv) and (outer_vpos[cv] as Vector3).distance_squared_to(v_pos) <= w2:
+					v_cands.append(cv)
+	var mask := 0
+	for cu: Vector3i in u_cands:
+		for cv: Vector3i in v_cands:
+			var swapped: bool = cv < cu
+			var ek: Array = [cv, cu] if swapped else [cu, cv]
+			if not outer_dir_mask.has(ek):
+				continue
+			var raw: int = int(outer_dir_mask[ek])
+			if swapped:
+				var flipped := 0
+				if (raw & 1) != 0:
+					flipped |= 2
+				if (raw & 2) != 0:
+					flipped |= 1
+				mask |= flipped
+			else:
+				mask |= raw
+	return mask
 
 
-static func _rim_edge_incidence(out: Dictionary, weld: float) -> Dictionary:
+static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array = []) -> Dictionary:
 	var pt: BREACH.Part = out["parts"][0]
-	var hull_arr: Array = out["surfs"][0]
-	var hull_v: PackedVector3Array = hull_arr[Mesh.ARRAY_VERTEX]
-	var hull_i: PackedInt32Array = hull_arr[Mesh.ARRAY_INDEX]
-	var outer_edges := {}
+	var out_surfs: Array = out["surfs"]
+	var outer_dir_mask := {}
 	var outer_verts := {}
-	for t: int in range(0, hull_i.size(), 3):
-		var i0: int = hull_i[t]
-		var i1: int = hull_i[t + 1]
-		var i2: int = hull_i[t + 2]
-		if i0 == i1 or i1 == i2 or i2 == i0:
+	var outer_vpos := {}
+	for si: int in out_surfs.size():
+		if out_surfs[si] == null:
 			continue
-		var p0: Vector3 = hull_v[i0]
-		var p1: Vector3 = hull_v[i1]
-		var p2: Vector3 = hull_v[i2]
-		outer_verts[_rim_vkey(p0, weld)] = true
-		outer_verts[_rim_vkey(p1, weld)] = true
-		outer_verts[_rim_vkey(p2, weld)] = true
-		outer_edges[_rim_edge_key(p0, p1, weld)] = true
-		outer_edges[_rim_edge_key(p1, p2, weld)] = true
-		outer_edges[_rim_edge_key(p2, p0, weld)] = true
-	var skin_edges := {}
+		var hull_arr: Array = out_surfs[si]
+		var hull_v: PackedVector3Array = hull_arr[Mesh.ARRAY_VERTEX]
+		if not orig_surfs.is_empty():
+			var xf: Transform3D = (orig_surfs[si] as Dictionary)["xf"]
+			hull_v = xf * hull_v
+		var hull_i: PackedInt32Array = hull_arr[Mesh.ARRAY_INDEX]
+		for t: int in range(0, hull_i.size(), 3):
+			var i0: int = hull_i[t]
+			var i1: int = hull_i[t + 1]
+			var i2: int = hull_i[t + 2]
+			if i0 == i1 or i1 == i2 or i2 == i0:
+				continue
+			var p0: Vector3 = hull_v[i0]
+			var p1: Vector3 = hull_v[i1]
+			var p2: Vector3 = hull_v[i2]
+			var k0 := _rim_vkey(p0, weld)
+			var k1 := _rim_vkey(p1, weld)
+			var k2 := _rim_vkey(p2, weld)
+			outer_verts[k0] = true
+			outer_verts[k1] = true
+			outer_verts[k2] = true
+			outer_vpos[k0] = p0
+			outer_vpos[k1] = p1
+			outer_vpos[k2] = p2
+			for pair: Array in [[k0, k1], [k1, k2], [k2, k0]]:
+				var u: Vector3i = pair[0]
+				var v: Vector3i = pair[1]
+				var ek: Array = [u, v] if u < v else [v, u]
+				var dbit: int = 1 if u < v else 2
+				outer_dir_mask[ek] = int(outer_dir_mask.get(ek, 0)) | dbit
+	var skin_dir_mask := {}
+	var skin_cnt := {}
+	var skin_signed := {}
 	var skin_verts := {}
 	var bevel_verts := {}
 	var lip_edges := {}
 	var lip_signed := {}
+	var lip_edge_pts := {}
 	var lip_tri_keys: Array = []
 	var lip_tris := 0
 	var degen := 0
@@ -1261,12 +1389,21 @@ static func _rim_edge_incidence(out: Dictionary, weld: float) -> Dictionary:
 		var b: Vector3 = pt.pos[t + 1]
 		var d: Vector3 = pt.pos[t + 2]
 		if c.r > 0.2 and c.r < 0.3:
-			skin_verts[_rim_vkey(a, weld)] = true
-			skin_verts[_rim_vkey(b, weld)] = true
-			skin_verts[_rim_vkey(d, weld)] = true
-			skin_edges[_rim_edge_key(a, b, weld)] = true
-			skin_edges[_rim_edge_key(b, d, weld)] = true
-			skin_edges[_rim_edge_key(d, a, weld)] = true
+			var ka := _rim_vkey(a, weld)
+			var kb := _rim_vkey(b, weld)
+			var kd := _rim_vkey(d, weld)
+			skin_verts[ka] = true
+			skin_verts[kb] = true
+			skin_verts[kd] = true
+			for pair: Array in [[ka, kb], [kb, kd], [kd, ka]]:
+				var u: Vector3i = pair[0]
+				var v: Vector3i = pair[1]
+				var ek: Array = [u, v] if u < v else [v, u]
+				var dir: int = 1 if u < v else -1
+				var dbit: int = 1 if u < v else 2
+				skin_dir_mask[ek] = int(skin_dir_mask.get(ek, 0)) | dbit
+				skin_cnt[ek] = int(skin_cnt.get(ek, 0)) + 1
+				skin_signed[ek] = int(skin_signed.get(ek, 0)) + dir
 		elif c.r > 0.95:
 			lip_tris += 1
 			if not a.is_finite() or not b.is_finite() or not d.is_finite():
@@ -1284,13 +1421,19 @@ static func _rim_edge_incidence(out: Dictionary, weld: float) -> Dictionary:
 				bevel_verts[kb] = true
 				bevel_verts[kd] = true
 			lip_tri_keys.append([ka, kb, kd])
-			for pair: Array in [[ka, kb], [kb, kd], [kd, ka]]:
-				var u: Vector3i = pair[0]
-				var v: Vector3i = pair[1]
+			var tri_pts: Array[Vector3] = [a, b, d]
+			var tri_ks: Array[Vector3i] = [ka, kb, kd]
+			for e3: int in 3:
+				var u: Vector3i = tri_ks[e3]
+				var v: Vector3i = tri_ks[(e3 + 1) % 3]
+				var pu: Vector3 = tri_pts[e3]
+				var pv: Vector3 = tri_pts[(e3 + 1) % 3]
 				var ek: Array = [u, v] if u < v else [v, u]
 				var dir: int = 1 if u < v else -1
 				lip_edges[ek] = int(lip_edges.get(ek, 0)) + 1
 				lip_signed[ek] = int(lip_signed.get(ek, 0)) + dir
+				if not lip_edge_pts.has(ek):
+					lip_edge_pts[ek] = [pu, pv] if u < v else [pv, pu]
 	var open_total := 0
 	var open_outer := 0
 	var open_inner := 0
@@ -1299,11 +1442,20 @@ static func _rim_edge_incidence(out: Dictionary, weld: float) -> Dictionary:
 	var open_skin_bridge := 0
 	var open_non_skin_inner := 0
 	var inner_deg := {}
+	var over_inc := 0
 	var inc_two := 0
 	var bad_signed_edge := 0
+	var bad_outer_join_winding := 0
+	var bad_inner_join_winding := 0
+	var skin_bad_internal := 0
+	for ek in skin_cnt:
+		if int(skin_cnt[ek]) == 2 and int(skin_signed[ek]) != 0:
+			skin_bad_internal += 1
 	for ek in lip_edges:
 		var n: int = int(lip_edges[ek])
-		if n == 2:
+		if n > 2:
+			over_inc += 1
+		elif n == 2:
 			inc_two += 1
 			if int(lip_signed[ek]) != 0:
 				bad_signed_edge += 1
@@ -1311,16 +1463,28 @@ static func _rim_edge_incidence(out: Dictionary, weld: float) -> Dictionary:
 			open_total += 1
 			var ka: Vector3i = ek[0]
 			var kb: Vector3i = ek[1]
+			var ldir: int = int(lip_signed[ek])
+			var opp_bit: int = 2 if ldir > 0 else 1
+			var same_bit: int = 1 if ldir > 0 else 2
 			var touches_bevel: bool = bevel_verts.has(ka) or bevel_verts.has(kb)
 			if touches_bevel:
 				open_bevel += 1
-			if outer_edges.has(ek):
+			var om: int = int(outer_dir_mask.get(ek, 0))
+			if om == 0 and not orig_surfs.is_empty() and not skin_dir_mask.has(ek):
+				var pts: Array = lip_edge_pts[ek]
+				om = _rim_match_outer_mask(pts[0], pts[1], weld, outer_dir_mask, outer_vpos)
+			if om != 0:
 				open_outer += 1
+				if (om & opp_bit) == 0 or (om & same_bit) != 0:
+					bad_outer_join_winding += 1
 			else:
 				inner_deg[ka] = int(inner_deg.get(ka, 0)) + 1
 				inner_deg[kb] = int(inner_deg.get(kb, 0)) + 1
-				if skin_edges.has(ek):
+				if skin_dir_mask.has(ek):
 					open_inner += 1
+					var sm: int = int(skin_dir_mask[ek])
+					if (sm & opp_bit) == 0 or (sm & same_bit) != 0:
+						bad_inner_join_winding += 1
 				else:
 					open_non_boundary += 1
 					var touches_outer: bool = outer_verts.has(ka) or outer_verts.has(kb)
@@ -1354,8 +1518,13 @@ static func _rim_edge_incidence(out: Dictionary, weld: float) -> Dictionary:
 		"open_skin_bridge": open_skin_bridge,
 		"open_non_skin_inner": open_non_skin_inner,
 		"odd_inner_verts": odd_inner_verts,
+		"over_inc": over_inc,
 		"inc_two": inc_two,
 		"bad_signed_edge": bad_signed_edge,
+		"bad_outer_join_winding": bad_outer_join_winding,
+		"bad_inner_join_winding": bad_inner_join_winding,
+		"bad_skin_join_winding": bad_outer_join_winding + bad_inner_join_winding,
+		"skin_bad_internal": skin_bad_internal,
 		"miter_repaired_ok": miter_repaired_ok,
 		"degen": degen,
 		"non_finite": non_finite,
