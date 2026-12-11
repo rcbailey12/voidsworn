@@ -256,7 +256,7 @@ func run() -> void:
 				fixture(state, fac, adm); await frames(); readability(str(sz) + " " + fac + " " + state)
 				var ending: String = C.runEnding({"fac": fac}, state == "win")
 				check(ending.count(". ") + 1 == 2 and ending.ends_with("."), fac + " " + state + " ending is two sentences")
-				check(not all_text(ui).contains(ending), fac + " " + state + " ending stays out of the recap")
+				check(all_text(ui).replace("\n", " ").contains(ending), fac + " " + state + " ending shows directly on the main debrief screen")
 				key(KEY_R); await frames()
 				check(all_text(ui.debrief.overlay).replace("\n", " ").contains(ending), fac + " " + state + " full ending in The record")
 				key(KEY_ESCAPE); await frames()
