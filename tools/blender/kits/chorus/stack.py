@@ -16,7 +16,7 @@ AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
     armour=('carapace', 'chitin', 'bone', 'cartilage'),
     part_armour=('carapace', 'chitin', 'bone', 'cartilage'),
-    recess=('flesh', 'flesh2', 'hide', 'maw', 'pore', 'pit', 'carapace_joint', 'sinew', 'spiracle_bio'),
+    recess=('flesh', 'flesh2', 'hide', 'maw', 'pore', 'pit', 'carapace_joint', 'sinew', 'bio_seam'),
     shadow=.52,
     # Gentle neutral organic value support preserving olive-umber hide and weathered horn (zero metal, zero hue band).
     steps=((-.24, -.10), (.12, .26)),
@@ -50,10 +50,10 @@ ZONES = {
     'carapace_joint': ((.043, .030, .015), (.018, .010, .005), .22),
     # issue 3451: trailing veils bake into the parts atlas as dark fibrous leathery membrane instead of a plain glTF factor
     'membrane': ((.044, .021, .010), (.018, .008, .004), .93),
-    # issue 2916 R2: 100% non-metal grown organic 3D trim zones (R550 / R542 compliant)
+    # issue 2916 R2 V3: 100% non-metal grown organic 3D trim zones (R550 / R542 compliant)
     'cartilage': ((.148, .106, .048), (.038, .025, .011), .62),
     'sinew': ((.042, .013, .009), (.014, .004, .003), .44),
-    'spiracle_bio': ((.036, .024, .009), (.012, .008, .003), .36),
+    'bio_seam': ((.036, .024, .009), (.012, .008, .003), .36),
 }
 FALLBACK = 'flesh'
 DECALS = ()
@@ -207,7 +207,7 @@ GROWN = {
     'membrane': ((.044, .021, .010), (.018, .008, .004), .93),
     'cartilage': ((.148, .106, .048), (.038, .025, .011), .62),
     'sinew': ((.042, .013, .009), (.014, .004, .003), .44),
-    'spiracle_bio': ((.036, .024, .009), (.012, .008, .003), .36),
+    'bio_seam': ((.036, .024, .009), (.012, .008, .003), .36),
 }
 VEIN_RED = (.045, .007, .006)
 FOLD_RED = (.040, .010, .007)   # round D: the wet dark red deep in the folds (the concept's warm shadows)
@@ -369,7 +369,7 @@ def _base_layers(c, zone):
         base, shade, roughness = GROWN[zone]
         if zone == 'carapace':
             return grown_chitin(c, zone, base, shade, roughness)
-        if zone not in ('chitin', 'bone', 'cartilage', 'maw', 'pore', 'pit', 'spiracle_bio'):
+        if zone not in ('chitin', 'bone', 'cartilage', 'maw', 'pore', 'pit', 'bio_seam'):
             return grown_flesh(c, zone, base, shade, roughness)
     if zone in ('chitin', 'bone', 'carapace', 'cartilage'):
         return hard_layers(c, zone, base, shade, roughness)
@@ -493,9 +493,9 @@ BIO_NODE_COLOR = (.34, .29, .042)
 BIO_NODE_STRENGTH = .42
 BIO_MAW_COLOR = (.46, .24, .044)
 BIO_MAW_STRENGTH = .64
-# Issue 2916 R2: restrained recessed spiracle gill bioluminescence (pale-amber / olive-amber, R542 compliant, metal=0.0).
-SPIRACLE_BIO_COLOR = (.46, .32, .042)
-SPIRACLE_BIO_STRENGTH = .52
+# Issue 2916 R2 V3: subtle flush recessed bio-luminous carapace seam grooves (murky olive-amber, R542 compliant, metal=0.0).
+BIO_SEAM_COLOR = (.44, .32, .040)
+BIO_SEAM_STRENGTH = .62
 
 # Issue 3551: multi-material organic zones under C1+A3b (drier flank hide vs deeper crimson-umber vascular/sinew organs).
 # Linear RGB (crown/open face, recessed/shade, open-face roughness base, wet-crevice target roughness).
@@ -568,19 +568,19 @@ def _satin_scutes(c, zone, layers):
         rough = math_(nt, 'ADD', .76, math_(nt, 'MULTIPLY', mottle, .08))
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', grain, .06), clamp=True)
         return col, height, rough, 0.0
-    if zone == 'spiracle_bio':
-        # Issue 2916 R2: deeply recessed spiracle gill lining with organic falloff (metal 0.0, R542 compliant).
-        # Vertex attribute bio_depth peaks in the deep central throat and fades cleanly to 0 at outer lips.
+    if zone == 'bio_seam':
+        # Issue 2916 R2 V3: subtle flush recessed bio-luminous carapace seam grooves (metal 0.0, R542 compliant).
+        # Vertex attribute bio_depth peaks along the deepest central under-lip suture and fades cleanly to 0 at tapered ends.
         depth_raw = node(nt, 'ShaderNodeAttribute', attribute_name='bio_depth').outputs['Fac']
         folds = ramp(nt, c.noise(95, 3, .55, stretch=(.35, 1.0, 1.0), w=3.3), .34, .68)
         depth_mask = ramp(nt, depth_raw, .12, .92)
         organic_pulse = math_(nt, 'ADD', .72, math_(nt, 'MULTIPLY', ramp(nt, c.noise(42, 2, .52, w=1.7), .30, .72), .28))
         col = mixc(nt, (.038, .025, .010), (.014, .007, .004), math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', cavity, .65), math_(nt, 'MULTIPLY', folds, .55)))
-        col = mixc(nt, col, (.078, .054, .016), math_(nt, 'MULTIPLY', depth_mask, .55))
+        col = mixc(nt, col, (.074, .052, .015), math_(nt, 'MULTIPLY', depth_mask, .50))
         height = math_(nt, 'MULTIPLY', folds, -.22)
         rough = _satin_roughness(nt, .52, math_(nt, 'MAXIMUM', cavity, depth_mask), .32)
-        emit_fac = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', depth_mask, organic_pulse), SPIRACLE_BIO_STRENGTH)
-        bio_emit = mixc(nt, (0.0, 0.0, 0.0), SPIRACLE_BIO_COLOR, emit_fac)
+        emit_fac = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', depth_mask, organic_pulse), BIO_SEAM_STRENGTH)
+        bio_emit = mixc(nt, (0.0, 0.0, 0.0), BIO_SEAM_COLOR, emit_fac)
         return col, height, rough, 0.0, bio_emit
     if zone == 'carapace':
         # Kit-authored anatomical attributes (R558: every material boundary follows real sculpted geometry).
