@@ -599,6 +599,7 @@ def main():
             if side not in ('P', 'S'): probs.append(f'{nm}: extras.side is {side!r}, not P or S')
             elif not p[2] * (-1 if side == 'P' else 1) > 0: probs.append(f'{nm}: a {"port" if side == "P" else "starboard"} braking origin sits on the other side (z {p[2]:+.3f})')
             if not fwd[0] >= .5: probs.append(f'{nm}: a braking origin must point forward (+X, thrust against the motion)')
+            probs.extend(HP_CONTRACT.rcs_metadata_problems(nm, ex))
             if len(probs) == before: origin_sides['rcs'].add(side)
         elif nm.startswith('hp_board_'):
             count['board'] = count.get('board', 0) + 1; ex = n.get('extras', {})

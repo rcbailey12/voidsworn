@@ -1765,6 +1765,7 @@ def thruster(r=0.3, nozzles=2):
     never a flat disc): a rolled lip, a dark bore"""
     p = Part('thruster')
     p.add('block', 'mount', 'siron2', block(-r, r, r * 0.7, r * 0.36, r * 0.14, zo=r * 0.2))
+    mouths = []
     for i in range(nozzles):
         y = (i - (nozzles - 1) / 2) * r * 0.75
         # a forged foot flange on the block, the barrel, a flared mouth with a rolled lip, then the bore narrowing to a throat
@@ -1773,9 +1774,11 @@ def thruster(r=0.3, nozzles=2):
                                                             (r * 0.5, r * 0.36), (r * 0.54, r * 0.33), (r * 0.52, r * 0.25), (r * 0.18, r * 0.13)],
                                                            12, closed=True), Matrix.Translation((0, y, r * 0.5))))
         p.add('nozzlebore%d' % i, 'body', 'embar', moved(_zrev([(r * 0.19, r * 0.14), (r * 0.19, 0.001)], 12), Matrix.Translation((0, y, r * 0.5))))
+        # After the (v.y, v.x, v.z) swap below, nozzle i's inner exit lip (r * 0.52 above the r * 0.5 translation) sits at (y, 0, r * 1.02).
+        mouths.append(P((y, 0.0, r * 1.02)))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
-    p.fit = dict(out=D((0, 0, 1)))
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.25)
     return p
 
 

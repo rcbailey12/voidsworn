@@ -35,7 +35,7 @@ not a cosmetic one: a gun fires backward or a plume leaves sideways.
 | bay | `hp_bay_<n>` | a hangar mouth and launch point | -Z out of the mouth along the launch direction; +Y ship up | `kind=bay`, `hangar` |
 | breach | `hp_breach_<n>` | a breach anchor: where the hull opens when it dies | +Y the outward surface normal; -Z a tangent along the hull | `kind=breach`, `section` (`prow`, `mid`, `eng`), `side` (`P` or `S`), `clear` |
 | core | `hp_core` | the hull's centre of mass: the death explosion origin | identity, the ship frame itself | `kind=core` |
-| braking origin | `hp_rcs_<n>` | a braking puff origin (an attitude thruster) | -Z along the braking thrust (forward for a braking burn); +Y ship up | `kind=rcs`, `side` |
+| braking origin | `hp_rcs_<n>` | a braking puff origin (an attitude thruster) | -Z along the braking thrust (forward for a braking burn); +Y ship up | `kind=rcs`, `side`, plus optional issue 3140 modeled thruster metadata: `radius` (bore exit radius in GLB ship units), `mouths` (`[[x, y, z], ...]` modeled nozzle exit mouth origins in the `hp_rcs_<n>` node's glTF local frame, capturing part `r` bore spacing, outward nozzle projection, and any mount offset), and `mouth_dir` (`[x, y, z]` unit bore exit direction in the node's local frame). Older GLBs without `mouths` stay backwards-compatible via `ShipView.sunward_rcs_bore_offsets`. |
 | boarding origin | `hp_board_<n>` | where a boarding party leaves the hull | -Z out of the hull toward the target (the side normal at rest); +Y ship up | `kind=board`, `side` |
 
 `<n>` is a 0-based counter within its type (and within its slot for weapons), with no gaps. A name that is not one of these

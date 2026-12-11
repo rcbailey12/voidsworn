@@ -340,7 +340,14 @@ def authored(kind):
                 + (f' and {BREACH_CLEAR} clear of every part' if kind == 'breach' else '') + ': move it on the build sheet')
         loc, nrm, cl = got
         if kind == 'breach': avoid.append(loc)
-        out.append(dict(name=p['name'], section=p.get('section') or '', side=s, p=loc, n=nrm, clear=cl, moved=round((loc - Vector((x, y, z))).length, 4)))
+        row = dict(name=p['name'], section=p.get('section') or '', side=s, p=loc, n=nrm, clear=cl, moved=round((loc - Vector((x, y, z))).length, 4))
+        if p.get('mouths'):
+            row['mouths'] = [Vector(m) for m in p['mouths']]
+        if p.get('mouth_dir'):
+            row['mouth_dir'] = Vector(p['mouth_dir']).normalized()
+        if p.get('bore_radius') is not None:
+            row['bore_radius'] = float(p['bore_radius'])
+        out.append(row)
     return out
 
 AUTHORED_REACH = .04      # how far (ship lengths) an authored side point may move to reach open hull
@@ -611,8 +618,9 @@ for k, b in enumerate(BREACH):
                     extras=dict(kind='breach', radius=0.0, section=b['section'], side='P' if b['side'] > 0 else 'S', clear=b['clear'])))
 HPS.append(dict(name='hp_core', p=list(CORE), fwd=(0, 1, 0), up=(0, 0, 1), extras=dict(kind='core')))   # identity in the game frame
 for k, b in enumerate(RCS):
-    HPS.append(dict(name=f'hp_rcs_{k}', p=list(b['p']), fwd=(1, 0, 0), up=(0, 0, 1),
-                    extras=dict(kind='rcs', side='P' if b['side'] > 0 else 'S', radius=0.0)))
+    ex = HP_CONTRACT.rcs_node_extras('P' if b['side'] > 0 else 'S', b['p'], (1, 0, 0), (0, 0, 1),
+                                     mouths=b.get('mouths'), mouth_dir=b.get('mouth_dir'), bore_radius=b.get('bore_radius', 0.0))
+    HPS.append(dict(name=f'hp_rcs_{k}', p=list(b['p']), fwd=(1, 0, 0), up=(0, 0, 1), extras=ex))
 for k, b in enumerate(BOARD):
     HPS.append(dict(name=f'hp_board_{k}', p=list(b['p']), fwd=(0, b['side'], 0), up=(0, 0, 1),
                     extras=dict(kind='board', side='P' if b['side'] > 0 else 'S', radius=0.0)))

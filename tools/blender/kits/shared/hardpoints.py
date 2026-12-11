@@ -7,6 +7,8 @@
 # Node axes for every type: local -Z is the effect's forward (the barrel, plume, launch, breach tangent or party direction),
 # local +Y is the effect's up (the mount normal, ship up or outward surface normal), local +X completes the right-handed frame.
 
+import math
+
 # Point types the game needs. The name pattern is a Python regular expression; <n> is the 0-based counter per type and slot.
 TYPES = (
     dict(kind='gun', pattern=r'hp_w(\d+)_([A-Za-z0-9_]+)_([FTPS])_(\d+)',
@@ -30,7 +32,7 @@ TYPES = (
          extras=('kind',), required='exactly one on every ship'),
     dict(kind='rcs', pattern=r'hp_rcs_(\d+)',
          what='braking puff origin (attitude thruster)', axes='-Z along the braking thrust (forward for a braking burn), +Y ship up',
-         extras=('kind', 'side'), required='two, one port and one starboard, on the forward half'),
+         extras=('kind', 'side', 'radius', 'mouths', 'mouth_dir'), required='two, one port and one starboard, on the forward half'),
     dict(kind='board', pattern=r'hp_board_(\d+)',
          what='boarding origin', axes='-Z out of the hull toward the target (the side normal at rest), +Y ship up',
          extras=('kind', 'side'), required='two, one port and one starboard, on the mid hull'),
@@ -146,6 +148,90 @@ def engine_metadata_problems(name, extras):
         else:
             if rec < 0.0:
                 probs.append(f'{name}: extras.recess must be non-negative ({rec})')
+    return probs
+
+
+def _vec_dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _vec_cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _vec_norm(v):
+    x, y, z = float(v[0]), float(v[1]), float(v[2])
+    n = (x * x + y * y + z * z) ** 0.5
+    return (x / n, y / n, z / n) if n > 1e-12 else (0.0, 0.0, 0.0)
+
+
+def rcs_node_extras(side, p_node, fwd, up, mouths=None, mouth_dir=None, bore_radius=0.0):
+    """Build hp_rcs_* node extras in the empty's glTF local frame (matching export7.py empty())."""
+    rad = float(bore_radius or 0.0)
+    ex = dict(kind='rcs', side=side, radius=round(rad, 6) if rad > 0.0 else 0.0)
+    if not mouths and not mouth_dir:
+        return ex
+    f = _vec_norm(fwd)
+    u = _vec_norm(up)
+    if abs(_vec_dot(u, f)) > 0.85:
+        u = (0.0, 0.0, 1.0)
+    d = _vec_dot(u, f)
+    u = (u[0] - f[0] * d, u[1] - f[1] * d, u[2] - f[2] * d)
+    if _vec_dot(u, u) < 1e-8:
+        u = (-f[0] * f[2], -f[1] * f[2], 1.0 - f[2] * f[2])
+    if _vec_dot(u, u) < 1e-8:
+        u = (0.0, 1.0, 0.0)
+    u = _vec_norm(u)
+    x = _vec_norm(_vec_cross(f, u))
+    px, py, pz = float(p_node[0]), float(p_node[1]), float(p_node[2])
+    if mouths:
+        loc_mouths = []
+        for m in mouths:
+            delta = (float(m[0]) - px, float(m[1]) - py, float(m[2]) - pz)
+            qx, qy, qz = _vec_dot(delta, x), _vec_dot(delta, f), _vec_dot(delta, u)
+            # Blender node-local (qx, qy, qz) maps to glTF node-local (qx, qz, -qy).
+            loc_mouths.append([round(qx, 6), round(qz, 6), round(-qy, 6)])
+        ex['mouths'] = loc_mouths
+    if mouth_dir:
+        md = _vec_norm(mouth_dir)
+        if _vec_dot(md, md) > 1e-8:
+            nx, ny, nz = _vec_dot(md, x), _vec_dot(md, f), _vec_dot(md, u)
+            gn = _vec_norm((nx, nz, -ny))
+            ex['mouth_dir'] = [round(gn[0], 6), round(gn[1], 6), round(gn[2], 6)]
+    return ex
+
+
+def rcs_metadata_problems(name, extras):
+    """Validate optional issue 3140 modeled RCS bore mouth extras when present on an hp_rcs_* node."""
+    probs = []
+    if 'mouths' in extras:
+        raw_m = extras['mouths']
+        if not isinstance(raw_m, (list, tuple)) or len(raw_m) == 0:
+            probs.append(f'{name}: extras.mouths must be a non-empty list of [x, y, z] offsets')
+        else:
+            for idx, m in enumerate(raw_m):
+                if not isinstance(m, (list, tuple)) or len(m) != 3:
+                    probs.append(f'{name}: extras.mouths[{idx}] must be a 3-number [x, y, z] offset')
+                    continue
+                try:
+                    vals = [float(c) for c in m]
+                except (TypeError, ValueError):
+                    probs.append(f'{name}: extras.mouths[{idx}] contains non-numeric coordinates ({m!r})')
+                    continue
+                if not all(math.isfinite(c) for c in vals):
+                    probs.append(f'{name}: extras.mouths[{idx}] must be finite ({m!r})')
+    if 'mouth_dir' in extras:
+        raw_d = extras['mouth_dir']
+        if not isinstance(raw_d, (list, tuple)) or len(raw_d) != 3:
+            probs.append(f'{name}: extras.mouth_dir must be a 3-number [x, y, z] direction')
+        else:
+            try:
+                vals = [float(c) for c in raw_d]
+            except (TypeError, ValueError):
+                probs.append(f'{name}: extras.mouth_dir contains non-numeric values ({raw_d!r})')
+            else:
+                if not all(math.isfinite(c) for c in vals) or _vec_dot(vals, vals) <= 1e-8:
+                    probs.append(f'{name}: extras.mouth_dir must be a finite non-zero direction ({raw_d!r})')
     return probs
 
 # The faction theme on top of the class base (factions.md, each faction sheet's "How it breaks"). These are the only

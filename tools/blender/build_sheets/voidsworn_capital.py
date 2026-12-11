@@ -213,8 +213,9 @@ class Capital:
             p, n = self.face(rcs_station, side, 6, 0.46)
             # The nozzle looks forward from the bevel, not into the deck.
             direction = Vector((0.64, n.y * 0.77, n.z * 0.77)).normalized()
-            K.thruster('RCS' + suffix, p + n * 0.028, direction, r=0.22, inv='rcs')
-            K.point('rcs', 'hp_rcs_' + suffix, p, side=side_name, dir=direction)
+            tf = K.thruster('RCS' + suffix, p + n * 0.028, direction, r=0.22, inv='rcs')
+            K.point('rcs', 'hp_rcs_' + suffix, p, side=side_name, dir=direction,
+                    mouths=tf.get('mouths'), mouth_dir=tf.get('mouth_dir'), radius=tf.get('bore_radius'))
             p, n = self.face(board_station, side, 4, 0.53)
             collar = K.cyl('board_collar_' + suffix, p - n * 0.08, p + n * 0.046,
                            0.24, 'siron2', r1=0.217, n=16, grp='hull')

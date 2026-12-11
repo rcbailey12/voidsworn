@@ -163,10 +163,27 @@ func _run() -> void:
 		and sunward.nozzle_glows[0].modulate.r <= 1.0 and sunward.nozzle_glows[0].modulate.r > sunward.nozzle_glows[0].modulate.g,
 		"parked Sunward campaign-map token displays authored recessed furnace-throat glows inside real hp_eng bells")
 	var hp0 := sunward.hull.find_child("hp_eng_0", true, false) as Node3D
-	var hp0_xf: Transform3D = sunward.hull.transform * sunward._rel(hp0)
-	var hp0_out := (-hp0_xf.basis.z).normalized()
-	_check(hp0 != null and (sunward.nozzle_glows[0].position - hp0_xf.origin).dot(hp0_out) < -0.01,
-		"parked Sunward campaign-map throat glow sits strictly recessed behind the hp_eng bell mouth")
+	var hp1 := sunward.hull.find_child("hp_eng_1", true, false) as Node3D
+	var hp0_out_w := (-hp0.global_transform.basis.z).normalized()
+	var init_off0: Vector3 = sunward.nozzle_glows[0].global_position - hp0.global_position
+	var init_off1: Vector3 = sunward.nozzle_glows[1].global_position - hp1.global_position
+	_check(hp0 != null and hp1 != null and init_off0.dot(hp0_out_w) < -0.01
+		and sunward.nozzle_glows[0].get_parent() == hp0 and sunward.nozzle_glows[1].get_parent() == hp1,
+		"parked Sunward campaign-map throat glow sits strictly recessed behind the hp_eng bell mouth and parents to hp_eng")
+	# Codex Run 2 Blocker #2: step parked Sunward campaign-map token for 60+ frames so hull bobs and verify zero world drift.
+	var hull_pos0: Vector3 = sunward.hull.position
+	var max_bob_travel := 0.0
+	var max_glow_drift := 0.0
+	for _frame in 75:
+		sunward._process(DT)
+		max_bob_travel = maxf(max_bob_travel, sunward.hull.position.distance_to(hull_pos0))
+		var cur_off0: Vector3 = sunward.nozzle_glows[0].global_position - hp0.global_position
+		var cur_off1: Vector3 = sunward.nozzle_glows[1].global_position - hp1.global_position
+		max_glow_drift = maxf(max_glow_drift, cur_off0.distance_to(init_off0))
+		max_glow_drift = maxf(max_glow_drift, cur_off1.distance_to(init_off1))
+	_check(max_bob_travel > 0.01 and max_glow_drift < 1e-4,
+		"parked Sunward campaign-map nozzle glows track hull bob with zero drift (bob=%.4f, drift=%.6f)"
+		% [max_bob_travel, max_glow_drift])
 	sun_chart._set_token_drive(1.0)
 	_check(sunward.nozzle_glows[0].visible and sunward.nozzle_glows[0].modulate.g > 0.70
 		and not sunward.engines[0].visible,

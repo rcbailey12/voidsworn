@@ -186,7 +186,9 @@ func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 		# Hide ShipView's own recessed nozzle glows so podium/gantry owns one single recessed throat sprite per bell.
 		for raw_g in view.nozzle_glows:
 			if is_instance_valid(raw_g):
-				(raw_g as Sprite3D).hide()
+				var gs := raw_g as Sprite3D
+				if gs != null:
+					gs.hide()
 	elif view.engines.is_empty():
 		return false
 	var template: Sprite3D = null if sunward else view.engines[0]

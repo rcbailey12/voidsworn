@@ -2179,7 +2179,7 @@ func _rcs(fx) -> void:
 		match faction:
 			"voidsworn":
 				# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's compact twin-bore RCS_JET emitter.
-				_emit_sunward_recoil_rcs(fx, h["p"], gd, wp, axis, 0.85 if braking else 0.55)
+				_emit_sunward_recoil_rcs(fx, h, gd, wp, axis, 0.85 if braking else 0.55)
 			"ithar":
 				# R412: keep the pale-gold correction glints until Ryan picks a new jet colour.
 				fx.spr(wp, fx.now, 0.14, Color(1.0, 0.86, 0.57), 1.5, 0.65 * k, 0.18 * k, 16, axis * k, 0.0, 0.0, 0.0, 13.0)
@@ -2194,29 +2194,40 @@ func _rcs(fx) -> void:
 				fx.spr(wp, fx.now, 0.06, core, 1.5, 0.08 * k, 0.15 * k, 18)
 
 
-func _emit_sunward_recoil_rcs(fx, local_p: Vector3, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> void:
+func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> void:
+	var local_p: Vector3 = hit["p"] as Vector3
+	var emit_local_d := local_d.normalized() if local_d.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+	if hit.has("mouth_dir"):
+		var mdir: Vector3 = hit["mouth_dir"] as Vector3
+		if mdir.length() > 1e-5 and mdir.normalized().dot(emit_local_d) > 0.25:
+			emit_local_d = mdir.normalized()
+	var emit_world_d: Vector3 = dir_world(emit_local_d) if (is_instance_valid(root) and root.is_inside_tree()) else world_d
 	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec("voidsworn", hull.L, strength, true, 0.0, 0.0, false, 1.0)
-	var bore_offsets: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_offsets(local_d, hull.L)
+	var bore_origins: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_origins(hit, emit_local_d, hull.L)
+	var bore_offsets: Array[Vector3] = []
+	for origin in bore_origins:
+		bore_offsets.append(origin - local_p)
 	var seed_val: float = fx.rng.randf()
 	recoil_rcs_count += 1
 	last_recoil_rcs = {
-		"p": local_p, "d": local_d, "len": float(spec["len"]), "w_root": float(spec["w_root"]),
+		"p": local_p, "d": emit_local_d, "len": float(spec["len"]), "w_root": float(spec["w_root"]),
 		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
-		"bore_count": bore_offsets.size(), "bore_offsets": bore_offsets,
+		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
+		"from_mouths": hit.has("mouths"),
 		"authored_gas": float(spec["authored_gas"]), "shader": "SH.RCS_JET",
 	}
 	if dead or gone or not is_instance_valid(root):
 		return
-	for bi in bore_offsets.size():
-		var bore_local: Vector3 = local_p + bore_offsets[bi]
+	for bi in bore_origins.size():
+		var bore_local: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = to_world(bore_local) if root.is_inside_tree() else world_p
-		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet("voidsworn", world_d, float(spec["len"]),
+		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet("voidsworn", emit_world_d, float(spec["len"]),
 			float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), fposmod(seed_val + float(bi) * 0.37, 1.0))
 		mi.name = "fx_rcs_recoil_%d" % bi
 		mi.top_level = true
 		root.add_child(mi)
 		mi.global_position = bore_world
-		_recoil_jets.append({"n": mi, "p": bore_local, "d": local_d, "t": 0.0, "life": float(spec["life"])})
+		_recoil_jets.append({"n": mi, "p": bore_local, "d": emit_local_d, "t": 0.0, "life": float(spec["life"])})
 
 
 func _step_recoil_jets(dt: float) -> void:

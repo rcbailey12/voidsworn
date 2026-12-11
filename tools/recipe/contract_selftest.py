@@ -281,6 +281,34 @@ def main():
         ok = rc != 0 and 'extras.shape' in txt; bad += not ok
         print(('ok  ' if ok else 'WRONG'), 'invalid hp_eng extras.shape: the check', 'refused it' if ok else 'let it through')
         if not ok: print(txt)
+        # issue 3140: hp_rcs_* modeled twin-bore mouths contract (V16 r=0.20, V17 r=0.22 + outward mount offset)
+        rcs_ex = H.rcs_node_extras('P', (0.30, 0.25, 0.02), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+                                   mouths=[(0.30, 0.285, 0.006), (0.30, 0.285, 0.034)],
+                                   mouth_dir=(0.0, 1.0, 0.0), bore_radius=0.0038)
+        ok = (len(rcs_ex.get('mouths', [])) == 2
+              and abs(rcs_ex['mouths'][0][0] - (-0.035)) < 1e-5 and abs(rcs_ex['mouths'][0][1] - (-0.014)) < 1e-5
+              and abs(rcs_ex['mouths'][1][1] - 0.014) < 1e-5
+              and abs(rcs_ex['mouth_dir'][0] - (-1.0)) < 1e-5
+              and abs(rcs_ex['radius'] - 0.0038) < 1e-6
+              and not H.rcs_metadata_problems('hp_rcs_0', rcs_ex))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hp_rcs extras convert Blender twin-bore mouths and mouth_dir to glTF node-local space')
+        b = os.path.join(tmp, 'rcs_mouths_ok'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))['extras'].update(mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius'])
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc == 0 and 'PASS' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'valid hp_rcs extras.mouths and mouth_dir: the check', 'passed' if ok else 'failed')
+        if not ok: print(txt)
+        b = os.path.join(tmp, 'rcs_mouths_bad'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))['extras']['mouths'] = [[0.0, 0.0]]
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.mouths' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'malformed hp_rcs extras.mouths: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
         print('PASS the hard point contract is proved on the round 7 ship' if not bad else f'FAIL {bad} case(s) did not behave')
         return 0 if not bad else 1
     finally:

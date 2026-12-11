@@ -2502,7 +2502,9 @@ func _read_points(root: Node3D) -> void:
 			var row := {"name": nm, "p": xf.origin, "n": u.normalized(), "f": f.normalized(), "ex": ex, "i": 0}
 			# Issue 2292: extras.radius is in the glb's own units; "r" is it in this frame, like "p" (the ship is scaled
 			# to its game length under the root, so a 1.6-long craft drawn 23 long has a bore radius 15 times its extras)
-			row["r"] = float(ex.get("radius", 0.0)) * xf.basis.get_scale().x
+			var r_raw: Variant = ex.get("radius")
+			var r_base: float = float(r_raw) if (r_raw is float or r_raw is int) else 0.0
+			row["r"] = r_base * xf.basis.get_scale().x
 			if k == "gun":
 				row["slot"] = int(ex.get("slot", m.get_string(1)))
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
@@ -2529,6 +2531,35 @@ func _read_points(root: Node3D) -> void:
 					(turrets[tk]["muzzles"] as Array).append(nm)
 			elif k != "core":
 				row["i"] = int(m.get_string(1))
+				if k == "rcs":
+					# Issue 3140: preserve exact modeled twin-bore RCS mouth origins/direction when exported on hp_rcs_*.
+					var raw_mouths: Variant = ex.get("mouths")
+					if raw_mouths == null and n3.has_meta("mouths"):
+						raw_mouths = n3.get_meta("mouths")
+					if raw_mouths is Array and not (raw_mouths as Array).is_empty():
+						var parsed_mouths: Array[Vector3] = []
+						for raw_m in (raw_mouths as Array):
+							if raw_m is Array and (raw_m as Array).size() == 3:
+								var ma := raw_m as Array
+								if (ma[0] is float or ma[0] is int) and (ma[1] is float or ma[1] is int) and (ma[2] is float or ma[2] is int):
+									parsed_mouths.append(xf * Vector3(float(ma[0]), float(ma[1]), float(ma[2])))
+							elif raw_m is Vector3:
+								parsed_mouths.append(xf * (raw_m as Vector3))
+						if not parsed_mouths.is_empty():
+							row["mouths"] = parsed_mouths
+					var raw_mdir: Variant = ex.get("mouth_dir")
+					if raw_mdir == null and n3.has_meta("mouth_dir"):
+						raw_mdir = n3.get_meta("mouth_dir")
+					if raw_mdir is Array and (raw_mdir as Array).size() == 3:
+						var da := raw_mdir as Array
+						if (da[0] is float or da[0] is int) and (da[1] is float or da[1] is int) and (da[2] is float or da[2] is int):
+							var mv: Vector3 = xf.basis * Vector3(float(da[0]), float(da[1]), float(da[2]))
+							if mv.length() > 1e-6:
+								row["mouth_dir"] = mv.normalized()
+					elif raw_mdir is Vector3 and (raw_mdir as Vector3).length() > 1e-6:
+						var mv2: Vector3 = xf.basis * (raw_mdir as Vector3)
+						if mv2.length() > 1e-6:
+							row["mouth_dir"] = mv2.normalized()
 			(points[k] as Array).append(row)
 			break
 	for k in points:
@@ -2842,7 +2873,14 @@ func jet(near: Vector3, through: Vector3, out: Vector3) -> Dictionary:
 			best = pt
 	if not best.is_empty():
 		_took("rcs", "hp")
-		return {"p": best["p"], "n": out.normalized(), "f": best["f"], "src": "hp"}
+		var hit := {"p": best["p"], "n": out.normalized(), "f": best["f"], "src": "hp"}
+		if best.has("mouths"):
+			hit["mouths"] = best["mouths"]
+		if best.has("mouth_dir"):
+			hit["mouth_dir"] = best["mouth_dir"]
+		if float(best.get("r", 0.0)) > 0.0:
+			hit["r"] = float(best["r"])
+		return hit
 	var h := surface(through, out)
 	if h.is_empty() and tm != null:
 		# a tower's spire or a ring's hole: the seen sample (a ray hit) nearest the aim whose plating faces the gas's way

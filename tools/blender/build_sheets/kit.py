@@ -1024,8 +1024,17 @@ class Kit:
         part = self.emit(fid, HP.thruster(r), HP.frame(p, g.normalized(), n), inv)
         self.fitdata.append(dict(id=fid, kind='thruster', cones=[dict(apex=tuple(p + n * 0.3 * r / 0.35), dir=tuple(n), r0=0.25 * r / 0.35, half=20.0,
                                                                   length=1.2 * max(0.6, r / 0.35))]))
-        self.features.append(dict(id=fid, kind='thruster', what='attitude thruster quad', count=1, pos=tuple(p),
-                                  aim=None, src=src, note=note, inv=[inv] if isinstance(inv, str) else list(inv)))
+        feat = dict(id=fid, kind='thruster', what='attitude thruster quad', count=1, pos=tuple(p),
+                    aim=None, src=src, note=note, inv=[inv] if isinstance(inv, str) else list(inv))
+        mouths = [tuple(m[1]) for m in part.fit.get('mouths', [])]
+        if mouths:
+            feat['mouths'] = mouths
+            out_fit = part.fit.get('out')
+            feat['mouth_dir'] = tuple(out_fit[1]) if out_fit else tuple(n)
+            if 'bore_radius' in part.fit:
+                feat['bore_radius'] = float(part.fit['bore_radius'])
+        self.features.append(feat)
+        return feat
 
     def _surface_part(self, fid, part, pos, normal, up_hint, inv, what, kind, src, note, aperture=0.0, keep=True):
         p = Vector(pos); n = Vector(normal).normalized()
@@ -1366,10 +1375,17 @@ class Kit:
         """path: the seam as (x, z) points from deck to belly, uneven along the patch plates (R186: never a straight cut)"""
         self.inside.append(dict(kind='break', name=name, x=x, note=note, path=path, orient=kind))
 
-    def point(self, kind, name, pos, side='', section='', note='', dir=None):
+    def point(self, kind, name, pos, side='', section='', note='', dir=None, mouths=None, mouth_dir=None, radius=None):
         """a hard point the sheet places (core, breach, rcs, board, bay); dir: a bay's launch direction (the recipe reads it,
         tools/blender/build_sheets/contract.py)"""
-        self.points.append(dict(kind=kind, name=name, pos=tuple(pos), side=side, section=section, note=note, dir=tuple(dir) if dir else None))
+        row = dict(kind=kind, name=name, pos=tuple(pos), side=side, section=section, note=note, dir=tuple(dir) if dir else None)
+        if mouths:
+            row['mouths'] = [tuple(m) for m in mouths]
+        if mouth_dir:
+            row['mouth_dir'] = tuple(mouth_dir)
+        if radius is not None:
+            row['radius'] = float(radius)
+        self.points.append(row)
 
     def colour(self, name, x0, x1, where, note=''):
         self.inside.append(dict(kind='colour', name=name, x=(x0, x1), where=where, note=note))

@@ -496,6 +496,150 @@ func _check_look_bench_rows() -> void:
 		_check(has_row and cams_ok, "look_moments.json defines %s at cameras 170 and 26" % id)
 
 
+func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
+	# Codex Run 2 Blocker #1: export and consume exact modeled twin RCS mouth transforms in BOTH movement turns and recoil.
+	# Fixture carries distinct V16 (r=0.20 on 14.5u hull) and V17 (r=0.22 + outward mount offset on 27u hull) mouth configs
+	# in hp_rcs_* node-local glTF space (matching hardpoints.rcs_node_extras: -Z = +X bow, +Y = +Y up, +X = +Z starboard).
+	const MOUTH_FIXTURE := "res://fx/test/fixtures/thruster_3140_rcs_mouths_hull.tscn"
+	var m_root := Node3D.new()
+	m_root.name = "V16_37_RcsMouthsFixture"
+	var m_mesh := MeshInstance3D.new()
+	var m_box := BoxMesh.new()
+	m_box.size = Vector3(1.0, 0.25, 0.35)
+	m_mesh.mesh = m_box
+	m_root.add_child(m_mesh)
+	m_mesh.owner = m_root
+	var m_core := Node3D.new()
+	m_core.name = "hp_core"
+	m_root.add_child(m_core)
+	m_core.owner = m_root
+	for ei in 2:
+		var eng := Node3D.new()
+		eng.name = "hp_eng_%d" % ei
+		eng.position = Vector3(-0.5, 0.0, -0.08 if ei == 0 else 0.08)
+		eng.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		eng.set_meta("extras", {"kind": "engine", "radius": 0.055, "shape": "circle", "recess": 0.026, "inner_r": 0.0275})
+		m_root.add_child(eng)
+		eng.owner = m_root
+	# V16-style port bow pod (r=0.20 / 14.5u: bore half-sep 0.375*r/14.5, outward 1.02*r/14.5) and
+	# V17-style stbd bow pod (r=0.22 + 0.028 mount offset on 14.5u scale: asymmetric, larger outward projection & bore sep).
+	var v16_out: float = 0.20 * 1.02 / 14.5
+	var v16_sep: float = 0.20 * 0.375 / 14.5
+	var v17_out: float = (0.22 * 1.02 + 0.028) / 14.5
+	var v17_sep: float = 0.22 * 0.375 / 14.5
+	var rcs_mouth_specs := [
+		# hp_rcs_* rotation_degrees (0, -90, 0) puts node -Z along +X bow, +Y up, +X along +Z starboard.
+		["hp_rcs_0", Vector3(0.32, 0.02, -0.175), "P", [[-v16_out, -v16_sep, 0.0], [-v16_out, v16_sep, 0.0]], [-1.0, 0.0, 0.0], 0.20 * 0.25 / 14.5],
+		["hp_rcs_1", Vector3(0.32, 0.02, 0.175), "S", [[v17_out, -v17_sep, -0.004], [v17_out, v17_sep, -0.004]], [0.8, 0.0, -0.6], 0.22 * 0.25 / 14.5],
+		["hp_rcs_2", Vector3(-0.32, 0.02, -0.175), "P", [[-v16_out, -v16_sep, 0.0], [-v16_out, v16_sep, 0.0]], [-1.0, 0.0, 0.0], 0.20 * 0.25 / 14.5],
+		["hp_rcs_3", Vector3(-0.32, 0.02, 0.175), "S", [[v17_out, -v17_sep, 0.003], [v17_out, v17_sep, 0.003]], [1.0, 0.0, 0.0], 0.22 * 0.25 / 14.5],
+	]
+	for rs in rcs_mouth_specs:
+		var rcs_hp := Node3D.new()
+		rcs_hp.name = str(rs[0])
+		rcs_hp.position = rs[1]
+		rcs_hp.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+		rcs_hp.set_meta("extras", {"kind": "rcs", "side": str(rs[2]), "mouths": rs[3], "mouth_dir": rs[4], "radius": float(rs[5])})
+		m_root.add_child(rcs_hp)
+		rcs_hp.owner = m_root
+	var m_scene := PackedScene.new()
+	m_scene.pack(m_root)
+	m_root.free()
+	m_scene.take_over_path(MOUTH_FIXTURE)
+	var prev_manifest = SV._manifest
+	SV._manifest = {"ships": {"V16_37": {"res": MOUTH_FIXTURE}}}
+	var sv := SV.new()
+	world.add_child(sv)
+	sv.set_process(false)
+	sv.campaign_map = true
+	sv.setup({"id": "v16_mouths", "fac": "voidsworn", "cls": "Cruiser", "facing": 0}, Vector3(2.0, 0.0, -3.0))
+	SV._manifest = prev_manifest
+	var hp_rcs_1 := sv.hull.find_child("hp_rcs_1", true, false) as Node3D
+	var hp_rcs_0 := sv.hull.find_child("hp_rcs_0", true, false) as Node3D
+	_check(hp_rcs_0 != null and hp_rcs_1 != null, "Exported RCS mouth fixture mounts hp_rcs_0 and hp_rcs_1 under ShipView.hull")
+	# Expected exact world positions of the two modeled mouths on starboard bow pod (hp_rcs_1, r=0.22 + 0.028 mount offset).
+	var want_stbd_0: Vector3 = hp_rcs_1.global_transform * Vector3(v17_out, -v17_sep, -0.004)
+	var want_stbd_1: Vector3 = hp_rcs_1.global_transform * Vector3(v17_out, v17_sep, -0.004)
+	# Movement turn path (_puff): aim at starboard bow pod and verify exact exported mouth origins (distance < 1e-4).
+	sv._puff(sv._jet_aim_in_view(Vector3(sv.L * 0.4, 0.2, sv.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
+	var move_worlds: Array = sv.last_puff_rcs.get("bore_worlds", [])
+	var guessed_offs := SV.sunward_rcs_bore_offsets(Vector3(0, 0, 1), sv.L)
+	var guessed_world0: Vector3 = hp_rcs_1.global_position + guessed_offs[0]
+	var move_err0: float = (move_worlds[0] as Vector3).distance_to(want_stbd_0) if move_worlds.size() == 2 else 999.0
+	var move_err1: float = (move_worlds[1] as Vector3).distance_to(want_stbd_1) if move_worlds.size() == 2 else 999.0
+	var move_diff_from_guess: float = (move_worlds[0] as Vector3).distance_to(guessed_world0) if move_worlds.size() == 2 else 0.0
+	_check(bool(sv.last_puff_rcs.get("from_mouths", false)) and move_worlds.size() == 2
+		and move_err0 < 1e-4 and move_err1 < 1e-4 and move_diff_from_guess > 0.05,
+		"Movement-turn RCS (_puff) emits at exact exported twin mouths (err=%.6f/%.6f, delta_vs_guess=%.4f)"
+		% [move_err0, move_err1, move_diff_from_guess])
+	# Also verify port bow pod (r=0.20, distinct from starboard r=0.22 + offset).
+	var want_port_0: Vector3 = hp_rcs_0.global_transform * Vector3(-v16_out, -v16_sep, 0.0)
+	var want_port_1: Vector3 = hp_rcs_0.global_transform * Vector3(-v16_out, v16_sep, 0.0)
+	sv._puff(sv._jet_aim_in_view(Vector3(sv.L * 0.4, 0.2, -sv.half_w)), Vector3(0, 0, -1), 1.0, Vector3(0, 0, -1))
+	var port_worlds: Array = sv.last_puff_rcs.get("bore_worlds", [])
+	var port_err: float = maxf((port_worlds[0] as Vector3).distance_to(want_port_0), (port_worlds[1] as Vector3).distance_to(want_port_1)) if port_worlds.size() == 2 else 999.0
+	var port_sep: float = (port_worlds[0] as Vector3).distance_to(port_worlds[1] as Vector3) if port_worlds.size() == 2 else 0.0
+	var stbd_sep: float = want_stbd_0.distance_to(want_stbd_1)
+	_check(port_err < 1e-4 and absf(stbd_sep - port_sep) > 0.01,
+		"Distinct r=0.20 port vs r=0.22 stbd pods keep exact separate modeled mouth spacing (port_err=%.6f, port_sep=%.4f, stbd_sep=%.4f)"
+		% [port_err, port_sep, stbd_sep])
+	# Recoil path (fx_ship._rcs -> _emit_sunward_recoil_rcs): attach FX ship to sv and trigger recoil RCS on hp_rcs_1.
+	var mesh_list: Array = []
+	for m in sv.meshes:
+		mesh_list.append(m)
+	fx.add_ship("v16_mouths_fx", sv, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0,
+		"meshes": mesh_list, "cut_on_arrival": false})
+	var fs = fx.ships["v16_mouths_fx"]
+	var hit_stbd: Dictionary = fs.hull.jet(Vector3(sv.L * 0.4, 0.2, sv.half_w), fs.hull.c, Vector3(0, 0, 1))
+	var wp_stbd: Vector3 = fs.to_world(hit_stbd["p"] as Vector3)
+	var wd_stbd: Vector3 = fs.dir_world(Vector3(0, 0, 1))
+	fs._emit_sunward_recoil_rcs(fx, hit_stbd, Vector3(0, 0, 1), wp_stbd, wd_stbd, 0.85)
+	var rec_err0 := 999.0
+	var rec_err1 := 999.0
+	if fs._recoil_jets.size() == 2:
+		var rmi0 := fs._recoil_jets[0]["n"] as Node3D
+		var rmi1 := fs._recoil_jets[1]["n"] as Node3D
+		rec_err0 = rmi0.global_position.distance_to(want_stbd_0)
+		rec_err1 = rmi1.global_position.distance_to(want_stbd_1)
+	_check(bool(fs.last_recoil_rcs.get("from_mouths", false)) and fs._recoil_jets.size() == 2
+		and rec_err0 < 1e-4 and rec_err1 < 1e-4,
+		"Recoil RCS (_emit_sunward_recoil_rcs) spawns jets at exact exported twin mouths (err=%.6f/%.6f)"
+		% [rec_err0, rec_err1])
+	# Also verify full fs._rcs(fx) path selects modeled twin-bore mouths automatically (zero guessed fallback).
+	fs._rv.x = 0.08
+	fs._rcs_next = -1.0
+	fs._rcs(fx)
+	_check(bool(fs.last_recoil_rcs.get("from_mouths", false)) and fs._recoil_jets.size() == 6,
+		"Full fx_ship._rcs(fx) routes recoil bursts through exported hp_rcs_* twin mouths (jets=%d)"
+		% fs._recoil_jets.size())
+	fx.remove_ship("v16_mouths_fx")
+
+	# Codex Run 2 Blocker #2: parked Sunward campaign-map nozzle glows stay locked to hp_eng* across 60+ bobbing frames.
+	sv.fx_engines = false
+	sv.set_fallback_drive(0.0)
+	sv.calm = false
+	sv.bob_seed = 0.7
+	var eng0 := sv.hull.find_child("hp_eng_0", true, false) as Node3D
+	var eng1 := sv.hull.find_child("hp_eng_1", true, false) as Node3D
+	var g0 := sv.nozzle_glows[0] as Sprite3D
+	var g1 := sv.nozzle_glows[1] as Sprite3D
+	var base_off0: Vector3 = g0.global_position - eng0.global_position
+	var base_off1: Vector3 = g1.global_position - eng1.global_position
+	var hull_start: Vector3 = sv.hull.position
+	var max_bob := 0.0
+	var max_drift := 0.0
+	for _f in 75:
+		sv._process(1.0 / 60.0)
+		max_bob = maxf(max_bob, sv.hull.position.distance_to(hull_start))
+		max_drift = maxf(max_drift, (g0.global_position - eng0.global_position).distance_to(base_off0))
+		max_drift = maxf(max_drift, (g1.global_position - eng1.global_position).distance_to(base_off1))
+	_check(max_bob > 0.01 and max_drift < 1e-4
+		and base_off0.dot((-eng0.global_transform.basis.z).normalized()) < -0.01,
+		"Parked Sunward campaign-map nozzle_glows stay locked to hp_eng across 75 bob frames (bob=%.4f, drift=%.6f)"
+		% [max_bob, max_drift])
+	sv.free()
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -507,6 +651,7 @@ func _run() -> void:
 	_check_nozzle_metadata_contract(world, fx)
 	_check_sunward_parked_and_cruise(world, fx)
 	_check_podium_and_non_sunward(world, fx)
+	_check_exported_rcs_mouths_and_bob_lock(world, fx)
 	_check_look_bench_rows()
 
 	fx.queue_free()
