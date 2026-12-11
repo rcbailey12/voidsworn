@@ -63,10 +63,18 @@ def _shader_types(mat) -> set[str]:
 
 
 HUE_EPS = 1e-6
+SAT_EPS = 1e-9
+VAL_EPS = 1e-9
 
 
-def _rgb_to_hsv_deg(r: np.ndarray, g: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Vectorized exact float64 RGB [0, 1] -> HSV (hue_deg in [0, 360), sat in [0, 1], val in [0, 1])."""
+def _rgb_to_hsv_deg(
+    r: np.ndarray, g: np.ndarray, b: np.ndarray, *, scale: float = 1.0
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized exact float64 RGB -> HSV (hue_deg in [0, 360), sat in [0, 1], val in [0, 1]).
+
+    Computes scale-invariant hue and saturation directly from unscaled channel values (avoiding /255
+    rounding before ratios on 8-bit inputs), then divides value by ``scale``.
+    """
     r64 = np.asarray(r, dtype=np.float64)
     g64 = np.asarray(g, dtype=np.float64)
     b64 = np.asarray(b, dtype=np.float64)
@@ -82,7 +90,7 @@ def _rgb_to_hsv_deg(r: np.ndarray, g: np.ndarray, b: np.ndarray) -> tuple[np.nda
     hue[r_max] = 60.0 * (((g64[r_max] - b64[r_max]) / df[r_max]) % 6.0)
     hue[g_max] = 60.0 * (((b64[g_max] - r64[g_max]) / df[g_max]) + 2.0)
     hue[b_max] = 60.0 * (((r64[b_max] - g64[b_max]) / df[b_max]) + 4.0)
-    return hue % 360.0, sat, mx
+    return hue % 360.0, sat, mx / float(scale)
 
 
 def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
@@ -93,22 +101,21 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
     Uses non_carapace as the single denominator for bile_share, red_share, and emerald_share so NO bright
     or off-palette color (pink, near-neutral yellow, spring-green, teal, blue, magenta) can drop out of the
     denominator or spoof qualifying bile, with zero luminance blind spot above 0.12 and exact float64
-    inclusive [64.0, 96.0] hue bounds.
+    inclusive hue/saturation bounds computed on unscaled 8-bit channels.
     """
     raw = np.asarray(rgba)
     if raw.ndim != 3 or raw.shape[2] != 4:
         raise AssertionError(f"{label}: expected HxWx4 RGBA array, got {raw.shape}")
     arr = raw.astype(np.float64)
-    if np.issubdtype(raw.dtype, np.integer) or float(arr.max()) > 1.0:
-        arr = arr / 255.0
+    scale = 255.0 if (np.issubdtype(raw.dtype, np.integer) or float(arr.max()) > 1.0) else 1.0
 
-    r = arr[:, :, 0]
-    g = arr[:, :, 1]
-    b = arr[:, :, 2]
-    a = arr[:, :, 3]
-    hue, sat, val = _rgb_to_hsv_deg(r, g, b)
+    r_raw = arr[:, :, 0]
+    g_raw = arr[:, :, 1]
+    b_raw = arr[:, :, 2]
+    a = arr[:, :, 3] / scale
+    hue, sat, val = _rgb_to_hsv_deg(r_raw, g_raw, b_raw, scale=scale)
 
-    vis = (a > 0.08) & (val > 0.12)
+    vis = (a > 0.08 + VAL_EPS) & (val > 0.12 + VAL_EPS)
     n_vis = int(vis.sum())
     if n_vis == 0:
         raise AssertionError(f"{label}: no visible pixels above alpha/dark floor")
@@ -119,17 +126,21 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
     # - dark_carapace: strictly dark weathered olive-brown (g >= b, val <= 0.46, hue in [24, 58] deg with muted
     #   chroma sat <= 0.72 or very dark val <= 0.30) or very dark neutral charcoal (g >= b, val <= 0.28, sat <= 0.18)
     # - qual_bile: authentic Chorus acid yellow-green (r > b, inclusive hue in [64, 96] deg, sat >= 0.28)
-    red_blood = vis & ((hue < 24.0 - HUE_EPS) | (hue >= 325.0 - HUE_EPS)) & (sat >= 0.25)
-    pure_emerald = vis & (hue > 96.0 + HUE_EPS) & (hue <= 175.0 + HUE_EPS) & (sat >= 0.25)
+    red_blood = vis & ((hue < 24.0 - HUE_EPS) | (hue >= 325.0 - HUE_EPS)) & (sat >= 0.25 - SAT_EPS)
+    pure_emerald = vis & (hue > 96.0 + HUE_EPS) & (hue <= 175.0 + HUE_EPS) & (sat >= 0.25 - SAT_EPS)
     dark_carapace = (
         vis
         & ~red_blood
         & ~pure_emerald
-        & (g >= b)
-        & (val <= 0.46)
+        & (g_raw >= b_raw)
+        & (val <= 0.46 + VAL_EPS)
         & (
-            ((val <= 0.28) & (sat <= 0.18))
-            | ((hue >= 24.0 - HUE_EPS) & (hue <= 58.0 + HUE_EPS) & ((val <= 0.30) | (sat <= 0.72)))
+            ((val <= 0.28 + VAL_EPS) & (sat <= 0.18 + SAT_EPS))
+            | (
+                (hue >= 24.0 - HUE_EPS)
+                & (hue <= 58.0 + HUE_EPS)
+                & ((val <= 0.30 + VAL_EPS) | (sat <= 0.72 + SAT_EPS))
+            )
         )
     )
     non_carapace = vis & ~dark_carapace
@@ -137,10 +148,10 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
         non_carapace
         & ~pure_emerald
         & ~red_blood
-        & (r > b)
+        & (r_raw > b_raw)
         & (hue >= 64.0 - HUE_EPS)
         & (hue <= 96.0 + HUE_EPS)
-        & (sat >= 0.28)
+        & (sat >= 0.28 - SAT_EPS)
     )
 
     n_dark = int(dark_carapace.sum())
@@ -293,20 +304,38 @@ def _check_chorus_pixel_hue_validator_unit():
         raise AssertionError(f"unexpected spring-green fixture stats: {sg_stats}")
     _expect_reject(sg, "synthetic_spring_green_108_255_181")
 
-    # 12. Valid passing controls: solid acid yellow-green bile, exact inclusive 8-bit hue boundaries
-    #     (64.0 deg and 96.0 deg), and dark weathered carapace paired with valid bile.
+    # 11b. Codex Run 7: exact 8-bit sat=0.25 boundaries on 1-row (8/64 = 12.5%) red and emerald contamination
+    #      must NOT round below 0.25 and must FAIL red/emerald share caps.
+    mix_red25 = _mix(valid_bile, (136, 102, 102), 8)
+    red25_stats = _measure_chorus_bile_pixels(mix_red25, "synthetic_exact_sat25_red_136_102_102")
+    if red25_stats["red"] != 8 or abs(red25_stats["red_share"] - 0.125) > 1e-9:
+        raise AssertionError(f"unexpected exact sat=0.25 red fixture stats: {red25_stats}")
+    _expect_reject(mix_red25, "synthetic_exact_sat25_red_136_102_102", "red-blood pixel share")
+
+    mix_em25 = _mix(valid_bile, (102, 136, 102), 8)
+    em25_stats = _measure_chorus_bile_pixels(mix_em25, "synthetic_exact_sat25_emerald_102_136_102")
+    if em25_stats["emerald"] != 8 or abs(em25_stats["emerald_share"] - 0.125) > 1e-9:
+        raise AssertionError(f"unexpected exact sat=0.25 emerald fixture stats: {em25_stats}")
+    _expect_reject(mix_em25, "synthetic_exact_sat25_emerald_102_136_102", "pure-emerald pixel share")
+
+    # 12. Valid passing controls: solid acid yellow-green bile, exact inclusive 8-bit hue/sat boundaries
+    #     (64.0 deg, 96.0 deg, sat=0.28), and dark weathered carapace paired with valid bile.
     s_acid = _validate_chorus_bile_pixels(_solid(valid_bile, 8), "synthetic_acid_140_190_20")
     s_bile = _validate_chorus_bile_pixels(_solid((65, 100, 15), 8), "synthetic_bile_65_100_15")
     if s_acid["bile_share"] != 1.0 or s_bile["bile_share"] != 1.0:
         raise AssertionError(f"unexpected accepted solid bile stats: {s_acid}, {s_bile}")
 
-    # Codex Run 6: exact 8-bit inclusive hue boundaries 64.0 deg (238, 255, 0) and 96.0 deg (118, 142, 102).
+    # Codex Run 6 & 7: exact 8-bit inclusive hue boundaries 64.0 deg (238, 255, 0), 96.0 deg (118, 142, 102),
+    # and exact sat=0.28 valid bile (155, 175, 126) (49/175 = 0.28, hue=84.49 deg).
     s_h64 = _validate_chorus_bile_pixels(_solid((238, 255, 0), 8), "synthetic_exact_hue64_238_255_0")
     if s_h64["bile_share"] != 1.0 or s_h64["emerald_share"] != 0.0:
         raise AssertionError(f"unexpected exact 64.0 deg boundary stats: {s_h64}")
     s_h96 = _validate_chorus_bile_pixels(_solid((118, 142, 102), 8), "synthetic_exact_hue96_118_142_102")
     if s_h96["bile_share"] != 1.0 or s_h96["emerald_share"] != 0.0:
         raise AssertionError(f"unexpected exact 96.0 deg boundary stats: {s_h96}")
+    s_sat28 = _validate_chorus_bile_pixels(_solid((155, 175, 126), 8), "synthetic_exact_sat28_155_175_126")
+    if s_sat28["bile_share"] != 1.0 or s_sat28["red_share"] != 0.0 or s_sat28["emerald_share"] != 0.0:
+        raise AssertionError(f"unexpected exact sat=0.28 boundary stats: {s_sat28}")
 
     mix_valid = _solid(valid_bile, 8).reshape(-1, 4)
     mix_valid[:16, :3] = (52, 46, 6)    # shadowed dark weathered olive-brown carapace (val 0.204, hue 52 deg)
