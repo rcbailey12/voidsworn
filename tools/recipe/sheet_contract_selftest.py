@@ -76,6 +76,17 @@ meta_ok = all((e.get('shape') == x.get('shape')) and all(abs(e[k] - x[k] * s) < 
 check(meta_ok, 'engine nozzle shape and dimensional metadata survive contract scaling')
 ins = [o for o in sc.objects if o.type == 'MESH' and o.get('role') == 'interior']
 check(len(ins) == n_inside > 0 and not any(o.hide_render for o in ins), f'{len(ins)} inside objects are visible role interior')
+if SHIP.get('destruct_v2') and getattr(K, 'interior_summary', {}).get('version') == 3:
+    # Compare against K.room's original sheet rows, independently of the dressing pass.
+    spaces = {r['name']: r for r in inside if r.get('kind') == 'space' and 'in_' + r['name'] not in sc.objects}
+    boxes = json.loads(sc.get('r209_room_boxes', '[]'))
+    check(sorted(r['name'] for r in boxes) == sorted(spaces), f'{len(spaces)} removed room markers retained as metadata')
+    for box in boxes:
+        room = spaces.get(box['name'])
+        check(room and box['kind'] == room['mat'] and all(
+            abs(box[end][i] - room[axis][j] * s) < 1e-6
+            for i, axis in enumerate('xyz') for j, end in enumerate(('lo', 'hi'))),
+            f'{box["name"]} retains its kind and scaled sheet bounds')
 sk = [(o.name, md.thickness) for o in sc.objects for md in o.modifiers if md.type == 'SOLIDIFY']
 check(sk and all(o.modifiers.get('skin') for o in sc.objects if o.name in shell) and all(abs(t - shell[n] * s) < 1e-9 for n, t in sk),
       f'the hull thickness is the sheet\'s, scaled, on {len(sk)} skin modifiers')

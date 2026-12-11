@@ -888,6 +888,7 @@ def dress(K, kit_name):
     profile = None
     layout = OPEN_BAYS.get((fac, K.code))
     if layout:
+        K.open_room_boxes = []
         import importlib.util
         path = os.path.join(os.path.dirname(__file__), '..', 'kits', fac, 'rooms.py')
         spec = importlib.util.spec_from_file_location('faction_rooms', path)
@@ -922,6 +923,9 @@ def dress(K, kit_name):
                 D.room(ob, m)
             if profile and m not in THIN_KINDS:
                 D.open_room(ob, profile, m in profile['open_kinds'])
+                # Destruct v2 still needs the authored volume in sheet space.
+                lo, hi = bounds(ob)
+                K.open_room_boxes.append(dict(name=ob.name[3:], kind=m, lo=list(lo), hi=list(hi)))
                 # The box was a volume marker. Keeping it would hide all
                 # the equipment and turn the breach back into a flat wall.
                 bpy.data.objects.remove(ob, do_unlink=True)
