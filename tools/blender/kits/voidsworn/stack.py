@@ -832,8 +832,8 @@ def inside_trims():
     if INSIDE_ROLES is None:
         INSIDE_ROLES = interior_trim.roles_for(FAC_KEY, {})
     if _TRIMS is None:
-        _TRIMS = dict(main=dict(style='panels', seed=1743, panel=8, split=0.4, var=0.28, grime=0.42, grille=0.22, conduit_rows=2, metal=0.68,
-                    metal_var=0.18, rough=(0.64, 0.92), relief=8.5, forged=0.45, seam_soot=0.55, ao_dark=0.55,
+        _TRIMS = dict(main=dict(style='panels', seed=1743, panel=8, split=0.4, var=0.28, grime=0.36, grille=0.22, conduit_rows=2, metal=0.72,
+                    metal_var=0.18, rough=(0.52, 0.84), relief=8.5, forged=0.45, seam_soot=0.38, ao_dark=0.42,
                     tones=((0.94, 0.90, 0.86), (0.72, 0.70, 0.69), (1.08, 0.94, 0.76)),
                     strip=dict(rgb=tuple(min(1.0, c) for c in ember_rgb()), every=4, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
     return _TRIMS
@@ -849,11 +849,15 @@ LAMP_RGB = (1.0, 0.30, 0.06)   # issue 2966 r10: the Vigil's room lamp lenses (s
 
 
 def open_bay_material(room):
-    """INT-SUN V16_37. The room walls do not carry the old painted light strips."""
+    """INT-SUN V16_37. Plain walls/decks keep no painted stripes; machinery/conduits keep subtle amber console strips."""
     import interior_trim
     main = {k: v for k, v in inside_trims()['main'].items() if k != 'strip'}
+    mach_strip = dict(main, strip=dict(rgb=LAMP_RGB, every=4, strength=0.42, area_fit=True))
     rgb, strength = CORE_LIGHT()
     trims = dict(main=main,
+                 machinery=mach_strip,
+                 engroom=mach_strip,
+                 magazine=mach_strip,
                  # Issue 2966 r10 (Neon look r9: the one lamp seen read as dull beige): the ember's green at 0.6 of
                  # its red turned cream under the game's AgX at R420's 0.25 non-core ceiling; at 0.3 of the red the
                  # same 0.25 draws a deep lamp orange (contrib/opus/tools/issue2908/agx_probe.gd: 135, 73, 5).

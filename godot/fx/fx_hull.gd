@@ -1005,12 +1005,19 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 			m.set_shader_parameter("base_emission_energy", b.emission_energy_multiplier)
 			if b.emission_texture != null:
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
-				# Issue 2966 r6: an open-bay kit emits only from its modelled lamp lenses and reactor core (their own
-				# emission maps), so those keep a faint residual glow on a dark wreck. Walls carry no emission map.
+				# Issue 2966 r6/r2: an open-bay kit keeps HDR glow on its modelled lamp lenses (section_role 0) and core
+				# (role 2), while machinery/console conduit strips (section_role 4) keep a subtle non-HDR emergency floor
+				# inside R420's 0.25 cap so consoles and power trunks read warmly without neon washout.
 				if bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)) and int(rl[0]) in [0, 2]:
-					m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
-					if int(rl[0]) == 0:
+					var srole := _section_role(src)
+					if int(rl[0]) == 2:
+						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+					elif srole == 0:
+						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
 						m.set_shader_parameter("lamp_hdr", LAMP_HDR)
+					elif srole == 4:
+						m.set_shader_parameter("fixture_floor", 0.35)
+						m.set_shader_parameter("lamp_hdr", 1.0)
 	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
 	for key in ["scorch_col", "rim_metal"]:
