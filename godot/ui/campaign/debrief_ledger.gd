@@ -6,8 +6,6 @@ const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const ShipPortrait = preload("res://ui/campaign/ledger_ship.gd")
 const Killmail = preload("res://ui/campaign/killmail.gd")
-const FIT_H := 1080.0   # issue 1559 item 3: the design sheet the fixed layout needs (height, and width before columns meet)
-const FIT_W := 1800.0
 const KEYS := {KEY_S: "cores", KEY_L: "nemesis", KEY_R: "record", KEY_P: "spend", KEY_B: "renown", KEY_V: "hulls", KEY_A: "lineage", KEY_F: "fleet"}
 var ui
 var C
@@ -26,130 +24,233 @@ var timeline: Array = []
 var loss_records: Array = []
 var flagship: Dictionary = {}
 var ship_portrait: Control
-var _section_y := 0.0
+var sheet_scroll: ScrollContainer
+var sheet_content: Control
 var _compact := false
 
 func setup(host, data: Dictionary) -> void:
 	ui = host; C = ui.C; d = data; R = d["run"]; receipt = R["carry"]["inheritance"]
-	# issue 1559 item 3: the page is laid out in fixed places on a 1080-high, at least 1800-wide design sheet, so its scale
-	# is the shared one capped where that sheet still fits the window. At Large and Larger (and in a narrow window) the
-	# page stops growing instead of running off the bottom or squeezing its columns into each other.
+	# Issue #3005 (Astra UX07): keep the full debrief sheet intact at Large and Larger
+	# on 1080p and 1280x1024 without clamping ui.k; reflow through containers and scroll vertically when needed.
 	var vs: Vector2 = ui.get_viewport().get_visible_rect().size
 	_compact = vs.x < 1200 or vs.y < 700
-	k = ui.k if _compact else minf(ui.k, minf(vs.y / FIT_H, vs.x / FIT_W))
+	k = ui.k
 	width = vs.x / k
-	name = "DB1"; set_anchors_preset(Control.PRESET_FULL_RECT); theme = GS.ledger_theme(k)
-	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT); veil.mouse_filter = MOUSE_FILTER_IGNORE; add_child(veil)
+	name = "DB1"; set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); theme = GS.ledger_theme(k)
+	var veil := TextureRect.new()
+	veil.texture = GS.ledger_veil()
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	veil.stretch_mode = TextureRect.STRETCH_SCALE
+	veil.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(veil)
 	if _compact: _build_compact()
 	else: _build()
 
-func px(v: float) -> int: return int(round(v * k))   # this page's own scale (see setup)
+func px(v: float) -> int: return int(round(v * k))
 
-func _at(node: Control, rect: Rect2, parent: Control = self) -> Control:
-	parent.add_child(node); node.position = (rect.position + Vector2(0, _section_y if parent == self else 0.0)) * k; node.size = rect.size * k
-	return node
+func _font_px(v: float) -> int: return int(ceil(v * k))
 
-func words(t: String, rect: Rect2, size_px := 18, col := GS.TEXT2, face: Font = null, parent: Control = self) -> Label:
-	var l = Label.new(); l.text = t; l.mouse_filter = MOUSE_FILTER_IGNORE
+func _words_in(parent: Control, t: String, size_px := 18, col := GS.TEXT2, face: Font = null, wrap := true, record_ink := true) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.mouse_filter = MOUSE_FILTER_IGNORE
 	l.add_theme_font_override("font", GS.sheet_body() if face == null else face)
-	l.add_theme_font_size_override("font_size", px(size_px)); l.add_theme_color_override("font_color", col)
-	l.autowrap_mode = TextServer.AUTOWRAP_OFF if t in ["S", "L", "R", "P", "V", "A", "F", "Esc", "Enter"] else TextServer.AUTOWRAP_WORD_SMART
-	_at(l, rect, parent); ink.append({"node": l, "size": size_px, "color": col, "text": t})
+	l.add_theme_font_size_override("font_size", _font_px(size_px))
+	l.add_theme_color_override("font_color", col)
+	var should_wrap := wrap and not (t in ["S", "L", "R", "P", "V", "A", "F", "Esc", "Enter"])
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if should_wrap else TextServer.AUTOWRAP_OFF
+	if should_wrap:
+		l.size_flags_horizontal = SIZE_EXPAND_FILL
+	parent.add_child(l)
+	if record_ink:
+		ink.append({"node": l, "size": size_px, "color": col, "text": t})
 	return l
 
-func heading(t: String, rect: Rect2, size_px := 30) -> Label:
-	return words(t.to_upper(), rect, size_px, GS.TEXT, GS.sheet_name())
+func _heading_in(parent: Control, t: String, size_px := 30, wrap := true, record_ink := true) -> Label:
+	return _words_in(parent, t.to_upper(), size_px, GS.TEXT, GS.sheet_name(), wrap, record_ink)
 
-func link(t: String, rect: Rect2, cb: Callable, tip := "", parent: Control = self) -> Button:
-	var b = Button.new(); b.text = t; b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink := true) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	GS.plain_button(b, k, 18, GS.sheet_body())
+	b.add_theme_font_size_override("font_size", _font_px(18))
 	b.add_theme_color_override("font_color", GS.TEXT2)
 	b.add_theme_color_override("font_disabled_color", GS.TEXT3)
 	for state in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(state, GS.TEXT)
-	b.add_theme_stylebox_override("focus", GS.ledger_focus(k)); b.tooltip_text = tip
-	b.pressed.connect(cb); _at(b, rect, parent)
-	var parts = t.rsplit(" ", true, 1)
+	b.add_theme_stylebox_override("focus", GS.ledger_focus(k))
+	b.tooltip_text = tip
+	b.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	b.custom_minimum_size.y = px(30)
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	var parts := t.rsplit(" ", true, 1)
 	if parts.size() == 2 and parts[1] in ["S", "L", "R", "P", "V", "A", "F", "Esc"]:
 		b.text = parts[0].strip_edges()
-	ink.append({"node": b, "size": 18, "color": GS.TEXT2, "text": b.text})
+	if record_ink:
+		ink.append({"node": b, "size": 18, "color": GS.TEXT2, "text": b.text})
 	return b
 
 func hover(node: Control, text: String) -> void:
 	node.mouse_filter = MOUSE_FILTER_PASS; node.tooltip_text = text
 
-func meter(rect: Rect2, value: float, total: float, ticks: Array = []) -> Control:
-	var track = Control.new(); track.mouse_filter = MOUSE_FILTER_IGNORE
-	track.set_meta("value", value); track.set_meta("total", total); track.set_meta("ticks", ticks)
+func _meter_in(parent: Control, value: float, total: float, h := 9.0, ticks: Array = []) -> Control:
+	var track := Control.new()
+	track.mouse_filter = MOUSE_FILTER_IGNORE
+	track.custom_minimum_size = Vector2(px(40), px(h))
+	track.size_flags_horizontal = SIZE_EXPAND_FILL
+	track.size_flags_vertical = SIZE_SHRINK_CENTER
+	track.set_meta("value", value)
+	track.set_meta("total", total)
+	track.set_meta("ticks", ticks)
 	track.draw.connect(func():
 		track.draw_rect(Rect2(Vector2.ZERO, track.size), GS.SHEET_HAIR)
 		track.draw_rect(Rect2(Vector2.ZERO, Vector2(track.size.x * clampf(value / maxf(1.0, total), 0, 1), track.size.y)), GS.TEXT2)
 		for tick in ticks:
-			var x = track.size.x * float(tick) / maxf(1, total)
-			track.draw_line(Vector2(x, -5 * k), Vector2(x, track.size.y + 5 * k), GS.TEXT, maxf(1, k)))
-	_at(track, rect)
+			var x := track.size.x * float(tick) / maxf(1.0, total)
+			track.draw_line(Vector2(x, -5 * k), Vector2(x, track.size.y + 5 * k), GS.TEXT, maxf(1.0, k)))
+	track.resized.connect(func(): track.queue_redraw())
+	if ticks.is_empty():
+		parent.add_child(track)
+	else:
+		var pad := MarginContainer.new()
+		pad.mouse_filter = MOUSE_FILTER_IGNORE
+		pad.size_flags_horizontal = SIZE_EXPAND_FILL
+		pad.add_theme_constant_override("margin_top", px(5))
+		pad.add_theme_constant_override("margin_bottom", px(5))
+		pad.add_child(track)
+		parent.add_child(pad)
 	return track
+
+func _vbox(sep: float) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", px(sep))
+	return v
+
+func _hbox(sep: float) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.size_flags_horizontal = SIZE_EXPAND_FILL
+	h.add_theme_constant_override("separation", px(sep))
+	return h
+
+func _flow(h_sep: float, v_sep := 4.0) -> HFlowContainer:
+	var f := HFlowContainer.new()
+	f.size_flags_horizontal = SIZE_EXPAND_FILL
+	f.add_theme_constant_override("h_separation", px(h_sep))
+	f.add_theme_constant_override("v_separation", px(v_sep))
+	return f
 
 func _headline() -> String:
 	return str(C.WIN_TITLE.get(R["fac"], "Victory")) if d["victory"] else ("Run abandoned" if d["abandoned"] else "The fleet is lost")
-
 
 func _outcome() -> String:
 	if d["victory"]: return "Flagship defeated. Sector " + C.roman(R["sector"]) + " secured."
 	if d["abandoned"]: return "The fleet stands down. Its deeds are recorded."
 	return "The last hull goes dark in Sector " + C.roman(R["sector"]) + "."
 
-
 func _first_loss() -> String:
 	if d["victory"] or d["abandoned"] or int(C.META["stats"].get("losses", 0)) != 1: return ""
 	return "FIRST EXPEDITION LOST. THE LESSONS STAY." if R["fac"] == "voidsworn" else "FIRST RUN COMPLETE. KNOWLEDGE CARRIES FORWARD."
 
-
 func _figures() -> Array:
-	var s = R["stats"]
-	var figures = [[C.numstr(s["battles"]), "BATTLES WON"], [C.numstr(s["bosses"]), "FLAGSHIPS DESTROYED"], [C.numstr(s["kills"]), "ENEMY SHIPS DESTROYED"], [C.numstr(s.get("lost", 0)), "SHIPS LOST"]]
+	var s: Dictionary = R["stats"]
+	var figures := [[C.numstr(s["battles"]), "BATTLES WON"], [C.numstr(s["bosses"]), "FLAGSHIPS DESTROYED"], [C.numstr(s["kills"]), "ENEMY SHIPS DESTROYED"], [C.numstr(s.get("lost", 0)), "SHIPS LOST"]]
 	if d.get("mins") != null: figures.append([C.numstr(d["mins"]) + "m", "PLAYED"])
 	return figures
 
-
 func _build() -> void:
-	var w = width - 144.0; var left = (w - 80.0) * 0.5; var right = 72.0 + left + 80.0
+	sheet_scroll = ScrollContainer.new()
+	sheet_scroll.name = "DebriefScroll"
+	sheet_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sheet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# Defer follow_focus until after initial layout/focus so opening at Large/Larger
+	# keeps the headline visible at the top while Tab navigation still scrolls smoothly.
+	sheet_scroll.follow_focus = false
+	add_child(sheet_scroll)
+	_enable_scroll_follow_focus.call_deferred()
+
+	var outer_margin := MarginContainer.new()
+	outer_margin.name = "DebriefContent"
+	outer_margin.size_flags_horizontal = SIZE_EXPAND_FILL
+	var side_pad := 72.0 if width >= 1560.0 else (48.0 if width >= 1220.0 else 32.0)
+	outer_margin.add_theme_constant_override("margin_left", px(side_pad))
+	outer_margin.add_theme_constant_override("margin_right", px(side_pad))
+	outer_margin.add_theme_constant_override("margin_top", px(14))
+	outer_margin.add_theme_constant_override("margin_bottom", px(16))
+	sheet_scroll.add_child(outer_margin)
+	sheet_content = outer_margin
+
+	var two_col := width >= 1340.0
+	var page := _vbox(12.0 if two_col else 16.0)
+	outer_margin.add_child(page)
+
+	# 1. Header: first-loss notice, headline, outcome, and run ending.
+	var header := _vbox(3.0)
+	page.add_child(header)
 	var first := _first_loss()
-	if first != "": words(first, Rect2(72, 14, w, 22), 17)
+	if first != "":
+		_words_in(header, first, 17, GS.TEXT2)
 	var title := _headline()
-	var h = heading(title, Rect2(72, 38, w, 78), 66)
-	var context = ui._story_text() + "\nVictories so far: " + str(C.META["stats"].get("wins", 0)) + ".\nWon with: "
-	var facs = []
+	var h := _heading_in(header, title, 56)
+	var context: String = ui._story_text() + "\nVictories so far: " + str(C.META["stats"].get("wins", 0)) + ".\nWon with: "
+	var facs := []
 	for fac in C.META["stats"].get("wonFacs", []): facs.append(str(C.FACTIONS[fac]["n"]))
 	context += ", ".join(PackedStringArray(facs)) + "."
 	hover(h, context)
-	var outcome := words(_outcome(), Rect2(72, 124, w, 30), 22, GS.TEXT)
+	var outcome := _words_in(header, _outcome(), 22, GS.TEXT)
 	Kit.set_text_role(outcome, "Run debrief", "outcome", k, "heading")
 	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
 	if ending != "":
-		var end_lbl := words(ending, Rect2(72, 158, w, 80), 18, GS.TEXT2)
+		var end_lbl := _words_in(header, ending, 18, GS.TEXT2)
 		Kit.set_text_role(end_lbl, "Run debrief", "ending", k, "body")
-	_section_y = -260
-	_build_renown(left)
-	_build_admiral(left)
-	_build_heirs(right, left)
-	_section_y = 420
-	var figures := _figures()
-	for i in figures.size():
-		var x = 72 + w * i / figures.size()
-		words(figures[i][0], Rect2(x, 232, w / figures.size() - 18, 78), 60, GS.TEXT, GS.num())
-		var caption = words(figures[i][1], Rect2(x, 307, w / figures.size() - 18, 30), 17, GS.TEXT3)
-		if i == 3: hover(caption, _fallen_text())
-	_build_timeline(w)
-	_section_y = 0
-	_build_fleet(w, right)
 
+	# 2. Middle band: What it bought + Admiral on the left, Priority training + Heirs on the right.
+	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
+	page.add_child(middle)
+	var left_col := _vbox(12.0)
+	var right_col := _vbox(8.0)
+	middle.add_child(left_col)
+	middle.add_child(right_col)
+	_build_renown(left_col)
+	_build_admiral(left_col)
+	_build_heirs(right_col)
+
+	# 3. Recap figures + Run timeline.
+	var recap := _vbox(8.0)
+	page.add_child(recap)
+	var figures := _figures()
+	var fig_grid := GridContainer.new()
+	fig_grid.size_flags_horizontal = SIZE_EXPAND_FILL
+	fig_grid.columns = figures.size() if width >= 1120.0 else 3
+	fig_grid.add_theme_constant_override("h_separation", px(18))
+	fig_grid.add_theme_constant_override("v_separation", px(8))
+	recap.add_child(fig_grid)
+	for i in figures.size():
+		var cell := _vbox(0.0)
+		_words_in(cell, figures[i][0], 52, GS.TEXT, GS.num(), false)
+		var caption := _words_in(cell, figures[i][1], 17, GS.TEXT3)
+		if i == 3: hover(caption, _fallen_text())
+		fig_grid.add_child(cell)
+	_build_timeline(recap)
+
+	# 4. Fleet record + Next run + Exits.
+	_build_fleet(page, two_col)
+
+func _enable_scroll_follow_focus() -> void:
+	for _i in 2:
+		if not is_inside_tree(): return
+		await get_tree().process_frame
+	if is_instance_valid(sheet_scroll):
+		sheet_scroll.scroll_vertical = 0
+		sheet_scroll.follow_focus = true
 
 func _compact_words(parent: Control, value: String, role: String, tint := GS.TEXT2, face: Font = null, style := "") -> Label:
 	var l := Kit.role_label(value, "Run debrief", role, k, tint, face, style)
 	parent.add_child(l)
 	return l
-
 
 func _build_compact() -> void:
 	var margin := MarginContainer.new()
@@ -217,9 +318,9 @@ func _build_compact() -> void:
 
 func _run_events() -> Array:
 	# Stop at this run's end and start, never include events from a previous run.
-	var events = []; var found_end = false
+	var events := []; var found_end := false
 	for i in range(C.tel_log.size() - 1, -1, -1):
-		var event = C.tel_log[i]
+		var event: Dictionary = C.tel_log[i]
 		if event.get("ev") == "run_end":
 			if found_end: break
 			found_end = true
@@ -227,23 +328,30 @@ func _run_events() -> Array:
 		if event.get("ev") == "battle_end": events.push_front(event)
 	return events
 
-func _build_timeline(w: float) -> void:
-	words("RUN TIMELINE", Rect2(72, 363, w * 0.24, 28), 17, GS.TEXT3)
+func _build_timeline(parent: VBoxContainer) -> void:
+	var block := _vbox(3.0)
+	parent.add_child(block)
+	_words_in(block, "RUN TIMELINE", 17, GS.TEXT3)
 	timeline = _run_events()
 	loss_records = R.get("timeline", []).filter(func(event): return event is Dictionary and event.get("kind") == "lost_ship")
-	var chart = Control.new(); chart.mouse_filter = MOUSE_FILTER_PASS; chart.name = "RunTimeline"
-	var tips = []
+	var sectors_row := _hbox(8.0)
+	block.add_child(sectors_row)
+	for sector in range(1, 4):
+		var label: String = "SECTOR " + C.roman(sector) if sector <= int(R["sector"]) else "UNREACHED"
+		var caption := _words_in(sectors_row, label, 17, GS.TEXT3, GS.num(), true)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var chart := Control.new()
+	chart.mouse_filter = MOUSE_FILTER_PASS
+	chart.name = "RunTimeline"
+	chart.custom_minimum_size = Vector2(px(120), px(40))
+	chart.size_flags_horizontal = SIZE_EXPAND_FILL
+	var tips := []
 	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + " ships lost.")
 	if timeline.is_empty(): tips.append("The older run has no battle sequence recorded. Totals above are its saved figures.")
 	chart.tooltip_text = "\n".join(PackedStringArray(tips))
-	_at(chart, Rect2(72, 410, w, 42))
+	var nodes := []
 	for sector in range(1, 4):
-		var label = "SECTOR " + C.roman(sector) if sector <= int(R["sector"]) else "UNREACHED"
-		var caption = words(label, Rect2(72 + w * (sector - 1) / 3.0, 382, w / 3, 28), 17, GS.TEXT3, GS.num())
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var nodes = []
-	for sector in range(1, 4):
-		var events = timeline.filter(func(e): return int(e.get("sector", 1)) == sector)
+		var events := timeline.filter(func(e): return int(e.get("sector", 1)) == sector)
 		for i in events.size(): nodes.append({"x": ((sector - 1) + float(i + 1) / (events.size() + 1)) / 3.0, "event": events[i]})
 	chart.set_meta("events", nodes)
 	chart.draw.connect(func():
@@ -251,41 +359,64 @@ func _build_timeline(w: float) -> void:
 		for sector in mini(3, int(R["sector"])):
 			chart.draw_circle(Vector2(chart.size.x * sector / 3.0, 9 * k), 7 * k, GS.TEXT2, false, maxf(1, k), true)
 		for node in nodes:
-			var x = chart.size.x * node["x"]; var e = node["event"]
+			var x: float = chart.size.x * float(node["x"]); var e: Dictionary = node["event"]
 			chart.draw_line(Vector2(x, 2 * k), Vector2(x, 16 * k), GS.TEXT2, maxf(1, k))
 			if e.get("kind") == "boss" and e.get("result") == "win": chart.draw_circle(Vector2(x, 9 * k), 15 * k, GS.TEXT, false, maxf(1, k), true)
 			if int(e.get("lost", 0)) > 0:
-				chart.draw_line(Vector2(x - 5 * k, 26 * k), Vector2(x + 5 * k, 36 * k), GS.HULL_LOW, maxf(1, k))
-				chart.draw_line(Vector2(x - 5 * k, 36 * k), Vector2(x + 5 * k, 26 * k), GS.HULL_LOW, maxf(1, k)))
-	var legend = "Battle |   Flagship kill O   Loss x   " + ("HOME" if d["victory"] else ("STOOD DOWN" if d["abandoned"] else "FLEET LOST"))
+				chart.draw_line(Vector2(x - 5 * k, 25 * k), Vector2(x + 5 * k, 35 * k), GS.HULL_LOW, maxf(1, k))
+				chart.draw_line(Vector2(x - 5 * k, 35 * k), Vector2(x + 5 * k, 25 * k), GS.HULL_LOW, maxf(1, k)))
+	chart.resized.connect(func(): chart.queue_redraw())
+	block.add_child(chart)
+	var footer_row := _hbox(16.0)
+	block.add_child(footer_row)
+	var legend := "Battle |   Flagship kill O   Loss x   " + ("HOME" if d["victory"] else ("STOOD DOWN" if d["abandoned"] else "FLEET LOST"))
 	if timeline.is_empty(): legend = "Battle sequence unavailable for this older run. Saved totals above."
-	words(legend, Rect2(72, 459, w - (218 if not loss_records.is_empty() else 0), 27), 17)
+	var leg_lbl := _words_in(footer_row, legend, 17, GS.TEXT2)
+	leg_lbl.size_flags_vertical = SIZE_SHRINK_CENTER
 	if not loss_records.is_empty():
 		var open_losses := func():
 			if loss_records.size() == 1: _open_killmail(loss_records[0])
 			else: open_detail("losses")
 		var tip := str(loss_records[0]["ship_name"]) if loss_records.size() == 1 else "Open the record of each lost ship."
-		var losses := link("Loss records (%d)" % loss_records.size(), Rect2(72 + w - 206, 454, 206, 34), open_losses, tip)
+		var losses := _link_in(footer_row, "Loss records (%d)" % loss_records.size(), open_losses, tip)
 		losses.name = "TimelineLossRecords"
+		losses.size_flags_vertical = SIZE_SHRINK_CENTER
 	else:
-		link("Run timeline", Rect2(72 + w - 206, 454, 206, 34), open_detail.bind("losses"))
+		var tl_link := _link_in(footer_row, "Run timeline", open_detail.bind("losses"))
+		tl_link.size_flags_vertical = SIZE_SHRINK_CENTER
 
 func _open_killmail(record: Dictionary) -> void:
 	Killmail.open(self, record, k, C.clsName)
 
-func _build_renown(w: float) -> void:
-	heading("What it bought", Rect2(72, 507, w, 41))
-	var cy = R["carry"]; var balance = float(C.META.get("renown", receipt["balance"]))
-	var earned = words(C.numstr(cy["ren"]), Rect2(72, 557, 160, 70), 52, GS.TEXT, GS.num())
-	words("earned this run", Rect2(240, 580, w - 440, 30), 20)
-	words("in the vault", Rect2(72 + w - 260, 580, 140, 30), 20)
-	words(C.numstr(balance), Rect2(72 + w - 114, 557, 114, 70), 52, GS.TEXT, GS.num())
-	var breakdown = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\nFull receipt B."
+func _build_renown(parent: VBoxContainer) -> void:
+	var block := _vbox(6.0)
+	parent.add_child(block)
+	_heading_in(block, "What it bought", 30)
+	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
+	var nums_row := _hbox(12.0)
+	block.add_child(nums_row)
+	var left_pair := HBoxContainer.new()
+	left_pair.add_theme_constant_override("separation", px(12))
+	nums_row.add_child(left_pair)
+	var earned := _words_in(left_pair, C.numstr(cy["ren"]), 48, GS.TEXT, GS.num(), false)
+	var earned_cap := _words_in(left_pair, "earned this run", 20, GS.TEXT2, null, false)
+	earned_cap.size_flags_vertical = SIZE_SHRINK_CENTER
+	var nums_gap := Control.new()
+	nums_gap.size_flags_horizontal = SIZE_EXPAND_FILL
+	nums_gap.mouse_filter = MOUSE_FILTER_IGNORE
+	nums_row.add_child(nums_gap)
+	var right_pair := HBoxContainer.new()
+	right_pair.add_theme_constant_override("separation", px(12))
+	nums_row.add_child(right_pair)
+	var vault_cap := _words_in(right_pair, "in the vault", 20, GS.TEXT2, null, false)
+	vault_cap.size_flags_vertical = SIZE_SHRINK_CENTER
+	_words_in(right_pair, C.numstr(balance), 48, GS.TEXT, GS.num(), false)
+	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\nFull receipt B."
 	hover(earned, breakdown)
-	var aff = ui._end_afford(R); var target = aff[0]; var next = {}
-	var available = []
+	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next := {}
+	var available := []
 	for id in C.LEGACY:
-		var u = C.LEGACY[id]
+		var u: Dictionary = C.LEGACY[id]
 		if not C.jt(C.META["unlocked"].get(id)) and (not C.jt(u.get("req")) or C.jt(C.META["unlocked"].get(u["req"]))): available.append(u)
 	for u in C.HULL_VARIANTS.values():
 		if not C.jt(u.get("arc")) and not C.jt(C.META["variants"].get(C.HULL_VARIANTS.find_key(u))): available.append(u)
@@ -294,85 +425,176 @@ func _build_renown(w: float) -> void:
 	available.sort_custom(func(a, b): return float(a["cost"]) < float(b["cost"]))
 	for u in available:
 		if float(u["cost"]) > balance: next = u; break
-	var limit = maxf(1, maxf(balance * 1.15, float(next.get("cost", target.get("cost", 1))) * 1.15))
-	var ticks = []
+	var limit := maxf(1.0, maxf(balance * 1.15, float(next.get("cost", target.get("cost", 1))) * 1.15))
+	var ticks := []
 	if not target.is_empty(): ticks.append(float(target["cost"]))
 	if not next.is_empty() and next.get("cost") != target.get("cost"): ticks.append(float(next["cost"]))
-	var bar = meter(Rect2(72, 639, w, 9), balance, limit, ticks)
-	var detail = "Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else (str(target.get("n", "All rewards owned")) + (" - " + C.numstr(target["cost"]) if not target.is_empty() else ""))
-	var marker = "All rewards owned" if target.is_empty() else str(target["n"]) + " - " + C.numstr(target["cost"]) + (" - NOW AFFORDABLE" if balance >= float(target["cost"]) else " - NEXT UNLOCK")
-	words(marker, Rect2(72, 663, w * 0.72, 32), 17)
+	var bar := _meter_in(block, balance, limit, 9.0, ticks)
+	var detail: String = "Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else (str(target.get("n", "All rewards owned")) + (" - " + C.numstr(target["cost"]) if not target.is_empty() else ""))
+	var marker: String = "All rewards owned" if target.is_empty() else str(target["n"]) + " - " + C.numstr(target["cost"]) + (" - NOW AFFORDABLE" if balance >= float(target["cost"]) else " - NEXT UNLOCK")
+	var marker_row := _hbox(12.0)
+	block.add_child(marker_row)
+	_words_in(marker_row, marker, 17, GS.TEXT2)
 	if not next.is_empty():
-		words("NEXT " + C.numstr(next["cost"]), Rect2(72 + w * 0.76, 663, w * 0.24, 32), 17, GS.TEXT3, GS.num())
+		var nxt := _words_in(marker_row, "NEXT " + C.numstr(next["cost"]), 17, GS.TEXT3, GS.num(), false)
+		nxt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	else:
-		words("ALL WITHIN REACH" if not target.is_empty() else "ALL OWNED", Rect2(72 + w * 0.76, 663, w * 0.24, 32), 17, GS.TEXT3)
-	var reward_lines = [detail, str(next.get("n", "")), str(aff[1]) + " rewards newly within reach."]
+		var reach := _words_in(marker_row, "ALL WITHIN REACH" if not target.is_empty() else "ALL OWNED", 17, GS.TEXT3, null, false)
+		reach.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var reward_lines := [detail, str(next.get("n", "")), str(aff[1]) + " rewards newly within reach."]
 	for item in receipt["affordable"]: reward_lines.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
 	if float(cy["hl"]) > 0: reward_lines.append("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".")
 	if float(cy["ren"]) == 0: reward_lines.append("No renown earned this run.")
 	bar.tooltip_text = "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V."
 	earned.tooltip_text += "\n" + bar.tooltip_text
-	link("Full receipt", Rect2(72, 700, 145, 34), open_detail.bind("renown"))
-	link("The record", Rect2(220, 700, 145, 34), open_detail.bind("record"))
-	link("View hull rewards", Rect2(370, 700, 250, 34), open_detail.bind("hulls"))
+	var links := _flow(22.0, 4.0)
+	block.add_child(links)
+	_link_in(links, "Full receipt", open_detail.bind("renown"))
+	_link_in(links, "The record", open_detail.bind("record"))
+	_link_in(links, "View hull rewards", open_detail.bind("hulls"))
 
-func _build_admiral(w: float) -> void:
-	var id = str(R["admiral"]); var line = receipt["flown"]
-	var portrait = TextureRect.new(); portrait.texture = Portraits.face(id, int(line["level"]), int(line.get("capLevel", 0))); portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_at(portrait, Rect2(72, 748, 84, 84)); hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
+func _build_admiral(parent: VBoxContainer) -> void:
+	var id := str(R["admiral"]); var line: Dictionary = receipt["flown"]
+	var row := _hbox(16.0)
+	parent.add_child(row)
+	var portrait := TextureRect.new()
+	portrait.texture = Portraits.face(id, int(line["level"]), int(line.get("capLevel", 0)))
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.custom_minimum_size = Vector2(px(84), px(84))
+	portrait.size_flags_vertical = SIZE_SHRINK_BEGIN
+	row.add_child(portrait)
+	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
-	heading(str(C.ADMIRALS[id]["n"]), Rect2(176, 744, w - 104, 42), 30)
-	words("LEVEL " + str(line["level"]), Rect2(176, 794, 140, 28), 17, GS.TEXT3, GS.num())
-	meter(Rect2(330, 795, w - 258, 9), float(line["xp"]), float(line["next"]) if line["next"] != null else maxf(1, float(line["xp"])))
-	var xp = C.numstr(line["xp"]) + (" XP - FULL MASTERY" if line["next"] == null else " / " + C.numstr(line["next"]) + " XP - " + C.numstr(line["remaining"]) + " TO NEXT LEVEL")
-	words(xp, Rect2(330, 812, w - 258, 28), 17)
-	link("View admiral line   A", Rect2(176, 849, w - 104, 32), func(): open_detail("lineage"))
+	var info := _vbox(4.0)
+	row.add_child(info)
+	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
+	var xp_row := _hbox(12.0)
+	info.add_child(xp_row)
+	var lv := _words_in(xp_row, "LEVEL " + str(line["level"]), 17, GS.TEXT3, GS.num(), false)
+	lv.size_flags_vertical = SIZE_SHRINK_CENTER
+	_meter_in(xp_row, float(line["xp"]), float(line["next"]) if line["next"] != null else maxf(1.0, float(line["xp"])), 9.0)
+	var xp: String = C.numstr(line["xp"]) + (" XP - FULL MASTERY" if line["next"] == null else " / " + C.numstr(line["next"]) + " XP - " + C.numstr(line["remaining"]) + " TO NEXT LEVEL")
+	_words_in(info, xp, 17, GS.TEXT2)
+	_link_in(info, "View admiral line   A", func(): open_detail("lineage"))
 
-func _build_heirs(x: float, w: float) -> void:
-	heading("Priority training", Rect2(x, 507, w, 41))
-	var ids = C.shadowAdmirals(R["fac"], R["admiral"])
-	var current = str(C.META["heirs"].get(R["fac"], "")); var cw = (w - 32) / maxf(1, ids.size())
-	for i in ids.size():
-		var id = str(ids[i]); var cx = x + i * (cw + 16)
-		var card = Button.new(); card.disabled = ui._end_confirmed
-		GS.button_pointer(card)
-		card.name = "Heir_" + id; card.set_meta("id", id)
-		_heir_style(card, ui._end_heir_pick == id)
-		card.add_theme_stylebox_override("focus", GS.focus_ring(k))
-		_at(card, Rect2(cx, 548, cw, 272)); cards.append(card)
-		card.pressed.connect(func(): choose_heir(id))
-		var crest = TextureRect.new(); crest.texture = Portraits.crest(id); crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; crest.mouse_filter = MOUSE_FILTER_IGNORE
-		_at(crest, Rect2(cx + (cw - 144) / 2, 564, 144, 112))
-		var ranked = ui._end_heir_label(id); var comma = ranked.rfind(", ")
-		var label = heading(ranked.substr(0, comma), Rect2(cx + 8, 668, cw - 16, 72), 28); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		var rank = words(ranked.substr(comma + 2), Rect2(cx + 8, 744, cw - 16, 26), 17, GS.TEXT3); rank.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var line = C.inheritanceLine(id); var total = float(line["next"]) if line["next"] != null else maxf(1, float(line["xp"]))
-		meter(Rect2(cx + 16, 779, cw - 32, 8), float(line["xp"]), total)
-		var shadow = C.numstr(snapped(float(line["xp"]), 0.01)) + " shadow XP"
-		words(shadow, Rect2(cx + 16, 790, cw - 32, 29), 17, GS.TEXT2, GS.num())
-		var tip = ranked + ". Total " + C.numstr(line["xp"]) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(line["remaining"]) + " XP to next level.") + "\nDouble earnings for this line when named."
-		for row in receipt["shadow"]:
-			if row["id"] == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.01)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority: double rate." if float(row["rate"]) == 0.5 else "")
-		if id == current: tip += "\nActive focus. Confirming keeps this admiral on double shadow XP."
-		card.tooltip_text = tip
-		if id == current:
-			var current_label = words("ACTIVE FOCUS", Rect2(cx + 8, 550, cw - 16, 25), 17, GS.TEXT3)
-			current_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	if ids.is_empty(): words("No benched admirals to name. Confirm to continue.", Rect2(x, 570, w, 90), 20)
-	var note = "Named: " + str(C.ADMIRALS[ui._end_heir_pick]["n"]) if ui._end_confirmed and ui._end_heir_pick != "" else "Whoever is named earns double for this line."
+func _build_heirs(parent: VBoxContainer) -> void:
+	_heading_in(parent, "Priority training", 30)
+	var ids: Array = C.shadowAdmirals(R["fac"], R["admiral"])
+	var current := str(C.META["heirs"].get(R["fac"], ""))
+	if not ids.is_empty():
+		var card_row := _hbox(12.0)
+		parent.add_child(card_row)
+		for i in ids.size():
+			var id := str(ids[i])
+			var slot := MarginContainer.new()
+			slot.size_flags_horizontal = SIZE_EXPAND_FILL
+			slot.size_flags_vertical = SIZE_FILL
+			card_row.add_child(slot)
+
+			var card := Button.new()
+			card.disabled = ui._end_confirmed
+			GS.button_pointer(card)
+			card.name = "Heir_" + id
+			card.set_meta("id", id)
+			_heir_style(card, ui._end_heir_pick == id)
+			card.add_theme_stylebox_override("focus", GS.focus_ring(k))
+			card.size_flags_horizontal = SIZE_EXPAND_FILL
+			card.size_flags_vertical = SIZE_EXPAND_FILL
+			card.custom_minimum_size.y = px(252)
+			slot.add_child(card)
+			cards.append(card)
+			card.pressed.connect(func(): choose_heir(id))
+
+			var pad := MarginContainer.new()
+			pad.mouse_filter = MOUSE_FILTER_IGNORE
+			pad.size_flags_horizontal = SIZE_EXPAND_FILL
+			pad.size_flags_vertical = SIZE_EXPAND_FILL
+			for side in ["left", "right"]:
+				pad.add_theme_constant_override("margin_" + side, px(10))
+			for side in ["top", "bottom"]:
+				pad.add_theme_constant_override("margin_" + side, px(8))
+			slot.add_child(pad)
+
+			var cv := _vbox(3.0)
+			cv.mouse_filter = MOUSE_FILTER_IGNORE
+			pad.add_child(cv)
+			if id == current:
+				var current_label := _words_in(cv, "ACTIVE FOCUS", 17, GS.TEXT3)
+				current_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			else:
+				var top_sp := Control.new()
+				top_sp.mouse_filter = MOUSE_FILTER_IGNORE
+				top_sp.custom_minimum_size.y = px(21)
+				cv.add_child(top_sp)
+			var crest := TextureRect.new()
+			crest.texture = Portraits.crest(id)
+			crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			crest.mouse_filter = MOUSE_FILTER_IGNORE
+			crest.custom_minimum_size = Vector2(px(112), px(96))
+			crest.size_flags_horizontal = SIZE_SHRINK_CENTER
+			cv.add_child(crest)
+			var ranked: String = ui._end_heir_label(id); var comma := ranked.rfind(", ")
+			var name_lbl := _heading_in(cv, ranked.substr(0, comma), 28)
+			name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			var rank := _words_in(cv, ranked.substr(comma + 2), 17, GS.TEXT3)
+			rank.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			var stretch := Control.new()
+			stretch.size_flags_vertical = SIZE_EXPAND_FILL
+			stretch.mouse_filter = MOUSE_FILTER_IGNORE
+			cv.add_child(stretch)
+			var line: Dictionary = C.inheritanceLine(id)
+			var total := float(line["next"]) if line["next"] != null else maxf(1.0, float(line["xp"]))
+			_meter_in(cv, float(line["xp"]), total, 8.0)
+			var shadow: String = C.numstr(snapped(float(line["xp"]), 0.01)) + " shadow XP"
+			var shadow_lbl := _words_in(cv, shadow, 17, GS.TEXT2, GS.num())
+			shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			var tip: String = ranked + ". Total " + C.numstr(line["xp"]) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(line["remaining"]) + " XP to next level.") + "\nDouble earnings for this line when named."
+			for row in receipt["shadow"]:
+				if row["id"] == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.01)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority: double rate." if float(row["rate"]) == 0.5 else "")
+			if id == current: tip += "\nActive focus. Confirming keeps this admiral on double shadow XP."
+			card.tooltip_text = tip
+	else:
+		_words_in(parent, "No benched admirals to name. Confirm to continue.", 20, GS.TEXT2)
+	var note := "Named: " + str(C.ADMIRALS[ui._end_heir_pick]["n"]) if ui._end_confirmed and ui._end_heir_pick != "" else "Whoever is named earns double for this line."
 	if current == "" and not ui._end_confirmed: note = "No priority admiral set. Confirm selection to continue."
-	words(note, Rect2(x, 823, w, 26), 17)
-	primary = Button.new(); primary.name = "ConfirmHeir"; primary.set_meta("end_primary", true)
+	_words_in(parent, note, 17, GS.TEXT2)
+	primary = Button.new()
+	primary.name = "ConfirmHeir"
+	primary.set_meta("end_primary", true)
 	primary.theme_type_variation = UiF2.VAR_BTN_CTA
 	var boxes := UiF2.button_boxes("cta", k)
 	for state in UiF2.BUTTON_STATES: primary.add_theme_stylebox_override(state, boxes[state])
 	GS.button_pointer(primary)
-	_at(primary, Rect2(x, 851, w, 56))
-	var label = "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
-	var action_words = words(label, Rect2(34, 0, w - 68, 56), 20, GS.TEXT, GS.sheet_medium(), primary)
+	primary.size_flags_horizontal = SIZE_EXPAND_FILL
+	primary.custom_minimum_size.y = px(56)
+	parent.add_child(primary)
+	var btn_pad := MarginContainer.new()
+	btn_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	btn_pad.mouse_filter = MOUSE_FILTER_IGNORE
+	btn_pad.add_theme_constant_override("margin_left", px(34))
+	btn_pad.add_theme_constant_override("margin_right", px(34))
+	btn_pad.add_theme_constant_override("margin_top", px(8))
+	btn_pad.add_theme_constant_override("margin_bottom", px(8))
+	primary.add_child(btn_pad)
+	var label := "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
+	var action_words := _words_in(btn_pad, label, 20, GS.TEXT, GS.sheet_medium())
 	action_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	action_words.size_flags_vertical = SIZE_EXPAND_FILL
 	GS.bind_sheet_label(primary, action_words, GS.TEXT)
+	var fit_cta := func():
+		var avail_w := primary.size.x - float(px(68))
+		if avail_w <= float(px(40)): return
+		var para := TextParagraph.new()
+		para.width = avail_w
+		para.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+		para.add_string(label, GS.sheet_medium(), _font_px(20))
+		var target_h := maxf(float(px(56)), ceilf(para.get_size().y) + float(px(18)))
+		if absf(primary.custom_minimum_size.y - target_h) > 1.0:
+			primary.custom_minimum_size.y = target_h
+	primary.resized.connect(fit_cta)
 	primary.pressed.connect(advance)
 
 func choose_heir(id: String) -> void:
@@ -390,50 +612,89 @@ func advance() -> void:
 	ui._campaign_action("nextFac", d["next"]) if d["next"] != null else ui._campaign_action("newRunScreen")
 
 func _fallen_text() -> String:
-	var names = []
+	var names := []
 	for f in R["fallen"]: names.append(str(f["cap"]["full_name"]))
 	return "Captains lost: " + (", ".join(PackedStringArray(names)) if not names.is_empty() else "None")
 
 func _fleet_tip() -> String:
-	var lines = ["The fleet that finished it (full record F):"]
+	var lines := ["The fleet that finished it (full record F):"]
 	for ship in R["fleet"]:
-		var car = ship.get("car", {})
+		var car: Dictionary = ship.get("car", {})
 		lines.append(str(ship["name"]) + ", " + str(C.HULLS[ship["tpl"]]["n"]) + ": " + C.numstr(car.get("kills", 0)) + " kills, " + C.numstr(car.get("dealt", 0)) + " damage. " + str(C.rankName(ship["cap"])) + " " + str(ship["cap"]["full_name"]))
 	if R["fleet"].is_empty(): lines.append("No ships still flying.")
 	lines.append(_fallen_text())
 	return "\n".join(PackedStringArray(lines))
 
-func _build_fleet(w: float, right: float) -> void:
+func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	for ship in R["fleet"]:
 		if ship.get("uid") == R.get("flagUid"): flagship = ship; break
 	if flagship.is_empty() and not ui._end_last_flagship.is_empty() and is_same(ui._end_live_run, R): flagship = ui._end_last_flagship
-	words("THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), Rect2(72, 931, w, 25), 17, GS.TEXT3)
+	var block := _vbox(6.0)
+	parent.add_child(block)
+	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, GS.TEXT3)
+	var bottom: BoxContainer = _hbox(24.0) if two_col else _vbox(14.0)
+	block.add_child(bottom)
+
+	# Left: Flagship portrait and service line.
+	var flag_box := _hbox(16.0)
+	flag_box.size_flags_stretch_ratio = 1.35
+	bottom.add_child(flag_box)
 	if not flagship.is_empty():
-		ship_portrait = ShipPortrait.new(); _at(ship_portrait, Rect2(72, 961, 264, 104)); ship_portrait.setup(C, flagship)
+		var port_wrap := MarginContainer.new()
+		port_wrap.custom_minimum_size = Vector2(px(236), px(96))
+		port_wrap.size_flags_vertical = SIZE_SHRINK_BEGIN
+		flag_box.add_child(port_wrap)
+		ship_portrait = ShipPortrait.new()
+		ship_portrait.size_flags_horizontal = SIZE_EXPAND_FILL
+		ship_portrait.size_flags_vertical = SIZE_EXPAND_FILL
+		port_wrap.add_child(ship_portrait)
+		ship_portrait.setup(C, flagship)
 		hover(ship_portrait, _fleet_tip())
 		ship_portrait.gui_input.connect(func(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("fleet"))
-		if not ship_portrait.installed: words("Hull render unavailable", Rect2(72, 999, 264, 30), 17)
-		var name_label = heading(str(flagship["name"]), Rect2(360, 953, width - 1100, 44), 30)
-		var car = flagship.get("car", {}); var caption = C.numstr(car.get("kills", 0)) + " KILLS - " + C.numstr(car.get("dealt", 0)) + " DMG"
+		if not ship_portrait.installed:
+			var unavail := _words_in(port_wrap, "Hull render unavailable", 17, GS.TEXT2)
+			unavail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			unavail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			unavail.size_flags_vertical = SIZE_EXPAND_FILL
+		var flag_info := _vbox(2.0)
+		flag_box.add_child(flag_info)
+		var name_label := _heading_in(flag_info, str(flagship["name"]), 30)
+		var car: Dictionary = flagship.get("car", {})
+		var caption: String = C.numstr(car.get("kills", 0)) + " KILLS - " + C.numstr(car.get("dealt", 0)) + " DMG"
 		hover(name_label, "Flagship: " + str(flagship["name"]) + ", " + caption + " across " + C.numstr(car.get("battles", 0)) + " battles.\nFull fleet F.")
-		words(str(C.HULLS[flagship["tpl"]]["n"]) + " - " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), Rect2(360, 1000, 320, 46), 17)
-		words(caption, Rect2(360, 1044, 320, 28), 17, GS.TEXT2, GS.num())
-	else: words("No ships still flying.\nThe fleet and its losses are recorded.", Rect2(72, 965, 560, 76), 20)
-	var lost_text = _fallen_text()
-	if GS.sheet_body().get_string_size(lost_text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(18)).x > (width - 1448) * k:
+		_words_in(flag_info, str(C.HULLS[flagship["tpl"]]["n"]) + " - " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), 17, GS.TEXT2)
+		_words_in(flag_info, caption, 17, GS.TEXT2, GS.num())
+	else:
+		_words_in(flag_box, "No ships still flying.\nThe fleet and its losses are recorded.", 20, GS.TEXT2)
+
+	# Middle: Fallen captains + deep detail links.
+	var mid_box := _vbox(6.0)
+	mid_box.size_flags_stretch_ratio = 0.9
+	bottom.add_child(mid_box)
+	var lost_text := _fallen_text()
+	if R["fallen"].size() > 2 or lost_text.length() > 44:
 		lost_text = "Captains lost: " + str(R["fallen"].size())
-	var lost = words(lost_text, Rect2(704, 1000, width - 1448, 28), 18); hover(lost, _fallen_text())
-	link("Core sync S", Rect2(704, 1027, 135, 32), func(): open_detail("cores"))
-	link("Nemesis lesson L", Rect2(850, 1027, 174, 32), func(): open_detail("nemesis"))
-	link("Full fleet", Rect2(1032, 1027, 145, 32), open_detail.bind("fleet"))
-	var nx = maxf(right, width - 620)
-	words("NEXT RUN", Rect2(nx, 961, 548, 28), 17, GS.TEXT3)
-	var next_name = str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else str(C.FACTIONS[R["fac"]]["n"])
-	var next_label = heading(next_name, Rect2(nx, 990, width - nx - 72, 42), 30)
+	var lost := _words_in(mid_box, lost_text, 18, GS.TEXT2)
+	hover(lost, _fallen_text())
+	var detail_links := _flow(18.0, 4.0)
+	mid_box.add_child(detail_links)
+	_link_in(detail_links, "Core sync S", func(): open_detail("cores"))
+	_link_in(detail_links, "Nemesis lesson L", func(): open_detail("nemesis"))
+	_link_in(detail_links, "Full fleet", open_detail.bind("fleet"))
+
+	# Right: Next run + gated exits.
+	var next_box := _vbox(4.0)
+	next_box.size_flags_stretch_ratio = 0.85
+	bottom.add_child(next_box)
+	_words_in(next_box, "NEXT RUN", 17, GS.TEXT3)
+	var next_name := str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else str(C.FACTIONS[R["fac"]]["n"])
+	var next_label := _heading_in(next_box, next_name, 30)
 	hover(next_label, str(C.FACTIONS[d["next"] if d["next"] != null else R["fac"]].get("blurb", "")))
-	var pick = link("Pick a faction", Rect2(nx, 1033, 140, 32), func(): ui._campaign_action("newRunScreen"))
-	var title = link("Title screen", Rect2(nx + 160, 1033, 130, 32), func(): ui._campaign_action("title"))
+	var exit_links := _flow(20.0, 4.0)
+	next_box.add_child(exit_links)
+	var pick := _link_in(exit_links, "Pick a faction", func(): ui._campaign_action("newRunScreen"))
+	var title := _link_in(exit_links, "Title screen", func(): ui._campaign_action("title"))
 	for exit in [pick, title]:
 		exit.disabled = not ui._end_confirmed; exit.tooltip_text = "Confirm priority training first." if exit.disabled else ""; exits.append(exit)
 
@@ -442,18 +703,33 @@ func open_detail(which: String) -> void:
 	section = which
 	if which == "spend": ui._campaign_action("progTab", "legacy"); return
 	if which == "hulls": ui._campaign_action("progTab", "variants"); return
-	overlay = Control.new(); overlay.name = "LedgerDetail"; overlay.set_anchors_preset(Control.PRESET_FULL_RECT); add_child(overlay)
-	var shade = ColorRect.new(); shade.color = Color(GS.INK, 0.96); shade.set_anchors_preset(Control.PRESET_FULL_RECT); overlay.add_child(shade)
-	var panel = PanelContainer.new(); UiF2.style_panel(panel, UiF2.VAR_MODAL, k, 22.0, 18.0)
-	var panel_w := minf(width - 48, 1080)
-	var panel_h := minf(get_viewport_rect().size.y / k - 48, 860)
-	_at(panel, Rect2((width - panel_w) / 2, 24 if _compact else 110, panel_w, panel_h), overlay)
-	var col = ui.vbox(16); panel.add_child(col)
-	var close = link("Close", Rect2(0, 0, 160, 34), close_detail, "", col)
-	close.custom_minimum_size.y = px(40)
-	var titles = {"cores": "Core sync", "nemesis": "Nemesis lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
+	overlay = Control.new()
+	overlay.name = "LedgerDetail"
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(overlay)
+	var shade := ColorRect.new()
+	shade.color = Color(GS.INK, 0.96)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(center)
+	var panel := PanelContainer.new()
+	UiF2.style_panel(panel, UiF2.VAR_MODAL, k, 22.0, 18.0)
+	var vs := get_viewport_rect().size
+	var panel_w := minf(vs.x - float(px(48)), float(px(1080)))
+	var panel_h := minf(vs.y - float(px(48)), float(px(860)))
+	panel.custom_minimum_size = Vector2(panel_w, panel_h)
+	center.add_child(panel)
+	var col = ui.vbox(16)
+	col.size_flags_horizontal = SIZE_EXPAND_FILL
+	col.size_flags_vertical = SIZE_EXPAND_FILL
+	panel.add_child(col)
+	var close := _link_in(col, "Close", close_detail, "", false)
+	close.custom_minimum_size = Vector2(px(120), px(40))
+	var titles := {"cores": "Core sync", "nemesis": "Nemesis lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
 	var title = ui.lbl(str(titles.get(which, which)).to_upper(), 32, GS.TEXT, GS.sheet_name()); col.add_child(title)
-	var sc = ScrollContainer.new(); sc.size_flags_vertical = SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; col.add_child(sc)
+	var sc := ScrollContainer.new(); sc.size_flags_vertical = SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; col.add_child(sc)
 	sc.follow_focus = true
 	var body = ui.vbox(8) if which == "losses" else ui._end_detail_body(d, which)
 	body.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(body)
@@ -478,7 +754,7 @@ func handle_key(e: InputEventKey) -> bool:
 		return true
 	if KEYS.has(e.keycode): open_detail(KEYS[e.keycode]); return true
 	if e.keycode >= KEY_1 and e.keycode <= KEY_3:
-		var i = int(e.keycode - KEY_1)
+		var i := int(e.keycode - KEY_1)
 		if i < cards.size(): choose_heir(str(cards[i].get_meta("id")))
 		return true
 	if e.keycode in [KEY_ENTER, KEY_KP_ENTER]: advance(); return true

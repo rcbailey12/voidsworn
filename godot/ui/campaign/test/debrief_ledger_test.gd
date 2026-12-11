@@ -104,8 +104,24 @@ func readability(tag: String) -> void:
 	check(strengths.has(GS.TEXT) and strengths.has(GS.TEXT2) and strengths.has(GS.TEXT3), tag + ": three text strengths")
 	check(worst >= 4.5, tag + ": contrast over black and white: " + str(worst))
 	var screen = Rect2(Vector2.ZERO, root.get_visible_rect().size)
+	var scrolls_v: bool = L.sheet_scroll != null and L.sheet_content != null and L.sheet_content.size.y > screen.size.y + 1.0
+	var content_rect: Rect2 = L.sheet_content.get_global_rect() if scrolls_v else screen
+	if scrolls_v:
+		check(L.sheet_scroll.get_h_scroll_bar().max_value <= L.sheet_scroll.size.x + 1.0, tag + ": no horizontal scroll")
+		check(L.sheet_scroll.scroll_vertical == 0, tag + ": scrolled debrief starts at top headline")
+		for item in L.ink:
+			var n: Control = item["node"]
+			if not n.is_visible_in_tree(): continue
+			check(n.size.x > 0.5 and n.size.y > 0.5, tag + ": non-zero box: " + item["text"])
+			if n is Label:
+				check(n.get_combined_minimum_size().y <= n.size.y + 1.5, tag + ": no vertical clip: " + item["text"])
 	for i in boxes.size():
-		check(screen.grow(1).encloses(boxes[i]["r"]), tag + ": on screen: " + boxes[i]["text"])
+		if scrolls_v:
+			var r: Rect2 = boxes[i]["r"]
+			check(r.position.x >= -1.0 and r.end.x <= screen.size.x + 1.0, tag + ": within horizontal viewport: " + boxes[i]["text"])
+			check(content_rect.grow(1.5).encloses(r), tag + ": inside scrollable sheet: " + boxes[i]["text"])
+		else:
+			check(screen.grow(1).encloses(boxes[i]["r"]), tag + ": on screen: " + boxes[i]["text"])
 		for j in range(i + 1, boxes.size()):
 			check(not boxes[i]["r"].grow(-1).intersects(boxes[j]["r"].grow(-1)), tag + ": overlap: " + boxes[i]["text"] + " / " + boxes[j]["text"])
 	check(contrast(GS.ON_EMBER, GS.MAP_EMBER) >= 4.5, tag + ": action hover contrast")
@@ -157,14 +173,73 @@ func run() -> void:
 				key(entry[0]); await frames(); await capture(entry[1]); key(KEY_ESCAPE); await frames()
 		if shots != "":
 			check(ui.debrief.ship_portrait == null or ui.debrief.ship_portrait.installed, state + ": capture uses installed model")
-	# Issue 1559 item 3: at the player's Large and Larger UI scale, and in a 4:3 window, every line and action of the page
-	# stays on screen and nothing overlaps (it ran off the bottom at Larger and lost width in 4:3)
+	# Issue 1559 item 3 and Issue 3005 (Astra UX07): at Large (1.15) and Larger (1.3) UI scale,
+	# on 1080p, 4:3, and 1280x1024, keep the full debrief sheet intact (portraits, meters, timeline)
+	# while text genuinely grows and reflows cleanly with zero overlaps or clipping.
 	for case in [[1.15, Vector2i(1920, 1080), "large"], [1.3, Vector2i(1920, 1080), "larger"], [1.0, Vector2i(1440, 1080), "four_three"], [1.3, Vector2i(1440, 1080), "four_three_larger"]]:
 		UiScale.set_player(case[0]); root.size = case[1]
 		if shots != "": DisplayServer.window_set_size(case[1])
 		await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
+		check(not ui.debrief._compact, "loss_" + str(case[2]) + ": full debrief sheet kept (never plain list)")
 		readability("loss_" + str(case[2]))
 		await capture("loss_" + str(case[2]))
+	for sz in [Vector2i(1920, 1080), Vector2i(1280, 1024)]:
+		var prev_fs := {}
+		var prev_lh := {}
+		for scale_val in [1.0, 1.15, 1.3]:
+			UiScale.set_player(scale_val); root.size = sz
+			await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
+			var L = ui.debrief
+			var stag := "ux07_%dx%d_%.2f" % [sz.x, sz.y, scale_val]
+			check(not L._compact, stag + ": keeps full debrief sheet")
+			readability(stag)
+			var tl = L.find_child("RunTimeline", true, false)
+			check(tl != null and tl.size.x > 100.0 and tl.size.y > 0.0, stag + ": battle timeline visible")
+			check(L.ship_portrait != null and L.ship_portrait.size.x > 50.0 and L.ship_portrait.size.y > 0.0, stag + ": flagship portrait visible")
+			var portraits := 0
+			for tr in L.find_children("*", "TextureRect", true, false):
+				if tr.visible and tr.texture != null and tr.texture != GS.ledger_veil() and tr.size.x > 20.0 and tr.size.y > 20.0:
+					portraits += 1
+			check(portraits >= 3, stag + ": admiral portrait and heir crests visible (%d)" % portraits)
+			var meters := 0
+			for m in L.find_children("*", "Control", true, false):
+				if m.visible and m.has_meta("value") and m.has_meta("total") and m.size.x > 20.0 and m.size.y > 0.0:
+					meters += 1
+			check(meters >= 4, stag + ": renown and XP meters visible (%d)" % meters)
+			var samples := {"headline": null, "section": null, "outcome": null, "caption": null}
+			for item in L.ink:
+				var node = item["node"]
+				if not (node is Label): continue
+				var txt: String = node.text
+				if txt == "THE FLEET IS LOST": samples["headline"] = node
+				elif txt == "WHAT IT BOUGHT": samples["section"] = node
+				elif txt.begins_with("The last hull goes dark"): samples["outcome"] = node
+				elif txt == "RUN TIMELINE": samples["caption"] = node
+			for key_name in samples:
+				var lbl_node: Label = samples[key_name]
+				check(lbl_node != null, stag + ": found sample label " + key_name)
+				if lbl_node == null: continue
+				var fs: int = lbl_node.get_theme_font_size("font_size")
+				var rects := glyph_rects(lbl_node)
+				var lh: float = rects[0].size.y if not rects.is_empty() else 0.0
+				check(lh > 0.0, stag + ": rendered line height > 0 for " + key_name)
+				if prev_fs.has(key_name):
+					check(fs > int(prev_fs[key_name]), "%s: %s font_size grew (%d -> %d)" % [stag, key_name, int(prev_fs[key_name]), fs])
+					check(lh > float(prev_lh[key_name]), "%s: %s line height grew (%.1f -> %.1f)" % [stag, key_name, float(prev_lh[key_name]), lh])
+				prev_fs[key_name] = fs
+				prev_lh[key_name] = lh
+			if L.sheet_scroll != null and L.sheet_content.size.y > float(sz.y) + 1.0:
+				L.sheet_scroll.scroll_vertical = int(ceil(L.sheet_content.size.y))
+				await frames(2)
+				check(L.sheet_scroll.scroll_vertical > 0, stag + ": vertical scroll reaches lower sections")
+				var screen_rect := Rect2(Vector2.ZERO, Vector2(sz))
+				check(not L.exits.is_empty() and screen_rect.grow(1.5).encloses(L.exits[0].get_global_rect()), stag + ": bottom exits reachable after scroll")
+				L.sheet_scroll.scroll_vertical = 0
+				await frames(2)
+			key(KEY_R); await frames()
+			var detail_panel: PanelContainer = L.overlay.find_children("*", "PanelContainer", true, false)[0] if is_instance_valid(L.overlay) else null
+			check(detail_panel != null and Rect2(Vector2.ZERO, Vector2(sz)).grow(1.5).encloses(detail_panel.get_global_rect()), stag + ": detail modal fits viewport")
+			key(KEY_ESCAPE); await frames()
 	UiScale.set_player(1.0); root.size = Vector2i(1920, 1080)
 	if shots != "": DisplayServer.window_set_size(Vector2i(1920, 1080))
 	await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
