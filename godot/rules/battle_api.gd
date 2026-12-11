@@ -1319,6 +1319,33 @@ func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 	_leave(false)
 	return out
 
+# Issue 3111 run 2 (Ryan, Dec 6 playtest: "couldnt shoot the pyre barge... blocked by station"): a map hole (station,
+# asteroid, moon, hulk, comet) blocks every one of its cells, though it draws as one piece plus loose rocks (2459). The
+# whole area of each hole a blocked line crosses, so the board can show what actually blocks. The station map's big station
+# (R314, 19 hexes of station terrain) counts as one area too; other single terrain cells: none.
+func blocker_area(blockers: Array) -> Array:
+	_enter()
+	var out: Array = []; var seen := {}
+	for h in blockers:
+		# the station map's big station (R314) is terrain, not a hole: it blocks every hex within 2 of its centre
+		if str(R.terr(int(h.q), int(h.r))) == "station" and not seen.has("station"):
+			seen["station"] = true
+			for k in R.B.get("terrain", {}):
+				if str(R.B["terrain"][k]) != "station": continue
+				var qr := String(k).split(",")
+				out.append({"q": int(qr[0]), "r": int(qr[1]), "kind": "station"})
+			continue
+		for hole in R.B.get("map", {}).get("holes", []):
+			var cells: Array = hole.get("cells", [])
+			var inside := false
+			for cell in cells:
+				if int(cell[0]) == int(h.q) and int(cell[1]) == int(h.r): inside = true; break
+			if not inside or seen.has(hole): continue
+			seen[hole] = true
+			for cell in cells: out.append({"q": int(cell[0]), "r": int(cell[1]), "kind": str(hole.get("kind", "asteroid"))})
+	_leave(false)
+	return out
+
 func _foot_of(u: Dictionary) -> Array:
 	if bool(u.get("two_hex", false)) or R.hx2(u):
 		return R.footAt(u["q"], u["r"], int(u.get("facing", 0)))

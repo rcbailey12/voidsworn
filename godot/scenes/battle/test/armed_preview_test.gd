@@ -126,7 +126,8 @@ func _check_words(b: TestBattle, ship: Dictionary, foe: Dictionary) -> bool:
 	map["holes"] = [{"cells": [[4, 6]], "kind": "asteroid"}]
 	b.api.R.B["map"] = map
 	var mixed_text := b._blocker_text(b.VU[foe.id])
-	var mixed: bool = mixed_text == "Blocked by 2 marked asteroids." and b.api.entry_reason(ship.id, 4, 6) == "Blocked by the asteroid on this hex."
+	# issue 3111 run 2: a crossed hole adds the whole-area line
+	var mixed: bool = mixed_text == "Blocked by 2 marked asteroids. Its whole outlined area blocks shots, not only the part you can see." and b.api.entry_reason(ship.id, 4, 6) == "Blocked by the asteroid on this hex."
 	b.api.R.B["terrain"] = terrain
 	b.api.R.SOLID = solid
 	if holes == null: map.erase("holes")

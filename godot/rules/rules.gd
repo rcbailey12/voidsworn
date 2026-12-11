@@ -3243,7 +3243,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	# issue 3111: every torpedo that reached the target missed, so Spread Pattern bursts on it and its neighbours below;
 	# the volley reads "Near miss", not "Miss", since the burst still damages the target
 	var burst: bool = not shots.has(true) and shots.size() - int(z0(res.get("pd"))) > 0 and jt(g(gh.get("fx"), "spread"))
-	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad, "burst": burst}); hook("fire", shooter)
+	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad, "burst": burst, "hc": hc, "blocked": blockedFor(gh, w)}); hook("fire", shooter)
 	B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if is_same(B, b0) and real != null:
@@ -3356,13 +3356,29 @@ func hitChance(u, w, t) -> float:
 				c = _hitChance_raw(u, w, t); _hc[k] = c
 			return c
 	return _hitChance_raw(u, w, t)
+# R560 (Ryan, Dec 6 2026, issue 3111 run 2): RANGE_STEP per hex past the first, up to the gun's best range (past it the
+# weapon's own falloff takes over), so the nearer of two targets is always a little easier. Squadron guns at 1 hex pay nothing.
+# Issue 3111 run 2 telemetry (event only, never battle state): the enemies this gun could reach but cannot see, at fire time
+func blockedFor(u, w) -> Array:
+	var out := []
+	if not events_on or B == null: return out
+	for x in B["units"]:
+		if jt(x.get("dead")) or x["side"] == u["side"] or jt(x.get("isSq")): continue
+		var d = hdist(u, x)
+		if d < 1 or d > w["r"] or not (inArc(u, x, w["arc"]) or chaserArc(u, w, x)): continue
+		if not los(u, x): out.append(x["id"])
+	return out
+func nearRangeCost(u, w, d) -> float:
+	var best := float(w["opt"]) + float(z0(g(u.get("fx"), "longAim")))
+	return maxf(0.0, minf(float(d), best) - 1.0) * float(TB.RANGE_STEP)
 func _hitChance_raw(u, w, t) -> float:
 	var d = hdist(u, t); var over: float = max(0, d - w["opt"] - z0(u["fx"].get("longAim")))
 	var noFall = u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("sunTarget") == t["id"] and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player"   # Saro capstone 1: no range falloff
 	var evT = min(45, t["ev"] + z0(t.get("evBuff")) + treeScreenEv(t))
 	var cutT = riderEvCut(t)
 	if cutT > 0: evT = max(0.0, evT - cutT)   # issue 1651 Vorn rider
-	var c: float = w["acc"] + u["aim"] + (15 if jt(u.get("lockOn")) else 0) - (15 if jt(u.get("fullAhead")) else 0) - (0.0 if noFall else over * w["fall"]) - evT * (w["evMult"] if jt(w.get("evMult")) else 1)
+	var near: float = 0.0 if noFall else nearRangeCost(u, w, d)   # R560 (Ryan, Dec 6 2026): distance costs a little inside the gun's best range too
+	var c: float = w["acc"] + u["aim"] + (15 if jt(u.get("lockOn")) else 0) - (15 if jt(u.get("fullAhead")) else 0) - (0.0 if noFall else over * w["fall"]) - near - evT * (w["evMult"] if jt(w.get("evMult")) else 1)
 	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): c -= riderN("sekhmar")   # issue 1651 Sekhmar rider
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": c -= 15
 	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]   # Umbra T3a
@@ -3453,13 +3469,14 @@ func hitWhy(u, w, t, shown: float = -1.0) -> Array:
 	if jt(u.get("fullAhead")): add.call("Full ahead", -15.0)
 	var d = hdist(u, t); var best := float(w["opt"]) + float(z0(g(u.get("fx"), "longAim")))
 	var noFall = u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("sunTarget") == t.get("id") and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player"
-	if not noFall and d > best: add.call("Range %d (this gun's best is %d)" % [int(d), int(best)], -(d - best) * float(w["fall"]))
+	if not noFall: add.call("Distance %d hex%s" % [int(d), "" if int(d) == 1 else "es"], -nearRangeCost(u, w, d))
+	if not noFall and d > best: add.call("Past this gun's best range %d" % int(best), -(d - best) * float(w["fall"]))
 	var evT = min(45, t["ev"] + z0(t.get("evBuff")) + treeScreenEv(t))
 	var cutT = riderEvCut(t)
 	if cutT > 0: evT = max(0.0, evT - cutT)
 	var em: float = float(w["evMult"]) if jt(w.get("evMult")) else 1.0
 	var cls_name := str(TB.CLS_NAME.get(t.get("cls"), t.get("cls", "ship"))).to_lower()
-	add.call(("Target evasion (%s, doubled against torpedoes)" if em == 2.0 else "Target evasion (%s)") % cls_name, -evT * em)
+	add.call(("Target evasion (%s, x" + str(em) + " against this weapon)" if em != 1.0 else "Target evasion (%s)") % cls_name, -evT * em)
 	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): add.call("Dazzled", -float(riderN("sekhmar")))
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": add.call("Small craft", -15.0)
 	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]
@@ -4311,7 +4328,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 			if jt(shots[mi2]): halfShot = mi2
 			treeFx(u, "frameZero", "the frame zero shot is recorded")   # Eclipse shared C1b
 	if not jt(opts.get("intercept")) and t["side"] != u["side"] and foldMiss(t, shots): halfShot = -1   # issue 1649: Fold skip
-	emit({"t": "fire", "unit": u["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad}); hook("fire", u)
+	emit({"t": "fire", "unit": u["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad, "hc": hc, "blocked": blockedFor(u, w)}); hook("fire", u)
 	if B != null: B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if not jt(opts.get("intercept")) and is_same(B, b0):
