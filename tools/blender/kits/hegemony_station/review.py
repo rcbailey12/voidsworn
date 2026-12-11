@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import os
+import random
 from pathlib import Path
 import sys
 import hashlib
@@ -31,6 +32,30 @@ def empty(name, parent=None, pos=(0,0,0)):
     ob=bpy.data.objects.new(name,None); bpy.context.collection.objects.link(ob)
     ob.parent=parent; ob.location=pos
     return ob
+
+
+def original_markers(parts, drums, clusters, ring=None):
+    """Reproduce the untrimmed T2 and outpost markers for baseline measurements."""
+    rng = random.Random(373 if ring else 1791)
+    for cl in clusters:
+        for _ in range(cl['count']):
+            size = (.11, .17, .17)
+            if 'deck' in cl:
+                spread = 8 if ring else 9
+                a = math.radians(cl['angle'] + rng.uniform(-spread, spread))
+                drum = drums[cl['deck']]
+                z = drum['bottom'] + drum['height'] * (.69 + rng.uniform(0, .10))
+                radius = drum['radius'] + .11
+            elif cl['kind'] == 'ring':
+                a = math.radians(cl['angle'] + rng.uniform(-7, 7))
+                radius = ring['outer'] + .10
+                z = ring['bottom'] + rng.uniform(.35, 2.4)
+            else:
+                a = math.radians(155 + rng.uniform(-4, 4))
+                radius = ring['inner'] - .10
+                z = ring['bottom'] + rng.uniform(.3, 1.5)
+                size = (.12, .18, .14)
+            parts.box((radius * math.cos(a), radius * math.sin(a), z), size, 'blue', rotation=a)
 
 
 def build(repair_loose=False, sculpt_trim=True, neutral_palette=True):
@@ -362,6 +387,8 @@ def build(repair_loose=False, sculpt_trim=True, neutral_palette=True):
         p.box((0,-.8,-.12),(2.7,1.8,.16),'edge')
         p.matrix=old
     p.record('emergency_lights','lights','90 inset panes in framed emergency bays and five battery strips',inside='module-local batteries')
+    if not sculpt_trim:
+        original_markers(p, D.DRUMS, D.LIGHT_CLUSTERS, D.RING)
     for pos in D.BATTERIES: p.box(pos,(.65,.12,.10),'battery')
     objs=p.finish(root,move)
     # Passive animation only, with a separate transform preserved in the export.

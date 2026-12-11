@@ -110,6 +110,10 @@
       "lean": 0.0
     }
   ],
+  "outpost_arms": [
+    {"angle": 20, "root": 3.2, "tip": 7.2, "z": -0.6, "width": 1.7, "modules": 2, "crane": true},
+    {"angle": 200, "root": 3.2, "tip": 6.4, "z": 0.9, "width": 1.4, "modules": 2, "crane": false}
+  ],
   "arms": [
     {
       "angle": 0,

@@ -313,6 +313,7 @@ class _StationGuard:
         self.lo = Vector(bounds_lo) + Vector((0.005, 0.005, 0.005))
         self.hi = Vector(bounds_hi) - Vector((0.005, 0.005, 0.005))
         self.breach_rays = list(breach_rays)
+        self.openings = []
         self.light_rays = [(c, r, _cone_dirs(d, 35.0)) for c, r, d in self.lights]
         self.accepted_bvhs = []
         self.buckets = {}  # (module, zone) -> list of (pillar, bmesh)
@@ -375,6 +376,10 @@ class _StationGuard:
         for origin, direction, dist in self.breach_rays:
             if bvh.ray_cast(origin, direction, dist)[0] is not None:
                 return None
+        for start, end, openings in self.openings:
+            if self._aabb_hit(lo, hi, start, end) and any(
+                    bvh.ray_cast(*ray)[0] is not None for ray in openings):
+                return None
         return (lo, hi, bvh)
 
     def try_add(self, module, pillar, pieces, light_clear=0.18):
@@ -382,7 +387,17 @@ class _StationGuard:
         rec = self.stats.setdefault(pillar, {'placed': 0, 'skipped': 0})
         checked = []
         ok = True
+        if isinstance(pieces, _Gallery):
+            # Reject existing obstructions, then reserve these same openings
+            # against later cages, braces and other galleries.
+            low, high = pieces.bounds
+            obstacles = [self.base_bvh] + [tree for a, b, tree in self.accepted_bvhs
+                                           if self._aabb_hit(low, high, a, b)]
+            ok = not any(tree.ray_cast(*ray)[0] is not None
+                         for tree in obstacles for ray in pieces.openings)
         for zone, bm in pieces:
+            if not ok:
+                break
             res = self._piece_ok(bm, checked, light_clear=light_clear)
             if res is None:
                 ok = False
@@ -397,6 +412,8 @@ class _StationGuard:
         for (zone, bm), box_bvh in zip(pieces, checked):
             self.accepted_bvhs.append(box_bvh)
             self.buckets.setdefault((module, zone), []).append((pillar, bm))
+        if isinstance(pieces, _Gallery):
+            self.openings.append((*pieces.bounds, pieces.openings))
         rec['placed'] += 1
         return True
 
@@ -446,6 +463,16 @@ class _StationGuard:
 # ---------------------------------------------------------------------------
 # Architectural sub-assembly builders (reusable across T2 and outpost)
 # ---------------------------------------------------------------------------
+class _Gallery(list):
+    """Atomic assembly with clear sightlines through both rows of its frame."""
+
+    def __init__(self, parts, openings):
+        super().__init__(parts)
+        self.openings = openings
+        points = [p + n * d for p, n, reach in openings for d in (0, reach)]
+        self.bounds = tuple(Vector(tuple(fn(p[i] for p in points) for i in range(3))) for fn in (min, max))
+
+
 def _make_recessed_gallery(center, u, v, n, width, height, depth=0.13, mullions=4, split_panes=False):
     """Build a true 3D recessed illuminated observation gallery bay.
 
@@ -542,7 +569,16 @@ def _make_recessed_gallery(center, u, v, n, width, height, depth=0.13, mullions=
                     p, u, v, n, ua, ub, ty - th, ty + th, 0.048, max(0.056, depth * 0.72),
                     bev_u=0.003, bev_v=0.003,
                 )))
-    return pieces
+    openings = []
+    for k in range(mullions + 1):
+        x = -inner_w / 2 + (k + .5) * pitch - (CLEAR_SUB / 2 if split_panes else 0)
+        for y in (-.45, .65):
+            mid = p + n * .044 + u * x + v * (hh - fr_h - .012) * y
+            for dx in ((-.04, 0, .04) if split_panes else (0,)):
+                openings.append((mid + u * dx, n, 6.0 if split_panes else .20))
+            if split_panes and y < 0:
+                openings.extend((mid, direction, .20) for direction in _cone_dirs(n)[1:])
+    return _Gallery(pieces, openings)
 
 
 def _add_marker_bays(guard, drums, clusters, ring=None):
@@ -1584,6 +1620,8 @@ def _add_spire_towers_and_bridges_trim(guard, D):
 # ---------------------------------------------------------------------------
 def apply_t2(root, move, baseline_objs, materials, D, sculpt_trim=True):
     """Apply neutral 3D sculptural trim to station_T2 with zero-clash BVH verification."""
+    if not sculpt_trim:
+        return [], {}
     bpy.context.view_layer.update()
     pts = [ob.matrix_world @ Vector(v) for ob in baseline_objs for v in ob.bound_box]
     lo = [min(p[i] for p in pts) for i in range(3)]
@@ -1602,8 +1640,6 @@ def apply_t2(root, move, baseline_objs, materials, D, sculpt_trim=True):
 
     guard = _StationGuard(baseline_objs, move, lo, hi, breach_rays=breach_rays)
     _add_marker_bays(guard, D.DRUMS, D.LIGHT_CLUSTERS, D.RING)
-    if not sculpt_trim:
-        return guard.emit(root, materials), guard.stats
     _add_core_observation_gallery(guard, D)
     _add_core_hub_trim(guard, D)
     _add_primary_ring_trim(guard, D)
@@ -1616,6 +1652,8 @@ def apply_t2(root, move, baseline_objs, materials, D, sculpt_trim=True):
 
 def apply_outpost(root, move, baseline_objs, materials, drums, arms, tower, breach, lights, sculpt_trim=True):
     """Apply matching neutral 3D sculptural trim to station_outpost."""
+    if not sculpt_trim:
+        return [], {}
     bpy.context.view_layer.update()
     pts = [ob.matrix_world @ Vector(v) for ob in baseline_objs for v in ob.bound_box]
     lo = [min(p[i] for p in pts) for i in range(3)]
@@ -1635,8 +1673,6 @@ def apply_outpost(root, move, baseline_objs, materials, drums, arms, tower, brea
     up = Vector((0.0, 0.0, 1.0))
 
     _add_marker_bays(guard, drums, lights)
-    if not sculpt_trim:
-        return guard.emit(root, materials), guard.stats
 
     # Core drums: shoulder coamings, gussets, recessed observation galleries & conduit trenches.
     for i in range(len(drums) - 1):

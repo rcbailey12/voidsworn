@@ -158,6 +158,8 @@ def build(sculpt_trim=True, neutral_palette=True):
         p.thruster_quad()
         p.matrix = Matrix.Identity(4)
     p.record('emergency_lights', 'lights', 'framed emergency bays and battery strips', inside='module-local batteries')
+    if not sculpt_trim:
+        review.original_markers(p, DRUMS, LIGHTS)
     for pos in BATTERIES:
         p.box(pos, (.55, .12, .10), 'battery')
     objs = p.finish(root, move)
