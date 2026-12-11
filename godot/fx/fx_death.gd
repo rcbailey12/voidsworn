@@ -2188,14 +2188,25 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
 	inputs["seam_tell"] = (s.faction == "voidsworn" or MERIDIAN.active(s)) and s.death_big   # issue 3139: Meridian too
-	if s.hull.wreck_skin_ratio > 0.0:
-		inputs["wreck_skin"] = s.hull.wreck_skin_ratio * s.hull.L
+	var skin_ratio: float = s.hull.wreck_skin_ratio
+	if skin_ratio <= 0.0 and s.faction == "voidsworn" and s.hull.authored:
+		# Issue 2966 r3: existing baked Sunward hulls with authored interior rooms (such as Bastion V17_37)
+		# still open cleanly even before a rebuild stamps wreck_skin_ratio into their contract.
+		for sd_w: Dictionary in surfs:
+			if bool(sd_w.get("interior", false)) and not bool(sd_w.get("room_finish", false)):
+				skin_ratio = 0.011
+				break
+	if skin_ratio > 0.0:
+		inputs["wreck_skin"] = skin_ratio * s.hull.L
 		inputs["cut_texel_maps"] = _cut_texel_maps(surfs)
+	var live_wounds: Array = (s._dmg_job.get("ents", []) as Array).filter(func(e: BREACH.Ent) -> bool: return e.has_cut())
+	if s.faction == "voidsworn" and not live_wounds.is_empty():
+		inputs["open_wounds"] = live_wounds
 	if not label_layout.is_empty():
 		label_layout["faces"] = _label_faces(s, label_layout)
 		label_layout["scorch_r"] = minf(s.hull.W, s.hull.L * 0.12) * 0.5
 		label_layout["rooms"] = s.hull.destruct_v2["rooms"]
-		label_layout["wounds"] = (s._dmg_job.get("ents", []) as Array).filter(func(e: BREACH.Ent) -> bool: return e.has_cut())
+		label_layout["wounds"] = live_wounds
 		if label_layout["faces"] is Array:
 			inputs["labels"] = label_layout
 	# sp/sn are the registered ship's finished sample arrays. The cut never joins hull analysis.
@@ -2667,7 +2678,44 @@ static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, fin
 
 static func _wreck_room(fx, sd: Dictionary, pc: Dictionary) -> Material:
 	var finish: Array = pc.get("room_finish", []) if sd.get("room_finish", false) else []
-	return fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0)), finish)
+	var mat: Material = fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0)), finish)
+	# Issue 2966 r3: Sunward authored room surfaces that already carry real riveted interior trim maps
+	# (such as V17_37_inside_1..7 on interior_kit 2 bakes) use stock_trim on the wreck so crisp panel relief
+	# renders instead of falling back to flat muddy section_colour. Reuses the already-compiled INTERIOR_WRECK shader.
+	if String(pc.get("faction", "")) == "voidsworn" and not bool(sd.get("room_finish", false)) and mat is ShaderMaterial:
+		var sm := mat as ShaderMaterial
+		var stock_v: Variant = sm.get_shader_parameter("stock_trim")
+		var norm_v: Variant = sm.get_shader_parameter("has_normal")
+		var orm_v: Variant = sm.get_shader_parameter("has_orm")
+		var has_stock := stock_v is bool and bool(stock_v)
+		var has_norm := norm_v is bool and bool(norm_v)
+		var has_orm := orm_v is bool and bool(orm_v)
+		if not has_stock and sm.get_shader_parameter("base_tex") != null and has_norm and has_orm:
+			var cache: Dictionary = pc.get_or_add("_sunward_trim_mats", {})
+			var key := sm.get_instance_id()
+			if not cache.has(key):
+				var copy := sm.duplicate() as ShaderMaterial
+				copy.set_shader_parameter("stock_trim", true)
+				var base_col: Variant = copy.get_shader_parameter("base_albedo")
+				if base_col is Color:
+					var bc := base_col as Color
+					if bc.r > 1.0 or bc.g > 1.0 or bc.b > 1.0:
+						copy.set_shader_parameter("base_albedo", Color(minf(bc.r, 1.0), minf(bc.g, 1.0), minf(bc.b, 1.0), bc.a))
+				var floor_v: Variant = copy.get_shader_parameter("fixture_floor")
+				var floor_f := float(floor_v) if (floor_v is float or floor_v is int) else 0.0
+				if copy.get_shader_parameter("base_em_tex") != null and floor_f <= 0.0:
+					var role_v: Variant = copy.get_shader_parameter("role")
+					var srole_v: Variant = copy.get_shader_parameter("section_role")
+					var role_i := int(role_v) if (role_v is int or role_v is float) else 0
+					var srole_i := int(srole_v) if (srole_v is int or srole_v is float) else 0
+					if role_i == 2:
+						copy.set_shader_parameter("fixture_floor", HULL.FIXTURE_FLOOR)
+					elif srole_i == 4:
+						copy.set_shader_parameter("fixture_floor", 0.35)
+						copy.set_shader_parameter("lamp_hdr", 1.0)
+				cache[key] = copy
+			return cache[key]
+	return mat
 
 
 static func _rupture_depth_plane(pc: Dictionary, cen: Vector3, seeds: PackedVector3Array,
@@ -3526,7 +3574,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# Read-only fit reference, including the plating taken away by the cut. A piece on its own can have
 	# gaps on both sides of a narrow shelf, so its shell alone cannot tell an inside point from an outside one.
 	var envelope: TriangleMesh = _section_envelope(pieces, abort) if bool(job.get("authored", false)) else null
-	if job.has("wreck_skin") and str(job.get("faction", "")) == "voidsworn" and not plan.is_empty():
+	var has_open_bay_skin: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
+	if has_open_bay_skin and str(job.get("faction", "")) == "voidsworn" and not plan.is_empty():
 		# Issue 2966 polish: trim protruding thin slivers, cull floating orphan shards, and fracture/bend exposed
 		# interior decks and bulkheads inward along the break planes and bite crater rim.
 		var frag_skin := PackedVector3Array()
@@ -3610,14 +3659,22 @@ static func _trace_tell(pieces: Array) -> void:
 
 static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: int) -> Array:
 	var pieces: Array = []
+	var job_L: float = float(job.get("L", 1.0))
+	var ws_val: float = float(job.get("wreck_skin", 0.0)) if job.has("wreck_skin") else 0.0
+	if ws_val <= 0.0 and str(job.get("faction", "")) == "voidsworn" and bool(job.get("authored", false)):
+		var jsurfs: Array = job.get("surfs", [])
+		for sd_ws: Dictionary in jsurfs:
+			if bool(sd_ws.get("interior", false)) and not sd_ws.has("joint_face") and not bool(sd_ws.get("room_finish", false)):
+				ws_val = 0.011 * job_L
+				break
 	for c in ns:
 		var pc: Dictionary = {"surfs": [], "pts": PackedVector3Array(), "edge": PackedVector3Array(), "n": 0, "organic": bool(job.get("organic", false)),
 			"cap_kind": int(job.get("cap_kind", CAP_FLESH if bool(job.get("organic", false)) else CAP_METAL)),
 			"ragged": bool(job.get("ragged", false)), "frag": c >= n_main, "scorch": plan.get("scorch", []), "plan": plan, "authored": bool(job.get("authored", false)),
-			"faction": str(job.get("faction", "")), "L": float(job.get("L", 1.0))}
-		if job.has("wreck_skin"):
-			pc["wreck_skin"] = job["wreck_skin"]
-			pc["cut_uv_scale"] = job.get("cut_uv_scale", _section_texel_scale(float(job["L"])))
+			"faction": str(job.get("faction", "")), "L": job_L}
+		if ws_val > 0.0:
+			pc["wreck_skin"] = ws_val
+			pc["cut_uv_scale"] = job.get("cut_uv_scale", _section_texel_scale(job_L))
 		pieces.append(pc)
 	return pieces
 
@@ -3776,6 +3833,9 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	var tri_piece: PackedInt32Array = sd.get("label_pieces", PackedInt32Array())
 	var whole_piece := int(sd.get("whole_piece", -1))
 	var open_wounds: Array = sd.get("open_wounds", [])
+	var is_sunward_liner: bool = bool(sd.get("room_finish", false)) and str(job.get("faction", "")) == "voidsworn" and not sd.has("joint_face")
+	if is_sunward_liner and open_wounds.is_empty() and job.has("open_wounds"):
+		open_wounds = job["open_wounds"]
 	var labelled := not tri_piece.is_empty() or whole_piece >= 0
 	var nv: int = v.size()
 	if not plan.is_empty():
@@ -3787,7 +3847,10 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			var inside := bool(sd.get("interior", false))
 			# the plating and the insides follow the tear; a machine's box holds only on the parts surfaces
 			var sp: Dictionary = plan
-			var sunward_open_bay: bool = inside and job.has("wreck_skin") and str(job.get("faction", "")) == "voidsworn"
+			var has_ws: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
+			# Issue 2966 r3: keep bite and chip cutting active on the untextured inner hull liner (_inside_skin,
+			# room_finish == true) so it tears open with the outer armor instead of sealing the bite as a flat brown slab.
+			var sunward_open_bay: bool = inside and not is_sunward_liner and has_ws and str(job.get("faction", "")) == "voidsworn"
 			if ((inside or bool(sd.get("skin", false))) and plan.has("mach")) or sunward_open_bay:
 				sp = plan.duplicate()
 				sp.erase("mach")
@@ -3807,15 +3870,36 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	var buckets: Array[PackedInt32Array] = []
 	for c in ns:
 		buckets.append(PackedInt32Array())
+	var n_main_cut: int = int(plan.get("n_main", ns)) if not plan.is_empty() else ns
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
 		var a := idx[t]
 		var b := idx[t + 1]
 		var cc := idx[t + 2]
 		var q := (vl[a] + vl[b] + vl[cc]) / 3.0 if not labelled or not open_wounds.is_empty() else Vector3.ZERO
-		# A baked strip must not put a new wall across an existing breach.
+		# A baked strip or inner hull liner must not put a wall across an existing breach.
 		if not open_wounds.is_empty():
-			if BREACH.removed_by(q, open_wounds) >= 0 or BREACH.removed_by(vl[a], open_wounds) >= 0 \
+			if is_sunward_liner:
+				var cut_by_wound := false
+				for wi: int in open_wounds.size():
+					var ew: BREACH.Ent = open_wounds[wi]
+					if not ew.has_cut():
+						continue
+					var max_h_in: float = maxf(ew.cut, ew.R * 1.1)
+					var max_h_out: float = ew.R * 0.8 + ew.depth
+					for pt_w: Vector3 in [q, vl[a], vl[b], vl[cc]]:
+						var dw: Vector3 = pt_w - ew.c
+						var hw: float = dw.dot(ew.n)
+						if hw < -max_h_in or hw > max_h_out:
+							continue
+						if ew.edge(dw.dot(ew.t1), dw.dot(ew.t2)) < ew.R * 0.08:
+							cut_by_wound = true
+							break
+					if cut_by_wound:
+						break
+				if cut_by_wound:
+					continue
+			elif BREACH.removed_by(q, open_wounds) >= 0 or BREACH.removed_by(vl[a], open_wounds) >= 0 \
 					or BREACH.removed_by(vl[b], open_wounds) >= 0 or BREACH.removed_by(vl[cc], open_wounds) >= 0:
 				continue
 		var best := 0
@@ -3840,6 +3924,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 					best = c
 				elif dd < bd2:
 					bd2 = dd
+		if is_sunward_liner and best >= n_main_cut:
+			continue
 		buckets[best].append(a)
 		buckets[best].append(cc if flip else b)
 		buckets[best].append(b if flip else cc)
@@ -4581,6 +4667,7 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 			sd["arrays"] = _sunward_carve_interior_surface(sd_arr_in, plan, [], hbox, L, true, abort)
 			if not is_same(abort, null) and abort.cancelled():
 				return
+		var is_liner: bool = bool(sd.get("room_finish", false))
 		var arr: Array = sd["arrays"]
 		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -4600,9 +4687,13 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 			var in_bite := false
 			if has_drill:
 				var ev: Vector2 = _open_bay_bite_eval(bite, q)
-				if ev.x < 0.72 and ev.y > -drill * 0.14:
-					continue
-				in_bite = ev.x < 1.15
+				if is_liner:
+					if ev.x < 1.08 and ev.y > -drill * 0.48:
+						continue
+				else:
+					if ev.x < 0.72 and ev.y > -drill * 0.14:
+						continue
+					in_bite = ev.x < 1.15
 			if not in_bite:
 				if not (_open_bay_in_slice(slices, a, slice_margin) and _open_bay_in_slice(slices, b, slice_margin) and _open_bay_in_slice(slices, c, slice_margin)):
 					continue
@@ -5357,6 +5448,13 @@ static func _sunward_jagged_joint_face(pc: Dictionary, peel: Dictionary, L: floa
 	var half_beam: float = maxf(float(peel["half_beam"]), L * 0.05)
 	var cap_h: float = maxf(float(peel["cap_h"]), L * 0.015)
 	var n_peel: Vector3 = peel["n_peel"]
+	var skin_w: float = float(pc.get("wreck_skin", 0.011 * L))
+	var rim_band: float = maxf(skin_w * 1.8, L * 0.025)
+	var z_inner: float = maxf(half_beam - rim_band, 0.0)
+	var z_core: float = maxf(half_beam - rim_band * 1.35, 0.0)
+	var x_in0: float = x0 + rim_band
+	var x_in1: float = x1 - rim_band
+	var remove_jf := {}
 	for si: int in surfs.size():
 		var sd: Dictionary = surfs[si]
 		if not sd.has("joint_face") or int(sd.get("joint", -1)) != joint_id:
@@ -5366,31 +5464,44 @@ static func _sunward_jagged_joint_face(pc: Dictionary, peel: Dictionary, L: floa
 			continue
 		var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var col_raw: Variant = arr[Mesh.ARRAY_COLOR]
+		var cols := PackedColorArray()
+		if col_raw is PackedColorArray and (col_raw as PackedColorArray).size() == vs.size():
+			cols = col_raw
 		var kept := PackedInt32Array()
-		var valid_all := PackedInt32Array()
-		var dropped_invalid := false
-		for vi_chk: int in vs.size():
-			if not vs[vi_chk].is_finite():
-				dropped_invalid = true
-				break
+		var kept_rim := PackedInt32Array()
+		var dropped_central := false
 		for t: int in range(0, idx.size() - 2, 3):
 			var ia: int = idx[t]
 			var ib: int = idx[t + 1]
 			var ic: int = idx[t + 2]
 			if not _sunward_valid_tri(vs, ia, ib, ic):
-				dropped_invalid = true
 				continue
-			valid_all.append(ia); valid_all.append(ib); valid_all.append(ic)
 			var c: Vector3 = (vs[ia] + vs[ib] + vs[ic]) / 3.0
+			# Issue 2966 r3: hollow out any central joint_face sheet spanning the open room bay so the
+			# solid flat slag tarp never seals shut the authored interior rooms below; keep only the
+			# narrow outer hull-thickness forged rim ring hugging the perimeter.
+			var in_center_x: bool = x_in1 > x_in0 and c.x > x_in0 and c.x < x_in1
+			var has_rim_v: bool = not cols.is_empty() and (cols[ia].g > 0.75 or cols[ib].g > 0.75 or cols[ic].g > 0.75)
+			if in_center_x and z_inner > 0.0 and absf(c.z) < z_inner and not has_rim_v:
+				dropped_central = true
+				continue
+			if in_center_x and z_core > 0.0 and absf(c.z) < z_core:
+				dropped_central = true
+				continue
+			kept_rim.append(ia); kept_rim.append(ib); kept_rim.append(ic)
 			# Drop straight strip faces buried deep inside a kept jagged overhang tongue.
 			if _sunward_peel_field(c, peel) > -L * 0.014:
 				kept.append(ia); kept.append(ib); kept.append(ic)
-		if kept.size() >= maxi(9, valid_all.size() / 5):
-			arr = _sunward_compact_raw(arr, kept)
-			vs = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-		elif dropped_invalid:
-			arr = _sunward_compact_raw(arr, valid_all)
-			vs = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+		var use_idx: PackedInt32Array = kept
+		if use_idx.size() < maxi(9, kept_rim.size() / 5):
+			use_idx = kept_rim
+		if use_idx.is_empty():
+			if dropped_central:
+				remove_jf[si] = true
+			continue
+		arr = _sunward_compact_raw(arr, use_idx)
+		vs = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 		for vi: int in vs.size():
 			var p: Vector3 = vs[vi]
 			if not p.is_finite():
@@ -5402,6 +5513,12 @@ static func _sunward_jagged_joint_face(pc: Dictionary, peel: Dictionary, L: floa
 			vs[vi] = p + n_peel * (yw * 0.65)
 		arr[Mesh.ARRAY_VERTEX] = vs
 		sd["arrays"] = arr
+	if not remove_jf.is_empty():
+		var next_surfs: Array = []
+		for si: int in surfs.size():
+			if not remove_jf.has(si):
+				next_surfs.append(surfs[si])
+		pc["surfs"] = next_surfs
 
 
 # Evaluate signed distance to Sunward interior blast craters (upper deck blowouts) and snapped rib gaps inside a peel bay.
@@ -5434,23 +5551,24 @@ static func _sunward_peel_blast_sdf(p: Vector3, peel: Dictionary, is_vertical_ri
 		var d_depth: float = into - bay_d * (0.46 + 0.12 * sin(u * 13.0 + zn * 4.5))
 		best = maxf(d_z, d_depth)
 		return best
-	# Horizontal/upper deck blowout craters (top 44% of exposed bay depth, leaving lower decks & machinery visible beneath).
+	# Horizontal/upper deck and room-box lid blowout craters (top 44% of exposed bay depth,
+	# leaving lower sub-decks, magazine racks, gun hoists, and ribs clearly visible beneath).
 	if into < -bay_d * 0.20 or into > bay_d * 0.46:
 		return 1.0
-	var c1_x: float = lerpf(x0, x1, 0.41)
-	var c1_z: float = half_beam * 0.10
-	var rx1: float = sx * 0.27
-	var rz1: float = half_beam * 0.54
+	var c1_x: float = lerpf(x0, x1, 0.38)
+	var c1_z: float = half_beam * 0.06
+	var rx1: float = sx * 0.31
+	var rz1: float = half_beam * 0.58
 	var dx1: float = (p.x - c1_x) / rx1
 	var dz1: float = (p.z - c1_z) / rz1
 	var ang1: float = atan2(dz1, dx1)
 	var rad1: float = sqrt(dx1 * dx1 + dz1 * dz1)
 	var jag1: float = 1.0 + 0.24 * sin(ang1 * 3.0 + 0.7) + 0.15 * cos(ang1 * 5.0 - 1.2) + 0.08 * sin(ang1 * 8.0 + 2.1)
 	var d1: float = (rad1 - jag1) * minf(rx1, rz1)
-	var c2_x: float = lerpf(x0, x1, 0.76)
-	var c2_z: float = -half_beam * 0.24
-	var rx2: float = sx * 0.19
-	var rz2: float = half_beam * 0.36
+	var c2_x: float = lerpf(x0, x1, 0.75)
+	var c2_z: float = -half_beam * 0.18
+	var rx2: float = sx * 0.24
+	var rz2: float = half_beam * 0.44
 	var dx2: float = (p.x - c2_x) / rx2
 	var dz2: float = (p.z - c2_z) / rz2
 	var ang2: float = atan2(dz2, dx2)
@@ -5462,7 +5580,8 @@ static func _sunward_peel_blast_sdf(p: Vector3, peel: Dictionary, is_vertical_ri
 	return maxf(d_xy, d_dep)
 
 
-# Evaluate jagged blast notches along transverse break edges for exposed decks & upper edge cross-beams.
+# Evaluate jagged blast notches along transverse break edges for exposed decks & upper edge cross-beams,
+# plus a ragged central breach opening through solid transverse bulkheads sitting flush on a split face.
 static func _sunward_break_blast_sdf(p: Vector3, plan: Dictionary, L: float, is_vertical_rib: bool) -> float:
 	var breaks: Array = plan.get("breaks", [])
 	var best: float = 1.0
@@ -5474,6 +5593,18 @@ static func _sunward_break_blast_sdf(p: Vector3, plan: Dictionary, L: float, is_
 		var f: float = absf(_sunward_break_dist(br, p))
 		if f > max_reach * 1.35:
 			continue
+		if is_vertical_rib and f < L * 0.036:
+			# Issue 2966 r3: blow a jagged central aperture through a solid transverse bulkhead sitting
+			# right on the split face while keeping the perimeter structural rib ring and stanchions intact.
+			var ry: float = maxf(L * 0.030, 0.25)
+			var rz: float = maxf(L * 0.056, 0.45)
+			var dy_b: float = (p.y - L * 0.005) / ry
+			var dz_b: float = (p.z + L * 0.006 * (1.0 if (bi & 1) == 0 else -1.0)) / rz
+			var ang_b: float = atan2(dz_b, dy_b)
+			var rad_b: float = sqrt(dy_b * dy_b + dz_b * dz_b)
+			var jag_b: float = 1.0 + 0.24 * sin(ang_b * 3.0 + float(bi) * 1.3) + 0.15 * cos(ang_b * 5.0 - 0.8)
+			var d_open_b: float = (rad_b - jag_b) * minf(ry, rz)
+			best = minf(best, maxf(d_open_b, f - L * 0.036))
 		var k: float = 18.0 / maxf(L, 0.1)
 		var wave: float = 0.5 + 0.5 * sin(p.z * k * 1.1 + p.y * k * 0.9 + float(bi) * 1.7)
 		var wave2: float = 0.5 + 0.5 * cos(p.z * k * 2.3 - p.y * k * 1.4 + 0.6)
@@ -5593,8 +5724,9 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 		if not is_vert_rib and not is_horiz_deck:
 			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
 			continue
-		# In cut mode (Vigil), only notch upper decks/ribs above mid-height so lower cavities stay densely packed.
-		if cut_mode and not has_peel and ((pa0.y + pb0.y + pc0.y) / 3.0) < h_mid_y - L * 0.015:
+		# In cut mode (Vigil), only notch upper decks above mid-height so lower decks stay densely packed,
+		# while vertical transverse bulkheads sitting flush on the split plane still open through the center.
+		if cut_mode and not has_peel and not is_vert_rib and ((pa0.y + pb0.y + pc0.y) / 3.0) < h_mid_y - L * 0.015:
 			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
 			continue
 		var cache: PackedFloat32Array = cache_rib if is_vert_rib else cache_deck
@@ -5676,8 +5808,15 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 					var cross: bool = (sa <= 0.0) != (sb <= 0.0)
 					var mid_s: float = INF
 					if not cross and l2 > sample_len * sample_len:
-						mid_s = _sunward_carve_sdf((qa + qb) * 0.5, plan, peel_zones, L, is_vert_rib, cut_mode)
-						cross = (mid_s <= 0.0) != (sa <= 0.0)
+						var n_chk: int = clampi(int(ceil(sqrt(l2) / sample_len)), 2, 6)
+						for j_chk: int in range(1, n_chk):
+							var tj: float = float(j_chk) / float(n_chk)
+							var sj: float = _sunward_carve_sdf(qa.lerp(qb, tj), plan, peel_zones, L, is_vert_rib, cut_mode)
+							if j_chk * 2 == n_chk:
+								mid_s = sj
+							if (sj <= 0.0) != (sa <= 0.0):
+								cross = true
+								break
 					if cross:
 						got = vl.size()
 						var mid_p: Vector3 = (qa + qb) * 0.5
@@ -5725,8 +5864,6 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 					stack.append(depth + 1)
 	if not carved_any and not dropped_invalid:
 		return arr
-	if out_idx.is_empty() and not dropped_invalid:
-		return arr
 	var full_arr := arr.duplicate()
 	full_arr[Mesh.ARRAY_VERTEX] = vl
 	if not nrm.is_empty(): full_arr[Mesh.ARRAY_NORMAL] = nrm
@@ -5747,6 +5884,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 	for _i: int in pieces.size():
 		piece_peels.append([])
 	# Phase 1: Re-partition peeled dorsal armor skin into asymmetric jagged overhangs clinging to the main hull.
+	var peel_joint_ids := {}
 	for bi: int in breaks.size():
 		if not is_same(abort, null) and abort.cancelled():
 			return
@@ -5769,6 +5907,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 			var peel: Dictionary = _sunward_peel_spec(base_pc, cap_pc, br, base_pi, cap_pi, L, abort)
 			if peel.is_empty():
 				continue
+			peel_joint_ids[int(peel["joint_id"])] = true
 			(piece_peels[base_pi] as Array).append(peel)
 			var cap_surfs: Array = cap_pc["surfs"]
 			var base_surfs: Array = base_pc["surfs"]
@@ -5798,9 +5937,11 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 				shrank_pieces[cap_pi] = true
 				_sunward_curl_peel_rim(base_pc, peel, false, L, abort)
 				_sunward_curl_peel_rim(cap_pc, peel, true, L, abort)
-				_sunward_jagged_joint_face(base_pc, peel, L)
-				_sunward_jagged_joint_face(cap_pc, peel, L)
-	# Phase 2: Blast-carve exposed upper decks, snap selected exposed ribs, and buckle/tilt torn girders on every piece.
+			# Always hollow out central peel joint_face tarps on Sunward pieces even when cap skin didn't transfer.
+			_sunward_jagged_joint_face(base_pc, peel, L)
+			_sunward_jagged_joint_face(cap_pc, peel, L)
+	# Phase 2: Hollow transverse joint_faces covering authored rooms, clear open-bay inner liner ceilings,
+	# blast-carve exposed upper decks/room lids, snap selected exposed ribs, and buckle/tilt torn girders.
 	for pi: int in pieces.size():
 		if not is_same(abort, null) and abort.cancelled():
 			return
@@ -5815,6 +5956,65 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 				has_interior = true
 				break
 		if has_interior:
+			# Hollow out any non-peel transverse joint_face sheets covering real authored interior rooms.
+			var jf_rim_base: float = maxf(float(pc.get("wreck_skin", 0.011 * L)) * 1.35, L * 0.014)
+			var drop_tjf := {}
+			for si_jf: int in surfs.size():
+				var sd_jf: Dictionary = surfs[si_jf]
+				if not sd_jf.has("joint_face") or peel_joint_ids.has(int(sd_jf.get("joint", -1))):
+					continue
+				var jarr: Array = sd_jf["arrays"]
+				if jarr.size() <= Mesh.ARRAY_INDEX or not (jarr[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (jarr[Mesh.ARRAY_INDEX] is PackedInt32Array):
+					continue
+				var jvs: PackedVector3Array = jarr[Mesh.ARRAY_VERTEX]
+				var jidx: PackedInt32Array = jarr[Mesh.ARRAY_INDEX]
+				var y_lo: float = INF; var y_hi: float = -INF
+				var z_lo: float = INF; var z_hi: float = -INF
+				for jv: Vector3 in jvs:
+					if jv.is_finite():
+						y_lo = minf(y_lo, jv.y); y_hi = maxf(y_hi, jv.y)
+						z_lo = minf(z_lo, jv.z); z_hi = maxf(z_hi, jv.z)
+				var hy_j: float = (y_hi - y_lo) * 0.5
+				var hz_j: float = (z_hi - z_lo) * 0.5
+				if hy_j <= 0.12 or hz_j <= 0.12:
+					continue
+				var cy_j: float = (y_lo + y_hi) * 0.5
+				var cz_j: float = (z_lo + z_hi) * 0.5
+				var rim_y: float = minf(jf_rim_base, hy_j * 0.38)
+				var rim_z: float = minf(jf_rim_base, hz_j * 0.38)
+				var iy_j: float = maxf(hy_j - rim_y, 1e-4)
+				var iz_j: float = maxf(hz_j - rim_z, 1e-4)
+				var jcol_raw: Variant = jarr[Mesh.ARRAY_COLOR]
+				var jcols := PackedColorArray()
+				if jcol_raw is PackedColorArray and (jcol_raw as PackedColorArray).size() == jvs.size():
+					jcols = jcol_raw
+				var jkept := PackedInt32Array()
+				var jdropped := false
+				for jt: int in range(0, jidx.size() - 2, 3):
+					var ja: int = jidx[jt]; var jb: int = jidx[jt + 1]; var jc: int = jidx[jt + 2]
+					if not _sunward_valid_tri(jvs, ja, jb, jc):
+						jdropped = true
+						continue
+					var jcen: Vector3 = (jvs[ja] + jvs[jb] + jvs[jc]) / 3.0
+					var dy_e: float = (jcen.y - cy_j) / iy_j
+					var dz_e: float = (jcen.z - cz_j) / iz_j
+					var rim_tag: bool = not jcols.is_empty() and (jcols[ja].g > 0.75 or jcols[jb].g > 0.75 or jcols[jc].g > 0.75)
+					if dy_e * dy_e + dz_e * dz_e < 1.0 and (not rim_tag or dy_e * dy_e + dz_e * dz_e < 0.55):
+						jdropped = true
+						continue
+					jkept.append(ja); jkept.append(jb); jkept.append(jc)
+				if jdropped:
+					if jkept.is_empty():
+						drop_tjf[si_jf] = true
+					else:
+						sd_jf["arrays"] = _sunward_compact_raw(jarr, jkept)
+			if not drop_tjf.is_empty():
+				var cleaned_surfs: Array = []
+				for si_c: int in surfs.size():
+					if not drop_tjf.has(si_c):
+						cleaned_surfs.append(surfs[si_c])
+				pc["surfs"] = cleaned_surfs
+				surfs = cleaned_surfs
 			var slices: Dictionary = _open_bay_hull_slices(pc, abort)
 			if not slices.is_empty():
 				var hbox: AABB = slices["box"]
@@ -5840,7 +6040,42 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 					var sd: Dictionary = surfs[si]
 					if not bool(sd.get("interior", false)) or sd.has("joint_face"):
 						continue
-					if not bool(sd.get("fixture_lens", false)):
+					var is_liner_lbl: bool = bool(sd.get("room_finish", false))
+					if is_liner_lbl and not peels.is_empty():
+						# Clear untextured _inside_skin ceiling triangles inside open dorsal peel bays so they never
+						# hang under the peeled roof as a flat muddy blanket.
+						var larr: Array = sd["arrays"]
+						if larr.size() > Mesh.ARRAY_INDEX and larr[Mesh.ARRAY_VERTEX] is PackedVector3Array and larr[Mesh.ARRAY_INDEX] is PackedInt32Array:
+							var lvs: PackedVector3Array = larr[Mesh.ARRAY_VERTEX]
+							var lidx: PackedInt32Array = larr[Mesh.ARRAY_INDEX]
+							var lkept := PackedInt32Array()
+							var ldropped := false
+							for lt: int in range(0, lidx.size() - 2, 3):
+								var la: int = lidx[lt]; var lb: int = lidx[lt + 1]; var lc: int = lidx[lt + 2]
+								if not _sunward_valid_tri(lvs, la, lb, lc):
+									ldropped = true
+									continue
+								var lcen: Vector3 = (lvs[la] + lvs[lb] + lvs[lc]) / 3.0
+								var in_peel_ceil := false
+								for lpi: int in peels.size():
+									var lpeel: Dictionary = peels[lpi]
+									var lx0: float = float(lpeel["x0"]) - L * 0.02
+									var lx1: float = float(lpeel["x1"]) + L * 0.02
+									if lcen.x >= lx0 and lcen.x <= lx1:
+										var lat: Vector3 = lpeel["at"]
+										var lin_dir: Vector3 = lpeel["n_in"]
+										var linto: float = (lcen - lat).dot(lin_dir)
+										var lbay: float = maxf(float(lpeel["bay_depth"]), L * 0.04)
+										if linto < lbay * 0.42:
+											in_peel_ceil = true
+											break
+								if in_peel_ceil:
+									ldropped = true
+								else:
+									lkept.append(la); lkept.append(lb); lkept.append(lc)
+							if ldropped:
+								sd["arrays"] = _sunward_compact_raw(larr, lkept)
+					elif not bool(sd.get("fixture_lens", false)):
 						var sd_arr_in: Array = sd["arrays"]
 						sd["arrays"] = _sunward_carve_interior_surface(sd_arr_in, plan, peels, hbox, L, false, abort)
 					var arr: Array = sd["arrays"]
