@@ -2936,7 +2936,11 @@ func surface_sample(sec: int, up_bias := 0.0, kind := "breach") -> Dictionary:
 # leaves from. near and through are aims only: what comes back is an authored point or a ray hit.
 # Issue 3140: optional `want_dir` filters fresh exports carrying modeled `mouth_dir` so only nozzles aligned with
 # the requested jet axis (dot > 0.25) are selected instead of firing sideways across the bore.
-func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO) -> Dictionary:
+# any_end (issue 3157 run 6, idle station-keeping trims): the nearest authored nozzle on that side wherever it sits along
+# the hull. The hard point contract asks only for one forward pair (tools/blender/kits/shared/hardpoints.py), so on a hull
+# without aft nozzles the aft aim of a pair found no authored point and the trim dropped it (Neon idle r5: V17_37, I16_11,
+# C16s_23 lost half their trims).
+func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO, any_end := false) -> Dictionary:
 	var dir_check := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3.ZERO
 	var best := {}
 	var bd := INF
@@ -2944,7 +2948,7 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 		var p: Vector3 = pt["p"]
 		if (p - core).dot(out) <= 0.0:
 			continue
-		if signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
+		if not any_end and signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
 		if rcs_mouths_authored:
 			var raw_mouths: Variant = pt.get("mouths")

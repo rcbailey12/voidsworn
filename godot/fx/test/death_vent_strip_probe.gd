@@ -53,6 +53,7 @@ func _hex(q: int, r: int) -> Vector3:
 
 
 func _run() -> void:
+	OS.set_environment("VS_IDLE_MOTION", "0")   # Keep parked hulls free of idle lights while capturing the vent.
 	out = _env("DV_OUT", "/tmp/death_vent_strip")
 	DirAccess.make_dir_recursive_absolute(out)
 	vp = SubViewport.new()
