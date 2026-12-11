@@ -127,6 +127,110 @@ func _check_default_layers() -> void:
 	LAYERS.reset()
 
 
+func _check_protected_mounts() -> void:
+	var hull = preload("res://fx/fx_hull.gd").new()
+	hull.turrets = [{"full": true}, {"full": true, "fitted_weapon": true, "slot": 4, "weapon": "pulsar"}]
+	hull.flank_sacs.append(0)
+	hull.flex_mounts.append(1)
+	var aim := Vector3.RIGHT * 50.0
+	hull.points["gun"] = [
+		{"name": "iris", "iris": true, "slot": 0, "weapon": "pulsar", "f": Vector3.RIGHT, "n": Vector3.RIGHT},
+		{"name": "sac", "tur": 0, "slot": 1, "weapon": "tendril", "p": Vector3.ZERO},
+		{"name": "ordinary", "slot": 2, "weapon": "ion", "f": Vector3.RIGHT, "n": Vector3.RIGHT},
+		{"name": "socket", "tur": 1, "slot": 4, "weapon": "pulsar"},
+	]
+	for row in [[0, "lance", "ordinary"], [-1, "lance", "ordinary"], [2, "pulsar", "ordinary"],
+			[0, "pulsar", "iris"], [1, "tendril", "sac"], [4, "pulsar", "socket"],
+			[4, "lance", ""], [1, "bioplasma", ""], [-1, "bioplasma", ""], [3, "tendril", ""]]:
+		var points: Array = hull._gun_points(row[0], row[1], aim, Vector3.RIGHT)
+		var names := points.map(func(pt): return pt["name"])
+		var expected := [] if row[2] == "" else [row[2]]
+		_check(names == expected, "slot %d %s selects %s (got %s)" % [row[0], row[1], expected, names])
+
+
+func _check_layer_objects() -> void:
+	for arm in ["off", "", "all"]:
+		OS.set_environment("VS_LAYER_SPLIT", arm)
+		LAYERS.reset()
+		var st := _make_stage(false, "max", false)
+		var fx: FX = st["fx"]
+		for row in [["lance", "lance"], ["battery", "hbattery"]]:
+			fx.volley_at(Vector3(-45, 0, 0), row[0], Vector3(45, 0, 0),
+				{"weapon_id": row[1], "faction": "voidsworn", "shots": [true]})
+		var seen := {}
+		for i in 30:
+			fx.step(0.02)
+			for key in ["w2_beams", "w2_rounds", "w2_petals"]:
+				for item in fx.dstate.get(key, []):
+					var node: Node3D = item.get("mi", item.get("node"))
+					if is_instance_valid(node) and node.visible:
+						seen[key] = true
+		_check(seen.size() == (0 if arm == "off" else 3),
+			"%s emits expected W2 tubes, rounds and petals: %s" % [arm if arm else "default", seen.keys()])
+		await _free_stage(st)
+	OS.set_environment("VS_LAYER_SPLIT", "")
+	LAYERS.reset()
+	var low := _make_stage(false, "low", false)
+	var tracer: ShaderMaterial = low["fx"].pools["null"].mi.material_override
+	var flow := tracer.get_shader_parameter("w2_flow") as Texture2D
+	_check(flow != null and flow.resource_path.ends_with("w2_weapon_flow.png")
+		and SH.NULL_SLUG.contains("texture(w2_flow") and SH.NULL_SLUG.contains("smoothstep(0.0, 5.0, muzzle_px)"),
+		"low quality null tracer samples authored wake with five-pixel start fade")
+	await _free_stage(low)
+
+
+func _check_moving_beam() -> void:
+	for hit in [true, false]:
+		var st := _make_stage(false, "max", false)
+		var fx: FX = st["fx"]
+		var a = _add_armed_ship(st["world"], fx, "A", "ithar", Vector3(-30, 0, 0), [
+			{"name": "hp_w0_pulsar_F_0", "pos": Vector3(8, 0, -1), "rot_y": -PI * 0.5, "r": 0.036}])
+		var b = _add_ship(st["world"], fx, "B", "hegemony", Vector3(30, 0, 0), false)
+		var res := fx.volley("A", "lance", "B", {"weapon_id": "pulsar", "shots": [hit],
+			"hits": [{"shield": 0, "hull": 4, "section": "mid"}] if hit else []})
+		var fire := float(res["fires"][0])
+		var start_local: Vector3 = a.xf().affine_inverse() * res["muzzles"][0]["p"]
+		var end_local: Vector3 = b.xf().affine_inverse() * res["points"][0]
+		for moment in [fire * 0.5, fire + 0.025, fire + 0.16]:
+			a.root.position += Vector3(1.2, 0.4, -0.3)
+			a.root.rotate_y(0.045)
+			b.root.position += Vector3(-0.6, 0.8, 0.75)
+			b.root.rotate_y(-0.035)
+			fx.now = moment
+			fx.step(0.001)
+			var p: Vector3 = a.to_world(start_local)
+			var q: Vector3 = b.to_world(end_local)
+			var axis := (q - p).normalized()
+			var pose: Dictionary = fx.dstate["beam_poses"].back()
+			var found := false
+			for pic in pose["pictures"]:
+				var mi := pic["mi"] as MeshInstance3D
+				if pic["end"] > fx.now and mi.visible:
+					found = true
+					_check(mi.global_position.distance_to(p + axis * float(pic["offset"])) < 0.001,
+						"charging or sustained emitter tracks live muzzle")
+			_check(found, "moving beam has a live emitter at %.3f" % moment)
+			if moment < fire:
+				continue
+			var tube: MeshInstance3D = fx.dstate["w2_beams"].back()["mi"]
+			_check(tube.global_position.distance_to(p) < 0.001 and (tube.global_transform * Vector3.RIGHT).distance_to(q) < 0.001,
+				"tube follows moving shooter and target at %.3f (hit=%s)" % [moment, hit])
+			var ribbons: Array = pose["particles"].filter(func(part): return part["role"] == "ribbon")
+			_check(ribbons.size() == 1, "one live ribbon per beam")
+			if ribbons.size() == 1:
+				var data: PackedFloat32Array = ribbons[0]["data"]
+				var origin := Vector3(data[4], data[5], data[6])
+				var tip := origin + Vector3(data[8], data[9], data[10]) * data[11]
+				_check(origin.distance_to(p) < 0.001 and tip.distance_to(q) < 0.001,
+					"packed ribbon follows both endpoints at %.3f (hit=%s)" % [moment, hit])
+				_check(is_equal_approx(data[16], 0.036 * 2.35) and data[17] <= data[16]
+					and is_equal_approx(tube.global_basis.y.length(), data[16]),
+					"0.036 bore caps tube and ribbon diameter before quad padding")
+		await _free_stage(st)
+	_check(SH.RIBBON.contains("vInfo2 = vec2(L, diameter_px)") and SH.RIBBON.contains("vCol.a * aperture"),
+		"projected bore bounds both ribbon colour and alpha independently of quad padding")
+
+
 func _check_glb_assets_and_constraints() -> void:
 	# Verify all 9 pure-CPU Blender GLBs load via ResourceLoader with real 3D cross-sections and faction rules.
 	var all_files := [WEAP.W2_BEAM_TUBE_FILE, WEAP.W2_MUZZLE_PETALS_FILE] + WEAP.W2_ROUND_FILES
@@ -149,6 +253,18 @@ func _check_glb_assets_and_constraints() -> void:
 		if f == WEAP.W2_BEAM_TUBE_FILE:
 			_check(merged.size.y >= 0.9 and merged.size.z >= 0.9 and absf(merged.size.y - merged.size.z) < 0.08,
 				"w2_beam_tube.glb has round 3D cylindrical cross-section (y=%.2f, z=%.2f)" % [merged.size.y, merged.size.z])
+		if f in [WEAP.W2_BEAM_TUBE_FILE, WEAP.W2_MUZZLE_PETALS_FILE]:
+			var mesh := WEAP._find_first_mesh(inst)
+			var classes := {}
+			for surface in mesh.get_surface_count():
+				var colors = mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]
+				if colors != null:
+					for c in colors:
+						for mask in [0.0, 0.5, 1.0]:
+							if absf(c.r - mask) < 0.005:
+								classes[mask] = true
+			var expected := [0.0, 0.5, 1.0] if f == WEAP.W2_BEAM_TUBE_FILE else [0.0, 1.0]
+			_check(classes.has_all(expected), "%s imported COLOR_0 has all linear mask classes %s" % [f, classes.keys()])
 		var mats: Array = []
 		_collect_materials(inst, mats)
 		if f == "chorus_glob.glb":
@@ -401,12 +517,15 @@ func _check_light_bounce_sparks_director_and_shield() -> void:
 	var debris_after: int = (fx.dstate.get("debris", []) as Array).size()
 	_check(debris_after > debris_before, "hull hit throws 3D bouncing hit sparks into #3064 debris pool (%d -> %d)" % [debris_before, debris_after])
 
-	# Also verify bio (Chorus) hit works cleanly without errors.
+	# The default Chorus response sheds wet drops and mist instead of metal sparks.
+	fx.spr_kinds = {}
+	fx.director.note_volley(fx.now, "A", "TB")
 	var res_bio := fx.volley("A", "battery", "TB", {"weapon_id": "hbattery", "shots": [true],
 		"hits": [{"shield": 0, "hull": 8, "section": "mid"}]})
 	fx.now = fx.now + float(res_bio["impacts"][0]) + 0.05
 	fx.step(0.016)
-	_check(true, "Chorus bio hull impact runs cleanly with 3D hit sparks")
+	_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), "Chorus hull hit emits wet drops and mist")
+	fx.spr_kinds = null
 
 	# 3. #3063 fx_director crowd thinning: background hits thin while key shot keeps 100%.
 	for _v in 16:
@@ -824,6 +943,9 @@ func _run() -> void:
 	OS.set_environment("VS_LAYER_SPLIT", "")
 	LAYERS.reset()
 	_check_glb_assets_and_constraints()
+	_check_protected_mounts()
+	await _check_layer_objects()
+	await _check_moving_beam()
 	await _check_volumetric_beams_and_shimmer()
 	await _check_mesh_rounds_and_light_variety()
 	await _check_light_bounce_sparks_director_and_shield()

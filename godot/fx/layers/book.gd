@@ -119,7 +119,7 @@ static func has(kind: String) -> bool:
 
 # One baked piece. axis: +Y of the bake (the shot axis or the surface normal). size in battle units before fx.unit.
 static func draw(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
-		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> bool:
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0, beam := {}) -> bool:
 	if not has(kind):
 		var miss: Dictionary = fx.dstate.get("lw_missing", {})
 		if not miss.has(kind):
@@ -127,7 +127,7 @@ static func draw(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: fl
 		miss[kind] = int(miss.get(kind, 0)) + 1
 		fx.dstate["lw_missing"] = miss
 		return false
-	FXW._weapon_gas(fx, p, axis, T, size, kind, life, col, strength, velocity, opacity, directional, px, src, flash)
+	FXW._weapon_gas(fx, p, axis, T, size, kind, life, col, strength, velocity, opacity, directional, px, src, flash, beam)
 	return true
 
 

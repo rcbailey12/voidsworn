@@ -167,6 +167,9 @@ def create_mesh_object(name: str, bm: bmesh.types.BMesh, mats: list, smooth: boo
     bm.normal_update()
     bm.to_mesh(mesh)
     bm.free()
+    if mesh.color_attributes:
+        mesh.color_attributes.active_color_index = 0
+        mesh.color_attributes.render_color_index = 0
     if smooth:
         mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
     for mat in mats:
@@ -186,7 +189,9 @@ def export_glb(filename: str) -> None:
         export_apply=True,
         export_normals=True,
         export_texcoords=True,
-        export_vertex_color="MATERIAL",
+        # The shader reads linear mask values from COLOR_0, independent of the PBR material.
+        export_vertex_color="ACTIVE",
+        export_all_vertex_colors=False,
         export_materials="EXPORT",
         export_cameras=False,
         export_lights=False,
@@ -209,7 +214,7 @@ def add_lathe_section(
 ) -> None:
     """Build a revolved 3D mesh along +X from [(x, r), ...] with clean UVs."""
     uv_layer = bm.loops.layers.uv.verify()
-    col_layer = bm.loops.layers.color.verify() if color_rgba is not None else None
+    col_layer = bm.loops.layers.float_color.verify() if color_rgba is not None else None
 
     rings = []
     n_rings = len(profile)
@@ -233,9 +238,9 @@ def add_lathe_section(
             sj = (si + 1) % sides
             v0 = si / sides
             v1 = (si + 1) / sides
-            face = bm.faces.new((r0[si], r1[si], r1[sj], r0[sj]))
+            face = bm.faces.new((r0[si], r0[sj], r1[sj], r1[si]))
             face.material_index = mat_idx
-            uvs = ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
+            uvs = ((u0, v0), (u0, v1), (u1, v1), (u1, v0))
             for loop, uv in zip(face.loops, uvs):
                 loop[uv_layer].uv = uv
                 if col_layer is not None:
@@ -347,7 +352,7 @@ def build_muzzle_petals() -> None:
     clear_scene()
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.verify()
-    col_layer = bm.loops.layers.color.verify()
+    col_layer = bm.loops.layers.float_color.verify()
 
     # 6 outer sculpted flash petals flaring forward along +X
     for i in range(6):
@@ -374,9 +379,9 @@ def build_muzzle_petals() -> None:
                 ((l0, l1, m1, m0), ((u0, 0.0), (u1, 0.0), (u1, 0.5), (u0, 0.5))),
                 ((m0, m1, r1, r0), ((u0, 0.5), (u1, 0.5), (u1, 1.0), (u0, 1.0))),
             ]:
-                f = bm.faces.new(quad)
+                f = bm.faces.new(quad[::-1])
                 f.material_index = 0
-                for loop, uv in zip(f.loops, uvs):
+                for loop, uv in zip(f.loops, uvs[::-1]):
                     loop[uv_layer].uv = uv
                     loop[col_layer] = (1.0, 0.2, 0.0, 1.0)
 
@@ -400,9 +405,9 @@ def build_muzzle_petals() -> None:
         for ri in range(len(rows) - 1):
             u0, a0, b0 = rows[ri]
             u1, a1, b1 = rows[ri + 1]
-            f = bm.faces.new((a0, a1, b1, b0))
+            f = bm.faces.new((a0, b0, b1, a1))
             f.material_index = 0
-            for loop, uv in zip(f.loops, ((u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0))):
+            for loop, uv in zip(f.loops, ((u0, 0.0), (u0, 1.0), (u1, 1.0), (u1, 0.0))):
                 loop[uv_layer].uv = uv
                 loop[col_layer] = (1.0, 1.0, 0.0, 1.0)
 

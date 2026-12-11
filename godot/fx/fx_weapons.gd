@@ -611,6 +611,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 	var ti = T0
 	var tend = T0
 	var contact := not bool(tg.get("miss", false))
+	var beam := _beam_pose(A, from, dir, Tg, tg) if lk in ["needle", "nlance", "lance", "ion", "pulsar", "doom"] else {}
 	var rupture_tip := (family_of(lk) == "lance" and contact and not bool(tg.get("shield", false))
 		and not DEATH.rupture_palette(Tg).is_empty())
 	# Battle still gets the shield-break beat first. Bodies and the hull mark share the later contact.
@@ -722,13 +723,13 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 					_spawn_w2_round(fx, lk, faction, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, bk * 0.80, A, muzzle_r)
 		"needle":
 			tf = T0 + 0.1 + beat * 0.25
-			_beam_charge(fx, from, dir, tf, minf(0.10, tf - T0), col, ka, lk)
+			_beam_charge(fx, from, dir, tf, minf(0.10, tf - T0), col, ka, lk, beam)
 			var LYM_N = LAYERS.mod("muzzle")
 			if LYM_N != null:
-				LYM_N.beam_fire(fx, from, dir, tf, 0.35, col, ka, lk, w)
-			_beam_body(fx, from, Tg, tg, tf, 0.35, col, 1.6, 0.28 * ka, 0.22 * ka, SH.RIB_NEEDLE, A, muzzle_r)
-			fx.spr(from, tf, 0.15, col, 2.6, 0.55 * ka, 0.65 * ka, 16, Vector3.ZERO, 0.0, 0.0, 0.0, 14.0)
-			_beam_ends(fx, from, Tg, tg, tf, 0.35, col, beam_end_col, ka, false, not rupture_tip)
+				LYM_N.beam_fire(fx, from, dir, tf, 0.35, col, ka, lk, w, beam)
+			_beam_body(fx, tf, 0.35, col, 1.6, 0.28 * ka, 0.22 * ka, SH.RIB_NEEDLE, A, muzzle_r, beam)
+			_beam_sprite(fx, beam, from, tf, 0.15, col, 2.6, 0.55 * ka, 0.65 * ka, 16, 14.0)
+			_beam_ends(fx, from, Tg, tg, tf, 0.35, col, beam_end_col, ka, false, not rupture_tip, beam)
 			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.35, 5.2, col, 1, 20.0)
 			ti = tf + 0.03
 			tend = tf + 0.35
@@ -736,12 +737,12 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var charge := 0.29
 			var dur := 0.32
 			tf = T0 + charge + beat * 0.36
-			_beam_charge(fx, from, dir, tf, charge, col, ka, lk)
+			_beam_charge(fx, from, dir, tf, charge, col, ka, lk, beam)
 			var LYM_NL = LAYERS.mod("muzzle")
 			if LYM_NL != null:
-				LYM_NL.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w)
-			_beam_body(fx, from, Tg, tg, tf, dur, col, 1.8, 1.05 * ka, 0.62 * ka, SH.RIB_NULL_LANCE, A, muzzle_r)
-			_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, false, not rupture_tip)
+				LYM_NL.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w, beam)
+			_beam_body(fx, tf, dur, col, 1.8, 1.05 * ka, 0.62 * ka, SH.RIB_NULL_LANCE, A, muzzle_r, beam)
+			_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, false, not rupture_tip, beam)
 			_beam_lenses(fx, from, dir, dist, tf, dur, ka, true)
 			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, dur + 0.10, 6.5, col, 1, 24.0)
 			ti = tf + 0.03
@@ -755,30 +756,31 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var mouth_size: float = iris_width / fx.unit
 			var LYM = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
 			if lk == "doom" and LYM != null:
-				LYM.doom_charge(fx, from, dir, mn, tf, charge, col, ka, w)
+				LYM.doom_charge(fx, from, dir, mn, tf, charge, col, ka, w, beam)
 			elif lk == "doom":
 				# A visible charging corona stays rooted on the actual emitter.
-				fx.spr(from, tf - charge, charge, col.lerp(Color.WHITE, 0.2), 9.0, 0.6 * ka, 5.0 * ka, 12, Vector3.ZERO, 0.0, 0.0, 0.0, 30.0)
+				_beam_sprite(fx, beam, from, tf - charge, charge, col.lerp(Color.WHITE, 0.2), 9.0, 0.6 * ka, 5.0 * ka, 12, 30.0)
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
 				fx.ring(from, dir, tf - charge, charge, col, 1.8, 0.5 * ka, 1.8 * ka, 3, 0.0, 0.0, 32.0)
-				fx.spr(from, tf - charge * 0.55, charge * 0.55, col, 2.5, 0.6 * ka, 1.6 * ka, 12, Vector3.ZERO, 0.0, 0.0, 0.0, 26.0)
+				fx.pools["rng"].bind_beam(beam, "ring")
+				_beam_sprite(fx, beam, from, tf - charge * 0.55, charge * 0.55, col, 2.5, 0.6 * ka, 1.6 * ka, 12, 26.0)
 			elif not iris:
-				_beam_charge(fx, from, dir, tf, charge, col, ka, lk)
+				_beam_charge(fx, from, dir, tf, charge, col, ka, lk, beam)
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
 			if iris:
 				# The aperture opens onto light. Skip the general flash flipbook,
 				# including its cooling gas frames and the optional muzzle layer.
-				fx.spr(from, tf, 0.16, col.lerp(Color.WHITE, 0.5), 3.6, 0.15 * mouth_size, 0.35 * mouth_size, 12)
+				_beam_sprite(fx, beam, from, tf, 0.16, col.lerp(Color.WHITE, 0.5), 3.6, 0.15 * mouth_size, 0.35 * mouth_size, 12, 0.0)
 			elif LYM != null:
-				LYM.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w)
+				LYM.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w, beam)
 			else:
 				_burst(fx, from, dir, tf, 3.2 * ka, "flash", 0.28, col, 3.6, 22.0)
-			_beam_body(fx, from, Tg, tg, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.78, rk, A, muzzle_r)
+			_beam_body(fx, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.78, rk, A, muzzle_r, beam)
 			if not iris:
-				_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, lk == "doom", not rupture_tip)
+				_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, lk == "doom", not rupture_tip, beam)
 			elif not rupture_tip:
-				_beam_target_end(fx, Tg, tg, tf, dur, beam_end_col, ka)
+				_beam_target_end(fx, Tg, tg, tf, dur, beam_end_col, ka, false, beam)
 			fx.light(from + (mn + dir * 0.4).normalized() * 1.3 * ka, tf, dur + 0.12, 6.8, col, 1, 24.0)
 			if lk == "doom":
 				_doom_shed(fx, from, to, tf, dur, faction, ka)
@@ -905,10 +907,10 @@ static func _fan_round(from: Vector3, to: Vector3, velocity: Vector3, spread: Ve
 
 # Shared pre-fire beat. Focus just in front of the authored muzzle so the rings
 # never charge from inside the barrel. The bright focus still goes through fx.spr's flash budget.
-static func _beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String) -> void:
+static func _beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String, beam: Dictionary) -> void:
 	var LY = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
 	if LY != null:
-		LY.beam_charge(fx, from, dir, fire, charge, col, k, look)
+		LY.beam_charge(fx, from, dir, fire, charge, col, k, look, beam)
 		return
 	if charge <= 0.0:
 		return
@@ -921,9 +923,10 @@ static func _beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: f
 		var col_k := 0.84 + float(j) * 0.14
 		fx.ring(focus + dir * float(j) * 0.42 * k, dir, fire - life, life, col, col_k,
 			(1.75 if needle else 3.6) * k, 0.45 * k, ring_kind, -1.0 * k, 0.0, 0.0)
+		fx.pools["rng"].bind_beam(beam, "ring")
 	var gather := charge * (0.9 if needle else 0.72)
-	fx.spr(focus, fire - gather, gather, col, 3.2 if needle else 5.4, 0.45 * k,
-		(1.4 if needle else 2.7) * k, 12, Vector3.ZERO, 0.0, 0.0, 0.0, 15.0 if needle else 26.0)
+	_beam_sprite(fx, beam, focus, fire - gather, gather, col, 3.2 if needle else 5.4, 0.45 * k,
+		(1.4 if needle else 2.7) * k, 12, 15.0 if needle else 26.0)
 
 
 # Cost is bounded and fx.dst honors the existing distortion and comfort settings.
@@ -972,42 +975,99 @@ static func _doom_shed(fx, from: Vector3, to: Vector3, t: float, life: float, fa
 			fx.spark(p, at, 0.4 + u * 0.2, faction, 1.5, 0.04, 0.07 * k, vel, 1.2, 4.0, 0.0, fx.SparkRole.WEAPON)
 
 
-# End flares and a quiet cooling glow belong to the beam itself. The real
-# impact recipe still owns the flash, wound and thrown matter at the target.
-static func _beam_body(fx, from: Vector3, target, contact: Dictionary, t: float, life: float, col: Color,
-		power: float, w0: float, w1: float, kind: int, shooter = null, muzzle_r := 0.0) -> void:
-	var cap := beam_sheath_diameter(w0, kind, fx.unit, shooter, muzzle_r)
-	var rib_w0 := minf(w0, cap)
-	var taper := clampf(w1 / maxf(w0, 0.001), 0.45, 0.92) if w1 < w0 else 1.0
-	var rib_w1 := minf(w1, rib_w0 * taper)
+static func _beam_sprite(fx, beam: Dictionary, p: Vector3, t: float, life: float, col: Color, power: float,
+		s0: float, s1: float, kind: int, px: float, tip := false) -> void:
+	var before: int = fx.pools["spr"].emitted
+	var smoke_before: int = fx.pools["smk"].emitted
+	fx.spr(p, t, life, col, power, s0, s1, kind, Vector3.ZERO, 0.0, 0.0, 0.0, px)
+	var role := "tip" if tip else "muzzle"
+	if fx.pools["spr"].emitted > before:
+		fx.pools["spr"].bind_beam(beam, role)
+	elif fx.pools["smk"].emitted > smoke_before:
+		fx.pools["smk"].bind_beam(beam, role)
+
+
+# One live pose drives both render paths, including the pre-fire charge and cooling glow.
+# A miss has no surface frame. Keep its carried endpoint in the target's frame without
+# turning the miss into a surface hit for the impact code.
+static func _beam_pose(shooter, from: Vector3, dir: Vector3, target, contact: Dictionary) -> Dictionary:
+	var inv := _contact_frame(shooter).affine_inverse() if _surface_hull_present(shooter) else Transform3D.IDENTITY
+	var aim := contact.duplicate()
+	_capture_world_contact(target, aim)
+	return {"shooter": weakref(shooter), "local_from": inv * from, "local_dir": inv.basis * dir,
+		"from": from, "dir": dir, "target": weakref(target), "contact": aim, "particles": [], "pictures": []}
+
+
+static func _refresh_beam(beam: Dictionary) -> void:
+	var shooter = beam["shooter"].get_ref() if beam["shooter"] != null else null
+	if _surface_hull_present(shooter):
+		var frame := _contact_frame(shooter)
+		beam["from"] = frame * Vector3(beam["local_from"])
+		beam["dir"] = (frame.basis * Vector3(beam["local_dir"])).normalized()
+	var contact: Dictionary = beam["contact"]
+	_refresh_surface_contact(beam["target"].get_ref() if beam["target"] != null else null, contact)
+	var path: Vector3 = contact["p"] - beam["from"]
+	beam["length"] = path.length()
+	if not path.is_zero_approx():
+		beam["dir"] = path.normalized()
+
+
+static func _update_beam_poses(fx) -> void:
+	var poses: Array = fx.dstate.get("beam_poses", [])
+	for i in range(poses.size() - 1, -1, -1):
+		var beam: Dictionary = poses[i]
+		if fx.now >= beam["end"]:
+			poses.remove_at(i)
+			continue
+		_refresh_beam(beam)
+		var origin: Vector3 = beam["from"]
+		var axis: Vector3 = beam["dir"]
+		for part in beam["particles"]:
+			var p: Vector3 = beam["contact"]["p"] if part["role"] == "tip" else origin + axis * float(part["offset"])
+			part["pool"].move_beam(part, p, axis, beam["length"])
+		for pic in beam["pictures"]:
+			var mi := pic["mi"] as MeshInstance3D
+			if fx.now < pic["end"] and is_instance_valid(mi) and mi.get_meta("pic_gen") == pic["gen"]:
+				mi.global_position = origin + axis * float(pic["offset"])
+				(mi.material_override as ShaderMaterial).set_shader_parameter("tear_normal", axis)
+
+
+static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: float, w1: float,
+		kind: int, shooter, muzzle_r: float, beam: Dictionary) -> void:
+	var diameter := beam_sheath_diameter(w0 * fx.unit, kind, fx.unit, shooter, muzzle_r)
+	var taper := clampf(w1 / maxf(w0, 0.001), 0.45, 1.0)
+	beam["end"] = t + life + 0.40
+	fx.dstate.get_or_add("beam_poses", []).append(beam)
 	var draw := func l_beam_body() -> void:
-		_refresh_surface_contact(target, contact)
-		var path: Vector3 = (contact["p"] as Vector3) - from
-		fx.rib(from, path.normalized(), path.length(), t, life, col, power, rib_w0, rib_w1, kind)
+		_refresh_beam(beam)
+		var width: float = diameter / fx.unit
+		fx.rib(beam["from"], beam["dir"], beam["length"], t, life, col, power, width, width * taper, kind, beam)
 		if kind in [SH.RIB_LANCE, SH.RIB_ION, SH.RIB_PULSAR, SH.RIB_NEEDLE, SH.RIB_NULL_LANCE]:
-			_spawn_w2_beam_tube(fx, from, target, contact, t, life, col, power, rib_w0, rib_w1, kind, shooter, muzzle_r)
-	if contact.has("surface_frame"):
+			_spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r)
+	if beam["contact"].has("surface_frame") or shooter != null:
 		fx.later(t, draw)
 	else:
 		draw.call()
 
 
 static func _beam_ends(fx, from: Vector3, target, contact: Dictionary, t: float, life: float, muzzle_col: Color,
-		end_col: Color, k: float, eclipse := false, tip := true) -> void:
+		end_col: Color, k: float, eclipse := false, tip := true, beam := {}) -> void:
 	var layered := LAYERS.on("muzzle")
 	var muzzle_px := (11.0 if eclipse else 8.0) if layered else (20.0 if eclipse else 14.0)
 	var m_scale := 0.48 if layered else 0.85
-	fx.spr(from, t, life, muzzle_col, (1.4 if eclipse else 1.8) if layered else (2.0 if eclipse else 2.8),
-		0.85 * k * m_scale, (1.25 if eclipse else 1.05) * k * m_scale, 13, Vector3.ZERO, 0.0, 0.0, 0.0, muzzle_px)
+	_beam_sprite(fx, beam, from, t, life, muzzle_col, (1.4 if eclipse else 1.8) if layered else (2.0 if eclipse else 2.8),
+		0.85 * k * m_scale, (1.25 if eclipse else 1.05) * k * m_scale, 13, muzzle_px)
 	var tail := t + life - 0.05
-	fx.spr(from, tail, 0.40 if eclipse else 0.28, muzzle_col, 1.4 if eclipse else 1.3, 1.25 * k if eclipse else 1.1 * k,
-		0.32 * k, 18, Vector3.ZERO, 0.0, 0.0, 0.0, muzzle_px)
+	_beam_sprite(fx, beam, from, tail, 0.40 if eclipse else 0.28, muzzle_col, 1.4 if eclipse else 1.3, 1.25 * k if eclipse else 1.1 * k,
+		0.32 * k, 18, muzzle_px)
 	if tip:
-		_beam_target_end(fx, target, contact, t, life, end_col, k, eclipse)
+		_beam_target_end(fx, target, contact, t, life, end_col, k, eclipse, beam)
 
 
 # A beam variant with its own emitter can still use the same live target glow.
-static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: float, col: Color, k: float, eclipse := false) -> void:
+static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: float, col: Color, k: float, eclipse := false, beam := {}) -> void:
+	if contact.has("carried"):
+		return
 	var lead := 0.03 if eclipse else 0.0
 	var layered := LAYERS.on("muzzle")
 	var px := (18.0 if eclipse else 10.0) if layered else (36.0 if eclipse else 14.0)
@@ -1017,8 +1077,8 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 		_refresh_surface_contact(target, contact)
 		var cp: Vector3 = contact["p"]
 		var cn: Vector3 = contact.get("n", Vector3.UP)
-		fx.spr(cp, t + lead, life - lead, col, (1.8 if eclipse else 1.7) if layered else (3.0 if eclipse else 2.8),
-			1.0 * k * c_scale, (1.45 if eclipse else 1.25) * k * c_scale, 13, Vector3.ZERO, 0.0, 0.0, 0.0, px)
+		_beam_sprite(fx, beam, cp, t + lead, life - lead, col, (1.8 if eclipse else 1.7) if layered else (3.0 if eclipse else 2.8),
+			1.0 * k * c_scale, (1.45 if eclipse else 1.25) * k * c_scale, 13, px, true)
 		if layered and fx.quality != "low" and not bool(contact.get("miss", false)):
 			var book = load("res://fx/layers/book.gd")
 			var sz: float = k * book.size(fx)
@@ -1033,8 +1093,8 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 				maxf(life - lead, 0.25) + 0.16, col, 1.25 * calm, Vector3.ZERO, 1.0, 0.0, 8.0, hit_src)
 	var afterglow := func l_beam_tip_tail() -> void:
 		_refresh_surface_contact(target, contact)
-		fx.spr(contact["p"], tail, 0.45 if eclipse else 0.30, col, 1.5 if eclipse else 1.4, 2.0 * k if eclipse else 1.8 * k,
-			0.4 * k, 18, Vector3.ZERO, 0.0, 0.0, 0.0, px)
+		_beam_sprite(fx, beam, contact["p"], tail, 0.45 if eclipse else 0.30, col, 1.5 if eclipse else 1.4, 2.0 * k if eclipse else 1.8 * k,
+			0.4 * k, 18, px, true)
 	if contact.has("surface_frame"):
 		fx.later(t + lead, flare)
 		fx.later(tail, afterglow)
@@ -1199,7 +1259,7 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 # flash (issue 2436, Codex on PR 2461): -1 for plain gas; 0 or 1 for a booked flash piece, 1 drawing it with the slow
 # soft rise and fall. A flash piece also carries the calm power, so Reduce Flashing turned on before it starts softens it.
 static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
-		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> void:
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0, beam := {}) -> void:
 	var seed: float = fx.rng.randf()
 	# Issue 3063: plain gas flipbooks thin with the background (a booked flash piece always draws: it reads who fired).
 	# After the seed, so a thinned piece leaves fx.rng's sequence as it was.
@@ -1207,8 +1267,9 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 	if flash < 0.0 and director != null and not director.keep("flipbook", p):
 		return
 	# Issue 3063: a plain background flipbook draws as one instance of its kind's batch (fx_flipbook_batch.gd).
-	var batched: bool = flash < 0.0 and director != null and director.batch_gas(p)
+	var batched: bool = beam.is_empty() and flash < 0.0 and director != null and director.batch_gas(p)
 	fx.record_spawn(src, p, true)
+	var axial := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(axis) + size * 0.42 * directional
 	fx.later(T, func l_wgas() -> void:
 		var batch = _flip_batch(fx, kind) if batched else null
 		if batch != null:
@@ -1241,6 +1302,8 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		# a softened flash piece fades its coverage too, not only its colour (Codex on PR 2461, RULEBOOK 6.2)
 		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
 		mi.global_position = p + axis * size * 0.42 * directional
+		if not beam.is_empty():
+			beam["pictures"].append({"mi": mi, "gen": mi.get_meta("pic_gen"), "offset": axial, "end": T + life})
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)
 
@@ -1521,7 +1584,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 			mid = e0 + heading * span + side
 			mid.y = lerpf(e0.y, to.y, span / reach)
 		var scatter: Vector3 = fx.rdir() * 0.6 * (k if old else rk) if lk == "rockets" else Vector3.ZERO
-		var end := to if contact else to + scatter
+		var end := to if contact or bool(aim.get("burst", false)) else to + scatter
 		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
 		# Issue 1988 (R372): Eclipse torpedoes stay strictly violet with zero orange style-3 sparkle while preserving
 		# _kit_trail_start's direct trail_style contract for trail_kit_isolation_check.
@@ -2177,6 +2240,7 @@ static func update(fx, dt: float) -> void:
 	_craft_update(fx, dt)
 	THORN.update(fx, dt)
 	_update_w2_rounds(fx, dt)
+	_update_beam_poses(fx)
 	_update_w2_beams(fx)
 	_update_w2_petals(fx)
 	COMBAT_VFX.update_surface_followers(fx)
@@ -4907,12 +4971,13 @@ static func beam_sheath_diameter(w0: float, _kind: int, unit: float, shooter = n
 		d = minf(d, ship_beam * 0.32)
 	if muzzle_r > 0.0:
 		d = minf(d, muzzle_r * 2.35)
-	return maxf(d, 0.015 * unit)
+	return d
 
 
-static func _spawn_w2_beam_tube(fx, from: Vector3, target, contact: Dictionary, t: float, life: float, col: Color,
-		power: float, w0: float, w1: float, kind: int, shooter = null, muzzle_r := 0.0) -> void:
-	if fx.quality == "low":
+static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col: Color,
+		power: float, rad: float, taper: float, kind: int, muzzle_r: float) -> void:
+	var from: Vector3 = beam["from"]
+	if fx.quality == "low" or not LAYERS.on("body"):
 		return
 	var director = fx.get("director")
 	if director != null and not director.keep("flipbook", from):
@@ -4934,11 +4999,8 @@ static func _spawn_w2_beam_tube(fx, from: Vector3, target, contact: Dictionary, 
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = _w2_beam_tube_mat(fx)
 		fx.add_child(mi)
-	var to: Vector3 = contact["p"]
-	var path := to - from
-	var length := maxf(path.length(), 0.1)
-	var dir := path / length
-	var rad := beam_sheath_diameter(w0, kind, fx.unit, shooter, muzzle_r)
+	var dir: Vector3 = beam["dir"]
+	var length: float = beam["length"]
 	var style := _w2_beam_style(kind)
 	var sheath := Color(col.r * 0.14, col.g * 0.10, col.b * 0.16)
 	if kind == SH.RIB_NULL_LANCE:
@@ -4951,7 +5013,7 @@ static func _spawn_w2_beam_tube(fx, from: Vector3, target, contact: Dictionary, 
 	mat.set_shader_parameter("lifetime", life)
 	mat.set_shader_parameter("style", style)
 	mat.set_shader_parameter("beam_len", length)
-	mat.set_shader_parameter("taper_end", clampf(w1 / maxf(w0, 0.01), 0.45, 1.0))
+	mat.set_shader_parameter("taper_end", taper)
 	mat.set_shader_parameter("seed", seed_val)
 	mat.set_shader_parameter("power", clampf(power * 0.75, 0.8, 2.2))
 	mi.global_transform = Transform3D(_w2_basis(dir).scaled_local(Vector3(length, rad, rad)), from)
@@ -4961,7 +5023,7 @@ static func _spawn_w2_beam_tube(fx, from: Vector3, target, contact: Dictionary, 
 	mi.set_meta("w2_sheath_diameter", rad)
 	mi.set_meta("w2_muzzle_r", muzzle_r)
 	var beams: Array = fx.dstate.get_or_add("w2_beams", [])
-	beams.append({"mi": mi, "from": from, "target": target, "contact": contact, "rad": rad,
+	beams.append({"mi": mi, "from": from, "pose": beam, "contact": beam["contact"], "rad": rad,
 		"sheath_diameter": rad, "muzzle_r": muzzle_r, "t1": t + life + 0.05})
 
 
@@ -4982,20 +5044,18 @@ static func _update_w2_beams(fx) -> void:
 			else:
 				mi.queue_free()
 			continue
-		var contact: Dictionary = entry["contact"]
-		if contact.has("surface_frame"):
-			_refresh_surface_contact(entry["target"], contact)
-			var from: Vector3 = entry["from"]
-			var path: Vector3 = (contact["p"] as Vector3) - from
-			var length := maxf(path.length(), 0.1)
-			var rad: float = float(entry["rad"])
-			(mi as MeshInstance3D).global_transform = Transform3D(_w2_basis(path / length).scaled_local(Vector3(length, rad, rad)), from)
+		var pose: Dictionary = entry["pose"]
+		var length: float = pose["length"]
+		var rad: float = entry["rad"]
+		entry["from"] = pose["from"]
+		mi.global_transform = Transform3D(_w2_basis(pose["dir"]).scaled_local(Vector3(length, rad, rad)), pose["from"])
+		mi.material_override.set_shader_parameter("beam_len", length)
 		keep.append(entry)
 	fx.dstate["w2_beams"] = keep
 
 
 static func spawn_w2_muzzle_petals(fx, p: Vector3, dir: Vector3, t: float, col: Color, size: float,
-		life: float, heavy := false) -> void:
+		life: float, heavy := false, beam := {}) -> void:
 	if fx.quality == "low" or fx.reduce_flashing:
 		return
 	var director = fx.get("director")
@@ -5005,6 +5065,7 @@ static func spawn_w2_muzzle_petals(fx, p: Vector3, dir: Vector3, t: float, col: 
 	if petal_mesh == null:
 		return
 	var seed_val := float(posmod(hash(Vector4(p.x, p.y, p.z, t)), 4096)) / 4096.0
+	var offset := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(dir)
 	fx.later(t, func l_w2_petals() -> void:
 		var pool: Array = fx.dstate.get_or_add("w2_petal_pool", [])
 		var mi: MeshInstance3D = null
@@ -5031,7 +5092,7 @@ static func spawn_w2_muzzle_petals(fx, p: Vector3, dir: Vector3, t: float, col: 
 		mi.extra_cull_margin = sc * 3.0
 		mi.visible = true
 		var petals: Array = fx.dstate.get_or_add("w2_petals", [])
-		petals.append({"mi": mi, "t1": t + life + 0.05})
+		petals.append({"mi": mi, "t1": t + life + 0.05, "pose": beam, "offset": offset, "roll": seed_val * TAU, "scale": sc})
 	)
 
 
@@ -5052,13 +5113,18 @@ static func _update_w2_petals(fx) -> void:
 			else:
 				mi.queue_free()
 			continue
+		var pose: Dictionary = entry["pose"]
+		if not pose.is_empty():
+			var axis: Vector3 = pose["dir"]
+			mi.global_transform = Transform3D(_w2_basis(axis, entry["roll"]).scaled_local(Vector3.ONE * float(entry["scale"])),
+				pose["from"] + axis * float(entry["offset"]))
 		keep.append(entry)
 	fx.dstate["w2_petals"] = keep
 
 
 static func _spawn_w2_round(fx, lk: String, faction: String, from: Vector3, vel: Vector3, t0: float,
 		flight: float, contact_at: float, k: float, shooter = null, muzzle_r := 0.0) -> void:
-	if fx.quality == "low":
+	if fx.quality == "low" or not LAYERS.on("body"):
 		return
 	var filename := w2_round_file(lk, faction)
 	if filename.is_empty():

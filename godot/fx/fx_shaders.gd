@@ -1504,10 +1504,12 @@ void vertex() {
 		}
 		float bw = 1.0;
 		float pixel_unit = frame_world(1.0, max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01), PROJECTION_MATRIX, VIEWPORT_SIZE.y);
+		// Project the capped physical diameter before padding the quad.
+		float diameter_px = w / max(pixel_unit, 0.00001);
 		w = max(w, max(px_world(rf, max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01), PROJECTION_MATRIX), pixel_unit * rf));
 		vPixels = w / max(pixel_unit, 0.00001);
 		wp += side * VERTEX.y * w;
-		vInfo2 = vec2(L, w);
+		vInfo2 = vec2(L, diameter_px);
 		POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(wp, 1.0));
 		vSide = VERTEX.y * 2.0;
 		vCol = vec4(a2.rgb, a2.a * gate * bw);
@@ -1619,9 +1621,12 @@ void fragment() {
 		float edge_s = clamp(0.20 / max(vInfo2.x, 0.5), 0.001, 0.015);
 		float anchor = smoothstep(0.0, edge_s, s) * (1.0 - smoothstep(1.0 - edge_s, 1.0, s));
 		float cover;
-		float beam_y = vSide * vPixels * 0.5 / fr;
+		float across = vSide * vPixels / max(vInfo2.y, 0.00001);
+		float aperture = 1.0 - smoothstep(0.85, 1.0, abs(across));
+		// Fit the authored detail inside narrow bores without enlarging wide cores.
+		float beam_y = across * max(vInfo2.y / fr, 12.0) * 0.5;
 		vec3 layers = beam_layers(k, s, beam_y, age, seed, cover);
-		float power = fade * anchor * vCol.a;
+		float power = fade * anchor * vCol.a * aperture;
 		ALBEDO = clamp(layers * power * fx_gain, 0.0, 512.0);
 		ALPHA = clamp(cover * power, 0.0, 0.94);
 	} else {
@@ -4424,6 +4429,7 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float gate = 1.0;
+uniform sampler2D w2_flow : repeat_enable, filter_linear_mipmap;
 varying vec4 vTrace;
 varying vec4 vTint;
 varying vec3 vShape;
@@ -4480,7 +4486,12 @@ void fragment() {
 	float yw = y / 3.4;
 	float wake = exp(-(yw * yw)) * rear * exp(-lag * 3.0) * passed;
 	wake *= 1.0 - smoothstep(0.45, 0.70, end_age);
-	float ions = 0.7 + 0.3 * sin(s * 85.0 - age * 5.0);
+	// Authored filaments and wake, also used when mesh rounds are disabled.
+	vec4 flow = texture(w2_flow, vec2(muzzle_px * 0.016 - age * 1.8, 0.5 + y * 0.06));
+	streak *= clamp(flow.r * 1.6, 0.0, 1.0);
+	head *= clamp(flow.r + flow.a, 0.0, 1.0);
+	wake *= flow.b;
+	float ions = flow.g;
 	vec3 violet = vTint.rgb;
 	vec3 colour = violet * (streak * 3.0 + wake * ions * 0.18);
 	colour += vec3(0.92, 0.86, 1.0) * (head * 5.5 + streak * 1.3);

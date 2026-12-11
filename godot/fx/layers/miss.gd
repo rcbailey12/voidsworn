@@ -36,6 +36,9 @@ static func carry(fx, W, lk: String, tg: Dictionary, from: Vector3, Tg, hd: Dict
 	if k.is_empty():
 		return
 	var pass_point: Vector3 = tg["pass"]
+	if bool(tg.get("burst", false)):
+		tg["p"] = pass_point
+		return
 	var path := (pass_point - from).normalized()
 	if path.is_zero_approx():
 		return
@@ -51,14 +54,14 @@ static func carry(fx, W, lk: String, tg: Dictionary, from: Vector3, Tg, hd: Dict
 
 # After the flight: how the carried miss ends. Returns the end time, or -1.0 for fx_weapons' own bolt fade.
 static func finish(fx, W, lk: String, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, k: float) -> float:
+	if bool(tg.get("burst", false)) and lk in ORDNANCE and tg.has("pass"):
+		_log(fx, {"lk": lk, "how": "burst_left_to_rules", "pass": tg["pass"]})
+		return T
 	var how := str(tg.get("carried", ""))
 	if how == "beam":
 		return T   # the beam itself reaches the far end and fades there; no flare in empty space
 	if how != "ordnance":
 		return -1.0
-	if bool(tg.get("burst", false)):
-		_log(fx, {"lk": lk, "how": "burst_left_to_rules"})
-		return T   # the rules' Spread Pattern burst draws on the target (issue 3111); never a second burst here
 	var p: Vector3 = tg["p"]
 	var rung: float = float(W.ORDNANCE_RUNGS.get(lk, 1.0))
 	var weight: float = BOOK.size(fx, {})

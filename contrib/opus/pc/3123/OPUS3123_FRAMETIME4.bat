@@ -1,4 +1,5 @@
 @echo off
+rem PC_GPU_QUEUE=solo
 rem Issue 3123 run 5, TIMING ONLY. Replaces OPUS3123_FRAMETIME3.bat (never run): same timing rows on the head with the
 rem weapon layer atlas warm-up (3632d7b0 + 431bb5b5, the fix for R3's l_wgas hitches) and main 9a3a77d6 (effects director, PR 3508
 rem death-cut worker path; Artoo on PR 3153 at fb01bd14), plus the
@@ -39,9 +40,10 @@ rem ---- FILL 2: the GPU label every claim carries (the issue number)
 set "LABEL=3123"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot pil"
-rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: neon/issue-3130 3b13c277 (3130 W2 weapons + 3123 layered weapon default, miss carry, balanced atlas warm-up). PIN_OLD: origin/main df33373c.
-set "PIN_NEW=3b13c277c5ccf5a0a8fc34571c8bdf48e6137de8"
-set "PIN_OLD=df33373cbafe1f2a008241cbe9706561c67ac122"
+rem Set PIN_NEW to the reviewed PR head before queueing. Default is the tested implementation commit.
+rem PIN_OLD is origin/main at the W2 audit fix.
+if not defined PIN_NEW set "PIN_NEW=c4bc489cebd8167a646b7760fcf2339a55432000"
+set "PIN_OLD=bee3db9bca821419e272e4385a94841d9e476d3c"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
 set "OJ_SLOTS=1"

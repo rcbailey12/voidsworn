@@ -46,12 +46,26 @@ func _miss(kind: String, weapon_id: String, extra := {}) -> Array:
 	_ship(fx, "T", Vector3(0, 0, 0), "hegemony")
 	var opts := {"weapon_id": weapon_id, "shots": [false, false], "hits": []}
 	opts.merge(extra, true)
+	fx.spr_kinds = {}
 	var r: Dictionary = fx.volley("A", kind, "T", opts)
-	var end: float = float(r.get("end", fx.now + 6.0)) if r.has("end") else fx.now + 6.0
+	if extra.get("burst", false):
+		var rows: Array = fx.dstate.get("miss_log", []).filter(func(e): return e["how"] == "burst_left_to_rules")
+		var projectiles: Array = fx.dstate.get("proj", [])
+		var per_shot := 4 if weapon_id == "htorp" else 1
+		var locked := rows.size() == 2 and projectiles.size() == 2 * per_shot
+		if locked:
+			for i in projectiles.size():
+				var pass_point: Vector3 = rows[floori(float(i) / per_shot)]["pass"]
+				locked = locked and (projectiles[i]["c"] as Vector3).is_equal_approx(pass_point)
+		_check(locked, "%s Spread Pattern ends every projectile at its pass point" % weapon_id)
 	var t := 0.0
 	while t < 8.0:
 		fx.step(1.0 / 30.0)
 		t += 1.0 / 30.0
+	if kind == "lance":
+		# Two shots, each with just one muzzle flare and one muzzle cooldown.
+		_check(fx.spr_kinds.get(13, 0) == 2 and fx.spr_kinds.get(18, 0) == 2,
+			"carried beams add zero contact flares or afterglows beyond the two muzzle pairs (%s)" % str(fx.spr_kinds))
 	var log: Array = (fx.dstate.get("miss_log", []) as Array).duplicate(true)
 	fx.release()
 	fx.queue_free()

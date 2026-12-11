@@ -2932,10 +2932,10 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 		var weapon_skin: bool = k >= 0 and turrets[k].get("fitted_weapon", false)
 		if fitted and (not weapon_skin or k not in flex_mounts):
 			continue
-		if (fitted or weapon_skin) and slot >= 0 and not matches_slot:
-			continue  # do not borrow a different socket, including a fixed lance with the same weapon id
-		if weapon_skin and not (ws or matches_slot):
-			continue  # never borrow a fitted weapon skin (flex sac / iris) for an unrelated weapon id
+		# A fixed iris, flank sac or fitted socket belongs only to its authored weapon.
+		if weapon_skin or k in flank_sacs or pt.has("iris"):
+			if not ws or (slot >= 0 and not matches_slot):
+				continue
 		if not flank_sacs.is_empty() and pt_weapon == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
 			continue  # refuse obsolete deck points on earlier versions of this rig
 		if not (ws or matches_slot or matches_family) or not _bears(pt, target_local, d):
