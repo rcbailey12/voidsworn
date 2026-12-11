@@ -583,7 +583,25 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	_check(port_err < 1e-4 and absf(stbd_sep - port_sep) > 0.01,
 		"Distinct r=0.20 port vs r=0.22 stbd pods keep exact separate modeled mouth spacing (port_err=%.6f, port_sep=%.4f, stbd_sep=%.4f)"
 		% [port_err, port_sep, stbd_sep])
-	# Recoil path (fx_ship._rcs -> _emit_sunward_recoil_rcs): attach FX ship to sv and trigger recoil RCS on hp_rcs_1.
+	# Also verify stern modeled twin-bore pods on the 4-block fixture (both movement-turn and recoil fire strictly from exact stern mouths).
+	var hp_rcs_2 := sv.hull.find_child("hp_rcs_2", true, false) as Node3D
+	var hp_rcs_3 := sv.hull.find_child("hp_rcs_3", true, false) as Node3D
+	var want_stern_port_0: Vector3 = hp_rcs_2.global_transform * Vector3(-v16_out, -v16_sep, 0.0)
+	var want_stern_port_1: Vector3 = hp_rcs_2.global_transform * Vector3(-v16_out, v16_sep, 0.0)
+	var want_stern_stbd_0: Vector3 = hp_rcs_3.global_transform * Vector3(v17_out, -v17_sep, 0.003)
+	var want_stern_stbd_1: Vector3 = hp_rcs_3.global_transform * Vector3(v17_out, v17_sep, 0.003)
+	sv._puff(sv._jet_aim_in_view(Vector3(-sv.L * 0.4, 0.2, -sv.half_w)), Vector3(0, 0, -1), 1.0, Vector3(0, 0, -1))
+	var sp_worlds: Array = sv.last_puff_rcs.get("bore_worlds", [])
+	var sp_err: float = maxf((sp_worlds[0] as Vector3).distance_to(want_stern_port_0), (sp_worlds[1] as Vector3).distance_to(want_stern_port_1)) if sp_worlds.size() == 2 else 999.0
+	sv._puff(sv._jet_aim_in_view(Vector3(-sv.L * 0.4, 0.2, sv.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
+	var ss_worlds: Array = sv.last_puff_rcs.get("bore_worlds", [])
+	var ss_err: float = maxf((ss_worlds[0] as Vector3).distance_to(want_stern_stbd_0), (ss_worlds[1] as Vector3).distance_to(want_stern_stbd_1)) if ss_worlds.size() == 2 else 999.0
+	_check(bool(sv.last_puff_rcs.get("from_mouths", false)) and str(sv.last_puff_rcs.get("src", "")) == "hp"
+		and sp_err < 1e-4 and ss_err < 1e-4 and sv.puff_fallback_count == 0
+		and int(sv.attach.attach_counts.get("rcs", {}).get("ray", 0)) == 0,
+		"4-block fresh export stern turn jets fire strictly from exact exported stern mouths (sp_err=%.6f, ss_err=%.6f, fallback=%d, ray=%d)"
+		% [sp_err, ss_err, sv.puff_fallback_count, int(sv.attach.attach_counts.get("rcs", {}).get("ray", 0))])
+	# Recoil path (fx_ship._rcs -> _emit_sunward_recoil_rcs): attach FX ship to sv and trigger recoil RCS on bow + stern pods.
 	var mesh_list: Array = []
 	for m in sv.meshes:
 		mesh_list.append(m)
@@ -605,14 +623,89 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 		and rec_err0 < 1e-4 and rec_err1 < 1e-4,
 		"Recoil RCS (_emit_sunward_recoil_rcs) spawns jets at exact exported twin mouths (err=%.6f/%.6f)"
 		% [rec_err0, rec_err1])
-	# Also verify full fs._rcs(fx) path selects modeled twin-bore mouths automatically (zero guessed fallback).
-	fs._rv.x = 0.08
+	# Also verify full fs._rcs(fx) across yaw + slide recoil uses exported bow & stern mouths with zero ray/fallback leaks.
+	fs._rv = Vector3(0.08, 0.08, 0.0)
+	fs._pv = Vector3(0.0, 0.0, 2.0)
 	fs._rcs_next = -1.0
 	fs._rcs(fx)
-	_check(bool(fs.last_recoil_rcs.get("from_mouths", false)) and fs._recoil_jets.size() == 6,
-		"Full fx_ship._rcs(fx) routes recoil bursts through exported hp_rcs_* twin mouths (jets=%d)"
-		% fs._recoil_jets.size())
+	fs._rv = Vector3(-0.08, -0.08, 0.0)
+	fs._pv = Vector3(0.0, 0.0, -2.0)
+	fs._rcs_next = -1.0
+	fs._rcs(fx)
+	_check(bool(fs.last_recoil_rcs.get("from_mouths", false)) and fs.recoil_rcs_fallback_count == 0
+		and int(fs.hull.attach_counts.get("rcs", {}).get("ray", 0)) == 0 and fs._recoil_jets.size() == 10,
+		"Full 4-block fx_ship._rcs(fx) routes bow and stern recoil strictly through exported hp_rcs_* mouths (jets=%d, fallback=%d, ray=%d)"
+		% [fs._recoil_jets.size(), fs.recoil_rcs_fallback_count, int(fs.hull.attach_counts.get("rcs", {}).get("ray", 0))])
 	fx.remove_ship("v16_mouths_fx")
+
+	# Codex Run 3 Blocker: 2-forward-block-only fresh export (V17's earlier 2-bow-only layout) must NEVER fire guessed
+	# bare-plating (from_mouths=false / source=ray) jets on turns or yaw/slide recoil when stern blocks are absent.
+	const BOW_ONLY_FIXTURE := "res://fx/test/fixtures/thruster_3140_bow_only_hull.tscn"
+	var b_root := Node3D.new()
+	b_root.name = "V17_37_BowOnlyFixture"
+	var b_mesh := MeshInstance3D.new()
+	b_mesh.mesh = m_box
+	b_root.add_child(b_mesh)
+	b_mesh.owner = b_root
+	var b_core := Node3D.new()
+	b_core.name = "hp_core"
+	b_root.add_child(b_core)
+	b_core.owner = b_root
+	for rs in rcs_mouth_specs.slice(0, 2):
+		var rcs_hp := Node3D.new()
+		rcs_hp.name = str(rs[0])
+		rcs_hp.position = rs[1]
+		rcs_hp.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+		rcs_hp.set_meta("extras", {"kind": "rcs", "side": str(rs[2]), "mouths": rs[3], "mouth_dir": rs[4], "radius": float(rs[5])})
+		b_root.add_child(rcs_hp)
+		rcs_hp.owner = b_root
+	var b_scene := PackedScene.new()
+	b_scene.pack(b_root)
+	b_root.free()
+	b_scene.take_over_path(BOW_ONLY_FIXTURE)
+	var prev_manifest2 = SV._manifest
+	SV._manifest = {"ships": {"V17_37": {"res": BOW_ONLY_FIXTURE}}}
+	var sv_bow := SV.new()
+	world.add_child(sv_bow)
+	sv_bow.set_process(false)
+	sv_bow.setup({"id": "v17_bow_only", "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+	SV._manifest = prev_manifest2
+	# Run both positive and negative couple turns plus lateral/aft pushes on the 2-bow-only fresh export.
+	sv_bow._couple_puffs(1.0, 1.0)
+	sv_bow._couple_puffs(-1.0, 1.0)
+	sv_bow._side_puffs(1.0, 1.0)
+	sv_bow._aft_puffs(1.0)
+	var stern_probe := sv_bow.jet_bore_origins(sv_bow._jet_aim_in_view(Vector3(-sv_bow.L * 0.4, 0.2, sv_bow.half_w)), Vector3(0, 0, 1))
+	var bow_rcs_counts: Dictionary = sv_bow.attach.attach_counts.get("rcs", {}) if sv_bow.attach != null else {}
+	_check(sv_bow.attach != null and sv_bow.attach.rcs_mouths_authored
+		and sv_bow.puff_emitted_count > 0 and sv_bow.puff_fallback_count == 0
+		and bool(sv_bow.last_puff_rcs.get("from_mouths", false))
+		and int(bow_rcs_counts.get("ray", 0)) == 0 and int(bow_rcs_counts.get("skip", 0)) >= 4
+		and stern_probe.is_empty(),
+		"2-bow-only fresh export emits zero bare-plating/guessed turn jets (emitted=%d, fallback=%d, ray=%d, skip=%d)"
+		% [sv_bow.puff_emitted_count, sv_bow.puff_fallback_count, int(bow_rcs_counts.get("ray", 0)), int(bow_rcs_counts.get("skip", 0))])
+	var bow_meshes: Array = []
+	for m in sv_bow.meshes:
+		bow_meshes.append(m)
+	fx.add_ship("v17_bow_only_fx", sv_bow, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+		"meshes": bow_meshes, "cut_on_arrival": false})
+	var fs_bow = fx.ships["v17_bow_only_fx"]
+	# Drive yaw + slide recoil that requests aft corners as well as bow corners.
+	for spin_v in [Vector3(0.0, 0.12, 0.0), Vector3(0.0, -0.12, 0.0), Vector3(0.08, 0.0, 0.0)]:
+		for slide_v in [Vector3(0.0, 0.0, 2.5), Vector3(0.0, 0.0, -2.5)]:
+			fs_bow._rv = spin_v
+			fs_bow._pv = slide_v
+			fs_bow._rcs_next = -1.0
+			fs_bow._rcs(fx)
+	var fs_bow_counts: Dictionary = fs_bow.hull.attach_counts.get("rcs", {})
+	_check(fs_bow.hull.rcs_mouths_authored and fs_bow.recoil_rcs_count > 0
+		and fs_bow.recoil_rcs_fallback_count == 0
+		and bool(fs_bow.last_recoil_rcs.get("from_mouths", false))
+		and int(fs_bow_counts.get("ray", 0)) == 0,
+		"2-bow-only fresh export recoil emits strictly from modeled bow mouths with zero bare-plating rays (events=%d, fallback=%d, ray=%d)"
+		% [fs_bow.recoil_rcs_count, fs_bow.recoil_rcs_fallback_count, int(fs_bow_counts.get("ray", 0))])
+	fx.remove_ship("v17_bow_only_fx")
+	sv_bow.free()
 
 	# Codex Run 2 Blocker #2: parked Sunward campaign-map nozzle glows stay locked to hp_eng* across 60+ bobbing frames.
 	sv.fx_engines = false

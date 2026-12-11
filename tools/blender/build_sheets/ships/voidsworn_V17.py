@@ -101,7 +101,8 @@ def build(K):
     armour.append(('lower_belt', belly, (2, 3, 4, 5), {}))
     ship.engine_bank(1.53, 1.45, 1.24, -0.10)
     ship.fittings(20, 82, (14, 20, 25, 33, 40, 54, 67, 81, 90), (33, 81),
-                  ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)))
+                  ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)),
+                  rcs_aft_station=76)
 
     K.armour('Gallery belt', 0.32, 'Continuous gun wall and keyed lips, chamfered into the bow cheeks.')
     ship.inside_rooms(

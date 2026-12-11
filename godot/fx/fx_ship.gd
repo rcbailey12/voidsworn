@@ -71,6 +71,7 @@ var _sick_throttle_written := -1.0
 var _sunward_nozzle_layout: Array = []   # issue 3140: built throat/plume offsets and widths for verification
 var _recoil_jets: Array = []             # issue 3140: unified twin-bore recoil RCS jets stepped on the effect clock
 var recoil_rcs_count := 0
+var recoil_rcs_fallback_count := 0
 var last_recoil_rcs: Dictionary = {}
 # Issue 1587: with the engine section at stage 3+, one nozzle (sick_nozzle) is built into its own batches so it can gutter
 # on its own: a shorter plume with gaps, and a cough of smoke as the ship starts to move.
@@ -2203,17 +2204,22 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 			emit_local_d = mdir.normalized()
 	var emit_world_d: Vector3 = dir_world(emit_local_d) if (is_instance_valid(root) and root.is_inside_tree()) else world_d
 	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec("voidsworn", hull.L, strength, true, 0.0, 0.0, false, 1.0)
-	var bore_origins: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_origins(hit, emit_local_d, hull.L)
+	var allow_fallback: bool = not bool(hull.rcs_mouths_authored)
+	var bore_origins: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_origins(hit, emit_local_d, hull.L, allow_fallback)
+	if bore_origins.is_empty():
+		return
 	var bore_offsets: Array[Vector3] = []
 	for origin in bore_origins:
 		bore_offsets.append(origin - local_p)
 	var seed_val: float = fx.rng.randf()
 	recoil_rcs_count += 1
+	if not hit.has("mouths"):
+		recoil_rcs_fallback_count += 1
 	last_recoil_rcs = {
 		"p": local_p, "d": emit_local_d, "len": float(spec["len"]), "w_root": float(spec["w_root"]),
 		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
 		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
-		"from_mouths": hit.has("mouths"),
+		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")),
 		"authored_gas": float(spec["authored_gas"]), "shader": "SH.RCS_JET",
 	}
 	if dead or gone or not is_instance_valid(root):

@@ -93,7 +93,8 @@ def build(K):
     plating.append(('flattened_belly_step', belly, (1, 2, 3, 4, 5), dict(unit=0.58, accent_mat=None)))
     ship.engine_bank(1.26, 1.20, 1.02, -0.13)
     ship.fittings(18, 76, (13, 22, 30, 34, 66, 78, 89), (34, 66),
-                  ((23, 1.03), (42, 0.68), (88, 0.70)), ((74, 1.41), (84, 1.41)))
+                  ((23, 1.03), (42, 0.68), (88, 0.70)), ((74, 1.41), (84, 1.41)),
+                  rcs_aft_station=90)
 
     K.armour('Bay jambs', 0.26, 'Stepped flight gallery framing seated on the shell loft.')
     ship.inside_rooms(

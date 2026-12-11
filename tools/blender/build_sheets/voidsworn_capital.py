@@ -207,7 +207,7 @@ class Capital:
                                  (self.x(station), side * y, z), (0, side, 0), (0, 0, 1), 'command',
                                  'Worked-iron command slits', 'slit', 'designed', 'Inset flight or gun control windows.')
 
-    def fittings(self, rcs_station, board_station, lamp_stations, lit_stations, hatches, vents):
+    def fittings(self, rcs_station, board_station, lamp_stations, lit_stations, hatches, vents, rcs_aft_station=None):
         K = self.K
         for side, suffix, side_name in ((1, 'P', 'port'), (-1, 'S', 'stbd')):
             p, n = self.face(rcs_station, side, 6, 0.46)
@@ -216,6 +216,11 @@ class Capital:
             tf = K.thruster('RCS' + suffix, p + n * 0.028, direction, r=0.22, inv='rcs')
             K.point('rcs', 'hp_rcs_' + suffix, p, side=side_name, dir=direction,
                     mouths=tf.get('mouths'), mouth_dir=tf.get('mouth_dir'), radius=tf.get('bore_radius'))
+            if rcs_aft_station is not None:
+                ap, an = self.face(rcs_aft_station, side, 6, 0.46)
+                atf = K.thruster('RCSA' + suffix, ap + an * 0.028, an, r=0.22, inv='rcs')
+                K.point('rcs', 'hp_rcs_aft_' + suffix, ap, side=side_name, dir=an,
+                        mouths=atf.get('mouths'), mouth_dir=atf.get('mouth_dir'), radius=atf.get('bore_radius'))
             p, n = self.face(board_station, side, 4, 0.53)
             collar = K.cyl('board_collar_' + suffix, p - n * 0.08, p + n * 0.046,
                            0.24, 'siron2', r1=0.217, n=16, grp='hull')

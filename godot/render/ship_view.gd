@@ -1541,6 +1541,8 @@ var _idle_time := 0.0
 var _bob_time := 0.0
 var puffs: Array = []
 var last_puff_rcs: Dictionary = {}
+var puff_emitted_count := 0
+var puff_fallback_count := 0
 var _thrust_spark_sink := Callable()
 
 
@@ -3411,12 +3413,16 @@ func jet_bore_origins(aim: Vector3, out: Vector3, dir := Vector3.ZERO) -> Array[
 	var hit := _jet_analysed_hit(aim, out)
 	if hit.is_empty():
 		return []
+	var a = _attach_hull()
+	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
 	var emit_dir := (dir if dir != Vector3.ZERO else out)
 	var origins: Array[Vector3] = []
 	if fac == "voidsworn":
-		origins = sunward_rcs_bore_origins(hit, emit_dir, L)
+		origins = sunward_rcs_bore_origins(hit, emit_dir, L, allow_fallback)
 	else:
 		origins.append(hit["p"] as Vector3)
+	if origins.is_empty():
+		return []
 	var motion := _jet_motion()
 	var live: Array[Vector3] = []
 	for origin in origins:
@@ -3480,8 +3486,10 @@ static func sunward_rcs_bore_offsets(out_local: Vector3, hull_len: float) -> Arr
 
 
 # Issue 3140: shared physical RCS bore origin resolver for movement (_puff) and recoil (fx_ship._emit_sunward_recoil_rcs).
-# Consumes exact Blender-exported hp_rcs_* extras.mouths when present; falls back to sunward_rcs_bore_offsets for older GLBs.
-static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_len: float) -> Array[Vector3]:
+# Consumes exact Blender-exported hp_rcs_* extras.mouths when present; falls back to sunward_rcs_bore_offsets ONLY when
+# allow_legacy_fallback is true (pre-export GLBs lacking extras.mouths). Fresh exports never guess bare-plating offsets.
+static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_len: float,
+		allow_legacy_fallback := true) -> Array[Vector3]:
 	var raw_mouths: Variant = hit.get("mouths")
 	if raw_mouths is Array and not (raw_mouths as Array).is_empty():
 		var origins: Array[Vector3] = []
@@ -3490,6 +3498,8 @@ static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_l
 				origins.append(raw_m as Vector3)
 		if not origins.is_empty():
 			return origins
+	if not allow_legacy_fallback:
+		return []
 	var base_p: Vector3 = hit.get("p", Vector3.ZERO) as Vector3
 	var offsets := sunward_rcs_bore_offsets(out_local, hull_len)
 	var fallback: Array[Vector3] = []
@@ -3581,17 +3591,24 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 		if mdir.length() > 1e-5 and mdir.normalized().dot(emit_dir) > 0.25:
 			emit_dir = mdir.normalized()
 	var motion := _jet_motion()
+	var a = _attach_hull()
+	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
 	var bore_origins: Array[Vector3] = []
 	if fac == "voidsworn":
-		bore_origins = sunward_rcs_bore_origins(hit, emit_dir, L)
+		bore_origins = sunward_rcs_bore_origins(hit, emit_dir, L, allow_fallback)
 	else:
 		bore_origins.append(nozzle)
+	if bore_origins.is_empty():
+		return
 	var bore_worlds: Array[Vector3] = []
 	for origin in bore_origins:
 		bore_worlds.append(to_global(motion * origin) if is_inside_tree() else (motion * origin))
+	puff_emitted_count += 1
+	if fac == "voidsworn" and not hit.has("mouths"):
+		puff_fallback_count += 1
 	last_puff_rcs = {
 		"p": nozzle, "bore_origins": bore_origins, "bore_worlds": bore_worlds,
-		"from_mouths": hit.has("mouths"), "dir": emit_dir,
+		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")), "dir": emit_dir,
 	}
 	if DisplayServer.get_name() == "headless":
 		return

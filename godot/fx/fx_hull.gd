@@ -63,6 +63,7 @@ var cache_geometry := false         # FxShip opts in. Standalone analysers do no
 var points := {}                   # point type -> Array of {name, p, n (+Y), f (-Z), i, and for guns slot, weapon, arc}
 var core := Vector3.ZERO           # hp_core; else the triangles' centre of volume (a load error, logged); see _find_core
 var core_authored := false
+var rcs_mouths_authored := false   # issue 3140: true when any hp_rcs_* carries modeled extras.mouths (fresh export)
 var attach_counts := {}            # point type -> {"hp", "ray", "centre", "skip"}: what every request was answered with
 var _attach_logged := {}
 var _gun_turn := {}                # per slot: the rotating first point (HARDPOINTS.md "When shots outnumber points" 2)
@@ -2476,6 +2477,7 @@ const HP_RE := {
 
 func _read_points(root: Node3D) -> void:
 	points = {}
+	rcs_mouths_authored = false
 	for k in HP_RE:
 		points[k] = []
 	var inv := root.global_transform.affine_inverse()
@@ -2547,6 +2549,7 @@ func _read_points(root: Node3D) -> void:
 								parsed_mouths.append(xf * (raw_m as Vector3))
 						if not parsed_mouths.is_empty():
 							row["mouths"] = parsed_mouths
+							rcs_mouths_authored = true
 					var raw_mdir: Variant = ex.get("mouth_dir")
 					if raw_mdir == null and n3.has_meta("mouth_dir"):
 						raw_mdir = n3.get_meta("mouth_dir")
@@ -2881,6 +2884,11 @@ func jet(near: Vector3, through: Vector3, out: Vector3) -> Dictionary:
 		if float(best.get("r", 0.0)) > 0.0:
 			hit["r"] = float(best["r"])
 		return hit
+	# Issue 3140: a fresh export carrying modeled hp_rcs_* mouths never falls back to a bare-plating surface ray
+	# when no modeled block sits at the requested end/side (legacy pre-export GLBs keep the surface-ray fallback).
+	if rcs_mouths_authored:
+		_took("rcs", "skip")
+		return {}
 	var h := surface(through, out)
 	if h.is_empty() and tm != null:
 		# a tower's spire or a ring's hole: the seen sample (a ray hit) nearest the aim whose plating faces the gas's way
