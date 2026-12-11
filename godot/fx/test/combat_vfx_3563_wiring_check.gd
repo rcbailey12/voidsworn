@@ -81,7 +81,8 @@ func _collect_combat_nodes(root_node: Node, out: Dictionary) -> void:
 		_collect_combat_nodes(child, out)
 
 
-func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dictionary, soft_flags: Dictionary, combat_borns := {}) -> void:
+func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dictionary, soft_flags: Dictionary,
+		combat_spans := {}, frame_counts := {}) -> void:
 	for child in root_node.get_children():
 		if child is MeshInstance3D and child.visible and not child.is_queued_for_deletion():
 			var sig := "%d:%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
@@ -89,13 +90,14 @@ func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dicti
 				var aid := String(child.get_meta("combat_vfx_asset"))
 				var bucket: Dictionary = combat_ids.get_or_add(aid, {})
 				bucket[sig] = true
+				frame_counts[aid] = int(frame_counts.get(aid, 0)) + 1
 				var m := child.material_override as ShaderMaterial
 				if m != null:
 					var sf: Variant = m.get_shader_parameter("soft_flash")
 					soft_flags[aid] = float(sf) if sf != null else -1.0
-					var bmap: Dictionary = combat_borns.get_or_add(aid, {})
-					if not bmap.has(sig):
-						bmap[sig] = float(m.get_shader_parameter("born"))
+					var smap: Dictionary = combat_spans.get_or_add(aid, {})
+					if not smap.has(sig):
+						smap[sig] = [float(m.get_shader_parameter("born")), float(m.get_shader_parameter("lifetime"))]
 			elif String(child.name).begins_with("fx_weapon_"):
 				var pk := String(child.get_meta("pic_key", ""))
 				var kind := pk.trim_prefix("wgas_add|").trim_prefix("wgas|")
@@ -103,7 +105,7 @@ func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dicti
 					kind = String(child.name).trim_prefix("fx_weapon_")
 				var lbucket: Dictionary = legacy_ids.get_or_add(kind, {})
 				lbucket[sig] = true
-		_sample_draw_ids(child, combat_ids, legacy_ids, soft_flags, combat_borns)
+		_sample_draw_ids(child, combat_ids, legacy_ids, soft_flags, combat_spans, frame_counts)
 
 
 func _count(map: Dictionary, key: String) -> int:
@@ -200,20 +202,24 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 		"chorus": _box_ship(world, fx, "chr_" + mode_label, "chorus", Vector3(12.0, 0.0, -72.0), false),
 	}
 
-	# Helper to step a short window and capture unique draw IDs + birth timestamps for one isolated event
+	# Helper to step a short window and capture unique draw IDs, [born, life] spans, and max concurrency
 	var run_event := func(trigger: Callable, steps := 45) -> Dictionary:
 		var cids := {}
 		var lids := {}
 		var sflags := {}
-		var borns := {}
+		var spans := {}
+		var max_conc := {}
 		trigger.call()
 		for _i in steps:
 			fx.step(0.02)
-			_sample_draw_ids(world, cids, lids, sflags, borns)
+			var fcounts := {}
+			_sample_draw_ids(world, cids, lids, sflags, spans, fcounts)
+			for aid in fcounts:
+				max_conc[aid] = maxi(int(max_conc.get(aid, 0)), int(fcounts[aid]))
 		# Advance past lifetimes so pooled nodes cleanly return before next event
 		for _j in 90:
 			fx.step(0.03)
-		return {"c": cids, "l": lids, "s": sflags, "b": borns}
+		return {"c": cids, "l": lids, "s": sflags, "spans": spans, "conc": max_conc}
 
 	# A. Default heavy muzzle (_muzzle_blast)
 	var r_muz_def: Dictionary = run_event.call(func() -> void:
@@ -256,24 +262,36 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	_check(c_eng == want_canon,
 		"[%s] energy plasma hit: canonical=%d (want %d)" % [mode_label, c_eng, want_canon])
 
-	# E. Shield impact (_shield_impact)
+	# E. Ordinary shield block (non-breaking -> 1 ripple, 0 shatter)
 	var r_sh: Dictionary = run_event.call(func() -> void:
 		var pt: Dictionary = tgt_sh.shield_point(tgt_sh.root.global_position + Vector3(-30.0, 1.0, 0.0))
-		WEAP._shield_impact(fx, "macro", 2, tgt_sh, pt, fx.now + 0.02, Vector3.RIGHT, 1.0, 0.0, false, false, false, false, Color.WHITE, 0.4, false))
+		WEAP._shield_impact(fx, "torp", 3, tgt_sh, pt, fx.now + 0.02, Vector3.RIGHT, 1.0, 0.0, true, false, false, false, Color.WHITE, 0.4, false))
 	var c_sh := _count(r_sh["c"], "shield_impact_ripple")
-	_check(c_sh == want_canon,
-		"[%s] shield impact ripple: canonical=%d (want %d)" % [mode_label, c_sh, want_canon])
+	var c_sh_brk := _count(r_sh["c"], "shield_break_shatter")
+	_check(c_sh == want_canon and c_sh_brk == 0,
+		"[%s] ordinary shield block: ripple=%d (want %d), shatter=%d (want 0)" % [mode_label, c_sh, want_canon, c_sh_brk])
 
-	# F. Full Meridian shield collapse (shield_break across 1.225 s close + knot -> 1 canonical, 0 lw_shield_break_hex)
+	# F. Full breaking-torpedo volley (impact beat + 1.225 s collapse beat together -> exactly 1 canonical shatter, 0 lw_shield_break_hex)
 	var r_brk: Dictionary = run_event.call(func() -> void:
-		var pt_brk: Dictionary = tgt_sh.shield_point(tgt_sh.root.global_position + Vector3(-30.0, 1.0, 0.0))
-		tgt_sh.shield_break(fx, 1, pt_brk["local"]), 105)
+		var res := fx.volley("att_" + mode_label, "torp", "sh_" + mode_label, {
+			"weapon_id": "torp",
+			"shots": [true],
+			"hits": [{"shield": 12, "hull": 0, "section": "mid", "crit": false}],
+			"break_k": 0,
+		})
+		var imps: Array = res.get("impacts", [])
+		var hpts: Array = res.get("hit_pts", [])
+		var imp_dt := float(imps[0]) if not imps.is_empty() else 1.2
+		var lp: Vector3 = hpts[0] if not hpts.is_empty() else Vector3.INF
+		fx.later(fx.now + imp_dt, func() -> void: tgt_sh.shield_break(fx, 1, lp)), 210)
+	var c_brk_rip := _count(r_brk["c"], "shield_impact_ripple")
 	var c_brk := _count(r_brk["c"], "shield_break_shatter")
 	var l_brk := _count(r_brk["l"], "lw_shield_break_hex")
-	_check(c_brk == want_canon and l_brk == 0,
-		"[%s] full Meridian shield collapse: canonical=%d (want %d), legacy_hex_alias=%d (want 0)" % [mode_label, c_brk, want_canon, l_brk])
+	_check(c_brk_rip == want_canon and c_brk == want_canon and l_brk == 0,
+		"[%s] breaking torpedo (impact + collapse beats): ripple=%d (want %d), shatter=%d (want %d), legacy_hex_alias=%d (want 0)" % [
+			mode_label, c_brk_rip, want_canon, c_brk, want_canon, l_brk])
 
-	# G. Live Sunward torpedo volley (hatch -> ignition -> flight -> impact: zero alias overlaps, non-overlapping canonical exhaust)
+	# G. Live Sunward torpedo volley (hatch -> ignition -> flight -> impact: zero alias overlaps, zero active lifetime overlap)
 	var r_torp: Dictionary = run_event.call(func() -> void:
 		fx.volley("att_" + mode_label, "torp", "tgt_" + mode_label, {
 			"weapon_id": "torp",
@@ -294,15 +312,18 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 			"[%s] live Sunward torpedo volley: canonical=%d (want 0), legacy_exhaust_aliases=%d (want 0)" % [
 				mode_label, c_torp, l_torp])
 	else:
-		var born_vals: Array = (r_torp["b"].get("wpn_trail_exhaust_plume", {}) as Dictionary).values()
-		born_vals.sort()
-		var min_gap := INF
-		for bi in range(1, born_vals.size()):
-			min_gap = minf(min_gap, float(born_vals[bi]) - float(born_vals[bi - 1]))
-		var spaced_ok := born_vals.size() >= 2 and min_gap >= 0.14
-		_check(c_torp >= 2 and l_torp == 0 and spaced_ok,
-			"[%s] live Sunward torpedo volley: canonical=%d (>=2), legacy_exhaust_aliases=%d (want 0), min_birth_gap=%.3fs (>=0.14s)" % [
-				mode_label, c_torp, l_torp, min_gap if min_gap < INF else 0.0])
+		var spans: Array = (r_torp["spans"].get("wpn_trail_exhaust_plume", {}) as Dictionary).values()
+		spans.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+		var min_margin := INF
+		for bi in range(1, spans.size()):
+			var prev_end := float(spans[bi - 1][0]) + float(spans[bi - 1][1])
+			var next_start := float(spans[bi][0])
+			min_margin = minf(min_margin, next_start - prev_end)
+		var max_c := int((r_torp["conc"] as Dictionary).get("wpn_trail_exhaust_plume", 0))
+		var no_overlap := spans.size() >= 2 and min_margin >= -1e-4 and max_c <= 1
+		_check(c_torp >= 2 and l_torp == 0 and no_overlap,
+			"[%s] live Sunward torpedo volley: canonical=%d (>=2), legacy_exhaust_aliases=%d (want 0), min_life_gap=%.3fs (>=0), max_concurrent=%d (<=1)" % [
+				mode_label, c_torp, l_torp, min_margin if min_margin < INF else -1.0, max_c])
 
 	# H. Heavy breach hit + crit on same contact dict (_big_hit + _crit -> dedup to exactly 1 breach plume)
 	var r_br: Dictionary = run_event.call(func() -> void:
@@ -350,6 +371,17 @@ func _run() -> void:
 	world.add_child(cam)
 	cam.look_at_from_position(Vector3(0.0, 95.0, 105.0), Vector3.ZERO)
 	cam.current = true
+
+	# Verify Low quality warmup skips loading/caching all 25 Stage 2 combat VFX textures
+	var fx_low := FX.new()
+	world.add_child(fx_low)
+	fx_low.manual = true
+	fx_low.setup({"camera": cam, "quality": "low", "shake": 0.0, "seed": 3563, "director": false})
+	await fx_low.warmup(cam, 0)
+	var low_cache: Dictionary = fx_low.dstate.get("combat_vfx_textures", {})
+	_check(low_cache.is_empty(), "low-quality warmup caches 0 Stage 2 combat VFX textures (got %d)" % low_cache.size())
+	fx_low.release()
+	fx_low.free()
 
 	HULL.reset_late()
 	var fx := FX.new()

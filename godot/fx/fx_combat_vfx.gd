@@ -407,11 +407,11 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 			mi.material_override = material(fx, asset_id)
 			mi.position = local_p
 			anchor.add_child(mi)
-			fx.later(at + life + 0.08, _retire_attached.bind(weakref(mi)))
+			fx.later(at + life + 0.02, _retire_attached.bind(weakref(mi)))
 		else:
 			mi = fx.picture("combat_vfx|" + asset_id, func() -> ShaderMaterial: return material(fx, asset_id), "fx_combat_" + asset_id)
 			mi.global_position = p
-			fx.later(at + life + 0.08, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+			fx.later(at + life + 0.02, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		mi.set_meta("combat_vfx_asset", asset_id)
 		mi.set_meta("combat_vfx_blend", blend_mode)
 		mi.set_meta("fx_picture_kind", "combat_vfx")
@@ -502,7 +502,8 @@ static func trail_exhaust(fx, p: Vector3, aft_dir: Vector3, at: float, k: float,
 		ignition := false, extent_override := -1.0) -> bool:
 	var rocket := lk == "rockets"
 	var size := extent_override if extent_override > 0.0 else (2.15 if ignition else 1.65) * (0.88 if rocket else 1.15) * k
-	var life := (0.42 if ignition else 0.28) * (0.92 if rocket else 1.0)
+	# Keep ignition lifetime cleanly finished before the first flight wake begins (zero active overlap).
+	var life := (0.17 if rocket else 0.19) if ignition else (0.20 if rocket else 0.22)
 	var power := 1.25 if ignition else 1.05
 	var op := 0.92 if rocket else 0.84
 	return draw(fx, "wpn_trail_exhaust_plume", p, aft_dir, at, size, life, col, power,

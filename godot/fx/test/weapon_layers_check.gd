@@ -275,7 +275,7 @@ func _live_wgas(fx: RecordFX, kind: String) -> MeshInstance3D:
 	return null
 
 
-func _live_combat(fx: RecordFX, asset_id: String, min_born := -INF, max_life := INF) -> MeshInstance3D:
+func _live_combat(fx: RecordFX, asset_id: String, min_born := -INF, min_life := 0.0) -> MeshInstance3D:
 	var best: MeshInstance3D = null
 	var best_born := INF
 	for node in fx.get_children():
@@ -284,7 +284,7 @@ func _live_combat(fx: RecordFX, asset_id: String, min_born := -INF, max_life := 
 			if mat != null:
 				var born := float(mat.get_shader_parameter("born"))
 				var life := float(mat.get_shader_parameter("lifetime"))
-				if born >= min_born and life <= max_life and born < best_born:
+				if born >= min_born and life >= min_life and born < best_born:
 					best_born = born
 					best = node
 	return best
@@ -335,8 +335,8 @@ func _wave_two() -> void:
 		_advance(fx, lerpf(float(shot["lt"]), ignition, 0.5))
 		_check(_live_wgas(fx, row[2]) == null and _live_combat(fx, "wpn_trail_exhaust_plume") == null and (tail == null or not tail.visible),
 			row[0] + " has no wake before ignition")
-		_advance(fx, ignition + (0.12 if is_star else 0.24))
-		var wake: MeshInstance3D = _live_wgas(fx, row[2]) if is_star else _live_combat(fx, "wpn_trail_exhaust_plume", ignition + 0.15, 0.30)
+		_advance(fx, ignition + (0.12 if is_star else 0.32))
+		var wake: MeshInstance3D = _live_wgas(fx, row[2]) if is_star else _live_combat(fx, "wpn_trail_exhaust_plume", ignition + 0.20, 0.195)
 		if not is_star:
 			_check(_live_wgas(fx, row[2]) == null, row[0] + " submits zero duplicate legacy " + row[2] + " alias")
 		var wake_mat := _bound(tail, row[2], fault) if is_star else _bound_combat(wake, "wpn_trail_exhaust_plume", fault)

@@ -3086,7 +3086,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 	mats.append_array(shared_core.warm_mats(self))
 	mats.append_array(shared_debris.warm_mats(self))
-	mats.append_array(combat_vfx.warm_mats(self))
+	if quality != "low":
+		mats.append_array(combat_vfx.warm_mats(self))
 	for lname in FX_LAYERS.LAYERS:
 		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)

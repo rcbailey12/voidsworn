@@ -6,9 +6,10 @@ const BODY := preload("res://fx/layers/body.gd")
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const KINDS := {"torp": "lw_trail_exhaust_torp", "rockets": "lw_trail_exhaust_rockets", "star": "lw_trail_wake_star"}
 const LIFE := 0.28
-const IGNITION_GAP_S := 0.16
-const TORP_STEP_S := 0.22
-const ROCKET_STEP_S := 0.20
+const TORP_IGNITION_GAP_S := 0.23
+const ROCKET_IGNITION_GAP_S := 0.21
+const TORP_STEP_S := 0.25
+const ROCKET_STEP_S := 0.23
 
 
 static func kind_for(look: String) -> String:
@@ -35,7 +36,8 @@ static func sample(fx, shot: Dictionary, at: Vector3, dir: Vector3, time: float)
 	var lk := String(shot.get("lk", ""))
 	if lk in ["torp", "rockets"]:
 		var t0 := float(shot.get("t0", 0.0))
-		if time < t0 + IGNITION_GAP_S - 1e-4:
+		var gap_s := TORP_IGNITION_GAP_S if lk == "torp" else ROCKET_IGNITION_GAP_S
+		if time < t0 + gap_s - 1e-4:
 			return
 		var step_s := TORP_STEP_S if lk == "torp" else ROCKET_STEP_S
 		if shot.has("combat_wake_last") and time - float(shot["combat_wake_last"]) < step_s - 1e-4:

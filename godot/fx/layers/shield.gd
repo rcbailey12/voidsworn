@@ -80,7 +80,7 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	if breaking:
 		break_sparks(fx, p, n, T, k, FXW._spark_faction(Tg), 16 if torp else 10, torp, core)
 		if torp:
-			break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28)
+			break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28, false)
 			fx.shake(T, 0.12, p)
 	fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
 		1.35 * rung if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
@@ -169,10 +169,14 @@ static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction
 
 
 # Authored Blender radial shatter ring replacing legacy shield distortion and straight-line knot sparks.
-static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 3.0, life := 0.24) -> void:
+# Set include_shatter=false on the initial breaking-torpedo impact cue so the collapse knot (fx_ship.gd)
+# remains the single canonical owner of COMBAT_VFX.shield_break().
+static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 3.0, life := 0.24,
+		include_shatter := true) -> void:
 	var power := 1.45 * (0.6 if fx.reduce_flashing else 1.0)
 	draw_emissive(fx, "lw_shield_break_ring", p + n * 0.14 * k, n, T, size, life, col, power, Vector3.ZERO, 0.9, 0.0, 5.0)
-	COMBAT_VFX.shield_break(fx, p, n, T, k, col, size, maxf(life, 0.52))
+	if include_shatter:
+		COMBAT_VFX.shield_break(fx, p, n, T, k, col, size, maxf(life, 0.52))
 
 
 # Stage 2 (Issue 3563): break_shock owns the single canonical shield_break_shatter burst on collapse.

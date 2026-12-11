@@ -2192,7 +2192,7 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 				smoke_vel, 0.8, 0.0, 0.0, 13.0)
 			if fx.quality != "low":
 				var t0_rk := float(p.get("t0", 0.0))
-				if tt >= t0_rk + 0.16 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.20 - 1e-4):
+				if tt >= t0_rk + 0.21 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.23 - 1e-4):
 					p["combat_wake_last"] = tt
 					COMBAT_VFX.trail_exhaust(fx, tail, -d, tt, k, eng, lk, false)
 			continue
@@ -2210,7 +2210,7 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			eng, 0.5, 0.0, drift, 0.12)
 		if lk == "torp" and fx.quality != "low":
 			var t0_tp := float(p.get("t0", 0.0))
-			if tt >= t0_tp + 0.16 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.22 - 1e-4):
+			if tt >= t0_tp + 0.23 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.25 - 1e-4):
 				p["combat_wake_last"] = tt
 				COMBAT_VFX.trail_exhaust(fx, puff, -d, tt, size, eng, lk, false)
 		if fx.quality == "max":
@@ -2226,9 +2226,9 @@ static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
 	if fx.quality == "low":
 		return
 	var t0 := float(p.get("t0", 0.0))
-	if fx.now < t0 + 0.16 - 1e-4:
+	if fx.now < t0 + 0.23 - 1e-4:
 		return
-	var step_s := 0.22
+	var step_s := 0.25
 	if p.has("combat_wake_last") and fx.now - float(p["combat_wake_last"]) < step_s - 1e-4:
 		return
 	p["combat_wake_last"] = fx.now
@@ -3991,7 +3991,7 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 				_refresh_surface_contact(Tg, tg)
 				_shield_crackle(fx, tg["p"], tg["n"], at, k, core, 32.0, 3, false))
 	if torp and bool(tg.get("breaking", false)):
-		load("res://fx/layers/shield.gd").break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28)
+		load("res://fx/layers/shield.gd").break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28, false)
 		fx.shake(T, 0.12, p)
 	fx.light(p+n*2.0*k,T,0.3 if not beam else sustain+0.2,HULL_LIGHT,core,0 if not beam else 1, TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
 
