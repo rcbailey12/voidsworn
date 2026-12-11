@@ -49,6 +49,7 @@ CONTRAST_PILOT = dict(
     metal_bounds={
         'soot': (.02, .10), 'rust': (.02, .10), 'blood': (.02, .10),
         'iron': (.80, .95), 'slit_frame': (.80, .95),
+        'brass_strap': (.82, .94), 'iron_weld': (.84, .96),
     },
     seam_relief_boost=1.20,
     seam_dark_boost=1.06,
@@ -187,13 +188,20 @@ ZONES = dict(
     iron_edge=dict(base='iron', rust=.45, metal=.90, rough=.34, wear=1.3, scuff=1.0, handling_wear=.35),
     # the salvaged slits' framed housings (plating.py, issue 2409): oily iron like the plates under them
     slit_frame=dict(base='iron', rust=.35, metal=.86, rough=.38, wear=1.0, rivets=0),
+    # Issue 2916 R2 (Ashfall 3D trim pilot): scorched oxidized salvage brass straps and heavy hammered iron weld/bolt hardware.
+    # Strictly oil-darkened industrial bronze/brass (never clean ceremonial gold) and bare-crested weld iron.
+    brass_strap=dict(rust=.28, grime=.70, metal=.90, rough=.36, wear=1.15, scuff=.75, rivets=0, handling_wear=.45),
+    iron_weld=dict(rust=.32, grime=.58, metal=.92, rough=.30, wear=1.35, scuff=.90, rivets=0, handling_wear=.50),
 )
 _BASE = dict(soot='soot', soot2='soot2', iron='iron', rust='rust', blood='blood', pale='pale', violet='violet', lilac='lilac', steel='steel',
-             dark='grime', dish='bare', warhead='rust', brass='bare', iron_bay='iron', iron_edge='iron', bell='steel', slit_frame='iron')
+             dark='grime', dish='bare', warhead='rust', brass='bare', iron_bay='iron', iron_edge='iron', bell='steel', slit_frame='iron',
+             brass_strap='bare', iron_weld='bare')
 for _k, _z in ZONES.items():
     _lo, _hi = pair(_BASE[_k])
     if _k == 'dish': _lo, _hi = lin((70, 66, 64)), lin((120, 112, 108))
     if _k == 'brass': _lo, _hi = lin((70, 52, 26)), lin((120, 92, 46))
+    if _k == 'brass_strap': _lo, _hi = lin((68, 46, 20)), lin((138, 94, 42))
+    if _k == 'iron_weld': _lo, _hi = lin((82, 79, 76)), lin((148, 142, 136))
     if _k == 'warhead': _lo, _hi = lin((60, 22, 16)), lin((104, 40, 26))
     _z['lo'], _z['hi'] = _lo, _hi
 FALLBACK = 'soot'
@@ -203,7 +211,8 @@ PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery', 
 SURFACE_DUTIES = dict(soot='panel', soot2='recess', iron='panel', rust='panel', blood='band',
                       pale='panel', violet='panel', lilac='panel', steel='machinery', dark='recess',
                       dish='machinery', bell='machinery', warhead='machinery', brass='edge',
-                      iron_bay='band', iron_edge='edge', slit_frame='edge')
+                      iron_bay='band', iron_edge='edge', slit_frame='edge',
+                      brass_strap='edge', iron_weld='edge')
 ZONE_BY_KIND = {('bay', 'iron'): 'iron_bay', ('engine', 'steel'): 'bell', ('engine', 'iron'): 'bell', ('engine', 'soot'): 'bell',
                 ('hangar', 'iron'): 'iron_edge'}     # (part kind, sheet zone): a launch bay carries the warning stripes
 # R240 (Ryan, Nov 13 2026: "some sort of weird paint pattern in the opening of the carrier"; replaces issue 651's striped hangar
