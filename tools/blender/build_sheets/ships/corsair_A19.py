@@ -421,12 +421,12 @@ def build(K):
         K.engine(fid, (-4.66, y, z), r, 0.6, bell=1.1, rings=3 if r > 0.3 else 2, body_r=r * 1.1, nose='flat', inv='engines', src='picture', note=nm)
     for i, (x, z, side) in enumerate(THR):
         K.thruster('Q%d' % (i + 1), (x, sy(x, side) if x > -3.0 else 1.24 * side, z), (0, side, 0), r=0.17, inv='thrusters', note='bow' if x > 0 else 'stern')
-    # Issue 2916 V3: unobstructed recessed armored running lights (removes parts.py:763's misplaced bar across lens
-    # while keeping parts.py and the A16 fixture 100 percent untouched).
+    # Issue 2916 V3: the fleet's recessed running lights keep the protective brow above the lens.
     for i, (x, side, z) in enumerate(LAMPS):
         y = 1.42 if -2.55 < x < 0.6 else max(sy(x - 0.05, side), sy(x + 0.05, side), key=abs)
-        K._surface_part('L%d' % i, _identity.recessed_running_lamp(_k.HP, 0.08), (x, y + 0.01, z), (0, 1, 0),
-                        (0, 0, 1), 'lamps', 'running light', 'lamp', 'picture', '', aperture=0.35)
+        # The compact L1 collar leaves the projected port prow breach clear.
+        _identity.running_lamp(K, _k.HP, 'L%d' % i, (x, y + 0.01, z), (0, 1, 0), inv='lamps',
+                               radius=0.044 if i == 1 else 0.08)
     for i, (x0, x1, top) in enumerate(BRICKS):
         K._surface_part('L%d' % (i + 3), _identity.recessed_running_lamp(_k.HP, 0.08),
                         ((x0 + x1) / 2, -abs(sy((x0 + x1) / 2, -1)) - 0.1 - 0.005, -0.22), (0, -1, 0),

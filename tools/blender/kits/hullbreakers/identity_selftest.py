@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import math
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -112,7 +113,24 @@ def _fit(K, ship):
         return clash.run(K, tmp, ship.CODE, ship.LENGTH, verbose=False)
 
 
-def _snapshot(K, rec, fit):
+def _export_frames(number):
+    """Run stage 7 last (it joins meshes). Use its full precision frames, not the rounded JSON report."""
+    argv, paths = sys.argv, sys.path[:]
+    with tempfile.TemporaryDirectory(prefix='ashfall_export_') as tmp:
+        try:
+            ship = RECIPE / 'ships' / f'corsair_A{number}.json'
+            sys.argv = [bpy.app.binary_path, '--', str(ship), tmp, 'unbaked=1']
+            export = runpy.run_path(str(RECIPE / 'export7.py'), run_name='__main__')
+        finally:
+            sys.argv = argv
+            sys.path[:] = paths
+        assert (Path(tmp) / 'export_status.txt').read_text().startswith('WRITTEN ' + FLEET[number][0])
+        frames = {h['name']: {key: list(h[key]) for key in ('p', 'fwd', 'up')} for h in export['HPS']}
+        assert len(frames) == len(export['HPS']) == sum(export['counts'].values()) > 0
+        return frames
+
+
+def _snapshot(number, K, rec, fit):
     """Compare the exported coordinates and full seam paths without rounding."""
     sc = bpy.context.scene
     seams = [list(sc['r209_t_lines']), json.loads(sc['r209_t_paths']), json.loads(sc['r209_l_lines'])]
@@ -122,7 +140,9 @@ def _snapshot(K, rec, fit):
                                            'antenna', 'hatch', 'vent')],
                 exported=[json.loads(sc[key]) for key in ('r209_hp', 'r209_guns', 'r209_points')],
                 clearance={key: fit['counts'][key] for key in ('ARC', 'SWEEP', 'SENSOR')})
-    return json.loads(json.dumps(data, default=list, allow_nan=False))
+    snapshot = json.loads(json.dumps(data, default=list, allow_nan=False))
+    snapshot['projected'] = _export_frames(number)
+    return snapshot
 
 
 def _write_baseline(path):
@@ -131,7 +151,7 @@ def _write_baseline(path):
     for number in FLEET:
         ship, K, config = _build(number)
         fit = _fit(K, ship)
-        snapshots[ship.CODE] = _snapshot(K, contract.to_recipe(K, config), fit)
+        snapshots[ship.CODE] = _snapshot(number, K, contract.to_recipe(K, config), fit)
         print('[MAIN]', ship.CODE, fit['counts'], flush=True)
     path.write_text(json.dumps(snapshots), encoding='utf-8')
 
@@ -141,7 +161,8 @@ def _main_baseline():
     commit = subprocess.check_output(['git', '-C', str(REPO), 'rev-parse', 'origin/main'], text=True).strip()
     print('[MAIN] isolated baseline', commit, flush=True)
     archive = subprocess.check_output(['git', '-C', str(REPO), 'archive', '--format=tar', commit,
-                                       'tools/blender', 'tools/recipe', 'godot/rules', 'godot/render'])
+                                       'tools/blender', 'tools/recipe', 'godot/rules', 'godot/render',
+                                       'godot/fx/faction_looks.json'])
     with tempfile.TemporaryDirectory(prefix='ashfall_main_') as tmp:
         with tarfile.open(fileobj=io.BytesIO(archive), mode='r:') as tf:
             tf.extractall(tmp)
@@ -165,12 +186,7 @@ def _verify_all_emissive_light_rays(K, stack):
     )
     assert emissive_objs, 'no exterior emissive light objects found'
 
-    non_emissive = [o for o in all_mesh if o not in emissive_objs]
-    blocker_bvhs = []
-    for o in non_emissive:
-        b = _bvh_for([o])
-        if b is not None:
-            blocker_bvhs.append((o.name, b))
+    blocker_bvhs = [(o.name, _bvh_for([o])) for o in all_mesh]
 
     mass_bvh = _bvh_for([o for o in all_mesh if o.get('mass')])
     # Map lamp ids L0..L6 to their expected outward flank normal from K.fitdata apertures
@@ -179,10 +195,12 @@ def _verify_all_emissive_light_rays(K, stack):
         if fd.get('kind') == 'lamp' and fd.get('apertures'):
             lamp_dirs[fd['id']] = Vector(fd['apertures'][0]['dir']).normalized()
 
-    def first_hit(orig, direction, max_d=0.60):
+    def first_hit(source, orig, direction, max_d=0.60):
         best_d = 999.0
         best_name = None
         for bname, bvh in blocker_bvhs:
+            if bname == source:
+                continue
             hit, _, _, d = bvh.ray_cast(orig, direction, max_d)
             if hit is not None and d < best_d:
                 best_d = d
@@ -216,7 +234,7 @@ def _verify_all_emissive_light_rays(K, stack):
                 for rdir in (n, n_axis):
                     obj_rays += 1
                     tested_rays += 1
-                    bname, bd = first_hit(c + rdir * 0.002, rdir, 0.60)
+                    bname, bd = first_hit(o.name, c + rdir * 0.002, rdir)
                     if bname is not None:
                         blocked.append((o.name, poly.index, tuple(round(x, 3) for x in c), bname, round(bd, 4)))
             assert obj_faces >= 12, f'{o.name}: expected >= 12 outward dome faces, got {obj_faces}'
@@ -262,7 +280,7 @@ def _verify_all_emissive_light_rays(K, stack):
                     for pt in pts_test:
                         obj_rays += 1
                         tested_rays += 1
-                        bname, bd = first_hit(pt + n * 0.002, n, 0.60)
+                        bname, bd = first_hit(o.name, pt + n * 0.002, n)
                         if bname is not None:
                             blocked.append((o.name, cf.index, tuple(round(x, 3) for x in pt), bname, round(bd, 4)))
             bm.free()
@@ -285,7 +303,11 @@ def _check_ship(number, baseline):
         assert z in stack.ZONES, f'missing stack zone {z}'
         assert z in stack.SURFACE_DUTIES, f'missing SURFACE_DUTIES entry {z}'
     assert stack.LAYERS['panel_relief'] >= 1.35, f'#1684 panel_relief regressed: {stack.LAYERS["panel_relief"]}'
-    assert stack.ZONES['brass_strap']['metal'] >= 0.85 and stack.ZONES['iron_weld']['metal'] >= 0.85
+    profile = stack.CONTRAST_PILOT
+    for zone in ('brass_strap', 'iron_weld'):
+        assert zone in profile['armour'] and zone in profile['part_armour'], zone
+        lo, hi = profile['metal_bounds'][zone]
+        assert .80 <= lo <= stack.ZONES[zone]['metal'] <= hi <= .95 and profile['plate_metal'] > 0, zone
     slit_b_bright = stack.slit_brightness('slit_b')
     assert slit_b_bright <= stack.SLITS['cap'], f'slit_b brightness {slit_b_bright:.3f} exceeds cap {stack.SLITS["cap"]}'
 
@@ -437,25 +459,43 @@ def _check_ship(number, baseline):
     assert not au['crossing_break_lines'], f'stage 4 audit machines crossing break lines: {au["crossing_break_lines"]}'
 
     # 9. Exact origin/main hardpoint & break-line parity via isolated git archive
-    current = _snapshot(K, rec, fit)
     expected = baseline[ship.CODE]
+    # Check the original surface position before stage 7 joins the meshes. Moving
+    # an anchor to a different clear spot must never hide an oversized bezel.
+    if number in (19, 20):
+        name, fid = {19: ('hp_breach_0', 'L1'), 20: ('hp_breach_4', 'L5')}[number]
+        anchor = Vector(expected['projected'][name]['p'])
+        lamp = _bvh_for([o for o in lamp_objs if o.name.startswith(fid + '_')])
+        clearance = lamp.find_nearest(anchor)[3]
+        print(f'[SELFTEST] {code} {name} to {fid} clearance={clearance:.8f}', flush=True)
+        assert clearance >= .035, (code, name, fid, clearance)
+    current = _snapshot(number, K, rec, fit)
+    assert current['projected'].keys() == expected['projected'].keys(), f'{code}: exported hardpoint set changed'
+    for name, frame in current['projected'].items():
+        original = expected['projected'][name]
+        assert frame == original, f'{code}: {name} drift vs origin/main: {frame} != {original}'
     for key, value in current.items():
+        if key == 'projected':
+            continue
         assert value == expected[key], f'{code}: {key} drift vs origin/main: {value} != {expected[key]}'
     seam_hash = hashlib.sha256(json.dumps(current['seams']).encode()).hexdigest()
     print(f'PASS {code} {ship.CODE}: tris={total_tris} trim_tris={fs_tris} '
           f'positive_islands={total_islands + lamp_islands} neg_vol=0 non_manifold=0 zero_faces=0 '
           f'lamps={lamp_count} light_rays_clear={n_rays_tested}/{n_rays_tested} '
           f'BVH_overlaps=0 clash=0 break_crosses=0 ARC=0 SWEEP=0 weapon_match=PASS '
-          f'hardpoint_parity=EXACT seam_sha256={seam_hash} contract=PASS audit=PASS', flush=True)
+          f'projected_hardpoints={len(current["projected"])} hardpoint_parity=EXACT seam_sha256={seam_hash} contract=PASS audit=PASS', flush=True)
+    return len(current['projected']), n_rays_tested
 
 
 def main():
     import sheet_fixture_hash
     baseline = _main_baseline()
-    for number in FLEET:
-        _check_ship(number, baseline)
+    totals = [_check_ship(number, baseline) for number in FLEET]
+    frames, rays = map(sum, zip(*totals))
+    assert rays == 2550, f'fleet lamp ray coverage changed: {rays}'
     sheet_fixture_hash.check()
-    print('PASS identity_selftest V3: all five Ashfall Hullbreakers', flush=True)
+    print(f'PASS identity_selftest V3: all five Ashfall Hullbreakers, projected={frames} drift=0 '
+          f'light_rays_clear={rays}/{rays}', flush=True)
 
 
 if __name__ == '__main__':

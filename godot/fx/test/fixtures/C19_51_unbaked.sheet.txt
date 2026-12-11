@@ -1,4 +1,4 @@
-sha256 2e56a9c182780fa5b31928b986bc06bb331e6cecf48f5c498337f769fed207d7
+sha256 2f81b6ed2fd2dd35b0475152f46eeed89deaab4040e29deb51f499bafebae737
 tools/blender/build_sheets/ships/corsair_A16.py
 tools/blender/build_sheets/kit.py
 tools/blender/build_sheets/interior_kit.py
@@ -16,4 +16,4 @@ tools/recipe/paint_guard.py
 tools/blender/kits/shared/contrast_pilot.py
 # data.js entry c_boss: the fields the build reads (tools/recipe/gamedata.py), sorted keys, JSON
 {"cls":"Battle-barge","fac":"corsair","hangar":2,"weapons":[["scatter","P"],["scatter","S"],["htorp","F"],["flak","T"]]}
-# fixture sha256 5bbf5b5f184e6c97cbb9e122fb7dbed601f35a05dc6a7a825754573cbf7fa483
+# fixture sha256 0acb2ead21e242debdde559751b2d791ec42aa15f9761525864760e36fbffbb5

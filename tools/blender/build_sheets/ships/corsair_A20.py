@@ -376,7 +376,9 @@ def build(K):
         K.thruster('Q%d' % (i + 1), (x, y, z), (0, 1 if y > 0 else -1, 0), r=0.28, inv='thrusters', note='bow' if x > 0 else 'stern')
     for i, (x, y, z, n) in enumerate(flank_lamps):
         normal = skin_normal(x, n, z) if x < X_MF else (0, n, 0)
-        _identity.running_lamp(K, _k.HP, 'L%d' % i, (x, y + 0.01 * n, z), normal, inv='lamps')
+        # L5 sits on the sloping aft edge of the brick beside the midship breach.
+        bezel = dict(radius=0.045, offset=(-0.015, -0.090)) if i == 5 else {}
+        _identity.running_lamp(K, _k.HP, 'L%d' % i, (x, y + 0.01 * n, z), normal, inv='lamps', **bezel)
 
     # ---- colour zones ----
     K.colour('soot and weathered plate', 8.25, -8.25, 'whole hull')

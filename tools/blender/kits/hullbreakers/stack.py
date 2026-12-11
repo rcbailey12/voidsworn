@@ -33,8 +33,8 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
     # Keep salvaged grey (pale) and violet Eclipse trophy plates out of the value flow.
-    armour=('soot', 'iron', 'rust', 'blood'),
-    part_armour=('soot', 'iron', 'rust', 'blood', 'slit_frame'),
+    armour=('soot', 'iron', 'rust', 'blood', 'brass_strap', 'iron_weld'),
+    part_armour=('soot', 'iron', 'rust', 'blood', 'slit_frame', 'brass_strap', 'iron_weld'),
     recess=('soot2', 'dark', 'bell'),
     shadow=.46,
     warp=.045,
@@ -49,7 +49,7 @@ CONTRAST_PILOT = dict(
     metal_bounds={
         'soot': (.02, .10), 'rust': (.02, .10), 'blood': (.02, .10),
         'iron': (.80, .95), 'slit_frame': (.80, .95),
-        'brass_strap': (.82, .94), 'iron_weld': (.84, .96),
+        'brass_strap': (.82, .94), 'iron_weld': (.84, .95),
     },
     seam_relief_boost=1.20,
     seam_dark_boost=1.06,

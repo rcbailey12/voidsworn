@@ -24,6 +24,39 @@ from mathutils.bvhtree import BVHTree
 CLEAR_POINTS_FIT = 0.24   # world units around breach/rcs/board points for discrete wall fittings
 CLEAR_POINTS_RAIL = 0.16  # world units around breach/rcs/board points for structural rails/ribs
 
+# The clear samples on the untrimmed fleet (export7, main bee3db9b). Offsets from
+# the sheet in the exporter's 25 x 17 side search, omitted where the centre won.
+# Keep the side ray free even when the authored position is inside an armour step.
+_BREACH_SAMPLES = {
+    'corsair_A16': {1: (0, -1), 2: (-2, -4), 5: (-1, 0)},
+    'corsair_A17': {0: (-12, 7), 1: (0, -1), 4: (-7, 2)},
+    'corsair_A18': {0: (-3, 0)},
+    'corsair_A19': {0: (2, 1), 1: (-10, 0), 3: (7, -2)},
+    'corsair_A20': {1: (2, 0), 3: (-3, 0), 5: (8, 2), 6: (-5, -1)},
+}
+
+
+def _side_rays(K, outside):
+    """Return the projected side rays in sheet units before any trim is attached."""
+    if not K.points:
+        return []
+    import contract
+    lo, hi = contract._bbox(outside)
+    length = hi.x - lo.x
+    samples = _BREACH_SAMPLES.get(K.code, {})
+    rays = []
+    for point in K.points:
+        if point['kind'] not in ('breach', 'rcs', 'board'):
+            continue
+        x, y, z = point['pos']
+        if point['kind'] == 'breach':
+            dx, dz = samples.get(int(point['name'].split('_')[-1]), (0, 0))
+            x += length * dx / 300
+            z += length * dz / 200
+        side = 1 if y > 0 else -1
+        rays.append((Vector((x, side * .6 * length, z)), Vector((0, -side, 0))))
+    return rays
+
 _PREVIEW_MATS = {
     'brass_strap': ((0.22, 0.15, 0.065), 0.90, 0.36),
     'iron_weld': ((0.30, 0.29, 0.27), 0.92, 0.30),
@@ -93,9 +126,16 @@ def flank_plan(sections, beam, stations, levels, *, width=0.032, decks=()):
     return plan
 
 
-def running_lamp(K, HP, fid, pos, normal, inv):
+def running_lamp(K, HP, fid, pos, normal, inv, *, radius=0.08, offset=(0, 0)):
     """Keep the original lamp mount, inventory and aperture contract."""
-    return K._surface_part(fid, recessed_running_lamp(HP), pos, normal, (0, 0, 1), inv,
+    lamp = recessed_running_lamp(HP, radius)
+    if any(offset):
+        # Eccentric bezel on a sloping face. Move the entire socket in its tangent plane.
+        shift = Vector((*offset, 0))
+        for component in lamp.comps:
+            for v in component['verts']:
+                v += shift
+    return K._surface_part(fid, lamp, pos, normal, (0, 0, 1), inv,
                            'running light', 'lamp', 'picture', '', aperture=0.35)
 
 
@@ -416,6 +456,14 @@ class _Scene:
         self.turret_cyls = turret_cyls
         self.exit_boxes = exit_boxes
         self.points = [Vector(p['pos']) for p in K.points if p['kind'] in ('breach', 'rcs', 'board')]
+        self.side_rays = []
+        self.projected = []
+        for start, direction in _side_rays(K, mass_objs + plate_objs + part_objs):
+            hits = [b.ray_cast(start, direction) for b in (self.mass_bvh, self.plate_bvh) if b]
+            depth = min((d for hit, _, _, d in hits if hit is not None), default=None)
+            if depth is not None:
+                self.side_rays.append((start, direction, depth))
+                self.projected.append(start + direction * depth)
         self.placed_obs = []  # list of (lo, hi, bvh) for committed trim islands
 
     def in_turret_or_exit(self, p, pad=0.0):
@@ -465,6 +513,9 @@ class _Scene:
             return False
         if point_r > 0.0 and self.near_point(p, point_r):
             return False
+        # Break long runs before building their end shoes, including both A16 boarding exits.
+        if any((p - hit).length < point_r for hit in self.projected):
+            return False
         if self.dist_plate(p) < plate_r:
             return False
         if self.dist_part(p) < part_r:
@@ -477,6 +528,10 @@ class _Scene:
         """Strict 4-way zero-interpenetration gate before committing any trim unit."""
         lo, hi, bvh, verts = _pieces_bvh_aabb(pieces)
         if bvh is None or not verts:
+            return False
+        # A broad fitting can cover an exit even when its centre and all vertices miss it.
+        if any(bvh.ray_cast(start, direction, depth + .001)[0] is not None
+               for start, direction, depth in self.side_rays):
             return False
         # Gate 1: finite coordinates
         for v in verts:
@@ -1205,6 +1260,11 @@ def place(K, plan):
     S = _Scene(K)
     if S.mass_bvh is None:
         return
+
+    # L1's narrower collar also opens a *new* search candidate below the original
+    # A19 breach. Keep the old sample, subject to the same stage 7 clearance test.
+    if K.code == 'corsair_A19' and not K.variant:
+        bpy.context.scene['r209_breach_samples'] = {'hp_breach_0': _BREACH_SAMPLES[K.code][0]}
 
     acc = _Acc()
     report = dict(rails=0, collars=0, markers=0, hatches=0, shackles=0, bolts=0)
