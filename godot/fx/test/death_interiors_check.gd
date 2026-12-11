@@ -1412,6 +1412,37 @@ func _sunward_polish_2966() -> void:
 			int(sh_stats["over_inc"]), int(sh_stats["over_inc_join"]), int(sh_stats["degen"]),
 			int(sh_stats["bad_winding"])])
 
+	# PR 3604 positive control (Codex sol Run 9): [A, B, C] joined along exact A-C by [A, C, (-1, 0, 5)] with
+	# A=(0,0,0), B=(0.0000002,0,0), C=(0,0,10) must never let a 2nd-hop pull B-C into the same seam and must
+	# deterministically pair exact A-C across all triangle and vertex orders (inc2=1, open=4, over=0, bad_signed=0).
+	var jn_a := Vector3(0.0, 0.0, 0.0)
+	var jn_b := Vector3(0.0000002, 0.0, 0.0)
+	var jn_c := Vector3(0.0, 0.0, 10.0)
+	var jn_d := Vector3(-1.0, 0.0, 5.0)
+	var jn_orders: Array = [
+		PackedVector3Array([jn_a, jn_b, jn_c, jn_a, jn_c, jn_d]),
+		PackedVector3Array([jn_a, jn_c, jn_d, jn_a, jn_b, jn_c]),
+		PackedVector3Array([jn_b, jn_c, jn_a, jn_a, jn_c, jn_d]),
+	]
+	for jo_i: int in jn_orders.size():
+		var jn_pt := BREACH.Part.new()
+		jn_pt.pos = jn_orders[jo_i]
+		jn_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+		jn_pt.col = PackedColorArray([lcol, lcol, lcol, lcol, lcol, lcol])
+		var jn_stats := _rim_edge_incidence({"parts": [jn_pt], "surfs": []}, 0.00001)
+		_check(int(jn_stats["lip_tris"]) == 2
+			and int(jn_stats["degen"]) == 0
+			and int(jn_stats["bad_winding"]) == 0
+			and int(jn_stats["inc_two"]) == 1
+			and int(jn_stats["open_total"]) == 4
+			and int(jn_stats["over_inc"]) == 0
+			and int(jn_stats["over_inc_join"]) == 0
+			and int(jn_stats["bad_signed_edge"]) == 0,
+			"positive control joined sliver order %d pairs exact A-C without 2nd-hop B-C pull-in (inc2=%d open=%d over=%d bad_signed=%d degen=%d bad_w=%d)" % [
+				jo_i, int(jn_stats["inc_two"]), int(jn_stats["open_total"]),
+				int(jn_stats["over_inc"]), int(jn_stats["bad_signed_edge"]),
+				int(jn_stats["degen"]), int(jn_stats["bad_winding"])])
+
 	# PR 3604 regression (Codex sol Run 5): synthetic degree-6 pinch vertex with 6 directed edges at P=ZERO must
 	# separate every sibling sector into distinct welded (hi, lo) slots with zero n>2 over-incident lip edges.
 	var p6_ent := BREACH.Ent.new()
@@ -1624,8 +1655,8 @@ static func _rim_cell(p: Vector3, cell: float) -> Vector3i:
 	return Vector3i(floori(p.x / cell), floori(p.y / cell), floori(p.z / cell))
 
 
-static func _rim_add_adj_edge(eid: int, fid: int, pa: Vector3, pb: Vector3, ka: Vector3i, kb: Vector3i, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> Array:
-	var rec: Array = [eid, fid, pa, pb, ka, kb]
+static func _rim_add_adj_edge(eid: int, fid: int, kind: int, pa: Vector3, pb: Vector3, ka: Vector3i, kb: Vector3i, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> Array:
+	var rec: Array = [eid, fid, kind, pa, pb, ka, kb]
 	var ca := _rim_cell(pa, cell)
 	if not adj_out.has(ca):
 		adj_out[ca] = [rec]
@@ -1639,126 +1670,138 @@ static func _rim_add_adj_edge(eid: int, fid: int, pa: Vector3, pb: Vector3, ka: 
 	return rec
 
 
-static func _rim_edge_rel_dir(u: Vector3, v: Vector3, ku: Vector3i, kv: Vector3i, p: Vector3, q: Vector3, kp: Vector3i, kq: Vector3i, w2: float) -> int:
+static func _rim_edge_match(u: Vector3, v: Vector3, ku: Vector3i, kv: Vector3i, p: Vector3, q: Vector3, kp: Vector3i, kq: Vector3i, w2: float) -> Array:
 	var m_fwd: bool = (kp == ku or p.distance_squared_to(u) <= w2) and (kq == kv or q.distance_squared_to(v) <= w2)
 	var m_rev: bool = (kq == ku or q.distance_squared_to(u) <= w2) and (kp == kv or p.distance_squared_to(v) <= w2)
 	if not m_fwd and not m_rev:
-		return 0
+		return [0, 0.0, 0]
 	if m_fwd and not m_rev:
-		return 1
+		return [1, p.distance_squared_to(u) + q.distance_squared_to(v), int(kp == ku) + int(kq == kv)]
 	if m_rev and not m_fwd:
-		return -1
+		return [-1, q.distance_squared_to(u) + p.distance_squared_to(v), int(kq == ku) + int(kp == kv)]
 	var d_fwd: float = p.distance_squared_to(u) + q.distance_squared_to(v)
 	var d_rev: float = q.distance_squared_to(u) + p.distance_squared_to(v)
-	return 1 if d_fwd <= d_rev else -1
+	if d_fwd <= d_rev:
+		return [1, d_fwd, int(kp == ku) + int(kq == kv)]
+	return [-1, d_rev, int(kq == ku) + int(kp == kv)]
 
 
-static func _rim_collect_seam(seed: Array, weld: float, cell: float, adj_out: Dictionary, adj_in: Dictionary, visited: Dictionary) -> Array:
-	# Partition half-edges into disjoint welded undirected seams by BFS over distinct-face matches (fid != cur_fid).
-	# Each stored half-edge enters one seam with one consistent direction (+1 or -1) relative to seed.
-	var w2: float = weld * weld
-	visited[int(seed[0])] = true
-	var comp: Array = [[seed, 1]]
-	var q_idx := 0
-	while q_idx < comp.size():
-		var item: Array = comp[q_idx]
-		q_idx += 1
-		var cur: Array = item[0]
-		var cur_dir: int = item[1]
-		var cur_fid: int = cur[1]
-		var u: Vector3 = cur[2]
-		var v: Vector3 = cur[3]
-		var ku: Vector3i = cur[4]
-		var kv: Vector3i = cur[5]
-		var cu0 := _rim_cell(u, cell)
-		for dx: int in [-1, 0, 1]:
-			for dy: int in [-1, 0, 1]:
-				for dz: int in [-1, 0, 1]:
-					var cu: Vector3i = cu0 + Vector3i(dx, dy, dz)
-					if adj_out.has(cu):
-						var out_list: Array = adj_out[cu]
-						for cand: Array in out_list:
-							var ceid: int = cand[0]
-							if visited.has(ceid) or int(cand[1]) == cur_fid:
-								continue
-							var rel: int = _rim_edge_rel_dir(u, v, ku, kv, cand[2], cand[3], cand[4], cand[5], w2)
-							if rel != 0:
-								visited[ceid] = true
-								comp.append([cand, cur_dir * rel])
-					if adj_in.has(cu):
-						var in_list: Array = adj_in[cu]
-						for cand: Array in in_list:
-							var ceid: int = cand[0]
-							if visited.has(ceid) or int(cand[1]) == cur_fid:
-								continue
-							var rel: int = _rim_edge_rel_dir(u, v, ku, kv, cand[2], cand[3], cand[4], cand[5], w2)
-							if rel != 0:
-								visited[ceid] = true
-								comp.append([cand, cur_dir * rel])
-	return comp
+static func _rim_collect_pairs(rec: Array, same_group: bool, w2: float, cell: float, adj_out: Dictionary, adj_in: Dictionary, seen_pair: Dictionary, exact_pairs: Array, near_pairs: Array) -> void:
+	var eid: int = rec[0]
+	var fid: int = rec[1]
+	var u: Vector3 = rec[3]
+	var v: Vector3 = rec[4]
+	var ku: Vector3i = rec[5]
+	var kv: Vector3i = rec[6]
+	var cu0 := _rim_cell(u, cell)
+	for dx: int in [-1, 0, 1]:
+		for dy: int in [-1, 0, 1]:
+			for dz: int in [-1, 0, 1]:
+				var cu: Vector3i = cu0 + Vector3i(dx, dy, dz)
+				if adj_out.has(cu):
+					var out_list: Array = adj_out[cu]
+					for cand: Array in out_list:
+						var ceid: int = cand[0]
+						if (same_group and ceid <= eid) or int(cand[1]) == fid or seen_pair.has(ceid):
+							continue
+						var m: Array = _rim_edge_match(u, v, ku, kv, cand[3], cand[4], cand[5], cand[6], w2)
+						var rel: int = m[0]
+						if rel != 0:
+							seen_pair[ceid] = true
+							var cost: float = m[1]
+							if cost == 0.0:
+								exact_pairs.append([eid, ceid, rel])
+							else:
+								near_pairs.append([cost, -int(m[2]), eid, ceid, rel])
+				if adj_in.has(cu):
+					var in_list: Array = adj_in[cu]
+					for cand: Array in in_list:
+						var ceid: int = cand[0]
+						if (same_group and ceid <= eid) or int(cand[1]) == fid or seen_pair.has(ceid):
+							continue
+						var m: Array = _rim_edge_match(u, v, ku, kv, cand[3], cand[4], cand[5], cand[6], w2)
+						var rel: int = m[0]
+						if rel != 0:
+							seen_pair[ceid] = true
+							var cost: float = m[1]
+							if cost == 0.0:
+								exact_pairs.append([eid, ceid, rel])
+							else:
+								near_pairs.append([cost, -int(m[2]), eid, ceid, rel])
 
 
-static func _rim_count_group_on_seam(comp: Array, weld: float, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> Vector2i:
-	# Count exact and sub-weld drifted half-edges from another mesh group across all members of a welded seam.
-	# Each stored half-edge is counted at most once in at most one direction relative to comp[0].
-	var w2: float = weld * weld
-	var matched_eids := {}
-	var fwd_sum := 0
-	var rev_sum := 0
-	var seed: Array = comp[0][0]
-	var seed_u: Vector3 = seed[2]
-	var seed_v: Vector3 = seed[3]
-	for item_i: int in comp.size():
-		var item: Array = comp[item_i]
-		var cur: Array = item[0]
-		var cur_dir: int = item[1]
-		var u: Vector3 = cur[2]
-		var v: Vector3 = cur[3]
-		if item_i > 0 and ((u == seed_u and v == seed_v) or (u == seed_v and v == seed_u)):
-			continue
-		var cur_fid: int = cur[1]
-		var ku: Vector3i = cur[4]
-		var kv: Vector3i = cur[5]
-		var cu0 := _rim_cell(u, cell)
-		for dx: int in [-1, 0, 1]:
-			for dy: int in [-1, 0, 1]:
-				for dz: int in [-1, 0, 1]:
-					var cu: Vector3i = cu0 + Vector3i(dx, dy, dz)
-					if adj_out.has(cu):
-						var out_list: Array = adj_out[cu]
-						for cand: Array in out_list:
-							var ceid: int = cand[0]
-							if matched_eids.has(ceid) or int(cand[1]) == cur_fid:
-								continue
-							var rel: int = _rim_edge_rel_dir(u, v, ku, kv, cand[2], cand[3], cand[4], cand[5], w2)
-							if rel != 0:
-								matched_eids[ceid] = true
-								if cur_dir * rel > 0:
-									fwd_sum += 1
-								else:
-									rev_sum += 1
-					if adj_in.has(cu):
-						var in_list: Array = adj_in[cu]
-						for cand: Array in in_list:
-							var ceid: int = cand[0]
-							if matched_eids.has(ceid) or int(cand[1]) == cur_fid:
-								continue
-							var rel: int = _rim_edge_rel_dir(u, v, ku, kv, cand[2], cand[3], cand[4], cand[5], w2)
-							if rel != 0:
-								matched_eids[ceid] = true
-								if cur_dir * rel > 0:
-									fwd_sum += 1
-								else:
-									rev_sum += 1
-	return Vector2i(fwd_sum, rev_sum)
+static func _rim_pair_less(a: Array, b: Array) -> bool:
+	var ca: float = a[0]
+	var cb: float = b[0]
+	if ca != cb:
+		return ca < cb
+	var ka: int = a[1]
+	var kb: int = b[1]
+	if ka != kb:
+		return ka < kb
+	if int(a[2]) != int(b[2]):
+		return int(a[2]) < int(b[2])
+	return int(a[3]) < int(b[3])
+
+
+static func _rim_try_union(eid1: int, eid2: int, rel: int, parent: PackedInt32Array, dir_to_root: PackedInt32Array, edge_fid: PackedInt32Array, comp_members: Dictionary, comp_fids: Dictionary) -> void:
+	# Merge two welded seam components only if their face-ID sets are completely disjoint, preventing any
+	# single face from contributing two of its own edges to the same seam across any multi-hop chain.
+	var r1: int = parent[eid1]
+	var r2: int = parent[eid2]
+	if r1 == r2:
+		return
+	if not comp_members.has(r1):
+		comp_members[r1] = [r1]
+		comp_fids[r1] = {edge_fid[r1]: true}
+	if not comp_members.has(r2):
+		comp_members[r2] = [r2]
+		comp_fids[r2] = {edge_fid[r2]: true}
+	var f1: Dictionary = comp_fids[r1]
+	var f2: Dictionary = comp_fids[r2]
+	var small_f: Dictionary = f1 if f1.size() <= f2.size() else f2
+	var big_f: Dictionary = f2 if f1.size() <= f2.size() else f1
+	for fid_key in small_f:
+		if big_f.has(fid_key):
+			return
+	var m1: Array = comp_members[r1]
+	var m2: Array = comp_members[r2]
+	if m1.size() < m2.size():
+		var tr: int = r1
+		r1 = r2
+		r2 = tr
+		var te: int = eid1
+		eid1 = eid2
+		eid2 = te
+		var tm: Array = m1
+		m1 = m2
+		m2 = tm
+		var tf: Dictionary = f1
+		f1 = f2
+		f2 = tf
+	var flip: int = dir_to_root[eid1] * rel * dir_to_root[eid2]
+	for meid: int in m2:
+		parent[meid] = r1
+		dir_to_root[meid] = dir_to_root[meid] * flip
+		m1.append(meid)
+	for fid_key in f2:
+		f1[fid_key] = true
+	comp_members.erase(r2)
+	comp_fids.erase(r2)
 
 
 static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array = []) -> Dictionary:
+	const KIND_OUTER := 0
+	const KIND_SKIN := 1
+	const KIND_LIP := 2
 	var pt: BREACH.Part = out["parts"][0]
 	var out_surfs: Array = out["surfs"]
 	var cell: float = weld * 1.001
+	var w2: float = weld * weld
 	var next_fid := 0
 	var next_eid := 0
+	var all_edges: Array = []
+	var edge_fid := PackedInt32Array()
 	var outer_adj_out := {}
 	var outer_adj_in := {}
 	var outer_verts := {}
@@ -1791,7 +1834,9 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			var tri_p: Array[Vector3] = [p0, p1, p2]
 			var tri_k: Array[Vector3i] = [k0, k1, k2]
 			for e3: int in 3:
-				_rim_add_adj_edge(next_eid, fid, tri_p[e3], tri_p[(e3 + 1) % 3], tri_k[e3], tri_k[(e3 + 1) % 3], cell, outer_adj_out, outer_adj_in)
+				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_OUTER, tri_p[e3], tri_p[(e3 + 1) % 3], tri_k[e3], tri_k[(e3 + 1) % 3], cell, outer_adj_out, outer_adj_in)
+				all_edges.append(rec)
+				edge_fid.append(fid)
 				next_eid += 1
 	var skin_adj_out := {}
 	var skin_adj_in := {}
@@ -1824,7 +1869,9 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			var s_pts: Array[Vector3] = [a, b, d]
 			var s_ks: Array[Vector3i] = [ka, kb, kd]
 			for e3: int in 3:
-				var rec: Array = _rim_add_adj_edge(next_eid, fid, s_pts[e3], s_pts[(e3 + 1) % 3], s_ks[e3], s_ks[(e3 + 1) % 3], cell, skin_adj_out, skin_adj_in)
+				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_SKIN, s_pts[e3], s_pts[(e3 + 1) % 3], s_ks[e3], s_ks[(e3 + 1) % 3], cell, skin_adj_out, skin_adj_in)
+				all_edges.append(rec)
+				edge_fid.append(fid)
 				skin_edges.append(rec)
 				next_eid += 1
 		elif c.r > 0.95:
@@ -1852,10 +1899,37 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			for e3: int in 3:
 				var eid: int = next_eid
 				next_eid += 1
-				var rec: Array = _rim_add_adj_edge(eid, fid, tri_pts[e3], tri_pts[(e3 + 1) % 3], tri_ks[e3], tri_ks[(e3 + 1) % 3], cell, lip_adj_out, lip_adj_in)
+				var rec: Array = _rim_add_adj_edge(eid, fid, KIND_LIP, tri_pts[e3], tri_pts[(e3 + 1) % 3], tri_ks[e3], tri_ks[(e3 + 1) % 3], cell, lip_adj_out, lip_adj_in)
+				all_edges.append(rec)
+				edge_fid.append(fid)
 				lip_edges.append(rec)
 				tri_eids[e3] = eid
 			lip_tri_eids.append(tri_eids)
+	var exact_pairs: Array = []
+	var near_pairs: Array = []
+	for lrec: Array in lip_edges:
+		var seen_pair := {}
+		_rim_collect_pairs(lrec, true, w2, cell, lip_adj_out, lip_adj_in, seen_pair, exact_pairs, near_pairs)
+		_rim_collect_pairs(lrec, false, w2, cell, outer_adj_out, outer_adj_in, seen_pair, exact_pairs, near_pairs)
+		_rim_collect_pairs(lrec, false, w2, cell, skin_adj_out, skin_adj_in, seen_pair, exact_pairs, near_pairs)
+	for srec: Array in skin_edges:
+		var seen_pair := {}
+		_rim_collect_pairs(srec, true, w2, cell, skin_adj_out, skin_adj_in, seen_pair, exact_pairs, near_pairs)
+	if near_pairs.size() > 1:
+		near_pairs.sort_custom(_rim_pair_less)
+	var parent := PackedInt32Array()
+	var dir_to_root := PackedInt32Array()
+	parent.resize(next_eid)
+	dir_to_root.resize(next_eid)
+	for ei: int in next_eid:
+		parent[ei] = ei
+		dir_to_root[ei] = 1
+	var comp_members := {}
+	var comp_fids := {}
+	for ep: Array in exact_pairs:
+		_rim_try_union(int(ep[0]), int(ep[1]), int(ep[2]), parent, dir_to_root, edge_fid, comp_members, comp_fids)
+	for np: Array in near_pairs:
+		_rim_try_union(int(np[2]), int(np[3]), int(np[4]), parent, dir_to_root, edge_fid, comp_members, comp_fids)
 	var open_total := 0
 	var open_outer := 0
 	var open_inner := 0
@@ -1876,84 +1950,91 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 	var bad_inner_join_winding := 0
 	var skin_bad_internal := 0
 	var sample_inc2_pts: Array = []
-	var visited_skin := {}
-	for srec: Array in skin_edges:
-		if visited_skin.has(int(srec[0])):
-			continue
-		var scomp: Array = _rim_collect_seam(srec, weld, cell, skin_adj_out, skin_adj_in, visited_skin)
-		var sf := 0
-		var sr := 0
-		for item: Array in scomp:
-			if int(item[1]) > 0:
-				sf += 1
-			else:
-				sr += 1
-		var st: int = sf + sr
-		if st > 2:
-			skin_over_inc += 1
-		elif st == 2 and (sf != 1 or sr != 1):
-			skin_bad_internal += 1
-	var visited_lip := {}
 	var lip_eid_counts := {}
-	for lrec: Array in lip_edges:
-		if visited_lip.has(int(lrec[0])):
-			continue
-		var comp: Array = _rim_collect_seam(lrec, weld, cell, lip_adj_out, lip_adj_in, visited_lip)
-		var lf := 0
-		var lr := 0
-		for item: Array in comp:
-			if int(item[1]) > 0:
-				lf += 1
-			else:
-				lr += 1
-		var n: int = lf + lr
-		var counts := [lf, lr]
-		for item: Array in comp:
-			lip_eid_counts[int((item[0] as Array)[0])] = counts
-		var seed: Array = comp[0][0]
-		var ka: Vector3i = seed[4]
-		var kb: Vector3i = seed[5]
-		var ek: Array = [ka, kb] if ka < kb else [kb, ka]
-		var oc: Vector2i = _rim_count_group_on_seam(comp, weld, cell, outer_adj_out, outer_adj_in)
-		var of: int = oc.x
-		var orv: int = oc.y
-		var sc: Vector2i = _rim_count_group_on_seam(comp, weld, cell, skin_adj_out, skin_adj_in)
-		var sf: int = sc.x
-		var srv: int = sc.y
-		var o_tot: int = of + orv
-		var s_tot: int = sf + srv
-		var total_faces: int = n + o_tot + s_tot
-		if n > 2:
-			over_inc += 1
-		if total_faces > 2:
-			over_inc_join += 1
-		if n == 2:
-			inc_two += 1
-			if sample_inc2_pts.is_empty():
-				sample_inc2_pts = [seed[2], seed[3]]
-			if lf != 1 or lr != 1:
-				bad_signed_edge += 1
-		elif n == 1:
-			open_total += 1
-			var touches_bevel: bool = bevel_verts.has(ka) or bevel_verts.has(kb)
-			if touches_bevel:
-				open_bevel += 1
-			if o_tot > 0:
-				open_outer += 1
-				open_outer_keys[ek] = true
-				if lf + of != 1 or lr + orv != 1 or s_tot != 0:
-					bad_outer_join_winding += 1
-			else:
-				inner_deg[ka] = int(inner_deg.get(ka, 0)) + 1
-				inner_deg[kb] = int(inner_deg.get(kb, 0)) + 1
-				if s_tot > 0:
-					open_inner += 1
-					open_inner_keys[ek] = true
-					if lf + sf != 1 or lr + srv != 1:
-						bad_inner_join_winding += 1
+	var visited_roots := {}
+	for group_edges: Array in [lip_edges, skin_edges]:
+		for grecord: Array in group_edges:
+			var r: int = parent[int(grecord[0])]
+			if visited_roots.has(r):
+				continue
+			visited_roots[r] = true
+			var members: Array = comp_members.get(r, [r])
+			var lf := 0
+			var lr := 0
+			var of := 0
+			var orv := 0
+			var sf := 0
+			var srv := 0
+			var lip_seed: Array = []
+			for meid: int in members:
+				var mrec: Array = all_edges[meid]
+				var mkind: int = mrec[2]
+				var mdir: int = dir_to_root[meid]
+				if mkind == KIND_LIP:
+					if lip_seed.is_empty():
+						lip_seed = mrec
+					if mdir > 0:
+						lf += 1
+					else:
+						lr += 1
+				elif mkind == KIND_OUTER:
+					if mdir > 0:
+						of += 1
+					else:
+						orv += 1
 				else:
-					open_non_boundary += 1
-					open_unmatched_keys.append(ek)
+					if mdir > 0:
+						sf += 1
+					else:
+						srv += 1
+			var s_tot: int = sf + srv
+			if s_tot > 2:
+				skin_over_inc += 1
+			elif s_tot == 2 and (sf != 1 or srv != 1):
+				skin_bad_internal += 1
+			var n: int = lf + lr
+			if n == 0:
+				continue
+			var counts := [lf, lr]
+			for meid: int in members:
+				if int((all_edges[meid] as Array)[2]) == KIND_LIP:
+					lip_eid_counts[meid] = counts
+			var ka: Vector3i = lip_seed[5]
+			var kb: Vector3i = lip_seed[6]
+			var ek: Array = [ka, kb] if ka < kb else [kb, ka]
+			var o_tot: int = of + orv
+			var total_faces: int = n + o_tot + s_tot
+			if n > 2:
+				over_inc += 1
+			if total_faces > 2:
+				over_inc_join += 1
+			if n == 2:
+				inc_two += 1
+				if sample_inc2_pts.is_empty():
+					sample_inc2_pts = [lip_seed[3], lip_seed[4]]
+				if lf != 1 or lr != 1:
+					bad_signed_edge += 1
+			elif n == 1:
+				open_total += 1
+				var touches_bevel: bool = bevel_verts.has(ka) or bevel_verts.has(kb)
+				if touches_bevel:
+					open_bevel += 1
+				if o_tot > 0:
+					open_outer += 1
+					open_outer_keys[ek] = true
+					if lf + of != 1 or lr + orv != 1 or s_tot != 0:
+						bad_outer_join_winding += 1
+				else:
+					inner_deg[ka] = int(inner_deg.get(ka, 0)) + 1
+					inner_deg[kb] = int(inner_deg.get(kb, 0)) + 1
+					if s_tot > 0:
+						open_inner += 1
+						open_inner_keys[ek] = true
+						if lf + sf != 1 or lr + srv != 1:
+							bad_inner_join_winding += 1
+					else:
+						open_non_boundary += 1
+						open_unmatched_keys.append(ek)
 	var miter_repaired_ok := 0
 	var miter_base_keys := {}
 	var base_strip_tris: int = open_outer * 6
