@@ -3211,7 +3211,8 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		out.append(["40%: +20 " + cur, VERD, VERD])
 		return out
 	if r is Dictionary:
-		if C.jt(r.get("cost")): out.append(["-" + C.numstr(r["cost"]) + " " + cur, EMBER, EMBER])
+		var eff_cost: float = C.eventOptCost(o)
+		if eff_cost > 0.0: out.append(["-" + C.numstr(eff_cost) + " " + cur, EMBER, EMBER])
 		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER])
 		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER])
 		if C.jt(r.get("loseMod")): out.append(["Lose 1 refit", EMBER, EMBER])
@@ -3242,7 +3243,23 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship -" if is_ch else "Heaviest -") + C.pct(r["dmgBig"]), BLOOD, BLOOD])
 		if C.jt(r.get("dmgAll")): out.append([("Bio-fleet -" if is_ch else "Fleet -") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD])
 		if C.jt(r.get("ambush")): out.append(["Ambush risk", BLOOD, BLOOD])
-		if C.jt(r.get("fight")): out.append(["Battle", BLOOD, BLOOD])
+		if C.jt(r.get("fight")):
+			if str(r.get("fightGrade", "")) == "boss":
+				out.append(["Boss-grade battle", BLOOD, BLOOD])
+				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD])
+			else:
+				out.append(["Elite battle", BLOOD, BLOOD])
+			if C.jt(r.get("winCred")): out.append(["Win: salvage +" + C.numstr(r["winCred"]) + " " + cur, VERD, VERD])
+			if C.jt(r.get("winMod")): out.append(["Win: salvage + refit", VERD, VERD])
+			if r.get("winQueue") is Dictionary:
+				var wstops := maxi(1, int(r["winQueue"].get("afterStops", 1)))
+				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE])
+		if r.get("queue") is Dictionary:
+			var qstops := maxi(1, int(r["queue"].get("afterStops", 1)))
+			out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE])
+			var qstate = r["queue"].get("state")
+			if qstate is Dictionary and qstate.has("silenced"):
+				out.append(["Vault guard weakened", VERD, VERD] if bool(qstate["silenced"]) else ["Vault guard alert", BLOOD, BLOOD])
 		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD])
 		if C.jt(r.get("dmgPctUp")): out.append(["Fleet +10% dmg", VERD, VERD])
 		if C.jt(r.get("dmgPctDown")): out.append(["Fleet -10% dmg", BLOOD, BLOOD])
@@ -3256,7 +3273,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 func _event_header(ev: Dictionary, screen: String, show_charge := true) -> Control:
 	var box := vbox(6); box.set_meta("keep", true); box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var arc_name := str(ev.get("arc_name", "")).strip_edges()
-	var kicker_txt := arc_name.to_upper() if arc_name != "" else "SECTOR ENCOUNTER"
+	var kicker_txt := arc_name.to_upper() if arc_name != "" else ("FOLLOW-UP ENCOUNTER" if bool(ev.get("queuedOnly", false)) else "SECTOR ENCOUNTER")
 	var kicker := _plain(kicker_txt, screen, "kicker", UiF2.EMBER_CORE if arc_name != "" else BONE3, font_caps, "hint")
 	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_child(kicker)

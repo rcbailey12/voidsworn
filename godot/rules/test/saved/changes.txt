@@ -1,130 +1,1164 @@
-Saved manifest before: ca0ad8c2aaa5b73aae5b545e1c16f5869964f26cc205b1cbd2fa56cb8943c624
-Saved manifest after: c251a0b6ed45076c1775808cae23b9157db06af7be0c00ecc2766f33b0d2ec85
+Saved manifest before: c251a0b6ed45076c1775808cae23b9157db06af7be0c00ecc2766f33b0d2ec85
+Saved manifest after: d29e08d6b66b95899f23dd2673e5ec73f830a3b9ea5885bb380622f87d38dd8e
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
+FAIL battle s1
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 141; total records: 142 -> 128
+FAIL battle s2
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].ev: 10 -> 8
+  later changed records: 189; total records: 190 -> 154
+FAIL battle s4
+  turn 0, round 1, after tick player; unit x011 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 276; total records: 277 -> 261
+FAIL battle s5
+  turn 0, round 1, after tick player; unit x011 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 392; total records: 393 -> 393
+FAIL battle s7
+  turn 0, round 1, after tick player; unit x06 (player reliquary)
+  state.units[1].q: 2 -> -1
+  later changed records: 390; total records: 391 -> 275
+FAIL battle s8
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 102; total records: 94 -> 103
+FAIL battle s9
+  turn 0, round 1, after tick player; unit x013 (enemy d_jackal)
+  state.units[8].ev: 6 -> 4
+  later changed records: 440; total records: 404 -> 441
 FAIL battle s10
-  turn 0, round 1, after tick player; unit x013 (enemy b_drone)
-  state.units[8].name: "Chorus drone-spawn" -> "Chorus bud-drone"
-  later changed records: 266; total records: 267 -> 267
+  turn 0, round 1, after tick player; unit x09 (enemy b_spitter)
+  state.units[4].hp: 68 -> 63
+  later changed records: 266; total records: 267 -> 252
+FAIL battle s11
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].ev: 10 -> 8
+  later changed records: 154; total records: 155 -> 137
 FAIL battle s13
-  turn 0, round 1, after tick player; unit x011 (enemy b_drone)
-  state.units[6].name: "Chorus drone-spawn" -> "Chorus bud-drone"
-  later changed records: 163; total records: 164 -> 164
+  turn 0, round 1, after tick player; unit x010 (enemy b_spitter)
+  state.units[5].hp: 92 -> 85
+  later changed records: 218; total records: 164 -> 219
+FAIL battle s15
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].ev: 6 -> 4
+  later changed records: 256; total records: 257 -> 228
+FAIL battle s16
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 262; total records: 263 -> 252
+FAIL battle s18
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].ev: 10 -> 8
+  later changed records: 257; total records: 258 -> 233
+FAIL battle s19
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 206; total records: 200 -> 207
+FAIL battle s20
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 119; total records: 120 -> 69
+FAIL battle s21
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].ev: 10 -> 8
+  later changed records: 250; total records: 135 -> 251
+FAIL battle s23
+  turn 0, round 1, after tick player; unit x014 (player cathedral)
+  state.units[3].ab: "surge" -> "focus"
+  later changed records: 711; total records: 712 -> 601
+FAIL battle s24
+  turn 0, round 1, after tick player; unit x014 (enemy h_dominion)
+  state.units[7].ab: "launch" -> "ionpulse"
+  later changed records: 617; total records: 618 -> 565
+FAIL battle s25
+  turn 0, round 1, after tick player; unit x011 (enemy h_vanguard)
+  state.units[5].aim: 0 -> 6
+  later changed records: 485; total records: 486 -> 347
+FAIL battle s26
+  turn 0, round 1, after tick player; unit x07 (player h_interdictor)
+  state.units[1].ev: 10 -> 8
+  later changed records: 153; total records: 154 -> 135
 FAIL battle s27
-  turn 0, round 1, after tick player; unit x011 (enemy b_brood)
-  state.units[5].name: "Chorus brood-sac" -> "Chorus carrier pod"
-  later changed records: 242; total records: 243 -> 243
+  turn 0, round 1, after tick player; unit x013 (enemy b_spitter)
+  state.units[7].hp: 92 -> 85
+  later changed records: 343; total records: 243 -> 344
+FAIL battle s28
+  turn 0, round 1, after tick player; unit x08 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 307; total records: 289 -> 308
+FAIL battle s29
+  turn 0, round 1, after tick player; unit x06 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 218; total records: 219 -> 153
 FAIL battle s30
-  turn 0, round 1, after tick player; unit x015 (enemy b_drone)
-  state.units[9].name: "Chorus drone-spawn" -> "Chorus bud-drone"
-  later changed records: 279; total records: 280 -> 280
+  turn 0, round 1, after tick player; unit x014 (enemy b_spitter)
+  state.units[8].hp: 102 -> 94
+  later changed records: 316; total records: 280 -> 317
+FAIL battle s31
+  turn 0, round 1, after tick player; unit x012 (enemy h_interdictor)
+  state.units[6].ev: 10 -> 8
+  later changed records: 234; total records: 235 -> 153
+FAIL battle s33
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 213; total records: 213 -> 214
 FAIL battle s34
-  turn 0, round 1, after tick player; unit x014 (enemy b_drone)
-  state.units[9].name: "Chorus drone-spawn" -> "Chorus bud-drone"
-  later changed records: 188; total records: 189 -> 189
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 227; total records: 189 -> 228
+FAIL battle s35
+  turn 0, round 1, after tick player; unit x06 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 280; total records: 281 -> 215
+FAIL battle s36
+  turn 0, round 1, after tick player; unit x07 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 506; total records: 412 -> 507
+FAIL battle s37
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 355; total records: 356 -> 285
+FAIL battle s38
+  turn 0, round 1, after tick player; unit x06 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 329; total records: 324 -> 330
+FAIL battle s39
+  turn 0, round 1, after tick player; unit x07 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 455; total records: 456 -> 343
 FAIL battle s40
-  turn 0, round 1, after tick player; unit x018 (enemy spore)
-  state.units[13].name: "Spore swarm (brood-sac)" -> "Spore wing (pod)"
-  later changed records: 341; total records: 342 -> 342
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 341; total records: 342 -> 242
+FAIL battle s41
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 307; total records: 284 -> 308
+FAIL battle s42
+  turn 0, round 1, after tick player; unit x08 (player h_dominion)
+  state.units[3].ab: "launch" -> "ionpulse"
+  later changed records: 177; total records: 146 -> 178
 FAIL battle s43
-  turn 0, round 1, after tick player; unit x09 (player spore)
-  state.units[5].name: "Spore swarm (Mawling)" -> "Spore wing (Mawling)"
-  later changed records: 120; total records: 121 -> 121
+  turn 0, round 1, after tick player; unit x05 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 120; total records: 121 -> 102
+FAIL battle s44
+  turn 0, round 1, after tick player; unit x07 (enemy d_jackal_h)
+  state.units[3].ev: 6 -> 4
+  later changed records: 149; total records: 150 -> 141
 FAIL battle s45
-  turn 0, round 1, after tick player; unit x010 (player spore)
-  state.units[6].name: "Spore swarm (Sour Gut)" -> "Spore wing (Sour Gut)"
-  later changed records: 114; total records: 115 -> 115
+  turn 0, round 1, after tick player; unit x06 (player b_drone)
+  state.units[2].ab: "regrow" -> "frenzy"
+  later changed records: 115; total records: 115 -> 116
+FAIL battle s46
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[1].ab: "surge" -> "focus"
+  later changed records: 121; total records: 122 -> 95
+FAIL battle s47
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 108; total records: 52 -> 109
 FAIL battle s48
-  turn 0, round 1, after tick player; unit x09 (enemy b_brood)
-  state.units[4].name: "Chorus brood-sac" -> "Chorus carrier pod"
-  later changed records: 124; total records: 125 -> 125
-FAIL battle t_choosebrood
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Mawling)" -> "Spore wing (Mawling)"
-  later changed records: 54; total records: 55 -> 55
-FAIL battle t_sporetide
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Spine Gullet)" -> "Spore wing (Spine Gullet)"
+  turn 0, round 1, after tick player; unit x011 (enemy b_spitter)
+  state.units[6].hp: 92 -> 85
+  later changed records: 130; total records: 125 -> 131
+FAIL battle s51
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 176; total records: 177 -> 177
+FAIL battle s52
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 167; total records: 168 -> 157
+FAIL battle s53
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 109; total records: 110 -> 92
+FAIL battle s54
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 105; total records: 106 -> 64
+FAIL battle s55
+  turn 0, round 1, after tick player; unit x08 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 223; total records: 224 -> 129
+FAIL battle s56
+  turn 0, round 1, after tick player; unit x08 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 178; total records: 179 -> 161
+FAIL battle s57
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 98; total records: 99 -> 95
+FAIL battle t_namedledger
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 56; total records: 57 -> 55
+FAIL battle t_inheritedaim
+  turn 0, round 1, after tick player; unit x03 (enemy h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 70; total records: 71 -> 68
+FAIL battle t_everygun
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 82; total records: 83 -> 68
+FAIL battle t_flagshipLedger
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 34; total records: 34 -> 35
+FAIL battle t_debthunts
+  turn 0, round 1, after tick player; unit x03 (enemy h_interdictor)
+  state.units[1].ev: 10 -> 8
+  later changed records: 59; total records: 53 -> 60
+FAIL battle t_escortname
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 50; total records: 36 -> 51
+FAIL battle t_firstwave
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 54; total records: 42 -> 55
+FAIL battle t_wingreserve
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 58; total records: 59 -> 56
+FAIL battle t_generation
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 50; total records: 28 -> 51
+FAIL battle t_holdcounted
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 39; total records: 40 -> 35
+FAIL battle t_oathstillness
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
   later changed records: 34; total records: 35 -> 35
+FAIL battle t_wallanswers
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 80; total records: 81 -> 73
+FAIL battle t_irontestament
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 39; total records: 38 -> 40
+FAIL battle t_ecl_restoreninth
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 88; total records: 89 -> 78
+FAIL battle t_ecl_restoredbeyond
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 117; total records: 118 -> 103
+FAIL battle t_ecl_copiescontribute
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 73; total records: 70 -> 74
+FAIL battle t_ecl_tenthframe
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 112; total records: 113 -> 108
+FAIL battle t_ecl_earliercopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 85; total records: 83 -> 86
+FAIL battle t_ecl_arcswarm
+  turn 0, round 1, after tick player; unit x07 (player d_jackal)
+  state.units[2].ev: 6 -> 4
+  later changed records: 77; total records: 67 -> 78
+FAIL battle t_ecl_noonchoice
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 74; total records: 73 -> 75
+FAIL battle t_ecl_copyfires
+  turn 0, round 1, after tick player; unit x07 (player d_jackal)
+  state.units[2].ev: 6 -> 4
+  later changed records: 103; total records: 104 -> 64
+FAIL battle t_ecl_coronashadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 55; total records: 56 -> 55
+FAIL battle t_ecl_everyframe
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 113; total records: 105 -> 114
+FAIL battle t_ecl_noonrepeat
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 67; total records: 67 -> 68
+FAIL battle t_ecl_onesuncopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 67; total records: 68 -> 68
+FAIL battle t_ecl_copiedbehind
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 148; total records: 149 -> 82
+FAIL battle t_ecl_unseenarchive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 62; total records: 63 -> 63
+FAIL battle t_ecl_uncopiedtarget
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 79; total records: 76 -> 80
+FAIL battle t_ecl_iterationkill
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 96; total records: 97 -> 94
+FAIL battle t_ecl_silentarchive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 81; total records: 82 -> 54
+FAIL battle t_ecl_outshadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 79; total records: 80 -> 65
+FAIL battle t_ecl_longcopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 66; total records: 67 -> 61
+FAIL battle t_ecl_platesshadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 90; total records: 91 -> 86
+FAIL battle t_ecl_twicerestored
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 101; total records: 102 -> 97
+FAIL battle t_ecl_layersshift
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 76; total records: 77 -> 76
+FAIL battle t_ecl_nolayer
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 103; total records: 104 -> 99
+FAIL battle t_ecl_stillness
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 162; total records: 155 -> 163
+FAIL battle t_ecl_tenthousand
+  turn 0, round 1, after tick player; unit x011 (enemy h_interdictor)
+  state.units[6].ev: 10 -> 8
+  later changed records: 166; total records: 161 -> 167
+FAIL battle t_ecl_restoredfleet
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 112; total records: 113 -> 107
+FAIL battle t_ecl_iterationswap
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 54; total records: 51 -> 55
+FAIL battle t_ecl_flagshipindex
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 127; total records: 128 -> 78
+FAIL battle t_ecl_framezero
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 126; total records: 127 -> 116
+FAIL battle t_choosebrood
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 81; total records: 55 -> 82
+FAIL battle t_sporetide
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 53; total records: 35 -> 54
 FAIL battle t_everythroat
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Crawling Maw)" -> "Spore wing (Crawling Maw)"
-  later changed records: 48; total records: 49 -> 49
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 49; total records: 49 -> 50
 FAIL battle t_secondthroat
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Sour Spine)" -> "Spore wing (Sour Spine)"
-  later changed records: 99; total records: 100 -> 100
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 99; total records: 100 -> 84
+FAIL battle t_rundown
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 98; total records: 99 -> 89
+FAIL battle t_razorprey
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 91; total records: 92 -> 80
+FAIL battle t_frenzyfeeds
+  turn 0, round 1, after tick player; unit x06 (player b_drone)
+  state.units[2].ab: "regrow" -> "frenzy"
+  later changed records: 138; total records: 139 -> 123
+FAIL battle t_breathbite
+  turn 0, round 1, after tick player; unit x08 (player b_drone)
+  state.units[2].ab: "regrow" -> "frenzy"
+  later changed records: 113; total records: 114 -> 95
+FAIL battle t_throatred
+  turn 0, round 1, after tick player; unit x05 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 79; total records: 80 -> 79
+FAIL battle t_preyeverymouth
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 101; total records: 102 -> 60
+FAIL battle t_growhurts
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 89; total records: 90 -> 82
+FAIL battle t_skinthick
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 67; total records: 68 -> 56
+FAIL battle t_fleshknit
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 57; total records: 58 -> 34
 FAIL battle t_refuseholes
-  turn 0, round 1, after tick player; unit x06 (player b_spitter)
-  state.units[2].name: "Brood Vessel Om" -> "Bio-Vessel Om"
-  later changed records: 143; total records: 144 -> 144
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].ab: "regrow" -> "frenzy"
+  later changed records: 143; total records: 144 -> 97
 FAIL battle t_tideend
   turn 0, round 1, after tick player; unit x04 (player b_spitter)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 42; total records: 43 -> 43
+  state.units[1].hp: 82 -> 76
+  later changed records: 42; total records: 43 -> 42
+FAIL battle t_tornback
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].ab: "regrow" -> "frenzy"
+  later changed records: 140; total records: 141 -> 88
+FAIL battle t_acidbeforeaim
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 57; total records: 58 -> 49
 FAIL battle t_throatspits
-  turn 0, round 1, after tick player; unit x04 (player spore)
-  state.units[2].name: "Spore swarm (Gnawing Cyst)" -> "Spore wing (Gnawing Cyst)"
-  later changed records: 147; total records: 148 -> 148
+  turn 0, round 1, after tick player; unit x03 (enemy h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 147; total records: 148 -> 142
 FAIL battle t_burnstays
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
-  state.units[0].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 78; total records: 79 -> 79
+  state.units[0].hp: 82 -> 76
+  later changed records: 78; total records: 79 -> 74
+FAIL battle t_acidseams
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 47; total records: 48 -> 38
 FAIL battle t_manymouths
-  turn 94, round 5, after command player; unit none (battle state)
-  state.b.log[43].m: "Lineage: Many Mouths at Once. four broods converge on one hull" -> "Lineage: Many Mouths at Once. four bio-ships converge on one hull"
-  later changed records: 1; total records: 96 -> 96
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 95; total records: 96 -> 86
+FAIL battle t_volleygrows
+  turn 0, round 1, after tick player; unit x03 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 81; total records: 82 -> 77
+FAIL battle t_mouthdeep
+  turn 0, round 1, after tick player; unit x03 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 82; total records: 83 -> 72
 FAIL battle t_broodreserve
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.log[0].m: "Lineage: Broods in Reserve. the brood is held back" -> "Lineage: Bio-Ships in Reserve. the bio-ship is held back"
-  later changed records: 49; total records: 50 -> 50
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 49; total records: 50 -> 42
 FAIL battle t_firstthroat
-  turn 22, round 2, after command player; unit none (battle state)
-  state.b.log[8].m: "Admiral's Command at power 2 of 3: Spawning surge. Every brood launches an extra wing right now if there are open adjacent hexes, even past its hangar limit. Then every swarm y... -> "Admiral's Command at power 2 of 3: Spore surge. Every carrier launches an extra wing right now if there are open adjacent hexes, even past its hangar limit. Then every spore wi...
-  later changed records: 39; total records: 62 -> 62
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 61; total records: 62 -> 62
+FAIL battle t_throatdeep
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 37; total records: 38 -> 33
+FAIL battle t_hb_runbigger
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 40; total records: 41 -> 33
+FAIL battle t_hb_railboarding
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 79; total records: 74 -> 80
+FAIL battle t_hb_packcloses
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 43; total records: 44 -> 42
+FAIL battle t_hb_rushrail
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 84; total records: 85 -> 61
+FAIL battle t_hb_allscars
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 69; total records: 70 -> 34
+FAIL battle t_hb_burncarry
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 51; total records: 52 -> 41
+FAIL battle t_hb_warlordrun
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 63; total records: 64 -> 50
+FAIL battle t_hb_knifeback
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 36; total records: 35 -> 37
+FAIL battle t_hb_darktorps
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 61; total records: 62 -> 62
+FAIL battle t_hb_cutturn
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 71; total records: 72 -> 50
+FAIL battle t_hb_secondknife
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].ab: "launch" -> "ionpulse"
+  later changed records: 83; total records: 84 -> 67
+FAIL battle t_hb_smilecut
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 40; total records: 37 -> 41
+FAIL battle t_hb_everyknife
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 49; total records: 50 -> 42
+FAIL battle t_hb_darkknives
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].ab: "launch" -> "ionpulse"
+  later changed records: 105; total records: 106 -> 51
+FAIL battle t_hb_cutfeeds
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].ab: "launch" -> "ionpulse"
+  later changed records: 115; total records: 116 -> 66
+FAIL battle t_hb_patchedwing
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 49; total records: 46 -> 50
+FAIL battle t_hb_hulkmore
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 42; total records: 32 -> 43
+FAIL battle t_hb_retasked
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 88; total records: 89 -> 67
+FAIL battle t_hb_wreckline
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 47; total records: 28 -> 48
+FAIL battle t_hb_wholeyard
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 66; total records: 67 -> 60
+FAIL battle t_hb_screaming
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 168; total records: 169 -> 131
+FAIL battle t_hb_swarmscrap
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 57; total records: 58 -> 43
+FAIL battle t_hb_privatewing
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 56; total records: 57 -> 47
+FAIL battle t_hb_weldmatters
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 142; total records: 143 -> 109
+FAIL battle t_hb_patchguns
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].ab: "launch" -> "ionpulse"
+  later changed records: 131; total records: 132 -> 84
+FAIL battle t_hb_scrapfront
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 164; total records: 165 -> 138
+FAIL battle t_hb_weldedfight
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 155; total records: 156 -> 129
+FAIL battle t_hb_doublebolted
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 158; total records: 159 -> 111
+FAIL battle t_hb_packbites
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 136; total records: 137 -> 99
+FAIL battle t_hb_weldedwhole
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 150; total records: 151 -> 119
+FAIL battle t_hb_nothingbroken
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 112; total records: 113 -> 93
+FAIL battle t_hb_preyscent
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 40; total records: 40 -> 41
+FAIL battle t_hb_loosepack
+  turn 0, round 1, after tick player; unit x03 (enemy h_interdictor)
+  state.units[1].ev: 10 -> 8
+  later changed records: 41; total records: 30 -> 42
+FAIL battle t_hb_firstscar
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 48; total records: 49 -> 35
+FAIL battle t_heg_widenet
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 68; total records: 61 -> 69
+FAIL battle t_heg_secondvolley
+  turn 0, round 1, after tick player; unit x04 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 147; total records: 148 -> 121
+FAIL battle t_heg_sharedsolution
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 55; total records: 56 -> 56
+FAIL battle t_heg_colddrill
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 66; total records: 59 -> 67
+FAIL battle t_heg_rollingfire
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 62; total records: 58 -> 63
+FAIL battle t_heg_irontempo
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 184; total records: 185 -> 185
+FAIL battle t_heg_livingrelay
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 60; total records: 61 -> 51
+FAIL battle t_heg_onevoice
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 69; total records: 70 -> 47
+FAIL battle t_heg_formation
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 74; total records: 75 -> 66
+FAIL battle t_heg_drill
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 66; total records: 60 -> 67
+FAIL battle t_heg_beacon
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 63; total records: 48 -> 64
+FAIL battle t_heg_stdforward
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 43; total records: 44 -> 42
+FAIL battle t_heg_filedtriplicate
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 58; total records: 56 -> 59
+FAIL battle t_heg_strikebook
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 85; total records: 57 -> 86
+FAIL battle t_heg_crossfire
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 69; total records: 70 -> 60
+FAIL battle t_heg_filedbefore
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 102; total records: 103 -> 75
+FAIL battle t_heg_totalinterdiction
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 114; total records: 115 -> 81
+FAIL battle t_heg_sevenbreach
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 107; total records: 108 -> 96
+FAIL battle t_heg_permanentfile
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 65; total records: 66 -> 48
+FAIL battle t_heg_oneorder
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 103; total records: 104 -> 72
+FAIL battle t_heg_cruisers
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 71; total records: 66 -> 72
+FAIL battle t_heg_launchorder
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 61; total records: 51 -> 62
+FAIL battle t_heg_secondwave
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 86; total records: 87 -> 67
+FAIL battle t_heg_rehearsed
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 75; total records: 76 -> 68
+FAIL battle t_heg_fullgroup
+  turn 0, round 1, after tick player; unit x02 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 121; total records: 122 -> 84
+FAIL battle t_heg_escorts
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 93; total records: 94 -> 92
+FAIL battle t_heg_onetarget
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 56; total records: 53 -> 57
+FAIL battle t_heg_standinggroup
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 71; total records: 69 -> 72
+FAIL battle t_heg_columnstraight
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 125; total records: 125 -> 126
+FAIL battle t_heg_overflow
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 122; total records: 123 -> 99
+FAIL battle t_heg_bell
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 112; total records: 113 -> 96
+FAIL battle t_heg_rotation
+  turn 0, round 1, after tick player; unit x06 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 145; total records: 146 -> 86
+FAIL battle t_heg_columnendures
+  turn 0, round 1, after tick player; unit x06 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 112; total records: 113 -> 105
+FAIL battle t_heg_filedarmor
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 169; total records: 170 -> 135
+FAIL battle t_heg_standardcovers
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 126; total records: 126 -> 127
+FAIL battle t_heg_flagshipstandard
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 122; total records: 123 -> 105
+FAIL battle t7a_accountsplits
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 88; total records: 89 -> 78
+FAIL battle t7a_screensshift
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 40; total records: 41 -> 40
+FAIL battle t7a_wallearly
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 41; total records: 42 -> 34
+FAIL battle t7a_wallmoves
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 46; total records: 45 -> 47
+FAIL battle t7b_ecl_formation_a
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 94; total records: 95 -> 85
+FAIL battle t7b_ecl_formation_b
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 79; total records: 80 -> 63
+FAIL battle t7b_ecl_formation_c
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 64; total records: 57 -> 65
+FAIL battle t7b_ecl_formation_d
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 59; total records: 60 -> 55
+FAIL battle t7b_ecl_shadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 16 -> 14
+  later changed records: 80; total records: 81 -> 71
+FAIL battle t7b_ecl_wall
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 113; total records: 114 -> 110
+FAIL battle t7b_ecl_archive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 112; total records: 113 -> 96
+FAIL battle t7b_ecl_iterfire
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 109; total records: 110 -> 80
+FAIL battle r1423_totality_escort
+  turn 0, round 1, after tick player; unit x07 (player cathedral)
+  state.units[1].ab: "surge" -> "focus"
+  later changed records: 296; total records: 275 -> 297
 FAIL battle t7b_ecl_triage
-  turn 0, round 1, after tick player; unit x09 (enemy b_drone)
-  state.units[5].name: "Chorus drone-spawn" -> "Chorus bud-drone"
-  later changed records: 110; total records: 111 -> 111
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 110; total records: 111 -> 99
 FAIL battle t7b_ch_broodsplits
-  turn 0, round 1, after tick player; unit x07 (player spore)
-  state.units[4].name: "Spore swarm (Node Vesk)" -> "Spore wing (Node Vesk)"
-  later changed records: 86; total records: 87 -> 87
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 86; total records: 87 -> 63
 FAIL battle t7b_ch_nine
   turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 58; total records: 59 -> 59
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 74; total records: 59 -> 75
 FAIL battle t7b_ch_teeth
-  turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 101; total records: 102 -> 102
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 101; total records: 102 -> 86
+FAIL battle t7b_ch_tideearly
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].ab: "regrow" -> "frenzy"
+  later changed records: 87; total records: 88 -> 55
+FAIL battle t7b_ch_growth
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 99; total records: 100 -> 68
+FAIL battle t7b_ch_spat
+  turn 0, round 1, after tick player; unit x03 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 85; total records: 86 -> 69
+FAIL battle t7b_ecl_targetarchived
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 49; total records: 50 -> 48
 FAIL battle t529_roles_strike
-  turn 0, round 1, after tick player; unit x07 (player spore)
-  state.units[4].name: "Spore swarm (Sour Spine)" -> "Spore wing (Sour Spine)"
-  later changed records: 58; total records: 59 -> 59
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 68; total records: 59 -> 69
+FAIL battle t529_roles_screen
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 83; total records: 84 -> 73
+FAIL battle t529_roles_mend
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 75; total records: 76 -> 73
+FAIL battle t529_roles_change
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 85; total records: 86 -> 74
 FAIL battle t529_spawned
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Tidehunger)" -> "Spore wing (Tidehunger)"
-  later changed records: 64; total records: 65 -> 65
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 64; total records: 65 -> 52
 FAIL battle t529_nostop
-  turn 0, round 1, after tick player; unit x010 (player spore)
-  state.units[6].name: "Spore swarm (Tide of Teeth)" -> "Spore wing (Tide of Teeth)"
-  later changed records: 98; total records: 99 -> 99
-FAIL battle s1649_frenzy
-  turn 0, round 1, after tick player; unit x09 (enemy b_razor_e)
-  state.units[5].name: "Star-gorged blade brood" -> "Star-gorged bladeback"
-  later changed records: 172; total records: 173 -> 173
+  turn 0, round 1, after tick player; unit x05 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 98; total records: 99 -> 90
+FAIL battle t529_scent
+  turn 0, round 1, after tick player; unit x06 (player b_spitter)
+  state.units[2].hp: 82 -> 76
+  later changed records: 56; total records: 57 -> 57
+FAIL battle t529_may_grow_no
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 94; total records: 95 -> 89
+FAIL battle s983_station_defend
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].ev: 10 -> 8
+  later changed records: 157; total records: 122 -> 158
+FAIL battle s983_teaching_station_defend
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 92; total records: 93 -> 62
+FAIL battle s1450_undo
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 217; total records: 212 -> 218
+FAIL battle s1450_undo_chorus
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 185; total records: 186 -> 140
+FAIL battle s1450_undo_classic
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].ev: 10 -> 8
+  later changed records: 434; total records: 428 -> 435
+FAIL battle s1447_ion_pulse
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 132; total records: 107 -> 133
+FAIL battle s1480
+  turn 0, round 1, after tick player; unit x06 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 248; total records: 249 -> 249
+FAIL battle r1653_gunnery
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 172; total records: 134 -> 173
+FAIL battle r1653_afterburn
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 161; total records: 162 -> 135
+FAIL battle r1653_flankmark
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 162; total records: 131 -> 163
+FAIL battle r1653_spotter
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 192; total records: 193 -> 182
+FAIL battle r1653_lastlight
+  turn 0, round 1, after tick player; unit x09 (enemy h_dominion)
+  state.units[4].ab: "launch" -> "ionpulse"
+  later changed records: 166; total records: 167 -> 167
+FAIL battle r1653_coolant
+  turn 0, round 1, after tick player; unit x06 (player b_spitter)
+  state.units[2].hp: 82 -> 76
+  later changed records: 188; total records: 189 -> 177
+FAIL battle r1653_spare
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 182; total records: 182 -> 183
+FAIL battle r1653_ram
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 115; total records: 113 -> 116
+FAIL battle r1653_mirror
+  turn 0, round 1, after tick player; unit x010 (enemy h_interdictor)
+  state.units[5].ev: 10 -> 8
+  later changed records: 156; total records: 157 -> 132
+FAIL battle r1653_beacon
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 199; total records: 106 -> 200
+FAIL battle r1653_quiet
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 181; total records: 176 -> 182
+FAIL battle r1653_locker
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 145; total records: 146 -> 124
+FAIL battle r1653_chaser
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 173; total records: 174 -> 131
+FAIL battle r1653_spill
+  turn 0, round 1, after tick player; unit x05 (player h_interdictor)
+  state.units[1].ev: 10 -> 8
+  later changed records: 124; total records: 122 -> 125
+FAIL battle r1653_relay
+  turn 0, round 1, after tick player; unit x09 (enemy h_dominion)
+  state.units[4].ab: "launch" -> "ionpulse"
+  later changed records: 187; total records: 188 -> 162
+FAIL battle s1649_fold
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[0].ev: 16 -> 14
+  later changed records: 159; total records: 160 -> 117
+FAIL battle t_ecl_outshadow_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 19 -> 17
+  later changed records: 75; total records: 76 -> 67
+FAIL battle t_ecl_longcopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 19 -> 17
+  later changed records: 66; total records: 67 -> 60
+FAIL battle t_hb_burncarry_m3
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 44; total records: 38 -> 45
+FAIL battle t_hb_warlordrun_m3
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 69; total records: 70 -> 57
+FAIL battle t_heg_livingrelay_m3
+  turn 0, round 1, after tick player; unit x09 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 78; total records: 72 -> 79
+FAIL battle t_heg_onevoice_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 66; total records: 67 -> 46
+FAIL battle t_ecl_tenthousand_m3
+  turn 0, round 1, after tick player; unit x011 (enemy h_interdictor)
+  state.units[6].ev: 10 -> 8
+  later changed records: 171; total records: 172 -> 165
+FAIL battle t_ecl_restoredfleet_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 111; total records: 112 -> 107
+FAIL battle t7a_salvoend_m3
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[6].ev: 10 -> 8
+  later changed records: 95; total records: 96 -> 91
+FAIL battle t_heg_standardcovers_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 125; total records: 126 -> 108
+FAIL battle t_heg_flagshipstandard_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 112; total records: 113 -> 104
 FAIL battle t7b_ch_nine_m3
   turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 96; total records: 97 -> 97
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 96; total records: 97 -> 77
 FAIL battle t529_nostop_m3
-  turn 0, round 1, after tick player; unit x013 (player spore)
-  state.units[9].name: "Spore swarm (Tide of Teeth)" -> "Spore wing (Tide of Teeth)"
+  turn 0, round 1, after tick player; unit x05 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
   later changed records: 63; total records: 64 -> 64
+FAIL battle t_tideend_m3
+  turn 0, round 1, after tick player; unit x04 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 43; total records: 26 -> 44
+FAIL battle t_tornback_m3
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].ab: "regrow" -> "frenzy"
+  later changed records: 140; total records: 141 -> 88
+FAIL battle t_hb_swarmscrap_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 59; total records: 60 -> 44
+FAIL battle t_hb_privatewing_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].ev: 10 -> 8
+  later changed records: 114; total records: 115 -> 101
+FAIL battle t_ecl_tenthframe_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 114; total records: 115 -> 105
+FAIL battle t_ecl_earliercopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 86; total records: 84 -> 87
+FAIL battle t_throatred_m3
+  turn 0, round 1, after tick player; unit x05 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 59; total records: 60 -> 58
+FAIL battle t_preyeverymouth_m3
+  turn 0, round 1, after tick player; unit x08 (player b_spitter)
+  state.units[2].hp: 82 -> 76
+  later changed records: 170; total records: 171 -> 117
+FAIL battle t_heg_onetarget_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 50; total records: 51 -> 44
+FAIL battle t_heg_standinggroup_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[1].ab: "launch" -> "ionpulse"
+  later changed records: 109; total records: 79 -> 110
+FAIL battle t_hb_darkknives_m3
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].ab: "launch" -> "ionpulse"
+  later changed records: 84; total records: 85 -> 51
+FAIL battle t_hb_cutfeeds_m3
+  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
+  state.units[3].ab: "launch" -> "ionpulse"
+  later changed records: 71; total records: 72 -> 52
+FAIL battle t_ecl_noonrepeat_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 69; total records: 68 -> 70
+FAIL battle t_ecl_onesuncopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 66; total records: 67 -> 53
+FAIL battle t_irontestament_m3
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 39; total records: 38 -> 40
+FAIL battle t7a_wallmoves_m3
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].ab: "surge" -> "focus"
+  later changed records: 46; total records: 45 -> 47
+FAIL battle t_hb_weldedwhole_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 129; total records: 130 -> 87
+FAIL battle t_hb_nothingbroken_m3
+  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
+  state.units[2].ab: "launch" -> "ionpulse"
+  later changed records: 113; total records: 114 -> 105
+FAIL battle t_volleygrows_m3
+  turn 0, round 1, after tick player; unit x03 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 83; total records: 84 -> 49
+FAIL battle t_mouthdeep_m3
+  turn 0, round 1, after tick player; unit x03 (player b_spitter)
+  state.units[0].hp: 82 -> 76
+  later changed records: 79; total records: 80 -> 73
+FAIL battle t_heg_permanentfile_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 160; total records: 161 -> 120
+FAIL battle t_heg_oneorder_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 186; total records: 179 -> 187
+FAIL battle r1651_vex
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 77; total records: 77 -> 78
+FAIL battle r1651_malek
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 124; total records: 125 -> 78
+FAIL battle r1651_ashgrove
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].ev: 10 -> 8
+  later changed records: 101; total records: 102 -> 101
+FAIL battle r1651_thale
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 143; total records: 99 -> 144
+FAIL battle r1651_vorn
+  turn 0, round 1, after tick player; unit x05 (player h_interdictor)
+  state.units[0].ev: 10 -> 8
+  later changed records: 79; total records: 80 -> 61
+FAIL battle r1651_maren
+  turn 0, round 1, after tick player; unit x03 (player h_dominion)
+  state.units[0].ab: "launch" -> "ionpulse"
+  later changed records: 148; total records: 137 -> 149
 FAIL battle r1651_matriarch
-  turn 0, round 1, after tick player; unit x010 (player spore)
-  state.units[6].name: "Spore swarm (Mawling)" -> "Spore wing (Mawling)"
-  later changed records: 59; total records: 60 -> 60
-FAIL: saved Godot results; 380 battles checked, 31 changed, 0 other files changed, 31 failures; 59.091 s
+  turn 0, round 1, after tick player; unit x05 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 61; total records: 60 -> 62
+FAIL battle r1651_razormaw
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 142; total records: 143 -> 67
+FAIL battle r1651_mending
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[1].ab: "regrow" -> "frenzy"
+  later changed records: 75; total records: 75 -> 76
+FAIL battle r1651_voice
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[1].hp: 82 -> 76
+  later changed records: 91; total records: 92 -> 55
+FAIL battle r1651_nekhet
+  turn 0, round 1, after tick player; unit x04 (player d_jackal)
+  state.units[1].ev: 6 -> 4
+  later changed records: 128; total records: 107 -> 129
+FAIL battle r1651_sekhmar
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 138; total records: 86 -> 139
+FAIL battle r1651_anuket
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[0].ev: 16 -> 14
+  later changed records: 65; total records: 66 -> 40
+FAIL battle r1651_khepra
+  turn 0, round 1, after tick player; unit x04 (player d_jackal)
+  state.units[0].ev: 6 -> 4
+  later changed records: 109; total records: 110 -> 73
+FAIL battle r1651_cmdoverride
+  turn 0, round 1, after tick player; unit x07 (enemy h_interdictor)
+  state.units[3].ev: 10 -> 8
+  later changed records: 74; total records: 71 -> 75
+FAIL file threat_s4.json
+  map.1.-1,10: "4069851eb851eb85" -> "4078f0a3d70a3d71"
+FAIL file threat_s19.json
+  map.1.-1,12: "4052451eb851eb85" -> "405e733333333332"
+FAIL file threat_s23.json
+  map.1.10,10: "406bd70a3d70a3d7" -> "40770e147ae147ae"
+FAIL: saved Godot results; 380 battles checked, 288 changed, 3 other files changed, 291 failures; 79.075 s

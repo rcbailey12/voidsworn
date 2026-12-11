@@ -1,13 +1,12 @@
 {
  "recordedDate": "2026-11-01",
- "updatedDate": "2026-11-22",
+ "updatedDate": "2026-12-11",
  "namingHardHits": 0,
  "checksCeiling": 14,
  "knownFindingsFailures": [
-  "ROS-9",
   "UI-5"
  ],
- "knownFindingsNote": "Muse's findings suite asserts its own proposals. Sorted by the Board on Nov 10 2026 (issue 355) and trimmed by issue 358: the 26 opinion tests and the 5 stale tests are out of the gate, leaving the listed bug ids and the ruled-not-built ids as the only accepted failures. Issue 1505 (Nov 22 2026) took EVT-1 and MOD-2 off the list (their tests now read today's data shapes and pass), retired KIT-1 and NEM-6 as stale, and left ROS-9 (waits on Ryan) and UI-5. UI-5 is tagged stale-for-browser in issue 387: its findings test reads the frozen browser screen, and the product's Godot check is godot/scenes/battle/test/wing_cancel_test.gd. A listed id that passes, or no longer runs, fails the row until it is taken off this list. checksCeiling may only go down; a count above it fails the row.",
+ "knownFindingsNote": "Muse's findings suite asserts its own proposals. Sorted by the Board on Nov 10 2026 (issue 355) and trimmed by issue 358: the 26 opinion tests and the 5 stale tests are out of the gate, leaving the listed bug ids and the ruled-not-built ids as the only accepted failures. Issue 1505 (Nov 22 2026) took EVT-1 and MOD-2 off the list (their tests now read today's data shapes and pass), retired KIT-1 and NEM-6 as stale, and left ROS-9 and UI-5. Issue 1510 (Dec 11 2026) spread focus, ionpulse, and frenzy to at least two non-variant hulls each in the Godot tables and updated ROS-9 to read godot/campaign/data/campaign_tables.json (R405), taking ROS-9 off the list. UI-5 is tagged stale-for-browser in issue 387: its findings test reads the frozen browser screen, and the product's Godot check is godot/scenes/battle/test/wing_cancel_test.gd. A listed id that passes, or no longer runs, fails the row until it is taken off this list. checksCeiling may only go down; a count above it fails the row.",
  "knownFindingsTriage": {
   "ADM-1": {
    "tag": "opinion",
@@ -166,8 +165,9 @@
    "reason": "warden and picket nearly the same ship: roster design"
   },
   "ROS-9": {
-   "tag": "ruled-not-built",
-   "reason": "ruled: spread focus, ionpulse and frenzy beyond one hull"
+   "tag": "fixed-test",
+   "reason": "Issue 1510 (R63, R388): spread focus (penitent, cathedral), ionpulse (h_interdictor, h_dominion), and frenzy (b_razor, b_drone) to at least two non-variant non-squadron hulls each while keeping reclaim signature on Eclipse capitals, and updated the ROS-9 test to read godot/campaign/data/campaign_tables.json (R405).",
+   "issue": 1510
   },
   "RWD-2": {
    "tag": "bug",
@@ -208,5 +208,5 @@
    "reason": "a Rear arc name no weapon uses and an overwritten evMult: dead data, harmless"
   }
  },
- "knownFindingsTriageDate": "2026-11-22"
+ "knownFindingsTriageDate": "2026-12-11"
 }

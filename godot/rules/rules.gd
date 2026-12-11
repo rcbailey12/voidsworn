@@ -1655,7 +1655,7 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		if ship["hp"] <= 0: continue
 		B["units"].append(makeUnit("player", ship["tpl"], {"ship": ship}))
 	var blocked := {"cp": 0.0}
-	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked)
+	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked, float(cfg.get("budgetMult", 1.0)))
 	var sc = 1.0 + 0.12 * (s - 1); var dm = 1.0 + 0.08 * (s - 1)
 	var bf = at([0, 6, 9, 12], s); var bossFit: float = max(0.55, min(1.0, playerStrength() / (bf if jt(bf) else 12)))
 	var eliteIdx: Variant = null
@@ -1884,10 +1884,12 @@ static func encounter_budget(ramp: Dictionary, run, s: int, col: float, kind, ai
 func enemy_budget(s: int, col: float, kind, mod, teaching: bool = false) -> float:
 	return encounter_budget(RAMP, RUN, s, col, kind, AI_LEVEL, fleetPower, mod, teaching)
 
-func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked: Dictionary = {}) -> Array:
+func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked: Dictionary = {}, budget_mult: float = 1.0) -> Array:
 	arch = effArch(arch, fac)
 	var F = FACTIONS[fac]; s = int(s)
 	var budget = enemy_budget(s, col, kind, mod, teaching)
+	if budget_mult != 1.0:
+		budget *= budget_mult
 	var list = []
 	if kind == "boss": list.append({"tpl": F["boss"]})
 	var roster = []

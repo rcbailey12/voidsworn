@@ -306,14 +306,14 @@ func runDefaults() -> Dictionary:
 	return {"fac": "voidsworn", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": 0, "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "patrons": [],
 		"aspect": null, "flagUid": null, "heat": [], "mastery": 0, "ransoms": 0, "altFleet": false, "cmdOverride": null, "giftBoon": null, "reserve": [], "seenEvents": [],
-		"regionsUsed": [], "condsUsed": [], "curNode": null, "reinf": 0, "flags": {}, "nem": null, "verbUsed": 0, "verbNext": null, "classTrack": {}, "boonRerolls": 0,
+		"eventQueue": [], "regionsUsed": [], "condsUsed": [], "curNode": null, "reinf": 0, "flags": {}, "nem": null, "verbUsed": 0, "verbNext": null, "classTrack": {}, "boonRerolls": 0,
 		"eatenCore": null, "eatCoreSeen": false}
 func normalizeRun(r) -> Variant:
 	if not (r is Dictionary): return r
 	var d = runDefaults()
 	for k in d.keys():
 		if r.get(k) == null: r[k] = d[k]
-	for k in ["relics", "inventory", "fleet", "fallen", "timeline", "boons", "patrons", "heat", "reserve", "seenEvents", "regionsUsed", "condsUsed"]:
+	for k in ["relics", "inventory", "fleet", "fallen", "timeline", "boons", "patrons", "heat", "reserve", "seenEvents", "eventQueue", "regionsUsed", "condsUsed"]:
 		if not (r[k] is Array): r[k] = []
 	if not (r["stats"] is Dictionary): r["stats"] = {}
 	for k in d["stats"].keys():
@@ -373,6 +373,22 @@ func repairRunIds(r) -> Variant:
 		for f in r["foes"]:
 			if not FACTIONS.has(f): rep.append("sector foes"); r["foes"] = null; break
 	r["relics"] = _keep(r["relics"], RELICS, "relic", rep); r["inventory"] = _keep(r["inventory"], MODULES, "refit", rep); r["heat"] = _keep(r["heat"], HEAT, "heat", rep)
+	var ev_ids := {}
+	for e in EVENTS:
+		if e is Dictionary and e.get("id") is String: ev_ids[e["id"]] = true
+	var q_clean := []
+	for item in r["eventQueue"]:
+		if not (item is Dictionary): continue
+		var qid = item.get("evId")
+		if not (qid is String) or not ev_ids.has(qid):
+			rep.append("queued event " + str(qid).substr(0, 40)); continue
+		var clean_item := {"evId": qid, "afterStops": maxi(0, int(z0(item.get("afterStops"))))}
+		if item.get("state") is Dictionary and not (item["state"] as Dictionary).is_empty():
+			clean_item["state"] = (item["state"] as Dictionary).duplicate(true)
+		if item.get("lastNode") is String and str(item["lastNode"]) != "":
+			clean_item["lastNode"] = str(item["lastNode"])
+		q_clean.append(clean_item)
+	r["eventQueue"] = q_clean
 	var bs = []
 	for b in r["boons"]:
 		if b is Dictionary: bs.append(b)
@@ -1778,7 +1794,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	fac = fac if RUN_FACTIONS.has(fac) else "voidsworn"
 	var foes = shuffle(RUN_FACTIONS.filter(func(f): return f != fac))
 	RUN = {"fac": fac, "foes": foes, "admiral": admiralId, "credits": 120, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
-		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": now_ms(), "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "eatenCore": null, "eatCoreSeen": false}
+		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": now_ms(), "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "eventQueue": [], "eatenCore": null, "eatCoreSeen": false}
 	RUN["encounterCurve"] = BattleAPI.RulesScript.ENCOUNTER_CURVE_V1
 	# Missing means off, so old saves and default runs keep their existing save format.
 	if opt.get("mapTrial") == true: RUN["mapTrial"] = true
@@ -2388,6 +2404,7 @@ func ACT_enterNode(id: String) -> void:
 	if showCoreEatOffer(): return
 	if showBeat3(): return
 	var n = findNode(id); RUN["pos"] = id; RUN["curNode"] = id
+	_tick_event_queue("%d:%s" % [int(or_(RUN.get("sector"), 1)), str(id)])
 	tel("node", {"type": n["type"], "col": n["col"]})
 	if _is(n, ["battle", "elite", "boss"]) or nemNodeIs(n):   # issue 1175: an unmet Nemesis meets you at any column 4 stop
 		_enter_battle_node(n)
@@ -2902,7 +2919,83 @@ func ACT_repairStop(choice: String) -> void:
 	var result := "+" + numstr(opt["hp"]) + " hull across the fleet"
 	if opt["credits"] > 0: result += " and +" + numstr(opt["credits"]) + " " + hullWord()
 	toast(result + ".")
-func _ev_fits(e) -> bool: return not (jt(e.get("not")) and e["not"].has(RUN["fac"])) and e["id"] != EVENT_FALLBACK
+func _ev_fits(e) -> bool: return not jt(e.get("queuedOnly")) and not (jt(e.get("not")) and e["not"].has(RUN["fac"])) and e["id"] != EVENT_FALLBACK
+func _event_by_id(ev_id: String) -> Variant:
+	for e in EVENTS:
+		if e is Dictionary and e.get("id") == ev_id: return e
+	return null
+# Issue 1652: RUN.eventQueue scheduler for multi-step event chains ({evId, afterStops, state?}).
+func _queue_event(spec: Dictionary) -> void:
+	if RUN == null or not (spec is Dictionary): return
+	var ev_id := str(spec.get("evId", ""))
+	if ev_id == "" or _event_by_id(ev_id) == null: return
+	RUN["eventQueue"] = or_(RUN.get("eventQueue"), [])
+	RUN["seenEvents"] = or_(RUN.get("seenEvents"), [])
+	if RUN["seenEvents"].has(ev_id): return
+	for existing in RUN["eventQueue"]:
+		if existing is Dictionary and existing.get("evId") == ev_id: return
+	var entry := {"evId": ev_id, "afterStops": maxi(1, int(or_(spec.get("afterStops"), 1)))}
+	if spec.get("state") is Dictionary and not (spec["state"] as Dictionary).is_empty():
+		entry["state"] = (spec["state"] as Dictionary).duplicate(true)
+	RUN["eventQueue"].append(entry)
+func _tick_event_queue(node_key: String) -> void:
+	if RUN == null: return
+	var q = RUN.get("eventQueue")
+	if not (q is Array) or q.is_empty(): return
+	for entry in q:
+		if not (entry is Dictionary): continue
+		if str(entry.get("lastNode", "")) == node_key: continue
+		entry["afterStops"] = maxi(0, int(z0(entry.get("afterStops"))) - 1)
+		entry["lastNode"] = node_key
+func _pop_due_queued_event() -> Dictionary:
+	if RUN == null: return {}
+	var q = RUN.get("eventQueue")
+	if not (q is Array) or q.is_empty(): return {}
+	RUN["seenEvents"] = or_(RUN.get("seenEvents"), [])
+	for i in range(q.size()):
+		var entry = q[i]
+		if not (entry is Dictionary): continue
+		if int(z0(entry.get("afterStops"))) > 0: continue
+		var ev_id := str(entry.get("evId", ""))
+		var ev = _event_by_id(ev_id)
+		if ev == null or RUN["seenEvents"].has(ev_id):
+			q.remove_at(i); return _pop_due_queued_event()
+		if jt(ev.get("not")) and ev["not"].has(RUN["fac"]):
+			q.remove_at(i); return _pop_due_queued_event()
+		q.remove_at(i)
+		return {"ev": ev, "state": (entry.get("state") as Dictionary).duplicate(true) if entry.get("state") is Dictionary else {}}
+	return {}
+func _cur_event_state() -> Dictionary:
+	if RUN == null or RUN.get("curNode") == null: return {}
+	var n = findNode(RUN["curNode"])
+	if n is Dictionary and n.get("evState") is Dictionary: return n["evState"]
+	return {}
+func _outcome_cost(r) -> float:
+	if not (r is Dictionary): return 0.0
+	var base := float(z0(r.get("cost")))
+	var ci = r.get("costIf")
+	if ci is Dictionary and ci.has("cost"):
+		var matched := false
+		if jt(ci.get("flag")):
+			var ks = [ci["k"]] if jt(ci.get("k")) else null
+			matched = flagIs(ci["flag"], ks)
+		if not matched:
+			var st := _cur_event_state()
+			if jt(ci.get("k")) and st.get("tier") == ci["k"]: matched = true
+		if matched: return float(ci["cost"])
+	return base
+func eventOptCost(o) -> float:
+	if not (o is Dictionary): return 0.0
+	return _outcome_cost(o.get("r"))
+func eventFightWeakened(r) -> bool:
+	if not (r is Dictionary): return false
+	var st := _cur_event_state()
+	if st.has("silenced"): return bool(st["silenced"])
+	var wi = r.get("weakenIf")
+	if wi is Dictionary and jt(wi.get("flag")):
+		var ks = [wi["k"]] if jt(wi.get("k")) else null
+		return flagIs(wi["flag"], ks)
+	return false
 # B4: blue options. needMet says whether the fleet meets a requirement; needText says it in plain words (shown on the option either way)
 func needMet(nd) -> bool:
 	if not jt(nd): return true
@@ -2948,9 +3041,17 @@ func needText(nd) -> String:
 	if jt(nd.get("flag")): p.append("an earlier choice")
 	if jt(nd.get("intel")): p.append(numstr(nd["intel"]) + " Nemesis weakness" + ("es" if float(nd["intel"]) > 1 else "") + " known")
 	return "Needs " + ", ".join(PackedStringArray(p))
-# the next event at an event node: never one already seen this run (B4), never one barred for your faction; a quiet stretch once all are seen
+var _last_queued_state: Dictionary = {}
+# the next event at an event node: due queued follow-ups first (issue 1652), else a base event never seen this run (B4) and not barred for your faction; a quiet stretch once all are seen
 func nextEvent() -> Dictionary:
 	RUN["seenEvents"] = or_(RUN.get("seenEvents"), [])
+	_last_queued_state = {}
+	var due := _pop_due_queued_event()
+	if not due.is_empty():
+		var qev: Dictionary = due["ev"]
+		_last_queued_state = due.get("state", {})
+		RUN["seenEvents"].append(qev["id"])
+		return qev
 	var pool = EVENTS.filter(func(e): return _ev_fits(e) and not RUN["seenEvents"].has(e["id"]))
 	var ev = null
 	if pool.size() > 0: ev = pick(pool)
@@ -2960,8 +3061,8 @@ func nextEvent() -> Dictionary:
 				ev = e; break
 	RUN["seenEvents"].append(ev["id"]); return ev
 func eventOptOk(o) -> bool:
-	var cost = o["r"].get("cost") if o.get("r") is Dictionary else null
-	return (not jt(cost) or hullFunds() >= float(cost)) and needMet(o.get("need"))
+	var cost := eventOptCost(o)
+	return (cost <= 0.0 or hullFunds() >= cost) and needMet(o.get("need"))
 func _event_for_faction(ev: Dictionary) -> Dictionary:
 	var out = ev.duplicate(false)
 	if jt(ev.get("v")) and jt(ev["v"].get(RUN["fac"])): out.merge(ev["v"][RUN["fac"]], true)
@@ -2975,7 +3076,9 @@ func eventScreen(n) -> void:
 			if e["id"] == want: event = e; break
 	if event == null:
 		event = nextEvent()
-		if n != null: n["evId"] = event["id"]
+		if n != null:
+			n["evId"] = event["id"]
+			if not _last_queued_state.is_empty(): n["evState"] = _last_queued_state.duplicate(true)
 	if n != null and jt(n.get("nemCleared")): n["nemEvent"] = event["id"]
 	if n != null: saveRun()
 	if n != null and (jt(n.get("nemCleared")) or n.get("evFight") != null):   # issue 1628: a stop whose fight choice was made (then retreated from) goes straight back to that fight (twin: campaign_run.js)
@@ -3732,7 +3835,8 @@ func applyOutcome(r) -> Array:
 			out.append(("Something woke inside. " + str(s["name"]) + " takes " + numstr(dm) + " hull damage pulling back. You pull 20 biomass.") if _is_chorus() else ("Something was awake. " + str(s["name"]) + " takes " + numstr(dm) + " hull damage covering the retreat. You pull 20 credits in spoils."))
 		return out
 	if not (r is Dictionary): r = {}
-	if jt(r.get("cost")): hullPay(float(r["cost"]))
+	var eff_cost := _outcome_cost(r)
+	if eff_cost > 0.0: hullPay(eff_cost)
 	if jt(r.get("cred")):
 		_add_currency(float(r["cred"])); out.append("+" + numstr(r["cred"]) + " " + hullWord() + ".")
 	if jt(r.get("xp")):
@@ -3866,6 +3970,11 @@ func applyOutcome(r) -> Array:
 		if p != null:
 			RUN["reward"] = {"kind": "story", "rw": {"k": "boon", "p": p}, "stage": "pick", "relics": [], "wrecks": [], "prizes": [], "boonOffer": null, "modOffer": null}
 			out.append("1 free protocol offer from " + str(PATRONS[p]["short"]) + ". Choose 1 protocol or decline for " + numstr(boonDeclineCred()) + " " + hullWord() + ".")
+	if r.get("queue") is Dictionary:
+		_queue_event(r["queue"])
+		var qstops := maxi(1, int(or_(r["queue"].get("afterStops"), 1)))
+		var stop_w := "stop" if qstops == 1 else "stops"
+		out.append(("The trail wakes in " + str(qstops) + " " + stop_w + ".") if _is_chorus() else ("Follow-up arrives in " + str(qstops) + " " + stop_w + "."))
 	if out.size() == 0 and not jt(r.get("fight")): out.append("You move on.")
 	return out
 
@@ -3948,7 +4057,17 @@ func ACT_eventChoice(a: String) -> void:
 	show_modal("event_result", {"ev": event, "lines": lines}, acts)
 
 func _event_battle_cfg(n: Dictionary, outcome: Dictionary) -> Dictionary:
-	return {"kind": "elite", "fac": outcome["fight"], "col": float(n["col"]) + 1, "node": n["id"], "eventRelic": true}
+	var cfg := {"kind": "elite", "fac": outcome["fight"], "col": float(n["col"]) + 1, "node": n["id"], "eventRelic": true}
+	if str(outcome.get("fightGrade", "")) == "boss":
+		var weakened := eventFightWeakened(outcome)
+		cfg["fightGrade"] = "boss"
+		cfg["budgetMult"] = 0.85 if weakened else 1.35
+		cfg["col"] = float(n["col"]) if weakened else float(n["col"]) + 2.0
+		if weakened: cfg["vaultSilenced"] = true
+	if jt(outcome.get("winCred")): cfg["winCred"] = float(outcome["winCred"])
+	if jt(outcome.get("winMod")): cfg["winMod"] = int(outcome["winMod"])
+	if outcome.get("winQueue") is Dictionary: cfg["winQueue"] = (outcome["winQueue"] as Dictionary).duplicate(true)
+	return cfg
 
 # Approved beat 3 content shares the browser table and existing event screens.
 func beat3Text(t: String) -> String:
@@ -4119,6 +4238,18 @@ func rewardFlow(summary: Dictionary) -> void:
 		for sh in RUN["fleet"]:
 			var d = derive(sh); sh["hp"] = min(float(d["maxHp"]), float(sh["hp"]) + jsround(float(d["maxHp"]) * 0.25 * repairMult()))
 		extra = "Field repairs: every ship repairs 25% of its hull."
+	if jt(cfg.get("winCred")):
+		var wc := float(cfg["winCred"])
+		_add_currency(wc)
+		var wc_line := "Vault spoils: +" + numstr(wc) + " " + hullWord() + "."
+		extra = wc_line if extra == "" else (extra + " " + wc_line)
+	if jt(cfg.get("winMod")):
+		var wm = randomModule()
+		RUN["inventory"].append(wm)
+		var wm_line := "Vault refit: " + modName(wm) + " stowed in the hold."
+		extra = wm_line if extra == "" else (extra + " " + wm_line)
+	if cfg.get("winQueue") is Dictionary:
+		_queue_event(cfg["winQueue"])
 	W["rewardCfg"] = cfg; W["rw"] = rw; W["boonOffer"] = null; W["modOffer"] = null
 	if cfg["kind"] == "elite" or cfg["kind"] == "boss":
 		W["relicChoice"] = shuffle(RELICS.keys().filter(func(r): return not RUN["relics"].has(r) and relicUseful(r))).slice(0, 3 if cfg["kind"] == "boss" else 2)
@@ -4874,6 +5005,9 @@ func stub_start(cfg: Dictionary) -> void:
 	var list = []
 	if cfg["kind"] == "boss" and jt(F.get("boss")) and HULLS.has(F["boss"]): list.append(F["boss"])
 	var ne = 2 + int(RUN["sector"]) + (1 if cfg["kind"] == "elite" else 0)
+	var bmult := float(cfg.get("budgetMult", 1.0))
+	if bmult > 1.1: ne += 1
+	elif bmult < 0.9: ne = maxi(1, ne - 1)
 	for i in range(ne): list.append(pick(ros))
 	for tpl in list:
 		var H = HULLS[tpl]; n += 1

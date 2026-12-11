@@ -1398,8 +1398,18 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		elif LAYERS.mod("muzzle") != null:
 			LAYERS.mod("muzzle").hatch(fx, lk, p, n, d, tl, k, faction, src)
 		else:
-			_vent(fx, p + n * 0.3 * k, n, tl, 2.0 * k, 0.5, Color(0.55, 0.56, 0.58), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src)
-			_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.85, 0.9, 1.0), 1.4, 6.0))
+			if faction == "chorus" and lk == "torp":
+				fx.spr(p + n * 0.3 * k, tl, 0.45, Color(0.62, 0.84, 0.18), 0.70, 0.75 * k, 1.9 * k, 20, d * 2.0 * k, 0.45)
+				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.70, 0.86, 0.20), 1.4, 6.0)
+			elif faction == "deathless" and lk == "torp":
+				_vent(fx, p + n * 0.3 * k, n, tl, 1.8 * k, 0.42, Color(0.32, 0.16, 0.56), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
+				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.72, 0.50, 1.0), 1.4, 6.0)
+			elif faction == "hegemony" and lk == "torp":
+				_vent(fx, p + n * 0.3 * k, n, tl, 1.9 * k, 0.45, Color(0.55, 0.78, 1.0), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
+				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.78, 0.92, 1.0), 1.4, 6.0)
+			else:
+				_vent(fx, p + n * 0.3 * k, n, tl, 2.0 * k, 0.5, Color(0.55, 0.56, 0.58), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src)
+				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.85, 0.9, 1.0), 1.4, 6.0))
 	var n: int = 4 if lk == "rockets" else 1
 	if rhythm == null:
 		rhythm = _volley_rng(fx)
@@ -1460,9 +1470,15 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var scatter: Vector3 = fx.rdir() * 0.6 * (k if old else rk) if lk == "rockets" else Vector3.ZERO
 		var end := to if contact else to + scatter
 		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
+		# Issue 1988 (R372): Eclipse torpedoes stay strictly violet with zero orange style-3 sparkle while preserving
+		# _kit_trail_start's direct trail_style contract for trail_kit_isolation_check.
+		var trail_fac := fac
+		if faction == "deathless" and lk == "torp":
+			trail_fac = fac.duplicate()
+			trail_fac["trail"] = 0
 		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(shot["power"]), "k": body_scale, "k_raw": rk,
 			"seed": fx.rng.randf(), "last": t0, "mesh": _projectile_body(fx, lk, body_scale, eng * float(shot["power"]), faction), "dead_at": INF,
-			"l0": l0, "lt": t0 - ej, "ed": ed, "fac": fac, "faction": faction, "force": noted_force(fx)}
+			"l0": l0, "lt": t0 - ej, "ed": ed, "fac": trail_fac, "faction": faction, "force": noted_force(fx)}
 		if not mouth.is_empty():
 			var frame: Transform3D = mouth["surface_frame"]
 			p["mouth"] = mouth
@@ -1612,10 +1628,18 @@ static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 		LY.ignite(fx, p, fac_engine)
 		return
 	_burst(fx, nozzle, -d, float(p["t0"]), 1.1 * k, "flash", 0.10, fac_engine, 2.4, 8.0)
-	_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.4 * k, "cool", 0.45, Color(0.4, 0.4, 0.42), 0.5, 0.0, -d * 3.0 * k, 0.35)
 	var lk_ig := String(p["lk"])
-	if lk_ig in ["torp", "rockets"]:
-		COMBAT_VFX.trail_exhaust(fx, nozzle, -d, float(p["t0"]) + 0.01, k, fac_engine, lk_ig, true)
+	var pfac := String(p.get("faction", ""))
+	if lk_ig == "torp" and pfac == "chorus":
+		fx.spr(nozzle - d * 0.4 * k, float(p["t0"]) + 0.02, 0.42, Color(0.66, 0.92, 0.16), 0.72, 0.7 * k, 1.8 * k, 20, -d * 3.0 * k, 0.45)
+	elif lk_ig == "torp" and pfac == "deathless":
+		_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.3 * k, "cool", 0.38, Color(0.38, 0.18, 0.68), 0.55, 0.0, -d * 3.0 * k, 0.35)
+	elif lk_ig == "torp" and pfac == "hegemony":
+		_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.3 * k, "cool", 0.38, Color(0.48, 0.76, 1.0), 0.55, 0.0, -d * 3.0 * k, 0.35)
+	else:
+		_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.4 * k, "cool", 0.45, Color(0.4, 0.4, 0.42), 0.5, 0.0, -d * 3.0 * k, 0.35)
+		if lk_ig in ["torp", "rockets"]:
+			COMBAT_VFX.trail_exhaust(fx, nozzle, -d, float(p["t0"]) + 0.01, k, fac_engine, lk_ig, true)
 
 
 static func _ordnance_layers(node, enabled: bool, baked_wake := false) -> void:
@@ -1641,6 +1665,7 @@ global uniform float scene_t;
 global uniform float fx_gain;
 global uniform float fx_calm;
 uniform vec3 tint = vec3(0.95, 0.55, 0.2);
+uniform vec3 core_tint = vec3(0.94, 0.87, 0.72);
 uniform float extent = 1.0;
 uniform float seed = 0.0;
 uniform float throttle = 1.0;
@@ -1657,7 +1682,7 @@ void fragment() {
 	float pulse = 0.86 + (0.10 * sin(scene_t * 23.0 + seed) + 0.04 * sin(scene_t * 37.0 + seed)) * (1.0 - fx_calm);
 	float core = exp(-r * r * 14.0);
 	float halo = exp(-r * r * 3.0) * (1.0 - smoothstep(0.65, 1.0, r));
-	ALBEDO = (mix(tint, vec3(0.94, 0.87, 0.72), 0.75) * core * 3.0 + tint * halo * 1.4) * pulse * throttle * fx_gain;
+	ALBEDO = (mix(tint, core_tint, 0.75) * core * 3.0 + tint * halo * 1.4) * pulse * throttle * fx_gain;
 }
 """
 
@@ -1841,9 +1866,17 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 	if lk == "bolt":   # the Acid Thorn is an unpowered kit body
 		return node
 	var tint := Vector3(eng.r, eng.g, eng.b)
+	var core_col := Vector3(0.94, 0.87, 0.72)
+	if faction == "deathless":
+		core_col = Vector3(0.92, 0.82, 1.0)
+	elif faction == "hegemony":
+		core_col = Vector3(0.84, 0.94, 1.0)
+	elif faction == "chorus":
+		core_col = Vector3(0.84, 0.96, 0.56)
 	var motor: ShaderMaterial = node.get_meta("motor")
 	var seed: float = fx.rng.randf() * TAU
 	motor.set_shader_parameter("tint", tint)
+	motor.set_shader_parameter("core_tint", core_col)
 	motor.set_shader_parameter("seed", seed)
 	motor.set_shader_parameter("throttle", 1.0)
 	if node.has_meta("star_body"):
@@ -2206,9 +2239,13 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			var inset: float = 1.7 * size * fx.unit * 1.45
 			puff -= axis * maxf((puff - (p["c"] as Vector3)).dot(axis) + inset, 0.0)
 			drift -= axis * maxf(drift.dot(axis), 0.0)
-		_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
-			eng, 0.5, 0.0, drift, 0.12)
-		if lk == "torp" and fx.quality != "low":
+		var pfac := String(p.get("faction", ""))
+		if lk == "torp" and pfac == "chorus":
+			fx.spr(puff, tt + 0.04, 0.28, Color(0.66, 0.92, 0.16), 0.65, 0.65 * size, 1.65 * size, 20, drift, 0.25)
+		else:
+			_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
+				eng, 0.5, 0.0, drift, 0.12)
+		if lk == "torp" and fx.quality != "low" and not (pfac in ["chorus", "deathless", "hegemony", "ithar"]):
 			var t0_tp := float(p.get("t0", 0.0))
 			if tt >= t0_tp + 0.23 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.25 - 1e-4):
 				p["combat_wake_last"] = tt
@@ -2238,7 +2275,15 @@ static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
 	if p.has("axis"):
 		var axis: Vector3 = p["axis"]
 		tail -= axis * maxf((tail - Vector3(p["c"])).dot(axis) + 1.8 * k * fx.unit, 0.0)
-	COMBAT_VFX.trail_exhaust(fx, tail, -dir, fx.now, k, p["eng"], "torp", false)
+	var pfac := String(p.get("faction", ""))
+	if pfac == "chorus":
+		fx.spr(tail, fx.now, 0.30, Color(0.66, 0.92, 0.16), 0.68, 0.7 * k, 1.7 * k, 20, -dir * (2.0 * k), 0.30)
+	elif pfac == "deathless":
+		_burst(fx, tail, -dir, fx.now, 1.3 * k, "cool", 0.24, Color(0.45, 0.22, 0.78), 0.48, 0.0, -dir * (2.0 * k), 0.18)
+	elif pfac == "hegemony":
+		_burst(fx, tail, -dir, fx.now, 1.3 * k, "cool", 0.24, Color(0.50, 0.78, 1.0), 0.48, 0.0, -dir * (2.0 * k), 0.18)
+	elif pfac != "ithar":
+		COMBAT_VFX.trail_exhaust(fx, tail, -dir, fx.now, k, p["eng"], "torp", false)
 
 
 # Issue 1379 r4: a kit-built torpedo or rocket leaves the ships' own engine trail (fx_ship _update_trails, SH.TRAIL): a
@@ -2464,15 +2509,22 @@ static func _shot_down(fx, p: Dictionary) -> void:
 	var now: float = fx.now
 	var k: float = p["k"]
 	var d: Vector3 = ((p["c"] as Vector3) - (p["a"] as Vector3)).normalized()
-	_burst(fx, pp, -d, now, 0.9 * k, "flash", 0.10, PD_TRACER, 4.2, 11.0)
-	fx.ring(pp, -d if d.length_squared() > 0.01 else Vector3.UP, now, 0.23, PD_TRACER, 0.8, 0.4 * k, 3.6 * k, 3, 0.0, 0.0, 22.0)
-	# Small sparks off the intercepted round, in the round's faction colour.
-	_impact_sparks(fx, pp, -d, now, k * 0.7, str(p.get("faction", FLOOK.FALLBACK)), 5, 14.0, fx.SparkRole.WEAPON)
+	var pfac := str(p.get("faction", FLOOK.FALLBACK))
+	var down_col := Color(0.70, 0.86, 0.20) if pfac == "chorus" else (Color(0.72, 0.50, 1.0) if pfac == "deathless" else PD_TRACER)
+	_burst(fx, pp, -d, now, 0.9 * k, "flash", 0.10, down_col, 4.2, 11.0)
+	fx.ring(pp, -d if d.length_squared() > 0.01 else Vector3.UP, now, 0.23, down_col, 0.8, 0.4 * k, 3.6 * k, 3, 0.0, 0.0, 22.0)
+	# Small sparks off the intercepted round, in the round's faction colour (Chorus is organic: spore mist, zero metal sparks).
+	if pfac != "chorus":
+		_impact_sparks(fx, pp, -d, now, k * 0.7, pfac, 5, 14.0, fx.SparkRole.WEAPON)
 	for j in 5:
 		var off: Vector3 = fx.rdir() * (0.9 + fx.rng.randf() * 0.9) * k
 		var tj := now + j * 0.045
-		_burst(fx, pp + off, Vector3.UP, tj, 0.35 * k, "flash", 0.06, PD_TRACER, 2.0, 4.0)
-		_burst(fx, pp + off, Vector3.UP, tj + 0.02, 1.1 * k, "cool", 0.9, Color(0.16, 0.15, 0.14), 0.5, 0.0, Vector3.ZERO, 0.6)
+		_burst(fx, pp + off, Vector3.UP, tj, 0.35 * k, "flash", 0.06, down_col, 2.0, 4.0)
+		if pfac == "chorus":
+			fx.spr(pp + off, tj + 0.02, 0.65, Color(0.55, 0.72, 0.16), 0.65, 0.55 * k, 1.5 * k, 20, Vector3.ZERO, 0.5)
+		else:
+			var smoke_col := Color(0.18, 0.10, 0.30) if pfac == "deathless" else Color(0.16, 0.15, 0.14)
+			_burst(fx, pp + off, Vector3.UP, tj + 0.02, 1.1 * k, "cool", 0.9, smoke_col, 0.5, 0.0, Vector3.ZERO, 0.6)
 	# the round goes dead. Drive out, it tumbles on along its path, slowing, trailing grey smoke
 	var node = p["mesh"]
 	if is_instance_valid(node) and (node as Node3D).has_meta("motor"):
