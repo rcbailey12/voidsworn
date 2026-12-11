@@ -24,6 +24,7 @@ const MapProps := preload("res://ui/campaign/map3d_props.gd")
 const MapSH := preload("res://ui/campaign/map3d_shaders.gd")
 const HT := preload("res://render/hull_table.gd")
 const ShipView := preload("res://render/ship_view.gd")
+const PG := preload("res://render/placeholder_guard.gd")
 const LIVING := preload("res://world/world_living.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
@@ -106,16 +107,33 @@ func _create_authored_fixture() -> Dictionary:
 	if fb != null:
 		fb.store_string(JSON.stringify({"ships": {"H10_23": {"res": FIXTURE_DIR.path_join("does_not_exist.scn")}}}))
 		fb.close()
+	# Existing-on-disk, unimported raw GLB target: FileAccess.file_exists is true, ResourceLoader.exists("PackedScene") is false.
+	var unimported_glb := FIXTURE_DIR.path_join("unimported_hull.glb")
+	var raw_glb := FileAccess.get_file_as_bytes("res://world/wreckage/hull_section.glb")
+	var fg := FileAccess.open(unimported_glb, FileAccess.WRITE)
+	if fg != null:
+		fg.store_buffer(raw_glb)
+		fg.close()
+	var unimported_ships := {}
+	for code in HT.AI_HULLS.values():
+		unimported_ships[str(code)] = {"res": unimported_glb}
+	var unimported_manifest := FIXTURE_DIR.path_join("unimported_manifest.json")
+	var fu := FileAccess.open(unimported_manifest, FileAccess.WRITE)
+	if fu != null:
+		fu.store_string(JSON.stringify({"ships": unimported_ships}))
+		fu.close()
 	return {
 		"hull": hull_path,
 		"manifest": manifest_path,
 		"broken_manifest": broken_manifest,
+		"unimported_glb": unimported_glb,
+		"unimported_manifest": unimported_manifest,
 		"missing_manifest": FIXTURE_DIR.path_join("no_such_manifest.json"),
 	}
 
 
 func _cleanup_fixture(fx: Dictionary) -> void:
-	for key in ["hull", "manifest", "broken_manifest"]:
+	for key in ["hull", "manifest", "broken_manifest", "unimported_glb", "unimported_manifest"]:
 		if fx.has(key) and FileAccess.file_exists(str(fx[key])):
 			DirAccess.remove_absolute(str(fx[key]))
 	DirAccess.remove_absolute(FIXTURE_DIR)
@@ -360,12 +378,34 @@ func _run() -> void:
 		_check(all_factions_skip and bare_lm.get_child_count() == 0 and dead_null_ok and test_parent.get_child_count() == 0
 			and not _subtree_has_primitive_or_glow(bare_lm),
 			"Missing ship manifest cleanly skips all boneyard wrecks and _dead_hull returns null across all 6 factions (0 placeholder errors, 0 BoxMesh)")
-		# Broken manifest entry pointing to a nonexistent .scn also skips cleanly.
+		# Broken manifest entry pointing to a nonexistent .scn also skips cleanly with zero placeholder guard increments.
+		var pg_before_broken: int = PG.count
 		_use_manifest(str(fx["broken_manifest"]))
 		var broken_authored: bool = skip_chart._wreck_hull_authored("hegemony", "Battleship")
 		var broken_body = skip_chart._dead_hull(test_parent, 7.0, false, "hegemony", "Battleship")
-		_check(not broken_authored and broken_body == null and test_parent.get_child_count() == 0,
-			"Broken manifest target (.scn missing on disk) rejects placeholder and returns null cleanly")
+		_check(not broken_authored and broken_body == null and test_parent.get_child_count() == 0 and PG.count == pg_before_broken,
+			"Broken manifest target (.scn missing on disk) rejects placeholder, returns null and keeps PG.count=%d" % PG.count)
+		# Existing-on-disk unimported GLB (FileAccess.file_exists==true, ResourceLoader.exists("PackedScene")==false)
+		# must reject cleanly BEFORE ShipView is called so PG.count stays 0 and zero BoxMesh placeholders are built.
+		var pg_before_unimp: int = PG.count
+		var glb_exists_on_disk: bool = FileAccess.file_exists(str(fx["unimported_glb"]))
+		_use_manifest(str(fx["unimported_manifest"]))
+		var unimp_authored: bool = skip_chart._wreck_hull_authored("hegemony", "Battleship")
+		var unimp_specs: Array = skip_chart._boneyard_wreck_specs("hegemony")
+		var unimp_body = skip_chart._dead_hull(test_parent, 7.0, true, "hegemony", "Battleship")
+		_check(glb_exists_on_disk and not unimp_authored and unimp_specs.is_empty() and unimp_body == null
+			and test_parent.get_child_count() == 0 and PG.count == pg_before_unimp,
+			"Existing unimported GLB target skips before ShipView with 0 BoxMesh and unchanged PG.count=%d" % PG.count)
+		# Verify dead_hull shader has zero shared orange shader-noise embers and clean LF normalization.
+		var dh_split := MapSH.dead_hull(true)
+		var dh_intact := MapSH.dead_hull(false)
+		_check(not dh_split.contains("hot_lip") and not dh_split.contains("ember_gain")
+			and not dh_split.contains("vec3(1.0, 0.36, 0.08)")
+			and not dh_split.contains("\r") and not dh_intact.contains("\r")
+			and dh_split.contains("render_mode cull_disabled;")
+			and dh_split.contains("cut_jag") and dh_split.contains("hull_inv")
+			and dh_split.contains("!FRONT_FACING") and not dh_split.contains("win_col * wmask"),
+			"dead_hull shader omits shared orange noise embers (RULEBOOK 6.9a) and applies CRLF-safe patches")
 		test_parent.queue_free()
 		skip_ui.queue_free()
 		await process_frame
@@ -659,6 +699,7 @@ func _run() -> void:
 	_check(region_ok, "All 5 campaign regions build and animate cleanly in both High and Low quality")
 
 	OS.remove_logger(logger)
+	_check(PG.count == 0, "PlaceholderGuard count stayed 0 across the entire polish check (count=%d)" % PG.count)
 	_check(logger.lines.is_empty(), "zero Godot engine, script, or placeholder hull errors with zero suppression (%d errors: %s)" % [
 		logger.lines.size(), "; ".join(logger.lines.slice(0, 4))])
 

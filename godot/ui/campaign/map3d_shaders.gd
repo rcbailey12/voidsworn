@@ -698,7 +698,7 @@ void fragment() {
 # clipped along an asymmetric jagged oblique fracture plane in the hull's own normalized space so each
 # torn section can drift, roll, pitch and yaw independently without looking evenly sliced in half.
 static func dead_hull(split: bool) -> String:
-	var code := HULL
+	var code := HULL.replace("\r\n", "\n")
 	if not split:
 		return code
 	code = code.replace("render_mode cull_back;", "render_mode cull_disabled;")
@@ -711,7 +711,6 @@ uniform float cut_offset = 0.0;
 uniform vec3 cut_dir = vec3(1.0, 0.0, 0.0);
 uniform float cut_jag = 0.14;
 uniform float cut_seed = 0.0;
-uniform float ember_gain = 0.0;
 void fragment() {
 	vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 hp = (hull_inv * vec4(world, 1.0)).xyz;
@@ -734,17 +733,17 @@ void fragment() {
 	SPECULAR = 0.24;""")
 	code = code.replace("	ROUGHNESS = clamp(0.42 + 0.3 * grime + 0.28 * (wear - 0.5) * 2.0 * 0.5 + seam * 0.2 + h2 * 0.12, 0.25, 0.95);",
 		"	ROUGHNESS = clamp(mix(0.56 + 0.26 * grime + 0.22 * (wear - 0.5) + seam * 0.18 + h2 * 0.10, 0.96, edge_char), 0.38, 0.98);")
-	code = code.replace("""	// a warm rim from the Hollow Sun's disc, so the silhouette reads at full-map distance
+	var old_emit := ("""	// a warm rim from the Hollow Sun's disc, so the silhouette reads at full-map distance
 	float fr = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.5);
-	EMISSION = (win_col * wmask * 1.6 + accent * glow * (1.0 - seam) * 0.6 + vec3(1.0, 0.62, 0.34) * fr * 0.22) * gain;""", """	if (!FRONT_FACING) {
+	EMISSION = (win_col * wmask * 1.6 + accent * glow * (1.0 - seam) * 0.6 + vec3(1.0, 0.62, 0.34) * fr * 0.22) * gain;""").replace("\r\n", "\n")
+	code = code.replace(old_emit, """	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 		ALBEDO *= 0.24;
 		METALLIC = 0.08;
 		ROUGHNESS = 0.96;
 	}
-	float hot_lip = (1.0 - smoothstep(0.0, 0.024, d_cut)) * smoothstep(0.54, 0.78, mn3(hp * 22.0 + cut_seed)) * ember_gain;
 	float fr = pow(max(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 0.0), 3.5);
-	EMISSION = (vec3(1.0, 0.36, 0.08) * hot_lip * 1.4 + vec3(0.85, 0.52, 0.28) * fr * 0.08) * gain;""")
+	EMISSION = vec3(0.85, 0.52, 0.28) * fr * 0.08 * gain;""")
 	return code
 
 # Issue 3114 Run 2/3: unshaded Hollow-Sun-grounded surface for the contested world landmark.

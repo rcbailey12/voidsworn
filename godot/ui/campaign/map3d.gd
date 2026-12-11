@@ -479,8 +479,20 @@ func _wreck_hull_authored(fac: String, cls: String) -> bool:
 	if not ResourceLoader.exists(SHIP_VIEW):
 		return false
 	var SV = load(SHIP_VIEW)
-	var path: String = SV.hull_path({"fac": fac, "cls": cls}, false)
-	return path != "" and (ResourceLoader.exists(path) or FileAccess.file_exists(path))
+	var man: Dictionary = SV.manifest()
+	if man.get("ships") is Dictionary and man["ships"].has(code) and man["ships"][code] is Dictionary:
+		var spath := str(man["ships"][code].get("res", ""))
+		if spath == "" or not ResourceLoader.exists(spath, "PackedScene"):
+			return false
+		var ps = ResourceLoader.load(spath, "PackedScene")
+		return ps is PackedScene and (ps as PackedScene).can_instantiate()
+	if man.get("hulls") is Dictionary and man["hulls"].has(code) and man["hulls"][code] is Dictionary:
+		var hpath := str(man["hulls"][code].get("res", ""))
+		if hpath == "" or not ResourceLoader.exists(hpath, "Mesh"):
+			return false
+		var m = ResourceLoader.load(hpath, "Mesh")
+		return m is Mesh and not (m is PrimitiveMesh) and (m as Mesh).get_surface_count() > 0
+	return false
 
 func _is_authored_hull_node(hull: Node3D) -> bool:
 	if hull == null or hull.get_child_count() == 0:
@@ -561,7 +573,6 @@ func _boneyard_wreck_specs(sector_fac: String) -> Array:
 			"split": is_split,
 			"archetype": arch,
 			"major_sign": 1.0 if i in [0, 7] else -1.0,
-			"smoulder": i in [0, 5],
 			"radius": len_v * (0.85 if is_split else 0.58),
 			"slot": slots[i],
 		})
@@ -630,7 +641,6 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	var base := scorch.lightened(0.08) if graveyard else Color(0.20, 0.21, 0.23)
 	var accent := scorch.lerp(System.look(fac)["main"], 0.25) if graveyard else Color(0.24, 0.25, 0.27)
 	var arch: String = str(opts.get("archetype", "sheared_drift" if split else "hulk"))
-	var smoulder: bool = bool(opts.get("smoulder", false))
 	var wreck_meshes: Array = opts["wreck_kit"] if opts.has("wreck_kit") and opts["wreck_kit"] is Array else LIVING.wreck_pieces_strict()
 	var usable_wreck: Array = []
 	for wm in wreck_meshes:
@@ -688,7 +698,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		piece_rotations.append(anchor.rotation)
 		# Battle-scarred flank fragments so intact hulks still read as crippled derelicts.
 		if graveyard and not usable_wreck.is_empty():
-			var scar_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.12), "metal": 0.72, "ember": 0.14 if smoulder else 0.0})
+			var scar_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.12), "metal": 0.72, "ember": 0.0})
 			var flank_z := -1.0 if _rng.randf() < 0.5 else 1.0
 			var scar_x := _rng.randf_range(-0.22, 0.22) * length
 			for k in (3 if quality != "low" else 2):
@@ -781,7 +791,6 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 						sm.set_shader_parameter("cut_dir", cut_dir)
 						sm.set_shader_parameter("cut_jag", cut_jag)
 						sm.set_shader_parameter("cut_seed", cut_seed)
-						sm.set_shader_parameter("ember_gain", 0.95 if smoulder else 0.0)
 						if tex != null:
 							sm.set_shader_parameter("hull_albedo", tex)
 							sm.set_shader_parameter("has_tex", 1.0)
@@ -798,7 +807,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	if not usable_wreck.is_empty():
 		var tear_center := Vector3(cut_offset * length, 0.0, 0.0) + (section_defs[0]["drift"] as Vector3)
 		var chunk_count := 8 if arch == "shattered_end" else 7
-		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.14), "metal": 0.74, "ember": 0.22 if smoulder else 0.0})
+		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.14), "metal": 0.74, "ember": 0.0})
 		for k in chunk_count:
 			var lip_piece := k < 3
 			var t_plume := float(k - 2) / float(maxi(1, chunk_count - 2)) if not lip_piece else float(k) / 3.0
@@ -857,7 +866,6 @@ func _build_region() -> void:
 				var body := _dead_hull(field, length_v, bool(spec["split"]), wfac, str(spec["cls"]), {
 					"archetype": str(spec["archetype"]),
 					"major_sign": float(spec["major_sign"]),
-					"smoulder": bool(spec["smoulder"]),
 				})
 				if body == null:
 					landmark.remove_child(field)
