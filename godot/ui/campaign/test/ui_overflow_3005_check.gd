@@ -243,6 +243,8 @@ func _audit_tree(host: Control, tag: String, min_scale_k: float, check_text_over
 				var ch := float(rtl.get_content_height())
 				check(ch <= r.size.y + 3.0,
 					"%s: RichTextLabel clipped vertically (content_h=%.1f > h=%.1f): '%s'" % [tag, ch, r.size.y, rtl.get_parsed_text().left(50)])
+			if check_text_overlaps:
+				text_boxes.append({"node": rtl, "r": r, "text": rtl.get_parsed_text().strip_edges().left(32), "sc": sc})
 
 	if check_text_overlaps:
 		for i in text_boxes.size():
@@ -315,6 +317,19 @@ func _setup_debrief_run(fac: String, admiral: String, victory := false) -> void:
 	var patrons: Array = c.PATRONS.keys()
 	R["coreSync"] = {patrons[0]: 9.0}
 	c.META["favour"][patrons[0]] = 13.0
+	var active_nem = c.nemActive()
+	if active_nem is Dictionary and not active_nem.is_empty():
+		active_nem["met"] = 2
+		active_nem["scars"] = 1
+		active_nem["loot"] = 45
+		var weak_keys: Array = active_nem.get("weak", [])
+		if not weak_keys.is_empty():
+			c.nemLessonAdd(active_nem, str(weak_keys[0]), true)
+			if weak_keys.size() > 1:
+				active_nem["revealed"] = [str(weak_keys[1])]
+		var adapt_keys: Array = c.NEM_ADAPT.keys()
+		if not adapt_keys.is_empty():
+			active_nem["adapt"] = [str(adapt_keys[0])]
 	c.endRun(victory, false)
 
 
@@ -395,9 +410,9 @@ func _audit_debrief() -> void:
 
 			_audit_tree(L, tag, ui.k, true)
 
-			# Verify detail overlay also stays inside viewport at Larger.
+			# Verify detail overlays (including Nemesis) fit viewport with zero text overlaps at Larger.
 			if is_equal_approx(scale, 1.3):
-				for detail_key in ["record", "renown", "lineage", "cores", "fleet", "losses"]:
+				for detail_key in ["record", "renown", "lineage", "cores", "nemesis", "fleet", "losses"]:
 					L.open_detail(detail_key)
 					await settle(3)
 					var ov: Control = L.overlay
@@ -409,7 +424,12 @@ func _audit_debrief() -> void:
 							var pr := (panels[0] as Control).get_global_rect()
 							check(root.get_visible_rect().grow(2.0).encloses(pr),
 								tag + " detail " + detail_key + ": panel fits viewport (%s vs %s)" % [str(pr), str(root.get_visible_rect())])
-						_audit_tree(ov, tag + " detail " + detail_key, ui.k, false)
+						_audit_tree(ov, tag + " detail " + detail_key, ui.k, true)
+						if detail_key == "nemesis":
+							var nem_text := ""
+							for rt in ov.find_children("*", "RichTextLabel", true, false):
+								nem_text += (rt as RichTextLabel).get_parsed_text() + "\n"
+							check(nem_text.contains("Nemesis lesson:"), tag + " detail nemesis: renders live Nemesis lesson records")
 					L.close_detail()
 					await settle(2)
 
@@ -474,6 +494,40 @@ func _audit_progression_lineage_help() -> void:
 					_click_all_disclosures(ui.page_box, "Full specs", 2)
 					await settle(3)
 				_audit_tree(ui.page_box, "Progression/%s %s" % [tab, base_tag], ui.k, true)
+
+			# Blocker #1 stress test: simultaneous wide 7-digit Progression counters at narrow 1280x1024 @ 1.3
+			# must keep every counter intact on one unwrapped line while staying inside viewport width.
+			if res == Vector2i(1280, 1024) and is_equal_approx(scale, 1.3):
+				var saved_renown = c.META["renown"]
+				var saved_stats: Dictionary = c.META["stats"].duplicate(true)
+				c.META["renown"] = 9876543
+				c.META["stats"]["runs"] = 7654321
+				c.META["stats"]["best"] = 1234567
+				c.META["stats"]["wins"] = 6543210
+				c.act("progTab", "variants")
+				ui.render()
+				await settle()
+				var stress_tag := "Progression/wide-counters %s" % base_tag
+				_audit_tree(ui.page_box, stress_tag, ui.k, true)
+				var expected_vals := {"9876543": false, "7654321": false, "1234567": false, "6543210": false}
+				var vp_w := root.get_visible_rect().end.x
+				for n in ui.page_box.find_children("*", "Label", true, false):
+					var l := n as Label
+					if not l.is_visible_in_tree():
+						continue
+					if expected_vals.has(l.text):
+						expected_vals[l.text] = true
+						var gr := l.get_global_rect()
+						check(l.autowrap_mode == TextServer.AUTOWRAP_OFF,
+							"%s: wide counter '%s' stays unwrapped (no mid-number split)" % [stress_tag, l.text])
+						check(_label_glyph_rects(l).size() == 1,
+							"%s: wide counter '%s' renders on one single line" % [stress_tag, l.text])
+						check(gr.position.x >= -1.0 and gr.end.x <= vp_w + 1.0,
+							"%s: wide counter '%s' fits viewport width (%.1f..%.1f vs %.1f)" % [stress_tag, l.text, gr.position.x, gr.end.x, vp_w])
+				for k_val in expected_vals:
+					check(bool(expected_vals[k_val]), "%s: rendered wide counter %s" % [stress_tag, k_val])
+				c.META["renown"] = saved_renown
+				c.META["stats"] = saved_stats
 
 			# Lineage: longest admirals + longest skill names ("The Flagship Takes the First Scar", Matriarch, Kassar)
 			for adm_id in ["matriarch", "kassar", "grax"]:
