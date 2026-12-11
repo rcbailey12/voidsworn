@@ -222,6 +222,7 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 		return
 	# today's short flash at the nozzle
 	W._burst(fx, nozzle, -d, t0, 1.1 * k, "flash", 0.10, fac_engine, 2.4, 8.0)
+	var handled_torp: bool = lk == "torp" and W._torp_ignite_fx(fx, nozzle, d, t0, k, faction)
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
@@ -231,7 +232,6 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
 	BOOK.draw(fx, "lw_muzzle_pop", nozzle, -d, t0, 0.8 * sz, 0.11 if lk == "rockets" else 0.16, hot, 3.0 * c,
 		Vector3.ZERO, 1.0, 0.0, 12.0)
-	var handled_torp: bool = lk == "torp" and W._torp_ignite_fx(fx, nozzle, d, t0, k, faction)
 	if dry or handled_torp:
 		# no combustion flame on dry factions or non-combustion destroyer torpedoes: an aperture hoop opens across the nozzle
 		BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle, -d, 1.3 * sz), -d, t0, 1.3 * sz, 0.16, hot, 3.0 * c,

@@ -635,6 +635,92 @@ func _test_retreat_followup_sibling_node() -> void:
 	_check(ce_rel.jt(ce_rel.findNode(ev_b["id"]).get("done")) and ce_rel.RUN["inventory"].size() >= inv_b + 1,
 		"Winning re-queued Vault fight on sibling event node ev_b grants refit and completes ev_b")
 
+	# C. Codex Run 3 finding: visited base-event sibling A (cached Moon fight after retreat) +
+	#    mandatory queued retry from sibling B -> save/reload -> returning to visited sibling A
+	#    must run the mandatory retry FIRST and resume sibling A's cached base fight afterward.
+	var cv := _fresh_campaign("voidsworn", "vex", 16592)
+	var v_from: Dictionary = cv.RUN["map"]["cols"][0][0]
+	var vis_a: Dictionary = cv.RUN["map"]["cols"][1][0]
+	var vis_b: Dictionary = cv.RUN["map"]["cols"][1][1]
+	v_from["done"] = true
+	cv.RUN["pos"] = v_from["id"]
+	cv.RUN["curNode"] = null
+	var va_ok := false
+	var vb_ok := false
+	for e in cv.RUN["map"]["edges"]:
+		if e[0] == v_from["id"] and e[1] == vis_a["id"]: va_ok = true
+		if e[0] == v_from["id"] and e[1] == vis_b["id"]: vb_ok = true
+	if not va_ok: cv.RUN["map"]["edges"].append([v_from["id"], vis_a["id"]])
+	if not vb_ok: cv.RUN["map"]["edges"].append([v_from["id"], vis_b["id"]])
+	vis_a["type"] = "event"
+	vis_b["type"] = "event"
+	vis_a["evId"] = "moon"
+	cv.ACT_enterNode(vis_a["id"])
+	_check(cv.cur_event != null and cv.cur_event["id"] == "moon",
+		"Visited sibling A opens base Moon event")
+	cv.ACT_eventChoice("0") # Chorus fight on Moon
+	_check(cv.page["kind"] == "battle" and str(cv.page["data"]["cfg"].get("fac", "")) == "chorus",
+		"Base Moon fight launches Chorus battle on sibling A")
+	cv.finishBattle("retreat")
+	_check(str(cv.findNode(vis_a["id"]).get("evId", "")) == "moon"
+		and str(cv.findNode(vis_a["id"]).get("evFight", "")) == "0",
+		"Retreating from base Moon fight caches evId=moon and evFight=0 on sibling A")
+
+	# Now trigger mandatory Factor collection fight on sibling B and retreat
+	cv.RUN["flags"]["chain_factor_1"] = "small"
+	cv.RUN["credits"] = 0.0
+	cv._queue_event({"evId": "chain_factor_2", "afterStops": 1, "state": {"tier": "small"}})
+	cv.ACT_enterNode(vis_b["id"])
+	_check(cv.cur_event != null and cv.cur_event["id"] == "chain_factor_2",
+		"Mandatory Factor follow-up opens on sibling B")
+	cv.ACT_eventChoice("2") # run blockade -> mandatory hegemony fight
+	_check(cv.page["kind"] == "battle" and str(cv.page["data"]["cfg"].get("fac", "")) == "hegemony",
+		"Factor collection starts Directorate fight on sibling B")
+	cv.finishBattle("retreat")
+	_check(cv.findNode(vis_b["id"]).get("evId") == null
+		and cv.RUN["eventQueue"].size() >= 1 and str(cv.RUN["eventQueue"][0].get("evId", "")) == "chain_factor_2",
+		"Retreating from sibling B clears sibling B and re-queues chain_factor_2 at front")
+
+	# Save/reload and return to previously visited sibling A
+	var save_vis := cv.save_text()
+	var cv_rel := CampaignScript.new()
+	cv_rel.load_tables()
+	cv_rel.persist_on = false
+	cv_rel.fixed_clock = true
+	cv_rel.load_save_text(save_vis)
+	cv_rel.ACT_continueRun()
+	cv_rel.ACT_enterNode(vis_a["id"])
+	_check(cv_rel.page["kind"] == "battle"
+		and str(cv_rel.page["data"]["cfg"].get("fac", "")) == "hegemony"
+		and cv_rel.jt(cv_rel.page["data"]["cfg"].get("queuedFollowup")),
+		"Returning to visited base-event sibling A fires mandatory Factor retry FIRST")
+
+	# Retreat from the Factor retry on visited sibling A: must re-queue Factor WITHOUT clobbering cached Moon fight
+	cv_rel.finishBattle("retreat")
+	_check(cv_rel.findNode(vis_a["id"]).get("queuedEv") == null
+		and str(cv_rel.findNode(vis_a["id"]).get("evId", "")) == "moon"
+		and str(cv_rel.findNode(vis_a["id"]).get("evFight", "")) == "0"
+		and cv_rel.RUN["eventQueue"].size() >= 1 and str(cv_rel.RUN["eventQueue"][0].get("evId", "")) == "chain_factor_2",
+		"Retreating from queued retry on visited sibling A re-queues retry without clobbering cached Moon event")
+
+	# Re-enter visited sibling A, win Factor retry -> cached Moon Chorus fight resumes intact
+	cv_rel.ACT_enterNode(vis_a["id"])
+	_check(cv_rel.page["kind"] == "battle"
+		and str(cv_rel.page["data"]["cfg"].get("fac", "")) == "hegemony"
+		and cv_rel.jt(cv_rel.page["data"]["cfg"].get("queuedFollowup")),
+		"Re-entering visited sibling A still fires mandatory Factor retry first")
+	cv_rel.ACT_battle("win")
+	_finish_rewards(cv_rel)
+	_check(cv_rel.page["kind"] == "battle"
+		and str(cv_rel.page["data"]["cfg"].get("fac", "")) == "chorus"
+		and not cv_rel.jt(cv_rel.page["data"]["cfg"].get("queuedFollowup"))
+		and str(cv_rel.page["data"]["cfg"].get("node", "")) == str(vis_a["id"]),
+		"After winning mandatory retry on visited sibling A, cached base Moon Chorus fight resumes intact")
+	cv_rel.ACT_battle("win")
+	_finish_rewards(cv_rel)
+	_check(cv_rel.jt(cv_rel.findNode(vis_a["id"]).get("done")),
+		"Winning resumed base Moon fight completes visited sibling A cleanly")
+
 
 func _test_legacy_save_compat() -> void:
 	var c := _fresh_campaign("voidsworn", "vex", 16560)

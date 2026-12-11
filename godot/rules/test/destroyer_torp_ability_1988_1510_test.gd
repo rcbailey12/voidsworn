@@ -322,6 +322,60 @@ func _check_fx_and_audio() -> void:
 			fx_pd.release()
 			fx_pd.free()
 
+		# Low-quality parity check (Codex Run 3): all 3 faction torpedoes still emit their faction ignition puff
+		# in BOTH stock (off) and layered modes with 0 wpn_trail_exhaust_plume and 0 metal sparks.
+		for fac in ["hegemony", "chorus", "deathless"]:
+			var fx_low := RecordFX.new()
+			root.add_child(fx_low)
+			fx_low.manual = true
+			fx_low.setup({"quality": "low", "reduce_flashing": false, "shake": 0.0, "seed": 1991})
+			fx_low.now = 2.0
+			WEAP.volley_points(fx_low, Vector3.ZERO, "torp", Vector3(64.0, 0.0, 0.0),
+				{"weapon_id": "torp", "faction": fac, "shots": [true], "pd": 0})
+			var pl: Dictionary = fx_low.dstate["proj"][0]
+			var t0_low := float(pl["t0"])
+			var low_wgas: Array = []
+			var saw_low_ig_cool := false
+			var bio_before_ig := 0
+			while fx_low.now < t0_low - 0.02:
+				fx_low.step(1.0 / 60.0)
+				_collect_combat_assets(fx_low, fx_low.combat_assets)
+				_collect_wgas_tints(fx_low, low_wgas)
+			bio_before_ig = fx_low.sprites.filter(func(r): return int(r["kind"]) == 20).size()
+			while fx_low.now < t0_low + 0.18:
+				fx_low.step(1.0 / 60.0)
+				_collect_combat_assets(fx_low, fx_low.combat_assets)
+				_collect_wgas_tints(fx_low, low_wgas)
+				for ch in fx_low.get_children():
+					if ch is MeshInstance3D and ch.visible and String(ch.name).begins_with("fx_weapon_cool"):
+						var cm := ch.material_override as ShaderMaterial
+						if cm != null and float(cm.get_shader_parameter("born")) >= t0_low - 1e-4:
+							saw_low_ig_cool = true
+			_check(not fx_low.combat_assets.has("wpn_trail_exhaust_plume"),
+				"[%s][low] %s torpedo spawns 0 combustion wpn_trail_exhaust_plume bakes" % [mode_tag, fac])
+			_check(fx_low.spark_factions.is_empty(),
+				"[%s][low] %s torpedo emits 0 metal sparks (got %s)" % [mode_tag, fac, str(fx_low.spark_factions)])
+			if fac == "chorus":
+				var bio_after_ig: int = fx_low.sprites.filter(func(r): return int(r["kind"]) == 20).size()
+				_check(bio_before_ig >= 1 and bio_after_ig > bio_before_ig,
+					"[%s][low] Chorus torpedo emits hatch and ignition spore puffs (before=%d, after=%d)" % [mode_tag, bio_before_ig, bio_after_ig])
+			elif fac == "deathless":
+				var bad_lv := low_wgas.filter(func(s):
+					var t: Vector3 = s["tint"]
+					return not (t.z >= t.x and t.x >= t.y))
+				_check(saw_low_ig_cool and not low_wgas.is_empty() and bad_lv.is_empty(),
+					"[%s][low] Eclipse torpedo emits violet ignition puff with zero non-violet tints (cool=%s, samples=%d, bad=%d)" % [
+						mode_tag, str(saw_low_ig_cool), low_wgas.size(), bad_lv.size()])
+			elif fac == "hegemony":
+				var bad_lb := low_wgas.filter(func(s):
+					var t: Vector3 = s["tint"]
+					return not (t.z >= t.y and t.y >= t.x))
+				_check(saw_low_ig_cool and not low_wgas.is_empty() and bad_lb.is_empty(),
+					"[%s][low] Directorate torpedo emits cool blue-white ignition puff with zero off-palette tints (cool=%s, samples=%d, bad=%d)" % [
+						mode_tag, str(saw_low_ig_cool), low_wgas.size(), bad_lb.size()])
+			fx_low.release()
+			fx_low.free()
+
 		# Verify Sunward combustion torpedoes retain canonical wpn_trail_exhaust_plume in both modes
 		var fx_vs := RecordFX.new()
 		root.add_child(fx_vs)

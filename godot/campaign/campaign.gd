@@ -2477,8 +2477,11 @@ func _enter_node_stop(n: Dictionary) -> void:
 func _try_open_due_queued_event(n: Dictionary) -> bool:
 	if n.get("queuedEv") is Dictionary and jt(n["queuedEv"].get("evId")):
 		return _resume_queued_event(n)
-	# Pure event nodes surface due follow-ups through eventScreen -> nextEvent() so the follow-up replaces the random card.
-	if n["type"] == "event" and not nemNodeIs(n): return false
+	# Unvisited pure event nodes surface due follow-ups through eventScreen -> nextEvent() so the follow-up replaces the random card.
+	# A visited pure event node that already caches a base event (e.g. after retreating from a base event fight) routes due follow-ups
+	# through queuedEv + queuedPendingStop so the follow-up fires first and the cached base event stays intact to resume afterward.
+	var cached_ev: bool = jt(n.get("evId")) or jt(n.get("nemEvent"))
+	if n["type"] == "event" and not nemNodeIs(n) and not cached_ev: return false
 	var due := _pop_due_queued_event()
 	if due.is_empty(): return false
 	var qev: Dictionary = due["ev"]
