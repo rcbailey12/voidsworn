@@ -470,10 +470,235 @@ func _batch_transforms(mmi: MultiMeshInstance3D) -> Array:
 	return out
 
 
+static func _point_cyl_dist(p: Vector3, radius: float, half_h: float) -> float:
+	var dr := Vector2(p.x, p.z).length() - radius
+	var dy := absf(p.y) - half_h
+	return maxf(dr, dy) if (dr <= 0.0 and dy <= 0.0) else Vector2(maxf(dr, 0.0), maxf(dy, 0.0)).length()
+
+
+static func _aabb_cyl_lower_bound(box: AABB, radius: float, half_h: float) -> float:
+	var lo := box.position
+	var hi := box.end
+	var qx := 0.0 if (lo.x <= 0.0 and hi.x >= 0.0) else minf(absf(lo.x), absf(hi.x))
+	var qz := 0.0 if (lo.z <= 0.0 and hi.z >= 0.0) else minf(absf(lo.z), absf(hi.z))
+	var dr := maxf(0.0, Vector2(qx, qz).length() - radius)
+	var dy := maxf(0.0, maxf(lo.y - half_h, -half_h - hi.y))
+	return Vector2(dr, dy).length()
+
+
+static func _closest_point_on_tri(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
+	var ab := b - a
+	var ac := c - a
+	var ap := p - a
+	var d1 := ab.dot(ap)
+	var d2 := ac.dot(ap)
+	if d1 <= 0.0 and d2 <= 0.0:
+		return a
+	var bp := p - b
+	var d3 := ab.dot(bp)
+	var d4 := ac.dot(bp)
+	if d3 >= 0.0 and d4 <= d3:
+		return b
+	var vc := d1 * d4 - d3 * d2
+	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+		var v := d1 / maxf(d1 - d3, 1e-12)
+		return a + ab * v
+	var cp := p - c
+	var d5 := ab.dot(cp)
+	var d6 := ac.dot(cp)
+	if d6 >= 0.0 and d5 <= d6:
+		return c
+	var vb := d5 * d2 - d1 * d6
+	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+		var w := d2 / maxf(d2 - d6, 1e-12)
+		return a + ac * w
+	var va := d3 * d6 - d5 * d4
+	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+		var w := (d4 - d3) / maxf((d4 - d3) + (d5 - d6), 1e-12)
+		return b + (c - b) * w
+	var denom := 1.0 / maxf(va + vb + vc, 1e-12)
+	var bv := vb * denom
+	var bw := vc * denom
+	return a + ab * bv + ac * bw
+
+
+static func _seg_cyl_min_dist(a: Vector3, b: Vector3, radius: float, half_h: float) -> float:
+	var best := minf(_point_cyl_dist(a, radius, half_h), _point_cyl_dist(b, radius, half_h))
+	var d := b - a
+	var a_xz := Vector2(a.x, a.z)
+	var d_xz := Vector2(d.x, d.z)
+	var len_sq_xz := d_xz.length_squared()
+	if len_sq_xz > 1e-12:
+		var t_xz := clampf(-a_xz.dot(d_xz) / len_sq_xz, 0.0, 1.0)
+		best = minf(best, _point_cyl_dist(a + d * t_xz, radius, half_h))
+	if absf(d.y) > 1e-8:
+		for yh: float in [-half_h, half_h]:
+			var ty := (yh - a.y) / d.y
+			if ty > 0.0 and ty < 1.0:
+				best = minf(best, _point_cyl_dist(a + d * ty, radius, half_h))
+	# Convex 1D golden-section refinement for tilted edges above/below the cylinder caps.
+	var lo := 0.0
+	var hi := 1.0
+	var inv_phi := 0.6180339887498949
+	var c1 := hi - (hi - lo) * inv_phi
+	var c2 := lo + (hi - lo) * inv_phi
+	var f1 := _point_cyl_dist(a + d * c1, radius, half_h)
+	var f2 := _point_cyl_dist(a + d * c2, radius, half_h)
+	for _it in 26:
+		if f1 < f2:
+			hi = c2
+			c2 = c1
+			f2 = f1
+			c1 = hi - (hi - lo) * inv_phi
+			f1 = _point_cyl_dist(a + d * c1, radius, half_h)
+		else:
+			lo = c1
+			c1 = c2
+			f1 = f2
+			c2 = lo + (hi - lo) * inv_phi
+			f2 = _point_cyl_dist(a + d * c2, radius, half_h)
+	best = minf(best, minf(f1, f2))
+	return best
+
+
+static func _clip_poly_y_plane(poly: Array[Vector3], y_plane: float, keep_above: bool) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var n := poly.size()
+	if n == 0:
+		return out
+	for i in n:
+		var curr: Vector3 = poly[i]
+		var prev: Vector3 = poly[(i + n - 1) % n]
+		var curr_in := (curr.y >= y_plane) if keep_above else (curr.y <= y_plane)
+		var prev_in := (prev.y >= y_plane) if keep_above else (prev.y <= y_plane)
+		if curr_in != prev_in:
+			var dy := curr.y - prev.y
+			var t := clampf((y_plane - prev.y) / dy, 0.0, 1.0) if absf(dy) > 1e-12 else 0.0
+			out.append(prev.lerp(curr, t))
+		if curr_in:
+			out.append(curr)
+	return out
+
+
+static func _point_in_tri_2d(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
+	var v0 := c - a
+	var v1 := b - a
+	var v2 := p - a
+	var dot00 := v0.dot(v0)
+	var dot01 := v0.dot(v1)
+	var dot02 := v0.dot(v2)
+	var dot11 := v1.dot(v1)
+	var dot12 := v1.dot(v2)
+	var denom := dot00 * dot11 - dot01 * dot01
+	if absf(denom) < 1e-12:
+		return false
+	var inv := 1.0 / denom
+	var u := (dot11 * dot02 - dot01 * dot12) * inv
+	var v := (dot00 * dot12 - dot01 * dot02) * inv
+	return u >= -1e-6 and v >= -1e-6 and (u + v) <= 1.0 + 1e-6
+
+
+static func _origin_to_poly_xz_dist(poly: Array[Vector3]) -> float:
+	var n := poly.size()
+	if n == 0:
+		return INF
+	if n == 1:
+		return Vector2(poly[0].x, poly[0].z).length()
+	var p0 := Vector2(poly[0].x, poly[0].z)
+	for i in range(1, n - 1):
+		var p1 := Vector2(poly[i].x, poly[i].z)
+		var p2 := Vector2(poly[i + 1].x, poly[i + 1].z)
+		if _point_in_tri_2d(Vector2.ZERO, p0, p1, p2):
+			return 0.0
+	var best := INF
+	for i in n:
+		var a := Vector2(poly[i].x, poly[i].z)
+		var b := Vector2(poly[(i + 1) % n].x, poly[(i + 1) % n].z)
+		var ab := b - a
+		var lsq := ab.length_squared()
+		var t := clampf(-a.dot(ab) / lsq, 0.0, 1.0) if lsq > 1e-12 else 0.0
+		best = minf(best, (a + ab * t).length())
+	return best
+
+
+static func _tri_cyl_min_dist(a: Vector3, b: Vector3, c: Vector3, radius: float, half_h: float) -> float:
+	# Exact minimum signed Euclidean distance between triangle (a, b, c) and the solid vertical swept
+	# cylinder {(x, y, z) : x^2 + z^2 <= radius^2, |y| <= half_h} across vertices, edges, and interior.
+	var tri: Array[Vector3] = [a, b, c]
+	var band := _clip_poly_y_plane(_clip_poly_y_plane(tri, -half_h, true), half_h, false)
+	var best := INF
+	if not band.is_empty():
+		var d_band := _origin_to_poly_xz_dist(band) - radius
+		if d_band <= 0.0:
+			return d_band
+		best = minf(best, d_band)
+	best = minf(best, _seg_cyl_min_dist(a, b, radius, half_h))
+	best = minf(best, _seg_cyl_min_dist(b, c, radius, half_h))
+	best = minf(best, _seg_cyl_min_dist(c, a, radius, half_h))
+	var normal := (b - a).cross(c - a)
+	if normal.length_squared() > 1e-12:
+		var n := normal.normalized()
+		if absf(n.y) > 0.99999:
+			if _origin_to_poly_xz_dist(tri) <= radius:
+				best = minf(best, absf(a.y) - half_h)
+		else:
+			for sgn: float in [-1.0, 1.0]:
+				var dir := n * sgn
+				var r_dir := Vector2(dir.x, dir.z).length()
+				var q_sup := Vector3(
+					(dir.x / r_dir * radius) if r_dir > 1e-8 else 0.0,
+					half_h if dir.y >= 0.0 else -half_h,
+					(dir.z / r_dir * radius) if r_dir > 1e-8 else 0.0
+				)
+				var p_tri := _closest_point_on_tri(q_sup, a, b, c)
+				best = minf(best, _point_cyl_dist(p_tri, radius, half_h))
+	return best
+
+
+func _check_triangle_cylinder_negative_controls() -> void:
+	# Codex PR #3651 Blocker #2: prove exact triangle-vs-cylinder catches triangles whose 3 vertices
+	# are all >= 0.25 bay units clear of ship_swept_r while an edge chord or interior breaches < 0.20.
+	var r := 2.7814
+	var hh := 0.624
+	# 1. Edge chord piercing swept cylinder while all 3 vertices sit >= 0.33 clear
+	var ea := Vector3(2.20, 0.0, -2.20)
+	var eb := Vector3(2.20, 0.0, 2.20)
+	var ec := Vector3(3.30, 0.0, 0.0)
+	var v_min_edge := minf(_point_cyl_dist(ea, r, hh), minf(_point_cyl_dist(eb, r, hh), _point_cyl_dist(ec, r, hh)))
+	var t_min_edge := _tri_cyl_min_dist(ea, eb, ec, r, hh)
+	check(v_min_edge >= 0.25 and t_min_edge < 0.0,
+		"negative control 1 (chord crossing): vertices clear (%.3f >= 0.25) but triangle check rejects (%.3f < 0.20)" % [v_min_edge, t_min_edge])
+	# 2. Pure interior piercing cylinder axis while all 3 vertices (>= 4.21) and all 3 edges (>= 0.71) stay clear
+	var ia := Vector3(7.0, 0.0, 0.0)
+	var ib := Vector3(-3.5, 0.0, 6.0622)
+	var ic := Vector3(-3.5, 0.0, -6.0622)
+	var v_min_int := minf(_point_cyl_dist(ia, r, hh), minf(_point_cyl_dist(ib, r, hh), _point_cyl_dist(ic, r, hh)))
+	var e_min_int := minf(_seg_cyl_min_dist(ia, ib, r, hh), minf(_seg_cyl_min_dist(ib, ic, r, hh), _seg_cyl_min_dist(ic, ia, r, hh)))
+	var t_min_int := _tri_cyl_min_dist(ia, ib, ic, r, hh)
+	check(v_min_int >= 0.25 and e_min_int >= 0.25 and t_min_int < -2.7,
+		"negative control 2 (interior piercing): vertices/edges clear (%.3f/%.3f) but triangle check rejects (%.3f)" % [v_min_int, e_min_int, t_min_int])
+	# 3. Pure interior hovering 0.10 above top cap while all 3 vertices and all 3 edges stay >= 0.72 clear
+	var ca := Vector3(7.0, hh + 0.10, 0.0)
+	var cb := Vector3(-3.5, hh + 0.10, 6.0622)
+	var cc := Vector3(-3.5, hh + 0.10, -6.0622)
+	var e_min_cap := minf(_seg_cyl_min_dist(ca, cb, r, hh), minf(_seg_cyl_min_dist(cb, cc, r, hh), _seg_cyl_min_dist(cc, ca, r, hh)))
+	var t_min_cap := _tri_cyl_min_dist(ca, cb, cc, r, hh)
+	check(e_min_cap >= 0.25 and absf(t_min_cap - 0.10) < 0.002 and t_min_cap < 0.20,
+		"negative control 3 (top-cap interior hover): edges clear (%.3f) but triangle check rejects (%.4f < 0.20)" % [e_min_cap, t_min_cap])
+	# 4. Positive control strictly clear by 0.3186 >= 0.20
+	var pa := Vector3(3.10, 0.0, -0.50)
+	var pb := Vector3(3.10, 0.0, 0.50)
+	var pc := Vector3(3.50, 0.0, 0.0)
+	var t_min_pos := _tri_cyl_min_dist(pa, pb, pc, r, hh)
+	check(absf(t_min_pos - (3.10 - r)) < 0.002 and t_min_pos >= 0.20,
+		"positive control triangle matches exact radial clearance (%.4f)" % t_min_pos)
+
+
 func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industrial", check_walkways := true) -> void:
-	# Issue 3598 & 3648:
-	# 1) Deterministic 360-deg swept clearance of every transformed exported bay vertex against the
-	#    dreadnought box (yaw 0..358 deg, every 2 deg) and continuous swept yaw cylinder at narrow and wide aspects.
+	# Issue 3598 & 3648 (Codex/Artoo review):
+	# 1) Exact triangle-vs-cylinder minimum distance (vertices, edges, and interior) of every transformed
+	#    exported bay triangle against the ship's swept yaw cylinder (radius ship_swept_r, height band +-ship_half_h),
+	#    plus 360-deg discrete yaw box check (every 2 deg), at narrow and wide aspects.
 	# 2) Zero coplanar deck/plate overlap at rear walkway corners (R549 edge-to-edge rule) and z=3.6 front rail.
 	var saved_side := stage._bay_side
 	var saved_top := stage._bay_top
@@ -483,6 +708,7 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 	var box_half_world := stage._bounds.size * 0.5
 	var ship_swept_r := Vector2(box_half_world.x, box_half_world.z).length() * inv_k
 	var ship_half_h := box_half_world.y * inv_k
+	var floor_y := minf(-1.72, -(ship_half_h + 1.02))
 	var cos_tab := PackedFloat32Array()
 	var sin_tab := PackedFloat32Array()
 	cos_tab.resize(180)
@@ -491,7 +717,7 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 		var rad := deg_to_rad(float(yi * 2))
 		cos_tab[yi] = cos(rad)
 		sin_tab[yi] = sin(rad)
-	var mesh_verts_cache := {}
+	var mesh_tris_cache := {}
 	var mesh_top_faces_cache := {}
 	var aspects := [
 		["narrow_0.816", Podium.BAY_ASPECT],
@@ -524,10 +750,11 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 				for idx in xfs.size():
 					instances.append(["%s[%d]" % [base_name, idx], mmi.multimesh.mesh, xfs[idx]])
 
-		var min_cyl_all := INF
-		var min_cyl_rig := INF
+		var min_tri_cyl_all := INF
+		var min_tri_cyl_rig := INF
 		var min_box_all := INF
 		var worst_part := ""
+		var worst_tri_part := ""
 		var worst_yaw := 0
 		var worst_rig_part := ""
 		var walkway_boxes: Array[AABB] = []
@@ -539,29 +766,33 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 			var mesh: Mesh = item[1]
 			var inst_xf: Transform3D = item[2]
 			var mid := mesh.get_instance_id()
-			if not mesh_verts_cache.has(mid):
-				var verts := PackedVector3Array()
+			if not mesh_tris_cache.has(mid):
+				var tris := PackedVector3Array()
 				var top_ys := PackedFloat32Array()
 				for si in mesh.get_surface_count():
 					var arr := mesh.surface_get_arrays(si)
 					if arr.is_empty():
 						continue
 					var sv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-					verts.append_array(sv)
 					var idx_arr: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-					if check_walkways and part_name.begins_with("bay_walkway_panel"):
-						var tri_count := (idx_arr.size() / 3) if not idx_arr.is_empty() else (sv.size() / 3)
-						for ti in tri_count:
-							var v0 := sv[idx_arr[ti * 3]] if not idx_arr.is_empty() else sv[ti * 3]
-							var v1 := sv[idx_arr[ti * 3 + 1]] if not idx_arr.is_empty() else sv[ti * 3 + 1]
-							var v2 := sv[idx_arr[ti * 3 + 2]] if not idx_arr.is_empty() else sv[ti * 3 + 2]
+					var tri_count := (idx_arr.size() / 3) if not idx_arr.is_empty() else (sv.size() / 3)
+					var base_off := tris.size()
+					tris.resize(base_off + tri_count * 3)
+					var check_top := check_walkways and part_name.begins_with("bay_walkway_panel")
+					for ti in tri_count:
+						var v0 := sv[idx_arr[ti * 3]] if not idx_arr.is_empty() else sv[ti * 3]
+						var v1 := sv[idx_arr[ti * 3 + 1]] if not idx_arr.is_empty() else sv[ti * 3 + 1]
+						var v2 := sv[idx_arr[ti * 3 + 2]] if not idx_arr.is_empty() else sv[ti * 3 + 2]
+						tris[base_off + ti * 3] = v0
+						tris[base_off + ti * 3 + 1] = v1
+						tris[base_off + ti * 3 + 2] = v2
+						if check_top:
 							var fn := (v1 - v0).cross(v2 - v0)
 							if fn.length_squared() > 1e-10 and absf(fn.normalized().y) > 0.95:
 								top_ys.append((v0.y + v1.y + v2.y) / 3.0)
-				mesh_verts_cache[mid] = verts
+				mesh_tris_cache[mid] = tris
 				mesh_top_faces_cache[mid] = top_ys
 
-			var verts: PackedVector3Array = mesh_verts_cache[mid]
 			var is_rig := (
 				part_name.begins_with("bay_umbilical_arm")
 				or part_name.begins_with("bay_mooring_pylon")
@@ -582,39 +813,57 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 				or part_name.begins_with("glass_cantilever_cane")
 				or part_name.begins_with("glass_kiln_arch")
 			)
-			for v_local in verts:
-				var v_bay: Vector3 = inst_xf * v_local
-				var dr := Vector2(v_bay.x, v_bay.z).length() - ship_swept_r
-				var dy := absf(v_bay.y) - ship_half_h
-				var cyl_d := maxf(dr, dy) if (dr <= 0.0 and dy <= 0.0) else Vector2(maxf(dr, 0.0), maxf(dy, 0.0)).length()
-				if cyl_d < min_cyl_all:
-					min_cyl_all = cyl_d
-				if is_rig and cyl_d < min_cyl_rig:
-					min_cyl_rig = cyl_d
-					worst_rig_part = part_name
-				if is_rig or cyl_d < 0.65:
-					var w_pt: Vector3 = bay_xf * v_bay
-					var qy := absf(w_pt.y - box_center_world.y) - box_half_world.y
-					for yi in 180:
-						var c := cos_tab[yi]
-						var s := sin_tab[yi]
-						var px := w_pt.x * c + w_pt.z * s
-						var pz := -w_pt.x * s + w_pt.z * c
-						var qx := absf(px - box_center_world.x) - box_half_world.x
-						var qz := absf(pz - box_center_world.z) - box_half_world.z
-						var bd: float
-						if qx <= 0.0 and qy <= 0.0 and qz <= 0.0:
-							bd = maxf(qx, maxf(qy, qz)) * inv_k
-						else:
-							bd = Vector3(maxf(qx, 0.0), maxf(qy, 0.0), maxf(qz, 0.0)).length() * inv_k
-						if bd < min_box_all:
-							min_box_all = bd
-							worst_part = part_name
-							worst_yaw = yi * 2
+			var inst_box := inst_xf * mesh.get_aabb()
+			var inst_lb := _aabb_cyl_lower_bound(inst_box, ship_swept_r, ship_half_h)
+			if inst_lb < min_tri_cyl_all or (is_rig and inst_lb < min_tri_cyl_rig) or inst_lb < min_box_all:
+				var tris: PackedVector3Array = mesh_tris_cache[mid]
+				var tri_count := tris.size() / 3
+				for ti in tri_count:
+					var va := inst_xf * tris[ti * 3]
+					var vb := inst_xf * tris[ti * 3 + 1]
+					var vc := inst_xf * tris[ti * 3 + 2]
+					var lx := minf(va.x, minf(vb.x, vc.x))
+					var hx := maxf(va.x, maxf(vb.x, vc.x))
+					var ly := minf(va.y, minf(vb.y, vc.y))
+					var hy := maxf(va.y, maxf(vb.y, vc.y))
+					var lz := minf(va.z, minf(vb.z, vc.z))
+					var hz := maxf(va.z, maxf(vb.z, vc.z))
+					var qx := 0.0 if (lx <= 0.0 and hx >= 0.0) else minf(absf(lx), absf(hx))
+					var qz := 0.0 if (lz <= 0.0 and hz >= 0.0) else minf(absf(lz), absf(hz))
+					var tri_lb := Vector2(maxf(0.0, Vector2(qx, qz).length() - ship_swept_r), maxf(0.0, maxf(ly - ship_half_h, -ship_half_h - hy))).length()
+					if tri_lb >= min_tri_cyl_all and (not is_rig or tri_lb >= min_tri_cyl_rig) and tri_lb >= min_box_all:
+						continue
+					var td := _tri_cyl_min_dist(va, vb, vc, ship_swept_r, ship_half_h)
+					if td < min_tri_cyl_all:
+						min_tri_cyl_all = td
+						worst_tri_part = part_name
+					if is_rig and td < min_tri_cyl_rig:
+						min_tri_cyl_rig = td
+						worst_rig_part = part_name
+					if td < min_box_all:
+						for sample_pt: Vector3 in [va, vb, vc, (va + vb + vc) / 3.0]:
+							var w_pt: Vector3 = bay_xf * sample_pt
+							var qy := absf(w_pt.y - box_center_world.y) - box_half_world.y
+							for yi in 180:
+								var c := cos_tab[yi]
+								var s := sin_tab[yi]
+								var px := w_pt.x * c + w_pt.z * s
+								var pz := -w_pt.x * s + w_pt.z * c
+								var bqx := absf(px - box_center_world.x) - box_half_world.x
+								var bqz := absf(pz - box_center_world.z) - box_half_world.z
+								var bd: float
+								if bqx <= 0.0 and qy <= 0.0 and bqz <= 0.0:
+									bd = maxf(bqx, maxf(qy, bqz)) * inv_k
+								else:
+									bd = Vector3(maxf(bqx, 0.0), maxf(qy, 0.0), maxf(bqz, 0.0)).length() * inv_k
+								if bd < min_box_all:
+									min_box_all = bd
+									worst_part = part_name
+									worst_yaw = yi * 2
 
 			if check_walkways:
 				if part_name.begins_with("bay_walkway_panel"):
-					walkway_boxes.append(inst_xf * mesh.get_aabb())
+					walkway_boxes.append(inst_box)
 					var base_ys: PackedFloat32Array = mesh_top_faces_cache[mid]
 					var world_ys := PackedFloat32Array()
 					world_ys.resize(base_ys.size())
@@ -622,16 +871,15 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 						world_ys[fi] = (inst_xf * Vector3(0.0, base_ys[fi], 0.0)).y
 					walkway_top_ys.append(world_ys)
 				elif part_name.begins_with("bay_truss_unit"):
-					var tbox := inst_xf * mesh.get_aabb()
-					var tc := tbox.get_center()
-					if absf(tc.z - 3.6) < 0.15 and absf(tc.y - (-1.72)) < 0.15:
-						front_truss_x_ranges.append(Vector2(tbox.position.x, tbox.end.x))
+					var tc := inst_box.get_center()
+					if absf(tc.z - 3.6) < 0.15 and absf(tc.y - floor_y) < 0.15:
+						front_truss_x_ranges.append(Vector2(inst_box.position.x, inst_box.end.x))
 
-		print("SY-A clearance %s: min_box=%.4f (part=%s yaw=%d) min_cyl_all=%.4f min_cyl_rig=%.4f (rig=%s)"
-			% [label, min_box_all, worst_part, worst_yaw, min_cyl_all, min_cyl_rig, worst_rig_part])
+		print("SY-A tri-clearance %s: min_tri_all=%.4f (part=%s) min_tri_rig=%.4f (rig=%s) min_box=%.4f (part=%s yaw=%d)"
+			% [label, min_tri_cyl_all, worst_tri_part, min_tri_cyl_rig, worst_rig_part, min_box_all, worst_part, worst_yaw])
+		check(min_tri_cyl_all >= 0.20, "exact triangle-vs-cylinder clearance >= 0.20 at %s (min=%.4f part=%s)" % [label, min_tri_cyl_all, worst_tri_part])
+		check(min_tri_cyl_rig >= 0.20, "servicing rig triangle-vs-cylinder clearance >= 0.20 at %s (min=%.4f part=%s)" % [label, min_tri_cyl_rig, worst_rig_part])
 		check(min_box_all >= 0.20, "dreadnought 360-deg yaw clearance >= 0.20 at %s (min=%.4f part=%s yaw=%d)" % [label, min_box_all, worst_part, worst_yaw])
-		check(min_cyl_rig >= 0.20, "servicing rig swept clearance >= 0.20 at %s (min=%.4f part=%s)" % [label, min_cyl_rig, worst_rig_part])
-		check(min_cyl_all >= 0.20, "all bay parts swept cylinder clearance >= 0.20 at %s (min=%.4f)" % [label, min_cyl_all])
 
 		if check_walkways:
 			# Rear corner walkway edge-to-edge zero coplanar overlap check (R549)
@@ -839,6 +1087,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			"beacon_prefixes": ["glass_refraction_beacon"],
 		},
 	}
+	_check_triangle_cylinder_negative_controls()
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	var lighting_sigs := {}
 	var industrial_beacon_cols := {}
@@ -976,42 +1225,117 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 		and industrial_beacon_cols["hegemony"] != industrial_beacon_cols["corsair"],
 		"industrial factions apply distinct beacon palettes (%s)" % str(industrial_beacon_cols))
 
-	# Verify deterministic faction selection on fresh Podium.setup across all 6 faction hull templates
-	var fac_templates := {
-		"voidsworn": "ascendant",
+	# Verify Artoo Blocker #1 (bay belongs to C.RUN["fac"] when active; falls back to ship faction only when C.RUN == null)
+	# and Artoo Note #2 (exact triangle-vs-cylinder clearance across all 6 factions' real XL dreadnought HullTable bounds).
+	var fac_small_templates := {
+		"voidsworn": "warden",
 		"hegemony": "h_picket",
 		"corsair": "c_raider",
 		"chorus": "b_drone",
 		"deathless": "d_scythe",
 		"ithar": "i_wisp",
 	}
+	var faction_dreadnoughts := [
+		{"fac": "voidsworn", "tpl": "ascendant", "dims": Vector3(27.00, 5.50, 7.14)},
+		{"fac": "hegemony", "tpl": "h_boss", "dims": Vector3(31.20, 4.49, 12.76)},
+		{"fac": "corsair", "tpl": "c_boss", "dims": Vector3(26.14, 9.39, 9.80)},
+		{"fac": "chorus", "tpl": "b_boss", "dims": Vector3(28.47, 8.48, 7.20)},
+		{"fac": "deathless", "tpl": "d_boss", "dims": Vector3(28.07, 6.44, 11.08)},
+		{"fac": "ithar", "tpl": "i_boss", "dims": Vector3(25.99, 6.99, 8.47)},
+	]
 	var probe_manifest := ShipView.manifest()
 	var added_codes: Array[String] = []
 	var added_files: Array[String] = []
-	for fac: String in fac_templates:
-		var tpl: String = fac_templates[fac]
+	var ensure_fixture := func(code: String, dims: Vector3) -> void:
+		if probe_manifest["hulls"].has(code):
+			return
+		var box := BoxMesh.new()
+		box.size = dims
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+		var fpath := "user://gantry_3648_%s_%d.res" % [code, Time.get_ticks_usec()]
+		if ResourceSaver.save(mesh, fpath) == OK:
+			probe_manifest["hulls"][code] = {"res": fpath}
+			added_codes.append(code)
+			added_files.append(fpath)
+	for fac: String in fac_small_templates:
+		var tpl: String = fac_small_templates[fac]
+		if campaign.HULLS.has(tpl):
+			var cls := str(campaign.HULLS[tpl].get("cls", "Frigate"))
+			ensure_fixture.call(HullTable.code_for(fac, cls), Vector3(10.0, 2.0, 3.0))
+
+	var saved_run = campaign.RUN
+	var saved_run_fac := str(campaign.RUN.get("fac", "voidsworn")) if campaign.RUN is Dictionary else "voidsworn"
+	# 1. Active run lock: captured foreign prize hulls keep the player's C.RUN["fac"] bay while swapping the ship model.
+	for run_fac: String in ["voidsworn", "ithar"]:
+		campaign.RUN["fac"] = run_fac
+		var want_kit: String = expected[run_fac]["kit"]
+		for prize_fac: String in ["deathless", "hegemony"]:
+			var prize_tpl: String = fac_small_templates[prize_fac]
+			var prize_cls := str(campaign.HULLS[prize_tpl].get("cls", "Frigate"))
+			var prize_code := HullTable.code_for(prize_fac, prize_cls)
+			var probe := Podium.new()
+			probe.size = Vector2(960, 720)
+			root.add_child(probe)
+			probe.setup(campaign, campaign.newShip(prize_tpl), Color.WHITE, true, true)
+			check(probe.installed and probe.code == prize_code
+				and probe.bay_faction() == run_fac and probe.bay_kit_id() == want_kit,
+				"C.RUN['fac']=%s locks bay to %s (%s) while displaying captured %s hull (%s)"
+				% [run_fac, run_fac, want_kit, prize_fac, probe.code])
+			root.remove_child(probe)
+			probe.free()
+	# 2. No active run (C.RUN == null, e.g. front-end faction selection preview): bay follows previewed hull faction.
+	campaign.RUN = null
+	for fac: String in fac_small_templates:
+		var tpl: String = fac_small_templates[fac]
+		var preview_ship := {"uid": "preview_" + fac, "tpl": tpl}
+		var probe := Podium.new()
+		probe.size = Vector2(960, 720)
+		root.add_child(probe)
+		probe.setup(campaign, preview_ship, Color.WHITE, true, true)
+		check(probe.installed and probe.bay_faction() == fac and probe.bay_kit_id() == expected[fac]["kit"],
+			"C.RUN==null front-end preview selects %s bay (%s) for %s" % [fac, expected[fac]["kit"], tpl])
+		root.remove_child(probe)
+		probe.free()
+	campaign.RUN = saved_run
+
+	# 3. Real per-faction XL dreadnought HullTable bounds checked against each faction's bay kit (exact triangle clearance >= 0.20).
+	var saved_asc_fixture: Variant = probe_manifest["hulls"].get("V1b_r_23", null)
+	for fd: Dictionary in faction_dreadnoughts:
+		var fac: String = fd["fac"]
+		var tpl: String = fd["tpl"]
+		var dims: Vector3 = fd["dims"]
+		check(campaign.HULLS.has(tpl), "XL flagship template exists: " + tpl)
 		if not campaign.HULLS.has(tpl):
 			continue
-		var cls := str(campaign.HULLS[tpl].get("cls", "Frigate"))
+		var cls := str(campaign.HULLS[tpl].get("cls", "Dreadnought"))
 		var code := HullTable.code_for(fac, cls)
-		if not probe_manifest["hulls"].has(code):
-			var box := BoxMesh.new()
-			box.size = Vector3(10.0, 2.0, 3.0)
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
-			var fpath := "user://gantry_3648_%s_%d.res" % [code, Time.get_ticks_usec()]
-			if ResourceSaver.save(mesh, fpath) == OK:
-				probe_manifest["hulls"][code] = {"res": fpath}
-				added_codes.append(code)
-				added_files.append(fpath)
+		var drawn_l := HullTable.drawn_length(code, cls)
+		check(drawn_l >= HullTable.TWO_HEX_LEN - 0.1, "%s (%s) uses real HullTable XL drawn length (%.2f)" % [code, cls, drawn_l])
+		var box := BoxMesh.new()
+		box.size = dims
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+		var fpath := "user://gantry_3648_xl_%s_%d.res" % [code, Time.get_ticks_usec()]
+		check(ResourceSaver.save(mesh, fpath) == OK, "saved XL fixture for %s" % code)
+		probe_manifest["hulls"][code] = {"res": fpath}
+		if code != "V1b_r_23":
+			added_codes.append(code)
+		added_files.append(fpath)
+		campaign.RUN["fac"] = fac
 		var probe := Podium.new()
 		probe.size = Vector2(960, 720)
 		root.add_child(probe)
 		probe.setup(campaign, campaign.newShip(tpl), Color.WHITE, true, true)
 		check(probe.installed and probe.bay_faction() == fac and probe.bay_kit_id() == expected[fac]["kit"],
-			"Podium.setup auto-selects %s bay (%s) for %s" % [fac, expected[fac]["kit"], tpl])
+			"XL flagship %s (%s) loads into %s bay (%s)" % [code, cls, fac, expected[fac]["kit"]])
+		if probe.installed:
+			_check_bay_swept_clearance_and_corners(probe, "%s_XL_%s" % [fac, code], expected[fac]["kit"] == "industrial")
 		root.remove_child(probe)
 		probe.free()
+	if saved_asc_fixture != null:
+		probe_manifest["hulls"]["V1b_r_23"] = saved_asc_fixture
+	campaign.RUN["fac"] = saved_run_fac
 	for c_code in added_codes:
 		probe_manifest["hulls"].erase(c_code)
 	for fp in added_files:

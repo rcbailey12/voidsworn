@@ -397,33 +397,29 @@ def bake_glasswright_tiles(tiles_dir: Path):
             nrm = _height_to_normal(h_d, strength=0.85)
 
         elif kind == 'prism':
-            # Cut translucent-feel faceted stained kiln glass with true flat per-cell tilted facet normals!
-            _, ed_a, ch_a, _, _ = _periodic_voronoi(ALBEDO_RES, 42, seed=seed)
-            _, ed_d, ch_d, tx_d, ty_d = _periodic_voronoi(DATA_RES, 42, seed=seed)
-            ripple_a = _periodic_fbm(xx_a, yy_a, seed=seed + 9, freqs=(12, 24)) * 0.5 + 0.5
-            # Subtle silver-dark cames between cut prism facets (not industrial bolts!)
-            open_a = np.clip((ed_a - 0.004) / 0.008, 0.0, 1.0)
-            open_d = np.clip((ed_d - 0.004) / 0.008, 0.0, 1.0)
+            # Continuous hand-blown stained kiln glass with internal optical striae and swirl patina.
+            # Zero unmodeled Voronoi cames or painted seams (R549/R558): every facet edge is real 3D geometry.
+            def glass_swirl(xx, yy):
+                warp = _periodic_fbm(xx, yy, seed=seed + 3, freqs=(2, 5))
+                flow = _periodic_fbm(xx + warp * 0.12, yy - warp * 0.10, seed=seed, freqs=(4, 10), aniso=(1.4, 0.7))
+                striae = _periodic_fbm(xx, yy, seed=seed + 11, freqs=(8, 18), aniso=(2.0, 0.45))
+                ripple = _periodic_fbm(xx, yy, seed=seed + 19, freqs=(14, 28))
+                tone = np.clip(0.50 + 0.34 * flow + 0.14 * striae + 0.08 * ripple, 0.0, 1.0)
+                h = flow * 0.00048 + striae * 0.00024 + ripple * 0.00014
+                return h, tone, striae
 
-            body = _mix_rgb(cfg['deep'], cfg['hot'], np.clip(0.28 + 0.58 * ch_a + 0.14 * ripple_a, 0.0, 1.0))
-            came_col = np.array([0.08, 0.075, 0.085], dtype=np.float32)
+            _, tone_a, _ = glass_swirl(xx_a, yy_a)
+            h_d, tone_d, striae_d = glass_swirl(xx_d, yy_d)
+
+            body = _mix_rgb(cfg['deep'], cfg['hot'], np.clip(0.18 + 0.74 * tone_a, 0.0, 1.0))
             alb = np.ones((ALBEDO_RES, ALBEDO_RES, 4), dtype=np.float32)
-            alb[..., :3] = np.clip(came_col * (1.0 - open_a[..., None]) + body * open_a[..., None], 0.0, 1.0)
+            alb[..., :3] = np.clip(body, 0.0, 1.0)
 
             orm = np.ones((DATA_RES, DATA_RES, 4), dtype=np.float32)
-            orm[..., 0] = np.clip(0.76 + 0.24 * open_d, 0.65, 1.0)
-            orm[..., 1] = np.clip(cfg['rough'] + (1.0 - open_d) * 0.24 + (ch_d - 0.5) * 0.07, 0.08, 0.50)
-            orm[..., 2] = np.clip((1.0 - open_d) * 0.72, 0.0, 0.85)  # subtle metallic cames, pure glass cells
-
-            # True flat cut-prism facet normals per Voronoi crystal cell
-            nx = tx_d * 0.28 * open_d
-            ny = ty_d * 0.28 * open_d
-            nz = np.ones_like(nx, dtype=np.float32)
-            inv = 1.0 / np.maximum(np.sqrt(nx * nx + ny * ny + nz * nz), 1e-6)
-            nrm = np.ones((DATA_RES, DATA_RES, 4), dtype=np.float32)
-            nrm[..., 0] = np.clip(nx * inv * 0.5 + 0.5, 0.0, 1.0)
-            nrm[..., 1] = np.clip(ny * inv * 0.5 + 0.5, 0.0, 1.0)
-            nrm[..., 2] = np.clip(nz * inv * 0.5 + 0.5, 0.0, 1.0)
+            orm[..., 0] = np.clip(0.93 + 0.07 * tone_d, 0.88, 1.0)
+            orm[..., 1] = np.clip(cfg['rough'] + striae_d * 0.045 + (0.5 - tone_d) * 0.035, 0.08, 0.24)
+            orm[..., 2] = 0.0  # pure kiln glass, zero metallic came seams
+            nrm = _height_to_normal(h_d, strength=0.80)
 
         elif kind == 'silver':
             twist_a = _periodic_fbm(xx_a, yy_a, seed=seed, freqs=(10, 24), aniso=(0.4, 2.0))
@@ -453,11 +449,13 @@ def bake_glasswright_tiles(tiles_dir: Path):
         _save_tile_set(tiles_dir, zname, alb, orm, nrm)
         summary[zname] = dict(mean_rough=round(float(orm[..., 1].mean()), 3), mean_metal=round(float(orm[..., 2].mean()), 3))
 
-    # Lossless PNG faceted warm gold-cyan kiln refraction caustic map
-    _, ed_e, ch_e, _, _ = _periodic_voronoi(EMIT_RES, 34, seed=903)
-    open_e = np.clip((ed_e - 0.004) / 0.012, 0.0, 1.0)
-    gold_rgb = _mix_rgb((0.72, 0.42, 0.08), (1.0, 0.78, 0.30), ch_e) * (0.45 + 0.55 * open_e[..., None])
-    cyan_rgb = _mix_rgb((0.14, 0.62, 0.68), (0.48, 0.98, 0.88), ch_e) * (0.45 + 0.55 * open_e[..., None])
+    # Lossless PNG smooth continuous warm gold-cyan kiln optical refraction maps (zero Voronoi seams)
+    yy_e, xx_e = np.mgrid[0:EMIT_RES, 0:EMIT_RES].astype(np.float32) / float(EMIT_RES)
+    swirl_e = _periodic_fbm(xx_e, yy_e, seed=903, freqs=(3, 7, 15)) * 0.5 + 0.5
+    band_e = _periodic_fbm(xx_e, yy_e, seed=917, freqs=(6, 14), aniso=(1.6, 0.5)) * 0.5 + 0.5
+    caustic_e = np.clip(0.30 + 0.45 * swirl_e + 0.25 * band_e, 0.0, 1.0)
+    gold_rgb = _mix_rgb((0.70, 0.40, 0.08), (1.0, 0.78, 0.30), caustic_e) * (0.72 + 0.28 * band_e[..., None])
+    cyan_rgb = _mix_rgb((0.14, 0.60, 0.66), (0.48, 0.98, 0.88), caustic_e) * (0.72 + 0.28 * band_e[..., None])
     g_tex = np.ones((EMIT_RES, EMIT_RES, 4), dtype=np.float32)
     g_tex[..., :3] = np.clip(gold_rgb, 0.0, 1.0)
     c_tex = np.ones((EMIT_RES, EMIT_RES, 4), dtype=np.float32)
