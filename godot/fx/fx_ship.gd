@@ -2215,7 +2215,7 @@ func _step_recoil_jets(dt: float) -> void:
 		entry["t"] = next_t
 		var life: float = maxf(float(entry["life"]), 1e-4)
 		var mi := entry.get("n") as GeometryInstance3D
-		if dead or gone or next_t >= life or not is_instance_valid(mi):
+		if dead or gone or next_t >= life or not is_instance_valid(mi) or not is_instance_valid(root):
 			if is_instance_valid(mi):
 				mi.hide()
 				mi.queue_free()

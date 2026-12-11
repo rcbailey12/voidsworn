@@ -174,6 +174,14 @@ func _light_engines(view: Ship) -> void:
 		engine.hide()
 
 
+static func _nozzle_float(extras: Dictionary, nozzle: Node3D, key: String, fallback: float) -> float:
+	var raw: Variant = extras.get(key)
+	if raw is float or raw is int:
+		return float(raw)
+	raw = nozzle.get_meta(key, fallback)
+	return float(raw) if (raw is float or raw is int) else fallback
+
+
 func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 	var nozzles := view.hull.find_children("hp_eng*", "Node3D", true, false)
 	if nozzles.is_empty() or view.engines.is_empty():
@@ -187,15 +195,18 @@ func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 		var out := -nozzle.global_basis.z
 		var k := out.length()
 		var out_dir := out / k if k > 1e-6 else Vector3(-1.0, 0.0, 0.0)
-		var extras: Dictionary = nozzle.get_meta("extras", {})
-		var radius := float(extras.get("radius", nozzle.get_meta("radius", 0.0))) * k
+		var extras_raw: Variant = nozzle.get_meta("extras", {})
+		var extras: Dictionary = extras_raw as Dictionary if extras_raw is Dictionary else {}
+		var radius := _nozzle_float(extras, nozzle, "radius", 0.0) * k
 		if sunward:
 			# Issue 3140: recessed deep-amber coal-bed furnace throat inside the bell (strictly inside the dark iron rim,
 			# never a white HDR stern flare in podium or shipyard gantry views).
-			var inner_r := float(extras.get("inner_r", nozzle.get_meta("inner_r", 0.0))) * k
+			var inner_r := _nozzle_float(extras, nozzle, "inner_r", 0.0) * k
 			if inner_r <= 0.0:
 				inner_r = radius * 0.50
-			var recess := float(extras.get("recess", nozzle.get_meta("recess", -1.0))) * k if (extras.has("recess") or nozzle.has_meta("recess")) else radius * 0.44
+			var recess := _nozzle_float(extras, nozzle, "recess", -1.0) * k
+			if recess < 0.0:
+				recess = radius * 0.44
 			var diameter := clampf(inner_r * 1.9, view.L * 0.016, minf(radius * 1.48, view.L * 0.062) if radius > 0.0 else view.L * 0.036)
 			glow.pixel_size = diameter / float(glow.texture.get_width())
 			glow.modulate = Color(0.88, 0.30, 0.06, 0.62) if sunward_bay else Color(0.95, 0.36, 0.08, 0.72)

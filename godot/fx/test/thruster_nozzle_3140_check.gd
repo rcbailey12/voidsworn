@@ -69,7 +69,8 @@ func _build_fixture_ship(world: Node3D, fx: FX, sid: String, faction: String, hu
 			rcs.set_meta("extras", {"kind": "rcs", "side": "P" if sgn < 0.0 else "S"})
 			hull_root.add_child(rcs)
 	fx.add_ship(sid, body, {"faction": faction, "cls": "Cruiser" if hull_len < 18.0 else "Battleship",
-		"size": 1.0, "meshes": [mi], "shielded": faction in ["voidsworn", "hegemony", "corsair", "ithar"]})
+		"size": 1.0, "meshes": [mi], "shielded": faction in ["voidsworn", "hegemony", "corsair", "ithar"],
+		"cut_on_arrival": false})
 	return {"body": body, "ship": fx.ships[sid]}
 
 
@@ -351,6 +352,14 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		"Sunward _step_recoil_jets safely retires jets when gone and detached without calling to_world/dir_world")
 	fx.remove_ship("v16_death_flare")
 	dead_body.free()
+	var freed_root_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.5)
+	world.add_child(freed_root_jet)
+	ds.dead = false
+	ds.gone = false
+	ds._recoil_jets.append({"n": freed_root_jet, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
+	ds._step_recoil_jets(0.01)
+	_check(ds._recoil_jets.is_empty() and not freed_root_jet.visible and freed_root_jet.is_queued_for_deletion(),
+		"Sunward _step_recoil_jets cleans up jets immediately if root has been freed")
 
 	move_jet.free()
 	fx.remove_ship("v16_pilot")
@@ -375,14 +384,32 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 	hp.rotation_degrees = Vector3(0.0, 90.0, 0.0)
 	hp.set_meta("extras", {"radius": 0.8, "recess": 0.36, "inner_r": 0.42})
 	sv.hull.add_child(hp)
+	var hp_null := Node3D.new()
+	hp_null.name = "hp_eng_1"
+	hp_null.position = Vector3(-7.25, 0.0, 0.6)
+	hp_null.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	hp_null.set_meta("extras", {"radius": null, "recess": null, "inner_r": null})
+	sv.hull.add_child(hp_null)
+	var hp_meta := Node3D.new()
+	hp_meta.name = "hp_eng_2"
+	hp_meta.position = Vector3(-7.25, 0.0, -0.6)
+	hp_meta.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	hp_meta.set_meta("extras", {"radius": null, "recess": null, "inner_r": null})
+	hp_meta.set_meta("radius", 0.8)
+	sv.hull.add_child(hp_meta)
 	var pod := PODIUM.new()
 	pod._place_nozzle_glows(sv, true)
 	var glow := sv.get_node_or_null("EngineGlow_hp_eng_0") as Sprite3D
+	var glow_null := sv.get_node_or_null("EngineGlow_hp_eng_1") as Sprite3D
+	var glow_meta := sv.get_node_or_null("EngineGlow_hp_eng_2") as Sprite3D
 	var out_dir := -hp.global_basis.z.normalized()
 	_check(glow != null and glow.visible and glow.modulate.r <= 1.0 and glow.modulate.r > glow.modulate.g
 		and glow.modulate.g > glow.modulate.b
 		and (glow.global_position - hp.global_position).dot(out_dir) < -0.05,
 		"Shipyard/podium Sunward EngineGlow is recessed inside the bell and deep amber with zero white HDR blowout")
+	_check(glow_null != null and glow_null.visible and glow_meta != null and glow_meta.visible
+		and (glow_meta.global_position - hp_meta.global_position).dot(out_dir) < -0.05,
+		"Shipyard/podium _place_nozzle_glows guards explicit null radius/inner_r/recess extras and falls back to node meta/defaults")
 	pod.free()
 	sv.free()
 
