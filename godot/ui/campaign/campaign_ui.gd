@@ -86,7 +86,7 @@ var _map_focus_key := ""
 var _sector_detail_run
 var _sector_detail_number := 0
 var _sector_extra := PackedStringArray()
-const ROUTE_TEACHING := "Pick a route across the sector map. Battles carrying a core's signal pay out that core's protocols, so the route you choose shapes your build. The flagship of the sector waits at the far end."
+const ROUTE_TEACHING := "Fight your way to the enemy command fleet holding the jump gate. Battles marked with a Lattice core's signal award run-long system protocols."
 
 
 func _plain(value: String, screen: String, role: String, col := BONE, face: Font = null, style := "") -> Label:
@@ -444,8 +444,8 @@ func _boon_fleet_line(id: String, rarity: int) -> String:
 		return "Affects %d %s %s%s: %s" % [count, "ship" if count == 1 else "ships", kit, condition, names]
 	if relevance["capped"]: return "No added benefit: ships %s are already at the limit." % kit
 	if relevance.has("refit"):
-		return "No ship %s now; could use later with the %s refit in your hold." % [kit, C.modName(relevance["refit"])]
-	if relevance.has("hull"): return "No ship %s now; could use later on a fitting hull." % kit
+		return "No ship %s now. Could use later with the %s refit in your hold." % [kit, C.modName(relevance["refit"])]
+	if relevance.has("hull"): return "No ship %s now. Could use later on a fitting hull." % kit
 	return "No current ship %s." % kit
 
 func _toast(msg: String) -> void:   # a strip with a calm VERD bar (ui_style.md 3): toasts here are news, not warnings
@@ -726,7 +726,7 @@ func _title() -> Control:
 	var title_txt = "EMBERS OF THE HOLLOW SUN"   # the game's name from G2's brand.gd (one place for the title, R59)
 	if ResourceLoader.exists("res://ui/battle/brand.gd"): title_txt = str(load("res://ui/battle/brand.gd").TITLE).to_upper()
 	var h = lbl(title_txt, 96 if title_txt.length() <= 12 else 58, BONE, font_goth, false); h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; v.add_child(h)
-	var s = lbl("Command a fleet through three contested sectors to the Hollow Sun. Every hull you lose stays lost, and so does its captain.", 20, BONE2)
+	var s = lbl("Four thousand years after a dead star left six ancient cores adrift, six fleets race to the Hollow Sun. Every ship and captain you lose stays lost.", 20, BONE2)
 	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; v.add_child(s)
 	var menu = vbox(10); menu.custom_minimum_size.x = px(260)
 	var saved = C.SAVED_RUN != null
@@ -1141,7 +1141,7 @@ func _podium() -> Control:
 		v.add_child(Kit.label("Threat " + C.numstr(C.heatLevel(R["heat"])) + ": " + ", ".join(PackedStringArray(hn)) + ".", 17, k, BLOOD, null, true, (col_w - px(4)) / k))
 	var ps = []
 	for p in R["patrons"]: ps.append("[b]" + c(esc(C.PATRONS[p]["n"]), Color(C.PATRONS[p]["col"])) + "[/b]")
-	var pl = rich(c("Cores in range: ", BONE3) + ", ".join(PackedStringArray(ps)) + c(". Win battles carrying their signal to earn their protocols.", BONE3), 17)
+	var pl = rich(c("Lattice cores in range: ", BONE3) + ", ".join(PackedStringArray(ps)) + c(".\nThese ancient star-engine cores broadcast across the sectors. Win battles marked with a core's signal to claim its run-long system protocols.", BONE3), 17)
 	var pt = []
 	for p in R["patrons"]: pt.append(str(C.PATRONS[p]["n"]) + ": " + str(C.PATRONS[p]["theme"]).to_lower())
 	pl.tooltip_text = "\n".join(PackedStringArray(pt)); pl.mouse_filter = Control.MOUSE_FILTER_PASS; v.add_child(pl)
@@ -1357,7 +1357,7 @@ func _approach_strip(H: Dictionary) -> Control:
 	return h
 
 func _condition_line(S: Dictionary) -> String:
-	var short = {"Ion season": "shields recharge 25% slower.", "Dark sector": "nebula hexes give -15 to hit.", "Wreck belt": "wreckage pays 15% more credits.", "War zone": "reinforcements; fights pay 20% more.", "Scarcity": "repairs restore 25% less."}
+	var short = {"Ion season": "shields recharge 25% slower.", "Dark sector": "nebula hexes give -15 to hit.", "Wreck belt": "wreckage pays 15% more credits.", "War zone": "reinforcements arrive, +20% battle pay.", "Scarcity": "repairs restore 25% less."}
 	return str(S["cond_n"]) + ": " + str(short.get(S["cond_n"], S["cond_d"])) if S["cond_n"] != "" else ""
 
 func _briefing_column() -> Control:
@@ -1377,7 +1377,7 @@ func _briefing_column() -> Control:
 	region_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL; region_line.add_child(region_name)
 	region_line.add_child(GS.region_emblem(_region_key(H["region"]), k)); upper.add_child(region_line)
 	var _holder := str(S["holder"])
-	upper.add_child(_plain(("Held by " + _holder) if _holder == "Eclipse" else ("Held by the " + _holder.trim_prefix("The ")), "Campaign map", "label", GS.TEXT))
+	upper.add_child(_plain("Held by the " + _holder.trim_prefix("The "), "Campaign map", "label", GS.TEXT))
 	if H["map_trial"]:   # issue 1175: the issue 1050 trial label shows only while the trial is on
 		var trial_status := _sheet_words("Test map package on", 17, GS.TEXT2)
 		trial_status.name = "MapTrialStatus"
@@ -1825,14 +1825,14 @@ func _map_key() -> Control:
 		var index := sector - 1
 		Kit.append_text(body, _story().said(RN["admiral"]["id"], "sector", C.RUN, index), "Sector intro", "voice", k)
 		if index > 0: Kit.append_text(body, _story().sector_cond_line(C.RUN), "Sector intro", "voice", k)
-	if S["rivals"].size() > 0: body.add_child(_over_text("[b]Rival raiders[/b] " + esc(", ".join(PackedStringArray(S["rivals"]))) + ". About one ordinary fight in five comes from a rival outside the sector's main enemy; its row and its card say so.", 17))
+	if S["rivals"].size() > 0: body.add_child(_over_text("[b]Rival raiders[/b] " + esc(", ".join(PackedStringArray(S["rivals"]))) + ". About one ordinary fight in five comes from a rival outside the sector's main enemy, marked on its row and card.", 17))
 	var cs: Array = []
 	for p in S["cores"]: cs.append(esc(p["short"]))
 	body.add_child(_over_text("[b]" + term("patrons", true) + " in range[/b] " + ", ".join(PackedStringArray(cs)) + ". Win at a stop carrying a " + term("patron") + "'s " + term("sigil") + " and that " + term("patron") + " offers a " + term("boon") + ".", 17))
 	if S["heat"].size() > 0:
 		var hs: Array = []
 		for hh in S["heat"]: hs.append("[b]" + esc(hh["n"]) + "[/b] " + esc(str(hh["d"]).trim_suffix(".")))
-		body.add_child(_over_text("[b]Threat " + C.numstr(S["heat_level"]) + "[/b] " + "; ".join(PackedStringArray(hs)) + ".", 17))
+		body.add_child(_over_text("[b]Threat " + C.numstr(S["heat_level"]) + "[/b] " + ", ".join(PackedStringArray(hs)) + ".", 17))
 	head.call("Your run")
 	var A = RN["admiral"]
 	body.add_child(_over_text("[b]" + esc(_admiral_title(A["id"])) + "[/b] " + esc(A["doc"].to_lower()) + ". Sector " + HH["sector_roman"] + " of III, " + str(HH["fights"]) + " fight" + ("" if HH["fights"] == 1 else "s") + " won this run.", 17))
@@ -2064,8 +2064,8 @@ func _legacy() -> Control:
 					if own: cv[1].add_child(lbl("In your shipyards", 18, VERD))
 					elif C.jt(hv.get("arc")):
 						var arc_name := str(C.FACTIONS[hv["arc"]]["n"])
-						var arc_prefix := "" if arc_name.to_lower().begins_with("the ") else "the "
-						cv[1].add_child(lbl("Finish " + arc_prefix + arc_name + " story to unlock", 17, BONE3))
+						var arc_label := ("the " + arc_name.substr(4)) if arc_name.to_lower().begins_with("the ") else ("the " + arc_name)
+						cv[1].add_child(lbl("Finish " + arc_label + " story to unlock", 17, BONE3))
 					else: add(cv[1], abtn("Unlock for " + C.numstr(hv["cost"]) + " renown", "buyVariant", vid))
 					cards.add_child(cv[0])
 				v.add_child(cards)
@@ -2114,7 +2114,7 @@ func _legacy() -> Control:
 				r.add_child(rich("[right][b]" + c(esc(C.FAVOUR_TIERS[t]["n"]), Color(P["col"])) + "[/b]\n" + c(C.numstr(f) + ((" / " + C.numstr(nx["at"])) if nx != null else ""), BONE3) + "[/right]", 17)); v.add_child(r)
 		"heat":
 			var heat_open = C.heatUnlocked()
-			v.add_child(lbl("Threat is open. Pick rules on the admiral screen before a run; each level adds 10% renown." if heat_open else "Lose a run to open Threat.", 17, BONE2))
+			v.add_child(lbl("Threat is open. Pick rules on the admiral screen before a run, and each level adds 10% renown." if heat_open else "Lose a run to open Threat.", 17, BONE2))
 			var hc = flow()
 			for kk in C.HEAT.keys():
 				var cv = card(false, 300)
@@ -2190,16 +2190,16 @@ func _fallen_loss_line(entry: Dictionary) -> String:
 const HELP := [
 	["", "Embers of the Hollow Sun is a hex fleet-tactics roguelite. Lead your ships across three contested sectors toward the Hollow Sun, fighting a sector flagship at the end of each map. Any hull or captain lost in battle stays lost for the rest of the run."],
 	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
-	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement; turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press Q or E to turn the ghost in place; the turn happens when you commit."],
+	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press Q or E to turn the ghost in place. The turn happens when you commit."],
 	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the Helm readout)."],
-	["", "Click an enemy outside current weapon range to plot the cleanest burn into firing range (the ghost shows the stop); click it again or press Enter to burn and fire on arrival."],
+	["", "Click an enemy outside current weapon range to plot the cleanest burn into firing range (the ghost shows the stop). Click it again or press Enter to burn and fire on arrival."],
 	["", "Keep moving. Stationary ships take +10 enemy aim, while moving 3+ hexes grants -5 to be hit. Port and starboard flank batteries hit 10% harder after moving 2+ hexes (45% harder for Sunward Crusade)."],
-	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press 1 to 6 first to aim one gun alone; nothing fires until you commit."],
+	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press 1 to 6 first to aim one gun alone. Nothing fires until you commit."],
 	["Priority sections", "After you aim at an enemy, pick Any, Weapons, Midship or Engines. Calling a section sends hull damage there and makes critical hull hits damage its system. The odds show the trade: -10 to hit, +15 crit. Veteran enemies call Engines on runners and Weapons on your hardest-hitting ship."],
 	["Shields and flanking", "Each shielded ship shares one shield pool across four quadrants (fore catches the highest share, aft the least). Repeated hits on one side route extra power at a drain penalty, and once the pool empties, shields drop everywhere at once. Shields recharge at the start of your turn. Aft hits halve armor and boost crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons cut through both shields and armor."],
-	["Different fights", "Every battle stop shows its objective on the star map: Engagement and Ambush end when one fleet breaks; Hold the station defends an ally through round 6; Hunt destroys a fleeing flagship before round 6 ends; Intercept stops escaping transports; Breakthrough gets half your fleet onto the far jump edge; Relay holds the central beacon unopposed for 3 rounds; and Decapitation breaks the enemy fleet by killing its flagship."],
+	["Different fights", "Every battle stop shows its objective on the star map. Engagement and Ambush end when one fleet breaks. Hold the station defends an ally through round 6. Hunt destroys a fleeing flagship before round 6 ends. Intercept stops escaping transports. Breakthrough gets half your fleet onto the far jump edge. Relay holds the central beacon unopposed for 3 rounds. Decapitation breaks the enemy fleet by killing its flagship."],
 	["", "Some battles shift mid-fight with jump-in reinforcements or a solar flare that knocks shields offline for a round. You always receive one full round of warning."],
-	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright; enemy boarders can cripple your systems, never steal your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command; holding it until round 3 raises it to full power, and losing a ship adds one tier."],
+	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright, while enemy boarders can cripple your systems without stealing your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Duo protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
 	["Keys", "Plan each ship's turn on its ghost: click a blue hex to move it, Q/E to turn it, click enemies to aim. Enter (or a second click on the hex or a target) plays the plan, Space ends the ship. Tab next ship, Backspace take back the plan's last step (with no plan, the last move, until the ship fires), 1 to 6 aim one weapon, B brace, V firing arcs, Esc clears the plan. On campaign screens: Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog, 1 to 9 pick a dialog's choices."]]
@@ -2584,7 +2584,7 @@ func _lineage(id) -> Control:
 	v.add_child(Kit.section("Lineage", k))
 	v.add_child(_plain(str(C.ADMIRALS[id]["n"]).to_upper(), "Lineage", "title", BONE, Kit.head_font()))
 	var _lin_lead: String = {"voidsworn": "Chalked into Vesper's fleet doctrine.", "hegemony": "Logged into Meridian command doctrine.", "corsair": "Passed down through the Ashfall dens.", "chorus": "The next brood keeps the taste in its neural sacs.", "ithar": "Recorded in optical glass.", "deathless": "Committed permanently to the Archive."}.get(str(C.ADMIRALS[id].get("fac", "")), "Recorded in fleet doctrine.")
-	v.add_child(_plain("Pick one branch skill at levels 5, 6, and 7; its partner locks until you reset this line.", "Lineage", "body", BONE2))
+	v.add_child(_plain("Pick one branch skill at levels 5, 6, and 7. Its partner locks until you reset this line.", "Lineage", "body", BONE2))
 	v.add_child(_mastery_bar(id))
 	v.add_child(_plain(str(maxi(0, mini(3, level - 4) - build["picks"].size())) + " branch picks ready. Capstone at level 8 (230 XP).", "Lineage", "hint", BONE2))
 	var rules := Kit.disclosure(v, "Lineage details", "Lineage", k)
@@ -2687,7 +2687,28 @@ func _modal(md: Dictionary) -> void:
 			var region := str(d.get("region", R["map"].get("region", "")))
 			var region_name := str(C.REGIONS.get(region, {}).get("n", ""))
 			h2.call("Sector " + C.roman(R["sector"]) + (": " + region_name if region_name != "" else ""))
-			v.add_child(_plain("Scanners confirm " + str(F["n"]) + " ahead.", screen, "label", BONE))
+			if intro:
+				var stakes: String = str({
+					"voidsworn": "Three sectors lie between the freezing worlds of the Vesper Reach and the Hollow Sun, where the Eclipse drains your stars.",
+					"hegemony": "Three contested sectors lie between Meridian space and the Hollow Sun, where the remaining Lattice cores await under Order 41.",
+					"corsair": "Three scrap-choked sectors lie between the Ashfall belt and the Hollow Sun, where R-5 Rook and the richest wrecks wait.",
+					"chorus": "Three cold sectors lie between us and Ardent. Five hot Lattice cores burn at the rim. We push inward.",
+					"ithar": "Three contested sectors lie between your kiln-flock and Ardent's dead rim, where the last primary lens still hangs.",
+					"deathless": "Three contested sectors lie between the outer relays and Ardent's dark rim, where the stellar frame awaits the remaining cores.",
+				}.get(str(R.get("fac", "")), "Three contested sectors lie between your fleet and the Hollow Sun."))
+				Kit.append_text(v, stakes, screen, "briefing", k, BONE)
+				Kit.append_text(v, ROUTE_TEACHING, screen, "briefing", k, BONE2)
+			else:
+				Kit.append_text(v, "With the flagship broken, the fleet jumps deeper.", screen, "briefing", k, BONE2)
+			var enemy_line: String = str({
+				"voidsworn": "Scans confirm the Sunward Crusade holds these lanes.",
+				"hegemony": "Scans confirm the Meridian Directorate holds these lanes.",
+				"corsair": "Scans confirm Ashfall Hullbreakers hold these lanes.",
+				"chorus": "Scans confirm the Chorus holds these lanes.",
+				"ithar": "Scans confirm the Glasswrights hold these lanes.",
+				"deathless": "Scans confirm the Eclipse holds these lanes.",
+			}.get(str(d["fac"]), "Scans confirm " + str(F["n"]) + " ahead."))
+			v.add_child(_plain(enemy_line, screen, "label", BONE))
 			if not intro:
 				v.add_child(_plain("Command points: +3", screen, "command points", VERD))
 				v.add_child(_plain("Crews patch 40% of every hull during the transit.", screen, "body", BONE2))
@@ -2713,14 +2734,10 @@ func _modal(md: Dictionary) -> void:
 				_sector_extra.append(str(d.get("adaptWhy", "")))
 				_sector_extra.append(str(d.get("adaptLine", "")))
 				v.add_child(aw[0])
-			var briefing := Kit.disclosure(v, "Sector details", screen, k)
-			if intro:
-				Kit.append_text(briefing, "The " + C.runWord() + " crosses into contested space.", screen, "briefing", k)
-				Kit.append_text(briefing, ROUTE_TEACHING, screen, "briefing", k)
-			else: Kit.append_text(briefing, "With the flagship broken, the fleet jumps deeper.", screen, "briefing", k)
+			for line in _sector_extra: Kit.append_text(v, line, screen, "voice", k, BONE2)
+			var briefing := Kit.disclosure(v, "Enemy dossier", screen, k)
 			Kit.append_text(briefing, F.get("blurb", ""), screen, "briefing", k)
 			if d["cond"] != null: Kit.append_text(briefing, d["cond"]["d"], screen, "detail", k)
-			for line in _sector_extra: Kit.append_text(briefing, line, screen, "voice", k)
 			v.add_child(foot([fin("Plot a course", "beat3" if float(R["sector"]) == 3 else "closeModal", "", acts)]))
 		"abandon":
 			h2.call("Abandon the current run?"); p.call("Starting over ends your saved run. Your best result so far is kept either way.", BONE2)
@@ -2731,9 +2748,9 @@ func _modal(md: Dictionary) -> void:
 		"sell":
 			var _s_fac := str(R.get("fac", "")); var _s_nm := str(d["ship"]["name"])
 			h2.call(("Reabsorb " if _s_fac == "chorus" else "Decommission ") + _s_nm + "?")
-			var _s_body: String = ("Its refits return to the hold and you recover " if _s_fac == "chorus" else ("Its mind-core returns to the Archive and its refits return to the hold. You recover " if _s_fac == "deathless" else "Its crew stands down and its refits return to the hold. You recover ")) + C.numstr(d["value"]) + " " + str(d.get("word", "credits")) + "." + (" A regrown ship has nothing to strip until it has fought." if d["ship"].get("regrown") else "")
+			var _s_body: String = ("Its refits return to the hold and you recover " if _s_fac == "chorus" else ("Its mind-core returns to the Archive and its refits return to the hold. You recover " if _s_fac == "deathless" else "Its crew stands down and its refits return to the hold. You recover ")) + C.numstr(d["value"]) + " " + str(d.get("word", "credits")) + "." + ((" A regrown hull has nothing to strip until it has fought." if _s_fac == "chorus" else " A rebuilt ship has nothing to strip until it has fought.") if d["ship"].get("regrown") else "")
 			p.call(_s_body, BONE2)
-			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Decommission", "sellConfirm", d["ship"]["uid"], acts)]))
+			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Reabsorb" if _s_fac == "chorus" else "Decommission", "sellConfirm", d["ship"]["uid"], acts)]))
 		"repair_stop":
 			var drydock: bool = d["kind"] == "drydock"
 			h2.call("Repair dock" if drydock else "Field repairs")
@@ -2896,7 +2913,7 @@ func _modal(md: Dictionary) -> void:
 			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)
 			for core in d["cores"]:
 				var P = C.PATRONS[core]; var pc = Color(P["col"])
-				add(v, choice("Eat " + str(P["n"]), "every ship +10% hull for this run; lose its protocols for this run", "eatCore", core, acts, pc, str(P["glyph"])))
+				add(v, choice("Eat " + str(P["n"]), "Every ship +10% hull for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, str(P["glyph"])))
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), BONE3); p.call("Choose one.")

@@ -347,7 +347,7 @@ func _build_actions() -> void:
 	_inspector.add_child(gap)
 	_inspector.add_child(HSeparator.new())
 	var cash := _price({"cost": C.sellValue(selected), "currency": C.hullKey()})
-	b = _campaign_button("Decommission · +" + cash, "sellShip", uid)
+	b = _campaign_button(("Reabsorb · +" if C.RUN["fac"] == "chorus" else "Decommission · +") + cash, "sellShip", uid)
 	var apart := _with_reason(_inspector, b, "Keep at least one ship." if b.disabled else "")
 	apart.name = "ApartRow"
 
@@ -389,12 +389,12 @@ func _build_market() -> void:
 	for h: String in captured: _hull_for_sale(h, true)
 	var cores: Array = C.or_(C.RUN.get("cores"), [])
 	if not cores.is_empty():
-		_market.add_child(_section("Recovered cores"))
-		_market.add_child(_word("Each core regrows its ship at Mk I, full hull, no refits.", GS.TEXT2))
+		_market.add_child(_section("Recovered mind-stamps"))
+		_market.add_child(_word("Each mind-stamp rebuilds its ship at Mk I, full hull, no refits.", GS.TEXT2))
 	for i in cores.size():
 		_market.add_child(_word(str(C.HULLS[cores[i]]["n"]), GS.TEXT, 18, Kit.medium_font()))
 		ui._hull_summary(_market, C.incoming_ship(cores[i]), "core:" + str(i))
-		var b := _campaign_button("Regrow for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i)
+		var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i)
 		var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
 		_with_reason(_market, b, reason if b.disabled else "")
 	_market.add_child(_section("Refits for sale"))

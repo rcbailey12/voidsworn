@@ -115,16 +115,20 @@ func _figures() -> Array:
 func _build() -> void:
 	var w = width - 144.0; var left = (w - 80.0) * 0.5; var right = 72.0 + left + 80.0
 	var first := _first_loss()
-	if first != "": words(first, Rect2(72, 20, w, 25), 17)
+	if first != "": words(first, Rect2(72, 14, w, 22), 17)
 	var title := _headline()
-	var h = heading(title, Rect2(72, 46, w, 112), 84)
+	var h = heading(title, Rect2(72, 38, w, 78), 66)
 	var context = ui._story_text() + "\nVictories so far: " + str(C.META["stats"].get("wins", 0)) + ".\nWon with: "
 	var facs = []
 	for fac in C.META["stats"].get("wonFacs", []): facs.append(str(C.FACTIONS[fac]["n"]))
 	context += ", ".join(PackedStringArray(facs)) + "."
 	hover(h, context)
-	var outcome := words(_outcome(), Rect2(72, 169, w, 58), 23)
+	var outcome := words(_outcome(), Rect2(72, 124, w, 30), 22, GS.TEXT)
 	Kit.set_text_role(outcome, "Run debrief", "outcome", k, "heading")
+	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
+	if ending != "":
+		var end_lbl := words(ending, Rect2(72, 158, w, 80), 18, GS.TEXT2)
+		Kit.set_text_role(end_lbl, "Run debrief", "ending", k, "body")
 	_section_y = -260
 	_build_renown(left)
 	_build_admiral(left)
@@ -166,6 +170,8 @@ func _build_compact() -> void:
 	if _first_loss() != "": _compact_words(body, _first_loss(), "hint")
 	_compact_words(body, _headline().to_upper(), "title", GS.TEXT, GS.sheet_name())
 	_compact_words(body, _outcome(), "outcome")
+	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
+	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
 	_compact_words(body, "WHAT IT BOUGHT", "heading", GS.TEXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", GS.TEXT)
 	var reward = ui.flow(10)
@@ -227,7 +233,7 @@ func _build_timeline(w: float) -> void:
 	loss_records = R.get("timeline", []).filter(func(event): return event is Dictionary and event.get("kind") == "lost_ship")
 	var chart = Control.new(); chart.mouse_filter = MOUSE_FILTER_PASS; chart.name = "RunTimeline"
 	var tips = []
-	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + "; " + C.numstr(event.get("lost", 0)) + " ships lost.")
+	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + " ships lost.")
 	if timeline.is_empty(): tips.append("The older run has no battle sequence recorded. Totals above are its saved figures.")
 	chart.tooltip_text = "\n".join(PackedStringArray(tips))
 	_at(chart, Rect2(72, 410, w, 42))
@@ -304,7 +310,7 @@ func _build_renown(w: float) -> void:
 	for item in receipt["affordable"]: reward_lines.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
 	if float(cy["hl"]) > 0: reward_lines.append("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".")
 	if float(cy["ren"]) == 0: reward_lines.append("No renown earned this run.")
-	bar.tooltip_text = "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P; full receipt B; view hull rewards V."
+	bar.tooltip_text = "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V."
 	earned.tooltip_text += "\n" + bar.tooltip_text
 	link("Full receipt", Rect2(72, 700, 145, 34), open_detail.bind("renown"))
 	link("The record", Rect2(220, 700, 145, 34), open_detail.bind("record"))

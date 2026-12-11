@@ -177,7 +177,7 @@ static func nem_dossier(C) -> Array:
 		for t in N["traits"]:
 			var entry = C.BattleAPI.nem_entry(C.NEM_TRAITS, t, N["fac"])
 			if entry is Dictionary: ts.append("[b]" + str(entry["n"]) + "[/b] (" + str(entry["d"]).trim_suffix(".") + ")")
-		if not ts.is_empty(): out.append(["text", "Strengths: " + "; ".join(PackedStringArray(ts))])
+		if not ts.is_empty(): out.append(["text", "Strengths: " + ", ".join(PackedStringArray(ts))])
 	if beh.get("d") != null: out.append(["text", str(C.nemSay(str(beh["d"]), N))])
 	var warn := nem_warn(C, N)
 	if warn != "": out.append(["warn", warn])
@@ -188,10 +188,10 @@ static func nem_dossier(C) -> Array:
 	out.append(["text", str(C.nemMeetingLine(N))])
 	if _jt(beh.get("feeds")):
 		var fd := int(float(C.z0(N.get("fed"))))
-		out.append(["text", "Fed: " + str(fd) + " of 8" + str(C.nemSay(" (his fleet has " + str(mini(32, 4 * fd)) + "% more hull; every ship you lose feeds him)", N))])
+		out.append(["text", "Fed: " + str(fd) + " of 8" + str(C.nemSay(" (his fleet has " + str(mini(32, 4 * fd)) + "% more hull, and every ship you lose feeds him)", N))])
 	if beh.get("strike") == "raid":
 		var rc := int(float(C.z0(N.get("riches"))))
-		out.append(["text", "Riches: " + str(rc) + str(C.nemSay(" (" + ("no extra ships yet" if rc == 0 else str(rc) + " extra ship" + ("s" if rc > 1 else "") + " in his fleet") + "; each escape or ship he tows adds one)", N))])
+		out.append(["text", "Riches: " + str(rc) + str(C.nemSay(" (" + ("no extra ships yet" if rc == 0 else str(rc) + " extra ship" + ("s" if rc > 1 else "") + " in his fleet") + ", each escape or ship he tows adds one)", N))])
 	if _jt(N.get("loot")) or _jt(N.get("held")):
 		var hs: Array = []
 		if _jt(N.get("loot")): hs.append(str(C.numstr(N["loot"])) + " of your credits")
@@ -201,7 +201,7 @@ static func nem_dossier(C) -> Array:
 		var hn := mini(3, int(float(N["honed"])))
 		out.append(["text", "Honed: " + str(hn) + " of 3" + str(C.nemSay(" (his few ships aim " + str(3 * hn) + " better and carry " + str(10 * hn) + "% stronger shields)", N))])
 	if _jt(beh.get("revive")):
-		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.nemSay("in sector III his flagship rises once more after it falls; before that he withdraws like any rival", N)))])
+		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.nemSay("in sector III his flagship rises once more after it falls. Before that he withdraws like any rival", N)))])
 	var ws: Array = []; var unknown := 0
 	for w in N["weak"]:
 		if N["revealed"].has(w):
@@ -209,15 +209,15 @@ static func nem_dossier(C) -> Array:
 			ws.append(("[b]" + str(entry["n"]) + "[/b] (" + str(entry["d"]).trim_suffix(".") + ")") if entry is Dictionary else ("[b]" + str(w) + "[/b]"))
 		else: unknown += 1
 	if unknown > 0: ws.append(("%d unknown" % unknown if ws.size() > 0 or unknown > 1 else "unknown") + " (win against %s to learn %s)" % [C.nemPr(N)["him"], "one" if unknown > 1 else "it"])
-	out.append(["text", "Weaknesses: " + "; ".join(PackedStringArray(ws))])
+	out.append(["text", "Weaknesses: " + ", ".join(PackedStringArray(ws))])
 	if N["adapt"].size() > 0:
 		var ad: Array = []
 		for a in N["adapt"]: ad.append("[b]" + str(C.nemAdaptName(a, N["fac"])) + "[/b] (" + str(C.nemAdaptDesc(a, N["fac"])).trim_suffix(".") + ")")
-		out.append(["text", "Adapted: " + "; ".join(PackedStringArray(ad))])
+		out.append(["text", "Adapted: " + ", ".join(PackedStringArray(ad))])
 	if _jt(N.get("last_beat")):
 		out.append(["text", str(C.nemPr(N)["He"]) + " remembers losing to your " + str(C.NEM_BEAT_WORD.get(N["last_beat"], N["last_beat"])) + "."])
 	if str(D.get("back", "")) != "": out.append(["text", str(D["back"])])
-	if D.get("lessons") is Array and D["lessons"].size() > 0: out.append(["text", "Lessons: " + "; ".join(PackedStringArray(D["lessons"]))])
+	if D.get("lessons") is Array and D["lessons"].size() > 0: out.append(["text", "Lessons: " + " ".join(PackedStringArray(D["lessons"]))])
 	_nem_earlier(out, D)
 	return out
 
@@ -228,7 +228,7 @@ static func _nem_earlier(out: Array, D: Dictionary) -> void:
 	for E in D["earlier"]:
 		out.append(["name", "[b]" + str(E["name"]) + "[/b] " + str(E["faction"])])
 		out.append(["text", str(E["line"])])
-		if E.get("lessons") is Array and E["lessons"].size() > 0: out.append(["text", "Lessons: " + "; ".join(PackedStringArray(E["lessons"]))])
+		if E.get("lessons") is Array and E["lessons"].size() > 0: out.append(["text", "Lessons: " + " ".join(PackedStringArray(E["lessons"]))])
 
 
 # his return, his lessons and the commanders of the sectors passed: campaign.gd nemPanelData for a commander already read
@@ -297,12 +297,12 @@ static func stop(C, n) -> Dictionary:
 		# issue 1175: the flagship fight's objective and board are rolled with the map, so the stop says them before you commit
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 			var d := str(C.ENCOUNTERS[n["enc"]]["d"]); row["boss_enc"] = str(C.ENCOUNTERS[n["enc"]]["n"])
-			row["objective"] = str(C.ENCOUNTERS[n["enc"]]["n"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1) + " Sinking the command ship also ends it."
+			row["objective"] = str(C.ENCOUNTERS[n["enc"]]["n"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1) + " Destroying the command ship also ends it."
 			if _jt(n.get("shape")) and C.SHAPES.has(n["shape"]): row["shape"] = _shape_name(C, n["shape"])
 		else:
 			row["objective"] = "The sector's command ship and its escort. Beat it to end the sector."
 	elif not (t in ["battle", "elite"]):
-		row["objective"] = "You fight him here, then use the stop."
+		row["objective"] = str(C.nemSay("You fight him here, then use the stop.", nem(C)))
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
 		if _jt(n.get("arch")) and C.ARCHETYPES.has(n["arch"]):
@@ -330,7 +330,7 @@ static func stop(C, n) -> Dictionary:
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")
 		row["reward_min"] = _jt(rw.get("min"))
-	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A patron's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random patron's boon, rare or better
+	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
 	return row
 

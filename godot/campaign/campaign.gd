@@ -2309,7 +2309,8 @@ func _enter_battle_node(n: Dictionary) -> void:
 		battleScreen(nc); return
 	if n["type"] == "battle" and kind == "elite":
 		fac = RUN["map"]["fac"] if RUN["fac"] == "hegemony" else "hegemony"; RUN["ambush"] = false
-		toast("The Directorate escort you robbed has found you.")
+		var ambush_who: String = str({"voidsworn": "A Sunward Crusade ambush", "hegemony": "A Meridian Directorate ambush", "corsair": "An Ashfall Hullbreaker ambush", "chorus": "A Chorus ambush brood", "ithar": "A Glasswright ambush wing", "deathless": "An Eclipse ambush wing"}.get(fac, "An enemy ambush"))
+		toast(ambush_who + " has tracked your fleet down.")
 	battleScreen({"kind": kind, "fac": fac, "col": n["col"], "node": n["id"]})
 
 # Issue 1451: Continue into the round the battle was saved at. False (and the save is dropped) when it cannot be restored: Continue
@@ -2586,7 +2587,7 @@ func ACT_restoreCore(a: String) -> void:
 	var tpl = cs[i]; var c = coreCost(tpl)
 	if float(RUN["credits"]) < c or fleetCP() + float(or_(HULLS[tpl].get("cp"), 1)) > float(RUN["cpCap"]): return
 	RUN["credits"] = float(RUN["credits"]) - c; cs.remove_at(i); var s = newShip(tpl); s["regrown"] = true; s["corePaid"] = c; RUN["fleet"].append(s)
-	tel("shop", {"k": "core", "id": tpl, "cost": c}); toast(ship_with_article(s["name"], true) + " wakes from its core."); shipyardScreen(yard_node)
+	tel("shop", {"k": "core", "id": tpl, "cost": c}); toast(ship_with_article(s["name"], true) + " wakes from its mind-stamp."); shipyardScreen(yard_node)
 func shipyardScreen(n) -> void:
 	yard_node = n
 	var st = shipyardStock(n); var pm = priceMult(); var cp = fleetCP()
@@ -3160,7 +3161,7 @@ func nemStrike() -> String:
 	if st == "raid":
 		if float(RUN["credits"]) >= 30:
 			var cr = jsround(float(RUN["credits"]) * 0.25); RUN["credits"] = float(RUN["credits"]) - cr; N["loot"] = float(z0(N.get("loot"))) + cr
-			return "His raiders hit your supply line: -" + numstr(cr) + " credits. He holds them; kill him to take them back."
+			return "His raiders hit your supply line: -" + numstr(cr) + " credits. He holds them. Kill him to take them back."
 		var cand = null
 		if RUN["fleet"].size() >= 3:
 			var cs = ssort(RUN["fleet"].filter(func(x): return x["uid"] != RUN["flagUid"] and float(x["hp"]) < float(derive(x)["maxHp"]) * 0.25), func(a, b): return float(a["hp"]) - float(b["hp"]))
@@ -3175,8 +3176,8 @@ func nemStrike() -> String:
 	# NEM-4: the four battle strikes are ruled effects that land in the meeting (rules.gd applyNemesis / campaign.gd's round 3 reinforcement); the clock line names the one coming
 	if st == "duel": return "He will meet you with a small elite fleet, keep his range and cut out your damaged ships."
 	if st == "swarm": return "He will come at you in numbers, and his swarm grows tougher with every ship you lose."
-	if st == "reinforce": return "His line will bring reinforcements in round 3; end the fight before the line doubles."
-	if st == "challenge": return "His flagship will challenge yours to single combat; screen your flagship."
+	if st == "reinforce": return "His line will bring reinforcements in round 3. End the fight before the line doubles."
+	if st == "challenge": return "His flagship will challenge yours to single combat. Screen your flagship."
 	return ""
 # is this stop his? (strike pending: the next fight; unmet this sector: every stop of the column before the rest stop, whatever
 # its type, so no route reaches the flagship without the meeting nemMeetingLine promises; issue 1175)
@@ -3197,7 +3198,7 @@ func nemMeetingLine(N0 = null) -> String:
 	if not jt(N): return ""
 	if jt(N.get("dead")): return nemFull(N) + " is dead. No hunter will meet you this sector."
 	if nemBossOnly(N) and float(N["met"]) < float(RUN["sector"]): return nemSay(nemFull(N) + " came back. He waits for you in the Sector 3 boss battle.", N)
-	if float(N["met"]) >= float(RUN["sector"]): return nemSay("You have met " + nemFull(N) + " this sector. That meeting is done; the next sector brings the next hunter.", N)
+	if float(N["met"]) >= float(RUN["sector"]): return nemSay("You have met " + nemFull(N) + " this sector. That meeting is done, and the next sector brings the next hunter.", N)
 	return nemSay("You will meet " + nemFull(N) + " this sector. One meeting every sector is certain, and it comes at the latest before the rest stop. The clock is only an accelerant: every fight you win moves it at his pace, and a full clock brings the meeting sooner, never later.", N)
 func nemBattleCfg() -> Dictionary:
 	var N = ensureNemesis(); var full = nemFull(); var tp = str(N["title"]) + " "; var i = full.find(tp)

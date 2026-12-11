@@ -810,7 +810,7 @@ as white static behind ships, hexes and arcs; Ryan approved Option A on all four
 
 ## 11. Story, names and the campaign
 
-11.1 **The lore is lore_bible_r8.md; display names follow it and rename_map_final.md; ids never change.** Why: saves, sims and
+11.1 **The lore is lore_bible_r9.md (superseding lore_bible_r8.md, issue 3616), display names follow it and rename_map_final.md, and ids never change.** Why: saves, sims and
 parity hashes stay untouched (lore_roles brief). Set: Ryan, Oct 27 (R59). Ids: R59a, R59b, R44b, agents-22, lore-01.
 
 11.2 **Science fiction, not fantasy: nothing that echoes Warhammer 40k in names, motifs or look.** Why: he rejected two lore
