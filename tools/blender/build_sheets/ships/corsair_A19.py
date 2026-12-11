@@ -93,155 +93,221 @@ _fs = importlib.util.spec_from_file_location('hullbreaker_identity',
 _identity = importlib.util.module_from_spec(_fs); _fs.loader.exec_module(_identity)
 
 
-def fs_edges(_k):
-    """FS-corsair (issue 2916 R2): the long edges the bold scraped bare-iron wear-strips run on: the hull's top chamfers,
-    the foredeck spade's sweeping outer rims, the spine blocks' top chamfers, and the stern block's top chamfers."""
+def fs_plan(_k):
+    """FS-corsair v2 cohesive zero-clash 3D trim plan for C14s_23 (issue 2916 R2).
+
+    Every rail, structural bay rib, recessed bulkhead hatch, flush tow shackle, and unobstructed recessed
+    work-lamp hood seats strictly on verified bare hull masses (mass_bvh) with zero interpenetration against
+    #1684 patchwork plates, trophy slabs, salvaged slits, or non-hull parts, breaking cleanly with chamfered
+    3D bolted end-caps wherever it approaches an existing fixture.
+    """
     r = math.sqrt(0.5)
-    out = []
     spade_secs = [
         (4.62, 0.2, 0.2, 0.2, 0.31, 0.03, 0.02), (4.15, 0.72, 0.72, 0.21, 0.38, 0.05, 0.03),
         (3.2, 1.05, 1.05, 0.23, 0.42, 0.07, 0.03), (2.2, 1.3, 1.3, 0.25, 0.44, 0.07, 0.03),
         (1.6, 1.34, 1.34, 0.26, 0.45, 0.07, 0.03), (1.15, 1.34, 1.34, 0.26, 0.45, 0.07, 0.03),
         (0.9, 1.24, 1.24, 0.26, 0.42, 0.06, 0.03),
     ]
+
+    rails = []
+    # 1. Continuous sweeping arrow-head spade outer bumper & gunwale angle-iron frame (Port & Stbd, 100% bare rim!)
+    # Seated on the lower-mid vertical outer rim strictly below the top spade patchwork plates, projecting boldly outboard!
+    spade_xs = [4.54, 4.15, 3.20, 2.20, 1.60, 1.15, 0.94]
     for side in (1, -1):
-        def hull_at(x, side=side):
-            s = _k.sec_at(HULL, x); hw = s[1] if side > 0 else s[2]; zt, ct = s[4], s[5]
-            return (x, side * (hw - ct / 2), zt - ct / 2), (0, side * r, r)
-        def spade_at(x, side=side):
-            s = _k.sec_at(spade_secs, x); hw = s[1] if side > 0 else s[2]; zt, ct = s[4], s[5]
-            return (x, side * (hw - ct / 2), zt - ct / 2), (0, side * r, r)
-        out.append((-3.0, 2.4, hull_at))
-        out.append((1.05, 4.45, spade_at))
-        for (nm, x0, x1, hw, top, slope, yo) in SPINE:
-            out.append((x1 + 0.1, x0 - slope * 0.8 - 0.05, lambda x, hw=hw, top=top, yo=yo, side=side: ((x, yo + side * (hw - 0.045), top - 0.045), (0, side * r, r))))
-        out.append((-3.9, -3.2, lambda x, side=side: ((x, side * (1.24 - 0.075), SB_TOP - 0.075), (0, side * r, r))))
-    return out
+        pts, norms = [], []
+        for idx, x in enumerate(spade_xs):
+            s = _k.sec_at(spade_secs, x)
+            hw, zb, zt, ct, cb = s[1], s[3], s[4], s[5], s[6]
+            zm = zb + cb + 0.028  # cleanly below top chamfer plates while gripping the vertical outer rim
+            pts.append((x, side * hw, zm))
+            # Outward horizontal normal perpendicular to the swept spade cheek
+            xa = spade_xs[max(0, idx - 1)]
+            xb = spade_xs[min(len(spade_xs) - 1, idx + 1)]
+            ya = side * _k.sec_at(spade_secs, xa)[1]
+            yb = side * _k.sec_at(spade_secs, xb)[1]
+            dx, dy = xb - xa, yb - ya
+            nx, ny = -dy * side, dx * side
+            ln = math.hypot(nx, ny) or 1.0
+            nx, ny = nx / ln, ny / ln
+            if ny * side < 0.0:
+                nx, ny = -nx, -ny
+            norms.append((nx, ny, -0.06))
+        rails.append(dict(
+            points=pts, normals=norms, half_w=0.026, h_base=0.036, h_crown=0.018,
+            mat_base='steel', mat_crown='brass_strap', mat_shoe='iron_edge',
+            clip_xs=[4.15, 3.20, 2.20, 1.60, 1.15], bolt_pitch=0.32, step=0.04,
+            clear_plate=0.008, clear_part=0.020, clear_self=0.008, clear_point=0.14, min_len=0.22,
+        ))
 
+    # 2. Port sideblock continuous upper gunwale coaming & lower skirt chine rail (cleanly framing TP1a-c & HS1!)
+    # Upper coaming rides cleanly along the upper bevel ledge (y=1.35, z=0.088), strictly above & inboard of TP1a-c & HS1!
+    rails.append(dict(
+        points=[(0.52, 1.352, 0.088), (-2.52, 1.352, 0.088)],
+        normals=[(0.0, 0.56, 0.83), (0.0, 0.56, 0.83)],
+        half_w=0.032, h_base=0.032, h_crown=0.017,
+        mat_base='steel', mat_crown='brass_strap', mat_shoe='iron_edge',
+        clip_pitch=0.76, bolt_pitch=0.32, step=0.04,
+        clear_plate=0.008, clear_part=0.020, clear_self=0.008, clear_point=0.14, min_len=0.24,
+    ))
+    rails.append(dict(
+        points=[(0.54, 1.42 - 0.045, -0.50 + 0.045), (-2.54, 1.42 - 0.045, -0.50 + 0.045)],
+        normals=[(0.0, r, -r), (0.0, r, -r)],
+        half_w=0.028, h_base=0.024, h_crown=0.012,
+        mat_base='steel', mat_crown='brass_strap', mat_shoe='iron_edge',
+        clip_pitch=0.80, bolt_pitch=0.36, step=0.04,
+        clear_plate=0.008, clear_part=0.020, clear_self=0.008, clear_point=0.14, min_len=0.22,
+    ))
 
-def fs_plan(_k):
-    """FS-corsair Sunward-bar 3D trim plan for C14s_23 (issue 2916 R2).
+    # 3. Hull fore-flank under-spade upper shoulder rail & lower bilge chine rail (Port & Stbd, auto-split with end-caps)
+    hull_fore_xs = [3.86, 3.55, 2.55, 1.50, 1.00]
+    for side in (1, -1):
+        pts_u, nrm_u, pts_l, nrm_l = [], [], [], []
+        for x in hull_fore_xs:
+            s = _k.sec_at(HULL, x)
+            hw, zb, zt, ct, cb = s[1], s[3], s[4], s[5], s[6]
+            pts_u.append((x, side * (hw - ct * 0.45), zt - ct * 0.55))
+            nrm_u.append((0.0, side * r, r))
+            pts_l.append((x, side * (hw - cb * 0.5), zb + cb * 0.5))
+            nrm_l.append((0.0, side * r, -r))
+        rails.append(dict(
+            points=pts_u, normals=nrm_u, half_w=0.024, h_base=0.022, h_crown=0.012,
+            mat_base='iron', mat_crown='brass_strap', mat_shoe='iron_edge',
+            clip_pitch=0.72, bolt_pitch=0.32, step=0.04,
+            clear_plate=0.008, clear_part=0.022, clear_self=0.010, clear_point=0.14, min_len=0.24,
+        ))
+        rails.append(dict(
+            points=pts_l, normals=nrm_l, half_w=0.028, h_base=0.024, h_crown=0.013,
+            mat_base='steel', mat_crown='brass_strap', mat_shoe='iron_edge',
+            clip_pitch=0.72, bolt_pitch=0.34, step=0.04,
+            clear_plate=0.008, clear_part=0.022, clear_self=0.010, clear_point=0.14, min_len=0.24,
+        ))
 
-    Every station stays clear of break lines B-1 (x=2.42) and B-2 (x=-2.95), turrets S4/S5, thrusters Q1-Q4,
-    bow launcher R2, dishes D1/D2, antenna AN1, hatches HS1/HS2, vents VSp/VSs, lamps L0-L6, and breach/board/rcs points.
-    """
-    collars = [
-        # Prow spade & bow-shoulder heavy girth collar (fore of D1, L0, Q1/Q2; aft of R2)
-        dict(x=3.62, width=0.22, z_min=-0.38, z_max=0.58, z_mid=0.04, top=True, flanks=True, buckles=True),
-        # Mid-spade deck & shoulder girth collar (cleanly above bow thrusters Q1/Q2, fore of B-1)
-        dict(x=2.66, width=0.21, z_min=0.24, z_max=0.60, z_mid=0.16, top=True, flanks=True, buckles=True),
-        # Fore-waist heavy girth collar cinching the broad port/stbd hull flank walls & spade rear (clear of breach_0 at 2.0)
-        dict(x=1.14, width=0.23, z_min=-0.46, z_max=0.64, z_mid=0.02, top=True, flanks=True, buckles=True),
-        # Mid-hull waist collar cinching the M1-M2 spine gap & port sideblock fore face (clear of board_0 at 0.0)
-        dict(x=0.66, width=0.23, z_min=-0.46, z_max=0.72, z_mid=0.04, top=True, flanks=True, buckles=True),
-        # Mid-ship continuous girth collar across M2 spine, upper shoulders, & port sideblock (clear of board_0 & breach_2)
-        dict(x=-0.60, width=0.22, z_min=-0.44, z_max=0.74, z_mid=0.06, top=True, flanks=True, buckles=True),
-        # Aft-waist collar cinching the M2-M3 spine gap & mid-aft flank transition
-        dict(x=-1.04, width=0.24, z_min=-0.44, z_max=0.74, z_mid=0.06, top=True, flanks=True, buckles=True),
-        # Aft hull girth collar just fore of B-2 cinching the aft spine & sideblock rear
-        dict(x=-2.72, width=0.22, z_min=-0.44, z_max=0.72, z_mid=0.06, top=True, flanks=True, buckles=True),
-        # Stern block fore & aft structural collars wrapping boldly across the roof & shoulders of the engine block (aft of B-2)
-        dict(x=-3.16, width=0.22, z_min=-0.44, z_max=0.78, z_mid=0.08, top=True, flanks=True, buckles=True),
-        dict(x=-3.94, width=0.22, z_min=-0.44, z_max=0.78, z_mid=0.08, top=True, flanks=True, buckles=True),
+    # 4. Sternblock crisp bold upper cornice chine rails (Port & Stbd) & fore roof step coaming
+    for side in (1, -1):
+        rails.append(dict(
+            points=[(-3.16, side * (1.24 - 0.075), SB_TOP - 0.075), (-3.94, side * (1.24 - 0.075), SB_TOP - 0.075)],
+            normals=[(0.0, side * r, r), (0.0, side * r, r)],
+            half_w=0.038, h_base=0.034, h_crown=0.018,
+            mat_base='steel', mat_crown='brass_strap', mat_shoe='iron_edge',
+            clip_pitch=0.55, bolt_pitch=0.28, step=0.035,
+            clear_plate=0.008, clear_part=0.022, clear_self=0.010, clear_point=0.14, min_len=0.22,
+        ))
+    rails.append(dict(
+        points=[(-3.06, 1.06, SB_TOP - 0.032), (-3.06, -1.06, SB_TOP - 0.032)],
+        normals=[(r, 0.0, r), (r, 0.0, r)],
+        half_w=0.034, h_base=0.030, h_crown=0.016,
+        mat_base='steel', mat_crown='brass_strap', mat_shoe='iron_edge',
+        clip_pitch=0.65, bolt_pitch=0.30, step=0.04,
+        clear_plate=0.008, clear_part=0.022, clear_self=0.010, clear_point=0.14, min_len=0.22,
+    ))
+
+    # 5. Spine block clear upper chamfer rails (auto-clipped strictly to bare stretches, below S4/S5 sweeps)
+    for (_nm, x0, x1, hw, top, slope, yo) in SPINE:
+        xa = x0 - slope * 0.82 - 0.04
+        xb = x1 + 0.10
+        for side in (1, -1):
+            rails.append(dict(
+                points=[(xa, yo + side * (hw - 0.045), top - 0.045), (xb, yo + side * (hw - 0.045), top - 0.045)],
+                normals=[(0.0, side * r, r), (0.0, side * r, r)],
+                half_w=0.026, h_base=0.024, h_crown=0.013,
+                mat_base='steel', mat_crown='brass_strap', mat_shoe='iron_edge',
+                clip_pitch=0.65, bolt_pitch=0.30, step=0.035,
+                clear_plate=0.008, clear_part=0.022, clear_self=0.010, clear_point=0.14, min_len=0.24,
+            ))
+
+    # Armored blunt prow nose bumper cap joining port & stbd spade perimeter rails cleanly across the tip
+    prow_caps = [
+        dict(pos=(4.62, 0.0, 0.252), normal=(1.0, 0.0, 0.0), u=(0.0, 1.0, 0.0), w=0.38, h=0.058, d=0.042),
     ]
-    rails = [
-        # Heavy prow ram-bumper brackets along both sweeping spade shoulders
-        dict(start=(4.32, 0.56, 0.34), end=(3.82, 0.86, 0.36), dir=(0.35, 0.90, 0.25), kind='bumper', standoff=0.085, bar_r=0.025, post_pitch=0.35),
-        dict(start=(4.32, -0.56, 0.34), end=(3.82, -0.86, 0.36), dir=(0.35, -0.90, 0.25), kind='bumper', standoff=0.085, bar_r=0.025, post_pitch=0.35),
-        dict(start=(3.38, 1.00, 0.37), end=(2.18, 1.30, 0.38), dir=(0.14, 0.95, 0.28), kind='bumper', standoff=0.086, bar_r=0.026, post_pitch=0.45),
-        dict(start=(3.38, -1.00, 0.37), end=(2.18, -1.30, 0.38), dir=(0.14, -0.95, 0.28), kind='bumper', standoff=0.086, bar_r=0.026, post_pitch=0.45),
-        # Port flank upper-hull impact roll-cage rails above the sideblock trophy wall
-        dict(start=(0.74, 1.18, 0.22), end=(-0.56, 1.18, 0.22), dir=(0.0, 0.84, 0.54), kind='bumper', standoff=0.076, bar_r=0.023, post_pitch=0.44),
-        dict(start=(-1.62, 1.18, 0.22), end=(-2.72, 1.18, 0.22), dir=(0.0, 0.84, 0.54), kind='rail', standoff=0.070, bar_r=0.021, post_pitch=0.46),
-        # Port fore-flank hull guard rail under the spade rear overhang
-        dict(start=(1.46, 1.18, 0.04), end=(0.76, 1.18, 0.04), dir=(0.0, 1.0, 0.0), kind='rail', standoff=0.068, bar_r=0.022, post_pitch=0.36),
-        # Starboard mid-hull shoulder grab-rails
-        dict(start=(1.48, -1.18, 0.22), end=(0.66, -1.18, 0.22), dir=(0.0, -0.84, 0.54), kind='rail', standoff=0.070, bar_r=0.022, post_pitch=0.42),
-        dict(start=(-0.32, -1.18, 0.22), end=(-1.42, -1.18, 0.22), dir=(0.0, -0.84, 0.54), kind='bumper', standoff=0.076, bar_r=0.023, post_pitch=0.44),
-        # M2 spine side utility grab-rails (strictly below S4/S5 turret sweep heights)
-        dict(start=(0.28, 0.65, 0.45), end=(-0.82, 0.65, 0.45), dir=(0.0, 1.0, 0.0), kind='rail', standoff=0.056, bar_r=0.018, post_pitch=0.46),
-        dict(start=(0.28, -0.68, 0.45), end=(-0.82, -0.68, 0.45), dir=(0.0, -1.0, 0.0), kind='rail', standoff=0.056, bar_r=0.018, post_pitch=0.46),
-        # Stern block upper shoulder crash bars (port & stbd)
-        dict(start=(-3.18, 1.20, 0.58), end=(-3.92, 1.20, 0.58), dir=(0.0, 0.72, 0.70), kind='bumper', standoff=0.074, bar_r=0.023, post_pitch=0.38),
-        dict(start=(-3.18, -1.20, 0.58), end=(-3.92, -1.20, 0.58), dir=(0.0, -0.72, 0.70), kind='bumper', standoff=0.074, bar_r=0.023, post_pitch=0.38),
-    ]
-    shackles = [
-        # Prow recovery tow shackles (port & stbd bow flank cheeks, clear of R2, L0, Q1/Q2, and prow collar 3.62)
-        dict(origin=(3.94, 2.2, -0.10), dir=(0.0, -1.0, 0.0), kind='shackle', scale=1.05),
-        dict(origin=(3.24, 2.5, 0.02), dir=(0.0, -1.0, 0.0), kind='shackle', scale=1.04),
-        dict(origin=(3.24, -2.5, 0.02), dir=(0.0, 1.0, 0.0), kind='shackle', scale=1.04),
-        # Port fore-flank & sideblock salvage tow shackles (hero close-up + 3/4, clear of collars 1.14 & 0.66 and breach_0)
-        dict(origin=(1.44, 2.5, -0.28), dir=(0.0, -1.0, 0.0), kind='shackle', scale=0.96, flip_u=True),
-        dict(origin=(-1.82, 2.5, -0.02), dir=(0.0, -1.0, 0.0), kind='shackle', scale=1.02, flip_u=True),
-        # Starboard mid-flank & aft tow shackles
-        dict(origin=(-0.18, -2.5, -0.04), dir=(0.0, 1.0, 0.0), kind='shackle', scale=1.05),
-        dict(origin=(-2.26, -2.5, 0.02), dir=(0.0, 1.0, 0.0), kind='shackle', scale=1.02, flip_u=True),
-        # Stern recovery tow shackles (aft upper cheeks, clear of Q3/Q4, HS2, and hp_rcs_2/3)
-        dict(origin=(-3.92, -2.5, 0.30), dir=(0.0, 1.0, 0.0), kind='shackle', scale=1.02, flip_u=True),
-        dict(origin=(-2.42, 2.5, 0.14), dir=(0.0, -1.0, 0.0), kind='shackle', scale=1.00, flip_u=True),
-        # Heavy salvage tie-down cleats on foredeck spade, mid-deck, & stern recovery deck
-        dict(origin=(4.12, 0.28, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.95),
-        dict(origin=(3.36, -0.52, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.96),
-        dict(origin=(2.32, -0.96, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=1.00),
-        dict(origin=(1.86, 0.98, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=1.00),
-        dict(origin=(-0.16, 0.92, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.98),
-        dict(origin=(-3.50, 0.96, 2.2), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.98),
-        dict(origin=(-3.50, -0.96, 2.2), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.98),
-    ]
-    conduits = [
-        # External twin-conduit runs with bolted scorched-brass U-clamps tucked flush along continuous hull/deck steps
-        dict(start=(-1.68, 1.24, 0.09), end=(-2.54, 1.24, 0.09), dir=(0.0, 0.72, 0.69)),
-        dict(start=(2.46, 1.04, 0.44), end=(1.42, 1.04, 0.44), dir=(0.0, 0.0, 1.0)),
-        dict(start=(2.46, -1.04, 0.44), end=(1.42, -1.04, 0.44), dir=(0.0, 0.0, 1.0)),
-        dict(start=(0.36, -0.90, 0.34), end=(-0.86, -0.90, 0.34), dir=(0.0, -0.18, 0.98)),
-        dict(start=(-1.28, 0.90, 0.34), end=(-2.54, 0.90, 0.34), dir=(0.0, 0.18, 0.98)),
-        dict(start=(-3.26, 0.92, 0.66), end=(-3.80, 0.92, 0.66), dir=(0.0, 0.0, 1.0)),
-    ]
+
+    # Unobstructed recessed armored work-lamp hoods (slit_b <= 0.32, ZERO vertical/horizontal bars blocking the lens!)
+    # Placed ONLY on verified wide-open flat bare flank wall pockets.
     lamp_spots = [
-        # Chunky industrial caged dull-red work lamps (slit_b, strictly under brightness cap) on both flanks
-        dict(origin=(3.38, 2.5, 0.04), dir=(0.0, -1.0, 0.0), w=0.185, h=0.120, d=0.088),
-        dict(origin=(1.50, 2.5, 0.08), dir=(0.0, -1.0, 0.0), w=0.190, h=0.124, d=0.090),
-        dict(origin=(0.90, 2.5, 0.02), dir=(0.0, -1.0, 0.0), w=0.180, h=0.116, d=0.086),
-        dict(origin=(-0.18, 2.5, 0.14), dir=(0.0, -1.0, 0.0), w=0.185, h=0.118, d=0.086),
-        dict(origin=(-1.84, 2.5, 0.14), dir=(0.0, -1.0, 0.0), w=0.180, h=0.115, d=0.084),
-        dict(origin=(-2.66, 2.5, -0.06), dir=(0.0, -1.0, 0.0), w=0.175, h=0.112, d=0.084),
-        dict(origin=(-3.26, 2.5, -0.16), dir=(0.0, -1.0, 0.0), w=0.180, h=0.115, d=0.086),
-        # Starboard flank work lamps
-        dict(origin=(3.38, -2.5, 0.04), dir=(0.0, 1.0, 0.0), w=0.185, h=0.120, d=0.088),
-        dict(origin=(1.02, -2.5, -0.06), dir=(0.0, 1.0, 0.0), w=0.180, h=0.116, d=0.086),
-        dict(origin=(-0.38, -2.5, -0.04), dir=(0.0, 1.0, 0.0), w=0.175, h=0.114, d=0.084),
-        dict(origin=(-2.08, -2.5, 0.04), dir=(0.0, 1.0, 0.0), w=0.175, h=0.114, d=0.084),
-        dict(origin=(-3.78, -2.5, 0.16), dir=(0.0, 1.0, 0.0), w=0.175, h=0.114, d=0.084),
+        # Port flank open-wall work lamps (hero 3/4 + close-up)
+        dict(origin=(3.20, 2.2, 0.04), dir=(0.0, -1.0, 0.0), w=0.165, h=0.088, d=0.056),
+        dict(origin=(2.82, 2.2, 0.08), dir=(0.0, -1.0, 0.0), w=0.168, h=0.090, d=0.058),
+        dict(origin=(1.56, 2.2, 0.08), dir=(0.0, -1.0, 0.0), w=0.172, h=0.092, d=0.058),
+        # Port sternblock open-wall work lamps (inside true flat x=-3.25..-3.85, z=-0.34..+0.46)
+        dict(origin=(-3.32, 2.2, 0.02), dir=(0.0, -1.0, 0.0), w=0.165, h=0.088, d=0.056),
+        dict(origin=(-3.72, 2.2, 0.42), dir=(0.0, -1.0, 0.0), w=0.165, h=0.088, d=0.056),
+        # Starboard flank open-wall work lamps
+        dict(origin=(3.08, -2.2, 0.02), dir=(0.0, 1.0, 0.0), w=0.168, h=0.090, d=0.058),
+        dict(origin=(2.24, -2.2, -0.06), dir=(0.0, 1.0, 0.0), w=0.165, h=0.088, d=0.056),
+        dict(origin=(-3.74, -2.2, 0.38), dir=(0.0, 1.0, 0.0), w=0.165, h=0.088, d=0.056),
+        dict(origin=(-3.76, -2.2, 0.06), dir=(0.0, 1.0, 0.0), w=0.165, h=0.088, d=0.056),
     ]
-    lip_spots = [
-        # Bold overlapping bolted armor strips with beveled lips & continuous sculpted weld seams
-        dict(origin=(3.10, 2.5, 0.05), dir=(0.0, -1.0, 0.0), w=0.52, h=0.22, t=0.036, mat='rust', lip='brass_strap', tilt=4.0),
-        dict(origin=(2.42, 2.5, 0.08), dir=(0.0, -1.0, 0.0), w=0.46, h=0.20, t=0.034, mat='iron', lip='iron_edge', tilt=-5.0),
-        dict(origin=(1.26, 2.5, -0.24), dir=(0.0, -1.0, 0.0), w=0.56, h=0.22, t=0.038, mat='blood', lip='brass_strap', tilt=3.5),
-        dict(origin=(-0.38, 2.5, 0.18), dir=(0.0, -1.0, 0.0), w=0.54, h=0.18, t=0.034, mat='pale', lip='iron_edge', tilt=-4.0),
-        dict(origin=(-2.66, 2.5, 0.16), dir=(0.0, -1.0, 0.0), w=0.48, h=0.18, t=0.034, mat='rust', lip='brass_strap', tilt=5.0),
-        dict(origin=(3.38, -0.18, 2.2), dir=(0.0, 0.0, -1.0), w=0.56, h=0.24, t=0.038, mat='iron', lip='brass_strap', tilt=-6.0),
-        dict(origin=(2.36, 0.88, 2.2), dir=(0.0, 0.0, -1.0), w=0.52, h=0.22, t=0.036, mat='rust', lip='iron_edge', tilt=5.0),
-        dict(origin=(1.58, 0.92, 2.2), dir=(0.0, 0.0, -1.0), w=0.50, h=0.22, t=0.036, mat='pale', lip='brass_strap', tilt=-4.5),
-        dict(origin=(-0.30, -0.32, 2.2), dir=(0.0, 0.0, -1.0), w=0.52, h=0.22, t=0.034, mat='iron', lip='brass_strap', tilt=3.0),
-        dict(origin=(-3.54, 0.88, 2.2), dir=(0.0, 0.0, -1.0), w=0.54, h=0.22, t=0.036, mat='rust', lip='brass_strap', tilt=-3.5),
-        dict(origin=(-3.54, -0.84, 2.2), dir=(0.0, 0.0, -1.0), w=0.54, h=0.22, t=0.036, mat='blood', lip='iron_edge', tilt=4.0),
-        dict(origin=(-3.82, -2.5, -0.02), dir=(0.0, 1.0, 0.0), w=0.48, h=0.22, t=0.036, mat='iron', lip='brass_strap', tilt=-4.0),
-        dict(origin=(-1.38, 0.16, 2.2), dir=(0.0, 0.0, -1.0), w=0.48, h=0.22, t=0.034, mat='rust', lip='brass_strap', tilt=-4.0),
-        dict(origin=(0.10, 0.36, 2.2), dir=(0.0, 0.0, -1.0), w=0.46, h=0.20, t=0.034, mat='pale', lip='iron_edge', tilt=5.0),
-        dict(origin=(2.40, -0.58, 2.2), dir=(0.0, 0.0, -1.0), w=0.50, h=0.22, t=0.036, mat='blood', lip='brass_strap', tilt=-3.5),
+
+    # Recessed armored bulkhead inspection hatches seated flat on verified bare wall & deck bays
+    hatch_spots = [
+        # Port fore-flank bare wall hatches (hero close-up + 3/4, inside true flat z=-0.34..+0.16)
+        dict(origin=(1.56, 2.2, -0.15), dir=(0.0, -1.0, 0.0), w=0.30, h=0.19),
+        dict(origin=(2.46, 2.2, -0.12), dir=(0.0, -1.0, 0.0), w=0.24, h=0.16),
+        dict(origin=(3.10, 2.2, -0.12), dir=(0.0, -1.0, 0.0), w=0.24, h=0.16),
+        # Starboard bare wall hatches (fore cheek + sternblock bare cheek clear of Q4 & hp_breach_3)
+        dict(origin=(3.12, -2.2, -0.16), dir=(0.0, 1.0, 0.0), w=0.24, h=0.16),
+        dict(origin=(2.42, -2.2, -0.08), dir=(0.0, 1.0, 0.0), w=0.24, h=0.16),
+        dict(origin=(-3.78, -2.2, 0.22), dir=(0.0, 1.0, 0.0), w=0.24, h=0.16),
+        # Verified bare deck pockets (foredeck spade cleanly aft of D1 & sternblock roof bays)
+        dict(origin=(2.62, 0.46, 2.0), dir=(0.0, 0.0, -1.0), w=0.26, h=0.18),
+        dict(origin=(-3.54, 0.92, 2.0), dir=(0.0, 0.0, -1.0), w=0.32, h=0.22),
+        dict(origin=(-3.54, -0.76, 2.0), dir=(0.0, 0.0, -1.0), w=0.32, h=0.22),
     ]
+
+    # Flush bolted forged D-ring tow shackles & recessed deck mooring cleats on verified bare flats
+    shackles = [
+        # Port bare flank tow shackles
+        dict(origin=(3.48, 2.2, -0.14), dir=(0.0, -1.0, 0.0), kind='shackle', scale=0.94),
+        dict(origin=(2.50, 2.2, 0.02), dir=(0.0, -1.0, 0.0), kind='shackle', scale=0.94),
+        dict(origin=(1.94, 2.2, -0.10), dir=(0.0, -1.0, 0.0), kind='shackle', scale=0.92, flip_u=True),
+        dict(origin=(-3.54, 2.2, 0.08), dir=(0.0, -1.0, 0.0), kind='shackle', scale=0.94, flip_u=True),
+        # Starboard bare flank tow shackles
+        dict(origin=(3.28, -2.2, -0.14), dir=(0.0, 1.0, 0.0), kind='shackle', scale=0.94),
+        dict(origin=(2.48, -2.2, -0.02), dir=(0.0, 1.0, 0.0), kind='shackle', scale=0.94),
+        dict(origin=(-3.32, -2.2, -0.26), dir=(0.0, 1.0, 0.0), kind='shackle', scale=0.94, flip_u=True),
+        # Flush bare deck mooring cleats (inside true flat sternblock & spade roof pockets)
+        dict(origin=(3.04, 0.80, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.92),
+        dict(origin=(-3.26, 0.92, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.92),
+        dict(origin=(-3.26, -0.82, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.92),
+        dict(origin=(-3.82, 0.92, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.92),
+        dict(origin=(-3.82, -0.82, 2.0), dir=(0.0, 0.0, -1.0), kind='cleat', scale=0.92),
+    ]
+
+    # Flanged structural bay ribs & stepped coaming frames (placed LAST, auto-trimmed around rails/lamps/hatches/plates!)
+    ribs = [
+        # Port fore-flank vertical structural bay ribs framing the open hull wall cleanly
+        dict(start=(3.48, 2.2, -0.34), end=(3.48, 2.2, 0.16), dir=(0.0, -1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(3.02, 2.2, -0.38), end=(3.02, 2.2, 0.16), dir=(0.0, -1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(2.62, 2.2, -0.02), end=(2.62, 2.2, 0.18), dir=(0.0, -1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(2.12, 2.2, -0.38), end=(2.12, 2.2, 0.16), dir=(0.0, -1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(1.78, 2.2, -0.38), end=(1.78, 2.2, 0.16), dir=(0.0, -1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(1.34, 2.2, -0.38), end=(1.34, 2.2, 0.16), dir=(0.0, -1.0, 0.0), half_w=0.038, h_flange=0.016, h_web=0.032),
+        # Port aft pillar & sternblock vertical structural bay ribs
+        dict(start=(-2.80, 2.2, -0.42), end=(-2.80, 2.2, 0.16), dir=(0.0, -1.0, 0.0), half_w=0.038, h_flange=0.016, h_web=0.032),
+        dict(start=(-3.04, 2.2, -0.42), end=(-3.04, 2.2, 0.56), dir=(0.0, -1.0, 0.0), half_w=0.038, h_flange=0.016, h_web=0.032),
+        dict(start=(-3.56, 2.2, 0.18), end=(-3.56, 2.2, 0.54), dir=(0.0, -1.0, 0.0), half_w=0.038, h_flange=0.016, h_web=0.032),
+        # Starboard bare flank & sternblock vertical bay ribs
+        dict(start=(3.18, -2.2, -0.38), end=(3.18, -2.2, 0.14), dir=(0.0, 1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(2.40, -2.2, -0.38), end=(2.40, -2.2, 0.14), dir=(0.0, 1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(2.06, -2.2, -0.38), end=(2.06, -2.2, 0.14), dir=(0.0, 1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(0.42, -2.2, -0.36), end=(0.42, -2.2, 0.04), dir=(0.0, 1.0, 0.0), half_w=0.036, h_flange=0.015, h_web=0.030),
+        dict(start=(-2.62, -2.2, -0.38), end=(-2.62, -2.2, 0.12), dir=(0.0, 1.0, 0.0), half_w=0.038, h_flange=0.016, h_web=0.032),
+        dict(start=(-3.04, -2.2, -0.42), end=(-3.04, -2.2, 0.56), dir=(0.0, 1.0, 0.0), half_w=0.038, h_flange=0.016, h_web=0.032),
+        dict(start=(-3.58, -2.2, 0.02), end=(-3.58, -2.2, 0.54), dir=(0.0, 1.0, 0.0), half_w=0.038, h_flange=0.016, h_web=0.032),
+        # Stepped horizontal structural belt stringers & deck coaming strips on verified bare spans
+        dict(start=(3.48, 2.2, -0.32), end=(1.36, 2.2, -0.32), dir=(0.0, -1.0, 0.0), half_w=0.024, h_flange=0.014, h_web=0.024, mat_web='steel'),
+        dict(start=(3.48, 2.2, 0.16), end=(1.36, 2.2, 0.16), dir=(0.0, -1.0, 0.0), half_w=0.024, h_flange=0.014, h_web=0.024, mat_web='brass_strap'),
+        dict(start=(-3.18, 1.04, 2.0), end=(-3.86, 1.04, 2.0), dir=(0.0, 0.0, -1.0), half_w=0.026, h_flange=0.014, h_web=0.024, mat_web='brass_strap'),
+        dict(start=(-3.18, -0.92, 2.0), end=(-3.82, -0.92, 2.0), dir=(0.0, 0.0, -1.0), half_w=0.026, h_flange=0.014, h_web=0.024, mat_web='brass_strap'),
+        dict(start=(3.20, 0.88, 2.0), end=(2.58, 0.88, 2.0), dir=(0.0, 0.0, -1.0), half_w=0.026, h_flange=0.014, h_web=0.024, mat_web='brass_strap'),
+    ]
+
     return dict(
-        edges=fs_edges(_k),
-        collars=collars,
         rails=rails,
-        shackles=shackles,
-        conduits=conduits,
+        prow_caps=prow_caps,
         lamp_spots=lamp_spots,
-        lip_spots=lip_spots,
-        markers=12,
-        repairs=16,
-        scrapes=16,
+        hatch_spots=hatch_spots,
+        shackles=shackles,
+        ribs=ribs,
         seed=2916,
     )
 
@@ -249,9 +315,9 @@ def fs_plan(_k):
 def build(K):
     import kit as _k
     _plating.install(K, _k.HP)
-    # FS-corsair Sunward-bar 3D trim pilot (issue 2916 R2): riveted scorched-brass & iron collar straps with tension buckles,
-    # bold bolted armor-plate lips with continuous sculpted weld seams, industrial roll-cage grab-rails & ram-bumper brackets,
-    # rigged forged D-ring tow shackles & bolted conduit clamps, and chunky caged dull-red work lamps (slit_b under cap).
+    # FS-corsair v2 cohesive zero-clash 3D trim pilot (issue 2916 R2): continuous shaped chine & gunwale angle-iron
+    # framing rails with chamfered bolted end-caps, flanged structural bay ribs & stepped coamings, recessed armored
+    # bulkhead inspection hatches, flush bolted forged tow shackles, and unobstructed recessed work-lamp hoods (slit_b).
     _identity.install(K, fs_plan(_k))
     from mathutils import Vector
     sy = lambda x, side: _k.sec_at(HULL, x)[1 if side > 0 else 2] * side  # noqa: E731
@@ -428,6 +494,6 @@ def build(K):
     K.fix('SENSOR: S5 aiming through the small dish D2 at its aft bearings', 'R240 (Ryan, Nov 13: guns right behind or facing dishes and antennae): D2 moved inboard on the stern block (y -0.55 to -0.3), out of the arc of S5')
     K.change('Four attitude thrusters', 'a ship in space needs them to turn')
     K.change('Insides: two decks, the gun crews\' gallery along the starboard casemates, a kennel deck under the bow, the loot hold aft', 'designs.md; R209, R215')
-    K.change('Issue 2916 R2: Ashfall Hullbreakers Sunward-bar 3D sculptural trim pass (riveted scorched-brass & iron collar straps with tension buckles, bold bolted armor-plate lips with continuous sculpted weld seams, industrial hazard grab-rails & ram-bumper brackets, forged D-ring tow shackles & conduit clamps, and chunky caged dull-red work lamps using slit_b under brightness cap)',
-             'Ryan requested bringing Ashfall trim up to Sunward #2910 sculptural richness on top of #1684 panel relief while staying 100 percent gritty industrial salvage (zero clean ceremonial gold, zero bright neon lights)')
+    K.change('Issue 2916 R2 v2: Ashfall Hullbreakers cohesive zero-clash 3D structural trim pass (shaped chine and gunwale angle-iron framing rails with chamfered bolted end-caps, flanged hull-rib structural bay collars and stepped deck coamings, recessed armored bulkhead inspection hatches, flush bolted forged D-ring tow shackles, and unobstructed recessed battle-lamp hoods using slit_b under brightness cap)',
+             'Ryan requested bringing Ashfall trim up to Sunward #2910 cohesive hard-surface framing quality with zero geometric clashes against #1684 patchwork plates or side fixtures, zero bars blocking lights, and 100 percent gritty industrial salvage character')
     K.open_item('Belly detail between the grabber pairs and the stern block is designed here; the picture shows little of the underside')

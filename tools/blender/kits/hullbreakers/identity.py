@@ -1,18 +1,16 @@
-# Ashfall Hullbreakers (corsair) sculptural 3D identity trim kit (issue 2916 R2).
-# Brings Ashfall up to Sunward #2910's sculptural 3D craftsmanship bar while staying 100% Ashfall Hullbreaker industrial
-# salvage character: gritty, bolted, scorched brass/iron, heavy weld beads, dull-red caged work lamps, zero clean ceremonial
-# gold, zero sea-ship railings, zero loose dangling chains, zero bright neon lights.
+# Ashfall Hullbreakers (corsair) sculptural 3D identity trim kit (issue 2916 R2 v2).
+# Brings Ashfall up to Sunward #2910's cohesive hard-surface 3D craftsmanship bar while staying 100% Ashfall Hullbreaker
+# industrial salvage character: heavy forged steel and oily iron framing, oil-darkened oxidized bronze/brass wear accents,
+# recessed armored bulkhead inspection hatches, flush bolted forged tow shackles, and crisp unobstructed recessed battle-lamp
+# hoods (slit_b under brightness cap). Zero clean ceremonial gold, zero bright neon lights, zero bars blocking lights, zero
+# floating pipes, zero trim stacked on top of patchwork armor plates.
 #
-# All five sculptural 3D trim families are built as watertight closed-manifold hull meshes (grp='hull', role='hull') seated
-# deeply into the finished ship (after #1684 plating, parts, #3140 thrusters, trophy patches, and salvaged slits stand),
-# strictly clear of weapons, turret sweeps, thrusters, hatches, vents, dishes, lamps, slits, and breach/rcs/board hard points:
-#   1. collars   Riveted scorched-brass & iron salvage girth collar straps with raised hex-bolt rows and chunky tension buckles
-#   2. repairs   Bold overlapping bolted armor-plate lips with proud beveled edges, chunky corner bolts, and sculpted weld seams
-#   3. rails     Heavy industrial roll-cage grab-rails, gusseted stanchions, and prow/flank ram-bumper brackets
-#   4. shackles  Forged D-ring tow shackles, salvage tie-down cleats, and external armored conduit runs with bolted brass clamps
-#   5. markers   Chunky industrial caged work lamps with bolted iron brackets, protective rib cages/brows, and recessed dull-red
-#                slit_b lenses (strictly under stack.py SLITS['cap'])
-#   + scrapes    Bold beveled bare-iron rub-strips along major hull/spade/spine/stern chamfers with riveted brass clips
+# Architectural discipline (R147 hard-surface + strict zero-interpenetration):
+# Every trim island seats solidly (-0.024u) into a base structural hull mass (mass_bvh) and passes an exact 3D BVH clearance
+# gate against ALL non-mass hull detail (patchwork plates, rivets, trophy slabs, salvaged slits), ALL non-hull parts (turrets,
+# dishes, thrusters, lamps, hatches, vents, claws, launchers, engines, antenna), turret sweep cylinders, firing/exhaust exits,
+# hardpoints, and every previously placed trim island before being committed. Continuous rails and structural ribs split cleanly
+# with chamfered 3D bolted end-shoes wherever they approach an existing plate or fixture.
 import importlib.util
 import math
 import os
@@ -23,12 +21,8 @@ import bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-# Sizes in world units at Hullbreaker destroyer scale (A19 is 9.5 long)
-MARKER = dict(w=(0.145, 0.185), h=(0.095, 0.125), d=(0.072, 0.092), lens='slit_b', most=12, spacing=0.72)
-SCRAPE = dict(w=(0.040, 0.058), t=0.020, run=(0.45, 1.15), step=0.07, jump=0.032, most=16)
-REPAIR = dict(w=(0.36, 0.66), h=(0.16, 0.27), t=(0.028, 0.042), bead=0.016, most=16, spacing=0.58,
-              mats=('rust', 'iron', 'pale', 'blood', 'steel', 'iron', 'rust'))
-CLEAR_POINTS = 0.05  # ship lengths from a breach, RCS or boarding point (matches stack.py SLITS)
+CLEAR_POINTS_FIT = 0.24   # world units around breach/rcs/board points for discrete wall fittings
+CLEAR_POINTS_RAIL = 0.16  # world units around breach/rcs/board points for structural rails/ribs
 
 _PREVIEW_MATS = {
     'brass_strap': ((0.22, 0.15, 0.065), 0.90, 0.36),
@@ -39,9 +33,11 @@ _PREVIEW_MATS = {
 
 
 def _mat(name):
-    """Review materials for stack zones not in build_sheets/kit.py MATS (the stage 5 bake repaints every zone by name)."""
+    """Review materials for stack zones not in build_sheets/kit.py MATS (stage 5 repaints every zone by name)."""
     import bpy
-    if bpy.data.materials.get(name) is not None or name in ('iron', 'steel', 'pale', 'rust', 'blood', 'soot', 'soot2', 'dark', 'brass'):
+    if bpy.data.materials.get(name) is not None or name in (
+        'iron', 'steel', 'pale', 'rust', 'blood', 'soot', 'soot2', 'dark', 'brass'
+    ):
         return
     if name.startswith('slit_'):
         sp = importlib.util.spec_from_file_location(
@@ -75,9 +71,13 @@ def install(K, plan):
 
 
 # --------------------------------------------------------------------------------------------- closed-manifold primitives
-def _frame(n, dorsal=False):
+def _frame(n, prefer_u=None, dorsal=False):
+    """Orthonormal right-handed surface frame (n out, u along, v across)."""
     n = Vector(n).normalized()
-    u = Vector((1.0, 0.0, 0.0)) - n * n.x
+    if prefer_u is not None:
+        u = Vector(prefer_u) - n * Vector(prefer_u).dot(n)
+    else:
+        u = Vector((1.0, 0.0, 0.0)) - n * n.x
     if u.length < 0.20:
         u = Vector((0.0, 0.0, 1.0)) - n * n.z
         if dorsal:
@@ -91,7 +91,7 @@ def _frame(n, dorsal=False):
 
 
 def _loft(rings):
-    """Closed watertight loft through matching-length rings (n >= 3). Ensures non-empty closed solids."""
+    """Closed watertight loft through matching-length rings (n >= 3). Guarantees non-empty closed solids."""
     if len(rings) < 2:
         return [], []
     n = len(rings[0])
@@ -119,14 +119,14 @@ def _rect_ring(c, n, u, v, u0, u1, v0, v1, d, flip=False):
     return pts[::-1] if flip else pts
 
 
-def _bevel_box(c, n, u, v, w, h, d0, d1, bev_u=0.0, bev_v=0.0, shoulder=0.68):
+def _bevel_box(c, n, u, v, w, h, d0, d1, bev_u=0.0, bev_v=0.0, shoulder=0.65):
     """Closed manifold bevelled slab in local frame (n out, u along, v across), d0 < d1."""
     if w < 1e-4 or h < 1e-4 or (d1 - d0) < 1e-4:
         return [], []
     flip = (u.cross(v)).dot(n) < 0.0
     hw, hh = w * 0.5, h * 0.5
-    bu = max(0.0, min(bev_u, hw * 0.42))
-    bv = max(0.0, min(bev_v, hh * 0.42))
+    bu = max(0.0, min(bev_u, hw * 0.44))
+    bv = max(0.0, min(bev_v, hh * 0.44))
     if bu > 1e-5 or bv > 1e-5:
         dm = d0 + (d1 - d0) * shoulder
         return _loft([
@@ -141,7 +141,7 @@ def _bevel_box(c, n, u, v, w, h, d0, d1, bev_u=0.0, bev_v=0.0, shoulder=0.68):
 
 
 def _hex_bolt(c, n, r, h, sink=0.014, sides=6):
-    """Closed 6-sided forged domed hex-bolt head seated deeply into its host strap or armor plate."""
+    """Closed 6-sided forged domed hex-bolt head seated deeply into its host flange."""
     if r < 1e-4 or h < 1e-4:
         return [], []
     c = Vector(c)
@@ -149,7 +149,7 @@ def _hex_bolt(c, n, r, h, sink=0.014, sides=6):
     u = n.orthogonal().normalized()
     w = n.cross(u).normalized()
     rings = []
-    for rad, z in ((r, -sink), (r, h * 0.56), (r * 0.62, h)):
+    for rad, z in ((r, -sink), (r, h * 0.58), (r * 0.62, h)):
         rings.append([
             c + (u * math.cos(i * math.tau / sides) + w * math.sin(i * math.tau / sides)) * rad + n * z
             for i in range(sides)
@@ -173,14 +173,9 @@ def _cyl(c, n, u, v, r0, d0, d1, k=8, r1=None):
 
 
 def _sweep_profile(pts, normals, prof_fn, cap_taper=0.0):
-    """Sweep a closed cross-section along a 3D polyline with matching outward normals.
-
-    prof_fn(i, frac, p, tang, side, nrm) -> list of Vector ring vertices (constant length >= 3).
-    """
-    m = len(pts)
-    if m < 2:
+    """Sweep a crisp closed cross-section along a 3D polyline with matching outward normals."""
+    if len(pts) < 2:
         return [], []
-    # Filter coincident points to guarantee zero-face-free sweeps
     clean_p = [Vector(pts[0])]
     clean_n = [Vector(normals[0]).normalized()]
     for p, n in zip(pts[1:], normals[1:]):
@@ -221,7 +216,7 @@ def _sweep_profile(pts, normals, prof_fn, cap_taper=0.0):
             r0 = rings[end_idx]
             cen = sum(r0, Vector()) / len(r0)
             t = ((clean_p[1] - clean_p[0]) if end_idx == 0 else (clean_p[-1] - clean_p[-2])).normalized()
-            cap = [v.lerp(cen, 0.30) + t * (step_sign * cap_taper) for v in r0]
+            cap = [v.lerp(cen, 0.32) + t * (step_sign * cap_taper) for v in r0]
             if end_idx == 0:
                 rings.insert(0, cap)
             else:
@@ -230,10 +225,9 @@ def _sweep_profile(pts, normals, prof_fn, cap_taper=0.0):
 
 
 def _tube_polyline(pts, r, seg=8, cap_taper=0.0):
-    """Continuous closed octagonal/hexagonal bar swept cleanly along a 3D polyline."""
+    """Continuous closed octagonal bar swept cleanly along a 3D polyline."""
     if len(pts) < 2 or r < 1e-4:
         return [], []
-    # Deduplicate near-coincident points
     cp = [Vector(pts[0])]
     for p in pts[1:]:
         pv = Vector(p)
@@ -241,11 +235,9 @@ def _tube_polyline(pts, r, seg=8, cap_taper=0.0):
             cp.append(pv)
     if len(cp) < 2:
         return [], []
-    # Parallel-transport orthonormal frame along polyline so corners never twist
     t0 = (cp[1] - cp[0]).normalized()
-    u0 = t0.orthogonal().normalized()
+    u = t0.orthogonal().normalized()
     frames = []
-    u = u0
     for i in range(len(cp)):
         if i == 0:
             t = (cp[1] - cp[0]).normalized()
@@ -262,42 +254,17 @@ def _tube_polyline(pts, r, seg=8, cap_taper=0.0):
         u.normalize()
         v = t.cross(u).normalized()
         frames.append((cp[i], t, u, v))
-    rings = []
-    for p, t, u, v in frames:
-        rings.append([p + (u * math.cos(k * math.tau / seg) + v * math.sin(k * math.tau / seg)) * r for k in range(seg)])
+    rings = [
+        [p + (u_ * math.cos(k * math.tau / seg) + v_ * math.sin(k * math.tau / seg)) * r for k in range(seg)]
+        for p, _, u_, v_ in frames
+    ]
     if cap_taper > 1e-4:
-        p0, t0, u0, v0 = frames[0]
-        p1, t1, u1, v1 = frames[-1]
-        r_cap = r * 0.65
-        rings.insert(0, [p0 - t0 * cap_taper + (u0 * math.cos(k * math.tau / seg) + v0 * math.sin(k * math.tau / seg)) * r_cap for k in range(seg)])
-        rings.append([p1 + t1 * cap_taper + (u1 * math.cos(k * math.tau / seg) + v1 * math.sin(k * math.tau / seg)) * r_cap for k in range(seg)])
+        p0, t0_, u0, v0 = frames[0]
+        p1, t1_, u1, v1 = frames[-1]
+        rc = r * 0.65
+        rings.insert(0, [p0 - t0_ * cap_taper + (u0 * math.cos(k * math.tau / seg) + v0 * math.sin(k * math.tau / seg)) * rc for k in range(seg)])
+        rings.append([p1 + t1_ * cap_taper + (u1 * math.cos(k * math.tau / seg) + v1 * math.sin(k * math.tau / seg)) * rc for k in range(seg)])
     return _loft(rings)
-
-
-def _weld_seam(p0, p1, nrm, r=0.015, sink=0.010, phase=0.0, pitch=0.042):
-    """Continuous rippled 4-sided sculpted industrial weld bead from p0 to p1, deeply bedded into the skin."""
-    a, b = Vector(p0), Vector(p1)
-    ln = (b - a).length
-    if ln < 0.03 or r < 1e-4:
-        return [], []
-    steps = max(4, min(28, int(round(ln / pitch))))
-    pts = [a.lerp(b, i / steps) for i in range(steps + 1)]
-    n = Vector(nrm).normalized()
-    norms = [n] * len(pts)
-
-    def prof(i, frac, p, tang, side, n_o):
-        taper = 0.65 + 0.35 * math.sin(math.pi * max(0.05, min(0.95, frac)))
-        rip = 1.0 + 0.24 * math.sin(phase + i * 2.35)
-        w = r * 1.15 * taper * rip
-        h = r * 1.10 * taper * (0.92 + 0.26 * math.cos(phase + i * 2.35))
-        return [
-            p - side * w - n_o * sink,
-            p + side * w - n_o * sink,
-            p + side * (w * 0.55) + n_o * h,
-            p - side * (w * 0.55) + n_o * h,
-        ]
-
-    return _sweep_profile(pts, norms, prof, cap_taper=r * 0.35)
 
 
 class _Acc:
@@ -314,7 +281,7 @@ class _Acc:
         bf.extend(tuple(x + o for x in q) for q in F)
 
 
-# --------------------------------------------------------------------------------------------- scene surface & obstacle map
+# --------------------------------------------------------------------------------------------- scene & zero-clash gate
 def _build_bvh(objs):
     verts, faces = [], []
     for o in objs:
@@ -327,1072 +294,921 @@ def _build_bvh(objs):
     return BVHTree.FromPolygons(verts, faces) if faces else None
 
 
-def _obj_aabb_bvh(o):
-    if o.type != 'MESH' or not len(o.data.polygons):
-        return None
-    mw = o.matrix_world
-    verts = [mw @ v.co for v in o.data.vertices]
-    faces = [tuple(p.vertices) for p in o.data.polygons]
+def _pieces_bvh_aabb(pieces):
+    verts, faces = [], []
+    for _, (V, F) in pieces:
+        if not V or not F:
+            continue
+        off = len(verts)
+        verts.extend(Vector(v) for v in V)
+        faces.extend(tuple(off + i for i in f) for f in F)
     if not verts or not faces:
-        return None
+        return None, None, None, verts
     lo = Vector((min(v.x for v in verts), min(v.y for v in verts), min(v.z for v in verts)))
     hi = Vector((max(v.x for v in verts), max(v.y for v in verts), max(v.z for v in verts)))
-    return lo, hi, BVHTree.FromPolygons(verts, faces)
+    return lo, hi, BVHTree.FromPolygons(verts, faces), verts
 
 
-def _collect_scene_geometry(K):
-    import bpy
-    hull_objs = []
-    mass_objs = []
-    part_obs = []  # (lo, hi, bvh, pad)
-    turret_cyls = []  # (cx, cy, z_lo, z_hi, radius)
+def _aabb_overlap(lo_a, hi_a, lo_b, hi_b, pad=0.0):
+    return not (
+        lo_a.x > hi_b.x + pad or lo_b.x > hi_a.x + pad
+        or lo_a.y > hi_b.y + pad or lo_b.y > hi_a.y + pad
+        or lo_a.z > hi_b.z + pad or lo_b.z > hi_a.z + pad
+    )
 
-    for o in K.coll.objects:
-        if o.type != 'MESH' or not len(o.data.polygons):
-            continue
-        if o.name.startswith('hull_fs_'):
-            continue
-        if o.get('inside'):
-            continue
-        role = o.get('role', 'hull')
-        grp = o.get('grp', 'hull')
-        if role == 'hull' and grp == 'hull':
-            if o.name.startswith('hull_slits_'):
-                entry = _obj_aabb_bvh(o)
-                if entry is not None:
-                    part_obs.append((*entry, 0.045))
+
+class _Scene:
+    def __init__(self, K):
+        mass_objs = []
+        plate_objs = []
+        part_objs = []
+        turret_cyls = []
+
+        for o in K.coll.objects:
+            if o.type != 'MESH' or not len(o.data.polygons) or o.name.startswith('hull_fs_'):
+                continue
+            if o.get('mass'):
+                mass_objs.append(o)
+            elif o.get('grp') == 'hull':
+                # All patchwork plates, rivets, trophy slabs, and salvaged slits are strict keep-out obstacles!
+                plate_objs.append(o)
             else:
-                hull_objs.append(o)
-                if o.get('mass'):
-                    mass_objs.append(o)
-        else:
-            entry = _obj_aabb_bvh(o)
-            if entry is not None:
-                pk = o.get('part_kind', '')
-                pad = 0.075 if pk in ('thruster', 'engine', 'gun', 'launcher', 'bow_launcher', 'dish', 'antenna') else 0.055
-                part_obs.append((*entry, pad))
+                part_objs.append(o)
 
-    # Build explicit turret sweep clearance cylinders so dorsal trim never pins or clips a turning turret!
-    for o in K.coll.objects:
-        if o.type == 'EMPTY' and o.get('turret'):
-            piv = o.matrix_world.translation
-            max_r = 0.42
-            z_lo, z_hi = piv.z - 0.02, piv.z + 0.50
-            for ch in o.children_recursive:
-                if ch.type == 'MESH' and len(ch.data.vertices):
-                    mw = ch.matrix_world
-                    for v in ch.data.vertices:
-                        w = mw @ v.co
-                        max_r = max(max_r, math.hypot(w.x - piv.x, w.y - piv.y))
-                        z_lo = min(z_lo, w.z - 0.03)
-                        z_hi = max(z_hi, w.z + 0.10)
-            turret_cyls.append((piv.x, piv.y, z_lo, z_hi, max_r + 0.06))
+        # Turret sweep cylinders so no trim ever intrudes into gun turn volumes
+        by_gun = {}
+        for o in part_objs:
+            if o.get('part_kind') == 'gun':
+                fid = o.name.split('_')[0]
+                by_gun.setdefault(fid, []).append(o)
+        for olist in by_gun.values():
+            piv = next((o for o in olist if '_mount_' in o.name), olist[0])
+            pws = [piv.matrix_world @ Vector(c) for c in piv.bound_box]
+            cx = 0.5 * (min(v.x for v in pws) + max(v.x for v in pws))
+            cy = 0.5 * (min(v.y for v in pws) + max(v.y for v in pws))
+            turn = [o for o in olist if '_turn_' in o.name]
+            if turn:
+                tws = [o.matrix_world @ Vector(c) for o in turn for c in o.bound_box]
+                r = max(math.hypot(v.x - cx, v.y - cy) for v in tws) + 0.14
+                z_lo = min(v.z for v in tws) - 0.06
+                z_hi = max(v.z for v in tws) + 0.25
+                turret_cyls.append((cx, cy, z_lo, z_hi, r))
 
-    # Build explicit thruster exhaust cones and tight dish/antenna columns (hatches/vents/lamps/slits use exact part_obs BVH)
-    exit_boxes = []
-    for f in getattr(K, 'features', []):
-        fk = f.get('kind', '')
-        p = Vector(f['pos'])
-        if fk == 'thruster':
-            s = 1.0 if p.y >= 0 else -1.0
-            lo = Vector((p.x - 0.30, min(p.y - 0.14, p.y + s * 1.10), p.z - 0.28))
-            hi = Vector((p.x + 0.30, max(p.y + 0.14, p.y + s * 1.10), p.z + 0.28))
-            exit_boxes.append((lo, hi))
-        elif fk == 'dish':
-            lo = p - Vector((0.30, 0.30, 0.08))
-            hi = p + Vector((0.30, 0.30, 0.85))
-            exit_boxes.append((lo, hi))
-        elif fk == 'antenna':
-            lo = p - Vector((0.26, 0.26, 0.06))
-            hi = p + Vector((0.26, 0.26, 1.05))
-            exit_boxes.append((lo, hi))
+        # Firing, launch, and exhaust corridors
+        exit_boxes = []
+        for fd in K.fitdata:
+            for ap in fd.get('apertures', ()):
+                p = Vector(ap['pos'])
+                d = Vector(ap['dir']).normalized()
+                r = ap.get('r', 0.10) + 0.09
+                exit_boxes.append((p, d, r, min(ap.get('length', 2.0), 2.5)))
+            for ex in fd.get('exhausts', ()):
+                p = Vector(ex['pos'])
+                d = Vector(ex['dir']).normalized()
+                r = ex.get('r', 0.22) + 0.14
+                exit_boxes.append((p, d, r, min(ex.get('length', 2.2), 2.5)))
 
-    skin_bvh = _build_bvh(hull_objs)
-    mass_bvh = _build_bvh(mass_objs) or skin_bvh
-    all_pts = [o.matrix_world @ Vector(c) for o in hull_objs for c in o.bound_box]
-    lo = Vector([min(v[i] for v in all_pts) for i in range(3)])
-    hi = Vector([max(v[i] for v in all_pts) for i in range(3)])
-    return skin_bvh, mass_bvh, part_obs, turret_cyls, exit_boxes, lo, hi
+        self.K = K
+        self.mass_objs = mass_objs
+        self.mass_bvh = _build_bvh(mass_objs)
+        self.plate_bvh = _build_bvh(plate_objs)
+        self.part_bvh = _build_bvh(part_objs)
+        self.turret_cyls = turret_cyls
+        self.exit_boxes = exit_boxes
+        self.points = [Vector(p['pos']) for p in K.points if p['kind'] in ('breach', 'rcs', 'board')]
+        self.placed_obs = []  # list of (lo, hi, bvh) for committed trim islands
 
+    def in_turret_or_exit(self, p, pad=0.0):
+        for cx, cy, zlo, zhi, r in self.turret_cyls:
+            if zlo - pad <= p.z <= zhi + pad and math.hypot(p.x - cx, p.y - cy) <= r + pad:
+                return True
+        for orig, d, r, ln in self.exit_boxes:
+            rel = p - orig
+            t = rel.dot(d)
+            if -0.04 <= t <= ln:
+                perp = (rel - d * t).length
+                if perp <= r + pad:
+                    return True
+        return False
 
-# --------------------------------------------------------------------------------------------- family 1: riveted collar straps
-def _add_tension_buckle(acc, c, n, u_along, v_across, strap_w, strap_h):
-    """Chunky industrial turnbuckle / ratcheting tension clasp bolted onto a girth collar strap."""
-    # u_along runs along the strap tangent; v_across runs fore/aft along ship X
-    bh = strap_w * 0.96
-    bw = strap_w * 1.12
-    # Heavy forged iron tension base housing sunk deeply into the strap & hull
-    acc.add('steel', _bevel_box(c, n, u_along, v_across, bw, bh, -0.025, strap_h + 0.022, bev_u=0.014, bev_v=0.014))
-    # Twin stepped scorched-brass outer clamping yokes flanking the center tension recess
-    for sgn in (-1.0, 1.0):
-        acc.add('brass_strap', _bevel_box(
-            c + u_along * (sgn * bw * 0.28), n, u_along, v_across,
-            bw * 0.34, bh * 1.14, strap_h * 0.20, strap_h + 0.036, bev_u=0.008, bev_v=0.010,
-        ))
-    # Dark recessed tension channel between the yokes
-    acc.add('dark', _bevel_box(c, n, u_along, v_across, bw * 0.24, bh * 0.72, strap_h * 0.35, strap_h + 0.018))
-    # Forged steel tension turnbuckle screw bridging the two brass yokes + hex end lock-nuts
-    pin_c = c + n * (strap_h + 0.024)
-    for dy in (-bh * 0.24, bh * 0.24):
-        pa = pin_c + v_across * dy - u_along * (bw * 0.56)
-        pb = pin_c + v_across * dy + u_along * (bw * 0.56)
-        acc.add('iron_weld', _tube_polyline([pa, pb], 0.011, seg=6, cap_taper=0.004))
-        for sgn in (-1.0, 1.0):
-            acc.add('iron_weld', _hex_bolt(
-                pin_c + v_across * dy + u_along * (sgn * bw * 0.54),
-                u_along * sgn, 0.016, 0.014, sink=0.012,
-            ))
-    # Four corner tie-down hex bolts locking the iron base onto the strap
-    for su in (-1.0, 1.0):
-        for sv in (-1.0, 1.0):
-            bp = c + u_along * (su * bw * 0.38) + v_across * (sv * bh * 0.36) + n * (strap_h + 0.020)
-            acc.add('iron_weld', _hex_bolt(bp, n, 0.013, 0.013, sink=0.014))
+    def near_point(self, p, clear_r):
+        return any((p - q).length < clear_r for q in self.points)
 
+    def dist_plate(self, p):
+        if self.plate_bvh is None:
+            return 999.0
+        _, _, _, d = self.plate_bvh.find_nearest(p)
+        return d
 
-def _build_collars(acc, skin_bvh, mass_bvh, is_clear, plan, placed, counters):
-    """Build riveted scorched-brass & forged-iron girth collar straps with chunky tension buckles."""
-    collars = plan.get('collars', ())
-    if not collars:
-        return
-    n_angles = 128
-    r_scan = 4.2
-    for spec in collars:
-        x = float(spec['x'])
-        w = float(spec.get('width', 0.16))
-        z_min = float(spec.get('z_min', -0.44))
-        z_max = float(spec.get('z_max', 0.85))
-        z_mid = float(spec.get('z_mid', 0.05))
-        want_top = bool(spec.get('top', True))
-        want_flanks = bool(spec.get('flanks', True))
-        want_buckles = bool(spec.get('buckles', True))
-        max_step = float(spec.get('max_step', 0.22))
-        y_lim = spec.get('y_abs_min', 0.0)
-        x_offsets = (-w * 0.48, 0.0, w * 0.48)
+    def dist_part(self, p):
+        if self.part_bvh is None:
+            return 999.0
+        _, _, _, d = self.part_bvh.find_nearest(p)
+        return d
 
-        samples = []  # list of (ok, p_out, p_in_min_r, nrm, angle)
-        for i in range(n_angles):
-            ang = i * math.tau / n_angles
-            ca, sa = math.cos(ang), math.sin(ang)
-            rdir = Vector((0.0, ca, sa))
-            ray_d = -rdir
-            hits_r = []
-            best_n = None
-            best_p = None
-            center = Vector((x, 0.0, z_mid))
-            for dx in x_offsets:
-                org = Vector((x + dx, r_scan * ca, z_mid + r_scan * sa))
-                loc, nrm, _, _ = skin_bvh.ray_cast(org, ray_d, r_scan + 1.5)
-                if loc is None:
-                    continue
-                rad = (loc - Vector((x + dx, 0.0, z_mid))).dot(rdir)
-                if rad < 0.10:
-                    continue
-                hits_r.append((rad, loc, nrm.normalized()))
-                if dx == 0.0:
-                    best_p = loc
-                    best_n = nrm.normalized()
-            if len(hits_r) < 3 or best_p is None:
-                samples.append((False, None, None, None, ang))
+    def dist_placed(self, p):
+        best = 999.0
+        for lo, hi, bvh in self.placed_obs:
+            # Quick AABB lower bound
+            dx = max(lo.x - p.x, 0.0, p.x - hi.x)
+            dy = max(lo.y - p.y, 0.0, p.y - hi.y)
+            dz = max(lo.z - p.z, 0.0, p.z - hi.z)
+            if math.sqrt(dx * dx + dy * dy + dz * dz) >= best:
                 continue
-            r_max = max(h[0] for h in hits_r)
-            r_min = min(h[0] for h in hits_r)
-            # Drop abrupt overhang drops where the hull widens/narrows steeply across strap width
-            if (r_max - r_min) > 0.26:
-                samples.append((False, None, None, None, ang))
-                continue
-            p_out = center + rdir * r_max
-            # Also check mass surface so base sink reaches solid hull even over gaps between plates
-            mloc, mnrm, _, _ = mass_bvh.ray_cast(Vector((x, r_scan * ca, z_mid + r_scan * sa)), ray_d, r_scan + 1.5)
-            r_mass = (mloc - center).dot(rdir) if mloc is not None else r_min
-            # Filter requested zones
-            ok = (z_min <= p_out.z <= z_max) and (abs(p_out.y) >= y_lim or p_out.z > 0.25)
-            if not want_top and best_n.z > 0.72:
-                ok = False
-            if not want_flanks and abs(best_n.y) > 0.72 and best_n.z < 0.35:
-                ok = False
-            # Reject grazing normals (must face mostly outward in Y/Z plane, not fore/aft face)
-            if abs(best_n.x) > 0.55:
-                ok = False
-            if ok:
-                # Test clearance across the full width of the collar + proud height
-                n_yz = Vector((0.0, best_n.y, best_n.z))
-                n_yz = n_yz.normalized() if n_yz.length > 0.2 else rdir
-                for dx in x_offsets:
-                    for lift in (0.015, 0.055):
-                        qp = Vector((x + dx, p_out.y, p_out.z)) + n_yz * lift
-                        if not is_clear(qp, 0.04):
-                            ok = False
-                            break
-                    if not ok:
-                        break
-            n_use = Vector((0.0, best_n.y, best_n.z))
-            n_use = n_use.normalized() if n_use.length > 0.25 else rdir
-            if n_use.dot(rdir) < 0.0:
-                n_use = -n_use
-            r_sink = min(r_min, r_mass) - 0.032
-            p_sink = center + rdir * max(0.05, r_sink)
-            samples.append((ok, p_out, p_sink, n_use, ang))
+            _, _, _, d = bvh.find_nearest(p)
+            if d < best:
+                best = d
+        return best
 
-        # Extract maximal contiguous valid runs (handling wrap-around across angle 0)
-        valid_mask = [s[0] for s in samples]
-        if not any(valid_mask):
-            continue
-        # Find a False slot to break wrap-around cleanly (or 0 if all True)
-        start_at = 0
-        for idx in range(n_angles):
-            if not valid_mask[idx]:
-                start_at = idx
-                break
-        runs = []
-        cur = []
-        for step_i in range(n_angles):
-            idx = (start_at + step_i) % n_angles
-            ok, po, ps, nrm, ang = samples[idx]
-            if not ok:
-                if len(cur) >= 4:
-                    runs.append(cur)
-                cur = []
-                continue
-            if cur and ((po - cur[-1][0]).length > max_step or nrm.dot(cur[-1][2]) < 0.35):
-                if len(cur) >= 4:
-                    runs.append(cur)
-                cur = [(po, ps, nrm, ang)]
-            else:
-                cur.append((po, ps, nrm, ang))
-        if len(cur) >= 4:
-            runs.append(cur)
-
-        x_axis = Vector((1.0, 0.0, 0.0))
-        for run in runs:
-            pts_out = [r[0] for r in run]
-            pts_sink = [r[1] for r in run]
-            nrms = [r[2] for r in run]
-            arc = [0.0]
-            for a, b in zip(pts_out, pts_out[1:]):
-                arc.append(arc[-1] + (b - a).length)
-            run_len = arc[-1]
-            if run_len < 0.28:
-                continue
-
-            # Smoothed local normals along the run to prevent profile inversions at sharp corners
-            smooth_n = []
-            for i in range(len(nrms)):
-                acc_n = nrms[i].copy()
-                if i > 0:
-                    acc_n += nrms[i - 1] * 0.45
-                if i + 1 < len(nrms):
-                    acc_n += nrms[i + 1] * 0.45
-                smooth_n.append(acc_n.normalized())
-
-            # Layer 1: Wide stepped dark-iron base saddle sunk deeply into the hull mass
-            hw_iron = w * 0.52
-            h_iron = 0.030
-            iron_rings = []
-            for po, ps, nrm in zip(pts_out, pts_sink, smooth_n):
-                sink_d = max(0.036, (po - ps).dot(nrm))
-                p_base = po - nrm * sink_d
-                iron_rings.append([
-                    p_base - x_axis * hw_iron,
-                    po - x_axis * hw_iron + nrm * (h_iron * 0.55),
-                    po - x_axis * (hw_iron * 0.84) + nrm * h_iron,
-                    po + x_axis * (hw_iron * 0.84) + nrm * h_iron,
-                    po + x_axis * hw_iron + nrm * (h_iron * 0.55),
-                    p_base + x_axis * hw_iron,
-                ])
-            acc.add('iron', _loft(iron_rings))
-
-            # Layer 2: Bold raised chamfered scorched-brass outer cinch strap seated solidly in the iron saddle
-            hw_brass = w * 0.34
-            h_brass = 0.052
-            brass_rings = []
-            for po, nrm in zip(pts_out, smooth_n):
-                brass_rings.append([
-                    po - x_axis * hw_brass + nrm * (h_iron * 0.28),
-                    po - x_axis * hw_brass + nrm * (h_brass * 0.70),
-                    po - x_axis * (hw_brass * 0.78) + nrm * h_brass,
-                    po + x_axis * (hw_brass * 0.78) + nrm * h_brass,
-                    po + x_axis * hw_brass + nrm * (h_brass * 0.70),
-                    po + x_axis * hw_brass + nrm * (h_iron * 0.28),
-                ])
-            acc.add('brass_strap', _loft(brass_rings))
-
-            # Layer 3: Heavy bolted forged-steel terminal anchor shoes at both ends of the run
-            for end_idx, end_dir_idx in ((0, 1), (-1, -2)):
-                pe = pts_out[end_idx]
-                ne = smooth_n[end_idx]
-                te = (pts_out[end_dir_idx] - pe).normalized()
-                te = (te - ne * te.dot(ne)).normalized()
-                acc.add('steel', _bevel_box(
-                    pe + te * 0.025, ne, te, x_axis,
-                    0.10, w * 1.18, -0.028, h_brass + 0.010, bev_u=0.014, bev_v=0.014,
-                ))
-                for sx in (-1.0, 1.0):
-                    acc.add('iron_weld', _hex_bolt(
-                        pe + te * 0.030 + x_axis * (sx * w * 0.38) + ne * (h_brass + 0.008),
-                        ne, 0.014, 0.014, sink=0.018,
-                    ))
-                    counters['bolts'] += 1
-
-            # Layer 4: Raised 3D forged hex-bolt rows along the strap (staggered pairs)
-            bolt_pitch = 0.16
-            n_bolts = max(2, int(run_len / bolt_pitch))
-            buckle_arc_spots = []
-            for k in range(1, n_bolts):
-                s_target = run_len * k / n_bolts
-                # Interpolate along run
-                idx_s = 0
-                while idx_s + 1 < len(arc) and arc[idx_s + 1] < s_target:
-                    idx_s += 1
-                seg_l = max(arc[idx_s + 1] - arc[idx_s], 1e-6)
-                tf = max(0.0, min(1.0, (s_target - arc[idx_s]) / seg_l))
-                bp = pts_out[idx_s].lerp(pts_out[idx_s + 1], tf)
-                bn = smooth_n[idx_s].lerp(smooth_n[idx_s + 1], tf).normalized()
-                # Check if this is a prime buckle spot (upper flank shoulder or mid-flank)
-                bt = (pts_out[min(len(pts_out) - 1, idx_s + 1)] - pts_out[max(0, idx_s)]).normalized()
-                bt = (bt - bn * bt.dot(bn)).normalized()
-                if want_buckles and 0.18 * run_len <= s_target <= 0.82 * run_len:
-                    if not buckle_arc_spots or all(abs(s_target - bs) > 0.72 for bs in buckle_arc_spots):
-                        if (abs(bn.y) > 0.55 and -0.25 < bp.z < 0.55) or (bn.z > 0.65 and abs(bp.y) > 0.45):
-                            if is_clear(bp + bn * 0.05, 0.15):
-                                _add_tension_buckle(acc, bp, bn, bt, x_axis, w, h_brass)
-                                buckle_arc_spots.append(s_target)
-                                counters['buckles'] += 1
-                                placed.append((bp, 0.18))
-                                continue
-                # Twin flanking bolts on the dark-iron saddle shoulders + center cinch bolt on brass strap
-                for sx in (-1.0, 1.0):
-                    acc.add('iron_weld', _hex_bolt(
-                        bp + x_axis * (sx * hw_iron * 0.80) + bn * h_iron,
-                        bn, 0.012, 0.013, sink=0.016,
-                    ))
-                    counters['bolts'] += 1
-                if k % 2 == 0:
-                    acc.add('iron_weld', _hex_bolt(
-                        bp + bn * h_brass, bn, 0.013, 0.013, sink=0.016,
-                    ))
-                    counters['bolts'] += 1
-                placed.append((bp, w * 0.65))
-            counters['collars'] += 1
-
-
-# --------------------------------------------------------------------------------------------- family 2: bolted armor lips & welds
-def _add_bolted_armor_strip(acc, c, n, u, v, w, h, t, sink, mat_plate, lip_mat, rng, counters, lift=0.0):
-    """Sculpted overlapping bolted salvage armor strip with beveled edge lip, corner hex bolts, and continuous weld seam."""
-    top = lift + t
-    # Main chunky beveled salvage plate seated cleanly from -sink up to lift + t
-    acc.add(mat_plate, _bevel_box(c, n, u, v, w, h, -sink, top, bev_u=t * 0.45, bev_v=t * 0.45, shoulder=0.62))
-    # Proud beveled reinforcing edge lip along the leading (+v or -v) rim
-    lip_side = 1.0 if rng.random() < 0.72 else -1.0
-    lip_h = max(0.036, h * 0.24)
-    lip_c = c + v * (lip_side * (h * 0.50 - lip_h * 0.46))
-    acc.add(lip_mat, _bevel_box(
-        lip_c, n, u, v, w * 0.94, lip_h, lift + t * 0.25, top + 0.016,
-        bev_u=0.012, bev_v=0.010, shoulder=0.60,
-    ))
-    # Chunky 3D forged hex corner & mid-edge bolts with raised heads
-    bx = w * 0.50 - max(0.034, w * 0.10)
-    by = h * 0.50 - max(0.028, h * 0.16)
-    bolt_coords = [(-bx, -by), (bx, -by), (bx, by), (-bx, by)]
-    if w >= 0.46:
-        bolt_coords += [(0.0, -by), (0.0, by)]
-    for du, dv in bolt_coords:
-        on_lip = (lip_side * dv > (h * 0.50 - lip_h))
-        bz = (top + 0.015) if on_lip else top
-        acc.add('iron_weld', _hex_bolt(c + u * du + v * dv + n * bz, n, 0.015, 0.016, sink=0.018))
-        counters['bolts'] += 1
-    # Continuous sculpted rippled weld-bead seams along 3 perimeter edges where the plate meets the hull skin
-    c00 = c - u * (w * 0.505) - v * (h * 0.505)
-    c10 = c + u * (w * 0.505) - v * (h * 0.505)
-    c11 = c + u * (w * 0.505) + v * (h * 0.505)
-    c01 = c - u * (w * 0.505) + v * (h * 0.505)
-    edges = [(c00, c10), (c10, c11), (c11, c01), (c01, c00)]
-    rng.shuffle(edges)
-    for ea, eb in edges[:3]:
-        acc.add('iron_weld', _weld_seam(
-            ea + n * (lift + t * 0.20), eb + n * (lift + t * 0.20), n,
-            r=REPAIR['bead'], sink=sink + lift + 0.010, phase=rng.uniform(0.0, 6.28),
-        ))
-        counters['welds'] += 1
-
-
-def _build_armor_lips(acc, skin_bvh, is_clear, open_spot, candidates_side, candidates_top, plan, placed, rng, counters):
-    """Place bold overlapping bolted armor strips with proud beveled lips and continuous sculpted weld seams."""
-    target = int(plan.get('repairs', REPAIR['most']))
-    lip_spots = list(plan.get('lip_spots', ()))
-    n_rep = 0
-    own_placed = []
-
-    def try_place(loc, nrm, w, h, t, tilt_deg, mat_p, lip_m, strict_spacing):
-        nonlocal n_rep
-        n, u, v = _frame(nrm, dorsal=(abs(nrm.z) < 0.7))
-        ang = math.radians(tilt_deg)
-        u, v = u * math.cos(ang) + v * math.sin(ang), v * math.cos(ang) - u * math.sin(ang)
-        rad = min(w, h) * 0.45
-        if strict_spacing and any((loc - oc).length < REPAIR['spacing'] for oc in own_placed):
+    def sample_clear(self, p, plate_r=0.036, part_r=0.055, self_r=0.020, point_r=CLEAR_POINTS_RAIL):
+        if self.in_turret_or_exit(p, pad=0.04):
             return False
-        if any((loc - pc).length < pr + rad + 0.02 for pc, pr in placed):
+        if point_r > 0.0 and self.near_point(p, point_r):
             return False
-        if not is_clear(loc + n * 0.04, rad, half_u=w * 0.50, half_v=h * 0.50, u=u, v=v):
+        if self.dist_plate(p) < plate_r:
             return False
-        ok_spot, lo_off, hi_off = open_spot(loc, n, u, v, w + 0.03, h + 0.03, max_step=0.095)
-        if not ok_spot:
+        if self.dist_part(p) < part_r:
             return False
-        sink = max(0.030, -lo_off + 0.026)
-        lift = max(0.0, hi_off)
-        _add_bolted_armor_strip(acc, loc, n, u, v, w, h, t, sink, mat_p, lip_m, rng, counters, lift=lift)
-        placed.append((loc, max(w, h) * 0.44))
-        own_placed.append(loc)
-        n_rep += 1
+        if self_r > 0.0 and self.dist_placed(p) < self_r:
+            return False
         return True
 
-    # Curated hero seam locations first (raycast-fitted to actual hull skin)
-    for sp in lip_spots:
-        if n_rep >= target:
-            break
-        origin = Vector(sp['origin'])
-        rdir = Vector(sp['dir']).normalized()
-        loc, nrm, _, _ = skin_bvh.ray_cast(origin, rdir, 6.0)
-        if loc is None:
-            continue
-        w = float(sp.get('w', rng.uniform(*REPAIR['w'])))
-        h = float(sp.get('h', rng.uniform(*REPAIR['h'])))
-        t = float(sp.get('t', rng.uniform(*REPAIR['t'])))
-        tilt = float(sp.get('tilt', rng.uniform(-7.0, 7.0)))
-        mat_p = sp.get('mat', rng.choice(REPAIR['mats']))
-        lip_m = sp.get('lip', 'brass_strap' if rng.random() < 0.55 else 'iron_edge')
-        try_place(loc, nrm.normalized(), w, h, t, tilt, mat_p, lip_m, strict_spacing=False)
+    def accept_unit(self, acc, pieces, pad_plate=0.006, pad_part=0.012, pad_self=0.005):
+        """Strict 4-way zero-interpenetration gate before committing any trim unit."""
+        lo, hi, bvh, verts = _pieces_bvh_aabb(pieces)
+        if bvh is None or not verts:
+            return False
+        # Gate 1: finite coordinates
+        for v in verts:
+            if not (math.isfinite(v.x) and math.isfinite(v.y) and math.isfinite(v.z)):
+                return False
+        # Gate 2: solidly seated into a base structural hull mass (DRESS=0)
+        if self.mass_bvh is None or not bvh.overlap(self.mass_bvh):
+            return False
+        # Gate 3: ZERO BVH overlap with ALL patchwork plates/rivets/trophy slabs/slits AND ALL non-hull parts
+        if self.plate_bvh is not None and bvh.overlap(self.plate_bvh):
+            return False
+        if self.part_bvh is not None and bvh.overlap(self.part_bvh):
+            return False
+        # Gate 4: ZERO BVH overlap with any previously committed V2 trim unit
+        for plo, phi, pbvh in self.placed_obs:
+            if _aabb_overlap(lo, hi, plo, phi, pad=pad_self) and bvh.overlap(pbvh):
+                return False
+        # Vertex proximity checks against plates, parts, turret sweeps, and firing/exhaust corridors
+        step = max(1, len(verts) // 96)
+        for v in verts[::step]:
+            if self.in_turret_or_exit(v, pad=0.015):
+                return False
+            if pad_plate > 0.0 and self.plate_bvh is not None:
+                # Only require plate gap for vertices outside the hull mass (embedded base vertices sit inside hull skin)
+                hit_m, n_m, _, d_m = self.mass_bvh.find_nearest(v)
+                outward = (v - hit_m).dot(n_m) > -0.002 if hit_m is not None else True
+                if outward and self.dist_plate(v) < pad_plate:
+                    return False
+            if pad_part > 0.0 and self.part_bvh is not None:
+                if self.dist_part(v) < pad_part:
+                    return False
+        # Commit all sub-meshes to accumulator & register dynamic obstacle BVH
+        for mat, vf in pieces:
+            acc.add(mat, vf)
+        self.placed_obs.append((lo, hi, bvh))
+        return True
 
-    # Procedural flanking & deck bolted armor strips to fill remaining quota
-    for c, n in candidates_side + candidates_top:
-        if n_rep >= target:
-            break
-        w = rng.uniform(*REPAIR['w'])
-        h = rng.uniform(*REPAIR['h'])
-        t = rng.uniform(*REPAIR['t'])
-        tilt = rng.uniform(-9.0, 9.0)
-        mat_p = rng.choice(REPAIR['mats'])
-        lip_m = 'brass_strap' if rng.random() < 0.45 else 'iron_edge'
-        try_place(c, n, w, h, t, tilt, mat_p, lip_m, strict_spacing=True)
+    def ray_mass_flat(self, origin, direction, half_u, half_v, max_step=0.014, prefer_u=None, dorsal=False):
+        """Cast onto base structural mass_bvh and verify the entire local footprint lies cleanly on a flat plane."""
+        if self.mass_bvh is None:
+            return None
+        d = Vector(direction).normalized()
+        hit, nrm, _, _ = self.mass_bvh.ray_cast(Vector(origin), d, 6.0)
+        if hit is None:
+            return None
+        n, u, v = _frame(nrm, prefer_u=prefer_u, dorsal=dorsal)
+        # Verify 5 footprint corners hit mass_bvh at nearly identical plane depth and matching normal
+        for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1), (0, 0)):
+            probe = hit + u * (su * half_u) + v * (sv * half_v) + n * 0.14
+            hp, np_, _, _ = self.mass_bvh.ray_cast(probe, -n, 0.30)
+            if hp is None:
+                return None
+            if abs((hp - hit).dot(n)) > max_step:
+                return None
+            if np_.dot(n) < 0.94:
+                return None
+        return hit, n, u, v
 
-    counters['repairs'] = n_rep
 
+# --------------------------------------------------------------------------------------------- Family 1: Shaped Chine Rails
+def _build_rail_run_pieces(pts, norms, cfg, bolts_counter):
+    """Build crisp beveled heavy steel angle-iron rail + scorched-bronze crown + bolted chamfered end-shoes."""
+    pieces = []
+    hw = cfg.get('half_w', 0.032)
+    h_base = cfg.get('h_base', 0.026)
+    h_crown = cfg.get('h_crown', 0.012)
+    sink = cfg.get('sink', 0.024)
+    mat_base = cfg.get('mat_base', 'steel')
+    mat_crown = cfg.get('mat_crown', 'brass_strap')
+    mat_shoe = cfg.get('mat_shoe', 'iron_edge')
+    bolt_pitch = cfg.get('bolt_pitch', 0.34)
+    clip_pitch = cfg.get('clip_pitch', 0.80)
+    clip_xs = cfg.get('clip_xs', None)
 
-def _build_scrapes(acc, skin_bvh, is_clear, plan, rng, counters):
-    """Bold beveled bare-iron wear-strips along major hull/spade/spine/stern chamfers with riveted brass hold-down clips."""
-    edges = list(plan.get('edges', ()))
-    target = int(plan.get('scrapes', SCRAPE['most']))
-    n_scr = 0
-    for _ in range(220):
-        if n_scr >= target or not edges:
-            break
-        x0, x1, at = rng.choice(edges)
-        ln = rng.uniform(*SCRAPE['run'])
-        if x1 - x0 < 0.35:
-            continue
-        xs = rng.uniform(x0, max(x0, x1 - ln))
-        run, prev = [], None
-        x = xs
-        while x <= min(x1, xs + ln):
-            p, n = at(x)
-            p, n = Vector(p), Vector(n).normalized()
-            loc, nrm, _, _ = skin_bvh.ray_cast(p + n * 1.2, -n, 3.0)
-            if loc is None or (prev is not None and abs((loc - prev).dot(n)) > SCRAPE['jump']):
-                break
-            if not is_clear(loc + n * 0.02, 0.07):
-                break
-            run.append((loc.copy(), n))
-            prev = loc
-            x += SCRAPE['step']
-        if len(run) < 5:
-            continue
-        w = rng.uniform(*SCRAPE['w'])
-        t_h = SCRAPE['t']
-        pts = [q for q, _ in run]
-        nrms = [n for _, n in run]
+    # 1. Crisp 6-point chamfered heavy angle-iron base carrier
+    def prof_base(_i, _f, p, _t, s, n):
+        return [
+            p - s * hw - n * sink,
+            p + s * hw - n * sink,
+            p + s * hw + n * (h_base * 0.56),
+            p + s * (hw * 0.72) + n * h_base,
+            p - s * (hw * 0.72) + n * h_base,
+            p - s * hw + n * (h_base * 0.56),
+        ]
 
-        def prof(i, frac, p, tang, side, n_o):
-            ww = w * (0.65 + 0.35 * math.sin(math.pi * max(0.05, min(0.95, frac))))
+    pieces.append((mat_base, _sweep_profile(pts, norms, prof_base, cap_taper=0.016)))
+
+    # 2. Recessed-width scorched-bronze beveled wear fillet centered along the rail crown
+    if h_crown > 1e-4 and mat_crown:
+        cw = hw * 0.44
+        c_top = h_base + h_crown
+
+        def prof_crown(_i, _f, p, _t, s, n):
             return [
-                p - side * (ww * 0.55) - n_o * 0.022,
-                p - side * (ww * 0.50) + n_o * (t_h * 0.55),
-                p - side * (ww * 0.32) + n_o * t_h,
-                p + side * (ww * 0.32) + n_o * t_h,
-                p + side * (ww * 0.50) + n_o * (t_h * 0.55),
-                p + side * (ww * 0.55) - n_o * 0.022,
+                p - s * cw + n * (h_base - 0.006),
+                p + s * cw + n * (h_base - 0.006),
+                p + s * (cw * 0.62) + n * c_top,
+                p - s * (cw * 0.62) + n * c_top,
             ]
 
-        acc.add('iron_edge', _sweep_profile(pts, nrms, prof, cap_taper=0.015))
-        # Riveted brass clamp clips near both ends of the wear-strip
-        for ci in (1, len(run) - 2):
-            qp, qn = run[ci]
-            qt = (run[min(len(run) - 1, ci + 1)][0] - run[max(0, ci - 1)][0]).normalized()
-            qs = qn.cross(qt).normalized()
-            acc.add('brass_strap', _bevel_box(qp, qn, qt, qs, 0.075, w * 1.38, -0.020, t_h + 0.012, bev_u=0.008, bev_v=0.008))
-            acc.add('iron_weld', _hex_bolt(qp + qn * (t_h + 0.010), qn, 0.011, 0.012, sink=0.014))
-            counters['bolts'] += 1
-        n_scr += 1
-    counters['scrapes'] = n_scr
+        pieces.append((mat_crown, _sweep_profile(pts, norms, prof_crown, cap_taper=0.012)))
+
+    # Arc-length parameterization for chamfered end-shoes, saddle clips, and hex bolts
+    arc = [0.0]
+    for i in range(len(pts) - 1):
+        arc.append(arc[-1] + (pts[i + 1] - pts[i]).length)
+    total = arc[-1]
+
+    def interp(s_val):
+        s_val = max(0.0, min(total, s_val))
+        for i in range(len(arc) - 1):
+            if arc[i + 1] >= s_val - 1e-6:
+                seg_l = max(arc[i + 1] - arc[i], 1e-6)
+                f = (s_val - arc[i]) / seg_l
+                p = pts[i].lerp(pts[i + 1], f)
+                n = norms[i].lerp(norms[i + 1], f).normalized()
+                t = (pts[i + 1] - pts[i]).normalized()
+                return p, n, t
+        t = (pts[-1] - pts[-2]).normalized()
+        return pts[-1], norms[-1], t
+
+    def add_clamp_shoe(s_pos, shoe_len, is_end=False):
+        p, n, t = interp(s_pos)
+        sd = n.cross(t)
+        if sd.length < 1e-4:
+            return
+        sd.normalize()
+        n_o = t.cross(sd).normalized()
+        if n_o.dot(n) < 0.0:
+            sd = -sd
+            n_o = -n_o
+        sh_w = hw * 2.0 + (0.014 if is_end else 0.012)
+        sh_h = h_base + h_crown + (0.008 if is_end else 0.007)
+        pieces.append((
+            mat_shoe,
+            _bevel_box(p, n_o, t, sd, shoe_len, sh_w, -sink, sh_h, bev_u=shoe_len * 0.24, bev_v=0.008, shoulder=0.60),
+        ))
+        # Twin domed hex bolts seated crisply on the shoe ears
+        ear_off = hw * 0.72
+        for sg in (-1.0, 1.0):
+            bp = p + sd * (sg * ear_off) + n_o * (h_base + h_crown * 0.45)
+            pieces.append(('iron_weld', _hex_bolt(bp, n_o, 0.011, 0.010, sink=0.014)))
+            bolts_counter[0] += 1
+
+    # 3. Chamfered 3D bolted end-shoes at both terminations (Sunward #2910 framing discipline)
+    if total >= 0.14:
+        add_clamp_shoe(0.036, 0.068, is_end=True)
+        add_clamp_shoe(total - 0.036, 0.068, is_end=True)
+
+    # 4. Intermediate saddle clamp clips (at exact kink X stations or rhythmic spacing)
+    clip_s = []
+    if clip_xs:
+        for cx in clip_xs:
+            # Find nearest segment crossing cx
+            for i in range(len(pts) - 1):
+                x0, x1 = pts[i].x, pts[i + 1].x
+                if (x0 - cx) * (x1 - cx) <= 0.0 and abs(x1 - x0) > 1e-5:
+                    f = (cx - x0) / (x1 - x0)
+                    s_c = arc[i] + f * (arc[i + 1] - arc[i])
+                    if 0.18 < s_c < total - 0.18:
+                        clip_s.append(s_c)
+                    break
+    elif clip_pitch > 0.0 and total > clip_pitch * 1.1:
+        n_clips = max(1, int(round(total / clip_pitch)) - 1)
+        for k in range(1, n_clips + 1):
+            s_c = total * k / (n_clips + 1)
+            if 0.16 < s_c < total - 0.16:
+                clip_s.append(s_c)
+
+    for s_c in clip_s:
+        add_clamp_shoe(s_c, 0.064, is_end=False)
+
+    # 5. Crisp inline domed hex-bolt row along the bronze crown between shoes
+    if bolt_pitch > 0.0 and total > 0.24:
+        n_b = max(2, int(round((total - 0.18) / bolt_pitch)))
+        for k in range(n_b + 1):
+            s_b = 0.11 + (total - 0.22) * k / max(1, n_b)
+            if any(abs(s_b - sc) < 0.085 for sc in clip_s):
+                continue
+            p, n, _ = interp(s_b)
+            pieces.append(('iron_weld', _hex_bolt(p + n * (h_base + h_crown - 0.002), n, 0.0095, 0.009, sink=0.012)))
+            bolts_counter[0] += 1
+
+    return pieces
 
 
-# --------------------------------------------------------------------------------------------- family 3: hazard grab-rails & bumpers
-def _build_rails_and_bumpers(acc, skin_bvh, is_clear, plan, placed, counters):
-    """Heavy industrial roll-cage grab-rails, gusseted stanchions, and prow/flank ram-bumper brackets."""
-    rails = plan.get('rails', ())
-    for spec in rails:
-        p_start = Vector(spec['start'])
-        p_end = Vector(spec['end'])
-        rdir = Vector(spec['dir']).normalized()
-        kind = spec.get('kind', 'rail')  # 'bumper' | 'rail'
-        standoff = float(spec.get('standoff', 0.088 if kind == 'bumper' else 0.070))
-        bar_r = float(spec.get('bar_r', 0.026 if kind == 'bumper' else 0.021))
-        span = (p_end - p_start).length
-        if span < 0.30:
+def _place_chine_rails(S, acc, rails_cfg, report):
+    """Build continuous shaped angle-iron chine & gunwale framing rails, auto-split with chamfered end-caps."""
+    placed_runs = 0
+    bolts = [0]
+    for cfg in rails_cfg:
+        pts_in = cfg['points']
+        norms_in = cfg['normals']
+        if len(pts_in) < 2:
             continue
-        n_posts = max(2, int(round(span / float(spec.get('post_pitch', 0.50)))) + 1)
-        # Raycast each candidate stanchion onto actual hull skin
-        valid_posts = []
-        for i in range(n_posts):
-            f = i / (n_posts - 1)
-            probe = p_start.lerp(p_end, f)
-            loc, nrm, _, _ = skin_bvh.ray_cast(probe + rdir * 2.2, -rdir, 5.0)
-            if loc is None:
-                valid_posts.append(None)
-                continue
-            nrm = nrm.normalized()
-            bar_pt = loc + nrm * standoff
-            if not is_clear(loc + nrm * 0.02, 0.09) or not is_clear(bar_pt, 0.09):
-                valid_posts.append(None)
-                continue
-            valid_posts.append((loc.copy(), nrm.copy(), bar_pt))
+        # Resample densely along the mass bevel edge for tight obstacle splitting
+        step = cfg.get('step', 0.045)
+        raw_p, raw_n = [], []
+        for i in range(len(pts_in) - 1):
+            a, b = Vector(pts_in[i]), Vector(pts_in[i + 1])
+            na, nb = Vector(norms_in[i]).normalized(), Vector(norms_in[i + 1]).normalized()
+            seg_l = (b - a).length
+            n_sub = max(1, int(math.ceil(seg_l / step)))
+            for k in range(n_sub):
+                f = k / n_sub
+                raw_p.append(a.lerp(b, f))
+                raw_n.append(na.lerp(nb, f).normalized())
+        raw_p.append(Vector(pts_in[-1]))
+        raw_n.append(Vector(norms_in[-1]).normalized())
 
-        # Split into contiguous obstacle-free runs of >= 2 posts
-        runs = []
-        cur = []
-        for vp in valid_posts:
-            if vp is None:
-                if len(cur) >= 2:
-                    runs.append(cur)
-                cur = []
-            else:
-                if cur:
-                    mid = cur[-1][2].lerp(vp[2], 0.5)
-                    if not is_clear(mid, 0.08) or (vp[0] - cur[-1][0]).length > 0.95 or vp[1].dot(cur[-1][1]) < 0.45:
-                        if len(cur) >= 2:
-                            runs.append(cur)
-                        cur = [vp]
+        # Project every sample onto base structural mass_bvh and filter strictly clear across the full rail width
+        hw = cfg.get('half_w', 0.032)
+        h_tot = cfg.get('h_base', 0.026) + cfg.get('h_crown', 0.012)
+        plate_r = cfg.get('clear_plate', 0.010)
+        part_r = cfg.get('clear_part', 0.022)
+        self_r = cfg.get('clear_self', 0.010)
+        point_r = cfg.get('clear_point', CLEAR_POINTS_RAIL)
+        snap_mass = cfg.get('snap_mass', True)
+
+        # First snap all points to base mass_bvh
+        snapped = []
+        for p, n in zip(raw_p, raw_n):
+            if snap_mass and S.mass_bvh is not None:
+                hit, hn, _, _ = S.mass_bvh.ray_cast(p + n * 0.14, -n, 0.30)
+                if hit is None:
+                    nh, _, _, nd = S.mass_bvh.find_nearest(p)
+                    if nh is None or nd > 0.06:
+                        snapped.append(None)
                         continue
-                cur.append(vp)
-        if len(cur) >= 2:
-            runs.append(cur)
-
-        for run in runs:
-            if (run[-1][0] - run[0][0]).length < 0.30:
-                continue
-            # Build continuous bull-bar / roll-cage rail curving solidly into both end mounting pads
-            bar_pts = [run[0][0] - run[0][1] * 0.020]
-            for idx_p, (loc, nrm, bp) in enumerate(run):
-                if idx_p == 0:
-                    # Slight bevel elbow at start
-                    t_fwd = (run[1][2] - bp).normalized()
-                    bar_pts.append(bp + t_fwd * 0.03)
-                elif idx_p == len(run) - 1:
-                    t_back = (run[-2][2] - bp).normalized()
-                    bar_pts.append(bp + t_back * 0.03)
+                    snapped.append((nh, n))
                 else:
-                    bar_pts.append(bp)
-            bar_pts.append(run[-1][0] - run[-1][1] * 0.020)
-            bar_mat = 'iron_edge' if kind == 'bumper' else 'steel'
-            acc.add(bar_mat, _tube_polyline(bar_pts, bar_r, seg=8, cap_taper=0.006))
+                    n_use = n if hn.dot(n) < 0.70 else (n * 0.75 + hn * 0.25).normalized()
+                    snapped.append((hit, n_use))
+            else:
+                snapped.append((p, n))
 
-            # Optional second parallel lower guard bar on heavy ram-bumpers
-            if kind == 'bumper' and len(run) >= 2:
-                bar_pts_lo = []
-                for idx_p, (loc, nrm, bp) in enumerate(run):
-                    tang = (run[min(len(run) - 1, idx_p + 1)][0] - run[max(0, idx_p - 1)][0]).normalized()
-                    side = nrm.cross(tang).normalized()
-                    if side.z > 0.0:
-                        side = -side
-                    off_p = loc + nrm * (standoff * 0.62) + side * (bar_r * 2.15)
-                    if idx_p == 0:
-                        bar_pts_lo.append(loc + side * (bar_r * 2.0) - nrm * 0.022)
-                    bar_pts_lo.append(off_p)
-                    if idx_p == len(run) - 1:
-                        bar_pts_lo.append(loc + side * (bar_r * 2.0) - nrm * 0.022)
-                acc.add('steel', _tube_polyline(bar_pts_lo, bar_r * 0.78, seg=6, cap_taper=0.005))
-
-            # Gusseted stanchion brackets, bolted iron flange feet, scorched-brass clamp sleeves, hex bolts
-            for idx_p, (loc, nrm, bp) in enumerate(run):
-                tang = (run[min(len(run) - 1, idx_p + 1)][0] - run[max(0, idx_p - 1)][0]).normalized()
-                tang = (tang - nrm * tang.dot(nrm)).normalized()
-                side = nrm.cross(tang).normalized()
-                pad_w = 0.125 if kind == 'bumper' else 0.105
-                pad_h = 0.105 if kind == 'bumper' else 0.088
-                # Bolted iron flange basepad deeply sunk into hull
-                acc.add('iron', _bevel_box(loc, nrm, tang, side, pad_w, pad_h, -0.032, 0.022, bev_u=0.012, bev_v=0.012))
-                # Twin forged anchor bolts on each stanchion flange
-                for su in (-1.0, 1.0):
-                    acc.add('iron_weld', _hex_bolt(
-                        loc + tang * (su * pad_w * 0.34) + side * (pad_h * 0.28) + nrm * 0.020,
-                        nrm, 0.012, 0.013, sink=0.016,
-                    ))
-                    acc.add('iron_weld', _hex_bolt(
-                        loc + tang * (su * pad_w * 0.34) - side * (pad_h * 0.28) + nrm * 0.020,
-                        nrm, 0.012, 0.013, sink=0.016,
-                    ))
-                    counters['bolts'] += 2
-                # Heavy tapered structural stanchion strut + anti-shear gusset fin
-                acc.add('steel', _bevel_box(
-                    loc, nrm, tang, side,
-                    0.056 if kind == 'bumper' else 0.044,
-                    0.052 if kind == 'bumper' else 0.042,
-                    -0.020, standoff + bar_r * 0.55,
-                    bev_u=0.010, bev_v=0.010, shoulder=0.50,
-                ))
-                # Scorched-brass clamp collar sleeve gripping the heavy bar at each stanchion knuckle
-                acc.add('brass_strap', _cyl(
-                    bp, tang, nrm, side, bar_r * 1.48, -0.032, 0.032, k=8, r1=bar_r * 1.48,
-                ))
-                placed.append((loc, 0.14))
-            counters['rails'] += 1
-
-
-# --------------------------------------------------------------------------------------------- family 4: shackles & conduits
-def _add_tow_shackle(acc, c, n, u, v, scale, counters, sink=0.035):
-    """Heavy forged D-ring tow shackle & bolted clevis lug, compact and seated solidly inside its unified anchor pad."""
-    # Unified heavy beveled iron anchor baseplate deeply sunk into hull skin (contains both clevis & D-ring keeper-saddle)
-    pw, ph, pt = 0.24 * scale, 0.16 * scale, 0.028 * scale
-    acc.add('iron', _bevel_box(c, n, u, v, pw, ph, -sink, pt, bev_u=0.015 * scale, bev_v=0.014 * scale))
-    # Four chunky corner anchor hex bolts
-    for su in (-1.0, 1.0):
-        for sv in (-1.0, 1.0):
-            acc.add('iron_weld', _hex_bolt(
-                c + u * (su * pw * 0.38) + v * (sv * ph * 0.34) + n * pt,
-                n, 0.014 * scale, 0.015 * scale, sink=0.018,
-            ))
-            counters['bolts'] += 1
-    # Twin heavy forged clevis cheek ears rising cleanly from the aft half of the basepad
-    clevis_u = -0.048 * scale
-    ear_off = 0.044 * scale
-    ear_h = 0.082 * scale
-    for sv in (-1.0, 1.0):
-        acc.add('steel', _bevel_box(
-            c + u * clevis_u + v * (sv * ear_off), n, u, v,
-            0.092 * scale, 0.028 * scale, pt * 0.3, pt + ear_h,
-            bev_u=0.020 * scale, bev_v=0.005 * scale, shoulder=0.55,
-        ))
-    # Heavy scorched-brass clevis cross-pin bridging both cheek ears + oversized hex lock-nut caps
-    pin_c = c + u * clevis_u + n * (pt + ear_h * 0.62)
-    pin_half = ear_off + 0.028 * scale
-    acc.add('brass_strap', _cyl(pin_c, v, u, n, 0.018 * scale, -pin_half, pin_half, k=8))
-    for sv in (-1.0, 1.0):
-        acc.add('iron_weld', _hex_bolt(pin_c + v * (sv * pin_half), v * sv, 0.021 * scale, 0.014 * scale, sink=0.014))
-        counters['bolts'] += 1
-    # Bolted keeper-saddle cradle on the forward half of the SAME baseplate (zero overhang past hull steps!)
-    rest_u = 0.072 * scale
-    acc.add('brass_strap', _bevel_box(
-        c + u * rest_u, n, u, v,
-        0.046 * scale, 0.095 * scale, pt * 0.4, pt + 0.024 * scale,
-        bev_u=0.008 * scale, bev_v=0.008 * scale,
-    ))
-    # Compact, thick forged 3D U-shackle D-ring smoothly curved over 9 stations from cross-pin onto the keeper-saddle
-    d_r = 0.017 * scale
-    loop_w = ear_off * 0.74
-    bow_pts = []
-    # Smooth horseshoe arch lying angled down from pin_c onto the keeper-saddle
-    for k in range(9):
-        t = k / 8.0  # 0 -> 1 around U-loop from -v pin to +v pin
-        ang = -math.pi * 0.5 + math.pi * t
-        s_fwd = math.cos(ang)  # 0 at pins, 1 at bow apex
-        s_lat = math.sin(ang)  # -1 at -v pin, 0 at apex, +1 at +v pin
-        u_pos = clevis_u + (rest_u - clevis_u + 0.012 * scale) * (s_fwd ** 0.85)
-        v_pos = s_lat * loop_w * (1.0 + 0.14 * s_fwd)
-        n_pos = (pt + ear_h * 0.62) * (1.0 - 0.54 * s_fwd) + (pt + 0.028 * scale) * (0.54 * s_fwd)
-        bow_pts.append(c + u * u_pos + v * v_pos + n * n_pos)
-    acc.add('iron_weld', _tube_polyline(bow_pts, d_r, seg=8, cap_taper=0.004))
-
-
-def _add_cleat(acc, c, n, u, v, scale, counters, sink=0.035):
-    """Heavy horned industrial salvage tie-down bollard / cleat bolted flat onto deck/flank armor."""
-    pw, ph, pt = 0.22 * scale, 0.12 * scale, 0.024 * scale
-    acc.add('iron', _bevel_box(c, n, u, v, pw, ph, -sink, pt, bev_u=0.012 * scale, bev_v=0.012 * scale))
-    # Twin stubby pedestal posts
-    for su in (-1.0, 1.0):
-        acc.add('steel', _bevel_box(
-            c + u * (su * 0.048 * scale), n, u, v,
-            0.038 * scale, 0.044 * scale, pt * 0.4, pt + 0.056 * scale,
-            bev_u=0.006 * scale, bev_v=0.006 * scale,
-        ))
-        acc.add('iron_weld', _hex_bolt(
-            c + u * (su * 0.088 * scale) + n * pt, n, 0.013 * scale, 0.014 * scale, sink=0.016,
-        ))
-        counters['bolts'] += 1
-    # Heavy horned scorched-brass cross-bar cap bridging both posts
-    acc.add('brass_strap', _bevel_box(
-        c + n * (pt + 0.044 * scale), n, u, v,
-        0.25 * scale, 0.052 * scale, 0.0, 0.034 * scale,
-        bev_u=0.032 * scale, bev_v=0.010 * scale, shoulder=0.55,
-    ))
-
-
-def _build_shackles_and_conduits(acc, skin_bvh, is_clear, open_spot, plan, placed, counters):
-    """Build rigged forged D-ring tow shackles, tie-down cleats, and external armored conduit runs with brass clamps."""
-    own_shackles = []
-    for sp in plan.get('shackles', ()):
-        origin = Vector(sp['origin'])
-        rdir = Vector(sp['dir']).normalized()
-        loc, nrm, _, _ = skin_bvh.ray_cast(origin, rdir, 6.0)
-        if loc is None:
-            continue
-        nrm = nrm.normalized()
-        scale = float(sp.get('scale', 1.0))
-        n, u, v = _frame(nrm, dorsal=(abs(nrm.z) < 0.7))
-        if sp.get('flip_u'):
-            u, v = -u, -v
-        if not is_clear(loc + n * 0.05, 0.10 * scale, half_u=0.11 * scale, half_v=0.09 * scale, u=u, v=v):
-            continue
-        if any((loc - pc).length < pr + 0.08 * scale for pc, pr in placed):
-            continue
-        if any((loc - sc_p).length < 0.36 for sc_p in own_shackles):
-            continue
-        ok_spot, lo_off, hi_off = open_spot(loc, n, u, v, 0.22 * scale, 0.16 * scale, max_step=0.085)
-        if not ok_spot:
-            continue
-        lift = max(0.0, hi_off)
-        sink = max(0.035, (lift - lo_off) + 0.028)
-        seat_c = loc + n * lift
-        if sp.get('kind', 'shackle') == 'cleat':
-            _add_cleat(acc, seat_c, n, u, v, scale, counters, sink=sink)
-        else:
-            _add_tow_shackle(acc, seat_c, n, u, v, scale, counters, sink=sink)
-        placed.append((loc, 0.14 * scale))
-        own_shackles.append(loc)
-        counters['shackles'] += 1
-
-    # External armored twin-conduit runs with bolted scorched-brass U-clamps
-    for cs in plan.get('conduits', ()):
-        p_a = Vector(cs['start'])
-        p_b = Vector(cs['end'])
-        rdir = Vector(cs['dir']).normalized()
-        span = (p_b - p_a).length
-        if span < 0.35:
-            continue
-        n_pts = max(4, int(round(span / 0.18)) + 1)
-        run = []
-        for i in range(n_pts):
-            probe = p_a.lerp(p_b, i / (n_pts - 1))
-            loc, nrm, _, _ = skin_bvh.ray_cast(probe + rdir * 2.0, -rdir, 5.0)
-            if loc is None:
+        # Test full 3D cross-section clearance (left edge, center, right edge, outer crown) at each sample
+        runs = []
+        cur_p, cur_n = [], []
+        for i, item in enumerate(snapped):
+            if item is None:
+                if len(cur_p) >= 2:
+                    runs.append((cur_p, cur_n))
+                cur_p, cur_n = [], []
                 continue
-            nrm = nrm.normalized()
-            if not is_clear(loc + nrm * 0.03, 0.075):
-                if len(run) >= 3:
+            p_use, n_use = item
+            # Local tangent & cross-section side vector
+            p_prev = snapped[i - 1][0] if i > 0 and snapped[i - 1] is not None else None
+            p_next = snapped[i + 1][0] if i + 1 < len(snapped) and snapped[i + 1] is not None else None
+            if p_prev is not None and p_next is not None:
+                tang = p_next - p_prev
+            elif p_next is not None:
+                tang = p_next - p_use
+            elif p_prev is not None:
+                tang = p_use - p_prev
+            else:
+                tang = Vector((1.0, 0.0, 0.0))
+            tang = tang.normalized() if tang.length > 1e-4 else Vector((1.0, 0.0, 0.0))
+            side = n_use.cross(tang)
+            side = side.normalized() if side.length > 1e-4 else tang.orthogonal().normalized()
+            ew = hw + 0.008  # covers clamp-shoe width cleanly
+            probes = (
+                p_use + n_use * 0.006,
+                p_use + n_use * (h_tot + 0.006),
+                p_use + side * ew + n_use * (h_tot * 0.5),
+                p_use - side * ew + n_use * (h_tot * 0.5),
+            )
+            ok = all(
+                S.sample_clear(pr, plate_r=plate_r, part_r=part_r, self_r=self_r, point_r=point_r)
+                for pr in probes
+            )
+            if ok:
+                if cur_p and (p_use - cur_p[-1]).length > step * 2.5:
+                    if len(cur_p) >= 2:
+                        runs.append((cur_p, cur_n))
+                    cur_p, cur_n = [], []
+                cur_p.append(p_use)
+                cur_n.append(n_use)
+            else:
+                if len(cur_p) >= 2:
+                    runs.append((cur_p, cur_n))
+                cur_p, cur_n = [], []
+        if len(cur_p) >= 2:
+            runs.append((cur_p, cur_n))
+
+        min_len = cfg.get('min_len', 0.24)
+        pending = list(runs)
+        while pending:
+            rp, rn = pending.pop(0)
+            span = sum((rp[k + 1] - rp[k]).length for k in range(len(rp) - 1))
+            if len(rp) < 3 or span < min_len:
+                continue
+            b_cnt = [0]
+            pieces = _build_rail_run_pieces(rp, rn, cfg, b_cnt)
+            if S.accept_unit(acc, pieces, pad_plate=0.004, pad_part=0.010, pad_self=0.004):
+                placed_runs += 1
+                bolts[0] += b_cnt[0]
+                continue
+            # Try trimming 1..2 samples off ends first
+            trimmed_ok = False
+            for dl, dh in ((1, 0), (0, -1), (1, -1), (2, 0), (0, -2), (2, -2)):
+                sub_p = rp[dl:len(rp) + dh]
+                sub_n = rn[dl:len(rn) + dh]
+                if len(sub_p) < 3:
+                    continue
+                sub_span = sum((sub_p[k + 1] - sub_p[k]).length for k in range(len(sub_p) - 1))
+                if sub_span < min_len:
+                    continue
+                b_cnt = [0]
+                pieces = _build_rail_run_pieces(sub_p, sub_n, cfg, b_cnt)
+                if S.accept_unit(acc, pieces, pad_plate=0.004, pad_part=0.010, pad_self=0.004):
+                    placed_runs += 1
+                    bolts[0] += b_cnt[0]
+                    trimmed_ok = True
                     break
-                run = []
-                continue
-            if any((loc - pc).length < pr + 0.02 for pc, pr in placed if pr >= 0.14):
-                if len(run) >= 3:
-                    break
-                run = []
-                continue
-            if run and ((loc - run[-1][0]).length > 0.28 or abs((loc - run[-1][0]).dot(nrm)) > 0.085 or nrm.dot(run[-1][1]) < 0.65):
-                if len(run) >= 3:
-                    break
-                run = [(loc.copy(), nrm.copy())]
-                continue
-            run.append((loc.copy(), nrm.copy()))
-        if len(run) < 3 or (run[-1][0] - run[0][0]).length < 0.32:
+            if not trimmed_ok and len(rp) >= 10:
+                # Interior graze: bisect around the closest obstacle sample so clean halves still land with end-caps!
+                worst_i = min(
+                    range(2, len(rp) - 2),
+                    key=lambda k: min(S.dist_plate(rp[k]), S.dist_part(rp[k])),
+                )
+                left_p, left_n = rp[:max(0, worst_i - 1)], rn[:max(0, worst_i - 1)]
+                right_p, right_n = rp[min(len(rp), worst_i + 2):], rn[min(len(rn), worst_i + 2):]
+                if len(left_p) >= 3:
+                    pending.append((left_p, left_n))
+                if len(right_p) >= 3:
+                    pending.append((right_p, right_n))
+
+    report['rails'] = placed_runs
+    report['bolts'] = report.get('bolts', 0) + bolts[0]
+
+
+def _place_prow_nose_caps(S, acc, caps_cfg, report):
+    """Crisp beveled armored steel & scorched-bronze prow nose bumper cap across blunt bow tip."""
+    placed = 0
+    bolts = 0
+    for cfg in caps_cfg:
+        c = Vector(cfg['pos'])
+        n, u, v = _frame(cfg['normal'], prefer_u=cfg.get('u', (0.0, 1.0, 0.0)))
+        w = cfg.get('w', 0.36)
+        h = cfg.get('h', 0.082)
+        d = cfg.get('d', 0.044)
+        sink = 0.028
+        pieces = [
+            ('steel', _bevel_box(c, n, u, v, w, h, -sink, d, bev_u=0.028, bev_v=0.014, shoulder=0.58)),
+            ('brass_strap', _bevel_box(c, n, u, v, w * 0.72, h * 0.44, d - 0.008, d + 0.014, bev_u=0.018, bev_v=0.008, shoulder=0.55)),
+        ]
+        for su in (-0.34, 0.34):
+            for sv in (-0.26, 0.26):
+                bp = c + u * (su * w) + v * (sv * h) + n * (d - 0.002)
+                pieces.append(('iron_weld', _hex_bolt(bp, n, 0.011, 0.010, sink=0.014)))
+        if S.accept_unit(acc, pieces, pad_plate=0.006, pad_part=0.014, pad_self=0.003):
+            placed += 1
+            bolts += 4
+    report['rails'] = report.get('rails', 0) + placed
+    report['bolts'] = report.get('bolts', 0) + bolts
+
+
+# --------------------------------------------------------------------------------------------- Family 2: Unobstructed Work Lamps
+def _place_work_lamps(S, acc, lamp_spots, report):
+    """Crisp beveled dark-iron armored brow hoods with 100% UNOBSTRUCTED recessed slit_b lenses (ZERO cage bars!)."""
+    placed = 0
+    bolts = 0
+    lens_specs = []
+    for sp in lamp_spots:
+        w = sp.get('w', 0.165)
+        h = sp.get('h', 0.092)
+        d = sp.get('d', 0.056)
+        flat = S.ray_mass_flat(sp['origin'], sp['dir'], w * 0.54, h * 0.54, max_step=0.014, dorsal=True)
+        if flat is None:
             continue
+        p, n, u, v = flat
+        if S.near_point(p, CLEAR_POINTS_FIT):
+            continue
+        sink = 0.026
+        frame_t = 0.018
+        brow_ext = d + 0.026
+        brow_t = 0.018
+        flange_w = w + 0.044
+        flange_h = h + 0.028
 
-        r_main, r_sub = 0.019, 0.013
-        sep = 0.026
-        pts_a, pts_b = [], []
-        for idx_r, (lp, ln) in enumerate(run):
-            tang = (run[min(len(run) - 1, idx_r + 1)][0] - run[max(0, idx_r - 1)][0]).normalized()
-            side = ln.cross(tang).normalized()
-            lift_a = ln * (r_main + 0.008) + side * sep
-            lift_b = ln * (r_sub + 0.008) - side * sep
-            if idx_r == 0:
-                pts_a.append(lp + side * sep - ln * 0.022)
-                pts_b.append(lp - side * sep - ln * 0.022)
-            pts_a.append(lp + lift_a)
-            pts_b.append(lp + lift_b)
-            if idx_r == len(run) - 1:
-                pts_a.append(lp + side * sep - ln * 0.022)
-                pts_b.append(lp - side * sep - ln * 0.022)
-        acc.add('steel', _tube_polyline(pts_a, r_main, seg=8, cap_taper=0.004))
-        acc.add('iron_edge', _tube_polyline(pts_b, r_sub, seg=6, cap_taper=0.004))
-
-        # Chunky bolted scorched-brass U-clamp brackets pinning both conduits tight against the hull
-        clamp_step = max(1, len(run) // max(2, int(round(span / 0.34))))
-        for ci in range(0, len(run), clamp_step):
-            lp, ln = run[ci]
-            tang = (run[min(len(run) - 1, ci + 1)][0] - run[max(0, ci - 1)][0]).normalized()
-            tang = (tang - ln * tang.dot(ln)).normalized()
-            side = ln.cross(tang).normalized()
-            # Iron base shoe sunk into hull
-            acc.add('iron', _bevel_box(lp, ln, tang, side, 0.068, 0.145, -0.026, 0.016, bev_u=0.007, bev_v=0.008))
-            # Scorched-brass U-clamp saddle arching over both conduits
-            acc.add('brass_strap', _bevel_box(lp, ln, tang, side, 0.048, 0.102, 0.006, r_main * 2.0 + 0.016, bev_u=0.006, bev_v=0.010))
+        pieces = []
+        # 1. Chamfered heavy dark-iron base mounting plate sunk deeply into bare mass_bvh
+        pieces.append(('iron', _bevel_box(p, n, u, v, flange_w, flange_h, -sink, 0.014, bev_u=0.010, bev_v=0.008, shoulder=0.58)))
+        # 2. Four crisp hex mounting bolts on left/right base ears
+        for su in (-1.0, 1.0):
             for sv in (-1.0, 1.0):
-                acc.add('iron_weld', _hex_bolt(lp + side * (sv * 0.056) + ln * 0.016, ln, 0.010, 0.011, sink=0.014))
-                counters['bolts'] += 1
-            placed.append((lp, 0.10))
-        counters['conduits'] += 1
+                bp = p + u * (su * (w * 0.5 + 0.010)) + v * (sv * (h * 0.36)) + n * 0.013
+                pieces.append(('iron_weld', _hex_bolt(bp, n, 0.0085, 0.0085, sink=0.012)))
+        # 3. Armored side cheek guards & lower sill framing the open-front pocket
+        for su in (-1.0, 1.0):
+            cp = p + u * (su * (w * 0.5 - frame_t * 0.45))
+            pieces.append(('steel', _bevel_box(cp, n, u, v, frame_t, h, -sink * 0.6, d, bev_u=0.004, bev_v=0.006, shoulder=0.65)))
+        sill_p = p - v * (h * 0.5 - frame_t * 0.45)
+        pieces.append(('steel', _bevel_box(sill_p, n, u, v, w, frame_t, -sink * 0.6, d * 0.84, bev_u=0.006, bev_v=0.004, shoulder=0.65)))
+        # 4. Cantilevered armored brow hood above the lens (open front, ZERO bars crossing the lens!)
+        brow_p = p + v * (h * 0.5 + brow_t * 0.15)
+        pieces.append(('steel', _bevel_box(brow_p, n, u, v, w + 0.016, brow_t, -sink * 0.5, brow_ext, bev_u=0.010, bev_v=0.005, shoulder=0.55)))
+        # Oxidized bronze outer visor trim cap on top of brow hood
+        visor_p = brow_p + v * (brow_t * 0.40)
+        pieces.append(('brass_strap', _bevel_box(visor_p, n, u, v, w * 0.86, 0.009, 0.010, brow_ext + 0.005, bev_u=0.008, bev_v=0.003, shoulder=0.55)))
+        # 5. Recessed shadowed dark interior backing cavity
+        iw = max(0.04, w - frame_t * 2.0 + 0.004)
+        ih = max(0.03, h - frame_t * 1.85)
+        pieces.append(('dark', _bevel_box(p, n, u, v, iw, ih, 0.008, 0.022)))
+        # 6. Crisp 100% UNOBSTRUCTED recessed dull-red/amber slit_b lens (strictly under brightness cap!)
+        lw = max(0.035, iw - 0.014)
+        lh = max(0.024, ih - 0.014)
+        pieces.append(('slit_b', _bevel_box(p, n, u, v, lw, lh, 0.018, 0.032, bev_u=0.004, bev_v=0.004, shoulder=0.65)))
+
+        if S.accept_unit(acc, pieces, pad_plate=0.012, pad_part=0.024, pad_self=0.012):
+            placed += 1
+            bolts += 4
+            lens_specs.append((tuple(round(c, 4) for c in (p + n * 0.033)), tuple(round(c, 4) for c in n)))
+
+    report['markers'] = placed
+    report['bolts'] = report.get('bolts', 0) + bolts
+    report['lamp_lenses'] = lens_specs
 
 
-# --------------------------------------------------------------------------------------------- family 5: caged dull-red work lamps
-def _add_caged_work_lamp(acc, c, n, u, v, w, h, d, use_brass_brow, counters, lift=0.0, sink=0.032):
-    """Chunky industrial caged work lamp with bolted iron brackets, protective rib cage/brow, and recessed dull-red slit_b lens."""
-    c_top = c + n * lift
-    # 1. Heavy bolted iron mounting baseplate + twin flanged side mounting ears sunk deeply into the hull
-    acc.add('iron', _bevel_box(c_top, n, u, v, w * 1.32, h * 1.24, -(sink + lift), d * 0.26, bev_u=0.010, bev_v=0.010))
-    for su in (-1.0, 1.0):
-        for sv in (-1.0, 1.0):
-            acc.add('iron_weld', _hex_bolt(
-                c_top + u * (su * w * 0.54) + v * (sv * h * 0.44) + n * (d * 0.24),
-                n, 0.011, 0.012, sink=0.016,
-            ))
-            counters['bolts'] += 1
-
-    # 2. Stepped armored steel housing shroud forming a deep recessed embrasure (4 perimeter walls)
-    wall = min(w, h) * 0.18
-    in_w = w - 2.0 * wall
-    in_h = h - 2.0 * wall
-    # Top & bottom housing walls
-    for sv in (-1.0, 1.0):
-        acc.add('steel', _bevel_box(
-            c_top + v * (sv * (in_h * 0.5 + wall * 0.5)), n, u, v,
-            w, wall, d * 0.14, d * 0.88, bev_u=0.006, bev_v=0.005,
-        ))
-    # Fore & aft side housing walls
-    for su in (-1.0, 1.0):
-        acc.add('steel', _bevel_box(
-            c_top + u * (su * (in_w * 0.5 + wall * 0.5)), n, u, v,
-            wall, in_h + wall * 0.35, d * 0.14, d * 0.88, bev_u=0.005, bev_v=0.005,
-        ))
-
-    # 3. Shadowed dark inner cavity back wall
-    acc.add('dark', _bevel_box(c_top, n, u, v, in_w + 0.008, in_h + 0.008, d * 0.12, d * 0.30))
-
-    # 4. Recessed dull-red salvage lamp lens (slit_b, strictly under stack.py SLITS['cap'] brightness guide!)
-    # Sits strictly recessed BEHIND d*0.88 housing rim and protective rib cage bars, cleanly visible between the cage ribs!
-    acc.add(MARKER['lens'], _bevel_box(
-        c_top, n, u, v, in_w * 0.92, in_h * 0.88, d * 0.34, d * 0.68,
-        bev_u=0.005, bev_v=0.005, shoulder=0.65,
-    ))
-
-    # 5. Protective heavy forged iron rib-cage guard bars standing proud in front of the recessed lens (twin vertical ribs + lower sill bar)
-    bar_w = max(0.008, w * 0.048)
-    for frac in (-0.28, 0.28):
-        acc.add('iron_weld', _bevel_box(
-            c_top + u * (in_w * frac), n, u, v,
-            bar_w, h * 0.94, d * 0.72, d * 1.00, bev_u=bar_w * 0.25, bev_v=0.004,
-        ))
-    # Lower horizontal protective crash-bar across the sill so the dull-red center pane stays cleanly readable from 3/4-above
-    acc.add('iron_weld', _bevel_box(
-        c_top - v * (in_h * 0.36), n, u, v, w * 0.96, max(0.008, h * 0.075), d * 0.76, d * 1.02, bev_u=0.004, bev_v=0.003,
-    ))
-
-    # 6. Heavy cantilevered blast-visor brow + twin side cheek gussets shielding the lamp from above without hiding the recessed lens
-    brow_mat = 'brass_strap' if use_brass_brow else 'steel'
-    acc.add(brow_mat, _bevel_box(
-        c_top + v * (h * 0.50 + wall * 0.42), n, u, v,
-        w * 1.24, wall * 1.15, d * 0.18, d * 1.18, bev_u=0.012, bev_v=0.008, shoulder=0.60,
-    ))
-    # Side cheek gussets bracing the cantilevered visor back into the housing
-    for su in (-1.0, 1.0):
-        acc.add(brow_mat, _bevel_box(
-            c_top + u * (su * (w * 0.50 + wall * 0.15)) + v * (h * 0.24), n, u, v,
-            wall * 0.78, h * 0.62, d * 0.18, d * 1.04, bev_u=0.005, bev_v=0.008,
-        ))
-
-
-def _build_work_lamps(acc, skin_bvh, is_clear, open_spot, candidates_side, plan, placed, rng, counters):
-    """Place chunky industrial caged dull-red work lamps along both flanks."""
-    target = int(plan.get('markers', MARKER['most']))
-    n_mark = 0
-    own_placed = []
-    lamp_spots = list(plan.get('lamp_spots', ()))
-
-    def try_lamp(loc, nrm, w, h, d, use_brass, strict_spacing):
-        nonlocal n_mark
-        if abs(nrm.y) < 0.58:
-            return False
-        n, u, v = _frame(nrm, dorsal=True)
-        if strict_spacing and any((loc - oc).length < MARKER['spacing'] for oc in own_placed):
-            return False
-        if any((loc - pc).length < pr + w * 0.55 + 0.02 for pc, pr in placed):
-            return False
-        if not is_clear(loc + n * (d * 0.65), w * 0.45, half_u=w * 0.65, half_v=h * 0.65, u=u, v=v):
-            return False
-        ok_spot, lo_off, hi_off = open_spot(loc, n, u, v, w * 1.25, h * 1.20, max_step=0.085)
-        if not ok_spot:
-            return False
-        sink = max(0.032, -lo_off + 0.026)
-        lift = max(0.0, hi_off)
-        _add_caged_work_lamp(acc, loc, n, u, v, w, h, d, use_brass, counters, lift=lift, sink=sink)
-        placed.append((loc, max(w, h) * 0.68))
-        own_placed.append(loc)
-        n_mark += 1
-        return True
-
-    # Curated hero flank stations first
-    for idx_l, sp in enumerate(lamp_spots):
-        if n_mark >= target:
-            break
-        origin = Vector(sp['origin'])
-        rdir = Vector(sp['dir']).normalized()
-        loc, nrm, _, _ = skin_bvh.ray_cast(origin, rdir, 6.0)
-        if loc is None:
+# --------------------------------------------------------------------------------------------- Family 3: Recessed Bulkhead Hatches
+def _place_bulkhead_hatches(S, acc, hatch_spots, report):
+    """Recessed armored bulkhead inspection hatches seated cleanly on verified open bare hull flats."""
+    placed = 0
+    bolts = 0
+    for sp in hatch_spots:
+        w = sp.get('w', 0.34)
+        h = sp.get('h', 0.24)
+        dorsal = abs(sp['dir'][2]) < 0.7
+        flat = S.ray_mass_flat(sp['origin'], sp['dir'], w * 0.52, h * 0.52, max_step=0.014, dorsal=dorsal)
+        if flat is None:
             continue
-        w = float(sp.get('w', rng.uniform(*MARKER['w'])))
-        h = float(sp.get('h', rng.uniform(*MARKER['h'])))
-        d = float(sp.get('d', rng.uniform(*MARKER['d'])))
-        try_lamp(loc, nrm.normalized(), w, h, d, (idx_l % 3 != 2), strict_spacing=False)
+        p, n, u, v = flat
+        if S.near_point(p, CLEAR_POINTS_FIT):
+            continue
+        sink = 0.026
+        rim = 0.028
+        rim_d = 0.024
+        pieces = []
+        # 1. Beveled heavy dark-iron outer coaming frame (4 crisp bars forming a real recessed perimeter)
+        for sv in (-1.0, 1.0):
+            cp = p + v * (sv * (h * 0.5 - rim * 0.5))
+            pieces.append(('iron', _bevel_box(cp, n, u, v, w, rim, -sink, rim_d, bev_u=0.010, bev_v=0.006, shoulder=0.60)))
+        inner_h = max(0.04, h - rim * 2.0 + 0.004)
+        for su in (-1.0, 1.0):
+            cp = p + u * (su * (w * 0.5 - rim * 0.5))
+            pieces.append(('iron', _bevel_box(cp, n, u, v, rim, inner_h, -sink, rim_d, bev_u=0.006, bev_v=0.004, shoulder=0.60)))
+        # 2. Recessed dark perimeter shadow recess inside the coaming
+        iw = max(0.06, w - rim * 2.0 + 0.004)
+        ih = max(0.05, h - rim * 2.0 + 0.004)
+        pieces.append(('dark', _bevel_box(p, n, u, v, iw, ih, -sink * 0.6, 0.010)))
+        # 3. Inset armored steel door leaf with crisp beveled face sitting inside the dark shadow groove
+        dw = max(0.05, iw - 0.022)
+        dh = max(0.04, ih - 0.022)
+        pieces.append(('steel', _bevel_box(p, n, u, v, dw, dh, 0.006, 0.021, bev_u=0.009, bev_v=0.009, shoulder=0.58)))
+        # 4. Central oxidized-bronze reinforcement lock-bar across the recessed door leaf
+        pieces.append(('brass_strap', _bevel_box(p, n, u, v, dw * 0.86, 0.024, 0.017, 0.028, bev_u=0.006, bev_v=0.005, shoulder=0.55)))
+        # 5. Twin heavy forged iron hinge barrels along the -u edge
+        for sv in (-0.28, 0.28):
+            hp = p - u * (dw * 0.5 + 0.004) + v * (sv * dh) + n * 0.021
+            pieces.append(('iron_edge', _cyl(hp, v, u, n, 0.011, -0.020, 0.020, k=8)))
+        # 6. Flush recessed dogging latch handle on the +u side
+        lp = p + u * (dw * 0.34) + n * 0.020
+        pieces.append(('iron_weld', _bevel_box(lp, n, u, v, 0.022, 0.052, -0.002, 0.013, bev_u=0.004, bev_v=0.006, shoulder=0.55)))
+        # 7. Crisp domed hex bolts at all four coaming corners + mid-frame
+        for su in (-1.0, 1.0):
+            for sv in (-1.0, 1.0):
+                bp = p + u * (su * (w * 0.5 - rim * 0.5)) + v * (sv * (h * 0.5 - rim * 0.5)) + n * (rim_d - 0.002)
+                pieces.append(('iron_weld', _hex_bolt(bp, n, 0.009, 0.009, sink=0.012)))
 
-    # Procedural flank candidates for remaining work lamps
-    for c, n in candidates_side:
-        if n_mark >= target:
-            break
-        w = rng.uniform(*MARKER['w'])
-        h = rng.uniform(*MARKER['h'])
-        d = rng.uniform(*MARKER['d'])
-        try_lamp(c, n, w, h, d, rng.random() < 0.65, strict_spacing=True)
+        if S.accept_unit(acc, pieces, pad_plate=0.014, pad_part=0.026, pad_self=0.014):
+            placed += 1
+            bolts += 4
 
-    counters['markers'] = n_mark
+    report['hatches'] = placed
+    report['bolts'] = report.get('bolts', 0) + bolts
 
 
-# --------------------------------------------------------------------------------------------- main entry point
+# --------------------------------------------------------------------------------------------- Family 4: Flush Tow Shackles
+def _place_tow_shackles(S, acc, shackle_spots, report):
+    """Flush bolted forged D-ring tow shackles & recessed deck pad-eyes seated cleanly on bare hull flats."""
+    placed = 0
+    bolts = 0
+    for sp in shackle_spots:
+        sc = sp.get('scale', 1.0)
+        kind = sp.get('kind', 'shackle')
+        dorsal = abs(sp['dir'][2]) < 0.7
+        pad_w = (0.175 if kind == 'shackle' else 0.160) * sc
+        pad_h = (0.130 if kind == 'shackle' else 0.105) * sc
+        flat = S.ray_mass_flat(sp['origin'], sp['dir'], pad_w * 0.55, pad_h * 0.55, max_step=0.014, dorsal=dorsal)
+        if flat is None:
+            continue
+        p, n, u, v = flat
+        if S.near_point(p, CLEAR_POINTS_FIT):
+            continue
+        if sp.get('flip_u'):
+            u = -u
+        sink = 0.026
+        pad_d = 0.018 * sc
+        pieces = []
+        # 1. Chamfered heavy dark-iron mounting pad sunk solidly into bare hull mass
+        pieces.append(('iron', _bevel_box(p, n, u, v, pad_w, pad_h, -sink, pad_d, bev_u=0.012 * sc, bev_v=0.010 * sc, shoulder=0.58)))
+        # 2. Four corner hex bolts on the mounting pad
+        for su in (-0.36, 0.36):
+            for sv in (-0.34, 0.34):
+                bp = p + u * (su * pad_w) + v * (sv * pad_h) + n * (pad_d - 0.002)
+                pieces.append(('iron_weld', _hex_bolt(bp, n, 0.009 * sc, 0.009 * sc, sink=0.012)))
+        if kind == 'shackle':
+            # Twin chamfered steel clevis lugs
+            lug_sep = 0.044 * sc
+            lug_h = 0.048 * sc
+            lug_u = -0.024 * sc
+            for sg in (-1.0, 1.0):
+                lp = p + u * lug_u + v * (sg * lug_sep)
+                pieces.append(('steel', _bevel_box(lp, n, u, v, 0.044 * sc, 0.018 * sc, -sink * 0.5, lug_h, bev_u=0.008 * sc, bev_v=0.004 * sc, shoulder=0.55)))
+            # Scorched-brass forged cross-pin bridging both clevis lugs
+            pin_c = p + u * lug_u + n * (lug_h * 0.68)
+            pieces.append(('brass_strap', _cyl(pin_c, v, u, n, 0.012 * sc, -(lug_sep + 0.020 * sc), lug_sep + 0.020 * sc, k=8)))
+            # Forged octagonal D-ring loop resting cleanly flat against the anchor pad
+            r_loop = 0.040 * sc
+            r_bar = 0.012 * sc
+            loop_pts = []
+            for k in range(11):
+                ang = -math.pi * 0.5 + math.pi * (k / 10.0)
+                u_off = lug_u + 0.022 * sc + r_loop * 1.15 * math.cos(ang)
+                v_off = r_loop * 0.92 * math.sin(ang)
+                n_off = pad_d + r_bar * 0.95 + (lug_h * 0.68 - (pad_d + r_bar * 0.95)) * max(0.0, 1.0 - math.cos(ang))
+                loop_pts.append(p + u * u_off + v * v_off + n * n_off)
+            loop_pts.insert(0, pin_c - v * (lug_sep * 0.82))
+            loop_pts.append(pin_c + v * (lug_sep * 0.82))
+            pieces.append(('iron_edge', _tube_polyline(loop_pts, r_bar, seg=8)))
+        else:
+            # Flush recessed deck tie-down pad-eye / mooring cleat
+            pieces.append(('steel', _bevel_box(p, n, u, v, 0.044 * sc, 0.036 * sc, -sink * 0.4, 0.038 * sc, bev_u=0.008 * sc, bev_v=0.006 * sc, shoulder=0.58)))
+            horn = p + n * (0.038 * sc)
+            pieces.append(('brass_strap', _bevel_box(horn, n, u, v, 0.130 * sc, 0.022 * sc, -0.006 * sc, 0.015 * sc, bev_u=0.016 * sc, bev_v=0.005 * sc, shoulder=0.52)))
+
+        if S.accept_unit(acc, pieces, pad_plate=0.012, pad_part=0.024, pad_self=0.012):
+            placed += 1
+            bolts += 4
+
+    report['shackles'] = placed
+    report['bolts'] = report.get('bolts', 0) + bolts
+
+
+# --------------------------------------------------------------------------------------------- Family 5: Flanged Bay Ribs & Deck Coamings
+def _build_rib_run_pieces(pts, norms, cfg, bolts_counter):
+    """Crisp flanged I-rib structural bay collar / stepped coaming strip with bolted anchor feet."""
+    pieces = []
+    hw = cfg.get('half_w', 0.042)
+    h_flange = cfg.get('h_flange', 0.016)
+    h_web = cfg.get('h_web', 0.032)
+    sink = cfg.get('sink', 0.024)
+    mat_flange = cfg.get('mat_flange', 'iron')
+    mat_web = cfg.get('mat_web', 'brass_strap')
+    mat_foot = cfg.get('mat_foot', 'steel')
+
+    # 1. Wide beveled dark-iron mounting flange
+    def prof_flange(_i, _f, p, _t, s, n):
+        return [
+            p - s * hw - n * sink,
+            p + s * hw - n * sink,
+            p + s * hw + n * (h_flange * 0.55),
+            p + s * (hw * 0.80) + n * h_flange,
+            p - s * (hw * 0.80) + n * h_flange,
+            p - s * hw + n * (h_flange * 0.55),
+        ]
+
+    pieces.append((mat_flange, _sweep_profile(pts, norms, prof_flange, cap_taper=0.014)))
+
+    # 2. Raised stepped scorched-bronze / forged-steel central structural web
+    ww = hw * 0.44
+
+    def prof_web(_i, _f, p, _t, s, n):
+        return [
+            p - s * ww + n * (h_flange - 0.006),
+            p + s * ww + n * (h_flange - 0.006),
+            p + s * (ww * 0.64) + n * h_web,
+            p - s * (ww * 0.64) + n * h_web,
+        ]
+
+    pieces.append((mat_web, _sweep_profile(pts, norms, prof_web, cap_taper=0.012)))
+
+    # Arc lengths for bolted anchor shoes & flange bolts
+    arc = [0.0]
+    for i in range(len(pts) - 1):
+        arc.append(arc[-1] + (pts[i + 1] - pts[i]).length)
+    total = arc[-1]
+
+    def interp(s_val):
+        s_val = max(0.0, min(total, s_val))
+        for i in range(len(arc) - 1):
+            if arc[i + 1] >= s_val - 1e-6:
+                seg_l = max(arc[i + 1] - arc[i], 1e-6)
+                f = (s_val - arc[i]) / seg_l
+                p = pts[i].lerp(pts[i + 1], f)
+                n = norms[i].lerp(norms[i + 1], f).normalized()
+                t = (pts[i + 1] - pts[i]).normalized()
+                return p, n, t
+        t = (pts[-1] - pts[-2]).normalized()
+        return pts[-1], norms[-1], t
+
+    # 3. Chamfered bolted anchor feet at both ends of every bay rib
+    if total >= 0.14:
+        for s_end in (0.032, total - 0.032):
+            p, n, t = interp(s_end)
+            sd = n.cross(t)
+            if sd.length < 1e-4:
+                continue
+            sd.normalize()
+            n_o = t.cross(sd).normalized()
+            if n_o.dot(n) < 0.0:
+                sd = -sd
+                n_o = -n_o
+            pieces.append((
+                mat_foot,
+                _bevel_box(p, n_o, t, sd, 0.060, hw * 2.18, -sink, h_web + 0.006, bev_u=0.014, bev_v=0.008, shoulder=0.58),
+            ))
+            for sg in (-1.0, 1.0):
+                bp = p + sd * (sg * hw * 0.78) + n_o * (h_flange + 0.001)
+                pieces.append(('iron_weld', _hex_bolt(bp, n_o, 0.009, 0.009, sink=0.012)))
+                bolts_counter[0] += 1
+
+    # 4. Paired hex-bolt rows along both flange ears
+    if total >= 0.22:
+        n_rows = max(1, int(round((total - 0.16) / 0.16)))
+        for k in range(n_rows):
+            s_b = 0.09 + (total - 0.18) * ((k + 0.5) / n_rows)
+            p, n, t = interp(s_b)
+            sd = n.cross(t)
+            if sd.length < 1e-4:
+                continue
+            sd.normalize()
+            n_o = t.cross(sd).normalized()
+            if n_o.dot(n) < 0.0:
+                sd = -sd
+                n_o = -n_o
+            for sg in (-1.0, 1.0):
+                bp = p + sd * (sg * hw * 0.74) + n_o * (h_flange - 0.002)
+                pieces.append(('iron_weld', _hex_bolt(bp, n_o, 0.0085, 0.0085, sink=0.012)))
+                bolts_counter[0] += 1
+
+    return pieces
+
+
+def _place_structural_ribs(S, acc, ribs_cfg, report):
+    """Build crisp flanged structural hull-rib bay frames & stepped deck coaming strips on verified bare spans."""
+    placed = 0
+    bolts = [0]
+    for cfg in ribs_cfg:
+        a = Vector(cfg['start'])
+        b = Vector(cfg['end'])
+        ray_dir = Vector(cfg['dir']).normalized()
+        out_hint = -ray_dir
+        span_len = (b - a).length
+        if span_len < 0.14:
+            continue
+        step = cfg.get('step', 0.036)
+        n_sub = max(4, int(math.ceil(span_len / step)))
+        hw = cfg.get('half_w', 0.042)
+        plate_r = cfg.get('clear_plate', hw + 0.014)
+        part_r = cfg.get('clear_part', hw + 0.026)
+        self_r = cfg.get('clear_self', hw + 0.014)
+        point_r = cfg.get('clear_point', CLEAR_POINTS_RAIL)
+        min_len = cfg.get('min_len', 0.24)
+
+        runs = []
+        cur_p, cur_n = [], []
+        for i in range(n_sub + 1):
+            f = i / n_sub
+            orig = a.lerp(b, f)
+            hit, nrm, _, _ = S.mass_bvh.ray_cast(orig, ray_dir, 3.0)
+            if hit is None or nrm.dot(out_hint) < 0.45:
+                if len(cur_p) >= 3:
+                    runs.append((cur_p, cur_n))
+                cur_p, cur_n = [], []
+                continue
+            # Break cleanly across big surface depth steps or sharp corners so ribs NEVER bridge empty air!
+            if cur_p:
+                if (hit - cur_p[-1]).length > step * 2.2 or nrm.dot(cur_n[-1]) < 0.88:
+                    if len(cur_p) >= 3:
+                        runs.append((cur_p, cur_n))
+                    cur_p, cur_n = [], []
+            if S.sample_clear(hit, plate_r=plate_r, part_r=part_r, self_r=self_r, point_r=point_r):
+                cur_p.append(hit)
+                cur_n.append(nrm.normalized())
+            else:
+                if len(cur_p) >= 3:
+                    runs.append((cur_p, cur_n))
+                cur_p, cur_n = [], []
+        if len(cur_p) >= 3:
+            runs.append((cur_p, cur_n))
+
+        for rp, rn in runs:
+            # Back off slightly from obstacle boundaries and auto-trim if a corner grazes
+            lo_i, hi_i = 0, len(rp)
+            for _ in range(5):
+                if hi_i - lo_i < 3:
+                    break
+                sub_p = rp[lo_i:hi_i]
+                sub_n = rn[lo_i:hi_i]
+                span = sum((sub_p[k + 1] - sub_p[k]).length for k in range(len(sub_p) - 1))
+                if span < min_len:
+                    break
+                b_cnt = [0]
+                pieces = _build_rib_run_pieces(sub_p, sub_n, cfg, b_cnt)
+                if S.accept_unit(acc, pieces, pad_plate=0.006, pad_part=0.012, pad_self=0.006):
+                    placed += 1
+                    bolts[0] += b_cnt[0]
+                    break
+                lo_i += 1
+                hi_i -= 1
+
+    report['collars'] = placed
+    report['bolts'] = report.get('bolts', 0) + bolts[0]
+
+
+# --------------------------------------------------------------------------------------------- public entry point
 def place(K, plan):
+    """Build cohesive, zero-clash Ashfall Hullbreakers 3D structural trim on the finished ship."""
     import bpy
-    for o in [o for o in bpy.data.objects if o.name.startswith('hull_fs_')]:
-        bpy.data.objects.remove(o, do_unlink=True)
-    bpy.context.view_layer.update()
-    sc = bpy.context.scene
-    dg = bpy.context.evaluated_depsgraph_get()
-    rng = random.Random(plan.get('seed', 2916))
-    L = K.length
-    pts = [Vector(p['pos']) for p in getattr(K, 'points', []) if p['kind'] in ('breach', 'rcs', 'board')]
 
-    skin_bvh, mass_bvh, part_obs, turret_cyls, exit_boxes, lo, hi = _collect_scene_geometry(K)
-    if skin_bvh is None:
+    for o in [o for o in list(K.coll.objects) if o.name.startswith('hull_fs_')]:
+        bpy.data.objects.remove(o, do_unlink=True)
+
+    S = _Scene(K)
+    if S.mass_bvh is None:
         return
 
-    def clear_of_points(c, r=0.0):
-        return all((c - p).length > CLEAR_POINTS * L + r for p in pts)
-
-    def _pt_clear(q, pad=0.0):
-        if not clear_of_points(q, min(pad, 0.08)):
-            return False
-        for cx, cy, z_lo, z_hi, rad in turret_cyls:
-            if z_lo - 0.04 <= q.z <= z_hi + 0.06 and math.hypot(q.x - cx, q.y - cy) < rad + pad:
-                return False
-        ep = min(pad, 0.05)
-        for elo, ehi in exit_boxes:
-            if (elo.x - ep <= q.x <= ehi.x + ep
-                    and elo.y - ep <= q.y <= ehi.y + ep
-                    and elo.z - ep <= q.z <= ehi.z + ep):
-                return False
-        for olo, ohi, obvh, opad in part_obs:
-            tot = opad + pad
-            if (olo.x - tot <= q.x <= ohi.x + tot
-                    and olo.y - tot <= q.y <= ohi.y + tot
-                    and olo.z - tot <= q.z <= ohi.z + tot):
-                near = obvh.find_nearest(q)
-                if near[0] is not None and near[3] < tot:
-                    return False
-        return True
-
-    def is_clear(c, pad=0.0, half_u=0.0, half_v=0.0, u=None, v=None):
-        if not _pt_clear(c, pad):
-            return False
-        if u is not None and v is not None and (half_u > 1e-4 or half_v > 1e-4):
-            for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                if not _pt_clear(c + u * (su * half_u) + v * (sv * half_v), 0.025):
-                    return False
-        return True
-
-    def open_spot(c, n, u, v, w, h, max_step=0.09):
-        """Confirm the footprint rests cleanly on outermost hull skin (tolerating #1684 plate bevel steps)."""
-        offs = []
-        for a, b in ((0, 0), (-1, -1), (1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (-1, 0), (1, 0)):
-            q = c + u * (a * w * 0.5) + v * (b * h * 0.5)
-            ok, loc, _, _, ob, _ = sc.ray_cast(dg, q + n * 1.6, -n, distance=4.0)
-            if not ok or ob is None or ob.get('role') != 'hull' or ob.get('inside') or ob.name.startswith(('hull_slits_', 'hull_fs_')):
-                return False, 0.0, 0.0
-            offs.append((loc - q).dot(n))
-        lo_off, hi_off = min(offs), max(offs)
-        if hi_off - lo_off > max_step or hi_off > 0.065 or lo_off < -0.075:
-            return False, 0.0, 0.0
-        return True, lo_off, hi_off
-
-    def candidates(kind):
-        out = []
-        for i in range(260):
-            x = lo.x + (hi.x - lo.x) * (0.06 + 0.88 * (i + rng.random()) / 260)
-            if kind == 'side':
-                s = rng.choice((1, -1))
-                z = lo.z + (hi.z - lo.z) * rng.uniform(0.14, 0.88)
-                ok, loc, nrm, _, ob, _ = sc.ray_cast(dg, Vector((x, s * (abs(hi.y) + abs(lo.y) + 2.0), z)), Vector((0.0, -s, 0.0)), distance=12.0)
-                want = abs(nrm.y) > 0.72 if ok else False
-            else:
-                y = rng.uniform(lo.y * 0.72, hi.y * 0.72)
-                ok, loc, nrm, _, ob, _ = sc.ray_cast(dg, Vector((x, y, hi.z + 2.0)), Vector((0.0, 0.0, -1.0)), distance=12.0)
-                want = nrm.z > 0.72 if ok else False
-            if not ok or not want or ob is None or ob.get('role') != 'hull' or ob.get('inside') or ob.name.startswith(('hull_slits_', 'hull_fs_')):
-                continue
-            out.append((loc.copy(), nrm.normalized()))
-        rng.shuffle(out)
-        return out
-
-    cand_side = candidates('side')
-    cand_top = candidates('top')
-
     acc = _Acc()
-    placed = []
-    counters = dict(collars=0, buckles=0, rails=0, shackles=0, conduits=0, markers=0, repairs=0, scrapes=0, bolts=0, welds=0)
+    report = dict(rails=0, collars=0, markers=0, hatches=0, shackles=0, bolts=0)
 
-    # 1. Riveted scorched-brass & iron salvage girth collar straps with tension buckles
-    _build_collars(acc, skin_bvh, mass_bvh, is_clear, plan, placed, counters)
-    # 2. Heavy industrial hazard grab-rails, stanchions, and prow/flank ram-bumper brackets
-    _build_rails_and_bumpers(acc, skin_bvh, is_clear, plan, placed, counters)
-    # 3. Rigged D-ring tow shackles, tie-down cleats, and external armored conduit clamps
-    _build_shackles_and_conduits(acc, skin_bvh, is_clear, open_spot, plan, placed, counters)
-    # 4. Chunky industrial caged dull-red work lamps (slit_b, strictly under brightness cap)
-    _build_work_lamps(acc, skin_bvh, is_clear, open_spot, cand_side, plan, placed, rng, counters)
-    # 5. Bold overlapping bolted armor-plate lips with continuous sculpted weld seams + scraped bare-iron wear-strips
-    _build_armor_lips(acc, skin_bvh, is_clear, open_spot, cand_side, cand_top, plan, placed, rng, counters)
-    _build_scrapes(acc, skin_bvh, is_clear, plan, rng, counters)
+    # Strict priority order:
+    # 1. Continuous shaped chine & gunwale framing rails + arrow-head prow bumper cap
+    _place_chine_rails(S, acc, plan.get('rails', ()), report)
+    _place_prow_nose_caps(S, acc, plan.get('prow_caps', ()), report)
+    # 2. Crisp unobstructed recessed armored work-lamp hoods (slit_b under cap, ZERO cage bars!)
+    _place_work_lamps(S, acc, plan.get('lamp_spots', ()), report)
+    # 3. Recessed armored bulkhead inspection hatches on verified open bare hull flats
+    _place_bulkhead_hatches(S, acc, plan.get('hatch_spots', ()), report)
+    # 4. Flush bolted forged D-ring tow shackles & recessed deck pad-eyes on open flats
+    _place_tow_shackles(S, acc, plan.get('shackles', ()), report)
+    # 5. Flanged structural bay ribs & stepped deck coaming frames cleanly framing the open bays
+    _place_structural_ribs(S, acc, plan.get('ribs', ()), report)
 
     for m, (V, F) in acc.b.items():
-        if V and F:
-            _mat(m)
-            ob = K._obj('hull_fs_%s' % m, V, F, m, grp='hull', smooth=False)
-            me = ob.data
-            if len(me.polygons):
-                bm = bmesh.new()
-                bm.from_mesh(me)
-                bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-                bm.to_mesh(me)
-                bm.free()
-                for poly in me.polygons:
-                    poly.use_smooth = False
-                me.update()
+        if not F:
+            continue
+        _mat(m)
+        ob = K._obj('hull_fs_' + m, V, F, m, grp='hull', smooth=False)
+        me = ob.data
+        if len(me.polygons):
+            bm = bmesh.new()
+            bm.from_mesh(me)
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bm.to_mesh(me)
+            bm.free()
+            for poly in me.polygons:
+                poly.use_smooth = False
+            me.update()
 
-    K.fs_report = counters
-    built_rows = [
-        ('fs_markers', 'lamp', ['housing', 'hood', 'lens'], counters['markers']),
-        ('fs_repairs', 'patch', ['slab', 'lift', 'rivet', 'weld'], counters['repairs']),
-        ('fs_scrapes', 'rib', ['rib'], counters['scrapes']),
-    ]
-    if plan.get('collars'):
-        built_rows.append(('fs_collars', 'rib', ['rib'], counters['collars']))
-    if plan.get('rails'):
-        built_rows.append(('fs_rails', 'pipe', ['run', 'flange'], counters['rails']))
-    if plan.get('shackles') or plan.get('conduits'):
-        built_rows.append(('fs_shackles', 'chain', ['link', 'lug'], counters['shackles'] + counters['conduits']))
-    for iid, kind, subs, ok in built_rows:
-        K.built[:] = [b for b in K.built if b.get('id') != iid]
-        if ok:
-            K.built.append(dict(id=iid, kind=kind, inv=[iid], shaped=True, detailed=True, subs=subs))
-    print('[2916] FS-corsair', K.fs_report, flush=True)
+    if report.get('rails'):
+        K.mark('fs_rails', 'rib', ['rib'])
+    if report.get('collars'):
+        K.mark('fs_collars', 'rib', ['rib'])
+    if report.get('markers'):
+        K.mark('fs_markers', 'lamp', ['housing', 'hood', 'lens'])
+    if report.get('hatches'):
+        K.mark('fs_hatches', 'hatch', ['rim', 'door', 'seam', 'hinge'])
+    if report.get('shackles'):
+        K.mark('fs_shackles', 'chain', ['link', 'lug'])
+
+    K.fs_report = report
+    summary = {k: v for k, v in report.items() if k != 'lamp_lenses'}
+    print('[2916] FS-corsair v2', summary, flush=True)
