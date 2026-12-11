@@ -13,6 +13,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const Picture := preload("res://tools/picture_provenance.gd")
 const Age := preload("res://render/hull_age.gd")
+const WorldBake := preload("res://world/world_bake.gd")
 
 var C := Campaign.new()
 var ui: CampaignUI
@@ -68,7 +69,8 @@ func _run() -> void:
 	if "--real-hulls" in args or OS.get_environment("VS_REAL_HULLS") == "1":
 		_check_glb_lossless_png_audit()
 		_check_triangle_cylinder_negative_controls()
-		_check_real_installed_xl_hulls()
+		await _check_real_installed_xl_hulls()
+		WorldBake.begin_shutdown(self)
 		print("SY-A Gantry (--real-hulls): " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 		quit(1 if fails > 0 else 0)
 		return
@@ -477,10 +479,37 @@ func _batch_transforms(mmi: MultiMeshInstance3D) -> Array:
 	return out
 
 
+static func _hypot2_f64(x: float, y: float) -> float:
+	var ax := absf(x)
+	var ay := absf(y)
+	var hi := maxf(ax, ay)
+	if hi <= 0.0:
+		return 0.0
+	var lo := minf(ax, ay) / hi
+	return hi * sqrt(1.0 + lo * lo)
+
+
+static func _hypot3_f64(x: float, y: float, z: float) -> float:
+	var ax := absf(x)
+	var ay := absf(y)
+	var az := absf(z)
+	var hi := maxf(ax, maxf(ay, az))
+	if hi <= 0.0:
+		return 0.0
+	var sx := ax / hi
+	var sy := ay / hi
+	var sz := az / hi
+	return hi * sqrt(sx * sx + sy * sy + sz * sz)
+
+
+static func _ry_cyl_dist(r: float, y: float, radius: float, half_h: float) -> float:
+	var dr := r - radius
+	var dy := absf(y) - half_h
+	return maxf(dr, dy) if (dr <= 0.0 and dy <= 0.0) else _hypot2_f64(maxf(dr, 0.0), maxf(dy, 0.0))
+
+
 static func _point_cyl_dist(p: Vector3, radius: float, half_h: float) -> float:
-	var dr := Vector2(p.x, p.z).length() - radius
-	var dy := absf(p.y) - half_h
-	return maxf(dr, dy) if (dr <= 0.0 and dy <= 0.0) else Vector2(maxf(dr, 0.0), maxf(dy, 0.0)).length()
+	return _ry_cyl_dist(_hypot2_f64(float(p.x), float(p.z)), float(p.y), radius, half_h)
 
 
 static func _aabb_cyl_lower_bound(box: AABB, radius: float, half_h: float) -> float:
@@ -488,174 +517,486 @@ static func _aabb_cyl_lower_bound(box: AABB, radius: float, half_h: float) -> fl
 	var hi := box.end
 	var qx := 0.0 if (lo.x <= 0.0 and hi.x >= 0.0) else minf(absf(lo.x), absf(hi.x))
 	var qz := 0.0 if (lo.z <= 0.0 and hi.z >= 0.0) else minf(absf(lo.z), absf(hi.z))
-	var dr := maxf(0.0, Vector2(qx, qz).length() - radius)
-	var dy := maxf(0.0, maxf(lo.y - half_h, -half_h - hi.y))
-	return Vector2(dr, dy).length()
+	var dr := maxf(0.0, _hypot2_f64(float(qx), float(qz)) - radius)
+	var dy := maxf(0.0, maxf(float(lo.y) - half_h, -half_h - float(hi.y)))
+	return _hypot2_f64(dr, dy)
+
+
+const _DEKKER_SPLIT := 134217729.0  # 2^27 + 1 for exact float64 Dekker two-product
+
+
+static func _cross2d_dd(ax: float, ay: float, bx: float, by: float) -> float:
+	# 106-bit double-double evaluation of ax * by - ay * bx in float64.
+	# Eliminates catastrophic cancellation for all float32 vertex coordinates without overflow.
+	var p1 := ax * by
+	var c1 := _DEKKER_SPLIT * ax
+	var ax_hi := c1 - (c1 - ax)
+	var ax_lo := ax - ax_hi
+	var c2 := _DEKKER_SPLIT * by
+	var by_hi := c2 - (c2 - by)
+	var by_lo := by - by_hi
+	var e1 := ((ax_hi * by_hi - p1) + ax_hi * by_lo + ax_lo * by_hi) + ax_lo * by_lo
+	var p2 := ay * bx
+	var c3 := _DEKKER_SPLIT * ay
+	var ay_hi := c3 - (c3 - ay)
+	var ay_lo := ay - ay_hi
+	var c4 := _DEKKER_SPLIT * bx
+	var bx_hi := c4 - (c4 - bx)
+	var bx_lo := bx - bx_hi
+	var e2 := ((ay_hi * bx_hi - p2) + ay_hi * bx_lo + ay_lo * bx_hi) + ay_lo * bx_lo
+	var s := p1 - p2
+	var bb := s - p1
+	var err := (p1 - (s - bb)) - (p2 + bb)
+	return s + (err + (e1 - e2))
+
+
+static func _dot2d_dd(ax: float, ay: float, bx: float, by: float) -> float:
+	# 106-bit double-double evaluation of ax * bx + ay * by.
+	return _cross2d_dd(ax, -ay, by, bx)
+
+
+static func _orient2d_dd(ox: float, oy: float, ax: float, ay: float, bx: float, by: float) -> float:
+	# Exact error-free TwoSum split of (a - o) and (b - o) combined with 106-bit Dekker cross products.
+	# Prevents subtraction loss when |a|, |b| >> |o| (e.g. oblique 1e20 triangles near small points).
+	var ux := ax - ox
+	var ubb := ux - ax
+	var ux_lo := (ax - (ux - ubb)) - (ox + ubb)
+	var uy := ay - oy
+	var vbb := uy - ay
+	var uy_lo := (ay - (uy - vbb)) - (oy + vbb)
+	var vx := bx - ox
+	var wbb := vx - bx
+	var vx_lo := (bx - (vx - wbb)) - (ox + wbb)
+	var vy := by - oy
+	var zbb := vy - by
+	var vy_lo := (by - (vy - zbb)) - (oy + zbb)
+	var t_hh := _cross2d_dd(ux, uy, vx, vy)
+	var t_hl := _cross2d_dd(ux, uy, vx_lo, vy_lo) + _cross2d_dd(ux_lo, uy_lo, vx, vy)
+	var t_ll := _cross2d_dd(ux_lo, uy_lo, vx_lo, vy_lo)
+	return (t_hh + t_hl) + t_ll
+
+
+static func _dot2d_diff_dd(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+	# Exact 106-bit evaluation of dot(p, b - a) = px * (bx - ax) + py * (by - ay) using Knuth TwoSum.
+	var dx := bx - ax
+	var dbb := dx - bx
+	var dx_lo := (bx - (dx - dbb)) - (ax + dbb)
+	var dy := by - ay
+	var ebb := dy - by
+	var dy_lo := (by - (dy - ebb)) - (ay + ebb)
+	return _dot2d_dd(px, py, dx, dy) + _dot2d_dd(px, py, dx_lo, dy_lo)
+
+
+static func _tri_unit_normal_f64(ax: float, ay: float, az: float, bx: float, by: float, bz: float, cx: float, cy: float, cz: float) -> Array[float]:
+	var nx := _orient2d_dd(ay, az, by, bz, cy, cz)
+	var ny := _orient2d_dd(az, ax, bz, bx, cz, cx)
+	var nz := _orient2d_dd(ax, ay, bx, by, cx, cy)
+	var n_max := maxf(absf(nx), maxf(absf(ny), absf(nz)))
+	if n_max <= 0.0:
+		return []
+	var snx := nx / n_max
+	var sny := ny / n_max
+	var snz := nz / n_max
+	var n_len := sqrt(snx * snx + sny * sny + snz * snz)
+	return [snx / n_len, sny / n_len, snz / n_len]
+
+
+static func _closest_point_on_seg_f64(px: float, py: float, pz: float, ax: float, ay: float, az: float, bx: float, by: float, bz: float) -> Array[float]:
+	var dx := bx - ax
+	var dy := by - ay
+	var dz := bz - az
+	var seg_len := _hypot3_f64(dx, dy, dz)
+	if seg_len <= 0.0:
+		return [ax, ay, az]
+	var ux := dx / seg_len
+	var uy := dy / seg_len
+	var uz := dz / seg_len
+	var mx := 0.5 * (ax + bx)
+	var my := 0.5 * (ay + by)
+	var mz := 0.5 * (az + bz)
+	var da := _hypot3_f64(px - ax, py - ay, pz - az)
+	var db := _hypot3_f64(px - bx, py - by, pz - bz)
+	var dm := _hypot3_f64(px - mx, py - my, pz - mz)
+	if da <= db and da <= dm:
+		var sa := (px - ax) * ux + (py - ay) * uy + (pz - az) * uz
+		if sa <= 0.0:
+			return [ax, ay, az]
+		if sa >= seg_len:
+			return [bx, by, bz]
+		return [ax + sa * ux, ay + sa * uy, az + sa * uz]
+	if db <= da and db <= dm:
+		var sb := (px - bx) * ux + (py - by) * uy + (pz - bz) * uz
+		if sb >= 0.0:
+			return [bx, by, bz]
+		if sb <= -seg_len:
+			return [ax, ay, az]
+		return [bx + sb * ux, by + sb * uy, bz + sb * uz]
+	var sm := (px - mx) * ux + (py - my) * uy + (pz - mz) * uz
+	var half_len := 0.5 * seg_len
+	if sm <= -half_len:
+		return [ax, ay, az]
+	if sm >= half_len:
+		return [bx, by, bz]
+	return [mx + sm * ux, my + sm * uy, mz + sm * uz]
 
 
 static func _closest_point_on_tri(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
-	var ab := b - a
-	var ac := c - a
-	var ap := p - a
-	var d1 := ab.dot(ap)
-	var d2 := ac.dot(ap)
-	if d1 <= 0.0 and d2 <= 0.0:
-		return a
-	var bp := p - b
-	var d3 := ab.dot(bp)
-	var d4 := ac.dot(bp)
-	if d3 >= 0.0 and d4 <= d3:
-		return b
-	var vc := d1 * d4 - d3 * d2
-	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
-		var v := d1 / maxf(d1 - d3, 1e-12)
-		return a + ab * v
-	var cp := p - c
-	var d5 := ab.dot(cp)
-	var d6 := ac.dot(cp)
-	if d6 >= 0.0 and d5 <= d6:
-		return c
-	var vb := d5 * d2 - d1 * d6
-	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
-		var w := d2 / maxf(d2 - d6, 1e-12)
-		return a + ac * w
-	var va := d3 * d6 - d5 * d4
-	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
-		var w := (d4 - d3) / maxf((d4 - d3) + (d5 - d6), 1e-12)
-		return b + (c - b) * w
-	var denom := 1.0 / maxf(va + vb + vc, 1e-12)
-	var bv := vb * denom
-	var bw := vc * denom
-	return a + ab * bv + ac * bw
+	# 64-bit plane projection + 106-bit dominant-plane containment + 3-anchor 64-bit edge fallback.
+	# Avoids 32-bit Vector3.dot overflow and cancellation on large, oblique, or extreme skinny triangles.
+	var px := float(p.x)
+	var py := float(p.y)
+	var pz := float(p.z)
+	var ax := float(a.x)
+	var ay := float(a.y)
+	var az := float(a.z)
+	var bx := float(b.x)
+	var by := float(b.y)
+	var bz := float(b.z)
+	var cx := float(c.x)
+	var cy := float(c.y)
+	var cz := float(c.z)
+	var n := _tri_unit_normal_f64(ax, ay, az, bx, by, bz, cx, cy, cz)
+	if not n.is_empty():
+		var nx := n[0]
+		var ny := n[1]
+		var nz := n[2]
+		# Anchor plane distance to the vertex closest to p so (p - ref) stays small.
+		var da := _hypot3_f64(px - ax, py - ay, pz - az)
+		var db := _hypot3_f64(px - bx, py - by, pz - bz)
+		var dc := _hypot3_f64(px - cx, py - cy, pz - cz)
+		var rx := ax
+		var ry := ay
+		var rz := az
+		if db < da and db <= dc:
+			rx = bx
+			ry = by
+			rz = bz
+		elif dc < da and dc < db:
+			rx = cx
+			ry = cy
+			rz = cz
+		var dist_n := (px - rx) * nx + (py - ry) * ny + (pz - rz) * nz
+		var qx := px - nx * dist_n
+		var qy := py - ny * dist_n
+		var qz := pz - nz * dist_n
+		var anx := absf(nx)
+		var any := absf(ny)
+		var anz := absf(nz)
+		var inside := false
+		if anx >= any and anx >= anz:
+			inside = _point_in_tri_2d_f64(qy, qz, ay, az, by, bz, cy, cz)
+		elif any >= anx and any >= anz:
+			inside = _point_in_tri_2d_f64(qx, qz, ax, az, bx, bz, cx, cz)
+		else:
+			inside = _point_in_tri_2d_f64(qx, qy, ax, ay, bx, by, cx, cy)
+		if inside:
+			return Vector3(qx, qy, qz)
+	var e1 := _closest_point_on_seg_f64(px, py, pz, ax, ay, az, bx, by, bz)
+	var e2 := _closest_point_on_seg_f64(px, py, pz, bx, by, bz, cx, cy, cz)
+	var e3 := _closest_point_on_seg_f64(px, py, pz, cx, cy, cz, ax, ay, az)
+	var d1 := _hypot3_f64(px - e1[0], py - e1[1], pz - e1[2])
+	var d2 := _hypot3_f64(px - e2[0], py - e2[1], pz - e2[2])
+	var d3 := _hypot3_f64(px - e3[0], py - e3[1], pz - e3[2])
+	var best_e := e1
+	var best_d := d1
+	if d2 < best_d:
+		best_d = d2
+		best_e = e2
+	if d3 < best_d:
+		best_e = e3
+	return Vector3(best_e[0], best_e[1], best_e[2])
+
+
+static func _seg_eval_y(s: float, s_a: float, ay: float, s_b: float, by: float, s_mid: float, y_mid: float, slope_y: float) -> float:
+	var da := absf(s - s_a)
+	var db := absf(s - s_b)
+	var dm := absf(s - s_mid)
+	if da <= db and da <= dm:
+		return ay + (s - s_a) * slope_y
+	if db <= da and db <= dm:
+		return by + (s - s_b) * slope_y
+	return y_mid + (s - s_mid) * slope_y
+
+
+static func _origin_to_seg_xz_dist(ax: float, az: float, bx: float, bz: float) -> float:
+	# Exact cancellation-free distance from origin (0, 0) to 2D segment A -> B in XZ.
+	var dx := bx - ax
+	var dz := bz - az
+	var seg_len := _hypot2_f64(dx, dz)
+	if seg_len <= 0.0:
+		return _hypot2_f64(ax, az)
+	# Endpoint A is closest iff dot(0 - A, B - A) <= 0, i.e. dot(A, B - A) >= 0.
+	if _dot2d_diff_dd(ax, az, ax, az, bx, bz) >= 0.0:
+		return _hypot2_f64(ax, az)
+	# Endpoint B is closest iff dot(0 - B, A - B) <= 0, i.e. dot(B, B - A) <= 0.
+	if _dot2d_diff_dd(bx, bz, ax, az, bx, bz) <= 0.0:
+		return _hypot2_f64(bx, bz)
+	# Interior foot: exact perpendicular line distance |A x B| / |B - A| without point reconstruction.
+	return absf(_cross2d_dd(ax, az, bx, bz)) / seg_len
 
 
 static func _seg_cyl_min_dist(a: Vector3, b: Vector3, radius: float, half_h: float) -> float:
+	var ax := float(a.x)
+	var ay := float(a.y)
+	var az := float(a.z)
+	var bx := float(b.x)
+	var by := float(b.y)
+	var bz := float(b.z)
 	var best := minf(_point_cyl_dist(a, radius, half_h), _point_cyl_dist(b, radius, half_h))
-	var d := b - a
-	var a_xz := Vector2(a.x, a.z)
-	var d_xz := Vector2(d.x, d.z)
-	var len_sq_xz := d_xz.length_squared()
-	if len_sq_xz > 1e-12:
-		var t_xz := clampf(-a_xz.dot(d_xz) / len_sq_xz, 0.0, 1.0)
-		best = minf(best, _point_cyl_dist(a + d * t_xz, radius, half_h))
-	if absf(d.y) > 1e-8:
-		for yh: float in [-half_h, half_h]:
-			var ty := (yh - a.y) / d.y
-			if ty > 0.0 and ty < 1.0:
-				best = minf(best, _point_cyl_dist(a + d * ty, radius, half_h))
-	# Convex 1D golden-section refinement for tilted edges above/below the cylinder caps.
-	var lo := 0.0
-	var hi := 1.0
+	var dx := bx - ax
+	var dy := by - ay
+	var dz := bz - az
+	var len_xz := _hypot2_f64(dx, dz)
+	if len_xz <= 0.0:
+		var r_const := _hypot2_f64(ax, az)
+		var y_lo := minf(ay, by)
+		var y_hi := maxf(ay, by)
+		var y_best := 0.0 if (y_lo <= 0.0 and y_hi >= 0.0) else (y_lo if y_lo > 0.0 else y_hi)
+		return minf(best, _ry_cyl_dist(r_const, y_best, radius, half_h))
+	# Orthogonal XZ decomposition: r(s) = hypot(d_perp, s) for signed arc-length s from the foot of (0, 0).
+	# Zero point-reconstruction cancellation on oblique large-coordinate segments (e.g. (-1e20,-1e20) -> (1000,1008)).
+	var d_perp := absf(_cross2d_dd(ax, az, bx, bz)) / len_xz
+	var s_a := _dot2d_diff_dd(ax, az, ax, az, bx, bz) / len_xz
+	var s_b := _dot2d_diff_dd(bx, bz, ax, az, bx, bz) / len_xz
+	var s_lo := minf(s_a, s_b)
+	var s_hi := maxf(s_a, s_b)
+	var s_mid := 0.5 * (s_a + s_b)
+	var y_mid := 0.5 * (ay + by)
+	var slope_y := dy / len_xz
+	# 1) Closest radial foot clamped to segment.
+	var s_foot := clampf(0.0, s_lo, s_hi)
+	var y_foot := _seg_eval_y(s_foot, s_a, ay, s_b, by, s_mid, y_mid, slope_y)
+	best = minf(best, _ry_cyl_dist(_hypot2_f64(d_perp, s_foot), y_foot, radius, half_h))
+	if absf(slope_y) <= 0.0:
+		return best
+	# 2) Exact crossings of y = -half_h, 0, +half_h anchored to the closest endpoint/midpoint in Y.
+	for yh: float in [-half_h, 0.0, half_h]:
+		var da_y := absf(yh - ay)
+		var db_y := absf(yh - by)
+		var dm_y := absf(yh - y_mid)
+		var s_yh := s_mid + (yh - y_mid) / slope_y
+		if da_y <= db_y and da_y <= dm_y:
+			s_yh = s_a + (yh - ay) / slope_y
+		elif db_y <= da_y and db_y <= dm_y:
+			s_yh = s_b + (yh - by) / slope_y
+		if s_yh > s_lo and s_yh < s_hi:
+			best = minf(best, _ry_cyl_dist(_hypot2_f64(d_perp, s_yh), yh, radius, half_h))
+	# 3) Exact tight brackets of width <= 2*radius for top-cap, bottom-cap, and interior minimizers.
+	#    For f(s) = (r(s)-R)^2 + (y(s)-yh)^2, any stationary point satisfies |s* - s_axis(yh)| <= R / (1 + m^2) <= R.
+	var s_ref := s_mid
+	var y_ref := y_mid
+	var da_0 := absf(s_a)
+	var db_0 := absf(s_b)
+	var dm_0 := absf(s_mid)
+	if da_0 <= db_0 and da_0 <= dm_0:
+		s_ref = s_a
+		y_ref = ay
+	elif db_0 <= da_0 and db_0 <= dm_0:
+		s_ref = s_b
+		y_ref = by
+	var k := maxf(1.0, absf(slope_y))
+	var im := 1.0 / k
+	var sm := slope_y * im
+	var denom := im * im + sm * sm
+	var s_axis_top := s_ref - (s_ref * im * im + sm * im * (y_ref - half_h)) / denom
+	var s_axis_bot := s_ref - (s_ref * im * im + sm * im * (y_ref + half_h)) / denom
+	for s_cand: float in [clampf(s_axis_top, s_lo, s_hi), clampf(s_axis_bot, s_lo, s_hi)]:
+		best = minf(best, _ry_cyl_dist(_hypot2_f64(d_perp, s_cand), _seg_eval_y(s_cand, s_a, ay, s_b, by, s_mid, y_mid, slope_y), radius, half_h))
+	var brackets: Array = []
+	var top_lo := maxf(s_lo, s_axis_top - radius)
+	var top_hi := minf(s_hi, s_axis_top + radius)
+	if top_hi > top_lo:
+		var yt0 := _seg_eval_y(top_lo, s_a, ay, s_b, by, s_mid, y_mid, slope_y)
+		var yt1 := _seg_eval_y(top_hi, s_a, ay, s_b, by, s_mid, y_mid, slope_y)
+		if maxf(yt0, yt1) > half_h:
+			brackets.append([top_lo, top_hi])
+	var bot_lo := maxf(s_lo, s_axis_bot - radius)
+	var bot_hi := minf(s_hi, s_axis_bot + radius)
+	if bot_hi > bot_lo:
+		var yb0 := _seg_eval_y(bot_lo, s_a, ay, s_b, by, s_mid, y_mid, slope_y)
+		var yb1 := _seg_eval_y(bot_hi, s_a, ay, s_b, by, s_mid, y_mid, slope_y)
+		if minf(yb0, yb1) < -half_h:
+			brackets.append([bot_lo, bot_hi])
+	if d_perp < radius:
+		var chord := sqrt(maxf(0.0, radius * radius - d_perp * d_perp))
+		var in_lo := maxf(s_lo, -chord)
+		var in_hi := minf(s_hi, chord)
+		if in_hi > in_lo:
+			brackets.append([in_lo, in_hi])
 	var inv_phi := 0.6180339887498949
-	var c1 := hi - (hi - lo) * inv_phi
-	var c2 := lo + (hi - lo) * inv_phi
-	var f1 := _point_cyl_dist(a + d * c1, radius, half_h)
-	var f2 := _point_cyl_dist(a + d * c2, radius, half_h)
-	for _it in 26:
-		if f1 < f2:
-			hi = c2
-			c2 = c1
-			f2 = f1
-			c1 = hi - (hi - lo) * inv_phi
-			f1 = _point_cyl_dist(a + d * c1, radius, half_h)
-		else:
-			lo = c1
-			c1 = c2
-			f1 = f2
-			c2 = lo + (hi - lo) * inv_phi
-			f2 = _point_cyl_dist(a + d * c2, radius, half_h)
-	best = minf(best, minf(f1, f2))
+	for br in brackets:
+		var lo: float = br[0]
+		var hi: float = br[1]
+		var c1 := hi - (hi - lo) * inv_phi
+		var c2 := lo + (hi - lo) * inv_phi
+		var f1 := _ry_cyl_dist(_hypot2_f64(d_perp, c1), _seg_eval_y(c1, s_a, ay, s_b, by, s_mid, y_mid, slope_y), radius, half_h)
+		var f2 := _ry_cyl_dist(_hypot2_f64(d_perp, c2), _seg_eval_y(c2, s_a, ay, s_b, by, s_mid, y_mid, slope_y), radius, half_h)
+		for _it in 32:
+			if f1 < f2:
+				hi = c2
+				c2 = c1
+				f2 = f1
+				c1 = hi - (hi - lo) * inv_phi
+				f1 = _ry_cyl_dist(_hypot2_f64(d_perp, c1), _seg_eval_y(c1, s_a, ay, s_b, by, s_mid, y_mid, slope_y), radius, half_h)
+			else:
+				lo = c1
+				c1 = c2
+				f1 = f2
+				c2 = lo + (hi - lo) * inv_phi
+				f2 = _ry_cyl_dist(_hypot2_f64(d_perp, c2), _seg_eval_y(c2, s_a, ay, s_b, by, s_mid, y_mid, slope_y), radius, half_h)
+		best = minf(best, minf(f1, f2))
 	return best
 
 
-static func _clip_poly_y_plane(poly: Array[Vector3], y_plane: float, keep_above: bool) -> Array[Vector3]:
-	var out: Array[Vector3] = []
+static func _clip_poly_y_plane_f64(poly: Array, y_plane: float, keep_above: bool) -> Array:
+	var out: Array = []
 	var n := poly.size()
 	if n == 0:
 		return out
 	for i in n:
-		var curr: Vector3 = poly[i]
-		var prev: Vector3 = poly[(i + n - 1) % n]
-		var curr_in := (curr.y >= y_plane) if keep_above else (curr.y <= y_plane)
-		var prev_in := (prev.y >= y_plane) if keep_above else (prev.y <= y_plane)
+		var curr: Array = poly[i]
+		var prev: Array = poly[(i + n - 1) % n]
+		var py: float = prev[1]
+		var cy: float = curr[1]
+		var curr_in := (cy >= y_plane) if keep_above else (cy <= y_plane)
+		var prev_in := (py >= y_plane) if keep_above else (py <= y_plane)
 		if curr_in != prev_in:
-			var dy := curr.y - prev.y
-			var t := clampf((y_plane - prev.y) / dy, 0.0, 1.0) if absf(dy) > 1e-12 else 0.0
-			out.append(prev.lerp(curr, t))
+			var px: float = prev[0]
+			var pz: float = prev[2]
+			var cx: float = curr[0]
+			var cz: float = curr[2]
+			var dy := cy - py
+			var ix := px
+			var iz := pz
+			if absf(dy) > 0.0:
+				var dx := cx - px
+				var dz := cz - pz
+				var my := 0.5 * (py + cy)
+				var dp := absf(y_plane - py)
+				var dc := absf(y_plane - cy)
+				var dm := absf(y_plane - my)
+				if dp <= dc and dp <= dm:
+					var tp := (y_plane - py) / dy
+					ix = px + tp * dx
+					iz = pz + tp * dz
+				elif dc <= dp and dc <= dm:
+					var tc := (y_plane - cy) / dy
+					ix = cx + tc * dx
+					iz = cz + tc * dz
+				else:
+					var tm := (y_plane - my) / dy
+					ix = 0.5 * (px + cx) + tm * dx
+					iz = 0.5 * (pz + cz) + tm * dz
+			out.append([ix, y_plane, iz])
 		if curr_in:
 			out.append(curr)
 	return out
 
 
-static func _point_in_tri_2d(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
-	var v0 := c - a
-	var v1 := b - a
-	var v2 := p - a
-	var dot00 := v0.dot(v0)
-	var dot01 := v0.dot(v1)
-	var dot02 := v0.dot(v2)
-	var dot11 := v1.dot(v1)
-	var dot12 := v1.dot(v2)
-	var denom := dot00 * dot11 - dot01 * dot01
-	if absf(denom) < 1e-12:
+static func _clip_poly_y_plane(poly: Array[Vector3], y_plane: float, keep_above: bool) -> Array[Vector3]:
+	var pts: Array = []
+	for v in poly:
+		pts.append([float(v.x), float(v.y), float(v.z)])
+	var clipped := _clip_poly_y_plane_f64(pts, y_plane, keep_above)
+	var out: Array[Vector3] = []
+	for p in clipped:
+		out.append(Vector3(p[0], p[1], p[2]))
+	return out
+
+
+static func _point_in_tri_2d_f64(px: float, py: float, ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> bool:
+	# Exact 64-bit AABB reject + TwoSum/106-bit Dekker half-space orientation test around p.
+	# No area/scale_sq cutoff: keeps (a-p)x(b-p), (b-p)x(c-p), (c-p)x(a-p) exact even for extreme
+	# skinny or oblique 1e20 triangles while collinear faces off p fail AABB or have opposite signs.
+	if px < minf(ax, minf(bx, cx)) or px > maxf(ax, maxf(bx, cx)):
 		return false
-	var inv := 1.0 / denom
-	var u := (dot11 * dot02 - dot01 * dot12) * inv
-	var v := (dot00 * dot12 - dot01 * dot02) * inv
-	return u >= -1e-6 and v >= -1e-6 and (u + v) <= 1.0 + 1e-6
+	if py < minf(ay, minf(by, cy)) or py > maxf(ay, maxf(by, cy)):
+		return false
+	var ux := ax - px
+	var uy := ay - py
+	var vx := bx - px
+	var vy := by - py
+	var wx := cx - px
+	var wy := cy - py
+	var s1 := _orient2d_dd(px, py, ax, ay, bx, by)
+	var s2 := _orient2d_dd(px, py, bx, by, cx, cy)
+	var s3 := _orient2d_dd(px, py, cx, cy, ax, ay)
+	var e1 := 1e-28 * (absf(ux * vy) + absf(uy * vx))
+	var e2 := 1e-28 * (absf(vx * wy) + absf(vy * wx))
+	var e3 := 1e-28 * (absf(wx * uy) + absf(wy * ux))
+	return (s1 >= -e1 and s2 >= -e2 and s3 >= -e3) or (s1 <= e1 and s2 <= e2 and s3 <= e3)
 
 
-static func _origin_to_poly_xz_dist(poly: Array[Vector3]) -> float:
+static func _point_in_tri_2d(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
+	return _point_in_tri_2d_f64(float(p.x), float(p.y), float(a.x), float(a.y), float(b.x), float(b.y), float(c.x), float(c.y))
+
+
+static func _origin_to_poly_xz_dist_f64(poly: Array) -> float:
 	var n := poly.size()
 	if n == 0:
 		return INF
 	if n == 1:
-		return Vector2(poly[0].x, poly[0].z).length()
-	var p0 := Vector2(poly[0].x, poly[0].z)
+		return _hypot2_f64(float(poly[0][0]), float(poly[0][2]))
+	var p0x: float = poly[0][0]
+	var p0z: float = poly[0][2]
 	for i in range(1, n - 1):
-		var p1 := Vector2(poly[i].x, poly[i].z)
-		var p2 := Vector2(poly[i + 1].x, poly[i + 1].z)
-		if _point_in_tri_2d(Vector2.ZERO, p0, p1, p2):
+		if _point_in_tri_2d_f64(0.0, 0.0, p0x, p0z, float(poly[i][0]), float(poly[i][2]), float(poly[i + 1][0]), float(poly[i + 1][2])):
 			return 0.0
 	var best := INF
 	for i in n:
-		var a := Vector2(poly[i].x, poly[i].z)
-		var b := Vector2(poly[(i + 1) % n].x, poly[(i + 1) % n].z)
-		var ab := b - a
-		var lsq := ab.length_squared()
-		var t := clampf(-a.dot(ab) / lsq, 0.0, 1.0) if lsq > 1e-12 else 0.0
-		best = minf(best, (a + ab * t).length())
+		var a_pt: Array = poly[i]
+		var b_pt: Array = poly[(i + 1) % n]
+		best = minf(best, _origin_to_seg_xz_dist(float(a_pt[0]), float(a_pt[2]), float(b_pt[0]), float(b_pt[2])))
 	return best
+
+
+static func _origin_to_poly_xz_dist(poly: Array[Vector3]) -> float:
+	var pts: Array = []
+	for v in poly:
+		pts.append([float(v.x), float(v.y), float(v.z)])
+	return _origin_to_poly_xz_dist_f64(pts)
 
 
 static func _tri_cyl_min_dist(a: Vector3, b: Vector3, c: Vector3, radius: float, half_h: float) -> float:
 	# Exact minimum signed Euclidean distance between triangle (a, b, c) and the solid vertical swept
 	# cylinder {(x, y, z) : x^2 + z^2 <= radius^2, |y| <= half_h} across vertices, edges, and interior.
-	var tri: Array[Vector3] = [a, b, c]
-	var band := _clip_poly_y_plane(_clip_poly_y_plane(tri, -half_h, true), half_h, false)
+	var tri_f64: Array = [
+		[float(a.x), float(a.y), float(a.z)],
+		[float(b.x), float(b.y), float(b.z)],
+		[float(c.x), float(c.y), float(c.z)],
+	]
+	var band := _clip_poly_y_plane_f64(_clip_poly_y_plane_f64(tri_f64, -half_h, true), half_h, false)
 	var best := INF
 	if not band.is_empty():
-		var d_band := _origin_to_poly_xz_dist(band) - radius
+		var d_band := _origin_to_poly_xz_dist_f64(band) - radius
 		if d_band <= 0.0:
 			return d_band
 		best = minf(best, d_band)
 	best = minf(best, _seg_cyl_min_dist(a, b, radius, half_h))
 	best = minf(best, _seg_cyl_min_dist(b, c, radius, half_h))
 	best = minf(best, _seg_cyl_min_dist(c, a, radius, half_h))
-	var normal := (b - a).cross(c - a)
-	if normal.length_squared() > 1e-12:
-		var n := normal.normalized()
-		if absf(n.y) > 0.99999:
-			if _origin_to_poly_xz_dist(tri) <= radius:
-				best = minf(best, absf(a.y) - half_h)
+	var n_arr := _tri_unit_normal_f64(
+		float(a.x), float(a.y), float(a.z),
+		float(b.x), float(b.y), float(b.z),
+		float(c.x), float(c.y), float(c.z)
+	)
+	if not n_arr.is_empty():
+		var nx := n_arr[0]
+		var ny := n_arr[1]
+		var nz := n_arr[2]
+		var r_dir := _hypot2_f64(nx, nz)
+		if r_dir <= 0.0:
+			if _origin_to_poly_xz_dist_f64(tri_f64) <= radius:
+				best = minf(best, absf(float(a.y)) - half_h)
 		else:
 			for sgn: float in [-1.0, 1.0]:
-				var dir := n * sgn
-				var r_dir := Vector2(dir.x, dir.z).length()
+				var dx := nx * sgn
+				var dy := ny * sgn
+				var dz := nz * sgn
 				var q_sup := Vector3(
-					(dir.x / r_dir * radius) if r_dir > 1e-8 else 0.0,
-					half_h if dir.y >= 0.0 else -half_h,
-					(dir.z / r_dir * radius) if r_dir > 1e-8 else 0.0
+					dx / r_dir * radius,
+					half_h if dy >= 0.0 else -half_h,
+					dz / r_dir * radius
 				)
 				var p_tri := _closest_point_on_tri(q_sup, a, b, c)
 				best = minf(best, _point_cyl_dist(p_tri, radius, half_h))
@@ -699,6 +1040,71 @@ func _check_triangle_cylinder_negative_controls() -> void:
 	var t_min_pos := _tri_cyl_min_dist(pa, pb, pc, r, hh)
 	check(absf(t_min_pos - (3.10 - r)) < 0.002 and t_min_pos >= 0.20,
 		"positive control triangle matches exact radial clearance (%.4f)" % t_min_pos)
+	# 5. Positive control (Issue 3648 H4_11 regression): vertical constant-Z truss face at z=-3.4408
+	#    has zero XZ area; collinear projection must never falsely report origin-containment (-2.8084).
+	var h4_r := 2.808405
+	var h4_hh := 0.372167
+	var va_h4 := Vector3(0.117689185, -0.068342924, -3.440766096)
+	var vb_h4 := Vector3(-0.122308619, -0.071644485, -3.440766096)
+	var vc_h4 := Vector3(-0.117694840, -0.068342924, -3.440766096)
+	var t_min_h4 := _tri_cyl_min_dist(va_h4, vb_h4, vc_h4, h4_r, h4_hh)
+	check(absf(t_min_h4 - (3.440766096 - h4_r)) < 0.002 and t_min_h4 >= 0.20,
+		"positive control 5 (vertical constant-Z truss face): exact radial clearance without Gram cancellation (%.4f)" % t_min_h4)
+	# 6. Negative control (vertical face piercing cylinder): vertical constant-Z face at z=0 and z=-2.0 must still reject.
+	var vp_a := Vector3(-0.12, -0.50, 0.0)
+	var vp_b := Vector3(0.12, 0.50, 0.0)
+	var vp_c := Vector3(0.12, -0.50, 0.0)
+	var t_min_vp0 := _tri_cyl_min_dist(vp_a, vp_b, vp_c, h4_r, h4_hh)
+	var t_min_vp2 := _tri_cyl_min_dist(vp_a + Vector3(0, 0, -2.0), vp_b + Vector3(0, 0, -2.0), vp_c + Vector3(0, 0, -2.0), h4_r, h4_hh)
+	check(t_min_vp0 < -2.80 and absf(t_min_vp2 - (2.0 - h4_r)) < 0.002 and t_min_vp2 < 0.0,
+		"negative control 4 (vertical face piercing cylinder): still rejects z=0 (%.4f) and z=-2.0 (%.4f)" % [t_min_vp0, t_min_vp2])
+	# 7. Negative control (Codex PR #3658 Run 1 counterexample): extreme skinny piercing triangle
+	#    with all edges >= 3.19 clear while interior contains cylinder axis (0, 0).
+	var sk_a := Vector3(-1e14, 0.0, -6.0)
+	var sk_b := Vector3(1e14, 0.0, -6.0)
+	var sk_c := Vector3(0.0, 0.0, 6.0)
+	var e_min_sk := minf(_seg_cyl_min_dist(sk_a, sk_b, h4_r, h4_hh), minf(_seg_cyl_min_dist(sk_b, sk_c, h4_r, h4_hh), _seg_cyl_min_dist(sk_c, sk_a, h4_r, h4_hh)))
+	var t_min_sk := _tri_cyl_min_dist(sk_a, sk_b, sk_c, h4_r, h4_hh)
+	check(e_min_sk >= 0.25 and t_min_sk < -2.80,
+		"negative control 5 (extreme skinny piercing triangle): edges clear (%.3f) but interior rejects (%.4f)" % [e_min_sk, t_min_sk])
+	# 8. Negative control (rotated skinny piercing + gently tilted huge hover above top cap) + slanted collinear positive control:
+	#    exercises 106-bit Dekker cross products, r_dir=1e-9 rim support, and 64-bit plane projection in _closest_point_on_tri.
+	var sr_a := Vector3(-1e18, 0.0, -1e18)
+	var sr_b := Vector3(1e18, 0.0, 1e18)
+	var sr_c := Vector3(-6.0, 0.0, 6.0)
+	var t_min_sr := _tri_cyl_min_dist(sr_a, sr_b, sr_c, h4_r, h4_hh)
+	var sh_a := Vector3(-1e14, h4_hh + 1e5, -6.0)
+	var sh_b := Vector3(5e7, h4_hh + 0.05, -6.0)
+	var sh_c := Vector3(5e7, h4_hh + 0.05, 6.0)
+	var e_min_sh := minf(_seg_cyl_min_dist(sh_a, sh_b, h4_r, h4_hh), minf(_seg_cyl_min_dist(sh_b, sh_c, h4_r, h4_hh), _seg_cyl_min_dist(sh_c, sh_a, h4_r, h4_hh)))
+	var t_min_sh := _tri_cyl_min_dist(sh_a, sh_b, sh_c, h4_r, h4_hh)
+	var sc_min := _tri_cyl_min_dist(Vector3(4.5, 0.0, 0.0), Vector3(0.0, 0.0, -4.5), Vector3(2.25, 0.0, -2.25), h4_r, h4_hh)
+	check(t_min_sr < -2.80 and e_min_sh >= 0.25 and absf(t_min_sh - 0.10) < 0.002 and absf(sc_min - (4.5 / sqrt(2.0) - h4_r)) < 0.002,
+		"negative control 6 (rotated skinny + 1e-9 tilted hover + slanted collinear): rot=%.4f hover=%.4f (edges %.3f) slant=%.4f" % [t_min_sr, t_min_sh, e_min_sh, sc_min])
+	# 9. Positive & negative controls (Codex PR #3658 Run 2 counterexample): oblique large-coordinate face
+	#    A=(-1e20, 0, -1e20), B=(1000, 0, 1008), C=(1000, 0, 1012) sits 8/sqrt(2)=5.6569 from axis (clearance 2.8484);
+	#    plus tilted 3D oblique clear variants (both crossing Y and hovering above cap) and a piercing tilted oblique variant.
+	var ob_a := Vector3(-1e20, 0.0, -1e20)
+	var ob_b := Vector3(1000.0, 0.0, 1008.0)
+	var ob_c := Vector3(1000.0, 0.0, 1012.0)
+	var ob_expected := 8.0 / sqrt(2.0) - h4_r
+	var ob_seg := _seg_cyl_min_dist(ob_a, ob_b, h4_r, h4_hh)
+	var ob_tri := _tri_cyl_min_dist(ob_a, ob_b, ob_c, h4_r, h4_hh)
+	check(absf(ob_seg - ob_expected) < 0.002 and absf(ob_tri - ob_expected) < 0.002 and ob_tri > 2.80,
+		"positive control 6 (Codex Run 2 oblique 1e20 face): seg=%.4f tri=%.4f expected=%.4f" % [ob_seg, ob_tri, ob_expected])
+	var obt_a := Vector3(-1e20, 0.50, -1e20)
+	var obt_b := Vector3(1000.0, 0.50, 1008.0)
+	var obt_c := Vector3(1000.0, 0.60, 1012.0)
+	var obt_expected := _hypot2_f64(ob_expected, 0.50 - h4_hh)
+	var obt_tri := _tri_cyl_min_dist(obt_a, obt_b, obt_c, h4_r, h4_hh)
+	var ob3_a := Vector3(-1e20, -1e20, -1e20)
+	var ob3_b := Vector3(1000.0, 1000.0, 1008.0)
+	var ob3_c := Vector3(1000.0, 1000.0, 1012.0)
+	var ob3_seg := _seg_cyl_min_dist(ob3_a, ob3_b, h4_r, h4_hh)
+	var ob3_tri := _tri_cyl_min_dist(ob3_a, ob3_b, ob3_c, h4_r, h4_hh)
+	var obp_tri := _tri_cyl_min_dist(Vector3(-1e20, -1e20, -1e20), Vector3(1000.0, 1000.0, 1002.0), Vector3(1000.0, 1000.0, 998.0), h4_r, h4_hh)
+	check(absf(obt_tri - obt_expected) < 0.002 and absf(ob3_seg - ob3_tri) < 0.002 and ob3_tri > 3.80 and ob3_tri < 3.90 and obp_tri < -2.80,
+		"positive/negative control 7 (tilted 3D oblique 1e20): hover=%.4f (exp %.4f) diag_seg=%.4f diag_tri=%.4f pierce=%.4f" % [obt_tri, obt_expected, ob3_seg, ob3_tri, obp_tri])
 
 
 func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industrial", check_walkways := true) -> void:
@@ -1256,6 +1662,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 	var faction_dreadnoughts := [
 		{"fac": "voidsworn", "tpl": "ascendant", "dims": Vector3(27.00, 5.50, 7.14)},
 		{"fac": "hegemony", "tpl": "h_boss", "dims": Vector3(31.20, 4.49, 12.76)},
+		{"fac": "hegemony", "tpl": "h_boss", "dims": Vector3(34.641, 4.958548, 14.14508), "pivot_center": Vector3(-0.000002, 0.0, 0.0), "tag": "hegemony_XL_H4_11_exact"},
 		{"fac": "corsair", "tpl": "c_boss", "dims": Vector3(26.14, 9.39, 9.80)},
 		{"fac": "chorus", "tpl": "b_boss", "dims": Vector3(28.47, 8.48, 7.20)},
 		{"fac": "deathless", "tpl": "d_boss", "dims": Vector3(28.07, 6.44, 11.08)},
@@ -1337,7 +1744,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 		var fpath := "user://gantry_3648_xl_%s_%d.res" % [code, Time.get_ticks_usec()]
 		check(ResourceSaver.save(mesh, fpath) == OK, "saved XL fixture for %s" % code)
 		probe_manifest["hulls"][code] = {"res": fpath}
-		if code != "V1b_r_23":
+		if code != "V1b_r_23" and not (code in added_codes):
 			added_codes.append(code)
 		added_files.append(fpath)
 		campaign.RUN["fac"] = fac
@@ -1348,7 +1755,11 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 		check(probe.installed and probe.bay_faction() == fac and probe.bay_kit_id() == expected[fac]["kit"],
 			"XL flagship %s (%s) loads into %s bay (%s)" % [code, cls, fac, expected[fac]["kit"]])
 		if probe.installed:
-			_check_bay_swept_clearance_and_corners(probe, "%s_XL_%s" % [fac, code], expected[fac]["kit"] == "industrial")
+			if fd.has("pivot_center"):
+				var pc: Vector3 = fd["pivot_center"]
+				probe._bounds = AABB(pc - probe._bounds.size * 0.5, probe._bounds.size)
+			var bay_tag: String = str(fd.get("tag", "%s_XL_%s" % [fac, code]))
+			_check_bay_swept_clearance_and_corners(probe, bay_tag, expected[fac]["kit"] == "industrial")
 		root.remove_child(probe)
 		probe.free()
 	if saved_asc_fixture != null:
@@ -1438,7 +1849,12 @@ func _check_real_installed_xl_hulls() -> void:
 		C.RUN["fac"] = saved_run_fac
 	if not missing_hulls.is_empty():
 		printerr("FAIL: --real-hulls missing or unloadable XL hulls (%d/6): %s" % [missing_hulls.size(), ", ".join(missing_hulls)])
+	# Flush WorldBakes's deferred root attach (world_bake.gd _attach.call_deferred) before
+	# checking orphan count; genuine leaked nodes remain unparented after a frame.
+	await process_frame
 	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	if orphans_after > orphans_before:
+		root.print_orphan_nodes()
 	check(orphans_after <= orphans_before,
 		"zero orphan nodes leaked in --real-hulls check (before=%d after=%d)" % [orphans_before, orphans_after])
 
