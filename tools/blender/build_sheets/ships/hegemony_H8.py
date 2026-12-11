@@ -584,24 +584,19 @@ def build(K):
             K, 'H8_fs_louver_aftmid_%s' % sn, p_af, t_af, n_af,
             0.80, 0.19, slats=7, depth=0.032, sink=0.018, slat_deg=32.0, spine=True, scale=0.54,
         )
-        p_as, n_as, t_as = surf_facet_m(-2.42, 4, side, 0.46, AFT)
+        p_as, n_as, t_as = surf_facet_m(-2.28, 4, side, 0.46, AFT)
         ID.recessed_louver_bank(
             K, 'H8_fs_louver_aftstern_%s' % sn, p_as, t_as, n_as,
-            0.44, 0.17, slats=5, depth=0.030, sink=0.018, slat_deg=32.0, spine=True, scale=0.50,
+            0.38, 0.17, slats=5, depth=0.030, sink=0.018, slat_deg=32.0, spine=True, scale=0.50,
         )
 
-    # 3a. Twin stepped titanium collar straps, anodized seam lips, and bolted clamps over all 3 module bands.
-    def _blk_band_limit(y, z):
-        # Keep the crown tucked strictly under T1's terrace where BANDS_B[0] passes beneath the turret plinth.
-        if abs(y) < 0.62 and z > 0.60:
-            return 0.044
-        return 1.0
-
+    # 3a. Twin stepped titanium collar straps, anodized seam lips, and split clamps over all 3 module bands.
     for i, bx in enumerate(BANDS_B):
         lp = dedupe([(y, z) for (_, y, z) in ring(bx, m=BLOCK)])
         ID.stepped_collar_band(
             K, 'H8_fs_collar_b%d' % i, bx, lp, clamp_indices=(3, 15, 7, 11),
-            crown_out=0.078, base_in=0.036, limit_fn=_blk_band_limit,
+            crown_out=0.078, base_in=0.036,
+            skip_fn=lambda y, z: abs(y) < 0.64 and z > 0.55,
             strap=(0.036, 0.104), lip=(0.024, 0.040), bevel_x=0.010,
             clamp_x=0.118, clamp_w=0.072, clamp_out=0.016, clamp_in=0.008,
             stud_r=0.012, stud_h=0.010,
@@ -634,17 +629,17 @@ def build(K):
         base_out=0.028, crown_out=0.046, sink=-0.020,
     )
     ID.shoulder_collar(
-        K, 'H8_fs_shoulder_stern', XS + 0.08, XS + 0.24,
-        dedupe([(y, z) for (_, y, z) in ring(XS + 0.08, m=AFT)]),
-        dedupe([(y, z) for (_, y, z) in ring(XS + 0.24, m=AFT)]),
+        K, 'H8_fs_shoulder_stern', -4.04, -3.95,
+        dedupe([(y, z) for (_, y, z) in ring(-4.04, m=AFT)]),
+        dedupe([(y, z) for (_, y, z) in ring(-3.95, m=AFT)]),
         base_out=0.026, crown_out=0.042, sink=-0.018,
     )
 
     # 3c. Raised command armor frame around sensor fin A1, flank registry plates, and unobstructed Meridian crest.
-    p_cmd, n_cmd = surf_deck_m(fx, 0.0, AFT)
+    p_cmd, n_cmd = surf_deck_m(0.44, 0.0, AFT)
     ID.armor_plate_frame(
         K, 'H8_fs_cmdframe', p_cmd, (1.0, 0.0, 0.0), n_cmd,
-        length=1.10, width=0.44, border=0.046, height=0.028, sink=0.018, registry_bars=False, scale=0.58,
+        length=1.18, width=0.56, border=0.044, height=0.028, sink=0.018, registry_bars=False, scale=0.58,
     )
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
@@ -667,7 +662,8 @@ def build(K):
             ID.dress_window_cluster(
                 K, 'H8_fs_trim_win_W%d%s' % (i + 1, sn),
                 (wx, side * (h[5][0] + 0.01), -0.07), (0.0, side, 0.0), (0.0, 0.0, 1.0),
-                0.28, 0.06, frame_proud=0.022, sink=0.022, lintel_ext=0.018, mullions=False, scale=0.72,
+                0.28, 0.06, frame_proud=0.022, sink=0.022, lintel_ext=0.0, mullions=False, scale=0.72,
+                frame_u=0.036, frame_v=0.036, ru=0.024, rv=0.016, ears=False,
             )
         p_gb, n_gb, t_gb = surf_facet_m(3.96, 4, side, 0.48, BLOCK)
         ID.recessed_slit_gallery(
@@ -680,14 +676,14 @@ def build(K):
             0.58, 0.054, panes=4, depth=0.026, sink=0.018, lintel_ext=0.042, scale=0.56,
         )
 
-    # 5. Restrained cool blue-white naval approach markers (flanking drone bay D1 + bow/step/stern corners).
+    # 5. Restrained cool blue-white naval approach markers (clear of drone bay D1 & Q3 + bow/step/stern corners).
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
-        for k, mx in enumerate((-2.66, -3.32)):
+        for k, (mx, mlen) in enumerate(((-2.56, 0.09), (-3.78, 0.11))):
             p_m, n_m, t_m = surf_facet_m(mx, 4, side, 0.50, AFT)
             ID.naval_approach_marker(
                 K, 'H8_fs_marker_bay%d_%s' % (k, sn), p_m, t_m, n_m,
-                length=0.13, width=0.036, height=0.020, sink=0.015,
+                length=mlen, width=0.036, height=0.020, sink=0.015,
             )
         for tag, mx, yin, m_ref in (
             ('bow', 4.38, 0.16, BLOCK),

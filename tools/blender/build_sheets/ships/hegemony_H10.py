@@ -762,11 +762,13 @@ def build(K):
             hw_ = half_ring(wx)
             FS.dress_window_cluster(K, 'H10_fs_trim_win_W%d%s' % (i + 1, sn),
                                     (wx, side * (hw_[5][0] + 0.035), hw_[5][1] - 0.13), (0, side, 0), (0, 0, 1),
-                                    0.40, 0.09, frame_proud=0.060, sink=0.055, lintel_ext=0.045, mullions=False)
+                                    0.40, 0.09, frame_proud=0.060, sink=0.055, lintel_ext=0.032, mullions=False,
+                                    frame_u=0.036, frame_v=0.036, ru=0.038, rv=0.036)
         for i, wx in enumerate((-1.6, -4.3)):
             FS.dress_window_cluster(K, 'H10_fs_trim_win_W%d%s' % (i + 4, sn),
                                     (wx, side * (RY + RHW + 0.004), -0.55), (0, side, 0), (0, 0, 1),
-                                    0.50, 0.09, frame_proud=0.060, sink=0.032, lintel_ext=0.085, mullions=False)
+                                    0.50, 0.09, frame_proud=0.060, sink=0.032, lintel_ext=0.085, mullions=False,
+                                    frame_u=0.036, frame_v=0.036)
 
         # --- Pillar 1: Machined titanium-alloy chamfer bevel rails + bolted transverse collar saddles ---
         # 1a. Wedge dorsal deck-edge chine bevel rails (bow aft to shoulder terrace, broken at BANDS_W).
@@ -785,7 +787,7 @@ def build(K):
                         lambda x, side=side: (Vector((x, side * 0.98, deck_z(x, side * 0.98))), Vector((0.077, 0.0, 1.0)).normalized()),
                         step=0.18, w=0.175, h=0.064, inlay=True, saddles=True, saddle_pitch=0.55, min_run=0.35)
         # 1c. Wedge flank armor step rails (upper & lower knuckle steps framing the flank band and blue line).
-        FS.chamfer_rail(K, 'H10_fs_rail_fkt_%s' % sn, XA + 0.25, 10.18, BANDS_W, [(-0.55, 0.30)],
+        FS.chamfer_rail(K, 'H10_fs_rail_fkt_%s' % sn, XA + 0.25, 10.18, BANDS_W, [(-0.55, 0.30), (8.0, 0.36)],
                         flank_at(side, lambda h: h[5][1] + 0.026, out=0.0, steep=None),
                         w=0.095, h=0.044, inlay=True, saddles=True, saddle_pitch=1.30)
         FS.chamfer_rail(K, 'H10_fs_rail_fkb_%s' % sn, XA + 0.25, 10.18, BANDS_W, [(-0.55, 0.30)],
@@ -864,10 +866,10 @@ def build(K):
                                clamp_indices=(3, 4, 7, 11, 14, 15))
     for i, bx_ in enumerate(BANDS_R):
         for side in (1, -1):
-            # Keep the rail inner face inside the drone bay trough clear of B1's flush guide lamps.
-            bay_lim = (lambda y, z: 0.058 if (abs(y) < 0.68 and z < 0.96) else 0.20) if i == 0 else None
+            # Keep the rail inner face inside the drone bay trough strictly clear of B1's mount frame and lamps.
+            bay_skip = (lambda y, z: abs(y) < 0.72 and z < 0.96) if i == 0 else None
             FS.stepped_collar_band(K, 'H10_fs_collar_r%d%s' % (i, 'p' if side > 0 else 's'), bx_, rail_half(side),
-                                   clamp_indices=(0, 1, 2, 7), limit_fn=bay_lim)
+                                   clamp_indices=(0, 1, 2, 7), skip_fn=bay_skip)
     # Prow structural shoulder collar framing the blunt bow ahead of the ion roof opening's flanks.
     FS.shoulder_collar(K, 'H10_fs_shoulder_prow', 10.22, 10.40,
                        [(y, z) for (_, y, z) in ring(10.22)], [(y, z) for (_, y, z) in ring(10.40)],
@@ -880,8 +882,8 @@ def build(K):
                            base_out=0.046, crown_out=0.072)
 
     # --- Pillar 3b (centerline): Raised beveled Command Deck Perimeter Armor Frame around sensor fin A1 & H2 ---
-    FS.armor_plate_frame(K, 'H10_fs_cmdframe', (2.10, 0.0, 1.02), (1, 0, 0), (0, 0, 1),
-                         length=3.92, width=2.66, border=0.088, height=0.050, registry_bars=False)
+    FS.armor_plate_frame(K, 'H10_fs_cmdframe', (2.04, 0.0, 1.02), (1, 0, 0), (0, 0, 1),
+                         length=4.04, width=2.66, border=0.088, height=0.050, registry_bars=False)
 
     # --- Pillar 3c: Sculpted Geometric Meridian Naval Insignia Tri-Bar Crest on the dorsal foredeck ---
     FS.meridian_insignia_crest(K, 'H10_fs_crest', 8.88, 0.0, deck_z, half_x=0.42, half_y=0.84, scale=1.0)

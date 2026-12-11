@@ -629,7 +629,7 @@ def meridian_trim(K):
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
         ID.chamfer_rail(
-            K, 'H7_fs_rail_deck_%s' % sn, -2.76, 3.04, bands, [],
+            K, 'H7_fs_rail_deck_%s' % sn, -2.54, 3.04, bands, [],
             lambda x, s=side: surf_deck(x, s * (0.83 * station(x)[0] - 0.048)),
             step=0.14, w=0.060, h=0.023, sink=0.016, inlay=True, saddles=True,
             saddle_pitch=0.66, band_clear=0.14, min_run=0.24,
@@ -676,20 +676,21 @@ def meridian_trim(K):
         lp = [(y, z) for _, y, z in ring(s)]
         ID.stepped_collar_band(
             K, 'H7_fs_collar_%d' % i, s, lp, clamp_indices=(0, 1, 4, 7),
-            crown_out=0.044, base_in=0.016, strap=(0.030, 0.080), lip=(0.020, 0.032),
-            bevel_x=0.007, clamp_x=0.088, clamp_w=0.046, clamp_out=0.012, clamp_in=0.004,
+            crown_out=0.044, base_in=0.016, strap=(0.026, 0.068), lip=(0.018, 0.028),
+            bevel_x=0.006, clamp_x=0.072, clamp_w=0.046, clamp_out=0.012, clamp_in=0.004,
             stud_r=0.0075, stud_h=0.007,
         )
 
-    # 3b. Machined prow and stern shoulder collars (strictly inside existing hull x extents).
+    # 3b. Machined prow and stern shoulder collars (strictly inside existing hull x extents & clear of drive mounts).
     ID.shoulder_collar(
         K, 'H7_fs_shoulder_bow', 3.12, 3.185,
         [(y, z) for _, y, z in ring(3.12)], [(y, z) for _, y, z in ring(3.185)],
         base_out=0.016, crown_out=0.028, sink=-0.014,
     )
     ID.shoulder_collar(
-        K, 'H7_fs_shoulder_stern', -2.80, -2.73,
-        [(y, z) for _, y, z in ring(-2.80)], [(y, z) for _, y, z in ring(-2.73)],
+        K, 'H7_fs_shoulder_stern', -2.72, -2.65,
+        [(y, z) for _, y, z in ring(-2.72)], [(y, z) for _, y, z in ring(-2.65)],
+        skip_fn=lambda y, z: abs(y) < 0.84,
         base_out=0.016, crown_out=0.028, sink=-0.014,
     )
 

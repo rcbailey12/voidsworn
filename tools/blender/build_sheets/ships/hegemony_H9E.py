@@ -512,11 +512,12 @@ def meridian_trim(K, HP):
                 K, 'H9E_fs_trim_win_W%d%s' % (i, sn),
                 (wx, side * section(wx)[0], -0.19), nrm, (0.0, 0.0, 1.0),
                 0.33, 0.065, frame_proud=0.036, sink=0.028, lintel_ext=0.072, mullions=False, scale=0.80,
+                frame_u=0.052, frame_v=0.062, ru=0.034, rv=0.038,
             )
         for tag, gx, gz, glen, gpanes in (
             ('fwd',  3.45, -0.26, 0.84, 4),
             ('mid', -2.30, -0.26, 0.82, 4),
-            ('aft', -4.32,  0.25, 0.56, 3),
+            ('aft', -4.12,  0.25, 0.52, 3),
         ):
             p_g, n_g, t_g = surf_flank(gx, side, gz)
             ID.recessed_slit_gallery(
@@ -527,11 +528,11 @@ def meridian_trim(K, HP):
     # 5. Restrained cool blue-white naval approach markers (flanking Dp/Ds drone bay doors + bow/stern corners).
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
-        for k, mx in enumerate((-4.66, -6.10)):
+        for k, mx in enumerate((-4.60, -6.12)):
             p_m, n_m, t_m = surf_flank(mx, side, 0.25)
             ID.naval_approach_marker(
                 K, 'H9E_fs_marker_bay%d_%s' % (k, sn), p_m, t_m, n_m,
-                length=0.18, width=0.048, height=0.026, sink=0.018,
+                length=0.14, width=0.048, height=0.026, sink=0.018,
             )
         for tag, mx, yin in (('bow', 5.74, 0.16), ('stern', -6.32, 0.22)):
             p_m, n_m = surf_deck(mx, side * (section(mx)[0] - 0.32 - yin))

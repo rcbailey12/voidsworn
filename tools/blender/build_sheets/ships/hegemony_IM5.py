@@ -752,9 +752,10 @@ def build(K):
     bridge_stops = [(xc, L * 0.5 + 0.18) for _, xc, L in BRIDGES]
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
-        # Outer ridge deck-edge chine rails (broken at BANDS, shoulder pits, and forward V1 vent corner).
+        # Outer ridge deck-edge chine rails (broken at BANDS, shoulder pits, V1 vent, and forward L0 latch row).
         ID.chamfer_rail(
-            K, 'IM5_fs_rail_deck_out_%s' % sn, -13.68, 14.58, list(BANDS), [(-3.40, 2.38), (8.30, 0.88)],
+            K, 'IM5_fs_rail_deck_out_%s' % sn, -13.68, 14.58, list(BANDS),
+            [(-3.40, 2.38), (8.30, 0.88), (10.52, 0.24)],
             lambda x, s=side: surf_ridge_deck(x, s * (par(x)['dw'] - 0.16)),
             step=0.30, w=0.185, h=0.068, sink=0.040, inlay=True, saddles=True,
             saddle_pitch=1.65, band_clear=0.26, min_run=0.55,
@@ -850,14 +851,14 @@ def build(K):
         base_out=0.054, crown_out=0.088, sink=-0.036, winding_outward=True,
     )
     ID.shoulder_collar(
-        K, 'IM5_fs_shoulder_stern', -14.16, -13.78, loop(-14.16), loop(-13.78),
+        K, 'IM5_fs_shoulder_stern', -14.22, -13.94, loop(-14.22), loop(-13.94),
         base_out=0.054, crown_out=0.088, sink=-0.036, winding_outward=True,
     )
 
     # 3c. Bow command fin frame, flank hull registry plates, and flagship Meridian tri-bar crest on the bow bridge.
     ID.armor_plate_frame(
-        K, 'IM5_fs_cmdframe', (12.15, 0.0, NF_BOW), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
-        length=2.82, width=1.08, border=0.092, height=0.058, sink=0.036, registry_bars=False, scale=1.25,
+        K, 'IM5_fs_cmdframe', (12.12, 0.0, NF_BOW), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+        length=3.04, width=1.12, border=0.092, height=0.058, sink=0.036, registry_bars=False, scale=1.25,
     )
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
@@ -881,7 +882,8 @@ def build(K):
             ID.dress_window_cluster(
                 K, 'IM5_fs_trim_win_W%d%s' % (i + 1, sn),
                 tuple(p_w + n_w * 0.01), tuple(n_w), (0.0, 0.0, 1.0),
-                0.45, 0.10, frame_proud=0.024, sink=0.034, lintel_ext=0.055, mullions=False, scale=1.12,
+                0.45, 0.10, frame_proud=0.024, sink=0.034, lintel_ext=0.040, mullions=False, scale=1.12,
+                frame_u=0.036, frame_v=0.036, ru=0.042, rv=0.042,
             )
         for tag, gx, glen, gpanes in (
             ('bow',  12.40, 1.25, 5),
@@ -898,6 +900,7 @@ def build(K):
             K, 'IM5_fs_trim_win_WC%d' % (k + 1),
             (CAN0 - 0.01 + 0.012, wy, 0.95), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
             0.50, 0.20, frame_proud=0.024, sink=0.030, lintel_ext=0.0, mullions=False, scale=0.80,
+            frame_u=0.036, frame_v=0.036, ru=0.042, rv=0.036, ears=False,
         )
 
     # 5. Restrained cool blue-white naval approach markers (bow/mid/stern ridge corners & bow bridge shoulders).

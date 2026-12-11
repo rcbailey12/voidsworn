@@ -2,6 +2,18 @@
 
 Covers H7_23 (Picket), H8_23 (Cordon), H9_23 (Spineguard), H10_23 (Dominion), and H4_11 (Iron Mandate).
 
+Hard assertions enforced on every ship:
+  1. Stack cool-alloy zones (hbevel, hgunmetal, hinlay) and emissive audit clean.
+  2. All Meridian 3D trim pillars present, grp='hull', role='hull', valid stack material, port/starboard symmetric.
+  3. Zero non-manifold edges, zero zero-area faces, and strictly positive signed volume (> 0) on every closed island.
+  4. Zero direct evaluated-mesh BVH overlaps between any trim mesh and any non-hull fitting/mount/turret/thruster/bay mesh.
+  5. Zero trim islands (including every collar clamp) crossing any authored transverse break seam.
+  6. Zero findings across all 11 clash.run() checks (CLASH, DRESS, CROSS, SWEEP, EXHAUST, EXIT, etc.).
+  7. Exact transform/coordinate value parity against origin/main baselines for model_length, scale, t_lines,
+     hardpoints (muzzles, engines, bays, core, breach, board, RCS mouths & directions), sheet-space thrusters,
+     and turret pivot 4x4 matrices.
+  8. Stage-4 plumbing.audit() PASS (0 problems, 0 crossing_break_lines).
+
 Run with Blender in background mode (CPU only, --threads 4) and --python-exit-code 1:
   blender -b --factory-startup --threads 4 --python-exit-code 1 -P tools/blender/kits/hegemony/identity_selftest.py
 Optional ship filter after `--`, e.g.: `-- hegemony_H7 hegemony_H8`
@@ -15,6 +27,7 @@ from pathlib import Path
 import bmesh
 import bpy
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
 SHEETS = HERE.parents[1] / 'build_sheets'
@@ -50,12 +63,6 @@ SHIP_SPECS = {
             ('H7_fs_marker_', 'restrained naval approach markers'),
         ),
         seams=2,
-        model_length=6.504,
-        muzzles=5,
-        guns=2,
-        engines=2,
-        bays=0,
-        points=11,
         min_rcs=6,
     ),
     'hegemony_H8': dict(
@@ -69,18 +76,12 @@ SHIP_SPECS = {
             ('H8_fs_shoulder_', 'prow/step/stern shoulder collars'),
             ('H8_fs_cmdframe', 'command deck armor frame'),
             ('H8_fs_regplate_', 'flank hull registry frames'),
-            ('H8_fs_crest_', 'foredeck Meridian insignia crest'),
+            ('H8_fs_crest_', 'Meridian insignia crest'),
             ('H8_fs_trim_win_', 'architectural viewport surrounds'),
             ('H8_fs_gallery_', 'recessed cool-blue optical slit galleries'),
             ('H8_fs_marker_', 'restrained naval approach markers'),
         ),
         seams=2,
-        model_length=9.5,
-        muzzles=3,
-        guns=2,
-        engines=2,
-        bays=0,
-        points=14,
         min_rcs=8,
     ),
     'hegemony_H9E': dict(
@@ -101,12 +102,6 @@ SHIP_SPECS = {
             ('H9E_fs_marker_', 'restrained naval approach markers'),
         ),
         seams=2,
-        model_length=14.48,
-        muzzles=5,
-        guns=3,
-        engines=4,
-        bays=2,
-        points=9,
         min_rcs=2,
     ),
     'hegemony_H10': dict(
@@ -125,12 +120,6 @@ SHIP_SPECS = {
             ('H10_fs_marker_', 'restrained naval approach markers'),
         ),
         seams=3,
-        model_length=21.18,
-        muzzles=9,
-        guns=5,
-        engines=4,
-        bays=1,
-        points=15,
         min_rcs=6,
         win_prefixes=('FW', 'FR'),
         crest_x_bounds=(8.32, 9.45),
@@ -152,57 +141,376 @@ SHIP_SPECS = {
             ('IM5_fs_marker_', 'restrained naval approach markers'),
         ),
         seams=4,
-        model_length=31.18,
-        muzzles=9,
-        guns=5,
-        engines=6,
-        bays=0,
-        points=17,
         min_rcs=6,
     ),
 }
 
+# Compact exact origin/main transform parity baselines for all 5 Meridian capital hulls.
+ORIGIN_MAIN_PARITY = {
+    'hegemony_H7': {
+        "model_length": 6.504,
+        "scale": 0.15375154,
+        "t_lines": [-0.2706, 0.24139],
+        "r209_hp": {
+            'muzzles': [
+                {'name': 'bow_0', 'socket': 'bow', 'tip': [0.49892, -0.01439, -0.00538], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.004, 'slot': 0, 'part': 'turret'},
+                {'name': 'bow_1', 'socket': 'bow', 'tip': [0.49892, 0.01439, -0.00538], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.004, 'slot': 0, 'part': 'turret'},
+                {'name': 'dorsal_0', 'socket': 'dorsal', 'tip': [-0.05255, -0.01614, 0.10025], 'aim': [0.99619, 0.0, 0.08716], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00269, 'slot': 1, 'part': 'turret'},
+                {'name': 'dorsal_1', 'socket': 'dorsal', 'tip': [-0.05255, 0.0, 0.10025], 'aim': [0.99619, 0.0, 0.08716], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00269, 'slot': 1, 'part': 'turret'},
+                {'name': 'dorsal_2', 'socket': 'dorsal', 'tip': [-0.05255, 0.01614, 0.10025], 'aim': [0.99619, 0.0, 0.08716], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00269, 'slot': 1, 'part': 'turret'},
+            ],
+            'engines': [
+                {'name': 'drive0', 'pos': [-0.49969, -0.07457, -0.00062], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.04186, 'aperture': [0.07688, 0.07534], 'shape': 'rect', 'width': 0.07688, 'height': 0.07534, 'recess': 0.02569, 'inner_r': 0.02072, 'aspect': 1.02041},
+                {'name': 'drive1', 'pos': [-0.49969, 0.07457, -0.00062], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.04186, 'aperture': [0.07688, 0.07534], 'shape': 'rect', 'width': 0.07688, 'height': 0.07534, 'recess': 0.02569, 'inner_r': 0.02072, 'aspect': 1.02041},
+            ],
+            'bays': [
+            ],
+        },
+        "r209_points": [
+            {'kind': 'breach', 'name': 'hp_breach_0', 'pos': [-0.2706, -0.17277, -0.00769], 'side': 'S', 'section': 'eng'},
+            {'kind': 'breach', 'name': 'hp_breach_1', 'pos': [0.24139, 0.14741, -0.00769], 'side': 'P', 'section': 'prow'},
+            {'kind': 'rcs', 'name': 'hp_rcs_0', 'pos': [0.49569, -0.06073, -0.00538], 'side': 'S', 'section': '', 'mouths': [[0.50031, -0.06073, -0.00238], [0.50031, -0.06073, -0.00838]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.002},
+            {'kind': 'rcs', 'name': 'hp_rcs_1', 'pos': [0.35363, -0.10835, 0.02049], 'side': 'S', 'section': '', 'mouths': [[0.35363, -0.11172, 0.02862], [0.35363, -0.11715, 0.02071]], 'mouth_dir': [0.0, -0.82463, 0.56568], 'bore_radius': 0.0032},
+            {'kind': 'rcs', 'name': 'hp_rcs_2', 'pos': [-0.39975, -0.13813, 0.02865], 'side': 'S', 'section': '', 'mouths': [[-0.39975, -0.14222, 0.03644], [-0.39975, -0.14691, 0.02807]], 'mouth_dir': [0.0, -0.87239, 0.4888], 'bore_radius': 0.0032},
+            {'kind': 'rcs', 'name': 'hp_rcs_3', 'pos': [0.49569, 0.06073, -0.00538], 'side': 'P', 'section': '', 'mouths': [[0.50031, 0.06073, -0.00238], [0.50031, 0.06073, -0.00838]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.002},
+            {'kind': 'rcs', 'name': 'hp_rcs_4', 'pos': [0.35363, 0.10835, 0.02049], 'side': 'P', 'section': '', 'mouths': [[0.35363, 0.11715, 0.02071], [0.35363, 0.11172, 0.02862]], 'mouth_dir': [0.0, 0.82463, 0.56568], 'bore_radius': 0.0032},
+            {'kind': 'rcs', 'name': 'hp_rcs_5', 'pos': [-0.39975, 0.13813, 0.02865], 'side': 'P', 'section': '', 'mouths': [[-0.39975, 0.14691, 0.02807], [-0.39975, 0.14222, 0.03644]], 'mouth_dir': [0.0, 0.87239, 0.4888], 'bore_radius': 0.0032},
+            {'kind': 'board', 'name': 'hp_board_0', 'pos': [-0.00308, -0.17639, -0.00538], 'side': 'S', 'section': ''},
+            {'kind': 'board', 'name': 'hp_board_1', 'pos': [-0.00308, 0.17639, -0.00538], 'side': 'P', 'section': ''},
+            {'kind': 'core', 'name': 'hp_core', 'pos': [-0.19219, 0.0, -0.00615], 'side': '', 'section': ''},
+        ],
+        "r209_guns": [
+            ['bow', [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            ['dorsal', [0.99619, 0.0, 0.08716], [0.0, 0.0, 1.0]],
+        ],
+        "thrusters": [
+            {'id': 'Q1p', 'pos': [3.224, 0.395, -0.035], 'normal': [], 'mouths': [[3.254, 0.395, -0.0155], [3.254, 0.395, -0.0545]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.013},
+            {'id': 'Q1s', 'pos': [3.224, -0.395, -0.035], 'normal': [], 'mouths': [[3.254, -0.395, -0.0155], [3.254, -0.395, -0.0545]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.013},
+            {'id': 'Q2p', 'pos': [2.3, 0.70471, 0.13325], 'normal': [], 'mouths': [[2.3, 0.76194, 0.13467], [2.3, 0.72664, 0.18613]], 'mouth_dir': [0.0, 0.82463, 0.56568], 'bore_radius': 0.0208},
+            {'id': 'Q2s', 'pos': [2.3, -0.70471, 0.13325], 'normal': [], 'mouths': [[2.3, -0.72664, 0.18613], [2.3, -0.76194, 0.13467]], 'mouth_dir': [0.0, -0.82463, 0.56568], 'bore_radius': 0.0208},
+            {'id': 'Q3p', 'pos': [-2.6, 0.8984, 0.18633], 'normal': [], 'mouths': [[-2.6, 0.95552, 0.18257], [-2.6, 0.92502, 0.23701]], 'mouth_dir': [0.0, 0.87239, 0.4888], 'bore_radius': 0.0208},
+            {'id': 'Q3s', 'pos': [-2.6, -0.8984, 0.18633], 'normal': [], 'mouths': [[-2.6, -0.92502, 0.23701], [-2.6, -0.95552, 0.18257]], 'mouth_dir': [0.0, -0.87239, 0.4888], 'bore_radius': 0.0208},
+        ],
+        "turrets": {
+            'dorsal_turret': [[1.0, 0.0, 0.0, -0.12454], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.07073], [0.0, 0.0, 0.0, 1.0]],
+        },
+    },
+    'hegemony_H8': {
+        "model_length": 9.5,
+        "scale": 0.10526316,
+        "t_lines": [-0.19253, 0.15747],
+        "r209_hp": {
+            'muzzles': [
+                {'name': 'I1_0', 'socket': 'I1', 'tip': [0.46553, 0.0, -0.00526], 'aim': [1.0, 0.0, 0.0], 'normal': [0, 0, 1], 'radius': 0.01137, 'slot': 0, 'part': 'turret'},
+                {'name': 'T1_0', 'socket': 'T1', 'tip': [0.39008, -0.01566, 0.10732], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00447, 'slot': 1, 'part': 'turret'},
+                {'name': 'T1_1', 'socket': 'T1', 'tip': [0.39008, 0.01566, 0.10732], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00447, 'slot': 1, 'part': 'turret'},
+            ],
+            'engines': [
+                {'name': 'E1', 'pos': [-0.49253, 0.04737, -0.01053], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03589, 'aperture': [0.07158, 0.05895], 'shape': 'rect', 'width': 0.07158, 'height': 0.05895, 'recess': 0.02154, 'inner_r': 0.01621, 'aspect': 1.21429},
+                {'name': 'E2', 'pos': [-0.49253, -0.04737, -0.01053], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03589, 'aperture': [0.07158, 0.05895], 'shape': 'rect', 'width': 0.07158, 'height': 0.05895, 'recess': 0.02154, 'inner_r': 0.01621, 'aspect': 1.21429},
+            ],
+            'bays': [
+            ],
+        },
+        "r209_points": [
+            {'kind': 'core', 'name': 'hp_core', 'pos': [0.21684, 0.0, -0.02632], 'side': '', 'section': ''},
+            {'kind': 'breach', 'name': 'hp_breach_0', 'pos': [0.28947, 0.17579, 0.00842], 'side': 'P', 'section': 'prow'},
+            {'kind': 'breach', 'name': 'hp_breach_1', 'pos': [0.14484, -0.10737, 0.00842], 'side': 'S', 'section': 'mid'},
+            {'kind': 'breach', 'name': 'hp_breach_2', 'pos': [-0.19253, 0.10737, 0.00842], 'side': 'P', 'section': 'eng'},
+            {'kind': 'rcs', 'name': 'hp_rcs_0', 'pos': [0.50053, 0.09263, 0.04421], 'side': 'P', 'section': '', 'mouths': [[0.50747, 0.09263, 0.04873], [0.50747, 0.09263, 0.03969]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.00301},
+            {'kind': 'rcs', 'name': 'hp_rcs_1', 'pos': [0.50053, 0.09263, -0.04421], 'side': 'P', 'section': '', 'mouths': [[0.50747, 0.09263, -0.03969], [0.50747, 0.09263, -0.04873]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.00301},
+            {'kind': 'rcs', 'name': 'hp_rcs_2', 'pos': [0.34737, 0.15828, 0.04385], 'side': 'P', 'section': '', 'mouths': [[0.34737, 0.16867, 0.04202], [0.34737, 0.16417, 0.0526]], 'mouth_dir': [0.0, 0.92015, 0.39156], 'bore_radius': 0.00383},
+            {'kind': 'rcs', 'name': 'hp_rcs_3', 'pos': [-0.37368, 0.09405, 0.02127], 'side': 'P', 'section': '', 'mouths': [[-0.37368, 0.10383, 0.02092], [-0.37368, 0.09834, 0.03007]], 'mouth_dir': [0.0, 0.85749, 0.5145], 'bore_radius': 0.00356},
+            {'kind': 'rcs', 'name': 'hp_rcs_4', 'pos': [0.50053, -0.09263, 0.04421], 'side': 'S', 'section': '', 'mouths': [[0.50747, -0.09263, 0.04873], [0.50747, -0.09263, 0.03969]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.00301},
+            {'kind': 'rcs', 'name': 'hp_rcs_5', 'pos': [0.50053, -0.09263, -0.04421], 'side': 'S', 'section': '', 'mouths': [[0.50747, -0.09263, -0.03969], [0.50747, -0.09263, -0.04873]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.00301},
+            {'kind': 'rcs', 'name': 'hp_rcs_6', 'pos': [0.34737, -0.15828, 0.04385], 'side': 'S', 'section': '', 'mouths': [[0.34737, -0.16417, 0.0526], [0.34737, -0.16867, 0.04202]], 'mouth_dir': [0.0, -0.92015, 0.39156], 'bore_radius': 0.00383},
+            {'kind': 'rcs', 'name': 'hp_rcs_7', 'pos': [-0.37368, -0.09405, 0.02127], 'side': 'S', 'section': '', 'mouths': [[-0.37368, -0.09834, 0.03007], [-0.37368, -0.10383, 0.02092]], 'mouth_dir': [0.0, -0.85749, 0.5145], 'bore_radius': 0.00356},
+            {'kind': 'board', 'name': 'hp_board_0', 'pos': [-0.12632, 0.10632, 0.0], 'side': 'P', 'section': ''},
+            {'kind': 'board', 'name': 'hp_board_1', 'pos': [-0.12632, -0.10632, 0.0], 'side': 'S', 'section': ''},
+        ],
+        "r209_guns": [
+            ['I1', [1.0, 0.0, 0.0], [0, 0, 1]],
+            ['T1', [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        ],
+        "thrusters": [
+            {'id': 'Q1p0', 'pos': [4.755, 0.88, 0.42], 'normal': [], 'mouths': [[4.821, 0.88, 0.4629], [4.821, 0.88, 0.3771]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.0286},
+            {'id': 'Q1p1', 'pos': [4.755, 0.88, -0.42], 'normal': [], 'mouths': [[4.821, 0.88, -0.3771], [4.821, 0.88, -0.4629]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.0286},
+            {'id': 'Q1s0', 'pos': [4.755, -0.88, 0.42], 'normal': [], 'mouths': [[4.821, -0.88, 0.4629], [4.821, -0.88, 0.3771]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.0286},
+            {'id': 'Q1s1', 'pos': [4.755, -0.88, -0.42], 'normal': [], 'mouths': [[4.821, -0.88, -0.3771], [4.821, -0.88, -0.4629]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.0286},
+            {'id': 'Q2p', 'pos': [3.3, 1.50368, 0.41657], 'normal': [], 'mouths': [[3.3, 1.60235, 0.39922], [3.3, 1.55959, 0.4997]], 'mouth_dir': [0.0, 0.92015, 0.39156], 'bore_radius': 0.0364},
+            {'id': 'Q2s', 'pos': [3.3, -1.50368, 0.41657], 'normal': [], 'mouths': [[3.3, -1.55959, 0.4997], [3.3, -1.60235, 0.39922]], 'mouth_dir': [0.0, -0.92015, 0.39156], 'bore_radius': 0.0364},
+            {'id': 'Q3p', 'pos': [-3.55, 0.89343, 0.20206], 'normal': [], 'mouths': [[-3.55, 0.9864, 0.19871], [-3.55, 0.93423, 0.28566]], 'mouth_dir': [0.0, 0.85749, 0.5145], 'bore_radius': 0.0338},
+            {'id': 'Q3s', 'pos': [-3.55, -0.89343, 0.20206], 'normal': [], 'mouths': [[-3.55, -0.93423, 0.28566], [-3.55, -0.9864, 0.19871]], 'mouth_dir': [0.0, -0.85749, 0.5145], 'bore_radius': 0.0338},
+        ],
+        "turrets": {
+            'T1_turret': [[1.0, 0.0, 0.0, 0.26842], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.08863], [0.0, 0.0, 0.0, 1.0]],
+        },
+    },
+    'hegemony_H9E': {
+        "model_length": 14.48,
+        "scale": 0.06906077,
+        "t_lines": [-0.23135, 0.03798],
+        "r209_hp": {
+            'muzzles': [
+                {'name': 'I1_0', 'socket': 'I1', 'tip': [0.46298, 0.0, 0.0511], 'aim': [1.0, 0.0, 0.0], 'normal': [0, 0, 1], 'radius': 0.01641, 'slot': 2, 'part': 'turret'},
+                {'name': 'T1_0', 'socket': 'T1', 'tip': [0.22453, 0.12232, 0.07943], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00294, 'slot': 0, 'part': 'turret'},
+                {'name': 'T1_1', 'socket': 'T1', 'tip': [0.22453, 0.14287, 0.07943], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00294, 'slot': 0, 'part': 'turret'},
+                {'name': 'T2_0', 'socket': 'T2', 'tip': [0.22453, -0.14287, 0.07943], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00294, 'slot': 1, 'part': 'turret'},
+                {'name': 'T2_1', 'socket': 'T2', 'tip': [0.22453, -0.12232, 0.07943], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00294, 'slot': 1, 'part': 'turret'},
+            ],
+            'engines': [
+                {'name': 'E1', 'pos': [-0.49931, 0.10359, -0.00138], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02583, 'aperture': [0.0511, 0.04282], 'shape': 'rect', 'width': 0.0511, 'height': 0.04282, 'recess': 0.01413, 'inner_r': 0.01177, 'aspect': 1.19355},
+                {'name': 'E2', 'pos': [-0.49931, 0.03453, -0.00138], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02583, 'aperture': [0.0511, 0.04282], 'shape': 'rect', 'width': 0.0511, 'height': 0.04282, 'recess': 0.01413, 'inner_r': 0.01177, 'aspect': 1.19355},
+                {'name': 'E3', 'pos': [-0.49931, -0.03453, -0.00138], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02583, 'aperture': [0.0511, 0.04282], 'shape': 'rect', 'width': 0.0511, 'height': 0.04282, 'recess': 0.01413, 'inner_r': 0.01177, 'aspect': 1.19355},
+                {'name': 'E4', 'pos': [-0.49931, -0.10359, -0.00138], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02583, 'aperture': [0.0511, 0.04282], 'shape': 'rect', 'width': 0.0511, 'height': 0.04282, 'recess': 0.01413, 'inner_r': 0.01177, 'aspect': 1.19355},
+            ],
+            'bays': [
+                {'name': 'hp_bay_p', 'pos': [-0.37086, 0.16326, 0.01727], 'dir': [0, 1, 0], 'hangar': 1},
+                {'name': 'hp_bay_s', 'pos': [-0.37086, -0.16326, 0.01727], 'dir': [0, -1, 0], 'hangar': 1},
+            ],
+        },
+        "r209_points": [
+            {'kind': 'rcs', 'name': 'hp_rcs_p', 'pos': [0.40953, 0.09427, -0.00829], 'side': 'P', 'section': '', 'mouths': [[0.41118, 0.09807, -0.01098], [0.41118, 0.09807, -0.00559]], 'mouth_dir': [0.39873, 0.91707, 0.0], 'bore_radius': 0.0018},
+            {'kind': 'board', 'name': 'hp_board_p', 'pos': [-0.10359, 0.12431, 0.0], 'side': 'P', 'section': ''},
+            {'kind': 'breach', 'name': 'hp_breach_1p', 'pos': [0.04972, 0.15322, -0.01105], 'side': 'P', 'section': 'prow'},
+            {'kind': 'breach', 'name': 'hp_breach_2p', 'pos': [-0.21961, 0.1461, -0.01105], 'side': 'P', 'section': 'mid'},
+            {'kind': 'rcs', 'name': 'hp_rcs_s', 'pos': [0.40953, -0.09427, -0.00829], 'side': 'S', 'section': '', 'mouths': [[0.41118, -0.09807, -0.00559], [0.41118, -0.09807, -0.01098]], 'mouth_dir': [0.39873, -0.91707, 0.0], 'bore_radius': 0.0018},
+            {'kind': 'board', 'name': 'hp_board_s', 'pos': [-0.10359, -0.12431, 0.0], 'side': 'S', 'section': ''},
+            {'kind': 'breach', 'name': 'hp_breach_1s', 'pos': [0.02624, -0.14667, -0.01105], 'side': 'S', 'section': 'mid'},
+            {'kind': 'breach', 'name': 'hp_breach_2s', 'pos': [-0.24309, -0.14954, -0.01105], 'side': 'S', 'section': 'eng'},
+            {'kind': 'core', 'name': 'hp_core', 'pos': [-0.11602, 0.0, -0.03591], 'side': '', 'section': ''},
+        ],
+        "r209_guns": [
+            ['I1', [1.0, 0.0, 0.0], [0, 0, 1]],
+            ['T1', [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            ['T2', [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        ],
+        "thrusters": [
+            {'id': 'Qp', 'pos': [5.93, 1.36497, -0.12], 'normal': [], 'mouths': [[5.95392, 1.41999, -0.159], [5.95392, 1.41999, -0.081]], 'mouth_dir': [0.39873, 0.91707, 0.0], 'bore_radius': 0.026},
+            {'id': 'Qs', 'pos': [5.93, -1.36497, -0.12], 'normal': [], 'mouths': [[5.95392, -1.41999, -0.081], [5.95392, -1.41999, -0.159]], 'mouth_dir': [0.39873, -0.91707, 0.0], 'bore_radius': 0.026},
+        ],
+        "turrets": {
+            'T1_turret': [[1.0, 0.0, 0.0, 0.16782], [0.0, 1.0, 0.0, 0.1326], [0.0, 0.0, 1.0, 0.06733], [0.0, 0.0, 0.0, 1.0]],
+            'T2_turret': [[1.0, 0.0, 0.0, 0.16782], [0.0, 1.0, 0.0, -0.1326], [0.0, 0.0, 1.0, 0.06733], [0.0, 0.0, 0.0, 1.0]],
+        },
+    },
+    'hegemony_H10': {
+        "model_length": 21.18,
+        "scale": 0.04721435,
+        "t_lines": [-0.2644, -0.02597, 0.3305],
+        "r209_hp": {
+            'muzzles': [
+                {'name': 'I1_0', 'socket': 'I1', 'tip': [0.47498, 0.0, -0.00378], 'aim': [1.0, 0.0, 0.0], 'normal': [0, 0, 1], 'radius': 0.00892, 'slot': 2, 'part': 'turret'},
+                {'name': 'HP_0', 'socket': 'HP', 'tip': [0.15955, 0.19915, 0.04474], 'aim': [0.57358, 0.81915, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00283, 'slot': 0, 'part': 'turret'},
+                {'name': 'HP_1', 'socket': 'HP', 'tip': [0.1433, 0.21052, 0.04474], 'aim': [0.57358, 0.81915, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00283, 'slot': 0, 'part': 'turret'},
+                {'name': 'HS_0', 'socket': 'HS', 'tip': [0.1433, -0.21052, 0.04474], 'aim': [0.57358, -0.81915, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00283, 'slot': 1, 'part': 'turret'},
+                {'name': 'HS_1', 'socket': 'HS', 'tip': [0.15955, -0.19915, 0.04474], 'aim': [0.57358, -0.81915, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00283, 'slot': 1, 'part': 'turret'},
+                {'name': 'F1_0', 'socket': 'F1', 'tip': [0.22201, 0.08476, -0.1033], 'aim': [0.75441, 0.63302, -0.17365], 'normal': [0.0, 0.0, -1.0], 'radius': 0.0013, 'slot': 3, 'part': 'turret'},
+                {'name': 'F1_1', 'socket': 'F1', 'tip': [0.22702, 0.07879, -0.1033], 'aim': [0.75441, 0.63302, -0.17365], 'normal': [0.0, 0.0, -1.0], 'radius': 0.0013, 'slot': 3, 'part': 'turret'},
+                {'name': 'F2_0', 'socket': 'F2', 'tip': [0.22702, -0.07879, -0.1033], 'aim': [0.75441, -0.63302, -0.17365], 'normal': [0.0, 0.0, -1.0], 'radius': 0.0013, 'slot': 3, 'part': 'turret'},
+                {'name': 'F2_1', 'socket': 'F2', 'tip': [0.22201, -0.08476, -0.1033], 'aim': [0.75441, -0.63302, -0.17365], 'normal': [0.0, 0.0, -1.0], 'radius': 0.0013, 'slot': 3, 'part': 'turret'},
+            ],
+            'engines': [
+                {'name': 'E1', 'pos': [-0.49575, 0.12559, -0.017], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03311, 'aperture': [0.05194, 0.06846], 'shape': 'rect', 'width': 0.05194, 'height': 0.06846, 'recess': 0.01996, 'inner_r': 0.01428, 'aspect': 0.75862},
+                {'name': 'E2', 'pos': [-0.49575, 0.05855, -0.017], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03311, 'aperture': [0.05194, 0.06846], 'shape': 'rect', 'width': 0.05194, 'height': 0.06846, 'recess': 0.01996, 'inner_r': 0.01428, 'aspect': 0.75862},
+                {'name': 'E3', 'pos': [-0.49575, -0.05855, -0.017], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03311, 'aperture': [0.05194, 0.06846], 'shape': 'rect', 'width': 0.05194, 'height': 0.06846, 'recess': 0.01996, 'inner_r': 0.01428, 'aspect': 0.75862},
+                {'name': 'E4', 'pos': [-0.49575, -0.12559, -0.017], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03311, 'aperture': [0.05194, 0.06846], 'shape': 'rect', 'width': 0.05194, 'height': 0.06846, 'recess': 0.01996, 'inner_r': 0.01428, 'aspect': 0.75862},
+            ],
+            'bays': [
+                {'name': 'hp_bay_0', 'pos': [-0.11568, 0.0, 0.02738], 'dir': [0, 0, 1], 'hangar': 1},
+            ],
+        },
+        "r209_points": [
+            {'kind': 'core', 'name': 'hp_core', 'pos': [0.08499, 0.0, -0.03305], 'side': '', 'section': ''},
+            {'kind': 'breach', 'name': 'hp_breach_0', 'pos': [0.3305, 0.14936, 0.00324], 'side': 'P', 'section': 'prow'},
+            {'kind': 'breach', 'name': 'hp_breach_1', 'pos': [0.22427, -0.16697, 0.00202], 'side': 'S', 'section': 'prow'},
+            {'kind': 'breach', 'name': 'hp_breach_2', 'pos': [-0.00944, 0.16903, 0.00189], 'side': 'P', 'section': 'mid'},
+            {'kind': 'breach', 'name': 'hp_breach_3', 'pos': [-0.14164, -0.15864, 0.01653], 'side': 'S', 'section': 'mid'},
+            {'kind': 'breach', 'name': 'hp_breach_4', 'pos': [-0.2644, 0.15864, 0.01653], 'side': 'P', 'section': 'eng'},
+            {'kind': 'breach', 'name': 'hp_breach_5', 'pos': [-0.38716, -0.15864, 0.01653], 'side': 'S', 'section': 'eng'},
+            {'kind': 'rcs', 'name': 'hp_rcs_0', 'pos': [0.49575, 0.07318, -0.0118], 'side': 'P', 'section': '', 'mouths': [[0.50425, 0.07318, -0.00628], [0.50425, 0.07318, -0.01733]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.00368},
+            {'kind': 'rcs', 'name': 'hp_rcs_1', 'pos': [0.37771, 0.12687, 0.02386], 'side': 'P', 'section': '', 'mouths': [[0.37771, 0.13541, 0.02589], [0.37771, 0.12848, 0.03249]], 'mouth_dir': [0.0, 0.6895, 0.72428], 'bore_radius': 0.00319},
+            {'kind': 'rcs', 'name': 'hp_rcs_2', 'pos': [-0.36591, 0.15486, 0.01983], 'side': 'P', 'section': '', 'mouths': [[-0.36591, 0.16223, 0.01504], [-0.36591, 0.16223, 0.02462]], 'mouth_dir': [0.0, 1.0, 0.0], 'bore_radius': 0.00319},
+            {'kind': 'rcs', 'name': 'hp_rcs_3', 'pos': [0.49575, -0.07318, -0.0118], 'side': 'S', 'section': '', 'mouths': [[0.50425, -0.07318, -0.00628], [0.50425, -0.07318, -0.01733]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.00368},
+            {'kind': 'rcs', 'name': 'hp_rcs_4', 'pos': [0.37771, -0.12687, 0.02386], 'side': 'S', 'section': '', 'mouths': [[0.37771, -0.12848, 0.03249], [0.37771, -0.13541, 0.02589]], 'mouth_dir': [0.0, -0.6895, 0.72428], 'bore_radius': 0.00319},
+            {'kind': 'rcs', 'name': 'hp_rcs_5', 'pos': [-0.36591, -0.15486, 0.01983], 'side': 'S', 'section': '', 'mouths': [[-0.36591, -0.16223, 0.02462], [-0.36591, -0.16223, 0.01504]], 'mouth_dir': [0.0, -1.0, 0.0], 'bore_radius': 0.00319},
+            {'kind': 'board', 'name': 'hp_board_0', 'pos': [-0.10387, 0.15722, 0.00944], 'side': 'P', 'section': ''},
+            {'kind': 'board', 'name': 'hp_board_1', 'pos': [-0.10387, -0.15722, 0.00944], 'side': 'S', 'section': ''},
+        ],
+        "r209_guns": [
+            ['I1', [1.0, 0.0, 0.0], [0, 0, 1]],
+            ['HP', [0.57358, 0.81915, 0.0], [0.0, 0.0, 1.0]],
+            ['HS', [0.57358, -0.81915, 0.0], [0.0, 0.0, 1.0]],
+            ['F1', [0.75441, 0.63302, -0.17365], [0.0, 0.0, -1.0]],
+            ['F2', [0.75441, -0.63302, -0.17365], [0.0, 0.0, -1.0]],
+        ],
+        "thrusters": [
+            {'id': 'Q1p', 'pos': [10.5, 1.55, -0.25], 'normal': [], 'mouths': [[10.68, 1.55, -0.133], [10.68, 1.55, -0.367]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.078},
+            {'id': 'Q1s', 'pos': [10.5, -1.55, -0.25], 'normal': [], 'mouths': [[10.68, -1.55, -0.133], [10.68, -1.55, -0.367]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.078},
+            {'id': 'Q2p', 'pos': [8.0, 2.68706, 0.50529], 'normal': [], 'mouths': [[8.0, 2.86806, 0.54837], [8.0, 2.72118, 0.6882]], 'mouth_dir': [0.0, 0.6895, 0.72428], 'bore_radius': 0.0676},
+            {'id': 'Q2s', 'pos': [8.0, -2.68706, 0.50529], 'normal': [], 'mouths': [[8.0, -2.72118, 0.6882], [8.0, -2.86806, 0.54837]], 'mouth_dir': [0.0, -0.6895, 0.72428], 'bore_radius': 0.0676},
+            {'id': 'Q3p', 'pos': [-7.75, 3.28, 0.42], 'normal': [], 'mouths': [[-7.75, 3.436, 0.3186], [-7.75, 3.436, 0.5214]], 'mouth_dir': [0.0, 1.0, 0.0], 'bore_radius': 0.0676},
+            {'id': 'Q3s', 'pos': [-7.75, -3.28, 0.42], 'normal': [], 'mouths': [[-7.75, -3.436, 0.5214], [-7.75, -3.436, 0.3186]], 'mouth_dir': [0.0, -1.0, 0.0], 'bore_radius': 0.0676},
+        ],
+        "turrets": {
+            'F1_turret': [[0.76604, 0.64279, 0.0, 0.20302], [0.64279, -0.76604, 0.0, 0.06374], [0.0, 0.0, -1.0, -0.09301], [0.0, 0.0, 0.0, 1.0]],
+            'F2_turret': [[0.76604, -0.64279, 0.0, 0.20302], [-0.64279, -0.76604, 0.0, -0.06374], [0.0, 0.0, -1.0, -0.09301], [0.0, 0.0, 0.0, 1.0]],
+            'HP_turret': [[0.57358, -0.81915, 0.0, 0.10387], [0.81915, 0.57358, 0.0, 0.13692], [0.0, 0.0, 1.0, 0.03211], [0.0, 0.0, 0.0, 1.0]],
+            'HS_turret': [[0.57358, 0.81915, 0.0, 0.10387], [-0.81915, 0.57358, 0.0, -0.13692], [0.0, 0.0, 1.0, 0.03211], [0.0, 0.0, 0.0, 1.0]],
+        },
+    },
+    'hegemony_IM5': {
+        "model_length": 31.18,
+        "scale": 0.03207184,
+        "t_lines": [-0.36562, -0.20526, 0.03849, 0.32713],
+        "r209_hp": {
+            'muzzles': [
+                {'name': 'I1_0', 'socket': 'I1', 'tip': [0.46424, 0.0, -0.00962], 'aim': [1.0, 0.0, 0.0], 'normal': [0, 0, 1], 'radius': 0.00722, 'slot': 3, 'part': 'turret'},
+                {'name': 'HP_0', 'socket': 'HP', 'tip': [-0.07259, 0.18388, 0.05323], 'aim': [0.5, 0.86603, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00208, 'slot': 0, 'part': 'turret'},
+                {'name': 'HP_1', 'socket': 'HP', 'tip': [-0.08523, 0.19118, 0.05323], 'aim': [0.5, 0.86603, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00208, 'slot': 0, 'part': 'turret'},
+                {'name': 'HS_0', 'socket': 'HS', 'tip': [-0.08523, -0.19118, 0.05323], 'aim': [0.5, -0.86603, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00208, 'slot': 1, 'part': 'turret'},
+                {'name': 'HS_1', 'socket': 'HS', 'tip': [-0.07259, -0.18388, 0.05323], 'aim': [0.5, -0.86603, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00208, 'slot': 1, 'part': 'turret'},
+                {'name': 'T1_0', 'socket': 'T1', 'tip': [-0.06296, -0.00561, 0.06514], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.0016, 'slot': 2, 'part': 'turret'},
+                {'name': 'T1_1', 'socket': 'T1', 'tip': [-0.06296, 0.00561, 0.06514], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.0016, 'slot': 2, 'part': 'turret'},
+                {'name': 'F1_0', 'socket': 'F1', 'tip': [-0.26554, -0.00313, 0.06678], 'aim': [0.98481, 0.0, 0.17365], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00104, 'slot': 4, 'part': 'turret'},
+                {'name': 'F1_1', 'socket': 'F1', 'tip': [-0.26554, 0.00313, 0.06678], 'aim': [0.98481, 0.0, 0.17365], 'normal': [0.0, 0.0, 1.0], 'radius': 0.00104, 'slot': 4, 'part': 'turret'},
+            ],
+            'engines': [
+                {'name': 'E1', 'pos': [-0.49711, 0.12027, -0.00802], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02249, 'aperture': [0.03528, 0.0465], 'shape': 'rect', 'width': 0.03528, 'height': 0.0465, 'recess': 0.01356, 'inner_r': 0.0097, 'aspect': 0.75862},
+                {'name': 'E2', 'pos': [-0.49711, 0.07216, -0.00802], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02249, 'aperture': [0.03528, 0.0465], 'shape': 'rect', 'width': 0.03528, 'height': 0.0465, 'recess': 0.01356, 'inner_r': 0.0097, 'aspect': 0.75862},
+                {'name': 'E3', 'pos': [-0.49711, 0.02405, -0.00802], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02249, 'aperture': [0.03528, 0.0465], 'shape': 'rect', 'width': 0.03528, 'height': 0.0465, 'recess': 0.01356, 'inner_r': 0.0097, 'aspect': 0.75862},
+                {'name': 'E4', 'pos': [-0.49711, -0.02405, -0.00802], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02249, 'aperture': [0.03528, 0.0465], 'shape': 'rect', 'width': 0.03528, 'height': 0.0465, 'recess': 0.01356, 'inner_r': 0.0097, 'aspect': 0.75862},
+                {'name': 'E5', 'pos': [-0.49711, -0.07216, -0.00802], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02249, 'aperture': [0.03528, 0.0465], 'shape': 'rect', 'width': 0.03528, 'height': 0.0465, 'recess': 0.01356, 'inner_r': 0.0097, 'aspect': 0.75862},
+                {'name': 'E6', 'pos': [-0.49711, -0.12027, -0.00802], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.02249, 'aperture': [0.03528, 0.0465], 'shape': 'rect', 'width': 0.03528, 'height': 0.0465, 'recess': 0.01356, 'inner_r': 0.0097, 'aspect': 0.75862},
+            ],
+            'bays': [
+            ],
+        },
+        "r209_points": [
+            {'kind': 'core', 'name': 'hp_core', 'pos': [-0.10904, 0.0, -0.03207], 'side': '', 'section': ''},
+            {'kind': 'breach', 'name': 'hp_breach_0', 'pos': [0.32713, 0.13355, 0.00071], 'side': 'P', 'section': 'prow'},
+            {'kind': 'breach', 'name': 'hp_breach_1', 'pos': [0.32713, -0.13355, 0.00071], 'side': 'S', 'section': 'prow'},
+            {'kind': 'breach', 'name': 'hp_breach_2', 'pos': [0.20526, 0.16158, 7e-05], 'side': 'P', 'section': 'prow'},
+            {'kind': 'breach', 'name': 'hp_breach_3', 'pos': [0.03849, -0.18542, 0.0], 'side': 'S', 'section': 'mid'},
+            {'kind': 'breach', 'name': 'hp_breach_4', 'pos': [0.03849, 0.18542, 0.0], 'side': 'P', 'section': 'mid'},
+            {'kind': 'breach', 'name': 'hp_breach_5', 'pos': [-0.01924, -0.19903, 0.0], 'side': 'S', 'section': 'mid'},
+            {'kind': 'breach', 'name': 'hp_breach_6', 'pos': [-0.20526, 0.19981, 0.0], 'side': 'P', 'section': 'eng'},
+            {'kind': 'breach', 'name': 'hp_breach_7', 'pos': [-0.36562, -0.18357, 0.0], 'side': 'S', 'section': 'eng'},
+            {'kind': 'rcs', 'name': 'hp_rcs_0', 'pos': [0.49711, 0.06575, -0.01123], 'side': 'P', 'section': '', 'mouths': [[0.50289, 0.06575, -0.00747], [0.50289, 0.06575, -0.01498]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.0025},
+            {'kind': 'rcs', 'name': 'hp_rcs_1', 'pos': [0.37203, 0.10974, 0.0287], 'side': 'P', 'section': '', 'mouths': [[0.37203, 0.11616, 0.02851], [0.37203, 0.11252, 0.03449]], 'mouth_dir': [0.0, 0.85411, 0.52009], 'bore_radius': 0.00233},
+            {'kind': 'rcs', 'name': 'hp_rcs_2', 'pos': [-0.41373, 0.16417, 0.03464], 'side': 'P', 'section': '', 'mouths': [[-0.41373, 0.17057, 0.03405], [-0.41373, 0.16731, 0.04025]], 'mouth_dir': [0.0, 0.88508, 0.46543], 'bore_radius': 0.00233},
+            {'kind': 'rcs', 'name': 'hp_rcs_3', 'pos': [0.49711, -0.06575, -0.01123], 'side': 'S', 'section': '', 'mouths': [[0.50289, -0.06575, -0.00747], [0.50289, -0.06575, -0.01498]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.0025},
+            {'kind': 'rcs', 'name': 'hp_rcs_4', 'pos': [0.37203, -0.10974, 0.0287], 'side': 'S', 'section': '', 'mouths': [[0.37203, -0.11252, 0.03449], [0.37203, -0.11616, 0.02851]], 'mouth_dir': [0.0, -0.85411, 0.52009], 'bore_radius': 0.00233},
+            {'kind': 'rcs', 'name': 'hp_rcs_5', 'pos': [-0.41373, -0.16417, 0.03464], 'side': 'S', 'section': '', 'mouths': [[-0.41373, -0.16731, 0.04025], [-0.41373, -0.17057, 0.03405]], 'mouth_dir': [0.0, -0.88508, 0.46543], 'bore_radius': 0.00233},
+            {'kind': 'board', 'name': 'hp_board_0', 'pos': [-0.07697, 0.20366, -0.00802], 'side': 'P', 'section': ''},
+            {'kind': 'board', 'name': 'hp_board_1', 'pos': [-0.07697, -0.20366, -0.00802], 'side': 'S', 'section': ''},
+        ],
+        "r209_guns": [
+            ['I1', [1.0, 0.0, 0.0], [0, 0, 1]],
+            ['HP', [0.5, 0.86603, 0.0], [0.0, 0.0, 1.0]],
+            ['HS', [0.5, -0.86603, 0.0], [0.0, 0.0, 1.0]],
+            ['T1', [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            ['F1', [0.98481, 0.0, 0.17365], [0.0, 0.0, 1.0]],
+        ],
+        "thrusters": [
+            {'id': 'Q1p', 'pos': [15.5, 2.05, -0.35], 'normal': [], 'mouths': [[15.68, 2.05, -0.233], [15.68, 2.05, -0.467]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.078},
+            {'id': 'Q1s', 'pos': [15.5, -2.05, -0.35], 'normal': [], 'mouths': [[15.68, -2.05, -0.233], [15.68, -2.05, -0.467]], 'mouth_dir': [1.0, 0.0, 0.0], 'bore_radius': 0.078},
+            {'id': 'Q2p', 'pos': [11.6, 3.42167, 0.89477], 'normal': [], 'mouths': [[11.6, 3.62195, 0.88888], [11.6, 3.50836, 1.07542]], 'mouth_dir': [0.0, 0.85411, 0.52009], 'bore_radius': 0.0728},
+            {'id': 'Q2s', 'pos': [11.6, -3.42167, 0.89477], 'normal': [], 'mouths': [[11.6, -3.50836, 1.07542], [11.6, -3.62195, 0.88888]], 'mouth_dir': [0.0, -0.85411, 0.52009], 'bore_radius': 0.0728},
+            {'id': 'Q3p', 'pos': [-12.9, 5.11891, 1.08], 'normal': [], 'mouths': [[-12.9, 5.31843, 1.06154], [-12.9, 5.21678, 1.25484]], 'mouth_dir': [0.0, 0.88508, 0.46543], 'bore_radius': 0.0728},
+            {'id': 'Q3s', 'pos': [-12.9, -5.11891, 1.08], 'normal': [], 'mouths': [[-12.9, -5.21678, 1.25484], [-12.9, -5.31843, 1.06154]], 'mouth_dir': [0.0, -0.88508, 0.46543], 'bore_radius': 0.0728},
+        ],
+        "turrets": {
+            'F1_turret': [[1.0, 0.0, 0.0, -0.28865], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.05773], [0.0, 0.0, 0.0, 1.0]],
+            'HP_turret': [[0.5, -0.86603, 0.0, -0.10904], [0.86603, 0.5, 0.0, 0.13534], [0.0, 0.0, 1.0, 0.04426], [0.0, 0.0, 0.0, 1.0]],
+            'HS_turret': [[0.5, 0.86603, 0.0, -0.10904], [-0.86603, 0.5, 0.0, -0.13534], [0.0, 0.0, 1.0, 0.04426], [0.0, 0.0, 0.0, 1.0]],
+            'T1_turret': [[1.0, 0.0, 0.0, -0.10904], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.05773], [0.0, 0.0, 0.0, 1.0]],
+        },
+    },
+}
 
-def _mesh_quality(obj):
-    """Return (non_manifold_edges, zero_area_faces, face_count)."""
+
+def _mesh_quality_and_islands(obj):
+    """Return (non_manifold_edges, zero_area_faces, face_count, islands) where each island is (vol, x0, x1)."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
     non_man = sum(1 for e in bm.edges if not e.is_manifold)
     zero_f = sum(1 for f in bm.faces if f.calc_area() < 1e-10)
     nf = len(bm.faces)
+    bm.faces.ensure_lookup_table()
+    visited = set()
+    islands = []
+    for f in bm.faces:
+        if f.index in visited:
+            continue
+        stack = [f]
+        comp = []
+        visited.add(f.index)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for e in cur.edges:
+                for lf in e.link_faces:
+                    if lf.index not in visited:
+                        visited.add(lf.index)
+                        stack.append(lf)
+        vol = 0.0
+        xs = []
+        for cf in comp:
+            vs = [v.co for v in cf.verts]
+            for v in vs:
+                xs.append(v.x)
+            v0 = vs[0]
+            for k in range(1, len(vs) - 1):
+                vol += v0.dot(vs[k].cross(vs[k + 1])) / 6.0
+        islands.append((vol, min(xs), max(xs)))
     bm.free()
-    return non_man, zero_f, nf
+    return non_man, zero_f, nf, islands
 
 
-def _island_x_ranges(obj):
-    """Return [(x_min, x_max), ...] for each connected mesh island in world space."""
-    mw = obj.matrix_world
-    verts = [mw @ v.co for v in obj.data.vertices]
-    faces = [tuple(p.vertices) for p in obj.data.polygons]
-    if not faces:
-        return []
-    parent = list(range(len(verts)))
+def _eval_bvh(obj, dg):
+    """Build a world-space triangulated BVHTree from an object's evaluated mesh."""
+    ev = obj.evaluated_get(dg)
+    me = ev.to_mesh()
+    me.transform(obj.matrix_world)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bvh = BVHTree.FromBMesh(bm, epsilon=0.0)
+    bm.free()
+    ev.to_mesh_clear()
+    return bvh
 
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
 
-    for f in faces:
-        r0 = find(f[0])
-        for v in f[1:]:
-            rv = find(v)
-            if rv != r0:
-                parent[rv] = r0
-    groups = {}
-    for f in faces:
-        groups.setdefault(find(f[0]), set()).update(f)
-    out = []
-    for vs in groups.values():
-        xs = [verts[i].x for i in vs]
-        out.append((min(xs), max(xs)))
-    return out
+def _world_aabb(obj):
+    pts = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    lo = Vector((min(v.x for v in pts), min(v.y for v in pts), min(v.z for v in pts)))
+    hi = Vector((max(v.x for v in pts), max(v.y for v in pts), max(v.z for v in pts)))
+    return lo, hi
+
+
+def _assert_close(actual, expected, path, tol=1e-4):
+    """Recursively assert exact structural and numeric value parity within tolerance."""
+    if isinstance(expected, float) or isinstance(actual, float):
+        assert isinstance(actual, (int, float)) and isinstance(expected, (int, float)), (
+            f'{path}: type mismatch actual={actual!r} expected={expected!r}')
+        assert abs(float(actual) - float(expected)) <= tol, (
+            f'{path}: drift actual={actual!r} expected={expected!r} (tol={tol})')
+    elif isinstance(expected, list):
+        assert isinstance(actual, (list, tuple)) and len(actual) == len(expected), (
+            f'{path}: list len mismatch actual={len(actual) if isinstance(actual, (list, tuple)) else type(actual)} '
+            f'expected={len(expected)}')
+        for i, (a, b) in enumerate(zip(actual, expected)):
+            _assert_close(a, b, f'{path}[{i}]', tol=tol)
+    elif isinstance(expected, dict):
+        assert isinstance(actual, dict), f'{path}: expected dict, got {type(actual)}'
+        assert set(actual.keys()) == set(expected.keys()), (
+            f'{path}: keys mismatch actual={sorted(actual.keys())} expected={sorted(expected.keys())}')
+        for k in expected:
+            _assert_close(actual[k], expected[k], f'{path}.{k}', tol=tol)
+    else:
+        assert actual == expected, f'{path}: value mismatch actual={actual!r} expected={expected!r}'
 
 
 def _check_stack():
@@ -233,6 +541,7 @@ def _check_ship(ship_name, spec, covered):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     K = variants.build(mod)
     bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
 
     objs = [o for o in K.coll.objects if o.type == 'MESH']
     by_name = {o.name: o for o in objs}
@@ -246,17 +555,29 @@ def _check_ship(ship_name, spec, covered):
         found = [o for o in fs_objs if o.name.startswith(p_pfx)]
         assert found, f'{ship_name}: missing Meridian trim pillar: {label} ({p_pfx}*)'
 
-    # Watertight manifold, zero degenerate faces, valid stack material, and grp='hull' checks.
+    # Break seams authored on this hull.
+    seams = [r['x'] for r in K.inside if r.get('kind') == 'break' and r.get('orient', 'trans') == 'trans']
+    assert len(seams) == spec['seams'], f'{ship_name}: expected {spec["seams"]} transverse break seams, got {seams}'
+
+    # Watertight manifold, zero zero-faces, positive signed volume per closed island, grp='hull',
+    # valid stack material, and ZERO break-seam crossings across ALL trim meshes (no exemptions!).
     total_trim_tris = 0
+    total_islands = 0
     for ob in fs_objs:
         assert ob.get('grp') == 'hull' and ob.get('role') == 'hull', (
             f'{ship_name}/{ob.name}: expected grp=hull role=hull, got grp={ob.get("grp")} role={ob.get("role")}')
         mat_name = ob.data.materials[0].name if ob.data.materials else ''
         assert mat_name in covered, f'{ship_name}/{ob.name}: material {mat_name!r} not covered by hegemony stack'
-        non_man, zero_f, nf = _mesh_quality(ob)
+        non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob)
         assert nf > 0, f'{ship_name}/{ob.name}: empty mesh'
         assert non_man == 0, f'{ship_name}/{ob.name}: {non_man} non-manifold edges'
         assert zero_f == 0, f'{ship_name}/{ob.name}: {zero_f} zero-area faces'
+        total_islands += len(islands)
+        for idx, (vol, x0, x1) in enumerate(islands):
+            assert vol > 0.0, f'{ship_name}/{ob.name}[{idx}]: non-positive signed volume {vol:.8e}'
+            for sx in seams:
+                assert not (x0 < sx - 0.002 and x1 > sx + 0.002), (
+                    f'{ship_name}/{ob.name}[{idx}]: island [{x0:.4f}, {x1:.4f}] crosses break seam x={sx:.4f}')
         ob.data.calc_loop_triangles()
         total_trim_tris += len(ob.data.loop_triangles)
 
@@ -264,9 +585,11 @@ def _check_ship(ship_name, spec, covered):
         win_objs = sorted([o for o in objs if o.name.startswith(spec['win_prefixes'])], key=lambda o: o.name)
         assert len(win_objs) >= 20, f'{ship_name}: expected recessed viewport clusters, got {len(win_objs)}'
         for ob in win_objs:
-            non_man, zero_f, nf = _mesh_quality(ob)
+            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob)
             assert nf > 0 and non_man == 0 and zero_f == 0, (
                 f'{ship_name}/{ob.name}: bad viewport mesh (nf={nf}, non_man={non_man}, zero_f={zero_f})')
+            for idx, (vol, _, _) in enumerate(islands):
+                assert vol > 0.0, f'{ship_name}/{ob.name}[{idx}]: negative signed volume {vol:.8e}'
 
     # Port/starboard symmetry check on paired _p_ / _s_ trim objects.
     for ob in fs_objs:
@@ -277,18 +600,6 @@ def _check_ship(ship_name, spec, covered):
             assert len(ob.data.polygons) == len(ob_s.data.polygons), (
                 f'{ship_name}: asymmetric face count: {ob.name} ({len(ob.data.polygons)}) vs {mir} ({len(ob_s.data.polygons)})')
 
-    # Break-seam safety: no rail island, louver, crest, gallery, or frame crosses any transverse break seam.
-    seams = [r['x'] for r in K.inside if r.get('kind') == 'break' and r.get('orient', 'trans') == 'trans']
-    assert len(seams) == spec['seams'], f'{ship_name}: expected {spec["seams"]} transverse break seams, got {seams}'
-    seam_prefixes = tuple(pfx + t for t in ('rail_', 'louver_', 'crest_', 'cmdframe', 'aftframe', 'regplate_', 'gallery_'))
-    for ob in fs_objs:
-        if not ob.name.startswith(seam_prefixes):
-            continue
-        for x0, x1 in _island_x_ranges(ob):
-            for sx in seams:
-                assert not (x0 < sx - 0.02 and x1 > sx + 0.02), (
-                    f'{ship_name}/{ob.name}: island [{x0:.3f}, {x1:.3f}] crosses transverse break seam x={sx:.3f}')
-
     if 'crest_x_bounds' in spec:
         lo_x, hi_x = spec['crest_x_bounds']
         crest_objs = [o for o in fs_objs if o.name.startswith(pfx + 'crest_')]
@@ -296,11 +607,41 @@ def _check_ship(ship_name, spec, covered):
         assert min(crest_xs) > lo_x and max(crest_xs) < hi_x, (
             f'{ship_name}: crest x span [{min(crest_xs):.3f}, {max(crest_xs):.3f}] outside ({lo_x}, {hi_x})')
 
-    # #3140 RCS / thruster hardpoints preserved with mouths & directions intact.
+    # Direct evaluated-mesh BVH clearance check: EVERY trim mesh vs EVERY non-hull fitting/mount/turret/thruster/bay mesh.
+    part_objs = sorted([o for o in objs if o.get('grp') != 'hull' and o.get('role') != 'hull'], key=lambda o: o.name)
+    part_bvhs = [(po, *_world_aabb(po), _eval_bvh(po, dg)) for po in part_objs]
+    direct_hits = []
+    for to in fs_objs:
+        tlo, thi = _world_aabb(to)
+        tbvh = None
+        for po, plo, phi, pbvh in part_bvhs:
+            if thi.x < plo.x or tlo.x > phi.x or thi.y < plo.y or tlo.y > phi.y or thi.z < plo.z or tlo.z > phi.z:
+                continue
+            if tbvh is None:
+                tbvh = _eval_bvh(to, dg)
+            ov = tbvh.overlap(pbvh)
+            if ov:
+                direct_hits.append((to.name, po.name, len(ov)))
+    assert not direct_hits, (
+        f'{ship_name}: {len(direct_hits)} direct evaluated-mesh trim-vs-mount/fitting BVH hits; '
+        f'first={direct_hits[:8]}')
+
+    # Sheet-space thruster transforms (including #3140 RCS mouths & directions) captured before contract scaling.
     rcs_pts = [p for p in K.points if p.get('kind') == 'rcs']
     assert len(rcs_pts) >= spec['min_rcs'], f'{ship_name}: expected >= {spec["min_rcs"]} RCS hardpoints, got {len(rcs_pts)}'
     for rp in rcs_pts:
         assert rp.get('mouths') and rp.get('mouth_dir'), f'{ship_name}: RCS point {rp.get("name")} missing #3140 mouths/dir'
+    actual_thrusters = sorted([
+        dict(
+            id=f['id'],
+            pos=list(f['pos']),
+            normal=list(f.get('normal') or []),
+            mouths=[list(m) for m in (f.get('mouths') or [])],
+            mouth_dir=list(f.get('mouth_dir') or []),
+            bore_radius=f.get('bore_radius'),
+        )
+        for f in K.features if f.get('kind') == 'thruster'
+    ], key=lambda d: d['id'])
 
     # Zero-floating / zero-clash verification via clash.run() across all 11 checks.
     with tempfile.TemporaryDirectory(prefix=f'meridian_trim_fit_{ship_name}_') as tmp:
@@ -309,31 +650,42 @@ def _check_ship(ship_name, spec, covered):
     bad_checks = {k: v for k, v in counts.items() if v > 0}
     assert not bad_checks, f'{ship_name} clash/fit failures: {bad_checks}; first={fit.get("clashes", [])[:6]}'
 
-    # Recipe contract + exact model_length / hardpoint preservation + stage-4 plumbing audit.
+    # Recipe contract + exact transform/coordinate parity vs origin/main baseline + stage-4 plumbing audit.
     ship_json = json.loads((RECIPE / 'ships' / f'{ship_name}.json').read_text(encoding='utf-8'))
     rec = contract.to_recipe(K, ship_json)
-    assert abs(rec['model_length'] - spec['model_length']) < 1e-4, (
-        f'{ship_name}: model_length drifted: got {rec["model_length"]}, expected {spec["model_length"]}')
-    for key in ('muzzles', 'guns', 'engines', 'bays', 'points'):
-        assert rec[key] == spec[key], f'{ship_name}: contract {key} changed: got {rec[key]}, expected {spec[key]}'
-
     sc = bpy.context.scene
+    base = ORIGIN_MAIN_PARITY[ship_name]
+
+    _assert_close(rec['model_length'], base['model_length'], f'{ship_name}.model_length', tol=1e-4)
+    _assert_close(rec['scale'], base['scale'], f'{ship_name}.scale', tol=1e-6)
+    _assert_close(rec['t_lines'], base['t_lines'], f'{ship_name}.t_lines', tol=1e-4)
+    _assert_close(json.loads(sc['r209_hp']), base['r209_hp'], f'{ship_name}.r209_hp', tol=1e-4)
+    _assert_close(json.loads(sc['r209_points']), base['r209_points'], f'{ship_name}.r209_points', tol=1e-4)
+    _assert_close(json.loads(sc['r209_guns']), base['r209_guns'], f'{ship_name}.r209_guns', tol=1e-4)
+    _assert_close(actual_thrusters, base['thrusters'], f'{ship_name}.thrusters', tol=1e-4)
+    actual_turrets = {
+        o.name: [list(row) for row in o.matrix_world]
+        for o in sorted(sc.objects, key=lambda x: x.name)
+        if o.type == 'EMPTY' and o.get('turret')
+    }
+    _assert_close(actual_turrets, base['turrets'], f'{ship_name}.turrets', tol=1e-4)
+
     sc_objs = [o for o in sc.objects if o.type == 'MESH']
     hull_objs = [o for o in sc_objs if o.get('role') == 'hull']
-    part_objs = [o for o in sc_objs if o.get('role') not in ('hull', 'glow', 'interior')]
+    part_objs_sc = [o for o in sc_objs if o.get('role') not in ('hull', 'glow', 'interior')]
     guns = [(g[0], Vector(g[1]), Vector(g[2]) if len(g) > 2 and g[2] is not None else None)
             for g in json.loads(sc.get('r209_guns', '[]'))]
     t_paths = json.loads(sc.get('r209_t_paths', 'null')) or None
     l_line = tuple(sc.get('r209_l_line', ()))
     l_lines = [tuple(v) for v in json.loads(sc['r209_l_lines'])] if 'r209_l_lines' in sc else ([l_line] if l_line else [])
-    au = plumbing.audit(hull_objs, part_objs, guns, t_lines=tuple(sc['r209_t_lines']),
+    au = plumbing.audit(hull_objs, part_objs_sc, guns, t_lines=tuple(sc['r209_t_lines']),
                         l_line=l_line, t_paths=t_paths, l_lines=l_lines)
     assert not au['problems'] and not au['crossing_break_lines'], f'{ship_name}: stage4 audit failed: {au}'
 
     print(f'PASS identity_selftest: {spec["code"]} ({ship_name}) '
-          f'({len(fs_objs)} trim objs, {total_trim_tris} tris, 0 nm, 0 zf, '
-          f'0 clash/dress/cross/sweep/exit, len={rec["model_length"]}, '
-          f'rcs={len(rcs_pts)}, stage4 PASS)', flush=True)
+          f'({len(fs_objs)} trim objs, {total_islands} islands vol>0, {total_trim_tris} tris, '
+          f'0 nm, 0 zf, 0 bvh_mount_hits, 0 seam_crosses, 0 clash/dress/cross/sweep/exit, '
+          f'len={rec["model_length"]}, parity=EXACT, stage4 PASS)', flush=True)
 
 
 if __name__ == '__main__':

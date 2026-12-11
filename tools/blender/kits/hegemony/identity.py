@@ -81,6 +81,32 @@ def _make_hull_obj(K, name, verts, faces, mat, *, smooth=False):
         bm = bmesh.new()
         bm.from_mesh(me)
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        # Ensure each closed connected island independently has positive signed volume
+        # (prevents recalc_face_normals raycast ambiguity on small hex studs seated beside rails).
+        bm.faces.ensure_lookup_table()
+        visited = set()
+        for f in bm.faces:
+            if f.index in visited:
+                continue
+            stack = [f]
+            comp = []
+            visited.add(f.index)
+            while stack:
+                cur = stack.pop()
+                comp.append(cur)
+                for e in cur.edges:
+                    for lf in e.link_faces:
+                        if lf.index not in visited:
+                            visited.add(lf.index)
+                            stack.append(lf)
+            vol = 0.0
+            for cf in comp:
+                vs = [v.co for v in cf.verts]
+                v0 = vs[0]
+                for k in range(1, len(vs) - 1):
+                    vol += v0.dot(vs[k].cross(vs[k + 1])) / 6.0
+            if vol < 0.0:
+                bmesh.ops.reverse_faces(bm, faces=comp)
         bm.to_mesh(me)
         bm.free()
         for poly in me.polygons:
@@ -269,6 +295,9 @@ def window_groups(K, HP, tag, groups, surface, pockets, inv='fs_windows', note='
             placed.append((fid, p, nrm))
             if dress:
                 kw = dict(dress_kw or {})
+                kw.setdefault('frame_u', WINDOW['fr'])
+                kw.setdefault('frame_v', WINDOW['fr'])
+                kw.setdefault('mullions', False)
                 dress_window_cluster(K, 'H10_fs_trim_win_%s' % fid, p, nrm, up,
                                      WINDOW['w'], WINDOW['h'], frame_proud=WINDOW['depth'], **kw)
     return placed
@@ -333,8 +362,9 @@ def _split_runs(x0, x1, bands, stops, step, band_clear, min_run):
 def _sweep_profile_curve(pts, nrms, profile_sn, *, cap_len=0.10):
     """Sweep a 2D (s_across, h_out) closed profile along a 3D curve with sculpted chamfered end-caps.
 
-    profile_sn: list of (s, h, is_root) where is_root=True stays sunk at the ends and is_root=False tapers cleanly
-    down toward the hull skin at both ends so cut rail terminations look machined rather than abruptly sliced.
+    profile_sn: list of (s, h, is_root) where is_root=True stays seated at its root elevation and
+    is_root=False tapers smoothly toward the root baseline while preserving strictly positive outward
+    thickness (so tapered end-caps never invert or self-intersect).
     """
     pts = [Vector(q) for q in pts]
     nrms = [Vector(n).normalized() for n in nrms]
@@ -344,6 +374,24 @@ def _sweep_profile_curve(pts, nrms, profile_sn, *, cap_len=0.10):
     total = arc[-1]
     if total < 1e-4:
         return [], []
+
+    # Normalize profile_sn to consistent CCW winding in (s, h) so both +s and -s inlays orient outward.
+    prof = list(profile_sn)
+    mp = len(prof)
+    area2 = sum(
+        prof[i][0] * prof[(i + 1) % mp][1] - prof[(i + 1) % mp][0] * prof[i][1]
+        for i in range(mp)
+    )
+    if area2 < 0.0:
+        prof.reverse()
+
+    roots = [(s_off, h_off) for s_off, h_off, is_root in prof if is_root]
+    if roots:
+        s_ctr = sum(q[0] for q in roots) / len(roots)
+        h_root = max(q[1] for q in roots)
+    else:
+        s_ctr = sum(q[0] for q in prof) / mp
+        h_root = min(q[1] for q in prof)
 
     def sample(s_val):
         s_val = max(0.0, min(total, s_val))
@@ -389,10 +437,13 @@ def _sweep_profile_curve(pts, nrms, profile_sn, *, cap_len=0.10):
         side.normalize()
         is_end = (idx == 0 or idx == m - 1) and cl > 0.015
         ring = []
-        for s_off, h_off, is_root in profile_sn:
+        for s_off, h_off, is_root in prof:
             if is_end and not is_root:
-                s_use = s_off * 0.72
-                h_use = max(0.004, h_off * 0.20)
+                s_use = s_ctr + (s_off - s_ctr) * 0.72
+                if h_root < 0.0:
+                    h_use = h_off * 0.30
+                else:
+                    h_use = h_root + (h_off - h_root) * 0.30
             else:
                 s_use = s_off
                 h_use = h_off
@@ -619,12 +670,37 @@ def recessed_louver_bank(K, name, origin, fwd, normal, length, width, *, slats=8
     _make_hull_obj(K, '%s_trim_inlay' % name, *_join_meshes(inlay_parts), 'hinlay')
 
 
+def _split_loop_chains(keep):
+    """Split a circular boolean keep mask into contiguous index chains."""
+    n = len(keep)
+    if all(keep):
+        return [list(range(n))]
+    if not any(keep):
+        return []
+    start = next(i for i in range(n) if not keep[i])
+    chains, cur = [], []
+    for step_i in range(n):
+        idx = (start + step_i) % n
+        if keep[idx]:
+            cur.append(idx)
+        elif cur:
+            chains.append(cur)
+            cur = []
+    if cur:
+        chains.append(cur)
+    return chains
+
+
 # ---------------------------------------------------------------------------------------------------- Pillar 3a: stepped collar bands
 def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, base_in=0.052, limit_fn=None,
-                        strap=(0.044, 0.118), lip=(0.030, 0.048), bevel_x=0.014,
+                        skip_fn=None, strap=(0.044, 0.118), lip=(0.030, 0.048), bevel_x=0.014,
                         clamp_x=0.144, clamp_w=0.115, clamp_out=0.024, clamp_in=0.010,
                         stud_r=0.018, stud_h=0.015, winding_outward=False):
-    """Wrap an existing hull module band with twin stepped titanium crown straps, anodized seam lips, and bolted clamps."""
+    """Wrap an existing hull module band with twin stepped titanium crown straps, anodized seam lips, and split clamps.
+
+    Corner locking clamps are split into paired fore and aft bolted clamp lugs cleanly parted at the nominal
+    module break plane x so no clamp island ever spans across a transverse hull break seam.
+    """
     clean = _clean_loop(loop)
     if len(clean) < 4:
         return
@@ -638,48 +714,77 @@ def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, 
     crown_parts, inlay_parts, clamp_parts = [], [], []
     bx = min(bevel_x, (strap[1] - strap[0]) * 0.32)
     lip_bev = min(0.003, (lip[1] - lip[0]) * 0.28)
+    n = len(clean)
+    chains = None
+    if skip_fn is not None:
+        keep = [not skip_fn(clean[i][0], clean[i][1]) for i in range(n)]
+        chains = _split_loop_chains(keep)
+
     # Twin stepped brushed-titanium beveled crown straps riding on the fore and aft halves of the band.
     for sgn in (1.0, -1.0):
         xa = x + sgn * strap[0]
         xb = x + sgn * strap[1]
         x_lo, x_hi = min(xa, xb), max(xa, xb)
-        rings = []
-        for (yi, zi), (ym, zm), (yt, zt) in zip(lp_in, lp_mid, lp_top):
-            rings.append([
-                (x_lo, yi, zi),
-                (x_hi, yi, zi),
-                (x_hi, ym, zm),
-                (x_hi - bx, yt, zt),
-                (x_lo + bx, yt, zt),
-                (x_lo, ym, zm),
-            ])
-        crown_parts.append(_torus_loft(rings))
-
-        # Crisp anodized steel-blue inner seam lip framing the central dark module seam.
         la = x + sgn * lip[0]
         lb = x + sgn * lip[1]
         xl0, xl1 = min(la, lb), max(la, lb)
-        lip_rings = []
-        for (yi, zi), (yl, zl) in zip(lp_in, lp_lip_top):
-            lip_rings.append([
-                (xl0, yi, zi),
-                (xl1, yi, zi),
-                (xl1 - lip_bev, yl, zl),
-                (xl0 + lip_bev, yl, zl),
-            ])
-        inlay_parts.append(_torus_loft(lip_rings))
 
-    # Heavy bolted transverse gunmetal bridge clamps locked over key structural corners around the band.
-    n = len(clean)
+        if chains is None:
+            rings = []
+            for (yi, zi), (ym, zm), (yt, zt) in zip(lp_in, lp_mid, lp_top):
+                rings.append([
+                    (x_lo, yi, zi),
+                    (x_hi, yi, zi),
+                    (x_hi, ym, zm),
+                    (x_hi - bx, yt, zt),
+                    (x_lo + bx, yt, zt),
+                    (x_lo, ym, zm),
+                ])
+            crown_parts.append(_torus_loft(rings))
+            lip_rings = []
+            for (yi, zi), (yl, zl) in zip(lp_in, lp_lip_top):
+                lip_rings.append([
+                    (xl0, yi, zi),
+                    (xl1, yi, zi),
+                    (xl1 - lip_bev, yl, zl),
+                    (xl0 + lip_bev, yl, zl),
+                ])
+            inlay_parts.append(_torus_loft(lip_rings))
+        else:
+            for ch in chains:
+                if len(ch) < 2:
+                    continue
+                rings = [[
+                    (x_lo, lp_in[i][0], lp_in[i][1]),
+                    (x_hi, lp_in[i][0], lp_in[i][1]),
+                    (x_hi, lp_mid[i][0], lp_mid[i][1]),
+                    (x_hi - bx, lp_top[i][0], lp_top[i][1]),
+                    (x_lo + bx, lp_top[i][0], lp_top[i][1]),
+                    (x_lo, lp_mid[i][0], lp_mid[i][1]),
+                ] for i in ch]
+                crown_parts.append(_loft(rings))
+                lip_rings = [[
+                    (xl0, lp_in[i][0], lp_in[i][1]),
+                    (xl1, lp_in[i][0], lp_in[i][1]),
+                    (xl1 - lip_bev, lp_lip_top[i][0], lp_lip_top[i][1]),
+                    (xl0 + lip_bev, lp_lip_top[i][0], lp_lip_top[i][1]),
+                ] for i in ch]
+                inlay_parts.append(_loft(lip_rings))
+
+    # Paired fore/aft bolted gunmetal locking clamp lugs (cleanly parted at x so zero clamp crosses break seams).
     cy = sum(q[0] for q in clean) / n
     cz = sum(q[1] for q in clean) / n
     s_wind = 1.0 if _loop_signed_area(clean) > 0.0 else -1.0
+    clamp_gap = max(lip[0] * 0.85, 0.016)
+    clamp_hi = max(clamp_x, clamp_gap + 0.024)
+    lug_len = clamp_hi - clamp_gap
     for idx in clamp_indices:
         i = idx % n
         p0 = clean[i]
+        if skip_fn is not None and skip_fn(p0[0], p0[1]):
+            continue
         p_prev = clean[(i - 1) % n]
         p_next = clean[(i + 1) % n]
-        # Outward corner bisector normal in (y, z).
         ey, ez = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
         L = math.hypot(ey, ez) or 1.0
         if winding_outward:
@@ -691,18 +796,19 @@ def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, 
         origin = Vector((x, p0[0], p0[1]))
         n_vec = Vector((0.0, ny, nz)).normalized()
         p_f, u_f, v_f, n_f = _ortho_frame(origin, (1.0, 0.0, 0.0), n_vec)
-        # Saddle bridging across both band halves.
         z_top = crown_out + clamp_out
-        clamp_parts.append(_frame_box(p_f, u_f, v_f, n_f, -clamp_x, clamp_x, -clamp_w, clamp_w,
-                                      clamp_in, z_top, bev_u=clamp_x * 0.167, bev_v=clamp_w * 0.191))
-        # Twin titanium clamping bolts fore and aft of the seam.
-        su_off = 0.5 * (strap[0] + strap[1])
-        for su in (-su_off, su_off):
+        for sgn in (-1.0, 1.0):
+            ua, ub = sorted((sgn * clamp_gap, sgn * clamp_hi))
+            clamp_parts.append(_frame_box(p_f, u_f, v_f, n_f, ua, ub, -clamp_w, clamp_w,
+                                          clamp_in, z_top, bev_u=lug_len * 0.20, bev_v=clamp_w * 0.191))
+            su = 0.5 * (ua + ub)
             bp = p_f + u_f * su + n_f * z_top
             crown_parts.append(_hex_stud(bp, n_f, stud_r, stud_h, stud_h * 0.93))
 
-    _make_hull_obj(K, '%s_trim_crown' % name, *_join_meshes(crown_parts), 'hbevel')
-    _make_hull_obj(K, '%s_trim_inlay' % name, *_join_meshes(inlay_parts), 'hinlay')
+    if crown_parts:
+        _make_hull_obj(K, '%s_trim_crown' % name, *_join_meshes(crown_parts), 'hbevel')
+    if inlay_parts:
+        _make_hull_obj(K, '%s_trim_inlay' % name, *_join_meshes(inlay_parts), 'hinlay')
     if clamp_parts:
         _make_hull_obj(K, '%s_trim_clamps' % name, *_join_meshes(clamp_parts), 'hgunmetal')
 
@@ -718,24 +824,51 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
     lb = _clean_loop(loop_b)
     if len(la) != len(lb) or len(la) < 4:
         return
+    if x0 > x1:
+        x0, x1, la, lb = x1, x0, lb, la
+    x_lo, x_hi = x0, x1
+    dx = x_hi - x_lo
+    if dx < 1e-5:
+        return
+
     base_parts, crown_parts, inlay_parts = [], [], []
     n = len(la)
+    inlay_out = crown_out + max(0.004, (crown_out - base_out) * 0.34)
     oa_in = _offset_loop_2d(la, sink, winding_outward=winding_outward)
     oa_b = _offset_loop_2d(la, base_out, winding_outward=winding_outward)
     oa_c = _offset_loop_2d(la, crown_out, winding_outward=winding_outward)
+    oa_i = _offset_loop_2d(la, inlay_out, winding_outward=winding_outward)
     ob_in = _offset_loop_2d(lb, sink, winding_outward=winding_outward)
     ob_b = _offset_loop_2d(lb, base_out, winding_outward=winding_outward)
     ob_c = _offset_loop_2d(lb, crown_out, winding_outward=winding_outward)
+    ob_i = _offset_loop_2d(lb, inlay_out, winding_outward=winding_outward)
 
-    x_lo, x_hi = min(x0, x1), max(x0, x1)
-    dx = x_hi - x_lo
-    xm0 = x_lo + dx * 0.22
-    xm1 = x_hi - dx * 0.22
-    xi0 = x_lo + dx * 0.40
-    xi1 = x_hi - dx * 0.40
+    def _lerp_lp(a, b, t):
+        return [(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t) for p, q in zip(a, b)]
+
+    t_m0, t_m1 = 0.22, 0.78
+    xm0 = x_lo + dx * t_m0
+    xm1 = x_lo + dx * t_m1
     c_bev = min(0.012, (xm1 - xm0) * 0.24)
     p_bev = min(0.010, (xm1 - xm0) * 0.24)
-    i_bev = min(0.004, (xi1 - xi0) * 0.24)
+    t_c0 = (xm0 + c_bev - x_lo) / dx
+    t_c1 = (xm1 - c_bev - x_lo) / dx
+    t_p0 = (xm0 + p_bev - x_lo) / dx
+    t_p1 = (xm1 - p_bev - x_lo) / dx
+
+    t_i0, t_i1 = 0.38, 0.62
+    xi0 = x_lo + dx * t_i0
+    xi1 = x_lo + dx * t_i1
+    i_bev = min(0.004, (xi1 - xi0) * 0.22)
+    t_ib0 = (xi0 + i_bev - x_lo) / dx
+    t_ib1 = (xi1 - i_bev - x_lo) / dx
+
+    # Interpolate each intermediate ring cleanly along the hull taper so narrow tapered rings stay untwisted.
+    lb_m0, lb_m1 = _lerp_lp(oa_b, ob_b, t_m0), _lerp_lp(oa_b, ob_b, t_m1)
+    lc_c0, lc_c1 = _lerp_lp(oa_c, ob_c, t_c0), _lerp_lp(oa_c, ob_c, t_c1)
+    lc_p0, lc_p1 = _lerp_lp(oa_c, ob_c, t_p0), _lerp_lp(oa_c, ob_c, t_p1)
+    lc_i0, lc_i1 = _lerp_lp(oa_c, ob_c, t_i0), _lerp_lp(oa_c, ob_c, t_i1)
+    li_0, li_1 = _lerp_lp(oa_i, ob_i, t_ib0), _lerp_lp(oa_i, ob_i, t_ib1)
 
     if skip_fn is None:
         # Full closed annular shoulder collar.
@@ -748,18 +881,16 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
                 (x_lo, oa_b[idx][0], oa_b[idx][1]),
             ])
             c_rings.append([
-                (xm0, oa_b[idx][0], oa_b[idx][1]),
-                (xm1, ob_b[idx][0], ob_b[idx][1]),
-                (xm1 - c_bev, ob_c[idx][0], ob_c[idx][1]),
-                (xm0 + c_bev, oa_c[idx][0], oa_c[idx][1]),
+                (xm0, lb_m0[idx][0], lb_m0[idx][1]),
+                (xm1, lb_m1[idx][0], lb_m1[idx][1]),
+                (xm1 - c_bev, lc_c1[idx][0], lc_c1[idx][1]),
+                (xm0 + c_bev, lc_c0[idx][0], lc_c0[idx][1]),
             ])
             i_rings.append([
-                (xi0, oa_c[idx][0], oa_c[idx][1]),
-                (xi1, ob_c[idx][0], ob_c[idx][1]),
-                (xi1 - i_bev, ob_c[idx][0] + (ob_c[idx][0] - ob_b[idx][0]) * 0.22,
-                 ob_c[idx][1] + (ob_c[idx][1] - ob_b[idx][1]) * 0.22),
-                (xi0 + i_bev, oa_c[idx][0] + (oa_c[idx][0] - oa_b[idx][0]) * 0.22,
-                 oa_c[idx][1] + (oa_c[idx][1] - oa_b[idx][1]) * 0.22),
+                (xi0, lc_i0[idx][0], lc_i0[idx][1]),
+                (xi1, lc_i1[idx][0], lc_i1[idx][1]),
+                (xi1 - i_bev, li_1[idx][0], li_1[idx][1]),
+                (xi0 + i_bev, li_0[idx][0], li_0[idx][1]),
             ])
         base_parts.append(_torus_loft(b_rings))
         crown_parts.append(_torus_loft(c_rings))
@@ -767,22 +898,7 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
     else:
         # Partial open-ended arcs with clean closed end-caps skipping e.g. bow roof window.
         keep = [not skip_fn(0.5 * (la[i][0] + lb[i][0]), 0.5 * (la[i][1] + lb[i][1])) for i in range(n)]
-        # Split circular index list into contiguous kept chains.
-        chains = []
-        if any(not k for k in keep):
-            start = next(i for i in range(n) if not keep[i])
-            cur = []
-            for step_i in range(n):
-                idx = (start + step_i) % n
-                if keep[idx]:
-                    cur.append(idx)
-                elif cur:
-                    chains.append(cur)
-                    cur = []
-            if cur:
-                chains.append(cur)
-        else:
-            chains = [list(range(n))]
+        chains = _split_loop_chains(keep)
         for ch in chains:
             if len(ch) < 2:
                 continue
@@ -793,10 +909,10 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
                 (x_lo, oa_b[i][0], oa_b[i][1]),
             ] for i in ch]
             c_rings = [[
-                (xm0, oa_b[i][0], oa_b[i][1]),
-                (xm1, ob_b[i][0], ob_b[i][1]),
-                (xm1 - p_bev, ob_c[i][0], ob_c[i][1]),
-                (xm0 + p_bev, oa_c[i][0], oa_c[i][1]),
+                (xm0, lb_m0[i][0], lb_m0[i][1]),
+                (xm1, lb_m1[i][0], lb_m1[i][1]),
+                (xm1 - p_bev, lc_p1[i][0], lc_p1[i][1]),
+                (xm0 + p_bev, lc_p0[i][0], lc_p0[i][1]),
             ] for i in ch]
             base_parts.append(_loft(b_rings))
             crown_parts.append(_loft(c_rings))
@@ -1013,92 +1129,97 @@ def meridian_insignia_crest(K, name, cx, cy, deck_z_fn, *, half_x=0.42, half_y=0
 
 # ---------------------------------------------------------------------------------------------------- Pillar 4: architectural window surrounds
 def dress_window_cluster(K, name, origin, normal, up, w, h, *, frame_proud=0.010, sink=0.030,
-                         lintel_ext=0.095, mullions=True, scale=1.0):
-    """Wrap a recessed blue-white viewport in integrated naval architecture (zero aperture or EXIT obstruction).
+                         lintel_ext=0.095, mullions=True, scale=1.0, frame_u=0.0, frame_v=0.0,
+                         ru=None, rv=None, ears=True):
+    """Wrap a recessed blue-white viewport in integrated naval architecture (zero aperture, mount, or EXIT overlap).
 
-    Built strictly outside [-w/2 - 0.004, w/2 + 0.004] x [-h/2 - 0.004, h/2 + 0.004] so it never intersects
-    the recessed hwin glass body and leaves the forward optical EXIT ray 100% open.
+    Built strictly outside [-(w/2 + frame_v + pad), +(w/2 + frame_v + pad)] x
+    [-(h/2 + frame_u + pad), +(h/2 + frame_u + pad)] so it never intersects the viewport's glass or mount frame
+    and leaves the forward optical EXIT ray 100% open.
       - <name>_base    (hgunmetal): splayed armored embrasure collar, bolted corner ears, mullions, corbels
       - <name>_brow    (hbevel):    cantilevered machined titanium overhanging brow hood + corner hex studs
       - <name>_lintel  (hinlay):    stepped anodized steel-blue sill bolster + fore/aft bay-lintel bars
     """
     p, u, v, n = _ortho_frame(origin, up, normal)
     # Note: here u is UP along the flank, v is ALONG the hull (matching pocket_slit's local frame).
-    a = h * 0.5
-    b = w * 0.5
-    pad = 0.004 * scale
-    ru = max(0.030 * scale, h * 0.44)
-    rv = max(0.036 * scale, h * 0.52)
+    pad = 0.005 * scale
+    a = h * 0.5 + frame_u
+    b = w * 0.5 + frame_v
+    ru = max(0.030 * scale, h * 0.44) if ru is None else ru
+    rv = max(0.036 * scale, h * 0.52) if rv is None else rv
     z_f = frame_proud + 0.026 * scale
 
     base_parts, brow_parts, lintel_parts = [], [], []
 
-    # 1. Heavy splayed gunmetal embrasure collar walls surrounding the viewport aperture.
+    # 1. Heavy splayed gunmetal embrasure collar walls surrounding the viewport aperture & mount frame.
     # Top (+u) and bottom (-u) embrasure walls.
-    base_parts.append(_frame_box(p, u, v, n, a + pad, a + ru, -(b + rv), b + rv, -sink, z_f,
+    base_parts.append(_frame_box(p, u, v, n, a + pad, a + pad + ru, -(b + pad + rv), b + pad + rv, -sink, z_f,
                                  bev_u=ru * 0.20, bev_v=rv * 0.18))
-    base_parts.append(_frame_box(p, u, v, n, -(a + ru), -(a + pad), -(b + rv), b + rv, -sink, z_f * 0.94,
+    base_parts.append(_frame_box(p, u, v, n, -(a + pad + ru), -(a + pad), -(b + pad + rv), b + pad + rv, -sink, z_f * 0.94,
                                  bev_u=ru * 0.20, bev_v=rv * 0.18))
     # Fore (+v) and aft (-v) jamb cheeks.
     for sv in (-1.0, 1.0):
-        va, vb = sorted((sv * (b + pad), sv * (b + rv)))
-        base_parts.append(_frame_box(p, u, v, n, -(a + ru * 0.85), a + ru * 0.85, va, vb, -sink, z_f * 0.96,
+        va, vb = sorted((sv * (b + pad), sv * (b + pad + rv)))
+        base_parts.append(_frame_box(p, u, v, n, -(a + pad + ru * 0.85), a + pad + ru * 0.85, va, vb, -sink, z_f * 0.96,
                                      bev_u=ru * 0.14, bev_v=rv * 0.20))
 
-    # Four bolted corner mounting flange ears.
-    ear_v = rv * 0.62
-    for su in (-1.0, 1.0):
-        for sv in (-1.0, 1.0):
-            eu0, eu1 = sorted((su * (a + ru * 0.35), su * (a + ru * 1.15)))
-            ev0, ev1 = sorted((sv * (b + rv * 0.70), sv * (b + rv + ear_v)))
-            base_parts.append(_frame_box(p, u, v, n, eu0, eu1, ev0, ev1, -sink, z_f * 0.58,
-                                         bev_u=ru * 0.16, bev_v=ear_v * 0.22))
-            bp = p + u * (su * (a + ru * 0.78)) + v * (sv * (b + rv + ear_v * 0.45)) + n * (z_f * 0.58)
-            brow_parts.append(_hex_stud(bp, n, min(0.0085 * scale, ru * 0.24), 0.0075 * scale, 0.006 * scale))
+    # Four bolted corner mounting flange ears (optional on tightly spaced window banks).
+    if ears:
+        ear_v = rv * 0.62
+        for su in (-1.0, 1.0):
+            for sv in (-1.0, 1.0):
+                eu0, eu1 = sorted((su * (a + pad + ru * 0.35), su * (a + pad + ru * 1.15)))
+                ev0, ev1 = sorted((sv * (b + pad + rv * 0.70), sv * (b + pad + rv + ear_v)))
+                base_parts.append(_frame_box(p, u, v, n, eu0, eu1, ev0, ev1, -sink, z_f * 0.58,
+                                             bev_u=ru * 0.16, bev_v=ear_v * 0.22))
+                bp = p + u * (su * (a + pad + ru * 0.78)) + v * (sv * (b + pad + rv + ear_v * 0.45)) + n * (z_f * 0.58)
+                brow_parts.append(_hex_stud(bp, n, min(0.0085 * scale, ru * 0.24), 0.0075 * scale, 0.006 * scale))
 
     # 2. Cantilevered brushed-titanium beveled upper brow hood casting a crisp shadow shelf over the panes.
     brow_prof = [
-        (a + ru * 0.14, z_f * 0.45),
-        (a + ru * 1.14, z_f * 0.45),
-        (a + ru * 1.08, z_f + 0.016 * scale),
-        (a + ru * 0.62, z_f + 0.034 * scale),
-        (a + ru * 0.08, z_f + 0.028 * scale),
-        (a + ru * 0.08, z_f + 0.014 * scale),
+        (a + pad + ru * 0.14, z_f * 0.45),
+        (a + pad + ru * 1.14, z_f * 0.45),
+        (a + pad + ru * 1.08, z_f + 0.016 * scale),
+        (a + pad + ru * 0.62, z_f + 0.034 * scale),
+        (a + pad + ru * 0.08, z_f + 0.028 * scale),
+        (a + pad + ru * 0.08, z_f + 0.014 * scale),
     ]
-    # Sweep along v (along hull) from -(b + rv*1.12) to +(b + rv*1.12): swap u/v roles via _sweep_profile_u.
-    brow_parts.append(_sweep_profile_u(p, v, -u, n, -(b + rv * 1.12), b + rv * 1.12,
+    # Sweep along v (along hull) from -(b + pad + rv*1.12) to +(b + pad + rv*1.12): swap u/v roles via _sweep_profile_u.
+    brow_ext = b + pad + rv * (1.12 if ears else 1.02)
+    brow_parts.append(_sweep_profile_u(p, v, -u, n, -brow_ext, brow_ext,
                                        [(-du, dz) for du, dz in brow_prof], end_bevel=rv * 0.26, shrink_end=0.20))
 
     # 3. Stepped anodized naval steel-blue lower sill bolster + twin underside structural corbel ribs.
     sill_prof = [
-        (-(a + ru * 1.10), z_f * 0.42),
-        (-(a + ru * 0.10), z_f * 0.42),
-        (-(a + ru * 0.06), z_f + 0.012 * scale),
-        (-(a + ru * 0.46), z_f + 0.018 * scale),
-        (-(a + ru * 0.96), z_f + 0.012 * scale),
+        (-(a + pad + ru * 1.10), z_f * 0.42),
+        (-(a + pad + ru * 0.10), z_f * 0.42),
+        (-(a + pad + ru * 0.06), z_f + 0.012 * scale),
+        (-(a + pad + ru * 0.46), z_f + 0.018 * scale),
+        (-(a + pad + ru * 0.96), z_f + 0.012 * scale),
     ]
-    lintel_parts.append(_sweep_profile_u(p, v, -u, n, -(b + rv * 1.06), b + rv * 1.06,
+    sill_ext = b + pad + rv * (1.06 if ears else 1.00)
+    lintel_parts.append(_sweep_profile_u(p, v, -u, n, -sill_ext, sill_ext,
                                          [(-du, dz) for du, dz in sill_prof], end_bevel=rv * 0.22, shrink_end=0.18))
     corb_w = min(0.018 * scale, w * 0.07)
     for cv in (-b * 0.56, b * 0.56):
-        base_parts.append(_frame_box(p, u, v, n, -(a + ru * 1.38), -(a + ru * 0.65), cv - corb_w, cv + corb_w,
+        base_parts.append(_frame_box(p, u, v, n, -(a + pad + ru * 1.38), -(a + pad + ru * 0.65), cv - corb_w, cv + corb_w,
                                      -sink, z_f * 0.78, bev_u=ru * 0.14, bev_v=corb_w * 0.28))
 
     # 4. Subtle fore/aft architectural bay-lintel framing bars tying the cluster into the hull module courses.
     if lintel_ext > 0.015 * scale:
         bar_h = ru * 0.28
         for sv in (-1.0, 1.0):
-            va, vb = sorted((sv * (b + rv * 0.85), sv * (b + rv + lintel_ext)))
-            lintel_parts.append(_frame_box(p, u, v, n, a + ru * 0.28, a + ru * 0.28 + bar_h * 2.0, va, vb,
+            va, vb = sorted((sv * (b + pad + rv * 0.85), sv * (b + pad + rv + lintel_ext)))
+            lintel_parts.append(_frame_box(p, u, v, n, a + pad + ru * 0.28, a + pad + ru * 0.28 + bar_h * 2.0, va, vb,
                                            -sink * 0.6, z_f * 0.72, bev_u=bar_h * 0.25, bev_v=0.010 * scale))
-            brow_parts.append(_frame_box(p, u, v, n, -(a + ru * 0.28 + bar_h * 1.8), -(a + ru * 0.28), va, vb,
+            brow_parts.append(_frame_box(p, u, v, n, -(a + pad + ru * 0.28 + bar_h * 1.8), -(a + pad + ru * 0.28), va, vb,
                                          -sink * 0.6, z_f * 0.66, bev_u=bar_h * 0.25, bev_v=0.010 * scale))
 
     # 5. Deepened proud chamfered mullion caps aligned strictly over the 2 pocket mullions (never blocking center EXIT ray).
     if mullions and w >= 0.24 * scale:
         mw = max(0.008 * scale, w * 0.024)
         for mv in (-w / 6.0, w / 6.0):
-            base_parts.append(_frame_box(p, u, v, n, -(a + ru * 0.30), a + ru * 0.30, mv - mw * 0.5, mv + mw * 0.5,
+            base_parts.append(_frame_box(p, u, v, n, -(a + pad + ru * 0.30), a + pad + ru * 0.30, mv - mw * 0.5, mv + mw * 0.5,
                                          frame_proud - 0.008 * scale, z_f * 0.82,
                                          bev_u=0.002 * scale, bev_v=mw * 0.30))
 
