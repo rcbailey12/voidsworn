@@ -309,6 +309,31 @@ def main():
         ok = rc != 0 and 'extras.mouths' in txt; bad += not ok
         print(('ok  ' if ok else 'WRONG'), 'malformed hp_rcs extras.mouths: the check', 'refused it' if ok else 'let it through')
         if not ok: print(txt)
+        # Codex Run 5 Blocker: extras.mouths without a finite non-zero extras.mouth_dir must be rejected by both
+        # hardpoints.rcs_metadata_problems() and check_export.py.
+        no_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths']))
+        zero_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=[0.0, 0.0, 0.0]))
+        ok = any('mouth_dir' in p for p in no_dir_probs) and any('mouth_dir' in p for p in zero_dir_probs); bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hardpoints.rcs_metadata_problems rejects mouths-only and zero-length mouth_dir')
+        b = os.path.join(tmp, 'rcs_mouths_no_dir'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+        hp_rcs_n['extras'].update(mouths=rcs_ex['mouths'], radius=rcs_ex['radius'])
+        hp_rcs_n['extras'].pop('mouth_dir', None)
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.mouth_dir' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'mouths-only hp_rcs without extras.mouth_dir: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
+        b = os.path.join(tmp, 'rcs_mouths_zero_dir'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+        hp_rcs_n['extras'].update(mouths=rcs_ex['mouths'], mouth_dir=[0.0, 0.0, 0.0], radius=rcs_ex['radius'])
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.mouth_dir' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hp_rcs extras.mouths with zero-length mouth_dir: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
         print('PASS the hard point contract is proved on the round 7 ship' if not bad else f'FAIL {bad} case(s) did not behave')
         return 0 if not bad else 1
     finally:

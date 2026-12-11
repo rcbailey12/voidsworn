@@ -3492,16 +3492,19 @@ static func sunward_rcs_bore_offsets(out_local: Vector3, hull_len: float) -> Arr
 # Issue 3140: shared physical RCS bore emission axis gate for movement (_puff) and recoil (fx_ship._emit_sunward_recoil_rcs).
 # When hit carries an exported mouth_dir, only emit if the physical bore aligns with want_dir (dot > 0.25), and ALWAYS
 # emit strictly along mouth_dir (0 deg off the modeled bore); otherwise return Vector3.ZERO to skip cross-bore fire.
+# A modeled mount (hit.has("mouths")) or fresh export (allow_legacy_fallback == false) requires a usable non-zero
+# mouth_dir; missing or zero-length mouth_dir returns Vector3.ZERO instead of falling back to fallback_d.
 static func sunward_rcs_emit_dir(hit: Dictionary, want_dir: Vector3, allow_legacy_fallback := true) -> Vector3:
 	var fallback_d := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
-	if hit.has("mouth_dir"):
-		var mdir: Vector3 = hit["mouth_dir"] as Vector3
+	var raw_mdir: Variant = hit.get("mouth_dir")
+	if raw_mdir is Vector3:
+		var mdir := raw_mdir as Vector3
 		if mdir.length() > 1e-5:
 			var mn := mdir.normalized()
 			if mn.dot(fallback_d) > 0.25:
 				return mn
 			return Vector3.ZERO
-	if not allow_legacy_fallback and not hit.has("mouths"):
+	if hit.has("mouths") or hit.has("mouth_dir") or not allow_legacy_fallback:
 		return Vector3.ZERO
 	return fallback_d
 

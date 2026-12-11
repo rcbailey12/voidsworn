@@ -220,6 +220,8 @@ def rcs_metadata_problems(name, extras):
                     continue
                 if not all(math.isfinite(c) for c in vals):
                     probs.append(f'{name}: extras.mouths[{idx}] must be finite ({m!r})')
+        if 'mouth_dir' not in extras:
+            probs.append(f'{name}: extras.mouths requires a finite non-zero extras.mouth_dir [x, y, z] direction')
     if 'mouth_dir' in extras:
         raw_d = extras['mouth_dir']
         if not isinstance(raw_d, (list, tuple)) or len(raw_d) != 3:

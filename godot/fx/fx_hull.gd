@@ -2873,9 +2873,14 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 			continue
 		if signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
-		if rcs_mouths_authored and dir_check != Vector3.ZERO and pt.has("mouth_dir"):
-			var mdir: Vector3 = pt["mouth_dir"] as Vector3
-			if mdir.length() <= 1e-5 or mdir.normalized().dot(dir_check) <= 0.25:
+		if rcs_mouths_authored:
+			var raw_mdir: Variant = pt.get("mouth_dir")
+			if not (raw_mdir is Vector3):
+				continue
+			var mdir := raw_mdir as Vector3
+			if mdir.length() <= 1e-5:
+				continue
+			if dir_check != Vector3.ZERO and mdir.normalized().dot(dir_check) <= 0.25:
 				continue
 		var dd := p.distance_to(near)
 		if dd < bd:

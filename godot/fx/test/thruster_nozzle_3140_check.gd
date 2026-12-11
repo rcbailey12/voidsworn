@@ -739,6 +739,78 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	fx.remove_ship("v17_bow_only_fx")
 	sv_bow.free()
 
+	# Codex Run 5 Blocker: a fresh export carrying extras.mouths with missing or zero-length mouth_dir must skip cleanly
+	# across hull.jet(), sunward_rcs_emit_dir(), _puff(), and _emit_sunward_recoil_rcs() (0 jets, 0 fallback, 0 ray).
+	const MOUTHS_NO_DIR_FIXTURE := "res://fx/test/fixtures/thruster_3140_mouths_no_dir_hull.tscn"
+	var nd_root := Node3D.new()
+	nd_root.name = "V17_37_MouthsNoDirFixture"
+	var nd_mesh := MeshInstance3D.new()
+	nd_mesh.mesh = m_box
+	nd_root.add_child(nd_mesh)
+	nd_mesh.owner = nd_root
+	var nd_core := Node3D.new()
+	nd_core.name = "hp_core"
+	nd_root.add_child(nd_core)
+	nd_core.owner = nd_root
+	for rs in rcs_mouth_specs:
+		var rcs_hp := Node3D.new()
+		rcs_hp.name = str(rs[0])
+		rcs_hp.position = rs[1]
+		rcs_hp.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+		# Strip mouth_dir intentionally to verify incomplete fresh mounts never bypass the direction gate.
+		rcs_hp.set_meta("extras", {"kind": "rcs", "side": str(rs[2]), "mouths": rs[3], "radius": float(rs[5])})
+		nd_root.add_child(rcs_hp)
+		rcs_hp.owner = nd_root
+	var nd_scene := PackedScene.new()
+	nd_scene.pack(nd_root)
+	nd_root.free()
+	nd_scene.take_over_path(MOUTHS_NO_DIR_FIXTURE)
+	var prev_manifest3 = SV._manifest
+	SV._manifest = {"ships": {"V17_37": {"res": MOUTHS_NO_DIR_FIXTURE}}}
+	var sv_nd := SV.new()
+	world.add_child(sv_nd)
+	sv_nd.set_process(false)
+	sv_nd.setup({"id": "v17_mouths_no_dir", "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+	SV._manifest = prev_manifest3
+	var mouths_only_hit := {"p": Vector3(0.32, 0.02, 0.175), "mouths": [Vector3(0.306, 0.02, 0.210), Vector3(0.334, 0.02, 0.210)], "src": "hp"}
+	var zero_mdir_hit := {"p": Vector3(0.32, 0.02, 0.175), "mouths": [Vector3(0.306, 0.02, 0.210), Vector3(0.334, 0.02, 0.210)], "mouth_dir": Vector3.ZERO, "src": "hp"}
+	var nd_dir_allow := SV.sunward_rcs_emit_dir(mouths_only_hit, Vector3(0, 0, 1), true)
+	var nd_dir_strict := SV.sunward_rcs_emit_dir(mouths_only_hit, Vector3(0, 0, 1), false)
+	var zd_dir_allow := SV.sunward_rcs_emit_dir(zero_mdir_hit, Vector3(0, 0, 1), true)
+	var nd_attach = sv_nd._attach_hull()
+	var nd_jet_hit: Dictionary = nd_attach.jet(Vector3(sv_nd.L * 0.4, 0.2, sv_nd.half_w), nd_attach.core, Vector3(0, 0, 1), Vector3(0, 0, 1)) if nd_attach != null else {"err": true}
+	var nd_jet_hit_3arg: Dictionary = nd_attach.jet(Vector3(sv_nd.L * 0.4, 0.2, sv_nd.half_w), nd_attach.core, Vector3(0, 0, 1)) if nd_attach != null else {"err": true}
+	sv_nd._couple_puffs(1.0, 1.0)
+	sv_nd._puff(sv_nd._jet_aim_in_view(Vector3(sv_nd.L * 0.4, 0.2, sv_nd.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
+	sv_nd._aft_puffs(1.0)
+	var nd_probe := sv_nd.jet_bore_origins(sv_nd._jet_aim_in_view(Vector3(sv_nd.L * 0.4, 0.2, sv_nd.half_w)), Vector3(0, 0, 1), Vector3(0, 0, 1))
+	var nd_rcs_counts: Dictionary = sv_nd.attach.attach_counts.get("rcs", {}) if sv_nd.attach != null else {}
+	_check(sv_nd.attach != null and sv_nd.attach.rcs_mouths_authored
+		and nd_dir_allow == Vector3.ZERO and nd_dir_strict == Vector3.ZERO and zd_dir_allow == Vector3.ZERO
+		and nd_jet_hit.is_empty() and nd_jet_hit_3arg.is_empty() and nd_probe.is_empty()
+		and sv_nd.puff_emitted_count == 0 and sv_nd.puff_fallback_count == 0
+		and int(nd_rcs_counts.get("ray", 0)) == 0 and int(nd_rcs_counts.get("skip", 0)) >= 4,
+		"Mouths-only fresh export (missing/zero mouth_dir) skips hull.jet(), sunward_rcs_emit_dir(), and _puff() with 0 jets and 0 fallback")
+	var nd_meshes: Array = []
+	for m in sv_nd.meshes:
+		nd_meshes.append(m)
+	fx.add_ship("v17_nd_fx", sv_nd, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+		"meshes": nd_meshes, "cut_on_arrival": false})
+	var fs_nd = fx.ships["v17_nd_fx"]
+	var nd_rec_direct: bool = fs_nd._emit_sunward_recoil_rcs(fx, mouths_only_hit, Vector3(0, 0, 1), Vector3.ZERO, Vector3(0, 0, 1), 0.85)
+	var zd_rec_direct: bool = fs_nd._emit_sunward_recoil_rcs(fx, zero_mdir_hit, Vector3(0, 0, 1), Vector3.ZERO, Vector3(0, 0, 1), 0.85)
+	fs_nd._rv = Vector3(0.0, 0.12, 0.0)
+	fs_nd._pv = Vector3(0.0, 0.0, 2.5)
+	fs_nd._rcs_next = -1.0
+	fs_nd._rcs(fx)
+	var fs_nd_counts: Dictionary = fs_nd.hull.attach_counts.get("rcs", {})
+	_check(not nd_rec_direct and not zd_rec_direct
+		and fs_nd._recoil_jets.is_empty() and fs_nd.recoil_rcs_count == 0
+		and fs_nd.recoil_rcs_fallback_count == 0 and int(fs_nd_counts.get("ray", 0)) == 0,
+		"Mouths-only fresh export skips _emit_sunward_recoil_rcs() and _rcs(fx) with 0 jets and 0 fallback")
+	fx.remove_ship("v17_nd_fx")
+	sv_nd.free()
+
 	# Codex Run 2 Blocker #2: parked Sunward campaign-map nozzle glows stay locked to hp_eng* across 60+ bobbing frames.
 	sv.fx_engines = false
 	sv.set_fallback_drive(0.0)
