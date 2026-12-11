@@ -42,7 +42,7 @@ import geom  # noqa: E402
 
 # R226: the part kinds that are machines (a machine never crosses a seam; it rides whole with one piece). The sensor fin is a
 # machine (pack.md section 6: "turrets, launchers and the sensor fin are machines and ride whole with their module").
-MACHINES = ('gun', 'engine', 'thruster', 'antenna', 'spinal',
+MACHINES = ('gun', 'engine', 'thruster', 'antenna', 'spinal', 'bow_launcher',
             'capbank', 'exchanger')   # issue 768: the Iron Mandate's canyon machinery rides whole with its module too
 
 # The Hegemony colour zones (factions.md: pale grey, steel-blue trim, implant-blue light strips; paint direction hegemony.md
@@ -97,6 +97,7 @@ SUBPARTS = {
     # issue 1413 (hegemony_O3, the Relay beacon): the oversized recessed relay lens
     'relay_lens': ['face', 'ring', 'lens', 'glow'],
     'bomb_tube': ['housing', 'frame', 'collar', 'bore', 'ring', 'back', 'warhead'],
+    'bow_launcher': ['housing', 'frame', 'collar', 'liner', 'rail', 'ring', 'back', 'warhead'],
 }
 
 
@@ -453,6 +454,13 @@ WEAPONS = {
                 'the ion trench: a lined recess with a trim frame round its mouth, an armoured mantlet on its back wall, two short '
                 'thick containment barrels side by side (the lance barrel: breech sleeve, coil rings, vented shroud, blue-lit bore) '
                 'that barely clear the face. Fixed forward (slot F).')),
+    'torp': dict(
+        name='Module torpedo', rules='data.js torp: 1 shot, 42 damage, range 6 (k torp); FAC_WNAMES hegemony torp = Module torpedo',
+        lore='Issue 1988 / 1943 (HT-C): Meridian destroyers carry cold-launched modular torpedoes in recessed armored bow silos.',
+        design=('Twin chamfered-octagonal modular bow silos recessed into the blunt bow face cheeks flanking the ion trench: '
+                'gunmetal embedded armored sleeve, proud brushed-titanium chamfered muzzle crown, anodized steel-blue collar band, '
+                'four machined face locking clamps and interior diagonal launch guide rails, recessed implant-blue arming ring, '
+                'and the next pyramidal HT-C warhead nose seated deep behind the launch-tail clearance. Fixed forward (slot F).')),
 }
 
 
@@ -1176,6 +1184,115 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
         p.add('warhead%d' % k_, 'mount', 'hmetal', moved(revolve([(-depth * 0.97, r * 0.82), (-depth * 0.7, r * 0.8), (-depth * 0.55, r * 0.42),
                                                                  (-depth * 0.5, 0.0001)], n), T))
     p.fit = dict(exits=[dict(pos=P((r * 0.24, cy, cz)), axis=D((1, 0, 0)), radius=r) for (cy, cz) in ctr], radius=max(hw, hh) * 1.1)
+    return p
+
+
+def _octa_ring(secs, yo=0.0, zo=0.0):
+    """Closed watertight hollow chamfered-octagonal sleeve along local +X.
+
+    secs: list of (x, (outer_hw, outer_hh, outer_ch), (inner_hw, inner_hh, inner_ch)) with strictly ascending x.
+    """
+    m = len(secs)
+    n = 8
+    V, F = [], []
+    for x, outer, _ in secs:
+        for (y, z) in octa(*outer, yo=yo, zo=zo):
+            V.append((x, y, z))
+    for x, _, inner in secs:
+        for (y, z) in octa(*inner, yo=yo, zo=zo):
+            V.append((x, y, z))
+    for j in range(m - 1):
+        for i in range(n):
+            i1 = (i + 1) % n
+            F.append((j * n + i, j * n + i1, (j + 1) * n + i1, (j + 1) * n + i))
+            F.append(((m + j) * n + i1, (m + j) * n + i, (m + j + 1) * n + i, (m + j + 1) * n + i1))
+    o_end = (m - 1) * n
+    i_end = (2 * m - 1) * n
+    for i in range(n):
+        i1 = (i + 1) % n
+        F.append((i1, i, m * n + i, m * n + i1))
+        F.append((o_end + i, o_end + i1, i_end + i1, i_end + i))
+    return V, F
+
+
+def bow_launcher(gap=1.98, bore_r=0.096, depth=0.56, reach=0.056, tail=0.32):
+    """Meridian Directorate modular forward torpedo launcher (Issue #1988, Module torpedo HT-C, slot F).
+
+    Built as ONE launcher part (type 'bow_launcher') with symmetric port and starboard recessed bow silos
+    (or a single centerline silo when gap == 0.0) so a 1-shot salvo alternates port/starboard cleanly and
+    passes weapon_match SPLIT. Local +X firing direction, +Y port, +Z up, x=0 at the bow face plane.
+    Every sub-mesh is closed, watertight, manifold, and positive-volume; all inner bore walls and the seated
+    next HT-C warhead sit clear of the battle-scale torpedo launch envelope.
+    """
+    p = Part('bow_launcher')
+    p.type = 'bow_launcher'
+    sides = ((gap * 0.5, 'p'), (-gap * 0.5, 's')) if gap > 0.0 else ((0.0, 'c'),)
+    wtip = min(reach - tail - 0.044, -0.312)
+    for cy, tag in sides:
+        # Embedded armored silo housing (role='mount': seats into the bow armor cheeks around the cut pocket).
+        p.add('housing_' + tag, 'mount', 'hgunmetal', _octa_ring([
+            (-depth, (0.170, 0.170, 0.044), (0.106, 0.106, 0.026)),
+            (-0.025, (0.170, 0.170, 0.044), (0.106, 0.106, 0.026)),
+            (-0.020, (0.174, 0.174, 0.046), (0.106, 0.106, 0.026)),
+            (0.018, (0.174, 0.174, 0.046), (0.106, 0.106, 0.026)),
+        ], yo=cy))
+        # Sealed dark rear breech bulkhead closing the silo back.
+        p.add('back_' + tag, 'mount', 'dark', block(-depth, -depth + 0.040, 0.114, 0.114, 0.028, yo=cy))
+        # Proud machined brushed-titanium chamfered muzzle crown (x >= +0.014, clear of bow face, seated on housing).
+        p.add('frame_' + tag, 'body', 'hbevel', _octa_ring([
+            (0.014, (0.166, 0.166, 0.044), (0.104, 0.104, 0.026)),
+            (0.038, (0.162, 0.162, 0.042), (0.104, 0.104, 0.026)),
+            (reach, (0.146, 0.146, 0.038), (0.112, 0.112, 0.028)),
+        ], yo=cy))
+        # Anodized naval steel-blue stepped collar band around the proud muzzle bezel.
+        p.add('collar_' + tag, 'body', 'hinlay', _octa_ring([
+            (0.020, (0.172, 0.172, 0.045), (0.156, 0.156, 0.041)),
+            (0.040, (0.169, 0.169, 0.044), (0.156, 0.156, 0.041)),
+        ], yo=cy))
+        # Dark milled silo inner liner running from the rear breech to the muzzle crown (strictly inside pocket).
+        p.add('liner_' + tag, 'body', 'hgrey2', _octa_ring([
+            (-depth + 0.035, (0.110, 0.110, 0.028), (0.098, 0.098, 0.024)),
+            (0.016, (0.110, 0.110, 0.028), (0.098, 0.098, 0.024)),
+        ], yo=cy))
+        # Four proud machined muzzle locking clamps + four recessed diagonal internal launch guide rails.
+        for k_, (yo_, zo_, hw_, hh_) in enumerate((
+            (0.0, 0.160, 0.034, 0.014),
+            (0.0, -0.160, 0.034, 0.014),
+            (0.160, 0.0, 0.014, 0.034),
+            (-0.160, 0.0, 0.014, 0.034),
+        )):
+            p.add('rail_clamp%d_%s' % (k_, tag), 'body', 'hmetal',
+                  block(0.014, 0.048, hw_, hh_, 0.004, yo=cy + yo_, zo=zo_))
+        for k_, (sy_, sz_) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
+            ang = math.atan2(sz_, sy_)
+            r_c = 0.114
+            M_r = (Matrix.Translation((0.0, cy + r_c * math.cos(ang), r_c * math.sin(ang)))
+                   @ Matrix.Rotation(ang, 4, 'X'))
+            p.add('rail_guide%d_%s' % (k_, tag), 'body', 'hmetal',
+                  moved(block(-depth + 0.035, 0.014, 0.010, 0.012, 0.003), M_r))
+        # Recessed implant-blue arming ring deep inside the silo throat (clear of launch bore).
+        p.add('ring_' + tag, 'body', 'hblue', _octa_ring([
+            (-0.140, (0.102, 0.102, 0.025), (0.094, 0.094, 0.023)),
+            (-0.100, (0.102, 0.102, 0.025), (0.094, 0.094, 0.023)),
+        ], yo=cy))
+        # Seated next ready HT-C Module Torpedo on a breech cradle, clear behind launch-tail clearance.
+        p.add('warhead_cradle_' + tag, 'body', 'hgunmetal',
+              block(-depth + 0.030, -depth + 0.075, 0.052, 0.052, 0.012, yo=cy))
+        p.add('warhead_body_' + tag, 'body', 'hgrey',
+              block(-depth + 0.065, wtip - 0.085, 0.064, 0.064, 0.016, yo=cy))
+        p.add('warhead_collar_' + tag, 'body', 'htrim',
+              block(wtip - 0.090, wtip - 0.070, 0.068, 0.068, 0.017, yo=cy))
+        p.add('warhead_nose_' + tag, 'body', 'hgrey', prism([
+            (wtip - 0.075, octa(0.062, 0.062, 0.016, yo=cy)),
+            (wtip - 0.008, octa(0.024, 0.024, 0.006, yo=cy)),
+        ]))
+        p.add('warhead_lens_' + tag, 'body', 'hlens',
+              block(wtip - 0.010, wtip, 0.018, 0.018, 0.005, yo=cy))
+    p.fit = dict(
+        exits=[dict(pos=P((reach, cy, 0.0)), axis=D((1, 0, 0)), radius=bore_r) for cy, _ in sides],
+        reach=reach,
+        radius=abs(gap) * 0.5 + 0.175,
+    )
     return p
 
 

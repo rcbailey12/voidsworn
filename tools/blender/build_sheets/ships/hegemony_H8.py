@@ -2,7 +2,7 @@
 # destroyer", class Destroyer, 9.5 world units). Issue 1412. Shape of record: Muse run 3 (issue 1146, PR 1707):
 # contrib/muse/design/class_family_hegemony_2026_11/cordon_sheet.webp and cordon_beauty.webp, copied to
 # docs/ship_pipeline/build_sheets/hegemony_H8/concept_*.jpg; designs.md "CORDON" is the table. Ryan took the Cordon Nov 22 2026.
-# Rules: ion F (1 shot), turbo T (the Plasma lance, 2 shots); ability ionpulse; no hangar.
+# Rules: ion F (1 shot), turbo T (the Plasma lance, 2 shots), torp F (Module torpedo, 1 shot); ability ionpulse; no hangar.
 # Designer of record: the Opus builder, the Board the final designer (R205, R207, R233, R236): the concept is a base.
 # Family pattern: the Dominion (hegemony_H10.py, its ion accelerator shared), the Picket (hegemony_H7.py): pale grey module
 # plate, the faceted section round a vertical flank band with the blue line, module bands with a deep seam, the flush panel grid.
@@ -38,6 +38,10 @@ XS = TIP - LENGTH + ENGINE_SETBACK
 XB = 3.8                        # the trench's back wall: the block's loft ends here, the bow frame runs on to the face
 STEP = TIP - LENGTH * 0.35      # the step: the ion block's aft face, the aft body starts here
 TRENCH = dict(w=1.1, h=0.6, zc=-0.05)
+TORP_Y = 0.99                   # twin bow-cheek modular torpedo silos flanking the ion trench (Issue #1988, torp F)
+TORP_Z = TRENCH['zc']
+TORP_DEPTH = 0.56               # recessed silo depth inside bow cheek, well ahead of XB=3.8
+TORP_REACH = 0.056              # proud titanium bezel x_max = 4.806 < TIP = 4.821 (preserves model_length = 9.5)
 BANDS_B = (2.75,)               # module band on the ion block
 BANDS_A = (STEP - 0.12, TIP - LENGTH * 0.70)
 TURRET = 2.55                   # the lance stays on the high deck and clear of the forward break
@@ -252,6 +256,27 @@ def build(K):
     bpy.context.view_layer.objects.active = bowf
     bpy.ops.object.modifier_apply(modifier=cut.name)
     bpy.data.objects.remove(cutter, do_unlink=True)
+    # Cut twin recessed blind torpedo silo pockets into the blunt bow cheeks flanking the ion trench (Issue #1988, torp F).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        tc = K.box('torp_silo_cutter_%s' % sn, XF - TORP_DEPTH - 0.03, XF + 0.04,
+                   side * TORP_Y - 0.132, side * TORP_Y + 0.132,
+                   TORP_Z - 0.132, TORP_Z + 0.132, 'hgrey', grp='hull')
+        tcut = bowf.modifiers.new('torp silo %s' % sn, 'BOOLEAN')
+        tcut.operation = 'DIFFERENCE'; tcut.solver = 'EXACT'; tcut.object = tc
+        bpy.context.view_layer.objects.active = bowf
+        bpy.ops.object.modifier_apply(modifier=tcut.name)
+        bpy.data.objects.remove(tc, do_unlink=True)
+    # Triangulate boolean-cut concave n-gons on bowf so the recessed silo openings stay strictly hollow in every tool.
+    import bmesh as _bm_h8
+    _bm = _bm_h8.new()
+    _bm.from_mesh(bowf.data)
+    _ngons = [f for f in _bm.faces if len(f.verts) > 4]
+    if _ngons:
+        _bm_h8.ops.triangulate(_bm, faces=_ngons)
+        _bm.to_mesh(bowf.data)
+        bowf.data.update()
+    _bm.free()
     K.mass('Bow face round the ion trench', bowf, 'pale grey module plate', note='the blunt bow face (never a ship\'s stem): the block\'s facets run to it, the trench recessed in its middle')
     K.mark('bow_face', 'hull', ['facet', 'step', 'chamfer'])
     for k, (y0, y1, z0, z1) in enumerate(((-tw - 0.1, tw + 0.1, tz + th + 0.04, tz + th + 0.13), (-tw - 0.1, tw + 0.1, tz - th - 0.2, tz - th - 0.04),
@@ -262,6 +287,31 @@ def build(K):
     for s_ in (1, -1):
         K.box('H8_bowtrim_%s' % ('p' if s_ > 0 else 's'), XF, XF + 0.06, tw if s_ > 0 else -tw - 0.035, tw + 0.035 if s_ > 0 else -tw, tz - th, tz + th, 'htrim', grp='hull')
     ion_trench(K, (XB, 0.0, tz), XF - XB, TRENCH['w'], TRENCH['h'], coils=3, r=0.3, open_roof=True)
+    # Issue #1988: Module torpedo (torp F, 1 shot): twin symmetrical modular bow silos flanking the ion trench,
+    # registered as ONE fixed forward launcher so each 1-shot salvo alternates cleanly port/starboard (weapon_match SPLIT).
+    torp_origin = Vector((XF, 0.0, TORP_Z))
+    torp_part = HP.bow_launcher(gap=2.0 * TORP_Y, bore_r=0.096, depth=TORP_DEPTH, reach=TORP_REACH, tail=0.32)
+    torp_part = K.emit('L1', torp_part, HP.frame(torp_origin, (1, 0, 0), (0, 0, 1)), 'bow_face', keep=False)
+    for ob in K.coll.objects:
+        if ob.get('grp') == 'L1' and ob.get('role') != 'mount':
+            ob['gun_fixed'] = 1
+            ob['turret'] = 0
+    torp_ex = [dict(pos=tuple(e['pos'][1]), axis=tuple(e['axis'][1]), r=e['radius']) for e in torp_part.fit['exits']]
+    torp_lanes = [
+        dict(apex=e['pos'], dir=(1.0, 0.0, 0.0), u=(0.0, 1.0, 0.0), w=(0.0, 0.0, 1.0),
+             hu=e['r'] + 0.04, hw=e['r'] + 0.04, half=3.0, length=K.length * 0.8, what='firing lane')
+        for e in torp_ex
+    ]
+    K.fitdata.append(dict(
+        id='L1', kind='launcher', slot='F', lanes=torp_lanes,
+        apertures=[dict(pos=e['pos'], dir=e['axis'], r=e['r'], length=K.length * 0.8, cone=4.0, what='launch tube') for e in torp_ex],
+    ))
+    K.features.append(dict(
+        id='L1', kind='launcher', what='twin modular bow torpedo silos (one launcher, fixed forward)', count=2,
+        pos=tuple(torp_origin), aim=(0.0, 0.0), slot='F', weapon='torp', src='designed',
+        note='Module torpedo (torp F, 1 shot, Issue #1988): twin recessed bow-cheek silos flanking the ion trench',
+        muzzle=[e['pos'] for e in torp_ex], normal=(1, 0, 0), fixed=True, inv=['bow_face'],
+    ))
 
     # ---------------- the module bands ----------------
     def band(x, loop, tag):

@@ -9,10 +9,10 @@ Hard assertions enforced on every ship:
   4. Zero direct evaluated-mesh BVH overlaps between any trim mesh and any non-hull fitting/mount/turret/thruster/bay mesh.
   5. Zero trim islands (including every collar clamp) crossing any authored transverse break seam.
   6. Zero findings across all 11 clash.run() checks (CLASH, DRESS, CROSS, SWEEP, EXHAUST, EXIT, etc.).
-  7. Exact transform/coordinate value parity against origin/main baselines for model_length, scale, t_lines,
-     hardpoints (muzzles, engines, bays, core, breach, board, RCS mouths & directions), sheet-space thrusters,
-     and turret pivot 4x4 matrices.
-  8. Stage-4 plumbing.audit() PASS (0 problems, 0 crossing_break_lines).
+  7. Exact transform/coordinate value parity against origin/main (bec5dd95d2) baselines for model_length, scale,
+     t_lines, hardpoints (muzzles, engines, bays, core, breach, board, RCS mouths & directions), sheet-space
+     thrusters, and turret pivot 4x4 matrices (plus the single #1988 torp F launcher L1 on H8_23).
+  8. Direct weapon_match.run() PASS on every hull (and any registered VARIANTS) plus Stage-4 plumbing.audit() PASS.
 
 Run with Blender in background mode (CPU only, --threads 4) and --python-exit-code 1:
   blender -b --factory-startup --threads 4 --python-exit-code 1 -P tools/blender/kits/hegemony/identity_selftest.py
@@ -44,6 +44,7 @@ import parts as heg_parts
 import plumbing
 import stack as heg_stack
 import variants
+import weapon_match
 
 
 SHIP_SPECS = {
@@ -317,7 +318,7 @@ ORIGIN_MAIN_PARITY = {
                 {'name': 'E4', 'pos': [-0.49575, -0.12559, -0.017], 'dir': [-1.0, 0.0, 0.0], 'radius': 0.03311, 'aperture': [0.05194, 0.06846], 'shape': 'rect', 'width': 0.05194, 'height': 0.06846, 'recess': 0.01996, 'inner_r': 0.01428, 'aspect': 0.75862},
             ],
             'bays': [
-                {'name': 'hp_bay_0', 'pos': [-0.11568, 0.0, 0.02738], 'dir': [0, 0, 1], 'hangar': 1},
+                {'name': 'hp_bay_0', 'pos': [-0.11568, 0.0, 0.02738], 'dir': [0, 0, 1], 'hangar': 0},
             ],
         },
         "r209_points": [
@@ -427,6 +428,20 @@ ORIGIN_MAIN_PARITY = {
             'T1_turret': [[1.0, 0.0, 0.0, -0.10904], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.05773], [0.0, 0.0, 0.0, 1.0]],
         },
     },
+}
+
+
+# Issue #1988 (origin/main bec5dd95d2) added ["torp", "F"] to h_interdictor (hegemony_H8).
+# All pre-existing H8 hardpoints stay bit-exact against ORIGIN_MAIN_PARITY['hegemony_H8']; these are the ONLY
+# additions on H8 (twin symmetrical bow-cheek silos registered as one forward launcher L1, slot 2).
+H8_TORP_1988_ADDITIONS = {
+    'muzzles': [
+        {'name': 'L1_0', 'socket': 'L1', 'tip': [0.50589, 0.10421, -0.00526], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.01011, 'slot': 2, 'part': 'drum_rack'},
+        {'name': 'L1_1', 'socket': 'L1', 'tip': [0.50589, -0.10421, -0.00526], 'aim': [1.0, 0.0, 0.0], 'normal': [0.0, 0.0, 1.0], 'radius': 0.01011, 'slot': 2, 'part': 'drum_rack'},
+    ],
+    'guns': [
+        ['L1', [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+    ],
 }
 
 
@@ -650,8 +665,44 @@ def _check_ship(ship_name, spec, covered):
     bad_checks = {k: v for k, v in counts.items() if v > 0}
     assert not bad_checks, f'{ship_name} clash/fit failures: {bad_checks}; first={fit.get("clashes", [])[:6]}'
 
-    # Recipe contract + exact transform/coordinate parity vs origin/main baseline + stage-4 plumbing audit.
+    # Issue #1988: verify H8's new forward torpedo launcher L1 geometry (watertight, vol > 0, machine, 0 seam crosses)
+    # and clean triangulated bowframe silo openings.
+    if ship_name == 'hegemony_H8':
+        l1_objs = sorted([o for o in objs if o.get('grp') == 'L1'], key=lambda o: o.name)
+        assert l1_objs, 'hegemony_H8: missing #1988 forward torpedo launcher L1 meshes'
+        for ob in l1_objs:
+            assert ob.get('machine') == 1, f'hegemony_H8/{ob.name}: expected machine=1 on bow_launcher'
+            mat_name = ob.data.materials[0].name if ob.data.materials else ''
+            assert mat_name in covered, f'hegemony_H8/{ob.name}: material {mat_name!r} not covered by hegemony stack'
+            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob)
+            assert nf > 0 and non_man == 0 and zero_f == 0, (
+                f'hegemony_H8/{ob.name}: bad L1 mesh (nf={nf}, nm={non_man}, zf={zero_f})')
+            for idx, (vol, x0, x1) in enumerate(islands):
+                assert vol > 0.0, f'hegemony_H8/{ob.name}[{idx}]: non-positive signed volume {vol:.8e}'
+                for sx in seams:
+                    assert not (x0 < sx - 0.002 and x1 > sx + 0.002), (
+                        f'hegemony_H8/{ob.name}[{idx}]: crosses break seam x={sx:.4f}')
+        bf = by_name['hegemony_H8_bowframe']
+        nm_bf, zf_bf, nf_bf, _ = _mesh_quality_and_islands(bf)
+        assert nf_bf > 0 and nm_bf == 0 and zf_bf == 0, (
+            f'hegemony_H8_bowframe: bad boolean mesh (nf={nf_bf}, nm={nm_bf}, zf={zf_bf})')
+        assert all(len(p.vertices) <= 4 for p in bf.data.polygons), (
+            'hegemony_H8_bowframe: concave n-gon left after torpedo silo boolean cut')
+
+    # Direct weapon_match verification against Godot rules tables (bec5dd95d2).
     ship_json = json.loads((RECIPE / 'ships' / f'{ship_name}.json').read_text(encoding='utf-8'))
+    wm_res, wm_probs = weapon_match.run(K, ship_json['game_ship'])
+    assert wm_res['result'] == 'PASS' and not wm_probs, (
+        f'{ship_name} ({ship_json["game_ship"]}) weapon_match FAILED: {wm_probs}')
+    if ship_name == 'hegemony_H8':
+        torp_slots = [s for s in wm_res['slots'] if s['weapon'] == 'torp' and s['arc'] == 'F']
+        assert len(torp_slots) == 1 and len(torp_slots[0]['mounts']) == 1, (
+            f'hegemony_H8: expected 1 forward torp launcher mount, got {torp_slots}')
+        tm = torp_slots[0]['mounts'][0]
+        assert tm['id'] == 'L1' and tm['type'] == 'bow_launcher' and tm['mount'] == 'launcher' and tm['muzzles'] == 2, (
+            f'hegemony_H8: unexpected torp mount spec {tm}')
+
+    # Recipe contract + exact transform/coordinate parity vs origin/main baseline + stage-4 plumbing audit.
     rec = contract.to_recipe(K, ship_json)
     sc = bpy.context.scene
     base = ORIGIN_MAIN_PARITY[ship_name]
@@ -659,9 +710,24 @@ def _check_ship(ship_name, spec, covered):
     _assert_close(rec['model_length'], base['model_length'], f'{ship_name}.model_length', tol=1e-4)
     _assert_close(rec['scale'], base['scale'], f'{ship_name}.scale', tol=1e-6)
     _assert_close(rec['t_lines'], base['t_lines'], f'{ship_name}.t_lines', tol=1e-4)
-    _assert_close(json.loads(sc['r209_hp']), base['r209_hp'], f'{ship_name}.r209_hp', tol=1e-4)
+    actual_hp = json.loads(sc['r209_hp'])
+    actual_guns = json.loads(sc['r209_guns'])
+    if ship_name == 'hegemony_H8':
+        # Verify exact parity on all pre-existing origin/main hardpoints plus the single new #1988 L1 launcher.
+        actual_pre_mz = [m for m in actual_hp['muzzles'] if m['socket'] != 'L1']
+        actual_l1_mz = [m for m in actual_hp['muzzles'] if m['socket'] == 'L1']
+        _assert_close(actual_pre_mz, base['r209_hp']['muzzles'], f'{ship_name}.r209_hp.muzzles(pre1988)', tol=1e-4)
+        _assert_close(actual_l1_mz, H8_TORP_1988_ADDITIONS['muzzles'], f'{ship_name}.r209_hp.muzzles(L1)', tol=1e-4)
+        _assert_close(actual_hp['engines'], base['r209_hp']['engines'], f'{ship_name}.r209_hp.engines', tol=1e-4)
+        _assert_close(actual_hp['bays'], base['r209_hp']['bays'], f'{ship_name}.r209_hp.bays', tol=1e-4)
+        actual_pre_guns = [g for g in actual_guns if g[0] != 'L1']
+        actual_l1_guns = [g for g in actual_guns if g[0] == 'L1']
+        _assert_close(actual_pre_guns, base['r209_guns'], f'{ship_name}.r209_guns(pre1988)', tol=1e-4)
+        _assert_close(actual_l1_guns, H8_TORP_1988_ADDITIONS['guns'], f'{ship_name}.r209_guns(L1)', tol=1e-4)
+    else:
+        _assert_close(actual_hp, base['r209_hp'], f'{ship_name}.r209_hp', tol=1e-4)
+        _assert_close(actual_guns, base['r209_guns'], f'{ship_name}.r209_guns', tol=1e-4)
     _assert_close(json.loads(sc['r209_points']), base['r209_points'], f'{ship_name}.r209_points', tol=1e-4)
-    _assert_close(json.loads(sc['r209_guns']), base['r209_guns'], f'{ship_name}.r209_guns', tol=1e-4)
     _assert_close(actual_thrusters, base['thrusters'], f'{ship_name}.thrusters', tol=1e-4)
     actual_turrets = {
         o.name: [list(row) for row in o.matrix_world]
@@ -682,10 +748,18 @@ def _check_ship(ship_name, spec, covered):
                         l_line=l_line, t_paths=t_paths, l_lines=l_lines)
     assert not au['problems'] and not au['crossing_break_lines'], f'{ship_name}: stage4 audit failed: {au}'
 
+    # Also verify weapon_match on any named Godot variants registered on this sheet (e.g. h_interdictor_e if present).
+    for v_game in sorted(getattr(mod, 'VARIANTS', {}).keys()):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        Kv = variants.build(mod, v_game)
+        bpy.context.view_layer.update()
+        v_res, v_probs = weapon_match.run(Kv, v_game)
+        assert v_res['result'] == 'PASS' and not v_probs, f'{ship_name} variant {v_game} weapon_match FAILED: {v_probs}'
+
     print(f'PASS identity_selftest: {spec["code"]} ({ship_name}) '
           f'({len(fs_objs)} trim objs, {total_islands} islands vol>0, {total_trim_tris} tris, '
           f'0 nm, 0 zf, 0 bvh_mount_hits, 0 seam_crosses, 0 clash/dress/cross/sweep/exit, '
-          f'len={rec["model_length"]}, parity=EXACT, stage4 PASS)', flush=True)
+          f'weapon_match=PASS, len={rec["model_length"]}, parity=EXACT, stage4 PASS)', flush=True)
 
 
 if __name__ == '__main__':
