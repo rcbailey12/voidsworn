@@ -1390,14 +1390,17 @@ func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_
 		max_extent := 0.0) -> bool:
 	if reduce_flashing:
 		return false
-	var ok := _flash_count(T, hero)
 	var c := PackedFloat64Array([-1.0, -1.0, -1.0])
 	if p != Vector3.INF:
+		var has_cam: bool = camera != null and is_instance_valid(camera) and camera.is_inside_tree()
 		var cd := _flash_disc(p, size, px, max_extent)
+		if has_cam and cd.is_empty():
+			return true   # behind the camera: not on screen, spends no flash slot
 		if not cd.is_empty():
 			c = cd
-			if ok:
-				_flash_remember(T, life, c)
+	var ok := _flash_count(T, hero)
+	if ok and c[2] >= 0.0:
+		_flash_remember(T, life, c)
 	_flash_note(T, c, -1.0, 1 if ok else 0, 1 if ok else 0, life)
 	return ok
 

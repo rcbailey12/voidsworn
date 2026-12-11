@@ -736,6 +736,82 @@ func _verify_flash_window_overlap_accounting() -> void:
 		await process_frame
 
 
+func _verify_behind_camera_no_slot_spend() -> void:
+	# Codex Run 4 regression: camera at radius 26 in a 1080p SubViewport, 1 routine slot already used.
+	# A primary Sunward split (and Meridian split / extra seam / late snap) BEHIND the camera has an empty
+	# screen disc and MUST NOT spend a flash slot or add a remembered overlap area, so a visible 160 px
+	# routine flash at +0.25s stays bright.
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1920, 1080)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+	var world := Node3D.new()
+	vp.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0.0, 0.0, 26.0)
+	cam.look_at(Vector3.ZERO, Vector3.UP)
+	cam.current = true
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": false})
+	fx.dstate["physics_on"] = false
+	fx.flash_area_logging = true
+	fx.step(1.0)
+	await process_frame
+
+	var s_sun = _make_ship(fx, world, "behind_sunward", "voidsworn")
+	var s_mer = _make_ship(fx, world, "behind_meridian", "hegemony")
+	var behind_p := Vector3(0.0, 0.0, 60.0)
+	s_sun.root.global_position = behind_p
+	s_mer.root.global_position = behind_p
+	var t0: float = fx.now
+
+	# Spend 1 routine slot before the behind-camera splits.
+	fx._flashes.clear()
+	fx.flash_cands.clear()
+	fx.flash_area_log.clear()
+	fx.flash_log.clear()
+	fx._refused.clear()
+	var pre_ok: bool = fx.flash_ok(t0 - 0.30)
+	var slots_before := fx._flashes.size()
+	var cands_before := fx.flash_cands.size()
+
+	# Fire primary Sunward split behind the camera via live _core_flash entry point.
+	DEATH._core_flash(fx, behind_p, 8.0, 70.0, Color(1.0, 0.55, 0.15),
+		null, Vector3.ZERO, s_sun, "cruiser", s_sun.xf(), null, Vector3.UP, behind_p)
+	var slots_after_sun := fx._flashes.size()
+	var cands_after_sun := fx.flash_cands.size()
+
+	# Also verify behind-camera Meridian split and Sunward extra seam blast spend 0 slots.
+	DEATH._core_flash(fx, behind_p, 8.0, 70.0, Color(0.4, 0.8, 1.0),
+		null, Vector3.ZERO, s_mer, "cruiser", s_mer.xf(), null, Vector3.UP, behind_p)
+	var tl := DEATH.DeathTimeline.new(true, 2, "cruiser", "blast")
+	var piece_nd := Node3D.new()
+	piece_nd.set_meta("piece_i", 1)
+	piece_nd.set_meta("piece_cen", Vector3.ZERO)
+	fx.phys_root.add_child(piece_nd)
+	piece_nd.global_position = behind_p
+	DEATH._sunward_extra_seam_blast(fx, s_sun, weakref(piece_nd), Vector3.ZERO,
+		Vector3.RIGHT, Color(1.0, 0.55, 0.15), tl, 1)
+	var slots_after_all := fx._flashes.size()
+	var cands_after_all := fx.flash_cands.size()
+
+	# A visible 160 px routine flash in front of the camera at +0.25s MUST still stay bright (slot 2 of 2).
+	var vis_ok: bool = fx.flash_at(Vector3.ZERO, t0 + 0.25, 0.0, 160.0, 0.14, false, false)
+	_check(pre_ok and slots_before == 1 and slots_after_sun == 1 and cands_after_sun == cands_before
+		and slots_after_all == 1 and cands_after_all == cands_before and vis_ok and fx._flashes.size() == 2,
+		"behind-camera splits (cam 26, 1080p): spend 0 slots/areas (slots %d->%d->%d, cands %d->%d->%d) and visible 160 px flash at +0.25s stays bright (ok=%s, final_slots=%d)" % [
+			slots_before, slots_after_sun, slots_after_all, cands_before, cands_after_sun, cands_after_all,
+			str(vis_ok), fx._flashes.size()])
+
+	fx.release()
+	vp.queue_free()
+	await process_frame
+	await process_frame
+
+
 func _closest_rim_dist(p: Vector3, rim: PackedVector3Array) -> float:
 	var best := INF
 	for rv in rim:
@@ -963,10 +1039,13 @@ func _run() -> void:
 	# 6. Deterministic RULEBOOK 6.2 bright-window overlap accounting at t + 0.25s across Meridian + Sunward emitters.
 	await _verify_flash_window_overlap_accounting()
 
-	# 7. Deterministic labelled & non-adjacent Sunward seam-piece / cut-rim resolution.
+	# 7. Deterministic behind-the-camera flash guard at cam 26 / 1080p (0 slots spent, visible 160 px flash stays bright).
+	await _verify_behind_camera_no_slot_spend()
+
+	# 8. Deterministic labelled & non-adjacent Sunward seam-piece / cut-rim resolution.
 	await _verify_labelled_non_adjacent_seams()
 
-	# 8. Quality == "low" and reduce_flashing == true across all 6 factions.
+	# 9. Quality == "low" and reduce_flashing == true across all 6 factions.
 	for fac in expected_by_faction:
 		var low_res := await _run_faction_death(fac, "low", false, "three" if fac == "voidsworn" else "", [-4.0, 4.0], 3.2)
 		var low_vfx: Dictionary = low_res["vfx_assets"]
