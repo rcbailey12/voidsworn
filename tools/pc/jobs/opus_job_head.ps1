@@ -2116,8 +2116,43 @@ function Get-SlotResultRoot($use) {
   Assert-NoLinks $use['attempt']
   return (Join-Path $use['attempt'] "out_$($use['name'])")
 }
+function Get-SlotRelayProbeTable {
+  $var = Get-Variable -Name 'slotRelayProbes' -Scope Script -ErrorAction SilentlyContinue
+  if (-not $var -or -not ($var.Value -is [Runtime.CompilerServices.ConditionalWeakTable[object,object]])) {
+    $script:slotRelayProbes = [Runtime.CompilerServices.ConditionalWeakTable[object,object]]::new()
+  }
+  return $script:slotRelayProbes
+}
+function Test-SlotRelayProbeUnchanged($probe, $state) {
+  if (-not ($state -is [hashtable]) -or -not [object]::ReferenceEquals($state['Probe'], $probe)) { return $false }
+  if (-not [object]::ReferenceEquals($state['Use'], $probe['Use'])) { return $false }
+  $use = $probe['Use']
+  if ($use -is [hashtable]) {
+    $attempt = if ($use.ContainsKey('attempt')) { $use['attempt'] } else { $null }
+    $name = if ($use.ContainsKey('name')) { $use['name'] } else { $null }
+    if ($null -eq $state['Attempt']) { if ($null -ne $attempt) { return $false } }
+    elseif (-not ($attempt -is [string]) -or $attempt -cne $state['Attempt']) { return $false }
+    if ($null -eq $state['Name']) { if ($null -ne $name) { return $false } }
+    elseif (-not ($name -is [string]) -or $name -cne $state['Name']) { return $false }
+  }
+  if (-not ($probe['Looked'] -is [bool]) -or $probe['Looked'] -ne $state['Looked']) { return $false }
+  if (-not ($probe['Checked'] -is [bool]) -or $probe['Checked'] -ne $state['Checked']) { return $false }
+  if (-not ($probe['Confirmed'] -is [bool]) -or $probe['Confirmed'] -ne $state['Confirmed']) { return $false }
+  if (-not [object]::ReferenceEquals($probe['Blobs'], $state['PublicBlobs'])) { return $false }
+  if ($null -ne $state['Blobs']) {
+    if (-not ($probe['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or
+        $probe['Blobs'].Count -ne $state['Blobs'].Count) { return $false }
+  }
+  if ($null -eq $state['Tip']) { if ($null -ne $probe['Tip']) { return $false } }
+  elseif (-not ($probe['Tip'] -is [string]) -or $probe['Tip'] -cne $state['Tip']) { return $false }
+  if ($null -eq $state['Ref']) { if ($null -ne $probe['Ref']) { return $false } }
+  elseif (-not ($probe['Ref'] -is [string]) -or $probe['Ref'] -cne $state['Ref']) { return $false }
+  return $true
+}
 function New-SlotRelayProbe($use) {
-  return @{
+  $attempt = if ($use -is [hashtable] -and $use.ContainsKey('attempt')) { $use['attempt'] } else { $null }
+  $name = if ($use -is [hashtable] -and $use.ContainsKey('name')) { $use['name'] } else { $null }
+  $probe = @{
     Use = $use
     Looked = $false
     Blobs = $null
@@ -2126,6 +2161,22 @@ function New-SlotRelayProbe($use) {
     Checked = $false
     Confirmed = $false
   }
+  $state = @{
+    Probe = $probe
+    Use = $use
+    Attempt = $attempt
+    Name = $name
+    Root = $null
+    Looked = $false
+    Blobs = $null
+    PublicBlobs = $null
+    Tip = $null
+    Ref = $null
+    Checked = $false
+    Confirmed = $false
+  }
+  (Get-SlotRelayProbeTable).Add($probe, $state)
+  return $probe
 }
 function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
   # A relay receipt is only a place to look. Check exact bytes at the source attempt's saved path,
@@ -2134,12 +2185,18 @@ function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
   foreach ($key in @('Use', 'Looked', 'Blobs', 'Tip', 'Ref', 'Checked', 'Confirmed')) {
     if (-not $probe.ContainsKey($key)) { return $false }
   }
-  if (-not $probe['Looked']) {
-    $probe['Looked'] = $true
+  $state = $null
+  if (-not (Get-SlotRelayProbeTable).TryGetValue($probe, [ref]$state)) { return $false }
+  if (-not (Test-SlotRelayProbeUnchanged $probe $state)) { return $false }
+  if (-not $state['Looked']) {
+    $state['Looked'] = $true; $probe['Looked'] = $true
+    $state['Root'] = $null; $state['Blobs'] = $null; $state['PublicBlobs'] = $null; $state['Tip'] = $null; $state['Ref'] = $null
+    $state['Checked'] = $false; $state['Confirmed'] = $false
     $probe['Blobs'] = $null; $probe['Tip'] = $null; $probe['Ref'] = $null
     $probe['Checked'] = $false; $probe['Confirmed'] = $false
-    $use = $probe['Use']
-    if (-not (Get-SlotResultRoot $use)) { return $false }
+    $use = $state['Use']
+    $root = Get-SlotResultRoot $use
+    if (-not $root) { return $false }
     $job = Split-Path -Leaf (Split-Path -Parent $use['attempt'])
     $place = Get-RelayPlace $use['attempt'] $job (Split-Path -Leaf $use['attempt'])
     if (-not $place) { return $false }
@@ -2159,20 +2216,28 @@ function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
         $blobs[$Matches[2].Substring($prefix.Length)] = $Matches[1]
       }
     }
-    $probe['Blobs'] = $blobs; $probe['Tip'] = $tip.Stdout[0]; $probe['Ref'] = $place.Ref
+    $publicBlobs = [Collections.Generic.Dictionary[string,string]]::new($blobs, [StringComparer]::Ordinal)
+    $state['Root'] = $root; $state['Blobs'] = $blobs; $state['PublicBlobs'] = $publicBlobs
+    $state['Tip'] = $tip.Stdout[0]; $state['Ref'] = $place.Ref
+    $probe['Blobs'] = $publicBlobs; $probe['Tip'] = $state['Tip']; $probe['Ref'] = $state['Ref']
   }
-  if (-not ($probe['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or -not $probe['Blobs'].ContainsKey($rel)) { return $false }
-  if ($probe['Blobs'][$rel] -cne (Get-BlobSha $file.FullName)) { return $false }
-  if (-not ($probe['Tip'] -is [string]) -or $probe['Tip'] -cnotmatch '\A[0-9a-f]{40}\z' -or
-      -not ($probe['Ref'] -is [string]) -or $probe['Ref'] -cnotmatch ('\A' + $relayPattern + '\z') -or
-      -not ($probe['Use'] -is [hashtable]) -or -not (Get-SlotResultRoot $probe['Use'])) {
+  if ($null -eq $state['Blobs'] -or -not ($state['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or
+      -not $state['Blobs'].ContainsKey($rel)) { return $false }
+  if (-not ($probe['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or
+      -not $probe['Blobs'].ContainsKey($rel) -or $probe['Blobs'][$rel] -cne $state['Blobs'][$rel]) { return $false }
+  if ($state['Blobs'][$rel] -cne (Get-BlobSha $file.FullName)) { return $false }
+  if (-not ($state['Tip'] -is [string]) -or $state['Tip'] -cnotmatch '\A[0-9a-f]{40}\z' -or
+      -not ($state['Ref'] -is [string]) -or $state['Ref'] -cnotmatch ('\A' + $relayPattern + '\z') -or
+      -not ($state['Root'] -is [string]) -or -not $state['Root'] -or
+      (Get-SlotResultRoot $state['Use']) -cne $state['Root']) {
     return $false
   }
-  if (-not $probe['Checked']) {
-    $probe['Checked'] = $true
-    $probe['Confirmed'] = (Invoke-LsRemote $probe['Ref'] 15) -ceq $probe['Tip']
+  if (-not $state['Checked']) {
+    $state['Checked'] = $true; $probe['Checked'] = $true
+    $confirmed = [bool]((Invoke-LsRemote $state['Ref'] 15) -ceq $state['Tip'])
+    $state['Confirmed'] = $confirmed; $probe['Confirmed'] = $confirmed
   }
-  return [bool]$probe['Confirmed']
+  return [bool]$state['Confirmed']
 }
 function Test-SlotRecoveryCopy($file, $rel, $livePc, $relayProbe = $null) {
   if ($rel -cnotmatch '\Agodot/(?:gen|assets/ships)/' -or (Test-Stage7RollbackPath $rel)) { return $false }
