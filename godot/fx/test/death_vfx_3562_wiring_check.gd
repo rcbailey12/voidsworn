@@ -488,6 +488,218 @@ func _verify_flash_budget_saturation() -> void:
 	await process_frame
 
 
+func _verify_meridian_split_single_booking() -> void:
+	# 1. High quality via live _core_flash entry point: exactly 1 slot, 1 remembered overlap area, matching lifetime.
+	var world_hi := Node3D.new()
+	root.add_child(world_hi)
+	var cam_hi := Camera3D.new()
+	world_hi.add_child(cam_hi)
+	cam_hi.position = Vector3(0.0, 60.0, 60.0)
+	cam_hi.look_at(Vector3.ZERO, Vector3.UP)
+	var fx_hi := FX.new()
+	world_hi.add_child(fx_hi)
+	fx_hi.manual = true
+	fx_hi.setup({"quality": "high", "camera": cam_hi, "shake": 0.0, "reduce_flashing": false})
+	fx_hi.dstate["physics_on"] = false
+	fx_hi.flash_area_logging = true
+	fx_hi.step(1.0)
+	await process_frame
+
+	var s_hi = _make_ship(fx_hi, world_hi, "meridian_book_hi", "hegemony")
+	fx_hi._flashes.clear()
+	fx_hi.flash_cands.clear()
+	fx_hi.flash_area_log.clear()
+	fx_hi.flash_log.clear()
+	fx_hi._refused.clear()
+
+	DEATH._core_flash(fx_hi, Vector3(0.0, 1.5, 0.0), 8.0, 70.0, Color(0.4, 0.8, 1.0),
+		null, Vector3.ZERO, s_hi, "cruiser", s_hi.xf(), null, Vector3.UP, Vector3.ZERO)
+	var hi_card: MeshInstance3D = null
+	for ch in fx_hi.get_children():
+		if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "meridian_split":
+			hi_card = ch as MeshInstance3D
+	var hi_mat := hi_card.material_override as ShaderMaterial if hi_card != null else null
+	var hi_life := float(hi_mat.get_shader_parameter("lifetime")) if hi_mat != null else 0.0
+	var hi_cand_life := float(fx_hi.flash_cands[0][1]) if fx_hi.flash_cands.size() == 1 else -1.0
+	_check(fx_hi._flashes.size() == 1 and fx_hi.flash_cands.size() == 1 and fx_hi.flash_area_log.size() == 1
+		and hi_mat != null and float(hi_mat.get_shader_parameter("soft_flash")) < 0.01
+		and is_equal_approx(hi_cand_life, hi_life) and is_equal_approx(hi_life, MERIDIAN.SPLIT_BLAST_LIFE)
+		and not bool(s_hi.get_meta("ls_core_refused", true)),
+		"Meridian split High (_core_flash): books exactly 1 slot, 1 area (life=%.2f == card %.2f), bright card (slots=%d cands=%d log=%d)" % [
+			hi_cand_life, hi_life, fx_hi._flashes.size(), fx_hi.flash_cands.size(), fx_hi.flash_area_log.size()])
+
+	fx_hi.release()
+	world_hi.queue_free()
+	await process_frame
+	await process_frame
+
+	# 2. Low quality via live _core_flash entry point: 0 bright slots, 0 remembered areas, soft card + unbooked lights.
+	var world_lo := Node3D.new()
+	root.add_child(world_lo)
+	var cam_lo := Camera3D.new()
+	world_lo.add_child(cam_lo)
+	cam_lo.position = Vector3(0.0, 60.0, 60.0)
+	cam_lo.look_at(Vector3.ZERO, Vector3.UP)
+	var fx_lo := FX.new()
+	world_lo.add_child(fx_lo)
+	fx_lo.manual = true
+	fx_lo.setup({"quality": "low", "camera": cam_lo, "shake": 0.0, "reduce_flashing": false})
+	fx_lo.dstate["physics_on"] = false
+	fx_lo.flash_area_logging = true
+	fx_lo.step(1.0)
+	await process_frame
+
+	var s_lo = _make_ship(fx_lo, world_lo, "meridian_book_lo", "hegemony")
+	fx_lo._flashes.clear()
+	fx_lo.flash_cands.clear()
+	fx_lo.flash_area_log.clear()
+	fx_lo.flash_log.clear()
+	fx_lo._refused.clear()
+	var lev_before := fx_lo._lev.size()
+
+	DEATH._core_flash(fx_lo, Vector3(0.0, 1.5, 0.0), 8.0, 70.0, Color(0.4, 0.8, 1.0),
+		null, Vector3.ZERO, s_lo, "cruiser", s_lo.xf(), null, Vector3.UP, Vector3.ZERO)
+	var lo_card: MeshInstance3D = null
+	for ch in fx_lo.get_children():
+		if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "meridian_split":
+			lo_card = ch as MeshInstance3D
+	var lo_mat := lo_card.material_override as ShaderMaterial if lo_card != null else null
+	var lo_soft_ok := lo_mat != null \
+		and float(lo_mat.get_shader_parameter("soft_flash")) >= 0.99 \
+		and float(lo_mat.get_shader_parameter("intensity")) <= float(lo_mat.get_shader_parameter("calm_intensity")) + 0.01
+	var lo_lights_ok := fx_lo._lev.size() > lev_before
+	for li in range(lev_before, fx_lo._lev.size()):
+		if bool(fx_lo._lev[li][7]) != false or int(fx_lo._lev[li][5]) != 3:
+			lo_lights_ok = false
+	_check(fx_lo._flashes.is_empty() and fx_lo.flash_cands.is_empty() and fx_lo.flash_area_log.is_empty()
+		and lo_soft_ok and lo_lights_ok and bool(s_lo.get_meta("ls_core_refused", false)),
+		"Meridian split Low (_core_flash): books 0 bright slots/areas for soft card (slots=%d cands=%d log=%d)" % [
+			fx_lo._flashes.size(), fx_lo.flash_cands.size(), fx_lo.flash_area_log.size()])
+
+	fx_lo.release()
+	world_lo.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _verify_flash_window_overlap_accounting() -> void:
+	# Verify Meridian tell_beat/split and Sunward extra seam blast / late snap remember their full bright lifetime
+	# so a later overlapping sub-limit flash at t + 0.25s (past 0.18s but inside bright playback) is accounted cleanly.
+	var cases := ["meridian_tell", "meridian_split", "sunward_break", "sunward_snap"]
+	for case_name in cases:
+		var world := Node3D.new()
+		root.add_child(world)
+		var cam := Camera3D.new()
+		world.add_child(cam)
+		cam.position = Vector3(0.0, 60.0, 60.0)
+		cam.look_at(Vector3.ZERO, Vector3.UP)
+		var fx := FX.new()
+		world.add_child(fx)
+		fx.manual = true
+		fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": false})
+		fx.dstate["physics_on"] = false
+		fx.flash_area_logging = true
+		fx.step(1.0)
+		await process_frame
+
+		fx._flashes.clear()
+		fx.flash_cands.clear()
+		fx.flash_area_log.clear()
+		fx.flash_log.clear()
+		fx._refused.clear()
+
+		var probe_p := Vector3(0.0, 1.5, 0.0)
+		var card: MeshInstance3D = null
+		var t0: float = fx.now
+		if case_name == "meridian_tell":
+			var s_m = _make_ship(fx, world, "ov_" + case_name, "hegemony")
+			MERIDIAN.tell_beat(fx, s_m, probe_p, Vector3.UP, s_m.xf(), 2)
+			for ch in fx.get_children():
+				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "meridian_pop":
+					card = ch as MeshInstance3D
+		elif case_name == "meridian_split":
+			var s_ms = _make_ship(fx, world, "ov_" + case_name, "hegemony")
+			DEATH._core_flash(fx, probe_p, 8.0, 70.0, Color(0.4, 0.8, 1.0),
+				null, Vector3.ZERO, s_ms, "cruiser", s_ms.xf(), null, Vector3.UP, Vector3.ZERO)
+			for ch in fx.get_children():
+				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "meridian_split":
+					card = ch as MeshInstance3D
+		elif case_name == "sunward_break":
+			var s_sb = _make_ship(fx, world, "ov_" + case_name, "voidsworn")
+			var tl := DEATH.DeathTimeline.new(true, 2, "cruiser", "blast")
+			var piece_nd := Node3D.new()
+			piece_nd.set_meta("piece_i", 1)
+			piece_nd.set_meta("piece_cen", Vector3.ZERO)
+			fx.phys_root.add_child(piece_nd)
+			piece_nd.global_position = Vector3.ZERO
+			DEATH._sunward_extra_seam_blast(fx, s_sb, weakref(piece_nd), probe_p,
+				Vector3.RIGHT, Color(1.0, 0.55, 0.15), tl, 1)
+			for ch in piece_nd.get_children():
+				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "seam_break_blast":
+					card = ch as MeshInstance3D
+		elif case_name == "sunward_snap":
+			var s_ss = _make_ship(fx, world, "ov_" + case_name, "voidsworn")
+			var parent_nd := Node3D.new()
+			parent_nd.set_meta("piece_i", 1)
+			parent_nd.set_meta("piece_cen", Vector3.ZERO)
+			fx.phys_root.add_child(parent_nd)
+			var child_nd := Node3D.new()
+			child_nd.set_meta("piece_i", 2)
+			child_nd.set_meta("piece_cen", Vector3.ZERO)
+			child_nd.set_meta("glued", true)
+			child_nd.set_meta("snap_site", probe_p)
+			parent_nd.add_child(child_nd)
+			child_nd.global_position = Vector3.ZERO
+			s_ss.set_meta("death_glued_break", 0)
+			s_ss.set_meta("cut_job", {
+				"plan": {"breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT}]},
+				"out": [{}, {}, {}],
+			})
+			var snap_wreck := {"id": s_ss.id, "nodes": [parent_nd, child_nd], "mats": [], "lights": [],
+				"frags": [], "fires": [], "held_chips": [], "cut_events": []}
+			fx.dstate["wrecks"].append(snap_wreck)
+			var snap_bu := {"child": 2, "snap_disp": Vector3(1.0, 0.0, 0.0), "snap_yaw": 0.1, "child_mats": [], "snap_gas": []}
+			DEATH._snap(fx, s_ss, snap_wreck, child_nd, snap_bu)
+			for ch in child_nd.get_children():
+				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "seam_snap_blast":
+					card = ch as MeshInstance3D
+
+		var mat := card.material_override as ShaderMaterial if card != null else null
+		var card_life := float(mat.get_shader_parameter("lifetime")) if mat != null else 0.0
+		var cand_life := float(fx.flash_cands[0][1]) if fx.flash_cands.size() == 1 else -1.0
+		var cover_ok := fx._flashes.size() == 1 and fx.flash_cands.size() == 1 and card_life >= 0.40 \
+			and cand_life >= card_life - 0.001
+
+		# Choose a sub-limit probe disc (lone area ~85% of flash_limit_px2, so alone it would NOT cross the limit).
+		var limit_px2: float = fx.flash_limit_px2()
+		var vh: float = fx._flash_vh()
+		var probe_px := floorf(sqrt(limit_px2 * 0.85 * 4.0 / PI) * (1080.0 / vh))
+		var probe_disc: PackedFloat64Array = fx._flash_disc(probe_p, 0.0, probe_px)
+		var lone_area := PI * 0.25 * float(probe_disc[2]) * float(probe_disc[2]) if probe_disc.size() >= 3 else INF
+		var t_overlap := t0 + 0.25
+
+		# 1) Yielding gun hit at t0 + 0.25s MUST yield because the first card is still bright inside its lifetime.
+		var yield_ok: bool = fx.flash_at(probe_p, t_overlap, 0.0, probe_px, 0.14, true, false)
+		var yield_row: Array = fx.flash_area_log[fx.flash_area_log.size() - 1] if not fx.flash_area_log.is_empty() else []
+		var yield_lit := float(yield_row[4]) if yield_row.size() >= 5 else 0.0
+
+		# 2) Non-yielding flash at t0 + 0.25s with slots still available MUST see the overlap and count a budget slot.
+		var count_ok: bool = fx.flash_at(probe_p, t_overlap, 0.0, probe_px, 0.14, false, false)
+		var count_row: Array = fx.flash_area_log[fx.flash_area_log.size() - 1] if not fx.flash_area_log.is_empty() else []
+		var count_lit := float(count_row[4]) if count_row.size() >= 5 else 0.0
+		var count_flag := int(count_row[5]) if count_row.size() >= 6 else 0
+
+		_check(cover_ok and lone_area < limit_px2 and not yield_ok and yield_lit > limit_px2
+			and count_ok and count_lit > limit_px2 and count_flag == 1 and fx._flashes.size() == 2,
+			"overlap accounting [%s] at t+0.25s: cand_life=%.2f >= card=%.2f, lone=%.0f < limit=%.0f, overlap_lit=%.0f > limit, yield=false, counted=%d (slots=%d)" % [
+				case_name, cand_life, card_life, lone_area, limit_px2, count_lit, count_flag, fx._flashes.size()])
+
+		fx.release()
+		world.queue_free()
+		await process_frame
+		await process_frame
+
+
 func _closest_rim_dist(p: Vector3, rim: PackedVector3Array) -> float:
 	var best := INF
 	for rv in rim:
@@ -709,10 +921,16 @@ func _run() -> void:
 	# 4. Deterministic RULEBOOK 6.2 flash-budget saturation (3 slots filled -> soft fallback on all Stage 2 emitters).
 	await _verify_flash_budget_saturation()
 
-	# 5. Deterministic labelled & non-adjacent Sunward seam-piece / cut-rim resolution.
+	# 5. Deterministic Meridian split single-booking (High=1 slot/1 area, Low=0 slots/0 areas) via live _core_flash.
+	await _verify_meridian_split_single_booking()
+
+	# 6. Deterministic RULEBOOK 6.2 bright-window overlap accounting at t + 0.25s across Meridian + Sunward emitters.
+	await _verify_flash_window_overlap_accounting()
+
+	# 7. Deterministic labelled & non-adjacent Sunward seam-piece / cut-rim resolution.
 	await _verify_labelled_non_adjacent_seams()
 
-	# 6. Quality == "low" and reduce_flashing == true across all 6 factions.
+	# 8. Quality == "low" and reduce_flashing == true across all 6 factions.
 	for fac in expected_by_faction:
 		var low_res := await _run_faction_death(fac, "low", false, "three" if fac == "voidsworn" else "", [-4.0, 4.0], 3.2)
 		var low_vfx: Dictionary = low_res["vfx_assets"]

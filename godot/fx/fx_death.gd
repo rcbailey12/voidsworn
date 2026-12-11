@@ -7305,6 +7305,11 @@ static func _sunward_seam_node(wreck: Dictionary, plan: Dictionary, bi: int, pie
 	return anchor.get("node", null) as Node3D
 
 
+const SUNWARD_SPLIT_LIFE := 0.66
+const SUNWARD_EXTRA_SEAM_LIFE := 0.62
+const SUNWARD_SNAP_LIFE := 0.58
+
+
 static func _sunward_extra_seam_blast(fx, s, node_ref: WeakRef, local: Vector3, seam_n: Vector3, tint: Color,
 		tl: DeathTimeline, seam_index: int) -> void:
 	var node := node_ref.get_ref() as Node3D
@@ -7318,10 +7323,11 @@ static func _sunward_extra_seam_blast(fx, s, node_ref: WeakRef, local: Vector3, 
 	var nw: Vector3 = (frame.basis * seam_n).normalized() if seam_n.length_squared() > 1e-6 else frame.basis.y.normalized()
 	var low_q: bool = String(fx.quality) == "low"
 	var fp: Vector2 = DEATH_VFX.sunward_seam_footprint(s, tl.tier, 0.86, low_q)
-	var booked: bool = not low_q and not bool(fx.reduce_flashing) and fx.flash_ok(fx.now, p, fp.x, fp.y, 0.20, false)
+	var booked: bool = not low_q and not bool(fx.reduce_flashing) \
+		and fx.flash_ok(fx.now, p, fp.x, fp.y, SUNWARD_EXTRA_SEAM_LIFE, false)
 	var soft: bool = not booked
 	DEATH_VFX.emit_sunward_seam_blast(fx, s, p, nw, fx.now, tl.tier, 0.86, soft, frame, node,
-		"seam_break_blast", seam_index, 0.62)
+		"seam_break_blast", seam_index, SUNWARD_EXTRA_SEAM_LIFE)
 	fx.light(p, fx.now, 0.20, 2.2 if soft else 4.8, tint, 3 if soft else 0,
 		float(CORE_LIGHT_REACH.get(tl.tier, 35.0)) * 0.85, booked)
 
@@ -8200,6 +8206,16 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	var bright_divisor := float(row[3])
 	var read_px := float(CORE_READ_PX[band])
 	var sunward_staged: bool = staged and _sunward_tear(src)
+	var meridian_staged: bool = not sunward_staged and staged and MERIDIAN.active(src)
+	if meridian_staged:
+		# Issue 3562 Stage 2: single canonical RTX 5080 death_meridian_arc_blast flipbook + cold split lights.
+		# MERIDIAN.split owns the single flash-budget booking from its actual rendered card footprint and lifetime.
+		var soft: bool = bool(fx.reduce_flashing) or String(fx.quality) == "low"
+		var blast_shadow: bool = staged and not soft and band in ["cruiser", "capital"]
+		var booked := MERIDIAN.split(fx, src, p, away, soft, frame, CORE_LIGHT_REACH[band], light_at, blast_shadow, wreck)
+		if src != null:
+			src.set_meta("ls_core_refused", not booked)
+		return false
 	var impact := Vector3.ZERO
 	var growth := 1.0
 	var allowed: bool
@@ -8207,19 +8223,14 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var core = load("res://fx/layers/core.gd")
 		impact = core.sunward_scale(band, src.flagship, 1.0)
 		growth = core.sunward_split_growth(band)
-		allowed = core.sunward_flash_ok(fx, p, impact.x * growth * PILOT.IMPACT_FIRE_SHARE, float(row[1]), hero or src.death_big)
+		allowed = core.sunward_flash_ok(fx, p, impact.x * growth * PILOT.IMPACT_FIRE_SHARE, SUNWARD_SPLIT_LIFE, hero or src.death_big)
 	else:
-		var span: float = load("res://fx/layers/core.gd").death_pixels(band) if staged else px
-		var allow_hero: bool = hero or (staged and MERIDIAN.active(src) and src != null and src.death_big)
-		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, float(row[1]), allow_hero)
+		var core = load("res://fx/layers/core.gd")
+		var span: float = core.death_pixels(band) if staged else px
+		var book_life: float = core.DEATH_LIFE if staged else float(row[1])
+		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, book_life, hero)
 	if src != null:
 		src.set_meta("ls_core_refused", not allowed)
-	if not sunward_staged and staged and MERIDIAN.active(src):
-		# Issue 3562 Stage 2: single canonical RTX 5080 death_meridian_arc_blast flipbook + cold split lights.
-		var soft: bool = fx.reduce_flashing or not allowed
-		var blast_shadow: bool = staged and not soft and band in ["cruiser", "capital"]
-		MERIDIAN.split(fx, src, p, away, soft, frame, CORE_LIGHT_REACH[band], light_at, blast_shadow, wreck)
-		return false
 	if not sunward_staged:
 		# Issue 3562 Stage 2: single canonical RTX 5080 death core flipbook per faction (Corsair, Eclipse, Glasswright, fallback).
 		# Zero legacy lw_flash_glasswright_death / lw_core_glasswright_death / Bezier core_eclipse duplicate overlays.
@@ -8238,7 +8249,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var life: float = float(row[2] if soft else row[1])
 		var seam_idx := int(src.get_meta("death_active_seam_idx", 0)) if src != null else 0
 		DEATH_VFX.emit_sunward_seam_blast(fx, src, p, away, fx.now, band, 1.0, soft, frame, wreck,
-			"seam_break_blast", seam_idx, 0.66)
+			"seam_break_blast", seam_idx, SUNWARD_SPLIT_LIFE)
 		var fire_px := impact.x * PILOT.IMPACT_FIRE_SHARE
 		if fx.quality != "low":
 			var L: float = src.hull.L
@@ -8626,10 +8637,10 @@ static func _snap(fx, s, wreck: Dictionary, child, bu: Dictionary) -> void:
 		var snap_low: bool = String(fx.quality) == "low"
 		var snap_fp: Vector2 = DEATH_VFX.sunward_seam_footprint(s, str(s.death_tier), 0.82, snap_low)
 		var snap_booked: bool = not snap_low and not bool(fx.reduce_flashing) \
-			and fx.flash_ok(fx.now, snap_p, snap_fp.x, snap_fp.y, 0.18, false)
+			and fx.flash_ok(fx.now, snap_p, snap_fp.x, snap_fp.y, SUNWARD_SNAP_LIFE, false)
 		DEATH_VFX.emit_sunward_seam_blast(fx, s, snap_p, snap_frame.basis.y.normalized(), fx.now, str(s.death_tier),
 			0.82, not snap_booked, snap_frame, child,
-			"seam_snap_blast", snap_bi, 0.58)
+			"seam_snap_blast", snap_bi, SUNWARD_SNAP_LIFE)
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 10)
 	wreck["lights"].append(fx.light_source(child, child.get_meta("snap_site", child.get_meta("tear_site", Vector3.ZERO)), boom_col(s, "rim", FLOOK_W.core(s.faction)), 0.6, 0.3))

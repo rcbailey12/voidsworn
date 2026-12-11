@@ -489,12 +489,12 @@ static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: Stri
 	var width := size.x * DEATH.STAGING_UNITS_PER_PIXEL
 	if tell:
 		width = minf(width, float(s.hull.L) * 0.18)
-	var bright := sunward_flash_ok(fx, p, size.x, size.z, false, width)
-	var hot_fire := bright and (tell or wreck_secondary_hot)
-	var flash_life := size.z if bright else (0.24 if tell else 0.48)
 	var role := "tell_seam_pop" if tell else "seam_secondary"
 	var dur := 0.24 if tell else minf(size.y, 0.56)
 	var beat := clampf(chain * (0.72 if tell else 0.85), 0.24, 0.72)
+	var bright := sunward_flash_ok(fx, p, size.x, dur if tell else size.z, false, width)
+	var hot_fire := bright and (tell or wreck_secondary_hot)
+	var flash_life := size.z if bright else (0.24 if tell else 0.48)
 	var mi := DEATH_VFX.emit_sunward_seam_blast(fx, s, p, n, fx.now, tier, beat, not hot_fire, frame,
 		anchor, role, seam_index, dur)
 	if mi == null:

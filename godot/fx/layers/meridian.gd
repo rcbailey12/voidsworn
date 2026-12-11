@@ -59,6 +59,8 @@ const TELL_LIFT_PX := 2.0
 const FLASH_REACH := 0.81
 const ARC_REACH := 0.81
 const POP_REACH := 0.52
+const SPLIT_BLAST_LIFE := 0.66
+const POP_BLAST_LIFE := 0.44
 
 
 static func active(src) -> bool:
@@ -191,7 +193,7 @@ static func gap_site(s, c: Vector3, frame, away: Vector3) -> Array:
 ## Issue 3562 Stage 2: single canonical RTX 5080 death_meridian_arc_blast flipbook (bold high-voltage blue-white
 ## capacitor arcs + dark ionized smoke), with zero overlapping legacy hairline flash/arc/smoke cards on top.
 static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: float, light_at := Vector3.INF,
-		blast_shadow := false, anchor: Node3D = null) -> void:
+		blast_shadow := false, anchor: Node3D = null) -> bool:
 	var W: float = s.hull.W
 	var L: float = s.hull.L
 	var c := light_at if light_at.is_finite() else p
@@ -208,11 +210,11 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	var fp: Vector2 = DEATH_VFX.meridian_footprint(s, blast_extent, floor_px, 1.0, low_q)
 	var hero: bool = str(s.death_tier) == "capital" or bool(s.flagship) or bool(s.death_big)
 	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
-		and fx.flash_ok(fx.now, bar + lift, fp.x, fp.y, 0.18, hero)
+		and fx.flash_ok(fx.now, bar + lift, fp.x, fp.y, SPLIT_BLAST_LIFE, hero)
 	soft = not booked
 	var power := 5.0 if not soft else 2.4
 	var blast := DEATH_VFX.emit_meridian_blast(fx, s, bar + lift, along, fx.now, blast_extent, floor_px, power, soft, frame,
-		1.0, null, "meridian_split", 0.66)
+		1.0, null, "meridian_split", SPLIT_BLAST_LIFE)
 	if blast != null:
 		blast.set_meta("meridian_gap_half_len", half)
 		blast.set_meta("meridian_tear_along", along)
@@ -224,6 +226,7 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	else:
 		fx.light(c, fx.now, 0.18, 7.0, lc, 0, reach, true, blast_shadow)
 	fx.light(c, fx.now + 0.10, HOLD, HOLD_PEAK, lc, 3, reach)
+	return booked
 
 
 ## A capacitor pop: Stage 2 scaled death_meridian_arc_blast for chain blasts, wreck pops and cook-offs of a
@@ -242,10 +245,10 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 	var low_q: bool = String(fx.quality) == "low"
 	var fp: Vector2 = DEATH_VFX.meridian_footprint(src, extent, floor_px, b, low_q)
 	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
-		and fx.flash_ok(at, p, fp.x, fp.y, 0.18, false)
+		and fx.flash_ok(at, p, fp.x, fp.y, POP_BLAST_LIFE, false)
 	var effective_soft := not booked
 	DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not effective_soft else 2.2,
-		effective_soft, frame, b, null, "meridian_pop", 0.44)
+		effective_soft, frame, b, null, "meridian_pop", POP_BLAST_LIFE)
 
 
 ## Authored pre-split tell beat on the hull's exact cut seam: scaled Stage 2 death_meridian_arc_blast pop
