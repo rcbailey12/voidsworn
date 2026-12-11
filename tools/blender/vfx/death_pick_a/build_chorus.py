@@ -1463,6 +1463,10 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
     def pose_frame(i: int):
         t = i / 15.0
         pose_actors(t)
+        # Taper overhead neutral key and glint lights as the breach flash dissipates so late-frame
+        # dark carapace chunks stay dark weathered charcoal-olive rather than catching pale specular wash.
+        lights[0].data.energy = 620.0 * (1.0 - 0.55 * (t ** 1.3))
+        lights[4].data.energy = 560.0 * (1.0 - 0.50 * (t ** 1.3))
         if asset_key == ASSET_RUPTURE:
             # Wide asymmetric opening breach envelope (f00 ~66-74% framing) expanding safely inside border-free ceiling.
             vol_ctrl["spread"].outputs[0].default_value = 1.06 + 0.32 * (1.0 - (1.0 - t) ** 1.85)

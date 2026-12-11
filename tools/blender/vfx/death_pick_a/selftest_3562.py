@@ -62,20 +62,26 @@ def _shader_types(mat) -> set[str]:
     return {n.bl_idname for n in mat.node_tree.nodes}
 
 
+HUE_EPS = 1e-6
+
+
 def _rgb_to_hsv_deg(r: np.ndarray, g: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Vectorized exact RGB [0, 1] -> HSV (hue_deg in [0, 360), sat in [0, 1], val in [0, 1])."""
-    mx = np.maximum(np.maximum(r, g), b)
-    mn = np.minimum(np.minimum(r, g), b)
+    """Vectorized exact float64 RGB [0, 1] -> HSV (hue_deg in [0, 360), sat in [0, 1], val in [0, 1])."""
+    r64 = np.asarray(r, dtype=np.float64)
+    g64 = np.asarray(g, dtype=np.float64)
+    b64 = np.asarray(b, dtype=np.float64)
+    mx = np.maximum(np.maximum(r64, g64), b64)
+    mn = np.minimum(np.minimum(r64, g64), b64)
     df = mx - mn
-    sat = np.where(mx > 1e-6, df / np.maximum(mx, 1e-6), 0.0)
-    hue = np.zeros_like(mx)
-    nz = df > 1e-6
-    r_max = nz & (mx == r)
-    g_max = nz & ~r_max & (mx == g)
+    sat = np.where(mx > 1e-12, df / np.maximum(mx, 1e-12), 0.0)
+    hue = np.zeros_like(mx, dtype=np.float64)
+    nz = df > 1e-12
+    r_max = nz & (mx == r64)
+    g_max = nz & ~r_max & (mx == g64)
     b_max = nz & ~r_max & ~g_max
-    hue[r_max] = 60.0 * (((g[r_max] - b[r_max]) / df[r_max]) % 6.0)
-    hue[g_max] = 60.0 * (((b[g_max] - r[g_max]) / df[g_max]) + 2.0)
-    hue[b_max] = 60.0 * (((r[b_max] - g[b_max]) / df[b_max]) + 4.0)
+    hue[r_max] = 60.0 * (((g64[r_max] - b64[r_max]) / df[r_max]) % 6.0)
+    hue[g_max] = 60.0 * (((b64[g_max] - r64[g_max]) / df[g_max]) + 2.0)
+    hue[b_max] = 60.0 * (((r64[b_max] - g64[b_max]) / df[b_max]) + 4.0)
     return hue % 360.0, sat, mx
 
 
@@ -86,12 +92,13 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
     g >= b weathered olive-brown armor/horn/husk or dark charcoal only) and non_carapace = vis & ~dark_carapace.
     Uses non_carapace as the single denominator for bile_share, red_share, and emerald_share so NO bright
     or off-palette color (pink, near-neutral yellow, spring-green, teal, blue, magenta) can drop out of the
-    denominator or spoof qualifying bile, with zero luminance blind spot above 0.12.
+    denominator or spoof qualifying bile, with zero luminance blind spot above 0.12 and exact float64
+    inclusive [64.0, 96.0] hue bounds.
     """
     raw = np.asarray(rgba)
     if raw.ndim != 3 or raw.shape[2] != 4:
         raise AssertionError(f"{label}: expected HxWx4 RGBA array, got {raw.shape}")
-    arr = raw.astype(np.float32)
+    arr = raw.astype(np.float64)
     if np.issubdtype(raw.dtype, np.integer) or float(arr.max()) > 1.0:
         arr = arr / 255.0
 
@@ -106,14 +113,14 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
     if n_vis == 0:
         raise AssertionError(f"{label}: no visible pixels above alpha/dark floor")
 
-    # Exact disjoint HSV hue arcs across the full visible range (val > 0.12):
+    # Exact disjoint float64 HSV hue arcs across the full visible range (val > 0.12):
     # - red_blood: crimson/red/maroon/pink (hue < 24 or >= 325 deg, sat >= 0.25)
     # - pure_emerald: forest green, pure emerald, spring-green, green-blue teal (96 < hue <= 175 deg, sat >= 0.25)
     # - dark_carapace: strictly dark weathered olive-brown (g >= b, val <= 0.46, hue in [24, 58] deg with muted
     #   chroma sat <= 0.72 or very dark val <= 0.30) or very dark neutral charcoal (g >= b, val <= 0.28, sat <= 0.18)
-    # - qual_bile: authentic Chorus acid yellow-green (r > b, hue in [64, 96] deg, sat >= 0.28)
-    red_blood = vis & ((hue < 24.0) | (hue >= 325.0)) & (sat >= 0.25)
-    pure_emerald = vis & (hue > 96.0) & (hue <= 175.0) & (sat >= 0.25)
+    # - qual_bile: authentic Chorus acid yellow-green (r > b, inclusive hue in [64, 96] deg, sat >= 0.28)
+    red_blood = vis & ((hue < 24.0 - HUE_EPS) | (hue >= 325.0 - HUE_EPS)) & (sat >= 0.25)
+    pure_emerald = vis & (hue > 96.0 + HUE_EPS) & (hue <= 175.0 + HUE_EPS) & (sat >= 0.25)
     dark_carapace = (
         vis
         & ~red_blood
@@ -122,7 +129,7 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
         & (val <= 0.46)
         & (
             ((val <= 0.28) & (sat <= 0.18))
-            | ((hue >= 24.0) & (hue <= 58.0) & ((val <= 0.30) | (sat <= 0.72)))
+            | ((hue >= 24.0 - HUE_EPS) & (hue <= 58.0 + HUE_EPS) & ((val <= 0.30) | (sat <= 0.72)))
         )
     )
     non_carapace = vis & ~dark_carapace
@@ -131,8 +138,8 @@ def _measure_chorus_bile_pixels(rgba: np.ndarray, label: str) -> dict:
         & ~pure_emerald
         & ~red_blood
         & (r > b)
-        & (hue >= 64.0)
-        & (hue <= 96.0)
+        & (hue >= 64.0 - HUE_EPS)
+        & (hue <= 96.0 + HUE_EPS)
         & (sat >= 0.28)
     )
 
@@ -286,11 +293,20 @@ def _check_chorus_pixel_hue_validator_unit():
         raise AssertionError(f"unexpected spring-green fixture stats: {sg_stats}")
     _expect_reject(sg, "synthetic_spring_green_108_255_181")
 
-    # 12. Valid passing controls: solid acid yellow-green bile + dark weathered carapace paired with valid bile.
+    # 12. Valid passing controls: solid acid yellow-green bile, exact inclusive 8-bit hue boundaries
+    #     (64.0 deg and 96.0 deg), and dark weathered carapace paired with valid bile.
     s_acid = _validate_chorus_bile_pixels(_solid(valid_bile, 8), "synthetic_acid_140_190_20")
     s_bile = _validate_chorus_bile_pixels(_solid((65, 100, 15), 8), "synthetic_bile_65_100_15")
     if s_acid["bile_share"] != 1.0 or s_bile["bile_share"] != 1.0:
         raise AssertionError(f"unexpected accepted solid bile stats: {s_acid}, {s_bile}")
+
+    # Codex Run 6: exact 8-bit inclusive hue boundaries 64.0 deg (238, 255, 0) and 96.0 deg (118, 142, 102).
+    s_h64 = _validate_chorus_bile_pixels(_solid((238, 255, 0), 8), "synthetic_exact_hue64_238_255_0")
+    if s_h64["bile_share"] != 1.0 or s_h64["emerald_share"] != 0.0:
+        raise AssertionError(f"unexpected exact 64.0 deg boundary stats: {s_h64}")
+    s_h96 = _validate_chorus_bile_pixels(_solid((118, 142, 102), 8), "synthetic_exact_hue96_118_142_102")
+    if s_h96["bile_share"] != 1.0 or s_h96["emerald_share"] != 0.0:
+        raise AssertionError(f"unexpected exact 96.0 deg boundary stats: {s_h96}")
 
     mix_valid = _solid(valid_bile, 8).reshape(-1, 4)
     mix_valid[:16, :3] = (52, 46, 6)    # shadowed dark weathered olive-brown carapace (val 0.204, hue 52 deg)
@@ -535,57 +551,59 @@ def check_fast_cpu_sanity_renders():
         ]
         for asset_key, fn in jobs:
             rec = fn()
-            idx = 4 if asset_key in ("death_glasswright_shatter", "death_meridian_arc_blast") else 5
-            img_path = tmp / asset_key / f"lit_{idx:02d}.png"
-            if not img_path.is_file():
-                raise AssertionError(f"{asset_key}: missing CPU sanity render {img_path}")
-            arr = np.array(Image.open(img_path).convert("RGBA"), dtype=np.uint8)
-            m = quality_gate.measure_frame(arr)
-            if m["max_alpha"] < 150 or m["bbox_fill"] < 0.35 or m["area_fill"] < 0.08:
-                raise AssertionError(f"{asset_key}: CPU sanity frame looks empty or dot-like: {m}")
-            if m["border_max_alpha"] > 24:
-                raise AssertionError(f"{asset_key}: CPU sanity frame clipped border: {m}")
-            # Verify aux normal/roughness passes rendered where declared.
-            for ch in ASSETS[asset_key]["channels"]:
-                if ch in ("normal", "roughness"):
-                    aux = tmp / asset_key / f"{ch}_{idx:02d}.png"
-                    if not aux.is_file():
-                        raise AssertionError(f"{asset_key}: missing aux pass {aux.name}")
+            peak_idx = 4 if asset_key in ("death_glasswright_shatter", "death_meridian_arc_blast") else 5
+            sampled_indices = (0, 5, 15) if asset_key in ("death_chorus_rupture", "death_chorus_ichor") else (peak_idx,)
+            frame_data: dict[int, tuple[np.ndarray, dict]] = {}
+            for fi in sampled_indices:
+                img_path = tmp / asset_key / f"lit_{fi:02d}.png"
+                if not img_path.is_file():
+                    raise AssertionError(f"{asset_key}: missing CPU sanity render {img_path}")
+                arr_fi = np.array(Image.open(img_path).convert("RGBA"), dtype=np.uint8)
+                metrics_fi = quality_gate.measure_frame(arr_fi)
+                frame_data[fi] = (arr_fi, metrics_fi)
+                for ch in ASSETS[asset_key]["channels"]:
+                    if ch in ("normal", "roughness"):
+                        aux = tmp / asset_key / f"{ch}_{fi:02d}.png"
+                        if not aux.is_file():
+                            raise AssertionError(f"{asset_key}: missing f{fi:02d} aux pass {aux.name}")
+
+            peak_arr, peak_metrics = frame_data[peak_idx]
+            if peak_metrics["max_alpha"] < 150 or peak_metrics["bbox_fill"] < 0.35 or peak_metrics["area_fill"] < 0.08:
+                raise AssertionError(f"{asset_key}: CPU sanity frame f{peak_idx:02d} looks empty or dot-like: {peak_metrics}")
+            if peak_metrics["border_max_alpha"] > 24:
+                raise AssertionError(f"{asset_key}: CPU sanity frame f{peak_idx:02d} clipped border: {peak_metrics}")
+
             if asset_key in ("death_chorus_rupture", "death_chorus_ichor"):
                 # Verify zero orphan aux-pass override materials leaked across the 3 rendered frames.
-                orphan_aux = [m.name for m in bpy.data.materials if m.name.startswith(("pick_a_norm_", "pick_a_rough_"))]
+                orphan_aux = [mat.name for mat in bpy.data.materials if mat.name.startswith(("pick_a_norm_", "pick_a_rough_"))]
                 if orphan_aux:
                     raise AssertionError(f"{asset_key}: render_mesh_aux_passes leaked override materials: {orphan_aux}")
                 expected_mats = 6 if asset_key == "death_chorus_rupture" else 4
                 if len(bpy.data.materials) != expected_mats:
                     raise AssertionError(
                         f"{asset_key}: unexpected material count after 3 rendered frames "
-                        f"({len(bpy.data.materials)} != {expected_mats}): {[m.name for m in bpy.data.materials]}"
+                        f"({len(bpy.data.materials)} != {expected_mats}): {[mat.name for mat in bpy.data.materials]}"
                     )
 
                 # Chorus Run 4 guard: explicit per-pixel acid yellow-green bile validation
-                # plus zero border alpha across ALL THREE sampled frames (f00, f05, f15).
-                if m["border_max_alpha"] != 0:
-                    raise AssertionError(f"{asset_key}: peak sanity frame touched tile border: {m}")
-                b5 = _validate_chorus_bile_pixels(arr, f"{asset_key} f{idx:02d}", min_bile_share=0.80)
+                # plus zero border alpha across ALL THREE sampled frames (f00 >= 0.80, f05 >= 0.80, f15 >= 0.70).
+                if peak_metrics["border_max_alpha"] != 0:
+                    raise AssertionError(f"{asset_key}: peak sanity frame f{peak_idx:02d} touched tile border: {peak_metrics}")
+                b5 = _validate_chorus_bile_pixels(peak_arr, f"{asset_key} f{peak_idx:02d}", min_bile_share=0.80)
                 print(
-                    f"BILE_PIXELS {asset_key} f{idx:02d}: bile={b5['bile']}/{b5['non_carapace']} ({b5['bile_share']*100:.1f}%) "
+                    f"BILE_PIXELS {asset_key} f{peak_idx:02d}: bile={b5['bile']}/{b5['non_carapace']} ({b5['bile_share']*100:.1f}%) "
                     f"dark_cap={b5['dark_carapace']}/{b5['vis']} ({b5['dark_carapace_share']*100:.1f}%) "
                     f"red={b5['red']} ({b5['red_share']*100:.2f}%) em={b5['emerald']} ({b5['emerald_share']*100:.2f}%)",
                     flush=True,
                 )
-                for extra_i in (0, 15):
-                    ep = tmp / asset_key / f"lit_{extra_i:02d}.png"
-                    if not ep.is_file():
-                        raise AssertionError(f"{asset_key}: missing CPU sanity frame f{extra_i:02d}: {ep}")
-                    arr_e = np.array(Image.open(ep).convert("RGBA"), dtype=np.uint8)
-                    em = quality_gate.measure_frame(arr_e)
+                for extra_i, min_share in ((0, 0.80), (15, 0.70)):
+                    arr_e, em = frame_data[extra_i]
                     if em["border_max_alpha"] != 0:
                         raise AssertionError(f"{asset_key}: f{extra_i:02d} touched tile border (need border_max_alpha == 0): {em}")
                     be = _validate_chorus_bile_pixels(
                         arr_e,
                         f"{asset_key} f{extra_i:02d}",
-                        min_bile_share=0.80 if extra_i == 0 else 0.60,
+                        min_bile_share=min_share,
                     )
                     print(
                         f"BILE_PIXELS {asset_key} f{extra_i:02d}: bile={be['bile']}/{be['non_carapace']} ({be['bile_share']*100:.1f}%) "
@@ -593,11 +611,6 @@ def check_fast_cpu_sanity_renders():
                         f"red={be['red']} ({be['red_share']*100:.2f}%) em={be['emerald']} ({be['emerald_share']*100:.2f}%)",
                         flush=True,
                     )
-                    for ch in ASSETS[asset_key]["channels"]:
-                        if ch in ("normal", "roughness"):
-                            aux_e = tmp / asset_key / f"{ch}_{extra_i:02d}.png"
-                            if not aux_e.is_file():
-                                raise AssertionError(f"{asset_key}: missing f{extra_i:02d} aux pass {aux_e.name}")
                     if asset_key == "death_chorus_rupture" and extra_i == 0:
                         # Regression guard (PR #3596 Codex sol finding): opening f00 must fill >= 55% and < 96% with zero border touch.
                         if em["max_alpha"] < 150 or em["bbox_fill"] < 0.55 or em["bbox_fill"] >= 0.96 or em["area_fill"] < 0.08:
@@ -609,10 +622,15 @@ def check_fast_cpu_sanity_renders():
                             f"maxA={em['max_alpha']} borderA={em['border_max_alpha']} luma95={em['luma_p95']:.1f}",
                             flush=True,
                         )
-            results[asset_key] = dict(bbox=m["bbox_fill"], area=m["area_fill"], maxA=m["max_alpha"], borderA=m["border_max_alpha"])
+            results[asset_key] = dict(
+                bbox=peak_metrics["bbox_fill"],
+                area=peak_metrics["area_fill"],
+                maxA=peak_metrics["max_alpha"],
+                borderA=peak_metrics["border_max_alpha"],
+            )
             print(
-                f"SANITY_FRAME {asset_key}: bbox={m['bbox_fill']*100:.1f}% area={m['area_fill']*100:.1f}% "
-                f"maxA={m['max_alpha']} borderA={m['border_max_alpha']} luma95={m['luma_p95']:.1f}",
+                f"SANITY_FRAME {asset_key}: bbox={peak_metrics['bbox_fill']*100:.1f}% area={peak_metrics['area_fill']*100:.1f}% "
+                f"maxA={peak_metrics['max_alpha']} borderA={peak_metrics['border_max_alpha']} luma95={peak_metrics['luma_p95']:.1f}",
                 flush=True,
             )
 
