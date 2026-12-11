@@ -2761,10 +2761,37 @@ void fragment() {
 			// rims): the breach lip, plate back and struts take the split rim's dark forged iron too: metal 0.6 (0.4
 			// lit flat facets pale under the 6.9 key), scorched darker toward the torn lip, never paler than the plate.
 			float lip_n = clamp(0.55 + 0.3 * (n2 - 0.5), 0.0, 1.0);
-			if (part > 0.95) { base = plate * mix(1.0, 0.45, lip_n) * 0.85; rough = min(1.0, plate_r * 1.08); metal = 0.6; ao = 0.8; }
-			else if (part > 0.2 && part < 0.3) { base = plate * 0.7; rough = plate_r; metal = 0.6; }
-			else if (dress > 0.2 && dress < 0.3) { base = plate * 0.75; rough = min(1.0, plate_r * 1.05); metal = 0.6; ao = 0.8; }
-			else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = max(plate_r, 0.8); metal = 0.35; }
+			if (wound_v2 == 0) {
+				if (part > 0.95) {
+					// Sunward 3-strip forged bevel: dark charred inner/outer tear seams framing a worked iron middle.
+					float bev = clamp(vC.g, 0.0, 1.0);
+					base = plate * mix(0.28, 0.78, bev) * mix(1.0, 0.58, lip_n) * vec3(1.04, 0.96, 0.88);
+					rough = min(1.0, plate_r * mix(1.16, 0.96, bev));
+					metal = mix(0.28, 0.72, bev);
+					ao = mix(0.52, 0.88, bev);
+				} else if (part > 0.2 && part < 0.3) {
+					// Curled plate back: deeply scorched charcoal at the sheared tip, darker forged iron toward the hinge.
+					float tip_scorch = 1.0 - clamp(vC.g, 0.0, 1.0);
+					base = plate * mix(0.54, 0.20, tip_scorch) * (0.80 + 0.26 * n1);
+					rough = mix(max(plate_r * 0.86, 0.56), 0.90, tip_scorch);
+					metal = mix(0.72, 0.22, tip_scorch);
+					ao = mix(0.62, 0.86, 0.5 * tip_scorch + 0.5 * n2);
+				} else if (dress > 0.2 && dress < 0.3) {
+					base = plate * mix(0.42, 0.66, vC.g);
+					rough = max(plate_r, 0.72);
+					metal = 0.65;
+					ao = 0.72;
+				} else if (part < 0.2) {
+					base = plate * mix(0.28, 0.70, vC.g);
+					rough = max(plate_r, 0.82);
+					metal = 0.35;
+				}
+			} else {
+				if (part > 0.95) { base = plate * mix(1.0, 0.45, lip_n) * 0.85; rough = min(1.0, plate_r * 1.08); metal = 0.6; ao = 0.8; }
+				else if (part > 0.2 && part < 0.3) { base = plate * 0.7; rough = plate_r; metal = 0.6; }
+				else if (dress > 0.2 && dress < 0.3) { base = plate * 0.75; rough = min(1.0, plate_r * 1.05); metal = 0.6; ao = 0.8; }
+				else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = max(plate_r, 0.8); metal = 0.35; }
+			}
 			// Issue 2966 r10 (Neon: a harsh aliased silver streak on the pinched bevel, a white hotspot on the lip): a
 			// thin bevel's normal turns faster than a pixel, so its highlight sparkles. Widen the roughness by the
 			// normal's change across the pixel (geometric specular antialiasing) so it reads as a dull worked edge.
@@ -3434,11 +3461,9 @@ void fragment() {
 	METALLIC = mix(0.35, 0.0, hs);
 	SPECULAR = mix(0.5, 0.1, hs);
 	if (wound_v2 == 0) {
-		// Issue 2966 r12b (PILOT2966R12, c478fafa: the last breach glints, 35 px over 220 on the apron below the mouth,
-		// were this overlay, not the plating): the Sunward slag skirt kept roughness 0.25 and metal 0.35, so the dark
-		// cooled crust mirrored the sky as a wet puddle. Burnt Sunward slag and soot are dull crust: rough, barely
-		// metallic, and specular antialiased where the overlay drapes over buckled plate.
+		// Issue 2966 r12b + polish: burnt Sunward slag and soot stay dark matte charcoal crust with specular AA.
 		vec3 mk_dn = fwidth(NORMAL);
+		ALBEDO *= 0.68;
 		ROUGHNESS = sqrt(clamp(max(rough, 0.8) * max(rough, 0.8) + min(2.0 * dot(mk_dn, mk_dn), 0.35), 0.0, 1.0));
 		METALLIC = min(METALLIC, 0.08);
 		SPECULAR = min(SPECULAR, 0.2);
@@ -3472,7 +3497,7 @@ uniform float fixture_floor = 0.0;
 // small HDR light like the core, so it reads as glowing even under the battle key. lamp_hdr scales its own emission map.
 uniform float lamp_hdr = 1.0;
 const vec3 LAMP_DEEPEN = vec3(1.0, 0.7, 0.45);
-const float WRECK_SHADOW_FILL = 0.3;   // issue 2966 r9: see the end of fragment()
+const float WRECK_SHADOW_FILL = 0.075;   // issue 2966 polish: subtle dark-iron shadow fill without pale chalk wash
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
 // Fable review B3: the surface's role (0 wall, deck, frame or machinery; 1 bone; 2 core; 3 glass; 4 organ or gland) and
@@ -3644,12 +3669,35 @@ void fragment() {
 	}
 	if (wound_v2 == 4) { wreck = mix(lit, v2_rim_metal * vec3(1.0, 0.97, 0.93) * 0.4 * (0.6 + 0.4 * r.x), 0.4); }   // pale frosted pearl glass, never dark grey (Ryan Nov 24)
 	lit = mix(lit, wreck, wr);
-	// The open-bay kit has real plates, ribs and lamps. Only shade its depth.
+	// The open-bay kit has real plates, ribs and lamps. Sunward open bays add cavity shadowing,
+	// forged-iron soot mottling, and dark break-edge charring right at the rupture plane.
 	// Untagged rooms and unpainted liners keep the older section fallback.
 	vec4 section_finish = vec4(1.0, 0.5, 0.0, 0.0);
+	float tear_char = 0.0;
+	float wr_eff = wr;
 	if (stock_trim && open_f > 0.0) {
 		float depth = section_depth(rupture_depth_plane, vP, live_depth);
-		lit *= mix(1.0, 0.52, depth);
+		if (wound_v2 == 0) {
+			// On a split wreck, blast soot lands right away instead of waiting 4 s (showcase is at split + 2 s).
+			float w_now = clamp(fx_wreck, 0.0, 1.0);
+			wr_eff = max(wr, 0.65 * w_now);
+			float extra_wr = clamp(wr_eff - wr, 0.0, 1.0);
+			lit *= 1.0 - extra_wr * v2_wreck_soot * 0.65;
+			float soot_n = 0.5 + 0.5 * sin(vP.x * 5.7 + sin(vP.y * 8.3 + vP.z * 6.1) * 1.4) * sin(vP.z * 7.1 - vP.y * 4.9);
+			float soot_fine = 0.5 + 0.5 * sin(vP.x * 16.3 - vP.z * 13.7 + vP.y * 11.1);
+			tear_char = (1.0 - smoothstep(0.0, 0.34 + 0.14 * soot_n, depth)) * (0.48 + 0.42 * soot_n);
+			float char_w = tear_char * (fx_wreck > 0.0 ? 0.78 : 0.48);
+			lit = mix(lit, v2_scorch_col * 0.24, char_w);
+			// Deeper shadowed bays plus forged-iron weathering mottling so decks and reactor match the dark hull.
+			lit *= mix(1.0, 0.30, smoothstep(0.06, 0.95, depth));
+			lit *= mix(0.68, 1.04, 0.65 * soot_n + 0.35 * soot_fine);
+			if (has_orm) {
+				float trim_ao = texture(base_orm, UV).r;
+				lit *= mix(0.46, 1.0, trim_ao);
+			}
+		} else {
+			lit *= mix(1.0, 0.52, depth);
+		}
 	} else if (wound_v2 != 3 && open_f > 0.0) {
 		float depth = section_depth(rupture_depth_plane, vP, live_depth);
 		bool hardware = section_role >= 4 || role == 2;
@@ -3705,9 +3753,18 @@ void fragment() {
 		METALLIC = 0.0;
 		SPECULAR = (role == 1 ? 0.04 : 0.12) * ao;
 	} else if (stock_trim) {
-		ROUGHNESS = orm.g;
-		METALLIC = orm.b;
-		SPECULAR = 0.5;
+		if (wound_v2 == 0) {
+			vec3 in_dn = fwidth(NORMAL);
+			float in_rough = max(orm.g, 0.66);
+			in_rough = mix(in_rough, 0.94, max(wr_eff * v2_wreck_soot, tear_char * 0.78));
+			ROUGHNESS = sqrt(clamp(in_rough * in_rough + min(2.0 * dot(in_dn, in_dn), 0.28), 0.0, 1.0));
+			METALLIC = clamp(max(orm.b, 0.52) * (1.0 - 0.58 * tear_char) * (1.0 - 0.32 * wr_eff * v2_wreck_soot), 0.08, 0.85);
+			SPECULAR = mix(0.28, 0.10, tear_char) * ao * orm.r;
+		} else {
+			ROUGHNESS = orm.g;
+			METALLIC = orm.b;
+			SPECULAR = 0.5;
+		}
 	} else {
 		float rough = clamp(v2_rough + r.w, 0.04, 1.0);
 		if (has_orm) { rough = mix(rough, orm.g, 0.5); }
@@ -3721,7 +3778,7 @@ void fragment() {
 		SPECULAR = mix(0.5 - 0.40 * glass_reveal, 0.26, wound_v2 == 1 ? wr : 0.0) * ao;
 	}
 	AO = ao * (has_orm ? orm.r : 1.0);
-	AO_LIGHT_AFFECT = 0.6;
+	AO_LIGHT_AFFECT = (stock_trim && wound_v2 == 0) ? 0.88 : 0.6;
 	// Authored tangent-space relief stays in the wound and wreck. Do not project fake seams on new faces.
 	if (has_normal) {
 		NORMAL_MAP = texture(base_normal, UV).rgb;
@@ -3791,7 +3848,7 @@ void fragment() {
 	// fifth of a lit deck, so a rib in shadow reads as dark iron, not as a hole. Open-bay kit trim on a wreck only.
 	// Issue 2966 r10 (Neon look r9, scope note): Sunward (wound_v2 0) only, so a later open-bay kit on another faction
 	// (the Glasswrights' pearl glass) never picks up this fill by accident.
-	if (stock_trim && fx_wreck > 0.0 && wound_v2 == 0) { EMISSION += ALBEDO * AO * WRECK_SHADOW_FILL * clamp(fx_wreck, 0.0, 1.0); }
+	if (stock_trim && fx_wreck > 0.0 && wound_v2 == 0) { EMISSION += ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.65) * clamp(fx_wreck, 0.0, 1.0); }
 }
 """
 

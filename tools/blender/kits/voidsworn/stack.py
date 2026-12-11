@@ -832,8 +832,9 @@ def inside_trims():
     if INSIDE_ROLES is None:
         INSIDE_ROLES = interior_trim.roles_for(FAC_KEY, {})
     if _TRIMS is None:
-        _TRIMS = dict(main=dict(style='panels', seed=1743, panel=8, split=0.4, var=0.12, grime=0.25, grille=0.2, conduit_rows=2, metal=0.42,
-                    rough=(0.4, 0.72), relief=6.0, tones=((1.0, 1.0, 1.0), (0.82, 0.82, 0.86), (1.12, 1.08, 1.02)),
+        _TRIMS = dict(main=dict(style='panels', seed=1743, panel=8, split=0.4, var=0.28, grime=0.42, grille=0.22, conduit_rows=2, metal=0.68,
+                    metal_var=0.18, rough=(0.64, 0.92), relief=8.5, forged=0.45, seam_soot=0.55, ao_dark=0.55,
+                    tones=((0.94, 0.90, 0.86), (0.72, 0.70, 0.69), (1.08, 0.94, 0.76)),
                     strip=dict(rgb=tuple(min(1.0, c) for c in ember_rgb()), every=4, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
     return _TRIMS
 

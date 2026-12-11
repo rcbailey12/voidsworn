@@ -999,6 +999,13 @@ static func _is_sunward_window(m: BaseMaterial3D, faction: String, ex: Dictionar
 	return ex.get("hull_surface", 0) == 1 and ex.get("ps_glow", 0) == 1
 
 
+# Issue 2966 polish: Sunward open-bay interior surfaces export at their authored forged-iron linear role albedos
+# (baseColorFactor = 2x role albedo against a 0.5-mean detail map). Without this guard, LOOK.hull applied both
+# READ.lift (1.45) and V2.read[0] (1.43) = 2.07x and left them on the full exterior rim light, reading pale light-gray.
+static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) -> bool:
+	return faction == "voidsworn" and bool(m.get_meta("fx_open_bay_trim", false))
+
+
 static func hull(mat: Material, faction: String, copy := false) -> Material:
 	var m := mat as BaseMaterial3D
 	if m == null:
@@ -1025,6 +1032,14 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if float(r.get("rim_light", 1.0)) <= 0.0:
 		m.set_meta("look_rim_none", true)
 	if _is_sunward_window(m, faction, ex):
+		return m
+	if _is_sunward_open_bay_interior(m, faction):
+		m.set_meta("look_rim_soft", true)
+		m.rim_enabled = false
+		m.rim = 0.0
+		m.metallic_specular = minf(m.metallic_specular, 0.35)
+		if fleet_lighting_enabled():
+			m.ao_light_affect = maxf(m.ao_light_affect, 0.85)
 		return m
 	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():

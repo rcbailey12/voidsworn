@@ -8,6 +8,9 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
+const ROOT := preload("res://tools/ci/world_root.gd")
+const V2_FIXTURE := "res://fx/test/fixtures/destruct_v2_fixture.glb.gz"
 
 var failures := 0
 
@@ -57,6 +60,7 @@ func _run() -> void:
 	_chorus_cap()
 	_chorus_cap_chord()
 	_chorus_cap_lobe_gap()
+	_sunward_polish_2966()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
@@ -1166,3 +1170,1421 @@ func _run3_grid(p: Vector3, finish: Dictionary) -> Vector3:
 
 func _run3_line(at: float, width: float) -> float:
 	return 1.0 - smoothstep(width, width + 0.005, absf(fposmod(at + 0.5, 1.0) - 0.5))
+
+
+# Issue 2966 polish pass (Dec 10 Ryan showcase feedback):
+# 1. Dark forged-iron Sunward open-bay interior shading (no 2.07x LOOK.hull lift, break-edge char, low shadow fill).
+# 2. Detached bite/chip fragments carry zero floating room boxes or wall slivers; main pieces clip protrusions,
+#    cull tiny floating orphan shards, keep lamp lenses, and fracture/bend break-plane edges strictly inward.
+# 3. Sunward mid-hull breach rim uses finer tessellation, progressive heavy curl, 3-strip hammered bevel lip,
+#    and tip-scorched curled plate underside, with zero regression on Meridian (hegemony) modular breaches.
+func _sunward_polish_2966() -> void:
+	# 1. LOOK.hull preserves Sunward open-bay interior authored linear albedo and avoids full exterior rim glare.
+	var in_mat := ORMMaterial3D.new()
+	in_mat.resource_name = "V16_37_inside_3"
+	in_mat.albedo_color = Color(0.088, 0.078, 0.070).linear_to_srgb()
+	in_mat.set_meta("fx_authored_interior", true)
+	in_mat.set_meta("fx_open_bay_trim", true)
+	var looked_in := RENDER_LOOK.hull(in_mat, "voidsworn", true) as BaseMaterial3D
+	_check(looked_in != null
+		and looked_in.albedo_color.srgb_to_linear().is_equal_approx(in_mat.albedo_color.srgb_to_linear())
+		and bool(looked_in.get_meta("look_rim_soft", false))
+		and not looked_in.rim_enabled and looked_in.metallic_specular <= 0.35,
+		"Sunward open-bay interior keeps authored dark albedo without double lift or full exterior rim")
+	# Exterior Sunward authored hull still receives its normal V2 read lift unchanged.
+	var ext_mat := ORMMaterial3D.new()
+	ext_mat.resource_name = "V16_37_hull"
+	ext_mat.albedo_color = Color(0.5, 0.5, 0.5).linear_to_srgb()
+	ext_mat.set_meta("extras", {"authored_look": 1, "rim_soft": 1})
+	var looked_ext := RENDER_LOOK.hull(ext_mat, "voidsworn", true) as BaseMaterial3D
+	_check(looked_ext != null and looked_ext.albedo_color.srgb_to_linear().r > 0.65,
+		"Sunward exterior authored hull keeps its Run 3B V2 read response unchanged")
+	_check(SH.INTERIOR.contains("WRECK_SHADOW_FILL = 0.075")
+		and SH.INTERIOR.contains("tear_char =")
+		and SH.INTERIOR.contains("vec3 in_dn = fwidth(NORMAL);"),
+		"Sunward open-bay interior shader applies break-edge charring, forged-iron specular AA, and restrained shadow fill")
+	var sw_roles: Dictionary = RUPTURE.interior_of("voidsworn").get("roles", {})
+	var sw_mach: Array = sw_roles.get("machinery", [1.0, 1.0, 1.0])
+	var sw_mach_mean: float = (float(sw_mach[0]) + float(sw_mach[1]) + float(sw_mach[2])) / 3.0
+	_check(sw_mach_mean >= 0.025 and sw_mach_mean <= 0.045,
+		"Sunward machinery/reactor linear role albedo stays dark forged iron (%.4f)" % sw_mach_mean)
+
+	# 2. Sunward open-bay cut keeps fragments interior-free, clips protruding slivers, culls floating orphan shards,
+	# preserves lamp lenses, and bends break-plane interior edges strictly inward.
+	var hull_box := BoxMesh.new()
+	hull_box.size = Vector3(12.0, 2.4, 3.0)
+	hull_box.subdivide_width = 12
+	hull_box.subdivide_height = 4
+	hull_box.subdivide_depth = 4
+	var room_box := BoxMesh.new()
+	room_box.size = Vector3(10.0, 1.4, 2.0)
+	room_box.subdivide_width = 16
+	room_box.subdivide_height = 4
+	room_box.subdivide_depth = 4
+	# Add a protruding horizontal sliver outside the hull + a tiny floating orphan shard to the room mesh.
+	var r_arr := room_box.get_mesh_arrays()
+	var rv: PackedVector3Array = (r_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	var rn: PackedVector3Array = (r_arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
+	var ruv: PackedVector2Array = (r_arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).duplicate()
+	var ri: PackedInt32Array = (r_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).duplicate()
+	var base_idx := rv.size()
+	# Protruding horizontal blade sticking far past hull Z = 1.5 (at Z = 2.5..3.2).
+	rv.append_array(PackedVector3Array([Vector3(-2.0, 0.0, 2.5), Vector3(-1.5, 0.0, 2.5), Vector3(-1.5, 0.0, 3.2)]))
+	rn.append_array(PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP]))
+	ruv.append_array(PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE]))
+	ri.append_array(PackedInt32Array([base_idx, base_idx + 1, base_idx + 2]))
+	# Tiny floating orphan wall sliver inside hull AABB but detached (2 tris, ~0.0005 area).
+	var o_idx := rv.size()
+	rv.append_array(PackedVector3Array([Vector3(-3.0, 0.9, 0.0), Vector3(-2.96, 0.9, 0.0), Vector3(-2.96, 0.9, 0.02)]))
+	rn.append_array(PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP]))
+	ruv.append_array(PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE]))
+	ri.append_array(PackedInt32Array([o_idx, o_idx + 1, o_idx + 2]))
+	r_arr[Mesh.ARRAY_VERTEX] = rv
+	r_arr[Mesh.ARRAY_NORMAL] = rn
+	r_arr[Mesh.ARRAY_TEX_UV] = ruv
+	r_arr[Mesh.ARRAY_INDEX] = ri
+
+	# Small lamp lens inside the room (marked fixture_lens so orphan culling preserves glowing accents).
+	var lens_box := BoxMesh.new()
+	lens_box.size = Vector3(0.08, 0.04, 0.04)
+	var l_arr := lens_box.get_mesh_arrays()
+	var lv: PackedVector3Array = l_arr[Mesh.ARRAY_VERTEX]
+	for k in lv.size():
+		lv[k] += Vector3(-2.0, 0.65, 0.0)
+	l_arr[Mesh.ARRAY_VERTEX] = lv
+
+	var plan := {
+		"L": 12.0, "authored": true, "n_main": 2, "n_frag": 3, "scorch": [],
+		"breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.BACK, "zk": 0.0, "k": 0.0,
+			"waves": [[Vector3(0.0, 3.0, 0.0), 0.0, 0.04]]}],
+		"bite": {"c": Vector3(0.5, 0.0, -1.5), "out": Vector3(0.0, 0.0, -1.0), "rx": 1.6, "ry": 1.8,
+			"drill": 1.4, "waves": [], "subs": PackedVector3Array([Vector3(0.2, 0.2, -1.3), Vector3(0.8, -0.2, -1.3)]),
+			"first": 2},
+		"chips": {"band": 0.9, "per": 1, "reach": 1.4, "seeds": PackedVector3Array([Vector3(0.0, 1.0, 0.8)]), "first": 4},
+	}
+	var job := {
+		"seeds": PackedVector3Array([Vector3(-3.0, 0.0, 0.0), Vector3(3.0, 0.0, 0.0)]),
+		"plan": plan, "authored": true, "faction": "voidsworn", "L": 12.0, "wreck_skin": 0.16,
+		"cap_kind": DEATH.CAP_METAL, "organic": false, "ragged": true, "warp": [],
+		"surfs": [
+			{"arrays": hull_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": r_arr, "xf": Transform3D.IDENTITY, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+			{"arrays": l_arr, "xf": Transform3D.IDENTITY, "mat": in_mat, "interior": true, "skin": false, "fixture_lens": true, "fmt": 0},
+		],
+	}
+	var pieces := DEATH._cut(job, null)
+	var frag_in_tris := 0
+	var main_in_tris := 0
+	var lens_tris := 0
+	var max_z_in := -INF
+	var saw_orphan := false
+	for pi in pieces.size():
+		var pc: Dictionary = pieces[pi]
+		for sd: Dictionary in pc["surfs"]:
+			if not bool(sd.get("interior", false)): continue
+			var idx_a: PackedInt32Array = sd["arrays"][Mesh.ARRAY_INDEX]
+			var vs_a: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+			if bool(pc.get("frag", false)):
+				frag_in_tris += idx_a.size() / 3
+			else:
+				main_in_tris += idx_a.size() / 3
+				if bool(sd.get("fixture_lens", false)):
+					lens_tris += idx_a.size() / 3
+				for v: Vector3 in vs_a:
+					max_z_in = maxf(max_z_in, absf(v.z))
+					if v.distance_to(Vector3(-3.0, 0.9, 0.0)) < 0.01:
+						saw_orphan = true
+	_check(frag_in_tris == 0, "Sunward detached bite and chip fragments carry zero floating room boxes or wall shards (%d)" % frag_in_tris)
+	_check(main_in_tris > 0 and lens_tris > 0, "main pieces keep modeled bays and fixture lenses (main=%d lens=%d)" % [main_in_tris, lens_tris])
+	_check(max_z_in <= 1.56, "protruding exterior interior slivers are clipped inside the hull envelope (max_z=%.3f)" % max_z_in)
+	_check(not saw_orphan, "tiny detached floating interior sliver shard is culled")
+	var near_pt := Vector3(-0.08, 0.5, 0.8)
+	var bend_box := AABB(Vector3(-6.0, -1.2, -1.5), Vector3(6.2, 2.4, 3.0))
+	var bend_slices := {"nbins": 1, "x0": -6.0, "inv_dx": 0.1, "cnt": PackedInt32Array([1]),
+		"ylo": PackedFloat32Array([-1.2]), "yhi": PackedFloat32Array([1.2]),
+		"zlo": PackedFloat32Array([-1.5]), "zhi": PackedFloat32Array([1.5])}
+	var bent := DEATH._open_bay_bend_vertex(plan, near_pt, bend_box, bend_slices, null, 12.0)
+	_check(bent.x < near_pt.x - 0.05 and absf(bent.z) <= absf(near_pt.z),
+		"break-plane interior edge fractures and steps strictly inward (%.3f -> %.3f)" % [near_pt.x, bent.x])
+	# Bent break-plane deck strips keep non-flipped orientation and unstretched repeating trim UVs.
+	var deck_arr := []
+	deck_arr.resize(Mesh.ARRAY_MAX)
+	deck_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-0.08, 0.4, -0.6), Vector3(-0.08, 0.4, 0.6),
+		Vector3(-0.75, 0.4, 0.6), Vector3(-0.75, 0.4, -0.6)])
+	deck_arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	deck_arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2(-0.08, -0.6), Vector2(-0.08, 0.6), Vector2(-0.75, 0.6), Vector2(-0.75, -0.6)])
+	deck_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var bent_deck := DEATH._open_bay_compact_surface(deck_arr, PackedInt32Array([0, 1, 2, 0, 2, 3]),
+		plan, bend_box, bend_slices, null, 12.0, true, true)
+	var bd_v: PackedVector3Array = bent_deck[Mesh.ARRAY_VERTEX]
+	_check(bd_v[0].x < -0.13 and bd_v[1].x < -0.13 and _bad_cut_uv(bent_deck, 1024.0, 900.0) == 0,
+		"bent break-plane interior deck steps inward while keeping repeating trim UVs unstretched")
+
+	# Artoo regression on PR 3604: a shell piece whose ONLY interior surface(s) have every triangle rejected
+	# outside the hull/slice envelope (nw == 0) must still drop those interior surfaces and recompute pc["n"].
+	var shell_only_hull := BoxMesh.new()
+	shell_only_hull.size = Vector3(12.0, 2.4, 3.0)
+	shell_only_hull.subdivide_width = 8
+	shell_only_hull.subdivide_height = 2
+	shell_only_hull.subdivide_depth = 2
+	var shell_arr := shell_only_hull.get_mesh_arrays()
+	var hull_verts: int = (shell_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var strip_arr := []
+	strip_arr.resize(Mesh.ARRAY_MAX)
+	strip_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-2.5, 0.0, 2.6), Vector3(-1.5, 0.0, 2.6), Vector3(-1.5, 0.0, 3.3),
+		Vector3(1.5, 0.0, 2.6), Vector3(2.5, 0.0, 2.6), Vector3(2.5, 0.0, 3.3)])
+	strip_arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([
+		Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	strip_arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE])
+	strip_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3, 4, 5])
+	var direct_pc := {
+		"surfs": [
+			{"arrays": shell_arr, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": strip_arr, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+		],
+		"n": hull_verts + 6,
+		"pts": PackedVector3Array([Vector3.ZERO, Vector3(-2.0, 0.0, 3.0)]),
+		"L": 12.0, "authored": true, "faction": "voidsworn", "frag": false,
+	}
+	DEATH._polish_open_bay_piece(direct_pc, plan, null, null)
+	var direct_in_surfs := 0
+	for sd: Dictionary in direct_pc["surfs"]:
+		if bool(sd.get("interior", false)):
+			direct_in_surfs += 1
+	var direct_pts_ok := true
+	for p: Vector3 in (direct_pc["pts"] as PackedVector3Array):
+		if absf(p.z) > 1.55:
+			direct_pts_ok = false
+	_check((direct_pc["surfs"] as Array).size() == 1 and direct_in_surfs == 0 and int(direct_pc["n"]) == hull_verts and direct_pts_ok,
+		"direct _polish_open_bay_piece removes all-rejected interior surface and recomputes n=%d (got surfs=%d in=%d n=%d)" % [
+			hull_verts, (direct_pc["surfs"] as Array).size(), direct_in_surfs, int(direct_pc["n"])])
+	var strip_job := {
+		"seeds": PackedVector3Array([Vector3(-3.0, 0.0, 0.0), Vector3(3.0, 0.0, 0.0)]),
+		"plan": plan, "authored": true, "faction": "voidsworn", "L": 12.0, "wreck_skin": 0.16,
+		"cap_kind": DEATH.CAP_METAL, "organic": false, "ragged": true, "warp": [],
+		"surfs": [
+			{"arrays": hull_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": strip_arr, "xf": Transform3D.IDENTITY, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+		],
+	}
+	var strip_pieces := DEATH._cut(strip_job, null)
+	var strip_in_surfs := 0
+	var strip_in_tris := 0
+	var strip_n_ok := true
+	for spc: Dictionary in strip_pieces:
+		var expected_n := 0
+		for sd: Dictionary in spc["surfs"]:
+			expected_n += (sd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+			if bool(sd.get("interior", false)):
+				strip_in_surfs += 1
+				strip_in_tris += (sd["arrays"][Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+		if int(spc["n"]) != expected_n:
+			strip_n_ok = false
+	_check(strip_pieces.size() >= 2 and strip_in_surfs == 0 and strip_in_tris == 0 and strip_n_ok,
+		"cut pipeline removes shell-only all-rejected interior strip completely (in_surfs=%d in_tris=%d n_ok=%s)" % [
+			strip_in_surfs, strip_in_tris, str(strip_n_ok)])
+
+	# Artoo blocking regression on PR 3604: two adjacent interior surfaces with different materials sharing seam
+	# vertices A and B near a planar x = 0 break must solve bend and fold-relaxation on one shared welded table
+	# so both copies of A and B stay strictly coincident with zero flipped or collapsed triangles.
+	var seam_a := Vector3(-0.08, 0.4, -0.65)
+	var seam_b := Vector3(-0.73, 0.4, 0.62)
+	var seam_c1 := Vector3(-0.405, 0.4, -0.013)
+	var seam_c2 := Vector3(-0.9, 0.4, -0.65)
+	var seam_mat_b := ORMMaterial3D.new()
+	seam_mat_b.resource_name = "V16_37_inside_4"
+	var seam_s1 := []
+	seam_s1.resize(Mesh.ARRAY_MAX)
+	seam_s1[Mesh.ARRAY_VERTEX] = PackedVector3Array([seam_a, seam_b, seam_c1])
+	seam_s1[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	seam_s1[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(seam_a.x, seam_a.z), Vector2(seam_b.x, seam_b.z), Vector2(seam_c1.x, seam_c1.z)])
+	seam_s1[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var seam_s2 := []
+	seam_s2.resize(Mesh.ARRAY_MAX)
+	seam_s2[Mesh.ARRAY_VERTEX] = PackedVector3Array([seam_b, seam_a, seam_c2])
+	seam_s2[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	seam_s2[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(seam_b.x, seam_b.z), Vector2(seam_a.x, seam_a.z), Vector2(seam_c2.x, seam_c2.z)])
+	seam_s2[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var seam_plan := {
+		"L": 12.0, "authored": true, "n_main": 2, "n_frag": 0, "scorch": [],
+		"breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.BACK, "zk": 0.0, "k": 0.0, "waves": []}],
+		"bite": {}, "chips": {},
+	}
+	var seam_pc := {
+		"surfs": [
+			{"arrays": shell_arr, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": seam_s1, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+			{"arrays": seam_s2, "mat": seam_mat_b, "interior": true, "skin": false, "fmt": 0},
+		],
+		"n": hull_verts + 6,
+		"pts": PackedVector3Array([Vector3.ZERO]),
+		"L": 12.0, "authored": true, "faction": "voidsworn", "frag": false,
+	}
+	var seam_slices := DEATH._open_bay_hull_slices(seam_pc, null)
+	var raw_bent_a := DEATH._open_bay_bend_vertex(seam_plan, seam_a, seam_slices["box"], seam_slices, null, 12.0)
+	_check(raw_bent_a.distance_to(seam_a) > 0.05,
+		"two-material seam repro raw bend moves A significantly (dist=%.4f)" % raw_bent_a.distance_to(seam_a))
+	DEATH._polish_open_bay_piece(seam_pc, seam_plan, null, null)
+	var seam_surfs: Array = seam_pc["surfs"]
+	_check(seam_surfs.size() == 3, "two-material seam repro retains both interior surfaces (%d)" % seam_surfs.size())
+	if seam_surfs.size() == 3:
+		var out_s1: Array = (seam_surfs[1] as Dictionary)["arrays"]
+		var out_s2: Array = (seam_surfs[2] as Dictionary)["arrays"]
+		var v1: PackedVector3Array = out_s1[Mesh.ARRAY_VERTEX]
+		var i1: PackedInt32Array = out_s1[Mesh.ARRAY_INDEX]
+		var v2: PackedVector3Array = out_s2[Mesh.ARRAY_VERTEX]
+		var i2: PackedInt32Array = out_s2[Mesh.ARRAY_INDEX]
+		_check(i1.size() == 3 and i2.size() == 3, "both two-material seam triangles survive (%d, %d)" % [i1.size(), i2.size()])
+		if i1.size() == 3 and i2.size() == 3:
+			var a1: Vector3 = v1[i1[0]]
+			var b1: Vector3 = v1[i1[1]]
+			var c1_out: Vector3 = v1[i1[2]]
+			var b2: Vector3 = v2[i2[0]]
+			var a2: Vector3 = v2[i2[1]]
+			var c2_out: Vector3 = v2[i2[2]]
+			var gap_a: float = a1.distance_to(a2)
+			var gap_b: float = b1.distance_to(b2)
+			_check(gap_a < 1e-6 and gap_b < 1e-6,
+				"two-material seam vertices stay coincident across materials (gap_a=%.7f gap_b=%.7f)" % [gap_a, gap_b])
+			_check(a2.distance_to(raw_bent_a) > 0.05,
+				"adjacent surface inherits fold relaxation instead of splitting at full bend (diff=%.4f)" % a2.distance_to(raw_bent_a))
+			var n1_0: Vector3 = (seam_b - seam_a).cross(seam_c1 - seam_a)
+			var n1_1: Vector3 = (b1 - a1).cross(c1_out - a1)
+			var n2_0: Vector3 = (seam_a - seam_b).cross(seam_c2 - seam_b)
+			var n2_1: Vector3 = (a2 - b2).cross(c2_out - b2)
+			var ok1: bool = n1_1.length_squared() >= n1_0.length_squared() * 0.09 and n1_0.dot(n1_1) >= sqrt(n1_0.length_squared() * n1_1.length_squared()) * 0.86
+			var ok2: bool = n2_1.length_squared() >= n2_0.length_squared() * 0.09 and n2_0.dot(n2_1) >= sqrt(n2_0.length_squared() * n2_1.length_squared()) * 0.86
+			_check(ok1 and ok2, "two-material seam triangles keep valid non-flipped non-collapsed orientation")
+
+	# 3. Sunward mid-hull breach rim polish + zero regression on Meridian modular breaches.
+	var slab := HULL.new()
+	var sb := BoxMesh.new()
+	sb.size = Vector3(14.5, 3.0, 4.0)
+	var smi := MeshInstance3D.new()
+	smi.mesh = sb
+	var sroot := Node3D.new()
+	sroot.add_child(smi)
+	root.add_child(sroot)
+	slab.analyse(sroot, [smi], 11)
+	var sw_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "voidsworn")
+	var hg_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "hegemony")
+	_check(sw_hole.has_cut() and sw_hole.tess <= sw_hole.R * 0.15 and sw_hole.th >= 0.12 and sw_hole.w >= sw_hole.R * 0.54,
+		"Sunward breach rim uses fine tessellation (%.3f) and heavy forged plate thickness (%.3f)" % [sw_hole.tess, sw_hole.th])
+	_check(hg_hole.has_cut() and hg_hole.square and is_equal_approx(hg_hole.bend, 0.0) and is_equal_approx(hg_hole.buckle, 0.02),
+		"Meridian modular breach rim parameters remain untouched")
+	var peel_near := BREACH.peel_at(sw_hole.c + sw_hole.t1 * (sw_hole.R * 1.05), [sw_hole])
+	var peel_hinge := BREACH.peel_at(sw_hole.c + sw_hole.t1 * (sw_hole.R * 1.48), [sw_hole])
+	_check(peel_near.dot(sw_hole.n) > peel_hinge.dot(sw_hole.n) and peel_near.length() > 0.02,
+		"Sunward breach curl rises progressively from hinge to sheared lip")
+	var b_arr := sb.get_mesh_arrays()
+	var b_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(), "mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false}],
+		"ents": [sw_hole], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+	var b_pt: BREACH.Part = b_out["parts"][0]
+	var lip_shades := {}
+	var skin_min := 1.0
+	var skin_max := 0.0
+	for k in b_pt.col.size():
+		var col: Color = b_pt.col[k]
+		if col.r > 0.95:
+			lip_shades[roundi(col.g * 10.0)] = true
+		elif col.r > 0.2 and col.r < 0.3:
+			skin_min = minf(skin_min, col.g)
+			skin_max = maxf(skin_max, col.g)
+	_check(lip_shades.size() >= 2 and skin_max > skin_min + 0.15,
+		"Sunward breach emits 3-strip forged bevel lip shades (%d bands) and tip-to-hinge scorch gradient (%.2f..%.2f)" % [lip_shades.size(), skin_min, skin_max])
+	_check(SH.HOLE.contains("float tip_scorch =") and SH.HOLE.contains("part > 0.95 ? 0.78 : 0.55")
+		and HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n", false, false).contains("fx_bend_hinge"),
+		"Sunward breach shaders shade charred tear tips with bent-metal hinge sheen while keeping the matte lip floor")
+
+	# PR 3604 regression (Codex sol): on the authored slab at a 0.00001 position weld, adjacent Sunward 3-strip
+	# bevel rims must share welded (hi, lo) endpoints across every shared rim corner so all interior bevel seams
+	# and vertical joints have incidence 2 with zero open non-boundary cracks, while non-Sunward factions stay
+	# untouched.
+	slab.authored = true
+	var sw_auth_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
+		"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
+		"ents": [sw_hole], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+	var sw_stats := _rim_edge_incidence(sw_auth_out, 0.00001)
+	var sw_rim_edges: int = int(sw_stats["lip_tris"]) / 6
+	_check(int(sw_stats["lip_tris"]) > 0 and int(sw_stats["lip_tris"]) % 6 == 0
+		and int(sw_stats["degen"]) == 0 and int(sw_stats["non_finite"]) == 0,
+		"Sunward authored slab rim emits valid non-degenerate 3-strip quads (tris=%d degen=%d non_finite=%d)" % [
+			int(sw_stats["lip_tris"]), int(sw_stats["degen"]), int(sw_stats["non_finite"])])
+	_check(int(sw_stats["open_non_boundary"]) == 0
+		and int(sw_stats["open_bevel"]) == 0
+		and int(sw_stats["odd_inner_verts"]) == 0
+		and int(sw_stats["bad_winding"]) == 0
+		and int(sw_stats["over_inc"]) == 0
+		and int(sw_stats["over_inc_join"]) == 0
+		and int(sw_stats["skin_over_inc"]) == 0
+		and int(sw_stats["bad_signed_edge"]) == 0
+		and int(sw_stats["bad_skin_join_winding"]) == 0
+		and int(sw_stats["skin_bad_internal"]) == 0
+		and int(sw_stats["open_outer"]) == sw_rim_edges
+		and int(sw_stats["open_inner"]) == sw_rim_edges
+		and int(sw_stats["inc_two"]) == sw_rim_edges * 8,
+		"Sunward authored slab rim welds every shared bevel corner at 0.00001 with exact 2-face opposite joins (open_nb=%d open_bevel=%d odd_in=%d bad_w=%d over_inc=%d over_join=%d skin_over=%d bad_signed=%d bad_join=%d skin_int=%d outer=%d/%d inner=%d/%d inc2=%d/%d)" % [
+			int(sw_stats["open_non_boundary"]), int(sw_stats["open_bevel"]), int(sw_stats["odd_inner_verts"]),
+			int(sw_stats["bad_winding"]), int(sw_stats["over_inc"]), int(sw_stats["over_inc_join"]),
+			int(sw_stats["skin_over_inc"]), int(sw_stats["bad_signed_edge"]),
+			int(sw_stats["bad_skin_join_winding"]), int(sw_stats["skin_bad_internal"]),
+			int(sw_stats["open_outer"]), sw_rim_edges, int(sw_stats["open_inner"]), sw_rim_edges,
+			int(sw_stats["inc_two"]), sw_rim_edges * 8])
+	print("DEATH_INTERIORS sunward_rim_weld lip_tris=%d rim_edges=%d open_total=%d open_outer=%d open_inner=%d open_non_boundary=%d open_bevel=%d over_inc=%d over_join=%d inc2=%d bad_signed=%d bad_skin_join=%d skin_int=%d" % [
+		int(sw_stats["lip_tris"]), sw_rim_edges, int(sw_stats["open_total"]),
+		int(sw_stats["open_outer"]), int(sw_stats["open_inner"]),
+		int(sw_stats["open_non_boundary"]), int(sw_stats["open_bevel"]),
+		int(sw_stats["over_inc"]), int(sw_stats["over_inc_join"]), int(sw_stats["inc_two"]),
+		int(sw_stats["bad_signed_edge"]), int(sw_stats["bad_skin_join_winding"]),
+		int(sw_stats["skin_bad_internal"])])
+
+	# PR 3604 negative control (Codex sol Run 5): duplicate one kept outer triangle bordering the flat slab rim
+	# so its rim-to-hull join has 3 faces (n=3) and verify _rim_edge_incidence catches the over-incidence cleanly.
+	var sw_hull_arr: Array = sw_auth_out["surfs"][0]
+	var sw_hv: PackedVector3Array = sw_hull_arr[Mesh.ARRAY_VERTEX]
+	var sw_hi: PackedInt32Array = sw_hull_arr[Mesh.ARRAY_INDEX]
+	var sw_lip_outer_set: Dictionary = sw_stats["open_outer_keys"]
+	var dup_tri_base := -1
+	var dup_tri_edge := 0
+	for ti: int in range(0, sw_hi.size(), 3):
+		var a0: int = sw_hi[ti]
+		var a1: int = sw_hi[ti + 1]
+		var a2: int = sw_hi[ti + 2]
+		if a0 == a1 or a1 == a2 or a2 == a0:
+			continue
+		var ks := [_rim_vkey(sw_hv[a0], 0.00001), _rim_vkey(sw_hv[a1], 0.00001), _rim_vkey(sw_hv[a2], 0.00001)]
+		for e3: int in 3:
+			var u: Vector3i = ks[e3]
+			var v: Vector3i = ks[(e3 + 1) % 3]
+			var ek: Array = [u, v] if u < v else [v, u]
+			if sw_lip_outer_set.has(ek):
+				dup_tri_base = ti
+				dup_tri_edge = e3
+				break
+		if dup_tri_base >= 0:
+			break
+	_check(dup_tri_base >= 0, "negative control located a kept outer hull triangle on the flat slab rim")
+	if dup_tri_base >= 0:
+		var dup_arr := sw_hull_arr.duplicate()
+		var dup_hi := sw_hi.duplicate()
+		dup_hi.append(sw_hi[dup_tri_base])
+		dup_hi.append(sw_hi[dup_tri_base + 1])
+		dup_hi.append(sw_hi[dup_tri_base + 2])
+		dup_arr[Mesh.ARRAY_INDEX] = dup_hi
+		var dup_out := {"parts": sw_auth_out["parts"], "surfs": [dup_arr]}
+		var dup_stats := _rim_edge_incidence(dup_out, 0.00001)
+		_check(int(dup_stats["over_inc_join"]) >= 1 and int(dup_stats["bad_outer_join_winding"]) >= 1,
+			"negative control catches 3-face duplicated rim-to-hull join (over_join=%d bad_outer_join=%d)" % [
+				int(dup_stats["over_inc_join"]), int(dup_stats["bad_outer_join_winding"])])
+
+		# PR 3604 negative control (Codex sol Run 7): 1 lip + 1 exact outer-hull face + 1 second outer-hull face
+		# shifted 0.0000002 units across a 0.00001 quantization boundary must still be caught as over_inc_join >= 1.
+		var p_ref: Vector3 = sw_hv[sw_hi[dup_tri_base + dup_tri_edge]]
+		var target_x: float = (floorf(p_ref.x / 0.00001) + 0.49) * 0.00001
+		var align_shift := Vector3(target_x - p_ref.x, 0.0, 0.0)
+		var drift_step := Vector3(0.0000002, 0.0, 0.0)
+		var aligned_ref: Vector3 = p_ref + align_shift
+		var aligned_p0: Vector3 = sw_hv[sw_hi[dup_tri_base]] + align_shift
+		var aligned_p1: Vector3 = sw_hv[sw_hi[dup_tri_base + 1]] + align_shift
+		var aligned_p2: Vector3 = sw_hv[sw_hi[dup_tri_base + 2]] + align_shift
+		_check(_rim_vkey(aligned_ref, 0.00001) != _rim_vkey(aligned_ref + drift_step, 0.00001),
+			"negative control 0.0000002 outer-hull drift genuinely crosses a 0.00001 quantization boundary")
+		var drift_hv := PackedVector3Array()
+		drift_hv.resize(sw_hv.size() + 3)
+		for vi: int in sw_hv.size():
+			drift_hv[vi] = sw_hv[vi] + align_shift
+		var base_vi: int = sw_hv.size()
+		drift_hv[base_vi] = aligned_p0 + drift_step
+		drift_hv[base_vi + 1] = aligned_p1 + drift_step
+		drift_hv[base_vi + 2] = aligned_p2 + drift_step
+		var drift_hi := sw_hi.duplicate()
+		drift_hi.append(base_vi)
+		drift_hi.append(base_vi + 1)
+		drift_hi.append(base_vi + 2)
+		var drift_arr := sw_hull_arr.duplicate()
+		drift_arr[Mesh.ARRAY_VERTEX] = drift_hv
+		drift_arr[Mesh.ARRAY_INDEX] = drift_hi
+		var sw_pt_src: BREACH.Part = sw_auth_out["parts"][0]
+		var drift_pt := BREACH.Part.new()
+		drift_pt.pos = PackedVector3Array()
+		drift_pt.pos.resize(sw_pt_src.pos.size())
+		for pi_d: int in sw_pt_src.pos.size():
+			drift_pt.pos[pi_d] = sw_pt_src.pos[pi_d] + align_shift
+		drift_pt.nrm = sw_pt_src.nrm.duplicate()
+		drift_pt.col = sw_pt_src.col.duplicate()
+		var drift_out := {"parts": [drift_pt], "surfs": [drift_arr]}
+		var drift_stats := _rim_edge_incidence(drift_out, 0.00001, [{"xf": Transform3D.IDENTITY}])
+		var drift_stats_no_xf := _rim_edge_incidence(drift_out, 0.00001)
+		_check(int(drift_stats["over_inc_join"]) >= 1 and int(drift_stats["bad_outer_join_winding"]) >= 1
+			and int(drift_stats_no_xf["over_inc_join"]) >= 1 and int(drift_stats_no_xf["bad_outer_join_winding"]) >= 1,
+			"negative control catches 3-face exact+drifted (0.0000002) rim-to-hull join (xf over=%d bad=%d no_xf over=%d bad=%d)" % [
+				int(drift_stats["over_inc_join"]), int(drift_stats["bad_outer_join_winding"]),
+				int(drift_stats_no_xf["over_inc_join"]), int(drift_stats_no_xf["bad_outer_join_winding"])])
+
+	# PR 3604 negative control (Codex sol Run 7): 1 lip + 1 exact PART_SKIN face + 1 second PART_SKIN face
+	# shifted 0.0000002 units across a 0.00001 quantization boundary must also be caught as over_inc_join >= 1.
+	var sw_lip_inner_set: Dictionary = sw_stats["open_inner_keys"]
+	var sw_pt_skin_src: BREACH.Part = sw_auth_out["parts"][0]
+	var dup_skin_base := -1
+	var dup_skin_edge := 0
+	for st_i: int in range(0, sw_pt_skin_src.pos.size(), 3):
+		var sc0: Color = sw_pt_skin_src.col[st_i]
+		if not (sc0.r > 0.2 and sc0.r < 0.3):
+			continue
+		var sks := [
+			_rim_vkey(sw_pt_skin_src.pos[st_i], 0.00001),
+			_rim_vkey(sw_pt_skin_src.pos[st_i + 1], 0.00001),
+			_rim_vkey(sw_pt_skin_src.pos[st_i + 2], 0.00001),
+		]
+		for e3: int in 3:
+			var u: Vector3i = sks[e3]
+			var v: Vector3i = sks[(e3 + 1) % 3]
+			var ek: Array = [u, v] if u < v else [v, u]
+			if sw_lip_inner_set.has(ek):
+				dup_skin_base = st_i
+				dup_skin_edge = e3
+				break
+		if dup_skin_base >= 0:
+			break
+	_check(dup_skin_base >= 0, "negative control located a PART_SKIN triangle on the flat slab inner rim")
+	if dup_skin_base >= 0:
+		var sp_ref: Vector3 = sw_pt_skin_src.pos[dup_skin_base + dup_skin_edge]
+		var starget_x: float = (floorf(sp_ref.x / 0.00001) + 0.49) * 0.00001
+		var salign_shift := Vector3(starget_x - sp_ref.x, 0.0, 0.0)
+		var sdrift_step := Vector3(0.0000002, 0.0, 0.0)
+		var saligned_ref: Vector3 = sp_ref + salign_shift
+		_check(_rim_vkey(saligned_ref, 0.00001) != _rim_vkey(saligned_ref + sdrift_step, 0.00001),
+			"negative control 0.0000002 PART_SKIN drift genuinely crosses a 0.00001 quantization boundary")
+		var sdrift_hv := PackedVector3Array()
+		sdrift_hv.resize(sw_hv.size())
+		for vi: int in sw_hv.size():
+			sdrift_hv[vi] = sw_hv[vi] + salign_shift
+		var sdrift_arr := sw_hull_arr.duplicate()
+		sdrift_arr[Mesh.ARRAY_VERTEX] = sdrift_hv
+		var sdrift_pt := BREACH.Part.new()
+		sdrift_pt.pos = PackedVector3Array()
+		sdrift_pt.pos.resize(sw_pt_skin_src.pos.size() + 3)
+		for pi_s: int in sw_pt_skin_src.pos.size():
+			sdrift_pt.pos[pi_s] = sw_pt_skin_src.pos[pi_s] + salign_shift
+		var sbase: int = sw_pt_skin_src.pos.size()
+		sdrift_pt.nrm = sw_pt_skin_src.nrm.duplicate()
+		sdrift_pt.col = sw_pt_skin_src.col.duplicate()
+		for k3: int in 3:
+			sdrift_pt.pos[sbase + k3] = sw_pt_skin_src.pos[dup_skin_base + k3] + salign_shift + sdrift_step
+			sdrift_pt.nrm.append(sw_pt_skin_src.nrm[dup_skin_base + k3])
+			sdrift_pt.col.append(sw_pt_skin_src.col[dup_skin_base + k3])
+		var sdrift_stats := _rim_edge_incidence({"parts": [sdrift_pt], "surfs": [sdrift_arr]}, 0.00001)
+		_check(int(sdrift_stats["over_inc_join"]) >= 1 and int(sdrift_stats["bad_inner_join_winding"]) >= 1,
+			"negative control catches 3-face exact+drifted (0.0000002) rim-to-skin join (over_join=%d bad_inner_join=%d)" % [
+				int(sdrift_stats["over_inc_join"]), int(sdrift_stats["bad_inner_join_winding"])])
+
+	# PR 3604 negative control (Codex sol Run 6): append 1 PART_SKIN triangle onto a clean internal 2-lip edge
+	# of the flat slab (total_faces == 3: 2 lip + 1 skin) and verify _rim_edge_incidence catches over_inc_join >= 1.
+	var sw_inc2_pts: Array = sw_stats["sample_inc2_pts"]
+	_check(sw_inc2_pts.size() == 2, "negative control located an internal 2-lip edge on the flat slab")
+	if sw_inc2_pts.size() == 2:
+		var sw_pt0: BREACH.Part = sw_auth_out["parts"][0]
+		var mix_pt := BREACH.Part.new()
+		mix_pt.pos = sw_pt0.pos.duplicate()
+		mix_pt.nrm = sw_pt0.nrm.duplicate()
+		mix_pt.col = sw_pt0.col.duplicate()
+		var ma: Vector3 = sw_inc2_pts[0]
+		var mb: Vector3 = sw_inc2_pts[1]
+		var mc: Vector3 = (ma + mb) * 0.5 + Vector3(0.0, 0.05, 0.05)
+		mix_pt.pos.append(ma)
+		mix_pt.pos.append(mb)
+		mix_pt.pos.append(mc)
+		mix_pt.nrm.append(Vector3.DOWN)
+		mix_pt.nrm.append(Vector3.DOWN)
+		mix_pt.nrm.append(Vector3.DOWN)
+		var scol := Color(BREACH.PART_SKIN, 0.5, 0.0, 1.0)
+		mix_pt.col.append(scol)
+		mix_pt.col.append(scol)
+		mix_pt.col.append(scol)
+		var mix_stats := _rim_edge_incidence({"parts": [mix_pt], "surfs": sw_auth_out["surfs"]}, 0.00001)
+		_check(int(mix_stats["over_inc_join"]) >= 1,
+			"negative control catches 3-face mixed (2-lip + 1-skin) edge (over_join=%d)" % int(mix_stats["over_inc_join"]))
+
+	# PR 3604 negative control (Codex sol Run 8): a lone nondegenerate lip triangle with a 0.0000002-long edge
+	# (both straddling a 0.00001 rounding boundary and inside one rounding cell) must report 3 open edges and
+	# inc_two == 0 (never self-closing or matching one stored half-edge in both directions).
+	var lone_a := Vector3(0.0000049, 0.0, 0.0)
+	var lone_b := Vector3(0.0000051, 0.0, 0.0)
+	var lone_c := Vector3(0.0000050, 0.0, 10.0)
+	_check(_rim_vkey(lone_a, 0.00001) != _rim_vkey(lone_b, 0.00001) and lone_a.distance_to(lone_b) <= 0.00001,
+		"lone-triangle negative control short edge is sub-weld with distinct rounded keys")
+	var lone_pt := BREACH.Part.new()
+	var lcol := Color(BREACH.PART_LIP, 0.25, 0.0, 1.0)
+	lone_pt.pos = PackedVector3Array([lone_a, lone_b, lone_c])
+	lone_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	lone_pt.col = PackedColorArray([lcol, lcol, lcol])
+	var lone_stats := _rim_edge_incidence({"parts": [lone_pt], "surfs": []}, 0.00001)
+	_check(int(lone_stats["lip_tris"]) == 1
+		and int(lone_stats["degen"]) == 0
+		and int(lone_stats["bad_winding"]) == 0
+		and int(lone_stats["open_total"]) == 3
+		and int(lone_stats["inc_two"]) == 0
+		and int(lone_stats["over_inc"]) == 0,
+		"negative control lone nondegenerate lip triangle with 0.0000002 edge reports 3 open edges and 0 inc_two (open=%d inc2=%d degen=%d bad_w=%d over=%d)" % [
+			int(lone_stats["open_total"]), int(lone_stats["inc_two"]), int(lone_stats["degen"]),
+			int(lone_stats["bad_winding"]), int(lone_stats["over_inc"])])
+	var lone_same_pt := BREACH.Part.new()
+	lone_same_pt.pos = PackedVector3Array([Vector3(0.0, 0.0, 0.0), Vector3(0.0000002, 0.0, 0.0), Vector3(0.0, 0.0, 10.0)])
+	lone_same_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	lone_same_pt.col = PackedColorArray([lcol, lcol, lcol])
+	var lone_same_stats := _rim_edge_incidence({"parts": [lone_same_pt], "surfs": []}, 0.00001)
+	_check(int(lone_same_stats["lip_tris"]) == 1
+		and int(lone_same_stats["degen"]) == 0
+		and int(lone_same_stats["open_total"]) == 3
+		and int(lone_same_stats["inc_two"]) == 0
+		and int(lone_same_stats["over_inc"]) == 0,
+		"negative control lone nondegenerate lip triangle with same-cell 0.0000002 edge reports 3 open edges and 0 inc_two (open=%d inc2=%d degen=%d over=%d)" % [
+			int(lone_same_stats["open_total"]), int(lone_same_stats["inc_two"]),
+			int(lone_same_stats["degen"]), int(lone_same_stats["over_inc"])])
+
+	# PR 3604 positive control (Codex sol Run 8): two opposite lip faces shifted 0.0000002 across a 0.00001
+	# rounding boundary share ONE welded seam (inc_two == 1) and 4 outer boundary edges (open_total == 4).
+	var sh_drift := Vector3(0.0000002, 0.0, 0.0)
+	var sh_a := Vector3(0.0000049, 0.0, 0.0)
+	var sh_b := Vector3(0.0000049, 0.0, 1.0)
+	var sh_c := Vector3(0.0000049 - 1.0, 0.0, 0.5)
+	var sh_d := Vector3(0.0000049 + 1.0, 0.0, 0.5)
+	_check(_rim_vkey(sh_a, 0.00001) != _rim_vkey(sh_a + sh_drift, 0.00001)
+		and _rim_vkey(sh_b, 0.00001) != _rim_vkey(sh_b + sh_drift, 0.00001),
+		"shifted-seam positive control 0.0000002 shift crosses a 0.00001 rounding boundary on both seam endpoints")
+	var sh_pt := BREACH.Part.new()
+	sh_pt.pos = PackedVector3Array([sh_a, sh_b, sh_c, sh_b + sh_drift, sh_a + sh_drift, sh_d])
+	sh_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	sh_pt.col = PackedColorArray([lcol, lcol, lcol, lcol, lcol, lcol])
+	var sh_stats := _rim_edge_incidence({"parts": [sh_pt], "surfs": []}, 0.00001)
+	_check(int(sh_stats["lip_tris"]) == 2
+		and int(sh_stats["degen"]) == 0
+		and int(sh_stats["bad_winding"]) == 0
+		and int(sh_stats["inc_two"]) == 1
+		and int(sh_stats["open_total"]) == 4
+		and int(sh_stats["bad_signed_edge"]) == 0
+		and int(sh_stats["over_inc"]) == 0
+		and int(sh_stats["over_inc_join"]) == 0,
+		"positive control two opposite lip faces shifted 0.0000002 across rounding boundary count 1 welded seam and 4 open edges (inc2=%d open=%d bad_signed=%d over=%d over_join=%d degen=%d bad_w=%d)" % [
+			int(sh_stats["inc_two"]), int(sh_stats["open_total"]), int(sh_stats["bad_signed_edge"]),
+			int(sh_stats["over_inc"]), int(sh_stats["over_inc_join"]), int(sh_stats["degen"]),
+			int(sh_stats["bad_winding"])])
+
+	# PR 3604 positive control (Codex sol Run 9): [A, B, C] joined along exact A-C by [A, C, (-1, 0, 5)] with
+	# A=(0,0,0), B=(0.0000002,0,0), C=(0,0,10) must never let a 2nd-hop pull B-C into the same seam and must
+	# deterministically pair exact A-C across all triangle and vertex orders (inc2=1, open=4, over=0, bad_signed=0).
+	var jn_a := Vector3(0.0, 0.0, 0.0)
+	var jn_b := Vector3(0.0000002, 0.0, 0.0)
+	var jn_c := Vector3(0.0, 0.0, 10.0)
+	var jn_d := Vector3(-1.0, 0.0, 5.0)
+	var jn_orders: Array = [
+		PackedVector3Array([jn_a, jn_b, jn_c, jn_a, jn_c, jn_d]),
+		PackedVector3Array([jn_a, jn_c, jn_d, jn_a, jn_b, jn_c]),
+		PackedVector3Array([jn_b, jn_c, jn_a, jn_a, jn_c, jn_d]),
+	]
+	for jo_i: int in jn_orders.size():
+		var jn_pt := BREACH.Part.new()
+		jn_pt.pos = jn_orders[jo_i]
+		jn_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+		jn_pt.col = PackedColorArray([lcol, lcol, lcol, lcol, lcol, lcol])
+		var jn_stats := _rim_edge_incidence({"parts": [jn_pt], "surfs": []}, 0.00001)
+		_check(int(jn_stats["lip_tris"]) == 2
+			and int(jn_stats["degen"]) == 0
+			and int(jn_stats["bad_winding"]) == 0
+			and int(jn_stats["inc_two"]) == 1
+			and int(jn_stats["open_total"]) == 4
+			and int(jn_stats["over_inc"]) == 0
+			and int(jn_stats["over_inc_join"]) == 0
+			and int(jn_stats["bad_signed_edge"]) == 0,
+			"positive control joined sliver order %d pairs exact A-C without 2nd-hop B-C pull-in (inc2=%d open=%d over=%d bad_signed=%d degen=%d bad_w=%d)" % [
+				jo_i, int(jn_stats["inc_two"]), int(jn_stats["open_total"]),
+				int(jn_stats["over_inc"]), int(jn_stats["bad_signed_edge"]),
+				int(jn_stats["degen"]), int(jn_stats["bad_winding"])])
+
+	# PR 3604 regression (Codex sol Run 10): equal-distance midpoint sliver [A,B,C] + [M,C,D] (M=(A+B)*0.5) must
+	# break ties purely geometrically (outward normal dot, winding-independent) so all 18 cyclic rotations and
+	# triangle orders yield identical inc2=1, open=4, over=0, bad_signed=0, while all 18 flipped [A,C,B] + [M,C,D]
+	# permutations still catch bad_signed_edge == 1.
+	var jn_m: Vector3 = (jn_a + jn_b) * 0.5
+	var eq_t1_rots: Array = [
+		[jn_a, jn_b, jn_c],
+		[jn_b, jn_c, jn_a],
+		[jn_c, jn_a, jn_b],
+	]
+	var eq_t2_rots: Array = [
+		[jn_m, jn_c, jn_d],
+		[jn_c, jn_d, jn_m],
+		[jn_d, jn_m, jn_c],
+	]
+	var eq_ok_count := 0
+	for r1_i: int in 3:
+		var t1: Array = eq_t1_rots[r1_i]
+		for r2_i: int in 3:
+			var t2: Array = eq_t2_rots[r2_i]
+			for swap_o: int in 2:
+				var eq_pt := BREACH.Part.new()
+				if swap_o == 0:
+					eq_pt.pos = PackedVector3Array([t1[0], t1[1], t1[2], t2[0], t2[1], t2[2]])
+				else:
+					eq_pt.pos = PackedVector3Array([t2[0], t2[1], t2[2], t1[0], t1[1], t1[2]])
+				eq_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+				eq_pt.col = PackedColorArray([lcol, lcol, lcol, lcol, lcol, lcol])
+				var eq_stats := _rim_edge_incidence({"parts": [eq_pt], "surfs": []}, 0.00001)
+				if int(eq_stats["inc_two"]) == 1 and int(eq_stats["open_total"]) == 4 and int(eq_stats["over_inc"]) == 0 and int(eq_stats["over_inc_join"]) == 0 and int(eq_stats["bad_signed_edge"]) == 0 and int(eq_stats["degen"]) == 0 and int(eq_stats["bad_winding"]) == 0:
+					eq_ok_count += 1
+	_check(eq_ok_count == 18,
+		"equal-distance midpoint sliver [A,B,C]+[M,C,D] passes all 18 cyclic rotations and triangle orders (%d/18)" % eq_ok_count)
+
+	var eq_flip_rots: Array = [
+		[jn_a, jn_c, jn_b],
+		[jn_c, jn_b, jn_a],
+		[jn_b, jn_a, jn_c],
+	]
+	var eq_flip_caught := 0
+	for r1_i: int in 3:
+		var ft1: Array = eq_flip_rots[r1_i]
+		for r2_i: int in 3:
+			var ft2: Array = eq_t2_rots[r2_i]
+			for swap_o: int in 2:
+				var fp_pt := BREACH.Part.new()
+				if swap_o == 0:
+					fp_pt.pos = PackedVector3Array([ft1[0], ft1[1], ft1[2], ft2[0], ft2[1], ft2[2]])
+					fp_pt.nrm = PackedVector3Array([Vector3.DOWN, Vector3.DOWN, Vector3.DOWN, Vector3.UP, Vector3.UP, Vector3.UP])
+				else:
+					fp_pt.pos = PackedVector3Array([ft2[0], ft2[1], ft2[2], ft1[0], ft1[1], ft1[2]])
+					fp_pt.nrm = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.DOWN, Vector3.DOWN, Vector3.DOWN])
+				fp_pt.col = PackedColorArray([lcol, lcol, lcol, lcol, lcol, lcol])
+				var fp_stats := _rim_edge_incidence({"parts": [fp_pt], "surfs": []}, 0.00001)
+				if int(fp_stats["inc_two"]) == 1 and int(fp_stats["open_total"]) == 4 and int(fp_stats["over_inc"]) == 0 and int(fp_stats["bad_signed_edge"]) == 1 and int(fp_stats["degen"]) == 0 and int(fp_stats["bad_winding"]) == 0:
+					eq_flip_caught += 1
+	_check(eq_flip_caught == 18,
+		"negative control flipped midpoint sliver [A,C,B]+[M,C,D] catches bad_signed_edge=1 on all 18 rotations/orders (%d/18)" % eq_flip_caught)
+
+	# PR 3604 regression (Codex sol Run 5): synthetic degree-6 pinch vertex with 6 directed edges at P=ZERO must
+	# separate every sibling sector into distinct welded (hi, lo) slots with zero n>2 over-incident lip edges.
+	var p6_ent := BREACH.Ent.new()
+	p6_ent.R = 1.0
+	p6_ent.th = 0.125
+	p6_ent.v2 = 0
+	var p6_pt := BREACH.Part.new()
+	var p6_edges: Array[Dictionary] = []
+	for p6_i: int in [-3, -2, -1, 1, 2, 3]:
+		var remote := Vector3((2.0 / 11.0) * (float(p6_i) * PI - 1.7 * sin(0.3)), 0.0, 0.00003 * float(p6_i * p6_i))
+		var ea: Vector3 = remote if p6_i < 0 else Vector3.ZERO
+		var eb: Vector3 = Vector3.ZERO if p6_i < 0 else remote
+		var mid := (ea + eb) * 0.5
+		p6_edges.append({
+			"own": 0, "a": ea, "b": eb, "na": Vector3.UP, "nb": Vector3.UP,
+			"kc": mid + Vector3(0.0, 0.0, 0.1),
+		})
+	BREACH._emit_sunward_rim(p6_edges, [p6_ent], [p6_pt])
+	var p6_stats := _rim_edge_incidence({"parts": [p6_pt], "surfs": []}, 0.00001)
+	_check(int(p6_stats["lip_tris"]) == 36
+		and int(p6_stats["over_inc"]) == 0
+		and int(p6_stats["inc_two"]) == 39
+		and int(p6_stats["bad_signed_edge"]) == 0
+		and int(p6_stats["bad_winding"]) == 0
+		and int(p6_stats["degen"]) == 0
+		and int(p6_stats["non_finite"]) == 0,
+		"Sunward degree-6 pinch separates all 3 sibling sectors cleanly with zero over-incidence (tris=%d over_inc=%d inc2=%d bad_signed=%d bad_w=%d degen=%d)" % [
+			int(p6_stats["lip_tris"]), int(p6_stats["over_inc"]), int(p6_stats["inc_two"]),
+			int(p6_stats["bad_signed_edge"]), int(p6_stats["bad_winding"]), int(p6_stats["degen"])])
+	print("DEATH_INTERIORS sunward_deg6_pinch lip_tris=%d over_inc=%d inc2=%d bad_signed=%d bad_w=%d degen=%d" % [
+		int(p6_stats["lip_tris"]), int(p6_stats["over_inc"]), int(p6_stats["inc_two"]),
+		int(p6_stats["bad_signed_edge"]), int(p6_stats["bad_winding"]), int(p6_stats["degen"])])
+
+	# PR 3604 regression (Codex sol Run 6): pre-occupy all 24 tangent-plane search slots (rings 1..6 x 4 cardinal
+	# directions at 4*0.00001) around a degree-4 pinch at Vector3.ZERO so separation must walk past ring 6 with
+	# zero over-incident lip edges.
+	var pc_pt := BREACH.Part.new()
+	var pc_edges: Array[Dictionary] = []
+	var pc_zero_mid_x: float = (1.0 / 11.0) * (4.0 * PI - 1.7 * sin(0.3))
+	var pc_dirs: Array[Vector3] = [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
+	for ring_i: int in range(1, 7):
+		var rad: float = float(ring_i) * 4.0 * 0.00001
+		for d_vec: Vector3 in pc_dirs:
+			var ba: Vector3 = d_vec * rad
+			var bb := Vector3(2.0 * pc_zero_mid_x - ba.x, 0.0, ba.z)
+			var bmid := (ba + bb) * 0.5
+			pc_edges.append({
+				"own": 0, "a": ba, "b": bb, "na": Vector3.UP, "nb": Vector3.UP,
+				"kc": bmid + Vector3(0.0, 0.0, 0.1),
+			})
+	for pc_i: int in [-2, -1, 1, 2]:
+		var premote := Vector3((2.0 / 11.0) * (float(pc_i) * PI - 1.7 * sin(0.3)), 0.0, 0.0)
+		var pa: Vector3 = premote if pc_i < 0 else Vector3.ZERO
+		var pb: Vector3 = Vector3.ZERO if pc_i < 0 else premote
+		var pmid := (pa + pb) * 0.5
+		pc_edges.append({
+			"own": 0, "a": pa, "b": pb, "na": Vector3.UP, "nb": Vector3.UP,
+			"kc": pmid + Vector3(0.0, 0.0, 0.1),
+		})
+	BREACH._emit_sunward_rim(pc_edges, [p6_ent], [pc_pt])
+	var pc_stats := _rim_edge_incidence({"parts": [pc_pt], "surfs": []}, 0.00001)
+	_check(int(pc_stats["lip_tris"]) == 28 * 6
+		and int(pc_stats["over_inc"]) == 0
+		and int(pc_stats["over_inc_join"]) == 0
+		and int(pc_stats["inc_two"]) == 146
+		and int(pc_stats["bad_signed_edge"]) == 0
+		and int(pc_stats["bad_winding"]) == 0
+		and int(pc_stats["degen"]) == 0
+		and int(pc_stats["non_finite"]) == 0,
+		"Sunward 24-occupied-slot crowded pinch walks past ring 6 with zero over-incidence (tris=%d over_inc=%d over_join=%d inc2=%d bad_signed=%d bad_w=%d degen=%d)" % [
+			int(pc_stats["lip_tris"]), int(pc_stats["over_inc"]), int(pc_stats["over_inc_join"]),
+			int(pc_stats["inc_two"]), int(pc_stats["bad_signed_edge"]),
+			int(pc_stats["bad_winding"]), int(pc_stats["degen"])])
+	print("DEATH_INTERIORS sunward_crowded_pinch lip_tris=%d over_inc=%d over_join=%d inc2=%d bad_signed=%d bad_w=%d degen=%d" % [
+		int(pc_stats["lip_tris"]), int(pc_stats["over_inc"]), int(pc_stats["over_inc_join"]),
+		int(pc_stats["inc_two"]), int(pc_stats["bad_signed_edge"]),
+		int(pc_stats["bad_winding"]), int(pc_stats["degen"])])
+
+	var crease_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 1.8), Vector3(0.0, 0.8, 0.6).normalized(), 0.55, 7.0, "voidsworn")
+	var crease_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
+		"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
+		"ents": [crease_hole], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+	var crease_stats := _rim_edge_incidence(crease_out, 0.00001)
+	var crease_rim_edges: int = int(crease_stats["open_outer"])
+	var crease_miters: int = int(crease_stats["lip_tris"]) - crease_rim_edges * 6
+	_check(crease_miters > 0
+		and int(crease_stats["open_outer"]) == crease_rim_edges
+		and int(crease_stats["open_inner"]) == crease_rim_edges
+		and int(crease_stats["open_non_boundary"]) == crease_miters
+		and int(crease_stats["open_miter_base"]) == crease_miters
+		and int(crease_stats["open_bevel"]) == 0
+		and int(crease_stats["open_non_skin_inner"]) == 0
+		and int(crease_stats["odd_inner_verts"]) == 0
+		and int(crease_stats["bad_winding"]) == 0
+		and int(crease_stats["over_inc"]) == 0
+		and int(crease_stats["over_inc_join"]) == 0
+		and int(crease_stats["skin_over_inc"]) == 0
+		and int(crease_stats["bad_signed_edge"]) == 0
+		and int(crease_stats["bad_skin_join_winding"]) == 0
+		and int(crease_stats["skin_bad_internal"]) == 0
+		and int(crease_stats["miter_repaired_ok"]) == crease_miters * 2
+		and int(crease_stats["degen"]) == 0
+		and int(crease_stats["non_finite"]) == 0,
+		"Sunward crease-crossing breach closes every bevel and inner-skin join with exact 2-face opposite winding (tris=%d rim=%d miters=%d miter_ok=%d/%d miter_base=%d/%d open_bevel=%d open_nb=%d non_skin=%d odd_in=%d bad_w=%d over_inc=%d over_join=%d skin_over=%d bad_signed=%d bad_join=%d skin_int=%d inner=%d/%d degen=%d)" % [
+			int(crease_stats["lip_tris"]), crease_rim_edges, crease_miters,
+			int(crease_stats["miter_repaired_ok"]), crease_miters * 2,
+			int(crease_stats["open_miter_base"]), crease_miters,
+			int(crease_stats["open_bevel"]), int(crease_stats["open_non_boundary"]),
+			int(crease_stats["open_non_skin_inner"]), int(crease_stats["odd_inner_verts"]),
+			int(crease_stats["bad_winding"]), int(crease_stats["over_inc"]),
+			int(crease_stats["over_inc_join"]), int(crease_stats["skin_over_inc"]),
+			int(crease_stats["bad_signed_edge"]), int(crease_stats["bad_skin_join_winding"]),
+			int(crease_stats["skin_bad_internal"]), int(crease_stats["open_inner"]), crease_rim_edges,
+			int(crease_stats["degen"])])
+	print("DEATH_INTERIORS sunward_crease_weld lip_tris=%d rim_edges=%d miters=%d miter_ok=%d open_total=%d open_outer=%d open_inner=%d open_non_boundary=%d open_miter_base=%d open_bevel=%d odd_inner_verts=%d over_inc=%d over_join=%d inc2=%d bad_signed=%d bad_skin_join=%d skin_int=%d" % [
+		int(crease_stats["lip_tris"]), crease_rim_edges, crease_miters, int(crease_stats["miter_repaired_ok"]),
+		int(crease_stats["open_total"]), int(crease_stats["open_outer"]), int(crease_stats["open_inner"]),
+		int(crease_stats["open_non_boundary"]), int(crease_stats["open_miter_base"]),
+		int(crease_stats["open_bevel"]), int(crease_stats["odd_inner_verts"]),
+		int(crease_stats["over_inc"]), int(crease_stats["over_inc_join"]), int(crease_stats["inc_two"]),
+		int(crease_stats["bad_signed_edge"]), int(crease_stats["bad_skin_join_winding"]),
+		int(crease_stats["skin_bad_internal"])])
+
+	# PR 3604 regression (Codex sol Run 4): verify wk_cross_joint (multi-surface V2 fixture) at 0.00001 weld
+	# has zero over-incident lip edges, zero bad internal signed edges, and zero same-direction skin joins.
+	var wk_world := Node3D.new()
+	root.add_child(wk_world)
+	var wk_fx := FX.new()
+	wk_world.add_child(wk_fx)
+	wk_fx.manual = true
+	wk_fx.setup({"quality": "high", "shake": 0.0, "reduce_flashing": false, "seed": 35502126})
+	var wk_doc := GLTFDocument.new()
+	var wk_state := GLTFState.new()
+	var wk_raw := FileAccess.get_file_as_bytes(V2_FIXTURE)
+	var wk_bytes := wk_raw.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	var wk_err := wk_doc.append_from_buffer(wk_bytes, V2_FIXTURE.get_base_dir(), wk_state)
+	var wk_scene := wk_doc.generate_scene(wk_state) as Node3D if wk_err == OK else null
+	_check(wk_scene != null, "wk_cross_joint V2 fixture loads for Sunward rim join winding check")
+	if wk_scene != null:
+		HULL.separate_imported_rooms(wk_scene)
+		var wk_holder := ROOT.hold(wk_world, wk_scene, 20.0)
+		wk_fx.add_ship("wk_cross_joint_rim", wk_holder, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+		var wk_s = wk_fx.ship("wk_cross_joint_rim")
+		for _wi in 2:
+			wk_fx.step(1.0 / 60.0)
+		var wk_j0: Dictionary = wk_s.hull.seams[0]
+		var wk_p: Vector3 = wk_j0["at"]
+		wk_p.z += wk_s.hull.W * 0.25
+		wk_p.x = DEATH._break_x(wk_j0, wk_p.z)
+		var wk_hit: Dictionary = wk_s.hull.ray(wk_p + Vector3.UP * 30.0, Vector3.DOWN)
+		var wk_orig := BREACH.gather(wk_s)
+		var wk_hole := BREACH.place_hole(wk_s.hull, wk_hit["p"], wk_hit["n"], wk_s.hull.L * 0.09, wk_fx.now + 1.0, "voidsworn")
+		var wk_out := BREACH.compute({
+			"surfs": wk_orig, "ents": [wk_hole], "q": wk_s.hull.L * 2e-4, "cell": wk_s.hull.L / 16.0,
+			"ovl": wk_s.hull.L * 0.0006, "hull": wk_s.hull, "organic": false, "wound_kind": 0, "flat": false, "mesh_on_worker": false
+		})
+		var wk_stats := _rim_edge_incidence(wk_out, 0.00001, wk_orig)
+		var wk_rim_edges: int = int(wk_stats["lip_tris"]) / 6
+		_check(int(wk_stats["lip_tris"]) > 0
+			and int(wk_stats["open_outer"]) == wk_rim_edges
+			and int(wk_stats["open_inner"]) == wk_rim_edges
+			and int(wk_stats["open_non_boundary"]) == 0
+			and int(wk_stats["open_bevel"]) == 0
+			and int(wk_stats["over_inc"]) == 0
+			and int(wk_stats["over_inc_join"]) == 0
+			and int(wk_stats["skin_over_inc"]) == 0
+			and int(wk_stats["bad_signed_edge"]) == 0
+			and int(wk_stats["bad_skin_join_winding"]) == 0
+			and int(wk_stats["skin_bad_internal"]) == 0
+			and int(wk_stats["bad_winding"]) == 0
+			and int(wk_stats["degen"]) == 0
+			and int(wk_stats["non_finite"]) == 0,
+			"Sunward wk_cross_joint breach has exact 2-face opposite joins across lip, outer hull, and inner skin (tris=%d outer=%d/%d inner=%d/%d open_nb=%d open_bevel=%d over_inc=%d over_join=%d skin_over=%d inc2=%d bad_signed=%d bad_outer_join=%d bad_inner_join=%d skin_int=%d bad_w=%d degen=%d)" % [
+				int(wk_stats["lip_tris"]), int(wk_stats["open_outer"]), wk_rim_edges,
+				int(wk_stats["open_inner"]), wk_rim_edges, int(wk_stats["open_non_boundary"]),
+				int(wk_stats["open_bevel"]), int(wk_stats["over_inc"]), int(wk_stats["over_inc_join"]),
+				int(wk_stats["skin_over_inc"]), int(wk_stats["inc_two"]),
+				int(wk_stats["bad_signed_edge"]), int(wk_stats["bad_outer_join_winding"]),
+				int(wk_stats["bad_inner_join_winding"]), int(wk_stats["skin_bad_internal"]),
+				int(wk_stats["bad_winding"]), int(wk_stats["degen"])])
+		print("DEATH_INTERIORS sunward_wk_cross_joint_weld lip_tris=%d open_outer=%d open_inner=%d open_non_boundary=%d open_bevel=%d over_inc=%d over_join=%d inc2=%d bad_signed=%d bad_outer_join=%d bad_inner_join=%d bad_skin_join=%d skin_int=%d" % [
+			int(wk_stats["lip_tris"]), int(wk_stats["open_outer"]), int(wk_stats["open_inner"]),
+			int(wk_stats["open_non_boundary"]), int(wk_stats["open_bevel"]), int(wk_stats["over_inc"]),
+			int(wk_stats["over_inc_join"]), int(wk_stats["inc_two"]), int(wk_stats["bad_signed_edge"]),
+			int(wk_stats["bad_outer_join_winding"]), int(wk_stats["bad_inner_join_winding"]),
+			int(wk_stats["bad_skin_join_winding"]), int(wk_stats["skin_bad_internal"])])
+	wk_fx.release(true)
+	root.remove_child(wk_world)
+	wk_world.free()
+
+	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 128, "deathless": 176, "chorus": 156}
+	for fac: String in other_expected:
+		var oh := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, fac)
+		var o_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
+			"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
+			"ents": [oh], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+		var o_stats := _rim_edge_incidence(o_out, 0.00001)
+		_check(oh.v2 != 0 and int(o_stats["lip_tris"]) == int(other_expected[fac]),
+			"non-Sunward faction %s keeps untouched breach rim geometry (v2=%d lip_tris=%d expected=%d)" % [
+				fac, oh.v2, int(o_stats["lip_tris"]), int(other_expected[fac])])
+	root.remove_child(sroot)
+	sroot.free()
+
+
+static func _rim_vkey(p: Vector3, weld: float) -> Vector3i:
+	return Vector3i(roundi(p.x / weld), roundi(p.y / weld), roundi(p.z / weld))
+
+
+static func _rim_cell(p: Vector3, cell: float) -> Vector3i:
+	return Vector3i(floori(p.x / cell), floori(p.y / cell), floori(p.z / cell))
+
+
+static func _rim_vec3_cmp(a: Vector3, b: Vector3) -> int:
+	if a.x != b.x:
+		return -1 if a.x < b.x else 1
+	if a.y != b.y:
+		return -1 if a.y < b.y else 1
+	if a.z != b.z:
+		return -1 if a.z < b.z else 1
+	return 0
+
+
+static func _rim_gk_cmp(a: Array, b: Array) -> int:
+	for i: int in 3:
+		var c: int = _rim_vec3_cmp(a[i], b[i])
+		if c != 0:
+			return c
+	return 0
+
+
+static func _rim_dist2(a: Vector3, b: Vector3) -> float:
+	var dx: float = float(a.x) - float(b.x)
+	var dy: float = float(a.y) - float(b.y)
+	var dz: float = float(a.z) - float(b.z)
+	return dx * dx + dy * dy + dz * dz
+
+
+static func _rim_edge_out_dir(c_lo: Vector3, c_hi: Vector3, opp: Vector3) -> Vector3:
+	# Pure geometric outward half-edge normal in the triangle plane from canonical endpoints (c_lo, c_hi) and
+	# opposite vertex opp: invariant under edge reversal, cyclic vertex rotation, and triangle winding.
+	var ex: float = float(c_hi.x) - float(c_lo.x)
+	var ey: float = float(c_hi.y) - float(c_lo.y)
+	var ez: float = float(c_hi.z) - float(c_lo.z)
+	var el2: float = ex * ex + ey * ey + ez * ez
+	if el2 <= 1e-24:
+		return Vector3.ZERO
+	var inv_el: float = 1.0 / sqrt(el2)
+	ex *= inv_el
+	ey *= inv_el
+	ez *= inv_el
+	var ox: float = float(opp.x) - float(c_lo.x)
+	var oy: float = float(opp.y) - float(c_lo.y)
+	var oz: float = float(opp.z) - float(c_lo.z)
+	var proj: float = ox * ex + oy * ey + oz * ez
+	var ix: float = ox - ex * proj
+	var iy: float = oy - ey * proj
+	var iz: float = oz - ez * proj
+	var il2: float = ix * ix + iy * iy + iz * iz
+	if il2 <= 1e-24:
+		return Vector3.ZERO
+	var inv_il: float = -1.0 / sqrt(il2)
+	return Vector3(ix * inv_il, iy * inv_il, iz * inv_il)
+
+
+static func _rim_add_adj_edge(eid: int, fid: int, kind: int, pa: Vector3, pb: Vector3, opp: Vector3, ka: Vector3i, kb: Vector3i, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> Array:
+	var pa_first: bool = _rim_vec3_cmp(pa, pb) <= 0
+	var c_lo: Vector3 = pa if pa_first else pb
+	var c_hi: Vector3 = pb if pa_first else pa
+	var out_dir: Vector3 = _rim_edge_out_dir(c_lo, c_hi, opp)
+	var geom_key: Array = [c_lo, c_hi, opp]
+	var rec: Array = [eid, fid, kind, pa, pb, ka, kb, out_dir, geom_key]
+	var ca := _rim_cell(pa, cell)
+	if not adj_out.has(ca):
+		adj_out[ca] = [rec]
+	else:
+		(adj_out[ca] as Array).append(rec)
+	var cb := _rim_cell(pb, cell)
+	if not adj_in.has(cb):
+		adj_in[cb] = [rec]
+	else:
+		(adj_in[cb] as Array).append(rec)
+	return rec
+
+
+static func _rim_edge_match(u: Vector3, v: Vector3, ku: Vector3i, kv: Vector3i, p: Vector3, q: Vector3, kp: Vector3i, kq: Vector3i, w2: float) -> Array:
+	var d_pu: float = _rim_dist2(p, u)
+	var d_qv: float = _rim_dist2(q, v)
+	var d_qu: float = _rim_dist2(q, u)
+	var d_pv: float = _rim_dist2(p, v)
+	var m_fwd: bool = (kp == ku or d_pu <= w2) and (kq == kv or d_qv <= w2)
+	var m_rev: bool = (kq == ku or d_qu <= w2) and (kp == kv or d_pv <= w2)
+	if not m_fwd and not m_rev:
+		return [0, 0.0]
+	if m_fwd and not m_rev:
+		return [1, d_pu + d_qv]
+	if m_rev and not m_fwd:
+		return [-1, d_qu + d_pv]
+	var d_fwd: float = d_pu + d_qv
+	var d_rev: float = d_qu + d_pv
+	if d_fwd <= d_rev:
+		return [1, d_fwd]
+	return [-1, d_rev]
+
+
+static func _rim_collect_pairs(rec: Array, same_group: bool, w2: float, cell: float, adj_out: Dictionary, adj_in: Dictionary, seen_pair: Dictionary, exact_pairs: Array, near_pairs: Array) -> void:
+	var eid: int = rec[0]
+	var fid: int = rec[1]
+	var u: Vector3 = rec[3]
+	var v: Vector3 = rec[4]
+	var ku: Vector3i = rec[5]
+	var kv: Vector3i = rec[6]
+	var out_a: Vector3 = rec[7]
+	var gk_a: Array = rec[8]
+	var inv_w2: float = 1.0 / maxf(w2, 1e-30)
+	var cu0 := _rim_cell(u, cell)
+	for dx: int in [-1, 0, 1]:
+		for dy: int in [-1, 0, 1]:
+			for dz: int in [-1, 0, 1]:
+				var cu: Vector3i = cu0 + Vector3i(dx, dy, dz)
+				if adj_out.has(cu):
+					var out_list: Array = adj_out[cu]
+					for cand: Array in out_list:
+						var ceid: int = cand[0]
+						if (same_group and ceid <= eid) or int(cand[1]) == fid or seen_pair.has(ceid):
+							continue
+						var m: Array = _rim_edge_match(u, v, ku, kv, cand[3], cand[4], cand[5], cand[6], w2)
+						var rel: int = m[0]
+						if rel != 0:
+							seen_pair[ceid] = true
+							var cost: float = m[1]
+							if cost == 0.0:
+								exact_pairs.append([eid, ceid, rel])
+							else:
+								var cost_q: int = roundi(cost * inv_w2 * 1e13)
+								var dot_q: int = roundi(out_a.dot(cand[7] as Vector3) * 1e8)
+								var gk_b: Array = cand[8]
+								var pair_gk: Array = [gk_a, gk_b] if _rim_gk_cmp(gk_a, gk_b) <= 0 else [gk_b, gk_a]
+								near_pairs.append([cost_q, dot_q, pair_gk, mini(eid, ceid), maxi(eid, ceid), rel])
+				if adj_in.has(cu):
+					var in_list: Array = adj_in[cu]
+					for cand: Array in in_list:
+						var ceid: int = cand[0]
+						if (same_group and ceid <= eid) or int(cand[1]) == fid or seen_pair.has(ceid):
+							continue
+						var m: Array = _rim_edge_match(u, v, ku, kv, cand[3], cand[4], cand[5], cand[6], w2)
+						var rel: int = m[0]
+						if rel != 0:
+							seen_pair[ceid] = true
+							var cost: float = m[1]
+							if cost == 0.0:
+								exact_pairs.append([eid, ceid, rel])
+							else:
+								var cost_q: int = roundi(cost * inv_w2 * 1e13)
+								var dot_q: int = roundi(out_a.dot(cand[7] as Vector3) * 1e8)
+								var gk_b: Array = cand[8]
+								var pair_gk: Array = [gk_a, gk_b] if _rim_gk_cmp(gk_a, gk_b) <= 0 else [gk_b, gk_a]
+								near_pairs.append([cost_q, dot_q, pair_gk, mini(eid, ceid), maxi(eid, ceid), rel])
+
+
+static func _rim_pair_less(a: Array, b: Array) -> bool:
+	var ca: int = a[0]
+	var cb: int = b[0]
+	if ca != cb:
+		return ca < cb
+	var da: int = a[1]
+	var db: int = b[1]
+	if da != db:
+		return da < db
+	var ga: Array = a[2]
+	var gb: Array = b[2]
+	var c0: int = _rim_gk_cmp(ga[0], gb[0])
+	if c0 != 0:
+		return c0 < 0
+	var c1: int = _rim_gk_cmp(ga[1], gb[1])
+	if c1 != 0:
+		return c1 < 0
+	if int(a[3]) != int(b[3]):
+		return int(a[3]) < int(b[3])
+	return int(a[4]) < int(b[4])
+
+
+static func _rim_try_union(eid1: int, eid2: int, rel: int, parent: PackedInt32Array, dir_to_root: PackedInt32Array, edge_fid: PackedInt32Array, comp_members: Dictionary, comp_fids: Dictionary) -> void:
+	# Merge two welded seam components only if their face-ID sets are completely disjoint, preventing any
+	# single face from contributing two of its own edges to the same seam across any multi-hop chain.
+	var r1: int = parent[eid1]
+	var r2: int = parent[eid2]
+	if r1 == r2:
+		return
+	if not comp_members.has(r1):
+		comp_members[r1] = [r1]
+		comp_fids[r1] = {edge_fid[r1]: true}
+	if not comp_members.has(r2):
+		comp_members[r2] = [r2]
+		comp_fids[r2] = {edge_fid[r2]: true}
+	var f1: Dictionary = comp_fids[r1]
+	var f2: Dictionary = comp_fids[r2]
+	var small_f: Dictionary = f1 if f1.size() <= f2.size() else f2
+	var big_f: Dictionary = f2 if f1.size() <= f2.size() else f1
+	for fid_key in small_f:
+		if big_f.has(fid_key):
+			return
+	var m1: Array = comp_members[r1]
+	var m2: Array = comp_members[r2]
+	if m1.size() < m2.size():
+		var tr: int = r1
+		r1 = r2
+		r2 = tr
+		var te: int = eid1
+		eid1 = eid2
+		eid2 = te
+		var tm: Array = m1
+		m1 = m2
+		m2 = tm
+		var tf: Dictionary = f1
+		f1 = f2
+		f2 = tf
+	var flip: int = dir_to_root[eid1] * rel * dir_to_root[eid2]
+	for meid: int in m2:
+		parent[meid] = r1
+		dir_to_root[meid] = dir_to_root[meid] * flip
+		m1.append(meid)
+	for fid_key in f2:
+		f1[fid_key] = true
+	comp_members.erase(r2)
+	comp_fids.erase(r2)
+
+
+static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array = []) -> Dictionary:
+	const KIND_OUTER := 0
+	const KIND_SKIN := 1
+	const KIND_LIP := 2
+	var pt: BREACH.Part = out["parts"][0]
+	var out_surfs: Array = out["surfs"]
+	var cell: float = weld * 1.001
+	var w2: float = weld * weld
+	var next_fid := 0
+	var next_eid := 0
+	var all_edges: Array = []
+	var edge_fid := PackedInt32Array()
+	var outer_adj_out := {}
+	var outer_adj_in := {}
+	var outer_verts := {}
+	for si: int in out_surfs.size():
+		if out_surfs[si] == null:
+			continue
+		var hull_arr: Array = out_surfs[si]
+		var hull_v: PackedVector3Array = hull_arr[Mesh.ARRAY_VERTEX]
+		if not orig_surfs.is_empty():
+			var xf: Transform3D = (orig_surfs[si] as Dictionary)["xf"]
+			hull_v = xf * hull_v
+		var hull_i: PackedInt32Array = hull_arr[Mesh.ARRAY_INDEX]
+		for t: int in range(0, hull_i.size(), 3):
+			var i0: int = hull_i[t]
+			var i1: int = hull_i[t + 1]
+			var i2: int = hull_i[t + 2]
+			if i0 == i1 or i1 == i2 or i2 == i0:
+				continue
+			var fid: int = next_fid
+			next_fid += 1
+			var p0: Vector3 = hull_v[i0]
+			var p1: Vector3 = hull_v[i1]
+			var p2: Vector3 = hull_v[i2]
+			var k0 := _rim_vkey(p0, weld)
+			var k1 := _rim_vkey(p1, weld)
+			var k2 := _rim_vkey(p2, weld)
+			outer_verts[k0] = true
+			outer_verts[k1] = true
+			outer_verts[k2] = true
+			var tri_p: Array[Vector3] = [p0, p1, p2]
+			var tri_k: Array[Vector3i] = [k0, k1, k2]
+			for e3: int in 3:
+				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_OUTER, tri_p[e3], tri_p[(e3 + 1) % 3], tri_p[(e3 + 2) % 3], tri_k[e3], tri_k[(e3 + 1) % 3], cell, outer_adj_out, outer_adj_in)
+				all_edges.append(rec)
+				edge_fid.append(fid)
+				next_eid += 1
+	var skin_adj_out := {}
+	var skin_adj_in := {}
+	var skin_edges: Array = []
+	var skin_verts := {}
+	var bevel_verts := {}
+	var lip_adj_out := {}
+	var lip_adj_in := {}
+	var lip_edges: Array = []
+	var lip_tri_keys: Array = []
+	var lip_tri_eids: Array = []
+	var lip_tris := 0
+	var degen := 0
+	var non_finite := 0
+	var bad_winding := 0
+	for t: int in range(0, pt.pos.size(), 3):
+		var c: Color = pt.col[t]
+		var a: Vector3 = pt.pos[t]
+		var b: Vector3 = pt.pos[t + 1]
+		var d: Vector3 = pt.pos[t + 2]
+		if c.r > 0.2 and c.r < 0.3:
+			var fid: int = next_fid
+			next_fid += 1
+			var ka := _rim_vkey(a, weld)
+			var kb := _rim_vkey(b, weld)
+			var kd := _rim_vkey(d, weld)
+			skin_verts[ka] = true
+			skin_verts[kb] = true
+			skin_verts[kd] = true
+			var s_pts: Array[Vector3] = [a, b, d]
+			var s_ks: Array[Vector3i] = [ka, kb, kd]
+			for e3: int in 3:
+				var rec: Array = _rim_add_adj_edge(next_eid, fid, KIND_SKIN, s_pts[e3], s_pts[(e3 + 1) % 3], s_pts[(e3 + 2) % 3], s_ks[e3], s_ks[(e3 + 1) % 3], cell, skin_adj_out, skin_adj_in)
+				all_edges.append(rec)
+				edge_fid.append(fid)
+				skin_edges.append(rec)
+				next_eid += 1
+		elif c.r > 0.95:
+			lip_tris += 1
+			var fid: int = next_fid
+			next_fid += 1
+			if not a.is_finite() or not b.is_finite() or not d.is_finite():
+				non_finite += 1
+			var gn: Vector3 = (d - a).cross(b - a)
+			if gn.length_squared() < 1e-12:
+				degen += 1
+			elif gn.dot(pt.nrm[t]) <= 0.0:
+				bad_winding += 1
+			var ka := _rim_vkey(a, weld)
+			var kb := _rim_vkey(b, weld)
+			var kd := _rim_vkey(d, weld)
+			if c.g >= 0.55:
+				bevel_verts[ka] = true
+				bevel_verts[kb] = true
+				bevel_verts[kd] = true
+			lip_tri_keys.append([ka, kb, kd])
+			var tri_pts: Array[Vector3] = [a, b, d]
+			var tri_ks: Array[Vector3i] = [ka, kb, kd]
+			var tri_eids: Array[int] = [0, 0, 0]
+			for e3: int in 3:
+				var eid: int = next_eid
+				next_eid += 1
+				var rec: Array = _rim_add_adj_edge(eid, fid, KIND_LIP, tri_pts[e3], tri_pts[(e3 + 1) % 3], tri_pts[(e3 + 2) % 3], tri_ks[e3], tri_ks[(e3 + 1) % 3], cell, lip_adj_out, lip_adj_in)
+				all_edges.append(rec)
+				edge_fid.append(fid)
+				lip_edges.append(rec)
+				tri_eids[e3] = eid
+			lip_tri_eids.append(tri_eids)
+	var exact_pairs: Array = []
+	var near_pairs: Array = []
+	for lrec: Array in lip_edges:
+		var seen_pair := {}
+		_rim_collect_pairs(lrec, true, w2, cell, lip_adj_out, lip_adj_in, seen_pair, exact_pairs, near_pairs)
+		_rim_collect_pairs(lrec, false, w2, cell, outer_adj_out, outer_adj_in, seen_pair, exact_pairs, near_pairs)
+		_rim_collect_pairs(lrec, false, w2, cell, skin_adj_out, skin_adj_in, seen_pair, exact_pairs, near_pairs)
+	for srec: Array in skin_edges:
+		var seen_pair := {}
+		_rim_collect_pairs(srec, true, w2, cell, skin_adj_out, skin_adj_in, seen_pair, exact_pairs, near_pairs)
+	if near_pairs.size() > 1:
+		near_pairs.sort_custom(_rim_pair_less)
+	var parent := PackedInt32Array()
+	var dir_to_root := PackedInt32Array()
+	parent.resize(next_eid)
+	dir_to_root.resize(next_eid)
+	for ei: int in next_eid:
+		parent[ei] = ei
+		dir_to_root[ei] = 1
+	var comp_members := {}
+	var comp_fids := {}
+	for ep: Array in exact_pairs:
+		_rim_try_union(int(ep[0]), int(ep[1]), int(ep[2]), parent, dir_to_root, edge_fid, comp_members, comp_fids)
+	for np: Array in near_pairs:
+		_rim_try_union(int(np[3]), int(np[4]), int(np[5]), parent, dir_to_root, edge_fid, comp_members, comp_fids)
+	var open_total := 0
+	var open_outer := 0
+	var open_inner := 0
+	var open_non_boundary := 0
+	var open_bevel := 0
+	var open_miter_base := 0
+	var open_non_skin_inner := 0
+	var open_outer_keys := {}
+	var open_inner_keys := {}
+	var open_unmatched_keys: Array = []
+	var inner_deg := {}
+	var over_inc := 0
+	var over_inc_join := 0
+	var skin_over_inc := 0
+	var inc_two := 0
+	var bad_signed_edge := 0
+	var bad_outer_join_winding := 0
+	var bad_inner_join_winding := 0
+	var skin_bad_internal := 0
+	var sample_inc2_pts: Array = []
+	var lip_eid_counts := {}
+	var visited_roots := {}
+	for group_edges: Array in [lip_edges, skin_edges]:
+		for grecord: Array in group_edges:
+			var r: int = parent[int(grecord[0])]
+			if visited_roots.has(r):
+				continue
+			visited_roots[r] = true
+			var members: Array = comp_members.get(r, [r])
+			var lf := 0
+			var lr := 0
+			var of := 0
+			var orv := 0
+			var sf := 0
+			var srv := 0
+			var lip_seed: Array = []
+			for meid: int in members:
+				var mrec: Array = all_edges[meid]
+				var mkind: int = mrec[2]
+				var mdir: int = dir_to_root[meid]
+				if mkind == KIND_LIP:
+					if lip_seed.is_empty():
+						lip_seed = mrec
+					if mdir > 0:
+						lf += 1
+					else:
+						lr += 1
+				elif mkind == KIND_OUTER:
+					if mdir > 0:
+						of += 1
+					else:
+						orv += 1
+				else:
+					if mdir > 0:
+						sf += 1
+					else:
+						srv += 1
+			var s_tot: int = sf + srv
+			if s_tot > 2:
+				skin_over_inc += 1
+			elif s_tot == 2 and (sf != 1 or srv != 1):
+				skin_bad_internal += 1
+			var n: int = lf + lr
+			if n == 0:
+				continue
+			var counts := [lf, lr]
+			for meid: int in members:
+				if int((all_edges[meid] as Array)[2]) == KIND_LIP:
+					lip_eid_counts[meid] = counts
+			var ka: Vector3i = lip_seed[5]
+			var kb: Vector3i = lip_seed[6]
+			var ek: Array = [ka, kb] if ka < kb else [kb, ka]
+			var o_tot: int = of + orv
+			var total_faces: int = n + o_tot + s_tot
+			if n > 2:
+				over_inc += 1
+			if total_faces > 2:
+				over_inc_join += 1
+			if n == 2:
+				inc_two += 1
+				if sample_inc2_pts.is_empty():
+					sample_inc2_pts = [lip_seed[3], lip_seed[4]]
+				if lf != 1 or lr != 1:
+					bad_signed_edge += 1
+			elif n == 1:
+				open_total += 1
+				var touches_bevel: bool = bevel_verts.has(ka) or bevel_verts.has(kb)
+				if touches_bevel:
+					open_bevel += 1
+				if o_tot > 0:
+					open_outer += 1
+					open_outer_keys[ek] = true
+					if lf + of != 1 or lr + orv != 1 or s_tot != 0:
+						bad_outer_join_winding += 1
+				else:
+					inner_deg[ka] = int(inner_deg.get(ka, 0)) + 1
+					inner_deg[kb] = int(inner_deg.get(kb, 0)) + 1
+					if s_tot > 0:
+						open_inner += 1
+						open_inner_keys[ek] = true
+						if lf + sf != 1 or lr + srv != 1:
+							bad_inner_join_winding += 1
+					else:
+						open_non_boundary += 1
+						open_unmatched_keys.append(ek)
+	var miter_repaired_ok := 0
+	var miter_base_keys := {}
+	var base_strip_tris: int = open_outer * 6
+	for ti: int in range(base_strip_tris, lip_tri_keys.size()):
+		var ks: Array = lip_tri_keys[ti]
+		var eids: Array = lip_tri_eids[ti]
+		for e: int in 3:
+			var u: Vector3i = ks[e]
+			var v: Vector3i = ks[(e + 1) % 3]
+			var ek: Array = [u, v] if u < v else [v, u]
+			if bevel_verts.has(u) or bevel_verts.has(v):
+				var mc: Array = lip_eid_counts[int(eids[e])]
+				if int(mc[0]) == 1 and int(mc[1]) == 1:
+					miter_repaired_ok += 1
+			elif skin_verts.has(u) and skin_verts.has(v) and not outer_verts.has(u) and not outer_verts.has(v):
+				miter_base_keys[ek] = true
+	for ek in open_unmatched_keys:
+		if miter_base_keys.has(ek):
+			open_miter_base += 1
+		else:
+			open_non_skin_inner += 1
+	var odd_inner_verts := 0
+	for vk in inner_deg:
+		if (int(inner_deg[vk]) & 1) == 1:
+			odd_inner_verts += 1
+	return {
+		"lip_tris": lip_tris,
+		"open_total": open_total,
+		"open_outer": open_outer,
+		"open_inner": open_inner,
+		"open_non_boundary": open_non_boundary,
+		"open_bevel": open_bevel,
+		"open_miter_base": open_miter_base,
+		"open_non_skin_inner": open_non_skin_inner,
+		"open_outer_keys": open_outer_keys,
+		"open_inner_keys": open_inner_keys,
+		"sample_inc2_pts": sample_inc2_pts,
+		"odd_inner_verts": odd_inner_verts,
+		"over_inc": over_inc,
+		"over_inc_join": over_inc_join,
+		"skin_over_inc": skin_over_inc,
+		"inc_two": inc_two,
+		"bad_signed_edge": bad_signed_edge,
+		"bad_outer_join_winding": bad_outer_join_winding,
+		"bad_inner_join_winding": bad_inner_join_winding,
+		"bad_skin_join_winding": bad_outer_join_winding + bad_inner_join_winding,
+		"skin_bad_internal": skin_bad_internal,
+		"miter_repaired_ok": miter_repaired_ok,
+		"degen": degen,
+		"non_finite": non_finite,
+		"bad_winding": bad_winding,
+	}
