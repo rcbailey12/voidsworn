@@ -253,7 +253,47 @@ func _run() -> void:
 	check(eat_txt.contains("THE BIO-FLEET HUNGERS.") and eat_txt.contains("bio-ship") and not eat_txt.to_lower().contains("swarm") and not eat_txt.to_lower().contains("brood"),
 		"Chorus eatCore modal uses bio-fleet and bio-ship")
 
-	# 4e. Non-Chorus control: Sunward Crusade still sees SHIPYARD & Leave shipyard
+	# 4e. Derelict retreat outcome chips (non-Chorus and Chorus, including 1280x1024 Larger)
+	var derelict_ev: Dictionary = {}
+	for ev_row in c.EVENTS:
+		if ev_row is Dictionary and str(ev_row.get("id", "")) == "derelict":
+			derelict_ev = ev_row
+			break
+	check(not derelict_ev.is_empty(), "campaign_tables.json includes 'derelict' event")
+	if not derelict_ev.is_empty():
+		for d_sz in [["1080p", Vector2i(1920, 1080), 1.0], ["1280x1024_larger", Vector2i(1280, 1024), 1.3]]:
+			root.size = d_sz[1]
+			UiScale.set_player(d_sz[2])
+			await settle()
+
+			c.META = c.defaultMeta()
+			c.META["admirals"]["vex"] = true
+			c.rng.rnd_seed(3649)
+			c.newRun("vex", "voidsworn")
+			c.show_event(c._event_for_faction(derelict_ev))
+			await settle()
+			_check_geometry(ui, "derelict_vs " + d_sz[0])
+			var d_vs_txt := _all_text(ui.modal_box)
+			check(d_vs_txt.contains("60%: REFIT +40 CREDITS") and d_vs_txt.contains("40%: +20 CREDITS") and d_vs_txt.contains("40%: 1 SHIP -25% HULL"),
+				d_sz[0] + ": non-Chorus derelict chips show +40, +20 credits payout, and 1 ship -25% hull warning")
+
+			c.META = c.defaultMeta()
+			c.META["admirals"]["matriarch"] = true
+			c.rng.rnd_seed(3649)
+			c.newRun("matriarch", "chorus")
+			c.show_event(c._event_for_faction(derelict_ev))
+			await settle()
+			_check_geometry(ui, "derelict_chorus " + d_sz[0])
+			var d_ch_txt := _all_text(ui.modal_box)
+			check(d_ch_txt.contains("60%: REFIT +40 BIOMASS") and d_ch_txt.contains("40%: +20 BIOMASS") and d_ch_txt.contains("40%: 1 BIO-SHIP -25% CARAPACE"),
+				d_sz[0] + ": Chorus derelict chips show +40, +20 biomass payout, and 1 bio-ship -25% carapace warning")
+			check(not d_ch_txt.to_lower().contains("credits") and not d_ch_txt.to_lower().contains("brood"),
+				d_sz[0] + ": Chorus derelict modal stays free of credits and brood")
+
+	# 4f. Non-Chorus control: Sunward Crusade still sees SHIPYARD & Leave shipyard
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	await settle()
 	c.META["admirals"]["vex"] = true
 	c.newRun("vex", "voidsworn")
 	c.modal_d = null

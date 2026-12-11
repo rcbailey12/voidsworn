@@ -3198,8 +3198,9 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	var cur := "biomass" if is_ch else "credits"
 	var r = o.get("r")
 	if r is String and r == "derelictBoard":
-		out.append(["60% Refit + 40 " + cur, VERD, VERD])
-		out.append(["40% Hull -25%", BLOOD, BLOOD])
+		out.append(["60%: Refit +40 " + cur, VERD, VERD])
+		out.append(["40%: 1 Bio-Ship -25% Carapace" if is_ch else "40%: 1 Ship -25% Hull", BLOOD, BLOOD])
+		out.append(["40%: +20 " + cur, VERD, VERD])
 		return out
 	if r is Dictionary:
 		if C.jt(r.get("cost")): out.append(["-" + C.numstr(r["cost"]) + " " + cur, EMBER, EMBER])
