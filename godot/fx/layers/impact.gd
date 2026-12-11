@@ -267,9 +267,9 @@ static func contact(fx, W, lk: String, _w: int, Tg, tg: Dictionary, T: float, _c
 	var torp := fam == "torp"
 	var wk: float = BOOK.size(fx, hd)
 	var st: int = fx.rng.state
-	# 1. the hot core on the plate: a sharp short burst of the baked impact gas under the flash, outlasting it a beat
-	if fam != "lance":
-		var s: float = (1.8 if torp else (1.1 if lk == "gauss" else 1.0)) * k * wk * 0.55
+	# 1. Stage 2 kinetic_impact already draws wpn_impact_kinetic_core on macro/gauss entry contact; skip duplicate "impact" alias.
+	if fam != "lance" and not (lk in ["macro", "gauss"]):
+		var s: float = (1.8 if torp else 1.0) * k * wk * 0.55
 		var cpx: float = (22.0 if torp else 12.0) * float(tg.get("tk", 1.0))
 		var origin := p + n * LIFT * k
 		_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg)

@@ -1,15 +1,33 @@
 extends SceneTree
 # Issue 3563 / Issue 3569 (Combat VFX Stage 2): verify all 7 signed-off RTX 5080 Cycles
-# flipbook atlases and manifest exist, load cleanly as 2048x2048 Texture2D resources with
-# non-empty fills, warm up with zero late shaders, wire into all 7 live combat playback
-# paths with the intended blend modes (alpha volumetric vs additive HDR) and normal maps,
-# and tear down cleanly with clear_static().
+# flipbook atlases and manifest exist with exact R3/R4 source commits, load cleanly as
+# 2048x2048 Texture2D resources with lazy texture caching, warm up with zero late shaders,
+# wire into all 7 live combat playback paths with intended blend modes and normal maps,
+# enforce exact per-event draw counts (zero duplicate byte-identical alias draws) across
+# normal, low-quality, and reduced-flashing modes, and tear down cleanly with clear_static().
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
+const MUZZLE_LAYER := preload("res://fx/layers/muzzle.gd")
+const IMPACT_LAYER := preload("res://fx/layers/impact.gd")
+const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
+
+const R3_COMMIT := "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
+const R4_COMMIT := "c08387ab03e2a3bf71dbd036c65e15af039e8349"
+const R3_ASSETS := [
+	"wpn_impact_kinetic_core",
+	"wpn_impact_energy_core",
+	"wpn_muzzle_flash_heavy",
+	"shield_impact_ripple",
+]
+const R4_ASSETS := [
+	"shield_break_shatter",
+	"wpn_trail_exhaust_plume",
+	"heavy_hit_breach_plume",
+]
 
 var failures := 0
 
@@ -47,6 +65,7 @@ func _collect_combat_nodes(root_node: Node, out: Dictionary) -> void:
 			var m := child.material_override as ShaderMaterial
 			if m != null and m.shader != null:
 				var unm: Variant = m.get_shader_parameter("use_normal_map")
+				var sf: Variant = m.get_shader_parameter("soft_flash")
 				out[aid] = {
 					"name": String(child.name),
 					"blend": String(child.get_meta("combat_vfx_blend", "")),
@@ -57,8 +76,42 @@ func _collect_combat_nodes(root_node: Node, out: Dictionary) -> void:
 					"thickness": m.get_shader_parameter("thickness") as Texture2D,
 					"normal_atlas": m.get_shader_parameter("normal_atlas") as Texture2D,
 					"use_normal_map": float(unm) if unm != null else -1.0,
+					"soft_flash": float(sf) if sf != null else -1.0,
 				}
 		_collect_combat_nodes(child, out)
+
+
+func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dictionary, soft_flags: Dictionary) -> void:
+	for child in root_node.get_children():
+		if child is MeshInstance3D and child.visible:
+			var sig := "%d:%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
+			if child.has_meta("combat_vfx_asset"):
+				var aid := String(child.get_meta("combat_vfx_asset"))
+				var bucket: Dictionary = combat_ids.get_or_add(aid, {})
+				bucket[sig] = true
+				var m := child.material_override as ShaderMaterial
+				if m != null:
+					var sf: Variant = m.get_shader_parameter("soft_flash")
+					soft_flags[aid] = float(sf) if sf != null else -1.0
+			elif String(child.name).begins_with("fx_weapon_"):
+				var pk := String(child.get_meta("pic_key", ""))
+				var kind := pk.trim_prefix("wgas_add|").trim_prefix("wgas|")
+				if kind.is_empty():
+					kind = String(child.name).trim_prefix("fx_weapon_")
+				var lbucket: Dictionary = legacy_ids.get_or_add(kind, {})
+				lbucket[sig] = true
+		_sample_draw_ids(child, combat_ids, legacy_ids, soft_flags)
+
+
+func _count(map: Dictionary, key: String) -> int:
+	return (map.get(key, {}) as Dictionary).size()
+
+
+func _sum_keys(map: Dictionary, keys: Array) -> int:
+	var total := 0
+	for k in keys:
+		total += _count(map, String(k))
+	return total
 
 
 func _check_manifest_and_atlases() -> void:
@@ -73,10 +126,17 @@ func _check_manifest_and_atlases() -> void:
 	_check(String(manifest.get("render_backend", "")) == "OPTIX", "manifest records render_backend=OPTIX")
 	var devices: Array = manifest.get("render_devices", [])
 	_check(devices.has("NVIDIA GeForce RTX 5080"), "manifest records NVIDIA GeForce RTX 5080")
+	var commits: Dictionary = manifest.get("source_commits", {})
+	_check(String(commits.get("run3_locked", "")) == R3_COMMIT, "manifest pins run3_locked commit " + R3_COMMIT)
+	_check(String(commits.get("run4_approved", "")) == R4_COMMIT, "manifest pins run4_approved commit " + R4_COMMIT)
 	var assets: Dictionary = manifest.get("assets", {})
 	_check(assets.size() == 7, "manifest lists all 7 Stage 2 combat VFX assets")
 
 	for asset_id in COMBAT_VFX.ASSET_IDS:
+		var aentry: Dictionary = assets.get(asset_id, {})
+		var want_commit := R3_COMMIT if asset_id in R3_ASSETS else R4_COMMIT
+		_check(String(aentry.get("source_commit", "")) == want_commit,
+			"%s manifest entry pins exact source_commit %s" % [asset_id, want_commit.substr(0, 8)])
 		_check(COMBAT_VFX.has_asset(asset_id), asset_id + " passes COMBAT_VFX.has_asset()")
 		var spec: Dictionary = COMBAT_VFX.SPECS[asset_id]
 		var channels: Array = ["color", "flow", "thickness"]
@@ -112,6 +172,125 @@ func _check_manifest_and_atlases() -> void:
 			"%s color atlas has non-empty 4x4 fill (samples=%d, active_tiles=%d/16)" % [asset_id, filled, active_tiles])
 
 
+func _check_event_counts_for_mode(mode_label: String, quality: String, calm: bool) -> void:
+	var want_canon := 0 if quality == "low" else 1
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	cam.fov = 45.0
+	world.add_child(cam)
+	cam.look_at_from_position(Vector3(0.0, 95.0, 105.0), Vector3.ZERO)
+	cam.current = true
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": quality, "reduce_flashing": calm, "shake": 0.0, "seed": 3563, "director": false})
+	var att = _box_ship(world, fx, "att_" + mode_label, "voidsworn", Vector3(-36.0, 0.0, 0.0), false)
+	var tgt = _box_ship(world, fx, "tgt_" + mode_label, "voidsworn", Vector3(12.0, 0.0, 0.0), false)
+	var tgt_sh = _box_ship(world, fx, "sh_" + mode_label, "hegemony", Vector3(12.0, 0.0, 24.0), true)
+
+	# Helper to step a short window and capture unique draw IDs for one isolated event
+	var run_event := func(trigger: Callable, steps := 45) -> Dictionary:
+		var cids := {}
+		var lids := {}
+		var sflags := {}
+		trigger.call()
+		for _i in steps:
+			fx.step(0.02)
+			_sample_draw_ids(world, cids, lids, sflags)
+		# Advance past lifetimes so pooled nodes cleanly return before next event
+		for _j in 90:
+			fx.step(0.03)
+		return {"c": cids, "l": lids, "s": sflags}
+
+	# A. Default heavy muzzle (_muzzle_blast)
+	var r_muz_def: Dictionary = run_event.call(func() -> void:
+		WEAP._muzzle_blast(fx, Vector3(-30.0, 0.0, 0.0), Vector3.RIGHT, fx.now + 0.02, Color(1.0, 0.65, 0.25), 1.0, 24.0, 3, att))
+	var c_muz_def := _count(r_muz_def["c"], "wpn_muzzle_flash_heavy")
+	var l_muz_def := _sum_keys(r_muz_def["l"], ["muzzle", "lw_muzzle_tongue_macro"])
+	_check(c_muz_def == want_canon and l_muz_def == 0,
+		"[%s] default heavy muzzle: canonical=%d (want %d), legacy_aliases=%d (want 0)" % [mode_label, c_muz_def, want_canon, l_muz_def])
+	if want_canon == 1:
+		_check(is_equal_approx(float(r_muz_def["s"].get("wpn_muzzle_flash_heavy", -1.0)), 1.0 if calm else 0.0),
+			"[%s] default heavy muzzle soft_flash=%s" % [mode_label, str(1.0 if calm else 0.0)])
+
+	# B. Layer-split heavy muzzle (muzzle.gd:blast)
+	var r_muz_lay: Dictionary = run_event.call(func() -> void:
+		MUZZLE_LAYER.blast(fx, Vector3(-30.0, 0.0, 0.0), Vector3.RIGHT, fx.now + 0.02, Color(1.0, 0.65, 0.25), 1.0, 24.0, 3, att))
+	var c_muz_lay := _count(r_muz_lay["c"], "wpn_muzzle_flash_heavy")
+	var l_muz_lay := _sum_keys(r_muz_lay["l"], ["muzzle", "lw_muzzle_tongue_macro"])
+	var ring_muz_lay := _count(r_muz_lay["l"], "lw_muzzle_ring")
+	var want_ring := 0 if (quality == "low" or calm) else 1
+	_check(c_muz_lay == want_canon and l_muz_lay == 0 and ring_muz_lay == want_ring,
+		"[%s] muzzle.gd:blast: canonical=%d (want %d), legacy_aliases=%d (want 0), lw_muzzle_ring=%d (want %d)" % [
+			mode_label, c_muz_lay, want_canon, l_muz_lay, ring_muz_lay, want_ring])
+
+	# C. Kinetic macro hull hit (_shell_hit + impact.gd:contact -> zero duplicate "impact" alias)
+	var r_kin: Dictionary = run_event.call(func() -> void:
+		var tg_k := {"p": Vector3(8.0, 0.5, 0.0), "n": Vector3.LEFT}
+		WEAP._shell_hit(fx, "macro", 2, tgt, tg_k, fx.now + 0.02, Color(1.0, 0.6, 0.2), Vector3.RIGHT, 1.0)
+		IMPACT_LAYER.contact(fx, WEAP, "macro", 2, tgt, tg_k, fx.now + 0.02, Color(1.0, 0.6, 0.2), Vector3.RIGHT, 1.0))
+	var c_kin := _count(r_kin["c"], "wpn_impact_kinetic_core")
+	var l_kin := _count(r_kin["l"], "impact")
+	_check(c_kin == want_canon and l_kin == 0,
+		"[%s] kinetic macro hit + impact.gd:contact: canonical=%d (want %d), legacy_impact_alias=%d (want 0)" % [
+			mode_label, c_kin, want_canon, l_kin])
+
+	# D. Energy plasma hull hit (_energy_hit)
+	var r_eng: Dictionary = run_event.call(func() -> void:
+		var tg_e := {"p": Vector3(8.0, 0.5, 0.0), "n": Vector3.LEFT}
+		WEAP._energy_hit(fx, "plasma", 2, tgt, tg_e, fx.now + 0.02, Color(0.35, 0.85, 1.0), Vector3.RIGHT, 1.0))
+	var c_eng := _count(r_eng["c"], "wpn_impact_energy_core")
+	_check(c_eng == want_canon,
+		"[%s] energy plasma hit: canonical=%d (want %d)" % [mode_label, c_eng, want_canon])
+
+	# E. Shield impact (_shield_impact)
+	var r_sh: Dictionary = run_event.call(func() -> void:
+		var pt: Dictionary = tgt_sh.shield_point(tgt_sh.root.global_position + Vector3(-30.0, 1.0, 0.0))
+		WEAP._shield_impact(fx, "macro", 2, tgt_sh, pt, fx.now + 0.02, Vector3.RIGHT, 1.0, 0.0, false, false, false, false, Color.WHITE, 0.4, false))
+	var c_sh := _count(r_sh["c"], "shield_impact_ripple")
+	_check(c_sh == want_canon,
+		"[%s] shield impact ripple: canonical=%d (want %d)" % [mode_label, c_sh, want_canon])
+
+	# F. Shield break shock (shield.gd:break_shock)
+	var r_brk: Dictionary = run_event.call(func() -> void:
+		SHIELD_LAYER.break_shock(fx, Vector3(12.0, 1.0, 24.0), Vector3.LEFT, fx.now + 0.02, 1.0, Color(0.4, 0.85, 1.0), 3.0, 0.24))
+	var c_brk := _count(r_brk["c"], "shield_break_shatter")
+	var l_brk := _count(r_brk["l"], "lw_shield_break_hex")
+	_check(c_brk == want_canon and l_brk == 0,
+		"[%s] shield break shock: canonical=%d (want %d), legacy_hex_alias=%d (want 0)" % [mode_label, c_brk, want_canon, l_brk])
+
+	# G. Ordnance ignition (muzzle.gd:ignite -> zero duplicate lw_muzzle_backblast_torp / lw_muzzle_kick_*)
+	var r_ign: Dictionary = run_event.call(func() -> void:
+		var p_proj := {
+			"lk": "torp",
+			"ed": Vector3.RIGHT,
+			"k": 0.6,
+			"a": Vector3(-24.0, 0.0, 0.0),
+			"t0": fx.now + 0.02,
+			"faction": "voidsworn",
+			"force": 10.0,
+		}
+		MUZZLE_LAYER.ignite(fx, p_proj, Color(1.0, 0.65, 0.25)))
+	var c_ign := _count(r_ign["c"], "wpn_trail_exhaust_plume")
+	var l_ign := _sum_keys(r_ign["l"], ["lw_muzzle_backblast_torp", "lw_muzzle_kick_torp", "lw_muzzle_kick_rockets"])
+	_check(c_ign == want_canon and l_ign == 0,
+		"[%s] muzzle.gd:ignite: canonical=%d (want %d), legacy_backblast_kick_aliases=%d (want 0)" % [
+			mode_label, c_ign, want_canon, l_ign])
+
+	# H. Heavy breach hit + crit on same contact dict (_big_hit + _crit -> dedup to exactly 1 breach plume)
+	var r_br: Dictionary = run_event.call(func() -> void:
+		var tg_b := {"p": Vector3(8.0, 0.5, 0.0), "n": Vector3.LEFT}
+		WEAP._big_hit(fx, tgt, tg_b, fx.now + 0.02, 1.0, Color(1.0, 0.55, 0.15), false, "torp", false, {"hull": 14, "crit": true})
+		WEAP._crit(fx, tgt, tg_b, fx.now + 0.14, 1.0, Color(1.0, 0.55, 0.15), 3, false))
+	var c_br := _count(r_br["c"], "heavy_hit_breach_plume")
+	_check(c_br == want_canon,
+		"[%s] heavy breach (_big_hit + _crit dedup): canonical=%d (want %d)" % [mode_label, c_br, want_canon])
+
+	fx.release()
+	world.queue_free()
+
+
 func _run() -> void:
 	_check_manifest_and_atlases()
 
@@ -130,6 +309,15 @@ func _run() -> void:
 	fx.setup({"camera": cam, "quality": "high", "shake": 0.0, "seed": 3563, "director": false})
 	await fx.warmup(cam, 0)
 	_check(HULL.late_watch and HULL.late_shader_count() == 0, "warmup primes Stage 2 combat VFX shaders with 0 late shaders")
+
+	# Verify lazy texture cache populated during warmup and returns exact cached instances on repeat builds
+	var tex_cache: Dictionary = fx.dstate.get("combat_vfx_textures", {})
+	_check(tex_cache.size() == 25, "combat_vfx_textures caches all 25 atlas Texture2D resources (got %d)" % tex_cache.size())
+	var m1 := COMBAT_VFX.material(fx, "shield_break_shatter")
+	var m2 := COMBAT_VFX.material(fx, "shield_break_shatter")
+	_check(m1.get_shader_parameter("atlas") == m2.get_shader_parameter("atlas")
+		and m1.get_shader_parameter("normal_atlas") == m2.get_shader_parameter("normal_atlas"),
+		"lazy _cached_tex reuses identical Texture2D instances across material builds")
 
 	var att_sun = _box_ship(world, fx, "att_sun", "voidsworn", Vector3(-42.0, 0.0, 0.0), false)
 	var att_cor = _box_ship(world, fx, "att_cor", "corsair", Vector3(-42.0, 0.0, 26.0), false)
@@ -228,12 +416,18 @@ func _run() -> void:
 	_check(not rrec.is_empty() and is_equal_approx(float(rrec.get("use_normal_map", -1.0)), 1.0),
 		"recycled pooled shield_break_shatter re-applies use_normal_map=1.0 cleanly")
 
-	# Unused reference suppressions for test clarity
 	_check(att_sun != null and att_cor != null and tgt_hull != null, "combat test hulls stayed valid through volley window")
 
 	fx.release()
 	world.queue_free()
 	await process_frame
+
+	# 6. Per-event exact draw-count matrix across normal, low-quality, and reduced-flashing modes
+	_check_event_counts_for_mode("normal", "high", false)
+	_check_event_counts_for_mode("low", "low", false)
+	_check_event_counts_for_mode("reduced_flashing", "high", true)
+	await process_frame
+
 	FX.clear_static()
 	COMBAT_VFX.clear_static()
 	HULL.reset_late()

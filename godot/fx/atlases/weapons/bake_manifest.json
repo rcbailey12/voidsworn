@@ -8,7 +8,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_muzzle_flash_heavy",
-    "source_run": "out_20261210_130053_19698"
+    "source_run": "out_20261210_130053_19698",
+    "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
   },
   "impact": {
     "frames": 16,
@@ -19,7 +20,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_impact_kinetic_core",
-    "source_run": "out_20261210_130053_19698"
+    "source_run": "out_20261210_130053_19698",
+    "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
   },
   "source": {
     "records": [
@@ -40,7 +42,7 @@
         "authored": true,
         "upgraded_from": "combat/wpn_muzzle_flash_heavy",
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
       },
       {
         "kind": "impact",
@@ -59,7 +61,7 @@
         "authored": true,
         "upgraded_from": "combat/wpn_impact_kinetic_core",
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
       }
     ],
     "seconds": 53.84376120567322

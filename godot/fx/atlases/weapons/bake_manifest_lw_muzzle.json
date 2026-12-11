@@ -8,7 +8,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_muzzle_flash_heavy",
-    "source_run": "out_20261210_130053_19698"
+    "source_run": "out_20261210_130053_19698",
+    "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
   },
   "lw_muzzle_kick_torp": {
     "frames": 16,
@@ -19,7 +20,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_muzzle_flash_heavy",
-    "source_run": "out_20261210_130053_19698"
+    "source_run": "out_20261210_130053_19698",
+    "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
   },
   "lw_muzzle_kick_rockets": {
     "frames": 16,
@@ -30,7 +32,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_muzzle_flash_heavy",
-    "source_run": "out_20261210_130053_19698"
+    "source_run": "out_20261210_130053_19698",
+    "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
   },
   "lw_muzzle_puff_torp": {
     "frames": 16,
@@ -41,7 +44,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_trail_exhaust_plume",
-    "source_run": "out_20261210_172053_5134"
+    "source_run": "out_20261210_172053_5134",
+    "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
   },
   "lw_muzzle_backblast_torp": {
     "frames": 16,
@@ -52,7 +56,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_trail_exhaust_plume",
-    "source_run": "out_20261210_172053_5134"
+    "source_run": "out_20261210_172053_5134",
+    "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
   },
   "lw_muzzle_embers_macro": {
     "frames": 16,
@@ -137,7 +142,7 @@
         "authored": true,
         "upgraded_from": "combat/wpn_muzzle_flash_heavy",
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
       },
       {
         "kind": "lw_muzzle_kick_torp",
@@ -156,7 +161,7 @@
         "authored": true,
         "upgraded_from": "combat/wpn_muzzle_flash_heavy",
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
       },
       {
         "kind": "lw_muzzle_kick_rockets",
@@ -175,7 +180,7 @@
         "authored": true,
         "upgraded_from": "combat/wpn_muzzle_flash_heavy",
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
       },
       {
         "kind": "lw_muzzle_puff_torp",

@@ -607,8 +607,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		"macro":
 			tf = T0 + 0.2 + beat * float(fx.timing.get("ripple", 0.08))
 			_muzzle(fx, from, dir, tf, col, ka * (1.25 if w >= 3 else 1.0), (MUZ_PX[clampi(w, 1, 3)] + 4.0) * size, MUZZLE_BALLISTIC, A, true, w)
-			if w >= 3:
-				# Hot gas bleeds from the barrel mouth after the muzzle flash.
+			if w >= 3 and _old_look(fx):
+				# Legacy pre-Stage-2 heavy macro barrel bleed gas (Stage 2 heavy_muzzle carries full 16-frame smoke linger).
 				_weapon_gas(fx, from, dir, tf + 0.19, 2.2 * ka, "muzzle", 0.36, col, 0.85,
 					dir * 1.4 * ka, 0.5, 1.0, 14.0 * size, A)
 			var spd = float(fx.timing.get("shell_speed", SHELL_SPEED)) * fx.unit
@@ -1317,8 +1317,17 @@ static func _muzzle_blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k:
 	if _old_look(fx):
 		_vent(fx, p + dir * k, dir, t + 0.025, 3.6 * k, 0.35, col, 0.8, dir * 4.0 * k, 0.55, 1.0, w, src)
 	else:
-		_weapon_gas(fx, p + dir * 0.4 * k, dir, t + 0.02, 1.9 * k * WEAPON_GAS_SCALE, "muzzle", 0.30, col, 1.5, dir * 4.0 * k, 0.8, 1.0, 0.0, src)
-		if not (_spark_faction(src) in ["ithar", "deathless", "chorus"]):
+		var dry_muzzle := _spark_faction(src) in ["ithar", "deathless", "chorus"]
+		var director = fx.get("director")
+		if dry_muzzle or fx.quality == "low":
+			fx.record_spawn(src, p, true)
+		elif director != null and director.batch_gas(p):
+			# Background director shots batch into the shared MultiMesh muzzle flipbook (1 draw, no overlap).
+			_weapon_gas(fx, p + dir * 0.4 * k, dir, t + 0.02, 1.9 * k * WEAPON_GAS_SCALE, "muzzle", 0.30, col, 1.5, dir * 4.0 * k, 0.8, 1.0, 0.0, src)
+		else:
+			# Match _weapon_gas's 1 seed draw so fx.rng stays identical whether director batches background muzzles or not.
+			fx.rng.randf()
+			fx.record_spawn(src, p, true)
 			COMBAT_VFX.heavy_muzzle(fx, p, dir, t, col, k, w, src)
 	_impact_sparks(fx, p, dir, t, k, _spark_faction(src), 4, 9.0, fx.SparkRole.WEAPON)
 
@@ -2213,7 +2222,9 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 
 
 static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
-	var step_s := 0.22 if fx.quality == "low" else 0.14
+	if fx.quality == "low":
+		return
+	var step_s := 0.14
 	var last_t: float = float(p.get("combat_last", float(p["t0"]) - step_s))
 	if fx.now - last_t < step_s:
 		return
@@ -2223,7 +2234,7 @@ static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
 	var tail: Vector3 = at - dir * (1.25 * k * fx.unit)
 	if p.has("axis"):
 		var axis: Vector3 = p["axis"]
-		tail -= axis * maxf((tail - (p["c"] as Vector3)).dot(axis) + 1.8 * k * fx.unit, 0.0)
+		tail -= axis * maxf((tail - Vector3(p["c"])).dot(axis) + 1.8 * k * fx.unit, 0.0)
 	COMBAT_VFX.trail_exhaust(fx, tail, -dir, fx.now, k, p["eng"], "torp", false)
 
 
@@ -3787,8 +3798,9 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if response.debris != "drop":
 		COMBAT_VFX.kinetic_impact(fx, Tg, p, n, skip, T, k, heavy, fam, tint, surface)
 		_throw_sparks(fx, p if surface else p + n * 0.15 * k, n, skip, T, k, _spark_faction(Tg), int(round(17.0 * heavy)), 32.0, 0.45, fam)
-	if w >= 3 and fam != "flak":
-		COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.04, k * 0.65, response, surface)
+	if w >= 3 and fam != "flak" and not bool(tg.get("_combat_breach_drawn", false)):
+		if COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.04, k * 0.65, response, surface):
+			tg["_combat_breach_drawn"] = true
 	if fam != "flak" or not response.fire_body:
 		_throw_debris(fx, p, n, skip, T, k, int(round(4.0 * heavy)), 11.0, 0.16, 0.7, fam, faction, lk == "macro", Tg, frame)
 	_impact_gas(fx, p if surface else p + n * 0.3 * k, n, T, k, Color(0.40, 0.38, 0.36), 1 if heavy < 0.9 else 2,
@@ -4038,7 +4050,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 		elif not tg.has("surface_frame"):
 			site = {"p": p + run * reach * (u - 0.35), "n": n}
 		last = site
-		var energy_beat := j == 0 or (steps >= 4 and j == steps / 2)
+		var energy_beat: bool = j == 0 or (not bool(fx.reduce_flashing) and steps >= 4 and j == steps / 2)
 		fx.later(at, func l_beam_plate() -> void:
 			_refresh_surface_contact(Tg, site)
 			var pj: Vector3 = site["p"]
@@ -4456,7 +4468,9 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	_throw_debris(fx, p, n, n, T, k, int(round(9.0 * m)), 18.0, 0.28, 0.9, "torp",
 		Tg.faction if Tg != null else "metal", false, Tg, frame)
 	if not star:
-		COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.04, k * m, response, surface)
+		if not bool(tg.get("_combat_breach_drawn", false)):
+			if COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.04, k * m, response, surface):
+				tg["_combat_breach_drawn"] = true
 		_impact_embers(fx, p if surface else p + n * 0.2 * k, n, T + 0.1, k, int(round(10.0 * m)), "torp", response, Tg)
 	if star and response.debris != "drop":
 		# The little sun breaks into glinting glass and light after the core flash.
@@ -4504,8 +4518,9 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 		_staged_hit(fx, Tg, p, T, false, k, n, 40.0 / BURST_PX_K, glow, true, 0.25, 0.5 * k, true)
 		if response.debris == "drop":
 			_impact_gas(fx, p + n * k, n, T + 0.05, k, Color.BLACK, 2, 2.4, "shell", 0.3, response)
-	if not ordnance:
-		COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.03, k * 0.9, response, surface)
+	if not ordnance and not bool(tg.get("_combat_breach_drawn", false)):
+		if COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.03, k * 0.9, response, surface):
+			tg["_combat_breach_drawn"] = true
 	if not surface:
 		load("res://fx/layers/flash.gd").contact_pop(fx, p + n * 0.75 * k, n, T + 0.04, 0.34, glow,
 			2.1, 2.0 * k, 25.0, Tg, false, n * 2.0 * k)

@@ -9,7 +9,6 @@
     "NVIDIA GeForce RTX 5080"
   ],
   "source_blender": "4.5.14 LTS",
-  "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
   "source_runs": {
     "run3_locked": "out_20261210_130053_19698",
     "run4_approved": "out_20261210_172053_5134"
@@ -55,7 +54,7 @@
       "denoiser": "OPENIMAGEDENOISE",
       "normal_source": "lit_derived",
       "source_run": "out_20261210_130053_19698",
-      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
       "approved_date": "2026-12-10",
       "has_normal": true,
       "channels": [
@@ -129,7 +128,7 @@
       "denoiser": "OPENIMAGEDENOISE",
       "normal_source": "none",
       "source_run": "out_20261210_130053_19698",
-      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
       "approved_date": "2026-12-10",
       "has_normal": false,
       "channels": [
@@ -195,7 +194,7 @@
       "denoiser": "OPENIMAGEDENOISE",
       "normal_source": "none",
       "source_run": "out_20261210_130053_19698",
-      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
       "approved_date": "2026-12-10",
       "has_normal": false,
       "channels": [
@@ -261,7 +260,7 @@
       "denoiser": "OPENIMAGEDENOISE",
       "normal_source": "lit_derived",
       "source_run": "out_20261210_130053_19698",
-      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
       "approved_date": "2026-12-10",
       "has_normal": true,
       "channels": [
@@ -544,7 +543,7 @@
         "frames": 16,
         "seed": 356301,
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
         "normal_source": "lit_derived"
       },
       {
@@ -562,7 +561,7 @@
         "frames": 16,
         "seed": 356302,
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
         "normal_source": "none"
       },
       {
@@ -580,7 +579,7 @@
         "frames": 16,
         "seed": 356303,
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
         "normal_source": "none"
       },
       {
@@ -598,7 +597,7 @@
         "frames": 16,
         "seed": 356306,
         "source_run": "out_20261210_130053_19698",
-        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "source_commit": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
         "normal_source": "lit_derived"
       },
       {
@@ -656,5 +655,9 @@
         "normal_source": "lit_derived"
       }
     ]
+  },
+  "source_commits": {
+    "run3_locked": "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740",
+    "run4_approved": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
   }
 }

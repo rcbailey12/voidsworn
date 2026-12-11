@@ -8,7 +8,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_trail_exhaust_plume",
-    "source_run": "out_20261210_172053_5134"
+    "source_run": "out_20261210_172053_5134",
+    "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
   },
   "lw_trail_exhaust_rockets": {
     "frames": 16,
@@ -19,7 +20,8 @@
     "max_alpha": 255,
     "nonempty_frames": 16,
     "upgraded_from": "combat/wpn_trail_exhaust_plume",
-    "source_run": "out_20261210_172053_5134"
+    "source_run": "out_20261210_172053_5134",
+    "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
   },
   "lw_trail_wake_star": {
     "frames": 16,

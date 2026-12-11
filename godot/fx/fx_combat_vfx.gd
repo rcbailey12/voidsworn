@@ -314,11 +314,13 @@ static func has_asset(asset_id: String) -> bool:
 	return true
 
 
-static func _cached_tex(fx, path: String, fallback: Texture2D) -> Texture2D:
+static func _cached_tex(fx, path: String) -> Texture2D:
 	var cache: Dictionary = fx.dstate.get_or_add("combat_vfx_textures", {})
-	if not cache.has(path):
-		cache[path] = fallback
-	return cache[path] as Texture2D
+	if cache.has(path):
+		return cache[path] as Texture2D
+	var tex := load(path) as Texture2D
+	cache[path] = tex
+	return tex
 
 
 static func material(fx, asset_id: String) -> ShaderMaterial:
@@ -327,11 +329,11 @@ static func material(fx, asset_id: String) -> ShaderMaterial:
 	var defs := "#define COMPAT\n" if fx.compat else ""
 	var m: ShaderMaterial = fx.mat(SHADER_EMISSIVE if blend_mode == "add" else SHADER_VOLUMETRIC, 2, defs, "combat vfx " + blend_mode)
 	var stem := ATLAS_DIR + asset_id + "/" + asset_id
-	var tex_color := _cached_tex(fx, stem + "_color.png", load(stem + "_color.png"))
-	var tex_flow := _cached_tex(fx, stem + "_flow.png", load(stem + "_flow.png"))
-	var tex_thick := _cached_tex(fx, stem + "_thickness.png", load(stem + "_thickness.png"))
+	var tex_color := _cached_tex(fx, stem + "_color.png")
+	var tex_flow := _cached_tex(fx, stem + "_flow.png")
+	var tex_thick := _cached_tex(fx, stem + "_thickness.png")
 	var use_norm := bool(spec["has_normal"])
-	var tex_norm := _cached_tex(fx, stem + "_normal.png", load(stem + "_normal.png")) if use_norm else tex_thick
+	var tex_norm := _cached_tex(fx, stem + "_normal.png") if use_norm else tex_thick
 	m.set_shader_parameter("atlas", tex_color)
 	m.set_shader_parameter("motion", tex_flow)
 	m.set_shader_parameter("thickness", tex_thick)
@@ -370,7 +372,7 @@ static func _det_spin(p: Vector3, at: float) -> float:
 static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, size: float, life: float,
 		col: Color, power := 1.15, velocity := Vector3.ZERO, opacity := 1.0, px := 0.0,
 		anchor: Node3D = null, thin := true) -> bool:
-	if not p.is_finite() or size <= 0.0 or life <= 0.0 or not has_asset(asset_id):
+	if fx.quality == "low" or not p.is_finite() or size <= 0.0 or life <= 0.0 or not has_asset(asset_id):
 		return false
 	var director = fx.get("director")
 	if thin and director != null and not director.keep("flipbook", p):
