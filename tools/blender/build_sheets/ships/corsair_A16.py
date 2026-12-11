@@ -43,6 +43,19 @@ RECESS_Z = -0.3
 
 def build(K):
     import kit as _k
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('hullbreaker_identity',
+        Path(__file__).resolve().parents[2] / 'kits/hullbreakers/identity.py')
+    _identity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(_identity)
+    # Follow the upper and lower armour belts and the shoulders of the bridge.
+    plan = _identity.flank_plan(HULL, 4.9,
+        (10.4, 9.2, 8.1, 7.2, 5.8, 4.6, 3.1, 2.0, 0.7, -0.5, -1.7, -2.9, -4.2, -5.5, -6.8, -7.9),
+        (0.76, -1.15, 0.31), width=0.045, decks=[(-4.9, -7.2, 1.71, 2.96, 0)])
+    _identity.install(K, plan)
+    K.change('Issue 2916 V3: fitted bolted chine rails, bay ribs, inspection doors, tow fittings and work lamps',
+             'Recessed open bezels keep each running light clear on its original mount.')
     sy = lambda x, side: _k.sec_at(HULL, x)[1 if side > 0 else 2] * side  # noqa: E731
     K.mass('Hull slab (tier 1)', K.hull(HULL, 'soot', shell=0.35, plates=dict(PL, seed=16, inv=['bow_plates', 'belly_plates']), rounded=True),
            'soot black, patched plate', note='a rounded wedge in section (round flanks and belly, a flatter deck), the bow tapering to a broad rounded nose')
@@ -195,8 +208,8 @@ def build(K):
                    (0, side, 0), 1.0, 0.45, slats=5, inv='flank_vents')
         for i, x in enumerate((7.6, 4.4, 1.6, -0.6, -3.1, -4.7)):
             yl = (max(sf(x - 0.1, side, RECESS_Z), sf(x + 0.1, side, RECESS_Z), key=abs) + 0.02 * side) if x > -2.9 else side * 4.32
-            K.lamp('L%d%s' % (i, 'p' if side > 0 else 's'), (x, yl, RECESS_Z - 0.02 if x > -2.9 else -0.36), (0, side, 0), inv='lamps')
-        K.lamp('LC%s' % ('p' if side > 0 else 's'), (-3.3, cy(-3.3, side) + 0.01 * side, 2.25), (0, side, 0), inv='lamps')
+            _identity.running_lamp(K, _k.HP, 'L%d%s' % (i, 'p' if side > 0 else 's'), (x, yl, RECESS_Z - 0.02 if x > -2.9 else -0.36), (0, side, 0), inv='lamps')
+        _identity.running_lamp(K, _k.HP, 'LC%s' % ('p' if side > 0 else 's'), (-3.3, cy(-3.3, side) + 0.01 * side, 2.25), (0, side, 0), inv='lamps')
     K.bay('B1', (-2.25, 0.0, -2.6), 3.2, 3.4, inv='bay', note='data.js hangar 2: squadrons drop from the belly')
 
     # ---------- colour zones ----------

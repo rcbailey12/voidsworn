@@ -59,6 +59,46 @@ def _mat(name):
     m.diffuse_color = (*rgb, 1.0)
 
 
+def flank_plan(sections, beam, stations, levels, *, width=0.032, decks=()):
+    """Fit paired chine rails to the sheet sections. Probe the bay walls between ribs
+    for fittings, accepting only flat, clear footprints on the finished structure.
+    Stations run bow to stern. Levels give the marker, door and towing pad heights.
+    """
+    plan = dict(rails=[], lamp_spots=[], hatch_spots=[], shackles=[], ribs=[])
+    for side in (1, -1):
+        for up in (1, -1):
+            pts = []
+            for x, port, starboard, bottom, top, ct, cb in sections:
+                half = port if side > 0 else starboard
+                bevel = (ct if up > 0 else cb) * 0.5
+                z = (top if up > 0 else bottom) - up * bevel
+                pts.append((x, side * (half - bevel), z))
+            plan['rails'].append(dict(points=pts, normals=[(0, side, up)] * len(pts),
+                                      half_w=width, h_base=width, h_crown=width * 0.5, min_len=0.21))
+        for fore, aft, half, z, offset in decks:
+            plan['rails'].append(dict(points=[(x, offset + side * half, z) for x in (fore, aft)],
+                                      normals=[(0, side, 1)] * 2, half_w=width, min_len=0.20))
+
+        y = side * beam
+        direction = (0, -side, 0)
+        for x in stations:
+            plan['ribs'].append(dict(start=(x, y, min(levels) - 0.32), end=(x, y, max(levels) + 0.32),
+                                     dir=direction, half_w=width, min_len=0.18))
+        for index, (a, b) in enumerate(zip(stations, stations[1:])):
+            x = (a + b) * 0.5
+            plan['lamp_spots'].append(dict(origin=(x, y, levels[0]), dir=direction))
+            plan['hatch_spots'].append(dict(origin=(x, y, levels[1]), dir=direction, w=0.28, h=0.19))
+            plan['shackles'].append(dict(origin=(x, y, levels[2]), dir=direction,
+                                         kind='cleat' if index % 3 == 1 else 'shackle'))
+    return plan
+
+
+def running_lamp(K, HP, fid, pos, normal, inv):
+    """Keep the original lamp mount, inventory and aperture contract."""
+    return K._surface_part(fid, recessed_running_lamp(HP), pos, normal, (0, 0, 1), inv,
+                           'running light', 'lamp', 'picture', '', aperture=0.35)
+
+
 def install(K, plan):
     """Attach the Ashfall 3D trim pass to run after the kit's own finish (plates, salvaged slits)."""
     base_finish = K.finish
@@ -1211,7 +1251,7 @@ def place(K, plan):
 
     K.fs_report = report
     summary = {k: v for k, v in report.items() if k != 'lamp_lenses'}
-    print('[2916] FS-corsair v2', summary, flush=True)
+    print('[2916] FS-corsair V3', summary, flush=True)
 
 
 # --------------------------------------------------------------------------------------------- V3 unobstructed running lamps

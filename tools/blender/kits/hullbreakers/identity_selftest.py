@@ -1,21 +1,10 @@
-"""Issue 2916 R2 V3 selftest: Ashfall Hullbreakers cohesive zero-clash 3D trim + unobstructed lights on C14s_23 (corsair_A19).
+"""CPU Blender check for the five Ashfall V3 sheets, including an isolated origin/main build.
 
-Verifies:
-  1. Stack zone coverage, #1684 panel_relief preservation, and slit_b brightness cap (<= 0.32).
-  2. All five cohesive V2/V3 trim families built cleanly (rails, structural bay ribs, hatches, unobstructed work lamps, shackles).
-  3. Watertight closed-manifold geometry (non_manifold == 0, zero_faces == 0) AND zero negative-volume islands across
-     every hull_fs_* mesh and every L0..L6 side running-light mesh.
-  4. Explicit ZERO-INTERPENETRATION BVH clearance check against ALL existing patchwork plates, rivets, trophy slabs,
-     salvaged slits, and ALL non-hull parts/light boxes (overlap pairs == 0).
-  5. Explicit OUTWARD LIGHT-VISIBILITY RAY CHECK across EVERY emissive light mesh on C14s_23 (all 7 red side running
-     lights L0..L6, all 8 brow work lamps hull_fs_slit_b, and all salvaged hull slits hull_slits_slit_*): asserts
-     ZERO obstructions along every outward lens ray.
-  6. Exact origin/main hardpoint, weapon, lamp-position, and break-line parity verified via isolated git archive.
-  7. Full clash.py, weapon_match.py, contract.to_recipe, and Stage 4 plumbing.audit checks (0 break-seam crosses).
-
-Run inside Blender CPU (--threads 4 --python-exit-code 1):
+Run from the repo root with PC_GPU_MODE=none:
     blender -b --threads 4 --python-exit-code 1 -P tools/blender/kits/hullbreakers/identity_selftest.py
 """
+import hashlib
+import os
 import importlib.util
 import io
 import json
@@ -102,69 +91,79 @@ def _bvh_for(objs):
     return BVHTree.FromPolygons(verts, faces) if faces else None
 
 
-def _extract_snapshot(K, rec):
-    pts = [
-        (p['kind'], p['name'], tuple(round(c, 5) for c in p['pos']), p.get('side', ''), p.get('section', ''))
-        for p in sorted(K.points, key=lambda x: (x['kind'], x['name']))
-    ]
-    feats = [
-        (f['id'], f['kind'], tuple(round(c, 5) for c in f['pos']))
-        for f in sorted(K.features, key=lambda x: x['id'])
-        if f.get('kind') in ('gun', 'launcher', 'engine', 'thruster', 'lamp', 'dish', 'antenna', 'hatch', 'vent')
-    ]
-    return dict(
-        points=pts,
-        features=feats,
-        t_lines=[round(v, 5) for v in rec['t_lines']],
-        slots=list(rec['slots']),
-        guns=rec['guns'],
-        engines=rec['engines'],
-        muzzles=rec['muzzles'],
-    )
+# Sheet number, game code and number of independent running lamp assemblies.
+FLEET = {18: ('C13s_23', 5), 19: ('C14s_23', 7), 17: ('C15s_23', 12),
+         20: ('C16s_23', 8), 16: ('C19_51', 14)}
 
 
-def _baseline_snapshot_via_git_archive(ship_json):
-    """Build origin/main's corsair_A19 from an isolated git archive into a temp directory for exact hardpoint parity."""
-    import contract
+def _build(number):
     import variants
+    code = f'corsair_A{number}'
+    ship = _load(code, SHEETS / 'ships' / (code + '.py'))
+    config = json.loads((RECIPE / 'ships' / (code + '.json')).read_bytes())
+    assert config['game_code'] == FLEET[number][0]
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    return ship, variants.build(ship), config
 
-    rel_paths = [
-        'tools/blender/build_sheets/ships/corsair_A19.py',
-        'tools/blender/kits/hullbreakers/identity.py',
-        'tools/blender/kits/hullbreakers/stack.py',
-    ]
-    tar_bytes = subprocess.check_output(
-        ['git', '-C', str(REPO), 'archive', '--format=tar', 'origin/main', *rel_paths]
-    )
-    with tempfile.TemporaryDirectory(prefix='ashfall_main_archive_') as tmp:
-        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode='r:') as tf:
+
+def _fit(K, ship):
+    import clash
+    with tempfile.TemporaryDirectory(prefix='ashfall_fit_') as tmp:
+        return clash.run(K, tmp, ship.CODE, ship.LENGTH, verbose=False)
+
+
+def _snapshot(K, rec, fit):
+    """Compare the exported coordinates and full seam paths without rounding."""
+    sc = bpy.context.scene
+    seams = [list(sc['r209_t_lines']), json.loads(sc['r209_t_paths']), json.loads(sc['r209_l_lines'])]
+    data = dict(points=K.points, slots=rec['slots'], seams=seams,
+                features=[(f['id'], f['kind'], list(f['pos'])) for f in K.features
+                          if f['kind'] in ('gun', 'launcher', 'engine', 'thruster', 'lamp', 'dish',
+                                           'antenna', 'hatch', 'vent')],
+                exported=[json.loads(sc[key]) for key in ('r209_hp', 'r209_guns', 'r209_points')],
+                clearance={key: fit['counts'][key] for key in ('ARC', 'SWEEP', 'SENSOR')})
+    return json.loads(json.dumps(data, default=list, allow_nan=False))
+
+
+def _write_baseline(path):
+    import contract
+    snapshots = {}
+    for number in FLEET:
+        ship, K, config = _build(number)
+        fit = _fit(K, ship)
+        snapshots[ship.CODE] = _snapshot(K, contract.to_recipe(K, config), fit)
+        print('[MAIN]', ship.CODE, fit['counts'], flush=True)
+    path.write_text(json.dumps(snapshots), encoding='utf-8')
+
+
+def _main_baseline():
+    """Run this test driver against only archived code, in a fresh Blender process."""
+    commit = subprocess.check_output(['git', '-C', str(REPO), 'rev-parse', 'origin/main'], text=True).strip()
+    print('[MAIN] isolated baseline', commit, flush=True)
+    archive = subprocess.check_output(['git', '-C', str(REPO), 'archive', '--format=tar', commit,
+                                       'tools/blender', 'tools/recipe', 'godot/rules', 'godot/render'])
+    with tempfile.TemporaryDirectory(prefix='ashfall_main_') as tmp:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode='r:') as tf:
             tf.extractall(tmp)
-        tmp_p = Path(tmp)
-        orig_id = _load('hullbreakers_identity_origin_main', tmp_p / rel_paths[1])
-        # Execute archived corsair_A19.py with __file__ pointing at the repo path so plating.py resolves cleanly,
-        # then bind its _identity reference to the archived origin/main identity.py.
-        src = (tmp_p / rel_paths[0]).read_text(encoding='utf-8')
-        import types
-        orig_ship = types.ModuleType('corsair_A19_origin_main')
-        orig_ship.__file__ = str(SHEETS / 'ships' / 'corsair_A19.py')
-        exec(compile(src, 'origin/main:' + rel_paths[0], 'exec'), orig_ship.__dict__)
-        orig_ship._identity = orig_id
-
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        K_base = variants.build(orig_ship)
-        rec_base = contract.to_recipe(K_base, ship_json)
-        return _extract_snapshot(K_base, rec_base)
+        driver = Path(tmp) / HERE.relative_to(REPO) / 'fleet_baseline_driver.py'
+        driver.write_bytes(Path(__file__).read_bytes())
+        output = Path(tmp) / 'baseline.json'
+        env = dict(os.environ, PC_GPU_MODE='none')
+        env.pop('PYTHONPATH', None)
+        subprocess.run([bpy.app.binary_path, '-b', '--threads', '4', '--python-exit-code', '1',
+                        '-P', str(driver), '--', '--baseline', str(output)], cwd=tmp, env=env, check=True)
+        return json.loads(output.read_bytes())
 
 
 def _verify_all_emissive_light_rays(K, stack):
-    """Explicit outward light-visibility ray check for EVERY emissive light mesh/face on C14s_23."""
+    """Explicit outward light-visibility ray check for EVERY emissive light mesh/face."""
     glow_mats = set(stack.GLOW) - {'glow', 'ember'}  # all exterior lights, lamps, slits, windows, floods
     all_mesh = [o for o in K.coll.objects if o.type == 'MESH' and len(o.data.polygons)]
     emissive_objs = sorted(
         [o for o in all_mesh if o.data.materials and o.data.materials[0] and o.data.materials[0].name in glow_mats],
         key=lambda o: o.name,
     )
-    assert emissive_objs, 'no exterior emissive light objects found on C14s_23'
+    assert emissive_objs, 'no exterior emissive light objects found'
 
     non_emissive = [o for o in all_mesh if o not in emissive_objs]
     blocker_bvhs = []
@@ -274,13 +273,11 @@ def _verify_all_emissive_light_rays(K, stack):
     return len(emissive_objs), tested_faces, tested_rays, per_obj_counts
 
 
-def main():
+def _check_ship(number, baseline):
     stack = _load('hullbreakers_stack_test', HERE / 'stack.py')
-    ship = _load('corsair_A19_test', SHEETS / 'ships' / 'corsair_A19.py')
-    import clash
+    code, lamp_count = FLEET[number]
     import contract
     import plumbing as PB
-    import variants
     import weapon_match
 
     # 1. Verify stack zones, #1684 relief preservation, and slit_b brightness cap
@@ -292,28 +289,28 @@ def main():
     slit_b_bright = stack.slit_brightness('slit_b')
     assert slit_b_bright <= stack.SLITS['cap'], f'slit_b brightness {slit_b_bright:.3f} exceeds cap {stack.SLITS["cap"]}'
 
-    # 2. Build corsair_A19 (V3)
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    K = variants.build(ship)
+    ship, K, ship_json = _build(number)
+    print('[SELFTEST]', code, ship.CODE, flush=True)
     rep = getattr(K, 'fs_report', {})
     summary = {k: v for k, v in rep.items() if k != 'lamp_lenses'}
     print('[SELFTEST] fs_report:', json.dumps(summary), flush=True)
 
-    # Confirm all five cohesive trim families built cleanly
-    assert rep.get('rails', 0) >= 8, f'too few shaped chine/gunwale rails: {summary}'
-    assert rep.get('collars', 0) >= 8, f'too few flanged structural bay ribs: {summary}'
-    assert rep.get('hatches', 0) >= 5, f'too few recessed bulkhead hatches: {summary}'
-    assert rep.get('markers', 0) >= 6, f'too few unobstructed recessed work lamps: {summary}'
-    assert rep.get('shackles', 0) >= 6, f'too few flush tow shackles/cleats: {summary}'
-    assert rep.get('bolts', 0) >= 60, f'too few 3D hex bolts: {summary}'
+    # Keep coverage on each sheet as detailed as the available bare bays allow.
+    minimum = {18: (10, 4, 3, 3, 4, 120), 19: (8, 8, 5, 6, 6, 60), 17: (20, 45, 8, 5, 5, 700),
+               20: (10, 20, 2, 4, 2, 250), 16: (15, 45, 8, 7, 16, 650)}[number]
+    for family, count in zip(('rails', 'collars', 'hatches', 'markers', 'shackles', 'bolts'), minimum):
+        assert rep.get(family, 0) >= count, f'{code}: too few {family}: {summary}'
 
-    # 3. Watertight closed-manifold, zero-face, zero-negative-volume, and stack-coverage checks
-    #    on ALL hull_fs_* trim meshes AND ALL V3 L0..L6 side running-light meshes
     covered = set(stack.ZONES) | set(stack.GLOW)
     fs_objs = sorted([o for o in K.coll.objects if o.type == 'MESH' and o.name.startswith('hull_fs_')], key=lambda o: o.name)
     lamp_objs = sorted([o for o in K.coll.objects if o.type == 'MESH' and o.get('part_kind') == 'lamp'], key=lambda o: o.name)
     assert fs_objs, 'no hull_fs_* objects built'
-    assert len({o.name.split('_')[0] for o in lamp_objs}) == 7, f'expected 7 side running lamps L0..L6, got {len(lamp_objs)} meshes'
+    lamps = {fd['id'] for fd in K.fitdata if fd['kind'] == 'lamp' and fd.get('apertures')}
+    assert len(lamps) == lamp_count, (code, lamps)
+    assert {o.name.split('_')[0] for o in lamp_objs} == lamps
+    for fid in lamps:
+        parts = {o.name.split('_', 1)[1] for o in lamp_objs if o.name.startswith(fid + '_')}
+        assert {'body_light', 'body_steel', 'mount_iron', 'mount_dark', 'mount_steel'} <= parts, (fid, parts)
 
     fs_mats = set()
     fs_tris = 0
@@ -342,11 +339,13 @@ def main():
         total_islands += n_isl
         fs_tris += len(o.data.loop_triangles)
 
+    lamp_islands = 0
     for o in lamp_objs:
         assert o.data.materials and o.data.materials[0] is not None, f'{o.name}: missing material'
         mname = o.data.materials[0].name
         assert mname in covered, f'{o.name}: material {mname!r} not covered by hullbreakers/stack.py'
         n_faces, nm, zf, finite, n_isl, neg_v = _check_manifold_faces_and_volume(o)
+        lamp_islands += n_isl
         assert n_faces > 0 and finite and nm == 0 and zf == 0 and neg_v == 0, (
             f'{o.name}: bad lamp mesh faces={n_faces} nm={nm} zf={zf} neg_v={neg_v}'
         )
@@ -360,8 +359,8 @@ def main():
     plate_objs = [o for o in non_fs if o.get('grp') == 'hull' and not o.get('mass')]
     part_objs = [o for o in non_fs if o.get('grp') != 'hull']
     slit_objs = [o for o in plate_objs if 'slit' in o.name.lower()]
-    assert plate_objs, 'expected existing patchwork plates on corsair_A19'
-    assert part_objs, 'expected existing non-hull parts on corsair_A19'
+    assert plate_objs, 'expected existing patchwork plates'
+    assert part_objs, 'expected existing non-hull parts'
 
     fs_bvh = _bvh_for(fs_objs)
     plate_bvh = _bvh_for(plate_objs)
@@ -374,7 +373,7 @@ def main():
     slit_hits = fs_bvh.overlap(slit_bvh) if slit_bvh else []
     lamp_hits = fs_bvh.overlap(lamp_bvh) if lamp_bvh else []
 
-    if plate_hits or part_hits:
+    if plate_hits or part_hits or slit_hits or lamp_hits:
         bad = []
         for tgt in plate_objs + part_objs:
             tb = _bvh_for([tgt])
@@ -393,8 +392,15 @@ def main():
         flush=True,
     )
 
-    # 5. EXPLICIT OUTWARD LIGHT-VISIBILITY RAY CHECK across EVERY emissive light mesh/face on C14s_23
+    # 5. EXPLICIT OUTWARD LIGHT-VISIBILITY RAY CHECK across EVERY emissive light mesh/face
     n_em, n_faces_tested, n_rays_tested, per_obj = _verify_all_emissive_light_rays(K, stack)
+    for fid in lamps:
+        assert per_obj.get(fid + '_body_light') == (25, 50), (fid, per_obj)
+    assert per_obj['hull_fs_slit_b'][0] == rep['markers']
+    if number == 20:
+        assert all(per_obj.get(name) == (3, 15) for name in ('H1_mount_lamp', 'H2_mount_lamp'))
+    if number == 19:
+        assert n_rays_tested == 420, 'approved pilot lens coverage changed'
     print(
         f'[SELFTEST] outward light-visibility: {n_em} emissive light objects, '
         f'{n_faces_tested} outward emitting faces, {n_rays_tested} rays tested, 0 obstructions; detail={per_obj}',
@@ -402,10 +408,10 @@ def main():
     )
 
     # 6. Run full clash.py check (CLASH, MOUNT, STRUT, DRESS, CROSS, ARC, SWEEP, EXHAUST, EXIT, LANE)
-    with tempfile.TemporaryDirectory(prefix='ashfall_trim_selftest_') as tmp:
-        fit = clash.run(K, tmp, ship.CODE, ship.LENGTH, verbose=False)
+    fit = _fit(K, ship)
     counts = fit['counts']
     print('[SELFTEST] clash counts:', json.dumps(counts), flush=True)
+    # SENSOR is compared to main in _snapshot. The approved A19 already has six sensor warnings.
     for chk in ('CLASH', 'MOUNT', 'STRUT', 'DRESS', 'CROSS', 'ARC', 'SWEEP', 'EXHAUST', 'EXIT', 'LANE'):
         if counts.get(chk, 0) != 0:
             bad = [c for c in fit['clashes'] if c['check'] == chk][:6]
@@ -416,7 +422,6 @@ def main():
     assert wm['result'] == 'PASS' and not probs, f'weapon_match failed: {wm} {probs}'
 
     # 8. Run contract.to_recipe + stage 4 plumbing.audit check (0 break-seam crosses)
-    ship_json = json.loads((RECIPE / 'ships' / 'corsair_A19.json').read_text(encoding='utf-8'))
     rec = contract.to_recipe(K, ship_json)
     print('[SELFTEST] contract:', json.dumps(rec), flush=True)
     sc = bpy.context.scene
@@ -432,24 +437,29 @@ def main():
     assert not au['crossing_break_lines'], f'stage 4 audit machines crossing break lines: {au["crossing_break_lines"]}'
 
     # 9. Exact origin/main hardpoint & break-line parity via isolated git archive
-    v3_snap = _extract_snapshot(K, rec)
-    base_snap = _baseline_snapshot_via_git_archive(ship_json)
-    assert v3_snap == base_snap, f'HARDPOINT PARITY DRIFT vs origin/main:\n  v3={v3_snap}\n  main={base_snap}'
-    print(
-        f'[SELFTEST] origin/main hardpoint parity (via isolated git archive): EXACT MATCH '
-        f'({len(v3_snap["points"])} points, {len(v3_snap["features"])} key features, '
-        f't_lines={v3_snap["t_lines"]}, slots={v3_snap["slots"]})',
-        flush=True,
-    )
+    current = _snapshot(K, rec, fit)
+    expected = baseline[ship.CODE]
+    for key, value in current.items():
+        assert value == expected[key], f'{code}: {key} drift vs origin/main: {value} != {expected[key]}'
+    seam_hash = hashlib.sha256(json.dumps(current['seams']).encode()).hexdigest()
+    print(f'PASS {code} {ship.CODE}: tris={total_tris} trim_tris={fs_tris} '
+          f'positive_islands={total_islands + lamp_islands} neg_vol=0 non_manifold=0 zero_faces=0 '
+          f'lamps={lamp_count} light_rays_clear={n_rays_tested}/{n_rays_tested} '
+          f'BVH_overlaps=0 clash=0 break_crosses=0 ARC=0 SWEEP=0 weapon_match=PASS '
+          f'hardpoint_parity=EXACT seam_sha256={seam_hash} contract=PASS audit=PASS', flush=True)
 
-    print(
-        f'PASS identity_selftest v3: C14s_23 ({total_tris} total tris, {fs_tris} trim tris across {len(fs_objs)} '
-        f'watertight closed-manifold hull_fs_* meshes, non_manifold=0, zero_faces=0, neg_vol=0, '
-        f'plate_overlaps=0, part_overlaps=0, light_rays_clear={n_rays_tested}/{n_rays_tested} across {n_em} emissive lights, '
-        f'slit_b={slit_b_bright:.3f}<={stack.SLITS["cap"]}, clash=0, break_crosses=0, hardpoint_parity=EXACT, contract=PASS, audit=PASS)',
-        flush=True,
-    )
+
+def main():
+    import sheet_fixture_hash
+    baseline = _main_baseline()
+    for number in FLEET:
+        _check_ship(number, baseline)
+    sheet_fixture_hash.check()
+    print('PASS identity_selftest V3: all five Ashfall Hullbreakers', flush=True)
 
 
 if __name__ == '__main__':
-    main()
+    if '--baseline' in sys.argv:
+        _write_baseline(Path(sys.argv[sys.argv.index('--baseline') + 1]))
+    else:
+        main()

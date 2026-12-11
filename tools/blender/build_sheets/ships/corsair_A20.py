@@ -129,6 +129,18 @@ def build(K):
     import bpy
     import kit as _k
     _plating.install(K, _k.HP)
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('hullbreaker_identity',
+        Path(__file__).resolve().parents[2] / 'kits/hullbreakers/identity.py')
+    _identity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(_identity)
+    # Split at the hangar steps. The cheek rims follow the mouths instead of the narrow core.
+    plan = _identity.flank_plan(HULL[3:], 4.0,
+        (5.54, 4.9, 4.12, 3.41, 2.75, 2.04, 1.2, 0.42, -0.45, -1.35, -2.25, -3.1, -4.0, -4.9, -5.8, -6.7, -7.2),
+        (0.39, -0.06, -0.44), width=0.036, decks=[(5.62, 2.75, HB - 0.045, DECK - 0.045, 0)])
+    K.change('Issue 2916 V3: fitted bolted chine rails, bay ribs, inspection doors, tow fittings and work lamps',
+             'Recessed open bezels keep each running light clear on its original mount.')
     from mathutils import Vector, Matrix
     HP = _k.HP
     sy = lambda x, side: _k.sec_at(HULL, x)[1 if side > 0 else 2] * side  # noqa: E731
@@ -278,6 +290,7 @@ def build(K):
     for hid, side in MOUTHS:
         build_cheek(hid, side)
     K.finish()
+    _identity.install(K, plan)  # Only after the intermediate plating passes.
 
     # ---------------- the hangar mouths: the dressing that makes each recess read as a launch bay with depth ----------------
     # issue 668 (R239): both mouths open forward in the bow face, either side of the bow block (the beauty, the sheet's bow-on view)
@@ -297,6 +310,12 @@ def build(K):
         # the kit's mouth part in its own frame (+X along the mouth, +Y out of the face): turned so +Y is the bow (+X); no
         # door leaves, there is no face beside a bow mouth for them to slide onto
         part = HP.hangar_mouth(W, MZ1 - MZ0, D_ - LINER, slide=1, seed=7 if side > 0 else 11, doors=False)
+        # Move the middle deck light forward of the starboard cheek overhang.
+        if side < 0:
+            light = next(c for c in part.comps if c['name'] == 'lamp1')
+            advance = -0.34 - sum(v.y for v in light['verts']) / len(light['verts'])
+            for v in light['verts']:
+                v.y += advance
         K.emit(hid, part, Matrix.Translation((X_MF, yc, (MZ0 + MZ1) / 2)) @ Matrix.Rotation(-math.pi / 2, 4, 'Z'), 'hangars', keep=False)
         K.features.append(dict(id=hid, kind='hangar', what='open hangar mouth %.2f wide, %.2f high, %.1f deep, in the bow face' % (W, MZ1 - MZ0, D_),
                                count=1, pos=(X_MF, yc, (MZ0 + MZ1) / 2), aim=(0.0, 0.0), src='picture',
@@ -357,7 +376,7 @@ def build(K):
         K.thruster('Q%d' % (i + 1), (x, y, z), (0, 1 if y > 0 else -1, 0), r=0.28, inv='thrusters', note='bow' if x > 0 else 'stern')
     for i, (x, y, z, n) in enumerate(flank_lamps):
         normal = skin_normal(x, n, z) if x < X_MF else (0, n, 0)
-        K.lamp('L%d' % i, (x, y + 0.01 * n, z), normal, inv='lamps')
+        _identity.running_lamp(K, _k.HP, 'L%d' % i, (x, y + 0.01 * n, z), normal, inv='lamps')
 
     # ---- colour zones ----
     K.colour('soot and weathered plate', 8.25, -8.25, 'whole hull')
