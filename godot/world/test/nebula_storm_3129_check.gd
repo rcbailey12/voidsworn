@@ -118,17 +118,82 @@ func _check_authored_textures() -> void:
 			"%s tiles seamlessly (seam LR=%.4f TB=%.4f)" % [p.get_file(), seam_lr, seam_tb])
 
 
+func _split_call_args(text: String, open_paren: int) -> Array[String]:
+	var args: Array[String] = []
+	var depth := 0
+	var start := open_paren + 1
+	for i in range(open_paren + 1, text.length()):
+		var ch := text.substr(i, 1)
+		if ch == "(":
+			depth += 1
+		elif ch == ")":
+			if depth == 0:
+				args.append(text.substr(start, i - start).strip_edges())
+				return args
+			depth -= 1
+		elif ch == "," and depth == 0:
+			args.append(text.substr(start, i - start).strip_edges())
+			start = i + 1
+	return args
+
+
+func _check_smoothstep_edges(label: String, code: String) -> void:
+	var bad: Array[String] = []
+	var num_rx := RegEx.new()
+	num_rx.compile("^[+-]?(?:\\d+\\.\\d*|\\.?\\d+)$")
+	var scale_rx := RegEx.new()
+	scale_rx.compile("^([A-Za-z_][A-Za-z0-9_]*)\\s*\\*\\s*([0-9.]+)$")
+	var pos := 0
+	var call_count := 0
+	while true:
+		var idx := code.find("smoothstep(", pos)
+		if idx < 0:
+			break
+		pos = idx + 11
+		var args := _split_call_args(code, idx + 10)
+		if args.size() < 3:
+			bad.append("malformed smoothstep at %d" % idx)
+			continue
+		call_count += 1
+		var e0 := args[0]
+		var e1 := args[1]
+		if e0 == e1:
+			bad.append("equal edges smoothstep(%s, %s, ...)" % [e0, e1])
+		elif num_rx.search(e0) != null and num_rx.search(e1) != null:
+			if float(e0) >= float(e1):
+				bad.append("reversed numeric smoothstep(%s, %s, ...)" % [e0, e1])
+		else:
+			var m1 := scale_rx.search(e1)
+			if m1 != null and m1.get_string(1) == e0 and float(m1.get_string(2)) <= 1.0:
+				bad.append("reversed scaled smoothstep(%s, %s, ...)" % [e0, e1])
+	_check(bad.is_empty(), "%s: all %d smoothstep() edges strictly ascending (%s)" % [label, call_count, ", ".join(bad)])
+
+
 func _check_shaders_and_palette() -> void:
-	_compiles("GAS_SHADER (high lattice)", LIVING._gas_card_shader(false, true, true))
-	_compiles("GAS_SHADER (wake injected)", WAKE.into_cards(LIVING._gas_card_shader(false, true, true), WAKE.HIGH_POINTS))
-	_compiles("FOG_SHADER (nebula)", LIVING._fog_shader(false))
-	_compiles("FOG_SHADER (wake injected)", WAKE.into_fog(LIVING._fog_shader(false), WAKE.HIGH_POINTS))
-	_compiles("ION.CARDS", LIVING._gas_card_shader(true, true, true))
-	_compiles("ION.FOG", LIVING._fog_shader(true))
-	_compiles("ION.FILAMENT", ION.FILAMENT)
-	_compiles("ION.MOTES", ION.MOTES)
-	_compiles("ION.CORONA", ION.CORONA)
+	var shader_suite := {
+		"GAS_SHADER (high lattice)": LIVING._gas_card_shader(false, true, true),
+		"GAS_SHADER (wake injected)": WAKE.into_cards(LIVING._gas_card_shader(false, true, true), WAKE.HIGH_POINTS),
+		"FOG_SHADER (nebula)": LIVING._fog_shader(false),
+		"FOG_SHADER (wake injected)": WAKE.into_fog(LIVING._fog_shader(false), WAKE.HIGH_POINTS),
+		"ION.CARDS": LIVING._gas_card_shader(true, true, true),
+		"ION.FOG": LIVING._fog_shader(true),
+		"ION.FILAMENT": ION.FILAMENT,
+		"ION.MOTES": ION.MOTES,
+		"ION.CORONA": ION.CORONA,
+		"LIVING.BOLT_SHADER": LIVING.BOLT_SHADER,
+		"LIVING.BOLT_FLIP_SHADER": LIVING.BOLT_FLIP_SHADER,
+		"LIVING.DUST_SHADER": LIVING.DUST_SHADER,
+	}
+	for label in shader_suite:
+		var code: String = shader_suite[label]
+		_compiles(label, code)
+		_check_smoothstep_edges(label, code)
+	for src_path in ["res://world/ion_storm.gd", "res://world/world_living.gd"]:
+		_check_smoothstep_edges(src_path.get_file() + " source", FileAccess.get_file_as_string(src_path))
 	_compiles("WORLD.CLOUD_SHADER", WORLD.CLOUD_SHADER.replace("%NOISE%", WS.NOISE))
+	_check(not ION.CARDS.contains(", 2.0)") and not ION.FILAMENT.contains(", 2.0)")
+		and not ION.MOTES.contains(", 2.0)") and not ION.CORONA.contains(", 2.0)"),
+		"S2: ion_storm.gd shaders avoid pow(..., 2.0) in favor of explicit multiplication")
 
 	# N2 contracts: HG phase, 3-step Beer-Lambert + powder, dark dust cores, rose palette, wake markers, R82b wisps
 	_check(LIVING.GAS_SHADER.contains("hg_phase(") and LIVING.GAS_SHADER.contains("tau_sun")
@@ -381,33 +446,67 @@ func _check_battle_states() -> void:
 		_check(gfx.flash_area_log.size() <= 3,
 			"S2 %s: WCAG flash bookings stay strictly <= 3/s (%d booked)" % [tag, gfx.flash_area_log.size()])
 
-	# 5. storm_drained hull corona: activates, respects Reduced Flashing, expires cleanly after 0.35 s
+	# 5. storm_drained hull corona: shares flash_at booking gate, obeys denial clamp & Reduced Flashing, expires cleanly
 	var drain_pos: Vector3 = battle._pos(enemies[0]["id"])
 	battle.reduce_flashing = false
 	gfx.reduce_flashing = false
+	gfx._flashes.clear()
+	gfx.flash_cands.clear()
 	gfx.flash_area_log.clear()
 	battle.storm_drained.emit(drain_pos)
+	_check(living._corona_arcs.is_empty(),
+		"S2 storm_drained: corona waits for _present_storm_ticks flash_at booking before spawning")
 	gfx.now += STEP
 	living._process(STEP)
 	_check(living._corona_mmi != null and living._corona_mmi.visible and living._corona_mm.visible_instance_count == 3,
 		"S2 storm_drained: spawns 3 surface/hull-anchored St. Elmo's fire corona arcs")
+	_check(gfx.flash_area_log.size() == 1,
+		"S2 storm_drained: hull corona shares the tick's single flash_at booking (%d)" % gfx.flash_area_log.size())
+	var booked_intensity: float = float(living._corona_arcs[0].get("intensity", 0.0)) if not living._corona_arcs.is_empty() else 0.0
+	_check(is_equal_approx(booked_intensity, 1.0) and not bool(living._corona_arcs[0].get("soft", true)),
+		"S2 storm_drained: booked Standard tick renders full corona intensity (%.2f)" % booked_intensity)
 	_check(living._corona_mat.get_shader_parameter("flow_tex") is Texture2D,
 		"S2 storm_drained: StormHullCorona binds authored ion_filament_flow.png")
-	# Advance past STORM_CORONA_LIFE (0.35 s) -> must expire cleanly to 0 instances and hidden
-	for _k in 28:
+	# Advance past STORM_CORONA_LIFE (0.35 s) and STORM_TICK_LIFE (0.45 s) -> must expire cleanly
+	for _k in 32:
 		gfx.now += STEP
 		living._process(STEP)
 	_check(living._corona_arcs.is_empty() and living._corona_mm.visible_instance_count == 0 and not living._corona_mmi.visible,
 		"S2 storm_drained: hull corona arcs expire cleanly after 0.35 s with zero leaks")
-	# Reduced Flashing softens corona via calm uniform
+	# Standard mode with flash_at budget saturated (denies bright flash) -> corona clamps to soft sub-flash 0.22
+	battle.reduce_flashing = false
+	gfx.reduce_flashing = false
+	gfx._flashes.clear()
+	gfx.flash_cands.clear()
+	gfx.flash_area_log.clear()
+	var base_t: float = float(gfx.now) + 1.2
+	gfx.now = base_t
+	for k in 3:
+		gfx.flash_at(drain_pos, base_t - 0.72 + float(k) * 0.26, 220.0, 0.0, 0.45)
+	battle.storm_drained.emit(drain_pos)
+	gfx.now = base_t + STEP
+	living._process(STEP)
+	var denied_flare: Dictionary = living._storm_patches[0].flares.back() if not living._storm_patches[0].flares.is_empty() else {}
+	var denied_intensity: float = float(living._corona_arcs[0].get("intensity", 1.0)) if not living._corona_arcs.is_empty() else 1.0
+	_check(bool(denied_flare.get("soft", false)),
+		"S2 storm_drained (denied): shared flash_at budget denied bright flash in Standard mode")
+	_check(living._corona_arcs.size() == 3 and bool(living._corona_arcs[0].get("soft", false)) and is_equal_approx(denied_intensity, 0.22),
+		"S2 storm_drained (denied): hull corona obeys flash_at denial and clamps to soft sub-flash (%.2f)" % denied_intensity)
+	for _k in 32:
+		gfx.now += STEP
+		living._process(STEP)
+	_check(living._corona_arcs.is_empty() and not living._corona_mmi.visible,
+		"S2 storm_drained (denied): denied corona expires cleanly")
+	# Reduced Flashing softens corona via both soft intensity cap and calm uniform
 	battle.reduce_flashing = true
 	gfx.reduce_flashing = true
 	battle.storm_drained.emit(drain_pos)
 	gfx.now += STEP
 	living._process(STEP)
-	_check(is_equal_approx(float(living._corona_mat.get_shader_parameter("calm")), 1.0),
-		"S2 storm_drained: Reduced Flashing sets calm=1.0 on hull corona")
-	for _k in 28:
+	var calm_intensity: float = float(living._corona_arcs[0].get("intensity", 1.0)) if not living._corona_arcs.is_empty() else 1.0
+	_check(is_equal_approx(float(living._corona_mat.get_shader_parameter("calm")), 1.0) and is_equal_approx(calm_intensity, 0.22),
+		"S2 storm_drained: Reduced Flashing sets calm=1.0 and clamps corona intensity (%.2f)" % calm_intensity)
+	for _k in 32:
 		gfx.now += STEP
 		living._process(STEP)
 	_check(living._corona_arcs.is_empty() and not living._corona_mmi.visible,

@@ -126,7 +126,8 @@ void fragment() {
 	float ridge_n = wvn3(gas_rot0(pl * 1.38 + warp_v * 1.15 + vec3(3.7, 1.2, 7.4)));
 	float ridge = pow(clamp(1.0 - abs(ridge_n * 2.0 - 1.0), 0.0, 1.0), 5.5);
 	float pocket = smoothstep(0.34, 0.72, n_sculpt) * smoothstep(0.30, 0.66, n_macro);
-	float alfven = 0.40 + 0.60 * pow(0.5 + 0.5 * sin(dot(world.xz, vec2(0.072, 0.045)) - gas_time * 1.35 + cloud.y * 6.2831), 2.0);
+	float alfven_w = 0.5 + 0.5 * sin(dot(world.xz, vec2(0.072, 0.045)) - gas_time * 1.35 + cloud.y * 6.2831);
+	float alfven = 0.40 + 0.60 * alfven_w * alfven_w;
 	float current_sheet = (ridge * 0.50 + fl1.b * 0.50) * pocket * alfven;
 	float current_vein = clamp((fl1.r * 0.72 + fl2.g * 0.58) * (0.38 + 0.62 * ridge) * pocket * alfven, 0.0, 1.0);
 	// Deep dark Prussian-indigo storm deck so crisp ships pop strongly against the storm cloud.
@@ -272,14 +273,15 @@ void fragment() {
 	if (ends <= 0.001) { discard; }
 	// Smooth travelling surge wave along the magnetic field line (ambient shimmer at rest, braided cascade on surge).
 	float active_k = smoothstep(0.18, 0.55, surge);
+	float surge_d = (s - travel) * 2.7;
 	float wave = mix(0.75 + 0.25 * sin(s * 9.4247 - flow_t * 2.2 + seed * 6.2831),
-		0.22 + 0.78 * exp(-pow((s - travel) * 2.7, 2.0)), active_k);
+		0.22 + 0.78 * exp(-(surge_d * surge_d)), active_k);
 	float amp = surge * wave * ends;
 	vec4 fl1 = texture(flow_tex, vec2(s * 2.2 - flow_t * 0.92 + seed, y * 0.42 + 0.5 + seed * 1.7));
 	vec4 fl2 = texture(flow_tex, vec2(s * 3.4 - flow_t * 1.48 - seed * 1.3, y * 0.46 + 0.5 - seed * 2.1));
 	// Occluding deep electric-blue sheath framing the braided razor filaments (ECLIPSE_ARC craft).
-	float sheath_r = 0.56 + (fl1.b - 0.5) * 0.34 + (fl2.b - 0.5) * 0.18;
-	float sheath = smoothstep(sheath_r, sheath_r * 0.20, abs(y)) * (0.48 + 0.52 * fl1.b);
+	float sheath_r = max(0.24, 0.56 + (fl1.b - 0.5) * 0.34 + (fl2.b - 0.5) * 0.18);
+	float sheath = (1.0 - smoothstep(sheath_r * 0.20, sheath_r, abs(y))) * (0.48 + 0.52 * fl1.b);
 	float haze = exp(-y * y * 4.2) * (0.20 + 0.30 * fl2.b);
 	// Three independent braided razor-thin plasma strands (pixel-floor guarded so they never bloat or vanish).
 	float px_y = max(fwidth(y), 0.003);
@@ -291,11 +293,16 @@ void fragment() {
 	float w0 = max(0.048, px_y * 1.15);
 	float w1 = max(0.036, px_y * 0.95);
 	float w2 = max(0.040, px_y * 1.02);
-	float h0 = exp(-pow((y - f0) / w0, 2.0)) * (0.55 + 0.45 * fl1.r);
-	float h1 = exp(-pow((y - f1) / w1, 2.0)) * (0.45 + 0.55 * fl2.g);
-	float h2 = exp(-pow((y - f2) / w2, 2.0)) * (0.40 + 0.60 * fl1.g);
+	float d0 = (y - f0) / w0;
+	float d1 = (y - f1) / w1;
+	float d2 = (y - f2) / w2;
+	float h0 = exp(-(d0 * d0)) * (0.55 + 0.45 * fl1.r);
+	float h1 = exp(-(d1 * d1)) * (0.45 + 0.55 * fl2.g);
+	float h2 = exp(-(d2 * d2)) * (0.40 + 0.60 * fl1.g);
 	float braids = h0 + h1 * 0.82 + h2 * 0.66;
-	float glow = exp(-pow((y - f0) / (w0 * 3.0), 2.0)) + exp(-pow((y - f1) / (w1 * 2.8), 2.0)) * 0.65;
+	float g0 = (y - f0) / (w0 * 3.0);
+	float g1 = (y - f1) / (w1 * 2.8);
+	float glow = exp(-(g0 * g0)) + exp(-(g1 * g1)) * 0.65;
 	// Authored micro-forks peeling off the braided strands during surges.
 	float forks = smoothstep(0.32, 0.88, fl1.r * 0.65 + fl2.g * 0.55) * exp(-y * y * 2.6) * (0.25 + 0.75 * active_k);
 	float beads = fl1.a * braids * 0.45;
@@ -348,7 +355,8 @@ void vertex() {
 	POSITION = PROJECTION_MATRIX * c;
 	vec2 rel = abs(pos.xz - hex_xz);
 	float edge = 8.4 - max(rel.x, rel.x * 0.5 + rel.y * 0.8660254);
-	float pulse = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(flow_t * (1.8 + fract(seed * 5.1) * 1.8) + seed * 31.4), 2.0);
+	float pulse_w = 0.5 + 0.5 * sin(flow_t * (1.8 + fract(seed * 5.1) * 1.8) + seed * 31.4);
+	float pulse = 0.45 + 0.55 * pulse_w * pulse_w;
 	vAlpha = smoothstep(0.0, 2.2, edge) * pulse * mix(0.62, 0.32, calm);
 	vSeed = seed;
 }
@@ -424,11 +432,13 @@ void fragment() {
 	float f1 = sin(s * 22.0 + flow_t * 6.5 - seed * 9.0) * 0.26 + (fl.g - 0.5) * 0.26;
 	float w0 = max(0.075, px_y * 1.1);
 	float w1 = max(0.055, px_y * 0.95);
-	float arc = exp(-pow((y - f0) / w0, 2.0)) * (0.55 + 0.45 * fl.r)
-		+ exp(-pow((y - f1) / w1, 2.0)) * (0.45 + 0.55 * fl.g) * 0.80;
-	float sheath = smoothstep(0.75, 0.12, abs(y)) * (0.35 + 0.65 * fl.b);
-	vec3 col = vec3(0.015, 0.08, 0.22) * sheath + LS_BOLT_SKIRT * (sheath * 0.38 + arc * 0.30) + LS_BOLT_CORE * arc * 0.85;
-	float a = clamp((sheath * 0.42 + arc * 0.88) * env * ends * intensity * mix(1.0, 0.42, calm), 0.0, 0.88);
+	float c0 = (y - f0) / w0;
+	float c1 = (y - f1) / w1;
+	float arc = exp(-(c0 * c0)) * (0.55 + 0.45 * fl.r)
+		+ exp(-(c1 * c1)) * (0.45 + 0.55 * fl.g) * 0.80;
+	float sheath = (1.0 - smoothstep(0.12, 0.75, abs(y))) * (0.35 + 0.65 * fl.b);
+	vec3 col = vec3(0.015, 0.08, 0.22) * sheath + LS_BOLT_SKIRT * (sheath * 0.38 + arc * 0.30) + LS_BOLT_CORE * arc * mix(0.35, 0.85, intensity);
+	float a = clamp((sheath * 0.42 + arc * 0.88) * env * ends * intensity * mix(1.0, 0.78, calm), 0.0, 0.88);
 	if (a <= 0.004) { discard; }
 	ALBEDO = col;
 	ALPHA = a;

@@ -1704,7 +1704,7 @@ func _find_drained_ship(pos: Vector3):
 	return null
 
 
-func _spawn_storm_corona(pos: Vector3) -> void:
+func _spawn_storm_corona(pos: Vector3, soft := false) -> void:
 	_ensure_storm_corona()
 	var ship = _find_drained_ship(pos)
 	var use_surface := ship != null and ship.get("hull") != null and not (ship.hull.sp as PackedVector3Array).is_empty()
@@ -1717,7 +1717,7 @@ func _spawn_storm_corona(pos: Vector3) -> void:
 	for j in 3:
 		if _corona_arcs.size() >= STORM_CORONA_POOL:
 			_corona_arcs.pop_front()
-		var arc := {"start": clock, "seed": rng.randf(), "half_w": rng.randf_range(0.22, 0.36), "ship": ship if use_surface else null}
+		var arc := {"start": clock, "seed": rng.randf(), "half_w": rng.randf_range(0.22, 0.36), "ship": ship if use_surface else null, "soft": soft}
 		if use_surface:
 			var sp_arr: PackedVector3Array = ship.hull.sp
 			var sn_arr: PackedVector3Array = ship.hull.sn
@@ -1779,10 +1779,11 @@ func _update_storm_corona(reduced: bool) -> void:
 		_corona_mm.visible_instance_count = 0
 		_corona_mmi.visible = false
 		return
-	var intensity := 0.42 if reduced else 1.0
 	var count := mini(_corona_arcs.size(), STORM_CORONA_POOL)
 	for i in count:
 		var arc: Dictionary = _corona_arcs[i]
+		var arc_soft := reduced or bool(arc.get("soft", false))
+		var intensity := 0.22 if arc_soft else 1.0
 		var w0: Vector3 = arc["w0"]
 		var w1: Vector3 = arc["w1"]
 		var wn: Vector3 = arc["wn"]
@@ -1801,6 +1802,7 @@ func _update_storm_corona(reduced: bool) -> void:
 		var side_v := chord.cross(wn)
 		side_v = side_v.normalized() * clampf(chord.length() * 0.16, 0.14, 0.55) if side_v.length() > 0.001 else Vector3(0.2, 0.0, 0.0)
 		var age_n := clampf((clock - float(arc["start"])) / STORM_CORONA_LIFE, 0.0, 1.0)
+		arc["intensity"] = intensity
 		_corona_mm.set_instance_transform(i, Transform3D(Basis(chord, lift, side_v), mid))
 		_corona_mm.set_instance_custom_data(i, Color(age_n, intensity, float(arc["seed"]), float(arc["half_w"])))
 	_corona_mm.visible_instance_count = count
@@ -1814,7 +1816,6 @@ func _queue_storm_tick(pos: Vector3) -> void:
 		for p in patch.points:
 			if Vector2(pos.x - p.x, pos.z - p.z).length_squared() <= 100.0:
 				patch.pending.append(pos)
-				_spawn_storm_corona(pos)
 				return
 
 
@@ -1833,6 +1834,7 @@ func _present_storm_ticks(reduced: bool) -> void:
 			var pos: Vector3 = pending.pop_front()
 			var soft: bool = is_instance_valid(effects) and not effects.flash_at(pos, effects.now, 36.0, 0.0, STORM_TICK_LIFE)
 			flares.append({"pos": pos, "start": clock, "soft": soft})
+			_spawn_storm_corona(pos, soft)
 		var values := PackedVector4Array()
 		if not flares.is_empty():
 			values.resize(ION.TICK_FLARE_SLOTS)
