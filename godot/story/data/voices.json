@@ -626,48 +626,48 @@
       ]
     },
     "matriarch": {
-      "pick": "Nine brood-chambers swell. The young stir when a warm reactor jumps near.",
+      "pick": "Nine nursery sacs swell. Fresh spore-craft stir when a warm reactor jumps near.",
       "sector": [
         "Fresh heat on the dark. Open the nursery valves. Let the young stir.",
         "Thicker hulls cross here. Hotter cores. Bigger clutches.",
-        "Ardent's dead halo warms our brood-sacs. The surviving cores are close."
+        "Ardent's dead halo warms our carrier sacs. The surviving cores are close."
       ],
       "start": [
-        "Loose the broods. Crack their plating. Bring the warm cores home.",
+        "Loose the bio-ships. Crack their plating. Bring the warm cores home.",
         "The young press against our membranes. Open the pores. Let them feed.",
         "Spread the young around those slow hulls. Feed when their shields fail.",
         "Follow the young slowly. Let them peel the hot shells first."
       ],
       "boss": [
         "That huge shell hums with heat. Our young will peel it layer by layer.",
-        "Deep heat behind thick bulkheads. Swarm the seams. Split the armor."
+        "Deep heat behind thick bulkheads. Rush the seams. Split the armor."
       ],
       "nemesis": [
-        "We taste your drive-burn, {rival}. You scorched our brood-fields. Feed the next clutch.",
+        "We taste your drive-burn, {rival}. You scorched our growth cradles. Feed the next clutch.",
         "We taste your heat, {rival}. We hatched thicker shells for those guns."
       ],
       "kill_flag": [
-        "The great shell cracks. Swarm the warm hull. Waste nothing.",
+        "The great shell cracks. Rush the warm hull. Waste nothing.",
         "Their lead core cools in our sacs. Catch the little hulls before they jump.",
         "A feast of loose alloy. Bring every surviving spore to the wreck."
       ],
       "lost": [
-        "A brood-hull went cold. Take its spores back. Hatch thicker shells.",
-        "A sister hull burst into the cold. Close the brood around the gap.",
+        "A bio-ship went cold. Take its spores back. Grow thicker shells.",
+        "A sister bio-ship burst into the cold. Close the bio-fleet around the gap.",
         "Our flank tissue cools. Feed faster. Grow back what tore."
       ],
       "flag_hurt": [
         "{flagship}'s chitin tears. Seal the sacs. Rush the burning guns!",
         "{flagship}'s nurseries burn. Surge in. Silence those guns!",
-        "{flagship} spills warm ichor. Swarm their flagship before they fire again!"
+        "{flagship} spills warm ichor. Rush their flagship before they fire again!"
       ],
       "command": [
         "Open all chambers at once. Flood the cold with young!",
-        "Every brood spawns now. Let the young eat through their defenses together!",
-        "Empty the warm nursery sacs. Swarm every warm hull!"
+        "Every carrier launches now. Let the spore-craft eat through their defenses together!",
+        "Empty the warm nursery sacs. Rush every warm hull!"
       ],
       "win": [
-        "Our sacs are heavy with hot alloy. The next brood hatches larger.",
+        "Our sacs are heavy with hot alloy. The next bio-fleet grows larger.",
         "Nothing warm outside our hulls. Swallow the slag. Drift on.",
         "Rich pickings in the wreckage. Seal the warm chambers for the jump.",
         "The young come home full and heavy. Follow the heat toward the cores."
@@ -716,7 +716,7 @@
       "command": [
         "Every thruster sac at full burn. Close and tear!",
         "Run every hunter red hot. Close around their flanks. Shred them!",
-        "All broods, full burn. Run too fast for their guns to lock!"
+        "All bio-ships, full burn. Run too fast for their guns to lock!"
       ],
       "win": [
         "Nothing moves. Swallow the hot slag. Move on.",
@@ -767,8 +767,8 @@
       ],
       "command": [
         "Open every mending gland. Seal every warm wound at once!",
-        "Regrowth floods the brood. Seal the chitin. Rebuild each torn sac!",
-        "Flood the swarm with warm tissue. Nothing stays broken this round!"
+        "Regrowth floods the bio-fleet. Seal the carapace. Rebuild each torn sac!",
+        "Flood the bio-fleet with warm tissue. Nothing stays broken this round!"
       ],
       "win": [
         "Our hulls knit whole on hot alloy. Move on.",
@@ -825,7 +825,7 @@
       "win": [
         "The hulls melted. We took the heat. Memory quiets for another hour.",
         "Only cooling slurry in the jump lane. Not a sound.",
-        "We stripped every alloy bare. Memory dims. The swarm feeds full.",
+        "We stripped every alloy bare. Memory dims. The bio-fleet feeds full.",
         "A full melt. Gather the warm metals. Move toward Ardent."
       ],
       "loss": [
@@ -1302,13 +1302,13 @@
       "boss_down": "The main core burst. Pull the spores back into the cold.",
       "boss_hail_pool": [
         "The Ninefold Maw tastes your reactors in the cold. Memory knows your shapes. Hunger wants what's hot inside.",
-        "The Ninefold Maw tastes warm metal. Open every brood-sac!",
+        "The Ninefold Maw tastes warm metal. Open every carrier sac!",
         "Nine mouths, one hunger. The Ninefold Maw wakes hungry. You will do.",
         "We are the Ninefold Maw. Your hulls ring hollow and warm. We will keep the warm parts."
       ],
       "boss_down_pool": [
         "The main core burst. Pull the spores back into the cold.",
-        "The central cluster cools. Other broods will finish the hunt."
+        "The central cluster cools. Other bio-fleets will finish the hunt."
       ],
       "boss_ship": "Ninefold Maw"
     },

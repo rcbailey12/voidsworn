@@ -101,8 +101,8 @@ const SCREEN_TEXT_CAPS := {
 		"action": [26, 1], "heading": [36, 1], "detail": [144, 4],
 	},
 	"Sector intro": {
-		"title": [34, 2], "label": [60, 2], "body": [58, 2], "command points": [28, 1],
-		"briefing": [220, 5], "detail": [144, 4], "voice": [180, 5], "action": [20, 1],
+		"title": [36, 2], "kicker": [48, 1], "label": [60, 2], "speaker": [64, 2], "body": [58, 2],
+		"command points": [28, 1], "briefing": [240, 6], "detail": [180, 5], "voice": [180, 5], "action": [20, 1],
 	},
 	"Shipyard list": {
 		"heading": [26, 1], "mark": [8, 1], "stock name": [36, 2], "class": [16, 1],
@@ -146,9 +146,9 @@ const SCREEN_TEXT_CAPS := {
 	},
 	"Help": {"heading": [34, 2], "action": [16, 1], "disclosure": [24, 1], "body": [220, 5], "label": [42, 2], "detail": [144, 4]},
 	"Modals": {
-		"body": [180, 5], "story": [260, 6], "choice": [48, 2], "consequence": [110, 3],
-		"requirement": [56, 2], "detail": [200, 5], "fleet fit": [180, 5], "action": [28, 2],
-		"field": [28, 1], "rename prompt": [132, 3], "settings": [38, 2], "status": [64, 2],
+		"body": [180, 5], "story": [260, 6], "kicker": [48, 1], "speaker": [64, 2], "choice": [48, 2],
+		"consequence": [110, 3], "requirement": [56, 2], "detail": [200, 5], "fleet fit": [180, 5],
+		"action": [28, 2], "field": [28, 1], "rename prompt": [132, 3], "settings": [38, 2], "status": [64, 2],
 	},
 }
 

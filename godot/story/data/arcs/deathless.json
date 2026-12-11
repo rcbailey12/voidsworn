@@ -3,7 +3,7 @@
   "fac": "deathless",
   "arc": "The Homecoming",
   "charge": "Recover the scattered Lattice cores and ignite Ardent's successor at the dead system's heart.",
-  "prior_loss": "The Archive logs your prior attempt without its failure code, a rare restraint.",
+  "prior_loss": "The Archive logs your prior attempt without a failure code. That silence is rare.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,15 +13,15 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your fleet wakes from cold-cycle dormancy on schedule. K-1 Kovar is ours, Calyx feeds the Chorus, and four cores remain contested. The stellar frame waits dark.",
-          "An outer relay fell to {rival}, eight years past its keeper's last Archive sync. {rival_deed}",
-          "Pursue now before the stolen ciphers spread, or repair and dissect the stripped frame. Your Umbras await the order."
+          "Your fleet wakes from cold-cycle sleep on schedule. K-1 Kovar is ours, Calyx feeds the Chorus, and four cores remain loose while the stellar frame waits dark.",
+          "An outer relay fell to {rival} eight years after its keeper's last Archive sync. {rival_deed}",
+          "Pursue now before stolen ciphers spread across the sector, or pause to repair and dissect the stripped frame."
         ],
         "options": [
           {
             "k": "writ",
             "l": "Pursue immediately",
-            "s": "Every captain gains 20 XP. High-burn intercept advances the hunter's clock by 1.",
+            "s": "Burn straight onto the thief's trail before the ciphers spread. High-burn transit draws attention.",
             "out": "Pursuit orders stream to every hull. Behind you, the restored keeper wakes missing eight years of memory.",
             "r": {
               "xp": 20,
@@ -35,7 +35,7 @@
           {
             "k": "patient",
             "l": "Repair and dissect the dismantled frame",
-            "s": "Every hull restores 15% while your Umbras trace the tool marks.",
+            "s": "Hold orbit to mend your frames while your Umbras study the tool marks.",
             "out": "Your Umbras lay the stripped chassis on deck and trace every cut to find a cipher flaw.",
             "r": {
               "healAll": 0.15
@@ -52,15 +52,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Your stolen siphon ciphers bounce across hijacked Sector II relays, tripping the Eclipse's locks while {rival} moves through the breach.",
+          "Your stolen siphon ciphers bounce across hijacked relays, tripping the Eclipse's outer locks while {rival} moves through the breach.",
           "{rival_line}",
-          "Below sits an isolated yard of empty mote frames with no unassigned minds staged locally. Duplicating living minds would crew them fast, breaking the Upload's one law.",
+          "Below sits a quiet berth of empty mote frames with no spare minds staged nearby. Duplicating living crew would fill them fast and break the Upload's one law.",
           {
-            "t": "Your Umbras isolated a checksum flaw buried inside the leaked siphon codes.",
+            "t": "Your Umbras found a checksum flaw buried inside the leaked siphon keys.",
             "if": "flag:dd_patient"
           },
           {
-            "t": "Your high-burn chase burned bright across open lanes, letting {rival} lock onto your approach early.",
+            "t": "Your hard burn lit every open lane, letting {rival} lock onto your approach early.",
             "if": "flag:dd_writ"
           }
         ],
@@ -68,7 +68,7 @@
           {
             "k": "broke",
             "l": "Break the law and upload duplicates",
-            "s": "An Eclipse mote joins your fleet. Hunter's clock +1, and Sector III guards refuse your hail.",
+            "s": "Crew an Eclipse mote right now. Sector III perimeter guards will refuse your hail.",
             "out": "The awakened mote crew spots its own originals three hexes over and cuts open comms.",
             "r": {
               "ship": "d_scythe",
@@ -79,7 +79,7 @@
           {
             "k": "lawful",
             "l": "Keep the Upload's prohibition",
-            "s": "The Archive logs your restraint: every frame rebuilds 20% hull.",
+            "s": "Seal the empty racks untouched. The Archive logs your restraint and restores fleet plating.",
             "out": "The storage racks stay dark. Your Umbras seal the vault and log the hour.",
             "r": {
               "healAll": 0.2
@@ -89,7 +89,7 @@
           {
             "k": "flaw",
             "l": "Trigger the checksum flaw (1 spare refit)",
-            "s": "Hijacked relays slam shut: hunter weakness revealed and hunter's clock back 1.",
+            "s": "Slam every hijacked relay shut, blind your hunter, and pull their weakness from the bounce.",
             "out": "Six hijacked arrays lock the lane at once, scattering {rival}'s vanguard as you leave the yard dark.",
             "r": {
               "payMod": 1,

@@ -78,8 +78,9 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		layout = _row(20)
 		layout.size_flags_vertical = SIZE_EXPAND_FILL
 		page.add_child(layout)
+	var is_ch: bool = bool(C._is_chorus())
 	var left := _column(9)
-	left.add_child(_section("Ships in your fleet"))
+	left.add_child(_section("Bio-ships in your bio-fleet" if is_ch else "Ships in your fleet"))
 	if not _compact:
 		left.custom_minimum_size.x = px(306 if available >= 1350 else 238)
 		left.size_flags_horizontal = SIZE_FILL   # issue 3225 item 5: the rail keeps its width; the gantry takes the room
@@ -106,13 +107,14 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	if first == null: first = C.flagshipOf()
 	if first == null and not C.RUN["fleet"].is_empty(): first = C.RUN["fleet"][0]
 	if first != null: _select(first, false)
-	else: _inspector.add_child(_word("No ships in the fleet.", GS.TEXT2))
+	else: _inspector.add_child(_word("No bio-ships in the bio-fleet." if is_ch else "No ships in the fleet.", GS.TEXT2))
 
 
 func _build_head(page: VBoxContainer) -> void:
+	var is_ch: bool = bool(C._is_chorus())
 	var head := HFlowContainer.new()
 	head.add_theme_constant_override("h_separation", px(24))
-	head.add_child(Kit.heading("Shipyard", 42, k))
+	head.add_child(Kit.heading("Growth Cradle" if is_ch else "Shipyard", 42, k))
 	var gap := Control.new()
 	gap.size_flags_horizontal = SIZE_EXPAND_FILL
 	head.add_child(gap)
@@ -125,30 +127,32 @@ func _build_head(page: VBoxContainer) -> void:
 	page.add_child(offers)
 	var repairs: Array = C.preview_op("repairAll")
 	var hurt := repairs.any(func(row): return row["delta"] > 0)
-	repair_all = _campaign_button("Repair entire fleet for " + _price(repairs[0], false) if hurt else "Fleet fully repaired", "repairAll")
+	var rep_all_lbl: String = ("Regrow entire bio-fleet for " + _price(repairs[0], false) if hurt else "Bio-fleet fully regrown") if is_ch else ("Repair entire fleet for " + _price(repairs[0], false) if hurt else "Fleet fully repaired")
+	repair_all = _campaign_button(rep_all_lbl, "repairAll")
 	# issue 3225 item 6: "Fleet fully repaired" already says why it is off; the reason stays on hover
 	var all := _with_reason(offers, repair_all, str(repairs[0]["disabled_reason"]), hurt)
-	if hurt: _wire_preview(repair_all, "repairAll", "", -1, "Repair fleet", all)
-	var hold := _campaign_button("Manage refits", "yardFleet")
+	if hurt: _wire_preview(repair_all, "repairAll", "", -1, "Regrow bio-fleet" if is_ch else "Repair fleet", all)
+	var hold := _campaign_button("Manage grafts" if is_ch else "Manage refits", "yardFleet")
 	# clip_text gives the button no width of its own; without this the full-width repair button squeezes it to a blank square.
 	hold.custom_minimum_size.x = Kit.medium_font().get_string_size(hold.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44)
 	offers.add_child(hold)
-	var info := Kit.disclosure(page, "Shipyard details", "Shipyard list", k)
+	var info := Kit.disclosure(page, "Growth Cradle details" if is_ch else "Shipyard details", "Shipyard list", k)
 	var biomass: bool = C.hullKey() == "bio"
 	if biomass:
-		Kit.append_text(info, "The Chorus pay everything in biomass: repairs, new hulls, Marks, refits, upgrade tracks, protocol rerolls, and the late market.", "Shipyard list", "detail", k)
+		Kit.append_text(info, "The Chorus pay everything in biomass: regrowth, new bio-ships, Marks, grafts, upgrade tracks, protocol rerolls, and the late market.", "Shipyard list", "detail", k)
 	var pm: float = C.priceMult()
 	var rate: String = C.numstr(snappedf(pm, 0.0001))
 	var unit: String = "biomass" if biomass else ("credit" if pm == 1.0 else "credits")
 	var rank: String = str(C.CAPTAINS[C.RUN["fac"]]["ranks"][0]).to_lower()
-	Kit.append_text(info, "Repairs cost %s %s per 2 hull, rounded up. A Mark upgrade adds 20%% hull and shields and 15%% damage. New hulls come with a fresh %s." % [rate, unit, rank], "Shipyard list", "detail", k)
+	var hull_word: String = "bio-ships" if is_ch else "hulls"
+	Kit.append_text(info, "Repairs cost %s %s per 2 hull, rounded up. A Mark upgrade adds 20%% hull and shields and 15%% damage. New %s come with a fresh %s." % [rate, unit, hull_word, rank], "Shipyard list", "detail", k)
 
 
 func _build_bay() -> Control:
 	var bay := _column(6)
 	bay.size_flags_horizontal = SIZE_EXPAND_FILL
 	var log := _row(10)
-	log.add_child(_section("Gantry"))
+	log.add_child(_section("Growth bay" if bool(C._is_chorus()) else "Gantry"))
 	var fill := Control.new()
 	fill.size_flags_horizontal = SIZE_EXPAND_FILL
 	log.add_child(fill)
@@ -330,15 +334,16 @@ func _build_actions() -> void:
 	var fit: Array = []
 	for i in C.RUN["inventory"].size():
 		if C.preview_op("refit", uid, i)[0]["disabled_reason"].is_empty(): fit.append(i)
-	var refit_reason := "The hold is empty." if C.RUN["inventory"].is_empty() else ("No compatible refit." if fit.is_empty() else "")
-	b = Kit.button("Refit", k, "quiet", func(): _go_to(_refits), 17)
+	var is_ch: bool = bool(C._is_chorus())
+	var refit_reason := "The hold is empty." if C.RUN["inventory"].is_empty() else (("No compatible graft." if is_ch else "No compatible refit.") if fit.is_empty() else "")
+	b = Kit.button("Graft" if is_ch else "Refit", k, "quiet", func(): _go_to(_refits), 17)
 	b.disabled = not refit_reason.is_empty()
 	item = _with_reason(actions, b, refit_reason)
-	if fit.size() == 1: _wire_preview(b, "refit", uid, fit[0], "Fit " + C.modName(C.RUN["inventory"][fit[0]]), item)
-	b = Kit.button("New hull", k, "quiet", func(): _go_to(_hull_offers), 17)
+	if fit.size() == 1: _wire_preview(b, "refit", uid, fit[0], ("Graft " if is_ch else "Fit ") + C.modName(C.RUN["inventory"][fit[0]]), item)
+	b = Kit.button("Grow bio-ship" if is_ch else "New hull", k, "quiet", func(): _go_to(_hull_offers), 17)
 	var hulls: Array = stock["hulls"] + _captured()
 	b.disabled = hulls.is_empty()
-	item = _with_reason(actions, b, "No hulls in stock." if b.disabled else "")
+	item = _with_reason(actions, b, ("No bio-ships in stock." if is_ch else "No hulls in stock.") if b.disabled else "")
 	if hulls.size() == 1:
 		_wire_preview(b, "buyHull", hulls[0], -1, C.HULLS[hulls[0]]["n"], item)
 	# Decommission stays apart from the work orders because its confirmation cannot be undone.
@@ -347,19 +352,20 @@ func _build_actions() -> void:
 	_inspector.add_child(gap)
 	_inspector.add_child(HSeparator.new())
 	var cash := _price({"cost": C.sellValue(selected), "currency": C.hullKey()})
-	b = _campaign_button(("Reabsorb · +" if C.RUN["fac"] == "chorus" else "Decommission · +") + cash, "sellShip", uid)
-	var apart := _with_reason(_inspector, b, "Keep at least one ship." if b.disabled else "")
+	b = _campaign_button(("Reabsorb · +" if is_ch else "Decommission · +") + cash, "sellShip", uid)
+	var apart := _with_reason(_inspector, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else "")
 	apart.name = "ApartRow"
 
 
 func _build_refits() -> void:
 	_clear(_refits)
 	if C.RUN["inventory"].is_empty(): return
-	_refits.add_child(_section("Refits in hold"))
+	var is_ch: bool = bool(C._is_chorus())
+	_refits.add_child(_section("Grafts in hold" if is_ch else "Refits in hold"))
 	var uid: String = selected["uid"]
 	for i in C.RUN["inventory"].size():
 		var mod: String = C.RUN["inventory"][i]
-		var name: String = "Fit " + C.modName(mod)
+		var name: String = ("Graft " if is_ch else "Fit ") + C.modName(mod)
 		var rows: Array = C.preview_op("refit", uid, i)
 		var b := _campaign_button(name, "equip", "%d:%s" % [i, uid])
 		b.disabled = not str(rows[0]["disabled_reason"]).is_empty()
@@ -369,6 +375,7 @@ func _build_refits() -> void:
 
 
 func _build_market() -> void:
+	var is_ch: bool = bool(C._is_chorus())
 	if stock.get("late") is Dictionary:
 		_market.add_child(_section("Late market"))
 		for o: Dictionary in C.lateShopOffers():
@@ -376,10 +383,10 @@ func _build_market() -> void:
 			var title: String = C.relicName(o["r"]) if relic else "Command expansion"
 			_market.add_child(_word(title, GS.TEXT, 18, Kit.medium_font()))
 			_market.add_child(_word(C.relicText(o["r"]) if relic else "+1 command point for the rest of the run.", GS.TEXT2))
-			if C.jt(o["done"]): _market.add_child(_word("Bought", GS.TEXT2))
+			if C.jt(o["done"]): _market.add_child(_word("Grown" if is_ch else "Bought", GS.TEXT2))
 			elif C.jt(o.get("full")): _market.add_child(_word("Already at the limit", GS.TEXT2))
-			else: _with_reason(_market, _campaign_button("Buy for " + C.numstr(o["cost"]) + C.shopWord(o["cost"]), "lateBuy", o["id"]), "" if o["ok"] else "Not enough funds.")
-	_hull_offers = _section("Hulls for sale")
+			else: _with_reason(_market, _campaign_button(("Grow for " if is_ch else "Buy for ") + C.numstr(o["cost"]) + C.shopWord(o["cost"]), "lateBuy", o["id"]), "" if o["ok"] else "Not enough funds.")
+	_hull_offers = _section("Bio-ships to grow" if is_ch else "Hulls for sale")
 	_market.add_child(_hull_offers)
 	for h: String in stock["hulls"]: _hull_for_sale(h, false)
 	var captured := _captured()
@@ -397,17 +404,17 @@ func _build_market() -> void:
 		var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i)
 		var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
 		_with_reason(_market, b, reason if b.disabled else "")
-	_market.add_child(_section("Refits for sale"))
+	_market.add_child(_section("Grafts for sale" if is_ch else "Refits for sale"))
 	for i in stock["mods"].size():
 		var mod: String = stock["mods"][i]
 		_market.add_child(_word(C.modName(mod), GS.TEXT, 18, Kit.medium_font()))
 		_market.add_child(_word(str(C.MODULES[mod]["d"]), GS.TEXT2))
-		if C._has_num(stock["sold"], i): _market.add_child(_word("Bought", GS.TEXT2))
+		if C._has_num(stock["sold"], i): _market.add_child(_word("Grafted" if is_ch else "Bought", GS.TEXT2))
 		else:
 			var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
-			_with_reason(_market, _campaign_button("Buy for " + _price(quote), "buyMod", i), str(quote["disabled_reason"]))
-	_market.add_child(_section("Class refits"))
-	_market.add_child(_word("A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", GS.TEXT2))
+			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i), str(quote["disabled_reason"]))
+	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
+	_market.add_child(_word("A class refit upgrades every bio-ship of that class you own now or later. +6% hull and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", GS.TEXT2))
 	for cls in C.fleetClasses():
 		var lv := int(C.classTrack(cls))
 		var mx := int(C.CLASS_TRACK_MAX)
@@ -429,7 +436,7 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	if C.jt(hull.get("variant")):
 		Kit.append_text(summary, str(C.HULL_VARIANTS[hull["variant"]]["d"]), "Shipyard list", "detail", k)
 	ui._hull_summary(summary, offer["ship"], ("cap:" if captured else "yard:") + tpl)
-	var b := _campaign_button("Buy for " + _price(quote), "buyHull", tpl)
+	var b := _campaign_button(("Grow for " if bool(C._is_chorus()) else "Buy for ") + _price(quote), "buyHull", tpl)
 	var item := _with_reason(_market, b, str(quote["disabled_reason"]))
 	_wire_preview(b, "buyHull", tpl, -1, name, item)
 

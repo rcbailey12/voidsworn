@@ -262,6 +262,7 @@ static func stop_name(C, n) -> String:
 	var t := str(n["type"])
 	if t == "boss": return "Sector flagship"
 	if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]) and not _jt(n.get("done")): return str(C.ENCOUNTERS[n["enc"]]["n"])
+	if t == "shipyard" and C.RUN != null and str(C.RUN.get("fac", "")) == "chorus": return "Growth Cradle"
 	return str(C.NODE_INFO[t]["n"]) if C.NODE_INFO.has(t) else t
 
 
@@ -281,12 +282,24 @@ static func stop(C, n) -> Dictionary:
 	var done := _jt(n.get("done"))
 	var nem_here := not done and nem_node_is(C, n)   # issue 1175: an unmet Nemesis holds every column 4 stop, rest stops too
 	var fight := t in ["battle", "elite", "boss"] or nem_here
-	var row := {"id": str(n["id"]), "kind": t, "kind_word": str(KIND_WORD.get(t, t)), "name": stop_name(C, n), "fight": fight, "done": done,
+	var is_ch: bool = C.RUN != null and str(C.RUN.get("fac", "")) == "chorus"
+	var kw: String = "Growth Cradle" if (is_ch and t == "shipyard") else str(KIND_WORD.get(t, t))
+	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
 		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false}
 	if not fight:
-		row["note"] = str(KIND_NOTE.get(t, ""))
-		row["objective"] = str(C.NODE_INFO[t]["d"]) if C.NODE_INFO.has(t) else ""
+		if is_ch and t == "shipyard":
+			row["note"] = "grow, regrow, evolve"
+			row["objective"] = "Grow bio-ships and grafts, regrow carapace, evolve Marks."
+		elif is_ch and t == "drydock":
+			row["note"] = "regrowth or regrowth with biomass"
+			row["objective"] = "Choose bio-fleet regrowth or smaller regrowth with biomass."
+		elif is_ch and t == "field":
+			row["note"] = "a carapace patch or a smaller patch with biomass"
+			row["objective"] = "Choose a free carapace patch or a smaller patch with biomass."
+		else:
+			row["note"] = str(KIND_NOTE.get(t, ""))
+			row["objective"] = str(C.NODE_INFO[t]["d"]) if C.NODE_INFO.has(t) else ""
 		row["what"] = row["kind_word"] + ((": " + row["note"]) if row["note"] != "" else "")
 		return row
 	var fac = C.nodeFaction(n) if t != "boss" else C.RUN["map"]["fac"]

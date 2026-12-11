@@ -168,7 +168,7 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 				check_card(c, cards[id], card)
 		check(eligible.is_empty(), "%s did not draw these eligible events: %s" % [faction, eligible.keys()])
 
-	check(CampaignScript.BattleAPI.nem_entry(c.NEM_TRAITS, "boarders", "chorus")["n"] == "Breach broods",
+	check(CampaignScript.BattleAPI.nem_entry(c.NEM_TRAITS, "boarders", "chorus")["n"] == "Breach pods",
 		"Chorus boarders retain their key and use the biological name")
 	check(CampaignScript.BattleAPI.nem_entry(c.NEM_WEAK, "flank", "chorus")["n"] == "Thin aft hide",
 		"Chorus flank retains its key and uses the biological name")

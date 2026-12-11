@@ -109,7 +109,7 @@ func summary() -> String:
 	var w: Dictionary = wrecks[selected]; var y: Dictionary = w["yield"]
 	match pick:
 		"mod": return C.modName(y["mod"]) + " goes to the hold."
-		"cred": return ("+" + C.numstr(y["cred"]) + " biomass goes to your swarm.") if C._is_chorus() else ("+" + C.numstr(y["cred"]) + " credits go to your fleet.")
+		"cred": return ("+" + C.numstr(y["cred"]) + " biomass goes to your bio-fleet.") if C._is_chorus() else ("+" + C.numstr(y["cred"]) + " credits go to your fleet.")
 		"tow": return C.ship_with_article(str(w["name"]), true) + " joins your fleet at 35% hull."
 	return "Nothing to salvage."
 

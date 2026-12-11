@@ -179,7 +179,15 @@ func _initialize() -> void:
 			await settle()
 			var text := text_of(ui)
 			check(text.contains(row["spotlights"][id]), str(id) + " spotlight renders")
-			for line in row["lines"]: check(text.contains(c.beat3Text(line)), str(id) + " spoken line renders")
+			for line in row["lines"]:
+				var expanded: String = c.beat3Text(line)
+				var sep := expanded.find(": \"")
+				if sep > 0 and expanded.ends_with("\""):
+					var sp := expanded.left(sep).strip_edges().to_upper()
+					var dlg := expanded.substr(sep + 2).strip_edges()
+					check(text.to_upper().contains(sp) and text.contains(dlg), str(id) + " spoken line renders")
+				else:
+					check(text.contains(expanded), str(id) + " spoken line renders")
 			check(not text.contains("{rival}") and not text.contains("undefined"), str(id) + " no placeholder")
 			if count == 1: await shot(str(fac) + "_decision")
 		check(count == 4, str(fac) + " four admirals")

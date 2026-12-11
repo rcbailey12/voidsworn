@@ -4632,7 +4632,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if jt(u.get("isSq")) and u["side"] == "player" and riderOn("matriarch"):   # Matriarch: the swarm feeds its brood (the shared Chorus feed cap holds)
 			for xMa in B["units"]:
 				if xMa["id"] == u.get("parent") and not jt(xMa.get("dead")):
-					if chorusRegrow(xMa, JSM.jsround(xMa["maxHp"] * riderN("matriarch")), "Brood feeds") > 0: riderCount()
+					if chorusRegrow(xMa, JSM.jsround(xMa["maxHp"] * riderN("matriarch")), "Bio-ship feeds") > 0: riderCount()
 					break
 	if res.hits > 0 and u["side"] == "player" and not jt(u.get("isSq")) and not jt(o.get("torp")) and not jt(o.get("intercept")) and (u.get("ab") == "launch" or z0(u.get("hangar")) > 0): B["tr"]["carrierHit"][u["id"]] = t["id"]   # Ashgrove T3b
 	var rw = treeSkill("rollWings")
@@ -5376,7 +5376,7 @@ func liveFrom(u) -> Callable:
 	return func(): return is_same(B, b0) and (z0(B.get("epoch")) if B != null else 0) == ep and (u == null or not jt(u.get("dead")))
 func cmdDesc(c, tier, fac) -> String:
 	if c == null: return ""
-	var v = cmdPow(c["id"], tier); var car = "brood" if fac == "chorus" else "launch ship"; var sq = "swarm" if fac == "chorus" else "squadron"
+	var v = cmdPow(c["id"], tier); var car = "carrier" if fac == "chorus" else "launch ship"; var sq = "spore wing" if fac == "chorus" else "squadron"
 	var pct = func(x): return ns(JSM.jsround(x * 100.0)) + "%"
 	match c["id"]:
 		"barrage": return "Every ship fires a free extra volley right now at the best target in range" + ((", with +" + pct.call(v) + " damage") if jt(v) else "") + ". Its normal shots this round still happen."
@@ -5732,8 +5732,8 @@ func treeNoStop(s) -> bool:   # Matriarch capstone 2: an extra swarm that destro
 		if treeExtraShot(s, i, bt, {"half": true}): fired = true
 	var chainK = s.get("treeNoStopKill")
 	s["treeNoStopKill"] = null
-	if fired: treeFx(s, "broodNoStop", "the brood strikes again")
-	if fired and again: m3Fx(s, "broodNoStop", "the swarm chains a second time")
+	if fired: treeFx(s, "broodNoStop", "the spore wing strikes again")
+	if fired and again: m3Fx(s, "broodNoStop", "the spore wing chains a second time")
 	if chainK != null and not again and capM3("broodNoStop"): s["treeNoStopKill"] = chainK; treeNoStop(s)
 	return fired
 func treePrey() -> Variant:
@@ -6335,7 +6335,7 @@ func treeBattleStart(pick_skills := false) -> void:
 		if who2 != null:
 			who2["treeOff"] = 1; who2["treeReserve"] = 1
 			if B.get("treeReserve") == null: B["treeReserve"] = []
-			B["treeReserve"].append(who2["id"]); treeFx(who2, "broodReserve", "the brood is held back")
+			B["treeReserve"].append(who2["id"]); treeFx(who2, "broodReserve", "the bio-ship is held back")
 	if treeSkill("roles") != null:   # Chorus shared B1a: strike by default; the prompt or a fixture may answer
 		var preR = B["cfg"].get("treeRoles") if (B.get("cfg") is Dictionary and B["cfg"].get("treeRoles") is Dictionary) else {}
 		for uR in alive("player"):
@@ -6966,7 +6966,7 @@ func runCommand(side, c, tier) -> bool:
 					ids.append(k); var tm = null
 					for x in B["units"]:
 						if x["id"] == k: tm = x; break
-					if tm != null: treeFx(tm, "manyMouths", "four broods converge on one hull")
+					if tm != null: treeFx(tm, "manyMouths", "four bio-ships converge on one hull")
 			if ids.size() > 0:
 				if B.get("treePending") == null: B["treePending"] = []
 				B["treePending"].append({"k": "manyMouths", "r": B["round"], "ids": ids})
@@ -7460,7 +7460,7 @@ func runCommand(side, c, tier) -> bool:
 		for u in cars:
 			if brood != null and u["id"] != brood["id"]: continue   # Matriarch T1a: the other broods release none extra
 			var count = 2 if tier >= 2 else 1
-			if brood != null and u["id"] == brood["id"]: count += 1; treeFx(u, "chooseBrood", "the chosen brood swells")
+			if brood != null and u["id"] == brood["id"]: count += 1; treeFx(u, "chooseBrood", "the chosen carrier swells")
 			if aloft != null and side == "player" and z0(u.get("hexMoved")) == 0: count += 1; treeFx(u, "lensAloft", "one more wing aloft")
 			if gen != null and z0(u.get("hexMoved")) == 0: count += 1; treeFx(u, "generation", "one more generation aloft")
 			if yard != null and (squadronsOf(u).size() + count) >= z0(u.get("hangar")): count += 1; treeFx(u, "wholeYard", "the whole yard flies")   # Mott T3a

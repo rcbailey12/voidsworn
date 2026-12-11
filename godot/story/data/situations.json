@@ -68,7 +68,7 @@
       ],
       "chorus": [
         "Ugh, Chorus meat-ships. Barely any good metal on them, just acid and teeth. Blast them from range!",
-        "Bio-swarms ahead, and not a single clean bolt to salvage. Burn them quick so we can move on!"
+        "Bio-ships ahead, and not a single clean bolt to salvage. Burn them quick so we can move on!"
       ],
       "ithar": [
         "Glasswright mirrors! Careful with the rockets, one intact optical lens buys three whole frigates!",
@@ -93,16 +93,16 @@
         "Loud raiders in stolen plate. Crack their bows. Drink the hot drives."
       ],
       "chorus": [
-        "A rival brood feeds in our lane. Eat its spores before it takes the reactors.",
-        "Foreign chitin on our heat trail. One swarm survives here. Tear them open."
+        "A rival bio-fleet feeds in our lane. Eat its spores before it takes the reactors.",
+        "Foreign carapace on our heat trail. One bio-fleet survives here. Tear them open."
       ],
       "ithar": [
         "Our makers' kin shine behind thin glass. Memory knows the lenses. Hunger tastes prey.",
-        "Glasswright mirrors ahead. Old reflex wakes in the brood. Close before their beams burn."
+        "Glasswright mirrors ahead. Old reflex wakes in our bio-fleet. Close before their beams burn."
       ],
       "deathless": [
         "Violet-black shells. We were grown to crack them four millennia ago. Their cold signal wakes every spore.",
-        "Eclipse frames ahead. Old war-code burns through the brood. Tear their repair swarms apart!"
+        "Eclipse frames ahead. Old war-code burns through our bio-fleet. Tear their repair swarms apart!"
       ]
     },
     "ithar": {
@@ -119,7 +119,7 @@
         "Crude welded prows charging through the dust. Shear their drives cleanly before they close."
       ],
       "chorus": [
-        "Our dead cousins' living weapon, still hunting four millennia later. Burn the brood cleanly before it spreads.",
+        "Our dead cousins' living weapon, still hunting four millennia later. Burn their bio-ships cleanly before they spread.",
         "Chorus bio-hulls drifting across the lane. Never let them touch pearl plating. Focus beams at range."
       ],
       "ithar": [
@@ -251,8 +251,8 @@
     },
     "chorus": {
       "ambush": [
-        "Heat closes from both sides. Crush the nearer brood before their fire crosses.",
-        "Prey circles our brood. Rush one side together. Feed before the other arrives."
+        "Heat closes from both sides. Crush the nearer column before their fire crosses.",
+        "Prey circles our bio-fleet. Rush one side together. Feed before the other arrives."
       ],
       "defend": [
         "Cling to the friendly station. Melt any shell that comes close.",
@@ -398,10 +398,10 @@
     "chorus": {
       "win_clean": [
         "Not one spore lost. The field is thick with split alloy. Feed before we jump.",
-        "Our hulls are whole. Their hulls cool into food. The swarm grows heavier."
+        "Our carapaces hold. Their hulls cool into food. The bio-fleet grows heavier."
       ],
       "win_bloody": [
-        "Deep cuts in the brood. Still enough warm tissue to feed and regrow.",
+        "Deep cuts in the bio-fleet. Still enough warm tissue to feed and regrow.",
         "A costly bite. Draw our torn shells and their broken metal into the vats."
       ],
       "win_fast": [
@@ -409,8 +409,8 @@
         "They broke fast. Strip the warm metal. Follow the next heat trail."
       ],
       "win_last_stand": [
-        "One shell among cold wrecks. Enough warm flesh to grow a new brood.",
-        "Nearly burned away. One core still beats. Feed until the swarm returns."
+        "One bio-ship among cold wrecks. Enough warm flesh to grow a new bio-fleet.",
+        "Nearly burned away. One core still beats. Feed until the bio-fleet returns."
       ]
     },
     "ithar": {
@@ -571,15 +571,15 @@
         "Their hull is ours. The guns feed our hunt now."
       ],
       "ram_kill": [
-        "Our bone-plate split their hot reactor. The brood gets the splinters.",
+        "Our bone-plate split their hot reactor. The bio-fleet gets the splinters.",
         "Their shell cracked on impact. Taste the heat. Push into the gap!"
       ],
       "enemy_risen": [
-        "Dead violet-black metal knits again. Swarm it. Choke its cold repair dust!",
+        "Dead violet-black metal knits again. Rush it. Choke its cold repair dust!",
         "That Eclipse shell rises again. Bite deeper into the core. Keep it cold."
       ],
       "enemy_cmd_warn": [
-        "Heat builds in their lead hull. Spread the brood before it bursts.",
+        "Heat builds in their lead hull. Spread the bio-fleet before it bursts.",
         "Their command core runs hot. Brace our chitin for the wave."
       ],
       "enemy_flee": [
@@ -588,7 +588,7 @@
       ],
       "reinf_enemy": [
         "More warm metal drops out of jump. Fresh cores in our feeding ground.",
-        "Another enemy hull. Shift a flank brood toward the fresh heat."
+        "Another enemy hull. Shift a flank bio-ship toward the fresh heat."
       ],
       "reinf_ally": [
         "A friendly hull breaks cover. Close the ring on that warm flank.",

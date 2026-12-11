@@ -8,7 +8,7 @@
     "proud": "Leads straight from the front with the flagship.",
     "greedy": "Hunts your richest target, your flagship.",
     "methodical": "Holds tight formation and advances step by step.",
-    "ravenous": "Swarms whichever ship sits closest."
+    "ravenous": "Rushes whichever ship sits closest."
   },
   "voidsworn": {
     "hail": [
@@ -103,10 +103,10 @@
       }
     },
     "deed": {
-      "zealous": "{He} chalked every crew name from the station's manifest onto the exterior blast doors before torching the fuel bay.",
-      "proud": "{He} burned {his} hull code and full command title across the main docking apron with a cutting lance.",
-      "cruel": "{He} torched every storage bay except one medical locker, leaving a spare distress beacon taped to the handle.",
-      "methodical": "{He} left a stamped manifest pinned to the airlock listing three overdue debts, with your flagship's name written third."
+      "zealous": "{He} chalked the station's crew roll onto the blast doors before torching the fuel bay.",
+      "proud": "{He} burned {his} hull code and command title straight across the main docking apron with a lance.",
+      "cruel": "{He} torched every supply bay except one medical locker and taped a spare beacon to the handle.",
+      "methodical": "{He} pinned a stamped debt sheet to the airlock with your flagship's name written third."
     },
     "final_by": {
       "sun": "Right behind me sits the siphon killing Vesper's stars. Clear out or we burn straight through your hulls!",
@@ -208,10 +208,10 @@
       }
     },
     "deed": {
-      "methodical": "{He} left an itemized receipt bolted to the docking clamp listing every crate confiscated and a timestamp for the next inspection.",
-      "proud": "{He} posted an official Meridian seizure notice across the main airlock, stamped with {his} personal clearance seal.",
-      "patient": "{He} welded the outer hatches shut and transmitted a printed timetable predicting the exact hour your fleet would arrive.",
-      "cunning": "{He} left an open navigation beacon pointing straight into an unmapped minefield, accompanied by a polite compliance warning."
+      "methodical": "{He} bolted an itemized seizure receipt to the docking clamp with a timestamp for the next inspection.",
+      "proud": "{He} stamped a Directorate seizure notice across the main airlock with {his} personal seal.",
+      "patient": "{He} welded the outer hatches shut and broadcast a timetable naming the exact hour your fleet would arrive.",
+      "cunning": "{He} left an open beacon aimed straight into an unmapped minefield and signed it with a polite compliance notice."
     },
     "final_by": {
       "sun": "Registry Order 41 assigns sole orbital control of the Hollow Sun to the Meridian Directorate. Stand down now.",
@@ -313,10 +313,10 @@
       }
     },
     "deed": {
-      "cunning": "{He} bolted a scorched hull plate from an earlier kill onto the outer airlock with your flagship's serial gouged straight through the center.",
-      "greedy": "{He} stripped every gun mount, thruster coil, and bulk door off the depot, then came back to pry the copper out of the wiring.",
-      "proud": "{He} tore three deep claw-gouges straight through the station's docking frame so every passing pack would recognize {his} mark.",
-      "cruel": "{He} locked the station crew inside the outer airlock with the interior hatch welded shut and ten minutes left on the oxygen scrubbers."
+      "cunning": "{He} bolted a scorched kill-plate onto the airlock with your flagship's serial gouged through the center.",
+      "greedy": "{He} stripped every gun mount and thruster coil off the depot, then came back for the copper wiring.",
+      "proud": "{He} tore three deep claw-gouges across the docking frame so every passing pack would know {his} mark.",
+      "cruel": "{He} welded the crew inside the outer airlock with ten minutes left on the oxygen scrubbers."
     },
     "final_by": {
       "sun": "Every warlord in the Ashfall belt wants the Hollow Sun's wrecks, and you brought a whole fresh fleet to the pile!",
@@ -337,7 +337,7 @@
       "voidsworn": "Loud iron hulls. Rich frontier fuel. Your thick steel slows your flight from our spores.",
       "hegemony": "Polished rows. Rigid clocks. Crack one hull. The rest taste just as warm.",
       "corsair": "Noisy shells of stolen plate. Bring your iron claws close. Feed our acid.",
-      "chorus": "Foreign flesh on our heat trail. One brood feeds here. We'll swallow your spores.",
+      "chorus": "Foreign flesh on our heat trail. One bio-fleet feeds here. We'll swallow your spores.",
       "ithar": "Our dead makers' kin hide behind thin glass. Memory knows your lights. Hunger cracks glass.",
       "deathless": "Cold Eclipse shells. Your cold signal wakes our oldest code. Grind those frames to dust!"
     },
@@ -356,13 +356,13 @@
     ],
     "beaten": [
       "Torn open. Not finished. Hide the warm flesh in dust. Grow around what cut us.",
-      "Too much heat at once. Scatter the brood-sacs. Come back heavier.",
+      "Too much heat at once. Scatter the carrier pods. Come back heavier.",
       "Outer shells cracked. Slip into the cold lane. Feed on stray metal until we harden.",
       "We remember the taste of every weapon you fired. The next clutch hatches ready."
     ],
     "death": [
       "The main nerve cluster splits. Memory goes cold.",
-      "The brood goes quiet. Other spores will taste the cores.",
+      "This bio-fleet goes quiet. Other spores will taste the cores.",
       "Our chitin breaks. Heat slips into the dark."
     ],
     "gloat": [
@@ -373,7 +373,7 @@
     ],
     "kill": [
       "One shell cracked. We ate it.",
-      "Another reactor cools inside the brood.",
+      "Another reactor cools inside our bio-fleet.",
       "Thin alloy split open. Pull the warm scraps into our wake.",
       "One warm hull went quiet. Close on the next.",
       "Acid found the core. Feed and advance."
@@ -393,7 +393,7 @@
     "memory": {
       "lance": "Your beams seared our sacs. Between jumps, we grew chitin that throws back heat.",
       "torp": "Your heavy warheads dug deep. Thicker spores will burst them early.",
-      "sq": "Your interceptors stung our brood-sacs. We bred thicker spores to choke their intakes.",
+      "sq": "Your interceptors stung our carrier pods. We grew thicker spores to choke their intakes.",
       "ram": "Your prows tore our flesh. Our ribs grew thicker. Now taste the bone.",
       "board": "Your boarders cut into our sacs. We dissolved their suits. We kept what they knew.",
       "battery": "Your flank guns shredded our lighter shells. We shifted our fins. Now we turn between burns.",
@@ -402,7 +402,7 @@
     "personality": {
       "ravenous": {
         "hail": "Close heat. Rich fuel. Break formation. Rush the nearest hull!",
-        "beaten": "Too much fire on the lead brood. Pull back. Eat the debris. Return!"
+        "beaten": "Too much fire on the lead bio-ship. Pull back. Eat the debris. Return!"
       },
       "cruel": {
         "hail": "We'll crack the wounded escorts first. Your flagship can watch their heat spill.",
@@ -523,10 +523,10 @@
       }
     },
     "deed": {
-      "cunning": "{He} left the entire station untouched except for one precision optical relay removed so precisely the crew didn't notice for six days.",
-      "proud": "{He} mounted a single flawless hand-ground prism in the center of the docking bay, calibrated to a tolerance no outer yard can match.",
-      "patient": "{He} realigned every exterior solar mirror on the depot toward the distant Hollow Sun and powered down the station's clocks.",
-      "cruel": "{He} bypassed the depot's emergency generators and stayed on station until every interior lamp faded out one sector at a time."
+      "cunning": "{He} left the whole station intact except one optical relay pulled so cleanly the crew missed it for six days.",
+      "proud": "{He} mounted one flawless hand-ground prism in the docking bay that no outer yard can match.",
+      "patient": "{He} turned every solar mirror on the depot toward the Hollow Sun and killed the station's clocks.",
+      "cruel": "{He} cut the emergency generators and held orbit until every interior lamp went dark one deck at a time."
     },
     "final_by": {
       "sun": "Our ancestors built the Lattice forty centuries ago, and our optical archives still hold the day it killed Ardent. Neither the Eclipse nor you will steal another core.",
@@ -628,10 +628,10 @@
       }
     },
     "deed": {
-      "patient": "{He} left a cold diagnostic counter running on the docking screen, ticking down to the exact minute your fleet exited jump.",
-      "proud": "{He} hijacked every display bulkhead on the station to loop the last recorded minute of Ardent burning before the collapse.",
-      "cruel": "{He} scanned the entire station crew into {his} mobile Archive and left their living bodies standing dazed at empty consoles.",
-      "methodical": "{He} logged every weapon mount and power cell in the depot and left the survey pinned to the airlock with your hull code circled."
+      "patient": "{He} left a cold countdown running on the docking screen, zeroed to the minute your fleet dropped out of jump.",
+      "proud": "{He} hijacked every screen on the station to loop the final recorded minute of Ardent burning.",
+      "cruel": "{He} copied the whole crew into {his} mobile Archive and left their living bodies standing at empty consoles.",
+      "methodical": "{He} logged every weapon mount in the depot and left the survey pinned with your hull code circled."
     },
     "final_by": {
       "sun": "Behind me hangs the stellar frame that will give Ardent back its noon. You won't keep a single core out of it.",
