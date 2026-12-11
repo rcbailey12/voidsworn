@@ -124,30 +124,34 @@ def engine_nozzle_extras(entry, faction):
     return ex
 
 
+def _is_real_number(v):
+    """True only for finite real numbers (int/float), never booleans or numeric strings."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+
 def engine_metadata_problems(name, extras):
     """Validate optional issue 3140 nozzle geometry extras when present on an hp_eng_* node (legacy exports pass)."""
     probs = []
     if 'shape' in extras:
-        shape = str(extras.get('shape', '')).strip().lower()
+        raw_shape = extras.get('shape')
+        shape = raw_shape.strip().lower() if isinstance(raw_shape, str) else ''
         if shape not in VALID_ENGINE_SHAPES:
-            probs.append(f'{name}: extras.shape is {extras.get("shape")!r}, not one of {", ".join(VALID_ENGINE_SHAPES)}')
+            probs.append(f'{name}: extras.shape is {raw_shape!r}, not one of {", ".join(VALID_ENGINE_SHAPES)}')
     for key in ('width', 'height', 'aspect', 'inner_r'):
         if key in extras:
-            try:
-                val = float(extras[key])
-            except (TypeError, ValueError):
-                probs.append(f'{name}: extras.{key} is not a number ({extras[key]!r})')
+            raw_v = extras[key]
+            if not _is_real_number(raw_v):
+                probs.append(f'{name}: extras.{key} must be a finite number ({raw_v!r})')
                 continue
+            val = float(raw_v)
             if not (val > 0.0):
                 probs.append(f'{name}: extras.{key} must be positive ({val})')
     if 'recess' in extras:
-        try:
-            rec = float(extras['recess'])
-        except (TypeError, ValueError):
-            probs.append(f'{name}: extras.recess is not a number ({extras["recess"]!r})')
-        else:
-            if rec < 0.0:
-                probs.append(f'{name}: extras.recess must be non-negative ({rec})')
+        raw_rec = extras['recess']
+        if not _is_real_number(raw_rec):
+            probs.append(f'{name}: extras.recess must be a finite number ({raw_rec!r})')
+        elif float(raw_rec) < 0.0:
+            probs.append(f'{name}: extras.recess must be non-negative ({float(raw_rec)})')
     return probs
 
 
@@ -213,27 +217,28 @@ def rcs_metadata_problems(name, extras):
                 if not isinstance(m, (list, tuple)) or len(m) != 3:
                     probs.append(f'{name}: extras.mouths[{idx}] must be a 3-number [x, y, z] offset')
                     continue
-                try:
-                    vals = [float(c) for c in m]
-                except (TypeError, ValueError):
-                    probs.append(f'{name}: extras.mouths[{idx}] contains non-numeric coordinates ({m!r})')
+                if not all(_is_real_number(c) for c in m):
+                    probs.append(f'{name}: extras.mouths[{idx}] must contain finite real numbers ({m!r})')
                     continue
-                if not all(math.isfinite(c) for c in vals):
-                    probs.append(f'{name}: extras.mouths[{idx}] must be finite ({m!r})')
         if 'mouth_dir' not in extras:
             probs.append(f'{name}: extras.mouths requires a finite non-zero extras.mouth_dir [x, y, z] direction')
     if 'mouth_dir' in extras:
         raw_d = extras['mouth_dir']
         if not isinstance(raw_d, (list, tuple)) or len(raw_d) != 3:
             probs.append(f'{name}: extras.mouth_dir must be a 3-number [x, y, z] direction')
+        elif not all(_is_real_number(c) for c in raw_d):
+            probs.append(f'{name}: extras.mouth_dir must contain finite real numbers ({raw_d!r})')
         else:
-            try:
-                vals = [float(c) for c in raw_d]
-            except (TypeError, ValueError):
-                probs.append(f'{name}: extras.mouth_dir contains non-numeric values ({raw_d!r})')
-            else:
-                if not all(math.isfinite(c) for c in vals) or _vec_dot(vals, vals) <= 1e-8:
-                    probs.append(f'{name}: extras.mouth_dir must be a finite non-zero direction ({raw_d!r})')
+            vals = [float(c) for c in raw_d]
+            if _vec_dot(vals, vals) <= 1e-8:
+                probs.append(f'{name}: extras.mouth_dir must be a finite non-zero direction ({raw_d!r})')
+        if 'mouths' not in extras:
+            probs.append(f'{name}: extras.mouth_dir requires a non-empty extras.mouths list')
+    for key in ('radius', 'bore_radius'):
+        if key in extras:
+            raw_r = extras[key]
+            if not _is_real_number(raw_r) or float(raw_r) < 0.0:
+                probs.append(f'{name}: extras.{key} must be a finite non-negative number ({raw_r!r})')
     return probs
 
 # The faction theme on top of the class base (factions.md, each faction sheet's "How it breaks"). These are the only

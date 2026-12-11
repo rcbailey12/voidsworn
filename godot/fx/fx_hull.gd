@@ -2535,34 +2535,62 @@ func _read_points(root: Node3D) -> void:
 				row["i"] = int(m.get_string(1))
 				if k == "rcs":
 					# Issue 3140: preserve exact modeled twin-bore RCS mouth origins/direction when exported on hp_rcs_*.
+					# Any presence of mouths or mouth_dir marks a modern export (malformed fields skip cleanly instead
+					# of falling back to legacy bare-plating guesses).
+					if ex.has("mouths") or n3.has_meta("mouths") or ex.has("mouth_dir") or n3.has_meta("mouth_dir"):
+						rcs_mouths_authored = true
 					var raw_mouths: Variant = ex.get("mouths")
 					if raw_mouths == null and n3.has_meta("mouths"):
 						raw_mouths = n3.get_meta("mouths")
 					if raw_mouths is Array and not (raw_mouths as Array).is_empty():
 						var parsed_mouths: Array[Vector3] = []
+						var mouths_valid := true
 						for raw_m in (raw_mouths as Array):
 							if raw_m is Array and (raw_m as Array).size() == 3:
 								var ma := raw_m as Array
 								if (ma[0] is float or ma[0] is int) and (ma[1] is float or ma[1] is int) and (ma[2] is float or ma[2] is int):
-									parsed_mouths.append(xf * Vector3(float(ma[0]), float(ma[1]), float(ma[2])))
+									var mv_x := float(ma[0])
+									var mv_y := float(ma[1])
+									var mv_z := float(ma[2])
+									if is_finite(mv_x) and is_finite(mv_y) and is_finite(mv_z):
+										parsed_mouths.append(xf * Vector3(mv_x, mv_y, mv_z))
+									else:
+										mouths_valid = false
+										break
+								else:
+									mouths_valid = false
+									break
 							elif raw_m is Vector3:
-								parsed_mouths.append(xf * (raw_m as Vector3))
-						if not parsed_mouths.is_empty():
+								var mv3 := raw_m as Vector3
+								if mv3.is_finite():
+									parsed_mouths.append(xf * mv3)
+								else:
+									mouths_valid = false
+									break
+							else:
+								mouths_valid = false
+								break
+						if mouths_valid and not parsed_mouths.is_empty():
 							row["mouths"] = parsed_mouths
-							rcs_mouths_authored = true
 					var raw_mdir: Variant = ex.get("mouth_dir")
 					if raw_mdir == null and n3.has_meta("mouth_dir"):
 						raw_mdir = n3.get_meta("mouth_dir")
 					if raw_mdir is Array and (raw_mdir as Array).size() == 3:
 						var da := raw_mdir as Array
 						if (da[0] is float or da[0] is int) and (da[1] is float or da[1] is int) and (da[2] is float or da[2] is int):
-							var mv: Vector3 = xf.basis * Vector3(float(da[0]), float(da[1]), float(da[2]))
-							if mv.length() > 1e-6:
-								row["mouth_dir"] = mv.normalized()
-					elif raw_mdir is Vector3 and (raw_mdir as Vector3).length() > 1e-6:
-						var mv2: Vector3 = xf.basis * (raw_mdir as Vector3)
-						if mv2.length() > 1e-6:
-							row["mouth_dir"] = mv2.normalized()
+							var dx := float(da[0])
+							var dy := float(da[1])
+							var dz := float(da[2])
+							if is_finite(dx) and is_finite(dy) and is_finite(dz):
+								var mv: Vector3 = xf.basis * Vector3(dx, dy, dz)
+								if mv.length() > 1e-6:
+									row["mouth_dir"] = mv.normalized()
+					elif raw_mdir is Vector3:
+						var dv3 := raw_mdir as Vector3
+						if dv3.is_finite() and dv3.length() > 1e-6:
+							var mv2: Vector3 = xf.basis * dv3
+							if mv2.length() > 1e-6:
+								row["mouth_dir"] = mv2.normalized()
 			(points[k] as Array).append(row)
 			break
 	for k in points:
@@ -2874,6 +2902,9 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 		if signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
 		if rcs_mouths_authored:
+			var raw_mouths: Variant = pt.get("mouths")
+			if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
+				continue
 			var raw_mdir: Variant = pt.get("mouth_dir")
 			if not (raw_mdir is Vector3):
 				continue

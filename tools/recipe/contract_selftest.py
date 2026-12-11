@@ -334,6 +334,31 @@ def main():
         ok = rc != 0 and 'extras.mouth_dir' in txt; bad += not ok
         print(('ok  ' if ok else 'WRONG'), 'hp_rcs extras.mouths with zero-length mouth_dir: the check', 'refused it' if ok else 'let it through')
         if not ok: print(txt)
+        # Codex Run 6 Blocker: string and boolean values in mouths, mouth_dir, radius, or bore_radius must NOT be
+        # coerced by float() and must be rejected by both hardpoints.rcs_metadata_problems() and check_export.py.
+        str_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=['1.0', 0.0, 0.0]))
+        bool_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=[True, False, False]))
+        str_m_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=[['0.0', 0.0, 0.0]], mouth_dir=rcs_ex['mouth_dir']))
+        bool_r_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=True, bore_radius='0.01'))
+        ok = (any('mouth_dir' in p for p in str_dir_probs) and any('mouth_dir' in p for p in bool_dir_probs)
+              and any('mouths' in p for p in str_m_probs)
+              and any('radius' in p for p in bool_r_probs) and any('bore_radius' in p for p in bool_r_probs))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hardpoints.rcs_metadata_problems rejects string/bool mouth_dir, mouths, radius, and bore_radius')
+        for case_name, mut_fn, want_key in (
+            ('rcs_mouth_dir_str', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=['1.0', 0.0, 0.0], radius=rcs_ex['radius']), 'extras.mouth_dir'),
+            ('rcs_mouth_dir_bool', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=[True, False, False], radius=rcs_ex['radius']), 'extras.mouth_dir'),
+            ('rcs_mouths_str', lambda ex: ex.update(mouths=[['-0.035', '-0.014', '0.0'], ['-0.035', '0.014', '0.0']], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius']), 'extras.mouths'),
+        ):
+            b = os.path.join(tmp, case_name); shutil.copytree(d, b)
+            g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+            hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+            mut_fn(hp_rcs_n['extras'])
+            put(b, g, blob)
+            rc, txt = run_check(SHIPJ, b)
+            ok = rc != 0 and want_key in txt; bad += not ok
+            print(('ok  ' if ok else 'WRONG'), f'{case_name}: the check', 'refused it' if ok else 'let it through')
+            if not ok: print(txt)
         print('PASS the hard point contract is proved on the round 7 ship' if not bad else f'FAIL {bad} case(s) did not behave')
         return 0 if not bad else 1
     finally:

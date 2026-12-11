@@ -811,6 +811,78 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	fx.remove_ship("v17_nd_fx")
 	sv_nd.free()
 
+	# Codex Run 6 Blocker: malformed modern exports (string mouth_dir, boolean mouth_dir, string mouths) must STILL set
+	# rcs_mouths_authored = true and emit 0 movement/recoil jets, 0 fallback, and 0 ray hits (never degrade to legacy).
+	var bad_type_cases: Array = [
+		["str_mdir", func(rs: Array) -> Dictionary: return {"kind": "rcs", "side": str(rs[2]), "mouths": rs[3], "mouth_dir": ["1.0", 0.0, 0.0], "radius": float(rs[5])}],
+		["bool_mdir", func(rs: Array) -> Dictionary: return {"kind": "rcs", "side": str(rs[2]), "mouths": rs[3], "mouth_dir": [true, false, false], "radius": float(rs[5])}],
+		["str_mouths", func(rs: Array) -> Dictionary: return {"kind": "rcs", "side": str(rs[2]), "mouths": [["0.035", "-0.014", "0.0"], ["0.035", "0.014", "0.0"]], "mouth_dir": rs[4], "radius": float(rs[5])}],
+	]
+	for bc in bad_type_cases:
+		var cname: String = str(bc[0])
+		var make_ex: Callable = bc[1] as Callable
+		var fix_path := "res://fx/test/fixtures/thruster_3140_bad_%s_hull.tscn" % cname
+		var bad_root := Node3D.new()
+		bad_root.name = "V17_37_Bad_%s" % cname
+		var bad_mesh := MeshInstance3D.new()
+		bad_mesh.mesh = m_box
+		bad_root.add_child(bad_mesh)
+		bad_mesh.owner = bad_root
+		var bad_core := Node3D.new()
+		bad_core.name = "hp_core"
+		bad_root.add_child(bad_core)
+		bad_core.owner = bad_root
+		for rs in rcs_mouth_specs:
+			var rcs_hp := Node3D.new()
+			rcs_hp.name = str(rs[0])
+			rcs_hp.position = rs[1]
+			rcs_hp.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+			rcs_hp.set_meta("extras", make_ex.call(rs))
+			bad_root.add_child(rcs_hp)
+			rcs_hp.owner = bad_root
+		var bad_scene := PackedScene.new()
+		bad_scene.pack(bad_root)
+		bad_root.free()
+		bad_scene.take_over_path(fix_path)
+		var prev_manifest_b = SV._manifest
+		SV._manifest = {"ships": {"V17_37": {"res": fix_path}}}
+		var sv_bad := SV.new()
+		world.add_child(sv_bad)
+		sv_bad.set_process(false)
+		sv_bad.setup({"id": "v17_bad_" + cname, "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+		SV._manifest = prev_manifest_b
+		var bad_attach = sv_bad._attach_hull()
+		var bad_hit: Dictionary = bad_attach.jet(Vector3(sv_bad.L * 0.4, 0.2, sv_bad.half_w), bad_attach.core, Vector3(0, 0, 1), Vector3(0, 0, 1)) if bad_attach != null else {"err": true}
+		sv_bad._couple_puffs(1.0, 1.0)
+		sv_bad._puff(sv_bad._jet_aim_in_view(Vector3(sv_bad.L * 0.4, 0.2, sv_bad.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
+		sv_bad._aft_puffs(1.0)
+		var bad_probe := sv_bad.jet_bore_origins(sv_bad._jet_aim_in_view(Vector3(sv_bad.L * 0.4, 0.2, sv_bad.half_w)), Vector3(0, 0, 1), Vector3(0, 0, 1))
+		var sv_bad_authored: bool = sv_bad.attach != null and sv_bad.attach.rcs_mouths_authored
+		var sv_bad_rcs: Dictionary = (sv_bad.attach.attach_counts.get("rcs", {}) as Dictionary).duplicate() if sv_bad.attach != null else {}
+		var bad_meshes: Array = []
+		for m in sv_bad.meshes:
+			bad_meshes.append(m)
+		var fx_id := "v17_bad_fx_" + cname
+		fx.add_ship(fx_id, sv_bad, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+			"meshes": bad_meshes, "cut_on_arrival": false})
+		var fs_bad = fx.ships[fx_id]
+		fs_bad._rv = Vector3(0.0, 0.12, 0.0)
+		fs_bad._pv = Vector3(0.0, 0.0, 2.5)
+		fs_bad._rcs_next = -1.0
+		fs_bad._rcs(fx)
+		var fs_bad_rcs: Dictionary = fs_bad.hull.attach_counts.get("rcs", {})
+		_check(sv_bad_authored and fs_bad.hull.rcs_mouths_authored
+			and bad_hit.is_empty() and bad_probe.is_empty()
+			and sv_bad.puff_emitted_count == 0 and sv_bad.puff_fallback_count == 0
+			and int(sv_bad_rcs.get("ray", 0)) == 0 and int(sv_bad_rcs.get("skip", 0)) >= 4
+			and fs_bad._recoil_jets.is_empty() and fs_bad.recoil_rcs_count == 0
+			and fs_bad.recoil_rcs_fallback_count == 0 and int(fs_bad_rcs.get("ray", 0)) == 0
+			and int(fs_bad_rcs.get("skip", 0)) >= 2,
+			"Malformed %s fresh export sets rcs_mouths_authored=true and emits 0 movement/recoil jets, 0 fallback, 0 ray (sv_skip=%d, fs_skip=%d)"
+			% [cname, int(sv_bad_rcs.get("skip", 0)), int(fs_bad_rcs.get("skip", 0))])
+		fx.remove_ship(fx_id)
+		sv_bad.free()
+
 	# Codex Run 2 Blocker #2: parked Sunward campaign-map nozzle glows stay locked to hp_eng* across 60+ bobbing frames.
 	sv.fx_engines = false
 	sv.set_fallback_drive(0.0)
