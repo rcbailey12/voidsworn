@@ -25,6 +25,7 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 
 const HULL_LAYER := 1
@@ -2965,7 +2966,9 @@ const REFINE_EPS_SKIN := 0.02
 const REFINE_CAP := 200000   # new points per surface at most (a guard; A16 needs a few thousand)
 
 
-static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null, whole_faces := false) -> Dictionary:
+# pre (issue 3080): each triangle's piece where the stand-in already knows it (-1: ask _inside_piece), or empty.
+static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null, whole_faces := false,
+		pre: PackedInt32Array = PackedInt32Array()) -> Dictionary:
 	var vl := vl_in.duplicate()   # the source arrays are shared with the live ship: never grown in place
 	var n0 := vl.size()
 	var nrm := PackedVector3Array()
@@ -3010,7 +3013,10 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 		var p1 := vl[b0]
 		var p2 := vl[c0]
 		if maxf(p0.distance_squared_to(p1), maxf(p1.distance_squared_to(p2), p2.distance_squared_to(p0))) < eps2:
-			var pk0 := _inside_piece(plan, calm, vl, vp, a0, b0, c0, interior)
+			# issue 3080: a triangle whose whole patch is in one piece (pre >= 0) takes that piece and is never torn across
+			# two; every other triangle keeps the old _inside_piece test and lookup.
+			var known: int = pre[t / 3] if not pre.is_empty() else -1
+			var pk0: int = known if known >= 0 else _inside_piece(plan, calm, vl, vp, a0, b0, c0, interior)
 			if pk0 < 0: continue
 			out_idx.append(a0)
 			out_idx.append(b0)
@@ -3797,7 +3803,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 					sp["bite"] = {}
 					sp["chips"] = {}
 			# Issue 2966 r8: Sunward only until Ryan OKs the pilot (the other factions keep their cut).
-			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, str(job.get("faction", "")) == "voidsworn")
+			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at)
+			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, str(job.get("faction", "")) == "voidsworn", pre_rf)
 			if rf.is_empty(): return
 			vl = rf["vl"]
 			arr = rf["arr"]
@@ -3807,6 +3814,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	var buckets: Array[PackedInt32Array] = []
 	for c in ns:
 		buckets.append(PackedInt32Array())
+	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
 		var a := idx[t]
@@ -3827,7 +3835,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			best = tri_piece[t / 3]
 			if best < 0: continue
 		elif not plan.is_empty():
-			best = _piece_at(plan, q)
+			var pk_pre: int = pre[t / 3] if not pre.is_empty() else -1
+			best = pk_pre if pk_pre >= 0 else _piece_at(plan, q)
 		else:
 			# issue 484: a Chorus rupture tears along warped lines, not flat Voronoi planes
 			var qw: Vector3 = q

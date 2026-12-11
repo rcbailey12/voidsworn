@@ -1,0 +1,12 @@
+{
+ "about": "Issue 3080 (Bet D): the destruct stand-in must leave the visible mesh unchanged. The slice ships V16_37 (Sunward Vigil) and I15_11 (Glasswright Prism, 858k triangles) take a heavy torpedo hit that drops the middle section to 35% (the wound rebuild), then die by blast (the death cut). Run control (main) and the PR head from the same rows file, same seeds. The late stills (wound +25 s, death +8 s) come after the slowest rebuild and cut on either side, so they compare the finished cut; the early ones also show when each side's rebuild lands.",
+ "cameras": [170, 26],
+ "cell": [960, 540],
+ "crop": {"170": [960, 540], "26": [1920, 1080]},
+ "rows": [
+  {"id": "w3080_V16_37_hit", "group": "3080 stand-in", "label": "V16_37 heavy hit: impact / wound +0.9 s / wound +25 s", "att": ["hegemony", "Cruiser"], "tgt": ["voidsworn", "Cruiser"], "expect_code": "V16_37", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "strict": true, "wound_after_impact": 0.65, "sync_after_impact": {"hp": 55, "maxHp": 100, "sh": [0, 0, 0, 0], "burning": false, "sec": {"eng": {"hp": 65, "max": 100}, "mid": {"hp": 35, "max": 100}, "prow": {"hp": 65, "max": 100}}}, "windows": [["impact", 0.09, 1], ["wound", 0.9, 1], ["wound", 25.0, 1]], "key": 2},
+  {"id": "w3080_I15_11_hit", "group": "3080 stand-in", "label": "I15_11 heavy hit: impact / wound +0.9 s / wound +25 s", "att": ["hegemony", "Cruiser"], "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "strict": true, "wound_after_impact": 0.65, "sync_after_impact": {"hp": 55, "maxHp": 100, "sh": [0, 0, 0, 0], "burning": false, "sec": {"eng": {"hp": 65, "max": 100}, "mid": {"hp": 35, "max": 100}, "prow": {"hp": 65, "max": 100}}}, "windows": [["impact", 0.09, 1], ["wound", 0.9, 1], ["wound", 25.0, 1]], "key": 2},
+  {"id": "d3080_V16_37_death", "group": "3080 stand-in", "label": "V16_37 death +0.6 / +2.0 / +8.0 s", "tgt": ["voidsworn", "Cruiser"], "expect_code": "V16_37", "do": "death", "cause": "blast", "strict": true, "windows": [["event", 0.6, 1], ["event", 2.0, 1], ["event", 8.0, 1]], "key": 1},
+  {"id": "d3080_I15_11_death", "group": "3080 stand-in", "label": "I15_11 death +0.6 / +2.0 / +8.0 s", "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "death", "cause": "blast", "strict": true, "windows": [["event", 0.6, 1], ["event", 2.0, 1], ["event", 8.0, 1]], "key": 1}
+ ]
+}
