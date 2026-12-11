@@ -806,6 +806,7 @@ func _test_ui_modal_chips_and_prose() -> void:
 		var funds := c.hullFunds()
 		c.show_event(broker)
 		await process_frame
+		await process_frame
 		var broker_text := _all_text(ui.modal_box).to_lower()
 		c.ACT_eventChoice("0")
 		_check(not c.eventOptOk(buy) and c.hullFunds() == funds and broker_text.contains("already know")
