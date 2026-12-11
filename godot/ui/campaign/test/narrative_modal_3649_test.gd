@@ -580,26 +580,150 @@ func _run() -> void:
 	check(dd_b2_ok_txt.contains("+1 SHIP") and dd_b2_ok_txt.contains("HUNTER CLOCK +1") and not dd_b2_ok_txt.contains("NO COMMAND POINTS"),
 		"Eclipse Beat 2 ship choice below cap shows +1 SHIP and HUNTER CLOCK +1")
 
-	# Relic fallback when all relics are owned (+80 credits / +80 biomass)
-	c.META = c.defaultMeta()
-	c.META["admirals"]["vex"] = true
-	c.rng.rnd_seed(3649)
-	c.newRun("vex", "voidsworn")
-	c.RUN["relics"] = c.RELICS.keys()
-	var relic_chips := ui._event_outcome_chips({"r": {"relic": 1}})
-	check(relic_chips.size() == 1 and str(relic_chips[0][0]) == "+80 credits",
-		"Exhausted relic pool previews +80 credits instead of Vault salvage (got %s)" % str(relic_chips))
+	# Relic fallback when all relics are owned (+80 credits / +80 biomass): preview + real execution parity
+	var astropath_ev: Dictionary = find_event.call("astropath")
+	check(not astropath_ev.is_empty(), "campaign_tables.json includes astropath event")
+	if not astropath_ev.is_empty():
+		for rel_case in [
+			["voidsworn", "vex", "credits", "+80 CREDITS"],
+			["chorus", "matriarch", "bio", "+80 BIOMASS"],
+		]:
+			var r_fac: String = rel_case[0]
+			var r_adm: String = rel_case[1]
+			var r_key: String = rel_case[2]
+			var r_chip: String = rel_case[3]
+			c.META = c.defaultMeta()
+			c.META["admirals"][r_adm] = true
+			c.rng.rnd_seed(3649)
+			c.newRun(r_adm, r_fac)
+			c.RUN["relics"] = []
+			c.show_event(c._event_for_faction(astropath_ev))
+			await settle()
+			var rel_avail_txt := _all_text(ui.modal_box)
+			check(rel_avail_txt.contains("VAULT SALVAGE") and not rel_avail_txt.contains(r_chip),
+				r_fac + ": available relic pool previews VAULT SALVAGE and not " + r_chip)
 
-	if not wright_ev.is_empty():
-		c.META = c.defaultMeta()
-		c.META["admirals"]["matriarch"] = true
-		c.rng.rnd_seed(3649)
-		c.newRun("matriarch", "chorus")
-		c.show_event(c._event_for_faction(wright_ev))
+			c.RUN["relics"] = c.RELICS.keys()
+			var pre_rel_n: int = c.RUN["relics"].size()
+			var pre_rel_cur: float = float(c.RUN.get(r_key, 0.0))
+			c.show_event(c._event_for_faction(astropath_ev))
+			await settle()
+			var rel_empty_txt := _all_text(ui.modal_box)
+			check(rel_empty_txt.contains(r_chip) and not rel_empty_txt.contains("VAULT SALVAGE"),
+				r_fac + ": exhausted relic pool previews " + r_chip + " instead of VAULT SALVAGE")
+			if r_fac == "chorus":
+				check(not rel_empty_txt.to_lower().contains("credits"),
+					"Chorus exhausted relic modal stays free of credits")
+			check(c.RUN["relics"].size() == pre_rel_n and is_equal_approx(float(c.RUN.get(r_key, 0.0)), pre_rel_cur),
+				r_fac + ": exhausted relic preview leaves live state untouched")
+			c.act("eventChoice", "0")
+			check(c.RUN["relics"].size() == pre_rel_n and is_equal_approx(float(c.RUN.get(r_key, 0.0)), pre_rel_cur + 80.0),
+				r_fac + ": exhausted relic execution adds 0 relics and +80 " + r_key)
+
+	# Directorate Beat 3 paid shipRaw (hg_support, cost 40): below cap vs at cap across 1080p and 1024x768 Larger
+	for h_sz in [["1080p", Vector2i(1920, 1080), 1.0], ["1024x768_larger", Vector2i(1024, 768), 1.3]]:
+		root.size = h_sz[1]
+		UiScale.set_player(h_sz[2])
 		await settle()
-		var wr_ch_txt := _all_text(ui.modal_box)
-		check(wr_ch_txt.contains("MK UPGRADE + REGROWTH") and not wr_ch_txt.contains("MK UPGRADE + REPAIR"),
-			"Chorus upgradeOne chip uses MK UPGRADE + REGROWTH")
+		for at_cap in [false, true]:
+			c.META = c.defaultMeta()
+			c.META["admirals"]["kassar"] = true
+			c.rng.rnd_seed(3649)
+			c.newRun("kassar", "hegemony")
+			c.RUN["sector"] = 3.0
+			c.RUN["flags"] = {"hg_orders": 1}
+			c.RUN["credits"] = 200.0
+			c.RUN["cpCap"] = c.fleetCP() + (0.0 if at_cap else 1.0)
+			var hg_pre_n: int = c.RUN["fleet"].size()
+			var hg_pre_c: float = float(c.RUN["credits"])
+			check(c.showBeat3(), h_sz[0] + ": Directorate Beat 3 opens (at_cap=%s)" % str(at_cap))
+			await settle()
+			_check_geometry(ui, "hegemony_beat3_" + ("atcap_" if at_cap else "below_") + h_sz[0])
+			var hg_txt := _all_text(ui.modal_box)
+			if at_cap:
+				check(hg_txt.contains("-40 CREDITS") and hg_txt.contains("NO COMMAND POINTS") and hg_txt.contains("+40 CREDITS") and not hg_txt.contains("+1 VETERAN SHIP") and not hg_txt.contains("+1 SHIP"),
+					h_sz[0] + ": Directorate Beat 3 hg_support at cap shows -40 CREDITS, NO COMMAND POINTS, and +40 CREDITS without ship grant")
+			else:
+				check(hg_txt.contains("-40 CREDITS") and hg_txt.contains("+1 VETERAN SHIP") and not hg_txt.contains("NO COMMAND POINTS") and not hg_txt.contains("+40 CREDITS"),
+					h_sz[0] + ": Directorate Beat 3 hg_support below cap shows -40 CREDITS and +1 VETERAN SHIP")
+			var hg_idx := -1
+			for oi in range(c.cur_event["o"].size()):
+				if str(c.cur_event["o"][oi].get("k", "")) == "hg_support":
+					hg_idx = oi
+					break
+			check(hg_idx >= 0, h_sz[0] + ": Directorate Beat 3 includes hg_support option")
+			if hg_idx >= 0:
+				c.act("eventChoice", str(hg_idx))
+				if at_cap:
+					check(c.RUN["fleet"].size() == hg_pre_n and is_equal_approx(float(c.RUN["credits"]), hg_pre_c),
+						h_sz[0] + ": Directorate Beat 3 hg_support at cap nets 0 credits and 0 ships")
+				else:
+					check(c.RUN["fleet"].size() == hg_pre_n + 1 and is_equal_approx(float(c.RUN["credits"]), hg_pre_c - 40.0),
+						h_sz[0] + ": Directorate Beat 3 hg_support below cap deducts 40 credits and adds 1 ship")
+
+	# upgradeOne (EV wright) when most-damaged ship is < Mk III vs already Mk III (non-Chorus and Chorus)
+	if not wright_ev.is_empty():
+		for u_sz in [["1080p", Vector2i(1920, 1080), 1.0], ["1024x768_larger", Vector2i(1024, 768), 1.3]]:
+			root.size = u_sz[1]
+			UiScale.set_player(u_sz[2])
+			await settle()
+			for u_case in [
+				["voidsworn", "vex", "MK UPGRADE + REPAIR", "FULL REPAIR (MK III)"],
+				["chorus", "matriarch", "MK UPGRADE + REGROWTH", "FULL REGROWTH (MK III)"],
+			]:
+				var u_fac: String = u_case[0]
+				var u_adm: String = u_case[1]
+				var mk_chip: String = u_case[2]
+				var cap_chip: String = u_case[3]
+
+				# Below Mk III on most-damaged ship (while another ship is Mk III at full HP)
+				c.META = c.defaultMeta()
+				c.META["admirals"][u_adm] = true
+				c.rng.rnd_seed(3649)
+				c.newRun(u_adm, u_fac)
+				check(c.RUN["fleet"].size() >= 2, u_fac + ": starting fleet has >= 2 ships for upgradeOne test")
+				if c.RUN["fleet"].size() >= 2:
+					var sh_low: Dictionary = c.RUN["fleet"][0]
+					var sh_hi: Dictionary = c.RUN["fleet"][1]
+					sh_low["mk"] = 1.0
+					sh_low["hp"] = 1.0
+					sh_hi["mk"] = 3.0
+					sh_hi["hp"] = float(c.derive(sh_hi)["maxHp"])
+					c.show_event(c._event_for_faction(wright_ev))
+					await settle()
+					_check_geometry(ui, "wright_mk1_" + u_fac + "_" + u_sz[0])
+					var wr_mk1_txt := _all_text(ui.modal_box)
+					check(wr_mk1_txt.contains(mk_chip) and not wr_mk1_txt.contains(cap_chip),
+						"%s %s: upgradeOne below Mk III previews %s and not %s" % [u_fac, u_sz[0], mk_chip, cap_chip])
+					if u_fac == "chorus":
+						check(not wr_mk1_txt.contains("MK UPGRADE + REPAIR"),
+							u_sz[0] + ": Chorus upgradeOne avoids REPAIR wording")
+					c.act("eventChoice", "0")
+					check(is_equal_approx(float(sh_low["mk"]), 2.0) and is_equal_approx(float(sh_low["hp"]), float(c.derive(sh_low)["maxHp"])),
+						"%s %s: upgradeOne below Mk III execution upgrades to Mk II and fully heals" % [u_fac, u_sz[0]])
+
+				# Already Mk III on most-damaged ship (while healthier ship is still Mk I)
+				c.META = c.defaultMeta()
+				c.META["admirals"][u_adm] = true
+				c.rng.rnd_seed(3649)
+				c.newRun(u_adm, u_fac)
+				if c.RUN["fleet"].size() >= 2:
+					var sh_max: Dictionary = c.RUN["fleet"][0]
+					var sh_other: Dictionary = c.RUN["fleet"][1]
+					sh_max["mk"] = 3.0
+					sh_max["hp"] = 1.0
+					sh_other["mk"] = 1.0
+					sh_other["hp"] = float(c.derive(sh_other)["maxHp"])
+					c.show_event(c._event_for_faction(wright_ev))
+					await settle()
+					_check_geometry(ui, "wright_mk3_" + u_fac + "_" + u_sz[0])
+					var wr_mk3_txt := _all_text(ui.modal_box)
+					check(wr_mk3_txt.contains(cap_chip) and not wr_mk3_txt.contains(mk_chip),
+						"%s %s: upgradeOne at Mk III previews %s and not %s" % [u_fac, u_sz[0], cap_chip, mk_chip])
+					c.act("eventChoice", "0")
+					check(is_equal_approx(float(sh_max["mk"]), 3.0) and is_equal_approx(float(sh_other["mk"]), 1.0)
+						and is_equal_approx(float(sh_max["hp"]), float(c.derive(sh_max)["maxHp"])),
+						"%s %s: upgradeOne at Mk III execution keeps Mk III/I unchanged and fully heals damaged ship" % [u_fac, u_sz[0]])
 
 	UiScale.set_player(1.0)
 	host.queue_free()

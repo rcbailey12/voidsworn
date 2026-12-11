@@ -3191,6 +3191,13 @@ func _has_available_relic() -> bool:
 		if not owned.has(rk) and C.relicUseful(rk): return true
 	return false
 
+func _upgrade_one_gains_mk() -> bool:
+	if C == null or C.RUN == null: return true
+	var fleet = C.RUN.get("fleet")
+	if not (fleet is Array) or fleet.is_empty(): return false
+	var srt: Array = C.ssort(fleet.duplicate(), func(a, b): return float(a["hp"]) / maxf(1.0, float(C.derive(a)["maxHp"])) - float(b["hp"]) / maxf(1.0, float(C.derive(b)["maxHp"])))
+	return float(srt[0].get("mk", 1)) < 3.0
+
 func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.set_meta("keep", true); p.set_meta("conditions_strip", true)
@@ -3250,7 +3257,11 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 			var h_lbl: String = ("Full regrowth" if is_ch else "Full repair") if float(r["healAll"]) >= 1.0 else ("+" + str(C.pct(r["healAll"])) + (" regrowth" if is_ch else " repair"))
 			out.append([h_lbl, VERD, VERD])
 		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD])
-		if C.jt(r.get("upgradeOne")): out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD])
+		if C.jt(r.get("upgradeOne")):
+			if _upgrade_one_gains_mk():
+				out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD])
+			else:
+				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD])
 		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER])
 		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD])
 		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + C.modName(r["modId"]), VERD, VERD])
