@@ -1187,6 +1187,7 @@ func _sunward_polish_2966() -> void:
 	var sw_hi: PackedInt32Array = sw_hull_arr[Mesh.ARRAY_INDEX]
 	var sw_lip_outer_set: Dictionary = sw_stats["open_outer_keys"]
 	var dup_tri_base := -1
+	var dup_tri_edge := 0
 	for ti: int in range(0, sw_hi.size(), 3):
 		var a0: int = sw_hi[ti]
 		var a1: int = sw_hi[ti + 1]
@@ -1200,6 +1201,7 @@ func _sunward_polish_2966() -> void:
 			var ek: Array = [u, v] if u < v else [v, u]
 			if sw_lip_outer_set.has(ek):
 				dup_tri_base = ti
+				dup_tri_edge = e3
 				break
 		if dup_tri_base >= 0:
 			break
@@ -1216,6 +1218,107 @@ func _sunward_polish_2966() -> void:
 		_check(int(dup_stats["over_inc_join"]) >= 1 and int(dup_stats["bad_outer_join_winding"]) >= 1,
 			"negative control catches 3-face duplicated rim-to-hull join (over_join=%d bad_outer_join=%d)" % [
 				int(dup_stats["over_inc_join"]), int(dup_stats["bad_outer_join_winding"])])
+
+		# PR 3604 negative control (Codex sol Run 7): 1 lip + 1 exact outer-hull face + 1 second outer-hull face
+		# shifted 0.0000002 units across a 0.00001 quantization boundary must still be caught as over_inc_join >= 1.
+		var p_ref: Vector3 = sw_hv[sw_hi[dup_tri_base + dup_tri_edge]]
+		var target_x: float = (floorf(p_ref.x / 0.00001) + 0.49) * 0.00001
+		var align_shift := Vector3(target_x - p_ref.x, 0.0, 0.0)
+		var drift_step := Vector3(0.0000002, 0.0, 0.0)
+		var aligned_ref: Vector3 = p_ref + align_shift
+		var aligned_p0: Vector3 = sw_hv[sw_hi[dup_tri_base]] + align_shift
+		var aligned_p1: Vector3 = sw_hv[sw_hi[dup_tri_base + 1]] + align_shift
+		var aligned_p2: Vector3 = sw_hv[sw_hi[dup_tri_base + 2]] + align_shift
+		_check(_rim_vkey(aligned_ref, 0.00001) != _rim_vkey(aligned_ref + drift_step, 0.00001),
+			"negative control 0.0000002 outer-hull drift genuinely crosses a 0.00001 quantization boundary")
+		var drift_hv := PackedVector3Array()
+		drift_hv.resize(sw_hv.size() + 3)
+		for vi: int in sw_hv.size():
+			drift_hv[vi] = sw_hv[vi] + align_shift
+		var base_vi: int = sw_hv.size()
+		drift_hv[base_vi] = aligned_p0 + drift_step
+		drift_hv[base_vi + 1] = aligned_p1 + drift_step
+		drift_hv[base_vi + 2] = aligned_p2 + drift_step
+		var drift_hi := sw_hi.duplicate()
+		drift_hi.append(base_vi)
+		drift_hi.append(base_vi + 1)
+		drift_hi.append(base_vi + 2)
+		var drift_arr := sw_hull_arr.duplicate()
+		drift_arr[Mesh.ARRAY_VERTEX] = drift_hv
+		drift_arr[Mesh.ARRAY_INDEX] = drift_hi
+		var sw_pt_src: BREACH.Part = sw_auth_out["parts"][0]
+		var drift_pt := BREACH.Part.new()
+		drift_pt.pos = PackedVector3Array()
+		drift_pt.pos.resize(sw_pt_src.pos.size())
+		for pi_d: int in sw_pt_src.pos.size():
+			drift_pt.pos[pi_d] = sw_pt_src.pos[pi_d] + align_shift
+		drift_pt.nrm = sw_pt_src.nrm.duplicate()
+		drift_pt.col = sw_pt_src.col.duplicate()
+		var drift_out := {"parts": [drift_pt], "surfs": [drift_arr]}
+		var drift_stats := _rim_edge_incidence(drift_out, 0.00001, [{"xf": Transform3D.IDENTITY}])
+		var drift_stats_no_xf := _rim_edge_incidence(drift_out, 0.00001)
+		_check(int(drift_stats["over_inc_join"]) >= 1 and int(drift_stats["bad_outer_join_winding"]) >= 1
+			and int(drift_stats_no_xf["over_inc_join"]) >= 1 and int(drift_stats_no_xf["bad_outer_join_winding"]) >= 1,
+			"negative control catches 3-face exact+drifted (0.0000002) rim-to-hull join (xf over=%d bad=%d no_xf over=%d bad=%d)" % [
+				int(drift_stats["over_inc_join"]), int(drift_stats["bad_outer_join_winding"]),
+				int(drift_stats_no_xf["over_inc_join"]), int(drift_stats_no_xf["bad_outer_join_winding"])])
+
+	# PR 3604 negative control (Codex sol Run 7): 1 lip + 1 exact PART_SKIN face + 1 second PART_SKIN face
+	# shifted 0.0000002 units across a 0.00001 quantization boundary must also be caught as over_inc_join >= 1.
+	var sw_lip_inner_set: Dictionary = sw_stats["open_inner_keys"]
+	var sw_pt_skin_src: BREACH.Part = sw_auth_out["parts"][0]
+	var dup_skin_base := -1
+	var dup_skin_edge := 0
+	for st_i: int in range(0, sw_pt_skin_src.pos.size(), 3):
+		var sc0: Color = sw_pt_skin_src.col[st_i]
+		if not (sc0.r > 0.2 and sc0.r < 0.3):
+			continue
+		var sks := [
+			_rim_vkey(sw_pt_skin_src.pos[st_i], 0.00001),
+			_rim_vkey(sw_pt_skin_src.pos[st_i + 1], 0.00001),
+			_rim_vkey(sw_pt_skin_src.pos[st_i + 2], 0.00001),
+		]
+		for e3: int in 3:
+			var u: Vector3i = sks[e3]
+			var v: Vector3i = sks[(e3 + 1) % 3]
+			var ek: Array = [u, v] if u < v else [v, u]
+			if sw_lip_inner_set.has(ek):
+				dup_skin_base = st_i
+				dup_skin_edge = e3
+				break
+		if dup_skin_base >= 0:
+			break
+	_check(dup_skin_base >= 0, "negative control located a PART_SKIN triangle on the flat slab inner rim")
+	if dup_skin_base >= 0:
+		var sp_ref: Vector3 = sw_pt_skin_src.pos[dup_skin_base + dup_skin_edge]
+		var starget_x: float = (floorf(sp_ref.x / 0.00001) + 0.49) * 0.00001
+		var salign_shift := Vector3(starget_x - sp_ref.x, 0.0, 0.0)
+		var sdrift_step := Vector3(0.0000002, 0.0, 0.0)
+		var saligned_ref: Vector3 = sp_ref + salign_shift
+		_check(_rim_vkey(saligned_ref, 0.00001) != _rim_vkey(saligned_ref + sdrift_step, 0.00001),
+			"negative control 0.0000002 PART_SKIN drift genuinely crosses a 0.00001 quantization boundary")
+		var sdrift_hv := PackedVector3Array()
+		sdrift_hv.resize(sw_hv.size())
+		for vi: int in sw_hv.size():
+			sdrift_hv[vi] = sw_hv[vi] + salign_shift
+		var sdrift_arr := sw_hull_arr.duplicate()
+		sdrift_arr[Mesh.ARRAY_VERTEX] = sdrift_hv
+		var sdrift_pt := BREACH.Part.new()
+		sdrift_pt.pos = PackedVector3Array()
+		sdrift_pt.pos.resize(sw_pt_skin_src.pos.size() + 3)
+		for pi_s: int in sw_pt_skin_src.pos.size():
+			sdrift_pt.pos[pi_s] = sw_pt_skin_src.pos[pi_s] + salign_shift
+		var sbase: int = sw_pt_skin_src.pos.size()
+		sdrift_pt.nrm = sw_pt_skin_src.nrm.duplicate()
+		sdrift_pt.col = sw_pt_skin_src.col.duplicate()
+		for k3: int in 3:
+			sdrift_pt.pos[sbase + k3] = sw_pt_skin_src.pos[dup_skin_base + k3] + salign_shift + sdrift_step
+			sdrift_pt.nrm.append(sw_pt_skin_src.nrm[dup_skin_base + k3])
+			sdrift_pt.col.append(sw_pt_skin_src.col[dup_skin_base + k3])
+		var sdrift_stats := _rim_edge_incidence({"parts": [sdrift_pt], "surfs": [sdrift_arr]}, 0.00001)
+		_check(int(sdrift_stats["over_inc_join"]) >= 1 and int(sdrift_stats["bad_inner_join_winding"]) >= 1,
+			"negative control catches 3-face exact+drifted (0.0000002) rim-to-skin join (over_join=%d bad_inner_join=%d)" % [
+				int(sdrift_stats["over_inc_join"]), int(sdrift_stats["bad_inner_join_winding"])])
 
 	# PR 3604 negative control (Codex sol Run 6): append 1 PART_SKIN triangle onto a clean internal 2-lip edge
 	# of the flat slab (total_faces == 3: 2 lip + 1 skin) and verify _rim_edge_incidence catches over_inc_join >= 1.
@@ -1452,50 +1555,63 @@ static func _rim_vkey(p: Vector3, weld: float) -> Vector3i:
 	return Vector3i(roundi(p.x / weld), roundi(p.y / weld), roundi(p.z / weld))
 
 
-static func _rim_match_outer_counts(u_pos: Vector3, v_pos: Vector3, weld: float, outer_fwd: Dictionary, outer_rev: Dictionary, outer_vpos: Dictionary) -> Vector2i:
-	# Handle sub-1e-6 xf * xf.affine_inverse() round-trip drift crossing a quantization midpoint while preserving
-	# exact integer (fwd, rev) face counts across matching outer hull edges.
-	var ku0 := _rim_vkey(u_pos, weld)
-	var kv0 := _rim_vkey(v_pos, weld)
-	var u_cands: Array[Vector3i] = []
-	var v_cands: Array[Vector3i] = []
+static func _rim_cell(p: Vector3, cell: float) -> Vector3i:
+	return Vector3i(floori(p.x / cell), floori(p.y / cell), floori(p.z / cell))
+
+
+static func _rim_add_adj_edge(pa: Vector3, pb: Vector3, ka: Vector3i, kb: Vector3i, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> void:
+	var rec: Array = [pa, pb, ka, kb]
+	var ca := _rim_cell(pa, cell)
+	if not adj_out.has(ca):
+		adj_out[ca] = [rec]
+	else:
+		(adj_out[ca] as Array).append(rec)
+	var cb := _rim_cell(pb, cell)
+	if not adj_in.has(cb):
+		adj_in[cb] = [rec]
+	else:
+		(adj_in[cb] as Array).append(rec)
+
+
+static func _rim_count_adj_edges(u_pos: Vector3, v_pos: Vector3, ku: Vector3i, kv: Vector3i, weld: float, cell: float, adj_out: Dictionary, adj_in: Dictionary) -> Vector2i:
+	# Count exact and sub-weld drifted copies together across all 27 neighbor cells with zero short-circuiting
+	# and zero double-counting (each directed half-edge lives in one adj_out cell and one adj_in cell).
+	var cu0 := _rim_cell(u_pos, cell)
 	var w2: float = weld * weld
+	var fwd_sum := 0
+	var rev_sum := 0
 	for dx: int in [-1, 0, 1]:
 		for dy: int in [-1, 0, 1]:
 			for dz: int in [-1, 0, 1]:
-				var off := Vector3i(dx, dy, dz)
-				var cu: Vector3i = ku0 + off
-				if outer_vpos.has(cu) and (outer_vpos[cu] as Vector3).distance_squared_to(u_pos) <= w2:
-					u_cands.append(cu)
-				var cv: Vector3i = kv0 + off
-				if outer_vpos.has(cv) and (outer_vpos[cv] as Vector3).distance_squared_to(v_pos) <= w2:
-					v_cands.append(cv)
-	var fwd_sum := 0
-	var rev_sum := 0
-	for cu: Vector3i in u_cands:
-		for cv: Vector3i in v_cands:
-			var swapped: bool = cv < cu
-			var ek: Array = [cv, cu] if swapped else [cu, cv]
-			var cf: int = int(outer_fwd.get(ek, 0))
-			var cr: int = int(outer_rev.get(ek, 0))
-			if cf == 0 and cr == 0:
-				continue
-			if swapped:
-				fwd_sum += cr
-				rev_sum += cf
-			else:
-				fwd_sum += cf
-				rev_sum += cr
+				var cu: Vector3i = cu0 + Vector3i(dx, dy, dz)
+				if adj_out.has(cu):
+					var out_list: Array = adj_out[cu]
+					for rec: Array in out_list:
+						var pa: Vector3 = rec[0]
+						var pb: Vector3 = rec[1]
+						var ka: Vector3i = rec[2]
+						var kb: Vector3i = rec[3]
+						if (ka == ku or pa.distance_squared_to(u_pos) <= w2) and (kb == kv or pb.distance_squared_to(v_pos) <= w2):
+							fwd_sum += 1
+				if adj_in.has(cu):
+					var in_list: Array = adj_in[cu]
+					for rec: Array in in_list:
+						var pa: Vector3 = rec[0]
+						var pb: Vector3 = rec[1]
+						var ka: Vector3i = rec[2]
+						var kb: Vector3i = rec[3]
+						if (kb == ku or pb.distance_squared_to(u_pos) <= w2) and (ka == kv or pa.distance_squared_to(v_pos) <= w2):
+							rev_sum += 1
 	return Vector2i(fwd_sum, rev_sum)
 
 
 static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array = []) -> Dictionary:
 	var pt: BREACH.Part = out["parts"][0]
 	var out_surfs: Array = out["surfs"]
-	var outer_fwd := {}
-	var outer_rev := {}
+	var cell: float = weld * 1.001
+	var outer_adj_out := {}
+	var outer_adj_in := {}
 	var outer_verts := {}
-	var outer_vpos := {}
 	for si: int in out_surfs.size():
 		if out_surfs[si] == null:
 			continue
@@ -1520,25 +1636,18 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			outer_verts[k0] = true
 			outer_verts[k1] = true
 			outer_verts[k2] = true
-			outer_vpos[k0] = p0
-			outer_vpos[k1] = p1
-			outer_vpos[k2] = p2
-			for pair: Array in [[k0, k1], [k1, k2], [k2, k0]]:
-				var u: Vector3i = pair[0]
-				var v: Vector3i = pair[1]
-				if u < v:
-					var ek: Array = [u, v]
-					outer_fwd[ek] = int(outer_fwd.get(ek, 0)) + 1
-				else:
-					var ek: Array = [v, u]
-					outer_rev[ek] = int(outer_rev.get(ek, 0)) + 1
-	var skin_fwd := {}
-	var skin_rev := {}
+			var tri_p: Array[Vector3] = [p0, p1, p2]
+			var tri_k: Array[Vector3i] = [k0, k1, k2]
+			for e3: int in 3:
+				_rim_add_adj_edge(tri_p[e3], tri_p[(e3 + 1) % 3], tri_k[e3], tri_k[(e3 + 1) % 3], cell, outer_adj_out, outer_adj_in)
+	var skin_adj_out := {}
+	var skin_adj_in := {}
 	var skin_keys := {}
+	var skin_edge_pts := {}
 	var skin_verts := {}
 	var bevel_verts := {}
-	var lip_fwd := {}
-	var lip_rev := {}
+	var lip_adj_out := {}
+	var lip_adj_in := {}
 	var lip_keys := {}
 	var lip_edge_pts := {}
 	var lip_tri_keys: Array = []
@@ -1558,17 +1667,24 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			skin_verts[ka] = true
 			skin_verts[kb] = true
 			skin_verts[kd] = true
-			for pair: Array in [[ka, kb], [kb, kd], [kd, ka]]:
-				var u: Vector3i = pair[0]
-				var v: Vector3i = pair[1]
+			var s_pts: Array[Vector3] = [a, b, d]
+			var s_ks: Array[Vector3i] = [ka, kb, kd]
+			for e3: int in 3:
+				var pu: Vector3 = s_pts[e3]
+				var pv: Vector3 = s_pts[(e3 + 1) % 3]
+				var u: Vector3i = s_ks[e3]
+				var v: Vector3i = s_ks[(e3 + 1) % 3]
+				_rim_add_adj_edge(pu, pv, u, v, cell, skin_adj_out, skin_adj_in)
 				if u < v:
 					var ek: Array = [u, v]
 					skin_keys[ek] = true
-					skin_fwd[ek] = int(skin_fwd.get(ek, 0)) + 1
+					if not skin_edge_pts.has(ek):
+						skin_edge_pts[ek] = [pu, pv]
 				else:
 					var ek: Array = [v, u]
 					skin_keys[ek] = true
-					skin_rev[ek] = int(skin_rev.get(ek, 0)) + 1
+					if not skin_edge_pts.has(ek):
+						skin_edge_pts[ek] = [pv, pu]
 		elif c.r > 0.95:
 			lip_tris += 1
 			if not a.is_finite() or not b.is_finite() or not d.is_finite():
@@ -1593,16 +1709,15 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 				var v: Vector3i = tri_ks[(e3 + 1) % 3]
 				var pu: Vector3 = tri_pts[e3]
 				var pv: Vector3 = tri_pts[(e3 + 1) % 3]
+				_rim_add_adj_edge(pu, pv, u, v, cell, lip_adj_out, lip_adj_in)
 				if u < v:
 					var ek: Array = [u, v]
 					lip_keys[ek] = true
-					lip_fwd[ek] = int(lip_fwd.get(ek, 0)) + 1
 					if not lip_edge_pts.has(ek):
 						lip_edge_pts[ek] = [pu, pv]
 				else:
 					var ek: Array = [v, u]
 					lip_keys[ek] = true
-					lip_rev[ek] = int(lip_rev.get(ek, 0)) + 1
 					if not lip_edge_pts.has(ek):
 						lip_edge_pts[ek] = [pv, pu]
 	var open_total := 0
@@ -1613,6 +1728,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 	var open_miter_base := 0
 	var open_non_skin_inner := 0
 	var open_outer_keys := {}
+	var open_inner_keys := {}
 	var open_unmatched_keys: Array = []
 	var inner_deg := {}
 	var over_inc := 0
@@ -1625,26 +1741,29 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 	var skin_bad_internal := 0
 	var sample_inc2_pts: Array = []
 	for ek in skin_keys:
-		var sf: int = int(skin_fwd.get(ek, 0))
-		var sr: int = int(skin_rev.get(ek, 0))
+		var spts: Array = skin_edge_pts[ek]
+		var sc: Vector2i = _rim_count_adj_edges(spts[0], spts[1], ek[0], ek[1], weld, cell, skin_adj_out, skin_adj_in)
+		var sf: int = sc.x
+		var sr: int = sc.y
 		var st: int = sf + sr
 		if st > 2:
 			skin_over_inc += 1
 		elif st == 2 and (sf != 1 or sr != 1):
 			skin_bad_internal += 1
 	for ek in lip_keys:
-		var lf: int = int(lip_fwd.get(ek, 0))
-		var lr: int = int(lip_rev.get(ek, 0))
+		var pts: Array = lip_edge_pts[ek]
+		var ka: Vector3i = ek[0]
+		var kb: Vector3i = ek[1]
+		var lc: Vector2i = _rim_count_adj_edges(pts[0], pts[1], ka, kb, weld, cell, lip_adj_out, lip_adj_in)
+		var lf: int = lc.x
+		var lr: int = lc.y
 		var n: int = lf + lr
-		var of: int = int(outer_fwd.get(ek, 0))
-		var orv: int = int(outer_rev.get(ek, 0))
-		var sf: int = int(skin_fwd.get(ek, 0))
-		var srv: int = int(skin_rev.get(ek, 0))
-		if of + orv == 0 and not orig_surfs.is_empty():
-			var pts: Array = lip_edge_pts[ek]
-			var oc: Vector2i = _rim_match_outer_counts(pts[0], pts[1], weld, outer_fwd, outer_rev, outer_vpos)
-			of = oc.x
-			orv = oc.y
+		var oc: Vector2i = _rim_count_adj_edges(pts[0], pts[1], ka, kb, weld, cell, outer_adj_out, outer_adj_in)
+		var of: int = oc.x
+		var orv: int = oc.y
+		var sc: Vector2i = _rim_count_adj_edges(pts[0], pts[1], ka, kb, weld, cell, skin_adj_out, skin_adj_in)
+		var sf: int = sc.x
+		var srv: int = sc.y
 		var o_tot: int = of + orv
 		var s_tot: int = sf + srv
 		var total_faces: int = n + o_tot + s_tot
@@ -1655,13 +1774,11 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 		if n == 2:
 			inc_two += 1
 			if sample_inc2_pts.is_empty():
-				sample_inc2_pts = lip_edge_pts[ek]
+				sample_inc2_pts = pts
 			if lf != 1 or lr != 1:
 				bad_signed_edge += 1
 		elif n == 1:
 			open_total += 1
-			var ka: Vector3i = ek[0]
-			var kb: Vector3i = ek[1]
 			var touches_bevel: bool = bevel_verts.has(ka) or bevel_verts.has(kb)
 			if touches_bevel:
 				open_bevel += 1
@@ -1675,6 +1792,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 				inner_deg[kb] = int(inner_deg.get(kb, 0)) + 1
 				if s_tot > 0:
 					open_inner += 1
+					open_inner_keys[ek] = true
 					if lf + sf != 1 or lr + srv != 1:
 						bad_inner_join_winding += 1
 				else:
@@ -1690,7 +1808,9 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			var v: Vector3i = ks[(e + 1) % 3]
 			var ek: Array = [u, v] if u < v else [v, u]
 			if bevel_verts.has(u) or bevel_verts.has(v):
-				if int(lip_fwd.get(ek, 0)) == 1 and int(lip_rev.get(ek, 0)) == 1:
+				var mpts: Array = lip_edge_pts[ek]
+				var mlc: Vector2i = _rim_count_adj_edges(mpts[0], mpts[1], ek[0], ek[1], weld, cell, lip_adj_out, lip_adj_in)
+				if mlc.x == 1 and mlc.y == 1:
 					miter_repaired_ok += 1
 			elif skin_verts.has(u) and skin_verts.has(v) and not outer_verts.has(u) and not outer_verts.has(v):
 				miter_base_keys[ek] = true
@@ -1713,6 +1833,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 		"open_miter_base": open_miter_base,
 		"open_non_skin_inner": open_non_skin_inner,
 		"open_outer_keys": open_outer_keys,
+		"open_inner_keys": open_inner_keys,
 		"sample_inc2_pts": sample_inc2_pts,
 		"odd_inner_verts": odd_inner_verts,
 		"over_inc": over_inc,
