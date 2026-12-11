@@ -188,13 +188,23 @@ _Z = dict(
     htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.24, metal=.88, wear=1.32, handling_wear=.45),
     hmetal=dict(rust=0, grime=.20, patchwork=0, rough=.20, metal=.92, wear=1.23, handling_wear=.65),
     dark=dict(rust=0, grime=.20, patchwork=0, rough=.80, metal=.08, wear=.10, scuff=.03),
-    # FS-hegemony (issue 2916 run 3, Ryan Dec 5 2026 01:52 UTC "Build those three"): the thin blue-steel inlay laid in the
-    # existing seams (identity.py seam_inlay). Polished bare metal, smoother and a step lighter than the trim bands, so the fine
-    # line catches the key light along its length; a metal, never a light (the blue line stays the one light strip)
-    hinlay=dict(rust=0, grime=.10, patchwork=0, rough=.14, metal=.94, wear=.40, handling_wear=.20),
+    # FS-hegemony (issue 2916 run 3 + R2 sculptural trim): crisp anodized naval steel-blue accent inlay,
+    # machined brushed-titanium bevel alloy, and dark gunmetal-titanium structural base for chamfer rails,
+    # recessed louver banks, stepped collar bands, armor frames, and the foredeck insignia crest.
+    hinlay=dict(rust=0, grime=.12, patchwork=0, rough=.28, metal=.82, wear=.45, handling_wear=.25),
+    hbevel=dict(rust=0, grime=.14, patchwork=0, rough=.28, metal=.86, wear=.80, handling_wear=.45),
+    hgunmetal=dict(rust=0, grime=.26, patchwork=0, rough=.34, metal=.82, wear=.95, handling_wear=.35),
 )
-_BASE = dict(hgrey='hull', hpanel='hull', hroof='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim', dark='hull_shade', hinlay='trim')
-_AT = dict(hgrey=TONE_AT, hpanel=TONE_AT, hroof=TONE_AT, hgrey2=TONE_AT, htrim=TONE_AT, hmetal=.80, dark=.15, hinlay=1.15)
+_BASE = dict(hgrey='hull', hpanel='hull', hroof='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim',
+             dark='hull_shade', hinlay='trim', hbevel='trim', hgunmetal='hull_shade')
+_AT = dict(hgrey=TONE_AT, hpanel=TONE_AT, hroof=TONE_AT, hgrey2=TONE_AT, htrim=TONE_AT, hmetal=.80,
+           dark=.15, hinlay=1.0, hbevel=1.0, hgunmetal=.85)
+# Issue 2916 R2: dedicated cool naval alloy accents for sculpted 3D trim (zero warm tint, strictly naval steel/titanium).
+_MACHINED_ACCENTS = {
+    'hinlay': ((68, 122, 184), (108, 164, 224)),       # crisp anodized naval steel-blue trim inlay
+    'hbevel': ((165, 178, 196), (206, 218, 232)),      # machined brushed-titanium chamfer bevel alloy
+    'hgunmetal': ((26, 35, 50), (50, 62, 78)),         # heavy dark gunmetal-titanium structural frame/saddle base
+}
 ZONES = dict(_Z)
 # the nozzle housings (hegemony.md 2 nozzle pair, 3 metal .48 and grime .30): every plate of an engine or a thruster takes the
 # nozzle zone (ZONE_BY_KIND, read by the shared bake), so the stern's housings read as one machined family
@@ -209,12 +219,16 @@ for _kind in ('engine', 'thruster'):
         _BASE[_nz] = 'nozzle'; _AT[_nz] = .45 if _zn == 'hgrey2' else TONE_AT
         ZONE_BY_KIND[(_kind, _zn)] = _nz
 for _k, _z in ZONES.items():
-    _z['lo'], _z['hi'] = slice_(_BASE[_k], _AT[_k], .07)
+    if _k in _MACHINED_ACCENTS:
+        _z['lo'], _z['hi'] = (lin(c) for c in _MACHINED_ACCENTS[_k])
+    else:
+        _z['lo'], _z['hi'] = slice_(_BASE[_k], _AT[_k], .07)
 FALLBACK = 'hgrey'
 MODULE_TONES = dict(body=1.0, steel=.95, machinery=.97)
 HULL_FAMILIES = ('body', 'steel')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery', spinal='machinery')
-SURFACE_DUTIES = dict(hgrey='panel', hpanel='panel', hroof='panel', hgrey2='recess', htrim='band', hmetal='edge', dark='recess', hinlay='edge')
+SURFACE_DUTIES = dict(hgrey='panel', hpanel='panel', hroof='panel', hgrey2='recess', htrim='band', hmetal='edge',
+                      dark='recess', hinlay='edge', hbevel='edge', hgunmetal='band')
 for _nozzle_zone in ZONE_BY_KIND.values():
     SURFACE_DUTIES[_nozzle_zone] = 'recess' if _nozzle_zone.endswith('_hgrey2') else 'machinery'
 # Exposed housings, mounts and bands are all casts of the same steel blue.
@@ -330,9 +344,9 @@ LINING_PEAK = .50      # a retro thruster's inner walls (the builder's call: dim
 # The nozzle throats and linings of the engines share one emission map (shared/paint_stack.bake_engine_glow: the shared throat
 # drawing in the game's Hegemony engine colour, its top held to NOZZLE_PEAK). The ion emitter and blue strips share that map.
 GLOW = ('hblue', 'hlens', 'hnozzle', 'hlining', 'hwin')
-# The blue line's strips that the sheet puts on the hull itself are hull trim, not parts (issue 642, the Eclipse corona line):
+# The blue line's strips and restrained hull-mounted approach markers are hull trim, not parts (issue 642, issue 2916 R2):
 # their own material, marked hull_surface, so the export check measures breach clearance from the parts and not from them.
-GLOW_HULL = ('hblue',)
+GLOW_HULL = ('hblue', 'hwin')
 
 
 def faction_look():

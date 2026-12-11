@@ -60,13 +60,15 @@ MATS = {
     'hnozzle': ((0.62, 0.86, 1.0), 6.0),     # nozzle throat glow, blue-white
     'hlining': ((0.18, 0.40, 0.85), 1.2),    # nozzle inner walls, a dimmer blue so the dark lip reads
     'hwin': ((0.72, 0.88, 1.0), 1.4),        # blue-white windows
-    'hinlay': ((0.26, 0.34, 0.46), 0),       # FS-hegemony (issue 2916 run 3): thin polished blue-steel inlay in the existing seams
+    'hinlay': ((0.22, 0.39, 0.62), 0),       # FS-hegemony (issue 2916): crisp anodized naval steel-blue trim inlay
+    'hbevel': ((0.52, 0.58, 0.67), 0),       # FS-hegemony (issue 2916 R2): machined brushed-titanium bevel alloy
+    'hgunmetal': ((0.055, 0.070, 0.095), 0), # FS-hegemony (issue 2916 R2): dark machined gunmetal-titanium structural base
     # insides (cutaway only; factions.md "Inside: white corridors, blue emergency light, racks of identical equipment")
     'hcorr': ((0.70, 0.73, 0.76), 0),        # white corridors and crew decks
     'hrack': ((0.30, 0.38, 0.48), 0),        # racks of identical equipment
     'hemerg': ((0.15, 0.40, 0.95), 0.6),     # blue emergency light strips
 }
-METALLIC = ('hmetal', 'htrim', 'hinlay')
+METALLIC = ('hmetal', 'htrim', 'hinlay', 'hbevel', 'hgunmetal')
 
 SUBPARTS = {
     'engine': ['housing', 'lip', 'lining', 'throat', 'vane', 'band'],
@@ -920,10 +922,23 @@ def slit(w, h, depth=0.06, fr=0.035, back=0.02, pane=0.006, panes=None):
 
 
 
+def _clean_box(x0, x1, y0, y1, z0, z1):
+    """Closed 8-vertex, 6-quad manifold rectangular box with zero degenerate faces."""
+    verts = [
+        (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+        (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),
+    ]
+    faces = [
+        (0, 3, 2, 1), (4, 5, 6, 7),
+        (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+    ]
+    return verts, faces
+
+
 def pocket_slit(w, h, fr, depth, back, pane, recess):
     """Three-pane viewport for a cut pocket. Frame and mullions are one closed piece of machined alloy."""
     # Local X is up, local Y is along the hull, local Z points out.
-    mw = w * .02
+    mw = max(w * .026, .009)
     xs = [-h / 2 - fr, -h / 2, h / 2, h / 2 + fr]
     ys = [-w / 2 - fr, -w / 2, -w / 6 - mw / 2, -w / 6 + mw / 2,
           w / 6 - mw / 2, w / 6 + mw / 2, w / 2, w / 2 + fr]
@@ -934,9 +949,9 @@ def pocket_slit(w, h, fr, depth, back, pane, recess):
         key = i, j, front
         if key not in indices:
             x, y = xs[i], ys[j]
-            if front:  # a shallow bevel on the outside shoulder, not on the aperture walls
-                x = x + .008 if i == 0 else x - .008 if i == 3 else x
-                y = y + .008 if j == 0 else y - .008 if j == 7 else y
+            if front:  # a crisp machined bevel on the outside shoulder, keeping aperture walls clean
+                x = x + .009 if i == 0 else x - .009 if i == 3 else x
+                y = y + .009 if j == 0 else y - .009 if j == 7 else y
             indices[key] = len(verts)
             verts.append(Vector((x, y, depth if front else -back)))
         return indices[key]
@@ -953,10 +968,13 @@ def pocket_slit(w, h, fr, depth, back, pane, recess):
                 faces.append((rear[k], rear[n], front[n], front[k]))
 
     p = Part('slit')
-    p.add('frame', 'mount', 'htrim', (verts, faces))
-    # The glazing extends into the alloy seat past all four aperture edges, with no coplanar walls.
-    p.add('glass', 'body', 'hwin', _zblock(-h / 2 - .009, h / 2 + .009,
-                                          -w / 2 - .009, w / 2 + .009, pane, -recess))
+    p.add('frame', 'mount', 'hgunmetal', (verts, faces))
+    # Seat the glazing cleanly inside the cut blind pocket (strictly within the pocket cavity with zero
+    # degenerate faces and zero intersection with the hull skin walls behind the alloy frame).
+    z_back = max(pane, -0.0265)
+    z_front = max(z_back + 0.005, -recess)
+    p.add('glass', 'body', 'hwin', _clean_box(-h / 2 + .0012, h / 2 - .0012,
+                                              -w / 2 + .0012, w / 2 - .0012, z_back, z_front))
     return p
 
 
