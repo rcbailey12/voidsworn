@@ -1839,7 +1839,7 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 					else:
 						BOOK.draw(fx, "lw_impact_glints", p, n, at, 3.0 * k, 0.95, sc, 2.0, n * 2.0 * k, 1.0, 1.0, 5.0, self))
 			if not lattice:
-				SHIELD_LAYER.break_shock(fx, wp, wn, T, k, sc, 7.5 * k, 0.65)
+				SHIELD_LAYER.break_shock(fx, wp, wn, T, k, sc, 7.5 * k, 0.65, true, self)
 
 # Issue 1078, shear: one crack network runs from the struck side over the whole field (the shader draws it, timed by
 # how far each point is from the struck facing); sparks race along the surface with the front, so the failure reads as
@@ -1932,9 +1932,16 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var lp: Vector3 = contact["local"]
 	if hit_lp.is_finite() and hit_lp.length() > 1e-4:
 		# the knot and its sparks sit where the shot struck, not where the radial ray met the skin (a fitted skin is not
-		# convex, so the two can differ)
+		# convex, so the two can differ); keep contact["ln"] aligned to the actual outward shield normal at hit_lp.
 		lp = hit_lp
 		contact["lp"] = hit_lp + hull.shield_centre()
+		var hit_n: Vector3 = (hit_lp / (rad * rad)).normalized()
+		if _shield_tm != null:
+			var rh := _shield_tm.intersect_ray(hit_lp + hit_n * rad.length() * 0.5, -hit_n)
+			if not rh.is_empty():
+				var hn: Vector3 = rh["normal"]
+				hit_n = -hn if hn.dot(hit_n) < 0.0 else hn
+		contact["ln"] = hit_n
 	WEAP._refresh_surface_contact(self, contact)
 	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
@@ -1955,7 +1962,7 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.18), 2.2 * k * gk, 3.4, 0.12)
 		fx.light(p + n * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
 		# Compact additive faction-tinted shatter ring and sparks at the closing knot (RULEBOOK 6.9a, issue 3323 r2).
-		SHIELD_LAYER.break_shock(fx, p, n, Tk, k * gk, sc, 2.8 * k * gk, 0.20)
+		SHIELD_LAYER.break_shock(fx, p, n, Tk, k * gk, sc, 2.8 * k * gk, 0.20, true, self)
 		SHIELD_LAYER.break_sparks(fx, p, n, Tk, k * gk, faction, 12, false, sc))
 	if _cage:
 		_cage_break_bits(fx, qd, T, close)

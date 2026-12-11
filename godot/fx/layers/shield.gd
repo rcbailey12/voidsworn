@@ -73,35 +73,59 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * rung * 0.62
 		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * rung * 0.76
 	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking, _hit_of(tg))
-	COMBAT_VFX.shield_ripple(fx, p, n, T, k, spread, life, core, torp, light)
+	COMBAT_VFX.shield_ripple(fx, p, n, T, k, spread, life, core, torp, light, Tg)
 	FXW._note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	FXW._note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
 	# The failure path uses authored Blender flipbooks (RULEBOOK 6.9a, issue 3323): no code sparks or distortion.
 	if breaking:
 		break_sparks(fx, p, n, T, k, FXW._spark_faction(Tg), 16 if torp else 10, torp, core)
 		if torp:
-			break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28, false)
+			break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28, false, Tg)
 			fx.shake(T, 0.12, p)
 	fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
 		1.35 * rung if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
 
 
 # Additive emissive shader for shield flashes, break rings, hex tiles, and shield threads (issue 3323 run 2):
-# avoids blend_mix smoke discs, keeps saturated faction tint without neutral white bleaching, and draws at exact extent.
+# avoids blend_mix smoke discs, keeps saturated faction tint without neutral white bleaching, draws at exact extent,
+# and supports conformal shield-surface orientation/curvature (surface_mode > 0.5) with zero extra shaders.
 static func _emissive_shader(fx) -> Shader:
 	if not fx.dstate.has("shield_emissive_shader"):
 		FXW._weapon_shader(fx)
 		var code: String = fx.dstate["weapon_flipbook_code"]
 		code = SH.patch(code, "render_mode unshaded,", "render_mode unshaded, blend_add,")
+		code = SH.patch(code, "uniform float intensity = 1.0;",
+			"uniform float intensity = 1.0;\nuniform float surface_mode = 0.0;\nuniform vec2 dome_curve = vec2(0.0);\nuniform float max_extent = 0.0;")
 		code = SH.patch(code, "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX)) * 1.45;",
 			"float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));")
+		code = SH.patch(code, "POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);", """if (surface_mode > 0.5) {
+		float s_sz = max_extent > 0.001 ? min(size, max_extent) : size;
+		vec2 lxy = vec2(VERTEX.x, VERTEX.y) * s_sz;
+		float sag = min(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), s_sz * 0.45);
+		vec3 wp = (MODEL_MATRIX * vec4(lxy.x, lxy.y, -sag, 1.0)).xyz + velocity * elapsed;
+		vec3 vw = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
+		particle_depth = -vw.z;
+		POSITION = PROJECTION_MATRIX * vec4(vw, 1.0);
+	} else {
+		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
+	}""")
+		code = SH.patch(code, "vec2 uv = atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw;", """vec2 base_uv = UV;
+	float in_uv = 1.0;
+	if (surface_mode > 0.5) {
+		float cs = cos(spin);
+		float sn = sin(spin);
+		vec2 uc = UV - vec2(0.5);
+		base_uv = vec2(uc.x * cs - uc.y * sn, uc.x * sn + uc.y * cs) + vec2(0.5);
+		in_uv = step(0.0, base_uv.x) * step(base_uv.x, 1.0) * step(0.0, base_uv.y) * step(base_uv.y, 1.0);
+	}
+	vec2 uv = atlas_rect.xy + vec2(base_uv.x, mix(base_uv.y, 1.0 - base_uv.y, directional)) * atlas_rect.zw;""")
 		code = SH.patch(code, "vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);",
 			"vec3 core = mix(weapon_tint, weapon_tint * 0.78 + vec3(0.22), (1.0 - age) * 0.25);")
 		code = SH.patch(code, "ALBEDO = smoke * (1.0 - plasma) * power * fx_gain;", "ALBEDO = vec3(0.0);")
 		code = SH.patch(code, "ALBEDO += core * (0.9 + gas.r * 1.6) * pulse * power * fx_gain;",
 			"ALBEDO += core * (0.45 + gas.r * 1.35) * (1.0 - smoothstep(0.10, 0.95, age)) * power * fx_gain;")
 		code = SH.patch(code, "ALPHA *= mix(fac_smoke, 1.0, keep);",
-			"ALBEDO *= clamp(ALPHA, 0.0, 1.0); ALPHA = 1.0;")
+			"ALBEDO *= clamp(ALPHA * in_uv, 0.0, 1.0); ALPHA = 1.0;")
 		var sh := Shader.new()
 		sh.code = ("#define COMPAT\n" if fx.compat else "") + code
 		fx.dstate["shield_emissive_shader"] = sh
@@ -116,10 +140,12 @@ static func _emissive_material(fx, kind: String) -> ShaderMaterial:
 
 # One additive emissive Blender flipbook piece for shield flashes, shatter rings, hex tiles, and shield threads.
 static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
-		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> bool:
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0,
+		surface_conformal := false) -> bool:
 	if not BOOK.has(kind):
 		return BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src, flash)
 	var seed: float = fx.rng.randf()
+	var sframe: Dictionary = COMBAT_VFX.shield_surface_frame(src, p, axis) if surface_conformal else {}
 	fx.record_spawn(src, p, true)
 	fx.later(T, func l_sgas() -> void:
 		var mi: MeshInstance3D = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return _emissive_material(fx, kind), "fx_weapon_" + kind)
@@ -127,11 +153,14 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 		var m := mi.material_override as ShaderMaterial
 		m.set_shader_parameter("born", T)
 		m.set_shader_parameter("lifetime", life)
-		m.set_shader_parameter("extent", size * fx.unit)
+		var eff_size: float = size * fx.unit
+		if surface_conformal and float(sframe.get("max_extent", 0.0)) > 0.001:
+			eff_size = minf(eff_size, float(sframe["max_extent"]))
+		m.set_shader_parameter("extent", eff_size)
 		m.set_shader_parameter("intensity", strength)
 		m.set_shader_parameter("plasma", 1.0)
 		m.set_shader_parameter("hot", 1.0)
-		m.set_shader_parameter("directional", directional)
+		m.set_shader_parameter("directional", 0.0 if surface_conformal else directional)
 		m.set_shader_parameter("tear_normal", axis)
 		m.set_shader_parameter("velocity", velocity)
 		m.set_shader_parameter("min_pixels", px)
@@ -141,7 +170,29 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 		m.set_shader_parameter("soft_flash", maxf(flash, 0.0))
 		m.set_shader_parameter("calm_intensity", FXW.SOFT_FLASH_POWER if flash >= 0.0 else 0.0)
 		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
-		mi.global_position = p + axis * size * 0.42 * directional
+		m.set_shader_parameter("surface_mode", 1.0 if surface_conformal else 0.0)
+		m.set_shader_parameter("dome_curve", sframe.get("curve", Vector2.ZERO) if surface_conformal else Vector2.ZERO)
+		m.set_shader_parameter("max_extent", float(sframe.get("max_extent", 0.0)) if surface_conformal else 0.0)
+		if surface_conformal:
+			mi.mesh = COMBAT_VFX.surface_patch_mesh(fx)
+			var live_frame := sframe
+			if bool(sframe.get("has_target", false)) and src != null and not src.gone and is_instance_valid(src.root):
+				var xf: Transform3D = src.xf()
+				var wn: Vector3 = (xf.basis * (sframe["ln"] as Vector3)).normalized()
+				var wt1: Vector3 = (xf.basis * (sframe["lt1"] as Vector3)).normalized()
+				var wt2: Vector3 = wn.cross(wt1).normalized()
+				wt1 = wt2.cross(wn).normalized()
+				live_frame = sframe.duplicate()
+				live_frame["normal"] = wn
+				live_frame["basis"] = Basis(wt1, wt2, wn)
+				live_frame["pos"] = xf * (sframe["lp"] as Vector3) + wn * 0.025
+			mi.global_transform = Transform3D(live_frame["basis"], live_frame["pos"])
+			mi.set_meta("shield_surface_aligned", true)
+			mi.set_meta("shield_surface_normal", live_frame["normal"])
+			mi.set_meta("shield_surface_pos", live_frame["pos"])
+			COMBAT_VFX.register_surface_follower(fx, mi, src, live_frame, T + life + 0.1)
+		else:
+			mi.global_position = p + axis * size * 0.42 * directional
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)
 	return true
@@ -163,7 +214,7 @@ static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction
 	var t2 := n.cross(t1)
 	for j in sprays:
 		var axis := n if j == 0 else (n + (t1 if j % 2 == 1 else t2) * 0.45).normalized()
-		draw_emissive(fx, kind, p + n * 0.12 * k, axis, T + 0.02 * j, size * (1.0 - 0.12 * j), life, tint, power,
+		draw_emissive(fx, kind, p + n * 0.03 * k, axis, T + 0.02 * j, size * (1.0 - 0.12 * j), life, tint, power,
 			Vector3.ZERO, 1.0, 1.0, 4.0)
 	FXW._note(fx, "spark", "shield", n * 6.0 * k, n, life)
 
@@ -172,11 +223,11 @@ static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction
 # Set include_shatter=false on the initial breaking-torpedo impact cue so the collapse knot (fx_ship.gd)
 # remains the single canonical owner of COMBAT_VFX.shield_break().
 static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 3.0, life := 0.24,
-		include_shatter := true) -> void:
+		include_shatter := true, target = null) -> void:
 	var power := 1.45 * (0.6 if fx.reduce_flashing else 1.0)
-	draw_emissive(fx, "lw_shield_break_ring", p + n * 0.14 * k, n, T, size, life, col, power, Vector3.ZERO, 0.9, 0.0, 5.0)
+	draw_emissive(fx, "lw_shield_break_ring", p, n, T, size, life, col, power, Vector3.ZERO, 0.9, 0.0, 5.0, target, -1.0, true)
 	if include_shatter:
-		COMBAT_VFX.shield_break(fx, p, n, T, k, col, size, maxf(life, 0.52))
+		COMBAT_VFX.shield_break(fx, p, n, T, k, col, size, maxf(life, 0.52), target)
 
 
 # Stage 2 (Issue 3563): break_shock owns the single canonical shield_break_shatter burst on collapse.

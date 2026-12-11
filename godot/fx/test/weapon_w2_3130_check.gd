@@ -456,6 +456,366 @@ func _check_warmup_zero_late_shaders() -> void:
 	await _free_stage(st)
 
 
+func _add_armed_ship(world: Node3D, fx: FX, sid: String, faction: String, pos: Vector3, hps: Array, shielded := false, dims := Vector3(16.0, 4.0, 5.0)):
+	var body := Node3D.new()
+	world.add_child(body)
+	body.position = pos
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = dims
+	bm.subdivide_width = 7
+	bm.subdivide_depth = 3
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bm.get_mesh_arrays())
+	mi.mesh = am
+	body.add_child(mi)
+	var hp_nodes: Dictionary = {}
+	for spec in hps:
+		var parent_node: Node3D = body
+		if spec.has("turret"):
+			var tname := String(spec["turret"])
+			var tnode := body.get_node_or_null(tname) as Node3D
+			if tnode == null:
+				tnode = Node3D.new()
+				tnode.name = tname
+				tnode.position = spec["turret_pos"]
+				tnode.basis = Basis(Vector3.UP, -PI * 0.5)
+				body.add_child(tnode)
+				var turn := Node3D.new()
+				turn.name = tname + "_turn"
+				tnode.add_child(turn)
+			parent_node = tnode
+		var hp := Node3D.new()
+		hp.name = String(spec["name"])
+		hp.position = spec["pos"]
+		if spec.has("rot_y"):
+			hp.basis = Basis(Vector3.UP, float(spec["rot_y"]))
+		hp.set_meta("extras", {"radius": float(spec["r"])})
+		parent_node.add_child(hp)
+		hp_nodes[hp.name] = hp
+	fx.add_ship(sid, body, {"faction": faction, "cls": "Cruiser", "size": 0.9, "meshes": [mi], "shielded": shielded})
+	var ship = fx.ship(sid)
+	ship.set_meta("test_hps", hp_nodes)
+	return ship
+
+
+func _check_systemic_w2_visual_invariants() -> void:
+	# Systemic regression guard for all 4 W2 visual defect classes across all weapon families and all 6 factions:
+	#   1. Barrel-proportional beam sheath & bolt/round widths
+	#   2. Conformal shield-surface anchoring across all weapon hits & shield breaks
+	#   3. Barrel-flush muzzle sparks, embers, flashes and petals (no lingering detached whiskers)
+	#   4. Exact firing-barrel hardpoint origin & zero empty-space launch gap across all 6 factions
+	_check(not SH.NULL_SLUG.contains("smoothstep(0.0, 0.14, s)") and SH.NULL_SLUG.contains("muzzle_px = s * vShape.y"),
+		"SH.NULL_SLUG anchors gauss traces flush at muzzle via pixel distance (no 14 pct empty-space gap)")
+	_check(SH.W2_BEAM_TUBE.contains("edge_s = clamp(0.22 / max(beam_len") and SH.W2_BEAM_TUBE.contains("smoothstep(0.0, 0.45, ndv)"),
+		"SH.W2_BEAM_TUBE anchors beam ends in world units and tapers outer sheath smoothly to zero at silhouette")
+	_check(SH.RIBBON.contains("edge_s = clamp(0.20 / max(vInfo2.x") and SH.ECLIPSE_ARC.contains("edge_s = clamp(0.22 / max(vLen"),
+		"SH.RIBBON and SH.ECLIPSE_ARC anchor beam origins in world units independent of target range")
+
+	var st := _make_stage(false, "max", false)
+	var fx: FX = st["fx"]
+	var world: Node3D = st["world"]
+
+	# Build multi-hardpoint ships representative of all 6 factions (with realistic GLB bore radii in world units).
+	var sun = _add_armed_ship(world, fx, "sys_sun", "voidsworn", Vector3(-40, 0, 0), [
+		{"name": "hp_w0_battery_P_0", "pos": Vector3(2.0, 0.0, -2.5), "r": 0.045},
+		{"name": "hp_w1_battery_S_0", "pos": Vector3(2.0, 0.0, 2.5), "rot_y": PI, "r": 0.045},
+		{"name": "hp_w2_lance_F_0", "pos": Vector3(8.0, -0.3, 0.0), "rot_y": -PI * 0.5, "r": 0.258},
+	], true)
+	var ecl = _add_armed_ship(world, fx, "sys_ecl", "deathless", Vector3(-40, 0, 30), [
+		{"name": "hp_w0_gauss_T_0", "pos": Vector3(0.15, 0.6, -2.0), "turret": "turret_1", "turret_pos": Vector3(3.8, 0.8, 0.0), "r": 0.047},
+		{"name": "hp_w1_gauss_T_0", "pos": Vector3(0.15, 0.6, -2.0), "turret": "turret_2", "turret_pos": Vector3(-1.5, 0.8, 0.0), "r": 0.047},
+		{"name": "hp_w2_doom_F_0", "pos": Vector3(7.4, 0.2, 0.0), "rot_y": -PI * 0.5, "r": 0.322},
+		{"name": "hp_w3_gsentry_T_0", "pos": Vector3(0.08, 0.9, -1.2), "turret": "turret_0", "turret_pos": Vector3(-5.5, 1.1, 0.0), "r": 0.033},
+	], false)
+	var mer = _add_armed_ship(world, fx, "sys_mer", "hegemony", Vector3(25, 0, 0), [
+		{"name": "hp_w0_turbo_T_0", "pos": Vector3(-4.0, 1.3, 0.0), "rot_y": -PI * 0.5, "r": 0.310},
+		{"name": "hp_w1_turbo_T_0", "pos": Vector3(4.2, 0.8, 0.0), "rot_y": -PI * 0.5, "r": 0.310},
+		{"name": "hp_w2_ion_F_0", "pos": Vector3(6.8, 0.5, 0.0), "rot_y": -PI * 0.5, "r": 0.310},
+	], true)
+	var cor = _add_armed_ship(world, fx, "sys_cor", "corsair", Vector3(25, 0, 30), [
+		{"name": "hp_w0_scatter_P_0", "pos": Vector3(1.5, 0.2, -2.5), "r": 0.052},
+		{"name": "hp_w1_scatter_S_0", "pos": Vector3(1.5, 0.2, 2.5), "rot_y": PI, "r": 0.052},
+		{"name": "hp_w2_torp_F_0", "pos": Vector3(2.3, 2.0, 0.0), "rot_y": -PI * 0.5, "r": 0.142},
+		{"name": "hp_w3_flak_T_0", "pos": Vector3(-5.0, 2.1, 0.0), "rot_y": -PI * 0.5, "r": 0.054},
+	], true)
+	var ith = _add_armed_ship(world, fx, "sys_ith", "ithar", Vector3(-40, 0, -30), [
+		{"name": "hp_w0_pulsar_F_0", "pos": Vector3(8.0, 0.0, -2.0), "rot_y": -PI * 0.5, "r": 0.036},
+		{"name": "hp_w1_pulsar_F_0", "pos": Vector3(8.0, 0.0, 2.0), "rot_y": -PI * 0.5, "r": 0.036},
+		{"name": "hp_w2_turret_T_0", "pos": Vector3(2.5, 1.5, 0.0), "rot_y": -PI * 0.5, "r": 0.062},
+	], true)
+	var cho = _add_armed_ship(world, fx, "sys_cho", "chorus", Vector3(25, 0, -30), [
+		{"name": "hp_w1_bioplasma_F_0", "pos": Vector3(7.5, -0.3, -1.4), "rot_y": -PI * 0.5, "r": 0.685},
+		{"name": "hp_w1_bioplasma_F_1", "pos": Vector3(7.5, -0.3, 1.4), "rot_y": -PI * 0.5, "r": 0.685},
+	], false)
+	var broad_tgt = _add_ship(world, fx, "sys_broad", "hegemony", Vector3(-40, 0, -60), true)
+	var fwd_tgt = _add_ship(world, fx, "sys_fwd", "hegemony", Vector3(90, 0, 0), true)
+
+	# --- Invariant 1 & 4: Exact hardpoint origins + barrel-proportional beam sheaths across all 6 factions
+	var origin_beam_cases := [
+		[sun, "sys_sun", "sys_fwd", "lance", "lance", "hp_w2_lance_F_0", true],
+		[sun, "sys_sun", "sys_broad", "battery", "hbattery", "hp_w0_battery_P_0", false],
+		[ecl, "sys_ecl", "sys_cor", "lance", "gauss", "hp_w0_gauss_T_0", false],
+		[ecl, "sys_ecl", "sys_cor", "lance", "doom", "hp_w2_doom_F_0", false],
+		[ecl, "sys_ecl", "sys_cor", "lance", "nlance", "hp_w2_doom_F_0", true],
+		[mer, "sys_mer", "sys_fwd", "lance", "ion", "hp_w2_ion_F_0", true],
+		[mer, "sys_mer", "sys_fwd", "battery", "hturbo", "hp_w0_turbo_T_0", false],
+		[cor, "sys_cor", "sys_fwd", "torp", "htorp", "hp_w2_torp_F_0", false],
+		[cor, "sys_cor", "sys_sun", "battery", "hbattery", "hp_w0_scatter_P_0", false],
+		[ith, "sys_ith", "sys_cho", "lance", "pulsar", "hp_w0_pulsar_F_0", true],
+		[ith, "sys_ith", "sys_cho", "battery", "turret", "hp_w2_turret_T_0", true],
+		[ith, "sys_ith", "sys_cho", "battery", "shard", "hp_w2_turret_T_0", false],
+		[cho, "sys_cho", "sys_fwd", "bio", "bioplasma", "hp_w1_bioplasma_F_0", false],
+	]
+	for row in origin_beam_cases:
+		var attacker = row[0]
+		var att_id: String = row[1]
+		var tgt_id: String = row[2]
+		var kind: String = row[3]
+		var wid: String = row[4]
+		var expect_hp: String = row[5]
+		var has_tube: bool = row[6]
+		var hps_map: Dictionary = attacker.get_meta("test_hps")
+		var hp_node: Node3D = hps_map[expect_hp]
+		var expected_r: float = float((hp_node.get_meta("extras") as Dictionary)["radius"])
+		var beams_before: int = (fx.dstate.get("w2_beams", []) as Array).size()
+		var rounds_before: int = (fx.dstate.get("w2_rounds", []) as Array).size()
+		var res := fx.volley(att_id, kind, tgt_id, {"weapon_id": wid, "shots": [true],
+			"hits": [{"shield": 0, "hull": 8, "section": "mid"}]})
+		var muzzles: Array = res.get("muzzles", [])
+		_check(not muzzles.is_empty(), "systemic %s/%s resolved a firing muzzle" % [attacker.faction, wid])
+		if not muzzles.is_empty():
+			var mp: Vector3 = muzzles[0]["p"]
+			# Check against every compatible hardpoint node on attacker (guns() rotates through matching points).
+			var min_hp_dist := INF
+			for hname in hps_map:
+				var hn: Node3D = hps_map[hname]
+				min_hp_dist = minf(min_hp_dist, mp.distance_to(hn.global_position))
+			var tol := 0.25 if expect_hp.contains("_T_") and attacker == ecl else 0.05
+			_check(min_hp_dist <= tol,
+				"systemic %s/%s starts flush on authored barrel hardpoint (gap=%.4f <= %.2f)" % [attacker.faction, wid, min_hp_dist, tol])
+		var fire_t: float = fx.now + float(res["fires"][0])
+		fx.now = fire_t + 0.02
+		fx.step(0.016)
+		if has_tube:
+			var beams: Array = fx.dstate.get("w2_beams", [])
+			_check(beams.size() > beams_before, "systemic %s/%s spawned W2 volumetric beam tube" % [attacker.faction, wid])
+			if beams.size() > beams_before:
+				var b: Dictionary = beams.back()
+				var diam: float = float(b.get("sheath_diameter", 999.0))
+				var ship_beam: float = float(attacker.hull.W)
+				_check(diam <= 0.45 * ship_beam + 1e-4,
+					"systemic %s/%s sheath diameter %.3f <= 0.45 * ship_beam (%.3f)" % [attacker.faction, wid, diam, 0.45 * ship_beam])
+				_check(diam <= 2.5 * expected_r + 1e-4,
+					"systemic %s/%s sheath diameter %.3f <= 2.5 * muzzle_radius (%.3f)" % [attacker.faction, wid, diam, 2.5 * expected_r])
+				_check((b["from"] as Vector3).distance_to(muzzles[0]["p"]) < 0.01,
+					"systemic %s/%s beam tube origin matches muzzle with zero gap" % [attacker.faction, wid])
+		var rounds: Array = fx.dstate.get("w2_rounds", [])
+		if rounds.size() > rounds_before:
+			var rd: Dictionary = rounds.back()
+			_check(float(rd["sc"]) <= float(attacker.hull.W) * 0.14 + 0.001,
+				"systemic %s/%s 3D round scale %.3f stays hull-proportional" % [attacker.faction, wid, float(rd["sc"])])
+		fx.now += 1.6
+		fx.step(0.016)
+
+	# --- Invariant 2: Conformal shield-surface anchoring across ALL weapon kinds & ALL 4 shielded factions
+	var shield_targets := [sun, mer, cor, ith]
+	var shield_weapons := [
+		["battery", "turret", "voidsworn"],
+		["lance", "lance", "voidsworn"],
+		["lance", "ion", "hegemony"],
+		["lance", "gauss", "deathless"],
+		["battery", "hbattery", "voidsworn"],
+		["battery", "autocannon", "hegemony"],
+		["battery", "turbo", "hegemony"],
+		["battery", "shard", "ithar"],
+		["torp", "torp", "voidsworn"],
+		["torp", "htorp", "corsair"],
+		["torp", "startorp", "ithar"],
+	]
+	var checked_ripples := 0
+	var checked_breaks := 0
+	for s_idx in shield_targets.size():
+		var stgt = shield_targets[s_idx]
+		var sc: Vector3 = stgt.hull.shield_centre()
+		var rad: Vector3 = stgt.hull.shield_radii()
+		var inv_s: Transform3D = stgt.xf().affine_inverse()
+		var hit_from: Vector3 = stgt.to_world(sc + Vector3(0.0, 2.0, 45.0))
+		for wrow in shield_weapons:
+			var wkind: String = wrow[0]
+			var wid: String = wrow[1]
+			var wfac: String = wrow[2]
+			var spt: Dictionary = stgt.shield_point(hit_from)
+			var lk: String = WEAP.look_of(wkind, wid, wfac)
+			var torp := lk in ["torp", "rockets", "star"]
+			var beam := lk in ["lance", "ion", "pulsar", "doom", "nlance", "needle"]
+			var light := lk in ["las", "auto", "flak"]
+			var hit_t: float = fx.now + 0.02
+			WEAP._shield_impact(fx, lk, 2, stgt, spt.duplicate(), hit_t, (spt["p"] - hit_from).normalized(),
+				stgt.scale_k(), 0.35 if beam else 0.0, torp, beam, false, light, Color.WHITE, 0.5, false)
+			fx.now = hit_t + 0.04
+			fx.step(0.016)
+			var found_ripple := false
+			for child in fx.get_children():
+				if child is MeshInstance3D and child.visible and String(child.get_meta("combat_vfx_asset", "")) == "shield_impact_ripple":
+					var mi := child as MeshInstance3D
+					var mat := mi.material_override as ShaderMaterial
+					if mat == null or not is_equal_approx(float(mat.get_shader_parameter("born")), hit_t):
+						continue
+					found_ripple = true
+					checked_ripples += 1
+					var smode := float(mat.get_shader_parameter("surface_mode"))
+					var curve: Vector2 = mat.get_shader_parameter("dome_curve")
+					var vel: Vector3 = mat.get_shader_parameter("velocity")
+					var lp: Vector3 = (inv_s * mi.global_position) - sc
+					var surf_err: float = mi.global_position.distance_to(spt["p"])
+					var expect_n: Vector3 = (spt["n"] as Vector3).normalized()
+					var ndot: float = mi.global_basis.z.normalized().dot(expect_n)
+					_check(is_equal_approx(smode, 1.0) and curve.x > 0.0 and curve.y > 0.0 and vel.length() < 0.001,
+						"shield ripple %s/%s uses conformal surface_mode with dome curvature and zero drift" % [stgt.faction, wid])
+					if stgt._shield_tm != null:
+						_check(surf_err <= 0.05 and ndot >= 0.96,
+							"shield ripple %s/%s sits flush ON rendered shield cage (err=%.4f, ndot=%.3f)" % [stgt.faction, wid, surf_err, ndot])
+					else:
+						var ellip_d: float = (lp / rad).length()
+						_check(absf(ellip_d - 1.0) <= 0.04 and ndot >= 0.96,
+							"shield ripple %s/%s lies ON shield ellipsoid (ellip=%.3f, ndot=%.3f)" % [stgt.faction, wid, ellip_d, ndot])
+					_check(mi.mesh is QuadMesh and (mi.mesh as QuadMesh).subdivide_width >= 4,
+						"shield ripple %s/%s uses subdivided conformal patch mesh" % [stgt.faction, wid])
+			_check(found_ripple, "shield ripple spawned for %s hit by %s" % [stgt.faction, wid])
+			fx.now += 0.9
+			fx.step(0.016)
+		# Shield break conformal check on each shielded faction (plus live target-motion follower check)
+		var bpt: Dictionary = stgt.shield_point(hit_from)
+		var bt: float = fx.now + 0.02
+		load("res://fx/layers/shield.gd").break_shock(fx, bpt["p"], bpt["n"], bt, stgt.scale_k(), Color(0.4, 0.8, 1.0), 3.0, 0.30, true, stgt)
+		fx.now = bt + 0.04
+		fx.step(0.016)
+		var break_nodes: Array = []
+		for child in fx.get_children():
+			if child is MeshInstance3D and child.visible and (String(child.get_meta("combat_vfx_asset", "")) == "shield_break_shatter"
+					or String(child.name).begins_with("fx_weapon_lw_shield_break_ring")):
+				var mi := child as MeshInstance3D
+				var mat := mi.material_override as ShaderMaterial
+				if mat == null or not is_equal_approx(float(mat.get_shader_parameter("born")), bt):
+					continue
+				checked_breaks += 1
+				break_nodes.append(mi)
+				var smode := float(mat.get_shader_parameter("surface_mode"))
+				var vel: Vector3 = mat.get_shader_parameter("velocity")
+				var surf_err: float = mi.global_position.distance_to(bpt["p"])
+				var expect_n: Vector3 = (bpt["n"] as Vector3).normalized()
+				var ndot: float = mi.global_basis.z.normalized().dot(expect_n)
+				_check(is_equal_approx(smode, 1.0) and vel.length() < 0.001 and surf_err <= 0.05 and ndot >= 0.96,
+					"shield break %s/%s lies conformal ON shield surface (err=%.4f, ndot=%.3f)" % [stgt.faction, mi.name, surf_err, ndot])
+		# Verify follower tracking when the target ship bobs/moves mid-break
+		if not break_nodes.is_empty():
+			var shift := Vector3(0.0, 1.25, -0.75)
+			stgt.root.position += shift
+			fx.step(0.016)
+			for bnode in break_nodes:
+				var mi := bnode as MeshInstance3D
+				var moved_err: float = mi.global_position.distance_to((bpt["p"] as Vector3) + shift)
+				_check(moved_err <= 0.05, "shield break %s/%s tracks moving target dome (err=%.4f)" % [stgt.faction, mi.name, moved_err])
+			stgt.root.position -= shift
+		fx.now += 0.9
+		fx.step(0.016)
+	# Also verify pure ellipsoid fallback (when _shield_tm == null) keeps normalized ellipsoid distance ~1.0
+	var saved_tm = mer._shield_tm
+	mer._shield_tm = null
+	var e_from: Vector3 = mer.to_world(mer.hull.shield_centre() + Vector3(0.0, 2.0, 45.0))
+	var ept: Dictionary = mer.shield_point(e_from)
+	var et: float = fx.now + 0.02
+	WEAP._shield_impact(fx, "las", 2, mer, ept.duplicate(), et, (ept["p"] - e_from).normalized(),
+		mer.scale_k(), 0.0, false, false, false, true, Color.WHITE, 0.5, false)
+	fx.now = et + 0.04
+	fx.step(0.016)
+	var ellip_checked := false
+	for child in fx.get_children():
+		if child is MeshInstance3D and child.visible and String(child.get_meta("combat_vfx_asset", "")) == "shield_impact_ripple":
+			var mi := child as MeshInstance3D
+			var mat := mi.material_override as ShaderMaterial
+			if mat != null and is_equal_approx(float(mat.get_shader_parameter("born")), et):
+				var lp: Vector3 = (mer.xf().affine_inverse() * mi.global_position) - mer.hull.shield_centre()
+				var rad_m: Vector3 = mer.hull.shield_radii()
+				var ed: float = (lp / rad_m).length()
+				var en: Vector3 = (mer.xf().basis * (lp / (rad_m * rad_m)).normalized()).normalized()
+				var nd: float = mi.global_basis.z.normalized().dot(en)
+				ellip_checked = true
+				_check(absf(ed - 1.0) <= 0.03 and nd >= 0.98,
+					"ellipsoid shield ripple lies ON ellipsoid shell (ellip=%.4f, ndot=%.4f)" % [ed, nd])
+	mer._shield_tm = saved_tm
+	_check(ellip_checked, "verified conformal ellipsoid shield fallback distance ~1.0")
+	fx.now += 0.9
+	fx.step(0.016)
+	_check(checked_ripples == shield_targets.size() * shield_weapons.size(),
+		"verified conformal shield ripples across all %d faction x weapon pairs" % [checked_ripples])
+	_check(checked_breaks >= shield_targets.size() * 2,
+		"verified conformal shield break shatter + ring across all 4 shielded factions (%d checked)" % [checked_breaks])
+
+	# --- Invariant 3: Barrel-flush muzzle embers/sparks/flashes across kinetic, energy, gauss & beam weapons
+	var ember_cases := [
+		["sys_sun", "sys_broad", "battery", "hbattery"],
+		["sys_cor", "sys_sun", "battery", "autocannon"],
+		["sys_cor", "sys_sun", "battery", "scatter"],
+	]
+	var embers_checked := 0
+	for erow in ember_cases:
+		var res := fx.volley(erow[0], erow[2], erow[1], {"weapon_id": erow[3], "shots": [true],
+			"hits": [{"shield": 0, "hull": 6, "section": "mid"}]})
+		var mp: Vector3 = res["muzzles"][0]["p"]
+		var ft: float = fx.now + float(res["fires"][0])
+		fx.now = ft
+		var seen_this := {}
+		for _s in 8:
+			fx.step(0.016)
+			for child in fx.get_children():
+				if child is MeshInstance3D and child.visible and String(child.name).begins_with("fx_weapon_lw_muzzle_embers_macro"):
+					var mi := child as MeshInstance3D
+					var key := "%d:%d" % [mi.get_instance_id(), int(mi.get_meta("pic_gen", 0))]
+					if seen_this.has(key):
+						continue
+					seen_this[key] = true
+					var mat := mi.material_override as ShaderMaterial
+					var life := float(mat.get_shader_parameter("lifetime"))
+					var dist_m := mi.global_position.distance_to(mp)
+					embers_checked += 1
+					_check(life <= 0.30 and dist_m <= 0.85,
+						"muzzle embers %s/%s stay flush at barrel mouth and flash-coupled (life=%.2f, dist=%.2f)" % [erow[0], erow[3], life, dist_m])
+		_check(not seen_this.is_empty(), "muzzle embers spawned for %s/%s" % [erow[0], erow[3]])
+		fx.now += 0.6
+		fx.step(0.016)
+	_check(embers_checked >= ember_cases.size(), "verified muzzle ember anchoring across kinetic weapon types (%d checked)" % [embers_checked])
+
+	# --- Invariant 4b: _find_bow() catches a low bow cannon below box.get_center().y (e.g. V16_37 lance nose)
+	var prow_body := Node3D.new()
+	world.add_child(prow_body)
+	prow_body.position = Vector3(-40, 0, -90)
+	var upper_hull := MeshInstance3D.new()
+	var ub := BoxMesh.new()
+	ub.size = Vector3(12.0, 4.0, 4.0)
+	var uam := ArrayMesh.new()
+	uam.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ub.get_mesh_arrays())
+	upper_hull.mesh = uam
+	upper_hull.position = Vector3(0.0, 1.0, 0.0)
+	prow_body.add_child(upper_hull)
+	var low_cannon := MeshInstance3D.new()
+	var lb := BoxMesh.new()
+	lb.size = Vector3(5.0, 0.8, 0.8)
+	var lam := ArrayMesh.new()
+	lam.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lb.get_mesh_arrays())
+	low_cannon.mesh = lam
+	low_cannon.position = Vector3(7.0, -0.6, 0.0)
+	prow_body.add_child(low_cannon)
+	fx.add_ship("sys_prow", prow_body, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.9,
+		"meshes": [upper_hull, low_cannon], "shielded": false})
+	var prow_ship = fx.ship("sys_prow")
+	_check(prow_ship.hull.bow.x >= 9.0,
+		"_find_bow() finds low bow cannon tip (bow.x=%.2f >= 9.0, not upper brow at 6.0)" % [prow_ship.hull.bow.x])
+
+	await _free_stage(st)
+
+
 func _run() -> void:
 	var watch := ErrWatch.new()
 	OS.add_logger(watch)
@@ -467,6 +827,7 @@ func _run() -> void:
 	await _check_volumetric_beams_and_shimmer()
 	await _check_mesh_rounds_and_light_variety()
 	await _check_light_bounce_sparks_director_and_shield()
+	await _check_systemic_w2_visual_invariants()
 	await _check_warmup_zero_late_shaders()
 	OS.set_environment("VS_LAYER_SPLIT", old_split)
 	LAYERS.reset()

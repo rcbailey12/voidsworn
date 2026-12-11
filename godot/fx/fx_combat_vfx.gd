@@ -122,6 +122,9 @@ uniform float heat_boost = 1.35;
 uniform float tint_mix = 0.20;
 uniform float soft_flash = 0.0;
 uniform float calm_intensity = 0.65;
+uniform float surface_mode = 0.0;
+uniform vec2 dome_curve = vec2(0.0);
+uniform float max_extent = 0.0;
 uniform vec3 axis_world = vec3(0.0, 1.0, 0.0);
 uniform vec3 velocity = vec3(0.0);
 uniform vec3 tint = vec3(1.0);
@@ -136,14 +139,26 @@ void vertex() {
 	elapsed = max(scene_t - born, 0.0);
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
-	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
-	vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
-	axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
-	vec2 up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
-	vec2 right = vec2(up.y, -up.x);
-	vec2 offset = (right * (VERTEX.x * aspect_x) + up * (VERTEX.y + anchor_shift * directional)) * size;
-	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
+	if (surface_mode > 0.5) {
+		if (max_extent > 0.001) {
+			size = min(size, max_extent);
+		}
+		vec2 lxy = vec2(VERTEX.x * aspect_x, VERTEX.y) * size;
+		float sag = min(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), size * 0.45);
+		vec3 wp = (MODEL_MATRIX * vec4(lxy.x, lxy.y, -sag, 1.0)).xyz + velocity * elapsed;
+		vec3 vw = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
+		particle_depth = -vw.z;
+		POSITION = PROJECTION_MATRIX * vec4(vw, 1.0);
+	} else {
+		particle_depth = -view_c.z;
+		vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
+		axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
+		vec2 up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
+		vec2 right = vec2(up.y, -up.x);
+		vec2 offset = (right * (VERTEX.x * aspect_x) + up * (VERTEX.y + anchor_shift * directional)) * size;
+		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
+	}
 }
 
 void fragment() {
@@ -156,6 +171,14 @@ void fragment() {
 	float b = min(a + 1.0, 15.0);
 	float blend = fract(frame);
 	vec2 uv = UV;
+	float in_uv = 1.0;
+	if (surface_mode > 0.5) {
+		float cs = cos(spin);
+		float sn = sin(spin);
+		vec2 c = UV - vec2(0.5);
+		uv = vec2(c.x * cs - c.y * sn, c.x * sn + c.y * cs) + vec2(0.5);
+		in_uv = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+	}
 	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * 0.25;
 	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
 	vec2 ua = cell_uv(uv - fa * blend, a);
@@ -191,7 +214,7 @@ void fragment() {
 	soft = clamp((-hit.z / hit.w - particle_depth) / max(extent * 0.08, 0.04), 0.0, 1.0);
 #endif
 	float alive = elapsed < lifetime ? 1.0 : 0.0;
-	ALPHA = clamp(gas.a * fade * soft * opacity * alive, 0.0, 1.0);
+	ALPHA = clamp(gas.a * fade * soft * opacity * alive * in_uv, 0.0, 1.0);
 }
 """
 
@@ -221,6 +244,9 @@ uniform float heat_boost = 1.50;
 uniform float tint_mix = 0.60;
 uniform float soft_flash = 0.0;
 uniform float calm_intensity = 0.65;
+uniform float surface_mode = 0.0;
+uniform vec2 dome_curve = vec2(0.0);
+uniform float max_extent = 0.0;
 uniform vec3 axis_world = vec3(0.0, 1.0, 0.0);
 uniform vec3 velocity = vec3(0.0);
 uniform vec3 tint = vec3(1.0);
@@ -235,14 +261,26 @@ void vertex() {
 	elapsed = max(scene_t - born, 0.0);
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
-	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
-	vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
-	axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
-	vec2 up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
-	vec2 right = vec2(up.y, -up.x);
-	vec2 offset = (right * (VERTEX.x * aspect_x) + up * (VERTEX.y + anchor_shift * directional)) * size;
-	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
+	if (surface_mode > 0.5) {
+		if (max_extent > 0.001) {
+			size = min(size, max_extent);
+		}
+		vec2 lxy = vec2(VERTEX.x * aspect_x, VERTEX.y) * size;
+		float sag = min(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), size * 0.45);
+		vec3 wp = (MODEL_MATRIX * vec4(lxy.x, lxy.y, -sag, 1.0)).xyz + velocity * elapsed;
+		vec3 vw = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
+		particle_depth = -vw.z;
+		POSITION = PROJECTION_MATRIX * vec4(vw, 1.0);
+	} else {
+		particle_depth = -view_c.z;
+		vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
+		axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
+		vec2 up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
+		vec2 right = vec2(up.y, -up.x);
+		vec2 offset = (right * (VERTEX.x * aspect_x) + up * (VERTEX.y + anchor_shift * directional)) * size;
+		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
+	}
 }
 
 void fragment() {
@@ -255,6 +293,14 @@ void fragment() {
 	float b = min(a + 1.0, 15.0);
 	float blend = fract(frame);
 	vec2 uv = UV;
+	float in_uv = 1.0;
+	if (surface_mode > 0.5) {
+		float cs = cos(spin);
+		float sn = sin(spin);
+		vec2 c = UV - vec2(0.5);
+		uv = vec2(c.x * cs - c.y * sn, c.x * sn + c.y * cs) + vec2(0.5);
+		in_uv = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+	}
 	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * 0.25;
 	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
 	vec2 ua = cell_uv(uv - fa * blend, a);
@@ -283,7 +329,7 @@ void fragment() {
 	soft = clamp((-hit.z / hit.w - particle_depth) / max(extent * 0.08, 0.04), 0.0, 1.0);
 #endif
 	float alive = elapsed < lifetime ? 1.0 : 0.0;
-	float cov = clamp(gas.a * fade * soft * opacity * alive, 0.0, 1.0);
+	float cov = clamp(gas.a * fade * soft * opacity * alive * in_uv, 0.0, 1.0);
 	float env = mix(1.0, 0.62, softened);
 	ALBEDO = (tinted * (0.85 + heat * heat_boost) + glint) * power * env * fx_gain * cov;
 	ALPHA = 1.0;
@@ -376,9 +422,112 @@ static func _retire_attached(ref: WeakRef) -> void:
 		node.queue_free()
 
 
+static func surface_patch_mesh(fx) -> Mesh:
+	if not fx.dstate.has("surface_patch_mesh"):
+		var q := fx.pictures().quad.duplicate() as QuadMesh
+		q.subdivide_width = 6
+		q.subdivide_depth = 6
+		fx.dstate["surface_patch_mesh"] = q
+	return fx.dstate["surface_patch_mesh"] as Mesh
+
+
+static func shield_surface_frame(target, p: Vector3, n: Vector3) -> Dictionary:
+	var wn := n.normalized() if n.length_squared() > 1e-6 else Vector3.UP
+	var eps := 0.025
+	if target != null and is_instance_valid(target.get("root")) and target.get("hull") != null and target.hull.has_method("shield_radii"):
+		var xf: Transform3D = target.xf()
+		var inv: Transform3D = xf.affine_inverse()
+		var sc: Vector3 = target.hull.shield_centre()
+		var rad: Vector3 = target.hull.shield_radii()
+		var rx := maxf(rad.x, 0.1)
+		var ry := maxf(rad.y, 0.1)
+		var rz := maxf(rad.z, 0.1)
+		var lp_s: Vector3 = (inv * p) - sc
+		var ln: Vector3 = (inv.basis * wn).normalized() if wn.length_squared() > 1e-6 else Vector3.ZERO
+		if ln.length_squared() < 1e-6:
+			ln = Vector3(lp_s.x / (rx * rx), lp_s.y / (ry * ry), lp_s.z / (rz * rz)).normalized()
+		if lp_s.length_squared() > 1e-6 and ln.dot(lp_s) < 0.0:
+			ln = -ln
+		var ref := Vector3.RIGHT if absf(ln.x) < 0.9 else Vector3.UP
+		var lt2 := ln.cross(ref).normalized()
+		var lt1 := lt2.cross(ln).normalized()
+		var grad := Vector3(lp_s.x / (rx * rx), lp_s.y / (ry * ry), lp_s.z / (rz * rz))
+		var gl := maxf(grad.length(), 1e-4)
+		var k1 := clampf((lt1.x * lt1.x / (rx * rx) + lt1.y * lt1.y / (ry * ry) + lt1.z * lt1.z / (rz * rz)) / gl, 0.0, 2.0)
+		var k2 := clampf((lt2.x * lt2.x / (rx * rx) + lt2.y * lt2.y / (ry * ry) + lt2.z * lt2.z / (rz * rz)) / gl, 0.0, 2.0)
+		var world_n := (xf.basis * ln).normalized()
+		var wt1 := (xf.basis * lt1).normalized()
+		var wt2 := world_n.cross(wt1).normalized()
+		wt1 = wt2.cross(world_n).normalized()
+		var wp: Vector3 = xf * (lp_s + sc) + world_n * eps
+		var k_max := maxf(maxf(k1, k2), 0.01)
+		var r_min := minf(ry, rz)
+		var max_ext := clampf(minf(1.55 / k_max, r_min * 1.9), 1.4, rad.length() * 0.72)
+		return {
+			"pos": wp, "basis": Basis(wt1, wt2, world_n), "normal": world_n,
+			"curve": Vector2(k1, k2), "max_extent": max_ext,
+			"lp": lp_s + sc, "ln": ln, "lt1": lt1, "has_target": true,
+		}
+	var ref_w := Vector3.RIGHT if absf(wn.x) < 0.9 else Vector3.UP
+	var wt2_w := wn.cross(ref_w).normalized()
+	var wt1_w := wt2_w.cross(wn).normalized()
+	return {
+		"pos": p + wn * eps, "basis": Basis(wt1_w, wt2_w, wn), "normal": wn,
+		"curve": Vector2.ZERO, "max_extent": 0.0,
+		"lp": Vector3.ZERO, "ln": wn, "lt1": wt1_w, "has_target": false,
+	}
+
+
+static func register_surface_follower(fx, mi: MeshInstance3D, target, frame: Dictionary, t1: float) -> void:
+	if not bool(frame.get("has_target", false)) or target == null:
+		return
+	var followers: Array = fx.dstate.get_or_add("shield_surface_followers", [])
+	followers.append({
+		"mi": mi,
+		"gen": int(mi.get_meta("pic_gen", 0)),
+		"target": weakref(target),
+		"lp": frame["lp"],
+		"ln": frame["ln"],
+		"lt1": frame["lt1"],
+		"t1": t1,
+	})
+
+
+static func update_surface_followers(fx) -> void:
+	var followers: Array = fx.dstate.get("shield_surface_followers", [])
+	if followers.is_empty():
+		return
+	var keep: Array = []
+	var now: float = fx.now
+	for entry in followers:
+		var mi = entry["mi"]
+		if not is_instance_valid(mi) or not (mi as MeshInstance3D).visible:
+			continue
+		if int(mi.get_meta("pic_gen", -1)) != int(entry["gen"]) or now >= float(entry["t1"]):
+			continue
+		var tgt = (entry["target"] as WeakRef).get_ref()
+		if tgt == null or tgt.gone or not is_instance_valid(tgt.root):
+			continue
+		var xf: Transform3D = tgt.xf()
+		var wn: Vector3 = (xf.basis * (entry["ln"] as Vector3)).normalized()
+		var wt1: Vector3 = (xf.basis * (entry["lt1"] as Vector3)).normalized()
+		var wt2: Vector3 = wn.cross(wt1).normalized()
+		wt1 = wt2.cross(wn).normalized()
+		var wp: Vector3 = xf * (entry["lp"] as Vector3) + wn * 0.025
+		(mi as MeshInstance3D).global_transform = Transform3D(Basis(wt1, wt2, wn), wp)
+		mi.set_meta("shield_surface_normal", wn)
+		mi.set_meta("shield_surface_pos", wp)
+		keep.append(entry)
+	fx.dstate["shield_surface_followers"] = keep
+
+
+static func release_surface_followers(fx) -> void:
+	fx.dstate.erase("shield_surface_followers")
+
+
 static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, size: float, life: float,
 		col: Color, power := 1.15, velocity := Vector3.ZERO, opacity := 1.0, px := 0.0,
-		anchor: Node3D = null, thin := true) -> bool:
+		anchor: Node3D = null, thin := true, surface_target = null, surface_conformal := false) -> bool:
 	if fx.quality == "low" or not p.is_finite() or size <= 0.0 or life <= 0.0 or not has_asset(asset_id):
 		return false
 	var director = fx.get("director")
@@ -388,7 +537,9 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 	var blend_mode := String(spec["blend"])
 	var dir_n := axis.normalized() if axis.length_squared() > 1e-6 else Vector3.UP
 	var spin := _det_spin(p, at)
-	var attach_ok := is_instance_valid(anchor) and anchor.is_inside_tree()
+	var use_surface := surface_conformal and blend_mode == "add"
+	var sframe: Dictionary = shield_surface_frame(surface_target, p, dir_n) if use_surface else {}
+	var attach_ok := not use_surface and is_instance_valid(anchor) and anchor.is_inside_tree()
 	var local_p := Vector3.ZERO
 	var local_axis := dir_n
 	if attach_ok:
@@ -410,7 +561,26 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 			fx.later(at + life + 0.02, _retire_attached.bind(weakref(mi)))
 		else:
 			mi = fx.picture("combat_vfx|" + asset_id, func() -> ShaderMaterial: return material(fx, asset_id), "fx_combat_" + asset_id)
-			mi.global_position = p
+			if use_surface:
+				mi.mesh = surface_patch_mesh(fx)
+				var live_frame := sframe
+				if bool(sframe.get("has_target", false)) and surface_target != null and not surface_target.gone and is_instance_valid(surface_target.root):
+					var xf: Transform3D = surface_target.xf()
+					var wn: Vector3 = (xf.basis * (sframe["ln"] as Vector3)).normalized()
+					var wt1: Vector3 = (xf.basis * (sframe["lt1"] as Vector3)).normalized()
+					var wt2: Vector3 = wn.cross(wt1).normalized()
+					wt1 = wt2.cross(wn).normalized()
+					live_frame = sframe.duplicate()
+					live_frame["normal"] = wn
+					live_frame["basis"] = Basis(wt1, wt2, wn)
+					live_frame["pos"] = xf * (sframe["lp"] as Vector3) + wn * 0.025
+				mi.global_transform = Transform3D(live_frame["basis"], live_frame["pos"])
+				mi.set_meta("shield_surface_aligned", true)
+				mi.set_meta("shield_surface_normal", live_frame["normal"])
+				mi.set_meta("shield_surface_pos", live_frame["pos"])
+				register_surface_follower(fx, mi, surface_target, live_frame, at + life + 0.02)
+			else:
+				mi.global_position = p
 			fx.later(at + life + 0.02, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		mi.set_meta("combat_vfx_asset", asset_id)
 		mi.set_meta("combat_vfx_blend", blend_mode)
@@ -426,7 +596,10 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 		m.set_shader_parameter("tint_mix", float(spec["tint_mix"]))
 		m.set_shader_parameter("born", at)
 		m.set_shader_parameter("lifetime", life)
-		m.set_shader_parameter("extent", size * fx.unit)
+		var eff_size: float = size * fx.unit
+		if use_surface and float(sframe.get("max_extent", 0.0)) > 0.001:
+			eff_size = minf(eff_size, float(sframe["max_extent"]))
+		m.set_shader_parameter("extent", eff_size)
 		m.set_shader_parameter("min_pixels", px)
 		m.set_shader_parameter("intensity", power)
 		m.set_shader_parameter("opacity", opacity)
@@ -436,6 +609,10 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 		m.set_shader_parameter("spin", spin)
 		m.set_shader_parameter("soft_flash", 1.0 if fx.reduce_flashing else 0.0)
 		m.set_shader_parameter("calm_intensity", minf(power, 0.75))
+		if blend_mode == "add":
+			m.set_shader_parameter("surface_mode", 1.0 if use_surface else 0.0)
+			m.set_shader_parameter("dome_curve", sframe.get("curve", Vector2.ZERO) if use_surface else Vector2.ZERO)
+			m.set_shader_parameter("max_extent", float(sframe.get("max_extent", 0.0)) if use_surface else 0.0)
 	)
 	return true
 
@@ -468,34 +645,35 @@ static func energy_impact(fx, target, p: Vector3, n: Vector3, at: float, k: floa
 
 
 static func heavy_muzzle(fx, p: Vector3, dir: Vector3, at: float, col: Color, k: float, w: int, src = null) -> bool:
-	var scale: float = [0.0, 0.78, 1.05, 1.35][clampi(w, 1, 3)]
+	var scale: float = [0.0, 0.72, 0.94, 1.15][clampi(w, 1, 3)]
 	var faction := String(src.faction) if src != null else ""
 	var op := 0.78 if faction == "voidsworn" else 0.94
-	var size := 2.45 * scale * k
-	return draw(fx, "wpn_muzzle_flash_heavy", p + dir * 0.25 * k, dir, at + 0.008, size, 0.28, col, 1.35,
-		dir * 2.2 * k * fx.unit, op, 14.0, null, true)
+	var size := 1.85 * scale * k
+	return draw(fx, "wpn_muzzle_flash_heavy", p + dir * 0.06 * k, dir, at + 0.008, size, 0.24, col, 1.35,
+		dir * 1.0 * k * fx.unit, op, 14.0, null, true)
 
 
 static func shield_ripple(fx, p: Vector3, n: Vector3, at: float, k: float, spread: float, life: float,
-		col: Color, torp: bool, light: bool) -> bool:
-	var size := clampf(spread * 0.34, 1.6 * k, 7.8 * k)
+		col: Color, torp: bool, light: bool, target = null) -> bool:
+	var size := clampf(spread * 0.24, 1.35 * k, 4.6 * k)
 	if torp:
-		size = maxf(size, 4.4 * k)
+		size = maxf(size, 3.4 * k)
 	elif light:
-		size = minf(size, 2.2 * k)
+		size = minf(size, 1.85 * k)
 	var dur := clampf(life * 0.65, 0.28, 0.68)
 	var power := 1.45 if torp else (0.95 if light else 1.25)
-	var px := 22.0 if torp else (10.0 if light else 15.0)
-	return draw(fx, "shield_impact_ripple", p + n * 0.18 * k, n, at, size, dur, col, power,
-		Vector3.ZERO, 0.92, px, null, true)
+	var px := 20.0 if torp else (10.0 if light else 14.0)
+	return draw(fx, "shield_impact_ripple", p, n, at, size, dur, col, power,
+		Vector3.ZERO, 0.92, px, null, true, target, true)
 
 
-static func shield_break(fx, p: Vector3, n: Vector3, at: float, k: float, col: Color, size := 3.2, life := 0.56) -> bool:
+static func shield_break(fx, p: Vector3, n: Vector3, at: float, k: float, col: Color, size := 3.2, life := 0.56,
+		target = null) -> bool:
 	var dur := maxf(life, 0.48)
-	var sz := maxf(size * 1.15, 2.8 * k)
+	var sz := clampf(maxf(size * 0.95, 2.4 * k), 2.2 * k, 5.2 * k)
 	var power := 1.55 * (0.65 if fx.reduce_flashing else 1.0)
-	return draw(fx, "shield_break_shatter", p + n * 0.16 * k, n, at, sz, dur, col, power,
-		n * 1.4 * k * fx.unit, 0.96, 20.0, null, false)
+	return draw(fx, "shield_break_shatter", p, n, at, sz, dur, col, power,
+		Vector3.ZERO, 0.96, 18.0, null, false, target, true)
 
 
 static func trail_exhaust(fx, p: Vector3, aft_dir: Vector3, at: float, k: float, col: Color, lk: String,

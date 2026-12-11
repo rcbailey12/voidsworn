@@ -347,6 +347,8 @@ class Pictures:
 			return
 		mi.visible = false
 		mi.name = NAME
+		if mi.mesh != quad:
+			mi.mesh = quad
 		for m in mi.get_meta_list():
 			if not m in [&"pic_key", &"pic_bank", &"pic_gen"]: mi.remove_meta(m)
 		mi.set_meta("pic_live", false)
