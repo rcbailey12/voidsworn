@@ -1709,10 +1709,18 @@ func set_reach(keys: Dictionary) -> void:
 	reach_edge = _edge_mesh(self, "ReachEdge", LS.material(true), keys, LS.ROLE["edge_reach_enemy"])
 
 
-func show_blockers(hexes: Array) -> void:
+# area (issue 3111 run 2): every cell of a map hole the blocked line crosses, a fainter rim under the bright blockers, so
+# a station's whole blocking area shows, not only the hex on the line
+func show_blockers(hexes: Array, area: Array = []) -> void:
 	if not is_instance_valid(blocker_highlights): return
 	for child in blocker_highlights.get_children():
 		blocker_highlights.remove_child(child)
 		child.queue_free()
+	var on_line := {}
+	for h in hexes: on_line[key(h["q"], h["r"])] = true
+	var faint: Color = LS.ROLE["blocker"]
+	faint.a = 0.45
+	for h in area:
+		if not on_line.has(key(h["q"], h["r"])): BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), faint, 0.5)
 	for h in hexes:
-		BV.outline(blocker_highlights, hex_world(h.q, h.r), LS.ROLE["blocker"], 0.9)
+		BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), LS.ROLE["blocker"], 0.9)
