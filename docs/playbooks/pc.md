@@ -113,14 +113,37 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   build in parallel. Lock records are stored in `.ship-job-locks` beside the hull folders. No hull files are moved or deleted.
   The shared installed `ship_job.bat` uses `pc/ship_recipe_lock.js` from tools_live. Refresh tools_live when installing this
   batch, after older jobs that do not take both locks have finished.
-- `ships`: verify the slot fleet from checkout and record its identity. For a private checkout only, copy built hulls
-  from `LB_SHIPS` (default `build\godot`): `gen` whole with plain `/E`, no skip flags, so the source wins (its
+- `ships`: verify the slot fleet from checkout and record its identity. Single-side jobs leave `OJ_FREEZE_SHIPS` unset
+  and pay zero snapshot cost: on a slot, checkout syncs from `build\godot`; for a private checkout, `ships` copies built
+  hulls from `LB_SHIPS` (default `build\godot`): `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
   manifest.json README.md a4_props.gd *.uid /XD test previews`; robocopy 8 or more fails; then any tracked file that
   differs from the pin fails the job (a stale `a4_props.gd` broke 1236 RUN3), and so does any copied ship whose glb time
   and size differ from its cache's `src` stamp (a publish between the two copies). The measured hulls are listed in
   `<checkout>_ships_identity.txt`, and every later checkout in the job must list the same hulls as the first (so OLD and
   NEW arms measure one fleet). Set `OJ_NEED_HULLS` to the codes your fixtures draw and each must be a matching ship.
+- Frozen ship snapshot for paired jobs (issue 3504): paired head-vs-control bats set `OJ_FREEZE_SHIPS=1` before `init`
+  (`OPUS3055_EXE.bat` sets it when a control commit is passed, `OPUS3096_BAKES.bat` sets it, and `opus_job_template.bat`
+  sets it when `PIN_OLD` is defined). The head copies and SHA-256 hashes the installed fleet once into a job-owned
+  `<attempt>\ships_snapshot` (marked with `.opus-ships-snapshot`) alongside `ships_snapshot_hashes.txt` and
+  `ships_snapshot_identity.txt`, failing closed if `gen\manifest.json` changes mid-copy or any hull fails the stamp check.
+  The snapshot is taken lazily: before the first warm-slot reset when `OJ_SLOTS=1` (so `Reset-SlotInner` sees the marker
+  and syncs both sides from the snapshot), or on the first `ships` call when `OJ_SLOTS=0`. Both sides import from the
+  snapshot, never from live `build\godot`, and `ships` runs `shipverify` on every side to verify its hull identity and
+  every untracked ship file's SHA-256 against `ships_snapshot_hashes.txt` and `ships_snapshot_identity.txt` (in addition
+  to the `ships_identity_first.txt` guard). Pre-relay slot saving (`Save-SlotBeforeRelay`) also classifies slot files
+  against the snapshot hash list so a mid-run publish does not turn frozen snapshot files into slot leftovers. In `tail`,
+  `dropships` removes `<attempt>\ships_snapshot` before relay while keeping `ships_snapshot_hashes.txt` and
+  `ships_snapshot_identity.txt` (set `OJ_KEEP_SHIPS_SNAPSHOT=1` to keep the snapshot folder locally; `relay_push.ps1`
+  always skips `ships_snapshot` and `ships_snapshot.staging` so a kept or interrupted snapshot is never pushed).
+- Second-checkout disk check and paired `OPUS3055_EXE.bat` (issue 3504): before creating a second fresh checkout or
+  resetting a paired warm slot (`OJ_SLOTS=1`) for a second side, `opus_job_head.ps1` checks free disk space against
+  `floorGb + warmSlotGiB` from `facts.json` (using `diskcheck` / `Assert-CheckoutDiskSpace`) and fails early with a clear
+  message instead of failing after an import. `OPUS3055_EXE.bat <head commit> [control commit]` accepts an optional
+  second 40-character control commit, runs `diskcheck` before side 1, sets `OJ_FREEZE_SHIPS=1`, and runs both `new` and
+  `control` under one job head and frozen snapshot; because the control side reruns the full cold import (5400 s ceiling),
+  ships cache, export and exe battles in the same job, a paired control run roughly doubles job duration (size the queue
+  slot accordingly).
 - Status lines show checkout, ships copy and relay with `gpu=none`. The watchdog reports the actual GPU mode and
   whether a booking was released for each command. Successful Godot imports report `reimported=N` from the editor
   scan, and a same-pin reuse reports zero. Sky 2662 verifies both pins first, uses one slot for a shared asset tree,
