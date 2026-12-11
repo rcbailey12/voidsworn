@@ -2190,10 +2190,11 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			# Premultiplied smoke, not light or flame. Stretch along the real nozzle path.
 			fx.spr(tail, tt, ROCKET_SMOKE_LIFE, smoke, 0.62, k * 1.6, k * 4.0, SH.ROCKET_SMOKE,
 				smoke_vel, 0.8, 0.0, 0.0, 13.0)
-			var r_idx := int(p.get("combat_ex_i", 0))
-			p["combat_ex_i"] = r_idx + 1
-			if r_idx % 3 == 0:
-				COMBAT_VFX.trail_exhaust(fx, tail, -d, tt, k, eng, lk, false)
+			if fx.quality != "low":
+				var t0_rk := float(p.get("t0", 0.0))
+				if tt >= t0_rk + 0.16 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.20 - 1e-4):
+					p["combat_wake_last"] = tt
+					COMBAT_VFX.trail_exhaust(fx, tail, -d, tt, k, eng, lk, false)
 			continue
 		var size: float = k
 		var tail: Vector3 = at - d * size * 1.2 * fx.unit
@@ -2207,10 +2208,10 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			drift -= axis * maxf(drift.dot(axis), 0.0)
 		_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
 			eng, 0.5, 0.0, drift, 0.12)
-		if lk == "torp":
-			var t_idx := int(p.get("combat_ex_i", 0))
-			p["combat_ex_i"] = t_idx + 1
-			if t_idx % 2 == 0:
+		if lk == "torp" and fx.quality != "low":
+			var t0_tp := float(p.get("t0", 0.0))
+			if tt >= t0_tp + 0.16 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.22 - 1e-4):
+				p["combat_wake_last"] = tt
 				COMBAT_VFX.trail_exhaust(fx, puff, -d, tt, size, eng, lk, false)
 		if fx.quality == "max":
 			for j in 3:
@@ -2224,11 +2225,13 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
 	if fx.quality == "low":
 		return
-	var step_s := 0.14
-	var last_t: float = float(p.get("combat_last", float(p["t0"]) - step_s))
-	if fx.now - last_t < step_s:
+	var t0 := float(p.get("t0", 0.0))
+	if fx.now < t0 + 0.16 - 1e-4:
 		return
-	p["combat_last"] = fx.now
+	var step_s := 0.22
+	if p.has("combat_wake_last") and fx.now - float(p["combat_wake_last"]) < step_s - 1e-4:
+		return
+	p["combat_wake_last"] = fx.now
 	var k: float = float(p["k"])
 	var at: Vector3 = p.get("pos", p["a"])
 	var tail: Vector3 = at - dir * (1.25 * k * fx.unit)
@@ -3796,7 +3799,8 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if fam == "flak":
 		heavy *= 0.5
 	if response.debris != "drop":
-		COMBAT_VFX.kinetic_impact(fx, Tg, p, n, skip, T, k, heavy, fam, tint, surface)
+		if _metal_hit(faction):
+			COMBAT_VFX.kinetic_impact(fx, Tg, p, n, skip, T, k, heavy, fam, tint, surface)
 		_throw_sparks(fx, p if surface else p + n * 0.15 * k, n, skip, T, k, _spark_faction(Tg), int(round(17.0 * heavy)), 32.0, 0.45, fam)
 	if w >= 3 and fam != "flak" and not bool(tg.get("_combat_breach_drawn", false)):
 		if COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.04, k * 0.65, response, surface):
@@ -4217,8 +4221,10 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 	var px: float = float(LADDER_PX["shell"][clampi(w, 1, 3)]) * float(tg.get("gk", 1.0)) * float(tg.get("tk", 1.0))
 	_impact_flash(fx, Tg, p, n, T, k, 4.5 * k, 0.14, tint, px * BURST_PX_K, response, 0.35 * k, 4.5, tg)
 	_note(fx, "flash", "shell", Vector3.ZERO, n, 0.14, px)
+	var faction: String = Tg.faction if Tg != null else "metal"
 	if response.debris != "drop":
-		COMBAT_VFX.kinetic_impact(fx, Tg, p, n, n, T, k, 1.15 if w >= 3 else 0.9, "shell", tint, tg.has("surface_frame"))
+		if _metal_hit(faction):
+			COMBAT_VFX.kinetic_impact(fx, Tg, p, n, n, T, k, 1.15 if w >= 3 else 0.9, "shell", tint, tg.has("surface_frame"))
 		_throw_sparks(fx, p, n, n, T, k, _spark_faction(Tg), 12, 20.0, 0.6, "shell")
 	if _surface_hull_present(Tg):
 		if not response.fire_body:

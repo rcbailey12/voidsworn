@@ -184,19 +184,15 @@ static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float,
 # --------------------------------------------------------------------------------------------------- ordnance
 
 # Replaces the hatch of fx_weapons._launch (the new launch, not the old comparison arm).
-static func hatch(fx, lk: String, from: Vector3, mn: Vector3, ed: Vector3, tl: float, k: float, faction: String, src) -> void:
+static func hatch(fx, _lk: String, from: Vector3, mn: Vector3, _ed: Vector3, tl: float, k: float, _faction: String, src) -> void:
 	var W = _w()
 	var cold := Color(0.85, 0.9, 1.0)
 	var sz: float = k * BOOK.size(fx)
 	# today's faint hatch flash at the mount
 	W._burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, cold, 1.4, 6.0)
-	if _dry(faction):
-		fx.record_spawn(src, from, true)
-	else:
-		# the cold gas puff (no sparks), kept low for Sunward
-		var op := 0.32 if faction == "voidsworn" else 0.45
-		BOOK.draw(fx, "lw_muzzle_puff_torp", from + mn * 0.3 * k, mn, tl, 1.4 * sz, 0.5, Color(0.55, 0.56, 0.58), 0.5,
-			ed * 2.0 * k, op, 1.0, 0.0, src)
+	# Stage 2 (Issue 3563): skip legacy lw_muzzle_puff_torp alias (byte-identical to wpn_trail_exhaust_plume);
+	# canonical trail_exhaust owns ignition and spaced flight wake without hatch alias duplication.
+	fx.record_spawn(src, from, true)
 	if fx.quality == "low":
 		return
 	# the hatch light spill on the hull round the tube mouth

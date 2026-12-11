@@ -369,6 +369,13 @@ static func _det_spin(p: Vector3, at: float) -> float:
 	return fposmod(p.dot(Vector3(0.17, 0.71, 0.31)) + at * 1.37, 1.0) * TAU
 
 
+static func _retire_attached(ref: WeakRef) -> void:
+	var node = ref.get_ref()
+	if is_instance_valid(node):
+		(node as Node3D).visible = false
+		node.queue_free()
+
+
 static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, size: float, life: float,
 		col: Color, power := 1.15, velocity := Vector3.ZERO, opacity := 1.0, px := 0.0,
 		anchor: Node3D = null, thin := true) -> bool:
@@ -400,7 +407,7 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 			mi.material_override = material(fx, asset_id)
 			mi.position = local_p
 			anchor.add_child(mi)
-			fx.later(at + life + 0.08, fx.free_effect.bind(weakref(mi)))
+			fx.later(at + life + 0.08, _retire_attached.bind(weakref(mi)))
 		else:
 			mi = fx.picture("combat_vfx|" + asset_id, func() -> ShaderMaterial: return material(fx, asset_id), "fx_combat_" + asset_id)
 			mi.global_position = p
@@ -492,10 +499,10 @@ static func shield_break(fx, p: Vector3, n: Vector3, at: float, k: float, col: C
 
 
 static func trail_exhaust(fx, p: Vector3, aft_dir: Vector3, at: float, k: float, col: Color, lk: String,
-		ignition := false) -> bool:
+		ignition := false, extent_override := -1.0) -> bool:
 	var rocket := lk == "rockets"
-	var size := (2.15 if ignition else 1.65) * (0.88 if rocket else 1.15) * k
-	var life := (0.48 if ignition else 0.34) * (0.92 if rocket else 1.10)
+	var size := extent_override if extent_override > 0.0 else (2.15 if ignition else 1.65) * (0.88 if rocket else 1.15) * k
+	var life := (0.42 if ignition else 0.28) * (0.92 if rocket else 1.0)
 	var power := 1.25 if ignition else 1.05
 	var op := 0.92 if rocket else 0.84
 	return draw(fx, "wpn_trail_exhaust_plume", p, aft_dir, at, size, life, col, power,

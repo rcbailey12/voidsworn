@@ -175,10 +175,10 @@ static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Col
 	COMBAT_VFX.shield_break(fx, p, n, T, k, col, size, maxf(life, 0.52))
 
 
-# Authored Blender 3D hexagonal tile shatter flipbook for Meridian shield breaks (replaces Pillow lit_flake sprite 16).
-static func hex_shards(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 2.4, life := 0.50) -> void:
-	var power := 1.65 * (0.65 if fx.reduce_flashing else 1.0)
-	draw_emissive(fx, "lw_shield_break_hex", p + n * 0.12 * k, n, T, size, life, col, power, n * 2.5 * k, 1.0, 0.0, 5.0)
+# Stage 2 (Issue 3563): break_shock owns the single canonical shield_break_shatter burst on collapse.
+# Skip duplicate lw_shield_break_hex alias draws that reuse the identical R4 shatter PNGs.
+static func hex_shards(_fx, _p: Vector3, _n: Vector3, _T: float, _k: float, _col: Color, _size := 2.4, _life := 0.50) -> void:
+	return
 
 
 # Today's contact booking (the same centre, size, pixel floor and refusals as fx_weapons._shield_crackle), drawn as the

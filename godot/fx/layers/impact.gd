@@ -313,7 +313,8 @@ static func _gauss_exit(fx, W, Tg, tg: Dictionary, T: float, k: float, wk: float
 		W._refresh_surface_contact(Tg, ex)
 		var xp: Vector3 = ex["p"]
 		var xn: Vector3 = ex["n"]
-		_core(fx, xp + xn * LIFT * k, xn, at, glow, calm, 0.6 * k * wk, 10.0, Tg)
+		if W._metal_hit(Tg.faction) and fx.quality != "low":
+			_core(fx, xp + xn * LIFT * k, xn, at, glow, calm, 0.6 * k * wk, 10.0, Tg)
 		# The old jet bake contains threads. On metal the exit already throws compact droplets.
 		if not W._metal_hit(Tg.faction):
 			_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), at, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),

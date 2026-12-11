@@ -9,6 +9,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const WW := preload("res://fx/weapon_weight.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 var failures := 0
 
@@ -274,6 +275,21 @@ func _live_wgas(fx: RecordFX, kind: String) -> MeshInstance3D:
 	return null
 
 
+func _live_combat(fx: RecordFX, asset_id: String, min_born := -INF, max_life := INF) -> MeshInstance3D:
+	var best: MeshInstance3D = null
+	var best_born := INF
+	for node in fx.get_children():
+		if node is MeshInstance3D and node.visible and String(node.get_meta("combat_vfx_asset", "")) == asset_id:
+			var mat := node.material_override as ShaderMaterial
+			if mat != null:
+				var born := float(mat.get_shader_parameter("born"))
+				var life := float(mat.get_shader_parameter("lifetime"))
+				if born >= min_born and life <= max_life and born < best_born:
+					best_born = born
+					best = node
+	return best
+
+
 func _bound(node: MeshInstance3D, kind: String, unbind := false) -> ShaderMaterial:
 	var mat := node.material_override as ShaderMaterial if node != null else null
 	_check(mat != null and mat.shader != null and node.mesh != null and node.is_visible_in_tree(), kind + " has a visible shaded quad")
@@ -289,6 +305,21 @@ func _bound(node: MeshInstance3D, kind: String, unbind := false) -> ShaderMateri
 	return mat
 
 
+func _bound_combat(node: MeshInstance3D, asset_id: String, unbind := false) -> ShaderMaterial:
+	var mat := node.material_override as ShaderMaterial if node != null else null
+	_check(mat != null and mat.shader != null and node.mesh != null and node.is_visible_in_tree(), asset_id + " has a visible shaded quad")
+	if mat == null or mat.shader == null:
+		return null
+	if unbind:
+		mat.set_shader_parameter("motion", null)
+	_check(mat.shader.get_shader_uniform_list().any(func(u): return str(u["name"]) == "thickness"), asset_id + " shader compiled")
+	for uniform in CHANNELS:
+		var expected := COMBAT_VFX.atlas_path(asset_id, CHANNELS[uniform])
+		var bound := mat.get_shader_parameter(uniform) as Texture2D
+		_check(bound != null and bound.resource_path == expected, asset_id + " binds " + uniform)
+	return mat
+
+
 func _wave_two() -> void:
 	var fault := "--wave2-unbound" in OS.get_cmdline_user_args()
 	for row in [["torp", "voidsworn", "lw_trail_exhaust_torp"], ["htorp", "corsair", "lw_trail_exhaust_rockets"],
@@ -299,18 +330,22 @@ func _wave_two() -> void:
 		var round_node: Node3D = shot["mesh"]
 		var tail := round_node.get_node_or_null("fx_weapon_lw_trail_wake_star") as MeshInstance3D
 		var ignition: float = shot["t0"]
+		var is_star: bool = row[0] == "startorp"
 		WEAP.note_force(fx, WW.fire("autocannon"))  # the wake must not read this frame's newer weapon
 		_advance(fx, lerpf(float(shot["lt"]), ignition, 0.5))
-		_check(_live_wgas(fx, row[2]) == null and (tail == null or not tail.visible), row[0] + " has no wake before ignition")
-		_advance(fx, ignition + 0.12)
-		var wake := _live_wgas(fx, row[2])
-		var wake_mat := _bound(tail if row[0] == "startorp" else wake, row[2], fault)
+		_check(_live_wgas(fx, row[2]) == null and _live_combat(fx, "wpn_trail_exhaust_plume") == null and (tail == null or not tail.visible),
+			row[0] + " has no wake before ignition")
+		_advance(fx, ignition + (0.12 if is_star else 0.24))
+		var wake: MeshInstance3D = _live_wgas(fx, row[2]) if is_star else _live_combat(fx, "wpn_trail_exhaust_plume", ignition + 0.15, 0.30)
+		if not is_star:
+			_check(_live_wgas(fx, row[2]) == null, row[0] + " submits zero duplicate legacy " + row[2] + " alias")
+		var wake_mat := _bound(tail, row[2], fault) if is_star else _bound_combat(wake, "wpn_trail_exhaust_plume", fault)
 		var pulse: float = shot.get("layer_pulse", 0.0)
 		var extent: float = BOOK.size(fx, {}, WW.fire(row[0])) * pulse * fx.unit
 		_check(wake_mat != null and is_equal_approx(float(wake_mat.get_shader_parameter("extent")), extent),
 			row[0] + " wake uses the carried shot weight and pulse")
 		_check(not shot.has("trail") and _sprites(fx, SH.ROCKET_SMOKE).is_empty(), row[0] + " replaces its stock wake")
-		if row[0] == "startorp":
+		if is_star:
 			var core := _bound(round_node.get_node_or_null("fx_weapon_lw_body_core_star"), "lw_body_core_star")
 			var glints := _bound(round_node.get_node_or_null("fx_weapon_lw_body_glints_star"), "lw_body_glints_star")
 			_check(core != null and glints != null and core.shader == glints.shader
@@ -335,11 +370,11 @@ func _wave_two() -> void:
 			_advance(fx, fx.now + 0.05)
 			_check(wake.visible and wake.global_position.is_equal_approx(origin), row[0] + " wake stays detached")
 		_advance(fx, float(shot["t1"]) + 0.15)
-		if row[0] == "startorp":
+		if is_star:
 			_bound(_live_wgas(fx, "lw_impact_fracture_star"), "lw_impact_fracture_star")
 		_advance(fx, float(shot["t1"]) + 0.65)
-		_check(fx.dstate["proj"].is_empty() and _live_wgas(fx, row[2]) == null and (tail == null or not tail.is_visible_in_tree()),
-			row[0] + " retires its flight layers")
+		_check(fx.dstate["proj"].is_empty() and _live_wgas(fx, row[2]) == null and _live_combat(fx, "wpn_trail_exhaust_plume") == null
+			and (tail == null or not tail.is_visible_in_tree()), row[0] + " retires its flight layers")
 		fx.free()
 	var fx := _fx(true)
 	WEAP.note_force(fx, WW.fire("startorp"))

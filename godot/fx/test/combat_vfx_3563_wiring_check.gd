@@ -81,9 +81,9 @@ func _collect_combat_nodes(root_node: Node, out: Dictionary) -> void:
 		_collect_combat_nodes(child, out)
 
 
-func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dictionary, soft_flags: Dictionary) -> void:
+func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dictionary, soft_flags: Dictionary, combat_borns := {}) -> void:
 	for child in root_node.get_children():
-		if child is MeshInstance3D and child.visible:
+		if child is MeshInstance3D and child.visible and not child.is_queued_for_deletion():
 			var sig := "%d:%d" % [child.get_instance_id(), int(child.get_meta("pic_gen", 0))]
 			if child.has_meta("combat_vfx_asset"):
 				var aid := String(child.get_meta("combat_vfx_asset"))
@@ -93,6 +93,9 @@ func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dicti
 				if m != null:
 					var sf: Variant = m.get_shader_parameter("soft_flash")
 					soft_flags[aid] = float(sf) if sf != null else -1.0
+					var bmap: Dictionary = combat_borns.get_or_add(aid, {})
+					if not bmap.has(sig):
+						bmap[sig] = float(m.get_shader_parameter("born"))
 			elif String(child.name).begins_with("fx_weapon_"):
 				var pk := String(child.get_meta("pic_key", ""))
 				var kind := pk.trim_prefix("wgas_add|").trim_prefix("wgas|")
@@ -100,7 +103,7 @@ func _sample_draw_ids(root_node: Node, combat_ids: Dictionary, legacy_ids: Dicti
 					kind = String(child.name).trim_prefix("fx_weapon_")
 				var lbucket: Dictionary = legacy_ids.get_or_add(kind, {})
 				lbucket[sig] = true
-		_sample_draw_ids(child, combat_ids, legacy_ids, soft_flags)
+		_sample_draw_ids(child, combat_ids, legacy_ids, soft_flags, combat_borns)
 
 
 func _count(map: Dictionary, key: String) -> int:
@@ -188,20 +191,29 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	var att = _box_ship(world, fx, "att_" + mode_label, "voidsworn", Vector3(-36.0, 0.0, 0.0), false)
 	var tgt = _box_ship(world, fx, "tgt_" + mode_label, "voidsworn", Vector3(12.0, 0.0, 0.0), false)
 	var tgt_sh = _box_ship(world, fx, "sh_" + mode_label, "hegemony", Vector3(12.0, 0.0, 24.0), true)
+	var faction_targets := {
+		"voidsworn": tgt,
+		"hegemony": _box_ship(world, fx, "heg_" + mode_label, "hegemony", Vector3(12.0, 0.0, -24.0), false),
+		"corsair": _box_ship(world, fx, "cor_" + mode_label, "corsair", Vector3(12.0, 0.0, -48.0), false),
+		"ithar": _box_ship(world, fx, "ith_" + mode_label, "ithar", Vector3(12.0, 0.0, 48.0), false),
+		"deathless": _box_ship(world, fx, "dth_" + mode_label, "deathless", Vector3(12.0, 0.0, 72.0), false),
+		"chorus": _box_ship(world, fx, "chr_" + mode_label, "chorus", Vector3(12.0, 0.0, -72.0), false),
+	}
 
-	# Helper to step a short window and capture unique draw IDs for one isolated event
+	# Helper to step a short window and capture unique draw IDs + birth timestamps for one isolated event
 	var run_event := func(trigger: Callable, steps := 45) -> Dictionary:
 		var cids := {}
 		var lids := {}
 		var sflags := {}
+		var borns := {}
 		trigger.call()
 		for _i in steps:
 			fx.step(0.02)
-			_sample_draw_ids(world, cids, lids, sflags)
+			_sample_draw_ids(world, cids, lids, sflags, borns)
 		# Advance past lifetimes so pooled nodes cleanly return before next event
 		for _j in 90:
 			fx.step(0.03)
-		return {"c": cids, "l": lids, "s": sflags}
+		return {"c": cids, "l": lids, "s": sflags, "b": borns}
 
 	# A. Default heavy muzzle (_muzzle_blast)
 	var r_muz_def: Dictionary = run_event.call(func() -> void:
@@ -252,31 +264,45 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	_check(c_sh == want_canon,
 		"[%s] shield impact ripple: canonical=%d (want %d)" % [mode_label, c_sh, want_canon])
 
-	# F. Shield break shock (shield.gd:break_shock)
+	# F. Full Meridian shield collapse (shield_break across 1.225 s close + knot -> 1 canonical, 0 lw_shield_break_hex)
 	var r_brk: Dictionary = run_event.call(func() -> void:
-		SHIELD_LAYER.break_shock(fx, Vector3(12.0, 1.0, 24.0), Vector3.LEFT, fx.now + 0.02, 1.0, Color(0.4, 0.85, 1.0), 3.0, 0.24))
+		var pt_brk: Dictionary = tgt_sh.shield_point(tgt_sh.root.global_position + Vector3(-30.0, 1.0, 0.0))
+		tgt_sh.shield_break(fx, 1, pt_brk["local"]), 105)
 	var c_brk := _count(r_brk["c"], "shield_break_shatter")
 	var l_brk := _count(r_brk["l"], "lw_shield_break_hex")
 	_check(c_brk == want_canon and l_brk == 0,
-		"[%s] shield break shock: canonical=%d (want %d), legacy_hex_alias=%d (want 0)" % [mode_label, c_brk, want_canon, l_brk])
+		"[%s] full Meridian shield collapse: canonical=%d (want %d), legacy_hex_alias=%d (want 0)" % [mode_label, c_brk, want_canon, l_brk])
 
-	# G. Ordnance ignition (muzzle.gd:ignite -> zero duplicate lw_muzzle_backblast_torp / lw_muzzle_kick_*)
-	var r_ign: Dictionary = run_event.call(func() -> void:
-		var p_proj := {
-			"lk": "torp",
-			"ed": Vector3.RIGHT,
-			"k": 0.6,
-			"a": Vector3(-24.0, 0.0, 0.0),
-			"t0": fx.now + 0.02,
-			"faction": "voidsworn",
-			"force": 10.0,
-		}
-		MUZZLE_LAYER.ignite(fx, p_proj, Color(1.0, 0.65, 0.25)))
-	var c_ign := _count(r_ign["c"], "wpn_trail_exhaust_plume")
-	var l_ign := _sum_keys(r_ign["l"], ["lw_muzzle_backblast_torp", "lw_muzzle_kick_torp", "lw_muzzle_kick_rockets"])
-	_check(c_ign == want_canon and l_ign == 0,
-		"[%s] muzzle.gd:ignite: canonical=%d (want %d), legacy_backblast_kick_aliases=%d (want 0)" % [
-			mode_label, c_ign, want_canon, l_ign])
+	# G. Live Sunward torpedo volley (hatch -> ignition -> flight -> impact: zero alias overlaps, non-overlapping canonical exhaust)
+	var r_torp: Dictionary = run_event.call(func() -> void:
+		fx.volley("att_" + mode_label, "torp", "tgt_" + mode_label, {
+			"weapon_id": "torp",
+			"shots": [true],
+			"hits": [{"shield": 0, "hull": 14, "section": "mid", "crit": false}],
+		}), 155)
+	var c_torp := _count(r_torp["c"], "wpn_trail_exhaust_plume")
+	var l_torp := _sum_keys(r_torp["l"], [
+		"lw_trail_exhaust_torp",
+		"lw_trail_exhaust_rockets",
+		"lw_muzzle_puff_torp",
+		"lw_muzzle_backblast_torp",
+		"lw_muzzle_kick_torp",
+		"lw_muzzle_kick_rockets",
+	])
+	if quality == "low":
+		_check(c_torp == 0 and l_torp == 0,
+			"[%s] live Sunward torpedo volley: canonical=%d (want 0), legacy_exhaust_aliases=%d (want 0)" % [
+				mode_label, c_torp, l_torp])
+	else:
+		var born_vals: Array = (r_torp["b"].get("wpn_trail_exhaust_plume", {}) as Dictionary).values()
+		born_vals.sort()
+		var min_gap := INF
+		for bi in range(1, born_vals.size()):
+			min_gap = minf(min_gap, float(born_vals[bi]) - float(born_vals[bi - 1]))
+		var spaced_ok := born_vals.size() >= 2 and min_gap >= 0.14
+		_check(c_torp >= 2 and l_torp == 0 and spaced_ok,
+			"[%s] live Sunward torpedo volley: canonical=%d (>=2), legacy_exhaust_aliases=%d (want 0), min_birth_gap=%.3fs (>=0.14s)" % [
+				mode_label, c_torp, l_torp, min_gap if min_gap < INF else 0.0])
 
 	# H. Heavy breach hit + crit on same contact dict (_big_hit + _crit -> dedup to exactly 1 breach plume)
 	var r_br: Dictionary = run_event.call(func() -> void:
@@ -286,6 +312,29 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	var c_br := _count(r_br["c"], "heavy_hit_breach_plume")
 	_check(c_br == want_canon,
 		"[%s] heavy breach (_big_hit + _crit dedup): canonical=%d (want %d)" % [mode_label, c_br, want_canon])
+
+	# I. Faction hull material gating: metallic hulls get wpn_impact_kinetic_core + heavy_hit_breach_plume;
+	# Glasswright (ithar), Eclipse (deathless), and Chorus (chorus) spawn 0 orange metal kinetic/breach bakes.
+	for fac in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
+		var fship = faction_targets[fac]
+		var is_metal: bool = fac in ["voidsworn", "hegemony", "corsair"]
+		var want_fac := want_canon if is_metal else 0
+		var r_fac_macro: Dictionary = run_event.call(func() -> void:
+			var tg_f := {"p": fship.root.global_position + Vector3(-4.0, 0.5, 0.0), "n": Vector3.LEFT}
+			WEAP._shell_hit(fx, "macro", 3, fship, tg_f, fx.now + 0.02, Color(1.0, 0.6, 0.2), Vector3.RIGHT, 1.0))
+		var c_fac_kin := _count(r_fac_macro["c"], "wpn_impact_kinetic_core")
+		var c_fac_br := _count(r_fac_macro["c"], "heavy_hit_breach_plume")
+		_check(c_fac_kin == want_fac and c_fac_br == want_fac,
+			"[%s] heavy macro on %s hull: kinetic=%d (want %d), breach=%d (want %d)" % [
+				mode_label, fac, c_fac_kin, want_fac, c_fac_br, want_fac])
+		var r_fac_gauss: Dictionary = run_event.call(func() -> void:
+			var tg_g := {"p": fship.root.global_position + Vector3(-4.0, 0.5, 0.0), "n": Vector3.LEFT}
+			WEAP._gauss_punch(fx, fship, tg_g, fx.now + 0.02, Vector3.RIGHT, Color(0.7, 0.85, 1.0), 1.0, 3))
+		var c_fac_gkin := _count(r_fac_gauss["c"], "wpn_impact_kinetic_core")
+		var l_fac_gimp := _count(r_fac_gauss["l"], "impact")
+		_check(c_fac_gkin == want_fac and (is_metal or l_fac_gimp == 0),
+			"[%s] gauss punch on %s hull: kinetic=%d (want %d), legacy_impact=%d" % [
+				mode_label, fac, c_fac_gkin, want_fac, l_fac_gimp])
 
 	fx.release()
 	world.queue_free()
