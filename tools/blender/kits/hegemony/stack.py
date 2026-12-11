@@ -191,9 +191,9 @@ _Z = dict(
     # FS-hegemony (issue 2916 run 3 + R2 sculptural trim): crisp anodized naval steel-blue accent inlay,
     # machined brushed-titanium bevel alloy, and dark gunmetal-titanium structural base for chamfer rails,
     # recessed louver banks, stepped collar bands, armor frames, and the foredeck insignia crest.
-    hinlay=dict(rust=0, grime=.12, patchwork=0, rough=.28, metal=.82, wear=.45, handling_wear=.25),
+    hinlay=dict(rust=0, grime=.12, patchwork=0, rough=.28, metal=.85, wear=.45, handling_wear=.25),
     hbevel=dict(rust=0, grime=.14, patchwork=0, rough=.28, metal=.86, wear=.80, handling_wear=.45),
-    hgunmetal=dict(rust=0, grime=.26, patchwork=0, rough=.34, metal=.82, wear=.95, handling_wear=.35),
+    hgunmetal=dict(rust=0, grime=.26, patchwork=0, rough=.34, metal=.85, wear=.95, handling_wear=.35),
 )
 _BASE = dict(hgrey='hull', hpanel='hull', hroof='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim',
              dark='hull_shade', hinlay='trim', hbevel='trim', hgunmetal='hull_shade')
@@ -220,7 +220,10 @@ for _kind in ('engine', 'thruster'):
         ZONE_BY_KIND[(_kind, _zn)] = _nz
 for _k, _z in ZONES.items():
     if _k in _MACHINED_ACCENTS:
-        _z['lo'], _z['hi'] = (lin(c) for c in _MACHINED_ACCENTS[_k])
+        # Scale the pair together to preserve its hue and contrast under the per-channel cap.
+        _pair = [lin(c) for c in _MACHINED_ACCENTS[_k]]
+        _gain = min(1.0, *(cap / v for rgb in _pair for v, cap in zip(rgb, CAP_LIN) if v > 0))
+        _z['lo'], _z['hi'] = (tuple(v * _gain for v in rgb) for rgb in _pair)
     else:
         _z['lo'], _z['hi'] = slice_(_BASE[_k], _AT[_k], .07)
 FALLBACK = 'hgrey'

@@ -527,7 +527,7 @@ def build(K):
                             subs=['panel', 'seam', 'module']))
 
     # ---------- Issue 2916 R2: Meridian Directorate sculptural 3D trim suite at Destroyer scale (H8_23) ----------
-    import identity as ID
+    ID = HP.load_identity()
 
     def surf_deck_m(x, y, m):
         dx = 0.06

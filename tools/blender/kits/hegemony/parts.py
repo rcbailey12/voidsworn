@@ -40,6 +40,17 @@ sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath
 from geom import Part, P, D, frame, revolve, prism, octa, block, moved, ring_band, rod  # noqa: E402,F401
 import geom  # noqa: E402
 
+
+def load_identity():
+    """Load trim beside this kit, independent of the recipe's module search path."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'identity.py')
+    spec = importlib.util.spec_from_file_location('hegemony_identity', path)
+    identity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(identity)
+    return identity
+
+
 # R226: the part kinds that are machines (a machine never crosses a seam; it rides whole with one piece). The sensor fin is a
 # machine (pack.md section 6: "turrets, launchers and the sensor fin are machines and ride whole with their module").
 MACHINES = ('gun', 'engine', 'thruster', 'antenna', 'spinal', 'bow_launcher',

@@ -864,10 +864,14 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
     t_ib1 = (xi1 - i_bev - x_lo) / dx
 
     # Interpolate each intermediate ring cleanly along the hull taper so narrow tapered rings stay untwisted.
-    lb_m0, lb_m1 = _lerp_lp(oa_b, ob_b, t_m0), _lerp_lp(oa_b, ob_b, t_m1)
+    # Embed the hidden edges of each tier in its support. Coplanar faces alone
+    # can lose contact after triangulation, especially on the open hoop arcs.
+    seat_a, seat_b = _lerp_lp(oa_b, oa_in, 0.08), _lerp_lp(ob_b, ob_in, 0.08)
+    lb_m0, lb_m1 = _lerp_lp(seat_a, seat_b, t_m0), _lerp_lp(seat_a, seat_b, t_m1)
     lc_c0, lc_c1 = _lerp_lp(oa_c, ob_c, t_c0), _lerp_lp(oa_c, ob_c, t_c1)
     lc_p0, lc_p1 = _lerp_lp(oa_c, ob_c, t_p0), _lerp_lp(oa_c, ob_c, t_p1)
-    lc_i0, lc_i1 = _lerp_lp(oa_c, ob_c, t_i0), _lerp_lp(oa_c, ob_c, t_i1)
+    seat_a, seat_b = _lerp_lp(oa_c, oa_b, 0.12), _lerp_lp(ob_c, ob_b, 0.12)
+    lc_i0, lc_i1 = _lerp_lp(seat_a, seat_b, t_i0), _lerp_lp(seat_a, seat_b, t_i1)
     li_0, li_1 = _lerp_lp(oa_i, ob_i, t_ib0), _lerp_lp(oa_i, ob_i, t_ib1)
 
     if skip_fn is None:
@@ -1004,7 +1008,7 @@ def meridian_insignia_crest(K, name, cx, cy, deck_z_fn, *, half_x=0.42, half_y=0
       - Anodized naval steel-blue stepped perimeter bezel with fore/aft keystone alignment notches
       - Sculpted brushed-titanium central meridian spine bar + 3 symmetric graduated transverse rank bars
         + 4 rectilinear corner register [ ] brackets + precision machined hex clamping studs
-      - Twin tiny deeply recessed cool blue-white hairline optical alignment ticks (well below bloom)
+      - Twin cool blue-white hairline alignment ticks set into the spine crown
     """
     hx = half_x * scale
     hy = half_y * scale
@@ -1106,7 +1110,7 @@ def meridian_insignia_crest(K, name, cx, cy, deck_z_fn, *, half_x=0.42, half_y=0
             # Outer machined clamping stud at the tip of the middle bar.
             if abs(bx) < 1e-4:
                 bp = Vector(pt(0.0, sy * (y_out + 0.055 * scale), 0.052))
-                bevel_parts.append(_hex_stud(bp, n_deck, 0.015 * scale, 0.015 * scale, 0.012 * scale))
+                bevel_parts.append(_hex_stud(bp, n_deck, 0.015 * scale, 0.015 * scale, 0.024 * scale))
 
     # Four rectilinear outer [ ] corner register brackets inside the shadow bed.
     for sx in (-1.0, 1.0):
@@ -1115,10 +1119,10 @@ def meridian_insignia_crest(K, name, cx, cy, deck_z_fn, *, half_x=0.42, half_y=0
             ya, yb = sorted((sy * hy * 0.64, sy * hy * 0.79))
             bevel_parts.append(rect_slab(xa, xb, ya, yb, 0.016, 0.072, bev=0.010 * scale))
 
-    # 5. Twin tiny recessed cool blue-white hairline optical alignment ticks in fore/aft spine notches.
+    # 5. Seat both ticks across the 0.092 spine crown, just below the central rib's 0.100 top.
     for sx in (-1.0, 1.0):
         xa, xb = sorted((sx * hx * 0.56, sx * hx * 0.64))
-        light_parts.append(rect_slab(xa, xb, -0.036 * scale, 0.036 * scale, 0.020, 0.034))
+        light_parts.append(rect_slab(xa, xb, -0.036 * scale, 0.036 * scale, 0.084, 0.098))
 
     _make_hull_obj(K, '%s_trim_plinth' % name, *_join_meshes(gunmetal_parts), 'hgunmetal')
     _make_hull_obj(K, '%s_trim_bed' % name, *_join_meshes(bed_parts), 'dark')

@@ -662,9 +662,7 @@ def build(K):
 
     # ---------- the flush panel grid, laid last so every mount has claimed its ground (keep-outs) ----------
     # Reserve keep-outs for the FS rail window pockets (FRp/FRs) before plating so no rail panel bridges a cut pocket.
-    import importlib.util as _ilu, os as _os
-    _sp = _ilu.spec_from_file_location('hegemony_identity', _os.path.join(_os.path.dirname(_os.path.abspath(HP.__file__)), 'identity.py'))
-    FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
+    FS = HP.load_identity()
     rail_stops = [(-1.6, 0.25), (-4.3, 0.25), (-0.55, 0.3)]               # W4, W5, seam B-2
     rail_stops += [(x, 0.33) for x in (-2.5, -5.1, -7.7)]                 # the rail flank hatches H60 to H62 under the row
     fr_groups = {}

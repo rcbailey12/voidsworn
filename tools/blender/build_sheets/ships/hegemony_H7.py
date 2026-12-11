@@ -579,9 +579,9 @@ def plates(K):
         bpy.data.meshes.remove(skin)
 
 
-def meridian_trim(K):
+def meridian_trim(K, HP):
     """Issue 2916 R2: Meridian Directorate sculptural 3D trim suite at Frigate scale (H7_23)."""
-    import identity as ID
+    ID = HP.load_identity()
     from mathutils import Vector
 
     bands = list(SEAMS)
@@ -751,7 +751,7 @@ def build(K):
     machinery(K)
     interior(K)
     plates(K)
-    meridian_trim(K)
+    meridian_trim(K, kit.HP)
     K.colour('Navy grey and steel-blue trim', -3.25, 3.25, 'outer armour and panel edges')
     K.colour('Implant blue', -2.89, 3.22, 'segmented flank race')
     K.colour('no rust, no warm light, no asymmetry', -3.25, 3.25, 'factions.md Never')

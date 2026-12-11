@@ -13,13 +13,19 @@ Hard assertions enforced on every ship:
      t_lines, hardpoints (muzzles, engines, bays, core, breach, board, RCS mouths & directions), sheet-space
      thrusters, and turret pivot 4x4 matrices (plus the single #1988 torp F launcher L1 on H8_23).
   8. Direct weapon_match.run() PASS on every hull (and any registered VARIANTS) plus Stage-4 plumbing.audit() PASS.
+  9. Every evaluated trim island connects to the hull, both alignment ticks are exposed, and H8's L1 openings
+     have real recesses and clear the game's Meridian torpedo mesh throughout the launch slide.
 
 Run with Blender in background mode (CPU only, --threads 4) and --python-exit-code 1:
   blender -b --factory-startup --threads 4 --python-exit-code 1 -P tools/blender/kits/hegemony/identity_selftest.py
 Optional ship filter after `--`, e.g.: `-- hegemony_H7 hegemony_H8`
+Use `-- --production-only` for just the clean recipe builds.
 """
-import importlib
+import importlib.util
 import json
+import math
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -31,20 +37,17 @@ from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
 SHEETS = HERE.parents[1] / 'build_sheets'
-SHARED = HERE.parent / 'shared'
 RECIPE = HERE.parents[2] / 'recipe'
-for p in (SHEETS, HERE, SHARED, RECIPE):
-    sp = str(p)
-    if sp not in sys.path:
-        sys.path.insert(0, sp)
+sys.path[:0] = [str(RECIPE), str(SHEETS)]
 
-import clash
-import contract
-import parts as heg_parts
-import plumbing
-import stack as heg_stack
 import variants
-import weapon_match
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 SHIP_SPECS = {
@@ -445,11 +448,12 @@ H8_TORP_1988_ADDITIONS = {
 }
 
 
-def _mesh_quality_and_islands(obj):
+def _mesh_quality_and_islands(obj, dg, trim=None):
     """Return (non_manifold_edges, zero_area_faces, face_count, islands) where each island is (vol, x0, x1)."""
     bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    bm.transform(obj.matrix_world)
+    bm.from_object(obj, dg)
+    bm.transform(obj.evaluated_get(dg).matrix_world)
+    bm.faces.index_update()
     non_man = sum(1 for e in bm.edges if not e.is_manifold)
     zero_f = sum(1 for f in bm.faces if f.calc_area() < 1e-10)
     nf = len(bm.faces)
@@ -480,8 +484,50 @@ def _mesh_quality_and_islands(obj):
             for k in range(1, len(vs) - 1):
                 vol += v0.dot(vs[k].cross(vs[k + 1])) / 6.0
         islands.append((vol, min(xs), max(xs)))
+        if trim is not None:
+            # Joined objects contain many independent solids. Keep the face to island
+            # mapping so a seated rail cannot mask a detached stud in the same mesh.
+            verts = {v for face in comp for v in face.verts}
+            indices = {v: i for i, v in enumerate(verts, len(trim['verts']))}
+            trim['verts'].extend(v.co.copy() for v in verts)
+            trim['faces'].extend(tuple(indices[v] for v in face.verts) for face in comp)
+            key = (obj.name, len(islands) - 1)
+            trim['owners'].extend([key] * len(comp))
+            if obj.name.endswith('_crest_trim_bars') and sum(len(f.verts) == 6 for f in comp) == 2:
+                trim['studs'].append(key)
+            if obj.name.endswith('_crest_trim_ticks'):
+                trim['ticks'][key] = sum((v.co for v in verts), Vector()) / len(verts)
     bm.free()
     return non_man, zero_f, nf, islands
+
+
+def _check_seating(ship_name, trim, hull, dg):
+    # A trim island may be seated via other trim, but every chain must end in
+    # actual hull geometry. Do not accept contact with a gun, engine or bay.
+    tree = BVHTree.FromPolygons(trim['verts'], trim['faces'])
+    owners = trim['owners']
+    links = {key: set() for key in owners}
+    for a, b in tree.overlap(tree):
+        x, y = owners[a], owners[b]
+        if x != y:
+            links[x].add(y)
+            links[y].add(x)
+    seated = set()
+    for obj in hull:
+        seated.update(owners[i] for i, _ in tree.overlap(_eval_bvh(obj, dg)))
+    pending = list(seated)
+    while pending:
+        for other in links[pending.pop()] - seated:
+            seated.add(other)
+            pending.append(other)
+    floating = sorted(links.keys() - seated)
+    assert not floating, f'{ship_name}: {len(floating)} floating trim islands: {floating[:12]}'
+    assert len(trim['studs']) == 6, f'{ship_name}: expected four corner and two middle crest studs'
+    assert len(trim['ticks']) == 2, f'{ship_name}: expected two crest ticks'
+    for key, center in trim['ticks'].items():
+        _, _, face, _ = tree.ray_cast(center + Vector((0, 0, 1)), Vector((0, 0, -1)))
+        assert face is not None and owners[face] == key, f'{ship_name}: buried crest tick {key}'
+    print(f'PASS seating: {ship_name} {len(seated)} trim islands, 6 crest studs, 2 exposed ticks', flush=True)
 
 
 def _eval_bvh(obj, dg):
@@ -496,6 +542,54 @@ def _eval_bvh(obj, dg):
     bm.free()
     ev.to_mesh_clear()
     return bvh
+
+
+def _check_h8_clearance(K, mod):
+    # Use the same evaluated scene, game scale and GLB as the production torpedo sweep.
+    tools = RECIPE.parents[1] / 'contrib/opus/experiments/detail_agents/tools'
+    sweep = _load('torpsweep', tools / 'torpsweep.py')
+    pieces = sweep.scene_pieces(bpy, mod.CODE, 'L1')
+    assert all(v and f for v, f in pieces.values()), 'H8: empty launcher or hull sweep geometry'
+    trees = [BVHTree.FromPolygons(*mesh) for mesh in pieces.values()]
+    launcher, = [f for f in K.fitdata if f['id'] == 'L1']
+    points = [(Vector(a['pos']), Vector(a['dir'])) for a in launcher['apertures']]
+    assert len(points) == 2, 'H8: expected two L1 apertures'
+    for (pos, axis), y in zip(points, (0.99, -0.99)):
+        _assert_close(list(pos), [4.806, y, -0.05], 'L1 aperture')
+        _assert_close(list(axis), [1.0, 0.0, 0.0], 'L1 axis')
+        # From just outside the crown, probe the center and eight points near
+        # the aperture edge. A blocked pocket or an absent back must fail.
+        offsets = [Vector((0, 0, 0))]
+        offsets.extend(Vector((0, math.cos(i * math.tau / 8), math.sin(i * math.tau / 8))) * 0.085
+                       for i in range(8))
+        depths = []
+        for offset in offsets:
+            start = pos + axis * 0.01 + offset
+            distances = [tree.ray_cast(start, -axis)[3] for tree in trees]
+            depth = min((d - 0.01 for d in distances if d is not None), default=math.inf)
+            assert 0.36 <= depth <= 0.58, f'L1 {pos} offset {offset}: invalid bore depth {depth}'
+            depths.append(depth)
+        assert abs(depths[0] - 0.368) < 1e-4, f'L1 {pos}: missing recessed lens at depth 0.368'
+        print(f'PASS L1 y={y}: 9 inward rays, depths {min(depths):.4f} to {max(depths):.4f}', flush=True)
+
+    mesh = sweep.load_round('hegemony')
+    assert mesh and all(mesh), 'H8: missing or empty hegemony_torp.glb'
+    slide = sweep.Sweep(sweep.Round(*mesh), pieces, points, mod.CLASS, mod.LENGTH)
+    # Both slides are straight +X. Keep the full triangle BVHs at every pose,
+    # but cull containment samples outside the largest swept cylinder plus
+    # a margin for reporting near misses. The shared sweep samples the entire bow.
+    scale, travel = slide.scale(max(slide.G['SIZES']))
+    radius = slide.rnd.R * scale + 0.05
+    x_min = min(p.x for p, _ in points) - slide.rnd.tail * scale - 0.05
+    x_max = max(p.x for p, _ in points) + travel + slide.rnd.nose * scale + 0.05
+    for group, samples in slide.pts.items():
+        slide.pts[group] = [q for q in samples if x_min <= q.x <= x_max and
+                            any(math.hypot(q.y - p.y, q.z - p.z) <= radius for p, _ in points)]
+    for size in slide.G['SIZES']:
+        hits, best = slide.run(size)
+        assert not any(hits.values()), f'L1 hegemony_torp.glb pulse {size} hit: {hits}'
+        print(f'PASS L1 hegemony_torp.glb both openings pulse {size:.2f}: '
+              f'0 hull or launcher hits, closest sample {min(gap for gap, _ in best.values()):.4f}', flush=True)
 
 
 def _world_aabb(obj):
@@ -528,16 +622,22 @@ def _assert_close(actual, expected, path, tol=1e-4):
         assert actual == expected, f'{path}: value mismatch actual={actual!r} expected={expected!r}'
 
 
-def _check_stack():
+def _check_stack(heg_parts):
+    heg_stack = _load('hegemony_stack', HERE / 'stack.py')
     covered = set(heg_stack.ZONES) | set(heg_stack.GLOW)
     for zone in ('hbevel', 'hgunmetal', 'hinlay', 'htrim', 'hmetal', 'hgrey', 'hgrey2', 'hpanel', 'dark'):
         assert zone in heg_stack.ZONES, f'hegemony stack missing zone {zone}'
         assert zone in heg_stack.SURFACE_DUTIES, f'hegemony stack missing SURFACE_DUTIES[{zone}]'
         if zone != 'dark':
             assert zone in heg_parts.MATS, f'hegemony parts.MATS missing zone {zone}'
+    for zone in heg_parts.METALLIC:
+        z = heg_stack.ZONES[zone]
+        assert z['metal'] >= 0.85, f'{zone}: expected bare metallic alloy >= 0.85, got {z["metal"]}'
+        for tone in ('lo', 'hi'):
+            assert all(0 <= v <= cap for v, cap in zip(z[tone], heg_stack.CAP_LIN)), (
+                f'{zone}.{tone}: albedo {z[tone]} outside cap {heg_stack.CAP_LIN}')
     for zone in ('hbevel', 'hgunmetal', 'hinlay'):
         z = heg_stack.ZONES[zone]
-        assert z['metal'] >= 0.80, f'{zone}: expected bare metallic alloy >= 0.80, got {z["metal"]}'
         assert z['rust'] == 0, f'{zone}: Meridian never rusts'
         assert z['hi'][2] >= z['hi'][0], f'{zone}: expected cool naval steel/titanium hue (B >= R), got {z["hi"]}'
         assert zone in heg_parts.METALLIC, f'{zone}: missing from parts.METALLIC'
@@ -547,15 +647,31 @@ def _check_stack():
     assert 'hblue' in heg_stack.GLOW_HULL and 'hwin' in heg_stack.GLOW_HULL
     em = heg_stack.emissive_audit('.', '_no_map')
     assert em['pass'], f'hegemony stack emissive_audit failed: {em}'
-    print('PASS stack: hbevel, hgunmetal, hinlay metallic cool-alloy zones and emissive audit clean', flush=True)
+    print(f'PASS stack: metal >= 0.85, CAP_LIN={heg_stack.CAP_LIN}, emissive audit clean', flush=True)
     return covered
 
 
-def _check_ship(ship_name, spec, covered):
-    mod = importlib.import_module(f'ships.{ship_name}')
+def _build_sheet(ship_name, spec, production_only):
+    # Match recipe/sheet_contract_selftest.py before importing any test helpers.
+    import kit
+    import contract
+    ship_json = json.loads((RECIPE / 'ships' / f'{ship_name}.json').read_text(encoding='utf-8'))
+    assert ship_json['sheet'] == ship_name
+    assert HERE not in map(Path, sys.path) and 'identity' not in sys.modules
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    K = variants.build(mod)
+    mod = _load(ship_name, SHEETS / 'ships' / f'{ship_name}.py')
+    K = variants.build(mod, ship_json['game_ship'])
     bpy.context.view_layer.update()
+    assert HERE not in map(Path, sys.path) and 'identity' not in sys.modules
+    assert any(o.name.startswith(spec['prefix']) for o in K.coll.objects), f'{ship_name}: missing trim'
+    print(f'PASS production build: {ship_name}', flush=True)
+    if production_only:
+        return
+
+    import clash
+    import plumbing
+    import weapon_match
+    covered = _check_stack(kit.HP)
     dg = bpy.context.evaluated_depsgraph_get()
 
     objs = [o for o in K.coll.objects if o.type == 'MESH']
@@ -578,12 +694,13 @@ def _check_ship(ship_name, spec, covered):
     # valid stack material, and ZERO break-seam crossings across ALL trim meshes (no exemptions!).
     total_trim_tris = 0
     total_islands = 0
+    trim = dict(verts=[], faces=[], owners=[], studs=[], ticks={})
     for ob in fs_objs:
         assert ob.get('grp') == 'hull' and ob.get('role') == 'hull', (
             f'{ship_name}/{ob.name}: expected grp=hull role=hull, got grp={ob.get("grp")} role={ob.get("role")}')
         mat_name = ob.data.materials[0].name if ob.data.materials else ''
         assert mat_name in covered, f'{ship_name}/{ob.name}: material {mat_name!r} not covered by hegemony stack'
-        non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob)
+        non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob, dg, trim)
         assert nf > 0, f'{ship_name}/{ob.name}: empty mesh'
         assert non_man == 0, f'{ship_name}/{ob.name}: {non_man} non-manifold edges'
         assert zero_f == 0, f'{ship_name}/{ob.name}: {zero_f} zero-area faces'
@@ -596,11 +713,13 @@ def _check_ship(ship_name, spec, covered):
         ob.data.calc_loop_triangles()
         total_trim_tris += len(ob.data.loop_triangles)
 
+    _check_seating(ship_name, trim, [o for o in objs if o.get('role') == 'hull' and not o.name.startswith(pfx)], dg)
+
     if 'win_prefixes' in spec:
         win_objs = sorted([o for o in objs if o.name.startswith(spec['win_prefixes'])], key=lambda o: o.name)
         assert len(win_objs) >= 20, f'{ship_name}: expected recessed viewport clusters, got {len(win_objs)}'
         for ob in win_objs:
-            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob)
+            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob, dg)
             assert nf > 0 and non_man == 0 and zero_f == 0, (
                 f'{ship_name}/{ob.name}: bad viewport mesh (nf={nf}, non_man={non_man}, zero_f={zero_f})')
             for idx, (vol, _, _) in enumerate(islands):
@@ -674,7 +793,7 @@ def _check_ship(ship_name, spec, covered):
             assert ob.get('machine') == 1, f'hegemony_H8/{ob.name}: expected machine=1 on bow_launcher'
             mat_name = ob.data.materials[0].name if ob.data.materials else ''
             assert mat_name in covered, f'hegemony_H8/{ob.name}: material {mat_name!r} not covered by hegemony stack'
-            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob)
+            non_man, zero_f, nf, islands = _mesh_quality_and_islands(ob, dg)
             assert nf > 0 and non_man == 0 and zero_f == 0, (
                 f'hegemony_H8/{ob.name}: bad L1 mesh (nf={nf}, nm={non_man}, zf={zero_f})')
             for idx, (vol, x0, x1) in enumerate(islands):
@@ -683,14 +802,14 @@ def _check_ship(ship_name, spec, covered):
                     assert not (x0 < sx - 0.002 and x1 > sx + 0.002), (
                         f'hegemony_H8/{ob.name}[{idx}]: crosses break seam x={sx:.4f}')
         bf = by_name['hegemony_H8_bowframe']
-        nm_bf, zf_bf, nf_bf, _ = _mesh_quality_and_islands(bf)
+        nm_bf, zf_bf, nf_bf, _ = _mesh_quality_and_islands(bf, dg)
         assert nf_bf > 0 and nm_bf == 0 and zf_bf == 0, (
             f'hegemony_H8_bowframe: bad boolean mesh (nf={nf_bf}, nm={nm_bf}, zf={zf_bf})')
         assert all(len(p.vertices) <= 4 for p in bf.data.polygons), (
             'hegemony_H8_bowframe: concave n-gon left after torpedo silo boolean cut')
+        _check_h8_clearance(K, mod)
 
     # Direct weapon_match verification against Godot rules tables (bec5dd95d2).
-    ship_json = json.loads((RECIPE / 'ships' / f'{ship_name}.json').read_text(encoding='utf-8'))
     wm_res, wm_probs = weapon_match.run(K, ship_json['game_ship'])
     assert wm_res['result'] == 'PASS' and not wm_probs, (
         f'{ship_name} ({ship_json["game_ship"]}) weapon_match FAILED: {wm_probs}')
@@ -764,8 +883,15 @@ def _check_ship(ship_name, spec, covered):
 
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    targets = argv if argv else list(SHIP_SPECS.keys())
-    covered = _check_stack()
-    for name in targets:
-        assert name in SHIP_SPECS, f'unknown Meridian capital sheet: {name}'
-        _check_ship(name, SHIP_SPECS[name], covered)
+    if argv[:1] == ['--sheet']:
+        name = argv[1]
+        _build_sheet(name, SHIP_SPECS[name], '--production-only' in argv)
+    else:
+        # No earlier hull or audit import can seed sys.modules or the search path.
+        flags = [arg for arg in argv if arg == '--production-only']
+        targets = [arg for arg in argv if arg not in flags] or list(SHIP_SPECS)
+        for name in targets:
+            assert name in SHIP_SPECS, f'unknown Meridian capital sheet: {name}'
+            subprocess.run([bpy.app.binary_path, '-b', '--threads', '4', '--factory-startup',
+                            '--python-exit-code', '1', '-P', str(Path(__file__).resolve()),
+                            '--', '--sheet', name, *flags], check=True, env=dict(os.environ, PC_GPU_MODE='none'))

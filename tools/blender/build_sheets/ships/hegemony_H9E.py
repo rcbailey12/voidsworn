@@ -339,7 +339,7 @@ def finish_shell(K, HP):
 
 def meridian_trim(K, HP):
     """Issue 2916 R2: Meridian Directorate sculptural 3D trim suite at Cruiser scale (H9_23 Spineguard)."""
-    import identity as ID
+    ID = HP.load_identity()
     from mathutils import Vector
 
     def surf_deck(x, y):
