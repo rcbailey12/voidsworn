@@ -208,15 +208,18 @@ def build(K):
         lip = [K.hpt(x, math.pi / 2 - sg * 0.12, out=-0.02) for x in [4.8 - 0.3 * k for k in range(20)]]
         K.hull_detail('wound_lip_%d' % (sg > 0), HP.welt([p_ for p_, n_ in lip], [n_ for p_, n_ in lip], 0.18, 0.1, n=6), 'flesh2')
     xs_c11 = [row[0] for row in HULL]
-    # Ship sheet owns its dorsal spine layout spec (RECIPE.md); under C1+A3b, armour_variants.fuse_spines
-    # consumes K.dorsal_spines to extrude continuous shell-welded blades clear of B-1 and B-2.
+    # Ship sheet owns its welded dorsal spine layout spec (RECIPE.md); armour_variants.fuse_spines
+    # consumes K.dorsal_spines for the welded row while leaving the legacy C0 comparison row untouched.
     K.dorsal_spines = dict(
         x_fore=4.9, x_aft=-2.1, peak_height=1.24, mode='dorsal',
         bow_ratio=0.72, aft_ratio=0.54, peak_at=0.32,
         sweep_range=(0.74, 0.98), width_ratio=0.20, frac=0.48,
         min_sweep_ratio=0.42,
     )
-    spine_layout = list(plates.carapace_spine_layout(min(xs_c11), max(xs_c11), **K.dorsal_spines))
+    spine_layout = list(plates.carapace_spine_layout(
+        min(xs_c11), max(xs_c11), x_fore=4.9, x_aft=-2.1, peak_height=1.24, mode='dorsal',
+        bow_ratio=0.72, aft_ratio=0.54, peak_at=0.32, sweep_range=(0.78, 1.08), width_ratio=0.20, frac=0.48,
+    ))
     bone, sockets = plates.dorsal_spines(K.hpt, layout=spine_layout)
     spine_row = K.hull_detail('blade_row_bone', bone, 'bone', inv='blade_row',
                               kind='spine', subs=['collar', 'blade', 'growth', 'edge'])

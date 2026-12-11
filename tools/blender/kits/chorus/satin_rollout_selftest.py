@@ -631,39 +631,152 @@ def _find_seam_crossings(wpts, polys, sids, t_lines, t_paths):
     return plane_hits, edge_hits, vert_in_tri_hits
 
 
-def _count_blade_self_intersections(body, evaluated=False):
-    """Count non-shared-vertex triangle self-intersections involving any dorsal_spine_id > 0 vertex."""
-    ev = None
-    if evaluated:
-        dg = bpy.context.evaluated_depsgraph_get()
-        ev = body.evaluated_get(dg)
-        me = ev.to_mesh()
-    else:
-        me = body.data
-    bm = bmesh.new()
-    bm.from_mesh(me)
+def _seg_tri_intersect_3d(p0, p1, t0, t1, t2, eps=1e-9, exclude_t0=False):
+    """Exact 3D segment-triangle intersection (Moller-Trumbore); optionally excludes touches solely at t0."""
+    d = p1 - p0
+    e1 = t1 - t0
+    e2 = t2 - t0
+    h = d.cross(e2)
+    det = e1.dot(h)
+    if abs(det) <= eps:
+        return False
+    inv_det = 1.0 / det
+    s = p0 - t0
+    u = inv_det * s.dot(h)
+    if u < -eps or u > 1.0 + eps:
+        return False
+    q = s.cross(e1)
+    v = inv_det * d.dot(q)
+    if v < -eps or u + v > 1.0 + eps:
+        return False
+    t = inv_det * e2.dot(q)
+    if t < -eps or t > 1.0 + eps:
+        return False
+    if exclude_t0 and (u + v) <= 1e-7:
+        return False
+    return True
+
+
+def _shared_vertex_tris_intersect(fa, fb, shared_verts, eps=1e-9):
+    """Return True if two triangles sharing 1 or 2 vertices actually intersect beyond their shared boundary."""
+    n_sh = len(shared_verts)
+    if n_sh >= 3:
+        return True
+    if n_sh == 2:
+        # Shared edge (u, w): only self-intersecting if coplanar and folded onto the SAME side of (u, w).
+        u, w = tuple(shared_verts)
+        a_other = next(v for v in fa.verts if v not in shared_verts)
+        b_other = next(v for v in fb.verts if v not in shared_verts)
+        edge = w.co - u.co
+        ca = edge.cross(a_other.co - u.co)
+        cb = edge.cross(b_other.co - u.co)
+        na = ca.normalized() if ca.length > eps else Vector((0.0, 0.0, 0.0))
+        nb = cb.normalized() if cb.length > eps else Vector((0.0, 0.0, 0.0))
+        return na.cross(nb).length <= 1e-6 and na.dot(nb) > 0.999999
+    # n_sh == 1: triangles (V, A1, A2) and (V, B1, B2) share only vertex V.
+    v_sh = next(iter(shared_verts))
+    a1, a2 = [v.co for v in fa.verts if v != v_sh]
+    b1, b2 = [v.co for v in fb.verts if v != v_sh]
+    vc = v_sh.co
+    # Non-coplanar transverse crossing: either opposite edge crosses the other triangle away from V,
+    # or an incident edge (trimmed off V) pierces the interior of the other triangle.
+    if _seg_tri_intersect_3d(a1, a2, vc, b1, b2, eps=eps, exclude_t0=True):
+        return True
+    if _seg_tri_intersect_3d(b1, b2, vc, a1, a2, eps=eps, exclude_t0=True):
+        return True
+    for p_end in (a1, a2):
+        if _seg_tri_intersect_3d(vc.lerp(p_end, 1e-5), p_end, vc, b1, b2, eps=eps, exclude_t0=True):
+            return True
+    for p_end in (b1, b2):
+        if _seg_tri_intersect_3d(vc.lerp(p_end, 1e-5), p_end, vc, a1, a2, eps=eps, exclude_t0=True):
+            return True
+    # Coplanar case: project to 2D on shared plane and check if angular wedges at V overlap strictly.
+    na = (a1 - vc).cross(a2 - vc)
+    nb = (b1 - vc).cross(b2 - vc)
+    if na.length > eps and nb.length > eps and na.normalized().cross(nb.normalized()).length <= 1e-6:
+        n_unit = na.normalized()
+        u_ax = (a1 - vc).normalized()
+        w_ax = n_unit.cross(u_ax).normalized()
+
+        def _proj2(p):
+            d = p - vc
+            return (d.dot(u_ax), d.dot(w_ax))
+
+        pa1, pa2 = _proj2(a1), _proj2(a2)
+        pb1, pb2 = _proj2(b1), _proj2(b2)
+        # Check if any point strictly inside tri a lies in tri b (or vice versa) or non-V edges cross.
+        o2 = (0.0, 0.0)
+        if _seg2d_intersect(pa1, pa2, pb1, pb2, eps=1e-9):
+            return True
+        for mid in (((pa1[0] + pa2[0]) / 3.0, (pa1[1] + pa2[1]) / 3.0),
+                    (0.5 * pa1[0], 0.5 * pa1[1]), (0.5 * pa2[0], 0.5 * pa2[1])):
+            if _pt_in_tri2d(mid, o2, pb1, pb2, eps=-1e-9):
+                return True
+        for mid in (((pb1[0] + pb2[0]) / 3.0, (pb1[1] + pb2[1]) / 3.0),
+                    (0.5 * pb1[0], 0.5 * pb1[1]), (0.5 * pb2[0], 0.5 * pb2[1])):
+            if _pt_in_tri2d(mid, o2, pa1, pa2, eps=-1e-9):
+                return True
+    return False
+
+
+def _count_blade_self_intersections_bmesh(bm):
+    """Count exact triangle self-intersections involving any dorsal_spine_id > 0 vertex.
+
+    Requires the dorsal_spine_id vertex layer with nonzero blade IDs (raises ValueError if missing)
+    and tests shared-vertex pairs geometrically so 1-shared-vertex crossings are caught.
+    """
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bm.verts.ensure_lookup_table()
     bm.faces.ensure_lookup_table()
     sid_l = bm.verts.layers.int.get('dorsal_spine_id')
-    f_sid = [max(v[sid_l] for v in f.verts) if sid_l is not None else 0 for f in bm.faces]
-    f_vsets = [{v.index for v in f.verts} for f in bm.faces]
+    if sid_l is None:
+        raise ValueError('missing dorsal_spine_id vertex layer for blade self-intersection check')
+    if not any(v[sid_l] > 0 for v in bm.verts):
+        raise ValueError('dorsal_spine_id layer has 0 blade vertices')
+    f_sid = [max(v[sid_l] for v in f.verts) for f in bm.faces]
+    f_vsets = [set(f.verts) for f in bm.faces]
     bvh = BVHTree.FromBMesh(bm)
     hits = 0
     for a, b in bvh.overlap(bvh):
-        if a >= b or (f_vsets[a] & f_vsets[b]):
+        if a >= b:
             continue
         if f_sid[a] == 0 and f_sid[b] == 0:
             continue
-        hits += 1
-    bm.free()
-    if ev is not None:
-        ev.to_mesh_clear()
+        shared = f_vsets[a] & f_vsets[b]
+        if not shared:
+            hits += 1
+        elif _shared_vertex_tris_intersect(bm.faces[a], bm.faces[b], shared):
+            hits += 1
     return hits
 
 
+def _count_blade_self_intersections(body, evaluated=False):
+    """Count triangle self-intersections involving any dorsal_spine_id > 0 vertex on base or evaluated liner mesh."""
+    ev = None
+    if evaluated:
+        has_solidify = any(m.type == 'SOLIDIFY' and m.show_viewport for m in body.modifiers)
+        if not has_solidify:
+            raise ValueError(f'{body.name}: missing active SOLIDIFY liner modifier for evaluated check')
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = body.evaluated_get(dg)
+        me = ev.to_mesh()
+        if len(me.polygons) <= len(body.data.polygons):
+            ev.to_mesh_clear()
+            raise ValueError(f'{body.name}: evaluated SOLIDIFY mesh did not expand hull liner faces')
+    else:
+        me = body.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    try:
+        return _count_blade_self_intersections_bmesh(bm)
+    finally:
+        bm.free()
+        if ev is not None:
+            ev.to_mesh_clear()
+
+
 def check_spine_selftest_negative_fixtures():
-    """Prove the welded-topology and 2D bent-seam checks reject known broken fixtures (issue 3551)."""
+    """Prove the welded-topology, 2D bent-seam, and BVH self-intersection checks reject broken fixtures (issue 3551)."""
     # Negative fixture 1: individually manifold disconnected closed blade island must be rejected.
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=2.0)
@@ -686,6 +799,43 @@ def check_spine_selftest_negative_fixtures():
     _, edge_hits, vit_hits = _find_seam_crossings(wpts, [(0, 1, 2)], np.array([1, 1, 1], dtype=np.int32), [], [c12_b1])
     check(vert_sides == {1} and edge_hits > 0 and vit_hits > 0,
           f'negative fixture 2 (same-side double-crossing of bent C12 B-1 path): caught (vert_sides={vert_sides}, edge_hits={edge_hits}, vert_in_tri={vit_hits})')
+
+    # Negative fixture 3: two triangles sharing 1 vertex and crossing transversely along a segment must fail.
+    bm3 = bmesh.new()
+    sid3 = bm3.verts.layers.int.new('dorsal_spine_id')
+    v0 = bm3.verts.new((0.0, 0.0, 0.0))
+    va1 = bm3.verts.new((1.0, 0.0, 0.0))
+    va2 = bm3.verts.new((0.0, 1.0, 0.0))
+    vb1 = bm3.verts.new((0.6, 0.2, -0.5))
+    vb2 = bm3.verts.new((0.2, 0.6, 0.5))
+    bm3.faces.new((v0, va1, va2))
+    bm3.faces.new((v0, vb1, vb2))
+    for v in bm3.verts:
+        v[sid3] = 1
+    hits3 = _count_blade_self_intersections_bmesh(bm3)
+    bm3.free()
+    check(hits3 >= 1,
+          f'negative fixture 3 (1-shared-vertex transverse segment crossing): caught (hits={hits3})')
+
+    # Negative fixture 4: missing dorsal_spine_id layer must fail loudly instead of silently returning 0.
+    bm4 = bmesh.new()
+    v0 = bm4.verts.new((0.0, 0.0, 0.0))
+    va1 = bm4.verts.new((1.0, 0.0, 0.0))
+    va2 = bm4.verts.new((0.0, 1.0, 0.0))
+    vb0 = bm4.verts.new((0.3, 0.3, -0.5))
+    vb1 = bm4.verts.new((0.3, 0.3, 0.5))
+    vb2 = bm4.verts.new((0.9, 0.9, 0.0))
+    bm4.faces.new((v0, va1, va2))
+    bm4.faces.new((vb0, vb1, vb2))
+    missing_failed = False
+    try:
+        _count_blade_self_intersections_bmesh(bm4)
+    except ValueError as err:
+        missing_failed = 'dorsal_spine_id' in str(err)
+    finally:
+        bm4.free()
+    check(missing_failed,
+          'negative fixture 4 (missing dorsal_spine_id layer): failed loudly with ValueError instead of returning 0')
 
 
 def check_welded_dorsal_spines(ship_name, body, min_blades):
