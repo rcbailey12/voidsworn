@@ -1942,6 +1942,9 @@ static var session_cut_off := false   # not GPU: a switch for checks that need a
 static func clear_static() -> void:
 	_session_cuts.clear()
 	_session_cut_count = 0
+	_cut_helper_lock.lock()
+	_cut_helper_work.clear()
+	_cut_helper_lock.unlock()
 
 
 # The inputs' materials in one fixed order (surfaces, then label faces); a cached cut stores indexes into this list.
@@ -3356,7 +3359,7 @@ static var _lane_budget_lock := Mutex.new()
 static var _lanes_in_use := 0
 static var _cut_helper_lock := Mutex.new()
 static var _cut_helper_ids: Array[int] = []   # not GPU: only worker task IDs
-static var _cut_helper_work := {}   # items executed on helper lanes by batch label
+static var _cut_helper_work := {}   # not GPU: integer work-item counts by batch label
 
 
 static func _cut_lane_budget() -> int:
