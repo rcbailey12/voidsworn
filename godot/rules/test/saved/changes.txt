@@ -1,5 +1,5 @@
 Saved manifest before: c251a0b6ed45076c1775808cae23b9157db06af7be0c00ecc2766f33b0d2ec85
-Saved manifest after: d29e08d6b66b95899f23dd2673e5ec73f830a3b9ea5885bb380622f87d38dd8e
+Saved manifest after: 0f5e9f77742d9af64ce23b041af28c477b704dcf154583749c2dc852b162f81c
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.

@@ -166,11 +166,19 @@ func _battle_tips(c: Campaign) -> void:
 	var api := API.new(); api.load_rules()
 	api.new_battle(c.RUN, {"kind": "battle", "fac": "hegemony", "seed": 1147, "enemies": [{"tpl": "h_picket"}]})
 	var torps: Array = []
+	var captured_torps: Array = []
+	var native_torps: Array = []
 	for u in api.R.alive("player"):
 		for w in u["weapons"]:
-			if w["k"] == "torp": torps.append(w)
-	_check(not torps.is_empty() and api.R.alive("player").filter(func(u): return u["tpl"] != "harrow").all(
-		func(u): return u["weapons"].all(func(w): return w["k"] != "torp")), "Ostrel's torpedoes come from the captured hull, not native Eclipse ships")
+			if w["k"] == "torp":
+				torps.append(w)
+				if u["tpl"] == "harrow": captured_torps.append(w)
+				else: native_torps.append(w)
+	# Issue 1988: native Eclipse destroyers (d_jackal) carry Shade torpedoes alongside captured torpedo hulls, while d_scythe frigates do not.
+	_check(not captured_torps.is_empty() and not native_torps.is_empty()
+		and api.R.alive("player").filter(func(u): return u["tpl"] == "d_scythe").all(
+			func(u): return u["weapons"].all(func(w): return w["k"] != "torp")),
+		"Ostrel's fleet carries torpedoes on both the captured Harrow and native Eclipse destroyers (not Scythe frigates)")
 	_check(api.command_info()["next"] == "", "Slow orders correctly predicts no power increase from Round 1 to Round 2")
 	c.RUN["heat"] = []
 	var data := api.command_info()
@@ -184,7 +192,7 @@ func _battle_tips(c: Campaign) -> void:
 	_check(h.ledger.hits.any(func(x): return x["act"] == "command" and "Rider: Ships that land a rear-arc hit this round gain +10% critical chance." in x["tip"]),
 		"issue 1651: the Command hover carries Anuket's rider line")
 	for w in torps: w["fired"] = true; w["cdLeft"] = 2
-	_check(api.command() and torps.all(func(w): return not w["fired"] and w["cdLeft"] == 0), "Ostrel reloads the captured ship's torpedoes")
+	_check(api.command() and torps.all(func(w): return not w["fired"] and w["cdLeft"] == 0), "Ostrel reloads both captured and native Eclipse torpedoes")
 	_check("Glasswright ships alone" in h.ledger.keyword_tip("Fired"), "Fired tooltip names the only movement exception")
 	h.free()
 	var b := Battle.new(); b.TBL = api.R.TB
