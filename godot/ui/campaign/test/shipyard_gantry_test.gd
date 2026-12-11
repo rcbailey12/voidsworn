@@ -13,6 +13,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const Picture := preload("res://tools/picture_provenance.gd")
 const Age := preload("res://render/hull_age.gd")
+const WorldBake := preload("res://world/world_bake.gd")
 
 var C := Campaign.new()
 var ui: CampaignUI
@@ -68,7 +69,8 @@ func _run() -> void:
 	if "--real-hulls" in args or OS.get_environment("VS_REAL_HULLS") == "1":
 		_check_glb_lossless_png_audit()
 		_check_triangle_cylinder_negative_controls()
-		_check_real_installed_xl_hulls()
+		await _check_real_installed_xl_hulls()
+		WorldBake.begin_shutdown(self)
 		print("SY-A Gantry (--real-hulls): " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 		quit(1 if fails > 0 else 0)
 		return
@@ -524,8 +526,8 @@ static func _closest_point_on_tri(p: Vector3, a: Vector3, b: Vector3, c: Vector3
 		var w := (d4 - d3) / maxf((d4 - d3) + (d5 - d6), 1e-12)
 		return b + (c - b) * w
 	var denom := 1.0 / maxf(va + vb + vc, 1e-12)
-	var bv := vb * denom
-	var bw := vc * denom
+	var bv := clampf(vb * denom, 0.0, 1.0)
+	var bw := clampf(vc * denom, 0.0, 1.0 - bv)
 	return a + ab * bv + ac * bw
 
 
@@ -588,21 +590,36 @@ static func _clip_poly_y_plane(poly: Array[Vector3], y_plane: float, keep_above:
 
 
 static func _point_in_tri_2d(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
-	var v0 := c - a
-	var v1 := b - a
-	var v2 := p - a
-	var dot00 := v0.dot(v0)
-	var dot01 := v0.dot(v1)
-	var dot02 := v0.dot(v2)
-	var dot11 := v1.dot(v1)
-	var dot12 := v1.dot(v2)
-	var denom := dot00 * dot11 - dot01 * dot01
-	if absf(denom) < 1e-12:
+	# Evaluate in 64-bit float with AABB reject and direct 2D cross products.
+	# 32-bit Vector2.dot Gram determinants suffer catastrophic cancellation on vertical/collinear
+	# truss faces (area = 0 in XZ), falsely claiming origin-containment at z=-3.44.
+	var px := float(p.x)
+	var py := float(p.y)
+	var ax := float(a.x)
+	var ay := float(a.y)
+	var bx := float(b.x)
+	var by := float(b.y)
+	var cx := float(c.x)
+	var cy := float(c.y)
+	if px < minf(ax, minf(bx, cx)) - 1e-6 or px > maxf(ax, maxf(bx, cx)) + 1e-6:
 		return false
-	var inv := 1.0 / denom
-	var u := (dot11 * dot02 - dot01 * dot12) * inv
-	var v := (dot00 * dot12 - dot01 * dot02) * inv
-	return u >= -1e-6 and v >= -1e-6 and (u + v) <= 1.0 + 1e-6
+	if py < minf(ay, minf(by, cy)) - 1e-6 or py > maxf(ay, maxf(by, cy)) + 1e-6:
+		return false
+	var abx := bx - ax
+	var aby := by - ay
+	var acx := cx - ax
+	var acy := cy - ay
+	var area2 := abx * acy - aby * acx
+	var scale_sq := maxf(1.0, abx * abx + aby * aby + acx * acx + acy * acy)
+	if absf(area2) <= 1e-12 * scale_sq:
+		return false
+	var s1 := abx * (py - ay) - aby * (px - ax)
+	var s2 := (cx - bx) * (py - by) - (cy - by) * (px - bx)
+	var s3 := (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+	var eps := 1e-6 * absf(area2)
+	if area2 > 0.0:
+		return s1 >= -eps and s2 >= -eps and s3 >= -eps
+	return s1 <= eps and s2 <= eps and s3 <= eps
 
 
 static func _origin_to_poly_xz_dist(poly: Array[Vector3]) -> float:
@@ -699,6 +716,24 @@ func _check_triangle_cylinder_negative_controls() -> void:
 	var t_min_pos := _tri_cyl_min_dist(pa, pb, pc, r, hh)
 	check(absf(t_min_pos - (3.10 - r)) < 0.002 and t_min_pos >= 0.20,
 		"positive control triangle matches exact radial clearance (%.4f)" % t_min_pos)
+	# 5. Positive control (Issue 3648 H4_11 regression): vertical constant-Z truss face at z=-3.4408
+	#    has zero XZ area; collinear projection must never falsely report origin-containment (-2.8084).
+	var h4_r := 2.808405
+	var h4_hh := 0.372167
+	var va_h4 := Vector3(0.117689185, -0.068342924, -3.440766096)
+	var vb_h4 := Vector3(-0.122308619, -0.071644485, -3.440766096)
+	var vc_h4 := Vector3(-0.117694840, -0.068342924, -3.440766096)
+	var t_min_h4 := _tri_cyl_min_dist(va_h4, vb_h4, vc_h4, h4_r, h4_hh)
+	check(absf(t_min_h4 - (3.440766096 - h4_r)) < 0.002 and t_min_h4 >= 0.20,
+		"positive control 5 (vertical constant-Z truss face): exact radial clearance without Gram cancellation (%.4f)" % t_min_h4)
+	# 6. Negative control (vertical face piercing cylinder): vertical constant-Z face at z=0 and z=-2.0 must still reject.
+	var vp_a := Vector3(-0.12, -0.50, 0.0)
+	var vp_b := Vector3(0.12, 0.50, 0.0)
+	var vp_c := Vector3(0.12, -0.50, 0.0)
+	var t_min_vp0 := _tri_cyl_min_dist(vp_a, vp_b, vp_c, h4_r, h4_hh)
+	var t_min_vp2 := _tri_cyl_min_dist(vp_a + Vector3(0, 0, -2.0), vp_b + Vector3(0, 0, -2.0), vp_c + Vector3(0, 0, -2.0), h4_r, h4_hh)
+	check(t_min_vp0 < -2.80 and absf(t_min_vp2 - (2.0 - h4_r)) < 0.002 and t_min_vp2 < 0.0,
+		"negative control 4 (vertical face piercing cylinder): still rejects z=0 (%.4f) and z=-2.0 (%.4f)" % [t_min_vp0, t_min_vp2])
 
 
 func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industrial", check_walkways := true) -> void:
@@ -1256,6 +1291,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 	var faction_dreadnoughts := [
 		{"fac": "voidsworn", "tpl": "ascendant", "dims": Vector3(27.00, 5.50, 7.14)},
 		{"fac": "hegemony", "tpl": "h_boss", "dims": Vector3(31.20, 4.49, 12.76)},
+		{"fac": "hegemony", "tpl": "h_boss", "dims": Vector3(34.641, 4.958548, 14.14508), "pivot_center": Vector3(-0.000002, 0.0, 0.0), "tag": "hegemony_XL_H4_11_exact"},
 		{"fac": "corsair", "tpl": "c_boss", "dims": Vector3(26.14, 9.39, 9.80)},
 		{"fac": "chorus", "tpl": "b_boss", "dims": Vector3(28.47, 8.48, 7.20)},
 		{"fac": "deathless", "tpl": "d_boss", "dims": Vector3(28.07, 6.44, 11.08)},
@@ -1337,7 +1373,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 		var fpath := "user://gantry_3648_xl_%s_%d.res" % [code, Time.get_ticks_usec()]
 		check(ResourceSaver.save(mesh, fpath) == OK, "saved XL fixture for %s" % code)
 		probe_manifest["hulls"][code] = {"res": fpath}
-		if code != "V1b_r_23":
+		if code != "V1b_r_23" and not (code in added_codes):
 			added_codes.append(code)
 		added_files.append(fpath)
 		campaign.RUN["fac"] = fac
@@ -1348,7 +1384,11 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 		check(probe.installed and probe.bay_faction() == fac and probe.bay_kit_id() == expected[fac]["kit"],
 			"XL flagship %s (%s) loads into %s bay (%s)" % [code, cls, fac, expected[fac]["kit"]])
 		if probe.installed:
-			_check_bay_swept_clearance_and_corners(probe, "%s_XL_%s" % [fac, code], expected[fac]["kit"] == "industrial")
+			if fd.has("pivot_center"):
+				var pc: Vector3 = fd["pivot_center"]
+				probe._bounds = AABB(pc - probe._bounds.size * 0.5, probe._bounds.size)
+			var bay_tag: String = str(fd.get("tag", "%s_XL_%s" % [fac, code]))
+			_check_bay_swept_clearance_and_corners(probe, bay_tag, expected[fac]["kit"] == "industrial")
 		root.remove_child(probe)
 		probe.free()
 	if saved_asc_fixture != null:
@@ -1438,7 +1478,12 @@ func _check_real_installed_xl_hulls() -> void:
 		C.RUN["fac"] = saved_run_fac
 	if not missing_hulls.is_empty():
 		printerr("FAIL: --real-hulls missing or unloadable XL hulls (%d/6): %s" % [missing_hulls.size(), ", ".join(missing_hulls)])
+	# Flush WorldBakes's deferred root attach (world_bake.gd _attach.call_deferred) before
+	# checking orphan count; genuine leaked nodes remain unparented after a frame.
+	await process_frame
 	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	if orphans_after > orphans_before:
+		root.print_orphan_nodes()
 	check(orphans_after <= orphans_before,
 		"zero orphan nodes leaked in --real-hulls check (before=%d after=%d)" % [orphans_before, orphans_after])
 
