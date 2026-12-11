@@ -837,6 +837,9 @@ function analyzeManifestText(relPath, rawText) {
         rootScalarViolations.push(`${key}=${doc[key]} < ${MIN_CYCLES_SAMPLES} min`);
       }
     }
+    if (typeof doc.pixels === 'number' && Number.isFinite(doc.pixels) && doc.pixels < MIN_SHEET_PX) {
+      rootScalarViolations.push(`pixels=${doc.pixels} < ${MIN_SHEET_PX} min`);
+    }
     if (rootScalarViolations.length > 0) {
       pushUniqueUnit(posixPath, {
         relPath: posixPath,

@@ -18,6 +18,7 @@ class Playback extends "res://scenes/battle/battle.gd":
 
 var failures := 0
 var samples: Array = []
+var expected_by_position := {}
 var attached_arcs := {}
 
 
@@ -35,11 +36,18 @@ func _check(ok: bool, message: String) -> void:
 func _sample(battle: Playback, patch: Dictionary) -> void:
 	var living = battle.world._living
 	battle.gfx.now = living.clock + STEP
+	var pending: Array = patch.pending.duplicate()
 	living._process(STEP)
-	for arc in living._corona_arcs:
-		var ship = arc.ship
-		if ship != null and battle.gfx.ships.get(ship.id) == ship:
-			attached_arcs[ship.id] = int(attached_arcs.get(ship.id, 0)) + 1
+	# Each queued drain appends three arcs in presentation order.
+	var first: int = living._corona_arcs.size() - 3 * pending.size()
+	for tick in pending:
+		var id = expected_by_position.get(tick.pos)
+		_check(id != null and tick.unit_id == id, "queued drain matches the event at its position")
+		var expected_ship = battle.gfx.ships.get(id)
+		for index in range(first, first + 3):
+			if index >= 0 and expected_ship != null and living._corona_arcs[index].ship == expected_ship:
+				attached_arcs[id] = int(attached_arcs.get(id, 0)) + 1
+		first += 3
 	var card := _uniform_flares(patch.mat)
 	var fog := _uniform_flares(patch.fog_mat)
 	_check(card == fog, "storm cards and fog receive the same positions and weights")
@@ -92,6 +100,35 @@ func _has_tail(values: PackedVector4Array, pos: Vector3) -> bool:
 		if Vector3(value.x, value.y, value.z) == pos:
 			return value.w > 0.0
 	return false
+
+
+func _check_retirement(living, patch: Dictionary, ship, pos: Vector3) -> void:
+	var original_root = ship.root
+	for reason in ["dead", "gone", "queued", "freed"]:
+		living._corona_arcs.clear()
+		living._spawn_storm_corona(pos, ship.id)
+		var active: Array = living._corona_arcs.duplicate()
+		_check(active.size() == 3 and active[0].ship == ship, "live corona before " + reason)
+		living._queue_storm_tick(pos, ship.id, PackedVector3Array([patch.points[0]]))
+		if reason in ["dead", "gone"]:
+			ship.set(reason, true)
+		else:
+			ship.root = Node3D.new()
+			if reason == "queued":
+				ship.root.queue_free()
+			else:
+				ship.root.free()
+		living._present_storm_ticks(false)
+		_check(living._corona_arcs.size() == 6, "delayed corona presented after " + reason)
+		for arc in living._corona_arcs.slice(3):
+			_check(arc.ship == null and arc.w0.distance_to(pos) < 3.0, "world-space spawn after " + reason)
+		living._update_storm_corona(false)
+		for arc in active:
+			_check(arc.ship == null, "active corona detaches after " + reason)
+		ship.root = original_root
+		ship.dead = false
+		ship.gone = false
+		patch.flares.clear()
 
 
 func _play(reduced: bool, together: bool) -> void:
@@ -153,6 +190,7 @@ func _play(reduced: bool, together: bool) -> void:
 	battle.gfx._flashes.clear()
 	battle.gfx.flash_cands.clear()
 	samples.clear()
+	expected_by_position.clear()
 	attached_arcs.clear()
 	_check(not large_id.is_empty(), "%s: fixture includes a two-hex ship" % tag)
 	if not large_id.is_empty():
@@ -177,6 +215,7 @@ func _play(reduced: bool, together: bool) -> void:
 		_check(before.has(id) and ship["shp"] == before[id][0] - 10 and ship["hp"] == before[id][1],
 			"%s: the turn drains ten shields and no hull on %s" % [tag, id])
 		positions.append(battle._pos(id))
+		expected_by_position[positions.back()] = id
 	_check(positions.size() == 2, "%s: the real turn emits two shield drains" % tag)
 	if positions.size() == 2:
 		await battle._play_batch({"events": events, "view": api.view()})
@@ -184,9 +223,11 @@ func _play(reduced: bool, together: bool) -> void:
 			_sample(battle, patch)
 		_check_cues(tag, positions, reduced, together)
 		for id in before:
-			_check(attached_arcs.has(id), "%s: storm corona follows drained FX ship %s" % [tag, id])
+			_check(attached_arcs.get(id, 0) == 3, "%s: storm corona follows drained FX ship %s" % [tag, id])
 		var bookings: Array = battle.gfx.flash_area_log
 		_check(bookings.size() == (0 if reduced else 2), "%s: each cue follows the shared flash budget" % tag)
+		if together and not reduced:
+			_check_retirement(living, patch, battle.gfx.ships[large_id], battle._pos(large_id))
 	battle.free()
 
 

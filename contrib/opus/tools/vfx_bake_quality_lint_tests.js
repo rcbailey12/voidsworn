@@ -292,6 +292,7 @@ test('3b. Event with optix-full mode AND explicit CPU device still FAILS', () =>
 for (const [label, fields, expected] of [
   ['samples', { samples: 1 }, /samples=1 </],
   ['tile', { tile: 32 }, /tile=32 </],
+  ['pixels', { mode: undefined, pixels: 256 }, /pixels=256 </],
   ['sibling', { assets: { plume: { mode: 'cpu-smoke' } } }, /assets\.plume.*cpu-smoke/],
 ]) {
   test('3c. Event renderer override cannot hide invalid ' + label, () => {

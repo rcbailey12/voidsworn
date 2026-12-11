@@ -1684,12 +1684,19 @@ func _ensure_storm_corona() -> void:
 	_corona_mmi = mmi
 
 
+func _can_follow_corona_ship(ship) -> bool:
+	if not is_instance_valid(ship) or ship.dead or ship.gone:
+		return false
+	var ship_root = ship.root
+	return is_instance_valid(ship_root) and not ship_root.is_queued_for_deletion()
+
+
 func _spawn_storm_corona(pos: Vector3, unit_id: String, soft := false) -> void:
 	_ensure_storm_corona()
 	var effects = _find_effects()
 	var ships = effects.get("ships") if is_instance_valid(effects) else null
 	var ship = ships.get(unit_id) if ships is Dictionary else null
-	if ship != null and not is_instance_valid(ship.get("root")):
+	if not _can_follow_corona_ship(ship):
 		ship = null
 	var use_surface := ship != null and ship.get("hull") != null and not (ship.hull.sp as PackedVector3Array).is_empty()
 	var xf: Transform3D = ship.xf() if use_surface else Transform3D(Basis.IDENTITY, pos)
@@ -1772,11 +1779,13 @@ func _update_storm_corona(reduced: bool) -> void:
 		var w1: Vector3 = arc["w1"]
 		var wn: Vector3 = arc["wn"]
 		var ship = arc["ship"]
-		if ship != null and is_instance_valid(ship.get("root")):
+		if _can_follow_corona_ship(ship):
 			var xf: Transform3D = ship.xf()
 			w0 = xf * (arc["lp0"] as Vector3)
 			w1 = xf * (arc["lp1"] as Vector3)
 			wn = (xf.basis * (arc["ln"] as Vector3)).normalized()
+		else:
+			arc["ship"] = null
 		var offset := wn * 0.14
 		var p0 := w0 + offset
 		var p1 := w1 + offset
