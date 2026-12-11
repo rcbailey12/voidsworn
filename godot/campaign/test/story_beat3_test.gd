@@ -124,10 +124,11 @@ func legacy_reward_checks(c, ui) -> void:
 	for pair in [["corsair", "rook"], ["chorus", "hunger"]]:
 		for take in [true, false]:
 			choose(c, pair[0], 0)
-			var credits = c.RUN["credits"]; var boons = c.RUN["boons"].size(); var pos = c.RUN["pos"]
+			var purse: String = c.hullKey()
+			var funds = float(c.RUN[purse]); var boons = c.RUN["boons"].size(); var pos = c.RUN["pos"]
 			check(c.RUN["reward"]["rw"]["p"] == pair[1], "offer uses the faction core")
 			c.RUN = c.clone(c.SAVED_RUN); c.act("storyCore"); await settle()
-			check(c.RUN["credits"] == credits and c.z0(c.RUN.get("boonRerolls")) == 0, "core offer has no charge or reroll spent")
+			check(float(c.RUN[purse]) == funds and c.z0(c.RUN.get("boonRerolls")) == 0, "core offer has no charge or reroll spent")
 			var offer = c.clone(c.W["boonOffer"])
 			check(text_of(ui).contains(c.PATRONS[pair[1]]["n"]), "offering core is shown")
 			if take: await shot(str(pair[0]) + "_core_offer")
@@ -135,13 +136,16 @@ func legacy_reward_checks(c, ui) -> void:
 			check(c.W["boonOffer"] == offer, "reload keeps the same offer")
 			c.act("takeBoon", "0") if take else c.act("boonDecline")
 			check(c.RUN["boons"].size() == boons + (1 if take else 0), "take adds one protocol")
-			check(c.RUN["credits"] == credits + (0 if take else 60), "decline pays 60 credits")
+			check(float(c.RUN[purse]) == funds + (0 if take else 60), "decline pays 60 " + c.hullWord())
+			if pair[0] == "chorus": check(float(c.RUN["credits"]) == 0.0, "chorus decline pays 0 credits")
 			check(c.RUN["reward"] == null and c.RUN["pos"] == pos, "story offer returns without completing a map node")
 			c.RUN = c.clone(c.SAVED_RUN); check(c.RUN["reward"] == null, "resolved offer stays resolved")
 		choose(c, pair[0], 0)
 		c.RUN["boons"] = c.BOONS.keys().map(func(id): return {"id": id, "r": 0})
-		var credits = c.RUN["credits"]; c.act("storyCore")
-		check(c.RUN["credits"] == credits + 60 and c.RUN["reward"] == null and not c.resumeReward(), "exhausted pool pays once")
+		var purse2: String = c.hullKey()
+		var funds2 = float(c.RUN[purse2]); c.act("storyCore")
+		check(float(c.RUN[purse2]) == funds2 + 60 and c.RUN["reward"] == null and not c.resumeReward(), "exhausted pool pays once")
+		if pair[0] == "chorus": check(float(c.RUN["credits"]) == 0.0, "chorus exhausted pool pays 0 credits")
 	for extra in [{"kind": "battle"}, {"kind": "elite"}, {"kind": "boss"}, {"kind": "elite", "eventRelic": true}, {"kind": "battle", "nemesis": {"fac": "hegemony", "name": "Test", "title": "Admiral", "traits": [], "weak": [], "revealed": [], "adapt": []}}]:
 		choose(c, "voidsworn", 0); real_battle(c, api, extra)
 		check(c.B["cfg"]["storyMods"]["power"] and c.RUN["storyNext"] == null, "any battle kind consumes the reward")

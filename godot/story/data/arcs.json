@@ -100,7 +100,7 @@
       "hull": "#2b2f3a",
       "trim": "#e8e4f0",
       "glow": "#c9b8ff",
-      "pattern": "Smoked crystal with pearlescent bevels, pale violet optical vanes, and ancestor lineages etched along the forward spine."
+      "pattern": "Opaque bone-pearl armor inlaid with glowing violet stained-glass mosaic, delicate optical vanes, and ancestor lineages etched along the forward spine."
     },
     "unlock_variant": "i_carrier_a",
     "unlock_name": "Ringing aperture"
@@ -110,7 +110,7 @@
     "medal": {
       "id": "arc_deathless",
       "n": "Noon Remembered",
-      "d": "Bring the remaining cores home to Ardent's rim to finish Eclipse's story.",
+      "d": "Bring the remaining cores home to Ardent's rim to finish the Eclipse story.",
       "glyph": "N",
       "col": "#ffe7a0"
     },
@@ -121,7 +121,7 @@
       "hull": "#1a1622",
       "trim": "#e8c870",
       "glow": "#ffe7a0",
-      "pattern": "Violet-black sunshade plates inlaid with pale gold, shifting the corona glow from cold violet to remembered sunlight."
+      "pattern": "Satin violet-obsidian sunshade plates inlaid with warm white-gold, shifting the corona glow from cold violet-white to remembered sunlight."
     },
     "unlock_variant": "d_jackal_h",
     "unlock_name": "Archive guard frame"

@@ -14,9 +14,11 @@ Usage:
   blender -b --python-exit-code 1 -P tools/blender/kits/chorus/satin_rollout_selftest.py
 """
 
+import json
 import math
 import os
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +40,7 @@ import sheet_hull as SH  # noqa: E402
 import surface_rule  # noqa: E402
 from chorus import armour_variants as AV  # noqa: E402
 from chorus import parts as HP  # noqa: E402
+from chorus import plates as PL  # noqa: E402
 from chorus import stack as S  # noqa: E402
 
 fails = 0
@@ -159,6 +162,23 @@ def check_scute_math():
     d_d, d_r, d_dm, _ = AV.dorsal_crown_scutes(1.35, math.pi * 0.5)
     check(d_d > 0.04 and d_dm > 0.50,
           f'dorsal_crown_scutes active on sunlit B21_11/B22_11 dorsal crown (depth={d_d:.4f}, damp={d_dm:.2f})')
+
+    # Issue 3551 (Ryan Dec 10): carapace-plate-rhythm dorsal spine layout yields consistent centered
+    # stations (zero sideways lean, smooth bow-to-peak-to-stern height graduation) for C10, C11 and C12.
+    for tag, aft_x, bow_x, xf, xa, pk_h, md in (
+        ('C10', -10.15, 11.75, 9.0, -7.6, 1.45, 'fleet'),
+        ('C11', -5.25, 5.70, 4.9, -2.1, 1.24, 'dorsal'),
+        ('C12', -1.80, 2.35, 1.60, -1.30, 0.46, 'fleet'),
+    ):
+        rows = list(PL.carapace_spine_layout(aft_x, bow_x, xf, xa, pk_h, mode=md))
+        xs_s = [r[0] for r in rows]
+        hs_s = [r[2] for r in rows]
+        leans_s = [abs(r[5]) for r in rows]
+        angs_s = [abs(r[1] - math.pi / 2) for r in rows]
+        mono_x = all(a > b for a, b in zip(xs_s, xs_s[1:]))
+        check(len(rows) >= 5 and mono_x and max(leans_s) == 0.0 and max(angs_s) < 1e-6
+              and max(hs_s) <= pk_h + 1e-6 and min(hs_s) >= pk_h * 0.25,
+              f'carapace_spine_layout {tag}: {len(rows)} centered plate-aligned spikes (h={min(hs_s):.2f}..{max(hs_s):.2f}, zero lean)')
 
 
 def _ancestors(socket):
@@ -449,6 +469,738 @@ def check_reserve_pod_vents(ship_name, fids):
           f'{ship_name}: all {len(fids)} reserve-pod collars zero-leak ({perim_rays} perimeter rays across {len(perim_radii)} rings, max_depth={max_perim_depth:.2f}*r_bore; leaks={leaked[:3]})')
 
 
+def _seam_x_at_y(path, y):
+    pts = sorted(path, key=lambda p: p[1])
+    if y <= pts[0][1]:
+        return pts[0][0]
+    if y >= pts[-1][1]:
+        return pts[-1][0]
+    for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+        if ya <= y <= yb and yb > ya:
+            return xa + (xb - xa) * (y - ya) / (yb - ya)
+    return pts[0][0]
+
+
+def _seg2d_intersect(a0, a1, b0, b1, eps=1e-12):
+    """Exact 2D XY segment-segment intersection test (handles proper and boundary/collinear touches)."""
+    ax0, ay0 = a0[0], a0[1]
+    ax1, ay1 = a1[0], a1[1]
+    bx0, by0 = b0[0], b0[1]
+    bx1, by1 = b1[0], b1[1]
+    if max(ax0, ax1) < min(bx0, bx1) - eps or max(bx0, bx1) < min(ax0, ax1) - eps:
+        return False
+    if max(ay0, ay1) < min(by0, by1) - eps or max(by0, by1) < min(ay0, ay1) - eps:
+        return False
+
+    def cross(ox, oy, px, py, qx, qy):
+        return (px - ox) * (qy - oy) - (py - oy) * (qx - ox)
+
+    d1 = cross(bx0, by0, bx1, by1, ax0, ay0)
+    d2 = cross(bx0, by0, bx1, by1, ax1, ay1)
+    d3 = cross(ax0, ay0, ax1, ay1, bx0, by0)
+    d4 = cross(ax0, ay0, ax1, ay1, bx1, by1)
+    if ((d1 > eps and d2 < -eps) or (d1 < -eps and d2 > eps)) and ((d3 > eps and d4 < -eps) or (d3 < -eps and d4 > eps)):
+        return True
+
+    def on_seg(px, py, qx, qy, rx, ry):
+        return (min(px, rx) - eps <= qx <= max(px, rx) + eps
+                and min(py, ry) - eps <= qy <= max(py, ry) + eps)
+
+    if abs(d1) <= eps and on_seg(bx0, by0, ax0, ay0, bx1, by1):
+        return True
+    if abs(d2) <= eps and on_seg(bx0, by0, ax1, ay1, bx1, by1):
+        return True
+    if abs(d3) <= eps and on_seg(ax0, ay0, bx0, by0, ax1, ay1):
+        return True
+    if abs(d4) <= eps and on_seg(ax0, ay0, bx1, ay1, ax1, ay1):
+        return True
+    return False
+
+
+def _pt_in_tri2d(pt, t0, t1, t2, eps=1e-12):
+    px, py = pt[0], pt[1]
+
+    def sign(a, b):
+        return (px - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (py - b[1])
+
+    s1 = sign(t0, t1)
+    s2 = sign(t1, t2)
+    s3 = sign(t2, t0)
+    has_neg = (s1 < -eps) or (s2 < -eps) or (s3 < -eps)
+    has_pos = (s1 > eps) or (s2 > eps) or (s3 > eps)
+    return not (has_neg and has_pos)
+
+
+def _validate_welded_spines_topology(bm, sids):
+    """Verify welded blade edges are manifold, welded to non-spine hull faces, and connected to the hull."""
+    bm.verts.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    n_verts = len(bm.verts)
+    spine_nm = sum(1 for e in bm.edges
+                   if not e.is_manifold and (sids[e.verts[0].index] > 0 or sids[e.verts[1].index] > 0))
+    # Connected components across the whole mesh; find the main non-spine hull component.
+    comp_id = [-1] * n_verts
+    comp_hull_counts = {}
+    cid = 0
+    for i in range(n_verts):
+        if comp_id[i] != -1:
+            continue
+        stack = [i]
+        comp_id[i] = cid
+        hull_cnt = 0
+        while stack:
+            u = stack.pop()
+            if sids[u] == 0:
+                hull_cnt += 1
+            for e in bm.verts[u].link_edges:
+                o = e.other_vert(bm.verts[u]).index
+                if comp_id[o] == -1:
+                    comp_id[o] = cid
+                    stack.append(o)
+        comp_hull_counts[cid] = hull_cnt
+        cid += 1
+    main_hull_comp = max(comp_hull_counts, key=lambda k: comp_hull_counts[k]) if comp_hull_counts else -1
+
+    bids = sorted(int(b) for b in set(sids) if b > 0)
+    detached_blades = []
+    missing_seam_blades = []
+    for bid in bids:
+        b_verts = [i for i in range(n_verts) if sids[i] == bid]
+        if not b_verts or any(comp_id[i] != main_hull_comp for i in b_verts):
+            detached_blades.append(bid)
+        seam_edges = 0
+        for e in bm.edges:
+            if len(e.link_faces) != 2:
+                continue
+            f0, f1 = e.link_faces[0], e.link_faces[1]
+            f0_blade = all(sids[v.index] == bid for v in f0.verts)
+            f1_blade = all(sids[v.index] == bid for v in f1.verts)
+            f0_hull = any(sids[v.index] == 0 for v in f0.verts)
+            f1_hull = any(sids[v.index] == 0 for v in f1.verts)
+            if (f0_blade and f1_hull) or (f1_blade and f0_hull):
+                seam_edges += 1
+        if seam_edges < 3:
+            missing_seam_blades.append((bid, seam_edges))
+    return spine_nm, detached_blades, missing_seam_blades
+
+
+def _find_seam_crossings(wpts, polys, sids, t_lines, t_paths):
+    """Test every spine triangle against straight t_lines and exact 2D XY segment intersections of t_paths."""
+    plane_hits = 0
+    edge_hits = 0
+    vert_in_tri_hits = 0
+    poly_segs = []
+    for tp in t_paths:
+        if not tp:
+            poly_segs.append(((), ()))
+            continue
+        pts = sorted([(float(p[0]), float(p[1])) for p in tp], key=lambda p: p[1])
+        # Extend first and last endpoints in Y (matching plumbing.path_x convention).
+        ext = [(pts[0][0], pts[0][1] - 1e4)] + pts + [(pts[-1][0], pts[-1][1] + 1e4)]
+        segs = list(zip(ext, ext[1:]))
+        poly_segs.append((pts, segs))
+
+    for vs in polys:
+        if not any(sids[v] > 0 for v in vs):
+            continue
+        # Triangulate polygon fan in index order so every quad/tri edge and diagonal is covered.
+        tris = [(vs[0], vs[k], vs[k + 1]) for k in range(1, len(vs) - 1)]
+        for t0, t1, t2 in tris:
+            p0, p1, p2 = wpts[t0], wpts[t1], wpts[t2]
+            xs = (p0[0], p1[0], p2[0])
+            for tl in t_lines:
+                if min(xs) <= tl <= max(xs):
+                    plane_hits += 1
+            tri_edges = ((p0, p1), (p1, p2), (p2, p0))
+            for pts_p, segs_p in poly_segs:
+                if not segs_p:
+                    continue
+                hit_e = False
+                for ea, eb in tri_edges:
+                    for sa, sb in segs_p:
+                        if _seg2d_intersect(ea, eb, sa, sb):
+                            edge_hits += 1
+                            hit_e = True
+                            break
+                    if hit_e:
+                        break
+                for q in pts_p:
+                    if _pt_in_tri2d(q, p0, p1, p2):
+                        vert_in_tri_hits += 1
+                        break
+    return plane_hits, edge_hits, vert_in_tri_hits
+
+
+_ZERO_Q = Fraction(0)
+_ZERO3_Q = (_ZERO_Q, _ZERO_Q, _ZERO_Q)
+
+
+def _sub_q(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _cross_q(a, b):
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def _dot_q(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _orient2d_q(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _coplanar_overlap_exact_q(va, vb, na):
+    """Exact rational 2D coplanar triangle-triangle positive-area overlap via Sutherland-Hodgman clipping.
+
+    Projects losslessly onto the dominant coordinate plane (dropping the axis with max |na[k]|),
+    orients both triangles CCW, clips triangle A against all 3 edges of triangle B in exact
+    Fraction arithmetic, and returns True iff the clipped polygon has strictly positive area.
+    """
+    ax0, ax1, ax2 = abs(na[0]), abs(na[1]), abs(na[2])
+    if ax0 >= ax1 and ax0 >= ax2:
+        ix, iy = 1, 2
+    elif ax1 >= ax2:
+        ix, iy = 0, 2
+    else:
+        ix, iy = 0, 1
+    pa2 = [(p[ix], p[iy]) for p in va]
+    pb2 = [(p[ix], p[iy]) for p in vb]
+    if _orient2d_q(pa2[0], pa2[1], pa2[2]) < 0:
+        pa2[1], pa2[2] = pa2[2], pa2[1]
+    if _orient2d_q(pb2[0], pb2[1], pb2[2]) < 0:
+        pb2[1], pb2[2] = pb2[2], pb2[1]
+    poly = pa2
+    for e0, e1 in ((pb2[0], pb2[1]), (pb2[1], pb2[2]), (pb2[2], pb2[0])):
+        if not poly:
+            return False
+        out = []
+        prev = poly[-1]
+        prev_s = _orient2d_q(e0, e1, prev)
+        prev_in = prev_s >= 0
+        for cur in poly:
+            cur_s = _orient2d_q(e0, e1, cur)
+            cur_in = cur_s >= 0
+            if cur_in:
+                if not prev_in:
+                    t = prev_s / (prev_s - cur_s)
+                    pt = (prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1]))
+                    if not out or out[-1] != pt:
+                        out.append(pt)
+                if not out or out[-1] != cur:
+                    out.append(cur)
+            elif prev_in:
+                t = prev_s / (prev_s - cur_s)
+                pt = (prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1]))
+                if not out or out[-1] != pt:
+                    out.append(pt)
+            prev, prev_s, prev_in = cur, cur_s, cur_in
+        poly = out
+    n = len(poly)
+    if n < 3:
+        return False
+    area2 = _ZERO_Q
+    for i in range(n):
+        p0 = poly[i]
+        p1 = poly[(i + 1) % n]
+        area2 += p0[0] * p1[1] - p1[0] * p0[1]
+    return area2 > 0
+
+
+def _tri_plane_interval_q(verts, orients, line_dir):
+    """Exact 1D projection interval [t_min, t_max] of a non-coplanar triangle's intersection with another plane."""
+    ts = []
+    for k in range(3):
+        if orients[k] == 0:
+            ts.append(_dot_q(line_dir, verts[k]))
+    for i, j in ((0, 1), (1, 2), (2, 0)):
+        oi, oj = orients[i], orients[j]
+        if (oi > 0 and oj < 0) or (oi < 0 and oj > 0):
+            vi, vj = verts[i], verts[j]
+            t = oi / (oi - oj)
+            pt = (
+                vi[0] + t * (vj[0] - vi[0]),
+                vi[1] + t * (vj[1] - vi[1]),
+                vi[2] + t * (vj[2] - vi[2]),
+            )
+            ts.append(_dot_q(line_dir, pt))
+    return min(ts), max(ts)
+
+
+def _tris_intersect_exact_q(vi_a, vi_b, na, nb, vco_q):
+    """100% mathematically exact rational (Fraction) 3D triangle-triangle intersection test.
+
+    Zero floating-point tolerances or epsilons:
+    - Exact orient3d signs determine strict 3D separation and exact coplanarity.
+    - Coplanar pairs (0, 1, or 2 shared vertices) run exact Fraction Sutherland-Hodgman 2D
+      clipping and return True iff the clipped intersection area2 > 0.
+    - Non-coplanar 2-shared-vertex pairs meet strictly along their legal shared edge -> False.
+    - Non-coplanar 1-shared-vertex pairs intersect beyond shared vertex vc iff both triangles'
+      exact intersection rays with the opposite plane extend along the same direction from vc.
+    - Non-coplanar 0-shared-vertex pairs intersect iff their exact 1D intervals along the
+      intersection line L = plane(A) ^ plane(B) overlap.
+    """
+    if na == _ZERO3_Q or nb == _ZERO3_Q:
+        return False
+    shared = [i for i in vi_a if i in vi_b]
+    n_sh = len(shared)
+    if n_sh >= 3:
+        return True
+    va = (vco_q[vi_a[0]], vco_q[vi_a[1]], vco_q[vi_a[2]])
+    vb = (vco_q[vi_b[0]], vco_q[vi_b[1]], vco_q[vi_b[2]])
+    a0, b0 = va[0], vb[0]
+
+    if n_sh == 2:
+        e0_i, e1_i = shared[0], shared[1]
+        pb = vco_q[next(i for i in vi_b if i != e0_i and i != e1_i)]
+        if _dot_q(na, _sub_q(pb, a0)) != 0:
+            # Non-coplanar triangles sharing an edge meet strictly along that legal shared edge.
+            return False
+        return _coplanar_overlap_exact_q(va, vb, na)
+
+    if n_sh == 1:
+        sh_i = shared[0]
+        vc = vco_q[sh_i]
+        a1, a2 = [vco_q[i] for i in vi_a if i != sh_i]
+        b1, b2 = [vco_q[i] for i in vi_b if i != sh_i]
+        sb1 = _dot_q(na, _sub_q(b1, vc))
+        sb2 = _dot_q(na, _sub_q(b2, vc))
+        if (sb1 > 0 and sb2 > 0) or (sb1 < 0 and sb2 < 0):
+            return False
+        if sb1 == 0 and sb2 == 0:
+            return _coplanar_overlap_exact_q(va, vb, na)
+        sa1 = _dot_q(nb, _sub_q(a1, vc))
+        sa2 = _dot_q(nb, _sub_q(a2, vc))
+        if (sa1 > 0 and sa2 > 0) or (sa1 < 0 and sa2 < 0):
+            return False
+        if sb1 == 0:
+            pb_hit = b1
+        elif sb2 == 0:
+            pb_hit = b2
+        else:
+            tb = sb1 / (sb1 - sb2)
+            pb_hit = (
+                b1[0] + tb * (b2[0] - b1[0]),
+                b1[1] + tb * (b2[1] - b1[1]),
+                b1[2] + tb * (b2[2] - b1[2]),
+            )
+        if sa1 == 0:
+            pa_hit = a1
+        elif sa2 == 0:
+            pa_hit = a2
+        else:
+            ta = sa1 / (sa1 - sa2)
+            pa_hit = (
+                a1[0] + ta * (a2[0] - a1[0]),
+                a1[1] + ta * (a2[1] - a1[1]),
+                a1[2] + ta * (a2[2] - a1[2]),
+            )
+        return _dot_q(_sub_q(pa_hit, vc), _sub_q(pb_hit, vc)) > 0
+
+    # n_sh == 0
+    sb = (
+        _dot_q(na, _sub_q(vb[0], a0)),
+        _dot_q(na, _sub_q(vb[1], a0)),
+        _dot_q(na, _sub_q(vb[2], a0)),
+    )
+    if (sb[0] > 0 and sb[1] > 0 and sb[2] > 0) or (sb[0] < 0 and sb[1] < 0 and sb[2] < 0):
+        return False
+    if sb[0] == 0 and sb[1] == 0 and sb[2] == 0:
+        return _coplanar_overlap_exact_q(va, vb, na)
+    sa = (
+        _dot_q(nb, _sub_q(va[0], b0)),
+        _dot_q(nb, _sub_q(va[1], b0)),
+        _dot_q(nb, _sub_q(va[2], b0)),
+    )
+    if (sa[0] > 0 and sa[1] > 0 and sa[2] > 0) or (sa[0] < 0 and sa[1] < 0 and sa[2] < 0):
+        return False
+    line_dir = _cross_q(na, nb)
+    ta_min, ta_max = _tri_plane_interval_q(va, sa, line_dir)
+    tb_min, tb_max = _tri_plane_interval_q(vb, sb, line_dir)
+    return ta_min <= tb_max and tb_min <= ta_max
+
+
+def _count_blade_self_intersections_bmesh(bm):
+    """Count exact triangle self-intersections involving any dorsal_spine_id > 0 vertex.
+
+    Requires the dorsal_spine_id vertex layer with nonzero blade IDs (raises ValueError if missing).
+    Combines BVHTree.overlap, explicit shared-vertex adjacency over blade faces, and a per-blade AABB
+    sweep against all mesh faces, then evaluates every candidate pair with 100% exact Fraction
+    rational geometry (zero tolerances or epsilons).
+    """
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    sid_l = bm.verts.layers.int.get('dorsal_spine_id')
+    if sid_l is None:
+        raise ValueError('missing dorsal_spine_id vertex layer for blade self-intersection check')
+    v_sid = np.array([v[sid_l] for v in bm.verts], dtype=np.int32)
+    if not np.any(v_sid > 0):
+        raise ValueError('dorsal_spine_id layer has 0 blade vertices')
+    vco = [(float(v.co.x), float(v.co.y), float(v.co.z)) for v in bm.verts]
+    vco_np = np.array(vco, dtype=np.float64)
+    fvi = [tuple(v.index for v in f.verts) for f in bm.faces]
+    fvi_np = np.array(fvi, dtype=np.int32)
+    f_sid = v_sid[fvi_np].max(axis=1)
+
+    candidates = set()
+    bvh = BVHTree.FromBMesh(bm)
+    for a, b in bvh.overlap(bvh):
+        if a == b:
+            continue
+        lo, hi = (a, b) if a < b else (b, a)
+        if f_sid[lo] > 0 or f_sid[hi] > 0:
+            candidates.add((lo, hi))
+
+    # Explicit shared-vertex adjacency pass for every vertex incident to a blade face.
+    seen_verts = set()
+    for fi in np.flatnonzero(f_sid > 0):
+        for v in bm.faces[int(fi)].verts:
+            if v in seen_verts:
+                continue
+            seen_verts.add(v)
+            lfaces = list(v.link_faces)
+            nf = len(lfaces)
+            for i in range(nf):
+                ai = lfaces[i].index
+                for j in range(i + 1, nf):
+                    bi = lfaces[j].index
+                    if f_sid[ai] > 0 or f_sid[bi] > 0:
+                        candidates.add((ai, bi) if ai < bi else (bi, ai))
+
+    # Explicit AABB overlap sweep per blade ID against all mesh faces (catches 0/1/2-shared coplanar pairs).
+    tri_pts = vco_np[fvi_np]
+    fmin = tri_pts.min(axis=1)
+    fmax = tri_pts.max(axis=1)
+    pad = 1e-6
+    for bid in sorted(int(x) for x in set(f_sid.tolist()) if x > 0):
+        b_idx = np.flatnonzero(f_sid == bid)
+        box_min = fmin[b_idx].min(axis=0) - pad
+        box_max = fmax[b_idx].max(axis=0) + pad
+        near_idx = np.flatnonzero(np.all((fmin <= box_max) & (fmax >= box_min), axis=1))
+        if near_idx.size <= 1:
+            continue
+        nmin = fmin[near_idx] - pad
+        nmax = fmax[near_idx] + pad
+        for start in range(0, b_idx.size, 256):
+            chunk = b_idx[start:start + 256]
+            ov = np.all((fmin[chunk, None, :] <= nmax[None, :, :]) & (fmax[chunk, None, :] >= nmin[None, :, :]), axis=2)
+            rows, cols = np.nonzero(ov)
+            for r, c in zip(rows.tolist(), cols.tolist()):
+                ai = int(chunk[r])
+                bi = int(near_idx[c])
+                if ai != bi:
+                    candidates.add((ai, bi) if ai < bi else (bi, ai))
+
+    if not candidates:
+        return 0
+    used_fi = {fi for pair in candidates for fi in pair}
+    used_vi = {vi for fi in used_fi for vi in fvi[fi]}
+    vco_q = {vi: (Fraction(vco[vi][0]), Fraction(vco[vi][1]), Fraction(vco[vi][2])) for vi in used_vi}
+    fna_q = {}
+    for fi in used_fi:
+        p0, p1, p2 = vco_q[fvi[fi][0]], vco_q[fvi[fi][1]], vco_q[fvi[fi][2]]
+        fna_q[fi] = _cross_q(_sub_q(p1, p0), _sub_q(p2, p0))
+
+    hits = 0
+    for a, b in candidates:
+        if _tris_intersect_exact_q(fvi[a], fvi[b], fna_q[a], fna_q[b], vco_q):
+            hits += 1
+    return hits
+
+
+def _count_blade_self_intersections(body, evaluated=False):
+    """Count triangle self-intersections involving any dorsal_spine_id > 0 vertex on base or evaluated liner mesh."""
+    ev = None
+    if evaluated:
+        has_solidify = any(m.type == 'SOLIDIFY' and m.show_viewport for m in body.modifiers)
+        if not has_solidify:
+            raise ValueError(f'{body.name}: missing active SOLIDIFY liner modifier for evaluated check')
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = body.evaluated_get(dg)
+        me = ev.to_mesh()
+        if len(me.polygons) <= len(body.data.polygons):
+            ev.to_mesh_clear()
+            raise ValueError(f'{body.name}: evaluated SOLIDIFY mesh did not expand hull liner faces')
+    else:
+        me = body.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    try:
+        return _count_blade_self_intersections_bmesh(bm)
+    finally:
+        bm.free()
+        if ev is not None:
+            ev.to_mesh_clear()
+
+
+def check_spine_selftest_negative_fixtures():
+    """Prove the welded-topology, 2D bent-seam, and BVH self-intersection checks reject broken fixtures (issue 3551)."""
+    # Negative fixture 1: individually manifold disconnected closed blade island must be rejected.
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=2.0)
+    hull_n = len(bm.verts)
+    ret = bmesh.ops.create_cube(bm, size=0.4)
+    for v in ret['verts']:
+        v.co.z += 2.0
+    sids = np.zeros(len(bm.verts), dtype=np.int32)
+    sids[hull_n:] = 1
+    nm, detached, missing_seam = _validate_welded_spines_topology(bm, sids)
+    bm.free()
+    check(nm == 0 and detached == [1] and len(missing_seam) == 1,
+          f'negative fixture 1 (disconnected closed blade island): rejected despite manifold (nm={nm}, detached={detached}, missing_seam={missing_seam})')
+
+    # Negative fixture 2: triangle with all vertices on the SAME side of C12 bent B-1 path whose edge
+    # crosses the bend twice must be caught by 2D XY segment-segment intersection.
+    c12_b1 = [(1.0, 3.0), (1.0, 1.15), (0.7, 0.6), (0.98, 0.1), (0.72, -0.45), (0.95, -1.1), (0.95, -3.0)]
+    wpts = np.array([[0.85, 0.55, 0.0], [0.85, -0.35, 0.0], [1.05, 0.10, 0.0]], dtype=np.float64)
+    vert_sides = {1 if p[0] > _seam_x_at_y(c12_b1, p[1]) else -1 for p in wpts}
+    _, edge_hits, vit_hits = _find_seam_crossings(wpts, [(0, 1, 2)], np.array([1, 1, 1], dtype=np.int32), [], [c12_b1])
+    check(vert_sides == {1} and edge_hits > 0 and vit_hits > 0,
+          f'negative fixture 2 (same-side double-crossing of bent C12 B-1 path): caught (vert_sides={vert_sides}, edge_hits={edge_hits}, vert_in_tri={vit_hits})')
+
+    # Negative fixture 3: two triangles sharing 1 vertex and crossing transversely along a segment must fail.
+    bm3 = bmesh.new()
+    sid3 = bm3.verts.layers.int.new('dorsal_spine_id')
+    v0 = bm3.verts.new((0.0, 0.0, 0.0))
+    va1 = bm3.verts.new((1.0, 0.0, 0.0))
+    va2 = bm3.verts.new((0.0, 1.0, 0.0))
+    vb1 = bm3.verts.new((0.6, 0.2, -0.5))
+    vb2 = bm3.verts.new((0.2, 0.6, 0.5))
+    bm3.faces.new((v0, va1, va2))
+    bm3.faces.new((v0, vb1, vb2))
+    for v in bm3.verts:
+        v[sid3] = 1
+    hits3 = _count_blade_self_intersections_bmesh(bm3)
+    bm3.free()
+    check(hits3 >= 1,
+          f'negative fixture 3 (1-shared-vertex transverse segment crossing): caught (hits={hits3})')
+
+    # Negative fixture 4: missing dorsal_spine_id layer must fail loudly instead of silently returning 0.
+    bm4 = bmesh.new()
+    v0 = bm4.verts.new((0.0, 0.0, 0.0))
+    va1 = bm4.verts.new((1.0, 0.0, 0.0))
+    va2 = bm4.verts.new((0.0, 1.0, 0.0))
+    vb0 = bm4.verts.new((0.3, 0.3, -0.5))
+    vb1 = bm4.verts.new((0.3, 0.3, 0.5))
+    vb2 = bm4.verts.new((0.9, 0.9, 0.0))
+    bm4.faces.new((v0, va1, va2))
+    bm4.faces.new((vb0, vb1, vb2))
+    missing_failed = False
+    try:
+        _count_blade_self_intersections_bmesh(bm4)
+    except ValueError as err:
+        missing_failed = 'dorsal_spine_id' in str(err)
+    finally:
+        bm4.free()
+    check(missing_failed,
+          'negative fixture 4 (missing dorsal_spine_id layer): failed loudly with ValueError instead of returning 0')
+
+    # Negative fixture 5: 1-shared-vertex coplanar narrow wedge (V=(0,0,0), A1=(1,0,0), A2=(0,1,0))
+    # vs (V, (10,1,0), (10,2,0)) must be caught via adjacency pass + exact Sutherland-Hodgman area.
+    bm5 = bmesh.new()
+    sid5 = bm5.verts.layers.int.new('dorsal_spine_id')
+    v0 = bm5.verts.new((0.0, 0.0, 0.0))
+    va1 = bm5.verts.new((1.0, 0.0, 0.0))
+    va2 = bm5.verts.new((0.0, 1.0, 0.0))
+    vb1 = bm5.verts.new((10.0, 1.0, 0.0))
+    vb2 = bm5.verts.new((10.0, 2.0, 0.0))
+    bm5.faces.new((v0, va1, va2))
+    bm5.faces.new((v0, vb1, vb2))
+    for v in bm5.verts:
+        v[sid5] = 1
+    hits5 = _count_blade_self_intersections_bmesh(bm5)
+    bm5.free()
+    check(hits5 >= 1,
+          f'negative fixture 5 (1-shared-vertex coplanar narrow wedge): caught (hits={hits5})')
+
+    # Negative fixture 6: 2-shared-vertex coplanar same-side fold (V, A1, (0.25,0.25,0)) must fail.
+    bm6 = bmesh.new()
+    sid6 = bm6.verts.layers.int.new('dorsal_spine_id')
+    v0 = bm6.verts.new((0.0, 0.0, 0.0))
+    va1 = bm6.verts.new((1.0, 0.0, 0.0))
+    va2 = bm6.verts.new((0.0, 1.0, 0.0))
+    vb2 = bm6.verts.new((0.25, 0.25, 0.0))
+    bm6.faces.new((v0, va1, va2))
+    bm6.faces.new((v0, va1, vb2))
+    for v in bm6.verts:
+        v[sid6] = 1
+    hits6 = _count_blade_self_intersections_bmesh(bm6)
+    bm6.free()
+    check(hits6 >= 1,
+          f'negative fixture 6 (2-shared-vertex coplanar same-side fold): caught (hits={hits6})')
+
+    # Negative fixture 7: 0-shared-vertex coplanar overlap (omitted by Blender 4.5.14 BVHTree.overlap)
+    # must be caught by the AABB sweep + exact Sutherland-Hodgman area check.
+    bm7 = bmesh.new()
+    sid7 = bm7.verts.layers.int.new('dorsal_spine_id')
+    v0 = bm7.verts.new((0.0, 0.0, 0.0))
+    va1 = bm7.verts.new((1.0, 0.0, 0.0))
+    va2 = bm7.verts.new((0.0, 1.0, 0.0))
+    vb0 = bm7.verts.new((0.1, 0.1, 0.0))
+    vb1 = bm7.verts.new((1.1, 0.1, 0.0))
+    vb2 = bm7.verts.new((0.1, 1.1, 0.0))
+    bm7.faces.new((v0, va1, va2))
+    bm7.faces.new((vb0, vb1, vb2))
+    for v in bm7.verts:
+        v[sid7] = 1
+    hits7 = _count_blade_self_intersections_bmesh(bm7)
+    bm7.free()
+    check(hits7 >= 1,
+          f'negative fixture 7 (0-shared-vertex coplanar overlap): caught (hits={hits7})')
+
+    # Negative fixture 8: thin coplanar shared-edge same-side fold ((0,0,0)-(1e-7,0,0) with tips
+    # (1,1,0) and (-1,1,0)) must be caught by the exact signed cross-product same-side test.
+    bm8f = bmesh.new()
+    sid8f = bm8f.verts.layers.int.new('dorsal_spine_id')
+    e0 = bm8f.verts.new((0.0, 0.0, 0.0))
+    e1 = bm8f.verts.new((1e-7, 0.0, 0.0))
+    pa = bm8f.verts.new((1.0, 1.0, 0.0))
+    pb = bm8f.verts.new((-1.0, 1.0, 0.0))
+    bm8f.faces.new((e0, e1, pa))
+    bm8f.faces.new((e0, e1, pb))
+    for v in bm8f.verts:
+        v[sid8f] = 1
+    hits8f = _count_blade_self_intersections_bmesh(bm8f)
+    bm8f.free()
+    check(hits8f == 1,
+          f'negative fixture 8 (thin coplanar shared-edge same-side fold): caught (hits={hits8f})')
+
+    # Positive control 1: clean shared-edge coplanar neighbor (V, A1, (0,-1,0)) must report 0 hits.
+    bm8 = bmesh.new()
+    sid8 = bm8.verts.layers.int.new('dorsal_spine_id')
+    v0 = bm8.verts.new((0.0, 0.0, 0.0))
+    va1 = bm8.verts.new((1.0, 0.0, 0.0))
+    va2 = bm8.verts.new((0.0, 1.0, 0.0))
+    vb2 = bm8.verts.new((0.0, -1.0, 0.0))
+    bm8.faces.new((v0, va1, va2))
+    bm8.faces.new((v0, vb2, va1))
+    for v in bm8.verts:
+        v[sid8] = 1
+    hits8 = _count_blade_self_intersections_bmesh(bm8)
+    bm8.free()
+    check(hits8 == 0,
+          f'positive control 1 (clean shared-edge coplanar neighbor): 0 false positives (hits={hits8})')
+
+    # Positive control Case A: clean tilted shared edge ((0,0,0)-(1,0,0) with tips (0,1,0) and (5,1,5e-6))
+    # meets strictly along the legal shared edge and must report 0 hits.
+    bma = bmesh.new()
+    sida = bma.verts.layers.int.new('dorsal_spine_id')
+    v0 = bma.verts.new((0.0, 0.0, 0.0))
+    va1 = bma.verts.new((1.0, 0.0, 0.0))
+    va2 = bma.verts.new((0.0, 1.0, 0.0))
+    vb2 = bma.verts.new((5.0, 1.0, 5e-6))
+    bma.faces.new((v0, va1, va2))
+    bma.faces.new((v0, va1, vb2))
+    for v in bma.verts:
+        v[sida] = 1
+    hits_a = _count_blade_self_intersections_bmesh(bma)
+    bma.free()
+    check(hits_a == 0,
+          f'positive control Case A (clean tilted shared edge, dz=5e-6): 0 false positives (hits={hits_a})')
+
+    # Positive control Case B: clean parallel separated unit triangles (dz=5e-7) must report 0 hits.
+    bmb = bmesh.new()
+    sidb = bmb.verts.layers.int.new('dorsal_spine_id')
+    va0 = bmb.verts.new((0.0, 0.0, 0.0))
+    va1 = bmb.verts.new((1.0, 0.0, 0.0))
+    va2 = bmb.verts.new((0.0, 1.0, 0.0))
+    vb0 = bmb.verts.new((0.0, 0.0, 5e-7))
+    vb1 = bmb.verts.new((1.0, 0.0, 5e-7))
+    vb2 = bmb.verts.new((0.0, 1.0, 5e-7))
+    bmb.faces.new((va0, va1, va2))
+    bmb.faces.new((vb0, vb1, vb2))
+    for v in bmb.verts:
+        v[sidb] = 1
+    hits_b = _count_blade_self_intersections_bmesh(bmb)
+    bmb.free()
+    check(hits_b == 0,
+          f'positive control Case B (clean parallel separated triangles, dz=5e-7): 0 false positives (hits={hits_b})')
+
+    # Positive control Case C: thin non-coplanar ~18 deg shared edge ((0,0,0)-(1,0,0) with tips
+    # (0.5, 1.5e-12, 0) and (0.5, 1.5e-12, 5e-13)) meets strictly along the legal shared edge -> 0 hits.
+    bmc = bmesh.new()
+    sidc = bmc.verts.layers.int.new('dorsal_spine_id')
+    v0 = bmc.verts.new((0.0, 0.0, 0.0))
+    va1 = bmc.verts.new((1.0, 0.0, 0.0))
+    va2 = bmc.verts.new((0.5, 1.5e-12, 0.0))
+    vb2 = bmc.verts.new((0.5, 1.5e-12, 5e-13))
+    bmc.faces.new((v0, va1, va2))
+    bmc.faces.new((v0, va1, vb2))
+    for v in bmc.verts:
+        v[sidc] = 1
+    hits_c = _count_blade_self_intersections_bmesh(bmc)
+    bmc.free()
+    check(hits_c == 0,
+          f'positive control Case C (thin non-coplanar ~18 deg shared edge): 0 false positives (hits={hits_c})')
+
+    # Negative fixture 9: tiny coplanar 2^-25 triangle fully inside (-2,0,0),(2,0,0),(0,1,0) -> 1 hit.
+    bm9 = bmesh.new()
+    sid9 = bm9.verts.layers.int.new('dorsal_spine_id')
+    d_tiny = 2.0 ** -25
+    oa0 = bm9.verts.new((-2.0, 0.0, 0.0))
+    oa1 = bm9.verts.new((2.0, 0.0, 0.0))
+    oa2 = bm9.verts.new((0.0, 1.0, 0.0))
+    ib0 = bm9.verts.new((0.25, 0.25, 0.0))
+    ib1 = bm9.verts.new((0.25 + d_tiny, 0.25, 0.0))
+    ib2 = bm9.verts.new((0.25, 0.25 + d_tiny, 0.0))
+    bm9.faces.new((oa0, oa1, oa2))
+    bm9.faces.new((ib0, ib1, ib2))
+    for v in bm9.verts:
+        v[sid9] = 1
+    hits9 = _count_blade_self_intersections_bmesh(bm9)
+    bm9.free()
+    check(hits9 == 1,
+          f'negative fixture 9 (tiny 2^-25 coplanar triangle inside outer triangle): caught (hits={hits9})')
+
+
+def check_welded_dorsal_spines(ship_name, body, min_blades):
+    """Verify continuous shell-welded dorsal blades (R550), zero detached collars, 0 seam crossings, and 0 self-intersections."""
+    check(bpy.data.objects.get('blade_row_sockets') is None and bpy.data.objects.get('blade_row_bone') is None,
+          f'{ship_name}: zero detached blade_row_sockets or blade_row_bone objects (continuous shell-welded roots, R550)')
+    me = body.data
+    sid_attr = me.attributes.get('dorsal_spine_id')
+    check(sid_attr is not None, f'{ship_name}: hull carries dorsal_spine_id welded blade markers')
+    if sid_attr is None:
+        return
+    sids = np.empty(len(me.vertices), dtype=np.int32)
+    sid_attr.data.foreach_get('value', sids)
+    bids = sorted(int(b) for b in set(sids) if b > 0)
+    check(len(bids) >= min_blades,
+          f'{ship_name}: {len(bids)} continuous welded dorsal blades on hull (>= {min_blades})')
+
+    # Verify manifold topology AND direct weld/connectivity into the non-spine hull body.
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    spine_nm, detached, missing_seam = _validate_welded_spines_topology(bm, sids)
+    bm.free()
+    check(spine_nm == 0 and not detached and not missing_seam,
+          f'{ship_name}: welded dorsal blades manifold and continuously connected to hull (non_man={spine_nm}, detached={detached}, missing_seam={missing_seam})')
+
+    # Verify 0 triangle-plane and 0 2D XY segment-segment crossings against all transverse break seams.
+    sc = bpy.context.scene
+    t_lines = list(sc.get('r209_t_lines', ()))
+    t_paths = json.loads(sc.get('r209_t_paths', 'null')) or [None] * len(t_lines)
+    check(len(t_lines) > 0, f'{ship_name}: scene carries authored transverse break seams ({len(t_lines)})')
+    wpts = np.array([tuple(body.matrix_world @ v.co) for v in me.vertices], dtype=np.float64)
+    polys = [tuple(int(v) for v in poly.vertices) for poly in me.polygons]
+    plane_hits, edge_hits, vit_hits = _find_seam_crossings(wpts, polys, sids, t_lines, t_paths)
+    check(plane_hits == 0 and edge_hits == 0 and vit_hits == 0,
+          f'{ship_name}: 0 dorsal blade seam crossings (plane={plane_hits}, seg2d={edge_hits}, seam_vert_in_tri={vit_hits})')
+
+    # Verify 0 non-shared-vertex BVHTree blade self-intersections both before and after Solidify liner evaluation.
+    base_ov = _count_blade_self_intersections(body, evaluated=False)
+    eval_ov = _count_blade_self_intersections(body, evaluated=True)
+    check(base_ov == 0 and eval_ov == 0,
+          f'{ship_name}: 0 blade self-intersections (base={base_ov}, evaluated_liner={eval_ov})')
+
+
 def check_ship(ship_name):
     ship_path = str(RECIPE / 'ships' / f'{ship_name}.json')
     os.environ['R209_SHIP'] = ship_path
@@ -517,22 +1269,46 @@ def check_ship(ship_name):
               f'{ship_name}: membrane meshes routed into baked parts atlas ({len(mem_in_parts)} objects)')
 
     if ship_name == 'chorus_C11':
-        # B21_11 keeps its flank-sac rig regions and crest-welded blades with varied quill bases.
+        # B21_11 keeps its flank-sac rig regions, carapace-aligned crest-welded blades, and tamed stern mane.
+        check_welded_dorsal_spines('chorus_C11', body, min_blades=5)
         check(me.attributes.get('flank_sac_region') is not None,
               'chorus_C11: preserves flank_sac_region attribute for #2958 sac tracking')
         markers = [o for o in bpy.data.objects if o.get('flank_sac')]
         check(len(markers) == 6, f'chorus_C11: preserves 6 flank sac tracking markers (got {len(markers)})')
+        t1_obs = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('grp') == 'T1']
+        hull_max_z = float(pts[:, 2].max())
+        t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
+        check(t1_obs and t1_max_z < hull_max_z - 0.03,
+              f'chorus_C11: tamed stern grappling crest stays cleanly below dorsal blade peak (t1_max_z={t1_max_z:.3f} < hull_max_z={hull_max_z:.3f})')
 
     if ship_name == 'chorus_C10':
         for nm in ('head_folds_p', 'head_folds_s', 'tail_folds', 'flank_fold_p', 'flank_fold_s',
                    'flank_fold_edge_p', 'flank_fold_edge_s', 'prow_and_crown_collars',
-                   'T1_mount_flesh', 'T1_mount_flesh2',
+                   'T1_mount_carapace', 'T1_turn_carapace',
                    'G1_mount_carapace', 'G2_mount_carapace', 'G3_mount_carapace',
                    'B1p_mount_carapace', 'B1s_mount_carapace', 'B2p_mount_carapace', 'B2s_mount_carapace',
                    'B3p_mount_carapace', 'B3s_mount_carapace'):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C10: {nm} joined into carapace zone')
+        # Issue 3551 (Option B): upright dorsal plant-tuft removed; T1 tucked on ventral keel;
+        # continuous shell-welded carapace-plate-aligned dorsal blades clear of all break seams.
+        t1_obs = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('grp') == 'T1']
+        t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
+        check(bpy.data.objects.get('T1_mount_flesh') is None and t1_max_z < 0.0,
+              f'chorus_C10: T1 relocated to compact ventral grappling socket (max_z={t1_max_z:.3f} < 0)')
+        check_welded_dorsal_spines('chorus_C10', body, min_blades=8)
+        # Preserve origin/main C10 mouth lip scute_plate (~0.59), never accidentally boosted by armour mask.
+        for nm in ('M1_body_carapace', 'M2_body_carapace'):
+            mob = bpy.data.objects.get(nm)
+            pa = mob.data.attributes.get('scute_plate') if mob is not None else None
+            m_mean = -1.0
+            if pa is not None:
+                arr = np.empty(len(pa.data), dtype=np.float32)
+                pa.data.foreach_get('value', arr)
+                m_mean = float(arr.mean())
+            check(0.50 <= m_mean <= 0.68,
+                  f'chorus_C10: {nm} preserves origin/main scute_plate band (mean={m_mean:.4f} in [0.50, 0.68])')
         # Issue 3551 r2: brood pods are streamlined elongated hull-hugging flank pods (dx > dz), never dangling globes.
         for fid in ('B1p', 'B1s', 'B2p', 'B2s', 'B3p', 'B3s'):
             pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
@@ -549,10 +1325,15 @@ def check_ship(ship_name):
               'chorus_C10: M1/M2 keep recessed bilewet throat cores')
 
     elif ship_name == 'chorus_C12':
-        for nm in ('M1_mount_tissue', 'T1_mount_flesh', 'T1_mount_flesh2', 'R1p_mount_carapace', 'R2s_mount_carapace'):
+        for nm in ('M1_mount_tissue', 'T1_mount_carapace', 'T1_turn_carapace', 'R1p_mount_carapace', 'R2s_mount_carapace'):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C12: {nm} joined into carapace zone')
+        t1_obs = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('grp') == 'T1']
+        t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
+        check(bpy.data.objects.get('T1_mount_flesh') is None and t1_max_z < 0.0,
+              f'chorus_C12: T1 relocated to compact ventral grappling socket (max_z={t1_max_z:.3f} < 0)')
+        check_welded_dorsal_spines('chorus_C12', body, min_blades=7)
         for fid in ('R1p', 'R2s'):
             pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
             if pod_ob is not None:
@@ -561,8 +1342,8 @@ def check_ship(ship_name):
                 dz = float(wpts[:, 2].max() - wpts[:, 2].min())
                 check(dx > dz * 1.15,
                       f'chorus_C12: {fid} reshaped into streamlined hull-hugging pod (dx={dx:.2f} > 1.15*dz={1.15*dz:.2f})')
-        check(bpy.data.objects.get('T1_body_bilewet') is None and bpy.data.objects.get('T1_body_pore') is not None,
-              'chorus_C12: T1 tendril tips use matte pore instead of bilewet caps')
+        check(bpy.data.objects.get('T1_body_bilewet') is None and bpy.data.objects.get('T1_turn_pore') is not None,
+              'chorus_C12: T1 grappling prongs use matte pore instead of bilewet caps')
         for k in range(1, 5):
             ob = bpy.data.objects.get(f'E{k}_body_membrane')
             bm = bmesh.new(); bm.from_mesh(ob.data)
@@ -648,6 +1429,7 @@ if __name__ == '__main__':
     check_stack_contract()
     check_scute_math()
     check_run2_geometry_and_roughness()
+    check_spine_selftest_negative_fixtures()
     for code in ('chorus_C10', 'chorus_C11', 'chorus_C12', 'chorus_C13', 'chorus_C14', 'chorus_CS1BA2'):
         check_ship(code)
     print(('FAIL' if fails else 'PASS') + f' chorus satin rollout selftest: {fails} failures', flush=True)

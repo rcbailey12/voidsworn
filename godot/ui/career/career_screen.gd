@@ -485,8 +485,12 @@ func _history() -> void:
 		v.add_child(lbl("%s %s: %s" % [who, str(r.get("title_name", "")), res], 18, GILT if bool(r.get("victory", false)) else BONE, semi))
 		var flag := str(r.get("flagship", ""))
 		var date := Time.get_date_string_from_unix_time(int(r.get("t", 0)))
+		var flag_label := ""
+		if flag != "":
+			var flag_text := flag if (flag.begins_with("The ") or flag.begins_with("MDV ") or flag.begins_with("HNS ")) else ("the " + flag)
+			flag_label = ". Flagship: " + flag_text
 		v.add_child(lbl("%s. %d battles, %d kills, %d ships lost, %d prizes%s%s." % [date, int(r.get("battles", 0)), int(r.get("kills", 0)), int(r.get("lost", 0)), int(r.get("captures", 0)),
-			(". Flagship: the " + flag) if flag != "" else "", (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2))
+			flag_label, (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2))
 		row.add_child(v)
 		p.add_child(row)
 		body.add_child(p)

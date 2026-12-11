@@ -1,7 +1,7 @@
 # Faction theme sheets (ships)
 
 Issue 405, the ships track of docs/playbooks/PROGRAM.md. Written by the Board (Fable 5.2), Nov 10 2026, from the approved lore
-(contrib/opus/compute/lore_bible_r8.md, the Look section of each faction), the 36 concepts in docs/ship_pipeline/concepts/, and
+(contrib/opus/compute/lore_bible_r9.md, the Look section of each faction), the 36 concepts in docs/ship_pipeline/concepts/, and
 the owner's ship rulings in AGENTS.md. One sheet per faction. A concept, a three-view sheet (contrib/muse/design/concept_standard_2026_11/standard.md),
 a hull build and a blob sweep are all judged against the sheet for that faction.
 
@@ -117,7 +117,7 @@ class and faction (issue 363), never from a constant.
 - **Body (the beings, issue 1990):** say "plate-faced and furred" in every text, never only "plate-faced". Huge, hunched
   alien hunters: a face armoured in overlapping horn plates, a coarse fur mane over the hump, neck and shoulders, a row of
   small red-shining eyes, heavy claws. The Sable portrait is the reference. Full description: lore bible section on the
-  Hullbreaker beings (`contrib/opus/compute/lore_bible_r8.md`).
+  Hullbreaker beings (`contrib/opus/compute/lore_bible_r9.md`).
 
 - **Silhouette:** blunt, heavy-bowed, uneven. Bigger on one side than the other. Listening dishes and wake-sniffer scoops at
   the bow, boarding claws under it. The one faction allowed to be junky.

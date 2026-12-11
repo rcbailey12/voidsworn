@@ -121,16 +121,42 @@ def maps(spec, n=SIZE):
     if style == 'panels':
         h, pr, strip, rust = _panels(n, spec, rng)
         grime = _noise(n, n * 0.02, rng)
+        forged = float(spec.get('forged', 0.0))
+        seam_soot = float(spec.get('seam_soot', 0.0))
+        if forged > 0.0:
+            # Fine hammered iron scale and mill-oxide grain (opt-in per stack so other factions stay byte-identical).
+            hammer = _noise(n, 2.2, rng) * 0.6 + _noise(n, n * 0.006, rng) * 0.4
+            h = h + (hammer - 0.5) * 0.24 * forged
+        else:
+            hammer = None
         cav = np.clip(_blur(h, 3.0) - h, 0, None) + np.clip(_blur(h, 10.0) - h, 0, None) * 0.5
-        ao = np.clip(1 - 3.0 * cav, 0.25, 1)
+        ao_floor = 0.14 if seam_soot > 0.0 else 0.25
+        ao_gain = 3.0 + 2.4 * seam_soot
+        ao = np.clip(1 - ao_gain * cav, ao_floor, 1)
         tone = tint[np.minimum((pr * len(tint)).astype(int), len(tint) - 1)]
         var = spec.get('var', 0.12)
-        alb = tone * (1 + var * (pr[..., None] - 0.5) * 2) * (0.75 + 0.25 * ao[..., None]) * (1 - spec.get('grime', 0.2) * grime[..., None])
+        ao_dark = float(spec.get('ao_dark', 0.25))
+        alb = tone * (1 + var * (pr[..., None] - 0.5) * 2) * ((1.0 - ao_dark) + ao_dark * ao[..., None]) * (1 - spec.get('grime', 0.2) * grime[..., None])
+        if hammer is not None:
+            alb = alb * (1.0 - forged * 0.28 * (1.0 - hammer[..., None]))
+        if seam_soot > 0.0:
+            soot_mask = np.clip(cav * 4.5 + grime * 0.35, 0.0, 1.0)
+            alb = alb * (1.0 - seam_soot * 0.52 * soot_mask[..., None])
         if spec.get('rust', 0) > 0:
             alb = alb * (1 - rust[..., None]) + np.array(spec.get('rust_tone', (1.6, 0.75, 0.45)))[None, None] * rust[..., None] * 0.6
         rlo, rhi = spec.get('rough', (0.45, 0.8))
         rough = rlo + (rhi - rlo) * (0.6 * pr + 0.4 * grime) + 0.15 * rust
-        metal = np.full((n, n), spec.get('metal', 0.6)) * (1 - 0.8 * rust)
+        if hammer is not None:
+            rough = rough + forged * 0.10 * (0.5 - hammer)
+        if seam_soot > 0.0:
+            rough = rough + seam_soot * 0.18 * (1.0 - ao)
+        metal_var = float(spec.get('metal_var', 0.0))
+        metal = np.full((n, n), spec.get('metal', 0.6))
+        if metal_var > 0.0:
+            metal = metal + metal_var * (pr - 0.5) * 2.0
+        if seam_soot > 0.0:
+            metal = metal * (1.0 - seam_soot * 0.48 * np.clip(1.0 - ao + grime * 0.3, 0.0, 1.0))
+        metal = metal * (1 - 0.8 * rust)
         if spec.get('strip'):
             s = spec['strip']; em = np.array(s['rgb'], float)[None, None] * strip[..., None]
             alb = alb * (1 - strip[..., None]) + strip[..., None] * 0.9

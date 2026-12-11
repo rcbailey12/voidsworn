@@ -157,17 +157,15 @@ def root_relief(point, roots):
             lift += normal * (.22 * ease(1 - across / 1.45) + .028 * rim_c * rib - .25 * cup)
             damp = max(damp, cup)
             collar = max(collar, rim_c)
-    # A sculpted armored collar bed under the boarding tendrils. Bury the ends of the
-    # stock tendon roots rather than letting them sit on top of the crest, while keeping
-    # the outboard bolster clear of the outward-sweeping tendril bases.
+    # A sculpted armored collar bed under the tamed aft boarding-tendril crest (issue 3551).
     x, y, z = point
     if z > .48:
-        mane_env = ease((x + 3.85) / .68) * ease((-.65 - x) / .50)
+        mane_env = ease((x + 4.60) / .50) * ease((-2.60 - x) / .40)
         if mane_env > 0.:
-            bed = ease(1 - abs(y) / .58)
-            bolster = math.exp(-((abs(y) - .86) / .14) ** 2) * (1. + .24 * math.sin(5.2 * x))
-            bolster_groove = math.exp(-((abs(y) - .66) / .09) ** 2)
-            lift.z += mane_env * (.16 * bed + .045 * bolster - .044 * bolster_groove)
+            bed = ease(1 - abs(y) / .50)
+            bolster = math.exp(-((abs(y) - .74) / .13) ** 2) * (1. + .22 * math.sin(5.2 * x))
+            bolster_groove = math.exp(-((abs(y) - .56) / .08) ** 2)
+            lift.z += mane_env * (.12 * bed + .040 * bolster - .038 * bolster_groove)
             damp = max(damp, mane_env * bolster_groove * .85)
             collar = max(collar, mane_env * bolster)
     return lift, damp, collar
