@@ -62,7 +62,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	var page := _column(10)
 	add_child(page)
 	var available: float = ui.get_viewport().get_visible_rect().size.x / k - 48.0
-	_compact = available < 900.0
+	_compact = available < 970.0
 	_build_head(page)
 	tip_dock = HBoxContainer.new()
 	tip_dock.alignment = BoxContainer.ALIGNMENT_END
@@ -82,7 +82,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	var left := _column(9)
 	left.add_child(_section("Bio-ships in your bio-fleet" if is_ch else "Ships in your fleet"))
 	if not _compact:
-		left.custom_minimum_size.x = px(306 if available >= 1350 else 238)
+		left.custom_minimum_size.x = px(306 if available >= 1350 else (290 if available >= 1220 else (276 if available >= 1100 else 268)))
 		left.size_flags_horizontal = SIZE_FILL   # issue 3225 item 5: the rail keeps its width; the gantry takes the room
 	layout.add_child(left)
 	market_scroll = _scroll()
@@ -100,7 +100,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	layout.add_child(_build_bay())
 	_inspector = _column(7)
 	if not _compact:
-		_inspector.custom_minimum_size.x = px(482 if available >= 1450 else (408 if available >= 1120 else 350))
+		_inspector.custom_minimum_size.x = px(482 if available >= 1450 else (408 if available >= 1220 else (376 if available >= 1100 else 326)))
 		_inspector.size_flags_horizontal = SIZE_FILL
 	layout.add_child(_inspector)
 	var first = C._ship(str(state.get("uid", "")))
@@ -114,6 +114,7 @@ func _build_head(page: VBoxContainer) -> void:
 	var is_ch: bool = bool(C._is_chorus())
 	var head := HFlowContainer.new()
 	head.add_theme_constant_override("h_separation", px(24))
+	head.add_theme_constant_override("v_separation", px(6))
 	head.add_child(Kit.heading("Growth Cradle" if is_ch else "Shipyard", 42, k))
 	var gap := Control.new()
 	gap.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -124,6 +125,7 @@ func _build_head(page: VBoxContainer) -> void:
 	page.add_child(head)
 	var offers := HFlowContainer.new()
 	offers.add_theme_constant_override("h_separation", px(10))
+	offers.add_theme_constant_override("v_separation", px(6))
 	page.add_child(offers)
 	var repairs: Array = C.preview_op("repairAll")
 	var hurt := repairs.any(func(row): return row["delta"] > 0)
@@ -182,53 +184,62 @@ func _select(ship: Dictionary, keep_focus: bool) -> void:
 	_clear(_roster)
 	var picked: Button
 	for s: Dictionary in C.RUN["fleet"]:
-		var b := _roster_row(s)
-		_roster.add_child(b)
-		if s["uid"] == ship["uid"]: picked = b
+		var row := _roster_row(s)
+		_roster.add_child(row)
+		if s["uid"] == ship["uid"]: picked = row.get_child(0) as Button
 	if keep_focus and is_instance_valid(picked): picked.grab_focus()
 	_build_inspector()
 	_build_refits()
 	_show_model(ship, false)
 
 
-func _roster_row(ship: Dictionary) -> Button:
+func _roster_row(ship: Dictionary) -> Control:
 	var id: String = ship["uid"]
 	var active: bool = id == selected["uid"]
 	var full: float = C.derive(ship)["maxHp"]
 	var hurt := float(ship["hp"]) < full
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
+	var slot := MarginContainer.new()
+	slot.size_flags_horizontal = SIZE_EXPAND_FILL
 	var b := Kit.button("", k, "tab_active" if active else "quiet")
 	b.flat = not active
 	b.set_meta("yard_ship", id)
+	b.size_flags_horizontal = SIZE_EXPAND_FILL
+	b.size_flags_vertical = SIZE_EXPAND_FILL
 	b.custom_minimum_size.y = px(74)
 	b.pressed.connect(_select.bind(ship, true))
 	b.tooltip_text = "%s\n%s\nHull %s/%s" % [
 		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
 		Kit.preview("%s · Mk %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
 		C.hull_text(ship["hp"]), C.hull_text(full)]
+	slot.add_child(b)
 	var inset := MarginContainer.new()
-	inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inset.size_flags_horizontal = SIZE_EXPAND_FILL
+	inset.size_flags_vertical = SIZE_EXPAND_FILL
 	for side in ["left", "right", "top", "bottom"]:
 		inset.add_theme_constant_override("margin_" + side, px(8))
-	b.add_child(inset)
+	slot.add_child(inset)
 	var line := _row(8)
+	line.size_flags_horizontal = SIZE_EXPAND_FILL
 	inset.add_child(line)
 	line.add_child(_face(ship["cap"], 34))
-	var words := _column(1)
+	var words := _column(2)
 	words.size_flags_horizontal = SIZE_EXPAND_FILL
 	line.add_child(words)
 	var name_line := Kit.role_label(ship["name"], "Shipyard list", "name", k, GS.MAP_EMBER if active else GS.TEXT, Kit.medium_font())
-	name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
-	name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_line.size_flags_horizontal = SIZE_EXPAND_FILL
 	words.add_child(name_line)
-	words.add_child(_line("%s · Mk %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], GS.TEXT2, null, true))
+	var class_line := _word("%s · Mk %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], GS.TEXT2)
+	class_line.size_flags_horizontal = SIZE_EXPAND_FILL
+	words.add_child(class_line)
 	words.add_child(_meter(float(ship["hp"]), full, GS.HULL_LOW if hurt else GS.HULL, 3))
 	if hurt:
 		var pip := _line("●", GS.HULL_LOW)
+		pip.size_flags_vertical = SIZE_SHRINK_CENTER
 		pip.tooltip_text = "Hull damaged"
 		line.add_child(pip)
 	_ignore_input(inset)
-	return b
+	return slot
 
 
 func _build_inspector() -> void:
@@ -720,6 +731,10 @@ func _line(value: String, tint: Color, face: Font = null, trim := false) -> Labe
 
 func _section(value: String) -> Control:
 	var c: Control = Kit.section(value, k)
+	if value.length() > 14 and c.get_child_count() > 0 and c.get_child(0) is Label:
+		var head := c.get_child(0) as Label
+		head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		head.size_flags_horizontal = SIZE_EXPAND_FILL
 	c.set_meta("yard_section", true)
 	return c
 

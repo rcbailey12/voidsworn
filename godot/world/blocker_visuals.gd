@@ -327,7 +327,13 @@ static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_to
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = col
 	mat.emission_enabled = true
-	mat.emission = col * 0.65
+	# Issue 3111 run 2 (Artoo + Neon look review on PR 3161): faint area rims pass alpha < 1 and need real alpha
+	# transparency; opaque on-line rims and terrain outlines keep default opaque rendering unchanged.
+	if col.a < 0.999:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.emission = col * (0.65 * col.a)
+	else:
+		mat.emission = col * 0.65
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	# Issue 1991: every rim lies on the grid, behind ships, stations and the Dead Star.
 	# Keep the old on_top argument so both call forms still work.

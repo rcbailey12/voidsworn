@@ -771,20 +771,36 @@ void fragment() {
 }
 """
 
-# Issue 2048: layered faction idle motion pieces (fx/fx_idle.gd, off by default until Ryan picks).
-# One draw call per ship: each spot packs Layer 0 (emitter anchor/core) and Layer 1 (faction motion piece),
-# aligned to the hull normal in view space, using a smooth sin(PI * t) comfort envelope (zero hard peak).
-# style: 0 Hegemony radar sweep, 1 Crusade furnace breath, 2 Hullbreaker smelter flicker,
-#        3 Glasswright optic shimmer, 4 Eclipse violet corona pulse, 5 Chorus bio-sac swell.
+# Issue 3157 (was 2048): faction running lights for ship idle motion (fx/fx_idle.gd), on by default (Ryan Dec 7 2026).
+# One draw call per ship: each lamp packs Layer 0 (hot core) and Layer 1 (soft halo),
+# aligned to the hull normal in view space, sampled from authored RTX 5080 Cycles atlases (RULEBOOK 6.9a),
+# using a smooth sin(PI * t) comfort envelope (zero hard peak).
+# style: 0 Directorate strobe, 1 Sunward furnace beacon, 2 Hullbreaker work lamp,
+#        3 Glasswright prism glint, 4 Eclipse null lamp, 5 Chorus flank glow.
 const IDLE_MOTION := """
 shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float gate = 1.0;
+// Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for running-light cores, halos, beacons and rings.
+uniform sampler2D lamp_atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D lamp_thick : filter_linear, repeat_disable;
+uniform sampler2D heat_atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D ring_atlas : source_color, filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
 varying vec4 vInfo;
 varying vec4 vStyle;
+vec4 idle_tile(sampler2D tex, vec2 tile, vec2 local_uv) {
+	if (local_uv.x < 0.0 || local_uv.x > 1.0 || local_uv.y < 0.0 || local_uv.y > 1.0) {
+		return vec4(0.0);
+	}
+	vec2 pad = clamp(local_uv, vec2(0.015), vec2(0.985));
+	return texture(tex, (tile + pad) * 0.25);
+}
+float idle_luma(vec4 c) {
+	return max(max(c.r, c.g), c.b) * c.a;
+}
 void vertex() {
 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
 	float a = scene_t - a0.w;
@@ -838,103 +854,74 @@ void fragment() {
 	float env = sin(3.14159265 * t) * I;
 	float ang = atan(p.y, p.x);
 	vec3 add = vec3(0.0);
+	// Issue 3157 (RULEBOOK 6.9a): running lights sampled from authored Cycles optical atlases. Layer 0 is the lamp's
+	// hot core, layer 1 its soft halo; each faction samples its own optical profile so the lights read as that fleet's
+	// fittings, never as an untextured analytic blob.
+	vec2 uv_core = p * 0.44 + 0.5;
+	vec4 core_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), uv_core);
+	vec4 core_t = idle_tile(lamp_thick, vec2(0.0, 0.0), uv_core);
+	float core = clamp(idle_luma(core_c) * 0.72 + core_t.r * core_c.a * 0.48, 0.0, 1.0);
+	vec2 uv_halo = p * 0.18 + 0.5;
+	vec4 halo_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), uv_halo);
+	vec4 halo_t = idle_tile(lamp_thick, vec2(1.0, 0.0), p * 0.24 + 0.5);
+	float halo = clamp(idle_luma(halo_c) * 0.70 + halo_t.b * halo_t.a * 0.30, 0.0, 1.0);
+	vec3 hot = mix(vCol.rgb, vec3(1.0), 0.55);
 	if (st == 0) {
-		// Hegemony radar sweep: Layer 0 sensor beacon + range tick; Layer 1 rotating directional sweep cone.
-		if (layer < 0.5) {
-			float pip = exp(-r * r * 16.0) * 1.15;
-			float rd0 = (r - 0.52) / 0.075;
-			float ring = exp(-rd0 * rd0) * 0.55;
-			add = (vCol.rgb * (pip + ring) + vec3(0.85, 0.95, 1.0) * pip * 0.35) * env;
-		} else {
-			if (still > 0.5) {
-				float rds = (r - 0.68) / 0.08;
-				float steady_ring = exp(-rds * rds) * 0.65 + exp(-r * r * 5.0) * 0.30;
-				add = vCol.rgb * steady_ring * env;
-			} else {
-				float sweep_a = scene_t * 1.8 + slot * 6.2831853;
-				float da = mod(sweep_a - ang + 6.2831853, 6.2831853);
-				float cone = exp(-da * 2.4) * smoothstep(0.08, 0.25, r) * (1.0 - smoothstep(0.65, 1.0, r));
-				float lead = exp(-da * 14.0) * smoothstep(0.10, 0.85, r) * (1.0 - smoothstep(0.85, 1.0, r));
-				float rdt = (r - 0.72) / 0.055;
-				float ticks = exp(-rdt * rdt) * (0.35 + 0.65 * cone);
-				add = (vCol.rgb * (cone * 0.85 + ticks * 0.50) + vec3(0.82, 0.94, 1.0) * lead * 0.75) * env;
-			}
-		}
+		// Meridian Directorate navigation strobe: a crisp white-blue optical point with a thin level lens glint.
+		vec4 gl_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 0.14, 0.5 + p.y * 1.45));
+		float glint = idle_luma(gl_c);
+		add = layer < 0.5 ? (hot * core * 1.3) * env : (vCol.rgb * (halo * 0.35 + glint * 0.65)) * env;
 	} else if (st == 1) {
-		// Sunward Crusade furnace-vent ember breath: Layer 0 glowing louver grate; Layer 1 rising ember shimmer.
-		if (layer < 0.5) {
-			float ribs = 0.55 + 0.45 * cos(p.x * 16.0 + seed * 6.0);
-			float bed = exp(-r * r * 4.5) * ribs;
-			vec3 warm = mix(vCol.rgb, vec3(1.0, 0.86, 0.62), bed * 0.45);
-			add = warm * bed * 1.15 * env;
-		} else {
-			float rise = p.y - (t - 0.35) * 0.75;
-			float n = fbm(vec2(p.x * 3.0 + seed * 9.0, rise * 2.6 - scene_t * 0.55));
-			float plume = exp(-p.x * p.x * 4.8) * exp(-rise * rise * 2.4) * (0.45 + 0.85 * n);
-			float mote = pow(clamp(fbm(vec2(p.x * 9.0 + seed * 13.0, p.y * 9.0 - t * 3.2)), 0.0, 1.0), 4.0) * (1.0 - r);
-			add = (vCol.rgb * plume * 0.95 + mix(vCol.rgb, vec3(1.0, 0.92, 0.75), 0.5) * mote * 1.6) * env;
-		}
+		// Sunward furnace beacon: warm round Cycles ember lamp from heat_atlas, amber optical halo.
+		vec2 uv_f = p * 0.32 + 0.5;
+		vec4 f0 = idle_tile(heat_atlas, vec2(0.0, 0.0), uv_f);
+		vec4 f1 = idle_tile(heat_atlas, vec2(1.0, 0.0), uv_f);
+		float fb = 0.5 + 0.5 * sin(scene_t * 1.4 + seed * 6.2831853);
+		vec4 fc = mix(f0, f1, fb);
+		float f_core = clamp(idle_luma(fc) * 0.85 + core * 0.35, 0.0, 1.0);
+		vec3 warm = mix(vCol.rgb, vec3(1.0, 0.86, 0.62), 0.5);
+		add = layer < 0.5 ? (warm * f_core * 1.25) * env : (vCol.rgb * (halo * 0.40 + fc.a * 0.18)) * env;
 	} else if (st == 2) {
-		// Ashfall Hullbreakers smelter flicker: Layer 0 rough slag mouth; Layer 1 turbulent heat-haze + ash flecks.
-		if (layer < 0.5) {
-			float n = fbm(p * 3.2 + vec2(seed * 11.0, scene_t * 1.1));
-			float core = exp(-r * r * 5.2) * (0.60 + 0.75 * n);
-			add = vCol.rgb * core * 1.2 * env;
-		} else {
-			float n = fbm(vec2(p.x * 3.8 + seed * 7.0, p.y * 3.4 - t * 2.4));
-			float haze = exp(-r * r * 2.6) * smoothstep(0.28, 0.82, n);
-			float fleck = pow(clamp(fbm(vec2(p.x * 10.0 - seed * 5.0, p.y * 10.0 - t * 3.6)), 0.0, 1.0), 5.0) * (1.0 - r);
-			add = (vCol.rgb * haze * 0.9 + mix(vCol.rgb, vec3(1.0, 0.65, 0.30), 0.45) * fleck * 1.8) * env;
-		}
+		// Hullbreaker work lamp: rough sputtering lamp cycling across irregular baked heat_atlas frames.
+		vec2 uv_w = p * 0.30 + 0.5;
+		float sp_ph = fract(scene_t * 0.42 + seed * 3.17) * 4.0;
+		float fi0 = floor(sp_ph);
+		float fi1 = mod(fi0 + 1.0, 4.0);
+		vec4 w0 = idle_tile(heat_atlas, vec2(fi0, 1.0), uv_w);
+		vec4 w1 = idle_tile(heat_atlas, vec2(fi1, 1.0), uv_w);
+		vec4 wc = mix(w0, w1, fract(sp_ph));
+		float sp = 0.62 + 0.52 * idle_luma(idle_tile(heat_atlas, vec2(fi0, 2.0), vec2(0.5 + 0.12 * sin(scene_t * 1.9 + seed * 9.0), 0.5)));
+		float w_core = clamp(idle_luma(wc) * 0.78 + core * 0.40, 0.0, 1.0);
+		add = layer < 0.5 ? (hot * w_core * 1.2 * sp) * env : (vCol.rgb * (halo * 0.36 + wc.a * 0.14) * sp) * env;
 	} else if (st == 3) {
-		// Glasswrights optic shimmer: Layer 0 faceted crystal star; Layer 1 pale rainbow dispersion halo.
-		if (layer < 0.5) {
-			float s4 = exp(-abs(p.x) * 18.0) * exp(-abs(p.y) * 2.8) + exp(-abs(p.y) * 18.0) * exp(-abs(p.x) * 2.8);
-			vec2 dp = vec2(p.x + p.y, p.x - p.y) * 0.7071;
-			float s45 = exp(-abs(dp.x) * 22.0) * exp(-abs(dp.y) * 3.5) + exp(-abs(dp.y) * 22.0) * exp(-abs(dp.x) * 3.5);
-			float core = exp(-r * r * 14.0);
-			add = mix(vCol.rgb, vec3(1.0), 0.45) * (core * 1.1 + s4 * 0.7 + s45 * 0.45) * env;
-		} else {
-			float hue = fract(ang / 6.2831853 + r * 0.65 + t * 0.45 + seed);
-			vec3 prism = clamp(abs(fract(hue + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-			vec3 pale = mix(vCol.rgb, mix(vec3(0.95), prism, 0.42), 0.55);
-			float bnd = (r - mix(0.22, 0.76, t)) / 0.16;
-			float band = exp(-bnd * bnd);
-			float glint = (0.65 + 0.35 * cos(ang * 6.0 + seed * 12.0)) * band;
-			add = pale * (glint * 0.85 + exp(-r * r * 3.5) * 0.25) * env;
-		}
+		// Glasswright prism glint: four-point crossed optical diffraction star from lamp_atlas, pale rainbow halo.
+		float sx = idle_luma(idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 0.18, 0.5 + p.y * 1.25)));
+		float sy = idle_luma(idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 1.25, 0.5 + p.y * 0.18)));
+		float s4 = clamp(sx + sy, 0.0, 1.2);
+		float hue = fract(ang / 6.2831853 + r * 0.6 + seed);
+		vec3 prism = clamp(abs(fract(hue + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+		vec3 pale = mix(vCol.rgb, mix(vec3(0.95), prism, 0.42), 0.5);
+		add = layer < 0.5 ? (hot * (core * 1.1 + s4 * 0.75)) * env : (pale * halo * 0.42) * env;
 	} else if (st == 4) {
-		// Eclipse corona pulse (R372 all violet, zero green/orange): Layer 0 violet null ring; Layer 1 twisting violet arcs.
+		// Eclipse null lamp (R372 all violet): a dim violet optical point inside a thin dark-violet baked ring.
 		vec3 v_deep = vec3(vCol.r * 0.72, vCol.g * 0.45, max(vCol.b, vCol.r * 1.15));
 		vec3 v_pale = mix(vCol.rgb, vec3(0.86, 0.74, 1.0), 0.45);
-		if (layer < 0.5) {
-			float rde = (r - 0.38) / 0.16;
-			float ring = exp(-rde * rde) * 0.95;
-			float inner = exp(-r * r * 9.0) * 0.55;
-			add = (v_deep * ring + v_pale * inner) * env;
-		} else {
-			float n = fbm(p * 2.8 + vec2(scene_t * 0.35 + seed * 9.0, -scene_t * 0.25));
-			float rda = (r - 0.62 - (n - 0.5) * 0.22) / 0.12;
-			float arc_band = exp(-rda * rda);
-			float cw = 0.5 + 0.5 * sin(ang * 3.0 + r * 5.0 - scene_t * 1.4 + seed * 11.0);
-			float curl = cw * cw;
-			add = mix(v_deep, v_pale, curl) * (arc_band * (0.45 + 0.75 * curl) + exp(-r * r * 3.0) * 0.20) * env;
-		}
+		vec2 uv_ring = p * 0.36 + 0.5;
+		vec4 r0 = idle_tile(ring_atlas, vec2(1.0, 1.0), uv_ring);
+		vec4 r1 = idle_tile(ring_atlas, vec2(2.0, 1.0), uv_ring);
+		float ring = idle_luma(mix(r0, r1, t * 0.65));
+		add = layer < 0.5 ? (v_pale * core * 1.1) * env : (v_deep * (ring * 0.62 + halo * 0.15)) * env;
 	} else {
-		// Chorus spore-sac swell: Layer 0 pulsing bioluminescent sac; Layer 1 branching veins & spore motes (no metal sparks).
-		if (layer < 0.5) {
-			float n = fbm(p * 2.6 + vec2(seed * 8.0, t * 0.8));
-			float sac = 1.0 - smoothstep(0.35, 0.82, r + (n - 0.5) * 0.28);
-			float heart = exp(-r * r * 8.5);
-			float rdw = (r - 0.54 + (n - 0.5) * 0.14) / 0.11;
-			float wall = exp(-rdw * rdw);
-			add = vCol.rgb * (heart * 0.95 + wall * 0.60 + sac * 0.22) * env;
-		} else {
-			float vein_n = 1.0 - abs(fbm(p * 4.2 + vec2(seed * 13.0, -t * 0.6)) * 2.0 - 1.0);
-			float veins = pow(clamp(vein_n, 0.0, 1.0), 5.0) * (1.0 - smoothstep(0.35, 0.95, r));
-			float spores = pow(clamp(fbm(p * 9.5 + vec2(-seed * 7.0, t * 1.4)), 0.0, 1.0), 5.0) * (1.0 - r);
-			add = vCol.rgb * (veins * 1.15 + spores * 1.35 + exp(-r * r * 3.2) * 0.25) * env;
-		}
+		// Chorus flank glow: a soft living lamp (no white-hot core), the halo veined from baked organic filaments.
+		float ca = cos(seed * 6.2831853 + t * 0.35);
+		float sa = sin(seed * 6.2831853 + t * 0.35);
+		vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+		vec2 uv_v = rp * 0.34 + 0.5;
+		vec4 v0 = idle_tile(lamp_atlas, vec2(0.0, 2.0), uv_v);
+		vec4 v1 = idle_tile(lamp_atlas, vec2(1.0, 2.0), uv_v);
+		float veins = clamp(idle_luma(mix(v0, v1, t)), 0.0, 1.0);
+		float soft = idle_luma(idle_tile(lamp_atlas, vec2(1.0, 0.0), p * 0.26 + 0.5));
+		add = layer < 0.5 ? (vCol.rgb * soft * 1.1) * env : (vCol.rgb * (halo * 0.28 + veins * 0.58)) * env;
 	}
 	float win = 1.0 - r * r;
 	add *= win * win;
@@ -1803,8 +1790,12 @@ void fragment() {
 		vec2 p = vec2(s * 2.0 - 1.0, vUv.y * 2.0);
 		float r = length(p);
 		if (r > 1.0) { discard; }
-		float r1 = exp(-spow((r - 0.78) / 0.08, 2.0));
-		float r2 = exp(-spow((r - 0.56) / 0.05, 2.0)) * 0.55;
+		// issue 3157 (Neon r3, Artoo 7475435832): square the signed ring distance; spow clamps negatives to 0, which
+		// filled every disc inside the ring solid (huge lavender discs on Eclipse turns and trims)
+		float d1 = (r - 0.78) / 0.08;
+		float d2 = (r - 0.56) / 0.05;
+		float r1 = exp(-d1 * d1);
+		float r2 = exp(-d2 * d2) * 0.55;
 		float env = spow(1.0 - u, 1.8);
 		col = (core_col * r1 * 1.5 + wash_col * r2 * 1.2) * env;
 	}

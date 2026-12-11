@@ -1037,6 +1037,7 @@ func _begin(a) -> void:
 		grade_region = "deadstar" if world.setting["deadstar"] else str(world.setting["region"])
 	LOOK.battle_grade(env, grade_region)
 	V = api.view()
+	_v_rev += 1
 	# Issue 2466: apply SSR before ship warm-up so the warm viewport matches the live battle pass.
 	LOOK.battle_ssr(env, str(args.get("quality", "max")), V.get("units", []))
 	_index_view()
@@ -2149,6 +2150,7 @@ func _display_snapshot(u: Dictionary) -> Dictionary:
 func _sync(v: Dictionary) -> void:
 	LOOK.battle_ssr(env, str(args.get("quality", "max")), v.get("units", []))
 	V = v
+	_v_rev += 1
 	_index_view()
 	_music_feed()
 	for u in V["units"]:
@@ -3787,6 +3789,8 @@ func _flight_half(sv: ShipView, bank_degrees: float, scale := 1.0) -> Vector3:
 		return half
 	var bank_sin := sin(deg_to_rad(bank_degrees))
 	var nod_sin := sin(deg_to_rad(1.2 if not reduce_motion else 0.0))
+	# issue 3157: the idle sway's reach past the rest box (zero unless VS_IDLE_MOTION is on)
+	half += sv.idle_reach() * scale
 	return half + Vector3(0.16 + (half.y + half.z * bank_sin) * nod_sin,
 		0.25 + half.x * nod_sin + half.z * bank_sin, 0.16 + half.y * bank_sin)
 
@@ -4380,6 +4384,10 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	var wid := str(e.get("weapon_id", ""))   # issue 1752: the weapon's own recorded sound (a faction.weapon_id cue variant)
 	var shots: Array = e["shots"]
 	var n := shots.size()
+	# issue 3111 run 2 telemetry: every attack's chance, each shot's result and the enemies its gun could not see, in the
+	# game log (godot.log on the PC), so a "miss that hit" or a blocked shot can be checked after a playtest
+	print("[shot] r%s %s %s at %s: %s%% %s blocked=%s" % [str(V.get("round", "?")), str(a_id), str(e.get("weapon_id", "")), str(t_id),
+		str(e.get("hc", "?")), "".join(shots.map(func(x): return "H" if x else "m")), str(e.get("blocked", []))])
 	var from := _pos(a_id) + Vector3(0, 1.6, 0)
 	var to := _pos(t_id) + Vector3(0, 1.2, 0)
 	var vk := 1.0
@@ -5757,6 +5765,31 @@ func _red_ring_targets() -> Dictionary:
 	return targets
 
 
+# Issue 3111 run 2 (R560): the best ready gun's chance on every enemy a gun can fire at now or from the planned hex, for
+# its marker (ship_plate.gd), worked out when the overlay changes, never per frame
+var plate_odds := {}
+var _v_rev := 0           # bumps whenever V is replaced, so _plan_odds can skip repeat work
+var _odds_key := ""
+var _odds_last := {}
+func _plan_odds() -> void:
+	# Artoo on PR 3161: hover redraws the overlay on every crossed hex; reuse the last answer while nothing it reads changed
+	var key := "%d|%s|%s|%s|%s|%s|%s|%d" % [_v_rev, str(sel), str(plan), str(atk), str(target), mode, str(aims), armed]
+	if key == _odds_key:
+		plate_odds = _odds_last.duplicate()
+		return
+	for e in V["units"]:
+		var tid := str(e["id"])
+		if e["side"] != "enemy" or e["dead"]: continue
+		var set := _shown_set(tid)
+		if set.is_empty(): continue
+		var pv := _volley_preview(sel, set, tid, _shot_state(tid), _aim_sec(tid))
+		var best := -1
+		for i in set: best = maxi(best, int((pv.get(i, {}) as Dictionary).get("hit", -1)))
+		if best >= 0: plate_odds[tid] = best
+	_odds_key = key
+	_odds_last = plate_odds.duplicate()
+
+
 func _red_ring_guns() -> int:
 	var guns := {}
 	for firing in _red_ring_targets().values():
@@ -6229,6 +6262,7 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 
 
 func _clear_overlay() -> void:
+	plate_odds = {}   # Artoo on PR 3161: no stale hit odds on the markers once planning ends
 	_fans("")
 	_enemy_fans("")
 	board.set_overlay({}, {})
@@ -6273,12 +6307,15 @@ func _overlay() -> void:
 		for h in u.get("foot", [u]):
 			out[board.key(h.q, h.r)] = true
 		board.set_outline(out if reach_map.size() > 0 else {})
+		plate_odds = {}
 		for tid in _red_ring_targets():
 			var e: Dictionary = VU[tid]
 			for h in e.get("foot", [e]):   # R497: both hexes of a two-hex target
 				rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_RING
+		_plan_odds()
 	else:
 		board.set_outline({})
+		plate_odds = {}
 	if ability_mode:
 		for h in _ability_hexes():
 			fills[board.key(h["q"], h["r"])] = Color(0.92, 0.92, 1.0, 0.26)
@@ -6376,7 +6413,8 @@ func _overlay() -> void:
 	var shot_target := _unit_at(hover.x, hover.y)
 	if shot_target.is_empty() and target != "": shot_target = VU.get(target, {})
 	if not shot_target.is_empty() and shot_target.get("side") == "enemy":
-		board.show_blockers(_shot_blockers(shot_target))
+		var lb := _shot_blockers(shot_target)
+		board.show_blockers(lb, api.blocker_area(lb))   # issue 3111 run 2: the whole station or rock area, faintly
 	else:
 		board.show_blockers([])
 	# issue 1446: an inspected enemy you are not aiming at shows every hex its guns can reach next turn, faintly, under
@@ -8145,6 +8183,10 @@ func _cant_fire_reason(t_id: String) -> String:
 		return ""
 	if u["braced"]:
 		return "This ship is braced and can't fire."
+	var shot = _shot_state(t_id)
+	var ru = api.unit(sel) if api != null and _api_join() else null
+	var tu = api.unit(t_id) if ru != null else null
+	var gsrc = api.R.stateView(ru, shot) if shot != null and ru != null else null
 	var any_ready := false
 	var in_range := false
 	var in_arc := false
@@ -8152,11 +8194,19 @@ func _cant_fire_reason(t_id: String) -> String:
 		if w["kind"] == "flak" or not w["ready"] or (armed >= 0 and int(w["i"]) != armed):
 			continue
 		any_ready = true
-		var t := _wtarget(sel, int(w["i"]), t_id)
-		if t.get("inRange", false):
-			in_range = true
-			if t.get("inArc", false):
-				in_arc = true
+		if gsrc != null and tu != null:
+			var rw = ru["weapons"][int(w["i"])]
+			var d: float = api.R.hdist(gsrc, tu)
+			if d >= 1 and d <= float(rw["r"]):
+				in_range = true
+				if api.R.inArc(gsrc, tu, rw["arc"]) or api.R.chaserArc(gsrc, rw, tu):
+					in_arc = true
+		else:
+			var t := _wtarget(sel, int(w["i"]), t_id)
+			if t.get("inRange", false):
+				in_range = true
+				if t.get("inArc", false):
+					in_arc = true
 	if not any_ready:
 		return "Every gun has already fired or is reloading."
 	if not in_range:
@@ -8166,20 +8216,47 @@ func _cant_fire_reason(t_id: String) -> String:
 	return _blocker_text(VU.get(t_id, {}))
 
 
-func _shot_blockers(t: Dictionary) -> Array:
+# Issue 3111 run 2 (Artoo on PR 3161): hit/damage preview, board blocker outlines and tooltip blocker text all share
+# the same firing pose (_shot_state), keeping planned position, facing and both occupied hexes of a two-hex ship.
+func _shot_source(t_id: String) -> Dictionary:
 	var u := _sel_unit()
-	if u.is_empty() or t.is_empty(): return []
-	return api.line_blockers(u, t)
+	if u.is_empty(): return {}
+	var shot = _shot_state(t_id)
+	if shot == null:
+		return u
+	if api != null and _api_join():
+		var ru = api.unit(sel)
+		if ru != null:
+			return api.R.stateView(ru, shot)
+	var pose := u.duplicate()
+	pose["q"] = shot.q
+	pose["r"] = shot.r
+	pose["facing"] = shot.f
+	return pose
 
-func _blocker_text(t: Dictionary) -> String:
+
+func _shot_blockers(t: Dictionary) -> Array:
+	if t.is_empty(): return []
+	var src := _shot_source(str(t.get("id", "")))
+	if src.is_empty(): return []
+	return api.line_blockers(src, t)
+
+
+func _blocker_text(t: Dictionary, blockers = null) -> String:
 	# Council 29 (issue 1401): the board shows no hex numbers, so name the outlined blockers by kind and count, not "at 9,10"
 	# issue 2464 (RC10): counted after aliases resolve (a rock hex and an asteroid hole are both asteroids), named through
 	# the one terrain words lookup in the singular or plural
+	var lb: Array = _shot_blockers(t) if blockers == null else blockers
 	var kinds: Array = []
-	for h in _shot_blockers(t):
+	for h in lb:
+		# issue 3111 run 2: the station map's big station is one station however many of its hexes the line crosses
+		if str(h.kind) == "station" and "station" in kinds and str(api.R.terr(int(h.q), int(h.r))) == "station": continue
 		kinds.append(str(h.kind))
 	var names := TERRAIN_WORDS.marked(TBL, kinds, {"deadstar": api.R.dead_star_name(api.R.RUN, true)})
-	return "Blocked by %s." % " and ".join(names) if not names.is_empty() else "Line of sight is blocked."
+	if names.is_empty(): return "Line of sight is blocked."
+	# issue 3111 run 2: a station or rock field blocks its whole outlined area, not only the piece drawn there
+	var area := " Its whole outlined area blocks shots, not only the part you can see." if not api.blocker_area(lb).is_empty() else ""
+	return "Blocked by %s.%s" % [" and ".join(names), area]
 
 
 func _tip() -> String:
@@ -8326,11 +8403,13 @@ func _attack_tip(t_id: String) -> String:
 	var sh := 0.0
 	var n := 0
 	var shot = _shot_state(t_id)
+	var gsrc = ru if shot == null else api.R.stateView(ru, shot)
 	var burn := atk != null and target == t_id
 	# The same weapon set and position as the activation card and target box.
 	var firing := _shown_set(t_id)
 	var volley := _volley_preview(sel, firing, t_id, shot, _aim_sec(t_id))
 	var idx: Array = [armed] if armed >= 0 else range(su["weapons"].size())
+	var blockers := _shot_blockers(tv)
 	for i in idx:
 		var vw: Dictionary = su["weapons"][i]
 		var w = ru["weapons"][i]
@@ -8357,7 +8436,18 @@ func _attack_tip(t_id: String) -> String:
 		elif su["braced"]:
 			right = "[color=#7c8674]braced[/color]"
 		elif shot != null:
-			right = "[color=#7c8674]%s[/color]" % ("aimed at another target" if _gun_aimed(i) else "no shot from the ghost")
+			if _gun_aimed(i):
+				right = "[color=#7c8674]aimed at another target[/color]"
+			else:
+				var d: float = api.R.hdist(gsrc, tu)
+				if d < 1 or d > float(w["r"]):
+					right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(d), int(vw["range"])]
+				elif not (api.R.inArc(gsrc, tu, w["arc"]) or api.R.chaserArc(gsrc, w, tu)):
+					right = "[color=#7c8674]out of arc[/color]"
+				elif not blockers.is_empty():
+					right = "[color=#7c8674]blocked[/color]"
+				else:
+					right = "[color=#7c8674]no shot from the ghost[/color]"
 		elif not tg.get("inRange", false):
 			right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(tg.get("range", 0)), int(vw["range"])]
 		elif not tg.get("inArc", false):
@@ -8366,10 +8456,9 @@ func _attack_tip(t_id: String) -> String:
 			right = "[color=#7c8674]blocked[/color]"
 		rows += "%s  %s\n" % [str(vw["name"]), right]
 		if i in firing:   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
-			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(ru if shot == null else api.R.stateView(ru, shot), w, tu, float(tg.get("hit", 0)))]
+			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(gsrc, w, tu, float(tg.get("hit", 0)))]
 	if shot != null:
 		# Codex on PR 1643: the side it hits and the rear arc are read from the ghost, as the damage is
-		var gsrc = api.R.stateView(ru, shot)
 		quad = int(api.R.shieldQuad(tu, gsrc))
 		rear = bool(api.R.treeIsRear(gsrc, tu, quad))
 	var t := "[b][color=#ff8a72]%s[/color][/b]\n[color=#a7b09d]Hull %s/%s, %s[/color]\n" % [str(tv["name"]), Campaign.hull_text(tv["hp"]), Campaign.hull_text(tv["maxHp"]), _target_defenses(tu)]
@@ -8384,7 +8473,8 @@ func _attack_tip(t_id: String) -> String:
 	if shot != null:
 		t += "\n[color=#7fc4ff]From the marked hex (nothing has moved yet).[/color]"
 	t += "\n" + rows
-	if shot == null and not _shot_blockers(tv).is_empty(): t += "[color=#ffb875]%s[/color]\n" % _blocker_text(tv)
+	if not blockers.is_empty():
+		t += "[color=#ffb875]%s[/color]\n" % _blocker_text(tv, blockers)
 	if n > 0:
 		t += "Expected: about [color=#92b8e8]%d shield[/color] and [color=#ffad3b]%d hull[/color] damage.\n[color=#ff8a3a]%s[/color]" % [int(round(sh)), int(round(hull)),
 			("Click again or press Enter to burn to the marked hex and fire.") if burn else (("Aimed. Click again or Enter to play the plan (%d weapon%s here)." % [n, "s" if n > 1 else ""]) if _aimed(t_id) else "Click to aim (nothing fires yet).")]
@@ -9775,6 +9865,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		data["spent"] = bool(u.get("activated", false))
 		data["shield"] = float(d.get("shp", 0.0))
 		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
+		data["odds"] = plate_odds.get(str(id), -1) if not data["friend"] else -1   # issue 3111 run 2: the best ready gun's chance on each enemy in reach
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
 		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
 			_ship_hull_box(sv, vs) if full and not behind else Rect2())
@@ -10085,11 +10176,15 @@ func _target_info() -> Dictionary:
 	var best_index := -1
 	var gun := ""
 	var kind := ""
+	var lo := 101   # issue 3111 run 2 (Dec 5 verified list item 10): the lowest gun too, and each gun's own chance
+	var per_gun: Array = []
 	for i in set:
 		var p: Dictionary = volley[i]
 		es += float(p.get("shield", 0))
 		eh += float(p.get("hull", 0))
 		var weapon: Dictionary = VU[sel]["weapons"][i]
+		lo = mini(lo, int(p.get("hit", 0)))
+		per_gun.append([str(weapon["name"]), int(p.get("hit", 0))])
 		if int(p.get("hit", 0)) > best:
 			best = int(p.get("hit", 0))
 			best_index = int(i)
@@ -10104,7 +10199,9 @@ func _target_info() -> Dictionary:
 	var burn_line := _burn_summary() if atk != null and target == tid else ""
 	var line := ""
 	if set.is_empty():
-		line = "[color=#a7b09d]%s[/color]" % ("No ready gun bears on it from the planned hex." if plan != null else _cant_fire_reason(tid))
+		var blockers := _shot_blockers(tu)
+		var why := _blocker_text(tu, blockers) if plan != null and not blockers.is_empty() else ("No ready gun bears on it from the planned hex." if plan != null else _cant_fire_reason(tid))
+		line = "[color=#a7b09d]%s[/color]" % why
 	else:
 		if burn_line != "":
 			line = "In reach after a " + burn_line + "."
@@ -10113,7 +10210,7 @@ func _target_info() -> Dictionary:
 			line = "%s%s: about %d damage" % [who, " from the planned hex" if plan != null else "", total]
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	return {"name": str(tu["name"]), "flag": tu["flagship"], "nem": bool(tu.get("nemesis", false)), "hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
-		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line, "bearing": set.size(), "hit": best, "gun_index": best_index, "gun": gun, "kind": kind,
+		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line, "bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun, "gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid)}
 
 

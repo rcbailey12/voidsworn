@@ -2023,18 +2023,26 @@ func _battle_stub(d: Dictionary) -> Control:
 # ---------------- progression and help ----------------
 func _legacy() -> Control:
 	var v = vbox(12); var M = C.META; var st = M["stats"]
-	# the heading beside the four numbers that carry between runs
-	var head = hbox(32); v.add_child(head)
+	# the heading beside the four numbers that carry between runs; wrap whole readouts when wide counters crowd narrow viewports
+	var head := HFlowContainer.new()
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_theme_constant_override("h_separation", px(32))
+	head.add_theme_constant_override("v_separation", px(10))
+	v.add_child(head)
 	var hcol = vbox(6); hcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL; head.add_child(hcol)
-	hcol.add_child(_plain("PROGRESSION", "Progression", "title", BONE, Kit.head_font()))
+	var title := _plain("PROGRESSION", "Progression", "title", BONE, Kit.head_font())
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	hcol.add_child(title)
 	var rb = ColorRect.new(); rb.color = GS.MAP_EMBER; rb.custom_minimum_size = Vector2(px(72), maxi(2, px(3))); rb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; rb.mouse_filter = Control.MOUSE_FILTER_IGNORE; hcol.add_child(rb)
 	for r in [["Runs launched", C.numstr(st["runs"]), BONE], ["Deepest sector", C.numstr(C.z0(st.get("best"))), BONE], ["Runs won", C.numstr(st["wins"]), BONE], ["Renown", C.numstr(C.z0(M.get("renown"))), GS.MAP_EMBER]]:
+		var cell := MarginContainer.new()
 		var readout := vbox(0)
 		readout.add_child(_plain(r[1], "Progression", "value", r[2], font_num_b))
 		var name_line := _plain(r[0], "Progression", "label", BONE2)
 		name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
 		readout.add_child(name_line)
-		head.add_child(readout)
+		cell.add_child(readout)
+		head.add_child(cell)
 	var tabs = flow(6)
 	tabs.name = "ProgressionTabs"
 	for t in [["variants", "Hull variants"], ["legacy", "Legacy"], ["mastery", "Admiral mastery"], ["favour", "Core sync"], ["heat", "Threat"], ["fallen", "Hall of the fallen"]]:
