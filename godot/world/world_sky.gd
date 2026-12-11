@@ -1237,6 +1237,7 @@ const GALAXY_PLATES: Array[String] = [
 	"p5_dwarf",
 ]
 const GALAXY_COMPANION_ALIASES := {
+	"P1": "p1_galaxy",
 	"P2": "p2_sombrero",
 	"P3": "p3_barred",
 	"P4": "p4_elliptical",
@@ -1245,7 +1246,17 @@ const GALAXY_COMPANION_ALIASES := {
 
 
 static func is_galaxy_companion(companion: String) -> bool:
-	return companion == "P1" or GALAXY_PLATES.has(companion) or GALAXY_COMPANION_ALIASES.has(companion)
+	return GALAXY_PLATES.has(companion) or GALAXY_COMPANION_ALIASES.has(companion)
+
+
+static func galaxy_res_for_quality(q: String) -> int:
+	match q.to_lower():
+		"low":
+			return 512
+		"medium":
+			return 1024
+		_:
+			return 2048
 
 
 static func galaxy_plate_for_seed(plate_seed: int, salt := "") -> String:
@@ -1255,7 +1266,9 @@ static func galaxy_plate_for_seed(plate_seed: int, salt := "") -> String:
 	return GALAXY_PLATES[posmod(hash(key), GALAXY_PLATES.size())]
 
 
-static func resolve_galaxy_plate(companion: String, explicit_plate: String, plate_seed: int, salt := "") -> String:
+static func resolve_galaxy_plate(companion: String, explicit_plate := "") -> String:
+	# Bare "P1" / "p1_galaxy" strictly stays on p1_galaxy so fixed P1 previews and Shipyard Bay never drift.
+	# Battle (place_landmarks / world.build) and campaign map (campaign_map_sky_composition) opt into seeded variety via explicit_plate.
 	if not is_galaxy_companion(companion):
 		return ""
 	if GALAXY_PLATES.has(explicit_plate):
@@ -1264,7 +1277,7 @@ static func resolve_galaxy_plate(companion: String, explicit_plate: String, plat
 		return companion
 	if GALAXY_COMPANION_ALIASES.has(companion):
 		return String(GALAXY_COMPANION_ALIASES[companion])
-	return galaxy_plate_for_seed(plate_seed, salt)
+	return ""
 
 
 static func galaxy_plate_path(plate_id: String, gal_res := 2048) -> String:
@@ -1396,7 +1409,9 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 	var gal_aspect := clampf(float(preview.get("gal_aspect", 0.5)), 0.28, 0.82)
 	var gal_half_h := gal_half_w * gal_aspect
 	var explicit_plate := String(preview.get("galaxy_plate", ""))
-	var gal_plate := explicit_plate if GALAXY_PLATES.has(explicit_plate) else galaxy_plate_for_seed(battle_seed)
+	var gal_plate := explicit_plate if GALAXY_PLATES.has(explicit_plate) else (
+		resolve_galaxy_plate(String(preview["companion"])) if preview.has("companion") else galaxy_plate_for_seed(battle_seed)
+	)
 	return {
 		"hs_world": hs_world,
 		"hs_dir": hs_sky,

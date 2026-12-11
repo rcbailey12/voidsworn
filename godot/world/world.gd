@@ -271,6 +271,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	var use_legacy := bool(opts.get("title_backdrop", false)) or bool(opts.get("legacy_sky_control", false))
 	_sky_player_cfg = {} if use_legacy else {
 		"stage": sky_stage(opts.get("sky_stage", 1)), "companion": "P1",
+		"galaxy_plate": String(opts.get("galaxy_plate", SKY.galaxy_plate_for_seed(bseed))),
 		"star_style": "STB", "reduce_motion": bool(opts.get("reduce_motion", false)),
 		"reduce_flashing": bool(opts.get("reduce_flashing", false)), "force_on_deadstar": true,
 	}
@@ -560,7 +561,6 @@ func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport
 	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
-	_sky_seed = int(setting["seed"])
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
 	_configure_sky({"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
@@ -575,11 +575,11 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		bake_q = "low"
 	quality = bake_q
-	var shader_q := "low" if (quality == "low" or String(opts.get("quality", quality)) == "low") else quality
+	var req_q := String(opts.get("quality", quality))
+	var shader_q := "low" if (quality == "low" or req_q.to_lower() == "low") else ("medium" if req_q.to_lower() == "medium" else quality)
 	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
-	_sky_seed = int(setting["seed"])
 	_baker = BAKER.service(get_tree())
 	var stage := sky_stage(run.get("sector", opts.get("sky_stage", 1)))
 	var fov := float(opts.get("fov", 36.0))
@@ -597,7 +597,7 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	# galaxy slot/tilt/aspect/scale or clean dust-veiled/omitted sky per sector).
 	var comp: Dictionary = SKY.campaign_map_sky_composition(int(setting["seed"]), stage, region, layout_hash, setting, cam_dir, fov)
 	var companion := String(opts.get("companion", comp["companion"]))
-	var gal_plate := String(opts.get("galaxy_plate", comp.get("gal_plate", "")))
+	var gal_plate := String(opts.get("galaxy_plate", "" if opts.has("companion") else comp.get("gal_plate", "")))
 	var gal_dir_world: Vector3 = opts["gal_dir_world"] if opts.get("gal_dir_world") is Vector3 else comp["gal_dir_world"]
 	var gal_roll_deg := float(opts.get("gal_roll_deg", comp["gal_roll_deg"]))
 	var gal_width_deg := float(opts.get("gal_width_deg", comp["gal_width_deg"]))
@@ -954,9 +954,10 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	# The foreground gas remains at the same bearing with or without the P1 emission.
 	_sky_mat.set_shader_parameter("gal_dir", lm["gal_dir"])
 	_sky_mat.set_shader_parameter("nebula_bank_dir", lm["bank_dir"])
-	var gal_res := int(cfg.get("galaxy_res", 2048))
-	if gal_res not in [512, 1024, 2048]: gal_res = 2048
-	var gal_plate := SKY.resolve_galaxy_plate(companion, String(cfg.get("galaxy_plate", "")), seed_val)
+	var default_gal_res := SKY.galaxy_res_for_quality(q)
+	var gal_res := int(cfg.get("galaxy_res", default_gal_res))
+	if gal_res not in [512, 1024, 2048]: gal_res = default_gal_res
+	var gal_plate := SKY.resolve_galaxy_plate(companion, String(cfg.get("galaxy_plate", "")))
 	if not gal_plate.is_empty():
 		var gal_path := SKY.galaxy_plate_path(gal_plate, gal_res)
 		var gtex := _sky_asset(gal_path)
