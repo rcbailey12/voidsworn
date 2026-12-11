@@ -3646,7 +3646,6 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var style := str(tp.get("style", "gas"))
 	if fac == "chorus" and style == "gas":
 		return
-	jet_count += 1
 	if dead or not visible:
 		return
 	var hit := _jet_analysed_hit(aim, out if out != Vector3.ZERO else dir, dir)
@@ -3686,6 +3685,7 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 		if not live_p.is_finite() or not world_p.is_finite():
 			return
 		bore_worlds.append(world_p)
+	jet_count += 1
 	puff_emitted_count += 1
 	if fac == "voidsworn" and not hit.has("mouths"):
 		puff_fallback_count += 1

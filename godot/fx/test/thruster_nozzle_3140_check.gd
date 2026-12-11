@@ -1074,7 +1074,7 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 				all_origins_finite = false
 		_check(sv_authored and fs_g.hull.rcs_mouths_authored
 			and g_hit.is_empty() and g_probe.is_empty() and all_origins_finite
-			and sv_g.puff_emitted_count == 0 and sv_g.puff_fallback_count == 0
+			and sv_g.jet_count == 0 and sv_g.puff_emitted_count == 0 and sv_g.puff_fallback_count == 0
 			and int(sv_rcs.get("ray", 0)) == 0 and int(sv_rcs.get("skip", 0)) >= 6
 			and fs_g._recoil_jets.is_empty() and fs_g.recoil_rcs_count == 0
 			and fs_g.recoil_rcs_fallback_count == 0 and int(fs_rcs.get("ray", 0)) == 0
@@ -1127,9 +1127,11 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 			port_pt = pt
 		else:
 			stbd_pt = pt
+	var pre_jets: int = sv_mix.jet_count
 	var pre_emit: int = sv_mix.puff_emitted_count
 	var port_origins := sv_mix.jet_bore_origins(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, -sv_mix.half_w)), Vector3(0, 0, -1), Vector3(0, 0, -1))
 	sv_mix._puff(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, -sv_mix.half_w)), Vector3(0, 0, -1), 1.0, Vector3(0, 0, -1))
+	var after_port_jets: int = sv_mix.jet_count
 	var after_port_emit: int = sv_mix.puff_emitted_count
 	var stbd_origins := sv_mix.jet_bore_origins(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, sv_mix.half_w)), Vector3(0, 0, 1), Vector3(0, 0, 1))
 	sv_mix._puff(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, sv_mix.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
@@ -1138,10 +1140,12 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 	var stbd_wdir_ok: bool = (sv_mix.last_puff_rcs.get("world_dir", Vector3.ZERO) as Vector3).is_finite() and (sv_mix.last_puff_rcs.get("world_dir", Vector3.ZERO) as Vector3).length() > 0.99
 	_check(ovf_local.is_finite() and not ovf_world_check.is_finite()
 		and mix_attach.rcs_mouths_authored
-		and port_origins.is_empty() and after_port_emit == pre_emit and sv_mix.puff_fallback_count == 0
-		and stbd_origins.size() == 2 and sv_mix.puff_emitted_count == pre_emit + 1
+		and port_origins.is_empty() and after_port_jets == pre_jets and after_port_jets == 0
+		and after_port_emit == pre_emit and after_port_emit == 0 and sv_mix.puff_fallback_count == 0
+		and stbd_origins.size() == 2 and sv_mix.jet_count == pre_jets + 1 and sv_mix.puff_emitted_count == pre_emit + 1
 		and stbd_worlds_ok and stbd_wdir_ok,
-		"45 deg yaw world-overflow skips overflowing port movement RCS (0 jets, 0 fallback) while keeping valid starboard jets finite")
+		"45 deg yaw world-overflow skips overflowing port movement RCS (jet_count=%d, emit=%d, 0 fallback) while keeping valid starboard jets finite (jet_count=%d, emit=%d)"
+		% [after_port_jets, after_port_emit, sv_mix.jet_count, sv_mix.puff_emitted_count])
 	# Per-frame _puffs_step guard: overflowing live puff retires cleanly without writing INF; valid live puff stays finite.
 	var bad_puff_mi := SV.build_rcs_jet("voidsworn", Vector3(0, 0, -1), 1.4, 0.2, 0.4, 0.7, 0.1)
 	bad_puff_mi.top_level = true
