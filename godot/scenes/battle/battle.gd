@@ -11079,10 +11079,11 @@ func park_stage() -> void:
 	if gfx != null and gfx.has_method("park_encounter"):
 		gfx.park_encounter()   # no new jobs, live ones retired (fx.gd), before the ships go
 	if sfx != null:
-		sfx.stop_all()
-		sfx.ambient_stop()
+		sfx.stop_all(true)
 	if death_audio != null:
 		death_audio.deaths.clear()
+		death_audio.serial = 0
+		death_audio.fx = null
 	if _death_dof and cam != null:
 		cam.set_close_dof(false)
 	if cam != null:

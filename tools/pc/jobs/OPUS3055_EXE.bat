@@ -1,5 +1,6 @@
 @echo off
-rem Issue 3055 run 2-5, packaged-exe check of the kept battle stage. Measure only.
+rem PC_GPU_QUEUE=solo
+rem Issue 3055, packaged-exe check of the kept battle stage. Measure only.
 rem The Board queues it with the reviewed head, and an optional control commit for matched cold comparison:
 rem   OPUS3055_EXE.bat <candidate 40-character commit> [control 40-character commit]
 rem 0. Snapshot the built ship assets ONCE per proof (exe3055_ships_snapshot.ps1) and log the shared SHA256 manifest,

@@ -991,7 +991,7 @@ func _steal(v: Dictionary) -> void:
 	_drop(v)
 	for p in v.players:
 		if is_instance_valid(p):
-			var tw := create_tween()
+			var tw: Tween = p.create_tween()
 			tw.tween_property(p, "volume_db", -60.0, 0.06)
 			tw.tween_callback(p.queue_free)
 
@@ -1011,7 +1011,7 @@ func _reap_voices(voices: Array, now: float) -> void:
 					p.queue_free()
 
 
-func stop_all() -> void:
+func stop_all(parking := false) -> void:
 	_pending_generation += 1
 	last.clear()
 	_pend.clear()
@@ -1031,9 +1031,26 @@ func stop_all() -> void:
 	death_beat(false)
 	_cancelled_tags.clear()   # issue 1237 (Neon F7.5): the battle's cancelled death tags no longer pile up
 	for v in active + by_cue.get("engine", []):
-		_steal(v)
-	for player in _terrain_beds.values():
-		player.queue_free()
+		if parking:
+			_stop_voice(v)
+		else:
+			_steal(v)
+	if parking:
+		# A disabled stage cannot finish a fade. Include players already fading out of the voice lists.
+		ambient_stop()
+		for player in get_children():
+			if not player.is_queued_for_deletion() and (player is AudioStreamPlayer or player is AudioStreamPlayer3D):
+				player.stop()
+				player.queue_free()
+		by_cue.clear()
+		salvo.clear()
+		tail_t = -9.0
+		rr.clear()
+		_follow_t = 0.0
+		_gun_frame = -1
+	else:
+		for player in _terrain_beds.values():
+			player.queue_free()
 	_terrain_beds.clear()
 
 

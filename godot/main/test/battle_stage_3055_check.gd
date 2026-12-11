@@ -17,6 +17,8 @@ const ClockDrive := preload("res://main/load_clock_drive.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 const Rocks := preload("res://world/world_rocks.gd")
 const Death := preload("res://fx/fx_death.gd")
+const CombatVfx := preload("res://fx/fx_combat_vfx.gd")
+const DeathVfx := preload("res://fx/fx_death_vfx.gd")
 const FxShip := preload("res://fx/fx_ship.gd")
 const Hull := preload("res://fx/fx_hull.gd")
 const WorldBake := preload("res://world/world_bake.gd")
@@ -85,6 +87,27 @@ func _run() -> void:
 		_check(b.world != null and (b.views as Dictionary).size() == ships, "battle %d has its world and ship views" % k)
 		var old_hud = b.hud
 		var old_api = b.api
+		var old_world: WeakRef = weakref(b.world)
+		var old_living: WeakRef = weakref(b.world._living) if b.world._living != null else null
+		var old_views: Array[WeakRef] = []
+		for view in b.views.values():
+			old_views.append(weakref(view))
+		b.plate_odds["old_ship"] = 77
+		b._odds_last["old_ship"] = 77
+		b._odds_key = "old_ship"
+		old_ledger.target = {"id": "old_ship"}
+		old_ledger.hits.append({"id": "old_ship"})
+		old_ledger.items.append({"t": "77%"})
+		b.sfx.play("evt_torp_intercept", {"pos": Vector3.ONE})
+		b.death_audio.fx = b.gfx
+		b.death_audio.watch(str(b.gfx.ships.keys()[0]), Vector3.ZERO)
+		_check(not b.sfx.active.is_empty(), "battle %d: a live voice before parking" % k)
+		_check(CombatVfx.shield_break(b.gfx, Vector3.ZERO, Vector3.UP, b.gfx.now, 1.0, Color.WHITE),
+			"battle %d: live combat card" % k)
+		b.gfx.step(0.01)
+		var core := DeathVfx.emit_sunward_seam_blast(b.gfx, null, Vector3.ZERO, Vector3.UP,
+			b.gfx.now, "capital", 1.0, false)
+		_check(is_instance_valid(core) and b.gfx.pictures().live >= 2, "battle %d: both flipbooks in use" % k)
 		old_hud.show_ask({"kind": "test", "id": "old_ship"})
 		old_hud.ledger.fleet_page = 2
 		old_hud.ledger._pressed = {"id": "old_ship"}
@@ -107,6 +130,12 @@ func _run() -> void:
 			_check(b.thinking and b._think_tid >= 0, "the abandoned battle starts an enemy worker before the park")
 		# leave the battle as main.gd does: park, free the battle's nodes (main does it in slices), reset
 		b.park_stage()
+		_check(b.sfx.active.is_empty() and b.sfx.by_cue.is_empty() and b.sfx._pend.is_empty()
+			and b.sfx._amb == null and b.sfx._terrain_beds.is_empty() and b.death_audio.deaths.is_empty(),
+			"battle %d: no active or queued voices while parked" % k)
+		for player in b.sfx.get_children():
+			if player is AudioStreamPlayer or player is AudioStreamPlayer3D:
+				_check(not player.playing and player.is_queued_for_deletion(), "battle %d: stopped audio player" % k)
 		if k == 2:
 			_check(not b.thinking and b._think_tid < 0 and b.handed_off_running(), "park hands off the running enemy worker")
 		_check(not b.visible and not b.can_process(), "battle %d: the parked stage is hidden and off" % k)
@@ -131,6 +160,18 @@ func _run() -> void:
 			if is_instance_valid(n):
 				(n as Node).free()
 		_check(b.reset_encounter(), "battle %d: the stage resets" % k)
+		_check(old_world.get_ref() == null and (old_living == null or old_living.get_ref() == null),
+			"battle %d: released the old world with its storm, gas and debris nodes" % k)
+		for ref in old_views:
+			_check(ref.get_ref() == null, "battle %d: released the old ship and its idle motion" % k)
+		_check(b.plate_odds.is_empty() and b._odds_last.is_empty() and b._odds_key.is_empty()
+			and old_ledger.target.is_empty() and old_ledger.hits.is_empty() and old_ledger.items.is_empty(),
+			"battle %d: no hit odds, drawn labels or click targets" % k)
+		_check(b.gfx.pictures().live == 0 and b.gfx._later.is_empty(), "battle %d: returned all cards and timers" % k)
+		for card in b.gfx.get_children():
+			if card.has_meta("pic_key"):
+				_check(not card.visible and not card.has_meta("death_vfx_asset") and not card.has_meta("combat_vfx_asset"),
+					"battle %d: parked card has no live effect" % k)
 		_check(not b.stage._seen.has(k_mat) and not b.stage._seen.has(k_node) and b.stage._seen.has(k_live) and b.stage._warmed.size() == 0,
 			"battle %d: the stager dropped the freed material and particle keys and kept the live shader key" % k)
 		b.stage._seen.erase(k_live)
