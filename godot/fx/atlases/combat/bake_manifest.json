@@ -95,8 +95,8 @@
           "path": "wpn_impact_kinetic_core/wpn_impact_kinetic_core_normal.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 1913715,
-          "sha256": "1ed0d88c9a92e56f82a3c5b3c17c0a48ac487b60672c60f0a829318789971dcc"
+          "bytes": 1781867,
+          "sha256": "64b19c0e5a626ab9e34b639cff9ef4da7e1bd67af49a7a01a5d9546245895cfe"
         }
       }
     },
@@ -301,8 +301,8 @@
           "path": "shield_impact_ripple/shield_impact_ripple_normal.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 2770670,
-          "sha256": "2dbcffb16eb4d1a77aba16aa46c8060afbeb5dabf63bcca56081d9e48f832db6"
+          "bytes": 2830940,
+          "sha256": "0904a625c3ccf21c08fb5cb431537113d18213cdc507c79bee93366726d3638a"
         }
       }
     },
@@ -515,8 +515,8 @@
           "path": "heavy_hit_breach_plume/heavy_hit_breach_plume_normal.png",
           "width": 2048,
           "height": 2048,
-          "bytes": 796456,
-          "sha256": "52385cdb494877ac6abf4dd62129566d5d834adf5597411bbd76c8eebbfee6a8"
+          "bytes": 804319,
+          "sha256": "7e4b32216b9c216372d577e3dbcd24c543e80d9102f39bfe0b4a290bc273bda3"
         }
       }
     }

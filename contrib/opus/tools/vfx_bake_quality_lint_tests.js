@@ -289,6 +289,26 @@ test('3b. Event with optix-full mode AND explicit CPU device still FAILS', () =>
   });
 });
 
+for (const [label, fields, expected] of [
+  ['samples', { samples: 1 }, /samples=1 </],
+  ['tile', { tile: 32 }, /tile=32 </],
+  ['sibling', { assets: { plume: { mode: 'cpu-smoke' } } }, /assets\.plume.*cpu-smoke/],
+]) {
+  test('3c. Event renderer override cannot hide invalid ' + label, () => {
+    withFixture(root => {
+      writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify({
+        mode: 'cpu-smoke',
+        events: { impact: { mode: 'optix-full' } },
+        ...fields,
+      }));
+      const res = lint.runLint({ root, allowlistPath: 'none' });
+      assert.equal(res.ok, false);
+      assert.equal(res.errors.length, 1, res.errors.join('\n'));
+      assert.match(res.errors[0], expected);
+    });
+  });
+}
+
 // ---------- Test 4: Tiny 256x256 sheet & < 5% empty-dot PNGs FAIL ----------
 
 test('4a. Tiny 256x256 sheet (64px tiles) FAILS exit 1 even with 49% fill', () => {
@@ -810,7 +830,8 @@ test('8e. Artoo & Codex regression: shallow main with CI_PLAN_MAIN=HEAD fails cl
       cwd: shallowPrep,
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 30000,
+      // Git Bash starts several subprocesses to hydrate the parent on a busy Windows host.
+      timeout: process.platform === 'win32' ? 180000 : 30000,
       env: {
         ...process.env,
         GITHUB_REF: 'refs/heads/main',
@@ -845,7 +866,7 @@ test('8e. Artoo & Codex regression: shallow main with CI_PLAN_MAIN=HEAD fails cl
     assert.equal(resUnhydrated.baselineMode, 'unreadable-baseline-blob');
     assert.match(resUnhydrated.errors.join('\n'), /\[BASELINE-UNPROVABLE\]/i);
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
 

@@ -77,7 +77,7 @@ var _rest_s := Vector3.ZERO
 # the keel so it covers its stern and bow hexes, and every turn swings it around the stern as the rules do. Zero otherwise.
 var foot_shift := Vector3.ZERO
 var _rest_seen := false
-var _rest_followers: Array = []   # issue 2471: [node, its transform under hull_pivot with no rest pose] (the fx debris collider)
+var _rest_followers: Array = []   # issue 2471: [node, its hull-local transform] (the fx debris collider)
 const REST_EASE := 2.2       # 1/s: how fast the drawn hull settles into, or out of, its rest pose
 var a4 := false              # an A4 kit ship (not mirrored)
 var tp: Dictionary = {}      # issue 1582: this faction's thrust profile (fx/thrust_profile.gd), set in setup
@@ -715,18 +715,18 @@ static func rest_xf(yaw: float, shift: Vector3, scale: float, centre_y: float) -
 		shift + Vector3.UP * centre_y * (1.0 - scale))
 
 
-# Issue 2471: a node under hull_pivot that must stay registered to the drawn hull (fx's debris collider) takes the same
-# rest pose change as the hull: its transform with no rest pose is kept, and every hull write sets rest * that.
+# The debris collider is a sibling of the hull. Keep its hull-local offset through
+# every live pose, including the idle roll, heave and breathing scale.
 func follow_rest(n: Node3D) -> void:
-	if n == null or n.get_parent() != hull_pivot:
+	if n == null or hull == null or n.get_parent() != hull_pivot:
 		return
-	_rest_followers.append([n, _rest_xf().affine_inverse() * n.transform])
+	_rest_followers.append([n, hull.transform.affine_inverse() * n.transform])
 
 
 func _sync_rest_followers() -> void:
 	if _rest_followers.is_empty():
 		return
-	var xf := _rest_xf()
+	var xf := hull.transform
 	for i in range(_rest_followers.size() - 1, -1, -1):
 		var f: Array = _rest_followers[i]
 		if not is_instance_valid(f[0]) or (f[0] as Node).get_parent() != hull_pivot:
@@ -856,6 +856,7 @@ func set_band(y: float) -> void:
 	hull_base.y += dy
 	if hull != null:
 		hull.position.y += dy
+		_sync_rest_followers()
 	if absf(band_y) >= DROP_MIN and drop == null:   # wings too: they sit highest (Fable, PR 1874 item 2)
 		_make_drop()
 	_drop_step(0.0)
@@ -1368,10 +1369,13 @@ func revive() -> void:
 	if hull_pivot != null:
 		hull_pivot.transform = Transform3D.IDENTITY
 	hull.transform = Transform3D(hull_basis, hull_base)
+	_sway_last = {}
+	_sway_v = Vector3.ZERO
 	position.y = 0.0
 	for node in _live_hull_poses:
 		if is_instance_valid(node):
 			node.transform = _live_hull_poses[node]
+	_sync_rest_followers()
 	for part in meshes:
 		if not is_instance_valid(part) or part.is_queued_for_deletion():
 			continue
@@ -4135,6 +4139,7 @@ func _step_motion(dt: float) -> void:
 				_sway_trims(sw, fx_dt)
 		else:
 			_sway_last = {}
+			_sway_v = Vector3.ZERO
 	# a boarding ship trims its height toward its target's hull before the breach (issue 1581 item 4)
 	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
 	bob.y += elev
@@ -4150,13 +4155,12 @@ func _step_motion(dt: float) -> void:
 					* Basis(Vector3.RIGHT, bank + float(sw["roll"]) * m) * Basis.from_scale(Vector3.ONE * lerpf(1.0, float(sw["scale"]), m))
 			var centre := Vector3.UP * (hull_lift + band_y)
 			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
-			_sync_rest_followers()
 		elif squad_kind.is_empty():
 			# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
 			hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
-			_sync_rest_followers()
 		else:
 			hull.position = hull_base + bob + _guard_local_offset
+		_sync_rest_followers()
 	if not puffs.is_empty():
 		_puffs_step(dt)
 	if glide and path_dur > 0.0 and squad_kind.is_empty():

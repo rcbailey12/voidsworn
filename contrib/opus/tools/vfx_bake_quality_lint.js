@@ -691,33 +691,6 @@ function analyzeManifestText(relPath, rawText) {
         violations,
       });
     }
-    if (!validSourceRecords && isPlainObject(doc.source)) {
-      const srcViolations = inspectObjectFields(doc.source, rootFallback, 'source');
-      if (srcViolations.length > 0) {
-        units.push({
-          id: `${posixPath}#source`,
-          relPath: posixPath,
-          kind: 'manifest',
-          sha256: sha256Canonical({ id: `${posixPath}#source`, entry: doc.source }),
-          violations: srcViolations,
-        });
-      }
-    }
-    if (!validBakeRecords && isPlainObject(doc.bake)) {
-      const bakeViolations = inspectObjectFields(doc.bake, rootFallback, 'bake');
-      if (bakeViolations.length > 0) {
-        units.push({
-          id: `${posixPath}#bake`,
-          relPath: posixPath,
-          kind: 'manifest',
-          sha256: sha256Canonical({ id: `${posixPath}#bake`, entry: doc.bake }),
-          violations: bakeViolations,
-        });
-      }
-    }
-    if (!validSourceRecords && !validBakeRecords) {
-      return units;
-    }
   }
 
   // Case 2: Manifest with source.records and/or bake.records (Array or Object)
@@ -725,7 +698,8 @@ function analyzeManifestText(relPath, rawText) {
   if (validSourceRecords) recordOwners.push({ owner: doc.source, key: 'source' });
   if (validBakeRecords) recordOwners.push({ owner: doc.bake, key: 'bake' });
 
-  if (recordOwners.length > 0) {
+  // Registries share the record checks for root thresholds and sibling assets.
+  if (validEvents || recordOwners.length > 0) {
     const matchedSiblings = new Set();
     const emittedIds = new Set(units.map(u => u.id));
     const pushUniqueUnit = (preferredId, unitBase) => {
