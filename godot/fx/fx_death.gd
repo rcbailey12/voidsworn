@@ -5076,7 +5076,11 @@ static func _sunward_curl_peel_rim(pc: Dictionary, peel: Dictionary, is_cap: boo
 	var surf_moved := PackedByteArray()
 	surf_moved.resize(skin_sis.size())
 	surf_moved.fill(0)
+	var surf_dirty := PackedByteArray()
+	surf_dirty.resize(skin_sis.size())
+	surf_dirty.fill(0)
 	var any_moved := false
+	var any_dirty := false
 	for k: int in skin_sis.size():
 		if not is_same(abort, null) and abort.cancelled():
 			return
@@ -5086,12 +5090,17 @@ static func _sunward_curl_peel_rim(pc: Dictionary, peel: Dictionary, is_cap: boo
 			surf_wid.append(PackedInt32Array())
 			continue
 		var vs: PackedVector3Array = arr_k[Mesh.ARRAY_VERTEX]
+		var idx_k: PackedInt32Array = arr_k[Mesh.ARRAY_INDEX]
+		var dirty_k := false
 		var wid := PackedInt32Array()
 		wid.resize(vs.size())
 		wid.fill(-1)
 		for vi: int in vs.size():
 			var p: Vector3 = vs[vi]
-			if not p.is_finite() or p.x < x0 or p.x > x1:
+			if not p.is_finite():
+				dirty_k = true
+				continue
+			if p.x < x0 or p.x > x1:
 				continue
 			var dy: float = (p - at_p).dot(n_peel)
 			if dy < -L * 0.003:
@@ -5117,90 +5126,112 @@ static func _sunward_curl_peel_rim(pc: Dictionary, peel: Dictionary, is_cap: boo
 				any_moved = true
 			wid[vi] = w
 			surf_moved[k] = 1
+		if not dirty_k:
+			for t: int in range(0, idx_k.size() - 2, 3):
+				if not _sunward_valid_tri(vs, idx_k[t], idx_k[t + 1], idx_k[t + 2]):
+					dirty_k = true
+					break
+		if dirty_k:
+			surf_dirty[k] = 1
+			any_dirty = true
 		surf_wid.append(wid)
-	if not any_moved:
+	if not any_moved and not any_dirty:
 		return
-	var act_wa := PackedInt32Array()
-	var act_wb := PackedInt32Array()
-	var act_wc := PackedInt32Array()
-	var act_oa := PackedVector3Array()
-	var act_ob := PackedVector3Array()
-	var act_oc := PackedVector3Array()
-	var act_n0 := PackedVector3Array()
-	var act_a0sq := PackedFloat32Array()
-	for k: int in skin_sis.size():
-		if surf_moved[k] == 0:
-			continue
-		var sd: Dictionary = surfs[skin_sis[k]]
-		var arr: Array = sd["arrays"]
-		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-		var wid: PackedInt32Array = surf_wid[k]
-		for t: int in range(0, idx.size() - 2, 3):
-			var ia: int = idx[t]
-			var ib: int = idx[t + 1]
-			var ic: int = idx[t + 2]
-			if not _sunward_valid_tri(vs, ia, ib, ic):
-				continue
-			var wa: int = wid[ia]
-			var wb: int = wid[ib]
-			var wc: int = wid[ic]
-			if wa < 0 and wb < 0 and wc < 0:
-				continue
-			var oa: Vector3 = vs[ia]
-			var ob: Vector3 = vs[ib]
-			var oc: Vector3 = vs[ic]
-			var n0: Vector3 = (ob - oa).cross(oc - oa)
-			var a0_sq: float = n0.length_squared()
-			if not is_finite(a0_sq) or a0_sq <= 1e-22:
-				continue
-			act_wa.append(wa); act_wb.append(wb); act_wc.append(wc)
-			act_oa.append(oa); act_ob.append(ob); act_oc.append(oc)
-			act_n0.append(n0); act_a0sq.append(a0_sq)
 	var converged := false
-	for pass_i: int in 24:
-		var relax := {}
-		for ai: int in act_wa.size():
-			var wa: int = act_wa[ai]
-			var wb: int = act_wb[ai]
-			var wc: int = act_wc[ai]
-			var da: Vector3 = (pos[wa] - orig[wa]) if wa >= 0 else Vector3.ZERO
-			var db: Vector3 = (pos[wb] - orig[wb]) if wb >= 0 else Vector3.ZERO
-			var dc: Vector3 = (pos[wc] - orig[wc]) if wc >= 0 else Vector3.ZERO
-			if da == Vector3.ZERO and db == Vector3.ZERO and dc == Vector3.ZERO:
+	if any_moved:
+		var act_wa := PackedInt32Array()
+		var act_wb := PackedInt32Array()
+		var act_wc := PackedInt32Array()
+		var act_oa := PackedVector3Array()
+		var act_ob := PackedVector3Array()
+		var act_oc := PackedVector3Array()
+		var act_n0 := PackedVector3Array()
+		var act_a0sq := PackedFloat32Array()
+		for k: int in skin_sis.size():
+			if surf_moved[k] == 0:
 				continue
-			var pa: Vector3 = act_oa[ai] + da
-			var pb: Vector3 = act_ob[ai] + db
-			var pc_v: Vector3 = act_oc[ai] + dc
-			var n1: Vector3 = (pb - pa).cross(pc_v - pa)
-			var a1_sq: float = n1.length_squared()
-			var a0_sq: float = act_a0sq[ai]
-			if a1_sq < a0_sq * 0.12 or act_n0[ai].dot(n1) < sqrt(a0_sq * a1_sq) * 0.78:
-				if wa >= 0: relax[wa] = true
-				if wb >= 0: relax[wb] = true
-				if wc >= 0: relax[wc] = true
-		if relax.is_empty():
-			converged = true
-			break
-		for w: int in relax:
-			pos[w] = orig[w] if pass_i >= 4 else orig[w].lerp(pos[w], 0.5)
-	if not converged:
-		return
+			var sd: Dictionary = surfs[skin_sis[k]]
+			var arr: Array = sd["arrays"]
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			var wid: PackedInt32Array = surf_wid[k]
+			for t: int in range(0, idx.size() - 2, 3):
+				var ia: int = idx[t]
+				var ib: int = idx[t + 1]
+				var ic: int = idx[t + 2]
+				if not _sunward_valid_tri(vs, ia, ib, ic):
+					surf_dirty[k] = 1
+					any_dirty = true
+					continue
+				var wa: int = wid[ia]
+				var wb: int = wid[ib]
+				var wc: int = wid[ic]
+				if wa < 0 and wb < 0 and wc < 0:
+					continue
+				var oa: Vector3 = vs[ia]
+				var ob: Vector3 = vs[ib]
+				var oc: Vector3 = vs[ic]
+				var n0: Vector3 = (ob - oa).cross(oc - oa)
+				var a0_sq: float = n0.length_squared()
+				if not is_finite(a0_sq) or a0_sq <= 1e-22:
+					continue
+				act_wa.append(wa); act_wb.append(wb); act_wc.append(wc)
+				act_oa.append(oa); act_ob.append(ob); act_oc.append(oc)
+				act_n0.append(n0); act_a0sq.append(a0_sq)
+		for pass_i: int in 24:
+			var relax := {}
+			for ai: int in act_wa.size():
+				var wa: int = act_wa[ai]
+				var wb: int = act_wb[ai]
+				var wc: int = act_wc[ai]
+				var da: Vector3 = (pos[wa] - orig[wa]) if wa >= 0 else Vector3.ZERO
+				var db: Vector3 = (pos[wb] - orig[wb]) if wb >= 0 else Vector3.ZERO
+				var dc: Vector3 = (pos[wc] - orig[wc]) if wc >= 0 else Vector3.ZERO
+				if da == Vector3.ZERO and db == Vector3.ZERO and dc == Vector3.ZERO:
+					continue
+				var pa: Vector3 = act_oa[ai] + da
+				var pb: Vector3 = act_ob[ai] + db
+				var pc_v: Vector3 = act_oc[ai] + dc
+				var n1: Vector3 = (pb - pa).cross(pc_v - pa)
+				var a1_sq: float = n1.length_squared()
+				var a0_sq: float = act_a0sq[ai]
+				if a1_sq < a0_sq * 0.12 or act_n0[ai].dot(n1) < sqrt(a0_sq * a1_sq) * 0.78:
+					if wa >= 0: relax[wa] = true
+					if wb >= 0: relax[wb] = true
+					if wc >= 0: relax[wc] = true
+			if relax.is_empty():
+				converged = true
+				break
+			for w: int in relax:
+				pos[w] = orig[w] if pass_i >= 4 else orig[w].lerp(pos[w], 0.5)
 	for k: int in skin_sis.size():
-		if surf_moved[k] == 0:
+		var apply_move: bool = converged and surf_moved[k] != 0
+		var need_clean: bool = surf_dirty[k] != 0
+		if not apply_move and not need_clean:
 			continue
 		var sd: Dictionary = surfs[skin_sis[k]]
 		var arr: Array = (sd["arrays"] as Array).duplicate()
 		var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-		var wid: PackedInt32Array = surf_wid[k]
-		for vi: int in vs.size():
-			var w: int = wid[vi]
-			if w < 0:
-				continue
-			var d: Vector3 = pos[w] - orig[w]
-			if d != Vector3.ZERO:
-				vs[vi] = vs[vi] + d
-		arr[Mesh.ARRAY_VERTEX] = vs
+		if apply_move:
+			var wid: PackedInt32Array = surf_wid[k]
+			for vi: int in vs.size():
+				var w: int = wid[vi]
+				if w < 0:
+					continue
+				var d: Vector3 = pos[w] - orig[w]
+				if d != Vector3.ZERO:
+					vs[vi] = vs[vi] + d
+			arr[Mesh.ARRAY_VERTEX] = vs
+		if need_clean:
+			var idx_c: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			var valid_idx := PackedInt32Array()
+			for t: int in range(0, idx_c.size() - 2, 3):
+				var ia: int = idx_c[t]
+				var ib: int = idx_c[t + 1]
+				var ic: int = idx_c[t + 2]
+				if _sunward_valid_tri(vs, ia, ib, ic):
+					valid_idx.append(ia); valid_idx.append(ib); valid_idx.append(ic)
+			arr = _sunward_compact_raw(arr, valid_idx)
 		sd["arrays"] = arr
 
 
@@ -5227,6 +5258,10 @@ static func _sunward_jagged_joint_face(pc: Dictionary, peel: Dictionary, L: floa
 		var kept := PackedInt32Array()
 		var valid_all := PackedInt32Array()
 		var dropped_invalid := false
+		for vi_chk: int in vs.size():
+			if not vs[vi_chk].is_finite():
+				dropped_invalid = true
+				break
 		for t: int in range(0, idx.size() - 2, 3):
 			var ia: int = idx[t]
 			var ib: int = idx[t + 1]

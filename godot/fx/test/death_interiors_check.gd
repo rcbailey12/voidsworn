@@ -2476,14 +2476,22 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 	var carve_arr: Array = DEATH._sunward_carve_interior_surface(dirty_arr, neg_plan, [neg_peel], neg_box, L_ship, false, null)
 	var jf_pc := {"surfs": [{"arrays": dirty_arr.duplicate(true), "joint_face": "joint_0", "joint": 0, "interior": true, "skin": false}]}
 	DEATH._sunward_jagged_joint_face(jf_pc, neg_peel, L_ship)
-	var curl_pc := {"surfs": [{"arrays": comp_arr.duplicate(true), "skin": true, "interior": false}]}
-	DEATH._sunward_curl_peel_rim(curl_pc, neg_peel, false, L_ship, null)
-	var curl_dirty_pc := {"surfs": [{"arrays": dirty_arr.duplicate(true), "skin": true, "interior": false}]}
-	DEATH._sunward_curl_peel_rim(curl_dirty_pc, neg_peel, false, L_ship, null)
-	var curl_dirty_v: PackedVector3Array = ((curl_dirty_pc["surfs"][0] as Dictionary)["arrays"] as Array)[Mesh.ARRAY_VERTEX]
-	var curl_dirty_finite_ok: bool = curl_dirty_v.size() == dirty_v.size() \
-		and curl_dirty_v[0].is_finite() and curl_dirty_v[1].is_finite() and curl_dirty_v[2].is_finite() \
-		and curl_dirty_v[6].is_finite() and curl_dirty_v[7].is_finite() and curl_dirty_v[8].is_finite()
+	# Test _sunward_curl_peel_rim directly on raw dirty_arr (NOT pre-compacted) in BOTH moved > 0 and moved == 0 paths.
+	var curl_dirty_moved_pc := {"surfs": [{"arrays": dirty_arr.duplicate(true), "skin": true, "interior": false}]}
+	DEATH._sunward_curl_peel_rim(curl_dirty_moved_pc, neg_peel, false, L_ship, null)
+	var far_peel: Dictionary = neg_peel.duplicate()
+	far_peel["x0"] = 20.0
+	far_peel["x1"] = 28.0
+	var curl_dirty_unmoved_pc := {"surfs": [{"arrays": dirty_arr.duplicate(true), "skin": true, "interior": false}]}
+	DEATH._sunward_curl_peel_rim(curl_dirty_unmoved_pc, far_peel, false, L_ship, null)
+	var curl_moved_arr: Array = (curl_dirty_moved_pc["surfs"][0] as Dictionary)["arrays"]
+	var curl_unmoved_arr: Array = (curl_dirty_unmoved_pc["surfs"][0] as Dictionary)["arrays"]
+	var jf_out_arr: Array = (jf_pc["surfs"][0] as Dictionary)["arrays"]
+	var curl_moved_v: PackedVector3Array = curl_moved_arr[Mesh.ARRAY_VERTEX]
+	var curl_unmoved_v: PackedVector3Array = curl_unmoved_arr[Mesh.ARRAY_VERTEX]
+	var curl_moved_delta := 0.0
+	for vi_m: int in mini(curl_moved_v.size(), curl_unmoved_v.size()):
+		curl_moved_delta = maxf(curl_moved_delta, curl_moved_v[vi_m].distance_to(curl_unmoved_v[vi_m]))
 	var neg_ok := true
 	var neg_bad := ""
 	var neg_checks: Array = [
@@ -2491,8 +2499,9 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 		["transfer_cap", tr_cap_arr],
 		["compact_raw", comp_arr],
 		["carve_interior", carve_arr],
-		["joint_face", (jf_pc["surfs"][0] as Dictionary)["arrays"]],
-		["curl_rim", (curl_pc["surfs"][0] as Dictionary)["arrays"]],
+		["joint_face_dirty", jf_out_arr],
+		["curl_rim_dirty_moved", curl_moved_arr],
+		["curl_rim_dirty_unmoved", curl_unmoved_arr],
 	]
 	for entry: Array in neg_checks:
 		var tag: String = entry[0]
@@ -2509,9 +2518,14 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 			break
 	var comp_idx_n: int = (comp_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
 	var carve_idx_n: int = (carve_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
-	_check(neg_ok and curl_dirty_finite_ok and comp_idx_n == 6 and carve_idx_n >= 3,
-		"Sunward worker helpers reject out-of-range indices and NaN vertices without crash or NaN propagation (ok=%s dirty_curl=%s bad=%s comp_idx=%d carve_idx=%d)" % [
-			str(neg_ok), str(curl_dirty_finite_ok), neg_bad, comp_idx_n, carve_idx_n])
+	var jf_idx_n: int = (jf_out_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var cm_idx_n: int = (curl_moved_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var cu_idx_n: int = (curl_unmoved_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	_check(neg_ok and comp_idx_n == 6 and carve_idx_n >= 3 and jf_idx_n >= 3
+		and cm_idx_n == 6 and cu_idx_n == 6 and curl_moved_v.size() == 6 and curl_unmoved_v.size() == 6
+		and curl_moved_delta > 1e-4,
+		"Sunward worker helpers strip out-of-range indices and NaN vertices directly from dirty outputs (ok=%s bad=%s comp=%d carve=%d jf=%d cm=%d cu=%d moved_d=%.4f)" % [
+			str(neg_ok), neg_bad, comp_idx_n, carve_idx_n, jf_idx_n, cm_idx_n, cu_idx_n, curl_moved_delta])
 
 
 static func _compact_vi_baseline(arr: Array) -> Dictionary:
