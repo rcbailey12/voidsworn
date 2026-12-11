@@ -516,14 +516,19 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 				and is_equal_approx((by_mask[Map3D.LAYER_SCENERY] as OmniLight3D).light_energy, base_e * 0.5),
 				"sector %d preserves _tier_lights 4-layer omni lighting and ratios" % sector)
 
-			# _debris ring animation works when reduce_motion is off.
+			# _debris anchor stays compatible for reduce_motion animation, with zero asteroid-belt ring meshes (issue 3614).
 			_check(chart._debris != null and chart._debris.get_parent() == hs_root,
-				"sector %d preserves orbiting _debris ring on HollowSun" % sector)
+				"sector %d preserves _debris anchor on HollowSun" % sector)
 			if chart._debris != null:
+				var belt_meshes: Array = chart._debris.find_children("*", "MeshInstance3D", true, false)
+				var belt_mm: Array = chart._debris.find_children("*", "MultiMeshInstance3D", true, false)
+				_check(chart._debris.get_child_count() == 0 and belt_meshes.is_empty() and belt_mm.is_empty(),
+					"sector %d HollowSun has zero asteroid-belt debris ring meshes (children=%d, mi=%d, mm=%d)" % [
+						sector, chart._debris.get_child_count(), belt_meshes.size(), belt_mm.size()])
 				var rot0: float = chart._debris.rotation.y
 				chart._live_frame(0.5)
 				_check(not is_equal_approx(chart._debris.rotation.y, rot0),
-					"sector %d _debris ring rotates in _live_frame" % sector)
+					"sector %d _debris anchor rotates in _live_frame" % sector)
 
 		ui.queue_free()
 		await process_frame

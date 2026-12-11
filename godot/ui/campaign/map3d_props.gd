@@ -7,6 +7,12 @@ extends RefCounted
 # HULL, SOLAR, RADIATOR, ROCK_HI). Space ships, not naval ships (CLAUDE.md): antenna arrays and heat radiators, no masts
 # or funnels. Presentation only; randomness is the map's own generator.
 
+const WR := preload("res://world/world_rocks.gd")
+const ROCK_TINTS := [Color(0.24, 0.20, 0.17), Color(0.18, 0.19, 0.21), Color(0.24, 0.27, 0.31)]
+const ROCK_NAMES_HI := ["scan_01_lo", "scan_02_lo", "scan_03_lo", "scan_05_lo", "frag_01_lo", "shard_01_lo"]
+const ROCK_NAMES_LO := ["scan_01_lo", "scan_02_lo", "scan_03_lo", "frag_00_lo", "slab_01_lo", "shard_01_lo"]
+const ROCK_NAMES_LANDMARK := ["scan_01_lo", "scan_03_lo", "scan_02", "scan_04_lo", "scan_05_lo", "frag_01_lo"]
+
 var sys                       # map3d_system.gd (materials, glows, the map's random generator)
 var q := 1.0                  # 1 high, 0 low
 var blinkers: Array = []      # [glow mesh, phase, period] running lights that blink (map3d animates them)
@@ -225,47 +231,82 @@ func _icosphere(sub: int) -> Array:
 			nf += [[tri[0], a, c], [tri[1], b, a], [tri[2], c, b], [a, b, c]]
 		f = nf
 	return [v, f]
-func rock_meshes(landmark: bool = false) -> Array:
-	var subdivisions = (5 if landmark else 4) if q > 0.5 else (4 if landmark else 3)
-	var key = str(subdivisions)
-	if _rock_cache.has(key): return _rock_cache[key]
-	var out = []
+# Craggy procedural fallback rock mesh (cleavage planes, ridged strata, crater bowls, creased mineral faces)
+# using the same COLOR layout as world/rocks/*.glb (r=cavity AO, g=crater, b=ridge convexity, a=mineral patch).
+func _craggy_rock_mesh(subdivisions: int, variant: int) -> ArrayMesh:
 	var base = _icosphere(subdivisions)
-	for variant in 6:
-		var r = RandomNumberGenerator.new(); r.seed = 9100 + variant * 31
-		var nz = FastNoiseLite.new(); nz.seed = 77 + variant; nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH; nz.frequency = 1.1
-		nz.fractal_type = FastNoiseLite.FRACTAL_FBM; nz.fractal_octaves = 5
-		var el = Vector3(r.randf_range(0.8, 1.4), r.randf_range(0.6, 0.95), r.randf_range(0.75, 1.15))
-		var craters = []
-		for i in r.randi_range(5, 11): craters.append([Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf_range(0.18, 0.5), r.randf_range(0.05, 0.14)])
-		for i in r.randi_range(14, 22): craters.append([Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf_range(0.045, 0.14), r.randf_range(0.009, 0.035)])
-		var vs = []; var cd = []
-		for p in base[0]:
-			var dirv: Vector3 = p
-			var k = 1.0 + nz.get_noise_3dv(dirv * 1.3) * 0.32 + nz.get_noise_3dv(dirv * 4.0 + Vector3(9, 1, 3)) * 0.07
-			k += (1.0 - absf(nz.get_noise_3dv(dirv * 8.0))) * 0.018
-			var dep = 0.0
-			for c in craters:
-				var ang = acos(clamp(dirv.dot(c[0]), -1.0, 1.0)); var u = ang / c[1]
-				if u < 1.35:
-					var bowl = (1.0 - u * u) if u < 1.0 else 0.0
-					var rim = exp(-pow((u - 1.0) / 0.18, 2.0)) * 0.35
-					k += (-bowl + rim) * c[2]; dep = max(dep, bowl)
-			vs.append(dirv * k * el); cd.append(dep)
-		var st = SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i in vs.size():
-			st.set_color(Color(cd[i], 0, 0)); st.add_vertex(vs[i])
-		for tri in base[1]:
-			st.add_index(tri[0]); st.add_index(tri[2]); st.add_index(tri[1])
-		st.generate_normals()
-		out.append(st.commit())
+	var r = RandomNumberGenerator.new(); r.seed = 9100 + variant * 31
+	var nz = FastNoiseLite.new(); nz.seed = 77 + variant; nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH; nz.frequency = 1.35
+	nz.fractal_type = FastNoiseLite.FRACTAL_RIDGED; nz.fractal_octaves = 4
+	var el = Vector3(r.randf_range(0.76, 1.38), r.randf_range(0.54, 0.92), r.randf_range(0.72, 1.18))
+	var planes: Array = []
+	for i in r.randi_range(5, 8):
+		planes.append([Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf_range(0.58, 0.84)])
+	var craters: Array = []
+	for i in r.randi_range(5, 9):
+		craters.append([Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf_range(0.18, 0.44), r.randf_range(0.05, 0.14)])
+	for i in r.randi_range(10, 16):
+		craters.append([Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf_range(0.05, 0.14), r.randf_range(0.012, 0.035)])
+	var vs: Array[Vector3] = []
+	var cols: Array[Color] = []
+	for p in base[0]:
+		var dirv: Vector3 = p
+		var rn := nz.get_noise_3dv(dirv * 1.45)
+		var rn2 := nz.get_noise_3dv(dirv * 3.8 + Vector3(9, 1, 3))
+		var k := 0.88 + rn * 0.26 + rn2 * 0.09
+		var ridge_v := clampf((rn + 0.5) * 0.72 + maxf(0.0, rn2) * 0.35, 0.0, 1.0)
+		for pl in planes:
+			var d: float = dirv.dot(pl[0])
+			var lim: float = pl[1]
+			if d > lim:
+				var cut_k := lim / maxf(d, 0.001)
+				if cut_k < k:
+					ridge_v = maxf(ridge_v, smoothstep(0.0, 0.12, k - cut_k) * 0.85)
+					k = lerpf(k, cut_k, 0.82)
+		var dep := 0.0
+		for c in craters:
+			var ang := acos(clampf(dirv.dot(c[0]), -1.0, 1.0))
+			var u := ang / float(c[1])
+			if u < 1.35:
+				var bowl := (1.0 - u * u) if u < 1.0 else 0.0
+				var dr := (u - 1.0) / 0.18
+				var rim := exp(-(dr * dr)) * 0.38
+				k += (-bowl + rim) * float(c[2])
+				dep = maxf(dep, bowl)
+				ridge_v = maxf(ridge_v, rim * 1.4)
+		k = clampf(k, 0.42, 1.32)
+		var cav := clampf((k - 0.45) / 0.65 * (1.0 - dep * 0.55), 0.18, 1.0)
+		var patch := clampf(0.5 + rn2 * 0.45, 0.0, 1.0)
+		vs.append(dirv * k * el)
+		cols.append(Color(cav, dep, clampf(ridge_v, 0.0, 1.0), patch))
+	var st = SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in vs.size():
+		st.set_color(cols[i]); st.add_vertex(vs[i])
+	for tri in base[1]:
+		st.add_index(tri[0]); st.add_index(tri[2]); st.add_index(tri[1])
+	st.generate_normals()
+	return st.commit()
+
+func rock_meshes(landmark: bool = false) -> Array:
+	var key := ("%s|%s" % ["hi" if q > 0.5 else "lo", "lm" if landmark else "field"])
+	if _rock_cache.has(key): return _rock_cache[key]
+	var names: Array = ROCK_NAMES_LANDMARK if landmark else (ROCK_NAMES_HI if q > 0.5 else ROCK_NAMES_LO)
+	var fallback_sub := (5 if landmark else 4) if q > 0.5 else (4 if landmark else 3)
+	var out: Array = []
+	for i in names.size():
+		var nm: String = names[i]
+		var loaded: Mesh = WR.mesh(nm)
+		var ok: bool = loaded != null and not WR.fallbacks.has(nm) and loaded.get_surface_count() > 0 and loaded.surface_get_array_index_len(0) > 0
+		if ok and landmark and i == 2 and loaded.surface_get_array_index_len(0) < 20480 * 3:
+			ok = false
+		out.append(loaded if ok else _craggy_rock_mesh(fallback_sub, i))
 	_rock_cache[key] = out
 	return out
-func rock_mat(kind: int) -> ShaderMaterial:
-	var tints = [Color(0.36, 0.33, 0.31), Color(0.33, 0.32, 0.32), Color(0.55, 0.6, 0.66)]
-	return sys.mat("ROCK_HI", {"tint": tints[kind % 3], "kind": float(kind % 3), "q": q})
 
-# Region scenery reuses the same plated parts and displaced rock meshes as stops.
+func rock_mat(kind: int) -> ShaderMaterial:
+	return sys.mat("ROCK_HI", {"tint": ROCK_TINTS[kind % 3], "kind": float(kind % 3), "q": q})
+
+# Region scenery reuses the same plated parts and authored craggy rock meshes as stops.
 # Issue 2029: the three rock finishes (rock_mat 0 to 2) are spread over the meshes by a stable rule, finish_of(k, field_seed),
 # so each field shows all three and no two neighbouring fields line up; it draws nothing from sys.rng, so positions are as before.
 static func finish_of(mesh_index: int, field_seed: int) -> int:
@@ -274,10 +315,16 @@ func region_rocks(parent: Node3D, count: int, spread: float, field_seed: int = 0
 	var meshes = rock_meshes()
 	for k in meshes.size():
 		var items: Array = []
-		for i in maxi(1, count / meshes.size()):
-			var at = Vector3(sys.rng.randfn() * spread, sys.rng.randfn() * 0.8, sys.rng.randfn() * spread)
-			items.append([Transform3D(sys.rand_basis(sys.rng.randf_range(0.3, 1.15)), at), 0.0])
-		sys.scatter(parent, meshes[k], rock_mat(finish_of(k, field_seed)), items)
+		var per_mesh := maxi(1, count / meshes.size())
+		for i in per_mesh:
+			var at = Vector3(sys.rng.randfn() * spread * 1.15, sys.rng.randfn() * 1.05, sys.rng.randfn() * spread * 1.15)
+			var u: float = sys.rng.randf()
+			var sc := lerpf(0.24, 1.55, pow(u, 1.85))
+			var aspect := Vector3(sys.rng.randf_range(0.78, 1.26), sys.rng.randf_range(0.62, 1.06), sys.rng.randf_range(0.78, 1.24))
+			var rot := Basis.from_euler(Vector3(sys.rng.randf() * TAU, sys.rng.randf() * TAU, sys.rng.randf() * TAU))
+			items.append([Transform3D(rot.scaled(aspect * sc), at), 0.0])
+		var mm: MultiMeshInstance3D = sys.scatter(parent, meshes[k], rock_mat(finish_of(k, field_seed)), items)
+		caster(mm)
 
 func mining_rig(parent: Node3D, scale_value: float) -> Node3D:
 	var rig = Node3D.new(); parent.add_child(rig); rig.scale = Vector3.ONE * scale_value
@@ -290,12 +337,27 @@ func mining_rig(parent: Node3D, scale_value: float) -> Node3D:
 	return rig
 
 func hollow_asteroid(parent: Node3D) -> void:
-	# An open crater cut all the way through, with an irregular stone lip and dark tunnel wall.
+	# An open excavation shaft cut through a scanned craggy asteroid, ringed by blasted boulders and a mining gantry.
 	var shader = Shader.new(); shader.code = preload("res://ui/campaign/map3d_shaders.gd").hollow_rock()
 	var material = ShaderMaterial.new(); material.shader = shader
-	var rock = part(parent, rock_meshes(true)[2], material); rock.scale = Vector3(12, 9, 10)
-	var wall = TorusMesh.new(); wall.inner_radius = 3.2; wall.outer_radius = 5.0; wall.rings = 64; wall.ring_segments = 20
-	part(parent, wall, rock_mat(0), Vector3(0, 5.6, 0), Vector3(25, 0, 0))
+	material.set_shader_parameter("tint", Color(0.22, 0.20, 0.18))
+	material.set_shader_parameter("kind", 0.0)
+	material.set_shader_parameter("q", q)
+	var rock = part(parent, rock_meshes(true)[2], material); rock.scale = Vector3(14.5, 11.5, 13.5)
+	var collar_meshes = rock_meshes(false)
+	var rim_count := 16 if q > 0.5 else 8
+	var buckets: Array = [[], [], []]
+	for i in rim_count:
+		var ang: float = TAU * float(i) / float(rim_count) + float(sys.rng.randf_range(-0.14, 0.14))
+		var rr: float = sys.rng.randf_range(3.9, 5.1)
+		var pos := Vector3(cos(ang) * rr, float(sys.rng.randf_range(4.4, 5.5)), sin(ang) * rr)
+		var sc: float = sys.rng.randf_range(0.95, 1.75)
+		var rot := Basis.from_euler(Vector3(sys.rng.randf() * TAU, sys.rng.randf() * TAU, sys.rng.randf() * TAU))
+		var aspect := Vector3(sys.rng.randf_range(0.8, 1.35), sys.rng.randf_range(0.55, 0.95), sys.rng.randf_range(0.8, 1.3))
+		buckets[i % 3].append([Transform3D(rot.scaled(aspect * sc), pos), 0.0])
+	for b in 3:
+		if not (buckets[b] as Array).is_empty():
+			caster(sys.scatter(parent, collar_meshes[b % collar_meshes.size()], rock_mat(b % 2), buckets[b]))
 	var rig = mining_rig(parent, 1.8); rig.position = Vector3(2.8, 6.3, 0.8); rig.rotation.z = -0.18
 	truss(parent, Vector3(-4, 6.3, 0), Vector3(5, 6.3, 0), 0.65, hull_mat(Color(0.25, 0.25, 0.26), Color(0.4, 0.35, 0.27), 4, 0))
 
