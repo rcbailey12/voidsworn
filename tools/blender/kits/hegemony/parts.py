@@ -405,7 +405,9 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
     # R540: the straight seams are cut into the housing's hgrey2 finish.
     # The sleeve and its structural bands stay, but not the surface appliques.
     p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((t * 1.2 + body_len, 0, 0)),
-                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True)
+                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True,
+                 shape='rect', width=w, height=h, aspect=w / max(h, 1e-6),
+                 recess=depth * 0.62, inner_r=min(hw, hh) * throat)
     return p
 
 
@@ -973,7 +975,8 @@ def thruster(r=0.3, nozzles=2):
         p.add('nozzleglow%d' % i, 'body', 'hlining', moved(_zblock(-r * 0.2, r * 0.2, -r * 0.12, r * 0.12, r * 0.44, r * 0.445), q))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
-    p.fit = dict(out=D((0, 0, 1)))
+    mouths = [P(((i - (nozzles - 1) / 2) * r * 0.78, 0.0, r * 0.60)) for i in range(nozzles)]
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.26)
     return p
 
 
@@ -1215,5 +1218,8 @@ def craft_drive(w, h, body_len, depth=None, cells=3):
     xb = xs + t * 0.4
     for (y0, y1, z0, z1) in ((-ow, ow, bz - t * 0.1, oz), (-ow, ow, -oz, -bz + t * 0.1), (bh - t * 0.1, ow, -bz, bz), (-ow, -bh + t * 0.1, -bz, bz)):
         p.add('band', 'mount', 'htrim', _zblock(xb, xb + t * 1.1, y0, y1, z0, z1))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((body_len, 0, 0)), body_r=max(bh, bz), w=w, h=h)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((body_len, 0, 0)),
+                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True,
+                 shape='rect', width=w, height=h, aspect=w / max(h, 1e-6),
+                 recess=dp * 0.62, inner_r=min(hw * 0.9, hh * th))
     return p

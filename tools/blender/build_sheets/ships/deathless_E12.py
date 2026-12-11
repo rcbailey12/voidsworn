@@ -156,25 +156,31 @@ def build(K):
             narc += 1
     K.mark('arc_plates', 'plate', ['slab', 'step', 'bevel', 'fastener'])
 
-    # ---------------- FS-deathless (issue 2916 run 3): smoked glass, faint edge light and violet ports in the arcs' lower band ----------------
-    # Ryan, Dec 5 2026 01:52 UTC: build "violet port rows, faint edge light, smoked glass in the existing bands" as real hull
-    # detail. The kit (tools/blender/kits/eclipse/identity.py) draws them; this sheet says where: along each arc's outer wall, in
-    # the lower outer wall. The Gatehouse bezels stay up in the crown and the ZC-H2 couplers start inboard at r=0.08.
+    # ---------------- Eclipse Sculptural 3D Trim & FS-deathless Viewbands (Issue #2916 R2) ----------------
+    # Raises Eclipse trim to Sunward #2910's sculptural 3D craftsmanship bar on top of Gatehouse plating (#3374),
+    # ZC-H2 split-arch magnetic couplers (#3518), and EW-1 teardrop weapon hoods (#3495), strictly R372 violet-only:
+    #   1. Deeper beveled smoked-glass outer-wall viewbands with cantilevered brow hoods, angled mullions, hairline
+    #      violet under-brow corona, and sleek recessed lozenge bay ports (clear of breach anchors)
+    #   2. Sculpted segmented obsidian-violet dorsal crown ridges + outer rim curb bevels + faceted ring-tip end-caps
+    #   3. Faceted satin dark-violet metallic (etrim) bevel rails and segmented step collars on Gatehouse seams & neck
+    #   4. Signature Eclipse split-diamond faceted monolith stern dorsal crest vane + swept neck crest spine
     import importlib.util as _ilu, os as _os
     _sp = _ilu.spec_from_file_location('eclipse_identity', _os.path.join(_os.path.dirname(_os.path.abspath(_k.HP.__file__)), 'identity.py'))
     FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
-    zg = zb + 0.042
-    # The ports are lens glow, a part surface in the baked export, so none may sit near a breach anchor (export check: at
-    # least 0.03 of the ship's length from every part). PILOT2916R3 measured 0.026 to 0.028 with every port kept, and a 0.05
-    # skip radius still left 0.0295 (the model runs longer than LENGTH and a lens has a radius): skip each port whose centre
-    # is within 0.075 of LENGTH of an anchor (the same four anchors as below, on the arc tops).
+    FS.ensure_materials()
+    zg = zb + 0.175
+    # Ports use the lens glow zone (part surface in baked export), so skip any port within 0.075 * LENGTH of a breach anchor.
     breach_slots = ((40.0, 'prow', 'port'), (-85.0, 'mid', 'stbd'), (95.0, 'mid', 'port'), (-135.0, 'eng', 'stbd'))
     breach_at = [Vector((*ring_pt(t, 0.3), zt + 0.01)) for t, _, _ in breach_slots]
     PORT_CLEAR = 0.075 * LENGTH
     for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
         for nm, t0, t1 in ARCS_T:
-            n = max(4, int((t1 - t0) / 4.5))
-            ts = [side * (t0 + (t1 - t0) * i / n) for i in range(n + 1)]
+            # Trim outer wall viewband cleanly clear of sculpted ring-tip end-caps at bow (15 deg) and stern (168 deg).
+            vt0 = t0 + (2.5 if nm == 'fore' else 0.4)
+            vt1 = t1 - (2.5 if nm == 'stern' else 0.4)
+            n = max(4, int((vt1 - vt0) / 4.8))
+            ts = [side * (vt0 + (vt1 - vt0) * i / n) for i in range(n + 1)]
             pts, nrms = [], []
             for t in ts:
                 x, y = ring_pt(t, 0.0)
@@ -182,14 +188,88 @@ def build(K):
                 nrms.append(tuple(Vector(((x - XC) / a_ ** 2, y / b_ ** 2, 0.0)).normalized()))
                 pts.append((x, y, zg))
             ups = [(0.0, 0.0, 1.0)] * len(pts)
-            tag = 'E12_fs_%s_%s' % (nm, 'p' if side > 0 else 's')
+            tag = 'E12_fs_%s_%s' % (nm, sn)
             FS.glass_band(K, tag, pts, nrms, ups)
             FS.edge_light(K, tag + '_edge', pts, nrms, ups)
-            # two ports a wall face, at its thirds (a row of small lights, under each clamp's two shoulders)
-            mids = [tuple(Vector(a).lerp(Vector(b), f)) for a, b in zip(pts, pts[1:]) for f in (1 / 3, 2 / 3)]
-            mn = [tuple(Vector(a).lerp(Vector(b), f).normalized()) for a, b in zip(nrms, nrms[1:]) for f in (1 / 3, 2 / 3)]
+            # One sleek recessed architectural lozenge violet port centered inside each mullion bay
+            mids = [tuple(Vector(a).lerp(Vector(b), 0.5)) for a, b in zip(pts, pts[1:])]
+            mn = [tuple(Vector(a).lerp(Vector(b), 0.5).normalized()) for a, b in zip(nrms, nrms[1:])]
+            mtang = [tuple((Vector(b) - Vector(a)).normalized()) for a, b in zip(pts, pts[1:])]
             keep = [k for k, m in enumerate(mids) if min((Vector(m) - b).length for b in breach_at) >= PORT_CLEAR]
-            FS.ports(K, tag + '_port', [mids[k] for k in keep], [mn[k] for k in keep])
+            FS.ports(K, tag + '_port', [mids[k] for k in keep], [mn[k] for k in keep],
+                     tangents=[mtang[k] for k in keep], ups=[(0.0, 0.0, 1.0)] * len(keep))
+
+            # Sculpted obsidian-violet dorsal crown spine ridge + outer rim bevel rail framing the Gatehouse crown plates
+            FS.crown_ridge(K, 'E12_trim_crown_%s_%s' % (nm, sn), ring_pt, side, t0, t1, zt,
+                           segments=3 if nm != 'stern' else 2,
+                           pad_deg=2.6 if nm in ('fore', 'stern') else 1.4)
+            FS.outer_rim_bevel(K, 'E12_trim_rim_%s_%s' % (nm, sn), ring_pt, side, t0, t1, zt,
+                               pad_lo=2.8 if nm == 'fore' else 2.2,
+                               pad_hi=2.8 if nm == 'stern' else 2.2)
+        # Matching faceted obsidian-violet + metallic collar end-caps on the bow mouth tips and stern docking tips
+        FS.ring_tip_cap(K, 'E12_trim_cap_bow_%s' % sn, ring_pt, side, 15.0, 17.6, zb, zt, extend_deg=1.35)
+        FS.ring_tip_cap(K, 'E12_trim_cap_stern_%s' % sn, ring_pt, side, 166.8, 164.4, zb, zt,
+                        extend_deg=0.55, r_inner=0.34, lift_scale=0.36)
+
+    # Faceted metallic step collars, Gatehouse seam bevel rails, and signature Eclipse stern & neck dorsal crest vanes
+    def _hull_sec(x_):
+        s_ = _k.sec_at(HULL, x_)
+        return tuple(s_[1:7])
+
+    _neck_secs = [(-2.9, 0.38, 0.38, -0.24, 0.47, 0.1, 0.08), (-3.05, 0.47, 0.47, -0.3, 0.52, 0.12, 0.1)]
+
+    def _neck_sec(x_):
+        s_ = _k.sec_at(_neck_secs, x_)
+        return tuple(s_[1:7])
+
+    FS.step_collar(K, 'E12_trim_collar_neck', -2.975, 0.082, _neck_sec, proud=0.044, sink=0.036)
+    FS.step_collar(K, 'E12_trim_collar_waist', -3.76, 0.086, _hull_sec, proud=0.046, sink=0.038)
+    FS.step_collar(K, 'E12_trim_collar_aft', -5.94, 0.084, _hull_sec, proud=0.042, sink=0.036)
+    for i, x_c in enumerate((5.0, 2.25, -0.75, -1.95)):
+        FS.spine_collar_trim(K, 'E12_trim_spcollar_%d' % i, x_c)
+
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # Roofstep cornice bevel rail framing the upper Gatehouse deck (outboard of H1 hatches and G1 turret)
+        r_pts = [(-4.02, side * 0.34, 0.90), (-4.22, side * 0.40, 0.955), (-5.73, side * 0.40, 0.955), (-5.88, side * 0.34, 0.91)]
+        r_nrm = [(0.0, side * 0.65, 0.76)] * len(r_pts)
+        r_up = [(0.0, -side * 0.76, 0.65)] * len(r_pts)
+        FS.seam_bevel_rail(K, 'E12_trim_bevel_roof_%s' % sn, r_pts, r_nrm, r_up, w=0.036, t=0.024, sink=0.024)
+        # Main stern-block upper flank chamfer bevel rail (aft of Q1 thruster)
+        u_pts = [(-4.60, side * 0.60, 0.72), (-5.82, side * 0.60, 0.72)]
+        FS.seam_bevel_rail(K, 'E12_trim_bevel_upper_%s' % sn, u_pts,
+                           [(0.0, side * 0.707, 0.707)] * 2, [(0.0, -side * 0.707, 0.707)] * 2,
+                           w=0.042, t=0.026, sink=0.026)
+        # Cheek armor upper seam bevel rail (tucked cleanly beneath L0..2 flank lights at z >= 0.389)
+        cu_pts = [(-4.02, side * 0.75, 0.345), (-4.18, side * 0.785, 0.345), (-5.72, side * 0.80, 0.345)]
+        FS.seam_bevel_rail(K, 'E12_trim_bevel_cheeku_%s' % sn, cu_pts,
+                           [(0.0, side, 0.0)] * 3, [(0.0, 0.0, 1.0)] * 3, w=0.030, t=0.022, sink=0.024)
+        # Cheek armor lower chamfer seam bevel rail (stopping cleanly ahead of V1 flank vent at x <= -5.45)
+        cl_pts = [(-4.02, side * 0.695, -0.225), (-4.18, side * 0.74, -0.26), (-5.36, side * 0.755, -0.26)]
+        FS.seam_bevel_rail(K, 'E12_trim_bevel_cheekl_%s' % sn, cl_pts,
+                           [(0.0, side * 0.707, -0.707)] * 3, [(0.0, side * 0.707, 0.707)] * 3, w=0.032, t=0.022, sink=0.032)
+        # Hexagonal turret saddle plinth flank bevel rails (strictly below T1/T2 turret sweep z >= 0.49)
+        for si, sx in enumerate((3.2, -1.35)):
+            s_pts = [
+                (sx + 0.76, side * 0.25, ZS + 0.13),
+                (sx + 0.42, side * 0.505, ZS + 0.15),
+                (sx - 0.42, side * 0.505, ZS + 0.15),
+                (sx - 0.76, side * 0.25, ZS + 0.13),
+            ]
+            s_nrm = [
+                (0.55, side * 0.76, 0.34),
+                (0.18, side * 0.90, 0.40),
+                (-0.18, side * 0.90, 0.40),
+                (-0.55, side * 0.76, 0.34),
+            ]
+            s_up = [(0.0, 0.0, 1.0)] * 4
+            FS.seam_bevel_rail(K, 'E12_trim_bevel_sad%d_%s' % (si + 1, sn), s_pts, s_nrm, s_up, w=0.032, t=0.022, sink=0.024)
+
+    # Signature Eclipse split-diamond faceted monolith dorsal crest vane (aft of G1, clear of 30 deg firing cone)
+    # plus low-profile swept faceted neck crest spine bridging the neck collar into the roofstep prow.
+    FS.stern_crest_monolith(K, 'E12_trim_crest_stern', x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_deck=0.95, z_peak=1.54)
+    FS.neck_crest_spine(K, 'E12_trim_crest_neck', _hull_sec, x_fore=-3.06, x_aft=-3.96, z_max=1.01)
+
     K.mark('fs_glass', 'belt', ['band', 'plate'], fid='fs_glass')
     K.mark('fs_ports', 'lamp', ['housing', 'lens'], fid='fs_ports')
 
@@ -669,8 +749,7 @@ def build(K):
     for i, (t, sec, side) in enumerate(breach_slots):
         x, y = ring_pt(t, 0.3)
         K.point('breach', 'hp_breach_%d' % i, (x, y, zt + 0.01), side=side, section=sec, note='on a shade arc')
-    for i, (x, y, z) in enumerate(((-4.3, 0.585, 0.72), (-4.3, -0.585, 0.72), (-4.3, 0.6, -0.52), (-4.3, -0.6, -0.52))):
-        K.point('rcs', 'hp_rcs_%d' % i, (x, y, z), side='port' if y > 0 else 'stbd')
+    K.rcs_from_thrusters()
     # issue 618: the boarding origins the game contract needs (HARDPOINTS.md: one a side, mid hull): the centre arcs' outer
     # walls, where the reclaim swarms leave the open bays
     for i, t in enumerate((85.0, -85.0)):
@@ -678,6 +757,8 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, (x, y, ZR), side='port' if t > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    K.change('Eclipse sculptural 3D trim pilot (issue 2916 R2, Sunward #2910 craftsmanship bar, 100% faceted obsidian-violet)',
+             'sculpted segmented obsidian-violet dorsal crown ridges and outer rim curb bevels on all 8 crescent arcs, faceted bow/stern ring-tip end-caps, deeper beveled smoked-glass outer-wall viewbands with cantilevered brow hoods, angled geometric mullions, hairline violet under-brow corona and recessed lozenge bay ports, machined satin dark-violet metallic (etrim) bevel rails and segmented step collars along Gatehouse seams and neck transitions, and a signature split-diamond faceted monolith stern dorsal crest vane plus swept neck crest spine')
     K.change('ZC-H2 Split-Arch Magnetic Couplers replace R207 industrial truss girders (issue 3510 / 3518, Ryan Dec 9 2026)',
              'eight sculpted satin dark violet-obsidian split crescent arches (spine root + crescent-flared arc inner-lip root + opposing faceted lock-claw jaws bridged across a 0.30 air gap by three parallel cold violet-white authored filaments), six matching outer ring arc-to-arc magnetic lock couplers (forward bow firing mouth kept completely open), and a sculpted central core equatorial gyro-band')
     K.change('Eight arcs, the stern pair matched', 'the picture has one stern arc on the starboard side only; matched pairs (factions.md) unless a break is drawn on purpose')

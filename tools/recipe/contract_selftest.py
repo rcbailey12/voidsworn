@@ -386,6 +386,19 @@ def main():
             ok = rc != 0 and want_key in txt and 'OverflowError' not in txt and 'Traceback' not in txt; bad += not ok
             print(('ok  ' if ok else 'WRONG'), f'{case_name}: the check', 'refused it cleanly (no traceback)' if ok else 'failed or crashed')
             if not ok: print(txt)
+        # Issue 3140 Phase 2 (splayed multi-bore RCS): validate optional per-bore extras.mouth_dirs contract.
+        splay_ex = H.rcs_node_extras('P', [0.30, 0.25, 0.0], (1, 0, 0), (0, 0, 1),
+                                     mouths=[[0.29, 0.28, 0.01], [0.31, 0.28, -0.01]],
+                                     mouth_dir=[0.0, 1.0, 0.0],
+                                     mouth_dirs=[[-0.447214, 0.894427, 0.0], [0.447214, 0.894427, 0.0]],
+                                     bore_radius=0.008)
+        splay_ok = (len(splay_ex.get('mouth_dirs', [])) == 2
+                    and not H.rcs_metadata_problems('hp_rcs_0', splay_ex)
+                    and any('mouth_dirs' in p for p in H.rcs_metadata_problems('hp_rcs_0', dict(splay_ex, mouth_dirs=[[0.0, 0.0, 1.0]])))
+                    and any('mouth_dirs' in p for p in H.rcs_metadata_problems('hp_rcs_0', dict(splay_ex, mouth_dirs=[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])))
+                    and any('mouth_dirs' in p for p in H.rcs_metadata_problems('hp_rcs_0', dict(splay_ex, mouth_dirs=[[huge_int, 0.0, 0.0], [0.0, 0.0, 1.0]]))))
+        bad += not splay_ok
+        print(('ok  ' if splay_ok else 'WRONG'), 'hardpoints.rcs_node_extras / rcs_metadata_problems validate per-bore mouth_dirs and reject mismatch/zero/overflow')
         print('PASS the hard point contract is proved on the round 7 ship' if not bad else f'FAIL {bad} case(s) did not behave')
         return 0 if not bad else 1
     finally:

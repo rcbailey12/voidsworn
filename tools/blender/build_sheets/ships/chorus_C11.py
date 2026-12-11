@@ -281,9 +281,7 @@ def build(K):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         note = 'open hide at the lower edge of the tail shell' if sec == 'eng' else 'open hide beside a sac'
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note=note)
-    for i, (x, th, side) in enumerate(((4.55, -0.62, 1), (4.55, -0.62, -1), (-3.95, 0.25, 1), (-3.95, 0.25, -1))):
-        pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-        K.point('rcs', 'hp_rcs_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     # boarding origins (export7: one port, one starboard on the mid hull): where the boarding tendrils' parties leave the body
     for i, side in enumerate((1, -1)):
         pos, nrm = K.hpt(0.8, side_th(0.12, side), out=0.02)

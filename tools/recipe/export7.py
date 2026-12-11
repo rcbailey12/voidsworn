@@ -345,6 +345,8 @@ def authored(kind):
             row['mouths'] = [Vector(m) for m in p['mouths']]
         if p.get('mouth_dir'):
             row['mouth_dir'] = Vector(p['mouth_dir']).normalized()
+        if p.get('mouth_dirs'):
+            row['mouth_dirs'] = [Vector(md).normalized() for md in p['mouth_dirs'] if Vector(md).length > 1e-6]
         if p.get('bore_radius') is not None:
             row['bore_radius'] = float(p['bore_radius'])
         out.append(row)
@@ -488,9 +490,26 @@ destruction['interior_materials'] = [m for m in destruction['interior_materials'
 _roles = {m.name: str(m['interior_role']) for m in inside_mats.values() if m.get('interior_role') and m.name in destruction['interior_materials']}
 if _roles:
     destruction['interior_roles'] = _roles
+def _wreck_skin_ratio_for(src_objs, interior_kit):
+    """Export an explicit positive wreck_skin_ratio for interior_kit >= 2 (preserving strict kit-3 requirement)."""
+    if interior_kit < 2:
+        return None
+    for obj in src_objs:
+        raw = obj.get('wreck_skin_ratio')
+        if raw is None:
+            continue
+        val = float(raw)
+        if math.isfinite(val) and val > 0.0:
+            return val
+    if interior_kit == 3:
+        raise ValueError('interior_kit 3 export is missing a positive wreck_skin_ratio')
+    return None
+
+
 destruction['interior_kit'] = max((int(o.get('interior_kit', 0)) for o in src if o.get('role') == 'interior'), default=0)
-if destruction['interior_kit'] == 3:
-    destruction['wreck_skin_ratio'] = next(float(o['wreck_skin_ratio']) for o in src if o.get('wreck_skin_ratio'))
+_wreck_skin_ratio = _wreck_skin_ratio_for(src, destruction['interior_kit'])
+if _wreck_skin_ratio is not None:
+    destruction['wreck_skin_ratio'] = _wreck_skin_ratio
 J.data.calc_loop_triangles(); TRIS = len(J.data.loop_triangles)
 for iris in IRIS_OBJS.values():
     iris.data.calc_loop_triangles()
@@ -619,7 +638,8 @@ for k, b in enumerate(BREACH):
 HPS.append(dict(name='hp_core', p=list(CORE), fwd=(0, 1, 0), up=(0, 0, 1), extras=dict(kind='core')))   # identity in the game frame
 for k, b in enumerate(RCS):
     ex = HP_CONTRACT.rcs_node_extras('P' if b['side'] > 0 else 'S', b['p'], (1, 0, 0), (0, 0, 1),
-                                     mouths=b.get('mouths'), mouth_dir=b.get('mouth_dir'), bore_radius=b.get('bore_radius', 0.0))
+                                     mouths=b.get('mouths'), mouth_dir=b.get('mouth_dir'),
+                                     mouth_dirs=b.get('mouth_dirs'), bore_radius=b.get('bore_radius', 0.0))
     HPS.append(dict(name=f'hp_rcs_{k}', p=list(b['p']), fwd=(1, 0, 0), up=(0, 0, 1), extras=ex))
 for k, b in enumerate(BOARD):
     HPS.append(dict(name=f'hp_board_{k}', p=list(b['p']), fwd=(0, b['side'], 0), up=(0, 0, 1),

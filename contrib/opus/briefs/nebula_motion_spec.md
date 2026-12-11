@@ -76,7 +76,7 @@ accepted 38.5-unit-tall volume. Its drift is unchanged by R289.
 | Nebula body breathing (band 1 only) | density threshold moves by plus or minus 0.025, period 8.0 s (`sin(gas_time * 0.785398 + phase)`) | SHIPPED |
 | Breathing phase spread | 0 to 0.9 rad between puffs | SHIPPED |
 | Whole-patch alpha pulse | none | SHIPPED |
-| Storm card charge | broad cloud lobes modulated by 0.35 plus or minus 0.04, period 2.244 s; no persistent electrical filaments | SHIPPED, DERIVED from `sin(gas_time * 2.8 + cloud.y * 6.28)` |
+| Storm card charge | travelling Alfven wave on ridged magnetic current veins modulated by 0.40 + 0.60 * alfven_w^2, period 4.654 s (issue 3129 S2) | SHIPPED, DERIVED from `sin(gas_time * 1.35 - dot(world.xz, vec2(0.072, 0.045)) + cloud.y * 6.2831)` |
 | Storm volume charge | advected cloud density and actual lightning/tick flashes, no idle sine pulse | SHIPPED |
 
 ## 4. Storm activity between and during bolts (NB11, in hexes)

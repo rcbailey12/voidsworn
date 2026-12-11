@@ -32,7 +32,7 @@ TYPES = (
          extras=('kind',), required='exactly one on every ship'),
     dict(kind='rcs', pattern=r'hp_rcs_(\d+)',
          what='braking puff origin (attitude thruster)', axes='-Z along the braking thrust (forward for a braking burn), +Y ship up',
-         extras=('kind', 'side', 'radius', 'mouths', 'mouth_dir'), required='two, one port and one starboard, on the forward half'),
+         extras=('kind', 'side', 'radius', 'mouths', 'mouth_dir', 'mouth_dirs'), required='two, one port and one starboard, on the forward half'),
     dict(kind='board', pattern=r'hp_board_(\d+)',
          what='boarding origin', axes='-Z out of the hull toward the target (the side normal at rest), +Y ship up',
          extras=('kind', 'side'), required='two, one port and one starboard, on the mid hull'),
@@ -178,11 +178,11 @@ def _vec_norm(v):
     return (x / n, y / n, z / n) if n > 1e-12 else (0.0, 0.0, 0.0)
 
 
-def rcs_node_extras(side, p_node, fwd, up, mouths=None, mouth_dir=None, bore_radius=0.0):
+def rcs_node_extras(side, p_node, fwd, up, mouths=None, mouth_dir=None, mouth_dirs=None, bore_radius=0.0):
     """Build hp_rcs_* node extras in the empty's glTF local frame (matching export7.py empty())."""
     rad = float(bore_radius or 0.0)
     ex = dict(kind='rcs', side=side, radius=round(rad, 6) if rad > 0.0 else 0.0)
-    if not mouths and not mouth_dir:
+    if not mouths and not mouth_dir and not mouth_dirs:
         return ex
     f = _vec_norm(fwd)
     u = _vec_norm(up)
@@ -211,6 +211,16 @@ def rcs_node_extras(side, p_node, fwd, up, mouths=None, mouth_dir=None, bore_rad
             nx, ny, nz = _vec_dot(md, x), _vec_dot(md, f), _vec_dot(md, u)
             gn = _vec_norm((nx, nz, -ny))
             ex['mouth_dir'] = [round(gn[0], 6), round(gn[1], 6), round(gn[2], 6)]
+    if mouth_dirs:
+        loc_dirs = []
+        for raw_d in mouth_dirs:
+            md = _vec_norm(raw_d)
+            if _vec_dot(md, md) > 1e-8:
+                nx, ny, nz = _vec_dot(md, x), _vec_dot(md, f), _vec_dot(md, u)
+                gn = _vec_norm((nx, nz, -ny))
+                loc_dirs.append([round(gn[0], 6), round(gn[1], 6), round(gn[2], 6)])
+        if loc_dirs:
+            ex['mouth_dirs'] = loc_dirs
     return ex
 
 
@@ -244,6 +254,27 @@ def rcs_metadata_problems(name, extras):
                 probs.append(f'{name}: extras.mouth_dir must be a finite non-zero direction ({raw_d!r})')
         if 'mouths' not in extras:
             probs.append(f'{name}: extras.mouth_dir requires a non-empty extras.mouths list')
+    if 'mouth_dirs' in extras:
+        raw_dirs = extras['mouth_dirs']
+        if not isinstance(raw_dirs, (list, tuple)) or len(raw_dirs) == 0:
+            probs.append(f'{name}: extras.mouth_dirs must be a non-empty list of [x, y, z] directions')
+        else:
+            raw_m = extras.get('mouths')
+            if not isinstance(raw_m, (list, tuple)) or len(raw_dirs) != len(raw_m):
+                probs.append(f'{name}: extras.mouth_dirs length ({len(raw_dirs)}) must match extras.mouths')
+            for idx, item in enumerate(raw_dirs):
+                if not isinstance(item, (list, tuple)) or len(item) != 3:
+                    probs.append(f'{name}: extras.mouth_dirs[{idx}] must be a 3-number [x, y, z] direction')
+                    continue
+                if not all(_is_real_number(c) for c in item):
+                    probs.append(f'{name}: extras.mouth_dirs[{idx}] must contain finite real numbers ({item!r})')
+                    continue
+                vals = [float(c) for c in item]
+                dot2 = _vec_dot(vals, vals)
+                if not math.isfinite(dot2) or dot2 <= 1e-8 or dot2 > 1e36:
+                    probs.append(f'{name}: extras.mouth_dirs[{idx}] must be a finite non-zero direction ({item!r})')
+        if 'mouth_dir' not in extras:
+            probs.append(f'{name}: extras.mouth_dirs requires a finite non-zero extras.mouth_dir pod fallback')
     for key in ('radius', 'bore_radius'):
         if key in extras:
             raw_r = extras[key]

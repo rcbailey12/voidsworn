@@ -1319,7 +1319,9 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
                 p.add('filament%d_%d' % (i, f), 'body', 'membrane', tube(pts, [r_exit * 0.07 * (1 - 0.8 * j / 12) + 0.004 for j in range(13)], n=5, cap0=False))
                 for j in (3, 7):
                     p.add('filamentn%d_%d_%d' % (i, f, j), 'body', 'bile', blob(r_exit * 0.12, r_exit * 0.12, r_exit * 0.12, centre=tuple(pts[j]), nu=8, nv=5, seed=j))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit * 1.05, front=P((body_len, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit * 1.05, front=P((body_len, 0, 0)), body_r=br,
+                 shape='vent', width=2.0 * r_exit, height=2.0 * r_exit, aspect=1.0,
+                 recess=r_exit * 0.55, inner_r=r_exit * 0.48)
     return p
 
 
@@ -1336,7 +1338,7 @@ def thruster(r=0.3, nozzles=3):
         p.add('lipw%d' % k, 'body', 'flesh2', tube([Vector((r * 0.3 * math.cos(a), r * 0.3 * math.sin(a), r * 0.6)), Vector((r * 0.62 * math.cos(a), r * 0.62 * math.sin(a), r * 0.45))],
                                                    [r * 0.05, r * 0.04], n=5))
     p.add('bore', 'mount', 'maw', revolve([(r * 0.56, r * 0.25), (r * 0.2, r * 0.15), (0.0, 0.001)], 14, axis='Z'))
-    p.fit = dict(out=D((0, 0, 1)))
+    p.fit = dict(out=D((0, 0, 1)), mouths=[P((0.0, 0.0, r * 0.58))], bore_radius=r * 0.25)
     return p
 
 
@@ -2180,7 +2182,9 @@ def craft_vent(r, body_len, seed=0):
     p.add('membrane', 'body', 'membrane', revolve([(r * 0.2, r * 0.74), (r * 0.32, r * 0.5)], 16))
     p.add('throat', 'body', 'maw', revolve([(r * 0.3, r * 0.52), (r * 0.6, r * 0.42), (r * 1.0, r * 0.25)], 16, cap1=True))
     p.add('glow', 'body', 'bile', blob(r * 0.2, r * 0.3, r * 0.3, centre=(r * 0.82, 0, 0), nu=10, nv=6, seed=seed + 1, amp=0.1))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r * 1.05, front=P((body_len, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r * 1.05, front=P((body_len, 0, 0)), body_r=br,
+                 shape='vent', width=2.0 * r, height=2.0 * r, aspect=1.0,
+                 recess=r * 0.55, inner_r=r * 0.45)
     return p
 
 

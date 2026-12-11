@@ -434,8 +434,15 @@ render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shado
 """ + COMMON + WEAPON_MASKS.SPRITE + ("\nconst int SPR_NOVA_LEGACY = %d;\n" % SPR_NOVA_LEGACY) + """
 uniform float gate = 1.0;
 uniform bool hit_vent = false; // only the hull-local hit pool, never the death jet
-uniform float throat_mode = 0.0; // issue 3140: 1.0 for recessed Sunward furnace throat glow
-uniform float throat_burn = 0.0; // 0 parked banked coal-bed -> 1 full cruise furnace heart
+uniform float throat_mode = 0.0; // issue 3140: 1.0 for recessed faction-matched engine throat glow
+uniform float throat_burn = 0.0; // 0 parked banked interior -> 1 full cruise drive heart
+uniform float throat_style = 0.0; // 0 Sunward, 1 Meridian rect, 2 Hullbreaker soot-rimmed, 3 Chorus bio vent, 4 Glasswright optic, 5 Eclipse violet ring
+uniform float throat_aspect = 1.0; // physical nozzle width/height ratio from hp_eng extras
+uniform vec3 throat_deep = vec3(0.42, 0.09, 0.015);
+uniform vec3 throat_mid = vec3(0.96, 0.34, 0.05);
+uniform vec3 throat_hot = vec3(1.0, 0.62, 0.16);
+uniform vec3 throat_burn_col = vec3(1.0, 0.92, 0.72);
+uniform vec3 throat_base = vec3(0.05, 0.025, 0.015);
 uniform sampler2D throat_atlas : filter_linear, repeat_disable;
 uniform sampler2D throat_thick : filter_linear, repeat_disable;
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
@@ -492,6 +499,7 @@ void vertex() {
 		// grown to the floor dims as it grows, but by less than its area (pops and bolts get f times their light, the rest
 		// f^0.8), so distant and small effects read brighter without blowing out. Smoke, soot and gas have no floor (no haze).
 		float flo = 0.0;
+		bool throat_no_spin = false;
 		if (k == 24) { flo = %.1f; }
 		else if (k == 25 || k == 26) { flo = 24.0; }
 		else if (k == 0 || k == 17) { flo = %.1f; }
@@ -503,7 +511,7 @@ void vertex() {
 		else if (k == 1) { flo = 8.0; }
 		else if (k == 22) { flo = 6.0; }
 		else if (k == 19 || k == 21 || k == 38) { flo = 4.5; }
-		else if (k == 4 || k == 11) { flo = throat_mode > 0.5 ? 2.0 : 3.0; }
+		else if (k == 4 || k == 11) { flo = throat_mode > 0.5 ? 2.0 : 3.0; throat_no_spin = throat_mode > 0.5 && throat_style > 0.5; }
 		if (wet_drop) { flo = 3.0; }
 		bool own = fpx > flo;
 		bool glob = k == 15 || k == 39; // Bio globs and acid droplets have the same vertex motion and floor response.
@@ -544,8 +552,9 @@ void vertex() {
 				q = dx * VERTEX.x * stretch + dy * VERTEX.y * (k == 37 ? 0.78 : 1.0);
 			}
 		} else {
-			float cs = cos(ang);
-			float sn = sin(ang);
+			float spin_a = throat_no_spin ? 0.0 : ang;
+			float cs = cos(spin_a);
+			float sn = sin(spin_a);
 			q = vec2(cs * VERTEX.x - sn * VERTEX.y, sn * VERTEX.x + cs * VERTEX.y);
 		}
 		vp.xy += q * size;
@@ -647,9 +656,16 @@ void fragment() {
 		if (k == 11) { fl *= mix(cough(scene_t, seed), 0.7, fx_calm); }
 		vec3 std_add = (vCol.rgb * exp(-r * r * 4.0) + mix(vec3(1.0), vCol.rgb, 0.12) * exp(-r * r * 14.0) * 1.6) * I * fl;
 		if (throat_mode > 0.5) {
-			// Issue 3140 (RULEBOOK 6.9a): Sunward recessed coal-bed furnace throat sampled from the RTX 5080 Cycles-baked
-			// lw_muzzle_heat atlas (banked deep-amber coal bed when parked -> white-gold furnace heart at cruise).
-			vec2 tuv = clamp(p * 0.28 + 0.5, vec2(0.01), vec2(0.99));
+			// Issue 3140 (RULEBOOK 6.9a): 6-faction recessed engine interior sampled from the RTX 5080 Cycles-baked
+			// lw_muzzle_heat atlas, shaped to each faction's physical nozzle geometry and canon palette.
+			int ts = int(throat_style + 0.5);
+			float asp = clamp(throat_aspect, 0.45, 3.0);
+			vec2 sp = p;
+			if (ts == 1) {
+				sp = asp >= 1.0 ? vec2(p.x, p.y * asp) : vec2(p.x / asp, p.y);
+			}
+			float bio_breath = (ts == 3) ? (0.88 + 0.12 * sin(scene_t * 3.4 + seed * 6.2831853)) : 1.0;
+			vec2 tuv = clamp(sp * (0.28 / bio_breath) + 0.5, vec2(0.01), vec2(0.99));
 			float f_phase = fract(scene_t * mix(0.14, 0.55, throat_burn) + seed) * 15.0;
 			float fi0 = floor(f_phase);
 			float fi1 = mod(fi0 + 1.0, 16.0);
@@ -661,13 +677,59 @@ void fragment() {
 			float body = ta.a;
 			float core_heat = clamp(th.r * 1.45 + ta.r * 0.35, 0.0, 1.0) * body;
 			float liner_heat = clamp(th.g * 0.90 + th.b * 0.45, 0.0, 1.0) * body;
-			vec3 deep_coal = vec3(0.42, 0.09, 0.015);
-			vec3 ember_liner = vec3(0.96, 0.34, 0.05);
-			vec3 hot_amber = mix(vec3(1.0, 0.62, 0.16), vec3(1.0, 0.92, 0.72), throat_burn);
-			vec3 furnace = deep_coal * (liner_heat * 0.85) + ember_liner * (liner_heat * mix(0.85, 1.35, throat_burn)) + hot_amber * (core_heat * mix(0.95, 1.85, throat_burn));
-			alpha = clamp(body * 0.36 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
-			base = vec3(0.05, 0.025, 0.015);
-			add = furnace * I * fl;
+			vec3 hot_col = mix(throat_hot, throat_burn_col, throat_burn);
+			if (ts == 1) {
+				// Meridian Directorate: crisp rectangular/slotted naval drive bell, cool blue-white core -> pale cyan lip.
+				vec2 half_box = asp >= 1.0 ? vec2(0.62, 0.62 / asp) : vec2(0.62 * asp, 0.62);
+				float box_d = length(max(abs(p) - half_box, vec2(0.0)));
+				float slot_mask = (1.0 - smoothstep(0.04, 0.24, box_d));
+				float lip_band = (1.0 - smoothstep(0.08, 0.24, box_d)) * smoothstep(0.0, 0.14, box_d) * body;
+				vec3 core_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (lip_band * 0.72 + liner_heat * mix(0.80, 1.25, throat_burn)) + hot_col * (core_heat * mix(1.05, 1.95, throat_burn));
+				alpha = clamp(slot_mask * body * 0.24 * (1.0 - throat_burn * 0.45), 0.0, 0.32);
+				base = throat_base;
+				add = core_lit * slot_mask * I * fl;
+			} else if (ts == 2) {
+				// Ashfall Hullbreakers: hot-orange/amber recessed industrial throat -> darkened soot-rimmed nozzle lip.
+				float soot_rim = smoothstep(0.48, 0.88, r) * body;
+				vec3 industrial = throat_deep * (liner_heat * 0.95) + throat_mid * (liner_heat * mix(0.95, 1.45, throat_burn)) + hot_col * (core_heat * mix(0.90, 1.85, throat_burn));
+				alpha = clamp((body * 0.38 + soot_rim * 0.32) * (1.0 - throat_burn * 0.35), 0.0, 0.58);
+				base = throat_base;
+				add = industrial * (1.0 - soot_rim * 0.42) * I * fl;
+			} else if (ts == 3) {
+				// Chorus: organic peristaltic siphon vent (zero metal), bioluminescent amber-lime recessed organ glow.
+				float organ = clamp(liner_heat * 0.85 + core_heat * 0.95, 0.0, 1.2) * bio_breath;
+				vec3 bio_lit = throat_deep * (liner_heat * 0.80) + throat_mid * (organ * mix(0.85, 1.35, throat_burn)) + hot_col * (core_heat * mix(0.80, 1.65, throat_burn) * bio_breath);
+				alpha = clamp(body * 0.42 * (1.0 - throat_burn * 0.35), 0.0, 0.48);
+				base = throat_base;
+				add = bio_lit * I * fl;
+			} else if (ts == 4) {
+				// Glasswrights: faceted kiln-focus optical emitter ring, warm gold-white / cyan-prismatic focus core, zero soot.
+				float fd = (r - 0.52) / 0.14;
+				float focus_ring = exp(-(fd * fd)) * body;
+				vec3 optic_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (focus_ring * mix(0.95, 1.45, throat_burn) + liner_heat * 0.55) + hot_col * (core_heat * mix(1.05, 1.90, throat_burn));
+				alpha = 0.0;
+				base = throat_base;
+				add = optic_lit * I * fl;
+			} else if (ts == 5) {
+				// Eclipse: dark monolithic shade disc ringed by pure violet corona only (R372: zero orange, zero green).
+				float shade_disc = (1.0 - smoothstep(0.42, 0.56, r)) * body;
+				float ed = (r - 0.64) / 0.11;
+				float ec_ring = exp(-(ed * ed)) * body;
+				float id = (r - 0.52) / 0.08;
+				float inner_lip = exp(-(id * id)) * liner_heat;
+				vec3 ec_lit = throat_deep * (liner_heat * 0.55 * (1.0 - shade_disc * 0.82)) + throat_mid * (ec_ring * mix(1.05, 1.65, throat_burn)) + hot_col * ((ec_ring * 0.72 + inner_lip * 0.45) * mix(0.90, 1.75, throat_burn));
+				alpha = clamp(shade_disc * 0.78 * (1.0 - throat_burn * 0.18), 0.0, 0.82);
+				base = throat_base;
+				add = ec_lit * I * fl;
+			} else {
+				// Sunward Crusade (ts == 0): banked deep-amber coal bed -> white-gold furnace heart.
+				vec3 deep_coal = throat_deep;
+				vec3 ember_liner = throat_mid;
+				vec3 furnace = deep_coal * (liner_heat * 0.85) + ember_liner * (liner_heat * mix(0.85, 1.35, throat_burn)) + hot_col * (core_heat * mix(0.95, 1.85, throat_burn));
+				alpha = clamp(body * 0.36 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
+				base = throat_base;
+				add = furnace * I * fl;
+			}
 		} else {
 			add = std_add;
 		}
@@ -3975,12 +4037,13 @@ void fragment() {
 		float w_clamp = clamp(fx_wreck, 0.0, 1.0);
 		float rib_boost = section_role == 2 ? 1.32 : (section_role == 4 ? 1.16 : 1.0);
 		float ember_band = 1.0 - smoothstep(0.12, 0.88, sunward_depth);
+		float steel_ao = AO * AO;
 		if (stock_trim) {
-			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.50) * rib_boost;
-			vec3 warm_bounce = v2_interior_accent * (0.016 + 0.022 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.45) * rib_boost;
+			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.45) * rib_boost;
+			vec3 warm_bounce = v2_interior_accent * (0.002 + 0.005 * ember_band) * steel_ao * (1.0 - tear_char * 0.55) * rib_boost;
 			soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;
 		} else if (open_f > 0.0) {
-			vec3 warm_cavity = v2_interior_accent * (0.010 + 0.020 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.55) * rib_boost;
+			vec3 warm_cavity = (ALBEDO * AO * 0.22 + v2_interior_accent * (0.001 + 0.003 * ember_band) * steel_ao) * (1.0 - tear_char * 0.55) * rib_boost;
 			soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
 		}
 	}

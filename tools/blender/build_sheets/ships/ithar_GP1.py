@@ -450,9 +450,11 @@ def build(K):
     K.point('core', 'hp_core', (0.0, YP, 0.0))
     for i, (x, side, sec) in enumerate(((breach_x[0], 1, 'prow'), (breach_x[1], -1, 'mid'), (breach_x[2], 1, 'eng'))):
         K.point('breach', 'hp_breach_%d' % i, pod(side)(x, 0.35 if side > 0 else math.pi - 0.35), side='port' if side > 0 else 'stbd', section=sec)
+    for i, (x, side) in enumerate(((-3.2, 1), (-3.2, -1), (3.0, 1), (3.0, -1))):
+        a = 0.0 if side > 0 else math.pi
+        hl.rcs_vent(K, 'hp_rcs_%d' % i, pod(side), x, a, 'port' if side > 0 else 'stbd', radius=0.085)
     for i, (x, side) in enumerate(((-3.2, 1), (3.0, -1))):
         a = 0.0 if side > 0 else math.pi
-        K.point('rcs', 'hp_rcs_%d' % i, pod(side)(x, a), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, pod(side)(x - 1.0, a), side='port' if side > 0 else 'stbd')
     K.colour('amber, violet, green panes', XB, XS, 'the leaf-shaped seams between the pearl panels; glows from within (R431)')
     K.colour('opaque pearl panels, silver edges', XB, XS, 'eight broad flush panels on each hull (the shell), the bridges')

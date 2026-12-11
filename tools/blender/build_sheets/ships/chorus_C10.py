@@ -620,9 +620,7 @@ def build(K):
                                             (-4.9, -0.1, 'eng', 1), (-6.6, 0.45, 'eng', -1), (-8.5, -0.20, 'eng', 1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide beside a sac or the trim')
-    for i, (x, th, side) in enumerate(((8.6, -0.45, 1), (8.6, -0.45, -1), (-7.4, 0.55, 1), (-7.4, 0.55, -1))):
-        pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-        K.point('rcs', 'hp_rcs_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     # launch mouths (hangar 3): each brood pod's birth slit, on its skin, launching along its hooded exit axis
     for i, (x, r, th) in enumerate(SACS):
         for side in (1, -1):

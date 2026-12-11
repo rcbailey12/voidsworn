@@ -104,7 +104,11 @@ func _check_layers(living, quality: String) -> void:
 			var mm_cards := 0
 			for mmi in mmis:
 				mm_cards += (mmi as MultiMeshInstance3D).multimesh.instance_count
-			_check(mm_cards <= 7, "%s/%s: Max card count stays lean (got %d for 3 hexes)" % [quality, node_name, mm_cards])
+			# Issue 3129 N2/S2: Max restores multi-strata layering (5/hex + veil + hero dust cores for nebula, 4/hex + veil for storm).
+			var want_lo := 12 if is_storm else 15
+			var want_hi := 16 if is_storm else 20
+			_check(mm_cards >= want_lo and mm_cards <= want_hi,
+				"%s/%s: Max multi-strata card count in N2/S2 band %d..%d (got %d for 3 hexes)" % [quality, node_name, want_lo, want_hi, mm_cards])
 			var fog_name := "StormFog368" if is_storm else "NebulaFog368"
 			var fogs: Array = living.find_children(fog_name, "FogVolume", false, false)
 			_check(not fogs.is_empty() and (fogs[0] as FogVolume).size.x >= LIVING.GAS_FIELD_REACH * 2.0,
