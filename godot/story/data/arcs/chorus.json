@@ -21,7 +21,7 @@
           {
             "k": "ate",
             "l": "Consume the dead pod",
-            "s": "Every bio-ship regrows 30%. Hunger grows louder.",
+            "s": "Acid vats drink the dead pod. Hunger grows louder.",
             "out": "Acid vats drink the frozen meat. Our carapaces thicken.",
             "r": {
               "healAll": 0.3
@@ -31,7 +31,7 @@
           {
             "k": "smell",
             "l": "Sample the wake and leave the dead",
-            "s": "Hunter clock drops by 1. Memory grows sharper.",
+            "s": "We slip past the hunter's scent. Memory grows sharper.",
             "out": "We taste the hot drive trail. We slip onto the wake.",
             "r": {
               "nemClock": -1
@@ -64,7 +64,7 @@
           {
             "k": "dove",
             "l": "Dive and feed",
-            "s": "Every bio-ship regrows 30%. Hunter clock moves on 1.",
+            "s": "We gorge on the live buds. Our wake burns bright.",
             "out": "We drop through the blasts. Acid vats dissolve steel and buds alike.",
             "r": {
               "healAll": 0.3,
@@ -78,7 +78,7 @@
           {
             "k": "spawn",
             "l": "Seed the buds with our tissue",
-            "s": "Every bio-ship sheds 5% carapace. A Chorus drone-spawn joins.",
+            "s": "Our carapaces split to grow a fresh Chorus bud-drone.",
             "out": "Our membranes split over the tide. A fresh bio-ship climbs into vacuum.",
             "r": {
               "dmgAll": 0.05,
@@ -89,7 +89,7 @@
           {
             "k": "hunt",
             "l": "Cut off {his} mine-laying pickets",
-            "s": "Every bio-ship burns 8%. Expose a hunter weakness.",
+            "s": "Acid tears through the picket screen and reveals weak seams.",
             "out": "We burst from the clouds behind {his} pickets. We taste weak seams.",
             "r": {
               "dmgAll": 0.08,
@@ -105,7 +105,7 @@
           {
             "k": "hunger",
             "l": "Give full control to Hunger",
-            "s": "Every bio-ship loses 10%, then regrows 40%. Memory goes silent for this run.",
+            "s": "Gorging scars our shells, then knits them thick. Memory goes silent for this run.",
             "out": "We swallow mines, plasma, and buds. Our makers' voices drown under hunger.",
             "r": {
               "dmgAll": 0.1,

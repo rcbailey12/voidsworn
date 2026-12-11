@@ -193,6 +193,8 @@ func _run() -> void:
 		var ev_txt := _all_text(dlg)
 		check(ev_txt.contains("VAULT SALVAGE") and ev_txt.contains("HUNTER CLOCK +1") and ev_txt.contains("+100 CREDITS"),
 			sz[0] + ": Ember Shard renders VAULT SALVAGE, HUNTER CLOCK +1, and +100 CREDITS chips")
+		check(not ev_txt.contains("+100 credits"),
+			sz[0] + ": Ember Shard sell sublabel does not duplicate +100 credits chip")
 		check(not ev_txt.contains(", hunting this sector,") and not ev_txt.contains("Then belt wardens hail:"),
 			sz[0] + ": Ember Shard removes AI colon/comma cadence")
 
@@ -215,7 +217,9 @@ func _run() -> void:
 	c.RUN["bio"] = 500.0
 	c.RUN["map"]["cond"] = "scarce"
 
-	# 4a. Chorus Sector Intro shows Cradle costs +20% and Regrowth -25%
+	# 4a. Chorus Sector Intro shows Cradle costs +20% and Regrowth -25%, and b_drone avoids drone-spawn
+	check(str(c.HULLS.get("b_drone", {}).get("n", "")) == "Chorus bud-drone",
+		"Chorus frigate b_drone uses Chorus bud-drone (got '%s')" % str(c.HULLS.get("b_drone", {}).get("n", "")))
 	c.introModal()
 	await settle()
 	var ch_intro_txt := _all_text(ui.modal_box)
@@ -223,6 +227,16 @@ func _run() -> void:
 		"Chorus Sector Intro uses Cradle costs / Regrowth chips")
 	check(not ch_intro_txt.to_lower().contains("brood") and not ch_intro_txt.to_lower().contains("spawning dock"),
 		"Chorus Sector Intro contains zero brood or spawning dock")
+
+	# 4a2. Chorus Beat 2 uses Chorus bud-drone (zero drone-spawn) and shows SILENCES MEMORY chip
+	c.RUN["flags"] = {"ch_ate": 1}
+	c.show_event(story.arc_beat(2))
+	await settle()
+	var ch_b2_txt := _all_text(ui.modal_box)
+	check(ch_b2_txt.contains("Chorus bud-drone") and not ch_b2_txt.to_lower().contains("drone-spawn"),
+		"Chorus Beat 2 names Chorus bud-drone with zero drone-spawn")
+	check(ch_b2_txt.contains("SILENCES MEMORY") and ch_b2_txt.contains("BIO-FLEET -10% CARAPACE"),
+		"Chorus Beat 2 renders SILENCES MEMORY and bio-fleet carapace chips")
 
 	# 4b. Chorus map node view labels Shipyard as Growth Cradle
 	var n = c.RUN["map"]["cols"][0][0]

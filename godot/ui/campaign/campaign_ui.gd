@@ -723,7 +723,7 @@ func _pin_foot(cardp: Node) -> void:
 func _page_finish(kind: String) -> void:
 	var b: Button = null
 	match kind:
-		"shipyard": b = fin("Leave Growth Cradle" if C._is_chorus() else "Leave shipyard", "leaveYard")
+		"shipyard": b = fin("Leave shipyard" if not C._is_chorus() else "Leave Growth Cradle", "leaveYard")
 	if b == null: return
 	b.anchor_left = 1.0; b.anchor_top = 1.0; b.anchor_right = 1.0; b.anchor_bottom = 1.0
 	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN; b.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -3101,17 +3101,17 @@ func _finish_button(host: Control) -> Control:
 func _fac_bar_col(fac: String) -> Color:
 	match fac:
 		"voidsworn": return UiF2.EMBER
-		"hegemony": return Color("#5c8ec4")
-		"corsair": return Color("#d9583c")
-		"chorus": return Color("#b8b044")
-		"ithar": return Color("#d7c88a")
-		"deathless": return Color("#9f68f0")
+		"hegemony": return GS.FAC_HEGEMONY
+		"corsair": return GS.FAC_CORSAIR
+		"chorus": return GS.FAC_CHORUS
+		"ithar": return GS.FAC_ITHAR
+		"deathless": return GS.FAC_DEATHLESS
 	return UiF2.STEEL_LIGHT
 
 func _comms_accent(speaker: String, default_fac: String) -> Color:
 	var sp := speaker.strip_edges()
 	if sp == "Hunger": return BLOOD
-	if sp == "Memory": return Color("#b8b044")
+	if sp == "Memory": return GS.FAC_CHORUS
 	if C != null and C.RUN != null:
 		var N = C.nemRead()
 		if N is Dictionary:
@@ -3209,7 +3209,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if C.jt(r.get("loseMod")): out.append(["Lose 1 refit", EMBER, EMBER])
 		if C.jt(r.get("payXp")): out.append(["Flagship -" + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD])
 		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD])
-		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + " XP fleet", VERD, VERD])
+		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD])
 		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD])
 		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD])
 		if C.jt(r.get("healAll")):
@@ -3221,7 +3221,9 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD])
 		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + C.modName(r["modId"]), VERD, VERD])
 		if C.jt(r.get("relic")): out.append(["Vault salvage", VERD, VERD])
-		if C.jt(r.get("ship")) or C.jt(r.get("shipRaw")): out.append(["+1 Bio-ship" if is_ch else "+1 Ship", VERD, VERD])
+		if C.jt(r.get("ship")) or C.jt(r.get("shipRaw")):
+			var ship_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
+			out.append([ship_lbl, VERD, VERD])
 		if C.jt(r.get("wingPerk")): out.append(["Wing veteran perk", VERD, VERD])
 		if C.jt(r.get("nemIntel")): out.append(["Hunter weakness", VERD, VERD])
 		if C.jt(r.get("nemClock")):
@@ -3229,8 +3231,8 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD])
 			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD])
 		if C.jt(r.get("dmgOne")): out.append([("1 Bio-ship -" if is_ch else "1 Ship -") + C.pct(r["dmgOne"]), BLOOD, BLOOD])
-		if C.jt(r.get("dmgBig")): out.append(["Heaviest -" + C.pct(r["dmgBig"]), BLOOD, BLOOD])
-		if C.jt(r.get("dmgAll")): out.append(["Fleet -" + C.pct(r["dmgAll"]) + " hull", BLOOD, BLOOD])
+		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship -" if is_ch else "Heaviest -") + C.pct(r["dmgBig"]), BLOOD, BLOOD])
+		if C.jt(r.get("dmgAll")): out.append([("Bio-fleet -" if is_ch else "Fleet -") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD])
 		if C.jt(r.get("ambush")): out.append(["Ambush risk", BLOOD, BLOOD])
 		if C.jt(r.get("fight")): out.append(["Battle", BLOOD, BLOOD])
 		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD])
@@ -3239,7 +3241,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if C.jt(r.get("syncDown")): out.append(["Sync off rd 1", BLOOD, BLOOD])
 		if C.jt(r.get("core")): out.append(["Free protocol offer", VERD, VERD])
 	var fl = o.get("fl")
-	if fl is Dictionary and C.jt(fl.get("ch_hunger")):
+	if (fl is Dictionary and C.jt(fl.get("ch_hunger"))) or str(o.get("flag", "")) == "ch_hunger":
 		out.append(["Silences Memory", BLOOD, BLOOD])
 	return out
 

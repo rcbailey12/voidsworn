@@ -497,8 +497,12 @@ func _test_balance_tweaks_and_polish() -> void:
 	check(c.modal_d != null and c.modal_d["kind"] == "event" and str(c.cur_event.get("id", "")).begins_with("arc_voidsworn_1"),
 		"Sunward Beat 1 opens after Sector I intro")
 	var sell_opt: Dictionary = c.cur_event["o"][1]
-	check(str(sell_opt["k"]) == "sell" and str(sell_opt["s"]).contains("+100 credits"),
-		"Sunward Beat 1 sell preview shows +100 credits")
+	var ui_b1 := _make_ui(c)
+	ui_b1.render()
+	var b1_txt := _ui_text(ui_b1)
+	check(str(sell_opt["k"]) == "sell" and float(sell_opt.get("r", {}).get("cred", 0.0)) == 100.0 and b1_txt.contains("+100 CREDITS"),
+		"Sunward Beat 1 sell preview shows +100 CREDITS chip")
+	ui_b1.queue_free()
 	c.act("eventChoice", "1")
 	check(float(c.RUN["credits"]) == cr0 + 100.0, "Sunward Beat 1 sell awards +100 credits")
 	st.free()

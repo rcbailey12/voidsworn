@@ -1,114 +1,34 @@
-Saved manifest before: f6b7ae456bbeca2f7565e1e67f542379ddbacd9f65935460dc9c08b76695f286
-Saved manifest after: bde470add64819aa24f8500cbce0de9f22a9e920dd7b4e5f1f9babb1df45142b
+Saved manifest before: bde470add64819aa24f8500cbce0de9f22a9e920dd7b4e5f1f9babb1df45142b
+Saved manifest after: c9f293770090a57e7e571e0b406568af8d2be5aa8c698ee295ac29e1f3f36095
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
+FAIL battle s10
+  turn 0, round 1, after tick player; unit x013 (enemy b_drone)
+  state.units[8].name: "Chorus drone-spawn" -> "Chorus bud-drone"
+  later changed records: 316; total records: 317 -> 317
+FAIL battle s13
+  turn 0, round 1, after tick player; unit x011 (enemy b_drone)
+  state.units[6].name: "Chorus drone-spawn" -> "Chorus bud-drone"
+  later changed records: 235; total records: 236 -> 236
 FAIL battle s27
-  turn 0, round 1, after tick player; unit x011 (enemy b_brood)
-  state.units[5].name: "Chorus brood-sac" -> "Chorus carrier pod"
+  turn 0, round 1, after tick player; unit x014 (enemy b_drone)
+  state.units[8].name: "Chorus drone-spawn" -> "Chorus bud-drone"
   later changed records: 198; total records: 199 -> 199
 FAIL battle s30
-  turn 0, round 1, after tick player; unit x026 (enemy spore)
-  state.units[20].name: "Spore swarm (brood-sac)" -> "Spore wing (pod)"
+  turn 0, round 1, after tick player; unit x015 (enemy b_drone)
+  state.units[9].name: "Chorus drone-spawn" -> "Chorus bud-drone"
   later changed records: 284; total records: 285 -> 285
-FAIL battle s40
-  turn 0, round 1, after tick player; unit x018 (enemy spore)
-  state.units[13].name: "Spore swarm (brood-sac)" -> "Spore wing (pod)"
-  later changed records: 279; total records: 280 -> 280
-FAIL battle s43
-  turn 0, round 1, after tick player; unit x09 (player spore)
-  state.units[5].name: "Spore swarm (Mawling)" -> "Spore wing (Mawling)"
-  later changed records: 108; total records: 109 -> 109
-FAIL battle s45
-  turn 0, round 1, after tick player; unit x010 (player spore)
-  state.units[6].name: "Spore swarm (Sour Gut)" -> "Spore wing (Sour Gut)"
-  later changed records: 117; total records: 118 -> 118
+FAIL battle s34
+  turn 0, round 1, after tick player; unit x014 (enemy b_drone)
+  state.units[9].name: "Chorus drone-spawn" -> "Chorus bud-drone"
+  later changed records: 253; total records: 254 -> 254
 FAIL battle s48
-  turn 0, round 1, after tick player; unit x09 (enemy b_brood)
-  state.units[4].name: "Chorus brood-sac" -> "Chorus carrier pod"
+  turn 0, round 1, after tick player; unit x012 (enemy b_drone)
+  state.units[7].name: "Chorus drone-spawn" -> "Chorus bud-drone"
   later changed records: 129; total records: 130 -> 130
-FAIL battle t_choosebrood
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Mawling)" -> "Spore wing (Mawling)"
-  later changed records: 54; total records: 55 -> 55
-FAIL battle t_sporetide
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Spine Gullet)" -> "Spore wing (Spine Gullet)"
-  later changed records: 34; total records: 35 -> 35
-FAIL battle t_everythroat
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Crawling Maw)" -> "Spore wing (Crawling Maw)"
-  later changed records: 48; total records: 49 -> 49
-FAIL battle t_secondthroat
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Sour Spine)" -> "Spore wing (Sour Spine)"
-  later changed records: 104; total records: 105 -> 105
-FAIL battle t_refuseholes
-  turn 0, round 1, after tick player; unit x06 (player b_spitter)
-  state.units[2].name: "Brood Vessel Om" -> "Bio-Vessel Om"
-  later changed records: 127; total records: 128 -> 128
-FAIL battle t_tideend
-  turn 0, round 1, after tick player; unit x04 (player b_spitter)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 42; total records: 43 -> 43
-FAIL battle t_throatspits
-  turn 0, round 1, after tick player; unit x04 (player spore)
-  state.units[2].name: "Spore swarm (Sac-mother)" -> "Spore wing (Sac-mother)"
-  later changed records: 157; total records: 158 -> 158
-FAIL battle t_burnstays
-  turn 0, round 1, after tick player; unit x03 (player b_spitter)
-  state.units[0].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 80; total records: 81 -> 81
-FAIL battle t_manymouths
-  turn 89, round 5, after command player; unit none (battle state)
-  state.b.log[39].m: "Lineage: Many Mouths at Once. four broods converge on one hull" -> "Lineage: Many Mouths at Once. four bio-ships converge on one hull"
-  later changed records: 1; total records: 91 -> 91
-FAIL battle t_broodreserve
-  turn 0, round 1, after tick player; unit none (battle state)
-  state.b.log[0].m: "Lineage: Broods in Reserve. the brood is held back" -> "Lineage: Bio-Ships in Reserve. the bio-ship is held back"
-  later changed records: 48; total records: 49 -> 49
-FAIL battle t_firstthroat
-  turn 22, round 2, after command player; unit none (battle state)
-  state.b.log[8].m: "Admiral's Command at power 2 of 3: Spawning surge. Every brood launches an extra wing right now if there are open adjacent hexes, even past its hangar limit. Then every swarm y... -> "Admiral's Command at power 2 of 3: Spore surge. Every carrier launches an extra wing right now if there are open adjacent hexes, even past its hangar limit. Then every spore wi...
-  later changed records: 41; total records: 64 -> 64
-FAIL battle t7b_ch_broodsplits
-  turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 60; total records: 61 -> 61
-FAIL battle t7b_ch_nine
-  turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 58; total records: 59 -> 59
-FAIL battle t7b_ch_teeth
-  turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 93; total records: 94 -> 94
-FAIL battle t529_roles_strike
-  turn 0, round 1, after tick player; unit x07 (player spore)
-  state.units[4].name: "Spore swarm (Sour Spine)" -> "Spore wing (Sour Spine)"
-  later changed records: 67; total records: 68 -> 68
-FAIL battle t529_spawned
-  turn 0, round 1, after tick player; unit x06 (player spore)
-  state.units[3].name: "Spore swarm (Tidehunger)" -> "Spore wing (Tidehunger)"
-  later changed records: 67; total records: 68 -> 68
-FAIL battle t529_nostop
-  turn 0, round 1, after tick player; unit x010 (player spore)
-  state.units[6].name: "Spore swarm (Tide of Teeth)" -> "Spore wing (Tide of Teeth)"
-  later changed records: 98; total records: 99 -> 99
-FAIL battle s1649_frenzy
-  turn 0, round 1, after tick player; unit x09 (enemy b_razor_e)
-  state.units[5].name: "Star-gorged blade brood" -> "Star-gorged bladeback"
-  later changed records: 146; total records: 147 -> 147
-FAIL battle t7b_ch_nine_m3
-  turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[1].name: "Brood Vessel Ul" -> "Bio-Vessel Ul"
-  later changed records: 87; total records: 88 -> 88
-FAIL battle t529_nostop_m3
-  turn 0, round 1, after tick player; unit x013 (player spore)
-  state.units[9].name: "Spore swarm (Tide of Teeth)" -> "Spore wing (Tide of Teeth)"
-  later changed records: 63; total records: 64 -> 64
-FAIL battle r1651_matriarch
-  turn 0, round 1, after tick player; unit x010 (player spore)
-  state.units[6].name: "Spore swarm (Mawling)" -> "Spore wing (Mawling)"
-  later changed records: 59; total records: 60 -> 60
-FAIL: saved Godot results; 380 battles checked, 27 changed, 0 other files changed, 27 failures; 33.945 s
+FAIL battle t7b_ecl_triage
+  turn 0, round 1, after tick player; unit x09 (enemy b_drone)
+  state.units[5].name: "Chorus drone-spawn" -> "Chorus bud-drone"
+  later changed records: 108; total records: 109 -> 109
+FAIL: saved Godot results; 380 battles checked, 7 changed, 0 other files changed, 7 failures; 32.447 s
