@@ -16,8 +16,8 @@ INVENTORY = [
          count=4, cells=['bow/side', 'stern/side'], reads='a muscle collar, a puckered lip, a dark bore', src='designed', note='the picture shows none'),
     # ---------------- the back ----------------
     dict(id='blade_row', job='ram blades: the bladeback closes fast and cuts into a hull with them (Razormaw, blood frenzy)', type='spine',
-         what='the pale bone blade row down the centre of the back, tallest forward', count=1, cells=['bow/top', 'bow/side', 'mid/top', 'mid/side'],
-         reads='transition tissue collars, raked blades with growth lines and serrated edges', src='picture'),
+         what='carapace-plate-aligned row of continuous shell-welded backswept horn blades down the centre of the back, smoothly graduated from bow to stern clear of break seams (issue 3551)', count=1, cells=['bow/top', 'bow/side', 'mid/top', 'mid/side'],
+         reads='continuous flared chitin root transitions, raked blades aligned to each intact dorsal carapace segment', src='picture'),
     dict(id='side_blades', job='guard the bile sacs and the upper flanks; they cut as the body rolls into a target', type='spine',
          what='smaller bone blades along each shoulder (the plan\'s separate pale plates)', count=2, cells=['bow/top', 'mid/top', 'mid/side'],
          reads='collars, raked blades with growth lines and serrated edges', src='picture'),
@@ -25,8 +25,8 @@ INVENTORY = [
          what='the raw channel along the spine with the blades in it', count=1, cells=['bow/top', 'mid/top'],
          reads='a channel of raw tissue between two lips', src='picture'),
     dict(id='mane', job='boarding tendrils (tendril T): lash and hold a hull at close range, the acid pores eat through its armour', type='mane',
-         what='the plume of long tendrils rising from the back behind the blades and streaming aft', count=1, cells=['mid/top', 'mid/side', 'stern/top', 'stern/side'],
-         reads='a muscle crest, hooked tendrils with grip rings, chitin barbs and acid pores', src='picture'),
+         what='low-slung armored aft-swept grappling crest hugging the stern carapace behind the dorsal blades (tamed in issue 3551)', count=1, cells=['mid/top', 'mid/side', 'stern/top', 'stern/side'],
+         reads='an armored crest ridge, tight aft-swept grappling barbs with chitin rings, hooked tips and recessed acid pores', src='picture'),
     # ---------------- flanks ----------------
     dict(id='bile_sacs', job='bile reservoirs: store the bile the throats spit, fed forward by the veins', type='sac',
          what='three domed sacs a side on the flanks, in wrinkled sockets', count=6, cells=['bow/top', 'bow/side', 'mid/top', 'mid/side'],

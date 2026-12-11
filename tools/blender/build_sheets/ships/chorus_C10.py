@@ -267,7 +267,8 @@ def build(K):
     # round every organ's foot (the organs keep the original surface), the folds faded under the armadillo shell
     def mirror(spots):
         return [(x, t, r) for (x, t0, r) in spots for t in (t0, math.pi - t0)]
-    calm = mirror([(1.7, math.pi / 2, 1.6), (8.6, -0.45, 0.9), (-7.4, 0.55, 0.9)])
+    calm = mirror([(8.6, -0.45, 0.9), (-7.4, 0.55, 0.9)])
+    calm += [(2.55, -math.pi / 2, 1.2)] if grown else mirror([(1.7, math.pi / 2, 1.6)])
     calm += [(x, -math.pi / 2, 1.3) for x in GLANDS]
     calm += mirror([(x, th, r * 1.5) for (x, r, th) in SACS])
     calm += [(-9.6, t, 1.3) for t in (0.0, math.pi / 2, math.pi, -math.pi / 2)]
@@ -312,15 +313,20 @@ def build(K):
     K.mass('Mouth, port throat', _bpy.data.objects['M1_mount_' + maw_root_mat], 'flesh folds', note='the port lobe of the double mouth')
     K.mass('Mouth, starboard throat', _bpy.data.objects['M2_mount_' + maw_root_mat], 'flesh folds', note='the starboard lobe')
 
-    # ---------------- the tendril crown (tendril T) ----------------
-    K.gun('T1', (1.7, 0.0, K.deck_z(1.7, 0.0) - (0.12 if grown else 0.06)), 0, 0, barrels=3, cal=0.17, blen=3.7, size=1.07, slot='T', weapon='tendril', inv='crown',
-          kw=dict(count=13, spread=1.0, seed=5), note='boarding tendrils: a crown of fourteen hooked tendrils on a muscle mound; it leans toward its prey (turns)')
+    # ---------------- boarding tendrils (tendril T) ----------------
+    # Issue 3551 (Ryan Dec 10, Option B): remove the upright 13-tendril dorsal plant-tuft and tuck T1 into a
+    # compact armored ventral grappling socket between G1 (x=4.9) and G2 (x=0.2), leaving the dorsal spine clean.
     if grown:
-        for suf in ('T1_mount_flesh', 'T1_mount_flesh2'):
-            ob_ = _bpy.data.objects.get(suf)
-            if ob_ is not None:
-                ob_.data.materials[0] = _k.mat('carapace')
-    K.mass('Tendril crown', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='a muscle mound with radial welts, the crown on it')
+        zb_t1 = K.hpt(2.55, -math.pi / 2)[0].z
+        K.gun('T1', (2.55, 0.0, zb_t1 - 0.04), 0, 0, barrels=3, cal=0.14, blen=0.65, size=0.92, normal=(0, 0, -1),
+              slot='T', weapon='tendril', inv='crown', kw=dict(count=6, seed=5, compact=True),
+              note='boarding tendrils: compact armored ventral grappling socket with six coiled hooked chitin prongs hugging the keel (turns)')
+        K.mass('Ventral grappling socket', _bpy.data.objects['T1_mount_carapace'], 'armored grappling socket',
+               note='low-profile armored chitin grappling socket tucked under the belly keel')
+    else:
+        K.gun('T1', (1.7, 0.0, K.deck_z(1.7, 0.0) - 0.06), 0, 0, barrels=3, cal=0.17, blen=3.7, size=1.07, slot='T', weapon='tendril', inv='crown',
+              kw=dict(count=13, spread=1.0, seed=5), note='boarding tendrils: a crown of fourteen hooked tendrils on a muscle mound; it leans toward its prey (turns)')
+        K.mass('Tendril crown', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='a muscle mound with radial welts, the crown on it')
 
     # ---------------- the spore glands under the belly (spores T) ----------------
     for i, x in enumerate(GLANDS):
@@ -453,25 +459,9 @@ def build(K):
         hf = K.hull_detail('head_folds_%s' % ('p' if side > 0 else 's'), (V, F), 'carapace' if grown else ('flesh2' if side > 0 else 'flesh'), inv='head_folds', kind='welt', subs=['welt'])
         K.mass('Head folds (%s)' % ('port' if side > 0 else 'starboard'), hf, 'flesh folds', note='fold rolls running back over the head')
     if grown:
-        # Sculpted ribbed chitin socket-collar cradling the dorsal tendril crown (T1)
-        # and armored prow brow-crests sweeping back above the twin open maws.
+        # Armored prow brow-crests sweeping back above the twin open maws (issue 3551: the old mid-back
+        # dorsal crown socket loop is removed along with the upright plant-tuft).
         CV, CF = [], []
-        m_c = 40
-        pts_c, nrms_c, ws_c, hs_c = [], [], [], []
-        for j in range(m_c + 1):
-            ang = 2.0 * math.pi * j / m_c
-            x_c = 1.7 + 1.08 * math.cos(ang)
-            y_c = 1.02 * math.sin(ang)
-            sec_c = _k.sec_at(HULL, x_c)
-            hw_c = max(0.5, sec_c[1])
-            th_c = math.pi / 2 - math.asin(max(-0.85, min(0.85, y_c / hw_c)))
-            p_, n_ = K.hpt(x_c, th_c, out=-0.05)
-            pts_c.append(p_); nrms_c.append(n_)
-            rib_k = 1.0 + 0.28 * math.sin(10.0 * ang)
-            ws_c.append(0.36 * rib_k)
-            hs_c.append(0.22 * rib_k)
-        vv, ff = HP.welt(pts_c, nrms_c, ws_c, hs_c, n=7)
-        CV.extend(vv); CF.extend(ff)
         for bi, (bx, bw, bh) in enumerate(((11.05, 0.42, 0.24), (10.35, 0.46, 0.26), (9.68, 0.44, 0.22))):
             bpts, bnrms, bws, bhs = [], [], [], []
             for j in range(25):
@@ -550,6 +540,16 @@ def build(K):
         o = len(V); V.extend(vv); F.extend([tuple(q + o for q in f) for f in ff])
     K.hull_detail('tail_folds', (V, F), 'carapace' if grown else 'flesh2', inv='tail_folds', kind='welt', subs=['welt'])
 
+    # ---------------- dorsal carapace-rhythm spine row (issue 3551, Ryan Dec 10 Option B) ----------------
+    # Ship sheet owns its dorsal spine layout spec (RECIPE.md); under C1+A3b (grown),
+    # armour_variants.fuse_spines extrudes continuous shell-welded blades clear of B-1, B-2, and B-3 (R550).
+    if grown:
+        K.dorsal_spines = dict(
+            x_fore=9.0, x_aft=-7.6, peak_height=1.45, mode='fleet',
+            bow_ratio=0.58, aft_ratio=0.30, peak_at=0.28,
+            sweep_range=(0.95, 1.30), width_ratio=0.21, frac=0.48,
+        )
+
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin from behind the head to the tail, wrapping down both flanks to the keel (the kit's
     # default, Ryan Nov 20: "c10 needs the armor all around ... run it down low too"); broken only round the flank folds, the
@@ -591,7 +591,9 @@ def build(K):
     for i, x in enumerate(GLANDS):
         zb = _k.sec_at(HULL, x)[3]
         K.organ_room('spore_store_%d' % (i + 1), 'gland', (x, 0.0, zb + 0.62), (0.55, 0.42, 0.3), note='spore store over the gland below', seed=20 + i)
-    K.organ_room('tendril_muscle', 'organ', (1.7, 0.0, 1.0), (0.7, 0.6, 0.35), note='the crown\'s root muscle', seed=30)
+    K.organ_room('tendril_muscle', 'organ', (2.55, 0.0, -1.20) if grown else (1.7, 0.0, 1.0),
+                 (0.55, 0.42, 0.22) if grown else (0.7, 0.6, 0.35),
+                 note='the ventral grappling socket\'s root muscle' if grown else 'the crown\'s root muscle', seed=30)
     K.organ_room('heart_vat', 'vat', (0.1, 0.0, -0.05), (1.15, 0.9, 0.75), note='the heart vat: the core (hp_core), lit bile-green', seed=31)
     K.organ_room('gut_aft', 'gut', (-2.9, 0.0, 0.35), (1.6, 0.95, 0.65), note='the second stomach', seed=32)
     K.organ_room('regrowth_aft_p', 'organ', (-5.0, 0.52, 0.6), (0.55, 0.3, 0.28), note='regrowth tissue', seed=33)
@@ -635,6 +637,8 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    K.change('Issue 3551 (Ryan Dec 10, Option B): removed the upright 13-tendril dorsal plant-tuft and dorsal crown socket collar, relocated T1 (boarding tendrils) to a compact armored ventral grappling socket at x=2.55, and added continuous shell-welded carapace-plate-aligned dorsal blades clear of B-1, B-2, and B-3',
+             'Ryan, Dec 10 2026: the upright dorsal plant-tuft read as odd in space; Option B moves T1 into a compact armored ventral socket and grows a clean, predatory carapace-rhythm dorsal spine row directly out of the shell (R550).')
     K.change('Armour almost everywhere: the armadillo bands run from behind the head (x 9.6) to the tail (x -8.6) and down both flanks to the keel (the kit default plates.WRAP); the fused belly clusters removed (the belly is banded); the head folds shortened to the head, the head pores, the scar and the tail folds moved clear of the bands',
              'Ryan, Nov 20 4:18 PM CT, on run C: "c10 needs the armor all around, it randomly stops near the top of the spine? run it down low too. we should cover the chorus ships in armor almost everywhere"')
     K.change('The C13 round G look on the shared kit: lumpy swellings grown into the skin behind the head (body.field), armadillo bands of grown '
