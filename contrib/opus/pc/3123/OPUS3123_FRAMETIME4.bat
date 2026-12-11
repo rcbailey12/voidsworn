@@ -259,10 +259,46 @@ function Assert-Layers($path, $arm) {
     return $j
 }
 
+function Parse-Finite($rawVal) {
+    if ($null -eq $rawVal -or ($rawVal -is [bool])) { return [double]::NaN }
+    $val = [double]::NaN
+    if ($rawVal -is [byte] -or $rawVal -is [int16] -or $rawVal -is [int32] -or $rawVal -is [int64] -or
+        $rawVal -is [single] -or $rawVal -is [double] -or $rawVal -is [decimal]) {
+        $val = [double]$rawVal
+    } elseif ($rawVal -is [string] -and -not [string]::IsNullOrWhiteSpace($rawVal)) {
+        $parsed = 0.0
+        if ([double]::TryParse($rawVal, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
+            $val = $parsed
+        }
+    }
+    if ([double]::IsNaN($val) -or [double]::IsInfinity($val)) { return [double]::NaN }
+    return $val
+}
+
 function Med($rows, $key) {
-    $v = @($rows | ForEach-Object { [double]$_.$key } | Sort-Object)
-    if ($v.Count -eq 0) { return [double]::NaN }
+    if ($rows.Count -eq 0) { return [double]::NaN }
+    $v = @()
+    foreach ($r in $rows) {
+        if ($null -eq $r -or $r.PSObject.Properties.Name -notcontains $key) { return [double]::NaN }
+        $d = Parse-Finite $r.$key
+        if ([double]::IsNaN($d)) { return [double]::NaN }
+        $v += $d
+    }
+    $v = @($v | Sort-Object)
     return $v[[int][math]::Floor($v.Count / 2)]
+}
+
+function Max-Late($rows) {
+    if ($rows.Count -eq 0) { return $null }
+    $max = 0
+    foreach ($r in $rows) {
+        if ($null -eq $r -or $r.PSObject.Properties.Name -notcontains 'late_shaders') { return $null }
+        $d = Parse-Finite $r.late_shaders
+        if ([double]::IsNaN($d) -or $d -lt 0.0 -or ([math]::Floor($d) -ne $d)) { return $null }
+        $n = [int]$d
+        if ($n -gt $max) { $max = $n }
+    }
+    return $max
 }
 
 function Summary {
@@ -279,9 +315,10 @@ function Summary {
             $rows = @($gates[$arm].modes.$mode)
             if ($rows.Count -eq 0) { Write-Output "$arm $mode MISSING"; $bad++; continue }
             if ($rows.Count -lt 3) { Write-Output "$arm $mode UNMEASURED: $($rows.Count) of 3 sessions"; $bad++ }
-            $late = ($rows | Measure-Object -Property late_shaders -Maximum).Maximum
+            $late = Max-Late $rows
+            $lateCol = if ($null -eq $late) { 'MISS' } else { $late }
             Write-Output ('{0,-8} {1,-10} {2,8:N2} {3,8:N2} {4,9:N2} {5,8:N2} {6,5}' -f $arm, $mode,
-                (Med $rows 'frame_median'), (Med $rows 'gpu_median'), (Med $rows 'frame_p99'), (Med $rows 'gpu_p99'), $late)
+                (Med $rows 'frame_median'), (Med $rows 'gpu_median'), (Med $rows 'frame_p99'), (Med $rows 'gpu_p99'), $lateCol)
         }
     }
     Write-Output ''
@@ -292,44 +329,101 @@ function Summary {
             $off = @($gates['off'].modes.$mode)
             $fm = Med $rows 'frame_median'
             $dp = (Med $rows 'frame_p99') - (Med $off 'frame_p99')
-            $late = ($rows | Measure-Object -Property late_shaders -Maximum).Maximum
-            $ok = ($fm -le $limit) -and ($dp -le 1.0) -and ($late -eq 0)
+            $late = Max-Late $rows
+            $ok = (-not [double]::IsNaN($fm)) -and ($fm -le $limit) -and (-not [double]::IsNaN($dp)) -and ($dp -le 1.0) -and ($null -ne $late) -and ($late -eq 0)
             if (-not $ok) { $bad++ }
-            Write-Output ('{0} {1} 1080p: frame median {2:N2} ms, p99 {3:+0.00;-0.00} ms vs off, late {4}: {5}' -f $arm, $mode, $fm, $dp, $late, $(if ($ok) { 'PASS' } else { 'OVER' }))
+            $lateText = if ($null -eq $late) { 'MISSING' } else { "$late" }
+            Write-Output ('{0} {1} 1080p: frame median {2:N2} ms, p99 {3:+0.00;-0.00} ms vs off, late {4}: {5}' -f $arm, $mode, $fm, $dp, $lateText, $(if ($ok) { 'PASS' } else { 'OVER' }))
         }
         $rows = @($gates[$arm].modes.res_2160)
         $gm = Med $rows 'gpu_median'
-        $ok = $gm -le $limit
+        $late = Max-Late $rows
+        $ok = (-not [double]::IsNaN($gm)) -and ($gm -le $limit) -and ($null -ne $late) -and ($late -eq 0)
         if (-not $ok) { $bad++ }
-        Write-Output ('{0} 4K: GPU median {1:N2} ms: {2}' -f $arm, $gm, $(if ($ok) { 'PASS' } else { 'OVER' }))
+        $lateText = if ($null -eq $late) { 'MISSING' } else { "$late" }
+        Write-Output ('{0} 4K: GPU median {1:N2} ms, late {2}: {3}' -f $arm, $gm, $lateText, $(if ($ok) { 'PASS' } else { 'OVER' }))
     }
     # Artoo on PR 3153: the hitch gate reads every measured frame from the --trace files, never only medians
     Write-Output ''
-    # scene_gate traces only base and deaths (scene_gate.gd: trace is for those modes); 4K keeps its GPU-median gate above
-    Write-Output 'Hitches at 1080p (every traced frame, all sessions): worst frame and frames over 33 ms; a missing session is UNMEASURED'
+    # scene_gate traces only base and deaths (scene_gate.gd: trace is for those modes); 4K keeps its GPU-median and late-shader gate above
+    Write-Output 'Hitches at 1080p (every traced frame, all sessions): worst frame and frames over 33 ms; a missing or empty session is UNMEASURED'
     $over = @{}
+    $measured = @{}
     foreach ($arm in 'main', 'off', 'default', 'all') {
         foreach ($mode in 'base', 'deaths') {
             $frames = @()
             $missing = 0
+            $badSessions = @()
             for ($s = 1; $s -le 3; $s++) {
                 $tf = Join-Path $o "gate_$arm\trace_${mode}_s$s.json"
-                if (-not (Test-Path -LiteralPath $tf)) { $missing++; continue }
+                if (-not (Test-Path -LiteralPath $tf)) {
+                    $missing++
+                    $badSessions += "s${s}:missing"
+                    continue
+                }
+                $raw = Get-Content -LiteralPath $tf -Raw
+                if ([string]::IsNullOrWhiteSpace($raw)) {
+                    $missing++
+                    $badSessions += "s${s}:empty"
+                    continue
+                }
                 # Windows PowerShell 5.1 emits a decoded JSON array as ONE object down the pipe (R3: "Cannot convert
                 # System.Object[]"), so decode first and enumerate the rows explicitly
-                $decoded = Get-Content -LiteralPath $tf -Raw | ConvertFrom-Json
-                foreach ($row in @($decoded)) { foreach ($f in @($row)) { $frames += [double]$f.frame } }
+                $decoded = $null
+                try {
+                    $decoded = $raw | ConvertFrom-Json
+                } catch {
+                    $missing++
+                    $badSessions += "s${s}:parse_error"
+                    continue
+                }
+                if ($null -eq $decoded) {
+                    $missing++
+                    $badSessions += "s${s}:empty"
+                    continue
+                }
+                $sessionFrames = 0
+                $sessionBadRows = 0
+                foreach ($row in @($decoded)) {
+                    foreach ($f in @($row)) {
+                        if ($null -eq $f -or ($f -is [string]) -or ($f.PSObject.Properties.Name -notcontains 'frame')) {
+                            $sessionBadRows++
+                            continue
+                        }
+                        $val = Parse-Finite $f.frame
+                        if ([double]::IsNaN($val) -or $val -lt 0.0) {
+                            $sessionBadRows++
+                            continue
+                        }
+                        $frames += $val
+                        $sessionFrames++
+                    }
+                }
+                if ($sessionFrames -eq 0) {
+                    $missing++
+                    $badSessions += "s${s}:empty"
+                } elseif ($sessionBadRows -gt 0) {
+                    $missing++
+                    $badSessions += "s${s}:invalid($sessionBadRows)"
+                }
             }
             $n33 = @($frames | Where-Object { $_ -gt 33.0 }).Count
             $over["$arm|$mode"] = $n33
             $worst = if ($frames.Count -gt 0) { ($frames | Measure-Object -Maximum).Maximum } else { [double]::NaN }
-            $state = if ($missing -gt 0 -or $frames.Count -eq 0) { $bad++; "UNMEASURED ($missing of 3 sessions missing)" } else { 'measured' }
+            $armOk = ($missing -eq 0) -and ($frames.Count -gt 0)
+            $measured["$arm|$mode"] = $armOk
+            $state = if (-not $armOk) { $bad++; "UNMEASURED ($missing of 3 sessions invalid: $($badSessions -join ', '))" } else { 'measured' }
             Write-Output ('{0,-8} {1,-10} frames {2,6} worst {3,8:N2} ms  over 33 ms {4,4}  {5}' -f $arm, $mode, $frames.Count, $worst, $n33, $state)
         }
     }
     foreach ($pair in @(@('default', 'off'), @('all', 'off'), @('default', 'main'), @('off', 'main'))) {
         $arm = $pair[0]; $ref = $pair[1]
         foreach ($mode in 'base', 'deaths') {
+            if (-not $measured["$arm|$mode"] -or -not $measured["$ref|$mode"]) {
+                $bad++
+                Write-Output ('{0} vs {1} {2}: UNMEASURED (missing or empty trace session): OVER' -f $arm, $ref, $mode)
+                continue
+            }
             $new = $over["$arm|$mode"] - $over["$ref|$mode"]
             $ok = $new -le 0
             if (-not $ok) { $bad++ }
@@ -339,7 +433,7 @@ function Summary {
     # the whole PR against today's game: the default arm's 1080p p99 against main's
     foreach ($mode in 'base', 'deaths') {
         $dp = (Med @($gates['default'].modes.$mode) 'frame_p99') - (Med @($gates['main'].modes.$mode) 'frame_p99')
-        $ok = $dp -le 1.0
+        $ok = (-not [double]::IsNaN($dp)) -and ($dp -le 1.0)
         if (-not $ok) { $bad++ }
         Write-Output ('default vs main {0} 1080p p99 {1:+0.00;-0.00} ms: {2}' -f $mode, $dp, $(if ($ok) { 'PASS' } else { 'OVER' }))
     }
