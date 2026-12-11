@@ -279,6 +279,24 @@ func _test_chain_3_chart() -> void:
 		"Chorus Chart 2 skim pays +65 biomass (0 credits) and +15 XP")
 
 
+func _finish_rewards(c) -> void:
+	var guard := 0
+	while c.RUN != null and (c.RUN.get("reward") != null or (c.modal_d is Dictionary and c.modal_d.get("kind") in ["prize", "victory", "salvage", "boon", "mod", "relic", "promotions"])) and guard < 20:
+		guard += 1
+		var acts: Array = c.screen_acts()
+		var picked := false
+		for pref in ["prizeConfirm", "takeSalvage", "rewardNext", "takeBoon", "boonDecline", "takeMod", "takeRelic", "takePerk", "closeModal"]:
+			for a in acts:
+				if a[0] == pref and int(a[2]) == 1:
+					c.act(str(a[0]), str(a[1]))
+					picked = true
+					break
+			if picked:
+				break
+		if not picked:
+			break
+
+
 func _test_chain_4_vault() -> void:
 	# Silenced picket path vs alert picket path
 	var silent_cfg := {}
@@ -308,6 +326,8 @@ func _test_chain_4_vault() -> void:
 		c.eventScreen(n2)
 		_check(c.cur_event["id"] == "chain_vault_3", "Vault 3 surfaces 1 stop after Vault 2")
 		var inv0: int = c.RUN["inventory"].size()
+		var sec0: int = int(c.RUN["sector"])
+		var bosses0: int = int(c.RUN["stats"]["bosses"])
 		c.ACT_eventChoice("0") # clear Eclipse guard
 		var cfg: Dictionary = c.page["data"]["cfg"].duplicate(true)
 		if silenced:
@@ -317,14 +337,19 @@ func _test_chain_4_vault() -> void:
 		c.ACT_battle("win")
 		_check(c.RUN["inventory"].size() == inv0 + 1, "Vault 3 win grants +1 refit bonus")
 		_check(not c.W.get("relicChoice", []).is_empty(), "Vault 3 win opens salvage choice")
+		_finish_rewards(c)
+		_check(int(c.RUN["sector"]) == sec0 and int(c.RUN["stats"]["bosses"]) == bosses0,
+			"Vault 3 victory (silenced=%s) pays rewards without sector transition or boss-kill increment" % str(silenced))
 
 	_check(float(silent_cfg.get("budgetMult", 1.0)) < float(alert_cfg.get("budgetMult", 1.0))
 		and bool(silent_cfg.get("vaultSilenced", false)) and not bool(alert_cfg.get("vaultSilenced", false)),
 		"Vault 3 silenced picket produces weaker budgetMult than alert picket")
 
-	# Verify real Rules.startBattle produces higher total enemy CP on alert vs silenced for same seed
+	# Verify real Rules.startBattle generates boss-grade Eclipse flagship composition (d_totality)
+	# and higher total enemy CP on alert vs silenced for the same seed.
 	var r := RulesScript.new()
 	r.load_tables("res://rules/data/tables.json")
+	var eclipse_boss_tpl := str(r.FACTIONS["deathless"]["boss"])
 	var cp_by_mode := {}
 	for pair in [["silenced", silent_cfg], ["alert", alert_cfg]]:
 		r.RUN = {"fac": "voidsworn", "admiral": "vex", "sector": 2, "fleet": [
@@ -335,13 +360,150 @@ func _test_chain_4_vault() -> void:
 		bcfg["seed"] = 4242
 		r.startBattle(bcfg)
 		var ecp := 0.0
+		var has_boss := false
+		var boss_double_elite := false
 		for u in r.B["units"]:
 			if u["side"] == "enemy" and not r.jt(u.get("isSq")):
 				ecp += float(r.HULLS[u["tpl"]].get("cp", 1))
+				if str(u["tpl"]) == eclipse_boss_tpl and r.jt(u.get("boss")):
+					has_boss = true
+					if r.jt(u.get("elite")):
+						boss_double_elite = true
+		_check(has_boss, "Vault %s guard spawns Eclipse boss hull '%s' in real Rules.startBattle" % [pair[0], eclipse_boss_tpl])
+		_check(not boss_double_elite, "Vault %s boss hull does not double-dip elite scaling" % pair[0])
 		cp_by_mode[pair[0]] = ecp
 	_check(float(cp_by_mode["alert"]) > float(cp_by_mode["silenced"]),
 		"Real rules battle spawns stronger alert Eclipse vault guard (alert=%.0f CP > silenced=%.0f CP)" % [
 			float(cp_by_mode["alert"]), float(cp_by_mode["silenced"])])
+
+
+func _test_due_followup_on_non_event_stops() -> void:
+	# 1. Due 1-stop follow-up fires immediately on a BATTLE node, then opens the underlying battle cleanly.
+	var cb := _fresh_campaign("voidsworn", "vex", 16581)
+	cb.RUN["credits"] = 200.0
+	var b0: Dictionary = cb.RUN["map"]["cols"][0][0]
+	b0["type"] = "event"
+	b0["evId"] = "chain_chart_1"
+	cb.ACT_enterNode(b0["id"])
+	_check(cb.cur_event != null and cb.cur_event["id"] == "chain_chart_1", "Battle-stop test: Chart 1 opens on col 0")
+	cb.ACT_eventChoice("0") # buy chart -> queues chain_chart_2 afterStops=1
+	cb.act("closeModal")
+	var b1_id := str(cb.availableNodes()[0])
+	var b1: Dictionary = cb.findNode(b1_id)
+	b1["type"] = "battle"
+	cb.ACT_enterNode(b1_id)
+	_check(cb.cur_event != null and cb.cur_event["id"] == "chain_chart_2" and cb.modal_d["kind"] == "event",
+		"1-stop follow-up (chain_chart_2) fires immediately on a battle node when due")
+	_check(not cb.jt(b1.get("done")) and b1.get("queuedEv") is Dictionary,
+		"Underlying battle node stays undone while queued follow-up is open")
+	cb.ACT_eventChoice("1") # skim (non-combat)
+	_check(cb.modal_d is Dictionary and cb.modal_d["kind"] == "event_result" and cb.jt(cb.modal_d["data"].get("resumeStop")),
+		"Non-combat follow-up on battle node shows event_result with resumeStop=true")
+	_check(not cb.jt(b1.get("done")), "Underlying battle node remains undone until played")
+	cb.act("closeModal")
+	_check(cb.page["kind"] == "battle" and cb.page["data"]["cfg"]["kind"] == "battle" and cb.page["data"]["cfg"]["node"] == b1_id,
+		"Closing follow-up event_result launches the underlying battle node cleanly")
+	cb.ACT_battle("win")
+	_finish_rewards(cb)
+	_check(cb.jt(b1.get("done")), "Underlying battle node completes cleanly after battle win")
+
+	# 2. Due follow-up on a SHIPYARD node: mid-follow-up save/reload, mid-event_result save/reload,
+	#    and combat follow-up (Vault 3) on a second SHIPYARD node with retreat + win + yard preservation.
+	var cs := _fresh_campaign("voidsworn", "vex", 16582)
+	var s0: Dictionary = cs.RUN["map"]["cols"][0][0]
+	s0["type"] = "event"
+	s0["evId"] = "chain_vault_1"
+	cs.ACT_enterNode(s0["id"])
+	cs.ACT_eventChoice("0") # lock vector -> queues chain_vault_2 afterStops=1
+	cs.act("closeModal")
+	var s1_id := str(cs.availableNodes()[0])
+	var s1: Dictionary = cs.findNode(s1_id)
+	s1["type"] = "shipyard"
+	cs.ACT_enterNode(s1_id)
+	_check(cs.cur_event != null and cs.cur_event["id"] == "chain_vault_2",
+		"1-stop follow-up (chain_vault_2) fires immediately on a shipyard node when due")
+
+	# Save & reload WHILE follow-up event is open on the shipyard node
+	var save_mid_ev := cs.save_text()
+	var cs_re1 := CampaignScript.new()
+	cs_re1.load_tables()
+	cs_re1.persist_on = false
+	cs_re1.fixed_clock = true
+	cs_re1.load_save_text(save_mid_ev)
+	cs_re1.ACT_continueRun()
+	_check(cs_re1.cur_event != null and cs_re1.cur_event["id"] == "chain_vault_2" and cs_re1.modal_d["kind"] == "event",
+		"Save/reload while follow-up is open on a shipyard reopens the exact follow-up card")
+	cs_re1.ACT_eventChoice("0") # silence picket -> queues chain_vault_3 afterStops=1
+	_check(cs_re1.modal_d["kind"] == "event_result" and cs_re1.jt(cs_re1.findNode(s1_id).get("queuedPendingStop")),
+		"Resolving follow-up on shipyard sets queuedPendingStop before yard opens")
+
+	# Save & reload WHILE event_result is open (before closeModal opens the shipyard)
+	var save_mid_res := cs_re1.save_text()
+	var cs_re2 := CampaignScript.new()
+	cs_re2.load_tables()
+	cs_re2.persist_on = false
+	cs_re2.fixed_clock = true
+	cs_re2.load_save_text(save_mid_res)
+	cs_re2.ACT_continueRun()
+	_check(cs_re2.page["kind"] == "shipyard" and not cs_re2.jt(cs_re2.findNode(s1_id).get("done")),
+		"Save/reload during follow-up event_result resumes directly into the underlying shipyard stop")
+	cs_re2.act("leaveYard")
+	_check(cs_re2.jt(cs_re2.findNode(s1_id).get("done")), "Leaving shipyard marks s1 done")
+
+	# Next stop (col 2) is ALSO a shipyard, and chain_vault_3 (combat follow-up!) is due right here.
+	var s2_id := str(cs_re2.availableNodes()[0])
+	var s2: Dictionary = cs_re2.findNode(s2_id)
+	s2["type"] = "shipyard"
+	cs_re2.ACT_enterNode(s2_id)
+	_check(cs_re2.cur_event != null and cs_re2.cur_event["id"] == "chain_vault_3",
+		"Combat follow-up (chain_vault_3) fires immediately on a shipyard stop 1 stop later")
+	var inv_before: int = cs_re2.RUN["inventory"].size()
+	var sec_before: int = int(cs_re2.RUN["sector"])
+	cs_re2.ACT_eventChoice("0") # fight Eclipse vault guard
+	_check(cs_re2.page["kind"] == "battle" and cs_re2.jt(cs_re2.page["data"]["cfg"].get("queuedFollowup"))
+		and str(cs_re2.page["data"]["cfg"].get("fightGrade", "")) == "boss"
+		and str(cs_re2.page["data"]["cfg"].get("kind", "")) == "elite",
+		"Combat follow-up on shipyard starts boss-grade Vault battle with queuedFollowup=true and kind=elite")
+	var stub_has_boss := false
+	for u in cs_re2.B["units"]:
+		if u["side"] == "enemy" and str(u["tpl"]) == str(cs_re2.FACTIONS["deathless"]["boss"]):
+			stub_has_boss = true
+	_check(stub_has_boss, "Campaign stub Vault battle spawns Eclipse boss hull")
+	# Retreat and re-enter: must return straight to the Vault fight (cannot dodge)
+	cs_re2.finishBattle("retreat")
+	_check(not cs_re2.jt(cs_re2.findNode(s2_id).get("done")), "Retreating from queued follow-up fight keeps node undone")
+	cs_re2.ACT_enterNode(s2_id)
+	_check(cs_re2.page["kind"] == "battle" and cs_re2.jt(cs_re2.page["data"]["cfg"].get("queuedFollowup")),
+		"Re-entering node after retreating from queued follow-up fight resumes that fight")
+	cs_re2.ACT_battle("win")
+	_check(cs_re2.RUN["inventory"].size() == inv_before + 1,
+		"Winning queued Vault battle grants +1 Vault refit bonus immediately")
+	_finish_rewards(cs_re2)
+	_check(cs_re2.RUN["inventory"].size() >= inv_before + 1 and int(cs_re2.RUN["sector"]) == sec_before
+		and int(cs_re2.RUN["stats"]["bosses"]) == 0,
+		"Queued Vault battle victory finishes rewards without sector advance or boss-kill increment")
+	_check(cs_re2.page["kind"] == "shipyard" and not cs_re2.jt(cs_re2.findNode(s2_id).get("done")),
+		"After queued combat follow-up rewards finish, the underlying shipyard opens cleanly")
+	cs_re2.act("leaveYard")
+	_check(cs_re2.jt(cs_re2.findNode(s2_id).get("done")), "Underlying shipyard completes after leaveYard")
+
+	# 3. Due 1-stop follow-up on a BOSS node fires BEFORE the sector boss, then opens the boss battle.
+	var cboss := _fresh_campaign("voidsworn", "vex", 16583)
+	var cols: Array = cboss.RUN["map"]["cols"]
+	var penult: Dictionary = cols[cols.size() - 2][0]
+	var boss_n: Dictionary = cols[cols.size() - 1][0]
+	penult["done"] = true
+	cboss.RUN["pos"] = penult["id"]
+	cboss.RUN["curNode"] = null
+	cboss._queue_event({"evId": "chain_tender_2", "afterStops": 1})
+	cboss.ACT_enterNode(boss_n["id"])
+	_check(cboss.cur_event != null and cboss.cur_event["id"] == "chain_tender_2",
+		"Due 1-stop follow-up fires before a sector boss stop instead of slipping")
+	cboss.ACT_eventChoice("0") # collect refit
+	cboss.act("closeModal")
+	_check(cboss.page["kind"] == "battle" and cboss.page["data"]["cfg"]["kind"] == "boss"
+		and cboss.page["data"]["cfg"]["node"] == boss_n["id"],
+		"Closing pre-boss follow-up launches the sector boss battle cleanly")
 
 
 func _test_legacy_save_compat() -> void:
@@ -434,6 +596,7 @@ func _run() -> void:
 	_test_chain_2_factor()
 	_test_chain_3_chart()
 	_test_chain_4_vault()
+	_test_due_followup_on_non_event_stops()
 	_test_legacy_save_compat()
 	await _test_ui_modal_chips_and_prose()
 	print("EVENT_CHAINS_1652 %s: %d checks, %d failures" % [

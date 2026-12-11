@@ -389,6 +389,15 @@ func repairRunIds(r) -> Variant:
 			clean_item["lastNode"] = str(item["lastNode"])
 		q_clean.append(clean_item)
 	r["eventQueue"] = q_clean
+	if r.get("map") is Dictionary and r["map"].get("cols") is Array:
+		for col_nodes in r["map"]["cols"]:
+			if not (col_nodes is Array): continue
+			for nd in col_nodes:
+				if not (nd is Dictionary): continue
+				if nd.get("queuedEv") is Dictionary:
+					var nqid = nd["queuedEv"].get("evId")
+					if not (nqid is String) or not ev_ids.has(nqid):
+						rep.append("pending queued event " + str(nqid).substr(0, 40)); nd.erase("queuedEv")
 	var bs = []
 	for b in r["boons"]:
 		if b is Dictionary: bs.append(b)
@@ -1877,7 +1886,10 @@ func act(name: String, arg = "") -> void:
 	match name:
 		"title": titleScreen()
 		"closeModal":
-			if not _arc_after(modal_d): close_modal()
+			if not _arc_after(modal_d):
+				var resume_stop: bool = modal_d is Dictionary and modal_d.get("kind") == "event_result" and jt(modal_d.get("data", {}).get("resumeStop"))
+				close_modal()
+				if resume_stop: _resume_pending_stop()
 		"beat3":
 			if not showCoreEatOffer() and not showBeat3(): close_modal()
 		"eatCore":
@@ -2406,9 +2418,59 @@ func ACT_enterNode(id: String) -> void:
 	var n = findNode(id); RUN["pos"] = id; RUN["curNode"] = id
 	_tick_event_queue("%d:%s" % [int(or_(RUN.get("sector"), 1)), str(id)])
 	tel("node", {"type": n["type"], "col": n["col"]})
+	if _try_open_due_queued_event(n): return
+	_enter_node_stop(n)
+
+func _enter_node_stop(n: Dictionary) -> void:
+	n.erase("queuedPendingStop")
 	if _is(n, ["battle", "elite", "boss"]) or nemNodeIs(n):   # issue 1175: an unmet Nemesis meets you at any column 4 stop
 		_enter_battle_node(n)
 	else: _open_stop(n)
+
+func _try_open_due_queued_event(n: Dictionary) -> bool:
+	if n.get("queuedEv") is Dictionary and jt(n["queuedEv"].get("evId")):
+		return _resume_queued_event(n)
+	# Pure event nodes surface due follow-ups through eventScreen -> nextEvent() so the follow-up replaces the random card.
+	if n["type"] == "event" and not nemNodeIs(n): return false
+	var due := _pop_due_queued_event()
+	if due.is_empty(): return false
+	var qev: Dictionary = due["ev"]
+	RUN["seenEvents"] = or_(RUN.get("seenEvents"), [])
+	RUN["seenEvents"].append(qev["id"])
+	var qrec := {"evId": qev["id"], "state": (due.get("state") as Dictionary).duplicate(true) if due.get("state") is Dictionary else {}}
+	if n.get("seed") == null: qrec["seed"] = floor(rnd() * 4294967296.0)
+	n["queuedEv"] = qrec
+	saveRun()
+	show_event(_event_for_faction(qev))
+	return true
+
+func _resume_queued_event(n: Dictionary) -> bool:
+	var q = n.get("queuedEv")
+	if not (q is Dictionary) or not jt(q.get("evId")): return false
+	var ev = _event_by_id(str(q["evId"]))
+	if ev == null:
+		n.erase("queuedEv"); return false
+	var evf := _event_for_faction(ev)
+	if q.get("evFight") != null:
+		var want_k = q["evFight"]
+		for i in range(evf["o"].size()):
+			var o = evf["o"][i]; var r = o.get("r")
+			if want_k == or_(o.get("k"), str(i)) and r is Dictionary and jt(r.get("fight")):
+				_restore_legacy_story_modifier()
+				var qcfg := _event_battle_cfg(n, r)
+				qcfg["queuedFollowup"] = true
+				if q.get("seed") != null: qcfg["seed"] = float(q["seed"])
+				battleScreen(qcfg); return true
+	show_event(evf)
+	return true
+
+func _resume_pending_stop() -> void:
+	var n = findNode(RUN.get("curNode")) if RUN != null and RUN.get("curNode") != null else null
+	if n == null or jt(n.get("done")):
+		mapScreen(); return
+	n.erase("queuedPendingStop")
+	if _try_open_due_queued_event(n): return
+	_enter_node_stop(n)
 
 func _open_stop(n: Dictionary) -> void:
 	if n["type"] == "event": eventScreen(n)
@@ -2516,6 +2578,11 @@ func _resume_node() -> bool:
 		_advance_sector()
 		return true
 	if RUN.get("curNode") != n["id"]: return false
+	if n.get("queuedEv") is Dictionary and jt(n["queuedEv"].get("evId")):
+		if _resume_queued_event(n): return true
+	if jt(n.get("queuedPendingStop")):
+		_resume_pending_stop()
+		return true
 	if jt(n.get("nemCleared")):
 		if n["type"] != "event" or not jt(n.get("nemEvent")):
 			_open_stop(n)
@@ -2935,6 +3002,8 @@ func _queue_event(spec: Dictionary) -> void:
 	for existing in RUN["eventQueue"]:
 		if existing is Dictionary and existing.get("evId") == ev_id: return
 	var entry := {"evId": ev_id, "afterStops": maxi(1, int(or_(spec.get("afterStops"), 1)))}
+	if RUN.get("curNode") != null:
+		entry["lastNode"] = "%d:%s" % [int(or_(RUN.get("sector"), 1)), str(RUN["curNode"])]
 	if spec.get("state") is Dictionary and not (spec["state"] as Dictionary).is_empty():
 		entry["state"] = (spec["state"] as Dictionary).duplicate(true)
 	RUN["eventQueue"].append(entry)
@@ -2968,7 +3037,11 @@ func _pop_due_queued_event() -> Dictionary:
 func _cur_event_state() -> Dictionary:
 	if RUN == null or RUN.get("curNode") == null: return {}
 	var n = findNode(RUN["curNode"])
-	if n is Dictionary and n.get("evState") is Dictionary: return n["evState"]
+	if n is Dictionary:
+		if n.get("queuedEv") is Dictionary and n["queuedEv"].get("state") is Dictionary:
+			return n["queuedEv"]["state"]
+		if n.get("evState") is Dictionary:
+			return n["evState"]
 	return {}
 func _outcome_cost(r) -> float:
 	if not (r is Dictionary): return 0.0
@@ -4046,12 +4119,28 @@ func ACT_eventChoice(a: String) -> void:
 	var event = cur_event
 	cur_event = null
 	var r = o["r"]
+	var n = findNode(RUN["curNode"]) if RUN.get("curNode") != null else null
+	var is_queued := n != null and n.get("queuedEv") is Dictionary and str(n["queuedEv"].get("evId", "")) == str(event.get("id", ""))
 	if r is Dictionary and jt(r.get("fight")):
-		var n = findNode(RUN["curNode"])
+		if is_queued:
+			n["queuedEv"]["evFight"] = or_(o.get("k"), str(i))
+			saveRun()
+			var qcfg := _event_battle_cfg(n, r)
+			qcfg["queuedFollowup"] = true
+			if n["queuedEv"].get("seed") != null: qcfg["seed"] = float(n["queuedEv"]["seed"])
+			close_modal(); battleScreen(qcfg); return
 		if n != null: n["evFight"] = or_(o.get("k"), str(i))   # issue 1628
 		if n != null and jt(n.get("nemCleared")): saveRun()
 		close_modal(); battleScreen(_event_battle_cfg(n, r)); return
 	var lines = applyOutcome(r)
+	if is_queued:
+		n.erase("queuedEv")
+		n["queuedPendingStop"] = true
+		saveRun()
+		mapScreen()
+		var acts = []; A(acts, "closeModal")
+		show_modal("event_result", {"ev": event, "lines": lines, "resumeStop": true}, acts)
+		return
 	completeNode(); mapScreen()
 	var acts = []; A(acts, "closeModal")
 	show_modal("event_result", {"ev": event, "lines": lines}, acts)
@@ -4226,7 +4315,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	var node = findNode(cfg["node"]) if jt(cfg.get("node")) else null
 	ensurePatrons()
 	var rw
-	if node != null and jt(node.get("rw")): rw = node["rw"]
+	if node != null and not jt(cfg.get("queuedFollowup")) and jt(node.get("rw")): rw = node["rw"]
 	elif cfg["kind"] == "battle": rw = {"k": "boon", "p": pick(RUN["patrons"])}
 	else: rw = {"k": "boon", "p": pick(RUN["patrons"]), "min": 1}
 	var fl0 = RUN.get("flagUid"); ensureFlagship()
@@ -4261,6 +4350,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	var prizes = or_(summary.get("prizes"), []).filter(func(p): return p != null and HULLS.has(p.get("tpl")))
 	RUN["reward"] = {"kind": cfg["kind"], "node": cfg.get("node"), "rw": rw, "relics": W["relicChoice"], "wrecks": W["wrecks"], "prizes": prizes,
 		"stage": "prize" if prizes.size() > 0 else ("salvage" if W["wrecks"].size() > 0 else "victory"), "boonOffer": null, "modOffer": null}
+	if jt(cfg.get("queuedFollowup")): RUN["reward"]["queuedFollowup"] = true
 	var debrief := beat3Debrief()
 	if debrief != "": RUN["beat3DebriefSeen"] = true
 	RUN["reward"]["victory"] = {"summary": {"kills": summary["kills"], "rounds": summary["rounds"], "lost": summary["lost"], "xp": summary["xp"],
@@ -4271,9 +4361,13 @@ func rewardFlow(summary: Dictionary) -> void:
 	var confirmed: Array = summary.get("nem", []).filter(func(line): return line.begins_with("Weakness confirmed: "))
 	if summary.has("nemFound"): confirmed.append(summary["nemFound"])
 	if not confirmed.is_empty(): RUN["reward"]["victory"]["weaknessConfirmed"] = confirmed
-	# Bank the win before opening rewards, keeping a Nemesis-held service open until the fleet uses it.
+	# Bank the win before opening rewards, keeping a Nemesis-held service or queued follow-up's underlying stop open.
 	if node != null and jt(cfg.get("nemesis")) and _is(node, ["shipyard", "drydock", "field", "event"]):
 		node["nemCleared"] = true
+		saveRun()
+	elif node != null and jt(cfg.get("queuedFollowup")):
+		node.erase("queuedEv")
+		node["queuedPendingStop"] = true
 		saveRun()
 	else: completeNode()
 	if prizes.size() > 0: ACT_prizeStep()
@@ -4619,6 +4713,7 @@ func resumeReward() -> bool:
 	if R == null: return false
 	var rc = {"kind": R.get("kind")}
 	if R.get("node") != null: rc["node"] = R["node"]
+	if jt(R.get("queuedFollowup")): rc["queuedFollowup"] = true
 	W["rewardCfg"] = rc; W["rw"] = or_(R.get("rw"), {}); W["relicChoice"] = or_(R.get("relics"), []); W["wrecks"] = or_(R.get("wrecks"), [])
 	W["boonOffer"] = R.get("boonOffer"); W["modOffer"] = R.get("modOffer")
 	toast("Picking up your rewards where you left off.")
@@ -4637,6 +4732,10 @@ func afterBattle() -> void:
 	var cfg = W.get("rewardCfg") if W.get("rewardCfg") != null else {"kind": RUN["reward"].get("kind") if RUN.get("reward") != null else null}
 	RUN["reward"] = null
 	var stop = findNode(RUN.get("curNode")) if RUN.get("curNode") != null else null
+	if stop != null and jt(cfg.get("queuedFollowup")) and not jt(stop.get("done")):
+		saveRun()
+		_resume_pending_stop()
+		return
 	if stop != null and jt(stop.get("nemCleared")) and not jt(stop.get("done")) and not jt(stop.get("nemEvent")):
 		_open_stop(stop)
 		if stop["type"] == "shipyard": saveRun()
@@ -4709,7 +4808,7 @@ func teachingBattle(cfg: Dictionary) -> Dictionary:
 	var n := _teaching_battle_number(key)
 	if not seen.has(key): seen.append(key)
 	cfg = cfg.duplicate(); cfg["runBattle"] = n; cfg["teachingGate"] = true
-	if float(RUN["sector"]) != 1.0 or n > 2 or cfg.get("kind") == "boss": return cfg
+	if float(RUN["sector"]) != 1.0 or n > 2 or cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss": return cfg
 	cfg["teachingBattle"] = n; cfg["fac"] = "hegemony" if n == 1 else "corsair"
 	if n == 1 or n == 2: cfg.merge({"shape": "open", "arena": "strip", "dep": "line", "edgeFeature": true}, true)   # R366 (issue 1393): Battle 2 gets Battle 1's open strip; Corsairs and reinforcements stay
 	if n == 1: cfg["dep"] = "close_line"   # R436 (issue 1403): put shooting within reach in Battle 1
@@ -4729,24 +4828,28 @@ func battleScreen(cfg: Dictionary) -> void:
 			var sd = float((int(sn["seed"]) ^ 0x27d4eb2f) & 0xFFFFFFFF) if jt(cfg.get("eventRelic")) else float(sn["seed"])
 			cfg = cfg.duplicate(); cfg["seed"] = sd
 			rng.rnd_seed((int(sd) ^ 0x5bd1e995) & 0xFFFFFFFF)
+		elif cfg.get("seed") != null and jt(cfg.get("queuedFollowup")):
+			rng.rnd_seed((int(cfg["seed"]) ^ 0x5bd1e995) & 0xFFFFFFFF)
 	if RUN["fleet"].size() <= 1 and float(z0(RUN.get("reinf"))) < float(RUN["sector"]):
 		RUN["reinf"] = RUN["sector"]; var sh = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh)
 		var r_line: String = str({"chorus": "The spores stayed warm. They grew a fresh " + ship_bare(str(sh["name"])) + ".", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh["name"])) + " to reinforce you.", "corsair": "A straggling raider from the outer belt joins your pack: " + ship_with_article(str(sh["name"])) + ".", "ithar": "A distant picket answers your distress pulse: " + ship_with_article(str(sh["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh["name"])) + " to reinforce you."))
 		toast(r_line); tel("reinforced", {})
 	var nd = findNode(cfg["node"]) if jt(cfg.get("node")) else null
-	if nd != null and not jt(nd.get("enc")) and cfg["kind"] != "boss":
+	var is_qf := jt(cfg.get("queuedFollowup"))
+	var is_boss_grade: bool = cfg["kind"] == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	if nd != null and not is_qf and not jt(nd.get("enc")) and not is_boss_grade:
 		nd.merge(rollEncounter(nd["type"], nd["col"]), true)
 		if not jt(nd.get("map")) and RUN.get("map") != null and jt(RUN["map"].get("region")): nd["map"] = regionMap(RUN["map"]["region"], nd["col"], 7)
 		fitEncounter(nd)
 	var ro
-	if cfg["kind"] == "boss": ro = {"enc": nd["enc"], "shape": nd.get("shape")} if (nd != null and jt(nd.get("enc"))) else bossEncounter()
-	elif nd != null and jt(nd.get("enc")): ro = {"enc": nd["enc"], "shape": nd.get("shape")}
+	if is_boss_grade: ro = {"enc": nd["enc"], "shape": nd.get("shape")} if (nd != null and not is_qf and cfg["kind"] == "boss" and jt(nd.get("enc"))) else bossEncounter()
+	elif nd != null and not is_qf and jt(nd.get("enc")): ro = {"enc": nd["enc"], "shape": nd.get("shape")}
 	else: ro = rollEncounter(cfg["kind"], or_(cfg.get("col"), 1))
 	var mp = nd.get("map") if nd != null else null
 	if not jt(mp) and RUN.get("map") != null and jt(RUN["map"].get("region")): mp = regionMap(RUN["map"]["region"], 6 if cfg["kind"] == "boss" else (nd["col"] if nd != null else 3), 7)
-	if not jt(mp): mp = FAC_MAP[cfg["fac"]][0] if (cfg["kind"] == "boss" and FAC_MAP.has(cfg["fac"])) else "random"
-	var c = {"map": mp, "dep": "line" if cfg["kind"] == "boss" else pick(["line", "line", "flank"]), "obj": ro["enc"], "shape": ro.get("shape"),
-		"arch": nd.get("arch") if (cfg["kind"] != "boss" and nd != null) else null, "mod": nd.get("mod") if (cfg["kind"] != "boss" and nd != null) else null,
+	if not jt(mp): mp = FAC_MAP[cfg["fac"]][0] if (is_boss_grade and FAC_MAP.has(cfg["fac"])) else "random"
+	var c = {"map": mp, "dep": "line" if is_boss_grade else pick(["line", "line", "flank"]), "obj": ro["enc"], "shape": ro.get("shape"),
+		"arch": nd.get("arch") if (not is_boss_grade and not is_qf and nd != null) else null, "mod": nd.get("mod") if (not is_boss_grade and not is_qf and nd != null) else null,
 		"noStar": float(RUN["sector"]) == 1.0}   # R1: no dead star in sector 1
 	c.merge(cfg, true)
 	c = teachingBattle(c)
@@ -5003,7 +5106,8 @@ func stub_start(cfg: Dictionary) -> void:
 	var F = FACTIONS[cfg["fac"]] if FACTIONS.has(cfg.get("fac")) else FACTIONS["hegemony"]
 	var ros = F["roster"].filter(func(h): return HULLS.has(h) and not jt(HULLS[h].get("boss")))
 	var list = []
-	if cfg["kind"] == "boss" and jt(F.get("boss")) and HULLS.has(F["boss"]): list.append(F["boss"])
+	var boss_grade: bool = cfg["kind"] == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	if boss_grade and jt(F.get("boss")) and HULLS.has(F["boss"]): list.append(F["boss"])
 	var ne = 2 + int(RUN["sector"]) + (1 if cfg["kind"] == "elite" else 0)
 	var bmult := float(cfg.get("budgetMult", 1.0))
 	if bmult > 1.1: ne += 1
