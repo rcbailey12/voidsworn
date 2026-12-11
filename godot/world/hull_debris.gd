@@ -78,4 +78,19 @@ static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
 	return chunks
 
 static func build_mesh(chunk: Dictionary) -> ArrayMesh:
-	return DEATH._piece_mesh(chunk, true)
+	# Old field wrecks share the combat cut geometry. Only change the new
+	# materials on these chunks, never the source ship or a live death effect.
+	var faction := String(chunk.get("faction", ""))
+	chunk["organic"] = faction == "chorus"
+	chunk["cap_kind"] = DEATH.CAP_FLESH if faction == "chorus" else (DEATH.CAP_GLASS if faction == "ithar" else DEATH.CAP_METAL)
+	var mesh := DEATH._piece_mesh(chunk, true)
+	for si in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(si) as ShaderMaterial
+		if mat == null:
+			continue
+		if mat == chunk.get("cap_mat"):
+			mat.set_shader_parameter("heat", 0.0)
+			mat.set_shader_parameter("interior_light", Vector3.ZERO)
+		elif mat.has_meta("fx_hull_source"):
+			mat.set_shader_parameter("interior_light", Vector3.ZERO)
+	return mesh

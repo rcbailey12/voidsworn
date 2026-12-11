@@ -25,19 +25,19 @@
           "frame": "ZONES.siron2",
           "trim": "ZONES.sbronze + CONCEPT.bronze",
           "edge": "ZONES.sworn + CONCEPT.wear",
-          "glow": "SPIRE_MID + SPIRE_HOT"
+          "socket": "ZONES.siron2 (unpowered)"
         },
-        "triangles": 212,
-        "vertices": 122,
+        "triangles": 262,
+        "vertices": 147,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 359492,
+        "bytes": 453400,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 252
+        "raw_orm_blue_max": 242
       },
       {
         "name": "rib_frame",
@@ -55,7 +55,7 @@
           "frame": "ZONES.siron2",
           "trim": "ZONES.sbronze + CONCEPT.bronze",
           "edge": "ZONES.sworn + CONCEPT.wear",
-          "glow": "SPIRE_MID + SPIRE_HOT"
+          "socket": "ZONES.siron2 (unpowered)"
         },
         "triangles": 446,
         "vertices": 299,
@@ -63,11 +63,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 506344,
-        "png_images": 16,
+        "bytes": 575436,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 252
+        "raw_orm_blue_max": 242
       },
       {
         "name": "conduit_module",
@@ -87,7 +87,7 @@
           "frame": "ZONES.siron2",
           "trim": "ZONES.sbronze + CONCEPT.bronze",
           "edge": "ZONES.sworn + CONCEPT.wear",
-          "glow": "SPIRE_MID + SPIRE_HOT"
+          "socket": "ZONES.siron2 (unpowered)"
         },
         "triangles": 592,
         "vertices": 386,
@@ -95,11 +95,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.97,
-        "bytes": 524172,
-        "png_images": 16,
+        "bytes": 577988,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 252
+        "raw_orm_blue_max": 242
       }
     ],
     "hegemony": [
@@ -120,19 +120,19 @@
           "frame": "ZONES.hgrey2 + CONCEPT.hull_shade",
           "trim": "ZONES.htrim + CONCEPT.trim + CAP",
           "edge": "ZONES.hmetal + CAP",
-          "glow": "IMPLANT"
+          "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
-        "triangles": 244,
-        "vertices": 150,
+        "triangles": 284,
+        "vertices": 170,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 366492,
-        "png_images": 16,
+        "bytes": 444520,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 249
+        "raw_orm_blue_max": 239
       },
       {
         "name": "rib_frame",
@@ -150,7 +150,7 @@
           "frame": "ZONES.hgrey2 + CONCEPT.hull_shade",
           "trim": "ZONES.htrim + CONCEPT.trim + CAP",
           "edge": "ZONES.hmetal + CAP",
-          "glow": "IMPLANT"
+          "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
         "triangles": 302,
         "vertices": 183,
@@ -158,11 +158,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 260764,
+        "bytes": 391100,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 249
+        "raw_orm_blue_max": 239
       },
       {
         "name": "conduit_module",
@@ -180,7 +180,7 @@
           "frame": "ZONES.hgrey2 + CONCEPT.hull_shade",
           "trim": "ZONES.htrim + CONCEPT.trim + CAP",
           "edge": "ZONES.hmetal + CAP",
-          "glow": "IMPLANT"
+          "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
         "triangles": 582,
         "vertices": 347,
@@ -188,11 +188,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.9792,
-        "bytes": 397456,
-        "png_images": 16,
+        "bytes": 468840,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 249
+        "raw_orm_blue_max": 239
       }
     ],
     "corsair": [
@@ -214,19 +214,19 @@
           "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
           "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
           "edge": "CONCEPT.bare + CONCEPT.scrape",
-          "glow": "SLITS.tints.slit_a + SLITS.tints.slit_b"
+          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
         },
-        "triangles": 212,
-        "vertices": 126,
+        "triangles": 282,
+        "vertices": 161,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 623412,
-        "png_images": 16,
+        "bytes": 657108,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 235
+        "raw_orm_blue_max": 227
       },
       {
         "name": "rib_frame",
@@ -246,7 +246,7 @@
           "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
           "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
           "edge": "CONCEPT.bare + CONCEPT.scrape",
-          "glow": "SLITS.tints.slit_a + SLITS.tints.slit_b"
+          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
         },
         "triangles": 324,
         "vertices": 204,
@@ -254,11 +254,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 483468,
+        "bytes": 552068,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 235
+        "raw_orm_blue_max": 227
       },
       {
         "name": "conduit_module",
@@ -279,7 +279,7 @@
           "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
           "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
           "edge": "CONCEPT.bare + CONCEPT.scrape",
-          "glow": "SLITS.tints.slit_a + SLITS.tints.slit_b"
+          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
         },
         "triangles": 584,
         "vertices": 362,
@@ -287,11 +287,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 660392,
-        "png_images": 16,
+        "bytes": 682128,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 235
+        "raw_orm_blue_max": 227
       }
     ],
     "ithar": [
@@ -312,7 +312,7 @@
           "frame": "LOOK.pearl + CONCEPT.pearl",
           "trim": "TONES.amber/blue/green/violet + PANEL",
           "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
-          "glow": "LIGHT + GLOW.gw_drive"
+          "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
         "triangles": 354,
         "vertices": 183,
@@ -320,8 +320,8 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 476384,
-        "png_images": 13,
+        "bytes": 452960,
+        "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 0.0,
         "raw_orm_blue_max": 0
@@ -343,7 +343,7 @@
           "frame": "LOOK.pearl + CONCEPT.pearl",
           "trim": "TONES.amber/blue/green/violet + PANEL",
           "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
-          "glow": "LIGHT + GLOW.gw_drive"
+          "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
         "triangles": 308,
         "vertices": 162,
@@ -351,8 +351,8 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 557460,
-        "png_images": 16,
+        "bytes": 553864,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,
         "raw_orm_blue_max": 0
@@ -374,7 +374,7 @@
           "frame": "LOOK.pearl + CONCEPT.pearl",
           "trim": "TONES.amber/blue/green/violet + PANEL",
           "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
-          "glow": "LIGHT + GLOW.gw_drive"
+          "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
         "triangles": 188,
         "vertices": 100,
@@ -382,8 +382,8 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 459856,
-        "png_images": 13,
+        "bytes": 436432,
+        "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 0.0,
         "raw_orm_blue_max": 0
@@ -406,15 +406,15 @@
           "frame": "ZONES.shade + ZONES.violet",
           "trim": "ZONES.gunv + CONCEPT.lilac + CONCEPT.bare",
           "edge": "CONCEPT.bare + CONCEPT.lilac",
-          "glow": "GATEHOUSE_FINISH.corona + GLOW.ecore"
+          "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
-        "triangles": 392,
-        "vertices": 220,
+        "triangles": 422,
+        "vertices": 235,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 463472,
+        "bytes": 461396,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
@@ -436,16 +436,16 @@
           "frame": "ZONES.shade + ZONES.violet",
           "trim": "ZONES.gunv + CONCEPT.lilac + CONCEPT.bare",
           "edge": "CONCEPT.bare + CONCEPT.lilac",
-          "glow": "GATEHOUSE_FINISH.corona + GLOW.ecore"
+          "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
         "triangles": 582,
         "vertices": 331,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
-        "radius": 0.9803,
-        "bytes": 543192,
-        "png_images": 13,
+        "radius": 0.98,
+        "bytes": 474388,
+        "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
         "raw_orm_blue_max": 235
@@ -467,7 +467,7 @@
           "frame": "ZONES.shade + ZONES.violet",
           "trim": "ZONES.gunv + CONCEPT.lilac + CONCEPT.bare",
           "edge": "CONCEPT.bare + CONCEPT.lilac",
-          "glow": "GATEHOUSE_FINISH.corona + GLOW.ecore"
+          "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
         "triangles": 398,
         "vertices": 245,
@@ -475,8 +475,8 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 618488,
-        "png_images": 16,
+        "bytes": 535204,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
         "raw_orm_blue_max": 235
@@ -499,8 +499,8 @@
           "armor": "ZONES.carapace + ZONES.chitin",
           "frame": "ZONES.hide + ZONES.flesh",
           "trim": "ZONES.bone",
-          "edge": "ZONES.scar + ZONES.carapace",
-          "glow": "ZONES.amber + GLOW.bilewet + RECESS_AMBER"
+          "edge": "ZONES.scar + ZONES.bone",
+          "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
         "triangles": 598,
         "vertices": 337,
@@ -508,7 +508,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.9911,
-        "bytes": 425144,
+        "bytes": 431276,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 0.0,
@@ -529,16 +529,16 @@
           "armor": "ZONES.carapace + ZONES.chitin",
           "frame": "ZONES.hide + ZONES.flesh",
           "trim": "ZONES.bone",
-          "edge": "ZONES.scar + ZONES.carapace",
-          "glow": "ZONES.amber + GLOW.bilewet + RECESS_AMBER"
+          "edge": "ZONES.scar + ZONES.bone",
+          "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
         "triangles": 588,
         "vertices": 328,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
-        "radius": 0.9775,
-        "bytes": 315792,
+        "radius": 0.9771,
+        "bytes": 318584,
         "png_images": 9,
         "materials": 3,
         "max_metallic_factor": 0.0,
@@ -560,8 +560,8 @@
           "armor": "ZONES.carapace + ZONES.chitin",
           "frame": "ZONES.hide + ZONES.flesh",
           "trim": "ZONES.bone",
-          "edge": "ZONES.scar + ZONES.carapace",
-          "glow": "ZONES.amber + GLOW.bilewet + RECESS_AMBER"
+          "edge": "ZONES.scar + ZONES.bone",
+          "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
         "triangles": 584,
         "vertices": 309,
@@ -569,8 +569,8 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 576776,
-        "png_images": 16,
+        "bytes": 543992,
+        "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,
         "raw_orm_blue_max": 0

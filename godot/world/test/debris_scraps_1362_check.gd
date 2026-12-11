@@ -5,7 +5,7 @@ extends SceneTree
 #     faction_scraps.json, watertight <= 600 tri geometry, and GLB v2 + lossless PNG binary audit.
 #   - Independent metallicFactor == 0.0 AND raw ORM blue channel == 0 (no masking product) on every
 #     Chorus and Glasswright material slot (binary PNG AND loaded Godot textures), zero matte-black soot,
-#     and strict per-texel violet-only check on every Eclipse albedo and emission texture (R372).
+#     and strict per-texel violet-only check on every Eclipse albedo (R372). No emission in exports, loaded surfaces or scatter shaders.
 #   - Unified faction resolver (LIVING.resolve_debris_factions) across world.gd, world_living.gd,
 #     blocker_visuals.gd, and board.gd; sky opts["fac"] never hijacks participating battle ship factions;
 #     real multi-hex void hole builds and real board.add_wreck() calls spawn faction-matched scraps.
@@ -139,25 +139,14 @@ func _check_eclipse_per_texel_albedo(img: Image) -> String:
 	return ""
 
 
-func _check_eclipse_per_texel_emission(img: Image) -> String:
-	if img == null or img.is_empty():
-		return "missing emission image"
-	if img.is_compressed():
-		img.decompress()
-	var w := img.get_width()
-	var h := img.get_height()
-	var lit_count := 0
-	for y in h:
-		for x in w:
+func _cold_albedo(img: Image) -> bool:
+	# Also catch painted lava. Allow oxidised bronze, pale bone and muted rust.
+	for y in img.get_height():
+		for x in img.get_width():
 			var c := img.get_pixel(x, y)
-			var mx := maxi(c.r8, maxi(c.g8, c.b8))
-			if mx > 8:
-				lit_count += 1
-				if c.b8 <= c.r8 or float(c.b8) <= float(c.g8) * 1.35:
-					return "emission texel (%d,%d) RGB8=(%d,%d,%d) violates violet-only" % [x, y, c.r8, c.g8, c.b8]
-	if lit_count == 0:
-		return "emission texture has zero lit violet texels"
-	return ""
+			if c.r8 >= 200 and c.g8 < c.r8 * 0.75 and c.b8 < c.r8 * 0.40:
+				return false
+	return true
 
 
 func _vec3i_lt(a: Vector3i, b: Vector3i) -> bool:
@@ -301,20 +290,21 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 				return {"ok": false, "why": "%s %s metallicFactor=%.4f (expected 0.0)" % [fac, mname, mf]}
 			if raw_b != 0:
 				return {"ok": false, "why": "%s %s raw ORM blue max=%d (expected 0)" % [fac, mname, raw_b]}
+		if mat.has("emissiveTexture") or mat.get("extensions", {}).has("KHR_materials_emissive_strength") \
+				or mat.get("emissiveFactor", []).any(func(v): return float(v) != 0.0):
+			return {"ok": false, "why": "%s emits light" % mname}
+		var bc_ref: Dictionary = pbr.get("baseColorTexture", {})
+		var bc_idx := int(bc_ref.get("index", -1))
+		if bc_idx < 0 or bc_idx >= textures.size():
+			return {"ok": false, "why": "%s missing albedo" % mname}
+		var bc_src := int(textures[bc_idx].get("source", -1))
+		if bc_src < 0 or bc_src >= img_decoded.size() or not _cold_albedo(img_decoded[bc_src]):
+			return {"ok": false, "why": "%s invalid or bright orange albedo" % mname}
 		if fac == "deathless":
-			var bc_ref = pbr.get("baseColorTexture")
-			if bc_ref is Dictionary and bc_ref.has("index"):
-				var bc_src := int((textures[int(bc_ref["index"])] as Dictionary).get("source", -1))
-				var why_bc := _check_eclipse_per_texel_albedo(img_decoded[bc_src])
-				if why_bc != "":
-					return {"ok": false, "why": "%s: %s" % [mname, why_bc]}
-			var em_ref = mat.get("emissiveTexture")
-			if em_ref is Dictionary and em_ref.has("index"):
-				var em_src := int((textures[int(em_ref["index"])] as Dictionary).get("source", -1))
-				var why_em := _check_eclipse_per_texel_emission(img_decoded[em_src])
-				if why_em != "":
-					return {"ok": false, "why": "%s: %s" % [mname, why_em]}
-		for ref in [mat.get("normalTexture"), orm_ref, mat.get("occlusionTexture"), mat.get("emissiveTexture")]:
+			var why_bc := _check_eclipse_per_texel_albedo(img_decoded[bc_src])
+			if why_bc != "":
+				return {"ok": false, "why": "%s: %s" % [mname, why_bc]}
+		for ref in [mat.get("normalTexture"), orm_ref, mat.get("occlusionTexture"), bc_ref]:
 			if ref is Dictionary and ref.has("index"):
 				var src := int((textures[int(ref["index"])] as Dictionary).get("source", -1))
 				if src < 0 or src >= images.size():
@@ -326,7 +316,29 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 	}
 
 
+func _check_hull_chunks() -> void:
+	# One scatter slot per hex can be replaced by a weathered cut from a live ship.
+	var source := StandardMaterial3D.new()
+	source.emission_enabled = true
+	source.emission_energy_multiplier = 3.0
+	var arrays := BoxMesh.new().get_mesh_arrays()
+	for fac in LIVING.FACTION_SCRAP_FACTIONS:
+		var chunk := {"faction": fac, "surfs": [{"mat": source, "arrays": arrays}], "cap": arrays}
+		var mesh := LIVING.HD.build_mesh(chunk)
+		var skin := mesh.surface_get_material(0) as ShaderMaterial
+		var cap := mesh.surface_get_material(1) as ShaderMaterial
+		var kind := LIVING.DEATH.CAP_FLESH if fac == "chorus" else (LIVING.DEATH.CAP_GLASS if fac == "ithar" else LIVING.DEATH.CAP_METAL)
+		_check(skin.get_shader_parameter("fx_power") == 0.0 and skin.get_shader_parameter("interior_light") == Vector3.ZERO
+			and cap.get_shader_parameter("heat") == 0.0 and cap.get_shader_parameter("interior_light") == Vector3.ZERO
+			and cap.get_shader_parameter("cap_kind") == kind, "%s hull insert has a cold skin and faction cut face" % fac)
+	_check(source.emission_enabled and source.emission_energy_multiplier == 3.0, "live hull stays powered")
+
+
 func _check_assets_and_materials() -> void:
+	_check(not BV.wreck_material().shader.code.contains("EMISSION"), "fallback wreck shader has no emission")
+	var lava := Image.create_empty(2, 2, false, Image.FORMAT_RGB8)
+	lava.set_pixel(1, 1, Color(1.0, 0.34, 0.02))
+	_check(not _cold_albedo(lava), "a single painted lava texel fails the albedo check")
 	# Self-test: prove welded cross-surface topology audit catches open + >2-face non-manifold edges.
 	var probe := ArrayMesh.new()
 	var s0 := []
@@ -419,19 +431,9 @@ func _check_assets_and_materials() -> void:
 					var alb_img := mat.albedo_texture.get_image() if mat.albedo_texture != null else null
 					var why_a := _check_eclipse_per_texel_albedo(alb_img)
 					_check(why_a == "", "%s surface %d albedo strictly violet-only per texel (%s)" % [label, si, "ok" if why_a == "" else why_a])
-					if mat.emission_enabled:
-						var em_img := mat.emission_texture.get_image() if mat.emission_texture != null else null
-						var why_e := _check_eclipse_per_texel_emission(em_img)
-						_check(why_e == "", "%s surface %d emission strictly violet-only per texel (%s)" % [label, si, "ok" if why_e == "" else why_e])
-				elif fac == "voidsworn" and mat.emission_enabled:
-					var em := _image_mean_rgb(mat.emission_texture) if mat.emission_texture != null else Vector3(mat.emission.r, mat.emission.g, mat.emission.b)
-					_check(em.x > em.z * 2.0, "%s surface %d ember emission has no blue light (mean=%s)" % [label, si, str(em)])
-				elif fac == "hegemony" and mat.emission_enabled:
-					var em := _image_mean_rgb(mat.emission_texture) if mat.emission_texture != null else Vector3(mat.emission.r, mat.emission.g, mat.emission.b)
-					_check(em.z > em.x * 1.2, "%s surface %d conduit emission stays cool blue (mean=%s)" % [label, si, str(em)])
-				elif fac == "corsair" and mat.emission_enabled:
-					var em := _image_mean_rgb(mat.emission_texture) if mat.emission_texture != null else Vector3(mat.emission.r, mat.emission.g, mat.emission.b)
-					_check(em.x > em.y * 1.5 and em.x > em.z * 2.0, "%s surface %d emission stays dirty red (mean=%s)" % [label, si, str(em)])
+				var energy := mat.emission_energy_multiplier if mat.emission_enabled else 0.0
+				_check(energy == 0.0 and mat.emission_texture == null,
+					"%s surface %d has zero emission energy and no emission map" % [label, si])
 	_check(non_metal_slots >= 20, "audited all %d Chorus + Glasswright material slots independently (metallicFactor=0 and raw ORM blue=0)" % non_metal_slots)
 
 
@@ -525,7 +527,8 @@ func _check_faction_matching_and_resolver() -> void:
 							gpu_pbr_ok = false
 						for si in sc_mesh.get_surface_count():
 							var sm := sc_mesh.surface_get_material(si) as ShaderMaterial
-							if sm == null or sm.get_shader_parameter("use_pbr_maps") != true \
+							if sm == null or sm.shader == null or sm.shader.code.contains("EMISSION") \
+									or sm.get_shader_parameter("use_pbr_maps") != true \
 									or sm.get_shader_parameter("pbr_has_albedo") != true \
 									or sm.get_shader_parameter("pbr_has_orm") != true \
 									or sm.get_shader_parameter("pbr_has_normal") != true \
@@ -569,6 +572,10 @@ func _check_faction_matching_and_resolver() -> void:
 					clear_ok = false
 			_check(not scrap_nodes.is_empty() and legacy_nodes.is_empty(),
 				"%s vs %s spawns authored WreckScrap batches only (scraps=%d, legacy=%d, total_instances=%d)" % [p_fac, e_fac, scrap_nodes.size(), legacy_nodes.size(), total_instances])
+			# Max quality places 9 to 13 small scraps and 3 to 6 larger ones per hex.
+			_check(living._wreck_slots.size() == debris_hexes.size()
+				and total_instances >= 12 * debris_hexes.size() and total_instances <= 19 * debris_hexes.size(),
+				"%s vs %s keeps the scatter density across %d hexes (%d pieces)" % [p_fac, e_fac, debris_hexes.size(), total_instances])
 			var only_expected := true
 			for wf in seen_factions.keys():
 				if not expected.has(wf):
@@ -771,6 +778,7 @@ func _check_zero_cpu_tumble_and_leaks() -> void:
 func _run() -> void:
 	OS.add_logger(_err_log)
 	_check_assets_and_materials()
+	_check_hull_chunks()
 	await _check_faction_matching_and_resolver()
 	await _check_zero_cpu_tumble_and_leaks()
 	OS.remove_logger(_err_log)

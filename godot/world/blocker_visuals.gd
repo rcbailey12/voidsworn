@@ -410,6 +410,8 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 			var painted := mat.duplicate() as ShaderMaterial
 			painted.set_shader_parameter("use_faction_paint", true)
 			painted.set_shader_parameter("faction_paint", FRAGMENTS.fallback_paint(faction))
+			if faction in ["chorus", "ithar"]:
+				painted.set_shader_parameter("fallback_metallic", 0.0)
 			_faction_wreck_mats[faction] = painted
 		mat = _faction_wreck_mats[faction]
 	var n := Node3D.new()
