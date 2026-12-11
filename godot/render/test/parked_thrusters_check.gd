@@ -29,6 +29,9 @@ class MapProbe extends MAP:
 var failures := 0
 
 func _init() -> void:
+	# Issue 3157: idle motion defaults on now; its puff counts are for the parked thrusters alone, not the idle trim jets, so this check runs with it off
+	# (idle_motion_check covers the motion and its jets).
+	OS.set_environment("VS_IDLE_MOTION", "0")
 	GUARD.arm(self, "parked_thrusters_check")
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 

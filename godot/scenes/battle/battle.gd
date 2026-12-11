@@ -3787,6 +3787,8 @@ func _flight_half(sv: ShipView, bank_degrees: float, scale := 1.0) -> Vector3:
 		return half
 	var bank_sin := sin(deg_to_rad(bank_degrees))
 	var nod_sin := sin(deg_to_rad(1.2 if not reduce_motion else 0.0))
+	# issue 3157: the idle sway's reach past the rest box (zero unless VS_IDLE_MOTION is on)
+	half += sv.idle_reach() * scale
 	return half + Vector3(0.16 + (half.y + half.z * bank_sin) * nod_sin,
 		0.25 + half.x * nod_sin + half.z * bank_sin, 0.16 + half.y * bank_sin)
 

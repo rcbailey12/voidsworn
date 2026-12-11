@@ -10,6 +10,7 @@ extends SceneTree
 # The flag is read when a ship is added, so this script flips VS_IDLE_MOTION between rounds. Output stays outside the checkout.
 const FX := preload("res://fx/fx.gd")
 const SV := preload("res://render/ship_view.gd")
+const HT := preload("res://render/hull_table.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const PP := preload("res://tools/picture_provenance.gd")
@@ -27,15 +28,32 @@ func _init() -> void:
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 
+func _next_frame() -> void:
+	if DisplayServer.get_name() == "headless":
+		await process_frame
+	else:
+		await RenderingServer.frame_post_draw
+
+
+static func _has_a4_hull(fac: String, cls: String) -> bool:
+	var code := HT.code_for(fac, cls)
+	return not code.is_empty() and SV.manifest().get("ships", {}).has(code)
+
+
 func _run() -> void:
 	out = OS.get_environment("IDLE_OUT")
 	if out == "":
 		push_error("Set IDLE_OUT to a scratch folder")
 		quit(1)
 		return
+	var custom_manifest := OS.get_environment("IDLE_MANIFEST")
+	if not custom_manifest.is_empty():
+		SV.manifest_path = custom_manifest
+		SV._manifest = null
 	DirAccess.make_dir_recursive_absolute(out)
 	seed(1685)
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	vp = SubViewport.new()
 	var sheets := OS.get_environment("IDLE_MODE") == "sheets"
 	vp.size = Vector2i(640, 360) if sheets else Vector2i(3840, 2160)
@@ -65,26 +83,32 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 1685})
-	if sheets:
-		await _sheets()
-	else:
-		await _fleet()
+	var ok: bool = (await _sheets()) if sheets else (await _fleet())
 	OS.set_environment("VS_IDLE_MOTION", "")
 	fx.release()
 	world.queue_free()
 	await process_frame
 	SV.clear_static()
 	FX.clear_static()
+	if not ok:
+		quit(1 if PG.count > 0 else 2)
+		return
 	PG.finish(0)
 
 
-func _ship(sid: String, fac: String, cls: String, size: float, pos: Vector3):
+# strict: a missing real hull ends the probe at once (exit 2). Not strict: return null so the fleet can try another class.
+func _ship(sid: String, fac: String, cls: String, size: float, pos: Vector3, strict := true):
 	var sv := SV.new()
 	world.add_child(sv)
 	sv.setup({"id": sid, "fac": fac, "cls": cls, "facing": 0}, pos)
 	if not sv.a4:
-		push_error("Real A4 hull missing: " + sid)
-		quit(2)
+		world.remove_child(sv)
+		sv.free()
+		if strict:
+			push_error("Real A4 hull missing: " + sid)
+		return null
+	sv.fx_engines = true
+	sv.set_fallback_drive(0.0)
 	fx.add_ship(sid, sv, {"faction": fac, "cls": cls, "size": size, "meshes": sv.meshes, "shielded": false})
 	fx._later.clear()
 	return fx.ship(sid)
@@ -99,14 +123,35 @@ func _clear(ships: Array) -> void:
 func _round(on: bool, tag: String) -> Dictionary:
 	OS.set_environment("VS_IDLE_MOTION", "1" if on else "0")
 	var ships: Array = []
+	var stand_ins: Array = []   # FRAMES3157 Dec 8: some factions have no Carrier (e.g. hegemony/deathless); pick their next real class
 	for i in 20:
 		var fac: String = FACS[i % FACS.size()]
 		var cls := "Frigate" if i < 10 else ("Cruiser" if i < 16 else "Carrier")
-		ships.append(_ship("%s_%d" % [tag, i], fac, cls, 0.55 if i < 10 else (0.8 if i < 16 else 1.0), Vector3((i % 5 - 2) * 29, 0, (i / 5 - 1.5) * 24)))
+		var sid := "%s_%d" % [tag, i]
+		var pos := Vector3((i % 5 - 2) * 29, 0, (i / 5 - 1.5) * 24)
+		var cands := [cls, "Battleship", "Tomb-ark", "Cruiser", "Frigate"] if cls == "Carrier" else [cls, "Cruiser", "Frigate"]
+		var s = null
+		for c in cands:
+			# Check manifest before calling ShipView.setup so absent classes (hegemony|Carrier, deathless|Carrier)
+			# never log placeholder errors or poison PlaceholderGuard.
+			if not _has_a4_hull(fac, c):
+				continue
+			s = _ship(sid, fac, c, 0.55 if i < 10 else (0.8 if i < 16 else 1.0), pos, false)
+			if s != null:
+				if c != cls:
+					stand_ins.append("%s %s -> %s" % [fac, cls, c])
+				break
+		if s == null:
+			push_error("Real A4 hull missing for %s %s and every stand-in class" % [fac, cls])
+			_clear(ships)
+			return {}
+		ships.append(s)
+	if not stand_ins.is_empty():
+		print("IDLE_FLEET %s stand-ins: %s" % [tag, ", ".join(PackedStringArray(stand_ins))])
 	cam.look_at_from_position(Vector3(0, 115, 125), Vector3.ZERO)
 	for i in 90:
 		fx.step(1.0 / 60.0)
-		await RenderingServer.frame_post_draw
+		await _next_frame()
 	fx.prof_take()
 	var times: Array = []
 	var cpu: Array = []
@@ -115,7 +160,7 @@ func _round(on: bool, tag: String) -> Dictionary:
 		var t := Time.get_ticks_usec()
 		fx.step(1.0 / 60.0)
 		cpu.append((Time.get_ticks_usec() - t) / 1000.0)
-		await RenderingServer.frame_post_draw
+		await _next_frame()
 		var stamp := Time.get_ticks_usec()
 		times.append((stamp - prev) / 1000.0)
 		prev = stamp
@@ -125,43 +170,54 @@ func _round(on: bool, tag: String) -> Dictionary:
 	times.sort()
 	cpu.sort()
 	var built := 0
+	var swaying := 0
 	var sprites := 0
 	for s in ships:
+		if is_instance_valid(s.root) and s.root.get("idle_sway") == true:
+			swaying += 1
 		if not s._idle.is_empty():
 			built += 1
 			sprites += (s._idle["rows"] as Array).size()
 	var row := {"idle": on, "avg_ms": total / times.size(), "p99_ms": times[237], "fx_cpu_p99_ms": cpu[237],
-		"ships_with_motion": built, "sprites": sprites, "prof": fx.prof_take()}
+		"ships_with_motion": built, "ships_with_sway": swaying, "sprites": sprites, "stand_ins": stand_ins, "prof": fx.prof_take()}
 	print("IDLE_FLEET %s %s" % [tag, JSON.stringify(row)])
 	if PG.stop_if_any():
-		return row
+		_clear(ships)
+		return {}
 	for i in 4:
-		await RenderingServer.frame_post_draw
-	load("res://tools/picture_provenance.gd").save_png(vp.get_texture().get_image(), out.path_join("fleet_%s.png" % tag), PP.capture_stage())
+		await _next_frame()
+	if DisplayServer.get_name() != "headless":
+		load("res://tools/picture_provenance.gd").save_png(vp.get_texture().get_image(), out.path_join("fleet_%s.png" % tag), PP.capture_stage())
 	_clear(ships)
 	await process_frame
 	return row
 
 
-func _fleet() -> void:
+func _fleet() -> bool:
 	var rounds: Array = []
 	for r in [[false, "off1"], [true, "on1"], [false, "off2"], [true, "on2"]]:
-		rounds.append(await _round(r[0], r[1]))
+		var row: Dictionary = await _round(r[0], r[1])
+		if row.is_empty():
+			return false
+		rounds.append(row)
 	var off_avg := (float(rounds[0]["avg_ms"]) + float(rounds[2]["avg_ms"])) / 2.0
 	var on_avg := (float(rounds[1]["avg_ms"]) + float(rounds[3]["avg_ms"])) / 2.0
 	var res := {"rounds": rounds, "off_avg_ms": off_avg, "on_avg_ms": on_avg, "cost_ms": on_avg - off_avg,
 		"renderer": RenderingServer.get_current_rendering_method(), "adapter": RenderingServer.get_video_adapter_name()}
 	print("IDLE_COST on-off = %.4f ms per frame (off %.3f, on %.3f)" % [on_avg - off_avg, off_avg, on_avg])
 	FileAccess.open(out.path_join("fleet.json"), FileAccess.WRITE).store_string(JSON.stringify(res, "\t"))
+	return true
 
 
-func _sheets() -> void:
+func _sheets() -> bool:
 	OS.set_environment("VS_IDLE_MOTION", "1")
 	var only := OS.get_environment("IDLE_FACTIONS")
 	for fac in FACS:
 		if only != "" and not fac in only.split(","):
 			continue
 		var s = _ship("sheet_" + fac, fac, "Cruiser", 0.8, Vector3.ZERO)
+		if s == null:
+			return false
 		var m: Dictionary = IDLE.motion_of(fac)
 		var label := Label.new()
 		label.text = "%s: %s (%s)" % [SHOW[fac], m["label"], m["name"]]
@@ -177,16 +233,22 @@ func _sheets() -> void:
 			# four frames a second apart: the first at the start of the motion, so the sheet shows it swelling and fading
 			label.text = "%s: %s (%s)  t = %d s" % [SHOW[fac], m["label"], m["name"], k]
 			for i in 4:
-				await RenderingServer.frame_post_draw
-			var img: Image = vp.get_texture().get_image()
-			img.convert(Image.FORMAT_RGBA8)
-			sheet.blit_rect(img, Rect2i(0, 0, 640, 360), Vector2i((k % 2) * 640, (k / 2) * 360))
+				await _next_frame()
+			if DisplayServer.get_name() != "headless":
+				var img: Image = vp.get_texture().get_image()
+				img.convert(Image.FORMAT_RGBA8)
+				sheet.blit_rect(img, Rect2i(0, 0, 640, 360), Vector2i((k % 2) * 640, (k / 2) * 360))
 			fx.step(1.0)
 		if PG.stop_if_any():
-			return
-		load("res://tools/picture_provenance.gd").save_png(sheet, out.path_join("idle_%s.png" % fac), PP.capture_stage())
+			label.queue_free()
+			fx.remove_ship("sheet_" + fac)
+			s.root.queue_free()
+			return false
+		if DisplayServer.get_name() != "headless":
+			load("res://tools/picture_provenance.gd").save_png(sheet, out.path_join("idle_%s.png" % fac), PP.capture_stage())
 		label.queue_free()
 		fx.remove_ship("sheet_" + fac)
 		s.root.queue_free()
 		await process_frame
 	print("IDLE_SHEETS_COMPLETE " + out)
+	return true

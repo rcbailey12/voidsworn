@@ -1,7 +1,8 @@
 extends SceneTree
-# Issue 2048 item 4: layered faction idle motion pieces in fx_idle.gd (stays off by default until Ryan picks).
-# Verifies default-off gate, 2 layered pieces per spot in 1 draw call via SH.IDLE_MOTION, all 6 distinct faction
-# styles, Eclipse all-violet (R372), Chorus organic (no metal sparks), Reduce motion & Reduce flashing, and comfort caps.
+# Issue 2048 item 4, redone in issue 3157 (R474): faction running lights in fx_idle.gd, on by default (Ryan Dec 7 2026).
+# Verifies the off override, 2 layered pieces (lamp core and halo) per lamp in 1 draw call via SH.IDLE_MOTION,
+# all 6 distinct faction lamp styles, Eclipse all-violet (R372), Chorus organic (no metal glint), Reduce motion and
+# comfort caps.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
@@ -34,6 +35,7 @@ func _ship(world: Node3D, fx, sid: String, faction: String, pos: Vector3, calm_s
 	bm.size = Vector3(24, 5, 8)
 	mi.mesh = bm
 	body.add_child(mi)
+	add_lamps(body)
 	fx.add_ship(sid, body, {"faction": faction, "cls": "Cruiser", "size": 0.8, "meshes": [mi], "shielded": false})
 	fx._later.clear()
 	return fx.ship(sid)
@@ -43,16 +45,16 @@ func _run() -> void:
 	# 1. Shader check: SH.IDLE_MOTION defines all 6 layered faction styles and smooth comfort sine envelope.
 	var code: String = SH.IDLE_MOTION
 	_check(code.contains("float env = sin(3.14159265 * t) * I;"), "IDLE_MOTION uses smooth sin(pi t) comfort envelope")
-	_check(code.contains("if (layer < 0.5)"), "IDLE_MOTION distinguishes layer 0 (anchor) and layer 1 (motion piece)")
+	_check(code.contains("layer < 0.5 ?"), "IDLE_MOTION distinguishes layer 0 (lamp core) and layer 1 (halo)")
 	for st in [0, 1, 2, 3, 4]:
 		_check(code.contains("st == %d" % st), "IDLE_MOTION implements faction style %d" % st)
-	_check(code.contains("vec3 v_deep =") and code.contains("float veins ="), "IDLE_MOTION implements Eclipse violet corona and Chorus bio-veins")
+	_check(code.contains("vec3 v_deep =") and code.contains("float veins ="), "IDLE_MOTION implements the Eclipse violet null lamp and Chorus veined glow")
 	_check(not code.contains("pow((r -"), "IDLE_MOTION squares signed ring distances without undefined negative-base pow()")
 	_check(not code.contains("smoothstep(0.82, 0.35"), "IDLE_MOTION uses ascending smoothstep edges")
 
-	# 2. Stays OFF by default.
-	OS.unset_environment("VS_IDLE_MOTION")
-	_check(not IDLE.enabled(), "fx_idle stays off by default")
+	# 2. Explicit off override.
+	OS.set_environment("VS_IDLE_MOTION", "0")
+	_check(not IDLE.enabled(), "VS_IDLE_MOTION=0 forces fx_idle off")
 
 	# 3. Enable via VS_IDLE_MOTION=1 and verify layered pieces across all 6 factions.
 	OS.set_environment("VS_IDLE_MOTION", "1")
@@ -102,7 +104,7 @@ func _run() -> void:
 				_check(c.g > c.b and c.g >= c.r * 0.9, "Chorus layered idle stays organic bile green-yellow")
 	_check(styles_seen.size() == 6, "all 6 factions map to 6 distinct IDLE_MOTION styles")
 
-	# 4. Reduce motion freezes Hegemony radar sweep to 1 steady layered spot (2 quads).
+	# 4. Reduce motion stops the Directorate strobe chase: 1 steady mast lamp (2 quads).
 	var h = fx.ship("idle_hegemony")
 	h.root.calm = true
 	fx.step(0.05)
@@ -116,3 +118,14 @@ func _run() -> void:
 	FX.clear_static()
 	print("idle_layers_2048_check: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)
+
+
+# Issue 3157: the stand-in's lamp fixtures (nodes named lamp_*, as the kit marks them) on its ends, deck and sides.
+static func add_lamps(body: Node3D) -> void:
+	var at := [Vector3(12, 0, 0), Vector3(-12, 0.5, 0), Vector3(2, 2.5, 0), Vector3(0, 0.5, -4), Vector3(0, 0.5, 4),
+		Vector3(6, 0, -4), Vector3(-6, 0, -4), Vector3(6, 0, 4), Vector3(-6, 0, 4)]
+	for i in at.size():
+		var lamp := Node3D.new()
+		lamp.name = "lamp_%d" % i
+		lamp.position = at[i]
+		body.add_child(lamp)
