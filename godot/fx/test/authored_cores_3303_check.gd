@@ -133,23 +133,14 @@ func _run_mode(split_val: String) -> void:
 		_check(pop != null, "%s %s contact pop uses authored lw_muzzle_pop" % [tag, fac])
 		await _advance(fx, 0.9)
 
-	# 2. Death cores across factions, wing death, and station fall.
+	# 2. Stage 2 RTX 5080 death cores across factions, wing death, and station fall.
 	var death_cases := [
-		["corsair", "cruiser", "core_hullbreaker"],
-		["deathless", "cruiser", "core_eclipse"],
-		["ithar", "cruiser", "lw_core_glasswright_death"],
-		["voidsworn", "wing", "core_wing"],
+		["hegemony", "cruiser", "death_meridian_arc_blast"],
+		["corsair", "cruiser", "death_hullbreaker_core"],
+		["deathless", "cruiser", "death_eclipse_void"],
+		["ithar", "cruiser", "death_glasswright_shatter"],
+		["voidsworn", "wing", "death_sunward_core"],
 	]
-	# Issue 3139 run 5: a Meridian ship's death body is its own baked meridian_death pop card (layers/meridian.gd pop),
-	# not the shared core; a shipless Meridian capital blast (section 3) still takes death/capital/cool.
-	var heg = _ship(world, fx, "die_hegemony_cruiser", "hegemony", "Cruiser")
-	CORE.death_body(fx, heg, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, heg.xf(), 1.0, 0.40)
-	var pops := 0
-	for child in fx.get_children():
-		if child is MeshInstance3D and child.get_meta("pic_live", true) and str(child.get_meta("pilot_kind", "")) == "lw_pop_meridian_death":
-			pops += 1
-	_check(pops >= 1, "%s death hegemony/cruiser: draws the baked Meridian pop card (%d)" % [tag, pops])
-	await _advance(fx, 0.8)
 	for row in death_cases:
 		var fac: String = row[0]
 		var tier: String = row[1]
@@ -159,39 +150,42 @@ func _run_mode(split_val: String) -> void:
 		CORE.death_body(fx, s, Vector3.ZERO, Vector3.UP, fx.now, tier, false, s.xf(), 1.0, 0.40)
 		var card := _live_core(fx)
 		_verify_core_node(card, "%s death %s/%s" % [tag, fac, tier], want)
-		if fac == "hegemony" and card != null:
-			var hm := card.material_override as ShaderMaterial
-			var fr: Vector2 = hm.get_shader_parameter("frame_range")
-			_check(fr.x >= 5.0, "%s Meridian death skips shock-ring cells 0..4 (start %.1f)" % [tag, fr.x])
+		if card != null:
+			var cm := card.material_override as ShaderMaterial
+			_check(cm != null and bool(cm.get_shader_parameter("baked_palette"))
+				and str(card.get_meta("death_vfx_asset", "")) == want,
+				"%s death %s/%s binds Stage 2 %s in baked_palette mode" % [tag, fac, tier, want])
 		await _advance(fx, 0.8)
 
-	# 2b. Glasswright full death (DEATH_LIFE) draws cropped active-cell glass_core through PILOT.GLASS.
+	# 2b. Glasswright full death (DEATH_LIFE) draws Stage 2 death_glasswright_shatter with normal map.
 	var glass_s = _ship(world, fx, "die_ithar_full", "ithar", "Cruiser")
 	CORE.death_body(fx, glass_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, glass_s.xf(), 1.0, CORE.DEATH_LIFE)
 	var gcard := _live_core(fx)
-	_check(gcard != null, "%s Glasswright full death spawns authored stored-light core" % tag)
+	_check(gcard != null, "%s Glasswright full death spawns Stage 2 death_glasswright_shatter" % tag)
 	if gcard != null:
 		var gm := gcard.material_override as ShaderMaterial
-		_check(gm != null and bool(gm.get_shader_parameter("glass_core"))
-			and is_equal_approx(float(gm.get_shader_parameter("impact_cell_end")), 4.0)
-			and (gm.get_shader_parameter("atlas_rect") as Vector4).z < 0.5,
-			"%s Glasswright full death crops lw_core_glasswright_death to active cells 1..4" % tag)
+		var gnorm := gm.get_shader_parameter("normal_map") as Texture2D if gm != null else null
+		_check(gm != null and bool(gm.get_shader_parameter("baked_palette"))
+			and bool(gm.get_shader_parameter("use_normal_map")) and gnorm != null
+			and is_equal_approx(float(gm.get_shader_parameter("mode")), CORE.GLASS)
+			and str(gcard.get_meta("death_vfx_asset", "")) == "death_glasswright_shatter",
+			"%s Glasswright full death binds Stage 2 death_glasswright_shatter with normal map" % tag)
 	await _advance(fx, 0.8)
 
-	# 3. Station fall uses authored core_station flipbook in warm FLAME mode for Corsair, Eclipse and Glasswright,
-	#    while a non-station shipless capital blast keeps its faction core.
+	# 3. Station fall uses Stage 2 death_hullbreaker_core (corsair) or death_sunward_core (others) in warm FLAME mode,
+	#    while a non-station shipless capital blast keeps its faction Stage 2 death atlas.
 	var non_station_caps := {
-		"corsair": "core_hullbreaker",
-		"deathless": "core_eclipse",
-		"ithar": "lw_core_glasswright_death",
-		"hegemony": "death/capital/cool",
+		"corsair": "death_hullbreaker_core",
+		"deathless": "death_eclipse_void",
+		"ithar": "death_glasswright_shatter",
+		"hegemony": "death_meridian_arc_blast",
 	}
 	for fac in non_station_caps:
 		CORE.death_body(fx, null, Vector3.ZERO, Vector3.UP, fx.now, "capital", false, null, 1.0, 0.40, fac)
 		var cap_card := _live_core(fx)
 		_verify_core_node(cap_card, "%s shipless non-station capital %s" % [tag, fac], non_station_caps[fac])
-		_check(cap_card != null and str(cap_card.get_meta("core_atlas_kind", "")) != "core_station",
-			"%s shipless non-station capital %s does not pick core_station" % [tag, fac])
+		_check(cap_card != null and str(cap_card.get_meta("death_vfx_role", "")) != "station_fall",
+			"%s shipless non-station capital %s does not mark station_fall" % [tag, fac])
 		await _advance(fx, 0.8)
 
 	for st_fac in ["corsair", "deathless", "ithar"]:
@@ -206,12 +200,14 @@ func _run_mode(split_val: String) -> void:
 		fx.station_fall(station, st_fac)
 		fx.step(0.05)
 		await process_frame
+		var want_st := "death_hullbreaker_core" if st_fac == "corsair" else "death_sunward_core"
 		var st_card := _live_core(fx)
-		_verify_core_node(st_card, "%s station_fall %s" % [tag, st_fac], "core_station")
+		_verify_core_node(st_card, "%s station_fall %s" % [tag, st_fac], want_st)
 		var st_mat := st_card.material_override as ShaderMaterial if st_card != null else null
-		_check(st_card != null and str(st_card.get_meta("core_atlas_kind", "")) == "core_station"
+		_check(st_card != null and str(st_card.get_meta("core_atlas_kind", "")) == want_st
+			and str(st_card.get_meta("death_vfx_role", "")) == "station_fall"
 			and st_mat != null and is_equal_approx(float(st_mat.get_shader_parameter("mode")), CORE.FLAME),
-			"%s station_fall %s forces FLAME mode and selects core_station over faction/glass style" % [tag, st_fac])
+			"%s station_fall %s forces FLAME mode and selects Stage 2 %s" % [tag, st_fac, want_st])
 		await _advance(fx, 1.2)
 		station.queue_free()
 		await process_frame

@@ -1386,17 +1386,21 @@ func rcone(axis: Vector3, spread: float) -> Vector3:
 # Issue 504: flash_ok(T) still counts unconditionally (a flash whose area is unknown always counts: the vent ignition,
 # the death core, a big light). Given where it is (p, its world size, its pixel floor, its life) a counted flash is also
 # remembered for the area sums of flash_at, so a small flash beside it adds up with it.
-func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false) -> bool:
+func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false,
+		max_extent := 0.0) -> bool:
 	if reduce_flashing:
 		return false
-	var ok := _flash_count(T, hero)
 	var c := PackedFloat64Array([-1.0, -1.0, -1.0])
 	if p != Vector3.INF:
-		var cd := _flash_disc(p, size, px)
+		var has_cam: bool = camera != null and is_instance_valid(camera) and camera.is_inside_tree()
+		var cd := _flash_disc(p, size, px, max_extent)
+		if has_cam and cd.is_empty():
+			return true   # behind the camera: not on screen, spends no flash slot
 		if not cd.is_empty():
 			c = cd
-			if ok:
-				_flash_remember(T, life, c)
+	var ok := _flash_count(T, hero)
+	if ok and c[2] >= 0.0:
+		_flash_remember(T, life, c)
 	_flash_note(T, c, -1.0, 1 if ok else 0, 1 if ok else 0, life)
 	return ok
 
@@ -1461,13 +1465,23 @@ func _flash_count(T: float, hero: bool) -> bool:
 # and a cruiser's core flash were then turned soft. Its log row is marked as yielded (flash_area_log column 9).
 # Hero beats can book the reserved third slot, never a fourth. Small, uncounted flashes keep their area test.
 func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, 0.0)
+
+
+func flash_at_capped(p: Vector3, T: float, size: float, px := 0.0, max_extent := 0.0, life := FLASH_WINDOW,
+		yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, max_extent)
+
+
+func _flash_at_impl(p: Vector3, T: float, size: float, px: float, life: float, yield_last: bool, hero: bool,
+		max_extent: float) -> bool:
 	flash_lift = false
 	if reduce_flashing:
 		return false
 	if camera == null or not is_instance_valid(camera):
 		return flash_ok(T, Vector3.INF, 0.0, 0.0, life, hero)   # no camera: every bright flash counts
 	var t0 := Time.get_ticks_usec()
-	var c := _flash_disc(p, size, px)
+	var c := _flash_disc(p, size, px, max_extent)
 	if c.is_empty():
 		pend("flash", t0)
 		return true   # behind the camera: not on screen
@@ -1551,7 +1565,8 @@ func _flash_vh() -> float:
 
 # [Screen x, y, diameter]. Like the billboard shaders, project a camera-facing extent at its view-space Z.
 # Match px_world in fx_shaders.gd for the floor, including orthographic cameras and the near-depth clamp.
-func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
+# When max_extent > 0, mirror layers/core.gd's `size = min(size, max_extent)` cap so capped cards never over-book.
+func _flash_disc(p: Vector3, size: float, px: float, max_extent := 0.0) -> PackedFloat64Array:
 	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree() or camera.is_position_behind(p):
 		return PackedFloat64Array()
 	var projection := camera.get_camera_projection()
@@ -1565,8 +1580,12 @@ func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
 	var vh := _flash_vh()
 	var world_px := size * float(unit) * p11 * vh / (2.0 * clip_w)
 	var floor_px := px * float(min_px) * (vh / 1080.0) * (floor_depth / clip_w) * (p11 / maxf(p11, 0.0001))
+	var diam_px := maxf(world_px, floor_px)
+	if max_extent > 0.0:
+		var cap_px := max_extent * float(unit) * p11 * vh / (2.0 * clip_w)
+		diam_px = minf(diam_px, cap_px)
 	var sp := camera.unproject_position(p)
-	return PackedFloat64Array([sp.x, sp.y, ceilf(maxf(world_px, floor_px))])
+	return PackedFloat64Array([sp.x, sp.y, ceilf(diam_px)])
 
 
 func _flash_remember(T: float, life: float, c: PackedFloat64Array) -> void:

@@ -2,6 +2,7 @@ extends RefCounted
 
 const PILOT := preload("res://fx/layers/pilot.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
+const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 # Issue 2419 / Issue 3303 (RULEBOOK 6.9a, R492): the CORE layer (the fireball or hot core glow after the flash).
 #
 # Every hit and death core draws an authored Blender 4x4 flipbook (CORE_FLIPBOOK below, sampling baked atlas,
@@ -102,6 +103,13 @@ render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_dis
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
 uniform sampler2D motion : filter_linear, repeat_disable;
 uniform sampler2D thickness : filter_linear, repeat_disable;
+uniform sampler2D normal_map : hint_normal, filter_linear, repeat_disable;
+uniform bool use_normal_map = false;
+uniform bool baked_palette = false;
+uniform float organic_mode = 0.0;
+uniform float flow_range_uv = 0.125;
+uniform bool oriented_axis = false;
+uniform vec3 card_axis = vec3(1.0, 0.0, 0.0);
 #ifndef COMPAT
 uniform sampler2D core_depth : hint_depth_texture, filter_nearest;
 #endif
@@ -163,8 +171,17 @@ void vertex() {
 	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	if (max_extent > 0.0) { size = min(size, max_extent); }
-	float sp = seed * 6.2831853;
-	vec2 local = vec2(VERTEX.x * cos(sp) - VERTEX.y * sin(sp), VERTEX.x * sin(sp) + VERTEX.y * cos(sp));
+	vec2 local;
+	if (oriented_axis) {
+		vec2 dir2 = (VIEW_MATRIX * vec4(card_axis, 0.0)).xy;
+		float dl = length(dir2);
+		vec2 ax = dl > 0.0001 ? dir2 / dl : vec2(1.0, 0.0);
+		vec2 ay = vec2(-ax.y, ax.x);
+		local = ax * VERTEX.x + ay * VERTEX.y;
+	} else {
+		float sp = seed * 6.2831853;
+		local = vec2(VERTEX.x * cos(sp) - VERTEX.y * sin(sp), VERTEX.x * sin(sp) + VERTEX.y * cos(sp));
+	}
 	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(local * size, 0.0), 1.0);
 }
 
@@ -183,8 +200,9 @@ void fragment() {
 	float b = min(a + 1.0, frame_range.y);
 	float blend = fract(frame);
 	vec2 uv = atlas_rect.xy + UV * atlas_rect.zw;
-	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * 0.25;
-	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
+	float flow_k = flow_range_uv * 2.0;
+	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * flow_k;
+	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * flow_k;
 	vec2 ua = cell_uv(uv - fa * blend, a);
 	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
@@ -216,7 +234,29 @@ void fragment() {
 
 	vec3 col = vec3(0.0);
 	float alpha = 0.0;
-	if (mode < 0.5) {
+	if (baked_palette) {
+		float n_lit = mix(0.90, 1.12, lit);
+		if (use_normal_map) {
+			vec3 nm = mix(texture(normal_map, ua).rgb, texture(normal_map, ub).rgb, blend) * 2.0 - 1.0;
+			float nlen = length(nm);
+			vec3 n_surf = nlen > 0.05 ? nm / nlen : vec3(0.0, 0.0, 1.0);
+			n_lit = 0.76 + 0.34 * max(dot(n_surf, sun), 0.0);
+		}
+		float fade_in = smoothstep(0.0, 0.03, age);
+		if (organic_mode > 0.5) {
+			col = gas.rgb * n_lit * mix(1.0, 0.88, calm);
+			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
+		} else {
+			float luma = dot(gas.rgb, vec3(0.2126, 0.7152, 0.0722));
+			float calm_k = mix(1.0, 0.64, calm);
+			float gain = mix(0.92, 1.34, smoothstep(0.14, 0.82, luma)) * clamp(power, 0.45, 1.45) * calm_k * fx_gain;
+			vec3 raw = gas.rgb * n_lit * gain;
+			float knee = mix(1.35, 0.82, calm);
+			vec3 soft_hi = raw / (vec3(1.0) + raw * mix(0.22, 0.46, calm));
+			col = mix(raw, soft_hi * knee, smoothstep(0.55, 1.45, luma * gain));
+			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
+		}
+	} else if (mode < 0.5) {
 		// FLAME: volumetric orange-amber fire under AgX, red-orange outer ember, tight hot gold heart only at peak depth.
 		float heat = clamp(pow(baked_heat, 0.85) * H * mix(0.72, 1.16, lit), 0.0, 1.0);
 		float pk_t = t < heat_hold ? pk : mix(pk, 1.0, smoothstep(heat_hold, heat_hold + 0.14, t));
@@ -283,24 +323,20 @@ static func _mode(faction: String, death: bool) -> float:
 
 
 static func _atlas_kind(faction: String, mode: float, death: bool, tier: String, station := false) -> String:
-	if station:
-		return "core_station"
-	if death and tier == "wing":
-		return "core_wing"
+	if station or death:
+		return DEATH_VFX.asset_for_faction(faction, station, "core")
 	if mode == GLASS:
 		return "glasswright"
 	if faction == "deathless":
 		return "core_eclipse"
 	if faction == "corsair":
 		return "core_hullbreaker"
-	if death and faction == "hegemony":
-		if tier == "capital": return "meridian_capital"
-		if tier in ["small", "destroyer"]: return "meridian_small"
-		return "meridian_cruiser"
 	return "sunward_hit"
 
 
 static func _tex_path(kind: String, channel: String) -> String:
+	if DEATH_VFX.has_asset(kind):
+		return DEATH_VFX.tex_path(kind, channel)
 	var row: Dictionary = CORE_ATLASES.get(kind, CORE_ATLASES["sunward_hit"])
 	return "res://fx/atlases/" + str(row["prefix"]) + "_" + channel + ".png"
 
@@ -314,10 +350,18 @@ static func _load_tex(fx, path: String) -> Texture2D:
 
 
 static func _bind_atlas(fx, m: ShaderMaterial, kind: String) -> void:
+	if DEATH_VFX.has_asset(kind):
+		DEATH_VFX.bind_asset(fx, m, kind)
+		return
 	var row: Dictionary = CORE_ATLASES.get(kind, CORE_ATLASES["sunward_hit"])
 	m.set_shader_parameter("atlas", _load_tex(fx, _tex_path(kind, "color")))
 	m.set_shader_parameter("motion", _load_tex(fx, _tex_path(kind, "flow")))
 	m.set_shader_parameter("thickness", _load_tex(fx, _tex_path(kind, "thickness")))
+	m.set_shader_parameter("use_normal_map", false)
+	m.set_shader_parameter("baked_palette", false)
+	m.set_shader_parameter("organic_mode", 0.0)
+	m.set_shader_parameter("flow_range_uv", 0.125)
+	m.set_shader_parameter("oriented_axis", false)
 	m.set_shader_parameter("atlas_rect", row["rect"])
 	m.set_shader_parameter("frame_range", row["frames"])
 	m.set_shader_parameter("atlas_grade", row.get("grade", Vector2.ONE))
@@ -327,7 +371,7 @@ static func _seed(p: Vector3) -> float:
 	return fposmod(p.dot(Vector3(0.1731, 0.3713, 0.2271)) * 7.13, 1.0)
 
 
-# issue 2419 r4 / issue 3303: fx.warmup draws this material under the loading cover and preloads all core atlases.
+# issue 2419 r4 / issue 3303 / issue 3562: fx.warmup draws this material under the loading cover and preloads all core and Stage 2 death atlases.
 static func warm_mats(fx) -> Array:
 	for kind in CORE_ATLASES:
 		for ch in ["color", "flow", "thickness"]:
@@ -335,7 +379,7 @@ static func warm_mats(fx) -> Array:
 	var m := _material(fx, "sunward_hit")
 	m.set_shader_parameter("born", fx.now)
 	m.set_shader_parameter("intensity", 0.01)
-	return [m] + MERIDIAN.warm_mats(fx) + RUPTURE.warm_mats(fx, ["tissue_tear"])
+	return [m] + DEATH_VFX.warm_mats(fx) + MERIDIAN.warm_mats(fx) + RUPTURE.warm_mats(fx, ["tissue_tear"])
 
 
 # Issue 3019 run 4: the tear at the split is a spill of broken tissue chunks out of the gap, not one flat strand card.
@@ -359,10 +403,7 @@ static func _material(fx, kind := "sunward_hit") -> ShaderMaterial:
 	m.set_shader_parameter("atlas", _load_tex(fx, _tex_path(kind, "color")))
 	m.set_shader_parameter("motion", _load_tex(fx, _tex_path(kind, "flow")))
 	m.set_shader_parameter("thickness", _load_tex(fx, _tex_path(kind, "thickness")))
-	var row: Dictionary = CORE_ATLASES.get(kind, CORE_ATLASES["sunward_hit"])
-	m.set_shader_parameter("atlas_rect", row["rect"])
-	m.set_shader_parameter("frame_range", row["frames"])
-	m.set_shader_parameter("atlas_grade", row.get("grade", Vector2.ONE))
+	_bind_atlas(fx, m, kind)
 	return m
 
 
@@ -378,7 +419,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = _material(fx, atlas_kind)
 		anchor.add_child(mi)
-		fx.later(at + life + 0.1, fx.free_effect.bind(weakref(mi)))
+		fx.later(at + life + 0.1, DEATH_VFX._retire_anchored.bind(weakref(mi)))
 	else:
 		mi = fx.picture("core_body", func() -> ShaderMaterial: return _material(fx, atlas_kind), node_name)
 		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
@@ -442,32 +483,22 @@ static func sunward_split_growth(tier: String) -> float:
 static var wreck_secondary_hot := false
 
 
-static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color, tell: bool) -> bool:
-	if PILOT.bindings(PILOT.HIT, "flash").is_empty() or PILOT.bindings(PILOT.HIT, "core").is_empty(): return false
+static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color,
+		tell: bool, anchor: Node3D = null, seam_index := -1) -> bool:
 	var size := sunward_scale(tier, s.flagship, chain)
 	var width := size.x * DEATH.STAGING_UNITS_PER_PIXEL
 	if tell:
 		width = minf(width, float(s.hull.L) * 0.18)
-	# Same booking envelope as the gun. One decision for the flash, baked hot
-	# core and fireball together. Only the split can use the hero slot.
-	var bright := sunward_flash_ok(fx, p, size.x, size.z, false, width)
-	# Issue 2966 r10 (Neon look r9: a 255-white orb on the stern nozzle at split + 2.0 s). Traced on a headless replay of
-	# the pilot row: the still lands 0.003 s after a wreck secondary ignites there (fx_death.gd _secondary_on, the only
-	# caller with tell off). Drawn bright, its fireball at intensity 3.8 sat on the 4.2 flash card and both clipped to a
-	# white ball, and its 7.0 light flooded the open stern rooms. A secondary keeps its flash (route B, RULEBOOK 6.3:
-	# booked and drawn bright for its 0.13 s, so staging and the comfort counter are unchanged), but its fireball burns
-	# in the calm lane (intensity 1: orange fire, then gas, R529) under the 2.0 light, so no white ball holds on a wreck.
+	var role := "tell_seam_pop" if tell else "seam_secondary"
+	var dur := 0.24 if tell else minf(size.y, 0.56)
+	var beat := clampf(chain * (0.72 if tell else 0.85), 0.24, 0.72)
+	var bright := sunward_flash_ok(fx, p, size.x, dur if tell else size.z, false, width)
 	var hot_fire := bright and (tell or wreck_secondary_hot)
-	# Issue 2966 r11 (Neon look r10: the orb held, 10,104 px over 220 at split + 2.0 s, and grew a new one on split_aft
-	# c60): run 10 calmed only the fireball. The pilot still lands 0.003 s after the secondary ignites, when the bright
-	# flash card (intensity 4.2, the full booked width) is at its peak: a flat milky disc clipped by the deck behind it.
-	# A wreck secondary's flash card now draws in the calm lane as well (intensity 1, soft_flash). The flash is still
-	# booked bright above, so staging and the comfort counter are unchanged; only its picture is calm on a wreck.
 	var flash_life := size.z if bright else (0.24 if tell else 0.48)
-	PILOT.impact_blast(fx, s, p, n, fx.now, width, size.x, flash_life, not hot_fire, false, frame, null, true)
-	var fire_share := 0.70 if tell else PILOT.IMPACT_FIRE_SHARE
-	PILOT.death_fireball(fx, s, p, n, width * fire_share, size.x * fire_share,
-		not hot_fire, frame, null, Vector3.ZERO, 0.16 if tell else size.y)
+	var mi := DEATH_VFX.emit_sunward_seam_blast(fx, s, p, n, fx.now, tier, beat, not hot_fire, frame,
+		anchor, role, seam_index, dur)
+	if mi == null:
+		return false
 	if tell and fx.quality != "low":
 		PILOT.draw(fx, PILOT.HIT, "sparks", p, n, fx.now, width, 0.20, 0.85, 0.0, not bright, s,
 			null, Vector3.ZERO, frame, true, true)
@@ -492,25 +523,21 @@ static func death_pixels(tier: String) -> float:
 	return HEAVY_HIT_PX * float(DEATH_SCALE[tier])
 
 
-# Deaths and follow-on pops size the same authored core flipbook. A cruiser and capital
+# Deaths and follow-on pops size the canonical Stage 2 RTX 5080 death flipbooks. A cruiser and capital
 # clear the largest heavy-hit floor, even when the beat uses the calm lane.
 static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
-		station := false) -> void:
+		station := false, anchor: Node3D = null) -> void:
 	if not station and (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
-	# Issue 3139 (Neon 3116 Gap A): a dying Meridian hull pops as its baked capacitor pop, never the GUTTER glow ball.
-	if MERIDIAN.active(src):
-		MERIDIAN.pop(fx, src, p, n, at, soft, frame, beat)
-		return
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
-	var vel: Vector3 = src.get_meta("death_velocity", Vector3.ZERO) * 0.5 if src != null else Vector3.ZERO
-	# The authored Glasswright split is stored light, not a competing fire or gas source.
-	if not station and beat == 1.0 and duration == DEATH_LIFE and PILOT.death_key(src) == PILOT.GLASS:
-		if PILOT.draw(fx, PILOT.GLASS, "core", p, n, at, src.hull.L * 0.72, 0.65,
-				2.1, 38.0, soft, src, null, vel, frame, true) != null: return
+	var vel := Vector3.ZERO
+	if src != null:
+		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
+		if dv is Vector3:
+			vel = dv * 0.5
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
-		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, null, station)
+		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station)
 
 
 # The authored fire/energy body of a staged hit (torpedo, shell) or death core: same pool name
@@ -547,6 +574,12 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	if is_death:
 		mi.set_meta("death_core_tier", death_tier)
 		mi.set_meta("death_core_beat", death_beat)
+		if DEATH_VFX.has_asset(atlas_kind):
+			mi.set_meta("death_vfx_asset", atlas_kind)
+			mi.set_meta("death_vfx_stage", 2)
+			mi.set_meta("death_vfx_role", "station_fall" if station else "death_core")
+			if faction == "hegemony" and not station:
+				mi.set_meta("meridian_layer", "arc_blast")
 	var m := mi.material_override as ShaderMaterial
 	m.set_shader_parameter("max_extent", hull_cap)
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)

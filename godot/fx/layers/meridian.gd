@@ -15,6 +15,7 @@ extends RefCounted
 
 const LOOK := preload("res://fx/faction_look.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 
 const KEY := "meridian_death"
 const FACTION := "hegemony"
@@ -58,6 +59,8 @@ const TELL_LIFT_PX := 2.0
 const FLASH_REACH := 0.81
 const ARC_REACH := 0.81
 const POP_REACH := 0.52
+const SPLIT_BLAST_LIFE := 0.66
+const POP_BLAST_LIFE := 0.44
 
 
 static func active(src) -> bool:
@@ -187,9 +190,12 @@ static func gap_site(s, c: Vector3, frame, away: Vector3) -> Array:
 
 
 ## The split (fx_death _core_flash_inner, in place of the core card). `light_at` is the joint on the break plane.
+## Issue 3562 Stage 2: single canonical RTX 5080 death_meridian_arc_blast flipbook (bold high-voltage blue-white
+## capacitor arcs + dark ionized smoke), with zero overlapping legacy hairline flash/arc/smoke cards on top.
 static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: float, light_at := Vector3.INF,
-		blast_shadow := false) -> void:
+		blast_shadow := false, anchor: Node3D = null) -> bool:
 	var W: float = s.hull.W
+	var L: float = s.hull.L
 	var c := light_at if light_at.is_finite() else p
 	var site := gap_site(s, c, frame, away)
 	var bar: Vector3 = site[0]
@@ -197,37 +203,22 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	var half: float = site[2]
 	var up: Vector3 = (frame as Transform3D).basis.y.normalized() if frame is Transform3D else Vector3.UP
 	var lift := up * W * LIFT_SHARE
-	var power := 2.6 if not soft else 1.0
-	card(fx, s, "flash", bar + lift, along, fx.now, half / FLASH_REACH * 2.0, power, soft, frame)
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
-	var cross := up.cross(along).normalized()   # along the hull: out of the two torn faces
-	if fx.quality != "low":
-		# Run 8: a cluster of 4 staggered tapered busbar arcs fanning across the split faces and slightly proud of the
-		# discharge, using distinct variants and directions so cam 170 reads unmistakable electrical discharge beside
-		# the flash while cam 26 stays crisp and un-blobbed.
-		for i in SPLIT_ARCS.size():
-			var spec: Array = SPLIT_ARCS[i]
-			var o: Vector3 = bar + lift + cross * W * float(spec[1]) + along * W * float(spec[2]) + up * W * float(spec[3])
-			var dir: Vector3 = (along * float(spec[4]) + cross * float(spec[5]) + up * float(spec[6])).normalized()
-			var span: float = half / ARC_REACH * 2.0 * float(spec[7])
-			arc_card(fx, s, o, dir, fx.now + float(spec[0]), span, power * float(spec[8]), soft, frame,
-				float(spec[9]), _seen(fx, dir), PI if bool(spec[10]) else 0.0, i, bool(spec[11]))
-		# Sparks and conduit glints out of both faces, tight to the parting gap.
-		for i in 2:
-			var sgn := 1.0 if i == 0 else -1.0
-			var dir := (up * 0.65 + cross * sgn).normalized()
-			card(fx, s, "sparks", bar + lift, dir, fx.now + 0.02 + 0.04 * i, W * SPARK_SHARE * 2.0, 1.4, soft, frame,
-				1.0, inherited, 1.0, _r(bar, 11 + i, -0.22, 0.22))
-		# Coolant and ozone vent out of both faces of the gap, plus a slower lingering vent filling the aftermath gap.
-		var smoke_base := maxf(life("smoke"), 0.01)
-		for i in 2:
-			var sgn := 1.0 if i == 0 else -1.0
-			var dir := (up * 0.50 + cross * sgn).normalized()
-			card(fx, s, "smoke", bar + cross * W * 0.06 * sgn, dir, fx.now + MIST_AT + 0.12 * i, W * MIST_SHARE, 1.0,
-				soft, frame, MIST_LIFE / smoke_base, inherited, 1.0, _r(bar, 20 + i, -0.28, 0.28))
-		var tail_dir := (up * 0.65 + along * (_r(bar, 25, -0.35, 0.35))).normalized()
-		card(fx, s, "smoke", bar, tail_dir, fx.now + MIST_TAIL_AT, W * MIST_SHARE * 0.92, 0.88, soft, frame,
-			MIST_TAIL_LIFE / smoke_base, inherited * 0.8, 1.0, _r(bar, 26, -0.35, 0.35))
+	var blast_extent := maxf(half / FLASH_REACH * 2.0, L * 0.44)
+	var core_mod = load("res://fx/layers/core.gd")
+	var floor_px: float = float(core_mod.death_pixels(str(s.death_tier)))
+	var low_q: bool = String(fx.quality) == "low"
+	var fp: Vector3 = DEATH_VFX.meridian_footprint(s, blast_extent, floor_px, 1.0, low_q)
+	var hero: bool = str(s.death_tier) == "capital" or bool(s.flagship) or bool(s.death_big)
+	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
+		and fx.flash_ok(fx.now, bar + lift, fp.x, fp.y, SPLIT_BLAST_LIFE, hero, fp.z)
+	soft = not booked
+	var power := 5.0 if not soft else 2.4
+	var blast := DEATH_VFX.emit_meridian_blast(fx, s, bar + lift, along, fx.now, blast_extent, floor_px, power, soft, frame,
+		1.0, null, "meridian_split", SPLIT_BLAST_LIFE)
+	if blast != null:
+		blast.set_meta("meridian_gap_half_len", half)
+		blast.set_meta("meridian_tear_along", along)
+		blast.set_meta("meridian_gap_bar", bar)
 	# Both torn faces catch one cold flash, then a held blue-white light, from the gap's centre (light, not a picture).
 	var lc := light_col()
 	if soft:
@@ -235,10 +226,11 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	else:
 		fx.light(c, fx.now, 0.18, 7.0, lc, 0, reach, true, blast_shadow)
 	fx.light(c, fx.now + 0.10, HOLD, HOLD_PEAK, lc, 3, reach)
+	return booked
 
 
-## A capacitor pop: replaces core.gd death_body (its GUTTER card) for every chain blast, wreck pop and cook-off of a
-## Meridian hull. `beat` scales it like the core card's beat. No glow ball and no smoke.
+## A capacitor pop: Stage 2 scaled death_meridian_arc_blast for chain blasts, wreck pops and cook-offs of a
+## Meridian hull. `beat` scales it like the core card's beat. No legacy glow ball or hairline stub overlay.
 static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = null, beat := 1.0) -> void:
 	var L: float = src.hull.L
 	var W: float = src.hull.W
@@ -247,37 +239,27 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 	var along := tear_dir(src, nn, frame)
 	along = (along - nn * along.dot(nn))
 	along = along.normalized() if along.length_squared() > 1e-6 else nn.cross(Vector3.RIGHT).normalized()
-	var half := minf(L * POP_SHARE * b, W * GAP_SHARE)
-	card(fx, src, "pop", p, along, at, half / POP_REACH * 2.0, 1.5 if not soft else 0.7, soft, frame, 1.0,
-		Vector3.ZERO, 1.0, _r(p, 1, 0.0, TAU))
-	if fx.quality == "low": return
-	card(fx, src, "sparks", p, nn, at + 0.01, half * 2.4, 1.2, soft, frame, 0.7,
-		src.get_meta("death_velocity", Vector3.ZERO) * 0.5, 1.0, _r(p, 2, -0.35, 0.35))
+	var extent := maxf(minf(L * 0.28 * b, W * 0.85), L * 0.12 * b)
+	var core_mod = load("res://fx/layers/core.gd")
+	var floor_px: float = float(core_mod.death_pixels(str(src.death_tier))) * b * 0.65
+	var low_q: bool = String(fx.quality) == "low"
+	var fp: Vector3 = DEATH_VFX.meridian_footprint(src, extent, floor_px, b, low_q)
+	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
+		and fx.flash_ok(at, p, fp.x, fp.y, POP_BLAST_LIFE, false, fp.z)
+	var effective_soft := not booked
+	DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not effective_soft else 2.2,
+		effective_soft, frame, b, null, "meridian_pop", POP_BLAST_LIFE)
 
 
-## Authored pre-split tell beat on the hull's exact cut seam: capacitor pop, spark burst, cold fill light and
-## a short seam-skimming busbar arc (from beat 0 so +0.6 s reads at the Sunward standard) without touching fx.rng.
-static func tell_beat(fx, s, p: Vector3, n: Vector3, frame: Transform3D, idx: int, p2 := Vector3.INF) -> void:
+## Authored pre-split tell beat on the hull's exact cut seam: scaled Stage 2 death_meridian_arc_blast pop
+## and cold fill light without touching fx.rng or drawing legacy hairline zig-zag stubs.
+static func tell_beat(fx, s, p: Vector3, n: Vector3, frame: Transform3D, idx: int, _p2 := Vector3.INF) -> void:
 	if not p.is_finite(): return
 	var k := clampf(float(idx) / 6.0, 0.0, 1.0)
-	var beat := lerpf(0.65, 0.85, k)
+	var beat := lerpf(0.45, 0.72, k)
 	pop(fx, s, p, n, fx.now, fx.reduce_flashing, frame, beat)
 	var nn := n.normalized() if n.length_squared() > 1e-6 else Vector3.UP
 	fx.light(p + nn * s.hull.W * 0.03, fx.now, 0.24, lerpf(1.8, 2.8, k), light_col(), 3, s.hull.L * 0.26)
-	if fx.quality != "low" and p2.is_finite():
-		var d := p2 - p
-		var dist := d.length()
-		if dist >= s.hull.W * 0.08 and dist <= s.hull.W * 0.75:
-			var spin0 := PI if _r(p, 17 + idx, 0.0, 1.0) > 0.5 else 0.0
-			var flip0 := _r(p, 29 + idx, 0.0, 1.0) > 0.5
-			arc_card(fx, s, (p + p2) * 0.5 + nn * s.hull.W * 0.02, d, fx.now + 0.015, dist / ARC_REACH,
-				1.6 if not fx.reduce_flashing else 0.8, fx.reduce_flashing, frame, 0.75, _seen(fx, d), spin0, idx, flip0)
-			# Late pre-split beats build from one bolt to two staggered seam bolts heading into the split.
-			if idx >= 4:
-				var d2 := d.rotated(nn, 0.36 if idx % 2 == 0 else -0.36)
-				arc_card(fx, s, (p + p2) * 0.5 + nn * s.hull.W * 0.04, d2, fx.now + 0.065, dist / ARC_REACH * 0.76,
-					1.35 if not fx.reduce_flashing else 0.7, fx.reduce_flashing, frame, 0.68, _seen(fx, d2),
-					0.0 if spin0 > 0.0 else PI, idx + 2, not flip0)
 
 
 ## A chain blast's release before the split (fx_death _chain_blast), in place of the shared puff: a spark burst.
