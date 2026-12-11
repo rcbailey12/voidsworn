@@ -210,25 +210,33 @@ func _check_jump_gates() -> void:
 				var part_names := {}
 				var prim_count := 0
 				var noise_shader_count := 0
+				var add_glow_count := 0
 				for mi_node in gate.find_children("*", "MeshInstance3D", true, false):
 					var mi := mi_node as MeshInstance3D
 					part_names[mi.name] = true
 					if mi.mesh is PrimitiveMesh:
 						prim_count += 1
 					_validate_array_mesh(mi.mesh, "Sector %d JumpGate/%s" % [sector, mi.name])
+					if mi.material_override is BaseMaterial3D:
+						var bm := mi.material_override as BaseMaterial3D
+						if bm.blend_mode == BaseMaterial3D.BLEND_MODE_ADD or bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+							add_glow_count += 1
 					if mi.material_override is ShaderMaterial and (mi.material_override as ShaderMaterial).shader != null:
 						var scode := (mi.material_override as ShaderMaterial).shader.code
 						if scode.contains("mfbm") or scode.contains("voronoi"):
 							noise_shader_count += 1
+						if scode.contains("blend_add"):
+							add_glow_count += 1
 				var mm_prim := 0
 				for mm_node in gate.find_children("*", "MultiMeshInstance3D", true, false):
 					var mmi := mm_node as MultiMeshInstance3D
 					if mmi.multimesh != null and mmi.multimesh.mesh is PrimitiveMesh:
 						mm_prim += 1
-				_check(part_names.has("OuterRing") and part_names.has("Pylons")
-					and part_names.has("WaveguideCollar") and part_names.has("ApertureSheen")
-					and prim_count == 0 and mm_prim == 0 and noise_shader_count == 0,
-					"Sector %d JumpGate has all 4 custom ArrayMesh parts, 0 PrimitiveMesh, 0 procedural noise shaders" % sector)
+				_check(part_names.size() == 3
+					and part_names.has("OuterRing") and part_names.has("Pylons")
+					and part_names.has("WaveguideCollar") and not part_names.has("ApertureSheen")
+					and add_glow_count == 0 and prim_count == 0 and mm_prim == 0 and noise_shader_count == 0,
+					"Sector %d JumpGate has 3 architectural ArrayMesh parts, 0 ApertureSheen/additive glow, 0 PrimitiveMesh, 0 procedural noise shaders" % sector)
 				if spur is MeshInstance3D:
 					_check((spur as MeshInstance3D).mesh is ArrayMesh and not ((spur as MeshInstance3D).mesh is PrimitiveMesh),
 						"Sector %d GateExitSpur uses non-primitive ArrayMesh" % sector)
@@ -314,6 +322,10 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		and MapSH.ROCK.contains("sun_pos") and MapSH.ROCK.contains("rim_col") and MapSH.ROCK.contains("rim_strength")
 		and MapSH.ROCK.contains("sun_rim"),
 		"dead_hull(false/true) and ROCK shaders include warm Hollow Sun rim terms and CRLF-safe LF output")
+	_check(MapSH.ROCK.contains("MODEL_NORMAL_MATRIX") and not MapSH.ROCK.contains("MODEL_MATRIX * vec4(NORMAL")
+		and dh_intact.contains("MODEL_NORMAL_MATRIX") and not dh_intact.contains("MODEL_MATRIX * vec4(NORMAL")
+		and dh_split.contains("MODEL_NORMAL_MATRIX") and not dh_split.contains("MODEL_MATRIX * vec4(NORMAL"),
+		"ROCK and dead_hull(false/true) use inverse-transpose MODEL_NORMAL_MATRIX for non-uniformly scaled rim normals")
 
 	# 2. Live boneyard on Sectors 1 and 2: cold metal (ember == 0.0) + warm directional Hollow Sun rim parameters.
 	for sector: int in [1, 2]:

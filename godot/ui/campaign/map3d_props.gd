@@ -427,8 +427,8 @@ func frontier_drift(parent: Node3D, anchors: Array, count: int, field_seed: int 
 # ---------------------------------------------------------------- Jump Gate 3D landmark (Issue 3633, RULEBOOK 6.9a)
 # Custom faceted ArrayMesh via SurfaceTool (zero PrimitiveMesh, zero procedural noise volumetric shaders):
 # multi-part ancient Starwright/Meridian monolithic jump gate with outer segmented dark-titanium armor ring
-# and chamfered ribs, 4 wide-stanced structural pylon stanchions with beveled feet, inner copper/amber-gold
-# waveguide collar with resonator teeth, and a thin translucent aperture rim sheen.
+# and chamfered ribs, 4 wide-stanced structural pylon stanchions with beveled feet, and inner copper/amber-gold
+# waveguide collar with resonator teeth framing an open hollow starfield portal.
 
 func _emit_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, col: Color) -> void:
 	var n := (c - a).cross(b - a)
@@ -608,62 +608,6 @@ func _jump_gate_waveguide_mesh() -> ArrayMesh:
 		_emit_chamfered_prism(st, ang, 2.38, 0.14, 0.18, 0.04, 0.0, 2.74, 0.22, 0.26, 0.05, 0.0, c_copper, c_gold, c_inner)
 	return st.commit()
 
-func _jump_gate_aperture_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs := 32
-	var r_out := 2.66
-	var r_mid := 2.32
-	var r_in := 1.66
-	var c_out := Color(1.0, 0.78, 0.44, 0.44)
-	var c_mid := Color(0.55, 0.38, 0.18, 0.18)
-	var c_in := Color(0.0, 0.0, 0.0, 0.0)
-	for side_z_raw in [-1.0, 1.0]:
-		var side_z: float = float(side_z_raw)
-		var z_bow: float = side_z * 0.075
-		var n_hint := Vector3(0.0, 0.0, side_z)
-		for i in segs:
-			var a0 := TAU * float(i) / float(segs)
-			var a1 := TAU * float(i + 1) / float(segs)
-			var c0 := cos(a0)
-			var s0 := sin(a0)
-			var c1 := cos(a1)
-			var s1 := sin(a1)
-			var o0 := Vector3(c0 * r_out, s0 * r_out, 0.0)
-			var o1 := Vector3(c1 * r_out, s1 * r_out, 0.0)
-			var m0 := Vector3(c0 * r_mid, s0 * r_mid, z_bow)
-			var m1 := Vector3(c1 * r_mid, s1 * r_mid, z_bow)
-			var n0 := Vector3(c0 * r_in, s0 * r_in, 0.0)
-			var n1 := Vector3(c1 * r_in, s1 * r_in, 0.0)
-			for tri_pts in [
-				[[o0, c_out], [o1, c_out], [m1, c_mid]],
-				[[o0, c_out], [m1, c_mid], [m0, c_mid]],
-				[[m0, c_mid], [m1, c_mid], [n1, c_in]],
-				[[m0, c_mid], [n1, c_in], [n0, c_in]],
-			]:
-				var va: Vector3 = tri_pts[0][0]
-				var vb: Vector3 = tri_pts[1][0]
-				var vc: Vector3 = tri_pts[2][0]
-				var ca_v: Color = tri_pts[0][1]
-				var cb_v: Color = tri_pts[1][1]
-				var cc_v: Color = tri_pts[2][1]
-				var fn := (vc - va).cross(vb - va)
-				if fn.length_squared() < 1e-10:
-					continue
-				if fn.dot(n_hint) < 0.0:
-					var tv := vb
-					vb = vc
-					vc = tv
-					var tc := cb_v
-					cb_v = cc_v
-					cc_v = tc
-					fn = -fn
-				fn = fn.normalized()
-				st.set_color(ca_v); st.set_normal(fn); st.add_vertex(va)
-				st.set_color(cb_v); st.set_normal(fn); st.add_vertex(vb)
-				st.set_color(cc_v); st.set_normal(fn); st.add_vertex(vc)
-	return st.commit()
-
 func jump_gate(parent: Node3D) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "JumpGate"
@@ -690,19 +634,6 @@ func jump_gate(parent: Node3D) -> Dictionary:
 	mat_waveguide.rim = 0.40
 	mat_waveguide.rim_tint = 0.35
 
-	var mat_aperture: StandardMaterial3D = sys.std(Color(1.0, 0.74, 0.42), 0.0, 0.22, 0.14)
-	mat_aperture.vertex_color_use_as_albedo = true
-	mat_aperture.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_aperture.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat_aperture.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat_aperture.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat_aperture.emission_enabled = true
-	mat_aperture.emission = Color(1.0, 0.70, 0.34)
-	mat_aperture.emission_energy_multiplier = 0.70
-	mat_aperture.rim_enabled = true
-	mat_aperture.rim = 0.72
-	mat_aperture.rim_tint = 0.45
-
 	var outer_mi := part(root, _jump_gate_outer_ring_mesh(), mat_armor)
 	outer_mi.name = "OuterRing"
 	var pylons_mi := part(root, _jump_gate_pylons_mesh(), mat_pylon)
@@ -713,9 +644,6 @@ func jump_gate(parent: Node3D) -> Dictionary:
 	root.add_child(inner_pivot)
 	var waveguide_mi := part(inner_pivot, _jump_gate_waveguide_mesh(), mat_waveguide)
 	waveguide_mi.name = "WaveguideCollar"
-	var aperture_mi := part(inner_pivot, _jump_gate_aperture_mesh(), mat_aperture)
-	aperture_mi.name = "ApertureSheen"
-	aperture_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var rim_light := OmniLight3D.new()
 	rim_light.name = "GateKeyLight"
@@ -734,7 +662,6 @@ func jump_gate(parent: Node3D) -> Dictionary:
 		"outer": outer_mi,
 		"pylons": pylons_mi,
 		"waveguide": waveguide_mi,
-		"aperture": aperture_mi,
 	}
 
 # Region scenery reuses the same plated parts and authored craggy rock meshes as stops.

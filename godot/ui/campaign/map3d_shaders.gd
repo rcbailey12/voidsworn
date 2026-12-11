@@ -300,7 +300,8 @@ varying float smoulder;
 void vertex() {
 	lp = VERTEX;
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	vec3 wn_raw = MODEL_NORMAL_MATRIX * NORMAL;
+	wn = dot(wn_raw, wn_raw) > 1e-8 ? normalize(wn_raw) : vec3(0.0, 1.0, 0.0);
 	smoulder = INSTANCE_CUSTOM.r;
 }
 void fragment() {
@@ -732,7 +733,8 @@ void vertex() {
 	lp = VERTEX;
 	ln = NORMAL;
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	vec3 wn_raw = MODEL_NORMAL_MATRIX * NORMAL;
+	wn = dot(wn_raw, wn_raw) > 1e-8 ? normalize(wn_raw) : vec3(0.0, 1.0, 0.0);
 }""".replace("\r\n", "\n")
 	code = code.replace(old_vert, new_vert)
 	if split:
