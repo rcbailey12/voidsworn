@@ -828,6 +828,29 @@ func _chorus_cap() -> void:
 	_check(mat.shader.code.contains("texture(section_albedo, UV).rgb * section_albedo_tint.rgb"),
 		"the neutral trim is tinted before it contributes to the visible cap")
 	print("DEATH_INTERIORS Chorus tapered cap outside=", outside, " depth=", deepest)
+	# A real authored organ behind the same mouth must be visible through
+	# both the old kit-2 fallback and the measured kit-3 skin.
+	var organ := skin.duplicate()
+	organ[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(1, -0.3, -0.3), Vector3(1, 0.3, -0.3), Vector3(1, 0, 0.3)])
+	organ[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	for thickness: float in [0.0, 0.12]:
+		var job := {"authored": true, "organic": true, "faction": "chorus", "L": 8.0,
+			"surfs": [{"arrays": skin, "skin": true}, {"arrays": organ, "interior": true, "mat": flesh}]}
+		if thickness > 0.0: job["wreck_skin"] = thickness
+		var piece: Dictionary = DEATH._blank_pieces(job, {}, 1, 1)[0]
+		piece.surfs = job.surfs
+		DEATH._seal_piece(piece, null, envelope)
+		_check(piece.has("cap"), "Chorus keeps a flesh rim on an open chest")
+		if not piece.has("cap"): continue
+		var mouth := TriangleMesh.new()
+		var rim: PackedVector3Array = piece.cap[Mesh.ARRAY_VERTEX]
+		_check(mouth.create_from_faces(rim), "Chorus rim has triangles")
+		var covered := 0
+		for j in range(-4, 5):
+			for k in range(-4, 5):
+				var ray := Vector3(-0.1, j * 0.2, k * 0.2)
+				if not mouth.intersect_segment(ray, ray + Vector3.RIGHT * 1.1).is_empty(): covered += 1
+		_check(covered == 0, "Chorus cap covers %d chest rays, thickness %f" % [covered, thickness])
 
 
 func _chorus_cap_chord() -> void:

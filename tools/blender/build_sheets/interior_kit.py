@@ -124,13 +124,13 @@ def lump(c, radii, seed=0, nu=10, nv=6, amp=0.12):
     return V, F
 
 
-def path_tube(pts, r, n=6):
+def path_tube(pts, r, n=6, reference=(0, 0, 1)):
     """a tube along a polyline (veins, ridges, fibres), capped"""
     pts = [Vector(p) for p in pts]
     V = []
     for i, p in enumerate(pts):
         d = (pts[min(i + 1, len(pts) - 1)] - pts[max(0, i - 1)]).normalized()
-        q = d.cross(Vector((0, 0, 1)))
+        q = d.cross(Vector(reference))
         if q.length < 0.1:
             q = d.cross(Vector((0, 1, 0)))
         q.normalize(); w = d.cross(q).normalized()
@@ -146,6 +146,9 @@ class Dresser:
     def __init__(self, K, faction, profile=None):
         self.K = K; self.fac = faction; self.L = K.length
         self.seg = SEG * K.length; self.margin = MARGIN * K.length
+        if faction == 'chorus':
+            # The Bio-titan's long trailing membranes are no measure of rib thickness.
+            self.margin = min(self.margin, 0.025 * max(s[4] - s[3] for s in K.hull_sections))
         self.kept = 0; self.dropped = 0; self.added = {}; self.why = {}; self.room_box = None
         # the Glasswrights (Ryan, Nov 23): crystal machinery, hexagonal where the others are round, and lit crystals in the
         # leaf colours (their gw_in_ glass zones) where the others have plain caps; rooms placed by kits/ithar/rooms.py
@@ -786,12 +789,175 @@ class Dresser:
                 pa = max(Pa, key=lambda q: (q - ca).normalized().dot(d) - 0.2 * (q - ca).length / max((q - ca).length, 1e-6))
                 pb = max(Pb, key=lambda q: (q - cb).normalized().dot(d) - 0.2 * (q - cb).length / max((q - cb).length, 1e-6))
                 pa = ca + (pa - ca) * 0.9; pb = cb + (pb - cb) * 0.9
-                r = 0.006 * self.L
+                r = min(0.006 * self.L, 0.039 * min((pa - ca).length, (pb - cb).length))
                 mid = (pa + pb) / 2
                 pts = [pa + (pb - pa) * t for t in (0, 0.25, 0.5, 0.75, 1)]
                 self.piece(struts, path_tube(pts, [r * 1.3, r, r * 0.85, r, r * 1.3], 6), True)
                 self.piece(struts, lump(mid, (r * 1.8, r * 1.6, r * 1.6), seed=int(a * 10)), True)
             self.emit(oa, struts, 'bonefr')
+
+    def fit_chorus(self, objects):
+        """The room fitter measures the last ray hit on a solidified hull.
+        At a deep fold that can be a turned-back inner wall. Check against
+        the actual outer triangles before growing veins on those organs."""
+        from kit import sec_at
+        self.body = next(o for o in self.K.coll.objects if o.name in (self.K.code + '_hull', self.K.code + '_body'))
+        skin = BVHTree.FromPolygons([self.body.matrix_world @ v.co for v in self.body.data.vertices],
+                                    [p.vertices[:] for p in self.body.data.polygons])
+        for ob in objects:
+            # The carrier's launch bores cut the brood sacs open. Give the
+            # surviving membrane an inner wall and a rim, preserving the bore.
+            if ob.get('open_cut') and ob.data.materials[0].name in CHORUS_ORGANS:
+                bm = bmesh.new()
+                bm.from_mesh(ob.data)
+                bmesh.ops.solidify(bm, geom=list(bm.faces), thickness=-0.001 * self.L)
+                bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+                bm.to_mesh(ob.data)
+                bm.free()
+            if not skin.overlap(obj_tree(ob)):
+                continue
+            # Keep each station and the full seam path. Pull the whole part
+            # toward the local spine so a straddling face cannot invert.
+            centers = []
+            for v in ob.data.vertices:
+                s = sec_at(self.K.hull_sections, v.co.x)
+                centers.append(Vector((v.co.x, 0, (s[3] + s[4]) * 0.5)))
+            for _ in range(20):
+                for v, center in zip(ob.data.vertices, centers):
+                    v.co = v.co.lerp(center, 0.04)
+                ob.data.update()
+                if not skin.overlap(obj_tree(ob)):
+                    break
+            else:
+                raise ValueError(f'{self.K.code}: {ob.name} crosses the outer skin')
+
+    def vent_ribs(self, bone, muscle, seam, side, bank, span, radius):
+        """The short carrier stern is pierced by the vent roots. Grow
+        scalloped riblets around each root in the free space between them."""
+        from kit import sec_at
+        for row, u in enumerate((0.50, 0.62)):
+            x = seam['x'] + bank * u * span
+            sec = sec_at(self.K.hull_sections, x)
+            z = (sec[3] + sec[4]) * 0.5 - 0.06 * radius
+            for reach in (0.22, 0.30, 0.37):
+                points = []
+                for j in range(33):
+                    angle = math.tau * j / 32
+                    points.append(Vector((x + bank * 0.045 * span * math.sin(angle * 3),
+                                          side * radius * (0.34 + reach * math.cos(angle)),
+                                          z + radius * reach * math.sin(angle))))
+                # Clip at the vent roots, never bridge an occupied interval.
+                for j in range(0, 32, 2):
+                    arc = points[j:j + 3]
+                    r = span * (0.083 if row else 0.11)
+                    if self.piece(bone, path_tube(arc, [r, r * 1.13, r], 8, (1, 0, 0)), True):
+                        self.piece(muscle, lump(arc[1], (r * 1.4, r * 1.3, r * 1.3), seed=j), True)
+
+    def thorax(self, seam):
+        """Two nested, swept pairs of ribs on each bank. Their tendon fans
+        cross the tear at the flanks, leaving an open central passage."""
+        from kit import sec_at
+        x = seam['x']
+        sec = sec_at(self.K.hull_sections, x)
+        radius = min(sec[1], sec[2], (sec[4] - sec[3]) * 0.5)
+        src = self.body
+        # The carrier tears very close to both ends. Size the fore and
+        # aft banks independently by the space left behind the end wall.
+        wall = src.modifiers['shell'].thickness
+        limits = {-1: self.K.hull_sections[-1][0], 1: self.K.hull_sections[0][0]}
+        spans = {sign: min(radius, abs(end - x) - wall) for sign, end in limits.items()}
+        bone, cords, muscle, marrow = Mesh(), Mesh(), Mesh(), Mesh()
+
+        def station(u, angle, side, scale):
+            xx = x + u * spans[1 if u > 0 else -1]
+            s = sec_at(self.K.hull_sections, xx)
+            z = (s[3] + s[4]) * 0.5
+            return Vector((xx, side * scale * s[1] * math.cos(angle),
+                           z + scale * (s[4] - z) * math.sin(angle)))
+
+        for side in (-1, 1):
+            roots = []
+            for bank in (-1, 1):
+                arches = []
+                gauge = math.sqrt(radius * spans[bank])
+                for row, reach in enumerate((0.24, 0.56)):
+                    arc, widths = [], []
+                    for j in range(21):
+                        t = j / 20
+                        a = -1.20 + 2.70 * t
+                        sweep = reach + 0.15 * math.cos(a + 0.4) + 0.025 * side * math.sin(4 * a)
+                        scale = 0.67 - 0.08 * row + 0.055 * math.sin(3 * a + bank)
+                        arc.append(station(bank * sweep, a, side, scale))
+                        widths.append(gauge * (0.016 + 0.029 * t + 0.014 * math.sin(math.pi * t)))
+                    # A thick wall in a taper (especially B16's aft cut)
+                    # can reject an entire arch. Retract it toward the local
+                    # spine, keeping the same clearance test at every size.
+                    centers = [station((p.x - x) / spans[bank], 0, side, 0) for p in arc]
+                    for fit in (1.0, 0.87, 0.74, 0.61, 0.48, 0.36):
+                        rib = [c.lerp(p, fit) for c, p in zip(centers, arc)]
+                        if self.piece(bone, path_tube(rib, widths, 10, (1, 0, 0)), True):
+                            break
+                    else:
+                        # A gland can divide the space under the shoulder.
+                        # Grow a shorter lateral spur in the free band there.
+                        for fit in (1.0, 0.82, 0.64, 0.46):
+                            rib = [station(bank * (reach + 0.045 * math.sin(j * 0.3)),
+                                           -0.53 + 0.054 * j, side, fit * 0.62) for j in range(21)]
+                            if self.piece(bone, path_tube(rib, widths, 10, (1, 0, 0)), True):
+                                break
+                        else:
+                            continue
+                    arches.append(rib)
+                    # A tapered cartilage spur grows back from the shoulder.
+                    joint = rib[12]
+                    bud = station(bank * (reach + 0.07), 0.34, side, 0.49 * fit)
+                    self.piece(bone, path_tube([joint, joint.lerp(bud, 0.48) + Vector((0, 0, radius * 0.04)), bud],
+                                               [radius * f for f in (0.045, 0.021, 0.028)], 8), True)
+                    if not self.piece(muscle, lump(bud, (gauge * 0.108, gauge * 0.082, gauge * 0.136),
+                                                   seed=7 + bank + side * 2 + row), True):
+                        continue
+                    for k in (-1, 0, 1):
+                        p = bud + Vector((-bank * 0.086, -side * 0.038, k * 0.055)) * gauge
+                        self.piece(marrow, lump(p, (gauge * 0.033,) * 3, seed=k, nu=8, nv=4), True)
+                if spans[bank] < radius * 0.3:
+                    # Keep a tenth of the available axial depth clear of
+                    # fittings on this short end, including its vent roots.
+                    margin = self.margin
+                    self.margin = min(margin, spans[bank] * 0.10)
+                    self.vent_ribs(bone, muscle, seam, side, bank, spans[bank], radius)
+                    self.margin = margin
+                if arches:
+                    roots.append(arches[0])
+                if len(arches) == 2:
+                    for j in (3, 13, 16):
+                        a, b = arches[0][j], arches[1][j + 2]
+                        mid = a.lerp(b, 0.52) + Vector((0, -side * radius * 0.052, 0))
+                        self.piece(bone, path_tube([a, mid, b], [radius * f for f in (0.024, 0.013, 0.022)], 7), True)
+            if len(roots) == 2:
+                for j in (4, 10, 15):
+                    fan = []
+                    for k in range(4):
+                        a = roots[0][j].lerp(roots[0][j + 1], k / 4)
+                        b = roots[1][j - 1].lerp(roots[1][j + 2], k / 4)
+                        mid = a.lerp(b, 0.5) + Vector((0, -side, 0.3)) * (radius * 0.031)
+                        fan.append((a, mid, b))
+                        self.piece(cords, path_tube([a, mid, b], [radius * f for f in (0.016, 0.008, 0.014)]), True)
+                    # A thin, pleated skin stretched between the outer tendons.
+                    web = [p + Vector((0, side * dz * radius, 0)) for dz in (-0.003, 0.003)
+                           for strand in fan for p in strand]
+                    faces = []
+                    for base in (0, 12):
+                        for i in (0, 1, 3, 4, 6, 7):
+                            v = base + i
+                            faces.append((v, v + 1, v + 4, v + 3))
+                    rim = (0, 1, 2, 5, 8, 11, 10, 9, 6, 3)
+                    faces.extend((a, b, b + 12, a + 12) for a, b in zip(rim, rim[1:] + rim[:1]))
+                    self.piece(muscle, (web, faces), True)
+        for mesh, zone in ((bone, 'bonefr'), (muscle, 'organ'), (cords, 'vein'), (marrow, 'gland')):
+            ob = self.emit(src, mesh, zone)
+            if ob:
+                ob.name = 'in_thorax_%s_%s' % (seam['name'], zone)
+                ob['dress_of'] = seam['name']
 
     def septum(self, ob):
         """fibrous ridges along the membrane shelf's top and bottom"""
@@ -888,6 +1054,8 @@ def dress(K, kit_name):
     D = Dresser(K, fac, profile)
     skins = getattr(K, 'gw_skins', ())
     hoops = []
+    if fac == 'chorus':
+        D.fit_chorus(src)
     for ob in src:
         m = ob.data.materials[0].name if ob.data.materials else ''
         if m.startswith(('gw_', 'cd5_')):
@@ -906,7 +1074,7 @@ def dress(K, kit_name):
                 hoops.append(ob)
             else:
                 D.bulkhead(ob)
-        elif m in CHORUS_ORGANS:
+        elif m in CHORUS_ORGANS or (fac == 'chorus' and m == 'engroom'):
             D.organ(ob, m)
         elif m:
             if not profile or ob.name not in profile['clear_passages']:
@@ -918,6 +1086,10 @@ def dress(K, kit_name):
                 bpy.data.objects.remove(ob, do_unlink=True)
     if hoops:
         D.hoops(hoops)
+    if fac == 'chorus':
+        for seam in K.inside:
+            if seam['kind'] == 'break':
+                D.thorax(seam)
     if skins:
         from room_skin_check import check
         bpy.context.view_layer.update()
@@ -925,9 +1097,9 @@ def dress(K, kit_name):
         if bad or not count:
             raise ValueError(f'{K.code} rooms: {bad} of {count} inside parts past the inner skin')
     tile = TILE * K.length
-    version = VERSION + int(profile is not None)
+    version = VERSION + int(profile is not None or fac == 'chorus')
     skin_ratio = 0.0
-    if profile:
+    if profile or fac == 'chorus':
         skin_ratio = next(m.thickness / K.length for o in K.coll.all_objects
                           for m in o.modifiers if m.name == 'shell' and m.type == 'SOLIDIFY')
     for ob in K.cin.objects:
@@ -940,6 +1112,9 @@ def dress(K, kit_name):
             else:
                 box_uv(ob, tile)
             ob['interior_kit'] = version
+            if fac == 'chorus':
+                for mat in ob.data.materials:
+                    mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.0
             if skin_ratio:
                 ob['wreck_skin_ratio'] = skin_ratio
     summary = dict(version=version, faction=fac, pieces=D.kept, dropped_outside=D.dropped, dropped_points=D.why, faces_by_material=D.added,

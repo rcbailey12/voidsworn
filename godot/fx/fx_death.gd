@@ -3661,7 +3661,10 @@ static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: in
 	var pieces: Array = []
 	var job_L: float = float(job.get("L", 1.0))
 	var ws_val: float = float(job.get("wreck_skin", 0.0)) if job.has("wreck_skin") else 0.0
-	if ws_val <= 0.0 and str(job.get("faction", "")) == "voidsworn" and bool(job.get("authored", false)):
+	# Earlier Chorus bakes have real organs but no skin marker. Both label
+	# splits and live cuts must leave the mouth open until those are rebaked.
+	var faction := str(job.get("faction", ""))
+	if ws_val <= 0.0 and faction in ["voidsworn", "chorus"] and bool(job.get("authored", false)):
 		var jsurfs: Array = job.get("surfs", [])
 		for sd_ws: Dictionary in jsurfs:
 			if bool(sd_ws.get("interior", false)) and not sd_ws.has("joint_face") and not bool(sd_ws.get("room_finish", false)):
@@ -6363,7 +6366,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	# lip ran from the skin straight along the cut normal, which lies in the skin's own plane, so the lip band sat on the
 	# plating and the two fought for depth and shadow. On an export with an authored skin thickness the inner edge also
 	# steps that thickness in from the skin, so the band crosses the plate's real cut thickness and leaves the skin plane.
-	var skin_step := float(pc["wreck_skin"]) if pc.has("wreck_skin") and kind == CAP_METAL else 0.0
+	var skin_step := float(pc["wreck_skin"]) if pc.has("wreck_skin") and (kind == CAP_METAL or (kind == CAP_FLESH and open_bay)) else 0.0
 	for p in outline:
 		polygon.append(Vector2((p - centre).dot(x), (p - centre).dot(y)))
 		# Keep the outside welded to the skin. Bend the inside of the broken edge, not the whole section.
@@ -6407,7 +6410,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	if not authored and kind == CAP_FLESH and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		_section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
-	if open_bay and skin_step > 0.0:
+	if open_bay and skin_step > 0.0 and kind == CAP_METAL:
 		_forged_lip(cap, outline, centre, inward, depth, skin_step)
 	else:
 		for i in outline.size():

@@ -865,6 +865,7 @@ def inside_material(zone, trim=False):
     material = bpy.data.materials[zone].copy()
     material.name = f'chorus_inside_{zone}'
     bsdf = material.node_tree.nodes.get('Principled BSDF')
+    bsdf.inputs['Metallic'].default_value = 0.0
     colour = bsdf.inputs['Base Color'].default_value
     bsdf.inputs['Base Color'].default_value = tuple(v * .54 for v in colour[:3]) + (1,)
     bsdf.inputs['Roughness'].default_value = .34
