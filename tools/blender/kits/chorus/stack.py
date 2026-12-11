@@ -494,8 +494,8 @@ BIO_NODE_STRENGTH = .42
 BIO_MAW_COLOR = (.46, .24, .044)
 BIO_MAW_STRENGTH = .64
 # Issue 2916 R2: restrained recessed spiracle gill bioluminescence (pale-amber / olive-amber, R542 compliant, metal=0.0).
-SPIRACLE_BIO_COLOR = (.48, .35, .048)
-SPIRACLE_BIO_STRENGTH = .88
+SPIRACLE_BIO_COLOR = (.46, .32, .042)
+SPIRACLE_BIO_STRENGTH = .52
 
 # Issue 3551: multi-material organic zones under C1+A3b (drier flank hide vs deeper crimson-umber vascular/sinew organs).
 # Linear RGB (crown/open face, recessed/shade, open-face roughness base, wet-crevice target roughness).

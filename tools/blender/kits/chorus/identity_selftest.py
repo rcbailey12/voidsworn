@@ -163,7 +163,7 @@ def check_b21_11_trim():
     )
     trim_objs = [bpy.data.objects.get(nm) for nm in expected_trim]
     missing = [nm for nm, ob in zip(expected_trim, trim_objs) if ob is None]
-    check(not missing, f'B21_11: all 12 sculptural organic trim objects built (missing={missing})')
+    check(not missing, f'B21_11: all {len(expected_trim)} sculptural organic trim objects built (missing={missing})')
     trim_objs = [o for o in trim_objs if o is not None]
 
     body = bpy.data.objects['chorus_C11_hull']
@@ -232,6 +232,62 @@ def check_b21_11_trim():
           f'B21_11 zero floating trim islands ({total_islands} islands checked, floating={floating_islands[:8]})')
     check(not sac_overlaps,
           f'B21_11 zero trim overlap with #2958 moving flank_sac_region (overlaps={sac_overlaps[:8]})')
+
+    # Verify V2 spiracle bilateral symmetry (Port = Starboard), uniform pitch, smooth contour, and ZERO collisions
+    cowl_ob = bpy.data.objects['chorus_trim_spiracle_cowls']
+    mw_c = cowl_ob.matrix_world
+    c_verts = [mw_c @ v.co for v in cowl_ob.data.vertices]
+    c_faces = [tuple(p.vertices) for p in cowl_ob.data.polygons]
+    L_world = float(sc.get('r209_length_world', 14.5))
+    cowl_centers = []
+    for isl_faces in _mesh_islands(c_verts, c_faces):
+        used = sorted({v for f in isl_faces for v in f})
+        pts_i = [c_verts[v] for v in used]
+        cen = sum(pts_i, Vector()) / len(pts_i)
+        cowl_centers.append(cen * L_world)
+    port_vents = sorted([p for p in cowl_centers if p.y > 0.0], key=lambda p: -p.x)
+    stbd_vents = sorted([p for p in cowl_centers if p.y < 0.0], key=lambda p: -p.x)
+    check(len(port_vents) == 4 and len(stbd_vents) == 4,
+          f'B21_11 v2 spiracles: 4 matched Port/Starboard pairs (port={len(port_vents)}, stbd={len(stbd_vents)})')
+    if len(port_vents) == 4 and len(stbd_vents) == 4:
+        max_dx_sym = max(abs(p.x - s.x) for p, s in zip(port_vents, stbd_vents))
+        max_dz_sym = max(abs(p.z - s.z) for p, s in zip(port_vents, stbd_vents))
+        # Measure proud lateral stand-off relative to the real sculpted chorus_C11_hull skin at each vent's (x, z)
+        standoff_diffs = []
+        for pv, sv in zip(port_vents, stbd_vents):
+            lp, _, _, _ = hull_bvh.ray_cast(Vector((pv.x / L_world, 0.45, pv.z / L_world)), Vector((0.0, -1.0, 0.0)), 0.7)
+            ls, _, _, _ = hull_bvh.ray_cast(Vector((sv.x / L_world, -0.45, sv.z / L_world)), Vector((0.0, 1.0, 0.0)), 0.7)
+            if lp is not None and ls is not None:
+                sp = pv.y - lp.y * L_world
+                ss = (-sv.y) - (-ls.y * L_world)
+                standoff_diffs.append(abs(sp - ss))
+        max_standoff_diff = max(standoff_diffs) if standoff_diffs else 9.0
+        check(max_dx_sym < 0.04 and max_dz_sym < 0.05 and max_standoff_diff < 0.08,
+              f'B21_11 v2 spiracles bilateral symmetry (max |dx|={max_dx_sym:.4f}, |dz|={max_dz_sym:.4f}, |standoff_diff|={max_standoff_diff:.4f})')
+        p_steps = [port_vents[i].x - port_vents[i + 1].x for i in range(3)]
+        s_steps = [stbd_vents[i].x - stbd_vents[i + 1].x for i in range(3)]
+        pitch_spread = max(p_steps + s_steps) - min(p_steps + s_steps)
+        check(pitch_spread < 0.06,
+              f'B21_11 v2 spiracles uniform longitudinal pitch (port={[round(d,3) for d in p_steps]}, stbd={[round(d,3) for d in s_steps]}, spread={pitch_spread:.4f})')
+        # Smooth natural thorax-arch dorsal-ventral contour (rising gently from bow to broadest thorax, then tapering smoothly aft)
+        z_curve_ok = (port_vents[1].z >= port_vents[2].z and port_vents[2].z >= port_vents[3].z
+                      and stbd_vents[1].z >= stbd_vents[2].z and stbd_vents[2].z >= stbd_vents[3].z)
+        check(z_curve_ok,
+              f'B21_11 v2 spiracles smooth body-contour height (port_z={[round(p.z,3) for p in port_vents]}, stbd_z={[round(s.z,3) for s in stbd_vents]})')
+        for idx_v, (pv, sv) in enumerate(zip(port_vents, stbd_vents), 1):
+            print(f'  [SPIRACLE PAIR {idx_v}] Port=({pv.x:+.3f}, {pv.y:+.3f}, {pv.z:+.3f})  Stbd=({sv.x:+.3f}, {sv.y:+.3f}, {sv.z:+.3f})', flush=True)
+
+    # Verify ZERO BVH collisions between spiracle organs and ALL non-spiracle trim meshes (ribs, crests, tendons, veins, follicles)
+    spir_names = {'chorus_trim_spiracle_cowls', 'chorus_trim_spiracle_gills', 'chorus_trim_spiracle_basins', 'chorus_trim_spiracle_bio'}
+    spir_bvhs = [(o.name, _bvh_from_obj(o)) for o in trim_objs if o.name in spir_names]
+    other_bvhs = [(o.name, _bvh_from_obj(o)) for o in trim_objs if o.name not in spir_names]
+    spir_clashes = []
+    for snm, sbvh in spir_bvhs:
+        for onm, obvh in other_bvhs:
+            if sbvh.overlap(obvh):
+                spir_clashes.append((snm, onm))
+    check(not spir_clashes,
+          f'B21_11 v2 zero collisions between spiracles and ribs/crests/tendons/veins/follicles (clashes={spir_clashes})')
 
     # Verify discrete organs (spiracles & follicles) stay clear of transverse break seams
     t_lines = list(sc.get('r209_t_lines', ()))
