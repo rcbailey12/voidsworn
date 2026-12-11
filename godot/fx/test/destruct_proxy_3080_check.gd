@@ -286,11 +286,12 @@ func _proxy_undecided_not_counted() -> void:
 	PROXY.clear_session()
 
 
-# Concurrent multi-hull cold-rebuild stress test on WorkerThreadPool (Codex blocker #1, issue 3250):
+# Concurrent multi-hull cold-rebuild stress test on two explicit OS threads (Codex blocker #1, issue 3250):
+# Uses Thread.new() so 2-vCPU CI runners cannot starve the barrier behind WorkerThreadPool's low-priority slot limit.
 # Round 1: two distinct dense hulls (ithar + voidsworn) collide on simultaneous cold stand-in builds.
 # Round 2: two ships sharing one dense mesh collide on simultaneous cold stand-in build (_building mutex contention).
 func _concurrent_cold_rebuilds() -> void:
-	# Round 1: two distinct dense hulls cold-rebuilding simultaneously on WorkerThreadPool (165 segs = ~22.8k tris >= MIN_TRIS)
+	# Round 1: two distinct dense hulls cold-rebuilding simultaneously on two OS threads (165 segs = ~22.8k tris >= MIN_TRIS)
 	var m1: Array = CANON.synthetic_ship(world, 165, false, true, "ithar", null, "C1")
 	var m2: Array = CANON.synthetic_ship(world, 165, false, true, "voidsworn", null, "C2")
 	var s1 = m1[1]
@@ -323,37 +324,38 @@ func _concurrent_cold_rebuilds() -> void:
 	var arrived: Array[int] = [0]
 	var overlapped: Array[bool] = [false]
 	var timed_out: Array[bool] = [false]
-	var require_overlap := OS.get_processor_count() >= 2
 	var wait_gate := func() -> bool:
-		if not require_overlap:
-			return true
 		gate_lock.lock()
 		arrived[0] = arrived[0] + 1
-		var deadline := Time.get_ticks_msec() + 2000
+		var deadline := Time.get_ticks_msec() + 5000
 		while arrived[0] < 2 and not timed_out[0]:
 			if Time.get_ticks_msec() >= deadline:
 				timed_out[0] = true
 				break
 			gate_lock.unlock()
-			OS.delay_usec(200)
+			OS.delay_msec(1)
 			gate_lock.lock()
 		if arrived[0] >= 2 and not timed_out[0]:
 			overlapped[0] = true
 		var ok_go: bool = overlapped[0] and not timed_out[0]
 		gate_lock.unlock()
 		return ok_go
-	var t1 := WorkerThreadPool.add_task(func() -> void:
+	var t1 := Thread.new()
+	var t2 := Thread.new()
+	var err1 := t1.start(func() -> void:
 		if not wait_gate.call():
 			return
 		BREACH.rebuild(w1, j1)
 	)
-	var t2 := WorkerThreadPool.add_task(func() -> void:
+	var err2 := t2.start(func() -> void:
 		if not wait_gate.call():
 			return
 		BREACH.rebuild(w2, j2)
 	)
-	WorkerThreadPool.wait_for_task_completion(t1)
-	WorkerThreadPool.wait_for_task_completion(t2)
+	if err1 == OK:
+		t1.wait_to_finish()
+	if err2 == OK:
+		t2.wait_to_finish()
 	var hids = DEATH.take_cut_helper_ids()
 	if not is_same(hids, null):
 		for hid in (hids as Array):
@@ -362,9 +364,8 @@ func _concurrent_cold_rebuilds() -> void:
 	var on2: Dictionary = CANON.wound_canon(w2.out, s2.hull.L)
 	var d1: Dictionary = CANON.diff(off1, on1)
 	var d2: Dictionary = CANON.diff(off2, on2)
-	if require_overlap:
-		_ok(not timed_out[0] and overlapped[0] and arrived[0] == 2,
-			"concurrent_cold: round 1 workers genuinely overlapped at barrier (arrived=%d, overlapped=%s, timed_out=%s)" % [arrived[0], str(overlapped[0]), str(timed_out[0])])
+	_ok(err1 == OK and err2 == OK and not timed_out[0] and overlapped[0] and arrived[0] == 2,
+		"concurrent_cold: round 1 workers genuinely overlapped at barrier (arrived=%d, overlapped=%s, timed_out=%s)" % [arrived[0], str(overlapped[0]), str(timed_out[0])])
 	_ok(PROXY.builds - builds_r1 == 2, "concurrent_cold: two distinct dense hulls built two stand-ins concurrently (delta=%d)" % [PROXY.builds - builds_r1])
 	_ok(d1.is_empty() and d2.is_empty(), "concurrent_cold: both concurrent cold rebuilds match stand-in off (%s / %s)" % [str(d1), str(d2)])
 
@@ -389,27 +390,30 @@ func _concurrent_cold_rebuilds() -> void:
 	arrived[0] = 0
 	overlapped[0] = false
 	timed_out[0] = false
-	var t1b := WorkerThreadPool.add_task(func() -> void:
+	var t1b := Thread.new()
+	var t3b := Thread.new()
+	var err1b := t1b.start(func() -> void:
 		if not wait_gate.call():
 			return
 		BREACH.rebuild(w1b, j1)
 	)
-	var t3b := WorkerThreadPool.add_task(func() -> void:
+	var err3b := t3b.start(func() -> void:
 		if not wait_gate.call():
 			return
 		BREACH.rebuild(w3b, j3)
 	)
-	WorkerThreadPool.wait_for_task_completion(t1b)
-	WorkerThreadPool.wait_for_task_completion(t3b)
+	if err1b == OK:
+		t1b.wait_to_finish()
+	if err3b == OK:
+		t3b.wait_to_finish()
 	var hids2 = DEATH.take_cut_helper_ids()
 	if not is_same(hids2, null):
 		for hid in (hids2 as Array):
 			WorkerThreadPool.wait_for_task_completion(int(hid))
 	var d1b: Dictionary = CANON.diff(off1, CANON.wound_canon(w1b.out, s1.hull.L))
 	var d3b: Dictionary = CANON.diff(off3, CANON.wound_canon(w3b.out, s3.hull.L))
-	if require_overlap:
-		_ok(not timed_out[0] and overlapped[0] and arrived[0] == 2,
-			"concurrent_cold: round 2 shared-mesh workers genuinely overlapped at barrier (arrived=%d, overlapped=%s, timed_out=%s)" % [arrived[0], str(overlapped[0]), str(timed_out[0])])
+	_ok(err1b == OK and err3b == OK and not timed_out[0] and overlapped[0] and arrived[0] == 2,
+		"concurrent_cold: round 2 shared-mesh workers genuinely overlapped at barrier (arrived=%d, overlapped=%s, timed_out=%s)" % [arrived[0], str(overlapped[0]), str(timed_out[0])])
 	_ok(PROXY.builds - builds_r2 == 1, "concurrent_cold: shared mesh built stand-in once under contention (delta=%d)" % [PROXY.builds - builds_r2])
 	_ok(d1b.is_empty() and d3b.is_empty(), "concurrent_cold: both contended shared-mesh workers match off (%s / %s)" % [str(d1b), str(d3b)])
 	PROXY.lanes_override = -1
