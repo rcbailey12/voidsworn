@@ -212,7 +212,7 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 			continue
 		var cell_rng := RandomNumberGenerator.new()
 		cell_rng.seed = hash("%s|%s|%s" % [str(info.get("seed", 1763)), kind, key])
-		visuals[key] = debris_scatter(self, hw.call(int(cell[0]), int(cell[1])), cell_rng)
+		visuals[key] = debris_scatter(self, hw.call(int(cell[0]), int(cell[1])), cell_rng, battle_factions(board))
 	return piece
 
 
@@ -267,10 +267,13 @@ static func _bounds(node: Node3D) -> AABB:
 	return bounds
 
 
-# issue 2459: the loose wreck scatter round a hole's one station or hulk: five torn pieces from the debris field's kit,
-# smaller and sparser than a full derelict cluster, so the hex reads as debris and never as another copy of the piece.
-static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator) -> Node3D:
-	var wreck_meshes := LIVING.wreck_pieces()
+# issue 2459 + 1362: the loose wreck scatter round a hole's one station or hulk: five torn pieces matched to the
+# battle's participating factions through the shared resolver (LIVING.resolve_debris_factions), using deterministic
+# authored kit scraps for both populated and empty/unknown rosters.
+static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, factions: Array = []) -> Node3D:
+	var resolved := LIVING.resolve_debris_factions(factions)
+	var faction_entries: Array = LIVING.faction_wreck_entries(resolved)
+	var wreck_meshes := LIVING.wreck_pieces() if faction_entries.is_empty() else []
 	var n := Node3D.new()
 	n.name = "HoleDebris"
 	n.set_meta("hole_debris", true)
@@ -281,7 +284,12 @@ static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerato
 		var angle := phase + i * TAU / 4.0 + rng.randf_range(-0.4, 0.4)
 		var off := Vector3(rng.randf_range(-1.2, 1.2), rng.randf_range(0.0, 2.0), rng.randf_range(-1.2, 1.2)) if i == 0 else Vector3(cos(angle) * rng.randf_range(3.6, 5.2), rng.randf_range(-0.5, 2.0), sin(angle) * rng.randf_range(3.6, 5.2))
 		var radius := rng.randf_range(3.0, 3.6) if i == 0 else rng.randf_range(1.6, 2.6)
-		cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], wreck_material(), off, radius, rng)
+		if not faction_entries.is_empty():
+			var entry: Dictionary = faction_entries[rng.randi() % faction_entries.size()]
+			var mi := cluster_piece(n, entry["mesh"] as Mesh, null, off, radius, rng)
+			mi.set_meta("wreck_faction", String(entry["faction"]))
+		else:
+			cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], wreck_material(), off, radius, rng)
 	return n
 
 
