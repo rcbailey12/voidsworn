@@ -158,6 +158,62 @@ def _bvh_from_obj(obj):
     return BVHTree.FromPolygons(verts, faces) if faces else None
 
 
+def check_seed_sweep(muzzle, meshes):
+    """Sweep every GLB vertex continuously through the push, in recipe coordinates."""
+    sys.path.insert(0, str(ROOT / 'contrib/opus/experiments/detail_agents/tools'))
+    import torpsweep
+    game = torpsweep.game()
+    verts, faces = torpsweep.load_round('chorus')
+    assert verts and faces and game['CAP'] is not None
+    length = torpsweep.drawn_length('Destroyer')
+    ka = max(game['VIS_K'], min(game['KMAX'], max(game['KMIN'], length / game['DIV'])))
+    size = ka * game['CAP'] * game['ROUND']
+    push = ka * game['TRAVEL'] * game['PUSH']
+    tip = Vector(muzzle['tip'])
+    bore, up = Vector(muzzle['aim']), Vector(muzzle['normal'])
+    points, polygons, names = [], [], []
+    for obj in meshes:
+        offset = len(points)
+        points.extend(obj.matrix_world @ v.co for v in obj.data.vertices)
+        polygons.extend(tuple(offset + i for i in p.vertices) for p in obj.data.polygons)
+        names.extend([obj.name] * len(obj.data.polygons))
+    obstacles = BVHTree.FromPolygons(points, polygons)
+    bow = max(v.x for v in points)
+    print(f'SWEEP chorus_torp.glb vertices={len(verts)} triangles={len(faces)} cap={game["CAP"]} '
+          f'drawn_scale={size:.5f} push={push:.5f} hull_length={length:.5f}', flush=True)
+
+    def sweep(axis, target):
+        # _launch_dir in Blender axes (+Z up), for targets in the forward arc.
+        d = axis.normalized()
+        if d.z > .55:
+            d = (d + target * 1.1).normalized()
+        if d.z > game['RISE']:
+            flat = Vector((d.x, d.y, 0)).normalized()
+            d = flat * math.sqrt(1 - game['RISE'] ** 2) + up * game['RISE']
+        pose = torpsweep.pose_basis(d)
+        start = [tip + (pose @ v) * (size / length) for v in verts]
+        # The end is wholly beyond the bow. A vertex already inside a solid
+        # must cross its surface on the way out, even between animation frames.
+        assert min(v.x for v in start) + d.x * push / length > bow
+        hits = {}
+        for v in start:
+            face = obstacles.ray_cast(v, d, push / length)[2]
+            if face is not None:
+                hits[names[face]] = hits.get(names[face], 0) + 1
+        return d, hits
+
+    for angle in (0, 45, -45):
+        a = math.radians(angle)
+        target = Vector((math.cos(a), math.sin(a), 0))
+        d, hits = sweep(bore if muzzle.get('launch_along_bore') else up, target)
+        check(not hits and (d - bore).length < 1e-6,
+              f'C13 {angle:+d} deg: swept vertex hits={sum(hits.values())} {hits}, axis={tuple(d)}')
+        if angle:
+            _, control = sweep(up, target)
+            check(any(name in control for name in ('L1_mount_tissue', 'L1_mount_pit')),
+                  f'C13 {angle:+d} deg: old deck launch detected {sum(control.values())} hits {control}')
+
+
 def check_stack_zero_metal_and_r542():
     code = json.loads(Path(os.environ['R209_SHIP']).read_text(encoding='utf-8'))['game_code']
     stack = S.for_ship(code) or S
@@ -263,6 +319,8 @@ def check_hull(code, state, base):
         assert {o.name for o in launcher} == {'L1_mount_' + mat for mat in ('flesh', 'flesh2', 'pit', 'tissue')}
     body = bpy.data.objects[code + '_hull']
     meshes = [o for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior']
+    if spitter:
+        check_seed_sweep(m, meshes)
     hull_objs = [o for o in meshes if o.get('role') == 'hull']
     parts = [o for o in meshes if o.get('role') != 'hull']
     fittings = [(o.name, _bvh_from_obj(o)) for o in meshes
@@ -371,7 +429,7 @@ def check_hull(code, state, base):
         if r['kind'] == 'rcs':
             assert all(t.find_nearest(Vector(r['pos']))[3] > 1.4 * r.get('bore_radius', .01)
                        for t in trim_trees), r['name']
-    for mat in bpy.data.materials:
+    for mat in {slot.material for ob in sc.objects for slot in ob.material_slots if slot.material}:
         assert mat.metallic == 0, mat.name
         if mat.use_nodes:
             for shader in mat.node_tree.nodes:
@@ -389,6 +447,23 @@ def check_hull(code, state, base):
 
 
 PAIRS = dict(chorus_C11=7, chorus_C12=7, chorus_C13=6, chorus_C14=9, chorus_C10=12)
+
+
+def check_material_scope():
+    import kit
+    from chorus import identity
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    ship = kit.Kit('scope_test', 1.)
+    panel = ship.box('skin', 0, 1, 0, 1, 0, 1, 'flesh')
+    other = bpy.data.meshes.new('other_build')
+    for mat in (panel.active_material, bpy.data.materials.new('unrelated')):
+        mat.use_nodes = True
+        mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = .75
+        other.materials.append(mat)
+    identity._finish_materials(ship)
+    check(panel.active_material.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value == 0
+          and all(m.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value == .75 for m in other.materials),
+          'Chorus zero metal leaves shared and unrelated materials untouched')
 
 
 def main():
@@ -411,6 +486,7 @@ def main():
             assert not folder.is_relative_to(ROOT)
             folder.mkdir(parents=True, exist_ok=True)
             bpy.ops.wm.save_as_mainfile(filepath=str(folder / (code + '.blend')), compress=True)
+    check_material_scope()
     if fails:
         raise RuntimeError(f'Chorus V3: {fails} failures')
     print('PASS Chorus V3: 5/5 hulls, 0 failures', flush=True)

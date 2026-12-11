@@ -62,35 +62,38 @@ def _clamp(value, lo, hi):
     return max(lo, min(hi, float(value)))
 
 
-def _ensure_materials(kit_mod):
-    """Register organic trim materials in kit.MATS and guarantee metallic = 0.0 across all Chorus materials."""
-    kit_mod.MATS.update(TRIM_MATERIALS)
-    for name, (_rgb, emit) in TRIM_MATERIALS.items():
-        mat = kit_mod.mat(name)
-        if mat and mat.use_nodes:
-            bsdf = mat.node_tree.nodes.get('Principled BSDF')
-            if bsdf:
-                bsdf.inputs['Metallic'].default_value = 0.0
-                if name == 'cartilage':
-                    bsdf.inputs['Roughness'].default_value = 0.62
-                elif name == 'sinew':
-                    bsdf.inputs['Roughness'].default_value = 0.44
-                elif name == 'bio_seam':
-                    bsdf.inputs['Roughness'].default_value = 0.36
-                    bsdf.inputs['Base Color'].default_value = (0.036, 0.024, 0.009, 1.0)
-                    bsdf.inputs['Emission Color'].default_value = (0.44, 0.31, 0.040, 1.0)
-                    bsdf.inputs['Emission Strength'].default_value = float(emit)
-
-
-def _enforce_zero_metal():
-    """Guarantee metallic == 0.0 across every material currently in the Blender scene (R550)."""
-    for mat in bpy.data.materials:
-        if not mat or not mat.use_nodes or not mat.node_tree:
+def _finish_materials(K):
+    """Apply the Chorus finish only to this build, including its interior (R550)."""
+    slots = {}
+    for collection in (K.coll, K.cin):
+        for ob in collection.objects:
+            for slot in ob.material_slots:
+                if slot.material:
+                    slots.setdefault(slot.material, []).append(slot)
+    for mat, owned in slots.items():
+        name = mat.name
+        # kit.mat reuses named materials. Keep other builds' users on the original.
+        if mat.users > len(owned):
+            mat = mat.copy()
+            for slot in owned:
+                slot.material = mat
+        mat.metallic = 0.0
+        if not mat.use_nodes or not mat.node_tree:
             continue
         bsdf = mat.node_tree.nodes.get('Principled BSDF')
-        if bsdf and 'Metallic' in bsdf.inputs:
-            if not bsdf.inputs['Metallic'].is_linked:
-                bsdf.inputs['Metallic'].default_value = 0.0
+        if not bsdf:
+            continue
+        if not bsdf.inputs['Metallic'].is_linked:
+            bsdf.inputs['Metallic'].default_value = 0.0
+        if name == 'cartilage':
+            bsdf.inputs['Roughness'].default_value = 0.62
+        elif name == 'sinew':
+            bsdf.inputs['Roughness'].default_value = 0.44
+        elif name == 'bio_seam':
+            bsdf.inputs['Roughness'].default_value = 0.36
+            bsdf.inputs['Base Color'].default_value = (0.036, 0.024, 0.009, 1.0)
+            bsdf.inputs['Emission Color'].default_value = (0.44, 0.31, 0.040, 1.0)
+            bsdf.inputs['Emission Strength'].default_value = TRIM_MATERIALS[name][1]
 
 
 def _write_point_attrs(mesh, attrs):
@@ -1356,7 +1359,7 @@ def _build_family_4_nerve_veins(K, surf):
 
 def dress(K, kit_mod):
     """Apply the complete Chorus V3 3D sculptural organic trim pass onto the finalized C1+A3b grown hull."""
-    _ensure_materials(kit_mod)
+    kit_mod.MATS.update(TRIM_MATERIALS)
     surf = HullSurface(K, kit_mod)
 
     objs = []
@@ -1365,7 +1368,7 @@ def dress(K, kit_mod):
     objs.extend(_build_family_3_collar_tendons(K, surf))
     objs.extend(_build_family_4_nerve_veins(K, surf))
 
-    _enforce_zero_metal()
+    _finish_materials(K)
     tri_total = sum(len(o.data.polygons) * 2 for o in objs if o and o.type == 'MESH')
     print(f'[2916] {K.code} Chorus organic 3D trim v3: {len(objs)} objects, ~{tri_total} tris (metal=0.0, zero pasted vents)', flush=True)
     return objs
@@ -1382,7 +1385,7 @@ def after_armour(K, kit, scale, stations, crowns):
     def finish_trim():
         finish()
         bpy.context.view_layer.update()
-        _ensure_materials(kit)
+        kit.MATS.update(TRIM_MATERIALS)
         surf = HullSurface(K, kit, scale)
         pleats = []
         for i, (x, length, top, bottom) in enumerate(stations):
@@ -1393,7 +1396,7 @@ def after_armour(K, kit, scale, stations, crowns):
                            .32 if i % 2 else .56, .5 + i * .91, True, seg))
         _build_family_2_dermal_pleats(K, surf, pleats)
         _grow_crowns(K, surf, crowns)
-        _enforce_zero_metal()
+        _finish_materials(K)
 
     K.finish = finish_trim
     K.change('Paired swept chitin pleats, cartilage lips, recessed living seams and fluted shoulder folds',

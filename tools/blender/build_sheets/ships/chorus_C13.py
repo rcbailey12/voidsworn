@@ -133,7 +133,8 @@ def build(K):
     tip, axis, radius = tuple(mouth['pos'][1]), tuple(mouth['axis'][1]), mouth['radius']
     lane = dict(apex=tip, dir=axis, u=(0, 1, 0), w=(0, 0, 1), hu=radius + .04, hw=radius + .04,
                 half=3., length=K.length * .8, what='firing lane')
-    aperture = dict(pos=tip, dir=axis, r=radius, length=K.length * .8, cone=4., what='seed pocket')
+    aperture = dict(pos=tip, dir=axis, r=radius, length=K.length * .8, cone=4., what='seed pocket',
+                    launch_along_bore=True)
     K.fitdata.append(dict(id='L1', kind='launcher', slot='F', lanes=[lane], apertures=[aperture]))
     K.features.append(dict(id='L1', kind='launcher', what='muscular seed pocket below the spine gland',
                            count=1, pos=chin, aim=(0., 0.), slot='F', weapon='torp', src='designed',

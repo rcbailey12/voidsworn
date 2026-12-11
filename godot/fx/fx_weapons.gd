@@ -1368,7 +1368,6 @@ static func _launch_dir(mn: Vector3, from: Vector3, to: Vector3) -> Vector3:
 static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "", pd_ship := "", pd_cue := false, contact := false, vsize := 1.0, target = null, aim := {}, launch_seat := Vector3.INF) -> float:
 	var eng: Color = fac["engine"]
 	var old := _old_launch   # the launch before this change, for before shots only
-	var ed := _launch_dir(mn, from, to)
 	var ej: float = 0.0 if old else float(LAUNCH_EJECT.get(lk, 0.2))
 	var tl := tf - ej   # the hatch opens (the vent delay before tf, 0.75 s for torpedoes and 0.45 s for the rest, is longer than the slide, so this stays after the order)
 	# Keep the actual seat before the muzzle flash's lift, including cached fallback seats.
@@ -1381,12 +1380,18 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var ln := (frame.basis.transposed() * mn).normalized()
 		for gun: Dictionary in src.hull.points.get("gun", []):
 			if (gun.p as Vector3).distance_squared_to(lp) < 0.0001:
-				if lk == "rockets" and str(gun.get("weapon", "")) == "htorp":
+				# A recessed bow tube ejects along its barrel (local -Z), not the
+				# hard point's up axis. Keep it in ship space for the live hatch pose.
+				if lk == "torp" and gun.get("ex", {}).get("launch_along_bore", false):
+					ln = gun["f"]
+					mn = (frame.basis * ln).normalized()
+				elif lk == "rockets" and str(gun.get("weapon", "")) == "htorp":
 					rack_radius = float(gun.get("r", 0.0))
 					rack_axis = (frame.basis * (gun["f"] as Vector3)).normalized()
 				break
 		mouth = {"lp": lp, "ln": ln}
 		_set_surface_contact_frame(mouth, frame)
+	var ed := _launch_dir(mn, from, to)
 	# The hatch and each round sample the same local mouth on their own frame.
 	fx.later(tl, func l_hatch() -> void:
 		_refresh_surface_contact(src, mouth)
