@@ -1250,6 +1250,23 @@ function quarantineRecovery({ tmp, source, run, runScript }, { two }) {
     `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Use = @{} }) $false 'empty use probe'`,
     `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Looked = $true }) $false 'looked-only probe'`,
     `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Looked = $true; Blobs = 'bad' }) $false 'bad blobs probe'`,
+    `# Blocker 1: incomplete or ungrounded probes with Looked/Checked/Confirmed=$true and matching blob must NEVER short-circuit to $true`,
+    `$relayedSha1 = Get-BlobSha $fRelayed1.FullName`,
+    `$matchDict = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)`,
+    `$matchDict[${psLit(relayedRel1)}] = $relayedSha1`,
+    `$validUse = Get-SlotLastUse ${psLit(slotDir)}`,
+    `$fakeTip = 'a' * 40`,
+    `$validRef = ${psLit(`relay2/${relayRef}`)}`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Looked = $true; Blobs = $matchDict; Checked = $true; Confirmed = $true }) $false 'missing Use/Tip/Ref keys rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $null; Looked = $true; Blobs = $matchDict; Tip = ''; Ref = ''; Checked = $true; Confirmed = $true }) $false 'null Use and empty Tip/Ref rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = @{}; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'empty Use hashtable rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = @{ attempt = 'relative'; name = 'new' }; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'relative Use attempt rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = 'not-a-sha'; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'non-sha Tip rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = 'not-a-relay'; Checked = $true; Confirmed = $true }) $false 'invalid Ref rejected'`,
+    `# Blocker 2a: OrderedDictionary and plain hashtable Blobs must fail closed without throwing on ContainsKey under PS 5.1 StrictMode`,
+    `$orderedBlobs = [ordered]@{ ${psLit(relayedRel1)} = $relayedSha1 }`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $orderedBlobs; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'ordered dictionary Blobs rejected without throw'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = @{ ${psLit(relayedRel1)} = $relayedSha1 }; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'plain hashtable Blobs rejected without throw'`,
     `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '') $false '3-arg recovery copy unmatched'`,
     `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '' $null) $false '4-arg null recovery copy unmatched'`,
     `Assert-Eq (Test-SlotRecoveryCopy $fInstalled ${psLit(installedRel)} '' $null) $true 'build match with null probe'`,
@@ -1300,6 +1317,48 @@ function quarantineRecovery({ tmp, source, run, runScript }, { two }) {
   result = runScript(staleHarness, qEnv);
   assert.equal(result.status, 0, result.out);
   assert.match(result.out, /STRICT_STALE_PASS/, result.out);
+
+  // Blocker 2b: Get-SlotUnexplained under Set-StrictMode -Version Latest with missing/partial last_use.txt and legacy ships_copied.txt.
+  const strictSlot = path.join(rootDir, 'slots', 'slot_gpu_3');
+  const strictRepo = path.join(strictSlot, 'repo');
+  const legacyFleetRel = 'godot/assets/ships/V16_37/legacy_fleet.glb';
+  const legacyFleetBytes = Buffer.from('legacy fleet copy bytes\n');
+  const strictUnmatchedRel = 'godot/assets/ships/V16_37/unmatched_strict.glb';
+  const strictUnmatchedBytes = Buffer.from('strict unexplained ship bytes\n');
+  fs.mkdirSync(strictSlot, { recursive: true });
+  git(['clone', '-q', '--local', mirror, strictRepo]);
+  git(['-C', strictRepo, 'checkout', '-q', '--detach', two]);
+  write(path.join(strictRepo, installedRel), installedBytes);
+  write(path.join(strictRepo, legacyFleetRel), legacyFleetBytes);
+  write(path.join(strictRepo, strictUnmatchedRel), strictUnmatchedBytes);
+  const legacyFleetSha = createHash('sha256').update(legacyFleetBytes).digest('hex');
+
+  const unexplainedHarness = path.join(rootDir, 'strict_unexplained_test.ps1');
+  write(unexplainedHarness, [
+    `$ErrorActionPreference = 'Stop'`,
+    `. ${psLit(headLibPath)} live`,
+    `Set-StrictMode -Version Latest`,
+    `$slot = ${psLit(strictSlot)}`,
+    `$repo = ${psLit(strictRepo)}`,
+    `# Case 1: no write_ledger.json and no last_use.txt (Get-SlotLastUse returns empty hashtable)`,
+    `$rows1 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows1 -join '|') -cne ('new: ' + ${psLit(legacyFleetRel)} + '|new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows1: " + ($rows1 -join ',')) }`,
+    `# Case 2: partial last_use.txt with attempt only (missing name key)`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'last_use.txt'), ('attempt ' + ${psLit(attemptDir)} + "\`n"))`,
+    `$rows2 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows2 -join '|') -cne ('new: ' + ${psLit(legacyFleetRel)} + '|new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows2: " + ($rows2 -join ',')) }`,
+    `# Case 3: legacy ships_copied.txt fallback without write_ledger.json explains recorded fleet file without StrictMode error`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'last_use.txt'), ('attempt ' + ${psLit(attemptDir)} + "\`nname new\`n"))`,
+    `$stamp = Get-SlotUseStamp $slot`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'ships_copied.txt'), "last use $stamp\`n${legacyFleetSha} ${legacyFleetBytes.length} ${legacyFleetRel}\`n")`,
+    `$rows3 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows3 -join '|') -cne ('new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows3: " + ($rows3 -join ',')) }`,
+    `Write-Output 'STRICT_UNEXPLAINED_PASS'`,
+  ].join('\n') + '\n');
+
+  result = runScript(unexplainedHarness, qEnv);
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /STRICT_UNEXPLAINED_PASS/, result.out);
 
   console.log('PASS 3657 quarantine & strict relay probe: unmatched ship/gen files save and verify without Looked error, build/main copies explain, and New-SlotRelayProbe passes under StrictMode');
 }

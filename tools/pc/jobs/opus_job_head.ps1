@@ -2088,13 +2088,26 @@ function Get-SlotLastUse($dir) {
   }
   return $u
 }
+function Get-SlotOptionalField($obj, [string]$name) {
+  if ($null -eq $obj) { return $null }
+  if ($obj -is [hashtable]) {
+    if ($obj.ContainsKey($name)) { return $obj[$name] }
+    return $null
+  }
+  $prop = $obj.PSObject.Properties[$name]
+  if ($null -ne $prop) { return $prop.Value }
+  return $null
+}
 function Get-SlotResultRoot($use) {
   if (-not ($use -is [hashtable]) -or -not $use.ContainsKey('attempt') -or -not $use.ContainsKey('name')) { return }
-  if (-not $use['attempt'] -or $use['name'] -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z') { return }
+  if (-not ($use['attempt'] -is [string]) -or -not $use['attempt'] -or -not [IO.Path]::IsPathRooted($use['attempt']) -or
+      -not ($use['name'] -is [string]) -or $use['name'] -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z') { return }
   if (Get-AttemptProblem $use['attempt']) {
     # Ship pilots may put each hull's attempt one level inside the job folder.
     $hull = Split-Path -Parent $use['attempt']
+    if (-not $hull) { return }
     $job = Split-Path -Parent $hull
+    if (-not $job) { return }
     if ($use['name'] -cne 'ship' -or (Split-Path -Leaf $use['attempt']) -cnotmatch '\Aout_slot_[A-Za-z0-9_-]+\z' -or
         (Split-Path -Leaf $hull) -cnotmatch '\Aship_[A-Za-z0-9_-]+\z' -or
         (Split-Path -Leaf $job) -cnotmatch '\A[A-Za-z0-9_-]+\z' -or (Split-Path -Parent $job) -ine $vt -or
@@ -2117,12 +2130,15 @@ function New-SlotRelayProbe($use) {
 function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
   # A relay receipt is only a place to look. Check exact bytes at the source attempt's saved path,
   # and consult origin only if the cached relay actually has a matching regular file.
-  if (-not $probe -or -not ($probe -is [hashtable])) { return $false }
-  if (-not ($probe.ContainsKey('Looked') -and $probe['Looked'])) {
+  if (-not ($probe -is [hashtable])) { return $false }
+  foreach ($key in @('Use', 'Looked', 'Blobs', 'Tip', 'Ref', 'Checked', 'Confirmed')) {
+    if (-not $probe.ContainsKey($key)) { return $false }
+  }
+  if (-not $probe['Looked']) {
     $probe['Looked'] = $true
     $probe['Blobs'] = $null; $probe['Tip'] = $null; $probe['Ref'] = $null
     $probe['Checked'] = $false; $probe['Confirmed'] = $false
-    $use = if ($probe.ContainsKey('Use')) { $probe['Use'] } else { $null }
+    $use = $probe['Use']
     if (-not (Get-SlotResultRoot $use)) { return $false }
     $job = Split-Path -Leaf (Split-Path -Parent $use['attempt'])
     $place = Get-RelayPlace $use['attempt'] $job (Split-Path -Leaf $use['attempt'])
@@ -2145,17 +2161,18 @@ function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
     }
     $probe['Blobs'] = $blobs; $probe['Tip'] = $tip.Stdout[0]; $probe['Ref'] = $place.Ref
   }
-  if (-not $probe.ContainsKey('Blobs') -or -not ($probe['Blobs'] -is [Collections.IDictionary]) -or -not $probe['Blobs'].ContainsKey($rel)) { return $false }
+  if (-not ($probe['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or -not $probe['Blobs'].ContainsKey($rel)) { return $false }
   if ($probe['Blobs'][$rel] -cne (Get-BlobSha $file.FullName)) { return $false }
-  if (-not ($probe.ContainsKey('Checked') -and $probe['Checked'])) {
-    $probe['Checked'] = $true
-    if (-not $probe.ContainsKey('Ref') -or -not $probe['Ref'] -or -not $probe.ContainsKey('Tip') -or -not $probe['Tip']) {
-      $probe['Confirmed'] = $false
-    } else {
-      $probe['Confirmed'] = (Invoke-LsRemote $probe['Ref'] 15) -ceq $probe['Tip']
-    }
+  if (-not ($probe['Tip'] -is [string]) -or $probe['Tip'] -cnotmatch '\A[0-9a-f]{40}\z' -or
+      -not ($probe['Ref'] -is [string]) -or $probe['Ref'] -cnotmatch ('\A' + $relayPattern + '\z') -or
+      -not ($probe['Use'] -is [hashtable]) -or -not (Get-SlotResultRoot $probe['Use'])) {
+    return $false
   }
-  return [bool]($probe.ContainsKey('Confirmed') -and $probe['Confirmed'])
+  if (-not $probe['Checked']) {
+    $probe['Checked'] = $true
+    $probe['Confirmed'] = (Invoke-LsRemote $probe['Ref'] 15) -ceq $probe['Tip']
+  }
+  return [bool]$probe['Confirmed']
 }
 function Test-SlotRecoveryCopy($file, $rel, $livePc, $relayProbe = $null) {
   if ($rel -cnotmatch '\Agodot/(?:gen|assets/ships)/' -or (Test-Stage7RollbackPath $rel)) { return $false }
@@ -2348,37 +2365,46 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
     $relayProbe = New-SlotRelayProbe (Get-SlotLastUse $dir)
   }
   $ledger = Read-SlotLedger $dir
-  $sameBenchCheckout = $BenchLeaseToken -and $ledger -and -not $ledger.pending -and
-    $ledger.token -ceq $BenchLeaseToken -and $ledger.head -ceq $CheckoutHead
+  $sameBenchCheckout = $BenchLeaseToken -and $ledger -and -not (Get-SlotOptionalField $ledger 'pending') -and
+    (Get-SlotOptionalField $ledger 'token') -ceq $BenchLeaseToken -and (Get-SlotOptionalField $ledger 'head') -ceq $CheckoutHead
   $known = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   $saved = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   if ($ledger) {
     $resolved = @{}
-    foreach ($receipt in $ledger.receipts) {
-      if (-not $receipt.path) { continue }
-      if ($receipt.ship_output) {
-        $out = $receipt.output
-        if (-not $out -or $receipt.writer -cne 'stage7') { continue }
+    foreach ($receipt in @(Get-SlotOptionalField $ledger 'receipts')) {
+      $receiptPath = Get-SlotOptionalField $receipt 'path'
+      if (-not $receiptPath) { continue }
+      if (Get-SlotOptionalField $receipt 'ship_output') {
+        $out = Get-SlotOptionalField $receipt 'output'
+        if (-not $out -or (Get-SlotOptionalField $receipt 'writer') -cne 'stage7') { continue }
         if (-not $resolved.ContainsKey($out)) { $resolved[$out] = Find-SlotShipOutput $out $ledger.clean }
         if (-not $resolved[$out]) { continue }
         $receipt.output = $resolved[$out]
       }
-      $saved[$receipt.path] = $receipt
+      $saved[$receiptPath] = $receipt
     }
-    foreach ($entry in $ledger.entries) { if ($entry) { $known[$entry.path] = $entry } }
+    foreach ($entry in @(Get-SlotOptionalField $ledger 'entries')) {
+      if ($entry) {
+        $entryPath = Get-SlotOptionalField $entry 'path'
+        if ($entryPath) { $known[$entryPath] = $entry }
+      }
+    }
   } else {
     # A slot already in service at rollout may still have its copy-time fleet receipt.
     $rec = Read-ShipRecord (Join-Path $dir 'ships_copied.txt') (Get-SlotUseStamp $dir)
     if (-not $rec.Count) {
       $old = Get-SlotLastUse $dir
-      if ($old.attempt -and $old.name -match '\A[A-Za-z0-9_-]+\z' -and -not (Get-AttemptProblem $old.attempt)) {
-        $rec = Read-ShipRecord (Join-Path $old.attempt "$($old.name)_ships_copied.txt")
+      if ($old -is [hashtable] -and $old.ContainsKey('attempt') -and $old.ContainsKey('name') -and
+          ($old['attempt'] -is [string]) -and $old['attempt'] -and [IO.Path]::IsPathRooted($old['attempt']) -and
+          ($old['name'] -is [string]) -and $old['name'] -match '\A[A-Za-z0-9_-]+\z' -and
+          -not (Get-AttemptProblem $old['attempt'])) {
+        $rec = Read-ShipRecord (Join-Path $old['attempt'] "$($old['name'])_ships_copied.txt")
       }
     }
-    foreach ($rel in $rec.Keys) { $known[$rel] = @{ hash = $rec[$rel]; writer = 'fleet' } }
+    foreach ($rel in $rec.Keys) { $known[$rel] = @{ hash = $rec[$rel]; writer = 'fleet'; rebuildable = $false; rollback_hull = $null } }
   }
   foreach ($row in (Get-SlotStatusRows $repo)) {
-    $code = $row.code; $rel = $row.path
+    $code = $row['code']; $rel = $row['path']
     $loose = $code -in '??', '!!'
     $ship = $rel -cmatch '\Agodot/(?:gen|assets/ships)/'
     $rollback = Test-Stage7RollbackPath $rel
@@ -2386,7 +2412,7 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
     if ($code -ceq '!!' -and (Test-SlotCachePath $rel)) {
       if ($warm -and $ship -and $rel -cmatch '\.(?:import|uid)\z') {
         $owner = $rel -replace '\.(?:import|uid)\z', ''
-        if ($warm.Source.ContainsKey($owner) -and $known.ContainsKey($owner) -and $known[$owner].writer -ceq 'fleet') {
+        if ($warm.Source.ContainsKey($owner) -and $known.ContainsKey($owner) -and (Get-SlotOptionalField $known[$owner] 'writer') -ceq 'fleet') {
           $warm.Sidecars[$rel] = $owner
         }
       }
@@ -2401,15 +2427,17 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
         # Fleet inputs are the exact loose copies recorded at checkout, not outputs from job writers.
         # Old ledgers can mark the whole rollback tree rebuildable. Check the original Git blob at reset instead.
         # A pin switch can unwind completed hook writes in its own live lease, but still needs matching bytes.
-        $ownHook = $sameBenchCheckout -and $entry.writer -ceq 'bench-hook'
-        $rebuildable = -not $rollback -and ($ownHook -or $entry.rebuildable -eq $true -or ($entry.writer -ceq 'fleet' -and $loose -and $ship))
-        $rollbackWrite = $rollback -and $entry.writer -ceq 'stage7'
-        if (-not $item) { $explained = $rebuildable -and $entry.hash -ceq 'deleted' }
+        $entryWriter = Get-SlotOptionalField $entry 'writer'
+        $entryHash = Get-SlotOptionalField $entry 'hash'
+        $ownHook = $sameBenchCheckout -and $entryWriter -ceq 'bench-hook'
+        $rebuildable = -not $rollback -and ($ownHook -or (Get-SlotOptionalField $entry 'rebuildable') -eq $true -or ($entryWriter -ceq 'fleet' -and $loose -and $ship))
+        $rollbackWrite = $rollback -and $entryWriter -ceq 'stage7'
+        if (-not $item) { $explained = $rebuildable -and $entryHash -ceq 'deleted' }
         elseif ($item -is [IO.FileInfo] -and ($rebuildable -or $rollbackWrite -or $saved.ContainsKey($rel))) {
           $hash = Hash $file
-          $explained = $hash -ceq $entry.hash -and ($rebuildable -or
-            ($rollbackWrite -and (Test-Stage7RollbackBlob $repo $ledger.head $rel $entry.rollback_hull)) -or
-            (Test-SlotSavedCopy $saved[$rel] $entry $item.Length))
+          $explained = $hash -ceq $entryHash -and ($rebuildable -or
+            ($rollbackWrite -and (Test-Stage7RollbackBlob $repo $ledger.head $rel (Get-SlotOptionalField $entry 'rollback_hull'))) -or
+            ($saved.ContainsKey($rel) -and (Test-SlotSavedCopy $saved[$rel] $entry $item.Length)))
           if ($explained -and $warm -and $loose -and $ship -and $warm.Source.ContainsKey($rel)) {
             $installed = $warm.Source[$rel]
             if ($item.Length -eq $installed.Length -and $hash -ceq (Hash $installed.FullName)) { $warm.Keep[$rel] = $hash }
