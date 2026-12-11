@@ -20,6 +20,10 @@
 #   spine_collar_trim(K, ...) dual-bevel machined clamp bands upgrading plain octagonal spine collars
 #   stern_crest_monolith(...) signature sculpted Eclipse split-diamond faceted monolith dorsal crest vane
 #   neck_crest_spine(...)     swept faceted dorsal keel crest bridging the spine-to-stern-block neck taper
+#   surface_crown_ridge(...)  generalized segmented obsidian-violet crown spine along any curved 3D surface polyline
+#   bevel_curb_rail(...)      generalized faceted obsidian + satin metallic armored curb rail along any 3D surface
+#   ring_step_collar(...)     generalized 3-tier obsidian + satin metallic collar wrapping any closed hull cross-section
+#   prow_collar_cuff(...)     sculpted faceted obsidian + metallic chevron armor cuff hugging blade/horn/mandible tips
 import math
 
 import bmesh
@@ -118,14 +122,17 @@ def _torus_closed(rings):
     return V, F
 
 
-def _author_trim_frame(ob, length):
-    """Write local CORNER ps_frame so stage 5 Gatehouse finish brushes cleanly along the trim geometry."""
+def _author_trim_frame(ob, length, domain='CORNER'):
+    """Write local ps_frame (CORNER for machined ships, POINT for own_surface_finish ships like E15)
+    so stage 5 Gatehouse finish brushes cleanly along the trim geometry."""
     me = ob.data
-    if not len(me.loops) or me.attributes.get('ps_frame') is not None:
+    if me.attributes.get('ps_frame') is not None:
         return
     L = max(float(length), 1.0)
     verts = me.vertices
     if not len(verts):
+        return
+    if domain == 'CORNER' and not len(me.loops):
         return
     cx = sum(v.co.x for v in verts) / len(verts)
     cy = sum(v.co.y for v in verts) / len(verts)
@@ -135,18 +142,23 @@ def _author_trim_frame(ob, length):
     ez = max(v.co.z for v in verts) - min(v.co.z for v in verts)
     # Pick dominant local span as 'along' and cross perimeter as 'around'.
     axis = 0 if ex >= ey and ex >= ez else (1 if ey >= ez else 2)
-    attr = me.attributes.new('ps_frame', 'FLOAT_VECTOR', 'CORNER')
+    attr = me.attributes.new('ps_frame', 'FLOAT_VECTOR', domain)
     flat = []
-    for loop in me.loops:
-        v = verts[loop.vertex_index].co
+
+    def _frame_vec(v):
         dx, dy, dz = v.x - cx, v.y - cy, v.z - cz
         if axis == 0:
-            along, around = dx / L, math.hypot(dy, dz) / L
-        elif axis == 1:
-            along, around = dy / L, math.hypot(dx, dz) / L
-        else:
-            along, around = dz / L, math.hypot(dx, dy) / L
-        flat.extend((along, around, 1.0))
+            return (dx / L, math.hypot(dy, dz) / L, 1.0)
+        if axis == 1:
+            return (dy / L, math.hypot(dx, dz) / L, 1.0)
+        return (dz / L, math.hypot(dx, dy) / L, 1.0)
+
+    if domain == 'POINT':
+        for v in verts:
+            flat.extend(_frame_vec(v.co))
+    else:
+        for loop in me.loops:
+            flat.extend(_frame_vec(verts[loop.vertex_index].co))
     attr.data.foreach_set('vector', flat)
 
 
@@ -167,7 +179,8 @@ def _make_trim_obj(K, name, V, F, mat_name, *, smooth=False, corona_gain=None, f
             poly.use_smooth = smooth
         me.update()
     if frame and mat_name not in ('corona', 'lens', 'ecore', 'esmoke', 'dark'):
-        _author_trim_frame(ob, getattr(K, 'length', 14.5))
+        domain = 'POINT' if getattr(K, 'own_surface_finish', False) else 'CORNER'
+        _author_trim_frame(ob, getattr(K, 'length', 14.5), domain=domain)
     if corona_gain is not None:
         ob['corona_gain'] = float(corona_gain)
     return ob
@@ -284,7 +297,7 @@ def _trim_endpoints(pts, nrms, ups, trim_dist):
     return P, N, U
 
 
-def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0):
+def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0, scale=1.0):
     """Build a deeply recessed architectural smoked-glass viewband with sculpted obsidian brow/sill hoods,
     burnished satin metallic trim rails, dark throat reveal, mitered end cheeks, and angled geometric mullions."""
     ensure_materials()
@@ -292,13 +305,14 @@ def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0):
     if len(P) < 2:
         return
 
-    g = GLASS['h'] * 0.5            # 0.059 half height of recessed glass bay
-    gt = GLASS['t']                 # 0.014 recessed glass outer face
-    sk = GLASS['sink']              # 0.022 embedded root
-    bh = GLASS['brow_h']            # 0.046 upper cantilevered brow hood height
-    bt = GLASS['brow_t']            # 0.062 upper cantilevered brow overhang
-    sh = GLASS['sill_h']            # 0.038 lower sill bolster height
-    st = GLASS['sill_t']            # 0.050 lower sill projection
+    s = float(scale)
+    g = GLASS['h'] * 0.5 * s        # recessed glass bay half-height
+    gt = GLASS['t'] * s             # recessed glass outer face
+    sk = GLASS['sink'] * s          # embedded root
+    bh = GLASS['brow_h'] * s        # upper cantilevered brow hood height
+    bt = GLASS['brow_t'] * s        # upper cantilevered brow overhang
+    sh = GLASS['sill_h'] * s        # lower sill bolster height
+    st = GLASS['sill_t'] * s        # lower sill projection
 
     # 1) Recessed glossy smoked-glass pane channel (esmoke) deeply sheltered behind brow, sill, and mullions.
     glass_prof = [(-g, -sk), (g, -sk), (g, gt), (-g, gt)]
@@ -306,25 +320,31 @@ def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0):
 
     # 2) Shadowed dark inner reveal framing upper & lower throat seats just inside the brow & sill.
     rev_parts = []
-    rev_parts.append(_sweep_profile(P, N, U, [(g - 0.008, -sk), (g + 0.006, -sk), (g + 0.006, bt * 0.56), (g - 0.008, gt + 0.005)]))
-    rev_parts.append(_sweep_profile(P, N, U, [(-g - 0.006, -sk), (-g + 0.008, -sk), (-g + 0.008, gt + 0.005), (-g - 0.006, st * 0.54)]))
+    rev_parts.append(_sweep_profile(P, N, U, [
+        (g - 0.008 * s, -sk), (g + 0.006 * s, -sk),
+        (g + 0.006 * s, bt * 0.56), (g - 0.008 * s, gt + 0.005 * s),
+    ]))
+    rev_parts.append(_sweep_profile(P, N, U, [
+        (-g - 0.006 * s, -sk), (-g + 0.008 * s, -sk),
+        (-g + 0.008 * s, gt + 0.005 * s), (-g - 0.006 * s, st * 0.54),
+    ]))
     _make_trim_obj(K, name + '_reveal', *_join_vfs(rev_parts), 'dark', frame=False)
 
     # 3) Sculpted faceted obsidian-violet cantilevered upper brow hood, stepped lower sill bolster, and mitered end cheeks.
     brow_prof = [
-        (g + 0.002, -sk),
+        (g + 0.002 * s, -sk),
         (g + bh, -sk),
         (g + bh, bt * 0.42),
         (g + bh * 0.62, bt * 0.94),
         (g + bh * 0.16, bt),
-        (g - 0.004, bt * 0.84),
-        (g + 0.002, bt * 0.44),
+        (g - 0.004 * s, bt * 0.84),
+        (g + 0.002 * s, bt * 0.44),
     ]
     sill_prof = [
         (-g - sh, -sk),
-        (-g - 0.002, -sk),
-        (-g - 0.002, st * 0.48),
-        (-g + 0.004, st * 0.88),
+        (-g - 0.002 * s, -sk),
+        (-g - 0.002 * s, st * 0.48),
+        (-g + 0.004 * s, st * 0.88),
         (-g - sh * 0.24, st),
         (-g - sh * 0.72, st * 0.88),
         (-g - sh, st * 0.36),
@@ -342,33 +362,32 @@ def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0):
         u_e = (U[end_idx] - n_e * U[end_idx].dot(n_e)).normalized()
         t_dir = (P[1] - P[0]).normalized() if end_idx == 0 else (P[-2] - P[-1]).normalized()
         t_dir = (t_dir - n_e * t_dir.dot(n_e)).normalized()
-        # Cheek jamb spans inward along arc from 0.0 to 0.048
         obs_parts.append(_local_box(
             p_e, t_dir, u_e, n_e,
-            -0.008, 0.046, -(g + sh * 0.88), g + bh * 0.88, -sk, bt * 0.88,
-            bev_t=0.010, bev_u=0.010,
+            -0.008 * s, 0.046 * s, -(g + sh * 0.88), g + bh * 0.88, -sk, bt * 0.88,
+            bev_t=0.010 * s, bev_u=0.010 * s,
         ))
         trim_parts.append(_local_box(
             p_e, t_dir, u_e, n_e,
-            0.002, 0.036, -(g + sh * 0.62), g + bh * 0.62, bt * 0.56, bt * 0.98,
-            bev_t=0.008, bev_u=0.008,
+            0.002 * s, 0.036 * s, -(g + sh * 0.62), g + bh * 0.62, bt * 0.56, bt * 0.98,
+            bev_t=0.008 * s, bev_u=0.008 * s,
         ))
 
     # 4) Burnished satin dark-violet metallic (etrim) bevel cornice on brow crown and sill nose.
     brow_trim_prof = [
         (g + bh * 0.24, bt * 0.64),
         (g + bh * 0.86, bt * 0.56),
-        (g + bh * 0.70, bt + 0.008),
-        (g + bh * 0.34, bt + 0.008),
+        (g + bh * 0.70, bt + 0.008 * s),
+        (g + bh * 0.34, bt + 0.008 * s),
     ]
     sill_trim_prof = [
         (-g - sh * 0.74, st * 0.58),
         (-g - sh * 0.14, st * 0.58),
-        (-g - sh * 0.24, st + 0.007),
-        (-g - sh * 0.58, st + 0.006),
+        (-g - sh * 0.24, st + 0.007 * s),
+        (-g - sh * 0.58, st + 0.006 * s),
     ]
-    trim_parts.append(_sweep_profile(P, N, U, brow_trim_prof, taper_ends=0.032))
-    trim_parts.append(_sweep_profile(P, N, U, sill_trim_prof, taper_ends=0.032))
+    trim_parts.append(_sweep_profile(P, N, U, brow_trim_prof, taper_ends=0.032 * s))
+    trim_parts.append(_sweep_profile(P, N, U, sill_trim_prof, taper_ends=0.032 * s))
 
     # 5) Angled geometric faceted mullion ribs dividing the smoked glass into sleek architectural bays.
     # Placed at every interior station i = 1 .. len(P) - 2, swept with subtle angular slant matching Eclipse faceting.
@@ -380,16 +399,16 @@ def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0):
         t_v = (t_v - n_m * t_v.dot(n_m)).normalized()
         # Ensure consistent bowward/sternward angular rake mirrored port vs starboard (tilt aft as we rise +u).
         slant_sgn = -1.0 if t_v.x >= 0.0 else 1.0
-        slant = 0.022 * slant_sgn
+        slant = 0.022 * s * slant_sgn
 
         # 6-point faceted diamond mullion swept from lower sill up into upper brow hood.
         m_rings_obs = []
         m_rings_trim = []
         for frac, u_val, hw, n_front in (
-            (0.0, -(g + sh * 0.55), 0.024, st * 0.88),
-            (0.18, -(g - 0.004), 0.017, bt * 0.80),
-            (0.82, +(g - 0.004), 0.017, bt * 0.82),
-            (1.0, +(g + bh * 0.55), 0.024, bt * 0.90),
+            (0.0, -(g + sh * 0.55), 0.024 * s, st * 0.88),
+            (0.18, -(g - 0.004 * s), 0.017 * s, bt * 0.80),
+            (0.82, +(g - 0.004 * s), 0.017 * s, bt * 0.82),
+            (1.0, +(g + bh * 0.55), 0.024 * s, bt * 0.90),
         ):
             t_shift = slant * (frac - 0.5)
             c = p_m + u_m * u_val + t_v * t_shift
@@ -397,18 +416,18 @@ def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0):
             m_rings_obs.append([
                 c - t_v * hw - n_m * (sk * 0.6),
                 c + t_v * hw - n_m * (sk * 0.6),
-                c + t_v * hw + n_m * (gt + 0.010),
+                c + t_v * hw + n_m * (gt + 0.010 * s),
                 c + t_v * (hw * 0.52) + n_m * n_front,
                 c - t_v * (hw * 0.52) + n_m * n_front,
-                c - t_v * hw + n_m * (gt + 0.010),
+                c - t_v * hw + n_m * (gt + 0.010 * s),
             ])
             # Proud burnished etrim center bevel fin on each mullion catching crisp vertical specular highlights
             tw_f = hw * 0.44
             m_rings_trim.append([
-                c - t_v * tw_f + n_m * (n_front - 0.014),
-                c + t_v * tw_f + n_m * (n_front - 0.014),
-                c + t_v * (tw_f * 0.45) + n_m * (n_front + 0.008),
-                c - t_v * (tw_f * 0.45) + n_m * (n_front + 0.008),
+                c - t_v * tw_f + n_m * (n_front - 0.014 * s),
+                c + t_v * tw_f + n_m * (n_front - 0.014 * s),
+                c + t_v * (tw_f * 0.45) + n_m * (n_front + 0.008 * s),
+                c - t_v * (tw_f * 0.45) + n_m * (n_front + 0.008 * s),
             ])
         obs_parts.append(_loft_closed(m_rings_obs))
         trim_parts.append(_loft_closed(m_rings_trim))
@@ -417,21 +436,22 @@ def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0):
     _make_trim_obj(K, name + '_lips', *_join_vfs(trim_parts), 'etrim')
 
 
-def edge_light(K, name, pts, nrms, ups, *, inset_ends=0.0):
+def edge_light(K, name, pts, nrms, ups, *, inset_ends=0.0, scale=1.0, corona_gain=0.74):
     """Restrained hairline violet corona tucked cleanly along the viewband's cantilevered brow visor lip."""
-    P, N, U = _trim_endpoints(pts, nrms, ups, inset_ends + 0.045)
+    s = float(scale)
+    P, N, U = _trim_endpoints(pts, nrms, ups, inset_ends + 0.045 * s)
     if len(P) < 2:
         return
-    u_off = GLASS['h'] * 0.5 + 0.010
-    n_off = GLASS['brow_t'] * 0.94
+    u_off = (GLASS['h'] * 0.5 + 0.010) * s
+    n_off = GLASS['brow_t'] * 0.94 * s
     line_pts = []
     line_nrms = []
     for p, n, u in zip(P, N, U):
         ou = (u - n * u.dot(n)).normalized()
         line_pts.append(tuple(p + ou * u_off + n * n_off))
         line_nrms.append(tuple(n))
-    ob = K.strip(name, line_pts, w=0.011, t=0.009, normals=line_nrms, m='corona', grp='hull')
-    ob['corona_gain'] = 0.74
+    ob = K.strip(name, line_pts, w=0.011 * s, t=0.009 * s, normals=line_nrms, m='corona', grp='hull')
+    ob['corona_gain'] = float(corona_gain)
     return ob
 
 
@@ -447,19 +467,20 @@ def _lozenge_prism(c, t_v, u_v, n_v, hw, hh, ch, n0, n1):
     return _loft_closed([r0, r1])
 
 
-def ports(K, name, pts, nrms, tangents=None, ups=None):
+def ports(K, name, pts, nrms, tangents=None, ups=None, *, scale=1.0):
     """Sleek recessed chamfered-lozenge violet architectural bay ports framed in satin etrim bezels.
 
     Each lens is emitted as its own hull object so eclipse/stack.py draws per-port center-to-rim violet falloff.
     Deeply recessed inside the smoked-glass channel behind the brow hood and angled mullions (never running-light dots).
     """
     ensure_materials()
+    s = float(scale)
     made = 0
     bez_parts = []
-    gt = GLASS['t']
-    hw = PORT['w'] * 0.5
-    hh = PORT['h'] * 0.5
-    bz = PORT['bezel']
+    gt = GLASS['t'] * s
+    hw = PORT['w'] * 0.5 * s
+    hh = PORT['h'] * 0.5 * s
+    bz = PORT['bezel'] * s
     for i, (p, n) in enumerate(zip(pts, nrms)):
         p = Vector(p)
         n = Vector(n).normalized()
@@ -472,9 +493,9 @@ def ports(K, name, pts, nrms, tangents=None, ups=None):
         else:
             t_v = u.cross(n).normalized()
         # Beveled satin etrim outer frame bezel seated into the smoked glass backing
-        bez_parts.append(_lozenge_prism(p, t_v, u, n, hw + bz, hh + bz * 0.85, 0.011, gt - 0.010, gt + 0.011))
+        bez_parts.append(_lozenge_prism(p, t_v, u, n, hw + bz, hh + bz * 0.85, 0.011 * s, gt - 0.010 * s, gt + 0.011 * s))
         # Recessed inner violet optical aperture lens (strictly R372 violet in stack.py)
-        lv, lf = _lozenge_prism(p, t_v, u, n, hw, hh, 0.008, gt - 0.004, gt + 0.014)
+        lv, lf = _lozenge_prism(p, t_v, u, n, hw, hh, 0.008 * s, gt - 0.004 * s, gt + 0.014 * s)
         ob = K._obj('%s_%d' % (name, i), lv, lf, 'lens', grp='hull')
         me = ob.data
         bm = bmesh.new()
@@ -803,7 +824,8 @@ def seam_bevel_rail(K, name, pts, nrms, ups, *, w=0.030, t=0.026, sink=0.022, ma
 # ====================================================================================================
 # 4. SIGNATURE ECLIPSE FACETED MONOLITH / SPLIT-DIAMOND DORSAL CREST VANE + NECK CREST SPINE
 # ====================================================================================================
-def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_deck=0.95, z_peak=1.54):
+def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_deck=0.95, z_peak=1.54,
+                         scale_y=1.0, corona_gain=0.78):
     """Build the signature Eclipse sculpted split-diamond faceted monolith dorsal crest vane on the stern crown.
 
     Pure alien architectural obsidian-violet geometry (zero Sunward sun-disc motifs), 5 watertight manifold components:
@@ -815,26 +837,35 @@ def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_d
     """
     ensure_materials()
     span = x_fore - x_aft  # positive (fore > aft)
+    h_span = z_peak - z_deck
+    sy = float(scale_y)
+    if abs(sy - 1.0) < 1e-6 and abs(span - 0.60) < 1e-4 and abs(h_span - 0.59) < 1e-4:
+        sx = sz = 1.0
+    else:
+        sx = span / 0.60
+        sz = h_span / 0.59
 
     def x_at(f):
         return x_fore - span * f
 
     # 1) Stepped faceted obsidian foundation plinth (buried cleanly to z_sink inside roofstep & stern hull).
     plinth_rings = []
-    for f, hw_b, hw_t, z_t in (
-        (0.00, 0.21, 0.12, z_deck + 0.04),
-        (0.18, 0.25, 0.16, z_deck + 0.10),
-        (0.76, 0.24, 0.16, z_deck + 0.10),
-        (1.00, 0.18, 0.11, z_deck + 0.02),
+    for f, hw_b, hw_t, dz_t in (
+        (0.00, 0.21, 0.12, 0.04),
+        (0.18, 0.25, 0.16, 0.10),
+        (0.76, 0.24, 0.16, 0.10),
+        (1.00, 0.18, 0.11, 0.02),
     ):
         x = x_at(f)
+        hb, ht = hw_b * sy, hw_t * sy
+        z_t = z_deck + dz_t * sz
         plinth_rings.append([
-            Vector((x, -hw_b, z_sink)),
-            Vector((x, hw_b, z_sink)),
-            Vector((x, hw_b, z_deck - 0.02)),
-            Vector((x, hw_t, z_t)),
-            Vector((x, -hw_t, z_t)),
-            Vector((x, -hw_b, z_deck - 0.02)),
+            Vector((x, -hb, z_sink)),
+            Vector((x, hb, z_sink)),
+            Vector((x, hb, z_deck - 0.02 * sz)),
+            Vector((x, ht, z_t)),
+            Vector((x, -ht, z_t)),
+            Vector((x, -hb, z_deck - 0.02 * sz)),
         ])
     obs_parts = [_loft_closed(plinth_rings)]
 
@@ -842,29 +873,29 @@ def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_d
     trim_parts = []
     for sgn in (1.0, -1.0):
         collar_rings = []
-        for f, y0, y1, zb_, zt_ in (
-            (0.02, 0.10, 0.23, z_deck - 0.04, z_deck + 0.055),
-            (0.20, 0.13, 0.27, z_deck - 0.04, z_deck + 0.118),
-            (0.78, 0.13, 0.26, z_deck - 0.04, z_deck + 0.118),
-            (0.98, 0.09, 0.20, z_deck - 0.06, z_deck + 0.035),
+        for f, y0, y1, dzb, dzt in (
+            (0.02, 0.10, 0.23, -0.04, 0.055),
+            (0.20, 0.13, 0.27, -0.04, 0.118),
+            (0.78, 0.13, 0.26, -0.04, 0.118),
+            (0.98, 0.09, 0.20, -0.06, 0.035),
         ):
             x = x_at(f)
-            ym = 0.5 * (y0 + y1)
+            yy0, yy1 = y0 * sy, y1 * sy
+            zb_ = z_deck + dzb * sz
+            zt_ = z_deck + dzt * sz
+            ym = 0.5 * (yy0 + yy1)
             collar_rings.append([
-                Vector((x, sgn * y0, zb_)),
-                Vector((x, sgn * y1, zb_)),
-                Vector((x, sgn * (y1 + 0.014), 0.5 * (zb_ + zt_))),
-                Vector((x, sgn * (ym + 0.020), zt_)),
-                Vector((x, sgn * y0, zt_)),
+                Vector((x, sgn * yy0, zb_)),
+                Vector((x, sgn * yy1, zb_)),
+                Vector((x, sgn * (yy1 + 0.014 * sy), 0.5 * (zb_ + zt_))),
+                Vector((x, sgn * (ym + 0.020 * sy), zt_)),
+                Vector((x, sgn * yy0, zt_)),
             ])
         if sgn < 0:
             collar_rings = [r[::-1] for r in collar_rings]
         trim_parts.append(_loft_closed(collar_rings))
 
     # 3) Twin split-diamond faceted obsidian monolith blades + burnished satin metallic leading-edge sheathing.
-    # Profile rises aft-and-up cleanly under G1's 30-degree firing cone:
-    #   z_base ~ 0.96 -> diamond peak at x = -6.10 (f=0.77), z = 1.46 -> stepped aft notch at x = -6.24, z = 1.37.
-    h_span = z_peak - z_deck
     # (z_frac, x_lead_frac, x_trail_frac, y_in, y_out, ridge_x_frac)
     blade_levels = [
         (-0.08, 0.06, 0.94, 0.034, 0.135, 0.42),
@@ -877,20 +908,21 @@ def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_d
     for sgn in (1.0, -1.0):
         b_rings = []
         edge_rings = []
-        for zf, xl, xt, yi, yo, xr in blade_levels:
+        for zf, xl, xt, yi0, yo0, xr in blade_levels:
             z = z_deck + h_span * zf
             x_le = x_at(xl)
             x_te = x_at(xt)
             x_rg = x_at(xr)
+            yi, yo = yi0 * sy, yo0 * sy
             ym = 0.5 * (yi + yo)
             # 6-sided faceted diamond cross-section (razor beveled leading edge, proud outer ridge, tapered trailing edge)
             ring = [
-                Vector((x_le, sgn * (ym - 0.004), z)),
+                Vector((x_le, sgn * (ym - 0.004 * sy), z)),
                 Vector((x_rg, sgn * yo, z)),
-                Vector((x_te, sgn * (ym + 0.002), z)),
-                Vector((x_te + 0.012, sgn * (yi + 0.008), z)),
+                Vector((x_te, sgn * (ym + 0.002 * sy), z)),
+                Vector((x_te + 0.012 * sx, sgn * (yi + 0.008 * sy), z)),
                 Vector((x_rg, sgn * yi, z)),
-                Vector((x_le - 0.012, sgn * (yi + 0.006), z)),
+                Vector((x_le - 0.012 * sx, sgn * (yi + 0.006 * sy), z)),
             ]
             if sgn < 0:
                 ring.reverse()
@@ -898,17 +930,17 @@ def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_d
 
             # Burnished satin etrim leading-edge armor sheathing hugging the swept front diamond edge
             if zf >= 0.0:
-                x_e0 = x_le + 0.018
-                x_e1 = x_le - 0.068
-                y_ea = yi - 0.004
-                y_eb = yo + 0.010
+                x_e0 = x_le + 0.018 * sx
+                x_e1 = x_le - 0.068 * sx
+                y_ea = yi - 0.004 * sy
+                y_eb = yo + 0.010 * sy
                 y_em = 0.5 * (y_ea + y_eb)
                 ering = [
                     Vector((x_e0, sgn * y_em, z)),
-                    Vector((x_le - 0.016, sgn * y_eb, z)),
-                    Vector((x_e1, sgn * (y_eb - 0.010), z)),
-                    Vector((x_e1, sgn * (y_ea + 0.008), z)),
-                    Vector((x_le - 0.016, sgn * y_ea, z)),
+                    Vector((x_le - 0.016 * sx, sgn * y_eb, z)),
+                    Vector((x_e1, sgn * (y_eb - 0.010 * sy), z)),
+                    Vector((x_e1, sgn * (y_ea + 0.008 * sy), z)),
+                    Vector((x_le - 0.016 * sx, sgn * y_ea, z)),
                 ]
                 if sgn < 0:
                     ering.reverse()
@@ -918,19 +950,22 @@ def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_d
 
         # Sculpted outer chevron facet rib bracing each monolith blade halfway up its flank
         rib_rings = []
-        for f, z_lo, z_hi, y_a, y_b in (
-            (0.24, z_deck + 0.08, z_deck + 0.16, 0.105, 0.155),
-            (0.56, z_deck + 0.22, z_deck + 0.30, 0.095, 0.150),
-            (0.86, z_deck + 0.30, z_deck + 0.36, 0.090, 0.132),
+        for f, dz_lo, dz_hi, y_a, y_b in (
+            (0.24, 0.08, 0.16, 0.105, 0.155),
+            (0.56, 0.22, 0.30, 0.095, 0.150),
+            (0.86, 0.30, 0.36, 0.090, 0.132),
         ):
             x = x_at(f)
+            z_lo = z_deck + dz_lo * sz
+            z_hi = z_deck + dz_hi * sz
             zm = 0.5 * (z_lo + z_hi)
+            ya, yb = y_a * sy, y_b * sy
             rr = [
-                Vector((x, sgn * y_a, z_lo)),
-                Vector((x, sgn * y_b, zm - 0.014)),
-                Vector((x, sgn * (y_b + 0.008), zm)),
-                Vector((x, sgn * y_b, zm + 0.014)),
-                Vector((x, sgn * y_a, z_hi)),
+                Vector((x, sgn * ya, z_lo)),
+                Vector((x, sgn * yb, zm - 0.014 * sz)),
+                Vector((x, sgn * (yb + 0.008 * sy), zm)),
+                Vector((x, sgn * yb, zm + 0.014 * sz)),
+                Vector((x, sgn * ya, z_hi)),
             ]
             if sgn < 0:
                 rr.reverse()
@@ -942,7 +977,7 @@ def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_d
 
     # 4) Restrained cold-violet diamond corona core seated cleanly into the plinth inside the central split channel.
     core_rings = []
-    for zf, xl, xt, hw in (
+    for zf, xl, xt, hw0 in (
         (-0.02, 0.22, 0.84, 0.017),
         (0.28, 0.34, 0.90, 0.021),
         (0.62, 0.52, 0.94, 0.020),
@@ -952,13 +987,14 @@ def stern_crest_monolith(K, name, *, x_fore=-5.64, x_aft=-6.24, z_sink=0.72, z_d
         x0 = x_at(xl)
         x1 = x_at(xt)
         xm = 0.5 * (x0 + x1)
+        hw = hw0 * sy
         core_rings.append([
             Vector((x0, 0.0, z)),
             Vector((xm, hw, z)),
             Vector((x1, 0.0, z)),
             Vector((xm, -hw, z)),
         ])
-    _make_trim_obj(K, name + '_corona', *_loft_closed(core_rings), 'corona', corona_gain=0.78, frame=False)
+    _make_trim_obj(K, name + '_corona', *_loft_closed(core_rings), 'corona', corona_gain=corona_gain, frame=False)
 
 
 def neck_crest_spine(K, name, sec_fn, *, x_fore=-3.04, x_aft=-3.98, z_max=1.02):
@@ -1005,3 +1041,298 @@ def neck_crest_spine(K, name, sec_fn, *, x_fore=-3.04, x_aft=-3.98, z_max=1.02):
     if len(cor_pts) >= 2:
         ob_c = K.strip(name + '_corona', cor_pts, w=0.012, t=0.008, normals=cor_nrms, m='corona', grp='hull')
         ob_c['corona_gain'] = 0.68
+
+
+# ====================================================================================================
+# 5. FLEET-WIDE GENERALIZED SCULPTURAL 3D TRIM BUILDERS (E13, E14, E11, E15)
+# ====================================================================================================
+def _arc_sampler(pts, nrms, across_vecs, half_widths):
+    """Build an arc-length interpolator returning (pos, nrm, across, tang, hw) for u in [0, 1]."""
+    P = [Vector(p) for p in pts]
+    N = [Vector(n).normalized() for n in nrms]
+    A = []
+    for n, a in zip(N, across_vecs):
+        av = Vector(a)
+        av = av - n * av.dot(n)
+        if av.length < 1e-6:
+            av = n.orthogonal()
+        A.append(av.normalized())
+    HW = [max(0.005, float(w)) for w in half_widths]
+    S = [0.0]
+    for a, b in zip(P, P[1:]):
+        S.append(S[-1] + (b - a).length)
+    total = max(S[-1], 1e-6)
+
+    def sample(u):
+        u = max(0.0, min(1.0, float(u)))
+        target = u * total
+        lo = 0
+        for i in range(len(S) - 1):
+            if S[i + 1] >= target or i == len(S) - 2:
+                lo = i
+                break
+        hi = lo + 1
+        seg = max(S[hi] - S[lo], 1e-6)
+        f = max(0.0, min(1.0, (target - S[lo]) / seg))
+        p = P[lo].lerp(P[hi], f)
+        n = N[lo].lerp(N[hi], f).normalized()
+        a = A[lo].lerp(A[hi], f)
+        a = a - n * a.dot(n)
+        if a.length < 1e-6:
+            a = n.orthogonal()
+        a = a.normalized()
+        t = (P[hi] - P[lo])
+        t = t - n * t.dot(n)
+        if t.length < 1e-6:
+            t = a.cross(n)
+        t = t.normalized()
+        hw = HW[lo] + (HW[hi] - HW[lo]) * f
+        return p, n, a, t, hw
+
+    return sample, total
+
+
+def surface_crown_ridge(K, name, pts, nrms, across_vecs, half_widths, *,
+                        h=0.094, sink=0.026, segments=3, plinth_h=None, lug_scale=1.0):
+    """Generalized segmented obsidian-violet dorsal crown spine + satin metallic plinth, crest cap, and clamp lugs.
+
+    Follows any 3D surface polyline (pts, nrms, across_vecs, half_widths) with the exact D21_23 sculptural profile.
+    """
+    ensure_materials()
+    if len(pts) < 2:
+        return
+    sample, total = _arc_sampler(pts, nrms, across_vecs, half_widths)
+    if total < 1e-3:
+        return
+    ph = (h * 0.26) if plinth_h is None else float(plinth_h)
+    cap_h = h * 0.18
+    n_base = max(6, min(28, int(round(total / max(0.18, h * 3.2)))))
+
+    # 1) Continuous machined satin metallic (etrim) chamfered foundation plinth rail.
+    plinth_rings = []
+    for i in range(n_base + 1):
+        u = i / n_base
+        p, n, a, _, hw = sample(u)
+        end_k = 0.45 if i in (0, n_base) else 1.0
+        zh = ph * end_k
+        plinth_rings.append([
+            p - a * (hw * 1.04) - n * sink,
+            p + a * (hw * 1.04) - n * sink,
+            p + a * (hw * 0.96) + n * (zh * 0.62),
+            p + a * (hw * 0.72) + n * zh,
+            p - a * (hw * 0.72) + n * zh,
+            p - a * (hw * 0.96) + n * (zh * 0.62),
+        ])
+    trim_parts = [_loft_closed(plinth_rings)]
+
+    # 2) Segmented faceted obsidian-violet armor monolith crests + burnished etrim crest cap rails.
+    obs_parts = []
+    segs = max(1, int(segments))
+    gap_u = min(0.055, 0.22 / segs) if segs > 1 else 0.0
+    seg_span = (1.0 - gap_u * (segs - 1)) / segs
+    fracs = (0.0, 0.09, 0.16, 0.43, 0.50, 0.57, 0.84, 0.91, 1.0)
+    h_mul = (0.24, 0.90, 1.00, 1.00, 1.12, 1.00, 1.00, 0.90, 0.24)
+    w_mul = (0.62, 0.94, 1.00, 1.00, 1.04, 1.00, 1.00, 0.94, 0.62)
+    for si in range(segs):
+        u0 = si * (seg_span + gap_u)
+        u1 = u0 + seg_span
+        if u1 <= u0 + 1e-3:
+            continue
+        seg_obs = []
+        seg_cap = []
+        for f, hm, wm in zip(fracs, h_mul, w_mul):
+            u = u0 + (u1 - u0) * f
+            p, n, a, _, hw = sample(u)
+            hh = h * hm
+            ww = hw * 0.86 * wm
+            seg_obs.append([
+                p - a * (ww * 1.02) + n * (ph * 0.16),
+                p + a * (ww * 1.02) + n * (ph * 0.16),
+                p + a * (ww * 0.90) + n * (hh * 0.56),
+                p + a * (ww * 0.40) + n * hh,
+                p - a * (ww * 0.40) + n * hh,
+                p - a * (ww * 0.90) + n * (hh * 0.56),
+            ])
+            cw = ww * 0.38
+            seg_cap.append([
+                p - a * cw + n * (hh * 0.82),
+                p + a * cw + n * (hh * 0.82),
+                p + a * (cw * 0.52) + n * (hh + cap_h * hm),
+                p - a * (cw * 0.52) + n * (hh + cap_h * hm),
+            ])
+        obs_parts.append(_loft_closed(seg_obs))
+        trim_parts.append(_loft_closed(seg_cap))
+
+    # 3) Transverse faceted clamp gusset lugs at segment junctions tying the crown ridge into the deck.
+    if lug_scale > 1e-4:
+        for si in range(1, segs):
+            u_j = si * seg_span + (si - 0.5) * gap_u
+            p, n, a, t, hw = sample(u_j)
+            lug_t = max(0.016, min(total * gap_u * 0.46, h * 0.58)) * lug_scale
+            lug_w = hw * 1.16
+            trim_parts.append(_local_box(
+                p, t, a, n,
+                -lug_t, lug_t, -lug_w, lug_w, -sink * 0.72, ph * 1.48,
+                bev_t=lug_t * 0.28, bev_u=lug_w * 0.18,
+            ))
+
+    _make_trim_obj(K, name + '_obsidian', *_join_vfs(obs_parts), 'eobs')
+    _make_trim_obj(K, name + '_trim', *_join_vfs(trim_parts), 'etrim')
+
+
+def bevel_curb_rail(K, name, pts, nrms, across_vecs, half_widths, *, h=0.038, sink=0.022):
+    """Generalized beveled obsidian curb + burnished metallic cornice rail along any curved 3D surface polyline."""
+    ensure_materials()
+    if len(pts) < 2:
+        return
+    sample, total = _arc_sampler(pts, nrms, across_vecs, half_widths)
+    if total < 1e-3:
+        return
+    n_st = max(5, min(28, int(round(total / max(0.16, h * 5.0)))))
+    obs_rings = []
+    trim_rings = []
+    for i in range(n_st + 1):
+        u = i / n_st
+        p, n, a, _, hw = sample(u)
+        end_k = 0.40 if i in (0, n_st) else 1.0
+        hh = h * end_k
+        obs_rings.append([
+            p - a * hw - n * sink,
+            p + a * hw - n * sink,
+            p + a * (hw * 0.88) + n * (hh * 0.56),
+            p + a * (hw * 0.36) + n * hh,
+            p - a * (hw * 0.36) + n * hh,
+            p - a * (hw * 0.88) + n * (hh * 0.56),
+        ])
+        trim_rings.append([
+            p - a * (hw * 0.52) + n * (hh * 0.72),
+            p + a * (hw * 0.52) + n * (hh * 0.72),
+            p + a * (hw * 0.26) + n * (hh + h * 0.22 * end_k),
+            p - a * (hw * 0.26) + n * (hh + h * 0.22 * end_k),
+        ])
+    _make_trim_obj(K, name + '_curb', *_loft_closed(obs_rings), 'eobs')
+    _make_trim_obj(K, name + '_rail', *_loft_closed(trim_rings), 'etrim')
+
+
+def _ring_band_shell(ring_fn, x0, x1, out_a, out_b, sink=0.035):
+    """Watertight hollow closed-loop collar sleeve wrapping arbitrary closed ring_fn(x, out) from x0 to x1."""
+    xm = 0.5 * (x0 + x1)
+    r_in0 = [Vector(p) for p in ring_fn(x0, -sink)]
+    r_in1 = [Vector(p) for p in ring_fn(x1, -sink)]
+    r_out0 = [Vector(p) for p in ring_fn(x0, out_a)]
+    r_outm = [Vector(p) for p in ring_fn(xm, out_b)]
+    r_out1 = [Vector(p) for p in ring_fn(x1, out_a)]
+    n = len(r_in0)
+    rings = [[r_in0[k], r_out0[k], r_outm[k], r_out1[k], r_in1[k]] for k in range(n)]
+    return _torus_closed(rings)
+
+
+def ring_step_collar(K, name, x_mid, half_len, ring_fn, *, proud=0.044, sink=0.038, clasps=4, clasp_indices=None):
+    """3-tier sculpted faceted obsidian + satin dark-violet metallic collar wrapping any closed hull cross-section.
+
+    ring_fn(x, out) returns an ordered list of N closed-loop 3D points at station x offset outward by `out`.
+    """
+    ensure_materials()
+    x0, x1 = x_mid + half_len, x_mid - half_len
+    obs_v, obs_f = _ring_band_shell(ring_fn, x0, x1, out_a=proud * 0.40, out_b=proud * 0.68, sink=sink)
+    _make_trim_obj(K, name + '_obsidian', obs_v, obs_f, 'eobs')
+
+    hl2 = half_len * 0.54
+    tr_v, tr_f = _ring_band_shell(ring_fn, x_mid + hl2, x_mid - hl2, out_a=proud * 0.72, out_b=proud, sink=sink * 0.5)
+    clasp_parts = [(tr_v, tr_f)]
+
+    pts_m = [Vector(p) for p in ring_fn(x_mid, proud * 0.50)]
+    n = len(pts_m)
+    if n >= 4 and (clasp_indices or clasps > 0):
+        c_mid = sum(pts_m, Vector()) / n
+        ax_x = Vector((1.0, 0.0, 0.0))
+        if clasp_indices is not None:
+            idxs = list(clasp_indices)
+        else:
+            step = max(1, n // max(1, int(clasps)))
+            idxs = [(i * step + step // 2) % n for i in range(int(clasps))]
+        for idx in idxs:
+            pa = pts_m[idx % n]
+            pb = pts_m[(idx + 1) % n]
+            mid = 0.5 * (pa + pb)
+            tang = pb - pa
+            span_t = tang.length
+            if span_t < 1e-4:
+                continue
+            hw = max(half_len * 0.55, min(span_t * 0.85, half_len * 1.65))
+            tang = tang.normalized()
+            nrm = (mid - c_mid)
+            nrm = nrm - ax_x * nrm.dot(ax_x)
+            nrm = nrm.normalized() if nrm.length > 1e-6 else Vector((0.0, 1.0, 0.0))
+            tang = (tang - nrm * tang.dot(nrm)).normalized()
+            clasp_parts.append(_local_box(
+                mid, ax_x, tang, nrm,
+                -half_len * 0.82, half_len * 0.82, -hw, hw, -proud * 0.52, proud * 0.62,
+                bev_t=half_len * 0.22, bev_u=hw * 0.26,
+            ))
+    _make_trim_obj(K, name + '_trim', *_join_vfs(clasp_parts), 'etrim')
+
+
+def prow_collar_cuff(K, name, ring_a, ring_m, ring_b, *, lift=0.028, sink=0.016):
+    """Sculpted faceted obsidian + satin metallic chevron armor collar cuff wrapping 3 cross-section rings near a tip.
+
+    Sits strictly between ring_a and ring_b so the ship's extreme tip coordinates (model_length / scale) never change.
+    """
+    ensure_materials()
+    ra = [Vector(p) for p in ring_a]
+    rm = [Vector(p) for p in ring_m]
+    rb = [Vector(p) for p in ring_b]
+    p = len(ra)
+    if p < 3 or len(rm) != p or len(rb) != p:
+        return
+
+    ca = sum(ra, Vector()) / p
+    cb = sum(rb, Vector()) / p
+    ax = (cb - ca)
+    ax = ax.normalized() if ax.length > 1e-6 else Vector((1.0, 0.0, 0.0))
+
+    def _offset_ring(ring, delta, is_sink=False):
+        c = sum(ring, Vector()) / p
+        if is_sink:
+            # Pull smoothly toward ring centroid so thin blades never self-intersect while seating deeply inside host.
+            frac = max(0.18, min(0.42, abs(delta) * 14.0))
+            return [q.lerp(c, frac) for q in ring]
+        signed = 0.0
+        for k in range(p):
+            signed += (ring[k] - c).cross(ring[(k + 1) % p] - c).dot(ax)
+        sgn = 1.0 if signed >= 0.0 else -1.0
+        edge_n = []
+        for k in range(p):
+            e = ring[(k + 1) % p] - ring[k]
+            en = (e.cross(ax) * sgn)
+            if en.length < 1e-6:
+                en = ring[k] - c
+            edge_n.append(en.normalized() if en.length > 1e-6 else Vector((0.0, 0.0, 1.0)))
+        out = []
+        for k in range(p):
+            nv = edge_n[(k - 1) % p] + edge_n[k]
+            nv = nv.normalized() if nv.length > 1e-6 else edge_n[k]
+            # Scale corner offset slightly (clamped miter) so flat faces sit evenly proud by delta.
+            cos_a = max(0.55, nv.dot(edge_n[k]))
+            out.append(ring[k] + nv * (delta / cos_a))
+        return out
+
+    # Tier 1: broad faceted obsidian armor cuff
+    obs_in_a = _offset_ring(ra, sink, is_sink=True)
+    obs_out_a = _offset_ring(ra, lift * 0.45)
+    obs_out_m = _offset_ring(rm, lift * 0.88)
+    obs_out_b = _offset_ring(rb, lift * 0.45)
+    obs_in_b = _offset_ring(rb, sink, is_sink=True)
+    obs_rings = [[obs_in_a[k], obs_out_a[k], obs_out_m[k], obs_out_b[k], obs_in_b[k]] for k in range(p)]
+    _make_trim_obj(K, name + '_obsidian', *_torus_closed(obs_rings), 'eobs')
+
+    # Tier 2: narrower burnished satin metallic bevel band crowning the midpoint of the cuff
+    ra2 = [ra[k].lerp(rm[k], 0.45) for k in range(p)]
+    rb2 = [rb[k].lerp(rm[k], 0.45) for k in range(p)]
+    tr_in_a = _offset_ring(ra2, sink * 0.4, is_sink=True)
+    tr_out_a = _offset_ring(ra2, lift * 0.86)
+    tr_out_m = _offset_ring(rm, lift * 1.18)
+    tr_out_b = _offset_ring(rb2, lift * 0.86)
+    tr_in_b = _offset_ring(rb2, sink * 0.4, is_sink=True)
+    tr_rings = [[tr_in_a[k], tr_out_a[k], tr_out_m[k], tr_out_b[k], tr_in_b[k]] for k in range(p)]
+    _make_trim_obj(K, name + '_collar', *_torus_closed(tr_rings), 'etrim')

@@ -323,6 +323,195 @@ def build(K):
     K.colour('core light', -3.0, -3.5, 'the core port')
     K.colour('pale grey-green weathering (paint)', 9.0, 6.0, 'inner crescent face')
 
+    # ---------------- sculptural 3D Eclipse trim (Issue #2916 R2 fleet rollout, R372 violet-only) ----------------
+    from eclipse import identity as FS
+    FS.ensure_materials()
+
+    # 1) Monumental sculpted obsidian-violet crown ridges + rim curbs along both bow crescent wings & root arch.
+    def _cres_upper_pt(ph, u):
+        x_, y_ = cres(ph, u)
+        _, zt_ = cz(ph, u)
+        t_ = t_up(ph)
+        # Linear top profile matching E11_crescent_upper (drops 0.045 at u=1.0)
+        drop = 0.045 * max(0.0, (u - 0.5 * (U_S + 1.0)) / max(1e-6, 1.0 - 0.5 * (U_S + 1.0)))
+        return Vector((x_, y_, zt_ + t_ - drop))
+
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # Broad dorsal segmented crown spine along each crescent wing (phi = 34..130 deg, u = 0.62)
+        phis_w = [side * (34.0 + 96.0 * i / 16) for i in range(17)]
+        w_pts, w_nrm, w_acr, w_hw = [], [], [], []
+        for ph in phis_w:
+            p0 = _cres_upper_pt(ph, 0.50)
+            p1 = _cres_upper_pt(ph, 0.74)
+            pm = 0.5 * (p0 + p1)
+            acr = (p1 - p0)
+            hw = max(0.11, acr.length * 0.42)
+            acr_n = acr.normalized()
+            pa = _cres_upper_pt(ph + side * 1.5, 0.62)
+            pb = _cres_upper_pt(ph - side * 1.5, 0.62)
+            tang = (pa - pb).normalized()
+            nrm = tang.cross(acr_n)
+            if nrm.z < 0:
+                nrm = -nrm
+            nrm.normalize()
+            w_pts.append(pm)
+            w_nrm.append(nrm)
+            w_acr.append(acr_n)
+            w_hw.append(hw)
+        FS.surface_crown_ridge(K, 'E11_trim_crown_cres_%s' % sn, w_pts, w_nrm, w_acr, w_hw, h=0.170, sink=0.052, segments=4)
+
+        # Outer-rim armored bevel curb framing the outer corona line (phi = 16..134 deg, u = 0.90)
+        phis_o = [side * (16.0 + 118.0 * i / 18) for i in range(19)]
+        o_pts, o_nrm, o_acr, o_hw = [], [], [], []
+        for ph in phis_o:
+            p0 = _cres_upper_pt(ph, 0.84)
+            p1 = _cres_upper_pt(ph, 0.95)
+            pm = 0.5 * (p0 + p1)
+            acr = (p1 - p0).normalized()
+            pa = _cres_upper_pt(ph + side * 1.5, 0.90)
+            pb = _cres_upper_pt(ph - side * 1.5, 0.90)
+            nrm = (pa - pb).normalized().cross(acr)
+            if nrm.z < 0:
+                nrm = -nrm
+            nrm.normalize()
+            o_pts.append(pm)
+            o_nrm.append(nrm)
+            o_acr.append(acr)
+            o_hw.append(0.105)
+        FS.bevel_curb_rail(K, 'E11_trim_rim_cres_%s' % sn, o_pts, o_nrm, o_acr, o_hw, h=0.072, sink=0.040)
+
+        # Inner step-edge armored bevel curb framing the inner crescent terrace (phi = 66..132 deg, u = 0.43)
+        phis_i = [side * (66.0 + 66.0 * i / 12) for i in range(13)]
+        i_pts, i_nrm, i_acr, i_hw = [], [], [], []
+        for ph in phis_i:
+            p0 = _cres_upper_pt(ph, 0.39)
+            p1 = _cres_upper_pt(ph, 0.48)
+            pm = 0.5 * (p0 + p1)
+            acr = (p1 - p0).normalized()
+            pa = _cres_upper_pt(ph + side * 1.5, 0.43)
+            pb = _cres_upper_pt(ph - side * 1.5, 0.43)
+            nrm = (pa - pb).normalized().cross(acr)
+            if nrm.z < 0:
+                nrm = -nrm
+            nrm.normalize()
+            i_pts.append(pm)
+            i_nrm.append(nrm)
+            i_acr.append(acr)
+            i_hw.append(0.088)
+        FS.bevel_curb_rail(K, 'E11_trim_inner_cres_%s' % sn, i_pts, i_nrm, i_acr, i_hw, h=0.064, sink=0.038)
+
+        # Faceted obsidian + satin metallic prow collar cuff inboard of each crescent horn tip (x <= 13.7, preserves model_length)
+        def _blade_ring(ph):
+            bot_, top_ = [], []
+            for u in US:
+                x_, y_ = cres(ph, u)
+                zb_, zt_ = cz(ph, u)
+                bot_.append((x_, y_, zb_))
+                top_.append((x_, y_, zt_))
+            return bot_ + top_[::-1]
+        FS.prow_collar_cuff(K, 'E11_trim_cuff_horn_%s' % sn,
+                            _blade_ring(side * 135.0), _blade_ring(side * 139.0), _blade_ring(side * 143.0),
+                            lift=0.044, sink=0.032)
+
+    # Crescent root-arch segmented crown ridges flanking the central prow monolith crest (well below T1 base z=2.1)
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        phis_r = [side * (16.0 + 40.0 * i / 8) for i in range(9)]
+        r_pts, r_nrm, r_acr, r_hw = [], [], [], []
+        for ph in phis_r:
+            u_m = 0.5 * (U_R0 + U_R1)
+            x_, y_ = cres(ph, u_m)
+            _, zt_ = cz(ph, u_m)
+            t0_ = t_up(ph)
+            tr_ = max(0.04, 0.2 * (1.0 - (abs(ph) / PHI_R) ** 2) ** 0.5)
+            p0 = Vector((*cres(ph, U_R0 + 0.04), zt_ + t0_ + tr_))
+            p1 = Vector((*cres(ph, U_R1 - 0.04), zt_ + t0_ + tr_))
+            r_pts.append(Vector((x_, y_, zt_ + t0_ + tr_)))
+            r_nrm.append(Vector((0.0, 0.0, 1.0)))
+            r_acr.append((p1 - p0).normalized())
+            r_hw.append(0.165)
+        FS.surface_crown_ridge(K, 'E11_trim_crown_root_%s' % sn, r_pts, r_nrm, r_acr, r_hw, h=0.130, sink=0.048, segments=2)
+
+    # 2) Signature flagship Eclipse split-diamond monolith dorsal crest seated 100% flush atop E11_crescent_root
+    # (x = 4.76..3.80, centered on U_R0..U_R1 root plateau z_top=1.35; peaks at z=2.03 strictly below T1 base z=2.10).
+    FS.stern_crest_monolith(
+        K, 'E11_trim_crest_prow',
+        x_fore=4.76, x_aft=3.80, z_sink=1.02, z_deck=1.35, z_peak=2.03,
+        scale_y=1.22, corona_gain=0.72,
+    )
+
+    # 3) Twin 3-tier sculpted obsidian + satin metallic band-collar crowns framing E11_band fore/aft edges
+    # (framing Q2p/s thrusters at x=-7.5 cleanly in the armored channel between them, clear of F1 at x=-6.4).
+    def _band_ring(x_, out):
+        s_ = _k.sec_at(HULL, x_)
+        hw = s_[1] + 0.20 + out
+        zb_ = s_[3] - 0.20 - out
+        zt_ = s_[4] + 0.20 + out
+        return [(x_, y_, z_) for (y_, z_) in _k._round_sec(hw, hw, zb_, zt_, 0.0, 48, *PEXP)]
+
+    FS.ring_step_collar(K, 'E11_trim_collar_bandf', -7.02, 0.115, _band_ring, proud=0.102, sink=0.065, clasps=8)
+    FS.ring_step_collar(K, 'E11_trim_collar_banda', -7.88, 0.115, _band_ring, proud=0.102, sink=0.065, clasps=8)
+
+    # 4) Flagship-scale beveled smoked-glass flank galleries (with angled mullions, hairline violet corona, and breach-cleared
+    # recessed violet ports) mounted along E11_belt (z=0.175, cleanly below L0..L3, Q1, V1, and hp_board), plus seam bevel rails.
+    breach_check_pts = [
+        Vector((8.5, 3.6, -0.3)), Vector((8.0, -3.9, -0.35)), Vector((11.0, 2.6, -1.0)),
+        Vector((-0.9, -1.4, 2.0)), Vector((-3.8, 1.3, 1.98)), Vector((0.9, -2.4, 0.5)),
+        Vector((-9.3, 1.78, 0.9)), Vector((-10.2, -1.42, -0.9)),
+    ]
+    PORT_CLEAR = 0.078 * LENGTH  # 2.184m minimum breach-anchor clearance for lens ports
+
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for tag, x_start, x_end, n_st in (('fore', 2.05, -1.35, 6), ('aft', -2.55, -5.95, 6)):
+            g_xs = [x_start + (x_end - x_start) * i / n_st for i in range(n_st + 1)]
+            g_pts = [(x_, surf(x_, side, 0.175) + side * 0.145, 0.175) for x_ in g_xs]
+            g_nrm = [(0.0, float(side), 0.0)] * len(g_xs)
+            g_up = [(0.0, 0.0, 1.0)] * len(g_xs)
+            FS.glass_band(K, 'E11_fs_%s_%s' % (tag, sn), g_pts, g_nrm, g_up, scale=1.44)
+            FS.edge_light(K, 'E11_fs_%s_%s_edge' % (tag, sn), g_pts, g_nrm, g_up, scale=1.44, corona_gain=0.70)
+            p_pts, p_nrm, p_tan, p_up = [], [], [], []
+            for i in range(n_st):
+                xm = 0.5 * (g_xs[i] + g_xs[i + 1])
+                pm = Vector((xm, surf(xm, side, 0.175) + side * 0.145, 0.175))
+                if min((pm - bp).length for bp in breach_check_pts) >= PORT_CLEAR:
+                    p_pts.append(tuple(pm))
+                    p_nrm.append((0.0, float(side), 0.0))
+                    p_tan.append((-1.0, 0.0, 0.0))
+                    p_up.append((0.0, 0.0, 1.0))
+            if p_pts:
+                FS.ports(K, 'E11_fs_%s_%s_port' % (tag, sn), p_pts, p_nrm, p_tan, p_up, scale=1.44)
+        # Dorsal tier flank bevel rails (framing E11_tier1 shoulders cleanly clear of T1/T2/CW1/HB1)
+        t_xs = [-0.95, -2.10, -3.25, -4.40, -4.90]
+        t_pts = []
+        for x_ in t_xs:
+            hw_t = 1.45 + (1.25 - 1.45) * (-0.2 - x_) / 5.3
+            t_pts.append((x_, side * (hw_t * 0.88), tier_z(x_, hw_t * 0.88)))
+        FS.seam_bevel_rail(K, 'E11_trim_bevel_tier_%s' % sn, t_pts,
+                           [(0.0, side * 0.65, 0.76)] * len(t_xs),
+                           [(0.0, -side * 0.76, 0.65)] * len(t_xs),
+                           w=0.064, t=0.044, sink=0.048, taper=0.12)
+        # Lower skirt framing bevel rail (upper & lower skirt borders along mid hull)
+        sk_xs = [2.20, 0.50, -1.50, -3.80, -6.10]
+        sk_pts = [(x_, surf(x_, side, -0.52) + side * 0.065, -0.52) for x_ in sk_xs]
+        sk_nrm = [K.surf_n(x_, side, -0.52) for x_ in sk_xs]
+        FS.seam_bevel_rail(K, 'E11_trim_bevel_skirt_%s' % sn, sk_pts, sk_nrm,
+                           [(0.0, 0.0, 1.0)] * len(sk_xs), w=0.062, t=0.042, sink=0.045, taper=0.12)
+
+    # Machined satin metallic base collar bands wrapping E11_barb1 and E11_barb2 drums (strictly below turret bases)
+    for b_tag, bx, b_rad, bz in (('barb1', 2.40, 0.70, 1.96), ('barb2', -2.20, 0.72, 2.66)):
+        def _barb_ring(z_, out, _bx=bx, _br=b_rad):
+            rr = _br + out
+            return [(_bx + rr * math.cos(2.0 * math.pi * k / 24), rr * math.sin(2.0 * math.pi * k / 24), z_) for k in range(24)]
+        r_in0 = [Vector(p) for p in _barb_ring(bz - 0.075, -0.055)]
+        r_in1 = [Vector(p) for p in _barb_ring(bz + 0.075, -0.055)]
+        r_o0 = [Vector(p) for p in _barb_ring(bz - 0.075, 0.025)]
+        r_om = [Vector(p) for p in _barb_ring(bz, 0.058)]
+        r_o1 = [Vector(p) for p in _barb_ring(bz + 0.075, 0.025)]
+        FS._make_trim_obj(K, 'E11_trim_collar_' + b_tag,
+                          *FS._torus_closed([[r_in0[k], r_o0[k], r_om[k], r_o1[k], r_in1[k]] for k in range(24)]), 'etrim')
+
     # ---------- INSIDE: decks, frames, archive vaults, dark decks, the core (factions.md: inside, archive vaults, dark decks, the core's light) ----------
     def deck(name, z, x0, x1, inset=0.3):
         secs = []
