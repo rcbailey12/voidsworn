@@ -391,7 +391,11 @@ static func worker_ready_before(tid: int, deadline_ms: int) -> bool:
 	return true
 
 
+var released := false   # Unlike a parked encounter, a released stage has no effects pools.
+
+
 func release(wait := true) -> void:
+	released = true
 	var t_rel := Time.get_ticks_usec()
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait else 0
 	closed = true

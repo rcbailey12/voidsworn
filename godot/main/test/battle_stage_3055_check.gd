@@ -8,7 +8,6 @@ extends SceneTree
 # Headless: no pipelines or warm-up; the PC load clock (OPUS3010_LOAD_CLOCK.bat) times the real thing.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
-const BATTLE := preload("res://scenes/battle/battle.tscn")
 const FX := preload("res://fx/fx.gd")
 const SV := preload("res://render/ship_view.gd")
 const MAP3D := preload("res://ui/campaign/map3d.gd")
@@ -22,6 +21,11 @@ const DeathVfx := preload("res://fx/fx_death_vfx.gd")
 const FxShip := preload("res://fx/fx_ship.gd")
 const Hull := preload("res://fx/fx_hull.gd")
 const WorldBake := preload("res://world/world_bake.gd")
+
+class StageHost extends "res://main/main.gd":
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_DISABLED
+
 
 var failures := 0
 
@@ -62,11 +66,25 @@ func _run() -> void:
 		var mem := ClockDrive.process_ram_sample()
 		_check(mem["ram_source"] == "windows_working_set" and float(mem.get("ram_mb", 0)) > 0,
 			"the packaged soak's Windows working set reader returns a positive sample (%s)" % str(mem))
-	var b = BATTLE.instantiate()
-	b.stage_mode = true
+	# A timeout can destroy the pools after the rules worker has already finished.
+	var main := StageHost.new()
+	root.add_child(main)
+	main.args["stage"] = true
+	var failed = main._battle_node(_args_for(1))
+	failed.external = true
+	root.add_child(failed)
+	failed._load_worker_timeout("stage regression")
+	_check(failed.gfx.pools.is_empty() and not failed.recovery_worker_active(), "timeout released pools without a running worker")
+	main._park_stage(failed, {})
+	_check(main.stage_battle == null and failed.is_queued_for_deletion(), "recovery discards the released stage")
+	await process_frame
+	_check(not is_instance_valid(failed), "the released battle was freed before retry")
+	var b = main._battle_node(_args_for(1))
+	_check(b == main.stage_battle and b.stage_mode, "Quick Battle retry creates a fresh stage")
+	main.free()
 	b.external = true
-	b.args.merge(_args_for(1), true)
 	root.add_child(b)
+	_check(b.gfx.pools.has("nlance"), "the retry has its lance pool before the first load")
 	b.softlock_s = 1.0e9
 	var kids: int = (b._stage_kids as Dictionary).size()
 	var env_bg: int = b.env.background_mode
@@ -379,6 +397,34 @@ func _hull_cache_pruning() -> void:
 	Hull.clear_static()
 
 
+func _shared_board_maps(svc, image: Image) -> void:
+	const Planet := preload("res://world/world_planet.gd")
+	var board := preload("res://render/board.gd").new()
+	board.planet_node = MeshInstance3D.new()
+	board.add_child(board.planet_node)
+	root.add_child(board)
+	# Stand in for the worker only. Both requests, result collection and title cleanup are real.
+	var job := Planet.board_job(3, 3055)
+	var key := WorldBake.board_key(job.key, job.code, job.params, job.size, svc._use_bc7(true, job.size))
+	svc._jobs[key] = {"done": false, "maps": null}
+	Planet.install_board(board.planet_node, null, 3, 3055, Vector3.UP, true)
+	var shared: String = svc.request_board_maps(job.key, job.code, job.params, job.size, true)
+	_check(shared == key and board.planet_node.get_meta("ephemeral_bake_key", "") == key, "title and battle share board maps")
+	svc._mutex.lock()
+	svc._finished.append({"work": {"key": key, "size": job.size, "started": 0, "worker_from": 0},
+		"value": {"maps": [image, image, image], "source": "baked"}})
+	svc._mutex.unlock()
+	svc._process(0.0)
+	var maps: Array = await svc.board_result(shared)
+	await process_frame
+	_check(maps.size() == 3 and not WorldBake._pins.has(key) and WorldBake.has_cached(key),
+		"installing the title planet preserves the battle's completed maps")
+	board.reset_encounter()
+	_check(WorldBake.has_cached(key) and WorldBake._keep_after_bake.has(key), "board reset respects persistent ownership")
+	board.free()
+	WorldBake.evict_memory(key)
+
+
 func _world_bake_vram_bounds() -> void:
 	WorldBake._textures.clear()
 	WorldBake._cache.clear()
@@ -393,6 +439,7 @@ func _world_bake_vram_bounds() -> void:
 	var with_save: Dictionary = WorldBake._mip_result(Image.create(4, 4, false, Image.FORMAT_RGBA8), "baked", {}, false, false, true)
 	_check(with_save.has("save"), "persist=true bakes still queue a deferred disk save")
 	var svc := WorldBake.service(self)
+	await _shared_board_maps(svc, eph)
 	WorldBake.remember("eph_key_3055", eph)
 	svc._mutex.lock()
 	svc._unsaved.append({"key": "eph_key_3055", "maps": eph, "folder": ""})

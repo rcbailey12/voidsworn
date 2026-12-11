@@ -467,7 +467,7 @@ func _drop_terrain_loads(wait := true) -> void:
 # stage_encounter_nodes); this drops what the last build still held, as a leave did. The next build makes the rest.
 func _evict_ephemeral_planet() -> void:
 	if is_instance_valid(planet_node) and planet_node.has_meta("ephemeral_bake_key"):
-		preload("res://world/world_bake.gd").evict_memory(String(planet_node.get_meta("ephemeral_bake_key")))
+		preload("res://world/world_bake.gd").evict_ephemeral(String(planet_node.get_meta("ephemeral_bake_key")))
 
 
 func reset_encounter() -> void:

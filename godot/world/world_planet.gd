@@ -134,17 +134,17 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 	var maps: Array = await baker.board_result(req_key)
 	if not is_instance_valid(planet) or maps.size() != 3:
 		if newly_baked:
-			BK.evict_memory(req_key)
+			BK.evict_ephemeral(req_key)
 		return
 	if planet.get_meta("planet_frozen", false):
 		if newly_baked:
-			BK.evict_memory(req_key)
+			BK.evict_ephemeral(req_key)
 		return   # the loading cover already lifted (board.gd wait_planet)
 	stand_in.set_shader_parameter("tex_a", baker.texture(maps[0], not ephemeral))
 	stand_in.set_shader_parameter("tex_b", baker.texture(maps[1], not ephemeral))
 	stand_in.set_shader_parameter("tex_h", baker.texture(maps[2], not ephemeral))
 	if newly_baked:
-		BK.evict_memory(req_key)
+		BK.evict_ephemeral(req_key)
 		if not BK.has_cached(req_key) and is_instance_valid(planet) and planet.has_meta("ephemeral_bake_key"):
 			planet.remove_meta("ephemeral_bake_key")
 	stand_in.set_shader_parameter("map_scale", float(size.x) / TAU)

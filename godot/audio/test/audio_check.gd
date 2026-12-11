@@ -806,11 +806,18 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue", w
 	s.cue_started.connect(func(cue: String, _options: Dictionary) -> void:
 		if cue.begins_with("sting_"): fallback.append(cue))
 	var at_finish: Array = []
+	var park := not music_on and not wait_out
+	var battle_players := []
 	var music_players := m.get_child_count()
 	b.finished.connect(func(_result: Dictionary) -> void:
 		at_finish.append(m.starts + fallback.size())
 		m.play_title()
-		b.queue_free(), CONNECT_ONE_SHOT)
+		if park:
+			s.play("hit")
+			battle_players.append_array(s.get_children())
+			b.park_stage()
+		else:
+			b.queue_free(), CONNECT_ONE_SHOT)
 	b._end_flow()
 	await card.end_shown
 	_ok(b._final_explosion_pending() == long_death and m.starts + fallback.size() == (0 if long_death else 1),
@@ -822,6 +829,10 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue", w
 			"2734: a stuck explosion cannot block the automatic result sound (music=%s)" % music_on)
 	b._on_action(action, null)
 	await _frames(3)
+	if park:
+		_ok(b.stage_parked and not battle_players.is_empty() and battle_players.all(func(p): return not is_instance_valid(p))
+			and s.active.is_empty(), "3055: parking stops battle voices and forgets transferred players")
+		b.free()
 	_ok(at_finish == [1] and not is_instance_valid(b) and m.starts == (1 if music_on else 0)
 		and fallback == ([] if music_on else ["sting_loss"]),
 		"2659: %s finishes with one result start (long death=%s, music=%s, at finish=%s)" % [action, long_death, music_on, at_finish])

@@ -905,6 +905,8 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	if o.has("anchor"):
 		v["anchor"] = o["anchor"]
 		v.end = INF  # the move, not a wall-clock estimate, stops its loop
+	if is_instance_valid(sting_owner):
+		v["transferred"] = true
 	list.append(v)
 	by_cue[name] = list
 	if not engine:
@@ -1031,7 +1033,10 @@ func stop_all(parking := false) -> void:
 	death_beat(false)
 	_cancelled_tags.clear()   # issue 1237 (Neon F7.5): the battle's cancelled death tags no longer pile up
 	for v in active + by_cue.get("engine", []):
-		if parking:
+		if parking and v.get("transferred", false):
+			# Continue leaves playback and cleanup to the next screen. Exit already called stop_sting.
+			_drop(v)
+		elif parking:
 			_stop_voice(v)
 		else:
 			_steal(v)
