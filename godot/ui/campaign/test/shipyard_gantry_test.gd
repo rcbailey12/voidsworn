@@ -479,10 +479,20 @@ func _batch_transforms(mmi: MultiMeshInstance3D) -> Array:
 	return out
 
 
+static func _hypot2_f64(x: float, y: float) -> float:
+	var ax := absf(x)
+	var ay := absf(y)
+	var hi := maxf(ax, ay)
+	if hi <= 0.0:
+		return 0.0
+	var lo := minf(ax, ay) / hi
+	return hi * sqrt(1.0 + lo * lo)
+
+
 static func _point_cyl_dist(p: Vector3, radius: float, half_h: float) -> float:
-	var dr := Vector2(p.x, p.z).length() - radius
-	var dy := absf(p.y) - half_h
-	return maxf(dr, dy) if (dr <= 0.0 and dy <= 0.0) else Vector2(maxf(dr, 0.0), maxf(dy, 0.0)).length()
+	var dr := _hypot2_f64(float(p.x), float(p.z)) - radius
+	var dy := absf(float(p.y)) - half_h
+	return maxf(dr, dy) if (dr <= 0.0 and dy <= 0.0) else _hypot2_f64(maxf(dr, 0.0), maxf(dy, 0.0))
 
 
 static func _aabb_cyl_lower_bound(box: AABB, radius: float, half_h: float) -> float:
@@ -495,77 +505,192 @@ static func _aabb_cyl_lower_bound(box: AABB, radius: float, half_h: float) -> fl
 	return Vector2(dr, dy).length()
 
 
+const _DEKKER_SPLIT := 134217729.0  # 2^27 + 1 for exact float64 Dekker two-product
+
+
+static func _cross2d_dd(ax: float, ay: float, bx: float, by: float) -> float:
+	# 106-bit double-double evaluation of ax * by - ay * bx in float64.
+	# Eliminates catastrophic cancellation for all float32 vertex coordinates without overflow.
+	var p1 := ax * by
+	var c1 := _DEKKER_SPLIT * ax
+	var ax_hi := c1 - (c1 - ax)
+	var ax_lo := ax - ax_hi
+	var c2 := _DEKKER_SPLIT * by
+	var by_hi := c2 - (c2 - by)
+	var by_lo := by - by_hi
+	var e1 := ((ax_hi * by_hi - p1) + ax_hi * by_lo + ax_lo * by_hi) + ax_lo * by_lo
+	var p2 := ay * bx
+	var c3 := _DEKKER_SPLIT * ay
+	var ay_hi := c3 - (c3 - ay)
+	var ay_lo := ay - ay_hi
+	var c4 := _DEKKER_SPLIT * bx
+	var bx_hi := c4 - (c4 - bx)
+	var bx_lo := bx - bx_hi
+	var e2 := ((ay_hi * bx_hi - p2) + ay_hi * bx_lo + ay_lo * bx_hi) + ay_lo * bx_lo
+	var s := p1 - p2
+	var bb := s - p1
+	var err := (p1 - (s - bb)) - (p2 + bb)
+	return s + (err + (e1 - e2))
+
+
+static func _tri_unit_normal_f64(ax: float, ay: float, az: float, bx: float, by: float, bz: float, cx: float, cy: float, cz: float) -> Array[float]:
+	var abx := bx - ax
+	var aby := by - ay
+	var abz := bz - az
+	var acx := cx - ax
+	var acy := cy - ay
+	var acz := cz - az
+	var nx := _cross2d_dd(aby, abz, acy, acz)
+	var ny := _cross2d_dd(abz, abx, acz, acx)
+	var nz := _cross2d_dd(abx, aby, acx, acy)
+	var n_max := maxf(absf(nx), maxf(absf(ny), absf(nz)))
+	if n_max <= 0.0:
+		return []
+	var snx := nx / n_max
+	var sny := ny / n_max
+	var snz := nz / n_max
+	var n_len := sqrt(snx * snx + sny * sny + snz * snz)
+	return [snx / n_len, sny / n_len, snz / n_len]
+
+
+static func _closest_point_on_seg_f64(px: float, py: float, pz: float, ax: float, ay: float, az: float, bx: float, by: float, bz: float) -> Array[float]:
+	var dx := bx - ax
+	var dy := by - ay
+	var dz := bz - az
+	var d_max := maxf(absf(dx), maxf(absf(dy), absf(dz)))
+	if d_max <= 0.0:
+		return [ax, ay, az]
+	var inv_m := 1.0 / d_max
+	var sdx := dx * inv_m
+	var sdy := dy * inv_m
+	var sdz := dz * inv_m
+	var mx := 0.5 * (ax + bx)
+	var my := 0.5 * (ay + by)
+	var mz := 0.5 * (az + bz)
+	var dot_num := (px - mx) * sdx + (py - my) * sdy + (pz - mz) * sdz
+	var dot_den := sdx * sdx + sdy * sdy + sdz * sdz
+	var dt := clampf((dot_num / dot_den) * inv_m, -0.5, 0.5)
+	if dt <= -0.5:
+		return [ax, ay, az]
+	if dt >= 0.5:
+		return [bx, by, bz]
+	return [mx + dt * dx, my + dt * dy, mz + dt * dz]
+
+
 static func _closest_point_on_tri(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
-	var ab := b - a
-	var ac := c - a
-	var ap := p - a
-	var d1 := ab.dot(ap)
-	var d2 := ac.dot(ap)
-	if d1 <= 0.0 and d2 <= 0.0:
-		return a
-	var bp := p - b
-	var d3 := ab.dot(bp)
-	var d4 := ac.dot(bp)
-	if d3 >= 0.0 and d4 <= d3:
-		return b
-	var vc := d1 * d4 - d3 * d2
-	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
-		var v := d1 / maxf(d1 - d3, 1e-12)
-		return a + ab * v
-	var cp := p - c
-	var d5 := ab.dot(cp)
-	var d6 := ac.dot(cp)
-	if d6 >= 0.0 and d5 <= d6:
-		return c
-	var vb := d5 * d2 - d1 * d6
-	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
-		var w := d2 / maxf(d2 - d6, 1e-12)
-		return a + ac * w
-	var va := d3 * d6 - d5 * d4
-	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
-		var w := (d4 - d3) / maxf((d4 - d3) + (d5 - d6), 1e-12)
-		return b + (c - b) * w
-	var denom := 1.0 / maxf(va + vb + vc, 1e-12)
-	var bv := clampf(vb * denom, 0.0, 1.0)
-	var bw := clampf(vc * denom, 0.0, 1.0 - bv)
-	return a + ab * bv + ac * bw
+	# 64-bit plane projection + 106-bit dominant-plane containment + 64-bit midpoint edge fallback.
+	# Avoids 32-bit Vector3.dot overflow and cancellation on large or extreme skinny triangles.
+	var px := float(p.x)
+	var py := float(p.y)
+	var pz := float(p.z)
+	var ax := float(a.x)
+	var ay := float(a.y)
+	var az := float(a.z)
+	var bx := float(b.x)
+	var by := float(b.y)
+	var bz := float(b.z)
+	var cx := float(c.x)
+	var cy := float(c.y)
+	var cz := float(c.z)
+	var n := _tri_unit_normal_f64(ax, ay, az, bx, by, bz, cx, cy, cz)
+	if not n.is_empty():
+		var nx := n[0]
+		var ny := n[1]
+		var nz := n[2]
+		# Anchor plane distance to the vertex closest to p so (p - ref) stays small.
+		var da := (px - ax) * (px - ax) + (py - ay) * (py - ay) + (pz - az) * (pz - az)
+		var db := (px - bx) * (px - bx) + (py - by) * (py - by) + (pz - bz) * (pz - bz)
+		var dc := (px - cx) * (px - cx) + (py - cy) * (py - cy) + (pz - cz) * (pz - cz)
+		var rx := ax
+		var ry := ay
+		var rz := az
+		if db < da and db <= dc:
+			rx = bx
+			ry = by
+			rz = bz
+		elif dc < da and dc < db:
+			rx = cx
+			ry = cy
+			rz = cz
+		var dist_n := (px - rx) * nx + (py - ry) * ny + (pz - rz) * nz
+		var qx := px - nx * dist_n
+		var qy := py - ny * dist_n
+		var qz := pz - nz * dist_n
+		var anx := absf(nx)
+		var any := absf(ny)
+		var anz := absf(nz)
+		var inside := false
+		if anx >= any and anx >= anz:
+			inside = _point_in_tri_2d_f64(qy, qz, ay, az, by, bz, cy, cz)
+		elif any >= anx and any >= anz:
+			inside = _point_in_tri_2d_f64(qx, qz, ax, az, bx, bz, cx, cz)
+		else:
+			inside = _point_in_tri_2d_f64(qx, qy, ax, ay, bx, by, cx, cy)
+		if inside:
+			return Vector3(qx, qy, qz)
+	var e1 := _closest_point_on_seg_f64(px, py, pz, ax, ay, az, bx, by, bz)
+	var e2 := _closest_point_on_seg_f64(px, py, pz, bx, by, bz, cx, cy, cz)
+	var e3 := _closest_point_on_seg_f64(px, py, pz, cx, cy, cz, ax, ay, az)
+	var d1 := (px - e1[0]) * (px - e1[0]) + (py - e1[1]) * (py - e1[1]) + (pz - e1[2]) * (pz - e1[2])
+	var d2 := (px - e2[0]) * (px - e2[0]) + (py - e2[1]) * (py - e2[1]) + (pz - e2[2]) * (pz - e2[2])
+	var d3 := (px - e3[0]) * (px - e3[0]) + (py - e3[1]) * (py - e3[1]) + (pz - e3[2]) * (pz - e3[2])
+	var best_e := e1
+	var best_d := d1
+	if d2 < best_d:
+		best_d = d2
+		best_e = e2
+	if d3 < best_d:
+		best_e = e3
+	return Vector3(best_e[0], best_e[1], best_e[2])
 
 
 static func _seg_cyl_min_dist(a: Vector3, b: Vector3, radius: float, half_h: float) -> float:
 	var best := minf(_point_cyl_dist(a, radius, half_h), _point_cyl_dist(b, radius, half_h))
-	var d := b - a
-	var a_xz := Vector2(a.x, a.z)
-	var d_xz := Vector2(d.x, d.z)
-	var len_sq_xz := d_xz.length_squared()
-	if len_sq_xz > 1e-12:
-		var t_xz := clampf(-a_xz.dot(d_xz) / len_sq_xz, 0.0, 1.0)
-		best = minf(best, _point_cyl_dist(a + d * t_xz, radius, half_h))
-	if absf(d.y) > 1e-8:
+	var ax := float(a.x)
+	var ay := float(a.y)
+	var az := float(a.z)
+	var bx := float(b.x)
+	var by := float(b.y)
+	var bz := float(b.z)
+	var dx := bx - ax
+	var dy := by - ay
+	var dz := bz - az
+	var d_max_xz := maxf(absf(dx), absf(dz))
+	if d_max_xz > 1e-12:
+		var inv_m := 1.0 / d_max_xz
+		var sdx := dx * inv_m
+		var sdz := dz * inv_m
+		var mx := 0.5 * (ax + bx)
+		var my := 0.5 * (ay + by)
+		var mz := 0.5 * (az + bz)
+		var dt := clampf((-(mx * sdx + mz * sdz) / (sdx * sdx + sdz * sdz)) * inv_m, -0.5, 0.5)
+		best = minf(best, _point_cyl_dist(Vector3(mx + dt * dx, my + dt * dy, mz + dt * dz), radius, half_h))
+	if absf(dy) > 1e-8:
 		for yh: float in [-half_h, half_h]:
-			var ty := (yh - a.y) / d.y
+			var ty := (yh - ay) / dy
 			if ty > 0.0 and ty < 1.0:
-				best = minf(best, _point_cyl_dist(a + d * ty, radius, half_h))
+				best = minf(best, _point_cyl_dist(Vector3(ax + dx * ty, yh, az + dz * ty), radius, half_h))
 	# Convex 1D golden-section refinement for tilted edges above/below the cylinder caps.
 	var lo := 0.0
 	var hi := 1.0
 	var inv_phi := 0.6180339887498949
 	var c1 := hi - (hi - lo) * inv_phi
 	var c2 := lo + (hi - lo) * inv_phi
-	var f1 := _point_cyl_dist(a + d * c1, radius, half_h)
-	var f2 := _point_cyl_dist(a + d * c2, radius, half_h)
+	var f1 := _point_cyl_dist(Vector3(ax + dx * c1, ay + dy * c1, az + dz * c1), radius, half_h)
+	var f2 := _point_cyl_dist(Vector3(ax + dx * c2, ay + dy * c2, az + dz * c2), radius, half_h)
 	for _it in 26:
 		if f1 < f2:
 			hi = c2
 			c2 = c1
 			f2 = f1
 			c1 = hi - (hi - lo) * inv_phi
-			f1 = _point_cyl_dist(a + d * c1, radius, half_h)
+			f1 = _point_cyl_dist(Vector3(ax + dx * c1, ay + dy * c1, az + dz * c1), radius, half_h)
 		else:
 			lo = c1
 			c1 = c2
 			f1 = f2
 			c2 = lo + (hi - lo) * inv_phi
-			f2 = _point_cyl_dist(a + d * c2, radius, half_h)
+			f2 = _point_cyl_dist(Vector3(ax + dx * c2, ay + dy * c2, az + dz * c2), radius, half_h)
 	best = minf(best, minf(f1, f2))
 	return best
 
@@ -581,45 +706,43 @@ static func _clip_poly_y_plane(poly: Array[Vector3], y_plane: float, keep_above:
 		var curr_in := (curr.y >= y_plane) if keep_above else (curr.y <= y_plane)
 		var prev_in := (prev.y >= y_plane) if keep_above else (prev.y <= y_plane)
 		if curr_in != prev_in:
-			var dy := curr.y - prev.y
-			var t := clampf((y_plane - prev.y) / dy, 0.0, 1.0) if absf(dy) > 1e-12 else 0.0
-			out.append(prev.lerp(curr, t))
+			var py := float(prev.y)
+			var cy := float(curr.y)
+			var dy := cy - py
+			var t := clampf((y_plane - py) / dy, 0.0, 1.0) if absf(dy) > 0.0 else 0.0
+			var om := 1.0 - t
+			out.append(Vector3(float(prev.x) * om + float(curr.x) * t, y_plane, float(prev.z) * om + float(curr.z) * t))
 		if curr_in:
 			out.append(curr)
 	return out
 
 
+static func _point_in_tri_2d_f64(px: float, py: float, ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> bool:
+	# Exact 64-bit AABB reject + 106-bit double-double half-space orientation test around p.
+	# No area/scale_sq cutoff: translating to p keeps (a-p)x(b-p), (b-p)x(c-p), (c-p)x(a-p)
+	# exact even for extreme skinny triangles up to 1e38 while slanted or vertical collinear
+	# faces off p produce opposite-signed cross products (or fail AABB) and never false-trigger.
+	if px < minf(ax, minf(bx, cx)) or px > maxf(ax, maxf(bx, cx)):
+		return false
+	if py < minf(ay, minf(by, cy)) or py > maxf(ay, maxf(by, cy)):
+		return false
+	var ux := ax - px
+	var uy := ay - py
+	var vx := bx - px
+	var vy := by - py
+	var wx := cx - px
+	var wy := cy - py
+	var s1 := _cross2d_dd(ux, uy, vx, vy)
+	var s2 := _cross2d_dd(vx, vy, wx, wy)
+	var s3 := _cross2d_dd(wx, wy, ux, uy)
+	var e1 := 1e-28 * (absf(ux * vy) + absf(uy * vx))
+	var e2 := 1e-28 * (absf(vx * wy) + absf(vy * wx))
+	var e3 := 1e-28 * (absf(wx * uy) + absf(wy * ux))
+	return (s1 >= -e1 and s2 >= -e2 and s3 >= -e3) or (s1 <= e1 and s2 <= e2 and s3 <= e3)
+
+
 static func _point_in_tri_2d(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
-	# Evaluate in 64-bit float with AABB reject and direct 2D cross products.
-	# 32-bit Vector2.dot Gram determinants suffer catastrophic cancellation on vertical/collinear
-	# truss faces (area = 0 in XZ), falsely claiming origin-containment at z=-3.44.
-	var px := float(p.x)
-	var py := float(p.y)
-	var ax := float(a.x)
-	var ay := float(a.y)
-	var bx := float(b.x)
-	var by := float(b.y)
-	var cx := float(c.x)
-	var cy := float(c.y)
-	if px < minf(ax, minf(bx, cx)) - 1e-6 or px > maxf(ax, maxf(bx, cx)) + 1e-6:
-		return false
-	if py < minf(ay, minf(by, cy)) - 1e-6 or py > maxf(ay, maxf(by, cy)) + 1e-6:
-		return false
-	var abx := bx - ax
-	var aby := by - ay
-	var acx := cx - ax
-	var acy := cy - ay
-	var area2 := abx * acy - aby * acx
-	var scale_sq := maxf(1.0, abx * abx + aby * aby + acx * acx + acy * acy)
-	if absf(area2) <= 1e-12 * scale_sq:
-		return false
-	var s1 := abx * (py - ay) - aby * (px - ax)
-	var s2 := (cx - bx) * (py - by) - (cy - by) * (px - bx)
-	var s3 := (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
-	var eps := 1e-6 * absf(area2)
-	if area2 > 0.0:
-		return s1 >= -eps and s2 >= -eps and s3 >= -eps
-	return s1 <= eps and s2 <= eps and s3 <= eps
+	return _point_in_tri_2d_f64(float(p.x), float(p.y), float(a.x), float(a.y), float(b.x), float(b.y), float(c.x), float(c.y))
 
 
 static func _origin_to_poly_xz_dist(poly: Array[Vector3]) -> float:
@@ -627,21 +750,33 @@ static func _origin_to_poly_xz_dist(poly: Array[Vector3]) -> float:
 	if n == 0:
 		return INF
 	if n == 1:
-		return Vector2(poly[0].x, poly[0].z).length()
-	var p0 := Vector2(poly[0].x, poly[0].z)
+		return _hypot2_f64(float(poly[0].x), float(poly[0].z))
+	var p0x := float(poly[0].x)
+	var p0z := float(poly[0].z)
 	for i in range(1, n - 1):
-		var p1 := Vector2(poly[i].x, poly[i].z)
-		var p2 := Vector2(poly[i + 1].x, poly[i + 1].z)
-		if _point_in_tri_2d(Vector2.ZERO, p0, p1, p2):
+		if _point_in_tri_2d_f64(0.0, 0.0, p0x, p0z, float(poly[i].x), float(poly[i].z), float(poly[i + 1].x), float(poly[i + 1].z)):
 			return 0.0
 	var best := INF
 	for i in n:
-		var a := Vector2(poly[i].x, poly[i].z)
-		var b := Vector2(poly[(i + 1) % n].x, poly[(i + 1) % n].z)
-		var ab := b - a
-		var lsq := ab.length_squared()
-		var t := clampf(-a.dot(ab) / lsq, 0.0, 1.0) if lsq > 1e-12 else 0.0
-		best = minf(best, (a + ab * t).length())
+		var ax := float(poly[i].x)
+		var az := float(poly[i].z)
+		var bx := float(poly[(i + 1) % n].x)
+		var bz := float(poly[(i + 1) % n].z)
+		var dx := bx - ax
+		var dz := bz - az
+		var d_max := maxf(absf(dx), absf(dz))
+		if d_max <= 0.0:
+			best = minf(best, _hypot2_f64(ax, az))
+		else:
+			var inv_m := 1.0 / d_max
+			var sdx := dx * inv_m
+			var sdz := dz * inv_m
+			var mx := 0.5 * (ax + bx)
+			var mz := 0.5 * (az + bz)
+			var dt := clampf((-(mx * sdx + mz * sdz) / (sdx * sdx + sdz * sdz)) * inv_m, -0.5, 0.5)
+			var qx := ax if dt <= -0.5 else (bx if dt >= 0.5 else mx + dt * dx)
+			var qz := az if dt <= -0.5 else (bz if dt >= 0.5 else mz + dt * dz)
+			best = minf(best, _hypot2_f64(qx, qz))
 	return best
 
 
@@ -659,20 +794,28 @@ static func _tri_cyl_min_dist(a: Vector3, b: Vector3, c: Vector3, radius: float,
 	best = minf(best, _seg_cyl_min_dist(a, b, radius, half_h))
 	best = minf(best, _seg_cyl_min_dist(b, c, radius, half_h))
 	best = minf(best, _seg_cyl_min_dist(c, a, radius, half_h))
-	var normal := (b - a).cross(c - a)
-	if normal.length_squared() > 1e-12:
-		var n := normal.normalized()
-		if absf(n.y) > 0.99999:
+	var n_arr := _tri_unit_normal_f64(
+		float(a.x), float(a.y), float(a.z),
+		float(b.x), float(b.y), float(b.z),
+		float(c.x), float(c.y), float(c.z)
+	)
+	if not n_arr.is_empty():
+		var nx := n_arr[0]
+		var ny := n_arr[1]
+		var nz := n_arr[2]
+		var r_dir := _hypot2_f64(nx, nz)
+		if r_dir <= 0.0:
 			if _origin_to_poly_xz_dist(tri) <= radius:
-				best = minf(best, absf(a.y) - half_h)
+				best = minf(best, absf(float(a.y)) - half_h)
 		else:
 			for sgn: float in [-1.0, 1.0]:
-				var dir := n * sgn
-				var r_dir := Vector2(dir.x, dir.z).length()
+				var dx := nx * sgn
+				var dy := ny * sgn
+				var dz := nz * sgn
 				var q_sup := Vector3(
-					(dir.x / r_dir * radius) if r_dir > 1e-8 else 0.0,
-					half_h if dir.y >= 0.0 else -half_h,
-					(dir.z / r_dir * radius) if r_dir > 1e-8 else 0.0
+					dx / r_dir * radius,
+					half_h if dy >= 0.0 else -half_h,
+					dz / r_dir * radius
 				)
 				var p_tri := _closest_point_on_tri(q_sup, a, b, c)
 				best = minf(best, _point_cyl_dist(p_tri, radius, half_h))
@@ -734,6 +877,29 @@ func _check_triangle_cylinder_negative_controls() -> void:
 	var t_min_vp2 := _tri_cyl_min_dist(vp_a + Vector3(0, 0, -2.0), vp_b + Vector3(0, 0, -2.0), vp_c + Vector3(0, 0, -2.0), h4_r, h4_hh)
 	check(t_min_vp0 < -2.80 and absf(t_min_vp2 - (2.0 - h4_r)) < 0.002 and t_min_vp2 < 0.0,
 		"negative control 4 (vertical face piercing cylinder): still rejects z=0 (%.4f) and z=-2.0 (%.4f)" % [t_min_vp0, t_min_vp2])
+	# 7. Negative control (Codex PR #3658 Run 1 counterexample): extreme skinny piercing triangle
+	#    with all edges >= 3.19 clear while interior contains cylinder axis (0, 0).
+	var sk_a := Vector3(-1e14, 0.0, -6.0)
+	var sk_b := Vector3(1e14, 0.0, -6.0)
+	var sk_c := Vector3(0.0, 0.0, 6.0)
+	var e_min_sk := minf(_seg_cyl_min_dist(sk_a, sk_b, h4_r, h4_hh), minf(_seg_cyl_min_dist(sk_b, sk_c, h4_r, h4_hh), _seg_cyl_min_dist(sk_c, sk_a, h4_r, h4_hh)))
+	var t_min_sk := _tri_cyl_min_dist(sk_a, sk_b, sk_c, h4_r, h4_hh)
+	check(e_min_sk >= 0.25 and t_min_sk < -2.80,
+		"negative control 5 (extreme skinny piercing triangle): edges clear (%.3f) but interior rejects (%.4f)" % [e_min_sk, t_min_sk])
+	# 8. Negative control (rotated skinny piercing + gently tilted huge hover above top cap) + slanted collinear positive control:
+	#    exercises 106-bit Dekker cross products, r_dir=1e-9 rim support, and 64-bit plane projection in _closest_point_on_tri.
+	var sr_a := Vector3(-1e18, 0.0, -1e18)
+	var sr_b := Vector3(1e18, 0.0, 1e18)
+	var sr_c := Vector3(-6.0, 0.0, 6.0)
+	var t_min_sr := _tri_cyl_min_dist(sr_a, sr_b, sr_c, h4_r, h4_hh)
+	var sh_a := Vector3(-1e14, h4_hh + 1e5, -6.0)
+	var sh_b := Vector3(5e7, h4_hh + 0.05, -6.0)
+	var sh_c := Vector3(5e7, h4_hh + 0.05, 6.0)
+	var e_min_sh := minf(_seg_cyl_min_dist(sh_a, sh_b, h4_r, h4_hh), minf(_seg_cyl_min_dist(sh_b, sh_c, h4_r, h4_hh), _seg_cyl_min_dist(sh_c, sh_a, h4_r, h4_hh)))
+	var t_min_sh := _tri_cyl_min_dist(sh_a, sh_b, sh_c, h4_r, h4_hh)
+	var sc_min := _tri_cyl_min_dist(Vector3(4.5, 0.0, 0.0), Vector3(0.0, 0.0, -4.5), Vector3(2.25, 0.0, -2.25), h4_r, h4_hh)
+	check(t_min_sr < -2.80 and e_min_sh >= 0.25 and absf(t_min_sh - 0.10) < 0.002 and absf(sc_min - (4.5 / sqrt(2.0) - h4_r)) < 0.002,
+		"negative control 6 (rotated skinny + 1e-9 tilted hover + slanted collinear): rot=%.4f hover=%.4f (edges %.3f) slant=%.4f" % [t_min_sr, t_min_sh, e_min_sh, sc_min])
 
 
 func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industrial", check_walkways := true) -> void:
