@@ -168,13 +168,20 @@ def finish_material(zone, maps):
     return m
 
 
-def station_materials(maps, textures, zones):
-    """Keep the relief of each coupon, even on a reused or legacy T2 tile.
+def paint_name(zone):
+    family = ZONE[zone]
+    return family if zone == finish.COUPONS[family] else zone
 
-    Rebase its luminance onto the preview's linear metal value. A shared
-    structural texture must not turn gunmetal into the brighter edge alloy.
-    """
+
+def station_materials(maps, textures, zones):
+    """Only raw coupons and legacy family tiles need their relief recoloured."""
     materials = {}
+    if any(key.startswith('T2_painted_') for key in maps):
+        # Finished tiles already contain the final sRGB pixels for each metal.
+        for zone in sorted(zones & ZONE.keys()):
+            name = paint_name(zone)
+            materials[zone] = finish_material(name, maps['T2_painted_' + name])
+        return materials
     for family, source in maps.items():
         pixels = np.empty((RES, RES, 4), np.float32)
         source['albedo'].pixels.foreach_get(pixels.ravel())
@@ -184,7 +191,7 @@ def station_materials(maps, textures, zones):
             raise ValueError('empty albedo coupon: ' + family)
         relief = np.clip(value / median, .15, 1.6)
         for zone in sorted(z for z in zones if ZONE.get(z) == family):
-            name = family if zone == finish.COUPONS[family] else zone
+            name = paint_name(zone)
             pixels[..., :3] = relief[..., None] * np.asarray(neutral.ZONES[zone])
             finish.encode_srgb(pixels)
             image = PS.new_image('T2_slate_' + name, RES, True)
@@ -475,8 +482,13 @@ def t2_tiles(glb, textures):
     blob_at = 20 + size + 8
     by_name = {m.get('name'): m for m in gltf['materials']}
 
+    loaded = {}
+
     def image(info, name, colour):
-        img = gltf['images'][gltf['textures'][info['index']]['source']]
+        index = gltf['textures'][info['index']]['source']
+        if (index, colour) in loaded:
+            return loaded[index, colour]
+        img = gltf['images'][index]
         view = gltf['bufferViews'][img['bufferView']]
         start = blob_at + view.get('byteOffset', 0)
         ext = '.png' if img.get('mimeType', 'image/png') == 'image/png' else '.jpg'
@@ -486,17 +498,24 @@ def t2_tiles(glb, textures):
         im.name = name
         if not colour:
             im.colorspace_settings.name = 'Non-Color'
+        loaded[index, colour] = im
         return im
 
     maps = {}
-    for zone in sorted(set(ZONE.values())):
+    # Legacy T2 only had five shared families. Keep the full material keys
+    # for neutral exports, including the original five families.
+    painted = {name.removeprefix('T2_painted_') for name in by_name
+               if name and name.startswith('T2_painted_')}
+    finished = bool(painted - finish.COUPONS.keys())
+    for zone in sorted(painted if finished else finish.COUPONS):
         m = by_name.get('T2_painted_' + zone)
         if m is None or 'normalTexture' not in m or 'baseColorTexture' not in m.get('pbrMetallicRoughness', {}) \
                 or 'metallicRoughnessTexture' not in m['pbrMetallicRoughness']:
             raise RuntimeError('station_T2.glb has no painted tiles for zone ' + zone)
         pbr = m['pbrMetallicRoughness']
         # glTF metallicRoughness keeps roughness in G and metal in B, as T2's ORM tiles do
-        maps[zone] = dict(albedo=image(pbr['baseColorTexture'], 'T2_tile_' + zone + '_albedo', True),
+        key = m['name'] if finished else zone
+        maps[key] = dict(albedo=image(pbr['baseColorTexture'], 'T2_tile_' + zone + '_albedo', True),
                           orm=image(pbr['metallicRoughnessTexture'], 'T2_tile_' + zone + '_orm', False),
                           normal=image(m['normalTexture'], 'T2_tile_' + zone + '_normal', False))
         print('TILE FROM T2', zone, flush=True)

@@ -56,7 +56,7 @@ def check_finish(mat, albedo, texture_pixels, fault=None):
     return dict(peak_linear=peak.tolist(), multiplier=float(strength * factor[0]))
 
 
-def inspect(path, fault=None):
+def inspect(path, fault=None, albedos=None):
     doc = glb_json(path)
     raw = path.read_bytes()
     length = struct.unpack_from('<I', raw, 12)[0]
@@ -113,6 +113,8 @@ def inspect(path, fault=None):
             albedo = np.broadcast_to(np.array([184, 181, 171], np.uint8), albedo.shape)
         if name not in finish:
             finish[name] = check_finish(mat, albedo, texture_pixels, fault)
+            if albedos is not None:
+                albedos[name] = albedo
         material_triangles[name] = material_triangles.get(name, 0) + doc['accessors'][p['indices']]['count']//3
         if fault == 'flat_albedo': albedo = np.full_like(albedo,64)
         normal = texture_pixels(mat['normalTexture']['index'])
@@ -194,6 +196,14 @@ def inspect(path, fault=None):
                 bounds=exported_bounds(doc),density=density, glass=glass, paint_colours=paint_colours,
                 material_detail=detail,module_detail=module_detail,finish=finish,material_triangles=material_triangles,
                 animations=[a.get('name') for a in doc.get('animations',[])])
+
+
+def check_albedos(t2, outpost):
+    """Compare every decoded RGB pixel, independent of PNG encoding or texture order."""
+    assert outpost and outpost.keys() <= t2.keys(), 'unmatched outpost materials: ' + str(outpost.keys() - t2.keys())
+    for name, pixels in outpost.items():
+        assert np.array_equal(t2[name], pixels), 'outpost albedo differs from T2: ' + name
+    return sorted(outpost)
 
 
 def geometry(path):
@@ -279,7 +289,8 @@ def main():
     out = Path(a.out)
     shape = json.loads((out/'shape_preservation.json').read_text())
     baseline = json.loads((Path(__file__).resolve().parents[4]/'docs/shots/look_bench/station/cost.json').read_text())
-    report = inspect(out/'station_T2.glb')
+    t2_albedos = {} if a.outpost else None
+    report = inspect(out/'station_T2.glb', albedos=t2_albedos)
     manifest = json.loads((out/'production_manifest.json').read_text())
     check_sources(manifest)
     cruiser = json.loads((out/'cruiser_density.json').read_text())
@@ -294,7 +305,11 @@ def main():
     print('T2 TRIANGLES', json.dumps(report['triangle_breakdown']))
     print('T2 MATERIAL PASS', len(report['finish']), 'materials, dark slate and warm emission')
     if a.outpost:
-        small = inspect(a.outpost / 'station_outpost.glb')
+        small_albedos = {}
+        small = inspect(a.outpost / 'station_outpost.glb', albedos=small_albedos)
+        small['identical_albedos'] = check_albedos(t2_albedos, small_albedos)
+        print('T2 / OUTPOST ALBEDO PASS', len(small_albedos), 'materials, identical decoded RGB pixels')
+        del t2_albedos, small_albedos
         source = json.loads((a.outpost / 'outpost_manifest.json').read_text())
         check_sources(source)
         assert small['triangles'] == source['triangles'], 'outpost export lost triangles'
