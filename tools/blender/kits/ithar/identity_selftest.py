@@ -1,14 +1,19 @@
-"""Self-test for Glasswrights 3D optical-instrument trim (Issue #2916 R2).
+"""Self-test for lore-integrated Glasswrights 3D trim v2 (Issue #2916 R2).
 
-Verifies Glasswrights material laws (stack.py) and watertight, zero-floating,
-break-safe 3D trim geometry on I15_11 (ithar_GP1).
+Verifies:
+  1. Canonical Glasswrights material laws ONLY (stack.py: gw_pearl, gw_silver, gw_drive_cut,
+     gw_prism_lens, gw_light; zero off-palette grey industrial materials, zero transmission, zero wear).
+  2. All five v2 integrated assemblies present (filigree, mullions, lenses, arch, cuffs) and ZERO
+     banned off-theme parts (no louver vents, no flank target circles, no midships transverse clamp rings).
+  3. Strict watertight manifold geometry (non_manifold == 0, zero_faces == 0), zero break-seam crosses,
+     zero floating islands (100% BVH-anchored to blown hull or anchored trim), aft-bridge observatory arch
+     centered cleanly on y=0 and clear of O1, and exact bit-identical exterior length normalization.
 
 Run with Blender CPU:
   blender -b --threads 4 --python-exit-code 1 -P tools/blender/kits/ithar/identity_selftest.py
   blender -b --threads 4 --python-exit-code 1 <GP1.blend> -P tools/blender/kits/ithar/identity_selftest.py -- --opened
 """
 import importlib.util
-import json
 import os
 import sys
 from pathlib import Path
@@ -29,6 +34,10 @@ for p in (HERE, SHEETS, R209, RECIPE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+ALLOWED_TRIM_ZONES = {'gw_pearl', 'gw_silver', 'gw_prism_lens', 'gw_light'}
+BANNED_MATERIALS = {'gw_platinum', 'gw_prism_dark', 'gw_optic_glint'}
+BANNED_NAME_TOKENS = ('vent', 'louver', 'refract', 'bezel', 'collar', 'fork', 'crest', 'clamp')
+
 
 def _load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -38,28 +47,25 @@ def _load(name, path):
     return mod
 
 
-def check_stack_laws(stack):
-    """Verify every new Glasswright trim material obeys stack material & glow laws."""
-    for zone in ('gw_platinum', 'gw_prism_dark', 'gw_pearl', 'gw_silver'):
-        assert zone in stack.ZONES, f'missing hull zone {zone} in stack.ZONES'
-    assert 'gw_optic_glint' in stack.GLOW, 'missing gw_optic_glint in stack.GLOW'
+def check_stack_laws(stack, identity):
+    """Verify v2 trim uses strictly canonical Glasswrights stack materials with zero off-theme additions."""
+    covered = set(stack.ZONES) | set(stack.GLOW)
+    assert set(identity.TRIM_ZONES) <= ALLOWED_TRIM_ZONES, (
+        f'unexpected trim zones: {set(identity.TRIM_ZONES) - ALLOWED_TRIM_ZONES}'
+    )
+    assert set(identity.TRIM_ZONES) <= covered, (
+        f'trim zones missing from stack: {set(identity.TRIM_ZONES) - covered}'
+    )
+    for bad in BANNED_MATERIALS:
+        assert bad not in stack.ZONES and bad not in stack.GLOW, f'off-palette v1 material still in stack.py: {bad}'
 
-    plat = stack.LOOK['platinum']
-    assert plat['transmission'] == 0.0 and plat['wear'] == 0.0
-    assert plat['metallic'] >= 0.85, f'platinum must be on metal side of PBR split: {plat["metallic"]}'
-    assert 0.12 <= plat['roughness'] <= 0.30 and 0.18 <= plat['game_roughness'] <= 0.35
-
-    dark = stack.LOOK['prism_dark']
-    assert dark['transmission'] == 0.0 and dark['wear'] == 0.0
-    assert dark['metallic'] == 0.0, f'prism_dark glass must have metallic 0.0, got {dark["metallic"]}'
-    assert dark['roughness'] <= 0.12
-
-    glint = stack.LOOK['optic_glint']
-    assert glint['transmission'] == 0.0 and glint['metallic'] == 0.0
-    assert 0.15 <= glint['emission'] <= 0.80, f'optic_glint emission out of cap: {glint["emission"]}'
-    rgb, power = stack.GLOW['gw_optic_glint']
-    assert power <= 0.80 and rgb[2] >= rgb[1] > rgb[0], f'optic_glint must be soft cyan-white under cap: {rgb}, {power}'
-    print('PASS stack material laws (transmission=0, zero wear, PBR split, glow cap)')
+    pearl = stack.LOOK['pearl']
+    silver = stack.LOOK['silver']
+    assert pearl['transmission'] == 0.0 and pearl['wear'] == 0.0
+    assert silver['transmission'] == 0.0 and silver['metallic'] == 1.0
+    for gz in identity.GLOW_TRIM_ZONES:
+        assert gz in stack.GLOW, f'missing glow zone {gz} in stack.GLOW'
+    print('PASS stack material laws (100% canonical Glasswrights palette, zero off-palette grey, zero transmission/wear)')
 
 
 def _mesh_islands(verts, faces):
@@ -83,19 +89,29 @@ def _mesh_islands(verts, faces):
     return list(groups.values())
 
 
-def check_scene(stack, *, scaled=True):
+def check_scene(stack, identity, *, scaled=True):
     sc = bpy.context.scene
     scale = float(sc.get('r209_scale', 1.0)) if scaled else 1.0
     breaks = tuple(sc.get('r209_t_lines', (-4.35 * scale, 4.05 * scale)))
-    covered = set(stack.ZONES) | set(stack.GLOW)
 
     objs = [o for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior']
     trim_objs = sorted([o for o in objs if o.get('gw_trim')], key=lambda o: o.name)
     assert trim_objs, 'no gw_trim objects found in scene'
 
     tags = {o.get('gw_trim_part', '') for o in trim_objs}
-    expected_tags = {'ribs', 'bezels', 'collars', 'crest', 'forks', 'refract'}
-    assert expected_tags <= tags, f'missing trim categories: {expected_tags - tags}'
+    expected_tags = {'filigree', 'mullions', 'lenses', 'arch', 'cuffs'}
+    assert tags == expected_tags, f'trim category mismatch: got {tags}, expected {expected_tags}'
+
+    # Assert ZERO banned off-theme parts (no louver vents, no flank target circles, no midships clamp bands).
+    for ob in trim_objs:
+        low = ob.name.lower()
+        for tok in BANNED_NAME_TOKENS:
+            assert tok not in low, f'banned off-theme part token {tok!r} in {ob.name}'
+    # Cuffs exist ONLY at bow lance throat & stern drive crown, NEVER chopping across midships ribbons!
+    cuff_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'cuffs']
+    assert cuff_objs, 'missing bow/stern filigree cuffs'
+    for ob in cuff_objs:
+        assert '_mid_' not in ob.name, f'cuff must never chop across midships ribbons: {ob.name}'
 
     # Base blown hull & bridge BVH.
     base_names = {
@@ -122,9 +138,12 @@ def check_scene(stack, *, scaled=True):
         assert ob.get('role') == 'hull', f'{ob.name}: expected role=hull, got {ob.get("role")}'
         assert ob.data.materials and ob.data.materials[0] is not None, f'{ob.name}: missing material'
         mname = ob.data.materials[0].name
-        assert mname in covered, f'{ob.name}: material {mname} not in stack ZONES/GLOW'
-        if mname == 'gw_optic_glint':
-            assert ob.get('emissive_zone') == 'gw_optic_glint', f'{ob.name}: missing emissive_zone mark'
+        assert mname in ALLOWED_TRIM_ZONES, f'{ob.name}: non-canonical material {mname}'
+        if mname in identity.GLOW_TRIM_ZONES:
+            assert ob.get('emissive_zone') == mname, f'{ob.name}: missing emissive_zone={mname}'
+        if mname == 'gw_pearl':
+            for aname in ('gw_across', 'gw_along', 'gw_smooth', 'gw_blown'):
+                assert ob.data.attributes.get(aname) is not None, f'{ob.name}: missing pearl attribute {aname}'
 
         me = ob.data
         me.calc_loop_triangles()
@@ -178,52 +197,55 @@ def check_scene(stack, *, scaled=True):
                     changed = True
                     break
     floating = [it['name'] for it in islands if not it['anchored']]
-    assert not floating, f'floating trim islands ({len(floating)}): {floating[:10]}'
+    assert not floating, f'floating trim islands ({len(floating)}): {floating[:12]}'
 
-    # Verify dorsal optical astrolabe crest is centered on the aft bridge and clear of O1.
-    crest_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'crest']
-    assert len(crest_objs) == 7, f'expected 7 crest layer objects, got {len(crest_objs)}'
-    crest_pts = [o.matrix_world @ v.co for o in crest_objs for v in o.data.vertices]
-    crest_cy = 0.5 * (min(p.y for p in crest_pts) + max(p.y for p in crest_pts))
-    crest_cx = 0.5 * (min(p.x for p in crest_pts) + max(p.x for p in crest_pts))
-    assert abs(crest_cy) < 0.02 * scale, f'dorsal crest off centerline: y={crest_cy:.5f}'
-    assert crest_cx < -1.5 * scale, f'dorsal crest should sit on aft bridge, got x={crest_cx:.4f}'
+    # Verify swept bridge observatory arch is centered on y=0 over the aft bridge and stays under O1's aft cone.
+    arch_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'arch']
+    assert len(arch_objs) == 4, f'expected 4 observatory arch material layers, got {len(arch_objs)}'
+    arch_crystal = sc.objects.get('gw_arch_mid_prism')
+    assert arch_crystal is not None, 'missing gw_arch_mid_prism centerpiece'
+    ac_pts = [arch_crystal.matrix_world @ v.co for v in arch_crystal.data.vertices]
+    ac_cy = 0.5 * (min(p.y for p in ac_pts) + max(p.y for p in ac_pts))
+    ac_cx = 0.5 * (min(p.x for p in ac_pts) + max(p.x for p in ac_pts))
+    assert abs(ac_cy) < 0.02 * scale, f'observatory crystal off centerline: y={ac_cy:.5f}'
+    assert ac_cx < -2.0 * scale, f'observatory crystal must sit on aft bridge, got x={ac_cx:.4f}'
 
-    # Verify hardpoint normalization X length stays unchanged (~14.46275 -> normalized x in [-0.4703, +0.5245]).
+    # Verify cane convergence teardrop clasps are actually emitted (pearl + silver).
+    assert sc.objects.get('gw_filigree_clasps_mid_pearl') is not None, 'missing gw_filigree_clasps_mid_pearl'
+    assert sc.objects.get('gw_filigree_clasps_mid_silver') is not None, 'missing gw_filigree_clasps_mid_silver'
+
+    # Verify rose-cut focal lenses are bilaterally symmetric across y=0.
+    lens_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'lenses']
+    assert lens_objs, 'missing integrated rose-cut focal lenses'
+    for lo_ob in lens_objs:
+        ys = [(lo_ob.matrix_world @ v.co).y for v in lo_ob.data.vertices]
+        assert abs(min(ys) + max(ys)) < 0.06 * scale, f'asymmetric focal lenses in {lo_ob.name}: y=[{min(ys):.4f},{max(ys):.4f}]'
+
+    # Verify exact exterior X length stays unchanged (~0.9949 normalized, model_length=14.46275).
     if scaled:
         ext_xs = [(o.matrix_world @ v.co).x for o in objs for v in o.data.vertices]
-        assert abs((max(ext_xs) - min(ext_xs)) - 0.9949) < 0.015, (
+        assert abs((max(ext_xs) - min(ext_xs)) - 0.9949) < 0.005, (
             f'unexpected exterior X extent after trim: {min(ext_xs):.4f}..{max(ext_xs):.4f}'
         )
 
-    # Verify recessed bezel glass never pokes proud of its platinum collar along outward normals.
-    bezel_glass = sc.objects.get('gw_trim_bezels_glass')
-    bezel_plat = sc.objects.get('gw_trim_bezels_platinum')
-    assert bezel_glass is not None and bezel_plat is not None
-    g_max_y = max(abs((bezel_glass.matrix_world @ v.co).y) for v in bezel_glass.data.vertices)
-    p_max_y = max(abs((bezel_plat.matrix_world @ v.co).y) for v in bezel_plat.data.vertices)
-    assert p_max_y > g_max_y + 0.01 * scale, (
-        f'recessed bezel lens not behind platinum bezel rim ({g_max_y:.5f} vs {p_max_y:.5f})'
-    )
-
     print(
-        f'PASS identity_selftest: {len(trim_objs)} trim objs, {len(islands)} islands, '
-        f'+{total_tris} tris, 0 non-manifold, 0 zero-faces, 0 break crosses, 0 floating'
+        f'PASS identity_selftest (v2): {len(trim_objs)} trim objs, {len(islands)} islands, '
+        f'+{total_tris} tris, 0 non-manifold, 0 zero-faces, 0 break crosses, 0 floating, 0 banned parts'
     )
 
 
 def main():
     args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     stack = _load('ithar_stack_test', HERE / 'stack.py')
-    check_stack_laws(stack)
+    identity = _load('ithar_identity_test', HERE / 'identity.py')
+    check_stack_laws(stack, identity)
     if '--opened' in args:
-        check_scene(stack, scaled=True)
+        check_scene(stack, identity, scaled=True)
         return
-    # Full end-to-end build via sheet_hull.py when run standalone.
     os.environ['R209_SHIP'] = str(RECIPE / 'ships/ithar_GP1.json')
     import sheet_hull
     sheet_hull.build_geometry()
-    check_scene(stack, scaled=True)
+    check_scene(stack, identity, scaled=True)
 
 
 if __name__ == '__main__':

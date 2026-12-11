@@ -1,24 +1,22 @@
-"""Issue 2916 R2: Glasswrights sculptural 3D optical-instrument trim kit.
+"""Issue 2916 R2 (v2): Lore-integrated Glasswrights blown-glass, leaded stained-glass, and rose-cut crystal 3D trim.
 
-Applies four faction-specific watertight 3D trim assemblies onto blown-glass
-Glasswright hulls (piloted on I15_11 / ithar_GP1), BVH-fitted directly onto the
-real hull and bridge meshes with zero floating pieces and zero break-line crosses:
+Grounded strictly in tools/blender/kits/ithar/README.md and docs/playbooks/factions.md (R192, R196, R337, R572):
+  - Zero industrial louver vents, zero stuck-on flank circles, zero grey perpendicular clamp bands, zero wear.
+  - Uses only canonical Glasswrights materials (stack.py: gw_pearl, gw_silver, gw_prism_lens, gw_light).
+  - Every trim piece is watertight closed manifold geometry (non_manifold == 0, zero_faces == 0), BVH-fitted onto
+    the real blown-glass hull and bridge skins (zero floating), and split strictly inside break compartments.
 
-  1. Raised optical framing ribs & facet casing trim (gw_platinum + gw_silver)
-     tracing the real spiralling blown-glass cane ridges and bow lance shoulders
-     like jewel-setting bezels, cleanly terminating in tapered diamond spear-caps.
-  2. Sculpted conformal recessed optical lens bezels & concentric calibration rings
-     (gw_platinum + gw_pearl + gw_prism_dark + gw_silver + gw_optic_glint)
-     on hull flanks, pod brows, and forward bridge shoulders.
-  3. Geometric 36-segment prism spine collars (wrapping bow lance throat, midships
-     waist, stern taper, and bridge roots) plus an iconic multi-layered dorsal
-     optical astrolabe / faceted prism crest centerpiece on the aft bridge crown.
-  4. Sculpted twin-prong crescent tuning-fork sensor filigree vanes and pointed
-     marquise dark-prism refraction louver bays tucked along prow and aft bays.
-
-All materials obey Glasswrights material laws (stack.py): transmission 0.0,
-zero wear/grime, strict two-sided PBR split (metal >= 0.65 vs dielectric 0.0),
-and restrained refractive cyan-white optical glints well under glow caps.
+Four integrated assemblies:
+  A. Sweeping continuous silver leading rails tracing both curled shoulders of all 11 blown pearl canes, plus
+     sculpted blown-pearl & silver teardrop clasp finials nested at natural cane convergence cusps.
+  B. Smooth Art-Nouveau / cathedral leaded stained-glass mullion tracery (gw_silver) hugging the recessed glowing
+     mosaic core inside open cove windows and tucking seamlessly into the inner pearl cane walls on both sides.
+  C. Integrated rose-cut faceted amethyst crystal lenses (gw_prism_lens) cradled in flowing blown-pearl & silver
+     petal calyxes strictly at bilaterally symmetric architectural focal convergences (bow lance crown brows,
+     forward bridge shoulders, and stern drive crowns).
+  D. Soaring swept blown-pearl & silver cathedral observatory arch crowning the aft bridge over a hero rose-cut
+     faceted amethyst prism + subtle seafoam stored-light jewel accents (gw_light), plus cane-aligned blown-pearl
+     & silver tulip-calyx filigree crowns sweeping longitudinally into the bow lance throats and stern drive domes.
 """
 
 import math
@@ -30,11 +28,12 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-# Trim material zones covered by tools/blender/kits/ithar/stack.py.
-TRIM_ZONES = ('gw_platinum', 'gw_silver', 'gw_pearl', 'gw_prism_dark', 'gw_optic_glint')
+# Canonical Glasswrights material zones used by v2 trim (all native to ithar/stack.py).
+TRIM_ZONES = ('gw_pearl', 'gw_silver', 'gw_prism_lens', 'gw_light')
+GLOW_TRIM_ZONES = {'gw_prism_lens', 'gw_light'}
 
 
-# ---------------------------------------------------------------------------------------------------------- mesh builders
+# ---------------------------------------------------------------------------------------------------------- mesh helpers
 def _loft(rings):
     """Closed watertight lofted solid from ordered cross-section rings, capped at both ends."""
     if len(rings) < 2:
@@ -52,7 +51,7 @@ def _loft(rings):
 
 
 def _torus_loft(profile_rings):
-    """Closed watertight annular ring where profile_rings[i] is a P-point loop around the circumference."""
+    """Closed watertight annular solid where profile_rings[i] is a P-point cross-section around a full loop."""
     n = len(profile_rings)
     if n < 3:
         return [], []
@@ -79,11 +78,58 @@ def _join(meshes):
     return verts, faces
 
 
-def _prism_gem(center, axis, u_vec, rx, ry, height, back_depth=0.0, sides=8):
-    """Closed watertight faceted rose-cut optical prism jewel (flat-shaded facets)."""
+def _silver_cord(points, normals, radii, *, sides=8, flute_amp=0.04, twist_rate=6.0, proud_bias=0.35, taper_ends=True):
+    """Sweep a sleek, continuous burnished-silver leading rail or filigree wire along 3D `points`.
+
+    Uses an 8-sided gently fluted cross-section (zero bumpy rope aliasing) shifted outward by `proud_bias * r`
+    so the upper silhouette gleams smoothly while the lower flank stays solidly embedded in the host skin.
+    """
+    m = len(points)
+    if m < 2:
+        return [], []
+    rings = []
+    arc = 0.0
+    for i in range(m):
+        p = points[i]
+        if i > 0:
+            arc += (p - points[i - 1]).length
+        i0, i1 = max(0, i - 1), min(m - 1, i + 1)
+        t = points[i1] - points[i0]
+        if t.length < 1e-8:
+            t = Vector((1.0, 0.0, 0.0))
+        else:
+            t.normalize()
+        n = normals[i] - t * normals[i].dot(t)
+        if n.length < 1e-6:
+            n = t.orthogonal()
+        n.normalize()
+        b = t.cross(n).normalized()
+
+        r = radii[i]
+        if taper_ends and m >= 4:
+            if i == 0 or i == m - 1:
+                r *= 0.28
+            elif i == 1 or i == m - 2:
+                r *= 0.72
+        r = max(0.0024, r)
+        phi = arc * twist_rate
+        c = p + n * (r * proud_bias)
+        ring = []
+        for j in range(sides):
+            a = phi + tau * j / sides
+            flute = 1.0 + flute_amp * cos(2.0 * a)
+            # Slightly proud elliptical dome (1.06 along normal, 0.96 laterally) for crisp light-catching silver came.
+            ring.append(tuple(c + b * (cos(a) * r * 0.96 * flute) + n * (sin(a) * r * 1.06 * flute)))
+        rings.append(ring)
+    return _loft(rings)
+
+
+def _rose_cut_lens(center, axis, u_vec, rx, ry, height, back_depth=0.05, sides=10):
+    """Watertight rose-cut faceted optical crystal stone (matches ithar/parts.py cut_lens silhouette + closed back)."""
     c = Vector(center)
     ax = Vector(axis).normalized()
-    u = (Vector(u_vec) - ax * Vector(u_vec).dot(ax)).normalized()
+    u = Vector(u_vec) - ax * Vector(u_vec).dot(ax)
+    u = u.normalized() if u.length > 1e-6 else ax.orthogonal().normalized()
     w = ax.cross(u).normalized()
 
     def ring(sx, sy, d, phase=0.0):
@@ -93,9 +139,9 @@ def _prism_gem(center, axis, u_vec, rx, ry, height, back_depth=0.0, sides=8):
             for i in range(sides)
         ]
 
-    base = ring(0.92, 0.92, -back_depth, 0.0)
-    girdle = ring(1.0, 1.0, 0.0, 0.0)
-    crown = ring(0.58, 0.58, height * 0.68, pi / sides)
+    base = ring(0.84, 0.84, -back_depth, 0.0)
+    girdle = ring(1.00, 1.00, 0.0, 0.0)
+    crown = ring(0.58, 0.58, height * 0.60, pi / sides)
     apex = tuple(c + ax * height)
     verts = base + girdle + crown + [apex]
     n = sides
@@ -109,43 +155,7 @@ def _prism_gem(center, axis, u_vec, rx, ry, height, back_depth=0.0, sides=8):
     return verts, faces
 
 
-def _diamond_cap_sweep(centers, tangents, normals, binormals, half_widths, sinks, heights, cap_len=0.11):
-    """Sweep a chamfered faceted hexagonal optical rib with tapered diamond spear-caps at both ends."""
-    n = len(centers)
-    if n < 2:
-        return [], []
-    rings = []
-
-    def make_ring(p, nrm, bn, hw, sink, h, scale_w=1.0, scale_h=1.0):
-        w = max(0.0022, hw * scale_w)
-        ht = max(0.0025, h * scale_h)
-        sh = ht * 0.58
-        pts = (
-            (-w * 1.04, -sink),
-            (-w * 0.94, sh * 0.34),
-            (-w * 0.38, ht),
-            (w * 0.38, ht),
-            (w * 0.94, sh * 0.34),
-            (w * 1.04, -sink),
-        )
-        return [tuple(p + bn * bu + nrm * nu) for bu, nu in pts]
-
-    # Tapered diamond spear tip at start (diving flush into the pearl cane ridge).
-    p0, t0, n0, b0 = centers[0], tangents[0], normals[0], binormals[0]
-    rings.append(make_ring(p0 - t0 * cap_len, n0, b0, half_widths[0], sinks[0] * 1.05, heights[0], 0.14, 0.10))
-    rings.append(make_ring(p0 - t0 * (cap_len * 0.42), n0, b0, half_widths[0], sinks[0], heights[0], 0.58, 0.54))
-
-    for i in range(n):
-        rings.append(make_ring(centers[i], normals[i], binormals[i], half_widths[i], sinks[i], heights[i]))
-
-    # Tapered diamond spear tip at end.
-    p1, t1, n1, b1 = centers[-1], tangents[-1], normals[-1], binormals[-1]
-    rings.append(make_ring(p1 + t1 * (cap_len * 0.42), n1, b1, half_widths[-1], sinks[-1], heights[-1], 0.58, 0.54))
-    rings.append(make_ring(p1 + t1 * cap_len, n1, b1, half_widths[-1], sinks[-1] * 1.05, heights[-1], 0.14, 0.10))
-    return _loft(rings)
-
-
-def _make_trim_obj(K, name, verts, faces, mat_name, *, smooth=False, emissive=False, tag=''):
+def _make_trim_obj(K, name, verts, faces, mat_name, *, smooth=False, tag=''):
     """Create a strictly closed manifold hull-trim object with outward normals and valid Glasswright attributes."""
     if not verts or not faces:
         return None
@@ -160,12 +170,26 @@ def _make_trim_obj(K, name, verts, faces, mat_name, *, smooth=False, emissive=Fa
         poly.use_smooth = smooth
     if mat_name == 'gw_pearl':
         n = len(me.vertices)
-        for aname, _ in (('gw_across', 0.0), ('gw_along', 0.5), ('gw_smooth', 1.0), ('gw_blown', 1.0)):
+        xs = np.array([v.co.x for v in me.vertices], dtype=np.float32)
+        ys = np.array([v.co.y for v in me.vertices], dtype=np.float32)
+        zs = np.array([v.co.z for v in me.vertices], dtype=np.float32)
+        if tag == 'arch':
+            # The observatory arch spans port-to-starboard (Y): run combed nacre strands smoothly ALONG the arch!
+            y_span = max(float(ys.max() - ys.min()), 1e-4)
+            along = (ys - ys.min()) / y_span
+            across = np.clip((xs - float(xs.mean())) * 2.4, -0.85, 0.85)
+        else:
+            x_span = max(float(xs.max() - xs.min()), 1e-4)
+            along = (xs - xs.min()) / x_span
+            across = np.sin((ys + zs) * 2.6) * 0.55
+        for aname in ('gw_across', 'gw_along', 'gw_smooth', 'gw_blown'):
             if me.attributes.get(aname) is None:
                 me.attributes.new(aname, 'FLOAT', 'POINT')
-        for aname, val in (('gw_across', 0.0), ('gw_along', 0.5), ('gw_smooth', 1.0), ('gw_blown', 1.0)):
-            me.attributes[aname].data.foreach_set('value', np.full(n, val, np.float32))
-    if emissive or mat_name == 'gw_optic_glint':
+        me.attributes['gw_across'].data.foreach_set('value', across.astype(np.float32))
+        me.attributes['gw_along'].data.foreach_set('value', along.astype(np.float32))
+        me.attributes['gw_smooth'].data.foreach_set('value', np.ones(n, np.float32))
+        me.attributes['gw_blown'].data.foreach_set('value', np.ones(n, np.float32))
+    if mat_name in GLOW_TRIM_ZONES:
         ob['emissive_zone'] = mat_name
     ob['gw_trim'] = 1
     if tag:
@@ -174,7 +198,7 @@ def _make_trim_obj(K, name, verts, faces, mat_name, *, smooth=False, emissive=Fa
     return ob
 
 
-# ---------------------------------------------------------------------------------------------------------- BVH surface query
+# ---------------------------------------------------------------------------------------------------------- BVH & cane math
 class _HullSurface:
     """Fast BVH wrapper for sampling real blown-glass pod and bridge skins."""
 
@@ -192,7 +216,6 @@ class _HullSurface:
         self.bvh = BVHTree.FromPolygons(verts, faces)
 
     def pod_hit(self, x, yc, angle, reach=3.5, squash=1.0):
-        """Cast radially inward toward the pod centerline (x, yc, 0) along section angle `angle`."""
         d_out = Vector((0.0, cos(angle), squash * sin(angle))).normalized()
         origin = Vector((x, yc, 0.0)) + d_out * reach
         loc, nrm, _, _ = self.bvh.ray_cast(origin, -d_out, reach * 1.4)
@@ -203,28 +226,6 @@ class _HullSurface:
             n = -n
         return loc, n
 
-    def pod_envelope(self, x, yc, angle, half_ang=0.055, half_x=0.045, squash=1.0):
-        """Return (outer_point, radial_out, max_r, min_r, avg_normal) across a local patch on the blown pod."""
-        d_out = Vector((0.0, cos(angle), squash * sin(angle))).normalized()
-        axis_p = Vector((x, yc, 0.0))
-        rs = []
-        ns = []
-        for dx in (-half_x, 0.0, half_x):
-            for da in (-half_ang, 0.0, half_ang):
-                loc, nrm = self.pod_hit(x + dx, yc, angle + da, squash=squash)
-                if loc is not None:
-                    rs.append((loc - axis_p).dot(d_out))
-                    ns.append(nrm)
-        if not rs:
-            return None
-        r_max = max(rs)
-        r_min = min(rs)
-        n_avg = sum(ns, Vector((0.0, 0.0, 0.0)))
-        n_avg = n_avg.normalized() if n_avg.length > 1e-6 else d_out
-        if n_avg.dot(d_out) < 0.0:
-            n_avg = -n_avg
-        return axis_p + d_out * r_max, d_out, r_max, r_min, n_avg
-
     def ray(self, origin, direction, reach=4.0):
         loc, nrm, _, _ = self.bvh.ray_cast(Vector(origin), Vector(direction).normalized(), reach)
         if loc is None:
@@ -232,1165 +233,843 @@ class _HullSurface:
         return loc, nrm.normalized()
 
 
-def _orthonormal_frame(normal, hint_x=(1.0, 0.0, 0.0)):
-    n = Vector(normal).normalized()
-    hx = Vector(hint_x)
-    u = hx - n * hx.dot(n)
-    if u.length < 1e-5:
-        hx = Vector((0.0, 1.0, 0.0))
-        u = hx - n * hx.dot(n)
-    u.normalize()
-    v = n.cross(u).normalized()
-    return u, v, n
+def _ease(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
 
 
-def _smooth_series(vals, passes=3):
-    out = list(vals)
-    m = len(out)
-    if m < 3:
-        return out
+def _pod_squash(x, *, xb=6.15):
+    return 0.86 + 0.14 * _ease((x - (xb - 1.7)) / 1.2)
+
+
+def _cane_geom(x, k, side, *, n_canes=11, twist=0.17, fill=0.55, xs=-6.55, xb=6.15):
+    """Exact (centre_angle, half_width) of blown cane `k` at station `x` (matches ithar_GP1.py + blown_body.py)."""
+    step = tau / n_canes
+    start = 0.15 if side > 0 else 0.4
+    seed = 1.3 if side > 0 else 4.1
+    calm = max(_ease((x - (xb - 2.4)) / 2.0), 0.7 * _ease(((xs + 1.6) - x) / 1.4))
+    base = start + side * twist * x
+    kw = k % n_canes
+    sgn = 1.0 if kw % 2 == 0 else -1.0
+    ph = float(kw)
+    centre = base + k * step + (1.0 - calm) * 0.20 * sgn * sin(0.85 * x + 1.7 * ph + seed)
+    width = 0.5 * step * (fill + (1.0 - fill) * calm) * (
+        1.0 + (1.0 - calm) * 0.38 * sin(0.9 * x + 2.3 * ph + 0.6 * seed) + 0.16 * calm
+    )
+    return centre, width
+
+
+def _cove_edges(x, k, side):
+    """Return (e1, e2, span, a_mid) for cove between cane `k` and cane `k+1` at station `x`."""
+    c1, w1 = _cane_geom(x, k, side)
+    c2, w2 = _cane_geom(x, k + 1, side)
+    e1, e2 = c1 + w1, c2 - w2
+    return e1, e2, e2 - e1, 0.5 * (e1 + e2)
+
+
+def _smooth_pts(pts, passes=2):
+    if len(pts) < 3:
+        return list(pts)
+    out = [p.copy() for p in pts]
     for _ in range(passes):
         nxt = [out[0]]
-        for i in range(1, m - 1):
-            nxt.append(0.25 * out[i - 1] + 0.50 * out[i] + 0.25 * out[i + 1])
+        for i in range(1, len(out) - 1):
+            nxt.append(out[i - 1] * 0.25 + out[i] * 0.50 + out[i + 1] * 0.25)
         nxt.append(out[-1])
         out = nxt
     return out
 
 
-def _ease_scalar(t):
-    t = max(0.0, min(1.0, t))
-    return t * t * (3.0 - 2.0 * t)
+def _near_bridge_root(x, pt, side, yp):
+    """True where a pulled glass bridge emerges from the inner-dorsal pod skin."""
+    if pt.z < 0.26:
+        return False
+    if (pt.y * side) > yp + 0.18:
+        return False
+    return (-3.38 <= x <= -2.22) or (1.50 <= x <= 2.66)
 
 
-def _cane_centre_angle(x, k, side, *, n_canes=11, twist=0.17, xs=-6.55, xb=6.15):
-    """Exact centerline section angle of blown pearl cane `k` at station `x` (matches ithar_GP1.py)."""
-    step = tau / n_canes
-    start = 0.15 if side > 0 else 0.4
-    seed = 1.3 if side > 0 else 4.1
-    calm = max(_ease_scalar((x - (xb - 2.4)) / 2.0), 0.7 * _ease_scalar(((xs + 1.6) - x) / 1.4))
-    base = start + side * twist * x
-    kw = k % n_canes
-    sgn = 1.0 if kw % 2 == 0 else -1.0
-    ph = float(kw)
-    return base + kw * step + (1.0 - calm) * 0.20 * sgn * sin(0.85 * x + 1.7 * ph + seed)
-
-
-def _pod_squash(x, *, xb=6.15):
-    return 0.86 + 0.14 * _ease_scalar((x - (xb - 1.7)) / 1.2)
-
-
-# -------------------------------------------------------------------------------------- 1. Optical framing ribs & casings
-def _build_framing_ribs(K, pod_surfs, yp, keepout_zones):
-    """Sculpted brushed-platinum jewel-setting framing ribs tracing the ACTUAL spiralling blown pearl cane ridges.
-
-    Each rib hugs a raised blown pearl cane crest cleanly (never cutting diagonally across recessed stained-glass
-    coves), parting with tapered diamond spear-caps around collars, break lines, bridge roots, bezels, and bays.
+# ------------------------------------------------------------------ A. Sweeping silver ribbon edging & pearl clasps
+def _build_ribbon_filigree(K, pod_surfs, yp, keepouts):
+    """Continuous sleek silver leading rails tracing both curled lip shoulders of all 11 blown pearl canes,
+    plus sculpted blown-pearl & silver teardrop clasp finials nested at natural cane convergence cusps.
     """
-    plat_by_sec = {'stern': [], 'mid': [], 'bow': []}
-    silver_by_sec = {'stern': [], 'mid': [], 'bow': []}
+    edge_by_sec = {'stern': [], 'mid': [], 'bow': []}
+    clasp_pearl_sec = {'stern': [], 'mid': [], 'bow': []}
+    clasp_silver_sec = {'stern': [], 'mid': [], 'bow': []}
 
-    # Compartment x-spans (strictly clear of B1=-4.35, B2=+4.05, collars at -4.74/-0.42/+4.42, and stern/bow tips).
-    sec_windows = (
-        ('stern', -5.75, -5.00),
-        ('mid',   -4.12, -0.72),
-        ('mid',   -0.12,  3.82),
-        ('bow',    4.72,  5.45),
+    sec_spans = (
+        ('stern', -5.42, -4.46),
+        ('mid',   -4.24,  3.94),
+        ('bow',    4.16,  5.24),
     )
 
-    def blocked(x, pt, side):
-        # Keep clear of both bridge roots where bridges pull out of the inner-dorsal pod canes.
-        if -3.35 <= x <= -2.25 and pt.z > 0.35 and (pt.y * side) < yp + 0.18:
+    def is_blocked(x, pt, side):
+        if _near_bridge_root(x, pt, side, yp):
             return True
-        if 1.55 <= x <= 2.65 and pt.z > 0.35 and (pt.y * side) < yp + 0.18:
-            return True
-        for kp, kr in keepout_zones:
+        for kp, kr in keepouts:
             if (pt - kp).length < kr:
                 return True
         return False
 
-    # Trace 7 evenly balanced canes per pod so dorsal crown, upper flank, and cleft shoulders all wear
-    # crisp brushed-platinum jewel-setting ribs flowing along the actual blown Murano canes!
     for side in (1, -1):
         surf = pod_surfs[side]
         yc = side * yp
-        for k in (0, 1, 3, 5, 6, 8, 10):
-            for sec, xa, xb in sec_windows:
-                if sec == 'bow' and k not in (0, 3, 6, 8):
-                    continue
-                n_samp = max(14, int(round((xb - xa) / 0.11)))
-                xs_all = [xa + (xb - xa) * i / n_samp for i in range(n_samp + 1)]
-                # Split into uninterrupted valid runs clear of bezels, louvers, tuning forks, and bridge roots.
+        for sec, xa, xb in sec_spans:
+            dx_step = 0.075
+            n_st = max(12, int(round((xb - xa) / dx_step)))
+            xs = [xa + (xb - xa) * i / n_st for i in range(n_st + 1)]
+
+            # 1. Continuous burnished-silver leading rails gliding smoothly along BOTH curled pearl lip shoulders!
+            for k in range(11):
+                for lip_sgn in (-1.0, 1.0):
+                    # On the fused bow lance taper, trace converging silver flutes along alternating canes.
+                    if sec == 'bow' and (lip_sgn < 0.0 or k not in (0, 2, 4, 6, 8, 10)):
+                        continue
+                    runs = []
+                    cur = []
+                    for x in xs:
+                        c_k, w_k = _cane_geom(x, k, side)
+                        k_cove = k if lip_sgn > 0.0 else (k - 1)
+                        _, _, span, _ = _cove_edges(x, k_cove, side)
+                        if sec != 'bow' and span < 0.032:
+                            if len(cur) >= 5:
+                                runs.append(cur)
+                            cur = []
+                            continue
+                        # Sit solidly on the smooth pearl lip shoulder (0.76 * w_k -> continuous pearl crest, zero drop-off!).
+                        a_lip = c_k + lip_sgn * (0.76 * w_k if sec != 'bow' else 0.0)
+                        sq = _pod_squash(x)
+                        loc, nrm = surf.pod_hit(x, yc, a_lip, squash=sq)
+                        if loc is None or is_blocked(x, loc, side):
+                            if len(cur) >= 5:
+                                runs.append(cur)
+                            cur = []
+                            continue
+                        d_rad = Vector((0.0, cos(a_lip), sq * sin(a_lip))).normalized()
+                        n_use = (nrm * 0.45 + d_rad * 0.55).normalized()
+                        cur.append((x, loc, n_use, a_lip))
+                    if len(cur) >= 5:
+                        runs.append(cur)
+
+                    for run in runs:
+                        raw_pts = [r[1] for r in run]
+                        if (raw_pts[-1] - raw_pts[0]).length < 0.30:
+                            continue
+                        # Smooth 3D curve and gently re-seat onto the pearl lip so the silver thread gleams unbroken!
+                        pts = _smooth_pts(raw_pts, passes=4)
+                        nrms = [r[2] for r in run]
+                        seated_pts = []
+                        for p_sm, (_, p_raw, n_u, _) in zip(pts, run):
+                            # Keep outward-proud of raw surface along n_u so the silver wire never dips under pearl!
+                            dp = (p_raw - p_sm).dot(n_u)
+                            seated_pts.append(p_sm + n_u * max(0.0, dp))
+                        seated_pts = _smooth_pts(seated_pts, passes=2)
+                        m = len(seated_pts)
+                        r_base = 0.015 if sec == 'bow' else 0.019
+                        rads = [r_base * (0.85 + 0.22 * sin(pi * i / (m - 1))) for i in range(m)]
+                        edge_by_sec[sec].append(
+                            _silver_cord(seated_pts, nrms, rads, sides=6, flute_amp=0.03,
+                                         twist_rate=5.0, proud_bias=0.42, taper_ends=True)
+                        )
+
+            # 2. Sculpted blown-pearl & silver teardrop clasp finials at natural cove convergence cusps!
+            if sec != 'mid':
+                continue
+            for k in range(11):
+                spans = [_cove_edges(x, k, side)[2] for x in xs]
+                cusp_xs = []
+                win = 12  # ~0.90 units along pod so gentle blown-cove tapers from >0.12 down to <=0.06 trigger cleanly
+                for i in range(2, len(xs) - 2):
+                    if spans[i] <= 0.060 and spans[i - 1] > 0.060 and max(spans[max(0, i - win):i]) > 0.12:
+                        if not cusp_xs or abs(xs[i] - cusp_xs[-1][0]) > 0.90:
+                            cusp_xs.append((xs[i], 1.0))
+                    elif spans[i] <= 0.060 and spans[i + 1] > 0.060 and max(spans[i + 1:min(len(xs), i + win + 1)]) > 0.12:
+                        if not cusp_xs or abs(xs[i] - cusp_xs[-1][0]) > 0.90:
+                            cusp_xs.append((xs[i], -1.0))
+
+                for xc, dir_x in cusp_xs:
+                    if xc < -3.90 or xc > 3.60:
+                        continue
+                    _, _, _, a_mid = _cove_edges(xc, k, side)
+                    sq = _pod_squash(xc)
+                    loc, nrm = surf.pod_hit(xc, yc, a_mid, squash=sq)
+                    if loc is None or is_blocked(xc, loc, side):
+                        continue
+                    _, _, _, a_fwd = _cove_edges(xc + 0.16 * dir_x, k, side)
+                    loc_f, _ = surf.pod_hit(xc + 0.16 * dir_x, yc, a_fwd, squash=_pod_squash(xc + 0.16 * dir_x))
+                    if loc_f is None:
+                        continue
+                    d_rad = Vector((0.0, cos(a_mid), sq * sin(a_mid))).normalized()
+                    n = (nrm * 0.45 + d_rad * 0.55).normalized()
+                    t_dir = loc_f - loc
+                    t_dir = t_dir - n * t_dir.dot(n)
+                    if t_dir.length < 1e-6:
+                        continue
+                    t_dir.normalize()
+                    b_dir = t_dir.cross(n).normalized()
+
+                    # Sculpt a sleek Venetian blown-pearl teardrop clasp embracing the cane convergence!
+                    clasp_len = 0.42
+                    clasp_hw = 0.072
+                    clasp_h = 0.032
+                    st = []
+                    rim_l, rim_r, mid_pts, rim_n = [], [], [], []
+                    for s_i in range(11):
+                        u = s_i / 10.0
+                        du = (u - 0.30) * clasp_len
+                        wf = sin(pi * (u ** 0.72)) ** 0.84
+                        hw = max(0.004, clasp_hw * wf)
+                        ht = max(0.004, clasp_h * (0.20 + 0.80 * wf))
+                        q0 = loc + t_dir * du
+                        hq, hn = surf.ray(q0 + n * 0.9, -n, reach=1.8)
+                        p_s = hq if hq is not None else q0
+                        pn = hn if (hn is not None and hn.dot(n) > 0.25) else n
+                        sink = 0.034
+                        st.append([
+                            tuple(p_s - b_dir * hw - pn * sink),
+                            tuple(p_s - b_dir * (hw * 0.72) + pn * (ht * 0.65)),
+                            tuple(p_s + pn * ht),
+                            tuple(p_s + b_dir * (hw * 0.72) + pn * (ht * 0.65)),
+                            tuple(p_s + b_dir * hw - pn * sink),
+                        ])
+                        rim_l.append(p_s - b_dir * (hw * 0.86) + pn * (ht * 0.34))
+                        rim_r.append(p_s + b_dir * (hw * 0.86) + pn * (ht * 0.34))
+                        mid_pts.append(p_s + pn * (ht * 0.90))
+                        rim_n.append(pn)
+                    clasp_pearl_sec[sec].append(_loft(st))
+                    # Gleaming burnished-silver edge wires + delicate silver spine rib along each pearl teardrop clasp!
+                    r_rim = [0.011] * len(rim_l)
+                    r_mid = [0.012 * (0.65 + 0.45 * sin(pi * i / (len(mid_pts) - 1))) for i in range(len(mid_pts))]
+                    clasp_silver_sec[sec].append(
+                        _silver_cord(rim_l, rim_n, r_rim, sides=6, flute_amp=0.02, twist_rate=5.0, proud_bias=0.32)
+                    )
+                    clasp_silver_sec[sec].append(
+                        _silver_cord(rim_r, rim_n, r_rim, sides=6, flute_amp=0.02, twist_rate=5.0, proud_bias=0.32)
+                    )
+                    clasp_silver_sec[sec].append(
+                        _silver_cord(mid_pts, rim_n, r_mid, sides=6, flute_amp=0.02, twist_rate=5.0, proud_bias=0.35)
+                    )
+
+    for sec in ('stern', 'mid', 'bow'):
+        _make_trim_obj(K, f'gw_filigree_edges_{sec}_silver', *_join(edge_by_sec[sec]),
+                       'gw_silver', smooth=True, tag='filigree')
+        _make_trim_obj(K, f'gw_filigree_clasps_{sec}_pearl', *_join(clasp_pearl_sec[sec]),
+                       'gw_pearl', smooth=True, tag='filigree')
+        _make_trim_obj(K, f'gw_filigree_clasps_{sec}_silver', *_join(clasp_silver_sec[sec]),
+                       'gw_silver', smooth=True, tag='filigree')
+
+
+# --------------------------------------------------------------- B. Leaded cathedral stained-glass mullion tracery
+def _build_stained_glass_mullions(K, pod_surfs, yp, keepouts):
+    """Flowing Art-Nouveau / cathedral silver-lead mullions hugging the recessed glowing mosaic core.
+
+    Samples strictly inside the open glass cove and tucks both ends horizontally into the inner base wall
+    of the bordering pearl canes (zero awkward climb-up kicks onto the cane lip!), creating true curved
+    cathedral ogive / vesica-piscis stained-glass leading.
+    """
+    mullions_by_sec = {'stern': [], 'mid': [], 'bow': []}
+
+    sec_spans = (
+        ('stern', -5.45, -4.46),
+        ('mid',   -4.24,  3.94),
+    )
+
+    def blocked(x, pt, side):
+        if _near_bridge_root(x, pt, side, yp):
+            return True
+        for kp, kr in keepouts:
+            if (pt - kp).length < kr:
+                return True
+        return False
+
+    def glass_pt(surf, x, yc, a, sq):
+        """Sample point & smooth radial-blended normal on the recessed stained-glass cove."""
+        loc, nrm = surf.pod_hit(x, yc, a, squash=sq)
+        if loc is None:
+            return None, None
+        d_rad = Vector((0.0, cos(a), sq * sin(a))).normalized()
+        return loc, (nrm * 0.55 + d_rad * 0.45).normalized()
+
+    def build_ogive_arc(surf, yc, k, side, x_root, x_apex, *, half_steps=11, radius=0.0135):
+        """Build one smooth S-curved cathedral lancet arch across the glass cove, tucking smoothly into both cane walls."""
+        pts_l, nrms_l = [], []
+        pts_r, nrms_r = [], []
+        for j in range(half_steps + 1):
+            u = j / half_steps
+            # Graceful cathedral lancet / ogive curve: broad sweeping shoulder near cane walls, tangent merge into spine!
+            ux = sin(0.5 * pi * u) ** 0.92
+            ua = 0.5 - 0.5 * cos(pi * (u ** 0.90))
+            xx = x_root + (x_apex - x_root) * ux
+            e1_u, e2_u, span_u, am_u = _cove_edges(xx, k, side)
+            if span_u < 0.05:
+                continue
+            # Keep glass samples strictly inside the glass cove (margin 0.018 rad from lip wall so ray never jumps up!)
+            m_edge = min(0.022, span_u * 0.14)
+            a_l = (e1_u + m_edge) + (am_u - (e1_u + m_edge)) * ua
+            a_r = (e2_u - m_edge) + (am_u - (e2_u - m_edge)) * ua
+            sq = _pod_squash(xx)
+            pl, nl = glass_pt(surf, xx, yc, a_l, sq)
+            pr, nr = glass_pt(surf, xx, yc, a_r, sq)
+            if pl is not None:
+                pts_l.append((xx, a_l, pl, nl, sq))
+            if pr is not None:
+                pts_r.append((xx, a_r, pr, nr, sq))
+
+        if len(pts_l) < 5 or len(pts_r) < 5:
+            return None
+
+        # Tuck both starting ends cleanly sideways into the inner pearl cane wall AT GLASS DEPTH (zero upward jump!).
+        def tuck_anchor(item, dir_ang):
+            xx, aa, pt, nrm, sq = item
+            # Circumferential tangent around pod at (xx, aa)
+            t_ang = Vector((0.0, -sin(aa), sq * cos(aa))).normalized()
+            # Push 0.065 laterally into the raised pearl cane wall and 0.014 gently inward so it seats invisibly inside pearl!
+            return pt + t_ang * (dir_ang * 0.068) - nrm * 0.012, nrm
+
+        p_l0, n_l0 = tuck_anchor(pts_l[0], -1.0)
+        p_r0, n_r0 = tuck_anchor(pts_r[0], 1.0)
+
+        # Assemble continuous curve: tucked left root -> left glass sweep -> apex -> right glass sweep -> tucked right root.
+        all_pts = [p_l0] + [it[2] for it in pts_l] + [it[2] for it in reversed(pts_r[:-1])] + [p_r0]
+        all_nrms = [n_l0] + [it[3] for it in pts_l] + [it[3] for it in reversed(pts_r[:-1])] + [n_r0]
+        # Smooth only the interior glass points so tucked anchors stay buried cleanly inside the cane walls.
+        sm = _smooth_pts(all_pts[1:-1], passes=2)
+        all_pts = [all_pts[0]] + sm + [all_pts[-1]]
+        m_a = len(all_pts)
+        rads = [radius * (0.88 + 0.20 * sin(pi * i / (m_a - 1))) for i in range(m_a)]
+        return _silver_cord(all_pts, all_nrms, rads, sides=6, flute_amp=0.02, twist_rate=4.0,
+                            proud_bias=0.28, taper_ends=False)
+
+    for side in (1, -1):
+        surf = pod_surfs[side]
+        yc = side * yp
+        for sec, xa, xb in sec_spans:
+            dx = 0.08
+            n_st = max(12, int(round((xb - xa) / dx)))
+            xs = [xa + (xb - xa) * i / n_st for i in range(n_st + 1)]
+
+            for k in range(11):
                 runs = []
                 cur = []
-                for x in xs_all:
-                    ang = _cane_centre_angle(x, k, side)
-                    sq = _pod_squash(x)
-                    loc, nrm = surf.pod_hit(x, yc, ang, squash=sq)
-                    if loc is None or blocked(x, loc, side):
-                        if len(cur) >= 5:
+                for x in xs:
+                    e1, e2, span, a_mid = _cove_edges(x, k, side)
+                    if span < 0.11:
+                        if len(cur) >= 6:
                             runs.append(cur)
                         cur = []
-                    else:
-                        cur.append((x, ang, sq, loc, nrm))
-                if len(cur) >= 5:
+                        continue
+                    sq = _pod_squash(x)
+                    loc, nrm = glass_pt(surf, x, yc, a_mid, sq)
+                    if loc is None or blocked(x, loc, side):
+                        if len(cur) >= 6:
+                            runs.append(cur)
+                        cur = []
+                        continue
+                    cur.append((x, e1, e2, span, a_mid, loc, nrm, sq))
+                if len(cur) >= 6:
                     runs.append(cur)
 
                 for run in runs:
-                    # Trim one sample off each end so diamond spear-caps never graze a collar or bezel keepout.
-                    if len(run) >= 7:
-                        run = run[1:-1]
-                    run_len = (run[-1][3] - run[0][3]).length
-                    if run_len < 0.42:
+                    x_start, x_end = run[0][0], run[-1][0]
+                    if x_end - x_start < 0.48:
                         continue
-                    pts_raw = [r[3] for r in run]
-                    # Smoothly filter 3D centerline along the cane ridge to remove surface-nets micro-jitter.
-                    px = _smooth_series([p.x for p in pts_raw], passes=2)
-                    py = _smooth_series([p.y for p in pts_raw], passes=2)
-                    pz = _smooth_series([p.z for p in pts_raw], passes=2)
-                    centers = [Vector((a, b, c)) for a, b, c in zip(px, py, pz)]
-                    m = len(centers)
 
-                    tangents, normals, binormals = [], [], []
-                    for i in range(m):
-                        i0, i1 = max(0, i - 1), min(m - 1, i + 1)
-                        t = (centers[i1] - centers[i0]).normalized()
-                        ang = run[i][1]
-                        sq = run[i][2]
-                        d_rad = Vector((0.0, cos(ang), sq * sin(ang))).normalized()
-                        n_raw = (run[i][4] * 0.55 + d_rad * 0.45).normalized()
-                        n = (n_raw - t * n_raw.dot(t)).normalized()
-                        b = t.cross(n).normalized()
-                        tangents.append(t)
-                        normals.append(n)
-                        binormals.append(b)
+                    # 1. Graceful curved Art-Nouveau / cathedral ogive lancet mullions FIRST so we know exact span!
+                    arch_pitch = 0.68
+                    n_arches = max(1, int((x_end - x_start - 0.14) / arch_pitch))
+                    sp_lo, sp_hi = 1e9, -1e9
+                    made_arches = 0
+                    for ai in range(n_arches):
+                        x_root = x_start + (ai + 0.45) * ((x_end - x_start - 0.14) / max(1, n_arches))
+                        sweep = min(0.46, max(0.22, (x_end - x_root) * 0.72))
+                        x_apex = min(xb - 0.04, x_root + sweep)
+                        if x_apex - x_root < 0.18:
+                            continue
+                        _, _, span_r, _ = _cove_edges(x_root, k, side)
+                        if span_r < 0.13:
+                            continue
+                        arc = build_ogive_arc(surf, yc, k, side, x_root, x_apex, half_steps=10, radius=0.014)
+                        if arc is not None:
+                            mullions_by_sec[sec].append(arc)
+                            sp_lo = min(sp_lo, x_root)
+                            sp_hi = max(sp_hi, x_apex)
+                            made_arches += 1
 
-                    # Sleek, jewel-precise platinum bezel rib seated neatly into solid raised pearl (zero tall cove skirt!).
-                    is_bow = (sec == 'bow')
-                    hw0 = 0.028 if is_bow else 0.038
-                    h0 = 0.032 if is_bow else 0.044
-                    hws = [hw0 * (0.84 + 0.24 * sin(pi * i / (m - 1))) for i in range(m)]
-                    hts = [h0 * (0.86 + 0.22 * sin(pi * i / (m - 1))) for i in range(m)]
-                    sinks = [0.034] * m
-                    cap = min(0.11, run_len * 0.22)
+                        # 2. Opposing curved petal arch forming graceful vesica-piscis / rose-leaf leaded glass panes!
+                        if sec == 'mid' and span_r >= 0.19 and (x_root - 0.28) >= xa + 0.04:
+                            x_tail = max(xa + 0.04, x_root - 0.28)
+                            sub_arc = build_ogive_arc(surf, yc, k, side, x_root, x_tail, half_steps=8, radius=0.0115)
+                            if sub_arc is not None:
+                                mullions_by_sec[sec].append(sub_arc)
+                                sp_lo = min(sp_lo, x_tail)
 
-                    plat_by_sec[sec].append(_diamond_cap_sweep(
-                        centers, tangents, normals, binormals, hws, sinks, hts, cap_len=cap
-                    ))
-                    # Hairline bright-silver crest inlay tracing the spine of each spiral framing rib!
-                    crest_c = [p + n * (ht * 0.74) for p, n, ht in zip(centers, normals, hts)]
-                    silver_by_sec[sec].append(_diamond_cap_sweep(
-                        crest_c, tangents, normals, binormals,
-                        [w * 0.28 for w in hws], [ht * 0.38 for ht in hts], [ht * 0.42 for ht in hts],
-                        cap_len=cap * 0.72,
-                    ))
-
-        # Dedicated bow lance-shoulder alignment framing ribs (dorsal + outer flank on [4.72..5.40]).
-        for a_bow in (pi * 0.5, 0.0 if side > 0 else pi):
-            steps = 12
-            xs = [4.74 + (5.38 - 4.74) * i / steps for i in range(steps + 1)]
-            pts, nrms = [], []
-            for x in xs:
-                sq = _pod_squash(x)
-                loc, nrm = surf.pod_hit(x, yc, a_bow, squash=sq)
-                if loc is not None:
-                    pts.append(loc)
-                    nrms.append(nrm)
-            if len(pts) == len(xs):
-                m = len(pts)
-                tangents, normals, binormals = [], [], []
-                for i in range(m):
-                    i0, i1 = max(0, i - 1), min(m - 1, i + 1)
-                    t = (pts[i1] - pts[i0]).normalized()
-                    n = (nrms[i] - t * nrms[i].dot(t)).normalized()
-                    b = t.cross(n).normalized()
-                    tangents.append(t); normals.append(n); binormals.append(b)
-                hws = [0.025 * (1.0 - 0.30 * i / (m - 1)) for i in range(m)]
-                hts = [0.030 * (1.0 - 0.25 * i / (m - 1)) for i in range(m)]
-                plat_by_sec['bow'].append(_diamond_cap_sweep(pts, tangents, normals, binormals, hws, [0.028] * m, hts, cap_len=0.10))
-                crest_c = [p + n * (ht * 0.74) for p, n, ht in zip(pts, normals, hts)]
-                silver_by_sec['bow'].append(_diamond_cap_sweep(
-                    crest_c, tangents, normals, binormals,
-                    [w * 0.28 for w in hws], [ht * 0.38 for ht in hts], [ht * 0.42 for ht in hts], cap_len=0.075
-                ))
+                    # 3. Flowing central silver-lead spine vein strictly linking the arched tracery (zero bare whiskers!).
+                    if made_arches > 0 and sp_hi - sp_lo >= 0.22:
+                        spine_pts, spine_nrms = [], []
+                        x_ext0 = max(xa, sp_lo - 0.04)
+                        x_ext1 = min(xb, sp_hi + 0.04)
+                        m_sp = max(10, int(round((x_ext1 - x_ext0) / 0.085)))
+                        for i in range(m_sp + 1):
+                            x = x_ext0 + (x_ext1 - x_ext0) * i / m_sp
+                            _, _, _, am = _cove_edges(x, k, side)
+                            loc, nrm = glass_pt(surf, x, yc, am, _pod_squash(x))
+                            if loc is not None:
+                                spine_pts.append(loc)
+                                spine_nrms.append(nrm)
+                        if len(spine_pts) >= 5:
+                            spine_pts = _smooth_pts(spine_pts, passes=3)
+                            m = len(spine_pts)
+                            rads = [0.0155 * (0.85 + 0.22 * sin(pi * i / (m - 1))) for i in range(m)]
+                            mullions_by_sec[sec].append(
+                                _silver_cord(spine_pts, spine_nrms, rads, sides=6, flute_amp=0.02,
+                                             twist_rate=4.0, proud_bias=0.30, taper_ends=True)
+                            )
 
     for sec in ('stern', 'mid', 'bow'):
-        _make_trim_obj(K, f'gw_trim_ribs_{sec}_platinum', *_join(plat_by_sec[sec]), 'gw_platinum', smooth=False, tag='ribs')
-        _make_trim_obj(K, f'gw_trim_ribs_{sec}_silver', *_join(silver_by_sec[sec]), 'gw_silver', smooth=False, tag='ribs')
+        if mullions_by_sec[sec]:
+            _make_trim_obj(K, f'gw_mullions_{sec}_silver', *_join(mullions_by_sec[sec]),
+                           'gw_silver', smooth=True, tag='mullions')
 
 
-# -------------------------------------------------------------------------------------- 2. Sculpted recessed lens bezels
-def _build_single_lens_bezel(surf, center_pt, n_out, hint_u, rx, ry, depth, *, oval=False):
-    """Build one conformal, deeply recessed multi-stepped optical lens bezel assembly.
+# ----------------------------------------------------------- C. Integrated rose-cut crystal lenses in petal calyxes
+def _build_petal_lens(surf, center, n_out, tangent_dir, rx, ry, lens_h, *, tail_len=0.44, lead_len=0.38):
+    """Build one organically integrated rose-cut faceted amethyst crystal lens cradled in a blown-pearl & silver calyx.
 
-    Base housing skirt conforms vertex-by-vertex to the curved blown hull while the recessed dark-prism
-    aperture, concentric silver calibration rings, and soft refractive cyan-aqua optical iris sit cleanly inside.
+    Zero stuck-on flat discs: twin swept blown-pearl petal lips rise organically out of the surrounding hull canes,
+    embrace the faceted amethyst stone, and taper cleanly fore & aft into gleaming burnished-silver tendrils.
     """
-    u, v, n = _orthonormal_frame(n_out, hint_u)
-    segs = 40 if oval else 32
+    n = Vector(n_out).normalized()
+    u = Vector(tangent_dir)
+    u = u - n * u.dot(n)
+    u = u.normalized() if u.length > 1e-6 else n.orthogonal().normalized()
+    v = n.cross(u).normalized()
 
-    # Sample local hull depth at every perimeter direction for seamless curved-hull base seating!
-    def hull_d(du, dv):
-        q = center_pt + u * du + v * dv
-        hit, _ = surf.ray(q + n * 1.4, -n, reach=2.8)
-        return (hit - center_pt).dot(n) if hit is not None else -0.02
+    def hull_pt(du, dv):
+        q = center + u * du + v * dv
+        loc, nrm = surf.ray(q + n * 1.2, -n, reach=2.4)
+        if loc is None:
+            return q, n
+        pn = nrm if nrm.dot(n) > 0.2 else n
+        return loc, pn
 
-    # Find highest cane inside the inner lens aperture so the recessed lens never clips underlying glass.
-    ap_ds = [hull_d(0.0, 0.0)]
-    for f in (0.45, 0.88):
-        for i in range(16):
-            a = tau * i / 16
-            ap_ds.append(hull_d(rx * f * cos(a), ry * f * sin(a)))
-    z0 = max(ap_ds) + 0.008
+    ap_ds = []
+    for du in (-rx * 0.6, 0.0, rx * 0.6):
+        for dv in (-ry * 0.6, 0.0, ry * 0.6):
+            hp, _ = hull_pt(du, dv)
+            ap_ds.append((hp - center).dot(n))
+    z_seat = max(ap_ds) - 0.008
 
-    # Conformal per-angle sink depth around the outer perimeter (smoothed around the loop).
-    raw_sink = [hull_d(rx * 1.28 * cos(tau * i / segs), ry * 1.28 * sin(tau * i / segs)) - 0.036 for i in range(segs)]
-    sink_ring = [min(raw_sink[(i - 1) % segs], raw_sink[i], raw_sink[(i + 1) % segs]) for i in range(segs)]
+    pearl_parts, silver_parts, gem_parts = [], [], []
 
-    def pt(du, dv, dz):
-        return tuple(center_pt + u * du + v * dv + n * dz)
+    # 1. Twin sweeping blown-pearl calyx petals embracing both flanks of the rose-cut amethyst stone!
+    for psgn in (-1.0, 1.0):
+        st = []
+        silver_outer, silver_nrm = [], []
+        n_steps = 18
+        for i in range(n_steps + 1):
+            t = i / n_steps
+            du = -tail_len + (tail_len + lead_len) * t
+            swell = sin(pi * (t ** 0.88)) ** 0.78
+            dv_in = psgn * (ry * 0.86 * (sin(pi * t) ** 1.12))
+            petal_w = max(0.008, (ry * 0.44 + 0.026) * swell)
+            dv_mid = dv_in + psgn * petal_w * 0.52
+            hp, pn = hull_pt(du, dv_mid)
+            ht = max(0.006, (lens_h * 0.82 + 0.022) * (0.14 + 0.86 * swell))
+            sink = 0.036
+            p_in = hp - v * (psgn * petal_w * 0.50)
+            p_out = hp + v * (psgn * petal_w * 0.55)
+            p_crest = hp + pn * ht
+            st.append([
+                tuple(p_in - pn * sink),
+                tuple(p_in + pn * (ht * 0.62)),
+                tuple(p_crest),
+                tuple(p_out + pn * (ht * 0.46)),
+                tuple(p_out - pn * sink),
+            ])
+            silver_outer.append(p_out + pn * (ht * 0.36))
+            silver_nrm.append(pn)
+        pearl_parts.append(_loft(st))
+        r_s = [0.014 * (0.78 + 0.30 * sin(pi * i / n_steps)) for i in range(n_steps + 1)]
+        silver_parts.append(
+            _silver_cord(silver_outer, silver_nrm, r_s, sides=8, flute_amp=0.03, twist_rate=6.0, proud_bias=0.30)
+        )
 
-    def ring_ell(sx, sy, dz, count=segs, phase=0.0):
-        return [pt(rx * sx * cos(phase + tau * i / count), ry * sy * sin(phase + tau * i / count), dz)
-                for i in range(count)]
-
-    out = {z: [] for z in TRIM_ZONES}
-
-    # 1. Conformal brushed-platinum stepped jewel-setting housing collar (40 smooth/crisp precision segments).
-    outer_rings = []
+    # 2. Delicate inner silver bezel collar + 4 fine jewel prongs embracing the rose-cut amethyst stone!
+    segs = 28
+    col_rings = []
+    r_c = 0.014
     for i in range(segs):
         a = tau * i / segs
-        ca, sa = cos(a), sin(a)
-        sk = min(sink_ring[i], z0 - 0.025)
-        prof = (
-            (1.30, sk),
-            (1.29, z0 + depth * 0.24),
-            (1.22, z0 + depth * 0.62),
-            (1.11, z0 + depth * 0.98),
-            (1.02, z0 + depth * 1.06),
-            (0.95, z0 + depth * 0.92),
-            (0.92, z0 + depth * 0.14),
-            (1.06, sk),
-        )
-        outer_rings.append([pt(rx * sc * ca, ry * sc * sa, dz) for sc, dz in prof])
-    out['gw_platinum'].append(_torus_loft(outer_rings))
+        du, dv = rx * 1.03 * cos(a), ry * 1.03 * sin(a)
+        p = center + u * du + v * dv + n * (z_seat + lens_h * 0.24)
+        r_dir = (u * (cos(a) / max(rx, 1e-4)) + v * (sin(a) / max(ry, 1e-4))).normalized()
+        col_rings.append([
+            tuple(p + (r_dir * cos(tau * j / 8) + n * sin(tau * j / 8)) * r_c)
+            for j in range(8)
+        ])
+    silver_parts.append(_torus_loft(col_rings))
 
-    # 4 sleek tapered lancet jewel-setting clasp prongs embracing the cardinal points of the bezel!
-    claws = ((0.0, 1.54 if oval else 1.42, 0.115), (pi, 1.54 if oval else 1.42, 0.115),
-             (pi * 0.5, 1.38, 0.110), (-pi * 0.5, 1.38, 0.110))
-    for a_c, rad_far, hw_frac in claws:
-        ca, sa = cos(a_c), sin(a_c)
-        dv_dir = Vector((-rx * sa, ry * ca, 0.0)).normalized()
-        hw = min(rx, ry) * hw_frac
-        claw_st = []
-        for rf, wf, z_hi in (
-            (0.96, 0.62, z0 + depth * 1.15),
-            (1.12, 0.95, z0 + depth * 1.18),
-            (1.28, 0.68, z0 + depth * 0.72),
-            (rad_far, 0.18, z0 + depth * 0.18),
-        ):
-            bu, bv = rx * rf * ca, ry * rf * sa
-            sk = min(hull_d(bu, bv) - 0.032, z0 - 0.015) if rf >= 1.10 else (z0 + depth * 0.28)
-            w_ = hw * wf
-            claw_st.append([
-                pt(bu - dv_dir.x * w_,        bv - dv_dir.y * w_,        sk),
-                pt(bu - dv_dir.x * w_ * 0.68, bv - dv_dir.y * w_ * 0.68, z_hi * 0.82 + sk * 0.18),
-                pt(bu,                        bv,                        z_hi),
-                pt(bu + dv_dir.x * w_ * 0.68, bv + dv_dir.y * w_ * 0.68, z_hi * 0.82 + sk * 0.18),
-                pt(bu + dv_dir.x * w_,        bv + dv_dir.y * w_,        sk),
-            ])
-        out['gw_platinum'].append(_loft(claw_st))
-
-    # 2. Inner combed pearl-ceramic bezel sleeve lining the optical recess throat.
-    pearl_rings = []
-    pearl_prof = (
-        (0.96, z0 + depth * 0.12),
-        (0.96, z0 + depth * 0.82),
-        (0.89, z0 + depth * 0.88),
-        (0.84, z0 + depth * 0.72),
-        (0.84, z0 + depth * 0.10),
-    )
-    for i in range(segs):
-        a = tau * i / segs
-        ca, sa = cos(a), sin(a)
-        pearl_rings.append([pt(rx * sc * ca, ry * sc * sa, dz) for sc, dz in pearl_prof])
-    out['gw_pearl'].append(_torus_loft(pearl_rings))
-
-    # 3. Deep recessed dark-prism optical well + convex faceted dark-prism objective lens!
-    out['gw_prism_dark'].append(_loft([
-        ring_ell(0.90, 0.90, z0 + depth * 0.02),
-        ring_ell(0.87, 0.87, z0 + depth * 0.30),
-        ring_ell(0.66, 0.66, z0 + depth * 0.44),
-        ring_ell(0.32, 0.32, z0 + depth * 0.54),
-        ring_ell(0.08, 0.08, z0 + depth * 0.57),
-    ]))
-
-    # 4. Two delicate concentric bright-silver vernier calibration rings + 8 micro-graduations inside the recess.
-    for r_out, r_in, z_bot, z_top in (
-        (0.85, 0.79, z0 + depth * 0.30, z0 + depth * 0.76),   # outer vernier calibration ring
-        (0.58, 0.53, z0 + depth * 0.36, z0 + depth * 0.66),   # inner optical iris ring
-    ):
-        s_prof = (
-            (r_out, z_bot),
-            (r_out, z_top * 0.90 + z_bot * 0.10),
-            (0.5 * (r_out + r_in), z_top),
-            (r_in, z_top * 0.90 + z_bot * 0.10),
-            (r_in, z_bot),
-        )
-        s_rings = []
-        for i in range(segs):
-            a = tau * i / segs
-            ca, sa = cos(a), sin(a)
-            s_rings.append([pt(rx * sc * ca, ry * sc * sa, dz) for sc, dz in s_prof])
-        out['gw_silver'].append(_torus_loft(s_rings))
-
-    # 4 crisp radial reticle hairlines + 4 outer bezel index ticks!
-    for k in range(4):
-        a = (k + 0.5) * pi * 0.5
-        ca, sa = cos(a), sin(a)
-        tx, ty = -sa, ca
-        tw = min(rx, ry) * 0.026
-        tick_st = []
-        for rf in (0.55, 0.82):
-            bu, bv = rx * rf * ca, ry * rf * sa
-            tick_st.append([
-                pt(bu - tx * tw, bv - ty * tw, z0 + depth * 0.34),
-                pt(bu - tx * tw * 0.5, bv - ty * tw * 0.5, z0 + depth * 0.68),
-                pt(bu + tx * tw * 0.5, bv + ty * tw * 0.5, z0 + depth * 0.68),
-                pt(bu + tx * tw, bv + ty * tw, z0 + depth * 0.34),
-            ])
-        out['gw_silver'].append(_loft(tick_st))
-
-    # 5. Ethereal recessed refractive cyan-aqua concentric optical glint ring + tiny faceted inner core prism!
-    # Leaves dark-prism glass visible both outside AND inside the cyan aperture ring (true telescope lens depth!).
-    g_prof = (
-        (0.39, z0 + depth * 0.38),
-        (0.38, z0 + depth * 0.58),
-        (0.34, z0 + depth * 0.62),
-        (0.30, z0 + depth * 0.58),
-        (0.29, z0 + depth * 0.38),
-    )
-    g_rings = []
-    for i in range(24):
-        a = tau * i / 24
-        ca, sa = cos(a), sin(a)
-        g_rings.append([pt(rx * sc * ca, ry * sc * sa, dz) for sc, dz in g_prof])
-    out['gw_optic_glint'].append(_torus_loft(g_rings))
-
-    glint_c = center_pt + n * (z0 + depth * 0.52)
-    out['gw_optic_glint'].append(_prism_gem(
-        glint_c, n, u, rx * 0.11, ry * 0.11, depth * 0.16, back_depth=depth * 0.14, sides=8
-    ))
-    return out
+    # 3. Deep faceted rose-cut amethyst optical crystal stone (gw_prism_lens: rich jewel facets, zero white blowout!).
+    gem_center = center + n * (z_seat + lens_h * 0.16)
+    gem_parts.append(_rose_cut_lens(gem_center, n, u, rx, ry, lens_h, back_depth=0.055, sides=10))
+    return pearl_parts, silver_parts, gem_parts
 
 
-def _build_lens_bezels(K, pod_surfs, fwd_bridge_surf, yp):
-    """Place symmetric conformal recessed optical viewport & sensor lens bezels; return keepout list for ribs."""
-    buckets = {z: [] for z in TRIM_ZONES}
+def _build_focal_lenses(K, pod_surfs, fwd_bridge_surf, yp):
+    """Place rose-cut faceted amethyst crystal lenses strictly at bilaterally symmetric focal convergences.
+
+    1. Forward prow crown brow jewels (bow compartment, x = +4.65, dorsal crown on both pods).
+    2. Twin stern drive-collar crown jewels (stern compartment, x = -5.42, dorsal crown on both pods).
+    3. Forward bridge shoulder alignment jewels (mid compartment, x = +2.00, y = +/-0.90 flanking O1).
+    """
     keepouts = []
+    by_sec = {
+        sec: {'gw_pearl': [], 'gw_silver': [], 'gw_prism_lens': []}
+        for sec in ('stern', 'mid', 'bow')
+    }
 
-    # (tag, x, angle_port, rx, ry, depth, oval)
-    pod_bezels = (
-        ('flank_aft', -1.28, 0.28, 0.32, 0.160, 0.068, True),
-        ('flank_fwd',  0.84, 0.28, 0.29, 0.150, 0.066, True),
-        ('brow_fwd',   3.18, 0.88, 0.155, 0.155, 0.060, False),
-        ('brow_aft',  -3.55, 0.90, 0.145, 0.145, 0.058, False),
-    )
-
+    # 1. Forward prow crown brow jewels (where spiraling canes gather into the bow lance throat!).
     for side in (1, -1):
         surf = pod_surfs[side]
         yc = side * yp
-        for _tag, x, a_port, rx, ry, depth, oval in pod_bezels:
-            ang = a_port if side > 0 else (pi - a_port)
-            env = surf.pod_envelope(x, yc, ang, half_ang=0.06, half_x=0.06)
-            if env is None:
-                continue
-            p_hit, d_out, _, _, n_avg = env
-            n_use = (n_avg * 0.65 + d_out * 0.35).normalized()
-            res = _build_single_lens_bezel(surf, p_hit, n_use, (1.0, 0.0, 0.0), rx, ry, depth, oval=oval)
-            for z, ms in res.items():
-                buckets[z].extend(ms)
-            keepouts.append((p_hit, max(rx, ry) * 1.62 + 0.06))
-
-    # Compact forward bridge-brow alignment calibration lenses flanking O1's bridge arch.
-    for side in (1, -1):
-        y_b = side * 0.74
-        ray_dir = Vector((-0.65, 0.0, -0.76)).normalized()
-        origin = Vector((2.20, y_b, 0.96)) - ray_dir * 1.2
-        hit, nrm = fwd_bridge_surf.ray(origin, ray_dir, reach=2.4)
-        if hit is not None:
-            n_use = (nrm * 0.7 + Vector((0.55, 0.0, 0.83)).normalized() * 0.3).normalized()
-            res = _build_single_lens_bezel(
-                fwd_bridge_surf, hit, n_use, (0.0, side, 0.0), 0.100, 0.092, 0.042, oval=False
+        sq = _pod_squash(4.65)
+        loc, nrm = surf.pod_hit(4.65, yc, pi * 0.5, squash=sq)
+        if loc is not None:
+            n_use = (nrm * 0.65 + Vector((0.22, 0.0, 0.97)).normalized() * 0.35).normalized()
+            pp, sp, gp = _build_petal_lens(
+                surf, loc, n_use, (1.0, 0.0, 0.0), rx=0.148, ry=0.094, lens_h=0.062,
+                tail_len=0.38, lead_len=0.46
             )
-            for z, ms in res.items():
-                buckets[z].extend(ms)
+            by_sec['bow']['gw_pearl'].extend(pp)
+            by_sec['bow']['gw_silver'].extend(sp)
+            by_sec['bow']['gw_prism_lens'].extend(gp)
+            keepouts.append((loc, 0.44))
 
-    _make_trim_obj(K, 'gw_trim_bezels_platinum', *_join(buckets['gw_platinum']), 'gw_platinum', smooth=False, tag='bezels')
-    _make_trim_obj(K, 'gw_trim_bezels_pearl', *_join(buckets['gw_pearl']), 'gw_pearl', smooth=True, tag='bezels')
-    _make_trim_obj(K, 'gw_trim_bezels_glass', *_join(buckets['gw_prism_dark']), 'gw_prism_dark', smooth=False, tag='bezels')
-    _make_trim_obj(K, 'gw_trim_bezels_silver', *_join(buckets['gw_silver']), 'gw_silver', smooth=False, tag='bezels')
-    _make_trim_obj(K, 'gw_trim_bezels_glint', *_join(buckets['gw_optic_glint']), 'gw_optic_glint',
-                   smooth=False, emissive=True, tag='bezels')
+    # 2. Twin stern drive-collar crown jewels (where aft canes gather into the stern drive optic!).
+    for side in (1, -1):
+        surf = pod_surfs[side]
+        yc = side * yp
+        sq = _pod_squash(-5.42)
+        loc, nrm = surf.pod_hit(-5.42, yc, pi * 0.5, squash=sq)
+        if loc is not None:
+            n_use = (nrm * 0.65 + Vector((-0.18, 0.0, 0.98)).normalized() * 0.35).normalized()
+            pp, sp, gp = _build_petal_lens(
+                surf, loc, n_use, (-1.0, 0.0, 0.0), rx=0.135, ry=0.090, lens_h=0.058,
+                tail_len=0.34, lead_len=0.36
+            )
+            by_sec['stern']['gw_pearl'].extend(pp)
+            by_sec['stern']['gw_silver'].extend(sp)
+            by_sec['stern']['gw_prism_lens'].extend(gp)
+            keepouts.append((loc, 0.40))
+
+    # 3. Forward bridge shoulder alignment jewels flanking O1_crown (strictly clear of O1 360-deg turning radius!).
+    for side in (1, -1):
+        y_b = side * 0.90
+        loc, nrm = fwd_bridge_surf.ray((2.15, y_b, 2.2), (-0.25, 0.0, -0.97), reach=2.8)
+        if loc is not None:
+            n_use = (nrm * 0.65 + Vector((0.30, 0.0, 0.95)).normalized() * 0.35).normalized()
+            pp, sp, gp = _build_petal_lens(
+                fwd_bridge_surf, loc, n_use, (0.0, side, 0.0), rx=0.108, ry=0.074, lens_h=0.048,
+                tail_len=0.25, lead_len=0.27
+            )
+            by_sec['mid']['gw_pearl'].extend(pp)
+            by_sec['mid']['gw_silver'].extend(sp)
+            by_sec['mid']['gw_prism_lens'].extend(gp)
+
+    for sec in ('stern', 'mid', 'bow'):
+        _make_trim_obj(K, f'gw_lenses_{sec}_pearl', *_join(by_sec[sec]['gw_pearl']),
+                       'gw_pearl', smooth=True, tag='lenses')
+        _make_trim_obj(K, f'gw_lenses_{sec}_silver', *_join(by_sec[sec]['gw_silver']),
+                       'gw_silver', smooth=True, tag='lenses')
+        if by_sec[sec]['gw_prism_lens']:
+            _make_trim_obj(K, f'gw_lenses_{sec}_prism', *_join(by_sec[sec]['gw_prism_lens']),
+                           'gw_prism_lens', smooth=False, tag='lenses')
     return keepouts
 
 
-# -------------------------------------------------------------------------------------- 3A. Geometric prism spine collars
-def _build_pod_collar(surf, x_c, yc, half_len, height, sides=36):
-    """Wrap one 360-degree refined 36-segment geometric prism spine collar around a blown pod at station x_c.
-
-    Features smooth-contoured twin beveled platinum flanges, recessed dark-prism glass channel, 12 sculpted
-    faceted pearl & silver jewel-clasp bridges, and fine recessed cyan-aqua optical calibration slits.
+# ---------------------------------------------- D1. Soaring swept blown-pearl & silver cathedral observatory arch
+def _build_bridge_observatory_arch(K, aft_bridge_surf, fwd_bridge_surf, bridges):
+    """Soaring swept blown-pearl & burnished-silver cathedral observatory arch crowning the aft bridge
+    over a hero faceted royal-amethyst rose-cut prism (gw_prism_lens) with subtle seafoam stored-light accents,
+    plus sleek silver edge filigree flowing down both bridge spans into the pods.
     """
-    angs = [tau * i / sides for i in range(sides)]
-    r_max, r_min = [], []
-    for a in angs:
-        env = surf.pod_envelope(x_c, yc, a, half_ang=0.045, half_x=half_len * 0.9)
-        if env is None:
-            return None
-        r_max.append(env[2])
-        r_min.append(env[3])
-    # Smooth two passes around circumference so collars wrap seamlessly over curved canes & coves.
-    r_max_s = list(r_max)
-    for _ in range(2):
-        r_max_s = [0.22 * r_max_s[(i - 1) % sides] + 0.56 * r_max_s[i] + 0.22 * r_max_s[(i + 1) % sides]
-                   for i in range(sides)]
-    r_min_s = [min(r_min[(i - 1) % sides], r_min[i], r_min[(i + 1) % sides]) for i in range(sides)]
-
-    out = {z: [] for z in TRIM_ZONES}
-
-    def p_cyl(i, dx, dr):
-        a = angs[i % sides]
-        rr = r_max_s[i % sides] + dr
-        return (x_c + dx, yc + rr * cos(a), rr * sin(a))
-
-    def p_sink(i, dx):
-        a = angs[i % sides]
-        rr = max(0.08, r_min_s[i % sides] - 0.032)
-        return (x_c + dx, yc + rr * cos(a), rr * sin(a))
-
-    # 1. Twin sculpted stepped brushed-platinum rim flanges (aft & fore borders of the collar).
-    for sgn in (-1.0, 1.0):
-        x_out = sgn * half_len
-        x_mid = sgn * (half_len * 0.62)
-        x_in = sgn * (half_len * 0.34)
-        flange_rings = []
-        for i in range(sides):
-            h_f = height * (1.04 if i % 3 == 0 else 0.96)
-            flange_rings.append([
-                p_sink(i, x_out),
-                p_cyl(i, x_out * 0.96, h_f * 0.48),
-                p_cyl(i, x_mid,        h_f * 1.02),
-                p_cyl(i, x_in,         h_f * 0.84),
-                p_sink(i, x_in),
-            ])
-        out['gw_platinum'].append(_torus_loft(flange_rings))
-
-    # 2. Central recessed dark-prism glass channel wrapping cleanly between the two platinum flanges.
-    glass_rings = []
-    for i in range(sides):
-        h_g = height * 0.46
-        glass_rings.append([
-            p_sink(i, -half_len * 0.46),
-            p_cyl(i,  -half_len * 0.42, h_g),
-            p_cyl(i,   0.0,             h_g * 1.14),
-            p_cyl(i,   half_len * 0.42, h_g),
-            p_sink(i,  half_len * 0.46),
-        ])
-    out['gw_prism_dark'].append(_torus_loft(glass_rings))
-
-    # 3. 12 sculpted faceted jewel-clasp bridges (4 cardinal bright silver, 8 smooth pearl-ceramic)
-    #    plus fine recessed cyan-aqua optical calibration slits tucked cleanly between clasps!
-    n_clasps = 12
-    step_i = sides // n_clasps
-    for k in range(n_clasps):
-        i0 = (k * step_i) % sides
-        a_mid = angs[i0]
-        d_rad = Vector((0.0, cos(a_mid), sin(a_mid)))
-        t_cir = Vector((0.0, -sin(a_mid), cos(a_mid)))
-        rm = r_max_s[i0]
-        rn = r_min_s[i0]
-        hw_c = max(0.028, rm * (pi / n_clasps) * 0.42)
-        c_base = Vector((x_c, yc, 0.0)) + d_rad * rm
-        sink_d = max(0.030, (rm - rn) + 0.024)
-        is_cardinal = (k % 3 == 0)
-
-        st = []
-        for dx, w_s, h_s in (
-            (-half_len * 0.92, 0.36, 0.50),
-            (-half_len * 0.48, 0.92, 1.18 if is_cardinal else 0.96),
-            (0.0,              1.02, 1.28 if is_cardinal else 1.05),
-            (half_len * 0.48,  0.92, 1.18 if is_cardinal else 0.96),
-            (half_len * 0.92,  0.36, 0.50),
-        ):
-            w = hw_c * w_s
-            h = height * h_s
-            p = c_base + Vector((dx, 0.0, 0.0))
-            st.append([
-                tuple(p - t_cir * w - d_rad * sink_d),
-                tuple(p - t_cir * w * 0.80 + d_rad * (h * 0.62)),
-                tuple(p + d_rad * h),
-                tuple(p + t_cir * w * 0.80 + d_rad * (h * 0.62)),
-                tuple(p + t_cir * w - d_rad * sink_d),
-            ])
-        out['gw_silver' if is_cardinal else 'gw_pearl'].append(_loft(st))
-
-        # Slender recessed cyan-aqua calibration slit inlaid cleanly inside the dark-prism channel!
-        i_gap = (i0 + step_i // 2) % sides
-        a_gap = angs[i_gap]
-        if sin(a_gap) > -0.35:
-            dg = Vector((0.0, cos(a_gap), sin(a_gap)))
-            tg = Vector((0.0, -sin(a_gap), cos(a_gap)))
-            rg = r_max_s[i_gap]
-            slit_hw = max(0.022, rg * (pi / n_clasps) * 0.32)
-            slit_hx = half_len * 0.14
-            slit_c = Vector((x_c, yc, 0.0)) + dg * (rg + height * 0.44)
-            slit_st = []
-            for dt, sx in ((-slit_hw, 0.35), (-slit_hw * 0.65, 1.0), (slit_hw * 0.65, 1.0), (slit_hw, 0.35)):
-                p = slit_c + tg * dt
-                hx = slit_hx * sx
-                slit_st.append([
-                    tuple(p - Vector((hx, 0.0, 0.0)) - dg * (height * 0.16)),
-                    tuple(p - Vector((hx * 0.6, 0.0, 0.0)) + dg * (height * 0.16)),
-                    tuple(p + Vector((hx * 0.6, 0.0, 0.0)) + dg * (height * 0.16)),
-                    tuple(p + Vector((hx, 0.0, 0.0)) - dg * (height * 0.16)),
-                ])
-            out['gw_optic_glint'].append(_loft(slit_st))
-    return out
-
-
-def _build_bridge_collar(bridge_surf, x_nom, y_c, z_nom, half_y, height, sides=24):
-    """Wrap a sculpted faceted platinum-and-dark-prism collar band around an arched bridge at y = y_c."""
-    angs = [tau * i / sides for i in range(sides)]
-    probe = []
-    for d in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)):
-        dv = Vector(d)
-        loc, _ = bridge_surf.ray(Vector((x_nom, y_c, z_nom)) + dv * 1.0, -dv, reach=2.0)
-        if loc is not None:
-            probe.append(loc)
-    if len(probe) < 3:
-        return None
-    cx = 0.5 * (min(p.x for p in probe) + max(p.x for p in probe))
-    cz = 0.5 * (min(p.z for p in probe) + max(p.z for p in probe))
-    cen = Vector((cx, y_c, cz))
-
-    r_out = []
-    for a in angs:
-        d = Vector((cos(a), 0.0, sin(a)))
-        rs = []
-        for dy in (-half_y * 0.75, 0.0, half_y * 0.75):
-            loc, _ = bridge_surf.ray(Vector((cx, y_c + dy, cz)) + d * 1.2, -d, reach=2.4)
-            if loc is not None:
-                rs.append((loc - Vector((cx, y_c + dy, cz))).dot(d))
-        if not rs:
-            return None
-        r_out.append((max(rs), min(rs)))
-
-    out = {z: [] for z in TRIM_ZONES}
-    for sgn in (-1.0, 1.0):
-        rings = []
-        for i, a in enumerate(angs):
-            d = Vector((cos(a), 0.0, sin(a)))
-            rmax, rmin = r_out[i]
-            rsink = max(0.04, rmin - 0.024)
-            h_f = height * (1.04 if i % 2 == 0 else 0.94)
-            rings.append([
-                tuple(cen + Vector((0.0, sgn * half_y, 0.0)) + d * rsink),
-                tuple(cen + Vector((0.0, sgn * half_y * 0.94, 0.0)) + d * (rmax + h_f * 0.50)),
-                tuple(cen + Vector((0.0, sgn * half_y * 0.62, 0.0)) + d * (rmax + h_f)),
-                tuple(cen + Vector((0.0, sgn * half_y * 0.34, 0.0)) + d * (rmax + h_f * 0.76)),
-                tuple(cen + Vector((0.0, sgn * half_y * 0.34, 0.0)) + d * rsink),
-            ])
-        out['gw_platinum'].append(_torus_loft(rings))
-
-    g_rings = []
-    for i, a in enumerate(angs):
-        d = Vector((cos(a), 0.0, sin(a)))
-        rmax, rmin = r_out[i]
-        rsink = max(0.04, rmin - 0.024)
-        g_rings.append([
-            tuple(cen + Vector((0.0, -half_y * 0.42, 0.0)) + d * rsink),
-            tuple(cen + Vector((0.0, -half_y * 0.38, 0.0)) + d * (rmax + height * 0.48)),
-            tuple(cen + Vector((0.0,  0.0,           0.0)) + d * (rmax + height * 0.56)),
-            tuple(cen + Vector((0.0,  half_y * 0.38, 0.0)) + d * (rmax + height * 0.48)),
-            tuple(cen + Vector((0.0,  half_y * 0.42, 0.0)) + d * rsink),
-        ])
-    out['gw_prism_dark'].append(_torus_loft(g_rings))
-
-    for a in (0.0, pi * 0.5, pi):
-        d = Vector((cos(a), 0.0, sin(a)))
-        t = Vector((-sin(a), 0.0, cos(a)))
-        idx = int(round((a % tau) / tau * sides)) % sides
-        rmax, rmin = r_out[idx]
-        hw = 0.026
-        st = []
-        for dy, hs, ws in (
-            (-half_y * 0.90, 0.54, 0.46),
-            (-half_y * 0.40, 1.22, 1.00),
-            (half_y * 0.40,  1.22, 1.00),
-            (half_y * 0.90,  0.54, 0.46),
-        ):
-            p = cen + Vector((0.0, dy, 0.0))
-            st.append([
-                tuple(p - t * (hw * ws) + d * max(0.04, rmin - 0.020)),
-                tuple(p - t * (hw * ws * 0.72) + d * (rmax + height * hs * 0.75)),
-                tuple(p + d * (rmax + height * hs)),
-                tuple(p + t * (hw * ws * 0.72) + d * (rmax + height * hs * 0.75)),
-                tuple(p + t * (hw * ws) + d * max(0.04, rmin - 0.020)),
-            ])
-        out['gw_silver'].append(_loft(st))
-    return out
-
-
-def _build_spine_collars(K, pod_surfs, aft_bridge_surf, fwd_bridge_surf, yp, bridges):
-    """Build refined 36-segment prism spine collars on bow throat, midships waist, stern taper, and both bridges."""
-    by_sec = {sec: {z: [] for z in TRIM_ZONES} for sec in ('stern', 'mid', 'bow')}
-    pod_collar_specs = (
-        ('bow',   4.42,  0.155, 0.054, 36),
-        ('mid',  -0.42,  0.172, 0.060, 36),
-        ('stern', -4.74, 0.155, 0.054, 36),
-    )
-    for side in (1, -1):
-        surf = pod_surfs[side]
-        yc = side * yp
-        for sec, xc, hlen, h_out, sides in pod_collar_specs:
-            res = _build_pod_collar(surf, xc, yc, hlen, h_out, sides=sides)
-            if res:
-                for z, ms in res.items():
-                    by_sec[sec][z].extend(ms)
-
-    for b_surf, bx, z_nom, y_abs in (
-        (aft_bridge_surf, bridges[0] - 0.25, 0.94, 0.86),
-        (fwd_bridge_surf, bridges[1] - 0.25, 0.91, 0.90),
-    ):
-        for side in (1, -1):
-            res = _build_bridge_collar(b_surf, bx, side * y_abs, z_nom, 0.115, 0.036, sides=24)
-            if res:
-                for z, ms in res.items():
-                    by_sec['mid'][z].extend(ms)
-
-    zone_suffix = (
-        ('gw_platinum', 'platinum', False, False),
-        ('gw_pearl', 'pearl', True, False),
-        ('gw_prism_dark', 'glass', False, False),
-        ('gw_silver', 'silver', False, False),
-        ('gw_optic_glint', 'glint', False, True),
-    )
-    for sec in ('stern', 'mid', 'bow'):
-        for z, sfx, sm, em in zone_suffix:
-            if by_sec[sec][z]:
-                _make_trim_obj(K, f'gw_trim_collars_{sec}_{sfx}', *_join(by_sec[sec][z]), z,
-                               smooth=sm, emissive=em, tag='collars')
-
-
-# ---------------------------------------------------------------------------- 3B. Dorsal optical astrolabe & prism crest
-def _build_dorsal_astrolabe_crest(K, aft_bridge_surf, x_aft):
-    """Iconic Glasswrights dorsal optical astrolabe / faceted prism crest centerpiece seated on the aft bridge crown."""
+    x_aft = bridges[0]
     c_hit, _ = aft_bridge_surf.ray((x_aft, 0.0, 2.5), (0.0, 0.0, -1.0), reach=3.0)
     if c_hit is None:
-        raise ValueError('identity: could not locate aft bridge crown for dorsal optical crest')
-    cx, cy, cz = c_hit.x, 0.0, c_hit.z
+        raise ValueError('identity: could not locate aft bridge crown for observatory arch')
+    cx, cz = c_hit.x, c_hit.z
 
-    def bridge_z(x, y):
-        loc, _ = aft_bridge_surf.ray((x, y, cz + 0.6), (0.0, 0.0, -1.0), reach=1.6)
+    def aft_bridge_pt(y):
+        u = min(1.0, abs(y) / 1.40)
+        x_guess = x_aft - 0.45 * (u ** 1.35)
+        loc, nrm = aft_bridge_surf.ray((x_guess, y, 2.2), (0.0, 0.0, -1.0), reach=2.8)
         if loc is not None:
-            return loc.z
-        dy = min(abs(y), 0.55)
-        dx = min(abs(x - cx), 0.28)
-        return cz - 0.18 * dy * dy - 0.45 * dx * dx
+            return loc, nrm
+        return Vector((x_guess, y, cz - 0.22 * u * u)), Vector((0.0, 0.0, 1.0))
 
-    R = 0.285  # proud hero optical astrolabe centerpiece seated squarely on the aft bridge crown!
-    z_deck = cz + 0.012
+    pearl_parts, silver_parts, gem_parts, light_parts = [], [], [], []
 
-    def pt_c(dx, dy, dz_rel, *, sink=False):
-        x, y = cx + dx, cy + dy
-        if sink:
-            return (x, y, bridge_z(x, y) - 0.048)
-        return (x, y, z_deck + dz_rel)
-
-    def circle(count, rx, ry, dz, *, sink=False, phase=0.0):
-        return [pt_c(rx * cos(phase + tau * i / count), ry * sin(phase + tau * i / count), dz, sink=sink)
-                for i in range(count)]
-
-    # 1. Contoured pearl-ceramic saddle plinth with sculpted lateral bridge-hugging lancet wings.
-    plinth_parts = [
-        _loft([
-            circle(32, R * 0.94, R * 1.16, 0.0, sink=True),
-            circle(32, R * 0.92, R * 1.12, 0.024),
-            circle(32, R * 0.84, R * 0.94, 0.050),
-            circle(32, R * 0.72, R * 0.76, 0.058),
+    # 1. Flowing blown-pearl saddle canopy base hugging the aft bridge crown seamlessly!
+    saddle_st = []
+    n_sad = 36
+    for i in range(n_sad + 1):
+        s = -1.0 + 2.0 * i / n_sad
+        yy = s * 1.24
+        bp, _ = aft_bridge_pt(yy)
+        env = max(0.0, 1.0 - s * s) ** 0.72
+        hw_x = 0.032 + 0.172 * env
+        h_z = 0.010 + 0.060 * env
+        sink = 0.048
+        saddle_st.append([
+            (bp.x - hw_x,        yy, bp.z - sink),
+            (bp.x - hw_x * 0.74, yy, bp.z + h_z * 0.62),
+            (bp.x,               yy, bp.z + h_z),
+            (bp.x + hw_x * 0.74, yy, bp.z + h_z * 0.62),
+            (bp.x + hw_x,        yy, bp.z - sink),
         ])
-    ]
+    pearl_parts.append(_loft(saddle_st))
+
+    # 2. Soaring twin blown-pearl cathedral canopy ribs arching gracefully OVER the aft bridge crown!
+    # Smooth 56-segment sweep (zero polygonal faceting or bumpy beading!) arching up to z ~ cz + 0.40
+    # (remains well clear of O1's aft firing cone!) and converging cleanly to a pointed gothic apex.
+    arch_height = 0.40
+    arch_span = 1.08
+    for x_bow_sgn in (-1.0, 1.0):
+        arch_st = []
+        up_edge, lo_edge, e_nrm = [], [], []
+        n_a = 56
+        for i in range(n_a + 1):
+            t = i / n_a
+            s = -1.0 + 2.0 * t
+            yy = s * arch_span
+            bp, _ = aft_bridge_pt(yy)
+            arch_u = 1.0 - abs(s)
+            # Soaring pointed gothic-leaf vault profile: tall smooth haunches converging into a poised crown!
+            rise = arch_height * (sin(0.5 * pi * arch_u) ** 1.18)
+            # Sleek fore/aft mandorla flare around the centerpiece, drawing gracefully together at the apex.
+            flare_x = x_bow_sgn * 0.112 * (sin(pi * t) ** 1.05) * (1.0 - 0.64 * (arch_u ** 2.0))
+            p_c = Vector((bp.x + flare_x, yy, bp.z - 0.032 + rise))
+
+            # Knife-edged blown-pearl cathedral rib section (sculptural, refined, never blocky).
+            wx = 0.032 + 0.014 * (1.0 - sin(pi * t))
+            hz = 0.034 + 0.012 * (arch_u ** 1.3)
+            arch_st.append([
+                (p_c.x - wx,        p_c.y, p_c.z),
+                (p_c.x - wx * 0.45, p_c.y, p_c.z + hz * 0.78),
+                (p_c.x,             p_c.y, p_c.z + hz),
+                (p_c.x + wx * 0.45, p_c.y, p_c.z + hz * 0.78),
+                (p_c.x + wx,        p_c.y, p_c.z),
+                (p_c.x + wx * 0.48, p_c.y, p_c.z - hz * 0.72),
+                (p_c.x - wx * 0.48, p_c.y, p_c.z - hz * 0.72),
+            ])
+            up_edge.append(Vector((p_c.x, p_c.y, p_c.z + hz * 0.94)))
+            lo_edge.append(Vector((p_c.x, p_c.y, p_c.z - hz * 0.70)))
+            e_nrm.append(Vector((x_bow_sgn * 0.25, 0.0, 0.97)).normalized())
+        pearl_parts.append(_loft(arch_st))
+
+        # Mirror-smooth burnished-silver filigree crest & soffit rails hugging both edges of each soaring pearl arch!
+        r_up = [0.0135 * (0.85 + 0.22 * sin(pi * i / n_a)) for i in range(n_a + 1)]
+        r_lo = [0.0105 * (0.85 + 0.22 * sin(pi * i / n_a)) for i in range(n_a + 1)]
+        silver_parts.append(_silver_cord(up_edge, e_nrm, r_up, sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.28))
+        silver_parts.append(_silver_cord(lo_edge, [Vector((0.0, 0.0, -1.0))] * (n_a + 1), r_lo,
+                                         sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.22))
+
+    # 3. Delicate curved silver cathedral-tracery ribs linking the soaring vault into the bridge saddle!
     for sy in (-1.0, 1.0):
-        spur_st = []
-        for y_off, hw_x, z_hi in (
-            (R * 0.82, 0.098, 0.058),
-            (R * 1.24, 0.076, 0.044),
-            (R * 1.62, 0.042, 0.022),
-            (R * 1.90, 0.014, 0.002),
-        ):
-            yy = sy * y_off
-            zb = bridge_z(cx, cy + yy) - 0.042
-            zt = bridge_z(cx, cy + yy) + z_hi
-            spur_st.append([
-                (cx - hw_x,        cy + yy, zb),
-                (cx - hw_x * 0.72, cy + yy, 0.55 * zt + 0.45 * zb),
-                (cx,               cy + yy, zt),
-                (cx + hw_x * 0.72, cy + yy, 0.55 * zt + 0.45 * zb),
-                (cx + hw_x,        cy + yy, zb),
-            ])
-        plinth_parts.append(_loft(spur_st))
-    _make_trim_obj(K, 'gw_trim_crest_plinth', *_join(plinth_parts), 'gw_pearl', smooth=True, tag='crest')
+        for frac_y in (0.38, 0.66):
+            yy_bot = sy * arch_span * frac_y
+            yy_top = sy * arch_span * (frac_y - 0.14)
+            bp_b, _ = aft_bridge_pt(yy_bot)
+            bp_t, _ = aft_bridge_pt(yy_top)
+            u_top = 1.0 - abs(yy_top / arch_span)
+            z_top = bp_t.z - 0.032 + arch_height * (sin(0.5 * pi * u_top) ** 1.18)
+            for x_sgn in (-1.0, 1.0):
+                t_top = 0.5 + 0.5 * (yy_top / arch_span)
+                fl_t = x_sgn * 0.112 * (sin(pi * t_top) ** 1.05) * (1.0 - 0.64 * (u_top ** 2.0))
+                p0 = Vector((bp_b.x + x_sgn * 0.075, yy_bot, bp_b.z - 0.015))
+                p2 = Vector((bp_t.x + fl_t, yy_top, z_top))
+                p1 = p0.lerp(p2, 0.50) + Vector((x_sgn * 0.030, -sy * 0.055, 0.032))
+                pts = [p0 * ((1 - q) ** 2) + p1 * (2 * (1 - q) * q) + p2 * (q ** 2) for q in [j / 12.0 for j in range(13)]]
+                nrms = [Vector((x_sgn * 0.35, sy * 0.25, 0.90)).normalized()] * len(pts)
+                silver_parts.append(_silver_cord(pts, nrms, [0.011] * len(pts), sides=8, flute_amp=0.02,
+                                                 twist_rate=4.0, proud_bias=0.0, taper_ends=False))
 
-    # 2. Stepped 36-segment brushed-platinum astrolabe bezel ring + 8 radial facet lugs + 4 cardinal verniers.
-    base_parts = []
-    ring_prof = (
-        (R * 1.04, 0.010),
-        (R * 1.04, 0.070),
-        (R * 0.96, 0.102),
-        (R * 0.86, 0.108),
-        (R * 0.79, 0.090),
-        (R * 0.77, 0.036),
-        (R * 0.92, 0.010),
-    )
-    b_rings = []
-    for i in range(36):
-        a = tau * i / 36
-        ca, sa = cos(a), sin(a)
-        b_rings.append([pt_c(rad * ca, rad * sa, dz) for rad, dz in ring_prof])
-    base_parts.append(_torus_loft(b_rings))
+    # 4. Graceful sculpted silver lancet finial crowning the pointed zenith of the observatory arch!
+    z_zen = cz - 0.032 + arch_height
+    silver_parts.append(_loft([
+        [(cx + 0.048 * cos(i * tau / 10), 0.028 * sin(i * tau / 10), z_zen - 0.030) for i in range(10)],
+        [(cx + 0.044 * cos(i * tau / 10), 0.032 * sin(i * tau / 10), z_zen + 0.018) for i in range(10)],
+        [(cx + 0.018 * cos(i * tau / 10), 0.016 * sin(i * tau / 10), z_zen + 0.068) for i in range(10)],
+        [(cx + 0.003 * cos(i * tau / 10), 0.003 * sin(i * tau / 10), z_zen + 0.112) for i in range(10)],
+    ]))
 
-    for i in range(8):
-        a = i * tau / 8
+    # 5. Hero faceted royal-amethyst rose-cut crystal prism centerpiece cradled in 6 sculpted blown-pearl lotus petals!
+    z_seat = cz + 0.034
+    rx_g, ry_g, h_g = 0.145, 0.195, 0.148
+    for k in range(6):
+        a = k * tau / 6.0
         ux, uy = cos(a), sin(a)
         vx, vy = -uy, ux
-        is_card = (i % 2 == 0)
-        reach_far = R * (1.42 if is_card else 1.22)
-        hw0 = R * (0.13 if is_card else 0.095)
-        lug_st = []
-        for rf, wf, zb, zt in (
-            (R * 0.78, 0.78, 0.028, 0.118 if is_card else 0.102),
-            (R * 1.02, 1.00, 0.016, 0.122 if is_card else 0.104),
-            (reach_far * 0.92, 0.52, 0.004, 0.074 if is_card else 0.062),
-            (reach_far, 0.12, -0.008, 0.032),
+        rad0 = rx_g * abs(ux) + ry_g * abs(uy)
+        p_st = []
+        s_pts, s_nrms = [], []
+        for rf, wf, dz in (
+            (0.62, 0.046, -0.024),
+            (0.86, 0.064,  0.022),
+            (1.04, 0.066,  0.064),
+            (1.18, 0.046,  0.098),
+            (1.28, 0.022,  0.088),
+            (1.34, 0.007,  0.064),
         ):
-            w = hw0 * wf
-            lug_st.append([
-                pt_c(rf * ux - w * vx,        rf * uy - w * vy,        zb),
-                pt_c(rf * ux - w * 0.68 * vx, rf * uy - w * 0.68 * vy, zt * 0.80 + zb * 0.20),
-                pt_c(rf * ux,                 rf * uy,                 zt),
-                pt_c(rf * ux + w * 0.68 * vx, rf * uy + w * 0.68 * vy, zt * 0.80 + zb * 0.20),
-                pt_c(rf * ux + w * vx,        rf * uy + w * vy,        zb),
+            rr = rad0 * rf
+            px, py = cx + rr * ux, rr * uy
+            zb = z_seat - 0.034 if rf < 1.0 else (z_seat + dz - 0.026)
+            zt = z_seat + dz
+            p_st.append([
+                (px - wf * vx,        py - wf * vy,        zb),
+                (px - wf * 0.65 * vx, py - wf * 0.65 * vy, 0.72 * zt + 0.28 * zb),
+                (px,                  py,                  zt),
+                (px + wf * 0.65 * vx, py + wf * 0.65 * vy, 0.72 * zt + 0.28 * zb),
+                (px + wf * vx,        py + wf * vy,        zb),
             ])
-        base_parts.append(_loft(lug_st))
-    _make_trim_obj(K, 'gw_trim_crest_base', *_join(base_parts), 'gw_platinum', smooth=False, tag='crest')
+            s_pts.append(Vector((px, py, zt + 0.004)))
+            s_nrms.append(Vector((ux * 0.45, uy * 0.45, 0.80)).normalized())
+        pearl_parts.append(_loft(p_st))
+        silver_parts.append(_silver_cord(s_pts, s_nrms, [0.0095] * len(s_pts), sides=8, flute_amp=0.02,
+                                         twist_rate=4.0, proud_bias=0.28))
 
-    # 3. Deeply recessed dark-prism parabolic optical mirror collector dish.
-    dish = _loft([
-        circle(32, R * 0.82, R * 0.82, 0.024),
-        circle(32, R * 0.80, R * 0.80, 0.072),
-        circle(32, R * 0.58, R * 0.58, 0.050),
-        circle(32, R * 0.30, R * 0.30, 0.044),
-        circle(32, R * 0.10, R * 0.10, 0.050),
-    ])
-    _make_trim_obj(K, 'gw_trim_crest_dish', *dish, 'gw_prism_dark', smooth=False, tag='crest')
-
-    # 4. Sculpted 36-step orthogonal meridian armillary arches + horizontal & tilted ecliptic calibration rings.
-    ring_parts = []
-    arc_center = Vector((cx, cy, z_deck + 0.095))
-    arc_r = R * 0.88  # ~0.251 -> peak at z_deck + 0.346 (well below O1 aft firing cone!)
-
-    def build_armillary_arch(yaw_rad, r_arch, half_w, half_t, steps=36):
-        cyw, syw = cos(yaw_rad), sin(yaw_rad)
-        e1 = Vector((cyw, syw, 0.0))
-        e2 = Vector((0.0, 0.0, 1.0))
-        e3 = e1.cross(e2).normalized()
-        a0, a1 = -0.18, pi + 0.18
-        stations = []
-        for i in range(steps + 1):
-            t = i / steps
-            a = a0 + (a1 - a0) * t
-            rad_dir = e1 * cos(a) + e2 * sin(a)
-            p = arc_center + rad_dir * r_arch
-            swell = 1.0 + 0.22 * (1.0 - sin(pi * t))
-            hw = half_w * swell
-            ht = half_t * swell
-            stations.append([
-                tuple(p - rad_dir * ht),
-                tuple(p - rad_dir * (ht * 0.45) - e3 * hw),
-                tuple(p + rad_dir * (ht * 0.45) - e3 * hw),
-                tuple(p + rad_dir * ht),
-                tuple(p + rad_dir * (ht * 0.45) + e3 * hw),
-                tuple(p - rad_dir * (ht * 0.45) + e3 * hw),
-            ])
-        return _loft(stations)
-
-    ring_parts.append(build_armillary_arch(pi * 0.25,  arc_r, 0.018, 0.022))
-    ring_parts.append(build_armillary_arch(-pi * 0.25, arc_r, 0.018, 0.022))
-
-    eq_r = R * 0.86
-    eq_z = z_deck + 0.175
-    for tilt_eq in (0.0, 0.32):
-        ct, st = cos(tilt_eq), sin(tilt_eq)
-        e_a = Vector((1.0, 0.0, 0.0))
-        e_b = Vector((0.0, ct, st))
-        e_n = e_a.cross(e_b).normalized()
-        c_eq = Vector((cx, cy, eq_z))
-        eq_rings = []
-        hw_r = 0.016 if tilt_eq == 0.0 else 0.013
-        ht_r = 0.014 if tilt_eq == 0.0 else 0.012
-        r_ring = eq_r if tilt_eq == 0.0 else eq_r * 0.96
-        for i in range(36):
-            a = tau * i / 36
-            r_dir = (e_a * cos(a) + e_b * sin(a)).normalized()
-            p = c_eq + r_dir * r_ring
-            eq_rings.append([
-                tuple(p + r_dir * hw_r),
-                tuple(p + r_dir * (hw_r * 0.5) + e_n * ht_r),
-                tuple(p - r_dir * (hw_r * 0.5) + e_n * ht_r),
-                tuple(p - r_dir * hw_r),
-                tuple(p - r_dir * (hw_r * 0.5) - e_n * ht_r),
-                tuple(p + r_dir * (hw_r * 0.5) - e_n * ht_r),
-            ])
-        ring_parts.append(_torus_loft(eq_rings))
-    _make_trim_obj(K, 'gw_trim_crest_rings', *_join(ring_parts), 'gw_platinum', smooth=False, tag='crest')
-
-    # 5. Bright-silver graduation ring, 4 upright caliper prongs, central spindle, and zenith polar finial.
-    caliper_parts = []
-    v_prof = (
-        (R * 0.79, 0.044),
-        (R * 0.79, 0.098),
-        (R * 0.74, 0.110),
-        (R * 0.69, 0.098),
-        (R * 0.69, 0.044),
-    )
-    v_rings = []
-    for i in range(32):
-        a = tau * i / 32
-        ca, sa = cos(a), sin(a)
-        v_rings.append([pt_c(rad * ca, rad * sa, dz) for rad, dz in v_prof])
-    caliper_parts.append(_torus_loft(v_rings))
-
-    for k in range(4):
-        a = k * pi * 0.5
+    # Hero royal-amethyst rose-cut centerpiece (gw_prism_lens: rich dark violet facets catching specular light!)
+    gem_parts.append(_rose_cut_lens((cx, 0.0, z_seat + 0.026), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0),
+                                    rx_g, ry_g, h_g, back_depth=0.055, sides=12))
+    # 6 tiny luminous seafoam stored-light jewel beads nestled delicately between the 6 lotus petals!
+    for k in range(6):
+        a = (k + 0.5) * tau / 6.0
         ux, uy = cos(a), sin(a)
-        vx, vy = -uy, ux
-        prong_st = []
-        for rad, dz, hw, ht in (
-            (R * 0.74, 0.052, 0.021, 0.017),
-            (R * 0.68, 0.125, 0.018, 0.015),
-            (R * 0.50, 0.180, 0.014, 0.013),
-            (R * 0.34, 0.194, 0.012, 0.011),
-            (R * 0.24, 0.180, 0.009, 0.009),
-        ):
-            c_p = Vector((cx + rad * ux, cy + rad * uy, z_deck + dz))
-            t_v = Vector((vx, vy, 0.0))
-            up_v = Vector((0.0, 0.0, 1.0))
-            prong_st.append([
-                tuple(c_p - t_v * hw - up_v * ht),
-                tuple(c_p - t_v * hw * 0.65 + up_v * ht),
-                tuple(c_p + t_v * hw * 0.65 + up_v * ht),
-                tuple(c_p + t_v * hw - up_v * ht),
+        gx, gy = cx + rx_g * 0.96 * ux, ry_g * 0.96 * uy
+        n_gem = Vector((ux * 0.52, uy * 0.52, 0.85)).normalized()
+        light_parts.append(_rose_cut_lens((gx, gy, z_seat + 0.028), n_gem, (-uy, ux, 0.0),
+                                          0.026, 0.022, 0.040, back_depth=0.048, sides=8))
+    # Delicate faceted seafoam stored-light drop prism anchored inside the soaring zenith crown finial!
+    light_parts.append(_rose_cut_lens((cx, 0.0, z_zen - 0.016), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0),
+                                      0.024, 0.030, 0.048, back_depth=0.044, sides=8))
+
+    # 6. Sleek continuous silver edge filigree rails sweeping along BOTH forward & aft bridge shoulders!
+    for b_surf, x_b, y_min in ((fwd_bridge_surf, bridges[1], 0.58), (aft_bridge_surf, bridges[0], 0.95)):
+        for sy in (-1.0, 1.0):
+            for edge_x in (-0.115, 0.115):
+                pts_b, nrms_b = [], []
+                for j in range(13):
+                    yy = sy * (y_min + (1.30 - y_min) * j / 12.0)
+                    u = abs(yy) / 1.40
+                    xg = x_b - 0.45 * (u ** 1.35) + edge_x
+                    loc, nrm = b_surf.ray((xg, yy, 2.2), (0.0, 0.0, -1.0), reach=2.8)
+                    if loc is not None:
+                        pts_b.append(loc)
+                        nrms_b.append(nrm if nrm.z > 0.0 else Vector((0.0, 0.0, 1.0)))
+                if len(pts_b) >= 5:
+                    pts_b = _smooth_pts(pts_b, passes=3)
+                    silver_parts.append(_silver_cord(pts_b, nrms_b, [0.015] * len(pts_b),
+                                                     sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.30))
+
+    _make_trim_obj(K, 'gw_arch_mid_pearl', *_join(pearl_parts), 'gw_pearl', smooth=True, tag='arch')
+    _make_trim_obj(K, 'gw_arch_mid_silver', *_join(silver_parts), 'gw_silver', smooth=True, tag='arch')
+    _make_trim_obj(K, 'gw_arch_mid_prism', *_join(gem_parts), 'gw_prism_lens', smooth=False, tag='arch')
+    _make_trim_obj(K, 'gw_arch_mid_light', *_join(light_parts), 'gw_light', smooth=False, tag='arch')
+
+
+# ----------------------------- D2. Cane-aligned flowing tulip-calyx bow lance-throat & stern drive-dome crowns
+def _build_tulip_calyx_crown(surf, x_c, yc, side, dir_sweep, *, petal_len=0.72, petal_h=0.030, keepouts=()):
+    """Build 11 cane-aligned longitudinal blown-pearl & silver tulip-calyx petals at a pod taper transition.
+
+    ZERO perpendicular belt or industrial clamp band: every sculpted blown-pearl petal and gleaming silver
+    chevron tendril aligns 1-to-1 with the exact 11 helical canes converging onto the bow lance barrel or
+    stern drive dome, reading like an artisan blown-glass tulip calyx pulled directly out of the hull canes.
+    """
+    pearl_parts, silver_parts = [], []
+
+    def is_near_lens(pt):
+        for kp, kr in keepouts:
+            if (pt - kp).length < kr * 0.72:
+                return True
+        return False
+
+    for k in range(11):
+        # Sample along the exact helical path of cane `k` starting from `x_c` and sweeping longitudinally!
+        # Alternate slightly longer and shorter tulip calyx petals for organic floral rhythm.
+        plen = petal_len * (1.06 if k % 2 == 0 else 0.84)
+        n_st = 14
+        st = []
+        edge_l, edge_r, mid_s, nrm_s = [], [], [], []
+        valid = True
+        for i in range(n_st + 1):
+            u = i / n_st  # 0 = merged neck root, 1 = graceful pointed lancet petal tip along cane
+            xx = x_c + dir_sweep * (plen * (u - 0.18))
+            # Stay strictly inside compartment (never approach break seams B1=-4.35, B2=+4.05!).
+            if (x_c > 0.0 and xx < 4.14) or (x_c < 0.0 and xx > -4.44):
+                valid = False
+                break
+            c_k, w_k = _cane_geom(xx, k, side)
+            sq = _pod_squash(xx)
+            loc, nrm = surf.pod_hit(xx, yc, c_k, squash=sq)
+            if loc is None or (i < 5 and is_near_lens(loc)):
+                valid = False
+                break
+            d_rad = Vector((0.0, cos(c_k), sq * sin(c_k))).normalized()
+            pn = (nrm * 0.50 + d_rad * 0.50).normalized()
+            t_ang = Vector((0.0, -sin(c_k), sq * cos(c_k))).normalized()
+            # Sleek tapered blown-pearl petal width hugging the cane crest!
+            wf = sin(pi * (u ** 0.72)) ** 0.80
+            hw = max(0.005, 0.072 * wf)
+            ht = max(0.004, petal_h * (0.20 + 0.80 * wf))
+            sink = 0.032
+            st.append([
+                tuple(loc - t_ang * hw - pn * sink),
+                tuple(loc - t_ang * (hw * 0.72) + pn * (ht * 0.65)),
+                tuple(loc + pn * ht),
+                tuple(loc + t_ang * (hw * 0.72) + pn * (ht * 0.65)),
+                tuple(loc + t_ang * hw - pn * sink),
             ])
-        caliper_parts.append(_loft(prong_st))
+            edge_l.append(loc - t_ang * (hw * 0.86) + pn * (ht * 0.34))
+            edge_r.append(loc + t_ang * (hw * 0.86) + pn * (ht * 0.34))
+            mid_s.append(loc + pn * (ht * 0.92))
+            nrm_s.append(pn)
+        if not valid or len(st) < 6:
+            continue
+        pearl_parts.append(_loft(st))
+        r_e = [0.011 * (0.80 + 0.30 * sin(pi * i / (len(edge_l) - 1))) for i in range(len(edge_l))]
+        r_m = [0.0125 * (0.70 + 0.40 * sin(pi * i / (len(mid_s) - 1))) for i in range(len(mid_s))]
+        silver_parts.append(_silver_cord(edge_l, nrm_s, r_e, sides=6, flute_amp=0.02, twist_rate=4.0, proud_bias=0.32))
+        silver_parts.append(_silver_cord(edge_r, nrm_s, r_e, sides=6, flute_amp=0.02, twist_rate=4.0, proud_bias=0.32))
+        silver_parts.append(_silver_cord(mid_s, nrm_s, r_m, sides=6, flute_amp=0.02, twist_rate=4.0, proud_bias=0.35))
 
-    caliper_parts.append(_loft([
-        circle(8, 0.044, 0.044, 0.025, phase=pi / 8),
-        circle(8, 0.038, 0.038, 0.078, phase=pi / 8),
-        circle(8, 0.025, 0.025, 0.124, phase=pi / 8),
-        circle(8, 0.034, 0.034, 0.156, phase=pi / 8),
-    ]))
-    z_top_cross = z_deck + 0.095 + arc_r
-    caliper_parts.append(_loft([
-        [(cx + 0.030 * cos(i * tau / 8), cy + 0.030 * sin(i * tau / 8), z_top_cross - 0.032) for i in range(8)],
-        [(cx + 0.038 * cos(i * tau / 8), cy + 0.038 * sin(i * tau / 8), z_top_cross + 0.006) for i in range(8)],
-        [(cx + 0.020 * cos(i * tau / 8), cy + 0.020 * sin(i * tau / 8), z_top_cross + 0.042) for i in range(8)],
-        [(cx + 0.005 * cos(i * tau / 8), cy + 0.005 * sin(i * tau / 8), z_top_cross + 0.062) for i in range(8)],
-    ]))
-    _make_trim_obj(K, 'gw_trim_crest_caliper', *_join(caliper_parts), 'gw_silver', smooth=False, tag='crest')
-
-    # 6. Upright faceted hexagonal dark-prism optical centerpiece suspended on the silver spindle & cradle!
-    z_p0 = z_deck + 0.114
-    z_p1 = z_deck + 0.284
-    z_pm = 0.5 * (z_p0 + z_p1)
-    r_pr = 0.080
-    prism_mesh = _loft([
-        [(cx + r_pr * 0.24 * cos(i * tau / 6), cy + r_pr * 0.24 * sin(i * tau / 6), z_p0) for i in range(6)],
-        [(cx + r_pr * 0.88 * cos(i * tau / 6), cy + r_pr * 0.88 * sin(i * tau / 6), z_pm - 0.040) for i in range(6)],
-        [(cx + r_pr * 1.00 * cos(i * tau / 6), cy + r_pr * 1.00 * sin(i * tau / 6), z_pm) for i in range(6)],
-        [(cx + r_pr * 0.88 * cos(i * tau / 6), cy + r_pr * 0.88 * sin(i * tau / 6), z_pm + 0.040) for i in range(6)],
-        [(cx + r_pr * 0.20 * cos(i * tau / 6), cy + r_pr * 0.20 * sin(i * tau / 6), z_p1) for i in range(6)],
-    ])
-    _make_trim_obj(K, 'gw_trim_crest_prism', *prism_mesh, 'gw_prism_dark', smooth=False, tag='crest')
-
-    # 7. Subtle refractive cyan-aqua optical prism girdle band, zenith jewel & 4 cardinal vernier glint jewels!
-    glint_parts = [
-        _loft([
-            [(cx + r_pr * 0.90 * cos(i * tau / 6 + pi / 6), cy + r_pr * 0.90 * sin(i * tau / 6 + pi / 6), z_pm - 0.022) for i in range(6)],
-            [(cx + r_pr * 1.08 * cos(i * tau / 6 + pi / 6), cy + r_pr * 1.08 * sin(i * tau / 6 + pi / 6), z_pm) for i in range(6)],
-            [(cx + r_pr * 0.90 * cos(i * tau / 6 + pi / 6), cy + r_pr * 0.90 * sin(i * tau / 6 + pi / 6), z_pm + 0.022) for i in range(6)],
-        ]),
-        _prism_gem((cx, cy, z_top_cross - 0.024), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0), 0.020, 0.020, 0.024, back_depth=0.022, sides=6),
-    ]
-    for k in range(4):
-        a = k * pi * 0.5
-        bc = Vector((cx + R * 1.12 * cos(a), cy + R * 1.12 * sin(a), z_deck + 0.098))
-        glint_parts.append(_prism_gem(bc, (0.0, 0.0, 1.0), (cos(a), sin(a), 0.0), 0.017, 0.013, 0.015, back_depth=0.018, sides=6))
-    _make_trim_obj(K, 'gw_trim_crest_glint', *_join(glint_parts), 'gw_optic_glint', smooth=False, emissive=True, tag='crest')
+    return pearl_parts, silver_parts
 
 
-# ------------------------------------------------------------------ 4. Tuning-fork sensor filigree & refraction louvers
-def _build_tuning_forks(K, pod_surfs, yp):
-    """Sculpted crescent-swept twin-prong tuning-fork optical sensor vanes on prow & aft shoulder bays.
-
-    Seated in sleek teardrop lancet jewel sockets, splitting into graceful parallel swept optical prongs
-    cradling a dark-prism resonator bar and delicate cyan-aqua calibration crystal.
-    """
-    plat_parts, silver_parts, glass_parts, glint_parts = [], [], [], []
-    keepouts = []
-
-    # (tag, x_root, angle_port, dir_x, length, spread, lift_h)
-    fork_specs = (
-        ('prow',  3.16, 0.44,  1.0, 0.72, 0.092, 0.096),
-        ('aft',  -2.18, 0.76, -1.0, 0.66, 0.086, 0.090),
+def _build_bow_stern_cuffs(K, pod_surfs, yp, keepouts):
+    """Build cane-aligned flowing blown-pearl & silver tulip-calyx crowns at bow lance throats & stern drive domes."""
+    # Bow lance throat: starts near x=+4.92 and sweeps gracefully aft into fused throat (strictly in [4.16, 5.06]).
+    # Stern drive crown: starts near x=-5.78 and sweeps gracefully forward onto stern dome (strictly in [-5.90, -5.06]).
+    specs = (
+        ('bow',    4.92, -1.0, 0.66, 0.028),
+        ('stern', -5.78,  1.0, 0.64, 0.028),
     )
-
-    for side in (1, -1):
-        surf = pod_surfs[side]
-        yc = side * yp
-        for _tag, x_root, a_port, dir_x, length, spread, lift_h in fork_specs:
-            ang = a_port if side > 0 else (pi - a_port)
-            env = surf.pod_envelope(x_root, yc, ang, half_ang=0.06, half_x=0.08)
-            if env is None:
-                continue
-            p_root, d_out, r_max, r_min, n_avg = env
-            n = (n_avg * 0.55 + d_out * 0.45).normalized()
-            fwd = Vector((dir_x, 0.0, 0.0))
-            u = (fwd - n * fwd.dot(n)).normalized()
-            v = n.cross(u).normalized()
-            sink_d = min(0.14, max(0.042, (r_max - r_min) + 0.036))
-
-            # 1. Sleek tapered teardrop/lancet jewel socket hugging the hull curvature!
-            sock_st = []
-            for du, hw, zh in (
-                (-0.22, 0.014, 0.012),
-                (-0.10, spread * 0.78, lift_h * 0.48),
-                (0.02,  spread * 1.12, lift_h * 0.78),
-                (0.12,  spread * 1.04, lift_h * 0.76),
-                (0.20,  spread * 0.72, lift_h * 0.52),
-            ):
-                p = p_root + u * du
-                hit_s, _ = surf.ray(p + n * 1.0, -n, reach=2.0)
-                zb = ((hit_s - p).dot(n) - 0.036) if hit_s is not None else -sink_d
-                zb = min(zb, -0.028)
-                sock_st.append([
-                    tuple(p - v * hw + n * zb),
-                    tuple(p - v * hw * 0.76 + n * (zh * 0.68)),
-                    tuple(p + n * zh),
-                    tuple(p + v * hw * 0.76 + n * (zh * 0.68)),
-                    tuple(p + v * hw + n * zb),
-                ])
-            plat_parts.append(_loft(sock_st))
-
-            # 2. Twin graceful crescent-swept optical prongs (faceted platinum blades + hairline silver resonance spines!).
-            for psgn in (-1.0, 1.0):
-                tine_st = []
-                inlay_st = []
-                for frac, off_v, off_n, bw, bh in (
-                    (0.00, 0.52, 0.34, 0.028, 0.030),
-                    (0.16, 0.94, 0.68, 0.026, 0.028),
-                    (0.42, 1.04, 0.94, 0.022, 0.025),
-                    (0.70, 0.98, 1.04, 0.018, 0.020),
-                    (0.90, 0.88, 1.06, 0.012, 0.014),
-                    (1.00, 0.80, 1.04, 0.005, 0.006),
-                ):
-                    du = 0.04 + length * frac
-                    p = p_root + u * du + v * (psgn * spread * off_v) + n * (lift_h * off_n)
-                    tine_st.append([
-                        tuple(p - v * bw),
-                        tuple(p - v * bw * 0.35 + n * bh),
-                        tuple(p + v * bw * 0.35 + n * bh),
-                        tuple(p + v * bw),
-                        tuple(p + v * bw * 0.35 - n * bh * 0.68),
-                        tuple(p - v * bw * 0.35 - n * bh * 0.68),
-                    ])
-                    p_in = p - v * (psgn * bw * 0.78)
-                    sw = bw * 0.36
-                    sh = bh * 0.56
-                    inlay_st.append([
-                        tuple(p_in - v * sw),
-                        tuple(p_in + n * sh),
-                        tuple(p_in + v * sw),
-                        tuple(p_in - n * sh),
-                    ])
-                plat_parts.append(_loft(tine_st))
-                silver_parts.append(_loft(inlay_st))
-
-            # 3. Recessed dark-prism waveguide bridge uniting the fork throat + refined cyan-aqua calibration prism!
-            bridge_st = []
-            for du, hw, zn_lo, zn_hi in (
-                (0.02, spread * 0.84, lift_h * 0.24, lift_h * 0.62),
-                (0.18, spread * 0.90, lift_h * 0.44, lift_h * 0.78),
-                (0.34, spread * 0.32, lift_h * 0.58, lift_h * 0.74),
-            ):
-                p = p_root + u * du
-                bridge_st.append([
-                    tuple(p - v * hw + n * zn_lo),
-                    tuple(p - v * hw * 0.72 + n * zn_hi),
-                    tuple(p + v * hw * 0.72 + n * zn_hi),
-                    tuple(p + v * hw + n * zn_lo),
-                ])
-            glass_parts.append(_loft(bridge_st))
-
-            gc = p_root + u * 0.14 + n * (lift_h * 0.72)
-            glint_parts.append(_prism_gem(gc, n, u, 0.040, 0.020, 0.020, back_depth=0.024, sides=6))
-            keepouts.append((p_root + u * (length * 0.30), length * 0.56))
-
-    _make_trim_obj(K, 'gw_trim_forks_platinum', *_join(plat_parts), 'gw_platinum', smooth=False, tag='forks')
-    _make_trim_obj(K, 'gw_trim_forks_silver', *_join(silver_parts), 'gw_silver', smooth=False, tag='forks')
-    _make_trim_obj(K, 'gw_trim_forks_glass', *_join(glass_parts), 'gw_prism_dark', smooth=False, tag='forks')
-    _make_trim_obj(K, 'gw_trim_forks_glint', *_join(glint_parts), 'gw_optic_glint', smooth=False, emissive=True, tag='forks')
-    return keepouts
-
-
-def _build_refraction_louvers(K, pod_surfs, yp):
-    """Pointed marquise / lancet-eye optical refraction louver bays conformed directly to the curved blown hull.
-
-    Zero boxy rectangles: sculpted tapered diamond-eye platinum bezel framing curved-width angled silver/pearl
-    optical diffraction slats over a recessed dark-prism trough with hairline cyan-aqua refraction slits.
-    """
-    plat_parts, pearl_parts, glass_parts, silver_parts, glint_parts = [], [], [], [], []
-    keepouts = []
-
-    # (tag, x_c, angle_port, half_len, half_w, depth, n_slats)
-    bay_specs = (
-        ('fwd_sh',  2.05, 0.56, 0.44, 0.145, 0.060, 5),
-        ('aft_fl', -2.54, 0.22, 0.45, 0.148, 0.062, 5),
-    )
-
-    for side in (1, -1):
-        surf = pod_surfs[side]
-        yc = side * yp
-        for _tag, x_c, a_port, hl, hw, depth, n_slats in bay_specs:
-            ang = a_port if side > 0 else (pi - a_port)
-            env = surf.pod_envelope(x_c, yc, ang, half_ang=0.06, half_x=0.08)
-            if env is None:
-                continue
-            p0, d_out, _, _, n_avg = env
-            n = (n_avg * 0.65 + d_out * 0.35).normalized()
-            u, v, n = _orthonormal_frame(n, (1.0, 0.0, 0.0))
-
-            def hull_d(du, dv):
-                q = p0 + u * du + v * dv
-                hit, _ = surf.ray(q + n * 1.4, -n, reach=2.8)
-                return (hit - p0).dot(n) if hit is not None else -0.02
-
-            # Marquise / lancet eye contour parameterized by angle a around perimeter!
-            # Pointed smoothly at fore/aft tips (cos(a) = +-1) and broad across the optical waist (sin(a) = +-1).
-            segs = 36
-
-            def eye_uv(a, scale_u=1.0, scale_v=1.0):
-                ca, sa = cos(a), sin(a)
-                # Pointed marquise: sin^1.25 pinches gracefully toward lancet tips while staying manifold.
-                du = hl * scale_u * ca
-                dv = hw * scale_v * math.copysign(abs(sa) ** 1.18, sa) * (0.20 + 0.80 * (1.0 - ca * ca) ** 0.25)
-                return du, dv
-
-            # Find highest cane inside the inner recess so the dark-prism trough sits cleanly proud of canes.
-            in_ds = [hull_d(0.0, 0.0)]
-            for i in range(16):
-                du, dv = eye_uv(tau * i / 16, 0.85, 0.85)
-                in_ds.append(hull_d(du, dv))
-            z0 = max(in_ds) + 0.008
-
-            def pt(du, dv, dz):
-                return tuple(p0 + u * du + v * dv + n * dz)
-
-            # 1. Conformal pointed marquise brushed-platinum outer bezel housing (vertex-by-vertex curved hull skirt!).
-            outer_rings = []
-            for i in range(segs):
-                a = tau * i / segs
-                du_out, dv_out = eye_uv(a, 1.24, 1.32)
-                sk = min(hull_d(du_out, dv_out) - 0.036, z0 - 0.022)
-                prof = (
-                    (1.24, 1.32, sk),
-                    (1.22, 1.28, z0 + depth * 0.24),
-                    (1.15, 1.20, z0 + depth * 0.64),
-                    (1.06, 1.10, z0 + depth * 0.98),
-                    (0.98, 1.02, z0 + depth * 1.04),
-                    (0.92, 0.94, z0 + depth * 0.86),
-                    (0.90, 0.90, z0 + depth * 0.14),
-                    (1.04, 1.08, sk),
-                )
-                ring_p = []
-                for su, sv, dz in prof:
-                    du, dv = eye_uv(a, su, sv)
-                    ring_p.append(pt(du, dv, dz))
-                outer_rings.append(ring_p)
-            plat_parts.append(_torus_loft(outer_rings))
-
-            # Crisp bright-silver inner lancet trim lip hugging the marquise rim!
-            lip_rings = []
-            for i in range(segs):
-                a = tau * i / segs
-                prof_s = (
-                    (1.02, 1.06, z0 + depth * 0.78),
-                    (1.00, 1.04, z0 + depth * 1.08),
-                    (0.95, 0.98, z0 + depth * 1.12),
-                    (0.92, 0.94, z0 + depth * 0.96),
-                    (0.94, 0.96, z0 + depth * 0.74),
-                )
-                lip_rings.append([pt(*eye_uv(a, su, sv), dz) for su, sv, dz in prof_s])
-            silver_parts.append(_torus_loft(lip_rings))
-
-            # 2. Recessed dark-prism marquise optical backing trough seated solidly inside the bezel!
-            trough_bot = [pt(*eye_uv(tau * i / segs, 0.93, 0.93), z0 + depth * 0.06) for i in range(segs)]
-            trough_top = [pt(*eye_uv(tau * i / segs, 0.90, 0.90), z0 + depth * 0.26) for i in range(segs)]
-            glass_parts.append(_loft([trough_bot, trough_top]))
-
-            # 3. Stepped angled optical diffraction baffles conforming smoothly to the marquise width + hairline cyan slits!
-            u_span = hl * 0.68
-            pitch = (2.0 * u_span) / max(1, n_slats)
-            for k in range(n_slats):
-                cu = -u_span + (k + 0.5) * pitch
-                # Local half-width of the marquise eye at station cu!
-                frac_u = min(0.92, abs(cu) / hl)
-                loc_hw = hw * 0.94 * max(0.28, (1.0 - frac_u * frac_u) ** 0.72)
-                # Subtle cyan-aqua refractive slit tucked deep behind each angled baffle.
-                slit_u0, slit_u1 = cu - pitch * 0.22, cu - pitch * 0.08
-                slit_v = loc_hw * 0.78
-                glint_parts.append(_loft([
-                    [pt(slit_u0, -slit_v, z0 + depth * 0.22), pt(slit_u1, -slit_v, z0 + depth * 0.22),
-                     pt(slit_u1,  slit_v, z0 + depth * 0.22), pt(slit_u0,  slit_v, z0 + depth * 0.22)],
-                    [pt(slit_u0, -slit_v, z0 + depth * 0.34), pt(slit_u1, -slit_v, z0 + depth * 0.34),
-                     pt(slit_u1,  slit_v, z0 + depth * 0.34), pt(slit_u0,  slit_v, z0 + depth * 0.34)],
-                ]))
-
-                # Angled faceted prism diffraction slat anchored cleanly into both curved bezel walls!
-                t_slat = pitch * 0.22
-                slat_st = []
-                for dv in (-loc_hw * 1.06, -loc_hw * 0.72, loc_hw * 0.72, loc_hw * 1.06):
-                    slat_st.append([
-                        pt(cu - t_slat * 1.05, dv, z0 + depth * 0.24),
-                        pt(cu + t_slat * 0.32, dv, z0 + depth * 0.88),
-                        pt(cu + t_slat * 0.88, dv, z0 + depth * 0.84),
-                        pt(cu - t_slat * 0.30, dv, z0 + depth * 0.22),
-                    ])
-                (pearl_parts if k % 2 == 0 else silver_parts).append(_loft(slat_st))
-
-            keepouts.append((p0, hl * 1.34 + 0.06))
-
-    _make_trim_obj(K, 'gw_trim_refract_platinum', *_join(plat_parts), 'gw_platinum', smooth=False, tag='refract')
-    _make_trim_obj(K, 'gw_trim_refract_pearl', *_join(pearl_parts), 'gw_pearl', smooth=False, tag='refract')
-    _make_trim_obj(K, 'gw_trim_refract_glass', *_join(glass_parts), 'gw_prism_dark', smooth=False, tag='refract')
-    _make_trim_obj(K, 'gw_trim_refract_silver', *_join(silver_parts), 'gw_silver', smooth=False, tag='refract')
-    _make_trim_obj(K, 'gw_trim_refract_glint', *_join(glint_parts), 'gw_optic_glint', smooth=False, emissive=True, tag='refract')
-    return keepouts
+    for sec, xc, dir_sw, plen, h_out in specs:
+        p_all, s_all = [], []
+        for side in (1, -1):
+            pp, sp = _build_tulip_calyx_crown(
+                pod_surfs[side], xc, side * yp, side, dir_sw,
+                petal_len=plen, petal_h=h_out, keepouts=keepouts
+            )
+            p_all.extend(pp)
+            s_all.extend(sp)
+        _make_trim_obj(K, f'gw_cuffs_{sec}_pearl', *_join(p_all), 'gw_pearl', smooth=True, tag='cuffs')
+        _make_trim_obj(K, f'gw_cuffs_{sec}_silver', *_join(s_all), 'gw_silver', smooth=True, tag='cuffs')
 
 
 # ---------------------------------------------------------------------------------------------------------- public entry
 def apply(K, *, yp=1.72, bridges=(-2.7, 2.2)):
-    """Fit the Glasswrights optical 3D trim suite onto the finished blown-glass hull in K.coll."""
+    """Fit the lore-integrated Glasswrights v2 blown-glass, leaded stained-glass, and rose-cut crystal 3D trim suite."""
     objs = K.coll.objects
     code = K.code
     port_ob = objs.get(f'{code}_port_pane_hull')
@@ -1404,19 +1083,19 @@ def apply(K, *, yp=1.72, bridges=(-2.7, 2.2)):
     aft_surf = _HullSurface([aft_ob])
     fwd_surf = _HullSurface([fwd_ob])
 
-    # Build localized optical assemblies first so spiral cane framing ribs part cleanly around every one!
-    keepouts = []
-    keepouts.extend(_build_lens_bezels(K, pod_surfs, fwd_surf, yp))
-    keepouts.extend(_build_tuning_forks(K, pod_surfs, yp))
-    keepouts.extend(_build_refraction_louvers(K, pod_surfs, yp))
-    _build_spine_collars(K, pod_surfs, aft_surf, fwd_surf, yp, bridges)
-    _build_dorsal_astrolabe_crest(K, aft_surf, bridges[0])
-    _build_framing_ribs(K, pod_surfs, yp, keepouts)
+    # Place deliberate symmetric focal rose-cut amethyst lenses first so ribbon edging & mullions flow around them.
+    keepouts = _build_focal_lenses(K, pod_surfs, fwd_surf, yp)
+    _build_ribbon_filigree(K, pod_surfs, yp, keepouts)
+    _build_stained_glass_mullions(K, pod_surfs, yp, keepouts)
+    _build_bridge_observatory_arch(K, aft_surf, fwd_surf, bridges)
+    _build_bow_stern_cuffs(K, pod_surfs, yp, keepouts)
 
     K.change(
-        'Sculpted optical-instrument 3D trim suite: cane-following brushed-platinum framing ribs, conformal recessed '
-        'dark-prism lens bezels with concentric calibration rings, 36-segment geometric prism spine collars, aft-bridge '
-        'dorsal optical astrolabe crest, crescent twin-prong tuning-fork sensor vanes, and marquise prism refraction louvers',
-        'Issue 2916 R2: Sunward-bar 3D trim craftsmanship in 100% Glasswrights optical/crystalline precision.',
+        'Lore-integrated Glasswrights 3D trim (v2): continuous burnished-silver cane-edge leading and blown-pearl '
+        'cusp clasps, smooth Art-Nouveau leaded cathedral stained-glass mullion tracery inside open mosaic coves, '
+        'rose-cut faceted amethyst crystal lenses in flowing pearl-and-silver petal calyxes at symmetric focal '
+        'convergences, soaring blown-pearl cathedral bridge observatory arch over a hero amethyst rose-cut prism '
+        'with seafoam stored-light accents, and cane-aligned tulip-calyx bow/stern filigree crowns',
+        'Issue 2916 R2 v2: 100% Glasswrights blown glass, stained-glass leading, and cut crystal (README.md, R192, R196, R337).',
     )
     return [o for o in K.coll.objects if o.get('gw_trim')]
