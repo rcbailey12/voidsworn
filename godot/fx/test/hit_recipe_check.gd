@@ -579,9 +579,8 @@ func _class_ladder() -> void:
 		_check(is_equal_approx(single, float(WEAP.TARGET_K[band])), id + " standalone hit takes the target band")
 		if band == "capital" or cls == "Cruiser":
 			DEATH._core_flash(fx, at, length * 0.16, 70.0, Color.WHITE, null, Vector3.ZERO, fx.ship(id))
-			var key := "fbs|" + band
-			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == key and n.global_position == at),
-				id + " death core selects the " + band + " atlas")
+			_check(fx.get_children().any(func(n): return str(n.get_meta("death_vfx_asset", "")) == "death_sunward_core" and str(n.get_meta("death_core_tier", "")) == band and n.global_position == at),
+				id + " death core selects Stage 2 death_sunward_core at the " + band + " tier")
 		if id == "Cruiser":
 			DEATH._core_gas_veil(fx, fx.ship(id), weakref(fx.ship(id).root), Vector3.ZERO, Vector3.ZERO)
 			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == "shared_gas" and n.global_position == at),

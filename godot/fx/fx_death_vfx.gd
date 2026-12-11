@@ -1,0 +1,368 @@
+extends RefCounted
+# Issue 3562 Stage 2: canonical RTX 5080 Cycles OPTIX death VFX flipbook registry,
+# lazy texture cache, warmup, and single-owner emitters for all six factions and stations.
+
+const DIR := "res://fx/atlases/death_vfx/"
+const MANIFEST_PATH := "res://fx/atlases/death_vfx/bake_manifest.json"
+const FLOW_RANGE_UV := 0.125
+
+const ASSETS := {
+	"death_sunward_core": {
+		"faction": "voidsworn",
+		"channels": ["color", "flow", "thickness"],
+		"has_normal": false,
+		"organic": false,
+		"directional": false,
+		"life": 0.66,
+		"heat_hold": 0.20,
+		"power": 1.45,
+		"calm_power": 0.68,
+		"alpha_gain": 1.0,
+		"peak_frame": 7,
+		"hero_frame": 5,
+	},
+	"death_hullbreaker_core": {
+		"faction": "corsair",
+		"channels": ["color", "flow", "thickness"],
+		"has_normal": false,
+		"organic": false,
+		"directional": false,
+		"life": 0.66,
+		"heat_hold": 0.20,
+		"power": 1.40,
+		"calm_power": 0.68,
+		"alpha_gain": 1.0,
+		"peak_frame": 9,
+		"hero_frame": 5,
+	},
+	"death_eclipse_void": {
+		"faction": "deathless",
+		"channels": ["color", "flow", "thickness", "normal"],
+		"has_normal": true,
+		"organic": false,
+		"directional": false,
+		"life": 0.68,
+		"heat_hold": 0.20,
+		"power": 1.32,
+		"calm_power": 0.72,
+		"alpha_gain": 1.0,
+		"peak_frame": 15,
+		"hero_frame": 9,
+	},
+	"death_glasswright_shatter": {
+		"faction": "ithar",
+		"channels": ["color", "flow", "thickness", "normal"],
+		"has_normal": true,
+		"organic": false,
+		"directional": false,
+		"life": 0.68,
+		"heat_hold": 0.20,
+		"power": 1.32,
+		"calm_power": 0.72,
+		"alpha_gain": 1.0,
+		"peak_frame": 15,
+		"hero_frame": 5,
+	},
+	"death_chorus_rupture": {
+		"faction": "chorus",
+		"channels": ["color", "flow", "thickness", "normal"],
+		"has_normal": true,
+		"organic": true,
+		"directional": false,
+		"life": 0.90,
+		"heat_hold": 0.24,
+		"power": 1.0,
+		"calm_power": 0.88,
+		"alpha_gain": 1.0,
+		"peak_frame": 4,
+		"hero_frame": 5,
+	},
+	"death_chorus_ichor": {
+		"faction": "chorus",
+		"channels": ["color", "flow", "thickness", "normal"],
+		"has_normal": true,
+		"organic": true,
+		"directional": true,
+		"life": 0.84,
+		"heat_hold": 0.20,
+		"power": 1.0,
+		"calm_power": 0.88,
+		"alpha_gain": 1.0,
+		"peak_frame": 11,
+		"hero_frame": 5,
+	},
+	"death_meridian_arc_blast": {
+		"faction": "hegemony",
+		"channels": ["color", "flow", "thickness"],
+		"has_normal": false,
+		"organic": false,
+		"directional": false,
+		"life": 0.66,
+		"heat_hold": 0.18,
+		"power": 1.48,
+		"calm_power": 0.70,
+		"alpha_gain": 1.0,
+		"peak_frame": 11,
+		"hero_frame": 5,
+	},
+}
+
+
+static func asset_names() -> PackedStringArray:
+	var out := PackedStringArray()
+	for name_key in ASSETS.keys():
+		out.append(str(name_key))
+	return out
+
+
+static func has_asset(name: String) -> bool:
+	return ASSETS.has(name)
+
+
+static func spec(name: String) -> Dictionary:
+	return ASSETS.get(name, {}) as Dictionary
+
+
+static func asset_for_faction(faction: String, station := false, slot := "core") -> String:
+	if station:
+		return "death_hullbreaker_core" if faction == "corsair" else "death_sunward_core"
+	if faction == "chorus":
+		return "death_chorus_ichor" if slot == "ichor" else "death_chorus_rupture"
+	match faction:
+		"voidsworn":
+			return "death_sunward_core"
+		"corsair":
+			return "death_hullbreaker_core"
+		"deathless":
+			return "death_eclipse_void"
+		"ithar":
+			return "death_glasswright_shatter"
+		"hegemony":
+			return "death_meridian_arc_blast"
+	return "death_sunward_core"
+
+
+static func tex_path(asset: String, channel: String) -> String:
+	return DIR + asset + "/" + asset + "_" + channel + ".png"
+
+
+static func load_tex(fx, path: String) -> Texture2D:
+	if fx == null or not ("dstate" in fx):
+		return ResourceLoader.load(path) as Texture2D
+	var cache: Dictionary = fx.dstate.get("death_vfx_atlases", {})
+	if not cache.has(path):
+		cache[path] = load(path)
+		fx.dstate["death_vfx_atlases"] = cache
+	return cache[path] as Texture2D
+
+
+static func bind_asset(fx, m: ShaderMaterial, asset: String) -> bool:
+	if m == null or not ASSETS.has(asset):
+		return false
+	var row: Dictionary = ASSETS[asset]
+	var col_tex := load_tex(fx, tex_path(asset, "color"))
+	var flow_tex := load_tex(fx, tex_path(asset, "flow"))
+	var thick_tex := load_tex(fx, tex_path(asset, "thickness"))
+	if col_tex == null or flow_tex == null or thick_tex == null:
+		return false
+	m.set_shader_parameter("atlas", col_tex)
+	m.set_shader_parameter("motion", flow_tex)
+	m.set_shader_parameter("thickness", thick_tex)
+	var use_norm := bool(row.get("has_normal", false))
+	if use_norm:
+		var norm_tex := load_tex(fx, tex_path(asset, "normal"))
+		if norm_tex != null:
+			m.set_shader_parameter("normal_map", norm_tex)
+			m.set_shader_parameter("use_normal_map", true)
+		else:
+			m.set_shader_parameter("use_normal_map", false)
+	else:
+		m.set_shader_parameter("use_normal_map", false)
+	m.set_shader_parameter("baked_palette", true)
+	m.set_shader_parameter("organic_mode", 1.0 if bool(row.get("organic", false)) else 0.0)
+	m.set_shader_parameter("flow_range_uv", FLOW_RANGE_UV)
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
+	m.set_shader_parameter("frame_range", Vector2(0.0, 15.0))
+	m.set_shader_parameter("atlas_grade", Vector2(1.0, float(row.get("alpha_gain", 1.0))))
+	m.set_shader_parameter("oriented_axis", false)
+	m.set_shader_parameter("card_axis", Vector3.RIGHT)
+	return true
+
+
+static func warm_mats(fx) -> Array:
+	for asset_key in ASSETS.keys():
+		var asset := str(asset_key)
+		var row: Dictionary = ASSETS[asset]
+		var channels: Array = row.get("channels", [])
+		for ch_v in channels:
+			load_tex(fx, tex_path(asset, str(ch_v)))
+	var core_mod = load("res://fx/layers/core.gd")
+	var m: ShaderMaterial = core_mod._material(fx, "death_sunward_core")
+	m.set_shader_parameter("born", fx.now)
+	m.set_shader_parameter("intensity", 0.01)
+	return [m]
+
+
+static func _seed(p: Vector3) -> float:
+	return fposmod(p.dot(Vector3(0.1731, 0.3713, 0.2271)) * 7.13, 1.0)
+
+
+static func _retire_anchored(ref: WeakRef) -> void:
+	var node = ref.get_ref()
+	if is_instance_valid(node):
+		if node is Node3D:
+			(node as Node3D).visible = false
+		node.queue_free()
+
+
+static func _spawn_card(fx, src, asset: String, p: Vector3, at: float, life: float, world: float, floor_px: float,
+		node_name: String, soft: bool, power: float, frame, velocity: Vector3, anchor: Node3D,
+		pic_kind: String, role: String, directional := false, axis := Vector3.RIGHT,
+		seam_index := -1, max_extent := 0.0) -> MeshInstance3D:
+	if not p.is_finite() or world <= 0.0 or not ASSETS.has(asset):
+		return null
+	var core_mod = load("res://fx/layers/core.gd")
+	var mi: MeshInstance3D
+	if is_instance_valid(anchor) and anchor.is_inside_tree():
+		mi = MeshInstance3D.new()
+		mi.name = node_name
+		mi.mesh = fx.pictures().quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = core_mod._material(fx, asset)
+		anchor.add_child(mi)
+		fx.later(at + life + 0.1, _retire_anchored.bind(weakref(mi)))
+	else:
+		mi = fx.picture("death_vfx", func() -> ShaderMaterial: return core_mod._material(fx, asset), node_name)
+		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+	mi.set_meta("fx_picture_kind", pic_kind)
+	mi.set_meta("core_atlas_kind", asset)
+	mi.set_meta("death_vfx_asset", asset)
+	mi.set_meta("death_vfx_stage", 2)
+	mi.set_meta("death_vfx_role", role)
+	if seam_index >= 0:
+		mi.set_meta("death_vfx_seam_index", seam_index)
+		mi.set_meta("death_vfx_seam_anchored", true)
+	mi.set_meta("gas_root", p)
+	if frame is Transform3D:
+		mi.set_meta("spawn_frame", frame)
+	mi.extra_cull_margin = 100.0
+	var m := mi.material_override as ShaderMaterial
+	if m == null or not bind_asset(fx, m, asset):
+		return null
+	var row: Dictionary = ASSETS[asset]
+	var effective_soft := soft or bool(fx.reduce_flashing)
+	var calm_pow := float(row.get("calm_power", 0.70))
+	var active_pow := power if not effective_soft else minf(power, calm_pow)
+	m.set_shader_parameter("born", at)
+	m.set_shader_parameter("lifetime", life)
+	m.set_shader_parameter("heat_hold", minf(float(row.get("heat_hold", 0.20)), life * 0.36))
+	m.set_shader_parameter("extent", world)
+	m.set_shader_parameter("min_pixels", floor_px)
+	m.set_shader_parameter("max_extent", max_extent)
+	m.set_shader_parameter("intensity", active_pow)
+	m.set_shader_parameter("calm_intensity", calm_pow)
+	m.set_shader_parameter("soft_flash", 1.0 if effective_soft else 0.0)
+	m.set_shader_parameter("seed", 0.0 if directional else _seed(p))
+	m.set_shader_parameter("velocity", velocity)
+	m.set_shader_parameter("oriented_axis", directional)
+	if directional:
+		var dir := axis.normalized() if axis.length_squared() > 1e-6 else Vector3.RIGHT
+		m.set_shader_parameter("card_axis", dir)
+	mi.global_position = p
+	if is_instance_valid(src):
+		fx.record_spawn(src, p, false, frame)
+	return mi
+
+
+static func emit_chorus_rupture(fx, src, p: Vector3, n: Vector3, at: float, extent: float,
+		life := 0.90, velocity := Vector3.ZERO, anchor: Node3D = null, frame = null) -> MeshInstance3D:
+	var low: bool = String(fx.quality) == "low"
+	var size := extent * (0.82 if low else 1.0)
+	var dur := life * (0.85 if low else 1.0)
+	var mi := _spawn_card(fx, src, "death_chorus_rupture", p, at, dur, size, 0.0,
+		"fx_death_chorus_rupture", bool(fx.reduce_flashing), 3.8, frame, velocity, anchor,
+		"death_vfx_rupture", "chorus_rupture", false, n)
+	if mi != null:
+		mi.set_meta("rupture_vfx_slot", "tissue_tear")
+	return mi
+
+
+static func emit_chorus_ichor(fx, src, p: Vector3, aim: Vector3, at: float, reach: float,
+		life := 0.84, velocity := Vector3.ZERO, anchor: Node3D = null, frame = null,
+		vent_index := 0) -> MeshInstance3D:
+	var low: bool = String(fx.quality) == "low"
+	var size := reach * (0.82 if low else 1.0)
+	var dur := life * (0.85 if low else 1.0)
+	var mi := _spawn_card(fx, src, "death_chorus_ichor", p, at, dur, size, 0.0,
+		"fx_death_chorus_ichor_%d" % vent_index, bool(fx.reduce_flashing), 3.8, frame, velocity, anchor,
+		"death_vfx_ichor", "chorus_ichor_vent", true, aim)
+	if mi != null:
+		mi.set_meta("rupture_vfx_slot", "ichor_jet")
+		mi.set_meta("death_vfx_vent_index", vent_index)
+	return mi
+
+
+static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
+		beat: float, soft: bool, frame = null, anchor: Node3D = null, role := "seam_blast",
+		seam_index := 0, duration := 0.62) -> MeshInstance3D:
+	var core_mod = load("res://fx/layers/core.gd")
+	var death_mod = load("res://fx/fx_death.gd")
+	var low: bool = String(fx.quality) == "low"
+	var b := clampf(beat, 0.22, 1.15)
+	var px: float = float(core_mod.death_pixels(tier)) * b * (0.82 if low else 1.0)
+	var world: float = px * float(death_mod.STAGING_UNITS_PER_PIXEL)
+	var cap := 0.0
+	if is_instance_valid(src) and src.hull != null:
+		cap = float(src.hull.L) * float(core_mod.DEATH_BODY_MAX_L) * clampf(b, 0.25, 1.0)
+		world = minf(world, cap)
+	var vel := Vector3.ZERO
+	if is_instance_valid(src) and not is_instance_valid(anchor):
+		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
+		if dv is Vector3:
+			vel = dv * 0.5
+	var effective_soft := soft or bool(fx.reduce_flashing)
+	var power := 0.95 if effective_soft else 3.8
+	var mi := _spawn_card(fx, src, "death_sunward_core", p, at, minf(duration, 0.68), world, px,
+		"fx_death_sunward_seam_%d" % maxi(seam_index, 0), effective_soft, power, frame, vel, anchor,
+		"core", role, false, n, maxi(seam_index, 0), cap)
+	if mi != null:
+		mi.set_meta("death_core_tier", tier)
+		mi.set_meta("death_core_beat", beat)
+		var m := mi.material_override as ShaderMaterial
+		if m != null:
+			var tint: Color = load("res://fx/faction_look.gd").core("voidsworn")
+			m.set_shader_parameter("mode", float(core_mod.FLAME))
+			m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
+	return mi
+
+
+static func emit_meridian_blast(fx, src, p: Vector3, along: Vector3, at: float, extent: float,
+		floor_px: float, power: float, soft: bool, frame = null, beat := 1.0,
+		anchor: Node3D = null, role := "meridian_split", duration := 0.66) -> MeshInstance3D:
+	var core_mod = load("res://fx/layers/core.gd")
+	var low: bool = String(fx.quality) == "low"
+	var size := extent * (0.84 if low else 1.0)
+	var cap := 0.0
+	if is_instance_valid(src) and src.hull != null:
+		cap = float(src.hull.L) * 0.58 * clampf(beat, 0.25, 1.0)
+		size = minf(size, cap)
+	var vel := Vector3.ZERO
+	if is_instance_valid(src) and not is_instance_valid(anchor):
+		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
+		if dv is Vector3:
+			vel = dv * 0.5
+	var effective_soft := soft or bool(fx.reduce_flashing)
+	var active_pow := (0.95 if effective_soft else maxf(power, 3.8))
+	var mi := _spawn_card(fx, src, "death_meridian_arc_blast", p, at, minf(duration, 0.68), size,
+		floor_px * (0.84 if low else 1.0), "fx_death_meridian_arc_blast", effective_soft, active_pow,
+		frame, vel, anchor, "core", role, false, along, -1, cap)
+	if mi != null:
+		mi.set_meta("death_core_tier", str(src.death_tier) if is_instance_valid(src) else "cruiser")
+		mi.set_meta("death_core_beat", beat)
+		mi.set_meta("meridian_layer", "arc_blast")
+		var m := mi.material_override as ShaderMaterial
+		if m != null:
+			var tint: Color = load("res://fx/faction_look.gd").core("hegemony")
+			m.set_shader_parameter("mode", float(core_mod.GUTTER))
+			m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
+	return mi

@@ -1,0 +1,479 @@
+extends SceneTree
+# Issue 3562 Stage 2 wiring regression check.
+# Verifies:
+# 1. All 7 RTX 5080 2048x2048 atlases exist, load cleanly via ResourceLoader, have valid RULEBOOK 3.14 .import sidecars
+#    (BPTC + mipmaps for color; lossless + no mipmaps for flow/thickness/normal), and match bake_manifest.json SHA-256s.
+# 2. Every faction (voidsworn, corsair, deathless, ithar, chorus, hegemony) + both station fall styles trigger their
+#    exact Stage 2 RTX 5080 flipbook(s) during a live headless death sequence with ZERO duplicate legacy stub draws,
+#    ZERO script/engine errors, and ZERO leaked nodes/orphans after teardown.
+# 3. Sunward multi-seam breakup anchors death_sunward_core break blasts to EVERY active break seam (not seam 0 only,
+#    including late snap seams) and spawns seam-anchored crisp secondaries with ZERO off-seam hazy smoke/vapour.
+# 4. fx.quality == "low" and fx.reduce_flashing == true paths pass cleanly across all factions.
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const CORE := preload("res://fx/layers/core.gd")
+const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
+
+const EXPECTED_ASSETS := [
+	"death_sunward_core",
+	"death_hullbreaker_core",
+	"death_eclipse_void",
+	"death_glasswright_shatter",
+	"death_chorus_rupture",
+	"death_chorus_ichor",
+	"death_meridian_arc_blast",
+]
+
+class EngineErrorSink extends Logger:
+	var errors: Array[String] = []
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_WARNING:
+			return
+		errors.append("%s:%d %s: %s (%s)" % [file, line, function, rationale, code])
+
+var failures := 0
+var sink := EngineErrorSink.new()
+
+
+func _init() -> void:
+	GUARD.arm(self, "death_vfx_3562_wiring_check", 120)
+	OS.add_logger(sink)
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _check(ok: bool, msg: String) -> void:
+	print(("  ok   " if ok else "  FAIL ") + msg)
+	if not ok:
+		failures += 1
+		push_error("DEATH_VFX_3562: " + msg)
+
+
+func _verify_manifest_and_atlases() -> void:
+	_check(FileAccess.file_exists(DEATH_VFX.MANIFEST_PATH), "bake_manifest.json exists")
+	var raw := FileAccess.get_file_as_string(DEATH_VFX.MANIFEST_PATH)
+	var parsed: Variant = JSON.parse_string(raw)
+	_check(parsed is Dictionary, "bake_manifest.json parses as Dictionary")
+	if not (parsed is Dictionary):
+		return
+	var doc: Dictionary = parsed
+	_check(str(doc.get("mode", "")) == "rtx-5080-cycles"
+		and str(doc.get("render_backend", "")) == "OPTIX"
+		and "NVIDIA GeForce RTX 5080" in (doc.get("device", []) as Array),
+		"bake_manifest.json records RTX 5080 Cycles OPTIX provenance")
+	_check(int(doc.get("grid", 0)) == 4 and int(doc.get("frames", 0)) == 16
+		and int(doc.get("tile", 0)) == 512 and int(doc.get("atlas_size", 0)) == 2048,
+		"bake_manifest.json records 4x4 16-frame 512px tile 2048px atlas grid")
+
+	var assets: Dictionary = doc.get("assets", {}) as Dictionary
+	_check(assets.size() == 7, "bake_manifest.json lists all 7 Stage 1 assets (%d)" % assets.size())
+
+	for asset_name in EXPECTED_ASSETS:
+		_check(assets.has(asset_name), "manifest contains " + asset_name)
+		if not assets.has(asset_name):
+			continue
+		var entry: Dictionary = assets[asset_name] as Dictionary
+		_check(int(entry.get("border_max_alpha", -1)) == 0 and int(entry.get("nonempty_frames", 0)) == 16
+			and float(entry.get("peak_bbox_fill", 0.0)) > 0.5,
+			"%s passes manifest framing/border metadata (bbox=%.4f, borderA=%d)" % [
+				asset_name, float(entry.get("peak_bbox_fill", 0.0)), int(entry.get("border_max_alpha", -1))])
+		var channels: Array = entry.get("channels", []) as Array
+		var files: Dictionary = entry.get("files", {}) as Dictionary
+		for ch_v in channels:
+			var ch := str(ch_v)
+			var png_path := DEATH_VFX.tex_path(asset_name, ch)
+			var imp_path := png_path + ".import"
+			_check(FileAccess.file_exists(png_path), "%s exists" % png_path)
+			_check(FileAccess.file_exists(imp_path), "%s sidecar exists" % imp_path)
+			if FileAccess.file_exists(png_path):
+				var sha := FileAccess.get_sha256(png_path)
+				var fmeta: Dictionary = files.get(ch, {}) as Dictionary
+				_check(sha == str(fmeta.get("sha256", "")),
+					"%s SHA-256 matches bake_manifest.json" % png_path.get_file())
+			if FileAccess.file_exists(imp_path):
+				var imp_txt := FileAccess.get_file_as_string(imp_path)
+				var has_uid := imp_txt.contains("uid=\"uid://")
+				if ch == "color":
+					_check(has_uid and imp_txt.contains("compress/mode=2") and imp_txt.contains("mipmaps/generate=true"),
+						"%s .import uses BPTC + mipmaps + valid UID" % png_path.get_file())
+				else:
+					_check(has_uid and imp_txt.contains("compress/mode=0") and imp_txt.contains("mipmaps/generate=false"),
+						"%s .import uses lossless + no mipmaps + valid UID" % png_path.get_file())
+			var tex := ResourceLoader.load(png_path) as Texture2D
+			_check(tex != null and tex.get_width() == 2048 and tex.get_height() == 2048,
+				"%s loads via ResourceLoader as 2048x2048 Texture2D" % png_path.get_file())
+
+
+func _make_ship(fx: FX, world: Node3D, id: String, faction: String, seams: Array = [-4.0, 4.0]):
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(20.0, 3.0, 5.0)
+	box.subdivide_width = 39
+	box.subdivide_height = 3
+	box.subdivide_depth = 7
+	mi.mesh = box
+	mi.set_surface_override_material(0, StandardMaterial3D.new())
+	holder.add_child(mi)
+	if not seams.is_empty():
+		var seam_dicts: Array = []
+		for sx in seams:
+			seam_dicts.append({"p": [float(sx), 0.0, 0.0], "n": [1.0, 0.0, 0.0]})
+		holder.set_meta("voidsworn_destruct", {
+			"version": 1,
+			"seams": seam_dicts,
+			"interior_materials": [],
+			"machines": [],
+		})
+	fx.add_ship(id, holder, {"faction": faction, "cls": "Cruiser", "size": 1.0, "meshes": [mi]})
+	return fx.ship(id)
+
+
+func _wait_cut(fx: FX, s) -> void:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		var job_v: Variant = s.get_meta("cut_job", {})
+		if job_v is Dictionary and bool((job_v as Dictionary).get("built", false)):
+			break
+
+
+func _collect_nodes(node: Node, out: Array[MeshInstance3D]) -> void:
+	if not is_instance_valid(node) or node.is_queued_for_deletion():
+		return
+	if node is MeshInstance3D:
+		out.append(node as MeshInstance3D)
+	for child in node.get_children():
+		_collect_nodes(child, out)
+
+
+func _run_faction_death(faction: String, quality := "high", reduce_flashing := false,
+		breakup_force := "", seams: Array = [-4.0, 4.0], sim_seconds := 4.0) -> Dictionary:
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0.0, 60.0, 60.0)
+	cam.look_at(Vector3.ZERO, Vector3.UP)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": quality, "camera": cam, "shake": 0.0, "reduce_flashing": reduce_flashing})
+	fx.dstate["physics_on"] = quality != "low"
+
+	var s = _make_ship(fx, world, "ship_" + faction, faction, seams)
+	if not breakup_force.is_empty():
+		s.set_meta("breakup_force", breakup_force)
+	fx.anchor_wreck(s.id, Vector3.ZERO, 12.0)
+	await _wait_cut(fx, s)
+
+	var cut_job: Dictionary = s.get_meta("cut_job", {}) as Dictionary
+	var plan: Dictionary = cut_job.get("plan", {}) as Dictionary
+	var hull_L := float(s.hull.L)
+
+	fx.death(s.id, "blast")
+	var split_time := -1.0
+
+	var seen_ids := {}
+	var vfx_assets := {}
+	var legacy_draws: Array[String] = []
+	var sunward_break_seams := {}
+	var sunward_secondary_seams := {}
+	var sunward_off_seam_count := 0
+	var sunward_hazy_secondaries := 0
+	var sunward_secondary_count := 0
+	var chorus_vents := {}
+	var chorus_gas_count := 0
+	var calm_violations := 0
+	var atlas_binding_errors: Array[String] = []
+
+	var steps := int(sim_seconds * 60.0)
+	for _f in steps:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		if split_time < 0.0 and not (fx.dstate.get("wrecks", []) as Array).is_empty():
+			split_time = fx.now
+		var all_meshes: Array[MeshInstance3D] = []
+		_collect_nodes(fx, all_meshes)
+		var wrecks: Array = fx.dstate.get("wrecks", []) as Array
+		var wreck_nodes: Array = wrecks[0].get("nodes", []) as Array if not wrecks.is_empty() else []
+
+		for mi in all_meshes:
+			if not mi.visible:
+				continue
+			var key := "%d|%d" % [mi.get_instance_id(), int(mi.get_meta("pic_gen", 0))]
+			if seen_ids.has(key):
+				continue
+			var mat := mi.material_override as ShaderMaterial
+			var vfx_asset := str(mi.get_meta("death_vfx_asset", ""))
+			var pilot_kind := str(mi.get_meta("pilot_kind", ""))
+			var pic_kind := str(mi.get_meta("fx_picture_kind", ""))
+			var rupture_asset := str(mi.get_meta("rupture_asset", ""))
+
+			# Track Stage 2 RTX 5080 death_vfx draws.
+			if not vfx_asset.is_empty():
+				seen_ids[key] = true
+				vfx_assets[vfx_asset] = int(vfx_assets.get(vfx_asset, 0)) + 1
+				if mat == null or not CORE.is_core_mat(mat) or not bool(mat.get_shader_parameter("baked_palette")):
+					atlas_binding_errors.append(vfx_asset + " missing baked_palette CORE_FLIPBOOK material")
+				else:
+					var atex := mat.get_shader_parameter("atlas") as Texture2D
+					var mtex := mat.get_shader_parameter("motion") as Texture2D
+					var ttex := mat.get_shader_parameter("thickness") as Texture2D
+					var expected_dir := DEATH_VFX.DIR + vfx_asset + "/"
+					if atex == null or mtex == null or ttex == null \
+							or not atex.resource_path.begins_with(expected_dir) \
+							or atex.get_width() != 2048 or atex.get_height() != 2048:
+						atlas_binding_errors.append(vfx_asset + " missing 2048x2048 color/flow/thickness bindings")
+					var spec: Dictionary = DEATH_VFX.spec(vfx_asset)
+					if bool(spec.get("has_normal", false)):
+						var ntex := mat.get_shader_parameter("normal_map") as Texture2D
+						if not bool(mat.get_shader_parameter("use_normal_map")) or ntex == null \
+								or not ntex.resource_path.begins_with(expected_dir):
+							atlas_binding_errors.append(vfx_asset + " missing normal_map binding")
+					if bool(spec.get("organic", false)):
+						if float(mat.get_shader_parameter("organic_mode")) < 0.5:
+							atlas_binding_errors.append(vfx_asset + " missing organic_mode preservation")
+					if reduce_flashing:
+						var sf := float(mat.get_shader_parameter("soft_flash"))
+						var inten := float(mat.get_shader_parameter("intensity"))
+						var calm_i := float(mat.get_shader_parameter("calm_intensity"))
+						if sf < 0.5 or (calm_i > 0.0 and inten > calm_i + 0.05):
+							calm_violations += 1
+
+				if faction == "chorus" and vfx_asset == "death_chorus_ichor":
+					chorus_vents[int(mi.get_meta("death_vfx_vent_index", -1))] = true
+
+				if faction == "voidsworn":
+					var role := str(mi.get_meta("death_vfx_role", ""))
+					var sidx := int(mi.get_meta("death_vfx_seam_index", -1))
+					if role in ["seam_break_blast", "seam_snap_blast"]:
+						sunward_break_seams[sidx] = true
+						var parent_nd := mi.get_parent() as Node3D
+						if parent_nd != null and parent_nd in wreck_nodes and sidx >= 0 and not plan.is_empty():
+							var brs: Array = plan.get("breaks", []) as Array
+							if sidx < brs.size():
+								var piece_cen := Vector3.ZERO
+								var cv: Variant = parent_nd.get_meta("piece_cen", Vector3.ZERO)
+								if cv is Vector3: piece_cen = cv
+								var ship_p: Vector3 = parent_nd.to_local(mi.global_position) + piece_cen
+								var dist_seam := absf(DEATH._break_f(brs[sidx], ship_p))
+								if dist_seam > hull_L * 0.055:
+									sunward_off_seam_count += 1
+					elif role == "seam_secondary":
+						sunward_secondary_count += 1
+						sunward_secondary_seams[sidx] = true
+						var parent_nd := mi.get_parent() as Node3D
+						var anchored_ok := parent_nd != null and parent_nd in wreck_nodes
+						if not anchored_ok:
+							sunward_off_seam_count += 1
+						elif sidx >= 0 and not plan.is_empty():
+							var brs: Array = plan.get("breaks", []) as Array
+							if sidx < brs.size():
+								var piece_cen := Vector3.ZERO
+								var cv: Variant = parent_nd.get_meta("piece_cen", Vector3.ZERO)
+								if cv is Vector3: piece_cen = cv
+								var ship_p: Vector3 = parent_nd.to_local(mi.global_position) + piece_cen
+								var dist_seam := absf(DEATH._break_f(brs[sidx], ship_p))
+								if dist_seam > hull_L * 0.055:
+									sunward_off_seam_count += 1
+				continue
+
+			# Detect forbidden duplicate legacy stub draws.
+			if faction == "voidsworn":
+				if pilot_kind in ["lw_core_sunward_heavy_hit", "lw_flash_sunward_heavy_hit", "lw_smoke_sunward_heavy_hit"]:
+					seen_ids[key] = true
+					legacy_draws.append("voidsworn:" + pilot_kind)
+				if split_time >= 0.0 and fx.now > split_time + 0.65 and pic_kind == "gas":
+					seen_ids[key] = true
+					sunward_hazy_secondaries += 1
+			elif faction == "corsair":
+				if mat != null and CORE.is_core_mat(mat):
+					var atex := mat.get_shader_parameter("atlas") as Texture2D
+					if atex != null and atex.resource_path.contains("cores/core_hullbreaker"):
+						seen_ids[key] = true
+						legacy_draws.append("corsair:cores/core_hullbreaker")
+			elif faction == "deathless":
+				if mat != null and CORE.is_core_mat(mat):
+					var atex := mat.get_shader_parameter("atlas") as Texture2D
+					if atex != null and atex.resource_path.contains("cores/core_eclipse"):
+						seen_ids[key] = true
+						legacy_draws.append("deathless:cores/core_eclipse")
+			elif faction == "ithar":
+				if pilot_kind in ["lw_core_glasswright_death", "lw_flash_glasswright_death"]:
+					seen_ids[key] = true
+					legacy_draws.append("ithar:" + pilot_kind)
+				elif mat != null and CORE.is_core_mat(mat):
+					var atex := mat.get_shader_parameter("atlas") as Texture2D
+					if atex != null and atex.resource_path.contains("lw_core_glasswright_death"):
+						seen_ids[key] = true
+						legacy_draws.append("ithar:core_glasswright_legacy")
+			elif faction == "chorus":
+				if rupture_asset in ["tissue_tear", "ichor_jet"]:
+					seen_ids[key] = true
+					legacy_draws.append("chorus:" + rupture_asset)
+				if pic_kind == "gas":
+					seen_ids[key] = true
+					chorus_gas_count += 1
+			elif faction == "hegemony":
+				if pilot_kind in ["lw_flash_meridian_death", "lw_pop_meridian_death", "lw_smoke_meridian_death"]:
+					seen_ids[key] = true
+					legacy_draws.append("hegemony:" + pilot_kind)
+				elif pilot_kind == "lw_arc_meridian_death" and split_time >= 0.0 and fx.now < split_time + 0.45:
+					seen_ids[key] = true
+					legacy_draws.append("hegemony:split_window_hairline_arc")
+				elif mat != null and CORE.is_core_mat(mat):
+					var atex := mat.get_shader_parameter("atlas") as Texture2D
+					if atex != null and atex.resource_path.contains("death/") and atex.resource_path.contains("/cool_"):
+						seen_ids[key] = true
+						legacy_draws.append("hegemony:legacy_cool_gutter")
+
+	fx.release()
+	world.queue_free()
+	await process_frame
+	await process_frame
+
+	return {
+		"vfx_assets": vfx_assets,
+		"legacy_draws": legacy_draws,
+		"sunward_break_seams": sunward_break_seams,
+		"sunward_secondary_seams": sunward_secondary_seams,
+		"sunward_off_seam_count": sunward_off_seam_count,
+		"sunward_hazy_secondaries": sunward_hazy_secondaries,
+		"sunward_secondary_count": sunward_secondary_count,
+		"chorus_vents": chorus_vents,
+		"chorus_gas_count": chorus_gas_count,
+		"calm_violations": calm_violations,
+		"atlas_binding_errors": atlas_binding_errors,
+	}
+
+
+func _verify_stations() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "shake": 0.0})
+
+	for row in [["voidsworn", "death_sunward_core"], ["corsair", "death_hullbreaker_core"]]:
+		var fac: String = row[0]
+		var want: String = row[1]
+		var station := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(24.0, 10.0, 24.0)
+		var geo := ArrayMesh.new()
+		geo.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+		geo.surface_set_material(0, StandardMaterial3D.new())
+		station.mesh = geo
+		world.add_child(station)
+		fx.station_fall(station, fac)
+		fx.step(0.05)
+		await process_frame
+		var found := false
+		for child in fx.get_children():
+			if child is MeshInstance3D and str(child.get_meta("death_vfx_asset", "")) == want:
+				found = true
+				break
+		_check(found, "station_fall %s triggers canonical %s" % [fac, want])
+		for _k in 40:
+			fx.step(1.0 / 30.0)
+		station.queue_free()
+		await process_frame
+
+	fx.release()
+	world.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _run() -> void:
+	print("=== Death VFX 3562 Stage 2 Wiring Check ===")
+	_verify_manifest_and_atlases()
+
+	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	# 1. All 6 factions under default high quality.
+	var expected_by_faction := {
+		"voidsworn": ["death_sunward_core"],
+		"corsair": ["death_hullbreaker_core"],
+		"deathless": ["death_eclipse_void"],
+		"ithar": ["death_glasswright_shatter"],
+		"chorus": ["death_chorus_rupture", "death_chorus_ichor"],
+		"hegemony": ["death_meridian_arc_blast"],
+	}
+	for fac in expected_by_faction:
+		var res := await _run_faction_death(fac, "high", false, "three" if fac == "voidsworn" else "")
+		var vfx: Dictionary = res["vfx_assets"]
+		for want_asset in expected_by_faction[fac]:
+			_check(int(vfx.get(want_asset, 0)) >= 1,
+				"%s high: triggers Stage 2 %s (count=%d)" % [fac, want_asset, int(vfx.get(want_asset, 0))])
+		_check((res["legacy_draws"] as Array).is_empty(),
+			"%s high: zero duplicate legacy stub draws (%s)" % [fac, str(res["legacy_draws"])])
+		_check((res["atlas_binding_errors"] as Array).is_empty(),
+			"%s high: all Stage 2 shader bindings valid (%s)" % [fac, str(res["atlas_binding_errors"])])
+		if fac == "chorus":
+			_check((res["chorus_vents"] as Dictionary).size() >= 2 and int(res["chorus_gas_count"]) == 0,
+				"chorus high: twin-vent frozen bile spray fires both vents (%d) with zero gas cards (%d)" % [
+					(res["chorus_vents"] as Dictionary).size(), int(res["chorus_gas_count"])])
+		if fac == "voidsworn":
+			var bseams: Dictionary = res["sunward_break_seams"]
+			_check(bseams.has(0) and bseams.has(1),
+				"voidsworn multi-seam (three): break blasts anchored on EVERY active seam (seams=%s)" % str(bseams.keys()))
+			_check(int(res["sunward_secondary_count"]) >= 1 and int(res["sunward_off_seam_count"]) == 0
+				and int(res["sunward_hazy_secondaries"]) == 0,
+				"voidsworn multi-seam (three): crisp seam-anchored secondaries (%d) with zero off-seam (%d) or hazy puffs (%d)" % [
+					int(res["sunward_secondary_count"]), int(res["sunward_off_seam_count"]), int(res["sunward_hazy_secondaries"])])
+
+	# 2. Sunward late breakup: seam 0 opens at split, seam 1 opens at late snap (both get seam-anchored blasts!).
+	var sun_late := await _run_faction_death("voidsworn", "high", false, "late", [-4.0, 4.0], 4.5)
+	var late_seams: Dictionary = sun_late["sunward_break_seams"]
+	_check(late_seams.has(0) and late_seams.has(1),
+		"voidsworn multi-seam (late): both initial seam and late snap seam receive seam-anchored blasts (%s)" % str(late_seams.keys()))
+	_check((sun_late["legacy_draws"] as Array).is_empty() and int(sun_late["sunward_off_seam_count"]) == 0,
+		"voidsworn multi-seam (late): zero legacy stubs and zero off-seam blasts")
+
+	# 3. Stations (voidsworn + corsair).
+	await _verify_stations()
+
+	# 4. Quality == "low" and reduce_flashing == true across all 6 factions.
+	for fac in expected_by_faction:
+		var low_res := await _run_faction_death(fac, "low", false, "three" if fac == "voidsworn" else "", [-4.0, 4.0], 3.2)
+		var low_vfx: Dictionary = low_res["vfx_assets"]
+		for want_asset in expected_by_faction[fac]:
+			_check(int(low_vfx.get(want_asset, 0)) >= 1,
+				"%s quality=low: triggers %s cleanly" % [fac, want_asset])
+		_check((low_res["legacy_draws"] as Array).is_empty(),
+			"%s quality=low: zero duplicate legacy stub draws (%s)" % [fac, str(low_res["legacy_draws"])])
+		if fac == "chorus":
+			_check((low_res["chorus_vents"] as Dictionary).size() == 1,
+				"chorus quality=low: caps twin-vent ichor to 1 lightweight vent (%d)" % (low_res["chorus_vents"] as Dictionary).size())
+		if fac == "voidsworn":
+			_check(int(low_res["sunward_secondary_count"]) <= 2,
+				"voidsworn quality=low: caps late secondaries <= 2 (%d)" % int(low_res["sunward_secondary_count"]))
+
+		var calm_res := await _run_faction_death(fac, "high", true, "three" if fac == "voidsworn" else "", [-4.0, 4.0], 3.2)
+		var calm_vfx: Dictionary = calm_res["vfx_assets"]
+		for want_asset in expected_by_faction[fac]:
+			_check(int(calm_vfx.get(want_asset, 0)) >= 1,
+				"%s reduce_flashing: triggers %s cleanly" % [fac, want_asset])
+		_check(int(calm_res["calm_violations"]) == 0 and (calm_res["legacy_draws"] as Array).is_empty(),
+			"%s reduce_flashing: dampens peak intensity cleanly (violations=%d, legacy=%s)" % [
+				fac, int(calm_res["calm_violations"]), str(calm_res["legacy_draws"])])
+
+	FX.clear_static()
+	await process_frame
+	await process_frame
+	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_check(orphans_after <= orphans_before,
+		"zero leaked orphan nodes after teardown (before=%d, after=%d)" % [orphans_before, orphans_after])
+
+	OS.remove_logger(sink)
+	_check(sink.errors.is_empty(), "zero script/engine errors during full Stage 2 wiring suite (%s)" % str(sink.errors))
+
+	print("DEATH_VFX_3562_WIRING failures=%d" % failures)
+	quit(1 if failures > 0 else 0)

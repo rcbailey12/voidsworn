@@ -80,6 +80,22 @@ func _close() -> void:
 
 func _scan(node: Node, look: Dictionary, active := {}) -> void:
 	for child in node.get_children():
+		if child is MeshInstance3D and child.visible and child.has_meta("death_vfx_asset") and not child.is_queued_for_deletion():
+			var d_asset := str(child.get_meta("death_vfx_asset", ""))
+			if d_asset in ["death_chorus_rupture", "death_chorus_ichor"]:
+				var d_part := "stage2_rupture" if d_asset == "death_chorus_rupture" else "stage2_ichor"
+				var d_mat := child.material_override as ShaderMaterial
+				if d_mat != null:
+					if fx.now >= float(d_mat.get_shader_parameter("born")):
+						active[d_part] = int(active.get(d_part, 0)) + 1
+					if not saw.has(d_part):
+						var atlas := d_mat.get_shader_parameter("atlas") as Texture2D
+						var norm := d_mat.get_shader_parameter("normal_map") as Texture2D
+						_check(atlas != null and atlas.resource_path.contains(d_asset)
+							and norm != null and bool(d_mat.get_shader_parameter("baked_palette"))
+							and is_equal_approx(float(d_mat.get_shader_parameter("organic_mode")), 1.0),
+							d_part + " binds Stage 2 RTX 5080 vacuum flash-freeze flipbook without red tint")
+						saw[d_part] = fx.now
 		if child is MeshInstance3D and child.has_meta("rupture_part") and not child.is_queued_for_deletion():
 			var part: String = child.get_meta("rupture_part")
 			var asset: String = child.get_meta("rupture_asset")
@@ -379,8 +395,9 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	_check(is_equal_approx(float(target.get_meta("death_split")) - start, tell), cls + " keeps the tell clock")
 	await _advance(tell + 0.95, look)
 	if organic:
-		for part in ["tell", "tear", "tissue", "ichor", "scute", "scute_chip", "gristle", "wreck_lip"]:
+		for part in ["tell", "tear", "tissue", "stage2_rupture", "stage2_ichor", "scute", "scute_chip", "gristle", "wreck_lip"]:
 			_check(saw.has(part), cls + " death has " + part)
+		_check(not saw.has("ichor"), cls + " death does not double-draw legacy 64px ichor jet")
 		_check(fx.pools["plate"].emitted == 0 and fx.pools["shd"].emitted == 0
 			and fx.dstate.get("debris", []).is_empty(), cls + " did not throw generic rocks or shards")
 		var wrecks: Array = fx.dstate["wrecks"]
@@ -416,17 +433,19 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 				cls + " puts the kill cue 0.10 s after the actual split")
 			_check(peak_counts.get("wreck_lip", 0) >= 2 and peak_counts.get("chitin_strut", 0) >= 2,
 				cls + " dresses both torn faces with tissue and chitin")
-			_check(peak_counts.get("ichor", 0) in [2, 3], cls + " opens two or three jets")
-			await _advance(0.9, look)
+			_check(peak_counts.get("stage2_ichor", 0) >= 2, cls + " opens twin Stage 2 ichor vents (%d)" % int(peak_counts.get("stage2_ichor", 0)))
+			await _advance(0.95, look)
 			var settled := {}
 			_scan(fx, look, settled)
-			_check(not settled.has("ichor") and settled.get("chitin_strut", 0) >= 2,
-				cls + " jets fade by settle and chitin stays on the wreck")
+			_check(not settled.has("stage2_ichor") and settled.get("chitin_strut", 0) >= 2,
+				cls + " Stage 2 ichor vents fade by settle and chitin stays on the wreck")
 	else:
-		_check(saw.is_empty(), "%s %s %s has no layered organic art" % [mode, cls, cause])
 		if cause != "board":
-			_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), mode + " retains the legacy organic death")
+			_check(saw.has("stage2_rupture") and saw.has("stage2_ichor") and not saw.has("scute"),
+				"%s %s uses Stage 2 Chorus rupture and ichor without legacy organic globs" % [mode, cls])
+			_check(not fx.spr_kinds.has(15), mode + " emits no legacy _organic_spill globs")
 		else:
+			_check(saw.is_empty(), "%s %s %s has no layered organic art" % [mode, cls, cause])
 			_check(target.get_meta("death_hulk", false), "boarding still leaves a cold hulk")
 	await _close()
 
