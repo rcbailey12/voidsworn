@@ -249,8 +249,8 @@ def fittings(K, HP):
                         'drone_doors', 'flush drone doors', 'bay', 'picture', 'one hangar, mirrored exit doors')
         K.point('bay', 'hp_bay_' + tag, (x, side * (w + 0.064), 0.25), dir=(0, side, 0))
         x = 5.93
-        K.thruster('Q' + tag, (x, side * section(x)[0], -0.12), (0.40, side * 0.92, 0),
-                   inv='thrusters', r=0.10)
+        tf = K.thruster('Q' + tag, (x, side * section(x)[0], -0.12), (0.40, side * 0.92, 0),
+                        inv='thrusters', r=0.10)
         for i, x in enumerate((1.27, -3.79), 1):
             slope = -0.28 if i == 1 else 0.14
             viewport(K, HP, f'W{i}{tag}', x, side, slope)
@@ -267,7 +267,8 @@ def fittings(K, HP):
             x = j - 0.24
             K.organ(f'L{i}{tag}', HP.latch(n=3, pitch=0.16, w=0.12), (x, side * 1.22, section(x)[1]),
                     (0, 0, 1), kind='latch', inv='latches', what='recessed joint latch row')
-        K.point('rcs', 'hp_rcs_' + tag, (5.92, side * section(5.92)[0], 0), side='port' if side > 0 else 'stbd')
+        K.point('rcs', 'hp_rcs_' + tag, tf['pos'], side='port' if side > 0 else 'stbd',
+                mouths=tf.get('mouths'), mouth_dir=tf.get('mouth_dir'), radius=tf.get('bore_radius'))
         K.point('board', 'hp_board_' + tag, (-1.50, side * section(-1.50)[0], 0), side='port' if side > 0 else 'stbd')
         for i, x in enumerate(JOINTS, 1):
             # Alternate the lip of each joint so the middle module has anchors too.

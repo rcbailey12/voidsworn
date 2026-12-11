@@ -185,7 +185,9 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
         f = 2 / (rings + 1); x1 = xt * (1 - f); r1 = rt + (r_exit - rt) * f ** 1.6 + t
         a0 = Vector((xt + r_exit * 0.45, br * 0.97 * c, br * 0.97 * s)); a1 = Vector((x1, r1 * c, r1 * s))
         p.add('strut%d' % i, 'mount', 'steel', rod(a0, a1, max(0.025, r_exit * 0.05), 8))  # gimbal struts belong to the mount
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t, front=P((xf, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t, front=P((xf, 0, 0)), body_r=br,
+                 shape='circle', width=2.0 * r_exit, height=2.0 * r_exit, aspect=1.0,
+                 recess=bl * 0.46, inner_r=rt)
     return p
 
 
@@ -769,6 +771,7 @@ def thruster(r=0.35, nozzles=4):
     p.add('block', 'mount', 'iron', block(-0.25 * r, 0.6 * r, r, r, r * 0.3))
     for c in p.comps:
         c['verts'] = [Vector((-v.z, v.y, v.x + 0.0)) for v in c['verts']]
+    mouths = []
     for i in range(nozzles):
         a = 2 * math.pi * (i + 0.5) / nozzles
         e = Vector((math.cos(a), math.sin(a), 0))
@@ -776,7 +779,8 @@ def thruster(r=0.35, nozzles=4):
         d = (e * 0.5 + Vector((0, 0, 1))).normalized()
         M = frame(o, d, Vector((0, 0, 1)).cross(e) if abs(d.z) < 0.99 else Vector((1, 0, 0)))
         p.add('nozzle%d' % i, 'body', 'steel', moved(revolve([(0, r * 0.16), (r * 0.12, r * 0.14), (r * 0.42, r * 0.3), (r * 0.42, r * 0.24), (r * 0.15, r * 0.1)], 10), M))
-    p.fit = dict(out=D((0, 0, 1)))
+        mouths.append(P(o + d * (r * 0.42)))
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.24)
     return p
 
 

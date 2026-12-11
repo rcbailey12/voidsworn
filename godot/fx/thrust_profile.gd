@@ -82,3 +82,78 @@ static func palette(faction: String) -> Dictionary:
 				core = eng.lerp(Color(1.0, 0.92, 0.78), 0.5)
 				wash = eng.lerp(acc as Color, 0.25)
 			return {"core": core, "wash": wash, "kind": 0, "style": style}
+
+
+# Issue 3140: per-faction recessed engine interior throat palette and style shared by FXShip (SH.SPRITE throat_mode)
+# and ShipView (recessed hp_eng Sprite3D nozzle_glows on campaign/fallback paths).
+# style: 0 Sunward coal-bed furnace, 1 Meridian slotted naval blue-white, 2 Hullbreaker overburn soot-rimmed bell,
+#        3 Chorus bio-vessel peristaltic organ vent (metal=0.0), 4 Glasswright faceted kiln-focus optic,
+#        5 Eclipse dark monolithic shade + strictly violet-only corona ring (R372: never orange, never green).
+static func throat_palette(faction: String) -> Dictionary:
+	match faction.to_lower():
+		"hegemony":
+			return {
+				"style": 1, "shape": "rect",
+				"deep": Color(0.08, 0.24, 0.48),
+				"mid": Color(0.32, 0.72, 0.98),
+				"hot": Color(0.76, 0.92, 1.0),
+				"burn": Color(0.92, 0.98, 1.0),
+				"base": Color(0.03, 0.06, 0.10),
+				"parked_col": Color(0.42, 0.78, 1.0, 0.72),
+				"burn_col": Color(0.84, 0.96, 1.0, 0.96),
+			}
+		"corsair":
+			return {
+				"style": 2, "shape": "circle",
+				"deep": Color(0.36, 0.07, 0.01),
+				"mid": Color(0.92, 0.28, 0.03),
+				"hot": Color(1.0, 0.56, 0.10),
+				"burn": Color(1.0, 0.84, 0.46),
+				"base": Color(0.03, 0.022, 0.018),
+				"parked_col": Color(0.90, 0.32, 0.06, 0.74),
+				"burn_col": Color(1.0, 0.68, 0.24, 0.96),
+			}
+		"chorus":
+			return {
+				"style": 3, "shape": "vent",
+				"deep": Color(0.24, 0.32, 0.04),
+				"mid": Color(0.68, 0.78, 0.14),
+				"hot": Color(0.86, 0.95, 0.34),
+				"burn": Color(0.94, 1.0, 0.58),
+				"base": Color(0.06, 0.07, 0.03),
+				"parked_col": Color(0.74, 0.84, 0.22, 0.70),
+				"burn_col": Color(0.90, 0.98, 0.48, 0.94),
+			}
+		"ithar":
+			return {
+				"style": 4, "shape": "optic",
+				"deep": Color(0.30, 0.58, 0.78),
+				"mid": Color(0.56, 0.86, 0.98),
+				"hot": Color(1.0, 0.90, 0.64),
+				"burn": Color(0.96, 0.98, 1.0),
+				"base": Color(0.04, 0.06, 0.08),
+				"parked_col": Color(0.92, 0.86, 0.68, 0.72),
+				"burn_col": Color(0.88, 0.96, 1.0, 0.96),
+			}
+		"deathless":
+			return {
+				"style": 5, "shape": "ring",
+				"deep": Color(0.26, 0.10, 0.58),
+				"mid": Color(0.58, 0.34, 0.98),
+				"hot": Color(0.78, 0.58, 1.0),
+				"burn": Color(0.90, 0.82, 1.0),
+				"base": Color(0.025, 0.015, 0.045),
+				"parked_col": Color(0.58, 0.34, 0.98, 0.74),
+				"burn_col": Color(0.84, 0.68, 1.0, 0.96),
+			}
+		_:
+			return {
+				"style": 0, "shape": "circle",
+				"deep": Color(0.42, 0.09, 0.015),
+				"mid": Color(0.96, 0.34, 0.05),
+				"hot": Color(1.0, 0.62, 0.16),
+				"burn": Color(1.0, 0.92, 0.72),
+				"base": Color(0.05, 0.025, 0.015),
+				"parked_col": Color(0.95, 0.36, 0.08, 0.72),
+				"burn_col": Color(1.0, 0.78, 0.38, 0.96),
+			}

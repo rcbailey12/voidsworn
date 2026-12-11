@@ -360,8 +360,8 @@ def build(K):
     for i, (x, sec, side) in enumerate(((2.42, 'prow', 1), (0.0, 'mid', -1), (-0.6, 'mid', 1), (-2.42, 'eng', -1))):
         h = half_ring(x); y, z = h[5][0], (h[5][1] + h[6][1]) / 2 + 0.12
         K.point('breach', 'hp_breach_%d' % i, (x, side * (y + 0.06), z), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (XF + 0.25, side * 0.72, 0.0), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, (-1.2, side * (st_at(-1.2)[1] + 0.05), -0.12), side='port' if side > 0 else 'stbd')
 
     for m_ in getattr(HP, 'METALLIC', ()):

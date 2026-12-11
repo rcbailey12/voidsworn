@@ -246,8 +246,7 @@ def build(K):
                                               (-0.8, 4.2, 0.6, 'mid', 'port'), (-7.5, 2.6, 0.7, 'eng', 'port'),
                                               (-8.6, -2.5, -1.2, 'eng', 'stbd')]):
         K.point('breach', 'hp_breach_%d' % i, (x, y, z), side=side, section=sec)
-    K.point('rcs', 'hp_rcs_0', (10.45, sf(10.45, 1, 0.45), 0.45), side='port')
-    K.point('rcs', 'hp_rcs_1', (10.45, sf(10.45, -1, 0.45), 0.45), side='stbd')
+    K.rcs_from_thrusters()
     K.point('board', 'hp_board_0', (2.0, 4.2, -0.3), side='port')
     K.point('board', 'hp_board_1', (2.0, -4.3, -0.3), side='stbd')
     K.point('bay', 'hp_bay_0', (-2.25, 0, -2.7), note='launch down', dir=(0, 0, -1))

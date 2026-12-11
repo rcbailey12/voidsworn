@@ -214,7 +214,9 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
                                                          (xh + th * 2.2, (halo + th * 1.2) * c, (halo + th * 1.2) * s_), th * 0.7, 6))
             # sol round 3: a paired exception only: the arm is rooted through its own vane (the one at its angle), tied to it
             p.comps[-1]['tie'] = 'vane%d' % (int(round((i + 0.5) * struts / 4 - 0.5)) % struts)
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.1, front=P((xf, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.1, front=P((xf, 0, 0)), body_r=br,
+                 shape='ring', width=2.0 * r_exit, height=2.0 * r_exit, aspect=1.0,
+                 recess=bl * 0.38, inner_r=rt)
     return p
 
 
@@ -1494,7 +1496,8 @@ def thruster(r=0.3, nozzles=3):
         p.add('nozzle%d' % i, 'body', 'dark', block(-r * 0.18, r * 0.18, r * 0.2, r * 0.08, 0.0, yo=y, zo=r * 0.58))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
-    p.fit = dict(out=D((0, 0, 1)))
+    mouths = [P(((i - (nozzles - 1) / 2) * r * 0.55, 0.0, r * 0.66)) for i in range(nozzles)]
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.18)
     return p
 
 

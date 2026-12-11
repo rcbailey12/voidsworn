@@ -1,8 +1,10 @@
 extends SceneTree
-# Issue 3140 (Refs #3245): Sunward thrusters, recessed furnace engine insides, unified twin-bore RCS,
-# shared hp_eng nozzle metadata contract, and non-Sunward regression guard (headless).
+# Issue 3140 (Refs #3245): 6-faction real-nozzle thrusters, recessed engine interiors, authored RCS mouths,
+# shared hp_eng nozzle metadata contract, R372 violet-only & Chorus organic guards, and legacy GLB compatibility (headless).
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
+const FX_SHIP := preload("res://fx/fx_ship.gd")
+const FLOOK := preload("res://fx/faction_look.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -452,7 +454,9 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 	pod.free()
 	sv.free()
 
-	# Non-Sunward factions keep zero regressions (no Sunward throat_mode, authored_gas == 0, parked idle gate > 0).
+	# Phase 2 rollout (Issue 3140): all 5 remaining factions use recessed throat_mode + parked zero-tail gating +
+	# backwards-compatible legacy radius-only GLB inference.
+	var want_styles := {"hegemony": 1, "corsair": 2, "chorus": 3, "ithar": 4, "deathless": 5}
 	for fac in ["hegemony", "corsair", "ithar", "chorus", "deathless"]:
 		var rec := _build_fixture_ship(world, fx, "reg_" + fac, fac, 14.5,
 			[{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.05}}])
@@ -460,14 +464,32 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 		fx.set_engine("reg_" + fac, 0.3)
 		for _i in 30:
 			fx.step(0.05)
-		var tm: Variant = sh._eng_mat.get_shader_parameter("throat_mode")
-		var tm_val := 0.0 if tm == null else float(tm)
-		var rib_g := float(sh._eng_rib_mat.get_shader_parameter("gate"))
+		var tm_val := float(sh._eng_mat.get_shader_parameter("throat_mode"))
+		var ts_val := int(roundf(float(sh._eng_mat.get_shader_parameter("throat_style"))))
+		var tb_park := float(sh._eng_mat.get_shader_parameter("throat_burn"))
+		var tg_park := float(sh._eng_mat.get_shader_parameter("gate"))
+		var rib_park := float(sh._eng_rib_mat.get_shader_parameter("gate"))
+		var trail_park_vis := false
+		for tr in sh._trails:
+			if (tr["mi"] as MeshInstance3D).visible:
+				trail_park_vis = true
+		fx.set_engine("reg_" + fac, 1.6)
+		for _i in 30:
+			fx.step(0.05)
+		var tb_cruise := float(sh._eng_mat.get_shader_parameter("throat_burn"))
+		var rib_cruise := float(sh._eng_rib_mat.get_shader_parameter("gate"))
 		var rcs_mi := SV.build_rcs_jet(fac, Vector3(0, 0, 1), 2.0, 0.4, 1.0, 0.8, 0.5)
 		var ag := float(rcs_mi.get_instance_shader_parameter("authored_gas"))
-		_check(is_zero_approx(tm_val) and is_zero_approx(ag) and rib_g > 0.01,
-			"Non-Sunward faction %s stays untouched (throat_mode=%.1f, authored_gas=%.1f, idle_gate=%.3f)"
-			% [fac, tm_val, ag, rib_g])
+		var want_ag := 1.0 if (fac == "hegemony" or fac == "corsair") else 0.0
+		var lay_ok: bool = sh._nozzle_layout.size() == 1 and not bool(sh._nozzle_layout[0].get("has_corona", true))
+		var t_dot: float = ((sh._nozzle_layout[0]["throat_p"] as Vector3) - (sh._nozzle_layout[0]["p"] as Vector3)).dot(sh._nozzle_layout[0]["d"] as Vector3) if lay_ok else 1.0
+		_check(is_equal_approx(tm_val, 1.0) and ts_val == int(want_styles[fac])
+			and lay_ok and t_dot < -0.05
+			and is_zero_approx(tb_park) and tg_park > 0.35 and is_zero_approx(rib_park) and not trail_park_vis
+			and tb_cruise >= 0.99 and rib_cruise > 1.2
+			and is_equal_approx(ag, want_ag),
+			"Phase 2 faction %s recessed throat & parked->cruise rollout (style=%d, t_dot=%.3f, park_rib=%.2f, cruise_rib=%.2f, ag=%.1f)"
+			% [fac, ts_val, t_dot, rib_park, rib_cruise, ag])
 		rcs_mi.free()
 		fx.remove_ship("reg_" + fac)
 		(rec["body"] as Node).free()
@@ -1195,6 +1217,192 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 	sv_mix.free()
 
 
+func _is_strict_violet(c: Color) -> bool:
+	return c.b > c.r and c.r > c.g
+
+
+func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
+	# 1. All 6 factions' canon throat styles, shapes, and aspect propagation.
+	var faction_specs := [
+		{"fac": "voidsworn", "shape": "circle", "style": 0, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.024, "inner_r": 0.025, "bores": 2, "ag": 1.0},
+		{"fac": "hegemony", "shape": "rect", "style": 1, "w": 0.11, "h": 0.05, "aspect": 2.2, "recess": 0.032, "inner_r": 0.022, "bores": 2, "ag": 1.0},
+		{"fac": "corsair", "shape": "circle", "style": 2, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.028, "bores": 4, "ag": 1.0},
+		{"fac": "chorus", "shape": "vent", "style": 3, "w": 0.09, "h": 0.09, "aspect": 1.0, "recess": 0.024, "inner_r": 0.022, "bores": 1, "ag": 0.0},
+		{"fac": "ithar", "shape": "optic", "style": 4, "w": 0.086, "h": 0.088, "aspect": 0.977273, "recess": 0.016, "inner_r": 0.022, "bores": 1, "ag": 0.0},
+		{"fac": "deathless", "shape": "ring", "style": 5, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.020, "inner_r": 0.030, "bores": 1, "ag": 0.0},
+	]
+	var seen_styles := {}
+	for fspec in faction_specs:
+		var fid: String = str(fspec["fac"])
+		var sid := "rollout_" + fid
+		var rec := _build_fixture_ship(world, fx, sid, fid, 14.5, [{
+			"pos": Vector3(-0.5, 0.0, 0.0),
+			"extras": {
+				"kind": "engine", "radius": 0.05, "shape": fspec["shape"],
+				"width": fspec["w"], "height": fspec["h"], "aspect": fspec["aspect"],
+				"recess": fspec["recess"], "inner_r": fspec["inner_r"],
+			},
+		}])
+		var sh = rec["ship"]
+		var nz: Dictionary = sh.hull.nozzles[0]
+		var lay: Dictionary = sh._nozzle_layout[0]
+		var mat_style := int(roundf(float(sh._eng_mat.get_shader_parameter("throat_style"))))
+		var mat_aspect := float(sh._eng_mat.get_shader_parameter("throat_aspect"))
+		seen_styles[mat_style] = true
+		_check(str(nz["shape"]) == str(fspec["shape"])
+			and is_equal_approx(float(nz["aspect"]), float(fspec["aspect"]))
+			and mat_style == int(fspec["style"])
+			and absf(mat_aspect - float(fspec["aspect"])) < 0.01
+			and str(lay["shape"]) == str(fspec["shape"])
+			and ((lay["throat_p"] as Vector3) - (lay["p"] as Vector3)).dot(lay["d"] as Vector3) < -0.05
+			and not bool(lay["has_corona"]),
+			"%s nozzle shape=%s aspect=%.2f style=%d recess propagates cleanly into FXShip"
+			% [fid, str(nz["shape"]), mat_aspect, mat_style])
+		# ShipView recessed nozzle_glows per faction (real hp_eng hides floating dots).
+		var sv := SV.new()
+		sv.fac = fid
+		sv.L = 14.5
+		sv.tp = TP.of(fid)
+		sv.hull_pivot = Node3D.new()
+		sv.add_child(sv.hull_pivot)
+		sv.hull = Node3D.new()
+		sv.hull.scale = Vector3.ONE * 14.5
+		sv.hull_pivot.add_child(sv.hull)
+		var hp_e := Node3D.new()
+		hp_e.name = "hp_eng_0"
+		hp_e.position = Vector3(-0.5, 0.0, 0.0)
+		hp_e.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		hp_e.set_meta("extras", {
+			"kind": "engine", "radius": 0.05, "shape": fspec["shape"],
+			"width": fspec["w"], "height": fspec["h"], "aspect": fspec["aspect"],
+			"recess": fspec["recess"], "inner_r": fspec["inner_r"],
+		})
+		sv.hull.add_child(hp_e)
+		world.add_child(sv)
+		sv._engines()
+		var g0 := sv.nozzle_glows[0] as Sprite3D if sv.nozzle_glows.size() == 1 else null
+		var g_recess := ((g0.global_position - hp_e.global_position).dot(-hp_e.global_basis.z.normalized())) if g0 != null else 1.0
+		var parked_mod := g0.modulate if g0 != null else Color.BLACK
+		sv.set_fallback_drive(1.0)
+		var burn_mod := g0.modulate if g0 != null else Color.BLACK
+		_check(g0 != null and g0.visible and not sv.engines[0].visible and is_zero_approx(sv.engines[0].modulate.a)
+			and g_recess < -0.02 and str(g0.get_meta("throat_shape", "")) == str(fspec["shape"])
+			and not parked_mod.is_equal_approx(burn_mod),
+			"%s ShipView recessed nozzle_glow sits inside hp_eng (dot=%.3f), hides fallback dots, and ramps parked->burn"
+			% [fid, g_recess])
+		if fid == "deathless":
+			_check(_is_strict_violet(parked_mod) and _is_strict_violet(burn_mod),
+				"Eclipse ShipView recessed nozzle_glow stays strictly violet (R372) parked=%s burn=%s" % [str(parked_mod), str(burn_mod)])
+		sv.free()
+		fx.remove_ship(sid)
+		(rec["body"] as Node).free()
+	_check(seen_styles.size() == 6, "All 6 factions have distinct recessed throat_style values (got %d)" % seen_styles.size())
+
+	# 2. Invalid/non-finite nozzle extras guard in fx_hull._kit_nozzles.
+	var bad_rec := _build_fixture_ship(world, fx, "bad_shape_guard", "hegemony", 14.5, [{
+		"pos": Vector3(-0.5, 0.0, 0.0),
+		"extras": {"kind": "engine", "radius": 0.05, "shape": "hex_prism", "width": INF, "height": -2.0, "recess": NAN, "inner_r": INF},
+	}])
+	var bad_nz: Dictionary = bad_rec["ship"].hull.nozzles[0]
+	_check(str(bad_nz["shape"]) == "circle" and is_finite(float(bad_nz["width"])) and float(bad_nz["width"]) > 0.0
+		and is_finite(float(bad_nz["height"])) and float(bad_nz["height"]) > 0.0
+		and is_finite(float(bad_nz["recess"])) and float(bad_nz["recess"]) >= 0.0
+		and is_finite(float(bad_nz["inner_r"])) and float(bad_nz["inner_r"]) > 0.0,
+		"fx_hull._kit_nozzles rejects unknown shape and non-finite bounds with safe positive defaults")
+	fx.remove_ship("bad_shape_guard")
+	(bad_rec["body"] as Node).free()
+
+	# 3. Eclipse R372 strict violet-only guard (never orange or green) across throat, plume, and RCS palettes.
+	var ec_tp := TP.throat_palette("deathless")
+	var ec_throat_ok := true
+	for ck in ["deep", "mid", "hot", "burn", "base", "parked_col", "burn_col"]:
+		if not _is_strict_violet(ec_tp[ck] as Color):
+			ec_throat_ok = false
+	var ec_plume := FX_SHIP.plume_palette("deathless", FLOOK.of("deathless"))
+	var ec_rcs := TP.palette("deathless")
+	_check(ec_throat_ok
+		and _is_strict_violet(ec_plume["core"] as Color) and _is_strict_violet(ec_plume["wash"] as Color)
+		and _is_strict_violet(ec_rcs["core"] as Color) and _is_strict_violet(ec_rcs["wash"] as Color),
+		"Eclipse R372 violet-only guard holds across throat_palette, plume_palette, and RCS palette (zero orange/green)")
+
+	# 4. Chorus zero-metal organic profile guard.
+	var ch_tp := TP.throat_palette("chorus")
+	var ch_prof := TP.of("chorus")
+	var ch_raw := JSON.parse_string(FileAccess.get_file_as_string("res://fx/faction_looks.json"))
+	var ch_metal := float(ch_raw["chorus"]["hull_finish"]["metallic"]) if (ch_raw is Dictionary and ch_raw.has("chorus")) else 1.0
+	var ch_mid: Color = ch_tp["mid"]
+	var ch_hot: Color = ch_tp["hot"]
+	_check(str(ch_tp["shape"]) == "vent" and int(ch_tp["style"]) == 3
+		and str(ch_prof["style"]) == "pulse" and int(ch_prof["sparks"]) == 0
+		and is_zero_approx(ch_metal)
+		and ch_mid.g > ch_mid.b and ch_mid.r > ch_mid.b and ch_hot.g > ch_hot.b,
+		"Chorus keeps organic bio-vent profile (metal=0.0, shape=vent, pulse, 0 sparks, bioluminescent amber-lime throat)")
+
+	# 5. Meridian (cool blue-white/cyan rect), Hullbreakers (hot-orange + soot), Glasswrights (warm gold / cyan optic) palettes.
+	var mer_tp := TP.throat_palette("hegemony")
+	var mer_mid: Color = mer_tp["mid"]
+	var mer_hot: Color = mer_tp["hot"]
+	var cor_tp := TP.throat_palette("corsair")
+	var cor_mid: Color = cor_tp["mid"]
+	var cor_hot: Color = cor_tp["hot"]
+	var gw_tp := TP.throat_palette("ithar")
+	var gw_mid: Color = gw_tp["mid"]
+	var gw_hot: Color = gw_tp["hot"]
+	_check(str(mer_tp["shape"]) == "rect" and mer_mid.b > mer_mid.r and mer_hot.b >= mer_hot.g and mer_hot.g > mer_hot.r
+		and str(cor_tp["shape"]) == "circle" and cor_mid.r > cor_mid.g and cor_mid.g > cor_mid.b and cor_hot.r > cor_hot.g
+		and str(gw_tp["shape"]) == "optic" and gw_mid.b > gw_mid.r and gw_hot.r > gw_hot.b,
+		"Meridian (rect blue-white/cyan), Hullbreakers (orange-amber soot), and Glasswrights (gold-white/cyan optic) throat palettes match canon")
+
+	# 6. Modeled RCS mouths across non-Sunward factions (Meridian 2-port, Hullbreakers 4-port, Glasswrights 1-vent, Chorus 1-siphon, Eclipse 3-slot -> 1 centroid ripple + non-finite rejection).
+	var m_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(2.0, 0.0, 1.6), Vector3(2.2, 0.0, 1.6)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
+	var c_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(1.9, 0.1, 1.6), Vector3(2.1, 0.1, 1.6), Vector3(1.9, -0.1, 1.6), Vector3(2.1, -0.1, 1.6)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
+	var i_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(2.0, 0.0, 1.5)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
+	var ch_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(2.0, 0.0, 1.62)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
+	var e_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(1.8, 0.0, 1.65), Vector3(2.0, 0.0, 1.65), Vector3(2.2, 0.0, 1.65)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
+	var e_bad := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(1.8, 0.0, 1.65), Vector3(INF, 0.0, 1.65), Vector3(2.2, 0.0, 1.65)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
+	var m_orig := SV.rcs_bore_origins("hegemony", m_hit, Vector3(0, 0, 1), 14.5, false)
+	var c_orig := SV.rcs_bore_origins("corsair", c_hit, Vector3(0, 0, 1), 14.5, false)
+	var i_orig := SV.rcs_bore_origins("ithar", i_hit, Vector3(0, 0, 1), 14.5, false)
+	var ch_orig := SV.rcs_bore_origins("chorus", ch_hit, Vector3(0, 0, 1), 14.5, false)
+	var e_orig := SV.rcs_bore_origins("deathless", e_hit, Vector3(0, 0, 1), 14.5, false)
+	var e_bad_orig := SV.rcs_bore_origins("deathless", e_bad, Vector3(0, 0, 1), 14.5, false)
+	var legacy_mer := SV.rcs_bore_origins("hegemony", {"p": Vector3(2.0, 0.0, 1.5)}, Vector3(0, 0, 1), 14.5, true)
+	_check(m_orig.size() == 2 and c_orig.size() == 4 and i_orig.size() == 1 and ch_orig.size() == 1
+		and e_orig.size() == 1 and e_orig[0].is_equal_approx(Vector3(2.0, 0.0, 1.65))
+		and e_bad_orig.is_empty() and legacy_mer.size() == 1 and legacy_mer[0].is_equal_approx(Vector3(2.0, 0.0, 1.5)),
+		"6-faction rcs_bore_origins resolves exact port counts (M=2, C=4, I=1, Ch=1, Ec=centroid), rejects non-finite mouths, and keeps legacy fallback")
+
+	# 7. Real baked Hullbreaker A16 fixture (C19_51_unbaked.glb.gz) imports with real hp_eng + 4-bell hp_rcs mouths.
+	var gz_bytes := FileAccess.get_file_as_bytes("res://fx/test/fixtures/C19_51_unbaked.glb.gz")
+	var a16_raw := gz_bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	var a16_doc := GLTFDocument.new()
+	var a16_st := GLTFState.new()
+	var a16_err := a16_doc.append_from_buffer(a16_raw, "", a16_st)
+	var a16_root := a16_doc.generate_scene(a16_st) as Node3D if a16_err == OK else null
+	if a16_root != null:
+		a16_root.scale = Vector3.ONE * 26.0
+		world.add_child(a16_root)
+		var a16_hull := HULL.new()
+		var a16_meshes: Array = []
+		for nd in a16_root.find_children("*", "MeshInstance3D", true, false):
+			a16_meshes.append(nd)
+		a16_hull.analyse(a16_root, a16_meshes, 16)
+		var eng_ok := a16_hull.nozzles_from_kit and a16_hull.nozzles.size() == 6
+		for nz in a16_hull.nozzles:
+			eng_ok = eng_ok and str(nz.get("shape", "")) == "circle" and float(nz.get("recess", 0.0)) > 0.0 and float(nz.get("inner_r", 0.0)) > 0.0
+		var rcs_pts: Array = a16_hull.points.get("rcs", [])
+		var rcs_ok := a16_hull.rcs_mouths_authored and rcs_pts.size() == 4
+		for rp in rcs_pts:
+			var ms: Variant = rp.get("mouths")
+			var md: Variant = rp.get("mouth_dir")
+			rcs_ok = rcs_ok and (ms is Array) and (ms as Array).size() == 4 and (md is Vector3) and (md as Vector3).is_finite() and (md as Vector3).length() > 0.99
+		_check(eng_ok and rcs_ok,
+			"Real A16 GLB fixture imports 6 circle hp_eng bells with recess/inner_r and 4 four-bell hp_rcs mounts with finite mouth_dir")
+		a16_root.free()
+	else:
+		_check(false, "Real A16 GLB fixture failed to import via GLTFDocument (err=%d)" % a16_err)
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -1206,6 +1414,7 @@ func _run() -> void:
 	_check_nozzle_metadata_contract(world, fx)
 	_check_sunward_parked_and_cruise(world, fx)
 	_check_podium_and_non_sunward(world, fx)
+	_check_six_faction_rollout(world, fx)
 	_check_exported_rcs_mouths_and_bob_lock(world, fx)
 	_check_actual_glb_rcs_regressions(world, fx)
 	_check_look_bench_rows()

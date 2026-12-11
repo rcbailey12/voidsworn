@@ -318,9 +318,7 @@ def build(K):
         return (c.x, c.y, c.z + 0.002)
     K.point('breach', 'hp_breach_0', blade_top('inner', 1, 0.78), side='port', section='prow', note='on the inner shade plate')
     K.point('breach', 'hp_breach_1', blade_top('outer', -1, 0.16), side='stbd', section='eng', note='on the outer shade plate near its root')
-    for i, side in enumerate((1, -1)):
-        p_, n_ = chamfer_pt(HULL, 2.0, side)
-        K.point('rcs', 'hp_rcs_%d' % i, p_, side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
         K.point('board', 'hp_board_%d' % i, (0.0, side * _k.sec_at(HULL, 0.0)[1], -0.1), side='port' if side > 0 else 'stbd')
 

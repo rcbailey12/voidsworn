@@ -1387,6 +1387,18 @@ class Kit:
             row['radius'] = float(radius)
         self.points.append(row)
 
+    def rcs_from_thrusters(self):
+        """Register one hp_rcs_<n> hard point per modeled K.thruster(...) pod with exact mouths, mouth_dir, and radius (issue 3140)."""
+        idx = sum(1 for p in self.points if p.get('kind') == 'rcs')
+        for f in self.features:
+            if f.get('kind') != 'thruster':
+                continue
+            pos = tuple(f['pos'])
+            side = 'port' if pos[1] >= 0.0 else 'stbd'
+            self.point('rcs', 'hp_rcs_%d' % idx, pos, side=side,
+                       mouths=f.get('mouths'), mouth_dir=f.get('mouth_dir'), radius=f.get('bore_radius'))
+            idx += 1
+
     def colour(self, name, x0, x1, where, note=''):
         self.inside.append(dict(kind='colour', name=name, x=(x0, x1), where=where, note=note))
 

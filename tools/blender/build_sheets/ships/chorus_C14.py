@@ -441,11 +441,7 @@ def build(K):
                                             (-1.3, -0.35, 'mid', 1), (-2.5, -0.35, 'eng', -1), (-3.9, -0.6, 'eng', 1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide between the folds')
-    k = 0
-    for x, th, r in SIPHONS:
-        for side in (1, -1):
-            pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-            K.point('rcs', 'hp_rcs_%d' % k, tuple(pos), side='port' if side > 0 else 'stbd'); k += 1
+    K.rcs_from_thrusters()
     # launch mouths (hangar 3): one bay point on each opening's floor, launching out along its neck
     for i, (fid, x, th, lean) in enumerate(MOUTHS):
         pos, nrm = K.hpt(x, th, out=-0.05)

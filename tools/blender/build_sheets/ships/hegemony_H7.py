@@ -435,9 +435,9 @@ def interior(K):
         K.point('breach', 'hp_breach_'+str(n), (x, side*w, -.05), side='P' if side > 0 else 'S', section=section)
     # the note goes after the break lines, so the sheet's break line table stays one table
     K.inside.append(dict(kind='note', name='insides', note='Insides through the hull, hidden until a piece breaks: feed racks and capacitor banks forward, sensors, control and the reactor midships, the drive racks aft, a deck through each module, open frames, blue emergency strips on the racks. The Navy breaks in modules at its joints (factions.md).'))
+    K.rcs_from_thrusters()
     for n, side in enumerate((-1, 1)):
         tag = 'P' if side > 0 else 'S'
-        K.point('rcs', 'hp_rcs_'+str(n), (FACE+.05, side*.395, -.035), side=tag)
         K.point('board', 'hp_board_'+str(n), (-.02, side*station(-.02)[0], -.035), side=tag)
     K.point('core', 'hp_core', (-1.25, 0, -.04))
 

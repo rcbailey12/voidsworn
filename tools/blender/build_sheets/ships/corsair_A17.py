@@ -250,8 +250,7 @@ def build(K):
                                               (0.8, 2.0, 0.1, 'mid', 'port'), (-1.9, -2.05, -0.3, 'mid', 'stbd'),
                                               (-4.9, 1.85, 0.2, 'eng', 'port')]):
         K.point('breach', 'hp_breach_%d' % i, (x, y, z), side=side, section=sec)
-    K.point('rcs', 'hp_rcs_0', (3.75, sy(3.75, 1), -0.05), side='port')
-    K.point('rcs', 'hp_rcs_1', (3.75, sy(3.75, -1), -0.05), side='stbd')
+    K.rcs_from_thrusters()
     K.point('board', 'hp_board_0', (-0.5, 2.05, -0.3), side='port')
     K.point('board', 'hp_board_1', (-0.5, -2.1, -0.3), side='stbd')
 
