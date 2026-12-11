@@ -3092,8 +3092,11 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
 	var shared_core = load("res://fx/layers/core.gd")
 	var shared_debris = load("res://fx/layers/debris.gd")
+	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 	mats.append_array(shared_core.warm_mats(self))
 	mats.append_array(shared_debris.warm_mats(self))
+	if quality != "low":
+		mats.append_array(combat_vfx.warm_mats(self))
 	for lname in FX_LAYERS.LAYERS:
 		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
@@ -3142,7 +3145,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]):
+		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]) or combat_vfx.is_combat_mat(mats[i]):
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
