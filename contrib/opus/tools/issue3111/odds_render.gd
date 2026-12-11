@@ -41,7 +41,7 @@ func _init() -> void:
 	_go.call_deferred()
 
 func _go() -> void:
-	var out: String = OS.get_cmdline_user_args()[0] if OS.get_cmdline_user_args().size() > 0 else "/tmp/odds.png"
+	var out: String = OS.get_cmdline_user_args()[0] if OS.get_cmdline_user_args().size() > 0 else "user://odds.png"
 	api = API.new(); api.load_rules()
 	api.new_battle_scenario("s983_station_plain", 98322)
 	var R = api.R
@@ -75,9 +75,9 @@ func _go() -> void:
 	var blocked: Dictionary = foes[0]
 	var lb: Array = api.line_blockers(me, blocked)
 	for h in api.blocker_area(lb):
-		var v: Vector2 = shift.call(h.q, h.r); bd.rims["%d,%d" % [v.x, v.y]] = [Color(GS.MAP_EMBER, 0.45), 1.5]
+		var v: Vector2 = shift.call(h["q"], h["r"]); bd.rims["%d,%d" % [v.x, v.y]] = [Color(GS.MAP_EMBER, 0.45), 1.5]
 	for h in lb:
-		var v: Vector2 = shift.call(h.q, h.r); bd.rims["%d,%d" % [v.x, v.y]] = [GS.MAP_EMBER, 4.0]
+		var v: Vector2 = shift.call(h["q"], h["r"]); bd.rims["%d,%d" % [v.x, v.y]] = [GS.MAP_EMBER, 4.0]
 	var a: Vector2 = shift.call(me.q, me.r); var b: Vector2 = shift.call(blocked.q, blocked.r)
 	bd.shot = [a.x, a.y, b.x, b.y, Color(1, 0.6, 0.3, 0.8)]
 	bd.ships.append([a.x, a.y, GS.FRIEND])

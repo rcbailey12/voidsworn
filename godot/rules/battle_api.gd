@@ -1326,22 +1326,27 @@ func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 func blocker_area(blockers: Array) -> Array:
 	_enter()
 	var out: Array = []; var seen := {}
+	var terrain: Dictionary = R.B.get("terrain", {})
+	var holes: Array = R.B.get("map", {}).get("holes", [])
 	for h in blockers:
+		var hq := int(h["q"]); var hr := int(h["r"])
 		# the station map's big station (R314) is terrain, not a hole: it blocks every hex within 2 of its centre
-		if str(R.terr(int(h.q), int(h.r))) == "station" and not seen.has("station"):
+		if str(R.terr(hq, hr)) == "station" and not seen.has("station"):
 			seen["station"] = true
-			for k in R.B.get("terrain", {}):
-				if str(R.B["terrain"][k]) != "station": continue
+			for k in terrain:
+				if str(terrain[k]) != "station": continue
 				var qr := String(k).split(",")
 				out.append({"q": int(qr[0]), "r": int(qr[1]), "kind": "station"})
 			continue
-		for hole in R.B.get("map", {}).get("holes", []):
+		for hole_idx in holes.size():
+			if seen.has(hole_idx): continue
+			var hole: Dictionary = holes[hole_idx]
 			var cells: Array = hole.get("cells", [])
 			var inside := false
 			for cell in cells:
-				if int(cell[0]) == int(h.q) and int(cell[1]) == int(h.r): inside = true; break
-			if not inside or seen.has(hole): continue
-			seen[hole] = true
+				if int(cell[0]) == hq and int(cell[1]) == hr: inside = true; break
+			if not inside: continue
+			seen[hole_idx] = true
 			for cell in cells: out.append({"q": int(cell[0]), "r": int(cell[1]), "kind": str(hole.get("kind", "asteroid"))})
 	_leave(false)
 	return out

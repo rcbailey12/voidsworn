@@ -1717,10 +1717,10 @@ func show_blockers(hexes: Array, area: Array = []) -> void:
 		blocker_highlights.remove_child(child)
 		child.queue_free()
 	var on_line := {}
-	for h in hexes: on_line[key(h.q, h.r)] = true
+	for h in hexes: on_line[key(h["q"], h["r"])] = true
 	var faint: Color = LS.ROLE["blocker"]
 	faint.a = 0.45
 	for h in area:
-		if not on_line.has(key(h.q, h.r)): BV.outline(blocker_highlights, hex_world(h.q, h.r), faint, 0.5)
+		if not on_line.has(key(h["q"], h["r"])): BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), faint, 0.5)
 	for h in hexes:
-		BV.outline(blocker_highlights, hex_world(h.q, h.r), LS.ROLE["blocker"], 0.9)
+		BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), LS.ROLE["blocker"], 0.9)

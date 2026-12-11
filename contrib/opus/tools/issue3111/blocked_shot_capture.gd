@@ -59,8 +59,14 @@ func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	for k in a.size():
 		if a[k] == "--out" and k + 1 < a.size(): out = a[k + 1]
+		if a[k] == "--verify-sidecar" and k + 1 < a.size():
+			var png := a[k + 1]
+			var ok := valid_provenance_sidecar(png + ".provenance.json", png)
+			print("[blocked-shot] ", "PASS " if ok else "FAIL ", "provenance sidecar check for ", png)
+			quit(0 if ok else 1)
+			return
 	if out == "":
-		printerr("usage: -- --out <abs dir>")
+		printerr("usage: -- --out <abs dir> | -- --verify-sidecar <abs png>")
 		quit(2)
 		return
 	var mk_err := DirAccess.make_dir_recursive_absolute(out)
@@ -90,6 +96,67 @@ func _nonempty_file(path: String) -> bool:
 	var sz := f.get_length()
 	f.close()
 	return sz > 0
+
+
+static func _file_sha256(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return ""
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return ""
+	var h := HashingContext.new()
+	h.start(HashingContext.HASH_SHA256)
+	h.update(bytes)
+	return h.finish().hex_encode()
+
+
+# Codex on PR 3653: verify the closed provenance sidecar parses as a complete JSON object with all required
+# picture_provenance.gd fields and an image_sha256 matching the saved PNG bytes on disk.
+static func valid_provenance_sidecar(sidecar_path: String, png_path: String) -> bool:
+	if not FileAccess.file_exists(sidecar_path) or not FileAccess.file_exists(png_path):
+		return false
+	var f := FileAccess.open(sidecar_path, FileAccess.READ)
+	if f == null:
+		return false
+	var raw := f.get_as_text()
+	var read_err := f.get_error()
+	f.close()
+	if (read_err != OK and read_err != ERR_FILE_EOF) or raw.strip_edges().is_empty():
+		return false
+	var parsed: Variant = JSON.parse_string(raw)
+	if not (parsed is Dictionary):
+		return false
+	var doc := parsed as Dictionary
+	if int(doc.get("schema", 0)) != 1:
+		return false
+	for key in ["picture_name", "stage", "date", "source_commit", "stamp_template_sha256", "image_sha256"]:
+		var v: Variant = doc.get(key)
+		if not (v is String) or str(v).strip_edges().is_empty():
+			return false
+	if str(doc["picture_name"]) != png_path.get_file():
+		return false
+	if str(doc["stage"]) not in PROV.STAGES:
+		return false
+	var sources: Variant = doc.get("sources")
+	if not (sources is Array) or (sources as Array).is_empty():
+		return false
+	for s in sources as Array:
+		if not (s is Dictionary):
+			return false
+		if not (s.get("source_commit") is String) or str(s.get("source_commit")).strip_edges().is_empty():
+			return false
+		if not (s.get("stage") is String) or str(s.get("stage")) not in PROV.STAGES:
+			return false
+	for arr_key in ["stamp_box", "strip_size", "covered_pixels", "strip_sha256"]:
+		var av: Variant = doc.get(arr_key)
+		if not (av is Array) or (av as Array).is_empty():
+			return false
+	if (doc["stamp_box"] as Array).size() != 4 or (doc["strip_size"] as Array).size() != 2:
+		return false
+	var png_sha := _file_sha256(png_path)
+	if png_sha.is_empty() or str(doc["image_sha256"]) != png_sha:
+		return false
+	return true
 
 
 # Artoo on PR 3161: inspect the actual blocker_highlights scene nodes, meshes, and materials instead of trusting API counts alone.
@@ -150,7 +217,7 @@ func _save(name: String) -> bool:
 		return false
 	var err: Error = PROV.save_png(img, p, PROV.capture_stage())
 	var png_ok := err == OK and _nonempty_file(p)
-	var sidecar_ok := _nonempty_file(p + ".provenance.json")
+	var sidecar_ok := valid_provenance_sidecar(p + ".provenance.json", p)
 	var ok := png_ok and sidecar_ok
 	_note(ok, "saved %s and provenance sidecar (err=%s, png=%s, sidecar=%s)" % [name, error_string(err), str(png_ok), str(sidecar_ok)])
 	if ok:
