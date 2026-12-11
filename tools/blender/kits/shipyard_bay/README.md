@@ -1,10 +1,15 @@
-# Shipyard Preview Bay Kit (Issue #3598, refs #3296, #2910, #2924)
+# Shipyard Preview Bay Kits (Issue #3648, refs #3598, #3296, #3245, #2910)
 
-Authored Blender parts for the zero-G SY-A orbital drydock bay (`godot/ui/campaign/flagship_podium.gd`), built in the Sunward Crusade Run 3B hull finish (`tools/blender/kits/voidsworn/stack.py` via `tools/blender/kits/shared/paint_stack.py`) and exported to `godot/assets/shipyard/shipyard_bay_kit.glb`.
+Authored Blender parts for the 4 distinct zero-G SY-A orbital shipyard bays wired in `godot/ui/campaign/flagship_podium.gd`:
 
-Zero gravity-based cradle plates, floor pedestals, or planetary winch/hook cranes remain: the docked ship floats free in open space inside the orbital drydock cage, serviced by a rail-mounted zero-G robotic welder gantry, articulated umbilical booms, and cantilevered perimeter magnetic mooring pylons framing the open space void below.
+1. **Industrial Steel (`godot/assets/shipyard/shipyard_bay_kit.glb`, 15 parts):** serves Sunward Crusade (`voidsworn`, warm forge amber/bronze key and rim), Meridian Directorate (`hegemony`, crisp slate-steel / cool ice-blue precision lighting and beacons), and Ashfall Hullbreakers (`corsair`, smoky oxidized rust / hot salvage-orange lighting and beacons). Built by `build_bay_kit.py` + `parts.py` in Sunward Run 3B finish (`tools/blender/kits/voidsworn/stack.py` via `tools/blender/kits/shared/paint_stack.py`).
+2. **Organic Growth Cradle (`godot/assets/shipyard/shipyard_bay_chorus.glb`, 12 parts):** serves the Chorus (`chorus`). Curved segmented organic chitin cradle ribs, sweeping overhead organic arches, calcified reef spines, cartilaginous root hubs, tiered brooding columns, rear nutrient incubator ridge, overhead carapace fronds, sinuous nutrient feeder tendrils, lower bio-polyp mooring blossoms, cantilevered sinew ligaments, hooded bioluminescent amber-olive spore-vein lanterns, and dorsal tending cilia (`parts_chorus.py`, metal=0.0, zero steel girders, zero Tyranid gore horror, zero neon green).
+3. **Obsidian Monolith Dock (`godot/assets/shipyard/shipyard_bay_eclipse.glb`, 12 parts):** serves Eclipse (`deathless`). Sharp dark faceted obsidian phase-lock ring arcs, suspended overhead phase-bridge halos, hexagonal framing monolith bars, hovering octahedral grav-anchor nodes, towering beveled basalt/obsidian monolith pillars, floating zero-G grav-pylons, rear Archive telemetry monolith vault, cantilevered sunshade heat-shield baffles, segmented phase-lock emitter lances, overhead phase-calibrator crown, faceted pyramid alignment beacons, and collimated cold-violet inspection projectors (`parts_eclipse.py`, zero human steel walkways/trusses, zero green).
+4. **Prism Kiln (`godot/assets/shipyard/shipyard_bay_glasswright.glb`, 13 parts):** serves the Glasswrights (`ithar`). Sculpted Venetian blown-glass kiln arches with seamlessly inset gold and cyan stained prism coves, curved overhead blown-glass vault bridges, twisted prism-lattice alignment ribs, optical astrolabe lens nodes, fluted kiln furnace spires, rear arched stained-glass refraction gallery, overhead pearl-nacre reflector vaults, braided spun crystalline filament tethers, cantilevered tuning-fork prism kiln pylons, double-arch blown-glass cantilever canes, overhead astrolabe kiln crown, cut-crystal refraction beacons, and sculptural hooded optical lamps (`parts_glasswright.py`, opaque pearl/prism shaders with `Transmission=0`, zero human industrial metal girders).
 
-## Parts (15 meshes under `shipyard_bay_kit`)
+Zero gravity-based cradle plates, floor pedestals, or planetary winch/hook cranes exist in any bay: every docked ship floats free in open zero-G space with >= 0.20 bay units swept clearance across 360-degree dreadnought yaw at narrow and widescreen aspects.
+
+## Industrial Steel Parts (15 meshes under `shipyard_bay_kit`)
 
 - `bay_truss_unit`: modular flanged space-truss girder bay (length 1.0 along Godot `-Z`, cross-section `0.26 x 0.26`) with L-angle chords, X-bracing, gussets, splice collars, bolts, utility conduit, and aged-bronze clamp collars.
 - `bay_truss_joint`: bolted forged structural intersection node block (`0.34` cube with 6 socket collars, aged-bronze band, dark bolt recesses, and corner studs).
@@ -38,10 +43,35 @@ $env:PC_RUNNER_TEST='1'; $env:PC_GPU_MODE='none'
   --cpu --tiles-out $env:TEMP\shipyard_tiles --out godot/assets/shipyard/shipyard_bay_kit.glb
 ```
 
-Rebuild meshes reusing baked tiles (CPU):
+Rebuild Industrial Steel meshes reusing baked tiles (CPU):
 ```powershell
 $env:PC_RUNNER_TEST='1'; $env:PC_GPU_MODE='none'
 & 'C:\Users\rcbai\Downloads\voidsworn_test\blender\blender-4.5.14-windows-x64\blender.exe' `
   -b --python-exit-code 1 -P tools/blender/kits/shipyard_bay/build_bay_kit.py -- `
   --cpu --tiles-out $env:TEMP\shipyard_tiles --reuse-tiles --out godot/assets/shipyard/shipyard_bay_kit.glb
+```
+
+## Non-Industrial Faction Bays (Chorus, Eclipse, Glasswrights)
+
+Built by `tools/blender/kits/shipyard_bay/build_faction_bays.py` (`parts_chorus.py`, `parts_eclipse.py`, `parts_glasswright.py`):
+
+- Each bay synthesizes 6 torus-periodic seamless PBR material zones (1024x1024 JPEG albedo + 512x512 lossless PNG ORM + 512x512 lossless PNG normal) plus lossless 256x256 PNG emissive maps calibrated from `tools/blender/kits/{chorus,eclipse,ithar}/stack.py`, with zero texture-only construction seams, hatches, or rivets (R549 / R558).
+- Every GLB export runs `build_bay_kit.verify_glb_image_formats()` to verify binary PNG magic bytes (`0x89 50 4E 47 0D 0A 1A 0A`) and `image/png` MIME on 100% of normal, ORM, and emissive maps (RULEBOOK 3.14).
+- All `.glb.import` sidecars pin `gltf/embedded_image_handling=2` so Godot keeps embedded textures inside the imported scene without extracting loose image files into `godot/assets/shipyard/`.
+
+Full bake and export of all 3 non-industrial bays (CPU):
+```powershell
+$env:PC_RUNNER_TEST='1'; $env:PC_GPU_MODE='none'
+& 'C:\Users\rcbai\Downloads\voidsworn_test\blender\blender-4.5.14-windows-x64\blender.exe' `
+  -b --python-exit-code 1 -P tools/blender/kits/shipyard_bay/build_faction_bays.py -- `
+  --cpu --bay all --tiles-out $env:TEMP\shipyard_faction_tiles --out-dir godot/assets/shipyard
+```
+
+Rebuild one faction bay (`chorus`, `eclipse`, or `glasswright`) with optional Cycles inspection render (CPU):
+```powershell
+$env:PC_RUNNER_TEST='1'; $env:PC_GPU_MODE='none'
+& 'C:\Users\rcbai\Downloads\voidsworn_test\blender\blender-4.5.14-windows-x64\blender.exe' `
+  -b --python-exit-code 1 -P tools/blender/kits/shipyard_bay/build_faction_bays.py -- `
+  --cpu --bay chorus --tiles-out $env:TEMP\shipyard_faction_tiles --reuse-tiles `
+  --out-dir godot/assets/shipyard --preview $env:TEMP\shipyard_faction_previews
 ```

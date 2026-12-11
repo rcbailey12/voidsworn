@@ -39,6 +39,11 @@ var _bay_root: Node3D
 var _bay_side := 0.0
 var _bay_top := 0.0
 var _key: DirectionalLight3D
+var _fill: DirectionalLight3D
+var _base_key_energy := 0.0
+var _base_fill_energy := 0.0
+var _bay_fac := "voidsworn"
+var _bay_kit_id := "industrial"
 
 
 func setup(C, ship: Dictionary, accent: Color, still := false, gantry := false) -> void:
@@ -304,6 +309,14 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	Look.apply(e, key, fill, {"quality": "high"})
 	_env = e
 	_key = key
+	_fill = fill
+	_base_key_energy = key.light_energy
+	_base_fill_energy = fill.light_energy
+	_bay_world = world
+	var run_fac := str(C.RUN.get("fac", "voidsworn")) if C.RUN is Dictionary else "voidsworn"
+	_bay_fac = bay_faction_id(str(fac) if FACTION_BAY_PRESETS.has(str(fac)) else run_fac)
+	_bay_kit_id = bay_kit_id_for(_bay_fac)
+	_apply_bay_lighting(_bay_fac)
 	_pivot = Node3D.new(); world.add_child(_pivot)
 	var view = Ship.new(); _pivot.add_child(view)
 	view.setup({"id": ship.get("uid", "podium"), "fac": fac, "cls": cls, "tpl": ship["tpl"], "facing": 0}, Vector3.ZERO)
@@ -335,7 +348,6 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	camera.fov = 30.0; camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	camera.look_at_from_position(Vector3(0, L * 0.55, L * 1.9), Vector3(0, -L * 0.04, 0)); camera.current = true
 	_camera = camera
-	_bay_world = world
 	_build_gantry(world)
 	# Issue 3136 r2 (Neon look r1): the battle sky behind the bay, built once the bay is on screen (the sky bake needs the
 	# tree). The page builds off-tree, so wait for it.
@@ -442,6 +454,115 @@ func _frame() -> void:
 
 
 const BAY_KIT_PATH := "res://assets/shipyard/shipyard_bay_kit.glb"
+const BAY_KIT_PATHS := {
+	"industrial": "res://assets/shipyard/shipyard_bay_kit.glb",
+	"chorus": "res://assets/shipyard/shipyard_bay_chorus.glb",
+	"eclipse": "res://assets/shipyard/shipyard_bay_eclipse.glb",
+	"glasswright": "res://assets/shipyard/shipyard_bay_glasswright.glb",
+}
+# Issue 3648 (Ryan Dec 11 2026): 4 distinct zero-G orbital shipyard bay kits across 6 factions.
+# Industrial steel serves Sunward Crusade, Meridian Directorate, and Ashfall Hullbreakers with distinct
+# lighting and palette moods; Chorus, Eclipse, and Glasswrights each load their own zero-G bay GLB.
+const FACTION_BAY_PRESETS := {
+	"voidsworn": {
+		"kit": "industrial",
+		"look_fac": "voidsworn",
+		"variant": "voidsworn",
+		"key_color": Color(1.00, 0.92, 0.80),
+		"key_mul": 1.00,
+		"fill_color": Color(0.68, 0.60, 0.56),
+		"fill_mul": 1.00,
+		"ambient_color": Color(0.92, 0.86, 0.80),
+		"rim_color": Color(1.00, 0.72, 0.36),
+		"rim_mix": 0.42,
+		"spot_color": Color(1.00, 0.86, 0.62),
+		"spot_alt_color": Color(1.00, 0.86, 0.62),
+		"spot_energy": 0.68,
+	},
+	"hegemony": {
+		"kit": "industrial",
+		"look_fac": "voidsworn",
+		"variant": "hegemony",
+		"key_color": Color(0.88, 0.95, 1.00),
+		"key_mul": 1.02,
+		"fill_color": Color(0.46, 0.68, 0.96),
+		"fill_mul": 1.15,
+		"ambient_color": Color(0.76, 0.88, 1.00),
+		"rim_color": Color(0.55, 0.82, 1.00),
+		"rim_mix": 0.55,
+		"spot_color": Color(0.78, 0.92, 1.00),
+		"spot_alt_color": Color(0.78, 0.92, 1.00),
+		"spot_energy": 0.66,
+		"steel_tint": Color(0.90, 0.96, 1.06),
+		"accent_tint": Color(0.74, 0.88, 1.04),
+		"beacon_amber": Color(0.38, 0.82, 1.00),
+		"beacon_red": Color(0.32, 0.68, 1.00),
+	},
+	"corsair": {
+		"kit": "industrial",
+		"look_fac": "voidsworn",
+		"variant": "corsair",
+		"key_color": Color(1.00, 0.82, 0.64),
+		"key_mul": 0.98,
+		"fill_color": Color(0.72, 0.44, 0.30),
+		"fill_mul": 1.12,
+		"ambient_color": Color(0.88, 0.72, 0.62),
+		"rim_color": Color(1.00, 0.50, 0.20),
+		"rim_mix": 0.55,
+		"spot_color": Color(1.00, 0.68, 0.38),
+		"spot_alt_color": Color(1.00, 0.68, 0.38),
+		"spot_energy": 0.72,
+		"steel_tint": Color(1.04, 0.88, 0.78),
+		"accent_tint": Color(1.06, 0.78, 0.56),
+		"beacon_amber": Color(1.00, 0.46, 0.10),
+		"beacon_red": Color(1.00, 0.22, 0.06),
+	},
+	"chorus": {
+		"kit": "chorus",
+		"look_fac": "chorus",
+		"variant": "chorus",
+		"key_color": Color(1.00, 0.94, 0.78),
+		"key_mul": 0.98,
+		"fill_color": Color(0.60, 0.58, 0.34),
+		"fill_mul": 1.15,
+		"ambient_color": Color(0.88, 0.86, 0.68),
+		"rim_color": Color(0.88, 0.72, 0.26),
+		"rim_mix": 0.48,
+		"spot_color": Color(0.94, 0.82, 0.46),
+		"spot_alt_color": Color(0.88, 0.74, 0.36),
+		"spot_energy": 0.62,
+	},
+	"deathless": {
+		"kit": "eclipse",
+		"look_fac": "deathless",
+		"variant": "deathless",
+		"key_color": Color(0.90, 0.86, 1.00),
+		"key_mul": 1.00,
+		"fill_color": Color(0.54, 0.42, 0.90),
+		"fill_mul": 1.20,
+		"ambient_color": Color(0.78, 0.72, 0.96),
+		"rim_color": Color(0.72, 0.50, 1.00),
+		"rim_mix": 0.60,
+		"spot_color": Color(0.76, 0.64, 1.00),
+		"spot_alt_color": Color(0.64, 0.48, 1.00),
+		"spot_energy": 0.66,
+	},
+	"ithar": {
+		"kit": "glasswright",
+		"look_fac": "ithar",
+		"variant": "ithar",
+		"key_color": Color(1.00, 0.95, 0.86),
+		"key_mul": 0.96,
+		"fill_color": Color(0.46, 0.82, 0.92),
+		"fill_mul": 1.15,
+		"ambient_color": Color(0.88, 0.92, 0.96),
+		"rim_color": Color(0.96, 0.84, 0.54),
+		"rim_mix": 0.38,
+		"spot_color": Color(0.96, 0.90, 0.72),
+		"spot_alt_color": Color(0.46, 0.92, 0.88),
+		"spot_energy": 0.56,
+	},
+}
 const BAY_SHIP := 5.2   # the hull's length in the campaign map's shipyard (map3d.gd _hull(.., "Cruiser", 5.2))
 const BAY_ASPECT := 0.816   # the bay view's portrait shape the frame was composed for (611x749)
 const BAY_SIDE := 3.0   # half width of the gantry at that shape, in map units
@@ -455,22 +576,124 @@ static func clear_static() -> void:
 	_bay_kit_cache.clear()
 
 
-static func _bay_kit() -> Dictionary:
-	if not _bay_kit_cache.is_empty():
-		return _bay_kit_cache
+static func bay_faction_id(fac: String) -> String:
+	return fac if FACTION_BAY_PRESETS.has(fac) else "voidsworn"
+
+
+static func bay_preset_for(fac: String) -> Dictionary:
+	return FACTION_BAY_PRESETS[bay_faction_id(fac)]
+
+
+static func bay_kit_id_for(fac: String) -> String:
+	return str(bay_preset_for(fac)["kit"])
+
+
+static func bay_kit_path_for(fac: String) -> String:
+	return str(BAY_KIT_PATHS[bay_kit_id_for(fac)])
+
+
+func bay_faction() -> String:
+	return _bay_fac
+
+
+func bay_kit_id() -> String:
+	return _bay_kit_id
+
+
+func set_bay_faction(fac: String) -> void:
+	var resolved := bay_faction_id(fac)
+	_bay_fac = resolved
+	_bay_kit_id = bay_kit_id_for(resolved)
+	_apply_bay_lighting(resolved)
+	if is_instance_valid(_bay_world):
+		var side := _bay_side if _bay_side > 0.0 else BAY_SIDE
+		var top := _bay_top if _bay_top > 0.0 else BAY_TOP
+		_build_gantry(_bay_world, side, top)
+
+
+func _apply_bay_lighting(fac: String) -> void:
+	var preset := bay_preset_for(fac)
+	if is_instance_valid(_key):
+		_key.light_color = preset["key_color"]
+		if _base_key_energy > 0.0:
+			_key.light_energy = _base_key_energy * float(preset["key_mul"])
+	if is_instance_valid(_fill):
+		_fill.light_color = preset["fill_color"]
+		if _base_fill_energy > 0.0:
+			_fill.light_energy = _base_fill_energy * float(preset["fill_mul"])
+	if _env != null:
+		_env.ambient_light_color = preset["ambient_color"]
+	if is_instance_valid(_bay_world):
+		var rim_col: Color = preset["rim_color"]
+		var rim_mix: float = float(preset["rim_mix"])
+		for lname: String in ["LookRim", "LookRimSoft"]:
+			var rl := _bay_world.get_node_or_null(lname)
+			if rl != null and rl.has_method("set_landmark"):
+				rl.call("set_landmark", rim_col, rim_mix, 0.0)
+		var fl := _bay_world.get_node_or_null("LookFront")
+		if fl != null and fl.has_method("set_landmark"):
+			fl.call("set_landmark", preset["fill_color"], rim_mix * 0.65, 0.0)
+
+
+static func _tint_linear_albedo(m: BaseMaterial3D, tint: Color) -> void:
+	var c := m.albedo_color.srgb_to_linear()
+	var out := Color(c.r * tint.r, c.g * tint.g, c.b * tint.b).linear_to_srgb()
+	out.a = m.albedo_color.a
+	m.albedo_color = out
+
+
+static func _apply_industrial_mood(mat: BaseMaterial3D, preset: Dictionary) -> void:
+	var nm := mat.resource_name
+	if nm == "p3_sun_window" or nm.begins_with("p3_sun_window."):
+		return
+	if preset.has("beacon_amber") and (nm == "bay_glow_amber" or nm.begins_with("bay_glow_amber.") or nm == "bay_vent_ember" or nm.begins_with("bay_vent_ember.")):
+		var c: Color = preset["beacon_amber"]
+		mat.albedo_color = c
+		mat.emission = c
+		return
+	if preset.has("beacon_red") and (nm == "bay_glow_red" or nm.begins_with("bay_glow_red.")):
+		var c: Color = preset["beacon_red"]
+		mat.albedo_color = c
+		mat.emission = c
+		return
+	if nm == "bay_glow_work" or nm.begins_with("bay_glow_work."):
+		var c: Color = preset["spot_color"]
+		mat.albedo_color = c
+		mat.emission = c
+		return
+	if mat.emission_enabled:
+		return
+	if preset.has("accent_tint") and (nm.begins_with("bay_bronze") or nm.begins_with("bay_gold")):
+		_tint_linear_albedo(mat, preset["accent_tint"])
+	elif preset.has("steel_tint"):
+		_tint_linear_albedo(mat, preset["steel_tint"])
+
+
+static func _bay_kit(fac := "voidsworn") -> Dictionary:
+	var resolved := bay_faction_id(fac)
+	var preset := bay_preset_for(resolved)
+	var kit_id := str(preset["kit"])
+	var variant := str(preset["variant"])
+	var cache_key := "%s|%s" % [kit_id, variant]
+	if _bay_kit_cache.has(cache_key):
+		return _bay_kit_cache[cache_key]
+	var path := str(BAY_KIT_PATHS[kit_id])
 	var scene_root: Node = null
-	if ResourceLoader.exists(BAY_KIT_PATH):
-		var packed := load(BAY_KIT_PATH)
+	if ResourceLoader.exists(path):
+		var packed := load(path)
 		if packed is PackedScene:
 			scene_root = (packed as PackedScene).instantiate()
-	elif FileAccess.file_exists(BAY_KIT_PATH):
+	if scene_root == null and FileAccess.file_exists(path):
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
-		if doc.append_from_buffer(FileAccess.get_file_as_bytes(BAY_KIT_PATH), "", state) == OK:
+		if doc.append_from_buffer(FileAccess.get_file_as_bytes(path), "", state) == OK:
 			scene_root = doc.generate_scene(state)
+	var kit := {}
 	if scene_root == null:
-		push_error("flagship_podium: missing shipyard bay kit at " + BAY_KIT_PATH)
-		return _bay_kit_cache
+		push_error("flagship_podium: missing shipyard bay kit at " + path)
+		return kit
+	var look_fac := str(preset["look_fac"])
+	var has_mood := kit_id == "industrial" and variant != "voidsworn"
 	for node in scene_root.find_children("*", "MeshInstance3D", true, false):
 		var src := node as MeshInstance3D
 		if src == null or src.mesh == null:
@@ -480,15 +703,22 @@ static func _bay_kit() -> Dictionary:
 		for i in mesh.get_surface_count():
 			var mat: Material = src.get_active_material(i)
 			if mat != null:
-				mat = Look.hull(mat, "voidsworn", true)
+				mat = Look.hull(mat, look_fac, true)
 				var is_window := mat is BaseMaterial3D and (mat.resource_name == "p3_sun_window" or mat.resource_name.begins_with("p3_sun_window."))
-				if mat is BaseMaterial3D and not is_window and (mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
-					(mat as BaseMaterial3D).vertex_color_use_as_albedo = true
+				if mat is BaseMaterial3D:
+					var bm := mat as BaseMaterial3D
+					if has_mood:
+						_apply_industrial_mood(bm, preset)
+					bm.set_meta("bay_faction", resolved)
+					bm.set_meta("bay_kit_id", kit_id)
+					if not is_window and not bm.emission_enabled and (mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
+						bm.vertex_color_use_as_albedo = true
 				mesh.surface_set_material(i, mat)
 			mats.append(mat)
-		_bay_kit_cache[String(src.name)] = {"mesh": mesh, "mats": mats}
+		kit[String(src.name)] = {"mesh": mesh, "mats": mats}
 	scene_root.free()
-	return _bay_kit_cache
+	_bay_kit_cache[cache_key] = kit
+	return kit
 
 
 static func _bay_part(parent: Node3D, kit: Dictionary, part_name: String, pos: Vector3, scale_v := Vector3.ONE, basis_v := Basis.IDENTITY) -> MeshInstance3D:
@@ -511,7 +741,7 @@ static func _bay_batch_add(batches: Dictionary, part_name: String, pos: Vector3,
 
 
 static func _bay_flush_batches(parent: Node3D, kit: Dictionary, batches: Dictionary) -> void:
-	# Batch repeated authored kit segments (trusses, joints, keel rails, walkways) into one MultiMeshInstance3D per part.
+	# Batch repeated authored kit segments (trusses, spines, ribs, joints, walkways) into one MultiMeshInstance3D per part.
 	for part_name: String in batches:
 		var entry: Dictionary = kit.get(part_name, {})
 		var xfs: Array = batches[part_name]
@@ -529,7 +759,13 @@ static func _bay_flush_batches(parent: Node3D, kit: Dictionary, batches: Diction
 		# Preserve authored transforms on metadata so headless checks (DummyRenderer) read real instance poses.
 		mmi.set_meta("instance_transforms", xfs.duplicate())
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		mmi.layers |= Look.RIM_SOFT_LAYER
+		var rim_none := false
+		for m in (entry.get("mats", []) as Array):
+			if m is Material and (m as Material).has_meta("look_rim_none"):
+				rim_none = true
+				break
+		if not rim_none:
+			mmi.layers |= Look.RIM_SOFT_LAYER
 		parent.add_child(mmi)
 
 
@@ -548,7 +784,7 @@ static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vec
 	var scale_v := Vector3(ws, ws, seg_len)
 	for i in count:
 		var mid := a.lerp(b, (float(i) + 0.5) / float(count))
-		if batches is Dictionary and (not (batches as Dictionary).is_empty() or part_name in ["bay_truss_unit", "bay_keel_rail", "bay_orbital_brace"]):
+		if batches is Dictionary:
 			_bay_batch_add(batches as Dictionary, part_name, mid, scale_v, basis_v)
 		else:
 			_bay_part(parent, kit, part_name, mid, scale_v, basis_v)
@@ -565,7 +801,7 @@ static func _segment_min_radius_xz(a: Vector2, b: Vector2) -> float:
 
 static func _umbilical_side_target(origin: Vector3, target_y: float, side: float, arm_safe_r: float) -> Vector3:
 	# Keep the entire articulated boom centerline outside arm_safe_r so every exported coupler,
-	# petal, and clamp vertex clears the ship's full 360-degree swept yaw cylinder at any aspect.
+	# tendril, petal, and clamp vertex clears the ship's full 360-degree swept yaw cylinder at any aspect.
 	var sx := -1.0 if origin.x < 0.0 else 1.0
 	var wide_tz := -0.78
 	var min_wide_x := sqrt(maxf(0.0, arm_safe_r * arm_safe_r - wide_tz * wide_tz))
@@ -587,11 +823,14 @@ static func _umbilical_side_target(origin: Vector3, target_y: float, side: float
 
 
 func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
-	# Issue 3598 (refs 3296, 2910, 2924): authored zero-G orbital drydock kit in Sunward Run 3B finish.
-	# No gravity turntable plate, floor pedestal, or planetary hoist crane: the ship floats free in open
-	# space inside the orbital truss cage, framed by cantilevered magnetic mooring pylons, a rail-mounted
-	# zero-G robotic welder gantry, and articulated umbilical booms.
-	var kit := _bay_kit()
+	# Issue 3648 (refs 3598, 3296, 3245): 4 distinct zero-G orbital shipyard bays selected deterministically
+	# from faction id. No gravity turntable plate, floor pedestal, or planetary hoist crane in any bay.
+	var resolved_fac := bay_faction_id(_bay_fac)
+	var preset := bay_preset_for(resolved_fac)
+	var kit_id := str(preset["kit"])
+	_bay_fac = resolved_fac
+	_bay_kit_id = kit_id
+	var kit := _bay_kit(resolved_fac)
 	var k := _bounds.get_longest_axis_size() / BAY_SHIP
 	if is_instance_valid(_bay_root):
 		_bay_root.free()
@@ -605,18 +844,61 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 		var ep := _bounds.get_endpoint(ci)
 		ship_swept_r = maxf(ship_swept_r, (Vector2(ep.x, ep.z).length() + center_xz) * inv_k)
 	var ship_half_h := (_bounds.size.y * 0.5) * inv_k
-	var bay_side := maxf(side, ship_swept_r + 0.18)
+	var bay_side := maxf(side, ship_swept_r + 0.22)
 	var bay_top := maxf(top, ship_half_h + 1.12)
+	var floor_y := minf(-1.72, -(ship_half_h + 0.96))
 	_bay_root = Node3D.new()
 	_bay_root.name = "ShipyardBayRoot"
+	_bay_root.set_meta("bay_faction", resolved_fac)
+	_bay_root.set_meta("bay_kit_id", kit_id)
+	_bay_root.set_meta("bay_kit_path", BAY_KIT_PATHS[kit_id])
 	world.add_child(_bay_root)
 	var bay := Node3D.new()
 	bay.name = "ShipyardBay"
 	bay.position = ship_center
 	bay.scale = Vector3.ONE * k
 	_bay_root.add_child(bay)
+	var spot_side := bay_side
+	match kit_id:
+		"chorus":
+			spot_side = _build_chorus_bay(bay, kit, bay_side, bay_top, floor_y, ship_swept_r, ship_half_h)
+		"eclipse":
+			spot_side = _build_eclipse_bay(bay, kit, bay_side, bay_top, floor_y, ship_swept_r, ship_half_h)
+		"glasswright":
+			spot_side = _build_glasswright_bay(bay, kit, bay_side, bay_top, floor_y, ship_swept_r, ship_half_h)
+		_:
+			_build_industrial_bay(bay, kit, bay_side, bay_top, floor_y, ship_swept_r, ship_half_h)
+	_add_bay_spotlights(bay, ship_center, k, spot_side, bay_top, -3.6, preset)
+
+
+func _add_bay_spotlights(bay: Node3D, ship_center: Vector3, k: float, spot_side: float, bay_top: float, back: float, preset: Dictionary) -> void:
+	var spot_col: Color = preset["spot_color"]
+	var spot_alt: Color = preset.get("spot_alt_color", spot_col)
+	var spot_energy: float = float(preset["spot_energy"])
+	var positions: Array[Vector3] = [
+		Vector3(-spot_side, bay_top, back),
+		Vector3(spot_side, bay_top, back),
+		Vector3(-spot_side, bay_top, 1.2),
+		Vector3(spot_side, bay_top, 1.2),
+	]
+	for idx in positions.size():
+		var lamp := SpotLight3D.new()
+		lamp.name = "BaySpot_%d" % idx
+		lamp.light_color = spot_col if (idx % 2 == 0) else spot_alt
+		lamp.light_energy = spot_energy
+		lamp.spot_range = 11.5 * k
+		lamp.spot_angle = 30.0
+		lamp.spot_attenuation = 0.8
+		lamp.shadow_enabled = false
+		_bay_root.add_child(lamp)
+		var from: Vector3 = bay.transform * positions[idx]
+		lamp.transform = Transform3D(Basis.looking_at((ship_center - from).normalized(), Vector3.UP), from)
+
+
+func _build_industrial_bay(bay: Node3D, kit: Dictionary, bay_side: float, bay_top: float, floor_y: float, ship_swept_r: float, ship_half_h: float) -> void:
+	# Issue 3598 (refs 3296, 2910, 2924): industrial zero-G orbital drydock kit serving Sunward Crusade,
+	# Meridian Directorate, and Ashfall Hullbreakers with distinct faction lighting and palette mood.
 	var batches := {}
-	var floor_y := minf(-1.7, -(ship_half_h + 0.85))
 	var back := -3.6
 	var near := 4.6   # outer orbital spine rails run forward toward camera out of the bottom frame
 	var mid_y := floor_y + (bay_top - floor_y) * 0.56
@@ -672,7 +954,7 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 			_bay_batch_add(batches, "bay_walkway_panel", Vector3(sx * flank_mid_x, floor_y + 0.14, wz), Vector3(flank_w, 1.0, side_seg))
 	_bay_flush_batches(bay, kit, batches)
 	# Four cantilevered zero-G magnetic mooring pylons anchored to the outer perimeter spine rails,
-	# reaching into the edge of the open space abyss below the free-floating ship (top y <= -1.02)
+	# reaching into the edge of the open space abyss below the free-floating ship
 	var outrigger_len := clampf(inner_rail_x - 2.20, 0.48, 0.85)
 	for sx in [-1.0, 1.0]:
 		for pz: float in [-1.80, 1.40]:
@@ -683,7 +965,7 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 			var pylon_pos := Vector3(sx * (inner_rail_x - outrigger_len * 0.94), floor_y + 0.10, pz)
 			var to_center := Vector3(-pylon_pos.x, 0.0, -pylon_pos.z).normalized()
 			_bay_part(bay, kit, "bay_mooring_pylon", pylon_pos, Vector3.ONE, Basis.looking_at(to_center, Vector3.UP))
-	# Plated control towers with Run 3B recessed multi-tone viewports and caged red beacons on outboard crowns
+	# Plated control towers with Run 3B recessed multi-tone viewports and caged beacons on outboard crowns
 	var tower_h := maxf(1.0, bay_top - floor_y - 0.2)
 	for sx in [-1.0, 1.0]:
 		_bay_part(bay, kit, "bay_control_tower",
@@ -700,10 +982,10 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	var welder_x := clampf(bay_side * 0.29, 0.88, 1.12)
 	_bay_part(bay, kit, "bay_welder_gantry", Vector3(welder_x, bay_top, -1.0))
 	# Articulated zero-G umbilical booms reaching from overhead, side posts, and lower-rear posts,
-	# clamped outside ship_swept_r + 0.30 (guaranteeing >= 0.08 bay units vertex clearance at every yaw and aspect)
-	var arm_safe_r := ship_swept_r + 0.30
+	# clamped outside ship_swept_r + 0.34 (guaranteeing >= 0.20 bay units vertex clearance at every yaw and aspect)
+	var arm_safe_r := ship_swept_r + 0.34
 	var up_origin := Vector3(-clampf(bay_side * 0.39, 1.18, 1.52), bay_top - 0.02, -1.0)
-	var up_target := Vector3(-clampf(bay_side * 0.22, 0.68, 0.84), maxf(bay_top - 0.88, ship_half_h + 0.34), -0.32)
+	var up_target := Vector3(-clampf(bay_side * 0.22, 0.68, 0.84), maxf(bay_top - 0.86, ship_half_h + 0.40), -0.32)
 	var up_span := up_target - up_origin
 	_bay_part(bay, kit, "bay_umbilical_arm", up_origin, Vector3(0.92, 0.92, up_span.length()), Basis.looking_at(up_span.normalized(), Vector3.UP))
 	var left_origin := Vector3(-bay_side, 0.22, -1.0)
@@ -720,13 +1002,12 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 		var rear_span := Vector3(rear_tx, -0.38, rear_tz) - rear_origin
 		if rear_span.length() >= 0.25:
 			_bay_part(bay, kit, "bay_umbilical_arm", rear_origin, Vector3(0.85, 0.85, rear_span.length()), Basis.looking_at(rear_span.normalized(), Vector3.UP))
-	# caged amber running lights seated flush on the top back rail joints so full domes and cage caps sit cleanly inside frame
+	# Caged running lights seated flush on the top back rail joints so full domes and cage caps sit cleanly inside frame
 	for i in 3:
 		_bay_part(bay, kit, "bay_beacon_amber",
 			Vector3(-bay_side + bay_side * i, bay_top + 0.125, back),
 			Vector3(0.72, 0.48, 0.72))
-	# swiveled work floodlight housings (rear pair bolted to the inner rear corner posts below the overhead cross-girders
-	# so no bright lens pokes through the overhead truss lattice) and SpotLight3D beams illuminating the hull
+	# Swiveled work floodlight housings aimed at the docked hull
 	var flood_heads: Array[Vector3] = [
 		Vector3(-bay_side + 0.16, bay_top - 0.88, back + 0.14),
 		Vector3(bay_side - 0.16, bay_top - 0.88, back + 0.14),
@@ -736,17 +1017,271 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	for head_pos: Vector3 in flood_heads:
 		var head_dir := (Vector3.ZERO - head_pos).normalized()
 		_bay_part(bay, kit, "bay_floodlight", head_pos, Vector3.ONE, Basis.looking_at(head_dir, Vector3.UP))
-	for spot_at: Vector3 in [Vector3(-bay_side, bay_top, back), Vector3(bay_side, bay_top, back), Vector3(-bay_side, bay_top, 1.2), Vector3(bay_side, bay_top, 1.2)]:
-		var lamp := SpotLight3D.new()
-		lamp.light_color = Color(1.0, 0.9, 0.76)
-		lamp.light_energy = 0.6
-		lamp.spot_range = 11.0 * k
-		lamp.spot_angle = 30.0
-		lamp.spot_attenuation = 0.8
-		lamp.shadow_enabled = false
-		_bay_root.add_child(lamp)
-		var from: Vector3 = bay.transform * spot_at
-		lamp.transform = Transform3D(Basis.looking_at((ship_center - from).normalized(), Vector3.UP), from)
+
+
+func _build_chorus_bay(bay: Node3D, kit: Dictionary, bay_side: float, bay_top: float, floor_y: float, ship_swept_r: float, ship_half_h: float) -> float:
+	# Chorus Organic Growth Cradle: curved chitin cradle ribs, sweeping overhead organic arches,
+	# sinuous nutrient feeder tendrils, bioluminescent amber-olive spore-vein lanterns, zero steel trusses.
+	var batches := {}
+	var back := -3.6
+	var near := 4.4
+	var arch_side := maxf(bay_side, ship_swept_r + 0.56)
+	var mid_y := floor_y + (bay_top - floor_y) * 0.56
+	var arch_cy := (bay_top + floor_y) * 0.5
+	var arch_sy := (bay_top - floor_y) * 0.5 / 2.21
+	var bridge_sx := arch_side / 3.0
+	var tower_h := maxf(1.0, bay_top - floor_y - 0.2)
+	# Sweeping chitin cradle ribs arcing around the zero-G berthing envelope
+	for az: float in [back, -1.85, -0.35, 1.15]:
+		for sx: float in [-1.0, 1.0]:
+			var rib_basis := Basis(Vector3.UP, 0.0 if sx > 0.0 else PI)
+			_bay_batch_add(batches, "chorus_cradle_rib", Vector3(sx * arch_side, arch_cy, az), Vector3(1.0, arch_sy, 1.0), rib_basis)
+	# Overhead curved organic bridge arches spanning the open berthing crown
+	for bz: float in [back, -1.0]:
+		_bay_part(bay, kit, "chorus_overhead_arch", Vector3(0.0, bay_top - 0.14, bz), Vector3(bridge_sx, 1.0, 1.0))
+	# Calcified reef perimeter spines and integrated rear vertical growth ribs rooting the incubator ridge
+	for sx: float in [-1.0, 1.0]:
+		_bay_span(bay, kit, "chorus_spine_segment", Vector3(sx * arch_side, floor_y, back), Vector3(sx * arch_side, floor_y, near), 0.28, 0.26, -1, batches)
+		_bay_span(bay, kit, "chorus_spine_segment", Vector3(sx * arch_side, bay_top - 0.12, back), Vector3(sx * arch_side, bay_top - 0.12, 1.4), 0.26, 0.26, -1, batches)
+		_bay_batch_add(batches, "chorus_root_node", Vector3(sx * arch_side, floor_y, back), Vector3.ONE * 0.92)
+		_bay_batch_add(batches, "chorus_root_node", Vector3(sx * arch_side, floor_y, -1.0), Vector3.ONE * 0.88)
+	for rx_frac: float in [-0.48, 0.10]:
+		var rx_post := rx_frac * arch_side
+		_bay_span(bay, kit, "chorus_spine_segment", Vector3(rx_post, floor_y, back), Vector3(rx_post, bay_top - 0.10, back), 0.26, 0.26, 5, batches)
+		_bay_batch_add(batches, "chorus_root_node", Vector3(rx_post, floor_y, back), Vector3.ONE * 0.88)
+		_bay_batch_add(batches, "chorus_root_node", Vector3(rx_post, bay_top - 0.08, back), Vector3.ONE * 0.86)
+	_bay_span(bay, kit, "chorus_spine_segment", Vector3(-arch_side, floor_y, back), Vector3(arch_side, floor_y, back), 0.28, 0.26, -1, batches)
+	for i in 3:
+		_bay_batch_add(batches, "chorus_root_node", Vector3(-arch_side + arch_side * i, bay_top - 0.06, back), Vector3.ONE * 0.92)
+	_bay_flush_batches(bay, kit, batches)
+	# Tiered brooding anchor columns, spore lanterns, and lower cantilevered bio-polyp mooring blossoms
+	var outrigger_len := clampf(arch_side - 2.30, 0.56, 0.90)
+	for sx: float in [-1.0, 1.0]:
+		var col_basis := Basis(Vector3.UP, 0.0 if sx > 0.0 else PI)
+		_bay_part(bay, kit, "chorus_brood_pillar",
+			Vector3(sx * (arch_side + 0.45), (bay_top + floor_y - 0.2) * 0.5, back - 0.12),
+			Vector3(1.0, tower_h / 4.0, 1.0), col_basis)
+		_bay_part(bay, kit, "chorus_spore_lantern",
+			Vector3(sx * (arch_side + 0.55), bay_top - 0.08, back + 0.16),
+			Vector3.ONE * 0.88)
+		for pz: float in [-1.80, 1.35]:
+			var rail_pt := Vector3(sx * arch_side, floor_y, pz)
+			var tip_pt := Vector3(sx * (arch_side - outrigger_len), floor_y, pz)
+			_bay_part(bay, kit, "chorus_tendon_bridge", rail_pt, Vector3(1.0, 1.0, outrigger_len),
+				Basis.looking_at((tip_pt - rail_pt).normalized(), Vector3.UP))
+			var polyp_pos := Vector3(sx * (arch_side - outrigger_len * 0.92), floor_y + 0.10, pz)
+			var to_center := Vector3(-polyp_pos.x, 0.0, -polyp_pos.z).normalized()
+			_bay_part(bay, kit, "chorus_bio_polyp", polyp_pos, Vector3.ONE, Basis.looking_at(to_center, Vector3.UP))
+	# Rear nutrient incubator ridge, overhead dorsal carapace fronds, crown tending cilia, and spore lanterns
+	_bay_part(bay, kit, "chorus_incubator_sac", Vector3(-arch_side * 0.19, mid_y + 0.22, back - 0.18))
+	for i in 3:
+		_bay_part(bay, kit, "chorus_canopy_frond", Vector3(-arch_side * 0.58 + i * arch_side * 0.58, bay_top + 0.02, back + 0.72))
+		var lantern_y := (bay_top + 0.11) if i == 1 else (bay_top + 0.06)
+		_bay_part(bay, kit, "chorus_spore_lantern", Vector3(-arch_side + arch_side * i, lantern_y, back), Vector3(0.74, 0.48, 0.74))
+	var crown_x := clampf(arch_side * 0.27, 0.88, 1.15)
+	_bay_part(bay, kit, "chorus_crown_cilia", Vector3(crown_x, bay_top - 0.02, -1.0))
+	# Sinuous nutrient feeder tendrils clamped outside ship_swept_r + 0.34
+	var arm_safe_r := ship_swept_r + 0.34
+	var up_origin := Vector3(-clampf(arch_side * 0.38, 1.18, 1.52), bay_top - 0.06, -1.0)
+	var up_target := Vector3(-clampf(arch_side * 0.22, 0.68, 0.88), maxf(bay_top - 0.86, ship_half_h + 0.40), -0.35)
+	var up_span := up_target - up_origin
+	_bay_part(bay, kit, "chorus_feeder_tendril", up_origin, Vector3(0.92, 0.92, up_span.length()), Basis.looking_at(up_span.normalized(), Vector3.UP))
+	var left_origin := Vector3(-arch_side, 0.22, -1.0)
+	var left_span := _umbilical_side_target(left_origin, 0.06, arch_side, arm_safe_r) - left_origin
+	_bay_part(bay, kit, "chorus_feeder_tendril", left_origin, Vector3(0.92, 0.92, left_span.length()), Basis.looking_at(left_span.normalized(), Vector3.UP))
+	var right_origin := Vector3(arch_side, -0.15, -1.0)
+	var right_span := _umbilical_side_target(right_origin, -0.02, arch_side, arm_safe_r) - right_origin
+	_bay_part(bay, kit, "chorus_feeder_tendril", right_origin, Vector3(0.92, 0.92, right_span.length()), Basis.looking_at(right_span.normalized(), Vector3.UP))
+	for sx: float in [-1.0, 1.0]:
+		var rear_origin := Vector3(sx * arch_side * 0.48, -0.45, back)
+		var rear_tx: float = sx * arch_side * 0.42
+		var max_rear_tz := -sqrt(maxf(0.0, arm_safe_r * arm_safe_r - rear_tx * rear_tx))
+		var rear_tz := minf(back + 0.72, max_rear_tz)
+		var rear_span := Vector3(rear_tx, -0.36, rear_tz) - rear_origin
+		if rear_span.length() >= 0.25:
+			_bay_part(bay, kit, "chorus_feeder_tendril", rear_origin, Vector3(0.86, 0.86, rear_span.length()), Basis.looking_at(rear_span.normalized(), Vector3.UP))
+	return arch_side
+
+
+func _build_eclipse_bay(bay: Node3D, kit: Dictionary, bay_side: float, bay_top: float, floor_y: float, ship_swept_r: float, ship_half_h: float) -> float:
+	# Eclipse Obsidian Monolith Dock: sharp dark faceted obsidian phase-lock arcs, floating grav-pylons,
+	# beveled basalt framing monoliths, suspended alignment rings, and cold violet-indigo corona seams.
+	var batches := {}
+	var back := -3.6
+	var near := 4.4
+	var arch_side := maxf(bay_side, ship_swept_r + 0.56)
+	var mid_y := floor_y + (bay_top - floor_y) * 0.56
+	var arch_cy := (bay_top + floor_y) * 0.5
+	var arch_sy := (bay_top - floor_y) * 0.5 / 2.09
+	var bridge_sx := arch_side / 3.0
+	var tower_h := maxf(1.0, bay_top - floor_y - 0.2)
+	# Suspended faceted phase-lock alignment ring arcs
+	for az: float in [back, -1.55, 0.85]:
+		for sx: float in [-1.0, 1.0]:
+			var arc_basis := Basis(Vector3.UP, 0.0 if sx > 0.0 else PI)
+			_bay_batch_add(batches, "eclipse_phase_arc", Vector3(sx * arch_side, arch_cy, az), Vector3(1.0, arch_sy, 1.0), arc_basis)
+	# Overhead suspended obsidian phase-bridge halos
+	for bz: float in [back, -1.0]:
+		_bay_part(bay, kit, "eclipse_overhead_ring", Vector3(0.0, bay_top - 0.14, bz), Vector3(bridge_sx, 1.0, 1.0))
+	# Hexagonal obsidian perimeter monolith framing bars and hovering octahedral grav-anchor nodes
+	for sx: float in [-1.0, 1.0]:
+		_bay_span(bay, kit, "eclipse_spine_bar", Vector3(sx * arch_side, floor_y, back), Vector3(sx * arch_side, floor_y, near), 0.26, 0.26, -1, batches)
+		_bay_span(bay, kit, "eclipse_spine_bar", Vector3(sx * arch_side, bay_top - 0.12, back), Vector3(sx * arch_side, bay_top - 0.12, 1.4), 0.24, 0.26, -1, batches)
+		_bay_batch_add(batches, "eclipse_anchor_node", Vector3(sx * arch_side, floor_y, back), Vector3.ONE * 0.90)
+		_bay_batch_add(batches, "eclipse_anchor_node", Vector3(sx * arch_side, floor_y, -1.0), Vector3.ONE * 0.86)
+	for rx_frac: float in [-0.48, 0.10]:
+		var rx_post := rx_frac * arch_side
+		_bay_span(bay, kit, "eclipse_spine_bar", Vector3(rx_post, floor_y, back), Vector3(rx_post, bay_top - 0.10, back), 0.26, 0.26, 5, batches)
+		_bay_batch_add(batches, "eclipse_anchor_node", Vector3(rx_post, floor_y, back), Vector3.ONE * 0.88)
+		_bay_batch_add(batches, "eclipse_anchor_node", Vector3(rx_post, bay_top - 0.08, back), Vector3.ONE * 0.86)
+	_bay_span(bay, kit, "eclipse_spine_bar", Vector3(-arch_side, floor_y, back), Vector3(arch_side, floor_y, back), 0.26, 0.26, -1, batches)
+	for i in 3:
+		_bay_batch_add(batches, "eclipse_anchor_node", Vector3(-arch_side + arch_side * i, bay_top - 0.06, back), Vector3.ONE * 0.90)
+	_bay_flush_batches(bay, kit, batches)
+	# Towering beveled obsidian monolith pillars, phase beacons, and floating zero-G grav-pylons
+	for sx: float in [-1.0, 1.0]:
+		var pil_basis := Basis(Vector3.UP, 0.0 if sx > 0.0 else PI)
+		_bay_part(bay, kit, "eclipse_monolith_pillar",
+			Vector3(sx * (arch_side + 0.48), (bay_top + floor_y - 0.2) * 0.5, back - 0.12),
+			Vector3(1.0, tower_h / 4.0, 1.0), pil_basis)
+		_bay_part(bay, kit, "eclipse_phase_beacon",
+			Vector3(sx * (arch_side + 0.58), bay_top - 0.08, back + 0.16),
+			Vector3.ONE * 0.88)
+		for pz: float in [-1.75, 1.35]:
+			var pylon_pos := Vector3(sx * (arch_side - 0.72), floor_y + 0.14, pz)
+			var to_center := Vector3(-pylon_pos.x, 0.0, -pylon_pos.z).normalized()
+			_bay_part(bay, kit, "eclipse_grav_pylon", pylon_pos, Vector3.ONE, Basis.looking_at(to_center, Vector3.UP))
+	# Rear Archive telemetry monolith vault, overhead sunshade heat-shield baffles, crown calibrator, and beacons
+	_bay_part(bay, kit, "eclipse_archive_vault", Vector3(-arch_side * 0.19, mid_y + 0.22, back - 0.18))
+	for i in 3:
+		_bay_part(bay, kit, "eclipse_shade_baffle", Vector3(-arch_side * 0.58 + i * arch_side * 0.58, bay_top + 0.02, back + 0.72))
+		var beacon_y := (bay_top + 0.11) if i == 1 else (bay_top + 0.06)
+		_bay_part(bay, kit, "eclipse_phase_beacon", Vector3(-arch_side + arch_side * i, beacon_y, back), Vector3(0.74, 0.48, 0.74))
+	var crown_x := clampf(arch_side * 0.27, 0.88, 1.15)
+	_bay_part(bay, kit, "eclipse_crown_projector", Vector3(crown_x, bay_top - 0.02, -1.0))
+	# Segmented phase-lock emitter lances clamped outside ship_swept_r + 0.34
+	var arm_safe_r := ship_swept_r + 0.34
+	var up_origin := Vector3(-clampf(arch_side * 0.38, 1.18, 1.52), bay_top - 0.06, -1.0)
+	var up_target := Vector3(-clampf(arch_side * 0.22, 0.68, 0.88), maxf(bay_top - 0.86, ship_half_h + 0.40), -0.35)
+	var up_span := up_target - up_origin
+	_bay_part(bay, kit, "eclipse_tether_emitter", up_origin, Vector3(0.92, 0.92, up_span.length()), Basis.looking_at(up_span.normalized(), Vector3.UP))
+	var left_origin := Vector3(-arch_side, 0.22, -1.0)
+	var left_span := _umbilical_side_target(left_origin, 0.06, arch_side, arm_safe_r) - left_origin
+	_bay_part(bay, kit, "eclipse_tether_emitter", left_origin, Vector3(0.92, 0.92, left_span.length()), Basis.looking_at(left_span.normalized(), Vector3.UP))
+	var right_origin := Vector3(arch_side, -0.15, -1.0)
+	var right_span := _umbilical_side_target(right_origin, -0.02, arch_side, arm_safe_r) - right_origin
+	_bay_part(bay, kit, "eclipse_tether_emitter", right_origin, Vector3(0.92, 0.92, right_span.length()), Basis.looking_at(right_span.normalized(), Vector3.UP))
+	for sx: float in [-1.0, 1.0]:
+		var rear_origin := Vector3(sx * arch_side * 0.48, -0.45, back)
+		var rear_tx: float = sx * arch_side * 0.42
+		var max_rear_tz := -sqrt(maxf(0.0, arm_safe_r * arm_safe_r - rear_tx * rear_tx))
+		var rear_tz := minf(back + 0.72, max_rear_tz)
+		var rear_span := Vector3(rear_tx, -0.36, rear_tz) - rear_origin
+		if rear_span.length() >= 0.25:
+			_bay_part(bay, kit, "eclipse_tether_emitter", rear_origin, Vector3(0.86, 0.86, rear_span.length()), Basis.looking_at(rear_span.normalized(), Vector3.UP))
+	# Collimated cold-violet inspection projectors aimed at the hull
+	var proj_heads: Array[Vector3] = [
+		Vector3(-arch_side + 0.20, bay_top - 0.85, back + 0.18),
+		Vector3(arch_side - 0.20, bay_top - 0.85, back + 0.18),
+		Vector3(-arch_side, bay_top - 0.16, 1.2),
+		Vector3(arch_side, bay_top - 0.16, 1.2),
+	]
+	for head_pos: Vector3 in proj_heads:
+		_bay_part(bay, kit, "eclipse_lens_projector", head_pos, Vector3.ONE, Basis.looking_at((Vector3.ZERO - head_pos).normalized(), Vector3.UP))
+	return arch_side
+
+
+func _build_glasswright_bay(bay: Node3D, kit: Dictionary, bay_side: float, bay_top: float, floor_y: float, ship_swept_r: float, ship_half_h: float) -> float:
+	# Glasswright Prism Kiln: sculpted Venetian blown-glass kiln arches, faceted prism-lattice alignment ribs,
+	# spun crystalline filament tethers, and warm gold-cyan refraction emitters, zero industrial metal girders.
+	var batches := {}
+	var back := -3.6
+	var near := 4.4
+	var arch_side := maxf(bay_side, ship_swept_r + 0.56)
+	var mid_y := floor_y + (bay_top - floor_y) * 0.56
+	var arch_cy := (bay_top + floor_y) * 0.5
+	var arch_sy := (bay_top - floor_y) * 0.5 / 2.09
+	var bridge_sx := arch_side / 3.0
+	var tower_h := maxf(1.0, bay_top - floor_y - 0.2)
+	# Swept blown-glass kiln arches with smoothly inset gold & cyan stained prism coves
+	for az: float in [back, -1.70, -0.15, 1.15]:
+		for sx: float in [-1.0, 1.0]:
+			var arch_basis := Basis(Vector3.UP, 0.0 if sx > 0.0 else PI)
+			_bay_batch_add(batches, "glass_kiln_arch", Vector3(sx * arch_side, arch_cy, az), Vector3(1.0, arch_sy, 1.0), arch_basis)
+	# Overhead curved blown-glass vault bridges spanning the kiln crown
+	for bz: float in [back, -1.0]:
+		_bay_part(bay, kit, "glass_overhead_vault", Vector3(0.0, bay_top - 0.14, bz), Vector3(bridge_sx, 1.0, 1.0))
+	# Twisted prism-lattice perimeter ribs and astrolabe lens junction nodes
+	for sx: float in [-1.0, 1.0]:
+		_bay_span(bay, kit, "glass_prism_rib", Vector3(sx * arch_side, floor_y, back), Vector3(sx * arch_side, floor_y, near), 0.26, 0.26, -1, batches)
+		_bay_span(bay, kit, "glass_prism_rib", Vector3(sx * arch_side, bay_top - 0.12, back), Vector3(sx * arch_side, bay_top - 0.12, 1.4), 0.24, 0.26, -1, batches)
+		_bay_batch_add(batches, "glass_lens_node", Vector3(sx * arch_side, floor_y, back), Vector3.ONE * 0.90)
+		_bay_batch_add(batches, "glass_lens_node", Vector3(sx * arch_side, floor_y, -1.0), Vector3.ONE * 0.86)
+	for rx_frac: float in [-0.48, 0.10]:
+		var rx_post := rx_frac * arch_side
+		_bay_span(bay, kit, "glass_prism_rib", Vector3(rx_post, floor_y, back), Vector3(rx_post, bay_top - 0.10, back), 0.26, 0.26, 5, batches)
+		_bay_batch_add(batches, "glass_lens_node", Vector3(rx_post, floor_y, back), Vector3.ONE * 0.88)
+		_bay_batch_add(batches, "glass_lens_node", Vector3(rx_post, bay_top - 0.08, back), Vector3.ONE * 0.86)
+	_bay_span(bay, kit, "glass_prism_rib", Vector3(-arch_side, floor_y, back), Vector3(arch_side, floor_y, back), 0.26, 0.26, -1, batches)
+	for i in 3:
+		_bay_batch_add(batches, "glass_lens_node", Vector3(-arch_side + arch_side * i, bay_top - 0.06, back), Vector3.ONE * 0.90)
+	_bay_flush_batches(bay, kit, batches)
+	# Fluted blown-glass kiln furnace spires, cut-crystal beacons, and cantilevered prism kiln pylons
+	var outrigger_len := clampf(arch_side - 2.30, 0.56, 0.88)
+	for sx: float in [-1.0, 1.0]:
+		var spire_basis := Basis(Vector3.UP, 0.0 if sx > 0.0 else PI)
+		_bay_part(bay, kit, "glass_kiln_spire",
+			Vector3(sx * (arch_side + 0.46), (bay_top + floor_y - 0.2) * 0.5, back - 0.12),
+			Vector3(1.0, tower_h / 4.0, 1.0), spire_basis)
+		_bay_part(bay, kit, "glass_refraction_beacon",
+			Vector3(sx * (arch_side + 0.56), bay_top - 0.08, back + 0.16),
+			Vector3.ONE * 0.88)
+		for pz: float in [-1.75, 1.35]:
+			var rail_pt := Vector3(sx * arch_side, floor_y, pz)
+			var tip_pt := Vector3(sx * (arch_side - outrigger_len), floor_y, pz)
+			_bay_part(bay, kit, "glass_cantilever_cane", rail_pt, Vector3(1.0, 1.0, outrigger_len),
+				Basis.looking_at((tip_pt - rail_pt).normalized(), Vector3.UP))
+			var pylon_pos := Vector3(sx * (arch_side - outrigger_len * 0.92), floor_y + 0.10, pz)
+			var to_center := Vector3(-pylon_pos.x, 0.0, -pylon_pos.z).normalized()
+			_bay_part(bay, kit, "glass_kiln_pylon", pylon_pos, Vector3.ONE, Basis.looking_at(to_center, Vector3.UP))
+	# Rear arched stained-glass refraction gallery, pearl-nacre reflector vaults, astrolabe crown, and beacons
+	_bay_part(bay, kit, "glass_refraction_gallery", Vector3(-arch_side * 0.19, mid_y + 0.22, back - 0.18))
+	for i in 3:
+		_bay_part(bay, kit, "glass_canopy_lens", Vector3(-arch_side * 0.58 + i * arch_side * 0.58, bay_top + 0.02, back + 0.72))
+		var beacon_y := (bay_top + 0.11) if i == 1 else (bay_top + 0.06)
+		_bay_part(bay, kit, "glass_refraction_beacon", Vector3(-arch_side + arch_side * i, beacon_y, back), Vector3(0.74, 0.48, 0.74))
+	var crown_x := clampf(arch_side * 0.27, 0.88, 1.15)
+	_bay_part(bay, kit, "glass_prism_crown", Vector3(crown_x, bay_top - 0.02, -1.0))
+	# Braided spun crystalline filament tethers clamped outside ship_swept_r + 0.34
+	var arm_safe_r := ship_swept_r + 0.34
+	var up_origin := Vector3(-clampf(arch_side * 0.38, 1.18, 1.52), bay_top - 0.06, -1.0)
+	var up_target := Vector3(-clampf(arch_side * 0.22, 0.68, 0.88), maxf(bay_top - 0.86, ship_half_h + 0.40), -0.35)
+	var up_span := up_target - up_origin
+	_bay_part(bay, kit, "glass_filament_tether", up_origin, Vector3(0.92, 0.92, up_span.length()), Basis.looking_at(up_span.normalized(), Vector3.UP))
+	var left_origin := Vector3(-arch_side, 0.22, -1.0)
+	var left_span := _umbilical_side_target(left_origin, 0.06, arch_side, arm_safe_r) - left_origin
+	_bay_part(bay, kit, "glass_filament_tether", left_origin, Vector3(0.92, 0.92, left_span.length()), Basis.looking_at(left_span.normalized(), Vector3.UP))
+	var right_origin := Vector3(arch_side, -0.15, -1.0)
+	var right_span := _umbilical_side_target(right_origin, -0.02, arch_side, arm_safe_r) - right_origin
+	_bay_part(bay, kit, "glass_filament_tether", right_origin, Vector3(0.92, 0.92, right_span.length()), Basis.looking_at(right_span.normalized(), Vector3.UP))
+	for sx: float in [-1.0, 1.0]:
+		var rear_origin := Vector3(sx * arch_side * 0.48, -0.45, back)
+		var rear_tx: float = sx * arch_side * 0.42
+		var max_rear_tz := -sqrt(maxf(0.0, arm_safe_r * arm_safe_r - rear_tx * rear_tx))
+		var rear_tz := minf(back + 0.72, max_rear_tz)
+		var rear_span := Vector3(rear_tx, -0.36, rear_tz) - rear_origin
+		if rear_span.length() >= 0.25:
+			_bay_part(bay, kit, "glass_filament_tether", rear_origin, Vector3(0.86, 0.86, rear_span.length()), Basis.looking_at(rear_span.normalized(), Vector3.UP))
+	# Sculptural hooded optical kiln lamps aimed at the hull
+	var lamp_heads: Array[Vector3] = [
+		Vector3(-arch_side + 0.20, bay_top - 0.85, back + 0.18),
+		Vector3(arch_side - 0.20, bay_top - 0.85, back + 0.18),
+		Vector3(-arch_side, bay_top - 0.16, 1.2),
+		Vector3(arch_side, bay_top - 0.16, 1.2),
+	]
+	for head_pos: Vector3 in lamp_heads:
+		_bay_part(bay, kit, "glass_kiln_lamp", head_pos, Vector3.ONE, Basis.looking_at((Vector3.ZERO - head_pos).normalized(), Vector3.UP))
+	return arch_side
 
 
 func _install_damage(world: Node3D, view, ship: Dictionary, full: float) -> void:

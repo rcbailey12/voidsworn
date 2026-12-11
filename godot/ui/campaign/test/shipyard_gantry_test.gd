@@ -140,6 +140,7 @@ func _run() -> void:
 	var damaged := Podium.damage_snapshot({"hp": 10, "yard_sections": {"eng": {"broken": true, "hp": 0, "max": 20}}}, 100)
 	check(damaged["sec"]["eng"]["broken"] and damaged["sec"]["prow"].is_empty(), "wear never invents a broken section from total hull")
 	_check_bay_span_null_batches()
+	_check_glb_lossless_png_audit()
 	await _check_loaded_mesh()
 	print("SY-A Gantry: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
@@ -311,7 +312,9 @@ func _check_loaded_mesh() -> void:
 					stage._pivot.rotation_degrees.y = float(yaw)
 					_check_projection(stage, yaw == -23 and pitch == 18.0)
 			if ship == escort: await _check_projected_wear(ship, stage)
-			else: _check_bay_swept_clearance_and_corners(stage)
+			else:
+				_check_bay_swept_clearance_and_corners(stage)
+				_check_all_faction_bays(stage, C)
 	# The size law (RULEBOOK 7.10a, R491) narrows the gap between an escort and a dreadnought; the yard draws both through it.
 	var want := HullTable.drawn_length(codes[fleet[1]["uid"]], C.HULLS[fleet[1]["tpl"]]["cls"]) \
 		/ HullTable.drawn_length(codes[fleet[0]["uid"]], C.HULLS[fleet[0]["tpl"]]["cls"])
@@ -467,8 +470,8 @@ func _batch_transforms(mmi: MultiMeshInstance3D) -> Array:
 	return out
 
 
-func _check_bay_swept_clearance_and_corners(stage: Podium) -> void:
-	# Issue 3598 review fixes:
+func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industrial", check_walkways := true) -> void:
+	# Issue 3598 & 3648:
 	# 1) Deterministic 360-deg swept clearance of every transformed exported bay vertex against the
 	#    dreadnought box (yaw 0..358 deg, every 2 deg) and continuous swept yaw cylinder at narrow and wide aspects.
 	# 2) Zero coplanar deck/plate overlap at rear walkway corners (R549 edge-to-edge rule) and z=3.6 front rail.
@@ -497,7 +500,7 @@ func _check_bay_swept_clearance_and_corners(stage: Podium) -> void:
 		["wide_16x9", 16.0 / 9.0],
 	]
 	for spec in aspects:
-		var label: String = spec[0]
+		var label: String = "%s/%s" % [bay_label, spec[0]]
 		var aspect: float = spec[1]
 		var fit := clampf(aspect, Podium.BAY_ASPECT, Podium.BAY_FIT_MAX)
 		var side := Podium.BAY_SIDE * maxf(aspect, Podium.BAY_ASPECT) / fit
@@ -546,7 +549,7 @@ func _check_bay_swept_clearance_and_corners(stage: Podium) -> void:
 					var sv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 					verts.append_array(sv)
 					var idx_arr: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-					if part_name.begins_with("bay_walkway_panel"):
+					if check_walkways and part_name.begins_with("bay_walkway_panel"):
 						var tri_count := (idx_arr.size() / 3) if not idx_arr.is_empty() else (sv.size() / 3)
 						for ti in tri_count:
 							var v0 := sv[idx_arr[ti * 3]] if not idx_arr.is_empty() else sv[ti * 3]
@@ -564,6 +567,20 @@ func _check_bay_swept_clearance_and_corners(stage: Podium) -> void:
 				or part_name.begins_with("bay_mooring_pylon")
 				or part_name.begins_with("bay_welder_gantry")
 				or part_name.begins_with("bay_outrigger_arm")
+				or part_name.begins_with("chorus_feeder_tendril")
+				or part_name.begins_with("chorus_bio_polyp")
+				or part_name.begins_with("chorus_crown_cilia")
+				or part_name.begins_with("chorus_tendon_bridge")
+				or part_name.begins_with("chorus_cradle_rib")
+				or part_name.begins_with("eclipse_tether_emitter")
+				or part_name.begins_with("eclipse_grav_pylon")
+				or part_name.begins_with("eclipse_crown_projector")
+				or part_name.begins_with("eclipse_phase_arc")
+				or part_name.begins_with("glass_filament_tether")
+				or part_name.begins_with("glass_kiln_pylon")
+				or part_name.begins_with("glass_prism_crown")
+				or part_name.begins_with("glass_cantilever_cane")
+				or part_name.begins_with("glass_kiln_arch")
 			)
 			for v_local in verts:
 				var v_bay: Vector3 = inst_xf * v_local
@@ -595,75 +612,417 @@ func _check_bay_swept_clearance_and_corners(stage: Podium) -> void:
 							worst_part = part_name
 							worst_yaw = yi * 2
 
-			if part_name.begins_with("bay_walkway_panel"):
-				walkway_boxes.append(inst_xf * mesh.get_aabb())
-				var base_ys: PackedFloat32Array = mesh_top_faces_cache[mid]
-				var world_ys := PackedFloat32Array()
-				world_ys.resize(base_ys.size())
-				for fi in base_ys.size():
-					world_ys[fi] = (inst_xf * Vector3(0.0, base_ys[fi], 0.0)).y
-				walkway_top_ys.append(world_ys)
-			elif part_name.begins_with("bay_truss_unit"):
-				var tbox := inst_xf * mesh.get_aabb()
-				var tc := tbox.get_center()
-				if absf(tc.z - 3.6) < 0.15 and absf(tc.y - (-1.7)) < 0.15:
-					front_truss_x_ranges.append(Vector2(tbox.position.x, tbox.end.x))
+			if check_walkways:
+				if part_name.begins_with("bay_walkway_panel"):
+					walkway_boxes.append(inst_xf * mesh.get_aabb())
+					var base_ys: PackedFloat32Array = mesh_top_faces_cache[mid]
+					var world_ys := PackedFloat32Array()
+					world_ys.resize(base_ys.size())
+					for fi in base_ys.size():
+						world_ys[fi] = (inst_xf * Vector3(0.0, base_ys[fi], 0.0)).y
+					walkway_top_ys.append(world_ys)
+				elif part_name.begins_with("bay_truss_unit"):
+					var tbox := inst_xf * mesh.get_aabb()
+					var tc := tbox.get_center()
+					if absf(tc.z - 3.6) < 0.15 and absf(tc.y - (-1.72)) < 0.15:
+						front_truss_x_ranges.append(Vector2(tbox.position.x, tbox.end.x))
 
 		print("SY-A clearance %s: min_box=%.4f (part=%s yaw=%d) min_cyl_all=%.4f min_cyl_rig=%.4f (rig=%s)"
 			% [label, min_box_all, worst_part, worst_yaw, min_cyl_all, min_cyl_rig, worst_rig_part])
-		check(min_box_all > 0.0, "dreadnought 360-deg yaw clearance > 0 at %s (min=%.4f part=%s yaw=%d)" % [label, min_box_all, worst_part, worst_yaw])
-		check(min_cyl_rig >= 0.08, "umbilical/pylon/welder/outrigger swept clearance >= 0.08 at %s (min=%.4f part=%s)" % [label, min_cyl_rig, worst_rig_part])
-		check(min_cyl_all >= 0.08, "all bay parts swept cylinder clearance >= 0.08 at %s (min=%.4f)" % [label, min_cyl_all])
+		check(min_box_all >= 0.20, "dreadnought 360-deg yaw clearance >= 0.20 at %s (min=%.4f part=%s yaw=%d)" % [label, min_box_all, worst_part, worst_yaw])
+		check(min_cyl_rig >= 0.20, "servicing rig swept clearance >= 0.20 at %s (min=%.4f part=%s)" % [label, min_cyl_rig, worst_rig_part])
+		check(min_cyl_all >= 0.20, "all bay parts swept cylinder clearance >= 0.20 at %s (min=%.4f)" % [label, min_cyl_all])
 
-		# Rear corner walkway edge-to-edge zero coplanar overlap check (R549)
-		var walkway_aabb_overlaps := 0
-		var coplanar_deck_overlaps := 0
-		var rear_max_z := -INF
-		var flank_min_z := INF
-		var rear_count := 0
-		var flank_count := 0
-		for i in walkway_boxes.size():
-			var bi := walkway_boxes[i]
-			if bi.get_center().z < -2.85:
-				rear_count += 1
-				rear_max_z = maxf(rear_max_z, bi.end.z)
-			else:
-				flank_count += 1
-				flank_min_z = minf(flank_min_z, bi.position.z)
-			for j in range(i + 1, walkway_boxes.size()):
-				var bj := walkway_boxes[j]
-				var ox := minf(bi.end.x, bj.end.x) - maxf(bi.position.x, bj.position.x)
-				var oy := minf(bi.end.y, bj.end.y) - maxf(bi.position.y, bj.position.y)
-				var oz := minf(bi.end.z, bj.end.z) - maxf(bi.position.z, bj.position.z)
-				if ox > 0.002 and oy > 0.002 and oz > 0.002:
-					walkway_aabb_overlaps += 1
-					var yi_arr: PackedFloat32Array = walkway_top_ys[i]
-					var yj_arr: PackedFloat32Array = walkway_top_ys[j]
-					var found_coplanar := false
-					for ya in yi_arr:
-						for yb in yj_arr:
-							if absf(ya - yb) < 0.005:
-								found_coplanar = true
+		if check_walkways:
+			# Rear corner walkway edge-to-edge zero coplanar overlap check (R549)
+			var walkway_aabb_overlaps := 0
+			var coplanar_deck_overlaps := 0
+			var rear_max_z := -INF
+			var flank_min_z := INF
+			var rear_count := 0
+			var flank_count := 0
+			for i in walkway_boxes.size():
+				var bi := walkway_boxes[i]
+				if bi.get_center().z < -2.85:
+					rear_count += 1
+					rear_max_z = maxf(rear_max_z, bi.end.z)
+				else:
+					flank_count += 1
+					flank_min_z = minf(flank_min_z, bi.position.z)
+				for j in range(i + 1, walkway_boxes.size()):
+					var bj := walkway_boxes[j]
+					var ox := minf(bi.end.x, bj.end.x) - maxf(bi.position.x, bj.position.x)
+					var oy := minf(bi.end.y, bj.end.y) - maxf(bi.position.y, bj.position.y)
+					var oz := minf(bi.end.z, bj.end.z) - maxf(bi.position.z, bj.position.z)
+					if ox > 0.002 and oy > 0.002 and oz > 0.002:
+						walkway_aabb_overlaps += 1
+						var yi_arr: PackedFloat32Array = walkway_top_ys[i]
+						var yj_arr: PackedFloat32Array = walkway_top_ys[j]
+						var found_coplanar := false
+						for ya in yi_arr:
+							for yb in yj_arr:
+								if absf(ya - yb) < 0.005:
+									found_coplanar = true
+									break
+							if found_coplanar:
 								break
 						if found_coplanar:
-							break
-					if found_coplanar:
-						coplanar_deck_overlaps += 1
-		var front_truss_overlaps := 0
-		for i in front_truss_x_ranges.size():
-			var ri: Vector2 = front_truss_x_ranges[i]
-			for j in range(i + 1, front_truss_x_ranges.size()):
-				var rj: Vector2 = front_truss_x_ranges[j]
-				if minf(ri.y, rj.y) - maxf(ri.x, rj.x) > 0.005:
-					front_truss_overlaps += 1
-		check(rear_count >= 4 and flank_count >= 8, "rear and flank walkway runs present at %s (rear=%d flank=%d)" % [label, rear_count, flank_count])
-		check(walkway_aabb_overlaps == 0 and coplanar_deck_overlaps == 0,
-			"zero overlapping rear corner deck plates at %s (aabb=%d coplanar=%d)" % [label, walkway_aabb_overlaps, coplanar_deck_overlaps])
-		check(absf(flank_min_z - rear_max_z) <= 0.002,
-			"flank and rear walkway runs meet edge-to-edge at %s (rear_max_z=%.4f flank_min_z=%.4f)" % [label, rear_max_z, flank_min_z])
-		check(front_truss_overlaps == 0, "zero collinear truss overlap at z=3.6 for %s (%d)" % [label, front_truss_overlaps])
+							coplanar_deck_overlaps += 1
+			var front_truss_overlaps := 0
+			for i in front_truss_x_ranges.size():
+				var ri: Vector2 = front_truss_x_ranges[i]
+				for j in range(i + 1, front_truss_x_ranges.size()):
+					var rj: Vector2 = front_truss_x_ranges[j]
+					if minf(ri.y, rj.y) - maxf(ri.x, rj.x) > 0.005:
+						front_truss_overlaps += 1
+			check(rear_count >= 4 and flank_count >= 8, "rear and flank walkway runs present at %s (rear=%d flank=%d)" % [label, rear_count, flank_count])
+			check(walkway_aabb_overlaps == 0 and coplanar_deck_overlaps == 0,
+				"zero overlapping rear corner deck plates at %s (aabb=%d coplanar=%d)" % [label, walkway_aabb_overlaps, coplanar_deck_overlaps])
+			check(absf(flank_min_z - rear_max_z) <= 0.002,
+				"flank and rear walkway runs meet edge-to-edge at %s (rear_max_z=%.4f flank_min_z=%.4f)" % [label, rear_max_z, flank_min_z])
+			check(front_truss_overlaps == 0, "zero collinear truss overlap at z=3.6 for %s (%d)" % [label, front_truss_overlaps])
 
 	stage._build_gantry(stage._bay_world, saved_side, saved_top)
+
+
+func _check_glb_lossless_png_audit() -> void:
+	# RULEBOOK 3.14: verify every normal, ORM (metallicRoughness), occlusion, and emissive texture
+	# across all 4 shipyard bay GLBs exports strictly as lossless PNG (MIME + binary PNG magic bytes).
+	var png_magic := PackedByteArray([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+	for kit_id: String in ["industrial", "chorus", "eclipse", "glasswright"]:
+		var res_path := str(Podium.BAY_KIT_PATHS[kit_id])
+		check(FileAccess.file_exists(res_path), "shipyard GLB exists on disk: " + res_path)
+		if not FileAccess.file_exists(res_path):
+			continue
+		var bytes := FileAccess.get_file_as_bytes(res_path)
+		check(bytes.size() > 28, "GLB has valid length (%s: %d bytes)" % [kit_id, bytes.size()])
+		var magic := bytes.decode_u32(0)
+		var version := bytes.decode_u32(4)
+		check(magic == 0x46546C67 and version == 2, "GLB v2 header valid for %s" % kit_id)
+		var json_len := bytes.decode_u32(12)
+		var json_type := bytes.decode_u32(16)
+		check(json_type == 0x4E4F534A and 20 + json_len <= bytes.size(), "GLB JSON chunk valid for %s" % kit_id)
+		var json_str := bytes.slice(20, 20 + json_len).get_string_from_utf8()
+		var parsed: Variant = JSON.parse_string(json_str)
+		check(parsed is Dictionary, "GLB JSON parses for %s" % kit_id)
+		if not (parsed is Dictionary):
+			continue
+		var g: Dictionary = parsed
+		var bin_off := 20 + json_len
+		var bin_len := bytes.decode_u32(bin_off)
+		var bin_type := bytes.decode_u32(bin_off + 4)
+		check(bin_type == 0x004E4942 and bin_off + 8 + bin_len <= bytes.size(), "GLB BIN chunk valid for %s" % kit_id)
+		var bin_start := bin_off + 8
+		var textures: Array = g.get("textures", [])
+		var images: Array = g.get("images", [])
+		var views: Array = g.get("bufferViews", [])
+		var mats: Array = g.get("materials", [])
+		var lossless_img_idxs := {}
+		for mat_v in mats:
+			var m: Dictionary = mat_v
+			var pbr: Dictionary = m.get("pbrMetallicRoughness", {})
+			for tex_ref in [
+				m.get("normalTexture", null),
+				m.get("occlusionTexture", null),
+				m.get("emissiveTexture", null),
+				pbr.get("metallicRoughnessTexture", null),
+			]:
+				if tex_ref is Dictionary and tex_ref.has("index"):
+					var t_idx := int(tex_ref["index"])
+					if t_idx >= 0 and t_idx < textures.size():
+						lossless_img_idxs[int((textures[t_idx] as Dictionary).get("source", -1))] = true
+		var png_count := 0
+		var jpg_count := 0
+		var lossless_bad := 0
+		var magic_bad := 0
+		for ii in images.size():
+			var img: Dictionary = images[ii]
+			var mime := str(img.get("mimeType", ""))
+			var bv_idx := int(img.get("bufferView", -1))
+			check(bv_idx >= 0 and bv_idx < views.size(), "%s image %d has embedded bufferView" % [kit_id, ii])
+			if bv_idx < 0 or bv_idx >= views.size():
+				continue
+			var bv: Dictionary = views[bv_idx]
+			var off := bin_start + int(bv.get("byteOffset", 0))
+			var hdr := bytes.slice(off, mini(off + 8, bytes.size()))
+			var is_png := hdr == png_magic
+			var is_jpg := hdr.size() >= 2 and hdr[0] == 0xFF and hdr[1] == 0xD8
+			if mime == "image/png":
+				png_count += 1
+				if not is_png:
+					magic_bad += 1
+			elif mime == "image/jpeg":
+				jpg_count += 1
+				if not is_jpg:
+					magic_bad += 1
+			else:
+				magic_bad += 1
+			if lossless_img_idxs.has(ii) and (mime != "image/png" or not is_png):
+				lossless_bad += 1
+		print("SY-A GLB audit %s: bytes=%d images=%d png=%d jpg=%d lossless_data_maps=%d bad=%d"
+			% [kit_id, bytes.size(), images.size(), png_count, jpg_count, lossless_img_idxs.size(), lossless_bad + magic_bad])
+		check(lossless_img_idxs.size() >= 12, "%s GLB has >= 12 lossless normal/ORM/emissive maps (%d)" % [kit_id, lossless_img_idxs.size()])
+		check(lossless_bad == 0 and magic_bad == 0,
+			"%s GLB passes 100%% lossless PNG audit (lossless_bad=%d magic_bad=%d)" % [kit_id, lossless_bad, magic_bad])
+
+
+func _check_all_faction_bays(stage: Podium, campaign) -> void:
+	# Issue 3648: verify all 6 factions deterministically select their bay kit, distinct geometry,
+	# distinct faction lighting/palette mood, >= 0.20 swept clearance on all 4 GLBs, uncropped beacons,
+	# and zero orphan nodes across repeated live faction switching.
+	var expected := {
+		"voidsworn": {
+			"kit": "industrial",
+			"families": [
+				"bay_truss_unit", "bay_truss_joint", "bay_keel_rail", "bay_walkway_panel",
+				"bay_control_tower", "bay_service_module", "bay_roof_plate",
+				"bay_welder_gantry", "bay_umbilical_arm", "bay_mooring_pylon",
+				"bay_outrigger_arm", "bay_orbital_brace",
+				"bay_beacon_amber", "bay_beacon_red", "bay_floodlight",
+			],
+			"forbidden": ["chorus_", "eclipse_", "glass_", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
+			"beacon_prefixes": ["bay_beacon_amber", "bay_beacon_red"],
+		},
+		"hegemony": {
+			"kit": "industrial",
+			"families": [
+				"bay_truss_unit", "bay_truss_joint", "bay_keel_rail", "bay_walkway_panel",
+				"bay_control_tower", "bay_service_module", "bay_roof_plate",
+				"bay_welder_gantry", "bay_umbilical_arm", "bay_mooring_pylon",
+				"bay_outrigger_arm", "bay_orbital_brace",
+				"bay_beacon_amber", "bay_beacon_red", "bay_floodlight",
+			],
+			"forbidden": ["chorus_", "eclipse_", "glass_", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
+			"beacon_prefixes": ["bay_beacon_amber", "bay_beacon_red"],
+		},
+		"corsair": {
+			"kit": "industrial",
+			"families": [
+				"bay_truss_unit", "bay_truss_joint", "bay_keel_rail", "bay_walkway_panel",
+				"bay_control_tower", "bay_service_module", "bay_roof_plate",
+				"bay_welder_gantry", "bay_umbilical_arm", "bay_mooring_pylon",
+				"bay_outrigger_arm", "bay_orbital_brace",
+				"bay_beacon_amber", "bay_beacon_red", "bay_floodlight",
+			],
+			"forbidden": ["chorus_", "eclipse_", "glass_", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
+			"beacon_prefixes": ["bay_beacon_amber", "bay_beacon_red"],
+		},
+		"chorus": {
+			"kit": "chorus",
+			"families": [
+				"chorus_cradle_rib", "chorus_overhead_arch", "chorus_spine_segment", "chorus_root_node",
+				"chorus_brood_pillar", "chorus_incubator_sac", "chorus_canopy_frond", "chorus_feeder_tendril",
+				"chorus_bio_polyp", "chorus_tendon_bridge", "chorus_spore_lantern", "chorus_crown_cilia",
+			],
+			"forbidden": ["bay_truss", "bay_walkway", "bay_keel_rail", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
+			"beacon_prefixes": ["chorus_spore_lantern"],
+		},
+		"deathless": {
+			"kit": "eclipse",
+			"families": [
+				"eclipse_phase_arc", "eclipse_overhead_ring", "eclipse_spine_bar", "eclipse_anchor_node",
+				"eclipse_monolith_pillar", "eclipse_archive_vault", "eclipse_shade_baffle", "eclipse_tether_emitter",
+				"eclipse_grav_pylon", "eclipse_crown_projector", "eclipse_phase_beacon", "eclipse_lens_projector",
+			],
+			"forbidden": ["bay_truss", "bay_walkway", "bay_keel_rail", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
+			"beacon_prefixes": ["eclipse_phase_beacon"],
+		},
+		"ithar": {
+			"kit": "glasswright",
+			"families": [
+				"glass_kiln_arch", "glass_overhead_vault", "glass_prism_rib", "glass_lens_node",
+				"glass_kiln_spire", "glass_refraction_gallery", "glass_canopy_lens", "glass_filament_tether",
+				"glass_kiln_pylon", "glass_cantilever_cane", "glass_prism_crown", "glass_refraction_beacon",
+				"glass_kiln_lamp",
+			],
+			"forbidden": ["bay_truss", "bay_walkway", "bay_keel_rail", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
+			"beacon_prefixes": ["glass_refraction_beacon"],
+		},
+	}
+	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var lighting_sigs := {}
+	var industrial_beacon_cols := {}
+	var checked_clearance_kits := {"industrial": true}
+	var void_box := AABB(Vector3(-1.0, -1.65, -1.0), Vector3(2.0, 0.95, 2.0))
+	for fac: String in ["voidsworn", "hegemony", "corsair", "chorus", "deathless", "ithar"]:
+		var spec: Dictionary = expected[fac]
+		var want_kit: String = spec["kit"]
+		check(Podium.bay_kit_id_for(fac) == want_kit, "%s maps to kit %s" % [fac, want_kit])
+		check(Podium.bay_kit_path_for(fac) == Podium.BAY_KIT_PATHS[want_kit], "%s maps to GLB %s" % [fac, Podium.BAY_KIT_PATHS[want_kit]])
+		stage.set_bay_faction(fac)
+		stage._pitch = 18.0
+		stage._frame()
+		check(stage.bay_faction() == fac and stage.bay_kit_id() == want_kit, "stage swapped cleanly to %s (%s)" % [fac, want_kit])
+		check(stage._bay_root.get_meta("bay_faction", "") == fac and stage._bay_root.get_meta("bay_kit_id", "") == want_kit,
+			"%s bay root metadata matches" % fac)
+		var preset := Podium.bay_preset_for(fac)
+		check(stage._key.light_color.is_equal_approx(preset["key_color"]), "%s key light matches faction preset" % fac)
+		check(stage._fill.light_color.is_equal_approx(preset["fill_color"]), "%s fill light matches faction preset" % fac)
+		check(stage._env.ambient_light_color.is_equal_approx(preset["ambient_color"]), "%s ambient light matches faction preset" % fac)
+		var lsig := "%s|%s|%s|%s" % [
+			stage._key.light_color.to_html(),
+			stage._fill.light_color.to_html(),
+			stage._env.ambient_light_color.to_html(),
+			(preset["rim_color"] as Color).to_html(),
+		]
+		check(not lighting_sigs.has(lsig), "%s has a unique lighting preset (%s)" % [fac, lsig])
+		lighting_sigs[lsig] = fac
+
+		var bay_node := stage._bay_root.get_node_or_null("ShipyardBay") as Node3D
+		var meshes := stage._bay_root.find_children("*", "MeshInstance3D", true, false)
+		var batches := stage._bay_root.find_children("*", "MultiMeshInstance3D", true, false)
+		var spots := stage._bay_root.find_children("*", "SpotLight3D", true, false)
+		check(spots.size() == 4, "%s bay installs 4 faction spotlights (%d)" % [fac, spots.size()])
+		var seen := {}
+		var bad_prim := 0
+		var bad_mat := 0
+		var bad_rim_layer := 0
+		var forbidden_hits: Array[String] = []
+		var void_hits := 0
+		var total_instances := meshes.size()
+		var families: Array = spec["families"]
+		var forbidden: Array = spec["forbidden"]
+		var beacon_prefixes: Array = spec["beacon_prefixes"]
+
+		for node in meshes:
+			var mi := node as MeshInstance3D
+			if mi.mesh == null or mi.mesh is PrimitiveMesh:
+				bad_prim += 1
+				continue
+			var nm := String(mi.name)
+			for b in forbidden:
+				if nm.begins_with(b):
+					forbidden_hits.append(nm)
+			for k in families:
+				if nm.begins_with(k):
+					seen[k] = true
+			if bay_node != null and mi.get_parent() == bay_node:
+				if (mi.transform * mi.mesh.get_aabb()).intersects(void_box):
+					void_hits += 1
+			for si in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(si)
+				if not (mat is BaseMaterial3D) or not mat.has_meta("look_hull"):
+					bad_mat += 1
+				elif want_kit == "industrial" and nm.begins_with("bay_beacon_amber") and (mat.resource_name == "bay_glow_amber" or mat.resource_name.begins_with("bay_glow_amber.")):
+					industrial_beacon_cols[fac] = (mat as BaseMaterial3D).emission.to_html()
+
+		for node in batches:
+			var mmi := node as MultiMeshInstance3D
+			var mm := mmi.multimesh
+			if mm == null or mm.mesh == null or mm.mesh is PrimitiveMesh:
+				bad_prim += 1
+				continue
+			total_instances += mm.instance_count
+			var nm := String(mmi.name)
+			for b in forbidden:
+				if nm.begins_with(b):
+					forbidden_hits.append(nm)
+			for k in families:
+				if nm.begins_with(k):
+					seen[k] = true
+			if fac == "ithar" and (mmi.layers & Podium.Look.RIM_SOFT_LAYER) != 0:
+				bad_rim_layer += 1
+			if bay_node != null and mmi.get_parent() == bay_node:
+				var mesh_aabb := mm.mesh.get_aabb()
+				for inst_xf: Transform3D in _batch_transforms(mmi):
+					if (inst_xf * mesh_aabb).intersects(void_box):
+						void_hits += 1
+			for si in mm.mesh.get_surface_count():
+				var mat := mmi.material_override if mmi.material_override != null else mm.mesh.surface_get_material(si)
+				if not (mat is BaseMaterial3D) or not mat.has_meta("look_hull"):
+					bad_mat += 1
+
+		check(total_instances >= 30, "%s bay places authored kit instances (%d)" % [fac, total_instances])
+		check(not batches.is_empty(), "%s bay uses MultiMesh batching (%d batches)" % [fac, batches.size()])
+		check(bad_prim == 0, "%s bay has zero PrimitiveMesh fallbacks (%d)" % [fac, bad_prim])
+		check(bad_mat == 0, "%s bay has zero non-Look materials (%d)" % [fac, bad_mat])
+		check(bad_rim_layer == 0, "%s Glasswright batch honors look_rim_none (%d)" % [fac, bad_rim_layer])
+		check(seen.size() == families.size(), "%s bay places all authored part families (%d/%d)" % [fac, seen.size(), families.size()])
+		check(forbidden_hits.is_empty(), "%s bay has zero forbidden/cross-faction parts (%s)" % [fac, str(forbidden_hits)])
+		check(void_hits == 0, "%s bay keeps central zero-G void open (%d hits)" % [fac, void_hits])
+
+		# Top-edge beacon framing check at rest pitch
+		var cam := stage._camera
+		var rect := cam.get_viewport().get_visible_rect()
+		if rect.size.x > 0.0 and rect.size.y > 0.0:
+			var beacon_count := 0
+			for node in meshes:
+				var mi := node as MeshInstance3D
+				var nm := String(mi.name)
+				var is_beacon := false
+				for bp in beacon_prefixes:
+					if nm.begins_with(bp):
+						is_beacon = true
+						break
+				if not is_beacon:
+					continue
+				beacon_count += 1
+				var aabb := mi.mesh.get_aabb()
+				var min_y := INF
+				for ci in 8:
+					var pt := cam.unproject_position(mi.global_transform * aabb.get_endpoint(ci))
+					min_y = minf(min_y, pt.y)
+				check(min_y >= 2.0, "%s/%s stays below top border y=0 (min_y=%.1f)" % [fac, nm, min_y])
+			check(beacon_count == 5, "%s bay checks all 5 beacons for top-edge framing (%d)" % [fac, beacon_count])
+
+		# Full 360-degree dreadnought swept clearance check (>= 0.20) on each distinct GLB bay kit
+		if not checked_clearance_kits.has(want_kit):
+			checked_clearance_kits[want_kit] = true
+			_check_bay_swept_clearance_and_corners(stage, want_kit, false)
+
+	check(industrial_beacon_cols.size() == 3
+		and industrial_beacon_cols["voidsworn"] != industrial_beacon_cols["hegemony"]
+		and industrial_beacon_cols["voidsworn"] != industrial_beacon_cols["corsair"]
+		and industrial_beacon_cols["hegemony"] != industrial_beacon_cols["corsair"],
+		"industrial factions apply distinct beacon palettes (%s)" % str(industrial_beacon_cols))
+
+	# Verify deterministic faction selection on fresh Podium.setup across all 6 faction hull templates
+	var fac_templates := {
+		"voidsworn": "ascendant",
+		"hegemony": "h_picket",
+		"corsair": "c_raider",
+		"chorus": "b_drone",
+		"deathless": "d_scythe",
+		"ithar": "i_wisp",
+	}
+	var probe_manifest := ShipView.manifest()
+	var added_codes: Array[String] = []
+	var added_files: Array[String] = []
+	for fac: String in fac_templates:
+		var tpl: String = fac_templates[fac]
+		if not campaign.HULLS.has(tpl):
+			continue
+		var cls := str(campaign.HULLS[tpl].get("cls", "Frigate"))
+		var code := HullTable.code_for(fac, cls)
+		if not probe_manifest["hulls"].has(code):
+			var box := BoxMesh.new()
+			box.size = Vector3(10.0, 2.0, 3.0)
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+			var fpath := "user://gantry_3648_%s_%d.res" % [code, Time.get_ticks_usec()]
+			if ResourceSaver.save(mesh, fpath) == OK:
+				probe_manifest["hulls"][code] = {"res": fpath}
+				added_codes.append(code)
+				added_files.append(fpath)
+		var probe := Podium.new()
+		probe.size = Vector2(960, 720)
+		root.add_child(probe)
+		probe.setup(campaign, campaign.newShip(tpl), Color.WHITE, true, true)
+		check(probe.installed and probe.bay_faction() == fac and probe.bay_kit_id() == expected[fac]["kit"],
+			"Podium.setup auto-selects %s bay (%s) for %s" % [fac, expected[fac]["kit"], tpl])
+		root.remove_child(probe)
+		probe.free()
+	for c_code in added_codes:
+		probe_manifest["hulls"].erase(c_code)
+	for fp in added_files:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(fp))
+
+	# Switch back to voidsworn and verify zero leaked orphan nodes
+	stage.set_bay_faction("voidsworn")
+	stage._frame()
+	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	check(orphans_after <= orphans_before,
+		"zero orphan nodes leaked across 6-faction bay swaps (before=%d after=%d)" % [orphans_before, orphans_after])
 
 
 func _check_projection(stage: Podium, check_fill: bool) -> void:
