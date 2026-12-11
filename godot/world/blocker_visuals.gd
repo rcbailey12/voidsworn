@@ -319,7 +319,7 @@ static func station_fallback(parent: Node3D, p: Vector3) -> Node3D:
 		cluster_piece(node, pieces[rng.randi() % pieces.size()], wreck_material(), off, 4.2 if i == 0 else rng.randf_range(2.4, 3.0), rng)
 	return node
 
-static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_top := true) -> Node3D:
+static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_top := true, priority := 0) -> Node3D:
 	var node := Node3D.new()
 	node.name = "BlockedFootprint"
 	parent.add_child(node)
@@ -327,10 +327,13 @@ static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_to
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = col
 	mat.emission_enabled = true
-	# Issue 3111 run 2 (Artoo + Neon look review on PR 3161): faint area rims pass alpha < 1 and need real alpha
-	# transparency; opaque on-line rims and terrain outlines keep default opaque rendering unchanged.
+	# Issue 3111 run 2 (Artoo + Neon look review on PR 3161; Ryan Dec 11 polish): rims with alpha < 1 use real alpha
+	# transparency with depth writes disabled and explicit render_priority so semi-transparent on-line rims layer
+	# cleanly over perimeter area rims without depth-write or sorting artifacts; opaque terrain outlines stay unchanged.
 	if col.a < 0.999:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.render_priority = priority
 		mat.emission = col * (0.65 * col.a)
 	else:
 		mat.emission = col * 0.65

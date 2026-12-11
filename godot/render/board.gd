@@ -1709,8 +1709,8 @@ func set_reach(keys: Dictionary) -> void:
 	reach_edge = _edge_mesh(self, "ReachEdge", LS.material(true), keys, LS.ROLE["edge_reach_enemy"])
 
 
-# area (issue 3111 run 2): every cell of a map hole the blocked line crosses, a fainter rim under the bright blockers, so
-# a station's whole blocking area shows, not only the hex on the line
+# area (issue 3111 run 2, Ryan Dec 11 polish): every cell of a map hole the blocked line crosses, a subtle perimeter rim
+# around the stronger on-line blockers, so a station's whole blocking area shows without overpowering the 3D scene
 func show_blockers(hexes: Array, area: Array = []) -> void:
 	if not is_instance_valid(blocker_highlights): return
 	for child in blocker_highlights.get_children():
@@ -1719,8 +1719,10 @@ func show_blockers(hexes: Array, area: Array = []) -> void:
 	var on_line := {}
 	for h in hexes: on_line[key(h["q"], h["r"])] = true
 	var faint: Color = LS.ROLE["blocker"]
-	faint.a = 0.45
+	faint.a = 0.26
+	var line_col: Color = LS.ROLE["blocker"]
+	line_col.a = 0.78
 	for h in area:
-		if not on_line.has(key(h["q"], h["r"])): BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), faint, 0.5)
+		if not on_line.has(key(h["q"], h["r"])): BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), faint, 0.34, true, 0)
 	for h in hexes:
-		BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), LS.ROLE["blocker"], 0.9)
+		BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), line_col, 0.56, true, 1)

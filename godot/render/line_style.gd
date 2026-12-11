@@ -72,7 +72,7 @@ const ROLE := {
 	"blast": Color(1.0, 0.82, 0.45, 0.9),
 	"blast_fill": Color(1.0, 0.7, 0.3, 0.3),
 	"danger": Color(1.0, 0.12, 0.18, 1.0),
-	"blocker": Color(1.0, 0.38, 0.08, 1.0),
+	"blocker": Color(0.75, 0.27, 0.05, 1.0),   # issue 3111 (Ryan Dec 11): deeper burnt orange for hover blocker rims
 	# terrain, hazard and objective edges, by kind
 	"edge_neb": Color(0.93, 0.55, 0.65, 0.75),   # R353: rose, like the lit nebula
 	"edge_storm": Color(1.0, 0.88, 0.45, 0.7),
