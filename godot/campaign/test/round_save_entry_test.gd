@@ -229,15 +229,20 @@ func _run() -> void:
 	_case("elite", 14, "corsair", "elite")   # seed 12 until R414 (option C): the new enemy fleet changed the opening, so the fight no longer reached round 2
 	_case("ambush", 13, "ithar", "battle", true)
 	var ev := false
-	for s in range(20, 60):   # an event that offers a fight
+	for s in range(20, 60):   # an event that offers a fight reaching round 2
 		var path := DIR.path_join("probe.json")
 		var target := _map_save(path, s, "chorus", "event", false)
 		if target == "": continue
 		var C = _cold(path, s); C.act("enterNode", target)
-		ev = _fight_choice(C) != null
-		if ev:
+		var pick = _fight_choice(C)
+		if pick == null: continue
+		api = null; C.act("eventChoice", pick)
+		if api == null: continue
+		_play_to(C, 2)
+		if api.phase == "player" and api.round_snap_round == 2:
+			ev = true
 			_case("event", s, "chorus", "event"); break
-	if not ev: _check(false, "event: no event with a fight in seeds 20 to 59")
+	if not ev: _check(false, "event: no event with a fight reaching round 2 in seeds 20 to 59")
 	# fallbacks: the map checkpoint stays usable
 	var path := DIR.path_join("other_rules.json")
 	var target := _map_save(path, 14, "deathless", "battle", false)

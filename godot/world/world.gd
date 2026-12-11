@@ -68,6 +68,7 @@ var _under_mi: MeshInstance3D = null
 var _terr_pts := {"neb": [], "storm": [], "debris": []}   # board positions of those hexes (the living look builds on them)
 var _rock_kind := "stone"
 var _fac := "voidsworn"
+var _battle_factions: Array[String] = []   # issue 1362: participating battle factions for faction-matched debris scraps
 var _debris_ships: Array = []
 var _living = null              # world_living.gd: B's gas, storm, debris and well (built the first time a look needs it)
 var _fx = null                  # battle FX node when passed in opts["fx"] (world_living combat light scatter)
@@ -195,6 +196,36 @@ func well_radius() -> float:
 	return _well_radius
 
 
+func battle_factions() -> Array[String]:
+	return _battle_factions.duplicate()
+
+
+static func _collect_battle_factions(view: Dictionary, opts: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	var seen := {}
+	var add_fac := func(raw: Variant) -> void:
+		var f := String(raw).strip_edges().to_lower()
+		if LIV.is_valid_scrap_faction(f) and not seen.has(f):
+			seen[f] = true
+			out.append(f)
+	var explicit = opts.get("factions", null)
+	if explicit is Array:
+		for f in explicit:
+			add_fac.call(f)
+	var units = view.get("units", [])
+	if units is Array:
+		# Collect player-side factions first, then enemy/other sides, so both participating sides stay deterministic.
+		# Keep sky selection (opts["fac"]) strictly separate from participating battle ship factions.
+		for side_pass in [0, 1]:
+			for u in units:
+				if not (u is Dictionary) or u.get("fac") == null:
+					continue
+				var is_player := String(u.get("side", "")) == "player"
+				if (side_pass == 0 and is_player) or (side_pass == 1 and not is_player):
+					add_fac.call(u["fac"])
+	return out
+
+
 func step(dt: float) -> void:
 	if _batch != null:
 		_batch.step(dt)
@@ -222,6 +253,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		quality = "low"
 	var biome: Dictionary = opts.get("biome", {}) if opts.get("biome") is Dictionary else {}
 	var fac := String(opts.get("fac", "voidsworn"))
+	_battle_factions = _collect_battle_factions(view, opts)
 	var hw: Callable = opts["hex_world"]
 	var bseed := int(opts.get("seed", hash(str(view.get("round", 0)) + fac)))
 	_sky_seed = bseed
@@ -1064,6 +1096,14 @@ func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) 
 	ctx["planet_dir"] = planet_dir
 	ctx["planet_col"] = planet_col
 	_landmark = LOOK.landmark_rig(_sky_key, ctx)
+	var gas_col: Color = _landmark.get("sun_col", LOOK.KEY_COL)
+	if kind == "open":
+		gas_col = Color(1.0, 0.88, 0.72)
+	_landmark["sun_col"] = gas_col
+	if get_parent() != null:
+		LOOK.align_fog_key(get_parent(), _landmark.get("key_dir", LOOK.sky_sun_direction()), gas_col)
+	if _living != null and is_instance_valid(_living) and _living.has_method("sync_landmark_light"):
+		_living.sync_landmark_light()
 	# the sky's reflection pass (world_sky.gd LANDMARK_REFLECTIONS)
 	var R := LOOK.refl_of()
 	var sky := {"star_dim": LOOK.STAR_DIM, "refl_sky_gain": float(R["sky_gain"]),
@@ -2151,13 +2191,13 @@ const CLOUD_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + "%NOISE%" + """
-uniform vec3 c_dark = vec3(0.006, 0.002, 0.014);
-uniform vec3 c_shadow = vec3(0.055, 0.012, 0.14);
-uniform vec3 c_lit = vec3(0.43, 0.20, 0.80);
-uniform vec3 c_glow = vec3(0.88, 0.72, 1.0);
+uniform vec3 c_dark = vec3(0.014, 0.002, 0.006);
+uniform vec3 c_shadow = vec3(0.09, 0.015, 0.04);
+uniform vec3 c_lit = vec3(0.55, 0.13, 0.22);
+uniform vec3 c_glow = vec3(1.0, 0.72, 0.76);
 uniform float gain = 0.3;
 uniform float storm = 0.0;
-uniform vec3 bolt = vec3(1.0, 0.82, 0.27);
+uniform vec3 bolt = vec3(0.65, 0.94, 1.0);
 varying vec4 vI;
 varying vec2 vQ;
 void vertex() {
@@ -2262,17 +2302,20 @@ func cloud_hexes(ps: Array, t: String, fac: String) -> void:
 	var m := ShaderMaterial.new()
 	var sh: Shader = SKEEP.of(CLOUD_SHADER.replace("%NOISE%", WS.NOISE))   # issue 1434: one compiled shader per code
 	m.shader = sh
-	var b: Array = FLOOK.of(fac).get("nebula", FLOOK.of("voidsworn")["nebula"])
+	# RULEBOOK 10.9: legacy cloud fallback keeps hydrogen rose for nebula and Prussian-indigo/cyan for storm (zero violet-blue).
 	if t == "storm":
-		m.set_shader_parameter("c_dark", Vector3(0.008, 0.004, 0.018))
-		m.set_shader_parameter("c_shadow", Vector3(0.045, 0.016, 0.11))
-		m.set_shader_parameter("c_lit", Vector3(0.24, 0.10, 0.48))
-		m.set_shader_parameter("c_glow", Vector3(1.0, 0.82, 0.27))
+		m.set_shader_parameter("c_dark", Vector3(0.007, 0.013, 0.026))
+		m.set_shader_parameter("c_shadow", Vector3(0.018, 0.042, 0.078))
+		m.set_shader_parameter("c_lit", Vector3(0.05, 0.36, 0.58))
+		m.set_shader_parameter("c_glow", Vector3(0.45, 0.88, 1.0))
+		m.set_shader_parameter("bolt", Vector3(0.65, 0.94, 1.0))
 		m.set_shader_parameter("storm", 1.0)
 		m.set_shader_parameter("gain", 0.2)
 	else:
-		m.set_shader_parameter("c_lit", Vector3(0.43, 0.20, 0.80))
-		m.set_shader_parameter("c_glow", Vector3(0.88, 0.72, 1.0).lerp(b[2], 0.25))
+		m.set_shader_parameter("c_dark", LIV.NEBULA_DARK)
+		m.set_shader_parameter("c_shadow", LIV.NEBULA_SHADOW)
+		m.set_shader_parameter("c_lit", LIV.NEBULA_LIT)
+		m.set_shader_parameter("c_glow", LIV.NEBULA_GLOW)
 		m.set_shader_parameter("gain", 0.19)
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

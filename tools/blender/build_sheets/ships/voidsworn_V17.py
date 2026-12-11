@@ -8,6 +8,7 @@ KIT = 'voidsworn'
 FACTION = 'Sunward Crusade (voidsworn)'
 CLASS = 'Battleship'
 LENGTH = 21.0
+WRECK_SKIN_RATIO = 0.18 / LENGTH
 BEAUTY = 'docs/ship_pipeline/build_sheets/voidsworn_V17/concept_beauty.png'
 GAME = 'data.js cathedral (Godot tables.json, Battleship)'
 
@@ -121,6 +122,9 @@ def build(K):
         [('bow', 12, 27, -0.30, 0.42), ('fire_control', 30, 66, 0.37, 1.20),
          ('gun_deck', 30, 66, -0.48, 1.32), ('drive_deck', 69, 93, -0.61, 1.11)],
     )
+    for ob in K.cin.objects:
+        if ob.type == 'MESH':
+            ob['wreck_skin_ratio'] = WRECK_SKIN_RATIO
     ship.transverse('B1', 28, 0.23, 'Stepped joint behind the lance buttress.')
     ship.transverse('B2', 67, 0.11, 'Curved aft magazine bulkhead.')
     ship.peel('B3', 31, 65, 0.67, 'Gun roof peels above the fixed casemates.')

@@ -1,0 +1,580 @@
+{
+  "issue": 1362,
+  "source": "tools/blender/vfx/build_debris_scraps_1362.py",
+  "kits_root": "tools/blender/kits",
+  "pieces_per_faction": [
+    "armor_plate",
+    "rib_frame",
+    "conduit_module"
+  ],
+  "factions": {
+    "voidsworn": [
+      {
+        "name": "armor_plate",
+        "path": "voidsworn/armor_plate.glb",
+        "kit_files": [
+          "tools/blender/kits/voidsworn/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/voidsworn/stack.py",
+        "kit_builders": [
+          "voidsworn.parts.plate_slab",
+          "voidsworn.parts.bronze_ring"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.siron + CONCEPT.wear",
+          "frame": "ZONES.siron2",
+          "trim": "ZONES.sbronze + CONCEPT.bronze",
+          "edge": "ZONES.sworn + CONCEPT.wear",
+          "glow": "SPIRE_MID + SPIRE_HOT"
+        },
+        "triangles": 212,
+        "vertices": 122,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 359492,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 252
+      },
+      {
+        "name": "rib_frame",
+        "path": "voidsworn/rib_frame.glb",
+        "kit_files": [
+          "tools/blender/kits/voidsworn/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/voidsworn/stack.py",
+        "kit_builders": [
+          "voidsworn.parts.radiator",
+          "voidsworn.parts.plate_slab"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.siron + CONCEPT.wear",
+          "frame": "ZONES.siron2",
+          "trim": "ZONES.sbronze + CONCEPT.bronze",
+          "edge": "ZONES.sworn + CONCEPT.wear",
+          "glow": "SPIRE_MID + SPIRE_HOT"
+        },
+        "triangles": 446,
+        "vertices": 299,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 506344,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 252
+      },
+      {
+        "name": "conduit_module",
+        "path": "voidsworn/conduit_module.glb",
+        "kit_files": [
+          "tools/blender/kits/voidsworn/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/voidsworn/stack.py",
+        "kit_builders": [
+          "voidsworn.parts.hatchbox",
+          "voidsworn.parts.vent",
+          "voidsworn.parts.bronze_ring",
+          "voidsworn.parts.radiator"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.siron + CONCEPT.wear",
+          "frame": "ZONES.siron2",
+          "trim": "ZONES.sbronze + CONCEPT.bronze",
+          "edge": "ZONES.sworn + CONCEPT.wear",
+          "glow": "SPIRE_MID + SPIRE_HOT"
+        },
+        "triangles": 592,
+        "vertices": 386,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.97,
+        "bytes": 524172,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 252
+      }
+    ],
+    "hegemony": [
+      {
+        "name": "armor_plate",
+        "path": "hegemony/armor_plate.glb",
+        "kit_files": [
+          "tools/blender/kits/hegemony/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/hegemony/stack.py",
+        "kit_builders": [
+          "hegemony.parts.panel_slab",
+          "hegemony.parts.latch",
+          "hegemony.parts.slit"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.hgrey + CONCEPT.hull + CAP",
+          "frame": "ZONES.hgrey2 + CONCEPT.hull_shade",
+          "trim": "ZONES.htrim + CONCEPT.trim + CAP",
+          "edge": "ZONES.hmetal + CAP",
+          "glow": "IMPLANT"
+        },
+        "triangles": 244,
+        "vertices": 150,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 366492,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 249
+      },
+      {
+        "name": "rib_frame",
+        "path": "hegemony/rib_frame.glb",
+        "kit_files": [
+          "tools/blender/kits/hegemony/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/hegemony/stack.py",
+        "kit_builders": [
+          "hegemony.parts.exchanger",
+          "hegemony.parts.panel_slab"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.hgrey + CONCEPT.hull + CAP",
+          "frame": "ZONES.hgrey2 + CONCEPT.hull_shade",
+          "trim": "ZONES.htrim + CONCEPT.trim + CAP",
+          "edge": "ZONES.hmetal + CAP",
+          "glow": "IMPLANT"
+        },
+        "triangles": 302,
+        "vertices": 183,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 260764,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 249
+      },
+      {
+        "name": "conduit_module",
+        "path": "hegemony/conduit_module.glb",
+        "kit_files": [
+          "tools/blender/kits/hegemony/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/hegemony/stack.py",
+        "kit_builders": [
+          "hegemony.parts.engine_bell",
+          "hegemony.parts.capbank"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.hgrey + CONCEPT.hull + CAP",
+          "frame": "ZONES.hgrey2 + CONCEPT.hull_shade",
+          "trim": "ZONES.htrim + CONCEPT.trim + CAP",
+          "edge": "ZONES.hmetal + CAP",
+          "glow": "IMPLANT"
+        },
+        "triangles": 582,
+        "vertices": 347,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.9792,
+        "bytes": 397456,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 249
+      }
+    ],
+    "corsair": [
+      {
+        "name": "armor_plate",
+        "path": "corsair/armor_plate.glb",
+        "kit_files": [
+          "tools/blender/kits/hullbreakers/parts.py",
+          "tools/blender/kits/hullbreakers/plating.py"
+        ],
+        "stack_file": "tools/blender/kits/hullbreakers/stack.py",
+        "kit_builders": [
+          "hullbreakers.plating._slab",
+          "hullbreakers.plating._weld_bead",
+          "hullbreakers.plating.salvaged_slit"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.soot + ZONES.rust + CONCEPT.blood",
+          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
+          "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
+          "edge": "CONCEPT.bare + CONCEPT.scrape",
+          "glow": "SLITS.tints.slit_a + SLITS.tints.slit_b"
+        },
+        "triangles": 212,
+        "vertices": 126,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 623412,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 235
+      },
+      {
+        "name": "rib_frame",
+        "path": "corsair/rib_frame.glb",
+        "kit_files": [
+          "tools/blender/kits/hullbreakers/parts.py",
+          "tools/blender/kits/hullbreakers/plating.py"
+        ],
+        "stack_file": "tools/blender/kits/hullbreakers/stack.py",
+        "kit_builders": [
+          "hullbreakers.parts.hatchbox",
+          "hullbreakers.parts.vent",
+          "hullbreakers.plating._slab"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.soot + ZONES.rust + CONCEPT.blood",
+          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
+          "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
+          "edge": "CONCEPT.bare + CONCEPT.scrape",
+          "glow": "SLITS.tints.slit_a + SLITS.tints.slit_b"
+        },
+        "triangles": 324,
+        "vertices": 204,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 483468,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 235
+      },
+      {
+        "name": "conduit_module",
+        "path": "corsair/conduit_module.glb",
+        "kit_files": [
+          "tools/blender/kits/hullbreakers/parts.py",
+          "tools/blender/kits/hullbreakers/plating.py"
+        ],
+        "stack_file": "tools/blender/kits/hullbreakers/stack.py",
+        "kit_builders": [
+          "hullbreakers.parts.launch_tube",
+          "hullbreakers.parts.barrel",
+          "hullbreakers.plating._slab",
+          "hullbreakers.plating.salvaged_slit"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.soot + ZONES.rust + CONCEPT.blood",
+          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
+          "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
+          "edge": "CONCEPT.bare + CONCEPT.scrape",
+          "glow": "SLITS.tints.slit_a + SLITS.tints.slit_b"
+        },
+        "triangles": 584,
+        "vertices": 362,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 660392,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 235
+      }
+    ],
+    "ithar": [
+      {
+        "name": "armor_plate",
+        "path": "ithar/armor_plate.glb",
+        "kit_files": [
+          "tools/blender/kits/ithar/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/ithar/stack.py",
+        "kit_builders": [
+          "ithar.parts.Ribbon.mesh",
+          "ithar.parts.leaf",
+          "ithar.parts.cut_lens"
+        ],
+        "stack_zones": {
+          "armor": "LOOK.pearl.tones + LOOK.pearl.iris",
+          "frame": "LOOK.pearl + CONCEPT.pearl",
+          "trim": "TONES.amber/blue/green/violet + PANEL",
+          "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
+          "glow": "LIGHT + GLOW.gw_drive"
+        },
+        "triangles": 354,
+        "vertices": 183,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 476384,
+        "png_images": 13,
+        "materials": 4,
+        "max_metallic_factor": 0.0,
+        "raw_orm_blue_max": 0
+      },
+      {
+        "name": "rib_frame",
+        "path": "ithar/rib_frame.glb",
+        "kit_files": [
+          "tools/blender/kits/ithar/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/ithar/stack.py",
+        "kit_builders": [
+          "ithar.parts.Ribbon.mesh",
+          "ithar.parts.leaf",
+          "ithar.parts.cut_lens"
+        ],
+        "stack_zones": {
+          "armor": "LOOK.pearl.tones + LOOK.pearl.iris",
+          "frame": "LOOK.pearl + CONCEPT.pearl",
+          "trim": "TONES.amber/blue/green/violet + PANEL",
+          "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
+          "glow": "LIGHT + GLOW.gw_drive"
+        },
+        "triangles": 308,
+        "vertices": 162,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 557460,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 0.0,
+        "raw_orm_blue_max": 0
+      },
+      {
+        "name": "conduit_module",
+        "path": "ithar/conduit_module.glb",
+        "kit_files": [
+          "tools/blender/kits/ithar/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/ithar/stack.py",
+        "kit_builders": [
+          "ithar.parts.cut_lens",
+          "ithar.parts.Ribbon.mesh",
+          "ithar.parts.leaf"
+        ],
+        "stack_zones": {
+          "armor": "LOOK.pearl.tones + LOOK.pearl.iris",
+          "frame": "LOOK.pearl + CONCEPT.pearl",
+          "trim": "TONES.amber/blue/green/violet + PANEL",
+          "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
+          "glow": "LIGHT + GLOW.gw_drive"
+        },
+        "triangles": 188,
+        "vertices": 100,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 459856,
+        "png_images": 13,
+        "materials": 4,
+        "max_metallic_factor": 0.0,
+        "raw_orm_blue_max": 0
+      }
+    ],
+    "deathless": [
+      {
+        "name": "armor_plate",
+        "path": "deathless/armor_plate.glb",
+        "kit_files": [
+          "tools/blender/kits/eclipse/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/eclipse/stack.py",
+        "kit_builders": [
+          "eclipse.parts.plate_slab",
+          "eclipse.parts.strut"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.shade2 + CONCEPT.violet + CONCEPT.lilac",
+          "frame": "ZONES.shade + ZONES.violet",
+          "trim": "ZONES.gunv + CONCEPT.lilac + CONCEPT.bare",
+          "edge": "CONCEPT.bare + CONCEPT.lilac",
+          "glow": "GATEHOUSE_FINISH.corona + GLOW.ecore"
+        },
+        "triangles": 392,
+        "vertices": 220,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 463472,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 235
+      },
+      {
+        "name": "rib_frame",
+        "path": "deathless/rib_frame.glb",
+        "kit_files": [
+          "tools/blender/kits/eclipse/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/eclipse/stack.py",
+        "kit_builders": [
+          "eclipse.parts.core_cage",
+          "eclipse.parts.strut"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.shade2 + CONCEPT.violet + CONCEPT.lilac",
+          "frame": "ZONES.shade + ZONES.violet",
+          "trim": "ZONES.gunv + CONCEPT.lilac + CONCEPT.bare",
+          "edge": "CONCEPT.bare + CONCEPT.lilac",
+          "glow": "GATEHOUSE_FINISH.corona + GLOW.ecore"
+        },
+        "triangles": 582,
+        "vertices": 331,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.9803,
+        "bytes": 543192,
+        "png_images": 13,
+        "materials": 4,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 235
+      },
+      {
+        "name": "conduit_module",
+        "path": "deathless/conduit_module.glb",
+        "kit_files": [
+          "tools/blender/kits/eclipse/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/eclipse/stack.py",
+        "kit_builders": [
+          "eclipse.parts.corewin",
+          "eclipse.parts.hatchbox",
+          "eclipse.parts.vent"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.shade2 + CONCEPT.violet + CONCEPT.lilac",
+          "frame": "ZONES.shade + ZONES.violet",
+          "trim": "ZONES.gunv + CONCEPT.lilac + CONCEPT.bare",
+          "edge": "CONCEPT.bare + CONCEPT.lilac",
+          "glow": "GATEHOUSE_FINISH.corona + GLOW.ecore"
+        },
+        "triangles": 398,
+        "vertices": 245,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 618488,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 1.0,
+        "raw_orm_blue_max": 235
+      }
+    ],
+    "chorus": [
+      {
+        "name": "armor_plate",
+        "path": "chorus/armor_plate.glb",
+        "kit_files": [
+          "tools/blender/kits/chorus/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/chorus/stack.py",
+        "kit_builders": [
+          "chorus.parts.chitin",
+          "chorus.parts.bone_crest",
+          "chorus.parts.pore"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.carapace + ZONES.chitin",
+          "frame": "ZONES.hide + ZONES.flesh",
+          "trim": "ZONES.bone",
+          "edge": "ZONES.scar + ZONES.carapace",
+          "glow": "ZONES.amber + GLOW.bilewet + RECESS_AMBER"
+        },
+        "triangles": 598,
+        "vertices": 337,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.9911,
+        "bytes": 425144,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic_factor": 0.0,
+        "raw_orm_blue_max": 0
+      },
+      {
+        "name": "rib_frame",
+        "path": "chorus/rib_frame.glb",
+        "kit_files": [
+          "tools/blender/kits/chorus/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/chorus/stack.py",
+        "kit_builders": [
+          "chorus.parts.bone_crest",
+          "chorus.parts.spine_blade"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.carapace + ZONES.chitin",
+          "frame": "ZONES.hide + ZONES.flesh",
+          "trim": "ZONES.bone",
+          "edge": "ZONES.scar + ZONES.carapace",
+          "glow": "ZONES.amber + GLOW.bilewet + RECESS_AMBER"
+        },
+        "triangles": 588,
+        "vertices": 328,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.9775,
+        "bytes": 315792,
+        "png_images": 9,
+        "materials": 3,
+        "max_metallic_factor": 0.0,
+        "raw_orm_blue_max": 0
+      },
+      {
+        "name": "conduit_module",
+        "path": "chorus/conduit_module.glb",
+        "kit_files": [
+          "tools/blender/kits/chorus/parts.py"
+        ],
+        "stack_file": "tools/blender/kits/chorus/stack.py",
+        "kit_builders": [
+          "chorus.parts.tube",
+          "chorus.parts.chitin",
+          "chorus.parts.pore"
+        ],
+        "stack_zones": {
+          "armor": "ZONES.carapace + ZONES.chitin",
+          "frame": "ZONES.hide + ZONES.flesh",
+          "trim": "ZONES.bone",
+          "edge": "ZONES.scar + ZONES.carapace",
+          "glow": "ZONES.amber + GLOW.bilewet + RECESS_AMBER"
+        },
+        "triangles": 584,
+        "vertices": 309,
+        "watertight": true,
+        "open_edges": 0,
+        "non_manifold_edges": 0,
+        "radius": 0.98,
+        "bytes": 576776,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic_factor": 0.0,
+        "raw_orm_blue_max": 0
+      }
+    ]
+  }
+}

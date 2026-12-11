@@ -40,6 +40,7 @@ func _run() -> void:
 	_soup_bounded()
 	_parts_null_safety()
 	_proxy_undecided_not_counted()
+	_sunward_liner_with_proxy()
 	_concurrent_cold_rebuilds()
 	PROXY.enabled_override = -1
 	PROXY.serial = false
@@ -283,6 +284,100 @@ func _proxy_undecided_not_counted() -> void:
 	DEATH._cut_surface(job_d, sd, pieces_d, 2, decided_plan, [], seeds, null, work_d)
 	_ok(work_d.proxy_surfaces_cut == 1,
 		"proxy_undecided: _cut_surface with decided pre[t] >= 0 records proxy_surfaces_cut=1 (got %d)" % work_d.proxy_surfaces_cut)
+	PROXY.clear_session()
+
+
+static func _dorsal_liner_y(surfs: Array, x: float, z: float) -> float:
+	var best_y := -INF
+	var orig := Vector3(x, 3.0, z)
+	for sd: Dictionary in surfs:
+		var arr: Array = sd["arrays"]
+		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var ix_v: Variant = arr[Mesh.ARRAY_INDEX]
+		var ix: PackedInt32Array = ix_v if ix_v is PackedInt32Array else PackedInt32Array()
+		var n_tri: int = (ix.size() / 3) if not ix.is_empty() else (vs.size() / 3)
+		for t: int in n_tri:
+			var a: Vector3 = vs[ix[t * 3]] if not ix.is_empty() else vs[t * 3]
+			var b: Vector3 = vs[ix[t * 3 + 1]] if not ix.is_empty() else vs[t * 3 + 1]
+			var c: Vector3 = vs[ix[t * 3 + 2]] if not ix.is_empty() else vs[t * 3 + 2]
+			var hit: Variant = Geometry3D.ray_intersects_triangle(orig, Vector3.DOWN, a, b, c)
+			if hit is Vector3 and (hit as Vector3).y > best_y:
+				best_y = (hit as Vector3).y
+	return best_y
+
+
+# Combined #2966 r3 + #3080 regression: on a dense Sunward hull with _inside_skin (room_finish), live open_wounds,
+# bite shaft, and thrown chips/fragments, an active #3080 stand-in (pre[t] >= 0) must still open _inside_skin over
+# live wounds, bite, and chip pockets, drop all fragment liner faces, and match exact mode identically.
+func _sunward_liner_with_proxy() -> void:
+	var L16 := 14.5
+	var liner_box := BoxMesh.new()
+	liner_box.size = Vector3(13.2, 1.48, 3.0)
+	liner_box.subdivide_width = 80
+	liner_box.subdivide_height = 24
+	liner_box.subdivide_depth = 30
+	var arr: Array = liner_box.get_mesh_arrays()
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var nt := idx.size() / 3
+	_ok(PROXY.wants(nt), "sunward_liner_proxy: dense inside_skin mesh uses stand-in (%d tris)" % nt)
+	var breach := BREACH.hole(null, Vector3(0.6, 1.0, 0.0), Vector3.UP, 0.78, 0.0, 0.0, 0.42)
+	breach.cut = 0.14
+	var plan := {
+		"L": L16, "n_main": 3, "n_frag": 3, "scorch": [], "authored": true,
+		"bite": {
+			"c": Vector3(-1.4, 1.0, 0.0), "rx": 1.05, "ry": 0.95,
+			"drill": 0.85, "out": Vector3.UP, "waves": [],
+			"subs": PackedVector3Array([Vector3(-1.4, 1.0, 0.0)]), "first": 3,
+		},
+		"chips": {
+			"band": 0.42, "per": 1, "reach": 0.48, "first": 4,
+			"seeds": PackedVector3Array([Vector3(-3.0, 0.90, 0.45), Vector3(2.2, 0.90, -0.45)]),
+		},
+		"breaks": [
+			{"at": Vector3(-3.0, 0.0, 0.0), "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0, "waves": []},
+			{"at": Vector3(2.2, 0.0, 0.0), "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0, "waves": []},
+		],
+	}
+	var seeds := PackedVector3Array([Vector3(-5.0, 0.0, 0.0), Vector3(-0.4, 0.0, 0.0), Vector3(4.5, 0.0, 0.0)])
+	var liner_mat := StandardMaterial3D.new()
+	for is_authored: bool in [true, false]:
+		var tag := "authored" if is_authored else "plain"
+		var job := {
+			"faction": "voidsworn", "L": L16, "wreck_skin": 0.16, "authored": is_authored, "organic": false,
+			"plan": plan, "seeds": seeds, "open_wounds": [breach],
+		}
+		var sd := {"arrays": arr, "xf": Transform3D.IDENTITY, "mat": liner_mat,
+			"interior": true, "room_finish": true, "skin": false}
+		PROXY.enabled_override = 0
+		PROXY.clear_session()
+		var pcs_off: Array = DEATH._blank_pieces(job, plan, 6, 3)
+		DEATH._cut_surface(job, sd, pcs_off, 6, plan, [], seeds, null)
+		PROXY.enabled_override = 1
+		PROXY.clear_session()
+		var work_on := DEATH.CutWork.new()
+		var pcs_on: Array = DEATH._blank_pieces(job, plan, 6, 3)
+		DEATH._cut_surface(job, sd, pcs_on, 6, plan, [], seeds, null, work_on)
+		_ok(work_on.proxy_surfaces_cut == 1,
+			"sunward_liner_proxy/%s: stand-in consumed nonnegative pre[t] assignments (proxy_surfaces_cut=%d)" % [tag, work_on.proxy_surfaces_cut])
+		var frag_tris := 0
+		for pi: int in range(3, 6):
+			for fsd: Dictionary in pcs_on[pi]["surfs"]:
+				var fix: Variant = fsd["arrays"][Mesh.ARRAY_INDEX]
+				frag_tris += ((fix as PackedInt32Array).size() / 3) if fix is PackedInt32Array else ((fsd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
+		_ok(frag_tris == 0,
+			"sunward_liner_proxy/%s: thrown bite and chip fragments drop all inside_skin liner faces (frag_tris=%d)" % [tag, frag_tris])
+		var p1_surfs: Array = pcs_on[1]["surfs"]
+		var y_wound := _dorsal_liner_y(p1_surfs, 0.6, 0.0)
+		var y_bite := _dorsal_liner_y(p1_surfs, -1.4, 0.0)
+		var y_chip0 := _dorsal_liner_y(p1_surfs, -2.82, 0.45)
+		var y_chip1 := _dorsal_liner_y(p1_surfs, 2.02, -0.45)
+		var y_intact := _dorsal_liner_y(p1_surfs, 0.6, 1.15)
+		_ok(y_wound < 0.0 and y_bite < 0.0 and y_chip0 < 0.0 and y_chip1 < 0.0 and y_intact > 0.5,
+			"sunward_liner_proxy/%s: proxy path opens inside_skin over wound/bite/chips and keeps intact flank (wound=%.2f bite=%.2f c0=%.2f c1=%.2f intact=%.2f)" % [
+				tag, y_wound, y_bite, y_chip0, y_chip1, y_intact])
+		var d_canon: Dictionary = CANON.diff(CANON.death_canon(pcs_off, L16), CANON.death_canon(pcs_on, L16))
+		_ok(d_canon.is_empty(),
+			"sunward_liner_proxy/%s: proxy-on inside_skin cut matches exact mode identically (%s)" % [tag, str(d_canon)])
 	PROXY.clear_session()
 
 

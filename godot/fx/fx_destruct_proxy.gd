@@ -678,8 +678,9 @@ static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array) -> S
 
 
 # Each triangle's piece where the plan cannot change across its whole patch (the piece at the patch's centre), else -1:
-# those triangles still ask piece_at themselves. piece_at is fx_death._piece_at.
-static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dictionary, piece_at: Callable) -> PackedInt32Array:
+# those triangles still ask piece_at themselves. piece_at is fx_death._piece_at. Optional margin inflates leaf radii
+# when a caller welds vertices before testing (fx_death._whole_quads).
+static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dictionary, piece_at: Callable, margin: float = 0.0) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if plan.is_empty() or not wants(idx.size() / 3):
 		return out
@@ -688,9 +689,10 @@ static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dic
 		return out
 	out.resize(st.tris)
 	out.fill(-1)
+	var pad := maxf(margin, 0.0)
 	for l in st.nleaf:
 		var c := st.leaf_cen[l]
-		var r := st.leaf_rad[l]
+		var r := st.leaf_rad[l] + pad
 		if not plan_decided(plan, c, r):
 			continue
 		var p: int = int(piece_at.call(plan, c))

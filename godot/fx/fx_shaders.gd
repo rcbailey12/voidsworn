@@ -4007,12 +4007,13 @@ void fragment() {
 		float w_clamp = clamp(fx_wreck, 0.0, 1.0);
 		float rib_boost = section_role == 2 ? 1.32 : (section_role == 4 ? 1.16 : 1.0);
 		float ember_band = 1.0 - smoothstep(0.12, 0.88, sunward_depth);
+		float steel_ao = AO * AO;
 		if (stock_trim) {
-			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.50) * rib_boost;
-			vec3 warm_bounce = v2_interior_accent * (0.016 + 0.022 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.45) * rib_boost;
+			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.45) * rib_boost;
+			vec3 warm_bounce = v2_interior_accent * (0.002 + 0.005 * ember_band) * steel_ao * (1.0 - tear_char * 0.55) * rib_boost;
 			soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;
 		} else if (open_f > 0.0) {
-			vec3 warm_cavity = v2_interior_accent * (0.010 + 0.020 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.55) * rib_boost;
+			vec3 warm_cavity = (ALBEDO * AO * 0.22 + v2_interior_accent * (0.001 + 0.003 * ember_band) * steel_ao) * (1.0 - tear_char * 0.55) * rib_boost;
 			soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
 		}
 	}

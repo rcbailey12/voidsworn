@@ -335,6 +335,14 @@ func _death_phase(e: Array) -> Dictionary:
 	var id: String = e[0]
 	var code: String = e[1]
 	var s = e[2]
+	var open_wounds := 0
+	var dmg_ents: Array = s._dmg_job.get("ents", []) if s._dmg_job is Dictionary else []
+	for ent in dmg_ents:
+		if ent != null and ent.has_method("has_cut") and bool(ent.has_cut()):
+			open_wounds += 1
+	var require_open_wounds: bool = str(s.faction) == "voidsworn" and bool(s.hull.authored)
+	if require_open_wounds and open_wounds <= 0:
+		printerr("FRAMES FAIL death %s had 0 live pre-death cut breach wounds (open_wounds empty)" % code)
 	fx.discard_ship_cut(s)
 	await process_frame
 	var t0 := Time.get_ticks_usec()
@@ -388,10 +396,10 @@ func _death_phase(e: Array) -> Dictionary:
 			proxy_surfaces_cut = int(s.get_meta("death_proxy_surfaces_cut", 0))
 			proxy_cut_used = bool(s.get_meta("death_proxy_cut_used", false)) and split_route == "cut" and fallback_stage == "" and wreck_pieces >= 2 and proxy_surfaces_cut > 0
 			label_route = fallback_stage == "" and split_route == "labels" and wreck_pieces >= 2
-			real_cut = fallback_stage == "" and split_route != "" and split_route != "none" and wreck_pieces >= 2
+			real_cut = fallback_stage == "" and split_route != "" and split_route != "none" and wreck_pieces >= 2 and (not require_open_wounds or open_wounds > 0)
 			if not real_cut:
-				printerr("FRAMES FAIL death %s did not complete a real cut (route=%s fallback=%s pieces=%d)" % [
-					code, split_route, fallback_stage, wreck_pieces])
+				printerr("FRAMES FAIL death %s did not complete a real cut (route=%s fallback=%s pieces=%d open_wounds=%d)" % [
+					code, split_route, fallback_stage, wreck_pieces, open_wounds])
 		if done_at >= 0 and now - done_at > 500000:
 			break
 		if (now - t0) / 1e6 > WAIT_MAX:
@@ -400,15 +408,15 @@ func _death_phase(e: Array) -> Dictionary:
 		"hit_frame_ms": hit_frame_ms, "hit_main_ms": hit_main_ms, "cut_call_ms": cut_call_ms,
 		"frames_over_12_5ms": over_12, "main_frames_over_12_5ms": main_over_12, "frames_over_33ms": over_33,
 		"frames": n, "mean_ms": sum / maxf(n, 1), "done": done_at >= 0 and real_cut,
-		"real_cut": real_cut, "label_route": label_route,
+		"real_cut": real_cut, "label_route": label_route, "open_wounds": open_wounds,
 		"proxy_cut_used": proxy_cut_used, "proxy_used_for_cut": proxy_cut_used, "proxy_surfaces_cut": proxy_surfaces_cut,
 		"split_route": split_route, "fallback_stage": fallback_stage, "wreck_pieces": wreck_pieces}
 	if label_route:
-		print("FRAMES death_label %s cut=%.0f ms route=labels (label-route timing, proxy_cut_used=false) pieces=%d worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
-			code, cut_ms, wreck_pieces, worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
+		print("FRAMES death_label %s cut=%.0f ms route=labels (label-route timing, proxy_cut_used=false) open_wounds=%d pieces=%d worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
+			code, cut_ms, open_wounds, wreck_pieces, worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
 	else:
-		print("FRAMES death %s cut=%.0f ms real_cut=%s proxy_cut_used=%s proxy_surfaces=%d route=%s pieces=%d fallback=%s worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
-			code, cut_ms, str(real_cut), str(proxy_cut_used), proxy_surfaces_cut, split_route, wreck_pieces,
+		print("FRAMES death %s cut=%.0f ms real_cut=%s proxy_cut_used=%s proxy_surfaces=%d open_wounds=%d route=%s pieces=%d fallback=%s worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
+			code, cut_ms, str(real_cut), str(proxy_cut_used), proxy_surfaces_cut, open_wounds, split_route, wreck_pieces,
 			fallback_stage if fallback_stage != "" else "none",
 			worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
 	return r

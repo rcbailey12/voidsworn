@@ -87,7 +87,8 @@ func _run() -> void:
 			_scan("%s %s" % [kind[0], key], mk[2])
 	var span: float = gas.cloud_span()
 	print("one hex cloud span %.1f units" % span)
-	_check(span > 80.0 and span < 86.0, "the one hex cloud changed size (%.1f, was about 83)" % span)
+	# Issue 3129 N2 tightened GAS_FEATHER_END from 1.6 to 1.35 (~70 u one-hex span) so cover hex footprints read cleanly.
+	_check(span > 66.0 and span < 74.0, "the one hex cloud changed size (%.1f, expected ~70 at GAS_FEATHER_END=1.35)" % span)
 	gas.free()
 	print("cloud_edge_check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	quit(1 if failures > 0 else 0)
