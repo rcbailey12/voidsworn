@@ -2186,6 +2186,14 @@ func _find_nozzles() -> void:
 		nozzles.append({"p": Vector3(mx - 0.05, cen[k].x, cen[k].y), "r": r, "d": Vector3(-1, 0, 0)})
 
 
+static func _nozzle_float(ex: Dictionary, n3: Node3D, key: String, fallback: float) -> float:
+	var raw: Variant = ex.get(key)
+	if raw is float or raw is int:
+		return float(raw)
+	raw = n3.get_meta(key, fallback)
+	return float(raw) if (raw is float or raw is int) else fallback
+
+
 # A4's kit ships carry an empty node per engine exit, hp_eng_<n> (tools/blender/a4/K1_DECISIONS.md: -Z points out of the
 # bell along the plume, extras.radius is the bell radius; issue 3140 adds optional shape, width, height, aspect, recess,
 # inner_r with backwards-compatible inference for already-installed GLBs that only carry radius or aperture).
@@ -2204,39 +2212,38 @@ func _kit_nozzles(root: Node3D) -> void:
 		d /= k
 		var ex_raw: Variant = n3.get_meta("extras", {})
 		var ex: Dictionary = ex_raw as Dictionary if ex_raw is Dictionary else {}
-		var raw_r: Variant = ex["radius"] if ex.has("radius") else (n3.get_meta("radius") if n3.has_meta("radius") else 0.0)
-		var r: float = float(raw_r) * k if (raw_r is float or raw_r is int) else 0.0
+		var r: float = _nozzle_float(ex, n3, "radius", 0.0) * k
 		if r <= 0.0:
 			r = clampf(0.12 * minf(W, H), 0.05, 3.0)
 		var ap_w: float = 0.0
 		var ap_h: float = 0.0
-		var ap_raw: Variant = ex.get("aperture", n3.get_meta("aperture", null) if n3.has_meta("aperture") else null)
+		var ap_raw: Variant = ex.get("aperture")
+		if not (ap_raw is Array):
+			ap_raw = n3.get_meta("aperture", [])
 		if ap_raw is Array and (ap_raw as Array).size() >= 2:
 			var ap_arr: Array = ap_raw as Array
-			ap_w = float(ap_arr[0]) * k
-			ap_h = float(ap_arr[1]) * k
-		var raw_shape: Variant = ex["shape"] if ex.has("shape") else (n3.get_meta("shape") if n3.has_meta("shape") else "")
+			if (ap_arr[0] is float or ap_arr[0] is int) and (ap_arr[1] is float or ap_arr[1] is int):
+				ap_w = float(ap_arr[0]) * k
+				ap_h = float(ap_arr[1]) * k
+		var raw_shape: Variant = ex.get("shape")
+		if not (raw_shape is String or raw_shape is StringName):
+			raw_shape = n3.get_meta("shape", "")
 		var shape: String = String(raw_shape).strip_edges().to_lower() if (raw_shape is String or raw_shape is StringName) else ""
 		if shape.is_empty() or shape == "null":
 			shape = "rect" if (ap_w > 0.0 and ap_h > 0.0) else "circle"
-		var raw_w: Variant = ex["width"] if ex.has("width") else (n3.get_meta("width") if n3.has_meta("width") else 0.0)
-		var width: float = float(raw_w) * k if (raw_w is float or raw_w is int) else 0.0
+		var width: float = _nozzle_float(ex, n3, "width", 0.0) * k
 		if width <= 0.0:
 			width = ap_w if ap_w > 0.0 else r * 2.0
-		var raw_h: Variant = ex["height"] if ex.has("height") else (n3.get_meta("height") if n3.has_meta("height") else 0.0)
-		var height: float = float(raw_h) * k if (raw_h is float or raw_h is int) else 0.0
+		var height: float = _nozzle_float(ex, n3, "height", 0.0) * k
 		if height <= 0.0:
 			height = ap_h if ap_h > 0.0 else r * 2.0
-		var raw_aspect: Variant = ex["aspect"] if ex.has("aspect") else (n3.get_meta("aspect") if n3.has_meta("aspect") else 0.0)
-		var aspect: float = float(raw_aspect) if (raw_aspect is float or raw_aspect is int) else 0.0
+		var aspect: float = _nozzle_float(ex, n3, "aspect", 0.0)
 		if aspect <= 0.0:
 			aspect = width / maxf(height, 1e-4)
-		var raw_recess: Variant = ex["recess"] if ex.has("recess") else (n3.get_meta("recess") if n3.has_meta("recess") else -1.0)
-		var recess: float = float(raw_recess) * k if (raw_recess is float or raw_recess is int) else -1.0
+		var recess: float = _nozzle_float(ex, n3, "recess", -1.0) * k
 		if recess < 0.0:
 			recess = r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)
-		var raw_inner: Variant = ex["inner_r"] if ex.has("inner_r") else (n3.get_meta("inner_r") if n3.has_meta("inner_r") else 0.0)
-		var inner_r: float = float(raw_inner) * k if (raw_inner is float or raw_inner is int) else 0.0
+		var inner_r: float = _nozzle_float(ex, n3, "inner_r", 0.0) * k
 		if inner_r <= 0.0:
 			inner_r = minf(width, height) * 0.45 if shape == "rect" else r * 0.50
 		var entry: Dictionary = {

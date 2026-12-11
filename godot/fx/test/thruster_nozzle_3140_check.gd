@@ -123,15 +123,16 @@ func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
 		and nz_rect.has("aperture"),
 		"_kit_nozzles stays 100% compatible with Meridian aperture extras and infers rect shape")
 
-	# 1D. Null/blank shape extras fall back cleanly (Gemini catch: no "null" literal shape).
+	# 1D. Null/blank shape and numeric extras fall back cleanly (Gemini catch: no "null" literal shape or crash).
 	var null_specs := [
-		{"pos": Vector3(-0.5, 0.0, -0.05), "extras": {"kind": "engine", "radius": 0.05, "shape": null}},
+		{"pos": Vector3(-0.5, 0.0, -0.05), "extras": {"kind": "engine", "radius": 0.05, "shape": null, "recess": null, "inner_r": null}},
 		{"pos": Vector3(-0.5, 0.0, 0.05), "extras": {"kind": "engine", "radius": 0.05, "shape": "null", "aperture": [0.08, 0.03]}},
 	]
 	var rec_null := _build_fixture_ship(world, fx, "null_shape_guard", "voidsworn", 14.5, null_specs)
 	var nzs_null: Array = rec_null["ship"].hull.nozzles
-	_check(nzs_null.size() == 2 and String(nzs_null[0]["shape"]) == "circle" and String(nzs_null[1]["shape"]) == "rect",
-		"_kit_nozzles guards null/literal-null shape extras cleanly and falls back to circle/rect")
+	_check(nzs_null.size() == 2 and String(nzs_null[0]["shape"]) == "circle" and String(nzs_null[1]["shape"]) == "rect"
+		and float(nzs_null[0]["recess"]) > 0.0 and float(nzs_null[0]["inner_r"]) > 0.0,
+		"_kit_nozzles guards null/literal-null shape and numeric extras cleanly and falls back to circle/rect")
 
 	for sid in ["v16_explicit", "v17_legacy_glb", "h9_aperture", "null_shape_guard"]:
 		fx.remove_ship(sid)
@@ -314,6 +315,42 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		% [turned_deg, sv_turn.jet_count, int(rcs_counts.get("hp", 0)), int(rcs_counts.get("ray", 0))])
 	sv_turn.clear_rcs_puffs()
 	sv_turn.free()
+
+	# Sunward 2-frame death flare preservation (Artoo catch / death_retirement_check) + dead/gone recoil jet cleanup (Gemini catch).
+	var dead_rec := _build_fixture_ship(world, fx, "v16_death_flare", "voidsworn", 14.5, specs)
+	var ds = dead_rec["ship"]
+	var dead_body := dead_rec["body"] as Node3D
+	fx.set_engine("v16_death_flare", 1.6)
+	for _i in 10:
+		dead_body.position.x += 0.5
+		fx.step(0.05)
+	var flare_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.3)
+	dead_body.add_child(flare_jet)
+	ds._recoil_jets.append({"n": flare_jet, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
+	fx.death("v16_death_flare", "dark")
+	fx.step(0.01)
+	var flare_throat: float = ds._eng_gate_written
+	var flare_rib: float = ds._eng_rib_gate_written
+	_check(flare_throat > 1.0 and flare_rib > 1.0 and ds._recoil_jets.is_empty()
+		and not flare_jet.visible and flare_jet.is_queued_for_deletion(),
+		"Sunward preserves 2-frame death flare (>1.0: throat=%.2f, rib=%.2f) and immediately retires recoil jets on death"
+		% [flare_throat, flare_rib])
+	fx.step(0.05)
+	_check(is_zero_approx(ds._eng_gate_written) and is_zero_approx(ds._eng_rib_gate_written),
+		"Sunward shuts both throat and plume gates to 0.0 cleanly once the 2-frame death flare expires (throat=%.2f, rib=%.2f)"
+		% [ds._eng_gate_written, ds._eng_rib_gate_written])
+	# Also guard _step_recoil_jets when gone and root is removed from tree.
+	var gone_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.4)
+	world.add_child(gone_jet)
+	ds.dead = false
+	ds.gone = true
+	world.remove_child(dead_body)
+	ds._recoil_jets.append({"n": gone_jet, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
+	ds._step_recoil_jets(0.01)
+	_check(ds._recoil_jets.is_empty() and not gone_jet.visible and gone_jet.is_queued_for_deletion(),
+		"Sunward _step_recoil_jets safely retires jets when gone and detached without calling to_world/dir_world")
+	fx.remove_ship("v16_death_flare")
+	dead_body.free()
 
 	move_jet.free()
 	fx.remove_ship("v16_pilot")

@@ -1188,6 +1188,8 @@ func _flank_frame_fits(ship_view, offset: Vector3, crop: Vector2i) -> bool:
 
 
 func _start_bench_turn(row: Dictionary) -> void:
+	if not is_instance_valid(A):
+		return
 	# Issue 3140: drive a real ShipView.play_glide yaw spin so the hull rotates through the turn while
 	# _glide_thrusters / _emit_glide_jets fire twin-bore RCS puffs anchored to the rotating hp_rcs_* blocks.
 	var turn_deg := float(row.get("turn_deg", 60.0))

@@ -879,12 +879,21 @@ func _write_engine_gate(fx, gate: float) -> void:
 	if sunward:
 		# Issue 3140: parked Sunward hulls keep a recessed banked coal-bed throat glow with ZERO external plume tail
 		# and ZERO trailing embers; cruise smoothly ramps the furnace throat to white-gold and extends the plume.
-		var burn_u := clampf((_eng_cur - 0.30) / 0.90, 0.0, 1.0)
-		throat_burn = burn_u
-		throat_gate = 0.0 if (dead or gate <= 0.001) else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if burn_u <= 0.001 else clampf(gate, 0.0, 2.0))
-		rib_gate = gate * burn_u
-		length = clampf((0.45 + 0.55 * _eng_cur) * burn_u, 0.0, 1.8)
-		throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
+		# Issue 462 / death_retirement_check: preserve the two-frame death tell flare before cutting both gates dark.
+		var death_flaring: bool = dead and fx.now < float(get_meta("death_flare_until", -1.0)) and gate > 0.001
+		if dead and not death_flaring:
+			throat_burn = 0.0
+			throat_gate = 0.0
+			rib_gate = 0.0
+			length = 0.0
+			throttle = 0.0
+		else:
+			var burn_u := clampf((_eng_cur - 0.30) / 0.90, 0.0, 1.0)
+			throat_burn = burn_u
+			throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
+			rib_gate = gate * burn_u
+			length = clampf((0.45 + 0.55 * _eng_cur) * burn_u, 0.0, 1.8)
+			throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
 	if throat_gate != _eng_gate_written:
 		_eng_gate_written = throat_gate
 		_eng_mat.set_shader_parameter("gate", throat_gate)
@@ -2202,20 +2211,20 @@ func _step_recoil_jets(dt: float) -> void:
 		return
 	for i in range(_recoil_jets.size() - 1, -1, -1):
 		var entry: Dictionary = _recoil_jets[i]
-		entry["t"] = float(entry["t"]) + dt
+		var next_t: float = float(entry["t"]) + dt
+		entry["t"] = next_t
 		var life: float = maxf(float(entry["life"]), 1e-4)
-		var u := clampf(float(entry["t"]) / life, 0.0, 1.0)
 		var mi := entry.get("n") as GeometryInstance3D
-		if is_instance_valid(mi):
-			mi.set_instance_shader_parameter("age_u", u)
-			if is_instance_valid(root) and root.is_inside_tree():
-				mi.global_position = to_world(entry["p"] as Vector3)
-				mi.set_instance_shader_parameter("jet_dir", dir_world(entry["d"] as Vector3))
-		if float(entry["t"]) >= life or dead or gone:
+		if dead or gone or next_t >= life or not is_instance_valid(mi):
 			if is_instance_valid(mi):
 				mi.hide()
 				mi.queue_free()
 			_recoil_jets.remove_at(i)
+			continue
+		mi.set_instance_shader_parameter("age_u", clampf(next_t / life, 0.0, 1.0))
+		if is_instance_valid(root) and root.is_inside_tree():
+			mi.global_position = to_world(entry["p"] as Vector3)
+			mi.set_instance_shader_parameter("jet_dir", dir_world(entry["d"] as Vector3))
 
 
 # Stutter is about the hit outcome. Recoil and fully absorbed impacts can still move the hull.
