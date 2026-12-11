@@ -61,6 +61,7 @@ func _run() -> void:
 	_chorus_cap_chord()
 	_chorus_cap_lobe_gap()
 	_sunward_polish_2966()
+	_sunward_open_bay_slab_fix_2966_r3()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
@@ -2546,6 +2547,728 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 	_check(is_finite(sdf_plane) and is_finite(sdf_path) and v2_pieces.size() == 2,
 		"Sunward v2 label-split transverse breaks without 'k'/'waves' keys evaluate and split cleanly (sdf_plane=%.3f sdf_path=%.3f pieces=%d)" % [
 			sdf_plane, sdf_path, v2_pieces.size()])
+
+
+# Issue 2966 r3: regression tests for both Sunward open-bay interior slab bugs caught in the r2 RTX 5080 captures:
+# (A) V17_37-style destruct-v2 ship with wreck_skin_ratio == 0 + solid horizontal peel joint_face (joint_3_s2_s1) +
+#     solid transverse joint_face + authored rooms + inside_skin ceiling + interior_kit == 2 textured room material;
+# (B) V16_37-style cut-plane split with inside_skin + dorsal bite + live pre-breach + bulkheads on BOTH split planes +
+#     thrown fragment.
+func _sunward_open_bay_slab_fix_2966_r3() -> void:
+	var L17 := 20.0
+	var peel_y := 0.62
+	var skin_ext := StandardMaterial3D.new()
+	skin_ext.resource_name = "V17_37_hull"
+	var liner_mat := StandardMaterial3D.new()
+	liner_mat.resource_name = "V17_37_inside_skin"
+	liner_mat.set_meta("fx_authored_interior", true)
+	liner_mat.set_meta("interior_role", "wall")
+	var room_deck_mat := StandardMaterial3D.new()
+	room_deck_mat.resource_name = "V17_37_inside_6"
+	room_deck_mat.set_meta("fx_authored_interior", true)
+	room_deck_mat.set_meta("interior_role", "deck")
+	var room_rib_mat := StandardMaterial3D.new()
+	room_rib_mat.resource_name = "V17_37_inside_5"
+	room_rib_mat.set_meta("fx_authored_interior", true)
+	room_rib_mat.set_meta("interior_role", "frame")
+	var room_mach_mat := StandardMaterial3D.new()
+	room_mach_mat.resource_name = "V17_37_inside_3"
+	room_mach_mat.set_meta("fx_authored_interior", true)
+	room_mach_mat.set_meta("interior_role", "machinery")
+
+	# --- Scenario A: V17_37-style destruct-v2 hull with wreck_skin_ratio == 0 and solid central joint_face tarps ---
+	var base_box := BoxMesh.new()
+	base_box.size = Vector3(16.0, 1.72, 4.4)
+	base_box.subdivide_width = 16; base_box.subdivide_height = 6; base_box.subdivide_depth = 8
+	var base_arr := _label_box_arrays(base_box, Vector3(0.0, peel_y - 0.86, 0.0), 0.0)
+	# Open the base hull's dorsal roof inside the peel span [-4, +4] (just like a Stage 7 destruct-v2 hull where
+	# only joint_3_s2_s1 sat across the peeled roof opening).
+	var b_vs: PackedVector3Array = base_arr[Mesh.ARRAY_VERTEX]
+	var b_ix: PackedInt32Array = base_arr[Mesh.ARRAY_INDEX]
+	var b_open := PackedInt32Array()
+	for bt: int in range(0, b_ix.size(), 3):
+		var bc: Vector3 = (b_vs[b_ix[bt]] + b_vs[b_ix[bt + 1]] + b_vs[b_ix[bt + 2]]) / 3.0
+		if bc.y > peel_y - 0.02 and bc.x > -4.0 and bc.x < 4.0:
+			continue
+		b_open.append(b_ix[bt]); b_open.append(b_ix[bt + 1]); b_open.append(b_ix[bt + 2])
+	base_arr[Mesh.ARRAY_INDEX] = b_open
+
+	var cap_box := BoxMesh.new()
+	cap_box.size = Vector3(8.0, 0.56, 4.4)
+	cap_box.subdivide_width = 16; cap_box.subdivide_height = 4; cap_box.subdivide_depth = 10
+	var cap_arr := _label_box_arrays(cap_box, Vector3(0.0, peel_y + 0.28, 0.0), 1.0)
+	var c_vs: PackedVector3Array = cap_arr[Mesh.ARRAY_VERTEX]
+	var c_ix: PackedInt32Array = cap_arr[Mesh.ARRAY_INDEX]
+	var c_open := PackedInt32Array()
+	for ct: int in range(0, c_ix.size(), 3):
+		var cc: Vector3 = (c_vs[c_ix[ct]] + c_vs[c_ix[ct + 1]] + c_vs[c_ix[ct + 2]]) / 3.0
+		if cc.y < peel_y + 0.02:
+			continue
+		c_open.append(c_ix[ct]); c_open.append(c_ix[ct + 1]); c_open.append(c_ix[ct + 2])
+	cap_arr[Mesh.ARRAY_INDEX] = c_open
+
+	# Closed inner liner ceiling inside the peel bay (y = +0.56) that must be cleared out in the open bay.
+	var ceil_box := BoxMesh.new()
+	ceil_box.size = Vector3(12.0, 0.04, 3.8)
+	ceil_box.subdivide_width = 14; ceil_box.subdivide_depth = 8
+	var ceil_arr := _label_box_arrays(ceil_box, Vector3(0.0, 0.56, 0.0), 0.0)
+
+	# Giant coarse upper deck slab (4 tris across the bay, like V17_37_inside_6) + intact lower sub-deck + machinery + ribs.
+	var up_deck_box := BoxMesh.new()
+	up_deck_box.size = Vector3(7.4, 0.04, 3.0)
+	var up_deck_arr := _label_box_arrays(up_deck_box, Vector3(0.0, 0.40, 0.0), 0.0)
+
+	var lo_deck_box := BoxMesh.new()
+	lo_deck_box.size = Vector3(7.6, 0.06, 3.4)
+	lo_deck_box.subdivide_width = 10; lo_deck_box.subdivide_depth = 6
+	var lo_deck_arr := _label_box_arrays(lo_deck_box, Vector3(0.0, -0.45, 0.0), 0.0)
+
+	var mach_box := BoxMesh.new()
+	mach_box.size = Vector3(4.6, 0.42, 1.4)
+	mach_box.subdivide_width = 6; mach_box.subdivide_height = 2; mach_box.subdivide_depth = 4
+	var mach_arr := _label_box_arrays(mach_box, Vector3(0.0, -0.18, 0.0), 0.0)
+
+	var rib_box := BoxMesh.new()
+	rib_box.size = Vector3(0.12, 1.05, 3.4)
+	rib_box.subdivide_height = 4; rib_box.subdivide_depth = 8
+	var rib_arr_a := _label_box_arrays(rib_box, Vector3(-1.8, 0.0, 0.0), 0.0)
+	var rib_arr_b := _label_box_arrays(rib_box, Vector3(1.8, 0.0, 0.0), 0.0)
+
+	# SOLID full-width horizontal peel joint_face (joint_3_s2_s1) covering the entire midship roof opening.
+	var jf_peel_solid := _solid_plane_grid_xz(-4.0, 4.0, -2.2, 2.2, peel_y, 12, 10)
+	# SOLID transverse joint_face (joint_1_s0_s2) covering the cross-section in front of rooms.
+	var jf_trans_solid := _solid_plane_grid_yz(-4.0, -0.85, 0.55, -2.0, 2.0, 8, 10)
+
+	var fmt_lbl: int = Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FORMAT_CUSTOM0 | (Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	var make_v17_job := func(fac: String) -> Dictionary:
+		var surfs: Array = [
+			{"arrays": base_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": skin_ext, "interior": false, "skin": true, "fmt": fmt_lbl},
+			{"arrays": cap_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": skin_ext, "interior": false, "skin": true, "fmt": fmt_lbl},
+			{"arrays": ceil_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": liner_mat, "interior": true, "room_finish": true, "skin": false, "fmt": fmt_lbl},
+			{"arrays": up_deck_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": room_deck_mat, "interior": true, "room_finish": false, "skin": false, "fmt": fmt_lbl},
+			{"arrays": lo_deck_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": room_deck_mat, "interior": true, "room_finish": false, "skin": false, "fmt": fmt_lbl},
+			{"arrays": mach_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": room_mach_mat, "interior": true, "room_finish": false, "skin": false, "fmt": fmt_lbl},
+			{"arrays": rib_arr_a.duplicate(true), "xf": Transform3D.IDENTITY, "mat": room_rib_mat, "interior": true, "room_finish": false, "skin": false, "fmt": fmt_lbl},
+			{"arrays": rib_arr_b.duplicate(true), "xf": Transform3D.IDENTITY, "mat": room_rib_mat, "interior": true, "room_finish": false, "skin": false, "fmt": fmt_lbl},
+		]
+		var plan := {
+			"L": L17, "n_main": 2, "n_frag": 0, "scorch": [], "authored": true, "bite": {}, "chips": {},
+			"breaks": [
+				{"at": Vector3(0.0, peel_y, 0.0), "n": Vector3.UP, "span": [-4.0, 4.0],
+					"label_joint": 0, "label_pairs": [Vector2i(0, 1)]},
+				{"at": Vector3(-4.0, 0.0, 0.0), "n": Vector3.RIGHT,
+					"label_joint": 1, "label_pairs": [Vector2i(0, 1)]},
+			],
+		}
+		# Deliberately omit "wreck_skin" (wreck_skin_ratio == 0.0 in V17_37.glb contract).
+		return {
+			"faction": fac, "L": L17, "authored": true, "organic": false, "ragged": true, "cap_kind": DEATH.CAP_METAL,
+			"surfs": surfs,
+			"labels": {
+				"plan": plan,
+				"seeds": PackedVector3Array([Vector3(0.0, -0.2, 0.0), Vector3(0.0, 0.95, 0.0)]),
+				"piece": PackedInt32Array([0, 1]),
+				"groups": [[0], [1]],
+				"faces": [
+					{"arrays": jf_peel_solid.duplicate(true), "xf": Transform3D.IDENTITY, "mat": room_rib_mat, "interior": true, "fmt": 0,
+						"whole_piece": 0, "joint_face": "joint_3_s2_s1", "joint": 0, "other_piece": 1},
+					{"arrays": jf_trans_solid.duplicate(true), "xf": Transform3D.IDENTITY, "mat": room_rib_mat, "interior": true, "fmt": 0,
+						"whole_piece": 0, "joint_face": "joint_1_s0_s2", "joint": 1, "other_piece": 1},
+				],
+				"wounds": [], "rooms": [], "scorch_r": 0.4,
+			},
+		}
+
+	var v17_pcs: Array = DEATH._split_labels(make_v17_job.call("voidsworn"), null)
+	_check(v17_pcs.size() == 2, "V17-style wreck_skin_ratio==0 split returns 2 pieces (%d)" % v17_pcs.size())
+	if v17_pcs.size() == 2:
+		var base_pc: Dictionary = v17_pcs[0]
+		var fallback_skin: float = float(base_pc.get("wreck_skin", 0.0))
+		_check(fallback_skin > 0.0,
+			"V17-style Sunward authored-interior ship activates open-bay wreck_skin fallback when wreck_skin_ratio==0 (skin=%.4f)" % fallback_skin)
+		var peel_jf_center := 0
+		var peel_jf_rim := 0
+		var trans_jf_center := 0
+		var trans_jf_rim := 0
+		var liner_ceil_bay := 0
+		var v17_lo_deck_tris := 0
+		var v17_up_outer_deck_tris := 0
+		var v17_perim_rib_tris := 0
+		for sd: Dictionary in base_pc["surfs"]:
+			var arr: Array = sd["arrays"]
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array()
+			var n_tri: int = ix.size() / 3 if not ix.is_empty() else vs.size() / 3
+			var jfn: String = String(sd.get("joint_face", ""))
+			var m_role: String = String((sd["mat"] as Material).get_meta("interior_role", "")) if sd.get("mat") is Material else ""
+			for t: int in n_tri:
+				var a: Vector3 = vs[ix[t * 3]] if not ix.is_empty() else vs[t * 3]
+				var b: Vector3 = vs[ix[t * 3 + 1]] if not ix.is_empty() else vs[t * 3 + 1]
+				var c: Vector3 = vs[ix[t * 3 + 2]] if not ix.is_empty() else vs[t * 3 + 2]
+				var ctr: Vector3 = (a + b + c) / 3.0
+				if jfn == "joint_3_s2_s1":
+					if ctr.x > -2.6 and ctr.x < 2.6 and absf(ctr.z) < 1.2:
+						peel_jf_center += 1
+					else:
+						peel_jf_rim += 1
+				elif jfn == "joint_1_s0_s2":
+					if absf(ctr.y + 0.15) < 0.30 and absf(ctr.z) < 0.90:
+						trans_jf_center += 1
+					else:
+						trans_jf_rim += 1
+				elif bool(sd.get("room_finish", false)) and ctr.x > -2.6 and ctr.x < 2.6 and absf(ctr.z) < 1.2 and ctr.y > 0.45:
+					liner_ceil_bay += 1
+				elif bool(sd.get("interior", false)) and not bool(sd.get("room_finish", false)) and jfn == "":
+					if m_role == "deck":
+						if ctr.y < -0.25:
+							v17_lo_deck_tris += 1
+						elif ctr.y > 0.25 and (absf(ctr.z) >= 1.05 or absf(ctr.x) >= 3.0):
+							v17_up_outer_deck_tris += 1
+					elif m_role == "frame" and (absf(ctr.z) >= 1.15 or ctr.y < -0.10):
+						v17_perim_rib_tris += 1
+		_check(peel_jf_center == 0 and peel_jf_rim > 0,
+			"V17-style Sunward peel joint_3_s2_s1 hollows out central tarp while keeping outer forged rim (center=%d rim=%d)" % [peel_jf_center, peel_jf_rim])
+		_check(trans_jf_center == 0 and trans_jf_rim > 0,
+			"V17-style Sunward transverse joint_face in front of authored rooms hollows out its central bay while keeping perimeter rim (center=%d rim=%d)" % [trans_jf_center, trans_jf_rim])
+		_check(liner_ceil_bay == 0,
+			"V17-style Sunward inside_skin ceiling in peel bay is cleared (ceil=%d)" % liner_ceil_bay)
+		_check(v17_lo_deck_tris >= 24 and v17_up_outer_deck_tris > 0 and v17_perim_rib_tris >= 16,
+			"V17-style Sunward open bay retains lower deck, outer upper deck rim, and perimeter frame ribs (lo_deck=%d up_outer=%d perim_ribs=%d)" % [
+				v17_lo_deck_tris, v17_up_outer_deck_tris, v17_perim_rib_tris])
+
+		# +Y dorsal raycast grid straight down into the peeled midship bay must hit real authored rooms, NOT joint_face or inside_skin!
+		var tgs17 := _build_piece_ray_tgs(base_pc["surfs"])
+		var r17_room := 0
+		var r17_slag := 0
+		var r17_liner := 0
+		var r17_deep := 0
+		for ix_r: int in 5:
+			var rx: float = lerpf(-2.4, 2.4, float(ix_r) / 4.0)
+			for iz_r: int in 5:
+				var rz: float = lerpf(-1.0, 1.0, float(iz_r) / 4.0)
+				var hit := _raycast_piece_tgs(tgs17, Vector3(rx, 5.0, rz), Vector3.DOWN)
+				if not hit.is_empty():
+					var k: String = String(hit["kind"])
+					if k == "room":
+						r17_room += 1
+						if (hit["p"] as Vector3).y < 0.30:
+							r17_deep += 1
+					elif k == "slag": r17_slag += 1
+					elif k == "inside_skin": r17_liner += 1
+		_check(r17_room >= 20 and r17_deep >= 8 and r17_slag == 0 and r17_liner == 0,
+			"V17-style +Y dorsal bay raycasts hit real authored rooms and deep decks/machinery beneath blown upper lid (room=%d deep=%d slag=%d liner=%d)" % [
+				r17_room, r17_deep, r17_slag, r17_liner])
+		# Perimeter rib & lower deck ray probes directly on V17 frame/deck surfaces prove outer structural ribs and lower deck remain intact.
+		var tgs17_rib := _build_piece_ray_tgs((base_pc["surfs"] as Array).filter(func(s_d: Dictionary) -> bool:
+			return s_d.get("mat") is Material and String((s_d["mat"] as Material).get_meta("interior_role", "")) == "frame"))
+		var r17_perim_rib_hits := 0
+		for rx_rib: float in [-1.8, 1.8]:
+			for rz_rib: float in [-1.45, 1.45]:
+				var h_rib := _raycast_piece_tgs(tgs17_rib, Vector3(rx_rib - 0.8, -0.15, rz_rib), Vector3.RIGHT)
+				if not h_rib.is_empty() and absf((h_rib["p"] as Vector3).x - rx_rib) < 0.25:
+					r17_perim_rib_hits += 1
+		_check(r17_perim_rib_hits == 4,
+			"V17-style perimeter frame ribs remain solidly retained around the blown-out bay (hits=%d/4)" % r17_perim_rib_hits)
+
+	# Verify _wreck_room activates stock_trim and clamps base_albedo <= 1.0 on Sunward interior_kit == 2 textured rooms
+	# (fx_open_bay_trim NOT set), while keeping room_finish inside_skin untextured.
+	var fx_r3 := FX.new()
+	fx_r3.death_story = true
+	var trim_img := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	trim_img.fill(Color(0.5, 0.5, 0.5))
+	var trim_tex := ImageTexture.create_from_image(trim_img)
+	var kit2_mat := ORMMaterial3D.new()
+	kit2_mat.resource_name = "V17_37_inside_3"
+	kit2_mat.albedo_color = Color(2.07, 1.85, 1.60, 1.0)
+	kit2_mat.albedo_texture = trim_tex
+	kit2_mat.normal_enabled = true
+	kit2_mat.normal_texture = trim_tex
+	kit2_mat.orm_texture = trim_tex
+	kit2_mat.set_meta("fx_authored_interior", true)
+	kit2_mat.set_meta("interior_role", "machinery")
+	var w_pc := {"faction": "voidsworn", "L": L17}
+	var kit2_wreck: Material = DEATH._wreck_room(fx_r3, {"mat": kit2_mat, "room_finish": false}, w_pc)
+	var liner_wreck: Material = DEATH._wreck_room(fx_r3, {"mat": liner_mat, "room_finish": true}, w_pc)
+	var kit2_sm := kit2_wreck as ShaderMaterial
+	var liner_sm := liner_wreck as ShaderMaterial
+	var kit2_st_v: Variant = kit2_sm.get_shader_parameter("stock_trim") if kit2_sm != null else null
+	var kit2_alb_v: Variant = kit2_sm.get_shader_parameter("base_albedo") if kit2_sm != null else null
+	var liner_st_v: Variant = liner_sm.get_shader_parameter("stock_trim") if liner_sm != null else null
+	var kit2_alb_ok: bool = kit2_alb_v is Color and (kit2_alb_v as Color).r <= 1.001 and (kit2_alb_v as Color).g <= 1.001 and (kit2_alb_v as Color).b <= 1.001
+	_check(kit2_st_v is bool and bool(kit2_st_v) and kit2_alb_ok and not (liner_st_v is bool and bool(liner_st_v)),
+		"Sunward _wreck_room enables stock_trim and clamps base_albedo<=1.0 on interior_kit==2 textured rooms while leaving inside_skin untextured (st=%s alb=%s liner_st=%s)" % [
+			str(kit2_st_v), str(kit2_alb_v), str(liner_st_v)])
+	fx_r3.free()
+
+	# Non-Sunward control with wreck_skin_ratio == 0 must keep solid joint_face intact and wreck_skin == 0.
+	var ctrl_v17: Array = DEATH._split_labels(make_v17_job.call("hegemony"), null)
+	var ctrl_jf_center := 0
+	var ctrl_skin := 0.0
+	if ctrl_v17.size() == 2:
+		ctrl_skin = float(ctrl_v17[0].get("wreck_skin", 0.0))
+		for sd: Dictionary in ctrl_v17[0]["surfs"]:
+			if String(sd.get("joint_face", "")) == "joint_3_s2_s1":
+				var vs: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+				var ix: PackedInt32Array = sd["arrays"][Mesh.ARRAY_INDEX]
+				for t: int in range(0, ix.size(), 3):
+					var ctr: Vector3 = (vs[ix[t]] + vs[ix[t + 1]] + vs[ix[t + 2]]) / 3.0
+					if ctr.x > -2.6 and ctr.x < 2.6 and absf(ctr.z) < 1.2:
+						ctrl_jf_center += 1
+	_check(ctrl_skin == 0.0 and ctrl_jf_center > 20,
+		"non-Sunward control keeps wreck_skin==0 and untouched solid joint_face (skin=%.3f center=%d)" % [ctrl_skin, ctrl_jf_center])
+
+	# Forced _cut fallback on wreck_skin_ratio == 0 Sunward authored hull must open cleanly (zero r>0.85 flat cap verts).
+	var v17_cut_hull := BoxMesh.new()
+	v17_cut_hull.size = Vector3(14.0, 2.2, 4.0)
+	v17_cut_hull.subdivide_width = 14; v17_cut_hull.subdivide_height = 6; v17_cut_hull.subdivide_depth = 8
+	var v17_cut_deck := BoxMesh.new()
+	v17_cut_deck.size = Vector3(12.0, 0.08, 3.0)
+	v17_cut_deck.subdivide_width = 12; v17_cut_deck.subdivide_depth = 4
+	var v17_cut_plan := {
+		"L": L17, "n_main": 2, "n_frag": 0, "scorch": [], "authored": true, "bite": {}, "chips": {},
+		"breaks": [{"at": Vector3(0.0, 0.0, 0.0), "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0, "waves": []}],
+	}
+	var v17_cut_job := {
+		"faction": "voidsworn", "L": L17, "authored": true, "organic": false, "ragged": true, "sites": true,
+		"cap_kind": DEATH.CAP_METAL, "plan": v17_cut_plan, "warp": [],
+		"seeds": PackedVector3Array([Vector3(-3.5, 0.0, 0.0), Vector3(3.5, 0.0, 0.0)]),
+		"surfs": [
+			{"arrays": v17_cut_hull.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": skin_ext, "interior": false, "skin": true},
+			{"arrays": v17_cut_deck.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": room_deck_mat, "interior": true, "room_finish": false, "skin": false},
+		],
+	}
+	var v17_cut_pcs: Array = DEATH._cut(v17_cut_job)
+	var v17_cut_r09 := 0
+	var v17_cut_skin := 0.0
+	for pc: Dictionary in v17_cut_pcs:
+		v17_cut_skin = maxf(v17_cut_skin, float(pc.get("wreck_skin", 0.0)))
+		for sd: Dictionary in pc["surfs"]:
+			if bool(sd.get("cap", false)):
+				var cols: Variant = sd["arrays"][Mesh.ARRAY_COLOR]
+				if cols is PackedColorArray:
+					for ci: int in (cols as PackedColorArray).size():
+						if (cols as PackedColorArray)[ci].r > 0.85:
+							v17_cut_r09 += 1
+	_check(v17_cut_skin > 0.0 and v17_cut_r09 == 0,
+		"V17-style forced _cut fallback without wreck_skin still opens cleanly with zero flat r>0.85 caps (skin=%.4f r09=%d)" % [v17_cut_skin, v17_cut_r09])
+
+	# --- Scenario B: V16_37-style Sunward cut-plane split with inside_skin, bite, live pre-breach, and split-plane bulkheads ---
+	var L16 := 14.5
+	var v16_hull_box := BoxMesh.new()
+	v16_hull_box.size = Vector3(14.0, 2.0, 3.6)
+	v16_hull_box.subdivide_width = 20; v16_hull_box.subdivide_height = 6; v16_hull_box.subdivide_depth = 8
+	var v16_liner_box := BoxMesh.new()
+	# Closed inner liner sitting 0.26u below dorsal hull (deeper than live wound.cut == 0.14).
+	v16_liner_box.size = Vector3(13.2, 1.48, 3.0)
+	v16_liner_box.subdivide_width = 20; v16_liner_box.subdivide_height = 6; v16_liner_box.subdivide_depth = 8
+	var v16_deck_box := BoxMesh.new()
+	v16_deck_box.size = Vector3(12.8, 0.08, 2.6)
+	v16_deck_box.subdivide_width = 18; v16_deck_box.subdivide_depth = 6
+	var v16_bulk_box := BoxMesh.new()
+	v16_bulk_box.size = Vector3(0.08, 1.35, 2.6)
+	v16_bulk_box.subdivide_height = 8; v16_bulk_box.subdivide_depth = 10
+	var v16_deep_rib := BoxMesh.new()
+	v16_deep_rib.size = Vector3(0.14, 1.30, 2.5)
+	v16_deep_rib.subdivide_height = 4; v16_deep_rib.subdivide_depth = 6
+	var v16_breach := BREACH.hole(null, Vector3(0.6, 1.0, 0.0), Vector3.UP, 0.78, 0.0, 0.0, 0.42)
+	v16_breach.cut = 0.14
+	var v16_plan := {
+		"L": L16, "n_main": 3, "n_frag": 3, "scorch": [], "authored": true,
+		"bite": {
+			"c": Vector3(-1.4, 1.0, 0.0), "rx": 1.05, "ry": 0.95,
+			"drill": 0.85, "out": Vector3.UP, "waves": [],
+			"subs": PackedVector3Array([Vector3(-1.4, 1.0, 0.0)]), "first": 3,
+		},
+		"chips": {
+			"band": 0.42, "per": 1, "reach": 0.48, "first": 4,
+			"seeds": PackedVector3Array([Vector3(-3.0, 0.90, 0.45), Vector3(2.2, 0.90, -0.45)]),
+		},
+		"breaks": [
+			{"at": Vector3(-3.0, 0.0, 0.0), "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0, "waves": []},
+			{"at": Vector3(2.2, 0.0, 0.0), "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0, "waves": []},
+		],
+	}
+	var v16_job := {
+		"faction": "voidsworn", "L": L16, "wreck_skin": 0.16, "authored": true, "organic": false,
+		"ragged": true, "sites": true, "cap_kind": DEATH.CAP_METAL, "plan": v16_plan, "warp": [],
+		"open_wounds": [v16_breach],
+		"seeds": PackedVector3Array([Vector3(-5.0, 0.0, 0.0), Vector3(-0.4, 0.0, 0.0), Vector3(4.5, 0.0, 0.0)]),
+		"surfs": [
+			{"arrays": v16_hull_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": skin_ext, "interior": false, "skin": true},
+			{"arrays": v16_liner_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": liner_mat, "interior": true, "room_finish": true, "skin": false},
+			{"arrays": v16_deck_box.get_mesh_arrays(), "xf": Transform3D(Basis.IDENTITY, Vector3(0.0, -0.35, 0.0)), "mat": room_deck_mat, "interior": true, "room_finish": false, "skin": false},
+			# Two solid transverse bulkheads sitting directly on BOTH split planes (-3.05 and +2.15), plus deep interior ribs behind them.
+			{"arrays": v16_bulk_box.get_mesh_arrays(), "xf": Transform3D(Basis.IDENTITY, Vector3(-3.05, 0.0, 0.0)), "mat": room_rib_mat, "interior": true, "room_finish": false, "skin": false},
+			{"arrays": v16_bulk_box.get_mesh_arrays(), "xf": Transform3D(Basis.IDENTITY, Vector3(2.15, 0.0, 0.0)), "mat": room_rib_mat, "interior": true, "room_finish": false, "skin": false},
+			{"arrays": v16_deep_rib.get_mesh_arrays(), "xf": Transform3D(Basis.IDENTITY, Vector3(-4.8, 0.0, 0.0)), "mat": room_mach_mat, "interior": true, "room_finish": false, "skin": false},
+			{"arrays": v16_deep_rib.get_mesh_arrays(), "xf": Transform3D(Basis.IDENTITY, Vector3(-0.5, 0.0, 0.0)), "mat": room_mach_mat, "interior": true, "room_finish": false, "skin": false},
+			{"arrays": v16_deep_rib.get_mesh_arrays(), "xf": Transform3D(Basis.IDENTITY, Vector3(4.2, 0.0, 0.0)), "mat": room_mach_mat, "interior": true, "room_finish": false, "skin": false},
+		],
+	}
+	var v16_pcs: Array = DEATH._cut(v16_job)
+	_check(v16_pcs.size() == 6, "V16-style cut split returns 3 main pieces + 1 bite frag + 2 chip frags (%d)" % v16_pcs.size())
+	if v16_pcs.size() == 6:
+		var v16_r09 := 0
+		var v16_frag_liner := 0
+		var v16_chip_skin := [0, 0]
+		var v16_main_decks := [0, 0, 0]
+		var v16_perim_bulk_tris := [0, 0]
+		for pi: int in v16_pcs.size():
+			var pc: Dictionary = v16_pcs[pi]
+			for sd: Dictionary in pc["surfs"]:
+				var ix_f: Variant = sd["arrays"][Mesh.ARRAY_INDEX]
+				var vs_f: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+				var tri_n: int = ((ix_f as PackedInt32Array).size() / 3) if ix_f is PackedInt32Array else (vs_f.size() / 3)
+				if bool(sd.get("cap", false)):
+					var cols: Variant = sd["arrays"][Mesh.ARRAY_COLOR]
+					if cols is PackedColorArray:
+						for ci: int in (cols as PackedColorArray).size():
+							if (cols as PackedColorArray)[ci].r > 0.85:
+								v16_r09 += 1
+				if pi >= 3 and bool(sd.get("room_finish", false)):
+					v16_frag_liner += tri_n
+				if pi >= 4 and bool(sd.get("skin", false)):
+					v16_chip_skin[pi - 4] = int(v16_chip_skin[pi - 4]) + tri_n
+				if pi < 3 and bool(sd.get("interior", false)) and not bool(sd.get("room_finish", false)) and sd.get("mat") is Material:
+					var m_r: String = String((sd["mat"] as Material).get_meta("interior_role", ""))
+					if m_r == "deck":
+						v16_main_decks[pi] = int(v16_main_decks[pi]) + tri_n
+					elif m_r == "frame" and (pi == 0 or pi == 1):
+						var target_bx: float = -3.05 if pi == 0 else 2.15
+						var ixa: PackedInt32Array = ix_f if ix_f is PackedInt32Array else PackedInt32Array()
+						for t_b: int in tri_n:
+							var pa: Vector3 = vs_f[ixa[t_b * 3]] if not ixa.is_empty() else vs_f[t_b * 3]
+							var pb: Vector3 = vs_f[ixa[t_b * 3 + 1]] if not ixa.is_empty() else vs_f[t_b * 3 + 1]
+							var pc_v: Vector3 = vs_f[ixa[t_b * 3 + 2]] if not ixa.is_empty() else vs_f[t_b * 3 + 2]
+							var ctr_b: Vector3 = (pa + pb + pc_v) / 3.0
+							if absf(ctr_b.x - target_bx) < 0.20 and absf(ctr_b.z) >= 0.95:
+								v16_perim_bulk_tris[pi] = int(v16_perim_bulk_tris[pi]) + 1
+		_check(v16_r09 == 0 and v16_frag_liner == 0 and int(v16_chip_skin[0]) > 0 and int(v16_chip_skin[1]) > 0,
+			"V16-style cut split produces zero flat brown r>0.85 caps, cuts real hull chips, and strips inside_skin from bite and chip fragments (r09=%d frag_liner=%d chips=%s)" % [
+				v16_r09, v16_frag_liner, str(v16_chip_skin)])
+		_check(int(v16_main_decks[0]) > 0 and int(v16_main_decks[1]) > 0 and int(v16_main_decks[2]) > 0
+			and int(v16_perim_bulk_tris[0]) > 0 and int(v16_perim_bulk_tris[1]) > 0,
+			"V16-style split retains lower decks on all 3 main pieces and perimeter bulkhead rings on both split planes (decks=%s perim_bulk=%s)" % [
+				str(v16_main_decks), str(v16_perim_bulk_tris)])
+
+		var tgs_p0 := _build_piece_ray_tgs(v16_pcs[0]["surfs"])
+		var tgs_p1 := _build_piece_ray_tgs(v16_pcs[1]["surfs"])
+		var tgs_p2 := _build_piece_ray_tgs(v16_pcs[2]["surfs"])
+
+		# Dorsal raycasts straight into Piece 1's bite crater, chip pockets, and live pre-breach hole must hit real rooms (NOT inside_skin),
+		# while an intact dorsal location away from all openings still retains inside_skin.
+		var bite_hit := _raycast_piece_tgs(tgs_p1, Vector3(-1.4, 3.0, 0.0), Vector3.DOWN)
+		_check(not bite_hit.is_empty() and String(bite_hit["kind"]) == "room",
+			"V16-style Piece 1 bite crater dorsal ray hits real authored interior room, not inside_skin (%s)" % str(bite_hit))
+		var p1_int_tgs := _build_piece_ray_tgs((v16_pcs[1]["surfs"] as Array).filter(func(s_d: Dictionary) -> bool: return bool(s_d.get("interior", false))))
+		var breach_int_hit := _raycast_piece_tgs(p1_int_tgs, Vector3(0.6, 3.0, 0.0), Vector3.DOWN)
+		_check(not breach_int_hit.is_empty() and String(breach_int_hit["kind"]) == "room",
+			"V16-style Piece 1 live pre-breach hole clears inside_skin blanket so ray hits authored room (%s)" % str(breach_int_hit))
+		var chip0_hit := _raycast_piece_tgs(p1_int_tgs, Vector3(-2.82, 3.0, 0.45), Vector3.DOWN)
+		var chip1_hit := _raycast_piece_tgs(p1_int_tgs, Vector3(2.02, 3.0, -0.45), Vector3.DOWN)
+		var intact_liner_hit := _raycast_piece_tgs(p1_int_tgs, Vector3(0.6, 3.0, 1.15), Vector3.DOWN)
+		# Also verify _cut_surface directly (before _polish_open_bay_piece) cuts inside_skin through bite and both chips.
+		var raw_liner_pcs: Array = DEATH._blank_pieces(v16_job, v16_plan, 6, 3)
+		DEATH._cut_surface(v16_job, v16_job["surfs"][1], raw_liner_pcs, 6, v16_plan, [], v16_job["seeds"], null)
+		var raw_liner_frag_tris := 0
+		for rpi: int in range(3, 6):
+			for rsd: Dictionary in raw_liner_pcs[rpi]["surfs"]:
+				var rix: Variant = rsd["arrays"][Mesh.ARRAY_INDEX]
+				raw_liner_frag_tris += ((rix as PackedInt32Array).size() / 3) if rix is PackedInt32Array else ((rsd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
+		var raw_p1_liner_tgs := _build_piece_ray_tgs(raw_liner_pcs[1]["surfs"])
+		var raw_chip0 := _raycast_piece_tgs(raw_p1_liner_tgs, Vector3(-2.82, 3.0, 0.45), Vector3.DOWN)
+		var raw_chip1 := _raycast_piece_tgs(raw_p1_liner_tgs, Vector3(2.02, 3.0, -0.45), Vector3.DOWN)
+		var raw_bite := _raycast_piece_tgs(raw_p1_liner_tgs, Vector3(-1.4, 3.0, 0.0), Vector3.DOWN)
+		var raw_intact := _raycast_piece_tgs(raw_p1_liner_tgs, Vector3(0.6, 3.0, 1.15), Vector3.DOWN)
+		var c0_ceil_open: bool = raw_chip0.is_empty() or (raw_chip0["p"] as Vector3).y < 0.0
+		var c1_ceil_open: bool = raw_chip1.is_empty() or (raw_chip1["p"] as Vector3).y < 0.0
+		var bite_ceil_open: bool = raw_bite.is_empty() or (raw_bite["p"] as Vector3).y < 0.0
+		var intact_ceil_present: bool = not raw_intact.is_empty() and (raw_intact["p"] as Vector3).y > 0.5
+		_check(String(chip0_hit.get("kind", "")) != "inside_skin"
+			and String(chip1_hit.get("kind", "")) != "inside_skin"
+			and not intact_liner_hit.is_empty() and String(intact_liner_hit["kind"]) == "inside_skin"
+			and raw_liner_frag_tris == 0 and c0_ceil_open and c1_ceil_open
+			and bite_ceil_open and intact_ceil_present,
+			"V16-style inside_skin cuts cleanly through bite and both chips in _cut_surface and _cut while staying intact away from openings (chip0=%s chip1=%s intact=%s raw_frag=%d c0_open=%s c1_open=%s bite_open=%s intact_ceil=%s)" % [
+				str(chip0_hit.get("kind", "open")), str(chip1_hit.get("kind", "open")), str(intact_liner_hit.get("kind", "miss")),
+				raw_liner_frag_tris, str(c0_ceil_open), str(c1_ceil_open), str(bite_ceil_open), str(intact_ceil_present)])
+
+		# Axial raycasts along BOTH split normals across BOTH split planes must penetrate past blasted bulkheads into deep rooms,
+		# while outer perimeter bulkhead rays hit the retained perimeter bulkhead ring!
+		var axial_ok := true
+		var axial_log := ""
+		for probe: Dictionary in [
+			{"tag": "P0_fore(-X)", "tgs": tgs_p0, "orig": Vector3(-1.5, 0.0, 0.0), "dir": Vector3.LEFT, "deep_x": -3.5},
+			{"tag": "P1_aft(+X)", "tgs": tgs_p1, "orig": Vector3(-4.5, 0.0, 0.0), "dir": Vector3.RIGHT, "deep_x": -2.5},
+			{"tag": "P1_fore(-X)", "tgs": tgs_p1, "orig": Vector3(3.5, 0.0, 0.0), "dir": Vector3.LEFT, "deep_x": 1.7},
+			{"tag": "P2_aft(+X)", "tgs": tgs_p2, "orig": Vector3(0.8, 0.0, 0.0), "dir": Vector3.RIGHT, "deep_x": 2.7},
+		]:
+			var deep_hits := 0
+			var slag_hits := 0
+			var liner_hits := 0
+			for iy: int in 3:
+				var ry: float = lerpf(-0.22, 0.22, float(iy) / 2.0)
+				for iz: int in 3:
+					var rz: float = lerpf(-0.35, 0.35, float(iz) / 2.0)
+					var o: Vector3 = (probe["orig"] as Vector3) + Vector3(0.0, ry, rz)
+					var d: Vector3 = probe["dir"]
+					var h := _raycast_piece_tgs(probe["tgs"], o, d)
+					if h.is_empty(): continue
+					var k: String = String(h["kind"])
+					if k == "slag": slag_hits += 1
+					elif k == "inside_skin": liner_hits += 1
+					elif k == "room":
+						var hx: float = (h["p"] as Vector3).x
+						if (d.x < 0.0 and hx < float(probe["deep_x"])) or (d.x > 0.0 and hx > float(probe["deep_x"])):
+							deep_hits += 1
+			axial_log += "%s(deep=%d,slag=%d,liner=%d) " % [String(probe["tag"]), deep_hits, slag_hits, liner_hits]
+			if deep_hits < 3 or slag_hits > 0 or liner_hits > 0:
+				axial_ok = false
+		_check(axial_ok, "V16-style BOTH split cross-sections are genuinely open past split-plane bulkheads into deep rooms (%s)" % axial_log.strip_edges())
+		var perim_ring_pts: Array[Vector2] = [
+			Vector2(-0.55, -1.15), Vector2(-0.20, -1.15), Vector2(0.20, -1.15), Vector2(0.55, -1.15),
+			Vector2(-0.55, 1.15), Vector2(-0.20, 1.15), Vector2(0.20, 1.15), Vector2(0.55, 1.15),
+			Vector2(-0.58, -0.50), Vector2(-0.58, 0.50), Vector2(0.58, -0.50), Vector2(0.58, 0.50),
+		]
+		var perim_bulk_p0 := 0
+		var perim_bulk_p1 := 0
+		for pt_yz: Vector2 in perim_ring_pts:
+			var hp0 := _raycast_piece_tgs(tgs_p0, Vector3(-1.5, pt_yz.x, pt_yz.y), Vector3.LEFT)
+			if not hp0.is_empty() and String(hp0["kind"]) == "room" and absf((hp0["p"] as Vector3).x - (-3.05)) < 0.20:
+				perim_bulk_p0 += 1
+			var hp1 := _raycast_piece_tgs(tgs_p1, Vector3(3.5, pt_yz.x, pt_yz.y), Vector3.LEFT)
+			if not hp1.is_empty() and String(hp1["kind"]) == "room" and absf((hp1["p"] as Vector3).x - 2.15) < 0.20:
+				perim_bulk_p1 += 1
+		_check(perim_bulk_p0 >= 4 and perim_bulk_p1 >= 4,
+			"V16-style outer perimeter bulkhead frames stay solidly retained around both blasted split apertures (p0=%d/12 p1=%d/12)" % [perim_bulk_p0, perim_bulk_p1])
+
+		# --- Scenario C: Live DEATH.precompute() path for wreck_skin_ratio == 0.0 Sunward fallback + live open_wounds handoff ---
+		var pre_world := Node3D.new()
+		root.add_child(pre_world)
+		var fx_pre := FX.new()
+		pre_world.add_child(fx_pre)
+		fx_pre.manual = true
+		fx_pre.setup({"death_story": "off", "quality": "low", "camera": null, "shake": 0.0})
+		var make_pre_ship := func(tag: String) -> Node3D:
+			var ship_n := Node3D.new()
+			ship_n.name = tag
+			var mi_n := MeshInstance3D.new()
+			var am_n := ArrayMesh.new()
+			var h_bm := BoxMesh.new()
+			h_bm.size = Vector3(14.0, 2.2, 4.0)
+			h_bm.subdivide_width = 16; h_bm.subdivide_height = 6; h_bm.subdivide_depth = 8
+			am_n.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, h_bm.get_mesh_arrays())
+			var h_mat := StandardMaterial3D.new()
+			h_mat.resource_name = tag + "_hull"
+			am_n.surface_set_material(0, h_mat)
+			var l_bm := BoxMesh.new()
+			l_bm.size = Vector3(13.2, 1.56, 3.2)
+			l_bm.subdivide_width = 18; l_bm.subdivide_height = 6; l_bm.subdivide_depth = 8
+			am_n.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, l_bm.get_mesh_arrays())
+			var l_mat := StandardMaterial3D.new()
+			l_mat.resource_name = tag + "_inside_skin"
+			am_n.surface_set_material(1, l_mat)
+			var d_bm := BoxMesh.new()
+			d_bm.size = Vector3(12.6, 0.08, 2.6)
+			d_bm.subdivide_width = 14; d_bm.subdivide_depth = 4
+			var d_arr := d_bm.get_mesh_arrays()
+			var d_vs: PackedVector3Array = (d_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+			for di: int in d_vs.size():
+				d_vs[di] = d_vs[di] + Vector3(0.0, -0.35, 0.0)
+			d_arr[Mesh.ARRAY_VERTEX] = d_vs
+			am_n.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, d_arr)
+			var d_mat := ORMMaterial3D.new()
+			d_mat.resource_name = tag + "_inside_1"
+			d_mat.albedo_texture = trim_tex
+			d_mat.normal_enabled = true
+			d_mat.normal_texture = trim_tex
+			d_mat.orm_texture = trim_tex
+			am_n.surface_set_material(2, d_mat)
+			mi_n.mesh = am_n
+			ship_n.add_child(mi_n)
+			# Deliberately omit wreck_skin_ratio (mirrors existing kit-2 V17_37.glb contract).
+			ship_n.set_meta("voidsworn_destruct", {
+				"version": 1,
+				"interior_kit": 2,
+				"interior_materials": [tag + "_inside_skin", tag + "_inside_1"],
+				"interior_roles": {tag + "_inside_skin": "wall", tag + "_inside_1": "deck"},
+				"seams": [{"p": [-3.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}, {"p": [2.2, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}],
+			})
+			HULL.separate_imported_rooms(ship_n)
+			pre_world.add_child(ship_n)
+			return ship_n
+		var pre_sw_root: Node3D = make_pre_ship.call("pre_sw")
+		var pre_ctrl_root: Node3D = make_pre_ship.call("pre_ctrl")
+		pre_ctrl_root.position = Vector3(0.0, 0.0, 20.0)
+		fx_pre.add_ship("pre_sw", pre_sw_root, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0})
+		fx_pre.add_ship("pre_ctrl", pre_ctrl_root, {"faction": "hegemony", "cls": "Cruiser", "size": 1.0})
+		var s_sw = fx_pre.ship("pre_sw")
+		var s_ctrl = fx_pre.ship("pre_ctrl")
+		var live_w_sw := BREACH.hole(s_sw.hull, Vector3(0.5, s_sw.hull.H * 0.5, 0.0), Vector3.UP, 0.78, 0.0, 0.0, 0.42)
+		live_w_sw.cut = 0.14
+		s_sw._dmg_job["ents"] = [live_w_sw]
+		var live_w_ctrl := BREACH.hole(s_ctrl.hull, Vector3(0.5, s_ctrl.hull.H * 0.5, 0.0), Vector3.UP, 0.78, 0.0, 0.0, 0.42)
+		live_w_ctrl.cut = 0.14
+		s_ctrl._dmg_job["ents"] = [live_w_ctrl]
+		DEATH.precompute(fx_pre, s_sw, "blast")
+		DEATH.precompute(fx_pre, s_ctrl, "blast")
+		for s_wait in [s_sw, s_ctrl]:
+			if s_wait.has_meta("cut_task"):
+				var tid: int = int(s_wait.get_meta("cut_task"))
+				while not WorkerThreadPool.is_task_completed(tid):
+					OS.delay_msec(5)
+				DEATH._prebuild(fx_pre, s_wait)
+		var sw_job: Dictionary = s_sw.get_meta("cut_job", {})
+		var ctrl_job: Dictionary = s_ctrl.get_meta("cut_job", {})
+		var sw_out: Array = sw_job.get("out", []) if sw_job.get("out") is Array else []
+		var pre_sw_r09 := 0
+		var pre_sw_int_surfs: Array = []
+		for pc_pre: Dictionary in sw_out:
+			for sd_pre: Dictionary in pc_pre["surfs"]:
+				if bool(sd_pre.get("cap", false)):
+					var cols_p: Variant = sd_pre["arrays"][Mesh.ARRAY_COLOR]
+					if cols_p is PackedColorArray:
+						for ci_p: int in (cols_p as PackedColorArray).size():
+							if (cols_p as PackedColorArray)[ci_p].r > 0.85:
+								pre_sw_r09 += 1
+				elif bool(sd_pre.get("interior", false)):
+					pre_sw_int_surfs.append(sd_pre)
+		var pre_wound_hit := _raycast_piece_tgs(_build_piece_ray_tgs(pre_sw_int_surfs), Vector3(0.5, 3.0, 0.0), Vector3.DOWN)
+		_check(s_sw.hull.wreck_skin_ratio == 0.0
+			and sw_job.has("wreck_skin") and is_equal_approx(float(sw_job["wreck_skin"]), 0.011 * s_sw.hull.L)
+			and sw_job.has("cut_texel_maps")
+			and sw_job.has("open_wounds") and (sw_job["open_wounds"] as Array).size() == 1
+			and sw_out.size() >= 2 and pre_sw_r09 == 0
+			and not pre_wound_hit.is_empty() and String(pre_wound_hit["kind"]) == "room",
+			"live DEATH.precompute() activates Sunward wreck_skin fallback (skin=%.4f), hands off open_wounds (%d), opens caps (r09=%d), and clears inside_skin over live wound (%s)" % [
+				float(sw_job.get("wreck_skin", 0.0)), (sw_job.get("open_wounds", []) as Array).size(), pre_sw_r09, str(pre_wound_hit.get("kind", "miss"))])
+		_check(s_ctrl.hull.wreck_skin_ratio == 0.0 and not ctrl_job.has("wreck_skin") and not ctrl_job.has("open_wounds"),
+			"live DEATH.precompute() leaves non-Sunward control without wreck_skin fallback or open_wounds override")
+		fx_pre.remove_ship("pre_sw")
+		fx_pre.remove_ship("pre_ctrl")
+		fx_pre.release()
+		fx_pre.free()
+		pre_world.free()
+
+		print("DEATH_INTERIORS sunward_2966_r3 v17_skin=%.4f pre_skin=%.4f v16_r09=%d v16_frag_liner=%d chips=%s perim_bulk=%d,%d/12 axial=%s" % [
+			float(v17_pcs[0].get("wreck_skin", 0.0)) if v17_pcs.size() == 2 else 0.0,
+			float(sw_job.get("wreck_skin", 0.0)),
+			v16_r09, v16_frag_liner, str(v16_chip_skin), perim_bulk_p0, perim_bulk_p1, axial_log.strip_edges()])
+
+
+static func _solid_plane_grid_xz(x0: float, x1: float, z0: float, z1: float, y: float, nx: int, nz: int) -> Array:
+	var vs := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var col := PackedColorArray()
+	var idx := PackedInt32Array()
+	for iz: int in nz + 1:
+		var vz: float = lerpf(z0, z1, float(iz) / float(nz))
+		for ix: int in nx + 1:
+			var vx: float = lerpf(x0, x1, float(ix) / float(nx))
+			vs.append(Vector3(vx, y, vz))
+			nrm.append(Vector3.UP)
+			uv.append(Vector2(vx, vz))
+			var on_rim: bool = ix == 0 or ix == nx or iz == 0 or iz == nz
+			col.append(Color(0.5, 1.0 if on_rim else 0.0, 0.0, 1.0))
+	var stride: int = nx + 1
+	for iz: int in nz:
+		for ix: int in nx:
+			var a: int = iz * stride + ix
+			idx.append_array(PackedInt32Array([a, a + 1, a + stride + 1, a, a + stride + 1, a + stride]))
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_NORMAL] = nrm
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_COLOR] = col
+	arr[Mesh.ARRAY_INDEX] = idx
+	return arr
+
+
+static func _solid_plane_grid_yz(x: float, y0: float, y1: float, z0: float, z1: float, ny: int, nz: int) -> Array:
+	var vs := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var col := PackedColorArray()
+	var idx := PackedInt32Array()
+	for iz: int in nz + 1:
+		var vz: float = lerpf(z0, z1, float(iz) / float(nz))
+		for iy: int in ny + 1:
+			var vy: float = lerpf(y0, y1, float(iy) / float(ny))
+			vs.append(Vector3(x, vy, vz))
+			nrm.append(Vector3.RIGHT)
+			uv.append(Vector2(vz, vy))
+			var on_rim: bool = iy == 0 or iy == ny or iz == 0 or iz == nz
+			col.append(Color(0.5, 1.0 if on_rim else 0.0, 0.0, 1.0))
+	var stride: int = ny + 1
+	for iz: int in nz:
+		for iy: int in ny:
+			var a: int = iz * stride + iy
+			idx.append_array(PackedInt32Array([a, a + 1, a + stride + 1, a, a + stride + 1, a + stride]))
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_NORMAL] = nrm
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_COLOR] = col
+	arr[Mesh.ARRAY_INDEX] = idx
+	return arr
+
+
+static func _build_piece_ray_tgs(surfs: Array) -> Array:
+	var tgs: Array = []
+	for sd: Dictionary in surfs:
+		var arr: Array = sd["arrays"]
+		if arr.is_empty() or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+			continue
+		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		if vs.size() < 3:
+			continue
+		var ix_v: Variant = arr[Mesh.ARRAY_INDEX]
+		var faces := PackedVector3Array()
+		if ix_v is PackedInt32Array and not (ix_v as PackedInt32Array).is_empty():
+			var ix: PackedInt32Array = ix_v
+			faces.resize(ix.size())
+			for k: int in ix.size():
+				faces[k] = vs[ix[k]]
+		else:
+			faces = vs
+		var kind := "hull"
+		if sd.has("joint_face") or bool(sd.get("cap", false)):
+			kind = "slag"
+		elif bool(sd.get("room_finish", false)):
+			kind = "inside_skin"
+		elif bool(sd.get("interior", false)):
+			kind = "room"
+		var tm_f := TriangleMesh.new()
+		if tm_f.create_from_faces(faces):
+			tgs.append({"tm": tm_f, "kind": kind})
+		var bf := PackedVector3Array()
+		bf.resize(faces.size())
+		for t: int in range(0, faces.size() - 2, 3):
+			bf[t] = faces[t]
+			bf[t + 1] = faces[t + 2]
+			bf[t + 2] = faces[t + 1]
+		var tm_b := TriangleMesh.new()
+		if tm_b.create_from_faces(bf):
+			tgs.append({"tm": tm_b, "kind": kind})
+	return tgs
+
+
+static func _raycast_piece_tgs(tgs: Array, orig: Vector3, dir: Vector3) -> Dictionary:
+	var best_t := INF
+	var best := {}
+	for tg: Dictionary in tgs:
+		var res: Dictionary = (tg["tm"] as TriangleMesh).intersect_ray(orig, dir)
+		if res.is_empty():
+			continue
+		var p: Vector3 = res["position"]
+		var t: float = (p - orig).dot(dir)
+		if t > 1e-4 and t < best_t:
+			best_t = t
+			best = {"t": t, "p": p, "kind": tg["kind"]}
+	return best
 
 
 static func _compact_vi_baseline(arr: Array) -> Dictionary:

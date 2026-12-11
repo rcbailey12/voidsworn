@@ -172,7 +172,7 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 # The config is the one input the rules take from outside (G3's campaign, G2's scenes, saves). The rules compare these fields with
 # string literals, and GDScript stops the call on a cross-type ==, so a wrong type is reported here and dropped (treated as unset,
 # as JS would treat an unknown value) instead of stopping a battle halfway through its setup. StringName becomes String.
-const CFG_STRINGS := ["kind", "fac", "obj", "shape", "map", "dep", "arch", "mod", "verb", "event_force", "biome", "approach", "arena"]
+const CFG_STRINGS := ["kind", "fac", "obj", "shape", "map", "dep", "arch", "mod", "verb", "event_force", "biome", "approach", "arena", "fightGrade"]
 var cfg_errors: Array = []   # what _clean_cfg dropped in the last new_battle (also pushed as engine errors)
 func _clean_cfg(cfg: Dictionary) -> Dictionary:
 	cfg_errors = []
@@ -183,7 +183,7 @@ func _clean_cfg(cfg: Dictionary) -> Dictionary:
 		elif not (c[k] is String):
 			cfg_errors.append("battle config %s must be a String or null, got %s (%s): dropped" % [k, type_string(typeof(c[k])), str(c[k]).left(60)])
 			c.erase(k)
-	for k in ["seed", "col"]:
+	for k in ["seed", "col", "budgetMult"]:
 		if c.has(k) and c[k] != null and not (c[k] is int or c[k] is float):
 			cfg_errors.append("battle config %s must be a number, got %s: dropped" % [k, type_string(typeof(c[k]))]); c.erase(k)
 	for k in ["enemies"]:

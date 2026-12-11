@@ -34,6 +34,9 @@ static func sample(fx, shot: Dictionary, at: Vector3, dir: Vector3, time: float)
 	if fx.quality == "low":
 		return
 	var lk := String(shot.get("lk", ""))
+	var pfac := String(shot.get("faction", ""))
+	if lk == "torp" and pfac in ["chorus", "deathless", "hegemony"]:
+		return
 	if lk in ["torp", "rockets"]:
 		var t0 := float(shot.get("t0", 0.0))
 		var gap_s := TORP_IGNITION_GAP_S if lk == "torp" else ROCKET_IGNITION_GAP_S
