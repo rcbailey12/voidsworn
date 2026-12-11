@@ -290,9 +290,19 @@ render_mode shadows_disabled;
 uniform vec3 tint : source_color = vec3(0.18, 0.17, 0.16);
 uniform float metal = 0.1;
 uniform float ember = 0.0;
+uniform vec3 sun_pos = vec3(0.0);
+uniform vec3 rim_col : source_color = vec3(1.0, 0.70, 0.34);
+uniform float rim_strength = 0.0;
 varying vec3 lp;
+varying vec3 wp;
+varying vec3 wn;
 varying float smoulder;
-void vertex() { lp = VERTEX; smoulder = INSTANCE_CUSTOM.r; }
+void vertex() {
+	lp = VERTEX;
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	smoulder = INSTANCE_CUSTOM.r;
+}
 void fragment() {
 	float n = mfbm(lp * 3.0, 4);
 	float g = mfbm(lp * 9.5 + 2.7, 3);
@@ -302,8 +312,16 @@ void fragment() {
 	SPECULAR = mix(0.14, 0.36, metal);
 	AO = mix(0.32, 0.78, n);
 	AO_LIGHT_AFFECT = 0.0;
+	vec3 nw = dot(wn, wn) > 1e-8 ? normalize(wn) : vec3(0.0, 1.0, 0.0);
+	vec3 v_raw = CAMERA_POSITION_WORLD - wp;
+	vec3 vw = dot(v_raw, v_raw) > 1e-8 ? normalize(v_raw) : vec3(0.0, 0.0, 1.0);
+	vec3 l_raw = sun_pos - wp;
+	vec3 lw = dot(l_raw, l_raw) > 1e-6 ? normalize(l_raw) : vec3(1.0, 0.0, 0.0);
+	float fr = pow(max(1.0 - clamp(dot(nw, vw), 0.0, 1.0), 0.0), 2.6);
+	float sun_arc = smoothstep(-0.22, 0.48, dot(nw, lw));
+	vec3 sun_rim = rim_col * fr * (sun_arc * 0.88 + 0.12) * rim_strength;
 	float e = smoulder * ember * smoothstep(0.58, 0.76, n) * (0.72 + 0.28 * sin(TIME * 1.1 + lp.x * 5.0));
-	EMISSION = vec3(0.95, 0.30, 0.06) * e * 1.1;
+	EMISSION = vec3(0.95, 0.30, 0.06) * e * 1.1 + sun_rim;
 }
 """
 
@@ -695,17 +713,31 @@ void fragment() {
 """
 
 # Broken map wrecks reuse the plated hull shader (and sample real ship albedo textures when present),
-# clipped along an asymmetric jagged oblique fracture plane in the hull's own normalized space so each
-# torn section can drift, roll, pitch and yaw independently without looking evenly sliced in half.
+# carrying warm directional Hollow Sun Fresnel rim lighting on cold dead steel (zero lit windows, zero embers),
+# and when split, clipped along an asymmetric jagged oblique fracture plane in the hull's own normalized space
+# so each torn section can drift, roll, pitch and yaw independently without looking evenly sliced in half.
 static func dead_hull(split: bool) -> String:
 	var code := HULL.replace("\r\n", "\n")
-	if not split:
-		return code
-	code = code.replace("render_mode cull_back;", "render_mode cull_disabled;")
-	code = code.replace("void fragment() {", """
-uniform sampler2D hull_albedo : source_color, filter_linear_mipmap, repeat_enable;
+	var old_vert := "varying vec3 lp;\nvarying vec3 ln;\nvoid vertex() { lp = VERTEX; ln = NORMAL; }"
+	var new_vert := """uniform sampler2D hull_albedo : source_color, filter_linear_mipmap, repeat_enable;
 uniform float has_tex = 0.0;
-uniform float cut_side = 1.0;
+uniform vec3 sun_pos = vec3(0.0);
+uniform vec3 rim_col : source_color = vec3(1.0, 0.70, 0.34);
+uniform float rim_strength = 0.0;
+varying vec3 lp;
+varying vec3 ln;
+varying vec3 wp;
+varying vec3 wn;
+void vertex() {
+	lp = VERTEX;
+	ln = NORMAL;
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+}""".replace("\r\n", "\n")
+	code = code.replace(old_vert, new_vert)
+	if split:
+		code = code.replace("render_mode cull_back;", "render_mode cull_disabled;")
+		code = code.replace("void fragment() {", """uniform float cut_side = 1.0;
 uniform mat4 hull_inv = mat4(1.0);
 uniform float cut_offset = 0.0;
 uniform vec3 cut_dir = vec3(1.0, 0.0, 0.0);
@@ -718,32 +750,56 @@ void fragment() {
 	jag += (mn3(hp * 19.0 + vec3(cut_seed * 2.1, -cut_seed, cut_seed * 1.3)) - 0.5) * cut_jag * 0.45;
 	float d_cut = (dot(hp, normalize(cut_dir)) - cut_offset + jag) * cut_side;
 	if (d_cut < 0.0) discard;
-""")
+""".replace("\r\n", "\n"))
 	code = code.replace("	NORMAL = bump_normal(NORMAL, VERTEX, ht, 0.35);",
 		"	NORMAL = bump_normal(NORMAL, VERTEX, ht, has_tex > 0.5 ? 0.12 : 0.35);")
-	code = code.replace("	ALBEDO = col;\n	METALLIC = metal * (0.5 + 0.5 * h1);", """	vec3 hull_col = col;
+	var old_albedo := "	ALBEDO = col;\n	METALLIC = metal * (0.5 + 0.5 * h1);"
+	var new_albedo := """	vec3 hull_col = col;
 	if (has_tex > 0.5) {
 		vec3 tex_c = texture(hull_albedo, UV).rgb;
-		hull_col = mix(tex_c * 0.46, base * 0.40, 0.22) * (0.72 + 0.42 * grime);
+		hull_col = mix(tex_c * 0.48, base * 0.42, 0.22) * (0.74 + 0.40 * grime);
+	}
+	float edge_char = 0.0;
+	ALBEDO = hull_col;
+	METALLIC = metal * (0.45 + 0.45 * h1);
+	SPECULAR = 0.24;""".replace("\r\n", "\n")
+	if split:
+		new_albedo = """	vec3 hull_col = col;
+	if (has_tex > 0.5) {
+		vec3 tex_c = texture(hull_albedo, UV).rgb;
+		hull_col = mix(tex_c * 0.48, base * 0.42, 0.22) * (0.74 + 0.40 * grime);
 	}
 	float edge_char = 1.0 - smoothstep(0.0, 0.11, d_cut);
 	hull_col *= mix(1.0, 0.22, edge_char);
 	ALBEDO = hull_col;
 	METALLIC = metal * (0.45 + 0.45 * h1) * (1.0 - edge_char * 0.75);
-	SPECULAR = 0.24;""")
+	SPECULAR = 0.24;""".replace("\r\n", "\n")
+	code = code.replace(old_albedo, new_albedo)
 	code = code.replace("	ROUGHNESS = clamp(0.42 + 0.3 * grime + 0.28 * (wear - 0.5) * 2.0 * 0.5 + seam * 0.2 + h2 * 0.12, 0.25, 0.95);",
 		"	ROUGHNESS = clamp(mix(0.56 + 0.26 * grime + 0.22 * (wear - 0.5) + seam * 0.18 + h2 * 0.10, 0.96, edge_char), 0.38, 0.98);")
 	var old_emit := ("""	// a warm rim from the Hollow Sun's disc, so the silhouette reads at full-map distance
 	float fr = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.5);
 	EMISSION = (win_col * wmask * 1.6 + accent * glow * (1.0 - seam) * 0.6 + vec3(1.0, 0.62, 0.34) * fr * 0.22) * gain;""").replace("\r\n", "\n")
-	code = code.replace(old_emit, """	if (!FRONT_FACING) {
+	var back_block := ""
+	if split:
+		back_block = """	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 		ALBEDO *= 0.24;
 		METALLIC = 0.08;
 		ROUGHNESS = 0.96;
 	}
-	float fr = pow(max(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 0.0), 3.5);
-	EMISSION = vec3(0.85, 0.52, 0.28) * fr * 0.08 * gain;""")
+"""
+	var new_emit := (back_block + """	vec3 nw = (dot(wn, wn) > 1e-8 ? normalize(wn) : vec3(0.0, 1.0, 0.0)) * (FRONT_FACING ? 1.0 : -1.0);
+	vec3 v_raw = CAMERA_POSITION_WORLD - wp;
+	vec3 vw = dot(v_raw, v_raw) > 1e-8 ? normalize(v_raw) : vec3(0.0, 0.0, 1.0);
+	vec3 l_raw = sun_pos - wp;
+	vec3 lw = dot(l_raw, l_raw) > 1e-6 ? normalize(l_raw) : vec3(1.0, 0.0, 0.0);
+	float ndv = clamp(dot(nw, vw), 0.0, 1.0);
+	float fr = pow(max(1.0 - ndv, 0.0), 2.4);
+	float sun_arc = smoothstep(-0.24, 0.46, dot(nw, lw));
+	float sun_rim = fr * (sun_arc * 0.90 + 0.10) * (FRONT_FACING ? 1.0 : 0.25);
+	EMISSION = rim_col * sun_rim * rim_strength;""").replace("\r\n", "\n")
+	code = code.replace(old_emit, new_emit)
 	return code.replace("\r\n", "\n")
 
 # Issue 3114 Run 2/3: unshaded Hollow-Sun-grounded surface for the contested world landmark.

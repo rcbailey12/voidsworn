@@ -128,6 +128,11 @@ var reduce_motion := false
 var reduce_flashing := false
 var _sun_body := {}
 var _dead_hull_shaders := {}
+var _jump_gate: Node3D = null
+var _jump_gate_inner: Node3D = null
+var _exit_gate_boss_id := ""
+var _exit_gate_marker_pos := Vector2.ZERO
+var _exit_gate_marker_drawn := false
 
 func _exit_tree() -> void:
 	_dead_hull_shaders.clear()
@@ -364,6 +369,8 @@ func _build(sig: String) -> void:
 	if root3 != null: root3.queue_free()
 	root3 = Node3D.new(); vp.add_child(root3)
 	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
+	_jump_gate = null; _jump_gate_inner = null
+	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
 	var base_sig = str(C.RUN["sector"]) + "|" + str(fac) + "|" + str(m["edges"].hash())   # preserve each stop's existing seed
 	_base_sig = base_sig; _rng.seed = hash(base_sig)
 	sys = System.new(); sys.rng = _rng; sys.q = 1.0 if quality != "low" else 0.0; sys.backdrop_k = BACKDROP_K
@@ -416,6 +423,8 @@ func _build(sig: String) -> void:
 	root3.add_child(sys.mi(sys.flat(44, 44), sys.mat("TERR", {"col": Color(L["main"], 0.18 * BACKDROP_K)}), bpos + Vector3(0, -0.3, 0)))
 	for e in m["edges"]: _add_lane(e[0], e[1])
 	_add_entry_lanes()
+	if int(C.RUN.get("sector", 1)) < 3:
+		_add_jump_gate(m)
 	_add_patrols()
 	_build_region()
 	token = _make_token(); root3.add_child(token); _token_sig = _fleet_sig()
@@ -647,12 +656,17 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		if wm is Mesh and not (wm is PrimitiveMesh) and (wm as Mesh).get_surface_count() > 0:
 			usable_wreck.append(wm)
 	# One ShaderMaterial.new() per call (RULEBOOK 6.9a budget); shader cached per map instance and duplicated per texture.
+	var rim_col := Color(1.0, 0.70, 0.34)
+	var rim_k := 0.85 if graveyard else 0.28
 	var mat_tpl := ShaderMaterial.new(); mat_tpl.shader = _dead_hull_shader(split)
 	mat_tpl.set_shader_parameter("base", base)
 	mat_tpl.set_shader_parameter("accent", accent)
 	mat_tpl.set_shader_parameter("windows", 0.0)
 	mat_tpl.set_shader_parameter("gain", 0.22 if graveyard else 0.14)
 	mat_tpl.set_shader_parameter("metal", 0.30 if graveyard else 0.45)
+	mat_tpl.set_shader_parameter("sun_pos", sys.sun_pos)
+	mat_tpl.set_shader_parameter("rim_col", rim_col)
+	mat_tpl.set_shader_parameter("rim_strength", rim_k)
 
 	var piece_offsets: Array = []
 	var piece_rotations: Array = []
@@ -669,6 +683,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 			body.queue_free()
 			return null
 		anchor.add_child(hull)
+		var intact_cache := {}
 		var stack := [hull]
 		while not stack.is_empty():
 			var node = stack.pop_back(); stack.append_array(node.get_children())
@@ -678,27 +693,27 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 				if mi.mesh == null: continue
 				for s in mi.mesh.get_surface_count():
 					var src := mi.get_active_material(s)
-					if src is BaseMaterial3D and (src as BaseMaterial3D).albedo_texture != null:
-						var dm := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
-						dm.albedo_color = dm.albedo_color.darkened(0.56).lerp(scorch, 0.28)
-						dm.roughness = maxf(dm.roughness, 0.80)
-						dm.metallic *= 0.55
-						dm.emission_enabled = false
-						dm.emission_texture = null
-						dm.emission_energy_multiplier = 0.0
-						dm.rim_enabled = true
-						dm.rim = 0.16
-						dm.rim_tint = 0.25
-						mi.set_surface_override_material(s, dm)
-					else:
-						mi.set_surface_override_material(s, mat_tpl)
+					var tex: Texture2D = (src as BaseMaterial3D).albedo_texture if src is BaseMaterial3D else null
+					var key := tex.get_instance_id() if tex != null else 0
+					if not intact_cache.has(key):
+						var sm := mat_tpl.duplicate() as ShaderMaterial
+						if tex != null:
+							sm.set_shader_parameter("hull_albedo", tex)
+							sm.set_shader_parameter("has_tex", 1.0)
+						else:
+							sm.set_shader_parameter("has_tex", 0.0)
+						intact_cache[key] = sm
+					mi.set_surface_override_material(s, intact_cache[key])
 			elif node is Sprite3D or node is Light3D:
 				node.visible = false
 		piece_offsets.append(anchor.position)
 		piece_rotations.append(anchor.rotation)
 		# Battle-scarred flank fragments so intact hulks still read as crippled derelicts.
 		if graveyard and not usable_wreck.is_empty():
-			var scar_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.12), "metal": 0.72, "ember": 0.0})
+			var scar_mat: ShaderMaterial = sys.mat("ROCK", {
+				"tint": scorch.darkened(0.12), "metal": 0.72, "ember": 0.0,
+				"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65,
+			})
 			var flank_z := -1.0 if _rng.randf() < 0.5 else 1.0
 			var scar_x := _rng.randf_range(-0.22, 0.22) * length
 			for k in (3 if quality != "low" else 2):
@@ -807,7 +822,10 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	if not usable_wreck.is_empty():
 		var tear_center := Vector3(cut_offset * length, 0.0, 0.0) + (section_defs[0]["drift"] as Vector3)
 		var chunk_count := 8 if arch == "shattered_end" else 7
-		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.14), "metal": 0.74, "ember": 0.0})
+		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {
+			"tint": scorch.darkened(0.14), "metal": 0.74, "ember": 0.0,
+			"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65 if graveyard else 0.22,
+		})
 		for k in chunk_count:
 			var lip_piece := k < 3
 			var t_plume := float(k - 2) / float(maxi(1, chunk_count - 2)) if not lip_piece else float(k) / 3.0
@@ -873,6 +891,18 @@ func _build_region() -> void:
 					continue
 				placed.append({"pos": at, "radius": float(spec["radius"])})
 				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac))
+			if not placed.is_empty():
+				var sun_rim_light := DirectionalLight3D.new()
+				sun_rim_light.name = "BoneyardSunRim"
+				sun_rim_light.light_color = Color(1.0, 0.74, 0.40)
+				sun_rim_light.light_energy = 2.8
+				sun_rim_light.shadow_enabled = false
+				sun_rim_light.light_cull_mask = LAYER_SCENERY
+				var rim_dir: Vector3 = landmark.global_position - (sys.sun_pos as Vector3)
+				if rim_dir.length_squared() < 1e-4:
+					rim_dir = Vector3(-1.0, -0.35, 0.4)
+				sun_rim_light.basis = Basis.looking_at(rim_dir.normalized(), Vector3.UP)
+				landmark.add_child(sun_rim_light)
 		"nebula":
 			for i in 11:
 				var bank = sys.clouds(region_scenery, Color(0.32, 0.16, 0.65), Color(0.08, 0.32, 0.65), 3 if quality != "low" else 2, REGION_NEBULA_SPREAD, _region_point(float(i) / 10.0, 1, 4), 0.55, 0.12)
@@ -951,11 +981,88 @@ func _build_region() -> void:
 				var station = props.station(landmark, grey, lamp); station.scale = Vector3.ONE * 0.22
 				station.position = Vector3(-9.0 + i * 8.0, -0.6, 5.4 if i == 1 else -5.4)
 		"frontier":
+			# Issue 3633: break up the old evenly-spaced fence row and repeating mining rigs into an organic,
+			# asymmetric deep-space belt with hero monolith anchors, irregular elongated rock pockets, sweeping
+			# small-pebble drift, and at most one weathered derelict tucked naturally beside an outer monolith.
+			var sun_r_fr: float = float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
+			var hero_placed: Array = []
+			var drift_anchors: Array = []
+			# Hero Monolith 1: hollowed excavation asteroid offset asymmetrically to lower-mid-left foreground.
+			var lm_pos := _frontier_clear_pos(0.35, 1.0, 19.0, -7.8, 8.5, hero_placed, sun_r_fr)
+			landmark.position = lm_pos
+			landmark.rotation = Vector3(0.22, 0.72, -0.18)
 			props.hollow_asteroid(landmark)
-			for i in 14:
-				var field = Node3D.new(); region_scenery.add_child(field); field.position = _region_point(float(i) / 13.0, 1.0 if i % 3 != 0 else -1.0, 14)
-				props.region_rocks(field, 22 if quality != "low" else 8, 3.5 if i % 3 == 0 else 2.0, i)
-				if i in [2, 6, 10]: props.mining_rig(field, 1.1)
+			hero_placed.append({"pos": lm_pos, "radius": 8.5})
+			drift_anchors.append(lm_pos)
+			# Hero Monolith 2: massive dark scanned rock monolith on the upper-left opposite flank.
+			var m2_pos := _frontier_clear_pos(0.20, -1.0, 21.5, -9.8, 7.0, hero_placed, sun_r_fr)
+			var m2 := Node3D.new(); m2.name = "HeroMonolithA"; region_scenery.add_child(m2); m2.position = m2_pos
+			props.frontier_monolith(m2, 3, Vector3(9.4, 6.0, 7.6), 1, Vector3(-24.0, 48.0, 31.0))
+			props.frontier_cluster(m2, {
+				"seed": 11, "boulders": 2, "mediums": 5 if quality != "low" else 3, "pebbles": 10 if quality != "low" else 4,
+				"spread_x": 9.5, "spread_z": 6.0, "spread_y": 3.0, "yaw": -0.55, "boulder_min": 2.2, "boulder_max": 3.6,
+			})
+			hero_placed.append({"pos": m2_pos, "radius": 7.0})
+			drift_anchors.append(m2_pos)
+			# Hero Monolith 3: deep lower-right fractured slab monolith balancing the asymmetric triangle.
+			var m3_pos := _frontier_clear_pos(0.77, 1.0, 28.0, -11.6, 6.8, hero_placed, sun_r_fr)
+			var m3 := Node3D.new(); m3.name = "HeroMonolithB"; region_scenery.add_child(m3); m3.position = m3_pos
+			props.frontier_monolith(m3, 11, Vector3(8.6, 5.2, 9.8), 0, Vector3(19.0, -64.0, -28.0))
+			props.frontier_cluster(m3, {
+				"seed": 23, "boulders": 2, "mediums": 6 if quality != "low" else 3, "pebbles": 12 if quality != "low" else 5,
+				"spread_x": 10.5, "spread_z": 5.8, "spread_y": 3.2, "yaw": 0.42, "boulder_min": 1.9, "boulder_max": 3.4,
+			})
+			hero_placed.append({"pos": m3_pos, "radius": 6.8})
+			drift_anchors.append(m3_pos)
+			# Irregular asymmetric mid-size rock pockets sweeping organically across depth, side and angle.
+			var pocket_specs := [
+				{"t": 0.09, "side": 1.0, "gap": 13.5, "y": -5.2, "sx": 8.4, "sz": 4.2, "sy": 2.4, "yaw": 0.48, "b": 2, "m": 6, "p": 14, "bmin": 1.8, "bmax": 3.1},
+				{"t": 0.48, "side": -1.0, "gap": 15.5, "y": -6.8, "sx": 9.2, "sz": 5.0, "sy": 2.8, "yaw": -0.68, "b": 2, "m": 7, "p": 15, "bmin": 1.9, "bmax": 3.5},
+				{"t": 0.56, "side": 1.0, "gap": 31.5, "y": -13.2, "sx": 11.4, "sz": 6.2, "sy": 3.4, "yaw": 0.28, "b": 3, "m": 7, "p": 16, "bmin": 2.0, "bmax": 3.7},
+				{"t": 0.89, "side": 1.0, "gap": 16.5, "y": -7.0, "sx": 7.8, "sz": 4.8, "sy": 2.6, "yaw": -0.35, "b": 1, "m": 5, "p": 12, "bmin": 1.7, "bmax": 2.9},
+				{"t": 0.67, "side": -1.0, "gap": 24.0, "y": -10.8, "sx": 8.8, "sz": 4.4, "sy": 3.0, "yaw": 0.82, "b": 2, "m": 5, "p": 12, "bmin": 1.8, "bmax": 3.2},
+				{"t": 0.27, "side": 1.0, "gap": 29.0, "y": -12.4, "sx": 10.0, "sz": 5.6, "sy": 3.2, "yaw": -0.22, "b": 2, "m": 6, "p": 14, "bmin": 2.1, "bmax": 3.5},
+			]
+			for pi in pocket_specs.size():
+				var ps: Dictionary = pocket_specs[pi]
+				var ppos := _frontier_clear_pos(
+					clampf(float(ps["t"]) + _rng.randf_range(-0.04, 0.04), 0.04, 0.96),
+					float(ps["side"]),
+					float(ps["gap"]) + _rng.randf_range(-2.5, 3.0),
+					float(ps["y"]) + _rng.randf_range(-1.4, 1.4),
+					5.0, hero_placed, sun_r_fr
+				)
+				var pocket := Node3D.new(); pocket.name = "FrontierCluster%d" % pi; region_scenery.add_child(pocket)
+				pocket.position = ppos
+				props.frontier_cluster(pocket, {
+					"seed": 41 + pi * 13,
+					"boulders": int(ps["b"]),
+					"mediums": int(ps["m"]) if quality != "low" else maxi(2, int(ps["m"]) / 2),
+					"pebbles": int(ps["p"]) if quality != "low" else maxi(4, int(ps["p"]) / 3),
+					"spread_x": float(ps["sx"]),
+					"spread_z": float(ps["sz"]),
+					"spread_y": float(ps["sy"]),
+					"yaw": float(ps["yaw"]) + _rng.randf_range(-0.22, 0.22),
+					"boulder_min": float(ps["bmin"]),
+					"boulder_max": float(ps["bmax"]),
+				})
+				drift_anchors.append(ppos)
+			# Organic tumbling pebble drift sweeping across the cluster pockets for dramatic scale contrast.
+			var drift := Node3D.new(); drift.name = "FrontierDrift"; region_scenery.add_child(drift)
+			props.frontier_drift(drift, drift_anchors, 96 if quality != "low" else 36, 3633)
+			# At most one weathered derelict anchor tucked asymmetrically in the lee of Hero Monolith B (never a row).
+			var fr_fac := str(_C().RUN["map"].get("fac", "corsair"))
+			var fr_cls := _resolve_wreck_class(fr_fac, 2)
+			if fr_cls != "":
+				var derelict_anchor := Node3D.new(); derelict_anchor.name = "FrontierDerelict"; region_scenery.add_child(derelict_anchor)
+				derelict_anchor.position = m3_pos + Vector3(-5.2, 1.3, 3.8)
+				derelict_anchor.rotation = Vector3(0.38, -2.15, -0.44)
+				var dbody := _dead_hull(derelict_anchor, 5.4, true, fr_fac, fr_cls, {"archetype": "shattered_end", "major_sign": 1.0})
+				if dbody != null:
+					sys.wreck_scraps(derelict_anchor, 5 if quality != "low" else 3, 2.4, _wreck_scorch_tint(fr_fac))
+				else:
+					region_scenery.remove_child(derelict_anchor)
+					derelict_anchor.queue_free()
 		"deep":
 			landmark.visible = false
 			for i in 3:
@@ -971,6 +1078,86 @@ func _build_region() -> void:
 	for light in parts["lights"]: light[0].light_energy *= 0.4; light[0].light_cull_mask = LAYER_SCENERY
 	for gain in parts["gains"]: gain[0].set_shader_parameter(gain[1], gain[2] * 0.4); gain[0].set_meta("dimk", 0.4)
 	for material in parts["std"]: material[0].emission_energy_multiplier *= 0.4
+
+func _frontier_pos_clear(pos: Vector3, radius: float, placed: Array, sun_r: float) -> bool:
+	for prev in placed:
+		var pp: Vector3 = prev["pos"]
+		var pr: float = float(prev["radius"])
+		if pos.distance_to(pp) < radius + pr + 3.0:
+			return false
+	for id in _nodes:
+		var nd: Dictionary = _nodes[id]
+		var np: Vector3 = nd["pos"]
+		var rr: float = float(nd.get("ring_r", RING_R))
+		if Vector2(pos.x - np.x, pos.z - np.z).length() < radius + rr + 4.5:
+			return false
+	if pos.distance_to(sys.sun_pos) < radius + sun_r + 6.5:
+		return false
+	return true
+
+func _frontier_clear_pos(t: float, side: float, gap: float, y_val: float, radius: float, placed: Array, sun_r: float) -> Vector3:
+	var best := _region_point(t, side, gap)
+	best.y = y_val
+	if _frontier_pos_clear(best, radius, placed, sun_r):
+		return best
+	for attempt in range(1, 10):
+		var g_try := gap + float(attempt) * 3.2
+		for dt in [0.0, -0.05, 0.05, -0.10, 0.10]:
+			var cand := _region_point(clampf(t + dt, 0.04, 0.96), side, g_try)
+			cand.y = y_val - float(attempt) * 0.4
+			if _frontier_pos_clear(cand, radius, placed, sun_r):
+				return cand
+	return best
+
+func _add_jump_gate(m: Dictionary) -> void:
+	if not m.has("cols") or (m["cols"] as Array).is_empty():
+		return
+	var last_col: Array = m["cols"].back()
+	if last_col.is_empty():
+		return
+	var boss_n: Dictionary = last_col[0]
+	for cand in last_col:
+		if str(cand.get("type", "")) == "boss":
+			boss_n = cand
+			break
+	var boss_id := str(boss_n["id"])
+	_exit_gate_boss_id = boss_id
+	var bpos := _pos(boss_n)
+	var prev_col := maxi(0, (m["cols"] as Array).size() - 2)
+	var before := _pos({"col": prev_col, "y": 0.5})
+	var away := bpos - before
+	away.y = 0.0
+	away = away.normalized() if away.length_squared() > 1e-4 else Vector3.RIGHT
+	var sector_num := int(_C().RUN.get("sector", 1))
+	var back_bias := -2.2 if sector_num == 2 else -0.8
+	var gate_pos := bpos + away * 8.0 + Vector3(0.0, 2.4, back_bias)
+	var sun_disc_r := float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
+	var min_sun_dist := sun_disc_r + 5.6
+	if gate_pos.distance_to(sys.sun_pos) < min_sun_dist:
+		var out_sun: Vector3 = gate_pos - (sys.sun_pos as Vector3)
+		out_sun.y = 0.0
+		out_sun = out_sun.normalized() if out_sun.length_squared() > 1e-4 else Vector3(0.0, 0.0, -1.0)
+		gate_pos = Vector3(sys.sun_pos.x, gate_pos.y, sys.sun_pos.z) + out_sun * min_sun_dist
+	var built: Dictionary = props.jump_gate(root3)
+	_jump_gate = built["root"]
+	_jump_gate_inner = built["inner"]
+	var approach_in := -away
+	var face_dir := (approach_in * 0.68 + Vector3(0.0, 0.36, 0.64)).normalized()
+	_jump_gate.position = gate_pos
+	_jump_gate.basis = Basis.looking_at(-face_dir, Vector3.UP)
+	_jump_gate.scale = Vector3.ONE * 0.92
+	_jump_gate.set_meta("sector", sector_num)
+	_jump_gate.set_meta("boss_id", boss_id)
+	_jump_gate.set_meta("boss_pos", bpos)
+	var gate_ground := Vector3(gate_pos.x, 0.0, gate_pos.z)
+	var spur_curve: Curve3D = sys.lane_curve(bpos, gate_ground)
+	var boss_ring_r := float(_nodes[boss_id]["ring_r"]) if _nodes.has(boss_id) else RING_R * 1.55
+	var spur_k: float = float(ui.k) if ui != null and ui.get("k") != null else 1.0
+	var spur_mat: ShaderMaterial = sys.mat("LANE_FLAT", {"col": for_screen(Color(GS.MAP_EMBER, 0.72)), "px": 0.9 * spur_k})
+	var spur_mi: MeshInstance3D = sys.mi(sys.route_ribbon(spur_curve, 1.4, boss_ring_r * 1.05, 1.8), spur_mat, Vector3(0.0, 0.12, 0.0))
+	spur_mi.name = "GateExitSpur"
+	spur_mi.extra_cull_margin = spur_curve.get_baked_length()
+	root3.add_child(spur_mi)
 
 # ---------------- stop scenes ----------------
 # Bows point toward the preceding leg, where the player approaches from. ShipView's bow is local +X.
@@ -1449,6 +1636,8 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
 	cam.look_at(target, Vector3.UP)
 	if _debris != null and not rm: _debris.rotate_y(delta * 0.012)
+	if _jump_gate_inner != null and is_instance_valid(_jump_gate_inner) and not rm:
+		_jump_gate_inner.rotate_object_local(Vector3.FORWARD, delta * 0.07)
 	for sp in _spinners:
 		if is_instance_valid(sp[0]): sp[0].rotate_object_local(sp[1], delta * sp[2])
 	for dr in _drones:   # repair drones working round the hull
@@ -1542,6 +1731,8 @@ func _draw_overlay() -> void:
 	_caption_hits.clear()
 	_icon_hits.clear()
 	_body_hits.clear()
+	_exit_gate_marker_drawn = false
+	_exit_gate_marker_pos = Vector2.ZERO
 	var C = _C()
 	if C == null or C.RUN == null or root3 == null or cam.position.length_squared() < 1.0: return
 	var av = _avail(); var s: float = ui.k; var pos = C.RUN.get("pos")
@@ -1557,10 +1748,30 @@ func _draw_overlay() -> void:
 		tp.y -= (GS.STOP_ICON_PX * 0.5 + GS.STOP_ICON_GAP) * s
 		var faded = int(d["tier"]) == 2
 		var icon_scale = s * (GS.STOP_ICON_FADED if faded else 1.0)
+		var is_exit_gate: bool = int(C.RUN.get("sector", 1)) < 3 and str(d["n"]["type"]) == "boss" and str(id) == _exit_gate_boss_id
 		if tp.x > left:
 			if id != pos:
+				if is_exit_gate:
+					var g_op: float = GS.STOP_ICON_FADED if faded else 1.0
+					var r_outer: float = 13.5 * float(icon_scale)
+					var r_inner: float = 10.6 * float(icon_scale)
+					var halo_c := Color(GS.HALO, 0.92 * g_op)
+					var ember_c := Color(GS.MAP_EMBER, 0.95 * g_op)
+					for seg_i in 4:
+						var a0 := deg_to_rad(float(seg_i) * 90.0 + 14.0)
+						var a1 := deg_to_rad(float(seg_i) * 90.0 + 76.0)
+						overlay.draw_arc(tp, r_outer, a0, a1, 14, halo_c, maxf(3.0, 4.2 * float(icon_scale)), false)
+						overlay.draw_arc(tp, r_outer, a0, a1, 14, ember_c, maxf(1.5, 1.8 * float(icon_scale)), false)
+					overlay.draw_arc(tp, r_inner, 0.0, TAU, 32, Color(GS.MAP_EMBER, 0.48 * g_op), maxf(1.0, 1.1 * float(icon_scale)), false)
+					for deg in [45.0, 135.0, 225.0, 315.0]:
+						var dir2 := Vector2(cos(deg_to_rad(float(deg))), sin(deg_to_rad(float(deg))))
+						overlay.draw_line(tp + dir2 * (r_inner + 0.8 * float(icon_scale)), tp + dir2 * (r_outer + 3.2 * float(icon_scale)), halo_c, maxf(3.0, 4.0 * float(icon_scale)), false)
+						overlay.draw_line(tp + dir2 * (r_inner + 0.8 * float(icon_scale)), tp + dir2 * (r_outer + 3.2 * float(icon_scale)), ember_c, maxf(1.5, 1.8 * float(icon_scale)), false)
+					_exit_gate_marker_pos = tp
+					_exit_gate_marker_drawn = true
 				GS.stop_icon(overlay, tp, str(d["n"]["type"]), icon_scale, GS.STOP_ICON_FADED if faded else 1.0)
-				var icon_box = Rect2(tp - Vector2.ONE * 12.0 * icon_scale, Vector2.ONE * 24.0 * icon_scale)
+				var icon_half: float = (15.5 if is_exit_gate else 12.0) * float(icon_scale)
+				var icon_box = Rect2(tp - Vector2.ONE * icon_half, Vector2.ONE * icon_half * 2.0)
 				taken.append(icon_box); _words.append(icon_box)
 				_icon_hits[id] = icon_box
 			if d["nem"]: GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
