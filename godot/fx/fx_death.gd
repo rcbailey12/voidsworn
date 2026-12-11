@@ -2356,6 +2356,15 @@ class CutWork extends RefCounted:
 		_stage = "LOD"
 		_progress_lock.unlock()
 
+	func publish_lods(levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
+		_progress_lock.lock()
+		if not _skip_lods:
+			lods = levels
+			lod_meshes = meshes
+		mesh_usec = elapsed
+		_stage = "cut ready"
+		_progress_lock.unlock()
+
 	func base_ready() -> bool:
 		_progress_lock.lock()
 		var ready := _base_ready
@@ -2386,6 +2395,13 @@ class CutAbort extends RefCounted:
 			work.publish_base(pieces, meshes)
 		_lock.unlock()
 		return publish
+
+	# The last LOD upload can outlive cancellation. Keep the published base untouched.
+	func publish_lods(work: CutWork, levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
+		_lock.lock()
+		if not _cancelled:
+			work.publish_lods(levels, meshes, elapsed)
+		_lock.unlock()
 
 
 static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
@@ -2465,9 +2481,10 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 		lods.append(levels)
 	if abort.cancelled():
 		return
+	var meshes: Array[ArrayMesh] = []
 	if work.build_live_meshes and not work.lods_skipped():
 		# Only replace the meshes that have LODs, and never hold up the published base.
-		var meshes := base_meshes.duplicate()
+		meshes = base_meshes.duplicate()
 		for i in lods.size():
 			if work.lods_skipped():
 				break
@@ -2478,11 +2495,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 				if is_same(mesh, null):
 					return
 				meshes[i] = mesh
-		if not work.lods_skipped():
-			work.lod_meshes = meshes
-	work.mesh_usec = Time.get_ticks_usec() - tm
-	work.lods = lods
-	work.set_stage("cut ready")
+	abort.publish_lods(work, lods, meshes, Time.get_ticks_usec() - tm)
 
 
 # When the cut is done, upload the pieces' meshes while the battle is quiet, so the break-up itself only shows them

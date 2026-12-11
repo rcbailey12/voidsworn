@@ -36,6 +36,22 @@ class LateAbort extends DEATH.CutAbort:
 		return super.publish_base(work, pieces, meshes)
 
 
+class LateLodAbort extends DEATH.CutAbort:
+	var base: Array[ArrayMesh]
+	var pieces_at_publish: Array
+	var saw_replacement := false
+
+	func publish_base(work: DEATH.CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
+		base = meshes.duplicate()
+		pieces_at_publish = pieces
+		return super.publish_base(work, pieces, meshes)
+
+	func publish_lods(work: DEATH.CutWork, levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
+		saw_replacement = work.base_ready() and meshes.size() == base.size() and meshes != base
+		cancel()
+		super.publish_lods(work, levels, meshes, elapsed)
+
+
 func _late_cancel(damage: Dictionary, cut: Dictionary) -> void:
 	# Run on main so the headless renderer can construct meshes.
 	var rebuild := LateRebuild.new()
@@ -48,6 +64,17 @@ func _late_cancel(damage: Dictionary, cut: Dictionary) -> void:
 	DEATH._run_cut(work, abort, false)
 	_ok(abort.saw_mesh and not work.base_ready() and work.pieces.is_empty() and work.base_meshes.is_empty() and work.lods.is_empty(),
 		"late cancellation leaves no death base, meshes or LODs")
+	var lod_abort := LateLodAbort.new()
+	work = DEATH.CutWork.new()
+	work.inputs = cut
+	work.build_live_meshes = true
+	DEATH._run_cut(work, lod_abort, false)
+	_ok(lod_abort.saw_replacement and work.lod_meshes.is_empty() and work.lods.is_empty()
+			and work.mesh_usec == 0 and work.stage() == "LOD",
+		"cancelling at the LOD handoff discards the uploaded replacements and ready state")
+	_ok(work.base_ready() and not work.pieces.is_empty() and is_same(work.pieces, lod_abort.pieces_at_publish)
+			and work.base_meshes.size() == work.pieces.size() and work.base_meshes == lod_abort.base,
+		"LOD cancellation preserves the published pieces and every original base mesh")
 
 
 func _cap_regression(pieces: Array, length: float) -> void:
@@ -385,6 +412,8 @@ static func _dorsal_liner_y(surfs: Array, x: float, z: float) -> float:
 	var best_y := -INF
 	var orig := Vector3(x, 3.0, z)
 	for sd: Dictionary in surfs:
+		if not sd.get("room_finish", false):
+			continue
 		var arr: Array = sd["arrays"]
 		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var ix_v: Variant = arr[Mesh.ARRAY_INDEX]
@@ -434,6 +463,8 @@ func _sunward_liner_with_proxy() -> void:
 	}
 	var seeds := PackedVector3Array([Vector3(-5.0, 0.0, 0.0), Vector3(-0.4, 0.0, 0.0), Vector3(4.5, 0.0, 0.0)])
 	var liner_mat := StandardMaterial3D.new()
+	liner_mat.resource_name = "test_inside_skin"
+	liner_mat.set_meta("fx_authored_interior", true)
 	var shell := BoxMesh.new()
 	shell.size = Vector3(L16, 2.0, 3.5)
 	shell.subdivide_width = 28
@@ -441,6 +472,8 @@ func _sunward_liner_with_proxy() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shell.get_mesh_arrays())
 	mesh.surface_set_material(0, StandardMaterial3D.new())
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh.surface_set_material(1, liner_mat)
 	PROXY.clear_session()
 	for is_authored: bool in [true, false]:
 		var tag := "authored" if is_authored else "plain"
@@ -448,50 +481,56 @@ func _sunward_liner_with_proxy() -> void:
 		var fx = made[0]
 		var s = made[1]
 		s._orig = BREACH.gather(s)   # allow an empty first rebuild, before any hit
-		var sd := {"arrays": arr, "xf": Transform3D.IDENTITY, "mat": liner_mat,
-			"interior": true, "room_finish": true, "skin": false}
-		var closed := {}
-		var pcs_on: Array = []
+		s.hull.wreck_skin_ratio = 0.16 / L16
+		s.set_meta("death_cut_layout", {"cause": "blast", "plan": plan, "seeds": seeds, "warp": []})
+		var exact := {}
 		var previous := {}
-		var built := 0
-		for state in ["closed", "open", "reclosed"]:
-			var opened: bool = state == "open"
-			await CANON.rebuild(self, fx, s, [breach] if opened else [])
-			var hull_cut := await CANON.death_pieces(self, fx, s)
-			var job: Dictionary = s.get_meta("cut_job")
-			_ok(not hull_cut.is_empty() and s.cut_matches_damage(job) and not s.cut_matches_damage(previous)
-					and job.get("open_wounds", []) == ([breach] if opened else []),
-				"%s/%s: current cut receives live wounds and invalidates the previous revision" % [tag, state])
-			previous = job
-			# Hold the fracture plan fixed to probe the same bite and chip pockets with the live cut's inputs.
-			var liner_job := job.merged({"wreck_skin": 0.16, "plan": plan, "seeds": seeds}, true)
-			var exact := {}
-			for mode in [0, 1]:
-				PROXY.enabled_override = mode
-				var work := DEATH.CutWork.new()
-				var pcs := DEATH._blank_pieces(liner_job, plan, 6, 3)
-				DEATH._cut_surface(liner_job, sd, pcs, 6, plan, [], seeds, null, work)
+		var pcs_on: Array = []
+		for mode in [0, 1]:
+			PROXY.enabled_override = mode
+			s._dmg_surface_cache = {}
+			var closed := {}
+			for state in ["closed", "open", "reclosed"]:
+				var opened: bool = state == "open"
+				await CANON.rebuild(self, fx, s, [breach] if opened else [])
+				var built := PROXY.builds
+				var pcs := await CANON.death_pieces(self, fx, s)
+				var job: Dictionary = s.get_meta("cut_job", {})
+				var label := "%s/%s/proxy%d" % [tag, state, mode]
+				_ok(pcs.size() == 6 and s.cut_matches_damage(job) and not s.cut_matches_damage(previous)
+						and job.get("open_wounds", []) == ([breach] if opened else [])
+						and job["surfs"][1].get("room_finish", false) == is_authored,
+					"%s: production cut receives the current surfaces and wound revision" % label)
+				if pcs.size() != 6:
+					fx.queue_free()
+					return
+				previous = job
 				var geometry := CANON.death_canon(pcs, L16)
-				if mode == 0:
-					exact = geometry
-					continue
 				if state == "closed":
 					closed = geometry
-					built = PROXY.builds
-				var changed := not CANON.diff(closed, geometry).is_empty()
-				var y := _dorsal_liner_y(pcs[1]["surfs"], 0.6, 0.0)
-				_ok(work.proxy_surfaces_cut == 1 and PROXY.builds == built and CANON.diff(exact, geometry).is_empty()
-						and changed == opened and (y < 0.0 if opened else y > 0.5),
-					"%s/%s: cached liner matches exact geometry and wound state (y=%.2f)" % [tag, state, y])
-				if opened:
-					pcs_on = pcs
-		var frag_tris := 0
+				_ok((not CANON.diff(closed, geometry).is_empty()) == opened,
+					"%s: only the open wound changes the returned death pieces" % label)
+				if mode == 0:
+					exact[state] = geometry
+					continue
+				_ok(job["proxy_surfaces_cut"] == 1 and (state == "closed" or PROXY.builds == built)
+						and CANON.diff(exact[state], geometry).is_empty(),
+					"%s: cached production cut matches exact geometry" % label)
+				# Only authored hulls classify the second surface as a room liner.
+				if is_authored:
+					var y := _dorsal_liner_y(pcs[1]["surfs"], 0.6, 0.0)
+					_ok(y < 0.0 if opened else y > 0.5, "%s: liner follows the wound (y=%.2f)" % [label, y])
+					if opened:
+						pcs_on = pcs
+		if not is_authored:
+			fx.queue_free()
+			continue
+		var frag_liners := 0
 		for pi: int in range(3, 6):
 			for fsd: Dictionary in pcs_on[pi]["surfs"]:
-				var fix: Variant = fsd["arrays"][Mesh.ARRAY_INDEX]
-				frag_tris += ((fix as PackedInt32Array).size() / 3) if fix is PackedInt32Array else ((fsd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
-		_ok(frag_tris == 0,
-			"sunward_liner_proxy/%s: thrown bite and chip fragments drop all inside_skin liner faces (frag_tris=%d)" % [tag, frag_tris])
+				if fsd.get("room_finish", false):
+					frag_liners += 1
+		_ok(frag_liners == 0, "sunward_liner_proxy: thrown bite and chip fragments drop all liner surfaces")
 		var p1_surfs: Array = pcs_on[1]["surfs"]
 		var y_wound := _dorsal_liner_y(p1_surfs, 0.6, 0.0)
 		var y_bite := _dorsal_liner_y(p1_surfs, -1.4, 0.0)
