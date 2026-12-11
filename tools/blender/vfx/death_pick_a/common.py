@@ -683,9 +683,11 @@ def render_mesh_aux_passes(
         pass
     sc.view_settings.exposure = 0.0
 
+    temp_mats = []
     try:
         if "normal" in extra:
             nmat = make_normal_override_material(f"pick_a_norm_{frame_idx}")
+            temp_mats.append(nmat)
             for obj in solid_objects:
                 if obj.data is not None:
                     obj.data.materials.clear()
@@ -701,7 +703,9 @@ def render_mesh_aux_passes(
                     rval = float(rmap.get(obj.name, 0.22))
                     key = round(rval, 3)
                     if key not in cache_rmats:
-                        cache_rmats[key] = make_roughness_override_material(f"pick_a_rough_{frame_idx}_{key}", rval)
+                        rmat = make_roughness_override_material(f"pick_a_rough_{frame_idx}_{key}", rval)
+                        cache_rmats[key] = rmat
+                        temp_mats.append(rmat)
                     obj.data.materials.clear()
                     obj.data.materials.append(cache_rmats[key])
             sc.render.filepath = str(folder / f"roughness_{frame_idx:02d}.png")
@@ -712,6 +716,12 @@ def render_mesh_aux_passes(
                 obj.data.materials.clear()
                 for m in saved_mats[obj.name]:
                     obj.data.materials.append(m)
+        for tm in temp_mats:
+            try:
+                if tm.name in bpy.data.materials:
+                    bpy.data.materials.remove(tm)
+            except ReferenceError:
+                pass
         for vobj in (volume_objects or []):
             if vobj.name in saved_vol_hide:
                 vobj.hide_render = saved_vol_hide[vobj.name]

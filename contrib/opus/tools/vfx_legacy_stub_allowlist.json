@@ -431,74 +431,11 @@
       "reason": "low coverage mean=3.14% peak_tile=4.65% (alpha) < 5.0% min"
     },
     {
-      "id": "godot/fx/atlases/weapons/bake_manifest_lw_muzzle.json#lw_muzzle_backblast_torp",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "dc59a56e7c0b2ab270def313c858b1a0eff780d91346f06a671630c898f8bfd4",
-      "reason": "resolution=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/bake_manifest_lw_muzzle.json#lw_muzzle_kick_rockets",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "62e47d90f30109e300877c9200504b3421f9e064359157a18e3400611957752b",
-      "reason": "resolution=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/bake_manifest_lw_muzzle.json#lw_muzzle_kick_torp",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "02b882fea3639a250763f153beff02a23ffe24142a054b9f119159674a775944",
-      "reason": "resolution=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/bake_manifest_lw_muzzle.json#lw_muzzle_puff_torp",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "c443328204073738b7ff0f91a33fdc13a4a2ec14ead20e2231705319a7fbe80c",
-      "reason": "resolution=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/bake_manifest_lw_muzzle.json#lw_muzzle_tongue_macro",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "f21bf05c5f276a138bb91268d5c16ea491a4cd7f23f9e29ee69abc34196134be",
-      "reason": "resolution=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/bake_manifest_lw_shield.json#lw_shield_break_hex",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "b5223812a74cefb28498128ffbe528eaac4457f54f5166dc1b62dc2ecef89585",
-      "reason": "device=[\"CPU\"] forbidden CPU renderer"
-    },
-    {
       "id": "godot/fx/atlases/weapons/bake_manifest_lw_shield.json#lw_shield_break_ring",
       "kind": "manifest",
       "issue": 3563,
       "sha256": "6a81beffe74646343ed9709d9ae42924a7751472381421fd713b0db9a5f5e287",
       "reason": "device=[\"CPU\"] forbidden CPU renderer"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/bake_manifest.json#impact",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "b504eb7beffd066d323cb1b988d31f13934649eedb1f66e8c526b03838b9381d",
-      "reason": "resolution=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/bake_manifest.json#muzzle",
-      "kind": "manifest",
-      "issue": 3563,
-      "sha256": "6082446e1e116c789c0b3c5926caef77037cd260c74da45fdf52e096f8bf73e2",
-      "reason": "resolution=64 < 128 min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/impact/impact_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "2e70e202e5fb57c546e593725a84531e3ffb0bec6924839ccfcbe31d24eec76e",
-      "reason": "low coverage mean=1.68% peak_tile=3.04% (alpha) < 5.0% min"
     },
     {
       "id": "godot/fx/atlases/weapons/lw_body_glints_star/lw_body_glints_star_color.png",
@@ -585,13 +522,6 @@
       "reason": "low coverage mean=1.86% peak_tile=4.93% (alpha) < 5.0% min"
     },
     {
-      "id": "godot/fx/atlases/weapons/lw_muzzle_backblast_torp/lw_muzzle_backblast_torp_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "0988afdab83bbcbd9788d9b707b006f58f903cfb1cefc720bbf8cb27a33cb19b",
-      "reason": "low coverage mean=1.44% peak_tile=2.30% (alpha) < 5.0% min"
-    },
-    {
       "id": "godot/fx/atlases/weapons/lw_muzzle_embers_macro/lw_muzzle_embers_macro_color.png",
       "kind": "png",
       "issue": 3563,
@@ -599,39 +529,11 @@
       "reason": "low coverage mean=1.77% peak_tile=2.70% (alpha) < 5.0% min"
     },
     {
-      "id": "godot/fx/atlases/weapons/lw_muzzle_kick_rockets/lw_muzzle_kick_rockets_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "680e90be81cfc277630eb307d22c637620a6846f9201018459e7dffc8dbe5ffc",
-      "reason": "low coverage mean=0.22% peak_tile=1.15% (alpha) < 5.0% min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/lw_muzzle_kick_torp/lw_muzzle_kick_torp_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "e1be1a447f430a9a348adb6bd1961224fb30ff8fac6d1049c7b53df565eea14c",
-      "reason": "low coverage mean=0.54% peak_tile=1.64% (alpha) < 5.0% min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/lw_muzzle_puff_torp/lw_muzzle_puff_torp_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "708b7c2e71df8d6ca3367d073187b1f1f3022f32743107ad435e0b5dcb3a6ed7",
-      "reason": "low coverage mean=1.68% peak_tile=2.44% (alpha) < 5.0% min"
-    },
-    {
       "id": "godot/fx/atlases/weapons/lw_muzzle_release_star/lw_muzzle_release_star_color.png",
       "kind": "png",
       "issue": 3563,
       "sha256": "eaa2a288febb1948d31a8c215b6391fd5c09b7697c5d66dbcb09a3139f5f5c16",
       "reason": "low coverage mean=0.66% peak_tile=1.68% (alpha) < 5.0% min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/lw_muzzle_tongue_macro/lw_muzzle_tongue_macro_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "b614900eca397da088d77beac257e4babd0a028e54381628ca43f0d2e55a9053",
-      "reason": "low coverage mean=0.48% peak_tile=1.77% (alpha) < 5.0% min"
     },
     {
       "id": "godot/fx/atlases/weapons/lw_shield_arc_gauss/lw_shield_arc_gauss_color.png",
@@ -655,39 +557,11 @@
       "reason": "low coverage mean=1.80% peak_tile=3.77% (alpha) < 5.0% min"
     },
     {
-      "id": "godot/fx/atlases/weapons/lw_shield_break_hex/lw_shield_break_hex_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "d79be3ef9f9fba26b785a590a840eea34eeb3af1499581bdf9323293a9099d9a",
-      "reason": "low coverage mean=2.74% peak_tile=6.07% (alpha) < 5.0% min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/lw_trail_exhaust_rockets/lw_trail_exhaust_rockets_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "cb1b9018ed80df1afb66304249f9d3a2a922b3ae0cebe342831c2b74c5dc3266",
-      "reason": "low coverage mean=0.96% peak_tile=1.86% (alpha) < 5.0% min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "50d786ce54397a6c0874489b35d4265c4ebffdc7bb2426c198e634cebce13155",
-      "reason": "low coverage mean=1.06% peak_tile=2.02% (alpha) < 5.0% min"
-    },
-    {
       "id": "godot/fx/atlases/weapons/lw_trail_wake_star/lw_trail_wake_star_color.png",
       "kind": "png",
       "issue": 3563,
       "sha256": "def664408aaad3cb9798b0e92e4028239d59fe22346c285fac3f97659c469640",
       "reason": "low coverage mean=1.99% peak_tile=3.62% (alpha) < 5.0% min"
-    },
-    {
-      "id": "godot/fx/atlases/weapons/muzzle/muzzle_color.png",
-      "kind": "png",
-      "issue": 3563,
-      "sha256": "a0bb20fc9572ce8fe158b573e46bc74559582ac910872029ae003683829495e1",
-      "reason": "low coverage mean=0.92% peak_tile=1.98% (alpha) < 5.0% min"
     }
   ]
 }

@@ -1,6 +1,6 @@
 extends RefCounted
-# The star system behind the 3D sector map (G3, R51): the Hollow Sun at the centre (a dead black star ringed in slow fire,
-# a battlefield debris ring round it), the sky and its parallax layers, and the place each stop sits in
+# The star system behind the 3D sector map (G3, R51): the Hollow Sun at the centre (a dead black star ringed in slow fire),
+# the sky and its parallax layers, and the place each stop sits in
 # (planets with atmospheres and moons, stations, asteroid fields, nebula pockets, wreck fields). Presentation only:
 # its randomness is the map's own generator, never the rules' PRNG.
 #
@@ -9,6 +9,8 @@ extends RefCounted
 const SH := preload("res://ui/campaign/map3d_shaders.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const World := preload("res://world/world.gd")
+const WR := preload("res://world/world_rocks.gd")
+const LIVING := preload("res://world/world_living.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 
@@ -204,30 +206,54 @@ func route_ribbon(curve: Curve3D, w: float, trim_a: float, trim_b: float) -> Arr
 		for k in [0, 1, 2, 1, 3, 2]:
 			st.set_uv(uvs[k]); st.set_normal(Vector3.UP); st.add_vertex(vertices[k])
 	return st.commit()
-# A small faceted rock (a lumpy low sphere with flat faces).
+# A small craggy faceted fallback rock (cleavage planes + ridged faces) when authored rock GLBs are unavailable.
 func rock_mesh(seed_v: int) -> ArrayMesh:
 	var r2 = RandomNumberGenerator.new(); r2.seed = seed_v
-	var arr = SphereMesh.new(); arr.radius = 1.0; arr.height = 2.0; arr.radial_segments = 9; arr.rings = 6
+	var arr = SphereMesh.new(); arr.radius = 1.0; arr.height = 2.0; arr.radial_segments = 11; arr.rings = 7
 	var a = arr.get_mesh_arrays(); var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]; var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
-	var el = Vector3(r2.randf_range(0.8, 1.35), r2.randf_range(0.55, 0.9), r2.randf_range(0.75, 1.15))
-	var bumps = []
-	for i in 6: bumps.append([Vector3(r2.randf_range(-1, 1), r2.randf_range(-1, 1), r2.randf_range(-1, 1)).normalized(), r2.randf_range(-0.3, 0.22)])
-	var cache = {}
+	var el = Vector3(r2.randf_range(0.75, 1.38), r2.randf_range(0.52, 0.88), r2.randf_range(0.70, 1.22))
+	var planes: Array = []
+	for i in 7:
+		planes.append([Vector3(r2.randfn(), r2.randfn(), r2.randfn()).normalized(), r2.randf_range(0.58, 0.86)])
+	var ridges: Array = []
+	for i in 5:
+		ridges.append([Vector3(r2.randfn(), r2.randfn(), r2.randfn()).normalized(), r2.randf_range(0.12, 0.26)])
+	var cache := {}
 	for i in v.size():
 		var key = (v[i] * 1000.0).round()
 		if not cache.has(key):
-			var dir = v[i].normalized() if v[i].length() > 0.0001 else Vector3.UP
-			var k = 1.0
-			for bm in bumps: k += bm[1] * pow(max(0.0, dir.dot(bm[0])), 3.0)
+			var dir: Vector3 = v[i].normalized() if v[i].length() > 0.0001 else Vector3.UP
+			var k := 1.0
+			for pl in planes:
+				var d: float = dir.dot(pl[0])
+				if d > float(pl[1]):
+					k = minf(k, float(pl[1]) / maxf(d, 0.001))
+			for rg in ridges:
+				var rd: float = absf(dir.dot(rg[0]))
+				k += float(rg[1]) * maxf(0.0, 1.0 - rd * 2.4)
+			k = clampf(k, 0.42, 1.28)
 			cache[key] = dir * k * el
 		v[i] = cache[key]
 	var st = SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in idx: st.add_vertex(v[i])
-	st.generate_normals()
+	for t in range(0, idx.size(), 3):
+		var p0: Vector3 = v[idx[t]]; var p1: Vector3 = v[idx[t + 1]]; var p2: Vector3 = v[idx[t + 2]]
+		var fn: Vector3 = (p2 - p0).cross(p1 - p0)
+		var nrm: Vector3 = fn.normalized() if fn.length_squared() > 1e-10 else Vector3.UP
+		for p in [p0, p1, p2]:
+			var rad := clampf(p.length() / maxf(el.length() * 0.65, 0.1), 0.25, 1.0)
+			st.set_color(Color(clampf(0.35 + rad * 0.65, 0.0, 1.0), 0.0, clampf((rad - 0.5) * 2.0, 0.0, 1.0), 0.5))
+			st.set_normal(nrm)
+			st.add_vertex(p)
 	return st.commit()
 func rocks_lib() -> Array:
 	if _rock_meshes.is_empty():
-		for i in 4: _rock_meshes.append(rock_mesh(1000 + i * 77))
+		var names := ["scan_01_lo", "scan_03_lo", "frag_01_lo", "shard_01_lo"]
+		for i in names.size():
+			var loaded: Mesh = WR.mesh(names[i])
+			if loaded != null and not WR.fallbacks.has(names[i]) and loaded.get_surface_count() > 0:
+				_rock_meshes.append(loaded)
+			else:
+				_rock_meshes.append(rock_mesh(1000 + i * 77))
 	return _rock_meshes
 # Scattered instances: items = [[transform, smoulder], ...]
 func scatter(parent: Node3D, mesh: Mesh, m: Material, items: Array) -> MultiMeshInstance3D:
@@ -267,9 +293,10 @@ func backdrop(parent: Node3D, fac: String, px_scale: float) -> void:
 
 # ---------------------------------------------------------------- the Hollow Sun
 # A black hole ringed by the accretion disc of the dead star (lore round 4), the same look as G4's dead-star board:
-# a shadow with a thin bright photon ring, a tilted disc whose far side the lens bends over and under the shadow, its
-# glow the only warm light in the system, and a battlefield debris ring round it.
-# Returns {"root", "debris"} (the debris turns in map3d's _process).
+# a shadow with a thin bright photon ring, a tilted disc whose far side the lens bends over and under the shadow, and its
+# glow as the warm light in the system. Issue 3614: no asteroid-belt debris ring around the star; "debris" is kept as an
+# empty Node3D anchor for API compatibility.
+# Returns {"root", "debris", "light", "body"}.
 const DISC_TILT := -40.0     # degrees about x: the disc's near side rises toward the camera, close to edge-on, so the lens arcs read
 func sun_core_radius(core_r: float) -> float:
 	# Ryan's 2x pick (Dec 4 2026) is the battle sky only; the campaign map keeps its own scale so the route icons stay clear.
@@ -328,42 +355,8 @@ func hollow_sun(parent: Node3D, core_r: float = 5.0, opts: Dictionary = {}) -> D
 	l.light_color = approach["sun_color"]
 	l.shadow_enabled = not low_q; l.shadow_blur = 2.0; l.shadow_bias = 0.08; l.shadow_normal_bias = 1.5   # High: soft shadows from the disc's light
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE; root.add_child(l)
-	# the battlefield debris ring: rock, torn hull plates and girders, some still smouldering
-	var deb = Node3D.new(); deb.name = "debris"; deb.rotation = Vector3(deg_to_rad(-4.0), 0, deg_to_rad(3.0)); root.add_child(deb)
-	var r0 = core_r * float(approach["ring_inner"]); var r1 = core_r * float(approach["ring_outer"])
-	var nk = [520, 420, 160] if q > 0.5 else [140, 110, 40]
-	for i in nk.size(): nk[i] = int(nk[i] * float(approach["debris"]))
-	var lib = rocks_lib()
-	for k in lib.size():
-		var items = []
-		for i in nk[0] / lib.size():
-			var a = rng.randf() * TAU; var r = lerp(r0, r1, pow(rng.randf(), 0.8)) + sin(a * 5.0) * 0.6
-			var p = Vector3(cos(a) * r, rng.randfn() * 0.35, -sin(a) * r)
-			items.append([Transform3D(rand_basis(rng.randf_range(0.05, 0.32) * (2.2 if rng.randf() < 0.04 else 1.0)), p), 1.0 if rng.randf() < 0.12 else 0.0])
-		scatter(deb, lib[k], mat("ROCK", {"tint": Color(0.16, 0.14, 0.13), "metal": 0.05, "ember": approach["ember"]}), items)
-	var plate = BoxMesh.new(); plate.size = Vector3(1.0, 0.06, 0.6)
-	var items2 = []
-	for i in nk[1]:
-		var a = rng.randf() * TAU; var r = lerp(r0, r1, rng.randf())
-		items2.append([Transform3D(rand_basis(rng.randf_range(0.2, 0.75)), Vector3(cos(a) * r, rng.randfn() * 0.3, -sin(a) * r)), 1.0 if rng.randf() < 0.18 else 0.0])
-	scatter(deb, plate, mat("ROCK", {"tint": Color(0.3, 0.29, 0.28), "metal": 0.7, "ember": approach["ember"]}), items2)
-	var girder = BoxMesh.new(); girder.size = Vector3(1.6, 0.07, 0.07)
-	var items3 = []
-	for i in nk[2]:
-		var a = rng.randf() * TAU; var r = lerp(r0, r1, rng.randf())
-		items3.append([Transform3D(rand_basis(rng.randf_range(0.4, 1.0)), Vector3(cos(a) * r, rng.randfn() * 0.3, -sin(a) * r)), 0.0])
-	scatter(deb, girder, mat("ROCK", {"tint": Color(0.36, 0.34, 0.32), "metal": 0.8, "ember": 0.0}), items3)
-	# embers caught in the ring
-	if q > 0.5:
-		for i in 14:
-			var a = rng.randf() * TAU; var r = lerp(r0, r1, rng.randf())
-			glow(deb, Color(1.0, 0.45, 0.15, 1.0), rng.randf_range(0.5, 1.1), Vector3(cos(a) * r, rng.randfn() * 0.2, -sin(a) * r), 2.0, float(approach["ember"]))
-	if float(approach["infall"]) > 0.0:
-		var dust: Array = []
-		for i in (320 if q > 0.5 else 100):
-			var a = rng.randf() * TAU; var r = rng.randf_range(r0, r1)
-			dust.append([Transform3D(rand_basis(rng.randf_range(0.03, 0.12)), Vector3(cos(a) * r, rng.randfn() * 1.2, sin(a) * r)), rng.randf()])
-		scatter(deb, plate, mat("INFALL", {"gain": approach["ember"], "centre": sun_pos}), dust)
+	# Issue 3614: keep an empty Node3D anchor so callers keep the same dictionary contract with zero asteroid-belt meshes around the Hollow Sun.
+	var deb := Node3D.new(); deb.name = "debris"; root.add_child(deb)
 	return {"root": root, "debris": deb, "light": l, "body": body}
 
 # ---------------------------------------------------------------- orbits
@@ -425,7 +418,7 @@ func clouds(parent: Node3D, a: Color, b: Color, n: int, spread: float, at: Vecto
 	return w
 # rocks spread along the sun orbit through a stop (an asteroid field), plus a few big ones at the stop itself
 func belt(parent: Node3D, theta: float, r: float, node_pos: Vector3, kind: int) -> void:
-	var tints = [Color(0.3, 0.27, 0.24), Color(0.34, 0.31, 0.3), Color(0.5, 0.56, 0.62)]
+	var tints = [Color(0.24, 0.20, 0.17), Color(0.18, 0.19, 0.21), Color(0.24, 0.27, 0.31)]
 	var lib = rocks_lib(); var n = 70 if q > 0.5 else 26
 	for k in 2:
 		var items = []
@@ -436,12 +429,34 @@ func belt(parent: Node3D, theta: float, r: float, node_pos: Vector3, kind: int) 
 		for i in 3:
 			items.append([Transform3D(rand_basis(rng.randf_range(0.5, 0.95)), Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(0.6, 1.8), rng.randf_range(-1.2, 1.2))), 0.0])
 		scatter(parent, lib[(k + kind) % lib.size()], mat("ROCK", {"tint": tints[kind % 3], "metal": 0.1 if kind != 1 else 0.5}), items)
-func wreck_scraps(parent: Node3D, n: int, spread: float) -> void:
-	var plate = BoxMesh.new(); plate.size = Vector3(1.0, 0.06, 0.5)
-	var items = []
+func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.20, 0.19, 0.19), kit_override = null) -> void:
+	if n <= 0:
+		return
+	var pieces: Array = kit_override if kit_override is Array else LIVING.wreck_pieces_strict()
+	var usable: Array = []
+	for p in pieces:
+		if p is Mesh and not (p is PrimitiveMesh) and (p as Mesh).get_surface_count() > 0:
+			usable.append(p)
+	if usable.is_empty():
+		return
+	var mat_plate := mat("ROCK", {"tint": tint, "metal": 0.72, "ember": 0.0})
+	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": 0.78, "ember": 0.0})
+	# Use distinct Blender hull plates, broken frames, truss girders and torn hull sections (never asteroid rocks).
+	var batch_count := mini(4, usable.size())
+	var buckets: Array = []
+	for b in batch_count:
+		buckets.append([])
 	for i in n:
-		items.append([Transform3D(rand_basis(rng.randf_range(0.15, 0.55)), Vector3(rng.randfn() * spread, rng.randf_range(0.3, 2.2), rng.randfn() * spread * 0.7)), 1.0 if rng.randf() < 0.3 else 0.0])
-	scatter(parent, plate, mat("ROCK", {"tint": Color(0.28, 0.27, 0.26), "metal": 0.7, "ember": 1.0}), items)
+		var ang := rng.randf() * TAU
+		var dist := lerpf(spread * 0.35, spread * 1.15, pow(rng.randf(), 0.75))
+		var pos := Vector3(cos(ang) * dist, rng.randf_range(-0.65, 1.35), sin(ang) * dist * 0.78)
+		var sc := lerpf(0.20, 0.56, pow(rng.randf(), 1.4))
+		var basis := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
+		var aspect := Vector3(rng.randf_range(0.85, 1.35), rng.randf_range(0.70, 1.15), rng.randf_range(0.75, 1.25))
+		buckets[i % batch_count].append([Transform3D(basis.scaled(aspect * sc), pos), 1.0 if rng.randf() < 0.14 else 0.0])
+	for b in batch_count:
+		if not (buckets[b] as Array).is_empty():
+			scatter(parent, usable[b], mat_plate if b % 2 == 0 else mat_frame, buckets[b])
 # the threat marker over a fight: a holographic diamond in the danger band's colour (set by map3d after the danger
 # estimate), the enemy faction's light at its centre
 func threat(parent: Node3D, at: Vector3, size: float, fac: String, elite: bool) -> MeshInstance3D:

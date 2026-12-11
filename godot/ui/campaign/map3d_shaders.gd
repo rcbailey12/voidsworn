@@ -282,12 +282,12 @@ void fragment() {
 }
 """
 
-# Lit rocks and hull scraps for belts, wreck fields and the debris ring. INSTANCE_CUSTOM.r > 0.5 makes a scrap smoulder.
+# Lit rocks and hull scraps for belts and wreck fields. INSTANCE_CUSTOM.r > 0.5 makes a scrap smoulder.
 const ROCK := """
 shader_type spatial;
 render_mode shadows_disabled;
 """ + NOISE + """
-uniform vec3 tint : source_color = vec3(0.2, 0.19, 0.18);
+uniform vec3 tint : source_color = vec3(0.18, 0.17, 0.16);
 uniform float metal = 0.1;
 uniform float ember = 0.0;
 varying vec3 lp;
@@ -295,11 +295,15 @@ varying float smoulder;
 void vertex() { lp = VERTEX; smoulder = INSTANCE_CUSTOM.r; }
 void fragment() {
 	float n = mfbm(lp * 3.0, 4);
-	ALBEDO = tint * (0.6 + 0.8 * n);
-	ROUGHNESS = 0.85 - metal * 0.4;
-	METALLIC = metal;
-	float e = smoulder * ember * smoothstep(0.55, 0.7, n) * (0.7 + 0.3 * sin(TIME * 1.3 + lp.x * 5.0));
-	EMISSION = vec3(1.0, 0.36, 0.08) * e * 2.0;
+	float g = mfbm(lp * 9.5 + 2.7, 3);
+	ALBEDO = tint * (0.48 + 0.72 * n) * (0.82 + 0.36 * g);
+	ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, 0.34, 0.96);
+	METALLIC = metal * (0.65 + 0.35 * g);
+	SPECULAR = mix(0.14, 0.36, metal);
+	AO = mix(0.32, 0.78, n);
+	AO_LIGHT_AFFECT = 0.0;
+	float e = smoulder * ember * smoothstep(0.58, 0.76, n) * (0.72 + 0.28 * sin(TIME * 1.1 + lp.x * 5.0));
+	EMISSION = vec3(0.95, 0.30, 0.06) * e * 1.1;
 }
 """
 
@@ -641,6 +645,7 @@ vec3 bump_normal(vec3 n, vec3 pos, float h, float k) {
 # windows. Lit by the Hollow Sun (PBR).
 const HULL := """
 shader_type spatial;
+render_mode cull_back;
 """ + NOISE + BUMP + """
 uniform vec3 base : source_color = vec3(0.45, 0.47, 0.5);
 uniform vec3 accent : source_color = vec3(0.3, 0.45, 0.7);
@@ -689,17 +694,57 @@ void fragment() {
 }
 """
 
-# Neutral map wrecks reuse the plated hull shader, clipped into two solid-ended halves.
+# Broken map wrecks reuse the plated hull shader (and sample real ship albedo textures when present),
+# clipped along an asymmetric jagged oblique fracture plane in the hull's own normalized space so each
+# torn section can drift, roll, pitch and yaw independently without looking evenly sliced in half.
 static func dead_hull(split: bool) -> String:
-	if not split: return HULL
-	return HULL.replace("void fragment() {", """
+	var code := HULL.replace("\r\n", "\n")
+	if not split:
+		return code
+	code = code.replace("render_mode cull_back;", "render_mode cull_disabled;")
+	code = code.replace("void fragment() {", """
+uniform sampler2D hull_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform float has_tex = 0.0;
 uniform float cut_side = 1.0;
-uniform vec3 cut_origin = vec3(0.0);
-uniform vec3 cut_normal = vec3(1.0, 0.0, 0.0);
+uniform mat4 hull_inv = mat4(1.0);
+uniform float cut_offset = 0.0;
+uniform vec3 cut_dir = vec3(1.0, 0.0, 0.0);
+uniform float cut_jag = 0.14;
+uniform float cut_seed = 0.0;
 void fragment() {
 	vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	if (dot(world - cut_origin, cut_normal) * cut_side < 0.0) discard;
+	vec3 hp = (hull_inv * vec4(world, 1.0)).xyz;
+	float jag = (mfbm(hp * 7.5 + vec3(cut_seed, cut_seed * 0.7, -cut_seed * 0.4), 3) - 0.5) * cut_jag;
+	jag += (mn3(hp * 19.0 + vec3(cut_seed * 2.1, -cut_seed, cut_seed * 1.3)) - 0.5) * cut_jag * 0.45;
+	float d_cut = (dot(hp, normalize(cut_dir)) - cut_offset + jag) * cut_side;
+	if (d_cut < 0.0) discard;
 """)
+	code = code.replace("	NORMAL = bump_normal(NORMAL, VERTEX, ht, 0.35);",
+		"	NORMAL = bump_normal(NORMAL, VERTEX, ht, has_tex > 0.5 ? 0.12 : 0.35);")
+	code = code.replace("	ALBEDO = col;\n	METALLIC = metal * (0.5 + 0.5 * h1);", """	vec3 hull_col = col;
+	if (has_tex > 0.5) {
+		vec3 tex_c = texture(hull_albedo, UV).rgb;
+		hull_col = mix(tex_c * 0.46, base * 0.40, 0.22) * (0.72 + 0.42 * grime);
+	}
+	float edge_char = 1.0 - smoothstep(0.0, 0.11, d_cut);
+	hull_col *= mix(1.0, 0.22, edge_char);
+	ALBEDO = hull_col;
+	METALLIC = metal * (0.45 + 0.45 * h1) * (1.0 - edge_char * 0.75);
+	SPECULAR = 0.24;""")
+	code = code.replace("	ROUGHNESS = clamp(0.42 + 0.3 * grime + 0.28 * (wear - 0.5) * 2.0 * 0.5 + seam * 0.2 + h2 * 0.12, 0.25, 0.95);",
+		"	ROUGHNESS = clamp(mix(0.56 + 0.26 * grime + 0.22 * (wear - 0.5) + seam * 0.18 + h2 * 0.10, 0.96, edge_char), 0.38, 0.98);")
+	var old_emit := ("""	// a warm rim from the Hollow Sun's disc, so the silhouette reads at full-map distance
+	float fr = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.5);
+	EMISSION = (win_col * wmask * 1.6 + accent * glow * (1.0 - seam) * 0.6 + vec3(1.0, 0.62, 0.34) * fr * 0.22) * gain;""").replace("\r\n", "\n")
+	code = code.replace(old_emit, """	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+		ALBEDO *= 0.24;
+		METALLIC = 0.08;
+		ROUGHNESS = 0.96;
+	}
+	float fr = pow(max(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 0.0), 3.5);
+	EMISSION = vec3(0.85, 0.52, 0.28) * fr * 0.08 * gain;""")
+	return code.replace("\r\n", "\n")
 
 # Issue 3114 Run 2/3: unshaded Hollow-Sun-grounded surface for the contested world landmark.
 # Patches PLANET to give a crisp sunlit crescent facing sun_pos, warm twilight terminator scatter,
@@ -795,10 +840,20 @@ void vertex() {
 	return code
 
 static func hollow_rock() -> String:
-	return ROCK_HI.replace("void fragment() {", """
+	var code := ROCK_HI.replace("render_mode cull_back;", "render_mode cull_disabled;")
+	code = code.replace("void fragment() {", """
 void fragment() {
-	if (length(lp.xz) < 0.34 + 0.045 * sin(lp.y * 16.0)) discard;
+	float bore_jag = (mfbm(lp * 6.5 + vec3(1.7, -2.3, 0.9), 3) - 0.5) * 0.075;
+	if (length(lp.xz) < 0.25 + bore_jag) discard;
 """)
+	code = code.replace("	EMISSION = vec3(0.0);", """	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+		ALBEDO *= 0.26;
+		ROUGHNESS = 0.96;
+		METALLIC = 0.02;
+	}
+	EMISSION = vec3(0.0);""")
+	return code
 
 # Solar arrays: dark blue cells in a silver grid, a glossy sheen.
 const SOLAR := """
@@ -833,34 +888,53 @@ void fragment() {
 }
 """
 
-# Asteroid rock at full finish: strata and dust from 3D noise, fine grit and pitting in the lighting (bump), darker in
-# the craters the mesh carries (COLOR.r is the crater depth), a faint rim from the sun. kind 0 stone, 1 iron, 2 ice.
+# Asteroid rock at full finish: angular mineral ridges, hairline cracks and pitted rock bump over scanned/faceted
+# asteroid geometry (COLOR.r = cavity AO, COLOR.b = ridge convexity, COLOR.a = mineral patch). Dark space contrast lit by
+# the Hollow Sun without flat clay rim wash. kind 0 carbonaceous-silicate stone, 1 nickel-iron, 2 dusty frost.
 const ROCK_HI := """
 shader_type spatial;
+render_mode cull_back;
 """ + NOISE + BUMP + """
-uniform vec3 tint : source_color = vec3(0.3, 0.27, 0.24);
+uniform vec3 tint : source_color = vec3(0.24, 0.20, 0.17);
 uniform float kind = 0.0;
 uniform float q = 1.0;
 varying vec3 lp;
-varying float crater;
-void vertex() { lp = VERTEX; crater = COLOR.r; }
+varying vec4 vc;
+void vertex() { lp = VERTEX; vc = COLOR; }
 void fragment() {
 	int o = q > 0.5 ? 5 : 3;
-	float strata = 0.5 + 0.5 * sin(lp.y * 9.0 + mfbm(lp * 2.0, 3) * 6.0);
-	float dust = mfbm(lp * 3.5 + 2.0, o);
-	float grit = mfbm(lp * 6.5, o);
-	vec3 col = tint * (0.7 + 0.35 * dust) * (0.88 + 0.18 * strata);
-	col *= 1.0 - crater * 0.45;
-	if (kind > 1.5) col = mix(col, vec3(0.75, 0.82, 0.9), smoothstep(0.45, 0.7, dust) * 0.6);
-	if (kind > 0.5 && kind < 1.5) col = mix(col, vec3(0.42, 0.3, 0.22), smoothstep(0.55, 0.8, grit) * 0.5);
-	float ht = grit * 0.35 + dust * 0.4 + smoothstep(0.6, 0.72, mfbm(lp * 4.0 + 5.0, 3)) * -0.2;
-	NORMAL = bump_normal(NORMAL, VERTEX, ht, q > 0.5 ? 0.45 : 0.25);
+	bool is_ice = kind > 1.5;
+	bool is_iron = kind > 0.5 && kind < 1.5;
+	float cav = clamp(vc.r, 0.0, 1.0);
+	float facet = clamp(vc.b, 0.0, 1.0);
+	float patchv = clamp(vc.a, 0.0, 1.0);
+	float dust = mfbm(lp * 3.4 + 2.1, o);
+	float grit = mfbm(lp * 7.2 + 0.7, o);
+	float ridge_n = 1.0 - abs(mfbm(lp * 5.2 + 1.3, o) * 2.0 - 1.0);
+	float crack = smoothstep(0.92, 0.985, 1.0 - abs(mfbm(lp * 9.5 + 3.7, 3) * 2.0 - 1.0));
+	float fresh_edge = clamp(facet * 0.82 + smoothstep(0.62, 0.84, ridge_n) * 0.28, 0.0, 1.0);
+	vec3 col = tint * mix(0.76, 1.22, patchv) * (0.64 + 0.52 * dust) * (0.86 + 0.24 * grit);
+	col *= mix(0.42, 1.0, cav);
+	if (is_ice) {
+		float frost = clamp(smoothstep(0.18, 0.72, fresh_edge) * (0.62 + 0.38 * dust), 0.0, 1.0);
+		col = mix(col * 0.78, vec3(0.42, 0.48, 0.56) * (0.75 + 0.35 * grit), frost * 0.72);
+	} else if (is_iron) {
+		float glint_m = clamp(smoothstep(0.56, 0.92, fresh_edge) + smoothstep(0.70, 0.86, grit) * 0.20, 0.0, 1.0);
+		col = mix(col * 0.85, vec3(0.36, 0.34, 0.32) * (0.82 + 0.30 * grit), glint_m * 0.75);
+	} else {
+		col = mix(col, tint * 1.48 * (0.85 + 0.25 * grit), smoothstep(0.42, 0.94, fresh_edge) * 0.55);
+	}
+	col *= 1.0 - crack * 0.46;
+	float ht = ridge_n * 0.42 + grit * 0.32 + dust * 0.24 - crack * 0.28;
+	NORMAL = bump_normal(NORMAL, VERTEX, ht, q > 0.5 ? 0.62 : 0.36);
 	ALBEDO = col;
-	METALLIC = kind > 0.5 && kind < 1.5 ? 0.55 : 0.05;
-	ROUGHNESS = kind > 1.5 ? 0.45 : 0.9;
-	float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	RIM = 0.4; RIM_TINT = 0.6;
-	EMISSION = vec3(1.0, 0.55, 0.3) * pow(f, 5.0) * 0.08;
+	float iron_k = clamp(smoothstep(0.58, 0.92, fresh_edge), 0.0, 1.0);
+	METALLIC = is_iron ? mix(0.14, 0.76, iron_k) : 0.04;
+	ROUGHNESS = is_ice ? mix(0.84, 0.52, smoothstep(0.35, 0.85, fresh_edge)) : (is_iron ? mix(0.86, 0.38, iron_k) : clamp(0.92 - fresh_edge * 0.08, 0.80, 0.96));
+	SPECULAR = is_ice ? 0.38 : (is_iron ? 0.34 : 0.14);
+	AO = mix(0.24, 0.74, cav);
+	AO_LIGHT_AFFECT = 0.0;
+	EMISSION = vec3(0.0);
 }
 """
 
