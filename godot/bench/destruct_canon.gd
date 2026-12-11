@@ -11,6 +11,7 @@ extends RefCounted
 ##   inside_lip      the cut lips (PART_LIP), the only part the shared-edge owner rule (issue 3080) can move
 ##   skin            the overlay skin
 ##   death<p>_<s>    death piece p, surface s
+##   death<p>_cap    death piece p, separately uploaded cap
 ## Two runs match where every category has the same cells, counts and hashes.
 
 const BREACH := preload("res://fx/fx_breach.gd")
@@ -141,8 +142,8 @@ static func ents(fx, s) -> Array:
 	return BREACH.cap_holes(out)
 
 
-# The wound rebuild as the battle runs it: on a worker task (so the stand-in's slices may take the free lanes), waited for.
-static func rebuild(s, ents_in: Array, cache := {}) -> Dictionary:
+# Worker-only measurements and cache checks leave the scene untouched.
+static func worker_rebuild(s, ents_in: Array, cache := {}) -> Dictionary:
 	if s._orig.is_empty():
 		s._orig = BREACH.gather(s)
 	var h = s.hull
@@ -159,19 +160,57 @@ static func rebuild(s, ents_in: Array, cache := {}) -> Dictionary:
 	return work.out
 
 
+# Run the ship's actual damage request and apply. Wait before flush so a dense hull may exceed the drain deadline.
+static func rebuild(tree: SceneTree, fx, s, marks: Array) -> Dictionary:
+	if s.has_meta("cut_job"):
+		s.remove_meta("cut_job")   # no speculative refresh of the previous, already joined cut
+	s._ents = [marks, [], []]
+	s._dmg_request(fx)
+	if s._dmg_task < 0:
+		return {}
+	while not WorkerThreadPool.is_task_completed(s._dmg_task):
+		await tree.process_frame
+	s.flush_damage(fx)
+	return s._dmg_job.get("out", {})
+
+
+# The cut must read the applied arrays, not a second copy gathered from the pristine mesh.
+static func matches_damage(s, inputs: Dictionary) -> bool:
+	if not s.cut_matches_damage(inputs) or not s._dmg_job.has("out"):
+		return false
+	var wounds: Array = s._dmg_job.get("ents", []).filter(func(e): return e.has_cut())
+	if s.faction == "voidsworn" and inputs.get("open_wounds", []) != wounds:
+		return false
+	if inputs.has("labels") and inputs["labels"].get("wounds", []) != wounds:
+		return false
+	var rebuilt := false
+	for arr in s._dmg_job["out"]["surfs"]:
+		if arr == null:
+			continue
+		rebuilt = true
+		if not inputs["surfs"].any(func(sd): return is_same(arr, sd["arrays"])):
+			return false
+	return rebuilt or wounds.is_empty()
+
+
 # The death cut's pieces (the precompute on its worker, then finish); [] when the ship has no cut. Await it.
 static func death_pieces(tree: SceneTree, fx, s) -> Array:
-	for k in ["cut_task", "cut_job"]:
-		if s.has_meta(k):
-			s.remove_meta(k)
+	var was_dead: bool = s.dead
+	if not s.hull.destruct_v2.is_empty():
+		DEATH._freeze_label_frames(s, s.root.global_transform.affine_inverse())
+		s.dead = true   # labelled hulls only cut the final snapshot
 	DEATH.precompute(fx, s)
-	if not s.has_meta("cut_task"):
+	s.dead = was_dead
+	if not s.has_meta("cut_job"):
 		return []
-	var tid: int = s.get_meta("cut_task")
-	while not WorkerThreadPool.is_task_completed(tid):
-		await tree.process_frame
 	var job: Dictionary = s.get_meta("cut_job")
+	var matched := matches_damage(s, job)
+	while s.has_meta("cut_task") and not WorkerThreadPool.is_task_completed(s.get_meta("cut_task")):
+		await tree.process_frame
 	DEATH.finish_precompute(fx, s)
+	if not matched:
+		printerr("CANON death cut missed the applied wound inputs")
+		return []
 	return job.get("out", [])
 
 
@@ -200,6 +239,8 @@ static func death_canon(pieces: Array, L: float) -> Dictionary:
 		var surfs: Array = pieces[p].get("surfs", [])
 		for j in surfs.size():
 			_add(cats, "death%d_%d" % [p, j], surfs[j]["arrays"], cell, false, -1)
+		if pieces[p].has("cap"):
+			_add(cats, "death%d_cap" % p, pieces[p]["cap"], cell, false, -1)
 	return _seal(cats)
 
 

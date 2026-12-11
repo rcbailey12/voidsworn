@@ -14,6 +14,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")
 
 var world: Node3D
+var failed := false
 
 
 func _init() -> void:
@@ -40,6 +41,10 @@ func _run() -> void:
 			if not await _measure_real(gen, code):
 				quit(1)
 				return
+	if failed:
+		printerr("PROXY FAILED")
+		quit(1)
+		return
 	print("PROXY PASS")
 	quit()
 
@@ -123,30 +128,36 @@ func _measure(fx, s, label: String) -> void:
 		s._orig = []
 		var cache := {}
 		var t0 := Time.get_ticks_usec()
-		var res: Dictionary = CANON.rebuild(s, ents, cache)
+		var res: Dictionary = CANON.worker_rebuild(s, ents, cache)
 		var first := (Time.get_ticks_usec() - t0) / 1000.0
 		t0 = Time.get_ticks_usec()
-		res = CANON.rebuild(s, ents, cache)
+		res = CANON.worker_rebuild(s, ents, cache)
 		var again := (Time.get_ticks_usec() - t0) / 1000.0
 		canon[mode] = CANON.wound_canon(res, s.hull.L)
 		print("PROXY %s wound proxy=%s first=%.0f ms (grids and stand-in included) again=%.0f ms phases=%s tris_after=%d %s split=%s" % [
 			label, mode, first, again, str(res.get("phases", [])), _tris(res), _sig(res), str(res.get("surface_ms", {}))])
 	var d := CANON.diff(canon["off"], canon["on"])
+	failed = failed or not d.is_empty() or canon["off"].is_empty()
 	print("PROXY %s wound geometry %s" % [label, "MATCH (every triangle, normal, lip and cap)" if d.is_empty() else "DIFFERS " + str(d)])
 	PROXY.enabled_override = -1
 	if _env("PROBE_DEATH", "1") == "1":
-		await _measure_death(fx, s, label)
+		await _measure_death(fx, s, label, ents)
 
 
-func _measure_death(fx, s, label: String) -> void:
+func _measure_death(fx, s, label: String, ents: Array) -> void:
 	var canon := {}
 	for mode in ["off", "on"]:
 		PROXY.enabled_override = 1 if mode == "on" else 0
 		PROXY.serial = _env("PROBE_SERIAL", "0") == "1"
-		PROXY.clear_session()
+		s._dmg_surface_cache = {}
+		var applied := await CANON.rebuild(self, fx, s, ents)
+		if applied.is_empty():
+			failed = true
+			continue
 		var t0 := Time.get_ticks_usec()
 		var parts: Array = await CANON.death_pieces(self, fx, s)
 		if parts.is_empty():
+			failed = true
 			print("PROXY %s death proxy=%s no cut" % [label, mode])
 			continue
 		var sig: Array = []
@@ -159,6 +170,7 @@ func _measure_death(fx, s, label: String) -> void:
 		print("PROXY %s death proxy=%s wall=%.0f ms pieces=%d piece_tris=%s" % [label, mode, (Time.get_ticks_usec() - t0) / 1000.0, parts.size(), str(sig)])
 	if canon.size() == 2:
 		var d := CANON.diff(canon["off"], canon["on"])
+		failed = failed or not d.is_empty()
 		print("PROXY %s death geometry %s" % [label, "MATCH (every piece triangle)" if d.is_empty() else "DIFFERS " + str(d)])
 	PROXY.enabled_override = -1
 

@@ -41,6 +41,10 @@ func _run() -> void:
 				quit(1)
 				return
 			out[code] = await _one(made)
+	if out.values().has({}):
+		printerr("CANON missing wound or death geometry")
+		quit(1)
+		return
 	var f := FileAccess.open(out_path, FileAccess.WRITE)
 	if f == null:
 		printerr("CANON cannot write ", out_path)
@@ -59,13 +63,15 @@ func _one(made: Array) -> Dictionary:
 	var L: float = s.hull.L
 	var ents: Array = CANON.ents(fx, s)
 	var t0 := Time.get_ticks_usec()
-	var res: Dictionary = CANON.rebuild(s, ents)
+	var res: Dictionary = await CANON.rebuild(self, fx, s, ents)
 	var wound_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	var t1 := Time.get_ticks_usec()
 	var wound: Dictionary = CANON.wound_canon(res, L)
 	var canon_ms := (Time.get_ticks_usec() - t1) / 1000.0
 	t0 = Time.get_ticks_usec()
 	var pieces: Array = await CANON.death_pieces(self, fx, s)
+	if wound.is_empty() or pieces.is_empty():
+		return {}
 	var death_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	var death: Dictionary = CANON.death_canon(pieces, L)
 	var env := OS.get_environment("VS_DESTRUCT_PROXY")

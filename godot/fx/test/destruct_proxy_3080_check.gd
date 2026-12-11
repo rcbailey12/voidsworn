@@ -17,6 +17,99 @@ var world: Node3D
 var fails := 0
 
 
+# Cancel after the real final mesh is built, immediately before the guarded handoff.
+class LateRebuild extends BREACH.RebuildWork:
+	var saw_mesh := false
+
+	func publish(result: Dictionary) -> void:
+		saw_mesh = not result.get("meshes", {}).is_empty()
+		cancel.stop()
+		super.publish(result)
+
+
+class LateAbort extends DEATH.CutAbort:
+	var saw_mesh := false
+
+	func publish_base(work: DEATH.CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
+		saw_mesh = not pieces.is_empty() and meshes.size() == pieces.size()
+		cancel()
+		return super.publish_base(work, pieces, meshes)
+
+
+func _late_cancel(damage: Dictionary, cut: Dictionary) -> void:
+	# Run on main so the headless renderer can construct meshes.
+	var rebuild := LateRebuild.new()
+	BREACH.rebuild(rebuild, damage.merged({"mesh_on_worker": true}, true))
+	_ok(rebuild.saw_mesh and rebuild.out.is_empty(), "late cancellation discards the completed wound meshes")
+	var work := DEATH.CutWork.new()
+	work.inputs = cut
+	work.build_live_meshes = true
+	var abort := LateAbort.new()
+	DEATH._run_cut(work, abort, false)
+	_ok(abort.saw_mesh and not work.base_ready() and work.pieces.is_empty() and work.base_meshes.is_empty() and work.lods.is_empty(),
+		"late cancellation leaves no death base, meshes or LODs")
+
+
+func _cap_regression(pieces: Array, length: float) -> void:
+	for pc: Dictionary in pieces:
+		if not pc.has("cap"):
+			continue
+		var cap: Array = pc["cap"].duplicate()
+		var full := CANON.death_canon([{"cap": cap}], length)
+		var removed := CANON.diff(full, CANON.death_canon([{}], length))
+		var vertices: PackedVector3Array = cap[Mesh.ARRAY_VERTEX].duplicate()
+		vertices[0] += Vector3.RIGHT
+		cap[Mesh.ARRAY_VERTEX] = vertices
+		var moved := CANON.diff(full, CANON.death_canon([{"cap": cap}], length))
+		_ok(removed.has("death0_cap") and moved.has("death0_cap"), "comparison detects both a missing cap and a moved cap vertex")
+		return
+	_ok(false, "death cut supplied a cap for the comparison regression")
+
+
+# Hold two builders at the same key on opposite sides of clear. Release the obsolete one first.
+func _clear_during_build() -> void:
+	PROXY.clear_session()
+	var key := ["clear", 3080]
+	var before := PROXY.builds
+	var threads := [Thread.new(), Thread.new()]
+	var gates := [Semaphore.new(), Semaphore.new()]
+	var reserved := Semaphore.new()
+	var points := PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	var idx := PackedInt32Array([0, 1, 2])
+	var build := func(gate: Semaphore) -> PROXY.Stand:
+		var pause := func() -> void:
+			reserved.post()
+			gate.wait()
+		return PROXY._get_or_build(PROXY._cache, PROXY._order, PROXY.CACHE_MAX, key, points, idx,
+			PackedVector3Array(), Basis(), null, Transform3D(), pause)
+	for i in 2:
+		if i == 1:
+			PROXY.clear_session()
+		var err: Error = threads[i].start(build.bind(gates[i]))
+		var deadline := Time.get_ticks_msec() + 5000
+		while err == OK and not reserved.try_wait():
+			if Time.get_ticks_msec() >= deadline:
+				err = ERR_TIMEOUT
+				break
+			OS.delay_msec(1)
+		if err != OK:
+			for k in i + 1:
+				gates[k].post()
+				if threads[k].is_started():
+					threads[k].wait_to_finish()
+			_ok(false, "builders reached both reservation barriers")
+			return
+	var current: Mutex = PROXY._building[key]
+	gates[0].post()
+	var obsolete: Variant = threads[0].wait_to_finish()
+	_ok(is_same(obsolete, null) and PROXY._cache.is_empty() and PROXY.builds == before and is_same(PROXY._building.get(key), current),
+		"cleared builder cannot publish or erase the replacement reservation")
+	gates[1].post()
+	var fresh: Variant = threads[1].wait_to_finish()
+	_ok(fresh is PROXY.Stand and PROXY.builds == before + 1 and PROXY._building.is_empty() and PROXY._order == [key]
+			and is_same(PROXY._cache[key][0], fresh), "only the replacement builder publishes after clear")
+
+
 func _init() -> void:
 	GUARD.arm(self, "destruct_proxy_3080_check", 300.0)
 	_run.call_deferred()
@@ -40,7 +133,8 @@ func _run() -> void:
 	_soup_bounded()
 	_parts_null_safety()
 	_proxy_undecided_not_counted()
-	_sunward_liner_with_proxy()
+	await _sunward_liner_with_proxy()
+	_clear_during_build()
 	_concurrent_cold_rebuilds()
 	PROXY.enabled_override = -1
 	PROXY.serial = false
@@ -340,25 +434,57 @@ func _sunward_liner_with_proxy() -> void:
 	}
 	var seeds := PackedVector3Array([Vector3(-5.0, 0.0, 0.0), Vector3(-0.4, 0.0, 0.0), Vector3(4.5, 0.0, 0.0)])
 	var liner_mat := StandardMaterial3D.new()
+	var shell := BoxMesh.new()
+	shell.size = Vector3(L16, 2.0, 3.5)
+	shell.subdivide_width = 28
+	shell.subdivide_depth = 8
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shell.get_mesh_arrays())
+	mesh.surface_set_material(0, StandardMaterial3D.new())
+	PROXY.clear_session()
 	for is_authored: bool in [true, false]:
 		var tag := "authored" if is_authored else "plain"
-		var job := {
-			"faction": "voidsworn", "L": L16, "wreck_skin": 0.16, "authored": is_authored, "organic": false,
-			"plan": plan, "seeds": seeds, "open_wounds": [breach],
-		}
+		var made := CANON.synthetic_ship(world, 0, false, is_authored, "voidsworn", null, "liner", Vector3.ZERO, mesh)
+		var fx = made[0]
+		var s = made[1]
+		s._orig = BREACH.gather(s)   # allow an empty first rebuild, before any hit
 		var sd := {"arrays": arr, "xf": Transform3D.IDENTITY, "mat": liner_mat,
 			"interior": true, "room_finish": true, "skin": false}
-		PROXY.enabled_override = 0
-		PROXY.clear_session()
-		var pcs_off: Array = DEATH._blank_pieces(job, plan, 6, 3)
-		DEATH._cut_surface(job, sd, pcs_off, 6, plan, [], seeds, null)
-		PROXY.enabled_override = 1
-		PROXY.clear_session()
-		var work_on := DEATH.CutWork.new()
-		var pcs_on: Array = DEATH._blank_pieces(job, plan, 6, 3)
-		DEATH._cut_surface(job, sd, pcs_on, 6, plan, [], seeds, null, work_on)
-		_ok(work_on.proxy_surfaces_cut == 1,
-			"sunward_liner_proxy/%s: stand-in consumed nonnegative pre[t] assignments (proxy_surfaces_cut=%d)" % [tag, work_on.proxy_surfaces_cut])
+		var closed := {}
+		var pcs_on: Array = []
+		var previous := {}
+		var built := 0
+		for state in ["closed", "open", "reclosed"]:
+			var opened: bool = state == "open"
+			await CANON.rebuild(self, fx, s, [breach] if opened else [])
+			var hull_cut := await CANON.death_pieces(self, fx, s)
+			var job: Dictionary = s.get_meta("cut_job")
+			_ok(not hull_cut.is_empty() and s.cut_matches_damage(job) and not s.cut_matches_damage(previous)
+					and job.get("open_wounds", []) == ([breach] if opened else []),
+				"%s/%s: current cut receives live wounds and invalidates the previous revision" % [tag, state])
+			previous = job
+			# Hold the fracture plan fixed to probe the same bite and chip pockets with the live cut's inputs.
+			var liner_job := job.merged({"wreck_skin": 0.16, "plan": plan, "seeds": seeds}, true)
+			var exact := {}
+			for mode in [0, 1]:
+				PROXY.enabled_override = mode
+				var work := DEATH.CutWork.new()
+				var pcs := DEATH._blank_pieces(liner_job, plan, 6, 3)
+				DEATH._cut_surface(liner_job, sd, pcs, 6, plan, [], seeds, null, work)
+				var geometry := CANON.death_canon(pcs, L16)
+				if mode == 0:
+					exact = geometry
+					continue
+				if state == "closed":
+					closed = geometry
+					built = PROXY.builds
+				var changed := not CANON.diff(closed, geometry).is_empty()
+				var y := _dorsal_liner_y(pcs[1]["surfs"], 0.6, 0.0)
+				_ok(work.proxy_surfaces_cut == 1 and PROXY.builds == built and CANON.diff(exact, geometry).is_empty()
+						and changed == opened and (y < 0.0 if opened else y > 0.5),
+					"%s/%s: cached liner matches exact geometry and wound state (y=%.2f)" % [tag, state, y])
+				if opened:
+					pcs_on = pcs
 		var frag_tris := 0
 		for pi: int in range(3, 6):
 			for fsd: Dictionary in pcs_on[pi]["surfs"]:
@@ -375,9 +501,7 @@ func _sunward_liner_with_proxy() -> void:
 		_ok(y_wound < 0.0 and y_bite < 0.0 and y_chip0 < 0.0 and y_chip1 < 0.0 and y_intact > 0.5,
 			"sunward_liner_proxy/%s: proxy path opens inside_skin over wound/bite/chips and keeps intact flank (wound=%.2f bite=%.2f c0=%.2f c1=%.2f intact=%.2f)" % [
 				tag, y_wound, y_bite, y_chip0, y_chip1, y_intact])
-		var d_canon: Dictionary = CANON.diff(CANON.death_canon(pcs_off, L16), CANON.death_canon(pcs_on, L16))
-		_ok(d_canon.is_empty(),
-			"sunward_liner_proxy/%s: proxy-on inside_skin cut matches exact mode identically (%s)" % [tag, str(d_canon)])
+		fx.queue_free()
 	PROXY.clear_session()
 
 
@@ -399,8 +523,8 @@ func _concurrent_cold_rebuilds() -> void:
 	PROXY.clear_session()
 	s1._orig = []
 	s2._orig = []
-	var off1: Dictionary = CANON.wound_canon(CANON.rebuild(s1, e1), s1.hull.L)
-	var off2: Dictionary = CANON.wound_canon(CANON.rebuild(s2, e2), s2.hull.L)
+	var off1: Dictionary = CANON.wound_canon(CANON.worker_rebuild(s1, e1), s1.hull.L)
+	var off2: Dictionary = CANON.wound_canon(CANON.worker_rebuild(s2, e2), s2.hull.L)
 
 	PROXY.enabled_override = 1
 	PROXY.lanes_override = 1
@@ -471,7 +595,7 @@ func _concurrent_cold_rebuilds() -> void:
 	var e3: Array = CANON.ents(m3[0], s3)
 	PROXY.enabled_override = 0
 	s3._orig = []
-	var off3: Dictionary = CANON.wound_canon(CANON.rebuild(s3, e3), s3.hull.L)
+	var off3: Dictionary = CANON.wound_canon(CANON.worker_rebuild(s3, e3), s3.hull.L)
 	PROXY.enabled_override = 1
 	PROXY.clear_session()
 	var builds_r2 := PROXY.builds
@@ -530,16 +654,17 @@ func _two_ships() -> void:
 	PROXY.clear_session()
 	var ents_a: Array = CANON.ents(a[0], a[1])
 	a[1]._orig = []
-	CANON.rebuild(a[1], ents_a)
+	CANON.worker_rebuild(a[1], ents_a)
 	var built := PROXY.builds
 	var ents_b: Array = CANON.ents(b[0], b[1])
 	b[1]._orig = []
-	var on: Dictionary = CANON.wound_canon(CANON.rebuild(b[1], ents_b), b[1].hull.L)
-	var slack: float = PROXY.last_slack
+	var cache := {}
+	var on: Dictionary = CANON.wound_canon(CANON.worker_rebuild(b[1], ents_b, cache), b[1].hull.L)
+	var slack: float = cache[0]["stand_slack"]
 	_ok(PROXY.builds == built, "two ships of one hull share one stand-in (built %d, after the second ship %d; slack %s)" % [built, PROXY.builds, str(slack)])
 	PROXY.enabled_override = 0
 	b[1]._orig = []
-	var off: Dictionary = CANON.wound_canon(CANON.rebuild(b[1], ents_b), b[1].hull.L)
+	var off: Dictionary = CANON.wound_canon(CANON.worker_rebuild(b[1], ents_b), b[1].hull.L)
 	var d: Dictionary = CANON.diff(off, on)
 	_ok(d.is_empty(), "the second ship draws the same wound on the shared stand-in as without it %s" % str(d))
 	PROXY.enabled_override = -1
@@ -559,17 +684,30 @@ func _case(authored: bool, faction := "ithar") -> void:
 
 	# the wound rebuild: stand-in off, on (lane slices), on (serial), then on again from the session's stand-in
 	var canon := {}
+	var pieces := {}
 	var removed := 0
+	PROXY.clear_session()
+	var built := PROXY.builds
 	for mode in ["off", "on", "serial"]:
 		PROXY.enabled_override = 0 if mode == "off" else 1
 		PROXY.serial = mode == "serial"
 		PROXY.lanes_override = 1   # the slices on free lanes (off by default until the PC timing run)
-		PROXY.clear_session()
-		s._orig = []
-		var res: Dictionary = CANON.rebuild(s, ents)
+		s._dmg_surface_cache = {}
+		var res: Dictionary = await CANON.rebuild(self, fx, s, ents)
 		canon[mode] = CANON.wound_canon(res, L)
 		if mode == "off":
 			removed = int(canon[mode]["surf0"]["tris"])
+		if mode != "serial":
+			var cut: Array = await CANON.death_pieces(self, fx, s)
+			var job: Dictionary = s.get_meta("cut_job", {})
+			_ok(not cut.is_empty() and s.cut_matches_damage(job) and is_same(job["surfs"][0]["arrays"], res["surfs"][0]),
+				"%s/%s: death uses the applied wound surface and current damage revision" % [tag, mode])
+			if faction == "voidsworn":
+				_ok(not job.get("open_wounds", []).is_empty(), "%s/%s: live wounds reached the cut" % [tag, mode])
+			pieces[mode] = CANON.death_canon(cut, L)
+			if faction == "ithar" and authored and mode == "on":
+				_cap_regression(cut, L)
+				_late_cancel(s._dmg_job, job)
 	_ok(canon["off"].has("inside_lip") and canon["off"].has("skin") and canon["off"].has("inside"),
 		"%s: the wound has cut lips, inside and overlay skin to compare" % tag)
 	var d: Dictionary = CANON.diff(canon["off"], canon["on"])
@@ -577,18 +715,13 @@ func _case(authored: bool, faction := "ithar") -> void:
 	d = CANON.diff(canon["on"], canon["serial"])
 	_ok(d.is_empty(), "%s: lane slices draw the same as the serial pass %s" % [tag, str(d)])
 	PROXY.serial = false
-	var built := PROXY.builds
-	_ok(built > 0, "%s: the stand-in was built for the dense surface" % tag)
-	d = CANON.diff(canon["off"], CANON.wound_canon(CANON.rebuild(s, ents), L))
+	_ok(PROXY.builds > built, "%s: the stand-in was built for the dense surface" % tag)
+	built = PROXY.builds
+	d = CANON.diff(canon["off"], CANON.wound_canon(CANON.worker_rebuild(s, ents), L))
 	_ok(PROXY.builds == built, "%s: the next rebuild reuses the session's stand-in (built %d, now %d)" % [tag, built, PROXY.builds])
 	_ok(d.is_empty(), "%s: the reused stand-in draws the same wound %s" % [tag, str(d)])
 
 	# the death cut: the same pieces, triangle for triangle
-	var pieces := {}
-	for mode in ["off", "on"]:
-		PROXY.enabled_override = 0 if mode == "off" else 1
-		PROXY.clear_session()
-		pieces[mode] = CANON.death_canon(await CANON.death_pieces(self, fx, s), L)
 	_ok(not (pieces["off"] as Dictionary).is_empty(), "%s: the death cut made pieces (%d piece surfaces)" % [tag, pieces["off"].size()])
 	d = CANON.diff(pieces["off"], pieces["on"])
 	_ok(d.is_empty(), "%s: death pieces with the stand-in are the same triangles %s" % [tag, str(d)])

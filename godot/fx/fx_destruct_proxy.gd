@@ -34,9 +34,9 @@ static var _cut_cache := {}
 static var _cut_order: Array = []
 static var _mutex := Mutex.new()     # guards the maps below, never held through a build
 static var _building := {}          # key -> Mutex its builder holds until the stand-in is in _cache
+static var _gen := 0                # a clear retires both builders and waiters of the previous session
 static var _spread := PackedInt64Array()
 static var builds := 0              # stand-ins built this session (checks read it)
-static var last_slack := 0.0        # the last stand_for's slack (checks read it)
 static var _soup_verts := 0
 static var soup_cap := SOUP_MAX     # checks lower it
 static var _soup_clock := 0         # use stamp for kept overlay copies
@@ -61,6 +61,7 @@ static func wants(tris: int) -> bool:
 # and the kept overlay copies go before the RenderingServer does.
 static func clear_static() -> void:
 	_mutex.lock()
+	_gen += 1
 	var caches: Array[Dictionary] = [_cache, _cut_cache]
 	for c: Dictionary in caches:
 		for entry: Array in c.values():
@@ -212,7 +213,6 @@ static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Arr
 		st = _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf)
 		slack = 0.0
 	sd["stand_slack"] = slack
-	last_slack = slack
 	return st
 
 
@@ -230,9 +230,10 @@ static func slack_for(st: Stand, xf: Transform3D) -> float:
 # different hull's build never waits on this one (Artoo, PR 3093). holder: the object whose life the entry follows (the
 # source mesh), or null to keep it for the session. Null when the build failed (no waiter hangs on it).
 static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array, P: PackedVector3Array, idx: PackedInt32Array,
-		N: PackedVector3Array, nb: Basis, holder: Variant, xf := Transform3D()) -> Stand:
+		N: PackedVector3Array, nb: Basis, holder: Variant, xf := Transform3D(), on_reserved := Callable()) -> Stand:
+	_mutex.lock()
+	var generation := _gen
 	while true:
-		_mutex.lock()
 		var got: Variant = cache.get(key)
 		if got is Array:
 			var got_arr: Array = got
@@ -249,8 +250,14 @@ static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array,
 			mine.lock()
 			_building[key] = mine
 			_mutex.unlock()
+			if on_reserved.is_valid():
+				on_reserved.call()
 			var st := build(P, idx, N, nb, xf)
 			_mutex.lock()
+			if generation != _gen or not is_same(_building.get(key), mine):
+				_mutex.unlock()
+				mine.unlock()
+				return null
 			_building.erase(key)
 			if not is_same(st, null):
 				if cache.has(key):
@@ -274,6 +281,10 @@ static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array,
 		var busy_m: Mutex = busy as Mutex
 		busy_m.lock()
 		busy_m.unlock()
+		_mutex.lock()
+		if generation != _gen:
+			_mutex.unlock()
+			return null
 	return null
 
 

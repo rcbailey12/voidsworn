@@ -2378,6 +2378,15 @@ class CutAbort extends RefCounted:
 		_lock.unlock()
 		return stopped
 
+	# A cancellation during the final mesh upload must win before the base becomes visible.
+	func publish_base(work: CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
+		_lock.lock()
+		var publish := not _cancelled
+		if publish:
+			work.publish_base(pieces, meshes)
+		_lock.unlock()
+		return publish
+
 
 static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	var job := work.inputs
@@ -2437,7 +2446,8 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			base_meshes.append(mesh)
 	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
 	# From here the worker only reads the published base. It never changes a mesh main might have claimed.
-	work.publish_base(pieces, base_meshes)
+	if not abort.publish_base(work, pieces, base_meshes):
+		return
 	var lods: Array = []
 	for pc: Dictionary in pieces:
 		if work.lods_skipped():

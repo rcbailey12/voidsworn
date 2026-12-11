@@ -951,9 +951,16 @@ class RebuildWork extends RefCounted:
 	var out: Dictionary
 	var cancel := HULL.GeometryCancel.new()
 
+	# Serialize the handoff with GeometryCancel.stop(), including cancellation during the last mesh upload.
+	func publish(result: Dictionary) -> void:
+		cancel._mutex.lock()
+		if not cancel._cancelled:
+			out = result
+		cancel._mutex.unlock()
+
 
 static func rebuild(work: RebuildWork, job: Dictionary) -> void:
-	work.out = compute(job, work.surface_cache, work.cancel)
+	work.publish(compute(job, work.surface_cache, work.cancel))
 
 
 static func _cancelled(cancel: HULL.GeometryCancel) -> bool:
