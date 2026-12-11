@@ -105,11 +105,11 @@ const SCREEN_TEXT_CAPS := {
 		"briefing": [220, 5], "detail": [144, 4], "voice": [180, 5], "action": [20, 1],
 	},
 	"Shipyard list": {
-		"heading": [26, 1], "mark": [8, 1], "stock name": [36, 2], "class": [16, 1],
+		"heading": [26, 1], "name": [36, 2], "mark": [8, 1], "stock name": [36, 2], "class": [16, 1],
 		"stats": [80, 2], "action": [40, 2], "hint": [72, 2], "detail": [160, 4],
 	},
 	"Shipyard summary": {
-		"class": [36, 2], "mark": [8, 1], "stats": [64, 2], "stat label": [16, 1],
+		"name": [36, 2], "class": [36, 2], "mark": [8, 1], "stats": [64, 2], "stat label": [16, 1],
 		"ability": [36, 2], "captain": [42, 2], "action": [28, 2],
 	},
 	"Full specs": {
@@ -142,7 +142,7 @@ const SCREEN_TEXT_CAPS := {
 		"heading": [22, 1], "label": [22, 1], "lead": [132, 3], "admiral": [36, 2],
 		"faction": [30, 2], "medal": [30, 2], "requirement": [110, 3], "alias": [32, 2],
 		"rule": [120, 3], "count": [18, 1], "outcome": [52, 2], "stats": [120, 3],
-		"empty": [90, 2], "action": [16, 1],
+		"empty": [90, 2], "action": [16, 1], "name": [36, 2],
 	},
 	"Help": {"heading": [34, 2], "action": [16, 1], "disclosure": [24, 1], "body": [220, 5], "label": [42, 2], "detail": [144, 4]},
 	"Modals": {
@@ -172,7 +172,7 @@ static func role_label(value: String, screen: String, role: String, k: float, co
 	var l := Label.new()
 	l.text = value
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF if role in ["value", "number"] else TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_override("font", face if face != null else body_font())
 	l.add_theme_color_override("font_color", col)
 	set_text_role(l, screen, role, k, style)
