@@ -15,6 +15,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import bmesh
 import bpy
@@ -195,12 +196,10 @@ def _verify_all_emissive_light_rays(K, stack):
         if fd.get('kind') == 'lamp' and fd.get('apertures'):
             lamp_dirs[fd['id']] = Vector(fd['apertures'][0]['dir']).normalized()
 
-    def first_hit(source, orig, direction, max_d=0.60):
+    def first_hit(orig, direction, max_d=0.60):
         best_d = 999.0
         best_name = None
         for bname, bvh in blocker_bvhs:
-            if bname == source:
-                continue
             hit, _, _, d = bvh.ray_cast(orig, direction, max_d)
             if hit is not None and d < best_d:
                 best_d = d
@@ -234,7 +233,7 @@ def _verify_all_emissive_light_rays(K, stack):
                 for rdir in (n, n_axis):
                     obj_rays += 1
                     tested_rays += 1
-                    bname, bd = first_hit(o.name, c + rdir * 0.002, rdir)
+                    bname, bd = first_hit(c + rdir * 0.002, rdir)
                     if bname is not None:
                         blocked.append((o.name, poly.index, tuple(round(x, 3) for x in c), bname, round(bd, 4)))
             assert obj_faces >= 12, f'{o.name}: expected >= 12 outward dome faces, got {obj_faces}'
@@ -280,7 +279,7 @@ def _verify_all_emissive_light_rays(K, stack):
                     for pt in pts_test:
                         obj_rays += 1
                         tested_rays += 1
-                        bname, bd = first_hit(o.name, pt + n * 0.002, n)
+                        bname, bd = first_hit(pt + n * 0.002, n)
                         if bname is not None:
                             blocked.append((o.name, cf.index, tuple(round(x, 3) for x in pt), bname, round(bd, 4)))
             bm.free()
@@ -289,6 +288,37 @@ def _verify_all_emissive_light_rays(K, stack):
 
     assert not blocked, f'OUTWARD LIGHT-VISIBILITY CHECK FAILED ({len(blocked)} blocked rays): {blocked[:10]}'
     return len(emissive_objs), tested_faces, tested_rays, per_obj_counts
+
+
+def _test_stacked_lenses():
+    """Two disconnected lens faces share one mesh. Only the rear five rays must fail."""
+    def planes(name, heights):
+        mesh = bpy.data.meshes.new(name)
+        verts = [(x, y, z) for z in heights for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        mesh.from_pydata(verts, [], [tuple(range(i, i + 4)) for i in range(0, len(verts), 4)])
+        mesh.update()
+        return bpy.data.objects.new(name, mesh)
+
+    hull = planes('test_mass', [-0.1])
+    hull['mass'] = True
+    lenses = planes('test_lenses', [0.0, 0.1])
+    mat = bpy.data.materials.new('test_glow')
+    lenses.data.materials.append(mat)
+    kit = SimpleNamespace(coll=SimpleNamespace(objects=[hull, lenses]), fitdata=[])
+    try:
+        _verify_all_emissive_light_rays(kit, SimpleNamespace(GLOW={mat.name}))
+    except AssertionError as exc:
+        if 'OUTWARD LIGHT-VISIBILITY CHECK FAILED (5 blocked rays)' not in str(exc):
+            raise
+    else:
+        raise AssertionError('front lens in the same mesh failed to block the rear lens')
+    finally:
+        for obj in (hull, lenses):
+            mesh = obj.data
+            bpy.data.objects.remove(obj)
+            bpy.data.meshes.remove(mesh)
+        bpy.data.materials.remove(mat)
+    print('PASS stacked lenses: 5 rear rays blocked in the same mesh', flush=True)
 
 
 def _check_ship(number, baseline):
@@ -489,6 +519,7 @@ def _check_ship(number, baseline):
 
 def main():
     import sheet_fixture_hash
+    _test_stacked_lenses()
     baseline = _main_baseline()
     totals = [_check_ship(number, baseline) for number in FLEET]
     frames, rays = map(sum, zip(*totals))
