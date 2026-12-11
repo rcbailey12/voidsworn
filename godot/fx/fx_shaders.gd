@@ -682,7 +682,7 @@ void fragment() {
 				vec2 half_box = asp >= 1.0 ? vec2(0.62, 0.62 / asp) : vec2(0.62 * asp, 0.62);
 				float box_d = length(max(abs(p) - half_box, vec2(0.0)));
 				float slot_mask = smoothstep(0.24, 0.04, box_d);
-				float lip_band = smoothstep(0.24, 0.08, box_d) * smoothstep(0.0, 0.14, box_d);
+				float lip_band = smoothstep(0.24, 0.08, box_d) * smoothstep(0.0, 0.14, box_d) * body;
 				vec3 core_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (lip_band * 0.72 + liner_heat * mix(0.80, 1.25, throat_burn)) + hot_col * (core_heat * mix(1.05, 1.95, throat_burn));
 				alpha = clamp(slot_mask * body * 0.24 * (1.0 - throat_burn * 0.45), 0.0, 0.32);
 				base = throat_base;
@@ -703,16 +703,19 @@ void fragment() {
 				add = bio_lit * I * fl;
 			} else if (ts == 4) {
 				// Glasswrights: faceted kiln-focus optical emitter ring, warm gold-white / cyan-prismatic focus core, zero soot.
-				float focus_ring = exp(-pow((r - 0.52) / 0.14, 2.0)) * (0.45 + 0.55 * body);
+				float fd = (r - 0.52) / 0.14;
+				float focus_ring = exp(-(fd * fd)) * body;
 				vec3 optic_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (focus_ring * mix(0.95, 1.45, throat_burn) + liner_heat * 0.55) + hot_col * (core_heat * mix(1.05, 1.90, throat_burn));
 				alpha = 0.0;
 				base = throat_base;
 				add = optic_lit * I * fl;
 			} else if (ts == 5) {
 				// Eclipse: dark monolithic shade disc ringed by pure violet corona only (R372: zero orange, zero green).
-				float shade_disc = smoothstep(0.56, 0.42, r);
-				float ec_ring = exp(-pow((r - 0.64) / 0.11, 2.0)) * (0.52 + 0.48 * body);
-				float inner_lip = exp(-pow((r - 0.52) / 0.08, 2.0)) * (0.35 + 0.65 * liner_heat);
+				float shade_disc = smoothstep(0.56, 0.42, r) * body;
+				float ed = (r - 0.64) / 0.11;
+				float ec_ring = exp(-(ed * ed)) * body;
+				float id = (r - 0.52) / 0.08;
+				float inner_lip = exp(-(id * id)) * liner_heat;
 				vec3 ec_lit = throat_deep * (liner_heat * 0.55 * (1.0 - shade_disc * 0.82)) + throat_mid * (ec_ring * mix(1.05, 1.65, throat_burn)) + hot_col * ((ec_ring * 0.72 + inner_lip * 0.45) * mix(0.90, 1.75, throat_burn));
 				alpha = clamp(shade_disc * 0.78 * (1.0 - throat_burn * 0.18), 0.0, 0.82);
 				base = throat_base;

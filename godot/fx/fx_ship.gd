@@ -723,12 +723,14 @@ func _build_engines(fx) -> void:
 					Vector4(eng.r * 0.4, eng.g * 0.4, eng.b * 0.3, 0.35), Vector4(r * 0.8, r * 3.0, 20, fx.rng.randf()), Vector4(2.4, 0, 0.6, 0)))
 		elif extra == "embers":
 			# A looping local batch shares the same spark as burst and hit effects.
+			# R372: Eclipse drive embers stay strictly violet (never gold accent from faction_looks.json).
 			var sparks := sick_sparks if ni == sick_nozzle else drive_sparks
+			var ember_tint: Color = eng if faction == "deathless" else Color.TRANSPARENT
 			for k in 3:
 				var v2 := rot * Vector3(-6, fx.rng.randf() - 0.5, fx.rng.randf() - 0.5)
 				var shutter := lerpf(0.035, 0.065, fx.rng.randf())
 				sparks.add(qs, fx.spark_particle(np, -20.0 + k * 1.3, 0.9, faction, 2.2, shutter,
-					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9))
+					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9, ember_tint))
 	var mean_aspect := (aspect_sum / float(aspect_cnt)) if aspect_cnt > 0 else 1.0
 	_eng_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
 	_apply_throat_palette(_eng_mat, faction, mean_aspect)
@@ -1022,10 +1024,13 @@ func _update_trails(fx, _moved: bool) -> bool:
 	# Let old exhaust cool in place, without sampling or anchoring to the pinched or hidden hull.
 	var rift_pose: bool = _rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)
 	var active_burn: bool = not rift_pose and (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
+	var parked_hold := false
 	if faction == "voidsworn" and not flaring and _moving <= 0.0 and engine_level <= 1.05:
 		active_burn = false
 	elif not flaring and not _moved and _moving <= 0.0 and engine_level <= 1.05 and lvl <= 0.35:
-		active_burn = false
+		# Issue 3140 / build_d_check: parked non-Sunward hulls seed at most 1 invisible destination anchor sample
+		# (so Blink/warp restart works without a bridge) and never grow a visible 2-point parked trail.
+		parked_hold = true
 	var xfm := Transform3D.IDENTITY
 	if active_burn:
 		xfm = xf()
@@ -1039,12 +1044,13 @@ func _update_trails(fx, _moved: bool) -> bool:
 		# or throttling down never drags old exhaust along with the nozzle.
 		# (issue 1581, OpenAI review F4: no fresh exhaust while the battle has the drive cold, even as the plume eases down)
 		var start := Vector3.ZERO
-		var anchored := active_burn and not dead_nozzles.has(ti)
+		var anchored := active_burn and not parked_hold and not dead_nozzles.has(ti)
 		if active_burn:
 			# Issue 2042 item 2: anchor the trail root directly to the live nozzle (no stern gap).
 			start = xfm * (t["p"] as Vector3)
 			var move := 0.0 if hist.is_empty() else (hist[0][0] as Vector3).distance_to(start)
-			if hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)):
+			var can_sample: bool = hist.is_empty() if parked_hold else (hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)))
+			if can_sample:
 				# A sick or dead nozzle still lays dim samples so the old ribbon fades through the gap.
 				var lvl_t := 0.0
 				if anchored:
@@ -2270,21 +2276,33 @@ func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, wor
 	var emit_world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * emit_local_d) if in_tree else SHIP_VIEW.finite_unit_dir(world_d)
 	if emit_world_d == Vector3.ZERO:
 		return false
-	var bore_origins: Array[Vector3] = SHIP_VIEW.rcs_bore_origins(fac_id, hit, emit_local_d, hull.L, allow_fallback)
-	if bore_origins.is_empty():
+	var bore_samples: Array[Dictionary] = SHIP_VIEW.rcs_bore_samples(fac_id, hit, emit_local_d, hull.L, allow_fallback)
+	if bore_samples.is_empty():
 		return false
-	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec(fac_id, hull.L, strength, true, 0.0, 0.0, false, 1.0, 0.55, bore_origins.size())
+	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec(fac_id, hull.L, strength, true, 0.0, 0.0, false, 1.0, 0.55, bore_samples.size())
+	var bore_origins: Array[Vector3] = []
 	var bore_offsets: Array[Vector3] = []
 	var bore_worlds: Array[Vector3] = []
-	for origin in bore_origins:
+	var bore_dirs: Array[Vector3] = []
+	var bore_world_dirs: Array[Vector3] = []
+	for bs in bore_samples:
+		var origin: Vector3 = bs["p"]
+		var bore_local_d: Vector3 = bs["d"]
 		if not origin.is_finite():
 			return false
 		var off: Vector3 = origin - local_p
 		var bw: Vector3 = (ship_xf * origin) if in_tree else world_p
 		if not off.is_finite() or not bw.is_finite():
 			return false
+		var b_world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * bore_local_d) if in_tree else SHIP_VIEW.finite_unit_dir(bore_local_d)
+		if b_world_d == Vector3.ZERO:
+			bore_local_d = emit_local_d
+			b_world_d = emit_world_d
+		bore_origins.append(origin)
 		bore_offsets.append(off)
 		bore_worlds.append(bw)
+		bore_dirs.append(bore_local_d)
+		bore_world_dirs.append(b_world_d)
 	var seed_val: float = fx.rng.randf()
 	recoil_rcs_count += 1
 	if not hit.has("mouths"):
@@ -2292,6 +2310,7 @@ func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, wor
 	last_recoil_rcs = {
 		"p": local_p, "d": emit_local_d, "mouth_dir": hit.get("mouth_dir", Vector3.ZERO),
 		"world_d": emit_world_d, "bore_worlds": bore_worlds,
+		"bore_dirs": bore_dirs, "bore_world_dirs": bore_world_dirs,
 		"len": float(spec["len"]), "w_root": float(spec["w_root"]),
 		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
 		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
@@ -2303,13 +2322,15 @@ func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, wor
 	for bi in bore_origins.size():
 		var bore_local: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = bore_worlds[bi]
-		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet(fac_id, emit_world_d, float(spec["len"]),
+		var bore_local_d: Vector3 = bore_dirs[bi]
+		var bore_world_d: Vector3 = bore_world_dirs[bi]
+		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet(fac_id, bore_world_d, float(spec["len"]),
 			float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), fposmod(seed_val + float(bi) * 0.37, 1.0))
 		mi.name = "fx_rcs_recoil_%d" % bi
 		mi.top_level = true
 		root.add_child(mi)
 		mi.global_position = bore_world
-		_recoil_jets.append({"n": mi, "p": bore_local, "d": emit_local_d, "t": 0.0, "life": float(spec["life"])})
+		_recoil_jets.append({"n": mi, "p": bore_local, "d": bore_local_d, "t": 0.0, "life": float(spec["life"])})
 	return true
 
 
@@ -3693,9 +3714,10 @@ func _cough(fx) -> void:
 		for j in 4:
 			fx.spr(p + d * r * 0.5, fx.now + j * 0.06, 0.9 + 0.2 * fx.rng.randf(), col, 0.55, r * 1.1, r * 4.2, kind,
 				fx.rcone(d, 0.35) * r * (5.0 + 3.0 * fx.rng.randf()), 2.0)
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
 	for j in (0 if faction == "chorus" else 5):   # issue 1741: a Chorus drive coughs spores, no sparks
 		fx.spark(p + d * r * 0.4, fx.now + fx.rng.randf() * 0.12, 0.18 + 0.12 * fx.rng.randf(), faction, 3.0,
-			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE)
+			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
 	_wlog(["cough", sick_nozzle, fx.now])
 
 
@@ -3891,13 +3913,14 @@ func _stern_sparks(fx) -> void:
 	_wlog(["stern_spark", dead_nozzles.size(), fx.now])
 	if faction == "chorus":
 		return   # a dead Chorus drive only coughs its spores (_cough)
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
 	for ni in dead_nozzles:
 		var nz: Dictionary = hull.nozzles[ni]
 		var p := to_world(nz["p"])
 		var d := dir_world(nz.get("d", Vector3(-1, 0, 0))).normalized()
 		for j in 3:
 			fx.spark(p, fx.now + fx.rng.randf() * 0.1, 0.16 + 0.1 * fx.rng.randf(), faction, 3.0, 0.05, 0.07,
-				fx.rcone(d, 0.7) * float(nz["r"]) * (6.0 + 4.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE)
+				fx.rcone(d, 0.7) * float(nz["r"]) * (6.0 + 4.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
 
 
 # The knocked-out slots as shown, the turrets jammed for them and the slots whose fixed mount smokes (for the checks).

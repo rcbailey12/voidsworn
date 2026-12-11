@@ -772,6 +772,7 @@ def thruster(r=0.35, nozzles=4):
     for c in p.comps:
         c['verts'] = [Vector((-v.z, v.y, v.x + 0.0)) for v in c['verts']]
     mouths = []
+    mouth_dirs = []
     for i in range(nozzles):
         a = 2 * math.pi * (i + 0.5) / nozzles
         e = Vector((math.cos(a), math.sin(a), 0))
@@ -780,7 +781,8 @@ def thruster(r=0.35, nozzles=4):
         M = frame(o, d, Vector((0, 0, 1)).cross(e) if abs(d.z) < 0.99 else Vector((1, 0, 0)))
         p.add('nozzle%d' % i, 'body', 'steel', moved(revolve([(0, r * 0.16), (r * 0.12, r * 0.14), (r * 0.42, r * 0.3), (r * 0.42, r * 0.24), (r * 0.15, r * 0.1)], 10), M))
         mouths.append(P(o + d * (r * 0.42)))
-    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.24)
+        mouth_dirs.append(D(d))
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, mouth_dirs=mouth_dirs, bore_radius=r * 0.24)
     return p
 
 

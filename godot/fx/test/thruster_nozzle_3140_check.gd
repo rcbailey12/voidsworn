@@ -9,6 +9,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SV := preload("res://render/ship_view.gd")
 const TP := preload("res://fx/thrust_profile.gd")
+const POOLS := preload("res://fx/fx_pool.gd")
 const PODIUM := preload("res://ui/campaign/flagship_podium.gd")
 
 var failures := 0
@@ -1312,7 +1313,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	fx.remove_ship("bad_shape_guard")
 	(bad_rec["body"] as Node).free()
 
-	# 3. Eclipse R372 strict violet-only guard (never orange or green) across throat, plume, and RCS palettes.
+	# 3. Eclipse R372 strict violet-only guard (never orange or green) across throat, plume, RCS, and actual emitted drive embers.
 	var ec_tp := TP.throat_palette("deathless")
 	var ec_throat_ok := true
 	for ck in ["deep", "mid", "hot", "burn", "base", "parked_col", "burn_col"]:
@@ -1324,6 +1325,58 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 		and _is_strict_violet(ec_plume["core"] as Color) and _is_strict_violet(ec_plume["wash"] as Color)
 		and _is_strict_violet(ec_rcs["core"] as Color) and _is_strict_violet(ec_rcs["wash"] as Color),
 		"Eclipse R372 violet-only guard holds across throat_palette, plume_palette, and RCS palette (zero orange/green)")
+	# Blocker #2 regression: verify actual GPU vertex colors emitted for Eclipse looping drive embers and cough/stern sparks are strictly violet (never gold accent).
+	var ec_rec := _build_fixture_ship(world, fx, "eclipse_ember_r372", "deathless", 18.0, [{
+		"pos": Vector3(-0.5, 0.0, 0.0),
+		"extras": {"kind": "engine", "radius": 0.05, "shape": "ring", "width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.02, "inner_r": 0.03},
+	}])
+	var ec_sh = ec_rec["ship"]
+	var ec_sparks_mi := (ec_sh._eng_node.get_node_or_null("fx_drive_sparks") as MeshInstance3D) if ec_sh._eng_node != null else null
+	var ec_ember_verts := 0
+	var ec_ember_violet := ec_sparks_mi != null and ec_sparks_mi.mesh is ArrayMesh
+	if ec_ember_violet:
+		var earr := (ec_sparks_mi.mesh as ArrayMesh).surface_get_arrays(0)
+		var ec2: PackedFloat32Array = earr[Mesh.ARRAY_CUSTOM2]
+		ec_ember_verts = ec2.size() / 4
+		ec_ember_violet = ec_ember_verts > 0
+		for vi in ec_ember_verts:
+			var c := Color(ec2[vi * 4], ec2[vi * 4 + 1], ec2[vi * 4 + 2])
+			if not _is_strict_violet(c):
+				ec_ember_violet = false
+				break
+	fx.pools["stk"].flush()
+	ec_sh.sick_nozzle = 0
+	ec_sh._cough(fx)
+	ec_sh.dead_nozzles = [0]
+	ec_sh._stern_sparks(fx)
+	var stk_pool: POOLS.Pool = fx.pools["stk"]
+	var stk_count := 0
+	var stk_violet := true
+	for si in range(0, stk_pool.pending.size(), POOLS.STRIDE * stk_pool.vpp):
+		stk_count += 1
+		var sc := Color(stk_pool.pending[si + 12], stk_pool.pending[si + 13], stk_pool.pending[si + 14])
+		if not _is_strict_violet(sc):
+			stk_violet = false
+			break
+	stk_pool.flush()
+	_check(ec_ember_violet and stk_count > 0 and stk_violet,
+		"Eclipse actual emitted drive embers (%d verts) and sputter/stern sparks (%d) are strictly violet per R372 (zero gold/orange/green)" % [ec_ember_verts, stk_count])
+	fx.remove_ship("eclipse_ember_r372")
+	(ec_rec["body"] as Node).free()
+
+	# Blocker #3 regression (RULEBOOK 6.9a): every throat_mode style must be 100% authored-atlas gated with zero non-zero procedural ring floor.
+	var tm_idx := SH.SPRITE.find("if (throat_mode > 0.5)")
+	var tm_end := SH.SPRITE.find("} else if (k == 5)", tm_idx)
+	var tm_src := SH.SPRITE.substr(tm_idx, tm_end - tm_idx) if (tm_idx >= 0 and tm_end > tm_idx) else ""
+	_check(not tm_src.is_empty()
+		and not tm_src.contains("(0.45 +") and not tm_src.contains("(0.52 +") and not tm_src.contains("(0.35 +")
+		and not tm_src.contains("pow((r -")
+		and tm_src.contains("float focus_ring = exp(-(fd * fd)) * body;")
+		and tm_src.contains("float shade_disc = smoothstep(0.56, 0.42, r) * body;")
+		and tm_src.contains("float ec_ring = exp(-(ed * ed)) * body;")
+		and tm_src.contains("float inner_lip = exp(-(id * id)) * liner_heat;")
+		and tm_src.contains("float lip_band = smoothstep(0.24, 0.08, box_d) * smoothstep(0.0, 0.14, box_d) * body;"),
+		"SH.SPRITE throat_mode styles 0..5 are 100% authored-atlas gated with zero procedural floor and zero negative-base pow (RULEBOOK 6.9a / issue 2092)")
 
 	# 4. Chorus zero-metal organic profile guard.
 	var ch_tp := TP.throat_palette("chorus")
@@ -1372,7 +1425,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 		and e_bad_orig.is_empty() and legacy_mer.size() == 1 and legacy_mer[0].is_equal_approx(Vector3(2.0, 0.0, 1.5)),
 		"6-faction rcs_bore_origins resolves exact port counts (M=2, C=4, I=1, Ch=1, Ec=centroid), rejects non-finite mouths, and keeps legacy fallback")
 
-	# 7. Real baked Hullbreaker A16 fixture (C19_51_unbaked.glb.gz) imports with real hp_eng + 4-bell hp_rcs mouths.
+	# 7. Real baked Hullbreaker A16 fixture (C19_51_unbaked.glb.gz) imports with real hp_eng + 4-bell hp_rcs mouths and splayed per-bore mouth_dirs (~26.6 deg).
 	var gz_bytes := FileAccess.get_file_as_bytes("res://fx/test/fixtures/C19_51_unbaked.glb.gz")
 	var a16_raw := gz_bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
 	var a16_doc := GLTFDocument.new()
@@ -1392,12 +1445,132 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 			eng_ok = eng_ok and str(nz.get("shape", "")) == "circle" and float(nz.get("recess", 0.0)) > 0.0 and float(nz.get("inner_r", 0.0)) > 0.0
 		var rcs_pts: Array = a16_hull.points.get("rcs", [])
 		var rcs_ok := a16_hull.rcs_mouths_authored and rcs_pts.size() == 4
+		var splay_cos := 1.0 / sqrt(1.25)   # cos(atan(0.5)) ~= 0.894427 (~26.565 deg off pod normal)
+		var splay_meta_ok := rcs_pts.size() == 4
 		for rp in rcs_pts:
 			var ms: Variant = rp.get("mouths")
 			var md: Variant = rp.get("mouth_dir")
+			var mds: Variant = rp.get("mouth_dirs")
 			rcs_ok = rcs_ok and (ms is Array) and (ms as Array).size() == 4 and (md is Vector3) and (md as Vector3).is_finite() and (md as Vector3).length() > 0.99
-		_check(eng_ok and rcs_ok,
-			"Real A16 GLB fixture imports 6 circle hp_eng bells with recess/inner_r and 4 four-bell hp_rcs mounts with finite mouth_dir")
+			if not (mds is Array) or (mds as Array).size() != 4 or not (md is Vector3):
+				splay_meta_ok = false
+			else:
+				var pod_n := (md as Vector3).normalized()
+				var dirs_arr: Array = mds as Array
+				for bi in 4:
+					if not (dirs_arr[bi] is Vector3):
+						splay_meta_ok = false
+						break
+					var bd := (dirs_arr[bi] as Vector3).normalized()
+					if absf(bd.dot(pod_n) - splay_cos) > 0.015 or bd.dot(pod_n) > 0.93:
+						splay_meta_ok = false
+					# Every splayed bore differs cleanly from every other bore in the quad.
+					for bj in range(bi + 1, 4):
+						if bd.dot((dirs_arr[bj] as Vector3).normalized()) > 0.95:
+							splay_meta_ok = false
+		_check(eng_ok and rcs_ok and splay_meta_ok,
+			"Real A16 GLB fixture imports 6 circle hp_eng bells and 4 four-bell hp_rcs mounts with ~26.6 deg splayed per-bore mouth_dirs")
+
+		# Blocker #1 movement + recoil + follow-rotation regression on the real imported A16 Hullbreaker hull.
+		var pod0: Dictionary = rcs_pts[0] if not rcs_pts.is_empty() else {}
+		var pod0_dir: Vector3 = (pod0.get("mouth_dir", Vector3(0, 0, -1)) as Vector3).normalized()
+		var pod0_dirs: Array = pod0.get("mouth_dirs", [])
+		var pod0_p: Vector3 = pod0.get("p", Vector3.ZERO) as Vector3
+		var sv_a16 := SV.new()
+		sv_a16.fac = "corsair"
+		sv_a16.L = 26.0
+		sv_a16.tp = TP.of("corsair")
+		sv_a16.hull_pivot = Node3D.new()
+		sv_a16.add_child(sv_a16.hull_pivot)
+		sv_a16.hull = Node3D.new()
+		sv_a16.hull_pivot.add_child(sv_a16.hull)
+		sv_a16.attach = a16_hull
+		sv_a16.rotation.y = deg_to_rad(30.0)
+		world.add_child(sv_a16)
+		sv_a16._puff(pod0_p, pod0_dir, 0.9, pod0_dir)
+		var mov_dirs: Array = sv_a16.last_puff_rcs.get("bore_dirs", [])
+		var mov_wdirs: Array = sv_a16.last_puff_rcs.get("bore_world_dirs", [])
+		var mov_basis := sv_a16.global_transform.basis.orthonormalized()
+		var mov_ok := mov_dirs.size() == 4 and mov_wdirs.size() == 4 and pod0_dirs.size() == 4
+		if mov_ok:
+			for bi in 4:
+				var want_local := (pod0_dirs[bi] as Vector3).normalized()
+				var want_world := (mov_basis * want_local).normalized()
+				var got_local := (mov_dirs[bi] as Vector3).normalized()
+				var got_world := (mov_wdirs[bi] as Vector3).normalized()
+				if got_local.dot(want_local) <= 0.999 or got_world.dot(want_world) <= 0.999 or got_local.dot(pod0_dir) > 0.92:
+					mov_ok = false
+					break
+		# Also verify ShipView._puffs_step follow rotation preserves each splayed bore's distinct world axis.
+		var puff_follow_ok := mov_ok
+		if puff_follow_ok:
+			for bi in 4:
+				var mi := SV.build_rcs_jet("corsair", mov_wdirs[bi] as Vector3, 2.0, 0.3, 0.6, 0.7, 0.1 * float(bi))
+				mi.top_level = true
+				sv_a16.add_child(mi)
+				sv_a16.puffs.append({"n": mi, "rcs": true, "t": 0.0, "life": 0.5, "style": "gas",
+					"nozzle": (pod0["mouths"] as Array)[bi], "out": mov_dirs[bi]})
+			sv_a16.rotation.y = deg_to_rad(65.0)
+			sv_a16._puffs_step(0.05)
+			var rot_basis := sv_a16.global_transform.basis.orthonormalized()
+			for bi in 4:
+				var mi := sv_a16.puffs[bi]["n"] as MeshInstance3D
+				var got_jd := (mi.get_instance_shader_parameter("jet_dir") as Vector3).normalized()
+				var want_jd := (rot_basis * (pod0_dirs[bi] as Vector3)).normalized()
+				if got_jd.dot(want_jd) <= 0.999 or got_jd.dot((rot_basis * pod0_dir).normalized()) > 0.92:
+					puff_follow_ok = false
+					break
+		sv_a16.clear_rcs_puffs()
+		sv_a16.free()
+		_check(mov_ok and puff_follow_ok,
+			"Hullbreaker A16 movement RCS (_puff + _puffs_step follow) emits all 4 bores along exact ~26.6 deg splayed axes (dot > 0.999)")
+
+		# Recoil path + _step_recoil_jets follow rotation on the real imported A16 hull.
+		a16_root.rotation.y = deg_to_rad(25.0)
+		fx.add_ship("a16_splay_recoil", a16_root, {"faction": "corsair", "cls": "Battle-barge", "meshes": a16_meshes, "shielded": false})
+		var a16_sh = fx.ship("a16_splay_recoil")
+		var hit0: Dictionary = a16_sh.hull.jet(pod0_p, a16_sh.hull.c, pod0_dir, pod0_dir)
+		var rec_emitted: bool = a16_sh._emit_recoil_rcs(fx, "corsair", hit0, pod0_dir, a16_sh.to_world(hit0["p"]), a16_sh.dir_world(pod0_dir), 0.85)
+		var rec_dirs: Array = a16_sh.last_recoil_rcs.get("bore_dirs", [])
+		var rec_wdirs: Array = a16_sh.last_recoil_rcs.get("bore_world_dirs", [])
+		var rec_basis: Basis = a16_sh.xf().basis
+		var rec_ok: bool = rec_emitted and rec_dirs.size() == 4 and rec_wdirs.size() == 4 and (a16_sh._recoil_jets as Array).size() == 4
+		if rec_ok:
+			for bi in 4:
+				var want_local := (pod0_dirs[bi] as Vector3).normalized()
+				var want_world: Vector3 = (rec_basis * want_local).normalized()
+				var got_local := (rec_dirs[bi] as Vector3).normalized()
+				var got_world := (rec_wdirs[bi] as Vector3).normalized()
+				var mi := a16_sh._recoil_jets[bi]["n"] as MeshInstance3D
+				var got_jd := (mi.get_instance_shader_parameter("jet_dir") as Vector3).normalized()
+				if got_local.dot(want_local) <= 0.999 or got_world.dot(want_world) <= 0.999 or got_jd.dot(want_world) <= 0.999 or got_local.dot(pod0_dir) > 0.92:
+					rec_ok = false
+					break
+		var rec_follow_ok: bool = rec_ok
+		if rec_follow_ok:
+			a16_root.rotation.y = deg_to_rad(60.0)
+			a16_sh._step_recoil_jets(0.05)
+			var rot_xf: Transform3D = a16_sh.xf()
+			for bi in 4:
+				var mi := a16_sh._recoil_jets[bi]["n"] as MeshInstance3D
+				var got_jd := (mi.get_instance_shader_parameter("jet_dir") as Vector3).normalized()
+				var want_jd: Vector3 = (rot_xf.basis * (pod0_dirs[bi] as Vector3)).normalized()
+				if got_jd.dot(want_jd) <= 0.999 or got_jd.dot((rot_xf.basis * pod0_dir).normalized()) > 0.92:
+					rec_follow_ok = false
+					break
+		# Also verify malformed/zero per-bore mouth_dirs entry falls back cleanly to pod normal without NaN/INF.
+		var fallback_samples := SV.rcs_bore_samples("corsair", {
+			"p": Vector3(2.0, 0.0, 1.5),
+			"mouths": [Vector3(1.9, 0.1, 1.6), Vector3(2.1, -0.1, 1.6)],
+			"mouth_dir": Vector3(0.0, 0.0, 1.0),
+			"mouth_dirs": [Vector3(INF, 0.0, 1.0), Vector3(0.0, 0.0, 0.0)],
+		}, Vector3(0.0, 0.0, 1.0), 26.0, false)
+		var fallback_ok := fallback_samples.size() == 2 \
+			and (fallback_samples[0]["d"] as Vector3).is_equal_approx(Vector3(0.0, 0.0, 1.0)) \
+			and (fallback_samples[1]["d"] as Vector3).is_equal_approx(Vector3(0.0, 0.0, 1.0))
+		_check(rec_ok and rec_follow_ok and fallback_ok,
+			"Hullbreaker A16 recoil RCS (_emit_recoil_rcs + _step_recoil_jets follow) fires along exact ~26.6 deg splayed axes and guards bad per-bore dirs")
+		fx.remove_ship("a16_splay_recoil")
 		a16_root.free()
 	else:
 		_check(false, "Real A16 GLB fixture failed to import via GLTFDocument (err=%d)" % a16_err)

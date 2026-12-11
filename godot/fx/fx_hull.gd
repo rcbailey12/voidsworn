@@ -2527,9 +2527,9 @@ func _read_points(root: Node3D) -> void:
 			var ex = n3.get_meta("extras", {})
 			if not ex is Dictionary:
 				ex = {}
-			# Issue 3140: detect authored mouths/mouth_dir BEFORE the zero-axis guard so a broken/zero-scale modern
+			# Issue 3140: detect authored mouths/mouth_dir/mouth_dirs BEFORE the zero-axis guard so a broken/zero-scale modern
 			# hp_rcs_* node still marks rcs_mouths_authored = true and skips cleanly instead of falling back to legacy.
-			if k == "rcs" and (ex.has("mouths") or n3.has_meta("mouths") or ex.has("mouth_dir") or n3.has_meta("mouth_dir")):
+			if k == "rcs" and (ex.has("mouths") or n3.has_meta("mouths") or ex.has("mouth_dir") or n3.has_meta("mouth_dir") or ex.has("mouth_dirs") or n3.has_meta("mouth_dirs")):
 				rcs_mouths_authored = true
 			var xf: Transform3D = inv * n3.global_transform
 			var f: Vector3 = -xf.basis.z
@@ -2654,6 +2654,43 @@ func _read_points(root: Node3D) -> void:
 								var mn2 := mv2 / mlen2
 								if mn2.is_finite():
 									row["mouth_dir"] = mn2
+					var raw_mdirs: Variant = ex.get("mouth_dirs")
+					if raw_mdirs == null and n3.has_meta("mouth_dirs"):
+						raw_mdirs = n3.get_meta("mouth_dirs")
+					if raw_mdirs is Array and row.has("mouths") and (raw_mdirs as Array).size() == (row["mouths"] as Array).size():
+						var parsed_mdirs: Array[Vector3] = []
+						var any_valid_mdir := false
+						for raw_bd in (raw_mdirs as Array):
+							var bd_n := Vector3.ZERO
+							if raw_bd is Array and (raw_bd as Array).size() == 3:
+								var bda := raw_bd as Array
+								if (bda[0] is float or bda[0] is int) and (bda[1] is float or bda[1] is int) and (bda[2] is float or bda[2] is int):
+									var bdx := float(bda[0])
+									var bdy := float(bda[1])
+									var bdz := float(bda[2])
+									if is_finite(bdx) and is_finite(bdy) and is_finite(bdz) and absf(bdx) <= 1e30 and absf(bdy) <= 1e30 and absf(bdz) <= 1e30:
+										var lbd := Vector3(bdx, bdy, bdz)
+										var xbd: Vector3 = xf.basis * lbd
+										if lbd.is_finite() and xbd.is_finite():
+											var xbl := xbd.length()
+											if is_finite(xbl) and xbl > 1e-6:
+												var xbn := xbd / xbl
+												if xbn.is_finite():
+													bd_n = xbn
+													any_valid_mdir = true
+							elif raw_bd is Vector3:
+								var bdv3 := raw_bd as Vector3
+								var xbd2: Vector3 = xf.basis * bdv3
+								if bdv3.is_finite() and xbd2.is_finite():
+									var xbl2 := xbd2.length()
+									if is_finite(xbl2) and xbl2 > 1e-6:
+										var xbn2 := xbd2 / xbl2
+										if xbn2.is_finite():
+											bd_n = xbn2
+											any_valid_mdir = true
+							parsed_mdirs.append(bd_n)
+						if any_valid_mdir:
+							row["mouth_dirs"] = parsed_mdirs
 			(points[k] as Array).append(row)
 			break
 	for k in points:
@@ -3002,6 +3039,8 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 			hit["mouths"] = best["mouths"]
 		if best.has("mouth_dir"):
 			hit["mouth_dir"] = best["mouth_dir"]
+		if best.has("mouth_dirs"):
+			hit["mouth_dirs"] = best["mouth_dirs"]
 		if float(best.get("r", 0.0)) > 0.0:
 			hit["r"] = float(best["r"])
 		return hit

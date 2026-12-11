@@ -1031,6 +1031,9 @@ class Kit:
             feat['mouths'] = mouths
             out_fit = part.fit.get('out')
             feat['mouth_dir'] = tuple(out_fit[1]) if out_fit else tuple(n)
+            mouth_dirs = [tuple(md[1]) for md in part.fit.get('mouth_dirs', [])]
+            if len(mouth_dirs) == len(mouths):
+                feat['mouth_dirs'] = mouth_dirs
             if 'bore_radius' in part.fit:
                 feat['bore_radius'] = float(part.fit['bore_radius'])
         self.features.append(feat)
@@ -1375,7 +1378,7 @@ class Kit:
         """path: the seam as (x, z) points from deck to belly, uneven along the patch plates (R186: never a straight cut)"""
         self.inside.append(dict(kind='break', name=name, x=x, note=note, path=path, orient=kind))
 
-    def point(self, kind, name, pos, side='', section='', note='', dir=None, mouths=None, mouth_dir=None, radius=None):
+    def point(self, kind, name, pos, side='', section='', note='', dir=None, mouths=None, mouth_dir=None, mouth_dirs=None, radius=None):
         """a hard point the sheet places (core, breach, rcs, board, bay); dir: a bay's launch direction (the recipe reads it,
         tools/blender/build_sheets/contract.py)"""
         row = dict(kind=kind, name=name, pos=tuple(pos), side=side, section=section, note=note, dir=tuple(dir) if dir else None)
@@ -1383,12 +1386,14 @@ class Kit:
             row['mouths'] = [tuple(m) for m in mouths]
         if mouth_dir:
             row['mouth_dir'] = tuple(mouth_dir)
+        if mouth_dirs:
+            row['mouth_dirs'] = [tuple(d) for d in mouth_dirs]
         if radius is not None:
             row['radius'] = float(radius)
         self.points.append(row)
 
     def rcs_from_thrusters(self):
-        """Register one hp_rcs_<n> hard point per modeled K.thruster(...) pod with exact mouths, mouth_dir, and radius (issue 3140)."""
+        """Register one hp_rcs_<n> hard point per modeled K.thruster(...) pod with exact mouths, mouth_dir, mouth_dirs, and radius (issue 3140)."""
         idx = sum(1 for p in self.points if p.get('kind') == 'rcs')
         for f in self.features:
             if f.get('kind') != 'thruster':
@@ -1396,7 +1401,8 @@ class Kit:
             pos = tuple(f['pos'])
             side = 'port' if pos[1] >= 0.0 else 'stbd'
             self.point('rcs', 'hp_rcs_%d' % idx, pos, side=side,
-                       mouths=f.get('mouths'), mouth_dir=f.get('mouth_dir'), radius=f.get('bore_radius'))
+                       mouths=f.get('mouths'), mouth_dir=f.get('mouth_dir'),
+                       mouth_dirs=f.get('mouth_dirs'), radius=f.get('bore_radius'))
             idx += 1
 
     def colour(self, name, x0, x1, where, note=''):

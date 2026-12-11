@@ -3642,6 +3642,33 @@ static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_l
 	return rcs_bore_origins("voidsworn", hit, out_local, hull_len, allow_legacy_fallback)
 
 
+# Issue 3140: paired physical RCS bore {p, d} resolver across all 6 factions. Preserves per-bore modeled splayed axes
+# from extras.mouth_dirs (e.g. Hullbreaker 4-bell quads splayed ~26.6 deg off pod normal) with strict finiteness and
+# non-zero length guards falling back cleanly to the pod's out_local axis.
+static func rcs_bore_samples(fac_id: String, hit: Dictionary, out_local: Vector3, hull_len: float,
+		allow_legacy_fallback := true) -> Array[Dictionary]:
+	var origins := rcs_bore_origins(fac_id, hit, out_local, hull_len, allow_legacy_fallback)
+	if origins.is_empty():
+		return []
+	var base_d := finite_unit_dir(out_local)
+	if base_d == Vector3.ZERO:
+		return []
+	var fid := fac_id.to_lower()
+	var raw_mdirs: Variant = hit.get("mouth_dirs")
+	var use_per_bore := (fid != "deathless") and (raw_mdirs is Array) and (raw_mdirs as Array).size() == origins.size()
+	var samples: Array[Dictionary] = []
+	for bi in origins.size():
+		var bd := base_d
+		if use_per_bore:
+			var cand_raw: Variant = (raw_mdirs as Array)[bi]
+			if cand_raw is Vector3:
+				var cand := finite_unit_dir(cand_raw as Vector3)
+				if cand != Vector3.ZERO:
+					bd = cand
+		samples.append({"p": origins[bi], "d": bd})
+	return samples
+
+
 # Issue 3140: shared RCS sizing contract for movement turns (_puff) and weapon/hit recoil (fx_ship._rcs).
 static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, active_move: bool,
 		mk := 0.0, esc := 0.0, use_glide := false, rough := 1.0, station_k := 0.55, bore_count_override := 0) -> Dictionary:
@@ -3767,16 +3794,29 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var vw := finite_unit_dir(world_basis * jet_dir)
 	if vw == Vector3.ZERO:
 		return
-	var bore_origins: Array[Vector3] = rcs_bore_origins(fac, hit, emit_dir, L, allow_fallback)
-	if bore_origins.is_empty():
+	var bore_samples: Array[Dictionary] = rcs_bore_samples(fac, hit, emit_dir, L, allow_fallback)
+	if bore_samples.is_empty():
 		return
+	var bore_origins: Array[Vector3] = []
+	var bore_dirs: Array[Vector3] = []
 	var bore_worlds: Array[Vector3] = []
-	for origin in bore_origins:
+	var bore_world_dirs: Array[Vector3] = []
+	for bs in bore_samples:
+		var origin: Vector3 = bs["p"]
+		var bore_local_d: Vector3 = bs["d"]
 		var live_p: Vector3 = motion * origin
 		var world_p: Vector3 = to_global(live_p) if is_inside_tree() else live_p
 		if not live_p.is_finite() or not world_p.is_finite():
 			return
+		var bd_motion := finite_unit_dir(motion.basis * bore_local_d)
+		var bd_world := finite_unit_dir(world_basis * bd_motion) if bd_motion != Vector3.ZERO else Vector3.ZERO
+		if bd_world == Vector3.ZERO:
+			bore_local_d = emit_dir
+			bd_world = vw
+		bore_origins.append(origin)
+		bore_dirs.append(bore_local_d)
 		bore_worlds.append(world_p)
+		bore_world_dirs.append(bd_world)
 	jet_count += 1
 	puff_emitted_count += 1
 	if _jets_hp_only:
@@ -3785,6 +3825,7 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 		puff_fallback_count += 1
 	last_puff_rcs = {
 		"p": nozzle, "bore_origins": bore_origins, "bore_worlds": bore_worlds,
+		"bore_dirs": bore_dirs, "bore_world_dirs": bore_world_dirs,
 		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")), "dir": emit_dir,
 		"mouth_dir": hit.get("mouth_dir", Vector3.ZERO), "world_dir": vw,
 	}
@@ -3809,13 +3850,15 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	for bi in bore_origins.size():
 		var bore_nozzle: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = bore_worlds[bi]
-		var mi := build_rcs_jet(fac, vw, jet_len, w_root, w_tip, alpha, fposmod(seed_val + float(bi) * 0.37, 1.0))
+		var bore_local_d: Vector3 = bore_dirs[bi]
+		var bore_world_d: Vector3 = bore_world_dirs[bi]
+		var mi := build_rcs_jet(fac, bore_world_d, jet_len, w_root, w_tip, alpha, fposmod(seed_val + float(bi) * 0.37, 1.0))
 		mi.top_level = true
 		add_child(mi)
 		mi.global_position = bore_world
-		# Issue 2042 / 3140: short, crisp directional fade anchored to each real physical bore origin.
+		# Issue 2042 / 3140: short, crisp directional fade anchored to each real physical bore origin and modeled bore axis.
 		puffs.append({"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
-			"nozzle": bore_nozzle, "out": emit_dir})
+			"nozzle": bore_nozzle, "out": bore_local_d})
 	# the Hullbreakers' overburn throws a little bright grit with each rough blast (sparks owned by issue 2018)
 	var n_sp := 0 if calm else int(tp.get("sparks", 0))   # Reduce motion: no thrown grit
 	if n_sp > 0:
