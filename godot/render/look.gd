@@ -1039,7 +1039,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		m.rim = 0.0
 		m.metallic_specular = minf(m.metallic_specular, 0.35)
 		if fleet_lighting_enabled():
-			m.ao_light_affect = maxf(m.ao_light_affect, 0.85)
+			m.ao_light_affect = maxf(m.ao_light_affect, 0.72)
 		return m
 	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():

@@ -644,38 +644,194 @@ def build(K):
         if F:
             K._obj('in_bh_reactor_cradles', V, F, 'frame', inside=True)
 
+    def spine_conduits():
+        """segmented longitudinal spine power trunks, overhead pipes, mezzanine catwalks, and vertical tie stanchions
+        (all strictly above PEEL + 0.35 inside B2..B1 and segmented <= 0.42u along X so death cuts tear cleanly)"""
+        VF, FF = [], []
+        VM, FM = [], []
+        VD, FD = [], []
+
+        def add_seg_box(V_, F_, x0_, x1_, y0_, y1_, z0_, z1_, max_seg=0.40):
+            if x1_ <= x0_ + 1e-4 or y1_ <= y0_ + 1e-4 or z1_ <= z0_ + 1e-4:
+                return
+            ns = max(1, int(math.ceil((x1_ - x0_) / max_seg)))
+            for k in range(ns):
+                xa = x0_ + (x1_ - x0_) * k / ns
+                xb = x0_ + (x1_ - x0_) * (k + 1) / ns
+                o = len(V_)
+                for x_ in (xa, xb):
+                    for y_ in (y0_, y1_):
+                        for z_ in (z0_, z1_):
+                            V_.append((x_, y_, z_))
+                F_.extend([
+                    (o + 0, o + 1, o + 3, o + 2), (o + 4, o + 6, o + 7, o + 5),
+                    (o + 0, o + 2, o + 6, o + 4), (o + 1, o + 5, o + 7, o + 3),
+                    (o + 0, o + 4, o + 5, o + 1), (o + 2, o + 3, o + 7, o + 6),
+                ])
+
+        # Longitudinal overhead and deck-side conduit runs flanking the central gun-deck passage (x = -3.50..+2.82)
+        for side in (1, -1):
+            for (yc, zc, hy, hz) in (
+                (0.11, 0.28, 0.024, 0.024),
+                (0.145, 0.22, 0.020, 0.020),
+                (0.125, -0.28, 0.026, 0.024),
+                (0.47, 0.25, 0.024, 0.024),
+                (0.47, -0.25, 0.024, 0.024),
+            ):
+                ya, yb = (yc - hy, yc + hy) if side > 0 else (-yc - hy, -yc + hy)
+                add_seg_box(VM, FM, -3.52, 2.82, ya, yb, zc - hz, zc + hz)
+            # Bow conduit trunks feeding the lance capacitor room behind B-1 (x = 3.16..5.30)
+            for zc in (0.18, -0.02, -0.28):
+                yc = 0.22
+                w_safe = min(hw_at(5.30, zc, IN), hw_at(3.16, zc, IN)) - 0.08
+                if w_safe > 0.14:
+                    yc = min(yc, w_safe - 0.03)
+                    ya, yb = (yc - 0.022, yc + 0.022) if side > 0 else (-yc - 0.022, -yc + 0.022)
+                    add_seg_box(VM, FM, 3.16, 5.30, ya, yb, zc - 0.022, zc + 0.022)
+            # Aft coolant & plenum feeder trunks spanning reactor through engine room (x = -5.85..-3.55)
+            for (yc, zc) in ((0.44, 0.26), (0.52, -0.26), (0.34, 0.48)):
+                w_safe = min(hw_at(-5.85, zc, IN), hw_at(-3.55, zc, IN)) - 0.08
+                if w_safe > yc + 0.03:
+                    ya, yb = (yc - 0.025, yc + 0.025) if side > 0 else (-yc - 0.025, -yc + 0.025)
+                    add_seg_box(VM, FM, -5.85, -3.55, ya, yb, zc - 0.025, zc + 0.025)
+            # Multi-level intermediate mezzanine catwalk decks at z = 0.01 between gun deck and upper deck
+            # so a broken midship cavity unmistakably reads as multi-tier warship structure.
+            for (xa, xb, y_in, y_out) in (
+                (1.10, 2.78, 0.16, 0.48),
+                (-0.55, 0.98, 0.16, 0.48),
+                (-3.05, -0.70, 0.16, 0.48),
+                (-3.50, -3.14, 0.16, 0.72),
+            ):
+                ya, yb = (y_in, y_out) if side > 0 else (-y_out, -y_in)
+                add_seg_box(VD, FD, xa, xb, ya, yb, -0.012, 0.022, max_seg=0.40)
+
+        # Transverse passage ceiling cross-ribs, vertical stanchions, and spine deck cross-beams
+        for x in (2.72, 2.30, 1.85, 1.40, 0.95, 0.50, 0.05, -0.40, -0.85, -1.30, -1.75, -2.20, -2.65, -3.10, -3.48):
+            # Overhead rib beam spanning the central passage & bays
+            add_seg_box(VF, FF, x - 0.032, x + 0.032, -0.50, 0.50, 0.285, 0.345)
+            # Lower deck cross-rib across the passage floor
+            add_seg_box(VF, FF, x - 0.030, x + 0.030, -0.50, 0.50, -0.345, -0.295)
+            # Vertical stanchions framing the central corridor and supporting the mezzanine catwalks
+            for side in (1, -1):
+                for yc in (0.145, 0.475):
+                    ya, yb = (yc - 0.024, yc + 0.024) if side > 0 else (-yc - 0.024, -yc + 0.024)
+                    add_seg_box(VF, FF, x - 0.028, x + 0.028, ya, yb, -0.34, 0.34)
+        # Vertical power-riser columns linking the gun deck through the upper deck to the dorsal trunk
+        for x in (2.35, 1.45, 0.55, -0.35, -1.25, -2.15, -3.05, -3.95, -4.85):
+            for side in (1, -1):
+                w_up = hw_at(x, 0.56, IN) - 0.07
+                if w_up > 0.24:
+                    yc = min(0.32, w_up - 0.04)
+                    ya, yb = (yc - 0.028, yc + 0.028) if side > 0 else (-yc - 0.028, -yc + 0.028)
+                    add_seg_box(VM, FM, x - 0.028, x + 0.028, ya, yb, 0.37, 0.58)
+        if FF:
+            K._obj('in_bh_spine_ribs', VF, FF, 'frame', inside=True)
+        if FM:
+            K._obj('in_bh_spine_conduits', VM, FM, 'machinery', inside=True)
+        if FD:
+            K._obj('in_bh_mid_mezzanine', VD, FD, 'deck', inside=True)
+
+    def corridor_lamps():
+        """localized warm amber emergency bulkhead sconces & recessed conduit lamps facing fore/aft/upward
+        at key stations so broken cavities show crisp warm internal illumination at cam 26 and cam 170"""
+        import kit as _kit
+        _kit.MATS.setdefault('vigil_lamp', ((1.0, 0.36, 0.08), 0.34))
+        VH, FH = [], []
+        VL, FL = [], []
+
+        def add_sconce(cx, cy, cz, u, n, hx, hy, depth):
+            c = Vector((cx, cy, cz))
+            u = Vector(u).normalized()
+            n = Vector(n).normalized()
+            v = n.cross(u).normalized()
+            corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            def loop(ax, ay, az):
+                return [tuple(c + u * (a * ax) + v * (b * ay) + n * az) for a, b in corners]
+            # Iron bezel
+            oh = len(VH)
+            VH.extend(loop(hx, hy, 0.0) + loop(hx * 0.90, hy * 0.88, depth))
+            FH.append((oh + 3, oh + 2, oh + 1, oh + 0))
+            for ii in range(4):
+                jj = (ii + 1) % 4
+                FH.append((oh + ii, oh + jj, oh + 4 + jj, oh + 4 + ii))
+            # Proud warm diffuser lens (quad faces only -> clean 0..1 diffuser UV in interior_kit.py)
+            ol = len(VL)
+            VL.extend(loop(hx * 0.72, hy * 0.56, depth * 0.45) + loop(hx * 0.72, hy * 0.56, depth * 1.25))
+            for ii in range(4):
+                jj = (ii + 1) % 4
+                FL.append((ol + ii, ol + jj, ol + 4 + jj, ol + 4 + ii))
+            FL.append((ol + 4, ol + 5, ol + 6, ol + 7))
+
+        # Fore- and aft-facing bulkhead sconces flanking the central spine & machinery bays (visible straight into B-1 / B-2 breaks)
+        for x in (2.68, 1.95, 1.20, 0.45, -0.30, -1.05, -1.80, -2.55, -3.38, -4.15, -4.95):
+            for side in (1, -1):
+                for face_x in (1, -1):
+                    # Gun deck bulkhead sconce at upper-mid height
+                    add_sconce(x + face_x * 0.036, side * 0.30, 0.14, (0, 1, 0), (face_x, 0, 0), 0.068, 0.034, 0.020)
+                # Side gallery wall lamp tilted slightly upward for cam 26 / cam 170 top-oblique views
+                if hw_at(x, 0.16, IN) > 0.76:
+                    add_sconce(x, side * 0.66, 0.16, (1, 0, 0), (0, -side * 0.85, 0.52), 0.085, 0.032, 0.020)
+            # Overhead corridor strip lamp under the upper deck slab facing down/fore-aft
+            add_sconce(x, 0.0, 0.33, (0, 1, 0), (0, 0, -1), 0.075, 0.035, 0.018)
+            # Upper deck bulkhead sconce visible when dorsal hull is torn
+            if hw_at(x, 0.50, IN) > 0.38:
+                for side in (1, -1):
+                    add_sconce(x + 0.035, side * 0.24, 0.49, (0, 1, 0), (1, 0, 0), 0.055, 0.026, 0.016)
+        # Bow capacitor & stores aft-facing sconces visible when the bow separates at B-1
+        for x in (3.30, 4.10, 4.85):
+            for side in (1, -1):
+                if hw_at(x, 0.18, IN) > 0.32:
+                    add_sconce(x - 0.035, side * 0.20, 0.18, (0, 1, 0), (-1, 0, 0), 0.058, 0.028, 0.018)
+                if hw_at(x, -0.34, IN) > 0.30:
+                    add_sconce(x - 0.035, side * 0.18, -0.34, (0, 1, 0), (-1, 0, 0), 0.052, 0.026, 0.016)
+        if FH:
+            K._obj('in_bh_corridor_lamp_bezels', VH, FH, 'frame', inside=True)
+        if FL:
+            K._obj('in_bh_corridor_lamps', VL, FL, 'vigil_lamp', inside=True)
+
     # decks: the bow deck (the lance's capacitor room over it), the gun deck and the upper deck between the seams, clear of both
     deck_slab('bow', -0.1, 5.5, 3.1)
-    deck_slab('upper', 0.36, 2.8, -5.9); deck_slab('gun', -0.36, 2.8, -3.3, inset=0.04)
-    deck_slab('main_aft', -0.36, -3.5, -5.9)
-    for i, x in enumerate((5.4, 4.5, 3.6, 3.15, 2.75, 1.1, -0.2, -1.5, -2.8, -3.6, -4.4, -5.2, -5.85)):
+    deck_slab('upper', 0.36, 2.86, -5.9); deck_slab('gun', -0.36, 2.86, -3.52, inset=0.04)
+    deck_slab('main_aft', -0.36, -3.52, -5.9)
+    for i, x in enumerate((5.4, 4.7, 3.95, 3.25, 2.75, 2.05, 1.35, 0.65, -0.05, -0.75, -1.45, -2.15, -2.85, -3.45, -4.10, -4.75, -5.35, -5.85)):
         if B2 < x < B1:   # the whole B-1 to B-2 compartment the peel weakens: the frames stop well above it
             frame_at('F%d_upper' % i, x, zr=[(PEEL + 0.35, 99.0)])
         else:
             frame_at('F%d' % i, x)
-    # Structural radial tie webs and reactor cradles anchoring midship galleries, upper bays, and reactor to the inner hull
-    # skin (all strictly above PEEL + 0.35 so nothing straddles the B-3 belly peel plane).
-    for i, x in enumerate((2.35, 1.45, 0.7, -0.2, -1.1, -2.1, -2.85)):
+    # Structural radial tie webs, spine conduits, mezzanine catwalks, and reactor cradles anchoring midship galleries,
+    # upper bays, and reactor to the inner hull skin (all strictly above PEEL + 0.35 inside B2..B1).
+    for i, x in enumerate((2.45, 1.75, 1.05, 0.35, -0.35, -1.05, -1.75, -2.45, -3.15)):
         hull_braces('web_mid_%d' % i, x, -0.32, 0.32, 0.72)
-    for i, x in enumerate((-3.75, -4.4, -5.05)):
+    for i, x in enumerate((-3.75, -4.35, -4.95, -5.55)):
         hull_braces('web_react_%d' % i, x, -0.34, 0.30, 0.68)
-    for i, x in enumerate((2.0, 0.4, -1.2, -2.8, -4.4)):
-        hull_braces('web_up_%d' % i, x, 0.38, 0.54, 0.52)
+    for i, x in enumerate((2.40, 1.50, 0.60, -0.30, -1.20, -2.10, -3.00, -3.90, -4.80)):
+        hull_braces('web_up_%d' % i, x, 0.38, 0.54, 0.50)
     reactor_cradles()
-    room('lance_capacitors', 'machinery', 5.4, 3.2, -0.04, 0.42, note='the Oath lance\'s capacitor room: the trunk\'s charge banks behind the emitter')
-    room('bow_stores', 'hold', 5.2, 3.2, -0.6, -0.15, note='bow stores and the bow thrusters\' feeds')
-    side_room('gun_gallery', 'gallery', 2.6, -3.1, -0.31, 0.3, 0.78, note='the gun crews\' galleries behind the ports, ember-lit: the old manual gun deck (lore 2.5)')
+    spine_conduits()
+    corridor_lamps()
+    room('lance_capacitors', 'machinery', 5.4, 3.15, -0.04, 0.42, note='the Oath lance\'s capacitor room: the trunk\'s charge banks behind the emitter')
+    room('bow_stores', 'hold', 5.2, 3.15, -0.6, -0.15, note='bow stores and the bow thrusters\' feeds')
+    side_room('gun_gallery', 'gallery', 2.82, -3.1, -0.31, 0.3, 0.78, note='the gun crews\' galleries behind the ports, ember-lit: the old manual gun deck (lore 2.5)')
     for suffix, y0, y1 in (('p', 0.5, 0.74), ('s', -0.74, -0.5)):
-        K.room('shell_rooms_' + suffix, 'magazine', -3.0, 2.5, y0, y1, -0.3, 0.05, note='the battery shell room inboard of the gun gallery')
-    room('gun_deck_passage', 'crew', 2.6, -3.1, -0.31, 0.3, ymax=0.13, note='long centre passage between the crew bays')
-    K.room('fire_plot', 'bridge', -0.5, 1.0, 0.16, 0.45, -0.31, 0.3, note='the broadside plotting room (no AI: plotted by hand)')
-    K.room('crew_mid', 'crew', -3.1, -0.7, -0.45, -0.16, -0.31, 0.3, note='crew berths alongside the passage')
-    room('upper_rooms', 'crew', 2.6, -1.2, 0.4, 0.62, note='the gunners\' mess and the chalk wall where the names go up before launch')
+        K.room('shell_rooms_' + suffix, 'magazine', -3.05, 2.80, y0, y1, -0.3, 0.08, note='the battery shell room inboard of the gun gallery')
+    room('gun_deck_passage', 'crew', 2.82, -3.1, -0.31, 0.3, ymax=0.13, note='long centre passage between the crew bays')
+    # Fill forward and aft midship core bays right up to B-1 (2.95) and the reactor bulkhead (-3.6) so no hollow air void opens.
+    K.room('capacitor_bank_p', 'machinery', 1.05, 2.80, 0.16, 0.46, -0.31, 0.30, note='forward gunnery capacitor banks and targeting relays behind B-1')
+    K.room('fire_plot', 'bridge', -0.55, 1.00, 0.16, 0.46, -0.31, 0.30, note='the broadside plotting room (no AI: plotted by hand)')
+    K.room('crew_port_aft', 'crew', -3.10, -0.60, 0.16, 0.46, -0.31, 0.30, note='port gun crews\' ready bay and damage-control lockers')
+    K.room('fwd_hoist_s', 'bridge', 1.05, 2.80, -0.46, -0.16, -0.31, 0.30, note='forward hoist director and fire-control bay behind B-1')
+    K.room('shell_hoist_s', 'machinery', -0.65, 1.00, -0.46, -0.16, -0.31, 0.30, note='midship hydraulic shell-hoist machinery and power relays')
+    K.room('crew_mid', 'crew', -3.10, -0.70, -0.46, -0.16, -0.31, 0.30, note='crew berths alongside the passage')
+    # Bridge the aft midship transfer bay (-3.55..-3.12) directly into the reactor compartment.
+    K.room('conduit_aft_p', 'machinery', -3.55, -3.12, 0.16, 0.78, -0.31, 0.30, note='port reactor feeder bus and power distribution manifold')
+    K.room('conduit_aft_s', 'machinery', -3.55, -3.12, -0.78, -0.16, -0.31, 0.30, note='starboard reactor feeder bus and power distribution manifold')
+    K.room('aft_bulkhead_watch', 'crew', -3.55, -3.12, -0.14, 0.14, -0.31, 0.30, note='aft bulkhead watch lock between midship passage and reactor')
+    room('upper_rooms', 'crew', 2.82, -1.2, 0.4, 0.62, note='the gunners\' mess and the chalk wall where the names go up before launch')
     room('command', 'bridge', -1.4, -2.2, 0.4, 0.62, note='the command deck under the spine block\'s slits')
     room('plenum', 'machinery', -2.3, -5.7, 0.4, 0.62, note='the heat plenum feeding the spire line')
-    room('reactor', 'core', -3.6, -5.2, -0.4, 0.3, ymax=0.75, note='the reactor: its heat goes up through the plenum into the spires (hp_core)')
-    side_room('coolant', 'machinery', -3.6, -5.2, -0.4, 0.28, 0.82, note='coolant pumps either side of the reactor')
-    room('engine_room', 'engroom', -5.35, -5.9, -0.4, 0.3, note='the engine room and the two drives\' feeds')
+    room('reactor', 'core', -3.6, -5.2, -0.34, 0.3, ymax=0.75, note='the reactor: its heat goes up through the plenum into the spires (hp_core)')
+    side_room('coolant', 'machinery', -3.6, -5.2, -0.34, 0.28, 0.82, note='coolant pumps either side of the reactor')
+    room('engine_room', 'engroom', -5.35, -5.9, -0.34, 0.3, note='the engine room and the two drives\' feeds')
     K.armour('upper facets and deck', 0.16, 'forged plate over the galleries')
     K.armour('broadside band and lips', 0.2, 'the gun deck face, the heaviest belt')
     K.armour('spearhead', 0.22, 'solid forged layers toward the point round the lance')
