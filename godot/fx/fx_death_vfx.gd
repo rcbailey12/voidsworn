@@ -302,19 +302,38 @@ static func emit_chorus_ichor(fx, src, p: Vector3, aim: Vector3, at: float, reac
 	return mi
 
 
+static func sunward_seam_footprint(src, tier: String, beat: float, low := false) -> Vector2:
+	var core_mod = load("res://fx/layers/core.gd")
+	var death_mod = load("res://fx/fx_death.gd")
+	var b := clampf(beat, 0.22, 1.15)
+	var px: float = float(core_mod.death_pixels(tier)) * b * (0.82 if low else 1.0)
+	var world: float = px * float(death_mod.STAGING_UNITS_PER_PIXEL)
+	if is_instance_valid(src) and src.hull != null:
+		var cap := float(src.hull.L) * float(core_mod.DEATH_BODY_MAX_L) * clampf(b, 0.25, 1.0)
+		world = minf(world, cap)
+	return Vector2(world, px)
+
+
+static func meridian_footprint(src, extent: float, floor_px: float, beat := 1.0, low := false) -> Vector2:
+	var size := extent * (0.84 if low else 1.0)
+	if is_instance_valid(src) and src.hull != null:
+		var cap := float(src.hull.L) * 0.58 * clampf(beat, 0.25, 1.0)
+		size = minf(size, cap)
+	return Vector2(size, floor_px * (0.84 if low else 1.0))
+
+
 static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		beat: float, soft: bool, frame = null, anchor: Node3D = null, role := "seam_blast",
 		seam_index := 0, duration := 0.62) -> MeshInstance3D:
 	var core_mod = load("res://fx/layers/core.gd")
-	var death_mod = load("res://fx/fx_death.gd")
 	var low: bool = String(fx.quality) == "low"
 	var b := clampf(beat, 0.22, 1.15)
-	var px: float = float(core_mod.death_pixels(tier)) * b * (0.82 if low else 1.0)
-	var world: float = px * float(death_mod.STAGING_UNITS_PER_PIXEL)
+	var fp := sunward_seam_footprint(src, tier, b, low)
+	var world := fp.x
+	var px := fp.y
 	var cap := 0.0
 	if is_instance_valid(src) and src.hull != null:
 		cap = float(src.hull.L) * float(core_mod.DEATH_BODY_MAX_L) * clampf(b, 0.25, 1.0)
-		world = minf(world, cap)
 	var vel := Vector3.ZERO
 	if is_instance_valid(src) and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
@@ -341,11 +360,11 @@ static func emit_meridian_blast(fx, src, p: Vector3, along: Vector3, at: float, 
 		anchor: Node3D = null, role := "meridian_split", duration := 0.66) -> MeshInstance3D:
 	var core_mod = load("res://fx/layers/core.gd")
 	var low: bool = String(fx.quality) == "low"
-	var size := extent * (0.84 if low else 1.0)
+	var fp := meridian_footprint(src, extent, floor_px, beat, low)
+	var size := fp.x
 	var cap := 0.0
 	if is_instance_valid(src) and src.hull != null:
 		cap = float(src.hull.L) * 0.58 * clampf(beat, 0.25, 1.0)
-		size = minf(size, cap)
 	var vel := Vector3.ZERO
 	if is_instance_valid(src) and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
@@ -354,7 +373,7 @@ static func emit_meridian_blast(fx, src, p: Vector3, along: Vector3, at: float, 
 	var effective_soft := soft or bool(fx.reduce_flashing)
 	var active_pow := (0.95 if effective_soft else maxf(power, 3.8))
 	var mi := _spawn_card(fx, src, "death_meridian_arc_blast", p, at, minf(duration, 0.68), size,
-		floor_px * (0.84 if low else 1.0), "fx_death_meridian_arc_blast", effective_soft, active_pow,
+		fp.y, "fx_death_meridian_arc_blast", effective_soft, active_pow,
 		frame, vel, anchor, "core", role, false, along, -1, cap)
 	if mi != null:
 		mi.set_meta("death_core_tier", str(src.death_tier) if is_instance_valid(src) else "cruiser")

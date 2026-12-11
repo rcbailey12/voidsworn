@@ -201,10 +201,16 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	var half: float = site[2]
 	var up: Vector3 = (frame as Transform3D).basis.y.normalized() if frame is Transform3D else Vector3.UP
 	var lift := up * W * LIFT_SHARE
-	var power := 5.0 if not soft else 2.4
 	var blast_extent := maxf(half / FLASH_REACH * 2.0, L * 0.44)
 	var core_mod = load("res://fx/layers/core.gd")
 	var floor_px: float = float(core_mod.death_pixels(str(s.death_tier)))
+	var low_q: bool = String(fx.quality) == "low"
+	var fp: Vector2 = DEATH_VFX.meridian_footprint(s, blast_extent, floor_px, 1.0, low_q)
+	var hero: bool = str(s.death_tier) == "capital" or bool(s.flagship) or bool(s.death_big)
+	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
+		and fx.flash_ok(fx.now, bar + lift, fp.x, fp.y, 0.18, hero)
+	soft = not booked
+	var power := 5.0 if not soft else 2.4
 	var blast := DEATH_VFX.emit_meridian_blast(fx, s, bar + lift, along, fx.now, blast_extent, floor_px, power, soft, frame,
 		1.0, null, "meridian_split", 0.66)
 	if blast != null:
@@ -233,8 +239,13 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 	var extent := maxf(minf(L * 0.28 * b, W * 0.85), L * 0.12 * b)
 	var core_mod = load("res://fx/layers/core.gd")
 	var floor_px: float = float(core_mod.death_pixels(str(src.death_tier))) * b * 0.65
-	DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not soft else 2.2, soft, frame,
-		b, null, "meridian_pop", 0.44)
+	var low_q: bool = String(fx.quality) == "low"
+	var fp: Vector2 = DEATH_VFX.meridian_footprint(src, extent, floor_px, b, low_q)
+	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
+		and fx.flash_ok(at, p, fp.x, fp.y, 0.18, false)
+	var effective_soft := not booked
+	DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not effective_soft else 2.2,
+		effective_soft, frame, b, null, "meridian_pop", 0.44)
 
 
 ## Authored pre-split tell beat on the hull's exact cut seam: scaled Stage 2 death_meridian_arc_blast pop

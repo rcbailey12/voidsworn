@@ -7065,6 +7065,30 @@ static func _near_break(plan: Dictionary, q: Vector3, reach: float) -> bool:
 	return false
 
 
+static func _seam_piece_pairs(br: Dictionary, bi: int) -> Array[Vector2i]:
+	var pairs: Array[Vector2i] = []
+	if br.has("label_pairs"):
+		var lp: Variant = br.get("label_pairs")
+		if lp is Array:
+			for item in (lp as Array):
+				if item is Vector2i:
+					var pv: Vector2i = item
+					pairs.append(pv)
+		return pairs
+	pairs.append(Vector2i(int(br.get("parent", bi)), int(br.get("piece", bi + 1))))
+	return pairs
+
+
+static func _seam_peers_for_piece(br: Dictionary, bi: int, pi: int) -> PackedInt32Array:
+	var peers := PackedInt32Array()
+	for pair in _seam_piece_pairs(br, bi):
+		if pair.x == pi and not peers.has(pair.y):
+			peers.append(pair.y)
+		elif pair.y == pi and not peers.has(pair.x):
+			peers.append(pair.x)
+	return peers
+
+
 static func _assign_sunward_seam_sites(s, wreck: Dictionary, pieces: Array, plan: Dictionary, bu: Dictionary) -> void:
 	var breaks: Array = plan.get("breaks", [])
 	var held_bi := int(s.get_meta("death_glued_break", -1)) if (not bu.is_empty() and bu.has("child_node")) else -1
@@ -7079,14 +7103,13 @@ static func _assign_sunward_seam_sites(s, wreck: Dictionary, pieces: Array, plan
 		var sites := PackedVector3Array()
 		var seam_ids := PackedInt32Array()
 		if not breaks.is_empty():
-			var border_seams: Array[int] = []
-			for cand in [pi - 1, pi]:
-				if cand >= 0 and cand < breaks.size() and cand != held_bi and not border_seams.has(cand):
-					border_seams.append(cand)
 			var verts: PackedVector3Array = pc.get("lip", pc.get("edge", PackedVector3Array()))
 			var seam_tol := maxf(float(s.hull.L) * 0.045, 0.25)
-			for bi in border_seams:
+			for bi in breaks.size():
+				if bi == held_bi: continue
 				var br: Dictionary = breaks[bi]
+				var peers := _seam_peers_for_piece(br, bi, pi)
+				if peers.is_empty(): continue
 				var br_at := Vector3.ZERO
 				var at_v: Variant = br.get("at", Vector3.ZERO)
 				if at_v is Vector3: br_at = at_v
@@ -7094,11 +7117,24 @@ static func _assign_sunward_seam_sites(s, wreck: Dictionary, pieces: Array, plan
 				var n_v: Variant = br.get("n", Vector3.RIGHT)
 				if n_v is Vector3 and n_v.length_squared() > 1e-6: br_n = n_v.normalized()
 				var matched := PackedVector3Array()
-				var step_v := maxi(1, verts.size() / 96)
-				for vi in range(0, verts.size(), step_v):
-					var v: Vector3 = verts[vi]
-					if v.is_finite() and absf((v - br_at).dot(br_n)) <= seam_tol:
-						matched.append(v)
+				if br.has("label_joint"):
+					var ll: Variant = pc.get("label_lips", {})
+					if ll is Dictionary:
+						var joint_id := int(br["label_joint"])
+						for peer in peers:
+							var lip: PackedVector3Array = (ll as Dictionary).get(Vector2i(joint_id, peer), PackedVector3Array())
+							var step_l := maxi(1, lip.size() / 96)
+							for vi in range(0, lip.size(), step_l):
+								var lv: Vector3 = lip[vi]
+								if lv.is_finite():
+									matched.append(lv)
+				else:
+					var step_v := maxi(1, verts.size() / 96)
+					for vi in range(0, verts.size(), step_v):
+						var v: Vector3 = verts[vi]
+						var gap := absf(_break_f(br, v) if br.has("waves") else (v - br_at).dot(br_n))
+						if v.is_finite() and gap <= seam_tol:
+							matched.append(v)
 				if not matched.is_empty():
 					var p0: Vector3 = matched[matched.size() / 2]
 					sites.append(p0)
@@ -7114,7 +7150,7 @@ static func _assign_sunward_seam_sites(s, wreck: Dictionary, pieces: Array, plan
 						if best_d > 0.01:
 							sites.append(far)
 							seam_ids.append(bi)
-				else:
+				elif not br.has("label_joint"):
 					var tang := br_n.cross(Vector3.UP if absf(br_n.y) < 0.9 else Vector3.BACK).normalized()
 					var clamped := Vector3(
 						clampf(br_at.x, box.position.x, box.end.x),
@@ -7129,17 +7165,17 @@ static func _assign_sunward_seam_sites(s, wreck: Dictionary, pieces: Array, plan
 						clampf(off.z, box.position.z, box.end.z))
 					sites.append(off)
 					seam_ids.append(bi)
-		if sites.is_empty():
+		else:
 			var ts := Vector3.ZERO
 			var tv: Variant = node.get_meta("tear_site", Vector3.ZERO)
 			if tv is Vector3: ts = tv
 			sites.append(cen + ts)
-			seam_ids.append(maxi(0, mini(pi, maxi(breaks.size() - 1, 0))))
+			seam_ids.append(0)
 		node.set_meta("sec_sites", sites)
 		node.set_meta("sec_seam_indices", seam_ids)
 
 
-static func _sunward_seam_surface_point(s, pc: Dictionary, br: Dictionary) -> Vector3:
+static func _sunward_seam_surface_point(s, pc: Dictionary, br: Dictionary, peer := -1) -> Vector3:
 	var br_at := Vector3.ZERO
 	var at_v: Variant = br.get("at", Vector3.ZERO)
 	if at_v is Vector3: br_at = at_v
@@ -7152,6 +7188,30 @@ static func _sunward_seam_surface_point(s, pc: Dictionary, br: Dictionary) -> Ve
 	if up_plane.length_squared() < 1e-4:
 		up_plane = Vector3.FORWARD - br_n * Vector3.FORWARD.dot(br_n)
 	up_plane = up_plane.normalized()
+	if br.has("label_joint") and not pc.is_empty():
+		var try_peers := PackedInt32Array()
+		if peer >= 0:
+			try_peers.append(peer)
+		else:
+			for pair in _seam_piece_pairs(br, 0):
+				if not try_peers.has(pair.x): try_peers.append(pair.x)
+				if not try_peers.has(pair.y): try_peers.append(pair.y)
+		for cand_peer in try_peers:
+			var lip_p := _split_gas_lip(pc, br, up_plane, L, cand_peer)
+			if lip_p.is_finite():
+				if _pilot_surface_death(s):
+					var skin: Dictionary = h.contact_surface(lip_p, up_plane)
+					if not skin.is_empty():
+						var sp_v: Variant = skin.get("p")
+						if sp_v is Vector3:
+							var sp: Vector3 = sp_v
+							if lip_p.distance_to(sp) <= L * 0.04:
+								return sp
+				return lip_p
+	if br.has("waves") and not pc.is_empty():
+		var wave_p := _split_gas_lip(pc, br, up_plane, L, peer)
+		if wave_p.is_finite():
+			return wave_p
 	var side_plane := br_n.cross(up_plane)
 	if side_plane.length_squared() > 1e-4:
 		side_plane = side_plane.normalized()
@@ -7174,7 +7234,7 @@ static func _sunward_seam_surface_point(s, pc: Dictionary, br: Dictionary) -> Ve
 		for vi in range(0, verts.size(), step_v):
 			var v: Vector3 = verts[vi]
 			if not v.is_finite(): continue
-			var d := absf((v - br_at).dot(br_n))
+			var d := absf(_break_f(br, v) if br.has("waves") else (v - br_at).dot(br_n))
 			if d < best_d:
 				best_d = d
 				best_v = v
@@ -7184,36 +7244,65 @@ static func _sunward_seam_surface_point(s, pc: Dictionary, br: Dictionary) -> Ve
 				if not skin.is_empty():
 					var sp_v: Variant = skin.get("p")
 					if sp_v is Vector3:
-						return sp_v
+						var sp: Vector3 = sp_v
+						if best_v.distance_to(sp) <= L * 0.04:
+							return sp
 			return best_v
 	return br_at
 
 
-static func _sunward_seam_node(wreck: Dictionary, plan: Dictionary, bi: int) -> Node3D:
+static func _sunward_seam_anchor(wreck: Dictionary, plan: Dictionary, bi: int, pieces: Array = []) -> Dictionary:
 	var breaks: Array = plan.get("breaks", [])
+	if bi < 0 or bi >= breaks.size():
+		return {}
+	var br: Dictionary = breaks[bi]
 	var br_at := Vector3.ZERO
-	if bi >= 0 and bi < breaks.size():
-		var at_v: Variant = breaks[bi].get("at", Vector3.ZERO)
-		if at_v is Vector3: br_at = at_v
-	var best: Node3D = null
-	var best_d := INF
-	for nd: Node3D in wreck["nodes"]:
+	var at_v: Variant = br.get("at", Vector3.ZERO)
+	if at_v is Vector3: br_at = at_v
+	var by_piece := {}
+	for nd: Node3D in wreck.get("nodes", []):
 		if not is_instance_valid(nd) or nd.has_meta("glued"): continue
 		var pi := int(nd.get_meta("piece_i", -1))
-		if pi == bi or pi == bi + 1:
+		if pi >= 0:
+			by_piece[pi] = nd
+	var labelled := br.has("label_joint")
+	var joint_id := int(br.get("label_joint", -1))
+	var best_node: Node3D = null
+	var best_pi := -1
+	var best_peer := -1
+	var best_has_lip := false
+	var best_d := INF
+	for pair in _seam_piece_pairs(br, bi):
+		for side in 2:
+			var pi := pair.x if side == 0 else pair.y
+			var peer := pair.y if side == 0 else pair.x
+			if not by_piece.has(pi): continue
+			var nd: Node3D = by_piece[pi]
+			var has_lip := false
+			if labelled and pi < pieces.size():
+				var pc: Dictionary = pieces[pi]
+				var ll: Variant = pc.get("label_lips", {})
+				if ll is Dictionary:
+					var lip: PackedVector3Array = (ll as Dictionary).get(Vector2i(joint_id, peer), PackedVector3Array())
+					has_lip = not lip.is_empty()
 			var cen := Vector3.ZERO
 			var cv: Variant = nd.get_meta("piece_cen", Vector3.ZERO)
 			if cv is Vector3: cen = cv
 			var d := cen.distance_squared_to(br_at)
-			if d < best_d:
+			if best_node == null or (has_lip and not best_has_lip) or (has_lip == best_has_lip and d < best_d):
 				best_d = d
-				best = nd
-	if best != null:
-		return best
-	for nd: Node3D in wreck["nodes"]:
-		if is_instance_valid(nd) and not nd.has_meta("glued"):
-			return nd
-	return wreck["nodes"][0] if not (wreck["nodes"] as Array).is_empty() else null
+				best_node = nd
+				best_pi = pi
+				best_peer = peer
+				best_has_lip = has_lip
+	if best_node != null:
+		return {"node": best_node, "piece": best_pi, "peer": best_peer}
+	return {}
+
+
+static func _sunward_seam_node(wreck: Dictionary, plan: Dictionary, bi: int, pieces: Array = []) -> Node3D:
+	var anchor := _sunward_seam_anchor(wreck, plan, bi, pieces)
+	return anchor.get("node", null) as Node3D
 
 
 static func _sunward_extra_seam_blast(fx, s, node_ref: WeakRef, local: Vector3, seam_n: Vector3, tint: Color,
@@ -7227,11 +7316,14 @@ static func _sunward_extra_seam_blast(fx, s, node_ref: WeakRef, local: Vector3, 
 	if pc_v is Vector3: piece_cen = pc_v
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -piece_cen)
 	var nw: Vector3 = (frame.basis * seam_n).normalized() if seam_n.length_squared() > 1e-6 else frame.basis.y.normalized()
-	var soft: bool = bool(fx.reduce_flashing) or String(fx.quality) == "low"
+	var low_q: bool = String(fx.quality) == "low"
+	var fp: Vector2 = DEATH_VFX.sunward_seam_footprint(s, tl.tier, 0.86, low_q)
+	var booked: bool = not low_q and not bool(fx.reduce_flashing) and fx.flash_ok(fx.now, p, fp.x, fp.y, 0.20, false)
+	var soft: bool = not booked
 	DEATH_VFX.emit_sunward_seam_blast(fx, s, p, nw, fx.now, tl.tier, 0.86, soft, frame, node,
 		"seam_break_blast", seam_index, 0.62)
 	fx.light(p, fx.now, 0.20, 2.2 if soft else 4.8, tint, 3 if soft else 0,
-		float(CORE_LIGHT_REACH.get(tl.tier, 35.0)) * 0.85, not soft)
+		float(CORE_LIGHT_REACH.get(tl.tier, 35.0)) * 0.85, booked)
 
 
 static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3, seam_index := -1) -> void:
@@ -7684,14 +7776,16 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if _sunward_tear(s) and not plan.is_empty() and not (plan["breaks"] as Array).is_empty():
 			var brs: Array = plan["breaks"]
 			var held_bi := int(s.get_meta("death_glued_break", -1)) if (not bu.is_empty() and bu.has("child_node")) else -1
-			var lead_node := _sunward_seam_node(wreck, plan, first_bi)
+			var lead_anchor := _sunward_seam_anchor(wreck, plan, first_bi, pieces)
+			var lead_node: Node3D = lead_anchor.get("node", null) as Node3D
 			if lead_node != null:
 				var lead_cen := Vector3.ZERO
 				var lcv: Variant = lead_node.get_meta("piece_cen", Vector3.ZERO)
 				if lcv is Vector3: lead_cen = lcv
-				var lead_pi := int(lead_node.get_meta("piece_i", -1))
+				var lead_pi := int(lead_anchor.get("piece", int(lead_node.get_meta("piece_i", -1))))
+				var lead_peer := int(lead_anchor.get("peer", -1))
 				var lead_pc: Dictionary = pieces[lead_pi] if lead_pi >= 0 and lead_pi < pieces.size() else {}
-				var lead_at := _sunward_seam_surface_point(s, lead_pc, brs[first_bi])
+				var lead_at := _sunward_seam_surface_point(s, lead_pc, brs[first_bi], lead_peer)
 				lip = lead_node
 				local = lead_at - lead_cen
 				joint = lead_at
@@ -7702,14 +7796,16 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			var extra_idx := 0
 			for bi in brs.size():
 				if bi == first_bi or bi == held_bi: continue
-				var seam_node := _sunward_seam_node(wreck, plan, bi)
+				var seam_anchor := _sunward_seam_anchor(wreck, plan, bi, pieces)
+				var seam_node: Node3D = seam_anchor.get("node", null) as Node3D
 				if seam_node == null: continue
 				var sc := Vector3.ZERO
 				var scv: Variant = seam_node.get_meta("piece_cen", Vector3.ZERO)
 				if scv is Vector3: sc = scv
-				var spi := int(seam_node.get_meta("piece_i", -1))
+				var spi := int(seam_anchor.get("piece", int(seam_node.get_meta("piece_i", -1))))
+				var speer := int(seam_anchor.get("peer", -1))
 				var spc: Dictionary = pieces[spi] if spi >= 0 and spi < pieces.size() else {}
-				var sat := _sunward_seam_surface_point(s, spc, brs[bi])
+				var sat := _sunward_seam_surface_point(s, spc, brs[bi], speer)
 				var sn := Vector3.RIGHT
 				var sn_v: Variant = brs[bi].get("n", Vector3.RIGHT)
 				if sn_v is Vector3: sn = sn_v
@@ -8114,7 +8210,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		allowed = core.sunward_flash_ok(fx, p, impact.x * growth * PILOT.IMPACT_FIRE_SHARE, float(row[1]), hero or src.death_big)
 	else:
 		var span: float = load("res://fx/layers/core.gd").death_pixels(band) if staged else px
-		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, float(row[1]), hero)
+		var allow_hero: bool = hero or (staged and MERIDIAN.active(src) and src != null and src.death_big)
+		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, float(row[1]), allow_hero)
 	if src != null:
 		src.set_meta("ls_core_refused", not allowed)
 	if not sunward_staged and staged and MERIDIAN.active(src):
@@ -8515,13 +8612,23 @@ static func _snap(fx, s, wreck: Dictionary, child, bu: Dictionary) -> void:
 		var snap_p := p
 		var job_v: Variant = s.get_meta("cut_job", {})
 		if job_v is Dictionary and snap_bi >= 0:
-			var jplan: Dictionary = (job_v as Dictionary).get("plan", {})
+			var jdict := job_v as Dictionary
+			var jplan: Dictionary = jdict.get("plan", {})
 			var jbrs: Array = jplan.get("breaks", [])
 			if snap_bi < jbrs.size():
-				var surf_at := _sunward_seam_surface_point(s, {}, jbrs[snap_bi])
+				var child_pi := int(child.get_meta("piece_i", int(bu.get("child", -1))))
+				var jpieces: Array = jdict.get("out", [])
+				var child_pc: Dictionary = jpieces[child_pi] if child_pi >= 0 and child_pi < jpieces.size() else {}
+				var snap_peers := _seam_peers_for_piece(jbrs[snap_bi], snap_bi, child_pi)
+				var snap_peer := int(snap_peers[0]) if not snap_peers.is_empty() else -1
+				var surf_at := _sunward_seam_surface_point(s, child_pc, jbrs[snap_bi], snap_peer)
 				snap_p = snap_frame * surf_at
+		var snap_low: bool = String(fx.quality) == "low"
+		var snap_fp: Vector2 = DEATH_VFX.sunward_seam_footprint(s, str(s.death_tier), 0.82, snap_low)
+		var snap_booked: bool = not snap_low and not bool(fx.reduce_flashing) \
+			and fx.flash_ok(fx.now, snap_p, snap_fp.x, snap_fp.y, 0.18, false)
 		DEATH_VFX.emit_sunward_seam_blast(fx, s, snap_p, snap_frame.basis.y.normalized(), fx.now, str(s.death_tier),
-			0.82, bool(fx.reduce_flashing) or String(fx.quality) == "low", snap_frame, child,
+			0.82, not snap_booked, snap_frame, child,
 			"seam_snap_blast", snap_bi, 0.58)
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 10)

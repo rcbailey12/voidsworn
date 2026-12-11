@@ -14,6 +14,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const CORE := preload("res://fx/layers/core.gd")
+const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 
 const EXPECTED_ASSETS := [
@@ -313,9 +314,10 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 						seen_ids[key] = true
 						legacy_draws.append("ithar:core_glasswright_legacy")
 			elif faction == "chorus":
-				if rupture_asset in ["tissue_tear", "ichor_jet"]:
+				var rupture_part := str(mi.get_meta("rupture_part", ""))
+				if rupture_asset == "tissue_tear" or (rupture_asset == "ichor_jet" and rupture_part not in ["tell", "twitch"]):
 					seen_ids[key] = true
-					legacy_draws.append("chorus:" + rupture_asset)
+					legacy_draws.append("chorus:" + rupture_asset + ":" + rupture_part)
 				if pic_kind == "gas":
 					seen_ids[key] = true
 					chorus_gas_count += 1
@@ -350,6 +352,270 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 		"calm_violations": calm_violations,
 		"atlas_binding_errors": atlas_binding_errors,
 	}
+
+
+func _verify_flash_budget_saturation() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0.0, 60.0, 60.0)
+	cam.look_at(Vector3.ZERO, Vector3.UP)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": false})
+	fx.dstate["physics_on"] = false
+	fx.step(1.0)
+	await process_frame
+
+	var s_sun = _make_ship(fx, world, "budget_sunward", "voidsworn")
+	var s_mer = _make_ship(fx, world, "budget_meridian", "hegemony")
+	var tl := DEATH.DeathTimeline.new(true, 2, "cruiser", "blast")
+
+	# 1. Sunward _sunward_extra_seam_blast with all 3 flash slots filled -> soft card + unbooked soft light.
+	var piece_nd := Node3D.new()
+	piece_nd.set_meta("piece_i", 1)
+	piece_nd.set_meta("piece_cen", Vector3(4.0, 0.0, 0.0))
+	fx.phys_root.add_child(piece_nd)
+	piece_nd.global_position = Vector3(4.0, 0.0, 0.0)
+	fx._flashes = PackedFloat64Array([fx.now - 0.70, fx.now - 0.45, fx.now - 0.20])
+	var ref_before := fx._refused.size()
+	var lev_before := fx._lev.size()
+	DEATH._sunward_extra_seam_blast(fx, s_sun, weakref(piece_nd), Vector3(0.0, 1.5, 0.0),
+		Vector3.RIGHT, Color(1.0, 0.55, 0.15), tl, 1)
+	var break_card: MeshInstance3D = null
+	for ch in piece_nd.get_children():
+		if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "seam_break_blast":
+			break_card = ch as MeshInstance3D
+	var break_mat := break_card.material_override as ShaderMaterial if break_card != null else null
+	var break_soft_ok := break_mat != null \
+		and float(break_mat.get_shader_parameter("soft_flash")) >= 0.99 \
+		and float(break_mat.get_shader_parameter("intensity")) <= float(break_mat.get_shader_parameter("calm_intensity")) + 0.01
+	var break_light_ok := fx._lev.size() == lev_before + 1 \
+		and bool(fx._lev[lev_before][7]) == false and int(fx._lev[lev_before][5]) == 3
+	_check(fx._refused.size() == ref_before + 1 and break_soft_ok and break_light_ok,
+		"flash budget saturated (3 slots): Sunward break blast falls back to soft card + unbooked shape=3 light")
+
+	# 2. Sunward late _snap with all 3 flash slots filled -> soft seam_snap_blast card.
+	var parent_nd := Node3D.new()
+	parent_nd.set_meta("piece_i", 1)
+	parent_nd.set_meta("piece_cen", Vector3.ZERO)
+	fx.phys_root.add_child(parent_nd)
+	var child_nd := Node3D.new()
+	child_nd.set_meta("piece_i", 2)
+	child_nd.set_meta("piece_cen", Vector3(6.0, 0.0, 0.0))
+	child_nd.set_meta("glued", true)
+	child_nd.set_meta("snap_site", Vector3(-2.0, 1.5, 0.0))
+	parent_nd.add_child(child_nd)
+	child_nd.global_position = Vector3(6.0, 0.0, 0.0)
+	s_sun.set_meta("death_glued_break", 1)
+	s_sun.set_meta("cut_job", {
+		"plan": {"breaks": [
+			{"at": Vector3(-4.0, 0.0, 0.0), "n": Vector3.RIGHT},
+			{"at": Vector3(4.0, 0.0, 0.0), "n": Vector3.RIGHT},
+		]},
+		"out": [{}, {}, {}],
+	})
+	var snap_wreck := {"id": s_sun.id, "nodes": [parent_nd, child_nd], "mats": [], "lights": [], "frags": [], "fires": [], "held_chips": [], "cut_events": []}
+	fx.dstate["wrecks"].append(snap_wreck)
+	var snap_bu := {"child": 2, "snap_disp": Vector3(2.0, 0.0, 0.0), "snap_yaw": 0.25, "child_mats": [], "snap_gas": []}
+	fx._flashes = PackedFloat64Array([fx.now - 0.70, fx.now - 0.45, fx.now - 0.20])
+	ref_before = fx._refused.size()
+	DEATH._snap(fx, s_sun, snap_wreck, child_nd, snap_bu)
+	var snap_card: MeshInstance3D = null
+	for ch in child_nd.get_children():
+		if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "seam_snap_blast":
+			snap_card = ch as MeshInstance3D
+	var snap_mat := snap_card.material_override as ShaderMaterial if snap_card != null else null
+	var snap_soft_ok := snap_mat != null \
+		and float(snap_mat.get_shader_parameter("soft_flash")) >= 0.99 \
+		and float(snap_mat.get_shader_parameter("intensity")) <= float(snap_mat.get_shader_parameter("calm_intensity")) + 0.01
+	_check(fx._refused.size() == ref_before + 1 and snap_soft_ok,
+		"flash budget saturated (3 slots): Sunward late snap falls back to soft card")
+
+	# 3. Meridian tell_beat with all 3 flash slots filled -> soft meridian_pop card + unbooked soft light.
+	var prior_ids := {}
+	for ch in fx.get_children():
+		if ch is MeshInstance3D:
+			prior_ids["%d|%d" % [ch.get_instance_id(), int(ch.get_meta("pic_gen", 0))]] = true
+	fx._flashes = PackedFloat64Array([fx.now - 0.70, fx.now - 0.45, fx.now - 0.20])
+	ref_before = fx._refused.size()
+	lev_before = fx._lev.size()
+	MERIDIAN.tell_beat(fx, s_mer, Vector3(0.0, 1.5, 0.0), Vector3.UP, s_mer.xf(), 2)
+	var tell_card: MeshInstance3D = null
+	for ch in fx.get_children():
+		if ch is MeshInstance3D:
+			var k := "%d|%d" % [ch.get_instance_id(), int(ch.get_meta("pic_gen", 0))]
+			if not prior_ids.has(k) and str(ch.get_meta("death_vfx_role", "")) == "meridian_pop":
+				tell_card = ch as MeshInstance3D
+				prior_ids[k] = true
+	var tell_mat := tell_card.material_override as ShaderMaterial if tell_card != null else null
+	var tell_soft_ok := tell_mat != null \
+		and float(tell_mat.get_shader_parameter("soft_flash")) >= 0.99 \
+		and float(tell_mat.get_shader_parameter("intensity")) <= float(tell_mat.get_shader_parameter("calm_intensity")) + 0.01
+	var tell_light_ok := fx._lev.size() == lev_before + 1 \
+		and bool(fx._lev[lev_before][7]) == false and int(fx._lev[lev_before][5]) == 3
+	_check(fx._refused.size() == ref_before + 1 and tell_soft_ok and tell_light_ok,
+		"flash budget saturated (3 slots): Meridian tell_beat falls back to soft card + unbooked shape=3 light")
+
+	# 4. Meridian split (called with soft=false) with all 3 flash slots filled -> soft meridian_split + unbooked lights.
+	fx._flashes = PackedFloat64Array([fx.now - 0.70, fx.now - 0.45, fx.now - 0.20])
+	ref_before = fx._refused.size()
+	lev_before = fx._lev.size()
+	MERIDIAN.split(fx, s_mer, Vector3(0.0, 1.5, 0.0), Vector3.UP, false, s_mer.xf(), 35.0, Vector3.ZERO, true)
+	var split_card: MeshInstance3D = null
+	for ch in fx.get_children():
+		if ch is MeshInstance3D:
+			var k := "%d|%d" % [ch.get_instance_id(), int(ch.get_meta("pic_gen", 0))]
+			if not prior_ids.has(k) and str(ch.get_meta("death_vfx_role", "")) == "meridian_split":
+				split_card = ch as MeshInstance3D
+				prior_ids[k] = true
+	var split_mat := split_card.material_override as ShaderMaterial if split_card != null else null
+	var split_soft_ok := split_mat != null \
+		and float(split_mat.get_shader_parameter("soft_flash")) >= 0.99 \
+		and float(split_mat.get_shader_parameter("intensity")) <= float(split_mat.get_shader_parameter("calm_intensity")) + 0.01
+	var split_lights_ok := fx._lev.size() > lev_before
+	for li in range(lev_before, fx._lev.size()):
+		if bool(fx._lev[li][7]) != false or int(fx._lev[li][5]) != 3:
+			split_lights_ok = false
+	_check(fx._refused.size() == ref_before + 1 and split_soft_ok and split_lights_ok,
+		"flash budget saturated (3 slots): Meridian split falls back to soft card + unbooked shape=3 lights")
+
+	fx.release()
+	world.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _closest_rim_dist(p: Vector3, rim: PackedVector3Array) -> float:
+	var best := INF
+	for rv in rim:
+		best = minf(best, p.distance_to(rv))
+	return best
+
+
+func _verify_labelled_non_adjacent_seams() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "shake": 0.0})
+	fx.dstate["physics_on"] = false
+	var s = _make_ship(fx, world, "labelled_sunward", "voidsworn")
+	var L := float(s.hull.L)
+
+	# 3-piece wreck: piece 0 at x=-6, piece 1 at x=0, piece 2 at x=+6.
+	var nd0 := Node3D.new()
+	nd0.set_meta("piece_i", 0)
+	nd0.set_meta("piece_cen", Vector3(-6.0, 0.0, 0.0))
+	nd0.set_meta("tear_site", Vector3(1.0, 0.0, 0.0))
+	var nd1 := Node3D.new()
+	nd1.set_meta("piece_i", 1)
+	nd1.set_meta("piece_cen", Vector3(0.0, 0.0, 0.0))
+	nd1.set_meta("tear_site", Vector3(0.0, 0.0, 0.0))
+	var nd2 := Node3D.new()
+	nd2.set_meta("piece_i", 2)
+	nd2.set_meta("piece_cen", Vector3(6.0, 0.0, 0.0))
+	nd2.set_meta("tear_site", Vector3(-1.0, 0.0, 0.0))
+	for nd in [nd0, nd1, nd2]:
+		fx.phys_root.add_child(nd)
+		var cv: Variant = nd.get_meta("piece_cen", Vector3.ZERO)
+		if cv is Vector3:
+			nd.global_position = cv
+
+	# Seam 0: label_joint 10 between pieces (1, 2) -- NOT touching piece 0!
+	# br["at"] is deliberately placed near piece 0 (-5.0) so naive pi == bi / closest-center would mis-pick piece 0.
+	# Seam 1: label_joint 11 between non-adjacent pieces (0, 2) -- NOT touching piece 1!
+	# br["at"] is deliberately placed on top of piece 1 (0.2) so naive pi == bi + 1 would mis-pick piece 1.
+	var rim_1_to_2 := PackedVector3Array([Vector3(3.0, 1.5, -1.5), Vector3(3.0, 1.5, 0.0), Vector3(3.0, 1.5, 1.5)])
+	var rim_2_to_1 := PackedVector3Array([Vector3(3.1, 1.5, -1.5), Vector3(3.1, 1.5, 0.0), Vector3(3.1, 1.5, 1.5)])
+	var rim_0_to_2 := PackedVector3Array([Vector3(-2.4, 1.5, 2.2), Vector3(-2.0, 1.5, 2.2), Vector3(-1.6, 1.5, 2.2)])
+	var rim_2_to_0 := PackedVector3Array([Vector3(1.6, 1.5, 2.2), Vector3(2.0, 1.5, 2.2), Vector3(2.4, 1.5, 2.2)])
+	var pieces: Array = [
+		{"label_lips": {Vector2i(11, 2): rim_0_to_2}},
+		{"label_lips": {Vector2i(10, 2): rim_1_to_2}},
+		{"label_lips": {Vector2i(10, 1): rim_2_to_1, Vector2i(11, 0): rim_2_to_0}},
+	]
+	var br0 := {"at": Vector3(-5.0, 0.0, 0.0), "n": Vector3.RIGHT, "label_joint": 10, "label_pairs": [Vector2i(1, 2)]}
+	var br1 := {"at": Vector3(0.2, 0.0, 0.0), "n": Vector3.FORWARD, "label_joint": 11, "label_pairs": [Vector2i(0, 2)]}
+	var plan := {"breaks": [br0, br1], "L": L}
+	var wreck := {"id": s.id, "nodes": [nd0, nd1, nd2], "mats": [], "lights": [], "frags": [], "fires": [], "held_chips": [], "cut_events": []}
+
+	# 1. Seam 0 (1, 2): must pick piece 1 (never piece 0) and land on piece 1's label_lips[10, 2] cut rim.
+	var a0 := DEATH._sunward_seam_anchor(wreck, plan, 0, pieces)
+	var p0_node := DEATH._sunward_seam_node(wreck, plan, 0, pieces)
+	var a0_pi := int(a0.get("piece", -1))
+	var a0_peer := int(a0.get("peer", -1))
+	_check(a0_pi == 1 and a0_peer == 2 and p0_node == nd1,
+		"labelled seam (1,2): blast parent resolves to piece 1 (peer 2), never unrelated piece 0 (got piece=%d peer=%d)" % [a0_pi, a0_peer])
+	var s0_pt := DEATH._sunward_seam_surface_point(s, pieces[a0_pi], br0, a0_peer)
+	var d0 := _closest_rim_dist(s0_pt, rim_1_to_2)
+	_check(d0 <= L * 0.04 and absf(s0_pt.x - 3.0) <= L * 0.04,
+		"labelled seam (1,2): surface point lands on piece 1's real label_lips cut rim (p=%s, dist=%.3f)" % [str(s0_pt), d0])
+
+	# 2. Non-adjacent seam 1 (0, 2): must pick piece 0 or 2 (never piece 1) and land on its label_lips[11, peer] cut rim.
+	var a1 := DEATH._sunward_seam_anchor(wreck, plan, 1, pieces)
+	var p1_node := DEATH._sunward_seam_node(wreck, plan, 1, pieces)
+	var a1_pi := int(a1.get("piece", -1))
+	var a1_peer := int(a1.get("peer", -1))
+	_check((a1_pi == 0 and a1_peer == 2 and p1_node == nd0) or (a1_pi == 2 and a1_peer == 0 and p1_node == nd2),
+		"labelled non-adjacent seam (0,2): blast parent resolves to piece 0 or 2, never unrelated piece 1 (got piece=%d peer=%d)" % [a1_pi, a1_peer])
+	var s1_pt := DEATH._sunward_seam_surface_point(s, pieces[a1_pi], br1, a1_peer)
+	var want_rim1: PackedVector3Array = rim_0_to_2 if a1_pi == 0 else rim_2_to_0
+	var d1 := _closest_rim_dist(s1_pt, want_rim1)
+	_check(d1 <= L * 0.04,
+		"labelled non-adjacent seam (0,2): surface point lands on piece %d's real label_lips cut rim (p=%s, dist=%.3f)" % [a1_pi, str(s1_pt), d1])
+
+	# 3. Secondary selector with both seams active: each piece gets ONLY its own touching seam(s) and exact label_lips!
+	DEATH._assign_sunward_seam_sites(s, wreck, pieces, plan, {})
+	var p0_sites: PackedVector3Array = nd0.get_meta("sec_sites", PackedVector3Array())
+	var p0_seams: PackedInt32Array = nd0.get_meta("sec_seam_indices", PackedInt32Array())
+	var p1_sites: PackedVector3Array = nd1.get_meta("sec_sites", PackedVector3Array())
+	var p1_seams: PackedInt32Array = nd1.get_meta("sec_seam_indices", PackedInt32Array())
+	var p2_sites: PackedVector3Array = nd2.get_meta("sec_sites", PackedVector3Array())
+	var p2_seams: PackedInt32Array = nd2.get_meta("sec_seam_indices", PackedInt32Array())
+	var p0_ok := not p0_sites.is_empty() and p0_seams.has(1) and not p0_seams.has(0) \
+		and _closest_rim_dist(p0_sites[0], rim_0_to_2) < 0.001
+	var p1_ok := not p1_sites.is_empty() and p1_seams.has(0) and not p1_seams.has(1) \
+		and _closest_rim_dist(p1_sites[0], rim_1_to_2) < 0.001
+	var p2_ok := p2_sites.size() >= 2 and p2_seams.has(0) and p2_seams.has(1)
+	_check(p0_ok and p1_ok and p2_ok,
+		"labelled secondaries: piece 0->seam 1 only (%s), piece 1->seam 0 only (%s), piece 2->seams 0+1 (%s)" % [
+			str(p0_seams), str(p1_seams), str(p2_seams)])
+
+	# 4. Single active labelled seam (1, 2): unrelated piece 0 must get EMPTY sec_sites (no bogus off-seam fallback!).
+	var single_plan := {"breaks": [br0], "L": L}
+	DEATH._assign_sunward_seam_sites(s, wreck, pieces, single_plan, {})
+	var solo0_sites: PackedVector3Array = nd0.get_meta("sec_sites", PackedVector3Array())
+	var solo1_sites: PackedVector3Array = nd1.get_meta("sec_sites", PackedVector3Array())
+	var solo2_sites: PackedVector3Array = nd2.get_meta("sec_sites", PackedVector3Array())
+	_check(solo0_sites.is_empty() and not solo1_sites.is_empty() and not solo2_sites.is_empty(),
+		"single labelled seam (1,2): unrelated piece 0 gets 0 secondary sites (%d), touching pieces 1 (%d) & 2 (%d) get rim sites" % [
+			solo0_sites.size(), solo1_sites.size(), solo2_sites.size()])
+
+	# 5. Late _snap on labelled seam 0 (1, 2) releasing glued piece 2 -> blast lands on piece 2's label_lips[10, 1] cut rim.
+	nd2.reparent(nd1, true)
+	nd2.set_meta("glued", true)
+	s.set_meta("death_glued_break", 0)
+	s.set_meta("cut_job", {"plan": single_plan, "out": pieces})
+	fx.dstate["wrecks"].append(wreck)
+	var bu_lbl := {"child": 2, "snap_disp": Vector3(1.0, 0.0, 0.0), "snap_yaw": 0.1, "child_mats": [], "snap_gas": []}
+	DEATH._snap(fx, s, wreck, nd2, bu_lbl)
+	var lbl_snap_card: MeshInstance3D = null
+	for ch in nd2.get_children():
+		if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "seam_snap_blast":
+			lbl_snap_card = ch as MeshInstance3D
+	var snap_ship_p := (nd2.to_local(lbl_snap_card.global_position) + Vector3(6.0, 0.0, 0.0)) if lbl_snap_card != null else Vector3.INF
+	var snap_d := _closest_rim_dist(snap_ship_p, rim_2_to_1) if snap_ship_p.is_finite() else INF
+	_check(lbl_snap_card != null and snap_d <= L * 0.04,
+		"labelled late snap (1,2): piece 2 snap blast lands on its real label_lips[10,1] cut rim (p=%s, dist=%.3f)" % [str(snap_ship_p), snap_d])
+
+	fx.release()
+	world.queue_free()
+	await process_frame
+	await process_frame
 
 
 func _verify_stations() -> void:
@@ -440,7 +706,13 @@ func _run() -> void:
 	# 3. Stations (voidsworn + corsair).
 	await _verify_stations()
 
-	# 4. Quality == "low" and reduce_flashing == true across all 6 factions.
+	# 4. Deterministic RULEBOOK 6.2 flash-budget saturation (3 slots filled -> soft fallback on all Stage 2 emitters).
+	await _verify_flash_budget_saturation()
+
+	# 5. Deterministic labelled & non-adjacent Sunward seam-piece / cut-rim resolution.
+	await _verify_labelled_non_adjacent_seams()
+
+	# 6. Quality == "low" and reduce_flashing == true across all 6 factions.
 	for fac in expected_by_faction:
 		var low_res := await _run_faction_death(fac, "low", false, "three" if fac == "voidsworn" else "", [-4.0, 4.0], 3.2)
 		var low_vfx: Dictionary = low_res["vfx_assets"]
