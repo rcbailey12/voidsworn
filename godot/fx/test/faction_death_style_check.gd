@@ -65,7 +65,8 @@ func _run() -> void:
 	# Artoo on 1399: a cold cut that finishes well after the nominal split (held 1.5 s here) must still get its arcs
 	var heg_cold := await _kill("hegemony", true)
 	# A pilot fireball whose flash the budget refuses still draws, but stays calm.
-	var busy := await _kill("voidsworn", false, true) if LAYERS.on("core") else {}
+	# Stage 2 caps the Sunward core at max_extent, so view close enough for its disc to cross flash_limit_px2().
+	var busy := await _kill("voidsworn", false, true, "Cruiser", 40.0) if LAYERS.on("core") else {}
 	LOOK.reload()
 	if LAYERS.on("core"):
 		var free_bright: bool = (sun["split_core_seen"] as Array).any(func(c): return c[0] > 1.0 and c[1] == 0.0)

@@ -8224,7 +8224,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		impact = core.sunward_scale(band, src.flagship, 1.0)
 		growth = core.sunward_split_growth(band)
 		var sun_fp: Vector3 = DEATH_VFX.sunward_seam_footprint(src, band, 1.0, String(fx.quality) == "low")
-		allowed = fx.flash_ok(fx.now, p, sun_fp.x, sun_fp.y, SUNWARD_SPLIT_LIFE, hero or src.death_big, sun_fp.z)
+		allowed = fx.flash_at_capped(p, fx.now, sun_fp.x, sun_fp.y, sun_fp.z, SUNWARD_SPLIT_LIFE, false, hero or src.death_big)
 	else:
 		var core = load("res://fx/layers/core.gd")
 		var span: float = core.death_pixels(band) if staged else px

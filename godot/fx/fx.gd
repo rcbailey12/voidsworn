@@ -1465,13 +1465,23 @@ func _flash_count(T: float, hero: bool) -> bool:
 # and a cruiser's core flash were then turned soft. Its log row is marked as yielded (flash_area_log column 9).
 # Hero beats can book the reserved third slot, never a fourth. Small, uncounted flashes keep their area test.
 func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, 0.0)
+
+
+func flash_at_capped(p: Vector3, T: float, size: float, px := 0.0, max_extent := 0.0, life := FLASH_WINDOW,
+		yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, max_extent)
+
+
+func _flash_at_impl(p: Vector3, T: float, size: float, px: float, life: float, yield_last: bool, hero: bool,
+		max_extent: float) -> bool:
 	flash_lift = false
 	if reduce_flashing:
 		return false
 	if camera == null or not is_instance_valid(camera):
 		return flash_ok(T, Vector3.INF, 0.0, 0.0, life, hero)   # no camera: every bright flash counts
 	var t0 := Time.get_ticks_usec()
-	var c := _flash_disc(p, size, px)
+	var c := _flash_disc(p, size, px, max_extent)
 	if c.is_empty():
 		pend("flash", t0)
 		return true   # behind the camera: not on screen

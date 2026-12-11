@@ -812,6 +812,166 @@ func _verify_behind_camera_no_slot_spend() -> void:
 	await process_frame
 
 
+func _verify_sunward_primary_split_area_gate() -> void:
+	# Primary Sunward split uses fx.flash_at_capped(..., SUNWARD_SPLIT_LIFE):
+	# 1. At cam 170 (1080p), its capped disc (~54 px) is under flash_limit_px2(), so it remembers its 0.66 s area
+	#    WITHOUT consuming a flash slot and draws bright.
+	# 2. A later near-limit overlapping flash at +0.25 s sees the active 0.66 s disc (yields / counts).
+	# 3. When overlapping past flash_limit_px2() (at cam 170 with another active flash, or close-up at cam 26 alone),
+	#    primary Sunward split counts when a slot is free and falls back to soft when 3 slots are saturated.
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1920, 1080)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+	var world := Node3D.new()
+	vp.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0.0, 0.0, 170.0)
+	cam.look_at(Vector3.ZERO, Vector3.UP)
+	cam.current = true
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": false})
+	fx.dstate["physics_on"] = false
+	fx.flash_area_logging = true
+	fx.step(1.0)
+	await process_frame
+
+	var s_sun = _make_ship(fx, world, "sunward_area_gate", "voidsworn")
+	var probe_p := Vector3(0.0, 1.5, 0.0)
+	var limit_px2: float = fx.flash_limit_px2()
+	var vh: float = fx._flash_vh()
+	var probe_px := floorf(sqrt(limit_px2 * 0.94 * 4.0 / PI) * (1080.0 / vh))
+	var probe_disc: PackedFloat64Array = fx._flash_disc(probe_p, 0.0, probe_px)
+	var lone_area := PI * 0.25 * float(probe_disc[2]) * float(probe_disc[2]) if probe_disc.size() >= 3 else INF
+
+	var prior_ids := {}
+	var _collect_new_sunward_card := func() -> MeshInstance3D:
+		var found: MeshInstance3D = null
+		for ch in fx.get_children():
+			if ch is MeshInstance3D:
+				var k := "%d|%d" % [ch.get_instance_id(), int(ch.get_meta("pic_gen", 0))]
+				if not prior_ids.has(k) and str(ch.get_meta("death_vfx_role", "")) == "seam_break_blast":
+					found = ch as MeshInstance3D
+					prior_ids[k] = true
+		return found
+
+	# 1. Cam 170 solo primary Sunward split: lit <= limit_px2 -> 0 slots spent, 1 remembered 0.66 s capped disc, bright.
+	fx._flashes.clear()
+	fx.flash_cands.clear()
+	fx.flash_area_log.clear()
+	fx.flash_log.clear()
+	fx._refused.clear()
+	var t0: float = fx.now
+	DEATH._core_flash(fx, probe_p, 8.0, 70.0, Color(1.0, 0.55, 0.15),
+		null, Vector3.ZERO, s_sun, "cruiser", s_sun.xf(), null, Vector3.UP, probe_p)
+	var card1: MeshInstance3D = _collect_new_sunward_card.call()
+	var mat1 := card1.material_override as ShaderMaterial if card1 != null else null
+	var card1_life := float(mat1.get_shader_parameter("lifetime")) if mat1 != null else 0.0
+	var card1_cap := float(mat1.get_shader_parameter("max_extent")) if mat1 != null else 0.0
+	var cap_disc1: PackedFloat64Array = fx._flash_disc(probe_p, card1_cap, 0.0) if card1_cap > 0.0 else PackedFloat64Array()
+	var cap_diam1 := float(cap_disc1[2]) if cap_disc1.size() >= 3 else INF
+	var cand1_life := float(fx.flash_cands[0][1]) if fx.flash_cands.size() == 1 else -1.0
+	var cand1_diam := float(fx.flash_cands[0][4]) if fx.flash_cands.size() == 1 else -1.0
+	var row1: Array = fx.flash_area_log[0] if not fx.flash_area_log.is_empty() else []
+	var lit1 := float(row1[4]) if row1.size() >= 5 else INF
+	var counted1 := int(row1[5]) if row1.size() >= 6 else -1
+	var bright1 := mat1 != null and float(mat1.get_shader_parameter("soft_flash")) == 0.0 \
+		and float(mat1.get_shader_parameter("intensity")) > float(mat1.get_shader_parameter("calm_intensity"))
+	_check(fx._flashes.is_empty() and fx.flash_cands.size() == 1 and lit1 <= limit_px2 and counted1 == 0
+		and cand1_life >= DEATH.SUNWARD_SPLIT_LIFE - 0.001 and cand1_life >= card1_life - 0.001
+		and cand1_diam > 0.0 and cand1_diam <= cap_diam1 + 1.0 and cand1_diam <= 60.0
+		and bright1 and not bool(s_sun.get_meta("ls_core_refused", true)),
+		"Sunward primary split cam 170 (1080p): remembers capped 0.66 s disc without spending slot (slots=%d cands=%d diam=%.0f cap=%.0f life=%.2f lit=%.0f<=%.0f)" % [
+			fx._flashes.size(), fx.flash_cands.size(), cand1_diam, cap_diam1, cand1_life, lit1, limit_px2])
+
+	# 2. Overlapping flash at t0 + 0.25 s sees the remembered 0.66 s primary Sunward disc (yields, then counts slot 1).
+	var yield_ok: bool = fx.flash_at(probe_p, t0 + 0.25, 0.0, probe_px, 0.14, true, false)
+	var yrow: Array = fx.flash_area_log[fx.flash_area_log.size() - 1] if not fx.flash_area_log.is_empty() else []
+	var ylit := float(yrow[4]) if yrow.size() >= 5 else 0.0
+	var count_ok: bool = fx.flash_at(probe_p, t0 + 0.25, 0.0, probe_px, 0.14, false, false)
+	var crow: Array = fx.flash_area_log[fx.flash_area_log.size() - 1] if not fx.flash_area_log.is_empty() else []
+	var clit := float(crow[4]) if crow.size() >= 5 else 0.0
+	var cflag := int(crow[5]) if crow.size() >= 6 else 0
+	_check(lone_area < limit_px2 and not yield_ok and ylit > limit_px2
+		and count_ok and clit > limit_px2 and cflag == 1 and fx._flashes.size() == 1,
+		"Sunward primary split cam 170 overlap at +0.25 s: later flash sees active disc (lone=%.0f overlap=%.0f>%.0f yield=%s counted=%d slots=%d)" % [
+			lone_area, clit, limit_px2, str(yield_ok), cflag, fx._flashes.size()])
+
+	# 3a. Primary Sunward split at cam 170 overlapping an active near-limit flash past flash_limit_px2(): counts slot 1 when free.
+	fx._flashes.clear()
+	fx.flash_cands.clear()
+	fx.flash_area_log.clear()
+	fx.flash_log.clear()
+	fx._refused.clear()
+	var seed_ok: bool = fx.flash_at(probe_p, fx.now - 0.15, 0.0, probe_px, 0.40, false, false)
+	DEATH._core_flash(fx, probe_p, 8.0, 70.0, Color(1.0, 0.55, 0.15),
+		null, Vector3.ZERO, s_sun, "cruiser", s_sun.xf(), null, Vector3.UP, probe_p)
+	var card2: MeshInstance3D = _collect_new_sunward_card.call()
+	var mat2 := card2.material_override as ShaderMaterial if card2 != null else null
+	var row2: Array = fx.flash_area_log[fx.flash_area_log.size() - 1] if not fx.flash_area_log.is_empty() else []
+	var lit2 := float(row2[4]) if row2.size() >= 5 else 0.0
+	var counted2 := int(row2[5]) if row2.size() >= 6 else 0
+	var bright2 := mat2 != null and float(mat2.get_shader_parameter("soft_flash")) == 0.0
+	_check(seed_ok and lit2 > limit_px2 and counted2 == 1 and fx._flashes.size() == 1
+		and bright2 and not bool(s_sun.get_meta("ls_core_refused", true)),
+		"Sunward primary split cam 170 overlapping past limit (free budget): counts slot 1 and draws bright (lit=%.0f>%.0f counted=%d slots=%d)" % [
+			lit2, limit_px2, counted2, fx._flashes.size()])
+
+	# 3b. Same overlap at cam 170 with 3 slots saturated: refused -> soft card + shape=3 light.
+	fx._flashes.clear()
+	fx.flash_cands.clear()
+	fx.flash_area_log.clear()
+	fx.flash_log.clear()
+	fx._refused.clear()
+	fx.flash_at(probe_p, fx.now - 0.15, 0.0, probe_px, 0.40, false, false)
+	fx._flashes = PackedFloat64Array([fx.now - 0.70, fx.now - 0.45, fx.now - 0.20])
+	var ref_before := fx._refused.size()
+	var lev_before := fx._lev.size()
+	DEATH._core_flash(fx, probe_p, 8.0, 70.0, Color(1.0, 0.55, 0.15),
+		null, Vector3.ZERO, s_sun, "cruiser", s_sun.xf(), null, Vector3.UP, probe_p)
+	var card3: MeshInstance3D = _collect_new_sunward_card.call()
+	var mat3 := card3.material_override as ShaderMaterial if card3 != null else null
+	var soft3 := mat3 != null and float(mat3.get_shader_parameter("soft_flash")) >= 0.99 \
+		and float(mat3.get_shader_parameter("intensity")) <= float(mat3.get_shader_parameter("calm_intensity")) + 0.01
+	var light3_ok := fx._lev.size() > lev_before
+	for li in range(lev_before, fx._lev.size()):
+		if bool(fx._lev[li][7]) != false or int(fx._lev[li][5]) != 3:
+			light3_ok = false
+	_check(fx._refused.size() == ref_before + 1 and bool(s_sun.get_meta("ls_core_refused", false))
+		and soft3 and light3_ok,
+		"Sunward primary split cam 170 overlapping past limit (3 slots full): refused -> soft card + unbooked shape=3 light")
+
+	# 3c. Close-up cam 26 solo primary Sunward split with 3 slots saturated: lone capped disc > limit -> refused -> soft.
+	cam.position = Vector3(0.0, 0.0, 26.0)
+	cam.look_at(Vector3.ZERO, Vector3.UP)
+	await process_frame
+	fx.flash_cands.clear()
+	fx.flash_area_log.clear()
+	fx._refused.clear()
+	fx._flashes = PackedFloat64Array([fx.now - 0.70, fx.now - 0.45, fx.now - 0.20])
+	ref_before = fx._refused.size()
+	DEATH._core_flash(fx, probe_p, 8.0, 70.0, Color(1.0, 0.55, 0.15),
+		null, Vector3.ZERO, s_sun, "cruiser", s_sun.xf(), null, Vector3.UP, probe_p)
+	var card4: MeshInstance3D = _collect_new_sunward_card.call()
+	var mat4 := card4.material_override as ShaderMaterial if card4 != null else null
+	var row4: Array = fx.flash_area_log[fx.flash_area_log.size() - 1] if not fx.flash_area_log.is_empty() else []
+	var lit4 := float(row4[4]) if row4.size() >= 5 else 0.0
+	var soft4 := mat4 != null and float(mat4.get_shader_parameter("soft_flash")) >= 0.99 \
+		and float(mat4.get_shader_parameter("intensity")) <= float(mat4.get_shader_parameter("calm_intensity")) + 0.01
+	_check(lit4 > limit_px2 and fx._refused.size() == ref_before + 1
+		and bool(s_sun.get_meta("ls_core_refused", false)) and soft4,
+		"Sunward primary split cam 26 solo (3 slots full): lone capped disc > limit refused -> soft (lit=%.0f>%.0f)" % [
+			lit4, limit_px2])
+
+	fx.release()
+	vp.queue_free()
+	await process_frame
+	await process_frame
+
+
 func _closest_rim_dist(p: Vector3, rim: PackedVector3Array) -> float:
 	var best := INF
 	for rv in rim:
@@ -1042,7 +1202,10 @@ func _run() -> void:
 	# 7. Deterministic behind-the-camera flash guard at cam 26 / 1080p (0 slots spent, visible 160 px flash stays bright).
 	await _verify_behind_camera_no_slot_spend()
 
-	# 8. Deterministic labelled & non-adjacent Sunward seam-piece / cut-rim resolution.
+	# 8. Deterministic primary Sunward split flash_at_capped area gate (cam 170 uncounted + 0.66 s overlap + refusal).
+	await _verify_sunward_primary_split_area_gate()
+
+	# 9. Deterministic labelled & non-adjacent Sunward seam-piece / cut-rim resolution.
 	await _verify_labelled_non_adjacent_seams()
 
 	# 9. Quality == "low" and reduce_flashing == true across all 6 factions.
