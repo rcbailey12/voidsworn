@@ -1,12 +1,20 @@
 extends SceneTree
-# Issue 1379 run 2 (R362, docs/playbooks/ships.md section 9): torpedoes and rockets are built from the faction part kits and
-# take the hull finish. Checks, headless: each body file in fx/munition_bodies/ loads, keeps the code casing's frame (+X the nose,
-# about 2.3 long, round about X), every surface carries the faction's hull look (LOOK.hull's "look_hull" mark), a projectile
-# of that faction and look uses the kit body (no code casing mesh in it), and a faction with no file keeps the code casing.
+# Issue 1379 run 2 (R362, docs/playbooks/ships.md section 9) and issue 1943 run 2: torpedoes and rockets are built from the
+# faction part kits and take the hull finish. Checks, headless: all five powered munition GLBs (voidsworn_torp,
+# corsair_rockets, hegemony_torp, chorus_torp, deathless_torp) load through fx_weapons.gd _kit_body with real authored
+# ArrayMesh geometry (zero PrimitiveMesh fallback), keep the code casing's frame (+X the nose, about 2.3 long, round about X),
+# carry the faction's hull look (LOOK.hull's "look_hull" mark), preserve Chorus metallic == 0.0 and Eclipse violet-only
+# emission (R372), toggle only the stern drive glow via _kit_nozzle_dark, and leave factions without a body on the code casing.
 # Rebuild the files: tools/blender/build_sheets/munitions/munitions.py.
 
 const W := preload("res://fx/fx_weapons.gd")
-const BODIES := [["voidsworn", "torp"], ["corsair", "rockets"]]
+const BODIES := [
+	["voidsworn", "torp"],
+	["corsair", "rockets"],
+	["hegemony", "torp"],
+	["chorus", "torp"],
+	["deathless", "torp"],
+]
 
 var fails := 0
 
@@ -21,6 +29,91 @@ func _meshes(n: Node) -> Array:
 	return n.find_children("*", "MeshInstance3D", true, false)
 
 
+func _rgba8_bytes(tex: Texture2D) -> PackedByteArray:
+	if tex == null:
+		return PackedByteArray()
+	var img := tex.get_image()
+	if img == null or img.is_empty():
+		return PackedByteArray()
+	if img.is_compressed():
+		img.decompress()
+	if img.get_format() != Image.FORMAT_RGBA8:
+		img.convert(Image.FORMAT_RGBA8)
+	return img.get_data()
+
+
+func _channel_offset(ch: BaseMaterial3D.TextureChannel) -> int:
+	match ch:
+		BaseMaterial3D.TEXTURE_CHANNEL_RED:
+			return 0
+		BaseMaterial3D.TEXTURE_CHANNEL_GREEN:
+			return 1
+		BaseMaterial3D.TEXTURE_CHANNEL_BLUE:
+			return 2
+		BaseMaterial3D.TEXTURE_CHANNEL_ALPHA:
+			return 3
+	return 2
+
+
+func _check_chorus_nonmetal(body: Node3D) -> void:
+	var mats_checked := 0
+	var max_factor := 0.0
+	var max_tex_metal := 0
+	for m in _meshes(body):
+		for i in m.mesh.get_surface_count():
+			var mt := m.get_surface_override_material(i) as BaseMaterial3D
+			if mt == null:
+				continue
+			mats_checked += 1
+			max_factor = maxf(max_factor, mt.metallic)
+			if mt.metallic_texture != null:
+				var raw := _rgba8_bytes(mt.metallic_texture)
+				_ok(not raw.is_empty(), "chorus torp ORM texture readable on %s[%d]" % [m.name, i])
+				var off := _channel_offset(mt.metallic_texture_channel)
+				for p in range(off, raw.size(), 4):
+					if raw[p] > max_tex_metal:
+						max_tex_metal = raw[p]
+	_ok(mats_checked > 0 and max_factor <= 0.0001, "chorus torp metallic == 0.0 across all %d surfaces (max=%.4f)" % [mats_checked, max_factor])
+	_ok(max_tex_metal <= 1, "chorus torp ORM metal channel == 0 across all textures (max_byte=%d)" % max_tex_metal)
+
+
+func _check_eclipse_violet_only(body: Node3D) -> void:
+	var emissive_surfaces := 0
+	var bad_orange := 0
+	var bad_green := 0
+	var lit_pixels := 0
+	for m in _meshes(body):
+		for i in m.mesh.get_surface_count():
+			var mt := m.get_surface_override_material(i) as BaseMaterial3D
+			if mt == null or not mt.emission_enabled:
+				continue
+			emissive_surfaces += 1
+			var ef := mt.emission
+			if mt.emission_texture != null:
+				var raw := _rgba8_bytes(mt.emission_texture)
+				_ok(not raw.is_empty(), "deathless torp emission texture readable on %s[%d]" % [m.name, i])
+				for p in range(0, raw.size(), 4):
+					var r := (float(raw[p]) / 255.0) * ef.r
+					var g := (float(raw[p + 1]) / 255.0) * ef.g
+					var b := (float(raw[p + 2]) / 255.0) * ef.b
+					if maxf(r, maxf(g, b)) <= 0.05:
+						continue
+					lit_pixels += 1
+					if r > b + 0.01:
+						bad_orange += 1
+					if g > r + 0.01 or g > b + 0.01:
+						bad_green += 1
+			else:
+				if maxf(ef.r, maxf(ef.g, ef.b)) > 0.01:
+					lit_pixels += 1
+					if ef.r > ef.b + 0.01:
+						bad_orange += 1
+					if ef.g > ef.r + 0.01 or ef.g > ef.b + 0.01:
+						bad_green += 1
+	_ok(emissive_surfaces > 0 and lit_pixels > 0, "deathless torp has lit violet emissive surfaces (%d surfaces, %d lit samples)" % [emissive_surfaces, lit_pixels])
+	_ok(bad_orange == 0 and bad_green == 0, "deathless torp emission is violet-only (R372: orange=%d, green=%d)" % [bad_orange, bad_green])
+
+
 func _init() -> void:
 	for f in BODIES:
 		var path := W.MUNITIONS_DIR + "%s_%s.glb" % f
@@ -32,36 +125,70 @@ func _init() -> void:
 		var box := AABB()
 		var surfaces := 0
 		var finished := 0
+		var authored_meshes := 0
+		var primitive_meshes := 0
+		var empty_surfaces := 0
 		for m in _meshes(body):
+			if m.mesh is ArrayMesh and not (m.mesh is PrimitiveMesh):
+				authored_meshes += 1
+			else:
+				primitive_meshes += 1
 			var b: AABB = m.transform * m.mesh.get_aabb()
 			box = b if box.size == Vector3.ZERO else box.merge(b)
 			for i in m.mesh.get_surface_count():
 				surfaces += 1
+				if m.mesh is ArrayMesh:
+					var arrs := (m.mesh as ArrayMesh).surface_get_arrays(i)
+					if arrs.size() <= Mesh.ARRAY_VERTEX or not (arrs[Mesh.ARRAY_VERTEX] is PackedVector3Array) or (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+						empty_surfaces += 1
 				var mt: Material = m.get_surface_override_material(i)
 				if mt != null and str(mt.get_meta("look_hull", "")) == f[0]:
 					finished += 1
+		_ok(authored_meshes > 0 and primitive_meshes == 0 and empty_surfaces == 0, "%s %s uses authored ArrayMesh geometry (%d meshes, %d primitive, %d empty)" % [f[0], f[1], authored_meshes, primitive_meshes, empty_surfaces])
 		_ok(box.size.x > 2.1 and box.size.x < 2.5, "%s %s is the casing's length (%.2f)" % [f[0], f[1], box.size.x])
 		_ok(box.end.x > 1.0 and box.position.x < -1.0, "%s %s nose at +X, drive at -X" % f)
 		_ok(box.size.y < 1.0 and box.size.z < 1.0, "%s %s stays slim (%.2f x %.2f)" % [f[0], f[1], box.size.y, box.size.z])
 		_ok(surfaces > 0 and finished == surfaces, "%s %s: %d of %d surfaces take the hull finish" % [f[0], f[1], finished, surfaces])
+		if f[0] == "chorus":
+			_check_chorus_nonmetal(body)
+		elif f[0] == "deathless":
+			_check_eclipse_violet_only(body)
 		body.free()
-	# a projectile uses the kit body for its faction, the code casing for a faction without one
+	# Every body loads cleanly through _kit_body and _projectile_body with zero PrimitiveMesh/code-casing fallback;
+	# a faction with no body file keeps the code casing.
 	var fx := Node3D.new()
 	fx.set_script(load("res://fx/fx.gd"))
 	get_root().add_child(fx)
 	await process_frame
-	var kit: Node3D = W._projectile_body(fx, "torp", 1.0, Color(1, 0.5, 0.2), "voidsworn")
-	_ok(kit.find_child("kit_body", true, false) != null, "a Sunward torpedo flies the kit body")
-	var casing := 0
-	for m in _meshes(kit):
-		if m.mesh == fx.dstate.get("weapon_torp_casing"):
-			casing += 1
-	_ok(casing == 0, "and no code casing beside it")
-	var old: Node3D = W._projectile_body(fx, "torp", 1.0, Color(1, 0.5, 0.2), "hegemony")
+	for f in BODIES:
+		var direct: Node3D = W._kit_body(fx, f[1], f[0])
+		var direct_ok := direct != null and direct.name == "kit_body" and not _meshes(direct).is_empty()
+		if direct_ok:
+			for m in _meshes(direct):
+				if not (m.mesh is ArrayMesh) or m.mesh is PrimitiveMesh:
+					direct_ok = false
+		_ok(direct_ok, "%s %s loads through _kit_body with authored ArrayMesh" % f)
+		if direct != null:
+			direct.free()
+		var shot_body: Node3D = W._projectile_body(fx, f[1], 1.0, Color(1, 0.5, 0.2), f[0])
+		var kb_node: Node = shot_body.find_child("kit_body", true, false)
+		_ok(kb_node != null, "%s %s projectile flies the kit body" % f)
+		var casing := 0
+		for m in _meshes(shot_body):
+			if m.mesh == fx.dstate.get("weapon_torp_casing"):
+				casing += 1
+		var kit_prims := 0
+		if kb_node != null:
+			for m in _meshes(kb_node):
+				if not (m.mesh is ArrayMesh) or m.mesh is PrimitiveMesh:
+					kit_prims += 1
+		_ok(casing == 0 and kit_prims == 0, "%s %s has no code casing beside it and zero PrimitiveMesh inside kit_body" % f)
+		shot_body.free()
+	var old: Node3D = W._projectile_body(fx, "torp", 1.0, Color(1, 0.5, 0.2), "ithar")
 	_ok(old.find_child("kit_body", true, false) == null and fx.dstate.has("weapon_torp_casing"), "a faction with no body keeps the code casing")
 	var star: Node3D = W._projectile_body(fx, "star", 1.0, Color(1, 0.5, 0.2), "ithar")
 	_ok(star.find_child("kit_body", true, false) == null, "the Glasswright star torpedo stays an effect")
-	for n in [kit, old, star]:
+	for n in [old, star]:
 		n.free()
 	# Issue 1531 (Artoo on PR 1532): through the push out the nozzle's baked glow is dark on this shot only; ignition lights it;
 	# the cached (shared) materials never change and the marker lights keep their glow.
