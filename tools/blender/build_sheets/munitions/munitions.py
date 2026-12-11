@@ -147,6 +147,227 @@ def _rivet_stud(c, nrm, r):
     return [tuple(v) for v in V], [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
 
 
+def _x_studs_closed(x, rad, count, r, phase=0.0):
+    """ring of watertight forged studs around X at station x and radius rad"""
+    st = []
+    for i in range(count):
+        a = 2.0 * math.pi * (i + 0.5) / count + phase
+        st.append(_rivet_stud((x, rad * math.cos(a), rad * math.sin(a)), (0.0, math.cos(a), math.sin(a)), r))
+    return VS._join(st)
+
+
+def _close_stud_mesh(vf):
+    """close open 4-vert bases on VS._stud pyramids (5 verts, 4 tri faces per stud)"""
+    V, F = vf
+    n_studs = len(V) // 5
+    if len(V) % 5 == 0 and len(F) == n_studs * 4:
+        F = list(F) + [(5 * i + 3, 5 * i + 2, 5 * i + 1, 5 * i) for i in range(n_studs)]
+    return V, F
+
+
+def _vs_vent_closed(w, h, slats=5, depth=0.02, fr=0.018):
+    """watertight Sunward heat louvre (local +Z out, X along h, Y along w; zero shared-corner non-manifold edges)"""
+    p = Part('vent')
+    ins = min(0.005, fr * 0.35)
+    zb0, zb1 = -0.03, min(0.01, depth * 0.1)
+    p.add('back', 'mount', 'ember',
+          block(-h / 2.0 + ins, h / 2.0 - ins, w / 2.0 - ins, (zb1 - zb0) * 0.5, 0.0, zo=(zb0 + zb1) * 0.5))
+    p.add('frame', 'mount', 'siron2',
+          _closed_frame_z(-0.02, depth, _rect_xy(h / 2.0, w / 2.0, 0.0), _rect_xy(h / 2.0 - fr, w / 2.0 - fr, 0.0)))
+    yw = w / 2.0 - fr - 0.0005
+    for i in range(slats):
+        z = -h / 2.0 + fr + (h - 2.0 * fr) * (i + 0.5) / slats
+        dz = (h - 2.0 * fr) / slats * 0.3
+        st_ = min(0.016, fr * 0.32)
+        vf = prism([
+            (depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
+            (depth * 0.8, [(yw, z + dz - st_), (-yw, z + dz - st_), (-yw, z + dz + st_), (yw, z + dz + st_)]),
+        ])
+        V, F = vf
+        p.add('slat%d' % i, 'body', 'siron', ([(-v[2], v[1], v[0]) for v in V], F))
+    return p
+
+
+def _vs_lamp_closed(r=0.05):
+    """watertight Sunward frost running point (closes open washer bezel and dome lens of VS.lamp)"""
+    p = VS.lamp(r)
+    for c in p.comps:
+        if c['name'] == 'bezel':
+            V, F = revolve([(r * 0.48, r * 0.80), (r * 0.66, r * 0.80), (r * 0.66, r * 0.58), (r * 0.48, r * 0.58)],
+                           10, closed=True, axis='Z')
+            c['verts'], c['faces'] = [Vector(v) for v in V], F
+        elif c['name'] == 'lens':
+            V, F = revolve([(r * 0.48, r * 0.56), (r * 0.78, r * 0.55), (r * 0.92, r * 0.37), (r * 1.0, r * 0.08)],
+                           10, cap0=True, cap1=True, axis='Z')
+            c['verts'], c['faces'] = [Vector(v) for v in V], F
+    return p
+
+
+def _vs_slit_closed(w, h, depth=0.012, fr=0.008):
+    """watertight Sunward vision slit (seamless closed frames, non-touching reveal jambs, closed bolt studs)"""
+    p = VS.slit(w, h, depth=depth, fr=fr)
+    li = fr * 0.4
+    rv = min(fr * 0.22, h * 0.12)
+    ov = min(0.004, li * 0.4)
+    eps = 0.0003
+    kept = []
+    for c in p.comps:
+        if c['name'] in ('frame', 'framelip', 'reveal'):
+            continue
+        if c['name'] == 'bolts':
+            V, F = _close_stud_mesh(([tuple(v) for v in c['verts']], c['faces']))
+            c['verts'], c['faces'] = [Vector(v) for v in V], F
+        kept.append(c)
+    p.comps = kept
+    p.add('frame', 'mount', 'siron2',
+          _closed_frame_z(-0.02, depth * 0.82, _rect_xy(h / 2.0 + fr, w / 2.0 + fr, 0.0), _rect_xy(h / 2.0, w / 2.0, 0.0)))
+    p.add('framelip', 'body', 'siron2',
+          _closed_frame_z(depth * 0.50, depth, _rect_xy(h / 2.0 + li, w / 2.0 + li, 0.0), _rect_xy(h / 2.0, w / 2.0, 0.0)))
+    z0, z1 = depth * 0.45, depth * 0.92
+    zh, zo = (z1 - z0) * 0.5, (z0 + z1) * 0.5
+    p.add('reveal_top', 'body', 'dark', block(h / 2.0 - rv, h / 2.0 + ov, w / 2.0 - rv - eps, zh, 0.0, zo=zo))
+    for sy in (1.0, -1.0):
+        p.add('reveal_side%d' % (sy > 0), 'body', 'dark',
+              block(-h / 2.0 - ov, h / 2.0 + ov, (rv + ov) * 0.5, zh, 0.0, yo=sy * (w / 2.0 + (ov - rv) * 0.5), zo=zo))
+    return p
+
+
+def _sunward_drive(r_exit, body_len, bell_len=None, cowl_r=None, throat=0.55, recess=0.35):
+    """watertight Sunward craft_drive matching VS.craft_drive (closed sleeves, capped throat/plug/back, closed studs)"""
+    p = Part('engine')
+    r = r_exit
+    bl = bell_len or r * 1.05
+    t = r * 0.12
+    rt = r * throat
+    k = 6
+    outer = [(bl - bl * i / k, rt + (r - rt) * (i / k) ** 1.5) for i in range(k + 1)]
+    lip = [(-t * 0.5, r + t * 1.1), (-t * 0.5, r - t * 0.5)]
+    inner = [(x, max(rt * 0.8, rr - t * 1.3)) for (x, rr) in reversed(outer)]
+    seg = 20
+    ph_s = math.pi / seg
+    p.add('bell', 'body', 'siron', revolve(outer + lip + inner[1:], seg, closed=True, phase=ph_s))
+    ro = lambda x: rt + (r - rt) * (1.0 - min(max(x, 0.0), bl) / bl) ** 1.5
+    ri = lambda x: max(rt * 0.8, ro(x) - t * 1.3)
+    xd, xe = bl * 0.25, bl * 0.875
+    # thick-walled closed scorched lip sleeve + ember inner lining tucked cleanly inside the bell wall (0.002 axial seam gap prevents cross-mesh coincident rings)
+    lip_x0, lip_x1 = -t * 0.06, xd - t * 0.06 - 0.001
+    lip_in = [(lip_x0, ri(0.0) - t * 0.05), (lip_x1, ri(xd - 0.001) - t * 0.05)]
+    lip_out = [(x, rr + t * 0.14) for (x, rr) in reversed(lip_in)]
+    p.add('liplining', 'body', 'siron2', revolve(lip_in + lip_out, seg, closed=True, phase=ph_s))
+    lin_x0 = xd + 0.001
+    lin_in = [(lin_x0 + (xe - lin_x0) * i / 4.0 - t * 0.06, ri(lin_x0 + (xe - lin_x0) * i / 4.0) - t * 0.05) for i in range(5)]
+    lin_out = [(x, rr + t * 0.14) for (x, rr) in reversed(lin_in)]
+    p.add('lining', 'body', 'ember', revolve(lin_in + lin_out, seg, closed=True, phase=ph_s))
+    w = t * 0.32
+    xr_rib = bl * 0.5
+    a_r, b_r = ri(xr_rib - w), ri(xr_rib + w)
+    p.add('liningrib0', 'body', 'siron2', revolve([
+        (xr_rib - w, a_r - t * 0.04), (xr_rib - w, a_r - t * 0.42),
+        (xr_rib + w, b_r - t * 0.42), (xr_rib + w, b_r - t * 0.04),
+    ], seg, closed=True, phase=ph_s))
+    p.add('throatcollar', 'body', 'siron2', revolve([
+        (bl * 0.84, rt * 0.80), (bl * 0.84, rt * 0.70), (bl * 0.91, rt * 0.68), (bl * 0.91, rt * 0.80),
+    ], seg, closed=True, phase=ph_s))
+    p.add('throat', 'body', 'glow', revolve([(bl * 0.91, rt * 0.82), (bl * 0.98, rt * 0.76)], seg, cap0=True, cap1=True, phase=ph_s))
+    prof = [(bl * 0.90, rt * 0.62), (bl * 0.60, rt * 0.50), (bl * 0.30, rt * 0.20), (bl * 0.20, rt * 0.05)]
+    p.add('plug', 'body', 'glow', revolve(prof, seg, cap0=True, cap1=True, phase=ph_s))
+    def pr(x):
+        for (xa, ra), (xb, rb) in zip(prof, prof[1:]):
+            if xb <= x <= xa:
+                return rb + (ra - rb) * (x - xb) / (xa - xb)
+        return rt * 0.05
+    xp = bl * 0.6; hw_p = t * 0.22; rr_p = pr(xp)
+    p.add('plugband0', 'body', 'ember', revolve([
+        (xp - hw_p, pr(xp - hw_p) - t * 0.02), (xp, rr_p + t * 0.16), (xp + hw_p, pr(xp + hw_p) - t * 0.02),
+    ], seg, closed=True, phase=ph_s))
+    xr = bl * 0.45; rr_ = ro(xr)
+    p.add('bellring0', 'body', 'sworn', revolve([
+        (xr + t * 0.6, rr_ - t * 0.1), (xr + t * 0.6, rr_ + t * 0.7),
+        (xr - t * 0.6, rr_ + t * 0.7), (xr - t * 0.6, rr_ - t * 0.1),
+    ], seg, closed=True, phase=ph_s))
+    cr = cowl_r or r * 1.5
+    rb = r + t * 1.6
+    xa = -r * recess
+    ph = math.pi / 8.0
+    p.add('housing', 'mount', 'siron2', revolve([(xa, rb), (xa, cr), (body_len, cr), (body_len, rb)], 8, closed=True, phase=ph))
+    p.add('housingback', 'mount', 'dark', revolve([(bl * 1.02, rb), (bl * 1.08, rb)], 8, cap0=True, cap1=True, phase=ph))
+    p.add('band', 'mount', 'sworn', revolve([
+        (xa + r * 0.08, cr * 0.98), (xa + r * 0.08, cr * 1.07), (xa + r * 0.30, cr * 1.07), (xa + r * 0.30, cr * 0.98),
+    ], 8, closed=True, phase=ph))
+    p.add('collar', 'mount', 'siron', revolve([
+        (body_len * 0.50, cr * 0.98), (body_len * 0.50, cr * 1.10), (body_len * 0.70, cr * 1.10), (body_len * 0.70, cr * 0.98),
+    ], 8, closed=True, phase=ph))
+    st = [_rivet_stud((xa, (rb + cr) * 0.5 * math.cos(2.0 * math.pi * (i + 0.5) / 8.0 + ph),
+                       (rb + cr) * 0.5 * math.sin(2.0 * math.pi * (i + 0.5) / 8.0 + ph)), (-1.0, 0.0, 0.0), r * 0.06)
+          for i in range(8)]
+    p.add('facestud', 'mount', 'sworn', VS._join(st))
+    return p
+
+
+def _hb_vent_closed(w, h, slats=3, depth=0.05):
+    """watertight Hullbreaker louvre panel (local +Z out, zero shared-corner non-manifold edges)"""
+    p = Part('vent')
+    fr = 0.06
+    p.add('back', 'mount', 'dark', block(-h / 2.0 + 0.002, h / 2.0 - 0.002, w / 2.0 - 0.002, 0.02, 0.0, zo=-0.01))
+    p.add('frame', 'mount', 'iron',
+          _closed_frame_z(-0.02, depth, _rect_xy(h / 2.0, w / 2.0, 0.0), _rect_xy(h / 2.0 - fr, w / 2.0 - fr, 0.0)))
+    yw = w / 2.0 - fr - 0.002
+    for i in range(slats):
+        z = -h / 2.0 + fr + (h - 2.0 * fr) * (i + 0.5) / slats
+        dz = (h - 2.0 * fr) / slats * 0.35
+        V, F = prism([
+            (depth * 0.2, [(yw, z - 0.02), (-yw, z - 0.02), (-yw, z + 0.02), (yw, z + 0.02)]),
+            (depth * 0.8, [(yw, z + dz - 0.02), (-yw, z + dz - 0.02), (-yw, z + dz + 0.02), (yw, z + dz + 0.02)]),
+        ])
+        p.add('slat%d' % i, 'body', 'steel', ([(-v[2], v[1], v[0]) for v in V], F))
+    return p
+
+
+def _corsair_drive(r, body_len, bell_len=None, seed=0):
+    """watertight Hullbreaker craft_drive matching HBC.craft_drive (closed lining sleeve, capped throat/cone/housing)"""
+    p = Part('engine')
+    bl = bell_len or r * 1.15
+    t = r * 0.11
+    rt = r * 0.55
+    k = 6
+    outer = [(bl - bl * i / k, rt + (r - rt) * (i / k) ** 1.5) for i in range(k + 1)]
+    lip = [(-t * 0.5, r + t * 1.0), (-t * 0.5, r - t * 0.5)]
+    inner = [(x, max(rt * 0.8, rr - t * 1.3)) for (x, rr) in reversed(outer)]
+    seg = 18
+    ph_s = math.pi / seg
+    p.add('bell', 'body', 'steel', revolve(outer + lip + inner[1:], seg, closed=True, phase=ph_s))
+    lin_in = [(x - r * 0.01, max(rt * 0.78, rr - t * 1.35)) for (x, rr) in outer[::-1][:-1]]
+    lin_out = [(x, rr + t * 0.18) for (x, rr) in reversed(lin_in)]
+    p.add('lining', 'body', 'ember', revolve(lin_in + lin_out, seg, closed=True, phase=ph_s))
+    p.add('throat_glow', 'body', 'glow', revolve([(bl * 0.91, rt * 0.80), (bl * 0.97, rt * 0.72)], seg, cap0=True, cap1=True, phase=ph_s))
+    p.add('cone', 'body', 'glow', revolve([(bl * 0.90, rt * 0.60), (bl * 0.55, rt * 0.40), (bl * 0.22, rt * 0.05)], seg, cap0=True, cap1=True, phase=ph_s))
+    xr = bl * 0.5; rr_ = rt + (r - rt) * (1.0 - xr / bl) ** 1.5
+    p.add('cool0', 'body', 'iron', revolve([
+        (xr + t * 0.7, rr_ - t * 0.1), (xr + t * 0.7, rr_ + t * 0.8),
+        (xr - t * 0.7, rr_ + t * 0.8), (xr - t * 0.7, rr_ - t * 0.1),
+    ], seg, closed=True, phase=ph_s))
+    br = r * 0.82
+    p.add('housing', 'mount', 'soot', revolve([
+        (bl - t, rt + t), (bl + r * 0.25, br), (bl + body_len, br), (bl + body_len, br * 0.25),
+    ], 10, cap0=True, cap1=True, phase=math.pi / 10.0))
+    p.add('collar', 'mount', 'iron', revolve([
+        (bl + r * 0.30, br * 0.98), (bl + r * 0.30, br * 1.12), (bl + r * 0.55, br * 1.12), (bl + r * 0.55, br * 0.98),
+    ], 10, closed=True, phase=math.pi / 10.0))
+    p.add('band', 'mount', 'iron', revolve([
+        (bl + body_len * 0.70, br * 0.98), (bl + body_len * 0.70, br * 1.08),
+        (bl + body_len * 0.82, br * 1.08), (bl + body_len * 0.82, br * 0.98),
+    ], 10, closed=True, phase=math.pi / 10.0))
+    for i in range(3):
+        a = 2.0 * math.pi * (i + 0.25 + 0.1 * seed) / 3.0
+        c, s = math.cos(a), math.sin(a)
+        a0 = Vector((bl + r * 0.35, br * 0.95 * c, br * 0.95 * s))
+        a1 = Vector((bl * 0.55, (rr_ + t) * c, (rr_ + t) * s))
+        d_ = a1 - a0; L_s = d_.length
+        M = Matrix.Translation(a0) @ d_.to_track_quat('X', 'Z').to_matrix().to_4x4()
+        p.add('strut%d' % i, 'mount', 'steel', moved(revolve([(0.0, r * 0.06), (L_s, r * 0.06)], 6, cap0=True, cap1=True), M))
+    return p
+
+
 def _fin(x0, x1, a, r0, h, t, sweep=0.6):
     """a flat stabiliser blade standing out of the body at angle a: root x0..x1 at radius r0, height h, the tip swept back"""
     nv = Vector((0, math.cos(a), math.sin(a))); tv = Vector((0, -math.sin(a), math.cos(a)))
@@ -173,19 +394,23 @@ def sunward_torpedo(variant='A'):
         # VT-A the forged round: an eight-sided forged body, the bomber's bomb nose scaled up (a blunt dark ogive with a worked
         # band, the SB4 cassette's seated warhead), a frost-white oath band, rivet rings, the craft drive in its armoured cowl
         xb0, xb1 = -0.78, 0.55
-        p.add('body', 'body', 'siron', revolve([(xb0, r * 0.9), (xb0 + 0.06, r), (xb1, r), (xb1 + 0.05, r * 0.94)], n, phase=ph))
+        p.add('body', 'body', 'siron', revolve([(xb0, r * 0.9), (xb0 + 0.06, r), (xb1, r), (xb1 + 0.05, r * 0.94)], n, cap0=True, cap1=True, phase=ph))
         VS.panels(p, 'body', 'body', ['siron', 'siron2'], xb0 + 0.08, xb1 - 0.04, r, n, ph, th=0.016, size=(0.09, 0.17), seed=3)
-        p.add('nose', 'body', 'siron2', revolve([(xb1 + 0.04, r * 0.95), (0.80, r * 0.92), (1.0, r * 0.62), (1.12, r * 0.22), (1.15, 0.0001)], 16, phase=ph / 2))
+        for c in p.comps:
+            if c['name'].endswith('_rivet'):
+                V_c, F_c = _close_stud_mesh(([tuple(v) for v in c['verts']], c['faces']))
+                c['verts'], c['faces'] = [Vector(v) for v in V_c], F_c
+        p.add('nose', 'body', 'siron2', revolve([(xb1 + 0.04, r * 0.95), (0.80, r * 0.92), (1.0, r * 0.62), (1.12, r * 0.22), (1.15, 0.006)], 16, cap0=True, cap1=True, phase=ph / 2))
         p.add('noseband', 'body', 'sworn', ring_band(0.70, r * 0.93, 0.07, 0.022, 16))
         p.add('collar', 'body', 'sworn', revolve([(xb1 - 0.02, r * 0.98), (xb1 - 0.02, r * 1.09), (xb1 + 0.07, r * 1.09), (xb1 + 0.07, r * 0.96)], n, closed=True, phase=ph))
         p.add('oath', 'body', 'oath', ring_band(0.30, r * 1.04, 0.12, 0.012, n))
         for x in (xb1 + 0.025, -0.05, xb0 + 0.05):
-            p.add('rivets%.2f' % x, 'body', 'sworn', VS._x_studs(x, r * 1.02, 8, 0.016, phase=ph))
-        # two heat louvres a side: the motor's heat shed through ember-lit slats (the kit's vent), on the flank flats
+            p.add('rivets%.2f' % x, 'body', 'sworn', _x_studs_closed(x, r * 1.02, 8, 0.016, phase=ph))
+        # two heat louvres a side: the motor's heat shed through ember-lit slats (watertight closed frame), on the flank flats
         for k in (2, 6):
             a = 2 * math.pi * (k + 0.5) / n + ph
             nv = Vector((0, math.cos(a), math.sin(a)))
-            v = VS.vent(0.16, 0.09, slats=4, depth=0.02, fr=0.018)
+            v = _vs_vent_closed(0.16, 0.09, slats=4, depth=0.02, fr=0.018)
             M = Matrix.Translation(Vector((-0.45, 0, 0)) + nv * (r * math.cos(math.pi / n) + 0.004)) @ Matrix(((1, 0, 0), (0, -nv.z, nv.y), (0, nv.y, nv.z))).to_4x4()
             for c in v.comps:
                 p.add('vent%d_%s' % (k, c['name']), 'body', c['mat'], ([M @ Vector(q) for q in c['verts']], c['faces']))
@@ -194,13 +419,13 @@ def sunward_torpedo(variant='A'):
         ap = r * math.cos(math.pi / n)
         for sgn in (1, -1):
             p.add('spine%d' % (sgn > 0), 'body', 'sworn', block(xb0 + 0.04, xb1 - 0.03, 0.028, 0.009, 0.004, zo=sgn * (ap + 0.009)))
-            st = [VS._stud((x, 0, sgn * (ap + 0.018)), (0, 0, sgn), 0.012) for x in [xb0 + 0.10 + i * 0.16 for i in range(8)]]
+            st = [_rivet_stud((x, 0, sgn * (ap + 0.018)), (0, 0, sgn), 0.012) for x in [xb0 + 0.10 + i * 0.16 for i in range(8)]]
             p.add('spinestuds%d' % (sgn > 0), 'body', 'sworn', VS._join(st))
-        v = VS.vent(0.10, 0.20, slats=5, depth=0.02, fr=0.016)
+        v = _vs_vent_closed(0.10, 0.20, slats=5, depth=0.02, fr=0.016)
         Mt = Matrix.Translation((-0.62, 0.12, ap + 0.004))
         for c in v.comps:
             p.add('vent_top_%s' % c['name'], 'body', c['mat'], ([Mt @ Vector(q) for q in c['verts']], c['faces']))
-        p.add('nosestuds', 'body', 'sworn', VS._x_studs(xb1 + 0.035, r * 1.09, 12, 0.014, phase=0.1))
+        p.add('nosestuds', 'body', 'sworn', _x_studs_closed(xb1 + 0.035, r * 1.09, 12, 0.014, phase=0.1))
         # fine detail to the ships' density (Ryan, Nov 20, after the PC run: "a bit more fine detail to match the ships"):
         # seam rings worked into the warhead, a frost-white tip band, vacuum-authentic flush stern bronze/steel vernier
         # thruster pods and riveted launch-tube guide lugs (issue 1943 finless pass: zero atmospheric tail fins),
@@ -277,10 +502,10 @@ def sunward_torpedo(variant='A'):
             p.add('conduit%d' % (sgn > 0), 'body', 'sworn', HB.rod(c0, c1, 0.012, 6))
             cl = [HB.rod(c0.lerp(c1, t) - Vector((0.012, 0, 0)), c0.lerp(c1, t) + Vector((0.012, 0, 0)), 0.02, 6) for t in (0.0, 0.33, 0.66, 1.0)]
             p.add('clamps%d' % (sgn > 0), 'body', 'siron2', VS._join(cl))
-            _on_surface(p, 'lamp%d' % (sgn > 0), _scaled(VS.lamp(0.05), 0.5), 0.48, a + sgn * 0.6, ap + 0.002)
+            _on_surface(p, 'lamp%d' % (sgn > 0), _scaled(_vs_lamp_closed(0.05), 0.5), 0.48, a + sgn * 0.6, ap + 0.002)
         for a in (math.pi / 4 + ph, 3 * math.pi / 4 + ph):
-            _on_surface(p, 'slit%.1f' % a, VS.slit(0.06, 0.016, depth=0.012, fr=0.008), 0.30, a, r * math.cos(math.pi / n) + 0.002)
-        d = VS.craft_drive(0.17, 0.32, cowl_r=0.25)
+            _on_surface(p, 'slit%.1f' % a, _vs_slit_closed(0.06, 0.016, depth=0.012, fr=0.008), 0.30, a, r * math.cos(math.pi / n) + 0.002)
+        d = _sunward_drive(0.17, 0.32, cowl_r=0.25)
         _move(d, Matrix.Translation((X0 + 0.03, 0, 0)))
         p.extend(d, 'drive_')
     else:
@@ -337,12 +562,12 @@ def hullbreaker_rocket(variant='A'):
     else:
         # KR-B the strapped pair: a main tube with a smaller booster strapped to one flank (bigger on one side than the other),
         # a brass salvaged nose, straps with bolts, two mismatched bells (one larger, factions.md)
-        p.add('tube', 'body', 'soot', revolve([(-0.60, r * 0.9), (-0.56, r), (0.40, r), (0.44, r * 0.95)], seg, phase=math.pi / seg))
-        p.add('nose', 'body', 'brass', revolve([(0.42, r * 0.96), (0.66, r * 0.93), (0.96, r * 0.5), (1.12, r * 0.12), (1.15, 0.0001)], seg))
+        p.add('tube', 'body', 'soot', revolve([(-0.60, r * 0.9), (-0.56, r), (0.40, r), (0.44, r * 0.95)], seg, cap0=True, cap1=True, phase=math.pi / seg))
+        p.add('nose', 'body', 'brass', revolve([(0.42, r * 0.96), (0.66, r * 0.93), (0.96, r * 0.5), (1.12, r * 0.12), (1.15, 0.006)], seg, cap0=True, cap1=True))
         rb = r * 0.55
         yb = -(r + rb * 0.85)   # strapped to the starboard flank
         B = Matrix.Translation((0, yb, -0.03))
-        p.add('booster', 'body', 'rust', moved(revolve([(-0.45, rb * 0.9), (-0.42, rb), (0.25, rb), (0.40, rb * 0.5), (0.46, 0.0001)], 10), B))
+        p.add('booster', 'body', 'rust', moved(revolve([(-0.45, rb * 0.9), (-0.42, rb), (0.25, rb), (0.40, rb * 0.5), (0.46, 0.006)], 10, cap0=True, cap1=True), B))
         for x in (0.18, -0.30):
             p.add('strap%.2f' % x, 'body', 'iron', revolve([(x - 0.04, r * 1.0), (x - 0.04, r * 1.06), (x + 0.04, r * 1.06), (x + 0.04, r * 1.0)], seg, closed=True))
             p.add('strapb%.2f' % x, 'body', 'iron', moved(revolve([(x - 0.04, rb * 1.0), (x - 0.04, rb * 1.1), (x + 0.04, rb * 1.1), (x + 0.04, rb * 1.0)], 10, closed=True), B))
@@ -417,7 +642,7 @@ def hullbreaker_rocket(variant='A'):
                     rail_bolts.append(HB.rod(M_rl @ Vector((cx, by, 0.018)), M_rl @ Vector((cx, by, 0.034)), 0.0075, 6))
         p.add('rail_bolts', 'body', 'steel', VS._join(rail_bolts))
         p.add('seam', 'body', 'steel', HB.rod((-0.54, r * 1.0 * math.cos(3.4), r * 1.0 * math.sin(3.4)), (0.38, r * 1.0 * math.cos(3.4), r * 1.0 * math.sin(3.4)), 0.009, 5))
-        rv = [VS._stud((x, r * 1.01 * math.cos(3.25), r * 1.01 * math.sin(3.25)), (0, math.cos(3.25), math.sin(3.25)), 0.011) for x in [-0.5 + 0.09 * i for i in range(10)]]
+        rv = [_rivet_stud((x, r * 1.01 * math.cos(3.25), r * 1.01 * math.sin(3.25)), (0, math.cos(3.25), math.sin(3.25)), 0.011) for x in [-0.5 + 0.09 * i for i in range(10)]]
         p.add('seamrivets', 'body', 'steel', VS._join(rv))
         acc = [(x, r * 1.004 * math.cos(a), r * 1.004 * math.sin(a)) for (x, a) in ((0.02, 0.35), (0.28, 0.35), (0.28, 0.95), (0.02, 0.95))]
         (V_, F_), (RV, RF) = HB.plate_slab(acc, (0, math.cos(0.65), math.sin(0.65)), 0.012, rr=0.011)
@@ -426,16 +651,16 @@ def hullbreaker_rocket(variant='A'):
             p.add('accessrivets', 'body', 'iron', (RV, RF))
         for x in (0.05, -0.38):
             p.add('bband%.2f' % x, 'body', 'iron', moved(ring_band(x, rb * 1.0, 0.035, 0.015, 10), B))
-        bv = _scaled(HB.vent(0.40, 0.22, slats=3, depth=0.05), 0.3)
+        bv = _scaled(_hb_vent_closed(0.40, 0.22, slats=3, depth=0.05), 0.3)
         _on_surface(p, 'boostvent', bv, -0.16, -math.pi / 2, rb * 0.98)
         for c in p.comps:
             if c['name'].startswith('boostvent_'):
                 c['verts'] = [Vector((v.x, v.y + yb, v.z - 0.03)) for v in c['verts']]
         p.add('bracket', 'body', 'rust', block(-0.12, 0.02, 0.03, 0.03, 0.01, yo=-(r + 0.01), zo=-0.02))
-        d = HBC.craft_drive(0.19, 0.36)
+        d = _corsair_drive(0.19, 0.36)
         _move(d, Matrix.Translation((X0 + 0.04, 0, 0)))
         p.extend(d, 'drive_')
-        d2 = HBC.craft_drive(0.10, 0.10, seed=1)
+        d2 = _corsair_drive(0.10, 0.10, seed=1)
         _move(d2, Matrix.Translation((-0.47 - 0.15, yb, -0.03)))
         p.extend(d2, 'boost_')
     return p
@@ -1441,9 +1666,8 @@ STACKS = {
 }
 # Ryan, Nov 20 (PC run 1379c): the Sunward torpedo read near black in game ("Brighten"). A torpedo is a few pixels on the board,
 # so dark hull finishes can take a gentle lift on the baked albedo (the ships keep theirs). 1.0 = the ship finish as baked.
-# All five faction stacks now carry AUTHORED_LOOK = True calibrated for battle light; dark finishes keep a modest torpedo
-# scale lift so small rounds read clearly on the board without washing out forged iron or obsidian.
-LIFT = {'voidsworn': 1.25, 'corsair': 1.15, 'chorus': 1.0, 'hegemony': 1.0, 'deathless': 1.12}
+# Keep Ryan's Nov 20 (PC run 1379c) brightness lift of 2.3 for Sunward VT-A so dark forged iron reads on the board.
+LIFT = {'voidsworn': 2.3, 'corsair': 1.15, 'chorus': 1.0, 'hegemony': 1.0, 'deathless': 1.12}
 KEEP = ('oath',)      # painted marks the stack has no zone for: kept as their own flat material (the frost-white oath band)
 SMOOTH = ('chorus_bolt', 'chorus_torp')
 RES = {'chorus_bolt': 1024, 'hegemony_torp': 512, 'chorus_torp': 512, 'deathless_torp': 512}
@@ -1458,10 +1682,12 @@ def lift(bpy, cell, k):
         if im.name.startswith(cell) and 'albedo' in im.name:
             a = np.empty(len(im.pixels), np.float32); im.pixels.foreach_get(a)
             a = a.reshape(-1, 4); a[:, :3] = np.clip(a[:, :3] * k, 0, 1)
+            if im.packed_file is not None:
+                im.unpack(method='REMOVE')
             im.pixels.foreach_set(a.ravel()); im.update()
             if im.filepath_raw:
                 im.save()
-            im.pack()          # the stack packs its atlases; the glb export writes the packed copy, so pack the lifted pixels
+            im.pack()          # unpack + save + pack refreshes packed_file.data so glTF AUTO exports the lifted pixels
             print('[munitions] lifted', im.name, k)
 
 
@@ -1586,6 +1812,8 @@ def paint(bpy, root, fac, cell, out, res=512, samples=8, cpu_only=False):
                                 a[:, 0] = np.clip(lum[:, 0] * 0.56, 0.0, 1.0)
                                 a[:, 1] = np.clip(lum[:, 0] * 0.20, 0.0, 1.0)
                                 a[:, 2] = np.clip(lum[:, 0] * 1.00, 0.0, 1.0)
+                                if im.packed_file is not None:
+                                    im.unpack(method='REMOVE')
                                 im.pixels.foreach_set(a.ravel()); im.update()
                                 if im.filepath_raw:
                                     im.save()
@@ -1656,6 +1884,49 @@ def audit_glb(path, fac):
     probs, _, rows = LM.glb_problems(g, blob, os.path.dirname(path), os.path.basename(path))
     if probs:
         raise RuntimeError('lossless map audit failed on %s: %s' % (path, '; '.join(probs)))
+    # binary welded-position mesh manifold check across all meshes/primitives (catches open boundaries across material splits)
+    from collections import Counter
+
+    def _read_acc(acc_idx):
+        acc = g['accessors'][acc_idx]
+        bv = g['bufferViews'][acc['bufferView']]
+        off = bv.get('byteOffset', 0) + acc.get('byteOffset', 0)
+        ct = acc['componentType']
+        fmt_c = {5121: 'B', 5123: 'H', 5125: 'I', 5126: 'f'}[ct]
+        sz_c = {5121: 1, 5123: 2, 5125: 4, 5126: 4}[ct]
+        ncomp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[acc['type']]
+        stride = bv.get('byteStride', sz_c * ncomp)
+        out = []
+        for idx_i in range(acc['count']):
+            vals = struct.unpack_from('<' + fmt_c * ncomp, blob, off + idx_i * stride)
+            out.append(vals[0] if ncomp == 1 else vals)
+        return out
+
+    pos_map = {}
+
+    def _vid(pt):
+        k = (round(pt[0] * 10000), round(pt[1] * 10000), round(pt[2] * 10000))
+        if k not in pos_map:
+            pos_map[k] = len(pos_map)
+        return pos_map[k]
+
+    w_edges = Counter()
+    for mesh in g.get('meshes', []):
+        for prim in mesh.get('primitives', []):
+            pos = _read_acc(prim['attributes']['POSITION'])
+            inds = _read_acc(prim['indices']) if 'indices' in prim else list(range(len(pos)))
+            for t_i in range(0, len(inds), 3):
+                a, b, c = _vid(pos[inds[t_i]]), _vid(pos[inds[t_i + 1]]), _vid(pos[inds[t_i + 2]])
+                if a == b or b == c or c == a:
+                    continue
+                for u, v in ((a, b), (b, c), (c, a)):
+                    e = (u, v) if u < v else (v, u)
+                    w_edges[e] += 1
+    boundary_edges = sum(1 for cnt in w_edges.values() if cnt == 1)
+    non_manifold_gt2 = sum(1 for cnt in w_edges.values() if cnt > 2)
+    if boundary_edges > 0 or non_manifold_gt2 > 0:
+        raise RuntimeError('welded GLB mesh audit failed on %s: boundary_edges=%d non_manifold_gt2=%d' % (
+            path, boundary_edges, non_manifold_gt2))
     # check per-faction PBR & emission invariants on real pixels
     from PIL import Image
     import numpy as np
@@ -1713,8 +1984,9 @@ def audit_glb(path, fac):
                         raise RuntimeError('Hegemony emissive texture on %s has warm pixels (%d)' % (m.get('name'), bad_warm))
             elif max(ef) > 0.01 and ef[0] > ef[2] + 0.02:
                 raise RuntimeError('Hegemony material %s has warm emissiveFactor=%s' % (m.get('name'), ef))
-    print('[munitions] audit_glb PASS', os.path.basename(path), 'bytes', len(raw), 'data_maps',
-          [(r['map'], r['format']) for r in rows], flush=True)
+    print('[munitions] audit_glb PASS', os.path.basename(path), 'bytes', len(raw),
+          'welded_boundary=%d' % boundary_edges, 'welded_non_manifold=%d' % non_manifold_gt2,
+          'data_maps', [(r['map'], r['format']) for r in rows], flush=True)
 
 
 def _postprocess_glb(path, fac, compress_color=True):
@@ -1868,7 +2140,7 @@ def main():
                             targets.append(m_k)
         else:
             targets = list(MUNITIONS.keys())
-        watertight_bodies = {'hegemony_torp', 'chorus_torp', 'deathless_torp'}
+        watertight_bodies = {'voidsworn_torp', 'corsair_rockets', 'hegemony_torp', 'chorus_torp', 'deathless_torp'}
         lossless_bodies = {'voidsworn_torp', 'corsair_rockets', 'hegemony_torp', 'chorus_torp', 'deathless_torp'}
         tmp_paint = None
         if paint_root is None and os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(OUT_GAME)):
