@@ -633,6 +633,31 @@ static func _want_split(pa: Vector3, pb: Vector3, ents: Array, tess_min: float, 
 				if _seg_pt_d2(sp, pa, pb) < r2:
 					return true
 		elif _seg_pt_d2(E.c, pa, pb) < r2:
+			if E.v2 == 0 and E.kind == K_HOLE:
+				# Keep full fine tessellation across the sheared mouth and curled petal tips; grade smoothly
+				# across the outer curl hinge and keep deep cut walls, removed interior, and far flat hull coarse.
+				var da: Vector3 = pa - E.c
+				var db: Vector3 = pb - E.c
+				var nda: float = da.dot(E.n)
+				var ndb: float = db.dot(E.n)
+				var cut_lo: float = -maxf(E.cut, E.R * 0.6) - E.R * 0.15
+				var cut_hi: float = E.R * 0.85 + E.depth
+				if maxf(nda, ndb) < cut_lo or minf(nda, ndb) > cut_hi:
+					continue
+				var d: Vector3 = (da + db) * 0.5
+				var nd: float = (nda + ndb) * 0.5
+				var e: float = E.edge(d.dot(E.t1), d.dot(E.t2))
+				var tl_sw: float = maxf(tl, E.R * 0.42)
+				if nd >= -E.R * 0.50 and nd <= E.R * 0.85:
+					if e >= -E.R * 0.22 and e <= E.w * 0.60:
+						tl_sw = tl
+					elif e > E.w * 0.60 and e <= E.w * 1.10:
+						var frac: float = clampf((e - E.w * 0.60) / maxf(E.w * 0.50, 1e-4), 0.0, 1.0)
+						tl_sw = maxf(tl, lerpf(E.tess, E.R * 0.32, frac))
+				elif e >= -E.R * 0.22 and e <= E.R * 0.25:
+					tl_sw = maxf(tl, E.R * 0.24)
+				if l2 <= tl_sw * tl_sw:
+					continue
 			return true
 	return false
 
@@ -1538,17 +1563,31 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	# the hull while the triangle still faced out (PC dump r12c: 633 hull and 91 part triangles round the breach). The
 	# outside plating then took the inside lamps head on and read as cool silver puddles. Check each moved vertex
 	# against the faces it really sits on (front faces wind clockwise) and take their normal when the two disagree.
+	var n_cand: int = cand.size()
+	var tri_ri := PackedInt32Array()
+	tri_ri.resize(n_cand)
+	for ci: int in n_cand:
+		var t: int = cand[ci]
+		var i0: int = idx[t * 3]
+		var i1: int = idx[t * 3 + 1]
+		var i2: int = idx[t * 3 + 2]
+		if near[i0] == 2 or near[i1] == 2 or near[i2] == 2:
+			var lents: Array = lists[tl[t]]
+			var ri: int = removed_by((P[i0] + P[i1] + P[i2]) / 3.0, lents)
+			tri_ri[ci] = (maps[tl[t]] as PackedInt32Array)[ri] if ri >= 0 else -1
+		else:
+			tri_ri[ci] = -1
 	if changed:
 		var FN := PackedVector3Array()
 		FN.resize(nv)
-		for t in cand:
-			var j0 := idx[t * 3]
-			var j1 := idx[t * 3 + 1]
-			var j2 := idx[t * 3 + 2]
-			if near[j0] == 0 and near[j1] == 0 and near[j2] == 0:
+		for ci: int in n_cand:
+			if tri_ri[ci] >= 0:
 				continue
-			# a triangle the cut removes below is left out: only the skin that stays sets the shading
-			if (near[j0] == 2 or near[j1] == 2 or near[j2] == 2) and removed_by((P[j0] + P[j1] + P[j2]) / 3.0, lists[tl[t]]) >= 0:
+			var t: int = cand[ci]
+			var j0: int = idx[t * 3]
+			var j1: int = idx[t * 3 + 1]
+			var j2: int = idx[t * 3 + 2]
+			if near[j0] == 0 and near[j1] == 0 and near[j2] == 0:
 				continue
 			var fn := (Dp[j2] - Dp[j0]).cross(Dp[j1] - Dp[j0])
 			FN[j0] += fn
@@ -1565,20 +1604,23 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	var nidx := idx.duplicate()
 	var removed_any := false
 	var tri_i := PackedInt32Array([0, 0, 0])
-	for t in cand:
+	var qk: Array[Vector3i] = []
+	qk.resize(nv)
+	var qk_done := PackedByteArray()
+	qk_done.resize(nv)
+	for ci: int in n_cand:
+		var t: int = cand[ci]
 		var lents: Array = lists[tl[t]]
 		var lmap: PackedInt32Array = maps[tl[t]]
-		var i0 := idx[t * 3]
-		var i1 := idx[t * 3 + 1]
-		var i2 := idx[t * 3 + 2]
+		var i0: int = idx[t * 3]
+		var i1: int = idx[t * 3 + 1]
+		var i2: int = idx[t * 3 + 2]
 		var a := P[i0]
 		var b := P[i1]
 		var c := P[i2]
 		var Q := (a + b + c) / 3.0
 		var cz := near[i0] == 2 or near[i1] == 2 or near[i2] == 2
-		var ri := removed_by(Q, lents) if cz else -1
-		if ri >= 0:
-			ri = lmap[ri]
+		var ri: int = tri_ri[ci]
 		var n0 := NR[i0]
 		var n1 := NR[i1]
 		var n2 := NR[i2]
@@ -1588,12 +1630,24 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			nidx[t * 3 + 1] = i0
 			nidx[t * 3 + 2] = i0
 			var E: Ent = ents[ri]
-			for pr in [[a, b], [b, c], [c, a]]:
-				var key := _edge_key(pr[0], pr[1], q)
-				var ed: Dictionary = edges.get(key, {})
-				ed["r"] = int(ed.get("r", 0)) + 1
-				ed["own"] = ri
-				edges[key] = ed
+			tri_i[0] = i0
+			tri_i[1] = i1
+			tri_i[2] = i2
+			for e3: int in 3:
+				var vi: int = tri_i[e3]
+				if qk_done[vi] == 0:
+					qk[vi] = _qk(P[vi], q)
+					qk_done[vi] = 1
+			for e3: int in 3:
+				var ka: Vector3i = qk[tri_i[e3]]
+				var kb: Vector3i = qk[tri_i[(e3 + 1) % 3]]
+				var key: Array = [ka, kb] if ka < kb else [kb, ka]
+				if edges.has(key):
+					var ed: Dictionary = edges[key]
+					ed["r"] = int(ed.get("r", 0)) + 1
+					ed["own"] = ri
+				else:
+					edges[key] = {"r": 1, "own": ri}
 			if not E.through and not bool(sd.get("authored", false)):
 				_cup_tri(parts[ri], E, lents, a, b, c, n0 + n1 + n2)
 			continue
@@ -1615,18 +1669,27 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		tri_i[0] = i0
 		tri_i[1] = i1
 		tri_i[2] = i2
-		for e3 in 3:
-			var ia := tri_i[e3]
-			var ib := tri_i[(e3 + 1) % 3]
-			var key := _edge_key(P[ia], P[ib], q)
-			var ed: Dictionary = edges.get(key, {})
-			ed["k"] = int(ed.get("k", 0)) + 1
-			ed["a"] = Dp[ia]
-			ed["b"] = Dp[ib]
-			ed["na"] = NR[ia]
-			ed["nb"] = NR[ib]
-			ed["kc"] = DQ
-			edges[key] = ed
+		for e3: int in 3:
+			var vi: int = tri_i[e3]
+			if qk_done[vi] == 0:
+				qk[vi] = _qk(P[vi], q)
+				qk_done[vi] = 1
+		for e3: int in 3:
+			var ia: int = tri_i[e3]
+			var ib: int = tri_i[(e3 + 1) % 3]
+			var ka: Vector3i = qk[ia]
+			var kb: Vector3i = qk[ib]
+			var key: Array = [ka, kb] if ka < kb else [kb, ka]
+			if edges.has(key):
+				var ed: Dictionary = edges[key]
+				ed["k"] = int(ed.get("k", 0)) + 1
+				ed["a"] = Dp[ia]
+				ed["b"] = Dp[ib]
+				ed["na"] = NR[ia]
+				ed["nb"] = NR[ib]
+				ed["kc"] = DQ
+			else:
+				edges[key] = {"k": 1, "a": Dp[ia], "b": Dp[ib], "na": NR[ia], "nb": NR[ib], "kc": DQ}
 		var ow := owner_of(Q, lents)
 		if ow < 0:
 			continue
