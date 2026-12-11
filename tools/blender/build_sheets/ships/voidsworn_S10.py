@@ -768,9 +768,9 @@ def build(K):
                 for face_x in (1, -1):
                     # Gun deck bulkhead sconce at upper-mid height
                     add_sconce(x + face_x * 0.036, side * 0.30, 0.14, (0, 1, 0), (face_x, 0, 0), 0.068, 0.034, 0.020)
-                    # Side gallery wall lamp tilted slightly upward for cam 26 / cam 170 top-oblique views
-                    if hw_at(x, 0.16, IN) > 0.76:
-                        add_sconce(x, side * 0.66, 0.16, (1, 0, 0), (0, -side * 0.85, 0.52), 0.085, 0.032, 0.020)
+                # Side gallery wall lamp tilted slightly upward for cam 26 / cam 170 top-oblique views
+                if hw_at(x, 0.16, IN) > 0.76:
+                    add_sconce(x, side * 0.66, 0.16, (1, 0, 0), (0, -side * 0.85, 0.52), 0.085, 0.032, 0.020)
             # Overhead corridor strip lamp under the upper deck slab facing down/fore-aft
             add_sconce(x, 0.0, 0.33, (0, 1, 0), (0, 0, -1), 0.075, 0.035, 0.018)
             # Upper deck bulkhead sconce visible when dorsal hull is torn

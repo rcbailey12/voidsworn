@@ -29,7 +29,7 @@ const WORKER_FUNCS := [
 	"_open_bay_bite_eval", "_open_bay_hull_slices", "_open_bay_in_slice", "_open_bay_near_hull",
 	"_open_bay_append_skin", "_open_bay_point_enclosed", "_open_bay_near_any_break",
 	"_open_bay_bend_vertex", "_open_bay_solve_bends", "_open_bay_compact_surface", "_polish_open_bay_piece",
-	"_sunward_peel_reach", "_sunward_peel_y_wave", "_sunward_peel_field", "_sunward_peel_spec",
+	"_sunward_valid_tri", "_sunward_peel_reach", "_sunward_peel_y_wave", "_sunward_peel_field", "_sunward_peel_spec",
 	"_sunward_peel_transfer_skin", "_sunward_compact_raw", "_sunward_curl_peel_rim", "_sunward_jagged_joint_face",
 	"_sunward_peel_blast_sdf", "_sunward_break_blast_sdf", "_sunward_carve_sdf",
 	"_sunward_carve_interior_surface", "_sunward_jagged_label_damage",

@@ -3945,15 +3945,11 @@ void fragment() {
 	}
 	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
 	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
-	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady)
-	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
-	float pk = max(soft.r, max(soft.g, soft.b));
-	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
-	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
+	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady).
 	// Issue 2966 r9/r2: broken-open Sunward cavities are occluded from the direct sun by the surrounding hull armor.
-	// Combine a restrained dark-iron shadow fill with localized warm internal amber bounce (stronger on exposed ribs
-	// and machinery behind the charred rupture lip, attenuated in scorched pockets, capped well below neon washout)
-	// so split Vigil and Bastion cavities read with real 3D contrast and depth at cam 26 and cam 170.
+	// Fold the dark-iron shadow fill and localized warm internal amber bounce into soft BEFORE R420's 0.25 non-HDR clamp
+	// so saturated non-HDR strips never exceed 0.25, while HDR core and lamp_hdr > 1.5 lenses remain separated after it.
+	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
 	if (fx_wreck > 0.0 && wound_v2 == 0) {
 		float w_clamp = clamp(fx_wreck, 0.0, 1.0);
 		float rib_boost = section_role == 2 ? 1.32 : (section_role == 4 ? 1.16 : 1.0);
@@ -3961,12 +3957,16 @@ void fragment() {
 		if (stock_trim) {
 			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.50) * rib_boost;
 			vec3 warm_bounce = v2_interior_accent * (0.016 + 0.022 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.45) * rib_boost;
-			EMISSION += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;
+			soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;
 		} else if (open_f > 0.0) {
 			vec3 warm_cavity = v2_interior_accent * (0.010 + 0.020 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.55) * rib_boost;
-			EMISSION += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
+			soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
 		}
 	}
+	float pk = max(soft.r, max(soft.g, soft.b));
+	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
+	soft = min(soft, vec3(0.25));
+	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
 }
 """
 

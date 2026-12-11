@@ -4160,6 +4160,8 @@ static func _open_bay_solve_bends(surf_verts: Array, tris_per_surf: Array, plan:
 		seen.fill(0)
 		for i: int in tris.size():
 			var vi: int = tris[i]
+			if vi < 0 or vi >= vs.size():
+				continue
 			if seen[vi] != 0:
 				continue
 			seen[vi] = 1
@@ -4225,6 +4227,8 @@ static func _open_bay_solve_bends(surf_verts: Array, tris_per_surf: Array, plan:
 				var ia: int = tris[t]
 				var ib: int = tris[t + 1]
 				var ic: int = tris[t + 2]
+				if not _sunward_valid_tri(vs, ia, ib, ic):
+					continue
 				var wa: int = bwid[ia]
 				var wb: int = bwid[ib]
 				var wc: int = bwid[ic]
@@ -4235,7 +4239,7 @@ static func _open_bay_solve_bends(surf_verts: Array, tris_per_surf: Array, plan:
 				var oc: Vector3 = vs[ic]
 				var n0: Vector3 = (ob - oa).cross(oc - oa)
 				var a0_sq: float = n0.length_squared()
-				if a0_sq <= 1e-22:
+				if not is_finite(a0_sq) or a0_sq <= 1e-22:
 					continue
 				act_wa.append(wa); act_wb.append(wb); act_wc.append(wc)
 				act_oa.append(oa); act_ob.append(ob); act_oc.append(oc)
@@ -4286,15 +4290,19 @@ static func _open_bay_compact_surface(arr: Array, keep_tris: PackedInt32Array, p
 	remap.fill(-1)
 	var order := PackedInt32Array()
 	var nidx := PackedInt32Array()
-	nidx.resize(keep_tris.size())
-	for i: int in keep_tris.size():
-		var o: int = keep_tris[i]
-		var m: int = remap[o]
-		if m < 0:
-			m = order.size()
-			remap[o] = m
-			order.append(o)
-		nidx[i] = m
+	for t: int in range(0, keep_tris.size() - 2, 3):
+		var oa: int = keep_tris[t]
+		var ob: int = keep_tris[t + 1]
+		var oc: int = keep_tris[t + 2]
+		if not _sunward_valid_tri(old_v, oa, ob, oc):
+			continue
+		for o: int in [oa, ob, oc]:
+			var m: int = remap[o]
+			if m < 0:
+				m = order.size()
+				remap[o] = m
+				order.append(o)
+			nidx.append(m)
 	var n_ord: int = order.size()
 	var orig_v := PackedVector3Array()
 	var pv := PackedVector3Array()
@@ -4473,6 +4481,8 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 			var ia: int = idx[t]
 			var ib: int = idx[t + 1]
 			var ic: int = idx[t + 2]
+			if not _sunward_valid_tri(vs, ia, ib, ic):
+				continue
 			var a: Vector3 = vs[ia]
 			var b: Vector3 = vs[ib]
 			var c: Vector3 = vs[ic]
@@ -4663,6 +4673,13 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 
 # Issue 2966 r2: shared Sunward jagged open-bay peel overhangs & violently blasted internal structure
 # (runs cleanly on worker threads for both _split_labels ships like Bastion V17_37 / #3156 and _cut ships like Vigil V16_37).
+static func _sunward_valid_tri(vl: PackedVector3Array, a: int, b: int, c: int) -> bool:
+	var nv: int = vl.size()
+	if a < 0 or b < 0 or c < 0 or a >= nv or b >= nv or c >= nv:
+		return false
+	return vl[a].is_finite() and vl[b].is_finite() and vl[c].is_finite()
+
+
 static func _sunward_peel_reach(u: float, side: float) -> float:
 	if side >= 0.0:
 		return clampf(0.32 + 0.24 * sin(u * 9.8 + 0.6) + 0.15 * sin(u * 21.3 - 1.1) + 0.08 * cos(u * 37.0 + 2.2), 0.03, 0.72)
@@ -4741,7 +4758,10 @@ static func _sunward_peel_spec(base_pc: Dictionary, cap_pc: Dictionary, br: Dict
 			var sd: Dictionary = surfs[si]
 			if not bool(sd.get("skin", false)):
 				continue
-			var vs: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+			var arr_sp: Array = sd["arrays"]
+			if arr_sp.size() <= Mesh.ARRAY_VERTEX or not (arr_sp[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+				continue
+			var vs: PackedVector3Array = arr_sp[Mesh.ARRAY_VERTEX]
 			var step: int = maxi(1, vs.size() >> 12)
 			for vi: int in range(0, vs.size(), step):
 				var v: Vector3 = vs[vi]
@@ -4791,6 +4811,8 @@ static func _sunward_peel_spec(base_pc: Dictionary, cap_pc: Dictionary, br: Dict
 # Subdivide and partition a peeled roof skin surface across the jagged overhang tear field so irregular dorsal armor
 # tongues transfer cleanly onto the base hull while the central cap peels away.
 static func _sunward_peel_transfer_skin(arr: Array, peel: Dictionary, L: float, abort: CutAbort) -> Dictionary:
+	if arr.size() <= Mesh.ARRAY_INDEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr[Mesh.ARRAY_INDEX] is PackedInt32Array):
+		return {}
 	var vl: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 	var n0: int = vl.size()
 	var idx_in: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -4817,7 +4839,7 @@ static func _sunward_peel_transfer_skin(arr: Array, peel: Dictionary, L: float, 
 	var x1: float = float(peel["x1"]) + L * 0.025
 	for i: int in n0:
 		var p: Vector3 = vl[i]
-		vf[i] = _sunward_peel_field(p, peel) if (p.x >= x0 and p.x <= x1) else 1.0
+		vf[i] = _sunward_peel_field(p, peel) if (p.is_finite() and p.x >= x0 and p.x <= x1) else 1.0
 	var eps: float = maxf(L * 0.018, 1e-4)
 	var eps2: float = eps * eps
 	var sample_len: float = maxf(L * 0.040, eps * 2.0)
@@ -4834,6 +4856,8 @@ static func _sunward_peel_transfer_skin(arr: Array, peel: Dictionary, L: float, 
 		var a0: int = idx_in[t]
 		var b0: int = idx_in[t + 1]
 		var c0: int = idx_in[t + 2]
+		if not _sunward_valid_tri(vl, a0, b0, c0):
+			continue
 		var pa0: Vector3 = vl[a0]
 		var pb0: Vector3 = vl[b0]
 		var pc0: Vector3 = vl[c0]
@@ -4956,6 +4980,8 @@ static func _sunward_peel_transfer_skin(arr: Array, peel: Dictionary, L: float, 
 
 
 static func _sunward_compact_raw(arr: Array, keep_idx: PackedInt32Array) -> Array:
+	if arr.size() <= Mesh.ARRAY_VERTEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+		return arr
 	var old_v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var nv: int = old_v.size()
 	var remap := PackedInt32Array()
@@ -4963,15 +4989,19 @@ static func _sunward_compact_raw(arr: Array, keep_idx: PackedInt32Array) -> Arra
 	remap.fill(-1)
 	var order := PackedInt32Array()
 	var nidx := PackedInt32Array()
-	nidx.resize(keep_idx.size())
-	for i: int in keep_idx.size():
-		var o: int = keep_idx[i]
-		var m: int = remap[o]
-		if m < 0:
-			m = order.size()
-			remap[o] = m
-			order.append(o)
-		nidx[i] = m
+	for t: int in range(0, keep_idx.size() - 2, 3):
+		var oa: int = keep_idx[t]
+		var ob: int = keep_idx[t + 1]
+		var oc: int = keep_idx[t + 2]
+		if not _sunward_valid_tri(old_v, oa, ob, oc):
+			continue
+		for o: int in [oa, ob, oc]:
+			var m: int = remap[o]
+			if m < 0:
+				m = order.size()
+				remap[o] = m
+				order.append(o)
+			nidx.append(m)
 	var n_ord: int = order.size()
 	var na: Array = []
 	na.resize(Mesh.ARRAY_MAX)
@@ -5051,13 +5081,17 @@ static func _sunward_curl_peel_rim(pc: Dictionary, peel: Dictionary, is_cap: boo
 		if not is_same(abort, null) and abort.cancelled():
 			return
 		var sd: Dictionary = surfs[skin_sis[k]]
-		var vs: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+		var arr_k: Array = sd["arrays"]
+		if arr_k.size() <= Mesh.ARRAY_INDEX or not (arr_k[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr_k[Mesh.ARRAY_INDEX] is PackedInt32Array):
+			surf_wid.append(PackedInt32Array())
+			continue
+		var vs: PackedVector3Array = arr_k[Mesh.ARRAY_VERTEX]
 		var wid := PackedInt32Array()
 		wid.resize(vs.size())
 		wid.fill(-1)
 		for vi: int in vs.size():
 			var p: Vector3 = vs[vi]
-			if p.x < x0 or p.x > x1:
+			if not p.is_finite() or p.x < x0 or p.x > x1:
 				continue
 			var dy: float = (p - at_p).dot(n_peel)
 			if dy < -L * 0.003:
@@ -5103,17 +5137,22 @@ static func _sunward_curl_peel_rim(pc: Dictionary, peel: Dictionary, is_cap: boo
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		var wid: PackedInt32Array = surf_wid[k]
 		for t: int in range(0, idx.size() - 2, 3):
-			var wa: int = wid[idx[t]]
-			var wb: int = wid[idx[t + 1]]
-			var wc: int = wid[idx[t + 2]]
+			var ia: int = idx[t]
+			var ib: int = idx[t + 1]
+			var ic: int = idx[t + 2]
+			if not _sunward_valid_tri(vs, ia, ib, ic):
+				continue
+			var wa: int = wid[ia]
+			var wb: int = wid[ib]
+			var wc: int = wid[ic]
 			if wa < 0 and wb < 0 and wc < 0:
 				continue
-			var oa: Vector3 = vs[idx[t]]
-			var ob: Vector3 = vs[idx[t + 1]]
-			var oc: Vector3 = vs[idx[t + 2]]
+			var oa: Vector3 = vs[ia]
+			var ob: Vector3 = vs[ib]
+			var oc: Vector3 = vs[ic]
 			var n0: Vector3 = (ob - oa).cross(oc - oa)
 			var a0_sq: float = n0.length_squared()
-			if a0_sq <= 1e-22:
+			if not is_finite(a0_sq) or a0_sq <= 1e-22:
 				continue
 			act_wa.append(wa); act_wb.append(wb); act_wc.append(wc)
 			act_oa.append(oa); act_ob.append(ob); act_oc.append(oc)
@@ -5181,19 +5220,35 @@ static func _sunward_jagged_joint_face(pc: Dictionary, peel: Dictionary, L: floa
 		if not sd.has("joint_face") or int(sd.get("joint", -1)) != joint_id:
 			continue
 		var arr: Array = (sd["arrays"] as Array).duplicate()
+		if arr.size() <= Mesh.ARRAY_INDEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr[Mesh.ARRAY_INDEX] is PackedInt32Array):
+			continue
 		var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		var kept := PackedInt32Array()
+		var valid_all := PackedInt32Array()
+		var dropped_invalid := false
 		for t: int in range(0, idx.size() - 2, 3):
-			var c: Vector3 = (vs[idx[t]] + vs[idx[t + 1]] + vs[idx[t + 2]]) / 3.0
+			var ia: int = idx[t]
+			var ib: int = idx[t + 1]
+			var ic: int = idx[t + 2]
+			if not _sunward_valid_tri(vs, ia, ib, ic):
+				dropped_invalid = true
+				continue
+			valid_all.append(ia); valid_all.append(ib); valid_all.append(ic)
+			var c: Vector3 = (vs[ia] + vs[ib] + vs[ic]) / 3.0
 			# Drop straight strip faces buried deep inside a kept jagged overhang tongue.
 			if _sunward_peel_field(c, peel) > -L * 0.014:
-				kept.append(idx[t]); kept.append(idx[t + 1]); kept.append(idx[t + 2])
-		if kept.size() >= maxi(9, idx.size() / 5):
+				kept.append(ia); kept.append(ib); kept.append(ic)
+		if kept.size() >= maxi(9, valid_all.size() / 5):
 			arr = _sunward_compact_raw(arr, kept)
+			vs = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+		elif dropped_invalid:
+			arr = _sunward_compact_raw(arr, valid_all)
 			vs = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 		for vi: int in vs.size():
 			var p: Vector3 = vs[vi]
+			if not p.is_finite():
+				continue
 			var u: float = clampf((p.x - x0) / sx, 0.0, 1.0)
 			var zn: float = clampf(p.z / half_beam, -1.0, 1.0)
 			var side: float = 1.0 if p.z >= 0.0 else -1.0
@@ -5295,6 +5350,8 @@ static func _sunward_carve_sdf(p: Vector3, plan: Dictionary, peel_zones: Array, 
 
 # Refine and carve jagged blown-out deck craters and snapped rib gaps on one Sunward interior surface.
 static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_zones: Array, hbox: AABB, L: float, cut_mode: bool, abort: CutAbort) -> Array:
+	if arr.size() <= Mesh.ARRAY_INDEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr[Mesh.ARRAY_INDEX] is PackedInt32Array):
+		return arr
 	var vl: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 	var n0: int = vl.size()
 	var idx_in: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -5342,6 +5399,7 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 	var m := PackedInt32Array([-1, -1, -1])
 	var cap_limit: int = 18000
 	var carved_any := false
+	var dropped_invalid := false
 	var steps := 0
 	var h_mid_y: float = hbox.get_center().y
 	var cache_deck := PackedFloat32Array()
@@ -5356,6 +5414,9 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 		var a0: int = idx_in[t]
 		var b0: int = idx_in[t + 1]
 		var c0: int = idx_in[t + 2]
+		if not _sunward_valid_tri(vl, a0, b0, c0):
+			dropped_invalid = true
+			continue
 		var pa0: Vector3 = vl[a0]
 		var pb0: Vector3 = vl[b0]
 		var pc0: Vector3 = vl[c0]
@@ -5374,7 +5435,7 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 			continue
 		var gn: Vector3 = (pb0 - pa0).cross(pc0 - pa0)
 		var g_len2: float = gn.length_squared()
-		if g_len2 <= 1e-22:
+		if not is_finite(g_len2) or g_len2 <= 1e-22:
 			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
 			continue
 		var unit_n: Vector3 = gn / sqrt(g_len2)
@@ -5513,7 +5574,9 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 				stack.append(int(kids[ki]))
 				if ki % 3 == 2:
 					stack.append(depth + 1)
-	if not carved_any or out_idx.is_empty():
+	if not carved_any and not dropped_invalid:
+		return arr
+	if out_idx.is_empty() and not dropped_invalid:
 		return arr
 	var full_arr := arr.duplicate()
 	full_arr[Mesh.ARRAY_VERTEX] = vl
@@ -5643,6 +5706,8 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 							var ia: int = idx[t]
 							var ib: int = idx[t + 1]
 							var ic: int = idx[t + 2]
+							if not _sunward_valid_tri(vs, ia, ib, ic):
+								continue
 							var tri_ok := true
 							for vi_c: int in [ia, ib, ic]:
 								var st_v: int = v_ok[vi_c]
@@ -5699,7 +5764,8 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 			total_n += nv_n
 			var step_n: int = maxi(1, nv_n / 120)
 			for vi_n: int in range(0, nv_n, step_n):
-				next_pts.append(vs_n[vi_n])
+				if vs_n[vi_n].is_finite():
+					next_pts.append(vs_n[vi_n])
 		pc["n"] = total_n
 		pc["pts"] = next_pts
 
