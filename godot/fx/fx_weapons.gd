@@ -337,14 +337,19 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			if m.is_empty():
 				continue
 			var mp: Vector3 = m["p"]
+			var aim_from := Vector3.INF
 			if guided:
 				launch_seats.append(mp)
 			if m["src"] == "ray":
+				# Keep seeded first-surface rays at the original station clearance.
+				# Moving the visible flash closer to the plate must not move the hit.
+				if exact:
+					aim_from = A.to_world(mp + (m["n"] as Vector3) * 0.15 * ka_geo)
 				mp += (m["n"] as Vector3) * 0.04 * ka_geo   # a station ray's hit: flush at the plate without floating off
 			elif m["src"] == "bow":
 				mp += Vector3(0.03 * ka_geo, 0, 0)          # flush at the bow cannon tip, no empty-space gap
 			mounts.append({"p": A.to_world(mp), "n": A.dir_world(m["n"]), "tur": int(m.get("tur", -1)),
-				"r": float(m.get("r", 0.0)),
+				"r": float(m.get("r", 0.0)), "aim_from": aim_from,
 				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0), "iris": m.get("iris"), "seat": int(m.get("seat", 0)),
 				"mouth_forward": A.dir_world(m["f"]) if m.has("seat") else Vector3.ZERO})
 		if mounts.is_empty():
@@ -395,7 +400,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				pd_left -= 1
 		var m: Dictionary = mounts[i % mounts.size()]
 		var from: Vector3 = m["p"]
-		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters, false, exact, hero_torp)
+		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters, false, exact, hero_torp,
+			m.get("aim_from", Vector3.INF))
 		tgt["gk"] = gk
 		tgt["tk"] = tk
 		if not hit and bool(opts.get("burst", false)):
@@ -478,7 +484,7 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 # Where a shot ends: the shield bubble, the hull (section, facing), or past the target for a miss.
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
-		force_shield := false, exact := false, hero := false) -> Dictionary:
+		force_shield := false, exact := false, hero := false, aim_from := Vector3.INF) -> Dictionary:
 	# Issue 3019 run 8: a look bench row can aim each shot at one broadside (hd "quad"); battle hits never carry it.
 	quad = int(hd.get("quad", quad))
 	if Tg == null:
@@ -542,7 +548,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 	var view := Vector3.ZERO
 	if fx.camera != null and is_instance_valid(fx.camera):
 		view = (inv.basis * (fx.camera.global_position - to_c)).normalized()
-	var local_from := inv * from
+	var local_from := inv * (from if aim_from == Vector3.INF else aim_from)
 	var clumped := bool(variation.get("clump", false)) and clusters.has(sec)
 	var hp: Dictionary = Tg.hull.hit_point(local_from, sec, quad, view) if exact else {}
 	var near := Vector3.INF
