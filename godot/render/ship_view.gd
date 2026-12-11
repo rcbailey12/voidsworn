@@ -3495,13 +3495,14 @@ static func sunward_rcs_bore_offsets(out_local: Vector3, hull_len: float) -> Arr
 # A modeled mount (hit.has("mouths")) or fresh export (allow_legacy_fallback == false) requires a usable non-zero
 # mouth_dir; missing or zero-length mouth_dir returns Vector3.ZERO instead of falling back to fallback_d.
 static func sunward_rcs_emit_dir(hit: Dictionary, want_dir: Vector3, allow_legacy_fallback := true) -> Vector3:
-	var fallback_d := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+	var fallback_d := want_dir.normalized() if (want_dir.is_finite() and is_finite(want_dir.length()) and want_dir.length() > 1e-5) else Vector3(0.0, 0.0, 1.0)
 	var raw_mdir: Variant = hit.get("mouth_dir")
 	if raw_mdir is Vector3:
 		var mdir := raw_mdir as Vector3
-		if mdir.length() > 1e-5:
-			var mn := mdir.normalized()
-			if mn.dot(fallback_d) > 0.25:
+		var mlen := mdir.length()
+		if mdir.is_finite() and is_finite(mlen) and mlen > 1e-5:
+			var mn := mdir / mlen
+			if mn.is_finite() and mn.dot(fallback_d) > 0.25:
 				return mn
 			return Vector3.ZERO
 	if hit.has("mouths") or hit.has("mouth_dir") or not allow_legacy_fallback:
@@ -3511,20 +3512,27 @@ static func sunward_rcs_emit_dir(hit: Dictionary, want_dir: Vector3, allow_legac
 
 # Issue 3140: shared physical RCS bore origin resolver for movement (_puff) and recoil (fx_ship._emit_sunward_recoil_rcs).
 # Consumes exact Blender-exported hp_rcs_* extras.mouths when present; falls back to sunward_rcs_bore_offsets ONLY when
-# allow_legacy_fallback is true (pre-export GLBs lacking extras.mouths). Fresh exports never guess bare-plating offsets.
+# allow_legacy_fallback is true (pre-export GLBs lacking both extras.mouths and extras.mouth_dir). Fresh exports never guess bare-plating offsets.
 static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_len: float,
 		allow_legacy_fallback := true) -> Array[Vector3]:
 	var raw_mouths: Variant = hit.get("mouths")
 	if raw_mouths is Array and not (raw_mouths as Array).is_empty():
 		var origins: Array[Vector3] = []
+		var all_finite := true
 		for raw_m in (raw_mouths as Array):
-			if raw_m is Vector3:
+			if raw_m is Vector3 and (raw_m as Vector3).is_finite():
 				origins.append(raw_m as Vector3)
-		if not origins.is_empty():
+			else:
+				all_finite = false
+				break
+		if all_finite and not origins.is_empty():
 			return origins
-	if not allow_legacy_fallback:
+		return []
+	if hit.has("mouths") or hit.has("mouth_dir") or not allow_legacy_fallback:
 		return []
 	var base_p: Vector3 = hit.get("p", Vector3.ZERO) as Vector3
+	if not base_p.is_finite():
+		return []
 	var offsets := sunward_rcs_bore_offsets(out_local, hull_len)
 	var fallback: Array[Vector3] = []
 	for off in offsets:

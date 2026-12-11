@@ -2493,20 +2493,26 @@ func _read_points(root: Node3D) -> void:
 			var m: RegExMatch = (res[k] as RegEx).search(nm)
 			if m == null:
 				continue
-			var xf: Transform3D = inv * n3.global_transform
-			var f: Vector3 = -xf.basis.z
-			var u: Vector3 = xf.basis.y
-			if f.length() < 1e-6 or u.length() < 1e-6:
-				break   # a point with no axes is a broken point (HARDPOINTS.md "The frame and the node axes")
 			var ex = n3.get_meta("extras", {})
 			if not ex is Dictionary:
 				ex = {}
+			# Issue 3140: detect authored mouths/mouth_dir BEFORE the zero-axis guard so a broken/zero-scale modern
+			# hp_rcs_* node still marks rcs_mouths_authored = true and skips cleanly instead of falling back to legacy.
+			if k == "rcs" and (ex.has("mouths") or n3.has_meta("mouths") or ex.has("mouth_dir") or n3.has_meta("mouth_dir")):
+				rcs_mouths_authored = true
+			var xf: Transform3D = inv * n3.global_transform
+			var f: Vector3 = -xf.basis.z
+			var u: Vector3 = xf.basis.y
+			if not xf.is_finite() or f.length() < 1e-6 or u.length() < 1e-6:
+				break   # a point with no axes is a broken point (HARDPOINTS.md "The frame and the node axes")
 			var row := {"name": nm, "p": xf.origin, "n": u.normalized(), "f": f.normalized(), "ex": ex, "i": 0}
 			# Issue 2292: extras.radius is in the glb's own units; "r" is it in this frame, like "p" (the ship is scaled
 			# to its game length under the root, so a 1.6-long craft drawn 23 long has a bore radius 15 times its extras)
 			var r_raw: Variant = ex.get("radius")
 			var r_base: float = float(r_raw) if (r_raw is float or r_raw is int) else 0.0
-			row["r"] = r_base * xf.basis.get_scale().x
+			var r_scale: float = xf.basis.get_scale().x
+			var r_scaled: float = r_base * r_scale if (is_finite(r_base) and r_base >= 0.0 and r_base <= 1e30 and is_finite(r_scale)) else 0.0
+			row["r"] = r_scaled if (is_finite(r_scaled) and r_scaled >= 0.0 and r_scaled <= 1e30) else 0.0
 			if k == "gun":
 				row["slot"] = int(ex.get("slot", m.get_string(1)))
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
@@ -2535,10 +2541,21 @@ func _read_points(root: Node3D) -> void:
 				row["i"] = int(m.get_string(1))
 				if k == "rcs":
 					# Issue 3140: preserve exact modeled twin-bore RCS mouth origins/direction when exported on hp_rcs_*.
-					# Any presence of mouths or mouth_dir marks a modern export (malformed fields skip cleanly instead
-					# of falling back to legacy bare-plating guesses).
-					if ex.has("mouths") or n3.has_meta("mouths") or ex.has("mouth_dir") or n3.has_meta("mouth_dir"):
-						rcs_mouths_authored = true
+					# rcs_mouths_authored was already set above (before the zero-axis guard) whenever mouths or mouth_dir
+					# is present, so any malformed or non-finite mount skips cleanly instead of falling back to legacy.
+					var rcs_radius_ok := true
+					for rk in ["radius", "bore_radius"]:
+						if ex.has(rk):
+							var rv: Variant = ex[rk]
+							if not (rv is float or rv is int):
+								rcs_radius_ok = false
+							else:
+								var rf := float(rv)
+								var r_sc := rf * xf.basis.get_scale().x
+								if not is_finite(rf) or rf < 0.0 or rf > 1e30 or not is_finite(r_sc) or r_sc > 1e30:
+									rcs_radius_ok = false
+					if not rcs_radius_ok and rcs_mouths_authored:
+						break
 					var raw_mouths: Variant = ex.get("mouths")
 					if raw_mouths == null and n3.has_meta("mouths"):
 						raw_mouths = n3.get_meta("mouths")
@@ -2552,8 +2569,14 @@ func _read_points(root: Node3D) -> void:
 									var mv_x := float(ma[0])
 									var mv_y := float(ma[1])
 									var mv_z := float(ma[2])
-									if is_finite(mv_x) and is_finite(mv_y) and is_finite(mv_z):
-										parsed_mouths.append(xf * Vector3(mv_x, mv_y, mv_z))
+									if is_finite(mv_x) and is_finite(mv_y) and is_finite(mv_z) and absf(mv_x) <= 1e30 and absf(mv_y) <= 1e30 and absf(mv_z) <= 1e30:
+										var local_m := Vector3(mv_x, mv_y, mv_z)
+										var xform_m: Vector3 = xf * local_m
+										if local_m.is_finite() and xform_m.is_finite():
+											parsed_mouths.append(xform_m)
+										else:
+											mouths_valid = false
+											break
 									else:
 										mouths_valid = false
 										break
@@ -2562,8 +2585,9 @@ func _read_points(root: Node3D) -> void:
 									break
 							elif raw_m is Vector3:
 								var mv3 := raw_m as Vector3
-								if mv3.is_finite():
-									parsed_mouths.append(xf * mv3)
+								var xform_m3: Vector3 = xf * mv3
+								if mv3.is_finite() and xform_m3.is_finite():
+									parsed_mouths.append(xform_m3)
 								else:
 									mouths_valid = false
 									break
@@ -2581,16 +2605,24 @@ func _read_points(root: Node3D) -> void:
 							var dx := float(da[0])
 							var dy := float(da[1])
 							var dz := float(da[2])
-							if is_finite(dx) and is_finite(dy) and is_finite(dz):
-								var mv: Vector3 = xf.basis * Vector3(dx, dy, dz)
-								if mv.length() > 1e-6:
-									row["mouth_dir"] = mv.normalized()
+							if is_finite(dx) and is_finite(dy) and is_finite(dz) and absf(dx) <= 1e30 and absf(dy) <= 1e30 and absf(dz) <= 1e30:
+								var local_d := Vector3(dx, dy, dz)
+								var mv: Vector3 = xf.basis * local_d
+								if local_d.is_finite() and mv.is_finite():
+									var mlen := mv.length()
+									if is_finite(mlen) and mlen > 1e-6:
+										var mn := mv / mlen
+										if mn.is_finite():
+											row["mouth_dir"] = mn
 					elif raw_mdir is Vector3:
 						var dv3 := raw_mdir as Vector3
-						if dv3.is_finite() and dv3.length() > 1e-6:
-							var mv2: Vector3 = xf.basis * dv3
-							if mv2.length() > 1e-6:
-								row["mouth_dir"] = mv2.normalized()
+						var mv2: Vector3 = xf.basis * dv3
+						if dv3.is_finite() and mv2.is_finite():
+							var mlen2 := mv2.length()
+							if is_finite(mlen2) and mlen2 > 1e-6:
+								var mn2 := mv2 / mlen2
+								if mn2.is_finite():
+									row["mouth_dir"] = mn2
 			(points[k] as Array).append(row)
 			break
 	for k in points:
@@ -2905,13 +2937,24 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 			var raw_mouths: Variant = pt.get("mouths")
 			if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
 				continue
+			var mouths_ok := true
+			for raw_m in (raw_mouths as Array):
+				if not (raw_m is Vector3) or not (raw_m as Vector3).is_finite():
+					mouths_ok = false
+					break
+			if not mouths_ok:
+				continue
 			var raw_mdir: Variant = pt.get("mouth_dir")
 			if not (raw_mdir is Vector3):
 				continue
 			var mdir := raw_mdir as Vector3
-			if mdir.length() <= 1e-5:
+			var mlen := mdir.length()
+			if not mdir.is_finite() or not is_finite(mlen) or mlen <= 1e-5:
 				continue
-			if dir_check != Vector3.ZERO and mdir.normalized().dot(dir_check) <= 0.25:
+			var mn := mdir / mlen
+			if not mn.is_finite():
+				continue
+			if dir_check != Vector3.ZERO and mn.dot(dir_check) <= 0.25:
 				continue
 		var dd := p.distance_to(near)
 		if dd < bd:

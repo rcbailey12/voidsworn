@@ -124,9 +124,18 @@ def engine_nozzle_extras(entry, faction):
     return ex
 
 
+MAX_FINITE_FLOAT32 = 1e30
+
+
 def _is_real_number(v):
-    """True only for finite real numbers (int/float), never booleans or numeric strings."""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+    """True only for finite real numbers (int/float) within safe float32 range, never booleans or numeric strings."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        fv = float(v)
+    except (OverflowError, TypeError, ValueError):
+        return False
+    return math.isfinite(fv) and abs(fv) <= MAX_FINITE_FLOAT32
 
 
 def engine_metadata_problems(name, extras):
@@ -230,7 +239,8 @@ def rcs_metadata_problems(name, extras):
             probs.append(f'{name}: extras.mouth_dir must contain finite real numbers ({raw_d!r})')
         else:
             vals = [float(c) for c in raw_d]
-            if _vec_dot(vals, vals) <= 1e-8:
+            dot2 = _vec_dot(vals, vals)
+            if not math.isfinite(dot2) or dot2 <= 1e-8 or dot2 > 1e36:
                 probs.append(f'{name}: extras.mouth_dir must be a finite non-zero direction ({raw_d!r})')
         if 'mouths' not in extras:
             probs.append(f'{name}: extras.mouth_dir requires a non-empty extras.mouths list')

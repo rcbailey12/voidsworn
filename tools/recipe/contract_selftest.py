@@ -359,6 +359,33 @@ def main():
             ok = rc != 0 and want_key in txt; bad += not ok
             print(('ok  ' if ok else 'WRONG'), f'{case_name}: the check', 'refused it' if ok else 'let it through')
             if not ok: print(txt)
+        # Codex Run 7 Blocker #2: float32-overflowing coordinates (1e39) and huge JSON integers (10**309) must
+        # return clean validation errors in hardpoints.py and check_export.py with zero OverflowError tracebacks.
+        huge_int = 10 ** 309
+        ovf_m_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=[[1e39, 0.0, 0.0]], mouth_dir=rcs_ex['mouth_dir']))
+        huge_m_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=[[huge_int, 0.0, 0.0]], mouth_dir=rcs_ex['mouth_dir']))
+        huge_d_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=[huge_int, 0.0, 0.0]))
+        huge_r_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=huge_int, bore_radius=1e39))
+        ok = (any('mouths' in p for p in ovf_m_probs) and any('mouths' in p for p in huge_m_probs)
+              and any('mouth_dir' in p for p in huge_d_probs)
+              and any('radius' in p for p in huge_r_probs) and any('bore_radius' in p for p in huge_r_probs))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hardpoints.rcs_metadata_problems cleanly rejects 1e39 and 10**309 with zero OverflowError')
+        for case_name, mut_fn, want_key in (
+            ('rcs_mouths_1e39', lambda ex: ex.update(mouths=[[1e39, 0.0, 0.0], [-0.035, 0.014, 0.0]], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius']), 'extras.mouths'),
+            ('rcs_mouths_10pow309', lambda ex: ex.update(mouths=[[huge_int, 0.0, 0.0], [-0.035, 0.014, 0.0]], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius']), 'extras.mouths'),
+            ('rcs_mouth_dir_10pow309', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=[huge_int, 0.0, 0.0], radius=rcs_ex['radius']), 'extras.mouth_dir'),
+            ('rcs_radius_10pow309', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=huge_int), 'extras.radius'),
+        ):
+            b = os.path.join(tmp, case_name); shutil.copytree(d, b)
+            g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+            hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+            mut_fn(hp_rcs_n['extras'])
+            put(b, g, blob)
+            rc, txt = run_check(SHIPJ, b)
+            ok = rc != 0 and want_key in txt and 'OverflowError' not in txt and 'Traceback' not in txt; bad += not ok
+            print(('ok  ' if ok else 'WRONG'), f'{case_name}: the check', 'refused it cleanly (no traceback)' if ok else 'failed or crashed')
+            if not ok: print(txt)
         print('PASS the hard point contract is proved on the round 7 ship' if not bad else f'FAIL {bad} case(s) did not behave')
         return 0 if not bad else 1
     finally:

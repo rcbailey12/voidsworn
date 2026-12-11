@@ -909,6 +909,169 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	sv.free()
 
 
+func _build_minimal_rcs_glb(rcs_nodes: Array) -> PackedByteArray:
+	var verts := PackedFloat32Array([
+		-0.5, -0.1, -0.175,  0.5, -0.1, -0.175,  0.5,  0.1, -0.175, -0.5,  0.1, -0.175,
+		-0.5, -0.1,  0.175,  0.5, -0.1,  0.175,  0.5,  0.1,  0.175, -0.5,  0.1,  0.175,
+	])
+	var idx_vals := [
+		0, 1, 2, 0, 2, 3,  4, 6, 5, 4, 7, 6,
+		0, 4, 5, 0, 5, 1,  3, 2, 6, 3, 6, 7,
+		0, 3, 7, 0, 7, 4,  1, 5, 6, 1, 6, 2,
+	]
+	var bin := verts.to_byte_array()
+	var idx_offset: int = bin.size()
+	for iv in idx_vals:
+		bin.append(int(iv) & 0xFF)
+		bin.append((int(iv) >> 8) & 0xFF)
+	while bin.size() % 4 != 0:
+		bin.append(0)
+	var nodes: Array = [
+		{"name": "V17_37", "mesh": 0, "children": [1]},
+		{"name": "hp_core", "extras": {"kind": "core"}},
+	]
+	for rn in rcs_nodes:
+		(nodes[0]["children"] as Array).append(nodes.size())
+		nodes.append(rn)
+	var gltf := {
+		"asset": {"version": "2.0"},
+		"scene": 0,
+		"scenes": [{"nodes": [0]}],
+		"nodes": nodes,
+		"meshes": [{"name": "hull_box", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+		"buffers": [{"byteLength": bin.size()}],
+		"bufferViews": [
+			{"buffer": 0, "byteOffset": 0, "byteLength": idx_offset, "target": 34962},
+			{"buffer": 0, "byteOffset": idx_offset, "byteLength": idx_vals.size() * 2, "target": 34963},
+		],
+		"accessors": [
+			{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
+				"min": [-0.5, -0.1, -0.175], "max": [0.5, 0.1, 0.175]},
+			{"bufferView": 1, "componentType": 5123, "count": idx_vals.size(), "type": "SCALAR"},
+		],
+	}
+	var json_str := JSON.stringify(gltf).replace("\"__RAW_1E39__\"", "1e39")
+	var json_bytes := json_str.to_utf8_buffer()
+	while json_bytes.size() % 4 != 0:
+		json_bytes.append(0x20)
+	var total_len: int = 12 + 8 + json_bytes.size() + 8 + bin.size()
+	var out := PackedByteArray()
+	out.resize(12 + 8)
+	out.encode_u32(0, 0x46546C67)
+	out.encode_u32(4, 2)
+	out.encode_u32(8, total_len)
+	out.encode_u32(12, json_bytes.size())
+	out.encode_u32(16, 0x4E4F534A)
+	out.append_array(json_bytes)
+	var bin_hdr := PackedByteArray()
+	bin_hdr.resize(8)
+	bin_hdr.encode_u32(0, bin.size())
+	bin_hdr.encode_u32(4, 0x004E4942)
+	out.append_array(bin_hdr)
+	out.append_array(bin)
+	return out
+
+
+func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
+	# Codex Run 7 Blockers #1 & #2: actual GLB import via GLTFDocument (preserving real node transforms and glTF extras).
+	var q_y_neg90 := [0.0, -0.7071068, 0.0, 0.7071068]
+	var glb_cases: Array = [
+		[
+			"zero_scale_y",
+			[
+				{"name": "hp_rcs_0", "translation": [0.32, 0.02, -0.175], "rotation": q_y_neg90, "scale": [1.0, 0.0, 1.0],
+					"extras": {"kind": "rcs", "side": "P", "radius": 0.0038,
+						"mouths": [[0.035, -0.014, 0.0], [0.035, 0.014, 0.0]], "mouth_dir": [1.0, 0.0, 0.0]}},
+				{"name": "hp_rcs_1", "translation": [0.32, 0.02, 0.175], "rotation": q_y_neg90, "scale": [1.0, 0.0, 1.0],
+					"extras": {"kind": "rcs", "side": "S", "radius": 0.0042,
+						"mouths": [[-0.042, -0.016, 0.0], [-0.042, 0.016, 0.0]], "mouth_dir": [-1.0, 0.0, 0.0]}},
+			],
+		],
+		[
+			"mouth_1e39",
+			[
+				{"name": "hp_rcs_0", "translation": [0.32, 0.02, -0.175], "rotation": q_y_neg90,
+					"extras": {"kind": "rcs", "side": "P", "radius": 0.0038,
+						"mouths": [["__RAW_1E39__", -0.014, 0.0], [0.035, 0.014, 0.0]], "mouth_dir": [1.0, 0.0, 0.0]}},
+				{"name": "hp_rcs_1", "translation": [0.32, 0.02, 0.175], "rotation": q_y_neg90,
+					"extras": {"kind": "rcs", "side": "S", "radius": 0.0042,
+						"mouths": [["__RAW_1E39__", -0.016, 0.0], [-0.042, 0.016, 0.0]], "mouth_dir": [-1.0, 0.0, 0.0]}},
+			],
+		],
+	]
+	for gc in glb_cases:
+		var cname: String = str(gc[0])
+		var rcs_nodes: Array = gc[1] as Array
+		var glb_bytes := _build_minimal_rcs_glb(rcs_nodes)
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		var rc := doc.append_from_buffer(glb_bytes, "res://", st)
+		var imported := doc.generate_scene(st) as Node3D if rc == OK else null
+		var hp0 := imported.find_child("hp_rcs_0", true, false) as Node3D if imported != null else null
+		var imported_ok := rc == OK and imported != null and hp0 != null and hp0.has_meta("extras")
+		if cname == "zero_scale_y" and hp0 != null:
+			imported_ok = imported_ok and absf(hp0.scale.y) < 1e-6
+		_check(imported_ok, "Actual GLB (%s) imports via GLTFDocument with hp_rcs_0 extras preserved" % cname)
+		if not imported_ok:
+			if imported != null:
+				imported.free()
+			continue
+		var pack_path := "res://fx/test/fixtures/thruster_3140_glb_%s.tscn" % cname
+		var packed := PackedScene.new()
+		packed.pack(imported)
+		imported.free()
+		packed.take_over_path(pack_path)
+		var prev_manifest = SV._manifest
+		SV._manifest = {"ships": {"V17_37": {"res": pack_path}}}
+		var sv_g := SV.new()
+		world.add_child(sv_g)
+		sv_g.set_process(false)
+		sv_g.setup({"id": "v17_glb_" + cname, "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+		SV._manifest = prev_manifest
+		var g_attach = sv_g._attach_hull()
+		var g_hit: Dictionary = g_attach.jet(Vector3(sv_g.L * 0.4, 0.2, sv_g.half_w), g_attach.core, Vector3(0, 0, 1), Vector3(0, 0, 1)) if g_attach != null else {"err": true}
+		sv_g._couple_puffs(1.0, 1.0)
+		sv_g._couple_puffs(-1.0, 1.0)
+		sv_g._puff(sv_g._jet_aim_in_view(Vector3(sv_g.L * 0.4, 0.2, sv_g.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
+		sv_g._aft_puffs(1.0)
+		var g_probe := sv_g.jet_bore_origins(sv_g._jet_aim_in_view(Vector3(sv_g.L * 0.4, 0.2, sv_g.half_w)), Vector3(0, 0, 1), Vector3(0, 0, 1))
+		var sv_authored: bool = sv_g.attach != null and sv_g.attach.rcs_mouths_authored
+		var sv_rcs: Dictionary = (sv_g.attach.attach_counts.get("rcs", {}) as Dictionary).duplicate() if sv_g.attach != null else {}
+		var g_meshes: Array = []
+		for m in sv_g.meshes:
+			g_meshes.append(m)
+		var fx_id := "v17_glb_fx_" + cname
+		fx.add_ship(fx_id, sv_g, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+			"meshes": g_meshes, "cut_on_arrival": false})
+		var fs_g = fx.ships[fx_id]
+		for spin_v in [Vector3(0.0, 0.12, 0.0), Vector3(0.0, -0.12, 0.0)]:
+			for slide_v in [Vector3(0.0, 0.0, 2.5), Vector3(0.0, 0.0, -2.5)]:
+				fs_g._rv = spin_v
+				fs_g._pv = slide_v
+				fs_g._rcs_next = -1.0
+				fs_g._rcs(fx)
+		var fs_rcs: Dictionary = fs_g.hull.attach_counts.get("rcs", {})
+		var all_origins_finite := true
+		for bw in sv_g.last_puff_rcs.get("bore_worlds", []):
+			if not (bw is Vector3) or not (bw as Vector3).is_finite():
+				all_origins_finite = false
+		for rj in fs_g._recoil_jets:
+			var rp: Variant = rj.get("p")
+			if not (rp is Vector3) or not (rp as Vector3).is_finite():
+				all_origins_finite = false
+		_check(sv_authored and fs_g.hull.rcs_mouths_authored
+			and g_hit.is_empty() and g_probe.is_empty() and all_origins_finite
+			and sv_g.puff_emitted_count == 0 and sv_g.puff_fallback_count == 0
+			and int(sv_rcs.get("ray", 0)) == 0 and int(sv_rcs.get("skip", 0)) >= 6
+			and fs_g._recoil_jets.is_empty() and fs_g.recoil_rcs_count == 0
+			and fs_g.recoil_rcs_fallback_count == 0 and int(fs_rcs.get("ray", 0)) == 0
+			and int(fs_rcs.get("skip", 0)) >= 4,
+			"Actual GLB (%s) keeps rcs_mouths_authored=true and emits 0 fallback/non-finite movement or recoil jets (sv_skip=%d, fs_skip=%d)"
+			% [cname, int(sv_rcs.get("skip", 0)), int(fs_rcs.get("skip", 0))])
+		fx.remove_ship(fx_id)
+		sv_g.free()
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -921,6 +1084,7 @@ func _run() -> void:
 	_check_sunward_parked_and_cruise(world, fx)
 	_check_podium_and_non_sunward(world, fx)
 	_check_exported_rcs_mouths_and_bob_lock(world, fx)
+	_check_actual_glb_rcs_regressions(world, fx)
 	_check_look_bench_rows()
 
 	fx.queue_free()
