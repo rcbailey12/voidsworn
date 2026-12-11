@@ -490,9 +490,26 @@ destruction['interior_materials'] = [m for m in destruction['interior_materials'
 _roles = {m.name: str(m['interior_role']) for m in inside_mats.values() if m.get('interior_role') and m.name in destruction['interior_materials']}
 if _roles:
     destruction['interior_roles'] = _roles
+def _wreck_skin_ratio_for(src_objs, interior_kit):
+    """Export an explicit positive wreck_skin_ratio for interior_kit >= 2 (preserving strict kit-3 requirement)."""
+    if interior_kit < 2:
+        return None
+    for obj in src_objs:
+        raw = obj.get('wreck_skin_ratio')
+        if raw is None:
+            continue
+        val = float(raw)
+        if math.isfinite(val) and val > 0.0:
+            return val
+    if interior_kit == 3:
+        raise ValueError('interior_kit 3 export is missing a positive wreck_skin_ratio')
+    return None
+
+
 destruction['interior_kit'] = max((int(o.get('interior_kit', 0)) for o in src if o.get('role') == 'interior'), default=0)
-if destruction['interior_kit'] == 3:
-    destruction['wreck_skin_ratio'] = next(float(o['wreck_skin_ratio']) for o in src if o.get('wreck_skin_ratio'))
+_wreck_skin_ratio = _wreck_skin_ratio_for(src, destruction['interior_kit'])
+if _wreck_skin_ratio is not None:
+    destruction['wreck_skin_ratio'] = _wreck_skin_ratio
 J.data.calc_loop_triangles(); TRIS = len(J.data.loop_triangles)
 for iris in IRIS_OBJS.values():
     iris.data.calc_loop_triangles()

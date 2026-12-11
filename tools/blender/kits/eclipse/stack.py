@@ -166,6 +166,8 @@ CONCEPT = dict(
     bare=((76, 68, 92), (124, 112, 144)),      # worn edges on rims and plate lips: the machined metal under the dark coat
     grime=((5, 4, 7), (10, 8, 12)),             # the dark of seams and deep recesses (the concepts' darkest 3,7,10 to 17,12,17)
     sglass=((5, 3, 10), (15, 9, 24)),          # smoked violet glass in backed, recessed port bezels
+    etrim=((24, 20, 34), (62, 54, 84)),        # sculpted satin dark-violet metallic trim alloy (bevel rails, collars, mullions)
+    eobs=((9, 7, 16), (24, 18, 38)),           # faceted obsidian-violet crown armor (ridges, brow hoods, crest monoliths)
 )
 # AgX and the warm key take colour out of dark tones: the first preview (sandbox, game light, lift 2.2) showed the shade plates
 # as a neutral grey-violet (median hull pixel at the beauty camera saturation 0.22 against the E12 concept's 0.57). So the albedo
@@ -228,6 +230,9 @@ ZONES = dict(
     # band (identity.py glass_band): near black violet, very smooth and not metal, so it reads as dark glass by its sharp
     # reflection of the key light, never by a painted tone
     esmoke=dict(rust=0, grime=.05, wear=.05, scuff=.03, rivets=0, patchwork=0, metal=.04, rough=.07),
+    # Issue 2916 R2 sculptural 3D trim zones (identity.py): satin dark-violet metallic bevel alloy and faceted obsidian-violet crown armor.
+    etrim=dict(rust=0, grime=.18, wear=1.35, scuff=.05, handling_wear=.40, patchwork=.25, metal=.90, rough=.21),
+    eobs=dict(rust=0, grime=.25, wear=.85, scuff=.04, patchwork=.35, metal=.40, rough=.22),
 )
 # The satin coat from the reviewed E15 r20 bake.
 FRAME_COAT_LAYERS = dict(
@@ -250,7 +255,7 @@ ZONES.update({k: dict(z) for k, z in FRAME_COAT_ZONES.items()})
 LAYERS.update(SHIP_FINISH['layers'])
 CONTRAST_PILOT.update(SHIP_FINISH.get('contrast', {}))
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
-             dark='grime', bell='gunv', sglass='sglass', esmoke='grime')
+             dark='grime', bell='gunv', sglass='sglass', esmoke='grime', etrim='etrim', eobs='eobs')
 # Apply the Gatehouse zone values and any ship-specific adjustments.
 for _k, _o in SHIP_FINISH.get('zones', {}).items():
     ZONES[_k] = {**ZONES[_k], **_o}
@@ -264,7 +269,8 @@ MODULE_TONES = dict(body=1.0, shaded=.96, machinery=.98)
 HULL_FAMILIES = ('body', 'shaded')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery')
 SURFACE_DUTIES = dict(shade='panel', shade2='panel', violet='panel', mauve='band', lilac='band',
-                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery', sglass='recess', esmoke='recess')
+                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery', sglass='recess', esmoke='recess',
+                      etrim='edge', eobs='band')
 ZONE_BY_KIND = {('engine', 'gunv'): 'bell', ('engine', 'shade'): 'bell', ('engine', 'shade2'): 'bell'}
 BARE = lin(CONCEPT['bare'][1])
 GRIME = lin(CONCEPT['grime'][0])
