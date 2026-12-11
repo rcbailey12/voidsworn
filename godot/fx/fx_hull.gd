@@ -592,8 +592,8 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	if not code.contains("cull_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
-	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + PLATE_FINISH + flick)
+	var power_uniform := "uniform bool cold_debris = false;\n" if fixed_wreck else "instance uniform float fx_flick = 1.0;\n"
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + PLATE_FINISH + power_uniform)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
@@ -850,6 +850,9 @@ if (fx_back_face) {
 	if LYS != null:   # issue 2419 scorch layer (off: unchanged)
 		inside = LYS.hull_inside(inside)
 		code = LYS.hull_funcs(code)
+	if fixed_wreck:
+		# Last write on both sides, including the Chorus back-face liner.
+		inside += "\nif (cold_debris) { EMISSION = vec3(0.0); }\n"
 	code = _inject(code, "fragment", soot, inside)
 	if disable_fog and not code.contains("fog_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")

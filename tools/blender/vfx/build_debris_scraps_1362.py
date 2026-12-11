@@ -803,6 +803,45 @@ def _make_xform(loc=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
     return Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4() @ Matrix.Diagonal((sx, sy, sz, 1.0))
 
 
+def _signed_shells(points, triangles, edge_faces):
+    """Traverse shared edges, never joining separate shells at a touching vertex."""
+    neighbours = [[] for _ in triangles]
+    for faces in edge_faces:
+        if len(faces) != 2:
+            raise RuntimeError('Expected a closed two-manifold scrap shell')
+        a, b = faces
+        neighbours[a].append(b)
+        neighbours[b].append(a)
+    seen = set()
+    for start in range(len(triangles)):
+        if start in seen:
+            continue
+        shell = [start]
+        seen.add(start)
+        for face in shell:
+            for other in neighbours[face]:
+                if other not in seen:
+                    seen.add(other)
+                    shell.append(other)
+        # Use a local origin to keep small off-centre fragments accurate.
+        xyz = points[triangles[shell]]
+        a, b, c = (xyz - xyz[0, 0]).transpose(1, 0, 2)
+        yield shell, np.sum(a * np.cross(b, c)) / 6.0
+
+
+def _orient_closed_shells(bm):
+    bm.verts.index_update()
+    bm.faces.index_update()
+    faces = list(bm.faces)
+    points = np.array([tuple(v.co) for v in bm.verts], dtype=np.float64)
+    triangles = np.array([[v.index for v in f.verts] for f in faces])
+    edge_faces = ([f.index for f in edge.link_faces] for edge in bm.edges)
+    for shell, volume in _signed_shells(points, triangles, edge_faces):
+        if volume < 0:
+            bmesh.ops.reverse_faces(bm, faces=[faces[i] for i in shell])
+    bm.normal_update()
+
+
 def _bmesh_welded_topology(bm: bmesh.types.BMesh, scales=(1e6, 1e5, 1e4)):
     """Check closed 2-manifoldness across multiple position-welding tolerances on triangulated bmesh."""
     verts = list(bm.verts)
@@ -1220,6 +1259,7 @@ class KitScrapAssembler:
         self.subparts.clear()
 
         bmesh.ops.recalc_face_normals(master, faces=list(master.faces))
+        _orient_closed_shells(master)
 
         # Box-projected UVs scaled to TILE_WORLD
         uv_layer = master.loops.layers.uv.verify()
@@ -1860,32 +1900,39 @@ def _audit_glb_binary_topology(gltf: dict, bin_data: bytes, glb_path: Path):
         raise RuntimeError(f'{glb_path}: empty binary mesh geometry')
 
     pts = np.vstack(all_pts)
+    triangles = np.asarray(all_tris)
     worst_open = 0
     worst_nm = 0
     worst_degen = 0
     for label, scale in (('1e-6', 1e6), ('1e-5', 1e5), ('1e-4', 1e4)):
         keys = [tuple(int(round(c * scale)) for c in p) for p in pts]
-        ec = collections.Counter()
+        edge_faces = collections.defaultdict(list)
         degen = 0
-        for a, b, c in all_tris:
+        for face, (a, b, c) in enumerate(all_tris):
             ka, kb, kc = keys[a], keys[b], keys[c]
             if ka == kb or kb == kc or kc == ka:
                 degen += 1
                 continue
             for u, v in ((ka, kb), (kb, kc), (kc, ka)):
                 e = (u, v) if u < v else (v, u)
-                ec[e] += 1
-        op = sum(1 for n in ec.values() if n == 1)
-        nm = sum(1 for n in ec.values() if n > 2)
+                edge_faces[e].append(face)
+        op = sum(1 for faces in edge_faces.values() if len(faces) == 1)
+        nm = sum(1 for faces in edge_faces.values() if len(faces) > 2)
         if op != 0 or nm != 0 or deg_check(degen):
             raise RuntimeError(
                 f'{glb_path}: failed binary welded topology at tol={label} '
                 f'(open_edges={op}, non_manifold_edges={nm}, degenerate_tris={degen})'
             )
+        shells = 0
+        for shell, volume in _signed_shells(pts, triangles, edge_faces.values()):
+            if not volume > 0:
+                raise RuntimeError(f'{glb_path}: {len(shell)}-triangle shell at tol={label} '
+                                   f'has invalid signed volume {volume}')
+            shells += 1
         worst_open = max(worst_open, op)
         worst_nm = max(worst_nm, nm)
         worst_degen = max(worst_degen, degen)
-    return len(all_tris), worst_open, worst_nm
+    return len(all_tris), worst_open, worst_nm, shells
 
 
 def deg_check(degen: int) -> bool:
@@ -1922,7 +1969,7 @@ def audit_glb(glb_path: Path, faction: str):
             if mi < 0 or mi >= len(materials):
                 raise RuntimeError(f'{glb_path}: primitive {pi} missing authored material')
 
-    bin_tris, bin_open, bin_nm = _audit_glb_binary_topology(gltf, bin_data, glb_path)
+    bin_tris, bin_open, bin_nm, shells = _audit_glb_binary_topology(gltf, bin_data, glb_path)
     if bin_tris > MAX_TRIS:
         raise RuntimeError(f'{glb_path}: binary triangle count {bin_tris} exceeds budget {MAX_TRIS}')
 
@@ -1965,29 +2012,31 @@ def audit_glb(glb_path: Path, faction: str):
             if raw_blue_max != 0:
                 raise RuntimeError(f'{glb_path}: {faction} material {mname} has non-zero raw ORM blue channel (max={raw_blue_max})')
 
-        # Strict per-texel Eclipse violet-only check (R372)
+        bc_ref = pbr.get('baseColorTexture')
+        if bc_ref is None:
+            raise RuntimeError(f'{glb_path}: material {mname} missing baseColorTexture')
+        _, raw_bc = img_bytes(textures[bc_ref['index']]['source'])
+        _, _, rgb_bc = _decode_png_rgb_bytes(raw_bc)
+        r, g, b = rgb_bc.transpose(2, 0, 1)
+        orange = (r >= 200) & (g < r * 0.75) & (b < r * 0.40)
+        if np.any(orange):
+            py, px = np.argwhere(orange)[0]
+            raise RuntimeError(f'{glb_path}: {mname} bright-orange albedo at ({px},{py})')
         if faction == 'deathless':
-            bc_ref = pbr.get('baseColorTexture')
-            if bc_ref is not None:
-                _, raw_bc = img_bytes(textures[bc_ref['index']]['source'])
-                _, _, rgb_bc = _decode_png_rgb_bytes(raw_bc)
-                r = rgb_bc[..., 0].astype(np.int16)
-                g = rgb_bc[..., 1].astype(np.int16)
-                b = rgb_bc[..., 2].astype(np.int16)
-                bad_albedo = (b <= r) | (b <= g) | (g > r)
-                if np.any(bad_albedo):
-                    bi = np.argwhere(bad_albedo)[0]
-                    py, px = int(bi[0]), int(bi[1])
-                    raise RuntimeError(
-                        f'{glb_path}: Eclipse {mname} baseColor per-texel violet violation at ({px},{py}) '
-                        f'RGB=({int(r[py,px])},{int(g[py,px])},{int(b[py,px])})'
-                    )
+            bad_albedo = (b <= r) | (b <= g) | (g > r)
+            if np.any(bad_albedo):
+                py, px = np.argwhere(bad_albedo)[0]
+                raise RuntimeError(
+                    f'{glb_path}: Eclipse {mname} baseColor per-texel violet violation at ({px},{py}) '
+                    f'RGB=({int(r[py,px])},{int(g[py,px])},{int(b[py,px])})'
+                )
 
     return dict(
         bytes=len(data),
         png_images=png_count,
         materials=len(materials),
         triangles=bin_tris,
+        positive_shells=shells,
         open_edges=bin_open,
         non_manifold_edges=bin_nm,
         watertight=(bin_open == 0 and bin_nm == 0),
@@ -2042,6 +2091,7 @@ def export_piece(ob, builders_used: list, stack_refs: dict, out_path: Path, fact
         kit_builders=builders_used,
         stack_zones=stack_refs,
         triangles=audit['triangles'],
+        positive_shells=audit['positive_shells'],
         vertices=verts,
         watertight=audit['watertight'],
         open_edges=audit['open_edges'],
@@ -2086,6 +2136,7 @@ def main():
                 print(
                     f'[debris_1362] {faction:10s} {piece:15s} tris={row["triangles"]:3d} '
                     f'verts={row["vertices"]:3d} open={row["open_edges"]} nm={row["non_manifold_edges"]} '
+                    f'positive_shells={row["positive_shells"]} '
                     f'r={row["radius"]:.3f} size={row["bytes"]/1024.0:6.1f}KiB pngs={row["png_images"]:2d} '
                     f'mf={row["max_metallic_factor"]:.3f} orm_b={row["raw_orm_blue_max"]:3d} '
                     f'kits={",".join(builders_used)}',

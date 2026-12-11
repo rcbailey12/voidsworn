@@ -400,20 +400,24 @@ static func cluster_piece(parent: Node3D, mesh: Mesh, mat: Material, off: Vector
 	return mi
 
 
+static func _generic_wreck_material(faction: String) -> ShaderMaterial:
+	if faction.is_empty():
+		return wreck_material()
+	if not _faction_wreck_mats.has(faction):
+		var painted := wreck_material().duplicate() as ShaderMaterial
+		painted.set_shader_parameter("use_faction_paint", true)
+		painted.set_shader_parameter("faction_paint", FRAGMENTS.fallback_paint(faction))
+		if faction in ["chorus", "ithar"]:
+			painted.set_shader_parameter("fallback_metallic", 0.0)
+		_faction_wreck_mats[faction] = painted
+	return _faction_wreck_mats[faction]
+
+
 static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, faction := "") -> Node3D:
-	# Also called by the board when its painted derelict is missing. Use the
-	# surrounding debris field's torn plates, ribs, trusses and deck sections.
-	var wreck_meshes := LIVING.wreck_pieces()
-	var mat := wreck_material()
-	if not faction.is_empty():
-		if not _faction_wreck_mats.has(faction):
-			var painted := mat.duplicate() as ShaderMaterial
-			painted.set_shader_parameter("use_faction_paint", true)
-			painted.set_shader_parameter("faction_paint", FRAGMENTS.fallback_paint(faction))
-			if faction in ["chorus", "ithar"]:
-				painted.set_shader_parameter("fallback_metallic", 0.0)
-			_faction_wreck_mats[faction] = painted
-		mat = _faction_wreck_mats[faction]
+	# Keep the kit's own surfaces. Only repaint generic pieces if no kit is available.
+	var entries := LIVING.faction_wreck_entries([faction])
+	var wreck_meshes := LIVING.wreck_pieces() if entries.is_empty() else entries.map(func(e): return e.mesh)
+	var mat := _generic_wreck_material(faction) if entries.is_empty() else null
 	var n := Node3D.new()
 	n.name = "SolidDerelict"
 	n.set_meta("solid_derelict", true)
@@ -425,7 +429,9 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 		var angle := phase + (i - 3) * TAU / 6.0
 		var off := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.5, 3.0), rng.randf_range(-1, 1)) if i < 3 else Vector3(cos(angle) * 4.7, rng.randf_range(0.0, 2.5), sin(angle) * 4.7)
 		var radius := rng.randf_range(5.8, 6.6) if i < 3 else rng.randf_range(3.5, 3.8)
-		cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], mat, off, radius, rng)
+		var part := cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], mat, off, radius, rng)
+		if not entries.is_empty():
+			part.set_meta("wreck_faction", entries[0].faction)
 	return n
 
 

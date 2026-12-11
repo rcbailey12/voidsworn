@@ -18,7 +18,7 @@ const WATCH := {
 	"fx/layers/debris.gd": ["death_cloud", "dress_plate", "death_fragment", "shed"],
 	"fx/fx_damage_plume.gd": ["set_gas", "puff", "build"],
 	"render/board.gd": ["_fallback_hulk"],
-	"world/blocker_visuals.gd": ["hulk_fallback"],
+	"world/blocker_visuals.gd": ["hulk_fallback", "_generic_wreck_material"],
 }
 var failures := 0
 

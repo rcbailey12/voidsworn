@@ -12,6 +12,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const BOARD := preload("res://render/board.gd")
+const LIVING := preload("res://world/world_living.gd")
 const STUB := "res://render/test/fixtures/beacon/beacon_stub.tscn"
 const SOOT := Color(0.32, 0.29, 0.27)
 
@@ -205,12 +206,11 @@ func _no_mesh_fallback() -> void:
 		_report(cluster != null, "the board builds a wreck without a prebuilt scene or legacy mesh")
 		if cluster == null: continue
 		var parts := cluster.get_children()
+		var kit := LIVING.faction_wreck_entries([expected])
 		_report(cluster.has_meta("solid_derelict") and cluster.get_meta("wreck_fallback_faction", "") == expected
 			and parts.size() == 9 and parts.all(func(part: MeshInstance3D) -> bool:
-				var mat := part.material_override as ShaderMaterial
-				return mat != null and mat.get_shader_parameter("use_faction_paint") == true \
-					and mat.get_shader_parameter("faction_paint") == FRAGMENTS.fallback_paint(expected)),
-			"no-mesh wreck paints every piece from the %s faction (%s)" % ["picked map" if own.is_empty() else "live ship", expected])
+				return part.material_override == null and kit.any(func(entry): return entry.mesh == part.mesh)),
+			"no-mesh wreck uses the kit of the %s faction (%s)" % ["picked map" if own.is_empty() else "live ship", expected])
 		cluster.free()
 	board.free()
 

@@ -90,7 +90,10 @@ static func build_mesh(chunk: Dictionary) -> ArrayMesh:
 			continue
 		if mat == chunk.get("cap_mat"):
 			mat.set_shader_parameter("heat", 0.0)
-			mat.set_shader_parameter("interior_light", Vector3.ZERO)
 		elif mat.has_meta("fx_hull_source"):
-			mat.set_shader_parameter("interior_light", Vector3.ZERO)
+			mat.set_shader_parameter("fx_power", 0.0)
+		else:
+			continue
+		mat.set_shader_parameter("interior_light", Vector3.ZERO)
+		mat.set_shader_parameter("cold_debris", true)
 	return mesh

@@ -168,6 +168,7 @@ uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
 uniform vec3 cap_bone;
 uniform bool chorus_rupture = false;
+uniform bool cold_debris = false;
 uniform vec3 rupture_tissue;
 uniform vec3 rupture_tissue_edge;
 uniform vec3 rupture_chitin;
@@ -333,6 +334,7 @@ void fragment() {
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
 	if (cap_kind == 2) { EMISSION += ALBEDO * 0.08; }
 	if (chorus_rupture) { EMISSION = vec3(0.0); }
+	if (cold_debris) { EMISSION = vec3(0.0); }
 }
 """
 

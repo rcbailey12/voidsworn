@@ -28,6 +28,7 @@
           "socket": "ZONES.siron2 (unpowered)"
         },
         "triangles": 262,
+        "positive_shells": 9,
         "vertices": 147,
         "watertight": true,
         "open_edges": 0,
@@ -58,6 +59,7 @@
           "socket": "ZONES.siron2 (unpowered)"
         },
         "triangles": 446,
+        "positive_shells": 38,
         "vertices": 299,
         "watertight": true,
         "open_edges": 0,
@@ -90,6 +92,7 @@
           "socket": "ZONES.siron2 (unpowered)"
         },
         "triangles": 592,
+        "positive_shells": 46,
         "vertices": 386,
         "watertight": true,
         "open_edges": 0,
@@ -123,6 +126,7 @@
           "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
         "triangles": 284,
+        "positive_shells": 14,
         "vertices": 170,
         "watertight": true,
         "open_edges": 0,
@@ -153,6 +157,7 @@
           "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
         "triangles": 302,
+        "positive_shells": 16,
         "vertices": 183,
         "watertight": true,
         "open_edges": 0,
@@ -183,6 +188,7 @@
           "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
         "triangles": 582,
+        "positive_shells": 28,
         "vertices": 347,
         "watertight": true,
         "open_edges": 0,
@@ -217,6 +223,7 @@
           "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
         },
         "triangles": 282,
+        "positive_shells": 12,
         "vertices": 161,
         "watertight": true,
         "open_edges": 0,
@@ -249,6 +256,7 @@
           "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
         },
         "triangles": 324,
+        "positive_shells": 21,
         "vertices": 204,
         "watertight": true,
         "open_edges": 0,
@@ -282,6 +290,7 @@
           "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
         },
         "triangles": 584,
+        "positive_shells": 42,
         "vertices": 362,
         "watertight": true,
         "open_edges": 0,
@@ -315,6 +324,7 @@
           "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
         "triangles": 354,
+        "positive_shells": 3,
         "vertices": 183,
         "watertight": true,
         "open_edges": 0,
@@ -346,6 +356,7 @@
           "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
         "triangles": 308,
+        "positive_shells": 4,
         "vertices": 162,
         "watertight": true,
         "open_edges": 0,
@@ -377,6 +388,7 @@
           "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
         "triangles": 188,
+        "positive_shells": 3,
         "vertices": 100,
         "watertight": true,
         "open_edges": 0,
@@ -409,6 +421,7 @@
           "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
         "triangles": 422,
+        "positive_shells": 11,
         "vertices": 235,
         "watertight": true,
         "open_edges": 0,
@@ -439,6 +452,7 @@
           "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
         "triangles": 582,
+        "positive_shells": 21,
         "vertices": 331,
         "watertight": true,
         "open_edges": 0,
@@ -470,6 +484,7 @@
           "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
         "triangles": 398,
+        "positive_shells": 23,
         "vertices": 245,
         "watertight": true,
         "open_edges": 0,
@@ -503,6 +518,7 @@
           "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
         "triangles": 598,
+        "positive_shells": 19,
         "vertices": 337,
         "watertight": true,
         "open_edges": 0,
@@ -533,6 +549,7 @@
           "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
         "triangles": 588,
+        "positive_shells": 17,
         "vertices": 328,
         "watertight": true,
         "open_edges": 0,
@@ -564,6 +581,7 @@
           "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
         "triangles": 584,
+        "positive_shells": 9,
         "vertices": 309,
         "watertight": true,
         "open_edges": 0,
