@@ -858,6 +858,15 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 		m.set_shader_parameter("kit_tail", load("res://fx/textures/hot_tail.png"))
 	if code.contains("uniform sampler2D kit_flake"):
 		m.set_shader_parameter("kit_flake", load("res://fx/textures/lit_flake.png"))
+	# Issue 3140 (RULEBOOK 6.9a): authored RTX 5080 Cycles/Mantaflow atlases for Sunward furnace throat & cruise plume.
+	if code.contains("uniform sampler2D throat_atlas"):
+		m.set_shader_parameter("throat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+	if code.contains("uniform sampler2D throat_thick"):
+		m.set_shader_parameter("throat_thick", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_thickness.png"))
+	if code.contains("uniform sampler2D plume_atlas"):
+		m.set_shader_parameter("plume_atlas", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_color.png"))
+	if code.contains("uniform sampler2D plume_thick"):
+		m.set_shader_parameter("plume_thick", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_thickness.png"))
 	return m
 
 

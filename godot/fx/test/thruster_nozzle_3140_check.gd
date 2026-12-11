@@ -142,13 +142,17 @@ func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
 
 
 func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
-	# Shader contracts for recessed furnace throat and multi-stop forged-iron combustion plume.
+	# Shader contracts for RULEBOOK 6.9a authored recessed furnace throat and multi-stop forged-iron combustion plume.
 	_check(SH.SPRITE.contains("uniform float throat_mode") and SH.SPRITE.contains("uniform float throat_burn")
-		and SH.SPRITE.contains("deep_coal") and SH.SPRITE.contains("ember_liner") and SH.SPRITE.contains("rim_drop"),
-		"SH.SPRITE carries recessed Sunward furnace throat multi-stop coal-bed glow and dark rim dropoff")
-	_check(SH.RIBBON.contains("if (pstyle == 0)") and SH.RIBBON.contains("forge_orange")
-		and SH.RIBBON.contains("ember_red") and SH.RIBBON.contains("tip_soot") and SH.RIBBON.contains("sun_core"),
-		"SH.RIBBON carries Sunward 4-stop forged-iron combustion plume (white-gold -> orange -> ember -> soot)")
+		and SH.SPRITE.contains("uniform sampler2D throat_atlas") and SH.SPRITE.contains("uniform sampler2D throat_thick")
+		and SH.SPRITE.contains("deep_coal") and SH.SPRITE.contains("ember_liner")
+		and not SH.SPRITE.contains("float coal = fbm"),
+		"SH.SPRITE samples authored RTX 5080 throat_atlas/throat_thick with zero procedural fbm coal shader")
+	_check(SH.RIBBON.contains("if (pstyle == 0)") and SH.RIBBON.contains("uniform sampler2D plume_atlas")
+		and SH.RIBBON.contains("uniform sampler2D plume_thick") and SH.RIBBON.contains("forge_orange")
+		and SH.RIBBON.contains("ember_red") and SH.RIBBON.contains("tip_soot") and SH.RIBBON.contains("sun_core")
+		and not SH.RIBBON.contains("float shock_wave = spow"),
+		"SH.RIBBON samples authored RTX 5080 plume_atlas/plume_thick with 4-stop forged-iron ramp and zero procedural shock_wave")
 
 	var specs := [
 		{"pos": Vector3(-0.5, 0.0, -0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
@@ -176,8 +180,12 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	_check(float(lay["w0"]) < r * 1.75 and float(lay["w1"]) < float(lay["w0"]),
 		"Sunward cruise plume stays bounded inside the circular bell diameter (w0=%.3f, w1=%.3f, 2r=%.3f)"
 		% [float(lay["w0"]), float(lay["w1"]), r * 2.0])
-	_check(is_equal_approx(float(s._eng_mat.get_shader_parameter("throat_mode")), 1.0),
-		"Sunward engine core material activates recessed throat_mode = 1.0")
+	_check(is_equal_approx(float(s._eng_mat.get_shader_parameter("throat_mode")), 1.0)
+		and s._eng_mat.get_shader_parameter("throat_atlas") is Texture2D
+		and s._eng_mat.get_shader_parameter("throat_thick") is Texture2D
+		and s._eng_rib_mat.get_shader_parameter("plume_atlas") is Texture2D
+		and s._eng_rib_mat.get_shader_parameter("plume_thick") is Texture2D,
+		"Sunward engine core and plume materials activate throat_mode=1.0 and bind authored RTX 5080 textures")
 
 	# Parked state: zero external tail ribbon, zero flying embers, zero trail, banked amber throat glow on.
 	fx.set_engine("v16_pilot", 0.3)
@@ -218,32 +226,45 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		"Sunward cruise ramps throat, combustion plume, and nozzle-anchored trail (throat=%.2f/%.2f, rib=%.2f/%.2f)"
 		% [c_throat_gate, c_throat_burn, c_rib_gate, c_rib_len])
 
-	# Unified twin-bore RCS check: movement turn spec vs weapon/hit recoil path.
-	_check(SH.RCS_JET.contains("instance uniform float bore_split") and SH.RCS_JET.contains("twin_core")
-		and SH.RCS_JET.contains("twin_steam"),
-		"SH.RCS_JET carries Sunward twin-bore compressed-gas mode on shared jet_kind 0 material")
+	# Unified twin-bore RCS check: authored Mantaflow gas + real twin physical bore origins across movement and recoil.
+	_check(SH.RCS_JET.contains("uniform sampler2D rcs_atlas") and SH.RCS_JET.contains("uniform sampler2D rcs_thick")
+		and SH.RCS_JET.contains("instance uniform float authored_gas")
+		and not SH.RCS_JET.contains("bore_split") and not SH.RCS_JET.contains("float yb = abs"),
+		"SH.RCS_JET samples authored RTX 5080 vent flipbooks with zero fake camera-strip bore_split")
+	var bore_offs: Array[Vector3] = SV.sunward_rcs_bore_offsets(Vector3(0, 0, 1), 14.5)
+	_check(bore_offs.size() == 2 and bore_offs[0].distance_to(bore_offs[1]) > 0.10
+		and is_zero_approx(bore_offs[0].dot(Vector3(0, 0, 1))) and is_zero_approx(bore_offs[1].dot(Vector3(0, 0, 1))),
+		"Sunward RCS computes two real physical bore origins spaced along the hull tangent (sep=%.3f)"
+		% bore_offs[0].distance_to(bore_offs[1]))
 	var move_spec := SV.rcs_jet_spec("voidsworn", 14.5, 1.0, true, 0.5, 0.0, true, 1.0)
 	var move_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), float(move_spec["len"]),
 		float(move_spec["w_root"]), float(move_spec["w_tip"]), float(move_spec["alpha"]), 0.25)
-	_check(is_equal_approx(float(move_jet.get_instance_shader_parameter("bore_split")), 1.0)
-		and float(move_spec["w_tip"]) / maxf(float(move_spec["len"]), 1e-4) <= 0.40
+	var move_mat := move_jet.material_override as ShaderMaterial
+	_check(is_equal_approx(float(move_jet.get_instance_shader_parameter("authored_gas")), 1.0)
+		and int(move_spec["bore_count"]) == 2
+		and move_mat != null and move_mat.get_shader_parameter("rcs_atlas") is Texture2D
+		and float(move_spec["w_tip"]) / maxf(float(move_spec["len"]), 1e-4) <= 0.35
 		and float(move_spec["len"]) <= 14.5 * 0.13 + 0.01,
-		"Sunward movement RCS uses compact twin-bore jet (len=%.2f, w_tip/len=%.2f, bore_split=1)"
-		% [float(move_spec["len"]), float(move_spec["w_tip"]) / maxf(float(move_spec["len"]), 1e-4)])
+		"Sunward movement RCS uses compact authored single-bore jet x2 (len=%.2f, w_tip/len=%.2f, bores=%d)"
+		% [float(move_spec["len"]), float(move_spec["w_tip"]) / maxf(float(move_spec["len"]), 1e-4), int(move_spec["bore_count"])])
 
-	# Trigger a real hull-hit recoil reaction on the Sunward ship so fx_ship._rcs fires through the unified twin-bore emitter.
+	# Trigger a real hull-hit recoil reaction on the Sunward ship so fx_ship._rcs fires two real bore emitters per thruster.
 	s.hit_react(fx, 6.0, Vector3(4.5, 0.4, 2.0), Vector3(0.0, 0.0, -1.0), "hull")
 	for _i in 6:
 		fx.step(0.05)
-	_check(s.recoil_rcs_count > 0 and not s._recoil_jets.is_empty(),
-		"Sunward recoil RCS fires through unified twin-bore emitter (count=%d, live=%d)"
+	_check(s.recoil_rcs_count > 0 and s._recoil_jets.size() >= 2,
+		"Sunward recoil RCS fires paired twin-bore emitters (events=%d, live_bores=%d)"
 		% [s.recoil_rcs_count, s._recoil_jets.size()])
-	if not s._recoil_jets.is_empty():
-		var rec_mi := s._recoil_jets[0]["n"] as MeshInstance3D
-		_check(rec_mi != null and rec_mi.mesh == SV._rcs_quad_mesh()
-			and rec_mi.material_override == move_jet.material_override
-			and is_equal_approx(float(rec_mi.get_instance_shader_parameter("bore_split")), 1.0),
-			"Sunward movement and recoil RCS share the exact same mesh, ShaderMaterial, and bore_split=1.0")
+	if s._recoil_jets.size() >= 2:
+		var rec_mi0 := s._recoil_jets[0]["n"] as MeshInstance3D
+		var rec_mi1 := s._recoil_jets[1]["n"] as MeshInstance3D
+		var bore_sep: float = (s._recoil_jets[0]["p"] as Vector3).distance_to(s._recoil_jets[1]["p"] as Vector3)
+		_check(rec_mi0 != null and rec_mi1 != null and rec_mi0.mesh == SV._rcs_quad_mesh()
+			and rec_mi0.material_override == move_jet.material_override
+			and is_equal_approx(float(rec_mi0.get_instance_shader_parameter("authored_gas")), 1.0)
+			and bore_sep > 0.10,
+			"Sunward movement and recoil RCS share the authored ShaderMaterial and place two distinct bore origins (sep=%.3f)"
+			% bore_sep)
 	# Stop further recoil bursts and step past jet lifetime to confirm recoil jets age and free cleanly.
 	s._show_rcs = false
 	for _i in 15:
@@ -352,14 +373,24 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		"Sunward _step_recoil_jets safely retires jets when gone and detached without calling to_world/dir_world")
 	fx.remove_ship("v16_death_flare")
 	dead_body.free()
-	var freed_root_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.5)
-	world.add_child(freed_root_jet)
-	ds.dead = false
-	ds.gone = false
-	ds._recoil_jets.append({"n": freed_root_jet, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
-	ds._step_recoil_jets(0.01)
-	_check(ds._recoil_jets.is_empty() and not freed_root_jet.visible and freed_root_jet.is_queued_for_deletion(),
-		"Sunward _step_recoil_jets cleans up jets immediately if root has been freed")
+	# Codex Blocker #1: parent recoil jets under the ACTUAL root, free root (freeing child jets with it),
+	# then run both _step_recoil_jets and ship teardown (fx.remove_ship) without freed-object cast crashes.
+	var free_rec := _build_fixture_ship(world, fx, "v16_freed_child_jet", "voidsworn", 14.5, specs)
+	var fs = free_rec["ship"]
+	var free_body := free_rec["body"] as Node3D
+	var child_jet_step := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.8, 0.5)
+	var child_jet_td := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.8, 0.6)
+	free_body.add_child(child_jet_step)
+	free_body.add_child(child_jet_td)
+	fs._recoil_jets.append({"n": child_jet_step, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
+	free_body.free()
+	fs._step_recoil_jets(0.01)
+	var step_cleared: bool = fs._recoil_jets.is_empty()
+	fs._recoil_jets.append({"n": child_jet_td, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
+	fx.remove_ship("v16_freed_child_jet")
+	var td_complete: bool = fs._recoil_jets.is_empty() and fs.gone and (not is_instance_valid(fs._eng_node) or fs._eng_node.is_queued_for_deletion())
+	_check(step_cleared and td_complete,
+		"Freed child recoil jets under freed root never crash _step_recoil_jets or abort teardown")
 
 	move_jet.free()
 	fx.remove_ship("v16_pilot")
@@ -403,17 +434,25 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 	var glow_null := sv.get_node_or_null("EngineGlow_hp_eng_1") as Sprite3D
 	var glow_meta := sv.get_node_or_null("EngineGlow_hp_eng_2") as Sprite3D
 	var out_dir := -hp.global_basis.z.normalized()
-	_check(glow != null and glow.visible and glow.modulate.r <= 1.0 and glow.modulate.r > glow.modulate.g
+	_check(glow != null and glow.visible and glow.texture == SV.sunward_throat_texture()
+		and glow.modulate.r <= 1.0 and glow.modulate.r > glow.modulate.g
 		and glow.modulate.g > glow.modulate.b
 		and (glow.global_position - hp.global_position).dot(out_dir) < -0.05,
-		"Shipyard/podium Sunward EngineGlow is recessed inside the bell and deep amber with zero white HDR blowout")
+		"Shipyard/podium Sunward EngineGlow uses authored throat texture, sits recessed inside bell, and stays deep amber")
 	_check(glow_null != null and glow_null.visible and glow_meta != null and glow_meta.visible
 		and (glow_meta.global_position - hp_meta.global_position).dot(out_dir) < -0.05,
 		"Shipyard/podium _place_nozzle_glows guards explicit null radius/inner_r/recess extras and falls back to node meta/defaults")
+	# Also verify ShipView's own campaign-map parked Sunward recessed nozzle glow path (Codex Blocker #3).
+	sv._build_sunward_nozzle_glows()
+	sv.set_fallback_drive(0.0)
+	_check(sv.nozzle_glows.size() == 3 and sv.nozzle_glows[0].visible
+		and sv.nozzle_glows[0].texture == SV.sunward_throat_texture()
+		and not sv.engines[0].visible and is_zero_approx(sv.engines[0].modulate.a),
+		"ShipView campaign-map parked Sunward path hides detached dots and lights authored recessed hp_eng throat glows")
 	pod.free()
 	sv.free()
 
-	# Non-Sunward factions keep zero regressions (no Sunward throat_mode, bore_split == 0, parked idle gate > 0).
+	# Non-Sunward factions keep zero regressions (no Sunward throat_mode, authored_gas == 0, parked idle gate > 0).
 	for fac in ["hegemony", "corsair", "ithar", "chorus", "deathless"]:
 		var rec := _build_fixture_ship(world, fx, "reg_" + fac, fac, 14.5,
 			[{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.05}}])
@@ -425,10 +464,10 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 		var tm_val := 0.0 if tm == null else float(tm)
 		var rib_g := float(sh._eng_rib_mat.get_shader_parameter("gate"))
 		var rcs_mi := SV.build_rcs_jet(fac, Vector3(0, 0, 1), 2.0, 0.4, 1.0, 0.8, 0.5)
-		var bs := float(rcs_mi.get_instance_shader_parameter("bore_split"))
-		_check(is_zero_approx(tm_val) and is_zero_approx(bs) and rib_g > 0.01,
-			"Non-Sunward faction %s stays untouched (throat_mode=%.1f, bore_split=%.1f, idle_gate=%.3f)"
-			% [fac, tm_val, bs, rib_g])
+		var ag := float(rcs_mi.get_instance_shader_parameter("authored_gas"))
+		_check(is_zero_approx(tm_val) and is_zero_approx(ag) and rib_g > 0.01,
+			"Non-Sunward faction %s stays untouched (throat_mode=%.1f, authored_gas=%.1f, idle_gate=%.3f)"
+			% [fac, tm_val, ag, rib_g])
 		rcs_mi.free()
 		fx.remove_ship("reg_" + fac)
 		(rec["body"] as Node).free()

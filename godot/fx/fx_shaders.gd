@@ -436,6 +436,8 @@ uniform float gate = 1.0;
 uniform bool hit_vent = false; // only the hull-local hit pool, never the death jet
 uniform float throat_mode = 0.0; // issue 3140: 1.0 for recessed Sunward furnace throat glow
 uniform float throat_burn = 0.0; // 0 parked banked coal-bed -> 1 full cruise furnace heart
+uniform sampler2D throat_atlas : filter_linear, repeat_disable;
+uniform sampler2D throat_thick : filter_linear, repeat_disable;
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
@@ -644,22 +646,27 @@ void fragment() {
 		if (k == 11) { fl *= mix(cough(scene_t, seed), 0.7, fx_calm); }
 		vec3 std_add = (vCol.rgb * exp(-r * r * 4.0) + mix(vec3(1.0), vCol.rgb, 0.12) * exp(-r * r * 14.0) * 1.6) * I * fl;
 		if (throat_mode > 0.5) {
-			// Issue 3140: Sunward recessed coal-bed furnace throat (banked deep-amber coals when parked -> white-gold heart at cruise).
-			// Multi-stop thermal rings + subtle ribbed liner falloff; drops cleanly to zero inside the dark scorched iron lip.
-			float ang = atan(p.y, p.x);
-			float coal = fbm(p * 3.8 + vec2(seed * 7.3, -scene_t * mix(0.45, 2.6, throat_burn)));
-			float ribs = 0.88 + 0.12 * cos(r * 19.0 - 0.6) * (0.75 + 0.25 * cos(ang * 4.0 + seed * 6.283185));
-			float mask = 1.0 - smoothstep(0.62, 0.96, r);
-			float rim_drop = 1.0 - smoothstep(0.55, 0.92, r);
-			float heart = exp(-r * r * mix(8.5, 5.2, throat_burn));
-			float liner = exp(-r * r * 2.8) * mask * ribs * (0.76 + 0.36 * coal);
+			// Issue 3140 (RULEBOOK 6.9a): Sunward recessed coal-bed furnace throat sampled from the RTX 5080 Cycles-baked
+			// lw_muzzle_heat atlas (banked deep-amber coal bed when parked -> white-gold furnace heart at cruise).
+			vec2 tuv = clamp(p * 0.28 + 0.5, vec2(0.01), vec2(0.99));
+			float f_phase = fract(scene_t * mix(0.14, 0.55, throat_burn) + seed) * 15.0;
+			float fi0 = floor(f_phase);
+			float fi1 = mod(fi0 + 1.0, 16.0);
+			vec2 uv0 = (vec2(mod(fi0, 4.0), floor(fi0 / 4.0)) + tuv) * 0.25;
+			vec2 uv1 = (vec2(mod(fi1, 4.0), floor(fi1 / 4.0)) + tuv) * 0.25;
+			float fb = fract(f_phase);
+			vec4 ta = mix(texture(throat_atlas, uv0), texture(throat_atlas, uv1), fb);
+			vec4 th = mix(texture(throat_thick, uv0), texture(throat_thick, uv1), fb);
+			float body = ta.a;
+			float core_heat = clamp(th.r * 1.45 + ta.r * 0.35, 0.0, 1.0) * body;
+			float liner_heat = clamp(th.g * 0.90 + th.b * 0.45, 0.0, 1.0) * body;
 			vec3 deep_coal = vec3(0.42, 0.09, 0.015);
 			vec3 ember_liner = vec3(0.96, 0.34, 0.05);
 			vec3 hot_amber = mix(vec3(1.0, 0.62, 0.16), vec3(1.0, 0.92, 0.72), throat_burn);
-			vec3 furnace = deep_coal * (liner * 0.95) + ember_liner * (liner * mix(0.85, 1.35, throat_burn)) + hot_amber * (heart * mix(0.95, 1.85, throat_burn));
-			alpha = clamp(rim_drop * 0.38 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
+			vec3 furnace = deep_coal * (liner_heat * 0.85) + ember_liner * (liner_heat * mix(0.85, 1.35, throat_burn)) + hot_amber * (core_heat * mix(0.95, 1.85, throat_burn));
+			alpha = clamp(body * 0.36 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
 			base = vec3(0.05, 0.025, 0.015);
-			add = furnace * I * fl * rim_drop;
+			add = furnace * I * fl;
 		} else {
 			add = std_add;
 		}
@@ -1355,6 +1362,8 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 """ + COMMON + """
 uniform float gate = 1.0;
 uniform sampler2D kit_flow : filter_linear, repeat_enable;
+uniform sampler2D plume_atlas : filter_linear, repeat_disable;
+uniform sampler2D plume_thick : filter_linear, repeat_disable;
 #ifdef NULL_LANCE
 uniform vec3 eclipse_sheath;
 uniform vec3 eclipse_core;
@@ -1586,29 +1595,28 @@ void fragment() {
 			float sputter = k == 3 ? mix(cough(scene_t - s * 0.2, seed), 0.8, fx_calm) : 1.0;
 			float plume_end = 1.0 - smoothstep(0.72, 1.0, s);
 			if (pstyle == 0) {
-				// Issue 3140: Sunward forged-iron combustion plume:
-				// hot white-gold inner shock core -> molten forge-orange combustion sheath -> ember-red taper -> cooling soot tip.
-				float s_core = clamp(s * 1.45, 0.0, 1.0);
-				float sun_bell = smoothstep(0.0, 0.05 + x * 0.22, s) * (1.0 - smoothstep(0.76, 0.98, x));
-				float shock_wave = spow(0.5 + 0.5 * sin(s * 34.0 - scene_t * 16.0 + seed * 4.0), 4.0);
-				float diamonds = 0.72 + 0.65 * shock_wave * (1.0 - s_core);
-				float c_w = mix(0.28, 0.05, spow(s_core, 0.68));
-				float xsc = x / max(c_w, 0.04);
-				float sun_core = exp(-xsc * xsc * 2.8) * spow(1.0 - s_core, 1.35) * sun_bell * mix(1.0, diamonds, 1.0 - fx_calm * 0.72) * (0.78 + 0.52 * tk);
-				float m_w = mix(0.52, 0.14, spow(s, 0.78));
-				float xsm = x / max(m_w, 0.06);
-				float sun_sheath = exp(-xsm * xsm * 2.5) * spow(1.0 - s, 1.15) * (0.62 + 0.52 * flow_fast) * smoothstep(0.14, 0.66, turbulence + 0.24) * sun_bell;
-				float e_w = mix(0.78, 0.28, spow(s, 0.88));
-				float xse = x / max(e_w, 0.10);
-				float sun_ember = exp(-xse * xse * 2.8) * spow(1.0 - s, 1.05) * (0.52 + 0.48 * flow_slow) * sun_bell * (0.42 + 0.30 * tk);
+				// Issue 3140 (RULEBOOK 6.9a): Sunward forged-iron combustion plume sampled from the RTX 5080 Mantaflow
+				// exhaust flipbook (hot white-gold core -> molten forge-orange sheath -> ember-red taper -> cooling soot tip).
+				vec2 puv = vec2(0.5 + vSide * 0.065, mix(0.525, 0.865, s));
+				float pf = fract(scene_t * mix(2.2, 4.4, clamp(tk * 0.65, 0.0, 1.0)) + seed) * 7.0;
+				float p0 = floor(pf);
+				float p1 = mod(p0 + 1.0, 8.0);
+				vec2 pv0 = (vec2(mod(p0, 4.0), floor(p0 / 4.0)) + puv) * 0.25;
+				vec2 pv1 = (vec2(mod(p1, 4.0), floor(p1 / 4.0)) + puv) * 0.25;
+				float pb = fract(pf);
+				vec4 pa = mix(texture(plume_atlas, pv0), texture(plume_atlas, pv1), pb);
+				vec4 pt = mix(texture(plume_thick, pv0), texture(plume_thick, pv1), pb);
+				float jet_body = pa.a * smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.74, 1.0, s));
+				float sun_core = clamp(pt.r * 3.8 + pa.r * pt.g * 0.85, 0.0, 1.4) * jet_body * (1.0 - smoothstep(0.18, 0.72, s)) * (0.78 + 0.52 * tk);
+				float sun_sheath = clamp(pt.g * 1.35, 0.0, 1.3) * jet_body * (0.68 + 0.42 * tk);
+				float sun_ember = clamp(pt.b * 1.45, 0.0, 1.2) * jet_body * (0.52 + 0.30 * tk);
 				float soot_tip = smoothstep(0.56, 0.96, s);
-				float cool_end = 1.0 - smoothstep(0.68, 1.0, s);
 				vec3 forge_orange = mix(tint, vec3(1.0, 0.44, 0.08), 0.52);
 				vec3 ember_red = mix(wash_col, vec3(0.68, 0.13, 0.025), 0.55);
 				vec3 tip_soot = vec3(0.16, 0.04, 0.015);
 				vec3 sheath_col = mix(forge_orange, ember_red, smoothstep(0.22, 0.74, s));
 				vec3 outer_col = mix(ember_red, tip_soot, soot_tip);
-				colour = (core_col * sun_core * 1.75 + sheath_col * sun_sheath * 1.05 + outer_col * sun_ember * 0.88) * sputter * cool_end;
+				colour = (core_col * sun_core * 1.65 + sheath_col * sun_sheath * 1.15 + outer_col * sun_ember * 0.95) * sputter;
 			} else {
 				colour = (core_col * inner_core * 1.65 + tint * mid_stream * (0.75 + 0.45 * flow_fast) + wash_col * outer_wash * 0.95) * sputter * plume_end;
 			}
@@ -1671,6 +1679,8 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float jet_kind = 0.0;
+uniform sampler2D rcs_atlas : filter_linear, repeat_disable;
+uniform sampler2D rcs_thick : filter_linear, repeat_disable;
 instance uniform vec3 jet_dir = vec3(-1.0, 0.0, 0.0);
 instance uniform float jet_len = 1.6;
 instance uniform float w_root = 0.28;
@@ -1680,7 +1690,7 @@ instance uniform float alpha_k = 1.0;
 instance uniform float jet_seed = 0.0;
 instance uniform vec3 core_col = vec3(1.0, 0.96, 0.88);
 instance uniform vec3 wash_col = vec3(0.85, 0.9, 1.0);
-instance uniform float bore_split = 0.0; // issue 3140: 1.0 for Sunward twin-bore compressed-gas RCS blocks
+instance uniform float authored_gas = 0.0; // issue 3140: 1.0 for authored Mantaflow gas bore jets (Sunward twin-bore RCS)
 varying vec2 vUv;
 void vertex() {
 	vec3 origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -1701,8 +1711,8 @@ void vertex() {
 		float ext = jet_len;
 		if (kind == 0) {
 			float ext_std = jet_len * (0.62 + 0.48 * smoothstep(0.0, 0.22, u)) * (1.0 - 0.14 * u);
-			float ext_twin = jet_len * (0.72 + 0.36 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
-			ext = mix(ext_std, ext_twin, bore_split);
+			float ext_auth = jet_len * (0.72 + 0.34 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
+			ext = mix(ext_std, ext_auth, authored_gas);
 		} else if (kind == 1) {
 			ext = jet_len * 0.72;
 		} else {
@@ -1720,8 +1730,8 @@ void vertex() {
 		float w = w_root;
 		if (kind == 0) {
 			float w_std = max(mix(w_root, w_tip * (1.0 + 0.32 * u), spow(s, 0.85)), mix(4.0, 9.5, s) * px1);
-			float w_twin = max(mix(w_root, w_tip * (1.0 + 0.22 * u), spow(s, 0.9)), mix(3.2, 6.2, s) * px1);
-			w = mix(w_std, w_twin, bore_split);
+			float w_auth = max(mix(w_root, w_tip * (1.0 + 0.22 * u), spow(s, 0.90)), mix(2.4, 4.8, s) * px1);
+			w = mix(w_std, w_auth, authored_gas);
 		} else if (kind == 1) {
 			w = mix(w_root * 0.85, w_tip * 0.45, s);
 			w = max(w, 6.0 * px1);
@@ -1741,28 +1751,36 @@ void fragment() {
 	int kind = int(jet_kind + 0.5);
 	vec3 col = vec3(0.0);
 	if (kind == 0) {
-		// Short directional cone jet: hot nozzle core, soft turbulent conical wash, quick fade.
-		float root_in = smoothstep(0.0, 0.08, s);
-		float tip_out = spow(1.0 - s, 1.35);
-		float turb = fbm(vec2(s * 7.0 - scene_t * 14.0 + jet_seed * 5.0, vUv.y * 4.0 + jet_seed * 3.0));
-		float core_r = x / mix(0.28, 0.08, spow(s, 0.6));
-		float core = exp(-core_r * core_r * 2.2) * spow(1.0 - clamp(s * 1.85, 0.0, 1.0), 1.5) * root_in;
-		float wash_r = x / mix(0.72, 0.96, s);
-		float wash = exp(-wash_r * wash_r * 2.6) * tip_out * root_in * (0.55 + 0.65 * turb);
-		float env = spow(1.0 - u, 1.65);
-		vec3 cone_col = (core_col * core * 2.1 + wash_col * wash * 1.15) * env;
-		// Issue 3140: Sunward twin-bore compressed-gas RCS: two crisp parallel high-pressure jet bores
-		// emerging from the twin-bore thruster block with a brief cream-white throat kick + tight industrial steam.
-		float bore_sep = mix(0.36, 0.14, smoothstep(0.05, 0.65, s));
-		float yb = abs(abs(vUv.y * 2.0) - bore_sep);
-		float twin_core_r = yb / mix(0.16, 0.07, spow(s, 0.65));
-		float twin_kick = spow(1.0 - clamp(u * 2.2, 0.0, 1.0), 1.4);
-		float twin_core = exp(-twin_core_r * twin_core_r * 2.8) * spow(1.0 - clamp(s * 2.4, 0.0, 1.0), 1.4) * root_in * (0.45 + 0.85 * twin_kick);
-		float twin_steam_r = yb / mix(0.30, 0.72, spow(s, 0.8));
-		float twin_steam = exp(-twin_steam_r * twin_steam_r * 2.6) * spow(1.0 - s, 1.55) * root_in * (0.42 + 0.68 * turb);
-		float twin_env = spow(1.0 - u, 1.9);
-		vec3 twin_col = (core_col * twin_core * 1.45 + wash_col * twin_steam * 0.72) * twin_env;
-		col = mix(cone_col, twin_col, bore_split);
+		if (authored_gas > 0.5) {
+			// Issue 3140 (RULEBOOK 6.9a): single physical bore compressed-gas jet sampled from the RTX 5080 Mantaflow
+			// vent flipbook; twin-bore Sunward blocks place two real emitters at the physical twin bore origins.
+			vec2 ruv = vec2(0.5 + vUv.y * 0.24, mix(0.81, 0.51, s));
+			float rf = clamp(u * 7.0 + jet_seed * 0.8, 0.0, 7.0);
+			float r0 = floor(rf);
+			float r1 = min(r0 + 1.0, 7.0);
+			vec2 rv0 = (vec2(mod(r0, 4.0), floor(r0 / 4.0)) + ruv) * 0.25;
+			vec2 rv1 = (vec2(mod(r1, 4.0), floor(r1 / 4.0)) + ruv) * 0.25;
+			float rb = fract(rf);
+			vec4 ra = mix(texture(rcs_atlas, rv0), texture(rcs_atlas, rv1), rb);
+			vec4 rt = mix(texture(rcs_thick, rv0), texture(rcs_thick, rv1), rb);
+			float root_in = smoothstep(0.0, 0.07, s) * (1.0 - smoothstep(0.78, 1.0, s));
+			float kick = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.18, 0.52, u));
+			float throat_core = clamp(rt.b * 1.45 + ra.g * 0.45, 0.0, 1.2) * ra.a * (1.0 - smoothstep(0.12, 0.52, s)) * (0.45 + 0.85 * kick);
+			float steam = ra.a * (0.55 + 0.65 * rt.g) * root_in;
+			float env = 1.0 - smoothstep(0.45, 1.0, u);
+			col = (core_col * throat_core * 1.45 + wash_col * steam * 0.82) * env;
+		} else {
+			// Short directional cone jet: hot nozzle core, soft turbulent conical wash, quick fade.
+			float root_in = smoothstep(0.0, 0.08, s);
+			float tip_out = spow(1.0 - s, 1.35);
+			float turb = fbm(vec2(s * 7.0 - scene_t * 14.0 + jet_seed * 5.0, vUv.y * 4.0 + jet_seed * 3.0));
+			float core_r = x / mix(0.28, 0.08, spow(s, 0.6));
+			float core = exp(-core_r * core_r * 2.2) * spow(1.0 - clamp(s * 1.85, 0.0, 1.0), 1.5) * root_in;
+			float wash_r = x / mix(0.72, 0.96, s);
+			float wash = exp(-wash_r * wash_r * 2.6) * tip_out * root_in * (0.55 + 0.65 * turb);
+			float env = spow(1.0 - u, 1.65);
+			col = (core_col * core * 2.1 + wash_col * wash * 1.15) * env;
+		}
 	} else if (kind == 1) {
 		// Glasswrights: prismatic crystal vane shimmer, no white cold gas.
 		float diamond = exp(-abs(s - 0.22) * 5.5 - x * 6.5);

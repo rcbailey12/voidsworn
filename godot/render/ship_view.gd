@@ -108,6 +108,7 @@ static func clear_static() -> void:
 	_keep_tex = null
 	_pm = null
 	_gt = null
+	_sunward_throat_tex = null
 	_rt = null
 	_rm = null
 	_rcs_mesh = null
@@ -989,6 +990,79 @@ func _rel(n: Node3D) -> Transform3D:
 
 
 const PILOT_GLOW := 0.3  # fallback sprites at rest, like G4's pilot glow
+var nozzle_glows: Array[Sprite3D] = []
+static var _sunward_throat_tex: Texture2D = null
+
+
+static func nozzle_float(extras: Dictionary, nozzle: Node3D, key: String, fallback: float) -> float:
+	var raw: Variant = extras.get(key)
+	if raw is float or raw is int:
+		return float(raw)
+	raw = nozzle.get_meta(key, fallback)
+	return float(raw) if (raw is float or raw is int) else fallback
+
+
+# Issue 3140 (RULEBOOK 6.9a): shared RTX 5080 Cycles-baked Sunward recessed furnace-throat texture
+# (tightly cropped to tile (0, 1)'s [0.22..0.78] circular coal-bed silhouette; zero img.set_pixel sprites).
+static func sunward_throat_texture() -> Texture2D:
+	if _sunward_throat_tex != null:
+		return _sunward_throat_tex
+	var atlas := load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png") as Texture2D
+	if atlas == null:
+		return null
+	var tw := float(atlas.get_width()) * 0.25
+	var th := float(atlas.get_height()) * 0.25
+	var region := AtlasTexture.new()
+	region.atlas = atlas
+	region.region = Rect2(tw * 0.22, th + th * 0.22, tw * 0.56, th * 0.56)
+	_sunward_throat_tex = region
+	return _sunward_throat_tex
+
+
+func _build_sunward_nozzle_glows() -> void:
+	for raw_g in nozzle_glows:
+		if is_instance_valid(raw_g):
+			(raw_g as Node).queue_free()
+	nozzle_glows.clear()
+	if fac != "voidsworn" or not is_instance_valid(hull) or not is_instance_valid(hull_pivot):
+		return
+	var tex := sunward_throat_texture()
+	if tex == null or tex.get_width() <= 0:
+		return
+	var nozzles := hull.find_children("hp_eng*", "Node3D", true, false)
+	for node in nozzles:
+		var nozzle := node as Node3D
+		if nozzle == null or String(nozzle.name).begins_with("fx_"):
+			continue
+		var xf_pivot: Transform3D = hull.transform * _rel(nozzle)
+		var out_vec: Vector3 = -xf_pivot.basis.z
+		var k: float = out_vec.length()
+		var out_dir: Vector3 = out_vec / k if k > 1e-6 else Vector3(-1.0, 0.0, 0.0)
+		var extras_raw: Variant = nozzle.get_meta("extras", {})
+		var extras: Dictionary = extras_raw as Dictionary if extras_raw is Dictionary else {}
+		var radius: float = nozzle_float(extras, nozzle, "radius", 0.0) * k
+		var inner_r: float = nozzle_float(extras, nozzle, "inner_r", 0.0) * k
+		if inner_r <= 0.0:
+			inner_r = radius * 0.50
+		var recess: float = nozzle_float(extras, nozzle, "recess", -1.0) * k
+		if recess < 0.0:
+			recess = radius * 0.44
+		var diameter: float = clampf(inner_r * 1.9, L * 0.016, minf(radius * 1.48, L * 0.062) if radius > 0.0 else L * 0.036)
+		var inset: float = minf(recess * 0.40, L * 0.012) if radius > 0.0 else 0.0
+		var glow := Sprite3D.new()
+		glow.name = "fx_nozzle_throat_" + str(nozzle.name)
+		glow.texture = tex
+		glow.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		glow.shaded = false
+		glow.transparent = true
+		glow.no_depth_test = false
+		glow.render_priority = 0
+		glow.pixel_size = diameter / float(tex.get_width())
+		glow.set_meta("base_pixel_size", glow.pixel_size)
+		glow.modulate = Color(0.95, 0.36, 0.08, 0.72)
+		glow.position = xf_pivot.origin - out_dir * inset
+		hull_pivot.add_child(glow)
+		nozzle_glows.append(glow)
 
 
 func _engines() -> void:
@@ -1007,6 +1081,7 @@ func _engines() -> void:
 		s.position = Vector3(-L * 0.52, hull_lift, zoff) + foot_shift
 		hull_pivot.add_child(s)
 		engines.append(s)
+	_build_sunward_nozzle_glows()
 	set_fallback_drive(0.0)
 
 
@@ -1014,12 +1089,22 @@ func _engines() -> void:
 func set_fallback_drive(burn: float) -> void:
 	var b := clampf(burn, 0.0, 1.0)
 	var level := lerpf(PILOT_GLOW, 1.0, b)
-	# Issue 3140: parked Sunward hulls never show detached floating fallback stern dots.
+	# Issue 3140: parked Sunward hulls hide detached floating fallback stern dots and instead light the authored
+	# recessed furnace-throat glows seated inside the real hp_eng bells (used on the campaign map and fallback paths).
 	var parked_sunward := fac == "voidsworn" and b <= 0.01
+	var sunward_has_bells := fac == "voidsworn" and not nozzle_glows.is_empty()
 	for e: Sprite3D in engines:
-		e.visible = not fx_engines and not dead and not parked_sunward
+		var hide_dot := fx_engines or dead or parked_sunward or sunward_has_bells
+		e.visible = not hide_dot
 		e.pixel_size = L * 0.0014 * level
-		e.modulate.a = 0.0 if parked_sunward else level
+		e.modulate.a = 0.0 if (parked_sunward or sunward_has_bells) else level
+	for g: Sprite3D in nozzle_glows:
+		if not is_instance_valid(g):
+			continue
+		g.visible = not fx_engines and not dead
+		var base_px := float(g.get_meta("base_pixel_size", g.pixel_size))
+		g.pixel_size = base_px * lerpf(1.0, 1.24, b)
+		g.modulate = Color(0.95, 0.36, 0.08, 0.72).lerp(Color(1.0, 0.78, 0.38, 0.96), b)
 
 
 static var _gt: Texture2D = null
@@ -1211,6 +1296,9 @@ func die(as_wreck: bool) -> void:
 	ring.visible = false
 	for e in engines:
 		(e as Sprite3D).visible = false
+	for g in nozzle_glows:
+		if is_instance_valid(g):
+			(g as Sprite3D).visible = false
 	if as_wreck:
 		hull.rotation.z = 0.22
 		hull.rotation.x = 0.08
@@ -1256,7 +1344,10 @@ func revive() -> void:
 		m.transparency = 0.0
 		m.visible = true
 	for e in engines:
-		(e as Sprite3D).visible = not fx_engines
+		(e as Sprite3D).visible = not fx_engines and not (fac == "voidsworn" and not nozzle_glows.is_empty())
+	for g in nozzle_glows:
+		if is_instance_valid(g):
+			(g as Sprite3D).visible = not fx_engines
 	if marker != null:
 		marker.visible = true
 
@@ -3326,8 +3417,23 @@ static func _rcs_jet_mat(kind: int) -> ShaderMaterial:
 	mat.shader = SHADER_CACHE.for_code(SH.RCS_JET)
 	mat.render_priority = 1
 	mat.set_shader_parameter("jet_kind", float(kind))
+	# Issue 3140 (RULEBOOK 6.9a): bind RTX 5080 Mantaflow pressurized vent flipbooks for authored RCS gas bores.
+	mat.set_shader_parameter("rcs_atlas", load("res://fx/atlases/death/cruiser/vent_color.png"))
+	mat.set_shader_parameter("rcs_thick", load("res://fx/atlases/death/cruiser/vent_thickness.png"))
 	_rcs_mats[kind] = mat
 	return mat
+
+
+# Issue 3140: physical local twin-bore offset vector pair matching tools/blender/kits/voidsworn/parts.py:1769,1777
+# and tools/blender/build_sheets/kit.py:1019-1024 (two real circular bores spaced along the thruster block's long axis).
+static func sunward_rcs_bore_offsets(out_local: Vector3, hull_len: float) -> Array[Vector3]:
+	var o := out_local.normalized() if out_local.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+	var axis := Vector3(1.0, 0.0, 0.0) - o * o.x
+	if axis.length() < 0.3:
+		axis = Vector3(0.0, 0.0, 1.0) - o * o.z
+	axis = axis.normalized()
+	var half_sep := clampf(hull_len * 0.0065, 0.06, 0.22)
+	return [-axis * half_sep, axis * half_sep]
 
 
 # Issue 3140: shared RCS sizing contract for movement turns (_puff) and weapon/hit recoil (fx_ship._rcs).
@@ -3353,19 +3459,21 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 	var life := base_life * float(prof.get("life", 1.0)) * rough
 	if style == "glint":
 		life = 0.16 * float(prof.get("life", 1.0))
-	var bore_split := 0.0
+	var authored_gas := 0.0
+	var bore_count := 1
 	if fid == "voidsworn":
-		# Compact high-pressure twin-bore compressed-gas jet anchored to the physical twin-bore thruster block.
-		jet_len = minf(jet_len, maxf(hull_len * 0.13, 1.25))
-		w_root = jet_len * 0.22
-		w_tip = jet_len * 0.36
-		alpha = minf(0.76 * k + esc * 0.10, 0.92)
-		bore_split = 1.0
+		# Compact high-pressure single-bore compressed-gas jet; Sunward blocks emit two real jets at physical twin bore origins.
+		jet_len = minf(jet_len, maxf(hull_len * 0.125, 1.15))
+		w_root = jet_len * 0.14
+		w_tip = jet_len * 0.28
+		alpha = minf(0.74 * k + esc * 0.10, 0.90)
+		authored_gas = 1.0
+		bore_count = 2
 	return {"len": jet_len, "w_root": w_root, "w_tip": w_tip, "alpha": alpha, "life": life,
-		"style": style, "bore_split": bore_split, "fk": fk, "k": k}
+		"style": style, "authored_gas": authored_gas, "bore_count": bore_count, "fk": fk, "k": k}
 
 
-# Issue 2042 / 3140: shared directional RCS cone-jet builder (hot core, soft wash, quick fade; Sunward twin-bore split) tinted from faction_looks.json.
+# Issue 2042 / 3140: shared directional RCS jet builder tinted from faction_looks.json (authored Mantaflow gas for Sunward).
 static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
 	var pal: Dictionary = THRUST.palette(fac_id)
 	var core: Color = pal["core"]
@@ -3384,7 +3492,7 @@ static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: f
 	mi.set_instance_shader_parameter("jet_seed", seed_val)
 	mi.set_instance_shader_parameter("core_col", Vector3(core.r, core.g, core.b))
 	mi.set_instance_shader_parameter("wash_col", Vector3(wash.r, wash.g, wash.b))
-	mi.set_instance_shader_parameter("bore_split", 1.0 if fac_id.to_lower() == "voidsworn" else 0.0)
+	mi.set_instance_shader_parameter("authored_gas", 1.0 if fac_id.to_lower() == "voidsworn" else 0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 16.0
 	return mi
@@ -3422,21 +3530,27 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var jet_dir := (motion.basis * dir).normalized()
 	var vw: Vector3 = global_transform.basis.orthonormalized() * jet_dir
 	var seed_val := _jet_rng.randf()
-	var mi := build_rcs_jet(fac, vw, jet_len, w_root, w_tip, alpha, seed_val)
-	mi.top_level = true
-	add_child(mi)
-	mi.global_position = to_global(at)
-	# Issue 2042 / 3140: short, crisp directional fade anchored to the live nozzle (no floating string of dots).
 	var life: float = float(spec["life"])
-	var entry := {"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
-		"nozzle": nozzle, "out": dir}
-	puffs.append(entry)
+	var bore_offsets: Array[Vector3] = sunward_rcs_bore_offsets(dir, L) if fac == "voidsworn" else [Vector3.ZERO]
+	var first_world := to_global(at)
+	for bi in bore_offsets.size():
+		var bore_nozzle: Vector3 = nozzle + bore_offsets[bi]
+		var bore_world: Vector3 = to_global(motion * bore_nozzle)
+		if bi == 0:
+			first_world = bore_world
+		var mi := build_rcs_jet(fac, vw, jet_len, w_root, w_tip, alpha, fposmod(seed_val + float(bi) * 0.37, 1.0))
+		mi.top_level = true
+		add_child(mi)
+		mi.global_position = bore_world
+		# Issue 2042 / 3140: short, crisp directional fade anchored to each real physical bore origin.
+		puffs.append({"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
+			"nozzle": bore_nozzle, "out": dir})
 	# the Hullbreakers' overburn throws a little bright grit with each rough blast (sparks owned by issue 2018)
 	var n_sp := 0 if calm else int(tp.get("sparks", 0))   # Reduce motion: no thrown grit
 	if n_sp > 0:
 		var spark_px := clampf(L * lerpf(0.07, 0.1, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
 			maxf(lerpf(2.8, 4.6, mk), PUFF_MIN_ESCORT) * maxf(fk, 1.0)) / 64.0 * (0.6 + 0.4 * k) * (0.5 if path_dur <= 0.0 else 1.0)
-		_emit_thrust_grit(mi.global_position, vw, spark_px, n_sp)
+		_emit_thrust_grit(first_world, vw, spark_px, n_sp)
 
 
 # Isolated nozzle-grit seam for issue 2018 / PR #2049 shared sparks integration (no new sparks added here).
@@ -3496,11 +3610,13 @@ static func _puff_mat() -> StandardMaterial3D:
 
 func clear_rcs_puffs() -> void:
 	for puff in puffs:
-		var node := puff.n as Node3D
-		if is_instance_valid(node):
-			# These jets are top-level. Hide them now rather than waiting for the queued free.
-			node.hide()
-			node.queue_free()
+		var raw_n: Variant = puff.get("n")
+		if is_instance_valid(raw_n):
+			var node := raw_n as Node3D
+			if node != null:
+				# These jets are top-level. Hide them now rather than waiting for the queued free.
+				node.hide()
+				node.queue_free()
 	puffs.clear()
 
 
@@ -3512,17 +3628,25 @@ func _puffs_step(dt: float) -> void:
 		var life: float = maxf(float(pf.get("life", 0.3)), 1e-4)
 		var u := clampf(float(pf.t) / life, 0.0, 1.0)
 		if pf.get("rcs", false):
-			var mi := pf.n as GeometryInstance3D
-			if is_instance_valid(mi):
-				mi.set_instance_shader_parameter("age_u", u)
-				if is_inside_tree():
-					mi.global_position = to_global(motion * (pf["nozzle"] as Vector3))
-					var direction := (motion.basis * (pf["out"] as Vector3)).normalized()
-					mi.set_instance_shader_parameter("jet_dir", global_transform.basis.orthonormalized() * direction)
-			if float(pf.t) >= life:
-				if is_instance_valid(mi):
-					mi.queue_free()
+			var raw_n: Variant = pf.get("n")
+			var valid_n: bool = is_instance_valid(raw_n)
+			if float(pf.t) >= life or not valid_n:
+				if valid_n:
+					var dead_mi := raw_n as GeometryInstance3D
+					if dead_mi != null:
+						dead_mi.hide()
+						dead_mi.queue_free()
 				puffs.remove_at(i)
+				continue
+			var mi := raw_n as GeometryInstance3D
+			if mi == null:
+				puffs.remove_at(i)
+				continue
+			mi.set_instance_shader_parameter("age_u", u)
+			if is_inside_tree():
+				mi.global_position = to_global(motion * (pf["nozzle"] as Vector3))
+				var direction := (motion.basis * (pf["out"] as Vector3)).normalized()
+				mi.set_instance_shader_parameter("jet_dir", global_transform.basis.orthonormalized() * direction)
 			continue
 		var sp: Sprite3D = pf.n
 		sp.global_position += (pf.v as Vector3) * dt * (1.0 - float(pf.t) / life)

@@ -422,11 +422,16 @@ func _idle_step(fx) -> void:
 # real nozzles; fx draws the engines, so they stay hidden while fx runs the ship (API.md 2; Ryan r12: glows and trails
 # did not line up with the engines). Checked every frame because ShipView shows them again on revive.
 func _hide_placeholder_engines() -> void:
-	var es = root.get("engines")
-	if es is Array:
-		for e in es:
-			if e is Node3D and (e as Node3D).visible:
-				(e as Node3D).visible = false
+	if not is_instance_valid(root):
+		return
+	for key in ["engines", "nozzle_glows"]:
+		var es = root.get(key)
+		if es is Array:
+			for raw_e in es:
+				if is_instance_valid(raw_e):
+					var e := raw_e as Node3D
+					if e != null and e.visible:
+						e.visible = false
 
 
 func remove_collider() -> void:
@@ -473,17 +478,20 @@ func hide_live_hull() -> void:
 	_hide_meshes()
 	_hide_attachments()
 	_clear_recoil_jets()
-	var view := root as SHIP_VIEW
-	if is_instance_valid(view):
-		view.clear_rcs_puffs()
+	if is_instance_valid(root):
+		var view := root as SHIP_VIEW
+		if view != null:
+			view.clear_rcs_puffs()
 
 
 func _clear_recoil_jets() -> void:
 	for entry in _recoil_jets:
-		var node := entry.get("n") as Node3D
-		if is_instance_valid(node):
-			node.hide()
-			node.queue_free()
+		var raw_n: Variant = entry.get("n")
+		if is_instance_valid(raw_n):
+			var node := raw_n as Node3D
+			if node != null:
+				node.hide()
+				node.queue_free()
 	_recoil_jets.clear()
 
 
@@ -2188,22 +2196,27 @@ func _rcs(fx) -> void:
 
 func _emit_sunward_recoil_rcs(fx, local_p: Vector3, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> void:
 	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec("voidsworn", hull.L, strength, true, 0.0, 0.0, false, 1.0)
+	var bore_offsets: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_offsets(local_d, hull.L)
 	var seed_val: float = fx.rng.randf()
 	recoil_rcs_count += 1
 	last_recoil_rcs = {
 		"p": local_p, "d": local_d, "len": float(spec["len"]), "w_root": float(spec["w_root"]),
-		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]), "bore_split": float(spec["bore_split"]),
-		"shader": "SH.RCS_JET",
+		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
+		"bore_count": bore_offsets.size(), "bore_offsets": bore_offsets,
+		"authored_gas": float(spec["authored_gas"]), "shader": "SH.RCS_JET",
 	}
 	if dead or gone or not is_instance_valid(root):
 		return
-	var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet("voidsworn", world_d, float(spec["len"]),
-		float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), seed_val)
-	mi.name = "fx_rcs_recoil"
-	mi.top_level = true
-	root.add_child(mi)
-	mi.global_position = world_p
-	_recoil_jets.append({"n": mi, "p": local_p, "d": local_d, "t": 0.0, "life": float(spec["life"])})
+	for bi in bore_offsets.size():
+		var bore_local: Vector3 = local_p + bore_offsets[bi]
+		var bore_world: Vector3 = to_world(bore_local) if root.is_inside_tree() else world_p
+		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet("voidsworn", world_d, float(spec["len"]),
+			float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), fposmod(seed_val + float(bi) * 0.37, 1.0))
+		mi.name = "fx_rcs_recoil_%d" % bi
+		mi.top_level = true
+		root.add_child(mi)
+		mi.global_position = bore_world
+		_recoil_jets.append({"n": mi, "p": bore_local, "d": local_d, "t": 0.0, "life": float(spec["life"])})
 
 
 func _step_recoil_jets(dt: float) -> void:
@@ -2214,15 +2227,22 @@ func _step_recoil_jets(dt: float) -> void:
 		var next_t: float = float(entry["t"]) + dt
 		entry["t"] = next_t
 		var life: float = maxf(float(entry["life"]), 1e-4)
-		var mi := entry.get("n") as GeometryInstance3D
-		if dead or gone or next_t >= life or not is_instance_valid(mi) or not is_instance_valid(root):
-			if is_instance_valid(mi):
-				mi.hide()
-				mi.queue_free()
+		var raw_n: Variant = entry.get("n")
+		var valid_n: bool = is_instance_valid(raw_n)
+		if dead or gone or next_t >= life or not valid_n or not is_instance_valid(root):
+			if valid_n:
+				var dead_mi := raw_n as GeometryInstance3D
+				if dead_mi != null:
+					dead_mi.hide()
+					dead_mi.queue_free()
+			_recoil_jets.remove_at(i)
+			continue
+		var mi := raw_n as GeometryInstance3D
+		if mi == null:
 			_recoil_jets.remove_at(i)
 			continue
 		mi.set_instance_shader_parameter("age_u", clampf(next_t / life, 0.0, 1.0))
-		if is_instance_valid(root) and root.is_inside_tree():
+		if root.is_inside_tree():
 			mi.global_position = to_world(entry["p"] as Vector3)
 			mi.set_instance_shader_parameter("jet_dir", dir_world(entry["d"] as Vector3))
 

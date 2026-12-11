@@ -122,21 +122,60 @@ func _run() -> void:
 	for ship in map_ships:
 		_check(is_equal_approx(ship.engines[0].modulate.a, 0.3), "every map engine returns to pilot glow")
 
-	# Issue 3140: parked Sunward hulls suppress detached floating fallback stern dots while still lighting on burn.
-	SHIP._manifest["ships"]["V16_37"] = {"res": HULL_FIXTURE}
-	var sunward := SHIP.new()
-	root.add_child(sunward)
-	sunward.set_process(false)
-	sunward.setup({"fac": "voidsworn", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
+	# Issue 3140: parked Sunward hulls suppress detached floating fallback stern dots and show authored recessed
+	# furnace-throat glows seated inside the real hp_eng bells (including on the campaign map parked token path).
+	const SUNWARD_FIXTURE := "res://render/test/fixtures/parked_thrusters_sunward_hull.tscn"
+	var sun_root := Node3D.new()
+	var sun_mi := MeshInstance3D.new()
+	sun_mi.mesh = mesh
+	sun_root.add_child(sun_mi)
+	sun_mi.owner = sun_root
+	for bi in 2:
+		var hp := Node3D.new()
+		hp.name = "hp_eng_%d" % bi
+		hp.position = Vector3(-0.5, 0.0, -0.08 if bi == 0 else 0.08)
+		hp.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		hp.set_meta("extras", {"kind": "engine", "radius": 0.055, "shape": "circle", "recess": 0.026, "inner_r": 0.0275})
+		sun_root.add_child(hp)
+		hp.owner = sun_root
+	var sun_scene := PackedScene.new()
+	sun_scene.pack(sun_root)
+	sun_root.free()
+	sun_scene.take_over_path(SUNWARD_FIXTURE)
+	SHIP._manifest["ships"]["V16_37"] = {"res": SUNWARD_FIXTURE}
+	SHIP._manifest["ships"]["V14_23"] = {"res": SUNWARD_FIXTURE}
+	var sun_chart := MapProbe.new()
+	sun_chart.campaign.RUN["fac"] = "voidsworn"
+	root.add_child(sun_chart)
+	sun_chart.root3 = Node3D.new()
+	sun_chart.add_child(sun_chart.root3)
+	sun_chart.cam = Camera3D.new()
+	sun_chart.cam.position = Vector3(0.0, 60.0, 70.0)
+	sun_chart.root3.add_child(sun_chart.cam)
+	sun_chart.sys = SYSTEM.new()
+	sun_chart.token = sun_chart._make_token()
+	sun_chart.root3.add_child(sun_chart.token)
+	var sunward = sun_chart._token_ships[0]
 	_check(not sunward.engines.is_empty() and not sunward.engines[0].visible and is_zero_approx(sunward.engines[0].modulate.a),
-		"parked Sunward hull hides detached floating fallback stern dots")
-	sunward.set_fallback_drive(1.0)
-	_check(sunward.engines[0].visible and is_equal_approx(sunward.engines[0].modulate.a, 1.0),
-		"burning Sunward fallback drive still lights cleanly during map travel")
-	sunward.set_fallback_drive(0.0)
-	_check(not sunward.engines[0].visible and is_zero_approx(sunward.engines[0].modulate.a),
-		"Sunward fallback dots return hidden when parked again")
-	sunward.free()
+		"parked Sunward campaign-map token hides detached floating fallback stern dots")
+	_check(sunward.nozzle_glows.size() == 2 and sunward.nozzle_glows[0].visible
+		and sunward.nozzle_glows[0].texture == SHIP.sunward_throat_texture()
+		and sunward.nozzle_glows[0].modulate.r <= 1.0 and sunward.nozzle_glows[0].modulate.r > sunward.nozzle_glows[0].modulate.g,
+		"parked Sunward campaign-map token displays authored recessed furnace-throat glows inside real hp_eng bells")
+	var hp0 := sunward.hull.find_child("hp_eng_0", true, false) as Node3D
+	var hp0_xf: Transform3D = sunward.hull.transform * sunward._rel(hp0)
+	var hp0_out := (-hp0_xf.basis.z).normalized()
+	_check(hp0 != null and (sunward.nozzle_glows[0].position - hp0_xf.origin).dot(hp0_out) < -0.01,
+		"parked Sunward campaign-map throat glow sits strictly recessed behind the hp_eng bell mouth")
+	sun_chart._set_token_drive(1.0)
+	_check(sunward.nozzle_glows[0].visible and sunward.nozzle_glows[0].modulate.g > 0.70
+		and not sunward.engines[0].visible,
+		"burning Sunward campaign-map token brightens its authored nozzle glows while keeping detached dots hidden")
+	sun_chart._set_token_drive(0.0)
+	_check(sunward.nozzle_glows[0].visible and sunward.nozzle_glows[0].modulate.g < 0.45
+		and not sunward.engines[0].visible,
+		"Sunward campaign-map token returns to recessed banked coal-bed amber glow when parked again")
+	sun_chart.free()
 
 	chart.free()
 	lead.free()
