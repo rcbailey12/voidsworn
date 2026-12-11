@@ -87,7 +87,7 @@ func _check_layers(living, quality: String) -> void:
 					and not code.contains("wvn3(") and not code.contains("gas_cloud3("),
 					"%s/Storm: combat scatter lights baked dust without procedural noise" % quality)
 			else:
-				_check(code.contains("combat_scatter(") and code.contains("gas_layer_style(") and code.contains("gas_cloud3("),
+				_check(code.contains("combat_scatter(vW, field)") and code.contains("gas_layer_style(") and code.contains("gas_cloud3("),
 					"%s/Nebula: upgraded multi-layer smooth shader with combat scatter active" % quality)
 				_check(code.contains("gas_rot0(") and code.contains("gas_oct_step("),
 					"%s/Nebula: rotated multi-octave noise active (no axis-aligned square tiles)" % quality)
@@ -101,7 +101,8 @@ func _check_layers(living, quality: String) -> void:
 				_check(patch.fog_mat != null, "%s/%s: Max patch has FogVolume material" % [quality, node_name])
 				if patch.fog_mat != null:
 					var fcode: String = (patch.fog_mat as ShaderMaterial).shader.code
-					_check(not fcode.contains("%COMBAT_LIGHTS%") and fcode.contains("combat_scatter("),
+					var scatter := "combat_scatter_storm" if is_storm else "combat_scatter"
+					_check(not fcode.contains("%COMBAT_LIGHTS%") and fcode.contains("EMISSION += %s(WORLD_POSITION, field)" % scatter),
 						"%s/%s: fog shader carries combat scatter" % [quality, node_name])
 					_check(fcode.contains("if (height > 0.001 && (foot0.g > 0.001 || foot0.r > 0.002))"),
 						"%s/%s: fog shader gates 3D noise fetches on footprint" % [quality, node_name])

@@ -212,7 +212,8 @@ void fragment() {
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	vec3 opaque = (INV_VIEW_MATRIX * vec4(vp.xyz / vp.w, 1.0)).xyz;
 	// RULEBOOK 10.4 (R82b): hulls stay crisp; internal cloud filaments stay behind ships.
-	if (depth > 0.000001 && opaque.y > -20.0 && hull_wisp_cap <= 0.0) { discard; }
+	bool over_hull = depth > 0.000001 && opaque.y > -20.0;
+	if (over_hull && hull_wisp_cap <= 0.0) { discard; }
 	float s = vArc.x;
 	float y = vArc.y;
 	float travel = vInst.g;
@@ -264,7 +265,7 @@ void fragment() {
 	float alpha = clamp((sheath * 0.68 + haze * 0.32 + braids * 0.86 + forks * 0.55) * amp * gain_a, 0.0, 0.90);
 	if (alpha <= 0.002) { discard; }
 	ALBEDO = col;
-	ALPHA = alpha;
+	ALPHA = over_hull ? min(alpha, hull_wisp_cap) : alpha;
 }
 """
 
@@ -306,7 +307,8 @@ void vertex() {
 	float edge = 8.4 - max(rel.x, rel.x * 0.5 + rel.y * 0.8660254);
 	float pulse_w = 0.5 + 0.5 * sin(flow_t * (1.8 + fract(seed * 5.1) * 1.8) + seed * 31.4);
 	float pulse = 0.45 + 0.55 * pulse_w * pulse_w;
-	vAlpha = smoothstep(0.0, 2.2, edge) * pulse * mix(0.62, 0.32, calm);
+	float vertical_fade = smoothstep(-2.5, -1.5, pos.y) * (1.0 - smoothstep(11.0, 12.0, pos.y));
+	vAlpha = smoothstep(0.0, 2.2, edge) * vertical_fade * pulse * mix(0.62, 0.32, calm);
 	vSeed = seed;
 }
 void fragment() {

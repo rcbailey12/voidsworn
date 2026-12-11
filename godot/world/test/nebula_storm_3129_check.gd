@@ -268,6 +268,13 @@ func _check_shaders_and_palette() -> void:
 	_check(ION.FILAMENT.contains("LS_BOLT_CORE") and ION.FILAMENT.contains("LS_BOLT_SKIRT")
 		and ION.FILAMENT.contains("flow_tex") and ION.FILAMENT.contains("depth_tex"),
 		"S2: ION.FILAMENT uses shared line_style colors, authored flow_tex, and R82b depth guard")
+	_check(ION.FILAMENT.contains("bool over_hull = depth > 0.000001 && opaque.y > -20.0;")
+		and ION.FILAMENT.contains("if (over_hull && hull_wisp_cap <= 0.0) { discard; }")
+		and ION.FILAMENT.contains("ALPHA = over_hull ? min(alpha, hull_wisp_cap) : alpha;"),
+		"S2: opaque hulls reject filaments or cap their final alpha at hull_wisp_cap")
+	_check(ION.MOTES.contains("vertical_fade = smoothstep(-2.5, -1.5, pos.y) * (1.0 - smoothstep(11.0, 12.0, pos.y));")
+		and ION.MOTES.contains("vAlpha = smoothstep(0.0, 2.2, edge) * vertical_fade *"),
+		"S2: mote alpha fades to zero at both vertical wrap boundaries (-2.5 and 12.0)")
 
 
 func _check_landmark_and_fog_alignment() -> void:
