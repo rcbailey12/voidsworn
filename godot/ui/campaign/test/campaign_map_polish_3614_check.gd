@@ -319,13 +319,18 @@ func _check_rocks_and_scraps() -> void:
 	var scrap_mms := scrap_holder.find_children("*", "MultiMeshInstance3D", true, false)
 	var scrap_total := 0
 	var scrap_uses_strict_kit := true
+	var scrap_ember_zero := true
 	for mmn in scrap_mms:
-		var mm := (mmn as MultiMeshInstance3D).multimesh
+		var mmi := mmn as MultiMeshInstance3D
+		var mm := mmi.multimesh
 		scrap_total += mm.instance_count
 		if not strict_kit.has(mm.mesh) or mm.mesh is PrimitiveMesh:
 			scrap_uses_strict_kit = false
-	_check(scrap_total == 10 and scrap_mms.size() == mini(4, strict_kit.size()) and scrap_uses_strict_kit and not _subtree_has_primitive_or_glow(scrap_holder),
-		"wreck_scraps scatters %d strict Blender wreckage kit pieces across %d distinct kit meshes (zero PrimitiveMesh)" % [scrap_total, scrap_mms.size()])
+		var sm := mmi.material_override as ShaderMaterial
+		if sm == null or not is_zero_approx(float(sm.get_shader_parameter("ember"))):
+			scrap_ember_zero = false
+	_check(scrap_total == 10 and scrap_mms.size() == mini(4, strict_kit.size()) and scrap_uses_strict_kit and scrap_ember_zero and not _subtree_has_primitive_or_glow(scrap_holder),
+		"wreck_scraps scatters %d strict Blender wreckage kit pieces across %d distinct kit meshes (zero PrimitiveMesh, all ember==0.0)" % [scrap_total, scrap_mms.size()])
 	scrap_holder.queue_free()
 
 	var empty_scrap_holder := Node3D.new()
@@ -396,16 +401,28 @@ func _run() -> void:
 		_check(glb_exists_on_disk and not unimp_authored and unimp_specs.is_empty() and unimp_body == null
 			and test_parent.get_child_count() == 0 and PG.count == pg_before_unimp,
 			"Existing unimported GLB target skips before ShipView with 0 BoxMesh and unchanged PG.count=%d" % PG.count)
-		# Verify dead_hull shader has zero shared orange shader-noise embers and clean LF normalization.
+		# Verify dead_hull shader omits shared orange shader-noise embers and produces byte-identical LF output under CRLF source.
 		var dh_split := MapSH.dead_hull(true)
 		var dh_intact := MapSH.dead_hull(false)
-		_check(not dh_split.contains("hot_lip") and not dh_split.contains("ember_gain")
-			and not dh_split.contains("vec3(1.0, 0.36, 0.08)")
-			and not dh_split.contains("\r") and not dh_intact.contains("\r")
-			and dh_split.contains("render_mode cull_disabled;")
-			and dh_split.contains("cut_jag") and dh_split.contains("hull_inv")
-			and dh_split.contains("!FRONT_FACING") and not dh_split.contains("win_col * wmask"),
-			"dead_hull shader omits shared orange noise embers (RULEBOOK 6.9a) and applies CRLF-safe patches")
+		var sh_src := FileAccess.get_file_as_string("res://ui/campaign/map3d_shaders.gd")
+		var crlf_src := sh_src.replace("\r\n", "\n").replace("\n", "\r\n")
+		var crlf_script := GDScript.new()
+		crlf_script.source_code = crlf_src
+		var crlf_err := crlf_script.reload()
+		var crlf_intact: String = str(crlf_script.call("dead_hull", false)) if crlf_err == OK else ""
+		var crlf_split: String = str(crlf_script.call("dead_hull", true)) if crlf_err == OK else ""
+		_check(crlf_err == OK
+			and crlf_src.contains("\r\n")
+			and not crlf_intact.contains("\r") and not crlf_split.contains("\r")
+			and not dh_intact.contains("\r") and not dh_split.contains("\r")
+			and crlf_intact == dh_intact and crlf_split == dh_split
+			and not crlf_split.contains("hot_lip") and not crlf_split.contains("ember_gain")
+			and not crlf_split.contains("vec3(1.0, 0.36, 0.08)")
+			and crlf_split.contains("render_mode cull_disabled;")
+			and crlf_split.contains("d_cut") and crlf_split.contains("cut_jag")
+			and crlf_split.contains("hull_inv") and crlf_split.contains("!FRONT_FACING")
+			and not crlf_split.contains("win_col * wmask"),
+			"dead_hull shader omits orange noise embers (RULEBOOK 6.9a) and produces byte-identical LF output from CRLF source")
 		test_parent.queue_free()
 		skip_ui.queue_free()
 		await process_frame
@@ -477,6 +494,15 @@ func _run() -> void:
 		var split_ok := true
 		var authored_ok := true
 		var no_primitive_or_glow := not _subtree_has_primitive_or_glow(landmark)
+		var live_scraps_cold := true
+		var live_scrap_mmis := 0
+		for mmn in landmark.find_children("*", "MultiMeshInstance3D", true, false):
+			live_scrap_mmis += 1
+			var sm_sc := (mmn as MultiMeshInstance3D).material_override as ShaderMaterial
+			if sm_sc == null or not is_zero_approx(float(sm_sc.get_shader_parameter("ember"))):
+				live_scraps_cold = false
+		if live_scrap_mmis == 0:
+			live_scraps_cold = false
 		var shared_shader_ok := true
 		var aabb_overlaps := 0
 		var pair_3d_ok := true
@@ -589,8 +615,8 @@ func _run() -> void:
 			"%s variety ok (wrecks=%d, factions=%d, classes=%d, splits=%d)" % [tag, graves.size(), factions.size(), classes.size(), split_count])
 		_check(archetypes.has("hulk") and archetypes.has("sheared_drift") and archetypes.has("shattered_end") and split_ok and authored_ok,
 			"%s asymmetric splits, authored hull codes and divergent piece poses valid" % tag)
-		_check(no_primitive_or_glow and shared_shader_ok and chart._dead_hull_shaders.size() <= 2,
-			"%s RULEBOOK 6.9a clean across MI+MMI (zero PrimitiveMesh/GLOW) and cached shaders (%d)" % [tag, chart._dead_hull_shaders.size()])
+		_check(no_primitive_or_glow and live_scraps_cold and shared_shader_ok and chart._dead_hull_shaders.size() <= 2,
+			"%s RULEBOOK 6.9a clean across MI+MMI (zero PrimitiveMesh/GLOW, cold scraps) and cached shaders (%d)" % [tag, chart._dead_hull_shaders.size()])
 		_check(pair_3d_ok and pair_perp_ok and aabb_overlaps == 0,
 			"%s zero pairwise overlaps (3d_ok=%s, perp_ok=%s, aabb_overlaps=%d)" % [tag, str(pair_3d_ok), str(pair_perp_ok), aabb_overlaps])
 		_check(node_clear_ok and sun_clear_ok and layers_ok,

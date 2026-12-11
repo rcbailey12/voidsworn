@@ -439,8 +439,8 @@ func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.2
 			usable.append(p)
 	if usable.is_empty():
 		return
-	var mat_plate := mat("ROCK", {"tint": tint, "metal": 0.72, "ember": 0.28})
-	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": 0.78, "ember": 0.14})
+	var mat_plate := mat("ROCK", {"tint": tint, "metal": 0.72, "ember": 0.0})
+	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": 0.78, "ember": 0.0})
 	# Use distinct Blender hull plates, broken frames, truss girders and torn hull sections (never asteroid rocks).
 	var batch_count := mini(4, usable.size())
 	var buckets: Array = []

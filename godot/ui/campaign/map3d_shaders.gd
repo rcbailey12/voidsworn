@@ -744,7 +744,7 @@ void fragment() {
 	}
 	float fr = pow(max(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 0.0), 3.5);
 	EMISSION = vec3(0.85, 0.52, 0.28) * fr * 0.08 * gain;""")
-	return code
+	return code.replace("\r\n", "\n")
 
 # Issue 3114 Run 2/3: unshaded Hollow-Sun-grounded surface for the contested world landmark.
 # Patches PLANET to give a crisp sunlit crescent facing sun_pos, warm twilight terminator scatter,
