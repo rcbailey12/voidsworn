@@ -126,7 +126,7 @@ void fragment() {
 	float ridge_n = wvn3(gas_rot0(pl * 1.38 + warp_v * 1.15 + vec3(3.7, 1.2, 7.4)));
 	float ridge = pow(clamp(1.0 - abs(ridge_n * 2.0 - 1.0), 0.0, 1.0), 5.5);
 	float pocket = smoothstep(0.34, 0.72, n_sculpt) * smoothstep(0.30, 0.66, n_macro);
-	float alfven_w = 0.5 + 0.5 * sin(dot(world.xz, vec2(0.072, 0.045)) - gas_time * 1.35 + cloud.y * 6.2831);
+	float alfven_w = 0.5 + 0.5 * sin(gas_time * 1.35 - dot(world.xz, vec2(0.072, 0.045)) + cloud.y * 6.2831);
 	float alfven = 0.40 + 0.60 * alfven_w * alfven_w;
 	float current_sheet = (ridge * 0.50 + fl1.b * 0.50) * pocket * alfven;
 	float current_vein = clamp((fl1.r * 0.72 + fl2.g * 0.58) * (0.38 + 0.62 * ridge) * pocket * alfven, 0.0, 1.0);
