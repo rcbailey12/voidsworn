@@ -1074,6 +1074,7 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 	var sw_cnt := PackedInt32Array()
 	var sw_hi := PackedVector3Array()
 	var sw_lo := PackedVector3Array()
+	var used_bevel_keys := {}
 	var n_grps: int = grp_na.size()
 	for gi: int in n_grps:
 		var ins: PackedInt32Array = grp_in[gi]
@@ -1175,18 +1176,42 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 			var inv: float = 1.0 / float(cnt)
 			var avg_a: Vector3 = sum_a * inv
 			var avg_a2: Vector3 = sum_a2 * inv
-			var hi_pos: Vector3 = avg_a.lerp(avg_a2, 0.32) + sum_bhi * inv
-			var lo_pos: Vector3 = avg_a.lerp(avg_a2, 0.72) + sum_blo * inv
-			# Ensure sibling sectors at a pinch vertex never collapse onto the same welded (hi, lo).
-			for prev_pi: int in range(grp_start_pi, pi):
-				if _qk(hi_pos, SW_BEVEL_WELD) == _qk(sw_hi[prev_pi], SW_BEVEL_WELD) or _qk(lo_pos, SW_BEVEL_WELD) == _qk(sw_lo[prev_pi], SW_BEVEL_WELD):
-					var sep: Vector3 = (e_b[ei_out] - e_a[ei_out]) if ei_out >= 0 else (e_a[ei_in] - e_b[ei_in])
-					if sep.length_squared() < 1e-12:
-						sep = first_na.cross(Vector3.UP if absf(first_na.y) < 0.9 else Vector3.RIGHT)
-					sep = sep.normalized() * (SW_BEVEL_WELD * 4.0)
-					hi_pos += sep
-					lo_pos += sep
-					break
+			var base_hi: Vector3 = avg_a.lerp(avg_a2, 0.32) + sum_bhi * inv
+			var base_lo: Vector3 = avg_a.lerp(avg_a2, 0.72) + sum_blo * inv
+			var hi_pos: Vector3 = base_hi
+			var lo_pos: Vector3 = base_lo
+			var hi_key: Vector3i = _qk(hi_pos, SW_BEVEL_WELD)
+			var lo_key: Vector3i = _qk(lo_pos, SW_BEVEL_WELD)
+			# Ensure sibling sectors never collapse onto any previously accepted welded bevel slot.
+			if used_bevel_keys.has(hi_key) or used_bevel_keys.has(lo_key):
+				var sep_dir: Vector3 = (e_b[ei_out] - e_a[ei_out]) if ei_out >= 0 else (e_a[ei_in] - e_b[ei_in])
+				sep_dir -= first_na * sep_dir.dot(first_na)
+				if sep_dir.length_squared() < 1e-12:
+					sep_dir = first_na.cross(Vector3.UP if absf(first_na.y) < 0.9 else Vector3.RIGHT)
+				var t1: Vector3 = sep_dir.normalized()
+				var t2: Vector3 = first_na.cross(t1)
+				t2 = t2.normalized() if t2.length_squared() > 1e-12 else t1
+				var max_attempts: int = maxi(16, (pi - grp_start_pi) * 8 + 16)
+				for attempt: int in range(1, max_attempts + 1):
+					var ring: float = float(1 + ((attempt - 1) >> 2)) * (SW_BEVEL_WELD * 4.0)
+					var quad_i: int = (attempt - 1) & 3
+					var offset := Vector3.ZERO
+					if quad_i == 0:
+						offset = t1 * ring
+					elif quad_i == 1:
+						offset = -t1 * ring
+					elif quad_i == 2:
+						offset = t2 * ring
+					else:
+						offset = -t2 * ring
+					hi_pos = base_hi + offset
+					lo_pos = base_lo + offset
+					hi_key = _qk(hi_pos, SW_BEVEL_WELD)
+					lo_key = _qk(lo_pos, SW_BEVEL_WELD)
+					if not used_bevel_keys.has(hi_key) and not used_bevel_keys.has(lo_key):
+						break
+			used_bevel_keys[hi_key] = true
+			used_bevel_keys[lo_key] = true
 			sw_a.append(sum_a)
 			sw_a2.append(sum_a2)
 			sw_na.append(first_na)
@@ -1821,6 +1846,15 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			else:
 				edges[key] = {"k": 1, "a": Dp[ia], "b": Dp[ib], "na": NR[ia], "nb": NR[ib], "kc": DQ}
 		var ow := owner_of(Q, lents)
+		if ow < 0:
+			# A boundary kept triangle with a vertex inside cutr2 can have centroid Q just outside cutr2;
+			# for Sunward (v2 == 0), still emit its PART_SKIN backing so every inner bevel join meets skin.
+			for vi_ow: int in tri_i:
+				if near[vi_ow] == 2:
+					var ow_v: int = owner_of(P[vi_ow], lents)
+					if ow_v >= 0 and (ents[lmap[ow_v]] as Ent).v2 == 0:
+						ow = ow_v
+						break
 		if ow < 0:
 			continue
 		ow = lmap[ow]
