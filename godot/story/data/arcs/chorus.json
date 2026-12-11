@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "chorus",
   "arc": "Consume the Cores",
-  "charge": "Calyx feeds us. Five hot cores call from the dark. Hunger will eat them.",
+  "charge": "We slept cold around Calyx. The Siphoning woke us. Five cores call.",
   "prior_loss": "Our outer spores still taste an earlier brood. It failed here.",
   "prior_win": "",
   "beats": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "We wake starving. Five cores pulse near Ardent. Memory recalls our Fleshwright makers under that dead star.",
+          "We slept cold around Calyx for millennia. The Siphoning woke us starving. Memory recalls our makers under Ardent.",
           "A Chorus nursery node floats sliced open. {rival} cut it. {rival_deed}",
-          "Hunger wants to swallow the dead meat. Memory wants to taste {his} drive-burn and hunt. Choose which leads."
+          "Hunger wants the dead meat. Memory wants to taste the hot wake. Choose which leads."
         ],
         "options": [
           {
             "k": "ate",
             "l": "Consume the dead node",
             "s": "Every hull regrows 30%. Hunger grows louder.",
-            "out": "We draw the frozen meat in. Our hides thicken.",
+            "out": "Acid vats drink the frozen meat. Our hides thicken.",
             "r": {
               "healAll": 0.3
             },
@@ -31,8 +31,8 @@
           {
             "k": "smell",
             "l": "Sample the trace and leave the dead",
-            "s": "Nemesis clock goes back 1. Memory sharpens.",
-            "out": "We taste {his} hot drive trail. We slip onto {his} wake.",
+            "s": "Hunter's clock goes back 1. Memory sharpens.",
+            "out": "We taste the hot drive trail. We slip onto the wake.",
             "r": {
               "nemClock": -1
             },
@@ -48,15 +48,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Dormant Chorus spawn pulse beneath an ocean moon's clouds. {rival} seeded the cloud layer with mines. {He} waits above.",
+          "Dormant Chorus spawn pulse beneath an ocean moon's clouds. {rival} seeded the cloud layer with mines. The hunter waits above.",
           "{rival_line}",
-          "Hunger wants to dive through blasts and gorge. Memory wants to seed the spawn so fresh hulls rise.",
+          "Hunger wants to dive through blasts and gorge. Memory wants to seed fresh hulls.",
           {
-            "t": "Hunger lit our heat trail. {He} mined the thickest spawn.",
+            "t": "Our gorged hulls run hot across this sector. Mines choke the thickest spawn.",
             "if": "flag:ch_ate"
           },
           {
-            "t": "{His} pickets still burn hot from laying the grid.",
+            "t": "Our cold spores drift unseen. The mine-laying pickets still burn bright ahead.",
             "if": "flag:ch_smell"
           }
         ],
@@ -64,8 +64,8 @@
           {
             "k": "dove",
             "l": "Dive and feed",
-            "s": "Every hull regrows 30%. Nemesis clock moves on 1.",
-            "out": "We drop through the mines. We swallow steel and warm spawn alike.",
+            "s": "Every hull regrows 30%. Hunter's clock moves on 1.",
+            "out": "We drop through the mines. Acid vats digest steel and warm spawn alike.",
             "r": {
               "healAll": 0.3,
               "nemClock": 1
@@ -90,7 +90,7 @@
             "k": "hunt",
             "l": "Cut off {his} mine-laying pickets",
             "s": "Every hull burns 8%. Expose a Nemesis weakness.",
-            "out": "We burst from the cloud behind {his} pickets. We taste thin shields.",
+            "out": "We burst from the cloud behind {his} pickets. We taste weak seams.",
             "r": {
               "dmgAll": 0.08,
               "nemIntel": 1

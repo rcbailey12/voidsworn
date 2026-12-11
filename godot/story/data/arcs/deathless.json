@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "deathless",
   "arc": "The Homecoming",
-  "charge": "Recover the scattered cores and ignite Ardent's successor at the dead system's heart.",
+  "charge": "Recover the scattered Lattice cores and ignite Ardent's successor at the dead system's heart.",
   "prior_loss": "The Archive logs your prior attempt without its failure code, a rare restraint.",
   "prior_win": "",
   "beats": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your fleet cycles awake on schedule. Kovar is ours, Calyx feeds the Chorus, and four cores remain contested. The stellar frame waits dark.",
-          "An outer siphon relay was boarded and its keeper stripped for access ciphers by {rival}. {rival_deed}",
-          "Pursue now before the ciphers spread, or repair and dissect the stripped frame. Your Umbras await the order."
+          "Your fleet wakes from cold-cycle dormancy on schedule. K-1 Kovar is ours, Calyx feeds the Chorus, and four cores remain contested. The stellar frame waits dark.",
+          "An outer relay fell to {rival}, eight years past its keeper's last Archive sync. {rival_deed}",
+          "Pursue now before the stolen ciphers spread, or repair and dissect the stripped frame. Your Umbras await the order."
         ],
         "options": [
           {
             "k": "writ",
             "l": "Pursue immediately",
-            "s": "Every captain gains 20 XP. High-burn intercept moves the Nemesis clock on 1.",
-            "out": "Pursuit orders stream to every hull. Behind you, the restored keeper wakes eight years short.",
+            "s": "Every captain gains 20 XP. High-burn intercept advances the hunter's clock by 1.",
+            "out": "Pursuit orders stream to every hull. Behind you, the restored keeper wakes missing eight years of memory.",
             "r": {
               "xp": 20,
               "nemClock": 1
@@ -52,15 +52,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Stolen siphon codes resurface across sector II as {rival} broadcasts them openly, tripping Eclipse relay locks one by one.",
+          "Your stolen siphon ciphers bounce across hijacked Sector II relays, tripping the Eclipse's locks while {rival} moves through the breach.",
           "{rival_line}",
-          "Below your lane sits a sealed yard of uncrewed mote frames. Uploading duplicate living minds would crew them fast, breaking the Upload's one unbroken prohibition.",
+          "Below sits an isolated yard of empty mote frames with no unassigned minds staged locally. Duplicating living minds would crew them fast, breaking the Upload's one law.",
           {
-            "t": "Your Umbras isolated a checksum flaw buried inside the stolen codes.",
+            "t": "Your Umbras isolated a checksum flaw buried inside the leaked siphon codes.",
             "if": "flag:dd_patient"
           },
           {
-            "t": "{rival} anticipated your chase and already tagged your hull codes across {his} net.",
+            "t": "Your high-burn chase burned bright across open lanes, letting {rival} lock onto your approach early.",
             "if": "flag:dd_writ"
           }
         ],
@@ -68,7 +68,7 @@
           {
             "k": "broke",
             "l": "Break the law and upload duplicates",
-            "s": "An Eclipse mote joins your fleet. Nemesis clock moves on 1; Sector III guards refuse your hail.",
+            "s": "An Eclipse mote joins your fleet. Hunter's clock +1, and Sector III guards refuse your hail.",
             "out": "The awakened mote crew spots its own originals three hexes over and cuts open comms.",
             "r": {
               "ship": "d_scythe",
@@ -89,8 +89,8 @@
           {
             "k": "flaw",
             "l": "Trigger the checksum flaw (1 spare refit)",
-            "s": "Stolen relays slam shut: Nemesis weakness revealed and Nemesis clock back 1.",
-            "out": "Six hijacked arrays lock {his} fleet out at once, scattering {his} pickets as you leave the yard dark.",
+            "s": "Hijacked relays slam shut: hunter weakness revealed and hunter's clock back 1.",
+            "out": "Six hijacked arrays lock the lane at once, scattering {rival}'s vanguard as you leave the yard dark.",
             "r": {
               "payMod": 1,
               "nemIntel": 1,

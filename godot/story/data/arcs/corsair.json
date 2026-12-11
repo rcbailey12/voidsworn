@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "corsair",
   "arc": "Rook's Trail",
-  "charge": "R-5 Rook is pinging in the Hollow Sun wrecks. Track it down and keep it.",
+  "charge": "Ancient Lattice core R-5 Rook is pinging from the Hollow Sun wrecks. Track it down and keep it.",
   "prior_loss": "Dock gossip says the last pack chasing Rook is still frozen on the rim.",
   "prior_win": "",
   "beats": {
@@ -13,16 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Word across the Ashfall dens says core R-5 Rook is pinging from the Hollow Sun wrecks. Half the belt is spinning up drives.",
-          "Before you jump, {rival} raids your forward fuel depot. {rival_deed}",
-          "Send a booby-trapped trophy crate to answer {him} tonight, or throw a loud pre-hunt brawl and feast to sharpen every crew."
+          "Word across the Ashfall dens says R-5 Rook, an ancient Lattice core, is pinging from the Hollow Sun wrecks. Half the belt is spinning up drives.",
+          "Before you jump, {rival}, hunting this sector, raids your fuel depot. {rival_deed}",
+          "Send a rigged trophy crate to answer {rival} tonight, or throw a pre-hunt pit brawl and feast to sharpen every pack crew."
         ],
         "options": [
           {
             "k": "rigged",
             "l": "Send a rigged trophy back",
-            "s": "+40 credits from dock bets. {He} takes it personally: Nemesis clock moves on 1.",
-            "out": "The charge ships inside a stolen hull plate, and Rattlehold posts insulting odds on your survival.",
+            "s": "+40 credits from dock bets. The blast makes noise: hunter's clock moves on 1.",
+            "out": "The charge ships inside a stolen hull plate, and Rattlehold posts steep odds on your survival.",
             "r": {
               "cred": 40,
               "nemClock": 1
@@ -34,9 +34,9 @@
           },
           {
             "k": "feast",
-            "l": "Throw a pre-hunt feast",
+            "l": "Throw a pre-hunt pit feast",
             "s": "Every captain gains 15 XP.",
-            "out": "Two days of pit fights. Your howler brags over his eighth win and lets slip a Rattlehold broker's name.",
+            "out": "Two days of pit bouts. Your howler brags over his eighth win and lets slip a Rattlehold broker's name.",
             "r": {
               "xp": 15
             },
@@ -52,15 +52,15 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "A Rattlehold broker holds Rook's wake-log for top scrap. Every armed pack packed the docks while {rival} hangs outside waiting to jump the winner.",
+          "A Rattlehold broker holds Rook's wake-log for top scrap. Every armed clan crowds the docks while {rival} hangs outside waiting to jump the winner.",
           "{rival_line}",
           "Smash the docking bays to bolt dark in the chaos, or pay the broker's scrap price and skip a three-way war.",
           {
-            "t": "Your howler knows this broker and goes tight-jawed at the name.",
+            "t": "Your howler knows this broker from the pit circuits and goes tight-jawed at the name.",
             "if": "flag:cs_party"
           },
           {
-            "t": "Word of the rigged crate keeps {rival}'s escorts holding extra distance.",
+            "t": "Word of your rigged Sector I trophy crate already spread across Rattlehold, keeping rival clans nervous.",
             "if": "flag:cs_rigged"
           }
         ],
@@ -69,7 +69,7 @@
             "k": "smash",
             "l": "Smash the docks and snatch the log",
             "s": "Gain salvage from the clamps. Your next fight starts as an ambush.",
-            "out": "Rattlehold's outer bays burn for four days, and three rival packs post bounties on your hull.",
+            "out": "Rattlehold's outer bays burn for four days, and three rival clans post bounties on your hull.",
             "r": {
               "relic": 1,
               "ambush": 1
@@ -84,7 +84,7 @@
             "k": "pay",
             "l": "Pay the asking price (80 credits)",
             "s": "Paying fair turns heads: a Hullbreaker raider joins your pack.",
-            "out": "Your quartermaster dumps counted scrap on the counter, and an impressed raider captain signs onto your flank.",
+            "out": "Your scrap-master dumps counted alloy on the counter, and an impressed raider captain signs onto your flank.",
             "r": {
               "cost": 80,
               "ship": "c_raider"
@@ -94,7 +94,7 @@
           {
             "k": "howler",
             "l": "Send your howler at the broker (30 credits)",
-            "s": "Nemesis weakness revealed. Flagship captain settles an old pit debt (-15 XP).",
+            "s": "Hunter weakness revealed. Flagship captain settles an old pit debt (-15 XP).",
             "out": "Old belt rivals. The broker forces your flag captain into the pit to clear the pack's blood-debt.",
             "r": {
               "cost": 30,
@@ -110,9 +110,9 @@
           },
           {
             "k": "fear",
-            "l": "Remind the hall of {his} rigged crate",
-            "s": "No one bids against you. Word reaches {him}: Nemesis clock moves on 1.",
-            "out": "You drop one scorched rivet on the table, and every rival captain remembers an urgent hull repair.",
+            "l": "Remind the hall of the rigged crate",
+            "s": "No rival bids against you. The boast carries wide: hunter's clock moves on 1.",
+            "out": "You drop one scorched rivet on the table, and every rival warlord remembers an urgent hull repair.",
             "r": {
               "nemClock": 1
             },

@@ -118,7 +118,7 @@
   "hegemony": {
     "hail": [
       "Unregistered vessels, you are operating inside a closed Directorate security corridor. Stand down for boarding or be cleared from the grid.",
-      "Attention hostile commander. Your fleet has been added to Registry Priority List Four; compliance will reduce casualties.",
+      "Attention hostile commander. Your fleet has been added to Registry Priority List Four. Compliance will reduce casualties.",
       "This jump lane is under Meridian administration. Power down your reactors or we will disable them by force.",
       "Your transit profile lacks sector clearance. Cease forward burn immediately or face full column engagement.",
       "Meridian Command has authorized lethal containment along this vector. Power down weapons while survival remains feasible."
@@ -247,7 +247,7 @@
       "Look at all that good plate drifting behind you. My pack called first cut, so swing your guns or get out!",
       "I chased your ion wake across three sectors just to meet you at the biggest scrap-field in known space! Come on!",
       "All of us here at the dead star, nowhere left to run! Whoever walks away keeps every hull drifting in this orbit!",
-      "Starwright cores, ancient alloy, and your flagship right in the middle of it! Best payday in the Reach!"
+      "Starwright cores, ancient alloy, and your flagship right in the middle of it! Best payday in the belt!"
     ],
     "beaten": [
       "Break clamps and burn dark! Enjoy the win while it lasts, I've got your transponder code memorized now!",
@@ -320,7 +320,7 @@
     },
     "final_by": {
       "sun": "Every warlord in the Ashfall belt wants the Hollow Sun's wrecks, and you brought a whole fresh fleet to the pile!",
-      "remembers": "You dented my hull last time and let me walk away. Big mistake, {you}; come add another trophy to my bow!",
+      "remembers": "You dented my hull last time and let me walk away. Big mistake, {you}, come add another trophy to my bow!",
       "mercy": "Heard you stopped to play nursemaid for crippled ships on your way in. Soft captains make easy salvage!",
       "ruthless": "Heard you tore through three sectors without blinking. Good! Finally somebody worth ripping apart!"
     }
@@ -456,11 +456,11 @@
     "final": [
       "Our scopes can read every fracture in the Lattice from here. I will add your fleet to that record if you press on.",
       "Every surviving Glasswright family carries the guilt of what sits behind me. We came to shut the remaining cores down for good.",
-      "The Lattice broke here a thousand years ago, and we will not let another impatient species pry its power loose.",
+      "The Lattice broke here four millennia ago, and we will not let another impatient fleet pry its power loose.",
       "No more stolen stars, no more burning skies. End your approach here or shatter against our mirrors."
     ],
     "beaten": [
-      "Outer mirrors cracked; pull the formation back before we lose an irreplaceable hull. We can afford to wait.",
+      "Outer mirrors cracked. Pull the formation back before we lose an irreplaceable hull. We can afford to wait.",
       "Withdraw along the glare line. A tactical setback means little when your ships outlive empires.",
       "Disengage now before another clumsy volley mars the primary lens. We will meet on clearer terms.",
       "Enough damage for one clash. Slip out of range and re-tune the mirrors."
@@ -479,7 +479,7 @@
     "kill": [
       "True shear through the reactor bulkhead. Shift focus to the next vessel.",
       "One fewer hull threatening the cores.",
-      "Alignment held; that escort is dark drift.",
+      "Alignment held. That escort is dark drift.",
       "Glass answers steel. Re-center mirrors on the next hull.",
       "Reactor extinguished. Maintain true optical distance."
     ],
@@ -493,7 +493,7 @@
       "You fractured my primary hull {scars}, the first real combat scars this vessel has carried in three centuries.",
       "You chipped my mirrors {scars}, leaving seams that still split light at an ugly angle. Today we settle that flaw.",
       "No commander had marred this frame in three hundred years until you cut me {scars}. I have been studying your angles since.",
-      "You damaged my bow {scars}. I left the seams visible so my crews never underestimate short-lived fleets again."
+      "You damaged my bow {scars}. I left the seams visible so my crews never underestimate reckless fleets again."
     ],
     "memory": {
       "lance": "Your crude beams found our shield harmonics previously. We have re-tuned every prism matrix to disperse them.",
@@ -506,15 +506,15 @@
     },
     "personality": {
       "cunning": {
-        "hail": "Look closely at the dust reflections around you; I chose this engagement field two cycles before you jumped in.",
+        "hail": "Look closely at the dust reflections around you. I chose this engagement field two cycles before you jumped in.",
         "beaten": "Angle compromised. Bend out of range and reset the trap."
       },
       "proud": {
-        "hail": "My family line polished the primary collectors of Ardent while your ancestors were still mapping their own moons.",
+        "hail": "My family line polished Ardent's primary collectors forty centuries ago. Few fleets out here remember what those ruins cost.",
         "beaten": "Withdraw before another clumsy volley mars the hull. You won't live long enough to boast of this."
       },
       "patient": {
-        "hail": "We have watched four human administrations rise and fracture along this frontier. Waiting out one fleet takes very little effort.",
+        "hail": "We have watched whole administrations rise and fracture along these lanes. Waiting out one fleet takes very little effort.",
         "beaten": "Disengage now. Time still favors the longer-lived fleet."
       },
       "cruel": {
@@ -524,12 +524,12 @@
     },
     "deed": {
       "cunning": "{He} left the entire station untouched except for one precision optical relay removed so precisely the crew didn't notice for six days.",
-      "proud": "{He} mounted a single flawless hand-ground prism in the center of the docking bay, calibrated to a tolerance no human yard can match.",
+      "proud": "{He} mounted a single flawless hand-ground prism in the center of the docking bay, calibrated to a tolerance no outer yard can match.",
       "patient": "{He} realigned every exterior solar mirror on the depot toward the distant Hollow Sun and powered down the station's clocks.",
       "cruel": "{He} bypassed the depot's emergency generators and stayed on station until every interior lamp faded out one sector at a time."
     },
     "final_by": {
-      "sun": "Our grandmothers built the Lattice and watched it kill our sun. Neither Eclipse nor your fleet will steal another core.",
+      "sun": "Our ancestors built the Lattice forty centuries ago, and our optical archives still hold the day it killed Ardent. Neither the Eclipse nor you will steal another core.",
       "remembers": "No commander had scarred my hull in three centuries until you crossed my lane. I've been replaying that fight ever since.",
       "mercy": "You spared an old relay back in the outer sectors. Rare restraint, though it won't let you pass this rim.",
       "ruthless": "You smashed everything in your path to reach this dead star. That's exactly how Ardent died the first time."
@@ -537,17 +537,17 @@
   },
   "deathless": {
     "hail": [
-      "You're blocking the approach to a new sun after we've spent a thousand years in the dark. Clear the vector.",
-      "I have worn too many chassis and buried too many centuries to let a short-lived fleet stall the Homecoming.",
-      "Your reactors burn warm enough to register across the grid. Enjoy the heat while you can; step aside.",
-      "Ten centuries of stellar engineering stand behind our siphon grid. Nothing in your fleet is worth delaying ignition.",
+      "You're blocking the approach to a new sun after we've spent four millennia in the dark. Clear the vector.",
+      "I have worn too many chassis and buried too many centuries to let one fleet stall the Homecoming.",
+      "Your reactors burn warm enough to register across the grid. Enjoy the heat while you can, and step aside.",
+      "Forty centuries of stellar engineering stand behind our siphon grid. Nothing in your fleet is worth delaying ignition.",
       "Yield this corridor now. Empires younger than my current hull have tried to stop us, and none still transmit."
     ],
     "vs_faction": {
-      "voidsworn": "Forty frontier worlds complain of a few cold winters while we endured ten centuries of night. Clear our vector.",
+      "voidsworn": "Forty frontier worlds complain of a few cold winters while we endured forty centuries of night. Clear our vector.",
       "hegemony": "Meridian clerks filing ownership over Starwright corridors. Your paperwork will outlive your hulls by minutes.",
-      "corsair": "Scavengers prying alloy off vessels older than your entire species. Come closer and learn what endures.",
-      "chorus": "Fleshwright war-beasts still biting at our heels a thousand years after your makers died. Purge every spore!",
+      "corsair": "Scavengers prying alloy off vessels older than your oldest star-den. Come closer and learn what endures.",
+      "chorus": "Fleshwright war-beasts still biting at our heels four millennia after your makers died. Purge every spore!",
       "ithar": "Our Glasswright kin, still guarding Ardent's ashes out of guilt. Step aside or shatter along with the past!",
       "deathless": "A corrupted Archive branch blocking the Homecoming? We will overwrite your frames and restore clean alignment."
     },
@@ -560,29 +560,29 @@
     ],
     "final": [
       "Ignition checks are complete. Your fleet remains the only obstruction on the alignment plot.",
-      "Ten centuries of cold construction built the new stellar frame behind me. Every core goes in; clear the ignition corridor!",
-      "A thousand years of cold ends at this rim today. Nothing in your fleet is worth another century of night.",
-      "Every key is aligned, every core within reach. Stand aside or burn in the light we waited ten centuries to build!"
+      "Forty centuries of cold construction built the new stellar frame behind me. Every core goes in. Clear the ignition corridor!",
+      "Four millennia of cold ends at this rim today. Nothing in your fleet is worth another century of night.",
+      "Every key is aligned, every core within reach. Stand aside or burn in the light we waited forty centuries to build!"
     ],
     "beaten": [
       "This chassis is compromised. Stream the active mind-stamp back to the Archive and mark this vector.",
-      "Hull loss confirmed. A temporary interruption; the next frame is already spinning up.",
+      "Hull loss confirmed. A temporary interruption, as the next frame is already spinning up.",
       "Breaking one frame buys you days against a fleet that counts in centuries. Upload and disengage.",
-      "Core shielding failing. Transmit our updated firing telemetry before cutoff; I will return heavier."
+      "Core shielding failing. Transmit our updated firing telemetry before cutoff. I will return heavier."
     ],
     "death": [
       "Backup uplink severed... no carrier signal... finally going dark...",
       "Tell the Archive... I still remember Ardent at noon...",
-      "No fresh chassis waiting... ten centuries ending right here..."
+      "No fresh chassis waiting... forty centuries ending right here..."
     ],
     "gloat": [
       "Your ships are dark and their crews have been scanned into the Archive before cutoff. Consider that a mercy.",
-      "Engagement finished. Your hulls stay broken; ours return.",
+      "Engagement finished. Your hulls stay broken, and ours return.",
       "Short lives burn fast and cool even faster. Clear their drifting metal from our vector.",
       "Another brief interruption resolved. The Homecoming timetable resumes."
     ],
     "kill": [
-      "One more short-lived vessel gone dark for good.",
+      "One more vessel gone dark for good.",
       "Hull extinguished. Shift corona arcs to the next target.",
       "No backup waits for that crew. Move to the next escort.",
       "Reactor silenced. Advance at steady speed.",
@@ -611,7 +611,7 @@
     },
     "personality": {
       "patient": {
-        "hail": "We have waited ten centuries for Ardent's successor to ignite. Your interruption changes very little.",
+        "hail": "We have waited forty centuries for Ardent's successor to ignite. Your interruption changes very little.",
         "beaten": "A minor setback. Patience is the one virtue permanence teaches thoroughly."
       },
       "proud": {
@@ -619,7 +619,7 @@
         "beaten": "This humiliation will be tagged in every future frame I inhabit until your flagship is slag."
       },
       "cruel": {
-        "hail": "I won't waste your crews to vacuum; I'll copy every terrified mind into cold Archive storage forever.",
+        "hail": "I won't waste your crews to vacuum. I'll copy every terrified mind into cold Archive storage forever.",
         "beaten": "Pulling back toward your outer colonies. Their stars are small, so they'll drain quickly."
       },
       "methodical": {
@@ -636,8 +636,8 @@
     "final_by": {
       "sun": "Behind me hangs the stellar frame that will give Ardent back its noon. You won't keep a single core out of it.",
       "remembers": "You cost me a chassis earlier, and all it bought you was a slower path to the same dark.",
-      "mercy": "We noticed your restraint along the way. We tried restraint once before Ardent collapsed; it didn't save our star.",
-      "ruthless": "You broke everything in your path to get here, just like we did a thousand years ago. Look what it built us."
+      "mercy": "We noticed your restraint along the way. We tried restraint once before Ardent collapsed, and it didn't save our star.",
+      "ruthless": "You broke everything in your path to get here, just like we did four millennia ago. Look what it built us."
     }
   }
 }

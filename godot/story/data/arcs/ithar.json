@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "ithar",
   "arc": "The Last Lens",
-  "charge": "Recover the last primary lens before Eclipse mounts it on a stolen star.",
+  "charge": "Recover the Lattice's last primary lens before the Eclipse mounts it on a stolen star.",
   "prior_loss": "Nobody mentions the earlier voyage that never came home.",
   "prior_win": "",
   "beats": {
@@ -13,15 +13,15 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your ancestors polished Ardent's collectors before Eclipse killed the star. The Lens-keepers sent you to reclaim its last intact primary lens.",
-          "An ancient optical buoy rotates toward you, flashing warning code: {rival} passed first. {rival_deed}",
-          "Drain its thousand-year core to trace {his} route, leaving it dark forever, or study its warning angles instead."
+          "Four millennia ago, the Eclipse shattered Ardent while your ancestors kept A-4 Astra caged. Now the Lens-keepers send you for the last primary lens.",
+          "An ancient optical buoy flashes warning code: {rival} passed first. {rival_deed}",
+          "Drain its four-millennia reservoir to trace the hunter's lane, leaving it dark forever, or study its warning angles instead."
         ],
         "options": [
           {
             "k": "song",
             "l": "Draw the buoy's stored light",
-            "s": "Trace {his} lane: Nemesis clock back 1. The buoy dims forever.",
+            "s": "Trace the lane: hunter's clock back 1. The buoy dims forever.",
             "out": "Your flagship drains the buoy's last starlight while your cataloger marks it irreplaceable in violet.",
             "r": {
               "nemClock": -1
@@ -67,7 +67,7 @@
           {
             "k": "lament",
             "l": "Pulse the damping tone",
-            "s": "Every captain gains 20 XP. {He} reads your fix: Nemesis clock moves on 1.",
+            "s": "Every captain gains 20 XP. Pausing reveals your fix: hunter's clock moves on 1.",
             "out": "The fractured hulls absorb the tone and dim one by one as your cataloger logs each hull code.",
             "r": {
               "xp": 20,
@@ -78,8 +78,8 @@
           {
             "k": "dark",
             "l": "Cut emissions and burn blind",
-            "s": "Every ship takes 5% debris damage. Catch {him} mid-turn: Nemesis weakness revealed.",
-            "out": "You fly on inertial drift through blinding glass, emerging close enough to read {his} shield seams.",
+            "s": "Every ship takes 5% debris damage. Catch the hunter mid-turn: Nemesis weakness revealed.",
+            "out": "You fly on inertial drift through blinding glass, emerging close enough to read their hull weaknesses.",
             "r": {
               "dmgAll": 0.05,
               "nemIntel": 1
@@ -92,7 +92,7 @@
           {
             "k": "vent",
             "l": "Vent the stored light across the field",
-            "s": "Shards go dark with no damage: Nemesis clock back 1. The stored light is spent.",
+            "s": "Shards go dark with no damage: hunter's clock back 1. The stored light is spent.",
             "out": "The glare dies in half a second, and your cataloger strikes a neat line through the entry.",
             "r": {
               "nemClock": -1

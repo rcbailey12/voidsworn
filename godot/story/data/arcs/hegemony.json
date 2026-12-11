@@ -2,7 +2,7 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "hegemony",
   "arc": "Registry Order 41",
-  "charge": "Secure the Hollow Sun perimeter and catalog all surviving cores. Attrition: acceptable.",
+  "charge": "Secure the Hollow Sun perimeter and catalog every surviving Lattice core. Attrition: acceptable.",
   "prior_loss": "Order 41 belonged to another commander. Their serial is already closed.",
   "prior_win": "",
   "beats": {
@@ -13,15 +13,15 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Registry Order 41 arrives with an appendix setting acceptable casualty limits. Listening Post M-14 is six hours overdue.",
-          "{rival} reached the fourteen-crew station first. {rival_deed}",
-          "Meridian labels a detour suboptimal and orders you straight ahead. Your intel officer drops her link for ten seconds: recover M-14's black box off-book?"
+          "Registry Order 41 sets acceptable casualty limits as Meridian pushes past core V-2 Vyre toward the Hollow Sun. Listening Post M-14 is six hours overdue.",
+          "{rival}, hunting this sector, reached the fourteen-crew station first. {rival_deed}",
+          "The Registry labels a detour suboptimal and orders you straight ahead. Your intel officer drops her cortical link for ten seconds: recover M-14's black box off-book?"
         ],
         "options": [
           {
             "k": "offbook",
             "l": "Recover the black box off-book",
-            "s": "Gain a random refit from M-14's locker. The detour trips relays: Nemesis clock moves on 1.",
+            "s": "Gain a random refit from M-14's locker. The detour trips relays and moves the hunter's clock +1.",
             "out": "The black box arrives in a galley crate, taped beside fourteen handwritten names.",
             "r": {
               "mod": 1,
@@ -51,13 +51,13 @@
         "text": [
           "Eleven Directorate freighters and one battered picket are pinned against a gravity shoal. {rival} seals the only jump exit, waiting.",
           "{rival_line}",
-          "Meridian writes off the convoy; stay on schedule. Then an unlinked hail arrives from the picket's nineteen-year-old lieutenant holding the line.",
+          "Meridian writes off the convoy and orders you to stay on schedule. Then an unlinked hail arrives from the picket's junior lieutenant holding the line.",
           {
-            "t": "M-14's logs hold {his} patrol timing, and {he} knows the box is missing.",
+            "t": "M-14's black box logged relay blind spots along this shoal, giving your helms a dark path past {rival}.",
             "if": "flag:hg_offbook"
           },
           {
-            "t": "{rival} bounces your compliance bonus receipt straight onto your bridge display.",
+            "t": "Meridian's compliance bonus sits logged on your ledger, buying one priority tow if you file it now.",
             "if": "flag:hg_orders"
           }
         ],
@@ -65,7 +65,7 @@
           {
             "k": "broke",
             "l": "Overrule the Registry and break them out",
-            "s": "A Directorate picket with a veteran lieutenant joins your fleet. Nemesis clock moves on 1.",
+            "s": "A Directorate picket with a veteran lieutenant joins your fleet. Hunter's clock moves on 1.",
             "out": "All eleven freighters slip clear behind your guns while the Registry logs your breach in silence.",
             "r": {
               "ship": "h_picket",
@@ -81,7 +81,7 @@
           {
             "k": "left",
             "l": "Stay on schedule",
-            "s": "+80 credits efficiency bonus. Nemesis clock moves on 1.",
+            "s": "+80 credits efficiency bonus. Hunter's clock moves on 1.",
             "out": "The picket's transponder cuts out at 0340. Your flag captain signs the log without looking up.",
             "r": {
               "cred": 80,
@@ -94,9 +94,9 @@
           },
           {
             "k": "gap",
-            "l": "Slip through {his} patrol gap",
+            "l": "Slip through the relay blind spot",
             "s": "Veteran picket joins, no clock gain. Every ship takes 10% hull damage cutting the rocks.",
-            "out": "You thread the ridge past manual limits. The young lieutenant calls it the cleanest flying she has seen.",
+            "out": "You thread the ridge past manual limits. The junior lieutenant calls it the cleanest flying she has seen.",
             "r": {
               "ship": "h_picket",
               "vet": 1,
