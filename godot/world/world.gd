@@ -580,6 +580,7 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
+	_sky_seed = int(setting["seed"])
 	_baker = BAKER.service(get_tree())
 	var stage := sky_stage(run.get("sector", opts.get("sky_stage", 1)))
 	var fov := float(opts.get("fov", 36.0))
