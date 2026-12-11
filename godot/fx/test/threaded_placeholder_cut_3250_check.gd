@@ -4,16 +4,20 @@ extends SceneTree
 ## is missing and ships fall back to placeholder blocks.
 ##
 ## Verifies:
-## 1. Cold concurrent multi-worker DEATH._cut waves across all five placeholder
-##    hulls (before any serial warmup) survive with zero crashes or errors.
-## 2. Repeated board-debris worker cuts through DEBRIS.cut (the world_living
+## 1. _section_faces discards invalid triangles as whole triples without
+##    shifting subsequent triangle boundaries.
+## 2. Cold concurrent multi-worker DEATH._cut waves across all five placeholder
+##    hulls with >= 2 genuinely parked barrier workers (before any serial
+##    warmup) survive with zero crashes or errors.
+## 3. Repeated board-debris worker cuts through DEBRIS.cut (the world_living
 ##    _cut_chunks -> hull_debris.gd -> DEATH._cut -> _run_cut_batch ->
 ##    _seal_loops -> _cap_outline -> _section_kit -> _section_recess ->
-##    SectionFit.point path) execute both edge and seal helper batches per hull.
-## 3. Every hull produces recessed cap backing geometry (confirming
+##    SectionFit.point path) execute real cut work on helper lanes (not merely
+##    joined idle task IDs).
+## 4. Every hull produces recessed cap backing geometry (confirming
 ##    _section_recess and SectionFit.point ran), finite vertex/normal/UV data,
-##    zero leftover _seal scratch state, zero leaked cut lanes, and exact
-##    parity with serial cuts.
+##    zero leftover _seal scratch state, zero leaked cut lanes, exact parity
+##    with serial cuts, and zero Godot errors through full teardown.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -66,7 +70,7 @@ func _pool_threads() -> int:
 	var cores := OS.get_processor_count()
 	var cap := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
 	var pool := cores if cap <= 0 else cap
-	return clampi(pool, 1, HULLS.size())
+	return mini(pool, HULLS.size())
 
 
 func _await_parked(ready_sem: Semaphore, go_sem: Semaphore, n: int, label: String) -> bool:
@@ -78,8 +82,33 @@ func _await_parked(ready_sem: Semaphore, go_sem: Semaphore, n: int, label: Strin
 		else:
 			OS.delay_msec(1)
 	go_sem.post(n)
-	_check(parked == n, "%s barrier: %d of %d workers parked within 20 s" % [label, parked, n])
-	return parked == n
+	_check(parked >= 2 and parked == n, "%s barrier: %d of %d workers parked within 20 s (need >= 2)" % [label, parked, n])
+	return parked >= 2 and parked == n
+
+
+func _test_section_faces_whole_triangle() -> void:
+	var verts := PackedVector3Array([
+		Vector3(0.0, 0.0, 0.0),
+		Vector3(1.0, 0.0, 0.0),
+		Vector3(0.0, 1.0, 0.0),
+		Vector3(2.0, 0.0, 0.0),
+		Vector3(3.0, 0.0, 0.0),
+		Vector3(2.0, 1.0, 0.0),
+	])
+	# Tri 0 valid, tri 1 has out-of-range index 99, tri 2 has negative index -1,
+	# tri 3 valid, plus a trailing incomplete pair (0, 1).
+	var idx := PackedInt32Array([0, 1, 2, 0, 99, 2, -1, 4, 5, 3, 4, 5, 0, 1])
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_INDEX] = idx
+	var faces := PackedVector3Array()
+	DEATH._section_faces({"arrays": arr}, faces, null)
+	_check(faces.size() == 6, "_section_faces drops whole invalid triangles and incomplete tail (got %d verts, expected 6)" % faces.size())
+	if faces.size() == 6:
+		var tri0_ok := faces[0] == verts[0] and faces[1] == verts[1] and faces[2] == verts[2]
+		var tri1_ok := faces[3] == verts[3] and faces[4] == verts[4] and faces[5] == verts[5]
+		_check(tri0_ok and tri1_ok, "_section_faces keeps subsequent triangle boundaries aligned after dropping bad triangle")
 
 
 func _sources() -> Array:
@@ -103,9 +132,12 @@ func _sources() -> Array:
 func _debris_job_for(source: Dictionary) -> Dictionary:
 	var box := AABB()
 	var first := true
-	for sd: Dictionary in (source["surfs"] as Array):
+	var surfs: Array = source["surfs"]
+	for sd: Dictionary in surfs:
 		var xf: Transform3D = sd["xf"]
-		var verts: PackedVector3Array = xf * ((sd["arrays"] as Array)[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+		var s_arr: Array = sd["arrays"]
+		var raw_verts: PackedVector3Array = s_arr[Mesh.ARRAY_VERTEX]
+		var verts: PackedVector3Array = xf * raw_verts
 		for p in verts:
 			if first:
 				box = AABB(p, Vector3.ZERO)
@@ -115,7 +147,7 @@ func _debris_job_for(source: Dictionary) -> Dictionary:
 	var seeds := PackedVector3Array()
 	for j in 4:
 		seeds.append(box.position + box.size * Vector3((float(j) + 0.5) / 4.0, 0.5, 0.5))
-	return {"surfs": source["surfs"], "seeds": seeds}
+	return {"surfs": surfs, "seeds": seeds}
 
 
 func _cut_direct(source: Dictionary, abort: DEATH.CutAbort) -> Array:
@@ -149,6 +181,11 @@ func _drain_helpers() -> int:
 	return count
 
 
+func _merge_work(dst: Dictionary, src: Dictionary) -> void:
+	for k: String in src:
+		dst[k] = int(dst.get(k, 0)) + int(src[k])
+
+
 func _has_recess(pieces: Array) -> bool:
 	for pc: Dictionary in pieces:
 		if not pc.has("cap"):
@@ -170,7 +207,8 @@ func _geometry_valid(pieces: Array) -> bool:
 		if pc.has("_seal"):
 			return false
 		total_cap_loops += int(pc.get("cap_loops", 0))
-		for sd: Dictionary in (pc["surfs"] as Array):
+		var pc_surfs: Array = pc["surfs"]
+		for sd: Dictionary in pc_surfs:
 			var arr: Array = sd["arrays"]
 			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -194,8 +232,15 @@ func _geometry_valid(pieces: Array) -> bool:
 
 
 func _finish() -> void:
-	OS.remove_logger(sink)
+	DEATH.cut_serial = false
+	var stray_helpers: Variant = DEATH.take_cut_helper_ids()
+	if stray_helpers is Array:
+		for tid in (stray_helpers as Array):
+			WorkerThreadPool.wait_for_task_completion(int(tid))
+	DEATH.take_cut_helper_work()
 	VIEW.clear_static()
+	# Remove logger only after all teardown/cleanup completes so teardown errors fail the check.
+	OS.remove_logger(sink)
 	sink.lock.lock()
 	var errs := sink.errors.duplicate()
 	sink.lock.unlock()
@@ -210,6 +255,11 @@ func _finish() -> void:
 
 func _run() -> void:
 	var t0 := Time.get_ticks_msec()
+	_test_section_faces_whole_triangle()
+	if failures > 0:
+		_finish()
+		return
+
 	var sources := _sources()
 	_check(sources.size() == HULLS.size(), "built placeholder sources for all %d hulls (got %d)" % [HULLS.size(), sources.size()])
 	if sources.size() != HULLS.size():
@@ -218,9 +268,17 @@ func _run() -> void:
 
 	var lane_budget := DEATH.cut_lanes(4)
 	var n_barrier := _pool_threads()
+	_check(n_barrier >= 2, "worker pool requires >= 2 concurrent threads for barrier contention (got %d)" % n_barrier)
+	if n_barrier < 2:
+		_finish()
+		return
+
 	var serial: Array = []
 	var total_concurrent_helpers := 0
 	var total_debris_helpers := 0
+	var concurrent_work := {}
+	var debris_work := {}
+	DEATH.take_cut_helper_work()
 	DEATH.cut_serial = false
 
 	# Phase 1: concurrent multi-hull barrier waves (wave 0 runs strictly cold before any serial reference).
@@ -234,7 +292,8 @@ func _run() -> void:
 		var tids: Array[int] = []
 		for i in HULLS.size():
 			var box: Dictionary = boxes[i]
-			var src_dict: Dictionary = (sources[i] as Array)[0]
+			var hull_list: Array = sources[i]
+			var src_dict: Dictionary = hull_list[0]
 			var parked_worker := i < n_barrier
 			tids.append(WorkerThreadPool.add_task(func() -> void:
 				if parked_worker:
@@ -248,6 +307,7 @@ func _run() -> void:
 				await process_frame
 			WorkerThreadPool.wait_for_task_completion(tid)
 		total_concurrent_helpers += await _drain_helpers()
+		_merge_work(concurrent_work, DEATH.take_cut_helper_work())
 		if not parked:
 			_finish()
 			return
@@ -274,9 +334,10 @@ func _run() -> void:
 		WorkerThreadPool.wait_for_task_completion(task)
 		var helper_count := await _drain_helpers()
 		total_debris_helpers += helper_count
+		_merge_work(debris_work, DEATH.take_cut_helper_work())
 		_check(DEATH._lanes_in_use == 0, "debris round %d returned all reserved lanes (%d)" % [attempt + 1, DEATH._lanes_in_use])
 		if lane_budget > 0:
-			# Each hull must submit both edge and seal helper batches when helper lanes exist.
+			# Each hull submits both edge and seal helper batches when helper lanes exist.
 			_check(helper_count >= 2 * HULLS.size(),
 				"debris round %d submitted %d helper batches (expected >= %d)" % [attempt + 1, helper_count, 2 * HULLS.size()])
 		var cuts: Array = result["cuts"]
@@ -289,11 +350,20 @@ func _run() -> void:
 				_finish()
 				return
 
+	var conc_edges := int(concurrent_work.get("death cut edges", 0))
+	var conc_seals := int(concurrent_work.get("death cut seals", 0))
+	var deb_edges := int(debris_work.get("death cut edges", 0))
+	var deb_seals := int(debris_work.get("death cut seals", 0))
 	if lane_budget > 0:
 		_check(total_concurrent_helpers > 0, "concurrent waves spawned helper lanes (got %d)" % total_concurrent_helpers)
+		_check(conc_edges + conc_seals > 0,
+			"concurrent waves executed real helper cut work (edges=%d, seals=%d)" % [conc_edges, conc_seals])
+		_check(deb_edges > 0 and deb_seals > 0,
+			"debris rounds executed real helper cut work in both edge and seal batches (edges=%d, seals=%d)" % [deb_edges, deb_seals])
 
 	var elapsed_s := float(Time.get_ticks_msec() - t0) / 1000.0
 	if failures == 0:
-		print("threaded placeholder cut: PASS (%d concurrent waves + %d debris rounds, %d hulls each, helpers=%d+%d, %.2f s, all recessed seal geometry matches serial)"
-			% [CONCURRENT_WAVES, DEBRIS_ROUNDS, HULLS.size(), total_concurrent_helpers, total_debris_helpers, elapsed_s])
+		print("threaded placeholder cut: PASS (%d concurrent waves [barrier=%d] + %d debris rounds, %d hulls each, helpers=%d+%d, work=e%d/s%d+e%d/s%d, %.2f s, all recessed seal geometry matches serial)"
+			% [CONCURRENT_WAVES, n_barrier, DEBRIS_ROUNDS, HULLS.size(), total_concurrent_helpers, total_debris_helpers,
+				conc_edges, conc_seals, deb_edges, deb_seals, elapsed_s])
 	_finish()
