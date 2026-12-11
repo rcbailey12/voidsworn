@@ -159,26 +159,35 @@ func _repairs_and_joins(c: Campaign, ui: UI) -> void:
 
 
 func _battle_tips(c: Campaign) -> void:
-	_new_run(c, "deathless")
-	c.RUN["admiral"] = "anuket"
+	c.rng.rnd_seed(1144)
+	c.META = c.defaultMeta()
+	c.META["admirals"]["anuket"] = true
+	c.newRun("anuket", "deathless")
 	c.RUN["heat"] = ["h_cmd"]
 	c.RUN["fleet"].append(c.newShip("harrow"))
 	var api := API.new(); api.load_rules()
 	api.new_battle(c.RUN, {"kind": "battle", "fac": "hegemony", "seed": 1147, "enemies": [{"tpl": "h_picket"}]})
-	var torps: Array = []
+	var alive: Array = api.R.alive("player")
+	var harrows: Array = alive.filter(func(u): return str(u.get("tpl", "")) == "harrow")
+	var jackals: Array = alive.filter(func(u): return str(u.get("tpl", "")) == "d_jackal")
+	var scythes: Array = alive.filter(func(u): return str(u.get("tpl", "")) == "d_scythe")
 	var captured_torps: Array = []
-	var native_torps: Array = []
-	for u in api.R.alive("player"):
+	var jackal_torps: Array = []
+	var other_torps: Array = []
+	for u in alive:
+		var tpl := str(u.get("tpl", ""))
 		for w in u["weapons"]:
 			if w["k"] == "torp":
-				torps.append(w)
-				if u["tpl"] == "harrow": captured_torps.append(w)
-				else: native_torps.append(w)
+				if tpl == "harrow": captured_torps.append(w)
+				elif tpl == "d_jackal": jackal_torps.append(w)
+				else: other_torps.append(w)
 	# Issue 1988: native Eclipse destroyers (d_jackal) carry Shade torpedoes alongside captured torpedo hulls, while d_scythe frigates do not.
-	_check(not captured_torps.is_empty() and not native_torps.is_empty()
-		and api.R.alive("player").filter(func(u): return u["tpl"] == "d_scythe").all(
-			func(u): return u["weapons"].all(func(w): return w["k"] != "torp")),
-		"Ostrel's fleet carries torpedoes on both the captured Harrow and native Eclipse destroyers (not Scythe frigates)")
+	_check(harrows.size() > 0 and jackals.size() > 0 and scythes.size() > 0
+		and not captured_torps.is_empty() and harrows.all(func(u): return u["weapons"].any(func(w): return w["k"] == "torp"))
+		and not jackal_torps.is_empty() and jackals.all(func(u): return u["weapons"].any(func(w): return w["k"] == "torp"))
+		and scythes.all(func(u): return u["weapons"].all(func(w): return w["k"] != "torp"))
+		and other_torps.is_empty(),
+		"Ostrel's fleet carries torpedoes on both the captured Harrow and native Eclipse d_jackal destroyers (not d_scythe frigates)")
 	_check(api.command_info()["next"] == "", "Slow orders correctly predicts no power increase from Round 1 to Round 2")
 	c.RUN["heat"] = []
 	var data := api.command_info()
@@ -191,8 +200,12 @@ func _battle_tips(c: Campaign) -> void:
 		"the Command hover shows the present effect and the next round's stronger effect before use")
 	_check(h.ledger.hits.any(func(x): return x["act"] == "command" and "Rider: Ships that land a rear-arc hit this round gain +10% critical chance." in x["tip"]),
 		"issue 1651: the Command hover carries Anuket's rider line")
-	for w in torps: w["fired"] = true; w["cdLeft"] = 2
-	_check(api.command() and torps.all(func(w): return not w["fired"] and w["cdLeft"] == 0), "Ostrel reloads both captured and native Eclipse torpedoes")
+	for w in captured_torps: w["fired"] = true; w["cdLeft"] = 2
+	for w in jackal_torps: w["fired"] = true; w["cdLeft"] = 2
+	_check(api.command()
+		and captured_torps.all(func(w): return not w["fired"] and w["cdLeft"] == 0)
+		and jackal_torps.all(func(w): return not w["fired"] and w["cdLeft"] == 0),
+		"Ostrel reloads both captured Harrow and native Eclipse d_jackal torpedoes")
 	_check("Glasswright ships alone" in h.ledger.keyword_tip("Fired"), "Fired tooltip names the only movement exception")
 	h.free()
 	var b := Battle.new(); b.TBL = api.R.TB

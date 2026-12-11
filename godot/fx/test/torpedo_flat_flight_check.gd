@@ -42,6 +42,8 @@ func _check_mode(mode: String) -> void:
 		["torp", Vector3(0.3, 0.9, 0.2).normalized(), "tilted deck tube", "voidsworn", true],
 		["torp", Vector3(1, 0, 0), "bow tube", "voidsworn", true],
 		["torp", Vector3(0, 0, 1), "side tube", "voidsworn", true],
+		["torp", Vector3(1, 0, 0), "hullbreaker bow tube", "corsair", true],
+		["torp", Vector3(1, 0, 0), "glasswright bow tube", "ithar", true],
 		["torp", Vector3(1, 0, 0), "directorate bow tube", "hegemony", false],
 		["torp", Vector3(1, 0, 0), "chorus bow tube", "chorus", false],
 		["torp", Vector3(1, 0, 0), "eclipse bow tube", "deathless", false],
