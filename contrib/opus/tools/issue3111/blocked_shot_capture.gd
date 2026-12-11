@@ -2,8 +2,8 @@ extends SceneTree
 # Issue 3111 run 2: Ryan's station-blocked shot (Dec 6 playtest shots 5 and 6) as two in-game stills. It loads test
 # scenario s983_station_plain (the R314 station map: the big station blocks every hex within 2 of its centre), puts
 # the player fleet on one side of the station and an enemy tucked against its far edge, selects a player ship whose
-# line to that enemy crosses the station, and hovers the enemy so the whole station body is outlined (faint alpha),
-# the on-line station hexes are bright opaque, and the hover tip names the blocker. Saves 01_game_cam.png (the battle's
+# line to that enemy crosses the station, and hovers the enemy so the whole station body is outlined (subtle alpha),
+# the on-line station hexes are stronger deeper burnt-orange alpha rims, and the hover tip names the blocker. Saves 01_game_cam.png (the battle's
 # own camera, framed between the two ships) and 02_cam26.png (look_bench's camera 26 on the same midpoint), plus
 # blocked_shot.txt with the blocker facts, inspected blocker_highlights mesh/material counts, and PASS or FAIL.
 # Run on the PC with installed hulls (a window, not headless), from the repo root:
@@ -159,11 +159,17 @@ static func valid_provenance_sidecar(sidecar_path: String, png_path: String) -> 
 	return true
 
 
-# Artoo on PR 3161: inspect the actual blocker_highlights scene nodes, meshes, and materials instead of trusting API counts alone.
+# Artoo on PR 3161; Ryan Dec 11 polish: inspect the actual blocker_highlights scene nodes, meshes, and materials
+# instead of trusting API counts alone (softened burnt-orange alpha/width hierarchy, zero depth writes, priority order).
 static func inspect_blocker_highlights(root_node: Node3D) -> Dictionary:
-	var stats := {"total": 0, "opaque_line": 0, "faint_area": 0, "other": 0, "bad_segments": 0}
+	var stats := {
+		"total": 0, "on_line": 0, "faint_area": 0, "other": 0, "bad_segments": 0,
+		"line_alpha": -1.0, "area_alpha": -1.0, "line_width": -1.0, "area_width": -1.0,
+		"line_priority": -999, "area_priority": 999, "hue_ok": true,
+	}
 	if not is_instance_valid(root_node):
 		return stats
+	var base_rgb := Vector3(-1.0, -1.0, -1.0)
 	for child in root_node.get_children():
 		stats["total"] += 1
 		var segs := child.get_children()
@@ -173,22 +179,43 @@ static func inspect_blocker_highlights(root_node: Node3D) -> Dictionary:
 			continue
 		var line_ok := true
 		var faint_ok := true
+		var seg_alpha := -1.0
+		var seg_width := -1.0
+		var seg_prio := 0
 		for seg in segs:
 			if not (seg is MeshInstance3D):
 				line_ok = false; faint_ok = false; stats["bad_segments"] += 1; continue
 			var mi := seg as MeshInstance3D
 			var box := mi.mesh as BoxMesh
 			var mat := mi.material_override as StandardMaterial3D
-			if box == null or mat == null or not mat.emission_enabled or mat.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED:
+			if box == null or mat == null or not mat.emission_enabled or mat.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED or mat.no_depth_test:
 				line_ok = false; faint_ok = false; stats["bad_segments"] += 1; continue
-			var is_line := mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and mat.albedo_color.a >= 0.999 and absf(box.size.x - 0.9) < 0.01
-			var is_faint := mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and mat.albedo_color.a > 0.0 and mat.albedo_color.a < 0.999 and absf(box.size.x - 0.5) < 0.01
+			var c: Color = mat.albedo_color
+			var rgb := Vector3(c.r, c.g, c.b)
+			if base_rgb.x < 0.0:
+				base_rgb = rgb
+			elif not base_rgb.is_equal_approx(rgb):
+				stats["hue_ok"] = false
+			if not (c.r <= 0.85 and c.r >= 0.55 and c.r > c.g and c.g > c.b and c.b >= 0.0):
+				stats["hue_ok"] = false
+			var alpha_clean := mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and mat.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_DISABLED
+			var is_line := alpha_clean and c.a >= 0.65 and c.a <= 0.85 and absf(box.size.x - 0.56) < 0.02 and mat.render_priority >= 1
+			var is_faint := alpha_clean and c.a >= 0.18 and c.a <= 0.35 and absf(box.size.x - 0.34) < 0.02 and mat.render_priority == 0
 			if not is_line: line_ok = false
 			if not is_faint: faint_ok = false
+			seg_alpha = c.a
+			seg_width = box.size.x
+			seg_prio = mat.render_priority
 		if line_ok:
-			stats["opaque_line"] += 1
+			stats["on_line"] += 1
+			stats["line_alpha"] = seg_alpha
+			stats["line_width"] = seg_width
+			stats["line_priority"] = seg_prio if stats["line_priority"] == -999 else mini(stats["line_priority"], seg_prio)
 		elif faint_ok:
 			stats["faint_area"] += 1
+			stats["area_alpha"] = seg_alpha
+			stats["area_width"] = seg_width
+			stats["area_priority"] = seg_prio if stats["area_priority"] == 999 else maxi(stats["area_priority"], seg_prio)
 		else:
 			stats["other"] += 1
 	return stats
@@ -272,14 +299,17 @@ func _run() -> void:
 	var text: String = b._blocker_text(t)
 	var tip: String = b._tip()
 	var hl := inspect_blocker_highlights(b.board.blocker_highlights)
-	lines.append("shooter %s (%s) at %s (%s); %d station hexes on the line, %d outlined (nodes: total=%d opaque_line=%d faint_area=%d other=%d bad_segs=%d)" % [
+	lines.append("shooter %s (%s) at %s (%s); %d station hexes on the line, %d outlined (nodes: total=%d on_line=%d faint_area=%d other=%d bad_segs=%d line_a=%.2f area_a=%.2f line_w=%.2f area_w=%.2f)" % [
 		b._name(b.sel), b.sel, b._name(tid), tid, lb2.size(), area.size(),
-		hl["total"], hl["opaque_line"], hl["faint_area"], hl["other"], hl["bad_segments"]])
+		hl["total"], hl["on_line"], hl["faint_area"], hl["other"], hl["bad_segments"],
+		hl["line_alpha"], hl["area_alpha"], hl["line_width"], hl["area_width"]])
 	lines.append("blocker text: " + text)
 	_note(lb2.size() == 4 and area.size() == 19, "API reports 4 on-line station hexes and 19 station-body hexes (%d on-line, %d area)" % [lb2.size(), area.size()])
-	_note(hl["total"] == 19 and hl["opaque_line"] == 4 and hl["faint_area"] == 15 and hl["other"] == 0 and hl["bad_segments"] == 0,
-		"blocker_highlights renders 4 opaque bright on-line rims and 15 faint alpha area rims (total=%d opaque=%d faint=%d other=%d bad_segs=%d)" % [
-			hl["total"], hl["opaque_line"], hl["faint_area"], hl["other"], hl["bad_segments"]])
+	_note(hl["total"] == 19 and hl["on_line"] == 4 and hl["faint_area"] == 15 and hl["other"] == 0 and hl["bad_segments"] == 0 and hl["line_alpha"] > hl["area_alpha"] and hl["line_width"] > hl["area_width"] and hl["line_priority"] > hl["area_priority"] and hl["hue_ok"],
+		"blocker_highlights renders 4 softened burnt-orange on-line rims and 15 subtle area rims (total=%d on_line=%d faint=%d other=%d bad_segs=%d line_a=%.2f area_a=%.2f line_w=%.2f area_w=%.2f prio=%d>%d hue_ok=%s)" % [
+			hl["total"], hl["on_line"], hl["faint_area"], hl["other"], hl["bad_segments"],
+			hl["line_alpha"], hl["area_alpha"], hl["line_width"], hl["area_width"],
+			hl["line_priority"], hl["area_priority"], str(hl["hue_ok"])])
 	_note(text.begins_with("Blocked by the marked station.") and text.contains("whole outlined area"), "the blocker text names one station and its whole area")
 	_note(tip.contains("station"), "the hover tip names the station")
 	await _save("01_game_cam.png")
