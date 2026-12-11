@@ -1199,15 +1199,28 @@ func _sunward_polish_2966() -> void:
 	var looked_ext := RENDER_LOOK.hull(ext_mat, "voidsworn", true) as BaseMaterial3D
 	_check(looked_ext != null and looked_ext.albedo_color.srgb_to_linear().r > 0.65,
 		"Sunward exterior authored hull keeps its Run 3B V2 read response unchanged")
-	_check(SH.INTERIOR.contains("WRECK_SHADOW_FILL = 0.075")
+	_check(SH.INTERIOR.contains("WRECK_SHADOW_FILL = 0.22")
 		and SH.INTERIOR.contains("tear_char =")
+		and SH.INTERIOR.contains("warm_bounce =")
+		and SH.INTERIOR.contains("warm_cavity =")
+		and SH.INTERIOR.contains("rib_boost =")
+		and SH.INTERIOR.contains("lamp_hdr > 1.5")
 		and SH.INTERIOR.contains("vec3 in_dn = fwidth(NORMAL);"),
-		"Sunward open-bay interior shader applies break-edge charring, forged-iron specular AA, and restrained shadow fill")
-	var sw_roles: Dictionary = RUPTURE.interior_of("voidsworn").get("roles", {})
+		"Sunward interior shader applies break-edge charring, forged-iron specular AA, metallic rib contrast, and readable warm cavity fill")
+	var sw_in_tbl: Dictionary = RUPTURE.interior_of("voidsworn")
+	var sw_roles: Dictionary = sw_in_tbl.get("roles", {})
 	var sw_mach: Array = sw_roles.get("machinery", [1.0, 1.0, 1.0])
+	var sw_wall: Array = sw_roles.get("wall", [1.0, 1.0, 1.0])
+	var sw_frame: Array = sw_roles.get("frame", [0.0, 0.0, 0.0])
 	var sw_mach_mean: float = (float(sw_mach[0]) + float(sw_mach[1]) + float(sw_mach[2])) / 3.0
-	_check(sw_mach_mean >= 0.025 and sw_mach_mean <= 0.045,
-		"Sunward machinery/reactor linear role albedo stays dark forged iron (%.4f)" % sw_mach_mean)
+	var sw_wall_mean: float = (float(sw_wall[0]) + float(sw_wall[1]) + float(sw_wall[2])) / 3.0
+	var sw_frame_mean: float = (float(sw_frame[0]) + float(sw_frame[1]) + float(sw_frame[2])) / 3.0
+	var sw_wound: Dictionary = BREACH.wound_of("voidsworn")
+	var sw_soot: float = float(sw_wound.get("wreck_soot", 1.0))
+	_check(sw_mach_mean >= 0.025 and sw_mach_mean <= 0.045
+		and sw_frame_mean > sw_wall_mean and sw_soot <= 0.55,
+		"Sunward roles stay dark forged iron with readable frame/wall contrast and non-crushed wreck_soot (mach=%.4f frame=%.4f wall=%.4f soot=%.2f)" % [
+			sw_mach_mean, sw_frame_mean, sw_wall_mean, sw_soot])
 
 	# 2. Sunward open-bay cut keeps fragments interior-free, clips protruding slivers, culls floating orphan shards,
 	# preserves lamp lenses, and bends break-plane interior edges strictly inward.
@@ -2066,6 +2079,564 @@ func _sunward_polish_2966() -> void:
 				fac, oh.v2, int(o_stats["lip_tris"]), int(other_expected[fac])])
 	root.remove_child(sroot)
 	sroot.free()
+	_sunward_jagged_open_bay_and_vigil_2966_r2()
+
+
+# Issue 2966 r2 regression (Ryan Dec 11 visual notes):
+# 1. Jagged uneven dorsal tear profile & asymmetric torn armor overhangs on Sunward peel splits (non-Sunward untouched).
+# 2. Violently blasted internal structure: blown-out upper deck craters, snapped upper rib gaps, and non-uniform girder
+#    displacement strictly inside hull bounds while lower sub-decks stay intact underneath.
+# 3. Vigil-class open-bay interior mesh density and readable interior lighting/emissive separation (HDR lamp lenses vs
+#    restrained non-HDR machinery conduit strips inside R420's 0.25 cap).
+func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
+	# Build a deterministic labelled hull with a flat horizontal dorsal peel seam at y = 0.65 (span x in [-4, 4]):
+	# seg 0 = main hull (y <= 0.65), seg 1 = dorsal roof cap (y >= 0.65, x in [-4, 4]).
+	var peel_y: float = 0.65
+	var L_ship: float = 14.0
+	var skin_ext := ORMMaterial3D.new()
+	skin_ext.resource_name = "V17_test_hull"
+	var in_deck_mat := ORMMaterial3D.new()
+	in_deck_mat.resource_name = "V17_test_deck"
+	in_deck_mat.set_meta("interior_role", "deck")
+	var in_rib_mat := ORMMaterial3D.new()
+	in_rib_mat.resource_name = "V17_test_frame"
+	in_rib_mat.set_meta("interior_role", "frame")
+
+	# Base hull box (14 x 1.75 x 4.0 -> y in [-1.10, 0.65]) labelled seg 0.
+	var base_box := BoxMesh.new()
+	base_box.size = Vector3(14.0, 1.75, 4.0)
+	base_box.subdivide_width = 20
+	base_box.subdivide_height = 4
+	base_box.subdivide_depth = 8
+	var base_arr := _label_box_arrays(base_box, Vector3(0.0, -0.225, 0.0), 0.0)
+
+	# Dorsal roof cap box (8.0 x 0.48 x 4.0 -> x in [-4, 4], y in [0.65, 1.13]) labelled seg 1.
+	var cap_box := BoxMesh.new()
+	cap_box.size = Vector3(8.0, 0.48, 4.0)
+	cap_box.subdivide_width = 16
+	cap_box.subdivide_height = 2
+	cap_box.subdivide_depth = 10
+	var cap_arr := _label_box_arrays(cap_box, Vector3(0.0, 0.89, 0.0), 1.0)
+
+	# Flat rectangular joint_face strip along y = 0.65 around the open bay perimeter.
+	var jf_arr := _flat_peel_joint_strip(-4.0, 4.0, peel_y, 1.95, 16)
+
+	# Interior upper deck (y = 0.35), lower deck (y = -0.35), and 4 parallel vertical transverse ribs inside seg 0.
+	var up_deck_box := BoxMesh.new()
+	up_deck_box.size = Vector3(7.6, 0.06, 3.2)
+	up_deck_box.subdivide_width = 12
+	up_deck_box.subdivide_height = 1
+	up_deck_box.subdivide_depth = 8
+	var up_deck_arr := _label_box_arrays(up_deck_box, Vector3(0.0, 0.35, 0.0), 0.0)
+
+	var lo_deck_box := BoxMesh.new()
+	lo_deck_box.size = Vector3(7.6, 0.06, 3.2)
+	lo_deck_box.subdivide_width = 10
+	lo_deck_box.subdivide_height = 1
+	lo_deck_box.subdivide_depth = 6
+	var lo_deck_arr := _label_box_arrays(lo_deck_box, Vector3(0.0, -0.35, 0.0), 0.0)
+
+	var rib_box := BoxMesh.new()
+	rib_box.size = Vector3(0.10, 1.10, 3.4)
+	rib_box.subdivide_width = 1
+	rib_box.subdivide_height = 6
+	rib_box.subdivide_depth = 10
+	var rib_surfs: Array = []
+	for rx: float in [-3.0, -1.0, 1.0, 3.0]:
+		rib_surfs.append(_label_box_arrays(rib_box, Vector3(rx, 0.05, 0.0), 0.0))
+
+	var orig_up_area: float = _mesh_surface_area(up_deck_arr, Vector3.UP, 0.6)
+	var orig_lo_area: float = _mesh_surface_area(lo_deck_arr, Vector3.UP, 0.6)
+	var orig_rib_area: float = 0.0
+	for ra: Array in rib_surfs:
+		orig_rib_area += _mesh_surface_area(ra, Vector3.RIGHT, 0.6)
+
+	var fmt_lbl: int = Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FORMAT_CUSTOM0 | (Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	var make_peel_job := func(fac: String) -> Dictionary:
+		var surfs: Array = [
+			{"arrays": base_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": skin_ext, "interior": false, "skin": true, "fmt": fmt_lbl},
+			{"arrays": cap_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": skin_ext, "interior": false, "skin": true, "fmt": fmt_lbl},
+			{"arrays": up_deck_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": in_deck_mat, "interior": true, "skin": false, "fmt": fmt_lbl},
+			{"arrays": lo_deck_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": in_deck_mat, "interior": true, "skin": false, "fmt": fmt_lbl},
+		]
+		for ra: Array in rib_surfs:
+			surfs.append({"arrays": ra.duplicate(true), "xf": Transform3D.IDENTITY, "mat": in_rib_mat, "interior": true, "skin": false, "fmt": fmt_lbl})
+		var plan := {
+			"L": L_ship, "n_main": 2, "n_frag": 0, "scorch": [], "authored": true, "bite": {}, "chips": {},
+			"breaks": [{
+				"at": Vector3(0.0, peel_y, 0.0), "n": Vector3.UP, "span": [-4.0, 4.0],
+				"label_joint": 0, "label_pairs": [Vector2i(0, 1)],
+			}],
+		}
+		return {
+			"faction": fac, "L": L_ship, "authored": true, "organic": false, "ragged": true, "cap_kind": DEATH.CAP_METAL,
+			"surfs": surfs,
+			"labels": {
+				"plan": plan,
+				"seeds": PackedVector3Array([Vector3(0.0, -0.2, 0.0), Vector3(0.0, 0.9, 0.0)]),
+				"piece": PackedInt32Array([0, 1]),
+				"groups": [[0], [1]],
+				"faces": [
+					{"arrays": jf_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": in_rib_mat, "interior": true, "fmt": 0,
+						"whole_piece": 0, "joint_face": "joint_0_s0_s1", "joint": 0, "other_piece": 1},
+					{"arrays": jf_arr.duplicate(true), "xf": Transform3D.IDENTITY, "mat": in_rib_mat, "interior": true, "fmt": 0,
+						"whole_piece": 1, "joint_face": "joint_0_s1_s0", "joint": 0, "other_piece": 0},
+				],
+				"wounds": [], "rooms": [], "scorch_r": 0.4,
+			},
+		}
+
+	# Non-Sunward controls (all 5 non-Sunward factions): must keep exact bit-for-bit before/after raw vertex and index
+	# parity across BOTH pieces' exterior skin, joint_face, and interior deck/rib surfaces (zero overhangs or damage).
+	var exp_p0_raw: Array = [
+		_compact_vi_baseline(base_arr),
+		_compact_vi_baseline(up_deck_arr),
+		_compact_vi_baseline(lo_deck_arr),
+		_compact_vi_baseline(rib_surfs[0]),
+		_compact_vi_baseline(rib_surfs[1]),
+		_compact_vi_baseline(rib_surfs[2]),
+		_compact_vi_baseline(rib_surfs[3]),
+		_compact_vi_baseline(jf_arr),
+	]
+	var exp_p1_raw: Array = [
+		_compact_vi_baseline(cap_arr),
+		_compact_vi_baseline(jf_arr),
+	]
+	var jf_raw_tris: PackedByteArray = _expanded_tri_bytes(jf_arr)
+	var ctrl_factions: Array[String] = ["hegemony", "deathless", "corsair", "ithar", "chorus"]
+	for fac: String in ctrl_factions:
+		var ctrl_job: Dictionary = make_peel_job.call(fac)
+		# Capture exact pre-damage label-split surfaces directly from _label_surface (before any Sunward post-pass).
+		var lbl_ctrl: Dictionary = ctrl_job["labels"]
+		var plan_ctrl: Dictionary = lbl_ctrl["plan"]
+		var before_pieces: Array = DEATH._blank_pieces(ctrl_job, plan_ctrl, 2, 2)
+		var all_surfs: Array = (ctrl_job["surfs"] as Array) + (lbl_ctrl["faces"] as Array)
+		var before_ok := true
+		for sd_in: Dictionary in all_surfs:
+			if not DEATH._label_surface(ctrl_job, sd_in, before_pieces, lbl_ctrl["piece"], lbl_ctrl["seeds"], null, Callable()):
+				before_ok = false
+				break
+		var ctrl_pieces := DEATH._split_labels(make_peel_job.call(fac), null)
+		var exact_ok := before_ok and ctrl_pieces.size() == 2
+		var mismatch_detail := ""
+		if exact_ok:
+			var p0_surfs: Array = ctrl_pieces[0]["surfs"]
+			var p1_surfs: Array = ctrl_pieces[1]["surfs"]
+			if p0_surfs.size() != exp_p0_raw.size() or p1_surfs.size() != exp_p1_raw.size():
+				exact_ok = false
+				mismatch_detail = "surf_counts=(%d,%d) want=(%d,%d)" % [p0_surfs.size(), p1_surfs.size(), exp_p0_raw.size(), exp_p1_raw.size()]
+			else:
+				for pi_chk: int in 2:
+					var got_list: Array = p0_surfs if pi_chk == 0 else p1_surfs
+					var bef_list: Array = before_pieces[pi_chk]["surfs"]
+					var raw_list: Array = exp_p0_raw if pi_chk == 0 else exp_p1_raw
+					if got_list.size() != bef_list.size():
+						exact_ok = false
+						mismatch_detail = "piece=%d len=(%d vs before %d)" % [pi_chk, got_list.size(), bef_list.size()]
+						break
+					for si_chk: int in got_list.size():
+						var sd_got: Dictionary = got_list[si_chk]
+						var got_arr: Array = sd_got["arrays"]
+						var got_v: PackedVector3Array = got_arr[Mesh.ARRAY_VERTEX]
+						var got_i: PackedInt32Array = got_arr[Mesh.ARRAY_INDEX]
+						var bef_arr: Array = (bef_list[si_chk] as Dictionary)["arrays"]
+						var bef_v: PackedVector3Array = bef_arr[Mesh.ARRAY_VERTEX]
+						var bef_i: PackedInt32Array = bef_arr[Mesh.ARRAY_INDEX]
+						# 1. Exact bit-for-bit raw vertex & index parity vs pre-damage label split on every surface (incl. joint_face).
+						if got_v.to_byte_array() != bef_v.to_byte_array() or got_i.to_byte_array() != bef_i.to_byte_array():
+							exact_ok = false
+							mismatch_detail = "before_diff piece=%d surf=%d v=(%d vs %d) i=(%d vs %d)" % [
+								pi_chk, si_chk, got_v.size(), bef_v.size(), got_i.size(), bef_i.size()]
+							break
+						# 2. Exact bit-for-bit parity vs raw pre-split input geometry: exterior + interior decks/ribs match
+						#    raw vertex & index arrays directly; joint_face keeps identical raw triangle vertex bytes.
+						if sd_got.has("joint_face"):
+							if _expanded_tri_bytes(got_arr) != jf_raw_tris:
+								exact_ok = false
+								mismatch_detail = "jf_tris_diff piece=%d surf=%d" % [pi_chk, si_chk]
+								break
+						else:
+							var raw_row: Dictionary = raw_list[si_chk]
+							var raw_v: PackedVector3Array = raw_row["v"]
+							var raw_i: PackedInt32Array = raw_row["i"]
+							if got_v.to_byte_array() != raw_v.to_byte_array() or got_i.to_byte_array() != raw_i.to_byte_array():
+								exact_ok = false
+								mismatch_detail = "raw_diff piece=%d surf=%d v=(%d vs %d) i=(%d vs %d)" % [
+									pi_chk, si_chk, got_v.size(), raw_v.size(), got_i.size(), raw_i.size()]
+								break
+					if not exact_ok:
+						break
+		_check(exact_ok,
+			"non-Sunward peel control (%s) keeps bit-for-bit raw vertex/index parity on both pieces (%s)" % [fac, mismatch_detail])
+
+	# Sunward peel split: must produce asymmetric jagged dorsal overhangs, undulating rim, blown-out upper deck craters,
+	# snapped upper ribs, and buckled/tilted surviving interior vertices.
+	var sw_pieces := DEATH._split_labels(make_peel_job.call("voidsworn"), null)
+	var sw_pieces_2 := DEATH._split_labels(make_peel_job.call("voidsworn"), null)
+	_check(sw_pieces.size() == 2 and sw_pieces_2.size() == 2, "Sunward peel split returns 2 pieces (%d)" % sw_pieces.size())
+	if sw_pieces.size() == 2:
+		var base_pc: Dictionary = sw_pieces[0]
+		var cap_pc: Dictionary = sw_pieces[1]
+		_check(base_pc["lip"] == sw_pieces_2[0]["lip"] and int(base_pc["n"]) == int(sw_pieces_2[0]["n"]),
+			"Sunward jagged peel split is deterministic across repeated runs")
+		var port_overhang := 0
+		var stbd_overhang := 0
+		var cap_skin_tris := 0
+		var max_overhang_y := -INF
+		var n_xbins := 12
+		var port_bin_max_y := PackedFloat32Array(); port_bin_max_y.resize(n_xbins); port_bin_max_y.fill(peel_y)
+		var stbd_bin_max_y := PackedFloat32Array(); stbd_bin_max_y.resize(n_xbins); stbd_bin_max_y.fill(peel_y)
+		var port_bin_min_z := PackedFloat32Array(); port_bin_min_z.resize(n_xbins); port_bin_min_z.fill(2.0)
+		var stbd_bin_max_z := PackedFloat32Array(); stbd_bin_max_z.resize(n_xbins); stbd_bin_max_z.fill(-2.0)
+		var sw_jf_min_y := INF
+		var sw_jf_max_y := -INF
+		for sd: Dictionary in base_pc["surfs"]:
+			if bool(sd.get("skin", false)):
+				var vs: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+				var ix: PackedInt32Array = sd["arrays"][Mesh.ARRAY_INDEX]
+				for t: int in range(0, ix.size(), 3):
+					var c: Vector3 = (vs[ix[t]] + vs[ix[t + 1]] + vs[ix[t + 2]]) / 3.0
+					if c.y > peel_y + 0.22 and c.x >= -4.0 and c.x <= 4.0:
+						max_overhang_y = maxf(max_overhang_y, maxf(vs[ix[t]].y, maxf(vs[ix[t + 1]].y, vs[ix[t + 2]].y)))
+						var bi: int = clampi(int(floor((c.x + 4.0) / 8.0 * float(n_xbins))), 0, n_xbins - 1)
+						if c.z >= 0.0:
+							port_overhang += 1
+							port_bin_max_y[bi] = maxf(port_bin_max_y[bi], c.y)
+							port_bin_min_z[bi] = minf(port_bin_min_z[bi], c.z)
+						else:
+							stbd_overhang += 1
+							stbd_bin_max_y[bi] = maxf(stbd_bin_max_y[bi], c.y)
+							stbd_bin_max_z[bi] = maxf(stbd_bin_max_z[bi], c.z)
+			elif sd.has("joint_face"):
+				for v: Vector3 in (sd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array):
+					sw_jf_min_y = minf(sw_jf_min_y, v.y)
+					sw_jf_max_y = maxf(sw_jf_max_y, v.y)
+		for sd: Dictionary in cap_pc["surfs"]:
+			if bool(sd.get("skin", false)):
+				cap_skin_tris += (sd["arrays"][Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+		# Measure overhang asymmetry & jagged rim variation across X bins (excluding end caps).
+		var asym_diff := 0.0
+		var port_z_lo := INF
+		var port_z_hi := -INF
+		for bi: int in range(2, n_xbins - 2):
+			var p_reach: float = 2.0 - port_bin_min_z[bi]
+			var s_reach: float = 2.0 + stbd_bin_max_z[bi]
+			asym_diff = maxf(asym_diff, absf(p_reach - s_reach))
+			port_z_lo = minf(port_z_lo, p_reach)
+			port_z_hi = maxf(port_z_hi, p_reach)
+		var rim_h_span: float = max_overhang_y - peel_y
+		var reach_var: float = port_z_hi - port_z_lo
+		var jf_spread: float = sw_jf_max_y - sw_jf_min_y
+		_check(port_overhang >= 12 and stbd_overhang >= 12 and cap_skin_tris >= 24
+			and rim_h_span > 0.35 and max_overhang_y > 1.14
+			and reach_var > 0.35 and asym_diff > 0.25 and jf_spread > 0.04 and not (base_pc["lip"] as PackedVector3Array).is_empty(),
+			"Sunward peel split builds asymmetric jagged curled dorsal overhangs instead of flat roof lift (port=%d stbd=%d cap=%d h_span=%.3f max_y=%.3f reach_var=%.3f asym=%.3f jf_dy=%.3f)" % [
+				port_overhang, stbd_overhang, cap_skin_tris, rim_h_span, max_overhang_y, reach_var, asym_diff, jf_spread])
+
+		# 2. Measure interior blast damage: blown-out upper deck craters, snapped upper ribs, intact lower deck, and
+		# non-uniform rib/deck displacement inside hull bounds.
+		var after_up_area := 0.0
+		var after_lo_area := 0.0
+		var after_rib_area := 0.0
+		var up_y_min := INF
+		var up_y_max := -INF
+		var rib_x_spread := 0.0
+		var out_of_bounds := 0
+		var base_hull_box := AABB(Vector3(-7.08, -1.16, -2.08), Vector3(14.16, 2.50, 4.16))
+		for sd: Dictionary in base_pc["surfs"]:
+			if not bool(sd.get("interior", false)) or sd.has("joint_face"):
+				continue
+			var arr_i: Array = sd["arrays"]
+			var vs_i: PackedVector3Array = arr_i[Mesh.ARRAY_VERTEX]
+			var ix_i: PackedInt32Array = arr_i[Mesh.ARRAY_INDEX]
+			for v: Vector3 in vs_i:
+				if not v.is_finite() or not base_hull_box.has_point(v):
+					out_of_bounds += 1
+			var role_i: String = str((sd["mat"] as Material).get_meta("interior_role", ""))
+			if role_i == "deck":
+				var cy_sum := 0.0
+				for v: Vector3 in vs_i: cy_sum += v.y
+				var avg_y: float = cy_sum / maxf(float(vs_i.size()), 1.0)
+				if avg_y > 0.0:
+					after_up_area += _mesh_surface_area(arr_i, Vector3.UP, 0.5)
+					for v: Vector3 in vs_i:
+						up_y_min = minf(up_y_min, v.y)
+						up_y_max = maxf(up_y_max, v.y)
+				else:
+					after_lo_area += _mesh_surface_area(arr_i, Vector3.UP, 0.5)
+			elif role_i == "frame":
+				after_rib_area += _mesh_surface_area(arr_i, Vector3.RIGHT, 0.5)
+				var rx_lo := INF
+				var rx_hi := -INF
+				for v: Vector3 in vs_i:
+					rx_lo = minf(rx_lo, v.x)
+					rx_hi = maxf(rx_hi, v.x)
+				rib_x_spread = maxf(rib_x_spread, rx_hi - rx_lo)
+		var up_ratio: float = after_up_area / maxf(orig_up_area, 1e-4)
+		var lo_ratio: float = after_lo_area / maxf(orig_lo_area, 1e-4)
+		var rib_ratio: float = after_rib_area / maxf(orig_rib_area, 1e-4)
+		var up_y_disp: float = (up_y_max - up_y_min) - 0.06
+		var rib_bend_disp: float = rib_x_spread - 0.10
+		_check(up_ratio < 0.88 and up_ratio > 0.30 and lo_ratio > 0.92
+			and rib_ratio < 0.90 and rib_ratio > 0.35
+			and up_y_disp > 0.05 and rib_bend_disp > 0.04 and out_of_bounds == 0,
+			"Sunward exposed interior blows jagged craters in upper deck, snaps upper ribs, keeps lower deck, and buckles girders inside bounds (up=%.2f lo=%.2f rib=%.2f up_dy=%.3f rib_dx=%.3f oob=%d)" % [
+				up_ratio, lo_ratio, rib_ratio, up_y_disp, rib_bend_disp, out_of_bounds])
+		print("DEATH_INTERIORS sunward_peel_2966_r2 port_oh=%d stbd_oh=%d rim_h=%.3f reach_var=%.3f asym=%.3f jf_dy=%.3f up_deck=%.2f lo_deck=%.2f ribs=%.2f up_dy=%.3f rib_dx=%.3f oob=%d" % [
+			port_overhang, stbd_overhang, rim_h_span, reach_var, asym_diff, jf_spread,
+			up_ratio, lo_ratio, rib_ratio, up_y_disp, rib_bend_disp, out_of_bounds])
+
+	# 3. Vigil-class open-bay interior lighting/emissive separation & mesh density check.
+	var em_img := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	em_img.fill(Color(1.0, 0.35, 0.08))
+	var em_tex := ImageTexture.create_from_image(em_img)
+	var lamp_src := ORMMaterial3D.new()
+	lamp_src.resource_name = "V16_37_inside_lamp"
+	lamp_src.albedo_texture = em_tex
+	lamp_src.emission_enabled = true
+	lamp_src.emission = Color(1.0, 0.30, 0.06)
+	lamp_src.emission_energy_multiplier = 0.34
+	lamp_src.emission_texture = em_tex
+	lamp_src.set_meta("fx_authored_interior", true)
+	lamp_src.set_meta("fx_open_bay_trim", true)
+	lamp_src.set_meta("interior_role", "wall")
+	var mach_src := ORMMaterial3D.new()
+	mach_src.resource_name = "V16_37_inside_mach"
+	mach_src.albedo_texture = em_tex
+	mach_src.emission_enabled = true
+	mach_src.emission = Color(1.0, 0.30, 0.06)
+	mach_src.emission_energy_multiplier = 0.42
+	mach_src.emission_texture = em_tex
+	mach_src.set_meta("fx_authored_interior", true)
+	mach_src.set_meta("fx_open_bay_trim", true)
+	mach_src.set_meta("interior_role", "machinery")
+	var sw_wv: Dictionary = BREACH.wound_of("voidsworn")
+	var lamp_v2 := HULL.interior_material_v2(lamp_src, Transform3D.IDENTITY, {"count": -1}, sw_wv, 14.5, 1.0)
+	var mach_v2 := HULL.interior_material_v2(mach_src, Transform3D.IDENTITY, {"count": -1}, sw_wv, 14.5, 1.0)
+	var lf_floor: float = float(lamp_v2.get_shader_parameter("fixture_floor"))
+	var lf_hdr: float = float(lamp_v2.get_shader_parameter("lamp_hdr"))
+	var mf_floor: float = float(mach_v2.get_shader_parameter("fixture_floor"))
+	var mf_hdr: float = float(mach_v2.get_shader_parameter("lamp_hdr"))
+	var mf_energy: float = float(mach_v2.get_shader_parameter("base_emission_energy"))
+	var mf_srole: int = int(mach_v2.get_shader_parameter("section_role"))
+	var mf_peak: float = mf_energy * mf_floor
+	_check(bool(lamp_v2.get_shader_parameter("stock_trim")) and is_equal_approx(lf_floor, HULL.FIXTURE_FLOOR) and is_equal_approx(lf_hdr, HULL.LAMP_HDR),
+		"Vigil lamp sconce keeps HDR fixture lighting on open-bay wreck (floor=%.2f hdr=%.2f)" % [lf_floor, lf_hdr])
+	_check(bool(mach_v2.get_shader_parameter("stock_trim")) and mf_srole == 4 and mf_floor >= 0.25 and mf_floor <= 0.45
+		and is_equal_approx(mf_hdr, 1.0) and mf_peak <= 0.25,
+		"Vigil machinery conduit strips stay strictly non-HDR and <= 0.25 (srole=%d floor=%.2f hdr=%.2f peak=%.3f)" % [mf_srole, mf_floor, mf_hdr, mf_peak])
+	# Verify R420 ordering in SH.INTERIOR: wreck fill folds into soft BEFORE the 0.25 clamp, zero post-clamp EMISSION +=,
+	# and HDR lamp lens branch stays separately gated by lamp_hdr > 1.5 and added after the clamp.
+	var idx_hdr_gate: int = SH.INTERIOR.find("if (role == 0 && fixture_floor > 0.0 && lamp_hdr > 1.5)")
+	var idx_fill_bounce: int = SH.INTERIOR.find("soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;")
+	var idx_fill_cavity: int = SH.INTERIOR.find("soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;")
+	var idx_r420_scale: int = SH.INTERIOR.find("soft *= pk > 0.25 ? 0.25 / pk : 1.0;")
+	var idx_r420_min: int = SH.INTERIOR.find("soft = min(soft, vec3(0.25));")
+	var idx_emit_out: int = SH.INTERIOR.find("EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));")
+	var post_emit_tail: String = SH.INTERIOR.substr(idx_emit_out) if idx_emit_out >= 0 else ""
+	_check(idx_hdr_gate > 0 and idx_fill_bounce > idx_hdr_gate and idx_fill_cavity > idx_fill_bounce
+		and idx_r420_scale > idx_fill_cavity and idx_r420_min > idx_r420_scale and idx_emit_out > idx_r420_min
+		and not post_emit_tail.contains("EMISSION +="),
+		"SH.INTERIOR adds Sunward wreck fill before R420 0.25 non-HDR clamp and keeps HDR lamp/core strictly separate after clamp")
+	print("DEATH_INTERIORS vigil_lighting_2966_r2 lamp_floor=%.2f lamp_hdr=%.2f mach_floor=%.2f mach_hdr=%.2f mach_peak=%.3f" % [
+		lf_floor, lf_hdr, mf_floor, mf_hdr, mf_peak])
+
+	# 4. Negative-control worker safety check: raw surfaces containing out-of-range indices (-1, nv + 99) and NaN vertices
+	# must never crash or propagate invalid indices / non-finite vertices through any _sunward_* worker helper.
+	var dirty_v := PackedVector3Array([
+		Vector3(-2.5, 0.80, 1.85), Vector3(-2.0, 0.80, 1.85), Vector3(-2.25, 0.80, 1.55),
+		Vector3(NAN, 0.80, 0.0), Vector3(0.0, 0.80, 0.0), Vector3(0.4, 0.80, 0.3),
+		Vector3(2.0, 0.35, -1.5), Vector3(2.4, 0.35, -1.5), Vector3(2.2, 0.35, -1.2),
+	])
+	var dirty_n := PackedVector3Array()
+	dirty_n.resize(dirty_v.size()); dirty_n.fill(Vector3.UP)
+	var dirty_i := PackedInt32Array([
+		0, 1, 2,         # valid overhang tri
+		3, 4, 5,         # NaN vertex tri
+		-1, 0, 1,        # negative index tri
+		0, 1, 999,       # out-of-range index tri
+		6, 7, 8,         # valid deck tri
+	])
+	var dirty_arr: Array = []
+	dirty_arr.resize(Mesh.ARRAY_MAX)
+	dirty_arr[Mesh.ARRAY_VERTEX] = dirty_v
+	dirty_arr[Mesh.ARRAY_NORMAL] = dirty_n
+	dirty_arr[Mesh.ARRAY_INDEX] = dirty_i
+	var neg_peel := {
+		"at": Vector3(0.0, peel_y, 0.0), "n_peel": Vector3.UP, "n_in": Vector3.DOWN,
+		"x0": -4.0, "x1": 4.0, "half_beam": 2.0, "cap_h": 0.48, "bay_depth": 1.6,
+		"joint_id": 0, "base_pi": 0, "cap_pi": 1,
+	}
+	var neg_plan := {"L": L_ship, "breaks": [{"at": Vector3(0.0, peel_y, 0.0), "n": Vector3.UP, "span": [-4.0, 4.0]}]}
+	var neg_box := AABB(Vector3(-7.0, -1.1, -2.0), Vector3(14.0, 2.2, 4.0))
+	var tr_res: Dictionary = DEATH._sunward_peel_transfer_skin(dirty_arr, neg_peel, L_ship, null)
+	var tr_base_arr: Array = DEATH._sunward_compact_raw(tr_res.get("arr", dirty_arr), tr_res.get("base_idx", PackedInt32Array()))
+	var tr_cap_arr: Array = DEATH._sunward_compact_raw(tr_res.get("arr", dirty_arr), tr_res.get("cap_idx", PackedInt32Array()))
+	var comp_arr: Array = DEATH._sunward_compact_raw(dirty_arr, dirty_i)
+	var carve_arr: Array = DEATH._sunward_carve_interior_surface(dirty_arr, neg_plan, [neg_peel], neg_box, L_ship, false, null)
+	var jf_pc := {"surfs": [{"arrays": dirty_arr.duplicate(true), "joint_face": "joint_0", "joint": 0, "interior": true, "skin": false}]}
+	DEATH._sunward_jagged_joint_face(jf_pc, neg_peel, L_ship)
+	# Test _sunward_curl_peel_rim directly on raw dirty_arr (NOT pre-compacted) in BOTH moved > 0 and moved == 0 paths.
+	var curl_dirty_moved_pc := {"surfs": [{"arrays": dirty_arr.duplicate(true), "skin": true, "interior": false}]}
+	DEATH._sunward_curl_peel_rim(curl_dirty_moved_pc, neg_peel, false, L_ship, null)
+	var far_peel: Dictionary = neg_peel.duplicate()
+	far_peel["x0"] = 20.0
+	far_peel["x1"] = 28.0
+	var curl_dirty_unmoved_pc := {"surfs": [{"arrays": dirty_arr.duplicate(true), "skin": true, "interior": false}]}
+	DEATH._sunward_curl_peel_rim(curl_dirty_unmoved_pc, far_peel, false, L_ship, null)
+	var curl_moved_arr: Array = (curl_dirty_moved_pc["surfs"][0] as Dictionary)["arrays"]
+	var curl_unmoved_arr: Array = (curl_dirty_unmoved_pc["surfs"][0] as Dictionary)["arrays"]
+	var jf_out_arr: Array = (jf_pc["surfs"][0] as Dictionary)["arrays"]
+	var curl_moved_v: PackedVector3Array = curl_moved_arr[Mesh.ARRAY_VERTEX]
+	var curl_unmoved_v: PackedVector3Array = curl_unmoved_arr[Mesh.ARRAY_VERTEX]
+	var curl_moved_delta := 0.0
+	for vi_m: int in mini(curl_moved_v.size(), curl_unmoved_v.size()):
+		curl_moved_delta = maxf(curl_moved_delta, curl_moved_v[vi_m].distance_to(curl_unmoved_v[vi_m]))
+	var neg_ok := true
+	var neg_bad := ""
+	var neg_checks: Array = [
+		["transfer_base", tr_base_arr],
+		["transfer_cap", tr_cap_arr],
+		["compact_raw", comp_arr],
+		["carve_interior", carve_arr],
+		["joint_face_dirty", jf_out_arr],
+		["curl_rim_dirty_moved", curl_moved_arr],
+		["curl_rim_dirty_unmoved", curl_unmoved_arr],
+	]
+	for entry: Array in neg_checks:
+		var tag: String = entry[0]
+		var out_a: Array = entry[1]
+		var ov: PackedVector3Array = out_a[Mesh.ARRAY_VERTEX]
+		var oi: PackedInt32Array = out_a[Mesh.ARRAY_INDEX]
+		for v: Vector3 in ov:
+			if not v.is_finite():
+				neg_ok = false; neg_bad = "%s non-finite vertex" % tag; break
+		for idx_v: int in oi:
+			if idx_v < 0 or idx_v >= ov.size():
+				neg_ok = false; neg_bad = "%s oob index %d/%d" % [tag, idx_v, ov.size()]; break
+		if not neg_ok:
+			break
+	var comp_idx_n: int = (comp_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var carve_idx_n: int = (carve_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var jf_idx_n: int = (jf_out_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var cm_idx_n: int = (curl_moved_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var cu_idx_n: int = (curl_unmoved_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	_check(neg_ok and comp_idx_n == 6 and carve_idx_n >= 3 and jf_idx_n >= 3
+		and cm_idx_n == 6 and cu_idx_n == 6 and curl_moved_v.size() == 6 and curl_unmoved_v.size() == 6
+		and curl_moved_delta > 1e-4,
+		"Sunward worker helpers strip out-of-range indices and NaN vertices directly from dirty outputs (ok=%s bad=%s comp=%d carve=%d jf=%d cm=%d cu=%d moved_d=%.4f)" % [
+			str(neg_ok), neg_bad, comp_idx_n, carve_idx_n, jf_idx_n, cm_idx_n, cu_idx_n, curl_moved_delta])
+
+	# 5. Regression for v2 label-split transverse breaks with no "k" / "side" / "zk" / "waves" keys
+	# (both plain planar seams and raw h.seams path seams without _cut wave metadata).
+	var v2_trans_plan := {
+		"L": L_ship, "n_main": 2, "n_frag": 0, "scorch": [], "authored": true, "bite": {}, "chips": {},
+		"breaks": [
+			{"at": Vector3(0.0, 0.0, 0.0), "n": Vector3.RIGHT, "label_joint": 0, "label_pairs": [Vector2i(0, 1)]},
+			{"at": Vector3(-3.0, 0.0, 0.0), "n": Vector3.RIGHT,
+				"path": PackedVector2Array([Vector2(-3.1, -2.0), Vector2(-2.9, 0.0), Vector2(-3.1, 2.0)]),
+				"label_joint": 1, "label_pairs": [Vector2i(0, 1)]},
+		],
+	}
+	var sdf_plane: float = DEATH._sunward_break_blast_sdf(Vector3(0.05, 0.35, 0.4), v2_trans_plan, L_ship, false)
+	var sdf_path: float = DEATH._sunward_break_blast_sdf(Vector3(-2.92, 0.35, 0.1), v2_trans_plan, L_ship, true)
+	var v2_job: Dictionary = make_peel_job.call("voidsworn")
+	(v2_job["labels"] as Dictionary)["plan"] = v2_trans_plan
+	var v2_pieces: Array = DEATH._split_labels(v2_job, null)
+	_check(is_finite(sdf_plane) and is_finite(sdf_path) and v2_pieces.size() == 2,
+		"Sunward v2 label-split transverse breaks without 'k'/'waves' keys evaluate and split cleanly (sdf_plane=%.3f sdf_path=%.3f pieces=%d)" % [
+			sdf_plane, sdf_path, v2_pieces.size()])
+
+
+static func _compact_vi_baseline(arr: Array) -> Dictionary:
+	var old_v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var old_i: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var remap := PackedInt32Array()
+	remap.resize(old_v.size())
+	remap.fill(-1)
+	var out_v := PackedVector3Array()
+	var out_i := PackedInt32Array()
+	out_i.resize(old_i.size())
+	for k: int in old_i.size():
+		var o: int = old_i[k]
+		var m: int = remap[o]
+		if m < 0:
+			m = out_v.size()
+			remap[o] = m
+			out_v.append(old_v[o])
+		out_i[k] = m
+	return {"v": out_v, "i": out_i}
+
+
+static func _expanded_tri_bytes(arr: Array) -> PackedByteArray:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var flat := PackedVector3Array()
+	flat.resize(ix.size())
+	for k: int in ix.size():
+		flat[k] = vs[ix[k]]
+	return flat.to_byte_array()
+
+
+static func _label_box_arrays(bm: BoxMesh, offset: Vector3, seg_id: float) -> Array:
+	var arr := bm.get_mesh_arrays()
+	var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	for i: int in vs.size():
+		vs[i] = vs[i] + offset
+	arr[Mesh.ARRAY_VERTEX] = vs
+	var lbl := PackedFloat32Array()
+	lbl.resize(vs.size() * 2)
+	for i: int in vs.size():
+		lbl[i * 2] = seg_id
+		lbl[i * 2 + 1] = 0.0
+	arr[Mesh.ARRAY_CUSTOM0] = lbl
+	return arr
+
+
+static func _flat_peel_joint_strip(x0: float, x1: float, y: float, half_z: float, n_steps: int) -> Array:
+	var vs := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var col := PackedColorArray()
+	var idx := PackedInt32Array()
+	var w: float = 0.14
+	for side: float in [-1.0, 1.0]:
+		var base_i: int = vs.size()
+		for k: int in n_steps + 1:
+			var x: float = lerpf(x0, x1, float(k) / float(n_steps))
+			var z_out: float = side * half_z
+			var z_in: float = side * (half_z - w)
+			vs.append(Vector3(x, y, z_out))
+			vs.append(Vector3(x, y, z_in))
+			nrm.append(Vector3.UP); nrm.append(Vector3.UP)
+			uv.append(Vector2(x, z_out)); uv.append(Vector2(x, z_in))
+			col.append(Color(0.5, 1.0, 0.0, 1.0)); col.append(Color(0.5, 0.2, 0.0, 1.0))
+		for k: int in n_steps:
+			var a: int = base_i + k * 2
+			idx.append_array(PackedInt32Array([a, a + 2, a + 3, a, a + 3, a + 1]))
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_NORMAL] = nrm
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_COLOR] = col
+	arr[Mesh.ARRAY_INDEX] = idx
+	return arr
+
+
+static func _mesh_surface_area(arr: Array, ref_axis: Vector3, min_dot: float) -> float:
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var area := 0.0
+	for t: int in range(0, ix.size() - 2, 3):
+		var cr: Vector3 = (vs[ix[t + 1]] - vs[ix[t]]).cross(vs[ix[t + 2]] - vs[ix[t]])
+		var len2: float = cr.length_squared()
+		if len2 <= 1e-22:
+			continue
+		var ln: float = sqrt(len2)
+		if absf((cr / ln).dot(ref_axis)) >= min_dot:
+			area += ln * 0.5
+	return area
 
 
 static func _rim_vkey(p: Vector3, weld: float) -> Vector3i:

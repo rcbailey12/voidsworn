@@ -434,8 +434,15 @@ render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shado
 """ + COMMON + WEAPON_MASKS.SPRITE + ("\nconst int SPR_NOVA_LEGACY = %d;\n" % SPR_NOVA_LEGACY) + """
 uniform float gate = 1.0;
 uniform bool hit_vent = false; // only the hull-local hit pool, never the death jet
-uniform float throat_mode = 0.0; // issue 3140: 1.0 for recessed Sunward furnace throat glow
-uniform float throat_burn = 0.0; // 0 parked banked coal-bed -> 1 full cruise furnace heart
+uniform float throat_mode = 0.0; // issue 3140: 1.0 for recessed faction-matched engine throat glow
+uniform float throat_burn = 0.0; // 0 parked banked interior -> 1 full cruise drive heart
+uniform float throat_style = 0.0; // 0 Sunward, 1 Meridian rect, 2 Hullbreaker soot-rimmed, 3 Chorus bio vent, 4 Glasswright optic, 5 Eclipse violet ring
+uniform float throat_aspect = 1.0; // physical nozzle width/height ratio from hp_eng extras
+uniform vec3 throat_deep = vec3(0.42, 0.09, 0.015);
+uniform vec3 throat_mid = vec3(0.96, 0.34, 0.05);
+uniform vec3 throat_hot = vec3(1.0, 0.62, 0.16);
+uniform vec3 throat_burn_col = vec3(1.0, 0.92, 0.72);
+uniform vec3 throat_base = vec3(0.05, 0.025, 0.015);
 uniform sampler2D throat_atlas : filter_linear, repeat_disable;
 uniform sampler2D throat_thick : filter_linear, repeat_disable;
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
@@ -491,6 +498,7 @@ void vertex() {
 		// grown to the floor dims as it grows, but by less than its area (pops and bolts get f times their light, the rest
 		// f^0.8), so distant and small effects read brighter without blowing out. Smoke, soot and gas have no floor (no haze).
 		float flo = 0.0;
+		bool throat_no_spin = false;
 		if (k == 24) { flo = %.1f; }
 		else if (k == 25 || k == 26) { flo = 24.0; }
 		else if (k == 0 || k == 17) { flo = %.1f; }
@@ -502,7 +510,7 @@ void vertex() {
 		else if (k == 1) { flo = 8.0; }
 		else if (k == 22) { flo = 6.0; }
 		else if (k == 19 || k == 21 || k == 38) { flo = 4.5; }
-		else if (k == 4 || k == 11) { flo = throat_mode > 0.5 ? 2.0 : 3.0; }
+		else if (k == 4 || k == 11) { flo = throat_mode > 0.5 ? 2.0 : 3.0; throat_no_spin = throat_mode > 0.5 && throat_style > 0.5; }
 		if (wet_drop) { flo = 3.0; }
 		bool own = fpx > flo;
 		bool glob = k == 15 || k == 39; // Bio globs and acid droplets have the same vertex motion and floor response.
@@ -543,8 +551,9 @@ void vertex() {
 				q = dx * VERTEX.x * stretch + dy * VERTEX.y * (k == 37 ? 0.78 : 1.0);
 			}
 		} else {
-			float cs = cos(ang);
-			float sn = sin(ang);
+			float spin_a = throat_no_spin ? 0.0 : ang;
+			float cs = cos(spin_a);
+			float sn = sin(spin_a);
 			q = vec2(cs * VERTEX.x - sn * VERTEX.y, sn * VERTEX.x + cs * VERTEX.y);
 		}
 		vp.xy += q * size;
@@ -646,9 +655,16 @@ void fragment() {
 		if (k == 11) { fl *= mix(cough(scene_t, seed), 0.7, fx_calm); }
 		vec3 std_add = (vCol.rgb * exp(-r * r * 4.0) + mix(vec3(1.0), vCol.rgb, 0.12) * exp(-r * r * 14.0) * 1.6) * I * fl;
 		if (throat_mode > 0.5) {
-			// Issue 3140 (RULEBOOK 6.9a): Sunward recessed coal-bed furnace throat sampled from the RTX 5080 Cycles-baked
-			// lw_muzzle_heat atlas (banked deep-amber coal bed when parked -> white-gold furnace heart at cruise).
-			vec2 tuv = clamp(p * 0.28 + 0.5, vec2(0.01), vec2(0.99));
+			// Issue 3140 (RULEBOOK 6.9a): 6-faction recessed engine interior sampled from the RTX 5080 Cycles-baked
+			// lw_muzzle_heat atlas, shaped to each faction's physical nozzle geometry and canon palette.
+			int ts = int(throat_style + 0.5);
+			float asp = clamp(throat_aspect, 0.45, 3.0);
+			vec2 sp = p;
+			if (ts == 1) {
+				sp = asp >= 1.0 ? vec2(p.x, p.y * asp) : vec2(p.x / asp, p.y);
+			}
+			float bio_breath = (ts == 3) ? (0.88 + 0.12 * sin(scene_t * 3.4 + seed * 6.2831853)) : 1.0;
+			vec2 tuv = clamp(sp * (0.28 / bio_breath) + 0.5, vec2(0.01), vec2(0.99));
 			float f_phase = fract(scene_t * mix(0.14, 0.55, throat_burn) + seed) * 15.0;
 			float fi0 = floor(f_phase);
 			float fi1 = mod(fi0 + 1.0, 16.0);
@@ -660,13 +676,59 @@ void fragment() {
 			float body = ta.a;
 			float core_heat = clamp(th.r * 1.45 + ta.r * 0.35, 0.0, 1.0) * body;
 			float liner_heat = clamp(th.g * 0.90 + th.b * 0.45, 0.0, 1.0) * body;
-			vec3 deep_coal = vec3(0.42, 0.09, 0.015);
-			vec3 ember_liner = vec3(0.96, 0.34, 0.05);
-			vec3 hot_amber = mix(vec3(1.0, 0.62, 0.16), vec3(1.0, 0.92, 0.72), throat_burn);
-			vec3 furnace = deep_coal * (liner_heat * 0.85) + ember_liner * (liner_heat * mix(0.85, 1.35, throat_burn)) + hot_amber * (core_heat * mix(0.95, 1.85, throat_burn));
-			alpha = clamp(body * 0.36 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
-			base = vec3(0.05, 0.025, 0.015);
-			add = furnace * I * fl;
+			vec3 hot_col = mix(throat_hot, throat_burn_col, throat_burn);
+			if (ts == 1) {
+				// Meridian Directorate: crisp rectangular/slotted naval drive bell, cool blue-white core -> pale cyan lip.
+				vec2 half_box = asp >= 1.0 ? vec2(0.62, 0.62 / asp) : vec2(0.62 * asp, 0.62);
+				float box_d = length(max(abs(p) - half_box, vec2(0.0)));
+				float slot_mask = (1.0 - smoothstep(0.04, 0.24, box_d));
+				float lip_band = (1.0 - smoothstep(0.08, 0.24, box_d)) * smoothstep(0.0, 0.14, box_d) * body;
+				vec3 core_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (lip_band * 0.72 + liner_heat * mix(0.80, 1.25, throat_burn)) + hot_col * (core_heat * mix(1.05, 1.95, throat_burn));
+				alpha = clamp(slot_mask * body * 0.24 * (1.0 - throat_burn * 0.45), 0.0, 0.32);
+				base = throat_base;
+				add = core_lit * slot_mask * I * fl;
+			} else if (ts == 2) {
+				// Ashfall Hullbreakers: hot-orange/amber recessed industrial throat -> darkened soot-rimmed nozzle lip.
+				float soot_rim = smoothstep(0.48, 0.88, r) * body;
+				vec3 industrial = throat_deep * (liner_heat * 0.95) + throat_mid * (liner_heat * mix(0.95, 1.45, throat_burn)) + hot_col * (core_heat * mix(0.90, 1.85, throat_burn));
+				alpha = clamp((body * 0.38 + soot_rim * 0.32) * (1.0 - throat_burn * 0.35), 0.0, 0.58);
+				base = throat_base;
+				add = industrial * (1.0 - soot_rim * 0.42) * I * fl;
+			} else if (ts == 3) {
+				// Chorus: organic peristaltic siphon vent (zero metal), bioluminescent amber-lime recessed organ glow.
+				float organ = clamp(liner_heat * 0.85 + core_heat * 0.95, 0.0, 1.2) * bio_breath;
+				vec3 bio_lit = throat_deep * (liner_heat * 0.80) + throat_mid * (organ * mix(0.85, 1.35, throat_burn)) + hot_col * (core_heat * mix(0.80, 1.65, throat_burn) * bio_breath);
+				alpha = clamp(body * 0.42 * (1.0 - throat_burn * 0.35), 0.0, 0.48);
+				base = throat_base;
+				add = bio_lit * I * fl;
+			} else if (ts == 4) {
+				// Glasswrights: faceted kiln-focus optical emitter ring, warm gold-white / cyan-prismatic focus core, zero soot.
+				float fd = (r - 0.52) / 0.14;
+				float focus_ring = exp(-(fd * fd)) * body;
+				vec3 optic_lit = throat_deep * (liner_heat * 0.65) + throat_mid * (focus_ring * mix(0.95, 1.45, throat_burn) + liner_heat * 0.55) + hot_col * (core_heat * mix(1.05, 1.90, throat_burn));
+				alpha = 0.0;
+				base = throat_base;
+				add = optic_lit * I * fl;
+			} else if (ts == 5) {
+				// Eclipse: dark monolithic shade disc ringed by pure violet corona only (R372: zero orange, zero green).
+				float shade_disc = (1.0 - smoothstep(0.42, 0.56, r)) * body;
+				float ed = (r - 0.64) / 0.11;
+				float ec_ring = exp(-(ed * ed)) * body;
+				float id = (r - 0.52) / 0.08;
+				float inner_lip = exp(-(id * id)) * liner_heat;
+				vec3 ec_lit = throat_deep * (liner_heat * 0.55 * (1.0 - shade_disc * 0.82)) + throat_mid * (ec_ring * mix(1.05, 1.65, throat_burn)) + hot_col * ((ec_ring * 0.72 + inner_lip * 0.45) * mix(0.90, 1.75, throat_burn));
+				alpha = clamp(shade_disc * 0.78 * (1.0 - throat_burn * 0.18), 0.0, 0.82);
+				base = throat_base;
+				add = ec_lit * I * fl;
+			} else {
+				// Sunward Crusade (ts == 0): banked deep-amber coal bed -> white-gold furnace heart.
+				vec3 deep_coal = throat_deep;
+				vec3 ember_liner = throat_mid;
+				vec3 furnace = deep_coal * (liner_heat * 0.85) + ember_liner * (liner_heat * mix(0.85, 1.35, throat_burn)) + hot_col * (core_heat * mix(0.95, 1.85, throat_burn));
+				alpha = clamp(body * 0.36 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
+				base = throat_base;
+				add = furnace * I * fl;
+			}
 		} else {
 			add = std_add;
 		}
@@ -3571,7 +3633,7 @@ uniform float fixture_floor = 0.0;
 // small HDR light like the core, so it reads as glowing even under the battle key. lamp_hdr scales its own emission map.
 uniform float lamp_hdr = 1.0;
 const vec3 LAMP_DEEPEN = vec3(1.0, 0.7, 0.45);
-const float WRECK_SHADOW_FILL = 0.075;   // issue 2966 polish: subtle dark-iron shadow fill without pale chalk wash
+const float WRECK_SHADOW_FILL = 0.22;   // issue 2966 r2: dark forged-iron cavity fill (~1/5 of lit deck) so shadow ribs read clearly without pale wash
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
 // Fable review B3: the surface's role (0 wall, deck, frame or machinery; 1 bone; 2 core; 3 glass; 4 organ or gland) and
@@ -3748,32 +3810,38 @@ void fragment() {
 	// Untagged rooms and unpainted liners keep the older section fallback.
 	vec4 section_finish = vec4(1.0, 0.5, 0.0, 0.0);
 	float tear_char = 0.0;
+	float sunward_depth = 0.5;
 	float wr_eff = wr;
 	if (stock_trim && open_f > 0.0) {
 		float depth = section_depth(rupture_depth_plane, vP, live_depth);
+		sunward_depth = depth;
 		if (wound_v2 == 0) {
 			// On a split wreck, blast soot lands right away instead of waiting 4 s (showcase is at split + 2 s).
 			float w_now = clamp(fx_wreck, 0.0, 1.0);
-			wr_eff = max(wr, 0.65 * w_now);
+			wr_eff = max(wr, 0.55 * w_now);
 			float extra_wr = clamp(wr_eff - wr, 0.0, 1.0);
-			lit *= 1.0 - extra_wr * v2_wreck_soot * 0.65;
+			lit *= 1.0 - extra_wr * v2_wreck_soot * 0.40;
 			float soot_n = 0.5 + 0.5 * sin(vP.x * 5.7 + sin(vP.y * 8.3 + vP.z * 6.1) * 1.4) * sin(vP.z * 7.1 - vP.y * 4.9);
 			float soot_fine = 0.5 + 0.5 * sin(vP.x * 16.3 - vP.z * 13.7 + vP.y * 11.1);
-			tear_char = (1.0 - smoothstep(0.0, 0.34 + 0.14 * soot_n, depth)) * (0.48 + 0.42 * soot_n);
-			float char_w = tear_char * (fx_wreck > 0.0 ? 0.78 : 0.48);
-			lit = mix(lit, v2_scorch_col * 0.24, char_w);
-			// Deeper shadowed bays plus forged-iron weathering mottling so decks and reactor match the dark hull.
-			lit *= mix(1.0, 0.30, smoothstep(0.06, 0.95, depth));
-			lit *= mix(0.68, 1.04, 0.65 * soot_n + 0.35 * soot_fine);
+			// Concentrate deep blast-scorch darkening toward the rupture core while keeping deeper decks/ribs legible.
+			tear_char = (1.0 - smoothstep(0.0, 0.36 + 0.14 * soot_n, depth)) * (0.50 + 0.42 * soot_n);
+			float char_w = tear_char * (fx_wreck > 0.0 ? 0.68 : 0.42);
+			lit = mix(lit, v2_scorch_col * 0.22, char_w);
+			lit *= mix(1.06, 0.58, smoothstep(0.08, 1.0, depth));
+			lit *= mix(0.80, 1.10, 0.65 * soot_n + 0.35 * soot_fine);
 			if (has_orm) {
 				float trim_ao = texture(base_orm, UV).r;
-				lit *= mix(0.46, 1.0, trim_ao);
+				lit *= mix(0.82, 1.0, trim_ao);
 			}
+			// Keep forged structural ribs and machinery housings readable against recessed wall/deck panels.
+			if (section_role == 2) { lit *= 1.24; }
+			else if (section_role == 4) { lit *= 1.14; }
 		} else {
 			lit *= mix(1.0, 0.52, depth);
 		}
 	} else if (wound_v2 != 3 && open_f > 0.0) {
 		float depth = section_depth(rupture_depth_plane, vP, live_depth);
+		sunward_depth = depth;
 		bool hardware = section_role >= 4 || role == 2;
 		vec3 stock = section_role == 5 || role == 2 ? interior_hardware[1] : interior_hardware[0];
 		mat3 roles = mat3(interior_hardware[2], interior_roles[1], hardware ? stock : interior_roles[2]);
@@ -3792,6 +3860,16 @@ void fragment() {
 			* mix(1.0, stock_value, relief);
 		if (glass_reveal > 0.0 && role == 3) { lit = mix(lit, glass_pearl, 0.18 * glass_reveal); }
 		lit *= mix(1.0, 1.0 - v2_wreck_soot * (1.0 - depth * 0.6), wr);
+		if (wound_v2 == 0) {
+			// Issue 2966 r2: deepen Sunward blast-scorch darkening toward the rupture core on non-open-bay ships
+			// (Bastion V17_37 and #3156) while preserving crisp metallic rib contrast.
+			float soot_n = 0.5 + 0.5 * sin(vP.x * 5.7 + sin(vP.y * 8.3 + vP.z * 6.1) * 1.4) * sin(vP.z * 7.1 - vP.y * 4.9);
+			float w_now = clamp(fx_wreck, 0.0, 1.0);
+			tear_char = (1.0 - smoothstep(0.0, 0.38 + 0.16 * soot_n, depth)) * (0.46 + 0.44 * soot_n) * w_now;
+			lit = mix(lit, v2_scorch_col * 0.20, tear_char * 0.72);
+			if (section_role == 2) { lit *= mix(1.22, 0.92, tear_char); }
+			else if (section_role == 4) { lit *= mix(1.12, 0.88, tear_char); }
+		}
 		ao *= section_finish.x;
 	}
 	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
@@ -3829,11 +3907,13 @@ void fragment() {
 	} else if (stock_trim) {
 		if (wound_v2 == 0) {
 			vec3 in_dn = fwidth(NORMAL);
-			float in_rough = max(orm.g, 0.66);
-			in_rough = mix(in_rough, 0.94, max(wr_eff * v2_wreck_soot, tear_char * 0.78));
+			bool rib_or_mach = section_role == 2 || section_role == 4;
+			float in_rough = rib_or_mach ? clamp(orm.g * 0.82, 0.38, 0.72) : max(orm.g, 0.60);
+			in_rough = mix(in_rough, 0.88, max(wr_eff * v2_wreck_soot * 0.55, tear_char * 0.72));
 			ROUGHNESS = sqrt(clamp(in_rough * in_rough + min(2.0 * dot(in_dn, in_dn), 0.28), 0.0, 1.0));
-			METALLIC = clamp(max(orm.b, 0.52) * (1.0 - 0.58 * tear_char) * (1.0 - 0.32 * wr_eff * v2_wreck_soot), 0.08, 0.85);
-			SPECULAR = mix(0.28, 0.10, tear_char) * ao * orm.r;
+			float base_m = max(orm.b, section_role == 2 ? 0.68 : 0.52);
+			METALLIC = clamp(base_m * (1.0 - 0.50 * tear_char) * (1.0 - 0.22 * wr_eff * v2_wreck_soot), 0.14, 0.88);
+			SPECULAR = mix(section_role == 2 ? 0.52 : 0.38, 0.14, tear_char) * ao;
 		} else {
 			ROUGHNESS = orm.g;
 			METALLIC = orm.b;
@@ -3845,14 +3925,24 @@ void fragment() {
 		if (role == 1) { rough = 0.55; }
 		if (wound_v2 <= 2) { rough = mix(rough, 0.92, wr * v2_wreck_soot); }
 		rough = mix(rough * 0.75, min(1.0, rough * 1.22), section_finish.y);
+		if (wound_v2 == 0) {
+			if (section_role == 2) { rough = min(rough, 0.58); }
+			rough = mix(rough, 0.90, tear_char * 0.72);
+		}
 		ROUGHNESS = mix(base_rough, rough, open_f);
 		float metal = (role == 1 || role == 4) ? 0.0 : ((wound_v2 <= 2 || wound_v2 == 5) ? 0.45 : 0.0);
 		if (has_orm) { metal = mix(metal, orm.b, 0.5); }
+		if (wound_v2 == 0) {
+			if (section_role == 2) { metal = max(metal, 0.62); }
+			metal *= 1.0 - 0.45 * tear_char;
+		}
 		METALLIC = mix(base_metal, metal, open_f) * (1.0 - glass_reveal);
-		SPECULAR = mix(0.5 - 0.40 * glass_reveal, 0.26, wound_v2 == 1 ? wr : 0.0) * ao;
+		float spec_base = mix(0.5 - 0.40 * glass_reveal, 0.26, wound_v2 == 1 ? wr : 0.0);
+		if (wound_v2 == 0) { spec_base = mix(section_role == 2 ? 0.54 : spec_base, 0.14, tear_char); }
+		SPECULAR = spec_base * ao;
 	}
 	AO = ao * (has_orm ? orm.r : 1.0);
-	AO_LIGHT_AFFECT = (stock_trim && wound_v2 == 0) ? 0.88 : 0.6;
+	AO_LIGHT_AFFECT = (stock_trim && wound_v2 == 0) ? 0.72 : 0.6;
 	// Authored tangent-space relief stays in the wound and wreck. Do not project fake seams on new faces.
 	if (has_normal) {
 		NORMAL_MAP = texture(base_normal, UV).rgb;
@@ -3897,7 +3987,7 @@ void fragment() {
 		// Issue 2966 r10b: a lamp lens (open-bay kit, role wall, its own emission map) joins the HDR band. Its diffuser
 		// takes little of the key (the map's lit texels only, so the bezel round it is unchanged), so it reads as a light,
 		// not as lit tan plastic.
-		if (role == 0 && fixture_floor > 0.0) {
+		if (role == 0 && fixture_floor > 0.0 && lamp_hdr > 1.5) {
 			lens = clamp(max(texture(base_em_tex, UV).r, max(texture(base_em_tex, UV).g, texture(base_em_tex, UV).b)) * 1.5, 0.0, 1.0);
 			// Issue 2966 r11 (Neon look r10: two 255-white blooms in the live breach cavity, a headlight at cam 60): on a
 			// powered live hull keep was 1, so the lens burned at 6x its map, 1.4x the wreck lamp Neon passed, and AgX
@@ -3908,21 +3998,28 @@ void fragment() {
 	}
 	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
 	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
-	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady)
+	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady).
+	// Issue 2966 r9/r2: broken-open Sunward cavities are occluded from the direct sun by the surrounding hull armor.
+	// Fold the dark-iron shadow fill and localized warm internal amber bounce into soft BEFORE R420's 0.25 non-HDR clamp
+	// so saturated non-HDR strips never exceed 0.25, while HDR core and lamp_hdr > 1.5 lenses remain separated after it.
 	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
+	if (fx_wreck > 0.0 && wound_v2 == 0) {
+		float w_clamp = clamp(fx_wreck, 0.0, 1.0);
+		float rib_boost = section_role == 2 ? 1.32 : (section_role == 4 ? 1.16 : 1.0);
+		float ember_band = 1.0 - smoothstep(0.12, 0.88, sunward_depth);
+		if (stock_trim) {
+			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.50) * rib_boost;
+			vec3 warm_bounce = v2_interior_accent * (0.016 + 0.022 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.45) * rib_boost;
+			soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;
+		} else if (open_f > 0.0) {
+			vec3 warm_cavity = v2_interior_accent * (0.010 + 0.020 * ember_band) * (0.35 + 0.65 * AO) * (1.0 - tear_char * 0.55) * rib_boost;
+			soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
+		}
+	}
 	float pk = max(soft.r, max(soft.g, soft.b));
 	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
+	soft = min(soft, vec3(0.25));
 	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
-	// Issue 2966 r9 (Neon look r8: "pitch-black triangles" on the bow and a black panel across the starboard chunk wall).
-	// Traced per pixel on the pilot frame: no faces fight there. They are rib webs and walls of the open-bay kit turned
-	// edge-on or away from the battle key on a tumbling wreck piece. The hull's shadow side reads from the space
-	// reflections (look.gd V2, ambient only 0.025), but a room's dark, rough trim takes almost none of them, so its
-	// shadow side drew at 3 percent of a lit deck (pixel value 8 against 90), a black cut-out shape. A broken-open room
-	// is open to space and to the lit plating round it: its shadow side keeps a dim fill of its own colour, about a
-	// fifth of a lit deck, so a rib in shadow reads as dark iron, not as a hole. Open-bay kit trim on a wreck only.
-	// Issue 2966 r10 (Neon look r9, scope note): Sunward (wound_v2 0) only, so a later open-bay kit on another faction
-	// (the Glasswrights' pearl glass) never picks up this fill by accident.
-	if (stock_trim && fx_wreck > 0.0 && wound_v2 == 0) { EMISSION += ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.65) * clamp(fx_wreck, 0.0, 1.0); }
 }
 """
 

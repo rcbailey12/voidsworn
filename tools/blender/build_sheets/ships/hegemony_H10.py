@@ -651,9 +651,8 @@ def build(K):
         else:
             y, z = RY + RHW, 0.35
         K.point('breach', 'hp_breach_%d' % i, (x, side * (y + 0.08), z), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (10.6, side * 1.55, -0.25), side='port' if side > 0 else 'stbd')
-        K.point('rcs', 'hp_rcs_%d' % (i + 2), (-7.75, side * (RY + RHW + 0.2), 0.42), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, (-2.2, side * (RY + RHW + 0.05), 0.2), side='port' if side > 0 else 'stbd')
     K.point('bay', 'hp_bay_0', (-2.45, 0.0, BAY['z1'] + 0.08), note='the drone bay doors: drones launch up', dir=(0, 0, 1))
 

@@ -418,8 +418,7 @@ def build(K):
         if x < X_MB:
             y = skin_y(x, 1 if y > 0 else -1, z)
         K.point('breach', 'hp_breach_%d' % i, (x, y, z), side=side, section=sec)
-    K.point('rcs', 'hp_rcs_0', (6.6, 1.61, -0.6), side='port')
-    K.point('rcs', 'hp_rcs_1', (6.6, -1.61, -0.6), side='stbd')
+    K.rcs_from_thrusters()
     K.point('board', 'hp_board_0', (-0.65, skin_y(-0.65, 1, -0.4), -0.4), side='port')
     K.point('board', 'hp_board_1', (-0.9, skin_y(-0.9, -1, -0.3), -0.3), side='stbd')
     for i, (hid, side) in enumerate(MOUTHS):

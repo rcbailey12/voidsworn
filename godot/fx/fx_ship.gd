@@ -68,8 +68,9 @@ var _eng_length_written := -1.0
 var _sick_length_written := -1.0
 var _eng_throttle_written := -1.0
 var _sick_throttle_written := -1.0
-var _sunward_nozzle_layout: Array = []   # issue 3140: built throat/plume offsets and widths for verification
-var _recoil_jets: Array = []             # issue 3140: unified twin-bore recoil RCS jets stepped on the effect clock
+var _nozzle_layout: Array = []           # issue 3140: built 6-faction throat/plume offsets, shapes, and widths for verification
+var _sunward_nozzle_layout: Array = []   # issue 3140: compatibility alias populated for Sunward builds
+var _recoil_jets: Array = []             # issue 3140: unified authored-mouth recoil RCS jets stepped on the effect clock
 var recoil_rcs_count := 0
 var recoil_rcs_fallback_count := 0
 var last_recoil_rcs: Dictionary = {}
@@ -582,14 +583,36 @@ static func plume_palette(fac_id: String, fac_info: Dictionary) -> Dictionary:
 		"ithar":
 			return {"core": eng.lerp(weap, 0.58), "wash": eng, "style": 4}
 		"deathless":
+			# R372: Eclipse accents are strictly violet only (never orange or green).
 			var wcore: Color = fac_info.get("weapon_core", eng) if fac_info.get("weapon_core") is Color else eng
-			var ew: Color = wcore.lerp(acc as Color, 0.22) if acc is Color else wcore
+			var ew: Color = wcore.lerp(eng, 0.35)
 			return {"core": eng.lerp(Color(0.94, 0.88, 1.0), 0.45), "wash": ew, "style": 5}
 		_:
 			# Issue 3140: Sunward forged-iron combustion palette (hot white-gold inner core + deep ember-red outer wash,
 			# zero frost-white washout across the riveted bell rim).
 			var vw: Color = Color(eng.r * 0.86, eng.g * 0.34, eng.b * 0.10)
 			return {"core": Color(1.0, 0.95, 0.78).lerp(eng, 0.12), "wash": vw, "style": 0}
+
+
+static func throat_palette(fac_id: String, _fac_info: Dictionary = {}) -> Dictionary:
+	return SHIP_VIEW.THRUST.throat_palette(fac_id)
+
+
+static func _apply_throat_palette(mat: ShaderMaterial, fac_id: String, mean_aspect := 1.0) -> void:
+	var tpal := throat_palette(fac_id)
+	var deep: Color = tpal["deep"]
+	var mid: Color = tpal["mid"]
+	var hot: Color = tpal["hot"]
+	var burn_c: Color = tpal["burn"]
+	var base_c: Color = tpal["base"]
+	mat.set_shader_parameter("throat_mode", 1.0)
+	mat.set_shader_parameter("throat_style", float(int(tpal["style"])))
+	mat.set_shader_parameter("throat_aspect", clampf(mean_aspect, 0.45, 3.0))
+	mat.set_shader_parameter("throat_deep", Vector3(deep.r, deep.g, deep.b))
+	mat.set_shader_parameter("throat_mid", Vector3(mid.r, mid.g, mid.b))
+	mat.set_shader_parameter("throat_hot", Vector3(hot.r, hot.g, hot.b))
+	mat.set_shader_parameter("throat_burn_col", Vector3(burn_c.r, burn_c.g, burn_c.b))
+	mat.set_shader_parameter("throat_base", Vector3(base_c.r, base_c.g, base_c.b))
 
 
 static func _apply_plume_palette(mat: ShaderMaterial, fac_id: String, fac_info: Dictionary) -> void:
@@ -615,8 +638,13 @@ func _build_engines(fx) -> void:
 	# Issue 1991: the legacy wound switch must not change the drive's faction exhaust either.
 	var corsair := extra == "soot"
 	var sunward: bool = faction == "voidsworn"
+	var tpal := throat_palette(faction)
+	var default_shape := str(tpal.get("shape", "circle"))
 	eng_soot = corsair
+	_nozzle_layout = []
 	_sunward_nozzle_layout = []
+	var aspect_sum := 0.0
+	var aspect_cnt := 0
 	var q = POOLS.quad_shape()
 	var rs = POOLS.ribbon_shape(14)
 	var b_main = b
@@ -637,41 +665,50 @@ func _build_engines(fx) -> void:
 		var np: Vector3 = nz["p"]
 		var r: float = nz["r"]
 		var nd: Vector3 = nz.get("d", Vector3(-1, 0, 0))
-		var recess: float = float(nz.get("recess", r * 0.44))
+		var shape: String = str(nz.get("shape", default_shape))
+		if not hull.nozzles_from_kit:
+			shape = default_shape
+		var recess: float = float(nz.get("recess", r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)))
 		var inner_r: float = float(nz.get("inner_r", r * 0.50))
 		var nz_w: float = float(nz.get("width", r * 2.0))
+		var nz_h: float = float(nz.get("height", r * 2.0))
+		var aspect: float = float(nz.get("aspect", nz_w / maxf(nz_h, 1e-4)))
+		aspect_sum += clampf(aspect, 0.45, 3.0)
+		aspect_cnt += 1
 		# velocities below are written for a plume along -X; turned onto this nozzle's own direction
 		var rot := Basis(Quaternion(Vector3(-1, 0, 0), nd)) if nd.dot(Vector3(-1, 0, 0)) > -0.999 else Basis(Vector3.UP, PI)
-		var plume = clampf(1.5 * hull.W, 2.0, 32.0)
+		# Issue 3140: 6-faction recessed engine interior seated inside the physical nozzle bell/aperture (zero detached
+		# r * 5.0 corona billboard) and bounded main plume sized to each faction's physical exit geometry.
+		var throat_inset := recess * (0.40 if sunward else (0.35 if (shape == "optic" or shape == "vent") else 0.38))
+		var throat_p: Vector3 = np - nd * throat_inset
+		var throat_d := clampf(inner_r * 2.85, r * 1.10, r * 1.54)
+		if not sunward:
+			match shape:
+				"rect":
+					throat_d = clampf(maxf(nz_w, nz_h) * 0.94, r * 1.15, r * 1.85)
+				"ring":
+					throat_d = clampf(r * 1.58, inner_r * 2.10, r * 1.72)
+				"optic":
+					throat_d = clampf(maxf(nz_w, nz_h) * 0.90, r * 1.15, r * 1.65)
+				"vent":
+					throat_d = clampf(inner_r * 2.65, r * 1.05, r * 1.50)
+				_:
+					throat_d = clampf(inner_r * 2.80, r * 1.12, r * 1.56)
+		b.add(q, POOLS.pack(Vector4(throat_p.x, throat_p.y, throat_p.z, -20.0), Vector4(0, 0, 0, 1.0),
+			Vector4(eng.r, eng.g, eng.b, 1.35), Vector4(throat_d, throat_d, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
+		var plume_inset := recess * (0.45 if sunward else (0.28 if (shape == "optic" or shape == "vent") else 0.38))
+		var rp: Vector3 = np - nd * plume_inset
+		var plume_len := clampf(maxf(1.22 * hull.W, r * 7.5), 2.2, 26.0) if sunward else clampf(maxf(1.35 * hull.W, r * 7.2), 2.2, 30.0)
+		var w0 := minf(nz_w * 0.88, r * 1.66) if sunward else (minf(nz_w * 0.92, r * 1.88) if shape == "rect" else minf(nz_w * 0.86, r * 1.68))
+		var w1 := clampf(inner_r * 0.82, r * 0.34, r * 0.54) if sunward else clampf(inner_r * 0.88, r * 0.36, r * 0.72)
+		rb.add(rs, POOLS.pack(Vector4(rp.x, rp.y, rp.z, 3 if corsair else 0), Vector4(nd.x, nd.y, nd.z, plume_len),
+			Vector4(eng.r, eng.g, eng.b, 0.95 if sunward else 0.92), Vector4(w0, w1, fx.rng.randf(), 0), Vector4(-20.0, 1.0, 1.0, 0)))
+		var layout_row := {"p": np, "d": nd, "r": r, "shape": shape, "width": nz_w, "height": nz_h, "aspect": aspect,
+			"recess": recess, "inner_r": inner_r, "throat_p": throat_p, "throat_d": throat_d,
+			"plume_p": rp, "w0": w0, "w1": w1, "has_corona": false}
+		_nozzle_layout.append(layout_row)
 		if sunward:
-			# Issue 3140: Sunward recessed coal-bed furnace throat seated inside the bell recess (strictly inside inner_r,
-			# never a mouth-covering billboard or r * 5.0 frost-white corona) and tight combustion plume bounded inside the bell rim.
-			var throat_inset := recess * 0.40
-			var throat_p: Vector3 = np - nd * throat_inset
-			var throat_d := clampf(inner_r * 2.85, r * 1.10, r * 1.54)
-			b.add(q, POOLS.pack(Vector4(throat_p.x, throat_p.y, throat_p.z, -20.0), Vector4(0, 0, 0, 1.0),
-				Vector4(eng.r, eng.g, eng.b, 1.35), Vector4(throat_d, throat_d, 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
-			var plume_inset := recess * 0.45
-			var rp: Vector3 = np - nd * plume_inset
-			var sun_plume := clampf(maxf(1.22 * hull.W, r * 7.5), 2.2, 26.0)
-			var w0 := minf(nz_w * 0.88, r * 1.66)
-			var w1 := clampf(inner_r * 0.82, r * 0.34, r * 0.54)
-			rb.add(rs, POOLS.pack(Vector4(rp.x, rp.y, rp.z, 0), Vector4(nd.x, nd.y, nd.z, sun_plume),
-				Vector4(eng.r, eng.g, eng.b, 0.95), Vector4(w0, w1, fx.rng.randf(), 0), Vector4(-20.0, 1.0, 1.0, 0)))
-			_sunward_nozzle_layout.append({"p": np, "d": nd, "r": r, "recess": recess, "inner_r": inner_r,
-				"throat_p": throat_p, "throat_d": throat_d, "plume_p": rp, "w0": w0, "w1": w1, "has_corona": false})
-		else:
-			b.add(q, POOLS.pack(Vector4(np.x, np.y, np.z, -20.0), Vector4(0, 0, 0, 1.0), Vector4(eng.r, eng.g, eng.b, 2.0),
-				Vector4(r * 2.8, r * 2.8, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
-			var acc = fac.get("accent")
-			if acc is Color:
-				# a corona round the core in the faction's second colour (faction look data, accent; three factions set one)
-				b.add(q, POOLS.pack(Vector4(np.x, np.y, np.z, -20.0), Vector4(0, 0, 0, 1.0), Vector4(acc.r, acc.g, acc.b, 0.9),
-					Vector4(r * 5.0, r * 5.0, 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
-			# Issue 2042 item 3: tuck root slightly into the nozzle bell and widen quad for soft outer wash around the bright core.
-			var rp: Vector3 = np - nd * (r * 0.12)
-			rb.add(rs, POOLS.pack(Vector4(rp.x, rp.y, rp.z, 3 if corsair else 0), Vector4(nd.x, nd.y, nd.z, plume), Vector4(eng.r, eng.g, eng.b, 0.92),
-				Vector4(r * 2.15, r * 0.82, fx.rng.randf(), 0), Vector4(-20.0, 1.0, 1.0, 0)))
+			_sunward_nozzle_layout.append(layout_row)
 		if corsair:
 			# soot coughs (the Corsair exception: haphazard, junky)
 			for k in 9:
@@ -686,15 +723,17 @@ func _build_engines(fx) -> void:
 					Vector4(eng.r * 0.4, eng.g * 0.4, eng.b * 0.3, 0.35), Vector4(r * 0.8, r * 3.0, 20, fx.rng.randf()), Vector4(2.4, 0, 0.6, 0)))
 		elif extra == "embers":
 			# A looping local batch shares the same spark as burst and hit effects.
+			# R372: Eclipse drive embers stay strictly violet (never gold accent from faction_looks.json).
 			var sparks := sick_sparks if ni == sick_nozzle else drive_sparks
+			var ember_tint: Color = eng if faction == "deathless" else Color.TRANSPARENT
 			for k in 3:
 				var v2 := rot * Vector3(-6, fx.rng.randf() - 0.5, fx.rng.randf() - 0.5)
 				var shutter := lerpf(0.035, 0.065, fx.rng.randf())
 				sparks.add(qs, fx.spark_particle(np, -20.0 + k * 1.3, 0.9, faction, 2.2, shutter,
-					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9))
+					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9, ember_tint))
+	var mean_aspect := (aspect_sum / float(aspect_cnt)) if aspect_cnt > 0 else 1.0
 	_eng_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
-	if sunward:
-		_eng_mat.set_shader_parameter("throat_mode", 1.0)
+	_apply_throat_palette(_eng_mat, faction, mean_aspect)
 	_eng_rib_mat = fx.mat(SH.RIBBON, 1)
 	_apply_plume_palette(_eng_rib_mat, faction, fac)
 	_eng_gate_written = -1.0
@@ -719,8 +758,7 @@ func _build_engines(fx) -> void:
 	_sick_rib_mat = null
 	if sick_nozzle >= 0:
 		_sick_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
-		if sunward:
-			_sick_mat.set_shader_parameter("throat_mode", 1.0)
+		_apply_throat_palette(_sick_mat, faction, mean_aspect)
 		_sick_rib_mat = fx.mat(SH.RIBBON, 1)
 		_apply_plume_palette(_sick_rib_mat, faction, fac)
 		sb.build(_sick_mat, holder, "fx_eng_sick_core")
@@ -888,26 +926,32 @@ func _write_engine_gate(fx, gate: float) -> void:
 	var throat_gate := gate
 	var rib_gate := gate
 	var throat_burn := 0.0
-	var length := clampf(0.5 + 0.5 * _eng_cur, 0.0, 1.8)
-	var throttle := clampf(_eng_cur / 1.4, 0.15, 1.4)
-	if sunward:
-		# Issue 3140: parked Sunward hulls keep a recessed banked coal-bed throat glow with ZERO external plume tail
-		# and ZERO trailing embers; cruise smoothly ramps the furnace throat to white-gold and extends the plume.
-		# Issue 462 / death_retirement_check: preserve the two-frame death tell flare before cutting both gates dark.
-		var death_flaring: bool = dead and fx.now < float(get_meta("death_flare_until", -1.0)) and gate > 0.001
-		if dead and not death_flaring:
-			throat_burn = 0.0
-			throat_gate = 0.0
-			rib_gate = 0.0
-			length = 0.0
-			throttle = 0.0
-		else:
-			var burn_u := clampf((_eng_cur - 0.30) / 0.90, 0.0, 1.0)
-			throat_burn = burn_u
-			throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
-			rib_gate = gate * burn_u
-			length = clampf((0.45 + 0.55 * _eng_cur) * burn_u, 0.0, 1.8)
-			throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
+	var length := 0.0
+	var throttle := 0.0
+	# Issue 3140: parked hulls across all 6 factions keep a recessed interior throat glow with ZERO external plume tail
+	# and ZERO trailing embers; cruise smoothly ramps throat_burn to 1.0 and extends the main plume.
+	# Issue 462 / death_retirement_check: preserve the two-frame death tell flare before cutting both gates dark.
+	var death_flaring: bool = dead and fx.now < float(get_meta("death_flare_until", -1.0)) and gate > 0.001
+	if dead and not death_flaring:
+		throat_burn = 0.0
+		throat_gate = 0.0
+		rib_gate = 0.0
+		length = 0.0
+		throttle = 0.0
+	elif sunward:
+		var burn_u := clampf((_eng_cur - 0.30) / 0.90, 0.0, 1.0)
+		throat_burn = burn_u
+		throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
+		rib_gate = gate * burn_u
+		length = clampf((0.45 + 0.55 * _eng_cur) * burn_u, 0.0, 1.8)
+		throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
+	else:
+		var burn_u := clampf((_eng_cur - 0.30) / 0.70, 0.0, 1.0)
+		throat_burn = burn_u
+		throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
+		rib_gate = gate * burn_u
+		length = clampf((0.5 + 0.5 * _eng_cur) * burn_u, 0.0, 1.8)
+		throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
 	if throat_gate != _eng_gate_written:
 		_eng_gate_written = throat_gate
 		_eng_mat.set_shader_parameter("gate", throat_gate)
@@ -916,7 +960,7 @@ func _write_engine_gate(fx, gate: float) -> void:
 		if _eng_spark_mat != null:
 			_eng_spark_mat.set_shader_parameter("gate", rib_gate)
 		_eng_rib_mat.set_shader_parameter("gate", rib_gate)
-	if sunward and throat_burn != _eng_throat_burn_written:
+	if throat_burn != _eng_throat_burn_written:
 		_eng_throat_burn_written = throat_burn
 		_eng_mat.set_shader_parameter("throat_burn", throat_burn)
 	if length != _eng_length_written:
@@ -937,7 +981,7 @@ func _write_engine_gate(fx, gate: float) -> void:
 			if _sick_spark_mat != null:
 				_sick_spark_mat.set_shader_parameter("gate", sick_rib_gate)
 			_sick_rib_mat.set_shader_parameter("gate", sick_rib_gate)
-		if sunward and throat_burn != _sick_throat_burn_written:
+		if throat_burn != _sick_throat_burn_written:
 			_sick_throat_burn_written = throat_burn
 			_sick_mat.set_shader_parameter("throat_burn", throat_burn)
 		var sick_length := length * _sick_len
@@ -980,8 +1024,13 @@ func _update_trails(fx, _moved: bool) -> bool:
 	# Let old exhaust cool in place, without sampling or anchoring to the pinched or hidden hull.
 	var rift_pose: bool = _rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)
 	var active_burn: bool = not rift_pose and (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
+	var parked_hold := false
 	if faction == "voidsworn" and not flaring and _moving <= 0.0 and engine_level <= 1.05:
 		active_burn = false
+	elif not flaring and not _moved and _moving <= 0.0 and engine_level <= 1.05 and lvl <= 0.35:
+		# Issue 3140 / build_d_check: parked non-Sunward hulls seed at most 1 invisible destination anchor sample
+		# (so Blink/warp restart works without a bridge) and never grow a visible 2-point parked trail.
+		parked_hold = true
 	var xfm := Transform3D.IDENTITY
 	if active_burn:
 		xfm = xf()
@@ -995,12 +1044,13 @@ func _update_trails(fx, _moved: bool) -> bool:
 		# or throttling down never drags old exhaust along with the nozzle.
 		# (issue 1581, OpenAI review F4: no fresh exhaust while the battle has the drive cold, even as the plume eases down)
 		var start := Vector3.ZERO
-		var anchored := active_burn and not dead_nozzles.has(ti)
+		var anchored := active_burn and not parked_hold and not dead_nozzles.has(ti)
 		if active_burn:
 			# Issue 2042 item 2: anchor the trail root directly to the live nozzle (no stern gap).
 			start = xfm * (t["p"] as Vector3)
 			var move := 0.0 if hist.is_empty() else (hist[0][0] as Vector3).distance_to(start)
-			if hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)):
+			var can_sample: bool = hist.is_empty() if parked_hold else (hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)))
+			if can_sample:
 				# A sick or dead nozzle still lays dim samples so the old ribbon fades through the gap.
 				var lvl_t := 0.0
 				if anchored:
@@ -2185,13 +2235,14 @@ func _rcs(fx) -> void:
 		if gd.dot(n) < 0.15:
 			gd = n
 		var axis := dir_world(gd)
-		if faction != "voidsworn":
-			fx.record_spawn(self, wp)
+		var use_unified_rcs: bool = faction == "voidsworn" or bool(hull.rcs_mouths_authored)
+		if use_unified_rcs:
+			# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's authored-mouth SH.RCS_JET emitter.
+			if _emit_recoil_rcs(fx, faction, h, gd, wp, axis, 0.85 if braking else 0.55) and wp.is_finite():
+				fx.record_spawn(self, wp)
+			continue
+		fx.record_spawn(self, wp)
 		match faction:
-			"voidsworn":
-				# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's compact twin-bore RCS_JET emitter.
-				if _emit_sunward_recoil_rcs(fx, h, gd, wp, axis, 0.85 if braking else 0.55) and wp.is_finite():
-					fx.record_spawn(self, wp)
 			"ithar":
 				# R412: keep the pale-gold correction glints until Ryan picks a new jet colour.
 				fx.spr(wp, fx.now, 0.14, Color(1.0, 0.86, 0.57), 1.5, 0.65 * k, 0.18 * k, 16, axis * k, 0.0, 0.0, 0.0, 13.0)
@@ -2207,11 +2258,15 @@ func _rcs(fx) -> void:
 
 
 func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
+	return _emit_recoil_rcs(fx, "voidsworn", hit, local_d, world_p, world_d, strength)
+
+
+func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
 	var local_p: Vector3 = hit["p"] as Vector3
 	if not local_p.is_finite():
 		return false
 	var allow_fallback: bool = not bool(hull.rcs_mouths_authored)
-	var emit_local_d: Vector3 = SHIP_VIEW.sunward_rcs_emit_dir(hit, local_d, allow_fallback)
+	var emit_local_d: Vector3 = SHIP_VIEW.rcs_emit_dir(hit, local_d, allow_fallback)
 	if emit_local_d == Vector3.ZERO:
 		return false
 	var in_tree: bool = is_instance_valid(root) and root.is_inside_tree()
@@ -2221,21 +2276,33 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 	var emit_world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * emit_local_d) if in_tree else SHIP_VIEW.finite_unit_dir(world_d)
 	if emit_world_d == Vector3.ZERO:
 		return false
-	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec("voidsworn", hull.L, strength, true, 0.0, 0.0, false, 1.0)
-	var bore_origins: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_origins(hit, emit_local_d, hull.L, allow_fallback)
-	if bore_origins.is_empty():
+	var bore_samples: Array[Dictionary] = SHIP_VIEW.rcs_bore_samples(fac_id, hit, emit_local_d, hull.L, allow_fallback)
+	if bore_samples.is_empty():
 		return false
+	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec(fac_id, hull.L, strength, true, 0.0, 0.0, false, 1.0, 0.55, bore_samples.size())
+	var bore_origins: Array[Vector3] = []
 	var bore_offsets: Array[Vector3] = []
 	var bore_worlds: Array[Vector3] = []
-	for origin in bore_origins:
+	var bore_dirs: Array[Vector3] = []
+	var bore_world_dirs: Array[Vector3] = []
+	for bs in bore_samples:
+		var origin: Vector3 = bs["p"]
+		var bore_local_d: Vector3 = bs["d"]
 		if not origin.is_finite():
 			return false
 		var off: Vector3 = origin - local_p
 		var bw: Vector3 = (ship_xf * origin) if in_tree else world_p
 		if not off.is_finite() or not bw.is_finite():
 			return false
+		var b_world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * bore_local_d) if in_tree else SHIP_VIEW.finite_unit_dir(bore_local_d)
+		if b_world_d == Vector3.ZERO:
+			bore_local_d = emit_local_d
+			b_world_d = emit_world_d
+		bore_origins.append(origin)
 		bore_offsets.append(off)
 		bore_worlds.append(bw)
+		bore_dirs.append(bore_local_d)
+		bore_world_dirs.append(b_world_d)
 	var seed_val: float = fx.rng.randf()
 	recoil_rcs_count += 1
 	if not hit.has("mouths"):
@@ -2243,6 +2310,7 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 	last_recoil_rcs = {
 		"p": local_p, "d": emit_local_d, "mouth_dir": hit.get("mouth_dir", Vector3.ZERO),
 		"world_d": emit_world_d, "bore_worlds": bore_worlds,
+		"bore_dirs": bore_dirs, "bore_world_dirs": bore_world_dirs,
 		"len": float(spec["len"]), "w_root": float(spec["w_root"]),
 		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
 		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
@@ -2254,13 +2322,15 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 	for bi in bore_origins.size():
 		var bore_local: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = bore_worlds[bi]
-		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet("voidsworn", emit_world_d, float(spec["len"]),
+		var bore_local_d: Vector3 = bore_dirs[bi]
+		var bore_world_d: Vector3 = bore_world_dirs[bi]
+		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet(fac_id, bore_world_d, float(spec["len"]),
 			float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), fposmod(seed_val + float(bi) * 0.37, 1.0))
 		mi.name = "fx_rcs_recoil_%d" % bi
 		mi.top_level = true
 		root.add_child(mi)
 		mi.global_position = bore_world
-		_recoil_jets.append({"n": mi, "p": bore_local, "d": emit_local_d, "t": 0.0, "life": float(spec["life"])})
+		_recoil_jets.append({"n": mi, "p": bore_local, "d": bore_local_d, "t": 0.0, "life": float(spec["life"])})
 	return true
 
 
@@ -3644,9 +3714,10 @@ func _cough(fx) -> void:
 		for j in 4:
 			fx.spr(p + d * r * 0.5, fx.now + j * 0.06, 0.9 + 0.2 * fx.rng.randf(), col, 0.55, r * 1.1, r * 4.2, kind,
 				fx.rcone(d, 0.35) * r * (5.0 + 3.0 * fx.rng.randf()), 2.0)
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
 	for j in (0 if faction == "chorus" else 5):   # issue 1741: a Chorus drive coughs spores, no sparks
 		fx.spark(p + d * r * 0.4, fx.now + fx.rng.randf() * 0.12, 0.18 + 0.12 * fx.rng.randf(), faction, 3.0,
-			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE)
+			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
 	_wlog(["cough", sick_nozzle, fx.now])
 
 
@@ -3842,13 +3913,14 @@ func _stern_sparks(fx) -> void:
 	_wlog(["stern_spark", dead_nozzles.size(), fx.now])
 	if faction == "chorus":
 		return   # a dead Chorus drive only coughs its spores (_cough)
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
 	for ni in dead_nozzles:
 		var nz: Dictionary = hull.nozzles[ni]
 		var p := to_world(nz["p"])
 		var d := dir_world(nz.get("d", Vector3(-1, 0, 0))).normalized()
 		for j in 3:
 			fx.spark(p, fx.now + fx.rng.randf() * 0.1, 0.16 + 0.1 * fx.rng.randf(), faction, 3.0, 0.05, 0.07,
-				fx.rcone(d, 0.7) * float(nz["r"]) * (6.0 + 4.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE)
+				fx.rcone(d, 0.7) * float(nz["r"]) * (6.0 + 4.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
 
 
 # The knocked-out slots as shown, the turrets jammed for them and the slots whose fixed mount smokes (for the checks).

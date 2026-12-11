@@ -366,7 +366,9 @@ def build(K):
             if o.get('grp') == fid:
                 o['part_kind'] = 'engine'; o['machine'] = 1
         K.features.append(dict(id=fid, kind='engine', what='grown stern drive optic, white bloom', count=1,
-                               pos=(EX, y, -0.02), exit=(EX, y, -0.02), radius=0.86 * SR,
+                               pos=(EX, y, -0.02), exit=(EX, y, -0.02), radius=0.86 * SR, shape='optic',
+                               width=round(2.0 * 0.86 * SR, 6), height=round(2.0 * 0.88 * SR, 6),
+                               aspect=round(0.86 / 0.88, 6), recess=round(0.31 * SR, 6), inner_r=round(0.45 * SR, 6),
                                aim=(180, 0), src='picture', note='Drive lens only; no flame, exhaust mesh or weapon.', inv=['stern_cluster']))
         K.fitdata.append(dict(id=fid, kind='engine', cones=[dict(apex=(EX, y, -0.02), dir=(-1, 0, 0), r0=0.86 * SR, half=10, length=5)]))
         K.built.append(dict(id=fid, kind='engine', inv=['stern_cluster'], shaped=True, detailed=True,
@@ -444,7 +446,7 @@ def build(K):
     # Issue 1282 (Fable on PR 1184): one RCS point per side at each end, so the game's braking, side and turning jets each
     # find an authored point on their own side and end (two points left half the requests on the surface ray).
     for i, (x, a) in enumerate(((-9, 0), (-9, math.pi), (6, 0), (6, math.pi))):
-        K.point('rcs', 'hp_rcs_%d' % i, skin(x, a))
+        gw_hull.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, 'port' if a == 0 else 'stbd', radius=0.14)
     for i, (x, a) in enumerate(((-9, 0), (6, math.pi))):
         K.point('board', 'hp_board_%d' % i, skin(x, a))
     K.colour('opaque champagne pearl ribbons, silver lines', 10.25, -13, 'ribbons over the core and the drawn forward lances')

@@ -371,8 +371,7 @@ def build(K):
                                               (-0.9, -1.4, 2.0, 'mid', 'stbd'), (-3.8, 1.3, 1.98, 'mid', 'port'), (0.9, -2.4, 0.5, 'mid', 'stbd'),
                                               (-9.3, 1.78, 0.9, 'eng', 'port'), (-10.2, -1.42, -0.9, 'eng', 'stbd')]):
         K.point('breach', 'hp_breach_%d' % i, (x, y, z), side=side, section=sec, note='on a shade band')
-    K.point('rcs', 'hp_rcs_0', (1.6, surf(1.6, 1, 0.95), 0.95), side='port'); K.point('rcs', 'hp_rcs_1', (1.6, surf(1.6, -1, 0.95), 0.95), side='stbd')
-    K.point('rcs', 'hp_rcs_2', (-7.5, 2.1, 0.0), side='port'); K.point('rcs', 'hp_rcs_3', (-7.5, -2.1, 0.0), side='stbd')
+    K.rcs_from_thrusters()
     # issue 618: the boarding origins the game contract needs (HARDPOINTS.md: one a side, mid hull): the flanks over the belt,
     # between the strip lights, where the reclaim swarms leave the dark decks
     K.point('board', 'hp_board_0', (-2.4, surf(-2.4, 1, 0.95), 0.95), side='port'); K.point('board', 'hp_board_1', (-2.4, surf(-2.4, -1, 0.95), 0.95), side='stbd')

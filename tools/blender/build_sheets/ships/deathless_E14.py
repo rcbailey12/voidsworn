@@ -332,9 +332,7 @@ def build(K):
     K.point('breach', 'hp_breach_0', (XR + 0.05, R_OUT + 0.002, 0.0), side='port', section='prow', note='on the ring\'s port beam plate, its outer rim')
     K.point('breach', 'hp_breach_1', (XR - 0.05, -R_OUT - 0.002, 0.0), side='stbd', section='mid', note='on the ring\'s starboard beam plate, its outer rim')
     K.point('breach', 'hp_breach_2', (-3.1, 0.25, _k.sec_at(HULL, -3.1)[4] + 0.002), side='port', section='eng', note='on the stern block\'s roof (no shade plate reaches the engine third)')
-    for i, side in enumerate((1, -1)):
-        p_, n_ = chamfer_pt(HULL, 0.55, side)
-        K.point('rcs', 'hp_rcs_%d' % i, p_, side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
         K.point('board', 'hp_board_%d' % i, (-0.5, side * _k.sec_at(HULL, -0.5)[1], 0.0), side='port' if side > 0 else 'stbd')
 

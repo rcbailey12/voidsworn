@@ -705,10 +705,8 @@ def build(K):
                                         (-6.4, 'eng', 1), (-11.4, 'eng', -1))):
         h = half_ring(x); y, z = h[10][0], (h[10][1] + h[11][1]) / 2 + 0.25
         K.point('breach', 'hp_breach_%d' % i, (x, side * (y + 0.08), z), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (XF + 0.1, side * 2.05, -0.35), side='port' if side > 0 else 'stbd')
-        h = half_ring(-12.9)
-        K.point('rcs', 'hp_rcs_%d' % (i + 2), (-12.9, side * (h[10][0] + 0.2), h[10][1] + 0.3), side='port' if side > 0 else 'stbd')
         h = half_ring(-2.4)
         K.point('board', 'hp_board_%d' % i, (-2.4, side * (h[10][0] + 0.05), (h[10][1] + h[11][1]) / 2), side='port' if side > 0 else 'stbd')
 

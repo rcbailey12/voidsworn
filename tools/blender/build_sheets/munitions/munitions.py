@@ -2,9 +2,12 @@
 # the hull finish. This file builds every munition body from the kits' own parts (tools/blender/kits/<faction>/parts.py), with the
 # kits' material rows, at game size: the code casing it replaces (godot/fx/fx_weapons.gd _casing) is 2.3 long (x -1.15 to 1.15),
 # radius 0.29, +X the nose, +Y left, +Z up. The game scales it like the old casing (k x unit, rockets x 0.55).
-# Who fires what (data.js): Sunward torp (harrow), Hullbreaker torp and htorp (their rockets trait: four small rockets a volley).
-# The Glasswright star torpedo is a glowing effect and stays one (ships.md section 9). No other faction fires torpedoes.
-# Run: V/bin/python tools/blender/build_sheets/munitions/munitions.py [out dir] [export|flat|review]   (bpy 4.5 wheel, cloud or PC)
+# Bodies built here: Sunward torp (voidsworn_torp), Hullbreaker rockets (corsair_rockets), Chorus close-in bone bolt
+# (chorus_bolt), and Ryan's three picked torpedo bodies (issue 1943 run 2, built for #1988 destroyer torpedoes):
+# Meridian Directorate HT-C module stack (hegemony_torp), Chorus CT-A seed pod (chorus_torp), and Eclipse ET-A shade dart
+# (deathless_torp). godot/fx/fx_weapons.gd _kit_body loads <faction>_<look>.glb automatically.
+# The Glasswright star torpedo is a glowing effect and stays one (ships.md section 9).
+# Run: blender --background --python tools/blender/build_sheets/munitions/munitions.py -- [out dir] [export|flat|review] [--only a,b] [--cpu]
 # With no arguments it writes the picked bodies to godot/fx/munition_bodies/<faction>_<look>.glb, which the game loads.
 import importlib.util
 import math
@@ -16,8 +19,9 @@ REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..'))
 KITS = os.path.join(REPO, 'tools', 'blender', 'kits')
 sys.path.insert(0, os.path.join(KITS, 'shared'))
 import bpy  # noqa: E402,F401  (the bpy wheel provides mathutils)
+import bmesh  # noqa: E402
 from mathutils import Vector, Matrix  # noqa: E402
-from geom import Part, revolve, block, moved, ring_band  # noqa: E402
+from geom import Part, revolve, prism, octa, block, moved, ring_band, rod  # noqa: E402
 
 L = 2.3          # the old casing's length
 X0, X1 = -1.15, 1.15
@@ -33,6 +37,8 @@ VS = kit('voidsworn')
 HB = kit('hullbreakers')
 HBC = kit('hullbreakers', 'craft.py')
 CH = kit('chorus')
+HG = kit('hegemony')
+EC = kit('eclipse')
 
 # the sheet kit's shared rows (tools/blender/build_sheets/kit.py MATS) the munitions use, plus each kit's own rows
 BASE_MATS = {
@@ -40,17 +46,28 @@ BASE_MATS = {
     'steel': ((0.20, 0.20, 0.21), 0), 'dark': ((0.012, 0.011, 0.011), 0), 'glow': ((1.0, 0.25, 0.08), 8),
     'ember': ((0.9, 0.22, 0.06), 1.6), 'warhead': ((0.42, 0.12, 0.06), 0), 'brass': ((0.42, 0.30, 0.12), 0),
     'blood': ((0.33, 0.05, 0.05), 0),
+    # Eclipse (deathless) rows: satin violet-obsidian plates and cold violet corona accents (R372, never orange or green)
+    'shade': ((0.018, 0.012, 0.026), 0), 'shade2': ((0.032, 0.020, 0.050), 0),
+    'mauve': ((0.115, 0.060, 0.135), 0), 'violet': ((0.070, 0.034, 0.105), 0),
+    'lilac': ((0.150, 0.115, 0.165), 0), 'gunv': ((0.045, 0.038, 0.055), 0),
+    'sglass': ((0.013, 0.008, 0.024), 0), 'esmoke': ((0.010, 0.006, 0.018), 0),
+    'corona': ((0.60, 0.30, 1.0), 1.05), 'ecore': ((0.62, 0.34, 1.0), 1.35), 'lens': ((0.60, 0.30, 1.0), 1.25),
 }
 MATS = dict(BASE_MATS)
 MATS.update(VS.MATS)
+MATS.update(HG.MATS)
 MATS['oath'] = ((0.62, 0.65, 0.68), 0)   # the frost-white oath band as paint (Sunward markings), not a light
-METAL = ('steel', 'iron', 'brass', 'sworn')
-# the Chorus rows the bone bolt uses (the sheet kit's rows, tools/blender/build_sheets/kit.py MATS); the stack names the zones
-MATS.update({
+METAL = ('steel', 'iron', 'brass', 'sworn', 'hmetal', 'htrim', 'hinlay', 'gunv')
+# the Chorus rows (tools/blender/build_sheets/kit.py MATS); strictly non-metal everywhere (metal = 0.0)
+CHORUS_MATS = {
     'scar': ((0.17, 0.125, 0.07), 0), 'chitin': ((0.25, 0.15, 0.045), 0), 'bone': ((0.55, 0.45, 0.27), 0),
     'tissue': ((0.13, 0.075, 0.035), 0), 'pore': ((0.012, 0.010, 0.005), 0), 'pit': ((0.010, 0.007, 0.004), 0),
-    'veilroot': ((0.45, 0.68, 0.06), 1.0), 'carapace': ((0.17, 0.122, 0.074), 0), 'flesh': ((0.068, 0.056, 0.029), 0), 'maw': ((0.022, 0.014, 0.008), 0),
-})
+    'veilroot': ((0.34, 0.29, 0.042), 0.52), 'carapace': ((0.17, 0.122, 0.074), 0), 'flesh': ((0.068, 0.056, 0.029), 0),
+    'flesh2': ((0.042, 0.035, 0.019), 0), 'hide': ((0.092, 0.080, 0.045), 0), 'vein': ((0.045, 0.012, 0.008), 0),
+    'amber': ((0.14, 0.075, 0.02), 0), 'carapace_joint': ((0.036, 0.010, 0.007), 0), 'membrane': ((0.044, 0.021, 0.010), 0),
+    'maw': ((0.022, 0.014, 0.008), 0), 'bile': ((0.34, 0.29, 0.042), 0.56), 'bilewet': ((0.34, 0.29, 0.042), 0.46),
+}
+MATS.update(CHORUS_MATS)
 
 
 def _move(p, M):
@@ -403,14 +420,610 @@ def chorus_bolt(variant='A'):
         _on_surface(p, 'spur%d' % k, _bare(CH.spine_blade(0.08, 0.10, t=0.035, rake=55.0, teeth=0, growth=1, seed=20 + k)), -0.96, a, 0.12)
     return p
 
+
+# ------------------------------------------------------------------------------------------------- Issue 1943 helpers
+def _place_radial(p, tag, part, x, a, rad, mats=None):
+    """right-handed placement (det = +1) of a kit part built local +Z out onto station x, angle a round X (0 = +Y, pi/2 = +Z)"""
+    nv = Vector((0.0, math.cos(a), math.sin(a)))
+    M = Matrix.Translation(Vector((x, 0.0, 0.0)) + nv * rad) @ Matrix(((1.0, 0.0, 0.0), (0.0, nv.z, nv.y), (0.0, -nv.y, nv.z))).to_4x4()
+    for c in part.comps:
+        p.add('%s_%s' % (tag, c['name']), c['role'], (mats or {}).get(c['mat'], c['mat']),
+              ([M @ Vector(q) for q in c['verts']], c['faces']))
+
+
+def _put_part(p, part, prefix, M=None, remap=None):
+    for c in part.comps:
+        vs = [(M @ Vector(v)) if M is not None else Vector(v) for v in c['verts']]
+        p.add(prefix + c['name'], c['role'], (remap or {}).get(c['mat'], c['mat']), (vs, c['faces']))
+
+
+def _closed_frame(x0, x1, outer, inner):
+    """watertight rectangular/rounded-rect hollow frame from x0 to x1 between outer and inner (y, z) loops"""
+    m = len(outer)
+    loops = [(x0, outer), (x1, outer), (x1, inner), (x0, inner)]
+    V = [(x, y, z) for x, lp in loops for (y, z) in lp]
+    F = []
+    for r in range(4):
+        r2 = (r + 1) % 4
+        o0, o1 = r * m, r2 * m
+        for i in range(m):
+            j = (i + 1) % m
+            F.append((o0 + i, o0 + j, o1 + j, o1 + i))
+    return V, F
+
+
+def _periodic_torus(pts, radii, n=8):
+    """watertight closed tube swept along a periodic polyline (pts[0] connects cleanly back to pts[-1])"""
+    m = len(pts)
+    pts = [Vector(q) for q in pts]
+    T = [(pts[(i + 1) % m] - pts[(i - 1) % m]).normalized() for i in range(m)]
+    N = [T[0].orthogonal().normalized()]
+    for i in range(1, m):
+        nn = N[-1] - T[i] * N[-1].dot(T[i])
+        N.append(nn.normalized() if nn.length > 1e-9 else T[i].orthogonal().normalized())
+    B = [t.cross(nn) for t, nn in zip(T, N)]
+    V, F = [], []
+    for i in range(m):
+        for k in range(n):
+            a = 2.0 * math.pi * k / n
+            V.append(tuple(pts[i] + (N[i] * math.cos(a) + B[i] * math.sin(a)) * radii[i]))
+    for i in range(m):
+        i2 = (i + 1) % m
+        for k in range(n):
+            k2 = (k + 1) % n
+            F.append((i * n + k, i * n + k2, i2 * n + k2, i2 * n + k))
+    return V, F
+
+
+def _rrect(hw, hh, rc, k=4):
+    pts = []
+    for cy, cz, a0 in ((hw - rc, hh - rc, 0.0), (-hw + rc, hh - rc, 90.0), (-hw + rc, -hh + rc, 180.0), (hw - rc, -hh + rc, 270.0)):
+        pts += [(cy + rc * math.cos(math.radians(a0 + 90.0 * i / (k - 1))), cz + rc * math.sin(math.radians(a0 + 90.0 * i / (k - 1)))) for i in range(k)]
+    return pts
+
+
+def _heg_drive(w, h, body_len, depth=None, cells=2):
+    """watertight Hegemony craft_drive (rectangular multi-cell blue-white nozzle inside an armoured sleeve)"""
+    p = Part('engine')
+    hw, hh = w / 2.0, h / 2.0
+    t = min(hw, hh) * 0.26
+    dp = depth or h * 1.35
+    rc = hh * 0.30
+    outer = _rrect(hw + t, hh + t, rc + t)
+    inner = _rrect(hw, hh, rc)
+    p.add('lip', 'body', 'htrim', _closed_frame(-t * 0.28, t * 1.35, outer, inner))
+    # thick-walled closed lining sleeve from mouth to throat
+    th = 0.64
+    lin_o0 = _rrect(hw * 1.04, hh * 1.04, rc)
+    lin_i0 = _rrect(hw * 0.99, hh * 0.99, rc)
+    lin_o1 = _rrect(hw * 0.96, hh * (th + 0.08), rc * th)
+    lin_i1 = _rrect(hw * 0.89, hh * th, rc * th)
+    m = len(lin_o0)
+    loops = [(0.0, lin_o0), (dp, lin_o1), (dp, lin_i1), (0.0, lin_i0)]
+    V = [(x, y, z) for x, lp in loops for (y, z) in lp]
+    F = []
+    for r in range(4):
+        r2 = (r + 1) % 4
+        o0, o1 = r * m, r2 * m
+        for i in range(m):
+            j = (i + 1) % m
+            F.append((o0 + i, o0 + j, o1 + j, o1 + i))
+    p.add('lining', 'body', 'hlining', (V, F))
+    # solid recessed throat plate (hnozzle)
+    tp = _rrect(hw * 0.90, hh * th, rc * th)
+    p.add('throat', 'body', 'hnozzle', prism([(dp - 0.004, tp), (dp + t * 0.45, tp)]))
+    for c in range(1, cells):
+        y = -hw + w * c / cells
+        p.add('vane%d' % c, 'body', 'hmetal', block(t * 0.22, dp * 0.96, t * 0.22, hh * 0.95, t * 0.05, yo=y))
+    bh, bz = hw + t * 1.32, hh + t * 1.32
+    xs = t * 1.25
+    # seamless watertight sleeve and trim collar around the nozzle lining (zero touching box corners)
+    p.add('housing', 'mount', 'hgrey2',
+          _closed_frame(xs, dp + t * 0.22, _rrect(bh, bz, t * 0.42), _rrect(hw + t * 0.18, hh + t * 0.18, rc)))
+    p.add('housingback', 'mount', 'hgrey2', block(dp + t * 0.24, body_len, bh, bz, t * 0.42))
+    ow, oz = bh + t * 0.34, bz + t * 0.34
+    xb = xs + t * 0.38
+    p.add('band', 'mount', 'htrim',
+          _closed_frame(xb, xb + t * 1.05, _rrect(ow, oz, t * 0.52), _rrect(bh - t * 0.08, bz - t * 0.08, t * 0.38)))
+    return p
+
+
+# ------------------------------------------------------------------------------------------------- Meridian Directorate torpedo (HT-C)
+# Issue 1943 run 2 (Ryan's pick: HT-C module stack): three crisp square chamfered naval warhead modules joined by beveled
+# module bands and lock latches, flush chamfered hull panels with fine blue-steel inlays, recessed cool blue-white guidance
+# and sensor strips, four-sided pyramidal nose seeker with a recessed light-blue lens, four straight cruciform stern vanes,
+# and one square two-cell rectangular blue-white drive. No rust, no warm light, no asymmetry.
+def hegemony_torpedo(variant='C'):
+    p = Part('munition')
+    hw, hh, ch = 0.205, 0.205, 0.052
+    # inner structural spine bridging the two recessed module joints (-0.45 and +0.20)
+    p.add('hull_spine', 'body', 'hgrey2', prism([
+        (X0 + 0.09, octa(hw * 0.88, hh * 0.88, ch * 0.85)),
+        (0.56, octa(hw * 0.88, hh * 0.88, ch * 0.85)),
+    ]))
+    # three distinct chamfered square naval modules with subtle beveled end shoulders
+    for tag, x0, x1 in (('hull_aft', -1.04, -0.49), ('hull_mid', -0.41, 0.16), ('hull_fore', 0.24, 0.56)):
+        p.add(tag, 'body', 'hgrey', prism([
+            (x0, octa(hw * 0.94, hh * 0.94, ch * 0.92)),
+            (x0 + 0.022, octa(hw, hh, ch)),
+            (x1 - 0.022, octa(hw, hh, ch)),
+            (x1, octa(hw * 0.94, hh * 0.94, ch * 0.92)),
+        ]))
+    # pyramidal 4-sided warhead nose tapering cleanly to the seeker housing
+    p.add('hull_nose', 'body', 'hgrey', prism([
+        (0.54, octa(hw * 0.96, hh * 0.96, ch * 0.95)),
+        (0.60, octa(hw * 0.92, hh * 0.92, ch * 0.90)),
+        (0.84, octa(0.132, 0.132, 0.032)),
+        (1.04, octa(0.056, 0.056, 0.014)),
+    ]))
+    # two beveled module joint collars (band_N and bandseam_N, required by hegemony/stack.py module_bands())
+    for i, bx in enumerate((-0.45, 0.20)):
+        p.add('band_%d' % i, 'body', 'htrim', prism([
+            (bx - 0.050, octa(hw + 0.006, hh + 0.006, ch + 0.002)),
+            (bx - 0.038, octa(hw + 0.017, hh + 0.017, ch + 0.004)),
+            (bx + 0.038, octa(hw + 0.017, hh + 0.017, ch + 0.004)),
+            (bx + 0.050, octa(hw + 0.006, hh + 0.006, ch + 0.002)),
+        ]))
+        p.add('bandseam_%d' % i, 'body', 'hgrey2', block(bx - 0.010, bx + 0.010, hw + 0.022, hh + 0.022, ch + 0.005))
+        # four machined module lock latches straddling each band (top, bottom, port, starboard)
+        for s in (1, -1):
+            p.add('latch_z%d%d' % (i, s > 0), 'body', 'hmetal',
+                  block(bx - 0.032, bx + 0.032, 0.024, 0.010, 0.003, zo=s * (hh + 0.023)))
+            p.add('latch_y%d%d' % (i, s > 0), 'body', 'hmetal',
+                  block(bx - 0.032, bx + 0.032, 0.010, 0.024, 0.003, yo=s * (hw + 0.023)))
+    # flush chamfered module armour plates (named panels_ so hegemony/stack.py authored_panel_mesh adds subtle variation)
+    for k, (x0, x1) in enumerate(((-0.96, -0.55), (-0.36, 0.11), (0.28, 0.51))):
+        p.add('panels_z%d' % k, 'body', 'hpanel', block(x0, x1, hw * 0.66, hh + 0.008, 0.014))
+        p.add('panels_y%d' % k, 'body', 'hpanel', block(x0, x1, hw + 0.008, hh * 0.66, 0.014))
+        # recessed dark panel pocket frame on the aft and fore modules + polished blue-steel seam inlay along spine/belly
+        if k != 1:
+            for s in (1, -1):
+                p.add('panels_inlay_z%d%d' % (k, s > 0), 'body', 'hinlay',
+                      block(x0 + 0.03, x1 - 0.03, 0.014, 0.004, 0.001, zo=s * (hh + 0.010)))
+    # diagonal chamfer edge strakes along the middle and fore modules for crisp highlight separation at cam 26
+    for k, (x0, x1) in enumerate(((-0.34, 0.09), (0.29, 0.50))):
+        for sy in (1, -1):
+            for sz in (1, -1):
+                ang = math.atan2(sz, sy)
+                nv = Vector((0.0, math.cos(ang), math.sin(ang)))
+                d_flat = (hw + hh - ch) * 0.7071
+                M = Matrix.Translation(Vector(((x0 + x1) * 0.5, 0.0, 0.0)) + nv * (d_flat + 0.002)) @ Matrix(((1.0, 0.0, 0.0), (0.0, nv.z, nv.y), (0.0, -nv.y, nv.z))).to_4x4()
+                p.add('panels_strake_%d%d%d' % (k, sy > 0, sz > 0), 'body', 'htrim',
+                      moved(block(-(x1 - x0) * 0.45, (x1 - x0) * 0.45, 0.016, 0.006, 0.002), M))
+    # flank guidance strips: cool implant-blue strips framed in beveled titanium bezels on port & starboard of mid module
+    for s in (1, -1):
+        p.add('strip_bezel%d' % (s > 0), 'body', 'htrim',
+              block(-0.35, 0.10, 0.010, 0.030, 0.003, yo=s * (hw + 0.008)))
+        p.add('strip_recess%d' % (s > 0), 'body', 'hgrey2',
+              block(-0.335, 0.085, 0.011, 0.022, 0.002, yo=s * (hw + 0.010)))
+        p.add('strip_glow%d' % (s > 0), 'body', 'hblue',
+              block(-0.325, 0.075, 0.007, 0.013, 0.001, yo=s * (hw + 0.016)))
+        # aft side heat-dissipation louvre housing + machined metal slats
+        p.add('louvre_frame%d' % (s > 0), 'body', 'hgrey2',
+              block(-0.88, -0.60, 0.010, 0.044, 0.003, yo=s * (hw + 0.008)))
+        for sl in range(4):
+            sx = -0.84 + sl * 0.068
+            p.add('louvre_slat%d_%d' % (s > 0, sl), 'body', 'hmetal',
+                  block(sx - 0.012, sx + 0.012, 0.008, 0.036, 0.002, yo=s * (hw + 0.015)))
+    # dorsal & ventral cool blue-white sensor/telemetry bars on the forward module
+    for s in (1, -1):
+        p.add('sensor_bezel%d' % (s > 0), 'body', 'htrim',
+              block(0.30, 0.49, 0.024, 0.009, 0.003, zo=s * (hh + 0.008)))
+        p.add('sensor_bar%d' % (s > 0), 'body', 'hwin',
+              block(0.315, 0.475, 0.012, 0.006, 0.001, zo=s * (hh + 0.015)))
+    # warhead pyramid collar, 4 armoured edge ribs, optical bezel housing, and cool light-blue seeker lens
+    p.add('seeker_collar', 'body', 'hmetal', prism([
+        (0.545, octa(hw * 0.99, hh * 0.99, ch * 0.98)),
+        (0.560, octa(hw * 1.03, hh * 1.03, ch * 1.00)),
+        (0.595, octa(hw * 1.01, hh * 1.01, ch * 0.98)),
+        (0.610, octa(hw * 0.94, hh * 0.94, ch * 0.92)),
+    ]))
+    for a_i in range(4):
+        ang = a_i * math.pi / 2.0 + math.pi / 4.0
+        c0, s0 = math.cos(ang), math.sin(ang)
+        p.add('seeker_rib%d' % a_i, 'body', 'htrim',
+              rod((0.58, 0.215 * c0, 0.215 * s0), (1.03, 0.056 * c0, 0.056 * s0), 0.013, n=6, r1=0.008))
+    p.add('seeker_bezel', 'body', 'hgrey2', prism([
+        (1.01, octa(0.068, 0.068, 0.018)),
+        (1.10, octa(0.054, 0.054, 0.014)),
+    ]))
+    p.add('seeker_rim', 'body', 'htrim', prism([
+        (1.08, octa(0.058, 0.058, 0.015)),
+        (1.12, octa(0.050, 0.050, 0.013)),
+    ]))
+    p.add('lens', 'body', 'hlens', prism([
+        (1.095, octa(0.036, 0.036, 0.009)),
+        (1.135, octa(0.032, 0.032, 0.008)),
+        (1.150, octa(0.018, 0.018, 0.005)),
+    ]))
+    # four straight cruciform machined stern vanes with root fairings and leading/outer metal edges
+    for a_i in range(4):
+        ang = a_i * math.pi / 2.0
+        p.add('vane_root%d' % a_i, 'body', 'hgrey2', _fin(-1.02, -0.66, ang, 0.188, 0.026, 0.020, sweep=0.0))
+        p.add('vane%d' % a_i, 'body', 'htrim', _fin(-1.04, -0.68, ang, 0.196, 0.148, 0.012, sweep=0.0))
+        p.add('vane_cap%d' % a_i, 'body', 'hmetal', _fin(-1.05, -0.71, ang, 0.328, 0.018, 0.015, sweep=0.0))
+    # watertight two-cell rectangular blue-white drive seated cleanly at the stern
+    _put_part(p, _heg_drive(0.24, 0.24, 0.34, depth=0.22, cells=2), 'drive_', Matrix.Translation((X0 + 0.022, 0.0, 0.0)))
+    return p
+
+
+# ------------------------------------------------------------------------------------------------- Chorus torpedo (CT-A seed pod)
+# Issue 1943 run 2 (Ryan's pick: CT-A seed pod): organic sculpted spore-pod / chitinous bio-munition, overlapping ribbed
+# carapace lobes with scalloped lips, meandering amber-olive bioluminescent veins in the valleys, knuckled dorsal bone crest,
+# twisted ridged bone piercing tip, and a muscle-ringed stern pulse vent. Strictly metal = 0.0, zero steel rings or bolts.
+def _chorus_drive(r, body_len, seed=0):
+    """watertight Chorus muscle-ringed stern pulse vent (no metal, no nozzle: thick-walled organic sphincter, throat, bio-gland)"""
+    p = Part('engine')
+    nf = CH._noise(seed)
+    br = r * 1.42
+    # Hollow thick-walled muscular cup (closed watertight revolution) so the glowing bio-gland is visible inside the sphincter
+    prof = [
+        (-r * 0.08, r * 1.04), (r * 0.28, r * 1.28), (r * 0.85, br), (body_len * 0.72, br * 1.02),
+        (body_len, br * 0.82), (body_len + br * 0.14, r * 0.22),
+        (body_len * 0.58, r * 0.22), (r * 0.65, r * 0.34), (r * 0.22, r * 0.62), (-r * 0.06, r * 0.78),
+    ]
+    V, F = revolve(prof, 18, closed=True)
+    V = [(x, y * (1.0 + 0.05 * nf(Vector((x, y, z)).normalized())), z * (1.0 + 0.05 * nf(Vector((z, x, y)).normalized())))
+         for (x, y, z) in V]
+    p.add('root', 'mount', 'flesh', (V, F))
+    for k in range(8):
+        a = 2.0 * math.pi * k / 8.0
+        pts = [Vector((-r * 0.08, r * 1.06 * math.cos(a), r * 1.06 * math.sin(a))),
+               Vector((r * 0.28, r * 1.32 * math.cos(a + 0.06), r * 1.32 * math.sin(a + 0.06))),
+               Vector((r * 0.85, br * 1.02 * math.cos(a + 0.10), br * 1.02 * math.sin(a + 0.10)))]
+        p.add('fold%d' % k, 'mount', 'flesh2', CH.tube(pts, [r * 0.11, r * 0.13, r * 0.065], n=6, cap0=True, cap1=True))
+    p.add('sphincter', 'body', 'tissue',
+          revolve([(r * 0.05, r * 1.06), (-r * 0.12, r * 0.99), (-r * 0.14, r * 0.78), (r * 0.02, r * 0.70), (r * 0.10, r * 0.90)],
+                  18, closed=True))
+    p.add('membrane', 'body', 'membrane',
+          revolve([(r * 0.04, r * 0.74), (r * 0.24, r * 0.58), (r * 0.28, r * 0.52), (r * 0.08, r * 0.66)], 18, closed=True))
+    p.add('throat', 'body', 'maw',
+          revolve([(r * 0.22, r * 0.56), (r * 0.54, r * 0.42), (r * 0.84, r * 0.26), (r * 0.84, r * 0.18),
+                   (r * 0.50, r * 0.34), (r * 0.22, r * 0.48)], 18, closed=True))
+    p.add('glow', 'body', 'bile', CH.blob(r * 0.28, r * 0.50, r * 0.50, centre=(r * 0.26, 0.0, 0.0), nu=14, nv=10, seed=seed + 1, amp=0.10))
+    return p
+
+
+def chorus_torpedo(variant='A'):
+    p = Part('munition')
+    nf = CH._noise(1943)
+    x_aft, x_fore = -0.94, 0.94
+    cx = 0.0
+    rx = 0.94
+
+    def pod_pt(s, a, lift=0.0):
+        """point and outward normal on the sculpted 3-lobed organic spore-pod (s: 0 stern .. 1 nose, a: angle around X)"""
+        th = math.pi * max(0.0, min(1.0, s))
+        x = cx - rx * math.cos(th)
+        # slightly fuller forward shoulder like a living spore seed-pod
+        env = (math.sin(th) ** 0.78) * (1.0 + 0.12 * math.sin(th * 1.45 - 0.38))
+        # three organic longitudinal lobe swells matching the 3 carapace lobe tracks (30, 150, -90 deg)
+        lobe = 1.0 + 0.055 * math.cos(3.0 * (a - math.radians(30.0)))
+        ca, sa = math.cos(a), math.sin(a)
+        u_dir = Vector((-math.cos(th), math.sin(th) * ca, math.sin(th) * sa)).normalized()
+        lump = 1.0 + 0.032 * nf(u_dir)
+        ry = 0.258 * env * lobe * lump
+        rz = 0.246 * env * lobe * lump
+        y = ry * ca
+        z = rz * sa
+        nrm = Vector((-math.cos(th) * 0.35, ca, sa)).normalized()
+        return Vector((x, y, z)) + nrm * lift, nrm
+
+    # 1. Sculpted organic spore-pod core (watertight closed UV loft with stern and nose poles)
+    nu, nv = 32, 20
+    V = [(x_aft, 0.0, 0.0)]
+    for j in range(1, nv):
+        s = j / nv
+        for i in range(nu):
+            a = 2.0 * math.pi * i / nu
+            pt, _ = pod_pt(s, a)
+            V.append(tuple(pt))
+    V.append((x_fore, 0.0, 0.0))
+    F = [(0, 1 + (i + 1) % nu, 1 + i) for i in range(nu)]
+    for j in range(nv - 2):
+        for i in range(nu):
+            a_i = 1 + j * nu + i
+            b_i = 1 + j * nu + (i + 1) % nu
+            F.append((a_i, b_i, b_i + nu, a_i + nu))
+    top_v = len(V) - 1
+    o_last = 1 + (nv - 2) * nu
+    F += [(o_last + i, o_last + (i + 1) % nu, top_v) for i in range(nu)]
+    p.add('hull', 'body', 'flesh', (V, F))
+
+    # 2. Four shingled courses x 3 vaulted sculpted ribbed carapace lobes (watertight double-sided curved chitin shells)
+    lobe_tracks = (math.radians(30.0), math.radians(150.0), math.radians(-90.0))
+    courses = ((0.14, 0.36, 0.044), (0.31, 0.54, 0.052), (0.49, 0.72, 0.050), (0.67, 0.87, 0.038))
+    for ci, (s0, s1, thick) in enumerate(courses):
+        for ti, a_mid in enumerate(lobe_tracks):
+            half_a = math.radians(44.0 if ci in (1, 2) else 40.0)
+            cu, cv = 7, 10
+            row = cv + 1
+            LV, LF = [], []
+            for under in (False, True):
+                for i in range(cu + 1):
+                    # al = 0 at forward tucked root (s1), al = 1 at overhanging scalloped rear lip (s0)
+                    al = i / cu
+                    s_cur = s1 - (s1 - s0) * al
+                    lip_rise = 0.25 + 1.05 * (al ** 1.25)
+                    rib_wave = 0.14 * math.sin(al * math.pi * 3.0) ** 2
+                    for j in range(row):
+                        vf = j / cv
+                        edge = 2.0 * vf - 1.0
+                        a_cur = a_mid + half_a * edge
+                        keel = (1.0 - abs(edge)) ** 1.45 + 0.32 * math.exp(-((abs(edge) - 0.52) / 0.16) ** 2)
+                        edge_taper = 1.0 - 0.52 * (edge ** 4)
+                        # scalloped trailing rim sweeps gently aft along the lobe centreline
+                        s_eff = max(0.06, min(0.93, s_cur - 0.032 * al * (1.0 - edge * edge)))
+                        if under:
+                            off = -0.022 + 0.22 * thick * (al ** 1.5) * edge_taper
+                        else:
+                            off = (0.16 * thick * (al ** 1.4) + thick * (lip_rise + rib_wave) * (0.62 + 0.54 * keel)) * edge_taper
+                        pt, _ = pod_pt(s_eff, a_cur, lift=off)
+                        LV.append(tuple(pt))
+            sheet = row * (cu + 1)
+            for i in range(cu):
+                for j in range(cv):
+                    vi = i * row + j
+                    tf = (vi, vi + 1, vi + row + 1, vi + row)
+                    LF.append(tf)
+                    LF.append(tuple(q + sheet for q in reversed(tf)))
+            rim = (list(range(row)) + list(range(2 * row - 1, sheet, row)) +
+                   list(range(sheet - 2, sheet - row - 1, -1)) + list(range(sheet - 2 * row, 0, -row)))
+            for qa, qb in zip(rim, rim[1:] + rim[:1]):
+                LF.append((qb, qa, qa + sheet, qb + sheet))
+            p.add('lobe_%d_%d' % (ci, ti), 'body', 'carapace', (LV, LF))
+            # raised organic chitinous growth rib across the lobe crown
+            rpts = []
+            for j in range(9):
+                edge = -0.78 + 1.56 * j / 8.0
+                a_r = a_mid + half_a * edge
+                s_r = s1 - (s1 - s0) * 0.62 - 0.02 * (1.0 - edge * edge)
+                pt, _ = pod_pt(s_r, a_r, lift=thick * (0.85 + 0.35 * (1.0 - abs(edge))))
+                rpts.append(pt)
+            p.add('loberib_%d_%d' % (ci, ti), 'body', 'chitin',
+                  CH.tube(rpts, [0.008 + 0.008 * math.sin(math.pi * j / 8.0) for j in range(9)], n=5, cap0=True, cap1=True))
+
+    # 3. Amber-olive bioluminescent veins in the deep valleys between carapace lobes + dark crimson-umber sinew flanks
+    # Valleys sit at 210 deg (-150), -30 deg (330), and flanking the dorsal crest at 74 deg and 106 deg
+    vein_specs = (
+        ('v_port', math.radians(-30.0), 0.13, 0.86, 0.015),
+        ('v_stbd', math.radians(210.0), 0.13, 0.86, 0.015),
+        ('v_dors_p', math.radians(73.0), 0.16, 0.84, 0.012),
+        ('v_dors_s', math.radians(107.0), 0.16, 0.84, 0.012),
+    )
+    for vi, (vtag, a_base, s_lo, s_hi, r_v) in enumerate(vein_specs):
+        pts, rads = [], []
+        n_seg = 18
+        for j in range(n_seg):
+            t = j / (n_seg - 1)
+            s_v = s_lo + (s_hi - s_lo) * t
+            a_v = a_base + 0.065 * math.sin(t * math.pi * 3.2 + vi * 1.4)
+            pt, _ = pod_pt(s_v, a_v, lift=0.007)
+            pts.append(pt)
+            rads.append(r_v * (0.45 + 0.65 * math.sin(math.pi * t) ** 0.6))
+        p.add('vein_bio_%s' % vtag, 'body', 'veilroot', CH.tube(pts, rads, n=6, cap0=True, cap1=True))
+        # accompanying darker vascular sinew strands hugging each bioluminescent vein
+        for sgn in (1, -1):
+            spts, srads = [], []
+            for j in range(12):
+                t = j / 11.0
+                s_v = s_lo + 0.03 + (s_hi - s_lo - 0.06) * t
+                a_v = a_base + sgn * 0.085 + 0.04 * math.sin(t * math.pi * 2.5 + vi)
+                pt, _ = pod_pt(s_v, a_v, lift=0.004)
+                spts.append(pt)
+                srads.append(r_v * 0.72 * (0.5 + 0.5 * math.sin(math.pi * t)))
+            p.add('sinew_%s_%d' % (vtag, sgn > 0), 'body', 'tissue', CH.tube(spts, srads, n=5, cap0=True, cap1=True))
+        # short tributary bioluminescent tendrils branching into the horizontal course creases
+        for br_i, s_br in enumerate((0.34, 0.52, 0.70)):
+            bpts, brads = [], []
+            dir_a = 1.0 if (br_i + vi) % 2 == 0 else -1.0
+            for j in range(6):
+                tb = j / 5.0
+                a_b = a_base + dir_a * (0.04 + 0.22 * tb)
+                s_b = s_br + 0.02 * math.sin(tb * math.pi)
+                pt, _ = pod_pt(s_b, a_b, lift=0.005)
+                bpts.append(pt)
+                brads.append(r_v * 0.68 * (1.0 - 0.65 * tb))
+            p.add('vein_bio_br_%d_%d' % (vi, br_i), 'body', 'bilewet', CH.tube(bpts, brads, n=5, cap0=True, cap1=True))
+
+    # 4. Knuckled dorsal bone crest along the back (+Z) + two small organic aft keel spurs
+    _place_radial(p, 'crest', CH.bone_crest(0.92, 0.115, w=0.068, knuckles=4, seed=5), -0.04, math.pi / 2.0, 0.232)
+    for k, a_sp in enumerate((math.radians(-42.0), math.radians(-138.0))):
+        sp = _bare(CH.spine_blade(0.11, 0.16, t=0.036, rake=44.0, teeth=2, growth=2, seed=30 + k))
+        _place_radial(p, 'spur%d' % k, sp, -0.62, a_sp, 0.195)
+
+    # 5. Puckered muscular nose collar gripping a 6-ridged twisted pale-ochre bone piercing tip
+    c_pts = [Vector((0.86 + 0.012 * math.sin(6.0 * k * 2.0 * math.pi / 24.0),
+                     0.115 * math.cos(2.0 * math.pi * k / 24.0),
+                     0.112 * math.sin(2.0 * math.pi * k / 24.0))) for k in range(24)]
+    c_rads = [0.024 + 0.005 * math.sin(6.0 * k * 2.0 * math.pi / 24.0) for k in range(24)]
+    p.add('nose_collar', 'body', 'tissue', _periodic_torus(c_pts, c_rads, n=6))
+    # 6-ridged piercing bone tip reaching x = +1.15
+    n_tip = 24
+    tip_secs = []
+    for j in range(9):
+        t = j / 8.0
+        xt = 0.85 + (X1 - 0.85) * t
+        R = 0.105 * ((1.0 - t) ** 0.78) + 0.005
+        rs = [R * (0.76 + 0.24 * (0.5 + 0.5 * math.cos(6.0 * (2.0 * math.pi * k / n_tip))) ** 1.4) for k in range(n_tip)]
+        tip_secs.append((xt, rs, 0.55 * t))
+    p.add('nose', 'body', 'bone', _loft(tip_secs, n_tip, cap0=True, cap1=True))
+
+    # 6. Watertight muscle-ringed stern pulse vent (drive_glow baked to amber-olive engine_emission)
+    _put_part(p, _chorus_drive(0.105, 0.34, seed=19), 'drive_', Matrix.Translation((-1.132, 0.0, 0.0)))
+    return p
+
+
+# ------------------------------------------------------------------------------------------------- Eclipse torpedo (ET-A shade dart)
+# Issue 1943 run 2 (Ryan's pick: ET-A shade dart): sleek dark obsidian monolithic 8-sided dart with layered beveled shade
+# armour plates, four recessed faceted fin channels carrying swept obsidian fins and razor-thin violet channel accents, a
+# matte-black eclipse nose disc ringed by a thin cold-violet corona line, and a ringed eclipse bell. Strictly violet accents
+# ONLY (R372: never orange, gold, or green).
+def _eclipse_drive(r_exit=0.185, body_len=0.28, seg=16):
+    """watertight Eclipse ringed engine bell (gunv fluted bell, recessed matte-black shade disc, thin violet corona ring)"""
+    p = Part('engine')
+    bl = r_exit * 0.80
+    br = r_exit * 0.96
+    t = max(0.024, r_exit * 0.09)
+    rt = r_exit * 0.60
+    xt = bl
+    k = 6
+    outer = [(xt - xt * i / k, rt + (r_exit - rt) * (i / k) ** 1.3) for i in range(k + 1)]
+    lip = [(-t * 0.45, r_exit + t * 1.05), (-t * 0.45, r_exit - t * 0.58)]
+    inner = [(x, max(rt * 0.78, r - t * 1.35)) for (x, r) in reversed(outer)]
+    p.add('bell', 'body', 'gunv', revolve(outer + lip + inner[1:], seg, closed=True, phase=math.pi / seg))
+    p.add('bellring0', 'body', 'gunv', revolve([
+        (xt * 0.48 + 0.018, rt + (r_exit - rt) * 0.52 ** 1.3 - 0.004),
+        (xt * 0.48 + 0.018, rt + (r_exit - rt) * 0.52 ** 1.3 + t * 0.65),
+        (xt * 0.48 - 0.018, rt + (r_exit - rt) * 0.52 ** 1.3 + t * 0.65),
+        (xt * 0.48 - 0.018, rt + (r_exit - rt) * 0.52 ** 1.3 - 0.004),
+    ], seg, closed=True, phase=math.pi / seg))
+    # thin cold-violet corona ring just inside the exit lip (baked to pure violet engine_emission)
+    p.add('corona', 'body', 'corona', revolve([
+        (-t * 0.18, r_exit - t * 0.62), (t * 0.36, r_exit - t * 0.62),
+        (t * 0.36, r_exit - t * 1.18), (-t * 0.18, r_exit - t * 1.18),
+    ], seg, closed=True))
+    # closed watertight recessed matte-black shade disc
+    p.add('shade', 'body', 'dark', revolve([
+        (xt * 0.34, r_exit * 0.84), (xt * 0.56, r_exit * 0.78), (xt * 0.86, rt * 0.68),
+    ], seg, cap0=True, cap1=True))
+    # octagonal ribbed mount drum forward of the bell
+    xf = xt + body_len
+    p.add('housing', 'mount', 'shade', revolve([
+        (xt - t * 0.7, rt * 1.02), (xt + r_exit * 0.16, br * 0.84), (xt + r_exit * 0.26, br),
+        (xf - br * 0.18, br), (xf - br * 0.05, br * 0.88), (xf, br * 0.70),
+    ], 8, cap0=True, cap1=True, phase=math.pi / 8.0))
+    for i in range(2):
+        x = xt + r_exit * 0.32 + (body_len - r_exit * 0.32 - br * 0.32) * (i + 0.5) / 2.0
+        p.add('rib%d' % i, 'mount', 'gunv', revolve([
+            (x - br * 0.06, br * 0.98), (x - br * 0.06, br * 1.06),
+            (x + br * 0.06, br * 1.06), (x + br * 0.06, br * 0.98),
+        ], 8, closed=True, phase=math.pi / 8.0))
+    p.add('collar', 'mount', 'mauve', revolve([
+        (xf - br * 0.42, br * 0.97), (xf - br * 0.42, br * 1.12),
+        (xf - br * 0.20, br * 1.12), (xf - br * 0.20, br * 0.97),
+    ], 8, closed=True, phase=math.pi / 8.0))
+    for i in range(6):
+        a = 2.0 * math.pi * (i + 0.5) / 6.0
+        c, s = math.cos(a), math.sin(a)
+        x0, x1 = xt + r_exit * 0.28, xt * 0.35
+        r0, r1 = br * 0.97, rt + (r_exit - rt) * 0.65 ** 1.3 + t * 0.8
+        V = [(x0, r0 * c - 0.012 * s, r0 * s + 0.012 * c), (x0, r0 * c + 0.012 * s, r0 * s - 0.012 * c),
+             (x1, r1 * c + 0.012 * s, r1 * s - 0.012 * c), (x1, r1 * c - 0.012 * s, r1 * s + 0.012 * c),
+             (x0, (r0 + t * 1.3) * c - 0.012 * s, (r0 + t * 1.3) * s + 0.012 * c),
+             (x0, (r0 + t * 1.3) * c + 0.012 * s, (r0 + t * 1.3) * s - 0.012 * c),
+             (x1, (r1 + t * 0.85) * c + 0.012 * s, (r1 + t * 0.85) * s - 0.012 * c),
+             (x1, (r1 + t * 0.85) * c - 0.012 * s, (r1 + t * 0.85) * s + 0.012 * c)]
+        F = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
+        p.add('vane%d' % i, 'mount', 'gunv', (V, F))
+    return p
+
+
+def deathless_torpedo(variant='A'):
+    p = Part('munition')
+    ph = math.pi / 8.0
+    r_main = 0.246
+    ap = r_main * math.cos(math.pi / 8.0)   # flat apothem (~0.227)
+    fw = 2.0 * r_main * math.sin(math.pi / 8.0)   # flat width (~0.188)
+
+    # 1. Sleek 8-sided dark obsidian monolithic dart hull (watertight capped solid)
+    p.add('hull', 'body', 'shade', revolve([
+        (X0 + 0.08, 0.190), (-0.82, r_main), (0.52, r_main), (0.88, 0.194), (1.03, 0.158),
+    ], 8, cap0=True, cap1=True, phase=ph))
+
+    # 2. Three stepped courses of solid beveled monolithic shade armour plates on all 8 faces (zero thin coplanar skins)
+    courses = ((-0.74, -0.34, 'shade2'), (-0.30, 0.10, 'violet'), (0.14, 0.48, 'shade2'))
+    for ci, (x0, x1, mat_c) in enumerate(courses):
+        for k in range(8):
+            # aft course leaves the 4 diagonal flats (k = 1, 3, 5, 7) clean for the faceted fin channels
+            if ci == 0 and k % 2 == 1:
+                continue
+            a = 2.0 * math.pi * (k + 0.5) / 8.0 + ph
+            nv = Vector((0.0, math.cos(a), math.sin(a)))
+            M = Matrix.Translation(Vector(((x0 + x1) * 0.5, 0.0, 0.0)) + nv * (ap + 0.004)) @ Matrix(((1.0, 0.0, 0.0), (0.0, nv.z, nv.y), (0.0, -nv.y, nv.z))).to_4x4()
+            lx = (x1 - x0) * 0.5
+            # solid chamfered shade slab with beveled shoulder tapering slightly toward outer surface
+            slab = prism([
+                (-lx, octa(fw * 0.44, 0.014, 0.005, zo=0.002)),
+                (-lx + 0.018, octa(fw * 0.46, 0.018, 0.007, zo=0.004)),
+                (lx - 0.018, octa(fw * 0.46, 0.018, 0.007, zo=0.004)),
+                (lx, octa(fw * 0.44, 0.014, 0.005, zo=0.002)),
+            ])
+            p.add('armor_%d_%d' % (ci, k), 'body', mat_c if (k % 2 == 0 or ci != 1) else 'mauve', moved(slab, M))
+
+    # dark recessed monolithic course seam rings separating the armour courses
+    for sx in (-0.32, 0.12):
+        p.add('seam_ring_%.2f' % sx, 'body', 'dark', revolve([
+            (sx - 0.016, r_main * 0.99), (sx - 0.016, r_main * 1.035),
+            (sx + 0.016, r_main * 1.035), (sx + 0.016, r_main * 0.99),
+        ], 8, closed=True, phase=ph))
+    # midship machined obsidian collar + smoked violet observation/sensor ports on top & bottom flats
+    p.add('collar_fore', 'body', 'mauve', revolve([
+        (0.50, r_main * 0.98), (0.52, r_main * 1.06), (0.58, r_main * 1.04), (0.60, r_main * 0.94),
+    ], 8, closed=True, phase=ph))
+    for s in (1, -1):
+        p.add('port_frame%d' % (s > 0), 'body', 'gunv', block(0.20, 0.42, 0.044, 0.010, 0.004, zo=s * (ap + 0.018)))
+        p.add('port_glass%d' % (s > 0), 'body', 'esmoke', block(0.22, 0.40, 0.032, 0.007, 0.002, zo=s * (ap + 0.024)))
+
+    # 3. Four recessed faceted fin channels along the aft diagonals (45, 135, 225, 315 deg) with swept obsidian fins & violet hairlines
+    for k in range(4):
+        ang = math.pi / 4.0 + k * math.pi / 2.0
+        nv = Vector((0.0, math.cos(ang), math.sin(ang)))
+        M_ch = Matrix.Translation(Vector((-0.64, 0.0, 0.0)) + nv * (ap + 0.004)) @ Matrix(((1.0, 0.0, 0.0), (0.0, nv.z, nv.y), (0.0, -nv.y, nv.z))).to_4x4()
+        # dark recessed channel floor
+        p.add('channel_floor%d' % k, 'body', 'dark', moved(block(-0.34, 0.34, 0.040, 0.008, 0.002, zo=0.002), M_ch))
+        # twin beveled obsidian shroud cheeks framing each faceted channel
+        for sy in (1, -1):
+            p.add('channel_cheek%d_%d' % (k, sy > 0), 'body', 'gunv',
+                  moved(block(-0.34, 0.33, 0.017, 0.020, 0.006, yo=sy * 0.048, zo=0.012, taper=0.88), M_ch))
+        # razor-thin cold-violet hairline accent seated deep inside each faceted fin channel (pure violet, R372)
+        for sy in (1, -1):
+            p.add('channel_corona%d_%d' % (k, sy > 0), 'body', 'corona',
+                  moved(block(-0.28, 0.26, 0.0045, 0.006, 0.001, yo=sy * 0.024, zo=0.009), M_ch))
+        # sleek swept faceted obsidian dart fin rising cleanly out of the channel center
+        p.add('fin%d' % k, 'body', 'shade2', _fin(-0.94, -0.44, ang, ap + 0.004, 0.145, 0.011, sweep=0.68))
+        p.add('fin_edge%d' % k, 'body', 'violet', _fin(-0.95, -0.46, ang, ap + 0.142, 0.018, 0.014, sweep=0.68))
+
+    # 4. Signature eclipsed-sun nose: sleek monolithic dart cowl, radial ribs, recessed matte-black disc, razor-thin violet corona
+    p.add('nose_cowl', 'body', 'mauve', revolve([
+        (0.84, 0.194), (0.86, 0.214), (1.02, 0.168), (1.128, 0.144), (1.128, 0.126), (1.02, 0.144), (0.84, 0.172),
+    ], 8, closed=True, phase=ph))
+    for k in range(4):
+        a = k * math.pi / 2.0
+        c0, s0 = math.cos(a), math.sin(a)
+        p.add('nose_rib%d' % k, 'body', 'gunv',
+              rod((0.60, 0.236 * c0, 0.236 * s0), (1.10, 0.146 * c0, 0.146 * s0), 0.011, n=6, r1=0.007))
+    # closed watertight matte-black eclipse shade disc tucked inside the cowl mouth
+    p.add('disc', 'body', 'dark', revolve([
+        (1.02, 0.124), (1.105, 0.124), (1.128, 0.118), (1.132, 0.095),
+    ], 24, cap0=True, cap1=True))
+    # razor-thin cold-violet corona rim seated around the eclipse disc (reaches x = +1.148)
+    p.add('ring', 'body', 'corona', revolve([
+        (1.122, 0.126), (1.147, 0.126), (1.148, 0.138), (1.122, 0.140),
+    ], 24, closed=True))
+
+    # 5. Watertight ringed eclipse engine bell seated at the stern (pure violet engine_emission)
+    _put_part(p, _eclipse_drive(0.188, 0.28, seg=16), 'drive_', Matrix.Translation((X0 + 0.018, 0.0, 0.0)))
+    return p
+
+
 MUNITIONS = {
     'voidsworn_torp': ('voidsworn', 'torp', sunward_torpedo),
     'corsair_rockets': ('corsair', 'rockets', hullbreaker_rocket),
     'chorus_bolt': ('chorus', 'bolt', chorus_bolt),
+    'hegemony_torp': ('hegemony', 'torp', hegemony_torpedo),
+    'chorus_torp': ('chorus', 'torp', chorus_torpedo),
+    'deathless_torp': ('deathless', 'torp', deathless_torpedo),
 }
-# the variant the game uses (options sheet /mnt/project-files/board/torpedo_rework/tp_body_*_r1.jpg; the Board's pick
-# VT-A and KR-B until Ryan picks)
-PICK = {'voidsworn_torp': 'A', 'corsair_rockets': 'B', 'chorus_bolt': 'A'}
+# the variant the game uses (VT-A, KR-B from issue 1379; chorus_bolt from issue 1877; HT-C, CT-A, ET-A picked by Ryan for issue 1943)
+PICK = {
+    'voidsworn_torp': 'A',
+    'corsair_rockets': 'B',
+    'chorus_bolt': 'A',
+    'hegemony_torp': 'C',
+    'chorus_torp': 'A',
+    'deathless_torp': 'A',
+}
 OUT_GAME = os.path.join(REPO, 'godot', 'fx', 'munition_bodies')
 
 
@@ -446,7 +1059,10 @@ def _mat(bpy, name):
     b = m.node_tree.nodes['Principled BSDF']
     b.inputs['Base Color'].default_value = (*rgb, 1)
     b.inputs['Roughness'].default_value = 0.62
-    b.inputs['Metallic'].default_value = 0.35 if name in METAL else 0.12
+    if name in CHORUS_MATS:
+        b.inputs['Metallic'].default_value = 0.0
+    else:
+        b.inputs['Metallic'].default_value = 0.35 if name in METAL else 0.12
     if em:
         b.inputs['Emission Color'].default_value = (*rgb, 1)
         b.inputs['Emission Strength'].default_value = em
@@ -454,11 +1070,81 @@ def _mat(bpy, name):
 
 
 def _job(cname):
-    """the paint stack's job for a piece: the body is hull (one atlas), the drive and the fittings are parts"""
+    """the paint stack's job for a piece: the body is hull (one atlas), the drive and the fittings are parts;
+    bandseam_N and band_N keep one hull object each for hegemony/stack.py module_bands(), and panels_ keeps its tag
+    for hegemony/stack.py authored_panel_mesh()"""
     for pre, kind in (('drive_', 'engine'), ('boost_', 'engine'), ('vent', 'vent'), ('barb', 'spine'), ('spur', 'spine')):
         if cname.startswith(pre):
             return 'part', kind, pre.rstrip('_')
+    for pre in ('bandseam_', 'band_'):
+        if cname.startswith(pre):
+            return 'hull', '', pre + cname[len(pre):].split('_')[0]
+    if cname.startswith('panels_'):
+        return 'hull', '', 'panels'
     return 'hull', '', 'body'
+
+
+def _clean_mesh(me):
+    """weld coincident vertices within 1e-5, remove degenerate faces, and make every face normal point outward"""
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-6)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    me.validate()
+    me.update()
+
+
+def _stamp_chorus_attrs(ob):
+    """stamp kit-driven scute_* attributes on Chorus carapace lobes so chorus/stack.py _satin_scutes separates calcified
+    horn crests, darker overlapping shields, and damp recessed roots without relying on flat paint"""
+    import numpy as np
+    me = ob.data
+    n = len(me.vertices)
+    if n == 0:
+        return
+    coords = np.array([(v.co.x, v.co.y, v.co.z) for v in me.vertices], dtype=np.float32)
+    r = np.hypot(coords[:, 1], coords[:, 2])
+    r_lo, r_hi = float(r.min()), float(r.max())
+    r_span = max(r_hi - r_lo, 1e-4)
+    crest = np.clip((r - r_lo) / r_span, 0.0, 1.0)
+    # alternating longitudinal tone steps across the 4 shingled courses along X
+    tone = 0.25 + 0.55 * (0.5 + 0.5 * np.sin(coords[:, 0] * 7.5 + np.arctan2(coords[:, 2], coords[:, 1]) * 1.5))
+    progress = np.clip(0.5 + 0.5 * np.cos(coords[:, 0] * 6.2), 0.0, 1.0)
+    damp = np.clip(1.0 - crest * 1.15, 0.0, 1.0)
+    vals = {
+        'scute_plate': np.ones(n, dtype=np.float32),
+        'scute_ridge': np.power(crest, 1.35).astype(np.float32),
+        'scute_seam': np.clip((0.28 - crest) / 0.28, 0.0, 1.0).astype(np.float32),
+        'scute_damp': damp.astype(np.float32),
+        'scute_tone': tone.astype(np.float32),
+        'scute_progress': progress.astype(np.float32),
+        'scute_pore': np.zeros(n, dtype=np.float32),
+        'scute_bio': np.zeros(n, dtype=np.float32),
+        'scute_sac_skin': np.zeros(n, dtype=np.float32),
+        'scute_sac_mouth': np.zeros(n, dtype=np.float32),
+    }
+    for aname, arr in vals.items():
+        at = me.attributes.get(aname) or me.attributes.new(aname, 'FLOAT', 'POINT')
+        at.data.foreach_set('value', arr)
+
+
+def _stamp_eclipse_frame(ob):
+    """stamp ps_frame = (along, around, 1) in body lengths so eclipse/stack.py Gatehouse r20 brushes cleanly along the dart"""
+    import numpy as np
+    me = ob.data
+    n = len(me.vertices)
+    if n == 0:
+        return
+    at = me.attributes.get('ps_frame') or me.attributes.new('ps_frame', 'FLOAT_VECTOR', 'POINT')
+    out = np.zeros((n, 3), dtype=np.float32)
+    for i, v in enumerate(me.vertices):
+        ang = math.atan2(v.co.z, v.co.y)
+        r = math.hypot(v.co.y, v.co.z)
+        out[i] = (v.co.x / L, (ang * max(r, 0.15)) / L, 1.0)
+    at.data.foreach_set('vector', out.ravel())
 
 
 def to_blender(bpy, part, name, at=(0, 0, 0)):
@@ -474,24 +1160,36 @@ def to_blender(bpy, part, name, at=(0, 0, 0)):
         o = len(V); V.extend(tuple(v) for v in c['verts']); F.extend(tuple(i + o for i in f) for f in c['faces'])
     for (role, kind, grp, m), (V, F) in by.items():
         nm = '%s_%s_%s' % (name, grp, m)
-        me = bpy.data.meshes.new(nm); me.from_pydata(V, [], F); me.validate(); me.update()
+        me = bpy.data.meshes.new(nm); me.from_pydata(V, [], F)
+        _clean_mesh(me)
         for poly in me.polygons:
             poly.use_smooth = name in SMOOTH     # grown parts are smooth shaded, as the Chorus kit's (parts.SMOOTH)
         ob = bpy.data.objects.new(nm, me); ob.data.materials.append(_mat(bpy, m))
         ob['role'] = role; ob['grp'] = grp
         if kind:
             ob['part_kind'] = kind
+        if name == 'chorus_torp' and m == 'carapace':
+            _stamp_chorus_attrs(ob)
+        elif name == 'deathless_torp' and role == 'hull' and m not in ('corona', 'ecore', 'lens'):
+            _stamp_eclipse_frame(ob)
         bpy.context.scene.collection.objects.link(ob); ob.parent = root
     return root
 
 
-STACKS = {'voidsworn': 'voidsworn', 'corsair': 'hullbreakers', 'chorus': 'chorus'}
+STACKS = {
+    'voidsworn': 'voidsworn',
+    'corsair': 'hullbreakers',
+    'chorus': 'chorus',
+    'hegemony': 'hegemony',
+    'deathless': 'eclipse',
+}
 # Ryan, Nov 20 (PC run 1379c): the Sunward torpedo read near black in game ("Brighten"). A torpedo is a few pixels on the board,
-# so the black-iron hull finish is lifted on its baked albedo (the ships keep theirs). 1.0 = the ship finish as baked.
-LIFT = {'voidsworn': 2.3, 'corsair': 1.15, 'chorus': 1.0}
+# so dark hull finishes can take a gentle lift on the baked albedo (the ships keep theirs). 1.0 = the ship finish as baked.
+# The three Dec 2026 stacks (hegemony, chorus, eclipse) all carry AUTHORED_LOOK = True calibrated for battle light.
+LIFT = {'voidsworn': 2.3, 'corsair': 1.15, 'chorus': 1.0, 'hegemony': 1.0, 'deathless': 1.12}
 KEEP = ('oath',)      # painted marks the stack has no zone for: kept as their own flat material (the frost-white oath band)
-SMOOTH = ('chorus_bolt',)
-RES = {'chorus_bolt': 1024}   # the bolt is seen close at camera 26 (Ryan: "improve the quality"); the rest keep 512
+SMOOTH = ('chorus_bolt', 'chorus_torp')
+RES = {'chorus_bolt': 1024, 'hegemony_torp': 512, 'chorus_torp': 512, 'deathless_torp': 512}
 
 
 def lift(bpy, cell, k):
@@ -510,7 +1208,49 @@ def lift(bpy, cell, k):
             print('[munitions] lifted', im.name, k)
 
 
-def paint(bpy, root, fac, cell, out, res=512, samples=8):
+def _occlusion_group(bpy):
+    ng = bpy.data.node_groups.get('glTF Material Output')
+    if ng is None:
+        ng = bpy.data.node_groups.new('glTF Material Output', 'ShaderNodeTree')
+        ng.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
+    return ng
+
+
+def _wire_gltf_materials(bpy, root, fac):
+    """wire the baked ORM R channel into glTF Material Output Occlusion, and for Chorus enforce metallicFactor = 0.0
+    strictly on every material (zero metal anywhere on bio-munitions)"""
+    seen = set()
+    for o in root.children:
+        for sl in o.material_slots:
+            m = sl.material
+            if m is None or m.name in seen or not m.use_nodes:
+                continue
+            seen.add(m.name)
+            nt = m.node_tree
+            bs = nt.nodes.get('Principled BSDF')
+            sep = next((n for n in nt.nodes if n.type == 'SEPARATE_COLOR'), None)
+            if sep is not None and not any(n.type == 'GROUP' for n in nt.nodes):
+                g = nt.nodes.new('ShaderNodeGroup')
+                g.node_tree = _occlusion_group(bpy)
+                nt.links.new(sep.outputs[0], g.inputs['Occlusion'])
+            if fac == 'chorus' and bs is not None and not bs.inputs['Metallic'].is_linked:
+                # flat/untextured Chorus materials get metallicFactor = 0.0 directly; ORM-mapped materials keep Metallic linked
+                # so Blender exports the baked lossless ORM PNG untouched (B_max = 0) and _postprocess_glb sets metallicFactor = 0.0
+                bs.inputs['Metallic'].default_value = 0.0
+
+
+def _force_cpu(sc):
+    sc.cycles.device = 'CPU'
+    try:
+        prefs = bpy.context.preferences.addons['cycles'].preferences
+        prefs.compute_device_type = 'NONE'
+    except (AttributeError, KeyError):
+        pass
+    print('Cycles device: CPU (pure CPU mode)', flush=True)
+    return 'CPU'
+
+
+def paint(bpy, root, fac, cell, out, res=512, samples=8, cpu_only=False):
     """the faction's paint stack (tools/blender/kits/<kit>/stack.py through kits/shared/paint_stack.py), as a ship's stage 5:
     masks from the munition's own geometry, the faction's procedural layers, trim sheet and decals, baked to small atlases"""
     kitn = STACKS[fac]
@@ -525,50 +1265,362 @@ def paint(bpy, root, fac, cell, out, res=512, samples=8):
     if hasattr(S, 'configure_size'):
         S.configure_size(size)
     S.RUNNING_LIGHTS = None   # a munition carries no running lights
+    # Keep hull marker lights on their own flat glow materials so fx_weapons.gd _dark_nozzle toggles ONLY the stern drive
+    # during launch push-out, and keep Eclipse engine rings strictly pure cold violet (R372: zero warm gold accent mix).
+    if fac == 'hegemony' and hasattr(S, 'ENGINE_GLOW'):
+        S.ENGINE_GLOW = dict(S.ENGINE_GLOW, extra_zones=())
+    elif fac == 'deathless' and hasattr(S, 'ENGINE_GLOW'):
+        S.ENGINE_GLOW = dict(S.ENGINE_GLOW, extra_zones=(), accent=(0.0, 0.0), pale=0.0, norm=0.72, gap_dark=0.45, strength=1.8)
+    elif fac == 'chorus' and cell == 'chorus_torp':
+        # Give the Chorus seed pod's stern pulse-vent its own murky amber-olive baked engine_emission (metal = 0.0) so
+        # fx_weapons.gd _dark_nozzle darkens the drive before ignition while the hull's amber-olive veins stay softly lit.
+        S.ENGINE_GLOW = dict(
+            kind='engine', zones=('bile',), disc=('bile',), plug=(), extra_zones=(), res_frac=0.5,
+            core_reach=(0.55, 0.65), lining_gain=0.55, lining_falloff=1.1, hotspot_scale=60.0, hotspot=(0.42, 0.70),
+            hotspot_gain=0.22, streaks=8.0, soot=(0.58, 0.78), soot_gain=0.16, bright=(0.94, 1.0), hue_shift=0.0,
+            strength=1.35, base=(0.035, 0.022, 0.008),
+            ramp=[(0.0, (0.06, 0.035, 0.006)), (0.32, (0.26, 0.19, 0.024)), (0.68, (0.48, 0.37, 0.048)), (1.0, (0.62, 0.48, 0.058))],
+        )
     os.makedirs(out, exist_ok=True)
     import paint_stack as PS
+    old_cfg = PS.configure_cycles_device
+    if cpu_only:
+        PS.configure_cycles_device = _force_cpu
     kept = [o for o in root.children if o.data.materials and o.data.materials[0].name in KEEP]
     for o in kept:
         bpy.context.scene.collection.objects.unlink(o)
-    info = PS.run(S, out, cell, res, res, samples)
+    try:
+        info = PS.run(S, out, cell, res, res, samples)
+    finally:
+        PS.configure_cycles_device = old_cfg
     lift(bpy, cell, LIFT.get(fac, 1.0))
     for o in kept:
         bpy.context.scene.collection.objects.link(o)
+    # Mark Chorus engine glow authored_look + zero metal and Eclipse/Hegemony glow extras cleanly
+    for o in root.children:
+        for sl in o.material_slots:
+            m = sl.material
+            if m is None:
+                continue
+            if fac == 'chorus' and m.name == 'p3_glow':
+                m['authored_look'] = 1
+                m['ps_glow'] = 1
+                m['rim_soft'] = 1
+            elif fac == 'deathless' and m.name in ('p3_glow', 'p3_corona_hull'):
+                m['authored_look'] = 1
+                if m.name == 'p3_corona_hull' and m.use_nodes:
+                    bs = m.node_tree.nodes.get('Principled BSDF')
+                    if bs is not None:
+                        # Rich saturated electric Eclipse violet (R372: crisp violet under AgX, never bleached pale lilac)
+                        bs.inputs['Base Color'].default_value = (0.10, 0.04, 0.20, 1.0)
+                        bs.inputs['Emission Color'].default_value = (0.46, 0.15, 1.0, 1.0)
+                        bs.inputs['Emission Strength'].default_value = 1.45
+                elif m.name == 'p3_glow' and m.use_nodes:
+                    # Tint baked stern engine ring toward saturated electric violet so it reads violet rather than pale grey
+                    bs = m.node_tree.nodes.get('Principled BSDF')
+                    if bs is not None:
+                        for lk in list(bs.inputs['Emission Color'].links):
+                            if lk.from_node.type == 'TEX_IMAGE' and lk.from_node.image is not None:
+                                im = lk.from_node.image
+                                import numpy as np
+                                a = np.empty(len(im.pixels), np.float32); im.pixels.foreach_get(a)
+                                a = a.reshape(-1, 4)
+                                lum = np.max(a[:, :3], axis=1, keepdims=True)
+                                a[:, 0] = np.clip(lum[:, 0] * 0.56, 0.0, 1.0)
+                                a[:, 1] = np.clip(lum[:, 0] * 0.20, 0.0, 1.0)
+                                a[:, 2] = np.clip(lum[:, 0] * 1.00, 0.0, 1.0)
+                                im.pixels.foreach_set(a.ravel()); im.update()
+                                if im.filepath_raw:
+                                    im.save()
+                                im.pack()
+    _wire_gltf_materials(bpy, root, fac)
     return info
+
+
+def audit_scene(bpy, root, code):
+    """verify clean watertight manifold geometry, positive signed volume (outward normals), and casing-frame bounds"""
+    bpy.context.view_layer.update()
+    pts = []
+    non_manifold = 0
+    zero_faces = 0
+    inverted = 0
+    tris = 0
+    for o in root.children:
+        if o.type != 'MESH':
+            continue
+        pts.extend(o.matrix_world @ Vector(c) for c in o.bound_box)
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        nm = sum(1 for e in bm.edges if not e.is_manifold)
+        zf = sum(1 for f in bm.faces if f.calc_area() < 1e-10)
+        vol = bm.calc_volume(signed=True)
+        non_manifold += nm
+        zero_faces += zf
+        if vol <= 0.0:
+            inverted += 1
+            print('[munitions] WARN inverted/zero volume on', o.name, vol)
+        if nm:
+            print('[munitions] WARN non-manifold edges on', o.name, nm)
+        tris += sum(max(1, len(f.verts) - 2) for f in bm.faces)
+        bm.free()
+    lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    sz = hi - lo
+    ok = (non_manifold == 0 and zero_faces == 0 and inverted == 0
+          and 2.1 < sz.x < 2.5 and hi.x > 1.0 and lo.x < -1.0 and sz.y < 1.0 and sz.z < 1.0)
+    rep = dict(code=code, tris=tris, non_manifold=non_manifold, zero_faces=zero_faces, inverted=inverted,
+               bounds_x=[round(lo.x, 3), round(hi.x, 3)], size=[round(sz.x, 3), round(sz.y, 3), round(sz.z, 3)], ok=ok)
+    print('[munitions] audit_scene', rep, flush=True)
+    if not ok:
+        raise RuntimeError('scene audit failed for %s: %s' % (code, rep))
+    return rep
+
+
+def audit_glb(path, fac):
+    """verify valid GLB, lossless PNG data maps (tools/recipe/lossless_maps.py), Chorus metal=0, and Eclipse violet-only emission"""
+    import io
+    import json
+    import struct
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'recipe'))
+    import lossless_maps as LM
+    raw = open(path, 'rb').read()
+    magic, ver, length = struct.unpack('<4sII', raw[:12])
+    if magic != b'glTF' or ver != 2 or length != len(raw):
+        raise RuntimeError('invalid GLB header: %s' % path)
+    jlen, jtype = struct.unpack('<I4s', raw[12:20])
+    if jtype != b'JSON':
+        raise RuntimeError('missing JSON chunk: %s' % path)
+    g = json.loads(raw[20:20 + jlen].decode('utf-8'))
+    boff = 20 + jlen
+    blen, btype = struct.unpack('<I4s', raw[boff:boff + 8])
+    if btype != b'BIN\0':
+        raise RuntimeError('missing BIN chunk: %s' % path)
+    blob = raw[boff + 8:boff + 8 + blen]
+    probs, _, rows = LM.glb_problems(g, blob, os.path.dirname(path), os.path.basename(path))
+    if probs:
+        raise RuntimeError('lossless map audit failed on %s: %s' % (path, '; '.join(probs)))
+    # check per-faction PBR & emission invariants on real pixels
+    from PIL import Image
+    import numpy as np
+
+    def _img_arr(img_idx):
+        im = g['images'][img_idx]
+        bv = g['bufferViews'][im['bufferView']]
+        o = bv.get('byteOffset', 0)
+        return np.asarray(Image.open(io.BytesIO(blob[o:o + bv['byteLength']])).convert('RGB'), dtype=np.float32) / 255.0
+
+    roles = LM.image_roles(g)
+    if fac == 'chorus':
+        for m in g.get('materials', []):
+            pbr = m.get('pbrMetallicRoughness', {})
+            mf = pbr.get('metallicFactor', 1.0)
+            if mf > 1e-6:
+                raise RuntimeError('Chorus material %s has metallicFactor=%s (must be 0.0)' % (m.get('name'), mf))
+        for idx, rset in roles.items():
+            if 'orm' in rset:
+                arr = _img_arr(idx)
+                bmax = float(arr[..., 2].max())
+                if bmax > 1e-3:
+                    raise RuntimeError('Chorus ORM image %d has non-zero metal channel max=%.4f' % (idx, bmax))
+    if fac == 'deathless':
+        for m in g.get('materials', []):
+            ef = m.get('emissiveFactor') or [0.0, 0.0, 0.0]
+            etex = m.get('emissiveTexture')
+            if etex is not None:
+                src = g['textures'][etex['index']]['source']
+                arr = _img_arr(src)
+                lit = arr.max(axis=2) > 0.05
+                if lit.any():
+                    px = arr[lit]
+                    # strictly violet: blue > red, blue > green, and never green (g > r) or orange (r > b)
+                    bad_orange = int((px[:, 0] > px[:, 2] + 0.01).sum())
+                    bad_green = int((px[:, 1] > px[:, 0] + 0.01).sum())
+                    if bad_orange or bad_green:
+                        raise RuntimeError('Eclipse emissive texture on %s has non-violet pixels (orange=%d, green=%d)' % (
+                            m.get('name'), bad_orange, bad_green))
+            elif max(ef) > 0.01:
+                if ef[0] > ef[2] + 0.01 or ef[1] > ef[0] + 0.01 or ef[1] > ef[2] + 0.01:
+                    raise RuntimeError('Eclipse material %s has non-violet emissiveFactor=%s' % (m.get('name'), ef))
+    if fac == 'hegemony':
+        for m in g.get('materials', []):
+            ef = m.get('emissiveFactor') or [0.0, 0.0, 0.0]
+            etex = m.get('emissiveTexture')
+            if etex is not None:
+                src = g['textures'][etex['index']]['source']
+                arr = _img_arr(src)
+                lit = arr.max(axis=2) > 0.05
+                if lit.any():
+                    px = arr[lit]
+                    bad_warm = int((px[:, 0] > px[:, 2] + 0.02).sum())
+                    if bad_warm:
+                        raise RuntimeError('Hegemony emissive texture on %s has warm pixels (%d)' % (m.get('name'), bad_warm))
+            elif max(ef) > 0.01 and ef[0] > ef[2] + 0.02:
+                raise RuntimeError('Hegemony material %s has warm emissiveFactor=%s' % (m.get('name'), ef))
+    print('[munitions] audit_glb PASS', os.path.basename(path), 'bytes', len(raw), 'data_maps',
+          [(r['map'], r['format']) for r in rows], flush=True)
+
+
+def _postprocess_glb(path, fac, compress_color=True):
+    """finalize an exported GLB: enforce Chorus metallicFactor = 0.0 on every material while keeping baked lossless PNG ORM/normal
+    data maps untouched, and optionally JPEG-encode (q=92) only non-data color/emission maps to match tools/recipe/export7.py"""
+    import io
+    import json
+    import struct
+    from PIL import Image
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'recipe'))
+    import lossless_maps as LM
+    raw = open(path, 'rb').read()
+    magic, ver, _ = struct.unpack('<4sII', raw[:12])
+    if magic != b'glTF' or ver != 2:
+        raise RuntimeError('invalid GLB header before postprocess: %s' % path)
+    jlen, jtype = struct.unpack('<I4s', raw[12:20])
+    g = json.loads(raw[20:20 + jlen].decode('utf-8'))
+    boff = 20 + jlen
+    blen, btype = struct.unpack('<I4s', raw[boff:boff + 8])
+    blob = raw[boff + 8:boff + 8 + blen]
+    changed = False
+    if fac == 'chorus':
+        for m in g.get('materials', []):
+            pbr = m.setdefault('pbrMetallicRoughness', {})
+            if pbr.get('metallicFactor', 1.0) != 0.0:
+                pbr['metallicFactor'] = 0.0
+                changed = True
+    replaced_bvs = {}
+    if compress_color:
+        # Keep normal, ORM, occlusion AND emissive maps lossless PNG (prevents JPEG 4:2:0 chroma ringing on tight violet/blue
+        # emission edges); only baseColor maps are JPEG-encoded (q=92).
+        keep_png = set(LM.image_roles(g).keys())
+        for m in g.get('materials', []):
+            etex = m.get('emissiveTexture')
+            if etex is not None and 'index' in etex:
+                t = g.get('textures', [])[etex['index']]
+                if 'source' in t:
+                    keep_png.add(t['source'])
+        for idx, im in enumerate(g.get('images', [])):
+            if idx in keep_png or 'bufferView' not in im:
+                continue
+            bv_idx = im['bufferView']
+            bv = g['bufferViews'][bv_idx]
+            o = bv.get('byteOffset', 0)
+            src_bytes = blob[o:o + bv['byteLength']]
+            if src_bytes[:8] != b'\x89PNG\r\n\x1a\n':
+                continue
+            buf = io.BytesIO()
+            Image.open(io.BytesIO(src_bytes)).convert('RGB').save(buf, 'JPEG', quality=92)
+            jpg_bytes = buf.getvalue()
+            if len(jpg_bytes) < len(src_bytes):
+                replaced_bvs[bv_idx] = jpg_bytes
+                im['mimeType'] = 'image/jpeg'
+                changed = True
+    if not changed:
+        return
+    if replaced_bvs:
+        new_blob = bytearray()
+        for bv_idx, bv in enumerate(g.get('bufferViews', [])):
+            pad = (-len(new_blob)) % 4
+            if pad:
+                new_blob.extend(b'\0' * pad)
+            if bv_idx in replaced_bvs:
+                chunk = replaced_bvs[bv_idx]
+            else:
+                o = bv.get('byteOffset', 0)
+                chunk = blob[o:o + bv['byteLength']]
+            bv['byteOffset'] = len(new_blob)
+            bv['byteLength'] = len(chunk)
+            new_blob.extend(chunk)
+        blob = bytes(new_blob)
+        g['buffers'][0]['byteLength'] = len(blob)
+    js = json.dumps(g, separators=(',', ':')).encode('utf-8')
+    js += b' ' * (-len(js) % 4)
+    blob_padded = blob + b'\0' * (-len(blob) % 4)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(js) + 8 + len(blob_padded)))
+        f.write(struct.pack('<I4s', len(js), b'JSON'))
+        f.write(js)
+        f.write(struct.pack('<I4s', len(blob_padded), b'BIN\0'))
+        f.write(blob_padded)
+
+
+def _export_glb(bpy, root, path, lossless=False, fac=None):
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in [root] + list(root.children):
+        o.select_set(True)
+    # AUTO preserves packed PNG maps losslessly (normal, ORM, occlusion); legacy bodies keep their JPEG flag unless requested
+    fmt = 'AUTO' if lossless else 'JPEG'
+    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB',
+                              export_apply=True, export_yup=True, export_extras=True,
+                              export_image_format=fmt, export_jpeg_quality=88)
+    if lossless and fac is not None:
+        _postprocess_glb(path, fac, compress_color=True)
 
 
 def main():
     import bpy
-    out = sys.argv[1] if len(sys.argv) > 1 else OUT_GAME
-    mode = sys.argv[2] if len(sys.argv) > 2 else 'export'
+    import shutil
+    import tempfile
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
+    cpu_only = os.environ.get('MUNITIONS_CPU') == '1'
+    only = None
+    paint_root = None
+    pos = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--cpu':
+            cpu_only = True
+        elif a == '--only' and i + 1 < len(argv):
+            only = [x.strip() for x in argv[i + 1].split(',') if x.strip()]
+            i += 1
+        elif a == '--paint-dir' and i + 1 < len(argv):
+            paint_root = argv[i + 1]
+            i += 1
+        else:
+            pos.append(a)
+        i += 1
+    out = pos[0] if len(pos) > 0 else OUT_GAME
+    mode = pos[1] if len(pos) > 1 else 'export'
     os.makedirs(out, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    sc = bpy.context.scene
     if mode == 'review':
         rows = [('old', old_casing(), 'before: code casing')]
         for v in ('A', 'B'):
             rows.append(('VT-%s' % v, sunward_torpedo(v), 'Sunward VT-%s' % v))
         for v in ('A', 'B'):
             rows.append(('KR-%s' % v, hullbreaker_rocket(v), 'Hullbreaker KR-%s' % v))
+        rows.append(('HT-C', hegemony_torpedo('C'), 'Directorate HT-C'))
+        rows.append(('CT-A', chorus_torpedo('A'), 'Chorus CT-A'))
+        rows.append(('ET-A', deathless_torpedo('A'), 'Eclipse ET-A'))
         for i, (nm, pt, _) in enumerate(rows):
             to_blender(bpy, pt, nm, at=(0, 0, 0))
         import json
         json.dump([[nm, lab] for nm, _, lab in rows], open(os.path.join(out, 'rows.json'), 'w'))
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, 'munitions_review.blend'))
     else:
-        for code, (fac, lk, fn) in MUNITIONS.items():
-            bpy.ops.wm.read_factory_settings(use_empty=True)
-            v = PICK[code]
-            root = to_blender(bpy, fn(v), code)
-            if mode != 'flat':
-                paint(bpy, root, fac, code, os.path.join(out, '_paint', code), res=RES.get(code, 512))
-            bpy.ops.object.select_all(action='DESELECT')
-            for o in [root] + list(root.children):
-                o.select_set(True)
-            bpy.ops.export_scene.gltf(filepath=os.path.join(out, code + '.glb'), use_selection=True, export_format='GLB',
-                                      export_apply=True, export_yup=True, export_extras=True,
-                                      export_image_format='JPEG', export_jpeg_quality=88)
-            print('[munitions] wrote', code, v)
+        targets = only if only else list(MUNITIONS.keys())
+        new_bodies = {'hegemony_torp', 'chorus_torp', 'deathless_torp'}
+        tmp_paint = None
+        if paint_root is None and os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(OUT_GAME)):
+            tmp_paint = tempfile.mkdtemp(prefix='voidsworn_munitions_paint_')
+            paint_root = tmp_paint
+        try:
+            for code in targets:
+                fac, lk, fn = MUNITIONS[code]
+                bpy.ops.wm.read_factory_settings(use_empty=True)
+                v = PICK[code]
+                root = to_blender(bpy, fn(v), code)
+                if code in new_bodies:
+                    audit_scene(bpy, root, code)
+                if mode != 'flat':
+                    pdir = os.path.join(paint_root if paint_root else os.path.join(out, '_paint'), code)
+                    paint(bpy, root, fac, code, pdir, res=RES.get(code, 512), cpu_only=cpu_only)
+                glb_path = os.path.join(out, code + '.glb')
+                _export_glb(bpy, root, glb_path, lossless=(code in new_bodies), fac=fac)
+                if code in new_bodies and mode != 'flat':
+                    audit_glb(glb_path, fac)
+                print('[munitions] wrote', code, v, flush=True)
+        finally:
+            if tmp_paint is not None:
+                shutil.rmtree(tmp_paint, ignore_errors=True)
 
 
 if __name__ == '__main__':

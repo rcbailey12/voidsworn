@@ -710,6 +710,15 @@ func _test_ui_modal_chips_and_prose() -> void:
 				var want_cost := "-75 BIOMASS" if fac == "chorus" else "-75 CREDITS"
 				_check(txt.contains(want_cost) and txt.contains("WIN FOLLOW-UP: 1 STOP"),
 					"%s chain_factor_2 renders dynamic %s and WIN FOLLOW-UP: 1 STOP chips" % [fac, want_cost])
+				c.RUN["flags"]["chain_factor_1"] = "large"
+				c.show_event(ev)
+				await process_frame
+				await process_frame
+				var txt_lg := _all_text(ui.modal_box)
+				var want_lg := "-150 BIOMASS" if fac == "chorus" else "-150 CREDITS"
+				_check(txt_lg.contains(want_lg) and not txt_lg.contains(want_cost) and txt_lg.contains("WIN FOLLOW-UP: 1 STOP"),
+					"%s chain_factor_2 large draw renders dynamic %s chip (not %s)" % [fac, want_lg, want_cost])
+				c.RUN["flags"]["chain_factor_1"] = "small"
 			elif ev_id == "chain_chart_2":
 				var want_win := "WIN: SALVAGE +80 BIOMASS" if fac == "chorus" else "WIN: SALVAGE +80 CREDITS"
 				_check(txt.contains(want_win), "%s chain_chart_2 renders %s chip" % [fac, want_win])
