@@ -220,8 +220,14 @@ def build(K):
     K.mass('Vent ring', _bpy.data.objects['E1_mount_flesh'], 'flesh', note='four pulse vents round the stern\'s end, their veils streaming aft')
 
     # ---------------- dorsal carapace-rhythm spine row (issue 3551, Ryan Dec 10 Option B on frigate) ----------------
-    # Under C1+A3b (grown), armour_variants.fuse_spines extrudes continuous shell-welded dorsal blades
-    # directly out of chorus_C12_hull clear of B-1 (R550: zero detached collar rings).
+    # Ship sheet owns its dorsal spine layout spec (RECIPE.md); under C1+A3b (grown),
+    # armour_variants.fuse_spines extrudes continuous shell-welded blades clear of B-1 (R550).
+    if grown:
+        K.dorsal_spines = dict(
+            x_fore=1.60, x_aft=-1.30, peak_height=0.46, mode='fleet',
+            bow_ratio=0.42, aft_ratio=0.40, peak_at=0.52,
+            sweep_range=(0.90, 1.25), width_ratio=0.24, frac=0.48,
+        )
 
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin wrapping the body down to the keel (plates.WRAP), broken round the

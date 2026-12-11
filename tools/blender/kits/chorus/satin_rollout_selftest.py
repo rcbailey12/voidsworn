@@ -480,8 +480,216 @@ def _seam_x_at_y(path, y):
     return pts[0][0]
 
 
+def _seg2d_intersect(a0, a1, b0, b1, eps=1e-12):
+    """Exact 2D XY segment-segment intersection test (handles proper and boundary/collinear touches)."""
+    ax0, ay0 = a0[0], a0[1]
+    ax1, ay1 = a1[0], a1[1]
+    bx0, by0 = b0[0], b0[1]
+    bx1, by1 = b1[0], b1[1]
+    if max(ax0, ax1) < min(bx0, bx1) - eps or max(bx0, bx1) < min(ax0, ax1) - eps:
+        return False
+    if max(ay0, ay1) < min(by0, by1) - eps or max(by0, by1) < min(ay0, ay1) - eps:
+        return False
+
+    def cross(ox, oy, px, py, qx, qy):
+        return (px - ox) * (qy - oy) - (py - oy) * (qx - ox)
+
+    d1 = cross(bx0, by0, bx1, by1, ax0, ay0)
+    d2 = cross(bx0, by0, bx1, by1, ax1, ay1)
+    d3 = cross(ax0, ay0, ax1, ay1, bx0, by0)
+    d4 = cross(ax0, ay0, ax1, ay1, bx1, by1)
+    if ((d1 > eps and d2 < -eps) or (d1 < -eps and d2 > eps)) and ((d3 > eps and d4 < -eps) or (d3 < -eps and d4 > eps)):
+        return True
+
+    def on_seg(px, py, qx, qy, rx, ry):
+        return (min(px, rx) - eps <= qx <= max(px, rx) + eps
+                and min(py, ry) - eps <= qy <= max(py, ry) + eps)
+
+    if abs(d1) <= eps and on_seg(bx0, by0, ax0, ay0, bx1, by1):
+        return True
+    if abs(d2) <= eps and on_seg(bx0, by0, ax1, ay1, bx1, by1):
+        return True
+    if abs(d3) <= eps and on_seg(ax0, ay0, bx0, by0, ax1, ay1):
+        return True
+    if abs(d4) <= eps and on_seg(ax0, ay0, bx1, ay1, ax1, ay1):
+        return True
+    return False
+
+
+def _pt_in_tri2d(pt, t0, t1, t2, eps=1e-12):
+    px, py = pt[0], pt[1]
+
+    def sign(a, b):
+        return (px - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (py - b[1])
+
+    s1 = sign(t0, t1)
+    s2 = sign(t1, t2)
+    s3 = sign(t2, t0)
+    has_neg = (s1 < -eps) or (s2 < -eps) or (s3 < -eps)
+    has_pos = (s1 > eps) or (s2 > eps) or (s3 > eps)
+    return not (has_neg and has_pos)
+
+
+def _validate_welded_spines_topology(bm, sids):
+    """Verify welded blade edges are manifold, welded to non-spine hull faces, and connected to the hull."""
+    bm.verts.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    n_verts = len(bm.verts)
+    spine_nm = sum(1 for e in bm.edges
+                   if not e.is_manifold and (sids[e.verts[0].index] > 0 or sids[e.verts[1].index] > 0))
+    # Connected components across the whole mesh; find the main non-spine hull component.
+    comp_id = [-1] * n_verts
+    comp_hull_counts = {}
+    cid = 0
+    for i in range(n_verts):
+        if comp_id[i] != -1:
+            continue
+        stack = [i]
+        comp_id[i] = cid
+        hull_cnt = 0
+        while stack:
+            u = stack.pop()
+            if sids[u] == 0:
+                hull_cnt += 1
+            for e in bm.verts[u].link_edges:
+                o = e.other_vert(bm.verts[u]).index
+                if comp_id[o] == -1:
+                    comp_id[o] = cid
+                    stack.append(o)
+        comp_hull_counts[cid] = hull_cnt
+        cid += 1
+    main_hull_comp = max(comp_hull_counts, key=lambda k: comp_hull_counts[k]) if comp_hull_counts else -1
+
+    bids = sorted(int(b) for b in set(sids) if b > 0)
+    detached_blades = []
+    missing_seam_blades = []
+    for bid in bids:
+        b_verts = [i for i in range(n_verts) if sids[i] == bid]
+        if not b_verts or any(comp_id[i] != main_hull_comp for i in b_verts):
+            detached_blades.append(bid)
+        seam_edges = 0
+        for e in bm.edges:
+            if len(e.link_faces) != 2:
+                continue
+            f0, f1 = e.link_faces[0], e.link_faces[1]
+            f0_blade = all(sids[v.index] == bid for v in f0.verts)
+            f1_blade = all(sids[v.index] == bid for v in f1.verts)
+            f0_hull = any(sids[v.index] == 0 for v in f0.verts)
+            f1_hull = any(sids[v.index] == 0 for v in f1.verts)
+            if (f0_blade and f1_hull) or (f1_blade and f0_hull):
+                seam_edges += 1
+        if seam_edges < 3:
+            missing_seam_blades.append((bid, seam_edges))
+    return spine_nm, detached_blades, missing_seam_blades
+
+
+def _find_seam_crossings(wpts, polys, sids, t_lines, t_paths):
+    """Test every spine triangle against straight t_lines and exact 2D XY segment intersections of t_paths."""
+    plane_hits = 0
+    edge_hits = 0
+    vert_in_tri_hits = 0
+    poly_segs = []
+    for tp in t_paths:
+        if not tp:
+            poly_segs.append(((), ()))
+            continue
+        pts = sorted([(float(p[0]), float(p[1])) for p in tp], key=lambda p: p[1])
+        # Extend first and last endpoints in Y (matching plumbing.path_x convention).
+        ext = [(pts[0][0], pts[0][1] - 1e4)] + pts + [(pts[-1][0], pts[-1][1] + 1e4)]
+        segs = list(zip(ext, ext[1:]))
+        poly_segs.append((pts, segs))
+
+    for vs in polys:
+        if not any(sids[v] > 0 for v in vs):
+            continue
+        # Triangulate polygon fan in index order so every quad/tri edge and diagonal is covered.
+        tris = [(vs[0], vs[k], vs[k + 1]) for k in range(1, len(vs) - 1)]
+        for t0, t1, t2 in tris:
+            p0, p1, p2 = wpts[t0], wpts[t1], wpts[t2]
+            xs = (p0[0], p1[0], p2[0])
+            for tl in t_lines:
+                if min(xs) <= tl <= max(xs):
+                    plane_hits += 1
+            tri_edges = ((p0, p1), (p1, p2), (p2, p0))
+            for pts_p, segs_p in poly_segs:
+                if not segs_p:
+                    continue
+                hit_e = False
+                for ea, eb in tri_edges:
+                    for sa, sb in segs_p:
+                        if _seg2d_intersect(ea, eb, sa, sb):
+                            edge_hits += 1
+                            hit_e = True
+                            break
+                    if hit_e:
+                        break
+                for q in pts_p:
+                    if _pt_in_tri2d(q, p0, p1, p2):
+                        vert_in_tri_hits += 1
+                        break
+    return plane_hits, edge_hits, vert_in_tri_hits
+
+
+def _count_blade_self_intersections(body, evaluated=False):
+    """Count non-shared-vertex triangle self-intersections involving any dorsal_spine_id > 0 vertex."""
+    ev = None
+    if evaluated:
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = body.evaluated_get(dg)
+        me = ev.to_mesh()
+    else:
+        me = body.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    sid_l = bm.verts.layers.int.get('dorsal_spine_id')
+    f_sid = [max(v[sid_l] for v in f.verts) if sid_l is not None else 0 for f in bm.faces]
+    f_vsets = [{v.index for v in f.verts} for f in bm.faces]
+    bvh = BVHTree.FromBMesh(bm)
+    hits = 0
+    for a, b in bvh.overlap(bvh):
+        if a >= b or (f_vsets[a] & f_vsets[b]):
+            continue
+        if f_sid[a] == 0 and f_sid[b] == 0:
+            continue
+        hits += 1
+    bm.free()
+    if ev is not None:
+        ev.to_mesh_clear()
+    return hits
+
+
+def check_spine_selftest_negative_fixtures():
+    """Prove the welded-topology and 2D bent-seam checks reject known broken fixtures (issue 3551)."""
+    # Negative fixture 1: individually manifold disconnected closed blade island must be rejected.
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=2.0)
+    hull_n = len(bm.verts)
+    ret = bmesh.ops.create_cube(bm, size=0.4)
+    for v in ret['verts']:
+        v.co.z += 2.0
+    sids = np.zeros(len(bm.verts), dtype=np.int32)
+    sids[hull_n:] = 1
+    nm, detached, missing_seam = _validate_welded_spines_topology(bm, sids)
+    bm.free()
+    check(nm == 0 and detached == [1] and len(missing_seam) == 1,
+          f'negative fixture 1 (disconnected closed blade island): rejected despite manifold (nm={nm}, detached={detached}, missing_seam={missing_seam})')
+
+    # Negative fixture 2: triangle with all vertices on the SAME side of C12 bent B-1 path whose edge
+    # crosses the bend twice must be caught by 2D XY segment-segment intersection.
+    c12_b1 = [(1.0, 3.0), (1.0, 1.15), (0.7, 0.6), (0.98, 0.1), (0.72, -0.45), (0.95, -1.1), (0.95, -3.0)]
+    wpts = np.array([[0.85, 0.55, 0.0], [0.85, -0.35, 0.0], [1.05, 0.10, 0.0]], dtype=np.float64)
+    vert_sides = {1 if p[0] > _seam_x_at_y(c12_b1, p[1]) else -1 for p in wpts}
+    _, edge_hits, vit_hits = _find_seam_crossings(wpts, [(0, 1, 2)], np.array([1, 1, 1], dtype=np.int32), [], [c12_b1])
+    check(vert_sides == {1} and edge_hits > 0 and vit_hits > 0,
+          f'negative fixture 2 (same-side double-crossing of bent C12 B-1 path): caught (vert_sides={vert_sides}, edge_hits={edge_hits}, vert_in_tri={vit_hits})')
+
+
 def check_welded_dorsal_spines(ship_name, body, min_blades):
-    """Verify continuous shell-welded dorsal blades (R550), zero detached collars, and 0 break-seam crossings."""
+    """Verify continuous shell-welded dorsal blades (R550), zero detached collars, 0 seam crossings, and 0 self-intersections."""
     check(bpy.data.objects.get('blade_row_sockets') is None and bpy.data.objects.get('blade_row_bone') is None,
           f'{ship_name}: zero detached blade_row_sockets or blade_row_bone objects (continuous shell-welded roots, R550)')
     me = body.data
@@ -495,51 +703,30 @@ def check_welded_dorsal_spines(ship_name, body, min_blades):
     check(len(bids) >= min_blades,
           f'{ship_name}: {len(bids)} continuous welded dorsal blades on hull (>= {min_blades})')
 
-    # Verify manifold topology across every welded blade edge.
+    # Verify manifold topology AND direct weld/connectivity into the non-spine hull body.
     bm = bmesh.new()
     bm.from_mesh(me)
-    bm.verts.ensure_lookup_table()
-    spine_nm = sum(1 for e in bm.edges
-                   if not e.is_manifold and (sids[e.verts[0].index] > 0 or sids[e.verts[1].index] > 0))
+    spine_nm, detached, missing_seam = _validate_welded_spines_topology(bm, sids)
     bm.free()
-    check(spine_nm == 0, f'{ship_name}: welded dorsal blades manifold on hull (non_man={spine_nm})')
+    check(spine_nm == 0 and not detached and not missing_seam,
+          f'{ship_name}: welded dorsal blades manifold and continuously connected to hull (non_man={spine_nm}, detached={detached}, missing_seam={missing_seam})')
 
-    # Verify 0 vertices and 0 triangles of any dorsal blade cross any transverse break seam (plane or path).
+    # Verify 0 triangle-plane and 0 2D XY segment-segment crossings against all transverse break seams.
     sc = bpy.context.scene
     t_lines = list(sc.get('r209_t_lines', ()))
     t_paths = json.loads(sc.get('r209_t_paths', 'null')) or [None] * len(t_lines)
     check(len(t_lines) > 0, f'{ship_name}: scene carries authored transverse break seams ({len(t_lines)})')
     wpts = np.array([tuple(body.matrix_world @ v.co) for v in me.vertices], dtype=np.float64)
-    cross_blades = []
-    for bid in bids:
-        idx = np.where(sids == bid)[0]
-        bp = wpts[idx]
-        xmin, xmax = float(bp[:, 0].min()), float(bp[:, 0].max())
-        for si, (tl, tp) in enumerate(zip(t_lines, t_paths)):
-            if xmin <= tl <= xmax:
-                cross_blades.append((bid, f'B-{si + 1} plane'))
-            if tp:
-                signs = {1 if p[0] > _seam_x_at_y(tp, p[1]) else (-1 if p[0] < _seam_x_at_y(tp, p[1]) else 0)
-                         for p in bp}
-                if len(signs) > 1 or 0 in signs:
-                    cross_blades.append((bid, f'B-{si + 1} path'))
-    cross_tris = 0
-    for poly in me.polygons:
-        vs = [int(v) for v in poly.vertices]
-        if not any(sids[v] > 0 for v in vs):
-            continue
-        ps = [wpts[v] for v in vs]
-        xs_p = [p[0] for p in ps]
-        for tl, tp in zip(t_lines, t_paths):
-            if min(xs_p) <= tl <= max(xs_p):
-                cross_tris += 1
-            if tp:
-                ss = {1 if p[0] > _seam_x_at_y(tp, p[1]) else (-1 if p[0] < _seam_x_at_y(tp, p[1]) else 0)
-                      for p in ps}
-                if len(ss) > 1 or 0 in ss:
-                    cross_tris += 1
-    check(not cross_blades and cross_tris == 0,
-          f'{ship_name}: 0 dorsal blade vertices/triangles cross any break seam (blades={cross_blades}, tris={cross_tris})')
+    polys = [tuple(int(v) for v in poly.vertices) for poly in me.polygons]
+    plane_hits, edge_hits, vit_hits = _find_seam_crossings(wpts, polys, sids, t_lines, t_paths)
+    check(plane_hits == 0 and edge_hits == 0 and vit_hits == 0,
+          f'{ship_name}: 0 dorsal blade seam crossings (plane={plane_hits}, seg2d={edge_hits}, seam_vert_in_tri={vit_hits})')
+
+    # Verify 0 non-shared-vertex BVHTree blade self-intersections both before and after Solidify liner evaluation.
+    base_ov = _count_blade_self_intersections(body, evaluated=False)
+    eval_ov = _count_blade_self_intersections(body, evaluated=True)
+    check(base_ov == 0 and eval_ov == 0,
+          f'{ship_name}: 0 blade self-intersections (base={base_ov}, evaluated_liner={eval_ov})')
 
 
 def check_ship(ship_name):
@@ -770,6 +957,7 @@ if __name__ == '__main__':
     check_stack_contract()
     check_scute_math()
     check_run2_geometry_and_roughness()
+    check_spine_selftest_negative_fixtures()
     for code in ('chorus_C10', 'chorus_C11', 'chorus_C12', 'chorus_C13', 'chorus_C14', 'chorus_CS1BA2'):
         check_ship(code)
     print(('FAIL' if fails else 'PASS') + f' chorus satin rollout selftest: {fails} failures', flush=True)

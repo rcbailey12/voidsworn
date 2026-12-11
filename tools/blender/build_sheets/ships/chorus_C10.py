@@ -541,8 +541,14 @@ def build(K):
     K.hull_detail('tail_folds', (V, F), 'carapace' if grown else 'flesh2', inv='tail_folds', kind='welt', subs=['welt'])
 
     # ---------------- dorsal carapace-rhythm spine row (issue 3551, Ryan Dec 10 Option B) ----------------
-    # Under C1+A3b (grown), armour_variants.fuse_spines extrudes continuous shell-welded dorsal blades
-    # directly out of chorus_C10_hull clear of B-1, B-2, and B-3 (R550: zero detached collar rings).
+    # Ship sheet owns its dorsal spine layout spec (RECIPE.md); under C1+A3b (grown),
+    # armour_variants.fuse_spines extrudes continuous shell-welded blades clear of B-1, B-2, and B-3 (R550).
+    if grown:
+        K.dorsal_spines = dict(
+            x_fore=9.0, x_aft=-7.6, peak_height=1.45, mode='fleet',
+            bow_ratio=0.58, aft_ratio=0.30, peak_at=0.28,
+            sweep_range=(0.95, 1.30), width_ratio=0.21, frac=0.48,
+        )
 
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin from behind the head to the tail, wrapping down both flanks to the keel (the kit's
