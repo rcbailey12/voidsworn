@@ -1342,42 +1342,123 @@ func _interleave_col(col: Array) -> Array:
 		out.append(buckets[best_t].pop_front())
 		prev_type = best_t
 	return out
-# Exact zero-crossing bipartite route solver between consecutive columns (M <= 4, N <= 4).
-# Maximizes distinct-type 2-exit forks, minimizes vertical lane travel, and alternates equal-cost bias by column.
-func _planar_gap_routes(from_col: Array, to_col: Array, prefer_bottom: bool) -> Array:
-	var best := [-1e9, []]
-	_planar_gap_dfs(0, 0, from_col, to_col, prefer_bottom, [], 0, 0, 0.0, best)
-	return best[1]
-func _planar_gap_dfs(i: int, min_j: int, from_col: Array, to_col: Array, prefer_bottom: bool, cur: Array, two_cnt: int, two_row_sum: int, dy_cost: float, best: Array) -> void:
+# Exact zero-crossing bipartite route enumerator and seeded sampler between consecutive columns (M <= 4, N <= 4).
+# Issue 3634: enumerate all planar full-coverage plans with |drow| <= 1 and distinct-type 2-exit forks, then sample
+# deterministically from a map-derived stream so sectors vary across split corridors, selective branches, and mid-map merges.
+func _planar_gap_collect(i: int, min_j: int, from_col: Array, to_col: Array, cur: Array, out: Array) -> void:
 	var m := from_col.size()
 	var n := to_col.size()
 	if i == m:
-		if min_j != n - 1: return
-		var bias := (1e-4 if prefer_bottom else -1e-4) * float(two_row_sum)
-		var score := float(two_cnt) * 100.0 - dy_cost + bias
-		if score > float(best[0]):
-			best[0] = score
-			best[1] = cur.duplicate(true)
+		if min_j == n - 1:
+			out.append(cur.duplicate(true))
 		return
-	var ay := float(from_col[i]["y"])
 	var start_lo := 0 if i == 0 else min_j
 	var start_hi := 0 if i == 0 else mini(n - 1, min_j + 1)
 	for j1 in range(start_lo, start_hi + 1):
-		var dy1 := absf(float(to_col[j1]["y"]) - ay)
+		if absi(j1 - i) > 1 or absi((n - 1 - j1) - (m - 1 - i)) > 1: continue
 		cur.append([j1])
-		_planar_gap_dfs(i + 1, j1, from_col, to_col, prefer_bottom, cur, two_cnt, two_row_sum, dy_cost + dy1, best)
+		_planar_gap_collect(i + 1, j1, from_col, to_col, cur, out)
 		cur.pop_back()
 		var j2 := j1 + 1
-		if j2 < n and to_col[j1]["type"] != to_col[j2]["type"]:
-			var dy2 := absf(float(to_col[j2]["y"]) - ay)
+		if j2 < n and absi(j2 - i) <= 1 and absi((n - 1 - j2) - (m - 1 - i)) <= 1 and to_col[j1]["type"] != to_col[j2]["type"]:
 			cur.append([j1, j2])
-			_planar_gap_dfs(i + 1, j2, from_col, to_col, prefer_bottom, cur, two_cnt + 1, two_row_sum + i, dy_cost + dy1 + dy2, best)
+			_planar_gap_collect(i + 1, j2, from_col, to_col, cur, out)
 			cur.pop_back()
+func _planar_gap_plan_weight(plan: Array, from_col: Array, to_col: Array, style: String, prev_cut: int) -> float:
+	var m := from_col.size()
+	var n := to_col.size()
+	var two_cnt := 0
+	var edge_cnt := 0
+	var dy_sum := 0.0
+	var in_deg: Array = []
+	for _j in range(n): in_deg.append(0)
+	var split_cnt := 0
+	var has_center_split := false
+	var keeps_cut := false
+	var center_lo := maxi(0, (m - 2) >> 1)
+	var center_hi := maxi(0, (m - 1) >> 1)
+	for i in range(m):
+		var exits: Array = plan[i]
+		if exits.size() == 2: two_cnt += 1
+		edge_cnt += exits.size()
+		var ay := float(from_col[i]["y"])
+		for j_raw in exits:
+			var j := int(j_raw)
+			in_deg[j] = int(in_deg[j]) + 1
+			dy_sum += absf(float(to_col[j]["y"]) - ay)
+		if i + 1 < m:
+			var next_exits: Array = plan[i + 1]
+			if int(next_exits[0]) > int(exits[exits.size() - 1]):
+				split_cnt += 1
+				if i >= center_lo and i <= center_hi: has_center_split = true
+				if i == prev_cut: keeps_cut = true
+	var max_in_deg := 0
+	for d in in_deg:
+		if int(d) > max_in_deg: max_in_deg = int(d)
+	var two_ratio := float(two_cnt) / float(maxi(1, m))
+	var avg_dy := dy_sum / float(maxi(1, edge_cnt))
+	var target_ratio := 0.58 if style == "split" else (0.76 if style == "merge" else 0.68)
+	var w := exp(-absf(two_ratio - target_ratio) * 3.6) * exp(-avg_dy * 1.5)
+	if two_cnt == 0:
+		w *= 0.45
+	elif two_cnt == m:
+		w *= 0.40 if style == "split" else (1.25 if style == "merge" else 0.75)
+	if style == "split":
+		if keeps_cut: w *= 3.0
+		elif has_center_split: w *= 2.0
+		elif split_cnt >= 1: w *= 1.4
+		else: w *= 0.35
+	elif style == "merge":
+		if prev_cut >= 0 and prev_cut < m - 1 and not keeps_cut: w *= 2.2
+		if split_cnt == 0 and two_cnt < m: w *= 1.6
+	else:
+		if split_cnt >= 1: w *= 1.35
+	if max_in_deg >= 3: w *= 0.25
+	return maxf(w, 1e-6)
+func _planar_gap_next_cut(plan: Array, n: int, prev_cut: int, route_rng: JSM.RandomStream) -> int:
+	var m := plan.size()
+	var cuts: Array = []
+	for i in range(m - 1):
+		var a_exits: Array = plan[i]
+		var b_exits: Array = plan[i + 1]
+		if int(b_exits[0]) > int(a_exits[a_exits.size() - 1]):
+			var j_cut := int(a_exits[a_exits.size() - 1])
+			if i == prev_cut: return j_cut
+			cuts.append(j_cut)
+	if cuts.is_empty(): return -1
+	var mid := float(n - 2) * 0.5
+	var best_dist := 1e9
+	var best_cuts: Array = []
+	for j_cut in cuts:
+		var dist := absf(float(j_cut) - mid)
+		if dist < best_dist - 1e-6:
+			best_dist = dist
+			best_cuts = [int(j_cut)]
+		elif absf(dist - best_dist) <= 1e-6:
+			best_cuts.append(int(j_cut))
+	return int(best_cuts[int(floor(route_rng.rnd() * best_cuts.size()))])
+func _planar_gap_routes(from_col: Array, to_col: Array, route_rng: JSM.RandomStream, style: String, prev_cut: int) -> Array:
+	var plans: Array = []
+	_planar_gap_collect(0, 0, from_col, to_col, [], plans)
+	if plans.is_empty(): return []
+	if plans.size() == 1: return plans[0]
+	var weights: Array = []
+	var total := 0.0
+	for plan in plans:
+		var w := _planar_gap_plan_weight(plan, from_col, to_col, style, prev_cut)
+		weights.append(w)
+		total += w
+	var roll := route_rng.rnd() * total
+	var acc := 0.0
+	for idx in range(plans.size()):
+		acc += float(weights[idx])
+		if roll < acc: return plans[idx]
+	return plans[plans.size() - 1]
 func genSector(s: int) -> Dictionary:
 	var fac = RUN["foes"][s - 1] if RUN != null and RUN.get("foes") is Array and s - 1 < RUN["foes"].size() and jt(RUN["foes"][s - 1]) else pick(SECTOR_POOL[s - 1])
 	var cols = []; var COLS = 7
 	for c in range(COLS):
-		# Issue 3615: expanding planar funnel [1, 2, 3, 3..4, 3..4, 4, 1] preserves >=80% two-exit choices with zero crossings.
+		# Issues 3615 & 3634: expanding planar funnel [1, 2, 3, 3..4, 3..4, 4, 1] supports zero-crossing varied branching lanes.
 		var n: int
 		if c == 0 or c == COLS - 1: n = 1
 		elif c == 1: n = 2
@@ -1429,6 +1510,13 @@ func genSector(s: int) -> Dictionary:
 		if cand.size() > 0:
 			var nf = pick(cand); nf["type"] = "field"
 	_rebalance_sector_types(cols)
+	# Issue 3634: derive a deterministic map-local PRNG stream from campaign.rng so route variation stays seeded and reproducible
+	# without perturbing encounter, reward, region, or Nemesis draws later in genSector.
+	var route_rng := JSM.RandomStream.new()
+	route_rng.rnd_seed((rng.rng_u32() ^ JSM.imul(s + 1, 0x9E3779B9) ^ 0x85EBCA6B) & 0xFFFFFFFF)
+	var style_roll := route_rng.rnd()
+	var route_style := "split" if style_roll < 0.38 else ("branch" if style_roll < 0.72 else "merge")
+	var prev_cut := -1
 	var edges = []
 	for c in range(COLS - 1):
 		var from_col: Array = cols[c]
@@ -1436,6 +1524,7 @@ func genSector(s: int) -> Dictionary:
 		if to_col.size() == 1 or (from_col.size() == 1 and to_col.size() > 2):
 			for a in from_col:
 				for b in to_col: edges.append([a["id"], b["id"]])
+			prev_cut = -1
 			continue
 		to_col = _interleave_col(to_col)
 		var to_n := to_col.size()
@@ -1444,8 +1533,9 @@ func genSector(s: int) -> Dictionary:
 			to_col[i]["y"] = (float(i) + 0.5) / float(to_n)
 			to_col[i]["id"] = str(c + 1) + "-" + str(i)
 		cols[c + 1] = to_col
-		var plan := _planar_gap_routes(from_col, to_col, (c % 2) == 1)
+		var plan := _planar_gap_routes(from_col, to_col, route_rng, route_style, prev_cut)
 		assert(not plan.is_empty(), "Planar gap routes solver failed to find a valid route plan between column %d and %d" % [c, c + 1])
+		prev_cut = _planar_gap_next_cut(plan, to_n, prev_cut, route_rng) if c >= 1 else -1
 		for i in range(from_col.size()):
 			var a: Dictionary = from_col[i]
 			var stops: Array = []

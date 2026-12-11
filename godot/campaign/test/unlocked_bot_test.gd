@@ -3,7 +3,7 @@
 extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
-	"voidsworn": [352, "thale", "ascendant"],
+	"voidsworn": [355, "thale", "ascendant"],
 	"hegemony": [340, "reyes", "h_picket_i"],
 	"corsair": [343, "mott", "c_reaver_t"],
 	"chorus": [340, "razormaw", "b_spitter_s"],
