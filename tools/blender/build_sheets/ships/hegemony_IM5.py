@@ -729,6 +729,191 @@ def build(K):
         K.built.append(dict(id='IM5_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 
+    # ---------- Issue 2916 R2: Meridian Directorate sculptural 3D trim suite at Super-Dreadnought scale (H4_11) ----------
+    import identity as ID
+
+    def surf_ridge_deck(x, y):
+        dx = 0.08
+        xa, xb = max(XS, x - dx), min(XF, x + dx)
+        za, zb = lerp_tab(ZT, xa), lerp_tab(ZT, xb)
+        n = Vector((-(zb - za) / max(1e-4, xb - xa), 0.0, 1.0)).normalized()
+        return Vector((x, y, lerp_tab(ZT, x))), n
+
+    def surf_edge(x, edge_idx, side, frac=0.50):
+        dx = 0.08
+        xa, xb = max(XS, x - dx), min(XF, x + dx)
+        p, n = surf(x, edge_idx, frac, side)
+        pa, _ = surf(xa, edge_idx, frac, side)
+        pb, _ = surf(xb, edge_idx, frac, side)
+        tx = (pb - pa).normalized()
+        return p, n.normalized(), tx
+
+    # 1. Machined titanium-alloy chamfer bevel rails (outer ridge chines, inner canyon lips, flanks, bow deck).
+    bridge_stops = [(xc, L * 0.5 + 0.18) for _, xc, L in BRIDGES]
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # Outer ridge deck-edge chine rails (broken at BANDS, shoulder pits, and forward V1 vent corner).
+        ID.chamfer_rail(
+            K, 'IM5_fs_rail_deck_out_%s' % sn, -13.68, 14.58, list(BANDS), [(-3.40, 2.38), (8.30, 0.88)],
+            lambda x, s=side: surf_ridge_deck(x, s * (par(x)['dw'] - 0.16)),
+            step=0.30, w=0.185, h=0.068, sink=0.040, inlay=True, saddles=True,
+            saddle_pitch=1.65, band_clear=0.26, min_run=0.55,
+            cap_max=0.135, saddle_len=0.108, stud_r=0.017, saddle_min_len=0.65,
+        )
+        # Inner canyon-lip armored bevel rails framing the iconic central canyon (terminated cleanly at BRIDGES & BANDS).
+        ID.chamfer_rail(
+            K, 'IM5_fs_rail_canyon_%s' % sn, -12.18, 14.58, list(BANDS), bridge_stops,
+            lambda x, s=side: surf_ridge_deck(x, s * (par(x)['cw'] + 0.15)),
+            step=0.28, w=0.172, h=0.062, sink=0.038, inlay=True, saddles=True,
+            saddle_pitch=1.55, band_clear=0.26, min_run=0.50,
+            cap_max=0.125, saddle_len=0.100, stud_r=0.016, saddle_min_len=0.60,
+        )
+        # Upper-facet flank bevel rails (clear of Q2 and Q3 attitude thrusters).
+        ID.chamfer_rail(
+            K, 'IM5_fs_rail_flank_%s' % sn, -13.68, 14.55, list(BANDS), [(11.6, 0.58), (-12.9, 0.58)],
+            lambda x, s=side: surf_edge(x, E_UPPER, s, 0.72)[:2],
+            step=0.30, w=0.155, h=0.056, sink=0.036, inlay=True, saddles=True,
+            saddle_pitch=1.70, band_clear=0.26, min_run=0.55,
+            cap_max=0.120, saddle_len=0.092, stud_r=0.015, saddle_min_len=0.62,
+        )
+        # Lower-facet chine rails (clear of H70 and H71 lower flank hatches).
+        ID.chamfer_rail(
+            K, 'IM5_fs_rail_chine_%s' % sn, -13.65, 14.50, list(BANDS), [(7.6, 0.62), (-8.0, 0.62)],
+            lambda x, s=side: surf_edge(x, E_LOWER, s, 0.50)[:2],
+            step=0.32, w=0.150, h=0.052, sink=0.036, inlay=False, saddles=True,
+            saddle_pitch=1.85, band_clear=0.26, min_run=0.55,
+            cap_max=0.118, saddle_len=0.090, stud_r=0.015, saddle_min_len=0.62,
+        )
+        # Bow-deck guide rails flanking sensor fin A1 ahead of the canyon mouth.
+        ID.chamfer_rail(
+            K, 'IM5_fs_rail_bowdeck_%s' % sn, 10.72, 14.65, [], [],
+            lambda x, s=side: (Vector((x, s * (par(x)['cf'] - 0.22), NF_BOW)), Vector((0.0, 0.0, 1.0))),
+            step=0.26, w=0.132, h=0.048, sink=0.032, inlay=True, saddles=True,
+            saddle_pitch=1.35, band_clear=0.15, min_run=0.45,
+            cap_max=0.095, saddle_len=0.080, stud_r=0.014, saddle_min_len=0.50,
+        )
+
+    # 2. Sculpted recessed 3D louver banks on ridge decks and broad upper flank facets.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for tag, lx, ly, llen, lw, nslat in (
+            ('bow',   12.25, 2.34, 1.85, 0.56, 9),
+            ('midf',   4.50, 3.62, 1.24, 0.52, 7),
+            ('aftm',  -7.55, 3.55, 1.12, 0.52, 7),
+        ):
+            p_l, n_l = surf_ridge_deck(lx, side * ly)
+            ID.recessed_louver_bank(
+                K, 'IM5_fs_louver_%s_%s' % (tag, sn), p_l, (1.0, 0.0, 0.0), n_l,
+                llen, lw, slats=nslat, depth=0.078, sink=0.040, slat_deg=32.0, spine=True, scale=1.22,
+            )
+        for tag, lx, llen, nslat in (
+            ('ufwd',  8.30, 1.92, 9),
+            ('umid',  3.80, 1.92, 9),
+            ('uaft', -8.90, 1.92, 9),
+        ):
+            p_l, n_l, t_l = surf_edge(lx, E_UPPER, side, 0.46)
+            ID.recessed_louver_bank(
+                K, 'IM5_fs_louver_%s_%s' % (tag, sn), p_l, t_l, n_l,
+                llen, 0.50, slats=nslat, depth=0.070, sink=0.038, slat_deg=32.0, spine=True, scale=1.18,
+            )
+
+    # 3a. Twin stepped titanium collar straps, anodized seam lips, and bolted clamps over all 6 module BANDS.
+    def _canyon_limit(y, z):
+        # Keep canyon-interior offsets restrained so bands stay crisp around canyon walls/floor.
+        if abs(y) < 1.86 and z > -0.20:
+            return 0.088
+        return 1.0
+
+    for i, bx in enumerate(BANDS):
+        lp = ID._clean_loop(loop(bx))
+        pp = par(bx)
+        targets = (
+            (pp['dw'], pp['zt']), (-pp['dw'], pp['zt']),
+            (pp['cw'], pp['zt']), (-pp['cw'], pp['zt']),
+            (pp['bw'], pp['zb']), (-pp['bw'], pp['zb']),
+        )
+        c_idx = tuple(sorted({
+            min(range(len(lp)), key=lambda q, ty=ty, tz=tz: math.hypot(lp[q][0] - ty, lp[q][1] - tz))
+            for ty, tz in targets
+        }))
+        ID.stepped_collar_band(
+            K, 'IM5_fs_collar_%d' % i, bx, lp, clamp_indices=c_idx,
+            crown_out=0.125, base_in=0.058, limit_fn=_canyon_limit,
+            strap=(0.046, 0.124), lip=(0.032, 0.050), bevel_x=0.015,
+            clamp_x=0.152, clamp_w=0.130, clamp_out=0.028, clamp_in=0.012,
+            stud_r=0.020, stud_h=0.017, winding_outward=True,
+        )
+
+    # 3b. Prow and stern machined shoulder collars (winding_outward=True for concave canyon, strictly inside x extents).
+    ID.shoulder_collar(
+        K, 'IM5_fs_shoulder_bow', 14.72, 15.14, loop(14.72), loop(15.14),
+        base_out=0.054, crown_out=0.088, sink=-0.036, winding_outward=True,
+    )
+    ID.shoulder_collar(
+        K, 'IM5_fs_shoulder_stern', -14.16, -13.78, loop(-14.16), loop(-13.78),
+        base_out=0.054, crown_out=0.088, sink=-0.036, winding_outward=True,
+    )
+
+    # 3c. Bow command fin frame, flank hull registry plates, and flagship Meridian tri-bar crest on the bow bridge.
+    ID.armor_plate_frame(
+        K, 'IM5_fs_cmdframe', (12.15, 0.0, NF_BOW), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+        length=2.82, width=1.08, border=0.092, height=0.058, sink=0.036, registry_bars=False, scale=1.25,
+    )
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for tag, rx in (('fwd', 13.45), ('aft', -10.45)):
+            p_r, n_r, t_r = surf_edge(rx, E_UPPER, side, 0.48)
+            ID.armor_plate_frame(
+                K, 'IM5_fs_regplate_%s_%s' % (tag, sn), p_r, t_r, n_r,
+                length=1.55, width=0.42, border=0.068, height=0.050, sink=0.034, registry_bars=True, scale=1.18,
+            )
+    # Flagship rectilinear Meridian Tri-Bar Command Crest crowning the clear bow bridge deck (x = 4.4, z = BR_TOP).
+    ID.meridian_insignia_crest(
+        K, 'IM5_fs_crest', 4.40, 0.0, lambda x, y: BR_TOP,
+        half_x=0.58, half_y=1.18, scale=1.15,
+    )
+
+    # 4. Architectural viewport surrounds on W1..W10 & WC1..WC4 + recessed cool-blue flank optical slit galleries.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for i, wx in enumerate((8.9, 8.1, 7.3, 4.0, 3.2, -2.0, -2.8, -7.6, -8.4, -9.2)):
+            p_w, n_w = surf(wx, E_BAND, 0.25, side)
+            ID.dress_window_cluster(
+                K, 'IM5_fs_trim_win_W%d%s' % (i + 1, sn),
+                tuple(p_w + n_w * 0.01), tuple(n_w), (0.0, 0.0, 1.0),
+                0.45, 0.10, frame_proud=0.024, sink=0.034, lintel_ext=0.055, mullions=False, scale=1.12,
+            )
+        for tag, gx, glen, gpanes in (
+            ('bow',  12.40, 1.25, 5),
+            ('mid',   5.20, 1.20, 5),
+            ('stern', -12.60, 1.25, 5),
+        ):
+            p_g, n_g, t_g = surf_edge(gx, E_BAND, side, 0.72)
+            ID.recessed_slit_gallery(
+                K, 'IM5_fs_gallery_%s_%s' % (tag, sn), p_g, t_g, n_g,
+                glen, 0.105, panes=gpanes, depth=0.044, sink=0.030, lintel_ext=0.075, scale=1.12,
+            )
+    for k, wy in enumerate((1.05, 0.35, -0.35, -1.05)):
+        ID.dress_window_cluster(
+            K, 'IM5_fs_trim_win_WC%d' % (k + 1),
+            (CAN0 - 0.01 + 0.012, wy, 0.95), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+            0.50, 0.20, frame_proud=0.024, sink=0.030, lintel_ext=0.0, mullions=False, scale=0.80,
+        )
+
+    # 5. Restrained cool blue-white naval approach markers (bow/mid/stern ridge corners & bow bridge shoulders).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for tag, mx, yin in (('bow', 14.15, 0.34), ('mid', 0.25, 0.42), ('stern', -13.25, 0.42)):
+            p_m, n_m = surf_ridge_deck(mx, side * (par(mx)['dw'] - yin))
+            ID.naval_approach_marker(
+                K, 'IM5_fs_marker_%s_%s' % (tag, sn), p_m, (1.0, 0.0, 0.0), n_m,
+                length=0.28, width=0.072, height=0.040, sink=0.028,
+            )
+        ID.naval_approach_marker(
+            K, 'IM5_fs_marker_bridge_%s' % sn, (4.40, side * 1.62, BR_TOP), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+            length=0.28, width=0.072, height=0.040, sink=0.028,
+        )
+
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
     K.change('IM5\'s rounded bow in the top view is sharpened into a straight-flanked wedge running to a blunt, nearly upright bow face (2.6 deep at the ridge ends), its corners chamfered',
              'design notes 758 ("IM5\'s bow reads rounder in the top view than the wedge the faction wants; the sheet sharpens it"); factions.md: a wedge with a blunt bow face; rule 4.1: no stem or keel line')

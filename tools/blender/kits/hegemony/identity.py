@@ -17,6 +17,7 @@
 #   armor_plate_frame       raised beveled hull registry & command deck perimeter armor-plate frames
 #   meridian_insignia_crest rectilinear dorsal foredeck institutional tri-bar command crest
 #   dress_window_cluster    deeper architectural viewport embrasure, cantilevered titanium brow, sill & lintels
+#   recessed_slit_gallery   self-contained recessed cool-blue optical slit gallery with titanium brow & mullions
 #   naval_approach_marker   restrained hooded cool blue-white hairline approach/corner markers
 import math
 import bmesh
@@ -173,24 +174,42 @@ def _clean_loop(pts, tol=1e-3):
     return out
 
 
-def _offset_loop_2d(pts, d, limit_fn=None):
-    """Offset a closed 2D (y, z) loop outward by d along each vertex bisector (optional per-vertex clamp)."""
+def _loop_signed_area(pts):
+    """Signed area of a closed 2D (y, z) polygon."""
+    return 0.5 * sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
+
+
+def _offset_loop_2d(pts, d, limit_fn=None, winding_outward=False):
+    """Offset a closed 2D (y, z) loop outward by d along each vertex bisector (optional per-vertex clamp).
+
+    When winding_outward=True, outward edge normals come from polygon winding rather than centroid sign,
+    which preserves outward direction on concave cross-sections such as IM5's central canyon.
+    """
     pts = _clean_loop(pts)
     n = len(pts)
     cy = sum(p[0] for p in pts) / n
     cz = sum(p[1] for p in pts) / n
+    s_wind = 1.0 if _loop_signed_area(pts) > 0.0 else -1.0
     out = []
     for i in range(n):
         p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % n]
         nrm = []
         for a, b in ((p0, p1), (p1, p2)):
             ey, ez = b[0] - a[0], b[1] - a[1]
-            L = math.hypot(ey, ez) or 1.0
-            ny, nz = ez / L, -ey / L
-            if (ny * (p1[0] - cy) + nz * (p1[1] - cz)) < 0.0:
-                ny, nz = -ny, -nz
+            L = math.hypot(ey, ez)
+            if L < 1e-9:
+                continue
+            if winding_outward:
+                ny, nz = s_wind * ez / L, -s_wind * ey / L
+            else:
+                ny, nz = ez / L, -ey / L
+                if (ny * (p1[0] - cy) + nz * (p1[1] - cz)) < 0.0:
+                    ny, nz = -ny, -nz
             nrm.append((ny, nz))
-        my, mz = nrm[0][0] + nrm[1][0], nrm[0][1] + nrm[1][1]
+        if not nrm:
+            nrm = [(0.0, 1.0)]
+        my = sum(q[0] for q in nrm)
+        mz = sum(q[1] for q in nrm)
         L = math.hypot(my, mz) or 1.0
         my, mz = my / L, mz / L
         cosh = max(0.35, my * nrm[0][0] + mz * nrm[0][1])
@@ -383,7 +402,8 @@ def _sweep_profile_curve(pts, nrms, profile_sn, *, cap_len=0.10):
 
 
 def chamfer_rail(K, name, x0, x1, bands, stops, at, *, step=0.26, w=0.145, h=0.052, sink=0.032,
-                 inlay=True, saddles=True, saddle_pitch=1.25, band_clear=BAND_CLEAR, min_run=0.42):
+                 inlay=True, saddles=True, saddle_pitch=1.25, band_clear=BAND_CLEAR, min_run=0.42,
+                 cap_max=0.11, saddle_len=None, stud_r=None, saddle_min_len=0.50):
     """Sculpted multi-tier Meridian titanium-alloy chamfer bevel rail with machined end-caps and bolted saddles.
 
     Emits up to three closed watertight grp='hull' meshes:
@@ -435,7 +455,7 @@ def chamfer_rail(K, name, x0, x1, bands, stops, at, *, step=0.26, w=0.145, h=0.0
         if len(pts) < 2:
             continue
 
-        cap_len = min(0.11, (pts[0] - pts[-1]).length * 0.20)
+        cap_len = min(cap_max, (pts[0] - pts[-1]).length * 0.20)
         b_mesh, info = _sweep_profile_curve(pts, nrms, base_prof, cap_len=cap_len)
         c_mesh, _ = _sweep_profile_curve(pts, nrms, crown_prof, cap_len=cap_len * 1.15)
         if not b_mesh[1] or not c_mesh[1]:
@@ -451,25 +471,26 @@ def chamfer_rail(K, name, x0, x1, bands, stops, at, *, step=0.26, w=0.145, h=0.0
         # Machined terminal anchor shoes + intermediate bolted transverse collar saddles.
         _, _, _, total, sample = info
         shoe_s = []
-        if total >= 0.50:
+        if total >= saddle_min_len:
             shoe_s.extend([min(cap_len * 1.15, total * 0.16), max(total - cap_len * 1.15, total * 0.84)])
         if saddles and total >= saddle_pitch * 0.95:
-            margin = max(cap_len * 1.8, 0.26)
+            margin = max(cap_len * 1.8, saddle_min_len * 0.52)
             usable = total - 2.0 * margin
-            if usable >= 0.35:
+            if usable >= saddle_min_len * 0.70:
                 n_sad = max(1, int(round(usable / saddle_pitch)))
                 for k in range(n_sad):
                     shoe_s.append(margin + usable * (k + 0.5) / n_sad)
 
         for sv in shoe_s:
             p_c, n_c = sample(sv)
-            p_a, _ = sample(max(0.0, sv - 0.04))
-            p_b, _ = sample(min(total, sv + 0.04))
+            ds = min(0.04, total * 0.15)
+            p_a, _ = sample(max(0.0, sv - ds))
+            p_b, _ = sample(min(total, sv + ds))
             tang = (p_b - p_a)
             if tang.length < 1e-6:
                 continue
             p_f, u_f, v_f, n_f = _ortho_frame(p_c, tang, n_c)
-            sad_l = min(0.088, max(0.055, w * 0.62))
+            sad_l = min(0.088, max(0.055, w * 0.62)) if saddle_len is None else saddle_len
             sad_hw = hw * 1.16
             sad_h = h * 1.16
             sad_prof = [
@@ -483,11 +504,11 @@ def chamfer_rail(K, name, x0, x1, bands, stops, at, *, step=0.26, w=0.145, h=0.0
             base_parts.append(_sweep_profile_u(p_f, u_f, v_f, n_f, -sad_l * 0.5, sad_l * 0.5,
                                                sad_prof, end_bevel=sad_l * 0.16, shrink_end=0.14))
             # Twin machined titanium hex clamping studs on the saddle shoulders.
-            stud_r = max(0.008, min(0.015, w * 0.10))
-            stud_h = max(0.007, h * 0.20)
+            sr = max(0.008, min(0.015, w * 0.10)) if stud_r is None else stud_r
+            stud_h = max(0.004, h * 0.20)
             for sgn in (-1.0, 1.0):
                 bp = p_f + v_f * (sgn * sad_hw * 0.44) + n_f * sad_h
-                crown_parts.append(_hex_stud(bp, n_f, stud_r, stud_h, stud_h * 0.85))
+                crown_parts.append(_hex_stud(bp, n_f, sr, stud_h, stud_h * 0.85))
         made += 1
 
     if base_parts:
@@ -501,7 +522,7 @@ def chamfer_rail(K, name, x0, x1, bands, stops, at, *, step=0.26, w=0.145, h=0.0
 
 # ---------------------------------------------------------------------------------------------------- Pillar 2: recessed 3D louver banks
 def recessed_louver_bank(K, name, origin, fwd, normal, length, width, *, slats=8, depth=0.068,
-                         sink=0.032, slat_deg=32.0, spine=True):
+                         sink=0.032, slat_deg=32.0, spine=True, scale=1.0):
     """Sculpted recessed 3D naval louver / radiator grille bank with angled beveled slats inside a dark well.
 
     Emits four closed watertight grp='hull' meshes:
@@ -512,8 +533,8 @@ def recessed_louver_bank(K, name, origin, fwd, normal, length, width, *, slats=8
     """
     p, u, v, n = _ortho_frame(origin, fwd, normal)
     hu, hv = length * 0.5, width * 0.5
-    fu = min(0.068, max(0.036, length * 0.085))
-    fv = min(0.056, max(0.032, width * 0.15))
+    fu = min(0.068 * scale, max(0.036 * scale, length * 0.085))
+    fv = min(0.056 * scale, max(0.032 * scale, width * 0.15))
 
     frame_parts, well_parts, slat_parts, inlay_parts = [], [], [], []
 
@@ -538,25 +559,25 @@ def recessed_louver_bank(K, name, origin, fwd, normal, length, width, *, slats=8
             frame_parts.append(_frame_box(p, u, v, n, eu0, eu1, ev0, ev1, -sink, depth * 0.56,
                                           bev_u=ear_u * 0.22, bev_v=ear_v * 0.22))
             bp = p + u * (su * (hu + ear_u * 0.46)) + v * (sv * (hv - fv * 0.30)) + n * (depth * 0.56)
-            slat_parts.append(_hex_stud(bp, n, min(0.015, fv * 0.26), depth * 0.22, depth * 0.18))
+            slat_parts.append(_hex_stud(bp, n, min(0.015 * scale, fv * 0.26), depth * 0.22, depth * 0.18))
 
     # Central longitudinal structural rib dividing the louver throat.
-    if spine and width >= 0.26:
-        shw = min(0.020, width * 0.055)
+    if spine and width >= 0.26 * scale:
+        shw = min(0.020 * scale, width * 0.055)
         frame_parts.append(_frame_box(p, u, v, n, -(hu - fu * 0.65), hu - fu * 0.65, -shw, shw,
-                                      0.008, depth * 0.94, bev_u=0.004, bev_v=shw * 0.35))
+                                      0.008 * scale, depth * 0.94, bev_u=0.004 * scale, bev_v=shw * 0.35))
         # Titanium spine cap strip + twin tie studs.
         slat_parts.append(_frame_box(p, u, v, n, -(hu - fu * 0.85), hu - fu * 0.85, -shw * 0.65, shw * 0.65,
-                                     depth * 0.84, depth * 1.04, bev_u=0.005, bev_v=shw * 0.28))
+                                     depth * 0.84, depth * 1.04, bev_u=0.005 * scale, bev_v=shw * 0.28))
 
     # 2. Deep dark shadow cavity floor (buried solidly inside the coaming walls so zero daylight leaks).
     well_parts.append(_frame_box(p, u, v, n, -(hu - fu * 0.65), hu - fu * 0.65,
-                                 -(hv - fv * 0.65), hv - fv * 0.65, -sink * 0.55, 0.012))
+                                 -(hv - fv * 0.65), hv - fv * 0.65, -sink * 0.55, 0.012 * scale))
 
     # 3. Angled 3D beveled louver slats spanning cleanly wall-to-wall across the recessed well.
-    inner_len = max(0.10, length - 2.0 * fu * 1.05)
+    inner_len = max(0.06 * scale, length - 2.0 * fu * 1.05)
     pitch = inner_len / max(1, slats)
-    slat_t = min(0.018, pitch * 0.22)
+    slat_t = min(0.018 * scale, pitch * 0.22)
     slat_h = depth * 0.78
     tilt = math.radians(slat_deg)
     du_tilt = slat_h * math.tan(tilt) * 0.55
@@ -565,7 +586,7 @@ def recessed_louver_bank(K, name, origin, fwd, normal, length, width, *, slats=8
     for i in range(slats):
         uc = -(inner_len * 0.5) + pitch * (i + 0.5)
         # 6-point angled chamfered blade profile in (u, n), swept along v from va_slat to vb_slat.
-        z_bot = 0.008
+        z_bot = 0.008 * scale
         z_top = z_bot + slat_h
         prof_un = [
             (uc - du_tilt - slat_t * 0.55, z_bot),
@@ -599,46 +620,52 @@ def recessed_louver_bank(K, name, origin, fwd, normal, length, width, *, slats=8
 
 
 # ---------------------------------------------------------------------------------------------------- Pillar 3a: stepped collar bands
-def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, base_in=0.052, limit_fn=None):
+def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, base_in=0.052, limit_fn=None,
+                        strap=(0.044, 0.118), lip=(0.030, 0.048), bevel_x=0.014,
+                        clamp_x=0.144, clamp_w=0.115, clamp_out=0.024, clamp_in=0.010,
+                        stud_r=0.018, stud_h=0.015, winding_outward=False):
     """Wrap an existing hull module band with twin stepped titanium crown straps, anodized seam lips, and bolted clamps."""
     clean = _clean_loop(loop)
     if len(clean) < 4:
         return
-    lp_in = _offset_loop_2d(clean, base_in, limit_fn=limit_fn)
-    lp_mid = _offset_loop_2d(clean, base_in + (crown_out - base_in) * 0.62, limit_fn=limit_fn)
-    lp_top = _offset_loop_2d(clean, crown_out, limit_fn=limit_fn)
-    lp_lip_top = _offset_loop_2d(clean, base_in + (crown_out - base_in) * 0.76, limit_fn=limit_fn)
+    lp_in = _offset_loop_2d(clean, base_in, limit_fn=limit_fn, winding_outward=winding_outward)
+    lp_mid = _offset_loop_2d(clean, base_in + (crown_out - base_in) * 0.62,
+                             limit_fn=limit_fn, winding_outward=winding_outward)
+    lp_top = _offset_loop_2d(clean, crown_out, limit_fn=limit_fn, winding_outward=winding_outward)
+    lp_lip_top = _offset_loop_2d(clean, base_in + (crown_out - base_in) * 0.76,
+                                 limit_fn=limit_fn, winding_outward=winding_outward)
 
     crown_parts, inlay_parts, clamp_parts = [], [], []
+    bx = min(bevel_x, (strap[1] - strap[0]) * 0.32)
+    lip_bev = min(0.003, (lip[1] - lip[0]) * 0.28)
     # Twin stepped brushed-titanium beveled crown straps riding on the fore and aft halves of the band.
     for sgn in (1.0, -1.0):
-        xa = x + sgn * 0.044
-        xb = x + sgn * 0.118
+        xa = x + sgn * strap[0]
+        xb = x + sgn * strap[1]
         x_lo, x_hi = min(xa, xb), max(xa, xb)
-        bevel_x = 0.014
         rings = []
         for (yi, zi), (ym, zm), (yt, zt) in zip(lp_in, lp_mid, lp_top):
             rings.append([
                 (x_lo, yi, zi),
                 (x_hi, yi, zi),
                 (x_hi, ym, zm),
-                (x_hi - bevel_x, yt, zt),
-                (x_lo + bevel_x, yt, zt),
+                (x_hi - bx, yt, zt),
+                (x_lo + bx, yt, zt),
                 (x_lo, ym, zm),
             ])
         crown_parts.append(_torus_loft(rings))
 
         # Crisp anodized steel-blue inner seam lip framing the central dark module seam.
-        la = x + sgn * 0.030
-        lb = x + sgn * 0.048
+        la = x + sgn * lip[0]
+        lb = x + sgn * lip[1]
         xl0, xl1 = min(la, lb), max(la, lb)
         lip_rings = []
         for (yi, zi), (yl, zl) in zip(lp_in, lp_lip_top):
             lip_rings.append([
                 (xl0, yi, zi),
                 (xl1, yi, zi),
-                (xl1 - 0.003, yl, zl),
-                (xl0 + 0.003, yl, zl),
+                (xl1 - lip_bev, yl, zl),
+                (xl0 + lip_bev, yl, zl),
             ])
         inlay_parts.append(_torus_loft(lip_rings))
 
@@ -646,6 +673,7 @@ def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, 
     n = len(clean)
     cy = sum(q[0] for q in clean) / n
     cz = sum(q[1] for q in clean) / n
+    s_wind = 1.0 if _loop_signed_area(clean) > 0.0 else -1.0
     for idx in clamp_indices:
         i = idx % n
         p0 = clean[i]
@@ -654,21 +682,24 @@ def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, 
         # Outward corner bisector normal in (y, z).
         ey, ez = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
         L = math.hypot(ey, ez) or 1.0
-        ny, nz = ez / L, -ey / L
-        if ny * (p0[0] - cy) + nz * (p0[1] - cz) < 0.0:
-            ny, nz = -ny, -nz
+        if winding_outward:
+            ny, nz = s_wind * ez / L, -s_wind * ey / L
+        else:
+            ny, nz = ez / L, -ey / L
+            if ny * (p0[0] - cy) + nz * (p0[1] - cz) < 0.0:
+                ny, nz = -ny, -nz
         origin = Vector((x, p0[0], p0[1]))
         n_vec = Vector((0.0, ny, nz)).normalized()
         p_f, u_f, v_f, n_f = _ortho_frame(origin, (1.0, 0.0, 0.0), n_vec)
-        # Saddle bridging across both band halves (`x +/- 0.142`).
-        ch_w = 0.115
-        z_top = crown_out + 0.024
-        clamp_parts.append(_frame_box(p_f, u_f, v_f, n_f, -0.144, 0.144, -ch_w, ch_w,
-                                      0.010, z_top, bev_u=0.024, bev_v=0.022))
+        # Saddle bridging across both band halves.
+        z_top = crown_out + clamp_out
+        clamp_parts.append(_frame_box(p_f, u_f, v_f, n_f, -clamp_x, clamp_x, -clamp_w, clamp_w,
+                                      clamp_in, z_top, bev_u=clamp_x * 0.167, bev_v=clamp_w * 0.191))
         # Twin titanium clamping bolts fore and aft of the seam.
-        for su in (-0.082, 0.082):
+        su_off = 0.5 * (strap[0] + strap[1])
+        for su in (-su_off, su_off):
             bp = p_f + u_f * su + n_f * z_top
-            crown_parts.append(_hex_stud(bp, n_f, 0.018, 0.015, 0.014))
+            crown_parts.append(_hex_stud(bp, n_f, stud_r, stud_h, stud_h * 0.93))
 
     _make_hull_obj(K, '%s_trim_crown' % name, *_join_meshes(crown_parts), 'hbevel')
     _make_hull_obj(K, '%s_trim_inlay' % name, *_join_meshes(inlay_parts), 'hinlay')
@@ -676,7 +707,8 @@ def stepped_collar_band(K, name, x, loop, *, clamp_indices=(), crown_out=0.106, 
         _make_hull_obj(K, '%s_trim_clamps' % name, *_join_meshes(clamp_parts), 'hgunmetal')
 
 
-def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0.048, crown_out=0.072, sink=-0.028):
+def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0.048, crown_out=0.072, sink=-0.028,
+                    winding_outward=False):
     """Stepped machined structural shoulder collar between x0 and x1 (for prow and stern rail shoulders).
 
     When skip_fn(y, z) is provided, segments where skip_fn is True are omitted cleanly (e.g. around the open
@@ -688,14 +720,22 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
         return
     base_parts, crown_parts, inlay_parts = [], [], []
     n = len(la)
-    oa_in, oa_b, oa_c = _offset_loop_2d(la, sink), _offset_loop_2d(la, base_out), _offset_loop_2d(la, crown_out)
-    ob_in, ob_b, ob_c = _offset_loop_2d(lb, sink), _offset_loop_2d(lb, base_out), _offset_loop_2d(lb, crown_out)
+    oa_in = _offset_loop_2d(la, sink, winding_outward=winding_outward)
+    oa_b = _offset_loop_2d(la, base_out, winding_outward=winding_outward)
+    oa_c = _offset_loop_2d(la, crown_out, winding_outward=winding_outward)
+    ob_in = _offset_loop_2d(lb, sink, winding_outward=winding_outward)
+    ob_b = _offset_loop_2d(lb, base_out, winding_outward=winding_outward)
+    ob_c = _offset_loop_2d(lb, crown_out, winding_outward=winding_outward)
 
     x_lo, x_hi = min(x0, x1), max(x0, x1)
-    xm0 = x_lo + (x_hi - x_lo) * 0.22
-    xm1 = x_hi - (x_hi - x_lo) * 0.22
-    xi0 = x_lo + (x_hi - x_lo) * 0.40
-    xi1 = x_hi - (x_hi - x_lo) * 0.40
+    dx = x_hi - x_lo
+    xm0 = x_lo + dx * 0.22
+    xm1 = x_hi - dx * 0.22
+    xi0 = x_lo + dx * 0.40
+    xi1 = x_hi - dx * 0.40
+    c_bev = min(0.012, (xm1 - xm0) * 0.24)
+    p_bev = min(0.010, (xm1 - xm0) * 0.24)
+    i_bev = min(0.004, (xi1 - xi0) * 0.24)
 
     if skip_fn is None:
         # Full closed annular shoulder collar.
@@ -710,15 +750,15 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
             c_rings.append([
                 (xm0, oa_b[idx][0], oa_b[idx][1]),
                 (xm1, ob_b[idx][0], ob_b[idx][1]),
-                (xm1 - 0.012, ob_c[idx][0], ob_c[idx][1]),
-                (xm0 + 0.012, oa_c[idx][0], oa_c[idx][1]),
+                (xm1 - c_bev, ob_c[idx][0], ob_c[idx][1]),
+                (xm0 + c_bev, oa_c[idx][0], oa_c[idx][1]),
             ])
             i_rings.append([
                 (xi0, oa_c[idx][0], oa_c[idx][1]),
                 (xi1, ob_c[idx][0], ob_c[idx][1]),
-                (xi1 - 0.004, ob_c[idx][0] + (ob_c[idx][0] - ob_b[idx][0]) * 0.22,
+                (xi1 - i_bev, ob_c[idx][0] + (ob_c[idx][0] - ob_b[idx][0]) * 0.22,
                  ob_c[idx][1] + (ob_c[idx][1] - ob_b[idx][1]) * 0.22),
-                (xi0 + 0.004, oa_c[idx][0] + (oa_c[idx][0] - oa_b[idx][0]) * 0.22,
+                (xi0 + i_bev, oa_c[idx][0] + (oa_c[idx][0] - oa_b[idx][0]) * 0.22,
                  oa_c[idx][1] + (oa_c[idx][1] - oa_b[idx][1]) * 0.22),
             ])
         base_parts.append(_torus_loft(b_rings))
@@ -755,8 +795,8 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
             c_rings = [[
                 (xm0, oa_b[i][0], oa_b[i][1]),
                 (xm1, ob_b[i][0], ob_b[i][1]),
-                (xm1 - 0.010, ob_c[i][0], ob_c[i][1]),
-                (xm0 + 0.010, oa_c[i][0], oa_c[i][1]),
+                (xm1 - p_bev, ob_c[i][0], ob_c[i][1]),
+                (xm0 + p_bev, oa_c[i][0], oa_c[i][1]),
             ] for i in ch]
             base_parts.append(_loft(b_rings))
             crown_parts.append(_loft(c_rings))
@@ -771,7 +811,7 @@ def shoulder_collar(K, name, x0, x1, loop_a, loop_b, *, skip_fn=None, base_out=0
 
 # ---------------------------------------------------------------------------------------------------- Pillar 3b: armor-plate frames
 def armor_plate_frame(K, name, origin, fwd, normal, length, width, *, border=0.075, height=0.044,
-                      sink=0.028, registry_bars=False):
+                      sink=0.028, registry_bars=False, scale=1.0):
     """Raised beveled rectilinear armor-plate frame (for command deck perimeter or hull registry plates).
 
     When registry_bars=False: hollow perimeter frame leaving interior deck/fittings clear.
@@ -799,7 +839,7 @@ def armor_plate_frame(K, name, origin, fwd, normal, length, width, *, border=0.0
         # Crisp anodized steel-blue side index bar along the outer perimeter shoulder.
         ia, ib = sorted((sv * (hv - bv * 0.94), sv * (hv - bv * 0.62)))
         inlay_parts.append(_frame_box(p, u, v, n, -(hu - bu * 1.35), hu - bu * 1.35, ia, ib,
-                                      height * 0.64, height * 0.92, bev_u=0.008, bev_v=bv * 0.08))
+                                      height * 0.64, height * 0.92, bev_u=0.008 * scale, bev_v=bv * 0.08))
 
     # Four bolted corner locking blocks.
     for su in (-1.0, 1.0):
@@ -809,7 +849,7 @@ def armor_plate_frame(K, name, origin, fwd, normal, length, width, *, border=0.0
             base_parts.append(_frame_box(p, u, v, n, ca0, ca1, cb0, cb1, -sink, height * 0.88,
                                          bev_u=bu * 0.22, bev_v=bv * 0.22))
             bp = p + u * (su * (hu - bu * 0.48)) + v * (sv * (hv - bv * 0.48)) + n * (height * 0.88)
-            crown_parts.append(_hex_stud(bp, n, min(0.015, bu * 0.24), height * 0.30, height * 0.25))
+            crown_parts.append(_hex_stud(bp, n, min(0.015 * scale, bu * 0.24), height * 0.30, height * 0.25))
 
     if registry_bars:
         # Recessed dark naval registry bed + crisp machined titanium institutional index bars.
@@ -817,17 +857,18 @@ def armor_plate_frame(K, name, origin, fwd, normal, length, width, *, border=0.0
                                      -(hv - bv * 0.80), hv - bv * 0.80, -sink * 0.4, height * 0.24))
         inner_u = hu - bu * 1.35
         inner_v = hv - bv * 1.35
-        if inner_u > 0.06 and inner_v > 0.04:
+        if inner_u > 0.04 * scale and inner_v > 0.025 * scale:
             # Two crisp longitudinal titanium registry bars + three transverse index ticks.
             bar_v = inner_v * 0.22
             for sv in (-0.42, 0.42):
                 crown_parts.append(_frame_box(p, u, v, n, -inner_u * 0.85, inner_u * 0.30,
                                               sv * inner_v - bar_v, sv * inner_v + bar_v,
-                                              height * 0.18, height * 0.78, bev_u=0.008, bev_v=bar_v * 0.30))
+                                              height * 0.18, height * 0.78, bev_u=0.008 * scale, bev_v=bar_v * 0.30))
+            tick_hu = min(0.018 * scale, inner_u * 0.07)
             for k in range(3):
                 uk = inner_u * (0.45 + 0.20 * k)
-                inlay_parts.append(_frame_box(p, u, v, n, uk - 0.018, uk + 0.018, -inner_v * 0.78, inner_v * 0.78,
-                                              height * 0.18, height * 0.72, bev_u=0.004, bev_v=0.008))
+                inlay_parts.append(_frame_box(p, u, v, n, uk - tick_hu, uk + tick_hu, -inner_v * 0.78, inner_v * 0.78,
+                                              height * 0.18, height * 0.72, bev_u=tick_hu * 0.22, bev_v=0.008 * scale))
 
     _make_hull_obj(K, '%s_trim_base' % name, *_join_meshes(base_parts), 'hgunmetal')
     _make_hull_obj(K, '%s_trim_crown' % name, *_join_meshes(crown_parts), 'hbevel')
@@ -858,9 +899,10 @@ def meridian_insignia_crest(K, name, cx, cy, deck_z_fn, *, half_x=0.42, half_y=0
         return (x, y, deck_z_fn(x, y) + z_rel * scale)
 
     def deck_normal():
-        z_f = deck_z_fn(cx + 0.20, cy)
-        z_a = deck_z_fn(cx - 0.20, cy)
-        return Vector((-(z_f - z_a) / 0.40, 0.0, 1.0)).normalized()
+        dx_s = 0.20 * scale
+        z_f = deck_z_fn(cx + dx_s, cy)
+        z_a = deck_z_fn(cx - dx_s, cy)
+        return Vector((-(z_f - z_a) / (2.0 * dx_s), 0.0, 1.0)).normalized()
 
     n_deck = deck_normal()
 
@@ -971,7 +1013,7 @@ def meridian_insignia_crest(K, name, cx, cy, deck_z_fn, *, half_x=0.42, half_y=0
 
 # ---------------------------------------------------------------------------------------------------- Pillar 4: architectural window surrounds
 def dress_window_cluster(K, name, origin, normal, up, w, h, *, frame_proud=0.010, sink=0.030,
-                         lintel_ext=0.095, mullions=True):
+                         lintel_ext=0.095, mullions=True, scale=1.0):
     """Wrap a recessed blue-white viewport in integrated naval architecture (zero aperture or EXIT obstruction).
 
     Built strictly outside [-w/2 - 0.004, w/2 + 0.004] x [-h/2 - 0.004, h/2 + 0.004] so it never intersects
@@ -984,10 +1026,10 @@ def dress_window_cluster(K, name, origin, normal, up, w, h, *, frame_proud=0.010
     # Note: here u is UP along the flank, v is ALONG the hull (matching pocket_slit's local frame).
     a = h * 0.5
     b = w * 0.5
-    pad = 0.004
-    ru = max(0.030, h * 0.44)
-    rv = max(0.036, h * 0.52)
-    z_f = frame_proud + 0.026
+    pad = 0.004 * scale
+    ru = max(0.030 * scale, h * 0.44)
+    rv = max(0.036 * scale, h * 0.52)
+    z_f = frame_proud + 0.026 * scale
 
     base_parts, brow_parts, lintel_parts = [], [], []
 
@@ -1012,16 +1054,16 @@ def dress_window_cluster(K, name, origin, normal, up, w, h, *, frame_proud=0.010
             base_parts.append(_frame_box(p, u, v, n, eu0, eu1, ev0, ev1, -sink, z_f * 0.58,
                                          bev_u=ru * 0.16, bev_v=ear_v * 0.22))
             bp = p + u * (su * (a + ru * 0.78)) + v * (sv * (b + rv + ear_v * 0.45)) + n * (z_f * 0.58)
-            brow_parts.append(_hex_stud(bp, n, min(0.0085, ru * 0.24), 0.0075, 0.006))
+            brow_parts.append(_hex_stud(bp, n, min(0.0085 * scale, ru * 0.24), 0.0075 * scale, 0.006 * scale))
 
     # 2. Cantilevered brushed-titanium beveled upper brow hood casting a crisp shadow shelf over the panes.
     brow_prof = [
         (a + ru * 0.14, z_f * 0.45),
         (a + ru * 1.14, z_f * 0.45),
-        (a + ru * 1.08, z_f + 0.016),
-        (a + ru * 0.62, z_f + 0.034),
-        (a + ru * 0.08, z_f + 0.028),
-        (a + ru * 0.08, z_f + 0.014),
+        (a + ru * 1.08, z_f + 0.016 * scale),
+        (a + ru * 0.62, z_f + 0.034 * scale),
+        (a + ru * 0.08, z_f + 0.028 * scale),
+        (a + ru * 0.08, z_f + 0.014 * scale),
     ]
     # Sweep along v (along hull) from -(b + rv*1.12) to +(b + rv*1.12): swap u/v roles via _sweep_profile_u.
     brow_parts.append(_sweep_profile_u(p, v, -u, n, -(b + rv * 1.12), b + rv * 1.12,
@@ -1031,37 +1073,151 @@ def dress_window_cluster(K, name, origin, normal, up, w, h, *, frame_proud=0.010
     sill_prof = [
         (-(a + ru * 1.10), z_f * 0.42),
         (-(a + ru * 0.10), z_f * 0.42),
-        (-(a + ru * 0.06), z_f + 0.012),
-        (-(a + ru * 0.46), z_f + 0.018),
-        (-(a + ru * 0.96), z_f + 0.012),
+        (-(a + ru * 0.06), z_f + 0.012 * scale),
+        (-(a + ru * 0.46), z_f + 0.018 * scale),
+        (-(a + ru * 0.96), z_f + 0.012 * scale),
     ]
     lintel_parts.append(_sweep_profile_u(p, v, -u, n, -(b + rv * 1.06), b + rv * 1.06,
                                          [(-du, dz) for du, dz in sill_prof], end_bevel=rv * 0.22, shrink_end=0.18))
-    corb_w = min(0.018, w * 0.07)
+    corb_w = min(0.018 * scale, w * 0.07)
     for cv in (-b * 0.56, b * 0.56):
         base_parts.append(_frame_box(p, u, v, n, -(a + ru * 1.38), -(a + ru * 0.65), cv - corb_w, cv + corb_w,
                                      -sink, z_f * 0.78, bev_u=ru * 0.14, bev_v=corb_w * 0.28))
 
     # 4. Subtle fore/aft architectural bay-lintel framing bars tying the cluster into the hull module courses.
-    if lintel_ext > 0.015:
+    if lintel_ext > 0.015 * scale:
         bar_h = ru * 0.28
         for sv in (-1.0, 1.0):
             va, vb = sorted((sv * (b + rv * 0.85), sv * (b + rv + lintel_ext)))
             lintel_parts.append(_frame_box(p, u, v, n, a + ru * 0.28, a + ru * 0.28 + bar_h * 2.0, va, vb,
-                                           -sink * 0.6, z_f * 0.72, bev_u=bar_h * 0.25, bev_v=0.010))
+                                           -sink * 0.6, z_f * 0.72, bev_u=bar_h * 0.25, bev_v=0.010 * scale))
             brow_parts.append(_frame_box(p, u, v, n, -(a + ru * 0.28 + bar_h * 1.8), -(a + ru * 0.28), va, vb,
-                                         -sink * 0.6, z_f * 0.66, bev_u=bar_h * 0.25, bev_v=0.010))
+                                         -sink * 0.6, z_f * 0.66, bev_u=bar_h * 0.25, bev_v=0.010 * scale))
 
     # 5. Deepened proud chamfered mullion caps aligned strictly over the 2 pocket mullions (never blocking center EXIT ray).
-    if mullions and w >= 0.24:
-        mw = max(0.008, w * 0.024)
+    if mullions and w >= 0.24 * scale:
+        mw = max(0.008 * scale, w * 0.024)
         for mv in (-w / 6.0, w / 6.0):
             base_parts.append(_frame_box(p, u, v, n, -(a + ru * 0.30), a + ru * 0.30, mv - mw * 0.5, mv + mw * 0.5,
-                                         frame_proud - 0.008, z_f * 0.82, bev_u=0.002, bev_v=mw * 0.30))
+                                         frame_proud - 0.008 * scale, z_f * 0.82,
+                                         bev_u=0.002 * scale, bev_v=mw * 0.30))
 
     _make_hull_obj(K, '%s_base' % name, *_join_meshes(base_parts), 'hgunmetal')
     _make_hull_obj(K, '%s_brow' % name, *_join_meshes(brow_parts), 'hbevel')
     _make_hull_obj(K, '%s_lintel' % name, *_join_meshes(lintel_parts), 'hinlay')
+
+
+def recessed_slit_gallery(K, name, origin, fwd, normal, length, height, *, panes=3, depth=0.036,
+                          sink=0.024, lintel_ext=0.06, scale=1.0):
+    """Self-contained recessed cool-blue naval optical slit gallery (grp='hull', zero boolean required).
+
+    Built as a deep armored embrasure with a dark shadow pocket, recessed cool blue-white optical panes,
+    vertical chamfered mullions, cantilevered brushed-titanium upper brow hood, and anodized steel-blue sill.
+      - <name>_trim_frame   (hgunmetal): splayed armored surround, bolted flange ears, chamfered mullions, corbels
+      - <name>_trim_well    (dark):      deep shadow backing floor behind the optical panes
+      - <name>_trim_glass   (hwin):      recessed cool blue-white optical slit panes tucked deep behind the brow
+      - <name>_trim_brow    (hbevel):    cantilevered brushed-titanium beveled upper brow hood + hex studs + lintels
+      - <name>_trim_lintel  (hinlay):    stepped anodized steel-blue lower sill bolster + upper lintel bars
+    """
+    p, u, v, n = _ortho_frame(origin, fwd, normal)
+    # Here u runs along the gallery length (fwd), v runs upward/transverse (n x u), n points outward.
+    # For a flank gallery, pass fwd along the hull (+X or -X) so u is horizontal; to keep brow on +Z (top),
+    # align v toward +Z (or caller's natural up).
+    if v.z < -0.25:
+        v = -v
+        u = -u
+    hu, hv = length * 0.5, height * 0.5
+    fu = max(0.018 * scale, min(0.048 * scale, height * 0.55))
+    fv = max(0.016 * scale, min(0.042 * scale, height * 0.48))
+
+    frame_parts, well_parts, glass_parts, brow_parts, lintel_parts = [], [], [], [], []
+
+    # 1. Outer splayed gunmetal embrasure collar surrounding the recessed optical bay.
+    for sv in (-1.0, 1.0):
+        va, vb = sorted((sv * hv, sv * (hv + fv)))
+        frame_parts.append(_frame_box(p, u, v, n, -(hu + fu), hu + fu, va, vb, -sink, depth,
+                                      bev_u=fu * 0.18, bev_v=fv * 0.22))
+    for su in (-1.0, 1.0):
+        ua, ub = sorted((su * hu, su * (hu + fu)))
+        frame_parts.append(_frame_box(p, u, v, n, ua, ub, -(hv + fv * 0.85), hv + fv * 0.85, -sink, depth * 0.96,
+                                      bev_u=fu * 0.22, bev_v=fv * 0.14))
+
+    # Bolted corner flange ears.
+    ear_u = fu * 0.62
+    for su in (-1.0, 1.0):
+        for sv in (-1.0, 1.0):
+            eu0, eu1 = sorted((su * (hu + fu * 0.68), su * (hu + fu + ear_u)))
+            ev0, ev1 = sorted((sv * (hv + fv * 0.30), sv * (hv + fv * 1.12)))
+            frame_parts.append(_frame_box(p, u, v, n, eu0, eu1, ev0, ev1, -sink, depth * 0.56,
+                                          bev_u=ear_u * 0.22, bev_v=fv * 0.16))
+            bp = p + u * (su * (hu + fu + ear_u * 0.45)) + v * (sv * (hv + fv * 0.72)) + n * (depth * 0.56)
+            brow_parts.append(_hex_stud(bp, n, min(0.0085 * scale, fv * 0.24), depth * 0.20, depth * 0.16))
+
+    # 2. Deep recessed dark shadow backing behind the panes.
+    well_parts.append(_frame_box(p, u, v, n, -(hu + fu * 0.25), hu + fu * 0.25,
+                                 -(hv + fv * 0.25), hv + fv * 0.25, -sink * 0.55, depth * 0.26))
+
+    # 3. Recessed cool blue-white optical panes separated by crisp vertical chamfered mullions.
+    n_panes = max(1, int(panes))
+    mull_w = max(0.010 * scale, min(0.026 * scale, length * 0.045))
+    inner_u = max(0.04 * scale, length - mull_w * (n_panes - 1))
+    pane_u = inner_u / n_panes
+    for i in range(n_panes):
+        ua = -hu + i * (pane_u + mull_w) + 0.002 * scale
+        ub = ua + pane_u - 0.004 * scale
+        if ub > ua + 0.004 * scale:
+            glass_parts.append(_frame_box(p, u, v, n, ua, ub, -hv * 0.86, hv * 0.86,
+                                          depth * 0.20, depth * 0.46))
+        if i < n_panes - 1:
+            mu = -hu + (i + 1) * pane_u + (i + 0.5) * mull_w
+            frame_parts.append(_frame_box(p, u, v, n, mu - mull_w * 0.52, mu + mull_w * 0.52,
+                                          -(hv + fv * 0.35), hv + fv * 0.35,
+                                          depth * 0.16, depth * 0.88,
+                                          bev_u=mull_w * 0.25, bev_v=fv * 0.12))
+
+    # 4. Cantilevered brushed-titanium beveled upper brow hood (+v side).
+    brow_prof = [
+        (hv + fv * 0.12, depth * 0.44),
+        (hv + fv * 1.14, depth * 0.44),
+        (hv + fv * 1.06, depth + 0.014 * scale),
+        (hv + fv * 0.58, depth + 0.028 * scale),
+        (hv + fv * 0.06, depth + 0.022 * scale),
+        (hv + fv * 0.06, depth + 0.010 * scale),
+    ]
+    brow_parts.append(_sweep_profile_u(p, u, v, n, -(hu + fu * 1.10), hu + fu * 1.10,
+                                       brow_prof, end_bevel=fu * 0.25, shrink_end=0.20))
+
+    # 5. Stepped anodized steel-blue lower sill bolster (-v side) + underside corbels.
+    sill_prof = [
+        (-(hv + fv * 1.08), depth * 0.40),
+        (-(hv + fv * 0.08), depth * 0.40),
+        (-(hv + fv * 0.05), depth + 0.010 * scale),
+        (-(hv + fv * 0.45), depth + 0.016 * scale),
+        (-(hv + fv * 0.94), depth + 0.010 * scale),
+    ]
+    lintel_parts.append(_sweep_profile_u(p, u, v, n, -(hu + fu * 1.05), hu + fu * 1.05,
+                                         sill_prof, end_bevel=fu * 0.22, shrink_end=0.18))
+    corb_u = min(0.016 * scale, length * 0.06)
+    for cu in (-hu * 0.58, hu * 0.58):
+        frame_parts.append(_frame_box(p, u, v, n, cu - corb_u, cu + corb_u,
+                                      -(hv + fv * 1.36), -(hv + fv * 0.65),
+                                      -sink, depth * 0.76, bev_u=corb_u * 0.28, bev_v=fv * 0.14))
+
+    # 6. Flanking bay-lintel framing bars tying the gallery into the hull plating.
+    if lintel_ext > 0.012 * scale:
+        bar_v = fv * 0.28
+        for su in (-1.0, 1.0):
+            ua, ub = sorted((su * (hu + fu * 0.85), su * (hu + fu + lintel_ext)))
+            lintel_parts.append(_frame_box(p, u, v, n, ua, ub, hv + fv * 0.26, hv + fv * 0.26 + bar_v * 2.0,
+                                           -sink * 0.6, depth * 0.72, bev_u=0.008 * scale, bev_v=bar_v * 0.25))
+            brow_parts.append(_frame_box(p, u, v, n, ua, ub, -(hv + fv * 0.26 + bar_v * 1.8), -(hv + fv * 0.26),
+                                         -sink * 0.6, depth * 0.66, bev_u=0.008 * scale, bev_v=bar_v * 0.25))
+
+    _make_hull_obj(K, '%s_trim_frame' % name, *_join_meshes(frame_parts), 'hgunmetal')
+    _make_hull_obj(K, '%s_trim_well' % name, *_join_meshes(well_parts), 'dark')
+    _make_hull_obj(K, '%s_trim_glass' % name, *_join_meshes(glass_parts), 'hwin')
+    _make_hull_obj(K, '%s_trim_brow' % name, *_join_meshes(brow_parts), 'hbevel')
+    _make_hull_obj(K, '%s_trim_lintel' % name, *_join_meshes(lintel_parts), 'hinlay')
 
 
 # ---------------------------------------------------------------------------------------------------- Pillar 5: restrained naval approach markers
