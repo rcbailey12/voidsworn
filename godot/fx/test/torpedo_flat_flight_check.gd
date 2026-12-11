@@ -38,12 +38,17 @@ func _check_mode(mode: String) -> void:
 	fx.setup({"quality": "high", "shake": 0.0})
 	var fac := {"engine": Color(1.0, 0.6, 0.3)}
 	var cases := [
-		["torp", Vector3.UP, "deck tube"],
-		["torp", Vector3(0.3, 0.9, 0.2).normalized(), "tilted deck tube"],
-		["torp", Vector3(1, 0, 0), "bow tube"],
-		["torp", Vector3(0, 0, 1), "side tube"],
-		["rockets", Vector3.UP, "deck rack"],
-		["star", Vector3.UP, "star"],
+		["torp", Vector3.UP, "deck tube", "voidsworn", true],
+		["torp", Vector3(0.3, 0.9, 0.2).normalized(), "tilted deck tube", "voidsworn", true],
+		["torp", Vector3(1, 0, 0), "bow tube", "voidsworn", true],
+		["torp", Vector3(0, 0, 1), "side tube", "voidsworn", true],
+		["torp", Vector3(1, 0, 0), "hullbreaker bow tube", "corsair", true],
+		["torp", Vector3(1, 0, 0), "glasswright bow tube", "ithar", true],
+		["torp", Vector3(1, 0, 0), "directorate bow tube", "hegemony", false],
+		["torp", Vector3(1, 0, 0), "chorus bow tube", "chorus", false],
+		["torp", Vector3(1, 0, 0), "eclipse bow tube", "deathless", false],
+		["rockets", Vector3.UP, "deck rack", "corsair", true],
+		["star", Vector3.UP, "star", "ithar", true],
 	]
 	var checked := 0
 	var accented := {}
@@ -51,6 +56,8 @@ func _check_mode(mode: String) -> void:
 	for c in cases:
 		# Each look gets a repeatable draw with both a plain round and an accent.
 		rhythm.seed = 2465
+		var launch_fac: String = c[3]
+		var uses_baked_wake: bool = c[4]
 		# Both size factors: the volley's variation size (vsize, which _shot folds into k) and the shot's own pulse (R504:
 		# the cap holds on their product, for torpedoes only).
 		for case_i in 6:
@@ -58,7 +65,7 @@ func _check_mode(mode: String) -> void:
 			var to: Vector3 = [Vector3(60, 2, 10), Vector3(25, 2, -8), Vector3(90, 0, 0)][case_i % 3]
 			var from := Vector3(0, 2, 0)
 			fx.dstate["proj"] = []
-			FXW._launch(fx, c[0], from, c[1], to, 1.0, 3.0, Color.WHITE, fac, vsize, 0, false, null, rhythm, 1.0, "hegemony", "", false, false, vsize)
+			FXW._launch(fx, c[0], from, c[1], to, 1.0, 3.0, Color.WHITE, fac, vsize, 0, false, null, rhythm, 1.0, launch_fac, "", false, false, vsize)
 			var expected := 4 if c[0] == "rockets" else 1
 			check(fx.dstate["proj"].size() == expected, "%s to %s launched %d rounds (want %d)" % [c[2], to, fx.dstate["proj"].size(), expected])
 			for p in fx.dstate["proj"]:
@@ -82,8 +89,9 @@ func _check_mode(mode: String) -> void:
 					check(is_equal_approx(float(p["k"]) / base, want), "%s trail and ignition scale %.3f should match the drawn round %.3f" % [c[0], float(p["k"]) / base, want])
 					check(is_equal_approx(drawn_pulse, want),
 						"%s drawn size %.3f should be %.3f (size product %.3f, torpedo cap %.2f)" % [c[0], drawn_pulse, want, pulse, FXW.TORP_PULSE_CAP])
-					check(p.has("baked_wake") == (mode == "all"), "%s uses the wake for layer mode %s" % [c[0], mode])
-					if mode == "all":
+					var want_baked: bool = (mode == "all") and uses_baked_wake
+					check(p.has("baked_wake") == want_baked, "%s (%s) uses the wake for layer mode %s" % [c[0], launch_fac, mode])
+					if want_baked:
 						check(is_equal_approx(float(p.get("layer_pulse", 0.0)), want),
 							"%s baked flight layers use the same capped or uncapped pulse %.3f" % [c[0], want])
 					round_node.queue_free()

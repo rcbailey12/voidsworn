@@ -86,3 +86,20 @@ tools\pc\balance_sim.bat run 240 nopause
 Each cell plays 240 complete campaigns with its own faction's admirals and fleet, including repairs and spending
 through the shipyard. Use `campaign` for battle-level checks of `RAMP` and `run` for full-campaign checks of
 `RAMP` and shop prices.
+
+## Ability spread (R63, issue 1510)
+
+Every active combat ability that defines a faction's battle tempo sits on at least two non-variant, non-squadron hulls
+globally and within each faction that carries it, while `reclaim` (Repair swarm) remains signature to Eclipse capital
+hulls (`d_harvester` and `d_totality`). Three former single-hull abilities were spread in `tables.json` and
+`campaign_tables.json` (clearing `ROS-9`):
+
+- **`focus` (Concentrated fire): `penitent` and `cathedral` (Sunward Crusade).** The Bastion-class battleship moves
+  from `surge` to `focus` so Sunward broadside and lance gunships share a focused-fire line-of-battle identity.
+  `surge` stays on two Glasswright shield-first hulls (`i_song` and `i_boss`).
+- **`ionpulse` (Ion pulse): `h_interdictor` and `h_dominion` (Meridian Directorate).** The Dominion dreadnought moves
+  from single-wing `launch` (dropping its token 1-bay hangar, keeping `h_vanguard` as Directorate's carrier hull) to
+  `ionpulse`, giving Directorate line fleets an anchor shield-stripper alongside the Cordon destroyer.
+- **`frenzy` (Blood frenzy): `b_drone` and `b_razor` (the Chorus).** The Chorus bud-drone frigate moves from `regrow`
+  to `frenzy` to match its close-range Acid thorns and Spine volley loadout, while the ranged Chorus spitter destroyer
+  keeps `regrow` (`b_spitter`) and Chorus players see Blood frenzy from Battle 1.

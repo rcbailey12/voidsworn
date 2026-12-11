@@ -1655,23 +1655,24 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		if ship["hp"] <= 0: continue
 		B["units"].append(makeUnit("player", ship["tpl"], {"ship": ship}))
 	var blocked := {"cp": 0.0}
-	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked)
+	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	var eList = cfg["enemies"] if jt(cfg.get("enemies")) else genEnemyFleet(cfg["fac"], s, cfg["col"], cfg.get("kind"), cfg.get("arch"), cfg.get("mod"), is_teaching_encounter(cfg.get("teachingBattle")), blocked, float(cfg.get("budgetMult", 1.0)), boss_grade)
 	var sc = 1.0 + 0.12 * (s - 1); var dm = 1.0 + 0.08 * (s - 1)
 	var bf = at([0, 6, 9, 12], s); var bossFit: float = max(0.55, min(1.0, playerStrength() / (bf if jt(bf) else 12)))
 	var eliteIdx: Variant = null
-	if cfg.get("kind") == "elite":
+	if cfg.get("kind") == "elite" and not boss_grade:
 		var pairs = []
 		for i in range(eList.size()): pairs.append([i, HULLS[eList[i]["tpl"]]["cp"] if jt(HULLS[eList[i]["tpl"]].get("cp")) else 1])
 		JSM.ssort(pairs, func(x, y): return y[1] - x[1])
 		eliteIdx = {}
 		for i in range(int(ceil(eList.size() / 2.0))): eliteIdx[pairs[i][0]] = true
-	var thin = 1.0 if jt(cfg.get("enemies")) else (float(at(RAMP.thin, s)) if jt(at(RAMP.thin, s)) else 1.0) * (RAMP.escort if cfg.get("kind") == "boss" else 1.0)
+	var thin = 1.0 if jt(cfg.get("enemies")) else (float(at(RAMP.thin, s)) if jt(at(RAMP.thin, s)) else 1.0) * (RAMP.escort if boss_grade else 1.0)
 	for ei in range(eList.size()):
 		var e = eList[ei]; var isb: bool = jt(HULLS[e["tpl"]].get("boss"))
 		var scale = sc * (float(at(BOSS_SCALE, s)) * bossFit * (BOSS_FAC[cfg["fac"]] if jt(BOSS_FAC.get(cfg["fac"])) else 1.0) * (1.2 if heatOn("h_flag") else 1.0) if isb else thin)
 		var dmg = dm * (float(at(BOSS_DMG, s)) if isb else thin)
 		var elite: bool = (eliteIdx != null and eliteIdx.has(ei))
-		if not elite: elite = cfg.get("kind") == "boss" and not isb and rnd() < 0.3
+		if not elite: elite = boss_grade and not isb and rnd() < 0.3
 		if not elite and heatOn("h_elite"): elite = ei == (1 if (jt(HULLS[eList[0]["tpl"]].get("boss")) and eList.size() > 1) else 0)
 		if not elite and cfg.get("mod") == "veteran":
 			var pr = []
@@ -1766,7 +1767,7 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		for u in B["units"]:
 			if u["side"] == "player": pl.append(u)
 		deploy(pl, "player")
-		if cfg.get("kind") == "boss" and B["deployMode"] == "line":
+		if boss_grade and B["deployMode"] == "line":
 			var bl = []; var esc = []
 			for u in B["units"]:
 				if u["side"] == "enemy" and jt(u["t"].get("boss")): bl.append(u)
@@ -1784,7 +1785,7 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 			if jt(u.get("transport")): tr.append(u)
 		deploy(tr, "enemy", func(h): return h.r <= bb.r0 + 1 and h.c >= 13 + CX and h.c <= 18 + CX)
 	if map_trial and enc == "ambush": _map_trial_ambush(caps("player"), caps("enemy"))
-	if map_trial and enc == "rout" and cfg.get("kind") == "boss": _map_trial_screen_boss(caps("player"), caps("enemy"))
+	if map_trial and enc == "rout" and boss_grade: _map_trial_screen_boss(caps("player"), caps("enemy"))
 	clearSpawns()
 	treeBattleStart(pick_skills)
 	if B.has("skillTarget"):
@@ -1815,8 +1816,9 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	var F = FACTIONS[cfg["fac"]]
 	logm("Contact: " + String(F["n"]) + ". " + ns(enemy_count) + " ship" + ("s" if enemy_count > 1 else "") + " on the scanners.", "s")
 	if jt(B.get("well")): log_well("The ", " warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim.", "ember")
-	if cfg.get("kind") == "elite": logm("Elite captains command this fleet.", "e")
-	if cfg.get("kind") == "boss": logm(String(HULLS[F["boss"]]["n"]) + " is here. Everything else is escort.", "e")
+	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
+	if cfg.get("kind") == "elite" and not boss_grade: logm("Elite captains command this fleet.", "e")
+	if boss_grade: logm(String(HULLS[F["boss"]]["n"]) + " is here. Everything else is escort.", "e")
 	for line in storyModifierLines(): logm(line, "ember")
 func storyDamageMult(u) -> float:
 	var m = B.get("cfg", {}).get("storyMods") if B != null else null
@@ -1884,12 +1886,15 @@ static func encounter_budget(ramp: Dictionary, run, s: int, col: float, kind, ai
 func enemy_budget(s: int, col: float, kind, mod, teaching: bool = false) -> float:
 	return encounter_budget(RAMP, RUN, s, col, kind, AI_LEVEL, fleetPower, mod, teaching)
 
-func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked: Dictionary = {}) -> Array:
+func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked: Dictionary = {}, budget_mult: float = 1.0, include_boss: bool = false) -> Array:
 	arch = effArch(arch, fac)
 	var F = FACTIONS[fac]; s = int(s)
-	var budget = enemy_budget(s, col, kind, mod, teaching)
+	var has_boss: bool = kind == "boss" or include_boss
+	var budget = enemy_budget(s, col, "boss" if has_boss else kind, mod, teaching)
+	if budget_mult != 1.0:
+		budget *= budget_mult
 	var list = []
-	if kind == "boss": list.append({"tpl": F["boss"]})
+	if has_boss: list.append({"tpl": F["boss"]})
 	var roster = []
 	for id in F["roster"]: roster.append({"id": id, "cp": HULLS[id]["cp"], "car": HULLS[id].get("ab") == "launch"})
 	if arch == "swarm":
@@ -1920,7 +1925,7 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 				if x.cp < 2 and not x.car:
 					nr.append(x); break
 			roster = nr
-	if arch == "carrier" and kind != "boss":
+	if arch == "carrier" and not has_boss:
 		var crs = []
 		for x in roster:
 			if x.car and x.cp <= budget + 0.3: crs.append(x)
