@@ -63,7 +63,7 @@ AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
     armour=('gw_pearl', 'gw_lance'),
     part_armour=('gw_pearl', 'gw_lance'),
-    recess=('gw_smoke',),
+    recess=('gw_smoke', 'gw_prism_dark'),
     shadow=.62,
     # Gentle neutral pearl value support keeping I8_37 warm white luminous, glossy, and free of wear or grime.
     steps=((-.24, -.12), (.14, .26)),
@@ -104,6 +104,12 @@ LOOK = dict(
                iris_weight=0.45, strands=7.0, line=0.07, metallic=PEARL_METAL, roughness=0.08, game_roughness=0.18, coat=1.0, coat_roughness=0.04,
                thin_film_nm=520.0, transmission=0.0, wear=0.0),
     silver=dict(base=(0.92, 0.91, 0.90), metallic=1.0, roughness=0.10, game_roughness=0.20, transmission=0.0),
+    # Issue 2916 R2: optical-instrument 3D trim zones (two-sided PBR split: metal >= 0.85 or glass 0.0, transmission 0.0, zero wear).
+    platinum=dict(base=(0.62, 0.66, 0.74), metallic=0.92, roughness=0.15, game_roughness=0.24, coat=0.50,
+                  coat_roughness=0.06, transmission=0.0, wear=0.0),
+    prism_dark=dict(base=(0.010, 0.024, 0.052), metallic=0.0, roughness=0.05, game_roughness=0.11, coat=1.0,
+                    coat_roughness=0.02, thin_film_nm=460.0, transmission=0.0, wear=0.0),
+    optic_glint=dict(base=(0.36, 0.90, 1.0), emission=0.62, roughness=0.05, metallic=0.0, transmission=0.0),
     mosaic=dict(emission=3.4, roughness=0.10, coat=0.35, cell_scale=4.2, lead=0.045, sparkle=0.006, facet_tilt=0.45,
                 body=0.08, cell_lo=0.55, cell_hi=1.2, lead_rgb=(0.035, 0.026, 0.018), transmission=0.0),
     gem=dict(emission=3.0, roughness=0.06, transmission=0.0),
@@ -265,7 +271,7 @@ def bump_strength(c, zone, strength):
     leaned walls (LEAN_FADE); the silver lines keep SILVER_GRAIN of theirs"""
     from paint3 import node
     nt = c.nt
-    if zone in ('gw_silver', 'cd5_silver'):
+    if zone in ('gw_silver', 'cd5_silver', 'gw_platinum'):
         k = node(nt, 'ShaderNodeMath', operation='MULTIPLY'); k.inputs[0].default_value = strength
         k.inputs[1].default_value = SILVER_GRAIN
         return k.outputs[0]
@@ -508,13 +514,74 @@ def smoke(name='gw_smoke'):
     return m
 
 
+def platinum(name='gw_platinum'):
+    """brushed optical platinum / silver-pearl ceramic framing trim (LOOK['platinum']): cool satin metal, opaque, no wear"""
+    L = LOOK['platinum']
+    m = _new(name); nt = m.node_tree; N, Ln = nt.nodes, nt.links
+    b = _principled(m)
+    b.inputs['Metallic'].default_value = L['metallic']
+    b.inputs['Coat Weight'].default_value = L['coat']
+    b.inputs['Coat Roughness'].default_value = L['coat_roughness']
+    # Subtle cool-iridescent edge shimmer so platinum framing ribs separate cleanly from warm champagne pearl.
+    lw = N.new('ShaderNodeLayerWeight'); lw.inputs['Blend'].default_value = 0.35
+    col = _mix(nt, L['base'], (0.84, 0.88, 0.95), _m(nt, 'MULTIPLY', lw.outputs['Facing'], 0.38))
+    Ln.new(col, b.inputs['Base Color'])
+    tc = N.new('ShaderNodeTexCoord')
+    br = N.new('ShaderNodeTexNoise'); br.inputs['Scale'].default_value = 42.0; br.inputs['Detail'].default_value = 2.0
+    Ln.new(tc.outputs['Object'], br.inputs['Vector'])
+    rg = _m(nt, 'ADD', L['roughness'], _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', br.outputs['Fac'], 0.5), 0.06))
+    Ln.new(rg, b.inputs['Roughness'])
+    m.diffuse_color = tuple(L['base']) + (1,)
+    return m
+
+
+def prism_dark(name='gw_prism_dark'):
+    """deep optical dark-prism lens glass (LOOK['prism_dark']): opaque high-gloss dielectric glass with subtle cool prism sheen"""
+    L = LOOK['prism_dark']
+    m = _new(name); nt = m.node_tree; N, Ln = nt.nodes, nt.links
+    b = _principled(m)
+    b.inputs['Metallic'].default_value = 0.0
+    b.inputs['Roughness'].default_value = L['roughness']
+    b.inputs['Coat Weight'].default_value = L['coat']
+    b.inputs['Coat Roughness'].default_value = L['coat_roughness']
+    if 'Thin Film Thickness' in b.inputs:
+        b.inputs['Thin Film Thickness'].default_value = L['thin_film_nm']
+        b.inputs['Thin Film IOR'].default_value = 1.65
+    lw = N.new('ShaderNodeLayerWeight'); lw.inputs['Blend'].default_value = 0.42
+    col = _mix(nt, L['base'], (0.045, 0.14, 0.24), _m(nt, 'POWER', lw.outputs['Facing'], 1.4))
+    Ln.new(col, b.inputs['Base Color'])
+    m.diffuse_color = tuple(L['base']) + (1,)
+    return m
+
+
+def optic_glint(name='gw_optic_glint'):
+    """soft refractive cyan-white optical instrument glint (LOOK['optic_glint']): strictly under glow cap, never clipped white"""
+    L = LOOK['optic_glint']
+    m = _new(name); nt = m.node_tree; N, Ln = nt.nodes, nt.links
+    b = _principled(m)
+    b.inputs['Metallic'].default_value = 0.0
+    b.inputs['Roughness'].default_value = L['roughness']
+    b.inputs['Coat Weight'].default_value = 1.0
+    b.inputs['Coat Roughness'].default_value = 0.02
+    lw = N.new('ShaderNodeLayerWeight'); lw.inputs['Blend'].default_value = 0.40
+    col = _mix(nt, L['base'], (0.72, 0.97, 1.0), _m(nt, 'POWER', lw.outputs['Facing'], 1.2))
+    Ln.new(col, b.inputs['Base Color'])
+    Ln.new(col, b.inputs['Emission Color'])
+    em = _m(nt, 'ADD', L['emission'] * 0.78, _m(nt, 'MULTIPLY', lw.outputs['Facing'], L['emission'] * 0.42))
+    Ln.new(em, b.inputs['Emission Strength'])
+    m.diffuse_color = tuple(L['base']) + (1,)
+    return m
+
+
 def setup(kit):
     """register every Glasswright material with the sheet kit (kit.MATS / kit.mat) and build their node trees"""
     made = {
-        'gw_pearl': pearl(), 'gw_silver': silver(), 'gw_mosaic': mosaic(), 'gw_tip': tip(), 'gw_lance': lance_pearl(),
+        'gw_pearl': pearl(), 'gw_silver': silver(), 'gw_platinum': platinum(), 'gw_prism_dark': prism_dark(),
+        'gw_mosaic': mosaic(), 'gw_tip': tip(), 'gw_lance': lance_pearl(),
         'gw_gem_amber': gem('gw_gem_amber', PANEL['amber']), 'gw_gem_violet': gem('gw_gem_violet', PANEL['violet']),
         'gw_gem_green': gem('gw_gem_green', PANEL['green']),
         'gw_prism_lens': gem('gw_prism_lens', PANEL['violet'], .22),
+        'gw_optic_glint': optic_glint(),
         # the grown optic's root: the same stone, dimmer, so the lens reads as the bright point on it
         'gw_root_amber': gem('gw_root_amber', PANEL['amber'], 0.7), 'gw_root_violet': gem('gw_root_violet', PANEL['violet'], 0.7),
         'gw_root_green': gem('gw_root_green', PANEL['green'], 0.7),
@@ -585,7 +652,7 @@ AO_FLOOR = 0.4
 RELIEF = dict(pearl_scale=1.0, pearl_ripple=0.25, pearl_detail=1.0, pearl_strand=0.0, silver_line=0.0, tilt=0.6, came=1.0,
               hammer_scale=1.5, hammer=0.8, silver_scale=2.0, silver_twist=0.8,
               lead_rough=0.45, glass_rough=0.30, pearl_rough=0.15, silver_rough=0.50)
-ZONES = {z: {} for z in ('gw_pearl', 'gw_silver', 'gw_mosaic', 'gw_lance', 'gw_smoke')}
+ZONES = {z: {} for z in ('gw_pearl', 'gw_silver', 'gw_platinum', 'gw_prism_dark', 'gw_mosaic', 'gw_lance', 'gw_smoke')}
 ZONES.update({z: {} for z in ('cd5_frame', 'cd5_amber', 'cd5_violet', 'cd5_green', 'cd5_clear', 'cd5_silver')})
 FALLBACK = 'gw_pearl'
 DECALS = ()
@@ -593,6 +660,7 @@ GLOW = {
     'gw_gem_amber': (PANEL['amber'], LOOK['gem']['emission']), 'gw_gem_violet': (PANEL['violet'], LOOK['gem']['emission']),
     'gw_gem_green': (PANEL['green'], LOOK['gem']['emission']),
     'gw_prism_lens': (PANEL['violet'], .22),
+    'gw_optic_glint': (LOOK['optic_glint']['base'], LOOK['optic_glint']['emission']),
     'gw_drive': ((0.62, 0.42, 1.0), 0.45), 'gw_drive_cut': ((0.78, 0.62, 1.0), 0.7), 'gw_drive_core': ((0.80, 0.62, 1.0), 0.9),
     'gw_tip': (LOOK['tip']['base'], 4.0),
     'gw_light': (LIGHT, 1.4),
@@ -760,6 +828,23 @@ def surface_layers(c, zone, tiles):
         return (mixc(nt, L['base'], L['base'], 0.0), math_(nt, 'MULTIPLY', tw.outputs['Fac'], RELIEF['silver_twist']),
                 math_(nt, 'ADD', s_rough, math_(nt, 'MULTIPLY', _spread(nt, tw.outputs['Fac']), spread)),
                 L['metallic'])
+    if zone == 'gw_platinum':
+        L = LOOK['platinum']
+        # Brushed optical platinum framing trim: clean cool satin metal with subtle edge catch, zero wear.
+        br = node(nt, 'ShaderNodeTexNoise'); br.inputs['Scale'].default_value = cells_per_length() * 1.8
+        br.inputs['Detail'].default_value = 2.0; nt.links.new(c.pos, br.inputs['Vector'])
+        edge_lift = math_(nt, 'MULTIPLY', ramp(nt, c.edge, 0.15, 0.85), 0.22)
+        col = mixc(nt, L['base'], (0.86, 0.90, 0.96), edge_lift)
+        p_rough = math_(nt, 'ADD', L['game_roughness'], math_(nt, 'MULTIPLY', _spread(nt, br.outputs['Fac']), 0.05))
+        return col, math_(nt, 'MULTIPLY', br.outputs['Fac'], 0.25), p_rough, L['metallic']
+    if zone == 'gw_prism_dark':
+        L = LOOK['prism_dark']
+        # Deep optical dark-prism lens glass: high-gloss opaque dielectric glass with faint cyan-indigo sheen.
+        rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * 2.4
+        rip.inputs['Detail'].default_value = 2.0; nt.links.new(c.pos, rip.inputs['Vector'])
+        col = mixc(nt, L['base'], (0.032, 0.075, 0.135), math_(nt, 'MULTIPLY', ramp(nt, c.edge, 0.2, 0.9), 0.35))
+        r_glass = math_(nt, 'ADD', L['game_roughness'], math_(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), 0.03))
+        return col, math_(nt, 'MULTIPLY', rip.outputs['Fac'], 0.08), r_glass, 0.0
     if zone == 'gw_smoke':      # R421 smoked inner lining: dark glass with a faint poured ripple, no glow, no metal
         L = LOOK['smoke']
         rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * 2.0

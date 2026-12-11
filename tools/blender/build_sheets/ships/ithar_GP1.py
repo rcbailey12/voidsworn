@@ -456,6 +456,8 @@ def build(K):
     for i, (x, side) in enumerate(((-3.2, 1), (3.0, -1))):
         a = 0.0 if side > 0 else math.pi
         K.point('board', 'hp_board_%d' % i, pod(side)(x - 1.0, a), side='port' if side > 0 else 'stbd')
+    if BLOWN:
+        hk('identity').apply(K, yp=YP, bridges=BRIDGES)
     K.colour('amber, violet, green panes', XB, XS, 'the leaf-shaped seams between the pearl panels; glows from within (R431)')
     K.colour('opaque pearl panels, silver edges', XB, XS, 'eight broad flush panels on each hull (the shell), the bridges')
     K.colour('seafoam stored light', BRIDGES[1] + 0.6, BRIDGES[0] - 0.6, 'a thin row under each bridge only (R431: the inner flanks carry the same coloured glass as the outside)')
