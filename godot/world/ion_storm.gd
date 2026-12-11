@@ -12,9 +12,9 @@ uniform int tick_flare_count = 0;
 float tick_light(vec2 world_xz) {
 	float light = 0.0;
 	for (int i = 0; i < tick_flare_count; i++) {
-		vec2 tick_delta = world_xz - tick_flares[i].xz;
+		vec2 delta = world_xz - tick_flares[i].xz;
 		// Overlapping cues must stay within the peak of a single cue.
-		light = max(light, tick_flares[i].w * exp(-dot(tick_delta, tick_delta) / 64.0));
+		light = max(light, tick_flares[i].w * exp(-dot(delta, delta) / 64.0));
 	}
 	return light;
 }
@@ -49,14 +49,14 @@ uniform float hull_wisp_cap = 0.0;   // issue 3062: a thin wisp over a hull when
 """ + TICK_SHADER + """
 varying vec4 cloud;
 varying vec2 disc;
-varying vec3 world;
+varying vec3 card_world;
 void vertex() {
 	cloud = INSTANCE_CUSTOM;
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
 	vec2 q = gas_card_offset(VERTEX.xy, cloud, c, INV_VIEW_MATRIX, height_scale);
 	disc = VERTEX.xy * 2.0;
 	c.xy += q * cloud.x;
-	world = (INV_VIEW_MATRIX * c).xyz;
+	card_world = (INV_VIEW_MATRIX * c).xyz;
 	POSITION = PROJECTION_MATRIX * c;
 }
 vec2 storm_foot(vec2 xz) {
@@ -65,7 +65,14 @@ vec2 storm_foot(vec2 xz) {
 	float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
 	return s * inside;
 }
+// Card-local world units on a 26-unit reference puff. Scale the drift with
+// the card so every size keeps the same 0.52 UV span and billow timing.
+vec2 billow_uv(vec3 world, float rate) {
+	vec3 p = world * 0.02 + vec3(0.004, 0.002, 0.0) * gas_time * rate;
+	return p.xy;
+}
 void fragment() {
+	vec3 world = card_world;
 	float radius = length(disc);
 	if (radius > 1.0) { discard; }
 	vec2 mask0 = storm_foot(world.xz);
@@ -90,8 +97,7 @@ void fragment() {
 	vec4 dust = texture(flow_tex, cell_uv);
 	if (dust.a < MIN_GAS_DENSITY) { discard; }
 	// The baked billow normals move the footprint and shade the rim in the live sun.
-	vec2 drift = vec2(0.004, 0.002) * gas_time * rate;
-	vec4 billow = texture(billow_a, cell_uv * 0.52 + cloud.y + drift);
+	vec4 billow = texture(billow_a, billow_uv(vec3(cell_uv * 26.0, 0.0), rate) + cloud.y);
 	vec2 wv = (billow.rg - 0.5) * 9.0;
 	vec2 fmask = storm_foot(world.xz + wv);
 	float foot = fmask.g * smoothstep(0.08, 0.56, fmask.r);
@@ -224,7 +230,8 @@ void fragment() {
 	// Smooth travelling surge wave along the magnetic field line (ambient shimmer at rest, braided cascade on surge).
 	float active_k = smoothstep(0.18, 0.55, surge);
 	float surge_d = (s - travel) * 2.7;
-	float wave = mix(0.75 + 0.25 * sin(s * 9.4247 - flow_t * 2.2 + seed * 6.2831),
+	float phase = s * 9.4247 + seed * 6.2831;
+	float wave = mix(0.75 - 0.25 * sin(gas_time * 2.2 * mix(1.0, 0.35, calm) - phase),
 		0.22 + 0.78 * exp(-(surge_d * surge_d)), active_k);
 	float amp = surge * wave * ends;
 	vec4 fl1 = texture(flow_tex, vec2(s * 2.2 - flow_t * 0.92 + seed, y * 0.42 + 0.5 + seed * 1.7));

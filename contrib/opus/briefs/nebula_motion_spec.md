@@ -57,11 +57,13 @@ accepted 38.5-unit-tall volume. Its drift is unchanged by R289.
 - Storms use `CARDS` and `FOG` in `godot/world/ion_storm.gd`, selected explicitly
   by the world builder. R282 moved storms out of the shared nebula shader;
   R289 keeps that charged cloud and makes it steel-blue/cyan, darker between
-  strikes, with three times Run 3's drift.
-- Storm card noise is scaled by `(0.055, 0.075, 0.055)` per world unit and drifts
-  by `(0.027, 0.009, 0.015)` per second. Dividing each component gives a body
-  speed of **0.574 u/s** (0.033 hex/s). Layer multipliers are 0.6, 1.0, 1.6 and
-  -0.4: ground 0.344, body 0.574, wisps 0.918 and veil 0.230 u/s backward.
+  strikes. Issue 3129 S2 anchors the dust image to each card.
+- The billow normals move across 0.52 texture units per card at (0.004, 0.002)
+  texture units per second. On a 26-unit reference puff the scale is 0.02 per
+  unit and body speed is **0.224 u/s** (0.013 hex/s). Layer multipliers are
+  0.6, 1.0, 1.6 and -0.4, giving ground 0.134, body 0.224, wisps 0.358 and
+  veil 0.089 u/s backward. Multiply by actual card width / 26 for each puff.
+  Even the smallest 24-unit body moves at 0.206 u/s, above calm gas at 0.193 u/s.
 - Storm volume noise is scaled by `(0.016, 0.022, 0.016)` and drifts by
   `(0.0021, 0.00075, 0.0012)` per second: **0.155 u/s** (0.0089 hex/s).
   The calm volume remains at 0.060 u/s. Both storm paths move faster than
@@ -76,7 +78,7 @@ accepted 38.5-unit-tall volume. Its drift is unchanged by R289.
 | Nebula body breathing (band 1 only) | density threshold moves by plus or minus 0.025, period 8.0 s (`sin(gas_time * 0.785398 + phase)`) | SHIPPED |
 | Breathing phase spread | 0 to 0.9 rad between puffs | SHIPPED |
 | Whole-patch alpha pulse | none | SHIPPED |
-| Storm card charge | travelling Alfven wave on ridged magnetic current veins modulated by 0.40 + 0.60 * alfven_w^2, period 4.654 s (issue 3129 S2) | SHIPPED, DERIVED from `sin(gas_time * 1.35 - dot(world.xz, vec2(0.072, 0.045)) + cloud.y * 6.2831)` |
+| Storm charge | Ambient filament wave at 2.2 radians per second, period 2.856 s at normal speed. Dust cards catch local discharges without an idle pulse. | SHIPPED, DERIVED from issue 3129 S2 |
 | Storm volume charge | advected cloud density and actual lightning/tick flashes, no idle sine pulse | SHIPPED |
 
 ## 4. Storm activity between and during bolts (NB11, in hexes)
@@ -88,8 +90,8 @@ module supplies broad charge; only the intermittent bolt meshes draw branches.
 | Element | Value | Provenance |
 |---|---|---|
 | Electric filaments | absent in both gas shaders; only storm has bolt meshes | SHIPPED, R289 |
-| Glow around a bolt | `exp(-d^2 / 240)` in cards and volume; 1/e at 0.89 hex (15.5 u), one tenth at 1.36 hex (23.5 u) | SHIPPED, DERIVED |
-| Shader response | card flash colour times field and 1.2; volume flash colour times field and 2.5; both use the same Gaussian | SHIPPED, R300 |
+| Glow around a bolt | `exp(-d^2 / 64)` in cards and volume, 1/e at 0.46 hex (8.0 u), one tenth at 0.70 hex (12.1 u) | SHIPPED, DERIVED |
+| Shader response | Both paths use the strongest local discharge, capped at 1. Cards weight it by dust wisps and volume by the density field. | SHIPPED, S2 |
 | Flashes the gas can see at once | 8 (`flashes[8]`) in each storm shader, none in calm gas | SHIPPED |
 | Bolt count | 2 to 4 channels per storm patch, each with 2 to 4 tapered branches | SHIPPED, run 6 |
 | Bolt cadence | a patch burst waits 2.2 to 6.5 s; its strikes start 0.075 s apart | SHIPPED, run 6 |
