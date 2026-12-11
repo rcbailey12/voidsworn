@@ -1047,7 +1047,7 @@ func _build_sunward_nozzle_glows() -> void:
 		var recess: float = nozzle_float(extras, nozzle, "recess", -1.0) * k
 		if recess < 0.0:
 			recess = radius * 0.44
-		var diameter: float = clampf(inner_r * 1.9, L * 0.016, minf(radius * 1.48, L * 0.062) if radius > 0.0 else L * 0.036)
+		var diameter: float = clampf(inner_r * 1.9, L * 0.016, maxf(L * 0.016, minf(radius * 1.48, L * 0.062) if radius > 0.0 else L * 0.036))
 		var inset: float = minf(recess * 0.40, L * 0.012) if radius > 0.0 else 0.0
 		var glow := Sprite3D.new()
 		glow.name = "fx_nozzle_throat_" + str(nozzle.name)

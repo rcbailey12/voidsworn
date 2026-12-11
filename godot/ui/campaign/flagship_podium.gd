@@ -216,7 +216,7 @@ func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 			var recess := Ship.nozzle_float(extras, nozzle, "recess", -1.0) * k
 			if recess < 0.0:
 				recess = radius * 0.44
-			var diameter := clampf(inner_r * 1.9, view.L * 0.016, minf(radius * 1.48, view.L * 0.062) if radius > 0.0 else view.L * 0.036)
+			var diameter := clampf(inner_r * 1.9, view.L * 0.016, maxf(view.L * 0.016, minf(radius * 1.48, view.L * 0.062) if radius > 0.0 else view.L * 0.036))
 			glow.pixel_size = diameter / float(sunward_tex.get_width())
 			glow.modulate = Color(0.88, 0.30, 0.06, 0.62) if sunward_bay else Color(0.95, 0.36, 0.08, 0.72)
 			glow.render_priority = 0
