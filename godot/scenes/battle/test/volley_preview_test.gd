@@ -47,7 +47,7 @@ func _split_aim_case(api: API) -> void:
 	var normal: float = api.R.hitChance(ship, ship["weapons"][1], b)
 	api.R.runFx()["firstSure"] = 1
 	scene.aims = [{"tid": a["id"], "guns": [0]}, {"tid": b["id"], "guns": [1]}]
-	var before := API.JSM.canon([ship, a, b])
+	var before := API.JSM.canon([ship, a, b], "", {}, true)
 	var rng: int = api.R.rng.rng_s
 	scene._plan_odds()
 	if normal >= 75 or scene.plate_odds.get(a["id"]) != 95 or scene.plate_odds.get(b["id"]) != int(normal):
@@ -58,7 +58,9 @@ func _split_aim_case(api: API) -> void:
 	scene.aims.pop_back()
 	if scene._volley_preview(sid, [1, 2], b["id"])[1].hit != normal:
 		_fail("Candidate after the first pick must use normal odds")
-	if API.JSM.canon([ship, a, b]) != before or api.R.rng.rng_s != rng:
+	if ship["sureUsed"] != 0:
+		_fail("Split preview spent the live rangefinder")
+	if API.JSM.canon([ship, a, b], "", {}, true) != before or api.R.rng.rng_s != rng:
 		_fail("Split preview touched the live battle")
 	api.R.runFx().erase("firstSure")
 	ship["treeAimNext"] = 20

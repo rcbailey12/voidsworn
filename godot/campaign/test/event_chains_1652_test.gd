@@ -799,9 +799,13 @@ func _test_ui_modal_chips_and_prose() -> void:
 		var buy: Dictionary = broker["o"][0]
 		var nem: Dictionary = c.ensureNemesis()
 		nem["revealed"] = []
+		var revealed_before: Array = nem["revealed"].duplicate(true)
+		var run_before: Dictionary = c.RUN.duplicate(true)
 		var before := c.save_text()
-		_check(c.eventOptOk(buy) and c.nemUnrevealed() != null and c.save_text() == before,
-			fac + " can buy new intel without revealing it on preview")
+		_check(c.eventOptOk(buy) and c.nemUnrevealed() != null, fac + " can buy new intel")
+		_check(nem["revealed"] == revealed_before, fac + " broker preview reveals no intel")
+		_check(c.RUN == run_before, fac + " broker preview leaves the live run unchanged")
+		_check(c.save_text() == before, fac + " broker preview leaves the checkpoint unchanged")
 		nem["revealed"] = nem["weak"].duplicate()
 		var funds := c.hullFunds()
 		c.show_event(broker)
