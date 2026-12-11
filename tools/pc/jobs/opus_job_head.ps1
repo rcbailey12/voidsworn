@@ -2121,7 +2121,7 @@ function Get-SlotRelayProbeTable {
   if (-not $var -or -not ($var.Value -is [Runtime.CompilerServices.ConditionalWeakTable[object,object]])) {
     $script:slotRelayProbes = [Runtime.CompilerServices.ConditionalWeakTable[object,object]]::new()
   }
-  return $script:slotRelayProbes
+  return ,$script:slotRelayProbes
 }
 function Test-SlotRelayProbeUnchanged($probe, $state) {
   if (-not ($state -is [hashtable]) -or -not [object]::ReferenceEquals($state['Probe'], $probe)) { return $false }
@@ -2140,8 +2140,12 @@ function Test-SlotRelayProbeUnchanged($probe, $state) {
   if (-not ($probe['Confirmed'] -is [bool]) -or $probe['Confirmed'] -ne $state['Confirmed']) { return $false }
   if (-not [object]::ReferenceEquals($probe['Blobs'], $state['PublicBlobs'])) { return $false }
   if ($null -ne $state['Blobs']) {
-    if (-not ($probe['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or
+    if (-not ($state['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or
+        -not ($probe['Blobs'] -is [Collections.Generic.Dictionary[string,string]]) -or
         $probe['Blobs'].Count -ne $state['Blobs'].Count) { return $false }
+    foreach ($k in $state['Blobs'].Keys) {
+      if (-not $probe['Blobs'].ContainsKey($k) -or $probe['Blobs'][$k] -cne $state['Blobs'][$k]) { return $false }
+    }
   }
   if ($null -eq $state['Tip']) { if ($null -ne $probe['Tip']) { return $false } }
   elseif (-not ($probe['Tip'] -is [string]) -or $probe['Tip'] -cne $state['Tip']) { return $false }
@@ -2175,7 +2179,8 @@ function New-SlotRelayProbe($use) {
     Checked = $false
     Confirmed = $false
   }
-  (Get-SlotRelayProbeTable).Add($probe, $state)
+  $table = Get-SlotRelayProbeTable
+  $table.Add($probe, $state)
   return $probe
 }
 function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
@@ -2185,8 +2190,10 @@ function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
   foreach ($key in @('Use', 'Looked', 'Blobs', 'Tip', 'Ref', 'Checked', 'Confirmed')) {
     if (-not $probe.ContainsKey($key)) { return $false }
   }
+  $table = Get-SlotRelayProbeTable
+  if (-not ($table -is [Runtime.CompilerServices.ConditionalWeakTable[object,object]])) { return $false }
   $state = $null
-  if (-not (Get-SlotRelayProbeTable).TryGetValue($probe, [ref]$state)) { return $false }
+  if (-not $table.TryGetValue($probe, [ref]$state)) { return $false }
   if (-not (Test-SlotRelayProbeUnchanged $probe $state)) { return $false }
   if (-not $state['Looked']) {
     $state['Looked'] = $true; $probe['Looked'] = $true
