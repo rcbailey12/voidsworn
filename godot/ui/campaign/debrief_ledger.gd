@@ -97,7 +97,8 @@ func hover(node: Control, text: String) -> void:
 	node.mouse_filter = MOUSE_FILTER_PASS; node.tooltip_text = text
 
 func _meter_in(parent: Control, value: float, total: float, h := 9.0, ticks: Array = []) -> Control:
-	var track := Control.new()
+	var track := ColorRect.new()
+	track.color = GS.SHEET_HAIR
 	track.mouse_filter = MOUSE_FILTER_IGNORE
 	track.custom_minimum_size = Vector2(px(40), px(h))
 	track.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -105,13 +106,31 @@ func _meter_in(parent: Control, value: float, total: float, h := 9.0, ticks: Arr
 	track.set_meta("value", value)
 	track.set_meta("total", total)
 	track.set_meta("ticks", ticks)
-	track.draw.connect(func():
-		track.draw_rect(Rect2(Vector2.ZERO, track.size), GS.SHEET_HAIR)
-		track.draw_rect(Rect2(Vector2.ZERO, Vector2(track.size.x * clampf(value / maxf(1.0, total), 0, 1), track.size.y)), GS.TEXT2)
-		for tick in ticks:
-			var x := track.size.x * float(tick) / maxf(1.0, total)
-			track.draw_line(Vector2(x, -5 * k), Vector2(x, track.size.y + 5 * k), GS.TEXT, maxf(1.0, k)))
-	track.resized.connect(func(): track.queue_redraw())
+	var denom := maxf(1.0, total)
+	var fill := ColorRect.new()
+	fill.color = GS.TEXT2
+	fill.mouse_filter = MOUSE_FILTER_IGNORE
+	fill.anchor_left = 0.0
+	fill.anchor_top = 0.0
+	fill.anchor_right = clampf(value / denom, 0.0, 1.0)
+	fill.anchor_bottom = 1.0
+	track.add_child(fill)
+	var tick_w := maxf(1.0, k)
+	var tick_pad := float(px(5))
+	for tick in ticks:
+		var ratio := clampf(float(tick) / denom, 0.0, 1.0)
+		var mark := ColorRect.new()
+		mark.color = GS.TEXT
+		mark.mouse_filter = MOUSE_FILTER_IGNORE
+		mark.anchor_left = ratio
+		mark.anchor_right = ratio
+		mark.anchor_top = 0.0
+		mark.anchor_bottom = 1.0
+		mark.offset_left = -tick_w * 0.5
+		mark.offset_right = tick_w * 0.5
+		mark.offset_top = -tick_pad
+		mark.offset_bottom = tick_pad
+		track.add_child(mark)
 	if ticks.is_empty():
 		parent.add_child(track)
 	else:
