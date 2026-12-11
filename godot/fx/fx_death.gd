@@ -3005,6 +3005,7 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	var calm := _calm_plan(plan) if interior and whole_faces else {}
 	var part_piece := _small_parts(plan, vl, idx, abort, calm) if interior and whole_faces else PackedInt32Array()
 	if interior and whole_faces and part_piece.is_empty() and idx.size() >= 3: return {}
+	var proxy_assigned := 0
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
 		var a0 := idx[t]
@@ -3026,6 +3027,8 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 			# issue 3080: a triangle whose whole patch is in one piece (pre >= 0) takes that piece and is never torn across
 			# two; every other triangle keeps the old _inside_piece test and lookup.
 			var known: int = pre[t / 3] if not pre.is_empty() else -1
+			if known >= 0:
+				proxy_assigned += 1
 			var pk0: int = known if known >= 0 else _inside_piece(plan, calm, vl, vp, a0, b0, c0, interior)
 			if pk0 < 0: continue
 			out_idx.append(a0)
@@ -3150,7 +3153,7 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	if not uv.is_empty(): out[Mesh.ARRAY_TEX_UV] = uv
 	if not uv2.is_empty(): out[Mesh.ARRAY_TEX_UV2] = uv2
 	if not col.is_empty(): out[Mesh.ARRAY_COLOR] = col
-	return {"vl": vl, "arr": out, "idx": out_idx, "piece": out_piece}
+	return {"vl": vl, "arr": out, "idx": out_idx, "piece": out_piece, "proxy_assigned": proxy_assigned}
 
 
 # Issue 2966 r9 (Neon look r8: the bow's "black triangles" and the starboard chunk wall). Traced to the triangle on the
@@ -3771,7 +3774,7 @@ static func _label_rim(arrays: Array) -> PackedVector3Array:
 # One surface of the hull, cut into the given pieces (issue 1232: on its own worker when the cut has a plan).
 static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int, plan: Dictionary, warp: Array, seeds: PackedVector3Array, abort: CutAbort, progress: CutWork = null) -> void:
 	if not is_same(abort, null) and abort.cancelled(): return
-	var used_proxy := false
+	var proxy_assigned_tris := 0
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
 	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -3815,10 +3818,9 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 					sp["chips"] = {}
 			# Issue 2966 r8: Sunward only until Ryan OKs the pilot (the other factions keep their cut).
 			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at)
-			if not pre_rf.is_empty():
-				used_proxy = true
 			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, str(job.get("faction", "")) == "voidsworn", pre_rf)
 			if rf.is_empty(): return
+			proxy_assigned_tris += int(rf.get("proxy_assigned", 0))
 			vl = rf["vl"]
 			arr = rf["arr"]
 			idx = rf["idx"]
@@ -3828,8 +3830,6 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	for c in ns:
 		buckets.append(PackedInt32Array())
 	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
-	if not pre.is_empty():
-		used_proxy = true
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
 		var a := idx[t]
@@ -3851,6 +3851,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if best < 0: continue
 		elif not plan.is_empty():
 			var pk_pre: int = pre[t / 3] if not pre.is_empty() else -1
+			if pk_pre >= 0:
+				proxy_assigned_tris += 1
 			best = pk_pre if pk_pre >= 0 else _piece_at(plan, q)
 		else:
 			# issue 484: a Chorus rupture tears along warped lines, not flat Voronoi planes
@@ -3963,7 +3965,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		for i in range(0, order.size(), step):
 			points.append(pv[i])
 		pc["pts"] = points
-	if used_proxy and not is_same(progress, null):
+	if proxy_assigned_tris > 0 and not is_same(progress, null):
 		progress.note_proxy_surface()
 
 

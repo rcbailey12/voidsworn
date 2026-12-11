@@ -152,9 +152,7 @@ if "%REPORT_RC%"=="2" goto report_check_gate
 goto report_error
 :report_check_gate
 if not exist "%OJ_OUT%\summary.md" goto report_error
-findstr /l /c:"ARTIFACTS: COMPLETE" "%OJ_OUT%\summary.md" > nul
-if errorlevel 1 goto report_error
-findstr /l /c:"FRAME_GATE_12_5MS: FAIL" "%OJ_OUT%\summary.md" > nul
+powershell.exe -NoProfile -Command "$t = ((Get-Content -Raw -LiteralPath (Join-Path $env:OJ_OUT 'summary.md')) -replace '\r\n', [string][char]10); if ($t -cmatch '(?m)^## Verdict\n\n- ARTIFACTS: COMPLETE\n- FRAME_GATE_12_5MS: FAIL(\n|$)') { exit 0 } else { exit 1 }" > nul 2>&1
 if errorlevel 1 goto report_error
 set "PROXY_GATE_EXIT=2"
 set "JW_CONTINUE=1" & call "%JW%" fail "summary: ARTIFACTS COMPLETE, FRAME_GATE_12_5MS FAIL, see summary.md"

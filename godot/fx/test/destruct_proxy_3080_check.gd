@@ -39,6 +39,7 @@ func _run() -> void:
 	_evicted()
 	_soup_bounded()
 	_parts_null_safety()
+	_proxy_undecided_not_counted()
 	_concurrent_cold_rebuilds()
 	PROXY.enabled_override = -1
 	PROXY.serial = false
@@ -239,6 +240,52 @@ static func _filled_parts(parts_in: Array) -> Array:
 	return out
 
 
+# Verify an all-(-1) undecided PROXY.plan_pieces result never increments CutWork.proxy_surfaces_cut or _refine proxy_assigned,
+# while a decided dense cut surface with pre[t] >= 0 does (Codex Run 3 catch on PR 3670).
+func _proxy_undecided_not_counted() -> void:
+	PROXY.enabled_override = 1
+	PROXY.clear_session()
+	var am: ArrayMesh = CANON.dense_mesh(165, false)
+	var arr: Array = am.surface_get_arrays(0)
+	var vl: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var nt := idx.size() / 3
+	_ok(PROXY.wants(nt), "proxy_undecided: test mesh is dense enough for stand-in (%d tris)" % nt)
+	# A machine box covering the entire hull forces PROXY.plan_decided() false on every leaf -> non-empty all-(-1) array.
+	var seeds := PackedVector3Array([Vector3(-4.0, 0.0, 0.0), Vector3(4.0, 0.0, 0.0)])
+	var br := {"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.FORWARD, "k": 0.0, "zk": 0.0, "waves": []}
+	var undecided_plan := {"L": 24.0, "n_main": 2, "n_frag": 0, "breaks": [br], "bite": {}, "chips": {},
+		"mach": {"all": AABB(Vector3(-100, -100, -100), Vector3(200, 200, 200)), "bins": [], "x0": -100.0, "bw": 200.0, "boxes": [], "piece": PackedInt32Array()}}
+	var pre_undec: PackedInt32Array = PROXY.plan_pieces(vl, idx, undecided_plan, DEATH._piece_at)
+	var max_undec := -1
+	for v: int in pre_undec:
+		if v > max_undec:
+			max_undec = v
+	_ok(pre_undec.size() == nt and max_undec == -1,
+		"proxy_undecided: plan_pieces returned non-empty all-(-1) array (%d entries, max=%d)" % [pre_undec.size(), max_undec])
+	# Direct _refine check with all-(-1) pre must report proxy_assigned == 0.
+	var rf_undec: Dictionary = DEATH._refine(undecided_plan, vl, arr, idx, 24.0 * DEATH.REFINE_EPS_SKIN, false, null, false, pre_undec)
+	_ok(not rf_undec.is_empty() and int(rf_undec.get("proxy_assigned", -1)) == 0,
+		"proxy_undecided: _refine with all-(-1) pre reports proxy_assigned=0 (got %d)" % int(rf_undec.get("proxy_assigned", -1)))
+	# Direct _cut_surface check with all-(-1) undecided plan must keep work.proxy_surfaces_cut == 0.
+	var sd := {"arrays": arr, "xf": Transform3D.IDENTITY, "mat": StandardMaterial3D.new(), "interior": false, "fmt": am.surface_get_format(0)}
+	var job_u := {"L": 24.0, "faction": "ithar", "authored": false, "organic": false, "seeds": seeds, "plan": undecided_plan}
+	var work_u := DEATH.CutWork.new()
+	var pieces_u: Array = DEATH._blank_pieces(job_u, undecided_plan, 2, 2)
+	DEATH._cut_surface(job_u, sd, pieces_u, 2, undecided_plan, [], seeds, null, work_u)
+	_ok(work_u.proxy_surfaces_cut == 0,
+		"proxy_undecided: _cut_surface with all-(-1) pre leaves proxy_surfaces_cut=0 (got %d)" % work_u.proxy_surfaces_cut)
+	# Positive check: removing the all-encompassing mach box lets decided leaves produce pre[t] >= 0 -> proxy_surfaces_cut == 1.
+	var decided_plan := {"L": 24.0, "n_main": 2, "n_frag": 0, "breaks": [br], "bite": {}, "chips": {}}
+	var job_d := {"L": 24.0, "faction": "ithar", "authored": false, "organic": false, "seeds": seeds, "plan": decided_plan}
+	var work_d := DEATH.CutWork.new()
+	var pieces_d: Array = DEATH._blank_pieces(job_d, decided_plan, 2, 2)
+	DEATH._cut_surface(job_d, sd, pieces_d, 2, decided_plan, [], seeds, null, work_d)
+	_ok(work_d.proxy_surfaces_cut == 1,
+		"proxy_undecided: _cut_surface with decided pre[t] >= 0 records proxy_surfaces_cut=1 (got %d)" % work_d.proxy_surfaces_cut)
+	PROXY.clear_session()
+
+
 # Concurrent multi-hull cold-rebuild stress test on WorkerThreadPool (Codex blocker #1, issue 3250):
 # Round 1: two distinct dense hulls (ithar + voidsworn) collide on simultaneous cold stand-in builds.
 # Round 2: two ships sharing one dense mesh collide on simultaneous cold stand-in build (_building mutex contention).
@@ -273,28 +320,36 @@ func _concurrent_cold_rebuilds() -> void:
 	var w1 := BREACH.RebuildWork.new()
 	var w2 := BREACH.RebuildWork.new()
 	var gate_lock := Mutex.new()
-	var arrived := [0]
-	var overlapped := [false]
-	var wait_gate := func() -> void:
+	var arrived: Array[int] = [0]
+	var overlapped: Array[bool] = [false]
+	var timed_out: Array[bool] = [false]
+	var require_overlap := OS.get_processor_count() >= 2
+	var wait_gate := func() -> bool:
+		if not require_overlap:
+			return true
 		gate_lock.lock()
-		arrived[0] = int(arrived[0]) + 1
-		if int(arrived[0]) >= 2:
-			overlapped[0] = true
-		gate_lock.unlock()
-		var t_end := Time.get_ticks_msec() + 2000
-		while Time.get_ticks_msec() < t_end:
-			gate_lock.lock()
-			var ok_b := bool(overlapped[0])
-			gate_lock.unlock()
-			if ok_b:
+		arrived[0] = arrived[0] + 1
+		var deadline := Time.get_ticks_msec() + 2000
+		while arrived[0] < 2 and not timed_out[0]:
+			if Time.get_ticks_msec() >= deadline:
+				timed_out[0] = true
 				break
+			gate_lock.unlock()
 			OS.delay_usec(200)
+			gate_lock.lock()
+		if arrived[0] >= 2 and not timed_out[0]:
+			overlapped[0] = true
+		var ok_go: bool = overlapped[0] and not timed_out[0]
+		gate_lock.unlock()
+		return ok_go
 	var t1 := WorkerThreadPool.add_task(func() -> void:
-		wait_gate.call()
+		if not wait_gate.call():
+			return
 		BREACH.rebuild(w1, j1)
 	)
 	var t2 := WorkerThreadPool.add_task(func() -> void:
-		wait_gate.call()
+		if not wait_gate.call():
+			return
 		BREACH.rebuild(w2, j2)
 	)
 	WorkerThreadPool.wait_for_task_completion(t1)
@@ -307,9 +362,9 @@ func _concurrent_cold_rebuilds() -> void:
 	var on2: Dictionary = CANON.wound_canon(w2.out, s2.hull.L)
 	var d1: Dictionary = CANON.diff(off1, on1)
 	var d2: Dictionary = CANON.diff(off2, on2)
-	if OS.get_processor_count() >= 2:
-		_ok(bool(overlapped[0]) and int(arrived[0]) == 2,
-			"concurrent_cold: round 1 workers genuinely overlapped at barrier (arrived=%d, overlapped=%s)" % [int(arrived[0]), str(bool(overlapped[0]))])
+	if require_overlap:
+		_ok(not timed_out[0] and overlapped[0] and arrived[0] == 2,
+			"concurrent_cold: round 1 workers genuinely overlapped at barrier (arrived=%d, overlapped=%s, timed_out=%s)" % [arrived[0], str(overlapped[0]), str(timed_out[0])])
 	_ok(PROXY.builds - builds_r1 == 2, "concurrent_cold: two distinct dense hulls built two stand-ins concurrently (delta=%d)" % [PROXY.builds - builds_r1])
 	_ok(d1.is_empty() and d2.is_empty(), "concurrent_cold: both concurrent cold rebuilds match stand-in off (%s / %s)" % [str(d1), str(d2)])
 
@@ -333,12 +388,15 @@ func _concurrent_cold_rebuilds() -> void:
 	var w3b := BREACH.RebuildWork.new()
 	arrived[0] = 0
 	overlapped[0] = false
+	timed_out[0] = false
 	var t1b := WorkerThreadPool.add_task(func() -> void:
-		wait_gate.call()
+		if not wait_gate.call():
+			return
 		BREACH.rebuild(w1b, j1)
 	)
 	var t3b := WorkerThreadPool.add_task(func() -> void:
-		wait_gate.call()
+		if not wait_gate.call():
+			return
 		BREACH.rebuild(w3b, j3)
 	)
 	WorkerThreadPool.wait_for_task_completion(t1b)
@@ -349,9 +407,9 @@ func _concurrent_cold_rebuilds() -> void:
 			WorkerThreadPool.wait_for_task_completion(int(hid))
 	var d1b: Dictionary = CANON.diff(off1, CANON.wound_canon(w1b.out, s1.hull.L))
 	var d3b: Dictionary = CANON.diff(off3, CANON.wound_canon(w3b.out, s3.hull.L))
-	if OS.get_processor_count() >= 2:
-		_ok(bool(overlapped[0]) and int(arrived[0]) == 2,
-			"concurrent_cold: round 2 shared-mesh workers genuinely overlapped at barrier (arrived=%d, overlapped=%s)" % [int(arrived[0]), str(bool(overlapped[0]))])
+	if require_overlap:
+		_ok(not timed_out[0] and overlapped[0] and arrived[0] == 2,
+			"concurrent_cold: round 2 shared-mesh workers genuinely overlapped at barrier (arrived=%d, overlapped=%s, timed_out=%s)" % [arrived[0], str(overlapped[0]), str(timed_out[0])])
 	_ok(PROXY.builds - builds_r2 == 1, "concurrent_cold: shared mesh built stand-in once under contention (delta=%d)" % [PROXY.builds - builds_r2])
 	_ok(d1b.is_empty() and d3b.is_empty(), "concurrent_cold: both contended shared-mesh workers match off (%s / %s)" % [str(d1b), str(d3b)])
 	PROXY.lanes_override = -1
