@@ -65,6 +65,13 @@ func _run() -> void:
 		await _capture(args[shot_arg + 1])
 		quit(1 if fails > 0 else 0)
 		return
+	if "--real-hulls" in args or OS.get_environment("VS_REAL_HULLS") == "1":
+		_check_glb_lossless_png_audit()
+		_check_triangle_cylinder_negative_controls()
+		_check_real_installed_xl_hulls()
+		print("SY-A Gantry (--real-hulls): " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
+		quit(1 if fails > 0 else 0)
+		return
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var yard := _yard()
 	var before := _snapshot()
@@ -706,7 +713,14 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 	var inv_k := 1.0 / maxf(k, 0.001)
 	var box_center_world := stage._bounds.get_center()
 	var box_half_world := stage._bounds.size * 0.5
+	# Actual yaw-pivot swept cylinder around world (0, box_center_world.y, 0) expressed in bay units.
+	# When a real installed hull is off-center from _pivot, shift bay triangles by pivot_shift so
+	# _tri_cyl_min_dist measures exact distance to the true rotating yaw cylinder.
+	var pivot_shift := Vector3(box_center_world.x, 0.0, box_center_world.z) * inv_k
 	var ship_swept_r := Vector2(box_half_world.x, box_half_world.z).length() * inv_k
+	for ci in 8:
+		var ep := stage._bounds.get_endpoint(ci)
+		ship_swept_r = maxf(ship_swept_r, Vector2(ep.x, ep.z).length() * inv_k)
 	var ship_half_h := box_half_world.y * inv_k
 	var floor_y := minf(-1.72, -(ship_half_h + 1.02))
 	var cos_tab := PackedFloat32Array()
@@ -814,14 +828,18 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 				or part_name.begins_with("glass_kiln_arch")
 			)
 			var inst_box := inst_xf * mesh.get_aabb()
-			var inst_lb := _aabb_cyl_lower_bound(inst_box, ship_swept_r, ship_half_h)
+			var piv_box := AABB(inst_box.position + pivot_shift, inst_box.size)
+			var inst_lb := _aabb_cyl_lower_bound(piv_box, ship_swept_r, ship_half_h)
 			if inst_lb < min_tri_cyl_all or (is_rig and inst_lb < min_tri_cyl_rig) or inst_lb < min_box_all:
 				var tris: PackedVector3Array = mesh_tris_cache[mid]
 				var tri_count := tris.size() / 3
 				for ti in tri_count:
-					var va := inst_xf * tris[ti * 3]
-					var vb := inst_xf * tris[ti * 3 + 1]
-					var vc := inst_xf * tris[ti * 3 + 2]
+					var va_bay := inst_xf * tris[ti * 3]
+					var vb_bay := inst_xf * tris[ti * 3 + 1]
+					var vc_bay := inst_xf * tris[ti * 3 + 2]
+					var va := va_bay + pivot_shift
+					var vb := vb_bay + pivot_shift
+					var vc := vc_bay + pivot_shift
 					var lx := minf(va.x, minf(vb.x, vc.x))
 					var hx := maxf(va.x, maxf(vb.x, vc.x))
 					var ly := minf(va.y, minf(vb.y, vc.y))
@@ -841,7 +859,7 @@ func _check_bay_swept_clearance_and_corners(stage: Podium, bay_label := "industr
 						min_tri_cyl_rig = td
 						worst_rig_part = part_name
 					if td < min_box_all:
-						for sample_pt: Vector3 in [va, vb, vc, (va + vb + vc) / 3.0]:
+						for sample_pt: Vector3 in [va_bay, vb_bay, vc_bay, (va_bay + vb_bay + vc_bay) / 3.0]:
 							var w_pt: Vector3 = bay_xf * sample_pt
 							var qy := absf(w_pt.y - box_center_world.y) - box_half_world.y
 							for yi in 180:
@@ -1347,6 +1365,82 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	check(orphans_after <= orphans_before,
 		"zero orphan nodes leaked across 6-faction bay swaps (before=%d after=%d)" % [orphans_before, orphans_after])
+
+
+func _check_real_installed_xl_hulls() -> void:
+	# Codex PR #3651 Run 2: fail-closed check against real installed XL hulls on disk.
+	# Never overwrites ShipView.manifest() with BoxMesh stand-ins; fails closed naming every missing hull.
+	var xl_specs := [
+		{"fac": "voidsworn", "tpl": "ascendant", "code": "V1b_r_23"},
+		{"fac": "hegemony", "tpl": "h_boss", "code": "H4_11"},
+		{"fac": "corsair", "tpl": "c_boss", "code": "C19_51"},
+		{"fac": "chorus", "tpl": "b_boss", "code": "B16_23"},
+		{"fac": "deathless", "tpl": "d_boss", "code": "D22_23"},
+		{"fac": "ithar", "tpl": "i_boss", "code": "I8_37"},
+	]
+	var live_manifest := ShipView.manifest()
+	var saved_run_fac := str(C.RUN.get("fac", "voidsworn")) if C.RUN is Dictionary else "voidsworn"
+	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var missing_hulls: Array[String] = []
+	for spec: Dictionary in xl_specs:
+		var fac: String = spec["fac"]
+		var tpl: String = spec["tpl"]
+		var code: String = spec["code"]
+		var want_kit := Podium.bay_kit_id_for(fac)
+		var lookup_code := tpl if (live_manifest.get("ships", {}) as Dictionary).has(tpl) else code
+		var found_res := ""
+		for kind: String in ["ships", "hi", "hulls"]:
+			var bucket: Dictionary = live_manifest.get(kind, {})
+			if bucket.has(lookup_code):
+				var candidate_res := str((bucket[lookup_code] as Dictionary).get("res", ""))
+				if not candidate_res.is_empty() and ResourceLoader.exists(candidate_res):
+					found_res = candidate_res
+					break
+		if found_res.is_empty():
+			missing_hulls.append("%s (%s/%s)" % [code, fac, tpl])
+			check(false, "real installed XL hull missing on disk: %s (%s/%s)" % [code, fac, tpl])
+			continue
+		C.RUN["fac"] = fac
+		var probe := Podium.new()
+		probe.size = Vector2(960, 720)
+		root.add_child(probe)
+		probe.setup(C, C.newShip(tpl), Color.WHITE, true, true)
+		if not probe.installed:
+			missing_hulls.append("%s (%s/%s: failed to load %s)" % [code, fac, tpl, found_res])
+			check(false, "real installed XL hull failed to load: %s (%s)" % [code, found_res])
+		else:
+			check(probe.bay_faction() == fac and probe.bay_kit_id() == want_kit,
+				"real XL hull %s loads in %s bay (%s)" % [code, fac, want_kit])
+			var ship_view := probe._pivot.get_child(0) as ShipView if probe._pivot != null and probe._pivot.get_child_count() > 0 else null
+			var real_mesh_count := 0
+			var prim_mesh_count := 0
+			if ship_view != null:
+				for mi: MeshInstance3D in ship_view.meshes:
+					if mi.mesh is PrimitiveMesh:
+						prim_mesh_count += 1
+					elif mi.mesh != null:
+						real_mesh_count += 1
+			check(real_mesh_count > 0 and prim_mesh_count == 0,
+				"real XL hull %s uses authored mesh (real=%d prim=%d)" % [code, real_mesh_count, prim_mesh_count])
+			var k := probe._bounds.get_longest_axis_size() / Podium.BAY_SHIP
+			var inv_k := 1.0 / maxf(k, 0.001)
+			var c_world := probe._bounds.get_center()
+			var piv_r := 0.0
+			for ci in 8:
+				var ep := probe._bounds.get_endpoint(ci)
+				piv_r = maxf(piv_r, Vector2(ep.x, ep.z).length() * inv_k)
+			print("SY-A real-hull %s (%s/%s): res=%s bounds_size=%s pivot_center=%s pivot_swept_r=%.4f half_h=%.4f"
+				% [code, fac, tpl, found_res, str(probe._bounds.size), str(c_world), piv_r, (probe._bounds.size.y * 0.5) * inv_k])
+			_check_bay_swept_clearance_and_corners(probe, "real_%s_%s" % [fac, code], want_kit == "industrial")
+		root.remove_child(probe)
+		probe.free()
+	if C.RUN is Dictionary:
+		C.RUN["fac"] = saved_run_fac
+	if not missing_hulls.is_empty():
+		printerr("FAIL: --real-hulls missing or unloadable XL hulls (%d/6): %s" % [missing_hulls.size(), ", ".join(missing_hulls)])
+	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	check(orphans_after <= orphans_before,
+		"zero orphan nodes leaked in --real-hulls check (before=%d after=%d)" % [orphans_before, orphans_after])
 
 
 func _check_projection(stage: Podium, check_fill: bool) -> void:
