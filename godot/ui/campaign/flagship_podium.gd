@@ -196,15 +196,35 @@ func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 		var nozzle := node as Node3D
 		if nozzle == null or String(nozzle.name).begins_with("fx_"):
 			continue
+		if not nozzle.global_transform.is_finite():
+			continue
 		var out := -nozzle.global_basis.z
 		var k := out.length()
+		if not out.is_finite() or not is_finite(k):
+			continue
 		var out_dir := out / k if k > 1e-6 else Vector3(-1.0, 0.0, 0.0)
+		if not out_dir.is_finite():
+			continue
 		var extras_raw: Variant = nozzle.get_meta("extras", {})
 		var extras: Dictionary = extras_raw as Dictionary if extras_raw is Dictionary else {}
 		var radius := Ship.nozzle_float(extras, nozzle, "radius", 0.0) * k
+		if not is_finite(radius):
+			radius = 0.0
 		if sunward:
 			# Issue 3140 (RULEBOOK 6.9a): authored RTX 5080 Cycles recessed coal-bed furnace throat inside the bell
 			# (strictly inside the dark iron rim, never duplicating _glow_tex or throwing a white HDR stern flare).
+			var inner_r := Ship.nozzle_float(extras, nozzle, "inner_r", 0.0) * k
+			if not is_finite(inner_r) or inner_r <= 0.0:
+				inner_r = radius * 0.50
+			var recess := Ship.nozzle_float(extras, nozzle, "recess", -1.0) * k
+			if not is_finite(recess) or recess < 0.0:
+				recess = radius * 0.44
+			var diameter := clampf(inner_r * 1.9, view.L * 0.016, maxf(view.L * 0.016, minf(radius * 1.48, view.L * 0.062) if radius > 0.0 else view.L * 0.036))
+			var px_size := diameter / float(sunward_tex.get_width())
+			var inset := minf(recess * 0.40, view.L * 0.012) if radius > 0.0 else 0.0
+			var target_pos := nozzle.global_position - out_dir * inset
+			if not is_finite(px_size) or px_size <= 0.0 or not target_pos.is_finite():
+				continue
 			var glow := Sprite3D.new()
 			glow.name = "EngineGlow_" + str(nozzle.name)
 			glow.texture = sunward_tex
@@ -212,28 +232,24 @@ func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 			glow.shaded = false
 			glow.transparent = true
 			glow.no_depth_test = false
-			var inner_r := Ship.nozzle_float(extras, nozzle, "inner_r", 0.0) * k
-			if inner_r <= 0.0:
-				inner_r = radius * 0.50
-			var recess := Ship.nozzle_float(extras, nozzle, "recess", -1.0) * k
-			if recess < 0.0:
-				recess = radius * 0.44
-			var diameter := clampf(inner_r * 1.9, view.L * 0.016, maxf(view.L * 0.016, minf(radius * 1.48, view.L * 0.062) if radius > 0.0 else view.L * 0.036))
-			glow.pixel_size = diameter / float(sunward_tex.get_width())
+			glow.pixel_size = px_size
 			glow.modulate = Color(0.88, 0.30, 0.06, 0.62) if sunward_bay else Color(0.95, 0.36, 0.08, 0.72)
 			glow.render_priority = 0
 			glow.visible = true
 			view.add_child(glow)
-			var inset := minf(recess * 0.40, view.L * 0.012) if radius > 0.0 else 0.0
-			glow.global_position = nozzle.global_position - out_dir * inset
+			glow.global_position = target_pos
 		else:
+			var diameter := clampf(radius * 2.8, view.L * 0.032, view.L * 0.09)
+			var px_size := diameter / float(template.texture.get_width())
+			var target_pos := nozzle.global_position + out_dir * diameter * 0.10
+			if not is_finite(px_size) or px_size <= 0.0 or not target_pos.is_finite():
+				continue
 			var glow := template.duplicate() as Sprite3D
 			glow.name = "EngineGlow_" + str(nozzle.name)
-			var diameter := clampf(radius * 2.8, view.L * 0.032, view.L * 0.09)
-			glow.pixel_size = diameter / float(glow.texture.get_width())
+			glow.pixel_size = px_size
 			glow.visible = true
 			view.add_child(glow)
-			glow.global_position = nozzle.global_position + out_dir * diameter * 0.10
+			glow.global_position = target_pos
 	return true
 
 

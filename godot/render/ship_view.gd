@@ -997,9 +997,15 @@ static var _sunward_throat_tex: Texture2D = null
 static func nozzle_float(extras: Dictionary, nozzle: Node3D, key: String, fallback: float) -> float:
 	var raw: Variant = extras.get(key)
 	if raw is float or raw is int:
-		return float(raw)
+		var fv := float(raw)
+		if is_finite(fv) and absf(fv) <= 1e30:
+			return fv
 	raw = nozzle.get_meta(key, fallback)
-	return float(raw) if (raw is float or raw is int) else fallback
+	if raw is float or raw is int:
+		var mv := float(raw)
+		if is_finite(mv) and absf(mv) <= 1e30:
+			return mv
+	return fallback
 
 
 # Issue 3140 (RULEBOOK 6.9a): shared RTX 5080 Cycles-baked Sunward recessed furnace-throat texture
@@ -1035,19 +1041,31 @@ func _build_sunward_nozzle_glows() -> void:
 		if nozzle == null or String(nozzle.name).begins_with("fx_"):
 			continue
 		var xf_pivot: Transform3D = hull.transform * _rel(nozzle)
+		if not xf_pivot.is_finite():
+			continue
 		var k: float = (-xf_pivot.basis.z).length()
-		var scale_k: float = maxf(k, 1e-6)
+		if not is_finite(k) or k <= 1e-6:
+			continue
+		var scale_k: float = k
 		var extras_raw: Variant = nozzle.get_meta("extras", {})
 		var extras: Dictionary = extras_raw as Dictionary if extras_raw is Dictionary else {}
 		var radius: float = nozzle_float(extras, nozzle, "radius", 0.0) * k
+		if not is_finite(radius):
+			radius = 0.0
 		var inner_r: float = nozzle_float(extras, nozzle, "inner_r", 0.0) * k
-		if inner_r <= 0.0:
+		if not is_finite(inner_r) or inner_r <= 0.0:
 			inner_r = radius * 0.50
 		var recess: float = nozzle_float(extras, nozzle, "recess", -1.0) * k
-		if recess < 0.0:
+		if not is_finite(recess) or recess < 0.0:
 			recess = radius * 0.44
 		var diameter: float = clampf(inner_r * 1.9, L * 0.016, maxf(L * 0.016, minf(radius * 1.48, L * 0.062) if radius > 0.0 else L * 0.036))
 		var inset: float = minf(recess * 0.40, L * 0.012) if radius > 0.0 else 0.0
+		var px_size: float = (diameter / scale_k) / float(tex.get_width())
+		var local_pos := Vector3(0.0, 0.0, inset / scale_k)
+		if not is_finite(px_size) or px_size <= 0.0 or not local_pos.is_finite():
+			continue
+		if nozzle.is_inside_tree() and not (nozzle.global_transform * local_pos).is_finite():
+			continue
 		var glow := Sprite3D.new()
 		glow.name = "fx_nozzle_throat_" + str(nozzle.name)
 		glow.texture = tex
@@ -1058,10 +1076,10 @@ func _build_sunward_nozzle_glows() -> void:
 		glow.render_priority = 0
 		# Parent directly under hp_eng* so the throat inherits hull bob, rest_xf and _guard_local_offset with zero drift;
 		# compensate pixel_size and local +Z recess for the nozzle's inherited hull scale k (local -Z points out of the bell).
-		glow.pixel_size = (diameter / scale_k) / float(tex.get_width())
+		glow.pixel_size = px_size
 		glow.set_meta("base_pixel_size", glow.pixel_size)
 		glow.modulate = Color(0.95, 0.36, 0.08, 0.72)
-		glow.position = Vector3(0.0, 0.0, inset / scale_k)
+		glow.position = local_pos
 		nozzle.add_child(glow)
 		nozzle_glows.append(glow)
 
@@ -3428,9 +3446,15 @@ func jet_bore_origins(aim: Vector3, out: Vector3, dir := Vector3.ZERO) -> Array[
 	if origins.is_empty():
 		return []
 	var motion := _jet_motion()
+	if not motion.is_finite():
+		return []
 	var live: Array[Vector3] = []
 	for origin in origins:
-		live.append(motion * origin)
+		var live_p: Vector3 = motion * origin
+		var world_p: Vector3 = to_global(live_p) if is_inside_tree() else live_p
+		if not live_p.is_finite() or not world_p.is_finite():
+			return []
+		live.append(live_p)
 	return live
 
 
@@ -3487,6 +3511,16 @@ static func sunward_rcs_bore_offsets(out_local: Vector3, hull_len: float) -> Arr
 	axis = axis.normalized()
 	var half_sep := clampf(hull_len * 0.0065, 0.06, 0.22)
 	return [-axis * half_sep, axis * half_sep]
+
+
+static func finite_unit_dir(v: Vector3) -> Vector3:
+	if not v.is_finite():
+		return Vector3.ZERO
+	var vl := v.length()
+	if not is_finite(vl) or vl <= 1e-5:
+		return Vector3.ZERO
+	var vn := v / vl
+	return vn if vn.is_finite() else Vector3.ZERO
 
 
 # Issue 3140: shared physical RCS bore emission axis gate for movement (_puff) and recoil (fx_ship._emit_sunward_recoil_rcs).
@@ -3583,7 +3617,9 @@ static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: f
 	var core: Color = pal["core"]
 	var wash: Color = pal["wash"]
 	var kind := int(pal["kind"])
-	var nd := dir.normalized() if dir.length() > 1e-5 else Vector3(-1, 0, 0)
+	var nd := finite_unit_dir(dir)
+	if nd == Vector3.ZERO:
+		nd = Vector3(-1, 0, 0)
 	var mi := MeshInstance3D.new()
 	mi.mesh = _rcs_quad_mesh()
 	mi.material_override = _rcs_jet_mat(kind)
@@ -3625,6 +3661,17 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 		if emit_dir == Vector3.ZERO:
 			return
 	var motion := _jet_motion()
+	if not motion.is_finite() or not nozzle.is_finite():
+		return
+	var jet_dir := finite_unit_dir(motion.basis * emit_dir)
+	if jet_dir == Vector3.ZERO:
+		return
+	var world_basis: Basis = global_transform.basis.orthonormalized() if is_inside_tree() else Basis.IDENTITY
+	if not world_basis.is_finite():
+		return
+	var vw := finite_unit_dir(world_basis * jet_dir)
+	if vw == Vector3.ZERO:
+		return
 	var bore_origins: Array[Vector3] = []
 	if fac == "voidsworn":
 		bore_origins = sunward_rcs_bore_origins(hit, emit_dir, L, allow_fallback)
@@ -3634,14 +3681,18 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 		return
 	var bore_worlds: Array[Vector3] = []
 	for origin in bore_origins:
-		bore_worlds.append(to_global(motion * origin) if is_inside_tree() else (motion * origin))
+		var live_p: Vector3 = motion * origin
+		var world_p: Vector3 = to_global(live_p) if is_inside_tree() else live_p
+		if not live_p.is_finite() or not world_p.is_finite():
+			return
+		bore_worlds.append(world_p)
 	puff_emitted_count += 1
 	if fac == "voidsworn" and not hit.has("mouths"):
 		puff_fallback_count += 1
 	last_puff_rcs = {
 		"p": nozzle, "bore_origins": bore_origins, "bore_worlds": bore_worlds,
 		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")), "dir": emit_dir,
-		"mouth_dir": hit.get("mouth_dir", Vector3.ZERO),
+		"mouth_dir": hit.get("mouth_dir", Vector3.ZERO), "world_dir": vw,
 	}
 	if DisplayServer.get_name() == "headless":
 		return
@@ -3658,8 +3709,6 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var alpha: float = float(spec["alpha"])
 	var fk: float = float(spec["fk"])
 	k = float(spec["k"])
-	var jet_dir := (motion.basis * emit_dir).normalized()
-	var vw: Vector3 = global_transform.basis.orthonormalized() * jet_dir
 	var seed_val := _jet_rng.randf()
 	var life: float = float(spec["life"])
 	var first_world := bore_worlds[0]
@@ -3750,6 +3799,9 @@ func clear_rcs_puffs() -> void:
 
 func _puffs_step(dt: float) -> void:
 	var motion := _jet_motion()
+	var motion_ok: bool = motion.is_finite()
+	var world_basis: Basis = global_transform.basis.orthonormalized() if is_inside_tree() else Basis.IDENTITY
+	var basis_ok: bool = world_basis.is_finite()
 	for i in range(puffs.size() - 1, -1, -1):
 		var pf: Dictionary = puffs[i]
 		pf.t += dt
@@ -3770,11 +3822,19 @@ func _puffs_step(dt: float) -> void:
 			if mi == null:
 				puffs.remove_at(i)
 				continue
-			mi.set_instance_shader_parameter("age_u", u)
 			if is_inside_tree():
-				mi.global_position = to_global(motion * (pf["nozzle"] as Vector3))
-				var direction := (motion.basis * (pf["out"] as Vector3)).normalized()
-				mi.set_instance_shader_parameter("jet_dir", global_transform.basis.orthonormalized() * direction)
+				var live_p: Vector3 = motion * (pf["nozzle"] as Vector3) if motion_ok else Vector3.INF
+				var world_p: Vector3 = to_global(live_p) if (motion_ok and live_p.is_finite()) else Vector3.INF
+				var dir_local := finite_unit_dir(motion.basis * (pf["out"] as Vector3)) if motion_ok else Vector3.ZERO
+				var dir_world := finite_unit_dir(world_basis * dir_local) if (basis_ok and dir_local != Vector3.ZERO) else Vector3.ZERO
+				if not world_p.is_finite() or dir_world == Vector3.ZERO:
+					mi.hide()
+					mi.queue_free()
+					puffs.remove_at(i)
+					continue
+				mi.global_position = world_p
+				mi.set_instance_shader_parameter("jet_dir", dir_world)
+			mi.set_instance_shader_parameter("age_u", u)
 			continue
 		var sp: Sprite3D = pf.n
 		sp.global_position += (pf.v as Vector3) * dt * (1.0 - float(pf.t) / life)

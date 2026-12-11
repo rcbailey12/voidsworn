@@ -981,10 +981,10 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 			[
 				{"name": "hp_rcs_0", "translation": [0.32, 0.02, -0.175], "rotation": q_y_neg90, "scale": [1.0, 0.0, 1.0],
 					"extras": {"kind": "rcs", "side": "P", "radius": 0.0038,
-						"mouths": [[0.035, -0.014, 0.0], [0.035, 0.014, 0.0]], "mouth_dir": [1.0, 0.0, 0.0]}},
+						"mouths": [[-0.035, -0.014, 0.0], [-0.035, 0.014, 0.0]], "mouth_dir": [-1.0, 0.0, 0.0]}},
 				{"name": "hp_rcs_1", "translation": [0.32, 0.02, 0.175], "rotation": q_y_neg90, "scale": [1.0, 0.0, 1.0],
 					"extras": {"kind": "rcs", "side": "S", "radius": 0.0042,
-						"mouths": [[-0.042, -0.016, 0.0], [-0.042, 0.016, 0.0]], "mouth_dir": [-1.0, 0.0, 0.0]}},
+						"mouths": [[0.042, -0.016, 0.0], [0.042, 0.016, 0.0]], "mouth_dir": [1.0, 0.0, 0.0]}},
 			],
 		],
 		[
@@ -992,10 +992,21 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 			[
 				{"name": "hp_rcs_0", "translation": [0.32, 0.02, -0.175], "rotation": q_y_neg90,
 					"extras": {"kind": "rcs", "side": "P", "radius": 0.0038,
-						"mouths": [["__RAW_1E39__", -0.014, 0.0], [0.035, 0.014, 0.0]], "mouth_dir": [1.0, 0.0, 0.0]}},
+						"mouths": [["__RAW_1E39__", -0.014, 0.0], [-0.035, 0.014, 0.0]], "mouth_dir": [-1.0, 0.0, 0.0]}},
 				{"name": "hp_rcs_1", "translation": [0.32, 0.02, 0.175], "rotation": q_y_neg90,
 					"extras": {"kind": "rcs", "side": "S", "radius": 0.0042,
-						"mouths": [["__RAW_1E39__", -0.016, 0.0], [-0.042, 0.016, 0.0]], "mouth_dir": [-1.0, 0.0, 0.0]}},
+						"mouths": [["__RAW_1E39__", -0.016, 0.0], [0.042, 0.016, 0.0]], "mouth_dir": [1.0, 0.0, 0.0]}},
+			],
+		],
+		[
+			"extreme_scale_45deg",
+			[
+				{"name": "hp_rcs_0", "translation": [0.32, 0.02, -0.175], "rotation": q_y_neg90, "scale": [1.0e20, 1.0, 1.0e20],
+					"extras": {"kind": "rcs", "side": "P", "radius": 0.0038,
+						"mouths": [[-2.52e18, 0.0, 2.52e18], [-2.52e18, 0.014, 2.52e18]], "mouth_dir": [-1.0, 0.0, 0.0]}},
+				{"name": "hp_rcs_1", "translation": [0.32, 0.02, 0.175], "rotation": q_y_neg90, "scale": [1.0e20, 1.0, 1.0e20],
+					"extras": {"kind": "rcs", "side": "S", "radius": 0.0042,
+						"mouths": [[2.52e18, 0.0, 2.52e18], [2.52e18, 0.016, 2.52e18]], "mouth_dir": [1.0, 0.0, 0.0]}},
 			],
 		],
 	]
@@ -1028,6 +1039,8 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 		sv_g.set_process(false)
 		sv_g.setup({"id": "v17_glb_" + cname, "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
 		SV._manifest = prev_manifest
+		if cname == "extreme_scale_45deg":
+			sv_g.rotation.y = PI * 0.25
 		var g_attach = sv_g._attach_hull()
 		var g_hit: Dictionary = g_attach.jet(Vector3(sv_g.L * 0.4, 0.2, sv_g.half_w), g_attach.core, Vector3(0, 0, 1), Vector3(0, 0, 1)) if g_attach != null else {"err": true}
 		sv_g._couple_puffs(1.0, 1.0)
@@ -1070,6 +1083,112 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 			% [cname, int(sv_rcs.get("skip", 0)), int(fs_rcs.get("skip", 0))])
 		fx.remove_ship(fx_id)
 		sv_g.free()
+
+	# Artoo Run 8 Blocker: extreme local mouth (~2.52e38 on X and Z) is finite locally yet overflows to INF under
+	# 45 deg world yaw rotation (to_global(motion * origin) / ship_xf * origin). Verify BOTH ship_view.gd movement
+	# (_puff / jet_bore_origins / _puffs_step) AND fx_ship.gd recoil (_emit_sunward_recoil_rcs / _step_recoil_jets)
+	# emit 0 non-finite jets, retire overflowing live jets cleanly, keep valid jets untouched, and never fall back.
+	var q_y_neg90_ok := [0.0, -0.7071068, 0.0, 0.7071068]
+	var valid_glb := _build_minimal_rcs_glb([
+		{"name": "hp_rcs_0", "translation": [0.32, 0.02, -0.175], "rotation": q_y_neg90_ok,
+			"extras": {"kind": "rcs", "side": "P", "radius": 0.0038,
+				"mouths": [[-0.035, -0.014, 0.0], [-0.035, 0.014, 0.0]], "mouth_dir": [-1.0, 0.0, 0.0]}},
+		{"name": "hp_rcs_1", "translation": [0.32, 0.02, 0.175], "rotation": q_y_neg90_ok,
+			"extras": {"kind": "rcs", "side": "S", "radius": 0.0042,
+				"mouths": [[0.042, -0.016, 0.0], [0.042, 0.016, 0.0]], "mouth_dir": [1.0, 0.0, 0.0]}},
+	])
+	var vdoc := GLTFDocument.new()
+	var vst := GLTFState.new()
+	var vrc := vdoc.append_from_buffer(valid_glb, "res://", vst)
+	var vimp := vdoc.generate_scene(vst) as Node3D if vrc == OK else null
+	var vpack_path := "res://fx/test/fixtures/thruster_3140_glb_yaw45_mix.tscn"
+	var vpacked := PackedScene.new()
+	vpacked.pack(vimp)
+	vimp.free()
+	vpacked.take_over_path(vpack_path)
+	var prev_m_mix = SV._manifest
+	SV._manifest = {"ships": {"V17_37": {"res": vpack_path}}}
+	var sv_mix := SV.new()
+	world.add_child(sv_mix)
+	sv_mix.set_process(false)
+	sv_mix.setup({"id": "v17_yaw45_mix", "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+	SV._manifest = prev_m_mix
+	sv_mix.rotation.y = PI * 0.25
+	var mix_attach = sv_mix._attach_hull()
+	var ovf_local := Vector3(2.52e38, 0.4, 2.52e38)
+	var ovf_world_check: Vector3 = sv_mix.to_global(sv_mix._jet_motion() * ovf_local)
+	# Replace ONLY the port mount's mouths with the locally-finite 2.52e38 pair that overflows at 45 deg world yaw;
+	# keep the starboard mount completely valid to prove valid jets stay untouched while overflowing ones skip.
+	var port_pt: Dictionary = {}
+	var stbd_pt: Dictionary = {}
+	for pt in mix_attach.points.get("rcs", []):
+		if (pt["p"] as Vector3).z < 0.0:
+			pt["mouths"] = [ovf_local, Vector3(2.52e38, 0.41, 2.52e38)]
+			port_pt = pt
+		else:
+			stbd_pt = pt
+	var pre_emit: int = sv_mix.puff_emitted_count
+	var port_origins := sv_mix.jet_bore_origins(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, -sv_mix.half_w)), Vector3(0, 0, -1), Vector3(0, 0, -1))
+	sv_mix._puff(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, -sv_mix.half_w)), Vector3(0, 0, -1), 1.0, Vector3(0, 0, -1))
+	var after_port_emit: int = sv_mix.puff_emitted_count
+	var stbd_origins := sv_mix.jet_bore_origins(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, sv_mix.half_w)), Vector3(0, 0, 1), Vector3(0, 0, 1))
+	sv_mix._puff(sv_mix._jet_aim_in_view(Vector3(sv_mix.L * 0.4, 0.2, sv_mix.half_w)), Vector3(0, 0, 1), 1.0, Vector3(0, 0, 1))
+	var stbd_worlds: Array = sv_mix.last_puff_rcs.get("bore_worlds", [])
+	var stbd_worlds_ok: bool = stbd_worlds.size() == 2 and (stbd_worlds[0] as Vector3).is_finite() and (stbd_worlds[1] as Vector3).is_finite()
+	var stbd_wdir_ok: bool = (sv_mix.last_puff_rcs.get("world_dir", Vector3.ZERO) as Vector3).is_finite() and (sv_mix.last_puff_rcs.get("world_dir", Vector3.ZERO) as Vector3).length() > 0.99
+	_check(ovf_local.is_finite() and not ovf_world_check.is_finite()
+		and mix_attach.rcs_mouths_authored
+		and port_origins.is_empty() and after_port_emit == pre_emit and sv_mix.puff_fallback_count == 0
+		and stbd_origins.size() == 2 and sv_mix.puff_emitted_count == pre_emit + 1
+		and stbd_worlds_ok and stbd_wdir_ok,
+		"45 deg yaw world-overflow skips overflowing port movement RCS (0 jets, 0 fallback) while keeping valid starboard jets finite")
+	# Per-frame _puffs_step guard: overflowing live puff retires cleanly without writing INF; valid live puff stays finite.
+	var bad_puff_mi := SV.build_rcs_jet("voidsworn", Vector3(0, 0, -1), 1.4, 0.2, 0.4, 0.7, 0.1)
+	bad_puff_mi.top_level = true
+	sv_mix.add_child(bad_puff_mi)
+	bad_puff_mi.global_position = Vector3.ZERO
+	var ok_puff_mi := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.7, 0.4)
+	ok_puff_mi.top_level = true
+	sv_mix.add_child(ok_puff_mi)
+	ok_puff_mi.global_position = Vector3.ZERO
+	sv_mix.puffs.append({"n": bad_puff_mi, "rcs": true, "t": 0.0, "life": 0.5, "style": "gas", "nozzle": ovf_local, "out": Vector3(0, 0, -1)})
+	sv_mix.puffs.append({"n": ok_puff_mi, "rcs": true, "t": 0.0, "life": 0.5, "style": "gas", "nozzle": (stbd_pt["mouths"] as Array)[0], "out": Vector3(0, 0, 1)})
+	sv_mix._puffs_step(0.016)
+	_check(sv_mix.puffs.size() == 1 and not bad_puff_mi.visible and bad_puff_mi.global_position.is_finite()
+		and ok_puff_mi.visible and ok_puff_mi.global_position.is_finite(),
+		"ShipView._puffs_step retires overflowing 45 deg puff without writing INF and keeps valid puff finite")
+	# Recoil path (fx_ship._emit_sunward_recoil_rcs and _step_recoil_jets) on the same 45 deg yawed ship.
+	var mix_meshes: Array = []
+	for m in sv_mix.meshes:
+		mix_meshes.append(m)
+	fx.add_ship("v17_yaw45_mix_fx", sv_mix, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+		"meshes": mix_meshes, "cut_on_arrival": false})
+	var fs_mix = fx.ships["v17_yaw45_mix_fx"]
+	var bad_rec_hit := {"p": port_pt["p"], "n": Vector3(0, 0, -1), "f": port_pt["f"], "src": "hp",
+		"mouths": [ovf_local, Vector3(2.52e38, 0.41, 2.52e38)], "mouth_dir": port_pt["mouth_dir"]}
+	var ok_rec_hit := {"p": stbd_pt["p"], "n": Vector3(0, 0, 1), "f": stbd_pt["f"], "src": "hp",
+		"mouths": stbd_pt["mouths"], "mouth_dir": stbd_pt["mouth_dir"]}
+	var bad_rec_ok: bool = fs_mix._emit_sunward_recoil_rcs(fx, bad_rec_hit, Vector3(0, 0, -1), Vector3.ZERO, Vector3(0, 0, -1), 0.85)
+	var after_bad_rec_cnt: int = fs_mix.recoil_rcs_count
+	var after_bad_rec_jets: int = fs_mix._recoil_jets.size()
+	var ok_rec_ok: bool = fs_mix._emit_sunward_recoil_rcs(fx, ok_rec_hit, Vector3(0, 0, 1), Vector3.ZERO, Vector3(0, 0, 1), 0.85)
+	var rec_valid_finite: bool = fs_mix._recoil_jets.size() == 2 and (fs_mix._recoil_jets[0]["n"] as Node3D).global_position.is_finite() and (fs_mix._recoil_jets[1]["n"] as Node3D).global_position.is_finite()
+	# Also verify _step_recoil_jets retires an overflowing live recoil jet without writing INF while keeping the 2 valid ones.
+	var bad_rec_mi := SV.build_rcs_jet("voidsworn", Vector3(0, 0, -1), 1.4, 0.2, 0.4, 0.7, 0.2)
+	bad_rec_mi.top_level = true
+	sv_mix.add_child(bad_rec_mi)
+	bad_rec_mi.global_position = Vector3.ZERO
+	fs_mix._recoil_jets.append({"n": bad_rec_mi, "p": ovf_local, "d": Vector3(0, 0, -1), "t": 0.0, "life": 0.5})
+	fs_mix._step_recoil_jets(0.016)
+	var rec_after_step_ok: bool = fs_mix._recoil_jets.size() == 2 and not bad_rec_mi.visible and bad_rec_mi.global_position.is_finite()
+	for rj in fs_mix._recoil_jets:
+		rec_after_step_ok = rec_after_step_ok and (rj["n"] as Node3D).global_position.is_finite()
+	_check(fs_mix.hull.rcs_mouths_authored and not bad_rec_ok and after_bad_rec_cnt == 0 and after_bad_rec_jets == 0
+		and fs_mix.recoil_rcs_fallback_count == 0 and ok_rec_ok and rec_valid_finite and rec_after_step_ok,
+		"45 deg yaw world-overflow skips overflowing recoil RCS and retires overflowing _step_recoil_jets entry while keeping valid recoil jets finite")
+	fx.remove_ship("v17_yaw45_mix_fx")
+	sv_mix.clear_rcs_puffs()
+	sv_mix.free()
 
 
 func _run() -> void:

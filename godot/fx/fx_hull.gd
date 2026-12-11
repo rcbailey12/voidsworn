@@ -2585,7 +2585,7 @@ func _read_points(root: Node3D) -> void:
 									if is_finite(mv_x) and is_finite(mv_y) and is_finite(mv_z) and absf(mv_x) <= 1e30 and absf(mv_y) <= 1e30 and absf(mv_z) <= 1e30:
 										var local_m := Vector3(mv_x, mv_y, mv_z)
 										var xform_m: Vector3 = xf * local_m
-										if local_m.is_finite() and xform_m.is_finite():
+										if local_m.is_finite() and xform_m.is_finite() and absf(xform_m.x) <= 1e30 and absf(xform_m.y) <= 1e30 and absf(xform_m.z) <= 1e30:
 											parsed_mouths.append(xform_m)
 										else:
 											mouths_valid = false
@@ -2599,7 +2599,7 @@ func _read_points(root: Node3D) -> void:
 							elif raw_m is Vector3:
 								var mv3 := raw_m as Vector3
 								var xform_m3: Vector3 = xf * mv3
-								if mv3.is_finite() and xform_m3.is_finite():
+								if mv3.is_finite() and xform_m3.is_finite() and absf(xform_m3.x) <= 1e30 and absf(xform_m3.y) <= 1e30 and absf(xform_m3.z) <= 1e30:
 									parsed_mouths.append(xform_m3)
 								else:
 									mouths_valid = false

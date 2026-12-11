@@ -2185,7 +2185,7 @@ func _rcs(fx) -> void:
 		match faction:
 			"voidsworn":
 				# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's compact twin-bore RCS_JET emitter.
-				if _emit_sunward_recoil_rcs(fx, h, gd, wp, axis, 0.85 if braking else 0.55):
+				if _emit_sunward_recoil_rcs(fx, h, gd, wp, axis, 0.85 if braking else 0.55) and wp.is_finite():
 					fx.record_spawn(self, wp)
 			"ithar":
 				# R412: keep the pale-gold correction glints until Ryan picks a new jet colour.
@@ -2203,24 +2203,41 @@ func _rcs(fx) -> void:
 
 func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
 	var local_p: Vector3 = hit["p"] as Vector3
+	if not local_p.is_finite():
+		return false
 	var allow_fallback: bool = not bool(hull.rcs_mouths_authored)
 	var emit_local_d: Vector3 = SHIP_VIEW.sunward_rcs_emit_dir(hit, local_d, allow_fallback)
 	if emit_local_d == Vector3.ZERO:
 		return false
-	var emit_world_d: Vector3 = dir_world(emit_local_d) if (is_instance_valid(root) and root.is_inside_tree()) else world_d
+	var in_tree: bool = is_instance_valid(root) and root.is_inside_tree()
+	var ship_xf: Transform3D = xf() if in_tree else Transform3D.IDENTITY
+	if in_tree and not ship_xf.is_finite():
+		return false
+	var emit_world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * emit_local_d) if in_tree else SHIP_VIEW.finite_unit_dir(world_d)
+	if emit_world_d == Vector3.ZERO:
+		return false
 	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec("voidsworn", hull.L, strength, true, 0.0, 0.0, false, 1.0)
 	var bore_origins: Array[Vector3] = SHIP_VIEW.sunward_rcs_bore_origins(hit, emit_local_d, hull.L, allow_fallback)
 	if bore_origins.is_empty():
 		return false
 	var bore_offsets: Array[Vector3] = []
+	var bore_worlds: Array[Vector3] = []
 	for origin in bore_origins:
-		bore_offsets.append(origin - local_p)
+		if not origin.is_finite():
+			return false
+		var off: Vector3 = origin - local_p
+		var bw: Vector3 = (ship_xf * origin) if in_tree else world_p
+		if not off.is_finite() or not bw.is_finite():
+			return false
+		bore_offsets.append(off)
+		bore_worlds.append(bw)
 	var seed_val: float = fx.rng.randf()
 	recoil_rcs_count += 1
 	if not hit.has("mouths"):
 		recoil_rcs_fallback_count += 1
 	last_recoil_rcs = {
 		"p": local_p, "d": emit_local_d, "mouth_dir": hit.get("mouth_dir", Vector3.ZERO),
+		"world_d": emit_world_d, "bore_worlds": bore_worlds,
 		"len": float(spec["len"]), "w_root": float(spec["w_root"]),
 		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
 		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
@@ -2231,7 +2248,7 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 		return true
 	for bi in bore_origins.size():
 		var bore_local: Vector3 = bore_origins[bi]
-		var bore_world: Vector3 = to_world(bore_local) if root.is_inside_tree() else world_p
+		var bore_world: Vector3 = bore_worlds[bi]
 		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet("voidsworn", emit_world_d, float(spec["len"]),
 			float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), fposmod(seed_val + float(bi) * 0.37, 1.0))
 		mi.name = "fx_rcs_recoil_%d" % bi
@@ -2245,6 +2262,9 @@ func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Ve
 func _step_recoil_jets(dt: float) -> void:
 	if _recoil_jets.is_empty():
 		return
+	var in_tree: bool = is_instance_valid(root) and root.is_inside_tree()
+	var ship_xf: Transform3D = xf() if in_tree else Transform3D.IDENTITY
+	var xf_ok: bool = (not in_tree) or ship_xf.is_finite()
 	for i in range(_recoil_jets.size() - 1, -1, -1):
 		var entry: Dictionary = _recoil_jets[i]
 		var next_t: float = float(entry["t"]) + dt
@@ -2264,10 +2284,17 @@ func _step_recoil_jets(dt: float) -> void:
 		if mi == null:
 			_recoil_jets.remove_at(i)
 			continue
+		if in_tree:
+			var world_p: Vector3 = (ship_xf * (entry["p"] as Vector3)) if xf_ok else Vector3.INF
+			var world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * (entry["d"] as Vector3)) if xf_ok else Vector3.ZERO
+			if not world_p.is_finite() or world_d == Vector3.ZERO:
+				mi.hide()
+				mi.queue_free()
+				_recoil_jets.remove_at(i)
+				continue
+			mi.global_position = world_p
+			mi.set_instance_shader_parameter("jet_dir", world_d)
 		mi.set_instance_shader_parameter("age_u", clampf(next_t / life, 0.0, 1.0))
-		if root.is_inside_tree():
-			mi.global_position = to_world(entry["p"] as Vector3)
-			mi.set_instance_shader_parameter("jet_dir", dir_world(entry["d"] as Vector3))
 
 
 # Stutter is about the hit outcome. Recoil and fully absorbed impacts can still move the hull.
