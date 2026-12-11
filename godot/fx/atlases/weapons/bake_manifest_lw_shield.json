@@ -69,15 +69,22 @@
       },
       {
         "kind": "lw_shield_break_hex",
-        "frames": 16,
-        "device": [
-          "CPU"
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
         ],
-        "authored": true,
-        "mode": "hex_shards",
-        "count": 9,
+        "sim_solver": "none",
+        "resolution": 512,
+        "frames": 16,
         "tile": 512,
-        "samples": 24
+        "samples": 32,
+        "seed": 356307,
+        "authored": true,
+        "upgraded_from": "combat/shield_break_shatter",
+        "source_run": "out_20261210_172053_5134",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
       },
       {
         "kind": "lw_shield_break_ring",
@@ -99,9 +106,12 @@
     "frames": 16,
     "grid": 4,
     "tile": 512,
+    "atlas_size": 2048,
     "flow_range_uv": 0.125,
-    "max_alpha": 240,
-    "nonempty_frames": 16
+    "max_alpha": 255,
+    "nonempty_frames": 16,
+    "upgraded_from": "combat/shield_break_shatter",
+    "source_run": "out_20261210_172053_5134"
   },
   "lw_shield_break_ring": {
     "frames": 16,

@@ -21,6 +21,7 @@ extends RefCounted
 const FXW := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const BOOK := preload("res://fx/layers/book.gd")
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 
 const FLAK := ["flak", "pflak", "gflak", "gsentry", "mflak", "spores", "guns"]
 # per look: ripple strength, spread (world, times k), life; the arc piece, its reach (share of the spread), its life,
@@ -72,6 +73,7 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * rung * 0.62
 		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * rung * 0.76
 	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking, _hit_of(tg))
+	COMBAT_VFX.shield_ripple(fx, p, n, T, k, spread, life, core, torp, light)
 	FXW._note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	FXW._note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
 	# The failure path uses authored Blender flipbooks (RULEBOOK 6.9a, issue 3323): no code sparks or distortion.
@@ -170,6 +172,7 @@ static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction
 static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 3.0, life := 0.24) -> void:
 	var power := 1.45 * (0.6 if fx.reduce_flashing else 1.0)
 	draw_emissive(fx, "lw_shield_break_ring", p + n * 0.14 * k, n, T, size, life, col, power, Vector3.ZERO, 0.9, 0.0, 5.0)
+	COMBAT_VFX.shield_break(fx, p, n, T, k, col, size, maxf(life, 0.52))
 
 
 # Authored Blender 3D hexagonal tile shatter flipbook for Meridian shield breaks (replaces Pillow lit_flake sprite 16).

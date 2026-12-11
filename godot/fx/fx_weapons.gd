@@ -36,6 +36,7 @@ const THORN := preload("res://fx/fx_acid_thorn.gd")   # issue 1877: Acid Thorns,
 const SPECIAL := preload("res://fx/fx_special.gd")
 const HT := preload("res://render/hull_table.gd")   # issue 2499: attack-run and launch craft draw at the one craft length
 const FLIPS := preload("res://fx/fx_flipbook_batch.gd")   # issue 3063: background weapon gas flipbooks, one draw per kind
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")   # issue 3563/3569: Stage 2 RTX 5080 combat VFX flipbooks
 
 const LOOK_BY_ID := {
 	"battery": "macro", "hbattery": "macro", "autocannon": "auto", "turret": "las", "laser": "plasma_cannon", "turbo": "plasma",
@@ -1317,6 +1318,8 @@ static func _muzzle_blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k:
 		_vent(fx, p + dir * k, dir, t + 0.025, 3.6 * k, 0.35, col, 0.8, dir * 4.0 * k, 0.55, 1.0, w, src)
 	else:
 		_weapon_gas(fx, p + dir * 0.4 * k, dir, t + 0.02, 1.9 * k * WEAPON_GAS_SCALE, "muzzle", 0.30, col, 1.5, dir * 4.0 * k, 0.8, 1.0, 0.0, src)
+		if not (_spark_faction(src) in ["ithar", "deathless", "chorus"]):
+			COMBAT_VFX.heavy_muzzle(fx, p, dir, t, col, k, w, src)
 	_impact_sparks(fx, p, dir, t, k, _spark_faction(src), 4, 9.0, fx.SparkRole.WEAPON)
 
 
@@ -1601,6 +1604,9 @@ static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 		return
 	_burst(fx, nozzle, -d, float(p["t0"]), 1.1 * k, "flash", 0.10, fac_engine, 2.4, 8.0)
 	_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.4 * k, "cool", 0.45, Color(0.4, 0.4, 0.42), 0.5, 0.0, -d * 3.0 * k, 0.35)
+	var lk_ig := String(p["lk"])
+	if lk_ig in ["torp", "rockets"]:
+		COMBAT_VFX.trail_exhaust(fx, nozzle, -d, float(p["t0"]) + 0.01, k, fac_engine, lk_ig, true)
 
 
 static func _ordnance_layers(node, enabled: bool, baked_wake := false) -> void:
@@ -2126,6 +2132,8 @@ static func update(fx, dt: float) -> void:
 		var attached_wake: bool = is_instance_valid(p["mesh"]) and p["mesh"].has_meta("baked_star_tail")
 		if (not p.has("trail") or p["lk"] == "rockets") and not attached_wake:
 			_projectile_exhaust(fx, p, d)
+		elif p["lk"] == "torp" and not attached_wake and not p.has("baked_wake"):
+			_combat_torp_exhaust(fx, p, d)
 	fx.dstate["proj"] = keep
 	_kit_trails_update(fx)
 # Sample the actual curved path at fixed intervals. Cap catch-up after a hitch,
@@ -2173,6 +2181,10 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			# Premultiplied smoke, not light or flame. Stretch along the real nozzle path.
 			fx.spr(tail, tt, ROCKET_SMOKE_LIFE, smoke, 0.62, k * 1.6, k * 4.0, SH.ROCKET_SMOKE,
 				smoke_vel, 0.8, 0.0, 0.0, 13.0)
+			var r_idx := int(p.get("combat_ex_i", 0))
+			p["combat_ex_i"] = r_idx + 1
+			if r_idx % 3 == 0:
+				COMBAT_VFX.trail_exhaust(fx, tail, -d, tt, k, eng, lk, false)
 			continue
 		var size: float = k
 		var tail: Vector3 = at - d * size * 1.2 * fx.unit
@@ -2186,6 +2198,11 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			drift -= axis * maxf(drift.dot(axis), 0.0)
 		_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
 			eng, 0.5, 0.0, drift, 0.12)
+		if lk == "torp":
+			var t_idx := int(p.get("combat_ex_i", 0))
+			p["combat_ex_i"] = t_idx + 1
+			if t_idx % 2 == 0:
+				COMBAT_VFX.trail_exhaust(fx, puff, -d, tt, size, eng, lk, false)
 		if fx.quality == "max":
 			for j in 3:
 				var f := float(j) / 3.0
@@ -2193,6 +2210,21 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 	if wake_layer != null:
 		fx.rng.state = rng_state
 	return count
+
+
+static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
+	var step_s := 0.22 if fx.quality == "low" else 0.14
+	var last_t: float = float(p.get("combat_last", float(p["t0"]) - step_s))
+	if fx.now - last_t < step_s:
+		return
+	p["combat_last"] = fx.now
+	var k: float = float(p["k"])
+	var at: Vector3 = p.get("pos", p["a"])
+	var tail: Vector3 = at - dir * (1.25 * k * fx.unit)
+	if p.has("axis"):
+		var axis: Vector3 = p["axis"]
+		tail -= axis * maxf((tail - (p["c"] as Vector3)).dot(axis) + 1.8 * k * fx.unit, 0.0)
+	COMBAT_VFX.trail_exhaust(fx, tail, -dir, fx.now, k, p["eng"], "torp", false)
 
 
 # Issue 1379 r4: a kit-built torpedo or rocket leaves the ships' own engine trail (fx_ship _update_trails, SH.TRAIL): a
@@ -3753,7 +3785,10 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if fam == "flak":
 		heavy *= 0.5
 	if response.debris != "drop":
+		COMBAT_VFX.kinetic_impact(fx, Tg, p, n, skip, T, k, heavy, fam, tint, surface)
 		_throw_sparks(fx, p if surface else p + n * 0.15 * k, n, skip, T, k, _spark_faction(Tg), int(round(17.0 * heavy)), 32.0, 0.45, fam)
+	if w >= 3 and fam != "flak":
+		COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.04, k * 0.65, response, surface)
 	if fam != "flak" or not response.fire_body:
 		_throw_debris(fx, p, n, skip, T, k, int(round(4.0 * heavy)), 11.0, 0.16, 0.7, fam, faction, lk == "macro", Tg, frame)
 	_impact_gas(fx, p if surface else p + n * 0.3 * k, n, T, k, Color(0.40, 0.38, 0.36), 1 if heavy < 0.9 else 2,
@@ -3775,6 +3810,8 @@ static func _energy_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, co
 	var contact := _impact_color(response, Tg, col)
 	_staged_hit(fx, Tg, p, T, false, float(tg.get("gk", 1.0)), n, px, col, true,
 		0.0, 0.0, false, false, Callable(), tg if tg.has("surface_frame") else {})
+	if response.debris != "drop":
+		COMBAT_VFX.energy_impact(fx, Tg, p, n, T, k, w, contact, lk, tg.has("surface_frame"))
 	_note(fx, "flash", "energy", Vector3.ZERO, n, 0.08, px)
 	# R303: the hot contact and skating drops carry the splash, without a visible disc in space.
 	# drops that skate along the plate (tangent to it, a little off it), slowing as they cool
@@ -3894,6 +3931,7 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 		rpx = float(LADDER_PX["torp_ripple"]) * gt * (0.65 if lk == "rockets" else 1.0)
 	# The crackle uses the ladder width as its pixel floor for both drawing and booking.
 	var booked := _shield_crackle(fx, p, n, T, k, core, spx, 3 if light else (8 if torp else 5), torp, hero_torp)
+	COMBAT_VFX.shield_ripple(fx, p, n, T, k, spread, life, core, torp, light)
 	_note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	# R303: hits[] draws the travelling ripple on the shield, without a flat disc.
 	_note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
@@ -4000,12 +4038,15 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 		elif not tg.has("surface_frame"):
 			site = {"p": p + run * reach * (u - 0.35), "n": n}
 		last = site
+		var energy_beat := j == 0 or (steps >= 4 and j == steps / 2)
 		fx.later(at, func l_beam_plate() -> void:
 			_refresh_surface_contact(Tg, site)
 			var pj: Vector3 = site["p"]
 			var nj: Vector3 = site["n"]
 			var pose: Transform3D = site.get("surface_frame", frame)
 			var tangent := (pose.basis * local_run).normalized()
+			if energy_beat and response.debris != "drop":
+				COMBAT_VFX.energy_impact(fx, Tg, pj, nj, at, k, w, contact, lk, site.has("surface_frame"))
 			if j % 2 == 0:
 				if null_lance and not response.get("hot_plate", false):
 					# A clean, budgeted flare. Do not borrow the struck material's green or warm tint.
@@ -4165,6 +4206,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 	_impact_flash(fx, Tg, p, n, T, k, 4.5 * k, 0.14, tint, px * BURST_PX_K, response, 0.35 * k, 4.5, tg)
 	_note(fx, "flash", "shell", Vector3.ZERO, n, 0.14, px)
 	if response.debris != "drop":
+		COMBAT_VFX.kinetic_impact(fx, Tg, p, n, n, T, k, 1.15 if w >= 3 else 0.9, "shell", tint, tg.has("surface_frame"))
 		_throw_sparks(fx, p, n, n, T, k, _spark_faction(Tg), 12, 20.0, 0.6, "shell")
 	if _surface_hull_present(Tg):
 		if not response.fire_body:
@@ -4414,6 +4456,7 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	_throw_debris(fx, p, n, n, T, k, int(round(9.0 * m)), 18.0, 0.28, 0.9, "torp",
 		Tg.faction if Tg != null else "metal", false, Tg, frame)
 	if not star:
+		COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.04, k * m, response, surface)
 		_impact_embers(fx, p if surface else p + n * 0.2 * k, n, T + 0.1, k, int(round(10.0 * m)), "torp", response, Tg)
 	if star and response.debris != "drop":
 		# The little sun breaks into glinting glass and light after the core flash.
@@ -4461,6 +4504,8 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 		_staged_hit(fx, Tg, p, T, false, k, n, 40.0 / BURST_PX_K, glow, true, 0.25, 0.5 * k, true)
 		if response.debris == "drop":
 			_impact_gas(fx, p + n * k, n, T + 0.05, k, Color.BLACK, 2, 2.4, "shell", 0.3, response)
+	if not ordnance:
+		COMBAT_VFX.breach_plume(fx, Tg, p, n, T + 0.03, k * 0.9, response, surface)
 	if not surface:
 		load("res://fx/layers/flash.gd").contact_pop(fx, p + n * 0.75 * k, n, T + 0.04, 0.34, glow,
 			2.1, 2.0 * k, 25.0, Tg, false, n * 2.0 * k)

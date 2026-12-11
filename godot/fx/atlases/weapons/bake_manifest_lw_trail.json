@@ -3,17 +3,23 @@
     "frames": 16,
     "grid": 4,
     "tile": 512,
+    "atlas_size": 2048,
     "flow_range_uv": 0.125,
-    "max_alpha": 188,
-    "nonempty_frames": 14
+    "max_alpha": 255,
+    "nonempty_frames": 16,
+    "upgraded_from": "combat/wpn_trail_exhaust_plume",
+    "source_run": "out_20261210_172053_5134"
   },
   "lw_trail_exhaust_rockets": {
     "frames": 16,
     "grid": 4,
     "tile": 512,
+    "atlas_size": 2048,
     "flow_range_uv": 0.125,
-    "max_alpha": 119,
-    "nonempty_frames": 14
+    "max_alpha": 255,
+    "nonempty_frames": 16,
+    "upgraded_from": "combat/wpn_trail_exhaust_plume",
+    "source_run": "out_20261210_172053_5134"
   },
   "lw_trail_wake_star": {
     "frames": 16,
@@ -67,27 +73,41 @@
     "records": [
       {
         "kind": "lw_trail_exhaust_torp",
-        "frames": 16,
-        "device": [
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
           "NVIDIA GeForce RTX 5080"
         ],
-        "authored": true,
-        "piece": "wake",
-        "loop": false,
+        "sim_solver": "Mantaflow CPU",
+        "resolution": 128,
+        "frames": 16,
         "tile": 512,
-        "samples": 64
+        "samples": 32,
+        "seed": 356304,
+        "authored": true,
+        "upgraded_from": "combat/wpn_trail_exhaust_plume",
+        "source_run": "out_20261210_172053_5134",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
       },
       {
         "kind": "lw_trail_exhaust_rockets",
-        "frames": 16,
-        "device": [
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
           "NVIDIA GeForce RTX 5080"
         ],
-        "authored": true,
-        "piece": "wake",
-        "loop": false,
+        "sim_solver": "Mantaflow CPU",
+        "resolution": 128,
+        "frames": 16,
         "tile": 512,
-        "samples": 64
+        "samples": 32,
+        "seed": 356304,
+        "authored": true,
+        "upgraded_from": "combat/wpn_trail_exhaust_plume",
+        "source_run": "out_20261210_172053_5134",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
       },
       {
         "kind": "lw_trail_wake_star",

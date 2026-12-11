@@ -3,52 +3,66 @@
     "frames": 16,
     "grid": 4,
     "tile": 512,
+    "atlas_size": 2048,
     "flow_range_uv": 0.125,
-    "max_alpha": 241,
-    "nonempty_frames": 16
+    "max_alpha": 255,
+    "nonempty_frames": 16,
+    "upgraded_from": "combat/wpn_muzzle_flash_heavy",
+    "source_run": "out_20261210_130053_19698"
   },
   "impact": {
     "frames": 16,
     "grid": 4,
     "tile": 512,
+    "atlas_size": 2048,
     "flow_range_uv": 0.125,
-    "max_alpha": 228,
-    "nonempty_frames": 16
+    "max_alpha": 255,
+    "nonempty_frames": 16,
+    "upgraded_from": "combat/wpn_impact_kinetic_core",
+    "source_run": "out_20261210_130053_19698"
   },
   "source": {
     "records": [
       {
         "kind": "muzzle",
-        "resolution": 64,
-        "frames": 16,
-        "simulation_frames": 32,
-        "buoyancy": 0,
-        "gravity": [
-          0,
-          0,
-          0
-        ],
-        "device": [
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
           "NVIDIA GeForce RTX 5080"
-        ]
+        ],
+        "sim_solver": "none",
+        "resolution": 512,
+        "frames": 16,
+        "tile": 512,
+        "samples": 32,
+        "seed": 356303,
+        "authored": true,
+        "upgraded_from": "combat/wpn_muzzle_flash_heavy",
+        "source_run": "out_20261210_130053_19698",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
       },
       {
         "kind": "impact",
-        "resolution": 64,
-        "frames": 16,
-        "simulation_frames": 32,
-        "buoyancy": 0,
-        "gravity": [
-          0,
-          0,
-          0
-        ],
-        "device": [
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
           "NVIDIA GeForce RTX 5080"
-        ]
+        ],
+        "sim_solver": "none",
+        "resolution": 512,
+        "frames": 16,
+        "tile": 512,
+        "samples": 32,
+        "seed": 356301,
+        "authored": true,
+        "upgraded_from": "combat/wpn_impact_kinetic_core",
+        "source_run": "out_20261210_130053_19698",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349"
       }
     ],
     "seconds": 53.84376120567322
   },
-  "size_class": 1024
+  "size_class": 2048
 }

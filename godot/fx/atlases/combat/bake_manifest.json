@@ -1,0 +1,660 @@
+{
+  "issue": 3563,
+  "stage": 2,
+  "scope": "full",
+  "mode": "rtx-5080-cycles",
+  "status": "baked",
+  "render_backend": "OPTIX",
+  "render_devices": [
+    "NVIDIA GeForce RTX 5080"
+  ],
+  "source_blender": "4.5.14 LTS",
+  "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+  "source_runs": {
+    "run3_locked": "out_20261210_130053_19698",
+    "run4_approved": "out_20261210_172053_5134"
+  },
+  "approved_by": "Ryan",
+  "approved_date": "2026-12-10",
+  "asset_order": [
+    "wpn_impact_kinetic_core",
+    "wpn_impact_energy_core",
+    "wpn_muzzle_flash_heavy",
+    "shield_impact_ripple",
+    "shield_break_shatter",
+    "wpn_trail_exhaust_plume",
+    "heavy_hit_breach_plume"
+  ],
+  "size_class": 2048,
+  "assets": {
+    "wpn_impact_kinetic_core": {
+      "kind": "wpn_impact_kinetic_core",
+      "asset_id": "wpn_impact_kinetic_core",
+      "code_name": "KINETIC IMPACT CORE",
+      "category": "weapon_impact",
+      "role": "kinetic_hull_impact",
+      "blend_mode": "mix",
+      "frames": 16,
+      "grid": 4,
+      "tile": 512,
+      "atlas_size": 2048,
+      "flow_range_uv": 0.125,
+      "samples": 32,
+      "seed": 356301,
+      "mode": "rtx-5080-cycles",
+      "status": "baked",
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "sim_solver": "none",
+      "mantaflow_resolution": 0,
+      "mantaflow_noise_scale": 0,
+      "view_transform": "AgX",
+      "look": "AgX - Punchy",
+      "denoiser": "OPENIMAGEDENOISE",
+      "normal_source": "lit_derived",
+      "source_run": "out_20261210_130053_19698",
+      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "approved_date": "2026-12-10",
+      "has_normal": true,
+      "channels": [
+        "color",
+        "flow",
+        "thickness",
+        "normal"
+      ],
+      "fill_stats": {
+        "mean_pct": 17.91,
+        "peak_tile_pct": 28.32,
+        "active_tiles": 16,
+        "total_tiles": 16
+      },
+      "files": {
+        "color": {
+          "path": "wpn_impact_kinetic_core/wpn_impact_kinetic_core_color.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2623701,
+          "sha256": "75ed48561824b1eb40cf2d05b8f3e114e0500c26de33e66d0d5b9fbe00312074"
+        },
+        "flow": {
+          "path": "wpn_impact_kinetic_core/wpn_impact_kinetic_core_flow.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1375792,
+          "sha256": "8d5ecae556d86283e119f393fb82df29f9ac9dcc4e62aa0d23e41bc6d240b8c8"
+        },
+        "thickness": {
+          "path": "wpn_impact_kinetic_core/wpn_impact_kinetic_core_thickness.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2490396,
+          "sha256": "4f48e55adc084f69051a91b61f792d3721a40dbc7ed36a67a37069d247ae961f"
+        },
+        "normal": {
+          "path": "wpn_impact_kinetic_core/wpn_impact_kinetic_core_normal.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1913715,
+          "sha256": "1ed0d88c9a92e56f82a3c5b3c17c0a48ac487b60672c60f0a829318789971dcc"
+        }
+      }
+    },
+    "wpn_impact_energy_core": {
+      "kind": "wpn_impact_energy_core",
+      "asset_id": "wpn_impact_energy_core",
+      "code_name": "ENERGY IMPACT CORE",
+      "category": "weapon_impact",
+      "role": "energy_hull_impact",
+      "blend_mode": "add",
+      "frames": 16,
+      "grid": 4,
+      "tile": 512,
+      "atlas_size": 2048,
+      "flow_range_uv": 0.125,
+      "samples": 32,
+      "seed": 356302,
+      "mode": "rtx-5080-cycles",
+      "status": "baked",
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "sim_solver": "none",
+      "mantaflow_resolution": 0,
+      "mantaflow_noise_scale": 0,
+      "view_transform": "AgX",
+      "look": "AgX - Punchy",
+      "denoiser": "OPENIMAGEDENOISE",
+      "normal_source": "none",
+      "source_run": "out_20261210_130053_19698",
+      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "approved_date": "2026-12-10",
+      "has_normal": false,
+      "channels": [
+        "color",
+        "flow",
+        "thickness"
+      ],
+      "fill_stats": {
+        "mean_pct": 16.2,
+        "peak_tile_pct": 26.14,
+        "active_tiles": 14,
+        "total_tiles": 16
+      },
+      "files": {
+        "color": {
+          "path": "wpn_impact_energy_core/wpn_impact_energy_core_color.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 3006992,
+          "sha256": "fa0bb4310ffa2b6d11bc2a8289ca494621469a23dfa6108d847071565161fd4f"
+        },
+        "flow": {
+          "path": "wpn_impact_energy_core/wpn_impact_energy_core_flow.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1405829,
+          "sha256": "281295fe727805629ab46702101d8c5d6e324a0ffd82cba2070d2c5666b8099d"
+        },
+        "thickness": {
+          "path": "wpn_impact_energy_core/wpn_impact_energy_core_thickness.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2746713,
+          "sha256": "e3ecace2b6b468aff977be2964cb43361f458c7ff790453ac7242604fa841997"
+        }
+      }
+    },
+    "wpn_muzzle_flash_heavy": {
+      "kind": "wpn_muzzle_flash_heavy",
+      "asset_id": "wpn_muzzle_flash_heavy",
+      "code_name": "HEAVY MUZZLE FLASH",
+      "category": "weapon_muzzle",
+      "role": "heavy_muzzle_flash",
+      "blend_mode": "mix",
+      "frames": 16,
+      "grid": 4,
+      "tile": 512,
+      "atlas_size": 2048,
+      "flow_range_uv": 0.125,
+      "samples": 32,
+      "seed": 356303,
+      "mode": "rtx-5080-cycles",
+      "status": "baked",
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "sim_solver": "none",
+      "mantaflow_resolution": 0,
+      "mantaflow_noise_scale": 0,
+      "view_transform": "AgX",
+      "look": "AgX - Punchy",
+      "denoiser": "OPENIMAGEDENOISE",
+      "normal_source": "none",
+      "source_run": "out_20261210_130053_19698",
+      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "approved_date": "2026-12-10",
+      "has_normal": false,
+      "channels": [
+        "color",
+        "flow",
+        "thickness"
+      ],
+      "fill_stats": {
+        "mean_pct": 17.87,
+        "peak_tile_pct": 21.73,
+        "active_tiles": 16,
+        "total_tiles": 16
+      },
+      "files": {
+        "color": {
+          "path": "wpn_muzzle_flash_heavy/wpn_muzzle_flash_heavy_color.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2307458,
+          "sha256": "bf67eef2e38fb8150f1db1bdab0dd678a26762378bae5bf707eadd4585569cfd"
+        },
+        "flow": {
+          "path": "wpn_muzzle_flash_heavy/wpn_muzzle_flash_heavy_flow.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1483331,
+          "sha256": "26b8e7e21792c446bb990b3e8f6592d98afaad4f35d48fccc5d0d7e8f58e0862"
+        },
+        "thickness": {
+          "path": "wpn_muzzle_flash_heavy/wpn_muzzle_flash_heavy_thickness.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2036755,
+          "sha256": "bf8d40bf0bf7bdd2b77ec93e0047c2e6e66c580fa00d0a1f8090043792a9583d"
+        }
+      }
+    },
+    "shield_impact_ripple": {
+      "kind": "shield_impact_ripple",
+      "asset_id": "shield_impact_ripple",
+      "code_name": "SHIELD IMPACT RIPPLE",
+      "category": "shield_impact",
+      "role": "shield_impact_ripple",
+      "blend_mode": "add",
+      "frames": 16,
+      "grid": 4,
+      "tile": 512,
+      "atlas_size": 2048,
+      "flow_range_uv": 0.125,
+      "samples": 32,
+      "seed": 356306,
+      "mode": "rtx-5080-cycles",
+      "status": "baked",
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "sim_solver": "none",
+      "mantaflow_resolution": 0,
+      "mantaflow_noise_scale": 0,
+      "view_transform": "AgX",
+      "look": "AgX - Punchy",
+      "denoiser": "OPENIMAGEDENOISE",
+      "normal_source": "lit_derived",
+      "source_run": "out_20261210_130053_19698",
+      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "approved_date": "2026-12-10",
+      "has_normal": true,
+      "channels": [
+        "color",
+        "flow",
+        "thickness",
+        "normal"
+      ],
+      "fill_stats": {
+        "mean_pct": 15.72,
+        "peak_tile_pct": 26,
+        "active_tiles": 16,
+        "total_tiles": 16
+      },
+      "files": {
+        "color": {
+          "path": "shield_impact_ripple/shield_impact_ripple_color.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 4441979,
+          "sha256": "ab137d821955557815b3c4901dfe35b38297a7d807c5f835654841c58e10a8e7"
+        },
+        "flow": {
+          "path": "shield_impact_ripple/shield_impact_ripple_flow.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1936177,
+          "sha256": "072b6abec1537e7c13cb9eaa17384d6869bf24dbffec25959eee7639437102ef"
+        },
+        "thickness": {
+          "path": "shield_impact_ripple/shield_impact_ripple_thickness.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 3523511,
+          "sha256": "e0f22f09d496f2c72cc64947798c82f94de36a9e379fbc55f48bd510ccc2148e"
+        },
+        "normal": {
+          "path": "shield_impact_ripple/shield_impact_ripple_normal.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2770670,
+          "sha256": "2dbcffb16eb4d1a77aba16aa46c8060afbeb5dabf63bcca56081d9e48f832db6"
+        }
+      }
+    },
+    "shield_break_shatter": {
+      "kind": "shield_break_shatter",
+      "asset_id": "shield_break_shatter",
+      "code_name": "SHIELD BREAK SHATTER",
+      "category": "shield_break",
+      "role": "shield_break_shatter",
+      "blend_mode": "add",
+      "frames": 16,
+      "grid": 4,
+      "tile": 512,
+      "atlas_size": 2048,
+      "flow_range_uv": 0.125,
+      "samples": 32,
+      "seed": 356307,
+      "mode": "rtx-5080-cycles",
+      "status": "baked",
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "sim_solver": "none",
+      "mantaflow_resolution": 0,
+      "mantaflow_noise_scale": 0,
+      "view_transform": "AgX",
+      "look": "AgX - Punchy",
+      "denoiser": "OPENIMAGEDENOISE",
+      "normal_source": "authored_cycles_normal",
+      "source_run": "out_20261210_172053_5134",
+      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "approved_date": "2026-12-10",
+      "has_normal": true,
+      "channels": [
+        "color",
+        "flow",
+        "thickness",
+        "normal"
+      ],
+      "fill_stats": {
+        "mean_pct": 16.85,
+        "peak_tile_pct": 28.71,
+        "active_tiles": 12,
+        "total_tiles": 16
+      },
+      "files": {
+        "color": {
+          "path": "shield_break_shatter/shield_break_shatter_color.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 3290753,
+          "sha256": "08b3b2a16d2376e6c3af725fb6ae57e7c07befdce55441281d9162565a5af457"
+        },
+        "flow": {
+          "path": "shield_break_shatter/shield_break_shatter_flow.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2115085,
+          "sha256": "161d923eec095488eed198fc26fc5553aa27e38702cdd1d7cf1e80761c1d7cb0"
+        },
+        "thickness": {
+          "path": "shield_break_shatter/shield_break_shatter_thickness.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 3073033,
+          "sha256": "3cbf2bb637740f22b935959e4cdf4f9c599bc89f34fc3f35907f8571bbc07f41"
+        },
+        "normal": {
+          "path": "shield_break_shatter/shield_break_shatter_normal.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1300218,
+          "sha256": "88e80de3c4ca2b1163559421b36459398f8aa3d1cd80671f720b8c8256e5daa4"
+        }
+      }
+    },
+    "wpn_trail_exhaust_plume": {
+      "kind": "wpn_trail_exhaust_plume",
+      "asset_id": "wpn_trail_exhaust_plume",
+      "code_name": "EXHAUST TRAIL PLUME",
+      "category": "weapon_trail",
+      "role": "ordnance_trail_exhaust",
+      "blend_mode": "mix",
+      "frames": 16,
+      "grid": 4,
+      "tile": 512,
+      "atlas_size": 2048,
+      "flow_range_uv": 0.125,
+      "samples": 32,
+      "seed": 356304,
+      "mode": "rtx-5080-cycles",
+      "status": "baked",
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "sim_solver": "Mantaflow CPU",
+      "mantaflow_resolution": 128,
+      "mantaflow_noise_scale": 2,
+      "view_transform": "AgX",
+      "look": "AgX - Punchy",
+      "denoiser": "OPENIMAGEDENOISE",
+      "normal_source": "none",
+      "source_run": "out_20261210_172053_5134",
+      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "approved_date": "2026-12-10",
+      "has_normal": false,
+      "channels": [
+        "color",
+        "flow",
+        "thickness"
+      ],
+      "fill_stats": {
+        "mean_pct": 9,
+        "peak_tile_pct": 19.63,
+        "active_tiles": 13,
+        "total_tiles": 16
+      },
+      "files": {
+        "color": {
+          "path": "wpn_trail_exhaust_plume/wpn_trail_exhaust_plume_color.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1558689,
+          "sha256": "9947da4643338db2414ea7653214811d8d01da3bf557d30f3e6b06ccb9b6edb3"
+        },
+        "flow": {
+          "path": "wpn_trail_exhaust_plume/wpn_trail_exhaust_plume_flow.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1145119,
+          "sha256": "6bfd135255a03c7fad38f276a6dd58fdc757bc4d53799fb3653c3b86637c241e"
+        },
+        "thickness": {
+          "path": "wpn_trail_exhaust_plume/wpn_trail_exhaust_plume_thickness.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1341948,
+          "sha256": "d6840f425a251fbff17fe0698d17c039e6531ca2a7ca3795e548055833249caf"
+        }
+      }
+    },
+    "heavy_hit_breach_plume": {
+      "kind": "heavy_hit_breach_plume",
+      "asset_id": "heavy_hit_breach_plume",
+      "code_name": "HEAVY BREACH PLUME",
+      "category": "heavy_hit",
+      "role": "heavy_hit_breach_plume",
+      "blend_mode": "mix",
+      "frames": 16,
+      "grid": 4,
+      "tile": 512,
+      "atlas_size": 2048,
+      "flow_range_uv": 0.125,
+      "samples": 32,
+      "seed": 356305,
+      "mode": "rtx-5080-cycles",
+      "status": "baked",
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "sim_solver": "Mantaflow CPU",
+      "mantaflow_resolution": 160,
+      "mantaflow_noise_scale": 2,
+      "view_transform": "AgX",
+      "look": "AgX - Punchy",
+      "denoiser": "OPENIMAGEDENOISE",
+      "normal_source": "lit_derived",
+      "source_run": "out_20261210_172053_5134",
+      "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+      "approved_date": "2026-12-10",
+      "has_normal": true,
+      "channels": [
+        "color",
+        "flow",
+        "thickness",
+        "normal"
+      ],
+      "fill_stats": {
+        "mean_pct": 7.85,
+        "peak_tile_pct": 19.42,
+        "active_tiles": 11,
+        "total_tiles": 16
+      },
+      "files": {
+        "color": {
+          "path": "heavy_hit_breach_plume/heavy_hit_breach_plume_color.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1341508,
+          "sha256": "10aaa44b32e899a910f6e463be687c4f1ada67614e4ec9e9e004dc3f378bb3a4"
+        },
+        "flow": {
+          "path": "heavy_hit_breach_plume/heavy_hit_breach_plume_flow.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1107862,
+          "sha256": "60e279a59b12b86dd8ce39d48c3f4500c56b73fe802b30c176ceaf79b90d842b"
+        },
+        "thickness": {
+          "path": "heavy_hit_breach_plume/heavy_hit_breach_plume_thickness.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 1167296,
+          "sha256": "b9db5c5548b4c6577beb63047dbf2711ee4a2ec97c89b7192fbb24d20e95cb7d"
+        },
+        "normal": {
+          "path": "heavy_hit_breach_plume/heavy_hit_breach_plume_normal.png",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 796456,
+          "sha256": "52385cdb494877ac6abf4dd62129566d5d834adf5597411bbd76c8eebbfee6a8"
+        }
+      }
+    }
+  },
+  "source": {
+    "mode": "rtx-5080-cycles",
+    "render_backend": "OPTIX",
+    "render_devices": [
+      "NVIDIA GeForce RTX 5080"
+    ],
+    "records": [
+      {
+        "kind": "wpn_impact_kinetic_core",
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "sim_solver": "none",
+        "resolution": 512,
+        "tile": 512,
+        "samples": 32,
+        "frames": 16,
+        "seed": 356301,
+        "source_run": "out_20261210_130053_19698",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "normal_source": "lit_derived"
+      },
+      {
+        "kind": "wpn_impact_energy_core",
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "sim_solver": "none",
+        "resolution": 512,
+        "tile": 512,
+        "samples": 32,
+        "frames": 16,
+        "seed": 356302,
+        "source_run": "out_20261210_130053_19698",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "normal_source": "none"
+      },
+      {
+        "kind": "wpn_muzzle_flash_heavy",
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "sim_solver": "none",
+        "resolution": 512,
+        "tile": 512,
+        "samples": 32,
+        "frames": 16,
+        "seed": 356303,
+        "source_run": "out_20261210_130053_19698",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "normal_source": "none"
+      },
+      {
+        "kind": "shield_impact_ripple",
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "sim_solver": "none",
+        "resolution": 512,
+        "tile": 512,
+        "samples": 32,
+        "frames": 16,
+        "seed": 356306,
+        "source_run": "out_20261210_130053_19698",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "normal_source": "lit_derived"
+      },
+      {
+        "kind": "shield_break_shatter",
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "sim_solver": "none",
+        "resolution": 512,
+        "tile": 512,
+        "samples": 32,
+        "frames": 16,
+        "seed": 356307,
+        "source_run": "out_20261210_172053_5134",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "normal_source": "authored_cycles_normal"
+      },
+      {
+        "kind": "wpn_trail_exhaust_plume",
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "sim_solver": "Mantaflow CPU",
+        "resolution": 128,
+        "tile": 512,
+        "samples": 32,
+        "frames": 16,
+        "seed": 356304,
+        "source_run": "out_20261210_172053_5134",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "normal_source": "none"
+      },
+      {
+        "kind": "heavy_hit_breach_plume",
+        "mode": "rtx-5080-cycles",
+        "status": "baked",
+        "render_backend": "OPTIX",
+        "render_devices": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "sim_solver": "Mantaflow CPU",
+        "resolution": 160,
+        "tile": 512,
+        "samples": 32,
+        "frames": 16,
+        "seed": 356305,
+        "source_run": "out_20261210_172053_5134",
+        "source_commit": "c08387ab03e2a3bf71dbd036c65e15af039e8349",
+        "normal_source": "lit_derived"
+      }
+    ]
+  }
+}

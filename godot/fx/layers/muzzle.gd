@@ -65,6 +65,7 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 		var op := 0.4 if faction == "voidsworn" else 0.7
 		BOOK.draw(fx, "muzzle", p + dir * 0.5 * k, dir, t + 0.02, 1.5 * k * W.WEAPON_GAS_SCALE, 0.26, col, 1.5,
 			dir * 5.0 * k, op, 1.0, 0.0, src)
+		load("res://fx/fx_combat_vfx.gd").heavy_muzzle(fx, p, dir, t, col, k, w, src)
 	else:
 		fx.record_spawn(src, p, true)
 	if fx.quality == "low":
@@ -237,6 +238,8 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 		var op := 0.35 if faction == "corsair" else 0.2
 		BOOK.draw(fx, "lw_muzzle_backblast_torp", nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.4 * k, 0.45, gas, 0.5,
 			-d * 3.0 * k, op, 1.0)
+		if lk in ["torp", "rockets"]:
+			load("res://fx/fx_combat_vfx.gd").trail_exhaust(fx, nozzle, -d, t0 + 0.01, k, fac_engine, lk, true)
 	if fx.quality == "low":
 		return
 	var c := _calm(fx)
