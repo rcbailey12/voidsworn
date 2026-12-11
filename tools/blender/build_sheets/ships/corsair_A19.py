@@ -421,11 +421,16 @@ def build(K):
         K.engine(fid, (-4.66, y, z), r, 0.6, bell=1.1, rings=3 if r > 0.3 else 2, body_r=r * 1.1, nose='flat', inv='engines', src='picture', note=nm)
     for i, (x, z, side) in enumerate(THR):
         K.thruster('Q%d' % (i + 1), (x, sy(x, side) if x > -3.0 else 1.24 * side, z), (0, side, 0), r=0.17, inv='thrusters', note='bow' if x > 0 else 'stern')
+    # Issue 2916 V3: unobstructed recessed armored running lights (removes parts.py:763's misplaced bar across lens
+    # while keeping parts.py and the A16 fixture 100 percent untouched).
     for i, (x, side, z) in enumerate(LAMPS):
         y = 1.42 if -2.55 < x < 0.6 else max(sy(x - 0.05, side), sy(x + 0.05, side), key=abs)
-        K.lamp('L%d' % i, (x, y + 0.01, z), (0, 1, 0), inv='lamps')
+        K._surface_part('L%d' % i, _identity.recessed_running_lamp(_k.HP, 0.08), (x, y + 0.01, z), (0, 1, 0),
+                        (0, 0, 1), 'lamps', 'running light', 'lamp', 'picture', '', aperture=0.35)
     for i, (x0, x1, top) in enumerate(BRICKS):
-        K.lamp('L%d' % (i + 3), ((x0 + x1) / 2, -abs(sy((x0 + x1) / 2, -1)) - 0.1 - 0.005, -0.22), (0, -1, 0), inv='lamps')
+        K._surface_part('L%d' % (i + 3), _identity.recessed_running_lamp(_k.HP, 0.08),
+                        ((x0 + x1) / 2, -abs(sy((x0 + x1) / 2, -1)) - 0.1 - 0.005, -0.22), (0, -1, 0),
+                        (0, 0, 1), 'lamps', 'running light', 'lamp', 'picture', '', aperture=0.35)
 
     # ---- colour zones ----
     K.colour('soot and weathered plate', 4.85, -4.7, 'whole hull')
@@ -494,6 +499,6 @@ def build(K):
     K.fix('SENSOR: S5 aiming through the small dish D2 at its aft bearings', 'R240 (Ryan, Nov 13: guns right behind or facing dishes and antennae): D2 moved inboard on the stern block (y -0.55 to -0.3), out of the arc of S5')
     K.change('Four attitude thrusters', 'a ship in space needs them to turn')
     K.change('Insides: two decks, the gun crews\' gallery along the starboard casemates, a kennel deck under the bow, the loot hold aft', 'designs.md; R209, R215')
-    K.change('Issue 2916 R2 v2: Ashfall Hullbreakers cohesive zero-clash 3D structural trim pass (shaped chine and gunwale angle-iron framing rails with chamfered bolted end-caps, flanged hull-rib structural bay collars and stepped deck coamings, recessed armored bulkhead inspection hatches, flush bolted forged D-ring tow shackles, and unobstructed recessed battle-lamp hoods using slit_b under brightness cap)',
-             'Ryan requested bringing Ashfall trim up to Sunward #2910 cohesive hard-surface framing quality with zero geometric clashes against #1684 patchwork plates or side fixtures, zero bars blocking lights, and 100 percent gritty industrial salvage character')
+    K.change('Issue 2916 R2 v3: Ashfall Hullbreakers cohesive zero-clash 3D structural trim pass plus unobstructed recessed side running lights (replaces parts.py:763 misplaced front bar on L0 to L6 with bolted recessed protective bezel collars and top brow visors, paired with shaped chine and gunwale angle-iron framing rails, flanged bay ribs, recessed armored bulkhead hatches, flush forged D-ring tow shackles, and unobstructed recessed slit_b work-lamp hoods)',
+             'Ryan requested bringing Ashfall trim up to Sunward #2910 cohesive hard-surface framing quality with zero geometric clashes against #1684 patchwork plates or fixtures, zero bars covering any side running light or brow lamp, and 100 percent gritty industrial salvage character')
     K.open_item('Belly detail between the grabber pairs and the stern block is designed here; the picture shows little of the underside')

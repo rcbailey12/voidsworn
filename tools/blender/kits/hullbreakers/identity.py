@@ -1212,3 +1212,115 @@ def place(K, plan):
     K.fs_report = report
     summary = {k: v for k, v in report.items() if k != 'lamp_lenses'}
     print('[2916] FS-corsair v2', summary, flush=True)
+
+
+# --------------------------------------------------------------------------------------------- V3 unobstructed running lamps
+def _revolve_closed_ring(profile_zr, seg=12):
+    """Watertight closed-manifold annular ring revolved around local +Z. profile_zr: [(z, r), ...] (r > 0)."""
+    m = len(profile_zr)
+    verts = []
+    for z, rad in profile_zr:
+        for i in range(seg):
+            a = math.tau * i / seg
+            verts.append((rad * math.cos(a), rad * math.sin(a), z))
+    faces = []
+    for j in range(m):
+        jn = (j + 1) % m
+        for i in range(seg):
+            inext = (i + 1) % seg
+            a, b = j * seg + i, j * seg + inext
+            c, d = jn * seg + inext, jn * seg + i
+            faces.append((a, b, c, d))
+    return _orient_outward(verts, faces)
+
+
+def _orient_outward(verts, faces):
+    """Guarantee positive signed volume / outward-facing normals for any closed manifold mesh."""
+    bm = bmesh.new()
+    bvs = [bm.verts.new(v) for v in verts]
+    bm.verts.ensure_lookup_table()
+    for f in faces:
+        try:
+            bm.faces.new([bvs[idx] for idx in f])
+        except ValueError:
+            pass
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if bm.calc_volume(signed=True) < 0.0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    out_v = [tuple(v.co) for v in bm.verts]
+    out_f = [tuple(v.index for v in f.verts) for f in bm.faces]
+    bm.free()
+    return out_v, out_f
+
+
+def recessed_running_lamp(HP, r=0.08):
+    """Unobstructed Hullbreakers running light (issue 2916 V3): replaces parts.py's misplaced front bar.
+
+    Local frame matches kit.py _surface_part: +Z outward from hull, +X world up, +/-Y horizontal along flank.
+    Frames the glowing red bulb cleanly inside a bolted recessed protective bezel collar with a curved armored
+    top brow visor strictly arching over +X (never crossing in front of the lens).
+    """
+    p = HP.Part('lamp')
+    seg = 12
+
+    # 1. Beveled dark-iron annular protective bezel collar recessed cleanly AROUND the glowing lens (0 non-manifold)
+    collar_prof = [
+        (-0.036, r * 1.56),    # buried outer base sunk solidly into hull skin
+        (r * 0.24, r * 1.56),  # flange shoulder
+        (r * 0.52, r * 1.44),  # chamfered outer housing wall
+        (r * 0.88, r * 1.38),  # protective bezel outer rim
+        (r * 0.96, r * 1.26),  # front bevel lip around the bulb
+        (r * 0.96, r * 1.18),  # flared inner opening (wide clear of r*0.95 lens!)
+        (r * 0.52, r * 0.98),  # recessed inner socket bevel
+        (-0.036, r * 0.98),    # buried inner base
+    ]
+    p.add('housing', 'mount', 'iron', _revolve_closed_ring(collar_prof, seg=seg))
+
+    # 2. Recessed shadowed dark backing cup seated inside the collar behind the lens
+    recess_rings = [
+        [(r * 0.99 * math.cos(math.tau * i / seg), r * 0.99 * math.sin(math.tau * i / seg), -0.026) for i in range(seg)],
+        [(r * 0.99 * math.cos(math.tau * i / seg), r * 0.99 * math.sin(math.tau * i / seg), r * 0.56) for i in range(seg)],
+    ]
+    p.add('recess', 'mount', 'dark', _orient_outward(*_loft(recess_rings)))
+
+    # 3. Four forged hex mounting bolts around the beveled collar flange corners (+/-45, +/-135 deg)
+    bv, bf = [], []
+    for deg in (45.0, 135.0, 225.0, 315.0):
+        ang = math.radians(deg)
+        bc = Vector((r * 1.46 * math.cos(ang), r * 1.46 * math.sin(ang), r * 0.36))
+        v_, f_ = _hex_bolt(bc, Vector((0.0, 0.0, 1.0)), r * 0.125, r * 0.14, sink=0.022)
+        v_, f_ = _orient_outward(v_, f_)
+        off = len(bv)
+        bv.extend(v_)
+        bf.extend(tuple(idx + off for idx in q) for q in f_)
+    p.add('bolts', 'mount', 'steel', (bv, bf))
+
+    # 4. Curved cantilevered dark-steel armored brow visor arching strictly OVER the top (+X) of the bezel
+    #    Inner radius flares from 1.24*r to 1.36*r so EVERY outward lens ray clears it with generous margin!
+    n_arc = 8
+    arc_half = math.radians(64.0)
+    visor_rings = []
+    for k in range(n_arc + 1):
+        ang = -arc_half + (2.0 * arc_half) * (k / n_arc)
+        ca, sa = math.cos(ang), math.sin(ang)
+        taper = 0.55 + 0.45 * max(0.0, math.cos(ang * 1.15))
+        z_front_in = r * (0.96 + 0.30 * taper)
+        z_front_out = r * (1.00 + 0.34 * taper)
+        ring = [
+            Vector((r * 1.24 * ca, r * 1.24 * sa, r * 0.56)),
+            Vector((r * 1.45 * ca, r * 1.45 * sa, r * 0.56)),
+            Vector((r * 1.48 * ca, r * 1.48 * sa, z_front_out)),
+            Vector((r * 1.34 * ca, r * 1.34 * sa, z_front_in)),
+        ]
+        visor_rings.append(ring)
+    p.add('hood', 'body', 'steel', _orient_outward(*_loft(visor_rings)))
+
+    # 5. Recessed faceted glowing red glass lens seated cleanly inside the protective bezel (100% unobstructed!)
+    lens_rings = [
+        [(r * 0.95 * math.cos(math.tau * i / seg), r * 0.95 * math.sin(math.tau * i / seg), r * 0.54) for i in range(seg)],
+        [(r * 0.95 * math.cos(math.tau * i / seg), r * 0.95 * math.sin(math.tau * i / seg), r * 0.66) for i in range(seg)],
+        [(r * 0.62 * math.cos(math.tau * i / seg), r * 0.62 * math.sin(math.tau * i / seg), r * 0.80) for i in range(seg)],
+        [(r * 0.28 * math.cos(math.tau * i / seg), r * 0.28 * math.sin(math.tau * i / seg), r * 0.87) for i in range(seg)],
+    ]
+    p.add('lens', 'body', 'light', _orient_outward(*_loft(lens_rings)))
+    return p
