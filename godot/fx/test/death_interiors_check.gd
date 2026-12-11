@@ -1217,6 +1217,33 @@ func _sunward_polish_2966() -> void:
 			"negative control catches 3-face duplicated rim-to-hull join (over_join=%d bad_outer_join=%d)" % [
 				int(dup_stats["over_inc_join"]), int(dup_stats["bad_outer_join_winding"])])
 
+	# PR 3604 negative control (Codex sol Run 6): append 1 PART_SKIN triangle onto a clean internal 2-lip edge
+	# of the flat slab (total_faces == 3: 2 lip + 1 skin) and verify _rim_edge_incidence catches over_inc_join >= 1.
+	var sw_inc2_pts: Array = sw_stats["sample_inc2_pts"]
+	_check(sw_inc2_pts.size() == 2, "negative control located an internal 2-lip edge on the flat slab")
+	if sw_inc2_pts.size() == 2:
+		var sw_pt0: BREACH.Part = sw_auth_out["parts"][0]
+		var mix_pt := BREACH.Part.new()
+		mix_pt.pos = sw_pt0.pos.duplicate()
+		mix_pt.nrm = sw_pt0.nrm.duplicate()
+		mix_pt.col = sw_pt0.col.duplicate()
+		var ma: Vector3 = sw_inc2_pts[0]
+		var mb: Vector3 = sw_inc2_pts[1]
+		var mc: Vector3 = (ma + mb) * 0.5 + Vector3(0.0, 0.05, 0.05)
+		mix_pt.pos.append(ma)
+		mix_pt.pos.append(mb)
+		mix_pt.pos.append(mc)
+		mix_pt.nrm.append(Vector3.DOWN)
+		mix_pt.nrm.append(Vector3.DOWN)
+		mix_pt.nrm.append(Vector3.DOWN)
+		var scol := Color(BREACH.PART_SKIN, 0.5, 0.0, 1.0)
+		mix_pt.col.append(scol)
+		mix_pt.col.append(scol)
+		mix_pt.col.append(scol)
+		var mix_stats := _rim_edge_incidence({"parts": [mix_pt], "surfs": sw_auth_out["surfs"]}, 0.00001)
+		_check(int(mix_stats["over_inc_join"]) >= 1,
+			"negative control catches 3-face mixed (2-lip + 1-skin) edge (over_join=%d)" % int(mix_stats["over_inc_join"]))
+
 	# PR 3604 regression (Codex sol Run 5): synthetic degree-6 pinch vertex with 6 directed edges at P=ZERO must
 	# separate every sibling sector into distinct welded (hi, lo) slots with zero n>2 over-incident lip edges.
 	var p6_ent := BREACH.Ent.new()
@@ -1249,6 +1276,51 @@ func _sunward_polish_2966() -> void:
 	print("DEATH_INTERIORS sunward_deg6_pinch lip_tris=%d over_inc=%d inc2=%d bad_signed=%d bad_w=%d degen=%d" % [
 		int(p6_stats["lip_tris"]), int(p6_stats["over_inc"]), int(p6_stats["inc_two"]),
 		int(p6_stats["bad_signed_edge"]), int(p6_stats["bad_winding"]), int(p6_stats["degen"])])
+
+	# PR 3604 regression (Codex sol Run 6): pre-occupy all 24 tangent-plane search slots (rings 1..6 x 4 cardinal
+	# directions at 4*0.00001) around a degree-4 pinch at Vector3.ZERO so separation must walk past ring 6 with
+	# zero over-incident lip edges.
+	var pc_pt := BREACH.Part.new()
+	var pc_edges: Array[Dictionary] = []
+	var pc_zero_mid_x: float = (1.0 / 11.0) * (4.0 * PI - 1.7 * sin(0.3))
+	var pc_dirs: Array[Vector3] = [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
+	for ring_i: int in range(1, 7):
+		var rad: float = float(ring_i) * 4.0 * 0.00001
+		for d_vec: Vector3 in pc_dirs:
+			var ba: Vector3 = d_vec * rad
+			var bb := Vector3(2.0 * pc_zero_mid_x - ba.x, 0.0, ba.z)
+			var bmid := (ba + bb) * 0.5
+			pc_edges.append({
+				"own": 0, "a": ba, "b": bb, "na": Vector3.UP, "nb": Vector3.UP,
+				"kc": bmid + Vector3(0.0, 0.0, 0.1),
+			})
+	for pc_i: int in [-2, -1, 1, 2]:
+		var premote := Vector3((2.0 / 11.0) * (float(pc_i) * PI - 1.7 * sin(0.3)), 0.0, 0.0)
+		var pa: Vector3 = premote if pc_i < 0 else Vector3.ZERO
+		var pb: Vector3 = Vector3.ZERO if pc_i < 0 else premote
+		var pmid := (pa + pb) * 0.5
+		pc_edges.append({
+			"own": 0, "a": pa, "b": pb, "na": Vector3.UP, "nb": Vector3.UP,
+			"kc": pmid + Vector3(0.0, 0.0, 0.1),
+		})
+	BREACH._emit_sunward_rim(pc_edges, [p6_ent], [pc_pt])
+	var pc_stats := _rim_edge_incidence({"parts": [pc_pt], "surfs": []}, 0.00001)
+	_check(int(pc_stats["lip_tris"]) == 28 * 6
+		and int(pc_stats["over_inc"]) == 0
+		and int(pc_stats["over_inc_join"]) == 0
+		and int(pc_stats["inc_two"]) == 146
+		and int(pc_stats["bad_signed_edge"]) == 0
+		and int(pc_stats["bad_winding"]) == 0
+		and int(pc_stats["degen"]) == 0
+		and int(pc_stats["non_finite"]) == 0,
+		"Sunward 24-occupied-slot crowded pinch walks past ring 6 with zero over-incidence (tris=%d over_inc=%d over_join=%d inc2=%d bad_signed=%d bad_w=%d degen=%d)" % [
+			int(pc_stats["lip_tris"]), int(pc_stats["over_inc"]), int(pc_stats["over_inc_join"]),
+			int(pc_stats["inc_two"]), int(pc_stats["bad_signed_edge"]),
+			int(pc_stats["bad_winding"]), int(pc_stats["degen"])])
+	print("DEATH_INTERIORS sunward_crowded_pinch lip_tris=%d over_inc=%d over_join=%d inc2=%d bad_signed=%d bad_w=%d degen=%d" % [
+		int(pc_stats["lip_tris"]), int(pc_stats["over_inc"]), int(pc_stats["over_inc_join"]),
+		int(pc_stats["inc_two"]), int(pc_stats["bad_signed_edge"]),
+		int(pc_stats["bad_winding"]), int(pc_stats["degen"])])
 
 	var crease_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 1.8), Vector3(0.0, 0.8, 0.6).normalized(), 0.55, 7.0, "voidsworn")
 	var crease_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
@@ -1551,6 +1623,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 	var bad_outer_join_winding := 0
 	var bad_inner_join_winding := 0
 	var skin_bad_internal := 0
+	var sample_inc2_pts: Array = []
 	for ek in skin_keys:
 		var sf: int = int(skin_fwd.get(ek, 0))
 		var sr: int = int(skin_rev.get(ek, 0))
@@ -1563,10 +1636,26 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 		var lf: int = int(lip_fwd.get(ek, 0))
 		var lr: int = int(lip_rev.get(ek, 0))
 		var n: int = lf + lr
+		var of: int = int(outer_fwd.get(ek, 0))
+		var orv: int = int(outer_rev.get(ek, 0))
+		var sf: int = int(skin_fwd.get(ek, 0))
+		var srv: int = int(skin_rev.get(ek, 0))
+		if of + orv == 0 and not orig_surfs.is_empty():
+			var pts: Array = lip_edge_pts[ek]
+			var oc: Vector2i = _rim_match_outer_counts(pts[0], pts[1], weld, outer_fwd, outer_rev, outer_vpos)
+			of = oc.x
+			orv = oc.y
+		var o_tot: int = of + orv
+		var s_tot: int = sf + srv
+		var total_faces: int = n + o_tot + s_tot
 		if n > 2:
 			over_inc += 1
-		elif n == 2:
+		if total_faces > 2:
+			over_inc_join += 1
+		if n == 2:
 			inc_two += 1
+			if sample_inc2_pts.is_empty():
+				sample_inc2_pts = lip_edge_pts[ek]
 			if lf != 1 or lr != 1:
 				bad_signed_edge += 1
 		elif n == 1:
@@ -1576,22 +1665,9 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 			var touches_bevel: bool = bevel_verts.has(ka) or bevel_verts.has(kb)
 			if touches_bevel:
 				open_bevel += 1
-			var of: int = int(outer_fwd.get(ek, 0))
-			var orv: int = int(outer_rev.get(ek, 0))
-			var sf: int = int(skin_fwd.get(ek, 0))
-			var srv: int = int(skin_rev.get(ek, 0))
-			if of + orv == 0 and sf + srv == 0 and not orig_surfs.is_empty():
-				var pts: Array = lip_edge_pts[ek]
-				var oc: Vector2i = _rim_match_outer_counts(pts[0], pts[1], weld, outer_fwd, outer_rev, outer_vpos)
-				of = oc.x
-				orv = oc.y
-			var o_tot: int = of + orv
-			var s_tot: int = sf + srv
 			if o_tot > 0:
 				open_outer += 1
 				open_outer_keys[ek] = true
-				if o_tot + s_tot > 1:
-					over_inc_join += 1
 				if lf + of != 1 or lr + orv != 1 or s_tot != 0:
 					bad_outer_join_winding += 1
 			else:
@@ -1599,8 +1675,6 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 				inner_deg[kb] = int(inner_deg.get(kb, 0)) + 1
 				if s_tot > 0:
 					open_inner += 1
-					if s_tot > 1:
-						over_inc_join += 1
 					if lf + sf != 1 or lr + srv != 1:
 						bad_inner_join_winding += 1
 				else:
@@ -1639,6 +1713,7 @@ static func _rim_edge_incidence(out: Dictionary, weld: float, orig_surfs: Array 
 		"open_miter_base": open_miter_base,
 		"open_non_skin_inner": open_non_skin_inner,
 		"open_outer_keys": open_outer_keys,
+		"sample_inc2_pts": sample_inc2_pts,
 		"odd_inner_verts": odd_inner_verts,
 		"over_inc": over_inc,
 		"over_inc_join": over_inc_join,

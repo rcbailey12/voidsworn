@@ -1136,7 +1136,6 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 				if used_out[oi] == 0:
 					pair_in.append(-1)
 					pair_out.append(outs[oi])
-		var grp_start_pi: int = sw_cnt.size()
 		for pi_local: int in pair_in.size():
 			var ei_in: int = pair_in[pi_local]
 			var ei_out: int = pair_out[pi_local]
@@ -1191,7 +1190,7 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 				var t1: Vector3 = sep_dir.normalized()
 				var t2: Vector3 = first_na.cross(t1)
 				t2 = t2.normalized() if t2.length_squared() > 1e-12 else t1
-				var max_attempts: int = maxi(16, (pi - grp_start_pi) * 8 + 16)
+				var max_attempts: int = used_bevel_keys.size() * 2 + 32
 				for attempt: int in range(1, max_attempts + 1):
 					var ring: float = float(1 + ((attempt - 1) >> 2)) * (SW_BEVEL_WELD * 4.0)
 					var quad_i: int = (attempt - 1) & 3
