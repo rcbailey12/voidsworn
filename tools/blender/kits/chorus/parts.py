@@ -2082,6 +2082,57 @@ WEAPONS['sporeb'] = dict(
             'the swarm turns onto its prey on a strafing run, as a bomber does.'))
 
 
+SUBPARTS['bow_launcher'] = ['root', 'sphincter', 'bore', 'fold']
+WEAPONS['torp'] = dict(
+    name='Seed pod', rules='Godot b_spitter slot 2, torp F (#1988)',
+    lore='The Chorus grows a single seed in a muscular pocket below the spine gland.',
+    design='Swept chin, puckered annular lip, deep umber throat and radiating folds.')
+
+
+def bow_launcher():
+    """Spitter seed pocket. Local +X leaves the mouth at the origin."""
+    part = Part('launcher')
+    part.type = 'bow_launcher'
+    steps = 64
+
+    def contour(name, mat, profile, lobes, ripple):
+        # Follow the outside forward, roll over the lip, then return down the
+        # inside. Every section is annular, with no face spanning the mouth.
+        verts, faces = [], []
+        for j, (x, radius, lift) in enumerate(profile):
+            for i in range(steps):
+                a = math.tau * i / steps
+                flute = math.cos(lobes * a + 2.7 * x) + 0.32 * math.sin(3 * a)
+                r = radius * (1 + ripple * flute)
+                verts.append((x + ripple * 0.11 * flute, r * math.cos(a), lift + r * math.sin(a)))
+                m, n = j * steps, ((j + 1) % len(profile)) * steps
+                h = (i + 1) % steps
+                faces.append((m + i, m + h, n + h, n + i))
+        part.add(name, 'mount', mat, (verts, faces))
+
+    contour('root', 'flesh', [
+        (-.94, .065, .11), (-.81, .158, .10), (-.65, .217, .057), (-.48, .243, .022),
+        (-.32, .248, 0), (-.175, .225, 0), (-.085, .204, 0), (-.048, .178, 0),
+        (-.059, .15, 0), (-.19, .141, 0), (-.45, .14, 0), (-.56, .08, .012),
+        (-.79, .035, .085)], 9, .038)
+    contour('sphincter', 'tissue', [
+        (-.115, .168, 0), (-.073, .197, 0), (-.031, .19, 0), (-.006, .167, 0),
+        (0, .145, 0), (-.017, .128, 0), (-.057, .121, 0), (-.105, .134, 0)], 9, .065)
+    contour('bore', 'pit', [
+        (-.52, .105, 0), (-.42, .156, 0), (-.072, .159, 0), (-.047, .131, 0),
+        (-.108, .116, 0), (-.20, .124, 0), (-.31, .116, 0), (-.42, .107, 0),
+        (-.49, .067, 0)], 9, .025)
+    part.add('fundus', 'mount', 'pit', blob(.093, .143, .143, centre=(-.525, 0, 0), amp=.026))
+    for i in range(9):
+        a = i * math.tau / 9
+        points = [Vector((x, r * math.cos(a - .3*x), lift + r * math.sin(a - .3*x)))
+                  for x, r, lift in ((-.70, .173, .074), (-.54, .234, .034), (-.36, .25, .01),
+                                     (-.23, .245, 0), (-.15, .226, 0), (-.068, .185, 0))]
+        part.add('fold%d' % i, 'mount', 'flesh2', tube(points, [.009, .023, .032, .030, .024, .009], n=10))
+    part.fit = dict(exits=[dict(pos=P((0, 0, 0)), axis=D((1, 0, 0)), radius=.10)])
+    return part
+
+
 def rocket_rack(rows, cols, cell, depth, variant=0):
     """the Chorus acid sac (data.js sporeb). The sheet kit's K.launcher asks every faction kit for rocket_rack(rows, cols, cell,
     depth); the Chorus answer is no rack but a sealed gill bladder lying along the upper flank: cell is its width across the

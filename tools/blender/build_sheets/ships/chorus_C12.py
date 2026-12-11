@@ -289,6 +289,18 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    if grown:
+        from chorus import identity
+        identity.after_armour(K, _k, .47,
+            # Fore shoulder and short fan between the crown and the stern siphons.
+            stations=((1.78, .29, .98, .52), (1.47, .29, 1.03, .54),
+                      (.55, .34, 1.09, .43), (.20, .37, 1.06, .12),
+                      (-.17, .38, 1.02, -.04), (-.55, .33, 1.04, .32),
+                      (-.89, .28, 1.03, .53)),
+            crowns=((1.59, .32, 1.24, .87), (.56, .33, 1.24, .87),
+                    (.16, .36, 1.22, .87), (-.28, .36, 1.23, .87),
+                    (-.72, .32, 1.22, .86)))
+
     K.change('Issue 3551 (Ryan Dec 10, Option B on frigate): replaced the dorsal knotted tendril mound and 5 draped lashes with a compact armored ventral grappling socket at x=-0.15 and continuous shell-welded carapace-plate-aligned dorsal blades clear of B-1',
              'Ryan, Dec 10 2026: requested the exact same Option B lash fix on the frigate for cohesive fleet silhouette (R550 continuous shell growth).')
     K.change('The C13 round G look on the shared kit: lumpy swellings and folds grown into the skin (body.field), armadillo bands of grown '

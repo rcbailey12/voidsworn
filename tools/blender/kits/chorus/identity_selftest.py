@@ -1,52 +1,110 @@
-"""Selftest for Chorus sculptural 3D organic trim pilot v3 on B21_11 (Issue 2916 R2, R550/R542).
+"""CPU fleet gate for Chorus V3, including the Spitter seed pod (#2916, #1988).
 
-Verifies:
-1. All 10 V3 sculptural organic trim objects build cleanly on chorus_C11 (B21_11) with grp='hull', role='hull',
-   and zero legacy pasted-on spiracle/gill/vent objects remain.
-2. Watertight closed-mesh AND strictly positive signed volume on EVERY connected island of EVERY trim object:
-   non_manifold == 0, boundary_edges == 0, zero_faces == 0, signed_vol > 0.
-3. Zero floating trim: EVERY connected mesh island of EVERY trim object embeds into the sculpted hull via BVHTree.
-4. Zero BVH clashes/overlaps against #2958 moving flank_sac_region AND all exterior fittings (weapons M1/M2/T1,
-   engines E1..E6, RCS Q1/Q2, breach collars), plus clear #3140 RCS pores and bow bioplasma throat firing lanes.
-5. Zero transverse break-seam crosses across 100% of ALL connected islands of ALL trim objects (B-1 and B-2).
-6. Strict zero-metal law (R550): metallic == 0.0 across 100% of Chorus materials and stack zones.
-7. R542 palette law: smoked dark-ochre cartilage (never bleached white) and subtle murky olive-amber flush
-   bio-luminous seam grooves (G/R <= 0.90, B/R <= 0.20, no neon lime).
-8. Clean contract.to_recipe() + plumbing.audit() pass (zero problems, zero machines crossing break lines).
-9. Optional --baseline-hp <json> comparison proving exact origin/main hardpoint, break-line, and bounds parity.
-
-Usage:
-  blender -b --threads 4 --python-exit-code 1 -P tools/blender/kits/chorus/identity_selftest.py [-- --baseline-hp FILE]
+Run blender -b --threads 4 --python-exit-code 1 -P tools/blender/kits/chorus/identity_selftest.py
+The default comparison builds origin/main from an isolated git archive. Use -- --ref SHA
+to reproduce a specific pre-rollout baseline. --baseline-hp FILE reuses the
+unrounded JSON from a prior isolated snapshot. --save-scenes DIR saves the
+tested recipe geometry for CPU proof renders outside the checkout.
 """
 import json
 import math
 import os
+import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import bmesh
 import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-HERE = Path(__file__).resolve().parent
-KITS = HERE.parent
+
+ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+BASE = '--snapshot' in ARGS
+ROOT = Path.cwd() if BASE else Path(__file__).resolve().parents[4]
+KITS = ROOT / 'tools/blender/kits'
 SHEETS = KITS.parent / 'build_sheets'
-R209 = KITS.parent / 'r209'
-RECIPE = KITS.parents[1] / 'recipe'
-for p in (str(KITS), str(KITS / 'shared'), str(SHEETS), str(R209), str(RECIPE)):
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
+RECIPE = ROOT / 'tools/recipe'
+sys.path[:0] = list(map(str, (KITS, KITS / 'shared', SHEETS, SHEETS / 'ships', KITS.parent / 'r209', RECIPE)))
 os.environ['PC_GPU_MODE'] = 'none'
-SHIP_JSON = str(RECIPE / 'ships' / 'chorus_C11.json')
-os.environ['R209_SHIP'] = SHIP_JSON
+import clash
+import contract
+import gamedata
+import variants
+import weapon_match
+from paint3 import node
+import plumbing as PB
+from chorus import stack as S
 
-import paint3  # noqa: E402
-from paint3 import node  # noqa: E402
-import plumbing as PB  # noqa: E402
-import sheet_hull as SH  # noqa: E402
-from chorus import stack as S  # noqa: E402
+FLEET = ('chorus_C13', 'chorus_C12', 'chorus_C14', 'chorus_C10', 'chorus_C11')
+
+
+def build(code):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    path = RECIPE / 'ships' / (code + '.json')
+    os.environ['R209_SHIP'] = str(path)
+    recipe = json.loads(path.read_text(encoding='utf-8'))
+    design = __import__(code)
+    ship = variants.build(design, recipe['game_ship'])
+    bpy.context.view_layer.update()
+    if BASE:
+        import kit
+        for mod in (clash, contract, gamedata, variants, weapon_match, design, kit, kit.HP, S):
+            assert Path(mod.__file__).resolve().is_relative_to(ROOT), mod.__file__
+    return ship, recipe
+
+
+def record(ship, recipe):
+    with tempfile.TemporaryDirectory() as tmp:
+        fit = clash.run(ship, tmp, ship.code, ship.length, verbose=False)
+    print(ship.code, 'fit', fit['counts'], flush=True)
+    # Main already has the extra Godot slot, but the old Spitter sheet predates it.
+    # Only the archived contract needs the pre-1988 slot list.
+    if BASE and ship.code == 'chorus_C13' and not any(f.get('weapon') == 'torp' for f in ship.features):
+        old = gamedata.weapons(recipe['game_ship'])
+        assert old.pop() == ('torp', 'F')
+        with patch.object(gamedata, 'weapons', return_value=old):
+            rec = contract.to_recipe(ship, recipe)
+    else:
+        rec = contract.to_recipe(ship, recipe)
+    sc = bpy.context.scene
+    result = {key: json.loads(sc['r209_' + key]) for key in ('hp', 'points', 'guns', 't_paths', 'l_lines')}
+    result.update(scale=rec['scale'], lines=list(sc['r209_t_lines']),
+                  pivots={o.name: [list(row) for row in o.matrix_world] for o in sc.objects
+                          if o.type == 'EMPTY' and o.get('turret')})
+    result['fit'] = sorted([[c['check'], c['part'], c['other'], sorted(set(c.get('bearings', [])))]
+                            for c in fit['clashes']])
+    return result
+
+
+def baseline(ref):
+    sha = subprocess.check_output(['git', 'rev-parse', ref], cwd=ROOT, text=True).strip()
+    print('Isolated Chorus reference', sha, flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / 'source.tar'
+        out = Path(tmp) / 'anchors.json'
+        subprocess.run(['git', 'archive', '-o', str(archive), sha, 'tools/blender', 'tools/recipe',
+                        'godot/rules/data', 'godot/render/hull_table.gd'], cwd=ROOT, check=True)
+        with tarfile.open(archive) as tf:
+            tf.extractall(tmp, filter='data')
+        env = dict(os.environ)
+        env.pop('PYTHONPATH', None)
+        subprocess.run([bpy.app.binary_path, '-b', '--threads', '4', '--python-exit-code', '1',
+                        '-P', str(Path(__file__).resolve()), '--', '--snapshot', str(out)],
+                       cwd=tmp, env=env, check=True)
+        return json.loads(out.read_text())
+
+
+def snapshot():
+    data = {}
+    for code in FLEET:
+        data[code] = record(*build(code))
+        print('Baseline complete', code, flush=True)
+    Path(ARGS[ARGS.index('--snapshot') + 1]).write_text(json.dumps(data))
+
 
 fails = 0
 
@@ -101,10 +159,11 @@ def _bvh_from_obj(obj):
 
 
 def check_stack_zero_metal_and_r542():
+    code = json.loads(Path(os.environ['R209_SHIP']).read_text(encoding='utf-8'))['game_code']
+    stack = S.for_ship(code) or S
     for z in ('cartilage', 'sinew', 'bio_seam'):
         check(z in S.ZONES, f'chorus.stack: organic trim zone {z!r} registered in ZONES')
-        locked = S.for_ship('B21_11')
-        check(z in locked.ZONES, f'chorus.stack: organic trim zone {z!r} present in B21_11 LOCKED_ZONES')
+        check(z in stack.ZONES, f'{code}: trim zone {z!r} present in active stack')
 
     check('spiracle_bio' not in S.ZONES, 'chorus.stack: legacy spiracle_bio zone removed cleanly')
 
@@ -143,278 +202,218 @@ def check_stack_zero_metal_and_r542():
             return self.edge
 
     non_zero_metal = []
-    for zone in sorted(S.ZONES):
+    for zone in sorted(stack.ZONES):
         m = bpy.data.materials.new(f'_chk_metal_{zone}')
         m.use_nodes = True
         nt = m.node_tree
         nt.nodes.clear()
         c = _DummyCtx(nt)
-        layers = S.surface_layers(c, zone, {})
+        layers = stack.surface_layers(c, zone, {})
         metal = layers[3]
         if not isinstance(metal, (int, float)) or float(metal) != 0.0:
             non_zero_metal.append((zone, metal))
         bpy.data.materials.remove(m)
-    check(not non_zero_metal, f'chorus.stack: metallic == 0.0 across all {len(S.ZONES)} ZONES (violations={non_zero_metal})')
+    check(not non_zero_metal, f'chorus.stack: metallic == 0.0 across all {len(stack.ZONES)} ZONES (violations={non_zero_metal})')
 
 
-def check_b21_11_trim(baseline_hp_path=None):
-    SH.SHIP = SHIP_JSON
-    SH.load_ship()
-    hull_objs, _, parts, _, _, _ = SH.build_geometry()
+def check_hull(code, state, base):
     sc = bpy.context.scene
+    pilot = code == 'chorus_C11'
+    spitter = code == 'chorus_C13'
+    scale = state['scale']
+    weapons = gamedata.weapons(sc['r209_game_ship'])
+    hp = state['hp']
+    old = json.loads(json.dumps(state))
+    # Compare the entire unrounded recipe, including all RCS mouth vectors,
+    # turrets, engine geometry and tear paths. Strip only the two L1 records.
+    if spitter:
+        new = [m for m in hp['muzzles'] if m['socket'] == 'L1']
+        assert len(new) == 1 and new[0]['name'] == 'L1_0', new
+        m = new[0]
+        assert m['slot'] == 2 and weapons[2] == ('torp', 'F')
+        assert m['aim'] == [1, 0, 0] and m['normal'] == [0, 0, 1]
+        assert (Vector(m['tip']) / scale - Vector((4.64, 0, -1.02))).length < 1e-5
+        assert abs(m['radius'] / scale - .10) < 1e-6
+        assert [q for q in hp['muzzles'] if q['slot'] == 2] == [m]
+        # Once main contains the new launcher, compare it like any other anchor.
+        if not any(q['socket'] == 'L1' for q in base['hp']['muzzles']):
+            old['hp']['muzzles'].remove(m)
+            old['guns'].remove(['L1', [1, 0, 0], [0, 0, 1]])
+    fits = old.pop('fit')
+    for key in old:
+        check(old[key] == base[key], f'{code}: exact origin/main {key}')
+    for kind in ('ARC', 'SWEEP'):
+        check([c for c in fits if c[0] == kind] == [c for c in base['fit'] if c[0] == kind],
+              f'{code}: {kind} blocked bearings and contacts unchanged')
+    added = [c for c in fits if c not in base['fit']]
+    check(not added, f'{code}: no new fit findings ({added[:8]})')
+    print('Main fit counts:', {k: sum(c[0] == k for c in base['fit'])
+                               for k in sorted({c[0] for c in base['fit']})}, flush=True)
 
-    expected_trim = (
-        'chorus_trim_dorsal_crests',
-        'chorus_trim_carapace_ribs',
-        'chorus_trim_dorsal_keels',
-        'chorus_trim_flank_pleats',
-        'chorus_trim_pleat_ribs',
-        'chorus_trim_pleat_sutures',
-        'chorus_trim_bio_seams',
-        'chorus_trim_collar_tendons',
-        'chorus_trim_collar_sinews',
-        'chorus_trim_nerve_veins',
-    )
-    forbidden_legacy = (
-        'chorus_trim_spiracle_cowls',
-        'chorus_trim_spiracle_gills',
-        'chorus_trim_spiracle_basins',
-        'chorus_trim_spiracle_bio',
-        'chorus_trim_gill_brow',
-        'chorus_trim_sensory_follicles',
-        'chorus_trim_sensory_cores',
-    )
-    still_present = [nm for nm in forbidden_legacy if bpy.data.objects.get(nm) is not None]
-    check(not still_present, f'B21_11 v3: zero pasted-on gill/vent/follicle objects remain (found={still_present})')
-
-    trim_objs = [bpy.data.objects.get(nm) for nm in expected_trim]
-    missing = [nm for nm, ob in zip(expected_trim, trim_objs) if ob is None]
-    check(not missing, f'B21_11 v3: all {len(expected_trim)} grown organic trim objects built (missing={missing})')
-    trim_objs = [o for o in trim_objs if o is not None]
-    trim_name_set = {o.name for o in trim_objs}
-
-    body = bpy.data.objects['chorus_C11_hull']
-    hull_bvh = _bvh_from_obj(body)
-
-    # Moving flank_sac_region BVH on chorus_C11_hull (length-1 space)
-    mw_b = body.matrix_world
-    me_b = body.data
-    b_verts = [mw_b @ v.co for v in me_b.vertices]
-    b_polys = [tuple(p.vertices) for p in me_b.polygons]
-    sac_attr = me_b.attributes.get('flank_sac_region')
-    sac_ids = [int(sac_attr.data[i].value) for i in range(len(me_b.vertices))] if sac_attr else [0] * len(me_b.vertices)
-    sac_polys = [f for f in b_polys if any(sac_ids[i] > 0 for i in f)]
-    sac_bvh = BVHTree.FromPolygons(b_verts, sac_polys)
-
-    # All non-hull exterior fittings/weapons/engines/RCS/collars BVH (must have ZERO overlap with trim!)
-    fit_objs = [
-        o for o in sc.objects
-        if o.type == 'MESH' and o is not body and o.name not in trim_name_set and o.get('role') != 'interior'
-    ]
-    fit_bvhs = [(o.name, _bvh_from_obj(o)) for o in fit_objs if len(o.data.polygons)]
-
-    # Break-seam bands in length-1 recipe coordinates
-    t_lines = list(sc.get('r209_t_lines', ()))
-    t_paths = json.loads(sc.get('r209_t_paths', 'null')) or [None] * len(t_lines)
-    seam_xs = []
-    for tx, tp in zip(t_lines, t_paths):
-        xs = [float(tx)] + ([float(p[0]) for p in tp] if tp else [])
-        seam_xs.append((min(xs), max(xs)))
-
-    total_non_man = 0
-    total_bd = 0
-    total_zero = 0
-    total_islands = 0
-    neg_vol_islands = []
-    floating_islands = []
-    sac_overlaps = []
-    fit_overlaps = []
-    seam_hits = []
-    trim_tris = 0
-
-    for ob in trim_objs:
-        check(ob.get('role') == 'hull' and ob.get('grp') == 'hull',
-              f'trim {ob.name}: role=hull, grp=hull')
+    expected = {'dorsal_crests', 'dorsal_keels', 'flank_pleats', 'pleat_ribs',
+                'pleat_sutures', 'bio_seams', 'collar_sinews'}
+    if pilot:
+        expected.update(('carapace_ribs', 'collar_tendons', 'nerve_veins'))
+    trim = [o for o in sc.objects if o.name.startswith('chorus_trim_') or o.get('chorus_trim')]
+    actual = {o.name.removeprefix('chorus_trim_') for o in trim}
+    check(actual == expected, f'{code}: only V3 organic trim objects, difference={actual ^ expected}')
+    launcher = [o for o in sc.objects if spitter and o.type == 'MESH' and o.get('grp') == 'L1']
+    if spitter:
+        assert launcher and all(o.get('machine') and o.get('part_kind') == 'launcher' for o in launcher)
+        assert {o.name for o in launcher} == {'L1_mount_' + mat for mat in ('flesh', 'flesh2', 'pit', 'tissue')}
+    body = bpy.data.objects[code + '_hull']
+    meshes = [o for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior']
+    hull_objs = [o for o in meshes if o.get('role') == 'hull']
+    parts = [o for o in meshes if o.get('role') != 'hull']
+    fittings = [(o.name, _bvh_from_obj(o)) for o in meshes
+                if o != body and o not in trim + launcher and len(o.data.polygons)]
+    hull = _bvh_from_obj(body)
+    attr = body.data.attributes.get('flank_sac_region')
+    sacs = None
+    if attr:
+        sac_faces = [tuple(f.vertices) for f in body.data.polygons
+                     if any(attr.data[i].value > 0 for i in f.vertices)]
+        if sac_faces:
+            sacs = BVHTree.FromPolygons([body.matrix_world @ v.co for v in body.data.vertices], sac_faces)
+    assert not pilot or sacs
+    t_lines = state['lines']
+    bands = []
+    for x, path in zip(t_lines, state['t_paths']):
+        xs = [x] + [p[0] for p in path or []]
+        bands.append((min(xs), max(xs)))
+    islands = []
+    hits, bad, crossed, centers = [], [], [], []
+    tris = 0
+    for ob in trim + launcher:
+        assert ob in launcher or (ob.get('grp') == 'hull' and ob.get('role') == 'hull')
         bm = bmesh.new()
         bm.from_mesh(ob.data)
-        nm_edges = sum(1 for e in bm.edges if not e.is_manifold)
-        bd_edges = sum(1 for e in bm.edges if e.is_boundary)
-        z_faces = sum(1 for f in bm.faces if f.calc_area() <= 1e-11)
+        assert all(e.is_manifold and e.is_contiguous for e in bm.edges), ob.name
+        assert all(f.calc_area() > 1e-11 for f in bm.faces), ob.name
         bm.free()
-        total_non_man += nm_edges
-        total_bd += bd_edges
-        total_zero += z_faces
-        check(nm_edges == 0 and bd_edges == 0 and z_faces == 0,
-              f'trim {ob.name}: watertight closed mesh (non_manifold={nm_edges}, boundary={bd_edges}, zero_faces={z_faces})')
+        verts = [ob.matrix_world @ v.co for v in ob.data.vertices]
+        faces = [tuple(f.vertices) for f in ob.data.polygons]
+        tris += len(ob.data.loop_triangles)
+        for i, fs in enumerate(_mesh_islands(verts, faces)):
+            tag = (ob.name, i)
+            used = sorted({v for f in fs for v in f})
+            remap = {v: j for j, v in enumerate(used)}
+            pts = [verts[v] for v in used]
+            tree = BVHTree.FromPolygons(pts, [tuple(remap[v] for v in f) for f in fs])
+            islands.append((tag, tree, ob in launcher))
+            if _island_signed_volume(verts, fs) <= 1e-12:
+                bad.append(tag)
+            if ob.name.endswith('flank_pleats'):
+                centers.append(sum(pts, Vector()) / len(pts) / scale)
+            lo, hi = min(p.x for p in pts), max(p.x for p in pts)
+            if any(hi > a and lo < b for a, b in bands):
+                crossed.append(tag)
+            if sacs and tree.overlap(sacs):
+                hits.append((tag, 'moving sac'))
+            for name, bvh in fittings:
+                if tree.overlap(bvh):
+                    hits.append((tag, name))
+    # A lip may sit on a pleat. Require a continuous contact chain back
+    # to the skin, so two floating pieces cannot vouch for each other.
+    attached = [tree for _, tree, _ in islands if tree.overlap(hull)]
+    loose = [(tag, tree) for tag, tree, _ in islands if tree not in attached]
+    while loose:
+        remain = []
+        for tag, tree in loose:
+            if any(tree.overlap(root) for root in attached):
+                attached.append(tree)
+            else:
+                remain.append((tag, tree))
+        if len(remain) == len(loose):
+            break
+        loose = remain
+    trim_trees = [tree for _, tree, is_launch in islands if not is_launch]
+    for tag, tree, is_launch in islands:
+        if is_launch and any(tree.overlap(t) for t in trim_trees):
+            hits.append((tag, 'trim'))
+    check(not bad, f'{code}: positive signed volume on {len(islands)} islands, bad={bad[:10]}')
+    check(not loose, f'{code}: embedded roots, loose={[tag for tag, _ in loose]}')
+    check(not hits, f'{code}: zero new BVH overlaps, hits={hits[:24]}')
+    check(not crossed, f'{code}: clear of every tear, hits={crossed}')
+    port = sorted([p for p in centers if p.y > 0], key=lambda p: -p.x)
+    star = sorted([p for p in centers if p.y < 0], key=lambda p: -p.x)
+    check(len(port) == len(star) == PAIRS[code], f'{code}: {len(port)} paired pleats')
+    check(all(abs(p.x - q.x) < .04 for p, q in zip(port, star)), f'{code}: matched flank stations')
+    if pilot:
+        assert all(abs(math.atan2(p.z, p.y) - math.atan2(q.z, -q.y)) < .05 for p, q in zip(port, star))
+    assert max((o.matrix_world @ v.co).x for o in trim for v in o.data.vertices) <= max(
+        (body.matrix_world @ v.co).x for v in body.data.vertices) + 1e-6
 
-        mw = ob.matrix_world
-        verts = [mw @ v.co for v in ob.data.vertices]
-        faces = [tuple(p.vertices) for p in ob.data.polygons]
-        ob.data.calc_loop_triangles()
-        trim_tris += len(ob.data.loop_triangles)
-
-        for idx_isl, isl_faces in enumerate(_mesh_islands(verts, faces)):
-            total_islands += 1
-            vol = _island_signed_volume(verts, isl_faces)
-            if vol <= 1e-12:
-                neg_vol_islands.append((ob.name, idx_isl, round(vol, 10)))
-
-            used = sorted({v for f in isl_faces for v in f})
-            remap = {v: i for i, v in enumerate(used)}
-            iv = [verts[v] for v in used]
-            if_ = [tuple(remap[v] for v in f) for f in isl_faces]
-            ibvh = BVHTree.FromPolygons(iv, if_)
-
-            if not ibvh.overlap(hull_bvh):
-                sib_hit = any(
-                    o2 is not ob and _bvh_from_obj(o2).overlap(ibvh)
-                    for o2 in trim_objs
-                )
-                if not sib_hit:
-                    floating_islands.append((ob.name, idx_isl))
-
-            if ibvh.overlap(sac_bvh):
-                sac_overlaps.append((ob.name, idx_isl))
-
-            for fnm, fbvh in fit_bvhs:
-                if fbvh is not None and ibvh.overlap(fbvh):
-                    fit_overlaps.append((ob.name, idx_isl, fnm))
-
-            x_lo = min(verts[v].x for v in used)
-            x_hi = max(verts[v].x for v in used)
-            for s_lo, s_hi in seam_xs:
-                if x_hi > s_lo and x_lo < s_hi:
-                    seam_hits.append((ob.name, idx_isl, round(x_lo, 4), round(x_hi, 4), round(s_lo, 4), round(s_hi, 4)))
-
-    check(total_non_man == 0 and total_bd == 0 and total_zero == 0,
-          f'B21_11 v3 all trim meshes watertight (non_manifold={total_non_man}, boundary={total_bd}, zero_faces={total_zero}, trim_tris={trim_tris})')
-    check(not neg_vol_islands,
-          f'B21_11 v3 positive signed volume on every closed island ({total_islands} islands checked, bad={neg_vol_islands[:8]})')
-    check(not floating_islands,
-          f'B21_11 v3 zero floating trim islands ({total_islands} islands checked, floating={floating_islands[:8]})')
-    check(not sac_overlaps,
-          f'B21_11 v3 zero trim overlap with #2958 moving flank_sac_region (overlaps={sac_overlaps[:8]})')
-    check(not fit_overlaps,
-          f'B21_11 v3 zero trim BVH overlap with weapons/engines/RCS/fittings ({len(fit_bvhs)} meshes checked, overlaps={fit_overlaps[:8]})')
-    check(not seam_hits,
-          f'B21_11 v3 zero break-seam crosses across 100% of {total_islands} trim islands (hits={seam_hits[:8]})')
-
-    # Verify bilateral symmetry of the 7 pairs of grown dermal flank pleats (14 total islands)
-    pleat_ob = bpy.data.objects['chorus_trim_flank_pleats']
-    mw_p = pleat_ob.matrix_world
-    p_verts = [mw_p @ v.co for v in pleat_ob.data.vertices]
-    p_faces = [tuple(p.vertices) for p in pleat_ob.data.polygons]
-    L_world = float(sc.get('r209_length_world', 14.5))
-    pleat_centers = []
-    for isl_faces in _mesh_islands(p_verts, p_faces):
-        used = sorted({v for f in isl_faces for v in f})
-        pts_i = [p_verts[v] for v in used]
-        pleat_centers.append((sum(pts_i, Vector()) / len(pts_i)) * L_world)
-    port_pleats = sorted([p for p in pleat_centers if p.y > 0.0], key=lambda p: -p.x)
-    stbd_pleats = sorted([p for p in pleat_centers if p.y < 0.0], key=lambda p: -p.x)
-    check(len(port_pleats) == 7 and len(stbd_pleats) == 7,
-          f'B21_11 v3 dermal flank pleats: 7 matched Port/Starboard pairs (port={len(port_pleats)}, stbd={len(stbd_pleats)})')
-    if len(port_pleats) == 7 and len(stbd_pleats) == 7:
-        max_dx = max(abs(p.x - s.x) for p, s in zip(port_pleats, stbd_pleats))
-        max_dth = max(abs(math.atan2(p.z, abs(p.y)) - math.atan2(s.z, abs(s.y))) for p, s in zip(port_pleats, stbd_pleats))
-        check(max_dx < 0.04 and max_dth < 0.05,
-              f'B21_11 v3 dermal flank pleats bilateral alignment (max |dx|={max_dx:.4f}, |dth|={max_dth:.4f} rad)')
-
-    # Verify bow bioplasma throat firing lanes stay 100% clear of all trim geometry
-    hp = json.loads(sc['r209_hp'])
-    bio_muzzles = [m for m in hp['muzzles'] if m.get('weapon') == 'bioplasma']
-    trim_bvh_list = [(o.name, _bvh_from_obj(o)) for o in trim_objs]
-    lane_hits = []
-    for m in bio_muzzles:
-        tip = Vector(m['tip'])
-        aim = Vector(m['aim']).normalized()
-        rad = float(m.get('radius', 0.04))
-        u = aim.orthogonal().normalized()
-        w = aim.cross(u).normalized()
-        for r_k in (0.0, 0.5, 0.95):
-            for ang in (0.0, 1.57, 3.14, 4.71):
-                orig = tip + (u * math.cos(ang) + w * math.sin(ang)) * (rad * r_k) + aim * 0.004
-                for tnm, tbvh in trim_bvh_list:
-                    hit, _, _, dist = tbvh.ray_cast(orig, aim, 0.6)
-                    if hit is not None:
-                        lane_hits.append((m['slot'], tnm, round(dist, 4)))
-    check(not lane_hits, f'B21_11 v3 bow throat firing lanes 100% clear of trim (hits={lane_hits[:6]})')
-
-    # Verify #3140 RCS siphons and stern pulse vents are preserved and clear
-    pts_data = json.loads(sc['r209_points'])
-    rcs_hps = [p for p in pts_data if p.get('kind') == 'rcs']
-    eng_hps = hp.get('engines', [])
-    check(len(rcs_hps) == 4, f'B21_11 v3 preserves all 4 #3140 RCS siphon hard points (got {len(rcs_hps)})')
-    check(len(eng_hps) == 6, f'B21_11 v3 preserves all 6 #3140 stern pulse vent hard points (got {len(eng_hps)})')
-    rcs_hits = []
-    for r in rcs_hps:
-        pos = Vector(r['pos'])
-        r_clear = float(r.get('radius', 0.015)) * 1.4
-        for tnm, tbvh in trim_bvh_list:
-            _, _, _, d = tbvh.find_nearest(pos)
-            if d is not None and d < r_clear:
-                rcs_hits.append((r.get('name', '?'), tnm, round(d, 4)))
-    check(not rcs_hits, f'B21_11 v3 #3140 RCS siphon pores clear of trim (hits={rcs_hits[:6]})')
-
-    # Verify trim stays strictly inside hull bow length datum so Stage 7 scale never drifts
-    body_max_x = max((body.matrix_world @ v.co).x for v in body.data.vertices)
-    trim_max_x = max((o.matrix_world @ v.co).x for o in trim_objs for v in o.data.vertices)
-    check(trim_max_x <= body_max_x + 1e-6,
-          f'B21_11 v3 trim preserves exact bow length datum (trim_max_x={trim_max_x:.5f} <= body_max_x={body_max_x:.5f})')
-
-    # Verify 100% metallic == 0.0 across ALL scene materials
-    bad_mats = []
-    for m in bpy.data.materials:
-        if not m or not m.use_nodes or not m.node_tree:
+    # Resolve via slot, as export7 does. Recipe muzzles have no weapon key.
+    blocked, depths = [], []
+    for m in hp['muzzles']:
+        weapon, arc = weapons[m['slot']]
+        if weapon not in ('bioplasma', 'torp'):
             continue
-        bsdf = m.node_tree.nodes.get('Principled BSDF')
-        if bsdf and 'Metallic' in bsdf.inputs and bsdf.inputs['Metallic'].default_value != 0.0:
-            bad_mats.append((m.name, bsdf.inputs['Metallic'].default_value))
-    check(not bad_mats, f'B21_11 v3 scene: metallic == 0.0 across 100% of {len(bpy.data.materials)} materials (bad={bad_mats})')
-
-    # Verify Stage 4 plumbing.audit passes cleanly
-    guns = [(g[0], Vector(g[1]), Vector(g[2]) if len(g) > 2 and g[2] is not None else None)
-            for g in json.loads(sc.get('r209_guns', '[]'))]
-    t_paths_arg = json.loads(sc.get('r209_t_paths', 'null')) or None
-    au = PB.audit(hull_objs, parts, guns, t_lines=tuple(t_lines), t_paths=t_paths_arg)
+        aim = Vector(m['aim']).normalized()
+        u = aim.orthogonal().normalized()
+        w = aim.cross(u)
+        for j in range(17):
+            a = j * math.tau / 16
+            start = Vector(m['tip']) + (u * math.cos(a) + w * math.sin(a)) * (m['radius'] * (.95 if j else 0))
+            if any(t.ray_cast(start, aim, 1.)[0] is not None for t in trim_trees):
+                blocked.append(m['name'])
+            if weapon == 'torp':
+                trees = [hull] + [t for _, t in fittings] + [t for _, t, _ in islands]
+                assert not any(t.ray_cast(start, aim, 1.)[0] is not None for t in trees), 'blocked exit'
+                dist = min(d for t in trees if (d := t.ray_cast(start, -aim, scale)[3]) is not None)
+                depths.append(dist / scale)
+    check(not blocked, f'{code}: clear forward lanes, hits={blocked}')
+    if spitter:
+        check(len(depths) == 17 and min(depths) > .35 and max(depths) < .55,
+              f'hp_w2_torp_F_0 open pocket, 17 rays, depth={min(depths):.4f}..{max(depths):.4f}')
+    for r in state['points']:
+        if r['kind'] == 'rcs':
+            assert all(t.find_nearest(Vector(r['pos']))[3] > 1.4 * r.get('bore_radius', .01)
+                       for t in trim_trees), r['name']
+    for mat in bpy.data.materials:
+        assert mat.metallic == 0, mat.name
+        if mat.use_nodes:
+            for shader in mat.node_tree.nodes:
+                if shader.type == 'BSDF_PRINCIPLED':
+                    metal = shader.inputs['Metallic']
+                    assert not metal.is_linked and metal.default_value == 0, mat.name
+    guns = [(name, Vector(aim), Vector(up)) for name, aim, up in state['guns']]
+    au = PB.audit(hull_objs, parts, guns, t_lines=t_lines, t_paths=state['t_paths'], l_lines=state['l_lines'])
     check(not au['problems'] and not au['crossing_break_lines'],
-          f'B21_11 v3 Stage 4 audit PASS (problems={au["problems"]}, crossing={au["crossing_break_lines"]})')
+          f'{code}: Stage 4 problems={au["problems"]}, crossing={au["crossing_break_lines"]}')
+    print(f'METRICS {code} pairs={len(port)} tris={tris} islands={len(islands)} bad={len(bad)} '
+          f'overlaps={len(hits)} crossings={len(crossed)} floating={len(loose)} materials={len(bpy.data.materials)} '
+          f'muzzles={len(hp["muzzles"])} engines={len(hp["engines"])} points={len(state["points"])} '
+          f'bays={len(hp["bays"])} model_length={1/scale:.5f}', flush=True)
 
-    # Optional exact origin/main hardpoint & bounds parity check
-    if baseline_hp_path:
-        base = json.loads(Path(baseline_hp_path).read_text(encoding='utf-8'))
-        cur_hp = json.loads(sc['r209_hp'])
-        cur_pts = json.loads(sc['r209_points'])
-        cur_guns = json.loads(sc.get('r209_guns', '[]'))
-        cur_t_lines = [round(float(x), 6) for x in sc.get('r209_t_lines', ())]
-        cur_t_paths = json.loads(sc.get('r209_t_paths', 'null'))
-        check(cur_hp == base['r209_hp'], 'B21_11 v3 exact origin/main r209_hp hardpoint parity')
-        check(cur_pts == base['r209_points'], 'B21_11 v3 exact origin/main r209_points parity')
-        check(cur_guns == base['r209_guns'], 'B21_11 v3 exact origin/main r209_guns parity')
-        check(cur_t_lines == base['r209_t_lines'], 'B21_11 v3 exact origin/main r209_t_lines parity')
-        check(cur_t_paths == base['r209_t_paths'], 'B21_11 v3 exact origin/main r209_t_paths parity')
-        # Exterior bounds parity
-        ext = [o for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior']
-        lo = [min((o.matrix_world @ v.co)[i] for o in ext for v in o.data.vertices) for i in range(3)]
-        hi = [max((o.matrix_world @ v.co)[i] for o in ext for v in o.data.vertices) for i in range(3)]
-        max_bdiff = max(
-            max(abs(a - b) for a, b in zip(lo, base['bounds_lo'])),
-            max(abs(a - b) for a, b in zip(hi, base['bounds_hi'])),
-        )
-        check(max_bdiff < 1e-4, f'B21_11 v3 exact origin/main exterior bounds parity (max_diff={max_bdiff:.6f})')
+
+PAIRS = dict(chorus_C11=7, chorus_C12=7, chorus_C13=6, chorus_C14=9, chorus_C10=12)
 
 
 def main():
-    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    baseline_hp = None
-    if '--baseline-hp' in argv:
-        idx = argv.index('--baseline-hp')
-        if idx + 1 < len(argv):
-            baseline_hp = argv[idx + 1]
-    check_stack_zero_metal_and_r542()
-    check_b21_11_trim(baseline_hp_path=baseline_hp)
-    print(f'{"PASS" if fails == 0 else "FAIL"} chorus identity selftest: {fails} failures', flush=True)
-    sys.exit(0 if fails == 0 else 1)
+    if BASE:
+        snapshot()
+        return
+    ref = ARGS[ARGS.index('--ref') + 1] if '--ref' in ARGS else 'origin/main'
+    if '--baseline-hp' in ARGS:
+        main_data = json.loads(Path(ARGS[ARGS.index('--baseline-hp') + 1]).read_text())
+    else:
+        main_data = baseline(ref)
+    for code in FLEET:
+        ship, recipe = build(code)
+        check_stack_zero_metal_and_r542()
+        wm, problems = weapon_match.run(ship, recipe['game_ship'])
+        check(wm['result'] == 'PASS' and not problems, f'{code} weapon_match={wm["result"]} {problems}')
+        check_hull(code, record(ship, recipe), main_data[code])
+        if '--save-scenes' in ARGS:
+            folder = Path(ARGS[ARGS.index('--save-scenes') + 1]).resolve()
+            assert not folder.is_relative_to(ROOT)
+            folder.mkdir(parents=True, exist_ok=True)
+            bpy.ops.wm.save_as_mainfile(filepath=str(folder / (code + '.blend')), compress=True)
+    if fails:
+        raise RuntimeError(f'Chorus V3: {fails} failures')
+    print('PASS Chorus V3: 5/5 hulls, 0 failures', flush=True)
 
 
 if __name__ == '__main__':

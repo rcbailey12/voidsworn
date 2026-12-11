@@ -260,7 +260,9 @@ def _seam_bands(K, pad=0.06):
 class HullSurface:
     """BVH surface sampler and strict keep-out oracle on the finalized C1+A3b grown hull."""
 
-    def __init__(self, K, kit_mod):
+    def __init__(self, K, kit_mod, scale=1.0):
+        self.scale = scale
+        pilot = K.code == 'chorus_C11'
         self.K = K
         self.kit = kit_mod
         self.body = K.coll.objects[f'{K.code}_hull']
@@ -300,15 +302,15 @@ class HullSurface:
             if row.get('kind') == 'thruster':
                 seat = Vector(K.seats[row['id']])
                 r0 = float(row['cones'][0]['r0']) if row.get('cones') else 0.24
-                self.rcs_excl.append((seat, max(0.78, 3.3 * r0)))
+                self.rcs_excl.append((seat, max(0.78, 3.3 * r0) if pilot else 1.5 * r0))
         for row in K.points:
             if row.get('kind') == 'rcs':
-                self.rcs_excl.append((Vector(row['pos']), 0.74))
+                self.rcs_excl.append((Vector(row['pos']), 0.74 if pilot else 0.30 * scale))
 
         self.anchor_excl = []
         for row in K.points:
             if row.get('kind') in ('breach', 'board'):
-                self.anchor_excl.append((Vector(row['pos']), 0.44))
+                self.anchor_excl.append((Vector(row['pos']), 0.44 if pilot else 0.20 * scale))
 
         self.throats = []
         for row in K.fitdata:
@@ -317,7 +319,7 @@ class HullSurface:
                 cal = float(row.get('cal', 0.82))
                 self.throats.append((mz, max(0.84, cal)))
 
-        self.x_aft_limit = -4.50
+        self.x_aft_limit = -4.50 if pilot else self.body_min_x + 0.02
         self.seam_bands = _seam_bands(K, pad=0.07)
         self.xs = [row[0] for row in K.hull_sections]
         self.x_min, self.x_max = min(self.xs), max(self.xs)
@@ -373,7 +375,7 @@ class HullSurface:
                 return Vector(p_nom), Vector(n_nom).normalized()
         if nrm.dot(rad) < 0.0:
             nrm = -nrm
-        return loc, self.smooth_normal(loc, nrm, step=0.07)
+        return loc, self.smooth_normal(loc, nrm, step=0.07 * self.scale)
 
     def sample_bow(self, y, z):
         loc, nrm, _, _ = self.non_spine_bvh.ray_cast(Vector((9.5, y, z)), Vector((-1.0, 0.0, 0.0)), 6.0)
@@ -554,13 +556,14 @@ def _sweep_organic_rib(surf, samples, half_w_fn, rise_fn, sink_base, *,
     x_lo = x_bounds[0] if x_bounds is not None else -1e9
     x_hi = min(surf.body_max_x - 0.012, x_bounds[1]) if x_bounds is not None else (surf.body_max_x - 0.012)
 
+    sink_base *= surf.scale
     rings = []
     attr_rings = []
     for i in range(m):
         u = i / (m - 1)
         end_env = _ease(u / 0.18) * _ease((1.0 - u) / 0.18)
-        hw = max(0.008, half_w_fn(u) * (0.28 + 0.72 * end_env))
-        rise = rise_fn(u)
+        hw = max(0.008, half_w_fn(u) * surf.scale * (0.28 + 0.72 * end_env))
+        rise = rise_fn(u) * surf.scale
         lat_shift = twist_amp * math.sin(twist_freq * u * math.tau) * end_env if twist_freq else 0.0
 
         p = pts[i]
@@ -620,9 +623,9 @@ def _sweep_organic_rib(surf, samples, half_w_fn, rise_fn, sink_base, *,
 def _build_dorsal_crest_shield(surf, x_fore, length, th_hi, th_lo, rise_peak, side, tone, phase, x_bounds):
     """Build one thick closed-manifold overlapping sculpted chitin crest plate on the dorsal shoulder."""
     nu, nv = 14, 12
-    sink_root = 0.088
-    sink_side = 0.068
-    thick_min = 0.052
+    sink_root = 0.088 * surf.scale
+    sink_side = 0.068 * surf.scale
+    thick_min = 0.052 * surf.scale
     x_lo, x_hi = x_bounds
 
     top_grid = []
@@ -872,9 +875,9 @@ def _build_flank_pleat(surf, x_fore, length, sweep_aft, th_hi, th_lo, rise_peak,
     Returns (pleat_mesh, rib_curve, suture_curve, bio_seam_curve).
     """
     nu, nv = 16, 20
-    sink_root = 0.088
-    sink_edge = 0.072
-    thick_min = 0.038
+    sink_root = 0.088 * surf.scale
+    sink_edge = 0.072 * surf.scale
+    thick_min = 0.038 * surf.scale
     x_lo, x_hi = x_bounds
 
     # Pre-scan along v symmetrically across BOTH sides so Port and Starboard share identical elevation contours
@@ -884,7 +887,9 @@ def _build_flank_pleat(surf, x_fore, length, sweep_aft, th_hi, th_lo, rise_peak,
         th_target = th_hi + (th_lo - th_hi) * v
         x_mid = _clamp(x_fore - 0.50 * length - sweep_aft * (v ** 1.12), x_lo + 0.06, x_hi - 0.06)
         th_cur = th_target
-        for _ in range(10):
+        # The other sheets set the complete angular span per station,
+        # including the narrower gaps between their asymmetrical organs.
+        for _ in range(10 if surf.K.code == 'chorus_C11' else 0):
             ok_both = True
             for s_chk in (1, -1):
                 p_chk, _ = surf.sample_xt(x_mid, _side_th(th_cur, s_chk))
@@ -976,9 +981,9 @@ def _build_flank_pleat(surf, x_fore, length, sweep_aft, th_hi, th_lo, rise_peak,
 
             # Capture exact shadowed under-lip suture crease (tucked flush just aft of the overhanging plate edge!)
             if i == nu and 2 <= j <= nv - 4:
-                x_seam = _clamp(x_here - 0.048, x_lo + 0.03, x_hi - 0.03)
+                x_seam = _clamp(x_here - 0.048 * surf.scale, x_lo + 0.03, x_hi - 0.03)
                 ps, ns = surf.sample_xt(x_seam, _side_th(th_p, side))
-                if surf.point_safe(ps, sac_pad=0.20, spine_pad=0.06, fit_pad=0.10, check_seams=True, x_bounds=x_bounds):
+                if surf.point_safe(ps, sac_pad=0.20, spine_pad=0.06 * surf.scale, fit_pad=0.10 * surf.scale, x_bounds=x_bounds):
                     suture_curve.append((ps, ns))
                     if 3 <= j <= nv - 5:
                         bio_curve.append((ps, ns))
@@ -1007,7 +1012,7 @@ def _build_flank_pleat(surf, x_fore, length, sweep_aft, th_hi, th_lo, rise_peak,
     return (verts, faces, attrs), rib_curve, suture_curve, bio_curve
 
 
-def _build_family_2_dermal_pleats(K, surf):
+def _build_family_2_dermal_pleats(K, surf, stations=None):
     """Family 2 (V3): Grown dermal carapace pleats, swept cartilage lip-ribs & flush bio-luminous seam grooves."""
     pleat_parts = []
     lip_rib_parts = []
@@ -1016,7 +1021,7 @@ def _build_family_2_dermal_pleats(K, surf):
 
     # 7 bilaterally symmetric pairs of sleek swept overlapping crab/nautilus flank dermal carapace pleats.
     # Each pleat's swept trailing edge fits naturally inside its breakable body segment (zero flat clamps!).
-    pleat_specs = (
+    pleat_specs = stations or (
         # (x_fore, length, sweep_aft, th_hi, th_lo, rise_peak, tone, phase, has_bio, seg)
         (4.92, 0.68, 0.32, 0.96, 0.24, 0.106, 0.34, 0.5, True, surf.seg_fore),
         (4.32, 0.56, 0.30, 0.94, 0.24, 0.098, 0.56, 1.4, False, surf.seg_fore),
@@ -1073,7 +1078,7 @@ def _build_family_2_dermal_pleats(K, surf):
 
     # Subtle flush living bio-luminous dorsal spine-root seam grooves tucked cleanly in the open crease
     # between the dorsal spine sockets and our dorsal crest shields (strictly clear of spine_bvh & B-1/B-2!)
-    dorsal_bio_runs = (
+    dorsal_bio_runs = () if stations else (
         (4.86, 3.64, 1.40, surf.seg_fore),
         (2.44, 0.04, 1.40, surf.seg_mid),
         (-1.14, -2.54, 1.38, surf.seg_aft),
@@ -1364,3 +1369,69 @@ def dress(K, kit_mod):
     tri_total = sum(len(o.data.polygons) * 2 for o in objs if o and o.type == 'MESH')
     print(f'[2916] {K.code} Chorus organic 3D trim v3: {len(objs)} objects, ~{tri_total} tris (metal=0.0, zero pasted vents)', flush=True)
     return objs
+
+
+def after_armour(K, kit, scale, stations, crowns):
+    """Grow on the final skin, after the armadillo pass replaces the stock shell.
+
+    Stations are (leading X, length, upper angle, lower angle) in sheet
+    coordinates. Crowns occupy the clear dorsal gaps between organs.
+    """
+    finish = K.finish
+
+    def finish_trim():
+        finish()
+        bpy.context.view_layer.update()
+        _ensure_materials(kit)
+        surf = HullSurface(K, kit, scale)
+        pleats = []
+        for i, (x, length, top, bottom) in enumerate(stations):
+            seg = surf.segment_for_x(x)
+            if not seg or x - length * 1.28 < seg[0]:
+                raise ValueError(f'{K.code}: insufficient room for pleat at {x}')
+            pleats.append((x, length, length * .46, top, bottom, .112 * scale,
+                           .32 if i % 2 else .56, .5 + i * .91, True, seg))
+        _build_family_2_dermal_pleats(K, surf, pleats)
+        _grow_crowns(K, surf, crowns)
+        _enforce_zero_metal()
+
+    K.finish = finish_trim
+    K.change('Paired swept chitin pleats, cartilage lips, recessed living seams and fluted shoulder folds',
+             'Chorus V3 (#2916), rooted into the grown hide between the organs and tear paths.')
+
+
+def _grow_crowns(K, surf, crowns):
+    """Layer the folded crest, a ridged horn keel and its recessed tendon."""
+    crests, keels, tendons = [], [], []
+    for i, (x, length, top, bottom) in enumerate(crowns):
+        seg = surf.segment_for_x(x)
+        if not seg or x - 1.45 * length < seg[0]:
+            raise ValueError(f'{K.code}: crest too close to tear at {x}')
+        for side in (1, -1):
+            crest = _build_dorsal_crest_shield(surf, x, length, top, bottom, .174 * surf.scale,
+                                               side, .34 + .2 * (i % 2), .4 + .9 * i, seg)
+            crests.append(crest)
+            for tendon in (False, True):
+                path = []
+                for j in range(23):
+                    u = j / 22
+                    v = .12 + .75 * u
+                    angle = top + (bottom - top) * v
+                    offset = 1.07 + .35 * v if tendon else .06 + .94 * u
+                    p, n = surf.sample_xt(x - length * offset, _side_th(angle, side))
+                    lift = 0 if tendon else .105 * math.sin(math.pi * u) * surf.scale
+                    path.append((p + n * lift, n))
+                width, rise = (.044, .022) if tendon else (.064, .083)
+                mesh = _sweep_organic_rib(
+                    surf, path, lambda u: width * (.54 + .5 * math.sin(math.pi * u)),
+                    lambda u: rise * (.55 + .5 * math.sin(math.pi * u)),
+                    .058 if tendon else .085, profile='subcut' if tendon else 'fluted',
+                    mat_kind='sinew' if tendon else 'cartilage', x_bounds=seg)
+                (tendons if tendon else keels).append(mesh)
+
+    for name, parts, mat, keys in (
+            ('dorsal_crests', crests, 'carapace', CARAPACE_ATTRS),
+            ('dorsal_keels', keels, 'cartilage', CARTILAGE_ATTRS),
+            ('collar_sinews', tendons, 'sinew', ())):
+        verts, faces, attrs = _join_parts(parts, keys)
+        _make_trim_obj(K, 'chorus_trim_' + name, verts, faces, mat, attrs)
