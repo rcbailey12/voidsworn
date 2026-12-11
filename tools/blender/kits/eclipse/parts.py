@@ -1367,7 +1367,8 @@ def bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30, seg=24):
     """Eclipse Shade torpedo bow launcher (data.js torp F, issue #1988; EW-1 + Gatehouse finish).
     Local frame: +X forward (aim), +Y port, +Z up (mount normal), origin on the hull mount deck.
     Mount pieces ('base', 'fairing') sink below z=0 into the hull; all body pieces stay strictly above z > 0.01
-    so clash.py sees zero body-in-hull overlaps. Closed watertight manifold solids throughout."""
+    so clash.py sees zero body-in-hull overlaps. Both tube bore cylinders remain completely open and unobstructed
+    from muzzle lip back to the dark breech plug and recessed Shade warhead. Closed positive-volume solids throughout."""
     p = Part('bow_launcher')
     p.type = 'bow_launcher'
     n_tubes = max(1, int(tubes))
@@ -1376,29 +1377,35 @@ def bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30, seg=24):
     zc = r * 1.44
     hw = (0.5 * (n_tubes - 1) * gap if n_tubes > 1 else 0.0) + r_col + 0.032
     x_aft = -depth * 0.165
+    x_breech = 0.006
     x_fore = depth * 0.735
     x_muzzle = x_fore + 0.042
     z_bot = 0.015
     z_top = zc + r_col + 0.028
 
-    # 1) Mount cradle (role='mount'): sinks into focus collar/hull mass cleanly inside [-0.064, +0.068]
+    # 1) Mount cradle (role='mount'): sinks into focus collar/hull mass cleanly inside [-0.064, +0.068], strictly below bores
     mx0 = x_aft + 0.004
     mx1 = min(x_fore * 0.24, 0.066)
     p.add('base', 'mount', 'shade2', prism([
         (mx0, octa(hw * 0.84, 0.046, 0.022, zo=-0.028)),
         (mx1, octa(hw * 0.84, 0.046, 0.022, zo=-0.028)),
     ]))
-    # Concave-flared EW-1 saddle apron bridging the mount seat seamlessly into the cantilevered carapace
+    # Concave-flared EW-1 saddle apron bridging the mount seat seamlessly into the cantilevered carapace (z <= 0.045 < zc - r)
     p.add('fairing', 'mount', 'violet', prism([
         (mx0 - 0.002, [
-            (hw * 1.04, -0.035), (hw * 0.94, 0.046), (-hw * 0.94, 0.046), (-hw * 1.04, -0.035),
+            (hw * 1.04, -0.035), (hw * 0.94, 0.045), (-hw * 0.94, 0.045), (-hw * 1.04, -0.035),
         ]),
         (mx1 + 0.004, [
-            (hw * 1.04, -0.035), (hw * 0.94, 0.046), (-hw * 0.94, 0.046), (-hw * 1.04, -0.035),
+            (hw * 1.04, -0.035), (hw * 0.94, 0.045), (-hw * 0.94, 0.045), (-hw * 1.04, -0.035),
         ]),
     ]))
 
-    # 2) Sleek chamfered EW-1 cantilevered armored torpedo carapace (role='body', strictly z >= z_bot > 0)
+    # 2) Sleek chamfered EW-1 cantilevered armored carapace built cleanly AROUND the open twin bore cylinders:
+    #    - 'hood': solid aft breech housing strictly behind the open bores (x <= x_breech)
+    #    - 'hood_brow': vaulted dorsal canopy strictly above both bores (z >= zc + r * 1.03)
+    #    - 'hood_chin': lower armored support tray strictly below both bores (z <= zc - r * 1.03)
+    #    - 'hood_cheek_p/s': beveled outer flank armor cowls strictly outside both bores (|y| >= max|yc| + r * 1.03)
+    #    - 'hood_septum': central vertical divider between twin bores (|y| <= gap/2 - r * 1.03)
     def _hood_ring(hw_i, zb_i, zt_i, ch_t, ch_b):
         return [
             (hw_i, zb_i + ch_b), (hw_i, zt_i - ch_t), (hw_i - ch_t, zt_i),
@@ -1406,18 +1413,62 @@ def bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30, seg=24):
             (-hw_i + ch_b, zb_i), (hw_i - ch_b, zb_i),
         ]
 
+    # Aft breech block strictly behind open tube interiors (x_aft .. x_breech)
     p.add('hood', 'body', 'violet', prism([
         (x_aft, _hood_ring(hw * 0.82, z_bot + 0.028, z_top * 0.80, 0.062, 0.032)),
-        (x_aft + 0.075, _hood_ring(hw, z_bot, z_top, 0.078, 0.040)),
-        (x_fore - 0.045, _hood_ring(hw, z_bot, z_top, 0.078, 0.040)),
-        (x_fore, _hood_ring(hw * 0.96, z_bot + 0.010, z_top * 0.95, 0.068, 0.036)),
+        (x_breech - 0.012, _hood_ring(hw, z_bot, z_top, 0.078, 0.040)),
+        (x_breech, _hood_ring(hw, z_bot, z_top, 0.078, 0.040)),
     ]))
+
+    # Vaulted upper armored brow canopy strictly above both tube bores (z_brow_lo = zc + r*1.03 > zc + r)
+    z_brow_lo = zc + r * 1.03
+    p.add('hood_brow', 'body', 'violet', prism([
+        (x_breech - 0.018, [(hw * 0.90, z_brow_lo), (hw * 0.74, z_top), (-hw * 0.74, z_top), (-hw * 0.90, z_brow_lo)]),
+        (x_fore - 0.045, [(hw * 0.90, z_brow_lo), (hw * 0.74, z_top), (-hw * 0.74, z_top), (-hw * 0.90, z_brow_lo)]),
+        (x_fore, [(hw * 0.84, z_brow_lo + 0.004), (hw * 0.68, z_top * 0.96), (-hw * 0.68, z_top * 0.96), (-hw * 0.84, z_brow_lo + 0.004)]),
+    ]))
+
+    # Lower armored chin support tray strictly below both tube bores (z_chin_hi = zc - r*1.03 < zc - r)
+    z_chin_hi = zc - r * 1.03
+    p.add('hood_chin', 'body', 'violet', prism([
+        (x_breech - 0.018, [(hw * 0.86, z_bot), (hw * 0.92, z_chin_hi), (-hw * 0.92, z_chin_hi), (-hw * 0.86, z_bot)]),
+        (x_fore - 0.045, [(hw * 0.86, z_bot), (hw * 0.92, z_chin_hi), (-hw * 0.92, z_chin_hi), (-hw * 0.86, z_bot)]),
+        (x_fore - 0.008, [(hw * 0.80, z_bot + 0.008), (hw * 0.86, z_chin_hi), (-hw * 0.86, z_chin_hi), (-hw * 0.80, z_bot + 0.008)]),
+    ]))
+
+    # Port and starboard beveled outer cheek cowls strictly outside both tube bores
+    y_clear_out = (max(abs(yc) for yc in ys) if ys else 0.0) + r * 1.03
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        yi = side * y_clear_out
+        yo = side * hw
+        z0_c, z1_c = z_bot + 0.022, z_top - 0.036
+
+        def _cheek_ring(yi_k, yo_k, z0_k, z1_k):
+            if side > 0:
+                return [(yi_k, z0_k), (yo_k, z0_k + 0.018), (yo_k, z1_k - 0.022), (yi_k, z1_k)]
+            return [(yi_k, z1_k), (yo_k, z1_k - 0.022), (yo_k, z0_k + 0.018), (yi_k, z0_k)]
+
+        p.add('hood_cheek_' + sn, 'body', 'violet', prism([
+            (x_breech - 0.018, _cheek_ring(yi, yo, z0_c, z1_c)),
+            (x_fore - 0.045, _cheek_ring(yi, yo, z0_c, z1_c)),
+            (x_fore - 0.004, _cheek_ring(yi, side * (hw * 0.95), z0_c + 0.010, z1_c - 0.012)),
+        ]))
+
+    # Central vertical armor septum between twin tubes (strictly between both open bores)
+    if n_tubes > 1:
+        y_sep = max(0.012, 0.5 * gap - r * 1.03)
+        p.add('hood_septum', 'body', 'shade2', prism([
+            (x_breech - 0.018, [(y_sep, z_bot + 0.008), (y_sep, z_top - 0.010), (-y_sep, z_top - 0.010), (-y_sep, z_bot + 0.008)]),
+            (x_fore - 0.020, [(y_sep, z_bot + 0.008), (y_sep, z_top - 0.010), (-y_sep, z_top - 0.010), (-y_sep, z_bot + 0.008)]),
+            (x_fore + 0.006, [(y_sep * 0.72, z_bot + 0.022), (y_sep * 0.72, z_top * 0.94), (-y_sep * 0.72, z_top * 0.94), (-y_sep * 0.72, z_bot + 0.022)]),
+        ]))
 
     # Central faceted obsidian-violet dorsal spine ridge crowning the carapace between the twin tubes
     sw = max(0.038, hw * 0.17)
     p.add('hood_spine', 'body', 'shade2', prism([
         (x_aft + 0.020, [(sw * 0.65, z_top * 0.72), (sw * 0.40, z_top * 0.86), (-sw * 0.40, z_top * 0.86), (-sw * 0.65, z_top * 0.72)]),
-        (x_aft + 0.095, [(sw, z_top - 0.018), (sw * 0.56, z_top + 0.026), (-sw * 0.56, z_top + 0.026), (-sw, z_top - 0.018)]),
+        (x_breech + 0.024, [(sw, z_top - 0.018), (sw * 0.56, z_top + 0.026), (-sw * 0.56, z_top + 0.026), (-sw, z_top - 0.018)]),
         (x_fore - 0.035, [(sw, z_top - 0.018), (sw * 0.56, z_top + 0.024), (-sw * 0.56, z_top + 0.024), (-sw, z_top - 0.018)]),
         (x_fore + 0.008, [(sw * 0.60, z_top * 0.90), (sw * 0.34, z_top * 0.99), (-sw * 0.34, z_top * 0.99), (-sw * 0.60, z_top * 0.90)]),
     ]))
@@ -1433,27 +1484,27 @@ def bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30, seg=24):
                 return [(ya_i, z0_i), (yb_i, z0_i + 0.016), (yb_i, z1_i - 0.016), (ya_i, z1_i)]
             return [(ya_i, z1_i), (yb_i, z1_i - 0.016), (yb_i, z0_i + 0.016), (ya_i, z0_i)]
         p.add('cheek_rib_' + sn, 'body', 'mauve', prism([
-            (x_aft + 0.065, _rib_ring(ya, ya + side * 0.016, z0_r + 0.016, z1_r - 0.016)),
-            (x_aft + 0.110, _rib_ring(ya, yb, z0_r, z1_r)),
+            (x_breech - 0.006, _rib_ring(ya, ya + side * 0.016, z0_r + 0.016, z1_r - 0.016)),
+            (x_breech + 0.038, _rib_ring(ya, yb, z0_r, z1_r)),
             (x_fore - 0.055, _rib_ring(ya, yb, z0_r, z1_r)),
             (x_fore - 0.020, _rib_ring(ya, ya + side * 0.016, z0_r + 0.016, z1_r - 0.016)),
         ]))
 
-    # 3) Recessed twin launch bores, machined gunmetal collars, cold violet corona rings, and seated Shade warheads
-    bx_back = x_aft + 0.045
+    # 3) Open recessed twin launch barrels, machined gunmetal collars, cold violet corona rings, and seated Shade warheads
+    bx_back = x_breech + 0.002
     bx_lip = x_muzzle - 0.018
     for i, yc in enumerate(ys):
         M_tube = Matrix.Translation((0.0, yc, zc))
-        # Thick beveled circular gunmetal-violet launch muzzle collar with stepped front channel for corona ring
+        # Full-length beveled circular gunmetal-violet launch barrel/collar extending from rear breech to muzzle lip
         col_prof = [
-            (x_fore - 0.095, r_col * 0.96),
+            (x_breech - 0.016, r_col * 0.96),
             (x_fore - 0.010, r_col * 1.01),
             (x_muzzle - 0.010, r_col),
             (x_muzzle, r_col * 0.94),
             (x_muzzle, r * 1.08),
             (x_muzzle - 0.022, r * 1.08),
             (x_muzzle - 0.022, r * 0.99),
-            (x_fore - 0.095, r * 0.99),
+            (x_breech - 0.016, r * 0.99),
         ]
         p.add('collar%d' % i, 'body', 'gunv', moved(revolve(col_prof, seg, closed=True, phase=math.pi / seg), M_tube))
 
@@ -1466,7 +1517,7 @@ def bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30, seg=24):
         ]
         p.add('corona%d' % i, 'body', 'corona', moved(revolve(cor_prof, seg, closed=True, phase=math.pi / seg), M_tube))
 
-        # Deep matte-black launch tube liner + closed rear breech plug (watertight solid)
+        # Deep matte-black hollow launch tube liner + closed rear breech plug (watertight positive-volume solid)
         bore_prof = [
             (bx_back, 0.001),
             (bx_back, r * 0.99),
@@ -1477,22 +1528,22 @@ def bow_launcher(tubes=2, r=0.114, depth=0.40, gap=0.30, seg=24):
         ]
         p.add('bore%d' % i, 'body', 'dark', moved(revolve(bore_prof, seg, cap0=True, cap1=True, phase=math.pi / seg), M_tube))
 
-        # Sculpted obsidian Shade torpedo warhead nose seated recessed inside the dark bore
-        wx0 = bx_back + 0.055
-        wx1 = x_fore - 0.025
+        # Sculpted obsidian Shade torpedo warhead nose seated recessed inside the open dark bore (anchored to rear plug)
+        wx0 = bx_back + 0.018
+        wx1 = x_fore - 0.010
         wr = r * 0.64
         wh_prof = [
             (wx0, wr * 0.94),
-            (wx0 + (wx1 - wx0) * 0.48, wr),
+            (wx0 + (wx1 - wx0) * 0.50, wr),
             (wx0 + (wx1 - wx0) * 0.78, wr * 0.68),
-            (wx1 - 0.010, wr * 0.24),
+            (wx1 - 0.012, wr * 0.24),
             (wx1, 0.004),
         ]
         p.add('warhead%d' % i, 'body', 'shade', moved(revolve(wh_prof, 16, cap0=True, cap1=True), M_tube))
 
         # Subtle cold violet-white phase band encircling the recessed Shade torpedo warhead
-        lx0 = wx0 + (wx1 - wx0) * 0.50
-        lx1 = lx0 + 0.024
+        lx0 = wx0 + (wx1 - wx0) * 0.52
+        lx1 = lx0 + 0.026
         lens_prof = [
             (lx0, wr * 1.04),
             (lx1, wr * 1.04),

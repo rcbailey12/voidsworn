@@ -31,14 +31,15 @@ Checks on every build (all 8 recipes):
   - True full unrounded hardpoint parity (<= 1e-6) against origin/main on K.points (using p['name']),
     r209_points, r209_hp (muzzles, engines, bays, RCS mouths/dirs/radii), and r209_guns, plus Stage 4 audit
 """
-import importlib.util
+import io
 import json
 import math
+import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 import bmesh
 import bpy
@@ -283,86 +284,172 @@ def _scale_payload_lengths(obj, factor, length_keys):
     return obj
 
 
-def _load_git_module(ref, rel_path, mod_name, tmp_dir):
-    src = subprocess.check_output(['git', '-C', str(REPO), 'show', f'{ref}:{rel_path}'], text=True, encoding='utf-8')
-    p = tmp_dir / f'{mod_name}.py'
-    p.write_text(src, encoding='utf-8')
-    spec = importlib.util.spec_from_file_location(mod_name, str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+_ISOLATED_BASELINE_WORKER = r"""
+import json
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import bpy
+
+tmp_repo = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
+out_path = Path(sys.argv[sys.argv.index('--') + 2]).resolve()
+git_ref = sys.argv[sys.argv.index('--') + 3]
+commit = sys.argv[sys.argv.index('--') + 4]
+specs = json.loads(sys.argv[sys.argv.index('--') + 5])
+
+kits = tmp_repo / 'tools' / 'blender' / 'kits'
+sheets = tmp_repo / 'tools' / 'blender' / 'build_sheets'
+recipe = tmp_repo / 'tools' / 'recipe'
+sys.path[:0] = [str(kits), str(kits / 'shared'), str(sheets), str(sheets / 'ships'), str(recipe)]
+
+import clash
+import contract
+import gamedata
+import kit
+import variants
+import eclipse
+from eclipse import identity as eclipse_identity
+from eclipse import parts as eclipse_parts
+
+for mod_obj in (clash, contract, gamedata, kit, variants, eclipse_identity, eclipse_parts):
+    mpath = Path(mod_obj.__file__).resolve()
+    assert mpath.is_relative_to(tmp_repo), f'Baseline worker escaped isolated tree: {mod_obj.__name__} -> {mpath}'
+for p_ns in eclipse.__path__:
+    assert Path(p_ns).resolve().is_relative_to(tmp_repo), f'Namespace eclipse escaped isolated tree: {p_ns}'
+
+
+def _normalize_k_points(points):
+    out = []
+    for p in points:
+        row = dict(
+            name=str(p['name']),
+            kind=str(p['kind']),
+            side=str(p.get('side') or ''),
+            section=str(p.get('section') or ''),
+            pos=[float(c) for c in p['pos']],
+        )
+        if p.get('dir') is not None:
+            row['dir'] = [float(c) for c in p['dir']]
+        if p.get('mouths'):
+            row['mouths'] = [[float(c) for c in m] for m in p['mouths']]
+        if p.get('mouth_dir'):
+            row['mouth_dir'] = [float(c) for c in p['mouth_dir']]
+        if p.get('mouth_dirs'):
+            row['mouth_dirs'] = [[float(c) for c in d] for d in p['mouth_dirs']]
+        if p.get('radius') is not None:
+            row['radius'] = float(p['radius'])
+        out.append(row)
+    return out
+
+
+def _extract_blocked_sets(fit):
+    arc_by_gun, sweep_by_gun = {}, {}
+    arc_nb, sweep_nb = [], []
+    for c in fit['clashes']:
+        chk = c['check']
+        if chk not in ('ARC', 'SWEEP'):
+            continue
+        bs = [round(float(b), 2) for b in c.get('bearings', [])]
+        if chk == 'ARC':
+            if bs:
+                arc_by_gun.setdefault(c['part'], set()).update(bs)
+            else:
+                arc_nb.append([c['part'], c['other']])
+        else:
+            if bs:
+                sweep_by_gun.setdefault(c['part'], set()).update(bs)
+            else:
+                sweep_nb.append([c['part'], c['other']])
+    return dict(
+        arc_by_gun={k: sorted(v) for k, v in sorted(arc_by_gun.items())},
+        sweep_by_gun={k: sorted(v) for k, v in sorted(sweep_by_gun.items())},
+        arc_non_bearing=sorted(arc_nb),
+        sweep_non_bearing=sorted(sweep_nb),
+    )
+
+
+out = dict(git_ref=git_ref, commit=commit, recipes={})
+with tempfile.TemporaryDirectory() as tmp_fit:
+    for row in specs:
+        code = row['code']
+        prefix = row['prefix']
+        mod = __import__(code)
+        mpath = Path(mod.__file__).resolve()
+        assert mpath.is_relative_to(tmp_repo), f'Ship sheet escaped isolated tree: {code} -> {mpath}'
+        for bcfg in row['builds']:
+            game = bcfg['game']
+            label = f'{prefix}:{game or "base"}'
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            ship = variants.build(mod, game=game)
+            k_points = _normalize_k_points(ship.points)
+            fit = clash.run(ship, tmp_fit, mod.CODE, mod.LENGTH, verbose=False)
+            blocked = _extract_blocked_sets(fit)
+            ship_json = json.loads((recipe / 'ships' / bcfg['recipe']).read_text(encoding='utf-8'))
+            has_torp = any(f.get('weapon') == 'torp' for f in ship.features)
+            if code == 'deathless_E14' and not has_torp:
+                orig_weapons = gamedata.weapons
+                def _pre_1988_weapons(g):
+                    return [w for w in orig_weapons(g) if w[0] != 'torp']
+                with patch.object(gamedata, 'weapons', side_effect=_pre_1988_weapons):
+                    rec = contract.to_recipe(ship, ship_json)
+            else:
+                rec = contract.to_recipe(ship, ship_json)
+            sc = bpy.context.scene
+            out['recipes'][label] = dict(
+                recipe=bcfg['recipe'],
+                model_length=float(rec['model_length']),
+                scale=float(rec['scale']),
+                guns=int(rec['guns']),
+                engines=int(rec['engines']),
+                k_points=k_points,
+                r209_points=json.loads(sc.get('r209_points', '[]')),
+                r209_hp=json.loads(sc.get('r209_hp', '{}')),
+                r209_guns=json.loads(sc.get('r209_guns', '[]')),
+                clash_counts=fit['counts'],
+                **blocked,
+            )
+
+out_path.write_text(json.dumps(out, sort_keys=True, ensure_ascii=True), encoding='utf-8')
+"""
 
 
 def build_git_baseline(ref='origin/main'):
-    """Build complete unrounded baseline for all 8 Eclipse recipes directly from a git ref."""
+    """Build complete unrounded baseline for all 8 Eclipse recipes from a fully isolated git archive of `ref`.
+
+    Exports tools/blender, tools/recipe, godot/rules, and godot/render from `ref` into a clean temporary directory
+    and runs Blender in a subprocess isolated to that temp tree (stripping PYTHONPATH) so ZERO modules from the
+    active worktree can ever contaminate the baseline snapshot.
+    """
     commit = subprocess.check_output(['git', '-C', str(REPO), 'rev-parse', ref], text=True).strip()
-    out = dict(git_ref=ref, commit=commit, recipes={})
+    tar_bytes = subprocess.check_output([
+        'git', '-C', str(REPO), 'archive', '--format=tar', ref,
+        'tools/blender', 'tools/recipe', 'godot/rules', 'godot/render',
+    ])
+    specs_payload = [
+        dict(code=s['mod'].CODE, prefix=s['prefix'], builds=s['builds'])
+        for s in FLEET_SPECS
+    ]
     with tempfile.TemporaryDirectory() as tmp:
         tmp_p = Path(tmp)
-        mod_id = _load_git_module(ref, 'tools/blender/kits/eclipse/identity.py', 'eclipse_identity_ref', tmp_p)
-        mod_parts = _load_git_module(ref, 'tools/blender/kits/eclipse/parts.py', 'eclipse_parts_ref', tmp_p)
-        import eclipse
-        import kit as _kit
-        orig_id, orig_sys_id = getattr(eclipse, 'identity', None), sys.modules.get('eclipse.identity')
-        orig_parts, orig_sys_parts = getattr(eclipse, 'parts', None), sys.modules.get('eclipse.parts')
-        orig_hp = getattr(_kit, 'HP', None)
-        eclipse.identity = mod_id
-        sys.modules['eclipse.identity'] = mod_id
-        eclipse.parts = mod_parts
-        sys.modules['eclipse.parts'] = mod_parts
-        try:
-            loaded = {}
-            for spec in FLEET_SPECS:
-                code = spec['mod'].CODE
-                if code not in loaded:
-                    loaded[code] = _load_git_module(
-                        ref, f'tools/blender/build_sheets/ships/{code}.py', f'{code}_ref', tmp_p,
-                    )
-                mod = loaded[code]
-                for bcfg in spec['builds']:
-                    game = bcfg['game']
-                    label = f'{spec["prefix"]}:{game or "base"}'
-                    bpy.ops.wm.read_factory_settings(use_empty=True)
-                    ship = variants.build(mod, game=game)
-                    k_points = _normalize_k_points(ship.points)
-                    fit = clash.run(ship, tmp, mod.CODE, mod.LENGTH, verbose=False)
-                    blocked = _extract_blocked_sets(fit)
-                    ship_json = json.loads((RECIPE / 'ships' / bcfg['recipe']).read_text(encoding='utf-8'))
-                    has_torp = any(f.get('weapon') == 'torp' for f in ship.features)
-                    if code == 'deathless_E14' and not has_torp:
-                        orig_weapons = gamedata.weapons
-                        def _pre_1988_weapons(g):
-                            return [w for w in orig_weapons(g) if w[0] != 'torp']
-                        with patch.object(gamedata, 'weapons', side_effect=_pre_1988_weapons):
-                            rec = contract.to_recipe(ship, ship_json)
-                    else:
-                        rec = contract.to_recipe(ship, ship_json)
-                    sc = bpy.context.scene
-                    out['recipes'][label] = dict(
-                        recipe=bcfg['recipe'],
-                        model_length=float(rec['model_length']),
-                        scale=float(rec['scale']),
-                        guns=int(rec['guns']),
-                        engines=int(rec['engines']),
-                        k_points=k_points,
-                        r209_points=json.loads(sc.get('r209_points', '[]')),
-                        r209_hp=json.loads(sc.get('r209_hp', '{}')),
-                        r209_guns=json.loads(sc.get('r209_guns', '[]')),
-                        clash_counts=fit['counts'],
-                        **blocked,
-                    )
-        finally:
-            if orig_id is not None:
-                eclipse.identity = orig_id
-            if orig_sys_id is not None:
-                sys.modules['eclipse.identity'] = orig_sys_id
-            if orig_parts is not None:
-                eclipse.parts = orig_parts
-            if orig_sys_parts is not None:
-                sys.modules['eclipse.parts'] = orig_sys_parts
-            if orig_hp is not None:
-                _kit.HP = orig_hp
-    return out
+        tmp_repo = tmp_p / 'repo'
+        tmp_repo.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode='r:') as tf:
+            tf.extractall(path=tmp_repo)
+        worker_py = tmp_p / 'isolated_baseline_worker.py'
+        worker_py.write_text(_ISOLATED_BASELINE_WORKER, encoding='utf-8')
+        out_json = tmp_p / 'baseline.json'
+        env = dict(os.environ)
+        env['PC_GPU_MODE'] = 'none'
+        env.pop('PYTHONPATH', None)
+        cmd = [
+            bpy.app.binary_path, '-b', '--threads', '4', '--python-exit-code', '1',
+            '-P', str(worker_py), '--',
+            str(tmp_repo), str(out_json), ref, commit, json.dumps(specs_payload),
+        ]
+        subprocess.run(cmd, cwd=str(tmp_repo), env=env, check=True)
+        return json.loads(out_json.read_text(encoding='utf-8'))
 
 
 def write_formatted_baseline(data, out_path):
@@ -527,6 +614,75 @@ def _mesh_islands(ob):
         bm.free()
 
 
+def _signed_volume(vs, ts):
+    """Exact signed volume of a closed triangulated mesh island (must be > 0 for outward normals)."""
+    vol6 = 0.0
+    for i0, i1, i2 in ts:
+        vol6 += vs[i0].dot(vs[i1].cross(vs[i2]))
+    return vol6 / 6.0
+
+
+def _check_fitted_tp1_bores(label, ship, objs, dg):
+    """Cast inward (-X) rays into both fitted TP1 bow launcher tubes on E14 across the ENTIRE ship scene.
+    Center + inner ring rays (0.35*r) must hit TP1_body_shade/lens first; outer channel rays (0.80*r) must hit
+    TP1_body_dark rear breech plug first (never TP1_body_violet/hood, hull, or trim)."""
+    tp_fd = next((fd for fd in ship.fitdata if fd.get('id') == 'TP1'), None)
+    assert tp_fd is not None and len(tp_fd.get('apertures', [])) == 2, f'{label}: missing TP1 apertures in fitdata'
+    all_v, all_f, face_owner = [], [], []
+    for ob in objs:
+        if ob.type != 'MESH':
+            continue
+        eo = ob.evaluated_get(dg)
+        me = eo.to_mesh()
+        try:
+            me.calc_loop_triangles()
+            mw = eo.matrix_world
+            off = len(all_v)
+            all_v.extend(mw @ v.co for v in me.vertices)
+            for tri in me.loop_triangles:
+                all_f.append((tri.vertices[0] + off, tri.vertices[1] + off, tri.vertices[2] + off))
+                face_owner.append(ob.name)
+        finally:
+            eo.to_mesh_clear()
+    scene_bvh = BVHTree.FromPolygons(all_v, all_f, all_triangles=True, epsilon=0.0)
+    center_hits = []
+    outer_hits = []
+    for idx, ap in enumerate(tp_fd['apertures']):
+        pos = Vector(ap['pos'])
+        aim = Vector(ap['dir']).normalized()
+        inward = -aim
+        er = float(ap['r'])
+        u = Vector((0.0, 1.0, 0.0))
+        w = Vector((0.0, 0.0, 1.0))
+        inner_offsets = [(0.0, 0.0)] + [
+            (0.35 * er * math.cos(2.0 * math.pi * k / 8), 0.35 * er * math.sin(2.0 * math.pi * k / 8))
+            for k in range(8)
+        ]
+        for dy, dz in inner_offsets:
+            origin = pos + aim * 0.05 + u * dy + w * dz
+            loc, _, fidx, _ = scene_bvh.ray_cast(origin, inward, 1.0)
+            assert loc is not None, f'{label}: TP1 tube {idx} inner bore ray missed all geometry'
+            hit_name = face_owner[fidx]
+            assert hit_name in ('TP1_body_shade', 'TP1_body_lens'), (
+                f'{label}: TP1 tube {idx} inner bore ray ({dy:.3f},{dz:.3f}) blocked by {hit_name} at x={loc.x:.4f}'
+            )
+            if dy == 0.0 and dz == 0.0:
+                center_hits.append((idx, hit_name, round(loc.x, 4)))
+        for k in range(8):
+            a = 2.0 * math.pi * k / 8
+            dy, dz = 0.80 * er * math.cos(a), 0.80 * er * math.sin(a)
+            origin = pos + aim * 0.05 + u * dy + w * dz
+            loc, _, fidx, _ = scene_bvh.ray_cast(origin, inward, 1.0)
+            assert loc is not None, f'{label}: TP1 tube {idx} outer bore ray k={k} missed all geometry'
+            hit_name = face_owner[fidx]
+            assert hit_name == 'TP1_body_dark', (
+                f'{label}: TP1 tube {idx} outer bore ray k={k} blocked by {hit_name} at x={loc.x:.4f}'
+            )
+            if k == 0:
+                outer_hits.append((idx, hit_name, round(loc.x, 4)))
+    return center_hits, outer_hits
+
+
 def _check_preview_emitters(label, trim_objs, extra_objs=()):
     """Explicit material-name classification FIRST (Codex Run 2 Blocking #3):
     1) Require ALL THREE glow materials (corona, lens, ecore) to exist with strictly violet RGB (B > R > G).
@@ -644,9 +800,12 @@ def _verify_hardpoint_parity(label, spec, rec, k_points_head, r209_points_head, 
         return 'EXACT(+TP1_1988)'
 
     if mode == 'world_scaled_bow_cap':
-        # E12 Phase 1 bow ring-tip cap trims outer X extent by -0.02238m (14.57052 -> 14.54814);
+        # E12 Phase 1 bow ring-tip cap extends outer X extent by +0.01991m (origin/main 14.52823 -> HEAD 14.54814);
         # verify exact <= 1e-6 match on raw r209_guns and exact <= 1e-6 match on EVERY hardpoint/mouth/engine/dir
         # after unscaling recipe-frame lengths by each build's own 1/scale (= true sheet world space).
+        assert abs(main_rec['model_length'] - 14.52823) < 1e-4, (
+            f'{label}: baseline model_length unexpected ({main_rec["model_length"]:.5f} vs pinned origin/main 14.52823)'
+        )
         assert abs(rec['model_length'] - spec['model_length']) < 1e-4, (
             f'{label}: model_length drifted ({rec["model_length"]:.5f} vs {spec["model_length"]:.5f})'
         )
@@ -737,7 +896,7 @@ def check_ship(spec, build_cfg, main_baseline):
         finally:
             bm.free()
 
-    # Also assert watertight manifold on E14's new TP1 bow launcher meshes
+    # Also assert watertight manifold + positive signed volume on every island of E14's new TP1 bow launcher meshes
     for ob in tp_objs:
         for m in ob.data.materials:
             assert m and m.name in covered, f'{ob.name}: uncovered material {m.name if m else None}'
@@ -750,9 +909,16 @@ def check_ship(spec, build_cfg, main_baseline):
             assert zf == 0, f'{ob.name}: {zf} zero-area faces'
         finally:
             bm.free()
+        for idx, (vs, ts) in enumerate(_mesh_islands(ob)):
+            sv = _signed_volume(vs, ts)
+            assert sv > 1e-9, f'{label}: {ob.name}#{idx} non-positive signed volume ({sv:.3e})'
 
     # 3. Direct per-object-pair BVH overlap test (unmasked by clash.py grouping!)
     dg = bpy.context.evaluated_depsgraph_get()
+    if prefix == 'E14':
+        tp_center_hits, tp_outer_hits = _check_fitted_tp1_bores(label, ship, objs, dg)
+    else:
+        tp_center_hits, tp_outer_hits = [], []
     part_meshes = [o for o in objs if o.type == 'MESH' and o.get('grp', 'hull') != 'hull']
     host_objs = [o for o in objs if o.type == 'MESH' and o.get('role') == 'hull' and not is_trim_obj(o, prefix)]
 
@@ -798,8 +964,13 @@ def check_ship(spec, build_cfg, main_baseline):
     host_bvh = BVHTree.FromPolygons(host_vs, host_ts, all_triangles=True)
 
     islands_all = []
+    min_signed_vol = float('inf')
     for ob in trim_objs:
         for idx, (vs, ts) in enumerate(_mesh_islands(ob)):
+            sv = _signed_volume(vs, ts)
+            assert sv > 1e-9, f'{label}: trim island {ob.name}#{idx} non-positive signed volume ({sv:.3e})'
+            if sv < min_signed_vol:
+                min_signed_vol = sv
             islands_all.append((f'{ob.name}#{idx}', BVHTree.FromPolygons(vs, ts, all_triangles=True), vs, ts))
 
     seated = set()
@@ -923,13 +1094,17 @@ def check_ship(spec, build_cfg, main_baseline):
 
     arc_n = sum(len(v) for v in blocked['arc_by_gun'].values())
     sw_n = sum(len(v) for v in blocked['sweep_by_gun'].values())
+    bore_note = (
+        f', tp1_bores=OPEN(center={tp_center_hits},outer={tp_outer_hits})'
+        if tp_center_hits else ''
+    )
     print(
         f'PASS Eclipse trim ({label}): {len(trim_objs)} trim objs ({len(trim_lens_objs)} lens ports), '
-        f'{len(islands_all)} islands seated (0 floating), direct_ov=0, sglass_ov=0, '
+        f'{len(islands_all)} islands seated (0 floating, min_sv={min_signed_vol:.2e}), direct_ov=0, sglass_ov=0, '
         f'non_manifold={non_manifold_total}, zero_faces={zero_faces_total}, '
         f'total_tris={total_tris}, trim_tris={trim_tris}, breach_surf_dist={min_breach_d:.3f}, '
         f'weapon_match=PASS, hp_parity={hp_tag}, CLASH={fit["counts"]["CLASH"]}, '
-        f'ARC_bearings={arc_n}(+0), SWEEP_bearings={sw_n}(+0), trim_clashes=0, '
+        f'ARC_bearings={arc_n}(+0), SWEEP_bearings={sw_n}(+0), trim_clashes=0{bore_note}, '
         f'stage4_audit=PASS ({build_cfg["recipe"]})',
         flush=True,
     )
