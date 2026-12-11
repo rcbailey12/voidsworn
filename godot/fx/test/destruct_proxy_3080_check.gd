@@ -274,16 +274,19 @@ func _concurrent_cold_rebuilds() -> void:
 	var w2 := BREACH.RebuildWork.new()
 	var gate_lock := Mutex.new()
 	var arrived := [0]
+	var overlapped := [false]
 	var wait_gate := func() -> void:
 		gate_lock.lock()
 		arrived[0] = int(arrived[0]) + 1
+		if int(arrived[0]) >= 2:
+			overlapped[0] = true
 		gate_lock.unlock()
-		var t_end := Time.get_ticks_msec() + 50
+		var t_end := Time.get_ticks_msec() + 2000
 		while Time.get_ticks_msec() < t_end:
 			gate_lock.lock()
-			var n := int(arrived[0])
+			var ok_b := bool(overlapped[0])
 			gate_lock.unlock()
-			if n >= 2:
+			if ok_b:
 				break
 			OS.delay_usec(200)
 	var t1 := WorkerThreadPool.add_task(func() -> void:
@@ -304,6 +307,9 @@ func _concurrent_cold_rebuilds() -> void:
 	var on2: Dictionary = CANON.wound_canon(w2.out, s2.hull.L)
 	var d1: Dictionary = CANON.diff(off1, on1)
 	var d2: Dictionary = CANON.diff(off2, on2)
+	if OS.get_processor_count() >= 2:
+		_ok(bool(overlapped[0]) and int(arrived[0]) == 2,
+			"concurrent_cold: round 1 workers genuinely overlapped at barrier (arrived=%d, overlapped=%s)" % [int(arrived[0]), str(bool(overlapped[0]))])
 	_ok(PROXY.builds - builds_r1 == 2, "concurrent_cold: two distinct dense hulls built two stand-ins concurrently (delta=%d)" % [PROXY.builds - builds_r1])
 	_ok(d1.is_empty() and d2.is_empty(), "concurrent_cold: both concurrent cold rebuilds match stand-in off (%s / %s)" % [str(d1), str(d2)])
 
@@ -326,6 +332,7 @@ func _concurrent_cold_rebuilds() -> void:
 	var w1b := BREACH.RebuildWork.new()
 	var w3b := BREACH.RebuildWork.new()
 	arrived[0] = 0
+	overlapped[0] = false
 	var t1b := WorkerThreadPool.add_task(func() -> void:
 		wait_gate.call()
 		BREACH.rebuild(w1b, j1)
@@ -342,6 +349,9 @@ func _concurrent_cold_rebuilds() -> void:
 			WorkerThreadPool.wait_for_task_completion(int(hid))
 	var d1b: Dictionary = CANON.diff(off1, CANON.wound_canon(w1b.out, s1.hull.L))
 	var d3b: Dictionary = CANON.diff(off3, CANON.wound_canon(w3b.out, s3.hull.L))
+	if OS.get_processor_count() >= 2:
+		_ok(bool(overlapped[0]) and int(arrived[0]) == 2,
+			"concurrent_cold: round 2 shared-mesh workers genuinely overlapped at barrier (arrived=%d, overlapped=%s)" % [int(arrived[0]), str(bool(overlapped[0]))])
 	_ok(PROXY.builds - builds_r2 == 1, "concurrent_cold: shared mesh built stand-in once under contention (delta=%d)" % [PROXY.builds - builds_r2])
 	_ok(d1b.is_empty() and d3b.is_empty(), "concurrent_cold: both contended shared-mesh workers match off (%s / %s)" % [str(d1b), str(d3b)])
 	PROXY.lanes_override = -1

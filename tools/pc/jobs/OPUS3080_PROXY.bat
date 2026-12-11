@@ -59,9 +59,20 @@ if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% st
 call :one control %PIN_CONTROL%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
 set "PC_GPU_MODE="
+set "PROXY_GATE_EXIT="
+set "PRIOR_FAILED=%JW_FAILED%"
 call :report
 call "%HEAD%" tail
-exit /b %ERRORLEVEL%
+set "TAIL_RC=%ERRORLEVEL%"
+if "%TAIL_RC%"=="129" exit /b 129
+if "%TAIL_RC%"=="126" exit /b 126
+if "%TAIL_RC%"=="127" exit /b 127
+if "%TAIL_RC%"=="128" exit /b 128
+if "%PROXY_GATE_EXIT%"=="2" if not defined PRIOR_FAILED if "%TAIL_RC%"=="1" (
+  findstr /l /c:"Ryan's real options unchanged" "%OJ_ST%" > nul 2>&1
+  if not errorlevel 1 exit /b 2
+)
+exit /b %TAIL_RC%
 
 rem ---- one pinned commit: checkout, ships, import, (head only) the probe and the copies, then canon, frames and look.
 :one
@@ -128,9 +139,29 @@ set "RCV=%ERRORLEVEL%"
 >> "%~1\rc.txt" echo %~2 %RCV%
 exit /b %RCV%
 
-rem ---- summary.md: probe, geometry, frames, look rows, return codes, the two sides' fleets. Exit 1 = INCOMPLETE, 2 = gate FAIL.
+rem ---- summary.md: probe, geometry, frames, look rows, return codes, the two sides' fleets.
+rem Exit codes from proxy_3080_report.js: 0 = COMPLETE + gate PASS, 2 = COMPLETE + gate FAIL, 1 = INCOMPLETE, >2 = error.
 :report
+set "REPORT_RC="
 if not exist "%OJ_OUT%\proxy_3080_report.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no report script: the head side never got that far" & exit /b 1)
 set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_OUT%\proxy_3080_report.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% > "%OJ_OUT%\summary_console.txt" 2>&1
-if errorlevel 2 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: ARTIFACTS COMPLETE, FRAME_GATE_12_5MS FAIL, see summary.md") else if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: ARTIFACTS INCOMPLETE, see summary.md")
-exit /b 0
+set "REPORT_RC=%ERRORLEVEL%"
+if "%REPORT_RC%"=="0" exit /b 0
+if "%REPORT_RC%"=="1" goto report_incomplete
+if "%REPORT_RC%"=="2" goto report_check_gate
+goto report_error
+:report_check_gate
+if not exist "%OJ_OUT%\summary.md" goto report_error
+findstr /l /c:"ARTIFACTS: COMPLETE" "%OJ_OUT%\summary.md" > nul
+if errorlevel 1 goto report_error
+findstr /l /c:"FRAME_GATE_12_5MS: FAIL" "%OJ_OUT%\summary.md" > nul
+if errorlevel 1 goto report_error
+set "PROXY_GATE_EXIT=2"
+set "JW_CONTINUE=1" & call "%JW%" fail "summary: ARTIFACTS COMPLETE, FRAME_GATE_12_5MS FAIL, see summary.md"
+exit /b 2
+:report_incomplete
+set "JW_CONTINUE=1" & call "%JW%" fail "summary: ARTIFACTS INCOMPLETE, see summary.md"
+exit /b 1
+:report_error
+set "JW_CONTINUE=1" & call "%JW%" fail "summary: report runner error exit %REPORT_RC%, see summary_console.txt"
+exit /b 1

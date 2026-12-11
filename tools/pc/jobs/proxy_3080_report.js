@@ -28,6 +28,23 @@ const readJson = (p) => { const t = read(p); if (t === null) return null; try { 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isFiniteNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
+function isRealSplitRow(dc) {
+  if (!isObj(dc)) return false;
+  const route = String(dc.split_route || 'none');
+  return dc.done === true && dc.real_cut === true && !dc.fallback_stage && (route === 'cut' || route === 'labels') && Number(dc.wreck_pieces || 0) >= 2;
+}
+
+function isLabelRouteRow(dc) {
+  return isRealSplitRow(dc) && String(dc.split_route || '') === 'labels';
+}
+
+function isProxyCutRow(dc) {
+  if (!isRealSplitRow(dc)) return false;
+  if (String(dc.split_route || '') !== 'cut') return false;
+  const used = dc.proxy_cut_used === true || dc.proxy_used_for_cut === true;
+  return used && isFiniteNum(dc.proxy_surfaces_cut) && dc.proxy_surfaces_cut > 0;
+}
+
 function isNonEmptyCanonMap(m) {
   if (!isObj(m)) return false;
   const cats = Object.keys(m);
@@ -238,8 +255,10 @@ for (const [run, file, optional] of frameRuns) {
   const deathByHull = new Map();
   for (const dc of deathCuts) {
     if (isObj(dc) && typeof dc.code === 'string') deathByHull.set(dc.code, dc);
-    const isRealCut = dc.real_cut === true && !dc.fallback_stage && Number(dc.wreck_pieces || 0) >= 2;
-    if (!dc.done || !isRealCut) {
+    const isReal = isRealSplitRow(dc);
+    const isLabel = isLabelRouteRow(dc);
+    const isProxy = isProxyCutRow(dc);
+    if (!isReal) {
       addRunProblem(`${file} death ${dc.code}: real death cut did not complete (done=${dc.done}, real_cut=${dc.real_cut}, route=${dc.split_route || 'none'}, fallback=${dc.fallback_stage || 'none'}, pieces=${dc.wreck_pieces ?? 0})`);
     }
     if (!isFiniteNum(dc.cut_ms) || dc.cut_ms < 0) addRunProblem(`${file} death ${dc.code}: missing cut_ms`);
@@ -247,8 +266,13 @@ for (const [run, file, optional] of frameRuns) {
     const hit = isFiniteNum(dc.hit_frame_ms) ? `${dc.hit_frame_ms.toFixed(1)} ms (${Number(dc.cut_call_ms || 0).toFixed(1)} ms)` : '-';
     const wmain = isFiniteNum(dc.worst_main_ms) ? `${dc.worst_main_ms.toFixed(1)} ms` : '-';
     const o12 = isFiniteNum(dc.frames_over_12_5ms) ? `${dc.frames_over_12_5ms} (${dc.main_frames_over_12_5ms ?? '-'})` : '-';
-    const cm = !isFiniteNum(dc.cut_ms) || dc.cut_ms < 0 ? 'NOT SHOWN' : `${Math.round(dc.cut_ms)} ms${isRealCut ? ` (${dc.wreck_pieces} pcs)` : ' FALLBACK'}`;
-    lines.push(`| ${run} | death ${dc.code} | ${dc.code} ${cm} | ${Number(dc.worst_ms || 0).toFixed(1)} ms | ${wmain} | ${hit} | ${o12} | ${dc.frames_over_33ms ?? '-'} | ${Number(dc.mean_ms || 0).toFixed(1)} ms |`);
+    let routeTag = ' FALLBACK';
+    if (isProxy) routeTag = ` [proxy cut: ${dc.proxy_surfaces_cut} surfs, ${dc.wreck_pieces} pcs]`;
+    else if (isLabel) routeTag = ` [label-route: ${dc.wreck_pieces} pcs, proxy bypassed]`;
+    else if (isReal) routeTag = ` [cut: ${dc.wreck_pieces} pcs]`;
+    const cm = !isFiniteNum(dc.cut_ms) || dc.cut_ms < 0 ? 'NOT SHOWN' : `${Math.round(dc.cut_ms)} ms${routeTag}`;
+    const phaseLabel = isLabel ? `death ${dc.code} (label-route)` : `death ${dc.code}`;
+    lines.push(`| ${run} | ${phaseLabel} | ${dc.code} ${cm} | ${Number(dc.worst_ms || 0).toFixed(1)} ms | ${wmain} | ${hit} | ${o12} | ${dc.frames_over_33ms ?? '-'} | ${Number(dc.mean_ms || 0).toFixed(1)} ms |`);
   }
   if (deathCuts.length === 0) addRunProblem(`${file}: death_cuts is empty (expected real death cuts for ${requiredHulls.join(', ')})`);
   for (const h of requiredHulls) {
@@ -287,16 +311,33 @@ if (!isObj(framesOn)) {
   }
   const deathsOn = Array.isArray(framesOn.death_cuts) ? framesOn.death_cuts : [];
   const deathsByHull = new Map(deathsOn.filter((d) => isObj(d) && typeof d.code === 'string').map((d) => [d.code, d]));
+  let proxyCutCount = 0;
   for (const h of requiredHulls) {
     const dc = deathsByHull.get(h);
-    const isRealCut = isObj(dc) && dc.done === true && dc.real_cut === true && !dc.fallback_stage && Number(dc.wreck_pieces || 0) >= 2;
-    if (!isRealCut) {
+    const isReal = isRealSplitRow(dc);
+    const isLabel = isLabelRouteRow(dc);
+    const isProxy = isProxyCutRow(dc);
+    if (!isReal) {
       gateProblems.push(`death ${h}: missing or fallback (no real cut) in head/frames_on.json`);
-    } else if (!isFiniteNum(dc.worst_main_ms) || !isFiniteNum(dc.main_frames_over_12_5ms)) {
+      continue;
+    }
+    if (isProxy) {
+      proxyCutCount += 1;
+    } else if (!isLabel) {
+      const msg = `head/frames_on.json death ${h}: split_route=${dc.split_route} did not execute proxy cut (proxy_cut_used=${dc.proxy_cut_used}, proxy_surfaces_cut=${dc.proxy_surfaces_cut ?? 0})`;
+      problems.push(msg);
+      gateProblems.push(msg);
+    }
+    if (!isFiniteNum(dc.worst_main_ms) || !isFiniteNum(dc.main_frames_over_12_5ms)) {
       gateProblems.push(`death ${h}: missing main-thread frame metrics`);
     } else if (dc.main_frames_over_12_5ms > 0 || dc.worst_main_ms > FRAME_GATE_MS) {
-      gateProblems.push(`death ${h}: worst_main_ms=${dc.worst_main_ms.toFixed(1)} ms, main_frames_over_12_5ms=${dc.main_frames_over_12_5ms} (gate <= ${FRAME_GATE_MS} ms, 0 frames over)`);
+      gateProblems.push(`death ${h}${isLabel ? ' (label-route)' : ''}: worst_main_ms=${dc.worst_main_ms.toFixed(1)} ms, main_frames_over_12_5ms=${dc.main_frames_over_12_5ms} (gate <= ${FRAME_GATE_MS} ms, 0 frames over)`);
     }
+  }
+  if (proxyCutCount === 0) {
+    const msg = `head/frames_on.json: no required dense hull executed a proxy death cut (proxy_cut_used=true with proxy_surfaces_cut>0); labels-only or non-proxy death rows cannot pass the proxy-cut gate`;
+    problems.push(msg);
+    gateProblems.push(msg);
   }
   const perHullOn = isObj(framesOn.per_hull) ? framesOn.per_hull : {};
   const gateHulls = [...new Set([...requiredHulls, ...Object.keys(perHullOn)])];
@@ -310,17 +351,41 @@ if (!isObj(framesOn)) {
   }
 }
 
+const labelRows = [];
+for (const [run, , f] of loadedFrames) {
+  for (const dc of Array.isArray(f.death_cuts) ? f.death_cuts : []) {
+    if (isLabelRouteRow(dc)) labelRows.push([run, dc]);
+  }
+}
+if (labelRows.length > 0) {
+  lines.push('### Label-route death timings (proxy bypassed, reported separately)', '');
+  lines.push('| run | hull | label split ms | pieces | worst main | worst wall | frames > 12.5 ms (main) |', '|---|---|---|---|---|---|---|');
+  for (const [run, dc] of labelRows) {
+    lines.push(`| ${run} | ${dc.code} | ${Math.round(Number(dc.cut_ms || 0))} ms | ${dc.wreck_pieces} | ${Number(dc.worst_main_ms || 0).toFixed(1)} ms | ${Number(dc.worst_ms || 0).toFixed(1)} ms | ${dc.main_frames_over_12_5ms ?? '-'} |`);
+  }
+  lines.push('');
+}
+
 if (loadedFrames.some(([, , f]) => isObj(f.per_hull) && Object.keys(f.per_hull).length > 0)) {
   lines.push('### Per-hull frame gate summary (RULEBOOK section 0: 12.5 ms main-thread gate)', '');
-  lines.push('| run | hull | cold rebuild ms | total rebuild ms | death cut ms | real cut | worst main (rebuild / cut) | worst wall frame | frames > 12.5 ms (wall / main) | 12.5 ms gate |', '|---|---|---|---|---|---|---|---|---|---|');
-  for (const [run, , f] of loadedFrames) {
+  lines.push('| run | hull | cold rebuild ms | total rebuild ms | death cut ms | death route / proxy proof | worst main (rebuild / cut) | worst wall frame | frames > 12.5 ms (wall / main) | 12.5 ms gate |', '|---|---|---|---|---|---|---|---|---|---|');
+  for (const [run, file, f] of loadedFrames) {
+    const requireProxy = file === 'head/frames_on.json';
     for (const [code, h] of Object.entries(f.per_hull || {})) {
       const cold = !isFiniteNum(h.cold_rebuild_ms) || h.cold_rebuild_ms < 0 ? 'NOT SHOWN' : `${Math.round(h.cold_rebuild_ms)} ms`;
       const tot = `${Math.round(Number(h.total_rebuild_ms || 0))} ms`;
       const cut = !isFiniteNum(h.cut_ms) || h.cut_ms < 0 ? 'NOT SHOWN' : `${Math.round(h.cut_ms)} ms`;
-      const rc = h.real_cut === true && !h.fallback_stage && Number(h.wreck_pieces || 0) >= 2 ? `yes (${h.wreck_pieces} pcs)` : `NO (${h.fallback_stage || h.split_route || 'none'})`;
-      const hGate = h.real_cut === true && isFiniteNum(h.worst_main_ms) && isFiniteNum(h.main_frames_over_12_5ms) && h.main_frames_over_12_5ms === 0 && h.worst_main_ms <= FRAME_GATE_MS;
-      lines.push(`| ${run} | ${code} | ${cold} | ${tot} | ${cut} | ${rc} | ${Number(h.worst_main_rebuild_ms || 0).toFixed(1)} / ${Number(h.worst_main_cut_ms || 0).toFixed(1)} ms | ${Number(h.worst_frame_ms || 0).toFixed(1)} ms | ${h.frames_over_12_5ms ?? '-'} / ${h.main_frames_over_12_5ms ?? '-'} | ${hGate ? 'PASS' : 'FAIL'} |`);
+      const route = String(h.split_route || 'none');
+      const isProxy = h.real_cut === true && !h.fallback_stage && route === 'cut' && (h.proxy_cut_used === true || h.proxy_used_for_cut === true) && Number(h.proxy_surfaces_cut || 0) > 0 && Number(h.wreck_pieces || 0) >= 2;
+      const isLabel = h.real_cut === true && !h.fallback_stage && route === 'labels' && Number(h.wreck_pieces || 0) >= 2;
+      let rc = `NO (${h.fallback_stage || route})`;
+      if (isProxy) rc = `proxy cut (${h.proxy_surfaces_cut} surfs, ${h.wreck_pieces} pcs)`;
+      else if (isLabel) rc = `label-route (${h.wreck_pieces} pcs, no proxy)`;
+      else if (h.real_cut === true && !h.fallback_stage && Number(h.wreck_pieces || 0) >= 2) rc = `cut (${h.wreck_pieces} pcs, no proxy)`;
+      const routeOk = requireProxy ? (isProxy || isLabel) : (h.real_cut === true && !h.fallback_stage && Number(h.wreck_pieces || 0) >= 2);
+      const hGate = routeOk && isFiniteNum(h.worst_main_ms) && isFiniteNum(h.main_frames_over_12_5ms) && h.main_frames_over_12_5ms === 0 && h.worst_main_ms <= FRAME_GATE_MS;
+      const gateText = isLabel && requireProxy ? `${hGate ? 'PASS' : 'FAIL'} (label-route)` : (hGate ? 'PASS' : 'FAIL');
+      lines.push(`| ${run} | ${code} | ${cold} | ${tot} | ${cut} | ${rc} | ${Number(h.worst_main_rebuild_ms || 0).toFixed(1)} / ${Number(h.worst_main_cut_ms || 0).toFixed(1)} ms | ${Number(h.worst_frame_ms || 0).toFixed(1)} ms | ${h.frames_over_12_5ms ?? '-'} / ${h.main_frames_over_12_5ms ?? '-'} | ${gateText} |`);
     }
   }
   lines.push('');

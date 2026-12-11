@@ -100,32 +100,43 @@ func _run() -> void:
 		if not bool(r["shown"]):
 			ok = false
 	var death_cuts: Array = []
+	var proxy_cut_hulls: Array = []
+	var label_route_hulls: Array = []
 	for e in ships:
 		var dr := await _death_phase(e)
 		death_cuts.append(dr)
+		if bool(dr["proxy_cut_used"]):
+			proxy_cut_hulls.append(str(dr["code"]))
+		if bool(dr["label_route"]):
+			label_route_hulls.append(str(dr["code"]))
 		if not bool(dr["done"]) or not bool(dr["real_cut"]):
 			ok = false
+	var env := OS.get_environment("VS_DESTRUCT_PROXY")
+	var proxy_expected := env != "0"
 	var per_hull := _summarize_hulls(phases, death_cuts)
-	var gate_pass := ok and not per_hull.is_empty()
+	var gate_pass := ok and not per_hull.is_empty() and (not proxy_expected or not proxy_cut_hulls.is_empty())
 	for p: Dictionary in phases:
 		if int(p["main_frames_over_12_5ms"]) > 0 or float(p["worst_main_ms"]) > FRAME_GATE_MS:
 			gate_pass = false
 	for dc: Dictionary in death_cuts:
 		if int(dc["main_frames_over_12_5ms"]) > 0 or float(dc["worst_main_ms"]) > FRAME_GATE_MS:
 			gate_pass = false
+		if proxy_expected and str(dc["split_route"]) == "cut" and not bool(dc["proxy_cut_used"]):
+			gate_pass = false
 	for code in per_hull:
 		var h: Dictionary = per_hull[code]
 		if not bool(h["frame_gate_12_5ms_pass"]):
 			gate_pass = false
-		print("FRAMES HULL %s total_rebuild_ms=%.0f cold_rebuild_ms=%.0f worst_main_rebuild_ms=%.1f worst_main_cut_ms=%.1f worst_main_ms=%.1f worst_frame_ms=%.1f frames_over_12_5ms=%d main_frames_over_12_5ms=%d cut_ms=%.0f real_cut=%s pieces=%d gate_12_5ms=%s" % [
+		print("FRAMES HULL %s total_rebuild_ms=%.0f cold_rebuild_ms=%.0f worst_main_rebuild_ms=%.1f worst_main_cut_ms=%.1f worst_main_ms=%.1f worst_frame_ms=%.1f frames_over_12_5ms=%d main_frames_over_12_5ms=%d cut_ms=%.0f route=%s real_cut=%s proxy_cut_used=%s proxy_surfaces=%d pieces=%d gate_12_5ms=%s" % [
 			code, float(h["total_rebuild_ms"]), float(h["cold_rebuild_ms"]), float(h["worst_main_rebuild_ms"]),
 			float(h["worst_main_cut_ms"]), float(h["worst_main_ms"]), float(h["worst_frame_ms"]),
 			int(h["frames_over_12_5ms"]), int(h["main_frames_over_12_5ms"]), float(h["cut_ms"]),
-			str(bool(h["real_cut"])), int(h["wreck_pieces"]), "PASS" if bool(h["frame_gate_12_5ms_pass"]) else "FAIL"])
-	var env := OS.get_environment("VS_DESTRUCT_PROXY")
+			str(h["split_route"]), str(bool(h["real_cut"])), str(bool(h["proxy_cut_used"])),
+			int(h["proxy_surfaces_cut"]), int(h["wreck_pieces"]), "PASS" if bool(h["frame_gate_12_5ms_pass"]) else "FAIL"])
 	var out := {"stand_in_env": env if env != "" else "default", "codes": codes, "renderer": RenderingServer.get_current_rendering_method(),
 		"display": DisplayServer.get_name(), "cores": OS.get_processor_count(), "frame_gate_ms": FRAME_GATE_MS,
 		"frame_gate_12_5ms_pass": gate_pass, "physics_frames_measured": int(_frame_marks[2]),
+		"proxy_cut_hulls": proxy_cut_hulls, "label_route_hulls": label_route_hulls,
 		"baseline": base, "phases": phases, "death_cuts": death_cuts, "per_hull": per_hull}
 	var f := FileAccess.open(out_path, FileAccess.WRITE)
 	if f != null:
@@ -133,6 +144,7 @@ func _run() -> void:
 		f.close()
 	print("FRAMES baseline worst=%.1f ms main_worst=%.1f ms mean=%.1f ms over12.5=%d physics_frames=%d" % [
 		float(base["worst_ms"]), float(base["worst_main_ms"]), float(base["mean_ms"]), int(base["frames_over_12_5ms"]), int(_frame_marks[2])])
+	print("FRAMES PROXY_CUT_HULLS=%s LABEL_ROUTE_HULLS=%s" % [str(proxy_cut_hulls), str(label_route_hulls)])
 	print("FRAMES GATE_12_5MS: %s" % ("PASS" if gate_pass else "FAIL"))
 	print("FRAMES PASS" if ok and f != null else "FRAMES INCOMPLETE")
 	quit(0 if ok and f != null else 1)
@@ -347,6 +359,9 @@ func _death_phase(e: Array) -> Dictionary:
 	var split_route := "none"
 	var fallback_stage := ""
 	var wreck_pieces := 0
+	var proxy_surfaces_cut := 0
+	var proxy_cut_used := false
+	var label_route := false
 	var real_cut := false
 	while true:
 		await process_frame
@@ -370,6 +385,9 @@ func _death_phase(e: Array) -> Dictionary:
 			split_route = str(s.get_meta("death_split_route", "none"))
 			fallback_stage = str(s.get_meta("death_cut_fallback_stage", ""))
 			wreck_pieces = int(fx.wreck_pieces(id))
+			proxy_surfaces_cut = int(s.get_meta("death_proxy_surfaces_cut", 0))
+			proxy_cut_used = bool(s.get_meta("death_proxy_cut_used", false)) and split_route == "cut" and fallback_stage == "" and wreck_pieces >= 2 and proxy_surfaces_cut > 0
+			label_route = fallback_stage == "" and split_route == "labels" and wreck_pieces >= 2
 			real_cut = fallback_stage == "" and split_route != "" and split_route != "none" and wreck_pieces >= 2
 			if not real_cut:
 				printerr("FRAMES FAIL death %s did not complete a real cut (route=%s fallback=%s pieces=%d)" % [
@@ -382,10 +400,17 @@ func _death_phase(e: Array) -> Dictionary:
 		"hit_frame_ms": hit_frame_ms, "hit_main_ms": hit_main_ms, "cut_call_ms": cut_call_ms,
 		"frames_over_12_5ms": over_12, "main_frames_over_12_5ms": main_over_12, "frames_over_33ms": over_33,
 		"frames": n, "mean_ms": sum / maxf(n, 1), "done": done_at >= 0 and real_cut,
-		"real_cut": real_cut, "split_route": split_route, "fallback_stage": fallback_stage, "wreck_pieces": wreck_pieces}
-	print("FRAMES death %s cut=%.0f ms real_cut=%s route=%s pieces=%d fallback=%s worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
-		code, cut_ms, str(real_cut), split_route, wreck_pieces, fallback_stage if fallback_stage != "" else "none",
-		worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
+		"real_cut": real_cut, "label_route": label_route,
+		"proxy_cut_used": proxy_cut_used, "proxy_used_for_cut": proxy_cut_used, "proxy_surfaces_cut": proxy_surfaces_cut,
+		"split_route": split_route, "fallback_stage": fallback_stage, "wreck_pieces": wreck_pieces}
+	if label_route:
+		print("FRAMES death_label %s cut=%.0f ms route=labels (label-route timing, proxy_cut_used=false) pieces=%d worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
+			code, cut_ms, wreck_pieces, worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
+	else:
+		print("FRAMES death %s cut=%.0f ms real_cut=%s proxy_cut_used=%s proxy_surfaces=%d route=%s pieces=%d fallback=%s worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
+			code, cut_ms, str(real_cut), str(proxy_cut_used), proxy_surfaces_cut, split_route, wreck_pieces,
+			fallback_stage if fallback_stage != "" else "none",
+			worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
 	return r
 
 
@@ -416,6 +441,9 @@ func _summarize_hulls(phases: Array, death_cuts: Array) -> Dictionary:
 		var over12_c := 0
 		var main_over12_c := 0
 		var real_cut := false
+		var label_route := false
+		var proxy_cut_used := false
+		var proxy_surfaces_cut := 0
 		var wreck_pieces := 0
 		var split_route := "none"
 		var fallback_stage := ""
@@ -427,6 +455,9 @@ func _summarize_hulls(phases: Array, death_cuts: Array) -> Dictionary:
 				over12_c = int(dc.get("frames_over_12_5ms", 0))
 				main_over12_c = int(dc.get("main_frames_over_12_5ms", 0))
 				real_cut = bool(dc.get("real_cut", false))
+				label_route = bool(dc.get("label_route", false))
+				proxy_cut_used = bool(dc.get("proxy_cut_used", false))
+				proxy_surfaces_cut = int(dc.get("proxy_surfaces_cut", 0))
 				wreck_pieces = int(dc.get("wreck_pieces", 0))
 				split_route = str(dc.get("split_route", "none"))
 				fallback_stage = str(dc.get("fallback_stage", ""))
@@ -437,6 +468,10 @@ func _summarize_hulls(phases: Array, death_cuts: Array) -> Dictionary:
 			"cold_rebuild_ms": cold_rebuild,
 			"cut_ms": cut_ms,
 			"real_cut": real_cut,
+			"label_route": label_route,
+			"proxy_cut_used": proxy_cut_used,
+			"proxy_used_for_cut": proxy_cut_used,
+			"proxy_surfaces_cut": proxy_surfaces_cut,
 			"wreck_pieces": wreck_pieces,
 			"split_route": split_route,
 			"fallback_stage": fallback_stage,

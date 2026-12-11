@@ -694,26 +694,49 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 		var v: Variant = A[k]
 		if k == Mesh.ARRAY_INDEX or is_same(v, null):
 			continue
-		if v is PackedVector3Array and v.size() == nv0:
+		if v is PackedVector3Array:
+			var pv3: PackedVector3Array = v as PackedVector3Array
+			if pv3.size() != nv0:
+				return {}
 			attrs.append([k, 3, 0])
-		elif v is PackedVector2Array and v.size() == nv0:
+			A[k] = pv3.duplicate()
+		elif v is PackedVector2Array:
+			var pv2: PackedVector2Array = v as PackedVector2Array
+			if pv2.size() != nv0:
+				return {}
 			attrs.append([k, 2, 1])
-		elif v is PackedColorArray and v.size() == nv0:
+			A[k] = pv2.duplicate()
+		elif v is PackedColorArray:
+			var pcol: PackedColorArray = v as PackedColorArray
+			if pcol.size() != nv0:
+				return {}
 			attrs.append([k, 4, 2])
-		elif v is PackedFloat32Array and v.size() > 0 and v.size() % nv0 == 0:
-			attrs.append([k, v.size() / nv0, 3])
-		elif v is PackedByteArray and v.size() > 0 and v.size() % nv0 == 0:
-			attrs.append([k, v.size() / nv0, 4])
-		elif v is PackedInt32Array and v.size() > 0 and v.size() % nv0 == 0:
-			attrs.append([k, v.size() / nv0, 5])
+			A[k] = pcol.duplicate()
+		elif v is PackedFloat32Array:
+			var pf32: PackedFloat32Array = v as PackedFloat32Array
+			if pf32.size() <= 0 or pf32.size() % nv0 != 0:
+				return {}
+			attrs.append([k, pf32.size() / nv0, 3])
+			A[k] = pf32.duplicate()
+		elif v is PackedByteArray:
+			var pbyte: PackedByteArray = v as PackedByteArray
+			if pbyte.size() <= 0 or pbyte.size() % nv0 != 0:
+				return {}
+			attrs.append([k, pbyte.size() / nv0, 4])
+			A[k] = pbyte.duplicate()
+		elif v is PackedInt32Array:
+			var pi32: PackedInt32Array = v as PackedInt32Array
+			if pi32.size() <= 0 or pi32.size() % nv0 != 0:
+				return {}
+			attrs.append([k, pi32.size() / nv0, 5])
+			A[k] = pi32.duplicate()
 		else:
 			return {}
-		A[k] = v.duplicate()
 	var P2 := P.duplicate()
 	var I2 := idx.duplicate()
 	var C2 := cand.duplicate()
 	var mids := {}
-	var queue: Array = []
+	var queue: Array[int] = []
 	for t: int in cand:
 		queue.append(t)
 	var added := 0
@@ -722,8 +745,8 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 			return {}
 		if queue.is_empty() or added > REFINE_MAX_TRIS:
 			break
-		var nxt: Array = []
-		for t in queue:
+		var nxt: Array[int] = []
+		for t: int in queue:
 			if added > REFINE_MAX_TRIS:
 				break
 			var i0 := I2[t * 3]
@@ -773,9 +796,9 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 					I2.append(0)
 					C2.append(slot_t)
 					added += 1
-				I2[slot_t * 3] = tr[0]
-				I2[slot_t * 3 + 1] = tr[1]
-				I2[slot_t * 3 + 2] = tr[2]
+				I2[slot_t * 3] = int(tr[0])
+				I2[slot_t * 3 + 1] = int(tr[1])
+				I2[slot_t * 3 + 2] = int(tr[2])
 				nxt.append(slot_t)
 		queue = nxt
 	if added == 0:
@@ -784,6 +807,7 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 
 
 # The midpoint vertex of edge ia-ib (shared by both triangles on a welded edge), every attribute interpolated.
+# Issue 3250: every attribute branch binds its exact Packed*Array type so zero dynamic Variant operators run on workers.
 static func _mid(A: Array, attrs: Array, P2: PackedVector3Array, mids: Dictionary, ia: int, ib: int) -> int:
 	var key := Vector2i(mini(ia, ib), maxi(ia, ib))
 	var got: Variant = mids.get(key)
@@ -791,26 +815,43 @@ static func _mid(A: Array, attrs: Array, P2: PackedVector3Array, mids: Dictionar
 		return int(got)
 	var ni := P2.size()
 	P2.append((P2[ia] + P2[ib]) * 0.5)
-	for at in attrs:
-		var k: int = at[0]
-		var cmp: int = at[1]
-		var kind: int = at[2]
-		var v = A[k]
+	for at_v: Variant in attrs:
+		var at: Array = at_v as Array
+		var k: int = int(at[0])
+		var cmp: int = int(at[1])
+		var kind: int = int(at[2])
 		match kind:
 			0:
-				var m: Vector3 = (v[ia] + v[ib]) * 0.5
+				var pv3: PackedVector3Array = A[k] as PackedVector3Array
+				var a3: Vector3 = pv3[ia]
+				var b3: Vector3 = pv3[ib]
+				var m: Vector3 = (a3 + b3) * 0.5
 				if k == Mesh.ARRAY_NORMAL and m.length_squared() > 1e-12:
 					m = m.normalized()
-				v.append(m)
+				pv3.append(m)
+				A[k] = pv3
 			1:
-				v.append((v[ia] + v[ib]) * 0.5)
+				var pv2: PackedVector2Array = A[k] as PackedVector2Array
+				var a2: Vector2 = pv2[ia]
+				var b2: Vector2 = pv2[ib]
+				pv2.append((a2 + b2) * 0.5)
+				A[k] = pv2
 			2:
-				v.append((v[ia] as Color).lerp(v[ib], 0.5))
+				var pcol: PackedColorArray = A[k] as PackedColorArray
+				var ca: Color = pcol[ia]
+				var cb: Color = pcol[ib]
+				pcol.append(ca.lerp(cb, 0.5))
+				A[k] = pcol
 			3:
+				var pf32: PackedFloat32Array = A[k] as PackedFloat32Array
 				var vals := PackedFloat32Array()
 				vals.resize(cmp)
-				for q in cmp:
-					vals[q] = (v[ia * cmp + q] + v[ib * cmp + q]) * 0.5
+				var base_a: int = ia * cmp
+				var base_b: int = ib * cmp
+				for q: int in cmp:
+					var fa: float = pf32[base_a + q]
+					var fb: float = pf32[base_b + q]
+					vals[q] = (fa + fb) * 0.5
 				if k == Mesh.ARRAY_TANGENT and cmp == 4:
 					var tv := Vector3(vals[0], vals[1], vals[2])
 					if tv.length_squared() > 1e-12:
@@ -818,12 +859,21 @@ static func _mid(A: Array, attrs: Array, P2: PackedVector3Array, mids: Dictionar
 					vals[0] = tv.x
 					vals[1] = tv.y
 					vals[2] = tv.z
-					vals[3] = v[ia * cmp + 3]
-				v.append_array(vals)
-			_:
-				for q in cmp:
-					v.append(v[ia * cmp + q])
-		A[k] = v
+					vals[3] = pf32[base_a + 3]
+				pf32.append_array(vals)
+				A[k] = pf32
+			4:
+				var pbyte: PackedByteArray = A[k] as PackedByteArray
+				var base_a: int = ia * cmp
+				for q: int in cmp:
+					pbyte.append(pbyte[base_a + q])
+				A[k] = pbyte
+			5:
+				var pi32: PackedInt32Array = A[k] as PackedInt32Array
+				var base_a: int = ia * cmp
+				for q: int in cmp:
+					pi32.append(pi32[base_a + q])
+				A[k] = pi32
 	mids[key] = ni
 	return ni
 
@@ -1384,7 +1434,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	out_s.resize(surfs.size())
 	var edges := {}
 	var sprof := {}   # issue 3080: where the surface pass went (ms), for the probes
-	for k in active:
+	for k: int in active:
 		if _cancelled(cancel):
 			return {}
 		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof, k << 32)
@@ -1491,8 +1541,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 			var out_k: Variant = out_s[k]
 			src.append([out_k if not is_same(out_k, null) else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"]])
 		mesh_src[key] = src
-	var inside_a = _merged(ents, parts, false)
-	var skin_a = _merged(ents, parts, true)
+	var inside_a: Variant = _merged(ents, parts, false)
+	var skin_a: Variant = _merged(ents, parts, true)
 	var res := {"surfs": out_s, "parts": parts, "ends": ends_by, "mesh_src": mesh_src, "inside_a": inside_a, "skin_a": skin_a}
 	# the meshes are made here on the worker when the renderer allows it (r3: on the main thread the 8K barge's rebuild
 	# cost a long frame); a headless run makes them in apply instead (G2: the headless renderer cannot build meshes on a
@@ -1752,7 +1802,7 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		for key in cell_ents:
 			var ce: PackedInt32Array = cell_ents[key]
 			var sub: Array = []
-			for ei in ce:
+			for ei: int in ce:
 				sub.append(ents[ei])
 			var li := lists.size()
 			lists.append(sub)
@@ -2395,7 +2445,7 @@ static func _walls(pt: Part, E: Ent) -> void:
 	var F := pt.cup_f
 	var O := pt.cup_o
 	var nt := F.size() / 3
-	for f in fam:
+	for f: Array in fam:
 		var ax: Vector3 = f[0]
 		var spc: float = f[1]
 		var off: float = f[2]
@@ -2555,7 +2605,7 @@ static func spines(hull, pt: Part, E: Ent, back_dir: Vector3, r: RandomNumberGen
 	if is_same(hull, null):
 		return
 	var nsp := 0
-	for s in E.subs:
+	for s: Vector3 in E.subs:
 		if nsp >= 4 or r.randf() < 0.4:
 			continue
 		var Q := E.c + E.t1 * s.x + E.t2 * s.y

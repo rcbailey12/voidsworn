@@ -2048,6 +2048,7 @@ static func _remember_session_cut(cut: CutWork) -> void:
 		_drop_oldest_session_cut()
 		bucket = _session_cuts.get_or_add(bucket_key, [])
 	bucket.append({"key": key, "pieces": pieces, "lods": cut.lods, "route": cut.split_route,
+		"proxy_surfaces_cut": cut.proxy_surfaces_cut,
 		"plan": inputs["plan"], "seeds": inputs["seeds"], "cut_usec": cut.cut_usec, "hulls_usec": cut.hulls_usec,
 		"at": Time.get_ticks_usec()})
 	_session_cut_count += 1
@@ -2090,6 +2091,7 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 		var cut := CutWork.new()
 		cut.inputs = inputs
 		cut.split_route = e["route"]
+		cut.proxy_surfaces_cut = int(e.get("proxy_surfaces_cut", 0))
 		cut.lods = e["lods"]
 		cut.cut_usec = e["cut_usec"]
 		cut.hulls_usec = e["hulls_usec"]
@@ -2293,6 +2295,7 @@ class CutWork extends RefCounted:
 	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
 	var use_helpers := true
 	var split_route := "cut"
+	var proxy_surfaces_cut := 0   # issue 3080: dense surfaces cut with PROXY.plan_pieces
 	# The progress lock publishes the immutable base once the cut, seals and shapes are ready.
 	# Optional LOD results are only read after joining the task.
 	var pieces: Array
@@ -2317,6 +2320,11 @@ class CutWork extends RefCounted:
 		var skipped := _skip_lods
 		_progress_lock.unlock()
 		return skipped
+
+	func note_proxy_surface() -> void:
+		_progress_lock.lock()
+		proxy_surfaces_cut += 1
+		_progress_lock.unlock()
 
 	func set_stage(value: String) -> void:
 		_progress_lock.lock()
@@ -2496,6 +2504,8 @@ static func finish_precompute(fx, s) -> bool:
 		job["out"] = pieces
 		job["cut_ready_at"] = fx.now
 		job["split_route"] = cut.split_route
+		job["proxy_surfaces_cut"] = cut.proxy_surfaces_cut
+		job["proxy_cut_used"] = cut.split_route == "cut" and cut.proxy_surfaces_cut > 0
 		if job.has("labels") and cut.split_route == "cut":
 			job["plan"] = cut.inputs["plan"]
 			job["seeds"] = cut.inputs["seeds"]
@@ -3499,7 +3509,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	if lanes == 0:
 		for sd: Dictionary in surfs:
 			if not is_same(abort, null) and abort.cancelled(): return []
-			_cut_surface(job, sd, pieces, ns, plan, warp, seeds, abort)
+			_cut_surface(job, sd, pieces, ns, plan, warp, seeds, abort, progress)
 	else:
 		var parts: Array = []
 		for i in surfs.size():
@@ -3508,7 +3518,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			var sd_i: Dictionary = surfs[i]
 			var part_i: Dictionary = parts[i]
 			var part_pieces: Array = part_i["pieces"]
-			_cut_surface(job, sd_i, part_pieces, ns, plan, warp, seeds, abort),
+			_cut_surface(job, sd_i, part_pieces, ns, plan, warp, seeds, abort, progress),
 			surfs.size(), lanes, "death cut surfaces")
 		for part: Dictionary in parts:
 			if not is_same(abort, null) and abort.cancelled(): return []
@@ -3759,8 +3769,9 @@ static func _label_rim(arrays: Array) -> PackedVector3Array:
 
 
 # One surface of the hull, cut into the given pieces (issue 1232: on its own worker when the cut has a plan).
-static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int, plan: Dictionary, warp: Array, seeds: PackedVector3Array, abort: CutAbort) -> void:
+static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int, plan: Dictionary, warp: Array, seeds: PackedVector3Array, abort: CutAbort, progress: CutWork = null) -> void:
 	if not is_same(abort, null) and abort.cancelled(): return
+	var used_proxy := false
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
 	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -3804,6 +3815,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 					sp["chips"] = {}
 			# Issue 2966 r8: Sunward only until Ryan OKs the pilot (the other factions keep their cut).
 			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at)
+			if not pre_rf.is_empty():
+				used_proxy = true
 			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, str(job.get("faction", "")) == "voidsworn", pre_rf)
 			if rf.is_empty(): return
 			vl = rf["vl"]
@@ -3815,6 +3828,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	for c in ns:
 		buckets.append(PackedInt32Array())
 	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
+	if not pre.is_empty():
+		used_proxy = true
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
 		var a := idx[t]
@@ -3948,6 +3963,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		for i in range(0, order.size(), step):
 			points.append(pv[i])
 		pc["pts"] = points
+	if used_proxy and not is_same(progress, null):
+		progress.note_proxy_surface()
 
 
 # Issue 2966 polish: evaluate a point against the plan's bite shaft. Returns Vector2(e_wave, tdep) where e_wave < 1.0
@@ -9626,6 +9643,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var n_main: int = int(plan["n_main"]) if not plan.is_empty() else pieces.size()
 	n_main = mini(n_main, pieces.size())
 	s.set_meta("death_split_route", job.get("split_route", "cut" if not pieces.is_empty() else "none"))
+	s.set_meta("death_proxy_surfaces_cut", int(job.get("proxy_surfaces_cut", 0)))
+	s.set_meta("death_proxy_cut_used", bool(job.get("proxy_cut_used", false)))
 	var xf := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	center = xf * h.c
 	var break_origin := center
