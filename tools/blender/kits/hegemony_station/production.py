@@ -41,7 +41,8 @@ RES = 2048
 TILE_WORLD = 2.0
 ZONE = dict(plate='hgrey', plate2='hpanel', trim='htrim', edge='hmetal',
             frame='hmetal', deck='dark', liner='dark', rack='dark',
-            recess='dark', frost='hpanel')
+            recess='dark', frost='hpanel', steel_trim='hmetal',
+            steel_rib='hpanel', gunmetal='htrim', trim_recess='dark')
 
 
 def write(path, value):
@@ -463,13 +464,13 @@ def main():
         if zone in ZONE:
             ob.data.materials.clear()
             ob.data.materials.append(materials[ZONE[zone]])
-        elif zone in ('glazing', 'viewport'):
+        elif zone in ('glazing', 'viewport', 'gallery_lit'):
             window_counts.append(dict(module=ob['module'], zone=zone,
                                       **finish.assign_glazing(ob, glass)))
         elif zone == 'blue':
             ob.data.materials.clear()
             ob.data.materials.append(glass[2])
-        elif zone == 'battery':
+        elif zone in ('battery', 'dock_lamp'):
             ob.data.materials.clear()
             ob.data.materials.append(glass[3])
         else: raise RuntimeError('unpainted station zone: '+zone)
@@ -492,7 +493,7 @@ def main():
           paint_stack='tools/blender/kits/hegemony/stack.py',
           maps=dict(resolution=RES, tile_world=TILE_WORLD, texels_per_unit=RES/TILE_WORLD),
           source_hashes={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                         for p in [HERE/'production.py', HERE/'production_finish.py', HERE/'design.py', HERE/'parts.py', HERE/'review.py',
+                         for p in [HERE/'production.py', HERE/'production_finish.py', HERE/'design.py', HERE/'parts.py', HERE/'trim.py', HERE/'review.py',
                                    HERE.parent/'hegemony/stack.py', HERE.parent/'shared/paint_stack.py']}))
     bpy.ops.wm.save_as_mainfile(filepath=str(out/'station_T2_painted.blend'))
     # Blender's material-inferred export can insert a white COLOR_0 and put
