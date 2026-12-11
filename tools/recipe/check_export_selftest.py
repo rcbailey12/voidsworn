@@ -368,6 +368,9 @@ def same_side(g, kind):
 for kind in ('rcs', 'board'):
     if sided_points(_g0, kind, 'P') and sided_points(_g0, kind, 'S'):
         CASES += ((f'same_side_{kind}', lambda g, kind=kind: same_side(g, kind), 1, f'hp_{kind} on each side'),)
+if first(_g0, 'hp_eng_') is not None:
+    def engine_bad_shape(g): first(g, 'hp_eng_').setdefault('extras', {})['shape'] = 'hex_prism'
+    CASES += (('engine_bad_shape', engine_bad_shape, 1, 'extras.shape'),)
 if not wing and BREACH and any((m.get('extras') or {}).get('hull_surface') for m in _g0.get('materials', [])):
     CASES += (('no_trim_marker', no_trim_marker, 1, 'from a part (at least'),)
 _turrets = [n for n in _g0['nodes'] if re.fullmatch(r'turret_\d+', str(n.get('name', '')))]

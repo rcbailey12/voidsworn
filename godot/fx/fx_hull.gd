@@ -63,6 +63,7 @@ var cache_geometry := false         # FxShip opts in. Standalone analysers do no
 var points := {}                   # point type -> Array of {name, p, n (+Y), f (-Z), i, and for guns slot, weapon, arc}
 var core := Vector3.ZERO           # hp_core; else the triangles' centre of volume (a load error, logged); see _find_core
 var core_authored := false
+var rcs_mouths_authored := false   # issue 3140: true when any hp_rcs_* carries modeled extras.mouths (fresh export)
 var attach_counts := {}            # point type -> {"hp", "ray", "centre", "skip"}: what every request was answered with
 var _attach_logged := {}
 var _gun_turn := {}                # per slot: the rotating first point (HARDPOINTS.md "When shots outnumber points" 2)
@@ -2199,14 +2200,22 @@ func _find_nozzles() -> void:
 		nozzles.append({"p": Vector3(mx - 0.05, cen[k].x, cen[k].y), "r": r, "d": Vector3(-1, 0, 0)})
 
 
+static func _nozzle_float(ex: Dictionary, n3: Node3D, key: String, fallback: float) -> float:
+	var raw: Variant = ex.get(key)
+	if raw is float or raw is int:
+		return float(raw)
+	raw = n3.get_meta(key, fallback)
+	return float(raw) if (raw is float or raw is int) else fallback
+
+
 # A4's kit ships carry an empty node per engine exit, hp_eng_<n> (tools/blender/a4/K1_DECISIONS.md: -Z points out of the
-# bell along the plume, extras.radius is the bell radius). When a hull has them, the engines and trails come out of those
-# real nozzles instead of the stern-face guess above (Ryan, r12: trails did not line up with the engines).
+# bell along the plume, extras.radius is the bell radius; issue 3140 adds optional shape, width, height, aspect, recess,
+# inner_r with backwards-compatible inference for already-installed GLBs that only carry radius or aperture).
 func _kit_nozzles(root: Node3D) -> void:
-	var inv = root.global_transform.affine_inverse()
+	var inv: Transform3D = root.global_transform.affine_inverse()
 	var found: Array = []
 	for nd in root.find_children("hp_eng*", "Node3D", true, false):
-		var n3 = nd as Node3D
+		var n3: Node3D = nd as Node3D
 		if n3 == null or String(n3.name).begins_with("fx_"):
 			continue
 		var xf: Transform3D = inv * n3.global_transform
@@ -2215,15 +2224,50 @@ func _kit_nozzles(root: Node3D) -> void:
 		if k < 1e-6:
 			continue
 		d /= k
-		var r = 0.0
-		var ex = n3.get_meta("extras", {})
-		if ex is Dictionary and (ex as Dictionary).has("radius"):
-			r = float(ex["radius"]) * k
-		elif n3.has_meta("radius"):
-			r = float(n3.get_meta("radius")) * k
+		var ex_raw: Variant = n3.get_meta("extras", {})
+		var ex: Dictionary = ex_raw as Dictionary if ex_raw is Dictionary else {}
+		var r: float = _nozzle_float(ex, n3, "radius", 0.0) * k
 		if r <= 0.0:
 			r = clampf(0.12 * minf(W, H), 0.05, 3.0)
-		found.append({"p": xf.origin, "r": r, "d": d})
+		var ap_w: float = 0.0
+		var ap_h: float = 0.0
+		var ap_raw: Variant = ex.get("aperture")
+		if not (ap_raw is Array):
+			ap_raw = n3.get_meta("aperture", [])
+		if ap_raw is Array and (ap_raw as Array).size() >= 2:
+			var ap_arr: Array = ap_raw as Array
+			if (ap_arr[0] is float or ap_arr[0] is int) and (ap_arr[1] is float or ap_arr[1] is int):
+				ap_w = float(ap_arr[0]) * k
+				ap_h = float(ap_arr[1]) * k
+		var raw_shape: Variant = ex.get("shape")
+		if not (raw_shape is String or raw_shape is StringName):
+			raw_shape = n3.get_meta("shape", "")
+		var shape: String = String(raw_shape).strip_edges().to_lower() if (raw_shape is String or raw_shape is StringName) else ""
+		if shape.is_empty() or shape == "null":
+			shape = "rect" if (ap_w > 0.0 and ap_h > 0.0) else "circle"
+		var width: float = _nozzle_float(ex, n3, "width", 0.0) * k
+		if width <= 0.0:
+			width = ap_w if ap_w > 0.0 else r * 2.0
+		var height: float = _nozzle_float(ex, n3, "height", 0.0) * k
+		if height <= 0.0:
+			height = ap_h if ap_h > 0.0 else r * 2.0
+		var aspect: float = _nozzle_float(ex, n3, "aspect", 0.0)
+		if aspect <= 0.0:
+			aspect = width / maxf(height, 1e-4)
+		var recess: float = _nozzle_float(ex, n3, "recess", -1.0) * k
+		if recess < 0.0:
+			recess = r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)
+		var inner_r: float = _nozzle_float(ex, n3, "inner_r", 0.0) * k
+		if inner_r <= 0.0:
+			inner_r = minf(width, height) * 0.45 if shape == "rect" else r * 0.50
+		var entry: Dictionary = {
+			"p": xf.origin, "r": r, "d": d, "shape": shape,
+			"width": width, "height": height, "aspect": aspect,
+			"recess": recess, "inner_r": inner_r,
+		}
+		if ap_w > 0.0 and ap_h > 0.0:
+			entry["aperture"] = Vector2(ap_w, ap_h)
+		found.append(entry)
 	if not found.is_empty():
 		nozzles = found
 		nozzles_from_kit = true
@@ -2446,6 +2490,7 @@ const HP_RE := {
 
 func _read_points(root: Node3D) -> void:
 	points = {}
+	rcs_mouths_authored = false
 	for k in HP_RE:
 		points[k] = []
 	var inv := root.global_transform.affine_inverse()
@@ -2461,18 +2506,26 @@ func _read_points(root: Node3D) -> void:
 			var m: RegExMatch = (res[k] as RegEx).search(nm)
 			if m == null:
 				continue
-			var xf: Transform3D = inv * n3.global_transform
-			var f: Vector3 = -xf.basis.z
-			var u: Vector3 = xf.basis.y
-			if f.length() < 1e-6 or u.length() < 1e-6:
-				break   # a point with no axes is a broken point (HARDPOINTS.md "The frame and the node axes")
 			var ex = n3.get_meta("extras", {})
 			if not ex is Dictionary:
 				ex = {}
+			# Issue 3140: detect authored mouths/mouth_dir BEFORE the zero-axis guard so a broken/zero-scale modern
+			# hp_rcs_* node still marks rcs_mouths_authored = true and skips cleanly instead of falling back to legacy.
+			if k == "rcs" and (ex.has("mouths") or n3.has_meta("mouths") or ex.has("mouth_dir") or n3.has_meta("mouth_dir")):
+				rcs_mouths_authored = true
+			var xf: Transform3D = inv * n3.global_transform
+			var f: Vector3 = -xf.basis.z
+			var u: Vector3 = xf.basis.y
+			if not xf.is_finite() or f.length() < 1e-6 or u.length() < 1e-6:
+				break   # a point with no axes is a broken point (HARDPOINTS.md "The frame and the node axes")
 			var row := {"name": nm, "p": xf.origin, "n": u.normalized(), "f": f.normalized(), "ex": ex, "i": 0}
 			# Issue 2292: extras.radius is in the glb's own units; "r" is it in this frame, like "p" (the ship is scaled
 			# to its game length under the root, so a 1.6-long craft drawn 23 long has a bore radius 15 times its extras)
-			row["r"] = float(ex.get("radius", 0.0)) * xf.basis.get_scale().x
+			var r_raw: Variant = ex.get("radius")
+			var r_base: float = float(r_raw) if (r_raw is float or r_raw is int) else 0.0
+			var r_scale: float = xf.basis.get_scale().x
+			var r_scaled: float = r_base * r_scale if (is_finite(r_base) and r_base >= 0.0 and r_base <= 1e30 and is_finite(r_scale)) else 0.0
+			row["r"] = r_scaled if (is_finite(r_scaled) and r_scaled >= 0.0 and r_scaled <= 1e30) else 0.0
 			if k == "gun":
 				row["slot"] = int(ex.get("slot", m.get_string(1)))
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
@@ -2499,6 +2552,90 @@ func _read_points(root: Node3D) -> void:
 					(turrets[tk]["muzzles"] as Array).append(nm)
 			elif k != "core":
 				row["i"] = int(m.get_string(1))
+				if k == "rcs":
+					# Issue 3140: preserve exact modeled twin-bore RCS mouth origins/direction when exported on hp_rcs_*.
+					# rcs_mouths_authored was already set above (before the zero-axis guard) whenever mouths or mouth_dir
+					# is present, so any malformed or non-finite mount skips cleanly instead of falling back to legacy.
+					var rcs_radius_ok := true
+					for rk in ["radius", "bore_radius"]:
+						if ex.has(rk):
+							var rv: Variant = ex[rk]
+							if not (rv is float or rv is int):
+								rcs_radius_ok = false
+							else:
+								var rf := float(rv)
+								var r_sc := rf * xf.basis.get_scale().x
+								if not is_finite(rf) or rf < 0.0 or rf > 1e30 or not is_finite(r_sc) or r_sc > 1e30:
+									rcs_radius_ok = false
+					if not rcs_radius_ok and rcs_mouths_authored:
+						break
+					var raw_mouths: Variant = ex.get("mouths")
+					if raw_mouths == null and n3.has_meta("mouths"):
+						raw_mouths = n3.get_meta("mouths")
+					if raw_mouths is Array and not (raw_mouths as Array).is_empty():
+						var parsed_mouths: Array[Vector3] = []
+						var mouths_valid := true
+						for raw_m in (raw_mouths as Array):
+							if raw_m is Array and (raw_m as Array).size() == 3:
+								var ma := raw_m as Array
+								if (ma[0] is float or ma[0] is int) and (ma[1] is float or ma[1] is int) and (ma[2] is float or ma[2] is int):
+									var mv_x := float(ma[0])
+									var mv_y := float(ma[1])
+									var mv_z := float(ma[2])
+									if is_finite(mv_x) and is_finite(mv_y) and is_finite(mv_z) and absf(mv_x) <= 1e30 and absf(mv_y) <= 1e30 and absf(mv_z) <= 1e30:
+										var local_m := Vector3(mv_x, mv_y, mv_z)
+										var xform_m: Vector3 = xf * local_m
+										if local_m.is_finite() and xform_m.is_finite() and absf(xform_m.x) <= 1e30 and absf(xform_m.y) <= 1e30 and absf(xform_m.z) <= 1e30:
+											parsed_mouths.append(xform_m)
+										else:
+											mouths_valid = false
+											break
+									else:
+										mouths_valid = false
+										break
+								else:
+									mouths_valid = false
+									break
+							elif raw_m is Vector3:
+								var mv3 := raw_m as Vector3
+								var xform_m3: Vector3 = xf * mv3
+								if mv3.is_finite() and xform_m3.is_finite() and absf(xform_m3.x) <= 1e30 and absf(xform_m3.y) <= 1e30 and absf(xform_m3.z) <= 1e30:
+									parsed_mouths.append(xform_m3)
+								else:
+									mouths_valid = false
+									break
+							else:
+								mouths_valid = false
+								break
+						if mouths_valid and not parsed_mouths.is_empty():
+							row["mouths"] = parsed_mouths
+					var raw_mdir: Variant = ex.get("mouth_dir")
+					if raw_mdir == null and n3.has_meta("mouth_dir"):
+						raw_mdir = n3.get_meta("mouth_dir")
+					if raw_mdir is Array and (raw_mdir as Array).size() == 3:
+						var da := raw_mdir as Array
+						if (da[0] is float or da[0] is int) and (da[1] is float or da[1] is int) and (da[2] is float or da[2] is int):
+							var dx := float(da[0])
+							var dy := float(da[1])
+							var dz := float(da[2])
+							if is_finite(dx) and is_finite(dy) and is_finite(dz) and absf(dx) <= 1e30 and absf(dy) <= 1e30 and absf(dz) <= 1e30:
+								var local_d := Vector3(dx, dy, dz)
+								var mv: Vector3 = xf.basis * local_d
+								if local_d.is_finite() and mv.is_finite():
+									var mlen := mv.length()
+									if is_finite(mlen) and mlen > 1e-6:
+										var mn := mv / mlen
+										if mn.is_finite():
+											row["mouth_dir"] = mn
+					elif raw_mdir is Vector3:
+						var dv3 := raw_mdir as Vector3
+						var mv2: Vector3 = xf.basis * dv3
+						if dv3.is_finite() and mv2.is_finite():
+							var mlen2 := mv2.length()
+							if is_finite(mlen2) and mlen2 > 1e-6:
+								var mn2 := mv2 / mlen2
+								if mn2.is_finite():
+									row["mouth_dir"] = mn2
 			(points[k] as Array).append(row)
 			break
 	for k in points:
@@ -2797,7 +2934,10 @@ func surface_sample(sec: int, up_bias := 0.0, kind := "breach") -> Dictionary:
 # A braking, side or turning jet: the authored hp_rcs on that side nearest `near` (and on the same end of the hull);
 # else the plating on the line through `through` seen from the `out` side; else nothing. `out` is the side the gas
 # leaves from. near and through are aims only: what comes back is an authored point or a ray hit.
-func jet(near: Vector3, through: Vector3, out: Vector3) -> Dictionary:
+# Issue 3140: optional `want_dir` filters fresh exports carrying modeled `mouth_dir` so only nozzles aligned with
+# the requested jet axis (dot > 0.25) are selected instead of firing sideways across the bore.
+func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO) -> Dictionary:
+	var dir_check := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3.ZERO
 	var best := {}
 	var bd := INF
 	for pt in points.get("rcs", []):
@@ -2806,13 +2946,48 @@ func jet(near: Vector3, through: Vector3, out: Vector3) -> Dictionary:
 			continue
 		if signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
+		if rcs_mouths_authored:
+			var raw_mouths: Variant = pt.get("mouths")
+			if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
+				continue
+			var mouths_ok := true
+			for raw_m in (raw_mouths as Array):
+				if not (raw_m is Vector3) or not (raw_m as Vector3).is_finite():
+					mouths_ok = false
+					break
+			if not mouths_ok:
+				continue
+			var raw_mdir: Variant = pt.get("mouth_dir")
+			if not (raw_mdir is Vector3):
+				continue
+			var mdir := raw_mdir as Vector3
+			var mlen := mdir.length()
+			if not mdir.is_finite() or not is_finite(mlen) or mlen <= 1e-5:
+				continue
+			var mn := mdir / mlen
+			if not mn.is_finite():
+				continue
+			if dir_check != Vector3.ZERO and mn.dot(dir_check) <= 0.25:
+				continue
 		var dd := p.distance_to(near)
 		if dd < bd:
 			bd = dd
 			best = pt
 	if not best.is_empty():
 		_took("rcs", "hp")
-		return {"p": best["p"], "n": out.normalized(), "f": best["f"], "src": "hp"}
+		var hit := {"p": best["p"], "n": out.normalized(), "f": best["f"], "src": "hp"}
+		if best.has("mouths"):
+			hit["mouths"] = best["mouths"]
+		if best.has("mouth_dir"):
+			hit["mouth_dir"] = best["mouth_dir"]
+		if float(best.get("r", 0.0)) > 0.0:
+			hit["r"] = float(best["r"])
+		return hit
+	# Issue 3140: a fresh export carrying modeled hp_rcs_* mouths never falls back to a bare-plating surface ray
+	# when no modeled block sits at the requested end/side (legacy pre-export GLBs keep the surface-ray fallback).
+	if rcs_mouths_authored:
+		_took("rcs", "skip")
+		return {}
 	var h := surface(through, out)
 	if h.is_empty() and tm != null:
 		# a tower's spire or a ring's hole: the seen sample (a ray hit) nearest the aim whose plating faces the gas's way

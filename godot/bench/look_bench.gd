@@ -841,7 +841,8 @@ func _moments_part() -> void:
 	for row in cfg.get("rows", []):
 		if not only.is_empty() and not only.has(str(row["id"])):
 			continue
-		for c in cams:
+		var row_cams: Array = row.get("cameras", cams)
+		for c in row_cams:
 			var key := str(int(c))
 			var crop_a: Array = row.get("crop", {}).get(key, cfg["crop"].get(key, cfg["cell"]))
 			var ok: bool = await _moment(row, float(c), Vector2i(int(crop_a[0]), int(crop_a[1])), cell, d)
@@ -1186,6 +1187,19 @@ func _flank_frame_fits(ship_view, offset: Vector3, crop: Vector2i) -> bool:
 	return true
 
 
+func _start_bench_turn(row: Dictionary) -> void:
+	if not is_instance_valid(A):
+		return
+	# Issue 3140: drive a real ShipView.play_glide yaw spin so the hull rotates through the turn while
+	# _glide_thrusters / _emit_glide_jets fire twin-bore RCS puffs anchored to the rotating hp_rcs_* blocks.
+	var turn_deg := float(row.get("turn_deg", 60.0))
+	var turn_dur := float(row.get("turn_dur", 0.90))
+	var turn_yaw: float = A.cur_yaw - deg_to_rad(turn_deg)
+	var mass_k := float(row.get("turn_mass", 0.72 if float(A.L) < 18.0 else 0.95))
+	A.play_glide([{"kind": "turn", "yaw": turn_yaw, "w": 1.0}], 0.65,
+		{"mass": mass_k, "thrusters": true, "duration": turn_dur})
+
+
 func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: String, keep := true) -> bool:
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
@@ -1461,6 +1475,13 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	elif what == "move":
 		# issue 2042: drive A forward along +X so moving nozzle trails build and taper cleanly behind the stern
 		fx.set_engine("A", float(row.get("engine", 1.6)))
+	elif what == "turn":
+		# issue 3140: real ShipView.play_glide yaw turn driving _glide_thrusters and live nozzle-locked RCS puffs.
+		fx.set_engine("A", float(row.get("engine", 0.3)))
+		_start_bench_turn(row)
+	elif what == "thruster_states":
+		# issue 3140: three-state thruster capture row (parked -> cruise -> real play_glide turn) in one timeline.
+		fx.set_engine("A", float(row.get("parked_engine", 0.3)))
 	elif what == "wing":
 		# issue 2042: step a live patrol SquadronWing so its craft weave and draw trails on the shared kit
 		if A.hull != null and A.hull.has_method("step"):
@@ -1591,6 +1612,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var wi := 0
 	var step_jets := what == "jets" and bool(row.get("step_jets", false))
 	var jet_burst_t := 0.0
+	var ts_stage := 0
+	var ts_cruise_at := float(row.get("cruise_at", 0.35))
+	var ts_turn_at := float(row.get("turn_at", 1.15))
 	var move_speed := float(row.get("move_speed", 22.0))
 	var move_dur := float(row.get("move_dur", 0.75))
 	var brake_at := float(row.get("brake_at", 0.55))
@@ -1644,6 +1668,30 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 						sum2 += sa2.to_world(nz["p"])
 					track_p = sum2 / float(sa2.hull.nozzles.size())
 			_cam(track_p + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+		elif what == "turn" and is_instance_valid(A):
+			A._step_motion(STEP)
+			_cam(A.global_position + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+		elif what == "thruster_states" and is_instance_valid(A):
+			var elapsed_ts: float = float(fx.now) - t_ev
+			if elapsed_ts >= ts_turn_at:
+				if ts_stage < 2:
+					ts_stage = 2
+					fx.set_engine("A", float(row.get("parked_engine", 0.3)))
+					_start_bench_turn(row)
+				A._step_motion(STEP)
+				_cam(A.global_position + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+			elif elapsed_ts >= ts_cruise_at:
+				if ts_stage < 1:
+					ts_stage = 1
+					fx.set_engine("A", float(row.get("cruise_engine", 1.6)))
+				A.position.x += move_speed * STEP
+				var track_ts: Vector3 = A.global_position
+				if fx.ship("A") != null and fx.ship("A").hull.nozzles.size() > 0:
+					var sum_ts := Vector3.ZERO
+					for nz in fx.ship("A").hull.nozzles:
+						sum_ts += fx.ship("A").to_world(nz["p"])
+					track_ts = sum_ts / float(fx.ship("A").hull.nozzles.size())
+				_cam(track_ts + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
 		elif what == "wing" and is_instance_valid(A) and A.hull != null and A.hull.has_method("step"):
 			A.hull.step(STEP)
 		if fx.now + 1e-4 >= wound_at:

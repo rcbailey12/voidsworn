@@ -120,7 +120,9 @@ def build(ship, out):
                 node(f'hp_w{slot}_{wk}_{arc}_{k}', [-.10 - .10 * k, .08, 0], [1, 0, 0], [0, 0, 1],
                      dict(kind='gun', size='S', arc=arc, arc_deg=135, slot=slot, weapon=wk, radius=.02, socket=f's{slot}'))
     for k in range(3):
-        node(f'hp_eng_{k}', [-.5, .02, -.10 + .10 * k], [-1, 0, 0], [0, 0, 1], dict(kind='engine', radius=.05, engine=f'e{k}'))
+        ex_eng = H.engine_nozzle_extras(dict(name=f'e{k}', radius=.05, shape=H.engine_shape(fac),
+                                             width=.092, height=.092, aspect=1.0, recess=.022, inner_r=.025), fac)
+        node(f'hp_eng_{k}', [-.5, .02, -.10 + .10 * k], [-1, 0, 0], [0, 0, 1], ex_eng)
     if hangar:
         node('hp_bay_0', [.2, .08, 0], [1, 0, 0], [0, 1, 0], dict(kind='bay', hangar=hangar))
     for k, (sec, side) in enumerate(H.breach_layout(H.expected_breach(cls, fac))):
@@ -245,6 +247,145 @@ def main():
         rc, txt = run_check(SHIPJ, b)
         ok = rc != 0 and '6 written' in txt; bad += not ok
         print(('ok  ' if ok else 'WRONG'), 'the round 7 six-anchor export: the check', 'refused it (the table counts 5)' if ok else 'let it through')
+        # issue 3140: hp_eng_* nozzle metadata contract across all 6 factions, Sunward explicit geometry,
+        # Meridian aperture compatibility, and rejection of invalid nozzle shape extras
+        shape_table = [('voidsworn', 'circle'), ('corsair', 'circle'), ('hegemony', 'rect'),
+                       ('deathless', 'ring'), ('ithar', 'optic'), ('chorus', 'vent')]
+        for f_name, want_shape in shape_table:
+            got_shape = H.engine_shape(f_name)
+            ok = got_shape == want_shape; bad += not ok
+            print(('ok  ' if ok else 'WRONG'), f'engine shape {f_name}: {got_shape}, expected {want_shape}')
+        sun_ex = H.engine_nozzle_extras(dict(name='eng_main', radius=0.055, shape='circle', width=0.10, height=0.10,
+                                             aspect=1.0, recess=0.026, inner_r=0.0275), 'voidsworn')
+        ok = (sun_ex['shape'] == 'circle' and abs(sun_ex['width'] - 0.10) < 1e-6 and abs(sun_ex['height'] - 0.10) < 1e-6
+              and abs(sun_ex['aspect'] - 1.0) < 1e-6 and abs(sun_ex['recess'] - 0.026) < 1e-6
+              and abs(sun_ex['inner_r'] - 0.0275) < 1e-6 and not H.engine_metadata_problems('hp_eng_0', sun_ex))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'Sunward hp_eng extras preserve shape, width, height, aspect, recess, inner_r')
+        mer_ex = H.engine_nozzle_extras(dict(name='eng_rect', radius=0.04, aperture=[0.08, 0.03]), 'hegemony')
+        ok = (mer_ex['shape'] == 'rect' and mer_ex['aperture'] == [0.08, 0.03] and abs(mer_ex['width'] - 0.08) < 1e-6
+              and abs(mer_ex['height'] - 0.03) < 1e-6 and abs(mer_ex['aspect'] - (0.08 / 0.03)) < 1e-5
+              and not H.engine_metadata_problems('hp_eng_0', mer_ex))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'Meridian hp_eng extras stay 100% compatible with aperture + rect shape')
+        g_good, _ = CE.read_glb(os.path.join(d, code + '.glb'))
+        eng_nodes = [n for n in g_good['nodes'] if str(n.get('name', '')).startswith('hp_eng_')]
+        ok = bool(eng_nodes) and all(all(k in (n.get('extras') or {}) for k in ('shape', 'width', 'height', 'aspect', 'recess', 'inner_r', 'radius')) for n in eng_nodes)
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'exported GLB preserves all hp_eng nozzle metadata keys alongside radius')
+        b = os.path.join(tmp, 'bad_eng_shape'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_eng_'))['extras']['shape'] = 'hex_prism'
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.shape' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'invalid hp_eng extras.shape: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
+        # issue 3140: hp_rcs_* modeled twin-bore mouths contract (V16 r=0.20, V17 r=0.22 + outward mount offset)
+        rcs_ex = H.rcs_node_extras('P', (0.30, 0.25, 0.02), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+                                   mouths=[(0.30, 0.285, 0.006), (0.30, 0.285, 0.034)],
+                                   mouth_dir=(0.0, 1.0, 0.0), bore_radius=0.0038)
+        ok = (len(rcs_ex.get('mouths', [])) == 2
+              and abs(rcs_ex['mouths'][0][0] - (-0.035)) < 1e-5 and abs(rcs_ex['mouths'][0][1] - (-0.014)) < 1e-5
+              and abs(rcs_ex['mouths'][1][1] - 0.014) < 1e-5
+              and abs(rcs_ex['mouth_dir'][0] - (-1.0)) < 1e-5
+              and abs(rcs_ex['radius'] - 0.0038) < 1e-6
+              and not H.rcs_metadata_problems('hp_rcs_0', rcs_ex))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hp_rcs extras convert Blender twin-bore mouths and mouth_dir to glTF node-local space')
+        b = os.path.join(tmp, 'rcs_mouths_ok'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))['extras'].update(mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius'])
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc == 0 and 'PASS' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'valid hp_rcs extras.mouths and mouth_dir: the check', 'passed' if ok else 'failed')
+        if not ok: print(txt)
+        b = os.path.join(tmp, 'rcs_mouths_bad'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))['extras']['mouths'] = [[0.0, 0.0]]
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.mouths' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'malformed hp_rcs extras.mouths: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
+        # Codex Run 5 Blocker: extras.mouths without a finite non-zero extras.mouth_dir must be rejected by both
+        # hardpoints.rcs_metadata_problems() and check_export.py.
+        no_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths']))
+        zero_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=[0.0, 0.0, 0.0]))
+        ok = any('mouth_dir' in p for p in no_dir_probs) and any('mouth_dir' in p for p in zero_dir_probs); bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hardpoints.rcs_metadata_problems rejects mouths-only and zero-length mouth_dir')
+        b = os.path.join(tmp, 'rcs_mouths_no_dir'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+        hp_rcs_n['extras'].update(mouths=rcs_ex['mouths'], radius=rcs_ex['radius'])
+        hp_rcs_n['extras'].pop('mouth_dir', None)
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.mouth_dir' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'mouths-only hp_rcs without extras.mouth_dir: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
+        b = os.path.join(tmp, 'rcs_mouths_zero_dir'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+        hp_rcs_n['extras'].update(mouths=rcs_ex['mouths'], mouth_dir=[0.0, 0.0, 0.0], radius=rcs_ex['radius'])
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.mouth_dir' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hp_rcs extras.mouths with zero-length mouth_dir: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
+        # Codex Run 6 Blocker: string and boolean values in mouths, mouth_dir, radius, or bore_radius must NOT be
+        # coerced by float() and must be rejected by both hardpoints.rcs_metadata_problems() and check_export.py.
+        str_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=['1.0', 0.0, 0.0]))
+        bool_dir_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=[True, False, False]))
+        str_m_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=[['0.0', 0.0, 0.0]], mouth_dir=rcs_ex['mouth_dir']))
+        bool_r_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=True, bore_radius='0.01'))
+        ok = (any('mouth_dir' in p for p in str_dir_probs) and any('mouth_dir' in p for p in bool_dir_probs)
+              and any('mouths' in p for p in str_m_probs)
+              and any('radius' in p for p in bool_r_probs) and any('bore_radius' in p for p in bool_r_probs))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hardpoints.rcs_metadata_problems rejects string/bool mouth_dir, mouths, radius, and bore_radius')
+        for case_name, mut_fn, want_key in (
+            ('rcs_mouth_dir_str', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=['1.0', 0.0, 0.0], radius=rcs_ex['radius']), 'extras.mouth_dir'),
+            ('rcs_mouth_dir_bool', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=[True, False, False], radius=rcs_ex['radius']), 'extras.mouth_dir'),
+            ('rcs_mouths_str', lambda ex: ex.update(mouths=[['-0.035', '-0.014', '0.0'], ['-0.035', '0.014', '0.0']], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius']), 'extras.mouths'),
+        ):
+            b = os.path.join(tmp, case_name); shutil.copytree(d, b)
+            g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+            hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+            mut_fn(hp_rcs_n['extras'])
+            put(b, g, blob)
+            rc, txt = run_check(SHIPJ, b)
+            ok = rc != 0 and want_key in txt; bad += not ok
+            print(('ok  ' if ok else 'WRONG'), f'{case_name}: the check', 'refused it' if ok else 'let it through')
+            if not ok: print(txt)
+        # Codex Run 7 Blocker #2: float32-overflowing coordinates (1e39) and huge JSON integers (10**309) must
+        # return clean validation errors in hardpoints.py and check_export.py with zero OverflowError tracebacks.
+        huge_int = 10 ** 309
+        ovf_m_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=[[1e39, 0.0, 0.0]], mouth_dir=rcs_ex['mouth_dir']))
+        huge_m_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=[[huge_int, 0.0, 0.0]], mouth_dir=rcs_ex['mouth_dir']))
+        huge_d_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=[huge_int, 0.0, 0.0]))
+        huge_r_probs = H.rcs_metadata_problems('hp_rcs_0', dict(kind='rcs', side='P', mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=huge_int, bore_radius=1e39))
+        ok = (any('mouths' in p for p in ovf_m_probs) and any('mouths' in p for p in huge_m_probs)
+              and any('mouth_dir' in p for p in huge_d_probs)
+              and any('radius' in p for p in huge_r_probs) and any('bore_radius' in p for p in huge_r_probs))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'hardpoints.rcs_metadata_problems cleanly rejects 1e39 and 10**309 with zero OverflowError')
+        for case_name, mut_fn, want_key in (
+            ('rcs_mouths_1e39', lambda ex: ex.update(mouths=[[1e39, 0.0, 0.0], [-0.035, 0.014, 0.0]], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius']), 'extras.mouths'),
+            ('rcs_mouths_10pow309', lambda ex: ex.update(mouths=[[huge_int, 0.0, 0.0], [-0.035, 0.014, 0.0]], mouth_dir=rcs_ex['mouth_dir'], radius=rcs_ex['radius']), 'extras.mouths'),
+            ('rcs_mouth_dir_10pow309', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=[huge_int, 0.0, 0.0], radius=rcs_ex['radius']), 'extras.mouth_dir'),
+            ('rcs_radius_10pow309', lambda ex: ex.update(mouths=rcs_ex['mouths'], mouth_dir=rcs_ex['mouth_dir'], radius=huge_int), 'extras.radius'),
+        ):
+            b = os.path.join(tmp, case_name); shutil.copytree(d, b)
+            g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+            hp_rcs_n = next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_rcs_'))
+            mut_fn(hp_rcs_n['extras'])
+            put(b, g, blob)
+            rc, txt = run_check(SHIPJ, b)
+            ok = rc != 0 and want_key in txt and 'OverflowError' not in txt and 'Traceback' not in txt; bad += not ok
+            print(('ok  ' if ok else 'WRONG'), f'{case_name}: the check', 'refused it cleanly (no traceback)' if ok else 'failed or crashed')
+            if not ok: print(txt)
         print('PASS the hard point contract is proved on the round 7 ship' if not bad else f'FAIL {bad} case(s) did not behave')
         return 0 if not bad else 1
     finally:

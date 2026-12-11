@@ -174,8 +174,18 @@ def to_recipe(K, ship):
             engine = dict(name=f['id'], pos=P(f['exit']), dir=[-1.0, 0.0, 0.0], radius=float(f['radius']) * s)
             if 'aperture' in f:
                 engine['aperture'] = [float(size) * s for size in f['aperture']]
+            if 'shape' in f:
+                engine['shape'] = str(f['shape'])
+            for key in ('width', 'height', 'recess', 'inner_r'):
+                if key in f:
+                    engine[key] = float(f[key]) * s
+            if 'aspect' in f:
+                engine['aspect'] = float(f['aspect'])
+            elif 'width' in engine and 'height' in engine and engine['height'] > 0.0:
+                engine['aspect'] = engine['width'] / engine['height']
             hp['engines'].append(engine)
     # the sheet's own hard points: core, breach anchors, braking and boarding origins, bays
+    thrusters = [f for f in K.features if f.get('kind') == 'thruster' and f.get('mouths')]
     pts = []
     for p in K.points:
         side = {'port': 'P', 'stbd': 'S', 'P': 'P', 'S': 'S'}.get(p.get('side') or '', '')
@@ -183,7 +193,29 @@ def to_recipe(K, ship):
             if not p.get('dir'): raise ContractError(f'bay {p["name"]} has no launch direction (K.point dir=)')
             hp['bays'].append(dict(name=p['name'], pos=P(p['pos']), dir=list(p['dir']), hangar=hangar))
         else:
-            pts.append(dict(kind=p['kind'], name=p['name'], pos=P(p['pos']), side=side, section=p.get('section') or ''))
+            row = dict(kind=p['kind'], name=p['name'], pos=P(p['pos']), side=side, section=p.get('section') or '')
+            if p['kind'] == 'rcs':
+                mouths = p.get('mouths')
+                mouth_dir = p.get('mouth_dir') or p.get('dir')
+                bore_r = p.get('radius')
+                if not mouths and thrusters:
+                    pv = Vector(p['pos'])
+                    same_side = [f for f in thrusters if not side or (f['pos'][1] >= 0.0 if side == 'P' else f['pos'][1] <= 0.0)]
+                    best_t = min(same_side, key=lambda f: (Vector(f['pos']) - pv).length, default=None)
+                    if best_t is not None and (Vector(best_t['pos']) - pv).length <= 0.6:
+                        mouths = best_t.get('mouths')
+                        mouth_dir = mouth_dir or best_t.get('mouth_dir')
+                        if bore_r is None:
+                            bore_r = best_t.get('bore_radius')
+                if mouths:
+                    row['mouths'] = [P(m) for m in mouths]
+                if mouth_dir:
+                    dv = Vector(mouth_dir)
+                    if dv.length > 1e-6:
+                        row['mouth_dir'] = [float(c) for c in dv.normalized()]
+                if bore_r is not None and float(bore_r) > 0.0:
+                    row['bore_radius'] = float(bore_r) * s
+            pts.append(row)
     # a placed object (the relay beacon, a station: hardpoints.required_points) has no drive; every ship needs one
     placed = str(gamedata.ship_attr(game, 'cls', default='') or '') in ('beacon', 'station')
     if not hp['engines'] and not placed: raise ContractError('the sheet has no engine')

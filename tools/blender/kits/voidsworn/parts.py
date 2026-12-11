@@ -595,7 +595,8 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
         c, s = math.cos(a), math.sin(a)
         r1 = rt + (r_exit - rt) * 0.55 ** 1.5 + t
         p.add('strut%d' % i, 'mount', 'sworn', rod((bl + r_exit * 0.25, br * 0.97 * c, br * 0.97 * s), (bl * 0.45, r1 * c, r1 * s), 0.045, 6))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.2, front=P((xf, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.2, front=P((xf, 0, 0)), body_r=br,
+                 shape='circle', width=2.0 * r_exit, height=2.0 * r_exit, aspect=1.0, recess=bl * 0.48, inner_r=rt)
     return p
 
 
@@ -1764,6 +1765,7 @@ def thruster(r=0.3, nozzles=2):
     never a flat disc): a rolled lip, a dark bore"""
     p = Part('thruster')
     p.add('block', 'mount', 'siron2', block(-r, r, r * 0.7, r * 0.36, r * 0.14, zo=r * 0.2))
+    mouths = []
     for i in range(nozzles):
         y = (i - (nozzles - 1) / 2) * r * 0.75
         # a forged foot flange on the block, the barrel, a flared mouth with a rolled lip, then the bore narrowing to a throat
@@ -1772,9 +1774,11 @@ def thruster(r=0.3, nozzles=2):
                                                             (r * 0.5, r * 0.36), (r * 0.54, r * 0.33), (r * 0.52, r * 0.25), (r * 0.18, r * 0.13)],
                                                            12, closed=True), Matrix.Translation((0, y, r * 0.5))))
         p.add('nozzlebore%d' % i, 'body', 'embar', moved(_zrev([(r * 0.19, r * 0.14), (r * 0.19, 0.001)], 12), Matrix.Translation((0, y, r * 0.5))))
+        # After the (v.y, v.x, v.z) swap below, nozzle i's inner exit lip (r * 0.52 above the r * 0.5 translation) sits at (y, 0, r * 1.02).
+        mouths.append(P((y, 0.0, r * 1.02)))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
-    p.fit = dict(out=D((0, 0, 1)))
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.25)
     return p
 
 
@@ -1959,7 +1963,8 @@ def craft_drive(r_exit, body_len, bell_len=None, cowl_r=None, throat=0.55, reces
         a = 2 * math.pi * (i + 0.5) / 8 + ph
         st.append(_stud((xa, (rb + cr) / 2 * math.cos(a), (rb + cr) / 2 * math.sin(a)), (-1, 0, 0), r * 0.06))
     p.add('facestud', 'mount', 'sworn', _join(st))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t * 1.1, front=P((body_len, 0, 0)), body_r=cr)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t * 1.1, front=P((body_len, 0, 0)), body_r=cr,
+                 shape='circle', width=2.0 * r, height=2.0 * r, aspect=1.0, recess=bl * 0.48, inner_r=rt)
     return p
 
 

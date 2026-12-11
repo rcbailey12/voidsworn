@@ -471,13 +471,14 @@ def build(K):
                                                         skip=[(4.0, CF), (CA, -5.4)])))
 
     # ---------------- fittings ----------------
+    rcs_thrusters = {}
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
         p, n = lower_pt(5.6, side, 0.45)
-        K.thruster('Q1' + sn, tuple(p), tuple(n), r=0.2, inv='thrusters', note='bow attitude thruster on the lower facet')
+        rcs_thrusters[('bow', side)] = K.thruster('Q1' + sn, tuple(p), tuple(n), r=0.2, inv='thrusters', note='bow attitude thruster on the lower facet')
         RECESS.append((p, 0.24, 0.2))   # the thruster block: 0.4 long
         p, n = facet_pt(-5.2, side, 0.6)
-        K.thruster('Q2' + sn, tuple(p), tuple(n), r=0.2, inv='thrusters', note='stern attitude thruster on the upper facet')
+        rcs_thrusters[('stern', side)] = K.thruster('Q2' + sn, tuple(p), tuple(n), r=0.2, inv='thrusters', note='stern attitude thruster on the upper facet')
         RECESS.append((p, 0.2, 0.05))   # run 22: the courses stop at the thruster block, no bare slab round it
         for i, x in enumerate((-3.0, -3.8, -4.6)):
             p, n = facet_pt(x, side, 0.5)
@@ -703,9 +704,13 @@ def build(K):
         K.point('breach', 'hp_breach_%d' % i, (x, side * hw_at(x, z), z), side='port' if side > 0 else 'stbd', section=sec, note='on open side plating')
     for i, side in enumerate((1, -1)):
         p, n = lower_pt(5.6, side, 0.45)
-        K.point('rcs', 'hp_rcs_%d' % i, tuple(p), side='port' if side > 0 else 'stbd')
+        t_bow = rcs_thrusters.get(('bow', side)) or {}
+        K.point('rcs', 'hp_rcs_%d' % i, tuple(p), side='port' if side > 0 else 'stbd',
+                mouths=t_bow.get('mouths'), mouth_dir=t_bow.get('mouth_dir'), radius=t_bow.get('bore_radius'))
         p, n = facet_pt(-5.2, side, 0.6)
-        K.point('rcs', 'hp_rcs_%d' % (i + 2), tuple(p), side='port' if side > 0 else 'stbd')
+        t_stern = rcs_thrusters.get(('stern', side)) or {}
+        K.point('rcs', 'hp_rcs_%d' % (i + 2), tuple(p), side='port' if side > 0 else 'stbd',
+                mouths=t_stern.get('mouths'), mouth_dir=t_stern.get('mouth_dir'), radius=t_stern.get('bore_radius'))
         hw = st_at(-3.0)[1]
         K.point('board', 'hp_board_%d' % i, (-3.0, side * hw, BALL_Z), side='port' if side > 0 else 'stbd')
         # run 19: the boarding point is a real hatch in a forged round collar (the Hammer's cue), not bare plating

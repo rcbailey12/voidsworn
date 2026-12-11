@@ -577,6 +577,7 @@ def main():
             count['engine'] = count.get('engine', 0) + 1
             if fwd[0] > -.7: probs.append(f'{nm}: an engine exit must point aft')
             if not n.get('extras', {}).get('radius'): probs.append(f'{nm} has no extras.radius')
+            probs.extend(HP_CONTRACT.engine_metadata_problems(nm, n.get('extras') or {}))
         elif nm.startswith('hp_breach_'):
             count['breach'] = count.get('breach', 0) + 1; row['normal'] = [round(v, 3) for v in up]; ex = n.get('extras', {})
             sec, side = ex.get('section'), ex.get('side')
@@ -598,6 +599,7 @@ def main():
             if side not in ('P', 'S'): probs.append(f'{nm}: extras.side is {side!r}, not P or S')
             elif not p[2] * (-1 if side == 'P' else 1) > 0: probs.append(f'{nm}: a {"port" if side == "P" else "starboard"} braking origin sits on the other side (z {p[2]:+.3f})')
             if not fwd[0] >= .5: probs.append(f'{nm}: a braking origin must point forward (+X, thrust against the motion)')
+            probs.extend(HP_CONTRACT.rcs_metadata_problems(nm, ex))
             if len(probs) == before: origin_sides['rcs'].add(side)
         elif nm.startswith('hp_board_'):
             count['board'] = count.get('board', 0) + 1; ex = n.get('extras', {})
