@@ -1,0 +1,221 @@
+{
+  "issue": 1362,
+  "source": "tools/blender/vfx/build_debris_scraps_1362.py",
+  "pieces_per_faction": [
+    "armor_plate",
+    "rib_frame",
+    "conduit_module"
+  ],
+  "factions": {
+    "voidsworn": [
+      {
+        "name": "armor_plate",
+        "path": "voidsworn/armor_plate.glb",
+        "triangles": 500,
+        "vertices": 318,
+        "radius": 0.98,
+        "bytes": 386772,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic": 0.9686
+      },
+      {
+        "name": "rib_frame",
+        "path": "voidsworn/rib_frame.glb",
+        "triangles": 340,
+        "vertices": 236,
+        "radius": 0.98,
+        "bytes": 497556,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.9686
+      },
+      {
+        "name": "conduit_module",
+        "path": "voidsworn/conduit_module.glb",
+        "triangles": 440,
+        "vertices": 266,
+        "radius": 0.98,
+        "bytes": 507980,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.9686
+      }
+    ],
+    "hegemony": [
+      {
+        "name": "armor_plate",
+        "path": "hegemony/armor_plate.glb",
+        "triangles": 308,
+        "vertices": 170,
+        "radius": 0.98,
+        "bytes": 393136,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.9176
+      },
+      {
+        "name": "rib_frame",
+        "path": "hegemony/rib_frame.glb",
+        "triangles": 340,
+        "vertices": 188,
+        "radius": 0.98,
+        "bytes": 396108,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.9176
+      },
+      {
+        "name": "conduit_module",
+        "path": "hegemony/conduit_module.glb",
+        "triangles": 332,
+        "vertices": 184,
+        "radius": 0.98,
+        "bytes": 327344,
+        "png_images": 13,
+        "materials": 4,
+        "max_metallic": 0.898
+      }
+    ],
+    "corsair": [
+      {
+        "name": "armor_plate",
+        "path": "corsair/armor_plate.glb",
+        "triangles": 204,
+        "vertices": 118,
+        "radius": 0.98,
+        "bytes": 487860,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic": 0.8353
+      },
+      {
+        "name": "rib_frame",
+        "path": "corsair/rib_frame.glb",
+        "triangles": 448,
+        "vertices": 348,
+        "radius": 0.98,
+        "bytes": 507212,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic": 0.8353
+      },
+      {
+        "name": "conduit_module",
+        "path": "corsair/conduit_module.glb",
+        "triangles": 396,
+        "vertices": 300,
+        "radius": 0.98,
+        "bytes": 652632,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.8353
+      }
+    ],
+    "ithar": [
+      {
+        "name": "armor_plate",
+        "path": "ithar/armor_plate.glb",
+        "triangles": 140,
+        "vertices": 80,
+        "radius": 0.98,
+        "bytes": 546920,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.0
+      },
+      {
+        "name": "rib_frame",
+        "path": "ithar/rib_frame.glb",
+        "triangles": 288,
+        "vertices": 156,
+        "radius": 0.98,
+        "bytes": 559340,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.0
+      },
+      {
+        "name": "conduit_module",
+        "path": "ithar/conduit_module.glb",
+        "triangles": 308,
+        "vertices": 170,
+        "radius": 0.98,
+        "bytes": 562336,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.0
+      }
+    ],
+    "deathless": [
+      {
+        "name": "armor_plate",
+        "path": "deathless/armor_plate.glb",
+        "triangles": 168,
+        "vertices": 96,
+        "radius": 0.98,
+        "bytes": 598532,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.8784
+      },
+      {
+        "name": "rib_frame",
+        "path": "deathless/rib_frame.glb",
+        "triangles": 424,
+        "vertices": 224,
+        "radius": 0.98,
+        "bytes": 620612,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.8784
+      },
+      {
+        "name": "conduit_module",
+        "path": "deathless/conduit_module.glb",
+        "triangles": 220,
+        "vertices": 122,
+        "radius": 0.98,
+        "bytes": 603100,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.8784
+      }
+    ],
+    "chorus": [
+      {
+        "name": "armor_plate",
+        "path": "chorus/armor_plate.glb",
+        "triangles": 268,
+        "vertices": 256,
+        "radius": 0.98,
+        "bytes": 417020,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic": 0.0
+      },
+      {
+        "name": "rib_frame",
+        "path": "chorus/rib_frame.glb",
+        "triangles": 440,
+        "vertices": 414,
+        "radius": 0.98,
+        "bytes": 431100,
+        "png_images": 12,
+        "materials": 4,
+        "max_metallic": 0.0
+      },
+      {
+        "name": "conduit_module",
+        "path": "chorus/conduit_module.glb",
+        "triangles": 306,
+        "vertices": 316,
+        "radius": 0.98,
+        "bytes": 577020,
+        "png_images": 16,
+        "materials": 5,
+        "max_metallic": 0.0
+      }
+    ]
+  }
+}

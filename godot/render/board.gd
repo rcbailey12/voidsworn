@@ -1226,14 +1226,23 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 		props.add_child(mi)
 
 
-# Issue 2459 (RC6): the loose pieces round a hulk hex and on a debris hex come from the one wreck piece source
-# (world_living.gd wreck_pieces), with the same random draws as _rocks so the board's other props do not shift.
-func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float) -> void:
-	var pieces: Array = BV.LIVING.wreck_pieces()
+# Issue 2459 (RC6) + 1362: loose pieces round a hulk hex and on a debris hex draw faction-matched ship-kit scraps
+# when the battle has participating factions, falling back to wreck_pieces() when no battle factions are initialized,
+# with the same random draws as _rocks so the board's other props do not shift.
+func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "") -> void:
+	var facs: Array = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
+	var faction_entries: Array = BV.LIVING.faction_wreck_entries(facs) if not facs.is_empty() else []
+	var pieces: Array = BV.LIVING.wreck_pieces() if faction_entries.is_empty() else []
 	for i in n:
 		var mi := MeshInstance3D.new()
-		mi.mesh = pieces[rng.randi() % pieces.size()]
-		mi.material_override = BV.wreck_material()
+		if not faction_entries.is_empty():
+			var entry: Dictionary = faction_entries[rng.randi() % faction_entries.size()]
+			mi.mesh = entry["mesh"] as Mesh
+			mi.material_override = null
+			mi.set_meta("wreck_faction", String(entry["faction"]))
+		else:
+			mi.mesh = pieces[rng.randi() % pieces.size()]
+			mi.material_override = BV.wreck_material()
 		mi.set_meta("wreck_bit", true)
 		var s := rng.randf_range(s0, s1)
 		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
@@ -1652,7 +1661,7 @@ func _put_wreck(id: String, q: int, r: int, hull: bool, fac: String) -> bool:
 	rng.seed = hash("wreck|%s|%s" % [id, k])
 	var c := hex_world(q, r)
 	if fresh:
-		_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6, Neon on PR 2462): a kill's hulk gets torn pieces, not asteroids
+		_wreck_bits(c, rng, 2, 1.5, 3.0, fac if fac != "" else _unit_faction(id))   # issue 2459 + 1362: kill hulk gets faction torn pieces, not asteroids
 	if hull and not wreck_hulls.has(id):
 		wreck_hulls[id] = true
 		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)

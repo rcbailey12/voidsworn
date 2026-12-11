@@ -68,6 +68,7 @@ var _under_mi: MeshInstance3D = null
 var _terr_pts := {"neb": [], "storm": [], "debris": []}   # board positions of those hexes (the living look builds on them)
 var _rock_kind := "stone"
 var _fac := "voidsworn"
+var _battle_factions: Array[String] = []   # issue 1362: participating battle factions for faction-matched debris scraps
 var _debris_ships: Array = []
 var _living = null              # world_living.gd: B's gas, storm, debris and well (built the first time a look needs it)
 var _fx = null                  # battle FX node when passed in opts["fx"] (world_living combat light scatter)
@@ -195,6 +196,37 @@ func well_radius() -> float:
 	return _well_radius
 
 
+func battle_factions() -> Array[String]:
+	return _battle_factions.duplicate()
+
+
+static func _collect_battle_factions(view: Dictionary, opts: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	var seen := {}
+	var add_fac := func(raw: Variant) -> void:
+		var f := String(raw).strip_edges().to_lower()
+		if LIV.is_valid_scrap_faction(f) and not seen.has(f):
+			seen[f] = true
+			out.append(f)
+	var explicit = opts.get("factions", null)
+	if explicit is Array:
+		for f in explicit:
+			add_fac.call(f)
+	var units = view.get("units", [])
+	if units is Array:
+		# Collect player-side factions first, then enemy/other sides, so both participating sides stay deterministic.
+		for side_pass in [0, 1]:
+			for u in units:
+				if not (u is Dictionary) or u.get("fac") == null:
+					continue
+				var is_player := String(u.get("side", "")) == "player"
+				if (side_pass == 0 and is_player) or (side_pass == 1 and not is_player):
+					add_fac.call(u["fac"])
+	if opts.has("fac"):
+		add_fac.call(opts["fac"])
+	return out
+
+
 func step(dt: float) -> void:
 	if _batch != null:
 		_batch.step(dt)
@@ -222,6 +254,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		quality = "low"
 	var biome: Dictionary = opts.get("biome", {}) if opts.get("biome") is Dictionary else {}
 	var fac := String(opts.get("fac", "voidsworn"))
+	_battle_factions = _collect_battle_factions(view, opts)
 	var hw: Callable = opts["hex_world"]
 	var bseed := int(opts.get("seed", hash(str(view.get("round", 0)) + fac)))
 	_sky_seed = bseed

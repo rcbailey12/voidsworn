@@ -41,6 +41,7 @@ const CORONA_SUBDIV := 12
 var _chunk_task := -1
 var _chunk_job := {}
 var _wreck_slots: Array = []  # one replaceable kit slot per hex for issue 49's painted hull chunks
+var _wreck_tumble_batches: Array = []  # issue 1362: [{mmi, mm, items}] slow tumble for authored multi-material faction scraps
 var _hull_spin: Array = []
 var _legacy_debris_mats: Array[ShaderMaterial] = []
 var W = null                 # the world (world.gd)
@@ -2014,6 +2015,7 @@ func _process(dt: float) -> void:
 	clock += dt
 	for spin in _hull_spin:
 		(spin[0] as Node3D).rotate(spin[1], float(spin[2]) * dt)
+	_step_wreck_tumbles()
 	for g in gas_mats:
 		(g[0] as ShaderMaterial).set_shader_parameter("gas_time", clock)
 	for m in fog_mats:
@@ -2136,6 +2138,22 @@ func _clump_pose(p: Vector3, clump: Vector3, radius: float, raised: bool) -> Vec
 	return p + offset
 
 
+func _step_wreck_tumbles() -> void:
+	for batch in _wreck_tumble_batches:
+		var mm: MultiMesh = batch["mm"]
+		if mm == null:
+			continue
+		var items: Array = batch["items"]
+		var limit := mini(items.size(), mm.instance_count)
+		for i in limit:
+			var item: Dictionary = items[i]
+			var an := clock * float(item["rate"]) + float(item["phase"])
+			var rot := (item["base_rot"] as Basis) * Basis(item["axis"] as Vector3, an)
+			var xf := Transform3D(rot.scaled(Vector3.ONE * float(item["scale"])), item["origin"] as Vector3)
+			item["xf"] = xf
+			mm.set_instance_transform(i, xf)
+
+
 func _debris(ps: Array) -> void:
 	# world.gd also built the old scatter through add_debris_rocks. Its own material
 	# flag lets the two looks share meshes without leaving hidden rocks in the ship gaps.
@@ -2146,28 +2164,42 @@ func _debris(ps: Array) -> void:
 				_legacy_debris_mats.append(old)
 	_sync_legacy_debris()
 	var low: bool = W.quality == "low"
-	var shard_meshes := _shard_meshes()
-	var metal := ShaderMaterial.new()
-	metal.shader = SHADER_CACHE.for_code(WRECK_SHADER.replace("%NOISE%", WS.NOISE))
-	var hot := ShaderMaterial.new()
-	hot.shader = metal.shader
-	hot.set_shader_parameter("hot", 1.0)
-	var sun := LOOK.sky_sun_direction()
-	for wm in [metal, hot]:
-		(wm as ShaderMaterial).set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
-		(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)
-		(wm as ShaderMaterial).set_shader_parameter("detail_k", 0.0 if low else 1.0)
+	var active_factions := resolve_debris_factions(W, int(W.setting.get("seed", 7)))
+	var by_faction := {}
+	var faction_ready := true
+	for fac in active_factions:
+		var entries := faction_wreck_entries([fac])
+		if entries.is_empty():
+			faction_ready = false
+			break
+		by_faction[fac] = entries
+	var shard_meshes: Array = []
+	var metal: ShaderMaterial = null
 	var hot_materials := {}
-	for mk in shard_meshes.size():
-		var hm := hot.duplicate() as ShaderMaterial
-		var points := _hot_points(shard_meshes[mk])
-		for i in 3: hm.set_shader_parameter("hot_p%d" % i, points[i])
-		hot_materials[mk] = hm
-	var shards := {}     # "mesh|mat" -> [{xf, cd}]
+	if not faction_ready:
+		shard_meshes = _shard_meshes()
+		metal = ShaderMaterial.new()
+		metal.shader = SHADER_CACHE.for_code(WRECK_SHADER.replace("%NOISE%", WS.NOISE))
+		var hot := ShaderMaterial.new()
+		hot.shader = metal.shader
+		hot.set_shader_parameter("hot", 1.0)
+		var sun := LOOK.sky_sun_direction()
+		for wm in [metal, hot]:
+			(wm as ShaderMaterial).set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
+			(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)
+			(wm as ShaderMaterial).set_shader_parameter("detail_k", 0.0 if low else 1.0)
+		for mk in shard_meshes.size():
+			var hm := hot.duplicate() as ShaderMaterial
+			var points := _hot_points(shard_meshes[mk])
+			for i in 3: hm.set_shader_parameter("hot_p%d" % i, points[i])
+			hot_materials[mk] = hm
+	var shards := {}     # "fac|piece" (issue 1362) or "mesh|mat" (fallback) -> [{xf, cd, ...}]
+	var key_meta := {}   # key -> {mesh, faction, name, mat_mode}
 	var slots: Array = []
 	var dust: Array = []
 	var raised := {}
 	for patch in _patches(ps): raised[patch[0]] = true
+	var hex_idx := 0
 	for p in ps:
 		var clumps: Array[Vector3] = []
 		var phase := rng.randf() * TAU
@@ -2185,46 +2217,86 @@ func _debris(ps: Array) -> void:
 		if orbiting:
 			var radial: Vector3 = (p as Vector3) - W._well
 			tangent = Vector3(-radial.z, 0, radial.x).normalized()
-		# step 1 (issue 2459, RC6 in contrib/opus/plans/playtest_1130_root_causes.md): the loose scatter is small torn pieces
-		# from the one wreck piece source (wreck_pieces), not the rock library, so a wreck field reads as wreckage and never
-		# as one hulk ringed by asteroids
+		# step 1 (issue 1362 + 2459): loose small torn scraps matched to the participating factions in this fight
 		for i in (rng.randi_range(5, 7) if low else rng.randi_range(9, 13)):
-			var mk := rng.randi() % shard_meshes.size()
-			var key := "%d|0" % mk
+			var key := ""
+			var piece_mesh: Mesh = null
+			var piece_phase := 0.0
+			if faction_ready:
+				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
+				var fac_entries: Array = by_faction[fac]
+				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
+				key = "%s|%s" % [fac, String(entry["name"])]
+				piece_mesh = entry["mesh"] as Mesh
+				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(String(entry["name"]))) * TAU / 3.0
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": String(entry["name"]), "authored": true}
+			else:
+				var mk := rng.randi() % shard_meshes.size()
+				key = "%d|0" % mk
+				piece_mesh = shard_meshes[mk]
+				piece_phase = 0.0 if orbiting else float(mk) / 6.0
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "mt": 0}
 			if not shards.has(key):
 				shards[key] = []
 			var sc := WRECK_BIT_MIN + (WRECK_BIT_MAX - WRECK_BIT_MIN) * pow(rng.randf(), 2.0)
 			var basis: Basis = W._rand_basis(rng)
 			if orbiting: basis = Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), atan2(-tangent.z, tangent.x), rng.randf_range(-0.2, 0.2)))
 			var b := basis.scaled(Vector3.ONE * sc)
-			var radius := _piece_radius(shard_meshes[mk]) * sc
+			var radius := _piece_radius(piece_mesh) * sc
 			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, false))
 			var spin := wreck_tumble(sc, xf.origin)
-			var axis := (basis.inverse() * Vector3.UP if orbiting else b.x.normalized()) * spin
-			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, 0.0 if orbiting else float(mk) / 6.0)})
-		# step 2: wreckage that reads as wreckage: mostly mid-size pieces, and often one big one that carries the patch's
-		# silhouette at battle distance
+			var axis_unit := (basis.inverse() * Vector3.UP if orbiting else basis.x).normalized()
+			var axis := axis_unit * spin
+			shards[key].append({
+				"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase),
+				"base_rot": basis.orthonormalized(), "scale": sc, "origin": xf.origin, "axis": axis_unit, "rate": spin, "phase": piece_phase,
+			})
+		# step 2: mid-size and hero faction hull/part-kit scraps carrying the patch silhouette at c100 and c170
 		var last_slot := {}
 		for i in rng.randi_range(3, 5) + (1 if rng.randf() < 0.55 else 0):
-			var mk := rng.randi() % shard_meshes.size()
-			var mt := 1 if rng.randf() < 0.22 else 0
-			var key := "%d|%d" % [mk, mt]
+			var key := ""
+			var piece_mesh: Mesh = null
+			var piece_phase := 0.0
+			if faction_ready:
+				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
+				var fac_entries: Array = by_faction[fac]
+				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
+				key = "%s|%s" % [fac, String(entry["name"])]
+				piece_mesh = entry["mesh"] as Mesh
+				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(String(entry["name"]))) * TAU / 3.0
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": String(entry["name"]), "authored": true}
+			else:
+				var mk := rng.randi() % shard_meshes.size()
+				var mt := 1 if rng.randf() < 0.22 else 0
+				key = "%d|%d" % [mk, mt]
+				piece_mesh = shard_meshes[mk]
+				piece_phase = 0.0 if orbiting else float(mk) / 6.0
+				if not key_meta.has(key):
+					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "mt": mt}
 			if not shards.has(key):
 				shards[key] = []
 			var sc := rng.randf_range(1.3, 2.6) if i > 0 else rng.randf_range(2.6, 3.8)
 			if i == 0:
-				var size_v: Vector3 = (shard_meshes[mk] as Mesh).get_aabb().size
+				var size_v: Vector3 = piece_mesh.get_aabb().size
 				sc = maxf(sc, 4.0 / maxf(size_v.x, maxf(size_v.y, size_v.z)))
-			var b := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * sc)
+			var base_rot := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
 			if orbiting:
-				b = Basis.from_euler(Vector3(rng.randf_range(-0.25, 0.25), atan2(-tangent.z, tangent.x), rng.randf_range(-0.25, 0.25))).scaled(Vector3.ONE * sc)
-			var radius := _piece_radius(shard_meshes[mk]) * sc
+				base_rot = Basis.from_euler(Vector3(rng.randf_range(-0.25, 0.25), atan2(-tangent.z, tangent.x), rng.randf_range(-0.25, 0.25)))
+			var b := base_rot.scaled(Vector3.ONE * sc)
+			var radius := _piece_radius(piece_mesh) * sc
 			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, i == 0 and raised.has(p)))
 			# Derive the animation from the pose, without changing the seeded layout.
 			var spin := wreck_tumble(sc, xf.origin)
-			var axis := (b.orthonormalized().inverse() * Vector3.UP if orbiting else b.x.normalized()) * spin
+			var axis_unit := (base_rot.orthonormalized().inverse() * Vector3.UP if orbiting else base_rot.x).normalized()
+			var axis := axis_unit * spin
 			last_slot = {"key": key, "index": shards[key].size(), "xf": xf, "scale": sc, "axis": axis, "rate": spin, "orbiting": orbiting}
-			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, 0.0 if orbiting else float(mk) / 6.0)})
+			shards[key].append({
+				"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase),
+				"base_rot": base_rot.orthonormalized(), "scale": sc, "origin": xf.origin, "axis": axis_unit, "rate": spin, "phase": piece_phase,
+			})
 		slots.append(last_slot)
 		for j in (16 if low else 48):
 			var clump: Vector3 = clumps[j % count]
@@ -2233,25 +2305,44 @@ func _debris(ps: Array) -> void:
 		# The same sparse tan haze on both tiers. Particle count is reduced before presence.
 		for clump in clumps:
 			dust.append({"at": p + clump + Vector3(0, -2.5, 0), "size": 4.5, "alpha": 0.06, "hex": p})
+		hex_idx += 1
 	var n := 0
 	var instances := {}
 	for key in shards:
-		var parts: PackedStringArray = str(key).split("|")
+		var km: Dictionary = key_meta[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
-		mm.mesh = shard_meshes[int(parts[0])]
+		mm.mesh = km["mesh"] as Mesh
 		var xs: Array = shards[key]
 		mm.instance_count = xs.size()
 		for i in xs.size():
 			mm.set_instance_transform(i, xs[i].xf)
 			mm.set_instance_custom_data(i, xs[i].cd)
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "WreckKit_%s_%s" % [WRECK_NAMES[int(parts[0])], parts[1]]
-		mmi.set_meta("wreck_piece", WRECK_NAMES[int(parts[0])])
-		mmi.multimesh = mm
-		mmi.material_override = hot_materials[int(parts[0])] if parts[1] == "1" else metal
-		mmi.extra_cull_margin = 8.0     # the shader tumbles each piece about its middle
+		if bool(km["authored"]):
+			var fac := String(km["faction"])
+			var pname := String(km["name"])
+			mmi.name = "WreckScrap_%s_%s" % [fac, pname]
+			mmi.set_meta("wreck_piece", "%s/%s" % [fac, pname])
+			mmi.set_meta("wreck_faction", fac)
+			mmi.multimesh = mm
+			mmi.material_override = null   # render authored faction PBR surfaces natively
+			var tumble_items: Array = []
+			for item in xs:
+				tumble_items.append({
+					"xf": item["xf"], "base_rot": item["base_rot"], "scale": item["scale"], "origin": item["origin"],
+					"axis": item["axis"], "rate": item["rate"], "phase": item["phase"],
+				})
+			_wreck_tumble_batches.append({"mmi": mmi, "mm": mm, "items": tumble_items})
+		else:
+			var mk := int(km["mk"])
+			var mt := int(km["mt"])
+			mmi.name = "WreckKit_%s_%d" % [WRECK_NAMES[mk], mt]
+			mmi.set_meta("wreck_piece", WRECK_NAMES[mk])
+			mmi.multimesh = mm
+			mmi.material_override = hot_materials[mk] if mt == 1 else metal
+		mmi.extra_cull_margin = 8.0     # tumbling piece clearance
 		add_child(mmi)
 		instances[key] = mmi
 		n += xs.size()
@@ -2273,8 +2364,8 @@ func _debris(ps: Array) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 10.0
 		add_child(mi)
-	W.notes.append("living debris: %d wreck pieces on %d hexes" % [n, ps.size()])
-	W.notes.append("debris: 2 to 3 sub-clumps, four-unit ship gaps, tan dust %d, sun glints, three hot points per heated kit piece" % dust.size())
+	W.notes.append("living debris: %d wreck pieces on %d hexes (factions: %s)" % [n, ps.size(), ",".join(active_factions)])
+	W.notes.append("debris: 2 to 3 sub-clumps, four-unit ship gaps, tan dust %d, faction part-kit scraps (%s)" % [dust.size(), "authored" if faction_ready else "fallback"])
 	W.notes.append("legacy debris: %d materials hidden in living/cine and restored in today/holo" % _legacy_debris_mats.size())
 
 
@@ -2382,16 +2473,86 @@ void fragment() {
 
 const WRECK_NAMES := ["hull_fragment", "broken_frame", "truss", "hull_section", "engine_bell", "weapon_sponson"]
 const WRECK_DIR := "res://world/wreckage/"
+# Issue 1362: faction-authentic torn ship-kit scraps across all 6 factions (tools/blender/vfx/build_debris_scraps_1362.py).
+const FACTION_SCRAP_FACTIONS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]
+const FACTION_SCRAP_PIECES := ["armor_plate", "rib_frame", "conduit_module"]
+const FACTION_SCRAP_FALLBACK := ["voidsworn", "corsair"]
 static var _wreck_mesh_cache: Array = []
 static var _wreck_kit_strict_cache: Array = []
+static var _faction_wreck_cache: Dictionary = {}
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
 static func clear_static() -> void:
 	_wreck_mesh_cache = []
 	_wreck_kit_strict_cache = []
+	_faction_wreck_cache.clear()
 	_piece_radii.clear()   # keyed by those meshes' instance ids
 	_bolt_card = null   # issue 1360: the shared bolt card
+
+
+static func is_valid_scrap_faction(faction: String) -> bool:
+	return FACTION_SCRAP_FACTIONS.has(faction.strip_edges().to_lower())
+
+
+static func faction_wreck_paths(faction: String) -> Array[String]:
+	var fac := faction.strip_edges().to_lower()
+	var out: Array[String] = []
+	if not is_valid_scrap_faction(fac):
+		return out
+	for piece in FACTION_SCRAP_PIECES:
+		out.append(WRECK_DIR.path_join(fac).path_join(String(piece) + ".glb"))
+	return out
+
+
+static func faction_wreck_pieces(faction: String) -> Array:
+	var fac := faction.strip_edges().to_lower()
+	if not is_valid_scrap_faction(fac):
+		return []
+	if not _faction_wreck_cache.has(fac):
+		var loaded: Array = []
+		for piece in FACTION_SCRAP_PIECES:
+			var path := WRECK_DIR.path_join(fac).path_join(String(piece) + ".glb")
+			var mesh := _load_wreck_glb_mesh(path)
+			if mesh != null:
+				loaded.append({"faction": fac, "name": String(piece), "path": path, "mesh": mesh})
+		_faction_wreck_cache[fac] = loaded
+	return _faction_wreck_cache[fac]
+
+
+static func faction_wreck_entries(factions: Array) -> Array:
+	var out: Array = []
+	var seen := {}
+	for raw in factions:
+		var fac := String(raw).strip_edges().to_lower()
+		if seen.has(fac) or not is_valid_scrap_faction(fac):
+			continue
+		seen[fac] = true
+		out.append_array(faction_wreck_pieces(fac))
+	return out
+
+
+# Issue 1362: pull participating factions (player + enemy) from the battle world, with deterministic fallback to
+# voidsworn/corsair when the world has no initialized faction list.
+static func resolve_debris_factions(world_node, _seed_v: int = 7) -> Array[String]:
+	var out: Array[String] = []
+	var seen := {}
+	if world_node != null and world_node is Object and world_node.has_method("battle_factions"):
+		for raw in world_node.battle_factions():
+			var fac := String(raw).strip_edges().to_lower()
+			if is_valid_scrap_faction(fac) and not seen.has(fac):
+				seen[fac] = true
+				out.append(fac)
+	elif world_node != null and world_node is Object:
+		var setting_v = world_node.get("setting")
+		if setting_v is Dictionary and setting_v.has("fac"):
+			var fac := String(setting_v["fac"]).strip_edges().to_lower()
+			if is_valid_scrap_faction(fac):
+				out.append(fac)
+	if out.is_empty():
+		for fallback_fac in FACTION_SCRAP_FALLBACK:
+			out.append(String(fallback_fac))
+	return out
 
 
 # Issue #230 AS14: the one tumble figure of record (contrib/opus/briefs/environment_reconciliation.md section 1). A
@@ -2473,9 +2634,10 @@ static func _load_wreck_glb_mesh(path: String) -> Mesh:
 		if scene != null:
 			node = scene.instantiate()
 	if node == null and FileAccess.file_exists(path):
-		# Also work in the runner's fresh checkout before editor import.
+		# Also work in the runner's fresh checkout before editor import; keep embedded PNG maps uncompressed.
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
+		state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
 		if doc.append_from_buffer(FileAccess.get_file_as_bytes(path), "", state) == OK:
 			node = doc.generate_scene(state)
 	var mi := WR._find_mesh(node) if node != null else null
@@ -2714,10 +2876,21 @@ func _install_chunks() -> void:
 			mm.set_instance_custom_data(dst, old.get_instance_custom_data(src))
 			dst += 1
 		group.mmi.multimesh = mm
+		for batch in _wreck_tumble_batches:
+			if batch["mmi"] == group.mmi:
+				var kept_items: Array = []
+				var old_items: Array = batch["items"]
+				for src in old_items.size():
+					if not group.indices.has(src):
+						kept_items.append(old_items[src])
+				batch["mm"] = mm
+				batch["items"] = kept_items
+				break
 	_wreck_slots.clear()
 	W.notes.append("painted hull debris: %d cached chunks, %d instances" % [meshes.size(), index])
 
 func _exit_tree() -> void:
+	_wreck_tumble_batches.clear()
 	for mat in _legacy_debris_mats:
 		mat.set_shader_parameter("living_terrain", false)
 	if _chunk_task >= 0:
