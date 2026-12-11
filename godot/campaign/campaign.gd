@@ -1224,6 +1224,71 @@ func effArch(arch, fac) -> Variant:
 
 # ---------------- sector map generation ----------------
 func _is(n, types: Array) -> bool: return types.has(n["type"])
+# Issue 3615: count stops of one type in a column.
+func _col_type_count(col: Array, t: String) -> int:
+	var n := 0
+	for stop in col:
+		if stop["type"] == t: n += 1
+	return n
+# Issue 3615: check per-column encounter invariants before committing an inter-column swap.
+func _col_constraints_ok(col: Array, ci: int) -> bool:
+	var fights := 0
+	var rests := 0
+	var has_shipyard := false
+	var has_elite := false
+	for stop in col:
+		var t: String = str(stop["type"])
+		if ci == 1 and (t == "elite" or t == "drydock" or t == "field"): return false
+		if t == "battle" or t == "elite": fights += 1
+		if t == "shipyard" or t == "drydock": rests += 1
+		if t == "shipyard": has_shipyard = true
+		if t == "elite": has_elite = true
+	return fights >= 1 and rests <= 1 and (ci != 3 or has_shipyard) and (ci != 4 or has_elite)
+# Issue 3615: satisfy per-column copy limits (<= ceil(N/2)) via type-conserving swaps across columns 1..4 first,
+# preserving the sector encounter mix without consuming RNG; fall back to a single-stop rewrite only when no legal swap exists.
+func _rebalance_sector_types(cols: Array) -> void:
+	const SWAP_PREF := ["battle", "event", "field", "elite", "shipyard"]
+	for ci in range(1, 5):
+		var col: Array = cols[ci]
+		var max_c := mini(cols[ci - 1].size(), ceili(float(col.size()) * 0.5))
+		for stop in col:
+			var t: String = str(stop["type"])
+			if _col_type_count(col, t) <= max_c: continue
+			var swapped := false
+			for want_t in SWAP_PREF:
+				if want_t == t or _col_type_count(col, want_t) >= max_c: continue
+				for cj in range(1, 5):
+					if cj == ci: continue
+					var other: Array = cols[cj]
+					var max_other := mini(cols[cj - 1].size(), ceili(float(other.size()) * 0.5))
+					if _col_type_count(other, t) >= max_other: continue
+					for o in other:
+						if o["type"] != want_t: continue
+						stop["type"] = want_t
+						o["type"] = t
+						if _col_constraints_ok(col, ci) and _col_constraints_ok(other, cj):
+							swapped = true
+							break
+						stop["type"] = t
+						o["type"] = want_t
+					if swapped: break
+				if swapped: break
+			if not swapped:
+				stop["type"] = "event" if t == "battle" else "battle"
+	var c5: Array = cols[5]
+	var max_c5 := mini(cols[4].size(), ceili(float(c5.size()) * 0.5))
+	for stop in c5:
+		var t5: String = str(stop["type"])
+		if _col_type_count(c5, t5) <= max_c5: continue
+		var best_r := "drydock"
+		var best_cnt := 99
+		for cand_r in ["shipyard", "drydock", "field"]:
+			if cand_r == t5: continue
+			var cnt := _col_type_count(c5, cand_r)
+			if cnt < best_cnt:
+				best_cnt = cnt
+				best_r = cand_r
+		stop["type"] = best_r
 # Issue 3615: interleave repeated stop types so adjacent lanes stay distinct without consuming RNG.
 func _interleave_col(col: Array) -> Array:
 	var n := col.size()
@@ -1346,6 +1411,7 @@ func genSector(s: int) -> Dictionary:
 		var cand = col.filter(func(n): return n["type"] == "event" or (n["type"] == "battle" and fights.size() > 1))
 		if cand.size() > 0:
 			var nf = pick(cand); nf["type"] = "field"
+	_rebalance_sector_types(cols)
 	var edges = []
 	for c in range(COLS - 1):
 		var from_col: Array = cols[c]
@@ -1354,14 +1420,6 @@ func genSector(s: int) -> Dictionary:
 			for a in from_col:
 				for b in to_col: edges.append([a["id"], b["id"]])
 			continue
-		# Cap repeated types at ceil(N/2) so adjacent lanes in to_col can always be distinct for planar 2-exit forks.
-		var max_copies := mini(from_col.size(), ceili(float(to_col.size()) * 0.5))
-		var counts := {}
-		for b in to_col:
-			if counts.get(b["type"], 0) == max_copies:
-				if c == COLS - 3: b["type"] = "shipyard" if b["type"] == "drydock" else "drydock"
-				else: b["type"] = "event" if b["type"] == "battle" else "battle"
-			counts[b["type"]] = counts.get(b["type"], 0) + 1
 		to_col = _interleave_col(to_col)
 		var to_n := to_col.size()
 		for i in range(to_n):

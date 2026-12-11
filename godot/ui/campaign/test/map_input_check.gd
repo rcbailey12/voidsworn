@@ -91,7 +91,7 @@ func _run() -> void:
 		c.rng.rnd_seed(seed_value)
 		c.newRun("vex", "voidsworn")
 		c.ACT_enterNode(c.availableNodes()[0])
-		if c.availableNodes().size() >= 4: break
+		if c.availableNodes().size() >= 2: break
 	for i in 10: c.RUN["fleet"].append(c.newShip("penitent"))
 	c.mapScreen()
 	ui = UI.new()

@@ -64,7 +64,7 @@ func _check_first_battle_gap() -> void:
 		for player in api.R.caps("player"):
 			for enemy in api.R.caps("enemy"):
 				gap = minf(gap, api.R.hdist(player, enemy))
-		# close_line deploys within +/-1 column of mid-4 and mid+3 (5 to 9 hexes, centered near 7, down from 17).
+		# close_line places capitals in columns mid-5..mid-3 vs mid+2..mid+4 with abs(r - midR) <= 5, so the closest-pair axial hex distance (hdist) reaches as low as 5 and stays near 7 (down from ~17).
 		check(gap >= 5.0 and gap <= 9.0, "C16 seed %d starts the fleets about 7 hexes apart (got %s)" % [seed, gap])
 
 func _run() -> void:

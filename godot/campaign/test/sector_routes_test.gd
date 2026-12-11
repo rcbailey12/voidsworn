@@ -22,6 +22,8 @@ func _init() -> void:
 	var mid_edges := 0
 	var sum_dy := 0.0
 	var max_dy := 0.0
+	var mix_14 := {}
+	var fights_14 := 0
 	var first_repeat := ""
 	var first_crossing := ""
 	var first_leap := ""
@@ -95,21 +97,26 @@ func _init() -> void:
 				var exits: Array = next_types[stop["id"]]
 				if col > 0:
 					eligible += 1
+					var stype: String = str(stop["type"])
+					mix_14[stype] = int(mix_14.get(stype, 0)) + 1
+					if stype == "battle" or stype == "elite": fights_14 += 1
 					if exits.size() == 2: two_exits += 1
 				if exits.size() == 2 and exits[0] == exits[1]:
 					same_type += 1
 					if first_repeat.is_empty():
 						first_repeat = "seed %d, stop %s, type %s" % [seed_value, stop["id"], exits[0]]
 	var rate := 100.0 * two_exits / eligible
+	var fight_rate := 100.0 * fights_14 / eligible
 	var avg_dy := sum_dy / float(maxi(1, mid_edges))
 	print("Sector routes: %d sectors, %d/%d stops in columns 1 to 4 with two exits (%.2f%%), %d same-type forks, %d row crossings, %d pos crossings, %d big leaps, avg |dy| %.4f, max |dy| %.4f" % [
 		SECTORS, two_exits, eligible, rate, same_type, row_crossings, pos_crossings, big_leaps, avg_dy, max_dy])
+	print("Encounter mix (cols 1 to 4): fights %d/%d (%.2f%%), mix %s" % [fights_14, eligible, fight_rate, str(mix_14)])
 	if same_type > 0: printerr("First same-type fork: " + first_repeat)
 	if row_crossings > 0 or pos_crossings > 0: printerr("First crossing: " + first_crossing)
 	if backward_hops > 0: printerr("Backward hops: %d" % backward_hops)
 	if big_leaps > 0: printerr("First big leap: " + first_leap)
-	var passed := rate >= 80.0 and same_type == 0 and row_crossings == 0 and pos_crossings == 0 and backward_hops == 0 and big_leaps == 0
-	print("PASS: sector route choices" if passed else "FAIL: expected >=80% two-exit stops, zero same-type forks, zero crossings, zero backward hops, and zero |drow|>1 leaps")
+	var passed := rate >= 80.0 and fight_rate >= 58.0 and fight_rate <= 61.5 and same_type == 0 and row_crossings == 0 and pos_crossings == 0 and backward_hops == 0 and big_leaps == 0
+	print("PASS: sector route choices" if passed else "FAIL: expected >=80% two-exit stops, fight share 58.0..61.5%, zero same-type forks, zero crossings, zero backward hops, and zero |drow|>1 leaps")
 	quit(0 if passed else 1)
 
 func _segments_cross(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> bool:
