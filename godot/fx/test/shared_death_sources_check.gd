@@ -18,7 +18,7 @@ const WATCH := {
 	"fx/layers/debris.gd": ["death_cloud", "dress_plate", "death_fragment", "shed"],
 	"fx/fx_damage_plume.gd": ["set_gas", "puff", "build"],
 	"render/board.gd": ["_fallback_hulk"],
-	"world/blocker_visuals.gd": ["hulk_fallback"],
+	"world/blocker_visuals.gd": ["hulk_fallback", "_generic_wreck_material"],
 }
 var failures := 0
 
@@ -60,7 +60,7 @@ func _colour_guard() -> void:
 	var smoke_layer := FileAccess.get_file_as_string("res://fx/layers/smoke.gd")
 	_check(not ("WASH_GAS" in impact or "NO_SMOKE" in smoke_layer or "AMOUNT" in smoke_layer), "no duplicate smoke tables")
 	var world := FileAccess.get_file_as_string("res://world/world_living.gd")
-	_check(not "hot_col" in world and "authored_heat" in world, "prebuilt scatter uses kit vertex paint")
+	_check(not "hot_col" in world and "use_faction_paint ? faction_paint.rgb : COLOR.rgb" in world, "prebuilt scatter uses kit vertex paint")
 
 
 func _run() -> void:

@@ -4,7 +4,7 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).
-- Write down the commit you reviewed (the short id shown on the repo's main page).
+- Record the full commit SHA you reviewed. For a PR, verify it is still the head before posting.
 - For every file: total line count, and the exact text of the first 40 characters of the LAST line.
 - Big files (over 1,500 lines or 60 KB): read in parts by line range and list each range you read. Never assume the rest.
 - If you cannot see the end of a file, stop and say so.
@@ -25,15 +25,22 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 - End with "Not checked": what you did not read or could not verify.
 
 ## 5. Output
-- PR reviews (R479): the comment opens with one verdict line (APPROVE, APPROVE WITH CHANGES or REQUEST CHANGES, the commit it read). Below it, list blockers only, each with file:line and its fix. Fold nits into one closing line. A re-review covers only the diff since the commit the last review pinned, plus, when main has moved, a check of mergeability and of files both sides changed (no need to reread unchanged files). Keep the whole comment short enough to read in a minute. Full audits use the table below.
+- PR reviews (R479): open with one verdict line naming the reviewed commit. Below it, list blockers only, each with file:line and its fix. Fold nits into one closing line. A re-review covers only the diff since the commit the last review pinned, plus, when main has moved, a check of mergeability and of files both sides changed (no need to reread unchanged files). Keep the verdict and notes short enough to read in a minute. Full audits use the table below.
 - Table: # | finding | OBSERVED/INFERRED | file:line | exact quote | why it matters | your fix | confidence (high/med/low)
 - Then your one recommended next step.
-- A review of a pull request goes on that pull request as one comment (R499, Ryan Nov 30 2026): no branch, no review-record
-  pull request. Only a full audit with no pull request to sit on is saved as `contrib/<your-name>/reviews/<topic>.md`. Do not
-  edit any file outside `contrib/`.
-- From T3 Code, Neon posts the verdict with the shared PC command in [Neon on the PC](playbooks/pc.md#neon-on-the-pc) (R537). It adds `Neon (review):` and the reviewed commit to the verdict line. An eligible MERGE or APPROVE is posted as the GitHub approval itself. Do not post a separate comment as well. A picture or sound PR waiting for Ryan gets only the verdict comment.
+- Post one verdict on the PR (R499, Ryan Nov 30 2026). No review-record branch or PR. Only a standalone audit goes
+  in `contrib/<your-name>/reviews/<topic>.md`. Outside audits stay in `contrib/`. Read-only reviewers and Artoo
+  leave fixes to the Board (RULEBOOK 2.10).
+- Assigned PC reviewers use `tools/pc/review_verdict.js` as shown in [Neon on the PC](playbooks/pc.md#neon-on-the-pc)
+  (R537). Supply notes without a header. The helper adds reviewer, verdict and full commit. Stop if the PR closes
+  or the head changes. Review the new head before posting. Never duplicate the verdict in a separate comment.
+- Only `MERGE` and `APPROVE` can post a GitHub approval pinned to the reviewed head of a ready, same-repo PR into
+  main. The helper checks "All checks" and requests squash auto-merge under RULEBOOK 2.2, the sole PC GraphQL
+  exception to REST. GitHub requires green and the Board can veto.
+- `APPROVE WITH CHANGES`, `REQUEST CHANGES` and other verdicts are comment-only. So are drafts, forks, other bases,
+  a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
 
 ## Tips for whoever starts the review
 - One system per run (battle rules, then AI, then menus...), not "the whole game".
 - Paste this file's rules into the prompt, or tell the agent: "Follow docs/REVIEW_PROTOCOL.md exactly."
-- Claude checks every claim against the code before merging anything (see docs/ship_pipeline/AUDIT_SYNTHESIS.md).
+- The Board checks every claim against the code before merging (RULEBOOK 2.1, current occupant in HANDOFF.md section 0).

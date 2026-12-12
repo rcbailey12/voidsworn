@@ -3,7 +3,7 @@ extends SceneTree
 # 1. Jump Gate 3D landmark & exit stop marker on Sectors I and II (sector < 3) ONLY; absent on Sector III (Hollow Sun finale).
 #    - Custom faceted ArrayMesh via SurfaceTool (zero PrimitiveMesh, zero procedural noise volumetric shaders).
 #    - Clears boss hull and Hollow Sun disc; boss stop click/pick hit test remains unobstructed across Sectors 1, 2, 3.
-# 2. Old Battlefield ("boneyard") wrecks & scraps keep cold dead steel (ember == 0.0, zero orange embers) AND carry
+# 2. Old Battlefield ("boneyard") wrecks & scraps keep cold faction materials (zero orange embers) AND carry
 #    warm amber-gold Hollow Sun directional rim lighting (sun_pos, rim_col, rim_strength) plus CRLF-safe shader output.
 # 3. Asteroid Frontier ("frontier") breaks up the linear fence row into asymmetric multi-tier pockets, hero monoliths,
 #    sweeping pebble drift (wide scale contrast, 2D XZ + Y non-collinearity, varied rock meshes/orientations/aspects),
@@ -14,6 +14,9 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Map3D := preload("res://ui/campaign/map3d.gd")
+const System := preload("res://ui/campaign/map3d_system.gd")
+const Props := preload("res://ui/campaign/map3d_props.gd")
+const ShaderKeep := preload("res://render/shader_keep.gd")
 const MapSH := preload("res://ui/campaign/map3d_shaders.gd")
 const HT := preload("res://render/hull_table.gd")
 const ShipView := preload("res://render/ship_view.gd")
@@ -280,10 +283,7 @@ func _check_jump_gates() -> void:
 
 		# Also verify Low quality rebuild on Sector 1 keeps clean JumpGate ArrayMesh.
 		if sector == 1:
-			ui.map_quality = "low"
-			chart.set_quality("low")
-			chart.sync()
-			await _wait_map(chart)
+			await _check_hulls(chart)
 			var low_gate: Node3D = chart.root3.get_node_or_null("JumpGate")
 			var low_prims := 0
 			if low_gate != null:
@@ -298,7 +298,102 @@ func _check_jump_gates() -> void:
 		await process_frame
 
 
+func _check_grave_materials(landmark: Node3D, sector_fac: String) -> void:
+	var shapes := []
+	for field in landmark.get_children():
+		for body in field.get_children():
+			if not body.has_meta("wreck"):
+				continue
+			var wreck: Dictionary = body.get_meta("wreck")
+			var fac: String = wreck["fac"]
+			var split: bool = wreck["split"]
+			if fac == sector_fac:
+				shapes.append(split)
+			var nonmetal := fac in ["chorus", "ithar"]
+			var kit := LIVING.faction_wreck_entries([fac]).map(func(entry): return entry["mesh"])
+			if kit.is_empty():
+				kit = LIVING.wreck_pieces_strict()
+			var hulls := 0
+			var chunks := 0
+			var scraps := 0
+			var ok := true
+			for mi: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+				if mi.get_parent() == body:
+					chunks += 1
+					var chunk := mi.material_override as ShaderMaterial
+					ok = ok and kit.has(mi.mesh) and chunk != null and chunk.get_shader_parameter("ember") == 0.0 \
+						and chunk.get_shader_parameter("metal") == (0.0 if nonmetal else (0.74 if split else 0.72))
+					continue
+				if not mi.visible or mi.mesh == null:
+					continue
+				for surface in mi.mesh.get_surface_count():
+					hulls += 1
+					var hull := mi.get_active_material(surface) as ShaderMaterial
+					# Hull shaders have no ember channel. Only the sun rim can emit.
+					ok = ok and hull != null and hull.get_shader_parameter("metal") == (0.0 if nonmetal else 0.30) \
+						and hull.get_shader_parameter("windows") == 0.0 and not hull.shader.code.contains("ember") \
+						and hull.shader.code.contains("EMISSION = rim_col * sun_rim * rim_strength;")
+			for batch in field.get_children():
+				if batch is MultiMeshInstance3D:
+					var scrap := batch.material_override as ShaderMaterial
+					var metal := 0.72 if scraps % 2 == 0 else 0.78
+					ok = ok and kit.has(batch.multimesh.mesh) and scrap != null and scrap.get_shader_parameter("ember") == 0.0 \
+						and scrap.get_shader_parameter("metal") == (0.0 if nonmetal else metal)
+					scraps += 1
+			_check(ok and hulls > 0 and chunks > 0 and scraps > 0,
+				"%s %s uses cold faction materials on %d surfaces, %d chunks and %d scrap batches" % [
+					fac, wreck["archetype"], hulls, chunks, scraps])
+	_check(shapes.has(true) and shapes.has(false), "%s has both torn and intact wrecks" % sector_fac)
+
+
+func _check_scrap_batches(system: System) -> void:
+	var source := LIVING.wreck_pieces_strict()
+	if source.is_empty():
+		_check(false, "authored scrap fixture available")
+		return
+	var kit := []
+	for i in 6:
+		kit.append(source[i % source.size()].duplicate())
+	var seen := {}
+	for site in 7:
+		var field := Node3D.new()
+		field.name = "Grave%d" % site
+		var n := 8 if site == 0 else 3
+		var reference := RandomNumberGenerator.new()
+		reference.seed = 3704
+		for i in n * 11:
+			reference.randf()
+		system.rng.seed = 3704
+		system.wreck_scraps(field, n, 3.0, Color.WHITE, kit)
+		var meshes := []
+		var total := 0
+		for batch: MultiMeshInstance3D in field.get_children():
+			var mm := batch.multimesh
+			meshes.append(mm.mesh)
+			total += mm.instance_count
+			_check(mm.instance_count > 0, "scrap batches are never empty")
+			if site > 0: seen[mm.mesh] = true
+		_check(total == n and meshes.size() == mini(n, kit.size()) and system.rng.state == reference.state,
+			"%s keeps the piece count and seeded scatter draws" % field.name)
+		if site == 0: _check(meshes == kit, "large fields use all six authored meshes in kit order")
+		field.free()
+	_check(seen.size() == kit.size(), "small fields rotate through all six meshes")
+
+
 func _check_boneyard_warm_rim(fx: Dictionary) -> void:
+	var system := System.new()
+	system.rng = RandomNumberGenerator.new()
+	_check_scrap_batches(system)
+	var field := Node3D.new()
+	system.rng.seed = 3702
+	system.wreck_scraps(field, 8, 3.0)
+	var after_default: int = system.rng.state
+	system.rng.seed = 3702
+	system.wreck_scraps(field, 8, 3.0, Color.WHITE, null, "chorus")
+	_check(system.rng.state == after_default and System.wreck_meshes("missing") == LIVING.wreck_pieces_strict(),
+		"faction scrap preserves scatter draws and missing factions fall back to the authored kit")
+	field.free()
+
 	# 1. CRLF-safe shader output + warm Hollow Sun rim lighting terms on BOTH intact and split dead_hull + ROCK.
 	var sh_src := FileAccess.get_file_as_string("res://ui/campaign/map3d_shaders.gd")
 	var crlf_src := sh_src.replace("\r\n", "\n").replace("\n", "\r\n")
@@ -358,15 +453,17 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		"Non-uniformly scaled MultiMesh scrap normal matches exact inverse-transpose (inv_t_err=%.4f deg, raw_basis_err=%.2f deg)" % [
 			inv_t_err_deg, raw_err_deg])
 
-	# 2. Live boneyard on Sectors 1 and 2: cold metal (ember == 0.0) + warm directional Hollow Sun rim parameters.
+	# 2. Live boneyard on Sectors 1 and 2: cold wrecks and warm directional Hollow Sun rim parameters.
 	for sector: int in [1, 2]:
-		var built := await _open_map(sector, "boneyard", "high", 3633 + sector * 31, "hegemony")
+		var sector_fac := "chorus" if sector == 1 else "ithar"
+		var built := await _open_map(sector, "boneyard", "high", 3633 + sector * 31, sector_fac)
 		_check(not built.is_empty() and bool(built["loaded"]), "Boneyard Sector %d loads cleanly" % sector)
 		if built.is_empty():
 			continue
 		var ui: CanvasLayer = built["ui"]
 		var chart: Control = built["chart"]
 		var landmark: Node3D = chart.region_scenery.get_node("Landmark")
+		_check_grave_materials(landmark, sector_fac)
 		var hull_mats_checked := 0
 		var hull_rim_ok := true
 		var scrap_mats_checked := 0
@@ -429,6 +526,7 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 	if not bare_ctx.is_empty():
 		var bare_chart: Control = bare_ctx["chart"]
 		var bare_ui: CanvasLayer = bare_ctx["ui"]
+		_check_grave_materials(bare_chart.region_scenery.get_node("Landmark"), "hegemony")
 		var pg_before: int = PG.count
 		_use_manifest(str(fx["missing_manifest"]))
 		for reg_name in ["boneyard", "frontier"]:
@@ -577,6 +675,195 @@ func _check_frontier_breakup() -> void:
 		await process_frame
 
 
+# Refs #3648. CPU-only checks for sector reuse, truss batching and live comfort settings.
+class MapHost extends RefCounted:
+	var C := {"RUN": {"sector": 1, "pos": "a"}}
+	func px(value): return value
+
+
+class SurfaceWorld extends Node3D:
+	var calls := 0
+	func surface_material(_direction: Vector3) -> ShaderMaterial:
+		calls += 1
+		return ShaderMaterial.new()
+
+
+class CountingSystem extends System:
+	var curves := 0
+	func lane_curve(a: Vector3, b: Vector3) -> Curve3D:
+		curves += 1
+		return super.lane_curve(a, b)
+
+
+func _check_map_performance() -> void:
+	var chart := Map3D.new()
+	chart.ui = MapHost.new()
+	chart.backdrop = true
+	root.add_child(chart)
+	chart.set_process(false)
+	chart.root3 = Node3D.new()
+	chart.vp.add_child(chart.root3)
+	var system := CountingSystem.new()
+	system.rng = RandomNumberGenerator.new()
+	system.set_sector(1)
+	chart.sys = system
+	_check_shaders(chart, system)
+	_check_routes(chart, system)
+	for quality in [1.0, 0.0]:
+		system.q = quality
+		_check_gantry(chart, system)
+	_check_camera(chart)
+	chart.free()
+
+
+func _check_shaders(chart: Map3D, system: System) -> void:
+	var a := system.mat("GLOW", {"gain": 1.0})
+	var b := System.new().mat("GLOW", {"gain": 0.25})
+	_check(a.shader == b.shader and a.shader == ShaderKeep.get_kept(System.SH.GLOW)
+		and a != b and a.get_shader_parameter("gain") == 1.0, "shared code with private uniforms")
+	for split in [false, true]:
+		var shader := chart._dead_hull_shader(split)
+		_check(shader == ShaderKeep.get_kept(shader.code) and (not split or shader.code.contains("METALLIC = min(metal, 0.08);")),
+			"shared wreck shader respects faction metal on both faces")
+	var world := SurfaceWorld.new()
+	chart.root3.add_child(world)
+	var reference := RandomNumberGenerator.new()
+	reference.seed = 3648
+	var seed_value := reference.randf() * 40.0
+	var rotation := Vector3(deg_to_rad(reference.randf_range(-20, 20)), 0, deg_to_rad(reference.randf_range(-25, 25)))
+	var cloud_seed := reference.randf() * 30.0
+	for mode in 3:
+		system.rng.seed = 3648
+		system.sector_world = null if mode == 0 else world
+		var surface := system.mat("BRIEFING_WORLD") if mode == 2 else null
+		var body := system.planet(world, System.PLANETS[1], 3.0, Vector3.ZERO, true, surface)
+		var mat: ShaderMaterial = body.get_node("spin").material_override
+		if mode == 0:
+			_check(is_equal_approx(mat.get_shader_parameter("seed"), seed_value), "first draw seeds the fallback surface")
+			_check(mat.shader == ShaderKeep.get_kept(System.SH.PLANET), "fallback planet")
+		elif mode == 1:
+			_check(mat.shader == ShaderKeep.get_kept(mat.shader.code) and mat.shader.code.contains("map_floor")
+				and mat.get_shader_parameter("map_floor") == system.approach["planet_floor"], "final floor shader")
+		else:
+			_check(mat == surface and world.calls == 1, "briefing skips the unused sector surface")
+		var spin := body.get_node("spin") as MeshInstance3D
+		_check(spin.rotation.is_equal_approx(rotation)
+			and is_equal_approx(spin.get_node("clouds").material_override.get_shader_parameter("seed"), cloud_seed)
+			and system.rng.state == reference.state, "planet rotation and clouds consume draws 2 to 4 in mode %d" % mode)
+
+
+func _check_routes(chart: Map3D, system: CountingSystem) -> void:
+	var start := Vector3(0, 0, 10)
+	var end := Vector3(20, 0, 12)
+	var points := chart._route_samples("b", start, end)
+	chart.cam.position += Vector3.RIGHT
+	_check(chart._route_samples("b", start, end) == points and points.size() == 25 and system.curves == 1,
+		"camera changes reuse world samples")
+	_check(chart._route_samples("b", start + Vector3.RIGHT, end) != points and system.curves == 2
+		and chart._lane_samples.size() == 1, "moving endpoint replaces the cached route")
+	var font := ThemeDB.fallback_font
+	for px in [17, 21, 17]:
+		_check(chart._text_width(font, px, "Stop") == font.get_string_size("Stop", HORIZONTAL_ALIGNMENT_LEFT, -1, px).x,
+			"caption width follows font size")
+	_check(chart._text_widths.size() == 2, "one cached width per size")
+
+
+func _check_hulls(chart: Map3D) -> void:
+	var code := chart._code_for("hegemony", "Cruiser")
+	var saved := ShipView.manifest()
+	var path := "user://missing_3648_%d.res" % Time.get_ticks_usec()
+	ShipView._manifest = {"hulls": {code: {"res": path}}}
+	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "reject missing candidate")
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+	mesh.take_over_path(path)
+	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "negative result cached within sector")
+	var fixture: Dictionary = ShipView._manifest
+	ShipView._manifest = saved
+	chart._lane_samples["stale"] = {}
+	chart._text_widths["stale"] = 1.0
+	chart.ui.map_quality = "low"
+	chart.set_quality("low")
+	chart.sync()
+	var loaded := await _wait_map(chart)
+	_check(loaded and not chart._lane_samples.has("stale") and not chart._text_widths.has("stale"),
+		"production quality rebuild drops route and caption caches")
+	ShipView._manifest = fixture
+	_check(chart._wreck_asset("hegemony", "Cruiser") == mesh, "next generation resolves the mesh")
+	var primitive := BoxMesh.new()
+	primitive.take_over_path(path + ".res")
+	ShipView._manifest.hulls[code].res = primitive.resource_path
+	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "new path revalidated and primitive rejected")
+	ShipView._manifest = saved
+
+
+func _check_gantry(chart: Map3D, system: System) -> void:
+	var props := Props.new(system)
+	chart.props = props
+	var high := system.q > 0.5
+	var gantry := props.gantry(chart.root3, 6.4, 3.0, 4.0, Color.GRAY, Color.WHITE)
+	var batches := gantry.find_children("*", "MultiMeshInstance3D", true, false)
+	_check(batches.size() == 1 and batches[0].multimesh.instance_count == (512 if high else 216),
+		"one truss batch with every rail and diagonal at quality " + str(system.q))
+	_check(batches[0].cast_shadow == (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if high else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		and gantry.find_children("*", "SpotLight3D", true, false).size() == 4, "shadow mode and four independent lamps")
+	_check_truss_geometry(batches[0], high)
+	props.sparks(gantry, Vector3.ZERO, 0.5, 6 if high else 3)
+	for b in props.blinkers: b[0].material_override.set_meta("dimk", 0.4)
+	chart._t = 1.3
+	chart.set_accessibility(false, true)
+	var dim := func(b): return is_equal_approx(b[0].material_override.get_shader_parameter("gain"), 0.1)
+	_check(props.blinkers.all(dim), "immediate steady dim gain on running lights and welding sparks")
+	chart._live_frame(0.31)
+	_check(props.blinkers.all(dim), "steady through next cycle")
+	var spark: Array = props.blinkers.back()
+	chart._t = float(spark[2]) * 50.01 - float(spark[1])
+	chart.set_accessibility(false, false)
+	_check(float(spark[0].material_override.get_shader_parameter("gain")) > 0.5, "normal pulse resumes")
+
+
+func _check_truss_geometry(batch: MultiMeshInstance3D, high: bool) -> void:
+	var mm := batch.multimesh
+	var stored: Array = batch.get_meta("truss_xforms", [])
+	var bounds := AABB()
+	var bars: Array[Transform3D] = []
+	for i in mm.instance_count:
+		var xf := mm.get_instance_transform(i)
+		if xf == Transform3D.IDENTITY and i < stored.size(): xf = stored[i]
+		bars.append(xf)
+		var box := xf * mm.mesh.get_aabb()
+		bounds = box if i == 0 else bounds.merge(box)
+	# First upright at (-3.2, 0, -2), square section 0.28. Low uses one brace per face.
+	var start := Vector3(-3.34, 0, -2.14)
+	var end := Vector3(-3.06, 1 if high else 3, -2.14)
+	_check((bars[0] * (Vector3.BACK * 0.5)).is_equal_approx(start)
+		and (bars[0] * (Vector3.FORWARD * 0.5)).is_equal_approx(start + Vector3.UP * 3)
+		and (bars[4] * (Vector3.BACK * 0.5)).is_equal_approx(start)
+		and (bars[4] * (Vector3.FORWARD * 0.5)).is_equal_approx(end)
+		and is_equal_approx(bars[0].basis.x.length(), 0.0448)
+		and is_equal_approx(bars[4].basis.x.length(), 0.02688), "rail and brace endpoints and thickness match the slipway")
+	var extent := Vector3(3.2, 0, 2) + Vector3.ONE * 0.1624
+	_check(bounds.position.is_equal_approx(-extent) and bounds.end.is_equal_approx(extent + Vector3.UP * 3),
+		"batched truss bounds match the unbatched slipway")
+
+
+func _check_camera(chart: Map3D) -> void:
+	chart._arrive(true)
+	_check(chart._arrival_tween != null and chart._cam_zoom < 1.0, "normal arrival starts")
+	chart.set_accessibility(true, false)
+	_check(chart._arrival_tween == null and chart._cam_zoom == 1.0 and chart._cam_focus == Vector3.ZERO,
+		"mid-arrival toggle settles immediately")
+	chart._arrive(true)
+	chart._live_frame(0.1)
+	var settled := chart.cam.transform
+	chart._live_frame(3.0)
+	_check(chart._arrival_tween == null and chart.cam.transform.is_equal_approx(settled), "no arrival tween or idle drift")
+	chart.zoom_by(0.8)
+	chart.pan_by(Vector3.RIGHT)
+	chart._live_frame(0.2)
+	_check(chart._uz < 1.0 and chart._pan.x > 0.0 and chart.cam.transform != settled, "manual zoom and pan still work")
+
+
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	var orig_manifest_path: String = ShipView.manifest_path
@@ -591,6 +878,7 @@ func _run() -> void:
 	await process_frame
 
 	_use_manifest(str(fx["manifest"]))
+	_check_map_performance()
 	await _check_jump_gates()
 	await _check_boneyard_warm_rim(fx)
 	await _check_frontier_breakup()

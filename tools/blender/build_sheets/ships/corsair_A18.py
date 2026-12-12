@@ -129,6 +129,20 @@ def overburn_engine(K, *args, **kwargs):
 def build(K):
     import kit as _k
     _plating.install(K, _k.HP)
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('hullbreaker_identity',
+        Path(__file__).resolve().parents[2] / 'kits/hullbreakers/identity.py')
+    _identity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(_identity)
+    # Narrow rails on the spine blocks leave the sensor head exposed.
+    decks = [(a - slope - 0.03, b + 0.03, half - 0.035, top - 0.035, dy)
+             for _, a, b, half, top, slope, dy in SPINE]
+    plan = _identity.flank_plan(HULL, 1.8,
+        (2.72, 2.31, 1.91, 1.47, 1.05, 0.62, 0.19, -0.25, -0.68, -1.09, -1.54, -1.94, -2.38, -2.65),
+        (0.18, -0.045, -0.25), width=0.024, decks=decks)
+    K.change('Issue 2916 V3: fitted bolted chine rails, bay ribs, inspection doors, tow fittings and work lamps',
+             'Recessed open bezels keep each running light clear on its original mount.')
     from mathutils import Vector
     sy = lambda x, side: _k.sec_at(HULL, x)[1 if side > 0 else 2] * side  # noqa: E731
     K.mass('Base hull (wedge bow, body, aft taper)', K.hull(HULL, 'soot', shell=0.08, plates=dict(PL, seed=18, inv=['hull_plates', 'belly_plates'])),
@@ -216,6 +230,14 @@ def build(K):
     for side in (1, -1):                                           # the grabber shoulders under the chin
         K.keepouts.append((Vector((2.15, 0.34 * side, -0.6)), 0.26))
     K.finish()
+    # Small clear pockets between the trophy plate, engine pylons and receiver.
+    plan['lamp_spots'] += [dict(origin=(x, 1.8, -0.04), dir=(0, -1, 0)) for x in (0.7, -1.1)]
+    plan['hatch_spots'] = [dict(origin=(x, -1.8, -0.04), dir=(0, 1, 0), w=0.215, h=0.148)
+                           for x in (-1.5, -2.3)]
+    plan['hatch_spots'].append(dict(origin=(1.0, 0.26, 1.4), dir=(0, 0, -1), w=0.215, h=0.148))
+    plan['shackles'] = [dict(origin=(x, 0, 1.4), dir=(0, 0, -1)) for x in (2.4, 2.0, -2.4)]
+    plan['shackles'].append(dict(origin=(-1.4, -0.57, -1.4), dir=(0, 0, 1), kind='cleat'))
+    _identity.install(K, plan)  # Only after the intermediate plating passes.
 
     # R302: a small flush receiver on the starboard nose, never a big raised ear.
     # Keep the existing plated mount and keep-outs so issue 726's plates do not move.
@@ -243,7 +265,16 @@ def build(K):
         K.thruster('Q%d' % (i + 1), (x, sy(x, side), z), (0, side, 0), r=0.13, inv='thrusters', note='bow' if x > 0 else 'stern')
     for (x, side) in LAMPS:
         i = {2.2: 0, -0.35: 1, -1.65: 2}[x]
-        K.lamp('L%d%s' % (i, 'p' if side > 0 else 's'), (x, max(sy(x - 0.05, side), sy(x + 0.05, side), key=abs) + 0.01 * side, -0.36), (0, side, 0), inv='lamps')
+        part = _identity.recessed_running_lamp(_k.HP)
+        if i == 2 and side > 0:
+            # A shallower dome beside the wide port engine keeps the aft-facing facets clear.
+            lens = next(c for c in part.comps if c['name'] == 'lens')
+            rim = 0.08 * 0.66
+            for v in lens['verts']:
+                if v.z > rim:
+                    v.z = rim + (v.z - rim) * 0.48
+        K._surface_part('L%d%s' % (i, 'p' if side > 0 else 's'), part, (x, max(sy(x - 0.05, side), sy(x + 0.05, side), key=abs) + 0.01 * side, -0.36), (0, side, 0),
+                        (0, 0, 1), 'lamps', 'running light', 'lamp', 'picture', '', aperture=0.35)
 
     # ---- colour zones ----
     K.colour('soot and weathered plate', 3.3, -3.2, 'whole hull')

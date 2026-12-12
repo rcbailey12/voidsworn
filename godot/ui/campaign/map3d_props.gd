@@ -8,6 +8,7 @@ extends RefCounted
 # or funnels. Presentation only; randomness is the map's own generator.
 
 const WR := preload("res://world/world_rocks.gd")
+const ShaderKeep := preload("res://render/shader_keep.gd")
 const ROCK_TINTS := [Color(0.24, 0.20, 0.17), Color(0.18, 0.19, 0.21), Color(0.24, 0.27, 0.31)]
 const ROCK_NAMES_HI := ["scan_01_lo", "scan_02_lo", "scan_03_lo", "scan_05_lo", "frag_01_lo", "shard_01_lo"]
 const ROCK_NAMES_LO := ["scan_01_lo", "scan_02_lo", "scan_03_lo", "frag_00_lo", "slab_01_lo", "shard_01_lo"]
@@ -51,10 +52,14 @@ func beam(parent: Node3D, a: Vector3, b: Vector3, w: float, m: Material) -> Mesh
 		var up = Vector3.UP if abs(d.normalized().dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
 		n.transform = Transform3D(Basis.looking_at(d.normalized(), up), (a + b) * 0.5)
 	return n
-# a lattice member from a to b: four rails a square of side w apart, braced by diagonals every bay; one MultiMesh per
-# member (a unit box per bar), so a whole gantry is a few draw calls
+# Four rails a square of side w apart, braced by diagonals every bay.
 static var _unit_box: BoxMesh = null
 func truss(parent: Node3D, a: Vector3, b: Vector3, w: float, m: Material, bays: int = -1) -> void:
+	var transforms: Array[Transform3D] = []
+	_append_truss(transforms, a, b, w, bays)
+	_flush_trusses(parent, m, transforms)
+
+func _append_truss(transforms: Array[Transform3D], a: Vector3, b: Vector3, w: float, bays := -1) -> void:
 	var d = b - a; var L = d.length()
 	if L < 0.01: return
 	var ax = d / L; var up = Vector3.UP if abs(ax.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
@@ -68,13 +73,31 @@ func truss(parent: Node3D, a: Vector3, b: Vector3, w: float, m: Material, bays: 
 	for i in nb:
 		var p0 = a + d * (float(i) / nb); var p1 = a + d * (float(i + 1) / nb)
 		for k in 4: bars.append([p0 + corners[k], p1 + corners[(k + 1) % 4], rw * 0.6])
-	if _unit_box == null: _unit_box = box(1, 1, 1)
-	var mm = MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = _unit_box; mm.instance_count = bars.size()
 	for i in bars.size():
 		var bd = bars[i][1] - bars[i][0]; var bl = bd.length()
 		var bu = Vector3.UP if abs(bd.normalized().dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
-		mm.set_instance_transform(i, Transform3D(Basis.looking_at(bd.normalized(), bu) * Basis.from_scale(Vector3(bars[i][2], bars[i][2], bl)), (bars[i][0] + bars[i][1]) * 0.5))
+		transforms.append(Transform3D(Basis.looking_at(bd.normalized(), bu) * Basis.from_scale(Vector3(bars[i][2], bars[i][2], bl)), (bars[i][0] + bars[i][1]) * 0.5))
+
+func _flush_trusses(parent: Node3D, m: Material, transforms: Array[Transform3D]) -> void:
+	if transforms.is_empty(): return
+	if _unit_box == null: _unit_box = box(1, 1, 1)
+	var mm = MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = _unit_box; mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
 	var n = MultiMeshInstance3D.new(); n.multimesh = mm; n.material_override = m; caster(n); parent.add_child(n)
+	# The dummy renderer cannot read back instance transforms.
+	if DisplayServer.get_name() == "headless": n.set_meta("truss_xforms", transforms)
+
+func update_blinkers(time: float, steady: bool) -> void:
+	for b in blinkers:
+		if not is_instance_valid(b[0]): continue
+		var material: ShaderMaterial = b[0].material_override
+		var gain := 0.25
+		if not steady:
+			var phase := fmod(time + b[1], b[2]) / float(b[2])
+			gain += 1.6 * exp(-phase * 9.0)
+		material.set_shader_parameter("gain", gain * float(material.get_meta("dimk", 1.0)))
+
 func light(parent: Node3D, pos: Vector3, col: Color, size: float = 0.5, blink: bool = false) -> MeshInstance3D:
 	var g = sys.glow(parent, col, size, pos, 2.2, 1.6)
 	if blink: blinkers.append([g, sys.rng.randf() * TAU, sys.rng.randf_range(1.4, 2.6)])
@@ -147,16 +170,18 @@ func station(parent: Node3D, base: Color, accent: Color) -> Node3D:
 func gantry(parent: Node3D, L: float, H: float, W: float, base: Color, accent: Color) -> Node3D:
 	var root = Node3D.new(); parent.add_child(root)
 	var gm = hull_mat(base, accent, 5.0, 0.0, 0.55)
+	# One local batch: all spans share the unit box, gm, quality and caster mode.
+	var bars: Array[Transform3D] = []
 	var bays = 4 if q > 0.5 else 2
 	for i in bays + 1:
 		var x = -L * 0.5 + L * float(i) / bays
-		truss(root, Vector3(x, 0, -W * 0.5), Vector3(x, H, -W * 0.5), 0.28, gm, 3)
-		truss(root, Vector3(x, 0, W * 0.5), Vector3(x, H, W * 0.5), 0.28, gm, 3)
-		truss(root, Vector3(x, H, -W * 0.5), Vector3(x, H, W * 0.5), 0.28, gm, 3)
-	truss(root, Vector3(-L * 0.5, H, -W * 0.5), Vector3(L * 0.5, H, -W * 0.5), 0.28, gm)
-	truss(root, Vector3(-L * 0.5, H, W * 0.5), Vector3(L * 0.5, H, W * 0.5), 0.28, gm)
-	truss(root, Vector3(-L * 0.5, 0, -W * 0.5), Vector3(L * 0.5, 0, -W * 0.5), 0.28, gm)
-	truss(root, Vector3(-L * 0.5, 0, W * 0.5), Vector3(L * 0.5, 0, W * 0.5), 0.28, gm)
+		_append_truss(bars, Vector3(x, 0, -W * 0.5), Vector3(x, H, -W * 0.5), 0.28, 3)
+		_append_truss(bars, Vector3(x, 0, W * 0.5), Vector3(x, H, W * 0.5), 0.28, 3)
+		_append_truss(bars, Vector3(x, H, -W * 0.5), Vector3(x, H, W * 0.5), 0.28, 3)
+	for y in [H, 0.0]:
+		for z in [-W * 0.5, W * 0.5]:
+			_append_truss(bars, Vector3(-L * 0.5, y, z), Vector3(L * 0.5, y, z), 0.28)
+	_flush_trusses(root, gm, bars)
 	# solid structure so the yard reads as a built facility, not a wireframe: a plated cradle under the hull, a control
 	# tower with lit windows at each end, a service module along one side, plating going onto the frame
 	var pm = hull_mat(base.lerp(Color(0.55, 0.55, 0.56), 0.5), accent, 1.6, 0.12, 0.35)
@@ -696,7 +721,7 @@ func mining_rig(parent: Node3D, scale_value: float) -> Node3D:
 
 func hollow_asteroid(parent: Node3D) -> void:
 	# An open excavation shaft cut through a scanned craggy asteroid, ringed by blasted boulders and a mining gantry.
-	var shader = Shader.new(); shader.code = preload("res://ui/campaign/map3d_shaders.gd").hollow_rock()
+	var shader := ShaderKeep.of(preload("res://ui/campaign/map3d_shaders.gd").hollow_rock())
 	var material = ShaderMaterial.new(); material.shader = shader
 	material.set_shader_parameter("tint", Color(0.22, 0.20, 0.18))
 	material.set_shader_parameter("kind", 0.0)

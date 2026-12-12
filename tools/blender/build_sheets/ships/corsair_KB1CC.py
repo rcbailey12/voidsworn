@@ -432,19 +432,20 @@ def build(K):
         K.room(name, kind, U(min(n0, n1)), U(max(n0, n1)), U(y0), U(y1), U(z0), U(z1), note=note)
     feed_notes = []
     for side in (1, -1):
-        y = side * 0.42
-        room('magazine_%s' % ('p' if side > 0 else 's'), 'magazine', 0.26, -0.1, y - 0.04, y + 0.04, -0.036, 0.014,
+        # Keep the open frames outboard of the gap beside the glacis.
+        y = side * 0.447
+        room('magazine_%s' % ('p' if side > 0 else 's'), 'magazine', 0.26, -0.1, y - 0.025, y + 0.025, -0.036, 0.014,
              note='the %s bomb row in the shoulder: salvaged bombs racked nose forward, fed by the hoist to the tube' % ('port' if side > 0 else 'starboard'))
         # The existing magazine row feeds a covered lifting cradle at the rear
         # of the long barrel. These hidden parts add no weapon or room.
         nm = 'p' if side > 0 else 's'
         z = .059 if side > 0 else .056
-        path = [(-.11, side*.495, z), (-.085, side*.495, -.011), (-.065, side*.42, -.011)]
+        path = [(-.095, side*.495, z), (-.085, side*.495, -.011), (-.065, y, -.011)]
         for j, (a, b) in enumerate(zip(path, path[1:])):
             a, b = Vector([U(v) for v in a]), Vector([U(v) for v in b])
             M = Matrix.Translation(a) @ (b-a).to_track_quat('X', 'Z').to_matrix().to_4x4()
             K._obj('in_bomb_feed_%s%d' % (nm, j),
-                   *moved(revolve([(0, U(.025)), ((b-a).length, U(.025))], 12), M),
+                   *moved(revolve([(0, U(.009)), ((b-a).length, U(.014))], 12), M),
                    'iron', inside=True)
         feed_notes.append(dict(kind='note', name='bomb_feed_'+nm,
                              barrel_start=(U(.43), U(side*.495), U(z)),

@@ -11,7 +11,11 @@ const { removeTestDir, killTestChild } = require('./test_teardown');
 
 const isWin = process.platform === 'win32';
 const shell = isWin ? 'powershell.exe' : 'pwsh';
-if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0'], { windowsHide: true }).status !== 0) {
+const probe = spawnSync(shell, ['-NoProfile', '-Command', 'exit 0'], { encoding: 'utf8', windowsHide: true });
+if (probe.status !== 0) {
+  if (probe.error?.code !== 'ENOENT') {
+    throw new Error(`${shell} startup failed (${probe.signal || probe.status}): ${probe.error || probe.stderr || probe.stdout}`);
+  }
   if (process.env.CI) {
     console.error(`FAIL: ${shell} is required in CI`);
     process.exit(1);
@@ -33,6 +37,7 @@ const baseEnv = {
   ...process.env,
   PC_RUNNER_TEST: '1',
   PC_TEST_REPACK_FREE_RAM_GB: '16',
+  PC_TEST_REPACK_RAM_DROP_MARKER: undefined,
   PC_TEST_REPACK_FREE_DISK_GB: '120',
   PC_TEST_REPACK_SLEEP_MS: '50',
   PC_TEST_REPACK_WATCHDOG_MS: '80',
@@ -349,6 +354,18 @@ function testLowRamAndLowDiskHold() {
   console.log('PASS low-RAM, unreadable-RAM, and low-disk holds');
 }
 
+function runRamWatchdog(fx, wrapper) {
+  const marker = path.join(fx.root, 'repack_ready');
+  const r = runScript(['-PcRoot', fx.root, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_GIT: wrapper,
+    PC_TEST_REPACK_FREE_RAM_GB: '12,7.5',
+    PC_TEST_REPACK_RAM_DROP_MARKER: marker,
+  });
+  assert.equal(r.status, 2, `expected exit 2 on watchdog trip, got ${r.status}:\n${r.stdout}\n${r.stderr}`);
+  assert.ok(fs.existsSync(marker), 'fake Git must have written its packs before the watchdog stop');
+  assert.match(r.stdout, /STOPPED by watchdog \(RAM 7\.50 GB/);
+}
+
 function testWatchdogTripsAndCleansNewTempPackOnly() {
   const fx = makeFixture('watchdog-trip', { commits: 3, blobBytes: 128 });
   const packDir = path.join(fx.mirror, 'objects', 'pack');
@@ -369,9 +386,12 @@ const args = process.argv.slice(2);
 const cIdx = args.indexOf('-C');
 const mirror = cIdx >= 0 ? args[cIdx + 1] : '';
 if (args.includes('repack')) {
+  // Simulate startup slower than the old 150 ms watchdog deadline.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
   fs.writeFileSync(path.join(mirror, 'objects', 'pack', 'tmp_pack_watchdog_new'), 'partial temp pack\\n', 'utf8');
   fs.writeFileSync(path.join(mirror, 'objects', 'pack', ${JSON.stringify(strictTmpName)}), 'partial strict temp pack\\n', 'utf8');
   fs.writeFileSync(path.join(mirror, 'objects', 'pack', ${JSON.stringify(looseTmpName)}), 'non-git dot tmp file\\n', 'utf8');
+  fs.writeFileSync(process.env.PC_TEST_REPACK_RAM_DROP_MARKER, 'ready');
   setTimeout(() => process.exit(0), 15000);
 } else if (args.includes('prune-packed')) {
   fs.writeFileSync(${JSON.stringify(pruneMarker)}, 'called', 'utf8');
@@ -382,15 +402,7 @@ if (args.includes('repack')) {
 }
 `);
 
-  // Admission reads 12 GB (>= 10), under-lock refresh reads 12 GB (>= 10), first watchdog tick reads 7.5 GB (< 8) -> stops cleanly.
-  const r = runScript(['-PcRoot', fx.root, '-ThresholdCount', '3', '-Once'], {
-    PC_TEST_REPACK_GIT: wrapper,
-    PC_TEST_REPACK_FREE_RAM_GB: '12,12,7.5',
-    PC_TEST_REPACK_FREE_DISK_GB: '120,120,120',
-    PC_TEST_REPACK_WATCHDOG_MS: '150',
-  });
-  assert.equal(r.status, 2, `expected exit 2 on watchdog trip, got ${r.status}:\n${r.stdout}\n${r.stderr}`);
-  assert.match(r.stdout, /STOPPED by watchdog/);
+  runRamWatchdog(fx, wrapper);
   assert.ok(!fs.existsSync(path.join(packDir, 'tmp_pack_watchdog_new')), 'new tmp_pack_* file must be cleaned');
   assert.ok(!fs.existsSync(path.join(packDir, strictTmpName)), 'new strict .tmp-<pid>-pack-<sha>.pack file must be cleaned');
   assert.ok(fs.existsSync(path.join(packDir, looseTmpName)), 'non-matching .tmp-* file must NOT be deleted');
@@ -1003,6 +1015,11 @@ if (args.includes('repack')) {
   const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
   if (r.status !== 0) process.exit(r.status === null ? 1 : r.status);
   // Final pack-<sha>.pack/.idx now exists in objects/pack; hold open until RAM watchdog trips.
+  const packDir = ${JSON.stringify(path.join(fxWdFinal.mirror, 'objects', 'pack'))};
+  if (!fs.readdirSync(packDir).some(f => f.endsWith('.idx') && fs.existsSync(packDir + '/' + f.slice(0, -4) + '.pack'))) {
+    throw new Error('real Git did not write a final pack and index');
+  }
+  fs.writeFileSync(process.env.PC_TEST_REPACK_RAM_DROP_MARKER, 'ready');
   setTimeout(() => process.exit(0), 15000);
 } else if (args.includes('prune-packed')) {
   fs.writeFileSync(${JSON.stringify(wdPruneMarker)}, '1', 'utf8');
@@ -1012,14 +1029,7 @@ if (args.includes('repack')) {
   process.exit(r.status === null ? 1 : r.status);
 }
 `);
-  const rWdFinal = runScript(['-PcRoot', fxWdFinal.root, '-ThresholdCount', '3', '-Once'], {
-    PC_TEST_REPACK_GIT: wdFinalWrapper,
-    PC_TEST_REPACK_FREE_RAM_GB: '12,12,7.5',
-    PC_TEST_REPACK_FREE_DISK_GB: '120,120,120',
-    PC_TEST_REPACK_WATCHDOG_MS: '150',
-  });
-  assert.equal(rWdFinal.status, 2, `expected exit 2 on watchdog trip after final pack rename, got ${rWdFinal.status}:\n${rWdFinal.stdout}\n${rWdFinal.stderr}`);
-  assert.match(rWdFinal.stdout, /STOPPED by watchdog/);
+  runRamWatchdog(fxWdFinal, wdFinalWrapper);
   assert.equal(countObjects(fxWdFinal.mirror).packs, 0, 'unverified final pack written before watchdog stop must be removed');
   assert.ok(!fs.existsSync(wdPruneMarker), 'prune-packed must not run after watchdog stop');
   assert.deepEqual(listLooseObjectFiles(fxWdFinal.mirror), beforeWdLoose, 'every loose file must remain intact after watchdog stop');

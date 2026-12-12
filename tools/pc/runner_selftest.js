@@ -3,6 +3,8 @@
 process.env.TMO_OWN_COPY = '1';
 // Issue 2832: smoke can run inside a live Codex warm slot. These fixtures use their own TEMP checkouts.
 delete process.env.CODEX_SLOT_ATTEMPT;
+// Exercise the batch default even when the caller selected another model.
+delete process.env.CODEX_MODEL;
 delete process.env.OJ_SLOTS;
 delete process.env.OJ_SLOT_KIND;
 // Issue 687: actual Windows .bat runs against tiny local Git fixtures and stub agents.
@@ -2305,7 +2307,7 @@ async function testResumeAndFailures() {
     assert.equal(path.dirname(r.state.scratch.path), r.env.TEMP);
     assert.equal(read(path.join(r.state.scratch.path, 'agent-scratch.txt')), 'owned by the fixture');
     const expectModel = {
-      codex: 'gpt-6.2-sol', kimicode: 'kimi-code/kimi-for-coding', kimi: 'moonshotai/kimi-k3.1-pro',
+      codex: 'gpt-6.3-astra', kimicode: 'kimi-code/kimi-for-coding', kimi: 'moonshotai/kimi-k3.1-pro',
       opus: 'anthropic/claude-opus-5-5', sonnet: 'anthropic/claude-sonnet-5-5',
       openai: openaiDefault, deepseek: 'deepseek/deepseek-flash'
     }[arm];

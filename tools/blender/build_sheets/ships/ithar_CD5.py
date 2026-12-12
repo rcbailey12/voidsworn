@@ -100,12 +100,11 @@ def skin(x, a, inset=0.0):
 
 def gw_kit(name):
     """load a Glasswright kit module under its own name (another kit's parts.py may already be imported as `parts`)"""
-    import importlib.util
-    key = 'ithar_' + name
-    if key not in sys.modules:
-        spec = importlib.util.spec_from_file_location(key, ROOT / 'tools/blender/kits/ithar' / (name + '.py'))
-        mod = importlib.util.module_from_spec(spec); sys.modules[key] = mod; spec.loader.exec_module(mod)
-    return sys.modules[key]
+    from importlib import import_module
+    kits = str(ROOT / 'tools/blender/kits')
+    if kits not in sys.path:
+        sys.path.insert(0, kits)
+    return import_module('ithar.' + name)
 
 
 RIB_A = 12           # full-length ribbons, stern lenses to bow, twisting together (round 5: more and finer, was 7)
@@ -308,6 +307,8 @@ def build(K):
     K.mass('Mosaic core', hull, 'opaque glowing stained-glass mosaic',
            note='Run 2 oval core, unchanged optic roots; leaf panels of amber, violet and green cells; never see-through.')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
+    # Close the sightline between the three stern lenses into the lower hall.
+    gw_kit('rooms').end_lining(K, skin, -11.82, 0.032, BODY_NV, 'stern_inner_glass')
     ribbons = []
     step = 2 * math.pi / RIB_A
     for k in range(RIB_A):
@@ -449,6 +450,7 @@ def build(K):
         gw_hull.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, 'port' if a == 0 else 'stbd', radius=0.14)
     for i, (x, a) in enumerate(((-9, 0), (6, math.pi))):
         K.point('board', 'hp_board_%d' % i, skin(x, a))
+    gw_kit('identity').apply_ribbons(K, hull)
     K.colour('opaque champagne pearl ribbons, silver lines', 10.25, -13, 'ribbons over the core and the drawn forward lances')
     K.colour('amber, violet, green stained-glass mosaic', 10.0, -12.6, 'the opaque core seen between the ribbons, lit from behind')
     K.colour('violet cut stones', -12.7, -13, 'three stern drive optics, no flame')

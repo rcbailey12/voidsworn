@@ -11,6 +11,7 @@ const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
 
 const WAVE_H_LIVE := "../contrib/opus/sound/wiring_waveh_live.json"
+const WAVE_H_1201 := "../contrib/opus/sound/waveh_picks_ryan_1201.json"
 const WAVE_H_1202 := "../contrib/opus/sound/waveh_picks_ryan_1202.json"
 const WAVE_I_WIRING := "../contrib/opus/sound/wiring_wavei.json"
 const KEEPERS_3125 := "../contrib/opus/sound/keepers_3125_r3.json"
@@ -73,12 +74,19 @@ func _run() -> void:
 	var index: Dictionary = _read_json("res://audio/clips/index.json")
 	_check(not index.is_empty(), "clips/index.json parses")
 
+	_check_decoded_takes(s, index)
+	_check_late_beds(s, index)
 	_check_wave_h_baseline(s, index)
 	_check_wave_i_and_3125(s, index)
 	_check_take_gain_coverage(s)
-	_check_engines_and_bodies(s, index)
+	await _check_engines_and_bodies(s, index)
 	_check_music_2485_and_bus(m, pre_music_db)
 	_check_bus_priority_and_ducking(s, m)
+	await process_frame
+	await create_timer(0.15).timeout
+	_check(s.get_children().all(func(p): return not p is AudioStreamPlayer3D),
+		"battle stop frees every engine and one-shot player after the fade")
+	await _check_live_mix(s, m)
 
 	s.stop_all()
 	s.ambient_stop()
@@ -91,11 +99,75 @@ func _run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
+func _peak(samples: PackedVector2Array) -> float:
+	var peak := 0.0
+	for frame in samples:
+		if not frame.is_finite():
+			return INF
+		peak = maxf(peak, maxf(absf(frame.x), absf(frame.y)))
+	return peak
+
+
+func _check_signal(st: AudioStream, label: String) -> void:
+	# A valid Ogg header and duration do not guarantee audible samples. Read in small blocks
+	# so a long leading pause is fine and a long music bed never needs a full PCM copy.
+	var playback := st.instantiate_playback()
+	playback.start()
+	var peak := 0.0
+	var remaining := ceili(st.get_length() * AudioServer.get_mix_rate())
+	while remaining > 0 and peak < 0.0001:
+		var frames := mini(8192, remaining)
+		peak = _peak(playback.mix_audio(1.0, frames))
+		remaining -= frames
+	playback.stop()
+	_check(is_finite(peak) and peak >= 0.0001, label + " decodes above -80 dBFS")
+
+
+func _check_decoded_takes(s: Sfx, index: Dictionary) -> void:
+	var count := 0
+	for key in index:
+		var streams: Array = s.clips.get(key, [])
+		_check(not streams.is_empty() and streams.size() == index[key].size(), key + " loads every take")
+		for i in streams.size():
+			_check_signal(streams[i], index[key][i])
+			count += 1
+	print("Decoded ", count, " takes across ", index.size(), " clip sets")
+
+
+func _check_late_beds(s: Sfx, index: Dictionary) -> void:
+	# Recreate the per-node catalog while prefetch still owns the opening beds. The
+	# streams are already cached so _collect_late can finish without a real worker.
+	var ready := s.clips
+	var beds := ["ambient_bed", "evt_nebula_bed", "evt_gravity_well"]
+	for cancel in ["", "stop_all", "ambient_stop"]:
+		s.clips = ready.duplicate()
+		for key in ["ambient", "battle_ambient_bed_waveh", "evt_nebula_bed_f2", "evt_gravity_well"]:
+			s.clips.erase(key)
+			for file in index[key]:
+				s._late.append(["res://audio/clips/" + file, "clips", key])
+		s.ambient_start()
+		s.terrain_bed("evt_nebula_bed")
+		s.terrain_bed("evt_gravity_well")
+		_check(s._amb == null and s._terrain_beds.is_empty(), "pending beds do not use other recordings")
+		if cancel == "stop_all":
+			s.stop_all()
+		elif cancel == "ambient_stop":
+			s.ambient_stop()
+		s._collect_late()
+		if cancel != "":
+			_check(s._amb == null and s._terrain_beds.is_empty(), "late beds cannot restart after " + cancel)
+		else:
+			_check(s._amb != null and s._amb.playing and beds.all(func(k):
+				return s._terrain_beds.has(k) and s._terrain_beds[k].playing),
+				"opening bed, bridge and terrain start when their reads complete")
+		s.stop_all()
+		s.ambient_stop()
+	s.clips = ready
+
+
 func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 	var live := _read_json(_repo_path(WAVE_H_LIVE))
-	var picks1202 := _read_json(_repo_path(WAVE_H_1202))
 	_check(live.get("wires") is Array, "wiring_waveh_live.json loads")
-	_check(picks1202.get("picks") is Dictionary, "waveh_picks_ryan_1202.json loads")
 	if not (live.get("wires") is Array):
 		return
 
@@ -113,17 +185,16 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 			live_files[fname] = true
 	_check(live_files.size() == 91, "wiring_waveh_live.json accounts for all 91 approved files (%d)" % live_files.size())
 
-	# Lock in Dec 2 picks (all non-none rows) and PR #2744 reroll 4 picks so older Dec 1 snapshots cannot regress them.
-	if picks1202.get("picks") is Dictionary:
-		var picked_1202 := 0
-		for id in picks1202["picks"]:
-			var pick := str(picks1202["picks"][id].get("pick", "none"))
-			if pick == "none":
-				continue
-			picked_1202 += 1
-			var want := "%s_%s.ogg" % [str(id), pick]
-			_check(live_files.has(want), "Dec 2 pick stays in live manifest: " + want)
-		_check(picked_1202 == 25, "all 25 Dec 2 picks checked (%d)" % picked_1202)
+	# Later rounds fill the gaps left by the first round.
+	for path in [WAVE_H_1201, WAVE_H_1202]:
+		var picks: Dictionary = _read_json(_repo_path(path)).get("picks", {})
+		var approved := 0
+		for id in picks:
+			var pick := str(picks[id].get("pick", "none"))
+			if pick != "none":
+				approved += 1
+				_check(live_files.has("%s_%s.ogg" % [id, pick]), "approved take stays live: " + id)
+		_check(approved == (63 if path == WAVE_H_1201 else 25), "all approved picks checked in " + path)
 
 	var critical := {
 		"ship_engine_chorus_waveh": "ship_engine_chorus_waveh_reroll_t4.ogg",
@@ -136,32 +207,20 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 		var files: Array = index.get(set_key, [])
 		_check(fname in files, "approved baseline take stays wired: %s -> %s" % [set_key, fname])
 
-	# Retired ambient_bed.ogg must stay unreferenced and unloaded; zero cues should play synth fallback at runtime.
-	var ambient_ref := false
+	# A loaded sample normally masks the old synth fallback. Check the table as well as playback.
 	for cname in s.cues:
 		var cue: Dictionary = s.cues[cname]
-		if "ambient_bed.ogg" in cue.get("synth", []):
-			ambient_ref = true
-		var base_layers: Array = s._layers(str(cname), cue)
-		_check(not base_layers.is_empty(), str(cname) + " resolves live layers")
-		var synth_streams: Array = s.synth.get(str(cname), [])
-		for layer in base_layers:
-			_check(layer["st"] != null and (layer["st"] as AudioStream).get_length() > 0.01,
-				str(cname) + " stream has positive length")
-			_check(not (layer["st"] in synth_streams), str(cname) + " does not fall back to synth at runtime")
-		for vname in cue.get("variants", {}):
-			var vdict: Dictionary = cue["variants"][vname]
-			if "ambient_bed.ogg" in vdict.get("synth", []):
-				ambient_ref = true
-			var vlayers: Array = s._layers(str(cname), cue, str(vname))
-			_check(not vlayers.is_empty(), "%s:%s resolves live layers" % [str(cname), str(vname)])
-			var vsynth: Array = s.synth.get(str(cname) + ":" + str(vname), [])
-			for layer in vlayers:
-				_check(layer["st"] != null and (layer["st"] as AudioStream).get_length() > 0.01,
-					"%s:%s stream has positive length" % [str(cname), str(vname)])
-				_check(not (layer["st"] in vsynth), "%s:%s does not fall back to synth at runtime" % [str(cname), str(vname)])
-	_check(not ambient_ref and not Sfx._streams.has("res://audio/synth/ambient_bed.ogg"),
-		"retired synth ambient_bed.ogg is neither referenced nor loaded")
+		for variant in [""] + cue.get("variants", {}).keys():
+			var branch: Dictionary = cue if variant == "" else cue.variants[variant]
+			var key: String = cname if variant == "" else cname + ":" + variant
+			_check(branch.get("synth", []).is_empty() and s.synth.get(key, []).is_empty(),
+				key + " cannot fall back to synth during prefetch")
+			var layers := s._layers(cname, cue, variant)
+			_check(not layers.is_empty(), key + " resolves live layers")
+			for layer in layers:
+				_check(layer.st != null and layer.st.get_length() > 0.01 and layer.g > 0.0,
+					key + " plays a positive-length stream at nonzero gain")
+	_check(not Sfx._streams.has("res://audio/synth/ambient_bed.ogg"), "retired bed stays unloaded")
 
 
 func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
@@ -342,6 +401,8 @@ func _check_take_gain_coverage(s: Sfx) -> void:
 
 func _check_engines_and_bodies(s: Sfx, index: Dictionary) -> void:
 	var anchor := func() -> Vector3: return Vector3(10.0, 0.0, 0.0)
+	var fingerprints := {}
+	var starts := []
 	for fac in FACTIONS:
 		for is_craft in [false, true]:
 			var vname: String = ("craft." if is_craft else "") + fac
@@ -356,7 +417,7 @@ func _check_engines_and_bodies(s: Sfx, index: Dictionary) -> void:
 
 			var tag := "hi_eng_" + vname
 			s.move_engine(tag, anchor, fac, 0.34 if is_craft else 0.75, false, is_craft)
-			var voices: Array = s.by_cue.get("engine", [])
+			var voices: Array = s.by_cue.get("engine", []).filter(func(v): return v.tag == tag)
 			_check(voices.size() == 1, "engine:%s starts one voice" % vname)
 			if voices.size() == 1:
 				var p: AudioStreamPlayer3D = voices[0]["players"][0]
@@ -364,13 +425,33 @@ func _check_engines_and_bodies(s: Sfx, index: Dictionary) -> void:
 				_check(p.playing and p.bus == &"engines", "engine:%s plays on engines bus" % vname)
 				_check(st != null and st.loop and is_zero_approx(st.loop_offset) and st.get_length() > 0.5,
 					"engine:%s loops cleanly over positive length" % vname)
+				_check(st == s._loop_copies.get(raw_stream), vname + " plays its own approved recording")
+				var playback := st.instantiate_playback()
+				playback.start()
+				var samples := playback.mix_audio(1.0, roundi(st.get_length() * AudioServer.get_mix_rate()))
+				playback.stop()
+				var peak := _peak(samples)
+				_check(peak > 0.001 and peak < 1.0, "%s engine peak %.4f" % [vname, peak])
+				var fingerprint := hash(samples)
+				_check(not fingerprints.has(fingerprint), vname + " has a distinct decoded loop")
+				fingerprints[fingerprint] = vname
+				starts.append([p, p.volume_db, tag, linear_to_db(voices[0].base[0])])
 				var base_rate := float(Sfx.ENGINE_RATES[fac])
 				var lo := base_rate * (1.0 - float(s.cues["engine"]["spj"]) - 0.01)
 				var hi := base_rate * (1.0 + float(s.cues["engine"]["spj"]) + 0.01)
 				_check(p.pitch_scale >= lo and p.pitch_scale <= hi,
 					"engine:%s applies faction rate %.2f (got %.3f)" % [vname, base_rate, p.pitch_scale])
-			s.stop_tag(tag)
-			_check((s.by_cue.get("engine", []) as Array).is_empty(), "engine:%s stops cleanly" % vname)
+	await process_frame
+	await create_timer(0.12).timeout
+	for start in starts:
+		var player: AudioStreamPlayer3D = start[0]
+		_check(player.playing and is_equal_approx(player.volume_db, start[3])
+			and is_equal_approx(player.volume_db - start[1], 24.0), start[2] + " fades to its gain once")
+		s.stop_tag(start[2], false) # battle._play_move releases a burn with a fade
+		_check(player.playing and not player.is_queued_for_deletion(), start[2] + " avoids a hard cut")
+	await create_timer(0.12).timeout
+	_check(starts.size() == 12 and starts.all(func(row): return not is_instance_valid(row[0]))
+		and s.by_cue.get("engine", []).is_empty(), "all 12 fades retire their players")
 
 	# All 4 weapon body sets open non-null positive-length streams and resolve per faction on heavy bands.
 	var unique_bodies := {}
@@ -437,11 +518,14 @@ func _check_music_2485_and_bus(m: Music, pre_music_db: float) -> void:
 		_check(full_st != null and full_st.loop and is_zero_approx(full_st.loop_offset) and full_st.get_length() > 10.0,
 			full_id + " loads valid looping full stem")
 		if calm_st != null and full_st != null:
+			_check_signal(calm_st, calm_id)
+			_check_signal(full_st, full_id)
 			_check(absf(calm_st.get_length() - full_st.get_length()) < 0.01,
 				key + " calm and full stems share exact loop length")
 
 		m.play_battle("voidsworn", "chorus" if key == "boss" else key, key == "boss")
-		_check(m._stem_pair and m._calm.playing and m._hot.playing and m._calm.bus == &"music" and m._hot.bus == &"music",
+		_check(m._stem_pair and m._calm.playing and m._hot.playing and m._calm.stream == calm_st
+			and m._hot.stream == full_st and m._calm.bus == &"music" and m._hot.bus == &"music",
 			key + " starts aligned calm+full stem pair on music bus")
 		_check(m._bed.stream == null and not m._bed.playing, key + " suppresses legacy faction bed")
 
@@ -452,6 +536,8 @@ func _check_music_2485_and_bus(m: Music, pre_music_db: float) -> void:
 		var st := m._stream(lid, true) as AudioStreamOggVorbis
 		_check(st != null and st.loop and is_zero_approx(st.loop_offset) and st.get_length() > 10.0,
 			lid + " loads valid looping map stem")
+		if st != null:
+			_check_signal(st, lid)
 		m.play_map(sector)
 		_check(m._single != null and m._single.playing and m._single.bus == &"music"
 			and str(m._single.get_meta("id", "")) == lid, "sector %d plays %s on music bus" % [sector, lid])
@@ -460,6 +546,8 @@ func _check_music_2485_and_bus(m: Music, pre_music_db: float) -> void:
 	for sid in ["sting_victory", "sting_champion", "sting_lose"]:
 		var st := m._stream(sid, false) as AudioStreamOggVorbis
 		_check(st != null and not st.loop and st.get_length() > 5.0, sid + " loads valid one-shot sting")
+		if st != null:
+			_check_signal(st, sid)
 		_check(is_equal_approx(float(overrides.get(sid, 0.0)), -5.0), sid + " keeps -5.0 dB gain override")
 
 
@@ -518,6 +606,15 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	_check(net_engines - net_music >= 6.0, "engines bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
 	_check(net_weapons - net_ambient >= 10.0, "weapons and engines clear ambient bed by >= 10 dB (%.2f vs %.2f dB)" % [net_weapons, net_ambient])
 	_check(net_death >= net_weapons, "death bus sits at or above weapons bus (%.2f vs %.2f dB)" % [net_death, net_weapons])
+	# The same master change must reach each path exactly once, including music during a handoff.
+	s.set_volume(0.4)
+	m.set_master(0.4)
+	var delta_db := linear_to_db(pow(0.5, 1.6))
+	for bus in ["weapons", "engines", "death", "music"]:
+		var before := net_music if bus == "music" else net_death if bus == "death" else net_weapons
+		_check(is_equal_approx(_net_bus_db(bus) - before, delta_db), bus + " applies master gain once")
+	s.set_volume(0.8)
+	m.set_master(0.8)
 
 	# Explosion ducking lowers ambient bed without ducking weapons or engines, and stop_all() restores it.
 	var amb_before := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("ambient"))
@@ -594,6 +691,59 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	_check(engines_alive.size() == 12 and engines_alive.all(func(v): return v["players"][0].playing),
 		"all 12 faction and craft engine loops stay playing under full 34-voice heavy fire")
 	s.stop_all()
+
+
+func _check_live_mix(s: Sfx, m: Music) -> void:
+	# Measure the actual headless mixer, including the 3D listener, player gains and limiter.
+	seed(3549)
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.position = Vector3(0, 0, 100)
+	camera.make_current()
+	m.play_map(1)
+	m._process(Music.XFADE)
+	var map := m._single
+	m.play_battle("voidsworn", "chorus")
+	m._process(Music.FADE_IN * 0.5)
+	_check(map.playing and m._calm.playing and is_equal_approx(m._battle_gain, 0.5),
+		"map and calm stem overlap through the handoff")
+	m._process(Music.FADE_IN)
+	_check(map.is_queued_for_deletion() and m._old.is_empty(), "the old map loop retires")
+	var meters := {}
+	for bus in ["engines", "weapons", "death", "music", "Master"]:
+		var meter := AudioEffectCapture.new()
+		meter.buffer_length = 1.0
+		AudioServer.add_bus_effect(AudioServer.get_bus_index(bus), meter)
+		meters[bus] = meter
+	for fac in FACTIONS:
+		s.move_engine(fac, func(): return Vector3.ZERO, fac, 0.75, false)
+	for cue in ["gun_shell", "gun_rail", "gun_las", "shield_break"]:
+		s.play(cue, {"pos": Vector3.ZERO})
+	var heavy: Dictionary = s.cues["boom_l"]
+	_check(heavy.max == 4 and is_equal_approx(heavy.gap, 0.08) and float(heavy.defer) >= 0.4,
+		"heavy breaks allow four simultaneous voices with an 80 ms gap and defer headroom")
+	for i in 4:
+		s.play("boom_l", {"pos": Vector3(i, 0, 0), "death": true})
+	await create_timer(0.50).timeout
+	_check(s.by_cue.get("boom_l", []).size() == 4, "four simultaneous death breaks overlap without dropping or stealing")
+	for bus in meters:
+		var meter: AudioEffectCapture = meters[bus]
+		var bi := AudioServer.get_bus_index(bus)
+		AudioServer.remove_bus_effect(bi, AudioServer.get_bus_effect_count(bi) - 1)
+		var peak := _peak(meter.get_buffer(meter.get_frames_available()))
+		print("Live ", bus, " peak %.2f dBFS" % linear_to_db(peak))
+		if bus == "death":
+			_check(peak > 0.0001 and peak < 4.0, "death bus carries live float signal without blowup under four breaks")
+		else:
+			_check(peak > 0.0001 and peak < 1.0, bus + " has live signal below full scale under fire")
+		if bus == "Master":
+			_check(peak <= db_to_linear(-0.99), "post-limiter mix stays below the -1 dB ceiling")
+	s.stop_all()
+	camera.free()
+	m.play_map(1)
+	m._process(Music.XFADE)
+	_check(not m._calm.playing and not m._hot.playing and m._single.playing,
+		"campaign return stops both battle stems")
 
 
 func _net_bus_db(bus_name: String) -> float:

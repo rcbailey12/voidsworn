@@ -94,8 +94,18 @@ func _run() -> void:
 	_expect_preview(yard, "buyHull", "warden")
 	var fit := _button("equip", "0:" + uid)
 	check(not fit.disabled, "a compatible hold refit can be fitted directly in the yard")
+	C.RUN["inventory"][0] = "auspex"
+	var shifted := _snapshot()
+	fit.pressed.emit()
+	check(_snapshot() == shifted, "an old Fit button cannot equip a different module in the same slot")
+	C.RUN["inventory"][0] = "prow"
 	fit.pressed.emit()
 	check(s["mods"] == ["prow"] and C.RUN["inventory"].is_empty() and C.page["kind"] == "shipyard", "fit uses the live commit and returns to the yard")
+	var fitted := _snapshot()
+	repair.pressed.emit()
+	check(_snapshot() == fitted, "a refit consumes the other work orders until redraw")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	repair = _button("repair", uid)
 	_hover(repair)
 	var target: float = PreviewOp.plan(C, "repair", uid, -1)["ship"]["hp"]
 	repair.pressed.emit()
@@ -146,6 +156,7 @@ func _run() -> void:
 	check(_yard().selected["uid"] == bought["uid"], "confirming a hull selects the real new ship")
 	await _check_flagship_sale(uid)
 	await _geometry()
+	await _check_rapid_orders()
 	var damaged := Podium.damage_snapshot({"hp": 10, "yard_sections": {"eng": {"broken": true, "hp": 0, "max": 20}}}, 100)
 	check(damaged["sec"]["eng"]["broken"] and damaged["sec"]["prow"].is_empty(), "wear never invents a broken section from total hull")
 	_check_bay_span_null_batches()
@@ -153,6 +164,61 @@ func _run() -> void:
 	await _check_loaded_mesh()
 	print("SY-A Gantry: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
+
+
+func _check_rapid_orders() -> void:
+	var yard_stop := stop.duplicate(true)
+	yard_stop["stock"]["mods"] = ["prow"]
+	C.RUN["credits"] = 1000
+	C.RUN["cpCap"] = 100
+	C.RUN["cores"] = ["d_scythe", "d_jackal"]
+	C.shipyardScreen(yard_stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	# Render synchronously so the old page is still in the tree until the frame ends.
+	var old := _button("restoreCore", "0")
+	var unchanged := _snapshot()
+	ui.render()
+	old.pressed.emit()
+	check(_snapshot() == unchanged, "redrawing the same offers invalidates the previous page's buttons")
+	var rebuild := _button("restoreCore", "0")
+	var buy := _button("buyMod", "0")
+	check(rebuild != null and not rebuild.disabled and buy != null and not buy.disabled, "both indexed offers are available")
+	if rebuild == null or buy == null: return
+
+	yard_stop["stock"]["mods"][0] = "auspex"
+	C.RUN["cores"].reverse()
+	var shifted := _snapshot()
+	buy.pressed.emit()
+	rebuild.pressed.emit()
+	check(_snapshot() == shifted and C.modal_d == null, "changed market and core slots reject their original buttons")
+	yard_stop["stock"]["mods"][0] = "prow"
+	C.RUN["cores"].reverse()
+
+	var count: int = C.RUN["fleet"].size()
+	var cost: float = C.coreCost("d_scythe")
+	rebuild.pressed.emit()
+	rebuild.pressed.emit()
+	check(C.RUN["fleet"].size() == count + 1 and C.RUN["fleet"].back()["tpl"] == "d_scythe"
+		and C.RUN["cores"] == ["d_jackal"] and C.RUN["credits"] == 1000 - cost,
+		"two Rebuild clicks before redraw charge once and leave the shifted Jackal in the yard")
+
+	await _resize(Vector2i(1920, 1080), 1.0)
+	rebuild = _button("restoreCore", "0")
+	check(rebuild != null and not rebuild.disabled, "the next core has a fresh Rebuild button after redraw")
+	if rebuild == null: return
+	C.act("sellShip", C.flagshipOf()["uid"])
+	var before := _snapshot()
+	rebuild.pressed.emit()
+	check(C.modal_d != null and C.modal_d["kind"] == "sell" and _snapshot() == before,
+		"an open confirmation blocks a stale Rebuild")
+	C.close_modal()
+	await _resize(Vector2i(1920, 1080), 1.0)
+	rebuild = _button("restoreCore", "0")
+	C.act("leaveYard")
+	before = _snapshot()
+	rebuild.pressed.emit()
+	check(C.page["kind"] == "map" and _snapshot() == before, "Leave blocks the old Rebuild before redraw")
+	C.RUN.erase("cores")
 
 
 func _check_partial_repair(ship: Dictionary) -> void:
@@ -312,6 +378,9 @@ func _check_loaded_mesh() -> void:
 		check(yard.selected["uid"] == uid and stage.installed and yard._bay_code.text == codes[uid], "%s selected in the bay" % codes[uid])
 		if stage.installed:
 			check(not stage.spin, "%s holds still with reduced motion" % codes[uid])
+			# The previous hull's orbit now survives redraws. Check beacons at rest pitch.
+			stage._pitch = 18.0
+			stage._frame()
 			_check_authored_bay(stage)
 			spans.append(stage._bounds.get_longest_axis_size())
 			for pitch in [4.0, 18.0, 44.0]:
@@ -320,7 +389,10 @@ func _check_loaded_mesh() -> void:
 				for yaw in range(-23, 337, 30):
 					stage._pivot.rotation_degrees.y = float(yaw)
 					_check_projection(stage, yaw == -23 and pitch == 18.0)
-			if ship == escort: await _check_projected_wear(ship, stage)
+			if ship == escort:
+				_check_bay_quality(yard, stage, settings, escort)
+				await _check_podium_reuse(yard, stage, escort, fleet[1])
+				await _check_projected_wear(ship, stage)
 			else:
 				_check_bay_swept_clearance_and_corners(stage)
 				_check_all_faction_bays(stage, C)
@@ -330,14 +402,126 @@ func _check_loaded_mesh() -> void:
 	check(spans.size() == 2 and want > 1.5 and absf(spans[1] / spans[0] - want) < 0.1 * want,
 		"the framing check covers distinct escort and dreadnought scales (%.2f to 1, the size law gives %.2f)"
 		% [spans[1] / spans[0] if spans.size() == 2 else 0.0, want])
+	var leaving: Podium = _yard()._podium
+	var viewport := leaving._vp
+	var orphans := Node.get_orphan_node_ids()
+	C.show_page("map", {}, [])
+	check(not ui.has_meta(Yard.PODIUM_HOLD) and not is_instance_valid(leaving) and not is_instance_valid(viewport),
+		"leaving the shipyard immediately frees the held podium and viewport")
+	await _frames()
+	check(Node.get_orphan_node_ids().all(func(id): return id in orphans), "departure leaves no new orphan nodes")
+	C.shipyardScreen(stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	leaving = _yard()._podium
+	viewport = leaving._vp
+	var other_stop: Dictionary = stop.duplicate(true)
+	other_stop.id = "SY-B"
+	C.shipyardScreen(other_stop)
+	check(not ui.has_meta(Yard.PODIUM_HOLD) and not is_instance_valid(leaving) and not is_instance_valid(viewport),
+		"changing stops releases the old bay before rendering the next one")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	var stock_only := {"stock": other_stop["stock"]}
+	C.shipyardScreen(stock_only)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	leaving = _yard()._podium
+	C.shipyardScreen(stock_only)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	check(is_instance_valid(leaving) and _yard()._podium == leaving,
+		"a stock-only shipyard keeps its podium on redraw")
+	C.shipyardScreen(stock_only.duplicate(true))
+	check(not is_instance_valid(leaving), "a different stock-only yard releases the old podium")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	leaving = _yard()._podium
+	viewport = leaving._vp
+	root.remove_child(ui)
+	check(not ui.has_meta(Yard.PODIUM_HOLD) and not is_instance_valid(leaving) and not is_instance_valid(viewport),
+		"UI tree exit releases the bay even while the shipyard page is active")
+	ui.free()
 	settings.free()
 	manifest.clear()
 	manifest.merge(saved)
 	for fixture: Dictionary in hulls.values(): DirAccess.remove_absolute(ProjectSettings.globalize_path(fixture["res"]))
 
 
+func _check_bay_quality(yard: Yard, stage: Podium, settings: SettingsHost, escort: Dictionary) -> void:
+	var viewport := stage._vp
+	var sky := stage._env.sky
+	for preset in ["", "low", "high", "max"]:
+		if preset != "":
+			settings.settings["quality"] = preset
+			yard._show_model(escort, false)
+		var expected := "max" if preset == "" else str(preset)
+		var splits := DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if expected == "low" else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		check(stage._vp == viewport and stage._env.sky == sky and stage._env.ssao_enabled == (expected == "max")
+			and stage._key.directional_shadow_mode == splits, "bay lighting honors %s on the same viewport" % expected)
+		check(is_instance_valid(stage._fx) and stage._fx.reduce_flashing
+			and stage._fx.quality == ("low" if stage._fx.compat else expected), "bay wear honors %s and reduces flashing" % expected)
+	settings.settings.erase("quality")
+
+
+func _check_podium_reuse(yard: Yard, stage: Podium, escort: Dictionary, other: Dictionary) -> void:
+	var viewport := stage._vp
+	var camera := stage._camera
+	var lights := stage._bay_root.find_children("*", "SpotLight3D", true, false)
+	var key := stage._key
+	var fill := stage._fill
+	var sky := stage._env.sky
+	var bay := stage._bay_root.get_node("ShipyardBay")
+	var orbit := stage._pivot.basis
+	var old_fx := stage._fx
+	var old_view := stage._pivot.get_child(0)
+	var offer := _button("buyHull", "warden")
+	_hover(offer)
+	await create_timer(0.22).timeout
+	check(yard._preview_tpl == "warden" and yard._podium == stage and stage._vp == viewport,
+		"offer hover keeps the same podium and viewport")
+	check(not is_instance_valid(old_fx) and not is_instance_valid(old_view) and stage._fx == null,
+		"the previous damage worker owner and hull leave the bay together")
+	check(stage.modulate != Color.WHITE and stage._bay_root.get_node("ShipyardBay") == bay,
+		"same-sized preview keeps the geometry and tints only the offer")
+	_unhover(offer)
+	check(yard._podium == stage and stage._vp == viewport and stage.modulate == Color.WHITE
+		and stage._ship_key == escort["uid"] and stage._damage["hp"] == escort["hp"],
+		"leaving the offer restores the selected ship's damage and clears the tint")
+	offer.focus_entered.emit()
+	await create_timer(0.22).timeout
+	var added: Array = []
+	var record := func(node): added.append(node.get_instance_id())
+	stage._pivot.child_entered_tree.connect(record)
+	_pick(other["uid"])
+	stage._pivot.child_entered_tree.disconnect(record)
+	offer.focus_exited.emit()
+	check(added.size() == 1 and yard._preview_tpl.is_empty() and yard._preview_key.is_empty()
+		and stage.modulate == Color.WHITE and stage._fx == null, "selection skips the outgoing hull restore")
+	check(yard._podium == stage and stage._vp == viewport and stage._camera == camera and stage._env.sky == sky,
+		"new dimensions keep the same podium, viewport, camera and sky")
+	check(stage._key == key and stage._fill == fill and stage._bay_root.find_children("*", "SpotLight3D", true, false) == lights,
+		"new dimensions reposition the same lamps")
+	check(stage._pivot.basis.is_equal_approx(orbit), "the displayed orientation survives the swap")
+	_hover(offer)
+	_pick(escort["uid"])
+	await create_timer(0.22).timeout
+	check(yard._preview_tpl.is_empty() and stage._ship_key == escort["uid"] and stage._pivot.get_child_count() == 1
+		and yard._stage.find_children("*", "SubViewport", true, false).size() == 1,
+		"switch during a pending preview leaves one hull and one viewport")
+	var hulls: Dictionary = ShipView.manifest()["hulls"]
+	var entry: Dictionary = hulls[stage.code]
+	hulls.erase(stage.code)
+	yard._show_model(escort, true)
+	check(not stage.installed and not viewport.get_parent().visible and stage._pivot.get_child_count() == 0,
+		"missing model hides the 3D bay without leaving the old hull visible")
+	hulls[stage.code] = entry
+	yard._show_model(escort, false)
+	check(stage.installed and stage._vp == viewport and viewport.get_parent().visible and not is_instance_valid(stage._outline)
+		and stage._ship_key == escort["uid"], "return from the fallback restores one damaged hull in the same viewport")
+
+
 func _check_projected_wear(ship: Dictionary, stage: Podium) -> void:
 	var uid: String = ship["uid"]
+	var viewport := stage._vp
+	var camera := stage._camera
+	var orbit := stage._pivot.basis
+	var sky := stage._env.sky
 	var dressing = stage._fx.ship(uid)
 	var repair := _button("repair", uid)
 	var before := _snapshot()
@@ -352,6 +536,12 @@ func _check_projected_wear(ship: Dictionary, stage: Podium) -> void:
 	repair.pressed.emit()
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var committed := _yard()._podium
+	check(committed == stage and committed._vp == viewport, "partial repair keeps the exact podium and viewport")
+	await _resize(Vector2i(1600, 900), 1.0)
+	committed = _yard()._podium
+	check(committed == stage and committed._vp == viewport and committed._camera == camera
+		and committed._pivot.basis.is_equal_approx(orbit) and committed._env.sky == sky,
+		"window resize keeps the exact podium, viewport, camera, orbit and sky")
 	check(committed.installed and is_instance_valid(committed._fx) and is_equal_approx(committed._fx.ship(uid).hull_wear, projected), "committed partial repair has exactly the previewed wear")
 	check(not ship.has("yard_sections"), "committed partial repair removes the recorded cutout")
 

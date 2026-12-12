@@ -217,7 +217,8 @@ def build(K):
             rings.append([(XC + xx, rr * c_, rr * s_) for xx, rr in ((0.52, 0.64), (0.52, 0.72), (-0.52, 0.72), (-0.52, 0.64))])
         rings = [[r[q] for r in rings] for q in range(4)]
         sec = [[rings[0][i], rings[1][i], rings[2][i], rings[3][i]] for i in range(9)]
-        K.loft_rings('E14_cage_%d' % j, sec, 'shade')
+        # The forward break crosses this cage in the gap between the two hulls.
+        K.loft_rings('E14_cage_%d' % j, sec, 'shade')['rib_support'] = True
         step = [[(p[0] * 0.7 + XC * 0.3, p[1] * (0.76 / 0.72) if q in (1, 2) else p[1], p[2] * (0.76 / 0.72) if q in (1, 2) else p[2]) for q, p in enumerate(s)] for s in sec[2:7]]
         K.loft_rings('E14_cage_%d_step' % j, step, 'shade2')
         for xx in (0.53, -0.53):

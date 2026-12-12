@@ -782,6 +782,19 @@
       ]
     },
     "voice": {
+      "hunger": {
+        "sector": [
+          "Hunger tastes heat beyond the dead beacons.",
+          "Hunger follows the warm trail.",
+          "Ardent is cold. Hunger opens every sac at once."
+        ],
+        "start": ["Hunger tastes their firing arcs. Strip the hulls bare.", "Drown their bows in acid. Drink the heat."],
+        "boss": ["A bright core behind thick bulkheads. Soak the seams until it vents heat."],
+        "nemesis": ["Hunger tastes your heat, {rival}. You crossed our hunting ground."],
+        "lost": ["A cluster went cold. Hunger surges harder."],
+        "win": ["The hulls melted. We took the heat.", "A full melt. Gather the warm metals."],
+        "loss": ["Too much burned away. Hunger sleeps in the cold."]
+      },
       "pick": "Under our bile sacs, we still hear old star coordinates. They come from the vats that grew us.",
       "sector": [
         "Memory knows these dead Fleshwright beacons. Hunger tastes only passing warmth.",

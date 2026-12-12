@@ -21,6 +21,8 @@ var C
 var k := 1.0
 var selected := {}
 var state: Dictionary
+var _generation: int
+var _page: Dictionary
 var stock: Dictionary
 var market_scroll: ScrollContainer
 var inspector_scroll: ScrollContainer
@@ -51,7 +53,10 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	C = ui.C
 	k = ui.k
 	state = shared_state
-	stock = C.page["data"]["node"]["stock"]
+	_generation = int(state.get("generation", 0)) + 1
+	state["generation"] = _generation
+	_page = C.page
+	stock = _page["data"]["node"]["stock"]
 	theme = load("res://ui/theme/ui_f2_theme.gd").build_theme(k)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -147,7 +152,47 @@ func _build_head(page: VBoxContainer) -> void:
 	var unit: String = "biomass" if biomass else ("credit" if pm == 1.0 else "credits")
 	var rank: String = str(C.CAPTAINS[C.RUN["fac"]]["ranks"][0]).to_lower()
 	var hull_word: String = "bio-ships" if is_ch else "hulls"
-	Kit.append_text(info, "Repairs cost %s %s per 2 hull, rounded up. A Mark upgrade adds 20%% hull and shields and 15%% damage. New %s come with a fresh %s." % [rate, unit, hull_word, rank], "Shipyard list", "detail", k)
+	var service := "Regrowth costs" if is_ch else "Repairs cost"
+	var plating := "carapace" if is_ch else "hull"
+	Kit.append_text(info, "%s %s %s per 2 %s, rounded up. A Mark upgrade adds 20%% %s and shields and 15%% damage. New %s come with a fresh %s." % [service, rate, unit, plating, plating, hull_word, rank], "Shipyard list", "detail", k)
+
+
+const PODIUM_HOLD := &"_shipyard_podium_hold"
+
+
+# The UI owns this handle across page redraws. The podium stays parented to
+# the current stage, and can be freed synchronously by this separate listener.
+class PodiumHold extends RefCounted:
+	var podium: Control
+	var ui: CanvasLayer
+	var run: Dictionary
+	var sector: int
+	var stop: Variant
+
+	func _stop_key() -> Variant:
+		var yard: Dictionary = ui.C.page.data.node
+		# Fleet returns can supply only stock. Keep those yards distinct by reference.
+		var id = yard.get("id")
+		if id == null: return yard
+		return str(id)
+
+	func _init(owner_ui, bay: Control) -> void:
+		ui = owner_ui
+		podium = bay
+		run = ui.C.RUN
+		sector = run.sector
+		stop = _stop_key()
+		ui.C.changed.connect(check_stop)
+		ui.tree_exiting.connect(release)
+
+	func check_stop() -> void:
+		if ui.C.page.get("kind") != "shipyard" or not is_same(run, ui.C.RUN) \
+				or sector != run.sector or not is_same(stop, _stop_key()):
+			release()
+
+	func release() -> void:
+		ui.remove_meta(PODIUM_HOLD)
+		if is_instance_valid(podium): podium.free()
 
 
 func _build_bay() -> Control:
@@ -172,13 +217,20 @@ func _build_bay() -> Control:
 	backing.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage.add_child(backing)
 	bay.add_child(_stage)
+	# Claim the bay synchronously. The old page can be deleted before deferred model setup.
+	if ui.has_meta(PODIUM_HOLD):
+		var held: PodiumHold = ui.get_meta(PODIUM_HOLD)
+		held.check_stop()
+		if is_instance_valid(held.podium):
+			_podium = held.podium
+			_podium.move_gantry(_stage)
 	_bay_status = _word("", GS.TEXT2)
 	bay.add_child(_bay_status)
 	return bay
 
 
 func _select(ship: Dictionary, keep_focus: bool) -> void:
-	_clear_preview(_preview_key)
+	_clear_preview(_preview_key, false)
 	selected = ship
 	state["uid"] = ship["uid"]
 	_clear(_roster)
@@ -208,10 +260,10 @@ func _roster_row(ship: Dictionary) -> Control:
 	b.size_flags_vertical = SIZE_EXPAND_FILL
 	b.custom_minimum_size.y = px(74)
 	b.pressed.connect(_select.bind(ship, true))
-	b.tooltip_text = "%s\n%s\nHull %s/%s" % [
+	b.tooltip_text = "%s\n%s\n%s %s/%s" % [
 		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
 		Kit.preview("%s · Mk %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
-		C.hull_text(ship["hp"]), C.hull_text(full)]
+		"Carapace" if C._is_chorus() else "Hull", C.hull_text(ship["hp"]), C.hull_text(full)]
 	slot.add_child(b)
 	var inset := MarginContainer.new()
 	inset.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -236,7 +288,7 @@ func _roster_row(ship: Dictionary) -> Control:
 	if hurt:
 		var pip := _line("●", GS.HULL_LOW)
 		pip.size_flags_vertical = SIZE_SHRINK_CENTER
-		pip.tooltip_text = "Hull damaged"
+		pip.tooltip_text = "Carapace damaged" if C._is_chorus() else "Hull damaged"
 		line.add_child(pip)
 	_ignore_input(inset)
 	return slot
@@ -258,7 +310,7 @@ func _build_inspector() -> void:
 	var details := _column(6)
 	inspector_scroll.add_child(details)
 	_captain(details, cap)
-	_add_meter(details, "hull", "Hull", selected["hp"], d["maxHp"], GS.HULL_LOW if selected["hp"] < d["maxHp"] else GS.HULL)
+	_add_meter(details, "hull", "Carapace" if C._is_chorus() else "Hull", selected["hp"], d["maxHp"], GS.HULL_LOW if selected["hp"] < d["maxHp"] else GS.HULL)
 	_add_meter(details, "shield_pool", "Shield pool", d["shMax"], d["shMax"], GS.GLACIER)
 	if float(selected["hp"]) < float(d["maxHp"]) and selected.get("yard_sections") is Dictionary:
 		var cut := PackedStringArray()
@@ -337,8 +389,8 @@ func _build_actions() -> void:
 	_inspector.add_child(actions)
 	var repair_label: String = ui._yard_repair_label(repairs, " biomass" if repairs[0]["currency"] == "bio" else "")
 	var b := _campaign_button(repair_label, "repair", uid)
-	var item := _with_reason(actions, b, str(repairs[0]["disabled_reason"]), repair_label != "Fully repaired")
-	_wire_preview(b, "repair", uid, -1, "Repair", item)
+	var item := _with_reason(actions, b, str(repairs[0]["disabled_reason"]), repair_label not in ["Fully repaired", "Fully regrown"])
+	_wire_preview(b, "repair", uid, -1, "Regrow" if C._is_chorus() else "Repair", item)
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	item = _with_reason(actions, b, str(mark["disabled_reason"]))
 	_wire_preview(b, "upgradeMk", uid, -1, mark_label, item)
@@ -378,7 +430,7 @@ func _build_refits() -> void:
 		var mod: String = C.RUN["inventory"][i]
 		var name: String = ("Graft " if is_ch else "Fit ") + C.modName(mod)
 		var rows: Array = C.preview_op("refit", uid, i)
-		var b := _campaign_button(name, "equip", "%d:%s" % [i, uid])
+		var b := _campaign_button(name, "equip", "%d:%s" % [i, uid], mod)
 		b.disabled = not str(rows[0]["disabled_reason"]).is_empty()
 		b.tooltip_text = str(C.MODULES[mod]["d"])
 		var item := _with_reason(_refits, b, str(rows[0]["disabled_reason"]))
@@ -412,7 +464,7 @@ func _build_market() -> void:
 	for i in cores.size():
 		_market.add_child(_word(str(C.HULLS[cores[i]]["n"]), GS.TEXT, 18, Kit.medium_font()))
 		ui._hull_summary(_market, C.incoming_ship(cores[i]), "core:" + str(i))
-		var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i)
+		var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i, cores[i])
 		var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
 		_with_reason(_market, b, reason if b.disabled else "")
 	_market.add_child(_section("Grafts for sale" if is_ch else "Refits for sale"))
@@ -423,9 +475,9 @@ func _build_market() -> void:
 		if C._has_num(stock["sold"], i): _market.add_child(_word("Grafted" if is_ch else "Bought", GS.TEXT2))
 		else:
 			var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
-			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i), str(quote["disabled_reason"]))
+			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod), str(quote["disabled_reason"]))
 	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
-	_market.add_child(_word("A class refit upgrades every bio-ship of that class you own now or later. +6% hull and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", GS.TEXT2))
+	_market.add_child(_word("A class graft upgrades every bio-ship of that class you own now or later. +6% carapace and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", GS.TEXT2))
 	for cls in C.fleetClasses():
 		var lv := int(C.classTrack(cls))
 		var mx := int(C.CLASS_TRACK_MAX)
@@ -526,10 +578,10 @@ func _preview(id: String, action: String, key: String, slot: int, label: String)
 
 func _preview_model_after(ticket: int, ship: Dictionary) -> void:
 	await get_tree().create_timer(0.18).timeout
-	if ticket == _pending_model and not is_queued_for_deletion() and C.modal_d == null: _show_model(ship, true)
+	if ticket == _pending_model and is_inside_tree() and not is_queued_for_deletion() and C.modal_d == null: _show_model(ship, true)
 
 
-func _clear_preview(id: String) -> void:
+func _clear_preview(id: String, restore := true) -> void:
 	if id.is_empty() or id != _preview_key: return
 	_preview_key = ""
 	_pending_model += 1
@@ -537,6 +589,9 @@ func _clear_preview(id: String) -> void:
 	_delta_stats.hide()
 	_live_stats.show()
 	_reset_meters()
+	if not restore:
+		_preview_tpl = ""
+		return
 	if not _preview_tpl.is_empty(): _show_model(selected, false)
 	elif is_instance_valid(_podium): _podium.preview_repair()
 
@@ -549,19 +604,19 @@ func _reset_meters() -> void:
 
 
 func _show_model(ship: Dictionary, candidate: bool) -> void:
+	if C.page.get("kind") != "shipyard" or is_queued_for_deletion(): return
 	_preview_tpl = str(ship["tpl"]) if candidate else ""
 	if not _stage.is_inside_tree():
 		# ShipView's fitted mesh transforms are valid only after the bay has entered the tree.
 		_show_initial_model.call_deferred(ship, candidate)
 		return
-	if is_instance_valid(_podium):
-		_stage.remove_child(_podium)
-		_podium.queue_free()
-	_podium = Podium.new()
-	_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_stage.add_child(_podium)
-	_podium.setup(C, ship, GS.TEXT2, ui._reduce_motion(), true)
-	if candidate: _podium.modulate = Color(0.81, 0.9, 1.0)
+	if not is_instance_valid(_podium):
+		_podium = Podium.new()
+		_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_stage.add_child(_podium)
+		ui.set_meta(PODIUM_HOLD, PodiumHold.new(ui, _podium))
+	_podium.modulate = Color(0.81, 0.9, 1.0) if candidate else Color.WHITE
+	_podium.show_gantry_ship(C, ship, GS.TEXT2, ui._reduce_motion(), candidate)
 	_bay_code.text = _podium.code
 	_bay_status.text = ("Offer preview · " if candidate else "") + ("Drag to orbit" if _podium.installed else "Model unavailable")
 
@@ -578,7 +633,9 @@ func _stat_name(row: Dictionary, plan: Dictionary) -> String:
 		return "%s · %s" % [guns[int(parts[1])]["n"], WEAPON_NAMES[parts[2]]]
 	if plan["action"] == "repairAll":
 		var ship = C._ship(row["ship_uid"])
-		if ship != null and ship["uid"] != selected["uid"]: return "%s hull" % ship["name"]
+		if ship != null and ship["uid"] != selected["uid"]: return ("%s carapace" if C._is_chorus() else "%s hull") % ship["name"]
+	if C._is_chorus() and key in ["hull", "max_hull", "hull_regen"]:
+		return {"hull": "Carapace", "max_hull": "Carapace capacity", "hull_regen": "Regrowth"}[key]
 	return STAT_NAMES.get(key, key.capitalize())
 
 
@@ -597,8 +654,9 @@ func _price(row: Dictionary, with_credits := true) -> String:
 	return C.numstr(row["cost"]) + (" biomass" if purse == "bio" else (" credits" if purse == "credits" and with_credits else ""))
 
 
-func _campaign_button(text: String, action: String, arg = "") -> Button:
-	var b := Kit.button(text, k, ui.cue_role(action, "quiet"), _activate.bind(action, arg), 17)
+func _campaign_button(text: String, action: String, arg = "", expected_item := "") -> Button:
+	var b := Kit.button(text, k, ui.cue_role(action, "quiet"), Callable(), 17)
+	b.pressed.connect(_activate.bind(b, _generation, action, arg, expected_item))
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
@@ -609,7 +667,26 @@ func _campaign_button(text: String, action: String, arg = "") -> Button:
 	return b
 
 
-func _activate(action: String, arg) -> void:
+func _matches_slot(action: String, arg, expected_item: String) -> bool:
+	var items: Variant
+	match action:
+		"restoreCore": items = C.RUN.get("cores")
+		"equip": items = C.RUN.get("inventory")
+		"buyMod": items = C.page["data"]["node"]["stock"].get("mods")
+		_: return true
+	var index := int(str(arg).get_slice(":", 0))
+	return items is Array and index >= 0 and index < items.size() and items[index] == expected_item
+
+
+func _activate(button: Button, generation: int, action: String, arg, expected_item: String) -> void:
+	if button.disabled or not button.is_inside_tree() or generation != state["generation"]:
+		return
+	if C.page.get("kind") != "shipyard" or C.modal_d != null or not is_same(C.page, _page):
+		return
+	if not _matches_slot(action, arg, expected_item):
+		return
+	# Consume the whole build before dispatch. Campaign changes immediately, UI redraws next frame.
+	state["generation"] += 1
 	var count: int = C.RUN["fleet"].size()
 	ui._campaign_action(action, arg)
 	if action == "buyHull" and C.RUN["fleet"].size() > count:

@@ -291,6 +291,11 @@ func _refused_salvo() -> void:
 # ---- item 3: sustained sounds follow the camera ----
 func _follow() -> void:
 	_fresh()
+	cam.global_position = Vector3.ZERO
+	_ok(is_equal_approx(s._near_factor(Vector3(150, 0, 0)), 1.0)
+		and is_equal_approx(s._near_factor(Vector3(300, 0, 0)), sqrt(0.5))
+		and is_equal_approx(s._near_factor(Vector3(1200, 0, 0)), 0.4),
+		"full level through 150 units, inverse square root falloff and a 40 percent floor")
 	cam.global_position = Vector3(0, 120, 0)
 	var pos := Vector3(0, 0, 0)
 	s.play("death_bed", {"pos": pos, "duration": 4.0, "death": true})
@@ -309,8 +314,8 @@ func _follow() -> void:
 	_ok(lin0 - lin1 <= lin0 * (Sfx.FOLLOW_RATE * 0.62 + 0.05), "3: it moves gently, not in one jump (%.3f to %.3f)" % [lin0, lin1])
 	await create_timer(2.2).timeout
 	var db2 := p.volume_db
-	var floor_lin := db_to_linear(db0) * (_near_start(900.0) / _near_start(120.0))
-	_ok(db2 < db1 and absf(db_to_linear(db2) - floor_lin) < floor_lin * 0.1 + 0.002, "3: it settles at the far level, never below half (%.2f dB, wanted %.4f got %.4f)" % [db2, floor_lin, db_to_linear(db2)])
+	var far_lin := db_to_linear(db0) * sqrt(150.0 / 900.0)
+	_ok(db2 < db1 and absf(db_to_linear(db2) - far_lin) < far_lin * 0.1 + 0.002, "3: it settles at the far level (%.2f dB, wanted %.4f got %.4f)" % [db2, far_lin, db_to_linear(db2)])
 	# a short shot does not follow
 	_fresh()
 	s.play("hit", {"pos": pos})
@@ -325,9 +330,6 @@ func _follow() -> void:
 	_ok(float(v2.fade_at) < float(v2.end) and float(v2.fade_at) > float(v2.start), "3: a timed voice records where its own fade-out begins")
 	_fresh()
 	cam.global_position = Vector3(0, 120, 0)
-
-func _near_start(dist: float) -> float:
-	return clampf(sqrt(Sfx.DIST_REF / maxf(1.0, dist)), 0.5, 1.0)
 
 # ---- item 4 and the soak: a 20-ship salvo, node counts, and the churn trace ----
 var _adds := 0

@@ -110,11 +110,43 @@ func hook(kind: String, u = null) -> void:
 	if hook_cb != null: hook_cb.call(kind, u)
 
 # ======================= loading =======================
-func load_tables(path: String) -> String:
+const TABLES_PATH := "res://rules/data/tables.json"
+
+# Owned by one campaign host. Only the decoded, verified input belongs here,
+# never the bound table aliases, derived rosters, RNG or other battle state.
+class TableCache:
+	var _key: Array = []
+	var _tables := {}
+
+	func clear() -> void:
+		_key = []
+		_tables = {}
+
+func load_tables(path: String, cache: TableCache = null) -> String:
+	# A host cannot outlive its installed pack. Only the shipped path in an export
+	# can skip opening the file. Development files and custom paths can change.
+	var packed := cache != null and path == TABLES_PATH and OS.has_feature("template")
+	var key: Array = [path]
+	if packed and cache._key == key:
+		return _bind_cached_tables(cache)
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null: return "cannot read " + path
+	if file == null:
+		if cache != null: cache.clear()
+		return "cannot read " + path
+	var source := file.get_as_text()
+	if cache != null:
+		if not packed:
+			# Timestamps have second precision. Compare the actual input too so
+			# even a same-size rewrite in the same second cannot bypass verification.
+			key = [path, file.get_length(), FileAccess.get_modified_time(path), source]
+			if cache._key == key:
+				return _bind_cached_tables(cache)
+		cache.clear()
+	return _verify_tables(path, source, cache, key)
+
+func _verify_tables(path: String, source: String, cache: TableCache, key: Array) -> String:
 	var json := JSON.new()
-	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
+	if json.parse(source) != OK: return "invalid JSON in " + path
 	var j = json.data
 	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
 		return "invalid rules table envelope in " + path
@@ -128,6 +160,21 @@ func load_tables(path: String) -> String:
 	var tables: Dictionary = _dec(j["tables"])
 	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
 	if sum != j["sha256"]: return "table checksum differs: " + sum + " vs " + str(j["sha256"])
+	# Require an explicit success before publishing. A script error during
+	# binding would otherwise return the default String, which means success.
+	if not _bind_tables(tables.duplicate(true) if cache != null else tables):
+		return "cannot bind rules tables in " + path
+	if cache != null:
+		cache._tables = tables
+		cache._key = key
+	return ""
+
+func _bind_cached_tables(cache: TableCache) -> String:
+	if _bind_tables(cache._tables.duplicate(true)): return ""
+	cache.clear()
+	return "cannot bind cached rules tables"
+
+func _bind_tables(tables: Dictionary) -> bool:
 	TB = tables
 	WPN = TB.W; ARC_NAME = TB.ARC_NAME; FAC_WNAMES = TB.FAC_WNAMES; FAC_WTRAIT = TB.FAC_WTRAIT; HULLS = TB.HULLS; MOVE_RULES = TB.MOVE_RULES
 	FACTIONS = HullAvailability.live_factions(TB.FACTIONS, HULLS)
@@ -142,7 +189,7 @@ func load_tables(path: String) -> String:
 	BW = int(TB.BW); BH = int(TB.BH); CX = int(TB.CX); HEX_S = float(TB.HEX_S); HEX_W = float(TB.HEX_W); ENC_ROUNDS = int(TB.ENC_ROUNDS)
 	WELL_RIM = int(TB.WELL_RIM); WELL_PULL = int(TB.WELL_PULL); WELL_ASSIST = int(TB.WELL_ASSIST); WELL_DMG = int(TB.WELL_DMG)
 	META = TB.META.duplicate(true)
-	return ""
+	return true
 func _dec(v):
 	if v is Dictionary:
 		var o = {}

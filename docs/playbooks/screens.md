@@ -71,8 +71,11 @@ battle_hud_H6B.png and battle_hud_H6B_hover_pin.png; spec contrib/neon/reviews/u
 one place panels are allowed: bevelled frames and recessed wells with real depth, authored icons, never flat (Ryan, Dec 7
 22:09 UTC). The bottom deck holds your active ship only: a top-down paper-doll from the ship's own silhouette with PROW,
 MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
-one row per weapon (arc glyph, big hit %, short bar; range on hover) and icon orders. How the deck splits into separate
-pieces instead of one long bar waits for Ryan's H7 pick (issue 3282 run 4). The fleet rail stays on the left. Enemy detail is H6-B: hovering a ship shows a small readout next to it (hull, shield, your best hit %); clicking pins
+one row per weapon (arc glyph, big hit %, short bar and range on hover) and icon orders. KEEL remains in game.
+Ryan chose H8-1 with a button to collapse it to H8-5. Remember that choice (issue 3282 run 5, build 3370).
+Both 3350 and 3370 stay
+on hold until after playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
+shows a small readout next to it (hull, shield, your best hit %). Clicking pins
 the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
 by clicking a section on the silhouette; no circle or ring round the target). The pinned card closes with its own close button, Esc, a click on empty space or a
 second click on the same ship; one card at a time. Every number comes from godot/rules.
@@ -342,23 +345,28 @@ three sectors, and stops ahead readable by icon).
 
 ## 7. Job template (one screen from a brief)
 
+For new work use the dated line in contrib/opus/LOOP.md "The seats". Match Owner and Branch, select one Tier
+(light, normal or heavy) and add Base only for a dependency. Include Effort (Codex) or Models (Muse) when applicable.
+Put the screen spec and reference paths below the block.
+
 ```
-Owner: opus (an Opus worker builds; Codex only for the PC captures, R557)
-Brief: contrib/opus/briefs/SCREEN.md; docs/playbooks/screens.md; contrib/opus/briefs/ui_style.md and ui_spec.md
+Owner: neon
+Brief: below
 Deliver to: godot/ui/SCREEN/, godot/ui/theme/ (only what the theme lacks), docs/shots/ui_redesign/SCREEN/
-Branch: claude/project-thread-<id> (Opus worker)
-Effort: high
+Branch: neon/issue-<number>
+Tier: normal
 Done when: the checks pass with a read-only test for the screen; captures at 1080 and 1440 of every state the brief lists are committed from the final commit; the report lists every moved item and where it lives. What Ryan will see: the new screen beside the old one.
 ```
 
 One screen is one or two build runs and one or two capture runs, plus one Ryan look.
 
-## 8. Open question for Ryan
+## 8. Current battle screen
 
 The battle HUD uses the orders sheet in the KEEL layout (issue 1021, RULEBOOK 9.5). The enemy's violet markers, the acting
 enemy's lavender ring and the mint ring under your other ships are board colours this rollout did not change.
 
 ## 9. Seat
 
-The Board designs the options, writes the brief and judges the captures. An Opus worker builds and Codex runs the PC captures (R557). DeepSeek does the
-well-specified follow-ups until its API credit runs out, then an Opus worker (R557) (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.
+The Board designs the options, writes the brief and judges captures. For new builds, captures and fixes use the
+dated routing in contrib/opus/LOOP.md "The seats". Keep existing assignments. Use RULEBOOK 2.10 for independent
+PR review. Muse may add optional design feedback on finished work (R541). No merge waits for it.

@@ -577,9 +577,12 @@ func _check_light_bounce_sparks_director_and_shield() -> void:
 	_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), "Chorus hull hit emits wet drops and mist")
 	fx.spr_kinds = null
 
-	# 3. #3063 fx_director crowd thinning: background hits thin while key shot keeps 100%.
+	# 3. A busy volley keeps every spark until frame cost rises. Manual clocks skip measurement.
 	for _v in 16:
 		fx.director.note_volley(fx.now, "A", "TM")
+	fx.director.step(fx, 0.8)
+	_check(fx.director.thin_at(Vector3(220, 0, 220)) == 0.0, "busy W2 volley keeps distant sparks on fast frames")
+	fx.director.frame_ms = fx.director.FRAME_FULL_MS
 	fx.director.step(fx, 0.8)
 	var kept_key := 0
 	var kept_bg := 0
@@ -590,6 +593,8 @@ func _check_light_bounce_sparks_director_and_shield() -> void:
 			kept_bg += 1
 	_check(kept_key == 20 and kept_bg < 20,
 		"fx_director keeps 100%% of key-shot sparks (%d/20) and thins distant background (%d/20)" % [kept_key, kept_bg])
+	fx.director.frame_ms = 0.0
+	fx.director.strain = 0.0
 
 	# 4. Shield hit draws additive emissive crackle arcs (no blend_mix white wash disc).
 	var res_sh := fx.volley("A", "battery", "TS", {"weapon_id": "hbattery", "shots": [true],

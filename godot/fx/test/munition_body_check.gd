@@ -273,11 +273,9 @@ func _init() -> void:
 		_ok(body != null, "%s %s body loads" % f)
 		if body == null:
 			continue
-		# The legacy Hullbreaker rocket on main has loose details.
-		if f[0] != "corsair":
-			var start := Time.get_ticks_msec()
-			_check_contacts(body, "%s %s" % f)
-			contact_ms += Time.get_ticks_msec() - start
+		var start := Time.get_ticks_msec()
+		_check_contacts(body, "%s %s" % f)
+		contact_ms += Time.get_ticks_msec() - start
 		var box := AABB()
 		var surfaces := 0
 		var finished := 0

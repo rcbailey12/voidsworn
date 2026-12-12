@@ -232,14 +232,21 @@ def room_boxes():
     """each room the build placed (an interior object in_<name>, not the kit's dressing, decks or bulkheads), its kind from its
     zone material, its box in the GLB ship frame"""
     dg = bpy.context.evaluated_depsgraph_get(); out = []
+    def add_room(name, kind, pts):
+        # Both the mesh and the saved box are in scaled Blender world space.
+        # Taking min/max after the axis flip also swaps the two Z bounds.
+        q = np.array([(p.x, p.z, -p.y) for p in pts])
+        out.append(dict(name=name, kind=re.sub(r'\.\d+$', '', kind), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+
+    for r in json.loads(sc.get('r209_room_boxes', '[]')):
+        add_room(r['name'], r['kind'], (Vector(r['lo']), Vector(r['hi'])))
     for o in src:
         if o.get('role') != 'interior' or not o.name.startswith('in_') or o.name.startswith(ROOM_SKIP) or not o.data.materials: continue
         m = o.data.materials[0]
         if m is None: continue
         oe = o.evaluated_get(dg); me = oe.to_mesh(); pts = [o.matrix_world @ v.co for v in me.vertices]; oe.to_mesh_clear()
         if not pts: continue
-        q = np.array([(p.x, p.z, -p.y) for p in pts])
-        out.append(dict(name=o.name[3:], kind=re.sub(r'\.\d+$', '', m.name), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+        add_room(o.name[3:], m.name, pts)
     return sorted(out, key=lambda r: r['name'])
 ROOMS = room_boxes() if DESTRUCT_V2 else []
 
@@ -273,7 +280,7 @@ def hull_side_point(x0, x1, s, z0, avoid=(), clear=BREACH_CLEAR, zs=None):
     Returns (loc, outward normal, clearance) or None. z0 is the section's preferred side height (the faction's placement); the
     heights searched are zs, else the middle 80 percent of the hull's own height."""
     best = None; xm = (x0 + x1) / 2; h = HULL_Z[1] - HULL_Z[0]
-    for x in np.linspace(x0, x1, 25):
+    for x in ((x0,) if x0 == x1 else np.linspace(x0, x1, 25)):
         for z in (np.linspace(HULL_Z[0] + .1 * h, HULL_Z[1] - .1 * h, 17) if zs is None else zs):
             loc, nrm, _, _ = HT.ray_cast(Vector((x, s * .6, z)), Vector((0, -s, 0)), 1.2)
             if loc is None or nrm.y * s < .55: continue             # a side face, facing out
@@ -333,8 +340,18 @@ def authored(kind):
         x, y, z = p['pos']
         if kind == 'core': out.append(dict(p=Vector((x, y, z)))); continue
         s = 1 if p.get('side') == 'P' else -1 if p.get('side') == 'S' else (1 if y > 0 else -1)
-        got = hull_side_point(x - AUTHORED_REACH, x + AUTHORED_REACH, s, z, avoid, clear=BREACH_CLEAR if kind == 'breach' else 0.0,
-                              zs=np.linspace(z - AUTHORED_REACH, z + AUTHORED_REACH, 17))
+        x0, x1 = x - AUTHORED_REACH, x + AUTHORED_REACH
+        zs = np.linspace(z - AUTHORED_REACH, z + AUTHORED_REACH, 17)
+        # A refit can expose a closer spot. A sheet may reserve its previous sample
+        # on the same grid, still requiring a real outward hull hit and clear parts.
+        sample = sc.get('r209_breach_samples', {}).get(p['name']) if kind == 'breach' else None
+        if sample is not None:
+            dx, dz = sample
+            if not (-12 <= dx <= 12 and -8 <= dz <= 8):
+                die(f'{p["name"]}: breach sample outside the authored search')
+            x0 = x1 = np.linspace(x0, x1, 25)[12 + dx]
+            zs = [zs[8 + dz]]
+        got = hull_side_point(x0, x1, s, z, avoid, clear=BREACH_CLEAR if kind == 'breach' else 0.0, zs=zs)
         if got is None or abs(got[0].z - z) > AUTHORED_REACH:
             die(f'the build\'s {p["name"]} at x {x:.3f}, z {z:.3f} ({"port" if s > 0 else "starboard"}) has no open hull side within {AUTHORED_REACH}'
                 + (f' and {BREACH_CLEAR} clear of every part' if kind == 'breach' else '') + ': move it on the build sheet')
@@ -388,6 +405,13 @@ def inside_material(srcmat, liner=False):
         m = srcmat.copy() if srcmat else bpy.data.materials.new('inside_skin')
         m.name = CODE + '_inside_' + ('skin' if liner else str(len(inside_mats)))
         m.use_nodes = True
+        if srcmat and FAC == 'chorus' and not m.get('interior_zone'):
+            # The unpainted sheet can share a material with the outer skin.
+            # Only this interior copy should acquire a tissue classification.
+            from interior_trim import FACTION_ZONES, role_of
+            zone = re.sub(r'\.\d+$', '', srcmat.name)
+            m['interior_zone'] = zone
+            m['interior_role'] = role_of(zone, FACTION_ZONES['chorus'])
         if not srcmat:
             from interior_trim import faction_interior
             interior = faction_interior(FAC)
@@ -490,6 +514,12 @@ destruction['interior_materials'] = [m for m in destruction['interior_materials'
 _roles = {m.name: str(m['interior_role']) for m in inside_mats.values() if m.get('interior_role') and m.name in destruction['interior_materials']}
 if _roles:
     destruction['interior_roles'] = _roles
+_zones = {m.name: str(m['interior_zone']) for m in inside_mats.values()
+          if m.get('interior_zone') and m.name in destruction['interior_materials']}
+if _zones:
+    destruction['interior_zones'] = _zones
+
+
 def _wreck_skin_ratio_for(src_objs, interior_kit):
     """Export an explicit positive wreck_skin_ratio for interior_kit >= 2 (preserving strict kit-3 requirement)."""
     if interior_kit < 2:

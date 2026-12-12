@@ -239,8 +239,8 @@ the deaths and the color file", Ryan answered "yes ... agree with you". Eclipse 
   Engines, weapon bolts, damage glow and deaths come from godot/fx/faction_looks.json `deathless`, the one faction colour
   file (issue 1205 removed the all-green hull_table FAC3D override). The Doom gun's `weapon_core` is deep violet too (Ryan
   Nov 21 2026, "Yes make it a violet core", issue 1503; replaces R263's green core): no green is left in that file. The hull paint lives in
-  tools/blender/kits/eclipse/stack.py: until that stack is repainted and the hulls rebaked (contrib/opus/plans/eclipse_1419.md),
-  the installed E11 to E14 hulls still show the old green corona.
+  `tools/blender/kits/eclipse/stack.py`. See `docs/ship_pipeline/FLEET.md` for the Nov 29 2026 violet install
+  records for E11 to E14. Final acceptance remains separate.
 - **Finish (E15 Gatehouse r20, R571, issue 3374, Ryan Dec 8):** satin violet-obsidian, smoked violet ports and thin pale-violet
   trim. Cut fine etched lines into broad machined bands that follow the hull and shade, with no rows of box recesses,
   raised square plates, camo or added peen brush. Keep the ship's shape. The thin corona must read at camera 170,

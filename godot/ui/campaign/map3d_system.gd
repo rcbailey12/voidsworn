@@ -7,6 +7,7 @@ extends RefCounted
 # Faction looks follow the approved lore (lore_bible_r8.md, R59): colours and visuals only; ids never change.
 
 const SH := preload("res://ui/campaign/map3d_shaders.gd")
+const ShaderKeep := preload("res://render/shader_keep.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const World := preload("res://world/world.gd")
 const WR := preload("res://world/world_rocks.gd")
@@ -74,7 +75,7 @@ func set_sector(sector: int) -> void:
 # Reuse the world's baked nebula, with a map-only shader variant. Battle skies are unchanged.
 func approach_sky(env: Environment) -> void:
 	var m: ShaderMaterial = env.sky.sky_material
-	var sh := Shader.new(); sh.code = SH.map_sky(); m.shader = sh
+	m.shader = ShaderKeep.of(SH.map_sky())
 	m.set_shader_parameter("neb_gain", 0.0 if region == "deep" else approach["nebula"])
 	m.set_shader_parameter("map_saturation", approach["saturation"])
 	m.set_shader_parameter("map_heat", approach["heat"])
@@ -110,7 +111,6 @@ var q := 1.0                 # 1 high quality, 0 low
 var backdrop_k := 1.0        # the backdrop's strength (near stars, embers in the debris ring); map3d sets 0.5 for the Briefing build
 var rng: RandomNumberGenerator
 var sun_pos := Vector3(0, 1.0, 0)
-var _shaders := {}
 var _rock_meshes: Array = []
 var sector_world: Node3D
 
@@ -124,15 +124,19 @@ static func look(fac) -> Dictionary:
 static func text_col(fac) -> Color:
 	return OrdersKit.faction_accent(str(fac))
 
-func _sh(name: String) -> Shader:
-	if not _shaders.has(name):
-		var codes = {"SKY": SH.SKY, "INFALL": SH.INFALL, "STARPTS": SH.STARPTS, "NEB_SHEET": SH.NEB_SHEET, "GLOW": SH.GLOW,
-			"PLANET": SH.PLANET, "ATMO": SH.ATMO, "ROCK": SH.ROCK, "ORBIT": SH.ORBIT, "LANE": SH.LANE, "LANE_FLAT": SH.LANE_FLAT, "RING": SH.RING, "CLOUD": SH.CLOUD,
-			"HULL": SH.HULL, "SOLAR": SH.SOLAR, "RADIATOR": SH.RADIATOR, "ROCK_HI": SH.ROCK_HI, "CLOUDS": SH.CLOUDS,
-			"HALO": SH.HALO, "TERR": SH.TERR, "BH_DISC": SH.BH_DISC, "BH_FRONT": SH.BH_FRONT, "BH_LENS": SH.BH_LENS, "BH_SHADOW": SH.BH_SHADOW, "BH_LENSED": SH.BH_LENSED, "THREAT": SH.THREAT}
-		var s = Shader.new(); s.code = codes[name]; _shaders[name] = s
-	return _shaders[name]
-func mat(name: String, params: Dictionary = {}) -> ShaderMaterial:
+const CODES := {
+	"SKY": SH.SKY, "INFALL": SH.INFALL, "STARPTS": SH.STARPTS, "NEB_SHEET": SH.NEB_SHEET, "GLOW": SH.GLOW,
+	"PLANET": SH.PLANET, "ATMO": SH.ATMO, "ROCK": SH.ROCK, "ORBIT": SH.ORBIT, "LANE": SH.LANE,
+	"LANE_FLAT": SH.LANE_FLAT, "RING": SH.RING, "CLOUD": SH.CLOUD, "HULL": SH.HULL, "SOLAR": SH.SOLAR,
+	"RADIATOR": SH.RADIATOR, "ROCK_HI": SH.ROCK_HI, "CLOUDS": SH.CLOUDS, "HALO": SH.HALO, "TERR": SH.TERR,
+	"BH_DISC": SH.BH_DISC, "BH_FRONT": SH.BH_FRONT, "BH_LENS": SH.BH_LENS, "BH_SHADOW": SH.BH_SHADOW,
+	"BH_LENSED": SH.BH_LENSED, "THREAT": SH.THREAT,
+}
+
+func _sh(name: Variant) -> Shader:
+	if name is Shader: return name  # Dead hulls already have a kept shader for their cut.
+	return ShaderKeep.of(SH.briefing_world() if name == "BRIEFING_WORLD" else CODES[name])
+func mat(name: Variant, params: Dictionary = {}) -> ShaderMaterial:
 	var m = ShaderMaterial.new(); m.shader = _sh(name)
 	for k in params: m.set_shader_parameter(k, params[k])
 	m.set_meta("map_mat", true)   # one of the map's own shaders: map3d dims a stop's by "gain", "light" or "ember"
@@ -368,18 +372,20 @@ func orbit_arc(parent: Node3D, r: float, a0: float, a1: float, col: Color, w: fl
 	parent.add_child(o); return o
 
 # ---------------------------------------------------------------- bodies
-func planet(parent: Node3D, pal: Array, radius: float, at: Vector3, with_atmo: bool = true) -> Node3D:
+func planet(parent: Node3D, pal: Array, radius: float, at: Vector3, with_atmo: bool = true, surface: ShaderMaterial = null) -> Node3D:
 	var body = Node3D.new(); body.position = at; body.name = "body"; parent.add_child(body)
 	var seg = 64 if q > 0.5 else 32
-	var p = mi(sphere(radius, seg, seg / 2), mat("PLANET", {"a": pal[1], "b": pal[2], "atmo": pal[3], "kind": float(pal[0]), "seed": rng.randf() * 40.0, "q": q, "sun_pos": sun_pos}))
-	if sector_world != null:
-		p.material_override = sector_world.surface_material((sun_pos - parent.global_position - at).normalized())
-		var shader := Shader.new()
-		shader.code = preload("res://world/world_planet.gd").SPHERE.replace("uniform float light = 1.0;", "uniform float light = 1.0;\nuniform float map_floor = 0.0;").replace("ALBEDO = col * light;", "ALBEDO = (col + ground * map_floor) * light;")
-		p.material_override.shader = shader
-		p.material_override.set_shader_parameter("map_floor", approach["planet_floor"])
-		p.material_override.set_shader_parameter("sun_col", approach["sun_color"])
-		p.material_override.set_meta("map_mat", true)   # its "light" follows the stop's tier (map3d _set_tier)
+	var surface_seed := rng.randf() * 40.0 # Keep rotation, clouds and later stops on the same seed sequence.
+	if surface == null and sector_world != null:
+		surface = sector_world.surface_material((sun_pos - parent.global_position - at).normalized())
+		var code := preload("res://world/world_planet.gd").SPHERE.replace("uniform float light = 1.0;", "uniform float light = 1.0;\nuniform float map_floor = 0.0;").replace("ALBEDO = col * light;", "ALBEDO = (col + ground * map_floor) * light;")
+		surface.shader = ShaderKeep.of(code)
+		surface.set_shader_parameter("map_floor", approach["planet_floor"])
+		surface.set_shader_parameter("sun_col", approach["sun_color"])
+	elif surface == null:
+		surface = mat("PLANET", {"a": pal[1], "b": pal[2], "atmo": pal[3], "kind": float(pal[0]), "seed": surface_seed, "q": q, "sun_pos": sun_pos})
+	surface.set_meta("map_mat", true)
+	var p = mi(sphere(radius, seg, seg / 2), surface)
 	p.name = "spin"; p.rotation = Vector3(deg_to_rad(rng.randf_range(-20, 20)), 0, deg_to_rad(rng.randf_range(-25, 25))); body.add_child(p)
 	if q > 0.5: p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if int(pal[0]) in [0, 1, 3]:   # a cloud layer drifting over rock, ocean and ice worlds
@@ -440,22 +446,40 @@ func belt(parent: Node3D, theta: float, r: float, node_pos: Vector3, kind: int) 
 		for i in 3:
 			items.append([Transform3D(rand_basis(rng.randf_range(0.5, 0.95)), Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(0.6, 1.8), rng.randf_range(-1.2, 1.2))), 0.0])
 		scatter(parent, lib[(k + kind) % lib.size()], mat("ROCK", {"tint": tints[kind % 3], "metal": 0.1 if kind != 1 else 0.5}), items)
-func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.20, 0.19, 0.19), kit_override = null) -> void:
-	if n <= 0:
-		return
-	var pieces: Array = kit_override if kit_override is Array else LIVING.wreck_pieces_strict()
+
+static func wreck_metal(fac: String, metal: float) -> float:
+	return 0.0 if fac in ["chorus", "ithar"] else metal
+
+# Share the same authored kit between the hull's torn edges and the loose pieces around it.
+static func wreck_meshes(fac: String, kit_override = null) -> Array:
 	var usable: Array = []
+	if not (kit_override is Array) and fac != "":
+		for entry in LIVING.faction_wreck_entries([fac]):
+			var mesh := entry["mesh"] as Mesh
+			if mesh != null and not (mesh is PrimitiveMesh) and mesh.get_surface_count() > 0:
+				usable.append(mesh)
+		if not usable.is_empty():
+			return usable
+	var pieces: Array = kit_override if kit_override is Array else LIVING.wreck_pieces_strict()
 	for p in pieces:
 		if p is Mesh and not (p is PrimitiveMesh) and (p as Mesh).get_surface_count() > 0:
 			usable.append(p)
+	return usable
+
+func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.20, 0.19, 0.19), kit_override = null, fac := "") -> void:
+	if n <= 0:
+		return
+	var usable := wreck_meshes(fac, kit_override)
 	if usable.is_empty():
 		return
 	var rim_col := Color(1.0, 0.70, 0.34)
 	var rim_k := 0.65 if region == "boneyard" else 0.45
-	var mat_plate := mat("ROCK", {"tint": tint, "metal": 0.72, "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k})
-	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": 0.78, "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k * 0.92})
+	var mat_plate := mat("ROCK", {"tint": tint, "metal": wreck_metal(fac, 0.72), "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k})
+	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": wreck_metal(fac, 0.78), "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k * 0.92})
 	# Use distinct Blender hull plates, broken frames, truss girders and torn hull sections (never asteroid rocks).
-	var batch_count := mini(4, usable.size())
+	var batch_count := usable.size()
+	# Grave0, Grave1, etc. rotate through short draws without consuming the map RNG.
+	var first := str(parent.name).hash() % batch_count if n < batch_count else 0
 	var buckets: Array = []
 	for b in batch_count:
 		buckets.append([])
@@ -469,7 +493,7 @@ func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.2
 		buckets[i % batch_count].append([Transform3D(basis.scaled(aspect * sc), pos), 1.0 if rng.randf() < 0.14 else 0.0])
 	for b in batch_count:
 		if not (buckets[b] as Array).is_empty():
-			scatter(parent, usable[b], mat_plate if b % 2 == 0 else mat_frame, buckets[b])
+			scatter(parent, usable[(first + b) % batch_count], mat_plate if b % 2 == 0 else mat_frame, buckets[b])
 # the threat marker over a fight: a holographic diamond in the danger band's colour (set by map3d after the danger
 # estimate), the enemy faction's light at its centre
 func threat(parent: Node3D, at: Vector3, size: float, fac: String, elite: bool) -> MeshInstance3D:

@@ -96,6 +96,9 @@
         "A rival bio-fleet feeds in our lane. Eat its spores before it takes the reactors.",
         "Foreign carapace on our heat trail. One bio-fleet survives here. Tear them open."
       ],
+      "hunger": {
+        "ithar": ["Thin glass around hot metal. Hunger tastes prey.", "Glasswright mirrors ahead. Close before their beams burn."]
+      },
       "ithar": [
         "Our makers' kin shine behind thin glass. Memory knows the lenses. Hunger tastes prey.",
         "Glasswright mirrors ahead. Old reflex wakes in our bio-fleet. Close before their beams burn."

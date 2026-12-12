@@ -3664,6 +3664,7 @@ uniform bool has_normal = false;
 uniform sampler2D base_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_orm = false;
 uniform bool stock_trim = false;
+uniform vec2 cavity_light = vec2(0.0); // reflected stock and local light from the faction cut palette
 // Issue 2966 r6: a modelled lens or core keeps this share of its own emission map on a powered-down wreck.
 uniform float fixture_floor = 0.0;
 // Issue 2966 r10b (Board on R556/R555: R420's 0.25 is art direction, not flash comfort): an open-bay lamp lens is a
@@ -3847,11 +3848,16 @@ void fragment() {
 	// Untagged rooms and unpainted liners keep the older section fallback.
 	vec4 section_finish = vec4(1.0, 0.5, 0.0, 0.0);
 	float tear_char = 0.0;
-	float sunward_depth = 0.5;
+	float bay_depth = section_depth(rupture_depth_plane, vP, live_depth);
+	bool structural = section_role == 2 || section_role == 4;
+	bool bone = wound_v2 == 3 && role == 1;
+	float grazing = clamp(1.0 - abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+	float sheen = grazing * grazing * grazing;
+	// Read the authored cavities once, before branching on exposure.
+	vec3 trim_sample = has_orm ? texture(base_orm, UV).rgb : vec3(1.0, base_rough, base_metal);
 	float wr_eff = wr;
 	if (stock_trim && open_f > 0.0) {
-		float depth = section_depth(rupture_depth_plane, vP, live_depth);
-		sunward_depth = depth;
+		float depth = bay_depth;
 		if (wound_v2 == 0) {
 			// On a split wreck, blast soot lands right away instead of waiting 4 s (showcase is at split + 2 s).
 			float w_now = clamp(fx_wreck, 0.0, 1.0);
@@ -3867,18 +3873,35 @@ void fragment() {
 			lit *= mix(1.06, 0.58, smoothstep(0.08, 1.0, depth));
 			lit *= mix(0.80, 1.10, 0.65 * soot_n + 0.35 * soot_fine);
 			if (has_orm) {
-				float trim_ao = texture(base_orm, UV).r;
+				float trim_ao = trim_sample.r;
 				lit *= mix(0.82, 1.0, trim_ao);
 			}
 			// Keep forged structural ribs and machinery housings readable against recessed wall/deck panels.
 			if (section_role == 2) { lit *= 1.24; }
 			else if (section_role == 4) { lit *= 1.14; }
-		} else {
-			lit *= mix(1.0, 0.52, depth);
+		} else if (wound_v2 == 2) {
+			// Ashfall oxide collects in the rolled grain and deep countersinks.
+			float pits = 1.0 - trim_sample.r;
+			float oxide = clamp(0.78 * trim_sample.g + 0.55 * pits - 0.24 * tex.r, 0.0, 1.0);
+			tear_char = (1.0 - smoothstep(0.03, 0.32 + 0.28 * oxide, depth)) * (0.58 + 0.40 * oxide);
+			lit = mix(lit, v2_scorch_col * 0.085, 0.86 * tear_char);
+			lit *= (1.12 - 0.49 * depth) * (1.08 - 0.38 * oxide);
+			if (structural) { lit *= 1.37 + 0.32 * sheen; }
+		} else if (wound_v2 == 1) {
+			// Meridian reflects the blue inspection light in the steel. On a
+			// wreck even this bounce is diffuse only, so a dark wall stays dark.
+			float bay = smoothstep(0.10, 0.38, depth) * (1.0 - smoothstep(0.54, 0.90, depth));
+			lit *= mix(1.0, 0.52 + cavity_light.x, depth) * (structural ? 1.19 : 1.0);
+			lit += v2_interior_accent * cavity_light.y * bay * trim_sample.r * open_f;
+		} else if (wound_v2 == 5) {
+			lit *= mix(1.0, 0.48, depth) * (structural ? 1.21 + sheen * 0.38 : 1.0);
+		} else if (wound_v2 == 4) {
+			// Keep the crystal map's internal gradient even in a live opening.
+			lit = mix(lit, baked, 0.62) * mix(1.0, 0.63, depth);
+			lit += v2_rim_metal * sheen * (role == 3 ? 0.13 : 0.045);
 		}
 	} else if (wound_v2 != 3 && open_f > 0.0) {
-		float depth = section_depth(rupture_depth_plane, vP, live_depth);
-		sunward_depth = depth;
+		float depth = bay_depth;
 		bool hardware = section_role >= 4 || role == 2;
 		vec3 stock = section_role == 5 || role == 2 ? interior_hardware[1] : interior_hardware[0];
 		mat3 roles = mat3(interior_hardware[2], interior_roles[1], hardware ? stock : interior_roles[2]);
@@ -3909,29 +3932,37 @@ void fragment() {
 		}
 		ao *= section_finish.x;
 	}
-	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
-	// hue stays; bone and glass trim are exempt unless it is the pearl surface of an open Glasswright wound.
-	if (role == 0 || role == 2 || role == 4 || glass_reveal > 0.0) {
-		float lm = (lit.r + lit.g + lit.b) / 3.0;
-		lit *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;
+	if (bone) {
+		// Calcified sockets occlude the key, while exposed arches catch it.
+		float socket = (1.0 - trim_sample.r) * (0.55 + 0.45 * bay_depth);
+		ao *= 1.0 - 0.60 * socket;
+		lit *= (1.0 - 0.50 * socket) * (1.0 + 0.22 * sheen * trim_sample.r);
 	}
 	// an older surface never shows its diagram colour, even away from a mouth: it fades toward a darker faction tone
 	// (Antigravity audit on PR 1755, finding 1); a role-table surface keeps its own colour there
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
+	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
+	// hue stays; bone and glass trim are exempt unless it is the pearl surface of an open Glasswright wound.
+	if (role == 0 || role == 2 || role == 4 || glass_reveal > 0.0) {
+		float lm = (ALBEDO.r + ALBEDO.g + ALBEDO.b) / 3.0;
+		ALBEDO *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;
+	}
 	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
 	float trim_weight = exposed_stock && !stock_trim && section_role == 0 ? 0.55 : 1.0;
-	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
-		texture(base_orm, UV).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
+	vec3 orm = mix(vec3(1.0, base_rough, base_metal), trim_sample, trim_weight);
+	vec3 in_dn = fwidth(NORMAL);
+	float variance = min(2.0 * dot(in_dn, in_dn), 0.28);
 	// Keep even the exposed muscle satin. The light must not turn a torn lip into a mirror.
-	if (dressed) {
-		ROUGHNESS = max(0.56, mix(chitin ? 0.66 : mix(0.74, 0.60, wet_layer), orm.g, has_orm ? 0.20 : 0.0));
+	if (chitin) {
+		float dry = max(fx_wreck > 0.0 ? 0.70 : 0.48, has_orm ? orm.g : 0.66);
+		ROUGHNESS = sqrt(min(dry * dry + variance, 1.0));
 		METALLIC = 0.0;
-		SPECULAR = (chitin ? 0.18 : mix(0.14, 0.19, wet_layer)) * ao;
-	} else if (chitin) {
-		ROUGHNESS = 0.53;
+		SPECULAR = (0.18 + 0.24 * sheen * orm.r) * ao;
+	} else if (dressed) {
+		ROUGHNESS = max(0.56, mix(mix(0.74, 0.60, wet_layer), orm.g, has_orm ? 0.20 : 0.0));
 		METALLIC = 0.0;
-		SPECULAR = 0.16 * ao;
+		SPECULAR = mix(0.14, 0.19, wet_layer) * ao;
 	} else if (organic && (role == 4 || wr > 0.0)) {
 		float wet = smoothstep(0.26, 0.74, grain);
 		ROUGHNESS = mix(0.63, 0.28, wet);
@@ -3943,18 +3974,26 @@ void fragment() {
 		SPECULAR = (role == 1 ? 0.04 : 0.12) * ao;
 	} else if (stock_trim) {
 		if (wound_v2 == 0) {
-			vec3 in_dn = fwidth(NORMAL);
-			bool rib_or_mach = section_role == 2 || section_role == 4;
-			float in_rough = rib_or_mach ? clamp(orm.g * 0.82, 0.38, 0.72) : max(orm.g, 0.60);
+			float in_rough = structural ? clamp(orm.g * 0.82, 0.38, 0.72) : max(orm.g, 0.60);
 			in_rough = mix(in_rough, 0.88, max(wr_eff * v2_wreck_soot * 0.55, tear_char * 0.72));
-			ROUGHNESS = sqrt(clamp(in_rough * in_rough + min(2.0 * dot(in_dn, in_dn), 0.28), 0.0, 1.0));
+			ROUGHNESS = sqrt(clamp(in_rough * in_rough + variance, 0.0, 1.0));
 			float base_m = max(orm.b, section_role == 2 ? 0.68 : 0.52);
 			METALLIC = clamp(base_m * (1.0 - 0.50 * tear_char) * (1.0 - 0.22 * wr_eff * v2_wreck_soot), 0.14, 0.88);
 			SPECULAR = mix(section_role == 2 ? 0.52 : 0.38, 0.14, tear_char) * ao;
 		} else {
-			ROUGHNESS = orm.g;
-			METALLIC = orm.b;
-			SPECULAR = 0.5;
+			float finish = orm.g;
+			if (wound_v2 == 4) {
+				finish = role == 3 ? max(0.10, orm.g * 0.86) : max(0.22, orm.g);
+				METALLIC = 0.0;
+				SPECULAR = (role == 3 ? 0.58 + 0.20 * sheen : 0.46) * ao;
+			} else {
+				float floor_rough = wound_v2 == 2 ? 0.42 : (wound_v2 == 1 ? 0.32 : 0.26);
+				finish = structural ? max(floor_rough, orm.g * 0.81) : max(floor_rough + 0.16, orm.g);
+				finish = mix(finish, 0.94, tear_char);
+				METALLIC = (structural ? max(orm.b, 0.53) : orm.b) * (1.0 - 0.68 * tear_char);
+				SPECULAR = mix(structural ? 0.54 : 0.32, 0.12, tear_char) * ao;
+			}
+			ROUGHNESS = sqrt(min(1.0, finish * finish + variance));
 		}
 	} else {
 		float rough = clamp(v2_rough + r.w, 0.04, 1.0);
@@ -3973,7 +4012,7 @@ void fragment() {
 			if (section_role == 2) { metal = max(metal, 0.62); }
 			metal *= 1.0 - 0.45 * tear_char;
 		}
-		METALLIC = mix(base_metal, metal, open_f) * (1.0 - glass_reveal);
+		METALLIC = wound_v2 == 4 ? 0.0 : mix(base_metal, metal, open_f);
 		float spec_base = mix(0.5 - 0.40 * glass_reveal, 0.26, wound_v2 == 1 ? wr : 0.0);
 		if (wound_v2 == 0) { spec_base = mix(section_role == 2 ? 0.54 : spec_base, 0.14, tear_char); }
 		SPECULAR = spec_base * ao;
@@ -4009,8 +4048,9 @@ void fragment() {
 		em += section_light(interior_light, section_finish.z * core_mask, 0.14 * open_f);
 	}
 	// Cut full-face Directorate emission on the first wreck frame. A 0.8 s fade could still light the entire box.
-	// Keep the narrow blue strips above, which still pulse and fade on the death clock.
+	// Kill procedural light too. Only the mapped service lens retains steady emergency power.
 	bool directorate_wreck = wound_v2 == 1 && fx_wreck > 0.0;
+	if (directorate_wreck) { em = vec3(0.0); }
 	float lens = 0.0;   // issue 2966 r10b: how much of this texel is a lamp lens (open-bay kit only)
 	vec3 bem = vec3(0.0);
 	if (!directorate_wreck) {
@@ -4032,6 +4072,8 @@ void fragment() {
 			bem *= lamp_hdr * fixture_floor / max(keep, 1e-3) * mix(vec3(1.0), LAMP_DEEPEN, lens);   // deeper orange, so AgX keeps it amber
 			ALBEDO *= mix(1.0, 0.1, lens);
 		}
+	} else if (fixture_floor > 0.0 && role == 0 && trusted) {
+		bem = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb * fixture_floor;
 	}
 	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
 	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
@@ -4043,7 +4085,7 @@ void fragment() {
 	if (fx_wreck > 0.0 && wound_v2 == 0) {
 		float w_clamp = clamp(fx_wreck, 0.0, 1.0);
 		float rib_boost = section_role == 2 ? 1.32 : (section_role == 4 ? 1.16 : 1.0);
-		float ember_band = 1.0 - smoothstep(0.12, 0.88, sunward_depth);
+		float ember_band = 1.0 - smoothstep(0.12, 0.88, bay_depth);
 		float steel_ao = AO * AO;
 		if (stock_trim) {
 			vec3 shadow_fill = ALBEDO * AO * WRECK_SHADOW_FILL * (1.0 - tear_char * 0.45) * rib_boost;
@@ -4054,10 +4096,26 @@ void fragment() {
 			soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
 		}
 	}
+	// Only authored open bays receive the extra reflected light. Meridian's
+	// mapped lens is the sole exception to its wreck blackout above.
+	if (stock_trim && open_f > 0.0 && (wound_v2 == 2 || wound_v2 == 4 || wound_v2 == 5)) {
+		float falloff = 1.0 - smoothstep(0.08, 0.93, bay_depth);
+		vec3 fill = ALBEDO * cavity_light.x * AO;
+		float bounce = cavity_light.y * AO * AO;
+		if (wound_v2 == 2) {
+			bounce *= falloff * (1.0 - 0.72 * tear_char) * (structural ? 1.30 : 0.85);
+			fill *= 1.0 - 0.62 * tear_char;
+		} else if (wound_v2 == 5) {
+			bounce *= (0.18 + 0.82 * sheen) * falloff * (structural ? 1.45 : 0.72);
+		} else {
+			bounce *= (0.28 + sheen) * (0.38 + 0.62 * falloff);
+		}
+		soft += (fill + v2_interior_accent * bounce) * open_f;
+	}
 	float pk = max(soft.r, max(soft.g, soft.b));
 	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
 	soft = min(soft, vec3(0.25));
-	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
+	EMISSION = (bone || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
 }
 """
 

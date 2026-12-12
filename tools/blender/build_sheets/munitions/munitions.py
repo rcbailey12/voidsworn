@@ -345,7 +345,8 @@ def _corsair_drive(r, body_len, bell_len=None, seed=0):
     lin_out = [(x, rr + t * 0.18) for (x, rr) in reversed(lin_in)]
     p.add('lining', 'body', 'ember', revolve(lin_in + lin_out, seg, closed=True, phase=ph_s))
     p.add('throat_glow', 'body', 'glow', revolve([(bl * 0.91, rt * 0.80), (bl * 0.97, rt * 0.72)], seg, cap0=True, cap1=True, phase=ph_s))
-    p.add('cone', 'body', 'glow', revolve([(bl * 0.90, rt * 0.60), (bl * 0.55, rt * 0.40), (bl * 0.22, rt * 0.05)], seg, cap0=True, cap1=True, phase=ph_s))
+    # Overlap the luminous disc so both copies of the mesh stay attached.
+    p.add('cone', 'body', 'glow', revolve([(bl * 0.94, rt * 0.60), (bl * 0.55, rt * 0.40), (bl * 0.22, rt * 0.05)], seg, cap0=True, cap1=True, phase=ph_s))
     xr = bl * 0.5; rr_ = rt + (r - rt) * (1.0 - xr / bl) ** 1.5
     p.add('cool0', 'body', 'iron', revolve([
         (xr + t * 0.7, rr_ - t * 0.1), (xr + t * 0.7, rr_ + t * 0.8),
@@ -643,7 +644,9 @@ def hullbreaker_rocket(variant='A'):
                     rail_bolts.append(HB.rod(M_rl @ Vector((cx, by, 0.018)), M_rl @ Vector((cx, by, 0.034)), 0.0075, 6))
         p.add('rail_bolts', 'body', 'steel', VS._join(rail_bolts))
         p.add('seam', 'body', 'steel', HB.rod((-0.54, r * 1.0 * math.cos(3.4), r * 1.0 * math.sin(3.4)), (0.38, r * 1.0 * math.cos(3.4), r * 1.0 * math.sin(3.4)), 0.009, 5))
-        rv = [_rivet_stud((x, r * 1.01 * math.cos(3.25), r * 1.01 * math.sin(3.25)), (0, math.cos(3.25), math.sin(3.25)), 0.011) for x in [-0.5 + 0.09 * i for i in range(10)]]
+        # Seat the row on the polygon flat, including the end past the straps.
+        stud_radius = r * math.cos(math.pi / seg) / math.cos(3.25 - math.pi) - 0.002
+        rv = [_rivet_stud((x, stud_radius * math.cos(3.25), stud_radius * math.sin(3.25)), (0, math.cos(3.25), math.sin(3.25)), 0.011) for x in [-0.5 + 0.09 * i for i in range(10)]]
         p.add('seamrivets', 'body', 'steel', VS._join(rv))
         acc = [(x, r * 1.004 * math.cos(a), r * 1.004 * math.sin(a)) for (x, a) in ((0.02, 0.35), (0.28, 0.35), (0.28, 0.95), (0.02, 0.95))]
         (V_, F_), (RV, RF) = HB.plate_slab(acc, (0, math.cos(0.65), math.sin(0.65)), 0.012, rr=0.011)
@@ -1917,7 +1920,7 @@ def audit_scene(bpy, root, code):
           and 2.1 < sz.x < 2.5 and hi.x > 1.0 and lo.x < -1.0 and sz.y < 1.0 and sz.z < 1.0)
     rep = dict(code=code, tris=tris, non_manifold=non_manifold, zero_faces=zero_faces, inverted=inverted,
                bounds_x=[round(lo.x, 3), round(hi.x, 3)], size=[round(sz.x, 3), round(sz.y, 3), round(sz.z, 3)], ok=ok)
-    if ok and code in ('voidsworn_torp', 'chorus_torp', 'chorus_bolt'):
+    if ok and code in ('voidsworn_torp', 'corsair_rockets', 'chorus_torp', 'chorus_bolt'):
         _audit_contacts(verts, triangles, code)
         rep['detached'] = 0
     print('[munitions] audit_scene', rep, flush=True)
