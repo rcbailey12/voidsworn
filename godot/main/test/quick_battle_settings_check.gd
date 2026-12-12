@@ -7,6 +7,10 @@ const BATTLE := preload("res://scenes/battle/battle.gd")
 const API := preload("res://rules/battle_api.gd")
 
 class TestMain extends MAIN:
+	var simulate_player := false
+	func player_launch() -> bool:
+		return simulate_player
+
 	func _ready() -> void:
 		pass  # Skip startup and disk settings, but use the real Quick Battle entry point.
 
@@ -73,6 +77,21 @@ func _run() -> void:
 		battle._toggle_opt("flash")
 		_check(not battle.reduce_flashing and not battle.gfx.reduce_flashing and battle.gfx.shake_scale == 0.5,
 			"live flashing toggle keeps the shake setting")
+		# Exercise save_settings and _apply_display even on the headless renderer.
+		main.simulate_player = true
+		for mode in BATTLE.FSR2_AA:
+			main.settings.battle_aa = mode
+			main.settings.render_scale = 0.85
+			root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+			root.scaling_3d_scale = BATTLE.FSR2_AA[mode]
+			for option in ["sound", "motion", "flash", "uiscale", "shake"]:
+				battle._toggle_opt(option)
+				_check(root.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 and
+					is_equal_approx(root.scaling_3d_scale, BATTLE.FSR2_AA[mode]), mode + " survives " + option)
+		main.battle = null
+		main._apply_display()
+		_check(root.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR and is_equal_approx(root.scaling_3d_scale, 0.85),
+			"outside battle the player's ordinary scale applies again")
 	main.queue_free()
 	await process_frame
 	quit(1 if failures else 0)

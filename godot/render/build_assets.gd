@@ -58,9 +58,17 @@ func _init() -> void:
 				manifest[k] = {}
 	if ships_only:
 		_build_a4_ships()
+		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
+		if not import_failures.is_empty():
+			manifest["complete"] = false
 		_save_manifest()
 		print("[assets] ships refreshed: %d A4 ships in %s" % [manifest["ships"].size(), gen_root.path_join("manifest.json")])
 		quit(0)
+		return
+	# Invalidate any previous completion before saving incremental progress.
+	manifest["complete"] = false
+	if not _save_manifest():
+		quit(1)
 		return
 	for d in ["hulls", "hi", "rocks"]:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join(d)))
@@ -85,13 +93,20 @@ func _init() -> void:
 			manifest["field"] = field_path
 			break
 	manifest["version"] = GEN_VERSION
-	if out_of_time:
-		print("[assets] time budget reached: run again to finish (progress kept)")
-	else:
-		var vf := FileAccess.open(gen_root.path_join("v%d.txt" % GEN_VERSION), FileAccess.WRITE)
-		vf.store_string("built")
-		vf.close()
-	_save_manifest()
+	if out_of_time or manifest.has("next_ship") or not import_failures.is_empty():
+		_save_manifest()
+		print("[assets] incomplete: run again to finish (progress kept), failed imports: ", import_failures)
+		quit(2)
+		return
+	manifest["complete"] = true
+	if not _save_manifest():
+		quit(1)
+		return
+	var vf := FileAccess.open(gen_root.path_join("v%d.txt" % GEN_VERSION), FileAccess.WRITE)
+	if vf == null or not vf.store_string("built"):
+		quit(1)
+		return
+	vf.close()
 	print("[assets] done in %.1f s: %d hulls, %d max-detail, %d rocks, sky %s" % [(Time.get_ticks_msec() - t0) / 1000.0,
 		manifest["hulls"].size(), manifest["hi"].size(), manifest["rocks"].size(), manifest["sky"] != ""])
 	quit(0)
@@ -116,10 +131,12 @@ func _current(table: Dictionary, code: String, out: String, finish := "") -> boo
 	return false
 
 
-func _save_manifest() -> void:
+func _save_manifest() -> bool:
 	var f := FileAccess.open(gen_root.path_join("manifest.json"), FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(manifest, "  "))
+	if f == null or not f.store_string(JSON.stringify(manifest, "  ")):
+		return false
+	f.flush()
+	return f.get_error() == OK
 
 
 func _read_json(path: String) -> Variant:
@@ -373,6 +390,11 @@ func _build_a4_ships() -> void:
 			var me: Dictionary = manifest["ships"][code]
 			if str(me.get("src", "")) != stamp:
 				me["v"] = 0
+			# A previously interrupted import can leave a current hull with a missing part.
+			for part in ["damage", "wreck"]:
+				var required := FileAccess.file_exists(base.path_join(code).path_join(code + "_" + part + ".glb"))
+				if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
+					me["v"] = 0
 		if _cached(manifest["ships"], code, out):
 			continue
 		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp}
@@ -387,6 +409,7 @@ func _build_a4_ships() -> void:
 					e[extra[0].substr(1)] = extra[1] % code
 				else:
 					import_failures.append(code + extra[0])
+					e["v"] = 0   # Retry this hull even if the source stamp is unchanged.
 			manifest["ships"][code] = e
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])

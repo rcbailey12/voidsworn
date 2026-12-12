@@ -21,7 +21,7 @@ if not defined G2_ARG goto g2_arg_done
 if "%G2_ARG:~1,1%"==":" set "PROJ=%~f1"
 :g2_arg_done
 set "TPL=%APPDATA%\Godot\export_templates\4.7.2.stable"
-echo export %date% %time% from %PROJ% > "%LOG%"
+echo export %date% %time% from "%PROJ%" > "%LOG%"
 if not exist "%TPL%\windows_release_x86_64.exe" (
   echo downloading export templates >> "%LOG%"
   powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; $t=Join-Path $env:TEMP 'gd_tpl.zip'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz' -OutFile $t; $x=Join-Path $env:TEMP 'gd_tpl'; if(Test-Path $x){Remove-Item -Recurse -Force $x}; Expand-Archive -Path $t -DestinationPath $x -Force; New-Item -ItemType Directory -Force -Path '%TPL%' | Out-Null; Copy-Item -Force (Join-Path $x 'templates\*') '%TPL%'; Remove-Item $t" >> "%LOG%" 2>&1
@@ -30,13 +30,27 @@ if not exist "%TPL%\windows_release_x86_64.exe" (
   echo FAIL: no export templates in %TPL% >> "%LOG%"
   exit /b 1
 )
-if not exist "%PROJ%\gen\v3.txt" (
-  call "%TMO%" 900 "%G%" --headless --path "%PROJ%" --script res://render/build_assets.gd -- --repo "%ROOT%." --hi "%ROOT%..\enginetest\assets\hi" --env "%ROOT%..\enginetest\assets\env" --max-seconds 600 >> "%LOG%" 2>&1
-  if errorlevel 1 goto failed
-)
+rem The old text marker can survive a partial refresh, and installed ships can update in place.
+rem Require both v3.txt and manifest.json, and always run build_assets.gd when assets\ships\manifest.json exists so source stamps are checked.
+set "G2_REBUILD="
+if not exist "%PROJ%\gen\v3.txt" set "G2_REBUILD=1"
+if not exist "%PROJ%\gen\manifest.json" set "G2_REBUILD=1"
+if exist "%PROJ%\assets\ships\manifest.json" set "G2_REBUILD=1"
+if defined G2_REBUILD goto do_rebuild
+call :generation_ready
+if not "%ERRORLEVEL%"=="0" set "G2_REBUILD=1"
+:do_rebuild
+if not defined G2_REBUILD goto skip_rebuild
+call "%TMO%" 900 "%G%" --headless --path "%PROJ%" --script res://render/build_assets.gd -- --repo "%ROOT%." --hi "%ROOT%..\enginetest\assets\hi" --env "%ROOT%..\enginetest\assets\env" --max-seconds 600 >> "%LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" goto failed
+if not exist "%PROJ%\gen\v3.txt" goto failed
+if not exist "%PROJ%\gen\manifest.json" goto failed
+call :generation_ready
+if not "%ERRORLEVEL%"=="0" goto failed
+:skip_rebuild
 echo importing >> "%LOG%"
 call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --import >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 set "BUILD_ID="
 for /f %%I in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString()"') do set "BUILD_ID=%%I"
 if not defined BUILD_ID goto failed
@@ -44,24 +58,24 @@ set "LIVE_EXPORT=%ROOT%export"
 set "CANDIDATE_EXPORT=%ROOT%export-candidate-%BUILD_ID%"
 set "BACKUP_EXPORT=%ROOT%export-previous-%BUILD_ID%"
 mkdir "%CANDIDATE_EXPORT%" >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 rem Issue 3076: a candidate kept as evidence (set G2_KEEP_ISSUE=<issue number>) gets a KEEP note, so no cleanup
 rem removes it while that issue is open. The redirect comes first so a final digit is never read as a handle.
 if defined G2_KEEP_ISSUE (>"%CANDIDATE_EXPORT%\KEEP_%G2_KEEP_ISSUE%.txt" echo held as evidence for issue #%G2_KEEP_ISSUE%)
 echo exporting >> "%LOG%"
 set "PC_GODOT_EXPORT_TEMPLATES=%TPL%"
 call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --export-release "Windows Desktop" "%CANDIDATE_EXPORT%\Voidsworn.exe" >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 for %%F in (Voidsworn.exe Voidsworn.console.exe Voidsworn.pck) do if not exist "%CANDIDATE_EXPORT%\%%F" goto failed
 copy /y "%~dp0..\Play_Voidsworn.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn.bat" >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 copy /y "%~dp0..\Play_Voidsworn_Safe.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn_Safe.bat" >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 rem issue 3081: the package size goes in the log, so two exports compare by their logs alone
 for %%F in ("%CANDIDATE_EXPORT%\Voidsworn.pck") do echo pck bytes %%~zF >> "%LOG%"
 rem what is in the package: no test folders, the real campaign UI, fx, story and music player
 call "%TMO%" 300 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --check-export >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 rem A headless smoke of the exported build runs 2 bot campaigns. Its exit code alone is not proof (issue 1365, Nov 20:
 rem a parse error ran no battle, exited 0, and the previous run's report was still on disk), so the report must be new
 rem and show 2 runs with no errors or softlocks, and the smoke output must hold no script or parse error.
@@ -90,7 +104,7 @@ powershell -NoProfile -Command ^
   "$bad = @(Select-String -LiteralPath $env:SMOKE_OUT -CaseSensitive -Pattern '^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):');" ^
   "if ($bad.Count) { Write-Output ('FAIL: smoke output has a script error: ' + $bad[0].Line.Trim()); exit 1 };" ^
   "Write-Output 'smoke report checked: 2 runs, 0 errors, 0 softlocks, no script errors'" >> "%LOG%" 2>&1
-if not errorlevel 1 set "SMOKE_OK=1"
+if "%ERRORLEVEL%"=="0" set "SMOKE_OK=1"
 :smoke_done
 rem the latest smoke under fixed names for people (no report this run: the old copy goes, so none is mistaken for it)
 if exist "%SMOKE_REPORT%" (move /y "%SMOKE_REPORT%" "%SHOTS%\g2_export_smoke.json" >nul) else (if exist "%SHOTS%\g2_export_smoke.json" del /f /q "%SHOTS%\g2_export_smoke.json")
@@ -103,7 +117,7 @@ rem build\export-candidate-<id> for the janitor. Neither replaces the playable e
 if not defined G2_EXPORT_TO goto g2_to_done
 if exist "%G2_EXPORT_TO%" goto export_to_exists
 move "%CANDIDATE_EXPORT%" "%G2_EXPORT_TO%" >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 echo OK, not promoted: %G2_EXPORT_TO%\Voidsworn.exe >> "%LOG%"
 echo G2_CANDIDATE=%G2_EXPORT_TO%
 exit /b 0
@@ -117,8 +131,9 @@ rem Issue 1663 (Artoo on PR 1733): the overnight job's gates again, just before 
 rem they no longer hold: the job ends as skipped and the live export stays as it was.
 if not defined G2_PROMOTE_CHECK goto promote
 powershell -NoProfile -ExecutionPolicy Bypass -File "%G2_PROMOTE_CHECK%" -Check promote >> "%LOG%" 2>&1
-if errorlevel 3 (echo SKIPPED: the overnight gates no longer hold, so the live export was not replaced; the candidate stays in %CANDIDATE_EXPORT% >> "%LOG%" & exit /b 3)
-if errorlevel 1 (echo FAIL: the overnight gate check did not run >> "%LOG%" & exit /b 1)
+set "PROMOTE_RC=%ERRORLEVEL%"
+if "%PROMOTE_RC%"=="3" (echo SKIPPED: the overnight gates no longer hold, so the live export was not replaced; the candidate stays in %CANDIDATE_EXPORT% >> "%LOG%" & exit /b 3)
+if not "%PROMOTE_RC%"=="0" (echo FAIL: the overnight gate check did not run >> "%LOG%" & exit /b 1)
 :promote
 rem Keep the old folder intact. Roll it back if the second same-volume move fails.
 powershell -NoProfile -Command ^
@@ -127,7 +142,7 @@ powershell -NoProfile -Command ^
   "try { if ([IO.Directory]::Exists($live)) { [IO.Directory]::Move($live, $backup); $saved = $true };" ^
   "      try { [IO.Directory]::Move($env:CANDIDATE_EXPORT, $live) } catch { if ($saved) { [IO.Directory]::Move($backup, $live) }; throw }" ^
   "} finally { $lock.Dispose() }" >> "%LOG%" 2>&1
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 echo OK: %LIVE_EXPORT%\Voidsworn.exe >> "%LOG%"
 rem Issue 3076: old export-candidate-* folders and all but the newest export-previous-* go now (KEEP_*.txt naming an open
 rem issue keeps a folder); the janitor logs each removal with its size. Its result never changes this job's.
@@ -146,3 +161,9 @@ exit /b 0
 :failed
 echo FAIL: an export, check or promotion step failed (see above); no candidate was published. >> "%LOG%"
 exit /b 1
+
+:generation_ready
+powershell -NoProfile -Command ^
+  "$ErrorActionPreference='Stop'; $m=Get-Content -Raw -LiteralPath (Join-Path $env:PROJ 'gen\manifest.json') | ConvertFrom-Json;" ^
+  "if ($m.complete -isnot [bool] -or !$m.complete -or $m.version -ne 3 -or $m.PSObject.Properties['next_ship'] -or $m.ships -isnot [pscustomobject] -or !$m.ships.PSObject.Properties.Name) { Write-Output 'Incomplete asset generation'; exit 1 }" >> "%LOG%" 2>&1
+exit /b %errorlevel%

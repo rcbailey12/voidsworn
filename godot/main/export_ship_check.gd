@@ -25,7 +25,8 @@ const WING := preload("res://render/squadron_wing.gd")
 static func _read(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
 		return null
-	return JSON.parse_string(FileAccess.get_file_as_string(path))
+	var j := JSON.new()
+	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK else null
 
 
 # Every dependency of `path` that the package cannot provide.
@@ -89,9 +90,14 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	if not (m is Dictionary):
 		fails.append("missing or unreadable: " + gen_manifest)
 		return {"fails": fails, "notes": notes}
+	if m.get("complete") != true or m.get("version") != 3 or m.has("next_ship"):
+		fails.append("incomplete generation (version, complete or next_ship): " + gen_manifest)
+	if not m.get("ships") is Dictionary or m["ships"].is_empty():
+		fails.append("missing or empty ships: " + gen_manifest)
+		return {"fails": fails, "notes": notes}
 	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "rocks": 0, "gen": 0}
 	var checked := {}   # gen files the manifest rows already checked
-	var ships: Dictionary = m.get("ships", {}) if m.get("ships") is Dictionary else {}
+	var ships: Dictionary = m["ships"]
 	for code in ships:
 		var row = ships[code]
 		if not (row is Dictionary):
@@ -173,14 +179,26 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	# the squadron wing selector reads the tracked ship manifest, then loads gen/ships/<code>.scn for each wing it picks
 	var ship_manifest := WING.ship_manifest_path
 	var sm = _read(ship_manifest)
-	if not (sm is Dictionary) or not (sm.get("ships") is Dictionary):
+	if not (sm is Dictionary) or not (sm.get("ships") is Dictionary) or sm["ships"].is_empty():
 		fails.append("missing or unreadable: " + ship_manifest + " (the wing selector reads it)")
 	else:
+		for code in ships:
+			if not sm["ships"].has(code):
+				fails.append("unexpected generated ship: " + code)
 		var wings := 0
 		var seen := {}
 		for code in sm["ships"]:
 			var row = sm["ships"][code]
-			if not (row is Dictionary) or row.get("cls") != "Squadron" or not row.has("wing_role"):
+			if not row is Dictionary or not row.get("files") is Dictionary or not row["files"].has(code + ".glb"):
+				fails.append("invalid installed ship: " + code)
+				continue
+			if not ships.has(code):
+				fails.append("missing installed ship: " + code)
+			elif ships[code] is Dictionary:
+				for part in ["damage", "wreck"]:
+					if row["files"].has(code + "_" + part + ".glb") and not ships[code].has(part):
+						fails.append("ships/%s missing required %s" % [code, part])
+			if row.get("cls") != "Squadron" or not row.has("wing_role"):
 				continue
 			var key := "%s|%s" % [row.get("faction", ""), row["wing_role"]]
 			if seen.has(key):
@@ -191,7 +209,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 				continue   # an ambiguous pair: the wing draws the code-built craft on purpose
 			var p := WING.ship_cache_dir.path_join(pick + ".scn")
 			if not ships.has(pick):
-				notes.append("note: wing %s picks %s, which this build has not generated (code-built craft)" % [key, pick])
+				fails.append("wing %s missing generated model %s" % [key, pick])
 				continue
 			var why := _load_one(p, "scene")
 			if why != "":

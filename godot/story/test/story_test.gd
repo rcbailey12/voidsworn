@@ -270,6 +270,19 @@ func t_career() -> void:
 	c3.save_path = c.save_path
 	c3.load_profile()
 	ok(int(c3.P["totals"]["battles"]) == 4, "career: a damaged file falls back to the backup (one save behind)")
+	# A syntactically valid bad row must not displace the last readable profile on the next save.
+	var backup := FileAccess.get_file_as_string(c.save_path + ".bak")
+	for broken in [null, [], {}, {"fac": "chorus", "kills": []}, {"fac": "chorus", "victory": 1},
+			{"fac": "chorus", "t": -1}, {"fac": "chorus", "admiral_name": {}}]:
+		f = FileAccess.open(c.save_path, FileAccess.WRITE)
+		f.store_string(JSON.stringify({"v": 1, "history": [broken]}))
+		f.close()
+		c3.load_profile()
+		ok(int(c3.P.totals.battles) == 4, "career: backup recovered for bad history row " + str(broken))
+		c3.persist = true
+		c3.save_profile()
+		ok(FileAccess.get_file_as_string(c.save_path + ".bak") == backup, "career: bad row never rotates into backup")
+		c3.persist = false
 	# arc rewards (cosmetic side)
 	c3.record_arc_end("chorus", "matriarch", "Rear admiral Petra Lindqvist", {"1": "ate"}, false)
 	ok(not c3.P["medals"].has("arc_chorus") and c3.flagship_paint("chorus").is_empty(), "arcs: a lost arc pays nothing but is in the Chronicle")

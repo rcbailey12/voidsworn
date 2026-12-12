@@ -27,7 +27,7 @@ assert(job.indexOf('set "G2_PROMOTE_ONLY_IDLE=1"') < job.indexOf('g2_export.bat"
 assert(!/build\\godot\\[^\n]*(?:robocopy|del |rmdir|move )/i.test(job), 'build\\godot itself is never changed');
 const promote = g2.slice(g2.indexOf('G2_PROMOTE_ONLY_IDLE'));
 assert(/tasklist [^\n]*findstr [^\n]*Voidsworn\.exe[^\n]*Voidsworn\.console\.exe/.test(promote) && promote.indexOf('tasklist') < promote.indexOf('[IO.Directory]::Move($live, $backup)'), 'the live export is not replaced while the game runs');
-assert(/-File "%G2_PROMOTE_CHECK%" -Check promote/.test(promote) && promote.indexOf('-Check promote') < promote.indexOf('[IO.Directory]::Move($live, $backup)') && /if errorlevel 3 \([^\n]*exit \/b 3\)/.test(promote), 'the gates are checked again just before promotion');
+assert(/-File "%G2_PROMOTE_CHECK%" -Check promote/.test(promote) && promote.indexOf('-Check promote') < promote.indexOf('[IO.Directory]::Move($live, $backup)') && /if "%PROMOTE_RC%"=="3" \([^\n]*exit \/b 3\)/.test(promote), 'the gates are checked again just before promotion');
 assert(/^if "%G2_ARG:~1,1%"==":" set "PROJ=%~f1"\r?$/m.test(g2), 'g2_export takes a full project path');
 // Issue 1739: cmd cannot parse a substring of an undefined variable, so a line holding %G2_ARG:~ is reached only after
 // a goto has proved G2_ARG is set; on one shared line the whole job died at parse time when called with no argument.

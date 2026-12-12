@@ -140,13 +140,13 @@ func quit_clean(code := 0, route := "menu") -> void:
 	# The sky read starts only after the battle scene is collected. Do not fetch its script during a scene read.
 	if not _scene_reading and ResourceLoader.has_cached(BATTLE_SCRIPT):
 		load(BATTLE_SCRIPT).drop_sky_pending()
-	if _scene_reading and ResourceLoader.load_threaded_get_status(BATTLE_SCENE) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if _scene_reading and ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_LOADED:
 		ResourceLoader.load_threaded_get(BATTLE_SCENE)
 		_scene_reading = false
-	if _fx_reading and ResourceLoader.load_threaded_get_status(FX_SCRIPT) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if _fx_reading and ResourceLoader.load_threaded_get_status(FX_SCRIPT) == ResourceLoader.THREAD_LOAD_LOADED:
 		ResourceLoader.load_threaded_get(FX_SCRIPT)
 		_fx_reading = false
-	if _host_reading and ResourceLoader.load_threaded_get_status(HOST_SCRIPT) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if _host_reading and ResourceLoader.load_threaded_get_status(HOST_SCRIPT) == ResourceLoader.THREAD_LOAD_LOADED:
 		_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
 		_host_reading = false
 	Sfx.drop_pending()
@@ -267,6 +267,10 @@ func _launch_after_first_frame() -> void:
 
 
 func _finish_launch(prefetch := false) -> void:
+	# Validate catalogs before any player tries to consume them.
+	if args.has("check-export"):
+		_check_export.call_deferred()
+		return
 	if args.has("player-path"):
 		var recorder = load("res://main/player_path.gd")
 		var profile_error: String = recorder.prepare_profile()
@@ -308,8 +312,6 @@ func _finish_launch(prefetch := false) -> void:
 		_prefetch_launch()
 	if player_path != null:
 		player_path.start.call_deferred(self)
-	elif args.has("check-export"):
-		_check_export.call_deferred()
 	elif bot_mode:
 		_bot_runs.call_deferred()
 	elif _starts_quick_battle():
@@ -318,6 +320,7 @@ func _finish_launch(prefetch := false) -> void:
 			var ready := await battle_parts_ready()
 			_launch_battle_pending = false
 			if not ready:
+				_battle_load_failed()
 				return
 		quick_battle()
 	else:
@@ -364,11 +367,115 @@ func _check_export() -> void:
 		bad.append_array(ships["fails"])
 		for line in ships["notes"]:
 			print("[export-check] ", line)
-	if not FileAccess.file_exists("res://music/music.json"):
-		bad.append("note: no music content yet (res://music/music.json)")
-	var fails := bad.filter(func(x): return not str(x).begins_with("note:"))
-	print("[export-check] %s %s" % ["OK" if fails.is_empty() else "FAIL", JSON.stringify(bad)])
-	quit_clean(0 if fails.is_empty() else 1)
+	bad.append_array(check_runtime_assets())
+	print("[export-check] %s %s" % ["OK" if bad.is_empty() else "FAIL", JSON.stringify(bad)])
+	quit_clean(0 if bad.is_empty() else 1)
+
+
+static func _catalog(path: String, bad: Array) -> Dictionary:
+	var j := JSON.new()
+	if FileAccess.file_exists(path) and j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary and not j.data.is_empty():
+		return j.data
+	bad.append("missing or invalid catalog: " + path)
+	return {}
+
+
+static func _require_asset(path: String, kind: String, bad: Array) -> void:
+	var asset := ResourceLoader.load(path) if ResourceLoader.exists(path) else null
+	if asset == null or not asset.is_class(kind):
+		bad.append("missing or invalid %s: %s" % [kind, path])
+
+
+static func _check_weapons(dir: String, bad: Array) -> void:
+	# Read the bake lists, since enumerating the package alone misses a whole dropped kind.
+	var kinds := {"impact": true, "muzzle": true}
+	for suffix in ["", "_lw_impact", "_lw_muzzle", "_lw_shield", "_lw_trail"]:
+		var book := _catalog(dir.path_join("bake_manifest" + suffix + ".json"), bad)
+		for key in book:
+			if key.begins_with("lw_"):
+				kinds[key] = true
+	for kind in DirAccess.get_directories_at(dir):
+		if kind.begins_with("lw_"):
+			kinds[kind] = true
+	for kind in kinds:
+		for channel in ["color", "flow", "thickness"]:
+			_require_asset(dir.path_join("%s/%s_%s.png" % [kind, kind, channel]), "Texture2D", bad)
+
+
+static func _check_track_refs(refs: Variant, tracks: Dictionary, bad: Array) -> void:
+	if refs is Dictionary and not refs.is_empty():
+		for key in refs:
+			if key != "bed_db":
+				_check_track_refs(refs[key], tracks, bad)
+	elif refs is Array and not refs.is_empty():
+		for id in refs:
+			_check_track_refs(id, tracks, bad)
+	elif not refs is String or not tracks.has(refs):
+		bad.append("invalid music track reference: " + str(refs))
+
+
+static func _check_audio(dir: String, bad: Array) -> void:
+	for name in ["music", "stem_pairs"]:
+		var path := dir.path_join("music/" + name + ".json")
+		var catalog := _catalog(path, bad)
+		if not catalog.get("tracks") is Dictionary or catalog["tracks"].is_empty():
+			bad.append("missing tracks: " + path)
+			continue
+		var tracks: Dictionary = catalog["tracks"]
+		for id in tracks:
+			var row = tracks[id]
+			if not row is Dictionary or not row.get("file") is String or row["file"].is_empty():
+				bad.append("invalid track: " + id)
+				continue
+			_require_asset(dir.path_join("music/tracks/" + row["file"]), "AudioStream", bad)
+		for key in (["title", "map", "battle", "stings", "factions"] if name == "music" else ["pairs", "map_loops"]):
+			_check_track_refs(catalog.get(key), tracks, bad)
+	var clips := _catalog(dir.path_join("audio/clips/index.json"), bad)
+	for id in clips:
+		if not clips[id] is Array or clips[id].is_empty():
+			bad.append("invalid clip set: " + id)
+			continue
+		for file in clips[id]:
+			if not file is String or file.is_empty():
+				bad.append("invalid clip in " + id)
+				continue
+			_require_asset(dir.path_join("audio/clips/" + file), "AudioStream", bad)
+	var cues := _catalog(dir.path_join("audio/cues.json"), bad)
+	for id in cues:
+		var cue = cues[id]
+		if not cue is Dictionary or not cue.get("variants", {}) is Dictionary:
+			bad.append("invalid cue: " + id)
+			continue
+		for mix in [cue] + cue.get("variants", {}).values():
+			if not mix is Dictionary or not mix.get("layers") is Array or mix["layers"].is_empty():
+				bad.append("missing layers: " + id)
+				continue
+			for layer in mix["layers"]:
+				if not layer is Dictionary or not layer.get("s") is String or not clips.has(layer["s"]):
+					bad.append("unknown clip set in cue: " + id)
+
+
+static func check_runtime_assets() -> Array:
+	var bad := []
+	_check_weapons("res://fx/atlases/weapons", bad)
+	var podium = load("res://ui/campaign/flagship_podium.gd")
+	var world = load("res://world/world_living.gd")
+	if podium == null or world == null:
+		bad.append("missing shipyard or world script")
+		return bad
+	for path in podium.BAY_KIT_PATHS.values():
+		_require_asset(path, "PackedScene", bad)
+	for path in [world.NEBULA_BILLOW_A_PATH, world.NEBULA_BILLOW_B_PATH, world.NEBULA_BILLOW_C_PATH,
+			world.ION_FILAMENT_FLOW_PATH, world.ION_ARC_PATH]:
+		_require_asset(path, "Texture2D", bad)
+	for variant in world.BOLT_VARIANTS:
+		_require_asset(world.BOLT_ATLAS_DIR + "bolt_%s.png" % variant, "Texture2D", bad)
+	const NOISE := "res://world/nebula_noise.res"
+	var noise := ResourceLoader.load(NOISE) if ResourceLoader.exists(NOISE) else null
+	if noise == null or noise.get_script() != preload("res://world/nebula_noise_data.gd") or noise.slices.is_empty() or noise.slices.size() != noise.side:
+		bad.append("missing or invalid noise volume: " + NOISE)
+	_check_audio("res://", bad)
+	return bad
 
 
 func _args() -> void:
@@ -390,12 +497,10 @@ func _args() -> void:
 
 func _load_settings() -> void:
 	# Issue 2161 follow-up: a damaged settings file falls back to the last good copy instead of the defaults
+	# read_saved returns only known, validated fields. Absent fields retain their defaults.
 	var saved := PlayerSettings.read_saved()
 	for k in saved:
 		settings[k] = saved[k]
-	# Issue 1079: the nebula wake went on by default (Ryan, Nov 20) under a new key, so the "nebula_wake": false that the
-	# off-by-default build saved with every settings file never keeps it off.
-	settings.erase("nebula_wake")
 	# Issue 1780: Battle AA replaced the Temporal AA toggle; an old file's TAA choice carries over.
 	if not saved.has("battle_aa") or not str(settings.get("battle_aa", "")) in ["default", "taa", "fsr2_native", "fsr2_quality"]:
 		settings["battle_aa"] = "taa" if bool(settings.get("taa", false)) else "default"
@@ -426,8 +531,15 @@ func save_settings() -> void:
 # Returns false when the new settings did not reach the disk (issue 2161 follow-up: a failed write used to be silent,
 # so the next start quietly loaded the old options, Reduce flashing among them).
 static func _write_settings(text: String, path: String) -> bool:
-	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == text:
+	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+	if previous == text:
 		return true
+	if _read_settings_file(path) is Dictionary and not _replace_settings(previous, path + ".bak"):
+		return false
+	return _replace_settings(text, path)
+
+
+static func _replace_settings(text: String, path: String) -> bool:
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -439,12 +551,6 @@ static func _write_settings(text: String, path: String) -> bool:
 	if not ok:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
 		return false
-	var prev = _read_settings_file(path)
-	if prev is Dictionary:
-		var b := FileAccess.open(path + ".bak", FileAccess.WRITE)
-		if b != null:
-			b.store_string(FileAccess.get_file_as_string(path))
-			b.close()
 	if DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) != OK:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
 		return false
@@ -514,7 +620,10 @@ func _apply_display() -> void:
 	# the battle draws in the game's own viewport; the sector map draws in its own full-screen one (map3d.gd), which
 	# reads the same value when it is built. Small portraits and podiums stay at full scale.
 	Engine.set_meta("render_scale", rs)
-	apply_render_scale(get_viewport(), rs)
+	# Battle owns the root viewport's temporal AA and native/quality scale until it leaves.
+	var root := get_viewport()
+	if not is_instance_valid(battle) or root.scaling_3d_mode != Viewport.SCALING_3D_MODE_FSR2:
+		apply_render_scale(root, rs)
 	for vp in get_tree().get_nodes_in_group("player_3d_viewport"):
 		apply_render_scale(vp, rs)
 	Engine.max_fps = maxi(0, int(settings.get("fps_cap", 0)))
@@ -600,14 +709,20 @@ func show_title(music_after_draw := false) -> void:
 	if _host_reading and _host_still_reading():
 		_title_wait += 1
 		var wait := _title_wait
-		while not quitting and wait == _title_wait and _host_still_reading():
+		var deadline := Time.get_ticks_msec() + prefetch_limit_ms
+		while not quitting and wait == _title_wait and _host_still_reading() and Time.get_ticks_msec() < deadline:
 			await get_tree().process_frame
 		if quitting or wait != _title_wait:
 			return   # closed, or another screen was asked for meanwhile
 	if _host_reading:
-		_host_reading = false
-		if ResourceLoader.load_threaded_get_status(HOST_SCRIPT) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-			_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)   # read by now: no wait; held, so load() finds it cached
+		# Never join a stalled worker via load(). Leave the title usable without campaign actions.
+		var status := ResourceLoader.THREAD_LOAD_IN_PROGRESS if hold_host_read else ResourceLoader.load_threaded_get_status(HOST_SCRIPT)
+		_host_unavailable = true
+		if status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_host_reading = false
+			if status == ResourceLoader.THREAD_LOAD_LOADED:
+				_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
+				_host_unavailable = not (_host_script is Script and _host_script.can_instantiate())
 	_clear()
 	# C32: set the title's AA before its first draw. The deferred backdrop must not rebuild live render buffers.
 	var vp := get_viewport()
@@ -624,6 +739,13 @@ func show_title(music_after_draw := false) -> void:
 	title.main = self
 	title.world_bc7_available = world_bc7_available()
 	add_child(title)
+	if _host_unavailable:
+		title.toast("The campaign could not load. You can still play a quick battle.")
+		if _host_reading:
+			_watch_late_host(title)
+	if _battle_notice:
+		title.toast(BATTLE_LOAD_NOTICE)
+		_battle_notice = false
 	if not _title_painted_said and DisplayServer.window_can_draw():
 		_title_painted_said = true
 		_say_title_painted(title)
@@ -632,6 +754,23 @@ func show_title(music_after_draw := false) -> void:
 		get_tree().create_timer(0.5).timeout.connect(_start_showcase)
 	if args.has("career-shot"):
 		_career_shot.call_deferred(str(args["career-shot"]))
+
+
+func _watch_late_host(t: Node) -> void:
+	while not quitting and _host_reading and is_instance_valid(t) and t == title:
+		var status := ResourceLoader.THREAD_LOAD_IN_PROGRESS if hold_host_read else ResourceLoader.load_threaded_get_status(HOST_SCRIPT)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			await get_tree().process_frame
+			continue
+		_host_reading = false
+		if status == ResourceLoader.THREAD_LOAD_LOADED:
+			_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
+			_host_unavailable = not (_host_script is Script and _host_script.can_instantiate())
+			if not _host_unavailable and is_instance_valid(t) and t == title and battle == null and campaign == null:
+				show_title()
+		else:
+			_host_unavailable = true
+		return
 
 
 func _title_music_after_draw() -> void:
@@ -708,7 +847,9 @@ func _start_showcase() -> void:
 			await get_tree().process_frame
 		if quitting or title != t_slices or showcase != null or title == null or not is_instance_valid(title) or not _showcase_wanted():
 			return
-	showcase = _battle_packed().instantiate()
+	showcase = _instantiate_battle(true)
+	if showcase == null:
+		return
 	showcase.showcase = true
 	showcase.title_backdrop = true   # issue 1434: capped at High, silent, no combat warm-up
 	showcase.args["quality"] = "high"
@@ -791,16 +932,19 @@ func _clear() -> void:
 
 
 func has_campaign() -> bool:
-	return ResourceLoader.exists(CAMPAIGN_SCRIPT)
+	return not _host_unavailable and ResourceLoader.exists(CAMPAIGN_SCRIPT) and ResourceLoader.exists(HOST_SCRIPT)
 
 
 func new_run(opts := {}) -> void:
 	if not has_campaign():
 		title.toast("The campaign is not in this build yet. Try a quick battle.")
 		return
+	var host := load(HOST_SCRIPT) as Script
+	if host == null or not host.can_instantiate():
+		title.toast("The campaign could not load.")
+		return
+	campaign = host.new()
 	_clear()
-	# campaign_host.gd runs G3's campaign (rules and screens as data) with real battles; README.md is the contract
-	campaign = load(HOST_SCRIPT).new()
 	add_child(campaign)
 	campaign.run_over.connect(func(summary: Dictionary) -> void:
 		campaign.C.flush_async_saves()
@@ -822,26 +966,55 @@ static func campaign_has_save() -> bool:
 # issue 1518 (cloud trace: a battle's first setup spent 0.4 s compiling the effects script, inside one frame): the game
 # starts reading res://fx/fx.gd on a worker when it starts, and every way into a battle (the test battle, the title's
 # backdrop, play_api for the campaign) waits here, a frame at a time, until it is read, so no battle's setup compiles it
-# in a frame. A close meanwhile ends the wait (false: the caller builds nothing). No time limit: the read ends.
+# in a frame. A close meanwhile ends the wait (false: the caller builds nothing). A stalled read also returns false, leaving the worker alone.
 const FX_SCRIPT := "res://fx/fx.gd"
 var _fx_reading := false
 var _fx_script: Resource = null   # held, so the battles' load() finds it cached
 var hold_fx_read := false         # prefetch_wait_check only: the read counts as still running
 
 
+const BATTLE_LOAD_NOTICE := "The battle could not load. Please try again."
+var prefetch_limit_ms := 30000
+var _host_unavailable := false
+var _battle_notice := false
+var _quick_request := 0
+
+
 func battle_parts_ready() -> bool:
-	while not quitting and ((_fx_reading and (hold_fx_read or ResourceLoader.load_threaded_get_status(FX_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS))
-			or (_scene_reading and ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS)):
+	var deadline := Time.get_ticks_msec() + prefetch_limit_ms
+	while not quitting and (_fx_reading or _scene_reading):
+		var fx := ResourceLoader.THREAD_LOAD_LOADED
+		var scene := ResourceLoader.THREAD_LOAD_LOADED
+		if _fx_reading:
+			fx = ResourceLoader.THREAD_LOAD_IN_PROGRESS if hold_fx_read else ResourceLoader.load_threaded_get_status(FX_SCRIPT)
+		if _scene_reading:
+			scene = ResourceLoader.load_threaded_get_status(BATTLE_SCENE)
+		if fx in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
+			_fx_reading = false
+			_fx_script = null
+			return false
+		if scene in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
+			_scene_reading = false
+			_battle_scene = null
+			return false
+		if fx == ResourceLoader.THREAD_LOAD_LOADED and scene == ResourceLoader.THREAD_LOAD_LOADED:
+			break
+		if Time.get_ticks_msec() >= deadline:
+			return false
 		await get_tree().process_frame
 	if quitting:
 		return false
 	if _fx_reading:
+		_fx_script = ResourceLoader.load_threaded_get(FX_SCRIPT)
 		_fx_reading = false
-		_fx_script = ResourceLoader.load_threaded_get(FX_SCRIPT)   # read by now: no wait
-	if _scene_reading:
-		_battle_packed()   # read by now: no wait
-		if DisplayServer.get_name() != "headless":
-			load(BATTLE_SCRIPT).prefetch_sky()   # issue 1518: the battle's sky starts reading on a worker now
+		if not _fx_script is Script or not _fx_script.can_instantiate():
+			return false
+	var warm_sky := _scene_reading
+	var packed := _battle_packed()
+	if packed == null or not packed.can_instantiate():
+		return false
+	if warm_sky and DisplayServer.get_name() != "headless":
+		load(BATTLE_SCRIPT).prefetch_sky()
 	return true
 
 
@@ -865,30 +1038,66 @@ var _battle_scene: PackedScene = null
 
 
 func _battle_packed() -> PackedScene:
-	if _battle_scene == null:
-		if _scene_reading:
-			_scene_reading = false
-			_battle_scene = ResourceLoader.load_threaded_get(BATTLE_SCENE)
-		if _battle_scene == null:
-			_battle_scene = load(BATTLE_SCENE)
+	if _scene_reading:
+		if ResourceLoader.load_threaded_get_status(BATTLE_SCENE) != ResourceLoader.THREAD_LOAD_LOADED:
+			return null
+		_scene_reading = false
+		_battle_scene = ResourceLoader.load_threaded_get(BATTLE_SCENE) as PackedScene
+	elif _battle_scene == null and ResourceLoader.exists(BATTLE_SCENE):
+		_battle_scene = load(BATTLE_SCENE) as PackedScene
 	return _battle_scene
+
+
+func _instantiate_battle(backdrop := false) -> Node:
+	var packed := _battle_packed()
+	if packed == null or not packed.can_instantiate():
+		return null
+	var node := packed.instantiate()
+	if node == null:
+		return null
+	if not "args" in node or not "showcase" in node or (not backdrop and not node.has_method("start_default")):
+		node.free()
+		return null
+	return node
+
+
+func _battle_load_failed() -> void:
+	if quitting:
+		return
+	if not is_instance_valid(title):
+		await show_title()
+	if is_instance_valid(title):
+		title.toast(BATTLE_LOAD_NOTICE)
+
+
+func _cancel_quick(_child: Node) -> void:
+	_quick_request += 1
 
 
 # the title's Quick battle (Fable on PR 1445, 98926849): waits a frame at a time for the battle scene's launch read, so
 # a click while it is still read never holds the window; the title must still be the screen when it ends
 func quick_battle_from_title() -> void:
 	LoadClock.click("quick")
-	var t0: Node = title
-	if not await battle_parts_ready():
+	var t0 := title
+	if not is_instance_valid(t0):
 		return
-	if title != t0 or title == null or not is_instance_valid(title) or battle != null:
+	# Career enters the title itself. Settings and Credits enter its root control.
+	_quick_request += 1
+	var request := _quick_request
+	for parent in [t0, t0.root]:
+		if not parent.child_entered_tree.is_connected(_cancel_quick):
+			parent.child_entered_tree.connect(_cancel_quick)
+	var ready := await battle_parts_ready()
+	if request != _quick_request or title != t0 or not is_instance_valid(title) or battle != null or quitting:
+		return
+	if not ready:
+		_battle_load_failed()
 		return
 	LoadClock.mark("scene_ready")
 	quick_battle()
 
 
 func quick_battle() -> void:
-	_clear()
 	var keys := {"quality": str(settings["quality"]),
 		# Issue 1079: on by default (Ryan, Nov 20). A capture that needs the old look passes --nebula_wake false (Artoo, PR 1330).
 		"nebula_wake": str(PlayerSettings.nebula_wake(settings, args)), "taa": bool(settings.get("taa", false))}
@@ -898,6 +1107,10 @@ func quick_battle() -> void:
 	for k in LoadClock.quick_extra:
 		keys[k] = LoadClock.quick_extra[k]   # issue 3055: the drive's combat proof (faction, map, encounter, sky)
 	var b = _battle_node(keys)
+	if b == null:
+		_battle_load_failed()
+		return
+	_clear()
 	b.external = true
 	_enter_battle(b)
 	LoadClock.mark("scene_instanced")
@@ -1139,6 +1352,11 @@ func _time_title_return(t_leave: int, parts := {}) -> void:
 # The campaign hands a battle over and gets the result back (README.md). run = the campaign run dictionary, cfg = the
 # battle config (rules/API.md new_battle). Hides the campaign's screens while the battle plays.
 func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
+	if not await battle_parts_ready():
+		return _battle_abort()
+	var b := _instantiate_battle()
+	if b == null:
+		return _battle_abort()
 	var hidden: Array = []
 	if campaign != null:
 		for c in campaign.get_children():
@@ -1148,7 +1366,6 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 			elif c is CanvasLayer and (c as CanvasLayer).visible:
 				(c as CanvasLayer).visible = false
 				hidden.append(c)
-	var b = _battle_packed().instantiate()
 	b.external = true
 	b.bot = bot_mode or bool(opts.get("bot", false))
 	b.in_campaign = campaign != null
@@ -1179,11 +1396,19 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 	return r
 
 
+# The host's recovery route returns to the title without settling or saving an unplayed fight.
+func _battle_abort() -> Dictionary:
+	if quitting:
+		return {"result": "closing"}
+	_battle_notice = true
+	return {"result": "recovery_quit", "errors": [BATTLE_LOAD_NOTICE]}
+
+
 # A battle already set up by the campaign host (its rules API, built in battle_setup).
 func play_api(a, opts := {}) -> Dictionary:
 	LoadClock.mark("handoff")
 	if not await battle_parts_ready():
-		return {"result": "closing"}   # the game is closing before the battle began: not a result (campaign_host.gd)
+		return _battle_abort()
 	LoadClock.mark("scene_ready")
 	var keys := {}
 	if campaign != null and campaign.C.RUN != null:
@@ -1198,6 +1423,8 @@ func play_api(a, opts := {}) -> Dictionary:
 	keys["taa"] = bool(settings.get("taa", false))
 	if player_launch(): keys["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
 	var b = _battle_node(keys, bot_mode or bool(opts.get("bot", false)))
+	if b == null:
+		return _battle_abort()
 	b.external = true
 	b.bot = bot_mode or bool(opts.get("bot", false))
 	b.can_retreat = bool(opts.get("can_retreat", false))
@@ -1276,7 +1503,9 @@ func _battle_node(keys: Dictionary, bot := false) -> Node:
 			_free_dropped_stage(st)   # Duet on PR 3079: a few milliseconds a frame, not the whole stage in one frame
 		else:
 			st.queue_free()
-	var b = _battle_packed().instantiate()
+	var b := _instantiate_battle()
+	if b == null:
+		return null
 	b.args.merge(keys, true)
 	if _stage_wanted(bot) and "stage_mode" in b:
 		b.stage_mode = true
@@ -1496,7 +1725,11 @@ func _hang_check(report: Dictionary) -> void:
 
 
 func _bot_battle(seed: int) -> Dictionary:
-	var b = _battle_packed().instantiate()
+	if not await battle_parts_ready():
+		return _battle_abort()
+	var b := _instantiate_battle()
+	if b == null:
+		return _battle_abort()
 	b.external = true
 	b.bot = true
 	add_child(b)
@@ -1526,6 +1759,8 @@ func _bot_campaign(seed: int) -> Dictionary:
 			out[k] = summary[k]
 	if not out.has("errors"):
 		out["errors"] = []
+	if str(out.get("result", "")) in ["title", "recovery_quit"] and (out["errors"] as Array).is_empty():
+		(out["errors"] as Array).append("bot campaign aborted without finishing (%s)" % str(out.get("result", "")))
 	return out
 
 

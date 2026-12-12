@@ -476,7 +476,8 @@ func _titles() -> void:
 
 
 func _history() -> void:
-	var h: Array = _P().get("history", [])
+	var raw: Variant = _P().get("history")
+	var h: Array = raw.filter(preload("res://story/career.gd").valid_history_row) if raw is Array else []
 	if h.is_empty():
 		body.add_child(lbl("No runs recorded yet. Every run you finish, won or lost, is written here.", 17, BONE3))
 		return
