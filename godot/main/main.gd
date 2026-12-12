@@ -741,6 +741,8 @@ func show_title(music_after_draw := false) -> void:
 	add_child(title)
 	if _host_unavailable:
 		title.toast("The campaign could not load. You can still play a quick battle.")
+		if _host_reading:
+			_watch_late_host(title)
 	if _battle_notice:
 		title.toast(BATTLE_LOAD_NOTICE)
 		_battle_notice = false
@@ -752,6 +754,23 @@ func show_title(music_after_draw := false) -> void:
 		get_tree().create_timer(0.5).timeout.connect(_start_showcase)
 	if args.has("career-shot"):
 		_career_shot.call_deferred(str(args["career-shot"]))
+
+
+func _watch_late_host(t: Node) -> void:
+	while not quitting and _host_reading and is_instance_valid(t) and t == title:
+		var status := ResourceLoader.THREAD_LOAD_IN_PROGRESS if hold_host_read else ResourceLoader.load_threaded_get_status(HOST_SCRIPT)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			await get_tree().process_frame
+			continue
+		_host_reading = false
+		if status == ResourceLoader.THREAD_LOAD_LOADED:
+			_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
+			_host_unavailable = not (_host_script is Script and _host_script.can_instantiate())
+			if not _host_unavailable and is_instance_valid(t) and t == title and battle == null and campaign == null:
+				show_title()
+		else:
+			_host_unavailable = true
+		return
 
 
 func _title_music_after_draw() -> void:
@@ -970,9 +989,14 @@ func battle_parts_ready() -> bool:
 			fx = ResourceLoader.THREAD_LOAD_IN_PROGRESS if hold_fx_read else ResourceLoader.load_threaded_get_status(FX_SCRIPT)
 		if _scene_reading:
 			scene = ResourceLoader.load_threaded_get_status(BATTLE_SCENE)
-		for status in [fx, scene]:
-			if status in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
-				return false
+		if fx in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
+			_fx_reading = false
+			_fx_script = null
+			return false
+		if scene in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
+			_scene_reading = false
+			_battle_scene = null
+			return false
 		if fx == ResourceLoader.THREAD_LOAD_LOADED and scene == ResourceLoader.THREAD_LOAD_LOADED:
 			break
 		if Time.get_ticks_msec() >= deadline:
@@ -1735,6 +1759,8 @@ func _bot_campaign(seed: int) -> Dictionary:
 			out[k] = summary[k]
 	if not out.has("errors"):
 		out["errors"] = []
+	if str(out.get("result", "")) in ["title", "recovery_quit"] and (out["errors"] as Array).is_empty():
+		(out["errors"] as Array).append("bot campaign aborted without finishing (%s)" % str(out.get("result", "")))
 	return out
 
 

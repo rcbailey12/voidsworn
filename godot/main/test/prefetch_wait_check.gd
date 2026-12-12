@@ -94,10 +94,40 @@ func _load_recovery() -> void:
 		"the battle deadline retains the title with a notice")
 	var abort := await m.play_api(null)
 	check(abort.result == "recovery_quit" and m.battle == null, "a timed out campaign fight returns without settlement")
+	# Bot smoke runs must preserve battle load failures as errors rather than silently exiting as title.
+	var bot_host := HOST.new()
+	bot_host.main = m
+	bot_host.bot = true
+	bot_host.C = Camp.new()
+	bot_host.api_now = Api.new()
+	var bot_summary := [{}]
+	bot_host.run_over.connect(func(s: Dictionary) -> void: bot_summary[0] = s, CONNECT_ONE_SHOT)
+	await bot_host._play_battle()
+	check(str(bot_summary[0].get("result", "")) == "recovery_quit"
+		and not (bot_summary[0].get("errors", []) as Array).is_empty(),
+		"bot smoke run preserves battle load abort errors instead of reporting clean title (%s)" % str(bot_summary[0]))
+	bot_host.free()
 	m._fx_reading = false
 	m._scene_reading = true   # no request exists, so the status is INVALID_RESOURCE
 	check(not await m.battle_parts_ready(), "an invalid threaded request fails without a blocking get")
-	m._scene_reading = false
+	check(not m._scene_reading, "a terminal threaded failure resets _scene_reading for retry")
+	check(await m.battle_parts_ready(), "subsequent retry after terminal scene failure succeeds cleanly")
+	# Late host completion clears _host_unavailable and refreshes the title.
+	m._host_unavailable = true
+	m._host_reading = true
+	m.hold_host_read = true
+	check(ResourceLoader.load_threaded_request(Main.HOST_SCRIPT) == OK, "requested late host read")
+	await m.show_title()
+	var stale_title := m.title
+	check(is_instance_valid(stale_title) and not m.has_campaign(), "timed-out host initially marks campaign unavailable")
+	m.hold_host_read = false
+	for _i in 60:
+		if not m._host_reading and not m._host_unavailable and m.title != stale_title:
+			break
+		await process_frame
+	check(not m._host_reading and m.has_campaign() and is_instance_valid(m.title) and m.title != stale_title,
+		"late host completion clears _host_unavailable and refreshes title")
+	original = m.title
 	m.missing = true
 	check(not await m.battle_parts_ready(), "a null PackedScene is never ready")
 	m.quick_battle()

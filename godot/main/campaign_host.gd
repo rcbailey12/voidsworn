@@ -388,7 +388,15 @@ func _play_battle() -> void:
 	if str(r.get("result", "")) == "recovery_quit":
 		# Do not settle the fight, save the live state or rewrite the last on-disk checkpoint.
 		in_battle = false
-		run_over.emit({"result": "title"})
+		if bot:
+			var errs: Array = errors.duplicate()
+			for x in r.get("errors", []):
+				errs.append(str(x))
+			if errs.is_empty():
+				errs.append("battle aborted with recovery_quit")
+			run_over.emit({"result": "recovery_quit", "battles": battles, "errors": errs})
+		else:
+			run_over.emit({"result": "title"})
 		return
 	if str(r.get("result", "")) == "closing":
 		# issue 1518 (Artoo on PR 1445): the game closed while the battle was still waiting to begin. No battle was

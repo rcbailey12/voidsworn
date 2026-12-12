@@ -27,24 +27,33 @@ const read = p => fs.readFileSync(p, 'utf8').trim();
 put(path.join(app, 'Godot/export_templates/4.7.2.stable/windows_release_x86_64.exe'), 'stub');
 put(path.join(root, 'godot_path.txt'), 'unused fake Godot.exe\r\n');
 put(path.join(build, 'godot/gen/v3.txt'), 'no asset build');
+put(path.join(build, 'godot/gen/manifest.json'), JSON.stringify({ version: 3, complete: true, ships: { V14_23: { v: 3 } } }));
 fs.mkdirSync(path.dirname(log));
 for (const f of files) put(path.join(build, 'export', f), 'last good\r\n');
 put(path.join(build, 'tools/pc/tmo.bat'), [
   '@echo off',
   'if "%~6"=="--export-release" goto export',
+  'if "%~6"=="--script" goto assets',
   'if "%~5"=="--check-export" goto package',
   'if "%~5"=="--bot-runs" goto smoke',
   'if "%~6"=="--import" exit /b 0',
   'exit /b 99',
+  ':assets',
+  'echo fixture asset build',
+  'if "%FIXTURE_FAILURE%"=="assets-crash" exit /b -1073741819',
+  'if "%FIXTURE_FAILURE%"=="assets-incomplete" exit /b 2',
+  'exit /b 0',
   ':export',
   'for %%F in (Voidsworn.exe Voidsworn.console.exe Voidsworn.pck assets.dll) do echo candidate>"%~dp8%%F"',
   'if "%FIXTURE_FAILURE%"=="export" exit /b 51',
+  'if "%FIXTURE_FAILURE%"=="export-crash" exit /b -1073741819',
   'exit /b 0',
   ':package',
   'echo fixture package check',
   'call :check "%~f2"',
   'if errorlevel 1 exit /b 54',
   'if "%FIXTURE_FAILURE%"=="package" exit /b 52',
+  'if "%FIXTURE_FAILURE%"=="package-crash" exit /b -1073741819',
   'exit /b 0',
   ':smoke',
   'echo fixture smoke check',
@@ -163,6 +172,38 @@ assert.ok(noPromoteText.includes(`OK: candidate checked and kept in ${keptCand};
 assertCandidateFolder(keptCand, 'G2_NO_PROMOTE=1');
 assertLiveUntouched('G2_NO_PROMOTE=1');
 console.log('PASS: G2_EXPORT_TO (old caller + existing-target refusal) and G2_NO_PROMOTE=1 print G2_CANDIDATE= and leave live build\\export untouched');
+
+// Negative Windows crash exit codes and incomplete/stale asset caches must fail cleanly (issue 3727).
+for (const crash of ['export-crash', 'package-crash']) {
+  const rc = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+    cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+    env: cleanEnv({ FIXTURE_FAILURE: crash }),
+  });
+  assert.equal(rc.status, 1, `${crash} must fail cleanly: ${read(log)}`);
+  assertLiveUntouched(crash);
+}
+const genManifest = path.join(build, 'godot/gen/manifest.json');
+const savedGenManifest = fs.readFileSync(genManifest, 'utf8');
+fs.rmSync(genManifest, { force: true });
+const rMissingManifest = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ FIXTURE_FAILURE: 'assets-incomplete' }),
+});
+assert.equal(rMissingManifest.status, 1, `missing gen/manifest.json must trigger asset build and fail: ${read(log)}`);
+assert.match(read(log), /fixture asset build/, 'missing gen/manifest.json must run build_assets.gd');
+assertLiveUntouched('missing-gen-manifest');
+put(genManifest, savedGenManifest);
+const shipsManifest = path.join(build, 'godot/assets/ships/manifest.json');
+put(shipsManifest, '{"ships":{"V14_23":{}}}');
+const rStampRefresh = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ FIXTURE_FAILURE: 'assets-crash' }),
+});
+assert.equal(rStampRefresh.status, 1, `installed ships manifest must run source-stamp check and catch negative crash code: ${read(log)}`);
+assert.match(read(log), /fixture asset build/, 'installed ships manifest must run build_assets.gd');
+assertLiveUntouched('ships-stamp-refresh');
+fs.rmSync(shipsManifest, { force: true });
+console.log('PASS: negative exit codes, missing gen/manifest.json, and installed ship stamp refreshes are enforced');
 
 // Report-level failures: the smoke exits 0, so only the report and output checks can stop the promotion (issue 1365).
 const reportFailures = ['no-report', 'stale-report', 'one-run', 'errors', 'softlocks', 'parse'];
