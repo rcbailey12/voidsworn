@@ -207,18 +207,18 @@ func _finale_checks() -> int:
 	arc_c.persist_on = true
 	var arc_save_path := "user://finale_arc_3733.json"
 	var arc_career_path := "user://finale_career_3733.json"
+	for stale in [arc_career_path, arc_career_path + ".bak"]:
+		if FileAccess.file_exists(stale):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(stale))
 	arc_c.save_path = arc_save_path
 	var st1 = StoryScript.new()
 	st1.career.save_path = arc_career_path
-	st1.career.persist = true
-	st1.career.P = preload("res://story/career.gd").default_profile()
-	st1.career.save_profile()
-	st1.attach(arc_c, false)
-	arc_c.bind_story_arcs(st1)
+	st1.attach(arc_c, true)
 	arc_c.newRun("vex", "voidsworn")
 	arc_c.RUN.sector = 3
 	arc_c.RUN.flags["arc_voidsworn_3"] = true
 	arc_c.arcComplete("voidsworn")
+	var expected_run_id: String = arc_c._run_identity(arc_c.RUN)
 	var aboss: Dictionary = arc_c.RUN.map.cols.back()[0]
 	arc_c.RUN.pos = aboss.id
 	arc_c.RUN.curNode = aboss.id
@@ -228,8 +228,9 @@ func _finale_checks() -> int:
 	arc_c.act("continueRun")
 	arc_c.save_path = arc_save_path.path_join("unwritable/save.json")
 	arc_c.act("rewardNext", "renown")
-	if not arc_c.save_failure_open() or st1.career.P["chronicle"].size() != 1 or int(st1.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
-		fails += 1; printerr("FAIL: failed victory save fixture did not settle arc once on Career")
+	if not arc_c.save_failure_open() or not FileAccess.file_exists(arc_career_path) \
+			or st1.career.P["chronicle"].size() != 1 or int(st1.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+		fails += 1; printerr("FAIL: failed victory save fixture did not persist arc once on Career")
 	st1.free()
 	var arc_c2 = CampaignScript.new()
 	arc_c2.load_tables()
@@ -238,14 +239,18 @@ func _finale_checks() -> int:
 	arc_c2.save_path = arc_save_path
 	var st2 = StoryScript.new()
 	st2.career.save_path = arc_career_path
-	st2.career.persist = true
-	st2.career.load_profile()
-	st2.attach(arc_c2, false)
-	arc_c2.bind_story_arcs(st2)
+	st2.attach(arc_c2, true)
+	if st2.career.P["chronicle"].size() != 1 \
+			or str(st2.career.P["chronicle"][0].get("run_key", "")) != expected_run_id \
+			or not (st2.career.P.get("arc_runs") is Dictionary and st2.career.P["arc_runs"].has(expected_run_id)) \
+			or int(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+		fails += 1; printerr("FAIL: reloaded Career profile missing persisted arc entry before retry")
 	arc_c2.load_save_text(arc_ckpt)
 	arc_c2.act("continueRun")
 	arc_c2.act("rewardNext", "renown")
-	if arc_c2.page.kind != "end" or st2.career.P["chronicle"].size() != 1 or int(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+	if arc_c2.page.kind != "end" or st2.career.P["chronicle"].size() != 1 \
+			or str(st2.career.P["chronicle"][0].get("run_key", "")) != expected_run_id \
+			or int(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
 		fails += 1; printerr("FAIL: replaying pending victory after failed save duplicated Chronicle or arc rewards (chron=%d count=%s)" % [
 			st2.career.P["chronicle"].size(), str(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0))])
 	st2.free()
