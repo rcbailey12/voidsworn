@@ -33,6 +33,7 @@ var goth: Font
 var figures: Font
 var body: VBoxContainer
 var tab_row: Container
+var service_record: PanelContainer
 var scroll: ScrollContainer
 var _layout_size := Vector2.ZERO
 
@@ -163,6 +164,8 @@ func _build() -> Button:
 	if tab_row is HFlowContainer:
 		tab_row.add_theme_constant_override("v_separation", px(8))
 	v.add_child(tab_row)
+	service_record = _service_record()
+	v.add_child(service_record)
 	v.add_child(_lifetime())
 	v.add_child(_rule())
 	var sc := ScrollContainer.new()
@@ -189,6 +192,7 @@ func set_tab(t: String) -> void:
 
 
 func render() -> void:
+	service_record.visible = tab == "records"
 	for c in tab_row.get_children():
 		tab_row.remove_child(c)
 		c.queue_free()
@@ -214,7 +218,7 @@ func render() -> void:
 # ---------------------------------------------------------------- tabs
 
 func _P() -> Dictionary:
-	return story.career.P if story != null else {}
+	return story.career.P if story != null and story.career != null and story.career.P is Dictionary else {}
 
 
 func _tile(label: String, value: String, col := BONE) -> Control:
@@ -229,12 +233,57 @@ func _tile(label: String, value: String, col := BONE) -> Control:
 	return v
 
 
+func _safe_int(x) -> int:
+	return int(x) if (x is int or x is float) else 0
+
+
 func _n(x) -> String:
-	return str(int(float(x if x != null else 0)))
+	return str(_safe_int(x))
+
+
+func _service_record() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "ServiceRecord"
+	UiF2.style_panel(panel, UiF2.VAR_PANEL, k, 24, 12)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", px(28))
+	panel.add_child(row)
+	var heading := lbl("SERVICE RECORD", 34, BONE, goth, false)
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(heading)
+	var raw_admirals = _P().get("admirals")
+	var admirals: Dictionary = raw_admirals if raw_admirals is Dictionary else {}
+	var leader := ""
+	var battles := 0
+	if story != null:
+		for id in story.ADM:
+			var entry = admirals.get(id)
+			var count := _safe_int(entry.get("battles")) if entry is Dictionary else 0
+			if count > battles:
+				leader = id
+				battles = count
+	var detail := VBoxContainer.new()
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.size_flags_stretch_ratio = 2.0
+	detail.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	detail.add_theme_constant_override("separation", 0)
+	row.add_child(detail)
+	if leader.is_empty() or story == null:
+		detail.add_child(lbl("Your first service record will appear here after battle.", 19, BONE2))
+	else:
+		var fac: String = story.admiral_fac(leader)
+		var fac_entry = story.FAC.get(fac)
+		var fac_name: String = str(fac_entry.get("n", fac)) if fac_entry is Dictionary else fac
+		detail.add_child(lbl("MOST BATTLES   /   " + fac_name.to_upper(), 19, BONE2))
+		detail.add_child(lbl(story.admiral_name(leader).to_upper(), 28, BONE, goth))
+		row.add_child(_tile("Battles led", str(battles)))
+	row.add_child(_tile("Medals earned", str(_medal_count())))
+	return panel
 
 
 func _lifetime() -> Control:
-	var T: Dictionary = _P().get("totals", {})
+	var raw_t = _P().get("totals")
+	var T: Dictionary = raw_t if raw_t is Dictionary else {}
 	var f: Container = HFlowContainer.new() if _layout_size.x / k < 1300 else HBoxContainer.new()
 	f.name = "Lifetime"
 	f.add_theme_constant_override("h_separation" if f is HFlowContainer else "separation", px(24))
@@ -258,8 +307,8 @@ func _rule() -> Control:
 	return r
 
 
-func _served(a: Dictionary) -> bool:
-	return int(a.get("runs", 0)) > 0 or int(a.get("battles", 0)) > 0
+func _served(a) -> bool:
+	return a is Dictionary and (_safe_int(a.get("runs")) > 0 or _safe_int(a.get("battles")) > 0)
 
 
 func _grid(columns: int, gap := 40.0, min_col_w := 355.0) -> GridContainer:
@@ -273,14 +322,17 @@ func _grid(columns: int, gap := 40.0, min_col_w := 355.0) -> GridContainer:
 
 
 func _records() -> void:
-	var adm: Dictionary = _P().get("admirals", {})
+	if story == null:
+		return
+	var raw_adm = _P().get("admirals")
+	var adm: Dictionary = raw_adm if raw_adm is Dictionary else {}
 	var served: Array = []
 	var unserved: Array = []
 	for fac in story.FACS:
 		for id in story.ADM:
 			if story.admiral_fac(id) != fac:
 				continue
-			if _served(adm.get(id, {})):
+			if _served(adm.get(id)):
 				served.append(id)
 			else:
 				unserved.append(id)
@@ -290,8 +342,6 @@ func _records() -> void:
 	for id in served:
 		heroes.add_child(_admiral_card(id, adm[id]))
 	body.add_child(heroes)
-	if served.is_empty():
-		body.add_child(lbl("Your first service record will appear here after battle.", 18, BONE2))
 	if unserved.is_empty():
 		return
 	body.add_child(_rule())
@@ -410,18 +460,45 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	return v
 
 
-func _medals() -> void:
-	var have: Dictionary = _P().get("medals", {})
+func _medals_map() -> Dictionary:
+	var raw_have = _P().get("medals")
+	return raw_have if raw_have is Dictionary else {}
+
+
+func _medal_entry(have: Dictionary, id: String) -> Dictionary:
+	var raw = have.get(id)
+	if not (raw is Dictionary):
+		return {}
+	var entry: Dictionary = raw
+	if entry.is_empty():
+		return {}
+	if entry.has("count") and _safe_int(entry.get("count")) <= 0:
+		return {}
+	return entry
+
+
+func _medal_count() -> int:
+	if story == null or story.career == null:
+		return 0
+	var have := _medals_map()
 	var n := 0
 	for m in story.career.all_medals():
-		if have.has(str(m["id"])):
+		if not _medal_entry(have, str(m["id"])).is_empty():
 			n += 1
-	body.add_child(lbl("%d of %d medals earned." % [n, story.career.all_medals().size()], 17, BONE2))
+	return n
+
+
+func _medals() -> void:
+	if story == null or story.career == null:
+		return
+	var have := _medals_map()
+	body.add_child(lbl("%d of %d medals earned." % [_medal_count(), story.career.all_medals().size()], 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))
 	for m in story.career.all_medals():
-		var got: Dictionary = have.get(str(m["id"]), {})
+		var got := _medal_entry(have, str(m["id"]))
+		var count := _safe_int(got.get("count"))
 		var p := _panel(IRON if not got.is_empty() else INK, GILT2 if not got.is_empty() else IRON3, 10)
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var h := HBoxContainer.new()
@@ -435,7 +512,7 @@ func _medals() -> void:
 		h.add_child(cr)
 		var v := VBoxContainer.new()
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		v.add_child(lbl(str(m["n"]) + ("" if got.is_empty() or int(got.get("count", 1)) <= 1 else "  x%d" % int(got["count"])), 18, BONE if not got.is_empty() else BONE3, semi))
+		v.add_child(lbl(str(m["n"]) + ("" if got.is_empty() or count <= 1 else "  x%d" % count), 18, BONE if not got.is_empty() else BONE3, semi))
 		v.add_child(lbl(str(m["d"]), 17, BONE2 if not got.is_empty() else BONE3))
 		h.add_child(v)
 		p.add_child(h)

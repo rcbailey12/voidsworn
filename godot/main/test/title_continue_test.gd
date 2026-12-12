@@ -52,6 +52,7 @@ func _run() -> void:
 	main.new_run({"continue": true})
 	_check(main.campaign == null and main.title != null, "a stale Continue returns to the title safely")
 	for i in 3: await process_frame  # Let the title's deferred layout report finish before replacing it.
+	_check(main.title.menu.get_child(0).has_focus(), "a stale Continue restores menu focus after host teardown")
 	var invalid: Dictionary = JSON.parse_string(profile)
 	invalid["run"] = {"fleet": []}
 	_write(c.save_path, JSON.stringify(invalid))
@@ -69,10 +70,27 @@ func _run() -> void:
 	var old_text := JSON.stringify(old)
 	_write(c.save_path + ".bak", old_text)
 	await _check_title(main, "Continue run", "resumable backup after rejection")
+	var preview := main.title.menu.get_node_or_null("RunPreview") as Label
+	_check(preview != null and preview.text.contains(c.FACTIONS[old.run.fac].n)
+		and preview.text.contains("Sector I") and preview.text.contains("%d ship" % old.run.fleet.size()),
+		"the backup preview uses the current faction name, sector and fleet")
 	_check(main.title.playtest_lbl.text.begins_with("Playtest unlocks are off"), "Continue and Playtest use the same backup")
 	_write(c.save_path, old_text)
 	await _check_title(main, "Continue run", "old resumable run")
 	_check(FileAccess.get_file_as_string(c.save_path) == old_text, "opening the title leaves the old save bytes alone")
+	var empty_fleet: Dictionary = JSON.parse_string(old_text)
+	empty_fleet["run"]["fleet"] = []
+	_write(c.save_path, JSON.stringify(empty_fleet))
+	await _check_title(main, "Continue run", "valid map with empty fleet still offers recovery")
+	_check(not main.title.menu.has_node("RunPreview"), "valid map with empty fleet suppresses unplayable fleet preview")
+	(main.title.menu.get_child(0) as Button).pressed.emit()
+	var rec_c = main.campaign.C if main.campaign != null else null
+	_check(rec_c != null and rec_c.modal_d is Dictionary and rec_c.modal_d.get("kind") == "brokenRun", "empty-fleet Continue still opens recovery")
+	if main.campaign != null:
+		main.campaign.free()
+		main.campaign = null
+	_write(c.save_path, old_text)
+	await _check_title(main, "Continue run", "restored valid run before Continue")
 	old["meta"]["renown"] = 23
 	_write(c.save_path, JSON.stringify(old))
 	(main.title.menu.get_child(0) as Button).pressed.emit()
@@ -107,6 +125,7 @@ func _check_title_refresh(main: TestMain, path: String, profile: String) -> void
 	for i in 3: await process_frame
 	_check(title.reads == 2 and title.summary["brokenRun"] and not title.summary["has_run"]
 		and title.first_label == "Continue run", "a corrupt slot offers broken run recovery on refresh")
+	_check(not title.menu.has_node("RunPreview"), "recovery never advertises a playable fleet")
 	var backup: Dictionary = JSON.parse_string(profile)
 	backup["meta"]["opts"]["playtestAll"] = false
 	_write(path + ".bak", JSON.stringify(backup))
