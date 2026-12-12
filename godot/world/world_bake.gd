@@ -103,7 +103,7 @@ var _worker_no_device := false
 # Issue 1434: the bench samples one active stage (0 idle, 1 read, 2 compute,
 # 3 save, 4 prune, 5 mips). One completion must not mask the other worker.
 static var _stage_mutex := Mutex.new()
-static var _stages := {}
+static var _stages := {}   # not GPU: numeric thread IDs and stage codes only
 static var work_stage: int:
 	get:
 		_stage_mutex.lock()
