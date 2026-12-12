@@ -6,6 +6,9 @@ const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
 const Podium := preload("res://ui/campaign/flagship_podium.gd")
+const Portrait := preload("res://ui/campaign/fleet_portrait.gd")
+const FleetManifest := preload("res://ui/campaign/fleet_manifest.gd")
+const Ledger := preload("res://ui/campaign/ledger_ship.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const HullTable := preload("res://render/hull_table.gd")
 const PreviewOp := preload("res://campaign/preview_op.gd")
@@ -161,6 +164,7 @@ func _run() -> void:
 	check(damaged["sec"]["eng"]["broken"] and damaged["sec"]["prow"].is_empty(), "wear never invents a broken section from total hull")
 	_check_bay_span_null_batches()
 	_check_glb_lossless_png_audit()
+	_check_campaign_previews()
 	await _check_loaded_mesh()
 	print("SY-A Gantry: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
@@ -336,6 +340,138 @@ func _check_bay_span_null_batches() -> void:
 	holder.free()
 
 
+func _portrait_scene(code: String, upright: bool) -> String:
+	# Exercise the installed variant path and the real battle lift in asset-free CI.
+	var model := Node3D.new()
+	var shape := BoxMesh.new()
+	shape.size = Vector3(10, 8 if upright else 0.8, 1.5)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shape.get_mesh_arrays())
+	for side: float in [-1.0, 1.0, 0.0]:
+		var part := Node3D.new()
+		model.add_child(part)
+		part.owner = model
+		part.position = Vector3(2 + side * 2.5, 3, -4)
+		part.visible = side != 0.0
+		if not part.visible: part.position.y += 14.0
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.scale.x = 0.5
+		mi.rotation_degrees.y = side * 6.0
+		part.add_child(mi)
+		mi.owner = model
+	var packed := PackedScene.new()
+	var path := "user://portrait_3710_%s.scn" % code
+	check(packed.pack(model) == OK and ResourceSaver.save(packed, path) == OK, code + " portrait fixture")
+	model.free()
+	return path
+
+
+func _check_agx(vp: SubViewport, label: String) -> void:
+	var env: Environment = vp.find_children("*", "WorldEnvironment", true, false)[0].environment
+	check(env.tonemap_mode == Environment.TONE_MAPPER_AGX and is_equal_approx(env.tonemap_agx_white, 12.0)
+		and is_equal_approx(env.tonemap_agx_contrast, 1.25) and is_equal_approx(env.tonemap_exposure, 1.0)
+		and env.ambient_light_color.b > env.ambient_light_color.r, label + " battle AgX and cool ambient")
+
+
+func _check_framing(vp: SubViewport, code: String, display_rect: TextureRect = null) -> void:
+	var tag := code + " at " + str(vp.size)
+	_check_agx(vp, tag)
+	var camera := vp.get_camera_3d()
+	var view := vp.find_child("hull_pivot", true, false).get_parent() as ShipView
+	check(view.code == code and is_equal_approx(view.hull_lift, 0.0 if code == "V14_23" else 5.15), tag + " fitted asset and lift")
+	var bounds := AABB()
+	for mi: MeshInstance3D in view.meshes:
+		if mi.is_visible_in_tree():
+			var bb := mi.global_transform * mi.get_aabb()
+			bounds = bb if bounds.size == Vector3.ZERO else bounds.merge(bb)
+	var lo := Vector2.ONE
+	var hi := Vector2.ZERO
+	for i in 8:
+		var corner := bounds.get_endpoint(i)
+		var point := camera.unproject_position(corner) / Vector2(vp.size)
+		lo = lo.min(point)
+		hi = hi.max(point)
+		check(camera.is_position_in_frustum(corner), tag + " visible corner " + str(i))
+	check(lo.x >= 0.04 and lo.y >= 0.04 and hi.x <= 0.96 and hi.y <= 0.96
+		and (lo + hi).distance_to(Vector2.ONE) < 0.002 and maxf(hi.x - lo.x, hi.y - lo.y) > 0.86,
+		tag + " centered and fills the limiting axis with padding " + str([lo, hi]))
+	if display_rect != null:
+		check(display_rect.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED,
+			tag + " fleet row keeps full portrait centered without cropping")
+		var tex_sz := Vector2(vp.size)
+		var disp_sz := display_rect.size
+		var sc := minf(disp_sz.x / maxf(1.0, tex_sz.x), disp_sz.y / maxf(1.0, tex_sz.y))
+		var drawn := tex_sz * sc
+		var off := (disp_sz - drawn) * 0.5
+		var dlo := off + lo * drawn
+		var dhi := off + hi * drawn
+		check(dlo.x >= 0.5 and dlo.y >= 0.5 and dhi.x <= disp_sz.x - 0.5 and dhi.y <= disp_sz.y - 0.5,
+			tag + " displayed fleet row keeps hull inside rect " + str([dlo, dhi, disp_sz]))
+
+
+func _check_campaign_previews() -> void:
+	var manifest := ShipView.manifest()
+	var saved := manifest.duplicate(true)
+	manifest.clear()
+	manifest["ships"] = {}
+	var cases := {"d_jackal": "D20_23", "d_jackal_h": "d_jackal_h", "warden": "V14_23"}
+	for tpl: String in cases:
+		var code: String = cases[tpl]
+		manifest["ships"][code] = {"res": _portrait_scene(code, tpl != "warden")}
+		var ship := {"uid": "portrait", "tpl": tpl}
+		for pixels: Vector2i in [Vector2i(144, 72), Vector2i(1536, 768)]:
+			var art := Portrait.make(root, C, ship, pixels)
+			_check_framing(art.viewport, code)
+			art.viewport.free()
+		var ledger := Ledger.new()
+		ledger.size = Vector2(160, 120)
+		ledger.setup(C, ship)
+		root.add_child(ledger)
+		for pixels: Vector2i in [Vector2i(160, 120), Vector2i(640, 300), Vector2i(1440, 540)]:
+			ledger.size = pixels
+			var vp := ledger.get_child(0) as SubViewport
+			check(vp.size == pixels, "ledger viewport follows layout")
+			_check_framing(vp, code)
+		ledger.free()
+		if tpl == "warden":
+			var podium := Podium.new()
+			podium.size = Vector2(640, 480)
+			root.add_child(podium)
+			podium.setup(C, ship, Color.GOLD, true)
+			_check_agx(podium._vp, "standalone podium")
+			podium.free()
+	var saved_fleet: Array = C.RUN["fleet"].duplicate(true)
+	var saved_flag := str(C.RUN.get("flagUid", ""))
+	var saved_win := root.size
+	var saved_k := ui.k
+	C.RUN["fleet"] = [C.newShip("d_jackal"), C.newShip("d_jackal_h"), C.newShip("warden")]
+	C.RUN["flagUid"] = str(C.RUN["fleet"][0]["uid"])
+	for cfg in [[Vector2i(1280, 720), UiScale.K_MIN * UiScale.PLAYER_MIN], [Vector2i(3840, 2160), UiScale.K_MAX * UiScale.PLAYER_MAX]]:
+		root.size = cfg[0]
+		ui.k = float(cfg[1])
+		var page := FleetManifest.new()
+		root.add_child(page)
+		page.setup(ui, {"back": ""}, {"uid": str(C.RUN["fleet"][0]["uid"]), "mode": "ship", "held": {}})
+		for row_info: Dictionary in page.rows:
+			var ship: Dictionary = row_info["ship"]
+			var tpl := str(ship["tpl"])
+			var art: Dictionary = page.portraits[tpl]
+			var trs: Array = (row_info["button"] as Control).find_children("*", "TextureRect", true, false)
+			check(trs.size() == 1, tpl + " fleet row renders one portrait rect at scale " + str(cfg[1]))
+			if trs.size() == 1:
+				_check_framing(art["viewport"], cases[tpl], trs[0] as TextureRect)
+		page.free()
+	root.size = saved_win
+	ui.k = saved_k
+	C.RUN["fleet"] = saved_fleet
+	C.RUN["flagUid"] = saved_flag
+	for item: Dictionary in manifest["ships"].values():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(item["res"]))
+	manifest.clear()
+	manifest.merge(saved)
+
+
 func _check_loaded_mesh() -> void:
 	# CI has no installed hulls. Let ShipView fit one mesh for each real hull class through the yard.
 	var manifest := ShipView.manifest()
@@ -452,7 +588,8 @@ func _check_bay_quality(yard: Yard, stage: Podium, settings: SettingsHost, escor
 			yard._show_model(escort, false)
 		var expected := "max" if preset == "" else str(preset)
 		var splits := DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if expected == "low" else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		check(stage._vp == viewport and stage._env.sky == sky and stage._env.ssao_enabled == (expected == "max")
+		check(stage._vp == viewport and stage._env.sky == sky and stage._env.tonemap_mode == Environment.TONE_MAPPER_AGX
+			and stage._env.ssao_enabled == (expected == "max")
 			and stage._key.directional_shadow_mode == splits, "bay lighting honors %s on the same viewport" % expected)
 		check(is_instance_valid(stage._fx) and stage._fx.reduce_flashing
 			and stage._fx.quality == ("low" if stage._fx.compat else expected), "bay wear honors %s and reduces flashing" % expected)

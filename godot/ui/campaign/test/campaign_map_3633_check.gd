@@ -712,6 +712,7 @@ func _check_map_performance() -> void:
 	for quality in [1.0, 0.0]:
 		system.q = quality
 		_check_gantry(chart, system)
+		_check_shipyards(chart, system)
 	_check_camera(chart)
 	chart.free()
 
@@ -820,6 +821,75 @@ func _check_gantry(chart: Map3D, system: System) -> void:
 	chart._t = float(spark[2]) * 50.01 - float(spark[1])
 	chart.set_accessibility(false, false)
 	_check(float(spark[0].material_override.get_shader_parameter("gain")) > 0.5, "normal pulse resumes")
+
+
+func _check_shipyards(chart: Map3D, system: System) -> void:
+	var legacy := Props.new(system)
+	var reference := Node3D.new()
+	chart.root3.add_child(reference)
+	system.rng.seed = 3710
+	var steel := legacy.gantry(reference, Map3D.SHIPYARD_LEN, 2.8, 3.0, Color.GRAY, Color.WHITE)
+	steel.position.y = 0.6
+	steel.rotation_degrees.y = -25
+	var welds := 6 if system.q > 0.5 else 3
+	legacy.sparks(steel, Vector3(0, 1.5, 0), 1.8, welds)
+	var expected_state := system.rng.state
+	var footprint: AABB = chart._parts(reference)["aabb"]
+	reference.free()
+	var families := {"voidsworn": "industrial", "hegemony": "industrial", "corsair": "industrial",
+		"chorus": "chorus", "ithar": "glasswright", "deathless": "eclipse"}
+	var frames := {"chorus": "chorus_cradle_rib", "ithar": "glass_kiln_arch", "deathless": "eclipse_monolith_pillar"}
+	var lamp_colors := {}
+	for fac: String in families:
+		var industrial: bool = families[fac] == "industrial"
+		var ships: Dictionary = ShipView.manifest()["ships"]
+		var code := HT.code_for(fac, "Cruiser")
+		var saved: Dictionary = ships[code]
+		for occupied in [false, true]:
+			var tag := "%s quality %s occupied %s" % [fac, system.q, occupied]
+			if not occupied: ships.erase(code)
+			var parent := Node3D.new()
+			chart.root3.add_child(parent)
+			var props := Props.new(system)
+			chart.props = props
+			system.rng.seed = 3710
+			var yard := chart._shipyard(parent, fac)
+			ships[code] = saved
+			_check(system.rng.state == expected_state, tag + " preserves gantry and welding draw order")
+			_check(yard.get_meta("bay_kit_id") == families[fac] and
+				(yard.find_child("hull_pivot", true, false) != null) == occupied, tag + " correct bay and berth")
+			if not occupied:
+				var bounds: AABB = chart._parts(parent)["aabb"]
+				_check(bounds.is_equal_approx(footprint), tag + " unchanged stop pick bounds " + str(bounds))
+			if industrial:
+				var lamps := yard.find_children("*", "SpotLight3D", true, false)
+				_check(lamps.size() == 4 and props.blinkers.size() == 5 + (welds if occupied else 0),
+					tag + " lit steel with welding only on a live hull")
+				if not lamps.is_empty(): lamp_colors[lamps[0].light_color] = true
+			else:
+				_check(props.blinkers.is_empty() and yard.has_node(frames[fac] + "_batch")
+					and not yard.get_meta("yard_emissions").is_empty(), tag + " authored lit cradle without welds")
+				var clean := true
+				for batch: MultiMeshInstance3D in yard.find_children("*", "MultiMeshInstance3D", true, false):
+					var mesh := batch.multimesh.mesh
+					if mesh is PrimitiveMesh: clean = false
+					for i in mesh.get_surface_count():
+						var mat := mesh.surface_get_material(i) as BaseMaterial3D
+						if mat == null or (fac != "deathless" and mat.metallic != 0.0): clean = false
+				_check(clean, tag + " nonmetal growth and crystal, no steel trusses")
+				if fac == "chorus":
+					props.update_blinkers(0.98, false)
+					var peak := props.growth[0].emission_energy_multiplier
+					props.update_blinkers(0.98, true)
+					_check(peak > props.growth[0].emission_energy_multiplier, tag + " gentle growth respects reduced flashing")
+				else:
+					var guide := "glass_filament_tether_batch" if fac == "ithar" else "eclipse_tether_emitter_batch"
+					var beam := yard.get_node(guide) as MultiMeshInstance3D
+					var mat := beam.multimesh.mesh.surface_get_material(0) as BaseMaterial3D
+					_check(mat.emission_enabled and (mat.emission.r > mat.emission.b if fac == "ithar" else mat.emission.b > mat.emission.r),
+						tag + " gold kiln guides or violet containment")
+			parent.free()
+	_check(lamp_colors.size() == 3, "Sunward, Meridian and Ashfall have distinct gantry lights")
 
 
 func _check_truss_geometry(batch: MultiMeshInstance3D, high: bool) -> void:

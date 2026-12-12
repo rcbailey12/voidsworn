@@ -1205,6 +1205,18 @@ func _map_ship_rim(hull: Node3D) -> void:
 				mesh.set_surface_override_material(surface, material)
 
 var _base_sig := ""
+func _shipyard(obj: Node3D, fac: String) -> Node3D:
+	# ShipView substitutes a placeholder on a missing asset. Leave that berth open.
+	var asset := _wreck_asset(fac, "Cruiser")
+	var hull := _hull(fac, "Cruiser", 5.2, "", asset) if asset != null else null
+	var yard: Node3D = props.shipyard(obj, fac, SHIPYARD_LEN, hull != null)
+	yard.position = Vector3(0, 0.6, 0)
+	yard.rotation_degrees = Vector3(0, -25, 0)
+	if hull != null:
+		hull.position = Vector3(0, 1.8, 0)
+		yard.add_child(hull)
+	return yard
+
 func _add_node(n: Dictionary) -> void:
 	_rng.seed = hash(_base_sig + "|" + str(n["id"]))
 	var C = _C(); var pp = _polar(n); var p = _pos(n); var obj = Node3D.new(); obj.position = p; root3.add_child(obj)
@@ -1218,13 +1230,7 @@ func _add_node(n: Dictionary) -> void:
 	else:
 		match t:
 			"shipyard":
-				# a construction gantry round a hull being built, floodlit, welding sparks on the work
-				var PL = System.look(C.RUN["fac"])   # the gantry alone (no planet jammed in behind it)
-				var gy = props.gantry(obj, SHIPYARD_LEN, 2.8, 3.0, Color(0.46, 0.47, 0.5), PL["main"]); gy.position = Vector3(0, 0.6, 0); gy.rotation_degrees = Vector3(0, -25, 0)
-				var hb = _hull(C.RUN["fac"], "Cruiser", 5.2)
-				if hb != null: hb.position = Vector3(0, 1.8, 0); gy.add_child(hb)
-				else: props.part(gy, props.box(4.6, 0.8, 1.2), props.hull_mat(Color(0.4, 0.4, 0.42), PL["main"]), Vector3(0, 1.2, 0))
-				props.sparks(gy, Vector3(0, 1.5, 0), 1.8, 6 if quality != "low" else 3)
+				_shipyard(obj, C.RUN["fac"])
 				top = 3.8
 			"drydock":
 				# a dock frame round a docked hull, work lights on it, drones at the plates
@@ -1518,7 +1524,9 @@ func _set_tier(d: Dictionary, tier: int) -> void:
 		g[0].set_shader_parameter(g[1], g[2] * f); g[0].set_meta("dimk", f)
 	for sp in P["sprites"]:
 		if is_instance_valid(sp[0]): sp[0].modulate = Color(sp[1].r * f, sp[1].g * f, sp[1].b * f, sp[1].a)
-	for m in P["std"]: m[0].emission_energy_multiplier = m[1] * f
+	for m in P["std"]:
+		m[0].emission_energy_multiplier = m[1] * f
+		if m[0].has_meta("growth_gain"): m[0].set_meta("growth_gain", m[1] * f)
 	if first:   # the map opens with every stop already at its size
 		d["sc"] = TIER_SCALE[tier]; d["obj"].scale = Vector3.ONE * float(d["sc"])
 func _parts(root: Node) -> Dictionary:
@@ -1527,6 +1535,13 @@ func _parts(root: Node) -> Dictionary:
 	while not stack.is_empty():
 		var nd = stack.pop_back()
 		for ch in nd.get_children(): stack.append(ch)
+		if nd.has_meta("yard_emissions"):
+			# Batched bay pieces have no individual MeshInstance3D pick boxes.
+			# Keep the original frame and merge the actual docked hull as usual.
+			var frame := Props.gantry_bounds(nd.transform, SHIPYARD_LEN)
+			out["aabb"] = frame if out["aabb"].size == Vector3.ZERO else out["aabb"].merge(frame)
+			for emission in nd.get_meta("yard_emissions"):
+				out["std"].append([emission, emission.emission_energy_multiplier])
 		if nd is Light3D: out["lights"].append([nd, nd.light_energy]); continue
 		if nd is Sprite3D: out["sprites"].append([nd, nd.modulate])
 		if nd is VisualInstance3D: out["vis"].append(nd)
