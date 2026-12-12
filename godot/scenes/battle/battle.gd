@@ -1652,8 +1652,90 @@ func _preload_hulls(v: Dictionary) -> void:
 			_stage_models[p] = entry   # most recently used models stay when a fresh roster rotates in
 			_preload[p] = entry["source"]
 			continue
+		# The title shares already loaded models with the parked stage. Stream the other kits
+		# individually in _make_views_sliced so a whole fleet of 4K atlases never lands at once.
+		if title_backdrop and ShipView.is_kit_res(p) and not ResourceLoader.has_cached(p):
+			continue
 		if ResourceLoader.load_threaded_request(p) == OK:
 			_preload[p] = null
+
+
+# The menu camera stays at radius 120 to 210. Keep each map's authored mip chain from
+# 1024 down, including its original compression and normal channels. Never resample a map.
+const TITLE_MAP_EDGE := 1024
+
+
+static func _title_mips(image: Image) -> Image:
+	if image == null or not image.has_mipmaps():
+		return image
+	var w := image.get_width()
+	var h := image.get_height()
+	var level := 0
+	while maxi(w, h) > TITLE_MAP_EDGE and level < image.get_mipmap_count():
+		level += 1
+		w = maxi(1, w >> 1)
+		h = maxi(1, h >> 1)
+	if level == 0:
+		return image
+	return Image.create_from_data(w, h, level < image.get_mipmap_count(), image.get_format(),
+		image.get_data().slice(image.get_mipmap_offset(level)))
+
+
+# CACHE_MODE_IGNORE keeps diagnostic paths on private subresources. Only change private
+# embedded materials, never a shared external material or one owned by the parked stage.
+static func _title_materials(scene: PackedScene, path: String) -> Array:
+	var unique := {}
+	var state := scene.get_state()
+	for i in state.get_node_count():
+		for j in state.get_node_property_count(i):
+			if state.get_node_property_name(i, j) != &"mesh":
+				continue
+			var mesh := state.get_node_property_value(i, j) as ArrayMesh
+			if mesh == null:
+				continue
+			for si in mesh.get_surface_count():
+				var mat := mesh.surface_get_material(si) as BaseMaterial3D
+				if mat != null and mat.resource_path.begins_with(path + "::") and ResourceLoader.get_cached_ref(mat.resource_path) != mat:
+					unique[mat] = true
+	return unique.keys()
+
+
+# Finish before any instance worker reads the scene. The same ORM map often occupies
+# three slots. Keep one replacement by instance id so nothing here retains the 4K source.
+func _load_title_kit(path: String, gen: int) -> bool:
+	if ResourceLoader.load_threaded_request(path, "PackedScene", false, ResourceLoader.CACHE_MODE_IGNORE) != OK:
+		return true   # setup_begin still has its normal load fallback
+	_preload[path] = null
+	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
+	while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if Time.get_ticks_msec() >= deadline:
+			_load_worker_timeout("title hull " + path)
+			return false
+		if not await _ls_yield(gen, true):
+			return false
+	var scene := ResourceLoader.load_threaded_get(path) as PackedScene
+	if scene == null:
+		_preload.erase(path)
+		return true
+	_preload[path] = scene
+	if ResourceLoader.get_cached_ref(path) == scene:
+		return true
+	var replacements := {}
+	for mat: BaseMaterial3D in _title_materials(scene, path):
+		for slot in BaseMaterial3D.TEXTURE_MAX:
+			var tex := mat.get_texture(slot) as ImageTexture
+			if tex == null or maxi(tex.get_width(), tex.get_height()) <= TITLE_MAP_EDGE:
+				continue
+			var id := tex.get_instance_id()
+			if not replacements.has(id):
+				var maps := _title_mips(tex.get_image())
+				if maps == null or maps.get_size() == Vector2i(tex.get_size()):
+					continue
+				replacements[id] = ImageTexture.create_from_image(maps)
+				if not await _ls_yield(gen, true):
+					return false
+			mat.set_texture(slot, replacements[id])
+	return true
 
 
 # issue 1434 (LOAD30d warm title: a 1131 ms draw in the backdrop's start with one pipeline and no viewport time, just
@@ -1861,8 +1943,11 @@ func _make_views_sliced(gen: int) -> bool:
 		if views.has(u["id"]):
 			continue
 		_ls_mark("schedule hull", Time.get_ticks_usec())
-		_start_inst(units, i)
 		var p := ShipView.hull_path(u)
+		if title_backdrop and not p.is_empty() and not _preload.has(p) and ShipView.is_kit_res(p) and ResourceLoader.exists(p):
+			if not await _load_title_kit(p, gen):
+				return false
+		_start_inst(units, i)
 		if p == "":
 			p = ShipView.wing_res(u)   # issue 1434: wait for a wing's model on the worker, never load it here
 		load_ship_code = p.get_file().get_basename()

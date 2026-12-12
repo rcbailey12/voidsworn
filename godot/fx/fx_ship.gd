@@ -221,6 +221,8 @@ var _dip_start := 0.0
 var _dip_duration := 0.0
 var _ref_mi: MeshInstance3D = null
 var _ref0 := Transform3D.IDENTITY
+var _cover_visual: Node3D
+var _cover_pose := Transform3D.IDENTITY
 # Issue 1685 (R411): the faction's one idle motion (fx_idle.gd), behind VS_IDLE_MOTION or rendering/effects/idle_motion,
 # on by default (Ryan Dec 7 2026). Read once per ship, like wounds_v2. _idle is {} while off, or {node, mat, rows, motion} once built.
 var idle_on := IDLE.enabled()
@@ -235,6 +237,25 @@ func hull_motion() -> Transform3D:
 	if _ref_mi == null or not is_instance_valid(_ref_mi) or not _ref_mi.is_inside_tree():
 		return Transform3D.IDENTITY
 	return (root.global_transform.affine_inverse() * _ref_mi.global_transform) * _ref0.affine_inverse()
+
+
+# The covered build runs across many frames. By the time it reaches shields and cuts, ShipView
+# has added random idle yaw, pitch, roll, scale and translation. Those already follow the hull
+# through _attach and hull_motion. Use the registered fit once, still reading each part's own pose.
+func cover_frame(node: Node3D, fallback: Transform3D, shield := false) -> Transform3D:
+	var view := root as SHIP_VIEW
+	if not shield and not is_instance_valid(_cover_visual):
+		return fallback
+	var frame := Transform3D.IDENTITY
+	while node != null and node != root and not node.top_level:
+		if node == _cover_visual:
+			return _cover_pose * frame
+		var local := node.transform
+		if shield and view != null and node == view.hull:
+			local.origin = view.hull_base
+		frame = local * frame
+		node = node.get_parent_node_3d()
+	return frame if shield and node == root else fallback
 
 
 # Hang a node at its pose in the hull's add_ship frame (r18; see setup).
@@ -344,6 +365,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			break
 	if _ref_mi != null:
 		_ref0 = root.global_transform.affine_inverse() * _ref_mi.global_transform
+		if fx.stage_hull_stock and r is SHIP_VIEW and is_instance_valid(r.hull_pivot) and is_instance_valid(r.hull) and r.hull.is_ancestor_of(_ref_mi):
+			_cover_visual = r.hull
+			_cover_pose = r.hull_pivot.transform * r.hull.transform
 	_dmg_root = Node3D.new()
 	_dmg_root.name = "fx_damage"
 	_attach(_dmg_root)
@@ -1190,23 +1214,15 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	var box := AABB()
 	var view := root as SHIP_VIEW
 	var visual: Node3D = view.hull if view != null else null
-	var bob := visual.position - view.hull_base if visual != null else Vector3.ZERO
+	var registered := is_instance_valid(_cover_visual)
+	var bob := visual.position - view.hull_base if visual != null and not registered else Vector3.ZERO
 	for m in meshes:
 		if not is_instance_valid(m): continue
 		var mi := m as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
 		# Compose local transforms to avoid roundoff from world position and facing.
-		var frame := Transform3D.IDENTITY
-		var part: Node3D = mi
-		while part != root and part != null and not part.top_level:
-			var local := part.transform
-			if part == visual:
-				local.origin = view.hull_base
-			frame = local * frame
-			part = part.get_parent_node_3d()
-		if part != root:
-			frame = root.global_transform.affine_inverse() * mi.global_transform
+		var frame := cover_frame(mi, root.global_transform.affine_inverse() * mi.global_transform, true)
 		var bounds: AABB = frame * mi.mesh.get_aabb()
 		box = bounds if frames.is_empty() else box.merge(bounds)
 		frames[mi] = frame
@@ -1233,21 +1249,22 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		key = SHIELD_CACHE.key_for(box, faces, CAGE.shape_tag(_cage))
 		if fx != null: fx.pend("shield_key", t_f)
 		if fkey != "":
-			keys[fkey] = key
 			if _session_shield_keys.size() >= SESSION_KEY_LIMIT:
 				_session_shield_keys.erase(_session_shield_keys.keys()[0])
 			_session_shield_keys[fkey] = key
+	if fkey != "":
+		keys[fkey] = key   # Include session hits when parking this fleet's colliders.
 	var arrays: Array = _shield_skin_arrays.get(key, [])
-	if arrays.is_empty() and faces.is_empty():
-		faces = HULL.faces_of(root, meshes, null, frames)
 	if arrays.is_empty():
 		arrays = SHIELD_CACHE.read_skin(key)
 		if not arrays.is_empty():
 			_remember_shield_skin(key, arrays)
-		elif fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
-			fx.queue_shield_skin(self, key, box, faces, bob)
-			return null
 		else:
+			if faces.is_empty():
+				faces = HULL.faces_of(root, meshes, null, frames)
+			if fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
+				fx.queue_shield_skin(self, key, box, faces, bob)
+				return null
 			arrays = _bake_shield_skin(box, faces, _cage)
 			if arrays.is_empty():
 				return null

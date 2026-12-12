@@ -497,6 +497,11 @@ func park_encounter() -> void:
 	if stage_hull_stock:
 		for ship in ships.values():
 			DEATH.park_clean_cut(self, ship)
+		# Only the fleet just parked needs its triangle colliders on a repeat.
+		var used := shield_keys.values()
+		for pose in shield_poses.keys():
+			if pose is Array and not used.has(pose[1]):
+				shield_poses.erase(pose)
 	cut_abort.cancel()
 	_drop_encounter(0)
 	SHIP.prune_surface_stock(stage_surface_stock)

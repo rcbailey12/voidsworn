@@ -2159,6 +2159,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	for pose: Dictionary in s.get_meta("death_poses", []):
 		if is_instance_valid(pose["mi"]):
 			death_poses[pose["mi"]] = pose["pose"]
+	var covered: bool = under_cover and fx.stage_hull_stock and s.hull.authored and not s.dead and death_poses.is_empty()
 	for mesh_i in s.meshes.size():
 		var m = s.meshes[mesh_i]
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
@@ -2171,6 +2172,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			continue
 		# A deferred cut must not bake in the jolt or roll that the death animation already applies.
 		var xf: Transform3D = hull_inv * death_poses[mi] if death_poses.has(mi) else inv * mi.global_transform
+		if covered:
+			xf = s.cover_frame(mi, xf)
 		for si in mi.mesh.get_surface_count():
 			var mat: Material = mi.get_active_material(si)
 			var src_mat: Material = mi.mesh.surface_get_material(si)
@@ -2194,7 +2197,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			if tk >= 0:
 				sd["tur"] = tk
 				var turret: Node3D = s.hull.turrets[tk]["node"]
-				sd["anchor"] = inv * turret.global_transform.origin if turret.is_inside_tree() else xf.origin
+				var anchor := inv * turret.global_transform if turret.is_inside_tree() else xf
+				sd["anchor"] = s.cover_frame(turret, anchor).origin if covered else anchor.origin
 				if not label_layout.is_empty():
 					sd["owner"] = s.hull.destruct_v2["owners"].get("turrets", {}).get(String(turret.name), -1)
 			elif not label_layout.is_empty():

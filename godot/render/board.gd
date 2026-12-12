@@ -1354,7 +1354,7 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 		if _warm_hulks.has(code):
 			continue
 		var stock: Dictionary = {}
-		var key := SV.hull_asset_key(code) if stage_hulk_stock and not headless else ""
+		var key := SV.hull_asset_key(code) if stage_hulk_stock else ""
 		if not key.is_empty():
 			if _hulk_stock.has(key):
 				stock = _hulk_stock[key]

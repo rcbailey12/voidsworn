@@ -167,9 +167,13 @@ func surface_material(sun: Vector3) -> ShaderMaterial:
 	return m
 
 
-func _planet_size() -> Vector2i:
-	if OS.has_environment("VS_WORLD_PREVIEW"): return Vector2i(512, 256)
-	return BAKER.PLANET_SIZE
+func _planet_size(moon := false) -> Vector2i:
+	if OS.has_environment("VS_WORLD_PREVIEW"):
+		return Vector2i(256, 128) if moon else Vector2i(512, 256)
+	# The fixed title orbit cannot zoom in. Bound the two temporary surface maps per
+	# distant body before baking, including the worker readback and mip chain.
+	var size := BAKER.MOON_SIZE if moon else BAKER.PLANET_SIZE
+	return size / 2 if title_backdrop else size
 
 
 # issue 1519: a left battle stays in the tree switched off (PROCESS_MODE_DISABLED) while main.gd frees it in slices
@@ -1247,9 +1251,7 @@ func system(with_planet: bool) -> void:
 		var mkind := int(ML["kind"])
 		var tints := [Vector3(1.0, 0.97, 0.93), Vector3(0.94, 0.93, 0.92), Vector3(1.0, 0.92, 0.84), Vector3(0.95, 0.97, 1.02)]
 		var MP := {"kind": mkind, "a": ML["a"], "b": ML["b"], "c": ML["c"], "atmo": Vector3.ZERO, "rings": false}
-		var mq := BAKER.MOON_SIZE
-		if OS.has_environment("VS_WORLD_PREVIEW"):
-			mq = Vector2i(256, 128)
+		var mq := _planet_size(true)
 		_sphere(_center + mdir * dist, dist * sin(mang), Basis(Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf() * TAU), MP,
 			mkind * 1000 + int(setting["seed"]) % 7 + placed.size() * 101, mq, r.randf_range(0.0, 0.004), tints[placed.size() % tints.size()] * r.randf_range(0.8, 1.1), false)
 	notes.append("system: %s, %d moons" % [("planet %d" % int(setting["planet_i"])) if with_planet else "no backdrop planet (the board has one)", placed.size()])

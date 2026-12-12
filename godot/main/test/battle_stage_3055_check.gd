@@ -27,6 +27,11 @@ class StageHost extends "res://main/main.gd":
 		process_mode = Node.PROCESS_MODE_DISABLED
 
 
+class StockBoard extends "res://render/board.gd":
+	func _wreck_hulk_codes() -> Array:
+		return ["stage_3055_fixture"]
+
+
 var failures := 0
 
 
@@ -103,6 +108,12 @@ func _run() -> void:
 		var ships: int = (b.gfx.ships as Dictionary).size()
 		_check(ships >= 6, "battle %d has its ships in the effects (%d)" % [k, ships])
 		_check(b.world != null and (b.views as Dictionary).size() == ships, "battle %d has its world and ship views" % k)
+		_check_sway_reuse(b.gfx)
+		print("battle %d: %d cut hits, %d shield installs, %d contour keys" % [k,
+			b.gfx.installs.get("stage cut reused", 0), b.gfx.installs.get("shield skin", 0), b.gfx.shield_keys.size()])
+		if k > 1:
+			_check(b.gfx.installs.get("shield skin", 0) == 0, "repeat fleet needs no shield workers")
+		b.gfx.shield_poses[["retired", "unused contour"]] = [TriangleMesh.new(), []]
 		var old_hud = b.hud
 		var old_api = b.api
 		var old_world: WeakRef = weakref(b.world)
@@ -148,6 +159,7 @@ func _run() -> void:
 			_check(b.thinking and b._think_tid >= 0, "the abandoned battle starts an enemy worker before the park")
 		# leave the battle as main.gd does: park, free the battle's nodes (main does it in slices), reset
 		b.park_stage()
+		_check(not b.gfx.shield_poses.has(["retired", "unused contour"]), "parking drops a previous fleet's collider")
 		_check(b.sfx.active.is_empty() and b.sfx.by_cue.is_empty() and b.sfx._pend.is_empty()
 			and b.sfx._amb == null and b.sfx._terrain_beds.is_empty() and b.death_audio.deaths.is_empty(),
 			"battle %d: no active or queued voices while parked" % k)
@@ -276,14 +288,72 @@ func _run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
+func _check_sway_reuse(fx) -> void:
+	for ship in fx.ships.values():
+		if not ship.shielded or ship._shield_tm == null:
+			continue
+		var visual: Node3D = ship.root.hull
+		var part: Node3D = ship._ref_mi
+		var fitted: Transform3D = visual.transform
+		var frame: Transform3D = ship.cover_frame(part, part.global_transform)
+		var collider: TriangleMesh = ship._shield_tm
+		var count: int = fx.shield_poses.size()
+		visual.transform = Transform3D(Basis.from_euler(Vector3(0.03, 0.04, -0.02)).scaled(Vector3.ONE * 1.01),
+			Vector3(0.1, -0.2, 0.3)) * fitted
+		var skin: ArrayMesh = ship._shield_skin(fx)
+		_check(skin != null and ship._shield_tm == collider and fx.shield_poses.size() == count and fx._shield_jobs.is_empty(),
+			"random idle motion neither bakes another shield nor queues work under camera_back")
+		_check(ship.cover_frame(part, part.global_transform) == frame and not ship.hull_motion().is_equal_approx(Transform3D.IDENTITY),
+			"the cut uses the fitted frame while the live ship still sways")
+		visual.transform = fitted
+		return
+	_check(false, "the repeat fixture needs a real registered shield")
+
+
+func _wreck_reuse() -> void:
+	var board := StockBoard.new()
+	root.add_child(board)
+	board.stage_hulk_stock = true
+	board.props = Node3D.new()
+	board.add_child(board.props)
+	var cam := Camera3D.new()
+	board.add_child(cam)
+	var old_manifest = board.A4P._man
+	board.A4P._man = SV.manifest()
+	var code := "stage_3055_fixture"
+	var key := SV.hull_asset_key(code)
+	var start := Engine.get_process_frames()
+	await board.warm_wreck_hulks(cam, func() -> bool: return true)
+	var first: Node3D = board._warm_hulks[code]
+	var paint := (first.get_child(0) as MeshInstance3D).get_active_material(0)
+	_check(Engine.get_process_frames() >= start + 2 and board._hulk_stock[key]["drawn"], "cold wreck draws both covered frames")
+	first.free()
+	board.reset_encounter()
+	start = Engine.get_process_frames()
+	await board.warm_wreck_hulks(cam, func() -> bool: return true)
+	var next: Node3D = board._warm_hulks[code]
+	_check(Engine.get_process_frames() == start and not next.visible and paint != null
+		and (next.get_child(0) as MeshInstance3D).get_active_material(0) == paint,
+		"repeat wreck_hulk_warm parks a fresh hulk with the same burnt paint without a frame fence")
+	board.A4P._man = old_manifest
+	board.free()
+
+
 func _model_reuse(b: Node) -> void:
 	var key := "stage_3055_fixture"
-	var path := "user://" + key + ".tscn"
+	var path := "user://" + key + ".scn"
 	var model := Node3D.new()
 	var part := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.material = StandardMaterial3D.new()
-	part.mesh = box
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	var material := StandardMaterial3D.new()
+	var image := Image.create(2048, 16, false, Image.FORMAT_RGBA8)
+	image.fill(Color.CORAL)
+	image.generate_mipmaps()
+	material.albedo_texture = ImageTexture.create_from_image(image)
+	mesh.surface_set_material(0, material)
+	part.mesh = mesh
 	model.add_child(part)
 	part.owner = model
 	var packed := PackedScene.new()
@@ -293,7 +363,21 @@ func _model_reuse(b: Node) -> void:
 		_check(false, "could not save the test ship's imported scene fixture")
 		return
 	var ships: Dictionary = SV.manifest().get_or_add("ships", {})
-	ships[key] = {"res": path}
+	ships[key] = {"res": path, "src": "fixture"}
+	await _wreck_reuse()
+	b._ls = {"frames": 0, "worst_stretch": 0}
+	_check(await b._load_title_kit(path, b._build_gen), "a private title scene finishes preparing")
+	var title_model: Node = b._preload[path].instantiate()
+	var title_mat := (title_model.get_child(0) as MeshInstance3D).get_active_material(0) as BaseMaterial3D
+	_check(title_mat.albedo_texture.get_width() == 1024 and title_mat.albedo_texture.get_height() == 8
+		and title_mat.albedo_texture.get_image().get_data() == image.get_data().slice(image.get_mipmap_offset(1)),
+		"the private title map keeps the exact lower mip chain")
+	var retired := weakref(title_mat.albedo_texture)
+	title_mat = null
+	title_model.free()
+	b._drop_preload()
+	await process_frame
+	_check(retired.get_ref() == null, "title textures leave with the showcase before the next fleet loads")
 	var unit := {"id": "old", "code": key, "fac": "voidsworn", "cls": "Frigate", "facing": 0}
 	b._preload[path] = ResourceLoader.load(path)
 	var paint: Dictionary = b._stage_model_paint(path)
@@ -303,6 +387,7 @@ func _model_reuse(b: Node) -> void:
 	var old_mesh: MeshInstance3D = first.meshes[0]
 	var old_paint := old_mesh.get_active_material(0)
 	var old_geometry := old_mesh.mesh
+	_check(old_geometry.surface_get_material(0).albedo_texture.get_width() == 2048, "the battle still loads its full map")
 	var old_id := old_mesh.get_instance_id()
 	old_mesh.set_surface_override_material(0, StandardMaterial3D.new())   # live damage replaces a node binding
 	first.free()
@@ -426,6 +511,14 @@ func _shared_board_maps(svc, image: Image) -> void:
 
 
 func _world_bake_vram_bounds() -> void:
+	if not OS.has_environment("VS_WORLD_PREVIEW"):
+		var world := preload("res://world/world.gd").new()
+		_check(world._planet_size() == WorldBake.PLANET_SIZE and world._planet_size(true) == WorldBake.MOON_SIZE,
+			"combat keeps full planet and moon bakes")
+		world.title_backdrop = true
+		_check(world._planet_size() * 2 == WorldBake.PLANET_SIZE and world._planet_size(true) * 2 == WorldBake.MOON_SIZE,
+			"the title allocates a quarter of the surface pixels per distant body")
+		world.free()
 	WorldBake._textures.clear()
 	WorldBake._cache.clear()
 	var eph := Image.create(4, 4, false, Image.FORMAT_RGBA8)
