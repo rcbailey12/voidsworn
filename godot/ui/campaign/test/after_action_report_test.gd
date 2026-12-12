@@ -194,6 +194,13 @@ func _victory() -> void:
 	var run_before: Dictionary = c.RUN.duplicate(true)
 	var table := ui.modal_box.find_child("SpotlightReport", true, false)
 	check(table != null and c.modal_d["kind"] == "victory", "settled victory draws the report before salvage")
+	var details := ui.modal_box.find_child("BattleReportDetails", true, false) as VBoxContainer
+	check(details != null and not details.visible and ui.modal_box.find_child("SalvageSummary", true, false) != null, "MVP and losses precede collapsed full report")
+	if details == null: return
+	var disclosure := details.get_parent().get_child(details.get_index() - 1) as Button
+	disclosure.pressed.emit()
+	await _frames()
+	check(details.is_visible_in_tree(), "full report expands in place")
 	if table == null: return
 	var row: Dictionary = sm["ship_rollups"][hero["id"]]
 	check(row["captain_xp"] > 0 and not row.has("promoted") and not row.has("flagship") and not row.has("hull_max"), "settled XP on 2078's rollup, which the report does not extend")
@@ -235,6 +242,10 @@ func _victory() -> void:
 		UiScale.set_player(1.3)
 		root.size = Vector2i(800, 900)
 		await _frames()
+		var narrow := ui.modal_box.find_child("BattleReportDetails", true, false) as VBoxContainer
+		if narrow != null:
+			narrow.get_parent().get_child(narrow.get_index() - 1).pressed.emit()
+			await _frames()
 		var compact := ui.modal_box.find_child("SpotlightReport", true, false) as Control
 		check(compact != null and root.get_visible_rect().encloses(Rect2(Vector2(compact.global_position.x, 0), Vector2(compact.size.x, 1))), "large text report fits a narrow window")
 		UiScale.set_player(1.0)
@@ -257,6 +268,24 @@ func _victory() -> void:
 	check(timeline != null, "loss link on run timeline")
 	if timeline == null: return
 	var end_save := c.save_text()
+	var cross := ui.debrief.find_child("LossCross", true, false) as Button
+	check(cross != null, "the recorded loss has a direct timeline cross")
+	if cross != null:
+		cross.grab_focus()
+		await _frames()
+		check(cross.has_focus(), "cross takes keyboard focus")
+		_key(KEY_ENTER)
+		await _frames()
+		_verify_killmail(ui.debrief.get_node_or_null("Killmail"), record)
+		_key(KEY_ESCAPE)
+		await _frames()
+		if not is_instance_valid(cross): return
+		_click(cross.get_global_rect().get_center())
+		await _frames()
+		_verify_killmail(ui.debrief.get_node_or_null("Killmail"), record)
+		_key(KEY_ESCAPE)
+		await _frames()
+		check(c.save_text() == end_save, "cross shortcuts do not write the run")
 	timeline.pressed.emit()
 	await _frames()
 	_verify_killmail(ui.debrief.get_node_or_null("Killmail"), record)

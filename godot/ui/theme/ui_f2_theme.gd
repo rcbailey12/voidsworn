@@ -17,6 +17,7 @@ const VAR_TROUGH := &"UiF2Trough"
 const VAR_BTN_PRIMARY := &"UiF2BtnPrimary"
 const VAR_BTN_SECONDARY := &"UiF2BtnSecondary"
 const VAR_BTN_CTA := &"UiF2BtnCta"
+const CTA_SIZE := 22
 const VAR_TAB_ACTIVE := &"UiF2TabActive"
 const VAR_TAB_INACTIVE := &"UiF2TabInactive"
 const VAR_TOOLTIP := &"UiF2Tooltip"
@@ -460,7 +461,7 @@ static func build_theme(k := 1.0) -> Theme:
 	# Semantic button and tab variations (all 5 states: normal, hover, pressed, focus, disabled)
 	_apply_button_variation(th, VAR_BTN_PRIMARY, "primary", k, med_f, 18.0, TEXT_BRIGHT, TEXT_BRIGHT, cache)
 	_apply_button_variation(th, VAR_BTN_SECONDARY, "secondary", k, med_f, 18.0, TEXT_PRIMARY, TEXT_BRIGHT, cache)
-	_apply_button_variation(th, VAR_BTN_CTA, "cta", k, act_f, 22.0, TEXT_BRIGHT, TEXT_BRIGHT, cache)
+	_apply_button_variation(th, VAR_BTN_CTA, "cta", k, act_f, CTA_SIZE, TEXT_BRIGHT, TEXT_BRIGHT, cache)
 	_apply_button_variation(th, VAR_TAB_ACTIVE, "tab_active", k, head_f, 20.0, TEXT_BRIGHT, TEXT_BRIGHT, cache)
 	_apply_button_variation(th, VAR_TAB_INACTIVE, "tab_inactive", k, head_f, 20.0, TEXT_SECONDARY, TEXT_BRIGHT, cache)
 
@@ -468,6 +469,13 @@ static func build_theme(k := 1.0) -> Theme:
 
 
 # Convenience helpers for screens wiring onto UI-F2 in run 2+.
+# Keep the signal colour local to the edge of the recessed well.
+static func recess(panel: PanelContainer, k: float, x: float, y: float, accent := Color.TRANSPARENT) -> void:
+	style_panel(panel, VAR_TROUGH, k, x, y)
+	if accent.a > 0:
+		panel.draw.connect(func():
+			panel.draw_rect(Rect2(0, 0, maxi(2, px(3, k)), panel.size.y), accent))
+
 static func style_panel(p: PanelContainer, variation: StringName = VAR_PANEL, k := 1.0, pad_x := -1.0, pad_y := -1.0) -> void:
 	p.theme_type_variation = variation
 	var sb: StyleBoxTexture = null
@@ -502,11 +510,17 @@ static func style_button(
 	var floor_size := maxf(size_px, float(UiScale.MIN_TEXT))
 	if role == "cta":
 		font = GS.action_font(k)
+		floor_size = CTA_SIZE
+	elif role == "destructive":
+		b.set_meta("destructive", true)
+		for state in ["normal", "hover", "pressed"]:
+			boxes[state].modulate_color = Color(1.0, 0.76, 0.70)
 	elif role == "tab_active" or role == "tab_inactive":
 		font = GS.sheet_name()
 	b.add_theme_font_override("font", font)
 	b.add_theme_font_size_override("font_size", px(floor_size, k))
 	var idle := TEXT_SECONDARY if role == "tab_inactive" else (TEXT_BRIGHT if role in ["primary", "cta", "tab_active"] else TEXT_PRIMARY)
+	if role == "destructive": idle = GS.HULL_LOW
 	b.add_theme_color_override("font_color", idle)
 	b.add_theme_color_override("font_focus_color", TEXT_BRIGHT)
 	b.add_theme_color_override("font_hover_color", TEXT_BRIGHT)
@@ -522,7 +536,7 @@ static func style_button(
 		else:
 			cue_role = "quiet"
 	load("res://ui/theme/orders_kit.gd").wire_sound(b, cue_role)
-
+	load("res://ui/theme/orders_kit.gd").wire_feedback(b, boxes["hover"])
 
 # WCAG 2.1 relative luminance and contrast ratio (RULEBOOK 9.4 >= 4.5:1 readability checks).
 static func _srgb_channel(c: float) -> float:

@@ -148,7 +148,7 @@ func run() -> void:
 	var card := texts(ui.modal_box)
 	check(card.contains("Battle pay +") and card.contains("Spoils: +"), "battle pay and the node's spoils are labelled apart")
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
-	check(texts(l).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
+	check(texts(l.footer).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
 	var credits: float = C.RUN["credits"]
 	key(KEY_4)
 	await frames()
@@ -162,12 +162,13 @@ func run() -> void:
 	await frames()
 	check(ledger().pick == "cred" and C.RUN["credits"] == credits, "C picks credits and still takes nothing")
 	var paid: float = C.W["wrecks"][0]["yield"]["cred"] if C.W.get("wrecks") is Array else 0.0
-	var conf: Button = ledger().find_child("ConfirmSalvage", true, false)
+	var conf: Button = ledger().footer.find_child("ConfirmSalvage", true, false)
 	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred", "Confirm salvage takes exactly the shown pick")
 	key(KEY_ENTER)
 	await frames()
 	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")
 	check(ledger() == null, "the ledger closes after the salvage is taken")
+	await pinned_check()
 	await missing_row_check()
 	await real_input_check()
 	await blocked_tow_check()
@@ -204,6 +205,24 @@ func push_key(code: Key) -> void:
 	var up := e.duplicate(); up.pressed = false
 	root.push_input(up)
 	await frames()
+
+func pinned_check() -> void:
+	var scale_api = preload("res://ui/ui_scale.gd")
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
+			scale_api.set_player(scale)
+			if not setup(): return
+			victory(4)
+			await frames()
+			var l := ledger()
+			var sc: ScrollContainer = ui._modal_scroll
+			var rect: Rect2 = l.confirm.get_global_rect()
+			check(root.get_visible_rect().encloses(rect) and rect.position.y >= sc.get_global_rect().end.y and not l.confirm.disabled, "salvage above fold %s at %s" % [size, scale])
+			sc.scroll_vertical = 100000
+			await frames()
+			check(l.confirm.get_global_rect() == rect, "confirmation stays fixed when scrolling")
+	scale_api.set_player(1.0)
 
 func missing_row_check() -> void:
 	if not setup(): failures += 1; return

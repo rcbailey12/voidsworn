@@ -21,6 +21,7 @@ var pick := ""
 var rows: Array = []
 var detail: VBoxContainer
 var confirm: Button
+var footer := HBoxContainer.new()
 
 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
@@ -28,6 +29,8 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	name = "WreckLedger"
 	add_theme_constant_override("separation", ui.px(6))
 	var head := ui.hbox(8) as HBoxContainer
+	footer.set_meta("modal_actions", true)
+	footer.add_theme_constant_override("separation", ui.px(12))
 	head.add_child(ui.lbl("SALVAGE ONE WRECK", 24, ui.BONE, ui.font_goth, false))
 	head.add_child(ui.spacer())
 	head.add_child(ui.lbl("%d wreck%s" % [wrecks.size(), "" if wrecks.size() == 1 else "s"], 17, ui.BONE2, null, false))
@@ -59,6 +62,7 @@ func options(i: int) -> Array:
 
 func availability(i: int) -> String:
 	var kinds: Array = options(i)
+	if kinds.is_empty(): return "Unavailable"
 	var words := []
 	if "mod" in kinds: words.append("Refit")
 	if "cred" in kinds: words.append(C.hullWord())
@@ -206,25 +210,26 @@ func _draw_detail() -> void:
 	if pick == "mod" and C.jt(y.get("mod")):
 		# Fit buttons belong only to this preview. Never append them to the modal shortcuts.
 		ui._refit_fit_choices(detail, y["mod"], "fitWreckRefit", str(selected) + ":", acts.duplicate())
-	var foot := ui.hbox(12) as HBoxContainer
+	for child in footer.get_children():
+		footer.remove_child(child)
+		child.queue_free()
 	var said := ui.lbl(summary(), 17, ui.BONE, null) as Label
 	said.name = "WreckSummary"
 	said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foot.add_child(said)
+	footer.add_child(said)
 	confirm = Button.new()
 	confirm.name = "ConfirmSalvage"
 	confirm.text = "Confirm salvage"
 	confirm.disabled = pick == ""
-	UiF2.style_button(confirm, "primary", ui.k, 18.0, ui.cue_role("takeSalvage", "primary"))
+	UiF2.style_button(confirm, "cta", ui.k, UiF2.CTA_SIZE, ui.cue_role("takeSalvage", "primary"))
 	var enter := ui.keycap("Enter") as Label
 	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(44))
 	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
 	confirm.pressed.connect(confirm_pick)
-	foot.add_child(confirm)
+	footer.add_child(confirm)
 	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	foot.add_child(enter)
-	detail.add_child(foot)
+	footer.add_child(enter)
 	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
 	if not confirm.disabled: _focus_confirm.call_deferred()
 

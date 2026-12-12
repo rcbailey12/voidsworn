@@ -324,7 +324,7 @@ func _build_compact() -> void:
 	for row in _figures():
 		_compact_words(body, row[0] + "  " + row[1], "receipt", GS.TEXT2)
 	timeline = _run_events()
-	loss_records = R.get("timeline", []).filter(func(event): return event is Dictionary and event.get("kind") == "lost_ship")
+	loss_records = _saved_losses()
 	var recap = ui.flow(10)
 	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet", "fleet"], ["Core sync", "cores"], ["Nemesis lesson", "nemesis"]]:
 		recap.add_child(Kit.link(entry[0], k, open_detail.bind(entry[1])))
@@ -334,7 +334,7 @@ func _build_compact() -> void:
 	var footer = ui.flow(12)
 	page.add_child(footer)
 	var next := "Confirm priority" if not ui._end_confirmed else ("Play as " + str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else "Pick the next faction")
-	primary = Kit.button(next, k, "primary", advance)
+	primary = Kit.button(next, k, "cta", advance)
 	primary.name = "ConfirmHeir"
 	primary.set_meta("end_primary", true)
 	footer.add_child(primary)
@@ -349,6 +349,7 @@ func _run_events(kind := "battle_end") -> Array:
 	# Stop at this run's end and start, never include events from a previous run.
 	var events := []; var found_end := false
 	for i in range(C.tel_log.size() - 1, -1, -1):
+		if not C.tel_log[i] is Dictionary: continue
 		var event: Dictionary = C.tel_log[i]
 		if event.get("ev") == "run_end":
 			if found_end: break
@@ -357,12 +358,71 @@ func _run_events(kind := "battle_end") -> Array:
 		if event.get("ev") == kind: events.push_front(event)
 	return events
 
+func _saved_losses() -> Array:
+	var history = R.get("timeline")
+	if not history is Array: return []
+	return history.filter(func(record):
+		if not record is Dictionary or record.get("kind") != "lost_ship": return false
+		if not record.get("captain") is Dictionary or not record.get("assists") is Array: return false
+		if not record.captain.has_all(["portrait_id", "full_name", "callsign"]): return false
+		for key in ["battle", "round", "final_damage"]:
+			if typeof(record.get(key)) not in [TYPE_INT, TYPE_FLOAT]: return false
+		if record.has("sector") and typeof(record.sector) not in [TYPE_INT, TYPE_FLOAT]: return false
+		if not record.has_all(["ship_name", "ship_class", "killer_ship_name", "killer_ship_class", "weapon_name", "hazard_name", "round", "battle", "final_damage"]): return false
+		return record.assists.all(func(a): return a is Dictionary and a.has_all(["ship_name", "ship_class"]) and typeof(a.get("damage_share")) in [TYPE_INT, TYPE_FLOAT]))
+
+# Combat records use settled battles + 1. Retreats do not advance that counter.
+# For repeated attempts, only link a complete, ordered set of losses.
+func _loss_groups() -> Array:
+	var groups := []
+	var battle := 1
+	var first := 0
+	for i in timeline.size():
+		groups.append([])
+		var event: Dictionary = timeline[i]
+		if event.get("result") == "retreat" and i + 1 < timeline.size(): continue
+		var records := loss_records.filter(func(r): return int(r.battle) == battle)
+		var offset := 0
+		for j in range(first, i + 1):
+			var count := maxi(0, int(timeline[j].get("lost", 0)))
+			groups[j] = records.slice(offset, offset + count)
+			offset += count
+		if offset != records.size():
+			for j in range(first, i + 1): groups[j] = []
+		first = i + 1
+		battle += 1
+	return groups
+
+func _loss_link(chart: Control, x: float, records: Array) -> void:
+	if records.is_empty(): return
+	var link := Button.new()
+	link.name = "LossCross"
+	GS.plain_button(link, k, 17, GS.medium())
+	link.add_theme_stylebox_override("focus", GS.ledger_focus(k))
+	link.anchor_left = x
+	link.anchor_right = x
+	link.offset_left = -px(11)
+	link.offset_right = px(11)
+	link.offset_top = px(19)
+	link.offset_bottom = px(41)
+	link.tooltip_text = "View killmail: " + str(records[0].captain.full_name) if records.size() == 1 else "Choose a captain from this battle"
+	link.gui_input.connect(func(event: InputEvent):
+		if event is InputEventKey and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+			link.accept_event()
+			if event.pressed and not event.echo: link.pressed.emit())
+	link.pressed.connect(func():
+		if records.size() == 1: _open_killmail(records[0])
+		else: open_detail("losses", records))
+	Kit.wire_sound(link, "link")
+	chart.add_child(link)
+
 func _build_timeline(parent: VBoxContainer) -> void:
 	var block := _vbox(3.0)
 	parent.add_child(block)
 	_words_in(block, "RUN TIMELINE", 17, GS.TEXT3)
 	timeline = _run_events()
-	loss_records = R.get("timeline", []).filter(func(event): return event is Dictionary and event.get("kind") == "lost_ship")
+	loss_records = _saved_losses()
+	var groups := _loss_groups()
 	var sectors_row := _hbox(8.0)
 	block.add_child(sectors_row)
 	for sector in range(1, 4):
@@ -380,8 +440,14 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	chart.tooltip_text = "\n".join(PackedStringArray(tips))
 	var nodes := []
 	for sector in range(1, 4):
-		var events := timeline.filter(func(e): return int(e.get("sector", 1)) == sector)
-		for i in events.size(): nodes.append({"x": ((sector - 1) + float(i + 1) / (events.size() + 1)) / 3.0, "event": events[i]})
+		var indices := range(timeline.size()).filter(func(i): return int(timeline[i].get("sector", 1)) == sector)
+		for i in indices.size():
+			var index: int = indices[i]
+			var x := ((sector - 1) + float(i + 1) / (indices.size() + 1)) / 3.0
+			nodes.append({"x": x, "event": timeline[index]})
+			var records: Array = groups[index]
+			if records.all(func(r): return int(r.get("sector", sector)) == sector):
+				_loss_link(chart, x, records)
 	chart.set_meta("events", nodes)
 	chart.draw.connect(func():
 		chart.draw_line(Vector2(0, 9 * k), Vector2(chart.size.x, 9 * k), GS.SHEET_HAIR, maxf(1, k))
@@ -544,7 +610,8 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	portrait.texture = Portraits.face(id, int(line["level"]), int(line.get("capLevel", 0)))
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	portrait.custom_minimum_size = Vector2(px(84), px(84))
+	portrait.name = "DebriefAdmiral"
+	portrait.custom_minimum_size = Vector2.ONE * px(104)
 	portrait.size_flags_vertical = SIZE_SHRINK_BEGIN
 	row.add_child(portrait)
 	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
@@ -645,6 +712,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 	var boxes := UiF2.button_boxes("cta", k)
 	for state in UiF2.BUTTON_STATES: primary.add_theme_stylebox_override(state, boxes[state])
 	GS.button_pointer(primary)
+	Kit.wire_feedback(primary, boxes["hover"])
 	primary.size_flags_horizontal = SIZE_EXPAND_FILL
 	primary.custom_minimum_size.y = px(56)
 	parent.add_child(primary)
@@ -657,7 +725,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 	btn_pad.add_theme_constant_override("margin_bottom", px(8))
 	primary.add_child(btn_pad)
 	var label := "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
-	var action_words := _words_in(btn_pad, label, 20, GS.TEXT, GS.sheet_medium())
+	var action_words := _words_in(btn_pad, label, UiF2.CTA_SIZE, GS.TEXT, GS.sheet_medium())
 	action_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	action_words.size_flags_vertical = SIZE_EXPAND_FILL
 	GS.bind_sheet_label(primary, action_words, GS.TEXT)
@@ -667,7 +735,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 		var para := TextParagraph.new()
 		para.width = avail_w
 		para.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-		para.add_string(label, GS.sheet_medium(), _font_px(20))
+		para.add_string(label, GS.sheet_medium(), _font_px(UiF2.CTA_SIZE))
 		var target_h := maxf(float(px(56)), ceilf(para.get_size().y) + float(px(18)))
 		if absf(primary.custom_minimum_size.y - target_h) > 1.0:
 			primary.custom_minimum_size.y = target_h
@@ -776,7 +844,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	for exit in [pick, title]:
 		exit.disabled = not ui._end_confirmed; exit.tooltip_text = "Confirm priority training first." if exit.disabled else ""; exits.append(exit)
 
-func open_detail(which: String) -> void:
+func open_detail(which: String, battle_losses: Array = []) -> void:
 	if is_instance_valid(overlay): overlay.queue_free()
 	section = which
 	if which == "spend": ui._campaign_action("progTab", "legacy"); return
@@ -812,11 +880,13 @@ func open_detail(which: String) -> void:
 	var body = ui.vbox(8) if which == "losses" else ui._end_detail_body(d, which)
 	body.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(body)
 	if which == "losses":
-		for event in timeline:
+		for event in timeline if battle_losses.is_empty() else []:
 			Kit.append_text(body, ("Sector %s · %s · %s · %s bio-ships lost" if R.get("fac") == "chorus" else "Sector %s · %s · %s · %s ships lost") % [C.roman(event.get("sector", 1)), event.get("kind", "battle"), event.get("result", ""), C.numstr(event.get("lost", 0))], "Run debrief", "event", k)
-		for record in loss_records:
-			var label := "Battle %d  |  %s" % [int(record["battle"]), record["ship_name"]]
-			body.add_child(Kit.button(label, k, "quiet", _open_killmail.bind(record), 17))
+		for record in loss_records if battle_losses.is_empty() else battle_losses:
+			var label := "Battle %d  |  %s  |  %s" % [int(record["battle"]), record["ship_name"], record.captain.full_name]
+			var entry := Kit.button(label, k, "quiet", _open_killmail.bind(record), 17)
+			entry.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			body.add_child(entry)
 	if which == "fleet" and R["fleet"].is_empty(): body.add_child(ui.lbl(_empty_fleet(), 18, GS.TEXT2))
 	# issue 1559 item 16: modal for the keyboard (Tab cannot reach the heir cards or Confirm behind the shade)
 	load("res://ui/theme/modal_focus.gd").attach(overlay, close)

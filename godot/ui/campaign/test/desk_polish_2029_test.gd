@@ -48,12 +48,80 @@ func _press_node(scope: Node, action: String, arg := "") -> Control:
 		if node.get_meta("press_act", "") == action and node.get_meta("press_arg", "") == arg: return node
 	return null
 
+class Preferences extends Node:
+	var settings := {"reduce_motion": true}
+
+func _desk_sizes() -> void:
+	var prefs := Preferences.new()
+	prefs.name = "Main"
+	root.add_child(prefs)
+	root.content_scale_size = Vector2i.ZERO
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
+			CampaignUI.UiScale.set_player(scale)
+			ui._rescale()
+			ui.desk_opts_open = true
+			ui.render()
+			await frames(8)
+			var tag := "%s at %s" % [size, scale]
+			var portrait: TextureRect = ui.page_box.find_child("SelectedAdmiral", true, false)
+			check(ui._desk_cards.size() == 4 and portrait != null and portrait.size.x > ui._desk_cards[0].find_children("*", "TextureRect", true, false)[0].size.x, tag + " four portraits and larger dossier")
+			var dr: Control = ui.page_box.find_child("RunOptionsDrawer", true, false)
+			var toggle: CheckBox = dr.find_child("MapTrialToggle", true, false)
+			var copy: Label = dr.find_child("TrialExplanation", true, false)
+			var sc: ScrollContainer = ui._page_scroll
+			var edge := sc.get_global_rect().end.x - (sc.get_v_scroll_bar().size.x if sc.get_v_scroll_bar().visible else 0.0)
+			check(toggle.size.x >= toggle.get_minimum_size().x and toggle.get_global_rect().end.x <= edge and copy.get_global_rect().end.x <= edge + 1 and copy.get_visible_line_count() == copy.get_line_count() and copy.global_position.y >= toggle.get_global_rect().end.y, tag + " trial text fits below switch")
+			var done: Button = dr.find_children("*", "Button", true, false).filter(func(b): return b.text == "Done")[0]
+			check(root.get_visible_rect().encloses(done.get_global_rect()) and done.global_position.y >= sc.get_global_rect().end.y, tag + " Done fixed below scroll")
+			for down in [true, false]:
+				var event := InputEventMouseButton.new()
+				event.position = done.get_global_rect().get_center()
+				event.button_index = MOUSE_BUTTON_LEFT
+				event.pressed = down
+				root.push_input(event, true)
+			await frames()
+			check(not ui.desk_opts_open, tag + " mouse closes drawer")
+	CampaignUI.UiScale.set_player(1.0)
+	await frames()
+	var order := Kit.button("Order", 1.0)
+	var choice := CampaignUI.ChoiceScript.new()
+	var boxes := Kit.button_boxes(1.0)
+	choice.setup(boxes.normal, boxes.hover, boxes.pressed, false)
+	for control: Control in [order, choice]:
+		root.add_child(control)
+		prefs.settings.reduce_motion = true
+		control.mouse_entered.emit()
+		check(not control.has_meta("hover_tween"), "Reduce Motion snaps the hover")
+		prefs.settings.reduce_motion = false
+		control.mouse_entered.emit()
+		check(control.has_meta("hover_tween"), "normal hover interpolates")
+		if control == choice:
+			var press := InputEventMouseButton.new()
+			press.button_index = MOUSE_BUTTON_LEFT
+			press.pressed = true
+			choice.size = Vector2(100, 40)
+			choice._gui_input(press)
+			check(choice.get_theme_stylebox("panel") == boxes.pressed, "press immediately insets the choice")
+		root.remove_child(control)
+		check(not control.has_meta("hover_tween"), "exit tears down the hover")
+		control.free()
+	prefs.queue_free()
+	await frames()
+	C.show_modal("abandon", {}, [["abandonRun", "", 1], ["closeModal", "", 1]])
+	await frames()
+	check(root.gui_get_focus_owner() == _press_node(ui.modal_box, "closeModal") and _press_node(ui.modal_box, "abandonRun").has_meta("destructive"), "Abandon starts on Keep it")
+	C.act("closeModal")
+	await frames()
+
 func run() -> void:
 	root.size = Vector2i(1920, 1080)
 	_bind()
 	await frames()
 	C.act("newRunScreen"); await frames()
 	check(str(C.page["kind"]) == "admiral", "the setup desk opens")
+	await _desk_sizes()
 	# 2 and 3: the Run options drawer
 	ui.desk_opts_open = true; ui.render(); await frames(8)
 	var dr = ui.page_box.find_child("RunOptionsDrawer", true, false)
@@ -132,12 +200,15 @@ func run() -> void:
 	var mk = _press_node(ui.page_box, "upgradeMk", uid)
 	check(dec != null and rep != null and mk != null, "the ship card has Decommission, Repair and Mk buttons")
 	if dec != null and rep != null and mk != null:
+		check(dec.has_meta("destructive"), "Shipyard sell button has destructive style")
 		check(dec.get_parent() != rep.get_parent() and dec.get_parent() != mk.get_parent(), "Decommission is not in the row with Repair and Mk")
 		check(dec.get_parent().name == "ApartRow", "it sits on its own row")
 		check(dec.get_global_rect().position.y > maxf(rep.get_global_rect().end.y, mk.get_global_rect().end.y) + 8.0, "and below them with a gap (%d px)" % int(dec.get_global_rect().position.y - rep.get_global_rect().end.y))
 	var fleet_before: int = C.RUN["fleet"].size(); var cr_before: float = float(C.RUN["credits"])
 	C.act("sellShip", uid); await frames(6)
 	check(C.modal_d != null and C.modal_d["kind"] == "sell", "pressing Decommission opens a confirm, it does not sell")
+	check(_press_node(ui.modal_box, "sellConfirm", uid).has_meta("destructive"), "sell confirmation has destructive style")
+	check(root.gui_get_focus_owner() == _press_node(ui.modal_box, "closeModal"), "Decommission starts on Keep it (%s)" % root.gui_get_focus_owner())
 	check(C.RUN["fleet"].size() == fleet_before and is_equal_approx(float(C.RUN["credits"]), cr_before), "nothing is sold yet")
 	var modal: String = _texts(ui.modal_box)
 	var value: String = C.numstr(C.sellValue(ship))

@@ -232,6 +232,50 @@ func run() -> void:
 		var primary_words: Array = page().primary.find_children("*", "Label", true, false)
 		check(primary_words.size() == 1 and primary_words[0].text == "DONE" and page().primary.get_global_rect().encloses(primary_words[0].get_global_rect()),
 			"Done fits without a repeat key hint at scale " + str(scale))
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
+			UI.UiScale.set_player(scale)
+			ui._rescale()
+			fixture("voidsworn", 3)
+			await frames()
+			var p = page()
+			var usable: float = p.manifest_w + p.middle_w + p.sheet_w
+			check(is_equal_approx(p.manifest_w / usable, 0.32) and is_equal_approx(p.middle_w / usable, 0.42) and is_equal_approx(p.sheet_w / usable, 0.26), "32/42/26 at %s x %s" % [size, scale])
+			check(not text(p.workspace).contains("WRATH OF VESPER") and text(p.detail).contains("WRATH OF VESPER"), "one selected ship heading")
+			var rows: Array = p.detail.find_children("*", "HBoxContainer", true, false).filter(func(row): return row.has_meta("weapon_row"))
+			check(rows.size() == C.derive(C.flagshipOf()).weapons.size() + 1, "one row per derived weapon and header")
+			for row: HBoxContainer in rows:
+				check(row.get_child_count() == 4 and row.get_global_rect().end.x <= p.detail.get_global_rect().end.x + 1, "weapon row fits")
+				for i in row.get_child_count():
+					check(row.get_child(i).global_position.x == rows[0].get_child(i).global_position.x, "weapon columns align")
+		# Longest faction action title ("Shake down the lanes") must not overflow price or cross the separator at 130%.
+		UI.UiScale.set_player(1.3)
+		ui._rescale()
+		fixture("corsair", 3)
+		await frames()
+		var cp = page()
+		var fa_titles: Array = cp.find_children("*", "Label", true, false).filter(func(l): return l.has_meta("fa_title"))
+		var fa_prices: Array = cp.find_children("*", "Label", true, false).filter(func(l): return l.has_meta("fa_price"))
+		var fa_rules: Array = cp.find_children("*", "ColorRect", true, false).filter(func(r): return r.has_meta("fa_rule"))
+		check(fa_titles.size() == 1 and fa_prices.size() == 1 and fa_rules.size() == 1, "corsair action header nodes exist at %s" % [size])
+		if fa_titles.size() == 1 and fa_prices.size() == 1 and fa_rules.size() == 1:
+			var t_lbl: Label = fa_titles[0]
+			var p_lbl: Label = fa_prices[0]
+			var r_rect: ColorRect = fa_rules[0]
+			var t_r := t_lbl.get_global_rect()
+			var p_r := p_lbl.get_global_rect()
+			var r_r := r_rect.get_global_rect()
+			check(t_r.end.x <= p_r.position.x + 1.0 and t_r.end.y <= r_r.position.y + 1.0
+				and p_r.end.y <= r_r.position.y + 1.0 and t_lbl.get_visible_line_count() >= t_lbl.get_line_count(),
+				"corsair Shake down the lanes heading stays clear of price and separator at %s 130%% (title=%s price=%s rule=%s)" % [size, t_r, p_r, r_r])
+		fixture("corsair", 0)
+		await frames()
+		var ep = page()
+		var e_rules: Array = ep.find_children("*", "ColorRect", true, false).filter(func(r): return r.has_meta("fa_rule"))
+		var e_lbls: Array = ep.find_children("*", "Label", true, false).filter(func(l): return l.has_meta("fa_empty"))
+		check(e_rules.size() == 1 and e_lbls.size() == 1 and e_lbls[0].get_global_rect().position.y >= e_rules[0].get_global_rect().end.y,
+			"empty corsair fleet label stays below the separator at %s 130%%" % [size])
 	UI.UiScale.player = 1.0; ui._rescale()
 	fixture("voidsworn", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
 	print("FL5: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))

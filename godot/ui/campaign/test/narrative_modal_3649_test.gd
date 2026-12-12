@@ -190,6 +190,12 @@ func _run() -> void:
 		dlg = ui.modal_box.find_child("CampaignDialog", true, false) as Control
 		var ev_chips := _find_meta(dlg, "tactical_chip")
 		check(ev_chips.size() >= 3, sz[0] + ": Ember Shard choices render semantic outcome chips (got %d)" % ev_chips.size())
+		for chip: PanelContainer in ev_chips:
+			check(chip.get_theme_stylebox("panel") is StyleBoxTexture, "outcome chip uses authored recess")
+			var flow := chip.get_parent()
+			for label in flow.get_parent().get_children():
+				if label.get_meta("text_role", "") == "consequence":
+					check(flow.get_index() < label.get_index(), "outcome precedes supporting prose")
 		var ev_txt := _all_text(dlg)
 		check(ev_txt.contains("VAULT SALVAGE") and ev_txt.contains("HUNTER CLOCK +1") and ev_txt.contains("+100 CREDITS"),
 			sz[0] + ": Ember Shard renders VAULT SALVAGE, HUNTER CLOCK +1, and +100 CREDITS chips")
@@ -727,6 +733,53 @@ func _run() -> void:
 					check(is_equal_approx(float(sh_max["mk"]), 3.0) and is_equal_approx(float(sh_other["mk"]), 1.0)
 						and is_equal_approx(float(sh_max["hp"]), float(c.derive(sh_max)["maxHp"])),
 						"%s %s: upgradeOne at Mk III execution keeps Mk III/I unchanged and fully heals damaged ship" % [u_fac, u_sz[0]])
+
+	# Exhausted free Nemesis intel (Rival Defector): shows explicit No new intel chip and truthful exhausted prose.
+	var defector_ev: Dictionary = {}
+	for ev in c.EVENTS:
+		if str(ev.get("id", "")) == "defector":
+			defector_ev = ev
+			break
+	check(not defector_ev.is_empty(), "defector event exists in EVENTS")
+	if not defector_ev.is_empty():
+		root.size = Vector2i(1920, 1080)
+		UiScale.set_player(1.0)
+		await settle()
+		c.META = c.defaultMeta()
+		c.rng.rnd_seed(3649)
+		c.newRun("vex", "voidsworn")
+		while c.nemReveal() != null:
+			pass
+		c.show_event(c._event_for_faction(defector_ev))
+		await settle()
+		_check_geometry(ui, "defector_intel_exhausted")
+		var def_txt := _all_text(ui.modal_box)
+		check(def_txt.contains("NO NEW INTEL") and def_txt.contains(c.INTEL_EXHAUSTED),
+			"exhausted Rival Defector shows NO NEW INTEL chip and exhausted detail text")
+		check(not def_txt.contains("HUNTER WEAKNESS"),
+			"exhausted Rival Defector does not promise a Hunter weakness chip")
+	# Mixed-effect exhausted Nemesis intel (Chorus Sabotage): removes false intel promise while keeping carapace damage warning.
+	var saboteur_ev: Dictionary = {}
+	for ev in c.EVENTS:
+		if str(ev.get("id", "")) == "saboteur":
+			saboteur_ev = ev
+			break
+	check(not saboteur_ev.is_empty(), "saboteur event exists in EVENTS")
+	if not saboteur_ev.is_empty():
+		c.META = c.defaultMeta()
+		c.META["admirals"]["matriarch"] = true
+		c.rng.rnd_seed(3649)
+		c.newRun("matriarch", "chorus")
+		while c.nemReveal() != null:
+			pass
+		c.show_event(c._event_for_faction(saboteur_ev))
+		await settle()
+		_check_geometry(ui, "saboteur_chorus_intel_exhausted")
+		var sab_txt := _all_text(ui.modal_box)
+		check(sab_txt.contains(c.INTEL_EXHAUSTED)
+			and sab_txt.contains("Remaining effect: 1 bio-ship loses up to 10%.")
+			and not sab_txt.contains("HUNTER WEAKNESS") and not sab_txt.contains("reveals a hunter flaw"),
+			"exhausted Chorus Sabotage removes false intel promise and keeps exact remaining damage outcome")
 
 	UiScale.set_player(1.0)
 	host.queue_free()

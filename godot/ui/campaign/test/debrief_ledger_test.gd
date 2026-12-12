@@ -394,6 +394,19 @@ func run() -> void:
 	ui = UI.new(); root.add_child(ui); ui.bind(C)
 	await frames()
 	await _progression_guidance()
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
+			UiScale.set_player(scale)
+			ui._rescale()
+			fixture("loss")
+			await frames()
+			var admiral := ui.debrief.find_child("DebriefAdmiral", true, false) as TextureRect
+			check(admiral != null and admiral.size.x > ui.px(84) and admiral.size.y > ui.px(84), "larger debrief portrait %s @ %s" % [size, scale])
+			check(ui.debrief.find_child("LossCross", true, false) == null, "loss without a saved killmail is not clickable")
+	UiScale.set_player(1.0)
+	root.size = Vector2i(1920, 1080)
+	await frames()
 	if shots != "":
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED); DisplayServer.window_set_size(Vector2i(1920, 1080)); await frames()
 	for state in ["win", "loss", "first_loss", "abandoned", "zero", "empty"]:
