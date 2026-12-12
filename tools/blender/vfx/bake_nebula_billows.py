@@ -3,7 +3,7 @@
 Runs strictly on Cycles CPU (never GPU/OPTIX) to avoid colliding with GPU capture slots:
   blender -b --factory-startup -t 8 -P tools/blender/vfx/bake_nebula_billows.py -- godot/world/gas
 
-Produces three seamless tileable 512x512 lossless RGBA8 PNGs:
+Produces three seamless tileable 1024x1024 lossless RGBA8 PNGs:
   - nebula_billow_a.png  ("Pillar Core": bold sculptural cauliflower lobes + deep dust pockets)
   - nebula_billow_b.png  ("Turbulent Crest": medium sheared billows + crisp backlit ridges)
   - nebula_billow_c.png  ("Canopy Filigree": fine wispy tendrils + lacy negative space)
@@ -28,7 +28,7 @@ import bpy
 import numpy as np
 
 
-SIZE = 512
+SIZE = 1024
 
 VARIANTS = {
     "a": {
@@ -80,7 +80,10 @@ def write_png_rgba8(path: pathlib.Path, rgba: np.ndarray) -> None:
     """Write a lossless 8-bit RGBA PNG directly with zero color-space conversion."""
     h, w, c = rgba.shape
     assert c == 4 and rgba.dtype == np.uint8
-    raw = b"".join(b"\x00" + rgba[y].tobytes() for y in range(h))
+    # PNG Sub filter keeps smooth gradients compact without changing any sample.
+    delta = rgba.copy()
+    delta[:, 1:] -= rgba[:, :-1]
+    raw = b"".join(b"\x01" + row.tobytes() for row in delta)
 
     def chunk(tag: bytes, data: bytes) -> bytes:
         body = tag + data
@@ -398,8 +401,8 @@ def pack_volumetric_billow(raw_rgb: np.ndarray, cfg: dict) -> np.ndarray:
     alpha = np.power(alpha, 0.92)
 
     # Multi-scale periodic directional gradients (Sobel + broad macro slope) -> baked 3D normal response
-    h_broad = gaussian_blur_periodic(h_norm, 4.5)
-    h_med = gaussian_blur_periodic(d_norm, 1.6)
+    h_broad = gaussian_blur_periodic(h_norm, 9.0)
+    h_med = gaussian_blur_periodic(d_norm, 4.5)
     relief = 0.62 * h_broad + 0.38 * h_med
 
     gx_fine = (np.roll(relief, -1, axis=1) - np.roll(relief, 1, axis=1)) * 0.5
@@ -407,7 +410,7 @@ def pack_volumetric_billow(raw_rgb: np.ndarray, cfg: dict) -> np.ndarray:
     gx_wide = (np.roll(h_broad, -4, axis=1) - np.roll(h_broad, 4, axis=1)) * 0.25
     gy_wide = (np.roll(h_broad, -4, axis=0) - np.roll(h_broad, 4, axis=0)) * 0.25
 
-    k = cfg["normal_strength"]
+    k = 2.0 * cfg["normal_strength"]
     nx = -(gx_fine * 14.0 + gx_wide * 9.0) * k
     ny = -(gy_fine * 14.0 + gy_wide * 9.0) * k
     nz = np.ones_like(nx, dtype=np.float32)
@@ -416,18 +419,23 @@ def pack_volumetric_billow(raw_rgb: np.ndarray, cfg: dict) -> np.ndarray:
     ny *= inv_len
 
     # B channel: interior dark-dust core optical thickness (high inside dense lower pockets, low on thin rim wisps)
-    blur_wide = gaussian_blur_periodic(alpha, 14.0)
-    interior = smoothstep(0.22, 0.86, blur_wide * 0.68 + m_norm * 0.32)
-    cavity = np.clip(blur_wide - d_norm * 0.45, 0.0, 1.0)
+    blur_wide = gaussian_blur_periodic(alpha, 28.0)
+    # Offset a slower band of absorbing dust beneath the small turbulent folds.
+    lane = gaussian_blur_periodic(np.roll(m_norm, (13, -19), axis=(0, 1)), 7.0)
+    interior = smoothstep(0.22, 0.78, blur_wide * 0.58 + lane * 0.42)
+    cavity = np.clip(blur_wide - h_med * 0.45, 0.0, 1.0)
     dust_core = np.clip(interior * (0.58 + cfg["core_bias"] * 0.52) + cavity * 0.32, 0.0, 1.0)
-    dust_core *= smoothstep(0.06, 0.45, alpha)
+    dust_core *= smoothstep(0.06, 0.45, h_med)
 
     r_out = np.clip(nx * 0.5 + 0.5, 0.0, 1.0)
     g_out = np.clip(ny * 0.5 + 0.5, 0.0, 1.0)
     b_out = np.clip(dust_core, 0.0, 1.0)
     a_out = np.clip(alpha, 0.0, 1.0)
 
+    # Reserve full precision for opacity. Broad slopes and depth are filtered
+    # before packing, so small variations survive interpolation and mipmapping.
     rgba = np.stack([r_out, g_out, b_out, a_out], axis=-1)
+    rgba[:, :, :3] = np.rint(rgba[:, :, :3] * 32.0) / 32.0
     return np.clip(np.rint(rgba * 255.0), 0, 255).astype(np.uint8)
 
 

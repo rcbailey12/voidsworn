@@ -25,7 +25,7 @@ func _check(ok: bool, msg: String) -> void:
 		printerr("FAIL: ", msg)
 
 
-func _build_fixture(quality: String, fac: String, with_fx: bool) -> Dictionary:
+func _build_fixture(quality: String, fac: String, with_fx: bool, with_storm := true) -> Dictionary:
 	var api := API.new()
 	_check(api.load_rules() == "", "rules load")
 	api.new_battle_scenario({"seed": 4103, "sector": 1, "admiral": "vex", "fleet": ["warden"], "fac": fac,
@@ -35,8 +35,9 @@ func _build_fixture(quality: String, fac: String, with_fx: bool) -> Dictionary:
 	# Separate nebula patch on the left (-6,0..-4,0) and ion storm patch on the right (4,0..6,0)
 	for q in range(-6, -3):
 		terrain["%d,0" % q] = "neb"
-	for q in range(4, 7):
-		terrain["%d,0" % q] = "storm"
+	if with_storm:
+		for q in range(4, 7):
+			terrain["%d,0" % q] = "storm"
 	var host := Node3D.new()
 	root.add_child(host)
 	var fx: Node3D = null
@@ -82,21 +83,27 @@ func _check_layers(living, quality: String) -> void:
 			var code := mat.shader.code
 			_check(not code.contains("%NOISE%") and not code.contains("%CARD_SUPPORT%") and not code.contains("%COMBAT_LIGHTS%"),
 				"%s/%s: all shader placeholders substituted" % [quality, node_name])
-			_check(code.contains("combat_scatter(") and code.contains("gas_layer_style(") and code.contains("gas_cloud3("),
-				"%s/%s: upgraded multi-layer smooth shader with combat scatter active" % [quality, node_name])
-			_check(code.contains("gas_rot0(") and code.contains("gas_oct_step("),
-				"%s/%s: rotated multi-octave noise active (no axis-aligned square tiles)" % [quality, node_name])
+			if is_storm:
+				_check(code.contains("combat_scatter_storm(world,") and code.contains("texture(flow_tex, cell_uv)")
+					and not code.contains("wvn3(") and not code.contains("gas_cloud3("),
+					"%s/Storm: combat scatter lights baked dust without procedural noise" % quality)
+			else:
+				_check(code.contains("combat_scatter(vW, field)") and code.contains("gas_layer_style(") and code.contains("gas_cloud3("),
+					"%s/Nebula: upgraded multi-layer smooth shader with combat scatter active" % quality)
+				_check(code.contains("gas_rot0(") and code.contains("gas_oct_step("),
+					"%s/Nebula: rotated multi-octave noise active (no axis-aligned square tiles)" % quality)
 			_check(code.contains("span * 0.44") and code.contains("near_cam = smoothstep("),
 				"%s/%s: smooth vertical bell rolloff and near-camera lens fade active" % [quality, node_name])
-			_check(code.contains("if (close_k > 0.01)"),
-				"%s/%s: 4th octave gated behind close_k for 1080p battle budget" % [quality, node_name])
 			if not is_storm:
+				_check(code.contains("if (close_k > 0.01)"),
+					"%s/Nebula: 4th octave gated behind close_k for 1080p battle budget" % quality)
 				_check(not code.contains("flashes["), "%s/Nebula: calm gas has no storm lightning array" % quality)
 			if quality == "max":
 				_check(patch.fog_mat != null, "%s/%s: Max patch has FogVolume material" % [quality, node_name])
 				if patch.fog_mat != null:
 					var fcode: String = (patch.fog_mat as ShaderMaterial).shader.code
-					_check(not fcode.contains("%COMBAT_LIGHTS%") and fcode.contains("combat_scatter("),
+					var scatter := "combat_scatter_storm" if is_storm else "combat_scatter"
+					_check(not fcode.contains("%COMBAT_LIGHTS%") and fcode.contains("EMISSION += %s(WORLD_POSITION, field)" % scatter),
 						"%s/%s: fog shader carries combat scatter" % [quality, node_name])
 					_check(fcode.contains("if (height > 0.001 && (foot0.g > 0.001 || foot0.r > 0.002))"),
 						"%s/%s: fog shader gates 3D noise fetches on footprint" % [quality, node_name])
@@ -265,6 +272,10 @@ func _run() -> void:
 		var f := _build_fixture(quality, "corsair", false)
 		_check_layers(f.living, quality)
 		f.host.free()
+	var calm := _build_fixture("max", "corsair", false, false)
+	_check(calm.living._corona_mmi == null and calm.living.storm_mats.is_empty(),
+		"nebula-only world builds no storm corona or flash materials")
+	calm.host.free()
 	_check_organic_mask()
 	_check_faction_neutral()
 	_check_combat_lights()

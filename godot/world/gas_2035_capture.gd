@@ -2,8 +2,47 @@ extends "res://world/nebula_capture.gd"
 # Issue 2035 (AAA item 9): before/after PC capture rows of a nebula hex and an ion storm hex
 # with real built ships inside at cameras 170 and 26, calm and during a weapon flash + explosion
 # passing through. Designed to run cleanly on both main (before) and neon/issue-2035 (after).
+# Issue 3129: isolate an active storm or a calm nebula at 26 and 170 with --map-case storm --storm-only
+# or --map-case nebula --nebula-only alongside --captures.
 
 const SHOT_CAMS := [170.0, 26.0]
+
+
+func _configure_battle(api) -> void:
+	super._configure_battle(api)
+	if args.has(map_case + "-only"):
+		# Keep the generated patch and real sky, excluding other terrain
+		# that can cross the close camera even after the board is hidden.
+		var kind := "neb" if map_case == "nebula" else "storm"
+		var terrain: Dictionary = api.R.B["terrain"]
+		for cell in terrain.keys():
+			if terrain[cell] != kind:
+				terrain.erase(cell)
+
+
+# Freeze one real cascade near the subject. The manual FX clock advances
+# during combat setup, so restage relative to the live bolt clock per shot.
+static func _stage_weather(living, storm: bool, center: Vector3, focus: Vector3) -> void:
+	var now: float = living._bolt_now()
+	for burst in living._storm_bursts:
+		burst.next = INF
+	for i in living.bolts.size():
+		living.bolts[i].start = now - 0.08 if storm and i == 0 else -1e9
+	for fp in living._filament_patches:
+		fp.next = INF
+		for slot in fp.slots:
+			slot.start = -1e9
+		if not storm or not (fp.center as Vector3).is_equal_approx(center):
+			continue
+		# Sort a shallow copy so slot indices still address the original arcs.
+		var nearest: Array = fp.slots.duplicate()
+		nearest.sort_custom(func(a, z): return a.pos.distance_squared_to(focus) < z.pos.distance_squared_to(focus))
+		for i in mini(3, nearest.size()):
+			var slot: Dictionary = nearest[i]
+			slot.dur = 0.72
+			slot.start = now - (0.31 - 0.09 * i)
+			slot.soft = false
+	living._process(0.0)
 
 
 func _capture_routes() -> void:
@@ -19,11 +58,7 @@ func _capture_routes() -> void:
 	b.world.set_process(false)
 	living.set_process(false)
 	living.clock = 1.4
-	for i in living.bolts.size():
-		living.bolts[i]["next"] = 1000.0
-		living.bolts[i]["start"] = 1.32 if (map_case == "storm" and i == 0) else -10.0
-	living._process(0.0)
-
+	var isolated := args.has(map_case + "-only")
 	var patches: Array = living._patches(b.world._terr_pts[kind])
 	patches.sort_custom(func(a, z): return a.size() > z.size())
 	var patch: Array = patches[0]
@@ -32,6 +67,25 @@ func _capture_routes() -> void:
 		center += p
 	center /= float(patch.size())
 	_capture_center = center
+	if isolated:
+		# A crescent-shaped patch can have empty space at its centroid. Aim at
+		# an occupied hex in the main cloud deck, keeping the real battle sky.
+		var focus: Vector3 = patch[0]
+		for point: Vector3 in patch:
+			if point.distance_squared_to(center) < focus.distance_squared_to(center):
+				focus = point
+		b.board.visible = false
+		b.gfx.visible = false
+		for view in _views():
+			view.visible = false
+		_clear_combat_fx()
+		focus += Vector3.UP * 5.0
+		_stage_weather(living, map_case == "storm", center, focus)
+		for radius in SHOT_CAMS:
+			await _snap_at(focus, radius, "%s_only_c%d.png" % [map_case, int(radius)])
+		b.queue_free()
+		b = null
+		return
 	# Pick two real ships inside the patch (a Cruiser at center, a Frigate one hex off-center).
 	var cruiser = null
 	var escort = null
@@ -58,16 +112,16 @@ func _capture_routes() -> void:
 
 	var shots: Array = []
 	for radius in SHOT_CAMS:
-		# 1. Calm state (on storm, one ambient lightning bolt stays visible to verify PR 1986 lightning is untouched).
+		# 1. Calm means no combat. Keep the storm at the same discharge phase in both frames.
 		_clear_combat_fx()
-		living._process(0.0)
+		_stage_weather(living, map_case == "storm", center, center)
 		var calm_name := "gas2035_%s_c%d_calm.png" % [map_case, int(radius)]
 		await _snap_at(center, radius, calm_name)
 		shots.append(calm_name)
 
 		# 2. Weapon flash + explosion passing through the cloud beside the ships.
 		_trigger_combat_fx(center, escort_pos, map_case == "storm")
-		living._process(0.0)
+		_stage_weather(living, map_case == "storm", center, center)
 		var flash_name := "gas2035_%s_c%d_flash.png" % [map_case, int(radius)]
 		await _snap_at(center, radius, flash_name)
 		shots.append(flash_name)
