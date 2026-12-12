@@ -21,6 +21,7 @@ KIT = BL / "kits/hegemony_station"
 FACTIONS = ("voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus")
 VERSION = "Blender 4.5.14"
 DRIVE = Path("/content/drive/MyDrive")
+SCRATCH = Path("/content")
 CRUISER = "C15s_23"
 ERRORS = (ValueError, OSError, TypeError, KeyError, IndexError, AttributeError, struct.error)
 
@@ -301,12 +302,14 @@ def contact_sheet(job, name, code):
     cell = read(RC / "ships" / (name + ".json"))["cell"]
     sheet = Image.new("RGB", (1440, 720), "#10131a")
     draw = ImageDraw.Draw(sheet)
+    row_height = (sheet.height - 98) // 2  # Three-line picture_provenance strip
+    image_height = row_height - 28
     for i, view in enumerate(("hero", "hero_s", "battle", "top", "below", "side_s")):
-        x, y = 480 * (i % 3), 330 * (i // 3)
+        x, y = 480 * (i % 3), row_height * (i // 3)
         with review.open(job / "r" / f"{cell}_{view}.png") as src:
-            tile = ImageOps.contain(src.convert("RGB"), (474, 296))
-            sheet.paste(tile, (x + (480 - tile.width) // 2, y + (296 - tile.height) // 2))
-        draw.text((x + 10, y + 302), f"{code}   {name}   {view}", fill="white")
+            tile = ImageOps.contain(src.convert("RGB"), (474, image_height))
+            sheet.paste(tile, (x + (480 - tile.width) // 2, y + (image_height - tile.height) // 2))
+        draw.text((x + 10, y + image_height + 6), f"{code}   {name}   {view}", fill="white")
     review.save(sheet, job / "contact.png")
 
 
@@ -315,13 +318,15 @@ def validate_station(folder):
     matched = report["outpost"]["identical_albedos"]
     require(report["pass"] is True and len(matched) == len(set(matched)) == 18
             and set(matched) == set(report["outpost"]["finish"]), "Expected 18 identical outpost albedos")
-    for code, manifest in (("station_T2", "production_manifest.json"),
-                           ("station_outpost", "outpost_manifest.json")):
+    for code, manifest, checks in (("station_T2", "production_manifest.json", report),
+                                   ("station_outpost", "outpost_manifest.json", report["outpost"])):
         data = read(folder / manifest)
         require(data["code"] == code and data["maps"]["resolution"] == 2048, f"Wrong bake for {code}")
-        glb_doc(folder / (code + ".glb"))
+        glb = folder / (code + ".glb")
+        glb_doc(glb)
+        require(checks.get("glb_sha256") == digest(glb), f"Missing or wrong glb_sha256 for {code}")
         if code == "station_outpost":
-            require(data["tiles"]["sha256"] == digest(folder / "station_T2.glb"), "Wrong T2 texture source")
+            require(data["tiles"]["sha256"] == report["glb_sha256"], "Wrong T2 texture source")
 
 
 def validate_ship(folder, name, code):
@@ -376,7 +381,7 @@ def build(name, code, inputs, job):
 def inventory(folder):
     result = {}
     for p in folder.iterdir():
-        if p.name == ".done.json" or p.name.endswith(".tmp"):
+        if p.name == ".done.json":
             continue
         require(safe_file(folder, p.name).is_file(), f"Unexpected directory {p}")
         result[p.name] = digest(p)
@@ -398,31 +403,70 @@ def check_record(folder, record, name, code, pin):
         validate_ship(folder, name, code)
 
 
+def receipt(folder):
+    marker = folder / ".done.json"
+    require(not marker.is_symlink(), f"Linked marker for {folder.name}")
+    return read(marker)
+
+
 def checkpoint(out, name, code, pin):
     folder = safe_file(out, name)
-    marker = folder / ".done.json"
-    require(not marker.is_symlink(), f"Linked marker for {name}")
-    record = read(marker)
+    record = receipt(folder)
     check_record(folder, record, name, code, pin)
     return record
+
+
+def publish(stage, folder):
+    if not folder.exists():
+        os.replace(stage, folder)
+        return
+    require(folder.is_dir(), f"Expected a target directory at {folder}")
+    if sys.platform == "linux":
+        # Atomically exchange nonempty directories where the mount supports it.
+        import ctypes
+        import errno
+        exchange = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if exchange:
+            at_fdcwd, rename_exchange = -100, 2
+            if exchange(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(folder), rename_exchange) == 0:
+                return  # The temporary directory now holds the old result.
+            error = ctypes.get_errno()
+            if error not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+                raise OSError(error, os.strerror(error), folder)
+    # Drive mounts without exchange and Windows need two same-directory renames.
+    # Keep the backup outside stage so even a failed rollback cannot erase it.
+    previous = stage.with_suffix(".previous.tmp")
+    folder.rename(previous)
+    try:
+        os.replace(stage, folder)
+    except BaseException:
+        previous.rename(folder)
+        raise
+    shutil.rmtree(previous)
 
 
 def save_result(out, name, code, pin, gpu, files, refs):
     folder = safe_file(out, name)
-    folder.mkdir(parents=True, exist_ok=True)
-    hashes = {}
-    for src in files:
-        dst = safe_file(folder, src.name)
-        hashes[src.name] = digest(src)
-        shutil.copyfile(src, dst)
-    record = dict(ship=name, code=code, git_sha=pin, blender=VERSION, gpu=gpu, inputs=refs, sha256=hashes)
-    check_record(folder, record, name, code, pin)
-    atomic_json(folder / ".done.json", record)
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out, prefix=f".{name}-", suffix=".tmp") as tmp:
+        stage = Path(tmp)
+        hashes = {}
+        for src in files:
+            dst = safe_file(stage, src.name)
+            hashes[src.name] = digest(src)
+            shutil.copyfile(src, dst)
+        record = dict(ship=name, code=code, git_sha=pin, blender=VERSION, gpu=gpu, inputs=refs, sha256=hashes)
+        check_record(stage, record, name, code, pin)
+        atomic_json(stage / ".done.json", record)
+        require(receipt(stage) == record, f"Could not verify staged receipt for {name}")
+        publish(stage, folder)
     return record
 
 
-def write_run(out, pin, targets, done):
+def write_run(out, pin, targets, done, blocked=None):
+    status = "complete" if not blocked and targets.keys() == done.keys() else "incomplete"
     atomic_json(out / "run_manifest.json", dict(schema=1, git_sha=pin, blender=VERSION, targets=targets,
+                                               status=status, blocked=blocked or {},
                                                gpu=sorted({r["gpu"] for r in done.values()}), completed=done))
 
 
@@ -432,7 +476,8 @@ def verify(out, pin=None, targets=None):
             "Invalid run manifest")
     require(pin is None or pin == run["git_sha"], "Wrong git pin")
     require(targets is None or targets == run["targets"], "Wrong target list")
-    require(run["targets"] and run["targets"].keys() == run["completed"].keys(), "Incomplete bake")
+    require(not run.get("blocked") and run.get("status", "complete") == "complete"
+            and run["targets"] and run["targets"].keys() == run["completed"].keys(), "Incomplete bake")
     require({p.name for p in out.iterdir() if not p.name.endswith(".tmp")} ==
             set(run["targets"]) | {"run_manifest.json"}, "Unexpected or missing run files")
     require(run["gpu"] == sorted({r["gpu"] for r in run["completed"].values()}), "Wrong GPU list")
@@ -445,40 +490,68 @@ def verify(out, pin=None, targets=None):
 
 def check_inputs(name, inputs):
     if name != "station":
-        return reference(inputs, name).name
+        ref = reference(inputs, name)
+        return ref.name, [ref]
     production = (KIT / "production.py").read_text(encoding="utf-8")
+    outpost = (KIT / "outpost_production.py").read_text(encoding="utf-8")
     checker = (KIT / "production_check.py").read_text(encoding="utf-8")
     require(re.search(r"^RES\s*=\s*2048\s*$", production, re.M), "Station needs RES = 2048")
-    require("--outpost" in checker and "identical_albedos" in checker,
+    require("--t2-glb" in outpost and "--outpost" in checker and "identical_albedos" in checker
+            and "glb_sha256" in checker,
             "Pin main after PR #3684 for the neutral station and 18-material checker")
-    glb_files(inputs / CRUISER, CRUISER)
-    return "fresh 2048px GPU coupons -> station_T2.glb -> station_outpost.glb"
+    cruiser = inputs / CRUISER
+    return ("fresh 2048px GPU coupons -> station_T2.glb -> station_outpost.glb",
+            [cruiser / f for f in glb_files(cruiser, CRUISER)])
 
 
 def plan(out, pin, targets, inputs):
-    manifest = out / "run_manifest.json"
+    manifest = safe_file(out, "run_manifest.json")
+    completed = {}
     if manifest.exists():
         old = read(manifest)
-        require(old["git_sha"] == pin and old["targets"] == targets and old["schema"] == 1,
+        require(old["git_sha"] == pin and old["targets"] == targets and old["schema"] == 1
+                and old["blender"] == VERSION,
                 "Use a new run folder for a different pin or selection")
+        completed = old["completed"]
+        require(completed.keys() <= targets.keys(), "Unknown completed target in run manifest")
+        require(old["gpu"] == sorted({r["gpu"] for r in completed.values()}), "Wrong GPU list")
+        require(not (completed.keys() & old.get("blocked", {}).keys())
+                and (old.get("status") != "complete" or completed.keys() == targets.keys()),
+                "Contradictory completion status in run manifest")
     elif out.exists():
         require(not any(out.iterdir()), "Choose an empty run folder or restore the missing run manifest")
-    done, blocked = {}, []
+    done, blocked = {}, {}
     print("Pin", pin, "Output", out)
     for name, code in targets.items():
-        detail = ""
-        if (out / name / ".done.json").exists():
+        folder = safe_file(out, name)
+        row, detail = None, ""
+        if (folder / ".done.json").exists():
             try:
-                done[name] = checkpoint(out, name, code, pin)
-                print("DONE", name, code, flush=True)
-                continue
+                row = receipt(folder)
+            except json.JSONDecodeError as exc:
+                detail = f" (invalid checkpoint: {exc})"
+            else:
+                # Only a missing manifest entry can be an interrupted commit.
+                require(name not in completed or completed[name] == row,
+                        f"Run and checkpoint disagree for {name}")
+        try:
+            status, paths = check_inputs(name, inputs)
+            if row is not None:
+                current = {p.name: digest(p) for p in paths}
+        except ERRORS as exc:
+            blocked[name] = str(exc)
+            print("TODO", name, code, "BLOCKED", exc, flush=True)
+            continue
+        if row is not None:
+            try:
+                require(row["inputs"] == current, f"Changed inputs for {name}")
+                check_record(folder, row, name, code, pin)
             except ERRORS as exc:
                 detail = f" (invalid checkpoint: {exc})"
-        try:
-            status = check_inputs(name, inputs)
-        except ERRORS as exc:
-            blocked.append(name)
-            status = f"BLOCKED {exc}"
+            else:
+                done[name] = row
+                print("DONE", name, code, flush=True)
+                continue
         print("TODO", name, code, status + detail, flush=True)
     print(f"{len(targets)} selected, {len(done)} complete, {len(targets)-len(done)} remaining, "
           f"{len(blocked)} blocked", flush=True)
@@ -542,21 +615,21 @@ def main():
     done, blocked = plan(out, pin, targets, inputs)
     if args.dry_run:
         return
-    require(not blocked, "Resolve blocked targets or select a smaller batch in a new run folder")
     require(out.parent == (DRIVE / "voidsworn_bakes").resolve(),
             "Use a run folder under MyDrive/voidsworn_bakes")
     require(not git("status", "--porcelain"), "Use a clean pinned checkout")
-    gpu = hardware() if done.keys() != targets.keys() else None
-    write_run(out, pin, targets, done)
+    write_run(out, pin, targets, done, blocked)
+    gpu = hardware() if targets.keys() - done.keys() - blocked.keys() else None
     for name, code in targets.items():
-        if name in done:
+        if name in done or name in blocked:
             continue
         print(f"[{len(done)+1}/{len(targets)}] {name} ({code}) on {gpu}", flush=True)
-        with tempfile.TemporaryDirectory(prefix="voidsworn-", dir="/content") as scratch:
+        with tempfile.TemporaryDirectory(prefix="voidsworn-", dir=SCRATCH) as scratch:
             files, refs = build(name, code, inputs, Path(scratch))
             done[name] = save_result(out, name, code, pin, gpu, files, refs)
-            write_run(out, pin, targets, done)
+            write_run(out, pin, targets, done, blocked)
         print("Saved and verified", name, flush=True)
+    require(not blocked, f"Incomplete bake: {len(done)}/{len(targets)} complete, blocked: {', '.join(blocked)}")
     verify(out, pin, targets)
 
 
