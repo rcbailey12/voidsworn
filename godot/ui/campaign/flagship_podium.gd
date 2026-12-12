@@ -34,6 +34,7 @@ var _fx: Node3D
 var _ship_key := ""
 var _damage := {}
 var _env: Environment
+var _bay_quality := "max"
 var _bay_world: Node3D
 var _bay_root: Node3D
 var _bay_side := 0.0
@@ -279,7 +280,14 @@ func _show_silhouette(hull_code: String, accent: Color) -> void:
 	tr.offset_right = -24
 
 
-func _init_bay(run: Dictionary) -> void:
+func _apply_bay_quality(quality: String) -> void:
+	_bay_quality = quality
+	Look.apply(_env, _key, _fill, {"quality": quality})
+	_base_key_energy = _key.light_energy
+	_base_fill_energy = _fill.light_energy
+
+
+func _init_bay(run: Dictionary, quality: String) -> void:
 	_gantry = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
@@ -294,12 +302,10 @@ func _init_bay(run: Dictionary) -> void:
 	env.environment = e; world.add_child(env)
 	var key = DirectionalLight3D.new(); key.name = "BayKey"; world.add_child(key)
 	var fill = DirectionalLight3D.new(); fill.name = "BayFill"; world.add_child(fill)
-	Look.apply(e, key, fill, {"quality": "high"})
 	_env = e
 	_key = key
 	_fill = fill
-	_base_key_energy = key.light_energy
-	_base_fill_energy = fill.light_energy
+	_apply_bay_quality(quality)
 	_bay_world = world
 	_pivot = Node3D.new(); world.add_child(_pivot)
 	_pivot.rotation_degrees.y = GANTRY_YAW
@@ -358,11 +364,19 @@ func show_gantry_ship(C, ship: Dictionary, accent: Color, still: bool, candidate
 	var manifest := Ship.manifest()
 	code = str(ship["tpl"]) if manifest.get("ships", {}).has(ship["tpl"]) else HT.code_for(fac, cls)
 	var next_fac := resolve_bay_faction(C, fac)
-	var changed := _vp == null or _bay_fac != next_fac
+	# The map's separate High/Low toggle loses the player's Max preset.
+	var shell := get_node_or_null("/root/Main") if is_inside_tree() else null
+	var quality := "max"
+	if shell != null and "settings" in shell and shell.settings is Dictionary:
+		var preset := str(shell.settings.get("quality", "max"))
+		if preset in ["low", "high", "max"]: quality = preset
+	var changed := _vp == null or _bay_fac != next_fac or _bay_quality != quality
 	if _vp == null:
-		_init_bay(C.RUN if C.RUN is Dictionary else {})
+		_init_bay(C.RUN if C.RUN is Dictionary else {}, quality)
 	else:
 		_retire_gantry_ship()
+		if _bay_quality != quality:
+			_apply_bay_quality(quality)
 	if changed:
 		_bay_fac = next_fac
 		_bay_kit_id = bay_kit_id_for(next_fac)
@@ -1364,7 +1378,7 @@ func _install_damage(world: Node3D, view, ship: Dictionary, full: float) -> void
 	_fx.manual = true
 	_fx.defer_initial_cuts = true
 	world.add_child(_fx)
-	_fx.setup({"quality": "high", "reduce_flashing": true})
+	_fx.setup({"quality": _bay_quality, "reduce_flashing": true})
 	_fx.add_ship(_ship_key, view, {"faction": view.fac, "cls": view.u["cls"], "shielded": false, "meshes": view.meshes})
 	_fx.set_engine(_ship_key, 0.0)   # issue 3136 r2 (Neon r1 note 4): a damaged ship in the yard keeps cold drives too
 	_fx.sync_ship(_ship_key, _damage)

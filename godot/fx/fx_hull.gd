@@ -592,8 +592,8 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	if not code.contains("cull_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
-	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + PLATE_FINISH + flick)
+	var power_uniform := "uniform bool cold_debris = false;\n" if fixed_wreck else "instance uniform float fx_flick = 1.0;\n"
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + PLATE_FINISH + power_uniform)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
@@ -850,6 +850,9 @@ if (fx_back_face) {
 	if LYS != null:   # issue 2419 scorch layer (off: unchanged)
 		inside = LYS.hull_inside(inside)
 		code = LYS.hull_funcs(code)
+	if fixed_wreck:
+		# Last write on both sides, including the Chorus back-face liner.
+		inside += "\nif (cold_debris) { EMISSION = vec3(0.0); }\n"
 	code = _inject(code, "fragment", soot, inside)
 	if disable_fog and not code.contains("fog_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")
@@ -973,13 +976,13 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
 	m.set_shader_parameter("section_role", _section_role(src))
-	if src != null and wreck > 0.0 and int(wv.get("kind", 0)) == 3:
+	if src != null and int(wv.get("kind", 0)) == 3:
 		# The role table groups several organic parts under "organ". Keep the authored zone for their finish.
-		var zone := String(src.get_meta("interior_zone", src.resource_name)).to_lower()
+		var zone := _interior_zone(src).to_lower()
 		var structure := 0
 		if "septum" in zone or "membrane" in zone:
 			structure = 1
-		elif "gland" in zone or "vat" in zone or "brood" in zone:
+		elif "gland" in zone or "vat" in zone or "brood" in zone or "sac" in zone:
 			structure = 2
 		elif "vein" in zone or "vessel" in zone:
 			structure = 3
@@ -1010,11 +1013,26 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 				# inside R420's 0.25 cap so consoles and power trunks read warmly without neon washout.
 				if bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)) and int(rl[0]) in [0, 2]:
 					var srole := _section_role(src)
-					if int(rl[0]) == 2:
+					var zone := _interior_zone(src)
+					if wreck > 0.0 and int(wv.get("kind", 0)) == 1:
+						# Only a mapped kit lens can relight on a Meridian wreck.
+						var lens := zone == "directorate_lens" and int(rl[0]) == 0 and srole == 0
+						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR if lens else 0.0)
+						m.set_shader_parameter("lamp_hdr", 1.0)
+					elif int(rl[0]) == 2:
 						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
 					elif srole == 0:
-						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
-						m.set_shader_parameter("lamp_hdr", LAMP_HDR)
+						var service := zone in ["directorate_lens", "gw_in_light", "work_lamp", "violet_bus"]
+						var hdr_lamp := not service and (zone == "vigil_lamp" or zone.ends_with("_inside_lamp"))
+						if hdr_lamp:
+							m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+							m.set_shader_parameter("lamp_hdr", LAMP_HDR)
+						elif service:
+							m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+							m.set_shader_parameter("lamp_hdr", 1.0)
+						else:
+							m.set_shader_parameter("fixture_floor", 0.0)
+							m.set_shader_parameter("lamp_hdr", 1.0)
 					elif srole == 4:
 						m.set_shader_parameter("fixture_floor", 0.35)
 						m.set_shader_parameter("lamp_hdr", 1.0)
@@ -1031,7 +1049,9 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(profile, "tendon"))
 	m.set_shader_parameter("v2_interior_lift", RUPTURE.role_rgb(profile, "deck" if int(wv.get("kind", 0)) == 4 else "wall"))
 	m.set_shader_parameter("v2_interior_accent", RUPTURE.light_rgb(profile))
-	m.set_shader_parameter("v2_rough", float(profile.get("cut", {}).get("roughness", 0.6)))
+	var cut: Dictionary = profile.get("cut", {})
+	m.set_shader_parameter("v2_rough", float(cut.get("roughness", 0.6)))
+	m.set_shader_parameter("cavity_light", Vector2(float(cut.get("shadow_fill", 0.0)), float(cut.get("bounce", 0.0))))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
 	m.set_shader_parameter("v2_wall_max", float(profile.get("wall_max", 0.11)))
@@ -1060,6 +1080,12 @@ const FIXTURE_FLOOR := 0.72
 # light like the core: this scales its own emission (0.34 x 0.72 floor on a wreck), no pulse, so nothing flashes.
 const LAMP_HDR := 6.0
 const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
+
+
+static func _interior_zone(src: Material) -> String:
+	var extras = src.get_meta("extras", {})
+	var fallback = extras.get("interior_zone", src.resource_name) if extras is Dictionary else src.resource_name
+	return str(src.get_meta("interior_zone", fallback))
 
 
 static func interior_role(src: Material) -> Array:
@@ -1113,7 +1139,12 @@ static func _mark_interior(part: MeshInstance3D, contract: Dictionary) -> void:
 		mat.set_meta("fx_authored_interior", true)
 		if int(contract.get("interior_kit", 0)) == 3:
 			mat.set_meta("fx_open_bay_trim", true)
-		# Godot drops glTF material extras. Roles ride in the hull contract.
+		# Some import paths discard material extras. The hull carries the same keys.
+		var zones = contract.get("interior_zones", {})
+		if zones is Dictionary and zones.has(mat.resource_name):
+			mat.set_meta("interior_zone", str(zones[mat.resource_name]))
+		elif _interior_zone(mat) != mat.resource_name:
+			mat.set_meta("interior_zone", _interior_zone(mat))
 		var roles = contract.get("interior_roles", {})
 		if roles is Dictionary and roles.has(mat.resource_name):
 			mat.set_meta("interior_role", str(roles[mat.resource_name]))
@@ -1472,8 +1503,10 @@ func _authored(root: Node3D) -> void:
 				bb = AABB(xf * p, Vector3.ZERO) if k == 0 else bb.expand(xf * p)
 			machines.append({"name": str(m.get("name", "")), "kind": str(m.get("kind", "")), "box": bb})
 		authored = not seams.is_empty()
-		if authored and int(contract.get("interior_kit", 0)) == 3:
-			wreck_skin_ratio = clampf(float(contract.get("wreck_skin_ratio", 0.0)), 0.0, 0.03)
+		if authored and int(contract.get("interior_kit", 0)) >= 2:
+			var ratio = contract.get("wreck_skin_ratio")
+			if (ratio is float or ratio is int) and is_finite(ratio) and ratio > 0.0:
+				wreck_skin_ratio = clampf(ratio, 0.0, 0.03)
 		var labels := preload("res://fx/fx_destruct_labels.gd")
 		destruct_v2 = labels.read(contract, seams.size())
 		if not destruct_v2.is_empty():

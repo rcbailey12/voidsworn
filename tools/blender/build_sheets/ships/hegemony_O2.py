@@ -330,8 +330,9 @@ def build(K):
     for nm_, (x0, x1) in (('fwd', (2.2, 0.12)), ('aft', (-0.12, -2.2))):
         slab('hold_%s' % nm_, -0.32, x0, x1, 'hold')
         room('hold_%s' % nm_, 'hold', x0 - 0.05, x1 + 0.05, -0.27, 0.06, ymax=0.9, note='the lower hold: racks of identical sealed crates under the well floor')
-        room('rail_corr_%s' % nm_, 'hcorr', x0 - 0.05, x1 + 0.05, 0.12, 0.42, y0=1.1, note='the rails\' corridors either side of the well, white, numbered')
-        room('emerg_%s' % nm_, 'hemerg', x0 - 0.05, x1 + 0.05, 0.42, 0.45, y0=1.1, note='blue emergency light along the rails\' corridors')
+        # Keep the ceiling and its width probe below the inset rail roof.
+        room('rail_corr_%s' % nm_, 'hcorr', x0 - 0.05, x1 + 0.05, 0.12, 0.36, y0=1.14, note='the rails\' corridors either side of the well, white, numbered')
+        room('emerg_%s' % nm_, 'hemerg', x0 - 0.05, x1 + 0.05, 0.36, 0.39, y0=1.14, note='blue emergency light along the rails\' corridors')
     for i, x in enumerate((1.7, 0.6, -0.6, -1.7)):
         frame_at('F%d' % (i + 4), x)
     # the drive compartment (-2.42 to -4.75): the reactor and the engine room

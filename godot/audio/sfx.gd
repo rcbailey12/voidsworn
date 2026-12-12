@@ -16,12 +16,12 @@ const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "a
 # compressor and the ladder are unchanged) and leaves the Tactical cues and the music alone. Measure before moving it:
 # tools/pc/mix_capture.bat, target effects about 3 to 6 LU over the music in combat.
 const EFFECTS_LIFT_DB := 6.0
-const DIST_REF := 230.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
+const DIST_REF := 150.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
 const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long follows the camera while it plays
 const FOLLOW_STEP := 0.1        # seconds between distance updates of a sustained voice
-const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (gentle: a full swing takes 1.7 s)
+const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (a full swing takes 2 s)
 const SENDS := {"weapons": 0.22, "impacts": 0.2, "explosions": 0.3, "ui": 0.06}
 const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
 const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
@@ -586,11 +586,11 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
-# Issue 2034. How far the camera is from a positional sound sets its level (never below half, never above full).
+# Issue 2034. Distant sounds keep at least 40 percent of their full level.
 func _near_factor(pos: Vector3) -> float:
 	if cam == null:
 		return 1.0
-	return clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.5, 1.0)
+	return clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.4, 1.0)
 
 
 func _focus_pos():

@@ -232,14 +232,21 @@ def room_boxes():
     """each room the build placed (an interior object in_<name>, not the kit's dressing, decks or bulkheads), its kind from its
     zone material, its box in the GLB ship frame"""
     dg = bpy.context.evaluated_depsgraph_get(); out = []
+    def add_room(name, kind, pts):
+        # Both the mesh and the saved box are in scaled Blender world space.
+        # Taking min/max after the axis flip also swaps the two Z bounds.
+        q = np.array([(p.x, p.z, -p.y) for p in pts])
+        out.append(dict(name=name, kind=re.sub(r'\.\d+$', '', kind), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+
+    for r in json.loads(sc.get('r209_room_boxes', '[]')):
+        add_room(r['name'], r['kind'], (Vector(r['lo']), Vector(r['hi'])))
     for o in src:
         if o.get('role') != 'interior' or not o.name.startswith('in_') or o.name.startswith(ROOM_SKIP) or not o.data.materials: continue
         m = o.data.materials[0]
         if m is None: continue
         oe = o.evaluated_get(dg); me = oe.to_mesh(); pts = [o.matrix_world @ v.co for v in me.vertices]; oe.to_mesh_clear()
         if not pts: continue
-        q = np.array([(p.x, p.z, -p.y) for p in pts])
-        out.append(dict(name=o.name[3:], kind=re.sub(r'\.\d+$', '', m.name), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+        add_room(o.name[3:], m.name, pts)
     return sorted(out, key=lambda r: r['name'])
 ROOMS = room_boxes() if DESTRUCT_V2 else []
 
@@ -398,6 +405,13 @@ def inside_material(srcmat, liner=False):
         m = srcmat.copy() if srcmat else bpy.data.materials.new('inside_skin')
         m.name = CODE + '_inside_' + ('skin' if liner else str(len(inside_mats)))
         m.use_nodes = True
+        if srcmat and FAC == 'chorus' and not m.get('interior_zone'):
+            # The unpainted sheet can share a material with the outer skin.
+            # Only this interior copy should acquire a tissue classification.
+            from interior_trim import FACTION_ZONES, role_of
+            zone = re.sub(r'\.\d+$', '', srcmat.name)
+            m['interior_zone'] = zone
+            m['interior_role'] = role_of(zone, FACTION_ZONES['chorus'])
         if not srcmat:
             from interior_trim import faction_interior
             interior = faction_interior(FAC)
@@ -500,6 +514,12 @@ destruction['interior_materials'] = [m for m in destruction['interior_materials'
 _roles = {m.name: str(m['interior_role']) for m in inside_mats.values() if m.get('interior_role') and m.name in destruction['interior_materials']}
 if _roles:
     destruction['interior_roles'] = _roles
+_zones = {m.name: str(m['interior_zone']) for m in inside_mats.values()
+          if m.get('interior_zone') and m.name in destruction['interior_materials']}
+if _zones:
+    destruction['interior_zones'] = _zones
+
+
 def _wreck_skin_ratio_for(src_objs, interior_kit):
     """Export an explicit positive wreck_skin_ratio for interior_kit >= 2 (preserving strict kit-3 requirement)."""
     if interior_kit < 2:

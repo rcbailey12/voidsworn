@@ -499,7 +499,7 @@ func _run() -> void:
 		var iv = FL.of(faction).get("interior", {})
 		var table_ok: bool = not (iv is Dictionary and (iv as Dictionary).has("wall_max")) or is_equal_approx(float(iv["wall_max"]), want_wm)
 		check(is_equal_approx(wm, want_wm) and table_ok, "%s: the interior material's wall ceiling is %.2f (want %.2f; interior table agrees %s)" % [faction, wm, want_wm, str(table_ok)])
-	check(SH.INTERIOR.contains("lit *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;") and SH.INTERIOR.contains("uniform float v2_wall_max = 0.11;") and SH.INTERIOR.contains("soft *= pk > 0.25 ? 0.25 / pk : 1.0;"), "R420: the interior shader holds walls to the faction ceiling (0.11 default) and non-core glow to 0.25 by scaling the colour")
+	check(SH.INTERIOR.contains("ALBEDO *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;") and SH.INTERIOR.contains("uniform float v2_wall_max = 0.11;") and SH.INTERIOR.contains("soft *= pk > 0.25 ? 0.25 / pk : 1.0;"), "R420: the interior shader holds walls to the faction ceiling (0.11 default) and non-core glow to 0.25 by scaling the colour")
 	check(not SH.INTERIOR.contains("vec3(0.09, 0.1, 0.1) * r.x"), "Ryan Nov 24: a Glasswright wreck's inside goes to pale frosted pearl, never dark grey")
 	var ch: Dictionary = FL.of("chorus")["wound"]
 	var mag := false

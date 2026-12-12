@@ -1,0 +1,579 @@
+"""CPU regression for the six wreck kits. Run from the repo root with Python 3:
+
+python tools/blender/build_sheets/interior_3156_selftest.py BLENDER --base origin/main
+
+The parent extracts just the reference build sources, then runs each recipe
+in its own background Blender process. No installed assets or GPU required.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import runpy
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+PILOTS = ('chorus_C10', 'voidsworn_V17', 'hegemony_H7', 'hegemony_H10', 'corsair_A16', 'deathless_E12', 'ithar_GP1')
+FACTIONS = ('hegemony', 'corsair', 'deathless', 'ithar')
+SUNWARD = ('voidsworn_S10', 'voidsworn_S8', 'voidsworn_S9O', 'voidsworn_S11', 'voidsworn_V17', 'voidsworn_V18')
+LAMPS = {'hegemony': 'directorate_lens', 'hullbreakers': 'work_lamp', 'eclipse': 'violet_bus',
+         'voidsworn': 'vigil_lamp', 'ithar': 'gw_in_light'}
+
+
+def snapshot(scene):
+    # Check every authored socket and mount, including the orientation and
+    # the ownership of machines which the runtime assigns whole at a cut.
+    points = {k: json.loads(scene[k]) for k in ('r209_hp', 'r209_guns', 'r209_points', 'r209_t_paths', 'r209_l_lines')}
+    points['stations'] = list(scene['r209_t_lines'])
+    machines = {}
+    for ob in scene.objects:
+        if ob.type == 'MESH' and ob.get('machine'):
+            group = str(ob.get('grp') or ob.name)
+            machines.setdefault(group, []).append((ob.name, [list(row) for row in ob.matrix_world],
+                                                    [list(p) for p in ob.bound_box]))
+    points['machines'] = {k: sorted(v) for k, v in machines.items()}
+    return hashlib.sha256(json.dumps(points, sort_keys=True).encode()).hexdigest()
+
+
+def check_rooms(rooms, authored, scale):
+    """Compare the GLB to the sheet's K.room rows, independent of the saved boxes."""
+    import destruct_v2
+    assert authored and sorted(r['name'] for r in rooms) == sorted(authored), (rooms, authored)
+    for room in rooms:
+        name = room['name']
+        row = authored[name]
+        assert room['kind'] == row['mat'], (room, row)
+        assert room['role'] == destruct_v2.room_role(row['mat'], name), room
+        # GLB maps XYZ to XZ-Y. The reflected axis takes its opposite extreme.
+        for i, end in enumerate(('lo', 'hi')):
+            expected = (row['x'][i], row['z'][i], -row['y'][1-i])
+            # destruct_v2 writes six decimal places.
+            assert len(room[end]) == 3 and all(abs(a - b*scale) < 1e-6
+                                               for a, b in zip(room[end], expected)), (room, row, scale)
+    print('Verified', len(rooms), 'authored rooms, kinds, roles and bounds', flush=True)
+
+
+def export_check(path, ship, ratio, authored, scale, keep=None):
+    """Read back the real GLB, keeping the test export out of the game."""
+    # The exporter deliberately strips interiors from strike craft.
+    import gamedata
+    wing = gamedata.ship_attr(ship['game_ship'], 'cls') == 'Squadron'
+    with tempfile.TemporaryDirectory(prefix='bays3156-') as tmp:
+        sys.argv = ['export7.py', '--', str(path), tmp, 'maps=2048', 'unbaked=1']
+        runpy.run_path(str(path.parents[1] / 'export7.py'), run_name='__main__')
+        # Keep a copy for independent check_export and headless seam runs.
+        model = Path(tmp) / (ship['game_code'] + '.glb')
+        if keep:
+            shutil.copytree(tmp, keep / ship['ship'], dirs_exist_ok=True)
+        with model.open('rb') as stream:
+            header = stream.read(20)
+            assert header[:4] == b'glTF' and header[16:20] == b'JSON'
+            doc = json.loads(stream.read(struct.unpack_from('<I', header, 12)[0]))
+        if wing:
+            assert not any('voidsworn_destruct' in node.get('extras', {}) for node in doc['nodes'])
+            return True
+        contract = next(node['extras']['voidsworn_destruct'] for node in doc['nodes']
+                        if 'voidsworn_destruct' in node.get('extras', {}))
+        assert contract['interior_kit'] == 3 and contract['interior_materials']
+        assert math.isclose(contract['wreck_skin_ratio'], ratio)
+        if ship['faction'] == 'chorus':
+            zones = contract['interior_zones']
+            assert all(name in contract['interior_materials'] for name in zones)
+            assert {'vein', 'bonefr', 'gland', 'organ', 'septum'} <= set(zones.values()), zones
+            for name, zone in zones.items():
+                assert contract['interior_roles'][name] in ('bone', 'organ', 'gland'), zone
+        if ship['ship'] == 'hegemony_H7':
+            assert len(authored) == 24
+        if ship.get('destruct_v2'):
+            check_rooms(contract['v2']['rooms'], authored, scale)
+        return True
+
+
+def check_seams(scene, ribs):
+    """Use the exporter seam paths, including the horizontal span of a peel.
+    A rib crosses if an edge has endpoints on opposite sides of a seam.
+    """
+    import destruct_v2
+    import numpy as np
+
+    paths = json.loads(scene['r209_t_paths'])
+    seams = []
+    for x, path in zip(scene['r209_t_lines'], paths):
+        seam = dict(p=[x, 0, 0])
+        if path:
+            seam['path'] = [(px, -py) for px, py in path]
+        seams.append(seam)
+    for z, x0, x1 in json.loads(scene['r209_l_lines']):
+        seams.append(dict(p=[0, z, 0], span=[x0, x1]))
+
+    def glb(v):
+        return (v.x, v.z, -v.y)
+
+    edges = np.array([(glb(a), glb(b)) for a, b in ribs])
+    bits = destruct_v2.signature(edges.reshape(-1, 3), seams).reshape(len(edges), 2, -1)
+    crossed = bits[:, 0] != bits[:, 1]
+    for j, seam in enumerate(seams):
+        if 'span' in seam:
+            z = seam['p'][1]
+            crossed[:, j] &= (edges[:, 0, 1]-z)*(edges[:, 1, 1]-z) <= 0
+    missed = np.where(~crossed.any(axis=0))[0].tolist()
+
+    # Stage 7 gives all triangles in the same fixed machine box one owner.
+    # Overlapping boxes on opposite sides can reassign only part of a machine.
+    groups = {}
+    for ob in scene.objects:
+        if ob.type == 'MESH' and ob.get('machine') and not ob.parent:
+            groups.setdefault(ob.get('grp') or ob.name, []).append(ob)
+    boxes = []
+    triangles = []
+    for name, parts in sorted(groups.items()):
+        points = []
+        for ob in parts:
+            vertices = np.array([glb(ob.matrix_world @ v.co) for v in ob.data.vertices])
+            points.append(vertices)
+            if ob.data.loop_triangles:
+                triangles.append(vertices[[list(t.vertices) for t in ob.data.loop_triangles]])
+        coords = np.concatenate(points)
+        boxes.append((name, coords.min(0), coords.max(0)))
+    split = []
+    if triangles:
+        tri = np.concatenate(triangles)
+        owners = destruct_v2.signature([(a+b)/2 for _, a, b in boxes], seams)
+        labels = destruct_v2.tri_bits(tri, seams)
+        masks = []
+        for (_, a, b), owner in zip(boxes, owners):
+            eps = destruct_v2.MACHINE_EPS
+            mask = ((tri >= a-eps) & (tri <= b+eps)).all(axis=(1, 2))
+            labels[mask] = owner
+            masks.append(mask)
+        split = [name for (name, _, _), mask, owner in zip(boxes, masks, owners)
+                 if (labels[mask] != owner).any()]
+    return len(seams), missed, len(boxes), split
+
+
+def probe(seam, sections, tree, names, shell):
+    import kit
+    import numpy as np
+    from mathutils import Vector
+    s = kit.sec_at(sections, seam['x'])
+    ry, rz = min(s[1:3]), (s[4] - s[3]) * 0.5
+    r = min(ry, rz)
+    path = sorted(seam['path'], key=lambda p: p[1])
+    xs, ys = zip(*path)
+    rows = []
+    for side in (-1, 1):
+        visible, deep, ribs = set(), [], set()
+        direction = Vector((side, 0, 0))
+        end_x = sections[0 if side > 0 else -1][0]
+        # A short end cap has less axial room than its transverse radius.
+        room = min(r, abs(end_x - seam['x']) - shell)
+        assert room > 0
+        for j in range(-36, 37):
+            y = ry * j / 44
+            x = float(np.interp(y, ys, xs))
+            for k in range(-36, 37):
+                if j*j + k*k > 36*36:
+                    continue
+                z = (s[4] + s[3]) * 0.5 + rz * k / 44
+                # First hits only. Neither empty sky nor an occluded triangle counts.
+                _, _, i, depth = tree.ray_cast(Vector((x, y, z)), direction, 1.6 * r)
+                if i is None:
+                    continue
+                visible.add(i)
+                if depth >= 0.35 * room:
+                    deep.append(depth)
+                if names[i] == 'in_thorax_%s_bonefr' % seam['name']:
+                    ribs.add(i)
+        row = dict(seam=seam['name'], bank=side, visible=len(visible), ribs=len(ribs),
+                   deep_rays=len(deep), depth=round(float(np.median(deep)), 4) if deep else 0,
+                   radius=round(r, 4), room=round(room, 4))
+        print('CHEST', row, flush=True)
+        rows.append(row)
+    return rows
+
+
+def check_chorus(k):
+    """Measure actual visibility on both banks before the recipe rescales the sheet."""
+    from mathutils.bvhtree import BVHTree
+    from mathutils import Vector
+    verts, faces, names = [], [], []
+    for ob in k.cin.objects:
+        if ob.type != 'MESH':
+            continue
+        if ob.name.startswith('in_thorax_') and ob.name.endswith('_bonefr'):
+            mesh = ob.data
+            assert all(face.use_smooth for face in mesh.polygons), ob.name
+            assert all(len(face.vertices) == 4 or len(face.vertices) >= 12 for face in mesh.polygons), ob.name
+            # Each fitted membrane should have a continuous aperture ring.
+            # Count closed quad-only components, excluding all capped ribs.
+            septum = k.cin.objects.get(ob.name.replace('_bonefr', '_septum'))
+            if septum:
+                neighbors = [set() for _ in mesh.vertices]
+                for edge in mesh.edges:
+                    a, b = edge.vertices
+                    neighbors[a].add(b)
+                    neighbors[b].add(a)
+                caps = {v for f in mesh.polygons if len(f.vertices) > 4 for v in f.vertices}
+                todo = set(range(len(neighbors)))
+                rings = 0
+                while todo:
+                    island = {todo.pop()}
+                    stack = list(island)
+                    while stack:
+                        new = neighbors[stack.pop()] & todo
+                        todo.difference_update(new)
+                        island.update(new)
+                        stack.extend(new)
+                    if island.isdisjoint(caps):
+                        assert len(island) >= 100 * 16 and all(len(neighbors[v]) == 4 for v in island)
+                        rings += 1
+                assert rings * 80 == len(septum.data.polygons), (ob.name, rings)
+        offset = len(verts)
+        verts.extend(ob.matrix_world @ v.co for v in ob.data.vertices)
+        for tri in ob.data.loop_triangles:
+            faces.append(tuple(offset+i for i in tri.vertices))
+            names.append(ob.name)
+    body = next(o for o in k.coll.objects if o.name in (k.code+'_body', k.code+'_hull'))
+    shell = body.modifiers['shell'].thickness
+    tree = BVHTree.FromPolygons(verts, faces, all_triangles=True)
+    skin = BVHTree.FromPolygons([body.matrix_world @ v.co for v in body.data.vertices],
+                                [p.vertices[:] for p in body.data.polygons])
+    assert not tree.overlap(skin), k.code
+    # The organic skin has open pores. Require a positive winding vote
+    # from first hits on the actual skin, including the two axial rays.
+    axes = [Vector(v)*side for v in ((1,0,0), (0,1,0), (0,0,1)) for side in (-1,1)]
+    for i, face in enumerate(faces):
+        centre = sum((verts[j] for j in face), Vector()) / 3
+        votes = 0
+        for axis in axes:
+            normal = skin.ray_cast(centre, axis)[1]
+            if normal is not None:
+                votes += 1 if normal.dot(axis) > 0 else -1
+        assert votes > 0, (k.code, names[i], centre)
+    rows = [row for seam in k.inside if seam.get('kind') == 'break'
+            for row in probe(seam, k.hull_sections, tree, names, shell)]
+    assert rows and all(r['visible'] >= 100 and r['ribs'] >= 10 and r['deep_rays'] >= 200 for r in rows), rows
+    return len(rows)
+
+
+def check_lenses(inside, faction):
+    """Check UVs on every service lamp and recessed seats on all kit fixtures."""
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+    lamp = LAMPS[faction]
+    frames = {}
+    lenses = []
+    for ob in inside:
+        mat = ob.data.materials[0]
+        if mat.name in ('frame', 'gw_in_socket') and ob.get('dress_of'):
+            frames.setdefault(ob['dress_of'], []).append(BVHTree.FromPolygons(
+                [v.co for v in ob.data.vertices], [p.vertices[:] for p in ob.data.polygons]))
+        if mat.name == lamp:
+            assert mat['interior_role'] == 'wall' and mat['interior_zone'] == lamp
+            assert 0 < mat.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value < 1
+            lenses.append(ob)
+    count = 0
+    for ob in lenses:
+        mesh = ob.data
+        uv = mesh.uv_layers['UVMap'].data
+        assert len(mesh.vertices) % 8 == 0
+        for poly in mesh.polygons:
+            assert {tuple(uv[i].uv) for i in poly.loop_indices} == {(0,0), (0,1), (1,0), (1,1)}
+        # The original Vigil sheet also authors open-backed corridor sconces.
+        if not ob.get('dress_of'):
+            assert ob.name.startswith('in_bh_corridor_lamps') and faction == 'voidsworn'
+            assert len(mesh.polygons) == len(mesh.vertices)//8*5
+            continue
+        assert len(mesh.polygons) == len(mesh.vertices)//8*6
+        for j in range(0, len(mesh.vertices), 8):
+            v = [mesh.vertices[j+i].co for i in range(8)]
+            n = (v[4]-v[0]).normalized()
+            half = (v[3]-v[0])*.5
+            face = (v[4]+v[6])*.5
+            # A ray from above the lens edge must hit a higher rim on both sides.
+            for side in (-1, 1):
+                pt = face + half*1.38*side
+                assert any(t.ray_cast(pt, n, half.length*2)[0] is not None or
+                           t.ray_cast(pt+n*half.length*2, -n, half.length*2)[0] is not None
+                           for t in frames[ob['dress_of']]), (ob.name, j)
+            count += 1
+    assert count, faction
+    if faction == 'eclipse':
+        # Every electrical bay needs ribs, capacitors and lights in all
+        # four quadrants. Sample along its length to catch hollow stretches.
+        members = {}
+        for ob in inside:
+            if ob.get('bay_member') in ('lamp', 'hardware', 'frame'):
+                members.setdefault(ob['dress_of'], {})[ob['bay_member']] = ob
+        assert members
+        for room, parts in members.items():
+            assert {'frame', 'hardware', 'lamp'} <= parts.keys(), room
+            for part, ob in parts.items():
+                points = np.array([v.co[:] for v in ob.data.vertices])
+                spans = np.ptp(points, axis=0)
+                assert min(spans) > 0
+                centred = (points - (points.max(0)+points.min(0))/2) / spans
+                assert all(np.any((centred[:, 1]*y > .1) & (centred[:, 2]*z > .1))
+                           for y in (-1, 1) for z in (-1, 1)), ob.name
+                if part == 'hardware':
+                    # A single pylon per side cannot fill a capacitor bank.
+                    assert all(np.any(abs(centred[:, 0]-x) <= .17) for x in (-.33, 0, .33)), room
+    return count
+
+
+def check(root, scene, ship, banks=0):
+    import bmesh
+    import numpy as np
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    inside = [o for o in scene.objects if o.get('role') == 'interior']
+    assert inside and all(o.get('interior_kit') == 3 for o in inside)
+    ratio = inside[0]['wreck_skin_ratio']
+    assert ratio > 0 and all(o['wreck_skin_ratio'] == ratio for o in inside)
+    verts, faces = [], []
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        offset = len(verts)
+        verts.extend(ob.matrix_world @ v.co for v in ob.data.vertices)
+        faces.extend(tuple(offset+i for i in f.vertices) for f in ob.data.polygons)
+    tree = BVHTree.FromPolygons(verts, faces)
+    axes = [Vector(v) for v in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))]
+    outside = degenerate = triangles = 0
+    volume = 0.0
+    zones, bays, ribs = {}, {}, []
+    for ob in inside:
+        mesh = ob.data
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        vol = bm.calc_volume(signed=True)
+        bm.free()
+        assert vol > 0, (ob.name, 'non-positive signed volume', vol)
+        volume += vol
+        points = [ob.matrix_world @ v.co for v in mesh.vertices]
+        if not banks:
+            hidden = [all(tree.ray_cast(p, axis)[0] is not None for axis in axes) for p in points]
+        before = outside, degenerate
+        for face in mesh.loop_triangles:
+            triangles += 1
+            a, b, c = face.vertices
+            degenerate += int(face.area <= 0.0)
+            centre = (points[a] + points[b] + points[c]) / 3
+            if not banks:
+                outside += int(not (hidden[a] and hidden[b] and hidden[c] and
+                                   all(tree.ray_cast(centre, axis)[0] is not None for axis in axes)))
+        if before != (outside, degenerate):
+            print('MESH', ob.name, 'outside', outside-before[0], 'degenerate', degenerate-before[1], flush=True)
+        for mat in mesh.materials:
+            shader = mat.node_tree.nodes['Principled BSDF'].inputs
+            zones[mat.name] = tuple(round(c, 4) for c in shader['Base Color'].default_value[:3])
+            if ship['faction'] in ('ithar', 'chorus'):
+                assert shader['Metallic'].default_value == 0.0, mat.name
+        if ob.get('bay_member') == 'frame':
+            bays[ob['dress_of']] = (np.array(points), BVHTree.FromPolygons(
+                points, [tuple(p.vertices) for p in mesh.polygons]))
+        if ob.get('bay_member') in ('frame', 'truss') or mesh.materials[0].name in ('frame', 'gw_in_frame', 'cd5_frame'):
+            ribs.extend((points[e.vertices[0]], points[e.vertices[1]]) for e in mesh.edges)
+    faction = ship['faction']
+    if faction in LAMPS:
+        print('Recessed lenses', check_lenses(inside, faction), flush=True)
+    if faction in ('chorus', 'voidsworn'):
+        if faction == 'voidsworn':
+            bays = {ob['dress_of'] for ob in inside if ob.get('bay_member') == 'portal'}
+            assert bays
+            if ship['ship'] == 'voidsworn_V17':
+                assert {'in_fire_control_port', 'in_fire_control_stbd'} <= bays
+                assert 'in_deck_fire_control' not in scene.objects
+        return dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                    ratio=ratio, open_bays=banks or len(bays), missed=[], palette=zones)
+    assert bays and ribs
+    # A frame has to occupy both sides of the opening and leave a clear
+    # central throat. The upper and lower courses must be distinct.
+    open_bays = 0
+    for pts, frame in bays.values():
+        size = np.ptp(pts, axis=0)
+        mid = (pts.max(0) + pts.min(0)) / 2
+        if min(size) <= 0:
+            continue
+        # A slab can have all its vertices on the perimeter. Cast through
+        # the opening itself and require upper and lower members on both sides.
+        yz = (pts[:, 1:] - mid[1:]) / size[1:]
+        if not all(np.any(np.all(yz * (y, z) > 0.20, axis=1)) for y in (-1, 1) for z in (-1, 1)):
+            continue
+        if any(frame.ray_cast(Vector(mid + size * (-1, y, z)), axes[0])[0] is not None
+               for y in (-0.08, 0, 0.08) for z in (-0.08, 0, 0.08)):
+            continue
+        open_bays += 1
+    seam_count, missed, machines, split = check_seams(scene, ribs)
+    expected = dict(LAMPS, ithar='gw_in_violet')
+    assert expected[ship['faction']] in zones, zones
+    looks = json.loads((root / 'godot/fx/faction_looks.json').read_bytes())
+    palette = {}
+    for faction in FACTIONS:
+        role = 'glass_strut' if faction == 'ithar' else 'frame'
+        palette[faction] = tuple(looks[faction]['interior']['roles'][role])
+    assert len(set(palette.values())) == len(FACTIONS)
+    frame_zone = 'gw_in_frame' if ship['faction'] == 'ithar' else 'frame'
+    assert np.allclose(zones[frame_zone], palette[ship['ship'].split('_')[0]], atol=0.00005), zones
+    assert not split, split
+    return dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
+                palette=zones, machines=machines, machines_split=len(split))
+
+
+def worker(args):
+    import bpy
+    root, recipe, report, mode = args
+    root = Path(root)
+    path = root / 'tools/recipe/ships' / (recipe + '.json')
+    os.environ['R209_SHIP'] = str(path)
+    sys.path.insert(0, str(root / 'tools/blender/r209'))
+    import sheet_hull
+    ship = json.loads(path.read_bytes())
+    authored = {}
+    banks = 0
+    if mode != 'base' and (ship.get('destruct_v2') or ship['faction'] == 'chorus'):
+        import kit
+        from unittest.mock import patch
+        finish = kit.Kit.finish
+
+        def capture(k):
+            nonlocal banks
+            for row in k.inside:
+                if row.get('kind') == 'space':
+                    assert row['name'] not in authored
+                    authored[row['name']] = row.copy()
+            result = finish(k)
+            if ship['faction'] == 'chorus':
+                bpy.context.view_layer.update()
+                banks = check_chorus(k)
+                authored.clear()
+            if ship['ship'] == 'voidsworn_V17':
+                authored.clear()
+                authored.update((r['name'], r.copy()) for r in k.inside if r.get('kind') == 'space')
+            return result
+
+        with patch.object(kit.Kit, 'finish', capture):
+            sheet_hull.build_geometry()
+    else:
+        sheet_hull.build_geometry()
+    scene = bpy.context.scene
+    scene.cycles.device = 'CPU'
+    data = dict(hardpoints=snapshot(scene))
+    if mode != 'base':
+        data.update(check(root, scene, ship, banks))
+        if mode == 'save':
+            bpy.ops.wm.save_as_mainfile(filepath=str(Path(report).with_suffix('.blend')))
+        if authored:
+            # Exercise the paint stack's material renaming without baking maps.
+            # No replacement mesh may masquerade as a live room marker.
+            assert not any('in_' + name in scene.objects for name in authored)
+            materials = {m for ob in scene.objects if ob.get('role') == 'interior' for m in ob.data.materials}
+            for mat in materials:
+                mat.name = 'ps_inside_' + mat.name
+        scale = scene['r209_scale']
+        data['glb'] = export_check(path, ship, data['ratio'], authored, scale,
+                                   Path(report).parent if mode in ('save', 'keep') else None)
+        if authored:
+            data['rooms'] = len(authored)
+    Path(report).write_text(json.dumps(data, indent=2))
+
+
+def check_trim_maps():
+    """Check the four material families without importing Blender or baking a hull."""
+    import numpy as np
+    sys.path.insert(0, str(ROOT / 'tools/blender/kits/shared'))
+    import interior_trim as trim
+
+    assert trim.SIZE == 2048
+    for style, finish in [('panels', ''), ('bone', ''), ('flesh', ''), ('glass', 'porcelain'),
+                          ('glass', 'gilt'), ('glass', 'crystal')]:
+        spec = dict(style=style, finish=finish, cells=32, seed=3156)
+        if finish == 'crystal':
+            spec['glow'] = dict(rgb=(.6, .25, 1.), fill=.8)
+        sample = trim.maps(spec, 256)
+        twin = trim.maps(spec, 256)
+        for key in ('base', 'orm', 'normal'):
+            channel = sample[key]
+            assert channel.shape == (256, 256, 3) and np.isfinite(channel).all()
+            assert np.array_equal(channel, twin[key])
+        assert np.allclose(sample['_stats']['base'], .5, atol=.015)
+        assert np.allclose(np.linalg.norm(2 * sample['normal'] - 1, axis=2), 1, atol=1e-5)
+        assert np.std(sample['normal'][..., :2]) > .001
+        ao, rough, metal = sample['orm'].transpose(2, 0, 1)
+        assert np.ptp(rough) > .05
+        if style != 'panels':
+            assert not metal.any()
+        if style == 'bone':
+            assert sample['emission'] is None and ao[:, :5].mean() < ao[:, 110:140].mean()
+        if finish == 'crystal':
+            assert np.ptp(sample['emission'][..., 2]) > .25
+    print('PASS interior trim recipes', flush=True)
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('blender')
+    parser.add_argument('--base', default='origin/main')
+    parser.add_argument('--out', type=Path, help='keep metrics, logs, GLBs and pilot blends outside the repo')
+    parser.add_argument('--ships', nargs='+')
+    args = parser.parse_args()
+    check_trim_maps()
+    sha = subprocess.check_output(['git', 'rev-parse', args.base], cwd=ROOT, text=True).strip()
+    recipes = sorted(p.stem for p in (ROOT / 'tools/recipe/ships').glob('*.json')
+                     if (p.stem.split('_')[0] in (*FACTIONS, 'chorus') or p.stem in SUNWARD)
+                     and json.loads(p.read_bytes()).get('sheet'))
+    targets = args.ships or [*PILOTS, *(s for s in recipes if s not in PILOTS)]
+    failures = []
+    with tempfile.TemporaryDirectory(prefix='interior3156-') as tmp:
+        base = Path(tmp)
+        out = args.out.resolve() if args.out else base
+        out.mkdir(parents=True, exist_ok=True)
+        archive = base / 'source.tar'
+        subprocess.run(['git', 'archive', '-o', str(archive), sha, 'tools/blender', 'tools/recipe',
+                        'godot/fx/faction_looks.json', 'godot/rules/data', 'godot/render'],
+                       cwd=ROOT, check=True)
+        with tarfile.open(archive) as tar:
+            tar.extractall(base, filter='data')
+        print('Reference', sha, flush=True)
+        for name in targets:
+            mode_out = ('save' if name in PILOTS else 'keep') if args.out else 'test'
+            results = []
+            for source, mode in ((base, 'base'), (ROOT, mode_out)):
+                path = out / (name + ('.base' if mode == 'base' else '') + '.json')
+                cmd = [args.blender, '-b', '--threads', '4', '--python-exit-code', '1', '-P', __file__,
+                       '--', str(source), name, str(path), mode]
+                with path.with_suffix('.log').open('w') as log:
+                    proc = subprocess.run(cmd, cwd=source, env=dict(os.environ, PC_GPU_MODE='none'),
+                                          stdout=log, stderr=subprocess.STDOUT)
+                if proc.returncode:
+                    print('BUILD FAILED', name, mode, path.with_suffix('.log').read_text(errors='replace')[-1200:], flush=True)
+                else:
+                    results.append(json.loads(path.read_bytes()))
+            if len(results) == 2:
+                ref, row = results
+                parity = ref['hardpoints'] == row['hardpoints']
+                ok = (parity and row['open_bays'] and row['volume'] > 0 and not row['outside_hull']
+                      and not row['degenerate'] and not row['missed'])
+                print('PASS' if ok else 'FAIL', name, 'parity', parity,
+                      {k: v for k, v in row.items() if k not in ('palette', 'hardpoints')}, flush=True)
+                if ok:
+                    continue
+            failures.append(name)
+        print('INTERIOR_3156', len(targets), 'failures', failures, flush=True)
+        return int(bool(failures))
+
+
+if __name__ == '__main__':
+    if '--' in sys.argv:
+        worker(sys.argv[sys.argv.index('--')+1:])
+    else:
+        sys.exit(run())
