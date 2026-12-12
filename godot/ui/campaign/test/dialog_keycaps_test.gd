@@ -138,6 +138,12 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		var shot_err: int = preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), args[args.find("--shots") + 1].path_join("I1559_boon_keycaps.png"), "cloud direction check")
 		_ok(shot_err == OK, "shot I1559_boon_keycaps saved with its stamp (error %d; the stage arrives with #1606)" % shot_err)
+	var protocols: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
+	_ok(protocols.size() >= 2, "protocol siblings are available")
+	for option in protocols:
+		option.grab_focus()
+		_ok(option.get_theme_stylebox("panel") == option.sb_selected and option.sb_selected != null, "focused protocol uses selected art")
+		_ok(protocols.all(func(p): return p == option or p.get_theme_stylebox("panel") == p.sb_normal), "other protocols are neutral")
 	var on: Array = c.modal_d["acts"].filter(func(a): return a[2] == 1)
 	await _boon_footer_layout(ui)
 	var reroll_key := -1

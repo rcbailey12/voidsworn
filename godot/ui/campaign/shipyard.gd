@@ -33,6 +33,7 @@ var _roster: VBoxContainer
 var _market: VBoxContainer
 var _refits: VBoxContainer
 var _hull_offers: Control
+var _first_offer: VBoxContainer
 var _inspector: VBoxContainer
 var _stage: Control
 var _podium: Control
@@ -302,15 +303,13 @@ func _build_inspector() -> void:
 	var cap: Dictionary = selected["cap"]
 	_inspector.add_child(Kit.role_label(str(selected["name"]).to_upper(), "Shipyard summary", "name", k, GS.TEXT, Kit.head_font(), "display"))
 	_inspector.add_child(Kit.role_label(t["n"], "Shipyard summary", "class", k, GS.TEXT2))
-	var mark := "Mk " + str(C.roman(selected["mk"]))
-	_inspector.add_child(Kit.role_label(mark, "Shipyard summary", "mark", k, GS.TEXT2))
 	inspector_scroll = _scroll()
 	if _compact: inspector_scroll.custom_minimum_size.y = px(370)
 	_inspector.add_child(inspector_scroll)
 	var details := _column(6)
 	inspector_scroll.add_child(details)
-	_captain(details, cap)
 	_add_meter(details, "hull", "Carapace" if C._is_chorus() else "Hull", selected["hp"], d["maxHp"], GS.HULL_LOW if selected["hp"] < d["maxHp"] else GS.HULL)
+	_build_actions(details, t)
 	_add_meter(details, "shield_pool", "Shield pool", d["shMax"], d["shMax"], GS.GLACIER)
 	if float(selected["hp"]) < float(d["maxHp"]) and selected.get("yard_sections") is Dictionary:
 		var cut := PackedStringArray()
@@ -319,23 +318,14 @@ func _build_inspector() -> void:
 			if recorded[pair[0]].get("broken") == true: cut.append(pair[1])
 		if not cut.is_empty(): details.add_child(_word("Last battle damage · " + ", ".join(cut) + " lost", GS.HULL_LOW))
 	if C.jt(selected.get("ripped")): details.add_child(_word("Captured prize, links ripped out.", GS.TEXT2))
+	_captain(details, cap)
 	_live_stats = _column(4)
 	details.add_child(_live_stats)
 	_add_row(_live_stats, "Command points", C.numstr(t["cp"]), GS.TEXT)
 	_add_row(_live_stats, "Speed", C.numstr(d["speed"]), GS.TEXT)
 	_add_row(_live_stats, "Turns", C.numstr(d["turns"]), GS.TEXT)
 	var specs := Kit.disclosure(_live_stats, "Full specs", "Full specs", k)
-	specs.add_child(Kit.role_label(str(selected["name"]), "Full specs", "display", k, GS.TEXT, Kit.head_font()))
-	for line in Manifest.spec_lines(C, selected):
-		var role := str(line["k"])
-		if role == "weapon":
-			specs.add_child(Kit.role_label(line["t"], "Full specs", role, k, GS.TEXT, Kit.medium_font()))
-		elif role == "gun":
-			Kit.append_text(specs, line["t"], "Full specs", role, k)
-			(specs.get_child(-1) as Label).tooltip_text = line["t"]
-			(specs.get_child(-1) as Label).mouse_filter = MOUSE_FILTER_PASS
-		else:
-			Kit.append_text(specs, line["t"], "Full specs", role, k, GS.GLACIER if role == "shield" else GS.TEXT2)
+	Manifest.append_specs(specs, C, selected, k)
 	specs.add_child(_section("Fitted refits"))
 	var mods: Array = selected["mods"]
 	if mods.is_empty(): specs.add_child(_word("None fitted", GS.TEXT2))
@@ -349,7 +339,7 @@ func _build_inspector() -> void:
 	_delta_caption = _word("", GS.TEXT2, 17, Kit.medium_font())
 	_delta_caption.hide()
 	_inspector.add_child(_delta_caption)
-	_build_actions()
+	_build_decommission()
 
 
 func _captain(parent: VBoxContainer, cap: Dictionary) -> void:
@@ -378,19 +368,16 @@ func _captain(parent: VBoxContainer, cap: Dictionary) -> void:
 	parent.add_child(row)
 
 
-func _build_actions() -> void:
+func _build_actions(actions: VBoxContainer, hull: Dictionary) -> void:
 	var uid: String = selected["uid"]
 	var repairs: Array = C.preview_op("repair", uid)
 	var mark: Dictionary = ui._preview_row(C.preview_op("upgradeMk", uid), "mark")
 	var mark_label: String = "Mk " + C.roman(mark["new"]) + " for " + _price(mark, false) if mark["old"] < 3 else "Max Mark"
-	var actions := HFlowContainer.new()
-	actions.add_theme_constant_override("h_separation", px(8))
-	actions.add_theme_constant_override("v_separation", px(4))
-	_inspector.add_child(actions)
 	var repair_label: String = ui._yard_repair_label(repairs, " biomass" if repairs[0]["currency"] == "bio" else "")
 	var b := _campaign_button(repair_label, "repair", uid)
 	var item := _with_reason(actions, b, str(repairs[0]["disabled_reason"]), repair_label not in ["Fully repaired", "Fully regrown"])
 	_wire_preview(b, "repair", uid, -1, "Regrow" if C._is_chorus() else "Repair", item)
+	_add_row(actions, "Mark", C.roman(selected["mk"]), GS.TEXT)
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	item = _with_reason(actions, b, str(mark["disabled_reason"]))
 	_wire_preview(b, "upgradeMk", uid, -1, mark_label, item)
@@ -399,23 +386,21 @@ func _build_actions() -> void:
 		if C.preview_op("refit", uid, i)[0]["disabled_reason"].is_empty(): fit.append(i)
 	var is_ch: bool = bool(C._is_chorus())
 	var refit_reason := "The hold is empty." if C.RUN["inventory"].is_empty() else (("No compatible graft." if is_ch else "No compatible refit.") if fit.is_empty() else "")
+	_add_row(actions, "Graft slots" if is_ch else "Refit slots", "%d / %d" % [selected.mods.size(), int(C.z0(hull.get("slots")))], GS.TEXT)
 	b = Kit.button("Graft" if is_ch else "Refit", k, "quiet", func(): _go_to(_refits), 17)
 	b.disabled = not refit_reason.is_empty()
 	item = _with_reason(actions, b, refit_reason)
 	if fit.size() == 1: _wire_preview(b, "refit", uid, fit[0], ("Graft " if is_ch else "Fit ") + C.modName(C.RUN["inventory"][fit[0]]), item)
-	b = Kit.button("Grow bio-ship" if is_ch else "New hull", k, "quiet", func(): _go_to(_hull_offers), 17)
-	var hulls: Array = stock["hulls"] + _captured()
-	b.disabled = hulls.is_empty()
-	item = _with_reason(actions, b, ("No bio-ships in stock." if is_ch else "No hulls in stock.") if b.disabled else "")
-	if hulls.size() == 1:
-		_wire_preview(b, "buyHull", hulls[0], -1, C.HULLS[hulls[0]]["n"], item)
-	# Decommission stays apart from the work orders because its confirmation cannot be undone.
+
+func _build_decommission() -> void:
+	var uid: String = selected["uid"]
+	var is_ch: bool = C._is_chorus()
 	var gap := Control.new()
 	gap.custom_minimum_size.y = px(14)
 	_inspector.add_child(gap)
 	_inspector.add_child(HSeparator.new())
 	var cash := _price({"cost": C.sellValue(selected), "currency": C.hullKey()})
-	b = _campaign_button(("Reabsorb · +" if is_ch else "Decommission · +") + cash, "sellShip", uid)
+	var b := _campaign_button(("Reabsorb · +" if is_ch else "Decommission · +") + cash, "sellShip", uid)
 	var apart := _with_reason(_inspector, b, ("Keep at least one bio-ship." if is_ch else "Keep at least one ship.") if b.disabled else "")
 	apart.name = "ApartRow"
 
@@ -451,6 +436,7 @@ func _build_market() -> void:
 			else: _with_reason(_market, _campaign_button(("Grow for " if is_ch else "Buy for ") + C.numstr(o["cost"]) + C.shopWord(o["cost"]), "lateBuy", o["id"]), "" if o["ok"] else "Not enough funds.")
 	_hull_offers = _section("Bio-ships to grow" if is_ch else "Hulls for sale")
 	_market.add_child(_hull_offers)
+	_build_hull_link(is_ch)
 	for h: String in stock["hulls"]: _hull_for_sale(h, false)
 	var captured := _captured()
 	if not captured.is_empty():
@@ -487,6 +473,23 @@ func _build_market() -> void:
 		_with_reason(_market, b, ("Maximum refit level." if lv >= mx else "Not enough funds.") if b.disabled else "")
 
 
+func _build_hull_link(is_ch: bool) -> void:
+	var b := Kit.button("Grow bio-ship" if is_ch else "New hull", k, "quiet", _inspect_stock, 17)
+	var hulls: Array = stock["hulls"] + _captured()
+	b.disabled = hulls.is_empty()
+	var item := _with_reason(_market, b, ("No bio-ships in stock." if is_ch else "No hulls in stock.") if b.disabled else "")
+	if hulls.size() == 1:
+		_wire_preview(b, "buyHull", hulls[0], -1, C.HULLS[hulls[0]]["n"], item)
+
+func _inspect_stock() -> void:
+	if not is_instance_valid(_first_offer): return
+	var button := _market.get_child(_first_offer.get_index() - 1) as Button
+	if button == null: return
+	_first_offer.show()
+	button.set_pressed_no_signal(true)
+	_go_to(button)
+	button.grab_focus()
+
 func _hull_for_sale(tpl: String, captured: bool) -> void:
 	var hull: Dictionary = C.HULLS[tpl]
 	var offer := PreviewOp.plan(C, "buyHull", tpl, -1)
@@ -496,6 +499,7 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	var points: float = hull["cp"]
 	_market.add_child(Kit.role_label("%s · %s command point%s" % [C.clsName(hull["cls"]), C.numstr(points), "" if points == 1 else "s"], "Shipyard list", "stats", k, GS.TEXT2))
 	var summary := Kit.disclosure(_market, "Offer details", "Shipyard list", k)
+	if _first_offer == null: _first_offer = summary
 	if C.jt(hull.get("variant")):
 		Kit.append_text(summary, str(C.HULL_VARIANTS[hull["variant"]]["d"]), "Shipyard list", "detail", k)
 	ui._hull_summary(summary, offer["ship"], ("cap:" if captured else "yard:") + tpl)
@@ -659,7 +663,8 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	b.text = text
 	# Validate first so the kit plays the result of this press, even on a stale offer.
 	b.pressed.connect(_activate.bind(b, _generation, action, arg, expected_item))
-	Kit.style_button(b, k, ui.cue_role(action, "quiet"), 17)
+	Kit.style_button(b, k, "destructive" if action == "sellShip" else ui.cue_role(action, "quiet"), 17)
+	if action == "sellShip": Kit.wire_sound(b, ui.cue_role(action, "quiet"))
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
@@ -763,7 +768,7 @@ func _add_meter(parent: VBoxContainer, key: String, label: String, value: float,
 
 func _add_row(parent: VBoxContainer, label: String, value: String, tint: Color) -> void:
 	var row := _row(6)
-	var word := Kit.role_label(label, "Shipyard summary", "stat label", k, GS.TEXT2, null, "hint")
+	var word := Kit.role_label(label, "Shipyard summary", "stat label", k, GS.TEXT2, GS.medium(), "hint")
 	word.size_flags_horizontal = SIZE_EXPAND_FILL
 	row.add_child(word)
 	var figure := Kit.role_label(value, "Shipyard summary", "number", k, tint, Kit.mono_font())

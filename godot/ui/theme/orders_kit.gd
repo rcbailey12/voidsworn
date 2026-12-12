@@ -316,7 +316,7 @@ static func section(text: String, k: float) -> Control:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", px(4, k))
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var l := label(text.to_upper(), 17, k, GS.TEXT3, GS.caps(k), false)
+	var l := label(text.to_upper(), 17, k, GS.TEXT3, medium_font(), false)
 	v.add_child(l)
 	var r := ColorRect.new()
 	r.color = GS.SHEET_HAIR
@@ -353,7 +353,9 @@ static func button(text: String, k: float, role := "quiet", cb := Callable(), si
 
 static func style_button(b: Button, k: float, role := "quiet", size := 18.0) -> void:
 	var ui_role := "secondary"
-	if role == "primary":
+	if role == "destructive":
+		ui_role = role
+	elif role == "primary":
 		ui_role = "primary"
 	elif role == "cta":
 		ui_role = "cta"
@@ -381,6 +383,31 @@ static func link(text: String, k: float, cb := Callable(), size := 18.0) -> Butt
 		b.pressed.connect(cb)
 	return b
 
+
+# Only animate the instance's hover texture. Pressed art takes over immediately.
+static func wire_feedback(control: Control, hover: StyleBoxTexture) -> void:
+	if control.has_meta("order_feedback"): return
+	control.set_meta("order_feedback", true)
+	var tint := hover.modulate_color
+	var reset := func():
+		if control.has_meta("hover_tween"):
+			var tween: Tween = control.get_meta("hover_tween")
+			tween.kill()
+			control.remove_meta("hover_tween")
+		hover.modulate_color = tint
+	control.mouse_entered.connect(func():
+		reset.call()
+		if not control.is_inside_tree() or control.get("disabled"): return
+		var main := control.get_node_or_null("/root/Main")
+		if main != null and "settings" in main and main.settings.get("reduce_motion", false): return
+		hover.modulate_color = tint.darkened(0.22)
+		var tween := control.create_tween()
+		control.set_meta("hover_tween", tween)
+		tween.tween_property(hover, "modulate_color", tint, 0.095).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.finished.connect(control.remove_meta.bind("hover_tween")))
+	control.mouse_exited.connect(reset)
+	control.tree_exiting.connect(reset)
+	if control is BaseButton: control.button_down.connect(reset)
 
 # The press and hover cues for any button (kit or not). Hover plays when the pointer arrives; focus plays only when the
 # player moved it with the arrow keys, Tab or a pad (not when a screen puts the first focus somewhere on opening).

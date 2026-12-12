@@ -14,11 +14,11 @@ var back := ""
 var k := 1.0
 var width := 1920.0
 var height := 1080.0
-var manifest_w := 736.0
-var middle_x := 848.0
-var middle_w := 608.0
-var sheet_x := 1528.0
-var sheet_w := 320.0
+var manifest_w: float
+var middle_x: float
+var middle_w: float
+var sheet_x: float
+var sheet_w: float
 var rows: Array = []
 var ink: Array = []
 var portraits := {}
@@ -31,10 +31,12 @@ var row_hover: RowHover
 func setup(host, data: Dictionary, local_state: Dictionary) -> void:
 	ui = host; C = ui.C; state = local_state; back = str(data.get("back", "")); k = ui.k
 	var size = ui.get_viewport().get_visible_rect().size / k; width = size.x; height = size.y
-	# Preserve FL5's proportions at the shared player UI scale, without shrinking type.
-	manifest_w = (width - 144) * 0.4144
-	sheet_w = (width - 144) * 0.1802; sheet_x = width - 72 - sheet_w
-	middle_x = 72 + manifest_w + 40; middle_w = sheet_x - 72 - middle_x
+	var usable := width - 144.0 - 2.0 * 32.0
+	manifest_w = usable * 0.32
+	middle_x = 72 + manifest_w + 32
+	middle_w = usable * 0.42
+	sheet_x = middle_x + middle_w + 32
+	sheet_w = usable * 0.26
 	name = "FL5"; set_anchors_preset(Control.PRESET_FULL_RECT); theme = GS.ledger_theme(k)
 	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.mouse_filter = MOUSE_FILTER_IGNORE; add_child(veil)
@@ -132,10 +134,11 @@ func build() -> void:
 	footer.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	footer.offset_left = ui.px(24)
 	footer.offset_right = -ui.px(15)
-	var label := words("DONE", Rect2(), 28, GS.TEXT, GS.sheet_name(), footer)
+	var label := words("DONE", Rect2(), UiF2.CTA_SIZE, GS.TEXT, GS.action_font(k), footer)
 	label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.size_flags_horizontal = SIZE_EXPAND_FILL
+	Kit.wire_feedback(primary, boxes["hover"])
 	GS.bind_sheet_label(primary, label, GS.TEXT)
 	refresh()
 	add_child(row_hover)
@@ -144,11 +147,12 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	var hull = C.HULLS[ship["tpl"]]; var derived = C.derive(ship)
 	var name_w = GS.sheet_name().get_string_size(str(ship["name"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(28)).x / k
 	var cls_w = GS.sheet_body().get_string_size(hull["n"], HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(17)).x / k
-	var cp_x = manifest_w - 52
-	var available = cp_x - 188 - 12
-	var wrap_class = name_w + cls_w + 18 > available
-	var name_height = maxf(38, ceilf(name_w / maxf(1, available)) * 36)
-	var rh = maxf(54, name_height + (24 if wrap_class else 0) + (28 if damaged else 0))
+	var cp_x := manifest_w - 34
+	var start := clampf(manifest_w * 0.22, 82, 138)
+	var available := cp_x - start - 12
+	var wrap_class: bool = name_w + cls_w + 24 > available
+	var name_height := maxf(38, ceilf(GS.sheet_name().get_multiline_string_size(str(ship["name"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, available * k, ui.px(28)).y / k) + 4)
+	var rh := maxf(54, name_height + (24 if wrap_class else 0) + (28 if damaged else 0))
 	var b = Button.new(); b.text = ""; style_link(b)
 	b.custom_minimum_size.y = ui.px(rh); parent.add_child(b)
 	b.pressed.connect(func(): select_ship(str(ship["uid"])))
@@ -163,14 +167,14 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	if not ability.is_empty(): tip.append(Kit.preview(str(ability["n"]) + ": " + str(ability["d"]), Kit.text_cap("Tooltip", "effect")[0]))
 	b.tooltip_text = "\n".join(PackedStringArray(tip))
 	row_hover.watch(b)
-	picture(ship, Rect2(22, 5, 150, 40), b)
-	head(ship["name"], Rect2(188, 0, available if wrap_class else name_w + 2, name_height), 28, b)
-	words(hull["n"], Rect2(188 if wrap_class else 206 + name_w, name_height - 4 if wrap_class else 9, available if wrap_class else cls_w + 3, 26), 17, GS.TEXT2, null, b)
-	words(C.numstr(hull["cp"]), Rect2(cp_x, 9, 58, 28), 17, GS.TEXT2, GS.num(), b)
+	picture(ship, Rect2(22, 5, start - 32, 40), b)
+	head(ship["name"], Rect2(start, 0, available if wrap_class else name_w + 2, name_height), 28, b)
+	words(hull["n"], Rect2(start if wrap_class else start + 18 + name_w, name_height - 4 if wrap_class else 9, available if wrap_class else cls_w + 3, 26), 17, GS.TEXT2, null, b)
+	words(C.numstr(hull["cp"]), Rect2(cp_x, 9, 40, 28), 17, GS.TEXT2, GS.num(), b)
 	if damaged:
 		var y = name_height + (24 if wrap_class else 0)
-		meter(b, Rect2(188, y + 9, 130, 5), ship["hp"], derived["maxHp"], GS.HULL_LOW)
-		words(C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"]), Rect2(334, y - 2, 210, 28), 17, GS.HULL_LOW, GS.num(), b)
+		meter(b, Rect2(start, y + 9, available * 0.36, 5), ship["hp"], derived["maxHp"], GS.HULL_LOW)
+		words(C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"]), Rect2(start + available * 0.4, y - 2, available * 0.6, 28), 17, GS.HULL_LOW, GS.num(), b)
 	b.draw.connect(func():
 		if state["uid"] == ship["uid"]: b.draw_rect(Rect2(Vector2(0, 18) * k, Vector2(10, 10) * k), GS.TEXT))
 	rows.append({"ship": ship, "button": b, "damaged": damaged})
@@ -228,10 +232,7 @@ func refresh() -> void:
 	picture(ship, Rect2(0, 0, middle_w, middle_w * 0.54), art)
 	v.add_child(ui.gap(16))
 	var hull = C.HULLS[ship["tpl"]]
-	v.add_child(body(str(ship["name"]).to_upper(), 32, GS.TEXT, GS.sheet_name()))
-	v.add_child(body(str(hull["n"]) + " · Mk " + C.roman(ship["mk"]) + " · Command points: " + C.numstr(hull["cp"])))
-	v.add_child(ui.gap(20))
-	v.add_child(body("REFITS", 17, GS.TEXT3))
+	v.add_child(body("REFITS", 17, GS.TEXT3, GS.medium()))
 	for i in int(C.z0(hull.get("slots"))):
 		var line = HBoxContainer.new(); line.add_theme_constant_override("separation", ui.px(16)); v.add_child(line)
 		var filled = i < ship["mods"].size() and C.jt(ship["mods"][i])
@@ -278,9 +279,7 @@ func specification(ship: Dictionary) -> void:
 	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.HULL_LOW if float(ship["hp"]) < float(d["maxHp"]) else GS.TEXT, GS.num_bold()))
 	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
-	for line in spec_lines(C, ship):
-		var role := str(line["k"])
-		Kit.append_text(v, line["t"], "Full specs", role, ui.k, GS.GLACIER if role == "shield" else GS.TEXT2)
+	append_specs(v, C, ship, k)
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
 	var xp = C.rankName(cap) + " · " + C.numstr(cap["xp"])
@@ -301,6 +300,45 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body("Repairs and Mark upgrades happen at shipyards and repair docks.", 17))
 # Issue 1449: the one full specification, shared by this sheet and the shipyard's "Full specs" drawer (shop, captured and
 # regrown hulls). Each line is {"t": text, "k": shield | stat | ability | ability_d | weapon | gun}; callers pick the type.
+# Weapon names take a full line. Matching stretch ratios keep the four readouts
+# aligned even when the inspector scrollbar appears or a name wraps.
+static func append_specs(parent: VBoxContainer, campaign, ship: Dictionary, scale: float, narrow := false) -> void:
+	var has_header := false
+	for line in spec_lines(campaign, ship):
+		var role := str(line["k"])
+		if role == "weapon":
+			if not has_header and not narrow:
+				_weapon_row(parent, ["arc", "damage", "range", "reload"], scale, true)
+				has_header = true
+			parent.add_child(Kit.role_label(line.t, "Full specs", role, scale, GS.TEXT, GS.medium()))
+		elif role == "gun":
+			if narrow:
+				# Stock and prize disclosures have room for two columns per line.
+				_weapon_row(parent, [line.cells[0], line.cells[1] + " damage"], scale, false, line.summary)
+				_weapon_row(parent, [line.t, "reload " + line.cells[3]], scale, false, line.summary)
+			else:
+				_weapon_row(parent, line.cells, scale, false, line.summary)
+		else:
+			var tint: Color = {"shield": GS.GLACIER, "captain": GS.VERD, "ability": GS.TEXT}.get(role, GS.TEXT2)
+			Kit.append_text(parent, line.t, "Full specs", role, scale, tint)
+
+static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, header: bool, tip := "") -> void:
+	var row := HBoxContainer.new()
+	row.set_meta("weapon_row", true)
+	row.add_theme_constant_override("separation", Kit.px(4, scale))
+	parent.add_child(row)
+	for i in values.size():
+		var face := GS.medium() if header or i == 0 or values.size() == 2 else GS.num()
+		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT3 if header else GS.TEXT2, face, false)
+		cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cell.size_flags_horizontal = SIZE_EXPAND_FILL
+		cell.size_flags_stretch_ratio = [26, 32, 20, 22][i]
+		if not header:
+			cell.tooltip_text = tip
+			cell.mouse_filter = MOUSE_FILTER_PASS
+		if i > 0: cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(cell)
+
 static func spec_lines(c, ship: Dictionary) -> Array:
 	var hull = c.HULLS[ship["tpl"]]; var d = c.derive(ship); var out = []
 	if ship["uid"] == "" and not ship["cap"].get("full_name", "").is_empty():   # a preview with a recovered captain: say whose perks the numbers include
@@ -317,7 +355,10 @@ static func spec_lines(c, ship: Dictionary) -> Array:
 	for w in d["weapons"]:
 		out.append({"k": "weapon", "t": str(w["n"])})
 		var arc = "Turret" if w["arc"] == "T" else str(c.ARC_NAME.get(w["arc"], w["arc"]))
-		out.append({"k": "gun", "t": arc + " · " + c.numstr(w["shots"]) + " × " + c.numstr(float(w["dmg"]) * float(d["dmg"])) + " damage · range " + c.numstr(w["r"]) + " · reload " + c.numstr(w.get("cd", 0))})
+		var damage := "%s × %s" % [c.numstr(w.shots), c.numstr(float(w.dmg) * float(d.dmg))]
+		var cells := [arc, damage, c.numstr(w.r), c.numstr(w.get("cd", 0))]
+		out.append({"k": "gun", "cells": cells, "t": "range " + cells[2],
+			"summary": "%s · %s damage · range %s · reload %s" % cells})
 	return out
 # A hull as it would arrive (Mk I, no refits), for spec_lines only: never added to the run. Its captain is the one newShip
 # would really install: the nth recovered captain in the reserve when newShip would take one (same test as newShip: no

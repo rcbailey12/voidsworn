@@ -190,6 +190,12 @@ func _run() -> void:
 		dlg = ui.modal_box.find_child("CampaignDialog", true, false) as Control
 		var ev_chips := _find_meta(dlg, "tactical_chip")
 		check(ev_chips.size() >= 3, sz[0] + ": Ember Shard choices render semantic outcome chips (got %d)" % ev_chips.size())
+		for chip: PanelContainer in ev_chips:
+			check(chip.get_theme_stylebox("panel") is StyleBoxTexture, "outcome chip uses authored recess")
+			var flow := chip.get_parent()
+			for label in flow.get_parent().get_children():
+				if label.get_meta("text_role", "") == "consequence":
+					check(flow.get_index() < label.get_index(), "outcome precedes supporting prose")
 		var ev_txt := _all_text(dlg)
 		check(ev_txt.contains("VAULT SALVAGE") and ev_txt.contains("HUNTER CLOCK +1") and ev_txt.contains("+100 CREDITS"),
 			sz[0] + ": Ember Shard renders VAULT SALVAGE, HUNTER CLOCK +1, and +100 CREDITS chips")

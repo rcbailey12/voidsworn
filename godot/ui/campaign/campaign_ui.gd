@@ -256,12 +256,12 @@ func shell_panel(pad: float = 14) -> PanelContainer:
 # A section head inside a panel: neutral tracked caps (GS.caps).
 func sec_head(t: String, right: String = "", right_col: Color = BONE3) -> Control:
 	var h = hbox(8); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	h.add_child(lbl(t.to_upper(), 17, BONE, font_caps, false))
-	if right != "": h.add_child(spacer()); h.add_child(lbl(right, 17, right_col, font_caps, false))
+	h.add_child(lbl(t.to_upper(), 17, BONE, GS.medium(), false))
+	if right != "": h.add_child(spacer()); h.add_child(lbl(right, 17, right_col, GS.medium(), false))
 	return h
 # A small square tag (UP, NEMESIS, ELITE, LOCKED): filled for a state, outlined for a side or a kind
 func tagl(t: String, col: Color, filled: bool = false, size: float = 17) -> Label:
-	var l = lbl(t.to_upper(), size, INK if filled else col, font_caps, false)
+	var l = lbl(t.to_upper(), size, INK if filled else col, GS.medium(), false)
 	l.add_theme_stylebox_override("normal", GS.tag(k, col, filled)); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return l
 # A key cap beside an action ("1", "Esc"): the key always shows next to what it does
@@ -353,21 +353,22 @@ func _boon_shortcut(b: Button, key: String) -> void:
 # The screen's finishing action (Continue, Confirm, Plot a course, Done, Leave shipyard): the filled ember button, its label
 # in action caps, its key cap after the label in a dialog (ui_style.md 7). It sits at the bottom right of its screen or dialog.
 func fin(text: String, act: String, arg = "", list = null) -> Button:
+	if act in ["abandonRun", "sellConfirm"]:
+		var danger := abtn(text, act, arg, false, false, list)
+		if danger != null: UiF2.style_button(danger, "destructive", k, 18, cue_role(act, "quiet"))
+		return danger
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var b = Button.new(); b.disabled = found[2] == 0; b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
-	b.theme_type_variation = UiF2.VAR_BTN_CTA
-	GS.button_pointer(b)
-	var fb = UiF2.button_boxes("cta", k)
-	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, fb[st])
+	UiF2.style_button(b, "cta", k, UiF2.CTA_SIZE, cue_role(act, "primary"))
 	var h = hbox(10); h.alignment = BoxContainer.ALIGNMENT_CENTER; h.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var l = lbl(text.to_upper(), 17, UiF2.TEXT_DISABLED if b.disabled else UiF2.TEXT_BRIGHT, font_act, false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
+	var l = lbl(text.to_upper(), UiF2.CTA_SIZE, UiF2.TEXT_DISABLED if b.disabled else UiF2.TEXT_BRIGHT, font_act, false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
 	var kk = _key_for(list, act, arg)
 	if kk != "": h.add_child(keycap(kk, false))
 	b.add_child(h)
 	# Width clears both symmetric dual-cap CTA margins (34 px each at 1080p).
-	var tw = font_act.get_string_size(text.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x
-	if kk != "": tw += font_num_b.get_string_size(kk, HORIZONTAL_ALIGNMENT_LEFT, -1, px(13)).x + px(10) + px(10) + px(10)
+	var tw = font_act.get_string_size(text.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, px(UiF2.CTA_SIZE)).x
+	if kk != "": tw += font_num_b.get_string_size(kk, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(30)
 	b.custom_minimum_size = Vector2(ceil(tw) + px(72), px(48))
 	var aa = found[1]
 	press_tag(b, act, aa)
@@ -395,17 +396,29 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	var pad_y := 9.0 if screen == "Prizes" else 12.0
 	var cb := UiF2.button_boxes(role, k, pad_x, pad_y)
 	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
+	if act == "takeBoon" and not off:
+		b.sb_selected = UiF2.button_boxes("tab_active", k, pad_x, pad_y)["normal"]
 	b.ring = GS.focus_ring(k)
 	var row = hbox(12); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v = vbox(3 if screen == "Prizes" else 6); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, font_caps, "hint"))
+	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, GS.medium(), "hint"))
 	var title_col := BONE3 if off else (UiF2.TEXT_BRIGHT if screen != "Prizes" else BONE)
 	v.add_child(_plain(title, screen, "choice", title_col, font_semi))
+	if not chips.is_empty():
+		var chip_row := flow(6)
+		chip_row.add_theme_constant_override("v_separation", px(6))
+		chip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for ch in chips:
+			var c_col: Color = BONE3 if off else ch[1]
+			var t_col: Color = BONE3 if off else ch[2]
+			chip_row.add_child(_tactical_chip(str(ch[0]), c_col, t_col))
+		v.add_child(chip_row)
 	var detail_col := BONE3 if off else BONE2
 	if act == "takeBoon":
 		# Keep the complete effect and the read-only fleet fit in separate roles.
 		v.add_child(_plain(small, screen, "detail", detail_col, null, "body"))
-		if not fleet_fit.is_empty(): v.add_child(_plain(fleet_fit, screen, "fleet fit", detail_col, null, "body"))
+		if not fleet_fit.is_empty(): v.add_child(_plain(fleet_fit, screen, "fleet fit", BONE, GS.medium(), "body"))
 	elif small != "":
 		var c_role := ("reason" if off else "quote") if screen == "Prizes" else "consequence"
 		if screen == "Modals":
@@ -418,16 +431,6 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	for l in v.get_children():
 		if l is Label:
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if not chips.is_empty():
-		var chip_row := flow(6)
-		chip_row.add_theme_constant_override("v_separation", px(6))
-		chip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		chip_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		for ch in chips:
-			var c_col: Color = BONE3 if off else ch[1]
-			var t_col: Color = BONE3 if off else ch[2]
-			chip_row.add_child(_tactical_chip(str(ch[0]), c_col, t_col))
-		v.add_child(chip_row)
 	row.add_child(v)
 	if off: row.add_child(tagl("Locked", BONE3))
 	else:
@@ -774,17 +777,16 @@ func _title() -> Control:
 # ---------------- the command desk (issue 1217 phase 3): faction and admiral on one screen ----------------
 # Built from the orders kit (godot/ui/theme/orders_kit.gd). Top: the six faction crests in one strip (the picked one carries
 # its faction accent, from fx/faction_looks.json, as an underline) and its music plays. Then the faction in two columns:
-# who they are (blurb) and the battle rule. Then the faction's four admirals as four cards of one height (painted portrait,
-# doctrine, bonus, mastery, Command, the starting fleet as silhouettes, Lineage and Select at the bottom of every card).
+# who they are (blurb) and the battle rule. The four portrait buttons share a dossier
+# for the chosen admiral's bonus, mastery, Command and starting fleet.
 # The bottom bar is fixed: Back, Run options (a drawer from the right), and the one ember action, Launch.
-# Moved to a hover (R177, listed in the pull request): the starting fleet's hull names (on the silhouettes), the
-# heir or shadow XP line (on the mastery bar) and "Gets stronger each round you hold it" (on Command, as before).
+# Hover a portrait to compare its bonus and Command without changing the selection.
 const DESK_PAD := 56.0
 const DESK_GAP := 16.0
 var desk_opts_open := false         # the Run options drawer stays open across re-renders until closed
 var _desk_cards: Array = []         # the admiral cards of the last render (front_end_test checks their bottoms)
 var _preview_fac := ""
-var _desk_compact := false          # under 960 design pixels of height (Larger at 16:9): smaller portraits, Command text on hover
+var _desk_compact := false
 func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: float = 18) -> Button:   # a kit button for an allowed action
 	var found = _find(_acts, act, arg)
 	if found.is_empty(): return null
@@ -793,7 +795,7 @@ func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: flo
 	var aa = found[1]
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
-	Kit.wire_sound(b, cue_role(act, role))
+	Kit.wire_sound(b, cue_role(act, "primary" if role == "cta" else role))
 	return b
 func _music():
 	var m = get_node_or_null("/root/Main")
@@ -838,16 +840,21 @@ func _desk() -> Control:
 	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
 	# the four admirals
 	v.add_child(Kit.section("Admiral", k))
-	var mine: Array = C.page["data"]["mine"]
-	var cols = maxi(1, mini(4, mine.size()))
-	var grid = GridContainer.new(); grid.columns = cols
-	grid.add_theme_constant_override("h_separation", px(DESK_GAP)); grid.add_theme_constant_override("v_separation", px(DESK_GAP))
-	v.add_child(grid)
-	var card_w = floorf((cw - px(DESK_GAP) * (cols - 1)) / float(cols))
+	var selection := hbox(DESK_GAP)
+	v.add_child(selection)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", px(10))
+	grid.add_theme_constant_override("v_separation", px(10))
+	selection.add_child(grid)
+	var card_w := floorf(cw * 0.225)
 	_desk_cards = []
-	for id in mine:
-		var cd = _admiral_card(id, card_w, accent)
-		grid.add_child(cd); _desk_cards.append(cd)
+	for id in C.page["data"]["mine"]:
+		var cd := _admiral_card(id, card_w)
+		grid.add_child(cd)
+		_desk_cards.append(cd)
+	if C.ADMIRALS.has(C.picked_admiral):
+		selection.add_child(_admiral_dossier(C.picked_admiral, cw - card_w * 2 - px(10 + DESK_GAP), accent))
 	_story_line(v)
 	# the fixed bar: Back, Run options, Launch
 	var back = kbtn("Back", "title", "", "back")
@@ -894,34 +901,89 @@ func _crest_tab(f: String, w: float) -> Button:
 	b.pressed.connect(func(): _campaign_action("pickFaction", f))
 	Kit.wire_sound(b, "tab")
 	return b
-func _admiral_card(id, w: float, accent: Color) -> Control:
-	var a = C.ADMIRALS[id]; var un = C.admiralOwned(id); var picked = C.picked_admiral == id
-	var cv = Kit.card(k, w / k, picked, accent if picked else Color(0, 0, 0, 0)); var body: VBoxContainer = cv[1]; var foot: VBoxContainer = cv[2]
-	cv[0].custom_minimum_size.x = w
-	var inner = floorf(w - px(14) * 2 - px(3) - px(4))   # the well margins, the picked bar on every card so all cards wrap alike, and a little slack for rounding
-	var top = HBoxContainer.new(); top.add_theme_constant_override("separation", px(12)); body.add_child(top)
-	var face = _face(id)
-	var tr = TextureRect.new(); tr.texture = face; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	var fs = minf(float(px(112 if _desk_compact else 160)), inner * (0.42 if inner / k >= 300.0 else 0.3))   # a narrow card keeps more room for the name
-	tr.custom_minimum_size = Vector2(fs, fs); tr.mouse_filter = Control.MOUSE_FILTER_IGNORE; top.add_child(tr)
-	var nv = VBoxContainer.new(); nv.add_theme_constant_override("separation", px(4)); nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; top.add_child(nv)
-	var nm = Kit.label(_admiral_title(id), 21, k, GS.TEXT, Kit.medium_font(), true, (inner - fs - px(12)) / k); nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; nv.add_child(nm)
-	Kit.fit_words(nm, inner - fs - px(12), k)
-	var dl = Kit.label(str(a["doc"]), 18, k, GS.TEXT2, null, true, (inner - fs - px(12)) / k); dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; nv.add_child(dl)
-	if picked: nv.add_child(Kit.label("SELECTED", 17, k, accent, Kit.medium_font(), false))
-	elif not un: nv.add_child(Kit.label("LOCKED", 17, k, GS.TEXT3, Kit.medium_font(), false))
-	var d = Kit.label(str(a["d"]), 18, k, GS.TEXT, null, true, inner / k); d.size_flags_horizontal = Control.SIZE_EXPAND_FILL; body.add_child(d)
-	var mb = _mastery_bar(id, _desk_compact)
-	var tips = [str(mb.get_meta("next_line", ""))]
-	if mb.get_child_count() >= 3:   # the heir or shadow line moves to the bar's hover
-		var hl = mb.get_child(2); tips.append((hl as Label).text); hl.queue_free(); mb.remove_child(hl)
-	mb.tooltip_text = "\n".join(PackedStringArray(tips.filter(func(t): return t != ""))); mb.mouse_filter = Control.MOUSE_FILTER_PASS
-	body.add_child(mb)
+func _admiral_portrait(id, side: float) -> TextureRect:
+	var tr := TextureRect.new()
+	tr.texture = _face(id)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.custom_minimum_size = Vector2.ONE * px(side)
+	tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return tr
+
+func _admiral_card(id, w: float) -> Control:
+	var a: Dictionary = C.ADMIRALS[id]
+	var owned: bool = C.admiralOwned(id)
+	var picked: bool = C.picked_admiral == id
+	var card := vbox(3)
+	card.custom_minimum_size.x = w
+	var select := kbtn("", "pickAdmiral", id, "tab_active" if picked else "tab")
+	if select == null:
+		select = Kit.button("", k, "quiet")
+		select.disabled = true
+	select.name = "AdmiralPortrait"
+	select.tooltip_text = str(a["d"])
+	if C.jt(a.get("cmd")): select.tooltip_text += "\n" + str(a.cmd.n) + ". " + _cmd_text(a.cmd, C.picked_faction)
+	card.add_child(select)
+	var row := hbox(10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	select.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = px(12)
+	row.offset_right = -px(12)
+	var side := 72 if _desk_compact else 92
+	row.add_child(_admiral_portrait(id, side))
+	var info := vbox(3)
+	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(info)
+	var name_line := Kit.label(_admiral_title(id), 19, k, GS.TEXT, GS.medium(), false)
+	var doctrine := Kit.label(str(a.doc), 17, k, GS.TEXT2, GS.medium(), false)
+	for line: Label in [name_line, doctrine]:
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_child(line)
+	var fit := func():
+		select.custom_minimum_size.y = maxf(px(side + 20), info.get_combined_minimum_size().y + px(16))
+	info.minimum_size_changed.connect(fit)
+	fit.call()
+	var links := hbox(6)
+	card.add_child(links)
+	if C.LINEAGE_TREES.has(id): add(links, kbtn("Lineage", "lineage", id, "link", 17))
+	if not owned:
+		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
+		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
+		links.add_child(buy if buy != null else lbl(unlock, 17, BONE3, null, false))
+	return card
+
+func _admiral_dossier(id, w: float, accent: Color) -> Control:
+	var a: Dictionary = C.ADMIRALS[id]
+	var panel := PanelContainer.new()
+	panel.name = "AdmiralDossier"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiF2.recess(panel, k, 18, 14, accent)
+	var row := hbox(18)
+	panel.add_child(row)
+	var side := 168 if _desk_compact else 216
+	var portrait := _admiral_portrait(id, side)
+	portrait.name = "SelectedAdmiral"
+	row.add_child(portrait)
+	var body := vbox(6)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(body)
+	var inner := w - px(side + 60)
+	body.add_child(Kit.label(_admiral_title(id).to_upper(), 30, k, GS.TEXT, Kit.head_font()))
+	body.add_child(Kit.label(str(a.doc), 18, k, accent, GS.medium()))
+	body.add_child(Kit.label(str(a.d), 18, k))
 	if C.jt(a.get("cmd")):
-		var ct = _cmd_text(a["cmd"], C.picked_faction)
-		var cmd_l = rich(c("Command:", BONE3) + " [b]" + esc(a["cmd"]["n"]) + "[/b]" + ("" if _desk_compact else ". " + c(esc(ct), GS.TEXT2)), 17)
-		cmd_l.tooltip_text = (ct + "\n" if _desk_compact else "") + "Gets stronger each round you hold it."; body.add_child(cmd_l)
-	# the starting fleet as silhouettes; the names on hover
+		var ct := _cmd_text(a.cmd, C.picked_faction)
+		var cmd_l := rich(c("Command:", BONE3) + " [b]" + esc(a.cmd.n) + "[/b]" + ("" if _desk_compact else ". " + c(esc(ct), GS.TEXT2)), 17)
+		cmd_l.tooltip_text = (ct + "\n" if _desk_compact else "") + "Gets stronger each round you hold it."
+		body.add_child(cmd_l)
+	var mastery := _mastery_bar(id, _desk_compact)
+	mastery.tooltip_text = str(mastery.get_meta("next_line", ""))
+	body.add_child(mastery)
 	var names = []; var sil = HBoxContainer.new(); sil.add_theme_constant_override("separation", px(10))
 	var n_ships = maxi(1, a["start"].size())
 	var sil_w = minf(float(px(90)), (inner - px(10) * (n_ships - 1)) / float(n_ships))   # the strip never widens its card
@@ -938,23 +1000,8 @@ func _admiral_card(id, w: float, accent: Color) -> Control:
 	if sil.get_child_count() > 0: fl.add_child(sil)
 	else: fl.add_child(Kit.label(", ".join(PackedStringArray(names)), 17, k, GS.TEXT2, null, true, inner / k))
 	body.add_child(fl)
-	if not un:
-		for ch in body.get_children(): ch.modulate.a = 0.55
-	# the foot: Lineage on the left, Select or Unlock on the right
-	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(8)); fr.custom_minimum_size.y = px(40); foot.add_child(fr)
-	var lin = kbtn("Lineage", "lineage", id, "link", 17) if C.LINEAGE_TREES.has(id) else null
-	if lin != null: fr.add_child(lin)
-	var sp = Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sp.mouse_filter = Control.MOUSE_FILTER_IGNORE; fr.add_child(sp)
-	if un:
-		var sb = kbtn("Selected" if picked else "Select", "pickAdmiral", id, "tab")
-		if sb != null:
-			if picked: sb.add_theme_color_override("font_color", GS.TEXT)
-			fr.add_child(sb)
-	else:
-		var ub = kbtn("Unlock: " + C.numstr(a.get("cost")) + " renown", "buyAdmiral", id, "quiet")
-		if ub != null: fr.add_child(ub)
-		else: fr.add_child(Kit.label("Unlock: " + C.numstr(a.get("cost")) + " renown", 17, k, GS.TEXT2, null, false))
-	return cv[0]
+	return panel
+
 func _run_opts_summary() -> String:
 	var bits = []
 	if C.run_opt.get("alt", false): bits.append("alternate fleet")
@@ -979,7 +1026,7 @@ func _desk_drawer(host: Control) -> void:
 	var dsc = ScrollContainer.new(); dsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; dsc.size_flags_vertical = Control.SIZE_EXPAND_FILL; v.add_child(dsc)
 	_page_scroll = dsc
 	var ro = _run_options(); ro.size_flags_horizontal = Control.SIZE_EXPAND_FILL; dsc.add_child(ro)
-	v.add_child(Kit.action_bar(k, [], Kit.button("Done", k, "primary", func(): close_run_options(false))))
+	v.add_child(Kit.action_bar(k, [], Kit.button("Done", k, "cta", func(): close_run_options(false))))
 var _drawer_shown := false
 func close_run_options(play_cancel := true) -> void:
 	if not desk_opts_open: return
@@ -1050,16 +1097,19 @@ func _mastery_bar(id, short := false) -> Control:
 func _run_options() -> Control:
 	var v = vbox(10)
 	v.add_child(Kit.heading("Run options", 34, k))
-	v.add_child(lbl("Experimental mode: a test setting, not the tuned game. Ships, ranges and maps play differently.", 17, BONE3))   # issue 2029 item 3: say what this switch is, in plain words
 	var trial = CheckBox.new()
 	trial.name = "MapTrialToggle"
-	trial.text = "Experimental mode: test new battle maps, faster ships and longer gun ranges"
+	trial.text = "Experimental mode"
+	trial.add_theme_font_override("font", GS.medium())
 	trial.tooltip_text = "Experimental mode. Also changes where ships start in Hunt, Ambush and boss fights. Applies to this whole run."
 	trial.add_theme_font_size_override("font_size", px(18))
 	trial.button_pressed = C.map_trial_choice
 	trial.toggled.connect(func(on): C.act("optMapTrial", "1" if on else "0"))
 	trial.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	v.add_child(trial)
+	var explanation := lbl("A test setting, not the tuned game. Try new battle maps, faster ships and longer gun ranges for this run.", 17, BONE2)
+	explanation.name = "TrialExplanation"
+	v.add_child(explanation)
 	var cards = vbox(14); var o = C.page["data"]["opts"]; var id = C.picked_admiral; var a = C.ADMIRALS[id]   # issue 1217: stacked in the desk's drawer
 	if int(o["ml"]) >= 1:
 		var cv = card(false, 380); cv[1].add_child(lbl("Starting fleet", 20, BONE, font_semi))
@@ -1166,9 +1216,9 @@ func _podium() -> Control:
 	# the bar
 	var back = kbtn("Back", "backToSetup", "", "back")
 	var go: Button
-	if aspect_pick != "": go = kbtn("Launch with " + str(C.ASPECTS[aspect_pick]["n"]), "pickAspect", aspect_pick, "primary")
+	if aspect_pick != "": go = kbtn("Launch with " + str(C.ASPECTS[aspect_pick]["n"]), "pickAspect", aspect_pick, "cta")
 	else:
-		go = Kit.button("Pick a refit to launch", k, "primary", Callable()); go.disabled = true
+		go = Kit.button("Pick a refit to launch", k, "cta", Callable()); go.disabled = true
 	go.name = "LaunchButton"
 	var bar = Kit.action_bar(k, [back], go)
 	bar.anchor_top = 1.0; bar.anchor_bottom = 1.0; bar.anchor_right = 1.0
@@ -1575,6 +1625,7 @@ func _jump_button() -> Button:
 	var jb = GS.sheet_jump_boxes(k)
 	b.theme_type_variation = UiF2.VAR_BTN_CTA
 	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, jb[st])
+	Kit.wire_feedback(b, jb["hover"])
 	b.focus_entered.connect(func(): b.add_theme_stylebox_override("normal", jb["hover"]))
 	b.focus_exited.connect(func(): b.add_theme_stylebox_override("normal", jb["normal"]))
 	b.disabled = not _can_jump()
@@ -1742,7 +1793,7 @@ func _slide_over(body: Control, left_at: float) -> Control:
 	shade.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: _close_overlay())
 	host.add_child(shade)
-	var p = PanelContainer.new(); p.add_theme_stylebox_override("panel", GS.column(k, left_at >= 0.0)); p.mouse_filter = Control.MOUSE_FILTER_STOP
+	var p = PanelContainer.new(); UiF2.style_panel(p, UiF2.VAR_MODAL, k, 0, 0); p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.anchor_bottom = 1.0
 	var available := get_viewport().get_visible_rect().size.x
 	var drawer_width := minf(px(OVER_W), available)
@@ -1981,10 +2032,7 @@ func _spec_drawer(parent: VBoxContainer, ship: Dictionary, key: String) -> void:
 	b.pressed.connect(func():
 		spec_open[key] = not spec_open.get(key, false); box.visible = spec_open[key]
 		b.text = ("Hide specs" if box.visible else "Full specs") + "  " + ("▴" if box.visible else "▾"))
-	for line in FleetManifest.spec_lines(C, ship):
-		var role := str(line["k"])
-		var tint: Color = {"shield": GS.GLACIER, "captain": VERD, "ability": BONE, "weapon": BONE}.get(role, BONE2)
-		Kit.append_text(box, line["t"], "Full specs", role, k, tint)
+	FleetManifest.append_specs(box, C, ship, k, true)
 func _preview_row(rows: Array, stat_key: String) -> Dictionary:
 	for row in rows:
 		if row["stat_key"] == stat_key: return row
@@ -2745,7 +2793,7 @@ func _modal(md: Dictionary) -> void:
 			var region_name := str(C.REGIONS.get(region, {}).get("n", ""))
 			var sec_hdr := vbox(4); sec_hdr.set_meta("keep", true); sec_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var sec_kicker: String = ("SECTOR " + str(C.roman(R["sector"])) + (" · SECTOR BRIEFING" if intro else " · JUMP COMPLETE")) if region_name != "" else ("SECTOR BRIEFING" if intro else "JUMP COMPLETE")
-			var k_lbl := _plain(sec_kicker.to_upper(), screen, "kicker", UiF2.EMBER_CORE, font_caps, "hint")
+			var k_lbl := _plain(sec_kicker.to_upper(), screen, "kicker", UiF2.EMBER_CORE, GS.medium(), "hint")
 			k_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			sec_hdr.add_child(k_lbl)
 			var sec_title: String = region_name.to_upper() if region_name != "" else ("SECTOR " + str(C.roman(R["sector"]))).to_upper()
@@ -2795,7 +2843,7 @@ func _modal(md: Dictionary) -> void:
 				var na = d["adapt"]; var nf = d["adaptFac"]
 				var aw = blk(ALERT, 6, 16, 12); aw[0].set_meta("keep", true)
 				aw[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				var ah = hbox(8); ah.add_child(tagl("Nemesis", ALERT, true)); ah.add_child(lbl("ADAPTED TO YOU", 17, BONE, font_caps, false)); aw[1].add_child(ah)
+				var ah = hbox(8); ah.add_child(tagl("Nemesis", ALERT, true)); ah.add_child(lbl("ADAPTED TO YOU", 17, BONE, GS.medium(), false)); aw[1].add_child(ah)
 				Kit.append_text(aw[1], str(d.get("adaptWho", "")) + " has adapted: " + str(C.nemAdaptName(na, nf)), screen, "detail", k, BONE)
 				Kit.append_text(aw[1], "If you meet this hunter again: " + str(C.nemAdaptDesc(na, nf)), screen, "detail", k, BONE2)
 				var adapt_why := str(d.get("adaptWhy", "")).strip_edges()
@@ -2821,12 +2869,7 @@ func _modal(md: Dictionary) -> void:
 			var dossier_box := PanelContainer.new()
 			dossier_box.set_meta("keep", true); dossier_box.set_meta("enemy_dossier_drawer", true)
 			dossier_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var dsb := StyleBoxFlat.new()
-			dsb.bg_color = Color(0.055, 0.068, 0.088, 0.96)
-			dsb.border_color = _fac_bar_col(str(d["fac"]))
-			dsb.set_border_width_all(0); dsb.border_width_left = maxi(3, px(3)); dsb.set_corner_radius_all(0)
-			dsb.content_margin_left = px(16); dsb.content_margin_right = px(16); dsb.content_margin_top = px(12); dsb.content_margin_bottom = px(12)
-			dossier_box.add_theme_stylebox_override("panel", dsb)
+			UiF2.recess(dossier_box, k, 16, 12, _fac_bar_col(str(d["fac"])))
 			var dv := vbox(8); dv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			dv.add_child(sec_head("Enemy dossier", str(F["n"]).to_upper(), BONE2))
 			for block in Kit.text_blocks(str(F.get("blurb", "")), Kit.text_cap(screen, "briefing")[0]):
@@ -2973,7 +3016,18 @@ func _modal(md: Dictionary) -> void:
 			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
 			if d.get("extra", "") != "": p.call(d["extra"], VERD)
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
-			var has_table := AfterAction.append(self, v, AfterAction.source(sm, R), width, _report_killmail)
+			var report_data := AfterAction.source(sm, R)
+			var report_host: VBoxContainer = v
+			if victory and not d["wrecks"].is_empty():
+				var rows := AfterAction.fleet_rows(report_data.get("ship_rollups", {}))
+				if not rows.is_empty():
+					var best := AfterAction.mvp(AfterAction.with_fleet_facts(rows, C))
+					var summary := lbl("MVP  %s  ·  %s  |  Losses  %d" % [best.ship_name, best.captain.full_name, lost.size()], 18, BONE, GS.medium())
+					summary.name = "SalvageSummary"
+					v.add_child(summary)
+					report_host = Kit.disclosure(v, "Full battle report", "Modals", k)
+					report_host.name = "BattleReportDetails"
+			var has_table := AfterAction.append(self, report_host, report_data, width, _report_killmail)
 			if not lost.is_empty(): p.call("Lost: " + ", ".join(lost) + ".", BLOOD)
 			for line in fates: p.call(line, BONE2)
 			if victory and not d["wrecks"].is_empty(): _salvage_choices(v, d["wrecks"], acts, width)
@@ -3068,7 +3122,12 @@ func _modal(md: Dictionary) -> void:
 				var tag = ("Duo: " + " + ".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["short"]))))) if C.jt(duo) else str(R0["n"])
 				var detail: String = C.BOON_D[o["id"]][r]
 				var fleet_line := _boon_fleet_line(o["id"], r)
-				add(v, choice(b["n"], detail, "takeBoon", i, acts, Color(C.PATRONS[duo[0]]["col"]) if C.jt(duo) else pc,
+				# The eligibility line already gives names and a count for matching equipment.
+				if fleet_line.is_empty():
+					tag += "  ·  Fleet-wide (%d)" % R.fleet.size()
+				elif not fleet_line.begins_with("Affects "):
+					tag += "  ·  0 eligible ships"
+				add(v, choice(b["n"], detail, "takeBoon", i, acts, null,
 					tag, EMBER if C.jt(duo) else Color(R0["col"]), false, fleet_line))
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts),
 				abtn("Decline: take " + C.numstr(d.get("declineCred", 0)) + " " + C.hullWord(), "boonDecline", "", false, false, acts)]))
@@ -3106,6 +3165,8 @@ func _modal(md: Dictionary) -> void:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))
 	_well_text(v)
 	var actions: Control
+	if md["kind"] == "victory" and not d["wrecks"].is_empty():
+		v.add_child(_wreck_ledger.footer)
 	var last := v.get_child(-1) as Control if v.get_child_count() > 0 else null
 	if last != null and last.has_meta("modal_actions"):
 		actions = last
@@ -3116,6 +3177,7 @@ func _modal(md: Dictionary) -> void:
 		if not is_instance_valid(sc) or not is_instance_valid(v) or sc.is_queued_for_deletion(): return
 		var reserved := (actions.get_combined_minimum_size().y + px(8)) if is_instance_valid(actions) else 0.0
 		sc.custom_minimum_size.y = minf(maxf(px(48), view_size.y * 0.9 - px(48) - reserved), v.get_combined_minimum_size().y + px(8))
+	if is_instance_valid(actions): actions.minimum_size_changed.connect(fit, CONNECT_DEFERRED)
 	v.minimum_size_changed.connect(fit, CONNECT_DEFERRED)
 	fit.call()
 	var first: Control
@@ -3196,20 +3258,8 @@ func _tactical_chip(text: String, accent_col: Color, text_col := BONE) -> PanelC
 	p.set_meta("tactical_chip", true)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(lerpf(0.055, accent_col.r, 0.14), lerpf(0.068, accent_col.g, 0.14), lerpf(0.088, accent_col.b, 0.14), 0.96)
-	sb.border_color = Color(accent_col, 0.65)
-	sb.border_width_left = maxi(3, px(3))
-	sb.border_width_top = maxi(1, px(1))
-	sb.border_width_right = maxi(1, px(1))
-	sb.border_width_bottom = maxi(1, px(1))
-	sb.set_corner_radius_all(0)
-	sb.content_margin_left = px(10)
-	sb.content_margin_right = px(10)
-	sb.content_margin_top = px(4)
-	sb.content_margin_bottom = px(4)
-	p.add_theme_stylebox_override("panel", sb)
-	var l := lbl(text.to_upper(), 17, text_col, font_caps, false)
+	UiF2.recess(p, k, 10, 4, accent_col)
+	var l := lbl(text.to_upper(), 17, text_col, GS.medium(), false)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(l)
 	return p
@@ -3265,14 +3315,7 @@ func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: boo
 	p.set_meta("keep", true); p.set_meta("conditions_strip", true)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.055, 0.068, 0.088, 0.96)
-	sb.border_color = UiF2.STEEL_MUTED
-	sb.set_border_width_all(maxi(1, px(1)))
-	sb.set_corner_radius_all(0)
-	sb.content_margin_left = px(16); sb.content_margin_right = px(16)
-	sb.content_margin_top = px(12); sb.content_margin_bottom = px(12)
-	p.add_theme_stylebox_override("panel", sb)
+	UiF2.recess(p, k, 16, 12)
 	var inner := vbox(8); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var cond_tag := str(cond["n"]).to_upper() if (cond is Dictionary and str(cond.get("n", "")) != "") else "CLEAR LANES"
 	inner.add_child(sec_head("Sector conditions", cond_tag, EMBER if cond is Dictionary else BONE3))
@@ -3394,13 +3437,15 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	var fl = o.get("fl")
 	if (fl is Dictionary and C.jt(fl.get("ch_hunger"))) or str(o.get("flag", "")) == "ch_hunger":
 		out.append(["Silences Memory", BLOOD, BLOOD])
+	if out.is_empty() and r is Dictionary and r.is_empty():
+		out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2])
 	return out
 
 func _event_header(ev: Dictionary, screen: String, show_charge := true) -> Control:
 	var box := vbox(6); box.set_meta("keep", true); box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var arc_name := str(ev.get("arc_name", "")).strip_edges()
 	var kicker_txt := arc_name.to_upper() if arc_name != "" else ("FOLLOW-UP ENCOUNTER" if bool(ev.get("queuedOnly", false)) else "SECTOR ENCOUNTER")
-	var kicker := _plain(kicker_txt, screen, "kicker", UiF2.EMBER_CORE if arc_name != "" else BONE3, font_caps, "hint")
+	var kicker := _plain(kicker_txt, screen, "kicker", UiF2.EMBER_CORE if arc_name != "" else BONE3, GS.medium(), "hint")
 	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_child(kicker)
 	var title_txt := str(ev.get("t", "")).strip_edges()
@@ -3419,17 +3464,7 @@ func _event_callout(text: String, screen: String, role: String, col: Color, bar_
 	var p := PanelContainer.new(); p.set_meta("keep", true)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg_col
-	sb.border_color = bar_col
-	sb.set_border_width_all(0)
-	sb.border_width_left = maxi(3, px(3))
-	sb.set_corner_radius_all(0)
-	sb.content_margin_left = px(14)
-	sb.content_margin_right = px(12 if bg_col.a > 0.0 else 2)
-	sb.content_margin_top = px(8 if bg_col.a > 0.0 else 2)
-	sb.content_margin_bottom = px(8 if bg_col.a > 0.0 else 2)
-	p.add_theme_stylebox_override("panel", sb)
+	UiF2.recess(p, k, 14, 8 if bg_col.a > 0.0 else 4, bar_col)
 	var inner := vbox(6); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for block in Kit.text_blocks(text, Kit.text_cap(screen, role)[0]):
 		var l := _plain(block, screen, role, col, null, style)
@@ -3453,20 +3488,10 @@ func _comms_quote_box(speaker: String, dialogue: String, screen: String, role: S
 	p.set_meta("keep", true); p.set_meta("comms_box", true)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.052, 0.064, 0.084, 0.96)
-	sb.border_color = accent_col
-	sb.set_border_width_all(0)
-	sb.border_width_left = maxi(3, px(3))
-	sb.set_corner_radius_all(0)
-	sb.content_margin_left = px(16)
-	sb.content_margin_right = px(14)
-	sb.content_margin_top = px(10)
-	sb.content_margin_bottom = px(12)
-	p.add_theme_stylebox_override("panel", sb)
+	UiF2.recess(p, k, 16, 11, accent_col)
 	var inner := vbox(6); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sp_col := accent_col.lerp(UiF2.TEXT_BRIGHT, 0.50)
-	var sp_lbl := _plain(speaker.to_upper(), screen, "speaker", sp_col, font_caps, "hint")
+	var sp_lbl := _plain(speaker.to_upper(), screen, "speaker", sp_col, GS.medium(), "hint")
 	sp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inner.add_child(sp_lbl)
 	for block in Kit.text_blocks(dialogue, Kit.text_cap(screen, role)[0]):

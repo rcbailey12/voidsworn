@@ -232,6 +232,23 @@ func run() -> void:
 		var primary_words: Array = page().primary.find_children("*", "Label", true, false)
 		check(primary_words.size() == 1 and primary_words[0].text == "DONE" and page().primary.get_global_rect().encloses(primary_words[0].get_global_rect()),
 			"Done fits without a repeat key hint at scale " + str(scale))
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
+			UI.UiScale.set_player(scale)
+			ui._rescale()
+			fixture("voidsworn", 3)
+			await frames()
+			var p = page()
+			var usable: float = p.manifest_w + p.middle_w + p.sheet_w
+			check(is_equal_approx(p.manifest_w / usable, 0.32) and is_equal_approx(p.middle_w / usable, 0.42) and is_equal_approx(p.sheet_w / usable, 0.26), "32/42/26 at %s x %s" % [size, scale])
+			check(not text(p.workspace).contains("WRATH OF VESPER") and text(p.detail).contains("WRATH OF VESPER"), "one selected ship heading")
+			var rows: Array = p.detail.find_children("*", "HBoxContainer", true, false).filter(func(row): return row.has_meta("weapon_row"))
+			check(rows.size() == C.derive(C.flagshipOf()).weapons.size() + 1, "one row per derived weapon and header")
+			for row: HBoxContainer in rows:
+				check(row.get_child_count() == 4 and row.get_global_rect().end.x <= p.detail.get_global_rect().end.x + 1, "weapon row fits")
+				for i in row.get_child_count():
+					check(row.get_child(i).global_position.x == rows[0].get_child(i).global_position.x, "weapon columns align")
 	UI.UiScale.player = 1.0; ui._rescale()
 	fixture("voidsworn", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
 	print("FL5: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
