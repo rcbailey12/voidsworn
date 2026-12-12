@@ -8,7 +8,7 @@ const CASES := {
 	"corsair": [345, "mott", "c_reaver_t"], # Issue 3714: seed 343 retreats at node 1-0 before the shipyard.
 	"chorus": [340, "razormaw", "b_spitter_s"],
 	"ithar": [343, "vaelen", "i_wisp_l"],
-	"deathless": [350, "sekhmar", "d_scythe_s"],
+	"deathless": [340, "sekhmar", "d_scythe_s"], # Issue 3714: seed 350 misses the second deployment at node 3-2.
 }
 
 

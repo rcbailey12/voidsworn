@@ -1188,28 +1188,55 @@ func _cloud_blob(T: Dictionary, type: String, target_n: int, c0: int, c1: int, r
 			var key := hkey(h.q, h.r)
 			if onBoard(h.q, h.r) and not T.has(key):
 				available[Vector2i(h.q, h.r)] = key
-	# A seed can land in a pocket behind rocks. Try another component in that
-	# case, keeping only the largest if none has room for the full bank.
-	var best := []
-	while best.size() < target_n and available.size() > best.size():
-		var bank := []
-		var frontier := {}
-		var cell: Vector2i = pick(available.keys())
-		while true:
-			bank.append(available[cell])
-			available.erase(cell)
-			frontier.erase(cell)
-			if bank.size() == target_n: break
+	# Compare distinct starts on the same open board. A full bank can still be
+	# strung out through a corridor, even with plenty of space elsewhere.
+	var starts := available.keys()
+	var best := {}
+	var best_score := -INF
+	for attempt in mini(10, starts.size()):
+		var centre: Vector2i = starts.pop_at(int(ri(0, starts.size() - 1)))
+		var bank := _grow_cloud(available, centre, target_n)
+		var diameter := 0
+		var degree_sum := 0
+		var thin := 0
+		for cell: Vector2i in bank:
+			var degree := 0
 			for d in DIRS:
-				var next := cell + Vector2i(d[0], d[1])
-				if not available.has(next): continue
-				# Randomise the rim once per hex. Each extra shared side favours filling a gap.
-				if not frontier.has(next): frontier[next] = rnd() * 2.5
-				frontier[next] += 1.0
-			if frontier.is_empty(): break
-			cell = frontier.find_key(frontier.values().max())
-		if bank.size() > best.size(): best = bank
-	for key in best: T[key] = type
+				if bank.has(cell + Vector2i(d[0], d[1])): degree += 1
+			degree_sum += degree
+			if degree <= 2: thin += 1
+			for other: Vector2i in bank:
+				diameter = maxi(diameter, _cloud_distance(cell - other))
+		# Prefer size first, then shared sides and a short, thick rim.
+		var score := degree_sum - 2 * thin - 4 * diameter
+		if bank.size() > best.size() or (bank.size() == best.size() and score > best_score):
+			best = bank
+			best_score = score
+		if bank.size() == target_n and diameter <= 5 and degree_sum >= 3.6 * target_n and thin <= 2:
+			break
+	for cell in best: T[available[cell]] = type
+
+func _cloud_distance(delta: Vector2i) -> int:
+	return maxi(maxi(absi(delta.x), absi(delta.y)), absi(delta.x + delta.y))
+
+func _grow_cloud(available: Dictionary, centre: Vector2i, target_n: int) -> Dictionary:
+	var bank := {}
+	var frontier := {}
+	var cell := centre
+	for i in target_n:
+		bank[cell] = true
+		frontier.erase(cell)
+		if bank.size() == target_n: break
+		for d in DIRS:
+			var next := cell + Vector2i(d[0], d[1])
+			if not available.has(next) or bank.has(next): continue
+			# Break ties once per rim cell. Reward every shared side, but
+			# favour filling close gaps over extending a narrow arm.
+			if not frontier.has(next): frontier[next] = rnd() - _cloud_distance(next - centre)
+			frontier[next] += 2.0
+		if frontier.is_empty(): break
+		cell = frontier.find_key(frontier.values().max())
+	return bank
 
 func deploy(units: Array, side, zoneFn = null) -> void:
 	var mode = B["deployMode"] if jt(B.get("deployMode")) else "line"; var midR = floori(BH / 2.0)

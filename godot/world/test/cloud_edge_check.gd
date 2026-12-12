@@ -88,6 +88,24 @@ func _bank(rules, terrain: Dictionary, kind: String, expected: bool, inset: int,
 	var minimum := 14 if kind == "neb" else 16
 	_check(cells.size() >= minimum and cells.size() <= minimum + 8, "%s %s size %d" % [label, kind, cells.size()])
 	if cells.is_empty(): return
+	var diameter := 0
+	var degree_sum := 0
+	var tips := 0
+	var thin := 0
+	for a: Vector2i in cells:
+		var degree := 0
+		for d in rules.DIRS:
+			if cells.has(a + Vector2i(d[0], d[1])): degree += 1
+		degree_sum += degree
+		if degree == 1: tips += 1
+		if degree <= 2: thin += 1
+		for b: Vector2i in cells:
+			var delta := a - b
+			diameter = maxi(diameter, (absi(delta.x) + absi(delta.y) + absi(delta.x + delta.y)) / 2)
+	var mean := float(degree_sum) / cells.size()
+	var stats := "%s %s: %d hexes, diameter %d, mean degree %.2f, %d tips, %d thin" % [
+		label, kind, cells.size(), diameter, mean, tips, thin]
+	_check(diameter <= 6 and mean >= 2.8 and tips <= 2 and thin <= 0.35 * cells.size(), stats)
 	var pending := [cells.keys()[0]]
 	while not pending.is_empty():
 		var h: Vector2i = pending.pop_back()
@@ -109,6 +127,11 @@ func _generated_banks() -> void:
 	var split := {"8,8": "rock"}
 	rules._cloud_blob(split, "neb", 14, 10, 15, 8, 8)
 	_check(split == {"8,8": "rock", "9,8": "neb", "10,8": "neb", "11,8": "neb"}, "use one open pocket")
+	# The first full bank here used to trail through a one-hex corridor for 14 cells.
+	rules.ARENA = rules.ARENAS.strip.duplicate()
+	rules.ARENA.kind = "strip"
+	rules.rng.rnd_seed(180457)
+	_bank(rules, rules.genTerrain("belt", "dense", {}), "neb", true, 5, "strip belt/dense seed 180457")
 	var cases := []
 	for map in ["station", "planet", "graveyard", "belt", "storm"]:
 		for shape in ["open", "dense"]:
