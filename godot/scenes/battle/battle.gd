@@ -2727,7 +2727,11 @@ var reduce_flashing := false
 var shake_scale := 1.0
 
 
+var _title_sky_comfort: Array = []
+
+
 func _title_sky_options() -> Dictionary:
+	_title_sky_comfort = [reduce_motion, reduce_flashing]
 	return {"stage": 1, "reduce_motion": reduce_motion, "reduce_flashing": reduce_flashing}
 
 
@@ -2736,7 +2740,7 @@ func set_fx_opts(rf: bool, sh: float) -> void:
 
 
 func set_comfort(motion: bool, flashing: bool, shake: float) -> void:
-	var update_sky := motion != reduce_motion or flashing != reduce_flashing
+	var update_sky := _title_sky_comfort != [motion, flashing]
 	reduce_motion = motion
 	if hud is HUD:
 		hud.comms_still = motion
@@ -9202,7 +9206,8 @@ func _toggle_opt(k: String) -> void:
 			set_fx_opts(not reduce_flashing, shake_scale)
 			option_changed.emit("reduce_flashing", reduce_flashing)
 		"motion":
-			set_comfort(not reduce_motion, reduce_flashing, shake_scale)
+			reduce_motion = not reduce_motion
+			set_comfort(reduce_motion, reduce_flashing, shake_scale)
 			option_changed.emit("reduce_motion", reduce_motion)
 		"uiscale":
 			var i := 0
