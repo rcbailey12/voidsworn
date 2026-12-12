@@ -102,7 +102,7 @@ static func surface_box(sd: Dictionary) -> AABB:
 	var cached: Variant = _surface_boxes.get(key)
 	_mutex.unlock()
 	if cached is AABB:
-		return xf * (cached as AABB)
+		return _surface_bounds(xf, cached as AABB)
 	var box := AABB(v[0], Vector3.ZERO)
 	for p: Vector3 in v:
 		if not p.is_finite():
@@ -112,7 +112,20 @@ static func surface_box(sd: Dictionary) -> AABB:
 	if generation == _gen:
 		_surface_boxes[key] = box
 	_mutex.unlock()
-	return xf * box
+	return _surface_bounds(xf, box)
+
+
+# Float32 centre plus half-diagonal bounds the magnitude of every vertex.
+# Leave room for rounding the endpoints, distances and packed radii too.
+static func _spatial_pad(c: Vector3, r: float) -> float:
+	return maxf(1.0, c.length() + r) * 1e-5
+
+
+static func _surface_bounds(xf: Transform3D, box: AABB) -> AABB:
+	var world := xf * box
+	# Include the operands even if translation cancels most of the transformed position.
+	var scale := xf.basis.x.length() + xf.basis.y.length() + xf.basis.z.length()
+	return world.grow(_spatial_pad(xf.origin, scale * (box.position.length() + box.size.length())))
 
 
 # Add the time since t_us (microseconds) to prof[key] in milliseconds; returns now.
@@ -475,7 +488,11 @@ static func _reach(E: Mark) -> PackedFloat32Array:
 	var r_ref: float = (E.treach + E.hl) if E.tess > 0.0 else 0.0
 	# peel_at reaches as far as the cut radius, buckle_at as far as the influence
 	r_inf = maxf(r_inf, r_cut)
-	return PackedFloat32Array([maxf(maxf(r_inf, r_cut), maxf(r_ovl, r_ref)), r_inf, r_cut, r_ovl, r_ref])
+	# The mark can be much larger than the patch. Budget its rounding once
+	# per mark, outside both spatial loops, before packing the reach values.
+	var reach := maxf(maxf(r_inf, r_cut), maxf(r_ovl, r_ref))
+	var pad := _spatial_pad(E.c, reach)
+	return PackedFloat32Array([reach + pad, r_inf + pad, r_cut + pad, r_ovl + pad, r_ref + pad])
 
 
 # Is every point within rad of cen inside E's overlay (the exact _in_overlay test), and does every triangle of the
@@ -550,6 +567,7 @@ static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0, pmarks
 		gents.clear()
 		var gc := st.group_cen[g]
 		var gr := st.group_rad[g] + slack
+		gr += _spatial_pad(gc, gr)
 		for ei in ne:
 			var rr0: PackedFloat32Array = reach[ei]
 			var r: float = rr0[0] + gr
@@ -561,7 +579,9 @@ static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0, pmarks
 		for l in range(g * GROUP, l1):
 			var lc := st.leaf_cen[l]
 			var lr := st.leaf_rad[l] + slack
-			var le := sqrt(st.leaf_e2[l]) + 2.0 * slack
+			var allowance := _spatial_pad(lc, lr)
+			lr += allowance
+			var le := sqrt(st.leaf_e2[l]) + 2.0 * (slack + allowance)
 			var lcos: float = st.leaf_cos[l] if slack == 0.0 else -2.0
 			var sub: Array = []
 			var sub_m: Array[Mark] = []
@@ -758,25 +778,32 @@ static func _wave_amp(waves: Variant) -> float:
 # waves add at most the sum of their amplitudes), so a patch near any of them says no and its triangles are asked one
 # by one, exactly as before.
 static func plan_decided(plan: Dictionary, c: Vector3, r: float) -> bool:
+	# Widen before any rejection, including path, bite and machine tests.
+	r += _spatial_pad(c, r)
 	var mach: Dictionary = plan.get("mach", {})
 	if not mach.is_empty():
 		var mach_all: AABB = mach["all"]
-		if mach_all.intersects(AABB(c - Vector3.ONE * r, Vector3.ONE * r * 2.0)):
+		# The exact lookup gates all individual boxes on this union. Cover both
+		# rounded endpoints even when position and size nearly cancel.
+		var extent := Vector3.ONE * (r + _spatial_pad(mach_all.position, mach_all.size.length()))
+		if mach_all.intersects(AABB(c - extent, extent * 2.0)):
 			return false
 	var bite: Dictionary = plan.get("bite", {})
 	if not bite.is_empty():
 		var rb := maxf(float(bite["rx"]), float(bite["ry"])) * 1.17
 		var bite_c: Vector3 = bite["c"]
 		var d: Vector3 = c - bite_c
+		var distance := d.length()
+		var bite_r := r + distance * 1e-5
 		if bite.has("drill"):
 			# a shaft from the hit side: open along the outward axis, closed drill deep inward
 			var bite_out: Vector3 = bite["out"]
 			var o: Vector3 = bite_out.normalized()
 			var t := d.dot(o)
 			var side := (d - o * t).length()
-			if side - r <= rb * 1.2 and t + r >= -float(bite["drill"]) * 1.05:
+			if side - bite_r <= rb * 1.2 and t + bite_r >= -float(bite["drill"]) * 1.05:
 				return false
-		elif d.length() - r <= rb:
+		elif distance - bite_r <= rb:
 			return false
 	var chips: Dictionary = plan.get("chips", {})
 	var band := float(chips["band"]) if not chips.is_empty() else 0.0
@@ -807,7 +834,7 @@ static func plan_decided(plan: Dictionary, c: Vector3, r: float) -> bool:
 			var m := absf(d.dot(sd) - zk)
 			# Float32 leaf bounds and dot products can round a touching vertex onto
 			# the strict positive side. Expand both projections before bounding the kink.
-			var padded_r := r + maxf(1e-5, (c.length() + d.length() + r) * 1e-5)
+			var padded_r := r + d.length() * 1e-5
 			var rn := padded_r * n.length()
 			var rs := padded_r * sd.length()
 			var w := _wave_amp(b.get("waves", []))

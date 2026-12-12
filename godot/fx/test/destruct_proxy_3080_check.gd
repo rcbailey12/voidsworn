@@ -299,6 +299,22 @@ func _midpoint_channels() -> void:
 # The origin belongs to piece zero even when float32 rounds cn - rn above zero.
 func _boundary_triangle() -> void:
 	var vl := PackedVector3Array([Vector3.ZERO, Vector3(2, 0, 0), Vector3(0, 2, 0)])
+	var plan := {"L": 3.0, "n_main": 2, "n_frag": 0, "bite": {}, "chips": {}, "breaks": [
+		{"at": Vector3.ZERO, "n": Vector3(1, 1, 0).normalized(), "side": Vector3.BACK,
+			"k": 0.0, "zk": 0.0, "waves": []}]}
+	_check_boundary(vl, plan, "origin")
+	# The unpadded sphere ends just short of the machine, despite both far vertices being inside.
+	var box := AABB(Vector3(0.009999996, -0.1, -0.1), Vector3(1, 0.2, 0.2))
+	plan["mach"] = {"all": box, "boxes": [box], "piece": PackedInt32Array([1]),
+		"x0": box.position.x, "bw": 1.0, "bins": [PackedInt32Array([0])]}
+	plan["L"] = 10.0
+	plan["breaks"] = [{"at": Vector3(0.3, 0, 0), "n": Vector3.RIGHT, "side": Vector3.BACK,
+		"k": 0.0, "zk": 0.0, "waves": []}]
+	_check_boundary(PackedVector3Array([Vector3(-0.28, 0, 0), Vector3(0.01, 0.00001, 0),
+		Vector3(0.01, 0, 0.00001)]), plan, "machine")
+
+
+func _check_boundary(vl: PackedVector3Array, plan: Dictionary, label: String) -> void:
 	var idx := PackedInt32Array([0, 1, 2])
 	var dense := PackedInt32Array()
 	for i in PROXY.MIN_TRIS:
@@ -310,23 +326,23 @@ func _boundary_triangle() -> void:
 	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.UP, Vector3.RIGHT])
 	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN])
 	arr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.RED, Color.GREEN, Color.BLUE])
-	var plan := {"L": 3.0, "n_main": 2, "n_frag": 0, "bite": {}, "chips": {}, "breaks": [
-		{"at": Vector3.ZERO, "n": Vector3(1, 1, 0).normalized(), "side": Vector3.BACK,
-			"k": 0.0, "zk": 0.0, "waves": []}]}
 	var exact := {}
 	for mode in [0, 1]:
 		PROXY.enabled_override = mode
 		var pre := PROXY.plan_pieces(vl, dense, plan, DEATH._piece_at)
 		_ok(pre.is_empty() if mode == 0 else pre.size() == PROXY.MIN_TRIS and pre[0] == -1,
-			"boundary: tangent patch needs exact edge tests (mode=%d)" % mode)
-		var result := DEATH._refine(plan, vl, arr, idx, 3.0 * DEATH.REFINE_EPS_SKIN, false, null, false, pre.slice(0, 1))
+			"%s: tangent patch needs exact edge tests (mode=%d)" % [label, mode])
+		var result := DEATH._refine(plan, vl, arr, idx, float(plan["L"]) * DEATH.REFINE_EPS_SKIN, false, null, false, pre.slice(0, 1))
 		if mode == 0:
 			exact = result
-			_ok(exact["idx"].size() > 3, "boundary: exact cut subdivides at the origin")
+			if plan.has("mach"):
+				_ok(exact["idx"].size() == 9, "machine: exact cut produces three triangles")
+			else:
+				_ok(exact["idx"].size() > 3, "boundary: exact cut subdivides at the origin")
 		else:
 			_ok(result["idx"] == exact["idx"] and result["piece"] == exact["piece"]
 				and result["vl"] == exact["vl"] and result["arr"] == exact["arr"],
-				"boundary: identical indices, pieces, positions and attributes")
+				"%s: identical indices, pieces, positions and attributes" % label)
 	PROXY.enabled_override = -1
 
 
