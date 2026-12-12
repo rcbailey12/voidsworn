@@ -544,7 +544,8 @@ func _detail_bb(info: Dictionary) -> String:
 		bb += "\n[b]%s[/b]\n%s" % [str(ex[0]), str(ex[1])]
 	if info.get("side", "") == "player":
 		# On hover the section headings separate the groups without blank lines.
-		bb += "\n[font_size=%d]%s[/font_size]" % [s(17), keys_text().replace("\n\n", "\n")]
+		var classic_flag: Variant = info.get("classic") if info.has("classic") else null
+		bb += "\n[font_size=%d]%s[/font_size]" % [s(17), keys_text(classic_flag).replace("\n\n", "\n")]
 	return bb
 
 
@@ -556,8 +557,14 @@ func _show_dtip() -> void:
 	_ledger_tip(recol(_detail_bb(_panel_info)), ledger.sheet_r.position + Vector2(s(Ledger.MARGIN), s(28)))
 
 
-func keys_text() -> String:
+func _is_classic() -> bool:
+	return str(ledger.top.get("end_text", "")) == "End turn"
+
+
+func keys_text(classic_mode: Variant = null) -> String:
 	# Inherit the current font size so a Controls page restored after resize scales with the menu.
+	var is_classic: bool = bool(classic_mode) if classic_mode != null else _is_classic()
+	var space_action: String = "end turn" if is_classic else "end ship"
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
@@ -565,7 +572,7 @@ func keys_text() -> String:
 		"[b]B[/b] brace    [b]X[/b] ram    [b]G[/b] board",
 		"[b]Enter[/b] confirm plan, or click the hex or target again.",
 		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
-		"[b]Esc[/b] clear plan    [b]Space[/b] end ship    [b]Tab[/b] next ship",
+		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
 		"[b]WASD[/b] or left-drag pan    Right-drag orbit    Wheel zoom",
@@ -864,12 +871,25 @@ func _fit_hover(panel: PanelContainer, label: RichTextLabel, bb: String, preferr
 	var padding: Vector2 = panel.get_theme_stylebox("panel").get_minimum_size()
 	var available: Vector2 = root.get_viewport_rect().size - padding - Vector2.ONE * s(20)
 	available.y -= s(Ledger.SHELF_H)
+	label.fit_content = true
+	label.scroll_active = false
+	label.custom_minimum_size.y = 0
 	label.text = bb
 	for width: int in [preferred, 560, 760, 960]:
 		label.custom_minimum_size.x = minf(s(width), available.x)
 		label.size.x = label.custom_minimum_size.x
 		if label.get_content_height() <= available.y or label.size.x >= available.x:
 			break
+	if label.get_content_height() > available.y:
+		label.custom_minimum_size.x = available.x
+		label.size.x = available.x
+	if label.get_content_height() > available.y:
+		var max_h: float = maxf(float(s(120)), available.y)
+		label.fit_content = false
+		label.scroll_active = true
+		label.custom_minimum_size.y = max_h
+		label.size.y = max_h
+		label.scroll_to_line(0)
 
 
 var _tip_at := Vector2.ZERO

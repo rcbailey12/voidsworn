@@ -8748,7 +8748,7 @@ func _attack_tip(t_id: String) -> String:
 	# The same weapon set and position as the activation card and target box.
 	var firing := _shown_set(t_id)
 	var volley := _volley_preview(sel, firing, t_id, shot, _aim_sec(t_id))
-	var idx: Array = [armed] if armed >= 0 else range(su["weapons"].size())
+	var idx: Array = range(su["weapons"].size()) if (burn or _aimed(t_id) or armed < 0) else [armed]
 	var blockers := _shot_blockers(tv)
 	for i in idx:
 		var vw: Dictionary = su["weapons"][i]
@@ -9271,7 +9271,7 @@ func _open_menu(row := -1) -> void:
 
 
 func _open_controls() -> void:
-	hud.show_menu("Controls", [["Back", "menu"], ["Floating battle log: %s" % ("On" if hud.log_enabled else "Off"), "log_setting"]], -1, hud.keys_text())
+	hud.show_menu("Controls", [["Back", "menu"], ["Floating battle log: %s" % ("On" if hud.log_enabled else "Off"), "log_setting"]], -1, hud.keys_text(_classic()))
 
 
 const UI_SCALES := [[0.9, "Small"], [1.0, "Normal"], [1.15, "Large"], [1.3, "Larger"]]
@@ -10094,6 +10094,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 		if F is Dictionary and str(F.get("blurb", "")) != "":
 			extra.append([str(F.get("n", "")), "[color=#a7b09d]%s[/color]" % str(F["blurb"])])
 	info["extra"] = extra
+	info["classic"] = _classic()
 
 
 # ---------------------------------------------------------------- per frame: nameplates, floats, bot

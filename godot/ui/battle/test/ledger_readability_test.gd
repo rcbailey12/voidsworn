@@ -487,8 +487,99 @@ func _battle_scales() -> void:
 			await _dialogs(b, tag)
 		h.queue_free()
 		await process_frame
+	await _production_modes_and_overflow(b)
 	UiScale.set_player(1.0)
 	b.free()
+
+
+func _production_modes_and_overflow(b: Battle) -> void:
+	root.content_scale_size = Vector2i.ZERO
+	root.size = Vector2i(1280, 720)
+	UiScale.set_player(1.3)
+	await process_frame
+	var h: HUD = HUD.new()
+	root.add_child(h)
+	b.hud = h
+	await process_frame
+	# Blocker 1: changing armed weapon after aiming multiple guns must keep hover and target forecasts aligned.
+	b.plan = b.api.attack_plan(b.sel, b.target, null).state
+	b.aims = [{"tid": b.target, "guns": [0, 1, 2]}]
+	b.armed = 5
+	var committed_info: Dictionary = b._target_info()
+	var committed_bb: String = b._attack_tip(b.target)
+	var committed_total: int = int(committed_info["exp_shields"]) + int(committed_info["exp_hull"])
+	check(committed_total > 0 and h.ledger.plain(committed_bb).begins_with("About %d damage" % committed_total)
+		and committed_bb.count("[font_size=%d]" % h.s(17)) == 3,
+		"committed hover volley matches target card even after switching armed gun")
+	# Production _card_info() planned vs unplanned states (not hand-edited keys).
+	var prod_planned: Dictionary = b._card_info()
+	h.set_top(1, "Your turn (2 ready)", "", "End ship (Space)", true, false, false)
+	h.set_card(prod_planned)
+	h.ledger.ensure_layout()
+	check(not str(prod_planned.get("keys", "")).is_empty()
+		and h.ledger.marks.any(func(m): return m.k == "action" and m.planned)
+		and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER),
+		"production planned _card_info highlights Confirm Plan")
+	b.plan = null
+	b.aims = []
+	b.armed = -1
+	var prod_unplanned: Dictionary = b._card_info()
+	h.set_card(prod_unplanned)
+	h.ledger.ensure_layout()
+	check(str(prod_unplanned.get("keys", "")).is_empty() and not acts(h).has("confirm"),
+		"production unplanned _card_info leaves Confirm Plan off")
+	# Blocker 2: mode-aware Space shortcut wording in Alternating vs Classic Controls and ship details.
+	b._open_controls()
+	await process_frame
+	var alt_ctrl: RichTextLabel = h.menu.find_children("*", "RichTextLabel", true, false)[0]
+	var alt_panel: Dictionary = b._panel_info()
+	check(alt_ctrl.get_parsed_text().contains("Space end ship") and not alt_ctrl.get_parsed_text().contains("Space end turn")
+		and h._detail_bb(alt_panel).contains("end ship"),
+		"Alternating Controls and ship details label Space as end ship")
+	h.hide_menu()
+	var prev_alt: bool = bool(b.api.get("_alt"))
+	b.api._alt = false
+	h.set_top(1, "Your turn", "", "End turn", true, false, false)
+	h.set_card(b._card_info())
+	h.ledger.ensure_layout()
+	check(b._card_info().is_empty() and h.ledger.items.any(func(it): return it.t == "END TURN"),
+		"Classic production card routes to End turn")
+	b._open_controls()
+	await process_frame
+	var cls_ctrl: RichTextLabel = h.menu.find_children("*", "RichTextLabel", true, false)[0]
+	var cls_panel: Dictionary = b._panel_info()
+	check(cls_ctrl.get_parsed_text().contains("Space end turn") and not cls_ctrl.get_parsed_text().contains("Space end ship")
+		and h._detail_bb(cls_panel).contains("end turn"),
+		"Classic Controls and ship details label Space as end turn")
+	h.hide_menu()
+	b.api._alt = prev_alt
+	# Blocker 3: late-campaign ship with many Fleet protocols + Admiral lineage stays bounded above shelf at 720p/130%.
+	var long_panel: Dictionary = b._panel_info()
+	var proto_lines := PackedStringArray()
+	for i in 12:
+		proto_lines.append("[b]Protocol %d[/b] Extended late-campaign fleet modifier with combat stats and trigger text." % (i + 1))
+	var lin_lines := PackedStringArray()
+	for i in 6:
+		lin_lines.append("[b]Lineage Skill %d[/b] x3 this battle" % (i + 1))
+	long_panel["extra"] = [["Fleet protocols", "\n".join(proto_lines)], ["Admiral lineage", "\n".join(lin_lines)]]
+	h.set_panel(long_panel)
+	h._show_dtip()
+	await process_frame
+	await process_frame
+	var long_rect: Rect2 = h.dtip.get_global_rect()
+	check(root.get_visible_rect().encloses(long_rect) and not long_rect.intersects(h.ledger.sheet_r) and h.dtip_text.scroll_active,
+		"late-campaign hover details stay bounded above the shelf with scroll fallback at 720p/130% " + str(long_rect))
+	h._ledger_tip("", Vector2.ZERO)
+	# Normal short detail restores non-scrolling fit_content.
+	h.set_panel(b._panel_info())
+	h._show_dtip()
+	await process_frame
+	await process_frame
+	check(not h.dtip_text.scroll_active and h.dtip_text.fit_content,
+		"normal ship detail restores non-scrolling fit_content after bounded overflow")
+	h._ledger_tip("", Vector2.ZERO)
+	h.queue_free()
+	await process_frame
 
 
 func _forecast(b: Battle, tag: String) -> void:
