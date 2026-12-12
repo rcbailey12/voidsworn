@@ -8,6 +8,7 @@ signal rescaled   # the HUD was rebuilt at a new size; the battle refreshes what
 const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 
@@ -363,9 +364,9 @@ func _theme() -> Theme:
 	return th
 
 
-# Authored UI-F2 tooltip plate (shared across hover tips, menu, end card, and full log).
+# Authored UI-F2 tooltip plate for hover tips and the full log.
 func _tipbox(pad_x := 14.0, pad_y := 10.0) -> StyleBox:
-	return load("res://ui/theme/ui_f2_theme.gd").tooltip_box(k, pad_x, pad_y)
+	return UiF2.tooltip_box(k, pad_x, pad_y)
 
 
 # the HUD's palette translation: the battle still writes some of its words in the previous build's colours (bbcode and
@@ -542,7 +543,8 @@ func _detail_bb(info: Dictionary) -> String:
 	for ex in info.get("extra", []):
 		bb += "\n[b]%s[/b]\n%s" % [str(ex[0]), str(ex[1])]
 	if info.get("side", "") == "player":
-		bb += "\n\n" + keys_text()
+		# On hover the section headings separate the groups without blank lines.
+		bb += "\n[font_size=%d]%s[/font_size]" % [s(17), keys_text().replace("\n\n", "\n")]
 	return bb
 
 
@@ -555,7 +557,25 @@ func _show_dtip() -> void:
 
 
 func keys_text() -> String:
-	return "[font_size=%d][color=#a7b09d]Plan the ship's turn on its ghost: click a blue hex to move the ghost, [b]Q[/b]/[b]E[/b] turn it, click enemies to aim the guns that bear from it. Click the hex or a target again (or [b]Enter[/b]) and it all plays out at once. [b]1[/b]-[b]6[/b] pick one weapon, [b]B[/b] brace, [b]X[/b] ram, [b]G[/b] board, [b]C[/b] Command, [b]Tab[/b] next ship, [b]Space[/b] end ship, [b]Backspace[/b] take back the plan's last step (after a move has played, the last move or turn, until the ship fires), [b]Esc[/b] clear the plan. In the enemy turn [b]Enter[/b] or [b]Space[/b] hurries. [b]K[/b] skips more cut-ins of the current routine shot kind or stops routine enemy camera follow for this battle. Right-drag orbit, left-drag or WASD pan, wheel zoom, [b]T[/b] top-down, [b]R[/b] threat map, [b]V[/b] firing arcs, [b]F[/b] focus, [b]Z[/b] tactical grid, [b]L[/b] full log, [b]Home[/b] reset view.[/color][/font_size]" % s(17)
+	# Inherit the current font size so a Controls page restored after resize scales with the menu.
+	return "\n".join([
+		"[b][color=#ff8a3a]Planning[/color][/b]",
+		"Click a blue hex to move the ghost. Click an enemy to aim.",
+		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
+		"[b]B[/b] brace    [b]X[/b] ram    [b]G[/b] board",
+		"[b]Enter[/b] confirm plan, or click the hex or target again.",
+		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
+		"[b]Esc[/b] clear plan    [b]Space[/b] end ship    [b]Tab[/b] next ship",
+		"",
+		"[b][color=#ff8a3a]Camera[/color][/b]",
+		"[b]WASD[/b] or left-drag pan    Right-drag orbit    Wheel zoom",
+		"[b]T[/b] top-down    [b]F[/b] focus    [b]Home[/b] reset view",
+		"[b]K[/b] skip similar cut-ins or enemy follow for this battle.",
+		"",
+		"[b][color=#ff8a3a]Utility[/color][/b]",
+		"[b]R[/b] threat map    [b]V[/b] firing arcs    [b]Z[/b] tactical grid    [b]L[/b] full log",
+		"[b]Enter[/b] or [b]Space[/b] speed up the enemy turn."
+	])
 
 
 
@@ -806,7 +826,9 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	if t == "" or bool(_last.get("letterbox", false)):
 		dtip.visible = false
 		return
-	dtip_text.text = recol(t)
+	var bb: String = recol(t)
+	if dtip_text.text != bb:
+		_fit_hover(dtip, dtip_text, bb, 420)
 	dtip.visible = true
 	dtip.reset_size()
 	var vs := root.get_viewport_rect().size
@@ -830,11 +852,24 @@ func show_tip(bb: String, at: Vector2) -> void:
 		return
 	var rb := recol(bb)
 	if tip_text.text != rb:
-		tip_text.text = rb
+		_fit_hover(tip, tip_text, rb, 340)
 	tip.visible = true
 	tip.reset_size()
 	_tip_at = at
 	_place_tip()
+
+
+# Let long forecasts and the ship's controls use more width before they reach the shelf.
+func _fit_hover(panel: PanelContainer, label: RichTextLabel, bb: String, preferred: int) -> void:
+	var padding: Vector2 = panel.get_theme_stylebox("panel").get_minimum_size()
+	var available: Vector2 = root.get_viewport_rect().size - padding - Vector2.ONE * s(20)
+	available.y -= s(Ledger.SHELF_H)
+	label.text = bb
+	for width: int in [preferred, 560, 760, 960]:
+		label.custom_minimum_size.x = minf(s(width), available.x)
+		label.size.x = label.custom_minimum_size.x
+		if label.get_content_height() <= available.y or label.size.x >= available.x:
+			break
 
 
 var _tip_at := Vector2.ZERO
@@ -1177,11 +1212,10 @@ func _grab_end_focus(first_ref: WeakRef) -> void:
 	ModalFocus.attach(endcard, first)
 
 
-# a centred box (the end card and the menu): the hover tip's near-black square with its hairline edge, in the middle of
-# the clear part of the screen. Its first child is the content (the menu's rows are read by index: row 0 is the title).
+# Keep the menu's indexed rows and the end card inside the same authored frame.
 func _modal(pad_x: float, pad_y: float) -> Array:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _tipbox(pad_x, pad_y))
+	UiF2.style_panel(p, UiF2.VAR_MODAL, k, pad_x, pad_y)
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH

@@ -8721,6 +8721,16 @@ func _target_defenses(u: Dictionary) -> String:
 	return "armor %d%%, evasion %d" % [int(round(float(u.get("armor", 0)) * 100.0)), int(_z0(u.get("ev"))) + int(_z0(u.get("evBuff")))]
 
 
+func _forecast_blocker(t_id: String, blockers: Array) -> String:
+	if VU[sel]["braced"]:
+		return "Braced. This ship cannot fire."
+	if not blockers.is_empty():
+		return _blocker_text(VU[t_id], blockers)
+	if not aims.is_empty() and not _firing_set(t_id, false).is_empty():
+		return "Guns in arc are aimed elsewhere."
+	return _cant_fire_reason(t_id)
+
+
 func _attack_tip(t_id: String) -> String:
 	var ru = api.unit(sel)
 	var tu = api.unit(t_id)
@@ -8765,19 +8775,18 @@ func _attack_tip(t_id: String) -> String:
 			right = "[color=#7c8674]point defense[/color]"
 		elif su["braced"]:
 			right = "[color=#7c8674]braced[/color]"
+		elif _gun_aimed(i):
+			right = "[color=#7c8674]aimed at another target[/color]"
 		elif shot != null:
-			if _gun_aimed(i):
-				right = "[color=#7c8674]aimed at another target[/color]"
+			var d: float = api.R.hdist(gsrc, tu)
+			if d < 1 or d > float(w["r"]):
+				right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(d), int(vw["range"])]
+			elif not (api.R.inArc(gsrc, tu, w["arc"]) or api.R.chaserArc(gsrc, w, tu)):
+				right = "[color=#7c8674]out of arc[/color]"
+			elif not blockers.is_empty():
+				right = "[color=#7c8674]blocked[/color]"
 			else:
-				var d: float = api.R.hdist(gsrc, tu)
-				if d < 1 or d > float(w["r"]):
-					right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(d), int(vw["range"])]
-				elif not (api.R.inArc(gsrc, tu, w["arc"]) or api.R.chaserArc(gsrc, w, tu)):
-					right = "[color=#7c8674]out of arc[/color]"
-				elif not blockers.is_empty():
-					right = "[color=#7c8674]blocked[/color]"
-				else:
-					right = "[color=#7c8674]no shot from the ghost[/color]"
+				right = "[color=#7c8674]no shot from the ghost[/color]"
 		elif not tg.get("inRange", false):
 			right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(tg.get("range", 0)), int(vw["range"])]
 		elif not tg.get("inArc", false):
@@ -8788,28 +8797,43 @@ func _attack_tip(t_id: String) -> String:
 		if i in firing:   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
 			var why_source: Dictionary = gsrc.duplicate()
 			why_source["sureUsed"] = tg["sureUsed"]
-			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(why_source, w, tu, float(tg.get("hit", 0)))]
+			var why: String = api.R.hitWhyText(why_source, w, tu, float(tg.get("hit", 0)))
+			why = why.replace("Weapon accuracy", "Accuracy").replace("Target evasion", "Evasion").replace("Past this gun's best range", "Past optimal range")
+			rows += "[color=#a7b09d][font_size=%d]%s[/font_size][/color]\n" % [hud.s(17), why]
 	if shot != null:
 		# Codex on PR 1643: the side it hits and the rear arc are read from the ghost, as the damage is
 		quad = int(api.R.shieldQuad(tu, gsrc))
 		rear = bool(api.R.treeIsRear(gsrc, tu, quad))
-	var t := "[b][color=#ff8a72]%s[/color][/b]\n[color=#a7b09d]Hull %s/%s, %s[/color]\n" % [str(tv["name"]), Campaign.hull_text(tv["hp"]), Campaign.hull_text(tv["maxHp"]), _target_defenses(tu)]
-	if float(tv["shMax"]) > 0:
+	var shields: int = roundi(sh)
+	var hull_loss: int = roundi(hull)
+	var t: String = "[b]About %d damage[/b]  " % (shields + hull_loss)
+	if n == 0:
+		t = "[b]0 damage[/b]  " + _forecast_blocker(t_id, blockers)
+	else:
+		t += "[color=#92b8e8]%d to shields[/color], %d to hull" % [shields, hull_loss]
+		if tv.get("braced", false):
+			t += " (braced)"
+	if shot != null:
+		t += "\nFrom the marked hex."
+	t += "\n[b]%s[/b]  [color=#a7b09d]Hull %s/%s, %s[/color]\n" % [str(tv["name"]), Campaign.hull_text(tv["hp"]), Campaign.hull_text(tv["maxHp"]), _target_defenses(tu)]
+	if n == 0:
+		t += "[color=#92b8e8]Shield pool %d/%d[/color]." % [int(_z0(tu.get("shp"))), int(tv["shMax"])] if float(tv["shMax"]) > 0 else "Unshielded."
+	elif float(tv["shMax"]) > 0:
 		t += "Hits the [color=#92b8e8][b]%s shield[/b][/color] (pool [color=#92b8e8]%d[/color]/%d, this side catches %d)%s." % [QUAD_NAME[quad], int(_z0(tu.get("shp"))), int(tv["shMax"]), int(tv["sh"][quad]), " [color=#ffad3b]down, straight to hull[/color]" if float(_z0(tu.get("shp"))) < 1 else ""]
 		if quad in _routed_sides(tv) and float(_z0(tu.get("shp"))) >= 1:
 			t += " [color=#9fd4ff]Its power is routed to this side: it catches more, but each hit drains the pool 30% faster.[/color]"   # issue 1446 (R246)
 	else:
 		t += "Target is unshielded: [color=#ffad3b]every hit lands on the hull[/color]."
-	if rear:
+	if n > 0 and rear:
 		t += " [color=#ffb23e]Rear arc: armor halved, +15% crit.[/color]"
-	if shot != null:
-		t += "\n[color=#7fc4ff]From the marked hex (nothing has moved yet).[/color]"
 	t += "\n" + rows
-	if not blockers.is_empty():
-		t += "[color=#ffb875]%s[/color]\n" % _blocker_text(tv, blockers)
 	if n > 0:
-		t += "Expected: about [color=#92b8e8]%d shield[/color] and [color=#ffad3b]%d hull[/color] damage.\n[color=#ff8a3a]%s[/color]" % [int(round(sh)), int(round(hull)),
-			("Click again or press Enter to burn to the marked hex and fire.") if burn else (("Aimed. Click again or Enter to play the plan (%d weapon%s here)." % [n, "s" if n > 1 else ""]) if _aimed(t_id) else "Click to aim (nothing fires yet).")]
+		var action: String = "Click to aim (nothing fires yet)."
+		if burn:
+			action = "Click again or press Enter to burn to the marked hex and fire."
+		elif _aimed(t_id):
+			action = "Aimed. Click again or Enter to play the plan (%d weapon%s here)." % [n, "s" if n > 1 else ""]
+		t += "[color=#ff8a3a]%s[/color]" % action
 	else:
 		var am = _attack_move(t_id) if aims.is_empty() and int(su.get("moveLeft", 0)) > 0 else null
 		if am != null:
@@ -10023,7 +10047,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 					dl += " [color=#59d6a8]Evasive: enemies get −%s to hit.[/color]" % _n(MR.get("evade"))
 			tr.append("[color=#7c8674]%s[/color]" % dl)
 	if not tr.is_empty():
-		info["note"] = "[font_size=%d]%s[/font_size]" % [hud.s(13), " ".join(tr)]
+		info["note"] = "[font_size=%d]%s[/font_size]" % [hud.s(17), " ".join(tr)]
 	# extra sections
 	var extra: Array = []
 	if ru["side"] == "enemy" and _jt(T.get("boss")) and TBL.get("BOSS_CMD", {}).has(str(ru.get("fac"))):
@@ -10580,9 +10604,7 @@ func _target_info() -> Dictionary:
 	var burn_line := _burn_summary() if atk != null and target == tid else ""
 	var line := ""
 	if set.is_empty():
-		var blockers := _shot_blockers(tu)
-		var why := _blocker_text(tu, blockers) if plan != null and not blockers.is_empty() else ("No ready gun bears on it from the planned hex." if plan != null else _cant_fire_reason(tid))
-		line = "[color=#a7b09d]%s[/color]" % why
+		line = "[color=#a7b09d]0 damage. %s[/color]" % _forecast_blocker(tid, _shot_blockers(tu))
 	else:
 		if burn_line != "":
 			line = "In reach after a " + burn_line + "."
