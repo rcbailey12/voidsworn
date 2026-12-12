@@ -73,7 +73,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport', 'attemptimport')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('disk_guard', 'disk_release', 'live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport', 'attemptimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot,
       [string[]]$Paths, [string[]]$Evidence)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
@@ -3487,6 +3487,18 @@ function Repair-GpuWarmSlot($dir) {
 }
 
 switch ($Action) {
+  'disk_guard' {
+    try {
+      $owner = Get-OwnerProcess
+      $helper = Join-Path (Split-Path -Parent $PSScriptRoot) 'gpu_slots.js'
+      & node $helper disk-guard $vt $A $owner $B
+      if ($LASTEXITCODE -ne 0) { throw "admission exited $LASTEXITCODE" }
+    } catch { Write-Output "DISK_HOLD phase=$A $($_.Exception.Message)"; exit 3 }
+  }
+  'disk_release' {
+    & node (Join-Path (Split-Path -Parent $PSScriptRoot) 'gpu_slots.js') disk-release $vt direct (Get-OwnerProcess)
+    if ($LASTEXITCODE -ne 0) { throw 'direct disk lease retained for recovery' }
+  }
   'slotqueuecheck' {
     if (Test-GpuWarmQueueSlot $A $B $C $D) { exit 0 }
     exit 3

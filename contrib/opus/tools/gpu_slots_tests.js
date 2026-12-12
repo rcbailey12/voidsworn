@@ -964,7 +964,7 @@ async function soloWarmQueue3280() {
   const home = path.join(root, '3280-warm-queue');
   const queue = path.join(home, 'queue');
   const checkoutCount = 6;
-  const live = new Set();
+  const live = new Set([process.pid]); // the setup reservation follows the queue worker
   const slots = new Slots(home, pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)])),
     { now: () => 0 });
   put(path.join(home, 'gpu_go.txt'), 'GPU cleared');

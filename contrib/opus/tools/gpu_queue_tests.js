@@ -91,7 +91,7 @@ async function windowsRecovery(root) {
   fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'tmo.bat'), '@exit /b 129\r\n');
   fs.writeFileSync(wrap, `@echo off\r\ncall "${wrapper}" run 60 fake.exe\r\ncall "${wrapper}" fail "caller noticed the step stopped"\r\ncall "${wrapper}" end\r\nexit /b %ERRORLEVEL%\r\n`);
-  const wrapped = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', path.basename(wrap)], {
+  const wrapped = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', '.\\' + path.basename(wrap)], {
     cwd: root, windowsHide: true, timeout: 15000, encoding: 'utf8', env: { ...env, JW_OUT: out, JW_TOOLS: out,
       JW_ST: path.join(out, 'status.txt'), JW_STEP: 'fixture solo', JW_FAILED: '', JW_STOP: '', JW_REQUEUED: '',
       TMO_EXPECT: '', JW_EXPECT: '', TMO_GODOT_PROOF: '', JW_GODOT: '', PC_GPU_ISSUE: 'fixture' } });
@@ -1059,7 +1059,8 @@ async function main() {
   const q = path.join(root, 'queue');
   const claimHeld = new Set();
   const go = line => fs.writeFileSync(path.join(root, 'gpu_go.txt'), line);
-  const good = { ram: 14, vram: 16, disk: 73, diskFloor: 60 };
+  // This overlap fixture needs room for multiple setup leases above the configured floor.
+  const good = { ram: 14, vram: 16, disk: 150, diskFloor: 60 };
   let readings = good;
   const live = new Set([process.pid]);
   const identify = ids => new Map(ids.filter(pid => live.has(pid)).map(pid => [pid, { pid, startTime: String(pid), exe: 'fixture' }]));
