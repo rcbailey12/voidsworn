@@ -619,6 +619,13 @@ func _check_warmup_zero_late_shaders() -> void:
 	_add_ship(world, fx, "W1", "voidsworn", Vector3(-28, 0, 0), false)
 	_add_ship(world, fx, "W2", "deathless", Vector3(28, 0, 0), false)
 	await fx.warmup(cam, 0)
+	var trail_warm := false
+	for draw in fx.get_node("fx_warmup").find_children("*", "MeshInstance3D", true, false):
+		if draw.mesh != WEAP.kit_trail_strip(fx): continue
+		var mat := draw.material_override as ShaderMaterial
+		trail_warm = mat != null and mat.shader.code.contains("uniform vec4 pts[64]") and mat.get_shader_parameter("count") == 64
+		if trail_warm: break
+	_check(trail_warm, "W2 warms the same 64-point strip and shader as live missiles")
 	_check(BOOK._pending.is_empty(), "headless warmup keeps weapon atlas loads synchronous off worker threads (pending=%d)" % BOOK._pending.size())
 	fx.volley("W1", "lance", "W2", {"weapon_id": "lance", "shots": [true], "hits": [{"shield": 0, "hull": 10, "section": "mid"}]})
 	fx.volley("W1", "battery", "W2", {"weapon_id": "hbattery", "shots": [true], "hits": [{"shield": 0, "hull": 10, "section": "mid"}]})

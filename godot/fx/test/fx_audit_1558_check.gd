@@ -193,7 +193,22 @@ func _kit_trail() -> void:
 	var m := mi.material_override as ShaderMaterial
 	var n := int(m.get_shader_parameter("count"))
 	_check(same and mi.visible, "8: a flying kit trail keeps the one shared strip mesh")
-	_check(n >= 2 and n <= WEAP.KIT_TRAIL_PTS, "8: its samples go to the material (%d of %d)" % [n, WEAP.KIT_TRAIL_PTS])
+	_check(n == 64 and WEAP.KIT_TRAIL_PTS == 64, "8: the strip receives 64 samples at 60 Hz")
+	for hz in [144, 240]:
+		var start: float = fx.now
+		for i in hz / 2:
+			var t := float(i + 1) / float(hz)
+			fx.now = start + t
+			body.global_position = Vector3(40.0 * t, 12.0 * t * t, 0.0)
+			WEAP._kit_trail_push(fx, p)
+			WEAP._kit_trails_update(fx)
+		var pts: PackedVector4Array = m.get_shader_parameter("pts")
+		var follows := pts.size() == 64 and int(m.get_shader_parameter("count")) == 64
+		for i in pts.size():
+			var age := 0.38 * float(i) / 63.0
+			var t := 0.5 - age
+			follows = follows and absf(pts[i].w - (fx.now - age)) < 0.0001 and absf(pts[i].x - (40.0 * t - 1.3)) < 0.001 and absf(pts[i].y - 12.0 * t * t) < 0.001
+		_check(follows, "8: 64 samples follow the curved nozzle over 0.38 s at %d Hz" % hz)
 	var shader: String = m.shader.code
 	_check(shader.contains("uniform vec4 pts[%d]" % WEAP.KIT_TRAIL_PTS) and shader.contains("fog_disabled"), "8: the kit trail shader reads its samples and ignores fog")
 	# the round hits: its trail fades out on the same strip, then frees

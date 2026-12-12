@@ -84,6 +84,7 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
 const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CLASS_TRACK_MAX", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "MASTERY_XP", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_XP", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH) -> String:
+	flush_async_saves()
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return "cannot read " + path
 	var json := JSON.new()
@@ -533,53 +534,132 @@ func _enc(v):
 		return a
 	if v is float and (v != floor(v) or absf(v) >= 9007199254740992.0): return "#d:" + JSM.hex64(v)
 	return v
-func save_text() -> String:
+func save_text(round_data = null) -> String:
+	if round_data == null: round_data = saved_battle
 	# storyGuard (issue 1338): saves from this build on never need the old story-buff repair (_restore_legacy_story_modifier)
 	var data = {"format": "voidsworn-godot-campaign", "v": 1, "uid": UID, "meta": META, "run": SAVED_RUN if SAVED_RUN != null else {"none": true}, "yard": saved_in_yard, "tel": tel_log,
-		"battle": saved_battle if SAVED_RUN != null else null, "storyGuard": true}
+		"battle": round_data if SAVED_RUN != null else null, "storyGuard": true}
 	if _broken_run: data["brokenRun"] = true
 	if not _aspect_setup.is_empty() and _aspect_pending(SAVED_RUN): data["aspectSetup"] = _aspect_setup
 	return JSON.stringify(_enc(data))
+# The worker owns only its mailbox. It never holds a Campaign reference, so even
+# dropping the last campaign reference can join it safely from PREDELETE.
+class RoundWriter:
+	var thread := Thread.new()
+	var lock := Mutex.new()
+	var ready := Semaphore.new()
+	var jobs: Array[Array] = []
+	var results: Array[int] = [] # signed revision, negative on failure
+
+	func enqueue(path: String, payload: String, rev: int) -> void:
+		lock.lock()
+		jobs.append([path, payload, rev])
+		lock.unlock()
+		ready.post()
+
+	func drain() -> void:
+		enqueue("", "", 0)
+		thread.wait_to_finish()
+
+	func take_results() -> Array[int]:
+		lock.lock()
+		var done := results
+		results = []
+		lock.unlock()
+		return done
+
+static func _write_rounds(writer: RoundWriter) -> void:
+	while true:
+		writer.ready.wait()
+		writer.lock.lock()
+		var job: Array = writer.jobs.pop_front()
+		writer.lock.unlock()
+		var rev: int = job[2]
+		if rev == 0: return # FIFO fence after the final queued round
+		var ok := _commit_save(job[0], job[1], false)
+		writer.lock.lock()
+		writer.results.append(rev if ok else -rev)
+		writer.lock.unlock()
+
+var _writer: RoundWriter
+var _round_rev := 0
+var _pending_rounds := {} # main thread only, keyed by revision
+
+func _collect_rounds() -> void:
+	if _writer == null or _pending_rounds.is_empty(): return
+	for result in _writer.take_results():
+		var rev := absi(result)
+		if result > 0: saved_battle = _pending_rounds[rev]
+		_pending_rounds.erase(rev)
+		_report_write(result > 0)
+
+# A negative value means a newer round is still in flight. Menu and exit
+# boundaries may wait. Ordinary battle frames only poll the mailbox.
+func durable_round(wait := false) -> int:
+	if wait: flush_async_saves()
+	else: _collect_rounds()
+	if not _pending_rounds.is_empty(): return -1
+	return int(saved_battle.get("round", 0)) if saved_battle != null else 0
+
+func flush_async_saves() -> void:
+	if _writer == null: return
+	_writer.drain()
+	_collect_rounds()
+	_writer = null
+
+func _notification(what: int) -> void:
+	# At refcount zero Godot forbids calls on self. Only the mailbox still needs joining.
+	if what == NOTIFICATION_PREDELETE and _writer != null: _writer.drain()
+
 var last_save_ok := true   # issue 1451: did the newest persist_save reach the disk (true while saves are off)
 var _failed_save_snapshot := ""
 func persist_save(meta_only: bool = false) -> void:
 	_persist_save(meta_only, false)
 func _persist_save(meta_only: bool, cleared_run: bool) -> void:
+	flush_async_saves()
 	# A tip dismissal can log and autosave while the failure dialog opens. Only Retry may write then.
 	if save_failure_open(): return
-	var now = now_ms()
-	META["updated"] = now
-	if not meta_only: META["runAt"] = now
+	_stamp_save(meta_only)
 	if not persist_on:
 		last_save_ok = true
 		return
 	_write_save(save_text(), cleared_run)
 
 func _write_save(data: String, cleared_run: bool) -> void:
-	last_save_ok = true
+	flush_async_saves()
+	_report_write(_commit_save(save_path, data, cleared_run))
+
+func _stamp_save(meta_only: bool) -> void:
+	var now = now_ms()
+	META["updated"] = now
+	if not meta_only: META["runAt"] = now
+
+func _report_write(ok: bool) -> void:
+	last_save_ok = ok
+	if not ok: toast("This computer could not save the game (is the disk full?).")
+
+static func _commit_save(path: String, data: String, cleared_run: bool) -> bool:
 	# Atomic: the new save is written whole to a temp file, flushed and checked, then renamed over the old one, so a crash or a
 	# power cut mid-write leaves either the old save or the new one, never half a file. The save before it becomes the .bak.
 	if cleared_run:
 		# Prepare a profile-only backup first so a successful abandon cannot be undone by a damaged primary later.
 		# Until the primary write succeeds it still takes precedence over the staged backup.
-		var backup := save_path + ".bak"
+		var backup := path + ".bak"
 		var prior := FileAccess.get_file_as_string(backup)
 		if _write_atomic(backup, data):
-			if _write_atomic(save_path, data): return
-			if prior.is_empty(): prior = FileAccess.get_file_as_string(save_path)
+			if _write_atomic(path, data): return true
+			if prior.is_empty(): prior = FileAccess.get_file_as_string(path)
 			if not prior.is_empty() and not _write_atomic(backup, prior):
 				push_warning("campaign: could not restore the prior backup after the failed write")
-		last_save_ok = false; toast("This computer could not save the game (is the disk full?).")
-		return
-	if FileAccess.file_exists(save_path):
-		var prev = FileAccess.get_file_as_string(save_path)
-		# Issue 2217: only a complete copy (sound run and a sound profile) may replace the backup. A primary that lost its
-		# profile was recovered from the backup, so the backup stays the last complete copy until a new save is durable.
+		return false
+	if FileAccess.file_exists(path):
+		var prev = FileAccess.get_file_as_string(path)
+		# Only a complete primary may replace the backup used for profile recovery.
 		if prev != data and _complete_save(_dec(_json_quiet(prev))):
-			if not _write_atomic(save_path + ".bak", prev): push_warning("campaign: could not refresh the backup save")
-	if not _write_atomic(save_path, data):
-		last_save_ok = false; toast("This computer could not save the game (is the disk full?).")
-func _write_atomic(path: String, text: String) -> bool:
+			if not _write_atomic(path + ".bak", prev): push_warning("campaign: could not refresh the backup save")
+	return _write_atomic(path, data)
+
+static func _write_atomic(path: String, text: String) -> bool:
 	var tmp = path + ".tmp"
 	var f = FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null: return false
@@ -684,12 +764,14 @@ func _apply_save(o: Dictionary) -> void:
 	if o.get("uid") is float or o.get("uid") is int: UID = max(UID, int(o["uid"]))
 
 func load_save_text(s: String, bak: String = "") -> void:
+	flush_async_saves()
 	var recovery := {}
 	var data := _resolve_save(_dec(_json_quiet(s)), _dec(_json_quiet(bak)), recovery)
 	_apply_save(data)
 	if recovery.get("used_backup", false) and not s.is_empty():
 		_toast_backup_recovery(data)
 func persist_load() -> void:
+	flush_async_saves()
 	var recovery := {}
 	var data := _read_save(save_path, recovery)
 	_apply_save(data)
@@ -1810,6 +1892,7 @@ func altCommand(admiralId) -> Variant:
 		if jt(c) and jt(a.get("cmd")) and c["id"] != a["cmd"]["id"]: return c
 	return null
 func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
+	flush_async_saves()
 	if not ADMIRALS.has(admiralId): return
 	# R1 (PROG-6): an admiral you do not own cannot launch. The screen checks this too; the rules function is the gate now.
 	# Harnesses that start a run with an admiral they have not bought grant that ownership in their own setup first.
@@ -1875,6 +1958,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	META["stats"]["runs"] = float(META["stats"]["runs"]) + 1
 	if checkpoint: saveRun()
 func saveRun() -> void:
+	flush_async_saves()
 	SAVED_RUN = clone(RUN) if (RUN != null and not jt(RUN.get("over"))) else null
 	if B == null: saved_battle = null   # a new checkpoint outside a battle replaces any battle save
 	saved_in_yard = page.get("kind") == "shipyard" or (page.get("kind") == "fleet" and page.get("data") is Dictionary and page["data"].get("back") == "shipyard")
@@ -1900,6 +1984,7 @@ func save_failure_open() -> bool:
 	return _failed_save_snapshot != ""
 
 func _show_save_failure() -> void:
+	flush_async_saves()
 	var acts = []
 	A(acts, "retrySave")
 	if page.get("kind") != "end": A(acts, "closeModal")
@@ -1909,6 +1994,7 @@ func _show_save_failure() -> void:
 	show_modal("saveFailed", {}, acts)
 
 func _resolve_save_failure(action: String) -> void:
+	flush_async_saves()
 	# A defeat report can cover recovery. Only dismiss the report until recovery is visible.
 	if modal_d == null or modal_d.get("kind") != "saveFailed":
 		if action == "closeModal": close_modal()
@@ -2066,6 +2152,7 @@ func act(name: String, arg = "") -> void:
 
 # ======================= campaign_meta.js: title, admiral, aspect, progression, help, run end =======================
 func titleScreen() -> void:
+	flush_async_saves()
 	RUN = null; B = null
 	map_trial_choice = false
 	var acts = []
@@ -2083,6 +2170,7 @@ func _show_run_recovery() -> void:
 	var acts = []; A(acts, "discardBrokenRun"); A(acts, "closeModal")
 	show_modal("brokenRun", {}, acts)
 func ACT_discardBrokenRun() -> void:
+	flush_async_saves()
 	if not _needs_run_recovery(): return
 	var old = [SAVED_RUN, saved_battle, saved_in_yard, _broken_run, META.duplicate(true)]
 	SAVED_RUN = null; saved_battle = null; saved_in_yard = false; _broken_run = false
@@ -2103,6 +2191,7 @@ func _aspect_pending(run) -> bool:
 		if col.any(func(n): return n.get("seed") != null): return false
 	return true
 func ACT_continueRun() -> void:
+	flush_async_saves()
 	if _needs_run_recovery(): _show_run_recovery(); return
 	if SAVED_RUN == null: return
 	if saved_battle != null and _resume_saved_battle(): return
@@ -2219,6 +2308,7 @@ func _set_aspect(k) -> void:
 # campaign_meta.js.
 var _launch_rng = -1   # the random state the newest Launch started from (Back parks it in META)
 func ACT_backToSetup() -> void:
+	flush_async_saves()
 	if RUN == null or jt(RUN.get("aspect")): return
 	if _launch_rng >= 0: META["parkedRng"] = _launch_rng
 	map_trial_choice = RUN.get("mapTrial") == true   # Test maps stays on for the next Launch (Godot only; the browser has none)
@@ -2381,6 +2471,7 @@ func ACT_nameHeir(id) -> void:
 	show_page("end", d, endActions(run, d["next"]))
 	if not last_save_ok: _show_save_failure()
 func endRun(victory: bool, abandoned: bool = false) -> void:
+	flush_async_saves()
 	if RUN == null or jt(RUN.get("over")): return
 	# Clear the old checkpoint before staging its earnings. Commit both changes together or leave the run as it was.
 	var old = []
@@ -2666,17 +2757,31 @@ static func _round_restore_message(why: String) -> String:
 		return "The round save is damaged. Loaded the last checkpoint."
 	return "Could not restore the saved round. Loaded the last checkpoint."
 # Issue 1451: the battle scene's round start has settled; write the round's snapshot beside the last checkpoint.
-# snap: battle_api take_round_snapshot(). True when it is on disk (or saves are off).
+# True means accepted. Only a successful completion advances saved_battle.
 func save_battle_round(snap: Dictionary) -> bool:
-	if snap.is_empty() or RUN == null or B == null or SAVED_RUN == null or jt(B.get("over")) or jt(B.get("finished")) or not jt(RUN.get("curNode")): return false
-	var prev = saved_battle
-	saved_battle = {"campaignRng": rng.rng_s, "node": RUN["curNode"], "t0": str(RUN.get("t0")), "round": snap["round"], "fp": snap["fp"], "size": snap["size"], "data": Marshalls.raw_to_base64(snap["bytes"])}
-	persist_save()
-	if not last_save_ok: saved_battle = prev   # keep memory equal to the disk: a later write never jumps to a round the player was not told about
-	return last_save_ok
+	_collect_rounds()
+	if save_failure_open() or snap.is_empty() or RUN == null or B == null or SAVED_RUN == null or jt(B.get("over")) or jt(B.get("finished")) or not jt(RUN.get("curNode")): return false
+	var round_data := {"campaignRng": rng.rng_s, "node": RUN["curNode"], "t0": str(RUN.get("t0")), "round": snap["round"], "fp": snap["fp"], "size": snap["size"], "data": Marshalls.raw_to_base64(snap["bytes"])}
+	_stamp_save(false)
+	if not persist_on:
+		flush_async_saves()
+		saved_battle = round_data
+		last_save_ok = true
+		return true
+	if _writer == null:
+		_writer = RoundWriter.new()
+		if _writer.thread.start(_write_rounds.bind(_writer)) != OK:
+			_writer = null
+			_report_write(false)
+			return false
+	_round_rev += 1
+	_pending_rounds[_round_rev] = round_data
+	_writer.enqueue(save_path, save_text(round_data), _round_rev)
+	return true
 # Issue 1451: Save and quit to title from the battle menu. The newest round save stays on disk (if none was written, the last
 # checkpoint is still there, so nothing is lost and nothing is settled); the run is left, not ended.
 func leave_battle_saved() -> void:
+	flush_async_saves()
 	pending_battle = null
 	persist_save()
 	B = null
@@ -5099,6 +5204,7 @@ func saveTeachingHistory() -> void:
 		SAVED_RUN["teachingBattleBase"] = RUN["teachingBattleBase"]
 	persist_save() # Preserve the existing pre-battle checkpoint, including its position.
 func battleScreen(cfg: Dictionary) -> void:
+	flush_async_saves()
 	close_modal()
 	var sn = findNode(cfg["node"]) if jt(cfg.get("node")) else null
 	if sn != null:
@@ -5175,6 +5281,7 @@ func start_battle(c: Dictionary) -> void:
 	else: stub_start(c)
 # External mode: the battle scene reports the end. result is "win", "loss" or "retreat"; battle is the rules' B (units with the JS field names).
 func finish_battle(result: String, battle = null) -> void:
+	flush_async_saves()
 	if battle != null: B = battle
 	pending_battle = null
 	if B == null: return
@@ -5201,6 +5308,7 @@ func _kinds(ws: Array) -> Array:
 		if not out.has(w.get("k")): out.append(w.get("k"))
 	return out
 func finishBattle(result: String) -> void:
+	flush_async_saves()
 	if B == null or jt(B.get("finished")): return
 	B["finished"] = true
 	saved_battle = null   # issue 1451: the fight is being settled; its round save goes with the next checkpoint

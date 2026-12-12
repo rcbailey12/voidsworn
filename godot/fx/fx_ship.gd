@@ -3123,11 +3123,14 @@ func _plan(fx, i: int, st: int) -> Array:
 	return out
 
 
-# The weapon marks drawn now: per section at most [2, 2, 3, 4, 4][stage] (all of them on a repaired, scarred section).
+# Max shows the entire bounded hit history. Other tiers and scaled-down
+# benchmarks keep the stage budget, except on a repaired, scarred section.
 # Issue 1235 (Neon audit F1.3): the cap kept the OLDEST marks, so after two early grazes a later torpedo was stored,
 # rebuilt for, and never drawn. Heavy marks (blast, ion, ram, a weight 3+ weapon) come first, then the newest; the
 # kept marks are returned in their stored order, so the rebuilt geometry does not reshuffle.
 func visible_marks(fx) -> Array:
+	if fx.quality == "max" and fx.cap_k >= 1.0:
+		return _marks.duplicate()
 	var pick := {}
 	for sec in 3:
 		var cap: int = int(round(float([2, 2, 3, 4, 4][stage[sec]]) * fx.cap_k))
