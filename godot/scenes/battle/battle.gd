@@ -6838,7 +6838,7 @@ func _threat_fills() -> Dictionary:
 
 # Only compute once the displayed view has caught up with the rules. At that point the API's version describes both.
 func _threat_idle() -> bool:
-	return api != null and not warming and not busy and not thinking and batches.is_empty() and api.phase == "player"
+	return api != null and not ended and not warming and not busy and not thinking and batches.is_empty() and api.phase == "player"
 
 
 func _threat_current() -> bool:
@@ -6879,7 +6879,7 @@ var _threat_under_cover := false
 
 
 func _threat_request(under_cover := false) -> void:
-	if quitting or retiring or _threat_busy or not _threat_wanted():
+	if quitting or retiring or ended or _threat_busy or not _threat_wanted():
 		return
 	if not (_threat_idle() or (under_cover and warming and api != null and api.phase == "player")):
 		return

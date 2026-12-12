@@ -276,11 +276,11 @@ func _run() -> void:
 	b.hud._rebuild()
 	await _frames(4)
 	_check(b.hud.menu != null and b.hud.menu_tag == "retreat_prompt", "HUD rebuild preserves the Retreat confirmation prompt")
-	# Confirm Retreat with an explicitly active threat worker; settlement must wait until it finishes.
+	# Select Retreat first, then start the threat worker immediately before Enter so confirmation runs while it is active.
+	await _key(KEY_DOWN)
 	b._threat_version = -1
 	b._threat_request()
 	var worker_started: bool = b._threat_busy or b._threat_tid >= 0
-	await _key(KEY_DOWN)
 	await _key(KEY_ENTER)
 	var deadline := Time.get_ticks_msec() + 20000
 	while outcomes.is_empty() and Time.get_ticks_msec() < deadline:
