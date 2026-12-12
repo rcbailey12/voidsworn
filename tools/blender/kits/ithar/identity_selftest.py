@@ -1,0 +1,594 @@
+"""Glasswrights V3 fleet proof. Run in CPU Blender:
+blender -b --threads 4 --python-exit-code 1 -P tools/blender/kits/ithar/identity_selftest.py
+Pass -- --opened to check an already fitted scene without rebuilding it.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import zipfile
+from importlib import import_module
+from pathlib import Path
+
+os.environ['PC_GPU_MODE'] = 'none'
+sys.dont_write_bytecode = True
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+ROOT = Path(__file__).resolve().parents[4]
+BLENDER = ROOT / 'tools/blender'
+SHEETS = BLENDER / 'build_sheets'
+RECIPE = ROOT / 'tools/recipe'
+sys.path[:0] = [str(SHEETS), str(BLENDER / 'kits'), str(RECIPE)]
+
+import clash
+import contract
+import variants
+import weapon_match
+from ithar import stack, weapons
+
+WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=37, ithar_CD5=27, ithar_GP1=43)
+FLEET = tuple(WINDOWS)
+BASE = 'bee3db9bca821419e272e4385a94841d9e476d3c'
+
+
+def projected(sc, spec):
+    """Run the production Stage 7 blocks in memory, stopping before mesh export."""
+    import gamedata
+    from shared import hardpoints, turrets
+    path = RECIPE / 'export7.py'
+    source = path.read_text(encoding='utf-8')
+
+    def fail(message):
+        raise AssertionError(message)
+
+    game = spec['game_ship']
+    cls = gamedata.ship_attr(game, 'cls', default='Cruiser')
+    env = dict(sc=sc, bpy=bpy, bmesh=bmesh, Vector=Vector, BVHTree=BVHTree, np=np, json=json,
+               os=os, WING=False, die=fail, HP_CONTRACT=hardpoints, FAC='ithar', CLS=cls,
+               GAME=game, CODE=spec['game_code'], TURRETS=turrets, SHARED=str(BLENDER / 'kits/shared'),
+               HP=json.loads(sc['r209_hp']), WEAPONS=gamedata.weapons(game),
+               HANGAR=int(gamedata.ship_attr(game, 'hangar', default=0) or 0),
+               EXPECTED_BREACH=hardpoints.expected_breach(cls, 'ithar'),
+               ship=dict(parts=spec.get('parts', [])), SAC_SEATS=[], IRIS_SRC={})
+
+    def run(start, stop):
+        a = source.index(start)
+        b = source.index(stop, a)
+        exec(compile(source[a:b], str(path), 'exec'), env)
+
+    for key in ('BREACH_CLEAR', 'ARC_DEG', 'MOUNT_SIZE'):
+        run(key + ' = ', '\n')
+    run('PIVOTS = TURRETS.pivots(sc)', '# issue 1543')
+    # Include the Ark's locked breach frames and their real skin/clearance checks.
+    run('GW_FLEX =', 'destruction =')
+    run('def world_bvh(', 'if AUTHORED:')
+    try:
+        run('if AUTHORED:', 'hbm.free()')
+        run('HPS = [];', 'TURRET_NODES =')
+        rows = {}
+        for h in env['HPS']:
+            row = {key: list(h[key]) for key in ('p', 'fwd', 'up')}
+            rows[h['name']] = row
+        for kind in ('breach', 'rcs', 'board'):
+            for i, point in enumerate(env[kind.upper()]):
+                rows[f'hp_{kind}_{i}'].update(normal=list(point['n']), clear=point['clear'])
+        assert len(rows) == len(env['HPS'])
+        return rows
+    finally:
+        run('hbm.free()\nif pbm:', 'inside_mats =')
+
+
+def build(code):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mod = import_module('ships.' + code)
+    spec = json.loads((RECIPE / 'ships' / (code + '.json')).read_text(encoding='utf-8'))
+    print('Building', code, spec['game_code'], flush=True)
+    ship = variants.build(mod, spec['game_ship'])
+    bpy.context.view_layer.update()
+    # GP1 carries both the placeholder turret and its integral crown
+    # until weapons.fit. Check new geometry against both sets of hardware.
+    mounts = _bvh_of_objs([o for o in ship.coll.objects if o.get('role') != 'hull'])
+    for ob in ship.coll.objects:
+        if ob.get('gw_trim'):
+            assert not _bvh_of_objs([ob]).overlap(mounts), (code, ob.name, 'sheet fixture clash')
+    with tempfile.TemporaryDirectory() as out:
+        fit = clash.run(ship, out, code, mod.LENGTH, verbose=False)
+    result, problems = weapon_match.run(ship, spec['game_ship'])
+    assert result['result'] == 'PASS' and not problems, (code, problems)
+    rec = contract.to_recipe(ship, spec)
+    sc = bpy.context.scene
+    weapons.fit(ship, sc)
+    bpy.context.view_layer.update()
+    parity = dict(projected=projected(sc, spec), scale=rec['scale'], length=rec['model_length'],
+                  points=json.loads(sc['r209_points']), hp=json.loads(sc['r209_hp']),
+                  guns=json.loads(sc['r209_guns']),
+                  empties={o.name: [list(row) for row in o.matrix_world]
+                           for o in sc.objects if o.type == 'EMPTY'},
+                  seams=json.loads(sc['r209_t_paths']), lines=list(sc['r209_t_lines']))
+    for kind in ('ARC', 'SWEEP', 'CLASH'):
+        parity[kind] = sorted([c['part'], c['other'], c['n'], sorted(c['bearings'] or [])]
+                              for c in fit['clashes'] if c['check'] == kind)
+    return parity, fit
+
+
+def baseline():
+    """Run the same measurements in a clean Blender process using only pinned main sources."""
+    sha = BASE
+    print('Isolated main', sha, flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        archive = repo / 'source.zip'
+        subprocess.run(['git', 'archive', '--format=zip', '-o', str(archive), sha,
+                        'tools/blender', 'tools/recipe', 'godot/rules', 'godot/render'], cwd=ROOT, check=True)
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(repo)
+        worker = repo / Path(__file__).resolve().relative_to(ROOT)
+        worker.write_bytes(Path(__file__).read_bytes())
+        env = os.environ.copy()
+        env.pop('PYTHONPATH', None)
+        subprocess.run([bpy.app.binary_path, '-b', '--threads', '4', '--python-exit-code', '1',
+                        '-P', str(worker), '--', '--snapshot'], cwd=repo, env=env, check=True)
+        return json.loads((repo / 'snapshot.json').read_text(encoding='utf-8'))
+
+
+def snapshot():
+    records = {}
+    for code in FLEET:
+        records[code], fit = build(code)
+        print(code, fit['counts'], flush=True)
+    (ROOT / 'snapshot.json').write_text(json.dumps(records), encoding='utf-8')
+
+
+ALLOWED_TRIM_ZONES = {'gw_pearl', 'gw_silver', 'gw_prism_lens', 'gw_light'}
+BANNED_MATERIALS = {'gw_platinum', 'gw_prism_dark', 'gw_optic_glint'}
+BANNED_NAME_TOKENS = ('vent', 'louver', 'refract', 'bezel', 'collar', 'fork', 'crest', 'clamp')
+
+
+def check_stack_laws(stack, identity):
+    """Verify v3 trim uses strictly canonical Glasswrights stack materials with zero off-theme additions."""
+    covered = set(stack.ZONES) | set(stack.GLOW)
+    assert set(identity.TRIM_ZONES) <= ALLOWED_TRIM_ZONES, (
+        f'unexpected trim zones: {set(identity.TRIM_ZONES) - ALLOWED_TRIM_ZONES}'
+    )
+    assert set(identity.TRIM_ZONES) <= covered, (
+        f'trim zones missing from stack: {set(identity.TRIM_ZONES) - covered}'
+    )
+    for bad in BANNED_MATERIALS:
+        assert bad not in stack.ZONES and bad not in stack.GLOW, f'off-palette v1 material still in stack.py: {bad}'
+
+    pearl = stack.LOOK['pearl']
+    silver = stack.LOOK['silver']
+    assert pearl['transmission'] == 0.0 and pearl['wear'] == 0.0
+    assert silver['transmission'] == 0.0 and silver['metallic'] == 1.0
+    for gz in identity.GLOW_TRIM_ZONES:
+        assert gz in stack.GLOW, f'missing glow zone {gz} in stack.GLOW'
+    print('PASS stack material laws (100% canonical Glasswrights palette, zero off-palette grey, zero transmission/wear)')
+
+
+def _mesh_islands(verts, faces):
+    par = list(range(len(verts)))
+
+    def find(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+
+    for f in faces:
+        r0 = find(f[0])
+        for v in f[1:]:
+            rv = find(v)
+            if rv != r0:
+                par[rv] = r0
+    groups = {}
+    for f in faces:
+        groups.setdefault(find(f[0]), []).append(f)
+    return list(groups.values())
+
+
+def _bvh_of_objs(objs, scale_mul=1.0):
+    verts, faces = [], []
+    for o in objs:
+        if o is None or o.type != 'MESH' or not len(o.data.polygons):
+            continue
+        off = len(verts)
+        mw = o.matrix_world
+        verts.extend((mw @ v.co) * scale_mul for v in o.data.vertices)
+        faces.extend(tuple(off + i for i in p.vertices) for p in o.data.polygons)
+    if not faces:
+        return None
+    return BVHTree.FromPolygons(verts, faces)
+
+
+def _check_mosaic_coverage(sc, trim_objs, scale):
+    """Prove EVERY real colored gw_mosaic window on both pods has silver bezel framing & multi-order tracery."""
+    inv_s = 1.0 / scale
+    frame_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'frames']
+    mull_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'mullions']
+    tracery_objs = frame_objs + mull_objs + [o for o in trim_objs if o.get('gw_trim_part') in ('rosettes', 'lenses')]
+    assert frame_objs and mull_objs, 'missing frames or mullions for mosaic coverage check'
+
+    frame_bvh = _bvh_of_objs(frame_objs, scale_mul=inv_s)
+    mull_bvh = _bvh_of_objs(mull_objs, scale_mul=inv_s)
+    tracery_bvh = _bvh_of_objs(tracery_objs, scale_mul=inv_s)
+    eng_bvh = _bvh_of_objs(
+        [o for o in sc.objects if o.type == 'MESH' and o.get('grp') in ('E1', 'E2')], scale_mul=inv_s
+    )
+    br_bvh = _bvh_of_objs(
+        [sc.objects.get('ithar_GP1_bridge_aft'), sc.objects.get('ithar_GP1_bridge_fwd')], scale_mul=inv_s
+    )
+    pts_raw = json.loads(sc.get('r209_points', '[]'))
+    hp_rcs = [Vector(p['pos']) * inv_s for p in pts_raw if p.get('kind') == 'rcs']
+
+    win_total = 0
+    win_framed = 0
+    win_mullioned = 0
+    min_win_cov = 100.0
+    worst_win = ''
+    global_vis = 0
+    global_cov = 0
+
+    for pname in ('ithar_GP1_port_pane_hull', 'ithar_GP1_stbd_pane_hull'):
+        ob = sc.objects[pname]
+        mos_idx = next(i for i, m in enumerate(ob.data.materials) if m and m.name == 'gw_mosaic')
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        mos_faces = [f for f in bm.faces if f.material_index == mos_idx]
+        seen = set()
+        w_idx = 0
+        for f0 in mos_faces:
+            if f0.index in seen:
+                continue
+            comp = []
+            stack = [f0]
+            seen.add(f0.index)
+            while stack:
+                f = stack.pop()
+                comp.append(f)
+                for e in f.edges:
+                    for f2 in e.link_faces:
+                        if f2.material_index == mos_idx and f2.index not in seen:
+                            seen.add(f2.index)
+                            stack.append(f2)
+            area = sum(f.calc_area() for f in comp) * (inv_s ** 2)
+            if area < 0.04:
+                continue
+            win_total += 1
+            step = max(1, len(comp) // 180)
+            vis_pts = []
+            for f in comp[::step]:
+                p = (ob.matrix_world @ f.calc_center_median()) * inv_s
+                # Exclude glass buried strictly inside stern drive housings or RCS/breach vent apertures.
+                if eng_bvh is not None and eng_bvh.find_nearest(p)[3] < 0.055:
+                    continue
+                if br_bvh is not None and br_bvh.find_nearest(p)[3] < 0.045:
+                    continue
+                if any((p - hp).length < 0.14 for hp in hp_rcs):
+                    continue
+                vis_pts.append(p)
+            if not vis_pts:
+                continue
+            has_f = any(frame_bvh.find_nearest(p)[3] < 0.22 for p in vis_pts)
+            has_m = any(mull_bvh.find_nearest(p)[3] < 0.22 for p in vis_pts)
+            if has_f:
+                win_framed += 1
+            if has_m:
+                win_mullioned += 1
+            cov_n = sum(1 for p in vis_pts if tracery_bvh.find_nearest(p)[3] < 0.24)
+            pct = 100.0 * cov_n / len(vis_pts)
+            global_vis += len(vis_pts)
+            global_cov += cov_n
+            if pct < min_win_cov:
+                min_win_cov = pct
+                xs = [p.x for p in vis_pts]
+                worst_win = f'{pname}#W{w_idx}(area={area:.2f}, x=[{min(xs):+.2f},{max(xs):+.2f}])'
+            w_idx += 1
+        bm.free()
+
+    global_pct = 100.0 * global_cov / max(1, global_vis)
+    assert win_total == WINDOWS[sc['r209_sheet']], f'expected 43 real gw_mosaic windows across both pods, got {win_total}'
+    assert win_framed == win_total, f'unframed mosaic windows: {win_framed}/{win_total}'
+    assert win_mullioned == win_total, f'unmullioned mosaic windows: {win_mullioned}/{win_total}'
+    assert min_win_cov >= 95.0, f'mosaic window {worst_win} under-covered: {min_win_cov:.1f}% < 95.0%'
+    assert global_pct >= 98.5, f'global mosaic coverage too low: {global_pct:.2f}% < 98.5%'
+    print(
+        f'PASS mosaic coverage: {win_total}/{win_total} real gw_mosaic windows framed & mullioned, '
+        f'min_window={min_win_cov:.1f}% ({worst_win}), global={global_pct:.2f}%'
+    )
+    return win_total
+
+
+def _ribbon_coverage(sc, objs, trim, scale):
+    """Independent of the builder's angular scan: flood exposed, edge-connected glass faces."""
+    core = sc.objects[sc['r209_sheet'] + '_mosaic_core']
+    me = core.data
+    assert me.attributes.get('gw_tint') and me.attributes.get('gw_glow')
+    idx = next(i for i, m in enumerate(me.materials) if m.name == 'gw_mosaic')
+    mask = _bvh_of_objs([o for o in objs if o != core and not o.get('gw_trim')])
+    frames, bars = [_bvh_of_objs([o for o in trim if o['gw_trim_part'] == tag])
+                    for tag in ('frames', 'mullions')]
+    unit = scale * sc['r209_length_world'] / 14.5
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.transform(core.matrix_world)
+    exposed = set()
+    for f in bm.faces:
+        if f.material_index != idx:
+            continue
+        p = f.calc_center_median()
+        radial = Vector((0., p.y, p.z)).normalized()
+        if f.normal.dot(radial) > 0 and mask.ray_cast(p, radial)[0] is None:
+            exposed.add(f)
+    windows, missing = 0, []
+    while exposed:
+        group = [exposed.pop()]
+        for f in group:
+            for e in f.edges:
+                for n in e.link_faces:
+                    if n in exposed:
+                        exposed.remove(n)
+                        group.append(n)
+        # Same minimum pane area as the Prism, scaled with the lead width.
+        if sum(f.calc_area() for f in group) < .04 * unit ** 2:
+            continue
+        windows += 1
+        pts = [f.calc_center_median() for f in group]
+        dist = [min(tree.find_nearest(p)[3] for p in pts) / unit for tree in (frames, bars)]
+        if max(dist) >= .22:
+            missing.append((tuple(round(v / scale, 2) for v in pts[0]), dist))
+    bm.free()
+    print(f'{windows - len(missing)}/{windows} visible mosaic windows, missing={missing[:8]}', flush=True)
+    assert windows == WINDOWS[sc['r209_sheet']] and not missing, (sc['r209_sheet'], windows, missing)
+    return windows
+
+
+def _volume(verts, faces):
+    # Local coordinates keep small faceted stones accurate at either end of a long hull.
+    origin = verts[faces[0][0]]
+    return sum((verts[f[0]] - origin).dot((verts[f[i]] - origin).cross(verts[f[i + 1]] - origin))
+               for f in faces for i in range(1, len(f) - 1)) / 6.
+
+
+def _check_hull(objs):
+    count = 0
+    for ob in objs:
+        if ob.get('role') != 'hull' or ob.get('gw_trim'):
+            continue
+        verts = [ob.matrix_world @ v.co for v in ob.data.vertices]
+        faces = [tuple(p.vertices) for p in ob.data.polygons]
+        for group in _mesh_islands(verts, faces):
+            vol = _volume(verts, group)
+            assert vol > 0, f'{ob.name}: non-positive hull island {vol}'
+            count += 1
+    return count
+
+
+def _check_seams(name, verts, lines, paths):
+    for line, path in zip(lines, paths):
+        lo, hi = min(v.x for v in verts), max(v.x for v in verts)
+        assert not (lo < line - 1e-7 and hi > line + 1e-7), (name, line, lo, hi)
+        if not path:
+            continue
+        xs, ys = zip(*path)
+        if hi < min(xs) or lo > max(xs):
+            continue
+        delta = np.array([v.x for v in verts]) - np.interp([v.y for v in verts], ys, xs)
+        assert not (delta.min() < -1e-7 and delta.max() > 1e-7), (name, line, delta.min(), delta.max())
+
+
+def check_scene(identity):
+    code = bpy.context.scene['r209_sheet']
+    prism = code == 'ithar_GP1'
+    sc = bpy.context.scene
+    scale = float(sc['r209_scale'])
+    inv_s = 1.0 / scale
+    breaks = tuple(sc['r209_t_lines'])
+    paths = json.loads(sc['r209_t_paths'])
+    assert len(paths) == len(breaks) and all(paths) and not json.loads(sc['r209_l_lines'])
+
+    objs = [o for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior']
+    trim_objs = sorted([o for o in objs if o.get('gw_trim')], key=lambda o: o.name)
+    assert trim_objs, 'no gw_trim objects found in scene'
+
+    tags = {o.get('gw_trim_part', '') for o in trim_objs}
+    expected_tags = {'frames', 'mullions', 'rosettes', 'filigree', 'lenses', 'arch', 'cuffs'}
+    if not prism:
+        expected_tags -= {'arch', 'cuffs'}
+    assert tags == expected_tags, f'trim category mismatch: got {tags}, expected {expected_tags}'
+
+    for ob in trim_objs:
+        low = ob.name.lower()
+        for tok in BANNED_NAME_TOKENS:
+            assert tok not in low, f'banned off-theme part token {tok!r} in {ob.name}'
+    cuff_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'cuffs']
+    assert not prism or cuff_objs, 'missing bow/stern tulip-calyx crowns'
+    for ob in cuff_objs:
+        assert '_mid_' not in ob.name, f'cuff must never chop across midships ribbons: {ob.name}'
+
+    bases = [o for o in objs if o.get('role') == 'hull' and not o.get('gw_trim')]
+    hosts = bases if prism else [sc.objects[code + '_mosaic_core']]
+    base_bvh = _bvh_of_objs(hosts)
+    adjacent = [o for o in bases if ('_bridge_' in o.name if prism else o not in hosts)]
+    assert adjacent
+    adjacent_bvh = _bvh_of_objs(adjacent)
+    hull_count = _check_hull(objs)
+
+    # Check the final hardware after the recipe has replaced the sheet fixtures.
+    mount_objs = [o for o in objs if o.get('role') not in ('hull', 'interior') and not o.get('inside')]
+    mount_bvhs = [(m.name, _bvh_of_objs([m])) for m in mount_objs]
+
+    # Focal crystal lenses (silver tracery must never pierce any lens stone!).
+    lens_prism_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'lenses'
+                       and o.data.materials[0].name == 'gw_prism_lens']
+    assert lens_prism_objs, 'missing rose-cut amethyst lenses'
+    lens_prism_bvh = _bvh_of_objs(lens_prism_objs)
+
+    area_eps = 1e-12
+    pad_eps = 0.005 * scale
+    total_tris = 0
+    neg_vol_islands = 0
+    mount_overlaps = []
+    plate_overlaps = []
+    lens_overlaps = []
+    islands = []
+
+    for ob in trim_objs:
+        assert ob.get('grp') == 'hull', f'{ob.name}: expected grp=hull, got {ob.get("grp")}'
+        assert ob.get('role') == 'hull', f'{ob.name}: expected role=hull, got {ob.get("role")}'
+        assert ob.data.materials and ob.data.materials[0] is not None, f'{ob.name}: missing material'
+        mname = ob.data.materials[0].name
+        assert mname in ALLOWED_TRIM_ZONES, f'{ob.name}: non-canonical material {mname}'
+        if mname in identity.GLOW_TRIM_ZONES:
+            assert ob.get('emissive_zone') == mname, f'{ob.name}: missing emissive_zone={mname}'
+        if mname == 'gw_pearl':
+            for aname in ('gw_across', 'gw_along', 'gw_smooth', 'gw_blown'):
+                assert ob.data.attributes.get(aname) is not None, f'{ob.name}: missing pearl attribute {aname}'
+
+        me = ob.data
+        me.calc_loop_triangles()
+        total_tris += len(me.loop_triangles)
+
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        nm = sum(1 for e in bm.edges if not e.is_manifold)
+        zf = sum(1 for f in bm.faces if f.calc_area() < area_eps)
+        bm.free()
+        assert nm == 0, f'{ob.name}: {nm} non-manifold edges'
+        assert zf == 0, f'{ob.name}: {zf} zero-area faces'
+
+        verts = [ob.matrix_world @ v.co for v in me.vertices]
+        faces = [tuple(p.vertices) for p in me.polygons]
+        ob_bvh = BVHTree.FromPolygons(verts, faces)
+        for mn, mbvh in mount_bvhs:
+            if mbvh is not None and ob_bvh.overlap(mbvh):
+                mount_overlaps.append((ob.name, mn))
+        tag = ob['gw_trim_part']
+        if not prism or tag not in ('arch', 'lenses'):
+            if ob_bvh.overlap(adjacent_bvh):
+                plate_overlaps.append(ob.name)
+        if tag not in ('arch', 'lenses') and (prism or mname == 'gw_silver'):
+            if ob_bvh.overlap(lens_prism_bvh):
+                lens_overlaps.append(ob.name)
+
+        for idx_i, fs in enumerate(_mesh_islands(verts, faces)):
+            used = sorted({v for f in fs for v in f})
+            rmap = {v: k for k, v in enumerate(used)}
+            iv = [verts[v] for v in used]
+            if_ = [tuple(rmap[v] for v in f) for f in fs]
+            _check_seams(ob.name, iv, breaks, paths)
+            vol = _volume(iv, if_)
+            if vol <= 0.0:
+                neg_vol_islands += 1
+            lo = Vector((min(v.x for v in iv), min(v.y for v in iv), min(v.z for v in iv)))
+            hi = Vector((max(v.x for v in iv), max(v.y for v in iv), max(v.z for v in iv)))
+            ibvh = BVHTree.FromPolygons(iv, if_)
+            islands.append(dict(
+                name=f'{ob.name}#{idx_i}',
+                lo=lo,
+                hi=hi,
+                bvh=ibvh,
+                anchored=bool(ibvh.overlap(base_bvh)),
+            ))
+
+    assert neg_vol_islands == 0, f'negative/zero-volume trim islands found: {neg_vol_islands}'
+    assert not mount_overlaps, f'trim overlaps weapons/engines/turret: {mount_overlaps[:10]}'
+    assert not plate_overlaps, f'trim overlaps adjacent plating: {plate_overlaps[:10]}'
+    assert not lens_overlaps, f'silver tracery pierces focal crystal lenses: {lens_overlaps[:10]}'
+
+    # The aperture radius varies by class.
+    all_trim_bvh = _bvh_of_objs(trim_objs, scale_mul=inv_s)
+    pts_raw = json.loads(sc.get('r209_points', '[]'))
+    for p in pts_raw:
+        if p.get('kind', '') != 'rcs':
+            continue
+        pos = Vector(p['pos']) * inv_s
+        _, _, _, dist = all_trim_bvh.find_nearest(pos)
+        clearance = p['bore_radius'] * inv_s + .010
+        assert dist >= clearance, f'trim encroaches RCS vent {p["name"]}: {dist:.4f} < {clearance}'
+
+    # Propagate anchorage across touching trim assemblies.
+    changed = True
+    while changed:
+        changed = False
+        for a in islands:
+            if a['anchored']:
+                continue
+            for b in islands:
+                if not b['anchored']:
+                    continue
+                if any(a['lo'][k] > b['hi'][k] + pad_eps or b['lo'][k] > a['hi'][k] + pad_eps for k in range(3)):
+                    continue
+                if a['bvh'].overlap(b['bvh']):
+                    a['anchored'] = True
+                    changed = True
+                    break
+    floating = [it['name'] for it in islands if not it['anchored']]
+    assert not floating, f'floating trim islands ({len(floating)}): {floating[:12]}'
+
+    if prism:
+        # Verify swept bridge observatory arch is centered on y=0 over the aft bridge.
+        arch_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'arch']
+        assert len(arch_objs) == 4, f'expected 4 observatory arch material layers, got {len(arch_objs)}'
+        arch_crystal = sc.objects.get('gw_arch_mid_prism')
+        assert arch_crystal is not None, 'missing gw_arch_mid_prism centerpiece'
+        ac_pts = [arch_crystal.matrix_world @ v.co for v in arch_crystal.data.vertices]
+        ac_cy = 0.5 * (min(p.y for p in ac_pts) + max(p.y for p in ac_pts))
+        ac_cx = 0.5 * (min(p.x for p in ac_pts) + max(p.x for p in ac_pts))
+        assert abs(ac_cy) < 0.02 * scale, f'observatory crystal off centerline: y={ac_cy:.5f}'
+        assert ac_cx < -2.0 * scale, f'observatory crystal must sit on aft bridge, got x={ac_cx:.4f}'
+
+        # Verify cane convergence teardrop clasps are emitted.
+        assert sc.objects.get('gw_filigree_clasps_mid_pearl') is not None, 'missing gw_filigree_clasps_mid_pearl'
+        assert sc.objects.get('gw_filigree_clasps_mid_silver') is not None, 'missing gw_filigree_clasps_mid_silver'
+
+        # Verify focal rose-cut amethyst lenses are bilaterally symmetric across y=0.
+        lens_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'lenses']
+        assert lens_objs, 'missing integrated rose-cut focal lenses'
+        for lo_ob in lens_objs:
+            ys = [(lo_ob.matrix_world @ v.co).y for v in lo_ob.data.vertices]
+            assert abs(min(ys) + max(ys)) < 0.06 * scale, f'asymmetric focal lenses in {lo_ob.name}: y=[{min(ys):.4f},{max(ys):.4f}]'
+        windows = _check_mosaic_coverage(sc, trim_objs, scale)
+    else:
+        windows = _ribbon_coverage(sc, objs, trim_objs, scale)
+
+    print(f'PASS {code}: windows={windows}/{windows} hull_islands={hull_count} trim_islands={len(islands)} '
+          f'trim_tris={total_tris} negative=0 overlaps=0 seam_crosses=0 floating=0', flush=True)
+
+
+def main():
+    if '--snapshot' in sys.argv:
+        snapshot()
+        return
+    from ithar import identity
+    check_stack_laws(stack, identity)
+    if '--opened' in sys.argv:
+        check_scene(identity)
+        return
+    reference = baseline()
+    total = 0
+    for code in FLEET:
+        values, fit = build(code)
+        actual = values.pop('projected')
+        expected = reference[code]['projected']
+        assert actual.keys() == expected.keys(), (code, actual.keys() ^ expected.keys())
+        for name, row in actual.items():
+            assert row == expected[name], (code, name, row, expected[name])
+        total += len(actual)
+        print(code, 'Stage 7 projected matches', len(actual), flush=True)
+        for key, value in values.items():
+            assert value == reference[code][key], (code, key, value, reference[code][key])
+        print(code, 'hp_parity=PASS ARC=PASS SWEEP=PASS weapon_match=PASS',
+              'pre-fit counts', fit['counts'], flush=True)
+        check_scene(identity)
+    assert total == 80, total
+    print(f'PASS Glasswrights V3 5/5 projected={total}/80 windows={sum(WINDOWS.values())}/192', flush=True)
+
+
+if __name__ == '__main__':
+    main()
