@@ -229,7 +229,7 @@ def check_chorus(k):
 
 
 def check_lenses(inside, faction):
-    """Every service light has its own bounded UV chart and a recessed seat."""
+    """Check UVs on every service lamp and recessed seats on all kit fixtures."""
     import numpy as np
     from mathutils.bvhtree import BVHTree
     lamp = LAMPS[faction]
@@ -248,9 +248,15 @@ def check_lenses(inside, faction):
     for ob in lenses:
         mesh = ob.data
         uv = mesh.uv_layers['UVMap'].data
-        assert len(mesh.vertices) % 8 == 0 and len(mesh.polygons) == len(mesh.vertices)//8*6
+        assert len(mesh.vertices) % 8 == 0
         for poly in mesh.polygons:
             assert {tuple(uv[i].uv) for i in poly.loop_indices} == {(0,0), (0,1), (1,0), (1,1)}
+        # The original Vigil sheet also authors open-backed corridor sconces.
+        if not ob.get('dress_of'):
+            assert ob.name.startswith('in_bh_corridor_lamps') and faction == 'voidsworn'
+            assert len(mesh.polygons) == len(mesh.vertices)//8*5
+            continue
+        assert len(mesh.polygons) == len(mesh.vertices)//8*6
         for j in range(0, len(mesh.vertices), 8):
             v = [mesh.vertices[j+i].co for i in range(8)]
             n = (v[4]-v[0]).normalized()
