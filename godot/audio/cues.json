@@ -27,12 +27,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "gun_shell_0.ogg",
-   "gun_shell_1.ogg",
-   "gun_shell_2.ogg",
-   "gun_shell_3.ogg"
-  ],
+  "synth": [],
   "variants": {
    "voidsworn.hbattery": {
     "replace": true,
@@ -238,11 +233,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "gun_sq_0.ogg",
-   "gun_sq_1.ogg",
-   "gun_sq_2.ogg"
-  ],
+  "synth": [],
   "variants": {
    "guns": {
     "replace": true,
@@ -328,12 +319,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "gun_las_0.ogg",
-   "gun_las_1.ogg",
-   "gun_las_2.ogg",
-   "gun_las_3.ogg"
-  ],
+  "synth": [],
   "variants": {
    "voidsworn.autocannon": {
     "replace": true,
@@ -404,11 +390,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "gun_plasma_0.ogg",
-   "gun_plasma_1.ogg",
-   "gun_plasma_2.ogg"
-  ],
+  "synth": [],
   "variants": {
    "hegemony.laser": {
     "replace": true,
@@ -637,12 +619,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "gun_needle_0.ogg",
-   "gun_needle_1.ogg",
-   "gun_needle_2.ogg",
-   "gun_needle_3.ogg"
-  ],
+  "synth": [],
   "variants": {
    "ithar.shard": {
     "replace": true,
@@ -713,11 +690,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "gun_rail_0.ogg",
-   "gun_rail_1.ogg",
-   "gun_rail_2.ogg"
-  ],
+  "synth": [],
   "variants": {
    "deathless.gauss": {
     "replace": true,
@@ -832,10 +805,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "lance_0.ogg",
-   "lance_1.ogg"
-  ],
+  "synth": [],
   "variants": {
    "voidsworn.lance": {
     "replace": true,
@@ -980,10 +950,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "lance_ion_0.ogg",
-   "lance_ion_1.ogg"
-  ],
+  "synth": [],
   "variants": {
    "hegemony.ion": {
     "replace": true,
@@ -1038,10 +1005,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "lance_dark_0.ogg",
-   "lance_dark_1.ogg"
-  ],
+  "synth": [],
   "variants": {
    "deathless.nlance": {
     "replace": true,
@@ -1112,10 +1076,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "lance_choir_0.ogg",
-   "lance_choir_1.ogg"
-  ],
+  "synth": [],
   "variants": {
    "ithar.pulsar": {
     "replace": true,
@@ -1168,11 +1129,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "torp_0.ogg",
-   "torp_1.ogg",
-   "torp_2.ogg"
-  ],
+  "synth": [],
   "take_gain_db": {
    "": {
     "4": { "boom_small_metal": [8.28, 8.36, 8.35, 8.14], "weapon_body_organic_waveh": [8.6, 8.69, 8.12, 8.38], "weapon_body_crystal_waveh": [8.6, 8.75, 8.7, 8.56], "weapon_body_obsidian_waveh": [8.6, 8.27, 8.7, 8.31] },
@@ -1300,11 +1257,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "torp_star_0.ogg",
-   "torp_star_1.ogg",
-   "torp_star_2.ogg"
-  ],
+  "synth": [],
   "variants": {
    "ithar.startorp": {
     "replace": true,
@@ -1358,11 +1311,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "torp_heavy_0.ogg",
-   "torp_heavy_1.ogg",
-   "torp_heavy_2.ogg"
-  ],
+  "synth": [],
   "variants": {
    "voidsworn.torp": {
     "replace": true,
@@ -2683,9 +2632,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "sting_win_0.ogg"
-  ]
+  "synth": []
  },
  "sting_loss": {
   "bus": "ui",
@@ -2708,9 +2655,7 @@
     "pj": null
    }
   ],
-  "synth": [
-   "sting_loss_0.ogg"
-  ]
+  "synth": []
  },
  "shield_break": {
   "bus": "impacts",
