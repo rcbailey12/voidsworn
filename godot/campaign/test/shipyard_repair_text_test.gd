@@ -37,7 +37,7 @@ func _repair_line(fac: String) -> String:
 	var page: Control = ui._shipyard()
 	var found := ""
 	for l in page.find_children("*", "Label", true, false) + page.find_children("*", "RichTextLabel", true, false):
-		if str(l.text).begins_with("Repairs cost "): found = str(l.text); break
+		if str(l.text).begins_with("Regrowth costs " if fac == "chorus" else "Repairs cost "): found = str(l.text); break
 	page.free(); ui.queue_free()
 	return found
 
@@ -45,7 +45,7 @@ func _run() -> void:
 	# The whole label must match exactly; only the sector price is a number we read back (issue 1575 review: no loose prefix).
 	const TAIL := " per 2 hull, rounded up. A Mark upgrade adds 20% hull and shields and 15% damage. New {vessel} come with a fresh {who}."
 	var cases := [["voidsworn", "credit", "hulls", "lieutenant"], ["chorus", "biomass", "bio-ships", "spawn-mind"]]
-	var num := RegEx.create_from_string("^Repairs cost ([0-9]+(?:\\.[0-9]+)?) ")
+	var num := RegEx.create_from_string("^(?:Repairs cost|Regrowth costs) ([0-9]+(?:\\.[0-9]+)?) ")
 	for c in cases:
 		var t := _repair_line(c[0])
 		if t.begins_with("ERR "): _fail(c[0] + ": " + t.substr(4)); return
@@ -54,6 +54,7 @@ func _run() -> void:
 		var price := m.get_string(1)
 		var unit: String = c[1] if (c[1] == "biomass" or price == "1") else c[1] + "s"
 		var want := "Repairs cost " + price + " " + unit + TAIL.replace("{vessel}", c[2]).replace("{who}", c[3])
+		if c[0] == "chorus": want = want.replace("Repairs cost", "Regrowth costs").replace("hull", "carapace")
 		if t != want: _fail(c[0] + ": repair line reads \"" + t + "\", want \"" + want + "\""); return
 		print("ok ", c[0], ": ", t)
 	# ARTICLE_CASES: same table as contrib/opus/tools/ship_article_1551_tests.js (browser twin)

@@ -165,10 +165,13 @@ func _flow(h_sep: float, v_sep := 4.0) -> HFlowContainer:
 func _headline() -> String:
 	return str(C.WIN_TITLE.get(R["fac"], "Victory")) if d["victory"] else ("Run abandoned" if d["abandoned"] else "The fleet is lost")
 
+func _empty_fleet() -> String:
+	return "No bio-ships survive." if R.get("fac") == "chorus" else "No ships still flying."
+
 func _outcome() -> String:
 	if d["victory"]: return "Flagship defeated. Sector " + C.roman(R["sector"]) + " secured."
 	if d["abandoned"]: return "The fleet stands down. Its deeds are recorded."
-	return "The last hull goes dark in Sector " + C.roman(R["sector"]) + "."
+	return ("The last bio-ship falls silent in Sector " if R.get("fac") == "chorus" else "The last hull goes dark in Sector ") + C.roman(R["sector"]) + "."
 
 func _first_loss() -> String:
 	if d["victory"] or d["abandoned"] or int(C.META["stats"].get("losses", 0)) != 1: return ""
@@ -365,7 +368,7 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	chart.custom_minimum_size = Vector2(px(120), px(40))
 	chart.size_flags_horizontal = SIZE_EXPAND_FILL
 	var tips := []
-	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + " ships lost.")
+	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + (" bio-ships lost." if R.get("fac") == "chorus" else " ships lost."))
 	if timeline.is_empty(): tips.append("The older run has no battle sequence recorded. Totals above are its saved figures.")
 	chart.tooltip_text = "\n".join(PackedStringArray(tips))
 	var nodes := []
@@ -640,7 +643,7 @@ func _fleet_tip() -> String:
 	for ship in R["fleet"]:
 		var car: Dictionary = ship.get("car", {})
 		lines.append(str(ship["name"]) + ", " + str(C.HULLS[ship["tpl"]]["n"]) + ": " + C.numstr(car.get("kills", 0)) + " kills, " + C.numstr(car.get("dealt", 0)) + " damage. " + str(C.rankName(ship["cap"])) + " " + str(ship["cap"]["full_name"]))
-	if R["fleet"].is_empty(): lines.append("No ships still flying.")
+	if R["fleet"].is_empty(): lines.append(_empty_fleet())
 	lines.append(_fallen_text())
 	return "\n".join(PackedStringArray(lines))
 
@@ -685,7 +688,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		_words_in(flag_info, str(C.HULLS[flagship["tpl"]]["n"]) + " - " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), 17, GS.TEXT2)
 		_words_in(flag_info, caption, 17, GS.TEXT2, GS.num())
 	else:
-		_words_in(flag_box, "No ships still flying.\nThe fleet and its losses are recorded.", 20, GS.TEXT2)
+		_words_in(flag_box, _empty_fleet() + "\nThe fleet and its losses are recorded.", 20, GS.TEXT2)
 
 	# Middle: Fallen captains + deep detail links.
 	var mid_box := _vbox(6.0)
@@ -754,11 +757,11 @@ func open_detail(which: String) -> void:
 	body.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(body)
 	if which == "losses":
 		for event in timeline:
-			Kit.append_text(body, "Sector %s · %s · %s · %s ships lost" % [C.roman(event.get("sector", 1)), event.get("kind", "battle"), event.get("result", ""), C.numstr(event.get("lost", 0))], "Run debrief", "event", k)
+			Kit.append_text(body, ("Sector %s · %s · %s · %s bio-ships lost" if R.get("fac") == "chorus" else "Sector %s · %s · %s · %s ships lost") % [C.roman(event.get("sector", 1)), event.get("kind", "battle"), event.get("result", ""), C.numstr(event.get("lost", 0))], "Run debrief", "event", k)
 		for record in loss_records:
 			var label := "Battle %d  |  %s" % [int(record["battle"]), record["ship_name"]]
 			body.add_child(Kit.button(label, k, "quiet", _open_killmail.bind(record), 17))
-	if which == "fleet" and R["fleet"].is_empty(): body.add_child(ui.lbl("No ships still flying.", 18, GS.TEXT2))
+	if which == "fleet" and R["fleet"].is_empty(): body.add_child(ui.lbl(_empty_fleet(), 18, GS.TEXT2))
 	# issue 1559 item 16: modal for the keyboard (Tab cannot reach the heir cards or Confirm behind the shade)
 	load("res://ui/theme/modal_focus.gd").attach(overlay, close)
 

@@ -843,6 +843,11 @@ func _test_ui_modal_chips_and_prose() -> void:
 					"Chorus %s modal avoids brood/swarm/credits" % ev_id)
 			if ev_id == "chain_tender_1":
 				_check(txt.contains("FOLLOW-UP: 2 STOPS"), "%s chain_tender_1 renders FOLLOW-UP: 2 STOPS chip" % fac)
+			elif ev_id == "chain_factor_1":
+				var currency := "BIOMASS" if fac == "chorus" else "CREDITS"
+				for advance in [[120, 150], [60, 75]]:
+					_check(txt.contains("+%d %s" % [advance[0], currency]) and txt.contains("%d %s IN 2 STOPS" % [advance[1], currency]),
+						"%s advance and exact repayment appear together" % fac)
 			elif ev_id == "chain_factor_2":
 				var want_cost := "-75 BIOMASS" if fac == "chorus" else "-75 CREDITS"
 				_check(c.eventOptOk(ev["o"][0]) and not txt.to_lower().contains("not enough"),
