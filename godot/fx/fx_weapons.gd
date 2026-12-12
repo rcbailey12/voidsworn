@@ -2553,6 +2553,7 @@ static func _kit_trails_update(fx) -> void:
 			t["dirty"] = true
 		if hist.size() == 1 and float(hist[0][1]) <= cutoff:
 			hist.clear()
+			t["dirty"] = true
 		var mi: MeshInstance3D = t["mi"]
 		if not is_instance_valid(mi):
 			continue
@@ -2574,6 +2575,13 @@ static func _kit_trails_update(fx) -> void:
 # The samples go to the material as a small uniform array; the strip mesh never changes (issue 1558 item 8).
 static func _kit_trail_upload(t: Dictionary, cutoff: float) -> void:
 	var hist: Array = t["hist"]
+	var mi := t["mi"] as MeshInstance3D
+	if hist.size() < 2:
+		if is_instance_valid(mi):
+			mi.visible = false
+		return
+	if is_instance_valid(mi):
+		mi.visible = true
 	var pts := PackedVector4Array()
 	pts.resize(KIT_TRAIL_PTS)
 	# Walk the actual nozzle path once, sampling equal time intervals from

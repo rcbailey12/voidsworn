@@ -8900,6 +8900,8 @@ func _on_action(name: String, arg) -> void:
 			# The victory beat sets ended before its card, but the battle can still leave from the menu.
 			if retiring or not round_save_cb.is_valid():
 				return
+			if name == "save_quit":
+				_submit_round_snapshot(true)
 			_check_round_write(true)
 			# Save and quit is offered only while this round's save is on disk (a failed write offers the older start instead,
 			# by name), so leaving never promises more than Continue will load
@@ -9090,15 +9092,35 @@ func _close_round_writer() -> void:
 	_round_pending = false
 
 
+func _submit_round_snapshot(force := false) -> void:
+	if not round_save_cb.is_valid() or api == null or ended or quitting:
+		return
+	if not force and not _can_act():
+		return
+	if int(api.round_snap_round) <= round_saved:
+		return
+	round_saved = int(api.round_snap_round)
+	if bool(round_save_cb.call()):
+		if round_status_cb.is_valid():
+			_round_pending = true
+		else:
+			round_on_disk = round_saved # synchronous callback
+	elif hud != null:
+		hud.toast("This computer could not save the game (is the disk full?).")
+
+
 func _check_round_write(wait := false) -> void:
 	if not _round_pending or not round_status_cb.is_valid(): return
 	var written: int = round_status_cb.call(wait)
 	if written >= 0:
 		round_on_disk = written
 		_round_pending = false
+		if round_on_disk < round_saved and hud != null:
+			hud.toast("This computer could not save the game (is the disk full?).")
 
 
 func _open_menu(row := -1) -> void:
+	_submit_round_snapshot(true)
 	_check_round_write(true)
 	var items: Array = [["Resume", "menu_close"]]
 	items.append(["Sound: %s" % ("on" if sfx.on else "off"), "opt", "sound"])
@@ -10016,13 +10038,7 @@ func _process(dt: float) -> void:
 		_replay_threat_inputs(_gen)
 	_check_round_write()
 	# issue 1451: the rules packed this round's start; save it once its animations have played and the player has the turn
-	if round_save_cb.is_valid() and _can_act() and int(api.round_snap_round) > round_saved:
-		round_saved = int(api.round_snap_round)
-		if bool(round_save_cb.call()):
-			if round_status_cb.is_valid():
-				_round_pending = true
-			else:
-				round_on_disk = round_saved # synchronous callback
+	_submit_round_snapshot()
 	var show_up: bool = not bot and not thinking and not ended and api.phase == "player"
 	var ui_us := _live_cpu_start()
 	_board_marks(show_up)
