@@ -823,6 +823,90 @@ func _check_gantry(chart: Map3D, system: System) -> void:
 	_check(float(spark[0].material_override.get_shader_parameter("gain")) > 0.5, "normal pulse resumes")
 
 
+# The shared scrap fixture exercises loading but has no Cruiser proportions.
+# Installed V16_37, H9_23, C15s_23, B21_11, D21_23 and I15_11 AABBs fitted
+# to the map's 5.2 length, rounded outwards. Values are full height and beam.
+const CRUISER_YZ := {
+	"voidsworn": Vector2(1.29, 1.59), "hegemony": Vector2(1.22, 1.50),
+	"corsair": Vector2(1.86, 2.36), "chorus": Vector2(2.64, 2.75),
+	"deathless": Vector2(0.99, 3.02), "ithar": Vector2(0.99, 2.28),
+}
+
+
+func _check_bay_parts(yard: Node3D, fac: String, high: bool, tag: String) -> Dictionary:
+	var kit := Props.Podium._bay_kit(fac)
+	var dims: Vector2 = CRUISER_YZ[fac]
+	var size := Vector3(5.2, dims.x, dims.y)
+	var berth := Transform3D(Basis.IDENTITY, Vector3(0, 1.8, 0))
+	var pivot := yard.find_child("hull_pivot", true, false)
+	if pivot != null:
+		var view := pivot.get_parent() as ShipView
+		var wrap := view.get_parent() as Node3D
+		var fitted := wrap.transform * view.transform * Transform3D(Basis.from_scale(Vector3.ONE * view.L / 5.2), Vector3.ZERO)
+		_check(fitted.is_equal_approx(berth), tag + " Cruiser centred at the fitted length")
+		berth = fitted
+	var hull := (berth * AABB(-size * 0.5, size)).grow(0.03)
+	var hits := []
+	var layout := {}
+	var private_mats := true
+	var shadows := true
+	var emissions: Array = yard.get_meta("yard_emissions", [])
+	for child in yard.get_children():
+		if child is MeshInstance3D:
+			_check(not child.mesh is BoxMesh, tag + " no procedural gantry boxes")
+		if not child is MultiMeshInstance3D: continue
+		var batch := child as MultiMeshInstance3D
+		var key := String(batch.name).trim_suffix("_batch")
+		var mesh := batch.multimesh.mesh
+		var poses: Array = batch.get_meta("instance_transforms", [])
+		_check(kit.has(key) and mesh is ArrayMesh and poses.size() == batch.multimesh.instance_count
+			and not poses.is_empty(), tag + " authored batch " + key)
+		if not kit.has(key): continue
+		layout[key] = poses.size()
+		shadows = shadows and batch.cast_shadow == (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if high else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		for xf: Transform3D in poses:
+			var box := batch.transform * xf * mesh.get_aabb()
+			if box.intersects(hull): hits.append([key, box])
+			if key == "bay_service_module": _check(box.end.z < 0.0, tag + " aft workshop")
+		for i in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(i) as BaseMaterial3D
+			if mat == null or mat == kit[key]["mats"][i] or mat.emission_enabled != emissions.has(mat):
+				private_mats = false
+	_check(not layout.is_empty() and shadows, tag + " batched bay with quality shadows")
+	_check(private_mats and not emissions.is_empty(), tag + " private kit materials and complete emission list")
+	_check(hits.is_empty(), tag + " Cruiser clearance " + str(hits))
+	return layout
+
+
+func _check_tethers(yard: Node3D, beam: MultiMeshInstance3D, frame: String, tag: String) -> void:
+	var support := yard.get_node(frame + "_batch") as MultiMeshInstance3D
+	var anchors: Array = support.get_meta("instance_transforms")
+	var guides: Array = beam.get_meta("instance_transforms")
+	var faces := support.multimesh.mesh.get_faces()
+	_check(guides.size() == 2 and anchors.size() == 4, tag + " paired tethers and frames")
+	for xf: Transform3D in guides:
+		var span := yard.global_transform * beam.transform * xf * beam.multimesh.mesh.get_aabb()
+		var local := beam.transform * xf * beam.multimesh.mesh.get_aabb()
+		var seated := 0
+		for pose: Transform3D in anchors:
+			var mount := support.transform * pose
+			if signf(mount.origin.z) != signf(local.get_center().z): continue
+			var bounds := yard.global_transform * mount * support.multimesh.mesh.get_aabb()
+			var tip := local.get_center()
+			tip.x = local.position.x if mount.origin.x < 0 else local.end.x
+			# The X limits must clear the outer wall even after map yaw. The
+			# centreline must enter the actual curved wall before its endpoint.
+			var inside := span.position.x > bounds.position.x if mount.origin.x < 0 else span.end.x < bounds.end.x
+			if not inside or absf(tip.x - mount.origin.x) > 0.01: continue
+			var inv := mount.affine_inverse()
+			for i in range(0, faces.size(), 3):
+				if Geometry3D.segment_intersects_triangle(inv * local.get_center(), inv * tip,
+						faces[i], faces[i + 1], faces[i + 2]) != null:
+					seated += 1
+					break
+		_check(seated == 2, tag + " both ends inside the paired " + frame)
+
+
 func _check_shipyards(chart: Map3D, system: System) -> void:
 	var legacy := Props.new(system)
 	var reference := Node3D.new()
@@ -840,6 +924,9 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 		"chorus": "chorus", "ithar": "glasswright", "deathless": "eclipse"}
 	var frames := {"chorus": "chorus_cradle_rib", "ithar": "glass_kiln_arch", "deathless": "eclipse_monolith_pillar"}
 	var lamp_colors := {}
+	var layouts := {}
+	var frames_by_color := {}
+	var beacons := {}
 	for fac: String in families:
 		var industrial: bool = families[fac] == "industrial"
 		var ships: Dictionary = ShipView.manifest()["ships"]
@@ -858,15 +945,45 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 			_check(system.rng.state == expected_state, tag + " preserves gantry and welding draw order")
 			_check(yard.get_meta("bay_kit_id") == families[fac] and
 				(yard.find_child("hull_pivot", true, false) != null) == occupied, tag + " correct bay and berth")
+			_check(yard.name == "MapShipyard" and yard.get_meta("yard_variant") == fac, tag + " faction variant")
+			var layout := _check_bay_parts(yard, fac, system.q > 0.5, tag)
+			props.update_blinkers(0.98, true)
+			var steady := true
+			for blinker in props.blinkers:
+				steady = steady and is_equal_approx(blinker[0].material_override.get_shader_parameter("gain"), 0.25)
+			var emissions: Array = yard.get_meta("yard_emissions")
+			var gains := emissions.map(func(m): return m.emission_energy_multiplier)
+			props.update_blinkers(2.5, true)
+			steady = steady and gains == emissions.map(func(m): return m.emission_energy_multiplier)
+			_check(steady, tag + " reduced flashing holds all running lights and emissions steady")
 			if not occupied:
 				var bounds: AABB = chart._parts(parent)["aabb"]
 				_check(bounds.is_equal_approx(footprint), tag + " unchanged stop pick bounds " + str(bounds))
 			if industrial:
+				layouts[str(layout)] = true
+				var signature := {"voidsworn": "bay_control_tower", "hegemony": "bay_walkway_panel", "corsair": "bay_welder_gantry"}
+				_check(layout.has(signature[fac]) and layout.get("bay_floodlight") == 4
+					and layout.get("bay_mooring_pylon") == 4, tag + " industrial fittings")
+				for key: String in ["bay_beacon_amber", "bay_keel_rail"]:
+					var batch := yard.get_node(key + "_batch") as MultiMeshInstance3D
+					var mesh := batch.multimesh.mesh
+					for i in mesh.get_surface_count():
+						var mat := mesh.surface_get_material(i) as BaseMaterial3D
+						if mat.resource_name.begins_with("bay_glow_amber") and key == "bay_beacon_amber":
+							beacons[mat.emission] = true
+						if key == "bay_keel_rail" and not mat.emission_enabled:
+							frames_by_color[mat.albedo_color] = true
+							break
 				var lamps := yard.find_children("*", "SpotLight3D", true, false)
 				_check(lamps.size() == 4 and props.blinkers.size() == 5 + (welds if occupied else 0),
 					tag + " lit steel with welding only on a live hull")
 				if not lamps.is_empty(): lamp_colors[lamps[0].light_color] = true
 			else:
+				var lights := yard.find_children("*", "OmniLight3D", false, false)
+				var bounded := func(l): return l.light_energy > 0 and l.omni_range >= 12.0 and l.omni_range <= 16.0 and not l.shadow_enabled
+				_check(lights.size() == 2 and lights.all(bounded), tag + " bounded key and rim")
+				_check(lights.any(func(l): return l.position.z > 2.0) and lights.any(func(l): return l.position.z < -2.0),
+					tag + " light from camera side and behind")
 				_check(props.blinkers.is_empty() and yard.has_node(frames[fac] + "_batch")
 					and not yard.get_meta("yard_emissions").is_empty(), tag + " authored lit cradle without welds")
 				var clean := true
@@ -878,6 +995,8 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 						if mat == null or (fac != "deathless" and mat.metallic != 0.0): clean = false
 				_check(clean, tag + " nonmetal growth and crystal, no steel trusses")
 				if fac == "chorus":
+					_check(layout.get("chorus_cradle_rib") == 6 and layout.has("chorus_spore_lantern")
+						and layout.has("chorus_feeder_tendril"), tag + " rib pairs, lanterns and feeders")
 					props.update_blinkers(0.98, false)
 					var peak := props.growth[0].emission_energy_multiplier
 					props.update_blinkers(0.98, true)
@@ -885,11 +1004,14 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 				else:
 					var guide := "glass_filament_tether_batch" if fac == "ithar" else "eclipse_tether_emitter_batch"
 					var beam := yard.get_node(guide) as MultiMeshInstance3D
+					_check_tethers(yard, beam, frames[fac], tag)
 					var mat := beam.multimesh.mesh.surface_get_material(0) as BaseMaterial3D
 					_check(mat.emission_enabled and (mat.emission.r > mat.emission.b if fac == "ithar" else mat.emission.b > mat.emission.r),
 						tag + " gold kiln guides or violet containment")
 			parent.free()
 	_check(lamp_colors.size() == 3, "Sunward, Meridian and Ashfall have distinct gantry lights")
+	_check(layouts.size() == 3 and frames_by_color.size() == 3 and beacons.size() == 3,
+		"three industrial layouts, metal tints and beacon palettes")
 
 
 func _check_truss_geometry(batch: MultiMeshInstance3D, high: bool) -> void:

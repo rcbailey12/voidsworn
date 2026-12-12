@@ -175,24 +175,38 @@ func station(parent: Node3D, base: Color, accent: Color) -> Node3D:
 func shipyard(parent: Node3D, fac: String, length: float, occupied: bool) -> Node3D:
 	var preset := Podium.bay_preset_for(fac)
 	var kind: String = preset["kit"]
+	var yard := Node3D.new()
+	yard.name = "MapShipyard"
+	yard.set_meta("bay_kit_id", kind)
+	yard.set_meta("yard_variant", preset["variant"])
+	parent.add_child(yard)
+	var kit := Podium._bay_kit(fac)
+	var batches := {}
+	var end := length * 0.46
+	match kind:
+		"industrial":
+			_industrial_berth(yard, batches, end, preset)
+		"chorus":
+			_brood_cradle(batches, end)
+			_bay_lights(yard, Color("#ffe39b"), Color("#c5db75"), 9.0, 6.0)
+		"eclipse":
+			_monolith_dock(kit, batches, end)
+			_bay_lights(yard, Color("#d4c3ff"), Color("#b1dcff"), 10.0, 8.0)
+		"glasswright":
+			_prism_kiln(kit, batches, end)
+			_bay_lights(yard, Color("#ffdfa0"), Color("#79f2ff"), 3.8, 3.0)
+	Podium._bay_flush_batches(yard, kit, batches)
+	_finish_bay(yard, kind, preset["variant"])
+
+	# Match gantry's five beacon phase/period pairs and one random trolley position.
+	if kind != "industrial":
+		for i in 10: sys.rng.randf()
+	sys.rng.randf()
 	var count := 6 if q > 0.5 else 3
-	var yard: Node3D
-	if kind == "industrial":
-		var steel := Color(0.46, 0.47, 0.5) * Color(preset.get("steel_tint", Color.WHITE))
-		yard = gantry(parent, length, 2.8, 3.0, steel, sys.look(fac)["main"], preset)
-	else:
-		yard = Node3D.new()
-		parent.add_child(yard)
-		_build_cradle(yard, fac, kind, length)
-		# Five running lights draw phase and period, then one trolley position.
-		for i in 11: sys.rng.randf()
 	if kind == "industrial" and occupied:
 		sparks(yard, Vector3(0, 1.5, 0), 1.8, count)
 	else:
-		# Preserve the stop stream even without welding: xyz, phase, period, fast period.
 		for i in count * 6: sys.rng.randf()
-	yard.name = "MapShipyard"
-	yard.set_meta("bay_kit_id", kind)
 	return yard
 
 # The two towers and side gallery define the old gantry's projected pick area.
@@ -202,56 +216,194 @@ static func gantry_bounds(xf: Transform3D, length: float) -> AABB:
 	var gallery := AABB(Vector3(-length * 0.25, 1.29, 1.575), Vector3(length * 0.5, 0.5, 0.55))
 	return (xf * towers).merge(xf * gallery)
 
-func _build_cradle(yard: Node3D, fac: String, kind: String, length: float) -> void:
-	# The bay kits face down Z. Turn paired halves across the map's X-axis berth.
-	var batches := {}
-	var end := length * 0.44
-	var half_pi := PI * 0.5
+# The podium's span helper tiles centred, unit-length members along local -Z.
+# Only its batch path is needed here. All parts flush together after assembly.
+func _span(b: Dictionary, part_name: String, a: Vector3, z: Vector3, width: float, pieces: int) -> void:
+	Podium._bay_span(null, {}, part_name, a, z, width, 0.26, pieces, b)
+
+func _boom(b: Dictionary, part_name: String, a: Vector3, tip: Vector3, thickness: float) -> void:
+	var reach := tip - a
+	Podium._bay_batch_add(b, part_name, a, Vector3(thickness, thickness, reach.length()),
+		Basis.looking_at(reach, Vector3.UP))
+
+func _industrial_berth(yard: Node3D, b: Dictionary, end: float, preset: Dictionary) -> void:
+	var variant: String = preset["variant"]
+	var naval := variant == "hegemony"
+	var salvage := variant == "corsair"
+	var top := 3.0 if naval else 3.35
+	var rear := -1.65
+	var amber: Color = preset.get("beacon_amber", Color("#ffac39"))
+	var red: Color = preset.get("beacon_red", Color("#ff4931"))
+	var sections := 6 if q > 0.5 else 3
 	for side: float in [-1.0, 1.0]:
-		var turn := Basis(Vector3.UP, -side * half_pi)
-		match kind:
-			"chorus":
-				for x: float in [-end, 0.0, end]:
-					var size := 1.0 if x == 0.0 else 0.84
-					Podium._bay_batch_add(batches, "chorus_cradle_rib", Vector3(x, 1.6, side * 1.66 * size),
-						Vector3(0.92 * size, 0.73 * size, 1.2), turn)
-				Podium._bay_batch_add(batches, "chorus_overhead_arch", Vector3(0, 0.32, side * 0.74))
-			"glasswright":
-				for x: float in [-end, end]:
-					Podium._bay_batch_add(batches, "glass_kiln_arch", Vector3(x, 1.55, side * 1.50),
-						Vector3(1.04, 0.73, 1.25), turn)
-				Podium._bay_batch_add(batches, "glass_prism_rib", Vector3(0, 0.26, side * 0.86),
-					Vector3(1.0, 1.0, length), turn)
-				Podium._bay_batch_add(batches, "glass_filament_tether", Vector3(-end, 2.7, side * 1.2),
-					Vector3(0.24, 0.24, end * 2.0), Basis(Vector3.UP, -half_pi))
-			"eclipse":
-				for x: float in [-end, end]:
-					Podium._bay_batch_add(batches, "eclipse_monolith_pillar", Vector3(x, 1.55, side * 1.5),
-						Vector3(0.74, 0.77, 0.84), Basis(Vector3.RIGHT, -side * 0.26) * turn)
-				Podium._bay_batch_add(batches, "eclipse_overhead_ring", Vector3(side * end, 3.05, 0),
-					Vector3(0.38, 1.0, 1.0), turn)
-				Podium._bay_batch_add(batches, "eclipse_tether_emitter", Vector3(-end, 1.55, side * 1.5),
-					Vector3(0.30, 0.30, end * 2.0), Basis(Vector3.UP, -half_pi))
-	Podium._bay_flush_batches(yard, Podium._bay_kit(fac), batches)
-	# Copy only the selected parts. Dimming and growth must never tint the live
-	# podium or another stop sharing its cached GLB.
+		var x := side * end
+		var rail := side * (1.25 if naval else 0.92)
+		_span(b, "bay_keel_rail", Vector3(-end, 0.24, rail), Vector3(end, 0.24, rail), 0.26, sections)
+		_span(b, "bay_orbital_brace", Vector3(x, 0.24, rear), Vector3(x, 0.24, 1.42), 0.29, 3)
+		var aft := Vector3(x, top, rear)
+		var fore := Vector3(x, top, 1.32)
+		if variant == "voidsworn":
+			Podium._bay_batch_add(b, "bay_control_tower", Vector3(x, 1.92, rear), Vector3(1, 0.94, 1))
+			# A pitched clerestory on the far side and two free-standing flying ribs.
+			_span(b, "bay_truss_unit", aft, Vector3(0, 4.08, rear), 0.29, 3)
+			_boom(b, "bay_umbilical_arm", aft, Vector3(x, 1.62, 1.1), 1.05)
+			for i in 3:
+				var t := (i + 0.5) / 3.0
+				Podium._bay_batch_add(b, "bay_roof_plate", aft.lerp(Vector3(0, 4.08, rear), t) + Vector3(0, 0.14, 0.29),
+					Vector3(1, 1, 1.22), Basis(Vector3.BACK, -side * atan(0.73 / end)))
+		else:
+			_span(b, "bay_truss_unit", Vector3(x, 0.24, rear), aft, 0.22 if naval else 0.35, 3)
+		if naval:
+			_span(b, "bay_truss_unit", Vector3(x, 0.24, 1.32), fore, 0.18, 3)
+			_span(b, "bay_keel_rail", Vector3(-end, top, side * 0.73), Vector3(end, top, side * 0.73), 0.16, sections)
+			for i in sections:
+				Podium._bay_batch_add(b, "bay_walkway_panel", Vector3(end * ((2.0 * i + 1.0) / sections - 1.0), 0.41, rail),
+					Vector3(2.0 * end / sections, 1, 0.69))
+		elif salvage:
+			var claw := Vector3(x, top, 0.74 if side < 0 else -0.32)
+			_boom(b, "bay_umbilical_arm", claw, Vector3(x, 1.2 if side < 0 else 2.02, 1.31), 1.1)
+		_span(b, "bay_truss_unit", aft, fore, 0.19 if naval else 0.26, 3)
+		for joint: Vector3 in [aft, fore]:
+			Podium._bay_batch_add(b, "bay_truss_joint", joint)
+			Podium._bay_batch_add(b, "bay_mooring_pylon", Vector3(x, 0.36, joint.z),
+				Vector3.ONE * (0.85 if naval else 0.98), Basis(Vector3.UP, PI if joint.z < 0 else 0.0))
+			var lamp := joint - Vector3(0, 0.23, 0)
+			var target := Vector3(0, 1.8, 0)
+			Podium._bay_batch_add(b, "bay_floodlight", lamp, Vector3.ONE, Basis.looking_at(target - lamp))
+			spot(yard, lamp, target, preset["spot_color"], 3.2, 7.0)
+		var beacon := Vector3(x, 4.12, rear) if variant == "voidsworn" else aft + Vector3.UP * 0.26
+		Podium._bay_batch_add(b, "bay_beacon_red", beacon)
+		light(yard, beacon, red, 0.42, true)
+	if salvage:
+		# Keep both the workshop and the hanging carriage behind the Cruiser.
+		Podium._bay_batch_add(b, "bay_service_module", Vector3(-1.21, 1.65, rear - 0.14))
+		Podium._bay_batch_add(b, "bay_welder_gantry", Vector3(-1.35, top, rear - 0.27), Vector3(1.55, 1.5, 0.94))
+		_span(b, "bay_truss_unit", Vector3(-end, 1.3, rear), Vector3(end, 1.3, rear), 0.28, sections)
+		_boom(b, "bay_umbilical_arm", Vector3(-1.35, top - 0.76, rear), Vector3(0.4, 1.48, rear), 0.98)
+	_span(b, "bay_orbital_brace", Vector3(-end, top, rear), Vector3(end, top, rear), 0.26, sections)
+	for x: float in [-end, 0.0, end]:
+		var p := Vector3(x, top + 0.2, 1.32)
+		if x == 0.0: p = Vector3(0, 4.31 if variant == "voidsworn" else top + 0.2, rear)
+		Podium._bay_batch_add(b, "bay_beacon_amber", p)
+		light(yard, p, amber, 0.38, true)
+
+func _brood_cradle(b: Dictionary, end: float) -> void:
+	# Swept ribs fold into two roots. Keep the middle pair slender and offset so
+	# the Cruiser's face stays visible through the wider forward opening.
+	for side: float in [-1.0, 1.0]:
+		var turn := Basis(Vector3.UP, -side * PI * 0.5)
+		var root := Vector3(-1.55, 0.04, side * 1.56)
+		Podium._bay_batch_add(b, "chorus_cradle_rib", Vector3(root.x, 1.83, side * 2.26),
+			Vector3(0.38, 0.81, 0.68), turn)
+		Podium._bay_batch_add(b, "chorus_root_node", root)
+		for x: float in [-end, end]:
+			Podium._bay_batch_add(b, "chorus_cradle_rib", Vector3(x, 1.83, side * 2.05),
+				Vector3(0.78, 0.81, 1.06), turn)
+			var foot := Vector3(x, 0.04, side * 0.67)
+			Podium._bay_batch_add(b, "chorus_root_node", foot)
+			_span(b, "chorus_spine_segment", foot, root, 0.27, 2 if x < 0 else 4)
+			Podium._bay_batch_add(b, "chorus_spore_lantern", Vector3(x, 3.57, side * 0.77), Vector3.ONE * 1.35)
+		var shoulder := Vector3(side * end, 3.47, -1.9)
+		Podium._bay_batch_add(b, "chorus_brood_pillar", Vector3(side * end, 1.7, -2.02), Vector3(0.82, 0.86, 0.82))
+		Podium._bay_batch_add(b, "chorus_spore_lantern", shoulder + Vector3.UP * 0.17, Vector3.ONE * 1.55)
+		_boom(b, "chorus_feeder_tendril", shoulder, Vector3(side * 1.02, 2.3, -1.86), 1.08)
+		Podium._bay_batch_add(b, "chorus_overhead_arch", Vector3(0, 3.53, side * 0.79),
+			Vector3(end / 3.0, 1, 1))
+		Podium._bay_batch_add(b, "chorus_canopy_frond", Vector3(root.x, 3.63, side * 1.12),
+			Vector3(1.1, 1, 1.26), turn)
+		Podium._bay_batch_add(b, "chorus_root_node", Vector3(root.x, 3.58, root.z))
+
+# These fittings run down local -Z, with a socket protruding behind the origin.
+# Fit the full authored interval (including both caps) to the support centres.
+func _tether(kit: Dictionary, b: Dictionary, part_name: String, end: float, y: float, z: float) -> void:
+	var mesh: Mesh = kit[part_name]["mesh"]
+	var bounds := mesh.get_aabb()
+	var stretch := 2.0 * end / bounds.size.z
+	var origin_x := bounds.get_center().z * stretch
+	Podium._bay_batch_add(b, part_name, Vector3(origin_x, y, z), Vector3(0.28, 0.28, stretch),
+		Basis(Vector3.UP, -PI * 0.5))
+
+func _monolith_dock(kit: Dictionary, b: Dictionary, end: float) -> void:
+	for side: float in [-1.0, 1.0]:
+		var turn := Basis(Vector3.UP, -side * PI * 0.5)
+		var z := side * 1.87
+		for x: float in [-end, end]:
+			Podium._bay_batch_add(b, "eclipse_monolith_pillar", Vector3(x, 1.67, z),
+				Vector3(0.84, 0.82, 0.62), turn)
+			Podium._bay_batch_add(b, "eclipse_phase_beacon", Vector3(x, 3.49, z), Vector3.ONE * 1.3)
+			Podium._bay_batch_add(b, "eclipse_phase_arc", Vector3(x, 1.68, side * 1.57),
+				Vector3(0.95, 0.76, 1.1), turn)
+			Podium._bay_batch_add(b, "eclipse_grav_pylon", Vector3(x, 0.12, side * 0.48),
+				Vector3.ONE, turn)
+		Podium._bay_batch_add(b, "eclipse_overhead_ring", Vector3(side * end, 3.22, 0),
+			Vector3(0.63, 1, 1), turn)
+		_span(b, "eclipse_spine_bar", Vector3(-end, 0.17, z), Vector3(end, 0.17, z), 0.23, 4)
+		_tether(kit, b, "eclipse_tether_emitter", end, 2.96, z)
+
+func _prism_kiln(kit: Dictionary, b: Dictionary, end: float) -> void:
+	for side: float in [-1.0, 1.0]:
+		var turn := Basis(Vector3.UP, -side * PI * 0.5)
+		for x: float in [-end, end]:
+			Podium._bay_batch_add(b, "glass_kiln_arch", Vector3(x, 1.67, side * 1.55),
+				Vector3(1.04, 0.74, 1.25), turn)
+			Podium._bay_batch_add(b, "glass_kiln_pylon", Vector3(x, 0.14, side * 0.72), Vector3.ONE, turn)
+			Podium._bay_batch_add(b, "glass_kiln_lamp", Vector3(x, 0.62, side * 0.62), Vector3.ONE, turn)
+		_span(b, "glass_prism_rib", Vector3(-end, 0.16, side * 0.72), Vector3(end, 0.16, side * 0.72), 0.24, 4)
+		_span(b, "glass_prism_rib", Vector3(side * end, 0.16, -0.72), Vector3(side * end, 0.16, 0.72), 0.23, 2)
+		var apex := Vector3(side * end, 3.18, 0)
+		Podium._bay_batch_add(b, "glass_lens_node", apex)
+		Podium._bay_batch_add(b, "glass_canopy_lens", apex, Vector3(0.68, 1, 1.14))
+		Podium._bay_batch_add(b, "glass_refraction_beacon", apex + Vector3.UP * 0.24, Vector3.ONE * 1.28)
+		# At local y=1.40 the curved wall spans x=-0.454..-0.070.
+		# After the quarter turn its centre is at |z|=1.55 - 0.262 * 1.04.
+		_tether(kit, b, "glass_filament_tether", end, 1.67 + 1.4 * 0.74, side * (1.55 - 0.262 * 1.04))
+
+# Replace the generic stop lights with a front key and a grazing rear light.
+# Keep a floor on internal illumination even in the last, sunlit sector.
+func _bay_lights(yard: Node3D, key: Color, rim: Color, energy: float, edge: float) -> void:
+	for front in [true, false]:
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(1.4, 4.25, 4.1) if front else Vector3(-2.3, 3.65, -3.8)
+		lamp.light_color = key if front else rim
+		lamp.light_energy = (energy if front else edge) * lerpf(0.65, 1.0, float(sys.approach["local_fill"]))
+		lamp.omni_range = 12.0
+		lamp.omni_attenuation = 1.0
+		lamp.shadow_enabled = false
+		yard.add_child(lamp)
+
+func _finish_bay(yard: Node3D, kind: String, variant: String) -> void:
+	# The cached kit already carries the podium's faction mood. Copy only the
+	# parts we placed before map tint, tier dimming or growth can touch them.
 	var emissions := []
-	for batch: MultiMeshInstance3D in yard.get_children():
+	for batch in yard.get_children():
+		if not batch is MultiMeshInstance3D: continue
 		caster(batch)
 		var mesh := batch.multimesh.mesh.duplicate() as Mesh
 		batch.multimesh.mesh = mesh
 		var guide := batch.name.begins_with("glass_filament") or batch.name.begins_with("eclipse_tether")
 		for i in mesh.get_surface_count():
-			var raw_mat := mesh.surface_get_material(i)
-			if raw_mat == null: continue
-			var mat := raw_mat.duplicate() as BaseMaterial3D
+			var mat := Podium.Look.hull_copy(mesh.surface_get_material(i) as BaseMaterial3D)
 			if mat == null: continue
-			if kind != "eclipse": mat.metallic = 0.0
+			if kind in ["chorus", "glasswright"]: mat.metallic = 0.0
 			if guide:
 				mat.albedo_color = Color("#ffbc53") if kind == "glasswright" else Color("#9871ff")
 				mat.emission_enabled = true
 				mat.emission = mat.albedo_color
 				mat.emission_energy_multiplier = 1.6
+			elif kind == "chorus" and mat.emission_enabled:
+				mat.emission = Color("#cbd95f") if mat.resource_name.begins_with("chorus_bio_olive") else Color("#ffb542")
+				mat.emission_energy_multiplier = 2.1
+			elif not mat.emission_enabled:
+				# Preserve the baked plate textures and wear. Lift dark facets for
+				# the map's low ambient light and distinguish the three foundries.
+				match variant:
+					"corsair": Podium._tint_linear_albedo(mat, Color(1.55, 0.62, 0.29))
+					"hegemony": Podium._tint_linear_albedo(mat, Color(1.36, 1.56, 1.76))
+					"voidsworn": Podium._tint_linear_albedo(mat, Color(1.23, 1.04, 0.81))
+					"deathless":
+						mat.metallic = minf(mat.metallic, 0.54)
+						Podium._tint_linear_albedo(mat, Color(1.65, 1.58, 2.0))
+					"chorus": Podium._tint_linear_albedo(mat, Color(1.68, 1.63, 1.25))
 			if mat.emission_enabled:
 				emissions.append(mat)
 				if kind == "chorus":
