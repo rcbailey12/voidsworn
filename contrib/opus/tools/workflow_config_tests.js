@@ -142,32 +142,48 @@ if (duet) {
   for (const key of Object.keys(makePlan({ prepare: true }).outputs)) {
     assert.ok(planJob.includes(key + ': $' + '{{ steps.plan.outputs.' + key + ' }}'), 'missing plan output ' + key);
   }
-  const prepare = checks.split('\n  prepare:\n')[1].split('\n  standing-checks:')[0];
+  const prepare = checks.split('\n  prepare:\n')[1].split('\n  godot-prepare:')[0];
+  const engine = checks.split('\n  godot-prepare:\n')[1].split('\n  standing-checks:')[0];
+  const standing = checks.split('\n  standing-checks:\n')[1].split('\n  godot-parity:')[0];
   assert.match(checks, /^  CI_PREPARE: '1'$/m);
   assert.match(prepare, /if: needs\.changes\.outputs\.run_prepare == 'true'/);
   assert.match(prepare, /run: sh trusted-main\/tools\/ci\/prepare_tree\.sh/);
   assert.equal((prepare.match(/persist-credentials: false/g) || []).length, 2);
   assert.match(prepare, /name: ci-merge-objects/);
-  // A16 can run without game shards. Every Godot prepare step must use the shared consumer flag.
-  const godotPrepareGate = "needs.changes.outputs.run_godot_prepare == 'true'";
+  assert.match(prepare, /name: ci-prepared-source/);
+  assert.doesNotMatch(prepare, /setup-godot|prepare_godot/);
+  // buildChecks() discovers the required baseline in this pinned checkout.
+  assert.match(prepare, /ref: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +path: trusted-main\n +filter: blob:none\n +sparse-checkout: \|\n +tools\/ci\n +contrib\/opus\/tools\n/);
+  assert.match(prepare, /require\('\.\/trusted-main\/contrib\/opus\/tools\/run_all_checks'\)/);
+  // A16 can run without game shards. The engine job uses the shared consumer flag.
+  assert.match(engine, /needs: \[changes, prepare\]\n +if: needs\.changes\.outputs\.run_godot_prepare == 'true' && needs\.prepare\.result == 'success'/);
+  assert.match(engine, /name: ci-prepared-source/);
+  assert.match(engine, /git checkout-index --all --index/);
+  assert.match(engine, /test "\$\(git rev-parse 'HEAD\^\{tree\}'\)" = "\$MERGED_TREE"/);
   for (const step of ['Get Godot once', 'Hash the import inputs of the merged tree', 'Restore only an exact import cache',
     "Import the game's assets once", 'Load every Godot script and scene once', 'Pack the validated import and engine']) {
-    assert.ok(prepare.includes(`- name: ${step}\n        if: ${godotPrepareGate}\n`), step);
+    assert.ok(engine.includes(`- name: ${step}\n`), step);
   }
-  assert.ok(prepare.includes(`- name: Save a validated import cache on main or on the branch\n        if: ${godotPrepareGate} && steps.assets.outputs.cache-hit != 'true'\n`));
-  assert.ok(prepare.includes(`- uses: actions/upload-artifact@v4\n        if: ${godotPrepareGate}\n        with:\n          name: ci-prepared-godot\n`));
-  assert.doesNotMatch(prepare, /outputs\.run_game\b/);
-  assert.doesNotMatch(prepare, /restore-keys/);
+  assert.match(engine, /Save a validated import cache on main or on the branch\n +if: steps\.assets\.outputs\.cache-hit != 'true'/);
+  assert.match(engine, /uses: actions\/upload-artifact@v4\n +with:\n +name: ci-prepared-godot/);
+  assert.doesNotMatch(engine, /outputs\.run_game\b|restore-keys/);
+  assert.match(standing, /needs: \[changes, prepare\]/);
+  assert.match(standing, /fail-fast: false\n +matrix:\n +shard: \[1, 2\]/);
+  assert.equal(standing.match(/if: matrix.shard == 1/g).length, 2);
+  assert.match(standing, /!cancelled\(\) && steps.prepared.outcome == 'success'/);
   assert.equal((checks.match(/uses: \.\/\.github\/actions\/setup-godot/g) || []).length, 1);
   assert.equal((checks.match(/run: sh tools\/ci\/prepare_godot\.sh import/g) || []).length, 1);
   assert.doesNotMatch(checks, /uses: \.\/\.github\/actions\/(?:merge-main|godot-import)/);
-  assert.match(verdictJob, /needs: \[changes, prepare,/);
+  assert.ok(verdictJob.includes('needs: [changes, prepare, godot-prepare, ' + Object.keys(JOBS).join(', ') + ']'));
   for (const job of Object.keys(JOBS)) {
     const jobConfig = checks.split('\n  ' + job + ':\n')[1].split(/\n  [a-z-]+:\n/)[0];
-    assert.match(jobConfig, /needs: \[changes, prepare\]/);
+    assert.match(jobConfig, /&& needs\.prepare\.result == 'success'/);
+    assert.match(jobConfig, /test "\$\(git rev-parse 'HEAD\^\{tree\}'\)" = "\$MERGED_TREE"/);
     assert.match(jobConfig, /tar -xf "\$RUNNER_TEMP\/ci-source\.tar"/);
     assert.match(jobConfig, /git checkout-index --all --index/);
     if (job !== 'standing-checks') {
+      assert.match(jobConfig, /needs: \[changes, prepare, godot-prepare\]/);
+      assert.match(jobConfig, /&& needs\.godot-prepare\.result == 'success'/);
       assert.match(jobConfig, /test "\$\(cat "\$RUNNER_TEMP\/ci-godot-tree"\)" = "\$MERGED_TREE"/);
       assert.match(jobConfig, /tar -xf "\$RUNNER_TEMP\/ci-import\.tar"/);
     }
@@ -234,7 +250,7 @@ if (duet) {
   assert.match(parity, /run: sh tools\/ci\/campaign_checks\.sh tree/);
   assert.match(game, /needs\.changes\.outputs\.run_campaign_reads == 'true' && matrix\.shard == fromJSON\(needs\.changes\.outputs\.game_core_shard\)/);
   assert.match(game, /run: sh tools\/ci\/campaign_checks\.sh reads/);
-  assert.match(checks, /CI_PLAN_MAIN: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +SKIP_ROWS: \$\{\{ needs\.changes\.outputs\.skip_rows \}\}\n +run: node contrib\/opus\/tools\/run_all_checks\.js --jobs 4 --skip-rows "\$SKIP_ROWS"/);
+  assert.match(checks, /CI_PLAN_MAIN: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +SKIP_ROWS: \$\{\{ needs\.changes\.outputs\.skip_rows \}\}\n +run: node contrib\/opus\/tools\/run_all_checks\.js --jobs 4 --skip-rows "\$SKIP_ROWS" --standing-shard "\$\{\{ matrix.shard \}\}"/);
   // Fixtures: what each kind of pull request runs.
   const tools = sel.ROW_GROUPS[0].rows;
   const fixtures = [
