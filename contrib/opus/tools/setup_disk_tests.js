@@ -41,7 +41,7 @@ async function queueRace() {
     else fs.renameSync(target, path.join(dir, action === 'queue-finish' ? 'done' : '', name));
   };
   const enqueue = name => {
-    fs.writeFileSync(path.join(q, name), 'rem PC_GPU_QUEUE=staged\r\nset "PC_GPU_DISK_BYTES=0"\r\n');
+    fs.writeFileSync(path.join(q, name), 'rem PC_GPU_QUEUE=staged\r\nset "OJ_SLOTS=1"\r\nset "PC_GPU_DISK_BYTES=0"\r\n');
     return runNext(root, name, { slots, operate, launch, started: () => started.push(name) });
   };
   free.set('C:', 66 * GiB); // 42 + 12 + 12: exact equality cannot admit the second worker.
@@ -94,8 +94,24 @@ async function guards() {
   fs.writeFileSync(running, 'evidence');
   const status = path.join(q, 'logs', req.job + '.status.json');
   const state = { status: 'running', attempt: req.attempt, worker: { pid: owner.pid, start: owner.startTime } };
-  fs.writeFileSync(status, JSON.stringify(state));
   const guard = { ...req, phase: 'before_control', size: 'f'.repeat(40), queuedStage: true };
+  assert.equal(previous[0].volumes[0].remainingBytes, 112 * GiB);
+  assert.equal((await reserve({ ...guard, queuedStage: false })).ok, false, 'a dispatch recheck cannot shrink the lease');
+  for (const evidence of [null, { status: 'queued', attempt: 2 }, { status: 'running', attempt: 2 },
+    { status: 'running', attempt: 1 }, { ...state, attempt: 2 },
+    { ...state, worker: { ...state.worker, pid: owner.pid + 1 } },
+    { ...state, worker: { ...state.worker, start: 'other' } }]) {
+    if (evidence) fs.writeFileSync(status, JSON.stringify(evidence));
+    assert.equal((await reserve(guard)).ok, false, JSON.stringify(evidence));
+    assert.deepEqual(read(), previous, 'unverified worker must leave the full lease intact');
+    if (!evidence?.worker) {
+      const alone = request('other.bat');
+      const denied = await reserve(alone, { identify: () => new Map([[owner.pid, { ...owner, startTime: 'new' }]]) });
+      assert.equal(denied.ok, false, 'a running batch with uncertain worker evidence still holds its space');
+      assert.deepEqual(read(), previous);
+    }
+  }
+  fs.writeFileSync(status, JSON.stringify(state));
   free.set('C:', 43 * GiB);
   const hold = await reserve(guard);
   assert.equal(hold.ok, false);
@@ -105,6 +121,7 @@ async function guards() {
   assert.equal(fs.readFileSync(running, 'utf8'), 'evidence');
   free.set('C:', hold.required + 1);
   assert.equal((await reserve(guard)).ok, true);
+  assert.equal(hold.need, 52 * GiB);
   assert.equal(read()[0].volumes[0].remainingBytes, hold.need);
   assert.equal((await reserve({ ...guard, token: randomUUID() })).ok, false);
   fs.writeFileSync(status, JSON.stringify({ ...state, attempt: 2 }));
@@ -136,6 +153,19 @@ async function jobHead() {
   const run = (...args) => spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
     path.join(pc, 'jobs', 'opus_job_head.ps1'), ...args], { env, windowsHide: true, encoding: 'utf8', timeout: 30000 });
   const disk = value => fs.writeFileSync(path.join(root, 'gpu_test_resources.json'), JSON.stringify({ disk: value }));
+  disk(55);
+  env.OJ_JOB = 'capture';
+  for (const [slots, fresh, expected] of [[undefined, '', 3], ['0', '', 3], ['1', '1', 3], ['1', '', 0]]) {
+    if (slots === undefined) delete env.OJ_SLOTS;
+    else env.OJ_SLOTS = slots;
+    env.LB_FRESH = fresh;
+    const check = run('disk_guard', 'setup');
+    assert.equal(check.status, expected, check.stdout + check.stderr);
+    const result = JSON.parse(check.stdout.split(expected ? 'DISK_HOLD ' : 'DISK_OK ')[1].split('\n')[0]);
+    assert.equal(expected ? result.need : result.readings[0].need, (expected ? 52 : 12) * GiB);
+  }
+  assert.equal(run('disk_release').status, 0);
+  env.OJ_JOB = 'opus3055exe';
   disk(500);
   const pass = run('disk_guard', 'before_snapshot');
   assert.equal(pass.status, 0, pass.stdout + pass.stderr);

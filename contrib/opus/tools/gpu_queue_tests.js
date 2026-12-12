@@ -1067,9 +1067,9 @@ async function main() {
   let now = Date.now();
   const slots = new Slots(root, identify, { measure: () => readings, now: () => now });
   const jobs = new Map();
-  const add = (label, spec) => {
+  const add = (label, spec, checkout = 'set "OJ_SLOTS=1"') => {
     const name = label + '.bat';
-    fs.writeFileSync(path.join(q, name), `@echo off\r\nrem PC_GPU_QUEUE=${spec}\r\nexit /b 0\r\n`);
+    fs.writeFileSync(path.join(q, name), `@echo off\r\nrem PC_GPU_QUEUE=${spec}\r\n${checkout}\r\nexit /b 0\r\n`);
     const ready = new EventEmitter();
     const launch = (_batch, holder) => {
       const child = new EventEmitter();
@@ -1121,6 +1121,18 @@ async function main() {
     assert.throws(() => queueSpec('rem PC_GPU_QUEUE=auto', 'test'), /expected one/);
     assert.equal(modeFor('Godot.exe', '--script speed_test.gd'), 'solo');
     go('GPU cleared');
+    readings = { ...good, disk: 55, diskFloor: 42 };
+    for (const [label, checkout] of [['unset', 'rem OJ_SLOTS=1'], ['cold', 'set "OJ_SLOTS=0"'],
+      ['fresh', 'set "OJ_SLOTS=1"\r\nset "LB_FRESH=1"']]) {
+      const cold = add(label, 'staged', checkout);
+      assert.equal(await Promise.race([once(cold.ready, 'ready'), cold.try()]), 3, label + ' checkout needs the cold allowance');
+      assert(cold.queued());
+      fs.renameSync(path.join(q, cold.name), path.join(q, 'done', cold.name));
+    }
+    const warm = await add('warm', 'staged').start();
+    assert.equal(slots.read('queue/logs/setup_disk.json')[0].volumes[0].remainingBytes, 12 * 2 ** 30);
+    await warm.finish();
+    readings = good;
     const held = add('held-before-claim', 'shared');
     claimHeld.add('held-before-claim.bat');
     assert.equal(await held.try(), 3);
