@@ -834,6 +834,10 @@ func _begin(a) -> void:
 	var replacing := api != null
 	if stage_mode:
 		stage_battles += 1   # issue 3055: battle 2 and later on the stage may skip the warm-ups it already did
+	var keep_hull_stock := stage_mode and not args.has("stage-full-warm")
+	if gfx != null:
+		gfx.stage_hull_stock = keep_hull_stock
+	board.stage_hulk_stock = keep_hull_stock
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
 	_clear_comms()
 	_threat_inputs.clear()
@@ -899,6 +903,8 @@ func _begin(a) -> void:
 		# issue 1434: the hull files start loading on worker threads now, while the board and the world are built
 		var tp := Time.get_ticks_usec()
 		_preload_hulls(a.view())
+		if stage_mode and stage_battles > 1 and not _stage_models.is_empty():
+			_start_inst(v0.get("units", []), 0)   # imported repeat models can instantiate while the board and world build
 		pre["preload_hulls"] = Time.get_ticks_usec() - tp
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -1017,6 +1023,18 @@ func _begin(a) -> void:
 		world_opts["sky_stage"] = args.get("sky_stage", battle_cfg.get("sector", 1))
 		if args.has("sector_setting"): world_opts["sector_setting"] = args["sector_setting"]
 		if args.get("stop") is Dictionary: world_opts["stop"] = args["stop"]   # issue 1272: the stop's sky mood
+		if stage_mode and not args.has("stage-full-warm"):
+			# Render resources only. The world, its lights, animation clocks and encounter nodes are always new.
+			world.rock_stock = _stage_rock_stock
+			var setup := world_opts.duplicate()
+			for ref in ["camera", "environment", "hex_world", "key_light", "pano"]:
+				setup.erase(ref)
+			var places: Array = []
+			for unit in vb.get("units", []):
+				places.append(Vector2i(unit["q"], unit["r"]))
+			_world_key = var_to_bytes([setup, vb.get("map"), vb.get("terrain"), places, cam.bounds])
+			world.repeat_layout = _world_key == _stage_world_key and not args.has("stage-full-warm")
+			LoadClock.note("world_layout_repeated", world.repeat_layout)
 		if sliced:
 			# issue 1434 (LOAD5: one 1.5 to 2 s frame between the cover and the ships): the world builds over a few frames
 			load_phase = "world_build"
@@ -1120,7 +1138,15 @@ func _begin(a) -> void:
 	if ResourceLoader.exists("res://portraits/portraits.gd") and adm != "":
 		var A = TBL.get("ADMIRALS", {}).get(adm, {})
 		hud.set_crest(load("res://portraits/portraits.gd").crest(adm), str(A.get("n", adm)) if A is Dictionary else adm)
-	await _warmup(gen)
+	# The opening board is already final. On a repeat, let the threat worker use the cover time instead of
+	# starting after the round banner. Fetch the other rules data first so loading does not join that worker.
+	var prefetch_threat := stage_mode and stage_battles > 1 and not bot and not showcase and not title_backdrop
+	var arrivals: Array = []
+	if DisplayServer.get_name() != "headless" and not title_backdrop and api.has_method("arrival_previews"):
+		arrivals = api.arrival_previews()
+	var story_lines: Array = api.R.storyModifierLines() if prefetch_threat else []
+	_prepare_opening_threat()
+	await _warmup(gen, arrivals, prefetch_threat)
 	if gen != _build_gen:
 		return
 	var live_us := _live_cpu_start()
@@ -1150,11 +1176,14 @@ func _begin(a) -> void:
 		showcase_ready = true
 		remove_from_group("battle_loading")
 		return
+	_clock_opening = LoadClock.active and not title_backdrop
+	if _clock_opening: LoadClock.mark("opening_setup")
 	if opening_hail != "":
 		_comms_hail(opening_hail)
 	if not bot and not args.has("shots") and not args.has("breach-shots"):
 		_start_opening()
-	var story_lines: Array = api.R.storyModifierLines()
+	if not prefetch_threat:
+		story_lines = api.R.storyModifierLines()
 	if not story_lines.is_empty(): hud.toast(" ".join(PackedStringArray(story_lines)))
 	_live_cpu_end(live_us, "battle_start")
 	if not busy:
@@ -1170,6 +1199,7 @@ const OPEN_HOLD := 1.75
 const RELAY_GLIDE := 1.2      # Council item 23: the one glide to the relay in a Hold battle's opening beat
 const RELAY_HOLD := 1.0       # then it rests on the relay this long before the hand-over glide
 var opening := false
+var _clock_opening := false
 var relay_glided := false     # the trace: this battle's opening glided to the relay
 var opening_framed := false   # every ship and objective hex fitted in the clear part of the screen (for the trace)
 
@@ -1373,6 +1403,9 @@ func _print_prep_clock() -> void:
 	print("[load] prepare_hulls steps%s: %s" % [" (title backdrop)" if title_backdrop else "", ", ".join(parts)])
 	if LoadClock.on and not title_backdrop and not showcase:
 		LoadClock.note("prep_steps_us", prep_clock.duplicate())   # issue 3038: the hull prep's own steps in the load clock log
+		LoadClock.note("stage_cut_hits", int(gfx.installs.get("stage cut reused", 0)))
+		LoadClock.note("stage_cut_changed", {"inputs": gfx.installs.get("stage cut changed inputs", 0),
+			"paint": gfx.installs.get("stage cut changed paint", 0)})
 
 
 # --sliced-load: the windowed path in a headless check (main/test/showcase_quiet_check.gd)
@@ -1381,7 +1414,7 @@ func _sliced() -> bool:
 var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process step): _begin's parts before the board's frame
 
 
-func _warmup(gen: int) -> void:
+func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	stage_warm_skipped = false
 	prep_result = []
 	pipe_base = -1
@@ -1389,6 +1422,8 @@ func _warmup(gen: int) -> void:
 	cover_drop_us = -1
 	warming = true
 	hud.loading(true)
+	if prefetch_threat:
+		_threat_request(true)
 	load_phase = "world"
 	if world != null: await world.wait_ready()
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -1420,15 +1455,17 @@ func _warmup(gen: int) -> void:
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	# issue 1434 (item 10): the title backdrop never fights, so it skips the death cuts, shield skins and effect warm-up
 	var render_warmup := DisplayServer.get_name() != "headless"
+	var prep_checked := false
 	if gfx != null and gfx.has_method("warmup") and not title_backdrop:
 		# issue 1289: the reinforcement's hull is built, cut and drawn here with the others, then hidden until it arrives
-		if render_warmup and api != null and api.has_method("arrival_previews"):
+		if render_warmup and not arrivals.is_empty():
 			load_phase = "arrival_warm"
 			arrival_warm = ArrivalWarm.new()
-			arrival_warm.prepare(self, gfx, api.arrival_previews(), Vector3.ZERO)
+			arrival_warm.prepare(self, gfx, arrivals, Vector3.ZERO)
 			for i in 2:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		stage_warm_skipped = render_warmup and _stage_warm_known()   # include any arrival hulls registered above
 		if _sliced():
 			load_phase = "prepare_hulls"
 			# Issue 3038: the hull prep runs on beside the effect warm-up below. Its cut workers keep going while the
@@ -1444,12 +1481,13 @@ func _warmup(gen: int) -> void:
 			while not prep_result[0] and (not render_warmup or str(gfx.prep_step) != "cuts"):
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-			if not prep_result[0]:
+			if not prep_result[0] and not stage_warm_skipped:
 				gfx.cut_hold = true
-			elif not await _prep_finished(gen):
-				return
+			elif prep_result[0]:
+				if not await _prep_finished(gen):
+					return
+				prep_checked = true
 	if gfx != null and gfx.has_method("warmup") and render_warmup and not title_backdrop:
-		stage_warm_skipped = _stage_warm_known()
 		if stage_warm_skipped:
 			# issue 3055: the stage's effects drew every hull of this battle before; nothing new needs warming
 			print("[load] battle stage: effect warm-up skipped (battle %d on the stage, every hull drawn before)" % stage_battles)
@@ -1480,9 +1518,10 @@ func _warmup(gen: int) -> void:
 		load_phase = "wreck_hulk_warm"
 		await board.warm_wreck_hulks(cam, func() -> bool: return not _left(gen))
 		if _left(gen): return
-	if not prep_result.is_empty() and not prep_result[0]:
-		load_phase = "cut_finish"   # issue 3038: the hull prep's held cuts install now, still under the cover
-		gfx.cut_hold = false
+	if not prep_result.is_empty() and not prep_checked:
+		if not prep_result[0]:
+			load_phase = "cut_finish"   # issue 3038: the hull prep's held cuts install now, still under the cover
+			gfx.cut_hold = false
 		if not await _prep_finished(gen):
 			return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
@@ -1518,6 +1557,8 @@ func _warmup(gen: int) -> void:
 	pipe_base = _pipe_count()
 	pipe_base_surface_mesh = _pipe_surface_mesh_count()
 	cover_drop_us = Time.get_ticks_usec()
+	if stage_mode and not _world_key.is_empty():
+		_stage_world_key = _world_key
 	if LoadClock.on and not title_backdrop and not showcase:
 		LoadClock.mark("cover_drop")
 		LoadClock.note("ships", load_stats.duplicate())
@@ -1605,8 +1646,96 @@ func _preload_hulls(v: Dictionary) -> void:
 			p = ShipView.wing_res(u)   # issue 1434: a strike craft wing's model scene loads on a worker too
 		if p == "" or _preload.has(p) or not ResourceLoader.exists(p):
 			continue
+		if _stage_models.has(p):
+			var entry: Dictionary = _stage_models[p]
+			_stage_models.erase(p)
+			_stage_models[p] = entry   # most recently used models stay when a fresh roster rotates in
+			_preload[p] = entry["source"]
+			continue
+		# The title shares already loaded models with the parked stage. Stream the other kits
+		# individually in _make_views_sliced so a whole fleet of 4K atlases never lands at once.
+		if title_backdrop and ShipView.is_kit_res(p) and not ResourceLoader.has_cached(p):
+			continue
 		if ResourceLoader.load_threaded_request(p) == OK:
 			_preload[p] = null
+
+
+# The menu camera stays at radius 120 to 210. Keep each map's authored mip chain from
+# 1024 down, including its original compression and normal channels. Never resample a map.
+const TITLE_MAP_EDGE := 1024
+
+
+static func _title_mips(image: Image) -> Image:
+	if image == null or not image.has_mipmaps():
+		return image
+	var w := image.get_width()
+	var h := image.get_height()
+	var level := 0
+	while maxi(w, h) > TITLE_MAP_EDGE and level < image.get_mipmap_count():
+		level += 1
+		w = maxi(1, w >> 1)
+		h = maxi(1, h >> 1)
+	if level == 0:
+		return image
+	return Image.create_from_data(w, h, level < image.get_mipmap_count(), image.get_format(),
+		image.get_data().slice(image.get_mipmap_offset(level)))
+
+
+# CACHE_MODE_IGNORE keeps diagnostic paths on private subresources. Only change private
+# embedded materials, never a shared external material or one owned by the parked stage.
+static func _title_materials(scene: PackedScene, path: String) -> Array:
+	var unique := {}
+	var state := scene.get_state()
+	for i in state.get_node_count():
+		for j in state.get_node_property_count(i):
+			if state.get_node_property_name(i, j) != &"mesh":
+				continue
+			var mesh := state.get_node_property_value(i, j) as ArrayMesh
+			if mesh == null:
+				continue
+			for si in mesh.get_surface_count():
+				var mat := mesh.surface_get_material(si) as BaseMaterial3D
+				if mat != null and mat.resource_path.begins_with(path + "::") and ResourceLoader.get_cached_ref(mat.resource_path) != mat:
+					unique[mat] = true
+	return unique.keys()
+
+
+# Finish before any instance worker reads the scene. The same ORM map often occupies
+# three slots. Keep one replacement by instance id so nothing here retains the 4K source.
+func _load_title_kit(path: String, gen: int) -> bool:
+	if ResourceLoader.load_threaded_request(path, "PackedScene", false, ResourceLoader.CACHE_MODE_IGNORE) != OK:
+		return true   # setup_begin still has its normal load fallback
+	_preload[path] = null
+	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
+	while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if Time.get_ticks_msec() >= deadline:
+			_load_worker_timeout("title hull " + path)
+			return false
+		if not await _ls_yield(gen, true):
+			return false
+	var scene := ResourceLoader.load_threaded_get(path) as PackedScene
+	if scene == null:
+		_preload.erase(path)
+		return true
+	_preload[path] = scene
+	if ResourceLoader.get_cached_ref(path) == scene:
+		return true
+	var replacements := {}
+	for mat: BaseMaterial3D in _title_materials(scene, path):
+		for slot in BaseMaterial3D.TEXTURE_MAX:
+			var tex := mat.get_texture(slot) as ImageTexture
+			if tex == null or maxi(tex.get_width(), tex.get_height()) <= TITLE_MAP_EDGE:
+				continue
+			var id := tex.get_instance_id()
+			if not replacements.has(id):
+				var maps := _title_mips(tex.get_image())
+				if maps == null or maps.get_size() == Vector2i(tex.get_size()):
+					continue
+				replacements[id] = ImageTexture.create_from_image(maps)
+				if not await _ls_yield(gen, true):
+					return false
+			mat.set_texture(slot, replacements[id])
+	return true
 
 
 # issue 1434 (LOAD30d warm title: a 1131 ms draw in the backdrop's start with one pipeline and no viewport time, just
@@ -1776,11 +1905,13 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 
 func _setup_ship_paint(sv: ShipView, gen: int, look_shader_sigs: Dictionary, prime: bool) -> bool:
 	var paint_ready := stage.paint_surface_ready if prime else Callable()
+	var known: bool = sv.stage_paint != null and bool(sv.stage_paint["warm"])
 	while true:
 		_ls_mark("paint surfaces", Time.get_ticks_usec())
-		var looked := sv.setup_look(int(LOAD_SLICE_MS * 1000.0), look_shader_sigs, paint_ready)
+		# The stager still primes any new material/layout. A remembered model need not stop just for a shader's first visit this load.
+		var looked := sv.setup_look(int(LOAD_SLICE_MS * 1000.0), null if known else look_shader_sigs, paint_ready)
 		# Flush new material shaders before the worker asks the renderer for their pipelines.
-		if not await _ls_yield(gen, true):
+		if not await _ls_yield(gen, not looked or not known):
 			return false
 		var work := stage.take_paint_prime()
 		if not work.is_empty():
@@ -1812,8 +1943,11 @@ func _make_views_sliced(gen: int) -> bool:
 		if views.has(u["id"]):
 			continue
 		_ls_mark("schedule hull", Time.get_ticks_usec())
-		_start_inst(units, i)
 		var p := ShipView.hull_path(u)
+		if title_backdrop and not p.is_empty() and not _preload.has(p) and ShipView.is_kit_res(p) and ResourceLoader.exists(p):
+			if not await _load_title_kit(p, gen):
+				return false
+		_start_inst(units, i)
 		if p == "":
 			p = ShipView.wing_res(u)   # issue 1434: wait for a wing's model on the worker, never load it here
 		load_ship_code = p.get_file().get_basename()
@@ -1845,15 +1979,20 @@ func _make_views_sliced(gen: int) -> bool:
 		var sv = ShipView.new()
 		sv.name = "ship_" + str(u["id"])
 		var staged := title_backdrop or ShipView.is_kit_res(p)
+		var paint = _stage_model_paint(p) if staged and stage_mode else null
+		var warm_model: bool = paint != null and bool(paint["warm"])
+		if warm_model:
+			_ls["warm_models"] = int(_ls.get("warm_models", 0)) + 1
 		if staged:
 			_staged_ship = sv   # stop_build and _exit_tree own this off-tree node if the build is left
 		else:
 			add_child(sv)
 		sv.pre_inst = inst
+		sv.stage_paint = paint
 		sv.setup_begin(u, board.hex_world(u["q"], u["r"]), true, true)
 		load_ship_code = sv.code
 		var used := Time.get_ticks_usec() - ts
-		ok = await _ls_yield(gen, true)
+		ok = await _ls_yield(gen, not warm_model)
 		if not ok:
 			return false
 		var room_time := [Time.get_ticks_usec(), 0]
@@ -1892,7 +2031,7 @@ func _make_views_sliced(gen: int) -> bool:
 		used += room_us
 		if room_us > 0:
 			sv.stage_us["rooms"] = room_us
-		ok = await _ls_yield(gen, true)
+		ok = await _ls_yield(gen, not warm_model)
 		if not ok:
 			return false
 		# Match the covered warm queue to the painted layout before any cold override binds.
@@ -1903,10 +2042,11 @@ func _make_views_sliced(gen: int) -> bool:
 		var te := Time.get_ticks_usec()
 		_ls_mark("fit and finish", te)
 		sv.setup_end()
+		sv.stage_paint = null
 		sv.set_marker(u["side"] == "player")
 		used += Time.get_ticks_usec() - te
 		if staged:
-			ok = await _ls_yield(gen, true)
+			ok = await _ls_yield(gen, not warm_model)
 			if not ok:
 				return false
 			# Warm the real drop-line and dot shaders once on the first combat ship regardless of
@@ -1914,7 +2054,7 @@ func _make_views_sliced(gen: int) -> bool:
 			# them after attach. Unlifted capitals drop the temporary nodes before entering the tree.
 			var wants_drop: bool = not title_backdrop and gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship")
 			var keep_drop: bool = wants_drop and absf(ALT_BAND.height(u)) >= ShipView.DROP_MIN
-			var temp_drop: bool = wants_drop and not keep_drop and not look_shader_sigs.has(&"fx_drop")
+			var temp_drop: bool = wants_drop and not warm_model and not keep_drop and not look_shader_sigs.has(&"fx_drop")
 			if keep_drop or temp_drop:
 				sv.prepare_drop()
 				if sv.drop != null and not look_shader_sigs.has(&"fx_drop"):
@@ -1925,7 +2065,7 @@ func _make_views_sliced(gen: int) -> bool:
 			# Issue 2655 run 6: warm SH.RCS_JET before the first combat ship attaches so idle
 			# station-keeping puffs during pull_back or hull_debris never compile a surface pipeline.
 			var temp_rcs: MeshInstance3D = null
-			if wants_drop and not look_shader_sigs.has(&"fx_rcs_jet"):
+			if wants_drop and not warm_model and not look_shader_sigs.has(&"fx_rcs_jet"):
 				temp_rcs = ShipView.build_rcs_jet("voidsworn", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
 				temp_rcs.name = "fx_rcs_warm"
 				look_shader_sigs[&"fx_rcs_jet"] = true
@@ -1978,7 +2118,7 @@ func _make_views_sliced(gen: int) -> bool:
 		# then leave the geometry and sampling to the worker.
 		var pm_was: Node.ProcessMode = sv.process_mode
 		sv.process_mode = Node.PROCESS_MODE_DISABLED
-		ok = await _ls_yield(gen, true)
+		ok = await _ls_yield(gen, not warm_model)
 		if not ok:
 			return false
 		if gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship"):
@@ -2049,7 +2189,7 @@ func _make_views_sliced(gen: int) -> bool:
 							parts[k] = d
 			_ls["worst_fx_parts"] = parts
 		hud.loading_count(i + 1, total)
-		ok = await _ls_yield(gen, true)
+		ok = await _ls_yield(gen, not warm_model)
 		if not ok:
 			return false
 	_ls_record(Time.get_ticks_usec())
@@ -2057,6 +2197,10 @@ func _make_views_sliced(gen: int) -> bool:
 	_ls["ms"] = (Time.get_ticks_usec() - t0) / 1000
 	load_ship_code = ""
 	load_stats = _ls   # read by bench/load_1434.gd (times in microseconds, ms in milliseconds)
+	if stage_mode:
+		for p in _preload:
+			if _stage_models.has(p):
+				_stage_models[p]["warm"] = true
 	_drop_preload()
 	hud.loading_count(0, 0)
 	print("[load] %d ships built in %d ms over %d frames%s: longest stretch %d ms; ship setup %d ms (worst %d ms, %s: %s), effects registration %d ms (worst %d ms, %s: %s), hull geometry snapshot %d ms (worst %d ms, %s), waiting on hull files and workers %d ms; %d hulls instanced on workers" % [
@@ -2187,6 +2331,7 @@ func _sync(v: Dictionary) -> void:
 # ---------------------------------------------------------------- the player loop: play batches, let the enemy think
 
 func _runner() -> void:
+	if _clock_opening: LoadClock.mark("opening_runner")
 	busy = true
 	var g := _gen
 	while true:
@@ -2216,21 +2361,26 @@ func _runner() -> void:
 					batches.append(b)
 				continue
 			busy = false
+			if _clock_opening: LoadClock.mark("opening_handoff")
 			if api.phase == "over" and not ended:
 				await _end_flow()
 				if _stale(g):
 					return
 			_after_batches()
+			if _clock_opening: LoadClock.mark("opening_handoff_refresh")
 			_refresh_ui()
 			_frame_planning()
+			if _clock_opening: LoadClock.mark("opening_input_wait")
 			return
 		var bt: Dictionary = batches.pop_front()
+		if _clock_opening: LoadClock.mark("opening_batch")
 		# only a batch with events is progress: a bot looping on commands that change nothing must still trip the watchdog
 		if not (bt.get("events", []) as Array).is_empty():
 			last_progress = Time.get_ticks_msec() / 1000.0
 		await _play_batch(bt)
 		if _stale(g):
 			return
+		if _clock_opening: LoadClock.mark("opening_sync")
 		var live_us := _live_cpu_start()
 		_sync(bt["view"])
 		_live_cpu_end(live_us, "batch.sync")
@@ -2464,6 +2614,9 @@ func _worker_owns_rules() -> bool:
 func _threat_reap() -> void:
 	WorkerThreadPool.wait_for_task_completion(_threat_tid)
 	_threat_tid = -1
+	if not _threat_out.is_empty():
+		_threat_next = _threat_out[0]
+	_threat_out = []
 	if retiring or _threat_gen != _gen:
 		_threat_busy = false
 		return
@@ -2550,9 +2703,12 @@ func _exit_tree() -> void:
 	_join_think()   # issue 3107: hands a step still thinking off instead of waiting on it
 	# issue 1204: the per-hull look copies are keyed by this battle's materials; drop them so a run does not grow them.
 	# Issue 3055: not for a parked stage. Its slices can end mid-load of the next battle, whose copies the cache holds by
-	# then; the stage's own copies go at that battle's leave (reset_encounter or this exit).
+	# then; ordinary copies go at park_stage or this exit. The kept stage owns its model paint separately.
 	if not stage_parked:
 		ShipView.clear_look_cache()
+		# Issue 3055: after a retired battle or title backdrop frees its ship meshes at frame end, drop its dead
+		# room-partition and geometry entries so 4K hull textures and buffers leave VRAM instead of accumulating.
+		preload("res://fx/fx_hull.gd").prune_dead.call_deferred()
 	last_exit_us = Time.get_ticks_usec() - t_exit
 	last_exit_id = get_instance_id()
 
@@ -2842,6 +2998,7 @@ func _play_batch(bt: Dictionary) -> void:
 						"wid": str(e2.get("weapon_id", "")), "n": maxi((e2.get("shots", []) as Array).size(), 1)}
 					break
 		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
+		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
 		else:
@@ -3115,7 +3272,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if int(e["round"]) > 1 or not bot:
 				sfx.turn("round")
 				hud.banner("Round %d" % int(e["round"]))
+				if _clock_opening: LoadClock.mark("opening_banner")
 				await wait(float(PACE["banner"]) + 140.0)
+				if _clock_opening and not _stale(gen): LoadClock.mark("opening_after_banner")
 		"regen_unlock":
 			if disp.has(e["unit"]):
 				_show_regen_lock(e["unit"], false)
@@ -6670,24 +6829,58 @@ func _threat_wanted() -> bool:
 
 
 # The damage map and reach counts share the API's versioned result, computed off the main thread.
-func _threat_request() -> void:
-	if quitting or not _threat_idle() or _threat_busy or not _threat_wanted():
+var _threat_under_cover := false
+
+
+func _threat_request(under_cover := false) -> void:
+	if quitting or retiring or _threat_busy or not _threat_wanted():
 		return
+	if not (_threat_idle() or (under_cover and warming and api != null and api.phase == "player")):
+		return
+	if under_cover and _threat_version == int(api.version):
+		return   # The exact opening board already has its map.
+	_threat_under_cover = under_cover
 	_threat_pending_version = int(api.version)
 	_threat_gen = _gen
 	_threat_busy = true
+	if _clock_opening: LoadClock.mark("opening_threat")
 	# issue 1446: the fleet map only when an overlay needs it, the one enemy's map only when one is inspected; each has
 	# its own version, so inspecting an enemy with both fleet overlays off never pays for every enemy's reach
 	var all := (threat_on or _danger_shown()) and not _threat_current()
 	var one := _one_want() if not _one_current() else ""
 	_threat_one_pending = one
+	var rules = api
+	var out := [{}]
 	var tid := WorkerThreadPool.add_task(func() -> void:
-		var r: Dictionary = api.threat_both() if all else {}
+		var r: Dictionary = rules.threat_both() if all else {}
 		if one != "":
-			r["one"] = api.threat_map(one)
-		_threat_next = r)
+			r["one"] = rules.threat_map(one)
+		out[0] = r)
+	_threat_out = out
 	_threat_tid = tid
 	_threat_wait(tid)
+
+
+# A repeat on the same rules position can take its already computed overlay. Compare the full inputs,
+# not a seed or view alone: movement and line of sight also use run modifiers, terrain and board cuts.
+var _opening_threat_key := PackedByteArray()
+var _opening_threat_ver := -1
+
+
+func _prepare_opening_threat() -> void:
+	if not stage_mode or bot or showcase or title_backdrop or not _threat_wanted() or api.phase != "player":
+		return
+	var rules = api.R
+	_opening_threat_ver = int(api.version)
+	_opening_threat_key = var_to_bytes([rules.B, rules.RUN, rules.META, rules.ARENA, rules.CUT, rules.SOLID, rules.TERRAIN_META,
+		rules.BW, rules.BH, rules.CX, rules.WELL_RIM, rules.WELL_ASSIST])
+	if _opening_threat_key == _stage_opening_threat.get("key", PackedByteArray()):
+		var result: Dictionary = _stage_opening_threat["result"]
+		_threat_version = _opening_threat_ver
+		_threat_cache = result["dmg"]
+		_danger = result["n"]
+		_danger_attackers = result["attackers"]
+		LoadClock.note("opening_threat_reused", true)
 
 
 # #271: how many enemies can bring guns on each hex next turn, as hatching bands on the board (1, 2, 3 or more), in your
@@ -6749,6 +6942,7 @@ func _foot_danger(foot: Array) -> int:
 
 var _threat_busy := false
 var _threat_next := {}
+var _threat_out: Array = []
 var _threat_inputs: Array[Callable] = []
 
 
@@ -6800,10 +6994,15 @@ func _threat_wait(tid: int) -> void:
 
 
 func _threat_done() -> void:
+	if _clock_opening: LoadClock.mark("opening_threat_publish")
+	var under_cover := _threat_under_cover
+	_threat_under_cover = false
+	if under_cover: LoadClock.note("opening_threat_prefetched", true)
 	_threat_busy = false
 	if not _threat_inputs.is_empty():
 		_replay_threat_inputs.call_deferred(_gen)
-	if not _threat_idle() or _threat_pending_version != int(api.version):
+	var idle := _threat_idle()
+	if api == null or (not idle and not under_cover) or _threat_pending_version != int(api.version):
 		_threat_request.call_deferred()
 		return
 	if _threat_next.has("dmg"):
@@ -6811,10 +7010,15 @@ func _threat_done() -> void:
 		_threat_cache = _threat_next["dmg"]
 		_danger = _threat_next["n"]
 		_danger_attackers = _threat_next["attackers"]
+		if not _opening_threat_key.is_empty() and _threat_version == _opening_threat_ver:
+			_stage_opening_threat = {"key": _opening_threat_key,
+				"result": {"dmg": _threat_cache, "n": _danger, "attackers": _danger_attackers}}
 	if _threat_next.has("one"):
 		_threat_one = _threat_next["one"]
 		_threat_one_for = _threat_one_pending
 		_threat_one_ver = _threat_pending_version
+	if not idle:
+		return   # The opening runner draws the first playable HUD after the banner.
 	# the danger badges on the fleet list and the shell, and any UI pass that waited for this publish
 	_refresh_ui.call_deferred()
 	_overlay.call_deferred()
@@ -9743,6 +9947,7 @@ func _process(dt: float) -> void:
 		return
 	if LoadClock.active and not title_backdrop and not showcase and not warming and _ready_for_input():
 		LoadClock.note("opening_beat_running", opening)
+		_clock_opening = false
 		LoadClock.first_order()   # issue 3010: the first frame this battle takes an order
 	if _rules_halt_shown and not bot:
 		return
@@ -10886,9 +11091,37 @@ var _stage_kids := {}          # instance id -> true: the children _ready made, 
 # never go back: a stale await from the last battle must stay stale.
 const STAGE_KEEP := ["_build_gen", "_gen", "_stage_snap", "_stage_kids", "_stage_parts", "stage_mode", "stage_parked", "stage_battles",
 	"made_us", "music", "softlock_s", "live_cpu_trace", "_vp_saved", "stage", "hud", "quitting", "warmed_hulls",
-	"_threat_tid", "_think_tid", "_kill_hold_n"]
+	"_threat_tid", "_think_tid", "_kill_hold_n", "_stage_models", "_stage_rock_stock", "_stage_opening_threat",
+	"_stage_world_key"]
+const STAGE_MODEL_LIMIT := 12   # one recent fleet pair, without retaining the whole campaign's 4K hulls
+const STAGE_PAINT_LIMIT := 256  # per model and paint pass, including different fitted scales
+var _stage_models := {}        # import path -> source PackedScene and stage-local paint; no live ship nodes
+var _stage_rock_stock := {}
+var _stage_world_key := PackedByteArray()
+var _world_key := PackedByteArray()
+var _stage_opening_threat := {}   # One exact initial rules state and its derived overlay, never the rules object.
 var warmed_hulls := {}         # hull key -> true: hulls this stage's effects have drawn (warm-up skip test)
 var stage_warm_skipped := false   # this battle skipped the effect warm-up (the load clock and the bench read it)
+
+
+func stage_model_count() -> int:
+	return _stage_models.size()
+
+
+func _stage_model_paint(path: String) -> Variant:
+	var source = _preload.get(path)
+	if not source is PackedScene:
+		return null
+	if not _stage_models.has(path):
+		if _stage_models.size() >= STAGE_MODEL_LIMIT:
+			_stage_models.erase(_stage_models.keys()[0])
+		_stage_models[path] = {"source": source, "base": {}, "fitted": {}, "warm": false}
+	var paint: Dictionary = _stage_models[path]
+	if paint["base"].size() >= STAGE_PAINT_LIMIT or paint["fitted"].size() >= STAGE_PAINT_LIMIT:
+		paint["base"].clear()
+		paint["fitted"].clear()
+		paint["warm"] = false
+	return paint
 
 
 # The end of _ready on a stage: remember the clean state (no battle has begun yet: main starts it after add_child).
@@ -10948,17 +11181,21 @@ func park_stage() -> void:
 	_retire()
 	_drop_preload()
 	if _threat_tid >= 0:
-		WorkerThreadPool.wait_for_task_completion(_threat_tid)   # as _exit_tree: a leave drains the threat task
+		# Its result slot and API belong to the old encounter. Reap off the leave path, as for an enemy step.
+		_handed_off.append(_threat_tid)
+		_detach_think(_threat_tid)
 		_threat_tid = -1
+		_threat_out = []
 	_threat_busy = false
 	_join_think()
 	if gfx != null and gfx.has_method("park_encounter"):
 		gfx.park_encounter()   # no new jobs, live ones retired (fx.gd), before the ships go
 	if sfx != null:
-		sfx.stop_all()
-		sfx.ambient_stop()
+		sfx.stop_all(true)
 	if death_audio != null:
 		death_audio.deaths.clear()
+		death_audio.serial = 0
+		death_audio.fx = null
 	if _death_dof and cam != null:
 		cam.set_close_dof(false)
 	if cam != null:
@@ -10971,6 +11208,8 @@ func park_stage() -> void:
 	process_mode = Node.PROCESS_MODE_DISABLED
 	if is_instance_valid(hud):
 		hud.hide()
+	ShipView.clear_look_cache()   # the stage keeps its own paint, and clears transient copies at leave, not at the next load
+	preload("res://fx/fx_hull.gd").prune_dead.call_deferred()
 
 
 # Everything the last battle made, for main to free in slices: every child _ready did not make (ship views, the world,
@@ -10998,8 +11237,8 @@ func stage_encounter_nodes() -> Array:
 	return out
 
 
-# After the slices (or at once, before a battle that comes sooner): the stage as it was at the end of _ready, with a fresh
-# HUD. False when the stage cannot take another battle (it was freed, or a kept part is gone): main makes a fresh scene.
+# After the slices (or at once, before a battle that comes sooner): refill the stage as it was at the end of _ready.
+# False when a kept part is gone: main makes a fresh scene.
 func reset_encounter() -> bool:
 	for n in stage_encounter_nodes():
 		if is_instance_valid(n):
@@ -11011,10 +11250,10 @@ func reset_encounter() -> bool:
 		board.reset_encounter()
 	fx.clear()
 	gfx.reset_encounter()
-	ShipView.clear_look_cache()   # as _exit_tree: the per-hull look copies are keyed by the last battle's materials
 	# the first-draw stager stays (what it has seen is keyed by shader and material instance, so it never skips a new
 	# one); only its per-load counts start again, and keys of objects the last battle freed go (Artoo on PR 3079)
 	stage.prune_freed()
+	preload("res://fx/fx_hull.gd").prune_dead()
 	stage.given = 0
 	stage.waiting_peak = 0
 	stage.late = 0
@@ -11033,17 +11272,10 @@ func reset_encounter() -> bool:
 	in_campaign = false
 	can_retreat = false
 	round_save_cb = Callable()
-	# a fresh HUD: it is 2D only and cheap to make, and it carries a lot of one battle's state (plates, floats, log, cards)
-	var old_hud := hud
-	_stage_kids.erase(old_hud.get_instance_id())
-	remove_child(old_hud)
-	old_hud.free()
-	hud = HUD.new()
-	add_child(hud)
-	_stage_kids[hud.get_instance_id()] = true
-	hud.action.connect(_on_action)
-	hud.rescaled.connect(_refresh_ui)
-	hud.rescaled.connect(_frame_planning)
+	hud.reset_encounter()
+	# Audit Dec 8: a parked stage's HUD (layer 10, ledger MOUSE_FILTER_STOP) must not take the title's or map's clicks.
+	if stage_parked:
+		hud.hide()
 	_load_opts()
 	return true
 

@@ -120,6 +120,8 @@ var _shield_mi: MeshInstance3D = null
 var _shield_mat: ShaderMaterial = null
 var _shield_tm: TriangleMesh = null
 var _shield_contacts: Array = []
+var _shield_contact_offset := Vector3.ZERO
+var stage_asset_key := ""
 var _shield_pose := Transform3D.IDENTITY
 # Keep enough recent hulls for a fleet without retaining every asset or pose used in a run.
 const SHIELD_SKIN_CACHE_LIMIT := 48
@@ -219,6 +221,8 @@ var _dip_start := 0.0
 var _dip_duration := 0.0
 var _ref_mi: MeshInstance3D = null
 var _ref0 := Transform3D.IDENTITY
+var _cover_visual: Node3D
+var _cover_pose := Transform3D.IDENTITY
 # Issue 1685 (R411): the faction's one idle motion (fx_idle.gd), behind VS_IDLE_MOTION or rendering/effects/idle_motion,
 # on by default (Ryan Dec 7 2026). Read once per ship, like wounds_v2. _idle is {} while off, or {node, mat, rows, motion} once built.
 var idle_on := IDLE.enabled()
@@ -233,6 +237,25 @@ func hull_motion() -> Transform3D:
 	if _ref_mi == null or not is_instance_valid(_ref_mi) or not _ref_mi.is_inside_tree():
 		return Transform3D.IDENTITY
 	return (root.global_transform.affine_inverse() * _ref_mi.global_transform) * _ref0.affine_inverse()
+
+
+# The covered build runs across many frames. By the time it reaches shields and cuts, ShipView
+# has added random idle yaw, pitch, roll, scale and translation. Those already follow the hull
+# through _attach and hull_motion. Use the registered fit once, still reading each part's own pose.
+func cover_frame(node: Node3D, fallback: Transform3D, shield := false) -> Transform3D:
+	var view := root as SHIP_VIEW
+	if not shield and not is_instance_valid(_cover_visual):
+		return fallback
+	var frame := Transform3D.IDENTITY
+	while node != null and node != root and not node.top_level:
+		if node == _cover_visual:
+			return _cover_pose * frame
+		var local := node.transform
+		if shield and view != null and node == view.hull:
+			local.origin = view.hull_base
+		frame = local * frame
+		node = node.get_parent_node_3d()
+	return frame if shield and node == root else fallback
 
 
 # Hang a node at its pose in the hull's add_ship frame (r18; see setup).
@@ -278,6 +301,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	if "fx_clock" in root:
 		root.set("fx_clock", fx)
 	_arr_cache = fx.hull_arrays
+	if fx.stage_hull_stock and r is SHIP_VIEW and not r.hull_res.is_empty():
+		stage_asset_key = SHIP_VIEW.hull_asset_key(r.code, r.hull_res)
+		_surface_stock = fx.stage_surface_stock
 	faction = String(info.get("faction", "voidsworn")).to_lower()
 	fac = fx.faction_info(faction)
 	var cls := String(info.get("cls", ""))
@@ -339,6 +365,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			break
 	if _ref_mi != null:
 		_ref0 = root.global_transform.affine_inverse() * _ref_mi.global_transform
+		if fx.stage_hull_stock and r is SHIP_VIEW and is_instance_valid(r.hull_pivot) and is_instance_valid(r.hull) and r.hull.is_ancestor_of(_ref_mi):
+			_cover_visual = r.hull
+			_cover_pose = r.hull_pivot.transform * r.hull.transform
 	_dmg_root = Node3D.new()
 	_dmg_root.name = "fx_damage"
 	_attach(_dmg_root)
@@ -1185,23 +1214,15 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	var box := AABB()
 	var view := root as SHIP_VIEW
 	var visual: Node3D = view.hull if view != null else null
-	var bob := visual.position - view.hull_base if visual != null else Vector3.ZERO
+	var registered := is_instance_valid(_cover_visual)
+	var bob := visual.position - view.hull_base if visual != null and not registered else Vector3.ZERO
 	for m in meshes:
 		if not is_instance_valid(m): continue
 		var mi := m as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
 		# Compose local transforms to avoid roundoff from world position and facing.
-		var frame := Transform3D.IDENTITY
-		var part: Node3D = mi
-		while part != root and part != null and not part.top_level:
-			var local := part.transform
-			if part == visual:
-				local.origin = view.hull_base
-			frame = local * frame
-			part = part.get_parent_node_3d()
-		if part != root:
-			frame = root.global_transform.affine_inverse() * mi.global_transform
+		var frame := cover_frame(mi, root.global_transform.affine_inverse() * mi.global_transform, true)
 		var bounds: AABB = frame * mi.mesh.get_aabb()
 		box = bounds if frames.is_empty() else box.merge(bounds)
 		frames[mi] = frame
@@ -1228,21 +1249,22 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		key = SHIELD_CACHE.key_for(box, faces, CAGE.shape_tag(_cage))
 		if fx != null: fx.pend("shield_key", t_f)
 		if fkey != "":
-			keys[fkey] = key
 			if _session_shield_keys.size() >= SESSION_KEY_LIMIT:
 				_session_shield_keys.erase(_session_shield_keys.keys()[0])
 			_session_shield_keys[fkey] = key
+	if fkey != "":
+		keys[fkey] = key   # Include session hits when parking this fleet's colliders.
 	var arrays: Array = _shield_skin_arrays.get(key, [])
-	if arrays.is_empty() and faces.is_empty():
-		faces = HULL.faces_of(root, meshes, null, frames)
 	if arrays.is_empty():
 		arrays = SHIELD_CACHE.read_skin(key)
 		if not arrays.is_empty():
 			_remember_shield_skin(key, arrays)
-		elif fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
-			fx.queue_shield_skin(self, key, box, faces, bob)
-			return null
 		else:
+			if faces.is_empty():
+				faces = HULL.faces_of(root, meshes, null, frames)
+			if fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
+				fx.queue_shield_skin(self, key, box, faces, bob)
+				return null
 			arrays = _bake_shield_skin(box, faces, _cage)
 			if arrays.is_empty():
 				return null
@@ -1250,24 +1272,50 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	return _posed_skin(fx, key, arrays, bob)
 
 
-# Issue 1289: posing a fitted skin (copy, offset, upload, hit collider) cost every arriving ship 100 ms or more in its
-# arrival frame, cache hit or not. A pose depends only on the cached skin and its offset from the core, so the battle's
-# effects keep each pose they built (fx.shield_poses, freed with the battle) and a second ship of the same hull shares it.
-# Both are read only after this: the shield draws the mesh with its own material and hit tests read the collider.
+# Issue 1289: the per-encounter pose cache avoids rebuilding the collider on arrival.
+# Issue 3055: the stage instead keeps the collider in hull space so a different idle pose is still a hit.
 func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
-	var off := bob - hull.shield_centre()
-	var pk := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, off.x, off.y, off.z]
 	var poses = fx.get("shield_poses") if fx != null else null
-	if poses is Dictionary and (poses as Dictionary).has(pk):
-		var e: Array = poses[pk]
-		_shield_tm = e[1]
-		_shield_contacts = e[2]
-		return e[0]
+	if not poses is Dictionary:
+		return _pose_shield_skin(arrays, bob)
+	var offset := bob - hull.shield_centre()
+	if not fx.stage_hull_stock:
+		var pose_key := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, offset.x, offset.y, offset.z]
+		if poses.has(pose_key):
+			var pose: Array = poses[pose_key]
+			_shield_tm = pose[1]
+			_shield_contacts = pose[2]
+			_shield_contact_offset = Vector3.ZERO
+			return pose[0]
+		var pose_start := Time.get_ticks_usec()
+		var posed := _pose_shield_skin(arrays, bob)
+		if poses.size() >= 32:
+			poses.erase(poses.keys()[0])
+		poses[pose_key] = [posed, _shield_tm, _shield_contacts]
+		fx.pend("shield_pose", pose_start)
+		return posed
+	var pk := [hull.code, key]
 	var t0 := Time.get_ticks_usec()
-	var skin := _pose_shield_skin(arrays, bob)
-	if poses is Dictionary:
-		poses[pk] = [skin, _shield_tm, _shield_contacts]
-		fx.pend("shield_pose", t0)
+	# Keep exactly the old render vertices, including their offset from the core for the shield shader.
+	var skin := _translated_shield_skin(arrays, offset)
+	if poses.has(pk):
+		var e: Array = poses[pk]
+		poses.erase(pk)
+		poses[pk] = e
+		_shield_tm = e[0]
+		_shield_contacts = e[1]
+	else:
+		# The triangle collider and its ray samples only translate with bob. Cache them in hull space.
+		_shield_tm = TriangleMesh.new()
+		_shield_tm.create_from_faces(Transform3D(Basis.IDENTITY, -offset) * skin.get_faces())
+		var bounds := skin.get_aabb()
+		bounds.position -= offset
+		_cache_shield_contacts(bounds, arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_NORMAL])
+		if poses.size() >= 32:
+			poses.erase(poses.keys()[0])
+		poses[pk] = [_shield_tm, _shield_contacts]
+	_shield_contact_offset = offset
+	fx.pend("shield_pose", t0)
 	return skin
 
 
@@ -1295,13 +1343,20 @@ func install_shield_skin(arrays: Array, bob: Vector3, fx = null, key := "") -> v
 func _pose_shield_skin(arrays: Array, bob: Vector3) -> ArrayMesh:
 	# The cache is in the unbobbed frame. Hits and the shader use coordinates
 	# relative to the active core, just as they do for the egg.
-	var posed := arrays.duplicate()
-	posed[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, bob - hull.shield_centre()) * (posed[Mesh.ARRAY_VERTEX] as PackedVector3Array)
-	var skin := ArrayMesh.new()
-	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
+	var skin := _translated_shield_skin(arrays, bob - hull.shield_centre())
+	_shield_contact_offset = Vector3.ZERO
 	_shield_tm = TriangleMesh.new()
 	_shield_tm.create_from_faces(skin.get_faces())
-	_cache_shield_contacts(skin.get_aabb(), posed[Mesh.ARRAY_VERTEX], posed[Mesh.ARRAY_NORMAL])
+	var offset := Transform3D(Basis.IDENTITY, bob - hull.shield_centre())
+	_cache_shield_contacts(skin.get_aabb(), offset * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array), arrays[Mesh.ARRAY_NORMAL])
+	return skin
+
+
+static func _translated_shield_skin(arrays: Array, offset: Vector3) -> ArrayMesh:
+	var posed := arrays.duplicate()
+	posed[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, offset) * (posed[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	var skin := ArrayMesh.new()
+	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
 	return skin
 
 
@@ -1603,7 +1658,7 @@ func sampled_shield_point(from_world: Vector3, hp: Dictionary) -> Dictionary:
 		var points: PackedVector3Array = entry[0]
 		var normals: PackedVector3Array = entry[1]
 		for i in points.size():
-			var p := points[i]
+			var p := points[i] + _shield_contact_offset
 			var pn := normals[i]
 			var delta := p - aim
 			var depth := delta.dot(toward)
@@ -1643,7 +1698,8 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 	var tgt = (aim_local - hull.shield_centre()) if aim_local != Vector3.INF else Vector3.ZERO
 	var d = (tgt - o).normalized()
 	if exact and _shield_tm != null:
-		var hit := _shield_tm.intersect_ray(o, d)
+		var local_o: Vector3 = o - _shield_contact_offset
+		var hit := _shield_tm.intersect_ray(local_o, d)
 		if hit.is_empty():
 			# A ray at the centre can pass through a ring hole. Aim at real hull
 			# instead; never return an invisible egg contact for a fitted skin.
@@ -1655,7 +1711,7 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 					best = q.distance_squared_to(o)
 					nearest = q
 			d = (nearest - o).normalized()
-			hit = _shield_tm.intersect_ray(o, d)
+			hit = _shield_tm.intersect_ray(local_o, d)
 		if hit.is_empty():
 			# Degenerate aim or an origin inside the skin: a mesh corner is still
 			# on the visible surface. Keep its actual face normal.
@@ -1664,11 +1720,11 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 			for i in range(0, faces.size(), 3):
 				for corner in 3:
 					var p := faces[i + corner]
-					if p.distance_squared_to(o) < best:
-						best = p.distance_squared_to(o)
+					if p.distance_squared_to(local_o) < best:
+						best = p.distance_squared_to(local_o)
 						hit = {"position": p, "normal": (faces[i+2] - faces[i]).cross(faces[i+1] - faces[i]).normalized()}
 		if not hit.is_empty():
-			var hp: Vector3 = hit["position"]
+			var hp: Vector3 = hit["position"] + _shield_contact_offset
 			var hn: Vector3 = hit["normal"]
 			if hn.dot(d) > 0.0: hn = -hn
 			return _book_shield_contact(hp, hn)
@@ -3352,13 +3408,42 @@ func _repair_marks(fx, i: int) -> void:
 # Read a hull surface once per battle. Fragments keep sampling these original
 # UVs even when the damage rebuild and death cut need the changed surface.
 var _arr_cache := {}
+const STAGE_SURFACE_LIMIT := 128
+var _surface_stock := {}
 
 
-func arrays_of(am: ArrayMesh, si: int) -> Array:
+func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
 	var key := [am.get_instance_id(), si]
 	if not _arr_cache.has(key):
-		_arr_cache[key] = am.surface_get_arrays(si)
+		var stock_key := [stage_asset_key, am.get_instance_id(), si] if not stage_asset_key.is_empty() else []
+		if not stock_key.is_empty() and _surface_stock.has(stock_key):
+			var entry: Variant = _surface_stock[stock_key]
+			_surface_stock.erase(stock_key)
+			var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() == 2 and entry[0] is WeakRef else null
+			if ref != null and ref.get_ref() == am:
+				_surface_stock[stock_key] = entry
+				_arr_cache[key] = entry[1]
+				return _arr_cache[key]
+		var arrays := am.surface_get_arrays(si)
+		_arr_cache[key] = arrays
+		if warm and not stock_key.is_empty():
+			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				prune_surface_stock(_surface_stock)
+			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				_surface_stock.erase(_surface_stock.keys()[0])
+			_surface_stock[stock_key] = [weakref(am), arrays]
 	return _arr_cache[key]
+
+
+static func prune_surface_stock(stock: Dictionary) -> int:
+	var dropped := 0
+	for key in stock.keys():
+		var entry: Variant = stock[key]
+		var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() >= 2 and entry[0] is WeakRef else null
+		if ref == null or ref.get_ref() == null:
+			stock.erase(key)
+			dropped += 1
+	return dropped
 
 
 func damage_surface(fx, mi: MeshInstance3D, si: int, src: Material) -> ShaderMaterial:

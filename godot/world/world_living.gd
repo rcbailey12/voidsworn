@@ -76,6 +76,10 @@ var _external_combat_lights: Array = [] # optional explicit lights [{pos, col, e
 var bolt_style := selected_bolt_style()
 var _bolt_mats: Array[ShaderMaterial] = []   # legacy baked mode only: one per BOLT_VARIANTS entry
 static var _bolt_card: QuadMesh = null
+static var _shared_bolt_mats: Array[ShaderMaterial] = []
+static var _shared_gas_lattice: ImageTexture3D = null
+static var _shared_gas_lattice_origin := Vector3.ZERO   # not GPU: origin vector
+static var _shared_fog_noise: ImageTexture3D = null
 
 
 static func selected_bolt_style() -> String:
@@ -846,29 +850,33 @@ func build(world) -> void:
 			_gas(patches[j], kind == "storm", maxi(1, broad))
 			# issue 1434 (LOAD25 warm title: every gas patch in one 650 ms frame, 463 ms of it before the draw): a sliced
 			# load builds one patch a frame
-			if bool(W.get("slice_yield")):
+			if W.world_slice_due():
 				await get_tree().process_frame
 				if not is_inside_tree():
 					return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
-	if bool(W.get("slice_yield")):
+				W.begin_world_slice()
+	if W.world_slice_due():
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		W.begin_world_slice()
 	if not (pts["storm"] as Array).is_empty():
 		_ensure_storm_corona()
 		if DisplayServer.get_name() != "headless":
 			_warm_storm_corona()
 		_bolts(pts["storm"])
-	if bool(W.get("slice_yield")):
+	if W.world_slice_due():
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		W.begin_world_slice()
 	if not (pts["debris"] as Array).is_empty():
 		_debris(pts["debris"])
-	if bool(W.get("slice_yield")):
+	if W.world_slice_due():
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		W.begin_world_slice()
 	if W._well != Vector3.INF:
 		_well(W._well)
 
@@ -1060,9 +1068,12 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	# run 1); VS_1262_OLD=cards restores Max's unbounded cards for the before and after timing.
 	var high: bool = expanded and (W.quality == "high" or (W.quality == "max" and not LOOK.perf_old("cards")))
 	if not storm and high and _gas_lattice == null and ResourceLoader.exists(GAS_LATTICE_PATH):
-		var source = load(GAS_LATTICE_PATH)
-		_gas_lattice = source.texture()
-		_gas_lattice_origin = source.origin
+		if _shared_gas_lattice == null:
+			var source = load(GAS_LATTICE_PATH)
+			_shared_gas_lattice = source.texture()
+			_shared_gas_lattice_origin = source.origin
+		_gas_lattice = _shared_gas_lattice
+		_gas_lattice_origin = _shared_gas_lattice_origin
 	var cached_noise := not storm and high and _gas_lattice != null
 	var code := _gas_card_shader(storm, high, cached_noise)
 	if _wake != null and not storm:
@@ -1153,7 +1164,9 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 		_wake_mats.append(mat)
 	mat.shader = SHADER_CACHE.for_code(code)
 	if _fog_noise == null:
-		_fog_noise = load(NOISE_PATH).texture()
+		if _shared_fog_noise == null:
+			_shared_fog_noise = load(NOISE_PATH).texture()
+		_fog_noise = _shared_fog_noise
 	mat.set_shader_parameter("noise_tex", _fog_noise)
 	mat.set_shader_parameter("mask_tex", mk[0])
 	mat.set_shader_parameter("mask_box", mk[1])
@@ -1380,17 +1393,22 @@ func _bolts(ps: Array) -> void:
 func _bolt_materials() -> bool:
 	if not _bolt_mats.is_empty():
 		return true
+	if _shared_bolt_mats.size() == BOLT_VARIANTS.size():
+		_bolt_mats = _shared_bolt_mats.duplicate()
+		return true
 	var shader := SHADER_CACHE.for_code(BOLT_FLIP_SHADER)
+	var built: Array[ShaderMaterial] = []
 	for key in BOLT_VARIANTS:
 		var tex := bolt_atlas(key)
 		if tex == null:
 			push_warning("Issue 1360: storm bolt atlas %s is missing; storms fall back to the ribbon" % key)
-			_bolt_mats.clear()
 			return false
 		var m := ShaderMaterial.new()
 		m.shader = shader
 		m.set_shader_parameter("atlas", tex)
-		_bolt_mats.append(m)
+		built.append(m)
+	_shared_bolt_mats = built
+	_bolt_mats = built.duplicate()
 	return true
 
 
@@ -2519,6 +2537,10 @@ static func clear_static() -> void:
 	_faction_tumble_cache.clear()
 	_piece_radii.clear()   # keyed by those meshes' instance ids
 	_bolt_card = null   # issue 1360: the shared bolt card
+	_shared_bolt_mats.clear()
+	_shared_gas_lattice = null
+	_shared_gas_lattice_origin = Vector3.ZERO
+	_shared_fog_noise = null
 
 
 static func _faction_tumble_mesh(faction: String, piece_name: String, src_mesh: Mesh, base_mat: ShaderMaterial) -> Mesh:
