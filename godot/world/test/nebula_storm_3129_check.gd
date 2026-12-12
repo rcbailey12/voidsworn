@@ -421,6 +421,66 @@ func _check_capture_weather(living, gfx) -> void:
 		_check(mat.get_shader_parameter("flash_count") == 0, "N2 capture: no residual storm flashes")
 
 
+func _check_bank_spread(living, gfx, board) -> void:
+	var bank := []
+	var origin: Vector3 = board.hex_world(0, 0)
+	var bounds := Rect2(Vector2(origin.x, origin.z), Vector2.ZERO)
+	for q in 5:
+		for r in 4:
+			var point: Vector3 = board.hex_world(q, r)
+			bank.append(point)
+			bounds = bounds.expand(Vector2(point.x, point.z))
+	living.rng.seed = SEED
+	living._build_ion_filaments(bank)
+	var fp: Dictionary = living._filament_patches.back()
+	var slots: Array = fp.slots
+	_check(slots.size() >= 16, "20-hex Max bank has %d filament slots" % slots.size())
+	if slots.is_empty():
+		return
+	var first: Vector3 = slots[0].pos
+	var coverage := Rect2(Vector2(first.x, first.z), Vector2.ZERO)
+	for slot in slots:
+		coverage = coverage.expand(Vector2(slot.pos.x, slot.pos.z))
+	_check(coverage.size.x >= 0.75 * bounds.size.x and coverage.size.y >= 0.75 * bounds.size.y,
+		"Filaments cover at least 75 percent of both bank axes (%s of %s)" % [coverage.size, bounds.size])
+	for capture in [false, true]:
+		var starts := []
+		var closest := INF
+		var valid := true
+		for i in slots.size():
+			gfx.now += 2.2
+			if capture:
+				GAS_CAPTURE._stage_weather(living, true, fp.center, slots[i].pos)
+			else:
+				living._start_filament_cascade(fp)
+			# Sample after the last onset while the first arc is still active.
+			var sample: float = living._bolt_now() + (0.0 if capture else 0.3)
+			var active := []
+			for j in slots.size():
+				var slot: Dictionary = slots[j]
+				if sample < slot.start or sample >= slot.start + slot.dur:
+					continue
+				active.append(j)
+			if active.size() < 2 or active.size() > 3:
+				valid = false
+				continue
+			active.sort_custom(func(a, b): return slots[a].start < slots[b].start)
+			if active[0] in starts or (capture and (active.size() != 3 or active[0] != i)):
+				valid = false
+			starts.append(active[0])
+			for j in range(1, active.size()):
+				var gap: float = slots[active[j]].start - slots[active[j - 1]].start
+				if gap < 0.07999 or gap > 0.11001:
+					valid = false
+				var a: Vector3 = slots[active[j]].pos
+				for k in j:
+					var b: Vector3 = slots[active[k]].pos
+					closest = minf(closest, Vector2(a.x - b.x, a.z - b.z).length())
+		var mode := "Capture" if capture else "Live"
+		_check(valid, "%s cascades visit each starting slot once with staggered bolts" % mode)
+		_check(closest >= 24.0, "%s closest simultaneous pair is %.2f units apart" % [mode, closest])
+
+
 func _check_battle_states() -> void:
 	OS.unset_environment("VS_STORM_BOLTS")
 	OS.set_environment("VS_NEBULA_ROUTE", "fog")
@@ -648,6 +708,7 @@ func _check_battle_states() -> void:
 	_check(living._corona_arcs.is_empty() and not living._corona_mmi.visible,
 		"S2 storm_drained: Reduced Flashing corona expires cleanly")
 
+	_check_bank_spread(living, gfx, battle.board)
 	battle.free()
 
 

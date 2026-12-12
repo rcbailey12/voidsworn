@@ -1560,9 +1560,9 @@ func _build_ion_filaments(ps: Array) -> void:
 			lo = lo.min(point as Vector3)
 			hi = hi.max(point as Vector3)
 		center /= float(patch.size())
-		var count := clampi(patch.size() * 2 + 4, 6, 10)
+		var count := clampi(patch.size() + 4, 6, 20)
 		if low:
-			count = clampi(count / 2 + 2, 4, 6)
+			count = clampi(patch.size() / 2 + 3, 4, 12)
 		var mat := ShaderMaterial.new()
 		mat.shader = HULL.shared_shader(ION.FILAMENT, "ion filament")
 		mat.set_shader_parameter("flow_tex", load(ION_ARC_PATH))
@@ -1584,15 +1584,24 @@ func _build_ion_filaments(ps: Array) -> void:
 		mm.instance_count = count
 		var slots: Array = []
 		for idx in count:
-			var p0: Vector3 = patch[idx % patch.size()]
-			var p1: Vector3 = patch[(idx + 1 + (idx / maxi(patch.size(), 1))) % patch.size()]
+			var i0: int = int(floor(float(idx) * float(patch.size()) / float(count))) % patch.size()
+			var p0: Vector3 = patch[i0]
+			var p1 := p0
+			# Give every nearby hex an equal chance, regardless of patch traversal order.
+			var neighbors: Array[Vector3] = []
+			for candidate: Vector3 in patch:
+				var distance := Vector2(candidate.x - p0.x, candidate.z - p0.z).length()
+				if distance >= 10.0 and distance <= 34.0:
+					neighbors.append(candidate)
+			if not neighbors.is_empty():
+				p1 = neighbors[rng.randi_range(0, neighbors.size() - 1)]
 			var ang := float(idx) * TAU / float(count) + rng.randf_range(-0.35, 0.35)
 			var dir_xz := Vector3(cos(ang), 0.0, sin(ang))
 			if patch.size() > 1 and p0.distance_to(p1) > 4.0:
 				var delta_xz := Vector3(p1.x - p0.x, 0.0, p1.z - p0.z).normalized()
 				dir_xz = (delta_xz + dir_xz * 0.35).normalized()
 			var span := rng.randf_range(11.0, 24.0)
-			var mid_xz := (p0 + p1) * 0.5 + Vector3(rng.randf_range(-4.5, 4.5), 0.0, rng.randf_range(-4.5, 4.5))
+			var mid_xz := p0.lerp(p1, 0.25) + Vector3(rng.randf_range(-4.5, 4.5), 0.0, rng.randf_range(-4.5, 4.5))
 			var ay := rng.randf_range(0.0, 7.2)
 			var by := clampf(ay + rng.randf_range(-2.8, 2.8), -0.4, 7.8)
 			var a := Vector3(mid_xz.x, ay, mid_xz.z) - dir_xz * (span * 0.5)
@@ -1693,6 +1702,29 @@ static func _filament_envelope(age: float, dur: float, soft: bool) -> float:
 	return smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.36, 1.0, u)) * exp(-u * 0.55)
 
 
+static func pick_spread_slots(slots: Array, first_idx: int, chain: int) -> Array[int]:
+	var picked: Array[int] = []
+	if slots.is_empty() or chain <= 0:
+		return picked
+	picked.append(posmod(first_idx, slots.size()))
+	while picked.size() < mini(chain, slots.size()):
+		var best := -1
+		var widest := -1.0
+		for i in slots.size():
+			if i in picked:
+				continue
+			var a: Vector3 = slots[i].pos
+			var nearest := INF
+			for j in picked:
+				var b: Vector3 = slots[j].pos
+				nearest = minf(nearest, Vector2(a.x - b.x, a.z - b.z).length())
+			if nearest > widest:
+				best = i
+				widest = nearest
+		picked.append(best)
+	return picked
+
+
 func _start_filament_cascade(fp: Dictionary) -> void:
 	var effects = _find_effects()
 	var now := _bolt_now()
@@ -1701,13 +1733,15 @@ func _start_filament_cascade(fp: Dictionary) -> void:
 		fp.next = now + 3.0
 		return
 	var chain := mini(slots.size(), rng.randi_range(2, 3))
-	var start_idx := int(fp.cursor) % slots.size()
-	fp.cursor = (start_idx + chain) % slots.size()
+	var first_idx := int(fp.cursor) % slots.size()
+	var picked := pick_spread_slots(slots, first_idx, chain)
+	var stride := 3 if slots.size() > 3 and slots.size() % 3 != 0 else 1
+	fp.cursor = (first_idx + stride) % slots.size()
 	# Overlap the travel peaks within a single cascade. Leave over a second
 	# from the last onset to the next chain and book every branch separately.
 	var spacing := rng.randf_range(0.08, 0.11)
 	for k in chain:
-		var slot: Dictionary = slots[(start_idx + k) % slots.size()]
+		var slot: Dictionary = slots[picked[k]]
 		var delay := float(k) * spacing
 		var dur := rng.randf_range(0.60, 0.75)
 		slot.start = now + delay

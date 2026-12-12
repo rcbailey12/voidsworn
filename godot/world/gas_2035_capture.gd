@@ -6,6 +6,7 @@ extends "res://world/nebula_capture.gd"
 # or --map-case nebula --nebula-only alongside --captures.
 
 const SHOT_CAMS := [170.0, 26.0]
+const STORM_LIVING := preload("res://world/world_living.gd")
 
 
 func _configure_battle(api) -> void:
@@ -34,11 +35,16 @@ static func _stage_weather(living, storm: bool, center: Vector3, focus: Vector3)
 			slot.start = -1e9
 		if not storm or not (fp.center as Vector3).is_equal_approx(center):
 			continue
-		# Sort a shallow copy so slot indices still address the original arcs.
-		var nearest: Array = fp.slots.duplicate()
-		nearest.sort_custom(func(a, z): return a.pos.distance_squared_to(focus) < z.pos.distance_squared_to(focus))
-		for i in mini(3, nearest.size()):
-			var slot: Dictionary = nearest[i]
+		var first_idx := 0
+		var nearest := INF
+		for i in fp.slots.size():
+			var distance := (fp.slots[i].pos as Vector3).distance_squared_to(focus)
+			if distance < nearest:
+				nearest = distance
+				first_idx = i
+		var picked := STORM_LIVING.pick_spread_slots(fp.slots, first_idx, mini(3, fp.slots.size()))
+		for i in picked.size():
+			var slot: Dictionary = fp.slots[picked[i]]
 			slot.dur = 0.72
 			slot.start = now - (0.31 - 0.09 * i)
 			slot.soft = false
