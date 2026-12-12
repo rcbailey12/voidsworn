@@ -452,7 +452,7 @@ func _check_campaign_previews() -> void:
 		ui.k = float(cfg[1])
 		var page := FleetManifest.new()
 		root.add_child(page)
-		page.setup(ui, {"back": ""}, {"uid": str(C.RUN["fleet"][0]["uid"]), "mode": "ship"})
+		page.setup(ui, {"back": ""}, {"uid": str(C.RUN["fleet"][0]["uid"]), "mode": "ship", "held": {}})
 		for row_info: Dictionary in page.rows:
 			var ship: Dictionary = row_info["ship"]
 			var tpl := str(ship["tpl"])
