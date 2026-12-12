@@ -98,6 +98,18 @@ static func manifest() -> Dictionary:
 	return _manifest
 
 
+# The export manifest already fingerprints the authored scene and its maps. Do not reread a GLB on the load path.
+static func hull_asset_key(code: String, drawn_path := "") -> String:
+	for group in ["ships", "hi", "hulls"]:
+		var entry: Dictionary = manifest().get(group, {}).get(code, {})
+		var path := str(entry.get("res", ""))
+		if path.is_empty() or (not drawn_path.is_empty() and path != drawn_path):
+			continue
+		var source := str(entry.get("src", ""))
+		return "" if source.is_empty() else "%s|%s|%s" % [code, path, source.sha256_text()]
+	return ""
+
+
 # drop the static caches before the engine shuts down (resources held in statics outlive the RenderingServer and crash
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
@@ -302,6 +314,8 @@ static func wing_res(unit: Dictionary) -> String:
 # node not in the tree), and calls setup_begin and setup_end in separate frames when a stretch runs long. setup() runs
 # both at once as before. stage_us holds the last setup's time per stage in microseconds (inst, look, fit, rest).
 var pre_inst: Node3D = null
+# Borrowed during setup only. The battle stage owns these model-specific caches, not the live ship.
+var stage_paint: Variant = null
 var stage_us := {}
 var _end_pending := false
 var _rooms_pending := false
@@ -555,12 +569,12 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 				continue
 			var k := "%d|%s" % [src.get_instance_id(), fac]
 			var t0 := Time.get_ticks_usec()
-			var made := false
-			if not _look_cache.has(k):
-				_look_cache[k] = LOOK.hull(src, fac, true)
-				made = true
+			var cache: Dictionary = _look_cache if stage_paint == null else stage_paint["base"]
+			var made := not cache.has(k)
+			if made:
+				cache[k] = LOOK.hull(src, fac, true)
 			var t1 := Time.get_ticks_usec()
-			var mat: Material = _look_cache[k]
+			var mat: Material = cache[k]
 			stage_us["look_new_mats"] = int(stage_us.get("look_new_mats", 0)) + t1 - t0
 			if made:
 				stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + 1000
@@ -606,7 +620,7 @@ func _detail_fit(k: float) -> void:
 		for i in mi.get_surface_override_material_count():
 			var mat := mi.get_surface_override_material(i)
 			if mat != null:
-				mi.set_surface_override_material(i, LOOK.fitted(mat, k))   # its own copy per fitted scale (Board audit, PR 1786)
+				mi.set_surface_override_material(i, LOOK.fitted(mat, k, null if stage_paint == null else stage_paint["fitted"]))
 
 
 func _collect(n: Node) -> void:

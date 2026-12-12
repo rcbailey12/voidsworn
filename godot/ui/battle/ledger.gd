@@ -65,6 +65,30 @@ var f_med: Font
 var f_num: Font
 
 
+func reset_encounter() -> void:
+	top = {}
+	info = {}
+	nem = {}
+	rows = []
+	ship = {}
+	playing = false
+	target = {}
+	card = {}
+	cmd = {}
+	ask = {}
+	log_lines = []
+	phase = {}
+	retreat = {}
+	detail_bb = ""
+	fleet_fit = {}
+	fleet_page = 0
+	_fleet_id = ""
+	_hover = -1
+	_pressed = {}
+	_clear_layout()
+	mark()
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -236,15 +260,21 @@ func ensure_layout() -> void:
 		layout()
 
 
-func layout() -> void:
-	if f_name == null:
-		var faces := Brand.keel_faces()
-		f_name = faces[0]; f_body = faces[1]; f_med = faces[2]; f_num = faces[3]
+func _clear_layout() -> void:
 	items.clear()
 	marks.clear()
 	hits.clear()
 	blockers.clear()
 	comms_slot = Rect2()
+	sheet_r = Rect2()
+	log_r = Rect2()
+
+
+func layout() -> void:
+	if f_name == null:
+		var faces := Brand.keel_faces()
+		f_name = faces[0]; f_body = faces[1]; f_med = faces[2]; f_num = faces[3]
+	_clear_layout()
 	# A startup or headless control can be too small even for the compact shelf.
 	var vs := size
 	var min_width := 2 * px(COMPACT_MARGIN) + px(FLEET_SLOT_W) + px(FLEET_PAGING_W)

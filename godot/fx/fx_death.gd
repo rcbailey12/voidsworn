@@ -25,6 +25,7 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 
 const HULL_LAYER := 1
@@ -2049,6 +2050,7 @@ static func _remember_session_cut(cut: CutWork) -> void:
 		_drop_oldest_session_cut()
 		bucket = _session_cuts.get_or_add(bucket_key, [])
 	bucket.append({"key": key, "pieces": pieces, "lods": cut.lods, "route": cut.split_route,
+		"proxy_surfaces_cut": cut.proxy_surfaces_cut,
 		"plan": inputs["plan"], "seeds": inputs["seeds"], "cut_usec": cut.cut_usec, "hulls_usec": cut.hulls_usec,
 		"at": Time.get_ticks_usec()})
 	_session_cut_count += 1
@@ -2091,6 +2093,7 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 		var cut := CutWork.new()
 		cut.inputs = inputs
 		cut.split_route = e["route"]
+		cut.proxy_surfaces_cut = int(e.get("proxy_surfaces_cut", 0))
 		cut.lods = e["lods"]
 		cut.cut_usec = e["cut_usec"]
 		cut.hulls_usec = e["hulls_usec"]
@@ -2100,6 +2103,30 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 		session_cut_hits += 1
 		return cut
 	return null
+
+
+# Issue 3055: an untouched cover cut can go back to the stage. A ship must own its piece materials
+# exclusively once it takes the cut. Nothing from a damaged, removed, or dead ship goes back.
+static func park_clean_cut(fx, s) -> void:
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if s.dead or s.gone or s.has_meta("death_start") or s.damage_revision != 0 or s.damage_pending() or not job.get("built", false) \
+			or not job.has("stage_stock_key") or (job.get("meshes", []) as Array).is_empty():
+		return
+	var key: Array = job["stage_stock_key"]
+	var stock: Dictionary = fx.stage_cut_stock
+	stock.erase(key)
+	if stock.size() >= fx.STAGE_CUT_STOCK_LIMIT:
+		stock.erase(stock.keys()[0])
+	stock[key] = job
+	s.remove_meta("cut_job")
+
+
+static func _stage_cut_key(s, under_cover: bool) -> Array:
+	if not under_cover or s.dead or s.damage_revision != 0:
+		return []
+	var code: String = s.hull.code
+	var asset: String = s.stage_asset_key
+	return [asset, s.id, s.faction] if not asset.is_empty() else []
 
 
 # Gather the hull's settled surfaces on the main thread, then give the worker a read-only snapshot.
@@ -2137,6 +2164,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	for pose: Dictionary in s.get_meta("death_poses", []):
 		if is_instance_valid(pose["mi"]):
 			death_poses[pose["mi"]] = pose["pose"]
+	var covered: bool = under_cover and fx.stage_hull_stock and s.hull.authored and not s.dead and death_poses.is_empty()
 	for mesh_i in s.meshes.size():
 		var m = s.meshes[mesh_i]
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
@@ -2149,6 +2177,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			continue
 		# A deferred cut must not bake in the jolt or roll that the death animation already applies.
 		var xf: Transform3D = hull_inv * death_poses[mi] if death_poses.has(mi) else inv * mi.global_transform
+		if covered:
+			xf = s.cover_frame(mi, xf)
 		for si in mi.mesh.get_surface_count():
 			var mat: Material = mi.get_active_material(si)
 			var src_mat: Material = mi.mesh.surface_get_material(si)
@@ -2172,7 +2202,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			if tk >= 0:
 				sd["tur"] = tk
 				var turret: Node3D = s.hull.turrets[tk]["node"]
-				sd["anchor"] = inv * turret.global_transform.origin if turret.is_inside_tree() else xf.origin
+				var anchor := inv * turret.global_transform if turret.is_inside_tree() else xf
+				sd["anchor"] = s.cover_frame(turret, anchor).origin if covered else anchor.origin
 				if not label_layout.is_empty():
 					sd["owner"] = s.hull.destruct_v2["owners"].get("turrets", {}).get(String(turret.name), -1)
 			elif not label_layout.is_empty():
@@ -2212,6 +2243,19 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if label_layout["faces"] is Array:
 			inputs["labels"] = label_layout
 	# sp/sn are the registered ship's finished sample arrays. The cut never joins hull analysis.
+	var stock_key := _stage_cut_key(s, under_cover) if fx.stage_hull_stock else []
+	if not stock_key.is_empty() and fx.stage_cut_stock.has(stock_key):
+		var old: Dictionary = fx.stage_cut_stock[stock_key]
+		# Same asset alone is not enough: keep the cut's pose, seeds, room layout and exact paint bindings.
+		var input_key := _cut_key(inputs)
+		if old["stage_stock_input"] == input_key and old["stage_stock_mats"] == _cut_mats(inputs):
+			fx.stage_cut_stock.erase(stock_key)
+			old["stage_stock_hit"] = true
+			old["cut_ready_at"] = fx.now
+			s.set_meta("cut_job", old)
+			fx.count_install("stage cut reused")
+			return
+		fx.count_install("stage cut changed inputs" if old["stage_stock_input"] != input_key else "stage cut changed paint")
 	var cut: CutWork
 	var matches: Array = []
 	if shared_cuts != null:
@@ -2246,10 +2290,15 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if shared_cuts != null:
 			matches.append(cut)
 	var job := inputs.duplicate()
+	if not stock_key.is_empty():
+		job["stage_stock_key"] = stock_key
+		job["stage_stock_input"] = _cut_key(inputs)
+		job["stage_stock_mats"] = _cut_mats(inputs)
 	if inputs.has("labels"):
 		job["plan"] = label_layout["plan"]
 		job["seeds"] = label_layout["seeds"]
 	job["damage_revision"] = s.damage_revision
+	job["session_cut"] = cut.task < 0   # the exact cover cut from an earlier battle, with this ship's paint rebound
 	job["out"] = null
 	if s.dead:
 		job["death_priority"] = true
@@ -2305,6 +2354,7 @@ class CutWork extends RefCounted:
 	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
 	var use_helpers := true
 	var split_route := "cut"
+	var proxy_surfaces_cut := 0   # issue 3080: dense surfaces cut with PROXY.plan_pieces
 	# The progress lock publishes the immutable base once the cut, seals and shapes are ready.
 	# Optional LOD results are only read after joining the task.
 	var pieces: Array
@@ -2312,6 +2362,10 @@ class CutWork extends RefCounted:
 	var lod_meshes: Array[ArrayMesh]
 	var lods: Array
 	var cut_usec := 0
+	# Read after joining. Surface stages sum worker time across overlapping surfaces.
+	var surface_usec := {"refine": 0, "classify": 0, "pack": 0}
+	var envelope_usec := 0
+	var seal_usec := 0
 	var hulls_usec := 0
 	var mesh_usec := 0
 	var _progress_lock := Mutex.new()
@@ -2330,6 +2384,18 @@ class CutWork extends RefCounted:
 		_progress_lock.unlock()
 		return skipped
 
+	func note_proxy_surface() -> void:
+		_progress_lock.lock()
+		proxy_surfaces_cut += 1
+		_progress_lock.unlock()
+
+	func note_surface_times(refine: int, classify: int, pack: int) -> void:
+		_progress_lock.lock()
+		surface_usec["refine"] = int(surface_usec["refine"]) + refine
+		surface_usec["classify"] = int(surface_usec["classify"]) + classify
+		surface_usec["pack"] = int(surface_usec["pack"]) + pack
+		_progress_lock.unlock()
+
 	func set_stage(value: String) -> void:
 		_progress_lock.lock()
 		_stage = value
@@ -2347,6 +2413,15 @@ class CutWork extends RefCounted:
 		base_meshes = meshes
 		_base_ready = true
 		_stage = "LOD"
+		_progress_lock.unlock()
+
+	func publish_lods(levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
+		_progress_lock.lock()
+		if not _skip_lods:
+			lods = levels
+			lod_meshes = meshes
+		mesh_usec = elapsed
+		_stage = "cut ready"
 		_progress_lock.unlock()
 
 	func base_ready() -> bool:
@@ -2370,6 +2445,22 @@ class CutAbort extends RefCounted:
 		var stopped := _cancelled
 		_lock.unlock()
 		return stopped
+
+	# A cancellation during the final mesh upload must win before the base becomes visible.
+	func publish_base(work: CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
+		_lock.lock()
+		var publish := not _cancelled
+		if publish:
+			work.publish_base(pieces, meshes)
+		_lock.unlock()
+		return publish
+
+	# The last LOD upload can outlive cancellation. Keep the published base untouched.
+	func publish_lods(work: CutWork, levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
+		_lock.lock()
+		if not _cancelled:
+			work.publish_lods(levels, meshes, elapsed)
+		_lock.unlock()
 
 
 static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
@@ -2430,7 +2521,8 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			base_meshes.append(mesh)
 	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
 	# From here the worker only reads the published base. It never changes a mesh main might have claimed.
-	work.publish_base(pieces, base_meshes)
+	if not abort.publish_base(work, pieces, base_meshes):
+		return
 	var lods: Array = []
 	for pc: Dictionary in pieces:
 		if work.lods_skipped():
@@ -2448,9 +2540,10 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 		lods.append(levels)
 	if abort.cancelled():
 		return
+	var meshes: Array[ArrayMesh] = []
 	if work.build_live_meshes and not work.lods_skipped():
 		# Only replace the meshes that have LODs, and never hold up the published base.
-		var meshes := base_meshes.duplicate()
+		meshes = base_meshes.duplicate()
 		for i in lods.size():
 			if work.lods_skipped():
 				break
@@ -2461,11 +2554,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 				if is_same(mesh, null):
 					return
 				meshes[i] = mesh
-		if not work.lods_skipped():
-			work.lod_meshes = meshes
-	work.mesh_usec = Time.get_ticks_usec() - tm
-	work.lods = lods
-	work.set_stage("cut ready")
+	abort.publish_lods(work, lods, meshes, Time.get_ticks_usec() - tm)
 
 
 # When the cut is done, upload the pieces' meshes while the battle is quiet, so the break-up itself only shows them
@@ -2508,6 +2597,8 @@ static func finish_precompute(fx, s) -> bool:
 		job["out"] = pieces
 		job["cut_ready_at"] = fx.now
 		job["split_route"] = cut.split_route
+		job["proxy_surfaces_cut"] = cut.proxy_surfaces_cut
+		job["proxy_cut_used"] = cut.split_route == "cut" and cut.proxy_surfaces_cut > 0
 		if job.has("labels") and cut.split_route == "cut":
 			job["plan"] = cut.inputs["plan"]
 			job["seeds"] = cut.inputs["seeds"]
@@ -3013,9 +3104,12 @@ static func _cap_albedo(faction: String, role: String, fallback: Vector3) -> Vec
 const REFINE_EPS := 0.012
 const REFINE_EPS_SKIN := 0.02
 const REFINE_CAP := 200000   # new points per surface at most (a guard; A16 needs a few thousand)
+const DEFER_PIECE := -2     # ordered skin refinement left only the centroid lookup for the block pass
 
 
-static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null, whole_faces := false) -> Dictionary:
+# pre (issue 3080): each triangle's piece where the stand-in already knows it (-1: ask _inside_piece), or empty.
+static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null, whole_faces := false,
+		pre: PackedInt32Array = PackedInt32Array(), defer_skin := false) -> Dictionary:
 	var vl := vl_in.duplicate()   # the source arrays are shared with the live ship: never grown in place
 	var n0 := vl.size()
 	var nrm := PackedVector3Array()
@@ -3040,8 +3134,10 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	var m := PackedInt32Array([-1, -1, -1])
 	var refined := 0
 	var calm := _calm_plan(plan) if interior and whole_faces else {}
-	var part_piece := _small_parts(plan, vl, idx, abort, calm) if interior and whole_faces else PackedInt32Array()
+	var proxy_hits: Array[int] = [0]
+	var part_piece := _small_parts(plan, vl, idx, abort, calm, pre, proxy_hits) if interior and whole_faces else PackedInt32Array()
 	if interior and whole_faces and part_piece.is_empty() and idx.size() >= 3: return {}
+	var proxy_assigned: int = proxy_hits[0]
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
 		var a0 := idx[t]
@@ -3056,12 +3152,28 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 				out_idx.append(c0)
 				out_piece.append(pp)
 				continue
+		# On the exterior, no edge sample can cross a break in a decided patch.
+		# Interior faces still need the ordered tear and shared-midpoint rules.
+		var known: int = pre[t / 3] if not pre.is_empty() else -1
+		if known >= 0 and not interior:
+			proxy_assigned += 1
+			out_idx.append(a0)
+			out_idx.append(b0)
+			out_idx.append(c0)
+			out_piece.append(known)
+			continue
 		var p0 := vl[a0]
 		var p1 := vl[b0]
 		var p2 := vl[c0]
 		if maxf(p0.distance_squared_to(p1), maxf(p1.distance_squared_to(p2), p2.distance_squared_to(p0))) < eps2:
-			var pk0 := _inside_piece(plan, calm, vl, vp, a0, b0, c0, interior)
-			if pk0 < 0: continue
+			# issue 3080: a triangle whose whole patch is in one piece (pre >= 0) takes that piece and is never torn across
+			# two; every other triangle keeps the old _inside_piece test and lookup.
+			if known >= 0:
+				proxy_assigned += 1
+			var pk0 := known
+			if known < 0:
+				pk0 = DEFER_PIECE if defer_skin else _inside_piece(plan, calm, vl, vp, a0, b0, c0, interior)
+			if pk0 < 0 and pk0 != DEFER_PIECE: continue
 			out_idx.append(a0)
 			out_idx.append(b0)
 			out_idx.append(c0)
@@ -3085,8 +3197,8 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 			var depth := stack[n - 1]
 			stack.resize(n - 4)
 			if depth >= dmax:
-				var pk := _inside_piece(plan, calm, vl, vp, a, b, c, interior)
-				if pk < 0: continue
+				var pk := DEFER_PIECE if defer_skin else _inside_piece(plan, calm, vl, vp, a, b, c, interior)
+				if pk < 0 and pk != DEFER_PIECE: continue
 				out_idx.append(a)
 				out_idx.append(b)
 				out_idx.append(c)
@@ -3155,8 +3267,8 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 						m[ei] = got
 					marks = 3
 			if marks == 0:
-				var pk := _inside_piece(plan, calm, vl, vp, a, b, c, interior)
-				if pk < 0: continue
+				var pk := DEFER_PIECE if defer_skin else _inside_piece(plan, calm, vl, vp, a, b, c, interior)
+				if pk < 0 and pk != DEFER_PIECE: continue
 				out_idx.append(a)
 				out_idx.append(b)
 				out_idx.append(c)
@@ -3184,7 +3296,7 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	if not uv.is_empty(): out[Mesh.ARRAY_TEX_UV] = uv
 	if not uv2.is_empty(): out[Mesh.ARRAY_TEX_UV2] = uv2
 	if not col.is_empty(): out[Mesh.ARRAY_COLOR] = col
-	return {"vl": vl, "arr": out, "idx": out_idx, "piece": out_piece}
+	return {"vl": vl, "arr": out, "idx": out_idx, "piece": out_piece, "proxy_assigned": proxy_assigned}
 
 
 # Issue 2966 r9 (Neon look r8: the bow's "black triangles" and the starboard chunk wall). Traced to the triangle on the
@@ -3201,7 +3313,8 @@ const SMALL_PART_DROP := -2
 const SMALL_PART_WELD := 0.0005     # of the length: corners closer than this are one corner (flat-shaded parts)
 
 
-static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, abort: CutAbort, calm := {}) -> PackedInt32Array:
+static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, abort: CutAbort, calm := {},
+		pre: PackedInt32Array = PackedInt32Array(), proxy_hits: Array[int] = []) -> PackedInt32Array:
 	var L := float(plan["L"])
 	var q := maxf(L * SMALL_PART_WELD, 1e-6)
 	var weld := {}
@@ -3254,7 +3367,7 @@ static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedIn
 	out.resize(idx.size() / 3)
 	for t in range(0, idx.size() - 2, 3):
 		out[t / 3] = int(decided.get(_uf_find(root, wid[idx[t]]), -1))
-	_whole_quads(plan, calm, vl, idx, wid, wpos, out, abort)
+	_whole_quads(plan, calm, vl, idx, wid, wpos, out, abort, pre, proxy_hits)
 	return out
 
 
@@ -3270,7 +3383,8 @@ const WHOLE_QUAD := 0.06            # of the length: a big part's flat quad (or 
 
 
 static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, wid: PackedInt32Array,
-		wpos: PackedVector3Array, out: PackedInt32Array, abort: CutAbort) -> void:
+		wpos: PackedVector3Array, out: PackedInt32Array, abort: CutAbort,
+		pre: PackedInt32Array = PackedInt32Array(), proxy_hits: Array[int] = []) -> void:
 	var L := float(plan["L"])
 	var lim2 := L * WHOLE_QUAD * L * WHOLE_QUAD
 	var nt := idx.size() / 3
@@ -3316,6 +3430,15 @@ static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Ar
 			for j in range(i + 1, corners.size()):
 				if corners[i].distance_squared_to(corners[j]) > lim2 * 2.0: big = true
 		if big: continue      # a large face: the bisection tear as before
+		if not pre.is_empty():
+			var p_pre: int = pre[k]
+			var mk: int = mate[k]
+			if p_pre >= 0 and (mk < 0 or pre[mk] == p_pre):
+				for q: int in tri:
+					out[q] = p_pre
+				if not proxy_hits.is_empty():
+					proxy_hits[0] = proxy_hits[0] + tri.size()
+				continue
 		var pk := -9
 		var whole := true
 		for q: int in tri:
@@ -3539,11 +3662,21 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	var surfs: Array = job["surfs"]
 	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
 	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and (is_same(progress, null) or progress.use_helpers)
-	var lanes := _reserve_cut_lanes(surfs.size(), share_lanes) if parallel and not plan.is_empty() and surfs.size() > 1 else 0
+	var lanes := 0
+	if parallel and not plan.is_empty() and surfs.size() > 1:
+		# Leave capacity for block work only when there is a dense surface.
+		var share := share_lanes
+		for sd: Dictionary in surfs:
+			var arrays: Array = sd["arrays"]
+			var idx: Variant = arrays[Mesh.ARRAY_INDEX]
+			if idx is PackedInt32Array and (idx as PackedInt32Array).size() >= CUT_BLOCK_TRIS * 6:
+				share = true
+				break
+		lanes = _reserve_cut_lanes(surfs.size() - 1, share)
 	if lanes == 0:
 		for sd: Dictionary in surfs:
 			if not is_same(abort, null) and abort.cancelled(): return []
-			_cut_surface(job, sd, pieces, ns, plan, warp, seeds, abort)
+			_cut_surface(job, sd, pieces, ns, plan, warp, seeds, abort, progress, parallel)
 	else:
 		var parts: Array = []
 		for i in surfs.size():
@@ -3552,7 +3685,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			var sd_i: Dictionary = surfs[i]
 			var part_i: Dictionary = parts[i]
 			var part_pieces: Array = part_i["pieces"]
-			_cut_surface(job, sd_i, part_pieces, ns, plan, warp, seeds, abort),
+			_cut_surface(job, sd_i, part_pieces, ns, plan, warp, seeds, abort, progress, parallel),
 			surfs.size(), lanes, "death cut surfaces")
 		for part: Dictionary in parts:
 			if not is_same(abort, null) and abort.cancelled(): return []
@@ -3575,7 +3708,11 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		progress.set_stage("seal")
 	# Read-only fit reference, including the plating taken away by the cut. A piece on its own can have
 	# gaps on both sides of a narrow shelf, so its shell alone cannot tell an inside point from an outside one.
+	var envelope_start := Time.get_ticks_usec()
 	var envelope: TriangleMesh = _section_envelope(pieces, abort) if bool(job.get("authored", false)) else null
+	var seal_start := Time.get_ticks_usec()
+	if not is_same(progress, null):
+		progress.envelope_usec = seal_start - envelope_start
 	var has_open_bay_skin: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
 	if has_open_bay_skin and str(job.get("faction", "")) == "voidsworn" and not plan.is_empty():
 		# Issue 2966 polish: trim protruding thin slivers, cull floating orphan shards, and fracture/bend exposed
@@ -3624,6 +3761,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		_run_cut_batch(func(i: int) -> void:
 			var pc_i: Dictionary = pieces[i]
 			_seal_loops(pc_i, abort, envelope, sides), pieces.size(), lanes, "death cut seals")
+	if not is_same(progress, null):
+		progress.seal_usec = Time.get_ticks_usec() - seal_start
 	return pieces
 
 
@@ -3811,9 +3950,109 @@ static func _label_rim(arrays: Array) -> PackedVector3Array:
 	return samples
 
 
+# Cut holes have a radial outline <= 1.30 R, or a square of half-width <= 1.10 R.
+# With the 0.08 R lip allowance even a square corner is within 1.67 R.
+class LinerWound:
+	var mark: BREACH.Ent
+	var inner: float
+	var outer: float
+	var radius2: float
+
+	func _init(e: BREACH.Ent) -> void:
+		mark = e
+		inner = maxf(e.cut, e.R * 1.1)
+		outer = e.R * 0.8 + e.depth
+		var height := maxf(inner, outer)
+		radius2 = 4.0 * e.R * e.R + height * height
+
+	func contains(point: Vector3) -> bool:
+		var d := point - mark.c
+		if d.length_squared() > radius2: return false
+		var h := d.dot(mark.n)
+		return h >= -inner and h <= outer and mark.edge(d.dot(mark.t1), d.dot(mark.t2)) < mark.R * 0.08
+
+
+# Refinement owns its midpoint map and cap. Only the finished index stream can be partitioned.
+const CUT_BLOCK_TRIS := 16384
+
+
+static func _classify_block(begin: int, end: int, idx: PackedInt32Array, vl: PackedVector3Array,
+		tri_piece: PackedInt32Array, pre: PackedInt32Array, whole_piece: int, flip: bool, labelled: bool,
+		open_wounds: Array, is_sunward_liner: bool, liners: Array[LinerWound], plan: Dictionary,
+		warp: Array, seeds: PackedVector3Array, pieces: Array, abort: CutAbort) -> Dictionary:
+	var ns := pieces.size()
+	var n_main_cut := int(plan.get("n_main", ns))
+	var needs_center := (not labelled and tri_piece.is_empty()) or not open_wounds.is_empty()
+	var proxy_assigned_tris := 0
+	var buckets: Array[PackedInt32Array] = []
+	for c in ns:
+		buckets.append(PackedInt32Array())
+	for t in range(begin * 3, end * 3, 3):
+		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
+		var a := idx[t]
+		var b := idx[t + 1]
+		var cc := idx[t + 2]
+		var q := (vl[a] + vl[b] + vl[cc]) / 3.0 if needs_center else Vector3.ZERO
+		# A baked strip or inner hull liner must not put a wall across an existing breach.
+		if not open_wounds.is_empty():
+			if is_sunward_liner:
+				var cut_by_wound := false
+				for wound: LinerWound in liners:
+					if wound.contains(q) or wound.contains(vl[a]) or wound.contains(vl[b]) or wound.contains(vl[cc]):
+						cut_by_wound = true
+						break
+				if cut_by_wound:
+					continue
+			elif BREACH.removed_by(q, open_wounds) >= 0 or BREACH.removed_by(vl[a], open_wounds) >= 0 \
+					or BREACH.removed_by(vl[b], open_wounds) >= 0 or BREACH.removed_by(vl[cc], open_wounds) >= 0:
+				continue
+		var best := 0
+		var bd := 1e18
+		var bd2 := 1e18
+		if whole_piece >= 0:
+			best = whole_piece
+		elif not tri_piece.is_empty():
+			best = tri_piece[t / 3]
+			if best == DEFER_PIECE and not labelled:
+				best = _piece_at(plan, (vl[a] + vl[b] + vl[cc]) / 3.0)
+			if best < 0: continue
+		elif not plan.is_empty():
+			var pk_pre: int = pre[t / 3] if not pre.is_empty() else -1
+			if pk_pre >= 0:
+				proxy_assigned_tris += 1
+			best = pk_pre if pk_pre >= 0 else _piece_at(plan, q)
+		else:
+			# issue 484: a Chorus rupture tears along warped lines, not flat Voronoi planes
+			var qw: Vector3 = q
+			if not warp.is_empty(): qw = q + Vector3(1.0, 0.4, 0.6) * _wave_sum(warp, q)
+			for c in ns:
+				var dd := qw.distance_squared_to(seeds[c])
+				if dd < bd:
+					bd2 = bd
+					bd = dd
+					best = c
+				elif dd < bd2:
+					bd2 = dd
+		if is_sunward_liner and best >= n_main_cut:
+			continue
+		buckets[best].append(a)
+		buckets[best].append(cc if flip else b)
+		buckets[best].append(b if flip else cc)
+		# Only the serial, unplanned rupture collects these first 64 sites.
+		if not labelled and plan.is_empty() and sqrt(bd2) - sqrt(bd) < 0.6:
+			var pc: Dictionary = pieces[best]
+			var edge: PackedVector3Array = pc["edge"]
+			if edge.size() >= 64: continue
+			edge.append(q)
+			pc["edge"] = edge
+	return {"buckets": buckets, "hits": proxy_assigned_tris}
+
+
 # One surface of the hull, cut into the given pieces (issue 1232: on its own worker when the cut has a plan).
-static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int, plan: Dictionary, warp: Array, seeds: PackedVector3Array, abort: CutAbort) -> void:
+static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int, plan: Dictionary, warp: Array, seeds: PackedVector3Array, abort: CutAbort, progress: CutWork = null, helpers := false) -> void:
 	if not is_same(abort, null) and abort.cancelled(): return
+	var start := Time.get_ticks_usec()
+	var proxy_assigned_tris := 0
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
 	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -3839,6 +4078,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	if is_sunward_liner and open_wounds.is_empty() and job.has("open_wounds"):
 		open_wounds = job["open_wounds"]
 	var labelled := not tri_piece.is_empty() or whole_piece >= 0
+	var route_plan := plan
 	var nv: int = v.size()
 	if not plan.is_empty():
 		if sd.has("anchor"):
@@ -3862,124 +4102,114 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 					sp["bite"] = {}
 					sp["chips"] = {}
 			# Issue 2966 r8: Sunward only until Ryan OKs the pilot (the other factions keep their cut).
-			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, str(job.get("faction", "")) == "voidsworn")
+			var whole_f: bool = str(job.get("faction", "")) == "voidsworn"
+			var pre_margin: float = maxf(float(plan["L"]) * SMALL_PART_WELD, 1e-6) * 2.0 if inside and whole_f else 0.0
+			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at, pre_margin)
+			var defer_skin := helpers and not inside and not labelled and idx.size() / 3 >= CUT_BLOCK_TRIS * 2
+			route_plan = sp
+			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, whole_f, pre_rf, defer_skin)
 			if rf.is_empty(): return
+			proxy_assigned_tris += int(rf.get("proxy_assigned", 0))
 			vl = rf["vl"]
 			arr = rf["arr"]
 			idx = rf["idx"]
 			tri_piece = rf["piece"]
 			nv = vl.size()
+	var classify_start := Time.get_ticks_usec()
+	var liners: Array[LinerWound] = []
+	if is_sunward_liner:
+		for e: BREACH.Ent in open_wounds:
+			if e.has_cut(): liners.append(LinerWound.new(e))
+	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
+	var nt := idx.size() / 3
+	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and not plan.is_empty() and nt >= CUT_BLOCK_TRIS * 2 else 1
+	var lanes := _reserve_cut_lanes(blocks - 1, true) if blocks > 1 else 0
 	var buckets: Array[PackedInt32Array] = []
-	for c in ns:
-		buckets.append(PackedInt32Array())
-	var n_main_cut: int = int(plan.get("n_main", ns)) if not plan.is_empty() else ns
-	for t in range(0, idx.size() - 2, 3):
-		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
-		var a := idx[t]
-		var b := idx[t + 1]
-		var cc := idx[t + 2]
-		var q := (vl[a] + vl[b] + vl[cc]) / 3.0 if not labelled or not open_wounds.is_empty() else Vector3.ZERO
-		# A baked strip or inner hull liner must not put a wall across an existing breach.
-		if not open_wounds.is_empty():
-			if is_sunward_liner:
-				var cut_by_wound := false
-				for wi: int in open_wounds.size():
-					var ew: BREACH.Ent = open_wounds[wi]
-					if not ew.has_cut():
-						continue
-					var max_h_in: float = maxf(ew.cut, ew.R * 1.1)
-					var max_h_out: float = ew.R * 0.8 + ew.depth
-					for pt_w: Vector3 in [q, vl[a], vl[b], vl[cc]]:
-						var dw: Vector3 = pt_w - ew.c
-						var hw: float = dw.dot(ew.n)
-						if hw < -max_h_in or hw > max_h_out:
-							continue
-						if ew.edge(dw.dot(ew.t1), dw.dot(ew.t2)) < ew.R * 0.08:
-							cut_by_wound = true
-							break
-					if cut_by_wound:
-						break
-				if cut_by_wound:
-					continue
-			elif BREACH.removed_by(q, open_wounds) >= 0 or BREACH.removed_by(vl[a], open_wounds) >= 0 \
-					or BREACH.removed_by(vl[b], open_wounds) >= 0 or BREACH.removed_by(vl[cc], open_wounds) >= 0:
-				continue
-		var best := 0
-		var bd := 1e18
-		var bd2 := 1e18
-		if whole_piece >= 0:
-			best = whole_piece
-		elif not tri_piece.is_empty():
-			best = tri_piece[t / 3]
-			if best < 0: continue
-		elif not plan.is_empty():
-			best = _piece_at(plan, q)
-		else:
-			# issue 484: a Chorus rupture tears along warped lines, not flat Voronoi planes
-			var qw: Vector3 = q
-			if not warp.is_empty(): qw = q + Vector3(1.0, 0.4, 0.6) * _wave_sum(warp, q)
-			for c in ns:
-				var dd := qw.distance_squared_to(seeds[c])
-				if dd < bd:
-					bd2 = bd
-					bd = dd
-					best = c
-				elif dd < bd2:
-					bd2 = dd
-		if is_sunward_liner and best >= n_main_cut:
-			continue
-		buckets[best].append(a)
-		buckets[best].append(cc if flip else b)
-		buckets[best].append(b if flip else cc)
-		var pc: Dictionary = pieces[best]
-		if not labelled and plan.is_empty() and (pc["edge"] as PackedVector3Array).size() < 64 and sqrt(bd2) - sqrt(bd) < 0.6:
-			var edge: PackedVector3Array = pc["edge"]
-			edge.append(q)
-			pc["edge"] = edge
+	if lanes > 0:
+		var results: Array[Dictionary] = []
+		results.resize(blocks)
+		_run_cut_batch(func(k: int) -> void:
+			results[k] = _classify_block(k * CUT_BLOCK_TRIS, mini((k + 1) * CUT_BLOCK_TRIS, nt), idx, vl,
+				tri_piece, pre, whole_piece, flip, labelled, open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort),
+			blocks, lanes, "death cut triangles")
+		# Preserve triangle order within each piece, including first-seen vertex order at block seams.
+		for row: Dictionary in results:
+			if row.is_empty() or (not is_same(abort, null) and abort.cancelled()): return
+			proxy_assigned_tris += int(row["hits"])
+			var local: Array[PackedInt32Array] = row["buckets"]
+			if buckets.is_empty():
+				buckets = local
+			else:
+				for c in ns:
+					buckets[c].append_array(local[c])
+	else:
+		var row := _classify_block(0, nt, idx, vl, tri_piece, pre, whole_piece, flip, labelled,
+			open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort)
+		if row.is_empty(): return
+		buckets = row["buckets"]
+		proxy_assigned_tris += int(row["hits"])
+
+	var pack_start := Time.get_ticks_usec()
+	# 0 = untouched, -1 = transformed in a previous piece, positive = this piece's index + 1.
+	var remap := PackedInt32Array()
+	remap.resize(nv)
+	var normals := PackedVector3Array()
+	var tangents := PackedFloat32Array()
+	if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array and (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == nv:
+		normals = (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
+	if arr[Mesh.ARRAY_TANGENT] is PackedFloat32Array and (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == nv * 4:
+		tangents = (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).duplicate()
 	for c in ns:
 		if not is_same(abort, null) and abort.cancelled(): return
 		var tri: PackedInt32Array = buckets[c]
 		if tri.is_empty():
 			continue
-		var remap := PackedInt32Array()
-		remap.resize(nv)
-		remap.fill(-1)
 		var order := PackedInt32Array()
 		var nidx := PackedInt32Array()
 		nidx.resize(tri.size())
 		for i in tri.size():
+			if (i & 8191) == 0 and not is_same(abort, null) and abort.cancelled(): return
 			var o := tri[i]
 			var m := remap[o]
-			if m < 0:
+			if m <= 0:
+				if m == 0:
+					if not normals.is_empty():
+						normals[o] = (normal_basis * normals[o]).normalized()
+					if not tangents.is_empty():
+						var base := o * 4
+						var tv := (xf.basis * Vector3(tangents[base], tangents[base + 1], tangents[base + 2])).normalized()
+						tangents[base] = tv.x
+						tangents[base + 1] = tv.y
+						tangents[base + 2] = tv.z
+						if section and flip: tangents[base + 3] = -tangents[base + 3]
+				order.append(o)
 				m = order.size()
 				remap[o] = m
-				order.append(o)
-			nidx[i] = m
+			nidx[i] = m - 1
 		var na: Array = []
 		na.resize(Mesh.ARRAY_MAX)
 		var pv := PackedVector3Array()
 		pv.resize(order.size())
 		for i in order.size():
-			pv[i] = vl[order[i]]
+			var o := order[i]
+			pv[i] = vl[o]
+			remap[o] = -1
 		na[Mesh.ARRAY_VERTEX] = pv
-		if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array and (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == nv:
-			var src: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		if not normals.is_empty():
 			var dn := PackedVector3Array()
 			dn.resize(order.size())
 			for i in order.size():
-				dn[i] = (normal_basis * src[order[i]]).normalized()
+				dn[i] = normals[order[i]]
 			na[Mesh.ARRAY_NORMAL] = dn
-		if arr[Mesh.ARRAY_TANGENT] is PackedFloat32Array and (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == nv * 4:
-			var src4: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+		if not tangents.is_empty():
 			var dt := PackedFloat32Array()
 			dt.resize(order.size() * 4)
 			for i in order.size():
 				var o4 := order[i] * 4
-				var tv := (xf.basis * Vector3(src4[o4], src4[o4 + 1], src4[o4 + 2])).normalized()
-				dt[i * 4] = tv.x
-				dt[i * 4 + 1] = tv.y
-				dt[i * 4 + 2] = tv.z
-				dt[i * 4 + 3] = -src4[o4 + 3] if section and flip else src4[o4 + 3]
+				dt[i * 4] = tangents[o4]
+				dt[i * 4 + 1] = tangents[o4 + 1]
+				dt[i * 4 + 2] = tangents[o4 + 2]
+				dt[i * 4 + 3] = tangents[o4 + 3]
 			na[Mesh.ARRAY_TANGENT] = dt
 		for key: int in [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
 			if arr[key] is PackedVector2Array and (arr[key] as PackedVector2Array).size() == nv:
@@ -4027,6 +4257,10 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		for i in range(0, order.size(), step):
 			points.append(pv[i])
 		pc["pts"] = points
+	if not is_same(progress, null):
+		progress.note_surface_times(classify_start - start, pack_start - classify_start, Time.get_ticks_usec() - pack_start)
+		if proxy_assigned_tris > 0:
+			progress.note_proxy_surface()
 
 
 # Issue 2966 polish: evaluate a point against the plan's bite shaft. Returns Vector2(e_wave, tdep) where e_wave < 1.0
@@ -9854,6 +10088,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var n_main: int = int(plan["n_main"]) if not plan.is_empty() else pieces.size()
 	n_main = mini(n_main, pieces.size())
 	s.set_meta("death_split_route", job.get("split_route", "cut" if not pieces.is_empty() else "none"))
+	s.set_meta("death_proxy_surfaces_cut", int(job.get("proxy_surfaces_cut", 0)))
+	s.set_meta("death_proxy_cut_used", bool(job.get("proxy_cut_used", false)))
 	var xf := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	center = xf * h.c
 	var break_origin := center

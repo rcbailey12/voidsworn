@@ -63,7 +63,7 @@
   {"file":"godot/fx/fx_ship.gd","function":"_build_drive_sparks","issue":"6.9a-sweep","shapes":{"fx.mat (STREAK)":1}},
   {"file":"godot/fx/fx_ship.gd","function":"_build_engines","issue":"6.9a-sweep","shapes":{"fx.mat (SPRITE)":2,"fx.mat (RIBBON)":2}},
   {"file":"godot/fx/fx_ship.gd","function":"_emit_acid_mist","issue":"6.9a-sweep","shapes":{"fx.mat (SPRITE)":1}},
-  {"file":"godot/fx/fx_ship.gd","function":"_pose_shield_skin","issue":"6.9a-sweep","shapes":{"ArrayMesh":1,"add_surface_from_arrays":1}},
+  {"file":"godot/fx/fx_ship.gd","function":"_translated_shield_skin","issue":"6.9a-sweep","shapes":{"ArrayMesh":1,"add_surface_from_arrays":1}},
   {"file":"godot/fx/fx_ship.gd","function":"finish_shield_geometry","issue":"6.9a-sweep","shapes":{"ArrayMesh":1,"add_surface_from_arrays":1}},
   {"file":"godot/fx/fx_ship.gd","function":"trail_instance","issue":"6.9a-sweep","shapes":{"fx.mat (TRAIL)":1}},
   {"file":"godot/fx/fx_special.gd","function":"_ghost","issue":"6.9a-sweep","shapes":{"fx.mat (GHOST)":1}},

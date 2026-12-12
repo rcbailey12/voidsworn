@@ -11,6 +11,7 @@ if (process.platform !== 'win32') {
   process.exit(0);
 }
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'export 1100 '));
+try {
 const app = path.join(root, 'fake appdata');
 const build = path.join(root, 'build with spaces');
 const job = path.join(__dirname, 'jobs/g2_export.bat');
@@ -82,6 +83,87 @@ const smokeReport = path.join(root, 'shots/g2_export_smoke.json');
 const staleReport = path.join(root, 'stale smoke.json');
 put(staleReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
 fs.utimesSync(staleReport, new Date('2026-11-19T00:00:00Z'), new Date('2026-11-19T00:00:00Z'));
+
+const cleanEnv = (extra = {}) => {
+  const env = { ...process.env, APPDATA: app, FIXTURE_FAILURE: '', FIXTURE_STALE: staleReport, ...extra };
+  for (const key of ['G2_EXPORT_TO', 'G2_NO_PROMOTE', 'G2_LOG', 'G2_PROMOTE_ONLY_IDLE', 'G2_PROMOTE_CHECK']) {
+    if (!(key in extra)) delete env[key];
+  }
+  return env;
+};
+const assertLiveUntouched = label => {
+  for (const f of files) assert.equal(read(path.join(build, 'export', f)), 'last good', `${label}: live ${f}`);
+  assert.equal(fs.existsSync(path.join(build, 'export/assets.dll')), false, `${label}: live assets.dll`);
+  assert.equal(fs.existsSync(path.join(build, 'export', safeName)), false, `${label}: live safe launcher`);
+  assert.equal(fs.existsSync(path.join(build, 'export', playName)), false, `${label}: live normal launcher`);
+  assert.deepEqual(
+    fs.readdirSync(build).filter(n => n.startsWith('export-previous-')),
+    [],
+    `${label}: no export-previous-* backup should exist when promotion did not run`
+  );
+};
+const assertCandidateFolder = (dir, label) => {
+  for (const f of [...files, 'assets.dll']) assert.equal(read(path.join(dir, f)), 'candidate', `${label}: ${f}`);
+  assert.deepEqual(fs.readFileSync(path.join(dir, safeName)), fs.readFileSync(path.join(__dirname, safeName)));
+  assert.deepEqual(fs.readFileSync(path.join(dir, playName)), fs.readFileSync(path.join(__dirname, playName)));
+};
+
+// Issue 3055 run 8 (Artoo & Muse FIX FIRST on PR 3506): old-caller G2_EXPORT_TO (with G2_NO_PROMOTE unset)
+// moves the checked candidate to the named folder, prints G2_CANDIDATE=, refuses an existing target folder,
+// and leaves the seeded live build\export directory completely untouched.
+const namedDest = path.join(build, 'export-3055-old caller');
+const oldCallerLog = path.join(root, 'shots/g2_export_old_caller.txt');
+put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+const rOld = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ G2_EXPORT_TO: namedDest, G2_LOG: oldCallerLog }),
+});
+const oldText = read(oldCallerLog);
+assert.equal(rOld.status, 0, `G2_EXPORT_TO old caller failed: ${rOld.error || ''}\n${oldText}\n${rOld.stdout}\n${rOld.stderr}`);
+assert.ok(rOld.stdout.split(/\r?\n/).includes(`G2_CANDIDATE=${namedDest}`), `G2_EXPORT_TO must print G2_CANDIDATE=: ${rOld.stdout}`);
+assert.ok(oldText.includes(`OK, not promoted: ${namedDest}\\Voidsworn.exe`), `missing OK, not promoted line: ${oldText}`);
+assertCandidateFolder(namedDest, 'G2_EXPORT_TO');
+assertLiveUntouched('G2_EXPORT_TO');
+
+// Existing G2_EXPORT_TO destination must fail closed without touching the existing target or live build\export.
+const existingMarker = path.join(namedDest, 'existing.txt');
+put(existingMarker, 'keep me\r\n');
+const existingLog = path.join(root, 'shots/g2_export_existing.txt');
+const beforeCands = new Set(fs.readdirSync(build).filter(n => n.startsWith('export-candidate-')));
+put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+const rExists = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ G2_EXPORT_TO: namedDest, G2_LOG: existingLog }),
+});
+const existsText = read(existingLog);
+assert.equal(rExists.status, 1, `existing G2_EXPORT_TO must fail: ${existsText}\n${rExists.stdout}`);
+assert.ok(!/^G2_CANDIDATE=/m.test(rExists.stdout), `existing G2_EXPORT_TO must not print G2_CANDIDATE=: ${rExists.stdout}`);
+assert.ok(existsText.includes(`FAIL: ${namedDest} already exists, so the candidate stays in `), `missing already-exists FAIL: ${existsText}`);
+assert.ok(!/^OK[,:]/m.test(existsText), `existing G2_EXPORT_TO must not log OK: ${existsText}`);
+assert.equal(read(existingMarker), 'keep me', 'existing target marker must remain untouched');
+const afterCands = fs.readdirSync(build).filter(n => n.startsWith('export-candidate-') && !beforeCands.has(n));
+assert.equal(afterCands.length, 1, 'refused existing-target run should keep its checked candidate folder on disk');
+assertLiveUntouched('G2_EXPORT_TO existing');
+
+// G2_NO_PROMOTE=1 (with G2_EXPORT_TO unset) keeps the candidate in export-candidate-<id>, prints G2_CANDIDATE=,
+// and leaves live build\export completely untouched.
+const noPromoteLog = path.join(root, 'shots/g2_export_no_promote.txt');
+put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+const rNoPromote = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: noPromoteLog }),
+});
+const noPromoteText = read(noPromoteLog);
+assert.equal(rNoPromote.status, 0, `G2_NO_PROMOTE=1 failed: ${rNoPromote.error || ''}\n${noPromoteText}\n${rNoPromote.stdout}\n${rNoPromote.stderr}`);
+const candLine = rNoPromote.stdout.split(/\r?\n/).find(l => l.startsWith('G2_CANDIDATE='));
+assert.ok(candLine, `G2_NO_PROMOTE=1 must print G2_CANDIDATE=: ${rNoPromote.stdout}`);
+const keptCand = candLine.slice('G2_CANDIDATE='.length);
+assert.ok(path.basename(keptCand).startsWith('export-candidate-'), `unexpected candidate path: ${keptCand}`);
+assert.ok(noPromoteText.includes(`OK: candidate checked and kept in ${keptCand}; the live export was not replaced`), noPromoteText);
+assertCandidateFolder(keptCand, 'G2_NO_PROMOTE=1');
+assertLiveUntouched('G2_NO_PROMOTE=1');
+console.log('PASS: G2_EXPORT_TO (old caller + existing-target refusal) and G2_NO_PROMOTE=1 print G2_CANDIDATE= and leave live build\\export untouched');
+
 // Report-level failures: the smoke exits 0, so only the report and output checks can stop the promotion (issue 1365).
 const reportFailures = ['no-report', 'stale-report', 'one-run', 'errors', 'softlocks', 'parse'];
 for (const failure of ['export', 'package', 'smoke', ...reportFailures, 'promotion', '']) {
@@ -90,7 +172,7 @@ for (const failure of ['export', 'package', 'smoke', ...reportFailures, 'promoti
   // Each case starts several PowerShell checks. A loaded lane ran past 15 s during the import and smoke cases.
   const r = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
     cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
-    env: { ...process.env, APPDATA: app, FIXTURE_FAILURE: failure, FIXTURE_STALE: staleReport },
+    env: cleanEnv({ FIXTURE_FAILURE: failure }),
   });
   const text = read(log);
   assert.equal(r.status, failure ? 1 : 0, `${failure || 'clean export'}: ${r.error || ''}\n${text}\n${r.stderr}`);
@@ -188,3 +270,6 @@ const deadline = Date.now() + 5000;
 while (!fs.existsSync(marker) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
 assert.equal(read(marker).toLowerCase(), live.toLowerCase());
 console.log('PASS: Play launches the promoted export in a path with spaces');
+} finally {
+  try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+}

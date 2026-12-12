@@ -392,7 +392,11 @@ static func worker_ready_before(tid: int, deadline_ms: int) -> bool:
 	return true
 
 
+var released := false   # Unlike a parked encounter, a released stage has no effects pools.
+
+
 func release(wait := true) -> void:
+	released = true
 	var t_rel := Time.get_ticks_usec()
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait else 0
 	closed = true
@@ -442,6 +446,10 @@ func release(wait := true) -> void:
 	_power_templates.clear()
 	shield_poses.clear()
 	shield_keys.clear()
+	_shield_textures.clear()
+	_pilot_stock.clear()
+	stage_cut_stock.clear()
+	stage_surface_stock.clear()
 	_dark_interiors.clear()
 	_wreck_interiors.clear()
 	_piece_builds.clear()
@@ -467,20 +475,43 @@ func release(wait := true) -> void:
 # shaders (so their pipelines stay built), the light pool, the physics debris stock, the pooled pictures and projectile
 # stock, and the warm state. Live particles are aged out by moving the effect clock past every life.
 const STAGE_CLOCK_SKIP := 600.0   # effect seconds: past the longest particle, picture or trail life
+const STAGE_TEMPLATE_LIMIT := 128  # parked paint templates only, ample for two fleets without keeping old campaign hulls
 var _stage_kids := {}             # instance id -> true: the nodes setup made (pools, lights, physics root)
 var _dstate_base := {}            # issue 3055: ENCOUNTER_STATE keys as setup made them (not GPU: empty lists, numbers)
+# One roster signature worth of authored warm cards, separate from the live encounter state.
+var _pilot_stock: Array[Resource] = []
+var _pilot_stock_key := ""
+var _shield_textures := {}        # fixed set of 6 authored shield textures reused on the stage
 
 
 # Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
 var stage_parked := false   # issue 3055: the kept battle stage is parked behind the title (park_encounter to reset)
+var stage_hull_stock := false
+const STAGE_CUT_STOCK_LIMIT := 12
+var stage_cut_stock := {}   # Unused, finished cover cuts, taken out before a ship can use them.
+var stage_surface_stock := {}   # Authored mesh and surface -> [weakref(mesh), original immutable arrays].
 
 
 func park_encounter() -> void:
 	_set_physics_awake(true)   # as _exit_tree does for a battle that leaves: the shared space goes back awake
 	stage_parked = true
 	closed = true
+	if stage_hull_stock:
+		for ship in ships.values():
+			DEATH.park_clean_cut(self, ship)
+		# Only the fleet just parked needs its triangle colliders on a repeat.
+		var used := shield_keys.values()
+		for pose in shield_poses.keys():
+			if pose is Array and not used.has(pose[1]):
+				shield_poses.erase(pose)
 	cut_abort.cancel()
 	_drop_encounter(0)
+	SHIP.prune_surface_stock(stage_surface_stock)
+	# Preserve the shaders and unchanged hull paint prepared for first hit and kill. Old fleets age out here, outside load.
+	for cache in [_damage_templates, _power_templates]:
+		if cache.size() > STAGE_TEMPLATE_LIMIT:
+			for key in cache.keys().slice(0, cache.size() - STAGE_TEMPLATE_LIMIT):
+				cache.erase(key)
 
 
 # What one battle left under this fx, for main to free in slices: effect nodes that are not pools, lights or stock, and
@@ -550,6 +581,10 @@ func reset_encounter() -> void:
 	cut_hold = false
 	prep_running = false
 	_late_watch_after_prep = false
+	_pieces_first = false
+	for key in _warm_seen.keys():
+		if key is int and not is_instance_id_valid(key):
+			_warm_seen.erase(key)
 	for l in _lpool:
 		if is_instance_valid(l):
 			l.light_energy = 0.0
@@ -614,9 +649,7 @@ func _drop_encounter(deadline: int) -> void:
 	ships.clear()
 	wrecks.clear()
 	hull_arrays.clear()
-	_damage_templates.clear()
-	_power_templates.clear()
-	shield_poses.clear()
+	# Posed shield meshes, colliders and contact arrays are read-only. They are bounded in fx_ship and die with FX.
 	shield_keys.clear()
 	_dark_interiors.clear()
 	_wreck_interiors.clear()
@@ -2128,11 +2161,20 @@ func hull_damage_template(source: Material, length: float, organic: bool, power 
 		source = source.get_meta("fx_hull_source")
 	# The deferred nebula policy can set disable_fog after this material was first seen.
 	var key := [source, maxf(length * 0.05, 0.001), organic, source is BaseMaterial3D and source.disable_fog]
-	if not _damage_templates.has(key):
+	# Move a reused template to the back so parking trims least recently used paint first.
+	if _damage_templates.has(key):
+		var warmed_template: ShaderMaterial = _damage_templates[key]
+		_damage_templates.erase(key)
+		_damage_templates[key] = warmed_template
+	else:
 		_damage_templates[key] = HULL.damage_material(source, Transform3D.IDENTITY, {}, length, organic)
 	if not power:
 		return _damage_templates[key]
-	if not _power_templates.has(key):
+	if _power_templates.has(key):
+		var warmed_power: ShaderMaterial = _power_templates[key]
+		_power_templates.erase(key)
+		_power_templates[key] = warmed_power
+	else:
 		_power_templates[key] = DEATH.power_material(_damage_templates[key].duplicate(), death_story)
 	return _power_templates[key]
 
@@ -2327,11 +2369,14 @@ func _build_death_pieces(deadline := -1) -> void:
 		var entry: Array = _piece_builds[0]
 		if calls == 0:
 			return
-		if calls > 0:
+		# A repeat cut on the warmed stage can use the cover's time budget. Cold and live cuts keep their old slices.
+		var cached_cut: bool = defer_initial_cuts and warmed and bool(entry[1].get("session_cut", false))
+		var piece_deadline := deadline
+		if calls > 0 and not cached_cut:
 			calls -= 1
-			deadline = 0
-		if not DEATH.build_pieces(self, entry[0], entry[1], deadline):
-			if calls > 0:
+			piece_deadline = 0
+		if not DEATH.build_pieces(self, entry[0], entry[1], piece_deadline):
+			if calls > 0 and not cached_cut:
 				continue
 			return
 		_piece_builds.pop_front()
@@ -2406,7 +2451,11 @@ func _prepare_battle_hulls() -> bool:
 	prep_step = "pilot cards"
 	_prep_to("pilot_cards")
 	var t_p := Time.get_ticks_usec()
-	dstate["pilot_cards"] = PILOT.prepare_cards(self)
+	var pilot_key := PILOT.card_stock_key(self)
+	if pilot_key != _pilot_stock_key or _pilot_stock.is_empty():
+		_pilot_stock = PILOT.prepare_cards(self)
+		_pilot_stock_key = pilot_key
+	dstate["pilot_cards"] = _pilot_stock
 	pend("prep:pilot_cards", t_p)
 	if Time.get_ticks_usec() >= deadline:
 		_prep_frame()
@@ -2467,7 +2516,8 @@ func _prepare_battle_hulls() -> bool:
 		while active.size() < cut_limit and not pending.is_empty():
 			var ship: SHIP = pending.pop_front()
 			DEATH.precompute(self, ship, "blast", true, shared_cuts)
-			active.append(ship)
+			if not bool(ship.get_meta("cut_job", {}).get("stage_stock_hit", false)):
+				active.append(ship)
 		for i in range(active.size() - 1, -1, -1):
 			if held:
 				if _cut_worker_done(active[i]):
@@ -2482,6 +2532,8 @@ func _prepare_battle_hulls() -> bool:
 				if warmup_batch > 0:
 					break
 		_finish_shield_skins()
+		if stage_hull_stock and warmup_batch > 0 and pending.is_empty() and active.is_empty() and done_held.is_empty():
+			break   # All covers cuts are ready. There is no worker or install to give another frame.
 		_prep_frame()
 		await get_tree().process_frame
 		if _parked():
@@ -3413,7 +3465,7 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 		tmp.add_child(pm)
 		# R416 (Wounds V2): the interior shader in this hull's vertex format, once per format, before the first breach
 		var ikey := "interior_warm_%d" % smi.mesh.surface_get_format(0) if smi.mesh.get_surface_count() > 0 else "interior_warm_none"
-		if BREACH.v2_on() and sh.hull.authored and not _warm_seen.has(ikey):
+		if BREACH.v2_on() and sh.hull.authored and not _damage_templates.has("interior_v2_" + ikey):
 			_warm_seen[ikey] = true
 			var im := MeshInstance3D.new()
 			im.mesh = smi.mesh

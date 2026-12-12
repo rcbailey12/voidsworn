@@ -76,6 +76,53 @@ static var _hull_geometry := {}
 static var _render_partitions := {}
 
 
+static func kept_hull_counts() -> Dictionary:
+	prune_dead()
+	return {"hull_geometry": _hull_geometry.size(), "hull_room_partitions": _render_partitions.size()}
+
+
+static func _geo_resources_alive(geo: Dictionary) -> bool:
+	var refs: Array = geo.get("resources", [])
+	for r in refs:
+		if r is WeakRef:
+			if (r as WeakRef).get_ref() == null:
+				return false
+		elif r == null:
+			return false
+	return true
+
+
+static func _live_partition(src: ArrayMesh) -> Array:
+	var id := src.get_instance_id()
+	var entry: Variant = _render_partitions.get(id)
+	if entry is Array and entry.size() == 3:
+		var ref: WeakRef = entry[0] as WeakRef if entry[0] is WeakRef else null
+		if ref != null and ref.get_ref() == src:
+			_render_partitions.erase(id)
+			_render_partitions[id] = entry
+			return entry
+		_render_partitions.erase(id)
+	return []
+
+
+# Issue 3055: drop geometry and room-partition entries whose source meshes are no longer referenced
+# (e.g. a retired title backdrop or evicted campaign hull), so dead 4K textures and buffers leave VRAM.
+static func prune_dead() -> int:
+	var dropped := 0
+	for id in _render_partitions.keys():
+		var entry: Variant = _render_partitions[id]
+		var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() >= 3 and entry[0] is WeakRef else null
+		if ref == null or ref.get_ref() == null:
+			_render_partitions.erase(id)
+			dropped += 1
+	for key in _hull_geometry.keys():
+		var geo: Variant = _hull_geometry[key]
+		if not (geo is Dictionary) or not _geo_resources_alive(geo):
+			_hull_geometry.erase(key)
+			dropped += 1
+	return dropped
+
+
 # The worker owns its snapshot. Leave only sets this flag and hands the task to ShipView to join.
 class GeometryCancel:
 	extends RefCounted
@@ -1251,11 +1298,11 @@ static func _surface_lods(src: ArrayMesh, si: int) -> Dictionary:
 	return _decode_surface_lods(RenderingServer.mesh_get_surface(src.get_rid(), si))
 
 
-static func _apply_room_partition(mi: MeshInstance3D, src: ArrayMesh, inside: PackedInt32Array, outside: PackedInt32Array) -> void:
+static func _apply_room_partition(mi: MeshInstance3D, src: ArrayMesh, inside: PackedInt32Array, outside: PackedInt32Array, part: Array) -> void:
 	var room := MeshInstance3D.new()
 	room.name = "interior_rooms"
 	room.set_meta("interior_partition", true)
-	room.mesh = _render_partitions[src][1]
+	room.mesh = part[2]
 	room.layers = mi.layers
 	room.lod_bias = mi.lod_bias
 	room.gi_mode = mi.gi_mode
@@ -1265,7 +1312,7 @@ static func _apply_room_partition(mi: MeshInstance3D, src: ArrayMesh, inside: Pa
 	var overrides := []
 	for si in src.get_surface_count():
 		overrides.append(mi.get_surface_override_material(si))
-	mi.mesh = _render_partitions[src][0]
+	mi.mesh = part[1]
 	for j in outside.size():
 		mi.set_surface_override_material(j, overrides[outside[j]])
 	for j in inside.size():
@@ -1287,10 +1334,16 @@ static func _paired_shadow_mesh(src: ArrayMesh) -> ArrayMesh:
 	return shadow.duplicate() as ArrayMesh
 
 
-static func _store_room_partition(src: ArrayMesh, skin: ArrayMesh, rooms: ArrayMesh) -> void:
+static func _store_room_partition(src: ArrayMesh, skin: ArrayMesh, rooms: ArrayMesh) -> Array:
+	var id := src.get_instance_id()
+	_render_partitions.erase(id)
+	if _render_partitions.size() >= GEO_LIMIT:
+		prune_dead()
 	if _render_partitions.size() >= GEO_LIMIT:
 		_render_partitions.erase(_render_partitions.keys()[0])
-	_render_partitions[src] = [skin, rooms]
+	var entry := [weakref(src), skin, rooms]
+	_render_partitions[id] = entry
+	return entry
 
 
 # Rebuilding a surface needs the source custom channel encodings, including
@@ -1315,7 +1368,8 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 			outside.append(si)
 	if inside.is_empty() or outside.is_empty():
 		return
-	if not _render_partitions.has(src):
+	var part := _live_partition(src)
+	if part.is_empty():
 		var skin := src.duplicate() as ArrayMesh
 		# Build rooms from only the interior surfaces (preserving their LODs) instead of
 		# duplicating the full exterior mesh and removing every exterior surface one by one.
@@ -1348,8 +1402,8 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 			if skin_shadow != null:
 				skin_shadow.surface_remove(inside[j])
 		skin.shadow_mesh = skin_shadow
-		_store_room_partition(src, skin, rooms)
-	_apply_room_partition(mi, src, inside, outside)
+		part = _store_room_partition(src, skin, rooms)
+	_apply_room_partition(mi, src, inside, outside, part)
 
 
 static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on_worker: Callable) -> bool:
@@ -1365,7 +1419,8 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 			outside.append(si)
 	if inside.is_empty() or outside.is_empty():
 		return true
-	if not _render_partitions.has(src):
+	var part := _live_partition(src)
+	if part.is_empty():
 		var raw_surfs: Array[Dictionary] = []
 		var any_lods := false
 		for si in inside:
@@ -1440,8 +1495,8 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 			if skin_shadow != null:
 				skin_shadow.surface_remove(inside[j])
 		skin.shadow_mesh = skin_shadow
-		_store_room_partition(src, skin, rooms)
-	_apply_room_partition(mi, src, inside, outside)
+		part = _store_room_partition(src, skin, rooms)
+	_apply_room_partition(mi, src, inside, outside, part)
 	return true
 
 
@@ -1672,26 +1727,29 @@ func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, 
 	var key := _geo_key(root, meshes)
 	if _hull_geometry.has(key):
 		var cached: Dictionary = _hull_geometry[key]
-		var core_ready: bool = not points["core"].is_empty() or cached.has("fallback_core") or (cached["faces"] as PackedVector3Array).is_empty()
-		if (cached["turrets"] as Array).size() == turrets.size() and core_ready:
+		if not _geo_resources_alive(cached):
 			_hull_geometry.erase(key)
-			_hull_geometry[key] = cached
-			if cached["sample_sets"].has(seed_v):
-				return {"geo": cached, "tid": -1}
-			# Reuse the expensive BVH, but each ship id gets its original
-			# sample cloud, gun fallbacks and post-sampling RNG position.
-			var work := {"geo": cached, "seed": seed_v, "tid": -1}
-			var bounds: AABB = box
-			var collider: TriangleMesh = cached["tm"]
-			var result := [{}]
-			work["samples"] = result
-			if threaded:
-				var cancel := GeometryCancel.new()
-				work["cancel"] = cancel
-				work["tid"] = _queue_samples(bounds, collider, seed_v, result, cancel)
-			else:
-				result[0] = _build_sample_set(bounds, collider, seed_v)
-			return work
+		else:
+			var core_ready: bool = not points["core"].is_empty() or cached.has("fallback_core") or (cached["faces"] as PackedVector3Array).is_empty()
+			if (cached["turrets"] as Array).size() == turrets.size() and core_ready:
+				_hull_geometry.erase(key)
+				_hull_geometry[key] = cached
+				if cached["sample_sets"].has(seed_v):
+					return {"geo": cached, "tid": -1}
+				# Reuse the expensive BVH, but each ship id gets its original
+				# sample cloud, gun fallbacks and post-sampling RNG position.
+				var work := {"geo": cached, "seed": seed_v, "tid": -1}
+				var bounds: AABB = box
+				var collider: TriangleMesh = cached["tm"]
+				var result := [{}]
+				work["samples"] = result
+				if threaded:
+					var cancel := GeometryCancel.new()
+					work["cancel"] = cancel
+					work["tid"] = _queue_samples(bounds, collider, seed_v, result, cancel)
+				else:
+					result[0] = _build_sample_set(bounds, collider, seed_v)
+				return work
 	var resources: Array[Mesh] = []
 	var reads: Array = []
 	var input := _geometry_input(root, meshes, inv, resources, reads)
@@ -1729,8 +1787,13 @@ func _join_geometry(build: Dictionary) -> Dictionary:
 		return geo
 	_hull_geometry.erase(key)
 	if _hull_geometry.size() >= GEO_LIMIT:
+		prune_dead()
+	if _hull_geometry.size() >= GEO_LIMIT:
 		_hull_geometry.erase(_hull_geometry.keys()[0])
-	geo["resources"] = build["resources"]   # keep the mesh identities used by the key alive
+	var refs: Array = []
+	for m in build["resources"]:
+		refs.append(weakref(m))
+	geo["resources"] = refs   # weak refs validate key identity without pinning retired hulls in VRAM
 	_hull_geometry[key] = geo
 	return geo
 

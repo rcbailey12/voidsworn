@@ -93,6 +93,11 @@ var pending_bakes := 0
 # Issue 1434: the battle's sliced load sets this for build(), which then yields a frame between its big steps (and the
 # living terrain's); every other caller leaves it off and build() runs straight through in one call, as before.
 var slice_yield := false
+var title_backdrop := false
+var _ephemeral_bakes: Array[String] = []
+var rock_stock: Variant = null   # Optional stage-owned immutable MultiMeshes, never node, material or decal state.
+var repeat_layout := false
+var _slice_started := 0
 # Issue 2662 (R512/R517 run 1 look-dev preview): forced sky state, landmarks and single reflection log; off by default.
 var _sky_preview_cfg := {}
 var _sky_player_cfg := {}
@@ -162,9 +167,13 @@ func surface_material(sun: Vector3) -> ShaderMaterial:
 	return m
 
 
-func _planet_size() -> Vector2i:
-	if OS.has_environment("VS_WORLD_PREVIEW"): return Vector2i(512, 256)
-	return BAKER.PLANET_SIZE
+func _planet_size(moon := false) -> Vector2i:
+	if OS.has_environment("VS_WORLD_PREVIEW"):
+		return Vector2i(256, 128) if moon else Vector2i(512, 256)
+	# The fixed title orbit cannot zoom in. Bound the two temporary surface maps per
+	# distant body before baking, including the worker readback and mip chain.
+	var size := BAKER.MOON_SIZE if moon else BAKER.PLANET_SIZE
+	return size / 2 if title_backdrop else size
 
 
 # issue 1519: a left battle stays in the tree switched off (PROCESS_MODE_DISABLED) while main.gd frees it in slices
@@ -240,8 +249,26 @@ func step(dt: float) -> void:
 var load_step := ""   # issue 1434: where build() is, for the frame log before a close
 
 
+# The first layout keeps its draw gaps. A known layout can combine short steps within the normal CPU slice.
+func world_slice_due() -> bool:
+	return slice_yield and (not repeat_layout or Time.get_ticks_usec() - _slice_started >= 6000)
+
+
+func begin_world_slice() -> void:
+	_slice_started = Time.get_ticks_usec()
+
+
+func _exit_tree() -> void:
+	for k in _ephemeral_bakes:
+		BAKER.evict_ephemeral(k)
+	_ephemeral_bakes.clear()
+
+
 func build(view: Dictionary, opts: Dictionary) -> void:
 	var t0 := Time.get_ticks_usec()
+	_slice_started = t0
+	title_backdrop = bool(opts.get("title_backdrop", false))
+	_ephemeral_bakes.clear()
 	_backdrop_angle_max = 0.0
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
@@ -316,10 +343,11 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	if env != null:
 		_make_sky(env)
 	load_step = "sky done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
@@ -339,10 +367,11 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 			_configure_sky(_sky_player_cfg)
 	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	_batch = WR.Batch.new()
 	_scorched_rocks_left = 8 if LOOK.post_fx_enabled("DECALS") else 0
 	var rock_kind := String(setting["rock"])
@@ -366,31 +395,35 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		if not (clouds[t] as Array).is_empty():
 			cloud_hexes(clouds[t], t, fac)
 	load_step = "terrain done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	fields(mk, rock_kind)
 	load_step = "fields done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	_report_backdrop_scale()
-	var n_rocks: int = _batch.build(self, Callable(WR, "mesh"))
+	var n_rocks: int = _batch.build(self, Callable(WR, "mesh"), rock_stock)
 	load_step = "rocks done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	dust(mk)
 	wisps()
 	underlay()
 	load_step = "dust done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	notes.append("setting: %s region, %s map, %s rock, planet %d (%s), sky for %s" % [setting["region"], mk, rock_kind, int(setting["planet_i"]),
 		["gas giant", "ice giant", "terran", "volcanic", "barren", "ice world"][int(setting["planet"]["kind"])], str(setting["fac"])])
 	notes.append("rocks: %d in all (%d rock hexes, %d debris hexes); clouds on %d nebula and %d storm hexes; built in %.0f ms" % [n_rocks,
@@ -781,18 +814,29 @@ func _load_sky(lamps: Array) -> void:
 	var mat := _sky_mat
 	# Issue 1502 / 3539 (R556): default to RGBA16F on Forward+/Mobile; Compatibility and VS_SKY_HDR_BAKE=0 stay on RGBA8.
 	var use_hdr := _sky_hdr_enabled()
-	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
+	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr, not title_backdrop)
 	sky_bake_key = req_key
 	sky_bake_format = -1
 	sky_bake_source = ""
+	var ephemeral := title_backdrop and not BAKER.has_cached(req_key)
+	if ephemeral and not _ephemeral_bakes.has(req_key):
+		_ephemeral_bakes.append(req_key)
 	var img: Image = await _baker.result(req_key)
-	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat: return
-	var tex := BAKER.texture(img)
+	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat:
+		if ephemeral:
+			BAKER.evict_ephemeral(req_key)
+		return
+	var tex := BAKER.texture(img, not title_backdrop)
+	var src := BAKER.last_source(req_key)
+	if ephemeral:
+		BAKER.evict_ephemeral(req_key)
+		if not BAKER.has_cached(req_key):
+			_ephemeral_bakes.erase(req_key)
 	mat.set_shader_parameter("neb_tex", tex)
 	SKEEP.event("sky nebula map set (%dx%d)" % [img.get_width(), img.get_height()])
 	mat.set_shader_parameter("has_neb", 1.0)
 	sky_bake_format = img.get_format()
-	sky_bake_source = BAKER.last_source(req_key)
+	sky_bake_source = src
 	_sky_tex = tex
 	for k in _mats: _sky_into(_mats[k])
 
@@ -1207,9 +1251,7 @@ func system(with_planet: bool) -> void:
 		var mkind := int(ML["kind"])
 		var tints := [Vector3(1.0, 0.97, 0.93), Vector3(0.94, 0.93, 0.92), Vector3(1.0, 0.92, 0.84), Vector3(0.95, 0.97, 1.02)]
 		var MP := {"kind": mkind, "a": ML["a"], "b": ML["b"], "c": ML["c"], "atmo": Vector3.ZERO, "rings": false}
-		var mq := BAKER.MOON_SIZE
-		if OS.has_environment("VS_WORLD_PREVIEW"):
-			mq = Vector2i(256, 128)
+		var mq := _planet_size(true)
 		_sphere(_center + mdir * dist, dist * sin(mang), Basis(Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf() * TAU), MP,
 			mkind * 1000 + int(setting["seed"]) % 7 + placed.size() * 101, mq, r.randf_range(0.0, 0.004), tints[placed.size() % tints.size()] * r.randf_range(0.8, 1.1), false)
 	notes.append("system: %s, %d moons" % [("planet %d" % int(setting["planet_i"])) if with_planet else "no backdrop planet (the board has one)", placed.size()])
@@ -1306,13 +1348,37 @@ func _bake_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int, size: Vector2i) -> void:
 	var params := {"seed": float(bake_seed % 997) * 0.71, "kind": int(P["kind"]), "ca": P["a"], "cb": P["b"], "cc": P["c"], "pass_id": 0}
 	var code := PL.bake_code()
-	var a: Image = await _baker.bake(key + "|a", code, params, size, 16)
-	if not is_inside_tree() or a == null or not is_instance_valid(m) or not is_instance_valid(_baker): return
+	var key_a: String = _baker.request_bake(key + "|a", code, params, size, 16, false, false, false, not title_backdrop)
+	var eph_a := title_backdrop and not BAKER.has_cached(key_a)
+	if eph_a and not _ephemeral_bakes.has(key_a):
+		_ephemeral_bakes.append(key_a)
+	var a: Image = await _baker.result(key_a)
+	if not is_inside_tree() or a == null or not is_instance_valid(m) or not is_instance_valid(_baker):
+		if eph_a:
+			BAKER.evict_ephemeral(key_a)
+		return
 	params["pass_id"] = 1
-	var b: Image = await _baker.bake(key + "|b", code, params, size, 16)
-	if not is_inside_tree() or b == null or not is_instance_valid(m): return
-	m.set_shader_parameter("tex_a", BAKER.texture(a))
-	m.set_shader_parameter("tex_b", BAKER.texture(b))
+	var key_b: String = _baker.request_bake(key + "|b", code, params, size, 16, false, false, false, not title_backdrop)
+	var eph_b := title_backdrop and not BAKER.has_cached(key_b)
+	if eph_b and not _ephemeral_bakes.has(key_b):
+		_ephemeral_bakes.append(key_b)
+	var b: Image = await _baker.result(key_b)
+	if not is_inside_tree() or b == null or not is_instance_valid(m):
+		if eph_a:
+			BAKER.evict_ephemeral(key_a)
+		if eph_b:
+			BAKER.evict_ephemeral(key_b)
+		return
+	m.set_shader_parameter("tex_a", BAKER.texture(a, not title_backdrop))
+	m.set_shader_parameter("tex_b", BAKER.texture(b, not title_backdrop))
+	if eph_a:
+		BAKER.evict_ephemeral(key_a)
+		if not BAKER.has_cached(key_a):
+			_ephemeral_bakes.erase(key_a)
+	if eph_b:
+		BAKER.evict_ephemeral(key_b)
+		if not BAKER.has_cached(key_b):
+			_ephemeral_bakes.erase(key_b)
 	m.set_shader_parameter("has_tex", 1.0)
 	SKEEP.event("backdrop planet maps set")
 

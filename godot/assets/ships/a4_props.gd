@@ -558,8 +558,12 @@ static func pick_hulk(v: int, local: Array = [], own := "") -> String:
 # board scales its hulks. The burn suits the material (R416, R420 Law 3): the paint is dimmed and pulled toward the
 # faction's own scorch colour by its wreck_soot, so Chorus chitin and Glasswright glass (wreck_soot 0) keep their own
 # hue and gloss and Eclipse keeps its violet-black (never the old shared warm soot), then held in the dull band.
-static func hulk(code: String) -> Node3D:
-	var n := _scene(code)
+static func hulk(code: String, stock := {}) -> Node3D:
+	var n: Node3D
+	if stock.is_empty():
+		n = _scene(code)
+	else:
+		n = (stock["scene"] as PackedScene).instantiate() as Node3D
 	if n == null:
 		return null
 	var fac := hulk_faction(code)
@@ -572,8 +576,24 @@ static func hulk(code: String) -> Node3D:
 			var src := m.get_active_material(i) as BaseMaterial3D
 			if src == null:
 				continue
-			m.set_surface_override_material(i, derelict_shared(src, fac))
+			var paint: Material
+			if stock.is_empty():
+				paint = derelict_shared(src, fac)
+			else:
+				var mats: Dictionary = stock["paint"]
+				if not mats.has(src):
+					mats[src] = derelict_shared(src, fac)
+				paint = mats[src]
+			m.set_surface_override_material(i, paint)
 	return n
+
+
+static func hulk_stock(code: String) -> Dictionary:
+	var path := _res(code)
+	if path.is_empty():
+		return {}
+	var scene = _collect(path) if _pending.has(path) else load(path)
+	return {"scene": scene, "paint": {}, "drawn": false} if scene is PackedScene else {}
 
 
 # PR 1772 LOAD probe (Board, Nov 22): a graveyard reuses one burnt copy per source material and faction, so 31 hulks of
