@@ -10,6 +10,7 @@
 #   hull thickness            the hull loft's solidify modifier 'shell'     the same modifier, named 'skin', thickness scaled
 #   insides                   objects with inside=True (decks, bulkheads,  role 'interior', visible to the render and export
 #                             rooms), in the <code>_inside collection
+#   open room volumes         K.open_room_boxes in sheet world units        scene r209_room_boxes (JSON, length one, destruct v2)
 #   hull and parts            role 'hull' (masses, plates); every other     unchanged: export7 joins role 'hull' as the hull
 #                             role is a part (mount, turn, body, ...)       surface and everything else but interiors as parts
 #   seams                     K.break_line rows: kind 'trans' at x, with    scene r209_t_lines (x), r209_t_paths (JSON: the plan
@@ -120,6 +121,12 @@ def to_recipe(K, ship):
     P = lambda v: [float(c) * s for c in v]  # noqa: E731  a sheet position in the recipe frame
 
     # insides and roles
+    if ship.get('destruct_v2') and getattr(K, 'open_room_boxes', None):
+        # Match _scale_scene's mesh transform, including Blender's float precision.
+        S = Matrix.Scale(s, 4)
+        sc['r209_room_boxes'] = json.dumps([
+            dict(r, lo=list(S @ Vector(r['lo'])), hi=list(S @ Vector(r['hi'])))
+            for r in K.open_room_boxes])
     for o in K.cin.objects:
         o['role'] = 'interior'; o.hide_render = False; o.hide_set(False)
     for o in sc.objects:

@@ -29,6 +29,74 @@ ENV = 1.12          # the rooms' envelope, of hull.insides()'s half beam and hei
 CLEAR = 0.003       # of ship length: gap from the inner glass for the box and everything inside it
 
 
+def _facets(outline, courses, hollow=True):
+    """Sweep a counterclockwise YZ outline along X. Each course gives X and
+    radial scale. A closed profile makes a bezel, an open one a solid lens.
+    """
+    n = len(outline)
+    verts = [(x, y*r, z*r) for x, r in courses for y, z in outline]
+    faces = []
+    for k in range(len(courses) if hollow else len(courses) - 1):
+        a, b = k*n, ((k+1) % len(courses))*n
+        for i in range(n):
+            j = (i+1) % n
+            faces.append((a+i, a+j, b+j, b+i))
+    if not hollow:
+        faces.extend((tuple(reversed(range(n))), tuple(range(len(verts)-n, len(verts)))))
+    return verts, faces
+
+
+def optical_gallery(c, d, bays, tube):
+    """A double lancet vault around a clear optical axis. All dimensions are
+    fractions of one fitted bay, including the stepped reveals at each end.
+    """
+    # Mirrored point at the keel. Vertical jambs give the focusing cells a
+    # flat seat, then the ceramic ribs turn inwards to meet at the ridge.
+    quadrant = ((.47, 0), (.47, .17), (.43, .26), (.35, .33), (.20, .39))
+    upper = [*quadrant, (0, .48), *((-y, z) for y, z in reversed(quadrant))]
+    vault = upper + [(y, -z) for y, z in reversed(upper[1:-1])]
+    flutes = _facets(vault, ((-.075, .96), (-.052, 1), (.052, 1), (.075, .96),
+                            (.075, .89), (.039, .89), (.026, .80), (-.026, .80),
+                            (-.039, .89), (-.075, .89)))
+    # A pair of octagonal stops grip each cut jewel at its shoulders. The
+    # recessed band between them is visible through the side of a breach.
+    lens = ((.083, 0), (.058, .113), (0, .169), (-.058, .113),
+            (-.083, 0), (-.058, -.113), (0, -.169), (.058, -.113))
+    bezel = _facets(lens, ((-.045, 1.15), (.018, 1.15), (.046, 1.04),
+                           (.046, .76), (-.045, .76)))
+    prism = _facets(lens, ((-.49, .38), (-.30, .92), (-.13, .81), (.13, .81),
+                           (.30, .92), (.49, .38)), hollow=False)
+    dx = d.x / bays
+    t = min(dx, d.y, d.z)
+    for i in range(bays):
+        x = c.x + (i + .5 - bays/2)*dx
+
+        def point(u, v, w):
+            return x + u*dx, c.y + v*d.y, c.z + w*d.z
+
+        def seat(part, u=0, v=0):
+            verts, faces = part
+            return [point(u+a, v+b, z) for a, b, z in verts], faces
+
+        yield 'frame', seat(flutes)
+        for side in (-1, 1):
+            y = side*.329
+            yield 'lamp', seat(prism, v=y)
+            for u in (-.30, .30):
+                yield 'frame', seat(bezel, u, y)
+            for sign in (-1, 1):
+                # Pearl ledges on either side of a recessed honey-glass slit.
+                for h, r, zone in ((.196, .029, 'frame'), (.244, .018, 'hardware'), (.284, .026, 'frame')):
+                    a, b = (point(u, side*.343, sign*h) for u in (-.5, .5))
+                    yield zone, tube(a, b, r*t, 6)
+                # Slender tracery carries the stops back to the crown. Keep
+                # the central field open so the next arch reads in silhouette.
+                for u in (-.30, .30):
+                    yield 'frame', tube(point(u, y, sign*.16), point(0, side*.16, sign*.394), .017*t, 4)
+                    yield 'frame', tube(point(u, y, sign*.16), point(u, side*.454, 0), .021*t, 4)
+            yield 'hardware', tube(point(-.5, side*.454, 0), point(.5, side*.454, 0), .021*t, 6)
+
+
 def end_lining(K, skin, x, inset, n, name, depth=0.14, zone='gw_smoke'):
     """Seat a smoked-glass backing inside the open end of a mosaic sleeve.
     This is fixed inner hull lining. It must still block the view down the

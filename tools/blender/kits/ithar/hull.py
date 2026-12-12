@@ -1267,7 +1267,7 @@ def prism_nodes(points, centre, size):
 
 
 def lens_collars(points, r, every=4, fits=None):
-    """collared lens rings round a light core: a square-section glass ring every few points along it (issue 1743)"""
+    """Stepped ceramic focusing stops around the faceted light guides."""
     from mathutils import Vector
     vv, ff = [], []
     points = [Vector(p) for p in points]
@@ -1275,17 +1275,20 @@ def lens_collars(points, r, every=4, fits=None):
         p = points[i]; d = (points[i + 1] - points[i - 1 if i else 0]).normalized()
         q = d.cross(Vector((0, 0, 1)))
         q = (q if q.length > 0.1 else d.cross(Vector((0, 1, 0)))).normalized(); w = d.cross(q).normalized()
-        o = len(vv); n = 12; ring = []
-        for s_ in (-0.9 * r, 0.9 * r):
-            for rr in (1.15 * r, 1.75 * r):
-                ring += [tuple(p + d * s_ + (q * math.cos(j * TAU / n) + w * math.sin(j * TAU / n)) * rr) for j in range(n)]
+        o = len(vv); n = 10; ring = []
+        profile = ((-.89, 1.30), (-.68, 1.55), (-.42, 1.55), (-.42, 1.23),
+                   (.42, 1.23), (.42, 1.55), (.68, 1.55), (.89, 1.30), (.89, .89), (-.89, .89))
+        for s_, rr in profile:
+            ring += [tuple(p + d * (s_*r) + (q * math.cos(j * TAU / n) + w * math.sin(j * TAU / n)) * (rr*r))
+                     for j in range(n)]
         if fits is not None and not all(fits(*v) for v in ring):
             continue
         vv.extend(ring)
-        for j in range(n):
-            k = (j + 1) % n
-            ff += [(o + n + j, o + n + k, o + 3 * n + k, o + 3 * n + j), (o + k, o + j, o + 2 * n + j, o + 2 * n + k),
-                   (o + j, o + k, o + n + k, o + n + j), (o + 3 * n + j, o + 3 * n + k, o + 2 * n + k, o + 2 * n + j)]
+        for row in range(len(profile)):
+            a, b = o + row*n, o + ((row+1) % len(profile))*n
+            for j in range(n):
+                k = (j + 1) % n
+                ff.append((a+j, a+k, b+k, b+j))
     return vv, ff
 
 
@@ -1326,7 +1329,9 @@ def insides(K, half_w, half_h, x0, x1, breaks, breach_x, decks=(-0.3, 0.2), fram
         inner = min(skins, key=lambda skin: abs(skin.y0 - y0), default=None)
         # A lens collar at the glass can be caught by a shatter tooth even
         # when the waveguide beneath it fits. Omit the whole ring there.
-        collar_clearance = 0.022 * K.length
+        # Leave sightlines between the braids and the vaulted galleries.
+        guide_r = .0055 * K.length
+        collar_clearance = 1.8 * guide_r
         fits = None if inner is None else lambda x, y, z: inner.overrun(x, y, z) <= -collar_clearance
         for k, col in enumerate(('amber', 'violet', 'green')):
             for si, (a, b) in enumerate(spans):
@@ -1334,13 +1339,13 @@ def insides(K, half_w, half_h, x0, x1, breaks, breach_x, decks=(-0.3, 0.2), fram
                 pts = [(a + (b - a) * i / n, 0, 0) for i in range(n + 1)]
                 pts = [(p[0], y0 + 0.30 * half_w(p[0]) * math.cos(p[0] * 2.2 / K.length * 6 + k * 2.1),
                         0.30 * half_h(p[0]) * math.sin(p[0] * 2.2 / K.length * 6 + k * 2.1)) for p in pts]
-                K._obj('in%s_light_core_%s_%d' % (tag, col, si), *tube_mesh(pts, [0.012 * K.length] * len(pts), 10), 'gw_in_' + col,
-                       inside=True, smooth=True)
+                K._obj('in%s_light_core_%s_%d' % (tag, col, si), *tube_mesh(pts, [guide_r] * len(pts), 8), 'gw_in_' + col,
+                       inside=True)
                 # Interior Kit V2 (issue 1743): collared lens rings along the waveguide, in the frame's glass
                 if len(pts) >= 5:
-                    v, f = lens_collars(pts, 0.012 * K.length, every=max(2, len(pts) // 5), fits=fits)
+                    v, f = lens_collars(pts, guide_r, every=max(2, len(pts) // 5), fits=fits)
                     if f:
-                        K._obj('in%s_light_core_%s_%d_collars' % (tag, col, si), v, f, 'gw_in_frame', inside=True, smooth=True)
+                        K._obj('in%s_light_core_%s_%d_collars' % (tag, col, si), v, f, 'gw_in_frame', inside=True)
         K.inside.append(dict(kind='space', name='%scontinuous light core' % (tag and tag + ' '), x=(x0, x1), y=(y0 - 0.3, y0 + 0.3),
                              z=(-0.3, 0.3), mat='layered glass and light', note='three braided waveguides of amber, violet and green light'))
     return spans

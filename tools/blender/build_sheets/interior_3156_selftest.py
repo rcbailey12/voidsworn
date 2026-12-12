@@ -38,7 +38,25 @@ def snapshot(scene):
     return hashlib.sha256(json.dumps(points, sort_keys=True).encode()).hexdigest()
 
 
-def export_check(path, ship, ratio):
+def check_rooms(rooms, authored, scale):
+    """Compare the GLB to the sheet's K.room rows, independent of the saved boxes."""
+    import destruct_v2
+    assert authored and sorted(r['name'] for r in rooms) == sorted(authored), (rooms, authored)
+    for room in rooms:
+        name = room['name']
+        row = authored[name]
+        assert room['kind'] == row['mat'], (room, row)
+        assert room['role'] == destruct_v2.room_role(row['mat'], name), room
+        # GLB maps XYZ to XZ-Y. The reflected axis takes its opposite extreme.
+        for i, end in enumerate(('lo', 'hi')):
+            expected = (row['x'][i], row['z'][i], -row['y'][1-i])
+            # destruct_v2 writes six decimal places.
+            assert len(room[end]) == 3 and all(abs(a - b*scale) < 1e-6
+                                               for a, b in zip(room[end], expected)), (room, row, scale)
+    print('Verified', len(rooms), 'authored rooms, kinds, roles and bounds', flush=True)
+
+
+def export_check(path, ship, ratio, authored, scale):
     """Read back the real GLB, keeping the test export out of the game."""
     # The exporter deliberately strips interiors from strike craft.
     if ship['game_ship'] in ('fighter', 'bomber'):
@@ -55,7 +73,7 @@ def export_check(path, ship, ratio):
         assert contract['interior_kit'] == 3 and contract['interior_materials']
         assert math.isclose(contract['wreck_skin_ratio'], ratio)
         if ship.get('destruct_v2'):
-            assert contract['v2']['rooms']
+            check_rooms(contract['v2']['rooms'], authored, scale)
         return True
 
 
@@ -216,15 +234,41 @@ def worker(args):
     os.environ['R209_SHIP'] = str(path)
     sys.path.insert(0, str(root / 'tools/blender/r209'))
     import sheet_hull
-    sheet_hull.build_geometry()
+    ship = json.loads(path.read_bytes())
+    authored = {}
+    if mode != 'base' and ship.get('destruct_v2'):
+        import kit
+        from unittest.mock import patch
+        finish = kit.Kit.finish
+
+        def capture(k):
+            for row in k.inside:
+                if row.get('kind') == 'space':
+                    assert row['name'] not in authored
+                    authored[row['name']] = row.copy()
+            return finish(k)
+
+        with patch.object(kit.Kit, 'finish', capture):
+            sheet_hull.build_geometry()
+    else:
+        sheet_hull.build_geometry()
     scene = bpy.context.scene
     data = dict(hardpoints=snapshot(scene))
     if mode != 'base':
-        ship = json.loads(path.read_bytes())
         data.update(check(root, scene, ship))
         if mode == 'save':
             bpy.ops.wm.save_as_mainfile(filepath=str(Path(report).with_suffix('.blend')))
-        data['glb'] = export_check(path, ship, data['ratio'])
+        if authored:
+            # Exercise the paint stack's material renaming without baking maps.
+            # No replacement mesh may masquerade as a live room marker.
+            assert not any('in_' + name in scene.objects for name in authored)
+            materials = {m for ob in scene.objects if ob.get('role') == 'interior' for m in ob.data.materials}
+            for mat in materials:
+                mat.name = 'ps_inside_' + mat.name
+        scale = scene['r209_scale']
+        data['glb'] = export_check(path, ship, data['ratio'], authored, scale)
+        if authored:
+            data['rooms'] = len(authored)
     Path(report).write_text(json.dumps(data, indent=2))
 
 

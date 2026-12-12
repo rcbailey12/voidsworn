@@ -36,7 +36,8 @@ MARGIN = 0.006        # of the ship's length: the closest a point added outside 
 SEG = 0.03            # of the ship's length: the longest segment of a long piece (death seam tearing)
 CHORUS_ORGANS = ('organ', 'gut', 'gland', 'brood', 'vat', 'ganglion')
 THIN_KINDS = ('hemerg',)   # light strips the sheet builds as rooms: nothing to furnish
-# Vigil uses its own rooms profile. Other factions keep their own architecture.
+# Open bays are opt-in by ship. Future machine or optical kits supply their
+# own layout; an unlisted faction never inherits Sunward crew spaces.
 OPEN_BAYS = {('voidsworn', 'voidsworn_S10'): 'VIGIL'}
 
 # Issue 3156. Kit names differ from the game ids for Eclipse and Ashfall.
@@ -168,6 +169,7 @@ class Dresser:
         self.profile = profile
         if self.glass:
             _gw_zones()
+            self.optical_gallery = _glass_module('rooms').optical_gallery
         self.tree = self._outer_tree()
 
     def _outer_tree(self):
@@ -321,16 +323,13 @@ class Dresser:
                        (hi.x - dx * 0.16, y, z - 4 * t)]
                 self.piece(cables, path_tube(pts, t * 0.43), True)
         self.room_box = None
-        # The labelled export reads room ownership from in_<name> and its
-        # original zone. Keep that on real geometry after removing the box.
-        labelled = self.fac == 'hegemony' and kind
-        panel_zone = kind if labelled and kind != 'core' else profile['panel']
-        panel = self.emit(ob, panels, panel_zone)
+        # Keep Meridian's authored trim on the panels and reactor lenses.
+        meridian = self.fac == 'hegemony'
+        panel_zone = kind if meridian and kind != 'core' else profile['panel']
+        self.emit(ob, panels, panel_zone)
         self.emit(ob, frames, profile['frame'])
         self.emit(ob, cables, profile['hardware'])
-        lenses = self.emit(ob, lamps, 'core' if labelled and kind == 'core' else profile['lamp'])
-        if labelled:
-            return lenses if kind == 'core' else panel
+        self.emit(ob, lamps, 'core' if meridian and kind == 'core' else profile['lamp'])
 
     def gallery(self, ob):
         """Kit 3 service runs. Use the same envelope and segmented members as Vigil.
@@ -342,6 +341,12 @@ class Dresser:
         self.room_box = (lo, hi)
         frame, conduit, light = Mesh(), Mesh(), Mesh()
         bays = max(1, math.ceil(d.x / (1.6 * self.seg)))
+        if self.glass:
+            parts = {'frame': frame, 'hardware': conduit, 'lamp': light}
+            for zone, geometry in self.optical_gallery(c, d, bays, tube):
+                self.piece(parts[zone], geometry)
+            self.emit_gallery(ob, frame, conduit, light)
+            return
         dx = d.x / bays
         t = min(dx, d.y, d.z) * 0.045
         eclipse = self.fac == 'eclipse'
@@ -354,17 +359,7 @@ class Dresser:
             x = lo.x + (i + 0.5) * dx
             for side in (-1, 1):
                 y = c.y + side * d.y * 0.40
-                if self.glass:
-                    # Two sprung ogives per cell, narrowing into a shared crown.
-                    # The keel mirrors the vault across the optical axis.
-                    for sign in (-1, 1):
-                        pts = [(x, c.y + side * u * d.y, c.z + sign * v * d.z)
-                               for u, v in ((0.43, 0), (0.40, 0.19), (0.30, 0.32), (0.15, 0.40), (0, 0.45))]
-                        self.piece(frame, path_tube(pts, [t, 1.4*t, 1.15*t, t, 0.8*t], 8), True)
-                    # A cut quartz tooth grows out of the springing, tapering toward the light path.
-                    self.piece(light if side > 0 else conduit,
-                               tube((x, y, c.z), (x, c.y + side * 0.19 * d.y, c.z), 2*t, 6, r1=0.28*t))
-                elif eclipse:
+                if eclipse:
                     # Scissor trusses over recessed capacitor banks. Violet bus
                     # links sit between the black fins, away from the skin.
                     for sign in (-1, 1):
@@ -408,13 +403,16 @@ class Dresser:
                            for u in (i / (6*bays) for i in range(6*bays+1))]
                     self.piece(light if j == 0 else conduit, path_tube(pts, t*0.41), True)
             else:
-                z = c.z if self.glass else c.z - 0.30*d.z
+                z = c.z - 0.30*d.z
                 a, b = (lo.x + 0.04*dx, y, z), (hi.x - 0.04*dx, y, z)
-                self.piece(conduit, tube(a, b, t*(1.45 if ash else 0.8), 6 if self.glass else 10, self.seg), ash)
+                self.piece(conduit, tube(a, b, t*(1.45 if ash else 0.8), 10, self.seg), ash)
                 if ash:
                     for i in range(bays):
                         p = (lo.x + (i+0.5)*dx, y, z)
                         self.piece(frame, ring(p, (1, 0, 0), 1.42*t, t, t*0.55, 10))
+        self.emit_gallery(ob, frame, conduit, light)
+
+    def emit_gallery(self, ob, frame, conduit, light):
         self.room_box = None
         for mesh, zone in ((frame, 'frame'), (conduit, 'hardware'), (light, 'lamp')):
             made = self.emit(ob, mesh, self.profile[zone])
@@ -1094,16 +1092,24 @@ def box_uv(ob, tile):
         me.uv_layers.active = me.uv_layers['UVMap']
 
 
+def _glass_module(name):
+    import importlib.util
+    path = os.path.join(os.path.dirname(__file__), '..', 'kits', 'ithar', name + '.py')
+    spec = importlib.util.spec_from_file_location('ithar_' + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _gw_zones():
     """the Glasswright leaf glass zones the crystals take (gw_in_amber, _violet, _green), registered from kits/ithar/hull.py
     when the sheet has not (a strike craft sets up only the paint stack)"""
-    import importlib.util, sys
+    import sys
     km = sys.modules.get('kit')
     zones = ('amber', 'violet', 'green', 'frame')
     if km is None or all(('gw_in_' + c) in km.MATS for c in zones):
         return
-    sp = importlib.util.spec_from_file_location('ithar_hull_zones', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'kits', 'ithar', 'hull.py'))
-    hm = importlib.util.module_from_spec(sp); sp.loader.exec_module(hm)
+    hm = _glass_module('hull')
     for c in zones:
         rgb, em = hm.ZONES['gw_in_' + c][:2]
         km.MATS.setdefault('gw_in_' + c, (rgb, em))
@@ -1158,10 +1164,11 @@ def bay_finish(K, fac, profile):
             bs['Metallic'].default_value = 0.0 if fac == 'ithar' else 0.52
             bs['Roughness'].default_value = look['skin']['roughness']
             mat['interior_role'] = role
-            if mat.name in (profile['lamp'], profile['core_lens']):
-                light = look['cut']['light'] if fac != 'ithar' else tint
+            crystals = look.get('crystal_glow', {})
+            if mat.name in (profile['lamp'], profile['core_lens']) or mat.name in crystals:
+                light = crystals.get(mat.name, look['cut']['light'])
                 bs['Emission Color'].default_value = (*light, 1)
-                bs['Emission Strength'].default_value = 0.65 if fac == 'ithar' else look['strip']
+                bs['Emission Strength'].default_value = look['glow']['strength'] if fac == 'ithar' else look['strip']
 
 
 def wall_thickness(K):
@@ -1182,6 +1189,7 @@ def dress(K, kit_name):
     profile = BAY_PROFILES.get(fac)
     layout = OPEN_BAYS.get((fac, K.code))
     if layout:
+        K.open_room_boxes = []
         import importlib.util
         path = os.path.join(os.path.dirname(__file__), '..', 'kits', fac, 'rooms.py')
         spec = importlib.util.spec_from_file_location('faction_rooms', path)
@@ -1191,6 +1199,8 @@ def dress(K, kit_name):
     D = Dresser(K, fac, profile)
     skins = getattr(K, 'gw_skins', ())
     fleet = fac in BAY_PROFILES
+    if fleet:
+        K.open_room_boxes = []
     rooms_by_name = {'in_' + row['name'] for row in K.inside if row.get('kind') == 'space'}
     hoops = []
     for ob in src:
@@ -1225,31 +1235,31 @@ def dress(K, kit_name):
         elif fleet:
             if ob.name not in rooms_by_name:
                 continue
+            # Save the envelope before replacing even the thin strip markers.
+            # Paint can rename the trim materials on the replacement meshes.
+            lo, hi = bounds(ob)
+            K.open_room_boxes.append(dict(name=ob.name[3:], kind=m, lo=list(lo), hi=list(hi)))
             if m in THIN_KINDS:
                 # The room marker's chamfer collapses on thin emergency strips.
-                lo, hi = bounds(ob)
                 strip = Mesh()
                 strip.add(*box((hi + lo)/2, (hi - lo)/2, D.seg))
-                name = ob.name
-                made = D.emit(ob, strip, m)
+                D.emit(ob, strip, m)
                 bpy.data.objects.remove(ob, do_unlink=True)
-                made.name = name
                 continue
-            name = ob.name
-            marker = None
             if fac in ('hegemony', 'hullbreakers'):
                 if m != 'hcorr':
                     D.room(ob, m)
-                marker = D.open_room(ob, profile, True, m)
+                D.open_room(ob, profile, True, m)
             D.gallery(ob)
             bpy.data.objects.remove(ob, do_unlink=True)
-            if marker:
-                marker.name = name
         elif m:
             if not profile or ob.name not in profile['clear_passages']:
                 D.room(ob, m)
             if profile and m not in THIN_KINDS:
                 D.open_room(ob, profile, m in profile['open_kinds'])
+                # Destruct v2 still needs the authored volume in sheet space.
+                lo, hi = bounds(ob)
+                K.open_room_boxes.append(dict(name=ob.name[3:], kind=m, lo=list(lo), hi=list(hi)))
                 # The box was a volume marker. Keeping it would hide all
                 # the equipment and turn the breach back into a flat wall.
                 bpy.data.objects.remove(ob, do_unlink=True)
