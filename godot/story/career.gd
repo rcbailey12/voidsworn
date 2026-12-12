@@ -169,7 +169,26 @@ static func _read_profile(text: String) -> Dictionary:
 	var base := default_profile()
 	for k in base:
 		if k != "v" and d.has(k) and typeof(d[k]) != typeof(base[k]): return {}
+	for row in d.get("history", []):
+		if not valid_history_row(row):
+			return {}
 	return d
+
+
+# Older saves can omit later fields. Check every present value before the History tab converts it.
+static func valid_history_row(row: Variant) -> bool:
+	if not row is Dictionary or not row.get("fac") is String or row["fac"].is_empty():
+		return false
+	for key in ["admiral", "admiral_name", "fac", "title", "title_name", "flagship"]:
+		if row.has(key) and not row[key] is String:
+			return false
+	for key in ["t", "sector", "battles", "kills", "lost", "captures", "mins"]:
+		var n: Variant = row.get(key, 0)
+		# Keep timestamps within calendar years 1970 through 9999 and counts within signed 32 bits.
+		var limit := 253402300799 if key == "t" else 2147483647
+		if not (n is int or n is float) or not is_finite(n) or n < 0 or n != floor(n) or n > limit:
+			return false
+	return not row.has("victory") or row["victory"] is bool
 
 
 func _migrate(d: Dictionary) -> Dictionary:

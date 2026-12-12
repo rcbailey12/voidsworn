@@ -28,6 +28,10 @@ func _run() -> void:
 		printerr("FAIL: refusing to write settings outside the game check sandbox")
 		quit(1)
 		return
+	if not _check_recovery():
+		printerr("FAIL: invalid settings recovery or backup staging")
+		quit(1)
+		return
 	# Issue 1079 (Artoo on PR 1330): a settings file saved by the off-by-default build carries "nebula_wake": false;
 	# loading it must leave the wake on and drop the old key.
 	var old := FileAccess.open(Main.SETTINGS_PATH, FileAccess.WRITE)
@@ -209,6 +213,43 @@ func _run() -> void:
 	if ok: print("PASS: title settings update their labels, save each press, and apply UI scale live; an old nebula_wake false no longer keeps the wake off; the Nebula wakes toggle starts on and its Off survives a restart")
 	else: printerr("FAIL: a title setting did not update, save, or apply on press")
 	quit(0 if ok else 1)
+
+
+func _check_recovery() -> bool:
+	var path := Main.SETTINGS_PATH
+	var backup := '{"quality":"low","music_volume":0.25,"reduce_motion":true}'
+	var f := FileAccess.open(path + ".bak", FileAccess.WRITE)
+	f.store_string(backup)
+	f.close()
+	var map := preload("res://ui/campaign/campaign_ui.gd").new()
+	var ok := true
+	var invalid := ['{"music_volume":[]}', '{"music_volume":', '{"volume":-0.1}', '{"tactical_volume":1.1}',
+		'{"effects_volume":"0.5"}', '{"sound":1}', '{"ui_scale":2}', '{"battle_log_enabled":null}',
+		'{"fps_cap":61}', '{"battle_aa":"fsr3"}', '{"ai":"easy"}', '{"shake":-1}', '{"speed":0}',
+		'{"quality":"ultra"}', '{"render_scale":0.2}', '{"movement":"fast"}', '{"cine":"everything"}']
+	for text in invalid:
+		f = FileAccess.open(path, FileAccess.WRITE)
+		f.store_string(text)
+		f.close()
+		var main := TestMain.new()
+		main._load_settings()
+		ok = ok and main.settings.music_volume == 0.25 and main.settings.reduce_motion and map._load_map_quality() == "low"
+		main.free()
+	map.free()
+	ok = ok and Main._write_settings('{"volume":0.3}', path) and FileAccess.get_file_as_string(path + ".bak") == backup
+	var blocked := ProjectSettings.globalize_path(path + ".bak.tmp")
+	DirAccess.make_dir_absolute(blocked)
+	ok = ok and not Main._write_settings('{"volume":0.8}', path) and FileAccess.get_file_as_string(path + ".bak") == backup
+	DirAccess.remove_absolute(blocked)
+	for suffix in ["", ".bak"]:
+		f = FileAccess.open(path + suffix, FileAccess.WRITE)
+		f.store_string('{"music_volume":[],"reduce_motion":true,"battle_log_collapsed":false}')
+		f.close()
+	var partial := TestMain.new()
+	partial._load_settings()
+	ok = ok and partial.settings.music_volume == 0.7 and partial.settings.reduce_motion and not partial.settings.battle_log_collapsed
+	partial.free()
+	return ok
 
 
 func _comfort_matches(sc, motion: bool, flashing: bool) -> bool:

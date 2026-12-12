@@ -30,8 +30,19 @@ if not exist "%TPL%\windows_release_x86_64.exe" (
   echo FAIL: no export templates in %TPL% >> "%LOG%"
   exit /b 1
 )
-if not exist "%PROJ%\gen\v3.txt" (
+rem The old text marker can survive a partial refresh. Rebuild legacy caches without JSON completion.
+set "G2_REBUILD="
+if not exist "%PROJ%\gen\v3.txt" set "G2_REBUILD=1"
+if exist "%PROJ%\assets\ships\manifest.json" if not exist "%PROJ%\gen\manifest.json" set "G2_REBUILD=1"
+if exist "%PROJ%\gen\manifest.json" (
+  call :generation_ready
+  if errorlevel 1 set "G2_REBUILD=1"
+)
+if defined G2_REBUILD (
   call "%TMO%" 900 "%G%" --headless --path "%PROJ%" --script res://render/build_assets.gd -- --repo "%ROOT%." --hi "%ROOT%..\enginetest\assets\hi" --env "%ROOT%..\enginetest\assets\env" --max-seconds 600 >> "%LOG%" 2>&1
+  if errorlevel 1 goto failed
+  if not exist "%PROJ%\gen\v3.txt" goto failed
+  call :generation_ready
   if errorlevel 1 goto failed
 )
 echo importing >> "%LOG%"
@@ -146,3 +157,9 @@ exit /b 0
 :failed
 echo FAIL: an export, check or promotion step failed (see above); no candidate was published. >> "%LOG%"
 exit /b 1
+
+:generation_ready
+powershell -NoProfile -Command ^
+  "$ErrorActionPreference='Stop'; $m=Get-Content -Raw -LiteralPath (Join-Path $env:PROJ 'gen\manifest.json') | ConvertFrom-Json;" ^
+  "if ($m.complete -isnot [bool] -or !$m.complete -or $m.version -ne 3 -or $m.PSObject.Properties['next_ship'] -or $m.ships -isnot [pscustomobject] -or !$m.ships.PSObject.Properties.Name) { Write-Output 'Incomplete asset generation'; exit 1 }" >> "%LOG%" 2>&1
+exit /b %errorlevel%

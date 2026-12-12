@@ -109,13 +109,14 @@ func _ready() -> void:
 
 const MAP_PREFS := "user://campaign_map.json"
 func _load_map_quality() -> String:   # the map's own toggle wins; otherwise the game's Graphics setting (Low -> low)
-	for path in [MAP_PREFS, "user://settings.json"]:
-		if not FileAccess.file_exists(path): continue
-		var o = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if not (o is Dictionary): continue
-		if path == MAP_PREFS and o.get("quality") in ["high", "low"]: return o["quality"]
-		if path != MAP_PREFS and o.has("quality"): return "low" if str(o["quality"]) == "low" else "high"
-	return "high"
+	if FileAccess.file_exists(MAP_PREFS):
+		var j := JSON.new()
+		if j.parse(FileAccess.get_file_as_string(MAP_PREFS)) == OK and j.data is Dictionary and j.data.get("quality") in ["high", "low"]:
+			return j.data["quality"]
+	var saved := preload("res://main/player_settings.gd").read_saved()
+	return "low" if saved.get("quality") == "low" else "high"
+
+
 func set_map_quality(qv: String) -> void:
 	map_quality = qv
 	var f = FileAccess.open(MAP_PREFS, FileAccess.WRITE)
