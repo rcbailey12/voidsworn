@@ -12,13 +12,17 @@
       {
         "name": "armor_plate",
         "path": "voidsworn/armor_plate.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/voidsworn_S11.py",
         "kit_files": [
           "tools/blender/kits/voidsworn/parts.py"
         ],
         "stack_file": "tools/blender/kits/voidsworn/stack.py",
         "kit_builders": [
           "voidsworn.parts.plate_slab",
-          "voidsworn.parts._stud"
+          "voidsworn.parts._zrev",
+          "voidsworn.parts.hatch",
+          "voidsworn.parts.hatchbox",
+          "voidsworn.parts.lamp"
         ],
         "stack_zones": {
           "armor": "ZONES.siron + CONCEPT.wear",
@@ -27,29 +31,33 @@
           "edge": "ZONES.sworn + CONCEPT.wear",
           "socket": "ZONES.siron2 (unpowered)"
         },
-        "triangles": 524,
-        "positive_shells": 28,
-        "vertices": 318,
+        "triangles": 4838,
+        "positive_shells": 182,
+        "vertices": 2781,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 826352,
+        "bytes": 1246028,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 242
+        "raw_orm_blue_max": 239
       },
       {
         "name": "rib_frame",
         "path": "voidsworn/rib_frame.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/voidsworn_S11.py",
         "kit_files": [
           "tools/blender/kits/voidsworn/parts.py"
         ],
         "stack_file": "tools/blender/kits/voidsworn/stack.py",
         "kit_builders": [
           "voidsworn.parts.plate_slab",
-          "voidsworn.parts._stud"
+          "voidsworn.parts._zrev",
+          "voidsworn.parts.hatch",
+          "voidsworn.parts.hatchbox",
+          "voidsworn.parts.lamp"
         ],
         "stack_zones": {
           "armor": "ZONES.siron + CONCEPT.wear",
@@ -58,29 +66,34 @@
           "edge": "ZONES.sworn + CONCEPT.wear",
           "socket": "ZONES.siron2 (unpowered)"
         },
-        "triangles": 544,
-        "positive_shells": 28,
-        "vertices": 328,
+        "triangles": 4838,
+        "positive_shells": 182,
+        "vertices": 2781,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 828312,
+        "bytes": 1269176,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 242
+        "raw_orm_blue_max": 239
       },
       {
         "name": "conduit_module",
         "path": "voidsworn/conduit_module.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/voidsworn_S11.py",
         "kit_files": [
           "tools/blender/kits/voidsworn/parts.py"
         ],
         "stack_file": "tools/blender/kits/voidsworn/stack.py",
         "kit_builders": [
           "voidsworn.parts.plate_slab",
-          "voidsworn.parts._stud"
+          "voidsworn.parts._zrev",
+          "voidsworn.parts.hatch",
+          "voidsworn.parts.hatchbox",
+          "voidsworn.parts.lamp",
+          "voidsworn.parts.vent"
         ],
         "stack_zones": {
           "armor": "ZONES.siron + CONCEPT.wear",
@@ -89,30 +102,35 @@
           "edge": "ZONES.sworn + CONCEPT.wear",
           "socket": "ZONES.siron2 (unpowered)"
         },
-        "triangles": 524,
-        "positive_shells": 24,
-        "vertices": 310,
+        "triangles": 4994,
+        "positive_shells": 195,
+        "vertices": 2885,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 829556,
+        "bytes": 1190240,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 242
+        "raw_orm_blue_max": 239
       }
     ],
     "hegemony": [
       {
         "name": "armor_plate",
         "path": "hegemony/armor_plate.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/hegemony_H10.py",
         "kit_files": [
           "tools/blender/kits/hegemony/parts.py"
         ],
         "stack_file": "tools/blender/kits/hegemony/stack.py",
         "kit_builders": [
-          "hegemony.parts.panel_slab"
+          "hegemony.parts.panel_slab",
+          "hegemony.parts.exchanger",
+          "hegemony.parts.hatchbox",
+          "hegemony.parts.hatch",
+          "hegemony.parts.pipe"
         ],
         "stack_zones": {
           "armor": "ZONES.hgrey + CONCEPT.hull + CAP",
@@ -121,14 +139,14 @@
           "edge": "ZONES.hmetal + CAP",
           "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
-        "triangles": 572,
-        "positive_shells": 25,
-        "vertices": 336,
+        "triangles": 3620,
+        "positive_shells": 137,
+        "vertices": 2076,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 780352,
+        "bytes": 820016,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -137,12 +155,17 @@
       {
         "name": "rib_frame",
         "path": "hegemony/rib_frame.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/hegemony_H10.py",
         "kit_files": [
           "tools/blender/kits/hegemony/parts.py"
         ],
         "stack_file": "tools/blender/kits/hegemony/stack.py",
         "kit_builders": [
-          "hegemony.parts.panel_slab"
+          "hegemony.parts.panel_slab",
+          "hegemony.parts.exchanger",
+          "hegemony.parts.hatchbox",
+          "hegemony.parts.hatch",
+          "hegemony.parts.pipe"
         ],
         "stack_zones": {
           "armor": "ZONES.hgrey + CONCEPT.hull + CAP",
@@ -151,14 +174,14 @@
           "edge": "ZONES.hmetal + CAP",
           "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
-        "triangles": 592,
-        "positive_shells": 25,
-        "vertices": 346,
+        "triangles": 3620,
+        "positive_shells": 137,
+        "vertices": 2076,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 781912,
+        "bytes": 852128,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -167,12 +190,17 @@
       {
         "name": "conduit_module",
         "path": "hegemony/conduit_module.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/hegemony_H10.py",
         "kit_files": [
           "tools/blender/kits/hegemony/parts.py"
         ],
         "stack_file": "tools/blender/kits/hegemony/stack.py",
         "kit_builders": [
-          "hegemony.parts.panel_slab"
+          "hegemony.parts.panel_slab",
+          "hegemony.parts.exchanger",
+          "hegemony.parts.hatchbox",
+          "hegemony.parts.hatch",
+          "hegemony.parts.pipe"
         ],
         "stack_zones": {
           "armor": "ZONES.hgrey + CONCEPT.hull + CAP",
@@ -181,14 +209,14 @@
           "edge": "ZONES.hmetal + CAP",
           "socket": "ZONES.hgrey2 + CONCEPT.hull_shade (unpowered)"
         },
-        "triangles": 572,
-        "positive_shells": 21,
-        "vertices": 328,
+        "triangles": 3620,
+        "positive_shells": 137,
+        "vertices": 2076,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 776360,
+        "bytes": 792528,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -199,6 +227,7 @@
       {
         "name": "armor_plate",
         "path": "corsair/armor_plate.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/corsair_A20.py",
         "kit_files": [
           "tools/blender/kits/hullbreakers/parts.py",
           "tools/blender/kits/hullbreakers/plating.py"
@@ -206,7 +235,10 @@
         "stack_file": "tools/blender/kits/hullbreakers/stack.py",
         "kit_builders": [
           "hullbreakers.parts.plate_slab",
-          "hullbreakers.plating._slab"
+          "hullbreakers.plating._slab",
+          "hullbreakers.parts.hatchbox",
+          "hullbreakers.parts.vent",
+          "hullbreakers.parts.pipe"
         ],
         "stack_zones": {
           "armor": "ZONES.soot + ZONES.blood + CONCEPT.steel + CONCEPT.bare",
@@ -215,14 +247,14 @@
           "edge": "CONCEPT.steel + CONCEPT.bare",
           "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare (unpowered)"
         },
-        "triangles": 516,
-        "positive_shells": 31,
-        "vertices": 320,
+        "triangles": 4396,
+        "positive_shells": 186,
+        "vertices": 2570,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 812448,
+        "bytes": 1291064,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -231,6 +263,7 @@
       {
         "name": "rib_frame",
         "path": "corsair/rib_frame.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/corsair_A20.py",
         "kit_files": [
           "tools/blender/kits/hullbreakers/parts.py",
           "tools/blender/kits/hullbreakers/plating.py"
@@ -238,7 +271,10 @@
         "stack_file": "tools/blender/kits/hullbreakers/stack.py",
         "kit_builders": [
           "hullbreakers.parts.plate_slab",
-          "hullbreakers.plating._slab"
+          "hullbreakers.plating._slab",
+          "hullbreakers.parts.hatchbox",
+          "hullbreakers.parts.vent",
+          "hullbreakers.parts.pipe"
         ],
         "stack_zones": {
           "armor": "ZONES.soot + ZONES.blood + CONCEPT.steel + CONCEPT.bare",
@@ -247,14 +283,14 @@
           "edge": "CONCEPT.steel + CONCEPT.bare",
           "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare (unpowered)"
         },
-        "triangles": 536,
-        "positive_shells": 31,
-        "vertices": 330,
+        "triangles": 4396,
+        "positive_shells": 186,
+        "vertices": 2570,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 814564,
+        "bytes": 1318580,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -263,6 +299,7 @@
       {
         "name": "conduit_module",
         "path": "corsair/conduit_module.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/corsair_A20.py",
         "kit_files": [
           "tools/blender/kits/hullbreakers/parts.py",
           "tools/blender/kits/hullbreakers/plating.py"
@@ -270,7 +307,10 @@
         "stack_file": "tools/blender/kits/hullbreakers/stack.py",
         "kit_builders": [
           "hullbreakers.parts.plate_slab",
-          "hullbreakers.plating._slab"
+          "hullbreakers.plating._slab",
+          "hullbreakers.parts.hatchbox",
+          "hullbreakers.parts.vent",
+          "hullbreakers.parts.pipe"
         ],
         "stack_zones": {
           "armor": "ZONES.soot + ZONES.blood + CONCEPT.steel + CONCEPT.bare",
@@ -279,14 +319,14 @@
           "edge": "CONCEPT.steel + CONCEPT.bare",
           "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare (unpowered)"
         },
-        "triangles": 516,
-        "positive_shells": 27,
-        "vertices": 312,
+        "triangles": 4396,
+        "positive_shells": 186,
+        "vertices": 2570,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 818616,
+        "bytes": 1269380,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -297,6 +337,7 @@
       {
         "name": "armor_plate",
         "path": "ithar/armor_plate.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/ithar_GW4.py",
         "kit_files": [
           "tools/blender/kits/ithar/parts.py"
         ],
@@ -311,14 +352,14 @@
           "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
           "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
-        "triangles": 486,
-        "positive_shells": 20,
-        "vertices": 283,
+        "triangles": 4066,
+        "positive_shells": 151,
+        "vertices": 2335,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 581128,
+        "bytes": 1129176,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,
@@ -327,6 +368,7 @@
       {
         "name": "rib_frame",
         "path": "ithar/rib_frame.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/ithar_GW4.py",
         "kit_files": [
           "tools/blender/kits/ithar/parts.py"
         ],
@@ -341,14 +383,14 @@
           "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
           "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
-        "triangles": 506,
-        "positive_shells": 20,
-        "vertices": 293,
+        "triangles": 3330,
+        "positive_shells": 121,
+        "vertices": 1907,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 583156,
+        "bytes": 1037752,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,
@@ -357,6 +399,7 @@
       {
         "name": "conduit_module",
         "path": "ithar/conduit_module.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/ithar_GW4.py",
         "kit_files": [
           "tools/blender/kits/ithar/parts.py"
         ],
@@ -371,14 +414,14 @@
           "edge": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3]",
           "socket": "LOOK.pearl.tones[0] + LOOK.pearl.iris[3] (unpowered)"
         },
-        "triangles": 486,
-        "positive_shells": 16,
-        "vertices": 275,
+        "triangles": 4802,
+        "positive_shells": 181,
+        "vertices": 2763,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 587372,
+        "bytes": 1223636,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,
@@ -389,11 +432,13 @@
       {
         "name": "armor_plate",
         "path": "deathless/armor_plate.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/deathless_E15.py",
         "kit_files": [
           "tools/blender/kits/eclipse/parts.py"
         ],
         "stack_file": "tools/blender/kits/eclipse/stack.py",
         "kit_builders": [
+          "eclipse.parts._ringloft",
           "eclipse.parts.plate_slab"
         ],
         "stack_zones": {
@@ -403,14 +448,14 @@
           "edge": "CONCEPT.bare + CONCEPT.lilac",
           "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
-        "triangles": 516,
-        "positive_shells": 25,
-        "vertices": 308,
+        "triangles": 2884,
+        "positive_shells": 83,
+        "vertices": 1608,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 579616,
+        "bytes": 940736,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -419,12 +464,15 @@
       {
         "name": "rib_frame",
         "path": "deathless/rib_frame.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/deathless_E15.py",
         "kit_files": [
           "tools/blender/kits/eclipse/parts.py"
         ],
         "stack_file": "tools/blender/kits/eclipse/stack.py",
         "kit_builders": [
-          "eclipse.parts.plate_slab"
+          "eclipse.parts._ringloft",
+          "eclipse.parts.plate_slab",
+          "eclipse.parts.hatchbox"
         ],
         "stack_zones": {
           "armor": "ZONES.shade2 + CONCEPT.violet + CONCEPT.lilac",
@@ -433,14 +481,14 @@
           "edge": "CONCEPT.bare + CONCEPT.lilac",
           "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
-        "triangles": 536,
-        "positive_shells": 25,
-        "vertices": 318,
+        "triangles": 3068,
+        "positive_shells": 93,
+        "vertices": 1720,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 581640,
+        "bytes": 972316,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -449,12 +497,15 @@
       {
         "name": "conduit_module",
         "path": "deathless/conduit_module.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/deathless_E15.py",
         "kit_files": [
           "tools/blender/kits/eclipse/parts.py"
         ],
         "stack_file": "tools/blender/kits/eclipse/stack.py",
         "kit_builders": [
-          "eclipse.parts.plate_slab"
+          "eclipse.parts._ringloft",
+          "eclipse.parts.plate_slab",
+          "eclipse.parts.hatchbox"
         ],
         "stack_zones": {
           "armor": "ZONES.shade2 + CONCEPT.violet + CONCEPT.lilac",
@@ -463,14 +514,14 @@
           "edge": "CONCEPT.bare + CONCEPT.lilac",
           "socket": "ZONES.shade + ZONES.violet (unpowered)"
         },
-        "triangles": 516,
-        "positive_shells": 21,
-        "vertices": 300,
+        "triangles": 3068,
+        "positive_shells": 93,
+        "vertices": 1720,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 586496,
+        "bytes": 996732,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -481,12 +532,15 @@
       {
         "name": "armor_plate",
         "path": "chorus/armor_plate.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/chorus_C14.py",
         "kit_files": [
           "tools/blender/kits/chorus/parts.py"
         ],
         "stack_file": "tools/blender/kits/chorus/stack.py",
         "kit_builders": [
-          "chorus.parts.tube"
+          "chorus.parts.tube",
+          "chorus.parts.chitin",
+          "chorus.parts.bone_crest"
         ],
         "stack_zones": {
           "armor": "ZONES.carapace + ZONES.chitin",
@@ -495,14 +549,14 @@
           "edge": "ZONES.scar + ZONES.bone",
           "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
-        "triangles": 576,
-        "positive_shells": 20,
-        "vertices": 328,
+        "triangles": 5216,
+        "positive_shells": 52,
+        "vertices": 2688,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 918692,
+        "bytes": 1382572,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,
@@ -511,12 +565,15 @@
       {
         "name": "rib_frame",
         "path": "chorus/rib_frame.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/chorus_C14.py",
         "kit_files": [
           "tools/blender/kits/chorus/parts.py"
         ],
         "stack_file": "tools/blender/kits/chorus/stack.py",
         "kit_builders": [
-          "chorus.parts.tube"
+          "chorus.parts.tube",
+          "chorus.parts.chitin",
+          "chorus.parts.spine_blade"
         ],
         "stack_zones": {
           "armor": "ZONES.carapace + ZONES.chitin",
@@ -525,14 +582,14 @@
           "edge": "ZONES.scar + ZONES.bone",
           "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
-        "triangles": 596,
-        "positive_shells": 20,
-        "vertices": 338,
+        "triangles": 5306,
+        "positive_shells": 58,
+        "vertices": 2745,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 920892,
+        "bytes": 1394860,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,
@@ -541,12 +598,15 @@
       {
         "name": "conduit_module",
         "path": "chorus/conduit_module.glb",
+        "ship_sheet": "tools/blender/build_sheets/ships/chorus_C14.py",
         "kit_files": [
           "tools/blender/kits/chorus/parts.py"
         ],
         "stack_file": "tools/blender/kits/chorus/stack.py",
         "kit_builders": [
-          "chorus.parts.tube"
+          "chorus.parts.tube",
+          "chorus.parts.chitin",
+          "chorus.parts.spine_blade"
         ],
         "stack_zones": {
           "armor": "ZONES.carapace + ZONES.chitin",
@@ -555,14 +615,14 @@
           "edge": "ZONES.scar + ZONES.bone",
           "socket": "ZONES.hide + ZONES.flesh (unpowered)"
         },
-        "triangles": 576,
-        "positive_shells": 16,
-        "vertices": 320,
+        "triangles": 5306,
+        "positive_shells": 58,
+        "vertices": 2745,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 925016,
+        "bytes": 1394712,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 0.0,

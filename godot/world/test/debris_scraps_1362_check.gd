@@ -2,7 +2,7 @@ extends SceneTree
 # Issue 1362: verifies kit-sourced faction debris-hex wreck scraps across all 6 factions:
 #   - All 18 faction scrap GLBs (6 factions x 3 silhouettes) exist with lossless .glb.import sidecars
 #     (gltf/texture_map_mode=1, gltf/embedded_image_handling=3), real tools/blender/kits/ provenance in
-#     faction_scraps.json, watertight <= 600 tri geometry, and GLB v2 + lossless PNG binary audit.
+#     faction_scraps.json, watertight 1200 to 6000 tri geometry, and GLB v2 + lossless PNG binary audit.
 #   - Independent metallicFactor == 0.0 AND raw ORM blue channel == 0 (no masking product) on every
 #     Chorus and Glasswright material slot (binary PNG AND loaded Godot textures), zero matte-black soot,
 #     and strict per-texel violet-only check on every Eclipse albedo (R372). No emission in exports, loaded surfaces or scatter shaders.
@@ -21,6 +21,9 @@ const BOARD := preload("res://render/board.gd")
 const BL := preload("res://world/board_look.gd")
 
 const PNG_MAGIC := [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+const MIN_TRIS := 1200
+const MAX_TRIS := 6000
+const MAX_BYTES := 2_000_000
 const HS := 10.0
 const HW := 17.320508
 
@@ -267,6 +270,8 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 
 func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() >= MAX_BYTES:
+		return {"ok": false, "why": "scrap must be under 2 MB"}
 	if bytes.size() < 28:
 		return {"ok": false, "why": "file too small"}
 	var magic := bytes.slice(0, 4).get_string_from_ascii()
@@ -331,7 +336,7 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 			return {"ok": false, "why": "%s invalid ORM image" % mname}
 		max_raw_blue = maxi(max_raw_blue, raw_b)
 		var metal_edge := fac not in ["chorus", "ithar"] and mname.ends_with("_edge")
-		if metal_edge:
+		if metal_edge or fac == "deathless":
 			var orm: Image = img_decoded[orm_src]
 			var factor := float(pbr.get("roughnessFactor", 1.0))
 			for y in orm.get_height():
@@ -362,6 +367,8 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 				var src := int((textures[int(ref["index"])] as Dictionary).get("source", -1))
 				if src < 0 or src >= images.size():
 					return {"ok": false, "why": "dangling texture source index"}
+				if mname.ends_with("_armor") and (img_decoded[src].get_width() < 512 or img_decoded[src].get_height() < 512):
+					return {"ok": false, "why": "%s exterior map below 512 square" % mname}
 				lossless_slots += 1
 	return {
 		"ok": true, "pngs": img_decoded.size(), "materials": materials.size(),
@@ -499,11 +506,13 @@ func _check_assets_and_materials() -> void:
 			var sfile := str(row.get("stack_file", ""))
 			var kit_ok := not kfiles.is_empty() and kfiles.all(func(kf): return str(kf).begins_with("tools/blender/kits/"))
 			kit_ok = kit_ok and sfile.begins_with("tools/blender/kits/") and sfile.ends_with("/stack.py")
+			kit_ok = kit_ok and str(row.get("ship_sheet", "")).begins_with("tools/blender/build_sheets/ships/")
 			kit_ok = kit_ok and not kbuilders.is_empty() and (szones is Dictionary) and not (szones as Dictionary).is_empty()
 			_check(kit_ok, "%s provenance cites real kit files, builders, and stack zones (%s)" % [rname, ",".join(kbuilders)])
 			_check(bool(row.get("watertight", false)) and int(row.get("open_edges", -1)) == 0 and int(row.get("non_manifold_edges", -1)) == 0,
 				"%s manifest records watertight 2-manifold geometry (open=%d, non_manifold=%d)" % [rname, int(row.get("open_edges", -1)), int(row.get("non_manifold_edges", -1))])
-			_check(int(row.get("triangles", 9999)) <= 600, "%s manifest triangle count <= 600 (%d)" % [rname, int(row.get("triangles", -1))])
+			var count := int(row.get("triangles", -1))
+			_check(count >= MIN_TRIS and count <= MAX_TRIS, "%s manifest triangle count in range (%d)" % [rname, count])
 			if fac == "chorus" or fac == "ithar":
 				_check(float(row.get("max_metallic_factor", 1.0)) <= 0.0001 and int(row.get("raw_orm_blue_max", 255)) == 0,
 					"%s manifest records metallicFactor=0.0 AND raw_orm_blue_max=0" % rname)
@@ -525,8 +534,8 @@ func _check_assets_and_materials() -> void:
 			_check(mesh != null and not (mesh is PrimitiveMesh), "%s is an authored non-primitive Mesh" % label)
 			var tris := mesh.get_faces().size() / 3
 			var rad := LIVING._piece_radius(mesh)
-			_check(tris >= 80 and tris <= 600, "%s has lean kit-sourced triangle count <= 600 (%d)" % [label, tris])
-			_check(rad >= 0.78 and rad <= 1.01, "%s fits unit-sphere AS18 radius cap (%.3f)" % [label, rad])
+			_check(tris >= MIN_TRIS and tris <= MAX_TRIS, "%s has detailed hull geometry within budget (%d)" % [label, tris])
+			_check(rad >= 0.78 and rad <= 1.0, "%s fits unit-sphere AS18 radius cap (%.3f)" % [label, rad])
 			_check(mesh.get_surface_count() >= 2, "%s has multi-surface authored PBR geometry (%d surfaces)" % [label, mesh.get_surface_count()])
 			var topo := _audit_mesh_welded_topology(mesh)
 			shell_count += int(topo.get("shells", 0))

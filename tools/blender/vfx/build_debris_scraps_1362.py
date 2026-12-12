@@ -10,9 +10,9 @@ and invoking the real faction ship part kits and paint stacks in tools/blender/k
   - deathless  (Eclipse):              eclipse/parts.py + eclipse/stack.py (strictly violet-only R372)
   - chorus     (The Chorus):           chorus/parts.py + chorus/stack.py (metal=0.0, raw ORM blue=0, zero soot)
 
-Every map (albedo, ORM, normal) is baked on CPU as a 192x192 lossless PNG
+Exterior maps are baked at 512 square with smaller fittings, all lossless PNGs
 and embedded directly in each GLB, verified by a strict binary GLB v2 + PNG magic-byte +
-watertightness + triangle budget (<= 600 tris) + raw ORM blue + per-texel Eclipse audit.
+watertightness + triangle budget (1200 to 6000 tris) + raw ORM blue + per-texel Eclipse audit.
 Strictly CPU-only (compute_device_type='NONE', scene.cycles.device='CPU', never GPU).
 
 Usage:
@@ -23,6 +23,7 @@ Usage:
 import argparse
 import collections
 import importlib
+from functools import lru_cache
 import json
 import math
 import os
@@ -47,10 +48,18 @@ for _p in (str(KITS), str(KITS / 'shared'), str(R209)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-TEX_RES = 192
+TEX_RES = 512
 TILE_WORLD = 0.78
 TARGET_RADIUS = 0.98
-MAX_TRIS = 600
+MIN_TRIS = 1200
+MAX_TRIS = 6000
+MAX_BYTES = 2_000_000
+SHEETS = KITS.parent / 'build_sheets' / 'ships'
+sys.path.insert(0, str(SHEETS))
+from geom import rod
+
+SHIP = dict(voidsworn='voidsworn_S11', hegemony='hegemony_H10', corsair='corsair_A20',
+            ithar='ithar_GW4', chorus='chorus_C14', deathless='deathless_E15')
 
 FACTIONS = ('voidsworn', 'hegemony', 'corsair', 'ithar', 'deathless', 'chorus')
 PIECES = ('armor_plate', 'rib_frame', 'conduit_module')
@@ -518,7 +527,7 @@ def _save_png(arr_rgba, path: Path, is_srgb: bool):
     sc.render.image_settings.file_format = 'PNG'
     sc.render.image_settings.color_mode = 'RGB'
     sc.render.image_settings.color_depth = '8'
-    sc.render.image_settings.compression = 15
+    sc.render.image_settings.compression = 90
     im.save()
     bpy.data.images.remove(im)
 
@@ -531,11 +540,11 @@ def _load_packed_png(path: Path, name: str, is_srgb: bool):
     return im
 
 
-def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
-    n = TEX_RES
+def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str, trims):
+    slot = zname.rsplit('_', 1)[-1]
+    n = TEX_RES if slot == 'armor' else 160
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32) / float(n)
     style = cfg['style']
-    slot = zname.rsplit('_', 1)[-1]
     lo = cfg['lo']
     hi = cfg['hi']
     accent = cfg.get('accent', hi)
@@ -597,7 +606,7 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
         metal = np.zeros_like(rough)
 
     elif style == 'crystal_facet':
-        d1, ed, chash, ctx, cty = _periodic_voronoi(n, 28, seed=seed + 19)
+        d1, ed, chash, ctx, cty = _periodic_voronoi(n, 5 if slot == 'trim' else 28, seed=seed + 19)
         cleave = np.clip(1.0 - ed / 0.018, 0.0, 1.0)
         facet_h = (ctx * np.sin(xx * math.tau) + cty * np.cos(yy * math.tau)) * 0.0026 + chash * 0.0024
         h = facet_h - cleave * 0.0028 + fine * 0.0005
@@ -634,7 +643,7 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
         grain = _periodic_fbm(xx, yy, seed=seed + 31, freqs=(4, 10, 24), aniso=(0.35, 1.6))
         ridges = np.sin((yy * 11.0 + macro * 0.50) * math.tau).astype(np.float32) * 0.5 + 0.5
         d1, ed, _, _, _ = _periodic_voronoi(n, 32, seed=seed + 37)
-        pores = np.clip(1.0 - d1 / 0.036, 0.0, 1.0) ** 2.0
+        pores = np.clip(1.0 - d1 / .134, 0.0, 1.0) ** 1.45
         cracks = np.clip(1.0 - ed / 0.014, 0.0, 1.0)
         if style == 'dry_hide':
             h = grain * 0.0024 + fine * 0.0012 - cracks * 0.0022 - pores * 0.0018
@@ -654,12 +663,15 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
     if faction in ('chorus', 'ithar'):
         metal = np.zeros_like(rough)
         if faction == 'ithar':
-            # Retain mosaic shards in the dark brass-coloured leading.
+            # Cool the panes and keep gold below the hot-pixel threshold.
             if slot == 'trim':
-                rgb = _mix_rgb(rgb * 0.58, (0.105, 0.078, 0.044), 0.52)
+                rgb = np.maximum(rgb * .56, 0.009)
+                amber = rgb[..., 0] > rgb[..., 2]
+                rgb[..., 1] = np.where(amber, np.maximum(rgb[..., 1], rgb[..., 0] * .59), rgb[..., 1])
             rough = np.maximum(rough, 0.38 + 0.14 * fine)
         else:
-            rgb = _mix_rgb(rgb, (0.63, 0.55, 0.42), 0.28 if slot in ('edge', 'trim') else 0.10)
+            rgb = _mix_rgb(rgb, (0.63, 0.55, 0.42), 0.19 if slot in ('edge', 'trim') else 0.025)
+            rgb *= (1.0 - .62 * pores + .39 * grain)[..., None]
     elif slot == 'edge':
         # Broad, dull scuffs across oxidized cuts. Keep Eclipse's violet tint.
         scuff = np.clip(0.54 + macro * 1.35 + fine * 0.42, 0.0, 1.0)
@@ -671,7 +683,7 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
         metal = np.minimum(metal, 0.20 + scuff * 0.44)
         rough = np.maximum(rough, 0.88 - scuff * 0.24)
     elif faction == 'deathless':
-        rgb *= 0.81 if slot == 'trim' else 0.34
+        rgb *= 1.14 if slot == 'trim' else 0.39
         rough = np.maximum(rough, 0.54 + 0.12 * macro)
     else:
         ash = np.clip(0.22 - macro * 0.66 + fine * 0.15, 0.0, 0.82)
@@ -684,28 +696,22 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
         oxide = np.clip(.46 + macro * .85 + fine * .31, 0, 1)
         rgb = _mix_rgb(rgb, (.177, .112, .079), oxide)
         rgb[..., 1] = np.maximum(rgb[..., 1], rgb[..., 0] * .52)
-    # Grain, chips and raised fastener rims at the hull kit's secondary scale.
-    # Keep the material breakup off the fracture, which carries a dull oxide.
-    grit = np.random.default_rng(61362 + seed).standard_normal(xx.shape).astype(np.float32)
-    if style in ('forged_iron', 'machined_panel') and slot != 'edge':
-        pitch = 8 if faction == 'corsair' else 12
-        dx = np.abs(((xx * pitch) % 1) - .5) / pitch
-        dy = np.abs(((yy * 4 + .13) % 1) - .5) / 4
-        distance = np.hypot(dx, dy)
-        ring = np.clip(1 - abs(distance - .013) * 200, 0, 1)
-        stud = np.clip(1 - distance * 90, 0, 1)
-        chip = np.clip((grit + fine * 2.6 - 1.56) * .72, 0, 1)
-        h += .0023 * stud - .0016 * ring - .0007 * chip
-        rgb *= (1 - .52 * ring + .065 * grit)[..., None]
-        rgb = _mix_rgb(rgb, (.31, .32, .34), .55 * stud + chip * .28)
-        rough = np.clip(rough + grit * .036 - .12 * chip, .36, .95)
-    elif style in ('dry_bone', 'dry_hide', 'carapace'):
-        rgb *= (1 + .12 * grit + .34 * grain)[..., None]
-        h += .00039 * grit
+    # The same wear masks as the ship sheets, with no powered markings.
+    if slot == 'armor' and 'scuffs' in trims:
+        scuffs = trims['scuffs'][..., 3]
+        wear = scuffs[(yy * scuffs.shape[0]).astype(int), (xx * scuffs.shape[1]).astype(int)]
+        rgb = _mix_rgb(rgb, accent, wear * .52)
+        h -= .00065 * wear
+        rough = np.clip(rough + .15 * wear, .38, .92)
     if slot == 'socket':
-        rgb *= 0.66 if faction in ('chorus', 'ithar') else 0.32
-        rough = np.maximum(rough, 0.76)
-
+        rgb *= .039 if faction == 'ithar' else .32
+        rough = np.maximum(rough, .76)
+    if faction == 'corsair':
+        rgb[..., 1] = np.maximum(rgb[..., 1], rgb[..., 0] * .54)
+    if faction == 'deathless':
+        rough = np.maximum(rough, .62)
+        # Keep even the deepest sockets distinct in 8-bit sRGB.
+        rgb[..., 1] = np.minimum(rgb[..., 1], rgb[..., 0] * .69)
 
     alb = np.ones((n, n, 4), dtype=np.float32)
     alb[..., :3] = np.clip(rgb, 0.0, 1.0)
@@ -715,7 +721,10 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
     orm[..., 1] = rough
     orm[..., 2] = metal
 
-    nrm = _height_to_normal(h, strength=1.20)
+    nrm = _height_to_normal(h, strength=.86)
+    # Quantise smooth gradients before lossless compression. Preserve fine relief.
+    orm = np.round(orm * 64) / 64
+    nrm = np.round(nrm * 128) / 128
 
     p_alb = tmp_dir / f'{zname}_albedo.png'
     p_orm = tmp_dir / f'{zname}_orm.png'
@@ -736,12 +745,13 @@ def _build_materials_for_faction(faction: str, stack_mod, tmp_dir: Path):
         gltf_grp.interface.new_socket(name='Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
 
     zones = _derive_faction_zones(faction, stack_mod)
+    trims = stack_mod.trim_sheet()
     mats = {}
     stack_refs = {}
     for slot_i, (slot, cfg) in enumerate(zones.items()):
         zname = f'scrap_{faction}_{slot}'
         stack_refs[slot] = cfg['stack_ref']
-        paths = _synth_zone(zname, cfg, seed=FACTIONS.index(faction) * 41 + slot_i * 7, tmp_dir=fdir, faction=faction)
+        paths = _synth_zone(zname, cfg, seed=FACTIONS.index(faction) * 41 + slot_i * 7, tmp_dir=fdir, faction=faction, trims=trims)
 
         m = bpy.data.materials.new(zname)
         m.use_nodes = True
@@ -920,7 +930,14 @@ def _separate_subparts(subparts: list, min_gap: float = 6e-4):
 class Plating:
     """Form the skin, its fittings and the exposed frame in one hull coordinate system."""
 
-    def __init__(self, faction, piece):
+    def __init__(self, faction, piece, kit):
+        self.kit = kit
+        self.sheet = importlib.import_module(SHIP[faction])
+        self.index = PIECES.index(piece)
+        if faction == 'deathless':
+            self.blade = self.sheet.bow_skin(1, 1)
+        if faction == 'chorus':
+            self.stations = np.asarray(self.sheet.HULL[::-1]).T
         self.faction = faction
         self.piece = piece
         self.slots = ['armor', 'frame', 'trim', 'edge', 'socket']
@@ -928,36 +945,103 @@ class Plating:
         self.subparts = []
 
     def point(self, x, y, z):
-        # x runs along the hull. y is distance around the shell in the flat pattern.
-        # Bend every layer together so fasteners stay buried even at the broken rim.
-        f = self.faction
-        if f == 'ithar':
-            x += .20 * math.sin(6 * y) + .19 * y
-            z += .085 * math.cos(6 * y) + .15 * x * y
-        elif f == 'deathless':
-            x += .89 * abs(y) - .22
-            z -= .27 * abs(y)
-        elif f == 'chorus':
-            x += .28 * math.cos(5 * y) - .08
-            z += .125 * math.cos(4 * y) + .09 * x
-        elif f == 'voidsworn':
-            z -= .22 * abs(y)
-        elif f == 'corsair':
-            x += .19 * y
-            z += .065 * math.sin(5 * y) + .10 * x * y
-        if self.piece == 'conduit_module':
-            # Only a sector of the annulus remains, with its inner lining intact.
-            sweep = {'voidsworn': 4.2, 'hegemony': 3.0, 'corsair': 4.55,
-                     'chorus': 3.3, 'ithar': 3.62, 'deathless': 2.78}
-            a = y * sweep[f] + .34
-            r = .46 + z + .11 * x
-            return (x * .86, r * math.sin(a), r * math.cos(a))
-        if self.piece == 'rib_frame':
-            # A swept vane twisted away from its deep, split root.
-            return (x * (.82 - .52 * y) + .82 * y, y * 1.32,
-                    z * (1.06 - .58 * y) + .56 * max(0, y) + .42 * x * y)
-        return (x * 1.13 + .23 * y, y * (1.0 - .27 * x),
-                z - .76 * y * y + .23 * x * y)
+        '''Cut a patch from a ship's exterior. z is depth above that surface.
+
+        Work in a local tangent frame so seams and hardware use the same stations
+        on both sides of the fracture. The three footprints take different bites
+        out of the deck, the swept shoulder and the return around the machinery.
+        '''
+        m, i = self.sheet, self.index
+        if i == 1:
+            x = x * (.82 - .46 * y) + .66 * y
+            y *= 1.18
+        elif i == 2:
+            x = x * .76 - .20 * y
+        else:
+            x *= 1.28
+            y *= 1 - .21 * x
+
+        if self.faction in ('voidsworn', 'hegemony'):
+            # S11 and H10 have different terrace widths and bevel counts.
+            # Project the actual half ring into the 45 degree shoulder frame.
+            if self.faction == 'voidsworn':
+                station, size, knee = (.38, 1.98, -2.7)[i], (.64, .51, .60)[i], 3
+            else:
+                station, size, knee = (2.2, 7., 5.95)[i], (1.57, 1.34, 1.64)[i], 5
+            # Stop at the lower edge of the broadside. Below it the belly
+            # doubles back on this axis and is no longer a height field.
+            ring = m.half_ring(station + x * size)[:knee+2]
+            a, h = m.half_ring(station)[knee]
+            u = [(w - a - v + h) / math.sqrt(2) for w, v in ring]
+            v = [(w - a + t - h) / math.sqrt(2) for w, t in ring]
+            d = y * size - (.24, .12, .05)[i] * size
+            return x, y, z + float(np.interp(d, u, v)) / size
+
+        if self.faction == 'corsair':
+            size = (1.24, 1.32, 1.55)[i]
+            station = (4.29, 3.84, 4.62)[i] + x * size
+            height = (.13, .03, -.04)[i] - y * size
+            width = m.cheek_width(station, height, 1)
+            return x, y, z + (width - m.HB) / size
+
+        if self.faction == 'ithar':
+            size = (.63, .54, .82)[i]
+            station = x * size + (.04, -.10, -.05)[i]
+            angle = (.29, -.33, .06)[i] - y * size / m.F.HH
+            p = self.kit.outward(m.core, station, angle, z * size)
+            return p.x / size, -p.z / size, (p.y - m.F.HW) / size
+
+        if self.faction == 'chorus':
+            # C14's dense body stations, from the dorsal scutes down the flank.
+            size = (3.65, 3.15, 4.35)[i]
+            station = (1.35, -1.16, .25)[i] + size * x
+            w, _, belly, back = [np.interp(station, self.stations[0], col)
+                                 for col in self.stations[1:5]]
+            angle = (.18, -.42, .92)[i] + size * y / 3.75
+            return (x, (w / size + z) * math.sin(angle),
+                    (back + belly) / (2 * size) + ((back - belly) / (2 * size) + z) * math.cos(angle))
+
+        if i == 2:
+            # A broken sector of the E15's canted guard hoop.
+            a, b, c = m.guard(1.37 - y * 1.56, -x, -z * 1.65)
+            return (a / 1.65, b / 1.65, c / 1.65)
+        station = (3.61, 2.10)[i] - x * 1.94
+        data = m.blend(m.BOW, station)
+        a, b, c = self.blade(station, data, math.acos(max(-.99, min(.99, y * 1.46))), 0)
+        return a / 1.55, b / 1.55, c / 1.55 + z
+
+    def module(self, part, centre, scale, paints, *, omit=(), turn=False, builder=None):
+        '''Retain named components of a real ship module, darkening live inserts.'''
+        # Machinery stays rigid across deck knuckles. Project the mounting
+        # footprint onto a local tangent plane instead of bending its lid.
+        rigid = self.faction in ('voidsworn', 'hegemony') and part.kind != 'pipe'
+        if rigid:
+            a, b, h = centre
+            def seat(x, y):
+                return self.point(x, y, h)[2]
+            base = seat(a, b)
+            dx = (seat(a+.09, b) - seat(a-.09, b)) / .18
+            dy = (seat(a, b+.09) - seat(a, b-.09)) / .18
+        for c in part.comps:
+            if c['name'] in omit:
+                continue
+            vs = []
+            for x, y, z in c['verts']:
+                if turn:
+                    x, z = -z, x
+                p = Vector(centre) + Vector((x, y, z)) * scale
+                if rigid:
+                    p.z += base + dx * (p.x-a) + dy * (p.y-b) - seat(p.x, p.y)
+                vs.append(p)
+            self.add((vs, c['faces']), paints.get(c['mat'], 'socket'),
+                     f'{KIT_DIR_NAME[self.faction]}.parts.{builder or part.kind}')
+
+    def beam(self, a, b, r, paint='frame', sides=7, end=None):
+        self.add(rod(a, b, r, sides, r1=end), paint)
+
+    def run(self, points, r, paint, sides=8):
+        for a, b in zip(points, points[1:]):
+            self.beam(a, b, r, paint, sides)
 
     def add(self, vf, slot, builder=None):
         if builder and builder not in self.builders_used:
@@ -1003,8 +1087,8 @@ class Plating:
         faction = self.faction
         # Budget at source. Never decimate away the bevel or discard a fitting.
         total = sum(len(sub.faces) for sub in self.subparts)
-        if total > MAX_TRIS:
-            raise ValueError(f'{name}: {total} triangles exceed {MAX_TRIS}')
+        if not MIN_TRIS <= total <= MAX_TRIS:
+            raise ValueError(f'{name}: {total} triangles outside {MIN_TRIS}..{MAX_TRIS}')
         _separate_subparts(self.subparts)
         points = np.array([tuple(v.co) for sub in self.subparts for v in sub.verts])
         centre = Vector((points.min(axis=0) + points.max(axis=0)) * .5)
@@ -1157,141 +1241,290 @@ def _break_line(faction, piece):
     return cuts[offset:] + cuts[:offset]
 
 
-def _framework(b, cuts):
-    """Split double skin. The shadowed gap is open between the bent webs."""
-    vane = b.piece == 'rib_frame'
-    cowl = b.piece == 'conduit_module'
-    depth = .19 if vane else (.12 if cowl else .155)
-    # The inner and outer fracture lines run past each other.
-    b.course([(-.52 + .13 * i, cuts[i] + .05, .49 - .10 * abs(i - 4) / 4)
-              for i in range(9)], -.061, .006, 'frame', torn=True)
-    b.course([(-.49 + .1225 * i, cuts[8 - i] * .83, .55 if cowl else .39 + .055 * math.sin(i))
-              for i in range(9)], -depth - .038, -depth, 'socket', torn=True)
-    for i, y in enumerate((-.438, -.194, .054, .31, .45)):
-        tip = (-.92, -.54, -.79, -.65, -.48)[i]
-        # A raked, splintered end exposes the depth of the web.
-        b.course([(y - .021, tip, .35), (y + .021, tip + .106, .37)],
-                 -depth - .019, -.024, 'frame', torn=True)
-        if i in (0, 2, 3) and not cowl:
-            b.course([(y - .035, tip + .025, -.14), (y + .035, tip + .13, -.17)],
-                     -depth - .027, -depth + .012, 'edge')
+def _fracture(b, cuts):
+    '''Offset torn liners with a view through to the deck webs and service runs.'''
+    depth = (.194, .24, .27)[b.index]
+    organic = b.faction == 'chorus'
+    end = .52 if b.index != 1 else .40
+    for z, offset, thickness, paint in ((0, 0, .058, 'frame'), (-depth, 3, .042, 'socket')):
+        stations = []
+        for i in range(17):
+            y = -.52 + i * .065
+            k = (i // 2 + offset) % 9
+            lip = cuts[k] + (.10 if i % 2 else 0) + .07 * math.sin(i * 5.7)
+            tip = end + .056 * math.sin(i * 2.4 + offset)
+            if organic:
+                # Shredded membranes curve back under the chitin.
+                lip += y*y - .076
+                tip += .114 - 1.24*y*y
+            stations.append((y, lip, tip))
+        b.course(stations, z - thickness, z + .018, paint, torn=True)
+
+    for i in range(7):
+        y = -.456 + .152 * i
+        x = (-.89, -.62, -.74, -.54, -.98, -.68, -.82)[(i + b.index) % 7]
+        if organic:
+            path = [(x, y + .042, -.26), (x + .21, y, -.135), (-.14, y, -.065),
+                    (.12, y + .05, -depth), (.43, y, -.095)]
+            b.add(b.kit.tube(path, [.012, .048, .064, .056, .032], n=8),
+                  'trim' if i % 2 else 'edge', 'chorus.parts.tube')
+            continue
+        d = .027 if b.faction == 'corsair' else .017
+        # Web and ripped lower flange. The exposed ends shear at different angles.
+        b.course([(y - d, x, end), (y, x + .046, end), (y + d, x + .035, end - .05)],
+                 -depth - .026, -.019, 'frame', torn=True)
+        b.course([(y - 2*d, x - .026, .33), (y + 2*d, x + .08, .36)],
+                 -depth - .051, -depth + .009, 'edge', .011, torn=True)
+        if b.faction == 'ithar':
+            b.add(b.kit.cut_lens((x + .17, y, -.123), (-1, 0, 0), .057,
+                                 .21 + .07 * math.sin(i), sides=6), 'edge', 'ithar.parts.cut_lens')
+        elif b.faction != 'deathless':
+            tip = (x - .03, y + .056, -.11 + .102 * math.sin(i * 4))
+            b.run([(.32, y + .024, -.125), (-.24, y + .024, -.125),
+                   (x + .13, y + .047, -.125), tip], .022, 'trim' if i == 1 else 'frame')
+            b.beam(tip, (x + .003, y + .053, tip[2]), .026, 'socket')
+    if not organic:
+        # The back is visible as often as the front during a tumble.
+        for j in range(3):
+            x = -.27 + .32 * j
+            b.course([(y, x + .05 * y, x + .061 + .09 * y) for y in (-.51, -.26, 0, .26, .51)],
+                     -depth - .078, -depth + .006, 'frame', .013, 'edge')
 
 
-def _outer_courses(b, cuts):
-    f = b.faction
-    cowl = b.piece == 'conduit_module'
-    vane = b.piece == 'rib_frame'
-    # The three big courses are separately sheared. No painted-on silhouette.
-    layout = ((0, 3), (3, 5), (5, 8)) if not vane else ((0, 2), (2, 6), (6, 8))
-    for j, (start, end) in enumerate(layout):
+def _skin(b, cuts):
+    for j in range(4):
         row = []
-        for i in range(start, end + 1):
-            y = -.52 + .13 * i + (.007 if i == start else -.007 if i == end else 0)
-            left = cuts[i] + (.094, -.036, .056)[j]
-            right = (.42, .54, .39)[j] if not cowl else .31
-            if f == 'deathless':
-                right += .19 * (1.0 - abs(i - 4) / 4)
-            elif f in ('ithar', 'chorus'):
-                right += .14 * math.sin(math.pi * (i - start) / (end - start))
-            elif f == 'corsair':
-                right -= .055 * (i - start)
+        for k in range(5):
+            i = 4 * j + k
+            y = -.52 + .065 * i + (.006 if k == 0 else -.006 if k == 4 else 0)
+            left = cuts[(i // 2) % 9] + .085 * math.sin(i * 2.5) + (.09 if k % 2 else 0)
+            right = (.42, .54, .48, .39)[j] + .034 * k
             row.append((y, left, right))
-        rim = 'trim' if f in ('voidsworn', 'deathless', 'ithar') else 'frame'
-        b.course(row, -.032, .064 if j != 1 else .083, 'armor', .025, rim, torn=True)
-    if cowl:
-        # Split lip, broken out on the near side, plus a dark sleeve inside it.
-        b.course([(-.39 + .125 * i, .42 if i > 0 else .49, .63 if i != 6 else .55)
-                  for i in range(7)], -.155, .071, 'frame', .042, 'trim', torn=True)
-    elif vane:
-        # Root cap and a diagonal spar that continues past the break.
-        b.course([(-.59, -.31, .23), (-.46, -.54, .56), (-.39, -.36, .53)],
-                 -.022, .112, 'frame', .026, 'trim', torn=True)
-        b.course([(-.48, -.18, -.07), (-.05, .08, .17), (.49, .27, .32)],
-                 .008, .128, 'trim', .016, torn=True)
-    else:
-        b.course([(-.56, -.18, .29), (-.51, -.77, .56), (-.455, -.51, .44)],
-                 -.037, .097, 'frame', .028, 'trim', torn=True)
-        b.course([(-.423, -.67, .30), (-.392, -.52, .38)],
-                 .031, .082, 'trim', torn=True)
+        b.course(row, -.041, .068 + .009 * (j % 2), 'armor', .022, 'frame', torn=True)
 
 
-def _hardware(b, kit, plating):
-    """Use exterior kit fittings in the same coordinates as the surrounding skin."""
-    f = b.faction
-    up = Vector((0, 0, 1))
-    if f == 'voidsworn':
-        # Stepped gold coaming, nested dark inlay and two runs of hull studs.
-        for y, size in ((.26, .115), (-.245, .082)):
-            for w, z, paint in ((size, .113, 'trim'), (size * .54, .132, 'armor')):
-                corners = [(-.38, y - w, z - .038), (.25, y - w, z - .038),
-                           (.18, y + w, z - .038), (-.26, y + w, z - .038)]
-                plate, _ = kit.plate_slab(corners, up, .038, rivets=False)
-                b.add(plate, paint, 'voidsworn.parts.plate_slab')
-            for x in (-.20, -.11, -.02, .07):
-                b.add(kit._stud((x, y, .124), up, .021), 'trim', 'voidsworn.parts._stud')
-        b.course([(-.067, -.23, .25), (.004, -.32, .28), (.07, -.20, .23)],
-                 .046, .122, 'trim', .023)
-    elif f == 'corsair':
-        # Overlapping salvage with a different bolt pitch on each patch.
-        for x, y, w, h, paint in ((-.09, .27, .46, .235, 'trim'),
-                                  (-.12, -.21, .53, .185, 'frame'), (.02, .018, .30, .16, 'armor')):
-            base = [(x - w/2, y - h/2, .056), (x + w/2, y - h/2 + .027, .056),
-                    (x + w/2 - .044, y + h/2, .056), (x - w/2, y + h/2, .056)]
-            panel, bolts = kit.plate_slab(base, up, .057, rr=.022)
-            b.add(panel, paint, 'hullbreakers.parts.plate_slab')
-            b.add(bolts, 'edge' if paint == 'trim' else 'trim')
-        b.add(plating._slab(Vector((-.18, .04, .085)), up, Vector((1, 0, 0)),
-                            Vector((0, 1, 0)), .072, .76, .054, .72, -.046, .061),
-              'frame', 'hullbreakers.plating._slab')
-    elif f == 'hegemony':
-        # Raised shoulder plates leave a recessed slotted service channel between.
-        for y in (-.247, .247):
-            for x in (-.145, .115):
-                corners = [(x + dx, y + dy, .054) for dx, dy in
-                           ((-.132, -.113), (.116, -.113), (.116, .074), (.072, .114), (-.132, .114))]
-                b.add(kit.panel_slab(corners, up, .052, bevel=.23), 'armor', 'hegemony.parts.panel_slab')
-        b.course([(-.102, -.32, .23), (.098, -.27, .24)], .057, .092, 'socket')
-        for i in range(5):
-            x = -.24 + .092 * i
-            b.course([(-.085, x, x + .032), (.083, x + .042, x + .074)],
-                     .071, .123, 'trim' if i in (0, 4) else 'frame', .009)
-    elif f == 'ithar':
-        # Rose-cut petals over the broken coloured glazing.
-        for i in range(5):
-            y = -.345 + .172 * i
-            x = -.063 + .078 * math.sin(i * 2)
-            b.add(kit.cut_lens((x, y, .042), up, .096, .15 if i == 2 else .12,
-                               sides=5, ry=.096, rz=.334), 'trim' if i in (1, 3) else 'armor',
-                  'ithar.parts.cut_lens')
-    elif f == 'chorus':
-        # Grown, tapering calcified ridges curve across the remaining chitin.
-        for i in range(5):
-            y = -.346 + i * .173
-            pts = [(-.46 + .04 * i, y + .052, .043), (-.19, y, .114),
-                   (.052, y - .012, .088), (.31, y + .042, .041)]
-            b.add(kit.tube(pts, [.012, .086, .077, .018], n=5, up=up, flat=1.06),
-                  'trim' if i % 2 == 0 else 'armor', 'chorus.parts.tube')
+def _sunward(b):
+    k = b.kit
+    paint = dict(siron='armor', siron2='frame', sworn='trim')
+    # Recessed forged panels inside proud gold ribs and dark beds.
+    for j in range(4):
+        y = -.39 + j * .26
+        for i in range(3):
+            x = -.275 + .273 * i + .055 * (j % 2)
+            corners = [(x + u, y + v, .055) for u, v in
+                       ((-.129, -.112), (.113, -.112), (.129, .112), (-.101, .112))]
+            slab, _ = k.plate_slab(corners, UP, .043, rivets=False)
+            b.add(slab, 'armor', 'voidsworn.parts.plate_slab')
+            # Extend the heads down to the bed across the deck knuckle.
+            for u in (-.065, 0, .065):
+                b.beam((x+u, y-.052, .031), (x+u, y-.052, .111), .012, 'trim', 6)
+    for x in (-.317, .323):
+        for w, top, material in ((.066, .125, 'frame'), (.041, .148, 'trim'), (.019, .158, 'armor')):
+            b.course([(y, x - w + .16 * abs(y), x + w + .16 * abs(y))
+                      for y in (-.526, -.37, -.17, .0, .17, .37, .516)], .036, top, material, w * .38)
+    # Full forged pressure door, without the live ship's zero-depth seam decal.
+    x, y = ((.02, -.116), (.034, .193), (.042, -.21))[b.index]
+    collar = k._zrev([(.046, .239), (.124, .239), (.173, .207), (.177, .179)], 16, cap0=True, cap1=True)
+    b.add(([(u+x, v+y, z) for u, v, z in collar[0]], collar[1]), 'frame', 'voidsworn.parts._zrev')
+    b.module(k.hatch(.60, .60), (x, y, .159), .55, paint, omit=('seam',))
+    loc = (.28, -.225, .197)[b.index]
+    b.module(k.hatchbox(.58, 1.04, (.35, .61, .49)[b.index]), (0, loc, .089), .44, paint)
+    for y in (-.298, .068, .32):
+        b.beam((.414, y, .012), (.414, y, .103), .036, 'frame', 10)
+        b.module(k.lamp(.118), (.414, y, .065), .46, paint, omit=('bezel', 'hoodpeak'))
+    if b.index == 2:
+        b.module(k.vent(.93, .60, 8), (-.02, .19, .307), .36, paint, turn=True)
+
+
+def _ashfall(b, plating):
+    k = b.kit
+    paint = dict(iron='frame', steel='trim', soot='armor')
+    for j in range(4):
+        y = -.395 + j * .255
+        for i in range(3):
+            x = -.335 + .319 * i + .053 * ((j + b.index) % 2)
+            base = [(x+dx, y+dy, .054) for dx, dy in
+                    ((-.169, -.117), (.147, -.12), (.126, .123), (-.128, .111))]
+            slab, bolts = k.plate_slab(base, UP, .052, rr=.019, lift=.044 if i == 0 else 0)
+            b.add(slab, ('armor', 'frame', 'armor', 'trim')[(i + j * 2) % 4], 'hullbreakers.parts.plate_slab')
+            b.add(bolts, 'trim')
+    for x in (-.27, .34):
+        for y in (-.24, .238):
+            b.add(plating._slab(Vector((x, y, .089)), UP, Vector((1, 0, 0)),
+                                Vector((0, 1, 0)), .108, .55, .085, .525, -.051, .065),
+                  'frame', 'hullbreakers.plating._slab')
+            for dy in (-.19, .19):
+                b.beam((x, y+dy, .115), (x, y+dy, .181), .031, 'trim', 6)
+    y0 = (.22, -.224, .31)[b.index]
+    b.module(k.hatchbox(.71, 1.15, .44, fins=3), (.04, y0, .092), .44, paint)
+    b.module(k.vent(.93, .50, 5), (.04, y0, .285), .36, paint, turn=True)
+    for i in range(3):
+        y = (-.38, .378, -.24)[b.index] + (.118 if b.index != 1 else -.12) * i
+        path = [(-.51 - .087 * i, y + .058, .094 + .042 * i),
+                (-.23, y, .204), (.224, y, .214), (.357, y, .17), (.395, y, .05)]
+        b.module(k.pipe([Vector(q) * 2 for q in path], r=.078), (0, 0, 0), .5, paint)
+        b.beam(path[0], Vector(path[0]) + Vector((-.013, 0, 0)), .03, 'socket', 10)
+    for x in (-.105, .13):
+        b.beam((x, -.52, .083), (x + .09, .53, .076), .039, 'armor', 6)
+
+
+def _meridian(b):
+    k = b.kit
+    paint = dict(hgrey='armor', hgrey2='frame', hpanel='armor', htrim='trim', hmetal='frame', hblue='trim')
+    for j in range(4):
+        y = -.39 + .26 * j
+        for i in range(4):
+            x = -.345 + .237 * i
+            corners = [(x+u, y+v, .058) for u, v in
+                       ((-.11, -.12), (.111, -.12), (.111, .076), (.061, .12), (-.11, .12))]
+            b.add(k.panel_slab(corners, UP, .048, bevel=.27), 'armor', 'hegemony.parts.panel_slab')
+    shift = (0, .162, -.172)[b.index]
+    for i in (-1, 1):
+        y = shift + i * (.257 if b.index == 0 else .132)
+        b.module(k.exchanger(1.56, .56, .34, fins=13), (.039, y, .094), .405, paint)
+    for i in (-1, 1):
+        x = .025 + i * .236
+        y = (0, -.294, .293)[b.index]
+        b.module(k.hatchbox(.66, 1.16, (.43, .56, .38)[b.index]), (x, y, .101), .34, paint)
+        b.module(k.hatch(.43, .72), (x, y, (.23, .27, .214)[b.index]), .314, paint)
+    for y in (-.446, .447):
+        b.module(k.pipe([(-1.14, 0, 0), (-.90, 0, .17), (.95, 0, .17), (1.12, 0, 0)],
+                        r=.067, pitch=.34, sunk=True), (.036, y, .077), .39, paint)
+
+
+def _lancet(b, outline, z, height, paint):
+    '''Bevel the ceramic, the leading and each individual pane.'''
+    centre = np.mean(outline, axis=0)
+    points, faces = [], []
+    n = len(outline)
+    for scale, dz in ((1, 0), (1, height * .75), (.91, height)):
+        for x, y in outline:
+            points.append((centre[0]+(x-centre[0])*scale, centre[1]+(y-centre[1])*scale, z+dz))
+    for j in range(2):
+        for i in range(n):
+            a, c = i+j*n, (i+1)%n+j*n
+            faces.append((a, c, c+n, a+n))
+    faces.extend([tuple(range(n)), tuple(range(2*n, 3*n))])
+    b.add((points, faces), paint)
+
+
+def _glasswrights(b):
+    k = b.kit
+    n = (4, 3, 5)[b.index]
+    # Glazed lancets run towards the bow, between crystal buttresses.
+    for i in range(n):
+        y = (i - (n - 1) / 2) / n
+        x = .02 - abs(y) * (.50, .12, .33)[b.index]
+        w = .49 / n
+        length = (.49, .54, .405)[b.index] * (1 - .39 * abs(y))
+        def arch(scale):
+            return [(x+u*length*scale, y+v*w*scale) for u, v in
+                    ((-.87,-1), (.30,-1), (.65,-.71), (1,0), (.65,.71), (.30,1), (-.87,1), (-1,0))]
+        _lancet(b, arch(1), .014, .123, 'armor')
+        _lancet(b, arch(.90), .098, .058, 'socket')
+        for sign in (-1, 1):
+            for a, c, w1, w2 in ((-.78,-.46,.75,.75), (-.421,-.06,.75,.75),
+                                  (-.022,.31,.75,.75), (.35,.58,.70,.47), (.62,.817,.43,.066)):
+                quad = [(x+length*u, y+sign*w*v) for u, v in ((a,.047), (c,.047), (c,w2), (a,w1))]
+                _lancet(b, quad, .082, .101, 'trim')
+            # Raised pearl tracery recesses the leading and the coloured panes.
+            b.run([(x+length*u, y+sign*w*v, .172) for u, v in
+                   ((-.82,.897), (.29,.897), (.59,.64), (.91,0))], .026, 'edge', 6)
+        # A deep central mullion and the diagonal leads stand above the panes.
+        for a, c in ((-.83, -.46), (-.46, -.06), (-.06, .32), (.32, .61), (.61, .85)):
+            b.beam((x+a*length-.006, y, .174), (x+c*length+.006, y, .174), .020, 'socket', 6)
+        for u, v in ((-.44, .76), (-.04, .76), (.33, .73), (.60, .46)):
+            b.beam((x+u*length, y-v*w, .178), (x+u*length, y+v*w, .178), .015, 'socket', 6)
+        b.add(k.cut_lens((x-.075, y, .06), UP, w*.375, .19, sides=8), 'edge', 'ithar.parts.cut_lens')
+        b.add(k.cut_lens((x-length*.91, y, .096), (-1, 0, .22), w*.82,
+                         .18+.14*abs(y), sides=7), 'armor', 'ithar.parts.cut_lens')
+    for i in range(n+1):
+        y = -.5 + i/n
+        b.course([(y-.024, -.49, .30), (y, -.57, .55), (y+.024, -.42, .28)],
+                 -.015, .210, 'armor', .045, 'edge')
+
+
+def _chorus(b):
+    k = b.kit
+    paint = dict(bone='trim', tissue='frame', chitin='armor')
+    for j in range(2):
+        for i in (-1, 0, 1):
+            x = -.24 + j * .484 - abs(i) * .078
+            y = i * .31
+            plate = k.chitin(.436, .748, .095 + .016 * j, growth=1, seed=i+3*j)
+            # Close growth rings at their first section, before bending them.
+            for c in plate.comps[1:]:
+                count = 5 if c['name'] == 'rim' else 4
+                c['verts'][-count:] = c['verts'][:count]
+            b.module(plate, (x, y, .016 + .035*j), 1, paint)
+    if b.index == 0:
+        b.module(k.bone_crest(.99, .278, knuckles=3, jagged=.3, seed=13), (.035, 0, .159), 1, paint, builder='bone_crest')
     else:
-        # Deeply chamfered interlocking facets with broken, cold leading edges.
-        for i in range(5):
-            y = -.346 + i * .173
-            x = -.11 - .56 * abs(y)
-            corners = [(x - .23, y, .057), (x + .19, y - .095, .057),
-                       (x + .51, y, .057), (x + .16, y + .095, .057)]
-            facet, _ = kit.plate_slab(corners, up, .095 if i % 2 == 0 else .054, rivets=False)
-            b.add(facet, 'armor', 'eclipse.parts.plate_slab')
-            b.course([(y - .014, x + .06, x + .34), (y + .014, x + .01, x + .29)],
-                     .082, .158 if i % 2 == 0 else .12, 'trim')
+        for i in range(3):
+            x = -.32 + .33 * i
+            y = (.05 * i if b.index == 1 else (-.27 + .27*i))
+            b.module(k.spine_blade(.47 - .08*i, .249, rake=38, seed=21+i, teeth=3, growth=2),
+                     (x, y, .129), .92, paint, builder='spine_blade')
+    for i in range(4):
+        y = -.375 + i*.25
+        path = [(-.86+.075*i, y+.115, -.19), (-.53,y,-.235), (-.19,y,-.24), (.22,y+.04,-.235)]
+        b.add(k.tube(path, [.007, .035, .058, .037], n=7), 'frame', 'chorus.parts.tube')
+
+
+def _eclipse(b, cuts):
+    k = b.kit
+    # The jaw splits into long interlocking blades. Use the kit's own angular
+    # lofts through the breach, with recessed violet steps under each ridge.
+    for i in range(9):
+        y = -.456 + .114 * i
+        left = cuts[i] - .086 * (i%3)
+        right = (.96, .81, .68)[b.index] - abs(y) * (.94, .22, .54)[b.index]
+        for j, (width, z, height, paint) in enumerate(((.062, -.032, .154, 'armor'),
+                                                        (.045, .064, .087, 'socket'),
+                                                        (.030, .083, .101, 'trim'),
+                                                        (.013, .116, .106, 'armor'))):
+            rings = []
+            for x, w, lift in ((left+.047*j, .46, -.035), (left+.27, 1, .023),
+                               (right-.23, .94, .012), (right-.046*j, .12, -.016)):
+                rings.append([(x, y+u*w*width, z+v*height+lift) for u, v in
+                              ((-1,0), (1,0), (1,.63), (.54,1), (-.54,1), (-1,.63))])
+            b.add(k._ringloft(rings), paint, 'eclipse.parts._ringloft')
+        # Cleaved crystals visible through the section, without any live light.
+        for j in range(2):
+            x = left + .066 * j
+            rings = []
+            for dx, width in ((-.20+.05*j,.19), (.034,1), (.52,.61)):
+                rings.append([(x+dx, y+u*width*.054, -.06-.10*j+v*width*.087)
+                              for u, v in ((-1,0), (-.2,-1), (1,-.43), (.66,.6), (-.43,1))])
+            b.add(k._ringloft(rings), 'edge' if j else 'frame', 'eclipse.parts._ringloft')
+    for i in (-1, 1):
+        for j in range(5):
+            x, y = .09-.104*j, i*(.104+.076*j)
+            corners = [(x+u, y+v, .09) for u, v in ((-.24,0), (0,-.062), (.36,0), (.10,.062))]
+            plate, _ = k.plate_slab(corners, UP, .126+.015*j, rivets=False)
+            b.add(plate, 'armor' if j % 2 else 'frame', 'eclipse.parts.plate_slab')
+    if b.index != 0:
+        paint = dict(mauve='frame', violet='armor', gunv='trim')
+        b.module(k.hatchbox(.56, 1.49, .32), (.037, 0, .126), .408, paint)
+
+
+UP = Vector((0, 0, 1))
 
 
 def build_fragment(faction, piece, mats, kit, plating):
-    b = Plating(faction, piece)
+    b = Plating(faction, piece, kit)
     cuts = _break_line(faction, piece)
-    _framework(b, cuts)
-    _outer_courses(b, cuts)
-    _hardware(b, kit, plating)
+    _fracture(b, cuts)
+    if faction not in ('chorus', 'deathless'):
+        _skin(b, cuts)
+    if faction == 'corsair':
+        _ashfall(b, plating)
+    elif faction == 'deathless':
+        _eclipse(b, cuts)
+    else:
+        builders = dict(voidsworn=_sunward, hegemony=_meridian, ithar=_glasswrights, chorus=_chorus)
+        builders[faction](b)
     return b.finish(f'{faction}_{piece}', mats)
-
 
 
 # ---------------------------------------------------------------------------
@@ -1322,6 +1555,7 @@ def _patch_zero_metallic_factor(glb_path: Path):
     glb_path.write_bytes(out)
 
 
+@lru_cache(maxsize=12)
 def _decode_png_rgb_bytes(raw: bytes):
     """Minimal stdlib-only PNG decoder returning (w, h, np.uint8[h,w,3]) for audit."""
     import zlib
@@ -1502,8 +1736,10 @@ def audit_glb(glb_path: Path, faction: str):
                 raise RuntimeError(f'{glb_path}: primitive {pi} missing authored material')
 
     bin_tris, bin_open, bin_nm, shells = _audit_glb_binary_topology(gltf, bin_data, glb_path)
-    if bin_tris > MAX_TRIS:
-        raise RuntimeError(f'{glb_path}: binary triangle count {bin_tris} exceeds budget {MAX_TRIS}')
+    if len(data) >= MAX_BYTES:
+        raise RuntimeError(f'{glb_path}: {len(data)} bytes exceeds file budget')
+    if not MIN_TRIS <= bin_tris <= MAX_TRIS:
+        raise RuntimeError(f'{glb_path}: binary triangle count {bin_tris} outside {MIN_TRIS}..{MAX_TRIS}')
 
     def img_bytes(img_idx):
         im = images[img_idx]
@@ -1560,7 +1796,7 @@ def audit_glb(glb_path: Path, faction: str):
             py, px = np.argwhere(orange)[0]
             raise RuntimeError(f'{glb_path}: {mname} bright-orange albedo at ({px},{py})')
         if faction == 'deathless':
-            bad_albedo = (b <= r) | (b <= g) | (g > r)
+            bad_albedo = (b <= r) | (g >= r)
             if np.any(bad_albedo):
                 py, px = np.argwhere(bad_albedo)[0]
                 raise RuntimeError(
@@ -1589,8 +1825,8 @@ def export_piece(ob, builders_used: list, stack_refs: dict, out_path: Path, fact
     tris = len(me.loop_triangles)
     verts = len(me.vertices)
     radius = max((v.co.length for v in me.vertices), default=0.0)
-    if tris > MAX_TRIS:
-        raise RuntimeError(f'{out_path}: triangle count {tris} exceeds budget {MAX_TRIS}')
+    if not MIN_TRIS <= tris <= MAX_TRIS:
+        raise RuntimeError(f'{out_path}: triangle count {tris} outside {MIN_TRIS}..{MAX_TRIS}')
     if radius > 1.0 or radius < 0.78:
         raise RuntimeError(f'{out_path}: radius {radius:.4f} outside normalized [0.78, 1.0]')
 
@@ -1623,6 +1859,7 @@ def export_piece(ob, builders_used: list, stack_refs: dict, out_path: Path, fact
     return dict(
         name=out_path.stem,
         path=out_path.relative_to(OUT_ROOT).as_posix(),
+        ship_sheet=f'tools/blender/build_sheets/ships/{SHIP[faction]}.py',
         kit_files=kit_files,
         stack_file=f'tools/blender/kits/{kdir}/stack.py',
         kit_builders=builders_used,
@@ -1683,9 +1920,13 @@ def main():
             manifest['factions'][faction] = fac_rows
 
     man_path = OUT_ROOT / 'faction_scraps.json'
+    if targets != FACTIONS and man_path.exists():
+        rows = json.loads(man_path.read_text())['factions']
+        rows.update(manifest['factions'])
+        manifest['factions'] = rows
     man_path.write_bytes((json.dumps(manifest, indent=2) + '\n').encode('utf-8'))
-    total_bytes = sum(r['bytes'] for rows in manifest['factions'].values() for r in rows)
-    total_glbs = sum(len(rows) for rows in manifest['factions'].values())
+    total_bytes = sum(r['bytes'] for f in targets for r in manifest['factions'][f])
+    total_glbs = sum(len(manifest['factions'][f]) for f in targets)
     print(f'[debris_1362] PASS: exported {total_glbs} kit-sourced faction scrap GLBs ({total_bytes / 1024.0:.1f} KiB total) -> {man_path}', flush=True)
 
 
