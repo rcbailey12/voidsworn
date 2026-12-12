@@ -255,7 +255,8 @@ func _industrial_berth(yard: Node3D, b: Dictionary, end: float, preset: Dictiona
 			_span(b, "bay_truss_unit", Vector3(x, 0.24, rear), aft, 0.22 if naval else 0.35, 3)
 		if naval:
 			_span(b, "bay_truss_unit", Vector3(x, 0.24, 1.32), fore, 0.18, 3)
-			_span(b, "bay_keel_rail", Vector3(-end, top, side * 0.73), Vector3(end, top, side * 0.73), 0.16, sections)
+			var rail_z := -0.73 if side < 0.0 else -0.32
+			_span(b, "bay_keel_rail", Vector3(-end, top, rail_z), Vector3(end, top, rail_z), 0.16, sections)
 			for i in sections:
 				Podium._bay_batch_add(b, "bay_walkway_panel", Vector3(end * ((2.0 * i + 1.0) / sections - 1.0), 0.41, rail),
 					Vector3(2.0 * end / sections, 1, 0.69))
@@ -307,17 +308,22 @@ func _brood_cradle(b: Dictionary, end: float) -> void:
 		Podium._bay_batch_add(b, "chorus_brood_pillar", Vector3(side * end, 1.7, -2.02), Vector3(0.82, 0.86, 0.82))
 		Podium._bay_batch_add(b, "chorus_spore_lantern", shoulder + Vector3.UP * 0.17, Vector3.ONE * 1.55)
 		_boom(b, "chorus_feeder_tendril", shoulder, Vector3(side * 1.02, 2.3, -1.86), 1.08)
-		Podium._bay_batch_add(b, "chorus_overhead_arch", Vector3(0, 3.53, side * 0.79),
+		Podium._bay_batch_add(b, "chorus_overhead_arch", Vector3(0, 3.53, -1.88 if side < 0.0 else -0.79),
 			Vector3(end / 3.0, 1, 1))
-		Podium._bay_batch_add(b, "chorus_canopy_frond", Vector3(root.x, 3.63, side * 1.12),
-			Vector3(1.1, 1, 1.26), turn)
+		Podium._bay_batch_add(b, "chorus_canopy_frond", Vector3(side * 1.55, 3.63, -1.12),
+			Vector3(1.1, 1, 1.26), Basis(Vector3.UP, PI * 0.5))
 		Podium._bay_batch_add(b, "chorus_root_node", Vector3(root.x, 3.58, root.z))
 
 # These fittings run down local -Z, with a socket protruding behind the origin.
 # Fit the full authored interval (including both caps) to the support centres.
 func _tether(kit: Dictionary, b: Dictionary, part_name: String, end: float, y: float, z: float) -> void:
-	var mesh: Mesh = kit[part_name]["mesh"]
+	if not kit.has(part_name): return
+	var entry = kit[part_name]
+	if not entry is Dictionary: return
+	var mesh := entry.get("mesh") as Mesh
+	if mesh == null: return
 	var bounds := mesh.get_aabb()
+	if bounds.size.z <= 1e-5: return
 	var stretch := 2.0 * end / bounds.size.z
 	var origin_x := bounds.get_center().z * stretch
 	Podium._bay_batch_add(b, part_name, Vector3(origin_x, y, z), Vector3(0.28, 0.28, stretch),

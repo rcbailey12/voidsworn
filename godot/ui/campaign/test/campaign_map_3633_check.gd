@@ -841,12 +841,19 @@ func _check_bay_parts(yard: Node3D, fac: String, high: bool, tag: String) -> Dic
 	var pivot := yard.find_child("hull_pivot", true, false)
 	if pivot != null:
 		var view := pivot.get_parent() as ShipView
-		var wrap := view.get_parent() as Node3D
-		var fitted := wrap.transform * view.transform * Transform3D(Basis.from_scale(Vector3.ONE * view.L / 5.2), Vector3.ZERO)
-		_check(fitted.is_equal_approx(berth), tag + " Cruiser centred at the fitted length")
-		berth = fitted
+		_check(view != null, tag + " hull_pivot parent is ShipView")
+		if view != null:
+			var wrap := view.get_parent() as Node3D
+			_check(wrap != null, tag + " ShipView parent is Node3D")
+			if wrap != null:
+				var fitted := wrap.transform * view.transform * Transform3D(Basis.from_scale(Vector3.ONE * view.L / 5.2), Vector3.ZERO)
+				_check(fitted.is_equal_approx(berth), tag + " Cruiser centred at the fitted length")
+				berth = fitted
 	var hull := (berth * AABB(-size * 0.5, size)).grow(0.03)
+	var hull_tight := berth * AABB(-size * 0.5, size)
+	var cam_local := (yard.global_transform.basis.inverse() * Map3D.CAM_DIR).normalized()
 	var hits := []
+	var occluded := []
 	var layout := {}
 	var private_mats := true
 	var shadows := true
@@ -868,6 +875,9 @@ func _check_bay_parts(yard: Node3D, fac: String, high: bool, tag: String) -> Dic
 			var box := batch.transform * xf * mesh.get_aabb()
 			if box.intersects(hull): hits.append([key, box])
 			if key == "bay_service_module": _check(box.end.z < 0.0, tag + " aft workshop")
+			var check_sightline := key in ["chorus_overhead_arch", "chorus_canopy_frond"] or (key == "bay_keel_rail" and box.position.y > 2.4)
+			if check_sightline and _sightline_occluded(hull_tight, box, cam_local):
+				occluded.append([key, box])
 		for i in mesh.get_surface_count():
 			var mat := mesh.surface_get_material(i) as BaseMaterial3D
 			if mat == null or mat == kit[key]["mats"][i] or mat.emission_enabled != emissions.has(mat):
@@ -875,13 +885,33 @@ func _check_bay_parts(yard: Node3D, fac: String, high: bool, tag: String) -> Dic
 	_check(not layout.is_empty() and shadows, tag + " batched bay with quality shadows")
 	_check(private_mats and not emissions.is_empty(), tag + " private kit materials and complete emission list")
 	_check(hits.is_empty(), tag + " Cruiser clearance " + str(hits))
+	_check(occluded.is_empty(), tag + " gameplay camera overhead sightline clear " + str(occluded))
 	return layout
 
 
+func _sightline_occluded(hull_box: AABB, blocker: AABB, cam_dir: Vector3) -> bool:
+	for ix in 7:
+		var fx := (ix + 0.5) / 7.0
+		for iy in 3:
+			var fy := (iy + 0.5) / 3.0
+			for iz in 3:
+				var fz := (iz + 0.5) / 3.0
+				var p := hull_box.position + Vector3(hull_box.size.x * fx, hull_box.size.y * fy, hull_box.size.z * fz)
+				if blocker.intersects_ray(p, cam_dir) != null:
+					return true
+	return false
+
+
 func _check_tethers(yard: Node3D, beam: MultiMeshInstance3D, frame: String, tag: String) -> void:
-	var support := yard.get_node(frame + "_batch") as MultiMeshInstance3D
-	var anchors: Array = support.get_meta("instance_transforms")
-	var guides: Array = beam.get_meta("instance_transforms")
+	if beam == null:
+		_check(false, tag + " missing tether beam")
+		return
+	var support := yard.get_node_or_null(frame + "_batch") as MultiMeshInstance3D
+	if support == null:
+		_check(false, tag + " missing support batch " + frame)
+		return
+	var anchors: Array = support.get_meta("instance_transforms", [])
+	var guides: Array = beam.get_meta("instance_transforms", [])
 	var faces := support.multimesh.mesh.get_faces()
 	_check(guides.size() == 2 and anchors.size() == 4, tag + " paired tethers and frames")
 	for xf: Transform3D in guides:
@@ -951,7 +981,7 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 			var steady := true
 			for blinker in props.blinkers:
 				steady = steady and is_equal_approx(blinker[0].material_override.get_shader_parameter("gain"), 0.25)
-			var emissions: Array = yard.get_meta("yard_emissions")
+			var emissions: Array = yard.get_meta("yard_emissions", [])
 			var gains := emissions.map(func(m): return m.emission_energy_multiplier)
 			props.update_blinkers(2.5, true)
 			steady = steady and gains == emissions.map(func(m): return m.emission_energy_multiplier)
@@ -965,7 +995,9 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 				_check(layout.has(signature[fac]) and layout.get("bay_floodlight") == 4
 					and layout.get("bay_mooring_pylon") == 4, tag + " industrial fittings")
 				for key: String in ["bay_beacon_amber", "bay_keel_rail"]:
-					var batch := yard.get_node(key + "_batch") as MultiMeshInstance3D
+					var batch := yard.get_node_or_null(key + "_batch") as MultiMeshInstance3D
+					_check(batch != null, tag + " industrial batch present " + key)
+					if batch == null: continue
 					var mesh := batch.multimesh.mesh
 					for i in mesh.get_surface_count():
 						var mat := mesh.surface_get_material(i) as BaseMaterial3D
@@ -1003,12 +1035,17 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 					_check(peak > props.growth[0].emission_energy_multiplier, tag + " gentle growth respects reduced flashing")
 				else:
 					var guide := "glass_filament_tether_batch" if fac == "ithar" else "eclipse_tether_emitter_batch"
-					var beam := yard.get_node(guide) as MultiMeshInstance3D
+					var beam := yard.get_node_or_null(guide) as MultiMeshInstance3D
 					_check_tethers(yard, beam, frames[fac], tag)
-					var mat := beam.multimesh.mesh.surface_get_material(0) as BaseMaterial3D
-					_check(mat.emission_enabled and (mat.emission.r > mat.emission.b if fac == "ithar" else mat.emission.b > mat.emission.r),
-						tag + " gold kiln guides or violet containment")
+					if beam != null:
+						var mat := beam.multimesh.mesh.surface_get_material(0) as BaseMaterial3D
+						_check(mat.emission_enabled and (mat.emission.r > mat.emission.b if fac == "ithar" else mat.emission.b > mat.emission.r),
+							tag + " gold kiln guides or violet containment")
 			parent.free()
+	var missing_batches := {}
+	legacy._tether({}, missing_batches, "glass_filament_tether", 2.94, 2.7, 1.28)
+	legacy._tether({"eclipse_tether_emitter": {}}, missing_batches, "eclipse_tether_emitter", 2.94, 2.96, 1.87)
+	_check(missing_batches.is_empty(), "missing kit tether entries fail closed without crashing")
 	_check(lamp_colors.size() == 3, "Sunward, Meridian and Ashfall have distinct gantry lights")
 	_check(layouts.size() == 3 and frames_by_color.size() == 3 and beacons.size() == 3,
 		"three industrial layouts, metal tints and beacon palettes")

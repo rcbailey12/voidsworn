@@ -1233,7 +1233,7 @@ func _add_node(n: Dictionary) -> void:
 			"shipyard":
 				var yard := _shipyard(obj, C.RUN["fac"])
 				# The organic, monolith and kiln kits supply their own key and rim.
-				needs_fill = yard.get_meta("bay_kit_id") == "industrial"
+				needs_fill = yard != null and yard.get_meta("bay_kit_id", "") == "industrial"
 				top = 3.8
 			"drydock":
 				# a dock frame round a docked hull, work lights on it, drones at the plates
