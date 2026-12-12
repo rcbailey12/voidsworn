@@ -280,11 +280,12 @@ func _arg_of(list: Array, act: String) -> String:   # the arg of the first butto
 		if x[0] == act: return x[1]
 	return ""
 # These dialogs require a button press. Keep the hints and dispatch on the same rule.
-const NO_NUMBER_KEYS := ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec",
+const NO_NUMBER_KEYS := ["intro", "sector", "abandon", "brokenRun", "saveFailed", "sell", "lineagePick", "lineageRespec",
 	"retreat", "eatCore", "relic_pick"]
 
 func _number_actions(list: Array) -> Array:
 	if C.modal_d == null or C.modal_d["kind"] in NO_NUMBER_KEYS: return []
+	if C.modal_d["kind"] == "victory" and not C.modal_d["data"]["wrecks"].is_empty(): return []
 	return list.filter(func(a): return a[2] == 1)
 
 # The number key that picks this action in a dialog (1 to 9 pick the numbered actions in order).
@@ -2439,10 +2440,10 @@ func _end(d: Dictionary) -> Control:
 	return debrief
 
 func _end_confirm() -> void:
-	if _end_confirmed: return
-	_end_confirmed = true
+	if _end_confirmed or C.save_failure_open(): return
 	if _end_heir_pick != "" and C.META["heirs"].get(_end_run["fac"]) != _end_heir_pick:
 		_end_heir_named = _end_heir_pick; C.act("nameHeir", _end_heir_pick)
+	_end_confirmed = not C.save_failure_open()
 	_dirty = true
 
 func _end_back() -> void:
@@ -2450,6 +2451,11 @@ func _end_back() -> void:
 	C.show_page("end", _end_data, C.endActions(_end_data["run"], _end_data["next"]))
 
 func _campaign_action(act: String, arg = "") -> void:
+	if C.save_failure_open():
+		C.act(act, arg)
+		if act == "retrySave" and C.last_save_ok and C.page.get("kind") == "end" and _end_heir_named != "":
+			_end_confirmed = true
+		return
 	# All end-page exits, including the old progression page's title link, pass here.
 	if _end_return and act == "title": _end_back(); return
 	if act == "buyMod": C.ACT_buyMod(str(arg), true); return
@@ -2835,6 +2841,13 @@ func _modal(md: Dictionary) -> void:
 				plot_btn.size_flags_vertical = Control.SIZE_SHRINK_END
 				sec_foot.add_child(plot_btn)
 			v.add_child(sec_foot)
+		"saveFailed":
+			h2.call("Could not save the game")
+			p.call("Check the free space on this computer and retry. Quitting without saving keeps your last saved checkpoint, if any.", BONE2)
+			if C.page.get("kind") == "end":
+				p.call("You will lose any unsaved rewards and training changes if you quit.", BONE)
+			v.add_child(foot([abtn("Back to map", "closeModal", "", false, false, acts),
+				abtn("Quit without saving", "quitWithoutSaving", "", false, false, acts), fin("Retry save", "retrySave", "", acts)]))
 		"abandon":
 			h2.call("Abandon the current run?"); p.call("Starting over ends your saved run. Your best result so far is kept either way.", BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Abandon and start over", "abandonRun", "", acts)]))
@@ -3075,8 +3088,8 @@ func _modal(md: Dictionary) -> void:
 	v.minimum_size_changed.connect(fit, CONNECT_DEFERRED)
 	fit.call()
 	var first: Control
-	if is_instance_valid(actions) and md["kind"] in ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]:
-		first = _finish_button(actions) if md["kind"] in ["intro", "sector"] else ModalFocus.first_focusable(actions)
+	if is_instance_valid(actions) and md["kind"] in ["intro", "sector", "saveFailed", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]:
+		first = _finish_button(actions) if md["kind"] in ["intro", "sector", "saveFailed"] else ModalFocus.first_focusable(actions)
 		if first == null: first = ModalFocus.first_focusable(actions)
 	ModalFocus.attach(box, first)
 
