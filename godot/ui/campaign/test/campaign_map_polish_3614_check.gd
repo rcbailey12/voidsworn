@@ -329,7 +329,7 @@ func _check_rocks_and_scraps() -> void:
 		var sm := mmi.material_override as ShaderMaterial
 		if sm == null or not is_zero_approx(float(sm.get_shader_parameter("ember"))):
 			scrap_ember_zero = false
-	_check(scrap_total == 10 and scrap_mms.size() == mini(4, strict_kit.size()) and scrap_uses_strict_kit and scrap_ember_zero and not _subtree_has_primitive_or_glow(scrap_holder),
+	_check(scrap_total == 10 and scrap_mms.size() == mini(10, strict_kit.size()) and scrap_uses_strict_kit and scrap_ember_zero and not _subtree_has_primitive_or_glow(scrap_holder),
 		"wreck_scraps scatters %d strict Blender wreckage kit pieces across %d distinct kit meshes (zero PrimitiveMesh, all ember==0.0)" % [scrap_total, scrap_mms.size()])
 	scrap_holder.queue_free()
 
