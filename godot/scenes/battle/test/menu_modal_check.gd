@@ -262,7 +262,10 @@ func _run() -> void:
 	b.in_campaign = true
 	await _wait_for_orders()
 	var outcomes := []
-	b.finished.connect(func(result): outcomes.append(result.result))
+	var worker_at_finish := []
+	b.finished.connect(func(result):
+		outcomes.append(result.result)
+		worker_at_finish.append(b._threat_busy or b._threat_tid >= 0))
 	b._on_action("retreat", null)
 	await _frames(4)
 	# Scale-changing HUD rebuild with the Retreat prompt open must preserve confirmation identity.
@@ -273,9 +276,17 @@ func _run() -> void:
 	b.hud._rebuild()
 	await _frames(4)
 	_check(b.hud.menu != null and b.hud.menu_tag == "retreat_prompt", "HUD rebuild preserves the Retreat confirmation prompt")
+	# Confirm Retreat with an explicitly active threat worker; settlement must wait until it finishes.
+	b._threat_version = -1
+	b._threat_request()
+	var worker_started: bool = b._threat_busy or b._threat_tid >= 0
 	await _key(KEY_DOWN)
 	await _key(KEY_ENTER)
-	_check(outcomes == ["retreat"] and b.ended and b.hud.menu == null, "Only an explicit Retreat ends the battle once (including after resize)")
+	var deadline := Time.get_ticks_msec() + 20000
+	while outcomes.is_empty() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(worker_started and outcomes == ["retreat"] and worker_at_finish == [false] and b.ended and b.hud.menu == null,
+		"Retreat after resize waits for an active threat worker before settling once (started=%s outcomes=%s busy_at_finish=%s)" % [worker_started, outcomes, worker_at_finish])
 	b.queue_free()
 	await _frames(3)
 	print("MENU_MODAL fails=%d" % fails)

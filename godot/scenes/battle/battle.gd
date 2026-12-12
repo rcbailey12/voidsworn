@@ -2677,6 +2677,18 @@ func _finish(r: Dictionary) -> void:
 	finished.emit(r)
 
 
+func _settle_retreat(g: int) -> void:
+	while (_threat_busy or _threat_tid >= 0) and not _stale(g):
+		_worker_owns_rules()
+		if _threat_busy or _threat_tid >= 0:
+			await get_tree().process_frame
+	if _stale(g):
+		return
+	result = {"result": "retreat", "rounds": int(V["round"]), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
+	_play_log_out("retreat")
+	_finish(result)
+
+
 # issue 1434: how long the last battle's _exit_tree took on the main thread, and whether it left a build part way
 static var last_exit_us := 0
 static var last_exit_mid_build := false
@@ -8943,9 +8955,7 @@ func _on_action(name: String, arg) -> void:
 					and api != null and api.phase == "player" and hud.menu != null and hud.menu_tag == "retreat_prompt":
 				hud.hide_menu()
 				ended = true
-				result = {"result": "retreat", "rounds": int(V["round"]), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
-				_play_log_out("retreat")
-				_finish(result)
+				_settle_retreat(_gen)
 		"restart":
 			hud.hide_end()
 			hud.hide_menu()
