@@ -166,9 +166,19 @@ void fragment() {
 
 # Trace the exact shared boundaries emitted by the cutter. The ribbon's width is set in the shader,
 # so the same points stay readable at battle distance and do not become broad rings in a close-up.
-static func seam_mesh(edges: PackedVector3Array) -> ArrayMesh:
+static func seam_mesh(edges: PackedVector3Array, prepared: Array = []) -> ArrayMesh:
 	if edges.is_empty():
 		return null
+	var arrays := prepared if not prepared.is_empty() else seam_arrays(edges)
+	if arrays.is_empty(): return null
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+# Pure arrays only. The cut worker can expand the welded edges into
+# ribbons without touching the renderer or a Mesh resource.
+static func seam_arrays(edges: PackedVector3Array) -> Array:
 	var verts := PackedVector3Array()
 	var tangents := PackedVector3Array()
 	var uv := PackedVector2Array()
@@ -185,16 +195,14 @@ static func seam_mesh(edges: PackedVector3Array) -> ArrayMesh:
 		uv.append_array(PackedVector2Array([Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1)]))
 		indices.append_array(PackedInt32Array([at, at + 1, at + 2, at + 2, at + 1, at + 3]))
 	if verts.is_empty():
-		return null
+		return []
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = tangents
 	arrays[Mesh.ARRAY_TEX_UV] = uv
 	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
+	return arrays
 
 static var _events: Dictionary = {}  # not GPU: parsed registry.json (strings and numbers only)
 static var _registry_read := false
@@ -928,7 +936,7 @@ static func _chart_weights(p: Vector3, tri: PackedVector3Array) -> Vector3:
 
 
 static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, normals: PackedVector3Array,
-		to_card: Basis) -> PackedFloat32Array:
+		to_card: Basis, pending: Dictionary, deadline: int) -> PackedFloat32Array:
 	var u1 := uv[1] - uv[0]
 	var u2 := uv[2] - uv[0]
 	var det := u1.cross(u2)
@@ -937,9 +945,14 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 	var e2 := to_card * (tri[2] - tri[0])
 	var u := ((e1 * u2.y - e2 * u1.y) / det).normalized()
 	var v := ((e2 * u1.x - e1 * u2.x) / det).normalized()
-	var tangents := PackedFloat32Array()
+	var tangents: PackedFloat32Array = pending.get("tangents", PackedFloat32Array())
+	pending.erase("tangents")
 	tangents.resize(normals.size() * 4)
-	for i in normals.size():
+	for i in range(int(pending.get("normal", 0)), normals.size()):
+		if (i & 127) == 0 and Time.get_ticks_usec() >= deadline:
+			pending["normal"] = i
+			pending["tangents"] = tangents
+			return PackedFloat32Array()
 		var n := normals[i]
 		var t := u.slide(n).normalized()
 		if t.is_zero_approx(): t = v.cross(n).normalized()
@@ -950,9 +963,9 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 	return tangents
 
 
-static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit := 0.0) -> ArrayMesh:
+static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int) -> ArrayMesh:
 	if baked == null or baked.get_surface_count() != 2: return null
-	var arrays := baked.surface_get_arrays(0)
+	var arrays: Array = pending["arrays"] if pending.has("arrays") else baked.surface_get_arrays(0)
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	# The geometry-only GLB separates its two surfaces but has no hull UVs.
 	# Glass uses the live triangle's UVs per hull unit, not a rescale of its
@@ -962,14 +975,20 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit :
 	w /= maxf(w.x + w.y + w.z, 0.001)
 	var bounds := baked.get_aabb()
 	var colors: PackedColorArray = patch["colors"]
-	var painted_colors := PackedColorArray()
+	# Take exclusive ownership before writing to avoid a packed-array copy on resume.
+	var painted_colors: PackedColorArray = pending.get("colors", PackedColorArray())
+	pending.erase("colors")
 	if not colors.is_empty(): painted_colors.resize(points.size())
-	var uv := PackedVector2Array()
+	var uv: PackedVector2Array = pending.get("uv", PackedVector2Array())
+	pending.erase("uv")
 	if not chart.is_empty(): uv.resize(points.size())
 	var tri: PackedVector3Array = patch["triangle"]
 	var contact: Vector3 = patch["contact"]
 	var to_hull := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * metres_per_card_unit)
-	for i in points.size():
+	for i in range(int(pending.get("next", 0)), points.size()):
+		if (i & 127) == 0 and Time.get_ticks_usec() >= deadline:
+			pending.merge({"next": i, "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
+			return null
 		var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0, 1)
 		var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0, 1) * (1.0 - u)
 		var bary := w.lerp(Vector3(1.0 - u - v, u, v), 0.55)
@@ -977,26 +996,28 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit :
 			bary = _chart_weights(contact + to_hull * points[i], tri)
 		if not chart.is_empty(): uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
 		if not colors.is_empty(): painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
-	var mesh := ArrayMesh.new()
 	if not uv.is_empty():
-		arrays[Mesh.ARRAY_TEX_UV] = uv
 		if metres_per_card_unit > 0.0 and arrays[Mesh.ARRAY_NORMAL] != null:
 			# Geometry-only GLBs have no tangents. Keep the hull's normal/finish
 			# maps in the new UV frame, even where the UV edge is clamped.
-			var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse())
+			var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse(), pending, deadline)
+			if pending.has("tangents"):
+				pending.merge({"next": points.size(), "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
+				return null
 			if not tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = tangents
+		arrays[Mesh.ARRAY_TEX_UV] = uv
 	if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
+	pending.clear()
+	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
 	return mesh
 
 
-static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length: float, interior_source: Material) -> Dictionary:
-	var mi := _piece_mesh(part)
-	if mi == null: return {}
+static func _scrap_data(fx, baked: Mesh, source, spec: Dictionary, card_length: float, prep: Dictionary, deadline: int) -> Dictionary:
 	var l: float = source.hull.L
 	var hint: Vector3 = source.hull.c + Basis(Vector3.UP, -PI * 0.5) * Vector3(spec["site"]) * (l / card_length)
-	var patch := FRAGMENTS.paint_patch(source, hint, Vector3.UP)
+	var patch: Dictionary = prep["patch"] if prep.has("patch") else FRAGMENTS.paint_patch(source, hint, Vector3.UP)
 	if patch.is_empty():
 		# A real ring has empty space between its panes. Use the nearest plating to
 		# the same cell, rather than copying another piece's colour or a flat fallback tint.
@@ -1005,18 +1026,21 @@ static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length:
 	if patch.is_empty():
 		patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
 	if patch.is_empty(): return {}
-	# A hollow card has no authored room to borrow. Use the same kit profile, never the exterior
-	# patch (which is for the outside chart only and carries no interior role).
-	var inside: Material = fx.wreck_interior(interior_source, source.faction, l)
-	var bounds: AABB = mi.mesh.get_aabb()
+	var bounds: AABB = baked.get_aabb()
 	var inverse_depth := 1.0 / maxf(bounds.size.y, 0.001)
 	var depth := Vector4(0.0, -inverse_depth, 0.0, bounds.end.y * inverse_depth)
 	# The forked lattice rib is structure, not a pane. Projecting a window's
 	# emission dye onto that narrow crown made it a solid amber L.
 	if spec["rib"]:
-		return {"mesh": mi.mesh, "surface": interior_source, "skin": inside, "uv": PackedVector2Array(), "interior": inside, "depth": depth}
+		var inside: Material = fx.wreck_interior(prep["interior_source"], source.faction, l)
+		return {"mesh": baked, "surface": prep["interior_source"], "skin": inside, "uv": PackedVector2Array(), "interior": inside, "depth": depth}
 	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
-	var mesh := _painted_mesh(mi.mesh, patch, texel_scale)
+	var pending: Dictionary = prep.get_or_add("chart", {})
+	var mesh := _painted_mesh(baked, patch, texel_scale, pending, deadline)
+	if not pending.is_empty():
+		prep["patch"] = patch
+		prep["baked"] = baked
+		return {}
 	if mesh == null: return {}
 	# Issue 3064 run 2 (Neon look r1: dull flat-grey backs): the cut and underside wear the same back face as the Jolt
 	# plates, the hull's own authored inside at its chart scale (debris.gd backing_material).
@@ -1209,12 +1233,20 @@ static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
 	for i in range(paints.size(), specs.size()):
 		if Time.get_ticks_usec() >= deadline: break
 		var spec: Dictionary = specs[i]
-		var pack := _packed_piece(spec["path"])
-		var part := pack.instantiate() as Node3D if pack != null else null
-		var data := _scrap_data(fx, part, source, spec, length, prep["interior_source"]) if part != null else {}
+		var baked: Mesh = prep.get("baked")
+		if baked == null:
+			var pack := _packed_piece(spec["path"])
+			var part := pack.instantiate() as Node3D if pack != null else null
+			if part != null:
+				var mi := _piece_mesh(part)
+				if mi != null: baked = mi.mesh
+				part.free()
+		var data := _scrap_data(fx, baked, source, spec, length, prep, deadline) if baked != null else {}
+		if not prep.get("chart", {}).is_empty(): return false
+		prep.erase("patch")
+		prep.erase("baked")
 		if not data.is_empty() and prep["first"].is_empty(): prep["first"] = data
 		paints[spec["path"]] = data
-		if part != null: part.free()
 	return paints.size() == specs.size()
 
 

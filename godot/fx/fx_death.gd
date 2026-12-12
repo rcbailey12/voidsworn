@@ -2650,10 +2650,21 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 					return false
 			job.erase("upload_mesh")
 			job.erase("upload_surface")
+		# A single dense piece can carry dozens of materials. Resume on the
+		# same private mesh, without re-uploading it or exposing a partial piece.
 		pc["dstyle"] = dstyle(s)
 		var material_start := Time.get_ticks_usec()
-		meshes.append(_piece_materials(mesh, pc, false, fx))
+		var next := _paint_piece(mesh, pc, false, fx, int(job.get("material_surface", 0)), deadline)
 		fx.pend("piece_materials", material_start)
+		if next >= 0:
+			job["material_surface"] = next
+			job["upload_mesh"] = mesh
+			job["upload_surface"] = _piece_surface_count(pc)
+			break
+		job.erase("material_surface")
+		job.erase("upload_mesh")
+		job.erase("upload_surface")
+		meshes.append(mesh)
 		if pc.has("hull"):
 			var shape_start := Time.get_ticks_usec()
 			pc["shape"] = safe_convex(pc["hull"])
@@ -2754,6 +2765,13 @@ static func _open_edges(indices: PackedInt32Array) -> Dictionary:
 static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, finishes := {}) -> void:
 	# Leave the authored rooms unsooted with the story off, except for the Chorus's own rupture finish.
 	if fx == null or (not fx.death_story and wet.is_empty()): return
+	if wet.is_empty() and pc.has("room_clocks"):
+		# These materials are private to this mesh. Start the same clock as
+		# wreck_interior without rebuilding and rebinding every room at split.
+		var t0 := snappedf(fx.now, 0.1)
+		for room: ShaderMaterial in pc["room_clocks"].values():
+			room.set_shader_parameter("fx_wreck_t0", t0)
+		return
 	var si := 0
 	for sd in pc["surfs"]:
 		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
@@ -2830,22 +2848,37 @@ static func _rupture_depth_plane(pc: Dictionary, cen: Vector3, seeds: PackedVect
 
 # The piece's materials, in surface order (main thread).
 static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, fx = null) -> ArrayMesh:
-	if (pc["surfs"] as Array).any(func(sd: Dictionary) -> bool: return sd.get("room_finish", false)):
+	_paint_piece(am, pc, weathered, fx, 0, -1)
+	return am
+
+
+# Return the first unpainted surface, or -1 when the piece can take a shape.
+static func _paint_piece(am: ArrayMesh, pc: Dictionary, weathered: bool, fx, first: int, deadline: int) -> int:
+	if first == 0:
+		pc.erase("room_clocks")
+	if first == 0 and (pc["surfs"] as Array).any(func(sd: Dictionary) -> bool: return sd.get("room_finish", false)):
 		pc["room_finish"] = _section_finish_maps(pc)
-	var si := 0
-	for sd in pc["surfs"]:
+	var surfs: Array = pc["surfs"]
+	for si in range(first, surfs.size()):
+		if si > first and deadline >= 0 and Time.get_ticks_usec() >= deadline:
+			return si
+		var sd: Dictionary = surfs[si]
 		if sd.has("joint_face"):
 			if not pc.has("joint_mats"): pc["joint_mats"] = []
 			if pc["joint_mats"].is_empty(): pc["joint_mats"].append(_slag_material(pc))
 			am.surface_set_material(si, pc["joint_mats"][0])
-			si += 1
 			continue
 		if bool(sd.get("interior", false)):
 			# issue 1077 (prototype): the grouped wreck keeps its torn insides in view up close, and the live inside paint read
 			# as flat grey slabs there (pass 3, c26), so a strained wreck's insides are powered down and sooted
 			# R416 5.3 (Wounds V2): the faction's own interior shader carries on into the wreck (fx.wreck_interior)
-			am.surface_set_material(si, _wreck_room(fx, sd, pc) if fx != null and fx.death_story else sd["mat"])
-			si += 1
+			var room: Material = _wreck_room(fx, sd, pc) if fx != null and fx.death_story else sd["mat"]
+			if fx != null and fx.death_story and room is ShaderMaterial and _keep_wreck_paint(pc.get("faction", "")) and BREACH.v2_on():
+				var clocks: Dictionary = pc.get_or_add("room_clocks", {})
+				if not clocks.has(room):
+					clocks[room] = room.duplicate()
+				room = clocks[room]
+			am.surface_set_material(si, room)
 			continue
 		var length := float(pc.get("section_scale", 1.0))
 		var organic := bool(pc.get("organic", false))
@@ -2874,12 +2907,13 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 			pc["hull_mats"] = hm
 		if si < am.get_surface_count():
 			am.surface_set_material(si, hull_mat)
-		si += 1
 	if pc.has("cap"):
+		if first < surfs.size() and deadline >= 0 and Time.get_ticks_usec() >= deadline:
+			return surfs.size()
 		var mat := _slag_material(pc)
-		am.surface_set_material(mini(si, am.get_surface_count() - 1), mat)
+		am.surface_set_material(mini(surfs.size(), am.get_surface_count() - 1), mat)
 		pc["cap_mat"] = mat
-	return am
+	return -1
 
 
 static func _keep_wreck_paint(faction: String) -> bool:
@@ -3708,12 +3742,17 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		progress.set_stage("seal")
 	# Read-only fit reference, including the plating taken away by the cut. A piece on its own can have
 	# gaps on both sides of a narrow shelf, so its shell alone cannot tell an inside point from an outside one.
+	# On dense closed hulls the fit reference and the edge weld are
+	# independent. Give them the same lane budget. Open bays must capture
+	# the reference before polishing mutates any surfaces.
+	var has_open_bay_skin: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
+	var authored := bool(job.get("authored", false))
+	var overlap := authored and parallel and not has_open_bay_skin and pieces.size() > 1
 	var envelope_start := Time.get_ticks_usec()
-	var envelope: TriangleMesh = _section_envelope(pieces, abort) if bool(job.get("authored", false)) else null
+	var envelope: TriangleMesh = _section_envelope(pieces, abort) if authored and not overlap else null
 	var seal_start := Time.get_ticks_usec()
 	if not is_same(progress, null):
 		progress.envelope_usec = seal_start - envelope_start
-	var has_open_bay_skin: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
 	if has_open_bay_skin and str(job.get("faction", "")) == "voidsworn" and not plan.is_empty():
 		# Issue 2966 polish: trim protruding thin slivers, cull floating orphan shards, and fracture/bend exposed
 		# interior decks and bulkheads inward along the break planes and bite crater rim.
@@ -3736,9 +3775,27 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# one. Only boundary edges are counted, so this costs next to nothing beside the seal itself.
 	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
 	if lanes == 0:
+		if overlap:
+			envelope = _section_envelope(pieces, abort)
 		for pc: Dictionary in pieces:
 			if not is_same(abort, null) and abort.cancelled(): return []
 			_seal_edges(pc, abort)
+	elif overlap:
+		# The edge workers write piece dictionaries. Share only their
+		# immutable surface arrays with the envelope builder.
+		var shells: Array = []
+		for pc: Dictionary in pieces:
+			shells.append({"surfs": pc["surfs"]})
+		var fitted: Array[TriangleMesh] = [null]
+		_run_cut_batch(func(i: int) -> void:
+			if i == 0:
+				var start := Time.get_ticks_usec()
+				fitted[0] = _section_envelope(shells, abort)
+				if not is_same(progress, null):
+					progress.envelope_usec = Time.get_ticks_usec() - start
+			else:
+				_seal_edges(pieces[i - 1], abort), pieces.size() + 1, lanes, "death cut edges")
+		envelope = fitted[0]
 	else:
 		_run_cut_batch(func(i: int) -> void:
 			var pc_i: Dictionary = pieces[i]
@@ -3796,6 +3853,7 @@ static func _trace_tell(pieces: Array) -> void:
 	# Defer ArrayMesh creation to the main thread (_show_exact_tell) so concurrent worker cuts
 	# never race Godot's headless DummyMeshStorage RID_Owner.
 	pc0["tell_edges"] = edges
+	pc0["tell_arrays"] = PILOT.seam_arrays(edges)
 
 
 static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: int) -> Array:
@@ -8504,11 +8562,26 @@ static func _legacy_organic_tell(fx, s) -> void:
 # Never join an unfinished worker on the split frame. If the base cut is ready, finish its attachment when the split is
 # due. Use a built previous cut only if it has the same damage. Otherwise the hull holds its tell: issue 1232, a capital
 # killed before its first cut was ready (A16's cut ran 5.4 s on the PC against a 2.67 s death) popped with no pieces.
-# The wait is capped: a cut still running cold_cut_wall seconds of real time after the death ends in the no-pieces pop, so
-# the kill camera and the turn (both wait for the core flash) never hold longer than that (Board on PR 1240: well under the
-# first 12 s). A capital's death is 2.67 s, so a late cut adds at most about 2.3 s. Checked in fx/test/cold_kill_check.gd.
-# The paint grace never shortens the worker's wait. Once geometry is ready, it must fit the frame-budgeted upload.
+# The cold cut has a wall clock limit, even on a stalled worker (cold_kill_check.gd).
 static var cold_cut_wall := 5.0   # a tuning value; fx/test/kill_slowmo_check.gd lowers it to test the pop
+
+# Issue 3723: I15_11 had finished cutting and fitting its collider points
+# when the five-second timeout threw the result away during mesh creation.
+# A slower headless replay also reached the wall while sealing those
+# pieces. Give only already partitioned pieces a bounded finish window.
+# Polling never restarts the clock.
+const PUBLICATION_GRACE := 2.0
+
+
+static func _cut_wall_open(waited: float, cut: CutWork, job: Dictionary) -> bool:
+	if waited < cold_cut_wall:
+		return true
+	if waited >= cold_cut_wall + PUBLICATION_GRACE:
+		return false
+	if cut != null:
+		return cut.stage() in ["seal", "piece hulls and sites", "piece meshes"] or cut.base_ready()
+	return not job.get("prepared_meshes", []).is_empty() and not job.get("built", false)
+
 
 static func cut_wait_stage(s) -> String:
 	if s.damage_pending():
@@ -8563,7 +8636,8 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 		# the original cold-cut deadline. A cut that was ready by the cap can no longer hold the swap.
 		var uploading_at_cap: bool = current_ready and paint_expired and not job.get("built", false) and job.get("out") is Array \
 			and float(job.get("cut_ready_at", -INF)) <= paint_cap
-		if not uploading_at_cap and (fx.now < deadline or waited < cold_cut_wall):
+		var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
+		if not uploading_at_cap and (fx.now < deadline or _cut_wall_open(waited, cut, job)):
 			if current_ready:
 				job["death_priority"] = true
 				fx.prioritize_death_pieces(s, job)
@@ -8597,7 +8671,8 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	var pc0: Dictionary = pieces[0]
 	var mesh := pc0.get("tell_mesh") as ArrayMesh
 	if not pc0.has("tell_mesh") and pc0.has("tell_edges"):
-		mesh = PILOT.seam_mesh(pc0["tell_edges"] as PackedVector3Array)
+		mesh = PILOT.seam_mesh(pc0["tell_edges"] as PackedVector3Array, pc0.get("tell_arrays", []))
+		pc0.erase("tell_arrays")
 		pc0["tell_mesh"] = mesh
 	if mesh == null: return -INF
 	var old := s.get_meta("death_tell_mesh") as MeshInstance3D if s.has_meta("death_tell_mesh") else null

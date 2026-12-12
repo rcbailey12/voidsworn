@@ -945,6 +945,14 @@ class RebuildWork extends RefCounted:
 	var surface_cache: Dictionary
 	var out: Dictionary
 	var cancel := HULL.GeometryCancel.new()
+	# Keep the previous pass's large CPU buffers alive until its successor runs.
+	# Mesh resources, scene nodes and the drawn surface snapshot stay on main.
+	var retired_buffers: Array = []
+
+	func retire(previous: Dictionary) -> void:
+		for key in ["parts", "skin_a", "inside_a"]:
+			if previous.has(key):
+				retired_buffers.append(previous[key])
 
 	# Serialize the handoff with GeometryCancel.stop(), including cancellation during the last mesh upload.
 	func publish(result: Dictionary) -> void:
@@ -955,6 +963,7 @@ class RebuildWork extends RefCounted:
 
 
 static func rebuild(work: RebuildWork, job: Dictionary) -> void:
+	work.retired_buffers.clear()
 	work.publish(compute(job, work.surface_cache, work.cancel))
 
 

@@ -454,6 +454,7 @@ func release(wait := true) -> void:
 	_wreck_interiors.clear()
 	_piece_builds.clear()
 	_damage_ready.clear()
+	_surface_warm.clear()
 	_later.clear()
 	event_paths.clear()
 	_core_at.clear()
@@ -608,7 +609,7 @@ func reset_encounter() -> void:
 # dstate entries one battle fills (the rest are the session's warm resources: atlases, shaders, stock, pictures)
 const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
-	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial",
+	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals"]   # plate materials hold the last battle's hull textures
 
 
@@ -655,6 +656,7 @@ func _drop_encounter(deadline: int) -> void:
 	_wreck_interiors.clear()
 	_piece_builds.clear()
 	_damage_ready.clear()
+	_surface_warm.clear()
 	_later.clear()
 	event_paths.clear()
 	_core_at.clear()
@@ -2300,6 +2302,7 @@ func _finish_shield_skins() -> void:
 # shield breaks and death cues still run on their due step.
 const LIVE_MESH_BUDGET := 1500   # microseconds, soft budget on the main thread
 var _damage_ready: Array = []
+var _surface_warm: Array[Callable] = []
 var _pieces_first := false
 
 
@@ -2318,6 +2321,10 @@ func _apply_one_ready_damage() -> void:
 
 
 func _step_mesh_work(deadline: int) -> void:
+	# Uncovered arrivals have no prepare_battle_hulls pass. Only use idle
+	# slices, with one shared deadline even when a whole fleet arrives.
+	while not _surface_warm.is_empty() and _damage_ready.is_empty() and _piece_builds.is_empty() and Time.get_ticks_usec() < deadline:
+		_surface_warm.pop_front().call()
 	# The ship may have died after its completed wound was queued. Its death
 	# cut needs the new geometry now, even if the live queue is out of budget.
 	for i in range(_damage_ready.size() - 1, -1, -1):
@@ -2466,6 +2473,7 @@ func _prepare_battle_hulls() -> bool:
 	for value in ships.values():
 		var ship: SHIP = value
 		prep_step = "surfaces " + str(ship.id)
+		_prepare_destruction(ship, true)
 		FRAGMENTS.warm_source(ship)
 		if ship.weight <= 0:
 			continue
@@ -2641,6 +2649,7 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	pend("add:collider", t_col)
 	if defer_initial_cuts:
 		return
+	_prepare_destruction(s, false)
 	# Issue 2087: a scripted look bench row knows which ship will die. Battles still prepare every arrival.
 	if bool(info.get("cut_on_arrival", true)):
 		# Issue 1232: stagger only the cuts still waiting to start, so a late arrival is ready sooner.
@@ -2654,6 +2663,81 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 				pend("cut_first", t_c))
 	if warmed and DisplayServer.get_name() != "headless":
 		warm_arrival.call_deferred(s)
+
+
+# Keep imported resources resident for this stage. The task owns its private
+# list and touches no scene or FX state. The normal cut reaper also owns
+# these task IDs, including when an encounter ends during a load.
+static func _load_destruction_stock(paths: Array[String], stock: Array, abort: DEATH.CutAbort) -> void:
+	for path in paths:
+		if abort.cancelled(): return
+		if ResourceLoader.exists(path):
+			stock.append(load(path))
+
+
+func _prepare_destruction(ship: SHIP, covered: bool) -> void:
+	if passive or closed or ship.squadron or not ship.hull.authored or ship.hull.tri_count < BREACH.PROXY.MIN_TRIS:
+		return
+	# Dummy mesh and texture storage must stay on main in headless games.
+	if DisplayServer.get_name() == "headless": return
+	var key := PILOT.death_key(ship)
+	var stock: Dictionary = dstate.get_or_add("destruction_stock", {})
+	if not stock.has(ship.faction):
+		var paths: Array[String] = []
+		var asset := DEATH.DEATH_VFX.asset_for_faction(ship.faction)
+		for channel in DEATH.DEATH_VFX.spec(asset)["channels"]:
+			paths.append(DEATH.DEATH_VFX.tex_path(asset, channel))
+		if not key.is_empty():
+			for spec in PILOT._scrap_specs(key):
+				paths.append(PILOT.DIR + str(spec["path"]))
+		if key == PILOT.SUNWARD:
+			var sparks: Dictionary = PILOT.event(PILOT.HIT).get("maps", {}).get("sparks", {})
+			if sparks.has("kind"):
+				for channel in PILOT.CHANNELS.values():
+					paths.append(PILOT._path(sparks["kind"], channel))
+		if key == PILOT.GLASS: paths.append(DEATH.GLASS_CRACK)
+		stock[ship.faction] = []
+		var tid := submit_death_cut(_load_destruction_stock.bind(paths, stock[ship.faction], cut_abort))
+		collect_death_cut(tid)
+	# Retain the shaders and plume maps before the first mouth, without
+	# changing the hull's overrides, consuming random numbers or making marks.
+	if not dstate.has("destruction_paint"):
+		# The first Sunward magazine fires inline in death(). Its first
+		# dynamic load of core.gd can itself cost hundreds of milliseconds.
+		var core = load("res://fx/layers/core.gd")
+		dstate["destruction_paint"] = [core, mat(core.CORE_FLIPBOOK, 1, "#define COMPAT\n" if compat else "", "mat core flipbook"),
+			PILOT.card_material(self, {}), PILOT.tell_material(self), mat(SH.HOLE), mat(SH.MARK, 1), DAMAGE_PLUME.material(self),
+			HULL.shared_shader(HULL.interior_code(false)),
+			# The first rib also pays for binding the wreck shader's uniforms.
+			# Prime those without starting any real wreck's settling clock.
+			HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, BREACH.wound_of(ship.faction), ship.hull.L, 1.0)]
+	if covered: return
+	for mi: MeshInstance3D in ship.meshes:
+		if not is_instance_valid(mi) or not mi.mesh is ArrayMesh: continue
+		for si in mi.mesh.get_surface_count():
+			_surface_warm.append(_warm_damage_surface.bind(ship, mi, si))
+
+
+func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
+	if ships.get(ship.id) != ship or ship.dead or ship.gone or not ship._orig.is_empty(): return
+	if not is_instance_valid(part): return
+	var mi := part as MeshInstance3D
+	if not mi.mesh is ArrayMesh or si >= mi.mesh.get_surface_count(): return
+	ship.arrays_of(mi.mesh, si, true)
+	var source := mi.get_active_material(si)
+	var original := mi.mesh.surface_get_material(si)
+	var inside := HULL.interior_material(original)
+	if inside:
+		dark_interior(source)
+	if inside and not original.resource_name.ends_with("_inside_skin"):
+		if BREACH.v2_on():
+			BREACH._interior_v2(ship, mi, si, original, Transform3D.IDENTITY, {}, BREACH.wound_of(ship.faction))
+		return
+	if not inside:
+		hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+	hull_damage_template(source, 1.0, ship.faction == "chorus")
+	var surface := ship.damage_surface(self, mi, si, source)
+	if BREACH.v2_on(): HULL.set_v2(surface, BREACH.wound_of(ship.faction))
 
 
 # Issue 1232: a ship that arrives after the battle's warm-up (a reinforcement) draws its hull once with the death
