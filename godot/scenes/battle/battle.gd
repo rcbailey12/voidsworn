@@ -8937,10 +8937,10 @@ func _on_action(name: String, arg) -> void:
 				var cost := "Leave this battle?"
 				if in_campaign:
 					cost = "Return to the previous stop. Each surviving ship loses 10% of its maximum hull."
-				hud.show_menu("Retreat?", [["Stay", "menu_close"], ["Retreat", "retreat_confirm"]], 0, cost)
-				hud.menu.set_meta("retreat_prompt", true)
+				hud.show_menu("Retreat?", [["Stay", "menu_close"], ["Retreat", "retreat_confirm"]], 0, cost, "retreat_prompt")
 		"retreat_confirm":
-			if can_retreat and _can_act() and hud.menu != null and hud.menu.has_meta("retreat_prompt"):
+			if can_retreat and not ending and not _rules_halt_shown and not busy and not thinking and not warming and not ended \
+					and api != null and api.phase == "player" and hud.menu != null and hud.menu_tag == "retreat_prompt":
 				hud.hide_menu()
 				ended = true
 				result = {"result": "retreat", "rounds": int(V["round"]), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}

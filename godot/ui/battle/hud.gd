@@ -263,6 +263,7 @@ func _rebuild() -> void:
 	root.queue_free()
 	menu = null
 	menu_block = null
+	menu_tag = ""
 	endcard = null
 	end_block = null
 	tipcard = null
@@ -284,7 +285,7 @@ func _rebuild() -> void:
 		callv("show_end", _last["show_end"])
 	if _last.has("show_menu"):
 		var sm: Array = _last["show_menu"]
-		show_menu(sm[0], sm[1], keep_row, str(sm[2]) if sm.size() > 2 else "")
+		show_menu(sm[0], sm[1], keep_row, str(sm[2]) if sm.size() > 2 else "", str(sm[3]) if sm.size() > 3 else "")
 	if _last.has("show_ask"):
 		var sa: Array = _last["show_ask"]
 		ask_panel = null   # the old sheet went with the old root
@@ -1237,9 +1238,10 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 # is a paragraph under the title (the Keys page).
 var menu: PanelContainer
 var menu_block: Control = null   # issue 1559 item 1: the clear sheet under the menu that keeps clicks off the board
+var menu_tag := ""
 
 
-func show_menu(title: String, items: Array, row := -1, body := "") -> void:
+func show_menu(title: String, items: Array, row := -1, body := "", tag := "") -> void:
 	# a toggle in the menu builds it again: keep the keyboard on the same row
 	var refocus := row if row >= 0 else 0
 	if row < 0 and menu != null and is_instance_valid(menu):
@@ -1247,7 +1249,8 @@ func show_menu(title: String, items: Array, row := -1, body := "") -> void:
 		if fo != null and menu.is_ancestor_of(fo):
 			refocus = maxi(0, fo.get_index() - 1)   # row 0 is the title label
 	hide_menu()
-	_last["show_menu"] = [title, items, body]
+	menu_tag = tag
+	_last["show_menu"] = [title, items, body, tag]
 	# issue 1559 item 1: the menu is modal. A clear sheet under it eats every click (the board, the sheet, the log), the
 	# keyboard stays inside it (ui/theme/modal_focus.gd), and battle.gd lets only Esc through to the battle.
 	menu_block = ModalFocus.blocker(root)
@@ -1418,6 +1421,7 @@ func menu_row() -> int:
 
 func hide_menu() -> void:
 	_last.erase("show_menu")
+	menu_tag = ""
 	if menu != null:
 		menu.queue_free()
 		menu = null

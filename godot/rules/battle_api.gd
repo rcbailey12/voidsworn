@@ -1207,9 +1207,12 @@ func _player_handoff(restored := false) -> void:
 		return
 	R.checkEnd()
 	if not R.jt(B.get("over")) and B.get("emptyRounds", 0) >= MAX_EMPTY_ROUNDS:
-		R.logm("No ships can return to the field. The battle is lost.", "e")
 		# Boss battles cannot settle as a retreat.
-		if B["cfg"].get("kind") != "boss": B["withdraw"] = true
+		if B["cfg"].get("kind") == "boss":
+			R.logm("No ships can return to the field. The battle is lost.", "e")
+		else:
+			B["withdraw"] = true
+			R.logm("No ships can return to the field. Your remaining ships withdraw.", "e")
 		R._set_battle_end("loss", "fleet_lost")
 	if R.jt(B.get("over")):
 		_finish()

@@ -358,16 +358,39 @@ func _empty_rounds() -> void:
 			check(activations == 2 and api.phase == "player" and r.B.round == 3 and api._pendingP().size() == 1
 				and api.unit(ship.id).risen == 3, "Both enemies act once and the wreck returns (restore %s)" % restored)
 	api.round_saves = false
-	setup("vex", "voidsworn", ["warden"])
-	r.caps("player")[0].treeOff = 1
-	r.B.cfg.kind = "boss"
-	r.B.campaign = true
-	api._prep()
-	for i in (API.MAX_EMPTY_ROUNDS + 1) * 2:
+	for kind in ["battle", "boss"]:
+		setup("vex", "voidsworn", ["warden"])
+		r.caps("player")[0].treeOff = 1
+		r.B.cfg.kind = kind
+		r.B.campaign = true
+		api._prep()
+		for i in (API.MAX_EMPTY_ROUNDS + 1) * 2:
+			if api.phase != "enemy": break
+			api.step()
+		var want_result := "loss" if kind == "boss" else "retreat"
+		check(api.phase == "over" and api.battle_result() == want_result and bool(r.B.get("withdraw", false)) == (kind != "boss")
+			and r.B.round <= API.MAX_EMPTY_ROUNDS + 1,
+			"A permanently missing deployment settles cleanly as %s for %s" % [want_result, kind])
+	# Classic mode: a captured ship becoming the sole survivor must reset activated on the next round.
+	api.new_battle_scenario({"seed": 7, "fac": "hegemony", "enemies": ["h_picket", "h_picket"], "fac_player": "voidsworn",
+		"fleet": ["warden"], "admiral": "vex", "lineage": {"id": "vex", "picks": [], "capstone": null},
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1, "undo": true, "alt": false})
+	r.B.terrain.clear()
+	var captor: Dictionary = r.caps("player")[0]
+	var prize: Dictionary = r.caps("enemy")[0]
+	captor.dead = true
+	captor.hp = 0
+	prize.side = "player"
+	prize.captured = true
+	prize.activated = true
+	prize.mp = 0
+	prize.turnsLeft = 0
+	api.end_turn()
+	for i in 12:
 		if api.phase != "enemy": break
 		api.step()
-	check(api.phase == "over" and api.battle_result() == "loss" and r.B.round <= API.MAX_EMPTY_ROUNDS + 1,
-		"A permanently missing deployment cannot keep passing empty rounds")
+	check(api.phase == "player" and not prize.activated and api._pendingP().size() == 1 and api._pendingP()[0].id == prize.id,
+		"Classic mode resets a captured sole survivor's activation at the next round")
 
 
 func _escapes() -> void:
@@ -450,6 +473,41 @@ func _planned_aim() -> void:
 	api.fire(ship.id, 1, target.id)
 	var shots := api.take_events().filter(func(e): return e.t == "fire" and e.unit == ship.id)
 	check(shots.size() == 1 and shots[0].hc == forecast.hit, "Sable preview equals live hit odds")
+	# Grax Pack Closes: a lone ship moving 1 hex during Surge must not count its own original hex as an adjacent ally.
+	setup("grax", "corsair", ["c_reaver"], ["A:1:0"])
+	ship = r.caps("player")[0]
+	target = r.caps("enemy")[0]
+	at(ship, 8, 8)
+	at(target, 11, 8, 3)
+	r.B["cmd"] = {"id": "surge", "round": r.B["round"]}
+	var gmove := {}
+	for state in api.reach(ship.id):
+		if state.q == 9 and state.r == 8 and state.f == 0:
+			gmove = state
+			break
+	check(not gmove.is_empty(), "Grax 1-hex move is legal")
+	if not gmove.is_empty():
+		var gprev := api.preview_fire_at(ship.id, 1, target.id, gmove)
+		check(api.move(ship.id, gmove) and gprev.hit == api.preview_fire(ship.id, 1, target.id).hit,
+			"Pack Closes preview does not count the moving ship's own starting hex")
+	# Chorus Deep Throat: a moving Chorus flagship keeps its own +10 aim aura even when moving >2 hexes from its start.
+	setup("matriarch", "chorus", ["b_spitter"], ["C:0:1"])
+	ship = r.caps("player")[0]
+	ship["pflag"] = true
+	ship["mp"] = 5
+	target = r.caps("enemy")[0]
+	at(ship, 6, 8)
+	at(target, 12, 8, 3)
+	var cmove := {}
+	for state in api.reach(ship.id):
+		if state.q == 9 and state.r == 8 and state.f == 0:
+			cmove = state
+			break
+	check(not cmove.is_empty(), "Chorus flagship 3-hex move is legal")
+	if not cmove.is_empty():
+		var cprev := api.preview_fire_at(ship.id, 0, target.id, cmove)
+		check(api.move(ship.id, cmove) and cprev.hit == api.preview_fire(ship.id, 0, target.id).hit,
+			"Deep Throat preview keeps the flagship's own aura across a >2-hex move")
 
 
 func _breakthrough() -> void:
@@ -547,3 +605,22 @@ func _reassembly_credit() -> void:
 	r.legionTurn("enemy")
 	check(not wreck.dead and wing.kills == 0 and carrier.kills == 1 and r.B.ship_rollups[carrier.id].kills == 0,
 		"Reassembly removes the wing's kill and preserves its carrier's other kills")
+
+	# Surviving a lethal hit via Last Stand, then dying to a status tick and reassembling must not subtract an existing kill.
+	setup("vex", "voidsworn", ["warden"], [], null, ["d_jackal"], "deathless")
+	attacker = r.caps("player")[0]
+	wreck = r.caps("enemy")[0]
+	r.B.legion.enemy.max = 1
+	wreck.fx["lastStand"] = true
+	attacker.kills = 1
+	var prevented_hit := r._combat_hull(wreck, wreck.hp, r._combat_source(attacker, attacker.weapons[0]))
+	r.killUnit(wreck, attacker, false, prevented_hit)
+	check(not wreck.dead and wreck.usedLastStand and not wreck.has("killedBy") and attacker.kills == 1,
+		"Last Stand prevents death without stamping killedBy or awarding a kill")
+	r._combat_status(wreck, "acid", r._combat_source(attacker, attacker.weapons[0]))
+	r.queueDeath(wreck, [], r._combat_tick(wreck, "acid", "Acid", wreck.hp))
+	r.flush_deferred()
+	r.B.round += 1
+	r.legionTurn("enemy")
+	check(not wreck.dead and attacker.kills == 1 and r.B.ship_rollups[attacker.id].kills == 0,
+		"Last Stand followed by a status death and reassembly preserves unrelated attacker kills")

@@ -2127,7 +2127,7 @@ func startSideTurn(side) -> int:
 	var risen = legionTurn(side)
 	for u in B["units"]:
 		if jt(u.get("dead")) or u["side"] != side: continue
-		if jt(u.get("isSq")): u["activated"] = false
+		if jt(u.get("isSq")) or jt(u.get("activated")): u["activated"] = false
 		u["braced"] = false; u["coverBy"] = null; u["postFire"] = false; u["postMp"] = 0; u["pivotUsed"] = false; u["moved"] = false;   # issue 1560: Full ahead opens again each turn
 		u["lockOn"] = false; u["focus"] = false; u["fullAhead"] = false; u["noTurn"] = false; u["evBuff"] = 0; u["order"] = null; u["ramBoost"] = 0
 		u["mp"] = max(1, u["speed"] - u["st"]["engine"]); u["turnsLeft"] = u["turns"]
@@ -3531,8 +3531,8 @@ func _hitChance_raw(u, w, t) -> float:
 	if sa != null and u["side"] == "enemy" and t["side"] == "player" and not jt(t.get("isSq")) and cmdActive("player", "hunt") and not inArc(u, t, "F"): c -= float(sa["n"])   # Ostrel T3b
 	var td = treeSkill("throatDeep")
 	if td != null and u["side"] == "player" and not jt(u.get("isSq")):
-		var fgT = null
-		if B != null:
+		var fgT = u if jt(u.get("pflag")) else null
+		if fgT == null and B != null:
 			for x in B["units"]:
 				if jt(x.get("pflag")) and not jt(x.get("dead")): fgT = x; break
 		if fgT != null and hdist(u, fgT) <= 2: c += treeAddVal(u, "aim", td["n"])   # Chorus shared C1b
@@ -3549,7 +3549,7 @@ func _hitChance_raw(u, w, t) -> float:
 	var pcP = treeSkill("packCloses")
 	if pcP != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge"):
 		for x in alive("player"):
-			if x != u and not jt(x.get("isSq")) and hdist(x, u) == 1: c += treeAddVal(u, "aim", pcP["n"]); break   # Grax T2a
+			if x["id"] != u.get("id") and not jt(x.get("isSq")) and hdist(x, u) == 1: c += treeAddVal(u, "aim", pcP["n"]); break   # Grax T2a
 	var pgP = treeSkill("patchGuns")
 	if pgP != null and u["side"] == "player" and not jt(u.get("isSq")) and jt(u.get("treeAimGuns")): c += treeAddVal(u, "aim", u["treeAimGuns"])   # Vesh T1b
 	var psP = treeSkill("preyScent")
@@ -5066,13 +5066,6 @@ func killCauseOf(w, t) -> String:
 	return "blast"
 func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft := false) -> void:
 	lastLightCheck(t, true)   # issue 1653: a flagship that falls outright also lights Sinking Standard
-	if t != null and by != null and not jt(t.get("killedBy")):
-		if jt(by.get("isSq")):
-			var pu = null
-			for x in B["units"]:
-				if x["id"] == by.get("parent"): pu = x; break
-			t["killedBy"] = (pu if pu != null else by)["name"]
-		else: t["killedBy"] = by["name"]
 	if jt(t.get("dead")): return
 	if jt(t["fx"].get("lastStand")) and not jt(t.get("usedLastStand")):
 		t["usedLastStand"] = true; t["hp"] = 1; flt(t, "Last stand", "#f0b35a", -30); logm(String(t["name"]) + " refuses to die! (Last stand)", "s"); return
@@ -5081,6 +5074,13 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 	var legion = legionCan(t)
 	if not legion and jt(t.get("reanimate")) and not jt(t.get("reanimated")) and not jt(t.get("pyre")) and not (t.get("fac") == "deathless" and jt(t.get("t")) and jt(t["t"].get("reanimate"))) and rnd() < 0.35:
 		t["reanimated"] = true; t["hp"] = JSM.jsround(t["maxHp"] * 0.3); flt(t, "Rebuilding", eclCol(t), -30); logm(String(t["name"]) + " reassembles itself from the wreckage.", "e"); return
+	if t != null and by != null and not jt(t.get("killedBy")):
+		if jt(by.get("isSq")):
+			var pu = null
+			for x in B["units"]:
+				if x["id"] == by.get("parent"): pu = x; break
+			t["killedBy"] = (pu if pu != null else by)["name"]
+		else: t["killedBy"] = by["name"]
 	t["dead"] = true; t["hp"] = 0
 	CombatRecords.kill(B, RUN, t, fatal)
 	if by != null and by["side"] == "player" and t["side"] == "enemy":   # Razormaw T2b, Matriarch capstone 2: the kill is recorded
@@ -8125,7 +8125,7 @@ func stateView(u, s) -> Dictionary:
 	var v = dup(u)
 	_update_state_view(v, s, u.get("hexMoved"), jt(u.get("isSq")))
 	# Only project offensive flags. Never dispatch movement effects on the live board.
-	if u["side"] == "player" and not jt(u.get("isSq")) and (s.get("move_hexes", 0) > 0 or (s.get("path") is Array and not s.path.is_empty())):
+	if u["side"] == "player" and not jt(u.get("isSq")) and (s.get("move_hexes", 0) > 0 or (s.get("path") is Array and not s["path"].is_empty())):
 		if treeSkill("formation") != null and _in_formation(v): v["treeFormation"] = 1
 		if treeSkill("shadowPos") != null and cmdActive("player", "hunt") and treeInEnemyRear(v): v["treeShadowPos"] = 1
 	return v

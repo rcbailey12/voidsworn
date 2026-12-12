@@ -91,6 +91,7 @@ static func ship_returned(battle: Dictionary, run, unit: Dictionary) -> void:
 	var id: String = unit["id"]
 	var credited: String = unit.get("provisionalKiller", "")
 	# A status tick can name its source in the report without awarding a unit kill.
+	# killUnit writes killedBy only after death-prevention guards, so its presence matches by.kills += 1.
 	var unit_credit := unit.has("killedBy")
 	unit.erase("provisionalKiller")
 	unit.erase("killedBy")
@@ -107,7 +108,7 @@ static func ship_returned(battle: Dictionary, run, unit: Dictionary) -> void:
 			ship_rollup(battle, killer)["kills"] -= 1
 			if unit_credit and credited.is_empty(): credited = event.get("source_unit_id", killer)
 		break
-	# Unit credit feeds campaign kills and captain XP, even without a hit record.
+	# Unit credit is only reversed when killUnit actually awarded a unit kill.
 	if not credited.is_empty():
 		for attacker in battle["units"]:
 			if attacker["id"] == credited:
