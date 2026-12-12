@@ -8,7 +8,7 @@ const dir = process.argv[2];
 if (!dir) { console.error('usage: node load_clock_report.js <folder>'); process.exit(2); }
 // [log name, label, battles the drive times]
 const LAUNCHES = [['quick', 'Quick battle, first launch', 4], ['campaign', 'Campaign first battle', 1], ['second', 'Quick battle, second launch', 2]];
-const GROUPS = ['scene load', 'fleet build', 'board and world', 'ship import', 'world finish', 'effects', 'UI', 'other'];
+const GROUPS = ['scene load', 'fleet build', 'board and world', 'ship import', 'world finish', 'effects', 'UI', 'opening', 'other'];
 const s = (ms) => (ms == null ? '-' : (ms / 1000).toFixed(1));
 
 const out = ['# Battle load: click to first order (issue 3010)', ''];
@@ -47,7 +47,7 @@ const top3 = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 3);
 out.push('', 'Top three stages over every timed battle (summed): ' + top3.map(([k, v]) => `${k} ${s(v)} s`).join(', ') + '.');
 out.push('', 'Stage names are battle.gd load phases or load_clock stamps; each stage runs from its stamp to the next.',
   'click: the click to the next stamp (on the map, the fleet\'s jump flight and the campaign\'s battle setup). scene_ready: the title or map cleared and the battle scene made.',
-  'cover_drop: the battle on screen until it first takes an order. ships, fx_warmup and the other phases split "start" only on a windowed (sliced) load.');
+  'cover_drop to first_order: opening setup, banner, batch and input handoff. ships, fx_warmup and the other phases split "start" on a sliced load.');
 fs.writeFileSync(path.join(dir, 'summary.md'), out.join('\n') + '\n');
 console.log(out.join('\n'));
 process.exit(missing ? 1 : 0);

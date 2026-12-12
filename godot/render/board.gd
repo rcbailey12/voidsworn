@@ -62,6 +62,9 @@ var rock_meshes: Array = []
 var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the rules laid down during this battle
 var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
 var _warm_hulks: Dictionary[String, Node3D] = {}  # one drawn, unplaced fallback per eligible hull code
+var stage_hulk_stock := false
+const STAGE_HULK_LIMIT := 12
+var _hulk_stock := {}   # Asset fingerprint -> imported scene, immutable burnt materials and first-draw status.
 var built := 0               # how many times build() ran (a late wreck check knows its battle is gone)
 var props_world := false     # G4 world draws the rocks, debris and nebula; the board keeps hulks, stations and the planet
 var title_backdrop := false   # issue 1434: set by the battle for the title menu's backdrop (see _planet)
@@ -331,7 +334,10 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		_drop_terrain_loads(false)
 		for p in _terrain_files():
 			if _terrain_keep.has(p):
-				continue   # loaded by an earlier battle or the title this session: load() is a cache hit
+				var kept = _terrain_keep[p]
+				_terrain_keep.erase(p)
+				_terrain_keep[p] = kept
+				continue   # loaded by an earlier battle this session: load() is a cache hit
 			if ResourceLoader.load_threaded_request(p) == OK:
 				_terrain_loads.append(p)
 		t = _step("terrain_request", t)
@@ -359,7 +365,13 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 			else:
 				var res = ResourceLoader.load_threaded_get(p)
 				if res != null:
-					_terrain_keep[p] = res   # kept for the session, so load() finds it cached in this battle and the next
+					if title_backdrop:
+						_terrain_local.append(res)   # title backdrop stays local so station/hulk scenes leave VRAM on exit
+					else:
+						_terrain_keep.erase(p)
+						if _terrain_keep.size() >= TERRAIN_KEEP_LIMIT:
+							_terrain_keep.erase(_terrain_keep.keys()[0])
+						_terrain_keep[p] = res   # kept for the session (bounded LRU), so load() finds it cached next battle
 		_terrain_loads.clear()
 		if not running.is_empty():
 			printerr("[board] %d terrain file(s) still loading after %d ms; the terrain loads them itself: %s" % [running.size(), TERRAIN_WAIT_MS, ", ".join(running)])
@@ -420,9 +432,15 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	_step("look", t)
 
 
-# issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): every terrain file loaded once for the
-# session. GPU-holding static: render/static_caches.gd clears it before the engine exits.
+# issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): recent battle terrain files kept
+# across repeats (bounded LRU; title backdrops keep their own local list). GPU-holding static: static_caches clears it.
+const TERRAIN_KEEP_LIMIT := 16
 static var _terrain_keep := {}
+var _terrain_local: Array = []
+
+
+static func terrain_keep_count() -> int:
+	return _terrain_keep.size()
 
 
 static func clear_static() -> void:
@@ -447,7 +465,14 @@ func _drop_terrain_loads(wait := true) -> void:
 
 # Issue 3055: the battle stage keeps this board between battles. Its meshes go in main's slices (battle.gd
 # stage_encounter_nodes); this drops what the last build still held, as a leave did. The next build makes the rest.
+func _evict_ephemeral_planet() -> void:
+	if is_instance_valid(planet_node) and planet_node.has_meta("ephemeral_bake_key"):
+		preload("res://world/world_bake.gd").evict_ephemeral(String(planet_node.get_meta("ephemeral_bake_key")))
+
+
 func reset_encounter() -> void:
+	_evict_ephemeral_planet()
+	_terrain_local.clear()
 	for station in _station_pending:
 		if is_instance_valid(station):
 			station.free()
@@ -460,6 +485,8 @@ func reset_encounter() -> void:
 
 
 func _exit_tree() -> void:
+	_evict_ephemeral_planet()
+	_terrain_local.clear()
 	for station in _station_pending:
 		station.free()
 	_station_pending.clear()
@@ -1344,12 +1371,28 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 	for code: String in _wreck_hulk_codes():
 		if _warm_hulks.has(code):
 			continue
-		var node := _make_hulk(code)
+		var stock: Dictionary = {}
+		var key := SV.hull_asset_key(code) if stage_hulk_stock else ""
+		if not key.is_empty():
+			if _hulk_stock.has(key):
+				stock = _hulk_stock[key]
+				_hulk_stock.erase(key)
+			else:
+				stock = A4P.hulk_stock(code)
+			if not stock.is_empty():
+				if _hulk_stock.size() >= STAGE_HULK_LIMIT:
+					_hulk_stock.erase(_hulk_stock.keys()[0])
+				_hulk_stock[key] = stock
+		var node := _make_hulk(code) if stock.is_empty() else A4P.hulk(code, stock)
 		if node == null:
+			continue
+		_warm_hulks[code] = node
+		if stock.get("drawn", false):
+			node.hide()
+			props.add_child(node)
 			continue
 		var at := cam.global_transform * Vector3(0, 0, -30)
 		node.transform = Transform3D(Basis.from_scale(_hulk_scale(node)), props.to_local(at))
-		_warm_hulks[code] = node
 		props.add_child(node)
 		BV.fit_hulk(node, at - Vector3.UP * 2.0)
 		for i in 2:
@@ -1362,6 +1405,8 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 					node.hide()
 				return
 		node.hide()
+		if not stock.is_empty():
+			stock["drawn"] = true
 
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk
@@ -1627,7 +1672,7 @@ func _planet() -> void:
 	planet_ready_ms = -1
 	mi.set_meta("planet_look", look_kind)
 	var gen := built
-	await PL.install_board(mi, shell, look_kind, seed_v, sun)
+	await PL.install_board(mi, shell, look_kind, seed_v, sun, title_backdrop)
 	if built == gen:
 		planet_pending = false   # an older build's install never clears a newer build's wait
 		planet_ready_ms = Time.get_ticks_msec() - planet_t0   # Neon item 7: when the planet itself finished

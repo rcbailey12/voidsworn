@@ -1317,6 +1317,10 @@ func _drop_stage_if(b: Node) -> void:
 # Leaving a battle played on the stage: park it at once (hidden, off, no sky), then free its battle's nodes a few
 # milliseconds a frame behind the next screen, as _free_in_slices does for a whole battle, and reset it there.
 func _park_stage(b: Node, parts: Dictionary) -> void:
+	if b.gfx != null and b.gfx.released:
+		_drop_stage_if(b)
+		_park_recovery_battle(b)
+		return
 	var t := Time.get_ticks_usec()
 	_retire_t0 = t
 	b.park_stage()

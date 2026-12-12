@@ -1083,7 +1083,7 @@ static func _packed_piece(path: String) -> PackedScene:
 ## fireball, vapour and drum pops use, and each ship's own pilot death), plus the fire ramp of each faction present, and
 ## returns the cards: fx keeps them for the battle (dstate "pilot_cards"), so the maps stay loaded. The same maps and
 ## material a kill makes; nothing about the look changes. fx.prepare_battle_hulls calls it under the load cover.
-static func prepare_cards(fx) -> Array[Resource]:
+static func _card_stock(fx) -> Array:
 	var keys: Array = [HIT, SUNWARD]
 	var factions: Array = []
 	for value in fx.ships.values():
@@ -1092,6 +1092,20 @@ static func prepare_cards(fx) -> Array[Resource]:
 		if not value.squadron and not factions.has(value.faction): factions.append(value.faction)
 		if not value.squadron and value.faction == event(MERIDIAN).get("faction") and not keys.has(MERIDIAN):
 			keys.append(MERIDIAN)
+	return [keys, factions]
+
+
+static func card_stock_key(fx) -> String:
+	var stock := _card_stock(fx)
+	stock[0].sort()
+	stock[1].sort()
+	return str(stock)
+
+
+static func prepare_cards(fx) -> Array[Resource]:
+	var stock := _card_stock(fx)
+	var keys: Array = stock[0]
+	var factions: Array = stock[1]
 	var out: Array[Resource] = []
 	for key in keys:
 		var layers: Variant = event(key).get("maps")
@@ -1138,6 +1152,7 @@ static func warm_draws(fx, parent: Node3D) -> Array[Resource]:
 		card.name = "PilotWarmCard" if i == 0 else "PilotWarmCard%d" % i
 		card.mesh = fx.pictures().quad
 		card.material_override = cards[i]
+		(cards[i] as ShaderMaterial).set_shader_parameter("born", fx.now)
 		card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		card.position = Vector3((i % 4) * 0.6, 1.5 + (i / 4) * 0.6, 0.0) * fx.unit
 		parent.add_child(card)

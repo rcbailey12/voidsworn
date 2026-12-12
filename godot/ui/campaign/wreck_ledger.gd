@@ -218,8 +218,6 @@ func _draw_detail() -> void:
 	UiF2.style_button(confirm, "primary", ui.k, 18.0, ui.cue_role("takeSalvage", "primary"))
 	var enter := ui.keycap("Enter") as Label
 	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var row := ui.hbox(10) as HBoxContainer
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(44))
 	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
 	confirm.pressed.connect(confirm_pick)
@@ -228,7 +226,13 @@ func _draw_detail() -> void:
 	foot.add_child(enter)
 	detail.add_child(foot)
 	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
-	if not confirm.disabled: confirm.call_deferred("grab_focus")
+	if not confirm.disabled: _focus_confirm.call_deferred()
+
+
+func _focus_confirm() -> void:
+	# Two picks in one frame can detach the first button before deferred focus runs.
+	if is_instance_valid(confirm) and confirm.is_visible_in_tree() and not confirm.disabled:
+		confirm.grab_focus()
 
 
 func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
