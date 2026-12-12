@@ -965,59 +965,58 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 
 static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int) -> ArrayMesh:
 	if baked == null or baked.get_surface_count() != 2: return null
-	if pending.has("mesh"):
-		var ready: ArrayMesh = pending["mesh"]
-		pending.clear()
-		ready.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
-		return ready
-	var arrays: Array = pending["arrays"] if pending.has("arrays") else baked.surface_get_arrays(0)
-	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	# The geometry-only GLB separates its two surfaces but has no hull UVs.
-	# Glass uses the live triangle's UVs per hull unit, not a rescale of its
-	# atlas island to fit the shard's bounds. The edge and underside are separate.
-	var chart: PackedVector2Array = patch["uv"]
-	var w: Vector3 = (patch["weights"] as Vector3).clamp(Vector3.ZERO, Vector3.ONE)
-	w /= maxf(w.x + w.y + w.z, 0.001)
-	var bounds := baked.get_aabb()
-	var colors: PackedColorArray = patch["colors"]
-	# Take exclusive ownership before writing to avoid a packed-array copy on resume.
-	var painted_colors: PackedColorArray = pending.get("colors", PackedColorArray())
-	pending.erase("colors")
-	if not colors.is_empty(): painted_colors.resize(points.size())
-	var uv: PackedVector2Array = pending.get("uv", PackedVector2Array())
-	pending.erase("uv")
-	if not chart.is_empty(): uv.resize(points.size())
-	var tri: PackedVector3Array = patch["triangle"]
-	var contact: Vector3 = patch["contact"]
-	var to_hull := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * metres_per_card_unit)
-	for i in range(int(pending.get("next", 0)), points.size()):
-		if (i & 127) == 0 and Time.get_ticks_usec() >= deadline:
-			pending.merge({"next": i, "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
-			return null
-		var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0, 1)
-		var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0, 1) * (1.0 - u)
-		var bary := w.lerp(Vector3(1.0 - u - v, u, v), 0.55)
-		if metres_per_card_unit > 0.0:
-			bary = _chart_weights(contact + to_hull * points[i], tri)
-		if not chart.is_empty(): uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
-		if not colors.is_empty(): painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
-	if not uv.is_empty():
-		if metres_per_card_unit > 0.0 and arrays[Mesh.ARRAY_NORMAL] != null:
-			# Geometry-only GLBs have no tangents. Keep the hull's normal/finish
-			# maps in the new UV frame, even where the UV edge is clamped.
-			var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse(), pending, deadline)
-			if pending.has("tangents"):
-				pending.merge({"next": points.size(), "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
+	var mesh: ArrayMesh = pending.get("mesh")
+	if mesh == null:
+		var arrays: Array = pending["arrays"] if pending.has("arrays") else baked.surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		# The geometry-only GLB separates its two surfaces but has no hull UVs.
+		# Glass uses the live triangle's UVs per hull unit, not a rescale of its
+		# atlas island to fit the shard's bounds. The edge and underside are separate.
+		var chart: PackedVector2Array = patch["uv"]
+		var w: Vector3 = (patch["weights"] as Vector3).clamp(Vector3.ZERO, Vector3.ONE)
+		w /= maxf(w.x + w.y + w.z, 0.001)
+		var bounds := baked.get_aabb()
+		var colors: PackedColorArray = patch["colors"]
+		# Take exclusive ownership before writing to avoid a packed-array copy on resume.
+		var painted_colors: PackedColorArray = pending.get("colors", PackedColorArray())
+		pending.erase("colors")
+		if not colors.is_empty(): painted_colors.resize(points.size())
+		var uv: PackedVector2Array = pending.get("uv", PackedVector2Array())
+		pending.erase("uv")
+		if not chart.is_empty(): uv.resize(points.size())
+		var tri: PackedVector3Array = patch["triangle"]
+		var contact: Vector3 = patch["contact"]
+		var to_hull := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * metres_per_card_unit)
+		for i in range(int(pending.get("next", 0)), points.size()):
+			if (i & 127) == 0 and Time.get_ticks_usec() >= deadline:
+				pending.merge({"next": i, "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
 				return null
-			if not tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = tangents
-		arrays[Mesh.ARRAY_TEX_UV] = uv
-	if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
-	pending.clear()
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	if Time.get_ticks_usec() >= deadline:
-		pending["mesh"] = mesh
-		return null
+			var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0, 1)
+			var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0, 1) * (1.0 - u)
+			var bary := w.lerp(Vector3(1.0 - u - v, u, v), 0.55)
+			if metres_per_card_unit > 0.0:
+				bary = _chart_weights(contact + to_hull * points[i], tri)
+			if not chart.is_empty(): uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
+			if not colors.is_empty(): painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
+		if not uv.is_empty():
+			if metres_per_card_unit > 0.0 and arrays[Mesh.ARRAY_NORMAL] != null:
+				# Geometry-only GLBs have no tangents. Keep the hull's normal/finish
+				# maps in the new UV frame, even where the UV edge is clamped.
+				var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse(), pending, deadline)
+				if pending.has("tangents"):
+					pending.merge({"next": points.size(), "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
+					return null
+				if not tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = tangents
+			arrays[Mesh.ARRAY_TEX_UV] = uv
+		if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
+		pending.clear()
+		mesh = ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		if Time.get_ticks_usec() >= deadline:
+			pending["mesh"] = mesh
+			return null
+	else:
+		pending.clear()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
 	return mesh
 
