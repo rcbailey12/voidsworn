@@ -292,6 +292,7 @@ func _check_sway_reuse(fx) -> void:
 	for ship in fx.ships.values():
 		if not ship.shielded or ship._shield_tm == null:
 			continue
+		_check(ship.hull.tm != null, "the playable battle keeps its hull collision mesh")
 		var visual: Node3D = ship.root.hull
 		var part: Node3D = ship._ref_mi
 		var fitted: Transform3D = visual.transform
@@ -378,6 +379,7 @@ func _model_reuse(b: Node) -> void:
 	b._drop_preload()
 	await process_frame
 	_check(retired.get_ref() == null, "title textures leave with the showcase before the next fleet loads")
+	await _title_hull_lifetime(path)
 	var unit := {"id": "old", "code": key, "fac": "voidsworn", "cls": "Frigate", "facing": 0}
 	b._preload[path] = ResourceLoader.load(path)
 	var paint: Dictionary = b._stage_model_paint(path)
@@ -405,6 +407,42 @@ func _model_reuse(b: Node) -> void:
 	next.free()
 	b._drop_preload()
 	ships.erase(key)
+
+
+# Issue 3722: inspect the live title, before freeing it could hide retained collision data.
+# Use a real imported mesh path even on CI, where the installed fleet is absent.
+func _title_hull_lifetime(path: String) -> void:
+	var manifest := SV.manifest()
+	var original: Dictionary = manifest["ships"]
+	manifest["ships"] = original.duplicate()
+	for code in ["V16_37", "V15_37", "V14_23", "I14_23", "I11_37", "I15_11", "I16_11"]:
+		manifest["ships"][code] = {"res": path, "src": "fixture"}
+	var before := Hull.kept_hull_counts()
+	var seen := {}
+	for visit in [[1, "planet"], [4, "open"], [4, "planet"]]:
+		var sc = preload("res://scenes/battle/battle.tscn").instantiate()
+		sc.showcase = true
+		sc.title_backdrop = true
+		sc.args = {"sliced-load": true, "quality": "high", "fac": "ithar", "seed": visit[0], "map": visit[1]}
+		root.add_child(sc)
+		var deadline := Time.get_ticks_msec() + 30000
+		while not sc.showcase_ready and Time.get_ticks_msec() < deadline:
+			await process_frame
+		_check(sc.showcase_ready and sc.views.size() >= 5, "Glasswrights title loaded %s" % str(visit))
+		for sv in sc.views.values():
+			seen[sv.code] = true
+			var h = sv.attach
+			_check(h != null and h.tri_count > 0 and not h.nozzles.is_empty() and sv.fx_engines,
+				"title keeps fitted engines on %s" % sv.code)
+			_check(h != null and h.tm == null and h.bvh_ranges.is_empty(),
+				"title released the collision mesh for %s" % sv.code)
+		_check(Hull.kept_hull_counts().hull_geometry == before.hull_geometry,
+			"the live title added no cached faces or collision meshes")
+		sc.stop_build()
+		sc.queue_free()
+		await process_frame
+	manifest["ships"] = original
+	_check(seen.has("ithar|bomber") and seen.has("I15_11"), "covered bomber wings and cruisers")
 
 
 func _model_cache_limit(b: Node) -> void:
