@@ -15,7 +15,7 @@
 4. **The Chorus (`B1` + `4A`):** Grown immediately after Ardent's collapse 4,000 years ago (fixing r8's "centuries after" contradiction). **Stellar-resonance cold dormancy** around `H-3 Calyx` kept the main swarm sleeping in deep space until the Eclipse ignited the Siphoning ~150 years ago. **Acid-vat alloy and biomass digestion** breaks down both enemy crews and metal hulls into `bio`. Full Chorus purity: zero credits, zero human diplomacy, never fields steel warships (companion engine ticket `#3627`), sentences strictly 12 words or fewer.
 5. **Eclipse (`C1` + R2 article rule):** Short badge and table display name stays **`Eclipse`** (`FACTIONS.deathless.n = "Eclipse"` keeps `faction_name_check.gd` green), while running prose uses **`"the Eclipse"`** (`stop the Eclipse`, `shatter the Eclipse's siphon`, `the Eclipse's archival frames`). Visual canon is locked to live built ships (`docs/playbooks/factions.md` R571, `tools/blender/kits/eclipse/stack.py`, `godot/fx/faction_looks.json`): **satin violet-obsidian plates, thin cold violet-white corona, violet-white core, and warm white-gold drive and portrait-ring accents (no bronze, no green, no silver)**. Long cold-cycle dormancy explains low frame counts across 4,000 years. Shipyards lawfully wake unassigned minds from cold Archive storage, while Beat 2 takes place at an isolated yard with none staged locally.
 6. **The Glasswrights (`2A` + `6A`):** Live 300 to 400 years (~10 to 13 generations across 4,000 years). Hulls are **opaque warm-white pearl ribbons and glowing stained-glass mosaic seams** (never clear, smoked, or faceted crystal). Reserve "three centuries" for individual veteran ships and captains. Ardent, the Lattice, and `The Unfinished` trace back to **our ancestors ten generations ago**, preserved in optical light-archives. Mobile kiln-flocks still blow warships from reclaimed `cullet`, while pre-collapse Ardent primary hardware is irreplaceable.
-7. **Multi-sector continuity, prose discipline, and Nemesis naming (`2A`, `3A`, `5A`, `6A`, R2):** Command Desk blurbs read like player-facing narrative game copy (never art-brief checklists, never `"alien"`, and zero semicolons) and state the shared Starwright origin plainly in one line on Glasswrights, Eclipse, and Chorus. Sector Nemeses rotate across sectors (`H2 != H1`, `H3 != H2`), so Sector II and III callbacks track fleet reputation, intercepted feeds, and Sector I actions using Chorus-safe phrasing without blaming a new sector's commander for Sector I's raid. All six `NEM_FAC` name, title, and scar pools align cleanly to `ADMIRALS`. Zero semicolons (`;`) and zero em or en dashes appear in player-facing prose. All retired names and old ship descriptions are purged.
+7. **Multi-sector continuity, prose discipline, and Hunter naming (`2A`, `3A`, `5A`, `6A`, R2, R575):** Command Desk blurbs read like player-facing narrative game copy (never art-brief checklists, never `"alien"`, and zero semicolons) and state the shared Starwright origin plainly in one line on Glasswrights, Eclipse, and Chorus. Sector Hunters (internal code key `nem_` / `NEM_FAC`) rotate across sectors (`H2 != H1`, `H3 != H2`), so Sector II and III callbacks track fleet reputation, intercepted feeds, and Sector I actions using Chorus-safe phrasing without blaming a new sector's commander for Sector I's raid. All six `NEM_FAC` name, title, and scar pools align cleanly to `ADMIRALS`. Zero semicolons (`;`) and zero em or en dashes appear in player-facing prose. All retired names, old ship descriptions, and oceanic/maritime holdouts are purged (R575, PR #3747).
 
 ---
 
@@ -84,8 +84,9 @@ Three contested star sectors spanning roughly 20 to 60 light-years surround the 
 | Post-battle wreck work | Strip the wrecks, Spoils (credits), Scrap rig | Salvage the field, Salvage rig |
 | Core mechanics | core, signal, protocol, sync (a core is "it") | patron, sigil, boon, favour (code keys stay) |
 | Crusade honor terms | the Oath, the dawn watch, chalked roll | saint, relic, rite, prayer, Imperium, Emperor, Throne, heresy, inquisitor, confessor, litany, purity seal |
-| Space ships | hulls, bulkheads, escape pods, wrecked, falling | sea words: Sinking, lifeboats, keels, anchors, crow's nests, cloth sails |
-| Chorus voice & economy | biomass, brood, swarm, Acid thorns, taste, heat | credits (in Chorus copy), hive, hive mind, Leviathan, synapse, song, choir, hymn, chant |
+| Space ships and fleets | hulls, bulkheads, escape pods, wrecked, falling, Port flank / Starboard flank, picket corvettes, fleets, pilot, killing hit | sea words: Sinking, lifeboats, keels, anchors, crow's nests, cloth sails, broadside, picket boats, tugs, twitchy navies, helmsman |
+| Sector rival | Hunter (code keys stay `nem_` / `NEM` / `NEM_FAC`) | Nemesis (retired in player text, R575) |
+| Chorus voice & economy | biomass, brood, swarm, Caustic filaments, Thermal rush, Regrowth surge, Sealed Vents, taste, heat, vacuum/void imagery | credits (in Chorus copy), hive, hive mind, Leviathan, synapse, song, choir, hymn, chant, any oceanic/sea/mold words (tide, undertow, swell, deep, gills, kelp, reef, krill, drowned, abyssal, mold) |
 | Eclipse naming | Short badge/header `Eclipse` (`FACTIONS.deathless.n`), running prose `the Eclipse` (`stop the Eclipse`, `the Eclipse's siphon`) | Bare `Eclipse` as a direct object or subject in prose where `"the Eclipse"` reads more naturally |
 | Punctuation | commas, colons, periods, parentheses | em dashes, en dashes, or semicolons in player-facing prose (strictly zero) |
 
@@ -107,7 +108,7 @@ Two deliberate shared threads: the Chorus's second throat is called **Memory** b
 
 1. **Original only:** Zero names lifted from Warhammer 40k, Battlefleet Gothic, Age of Sigmar, Star Wars, StarCraft, Halo, or other franchises.
 2. **Space, not sea:** No nautical hardware or sea-ship idioms. Glasswright `crystal vanes` are the one exception (light-catching optical vanes, not cloth sails).
-3. **One name, one owner:** No captain pool repeats an admiral's name, and no Nemesis pool repeats a boss name. `Maren` belongs only to playable Line Admiral Oskar Maren (never the Directorate Nemesis pool).
+3. **One name, one owner:** No captain pool repeats an admiral's name, and no Hunter (`NEM_FAC`) pool repeats a boss or admiral title/name (`Maren` belongs only to Line Admiral Oskar Maren; `First Claw` belongs only to First Claw Dorrin Nine-Weld, never the Hullbreaker Hunter title pool).
 4. **Plain to read:** No apostrophes inside proper names.
 5. **Ids never change:** Internal ids (`voidsworn`, `hegemony`, `corsair`, `chorus`, `ithar`, `deathless`, `malek`, `PATRONS`, `BOONS`, `RELICS`) stay fixed.
 
@@ -126,9 +127,9 @@ Two deliberate shared threads: the Chorus's second throat is called **Memory** b
 
 **Sector III convergence:** After four millennia of drifting 20 to 60 light-years out, the remaining cores converge in Sector III because rival expeditions carry or hunt their cores inward while the Eclipse's active ignition beacon and gravity-well relays pull unheld cores toward Ardent's rim.
 
-### 1.7 Multi-Sector Campaign Structure and Rotating Nemeses (`3A`)
+### 1.7 Multi-Sector Campaign Structure and Rotating Hunters (`3A`, R575)
 
-A run spans three contested sectors pushing inward toward the Hollow Sun. Gameplay rotates the active **sector Nemesis** faction between sectors (`H2 != H1`, `H3 != H2`), so Sector II's hunter is a fresh commander from a different faction than Sector I. Every Sector II and III story callback must therefore:
+A run spans three contested sectors pushing inward toward the Hollow Sun. Gameplay rotates the active **sector Hunter** (code key `nem_`) faction between sectors (`H2 != H1`, `H3 != H2`), so Sector II's hunter is a fresh commander from a different faction than Sector I. Every Sector II and III story callback must therefore:
 - Never accuse Sector II's new `{rival}` of committing Sector I's raid or crime.
 - Carry Sector I choices forward through **fleet reputation**, **intercepted comms feeds**, **held artifacts or data** (such as Seren's casing shard or M-14's black box), and **memory of the Sector I incident**.
 - Use strictly **Chorus-safe phrasing** whenever `{rival}` appears (`{He}/{he}/{him}/{his}` renders as `It/it/its`, with zero foundry receipts, red ink, legal summons, or human bureaucracy attributed to `{rival}`).
@@ -174,7 +175,7 @@ About **150 years ago**, the Eclipse turned the Siphoning on and every star in t
 
 - **Origin:** The Vesper Reach (forty frontier systems around Vesper), where belt miners studied fractured outer casing shards of `S-6 Seren` centuries before secession.
 - **Want:** Shatter the Eclipse's siphon arrays at the Hollow Sun, keep Vesper's worlds from freezing, and prove Meridian's math wrong.
-- **How they fight:** Line of battle. Port and starboard flank batteries hit 45% harder after moving 2 or more hexes, Brace covers one adjacent ally facing the same way, lances reach deep, and Cinder torpedoes ignite hulls. Carrier hulls carry a 10% base price premium. Their Nemesis charges in, never flees before flagship loss, and challenges your flagship to single combat.
+- **How they fight:** Line of battle. Port and starboard flank batteries hit 45% harder after moving 2 or more hexes, Brace covers one adjacent ally facing the same way, lances reach deep, and Cinder torpedoes ignite hulls. Carrier hulls carry a 10% base price premium. Their Hunter charges in, never flees before flagship loss, and challenges your flagship to single combat.
 
 ### 2.7 What They Think of the Others
 
@@ -191,7 +192,7 @@ About **150 years ago**, the Eclipse turned the Siphoning on and every star in t
 - **Saying:** "Who carries the dawn? We do."
 - **Live Admirals:** Admiral Roderic Vex, Oath-Captain Torben Hark (`malek`), Commodore Sera Ashgrove, High Admiral Oryn Thale.
 - **Naming rules:** Old European given names (Anselm, Casimir, Odile, Margit, Brannoc, Thessaly) plus hard English surnames (Varrow, Harrowgate, Ashdown, Holloway, Blackwood). Ship names: oath, fire, and cold (Unyielding Oath, Ashen Vigil, Banked Fire, Long Watch, Debt of Vesper).
-- **Ranks:** Lieutenant, Commander, Captain, Commodore, Fleet captain. Nemesis titles: High Warden, Warden of the Roll, Dawnwarden, Oath-warden. Nemesis scars: the Branded, Iron-Armed, the Frost-Scarred, the Unyielding, the Debt-Bound, Cinder-Scar.
+- **Ranks:** Lieutenant, Commander, Captain, Commodore, Fleet captain. Hunter titles: High Warden, Warden of the Roll, Dawnwarden, Oath-warden. Hunter scars: the Branded, Iron-Armed, the Frost-Scarred, Scorch-Marked, the Debt-Bound, Cinder-Scar.
 - **Ship classes:** Warden-class frigate, Harrow-class destroyer, Vigil-class cruiser, Hearth-class carrier, Bastion-class battleship, Daybreak-class dreadnought.
 - **Weapons:** Sear repeater, Sear battery, Heavy sear flank battery, Sear turret, Oath lance, Cinder torpedo, Spark flak.
 - **Places:** The Vesper Reach, Vesper, the Cinder Line, the Ashen Reaches, the Roll of Vesper.
@@ -219,7 +220,7 @@ About **150 years ago**, the Eclipse turned the Siphoning on and every star in t
 
 - **Origin:** Meridian and the human core worlds.
 - **Want:** Secure the Hollow Sun orbital perimeter and catalog all six Lattice cores under Registry Order 41. Holds `V-2 Vyre`.
-- **How they fight:** Synchronized fire within 3 hexes of the command ship boosts aim and damage against shared targets. Retro thrusters cut reverse movement cost to 1, ion cannons strip shields fast, and carriers field fighter screens. Lose the command ship and sync drops for the battle. Their Nemesis jumps in round-3 reinforcements and tightens formation after every clash.
+- **How they fight:** Synchronized fire within 3 hexes of the command ship boosts aim and damage against shared targets. Retro thrusters cut reverse movement cost to 1, ion cannons strip shields fast, and carriers field fighter screens. Lose the command ship and sync drops for the battle. Their Hunter jumps in round-3 reinforcements and tightens formation after every clash.
 
 ### 3.5 Captives and the Dead
 
@@ -241,7 +242,7 @@ About **150 years ago**, the Eclipse turned the Siphoning on and every star in t
 - **Saying:** "Losses within acceptable limits."
 - **Live Admirals:** First Admiral Ilsa Kassar, Commodore Dace Vorn, Fleet Marshal Corin Reyes, Line Admiral Oskar Maren.
 - **Naming rules:** Germanic, Nordic, and Dutch names (Konrad Reiter, Sanne Achterberg, Gerold Haldane, Katrin Falk). Keep `Maren` reserved solely for Oskar Maren. Ships: `MDV Steadfast`, `MDV Arbiter`, `MDV Consensus`, `MDV Projection`.
-- **Ranks:** Lieutenant, Commander, Captain, Commodore, Rear admiral. Nemesis titles: First Admiral, Fleet Marshal, Line Admiral, High Commodore. Nemesis scars: the Scorched, Ironside, the Relinked, the Unbroken, of the Second Column, the Survivor.
+- **Ranks:** Lieutenant, Commander, Captain, Commodore, Rear admiral. Hunter titles: First Admiral, Fleet Marshal, Line Admiral, High Commodore. Hunter scars: the Scorched, Ironside, the Relinked, the Unbroken, of the Second Column, the Survivor.
 - **Ship classes:** Directorate picket (frigate), Cordon destroyer, Vector cruiser, Dominion dreadnought (battleship), and the super-dreadnought **The Iron Mandate**.
 - **Weapons:** Plasma cannon, Plasma battery, Heavy plasma battery, Ion cannon, Picket lasers (plus generic Pulse laser, Heavy pulse laser).
 - **Places:** Meridian, the core worlds, Listening Post M-14, Meridian Yards.
@@ -274,7 +275,7 @@ They are the Glasswrights' opposite in every way: hulking, short-lived, fast-bre
 
 - **Origin:** The Ashfall belt and Rattlehold, their largest rock-den and chain yard.
 - **Want:** `R-5 Rook`, the biggest war in known space, and every intact plate worth bolting on.
-- **How they fight:** Fast, thin shields, bolted burners (sideslips cost 1 movement), stronger boarding crews, scrap scatter guns with wild extra shots, heavy rocket salvos, and vicious rams. Hullbreakers **never field lance weapons**: they win up close. Their Nemesis raids your credits at full clock (or steals a crippled ship if you are broke), flees losing fights, and returns with an extra hull. Killing the commander returns everything stolen.
+- **How they fight:** Fast, thin shields, bolted burners (sideslips cost 1 movement), stronger boarding crews, scrap scatter guns with wild extra shots, heavy rocket salvos, and vicious rams. Hullbreakers **never field lance weapons**: they win up close. Their Hunter raids your credits at full clock (or steals a crippled ship if you are broke), flees losing fights, and returns with an extra hull. Killing the commander returns everything stolen.
 
 ### 4.5 Captives and the Dead
 
@@ -294,11 +295,11 @@ They are the Glasswrights' opposite in every way: hulking, short-lived, fast-bre
 - **Crest:** A ring of welded scrap teeth around three claw slashes.
 - **Sound & Ritual:** Boarding clamps firing and the pack's howl over open comms, plus the challenge for captaincy.
 - **Saying:** "Strongest keeps it."
-- **Live Admirals:** Warlord Grax Ironmaw, Sable the Smiling Knife, Old Mott, Vesh the Collector.
-- **Naming rules:** Harsh one- or two-syllable names plus a sharp fight-earned epithet (`Krag Ironclaw`, `Skarn Coldwake`, `Varn Hullrend`, `Brak Rattlebone`). Zero human surnames, zero cartoon gross-out names (`Snag`, `Murg`, `Gut`, `Rot`), and zero human two-eyed scars (`One-Eye`, `Half-Face`). Ranks are outsiders' translations of Hullbreaker growls and howls.
-- **Ranks:** Claw, Fang, Howler, Ripper, Warlord. Nemesis titles: Apex, First Claw, Den-alpha, Warlord. Nemesis scars: the Burned, Broken-Jaw, Split-Plate, the Uncaught, Patchwork, Scar-Brow.
-- **Ship classes:** Hullbreaker raider (frigate), Hullbreaker gutship (destroyer), Hullbreaker wrecker (cruiser), Hullbreaker hulk-carrier (carrier), and **Warlord's Pyre-Barge** (War-barge class).
-- **Weapons:** Autocannon, Scrap scatter gun, Junk turret, Rattle-rocket pod, Heavy rocket pod, Chaff guns.
+- **Live Admirals:** First Claw Dorrin Nine-Weld (`grax`), Sable the Smiling Knife, Old Mott, Vesh the Collector.
+- **Naming rules:** Harsh one- or two-syllable names plus a sharp fight-earned epithet (`Tark Claim-Hook`, `Skarn Coldwake`, `Varn Hullrend`, `Brak Rattlebone`). Zero human surnames, zero cartoon gross-out names (`Snag`, `Murg`, `Gut`, `Rot`), and zero human two-eyed scars (`One-Eye`, `Half-Face`). Ranks are outsiders' translations of Hullbreaker growls and howls.
+- **Ranks:** Claw, Fang, Howler, Ripper, Warlord. Hunter titles: Apex, Wreck-Boss, Den-alpha, Warlord (`First Claw` is reserved for Dorrin Nine-Weld). Hunter scars: the Burned, Broken-Jaw, Split-Plate, the Uncaught, Patchwork, Scar-Brow.
+- **Ship classes:** Hullbreaker raider (frigate), Hullbreaker gutship (destroyer), Hullbreaker wrecker (cruiser), Hullbreaker recovery tender (carrier), and **The First Claim** (Claimship class, internal cls `Battle-barge`).
+- **Weapons:** Autocannon, Scrap scatter gun, Yard turret, Breaker rocket pod, Heavy rocket pod, Chaff guns.
 - **Places:** The Ashfall belt, Rattlehold, the chain yards, the wreck fields around the Hollow Sun.
 
 ---
@@ -331,7 +332,7 @@ Inside one swarm, two throats argue: **Hunger** (raw appetite) and **Memory** (w
 
 - **Origin:** The Fleshwrights' war vats immediately after Ardent's collapse 4,000 years ago, then cold-dormant around `H-3 Calyx` until the Eclipse lit the Siphoning ~150 years ago.
 - **Want:** Devour the other five Lattice cores, reach the star Memory recalls, and grind the Eclipse to dust.
-- **How they fight:** Zero shields. Living hulls regrow every round and feed on kills to heal nearby allies. First turn each round costs no movement. Spore swarms replace fighters, **Acid thorns** fire heavy barbed bone-and-bile darts at close range, Spine volleys strip armor, and Bile spray and acid eat straight through shields and armor. Their Nemesis grows tougher from every ship you lose anywhere in the run and adapts after every clash.
+- **How they fight:** Zero shields. Living hulls regrow every round and feed on kills to heal nearby allies. First turn each round costs no movement. Spore swarms replace fighters, **Caustic filaments** fire heavy barbed bone-and-bile darts at close range, Spine volleys strip armor, and Bile spray and acid eat straight through shields and armor. Their Hunter grows tougher from every ship you lose anywhere in the run and adapts after every clash.
 
 ### 5.5 Captives and the Dead
 
@@ -351,12 +352,12 @@ Inside one swarm, two throats argue: **Hunger** (raw appetite) and **Memory** (w
 - **Crest:** A ring of nine open mouths.
 - **Sound & Ritual:** A low wet swallowing thrum with faint echoes underneath, tasting heat trails before the hunt.
 - **Saying:** "More. Always more."
-- **Live Admirals:** The Matriarch of Nine Throats, Red Undertow (`razormaw`), Mending Throng, Voice of the Deep.
-- **Naming rules:** Eerie, poetic, oceanic or collective pairs matching the admirals (`Crimson Tide`, `Pale Bloom`, `Silent Drift`, `Sunken Coil`, `Abyssal Current`, `Drowned Swell`). Zero cartoon gross-out or metal/mechanical words (`Bitter Gullet`, `Swollen Cyst`, `Rusted Siphon`, `Rotflesh`, `Scabhide`). Ships: Shrieking Coil, Tide of Teeth, Silent Swell, Pale Bloom.
-- **Ranks:** Spawn-mind, Node, Throat, Elder throat, Great throat. Nemesis titles: Brood-Mind, Elder Node, Prime Throat, Spawn-Matriarch (all read cleanly both before the name and after a comma in debrief). Nemesis scars: the Twice-Grown, the Scorched, the Severed, the Thick-Shelled, the Cold-Woken, the Reborn. Pronoun: `it/its` (`g: "n"`).
-- **Ship classes:** Chorus drone-spawn (frigate), Chorus spitter (destroyer), Chorus bladeback (cruiser), Chorus brood-sac (carrier), and **The Ninefold Maw** (Colossus class).
-- **Weapons:** Spine volley, **Acid thorns** (barbed bone-and-bile dart), Spore cloud, Acid sacs, Bile spray, Spore drifts.
-- **Places:** The dark between stars, the drowned war vats of the Fleshwrights, dormant spawning fields.
+- **Live Admirals:** The Matriarch of Nine Throats, Red Wake (`razormaw`, command Thermal rush), Mending Throng (command Regrowth surge), Voice of the Dark (`voice`, doctrine Acid cloud).
+- **Naming rules (R575, strictly space-first):** Eerie, terse vacuum-biology and collective predator pairs matching the admirals (`Red Wake`, `Pale Spore`, `Silent Husk`, `Cold Coil`, `Hollow Flare`, `Star-Gorged`). Strictly ZERO oceanic, marine, nautical, or mold words (`tide`, `undertow`, `swell`, `deep`, `drowned`, `abyssal`, `gills`, `kelp`, `reef`, `krill`, `mold`). Zero cartoon gross-out or metal/mechanical words (`Bitter Gullet`, `Swollen Cyst`, `Rusted Siphon`, `Rotflesh`, `Scabhide`). Ships: Shrieking Coil, Cold Hunger, Silent Spore, Pale Husk.
+- **Ranks:** Spawn-mind, Node, Throat, Elder throat, Great throat. Hunter titles: Bio-Mind, Elder Node, Prime Throat, Spawn-Matriarch (all read cleanly both before the name and after a comma in debrief). Hunter scars: the Twice-Grown, the Scorched, the Severed, the Thick-Shelled, the Cold-Woken, the Reborn. Pronoun: `it/its` (`g: "n"`).
+- **Ship classes:** Chorus bud-drone (frigate), Chorus spitter (destroyer), Chorus bladeback (cruiser), Chorus carrier pod (carrier), and **The Ninefold Maw** (Colossus class).
+- **Weapons:** Spine volley, **Caustic filaments** (barbed bone-and-bile dart), Spore cloud, Acid sacs, Bile spray, Spore drifts.
+- **Places:** The dark between stars, the cold war vats of the Fleshwrights, dormant spawning belts.
 
 ---
 
@@ -385,7 +386,7 @@ Inside one swarm, two throats argue: **Hunger** (raw appetite) and **Memory** (w
 
 - **Origin:** The Ardent system, now the Hollow Sun, and wandering kiln-flocks ever since.
 - **Want:** Recover Ardent's last intact primary lens before the Eclipse mounts it on a stolen star, shut down all six Lattice cores (Astra last), and destroy the Eclipse's siphon arrays.
-- **How they fight:** Small elite fleet, never a swarm. Blindingly fast with crystal vanes (-18 to enemy aim after moving 2+ hexes) and massive shields that refill fully if untouched since their last turn. Ships can move after firing, **cannot Brace**, and shatter quickly once shields fall. Needle beams score high-precision crits, Prism lances carve deep, and starling wings screen the flanks. Their Nemesis runs a small elite duelist group that withdraws when shields drop below 60% hull and returns sharper.
+- **How they fight:** Small elite fleet, never a swarm. Blindingly fast with crystal vanes (-18 to enemy aim after moving 2+ hexes) and massive shields that refill fully if untouched since their last turn. Ships can move after firing, **cannot Brace**, and shatter quickly once shields fall. Needle beams score high-precision crits, Prism lances carve deep, and starling wings screen the flanks. Their Hunter runs a small elite duelist group that withdraws when shields drop and hull falls below 60% and returns sharper.
 
 ### 6.5 Captives and the Dead
 
@@ -407,7 +408,7 @@ Inside one swarm, two throats argue: **Hunger** (raw appetite) and **Memory** (w
 - **Saying:** "We built the light. We will not let it be stolen again."
 - **Live Admirals:** Tamsa of the Clear Aperture (`aelith`), Saro of Long Focus (`vaelen`), Vell of the Third Mirror (`thorne`), Brin of the Fourth Lens (`mirelle`).
 - **Naming rules:** Short, crisp given names (Saro, Tamsa, Vell, Oskel, Brin, Nyra) plus a family craft line named after an ancestral optical work (`of the Third Mirror`, `of Long Focus`, `of the Clear Aperture`). Keeper titles belong solely to Glasswrights. Ships: Held Spectrum, Last Reflection, Quiet Prism, What We Built.
-- **Ranks:** Glimmer, Glint, Facet, Mirror, Lens-keeper. Nemesis titles: Lens-keeper, First Mirror, Keeper of Astra, Prime Lens. Nemesis scars: the Cracked Prism, the Dimmed, the Scarred Vane, the Annealed, the Unbowed, Ashwake.
+- **Ranks:** Glimmer, Glint, Facet, Mirror, Lens-keeper. Hunter titles: Lens-keeper, First Mirror, Keeper of Astra, Prime Lens. Hunter scars: the Cracked Prism, the Dimmed, the Scarred Vane, the Annealed, the Unbowed, Ashwake.
 - **Ship classes:** Glasswright sliver (frigate), Glasswright lancet (destroyer), Glasswright prism (cruiser), Glasswright aperture (carrier), and **The Unfinished** (Lattice-ship class, begun by ancestors around the largest surviving Lattice span and continually annealed across forty centuries).
 - **Weapons:** Prism shards, Prism lance, Star torpedo, Needle beam, Mirror veil, Shard cannon. Refits: Waveguide spine, Interferometer lens, Stored-light reservoir, Shard hoppers, Annealing kilns, Clear aperture.
 - **Places:** The dark Ardent system, the Ringing Field (shattered hulls that still chime when light strikes them), the Lattice wreckage.
@@ -438,7 +439,7 @@ Overdriving the Lattice completed the Upload and collapsed Ardent into the Hollo
 
 - **Origin:** The dark Ardent system and the Archive. Holds **`K-1 Kovar`**.
 - **Want:** Gather all six cores (which they call "our keys"), lock them into the stellar frame, and ignite Ardent's successor. Keep every rival away from the siphon arrays.
-- **How they fight:** Zero shields, heavy armor, and **Archive restore**: repair swarms rebuild the first eligible fallen ship next round at 35% hull while its crew's minds re-stream from backup (never the flagship). **Fold drives** skip cleanly through rocks, wrecks, and enemy ships at no extra cost. **Null cannons** ignore half of armor, and **Corona arcs** strike hard every second round. Their Nemesis advances its clock at half speed, never retreats, rises once more in Sector III, and drains 6% hull across your fleet when the hunt triggers. (Shipyard ship-recovery tokens are called **mind-stamps** or **backup frames**, never "cores", and are **rebuilt**, never "regrown".)
+- **How they fight:** Zero shields, heavy armor, and **Archive restore**: spare frame links rebuild the first eligible fallen ship next round at 35% hull while its crew's minds re-stream from backup (never the flagship). **Fold drives** skip cleanly through rocks, wrecks, and enemy ships at no extra cost. **Null cannons** ignore half of armor, and **Corona arcs** strike hard every second round. Their Hunter advances its clock at half speed, never retreats, rises once more in Sector III, and drains 6% hull across your fleet when the hunt triggers. (Shipyard ship-recovery tokens are called **mind-stamps** or **backup frames**, never "cores", and are **rebuilt**, never "regrown".)
 
 ### 7.5 Captives and the Dead
 
@@ -461,7 +462,7 @@ Overdriving the Lattice completed the Upload and collapsed Ardent into the Hollo
 - **Run word:** **the Homecoming**.
 - **Live Admirals:** Nadir Aurex, Ninth Frame (`nekhet`), Umbra Vessane, Third-Housed (`sekhmar`), Ostrel of the Long Copy (`anuket`), Seveth, Twice-Restored (`khepra`).
 - **Naming rules:** Old Starwright given name (Aurex, Vessane, Ostrel, Seveth, Marun, Kaelo, Halvane) plus an iteration epithet (`Ninth Frame`, `Third-Housed`, `of the Long Copy`, `Twice-Restored`). Ships: Remembered Noon, Long Night, Last Light Kept, Copy of Ardent.
-- **Ranks:** Shade, Gloam, Umbra, Midnight, Nadir. Nemesis titles: High Nadir, Eclipse-prime, Archivist. Nemesis scars: the Thrice-Housed, the Rebuilt, Cracked-Visor, Half-Restored, of the Cracked Ring, of the Late Copy.
+- **Ranks:** Shade, Gloam, Umbra, Midnight, Nadir. Hunter titles: High Nadir, Eclipse-prime, Archivist. Hunter scars: the Thrice-Housed, the Rebuilt, Cracked-Visor, Half-Restored, of the Cracked Ring, of the Late Copy.
 - **Ship classes:** Eclipse mote (frigate), Eclipse flare (destroyer), Eclipse zenith (cruiser), Eclipse totality (battleship), and **The Unsetting** (Archive-ship class).
 - **Weapons:** Null cannon, Null lance, Null sentries, Null spire, Null shredder, Corona arc. Refits: Sunshade plating, Long-memory sight, Fold engine, Corona-ward node, Repair drones, Drone bay, Second Ignition, the Archive.
 - **Places:** The dark Ardent system, the stellar frame, the siphon arrays, the Archive, the Lattice wreckage.

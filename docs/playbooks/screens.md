@@ -20,7 +20,7 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
-  orange. NEM (#ff6050) is the Nemesis only. **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
+  orange. NEM (#ff6050) is the Hunter only (internal constant `NEM`, R575). **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
   around ships in space keep their faction colours. A damaged hull figure takes the game's damage colour (HULL_LOW).
 - **Three text strengths**: TEXT for what the player must read, TEXT2 for supporting sentences, TEXT3 for joining words only
   ("Hull", "Target", "Heat", "Dossier"), never a sentence.
@@ -46,7 +46,7 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
   A new size goes onto its screen's scale, never between two steps. Where 17 does not fit, the words get shorter or move to a
   hover; they are never squeezed.
 - **Board colours follow**: no lime on the 3D board either (the ring under the ship that is up and the hovered hex are ember);
-  the threat map and the reach hatching are bone (TEXT), because red is the Nemesis alarm's and purple is on Ryan's list.
+  the threat map and the reach hatching are bone (TEXT), because red is the Hunter alarm's and purple is on Ryan's list.
 - **The start screens use the orders kit (godot/ui/theme/orders_kit.gd, issue 1217, RULEBOOK 9.15 and 2.17).** Title,
   Settings, Credits, the faction and admiral desk, the flagship aspect, Progression, Lineage and Help take their fonts,
   buttons (Kit.button: primary, quiet, back; Kit.link), labels (Kit.label, Kit.wrap_safe: a label never widens its
@@ -83,7 +83,7 @@ second click on the same ship; one card at a time. Every number comes from godot
 ### The battle screen before issue 3350 (KEEL, issue 1021)
 
 Use `contrib/muse/design/battle_hud_split_2026_11/mockups/keel_v5.png` as the layout reference. Turn and objective sit at
-top left, fleet and Heat, Nemesis, and Menu at top right. The board is sharp and centred. The 248 px bottom shelf at 1080p
+top left, fleet and Heat, Hunter, and Menu at top right. The board is sharp and centred. The 248 px bottom shelf at 1080p
 reads left to right: ship, one shield pool and one hull bar, weapon checklist, target and damage in words, then the main
 action and orders. The fleet strip shows names, hull and shield bars, and each ship's own silhouette. It pages in a narrow
 window or when the whole fleet cannot fit. The floating log above the shelf is about half as dark as the shelf. It starts
@@ -98,7 +98,7 @@ What moved behind a hover or a key (all still reachable):
 | captain, armour, evasion, turns, sections, perks, the key list | hover the ship's name |
 | a gun's damage, cost, reload, arc words | hover the gun; click it or press its number to arm it alone |
 | the target's hull, shield pool and side coverage | hover the target's name |
-| the Nemesis block (aboard, flees when, adaptations, weakness) | hover the Nemesis line |
+| the Hunter block (aboard, flees when, adaptations, weakness) | hover the Hunter line |
 | Heat gauge | "Heat 3"; hover for the rules behind it |
 | the unacted set, who the enemy can reach first | the count in the top line; hover it |
 | fleet status, exact health, NEW and danger | hover a fleet slot (click picks the ship) |
@@ -194,7 +194,7 @@ Every moved item and its route:
 | Shadow gains and levels, total XP, next threshold and double-rate status | each heir crest hover; admiral line A |
 | Overflow XP, banked shadow XP and Heat XP | admiral line A |
 | Core protocol counts, next sync tier and every crossed-tier sentence | Core sync S, with meters |
-| Nemesis lessons, adaptations, raids, deaths, and no-meeting/no-weakness cases | Nemesis lesson L |
+| Hunter lessons, adaptations, raids, deaths, and no-meeting/no-weakness cases | Hunter lesson L |
 | Current heir, candidate ranks, standing shadow XP, keep current and confirm | crest cards; current heir preselected; Confirm heir Enter |
 | Exact standout sentence, complete surviving roster, captain ranks and ship figures | flagship-name and picture hovers; full fleet F |
 | Captains lost | foot strip, loss-figure hover, and full fleet F |
@@ -223,9 +223,15 @@ tow. Won and bought refit cards offer Fit onto a ship with a free compatible slo
 keeps that refit in the hold. Continuing a saved run reopens an unfinished fit card with the same refit.
 
 Drydock and field repair cards show the fleet hull and credit gain for both choices before applying either. The full
-service keeps the previous free repair rate. The lighter service adds a credit stipend. If the Nemesis holds a shipyard,
-drydock, field repair or event, the route says “You fight him here, then use the stop.” Winning opens that stop after the
+service keeps the previous free repair rate. The lighter service adds a credit stipend. If the Hunter holds a shipyard,
+drydock, field repair or event, the route says "You fight them here, then use the stop." Winning opens that stop after the
 battle rewards. See [the seeded check and picture list](../shots/after_win_1177/README.md).
+
+### Pre-playtest Tier 1 and 2 UI polish (Dec 12 2026, PRs #3742, #3743, #3744, #3745)
+
+- **Battle HUD on KEEL (`#3737`, PR `#3744`):** committed-volley forecasts total the saved firing set consistently; Controls and ship details state mode-aware `Space` wording (end ship in Alternating, end fleet turn in Classic); hover detail tooltips scroll via wheel while yielding wheel input over a multipage fleet strip and refit cleanly on width-only resizes.
+- **Title, Loading and Career (`#3738`, PR `#3742`):** Continue suppresses broken or empty-fleet previews while keeping recovery reachable; Title ember accent tracks one active hovered or focused row; Career guards malformed or null profile and story fields across both Service Record and Medals at 90% to 130% scale.
+- **Core loop and Campaign screens (`#3733`, `#3739`, PRs `#3743`, `#3745`):** Sector 3 victory awards persistent meta progression (40 Renown, 12 Admiral Mastery XP, or 18 Shadow XP) instead of dead-end captain promotions; Debrief spotlights earned distinctions, unlock effects and targets; genuine combat defeats grant a participation floor (8 Renown / 2 XP, zero on Abandon); Admiral selection uses a dossier desk, and Fleet/Manifest/Event screens guard exhausted intel outcomes and 130% scale wrapping.
 
 ### Late market and faction purses (issue 1178, R335)
 

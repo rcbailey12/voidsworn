@@ -946,6 +946,14 @@ Fit each course to its own face and split the space between frames evenly. Check
      grouped at the crew blocks, never a row along the side; no uniform greeble carpets. Pilot H10_23.
 4. **Hard points and turrets.** Every new destroyer and larger carries `hp_rcs` and `hp_board`, and articulated turrets
    where the faction uses them (HARDPOINTS.md). Known gaps: V16_37 (next Sunward update), D20_23 (inside 1422).
+   PR #3699 (issue 1988) verifies exported turret ownership, slot firing arcs and hangar exits against Godot's weapon and
+   hangar tables; PR #3715 (issues 3122, 3124) sets Meridian Directorate's Stage 5 detail normal floor to `1.00` for R558
+   brushed alloy.
+5. **Colab Pro A100 bulk-bake (`#3245`, PRs #3688, #3709, #3721).** For full-fleet rebakes after Ryan signs off local RTX
+   5080 spot-checks, `tools/colab/colab_bake_runner.py` runs headless Blender stages in Linux Colab with pre-flight
+   input/bundle guards and build-sheet fallbacks for missing reference sheets; launch in regular Windows Chrome (not T3's
+   embedded browser) and verify synced outputs locally with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat` `--strict` before
+   publishing into `build\godot`.
 
 Priorities Ryan set: P1 engine and lighting first, no rebakes (1678 import fixes and LODs, 1679 AO light and reflection
 gradient, sharing its sheet with 1463 SG); P2 folds into active bakes (1680 map bands and re-exports, 1422 Eclipse relief,

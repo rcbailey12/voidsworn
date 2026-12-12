@@ -371,7 +371,13 @@ that run's private copy and its import cache after the relay confirms all runs a
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
 
 `tools/pc/gpu_slots.js` checks RAM, free VRAM from `nvidia-smi` (at least the job's declared need), and C: space
-strictly above the configured floor plus projected growth and outstanding disk reservations. The floor defaults
+strictly above the configured floor plus projected growth and outstanding disk reservations. Since PR #3696 (issue 3515),
+disk is reserved up front before checkout/setup (`DISK_OK` / `DISK_HOLD` with `remainingBytes`), and shared import misses
+print their exact cause so parallel jobs cannot race C: below the floor while lighter `staged` jobs still run around a
+cold-export `DISK_HOLD`. Generated overnight export batches must declare `rem PC_GPU_QUEUE=staged` (PR #3741, issue 3740,
+enforced by `contrib/opus/tools/overnight_export_tests.js`), and `tools/pc/jobs/g2_export.bat` unconditionally sets
+`G2_REBUILD=1` whenever `assets\ships\manifest.json` exists, checks pre-promotion gates before swapping `build\export`,
+and runs `janitor.ps1 --after-export` to clear stale candidate folders (PR #3734, issue 3727). The floor defaults
 to 30 GiB (`min_free_gb` in `work217/runner_settings.txt` overrides it). Unmeasured jobs use the 12 GiB warm-slot
 allowance. The waiter's `waiting_deps` default of 42 GB and the shift reserve in HANDOFF section 0 are separate
 checks (RULEBOOK 3.4).
@@ -602,7 +608,7 @@ CLI modes: `-Add` (with `-SpecFile`, `-SpecJson`, or flat flags; also dot-source
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one thread at a time; it builds visual, audio and effects work as well as reviewing while the live routing line in LOOP "The seats" says so (R563, R569), otherwise review only (R527).
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one thread at a time; under R577 (Dec 12 2026, superseding R563), Neon reviews and supports on top of the Claude Board for visuals, audio, feel and second-opinion audits (building only when the live routing line in LOOP "The seats" says so, R569).
 
 If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits, and may add an optional outside review of big finished work, above all for design, never on PR reviews (R541).
 

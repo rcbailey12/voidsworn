@@ -240,18 +240,17 @@ auto-merge command in 2.2.** Why: commit
 | Jobs that need the PC lanes: captures, benches, PC GPU and Blender runs | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), normal speed (2.7a) | Which builds and fixes go to Codex, Neon or Opus workers: the dated live routing line in contrib/opus/LOOP.md "The seats" (R569; R557 is history) |
 | Independent checks of a seat's work | Assign PR reviewers under 2.10. Muse may offer optional feedback on big finished work only (R541). | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, optional feedback on completed work (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
-| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), builds new visual, audio and effects work as well as reviewing while the live routing line in LOOP "The seats" says so (R563, to Dec 13 2026; R569), otherwise review only (R527); when Neon is out, the Board (Opus) reviews (R528). On big finished work Muse may add an optional outside review, above all for design: never primary or final, never on PR reviews, nothing waits for it (R541, replaces R528's no-review line). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
+| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out). Under R577 (Dec 12 2026, superseding R563), Neon reviews and supports on top of the Claude Board for visuals, audio, feel and second-opinion audits (or builds only when the live routing line in LOOP "The seats" says so, R569); when Neon is out, the Board (Opus) reviews (R528). On big finished work Muse may add an optional outside review, above all for design: never primary or final, never on PR reviews, nothing waits for it (R541, replaces R528's no-review line). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation. Keep admiral portraits in the approved Codex style across factions (issues 2484 and 2621). Neon reviews the sheet before Ryan sees it (2653). | better image gen (R451, R444) |
 | Ideation and legs | Grok and Google Flash, through Muse: a leg in every Muse action, beside DeepSeek and Qwen (R231) | free and broad; Qwen's daily cap emptied three seats on Nov 12 |
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
-- R563 (Ryan, Dec 7 2026 17:46 UTC, Opus weekly usage at 66 percent): new work goes to Neon and Codex where possible, and Opus
-  keeps only what needs it. Visual and audio work (looks, sound picks, re-roll staging, mastering, sheets) goes to Neon; pure
-  code and image generation go to Codex on the PC lanes. Running Opus workers and threads finish their jobs; this applies to
-  new dispatches only. Ends when Ryan says Opus usage has reset or changed.
-- Baseline duties under R557 (subject to the dated routing above). Codex takes only jobs that need the PC lanes (captures, benches, PC GPU and Blender runs); builds and fixes go to Opus worker
-  threads (R557, Ryan Dec 6 2026; for new jobs R563 sends pure code to Codex and visual or audio work to Neon). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
+- R577 (Ryan, Dec 12 2026, superseding R563 and R574 once Claude resets at Sat Dec 12 6:00 PM CT): Claude (Fable or Opus)
+  resumes Board ownership, Opus and Codex Astra (`gpt-6.3-astra`) handle worker builds, Neon (Gemini 4) reviews and supports
+  on top for visuals, audio, feel and second-opinion audits, and full cross-family PR review resumes (R501, R532).
+- SUPERSEDED by R577 (Dec 12 2026): R563 (Dec 7 Opus conservation routing to Neon/Codex through Dec 12 6 PM CT).
+- Baseline duties under R557 (subject to R577 and the dated routing line in LOOP "The seats"). Codex (`gpt-6.3-astra`, R573) takes PC lane jobs and worker builds; Opus workers take hard builds, Blender ship models and code builds; small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
   (R519, kept by R557: Ryan Dec 6 2026 20:14 UTC, "If DeepSeek is done with API credits, sure. If not finish it out"); then Opus workers take them. R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
   usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
@@ -331,11 +330,9 @@ opinion of an audit): an outside audit becomes one fix job with its list, and ea
 gives big finished work only optional feedback, above all for design, never on PR reviews (R541). Use the independent-audit
 checks for the work listed in 3.13.
 
-**Opus quota exception (R574, Ryan, Dec 11 2026 at 20:04 CT).** Only while Opus conserves quota during a scheduled pause
-or reset window, a `gpt-6.3-astra` build passes independent technical review with both a fresh independent
-read-only `gpt-6.3-astra` audit and a Board cross-check of the same head. Use `delegate_task` with fresh context for each
-review and recheck. Nobody reviews or cross-checks their own work. The two-round cap still applies. Resume
-cross-family review when Opus returns (scheduled Dec 12 2026 at 6 PM CT for this pause).
+**Opus quota exception (SUPERSEDED by R577 on Dec 12 2026; formerly R574).** The Dec 11 to Dec 12 Opus-pause exception
+for same-family `gpt-6.3-astra` audits ended with the Dec 12 6:00 PM CT reset. Full cross-family PR review applies under
+R501 and R532: nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon, never by Astra alone.
 
 **Small fixes (R534).** The Board handles small fixes on the branch. A reviewer may do this only when assigned write access to that branch.
 Read-only reviewers and Artoo send notes to the Board. Only real rework goes back for a new agent run.
@@ -445,7 +442,7 @@ touches and the game never reads. A rules or campaign change edits the Godot fil
 `godot --headless --path godot --script res://rules/tools/reseal_tables.gd`). Keep each table and each of its top-level entries
 on separate lines in authored order. If you merge independent table edits with plain Git, reseal once after the merge
 (issue 2380). CI compares every battle, the 30 seeded campaign
-runs and the Nemesis scenarios byte for byte with the reviewed saved Godot results in the repo, beside the cache on/off safety
+runs and the Hunter scenarios (code prefix `nem_`, R575) byte for byte with the reviewed saved Godot results in the repo, beside the cache on/off safety
 net; a pull request that changes them updates the saved results in the same pull request (`godot/rules/test/saved/README.md`,
 `node godot/campaign/test/node/saved_campaign.js update`) and says why each changed battle or run moved. The ship pipeline reads
 weapon lists and hull entries from the Godot rules table (`tools/recipe/gamedata.py`, issue 1667, R422).
