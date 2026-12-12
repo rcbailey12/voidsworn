@@ -162,12 +162,25 @@ function Find-SharedImportSidecars($project) {
 function Open-SharedImport($root, $project, $exe, $variant) {
   $pool = Get-SharedImportRoot $root
   $null = [IO.Directory]::CreateDirectory($pool)
-  $compat = Get-SharedGodotHash ((Get-SharedGodotEngineHash $exe) + (Get-FileHash -LiteralPath (Assert-PayloadPath $project 'project.godot')).Hash + $variant)
+  $engineHash = Get-SharedGodotEngineHash $exe
+  $projectHash = (Get-FileHash -LiteralPath (Assert-PayloadPath $project 'project.godot') -ErrorAction Stop).Hash
+  if ($engineHash -notmatch '\A[0-9a-f]{64}([0-9a-f]{64})?\z' -or $projectHash -notmatch '\A[0-9a-f]{64}\z') {
+    throw 'shared import needs exact engine and project.godot hashes'
+  }
+  $compat = Get-SharedGodotHash ($engineHash + $projectHash + $variant)
   $pin = & git -C $project rev-parse HEAD 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'shared import needs an exact Git pin' }
   $lock = Open-PayloadLock $pool 7200
   try {
     $state = @{ Pool = $pool; Project = $project; Pin = $pin; Compat = $compat; Lock = $lock; Linked = 0L; Assets = 0 }
+    $state.Engine = $engineHash.Substring(0, 12)
+    if ($engineHash.Length -gt 64) { $state.Engine += '+' + $engineHash.Substring(64, 12) }
+    $state.ProjectHash = $projectHash.Substring(0, 12)
+    $state.Variant = $variant
+    $state.Published = 0
+    $state.Skips = [ordered]@{ incompatible = 0; invalidDonor = 0; notReady = 0; missingSource = 0;
+      privateStamp = 0; missingOptions = 0; unsafeSource = 0; sourceOrDependency = 0; options = 0;
+      notGenerated = 0; privateOutput = 0 }
     $target = Assert-PayloadPath $project '.godot/imported'
     $null = [IO.Directory]::CreateDirectory($target)
     $state.Target = $target
@@ -183,13 +196,23 @@ function Open-SharedImport($root, $project, $exe, $variant) {
       foreach ($stem in $stems.Keys) { [IO.File]::Delete((Assert-PayloadPath $target "$stem.md5")) }
       [IO.File]::Delete($state.Links)
     }
-    $state.Snapshots = @(Get-ChildItem -LiteralPath $pool -Directory -Filter "import-*-$compat" | Where-Object {
-      $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-        [IO.File]::Exists((Assert-PayloadPath $_.FullName 'ready.json'))
+    $state.Snapshots = @(Get-ChildItem -LiteralPath $pool -Directory -Filter 'import-*' | Where-Object {
+      if ($_.Name -cnotmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $state.Skips.invalidDonor++; return $false
+      }
+      if (-not $_.Name.EndsWith("-$compat", [StringComparison]::Ordinal)) { $state.Skips.incompatible++; return $false }
+      if (-not [IO.File]::Exists((Assert-PayloadPath $_.FullName 'ready.json'))) { $state.Skips.notReady++; return $false }
+      return $true
     } | Sort-Object @{ Expression = { $_.Name.StartsWith("import-$pin-") }; Descending = $true }, LastWriteTimeUtc -Descending)
     $state.Snapshot = Assert-PayloadPath $pool "import-$pin-$compat"
     return $state
   } catch { $lock.Dispose(); throw }
+}
+
+function Format-SharedImportEvidence($state, $phase) {
+  $counts = ($state.Skips.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ','
+  $variant = ConvertTo-Json -InputObject ([string]$state.Variant) -Compress
+  return "shared Godot $phase engine=$($state.Engine) project.godot=$($state.ProjectHash) variant=$variant compat=$($state.Compat) matchingDonors=$($state.Snapshots.Count) skips=[$counts] $($state.Assets) assets, $($state.Linked) linked bytes, published=$($state.Published)"
 }
 
 function Import-SharedGodotSeed($state) {
@@ -205,24 +228,26 @@ function Import-SharedGodotSeed($state) {
     if ($relative -cnotmatch '\A[^/].+\.import\z') { throw 'invalid import seed sidecar' }
     $res = $relative.Substring(0, $relative.Length - 7)
     $source = Assert-PayloadPath $state.Project $res
-    if (-not [IO.File]::Exists($source)) { continue }
+    if (-not [IO.File]::Exists($source)) { $state.Skips.missingSource++; continue }
     $stem = Get-SlotImportBasename "godot/$res"
     $stamp = Join-Path $state.Target "$stem.md5"
-    if ([IO.File]::Exists($stamp)) { continue } # Godot owns an existing private result and validates it normally.
+    if ([IO.File]::Exists($stamp)) { $state.Skips.privateStamp++; continue } # Private result, validated by Godot.
     $sidecar = Assert-PayloadPath $state.Project $relative
     $optionHash = if ([IO.File]::Exists($sidecar)) { (Get-FileHash -LiteralPath $sidecar).Hash }
     if (-not $optionHash) {
       & git -C $state.Project check-ignore -q -- $relative
-      if ($LASTEXITCODE -ne 0) { continue }
+      if ($LASTEXITCODE -ne 0) { $state.Skips.missingOptions++; continue }
     }
     $sourceHash = Get-SharedImportSourceHash $state.Project $res $source
-    if (-not $sourceHash) { continue }
+    if (-not $sourceHash) { $state.Skips.unsafeSource++; continue }
     foreach ($row in $candidates[$relative]) {
       $entry = $row.Entry
-      if ($entry.source -cne $sourceHash -or ($optionHash -and $entry.options -cne $optionHash) -or (-not $optionHash -and -not $entry.generated)) { continue }
+      if ($entry.source -cne $sourceHash) { $state.Skips.sourceOrDependency++; continue }
+      if ($optionHash -and $entry.options -cne $optionHash) { $state.Skips.options++; continue }
+      if (-not $optionHash -and -not $entry.generated) { $state.Skips.notGenerated++; continue }
       $outputs = @($entry.files)
       if (-not $outputs.Count -or @($outputs | Where-Object { $_ -cnotmatch ('\A' + [regex]::Escape($stem) + '\.[^/\\:]+\z') -or $_ -eq "$stem.md5" }).Count) { throw 'invalid import seed output list' }
-      if (@($outputs | Where-Object { [IO.File]::Exists((Assert-PayloadPath $state.Target $_)) }).Count) { continue }
+      if (@($outputs | Where-Object { [IO.File]::Exists((Assert-PayloadPath $state.Target $_)) }).Count) { $state.Skips.privateOutput++; continue }
       $data = Assert-PayloadPath $row.Snapshot 'imported'
       foreach ($name in $outputs) {
         $inputFile = Assert-PayloadPath $data $name
@@ -281,4 +306,5 @@ function Save-SharedGodotSeed($state) {
   if (-not $assets.Count) { return }
   [IO.File]::WriteAllText((Join-Path $stage 'ready.json'), (@{ assets = $assets } | ConvertTo-Json -Depth 4 -Compress))
   [IO.Directory]::Move($stage, $state.Snapshot)
+  $state.Published = $assets.Count
 }

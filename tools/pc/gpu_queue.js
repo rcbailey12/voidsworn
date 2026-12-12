@@ -8,7 +8,7 @@ const { createHash, randomUUID } = require('crypto');
 const { once } = require('events');
 const { promisify } = require('util');
 const { Slots, needsFor, transaction, validPid, recordPeakHistory, checkStagedRamAsk, MIN_PEAK_SAMPLES,
-  timingClaimPresent } = require('./gpu_slots');
+  timingClaimPresent, setupPlan, reserveSetupDisk, releaseSetupDisk, diskEvidence } = require('./gpu_slots');
 const warmSlots = [...require('./facts.json').gpu.warmSlots, 'slot_cpu'];
 const exec = promisify(execFile);
 const batchName = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
@@ -976,11 +976,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     }
   }
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
-  const { ram, disk, diskFloor } = await slots.measure(root, { gpu: false });
-  const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM'
-    : !(disk > diskFloor) ? 'disk' : '';
+  const { ram, disk, diskFloor, readVolumes } = await slots.measure(root, { gpu: false });
+  const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM' : '';
   if (why) { report(`setup; ${why}`); return 3; }
-  let fd;
+  let fd, reserved;
   try {
     if (spec.ship) {
       const holdingShip = await shipQueueHolder(root, q, spec.ship);
@@ -991,6 +990,14 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
       return 3;
     }
     if (!slots.cleared()) { report('gpu_go.txt changed before launch'); return 3; }
+    const reserve = () => reserveSetupDisk(root, {
+      token: holder.token, job: name, ownerPid: process.pid, phase: 'setup', plan: setupPlan(name, batchSource),
+      attempt: priorRecord?.status === 'queued' ? Number(priorRecord.attempt || 0) + 1 : 1
+    }, { identify: slots.identify, floor: diskFloor,
+      // Injected single-volume resource probes in the queue fixtures report GiB.
+      readVolumes: readVolumes || (() => new Map([['C:\\', disk * 2 ** 30]])) });
+    reserved = await reserve();
+    if (!reserved.ok) { report(diskEvidence(reserved)); return 3; }
     // Use the same claim, retry count and verdict as the serial watcher.
     try { await operate('queue-start', q, name, 'gpu-warm', String(process.pid), holder.token); }
     catch (e) { if (e.code === 3) return 3; throw e; }
@@ -999,10 +1006,20 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
       await operate('queue-defer', q, name);
       return 3;
     }
-    holder.batchHash = createHash('sha256').update(fs.readFileSync(running)).digest('hex');
+    const claimed = fs.readFileSync(running);
+    // Warm-slot negotiation can take time. Recheck before the first writer, and
+    // never launch a different wrapper on the previous wrapper's budget.
+    const launchDisk = await reserve();
+    if (!launchDisk.ok || claimed.toString('utf8') !== batchSource) {
+      report(!launchDisk.ok ? diskEvidence(launchDisk) : 'wrapper changed while claiming the batch');
+      await operate('queue-defer', q, name);
+      return 3;
+    }
+    holder.batchHash = createHash('sha256').update(claimed).digest('hex');
     // The worker identity covers claim and finish. The inherited log also
     // keeps startup recovery from moving a batch that outlives its worker.
     fd = fs.openSync(log, 'a');
+    append(log, diskEvidence(launchDisk));
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolsVersion}`);
     if (process.env.PC_QUEUE_TOOLS_PREPARED === '1') {
       fs.appendFileSync(log, `prepare tools refresh: build and tools_live; verified version=${toolsVersion}\r\n`);
@@ -1094,6 +1111,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     return 0;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
+    if (reserved?.ok) {
+      try { await releaseSetupDisk(root, holder.token); }
+      catch (e) { report('disk lease retained for recovery: ' + e.message); }
+    }
   }
 }
 
