@@ -126,7 +126,7 @@ func _build_head(page: VBoxContainer) -> void:
 	head.add_child(gap)
 	if C.hullKey() == "bio": head.add_child(ui._readout("Biomass", C.numstr(C.z0(C.RUN.get("bio"))), GS.TEXT, true))
 	head.add_child(ui._readout("Credits", C.numstr(C.RUN["credits"]), GS.TEXT, true))
-	head.add_child(ui._readout("Command points", C.numstr(C.fleetCP()) + "/" + C.numstr(C.RUN["cpCap"]), GS.TEXT, true))
+	head.add_child(ui._readout("Command points", C.numstr(C.fleetCP()) + "/" + C.numstr(C.commandCap()), GS.TEXT, true))
 	page.add_child(head)
 	var offers := HFlowContainer.new()
 	offers.add_theme_constant_override("h_separation", px(10))

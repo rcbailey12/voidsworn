@@ -286,6 +286,7 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 			continue
 		var dead := _t(u.get("dead")) and not _t(u.get("fled"))
 		if str(u.get("side", "")) == "player":
+			if _t(u.get("reinf")): continue
 			if dead and not _t(u.get("captured")):
 				lost += 1
 				if str(L.get("first_lost", "")) == "" and str(u.get("name", "")) != "":
@@ -427,7 +428,7 @@ static func flagship_name(run: Dictionary) -> String:
 
 
 # Called once per run, at its end screen. Returns the summary row it added to the history.
-func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -> Dictionary:
+func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", abandoned := false) -> Dictionary:
 	var L := _live(run)
 	if bool(L.get("ended", false)):
 		return P["history"][P["history"].size() - 1] if P["history"].size() > 0 else {}
@@ -439,7 +440,7 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -
 			award("unbroken", "sector %d" % int(L["sector"]))
 	var title := title_for(L, fac)
 	var A := _adm(adm_id)
-	_add(A, "runs", 1)
+	if not abandoned: _add(A, "runs", 1)
 	A["best"] = maxi(int(A.get("best", 0)), int(run.get("sector", 1)))
 	A["titles"][title["id"]] = int(A["titles"].get(title["id"], 0)) + 1
 	A["last_title"] = title["id"]
@@ -449,7 +450,7 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -
 		if A["flagships"].size() > 12:
 			A["flagships"] = A["flagships"].slice(A["flagships"].size() - 12)
 	var T: Dictionary = P["totals"]
-	_add(T, "runs", 1)
+	if not abandoned: _add(T, "runs", 1)
 	if victory:
 		_add(A, "wins", 1)
 		_add(T, "wins", 1)
@@ -461,13 +462,13 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -
 			P["won_facs"].append(fac)
 		if P["won_facs"].size() >= 6 and not P["medals"].has("six_banners"):
 			award("six_banners")
-	if float(T["runs"]) >= 10 and not P["medals"].has("long_service"):
+	if not abandoned and float(T["runs"]) >= 10 and not P["medals"].has("long_service"):
 		award("long_service")
 	var mins := 0
 	if float(run.get("t0", 0)) > 0:
 		mins = maxi(1, int(round((Time.get_unix_time_from_system() * 1000.0 - float(run["t0"])) / 60000.0)))
 	var row := {"t": int(Time.get_unix_time_from_system()), "admiral": adm_id, "admiral_name": admiral_name, "fac": fac, "victory": victory,
-		"sector": int(run.get("sector", 1)), "battles": int(L["battles"]), "kills": int(L["kills"]), "lost": int(L["lost"]),
+		"abandoned": abandoned, "sector": int(run.get("sector", 1)), "battles": int(L["battles"]), "kills": int(L["kills"]), "lost": int(L["lost"]),
 		"captures": int(L["captures"]), "title": title["id"], "title_name": title["name"], "flagship": fname, "mins": mins}
 	P["history"].append(row)
 	if P["history"].size() > HISTORY_MAX:

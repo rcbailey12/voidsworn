@@ -54,6 +54,9 @@ func _init() -> void:
 
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1
 	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
+	c.endRun(false, true)
+	check(c.masteryXP("vaelen") == 0 and c.META.shadowPool.get("ithar", 0) == 0, "standing down pays neither Threat bonus")
+	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
 	check(c.heatLevel(c.RUN["heat"]) == 2, "h_hunted is two Heat points")
 	c.RUN["stats"]["battles"] = 0; c.endRun(false)
 	check(c.masteryXP("vaelen") == 4, "the flown line gets 2 XP per Heat point")

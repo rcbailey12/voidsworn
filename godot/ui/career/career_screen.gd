@@ -491,7 +491,9 @@ func _history() -> void:
 		row.add_child(cr)
 		var v := VBoxContainer.new()
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var res: String = "Victory" if bool(r.get("victory", false)) else "Fell in sector " + ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]
+		var sector: String = ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]
+		var res: String = "Victory" if bool(r.get("victory", false)) else "Fell in sector " + sector
+		if r.get("abandoned", false): res = "Stood down in sector " + sector
 		var who: String = str(r.get("admiral_name", "")) if str(r.get("admiral_name", "")) != "" else story.admiral_name(str(r.get("admiral", "")))
 		v.add_child(lbl("%s %s: %s" % [who, str(r.get("title_name", "")), res], 18, GILT if bool(r.get("victory", false)) else BONE, semi))
 		var flag := str(r.get("flagship", ""))

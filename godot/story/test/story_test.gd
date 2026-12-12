@@ -34,6 +34,7 @@ func _initialize() -> void:
 	t_data()
 	t_titles()
 	t_career()
+	t_allies()
 	t_voice()
 	t_campaign(runs)
 	t_arc()
@@ -231,6 +232,22 @@ func _B(kind: String, win: bool, player_dead: int, enemy_dead: int, usage: Dicti
 		units.append({"id": "e%d" % i, "side": "enemy", "dead": i < enemy_dead, "boss": kind == "boss" and i == 0})
 	units.append({"id": "w1", "side": "enemy", "dead": true, "isSq": true})
 	return {"cfg": {"kind": kind}, "units": units, "usage": usage, "round": rounds, "over": "win" if win else "loss", "finished": true}
+
+
+func t_allies() -> void:
+	var c = Career.new()
+	c.persist = false
+	var run := {"t0": 3730, "admiral": "vex", "fac": "voidsworn", "sector": 1}
+	var battle := {"units": [
+		{"side": "player", "name": "Survivor"},
+		{"side": "player", "name": "Garrison", "reinf": true},
+		{"side": "player", "name": "Lost ally", "reinf": true, "dead": true}]}
+	var summary = c.record_battle(run, battle, "win")
+	ok(summary.alive == 1 and c.P.medals.has("last_stand"), "allied survivors do not block Last Stand")
+	run.sector = 2
+	c.note_sector(run)
+	ok(summary.lost == 0 and c.P.totals.lost == 0 and c.P.admirals.vex.lost == 0 and c.P.medals.has("unbroken")
+		and c.P.live.get("first_lost", "") == "", "Garrison losses leave fleet records, Chronicle and Unbroken intact")
 
 
 func t_career() -> void:
@@ -495,12 +512,27 @@ func t_ui() -> void:
 	S.career.record_battle(run, _B("boss", true, 0, 5, {"kind": {"sq": 9, "lance": 2}}), "win")
 	S.career.record_run_end(run, true, "Tamsa of the Clear Aperture")
 	S.career.record_arc_end("ithar", "aelith", "Apex Krag Tooth", {}, true)
+	var campaign = CampaignScript.new()
+	assert(campaign.load_tables() == "")
+	S.attach(campaign, false)
+	S.career.P.totals.runs = 9
+	campaign.newRun("vex", "voidsworn")
+	campaign.endRun(false, true)
+	var profile = S.career.P
+	ok(profile.history.back().get("abandoned", false) and profile.totals.runs == 9 and profile.admirals.vex.runs == 0
+		and not profile.medals.has("long_service"), "standing down is recorded without a completion or Long Service")
+	S.career.record_run_end({"t0": 6, "admiral": "vex", "fac": "voidsworn", "sector": 2}, false)
+	ok(profile.totals.runs == 10 and profile.medals.has("long_service"), "a real defeat counts for Long Service")
 	var scr = S.open_career()
 	ok(scr != null, "ui: career screen opens")
 	if scr != null:
 		var n0 := 0
 		for t in ["records", "medals", "titles", "history", "chronicle"]:
 			scr.set_tab(t)
+			if t == "history":
+				var labels = scr.body.find_children("*", "Label", true, false)
+				ok(labels.any(func(label): return label.text.contains("Stood down in sector I"))
+					and labels.any(func(label): return label.text.contains("Fell in sector II")), "Career distinguishes stand-downs from defeats")
 			n0 += scr.body.get_child_count()
 		ok(n0 > 10, "ui: every career tab builds (%d blocks)" % n0)
 	for f in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless", ""]:

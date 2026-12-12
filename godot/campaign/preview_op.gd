@@ -79,7 +79,7 @@ static func plan(c, action: String, key: String, slot: int) -> Dictionary:
 			if not (p["captured"] or stock.get("hulls", []).has(key)): p["reason"] = "This yard does not sell that hull."
 			elif not p["captured"] and c.jt(t.get("unique")) and run["fleet"].any(func(s): return s["tpl"] == key):
 				p["reason"] = "That unique hull is already in the fleet."
-			elif c.fleetCP() + float(t["cp"]) > float(run["cpCap"]): p["reason"] = "Not enough command points."
+			elif c.fleetCP() + float(t["cp"]) > c.commandCap(): p["reason"] = "Not enough command points."
 		"buyMod":
 			var mods: Array = stock.get("mods", [])
 			if slot < 0 or slot >= mods.size():

@@ -21,5 +21,32 @@ func _init() -> void:
 	var f = FileAccess.open(C.save_path, FileAccess.WRITE); f.store_string("{\"meta\": {\"renown\": 4"); f.close()
 	var D = CampaignScript.new(); D.load_tables(); D.save_path = C.save_path; D.persist_on = true; D.persist_load()
 	if int(D.META.get("renown", -1)) != 22: fails += 1; printerr("FAIL: a damaged save loads the backup (got %s)" % str(D.META.get("renown")))
+	C.persist_on = false
+	C.newRun("vex", "voidsworn")
+	C.RUN.pos = C.RUN.map.cols[1][0].id
+	C.saveRun()
+	var good := str(C.save_text())
+	for damage in ["missing position", "missing active stop", "bad source", "bad destination", "stranded", "no start route", "cycle"]:
+		var bad: Dictionary = JSON.parse_string(good)
+		var run: Dictionary = bad.run
+		match damage:
+			"missing position": run.pos = "missing"
+			"missing active stop": run.curNode = "missing"
+			"bad source": run.map.edges.append(["missing", run.pos])
+			"bad destination": run.map.edges.append([run.pos, "missing"])
+			"stranded": run.map.edges = run.map.edges.filter(func(e): return e[0] != run.pos)
+			"no start route": run.erase("pos"); run.map.edges.clear()
+			"cycle": run.map.edges.append([run.pos, run.pos])
+		var broken := JSON.stringify(bad)
+		D.load_save_text(broken, good)
+		if D.SAVED_RUN == null or D.SAVED_RUN.pos != C.RUN.pos or D.SAVED_RUN.map.edges != C.RUN.map.edges or D._needs_run_recovery():
+			fails += 1; printerr("FAIL: backup ignored for " + damage)
+		D.load_save_text(broken)
+		D.act("continueRun")
+		if D.modal_d == null or D.modal_d.kind != "brokenRun":
+			fails += 1; printerr("FAIL: no recovery for " + damage)
+		D.close_modal()
+	C.RUN.pos = C.RUN.map.cols.back()[0].id
+	if not C.saneRun(C.RUN): fails += 1; printerr("FAIL: boss reward checkpoint rejected")
 	print("save: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)

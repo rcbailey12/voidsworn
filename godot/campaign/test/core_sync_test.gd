@@ -17,7 +17,32 @@ func _initialize() -> void:
 	c = Campaign.new(); var error = c.load_tables()
 	if error != "": printerr(error); quit(1); return
 	c.fixed_clock = true
+	_offer_rarity()
 	_run()
+
+func _offer_rarity() -> void:
+	c.seed_rng(3730)
+	c.newRun("vex", "voidsworn")
+	c.RUN.patrons = ["iron", "rook"]
+	c.RUN.boons = [{"id": "i_plate", "r": 0}]
+	c.META.favour = {"iron": 100}
+	var cross := false
+	var common := false
+	var duo := false
+	for offering in ["rook", "iron"]:
+		for roll in 80:
+			for pick in c.rollBoonOffer(offering, 0):
+				var b = c.BOONS[pick.id]
+				if b.get("p") == "iron":
+					check(pick.r >= 1, "iron's own floor applies in either offer")
+					if offering == "rook": cross = true
+				if offering == "iron" and b.get("p") == "rook" and pick.r == 0: common = true
+				if pick.id == "d_jugg":
+					duo = true
+					check(pick.r >= 1, "duo honours the synced partner")
+	check(cross and common and duo, "saw a synced guest, an unsynced common guest and their duo")
+	c.RUN = null
+	c.SAVED_RUN = null
 
 func shot(dir: String, name: String) -> void:
 	for i in range(8): await process_frame

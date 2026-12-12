@@ -19,9 +19,14 @@ func _init(campaign) -> void: C = campaign
 func fleet_power() -> float:
 	return BattleAPI.RulesScript.fleet_power_for(C.RUN, C.HULLS, C.RARITY, C.derive)
 
+func _meeting(n: Dictionary) -> bool:
+	return not C.jt(n.get("done")) and View.nem_node_is(C, n)
+
 func danger(n: Dictionary) -> Dictionary:
+	return _danger(n, _meeting(n))
+
+func _danger(n: Dictionary, nem: bool) -> Dictionary:
 	var t = n["type"]
-	var nem = not C.jt(n.get("done")) and View.nem_node_is(C, n)   # B4: the Nemesis fight is an elite fight, stronger for each scar and adaptation
 	if not (t in ["battle", "elite", "boss"]) and not nem: return {}   # issue 1175: he can hold a rest or event stop in column 4
 	var R = C.TB["RAMP"]; var s = int(C.RUN["sector"]); var kind = C.battle_node_kind(n, nem)
 	var P = fleet_power()
@@ -102,13 +107,17 @@ func _walk(p: Array, out: Array) -> void:
 func is_repair(n: Dictionary) -> bool: return n["type"] in ["shipyard", "drydock", "field"] or (n.get("rw") is Dictionary and n["rw"].get("k") == "repair")
 func path_stats(p: Array) -> Dictionary:
 	var by = _by_id()
+	var hunter_met := false
 	var st = {"fights": 0, "elites": 0, "repairs": 0, "shops": 0, "events": 0, "boons": 0, "refits": 0, "credits": 0, "relics": 0, "danger": 0.0, "worst": 0, "worst_name": "None", "running": [], "repair_before_boss": false}
 	for id in p:
 		var n = by[id]; var t = n["type"]
-		if t in ["battle", "elite", "boss"]:
-			if t != "boss": st["fights"] += 1
-			if t == "elite": st["elites"] += 1; st["relics"] += 1
-			var d = danger(n) if t != "boss" else {}   # the flagship ends every route, so it is left out of the comparison
+		# An earlier strike consumes the meeting. The flagship ends every route and is left out.
+		var meeting := not hunter_met and _meeting(n)
+		if t != "boss" and (meeting or t in ["battle", "elite"]):
+			hunter_met = hunter_met or meeting
+			st["fights"] += 1
+			if t == "elite" or meeting: st["elites"] += 1; st["relics"] += 1
+			var d := _danger(n, meeting)
 			if not d.is_empty():
 				st["danger"] += d["ratio"]; var bi = band_index(d["band"])
 				if bi > st["worst"] or st["worst_name"] == "None":

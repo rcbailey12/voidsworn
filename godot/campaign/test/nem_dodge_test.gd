@@ -32,6 +32,7 @@ func _init() -> void:
 				if C.nemNodeIs(n, N) != (C.nemNodeTag(n, N) == "Nemesis meeting") or not C.nemNodeIs(n, N): tag_bad += 1
 	C.RUN = null
 	var play_bad := 0 if report else _play_rest_meetings() + _reload_meetings()
+	if not report: play_bad += _route_intel(C) + _raid_recovery(C)
 	print("nem_dodge: %d of %d sectors let an unmet Nemesis be dodged (%.1f%%)" % [dodge, total, 100.0 * dodge / total])
 	print("nem_dodge: %d boss stops without an objective and board shape on the map; %d column 4 stops not marked and tagged as the meeting" % [boss_bad, tag_bad])
 	print("nem_dodge: boss roll digest %d" % h)   # node/nem_dodge.js prints the same digest from the browser game
@@ -39,6 +40,55 @@ func _init() -> void:
 	var ok := dodge == 0 and boss_bad == 0 and tag_bad == 0 and play_bad == 0
 	print("PASS" if ok else "FAIL")
 	quit(0 if ok else 1)
+
+func _route_intel(c) -> int:
+	c.seed_rng(3730)
+	c.newRun("vex", "voidsworn")
+	var intel = preload("res://ui/campaign/map_intel.gd").new(c)
+	var cols = c.RUN.map.cols
+	var stop = cols[4][0]
+	var start = cols[0][0]
+	var boss = cols.back()[0]
+	for kind in ["shipyard", "event", "field", "drydock"]:
+		stop.type = kind
+		var path = [stop.id, boss.id]
+		var stats = intel.path_stats(path)
+		var warning = intel.danger(stop)
+		if stats.fights != 1 or stats.elites != 1 or warning.is_empty() or stats.danger != warning.ratio or stats.worst_name != warning.band:
+			printerr("FAIL: missing forced meeting at " + kind); return 1
+		c.RUN.nemStrike = true
+		var early = intel.path_stats([start.id, stop.id, boss.id])
+		if early.fights != 1 or early.danger != intel.danger(start).ratio:
+			printerr("FAIL: counted a hunter twice"); return 1
+		c.RUN.nemStrike = false
+	c.nemActive().met = 1
+	if intel.path_stats([stop.id, boss.id]).fights != 0:
+		printerr("FAIL: met hunter still counted"); return 1
+	return 0
+
+func _raid_recovery(c) -> int:
+	for later in ["ithar", "corsair"]:
+		c.newRun("vex", "voidsworn")
+		c.nemActive()
+		c.RUN.nemAssign = ["ithar", "corsair", later]
+		c.RUN.sector = 2
+		var raider = c.nemActive()
+		var credits = c.RUN.credits
+		c.nemStrike()
+		var ship = c.RUN.fleet.pop_back()
+		raider.held = ship
+		c.nemAfterBattle("retreat", false)
+		if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
+			printerr("FAIL: retreat returned raid spoils"); return 1
+		c.nemAfterBattle("win", true)
+		if later == "corsair":
+			if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
+				printerr("FAIL: raid settled before final encounter"); return 1
+			c.RUN.sector = 3
+			c.nemAfterBattle("win", true)
+		if c.RUN.credits != credits or c.RUN.fleet.count(ship) != 1 or raider.loot != 0 or raider.held != null:
+			printerr("FAIL: final raider defeat did not return both spoils"); return 1
+	return 0
 
 # true when a route from column 0 reaches the boss without entering a meeting stop
 func _reach_boss_unmet(C, m, N) -> bool:
