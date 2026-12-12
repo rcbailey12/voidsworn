@@ -153,7 +153,7 @@ func _row(i: int) -> Control:
 	row.add_child(can)
 	if i < 9: row.add_child(ui.keycap(str(i + 1)))
 	b.add_child(row)
-	b.pressed.connect(func(): Kit.play(Kit.HOVER_CUE); select(i))
+	b.pressed.connect(select.bind(i))
 	return b
 
 
@@ -263,5 +263,5 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	row.add_child(words)
 	row.add_child(ui.keycap({"mod": "R", "cred": "C", "tow": "T"}[kind]))
 	b.add_child(row)
-	b.pressed.connect(func(): Kit.play(Kit.HOVER_CUE); choose(kind))
+	b.pressed.connect(choose.bind(kind))
 	return b

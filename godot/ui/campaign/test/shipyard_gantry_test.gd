@@ -119,6 +119,7 @@ func _run() -> void:
 	# issue 3225 item 6: "Fully repaired" already says why; the reason moves to the hover instead of a second line
 	check(repair.disabled and repair.text == "Fully repaired" and not _reason_above(repair, "Hull already full.")
 		and repair.tooltip_text.contains("Hull already full."), "a full hull says so once on Repair, with the reason on hover")
+	_check_press(repair, "ui_cancel")
 	_check_partial_repair(s)
 	await _resize(Vector2i(1920, 1080), 1.0)
 	yard = _yard()
@@ -192,8 +193,8 @@ func _check_rapid_orders() -> void:
 	yard_stop["stock"]["mods"][0] = "auspex"
 	C.RUN["cores"].reverse()
 	var shifted := _snapshot()
-	buy.pressed.emit()
-	rebuild.pressed.emit()
+	_check_press(buy, "ui_cancel")
+	_check_press(rebuild, "ui_cancel")
 	check(_snapshot() == shifted and C.modal_d == null, "changed market and core slots reject their original buttons")
 	yard_stop["stock"]["mods"][0] = "prow"
 	C.RUN["cores"].reverse()
@@ -225,6 +226,24 @@ func _check_rapid_orders() -> void:
 	C.RUN.erase("cores")
 
 
+func _check_press(button: Button, cue: String) -> void:
+	var ear := CueEar.new()
+	var old_sound = Kit.sound
+	Kit.sound = ear
+	if button.disabled:
+		for down in [true, false]:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = down
+			click.position = button.get_global_rect().get_center()
+			root.push_input(click, true)
+	else:
+		button.pressed.emit()
+	Kit.sound = old_sound
+	check(ear.heard == [cue], "%s plays only %s, heard %s" % [button.text, cue, ear.heard])
+	ear.free()
+
+
 func _check_partial_repair(ship: Dictionary) -> void:
 	ship["hp"] = C.derive(ship)["maxHp"] - 20.0
 	C.RUN["credits"] = 9
@@ -238,7 +257,7 @@ func _check_partial_repair(ship: Dictionary) -> void:
 	var mark := _button("upgradeMk", uid)
 	var quote: Dictionary = C.preview_op("upgradeMk", uid)[0]
 	check(mark.text == "Mk II for " + C.numstr(quote["cost"]) and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote and disabled reason")
-	repair.pressed.emit()
+	_check_press(repair, "ui_module_install")
 	check(rows.size() == 1 and ship["hp"] == rows[0]["new"] and 9.0 - C.RUN["credits"] == rows[0]["cost"], "the partial repair matches its visible hover row and bill")
 
 
@@ -248,13 +267,13 @@ func _check_flagship_sale(uid: String) -> void:
 	check(not sell.disabled, "the flagship may be decommissioned with other ships in the fleet")
 	if sell.disabled: return
 	var previous_count: int = C.RUN["fleet"].size()
-	sell.pressed.emit()
+	_check_press(sell, "ui_purchase")
 	await _resize(Vector2i(1920, 1080), 1.0)
 	check(C.modal_d != null and C.modal_d["kind"] == "sell" and C.RUN["fleet"].size() == previous_count, "Decommission asks before selling the flagship")
 	var confirm := _action_button(ui.modal_box, "sellConfirm", uid)
 	check(confirm != null, "the sale modal offers a confirmation for the selected flagship")
 	if confirm == null: return
-	confirm.pressed.emit()
+	_check_press(confirm, "ui_purchase")
 	var replacement = C.flagshipOf()
 	check(C._ship(uid) == null and C.RUN["fleet"].size() == previous_count - 1, "the confirmed sale removes the old flagship")
 	check(replacement != null and replacement["uid"] != uid, "Campaign hands the flag to a remaining ship")

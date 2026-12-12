@@ -106,6 +106,8 @@ func _ready() -> void:
 		set_process(false)
 		return
 	_buses()
+	if only.is_empty():
+		add_to_group("battle_mixers")
 	# issue 1995: the cue table and the streams load once per run and are shared (read-only) by every sound node with the
 	# same prefix. Issue 1518: a clip still being read on a worker is never waited for; it joins this node's own copy of
 	# its set once read (_collect_late), and a catalog with late takes is not shared.
@@ -355,9 +357,6 @@ func set_volume(v: float) -> void:
 		return
 	var g := 0.62 * pow(vol, 1.6) if on else 0.0
 	_base_sfx_db = linear_to_db(maxf(g, 1e-5)) + 2.0
-	var i := AudioServer.get_bus_index("sfx")
-	if i >= 0:
-		AudioServer.set_bus_mute(i, not on or vol <= 0.001)
 	_apply_mix()
 
 
@@ -391,6 +390,12 @@ func set_tactical_volume(v: float) -> void:
 func _apply_mix() -> void:
 	if silent:
 		return
+	# A menu can apply settings on its own. During battle the full bank applies
+	# those settings together with its current dips, regardless of tree order.
+	if not only.is_empty() and is_inside_tree():
+		for mixer in get_tree().get_nodes_in_group("battle_mixers"):
+			if mixer.can_process():
+				return
 	var now := _now()
 	if now >= _duck_until:
 		_duck_db = 0.0
@@ -420,6 +425,7 @@ func _apply_mix() -> void:
 		AudioServer.set_bus_mute(ui, tactical_vol <= 0.001)
 	var si := AudioServer.get_bus_index("sfx")
 	if si >= 0:
+		AudioServer.set_bus_mute(si, not on or vol <= 0.001)
 		AudioServer.set_bus_volume_db(si, _base_sfx_db + _quiet_db)
 
 
@@ -947,6 +953,8 @@ func _process(delta: float) -> void:
 				p.global_position = v.pos
 	var now := _now()
 	_reap(now)
+	if not only.is_empty():
+		return
 	_apply_mix()
 	_follow_t += delta
 	if _follow_t >= FOLLOW_STEP:
@@ -1033,7 +1041,7 @@ func stop_all(parking := false) -> void:
 	_quiet_until = 0.0
 	_ambient_duck = 0.0
 	_ambient_duck_until = 0.0
-	if not silent:
+	if not silent and only.is_empty():
 		var amb := AudioServer.get_bus_index("ambient")
 		if amb >= 0:
 			AudioServer.set_bus_volume_db(amb, linear_to_db(BUSES["ambient"]))

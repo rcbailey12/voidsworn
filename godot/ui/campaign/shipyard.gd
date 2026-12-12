@@ -655,8 +655,11 @@ func _price(row: Dictionary, with_credits := true) -> String:
 
 
 func _campaign_button(text: String, action: String, arg = "", expected_item := "") -> Button:
-	var b := Kit.button(text, k, ui.cue_role(action, "quiet"), Callable(), 17)
+	var b := Button.new()
+	b.text = text
+	# Validate first so the kit plays the result of this press, even on a stale offer.
 	b.pressed.connect(_activate.bind(b, _generation, action, arg, expected_item))
+	Kit.style_button(b, k, ui.cue_role(action, "quiet"), 17)
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
@@ -665,6 +668,11 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.tooltip_text = text
 	return b
+
+
+func _disabled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		Kit.play("ui_cancel")
 
 
 func _matches_slot(action: String, arg, expected_item: String) -> bool:
@@ -679,11 +687,11 @@ func _matches_slot(action: String, arg, expected_item: String) -> bool:
 
 
 func _activate(button: Button, generation: int, action: String, arg, expected_item: String) -> void:
-	if button.disabled or not button.is_inside_tree() or generation != state["generation"]:
-		return
-	if C.page.get("kind") != "shipyard" or C.modal_d != null or not is_same(C.page, _page):
-		return
-	if not _matches_slot(action, arg, expected_item):
+	var valid: bool = not button.disabled and button.is_inside_tree() and generation == state["generation"] \
+		and C.page.get("kind") == "shipyard" and C.modal_d == null and is_same(C.page, _page) \
+		and _matches_slot(action, arg, expected_item)
+	Kit.wire_sound(button, ui.cue_role(action, "quiet") if valid else "back")
+	if not valid:
 		return
 	# Consume the whole build before dispatch. Campaign changes immediately, UI redraws next frame.
 	state["generation"] += 1
@@ -701,6 +709,9 @@ static func dev_codes() -> bool:
 # A disabled reason prints once per group (the buttons under one section heading); the repeats keep it on hover.
 # show_line false keeps it on hover only, for a button whose own words already say it (issue 3225 item 6).
 func _with_reason(parent: Container, button: Button, reason: String, show_line := true) -> VBoxContainer:
+	# Disabled buttons get pointer input but never emit the kit's pressed signal.
+	if button.disabled:
+		button.gui_input.connect(_disabled_input)
 	var item := _column(1)
 	if parent is HFlowContainer:
 		# the button's own padding is about 44 px (as "Manage refits" measures it), so the label never wraps in its own box

@@ -3507,8 +3507,8 @@ const REWARD_ACTS := ["takeMod", "takeBoon", "takeSalvage", "prizeConfirm", "tak
 static func press_tag(b: Control, act: String, arg) -> void:
 	b.set_meta("press_act", act); b.set_meta("press_arg", str(arg))
 func cue_role(act: String, fallback: String) -> String:
-	if act in ["buyMod", "lateBuy"]: return "purchase"
-	if act in ["equip", "fitRewardRefit", "fitWreckRefit", "fitBoughtRefit"]: return "install"
+	if act in ["buyMod", "lateBuy", "sellShip", "sellConfirm"]: return "purchase"
+	if act in ["repair", "repairAll", "equip", "fitRewardRefit", "fitWreckRefit", "fitBoughtRefit"]: return "install"
 	if act == "takeRelic": return "relic"
 	if act in REWARD_ACTS: return "reward"
 	if act in BACK_ACTS: return "back"
