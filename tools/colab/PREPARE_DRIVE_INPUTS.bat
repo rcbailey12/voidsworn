@@ -6,7 +6,7 @@ if not exist "%PY%" (
     pause
     exit /b 1
 )
-"%PY%" -I -B "%~dp0colab_bake_runner.py" --prepare-inputs
+"%PY%" -I -B "%~dp0colab_bake_runner.py" --prepare-inputs --strict
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" echo Check failed. Stop here and share the message above.
 pause
