@@ -93,7 +93,7 @@ call "%HEAD%" ships
 if errorlevel 1 exit /b 1
 set "O=%OJ_OUT%\out_%1"
 if not exist "%O%" mkdir "%O%"
-set "JW_STEP=%1 import" & set "JW_EXPECT=%O%\import.txt" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
+set "JW_STEP=%1 import" & set "JW_EXPECT=%O%\import.txt" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 exit /b %ERRORLEVEL%
 
 :quick

@@ -27,7 +27,7 @@ if errorlevel 1 goto done
 set "O=%OJ_OUT%\out_after"
 if not exist "%O%" mkdir "%O%"
 set "JW_STEP=import"
-call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
+call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 goto done
 set "VS_WOUNDS_V2=1"
 set "JW_STEP=wounds V2 bench"

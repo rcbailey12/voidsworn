@@ -7,7 +7,7 @@ rem Use it from a job bat, after the job's own setlocal (the JW_ settings must n
 rem   set "JW=<clone>\tools\pc\job_wrap.bat"
 rem   call "%JW%" init "<out folder>" "<GPU label>" "<tools: godot blender ffmpeg node pil>"
 rem   if errorlevel 1 exit /b %ERRORLEVEL%
-rem   set "JW_STEP=import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%R%\godot" --import > "%O%\import.txt" 2>&1
+rem   set "JW_STEP=import" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%R%\godot" --import > "%O%\import.txt" 2>&1
 rem   call "%JW%" end
 rem   exit /b %ERRORLEVEL%
 rem Before each run: JW_STEP names the step (required). JW_OPTIONAL=1: a failure is only noted. JW_CONTINUE=1: a failure
