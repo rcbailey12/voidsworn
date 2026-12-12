@@ -16,13 +16,17 @@ func check(ok: bool, message: String) -> void:
 		failures += 1
 		printerr("FAIL: " + message)
 
-func start(fac := "voidsworn", saved := ""):
+func campaign():
 	var c := Campaign.new()
 	var error := c.load_tables()
 	check(error.is_empty(), error)
 	c.persist_on = false
 	c.fixed_clock = true
 	c.rng.rnd_seed(3616)
+	return c
+
+func start(fac := "voidsworn", saved := ""):
+	var c = campaign()
 	story.C = c
 	story.career.persist = false
 	c.arc_source = story.arc_beat
@@ -43,6 +47,40 @@ func event(c, id: String) -> Dictionary:
 		if e["id"] == id: return c._event_for_faction(e)
 	return {}
 
+func startup_order(saved: String, id: String, late: bool) -> void:
+	var c = campaign()
+	var player := Story.new()
+	player.career.save_path = "user://narrative_3616_test_career.json"
+	c.load_save_text(saved)
+	# Match campaign_host: attach before the title, Continue before the first UI frame.
+	player.attach(c, not late)
+	player.career.persist = false
+	c.titleScreen()
+	c.act("continueRun")
+	var view := UI.new()
+	view.C = c
+	view.picked = c.availableNodes()[0]
+	view._acts = c.page.acts
+	if late:
+		check(c.modal_d == null and c.RUN.has("pendingArc"), "Continue waits for story")
+		view.cover_confirm()
+		c.arc_source = Callable()
+		c.act("enterNode", view.picked)
+		check(c.RUN.pos == null and c.RUN.has("pendingArc") and not view._can_jump(), "invalid source keeps Jump locked")
+		c.bind_story_arcs(player)
+	check(c.modal_d != null and c.modal_d.kind == "event" and c.cur_event.id == id, "startup restores " + id)
+	view.cover_confirm()
+	view._confirm_map_jump()
+	view._jump()
+	c.act("enterNode", view.picked)
+	check(c.RUN.pos == null and c.RUN.has("pendingArc") and c.modal_d != null, "Enter, Space and Jump cannot skip " + id)
+	if late:
+		c.arc_source = func(_beat): return {}
+		c.act("continueRun")
+		check(not c.RUN.has("pendingArc") and c.page.acts.any(func(a): return a[0] == "enterNode"), "empty card releases stale checkpoint")
+	view.free()
+	player.free()
+
 func checkpoints() -> void:
 	var c = start()
 	c.act("pickAspect", c.ASPECTS.keys()[0])
@@ -51,6 +89,8 @@ func checkpoints() -> void:
 		check(pending.get("beat") == beat and pending.get("variant") == "A", "checkpoint records beat and variant")
 		c.act("closeModal")
 		var id = c.cur_event["id"]
+		startup_order(c.save_text(), id, false)
+		startup_order(c.save_text(), id, true)
 		c = start("voidsworn", c.save_text())
 		check(c.modal_d != null and c.modal_d.kind == "event" and c.cur_event.id == id, "restore unanswered beat " + str(beat))
 		check(not c.page.acts.any(func(a): return a[0] == "enterNode"), "no jump before answer")

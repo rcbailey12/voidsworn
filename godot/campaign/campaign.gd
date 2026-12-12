@@ -54,7 +54,7 @@ var promote_after: Callable = Callable()
 var cur_event = null
 # Story arcs (godot/story/README.md "Story arcs"): a faction arc card at the start of each sector, drawn by the event screen.
 # Issue 1990 run 3: ON, so the beat 3 choices Ryan kept (Pick Sheet, Nov 24 2026) are reached through the outlines.md beats
-# 1 and 2 (godot/story/data/arcs/<fac>.json). Only a host that sets arc_source (campaign_ui.gd) shows cards, so the sims
+# 1 and 2 (godot/story/data/arcs/<fac>.json). Only a host that binds story arcs shows cards, so the sims
 # and campaign parity run unchanged. Set false to hide beats 1 and 2 again; beat 3 then offers its fallback choices.
 var arcs_on := true
 var arc_source = null    # Callable(beat 1..3) -> event-shaped card (story.arc_beat), {} when the faction has no arc file
@@ -2457,12 +2457,14 @@ func mapScreen() -> void:
 	var acts = []
 	A(acts, "saveQuit")
 	for n in all:
-		if avail.has(n["id"]): A(acts, "enterNode", n["id"])
+		if not RUN.has("pendingArc") and avail.has(n["id"]): A(acts, "enterNode", n["id"])
 	if verbFor() != null: A(acts, "factionVerb", "", verbCanUse())
 	A(acts, "fleetScreen")
 	show_page("map", {"avail": avail}, acts)
 func ACT_enterNode(id: String) -> void:
-	if RUN.has("pendingArc") and (modal_d != null or _show_pending_arc()): return
+	if RUN.has("pendingArc"):
+		if modal_d == null: _show_pending_arc()
+		if RUN.has("pendingArc"): return
 	if not availableNodes().has(id): return
 	if showCoreEatOffer(): return
 	if showBeat3(): return
@@ -4242,8 +4244,18 @@ func _restore_legacy_story_modifier() -> void:
 	var mods = _story_modifiers(old_o[int(choice)]["r"], {})
 	if not mods.is_empty(): RUN["storyNext"] = mods
 # Only a story host queues an early card. Save its identity, never executable outcomes.
+func has_arc_source() -> bool:
+	return arc_source is Callable and arc_source.is_valid()
+
+func bind_story_arcs(story) -> void:
+	arc_source = story.arc_beat
+	arc_chose_cb = story.arc_chose
+	arc_end_cb = story.arc_end
+	if page.get("kind") == "map" and modal_d == null:
+		_show_pending_arc()
+
 func _early_arc() -> Dictionary:
-	if not arcs_on or not (arc_source is Callable) or not arc_source.is_valid() or RUN == null: return {}
+	if not arcs_on or not has_arc_source() or RUN == null: return {}
 	var beat := int(RUN["sector"])
 	if beat not in [1, 2] or _arc_played(beat): return {}
 	var card = arc_source.call(beat)
@@ -4262,15 +4274,13 @@ func _arc_after(md) -> bool:
 
 func _show_pending_arc(prepared = null) -> bool:
 	if RUN == null or not RUN.has("pendingArc"): return false
+	if not has_arc_source(): return false
 	var card = prepared if prepared is Dictionary else _early_arc()
 	if card.is_empty():
 		RUN.erase("pendingArc")
 		mapScreen()
 		return false
 	cur_event = card.duplicate(false); cur_event["arc"] = true
-	# A bare map can queue a route under the loading cover. Hide entry actions
-	# while the choice is open. ACT_enterNode also guards a queued arrival.
-	page["acts"] = page["acts"].filter(func(a): return a[0] != "enterNode")
 	var acts = []
 	for i in range(cur_event["o"].size()):
 		A(acts, "eventChoice", i, eventOptOk(cur_event["o"][i]))

@@ -151,10 +151,10 @@ func _process(delta: float) -> void:
 		if not is_same(_end_live_run, C.RUN): _end_live_run = C.RUN; _end_last_flagship = {}
 		var fs = C.flagshipOf()
 		if fs != null: _end_last_flagship = fs # Keep the real dictionary, which applyBattle updates before removing a lost hull.
+	if not C.has_arc_source() and _story() != null:
+		C.bind_story_arcs(_story())
 	if _dirty:
 		_dirty = false; render()
-	if C.arc_source == null and _story() != null:   # story arcs: the campaign asks the story layer for the card (shown only while C.arcs_on)
-		var st = _story(); C.arc_source = st.arc_beat; C.arc_chose_cb = st.arc_chose; C.arc_end_cb = st.arc_end
 	if C.RUN != null and _story() != null:   # a rename in the story dialog changes the flagship's name without a campaign signal
 		var fs = C.flagshipOf(); var nm = str(fs["name"]) if fs != null else ""
 		if nm != _fs_name:

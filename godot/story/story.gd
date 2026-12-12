@@ -75,6 +75,8 @@ func attach(campaign, persist := true) -> void:
 	career.persist = persist
 	if persist:
 		career.load_profile()
+		# Player Continue runs before the campaign UI exists. Bots only observe the run.
+		C.bind_story_arcs(self)
 	if not C.changed.is_connected(_on_changed):
 		C.changed.connect(_on_changed)
 	if not C.battle_requested.is_connected(_on_battle):
