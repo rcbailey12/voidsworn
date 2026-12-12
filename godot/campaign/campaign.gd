@@ -209,6 +209,9 @@ func show_page(kind: String, data: Dictionary, acts: Array) -> void:
 func show_modal(kind: String, data: Dictionary, acts: Array) -> void:
 	modal_d = {"kind": kind, "data": data, "acts": acts}; changed.emit()
 func close_modal() -> void:
+	if save_failure_open():
+		_show_save_failure()
+		return
 	modal_d = null; changed.emit()
 func screen_acts() -> Array: return modal_d["acts"] if modal_d != null else page["acts"]
 func A(list: Array, act: String, arg = "", on: bool = true) -> void: list.append([act, str(arg), 1 if on else 0])
@@ -479,7 +482,7 @@ func repairRunIds(r) -> Variant:
 						if not (o is Dictionary) or not BOONS.has(o.get("id")): bad = true
 				if bad: R["boonOffer"] = null
 			if R.get("modOffer") != null:
-				var bad2 = not (R["modOffer"] is Array)
+				var bad2 = not (R["modOffer"] is Array) or R["modOffer"].is_empty()
 				if not bad2:
 					for m in R["modOffer"]:
 						if not MODULES.has(m): bad2 = true
@@ -538,15 +541,22 @@ func save_text() -> String:
 	if not _aspect_setup.is_empty() and _aspect_pending(SAVED_RUN): data["aspectSetup"] = _aspect_setup
 	return JSON.stringify(_enc(data))
 var last_save_ok := true   # issue 1451: did the newest persist_save reach the disk (true while saves are off)
+var _failed_save_snapshot := ""
 func persist_save(meta_only: bool = false) -> void:
 	_persist_save(meta_only, false)
 func _persist_save(meta_only: bool, cleared_run: bool) -> void:
+	# A tip dismissal can log and autosave while the failure dialog opens. Only Retry may write then.
+	if save_failure_open(): return
 	var now = now_ms()
 	META["updated"] = now
 	if not meta_only: META["runAt"] = now
+	if not persist_on:
+		last_save_ok = true
+		return
+	_write_save(save_text(), cleared_run)
+
+func _write_save(data: String, cleared_run: bool) -> void:
 	last_save_ok = true
-	if not persist_on: return
-	var data = save_text()
 	# Atomic: the new save is written whole to a temp file, flushed and checked, then renamed over the old one, so a crash or a
 	# power cut mid-write leaves either the old save or the new one, never half a file. The save before it becomes the .bak.
 	if cleared_run:
@@ -1886,8 +1896,47 @@ func findNode(id) -> Variant:
 	return null
 
 # ======================= the click dispatcher (the JS ACT table) =======================
+func save_failure_open() -> bool:
+	return _failed_save_snapshot != ""
+
+func _show_save_failure() -> void:
+	var acts = []
+	A(acts, "retrySave")
+	if page.get("kind") != "end": A(acts, "closeModal")
+	A(acts, "quitWithoutSaving")
+	# Freeze the failed checkpoint, including its timestamps. Never settle the run again on retry.
+	if not save_failure_open(): _failed_save_snapshot = save_text()
+	show_modal("saveFailed", {}, acts)
+
+func _resolve_save_failure(action: String) -> void:
+	# A defeat report can cover recovery. Only dismiss the report until recovery is visible.
+	if modal_d == null or modal_d.get("kind") != "saveFailed":
+		if action == "closeModal": close_modal()
+		return
+	var ending: bool = page.get("kind") == "end"
+	match action:
+		"retrySave":
+			_write_save(_failed_save_snapshot, false)
+			if not last_save_ok: return
+			_failed_save_snapshot = ""
+			if ending: close_modal()
+			else: titleScreen()
+		"closeModal":
+			if not ending:
+				_failed_save_snapshot = ""
+				close_modal()
+		"quitWithoutSaving":
+			# saveRun also staged the failed write in memory. Only offer Continue from disk.
+			_failed_save_snapshot = ""
+			META = defaultMeta()
+			persist_load()
+			titleScreen()
+
 # Every button on every campaign screen is [act, arg, enabled]; act(name, arg) is the click. arg is a string ("" when the button has none).
 func act(name: String, arg = "") -> void:
+	if save_failure_open():
+		_resolve_save_failure(name)
+		return
 	var a = "" if arg == null else str(arg)
 	match name:
 		"title": titleScreen()
@@ -1958,7 +2007,11 @@ func act(name: String, arg = "") -> void:
 		"nextFac":
 			picked_faction = a; META["opts"]["lastFac"] = a; admiralScreen()
 		"saveQuit":
-			if page.get("kind") != "battle": saveRun()
+			if page.get("kind") != "battle":
+				saveRun()
+				if not last_save_ok:
+					_show_save_failure()
+					return
 			titleScreen()
 		"enterNode": ACT_enterNode(a)
 		"fleetScreen": fleetScreen("map")
@@ -2326,6 +2379,7 @@ func ACT_nameHeir(id) -> void:
 	if not shadowAdmirals(run["fac"], run["admiral"]).has(id): return
 	META["heirs"][run["fac"]] = id; persist_save(true)
 	show_page("end", d, endActions(run, d["next"]))
+	if not last_save_ok: _show_save_failure()
 func endRun(victory: bool, abandoned: bool = false) -> void:
 	if RUN == null or jt(RUN.get("over")): return
 	# Clear the old checkpoint before staging its earnings. Commit both changes together or leave the run as it was.
@@ -2374,6 +2428,7 @@ func endRun(victory: bool, abandoned: bool = false) -> void:
 	if jt(RUN.get("t0")): mins = max(1.0, jsround((now_ms() - float(RUN["t0"])) / 60000.0))
 	show_page("end", {"victory": victory, "abandoned": abandoned, "run": RUN, "next": nf, "prevBest": prevBest, "mins": mins}, acts)
 	RUN = null
+	if not last_save_ok: _show_save_failure()
 	ended = true
 
 # ======================= campaign_run.js: map, fleet, shipyard, drydock, events, rewards =======================
@@ -4782,10 +4837,18 @@ func ACT_rewardNext() -> void:
 	if rw.get("k") == "boon":
 		boonStep(rw.get("p"), z0(rw.get("min"))); return
 	if rw.get("k") == "mod":
-		var opts = RUN["reward"]["modOffer"] if (RUN.get("reward") != null and RUN["reward"].get("modOffer") != null) else shuffle(modulePool()).slice(0, 3)
+		var reward = RUN.get("reward")
+		var opts = reward.get("modOffer") if reward != null else null
+		if not (opts is Array) or opts.is_empty():
+			opts = shuffle(modulePool()).slice(0, 3)
+			if opts.is_empty():
+				W["modOffer"] = null
+				relicStep()
+				return
+			if reward != null:
+				reward["modOffer"] = opts
+				saveRun()
 		W["modOffer"] = opts
-		if RUN.get("reward") != null and RUN["reward"].get("modOffer") == null:
-			RUN["reward"]["modOffer"] = opts; saveRun()
 		var acts = []
 		for m in opts: A(acts, "takeMod", m)
 		show_modal("mod", {"opts": opts}, acts); return
@@ -4935,9 +4998,10 @@ func resumeReward() -> bool:
 		# Old saves kept the prize stage after paying and clearing the prize list.
 		ACT_prizeStep(); return true
 	if R["stage"] in ["victory", "salvage"]:
-		if W["wrecks"].is_empty(): R["stage"] = "victory"
+		R["stage"] = "victory" if W["wrecks"].is_empty() else "salvage"
 		victoryCard(); return true
 	if R["stage"] == "pick":
+		if R.get("kind") == "mod" and W["rw"].get("k") == null: W["rw"] = {"k": "mod"}
 		ACT_rewardNext(); return true
 	if R["stage"] == "relic":
 		relicStep(); return true

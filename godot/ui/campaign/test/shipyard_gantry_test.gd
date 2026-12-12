@@ -94,8 +94,18 @@ func _run() -> void:
 	_expect_preview(yard, "buyHull", "warden")
 	var fit := _button("equip", "0:" + uid)
 	check(not fit.disabled, "a compatible hold refit can be fitted directly in the yard")
+	C.RUN["inventory"][0] = "auspex"
+	var shifted := _snapshot()
+	fit.pressed.emit()
+	check(_snapshot() == shifted, "an old Fit button cannot equip a different module in the same slot")
+	C.RUN["inventory"][0] = "prow"
 	fit.pressed.emit()
 	check(s["mods"] == ["prow"] and C.RUN["inventory"].is_empty() and C.page["kind"] == "shipyard", "fit uses the live commit and returns to the yard")
+	var fitted := _snapshot()
+	repair.pressed.emit()
+	check(_snapshot() == fitted, "a refit consumes the other work orders until redraw")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	repair = _button("repair", uid)
 	_hover(repair)
 	var target: float = PreviewOp.plan(C, "repair", uid, -1)["ship"]["hp"]
 	repair.pressed.emit()
@@ -146,6 +156,7 @@ func _run() -> void:
 	check(_yard().selected["uid"] == bought["uid"], "confirming a hull selects the real new ship")
 	await _check_flagship_sale(uid)
 	await _geometry()
+	await _check_rapid_orders()
 	var damaged := Podium.damage_snapshot({"hp": 10, "yard_sections": {"eng": {"broken": true, "hp": 0, "max": 20}}}, 100)
 	check(damaged["sec"]["eng"]["broken"] and damaged["sec"]["prow"].is_empty(), "wear never invents a broken section from total hull")
 	_check_bay_span_null_batches()
@@ -153,6 +164,61 @@ func _run() -> void:
 	await _check_loaded_mesh()
 	print("SY-A Gantry: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
+
+
+func _check_rapid_orders() -> void:
+	var yard_stop := stop.duplicate(true)
+	yard_stop["stock"]["mods"] = ["prow"]
+	C.RUN["credits"] = 1000
+	C.RUN["cpCap"] = 100
+	C.RUN["cores"] = ["d_scythe", "d_jackal"]
+	C.shipyardScreen(yard_stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	# Render synchronously so the old page is still in the tree until the frame ends.
+	var old := _button("restoreCore", "0")
+	var unchanged := _snapshot()
+	ui.render()
+	old.pressed.emit()
+	check(_snapshot() == unchanged, "redrawing the same offers invalidates the previous page's buttons")
+	var rebuild := _button("restoreCore", "0")
+	var buy := _button("buyMod", "0")
+	check(rebuild != null and not rebuild.disabled and buy != null and not buy.disabled, "both indexed offers are available")
+	if rebuild == null or buy == null: return
+
+	yard_stop["stock"]["mods"][0] = "auspex"
+	C.RUN["cores"].reverse()
+	var shifted := _snapshot()
+	buy.pressed.emit()
+	rebuild.pressed.emit()
+	check(_snapshot() == shifted and C.modal_d == null, "changed market and core slots reject their original buttons")
+	yard_stop["stock"]["mods"][0] = "prow"
+	C.RUN["cores"].reverse()
+
+	var count: int = C.RUN["fleet"].size()
+	var cost: float = C.coreCost("d_scythe")
+	rebuild.pressed.emit()
+	rebuild.pressed.emit()
+	check(C.RUN["fleet"].size() == count + 1 and C.RUN["fleet"].back()["tpl"] == "d_scythe"
+		and C.RUN["cores"] == ["d_jackal"] and C.RUN["credits"] == 1000 - cost,
+		"two Rebuild clicks before redraw charge once and leave the shifted Jackal in the yard")
+
+	await _resize(Vector2i(1920, 1080), 1.0)
+	rebuild = _button("restoreCore", "0")
+	check(rebuild != null and not rebuild.disabled, "the next core has a fresh Rebuild button after redraw")
+	if rebuild == null: return
+	C.act("sellShip", C.flagshipOf()["uid"])
+	var before := _snapshot()
+	rebuild.pressed.emit()
+	check(C.modal_d != null and C.modal_d["kind"] == "sell" and _snapshot() == before,
+		"an open confirmation blocks a stale Rebuild")
+	C.close_modal()
+	await _resize(Vector2i(1920, 1080), 1.0)
+	rebuild = _button("restoreCore", "0")
+	C.act("leaveYard")
+	before = _snapshot()
+	rebuild.pressed.emit()
+	check(C.page["kind"] == "map" and _snapshot() == before, "Leave blocks the old Rebuild before redraw")
+	C.RUN.erase("cores")
 
 
 func _check_partial_repair(ship: Dictionary) -> void:

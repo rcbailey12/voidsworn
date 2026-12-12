@@ -46,6 +46,9 @@ func setup(host, data: Dictionary) -> void:
 	add_child(veil)
 	if _compact: _build_compact()
 	else: _build()
+	if C.save_failure_open():
+		primary.disabled = true
+		for exit in exits: exit.disabled = true
 
 func px(v: float) -> int: return int(round(v * k))
 
@@ -630,6 +633,7 @@ func _heir_style(card: Button, selected: bool) -> void:
 	for state in boxes: card.add_theme_stylebox_override(state, boxes[state])
 
 func advance() -> void:
+	if C.save_failure_open(): return
 	if not ui._end_confirmed: ui._end_confirm(); return
 	ui._campaign_action("nextFac", d["next"]) if d["next"] != null else ui._campaign_action("newRunScreen")
 
