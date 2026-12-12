@@ -8,6 +8,7 @@ signal rescaled   # the HUD was rebuilt at a new size; the battle refreshes what
 const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 
@@ -240,7 +241,10 @@ func _rebuild() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	_built_vs = vs
 	var nk := scale_for(vs)
-	if absf(nk - k) < 0.004 or root == null:
+	if root == null:
+		return
+	if absf(nk - k) < 0.004:
+		_refit_hovers()
 		return
 	var keep := {
 		"banner": banner_lbl.text, "banner_col": banner_lbl.get_theme_color("font_color"), "banner_a": banner_lbl.modulate.a,
@@ -363,9 +367,9 @@ func _theme() -> Theme:
 	return th
 
 
-# Authored UI-F2 tooltip plate (shared across hover tips, menu, end card, and full log).
+# Authored UI-F2 tooltip plate for hover tips and the full log.
 func _tipbox(pad_x := 14.0, pad_y := 10.0) -> StyleBox:
-	return load("res://ui/theme/ui_f2_theme.gd").tooltip_box(k, pad_x, pad_y)
+	return UiF2.tooltip_box(k, pad_x, pad_y)
 
 
 # the HUD's palette translation: the battle still writes some of its words in the previous build's colours (bbcode and
@@ -542,7 +546,9 @@ func _detail_bb(info: Dictionary) -> String:
 	for ex in info.get("extra", []):
 		bb += "\n[b]%s[/b]\n%s" % [str(ex[0]), str(ex[1])]
 	if info.get("side", "") == "player":
-		bb += "\n\n" + keys_text()
+		# On hover the section headings separate the groups without blank lines.
+		var classic_flag: Variant = info.get("classic") if info.has("classic") else null
+		bb += "\n[font_size=%d]%s[/font_size]" % [s(17), keys_text(classic_flag).replace("\n\n", "\n")]
 	return bb
 
 
@@ -554,8 +560,32 @@ func _show_dtip() -> void:
 	_ledger_tip(recol(_detail_bb(_panel_info)), ledger.sheet_r.position + Vector2(s(Ledger.MARGIN), s(28)))
 
 
-func keys_text() -> String:
-	return "[font_size=%d][color=#a7b09d]Plan the ship's turn on its ghost: click a blue hex to move the ghost, [b]Q[/b]/[b]E[/b] turn it, click enemies to aim the guns that bear from it. Click the hex or a target again (or [b]Enter[/b]) and it all plays out at once. [b]1[/b]-[b]6[/b] pick one weapon, [b]B[/b] brace, [b]X[/b] ram, [b]G[/b] board, [b]C[/b] Command, [b]Tab[/b] next ship, [b]Space[/b] end ship, [b]Backspace[/b] take back the plan's last step (after a move has played, the last move or turn, until the ship fires), [b]Esc[/b] clear the plan. In the enemy turn [b]Enter[/b] or [b]Space[/b] hurries. [b]K[/b] skips more cut-ins of the current routine shot kind or stops routine enemy camera follow for this battle. Right-drag orbit, left-drag or WASD pan, wheel zoom, [b]T[/b] top-down, [b]R[/b] threat map, [b]V[/b] firing arcs, [b]F[/b] focus, [b]Z[/b] tactical grid, [b]L[/b] full log, [b]Home[/b] reset view.[/color][/font_size]" % s(17)
+func _is_classic() -> bool:
+	return str(ledger.top.get("end_text", "")) == "End turn"
+
+
+func keys_text(classic_mode: Variant = null) -> String:
+	# Inherit the current font size so a Controls page restored after resize scales with the menu.
+	var is_classic: bool = bool(classic_mode) if classic_mode != null else _is_classic()
+	var space_action: String = "end turn" if is_classic else "end ship"
+	return "\n".join([
+		"[b][color=#ff8a3a]Planning[/color][/b]",
+		"Click a blue hex to move the ghost. Click an enemy to aim.",
+		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
+		"[b]B[/b] brace    [b]X[/b] ram    [b]G[/b] board",
+		"[b]Enter[/b] confirm plan, or click the hex or target again.",
+		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
+		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
+		"",
+		"[b][color=#ff8a3a]Camera[/color][/b]",
+		"[b]WASD[/b] or left-drag pan    Right-drag orbit    Wheel zoom",
+		"[b]T[/b] top-down    [b]F[/b] focus    [b]Home[/b] reset view",
+		"[b]K[/b] skip similar cut-ins or enemy follow for this battle.",
+		"",
+		"[b][color=#ff8a3a]Utility[/color][/b]",
+		"[b]R[/b] threat map    [b]V[/b] firing arcs    [b]Z[/b] tactical grid    [b]L[/b] full log",
+		"[b]Enter[/b] or [b]Space[/b] speed up the enemy turn."
+	])
 
 
 
@@ -799,6 +829,8 @@ func _build_tip() -> void:
 	dtip_text.add_theme_font_size_override("bold_font_size", s(18))
 	dtip.add_child(dtip_text)
 	root.add_child(dtip)
+	_tip_vp = Vector2.ZERO
+	_dtip_vp = Vector2.ZERO
 
 
 # Keep detail tips off the controls. Shelf tips open upward; corner tips face the board.
@@ -806,20 +838,33 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	if t == "" or bool(_last.get("letterbox", false)):
 		dtip.visible = false
 		return
-	dtip_text.text = recol(t)
+	var vs := root.get_viewport_rect().size
+	var bb: String = recol(t)
+	if dtip_text.text != bb or _dtip_vp != vs:
+		_fit_hover(dtip, dtip_text, bb, 420)
+		_dtip_vp = vs
+	elif not dtip.visible and dtip_text.scroll_active:
+		dtip_text.scroll_to_line(0)
+	_dtip_at = at
 	dtip.visible = true
 	dtip.reset_size()
+	_place_dtip()
+
+
+func _place_dtip() -> void:
+	ledger.ensure_layout()
 	var vs := root.get_viewport_rect().size
 	var p: Vector2
-	if at.y >= ledger.sheet_r.position.y:
-		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - s(10))
+	if _dtip_at.y >= ledger.sheet_r.position.y:
+		p = Vector2(_dtip_at.x, ledger.sheet_r.position.y - dtip.size.y - s(10))
 		if p.x + dtip.size.x > vs.x * 0.67 and ledger.log_r.has_area():
 			p.y = ledger.log_r.position.y - dtip.size.y - s(10)
-	elif at.x < vs.x * 0.5:
-		p = at + Vector2(s(20), s(28))
+	elif _dtip_at.x < vs.x * 0.5:
+		p = _dtip_at + Vector2(s(20), s(28))
 	else:
-		p = Vector2(at.x - dtip.size.x - s(16), at.y - s(6))
-	p.y = clampf(p.y, float(s(8)), maxf(float(s(8)), vs.y - dtip.size.y - s(8)))
+		p = Vector2(_dtip_at.x - dtip.size.x - s(16), _dtip_at.y - s(6))
+	var max_y: float = ledger.sheet_r.position.y - dtip.size.y - s(10) if _dtip_at.y >= ledger.sheet_r.position.y else vs.y - dtip.size.y - s(8)
+	p.y = clampf(p.y, float(s(8)), maxf(float(s(8)), max_y))
 	p.x = clampf(p.x, float(s(8)), maxf(float(s(8)), vs.x - dtip.size.x - s(8)))
 	dtip.position = p.round()
 
@@ -828,16 +873,99 @@ func show_tip(bb: String, at: Vector2) -> void:
 	if bb == "" or bool(_last.get("letterbox", false)):
 		tip.visible = false
 		return
+	var vs := root.get_viewport_rect().size
 	var rb := recol(bb)
-	if tip_text.text != rb:
-		tip_text.text = rb
+	if tip_text.text != rb or _tip_vp != vs:
+		_fit_hover(tip, tip_text, rb, 340)
+		_tip_vp = vs
+	elif not tip.visible and tip_text.scroll_active:
+		tip_text.scroll_to_line(0)
 	tip.visible = true
 	tip.reset_size()
 	_tip_at = at
 	_place_tip()
 
 
+func _refit_hovers() -> void:
+	if root == null:
+		return
+	var vs := root.get_viewport_rect().size
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.text != "" and _dtip_vp != vs:
+		_fit_hover(dtip, dtip_text, dtip_text.text, 420)
+		_dtip_vp = vs
+		dtip.reset_size()
+		_place_dtip()
+	if tip != null and tip.visible and tip_text != null and tip_text.text != "" and _tip_vp != vs:
+		_fit_hover(tip, tip_text, tip_text.text, 340)
+		_tip_vp = vs
+		tip.reset_size()
+		_place_tip()
+
+
+func _input(e: InputEvent) -> void:
+	if not (e is InputEventMouseButton):
+		return
+	var mb := e as InputEventMouseButton
+	if not mb.pressed or (mb.button_index != MOUSE_BUTTON_WHEEL_UP and mb.button_index != MOUSE_BUTTON_WHEEL_DOWN):
+		return
+	if is_instance_valid(menu) or is_instance_valid(endcard) or log_open:
+		return
+	if ledger != null and not ledger.playing \
+		and int(ledger.fleet_fit.get("pages", 1)) > 1 \
+		and mb.position.y >= ledger.sheet_r.end.y - ledger.px(Ledger.FLEET_H):
+		return
+	var dir := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.scroll_active:
+		if _scroll_tip(dtip_text, dir):
+			get_viewport().set_input_as_handled()
+			return
+	if tip != null and tip.visible and tip_text != null and tip_text.scroll_active:
+		if _scroll_tip(tip_text, dir):
+			get_viewport().set_input_as_handled()
+
+
+func _scroll_tip(label: RichTextLabel, dir: int) -> bool:
+	if label == null or not label.scroll_active:
+		return false
+	var bar: VScrollBar = label.get_v_scroll_bar()
+	if bar == null or bar.max_value <= bar.page:
+		return false
+	var step: float = maxf(float(s(48)), bar.page * 0.25)
+	var max_scroll: float = maxf(0.0, bar.max_value - bar.page)
+	bar.value = clampf(bar.value + float(dir) * step, 0.0, max_scroll)
+	return true
+
+
+# Let long forecasts and the ship's controls use more width before they reach the shelf.
+func _fit_hover(panel: PanelContainer, label: RichTextLabel, bb: String, preferred: int) -> void:
+	var padding: Vector2 = panel.get_theme_stylebox("panel").get_minimum_size()
+	var available: Vector2 = root.get_viewport_rect().size - padding - Vector2.ONE * s(20)
+	available.y -= s(Ledger.SHELF_H)
+	label.fit_content = true
+	label.scroll_active = false
+	label.custom_minimum_size.y = 0
+	label.text = bb
+	for width: int in [preferred, 560, 760, 960]:
+		label.custom_minimum_size.x = minf(s(width), available.x)
+		label.size.x = label.custom_minimum_size.x
+		if label.get_content_height() <= available.y or label.size.x >= available.x:
+			break
+	if label.get_content_height() > available.y:
+		label.custom_minimum_size.x = available.x
+		label.size.x = available.x
+	if label.get_content_height() > available.y:
+		var max_h: float = maxf(float(s(120)), available.y)
+		label.fit_content = false
+		label.scroll_active = true
+		label.custom_minimum_size.y = max_h
+		label.size.y = max_h
+		label.scroll_to_line(0)
+
+
 var _tip_at := Vector2.ZERO
+var _tip_vp := Vector2.ZERO
+var _dtip_at := Vector2.ZERO
+var _dtip_vp := Vector2.ZERO
 
 
 # the hover tip beside the cursor, kept inside the middle column (never over the fleet list or the shell) and off the
@@ -1177,11 +1305,10 @@ func _grab_end_focus(first_ref: WeakRef) -> void:
 	ModalFocus.attach(endcard, first)
 
 
-# a centred box (the end card and the menu): the hover tip's near-black square with its hairline edge, in the middle of
-# the clear part of the screen. Its first child is the content (the menu's rows are read by index: row 0 is the title).
+# Keep the menu's indexed rows and the end card inside the same authored frame.
 func _modal(pad_x: float, pad_y: float) -> Array:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _tipbox(pad_x, pad_y))
+	UiF2.style_panel(p, UiF2.VAR_MODAL, k, pad_x, pad_y)
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -1475,6 +1602,7 @@ func _process(dt: float) -> void:
 
 func _layout() -> void:
 	var vs := root.get_viewport_rect().size
+	_refit_hovers()
 	var col := _column()
 	_layout_log()
 	if not comms.current.is_empty() or not comms.pending.is_empty():

@@ -21,6 +21,9 @@ const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const Rig := preload("res://render/camera_rig.gd")
 const Main := preload("res://main/main.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
+const API := preload("res://rules/battle_api.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 
 var fails := 0
 var report: Array = []
@@ -147,6 +150,9 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 		var col: Color = it["col"]
 		var hx := col.to_html(false)
 		var nm: String = allowed.get(hx, "")
+		var filled: bool = it.role == "action" and L.marks.any(func(m): return m.k == "action" and m.planned and m.r.encloses(L.item_rect(it)))
+		if filled and col == GS.ON_EMBER:
+			nm = "ON_EMBER"
 		if nm == "":
 			check(false, "%s: '%s' is in the sheet's palette (got #%s)" % [label, it["t"], hx])
 		used[nm] = true
@@ -175,6 +181,8 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 			d = minf(d, L.dark_at(p))
 		var bright := Brand.KEEL_TEXT_EDGE if bool(it.edge) else Color(1, 1, 1).lerp(Color(0, 0, 0), d)
 		var c := minf(contrast(col, bright), contrast(col, Color(0, 0, 0)))
+		if filled:
+			c = contrast(col, GS.MAP_EMBER)
 		if c < worst:
 			worst = c
 			worst_t = "%s (%s)" % [it["t"], nm]
@@ -265,6 +273,7 @@ func plate_contrast(tag: String) -> void:
 
 func _run() -> void:
 	_ship_art()
+	await _battle_scales()
 	for sz in [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1152, 1024)]:
 		root.size = sz
 		root.content_scale_size = Vector2i.ZERO
@@ -297,7 +306,7 @@ func _run() -> void:
 		check("About 16 damage" in words and "7 to shields" in words and "9 to hull" in words and "73 / 80" in words, "%s: plain damage words and the actual pool, without summing its facings" % tag)
 		if sz.y == 1080:
 			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
-		check(h.ledger.items.all(func(it): return it.role != "key"), "%s: no shortcut badges on the HUD" % tag)
+		_badges(h.ledger, tag)
 		_log_states(h, tag)
 		if sz.y == 1080:
 			_log_settings(h)
@@ -396,6 +405,317 @@ func _run() -> void:
 	if f != null:
 		f.store_string(JSON.stringify(report, "  "))
 	quit(1 if fails > 0 else 0)
+
+
+func _badges(ledger, tag: String) -> void:
+	var shortcuts: Dictionary = {"Space": "end", "Tab": "next", "Q": "rotl", "E": "rotr"}
+	var keys: Array = ledger.items.filter(func(it): return it.role == "key")
+	var ok: bool = keys.size() == shortcuts.size()
+	for key: String in shortcuts:
+		var matches: Array = keys.filter(func(it): return it.t == key and it.f == GS.num() and it.col == GS.TEXT2)
+		var hits: Array = ledger.hits.filter(func(hit): return hit.act == shortcuts[key] and not hit.primary)
+		ok = ok and matches.size() == 1 and hits.size() == 1 and hits[0].r.grow(1).encloses(ledger.item_rect(matches[0]))
+	check(ok, tag + " each quiet Azeret Mono key sits inside its own command")
+	var footer: Array = ledger.items.filter(func(it): return it.t in ["End ship", "Next ship", "Space", "Tab"])
+	check(footer.size() == 4 and footer.all(func(it): return it.y + it.asc == footer[0].y + footer[0].asc),
+		tag + " ship commands share a baseline and print each shortcut once")
+
+
+func _battle_scales() -> void:
+	var b: Battle = Battle.new()
+	b.api = API.new()
+	check(b.api.load_rules() == "", "forecast fixture loads the rules")
+	b.api.new_battle_scenario("s1", 1001)
+	b.TBL = b._api_tables()
+	b.sfx = Battle.Sfx.new()
+	b.add_child(b.sfx)
+	b.can_retreat = true
+	var shooter: Dictionary = b.api.R.alive("player")[1]
+	var foe: Dictionary = b.api.R.alive("enemy")[0]
+	shooter.merge({"q": 2, "r": 6, "facing": 0}, true)
+	foe.merge({"q": 3 + int(shooter.weapons[0].r), "r": 6}, true)
+	b.api.R.B["terrain"] = {}
+	# Stress the full tooltip with six simultaneous calculations from a real combat preview.
+	var gun: Dictionary = shooter.weapons[0]
+	shooter.weapons = []
+	for i in 6:
+		shooter.weapons.append(gun.duplicate(true))
+	b.sel = shooter.id
+	b.target = foe.id
+	b.V = b.api.view()
+	b._index_view()
+	for sz: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.content_scale_size = Vector2i.ZERO
+		root.size = sz
+		await process_frame
+		var h: HUD = HUD.new()
+		root.add_child(h)
+		b.hud = h
+		for scale in Battle.UI_SCALES:
+			var tag: String = "%dx%d %d%%" % [sz.x, sz.y, roundi(scale[0] * 100)]
+			UiScale.set_player(scale[0])
+			h._rebuild()
+			await process_frame
+			var card: Dictionary = card_fire()
+			card.buttons = card.buttons.filter(func(button): return button.act in ["end", "next"])
+			feed(h, {"card": card, "ship": ship("Unyielding Oath", "Vigil", weapons(), orders(true))})
+			measure(h, tag + " unplanned")
+			_badges(h.ledger, tag)
+			var cells: Dictionary = _order_cells(h.ledger)
+			check(not acts(h).has("confirm") and h.ledger.marks.all(func(m): return m.k != "action"), tag + " no plan to confirm")
+			card = card_fire()
+			card["keys"] = "Enter plays · Backspace undoes · Esc clears"
+			h.set_card(card)
+			measure(h, tag + " planned")
+			_badges(h.ledger, tag)
+			check(_order_cells(h.ledger) == cells and h.ledger.hits.any(func(hit): return hit.act == "confirm" and hit.primary)
+				and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER)
+				and h.ledger.items.any(func(it): return it.t == "End ship" and it.col == GS.TEXT2)
+				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Confirm Plan outranks fixed End ship")
+			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
+			check(words.count("Enter") == 1 and words.count("Backspace") == 1 and words.count("Esc") == 1,
+				tag + " all plan keys appear once")
+			var emitted: Array[String] = []
+			var record: Callable = func(id: String, _arg: Variant) -> void: emitted.append(id)
+			h.action.connect(record)
+			for hit in h.ledger.hits:
+				if hit.act in ["confirm", "rotl", "rotr", "end", "next"]:
+					h.ledger._gui_input(_click(hit.r.get_center()))
+			h.action.disconnect(record)
+			check(emitted == ["confirm", "rotl", "rotr", "end", "next"], tag + " command clicks send the original actions")
+			await _forecast(b, tag)
+			await _dialogs(b, tag)
+		h.queue_free()
+		await process_frame
+	await _production_modes_and_overflow(b)
+	UiScale.set_player(1.0)
+	b.free()
+
+
+func _production_modes_and_overflow(b: Battle) -> void:
+	root.content_scale_size = Vector2i.ZERO
+	root.size = Vector2i(1280, 720)
+	UiScale.set_player(1.3)
+	await process_frame
+	var h: HUD = HUD.new()
+	root.add_child(h)
+	b.hud = h
+	await process_frame
+	# Blocker 1: changing armed weapon after aiming multiple guns must keep hover and target forecasts aligned.
+	b.plan = b.api.attack_plan(b.sel, b.target, null).state
+	b.aims = [{"tid": b.target, "guns": [0, 1, 2]}]
+	b.armed = 5
+	var committed_info: Dictionary = b._target_info()
+	var committed_bb: String = b._attack_tip(b.target)
+	var committed_total: int = int(committed_info["exp_shields"]) + int(committed_info["exp_hull"])
+	check(committed_total > 0 and h.ledger.plain(committed_bb).begins_with("About %d damage" % committed_total)
+		and committed_bb.count("[font_size=%d]" % h.s(17)) == 3
+		and committed_bb.contains("not in volley") and not committed_bb.contains("no shot from the ghost"),
+		"committed hover volley matches target card and labels unaimed ready guns clearly")
+	# Production _card_info() planned vs unplanned states (not hand-edited keys).
+	var prod_planned: Dictionary = b._card_info()
+	h.set_top(1, "Your turn (2 ready)", "", "End ship (Space)", true, false, false)
+	h.set_card(prod_planned)
+	h.ledger.ensure_layout()
+	check(not str(prod_planned.get("keys", "")).is_empty()
+		and h.ledger.marks.any(func(m): return m.k == "action" and m.planned)
+		and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER),
+		"production planned _card_info highlights Confirm Plan")
+	b.plan = null
+	b.aims = []
+	b.armed = -1
+	var prod_unplanned: Dictionary = b._card_info()
+	h.set_card(prod_unplanned)
+	h.ledger.ensure_layout()
+	check(not prod_unplanned.is_empty() and str(prod_unplanned.get("keys", "")).is_empty()
+		and not acts(h).has("confirm") and acts(h).has("end"),
+		"production unplanned _card_info keeps End ship ready with Confirm Plan off")
+	# Blocker 2: mode-aware Space shortcut wording in Alternating vs Classic Controls and ship details.
+	b._open_controls()
+	await process_frame
+	var alt_ctrl: RichTextLabel = h.menu.find_children("*", "RichTextLabel", true, false)[0]
+	var alt_panel: Dictionary = b._panel_info()
+	check(alt_ctrl.get_parsed_text().contains("Space end ship") and not alt_ctrl.get_parsed_text().contains("Space end turn")
+		and h._detail_bb(alt_panel).contains("end ship"),
+		"Alternating Controls and ship details label Space as end ship")
+	h.hide_menu()
+	var prev_alt: bool = bool(b.api.get("_alt"))
+	b.api._alt = false
+	h.set_top(1, "Your turn", "", "End turn", true, false, false)
+	h.set_card(b._card_info())
+	h.ledger.ensure_layout()
+	check(b._card_info().is_empty() and h.ledger.items.any(func(it): return it.t == "END TURN"),
+		"Classic production card routes to End turn")
+	b._open_controls()
+	await process_frame
+	var cls_ctrl: RichTextLabel = h.menu.find_children("*", "RichTextLabel", true, false)[0]
+	var cls_panel: Dictionary = b._panel_info()
+	check(cls_ctrl.get_parsed_text().contains("Space end turn") and not cls_ctrl.get_parsed_text().contains("Space end ship")
+		and h._detail_bb(cls_panel).contains("end turn"),
+		"Classic Controls and ship details label Space as end turn")
+	h.hide_menu()
+	b.api._alt = prev_alt
+	# Blocker 3: late-campaign ship with many Fleet protocols + Admiral lineage stays bounded above shelf at 720p/130%.
+	var long_panel: Dictionary = b._panel_info()
+	var proto_lines := PackedStringArray()
+	for i in 12:
+		proto_lines.append("[b]Protocol %d[/b] Extended late-campaign fleet modifier with combat stats and trigger text." % (i + 1))
+	var lin_lines := PackedStringArray()
+	for i in 6:
+		lin_lines.append("[b]Lineage Skill %d[/b] x3 this battle" % (i + 1))
+	long_panel["extra"] = [["Fleet protocols", "\n".join(proto_lines)], ["Admiral lineage", "\n".join(lin_lines)]]
+	h.set_panel(long_panel)
+	h._show_dtip()
+	await process_frame
+	await process_frame
+	var long_rect: Rect2 = h.dtip.get_global_rect()
+	check(root.get_visible_rect().encloses(long_rect) and not long_rect.intersects(h.ledger.sheet_r) and h.dtip_text.scroll_active,
+		"late-campaign hover details stay bounded above the shelf with scroll fallback at 720p/130% " + str(long_rect))
+	# Wheel scrolling while hovering must reach the final line of a long detail tip.
+	var vbar: VScrollBar = h.dtip_text.get_v_scroll_bar()
+	var start_scroll: float = vbar.value
+	var max_scroll: float = maxf(0.0, vbar.max_value - vbar.page)
+	var wheel_pos: Vector2 = h.ledger.sheet_r.position + Vector2(h.s(40), h.s(24))
+	var wheel_down := InputEventMouseButton.new()
+	wheel_down.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel_down.pressed = true
+	wheel_down.position = wheel_pos
+	root.push_input(wheel_down)
+	await process_frame
+	var after_one: float = vbar.value
+	for _step in 40:
+		if vbar.value >= max_scroll - 1.0:
+			break
+		root.push_input(wheel_down)
+		await process_frame
+	var at_bottom: float = vbar.value
+	var wheel_up := InputEventMouseButton.new()
+	wheel_up.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel_up.pressed = true
+	wheel_up.position = wheel_pos
+	root.push_input(wheel_up)
+	await process_frame
+	check(max_scroll > 20.0 and start_scroll <= 1.0 and after_one > start_scroll
+		and at_bottom >= max_scroll - 1.0 and vbar.value < at_bottom,
+		"mouse wheel scrolls bounded hover details to the final line and back (max=%s end=%s)" % [str(max_scroll), str(at_bottom)])
+	# Width-only resize at unchanged scale must refit cached hover tooltips inside the narrower viewport.
+	var prev_k: float = h.k
+	root.size = Vector2i(860, 720)
+	await process_frame
+	await process_frame
+	var narrow_rect: Rect2 = h.dtip.get_global_rect()
+	h._show_dtip()
+	await process_frame
+	var narrow_reopen: Rect2 = h.dtip.get_global_rect()
+	check(absf(h.scale_for(Vector2(860, 720)) - prev_k) < 0.004
+		and root.get_visible_rect().encloses(narrow_rect) and not narrow_rect.intersects(h.ledger.sheet_r)
+		and root.get_visible_rect().encloses(narrow_reopen) and not narrow_reopen.intersects(h.ledger.sheet_r),
+		"width-only resize at same scale refits cached hover details inside the viewport " + str(narrow_rect))
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	h._ledger_tip("", Vector2.ZERO)
+	# Wheel input over a multi-page fleet strip must keep paging even if a scrollable board tip is visible.
+	h.set_roster(rows(20))
+	h.ledger.fleet_page = 0
+	h.ledger.ensure_layout()
+	h.show_tip(h._detail_bb(long_panel), Vector2(h.s(120), h.s(120)))
+	await process_frame
+	await process_frame
+	var tip_bar: VScrollBar = h.tip_text.get_v_scroll_bar()
+	var fleet_wheel := InputEventMouseButton.new()
+	fleet_wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	fleet_wheel.pressed = true
+	fleet_wheel.position = Vector2(h.ledger.sheet_r.position.x + h.s(60), h.ledger.sheet_r.end.y - h.s(12))
+	root.push_input(fleet_wheel)
+	await process_frame
+	check(int(h.ledger.fleet_fit.get("pages", 1)) > 1 and h.tip.visible and h.tip_text.scroll_active
+		and h.ledger.fleet_page == 1 and tip_bar.value <= 1.0,
+		"wheel over multi-page fleet strip pages the fleet instead of scrolling a visible board tip")
+	h.show_tip("", Vector2.ZERO)
+	h.set_roster(rows())
+	# Normal short detail restores non-scrolling fit_content.
+	h.set_panel(b._panel_info())
+	h._show_dtip()
+	await process_frame
+	await process_frame
+	check(not h.dtip_text.scroll_active and h.dtip_text.fit_content,
+		"normal ship detail restores non-scrolling fit_content after bounded overflow")
+	h._ledger_tip("", Vector2.ZERO)
+	h.queue_free()
+	await process_frame
+
+
+func _forecast(b: Battle, tag: String) -> void:
+	var h: HUD = b.hud
+	var blocked: String = h.ledger.plain(b._attack_tip(b.target))
+	check(blocked.begins_with("0 damage  No ready gun can reach it.") and not blocked.contains(" = "),
+		tag + " an unreachable ship leads with zero damage and the range blocker")
+	b.plan = b.api.attack_plan(b.sel, b.target, null).state
+	var info: Dictionary = b._target_info()
+	var bb: String = b._attack_tip(b.target)
+	var total: int = info.exp_shields + info.exp_hull
+	check(total > 0 and h.ledger.plain(bb).begins_with("About %d damage" % total) and bb.contains("marked hex")
+		and bb.count("[font_size=%d]" % h.s(17)) == 6 and bb.count(" = ") == 6,
+		tag + " damage leads six complete 17 px hit explanations")
+	h.show_tip(bb, h.ledger.size * 0.5)
+	await process_frame
+	await process_frame
+	var bounds: Rect2 = h.tip.get_global_rect()
+	check(root.get_visible_rect().encloses(bounds) and not bounds.intersects(h.ledger.sheet_r)
+		and h.tip_text.get_content_height() <= h.tip_text.size.y, tag + " forecast fits above the shelf " + str(bounds))
+	h.show_tip("", Vector2.ZERO)
+	b.plan = null
+	h.set_panel(b._panel_info())
+	h._show_dtip()
+	await process_frame
+	await process_frame
+	var detail: Rect2 = h.dtip.get_global_rect()
+	check(root.get_visible_rect().encloses(detail) and not detail.intersects(h.ledger.sheet_r)
+		and h.dtip_text.get_content_height() <= h.dtip_text.size.y, tag + " ship details and shortcuts fit above the shelf " + str(detail))
+	h._ledger_tip("", Vector2.ZERO)
+
+
+func _framed(p: PanelContainer) -> bool:
+	var style: StyleBoxTexture = p.get_theme_stylebox("panel") as StyleBoxTexture
+	return p.theme_type_variation == UiF2.VAR_MODAL and style != null and style.texture != null \
+		and style.texture.resource_path.ends_with("/modal_frame.png") and root.get_visible_rect().grow(1).encloses(p.get_global_rect())
+
+
+func _dialogs(b: Battle, tag: String) -> void:
+	var h: HUD = b.hud
+	b._open_menu()
+	await process_frame
+	await process_frame
+	check(_framed(h.menu) and h.menu_row() == 0, tag + " framed pause menu fits and focuses Resume")
+	b._open_controls()
+	await process_frame
+	await process_frame
+	var body: RichTextLabel = h.menu.find_children("*", "RichTextLabel", true, false)[0]
+	var groups: PackedStringArray = body.get_parsed_text().split("\n\n")
+	check(groups.size() == 3 and groups[0].begins_with("Planning\n") and groups[0].contains("Backspace")
+		and groups[1].begins_with("Camera\n") and groups[1].contains("WASD")
+		and groups[2].begins_with("Utility\n") and groups[2].contains("tactical grid")
+		and _framed(h.menu) and h.menu.get_global_rect().encloses(body.get_global_rect())
+		and body.get_content_height() <= body.size.y, tag + " grouped Controls fit the authored menu")
+	h.hide_menu()
+	b._on_action("retreat", null)
+	await process_frame
+	await process_frame
+	check(_framed(h.menu) and h.menu_row() == 0 and h.menu_tag == "retreat_prompt", tag + " framed Retreat opens on Stay")
+	var original: Vector2i = root.size
+	root.size = Vector2i(1920, 1080) if original.y == 720 else Vector2i(1280, 720)
+	h._rebuild()
+	await process_frame
+	await process_frame
+	check(_framed(h.menu) and h.menu_row() == 0 and h.menu_tag == "retreat_prompt", tag + " resize preserves Retreat and focus")
+	h.hide_menu()
+	root.size = original
+	h._rebuild()
+	h.show_end("Victory", "The line holds.", true, true, "Continue to battle rewards")
+	await process_frame
+	await process_frame
+	check(_framed(h.endcard) and h.endcard.get_global_rect().encloses(h._end_first.get_global_rect()), tag + " framed end card fits")
+	h.hide_end()
 
 
 func _ship_art() -> void:

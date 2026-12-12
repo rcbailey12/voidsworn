@@ -249,7 +249,11 @@ func _action() -> Dictionary:
 		if label.begins_with("Fire") and int(target.get("bearing", 0)) == 1 and gun != "":
 			label = "Fire the " + gun
 			glyph = Icons.weapon(str(target.get("kind", "")))
-		return {"label": label, "act": "confirm", "glyph": glyph, "tip": str(card.get("hint", "")) + "\nEsc cancels."}
+		# Only an executable plan has both a live confirm and a plan shortcut row.
+		var planned: bool = not str(card.get("keys", "")).is_empty()
+		var hint: String = str(card.get("hint", ""))
+		return {"label": "Confirm plan" if planned else label, "act": "confirm", "glyph": glyph,
+			"planned": planned, "tip": label + "\n" + hint if planned else hint + "\nEsc cancels."}
 	if card.is_empty() and bool(top.get("end_on", false)) and top.get("end_text", "") == "End turn":
 		return {"label": "End turn", "act": "end", "glyph": "end", "tip": "End your turn; the enemy moves."}
 	return {}
@@ -349,7 +353,7 @@ func layout() -> void:
 		var keys := plain(str(card.get("keys", "")))
 		if keys != "" and str(primary.get("act", "")) == "confirm":
 			# issue 3001 (UX07): at the 17 px floor like every other word on the sheet (it was 16)
-			var kl := _trim(keys, f_body, 17, action_w)
+			var kl: String = keys if _width(keys, f_body, 17) <= action_w else "Enter go · Backspace undo · Esc clear"
 			_text(roundf(action_x + (action_w - _width(kl, f_body, 17)) * 0.5), action_y + px(57), kl, f_body, 17, TEXT2, "keys")
 	if mine_turn() and ask.is_empty():
 		_orders(action_x, action_y + px(77), action_w, foot, primary)
@@ -982,15 +986,17 @@ func _target_tip() -> String:
 
 
 func _action_box(r: Rect2, a: Dictionary) -> void:
-	marks.append({"k": "action", "r": r})
+	var planned: bool = a.get("planned", false)
+	var ink: Color = GS.ON_EMBER if planned else EMBER
+	marks.append({"k": "action", "r": r, "planned": planned})
 	var fs := 32.0
 	var lab := str(a.label).to_upper()
 	while fs > 28 and _width(lab, f_name, fs) > r.size.x - px(64):
 		fs -= 1
 	lab = _trim(lab, f_name, fs, r.size.x - px(64))
 	var start := roundf(r.get_center().x - (_width(lab, f_name, fs) + px(35)) * 0.5)
-	_glyph(str(a.glyph), Vector2(start, r.get_center().y - px(12)), 24, EMBER, true)
-	_text(start + px(35), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, EMBER, "action")
+	_glyph(str(a.glyph), Vector2(start, r.get_center().y - px(12)), 24, ink, true)
+	_text(start + px(35), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, ink, "action")
 	_hit(r, a.act, null, str(a.tip), true)
 
 
@@ -1047,9 +1053,24 @@ func _orders(x: float, y: float, w: float, foot: float, primary: Dictionary) -> 
 		var id := "end" if i == 0 else "next"
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
-			_order(Rect2(x + i * w * 0.5, footer_y, w * 0.5, px(26)), {
-				"act": id, "label": _without_key(str(b.text)), "on": true, "glyph": id, "tip": b.get("tip", ""),
-				"active": primary.is_empty() and (id == "end" or not bool(_button_data("end").get("on", false)))}, 20)
+			_ship_order(Rect2(x + i * w * 0.5, footer_y, w * 0.5, px(26)), b, not primary.is_empty())
+
+
+func _ship_order(r: Rect2, button: Dictionary, confirming: bool) -> void:
+	var label: String = _without_key(str(button.text))
+	var key: String = "Space" if button.act == "end" else "Tab"
+	var ink: Color = TEXT2 if confirming else TEXT
+	var x: float = r.position.x
+	var y: float = roundf(r.get_center().y - _text_h(f_med, 17) * 0.5)
+	var baseline: float = y + f_med.get_ascent(int(px(17)))
+	var words: float = _width(label, f_med, 17) + px(8) + _width(key, f_num, 17)
+	# In narrow windows give the words priority over the redundant icon.
+	if words + px(30) <= r.size.x:
+		_glyph(button.act, Vector2(x, roundf(r.get_center().y - px(10))), 20, ink)
+		x += px(26)
+	x += _text(x, y, label, f_med, 17, ink) + px(8)
+	_text(x, baseline - f_num.get_ascent(int(px(17))), key, f_num, 17, TEXT2, "key")
+	_hit(r, button.act, null, str(button.get("tip", "")))
 
 
 func _turn_order(r: Rect2, order: Dictionary) -> void:
@@ -1058,8 +1079,14 @@ func _turn_order(r: Rect2, order: Dictionary) -> void:
 	var mid := roundf(r.get_center().x)
 	_glyph("turn_left", Vector2(x, y), 20, TEXT if order.left else TEXT3)
 	_glyph("turn", Vector2(r.end.x - px(26), y), 20, TEXT if order.right else TEXT3)
-	if r.size.x >= px(83):
-		_text(mid - _width("Turn", f_med, 17) * 0.5 - px(3), y, "Turn", f_med, 17, TEXT2)
+	var key_y: float = roundf(r.get_center().y - _text_h(f_num, 17) * 0.5)
+	var left: float = x + px(24)
+	var right: float = r.end.x - px(30) - _width("E", f_num, 17)
+	left += _text(left, key_y, "Q", f_num, 17, TEXT2, "key")
+	_text(right, key_y, "E", f_num, 17, TEXT2, "key")
+	var turn_w: float = _width("Turn", f_med, 17)
+	if right - left >= turn_w + px(8):
+		_text((left + right - turn_w) * 0.5, key_y, "Turn", f_med, 17, TEXT2)
 	_hit(Rect2(x, r.position.y, mid - x, r.size.y), "rotl" if order.left else "", null, "Turn left. The odds update for the new facing.")
 	_hit(Rect2(mid, r.position.y, r.end.x - mid, r.size.y), "rotr" if order.right else "", null, "Turn right. The odds update for the new facing.")
 
@@ -1225,7 +1252,7 @@ func _hit_fill(hit: Dictionary) -> Color:
 		return Color.TRANSPARENT
 	var pressed: bool = _pressed.get("act") == hit.act and _pressed.get("arg") == hit.arg
 	if hit.primary:
-		return EMBER.lerp(TEXT, 0.18) if pressed else EMBER
+		return EMBER.lerp(TEXT, 0.24) if pressed else EMBER.lerp(TEXT, 0.10)
 	return Color(TEXT, 0.20 if pressed else 0.10)
 
 
@@ -1255,6 +1282,8 @@ func _draw() -> void:
 			"action":
 				if primary and hr == m.r:
 					draw_rect(m.r, fill)
+				elif m.planned:
+					draw_rect(m.r, EMBER)
 				else:
 					draw_rect(Rect2(m.r).grow(-maxf(2.0, px(2)) * 0.5), EMBER, false, maxf(2.0, px(2)))
 	if not primary and fill.a > 0.0:
