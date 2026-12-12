@@ -6,7 +6,8 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
+const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { ROOT } = require('./run_all_checks');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'checks962 proof '));
 const runner = path.join(root, 'contrib/opus/tools/run_all_checks.js');
@@ -102,6 +103,7 @@ assert(require(runner).buildChecks().some(c => c.file === '.claude/hooks/guard.t
 // Exercise the successful CLI exit with a real KNOWN row. On Windows feed that exit through the Codex check
 // step too, with a stand-in watchdog and parity command so this fixture never starts the real suite or Godot.
 write(failFile, "console.log('PASS: fixture repaired');\n");
+write(path.join(path.dirname(runner), 'workflow_config_tests.js'), "console.log('PASS: existing row');\n");
 if (process.platform === 'win32') {
   const bat = path.join(root, 'tools/pc/codex_issue.bat');
   write(bat, codex);
@@ -133,10 +135,29 @@ assert(accepted.every(row => ['PASS', 'KNOWN'].includes(row.result)));
 assert(accepted.some(row => row.result === 'PASS'));
 assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('DEMO-1')));
 
-// Exercise both hosted CLI invocations on the same tiny fixtures. Compare the
-// finished rows, the live log and the matrix outputs against the unsharded run.
-write(path.join(root, 'tools/ci/standing_seconds.json'), JSON.stringify({ [nextName]: 12 }));
+// Pin the tiny unsharded checkout. Only the PR registers the new explicit row.
+const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+  '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+const timings = path.join(root, 'tools/ci/standing_seconds.json');
+const seconds = { [nextName]: 12, workflow_config_tests: 1 };
+write(timings, JSON.stringify(seconds));
+git('init', '-q');
+git('add', 'contrib/opus/tools', 'tools/ci');
+git('commit', '-qm', 'baseline');
+const pin = git('rev-parse', 'HEAD');
+git('clone', '-q', '.', 'trusted-main');
+write(runner, "if (require.main !== module) throw Error('candidate runner imported');\n" +
+  fs.readFileSync(runner, 'utf8').replace('  return checks;', "  add('tools/ci/new_explicit.js');\n  return checks;"));
+write(path.join(root, 'tools/ci/new_explicit.js'), "console.log('PASS: new explicit row');\n");
+seconds.new_explicit = 0;
+write(timings, JSON.stringify(seconds));
+git('add', 'contrib/opus/tools', 'tools/ci');
+git('commit', '-qm', 'declare new explicit row');
+
+// Exercise both hosted CLI invocations and pass their outputs through the
+// workflow's actual inventory and verifier, including the pinned waiver.
 const suites = [];
+const reports = {};
 for (const shard of ['1', '2']) {
   const output = path.join(root, 'suite' + shard);
   const args = ['--jobs', '4', '--standing-shard', shard, '--skip-rows', failName, '--json'];
@@ -145,11 +166,51 @@ for (const shard of ['1', '2']) {
   const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
   assert(rows.length);
   const proof = rows.map(r => [r.check, r.result === 'SKIP']);
+  reports['suite' + shard] = proof;
+  for (const row of rows.filter(r => r.check === 'new_explicit')) assert.equal(row.result, 'PASS');
   assert.equal(fs.readFileSync(output, 'utf8').trim(), 'suite' + shard + '=' + JSON.stringify(proof));
   for (const row of rows) assert(result.output.includes(row.result + ': ' + row.check + ' ('));
   suites.push(...proof);
 }
-assert.deepEqual(suites.sort(), accepted.map(r => [r.check, r.check === failName]).sort());
+assert.deepEqual(suites.sort(), [...accepted.map(r => [r.check, r.check === failName]), ['new_explicit', false]].sort());
+const workflow = prepareTexts().get('checks.yml');
+const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
+function step(name, env) {
+  const result = spawnSync(bash, ['-e', '-c', runBlock(workflow, name, 10)], {
+    cwd: root, encoding: 'utf8', timeout: 15000, env: { ...process.env, ...env },
+  });
+  assert.ifError(result.error);
+  return result;
+}
+function coverage(omit, pass) {
+  const output = path.join(root, 'inventory');
+  write(output, '');
+  const inventory = step('Record the trusted standing inventory', {
+    PINNED_MAIN: pin, GITHUB_OUTPUT: output.replace(/\\/g, '/'), SKIP_ROWS: failName,
+  });
+  assert.equal(inventory.status, 0, inventory.stdout + inventory.stderr);
+  const prepare = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split(/\r?\n/).map(line => line.split('=')));
+  const outputs = Object.fromEntries(Object.entries(reports).map(([key, rows]) =>
+    [key, JSON.stringify(rows.filter(([id]) => id !== omit))]));
+  const verified = step('Verify prepared trees and exact standing coverage', { RESULTS: JSON.stringify({
+    changes: { outputs: { merged_tree: git('rev-parse', 'HEAD^{tree}') } },
+    prepare: { outputs: prepare }, 'standing-checks': { outputs },
+  }) });
+  assert.equal(verified.status, pass ? 0 : 1, verified.stdout + verified.stderr);
+  if (!pass) assert.match(verified.stderr, /Standing rows or waivers differ from the plan/);
+}
+coverage(null, true);
+delete seconds.new_explicit;
+write(timings, JSON.stringify(seconds));
+git('commit', '-qam', 'drop declaration only');
+coverage(null, false);
+seconds.new_explicit = 0;
+delete seconds.workflow_config_tests;
+write(timings, JSON.stringify(seconds));
+git('rm', '-q', 'contrib/opus/tools/workflow_config_tests.js');
+git('commit', '-qam', 'drop existing test and timing together');
+coverage('workflow_config_tests', false);
+console.log('PASS: explicit addition runs once, undeclared addition and deleted baseline test fail coverage');
 for (const options of [['3'], ['1', '--fast'], ['2', '--only', nextName], ['1', '--standing-shard', '2']]) {
   assert.equal(run(['--dry-run', '--jobs', '4', '--standing-shard', ...options]).status, 1);
 }

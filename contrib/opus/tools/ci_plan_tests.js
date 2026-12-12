@@ -187,6 +187,11 @@ function standingCoverage() {
   const workflow = prepareTexts().get('checks.yml');
   const checks = buildChecks();
   const seconds = require('../../../tools/ci/standing_seconds.json');
+  // Auto-discovered tests can land before their first timing. Explicit rows
+  // need a declaration, and every declaration must correspond to a real row.
+  const names = new Set(checks.map(c => c.name));
+  for (const { name } of buildChecks([])) assert.ok(Object.hasOwn(seconds, name), 'Undeclared standing row: ' + name);
+  for (const name of Object.keys(seconds)) assert.ok(names.has(name), 'Unregistered standing row: ' + name);
   const tree = 'c'.repeat(40);
   const script = runBlock(workflow, 'Verify prepared trees and exact standing coverage', 10);
   const verifyCoverage = (results, pass) => {
@@ -448,6 +453,9 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     const starting = commit('shared.txt', shared);
     const prepPin = commit('shared.txt', shared.replace('last', 'on main'));
     git('checkout', '-q', '-b', 'prep-fixture', starting);
+    // An untimed test added by the PR must be discovered without loading its code.
+    commit('contrib/opus/tools/untimed_tests.js', 'throw Error("candidate test loaded");');
+    commit('tools/ci/standing_seconds.json', '{}');
     const prepHead = commit('shared.txt', shared.replace('first', 'on branch'));
     git('config', 'uploadpack.allowFilter', 'true');
     git('config', 'uploadpack.allowAnySHA1InWant', 'true');
@@ -491,9 +499,9 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     assert.equal(git('-C', worker, 'rev-parse', 'origin/main'), prepPin);
     assert.equal(git('-C', worker, 'show', '-s', '--format=%P'), prepHead + ' ' + prepPin);
     assert.equal(git('-C', worker, 'show', 'HEAD:shared.txt'), shared.replace('first', 'on branch').replace('last', 'on main').trim());
-    // Only the trusted runner is present in the sparse worker. Check that the
-    // workflow reads the merged test names from Git, even for omitted files.
-    git('clone', '-q', '--no-checkout', trusted, path.join(worker, 'trusted-main'));
+    // The worker omits candidate tests. Only the trusted checkout has the
+    // baseline files, so the new test name has to come from the merged tree.
+    git('clone', '-q', trusted, path.join(worker, 'trusted-main'));
     write('partial-prepare/trusted-main/contrib/opus/tools/run_all_checks.js', fs.readFileSync(path.join(__dirname, 'run_all_checks.js')));
     fs.writeFileSync(output, '');
     const inventory = spawnSync(bash, ['-e', '-c', runBlock(checks, 'Record the trusted standing inventory', 10)], {
@@ -505,6 +513,7 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     const published = values(fs.readFileSync(output, 'utf8'));
     assert.equal(published.tree, planned.merged_tree);
     const expected = buildChecks(policyFiles.map(f => path.basename(f))).map(c => [c.name, c.name === 'seat_facts_tests']);
+    expected.push(['untimed_tests', false]);
     assert.deepEqual(JSON.parse(published.rows), expected);
     const consumer = path.join(tmp, 'prepared-consumer');
     fs.cpSync(path.join(worker, '.git'), path.join(consumer, '.git'), { recursive: true });

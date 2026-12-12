@@ -125,8 +125,8 @@ jobs:
           path: ${{ runner.temp }}
       - name: Materialize the exact tree of the plan
         run: sh trusted-main/tools/ci/prepare_tree.sh
-      # Only pinned main defines the table and gates. Discover test filenames
-      # from the planned merge as data, without loading any candidate code.
+      # Pinned main owns the baseline and waivers. The merged tree can only
+      # add rows through test filenames or explicit declarations in timing data.
       - name: Record the trusted standing inventory
         id: inventory
         env:
@@ -136,12 +136,24 @@ jobs:
           echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
           node <<'NODE'
           const { buildChecks, selectionSkips } = require('./trusted-main/contrib/opus/tools/run_all_checks');
-          const files = require('node:child_process').execFileSync('git',
-            ['ls-tree', '-z', '--name-only', 'HEAD:contrib/opus/tools'], { encoding: 'utf8' }).split('\0');
-          const checks = buildChecks(files);
+          const checks = buildChecks();
           const skips = selectionSkips(checks, process.env.SKIP_ROWS, process.env.SKIP_ROWS);
-          const rows = checks.map(c => [c.name, skips.has(c.name)]);
-          if (!rows.length || new Set(rows.map(([id]) => id)).size !== rows.length) throw Error('Invalid standing inventory');
+          const ids = new Set(checks.map(c => c.name));
+          if (!ids.size || ids.size !== checks.length) throw Error('Invalid standing inventory');
+          const git = (...args) => require('node:child_process').execFileSync('git', args, { encoding: 'utf8' });
+          const files = git('ls-tree', '-z', '--name-only', 'HEAD:contrib/opus/tools').split('\0');
+          for (const file of files) {
+            if (file.endsWith('_tests.js') || file === 'campaign_start_test.js') ids.add(file.slice(0, -3));
+          }
+          const seconds = JSON.parse(git('show', 'HEAD:tools/ci/standing_seconds.json'));
+          if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw Error('Invalid standing timings');
+          for (const [id, time] of Object.entries(seconds)) {
+            if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id) || !Number.isFinite(time) || time < 0) {
+              throw Error('Invalid standing declaration: ' + JSON.stringify(id));
+            }
+            ids.add(id);
+          }
+          const rows = [...ids].map(id => [id, skips.has(id)]);
           require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'rows=' + JSON.stringify(rows) + '\n');
           NODE
       - name: Pack the sparse Git checkout

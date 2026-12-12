@@ -152,6 +152,8 @@ if (duet) {
   assert.match(prepare, /name: ci-merge-objects/);
   assert.match(prepare, /name: ci-prepared-source/);
   assert.doesNotMatch(prepare, /setup-godot|prepare_godot/);
+  // buildChecks() discovers the required baseline in this pinned checkout.
+  assert.match(prepare, /ref: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +path: trusted-main\n +filter: blob:none\n +sparse-checkout: \|\n +tools\/ci\n +contrib\/opus\/tools\n/);
   assert.match(prepare, /require\('\.\/trusted-main\/contrib\/opus\/tools\/run_all_checks'\)/);
   // A16 can run without game shards. The engine job uses the shared consumer flag.
   assert.match(engine, /needs: \[changes, prepare\]\n +if: needs\.changes\.outputs\.run_godot_prepare == 'true' && needs\.prepare\.result == 'success'/);
