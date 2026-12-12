@@ -6,6 +6,7 @@ blender -b --factory-startup -t 4 --python-exit-code 1 -P tools/blender/vfx/buil
 """
 
 import collections
+import hashlib
 import importlib
 import json
 import math
@@ -389,7 +390,177 @@ def separate(v, gap):
     raise ValueError("Unresolved seam collision")
 
 
+# The engine sheets include filled light cones. Strip only those inserts,
+# retaining the ship's rolled bell, straps, mounts and torn outer cladding.
+# Distances are in the same ship coordinates as CUTS, before normalisation.
+LINING = {-1: "edge", -2: "frame", -3: "liner", -4: "throat", -5: "chip"}
+
+
+def bore(part, tool):
+    v, t, ids, row, _ = part
+    # Keep the zone on each surviving face, including earlier fracture cuts.
+    shell = closed_source(v, t, ids + 1) - tool
+    for piece in shell.decompose():
+        if piece.volume() <= 1e-8:
+            continue
+        mesh = piece.to_mesh()
+        zones = np.array(mesh.face_id, dtype=int) - 1
+        zones[np.repeat(np.array(mesh.run_original_id) != 1, np.diff(mesh.run_index) // 3)] = -3
+        yield mesh.vert_properties[:, :3].copy(), mesh.tri_verts.copy(), zones, row, None
+
+
+def socket(row, center, loops):
+    # Follow a single wall from the buried outer back up to the broken
+    # lip, then down the lining and over the step into the blind socket.
+    # The two end fans close the back and the sunken floor independently.
+    n = len(loops[0][0])
+    points, faces, ids = [], [], []
+    for k, (ring, zone) in enumerate(loops):
+        points.extend(ring)
+        if k:
+            for i in range(n):
+                a = (k - 1) * n + i
+                b = (k - 1) * n + (i + 1) % n
+                faces.extend([(a, a + n, b), (b, a + n, b + n)])
+                ids.extend([int(zone[i]) if np.ndim(zone) else zone] * 2)
+    for k in (0, len(loops) - 1):
+        mid = len(points)
+        points.append(loops[k][0].mean(0))
+        for i in range(n):
+            a, b = k * n + i, k * n + (i + 1) % n
+            faces.append((mid, b, a) if k else (mid, a, b))
+            ids.append(-4)
+    return np.array(points) + center, np.array(faces), np.array(ids), row, None
+
+
+def round_liner(row, faction):
+    glass = faction == "ithar"
+    ash = faction == "corsair"
+    n = 20 if glass else 36 if ash else 28
+    i = np.arange(n)
+    a = i * math.tau / n
+    rng = np.random.default_rng(n)
+    chip = rng.uniform(-1, 1, n)
+    vane = (i % 4 == 0) * rng.uniform(0.4, 1, n)
+
+    def ring(x, r, zone):
+        return np.column_stack((x + 0 * a, r * np.cos(a), r * np.sin(a))), zone
+
+    if glass:
+        # A shattered pearl collar with uneven prism teeth and a snapped
+        # fluted optical seat. The open end reaches past the old lens seat.
+        tip = -4.485 + 0.085 * chip - 0.054 * vane
+        radius = 0.30 + rng.uniform(-0.036, 0.031, n)
+        loops = [
+            ring(-4.097, 0.146, -3),
+            ring(-4.353, 0.314, -3),
+            ring(tip, radius + 0.024, -5),
+            ring(tip + 0.012 * chip, radius - 0.025, np.where(i % 3, -5, -1)),
+            ring(-4.339, 0.229 - 0.057 * vane, np.where(i % 4 == 0, -1, -3)),
+            ring(-4.235, 0.155 - 0.034 * vane, -3),
+            ring(-4.244 - 0.078 * vane + 0.026 * chip, 0.119 + 0.015 * chip, -1),
+            ring(-4.24 - 0.074 * vane + 0.027 * chip, 0.086 + 0.01 * chip, np.where(chip > 0.45, -3, -5)),
+            ring(-4.142, 0.059, -4),
+        ]
+        return socket(row, (0, 0, 0), loops)
+
+    # Burned flutes converge on a stepped injector. Folded sectors on the
+    # salvaged bell are deeper and less regular than on the Sunward bell.
+    center = (-8.24, -2.1, 0.46) if ash else (-4.738, 0.55, -0.05)
+    r = 0.394 if ash else 0.374
+    fold = (0.026 if ash else 0.021) * chip
+    tip = 0.035 + fold * 1.7 + 0.039 * vane
+    ridge = np.where(i % 4 == 0, -1, -3)
+    loops = [
+        ring(0.433 if ash else 0.421, 0.221 if ash else 0.193, -3),
+        ring(0.17, r - 0.066, -3),
+        ring(tip, r + fold + 0.012, -3),
+        ring(tip + 0.009, r + fold - 0.026, np.where(chip > 0.3, -5, -1)),
+        ring(0.144, r - 0.103 - 0.022 * vane, ridge),
+        ring(0.282, r - 0.177 - 0.019 * vane, ridge),
+        ring(0.354, 0.173 if ash else 0.151, -3),
+        ring(0.326, 0.144 if ash else 0.128, -4),
+        ring(0.318, 0.112 if ash else 0.097, np.where(i % 4 == 0, -3, -5)),
+        ring(0.344, 0.094 if ash else 0.081, -3),
+        ring(0.402, 0.067, -4),
+    ]
+    return socket(row, center, loops)
+
+
+def square_liner(row, y):
+    # The twin Meridian ducts have chamfered corners and a much smaller
+    # tear than the round bells. Keep both outer housings and trim rings.
+    a = np.arange(24) * math.tau / 24
+    yz = np.column_stack((np.cos(a), np.sin(a)))
+    yz /= np.sum(yz**8, axis=1, keepdims=True) ** (1 / 8)
+    chip = np.random.default_rng(int(y * 100)).uniform(-0.027, 0.045, len(a))
+
+    def ring(x, scale, zone):
+        return np.column_stack((x + 0 * a, yz * (0.55, 0.723) * scale)), zone
+
+    return socket(
+        row,
+        (0, y, -0.36),
+        [
+            ring(-9.776, 0.81, -3),
+            ring(-10.332, 1.04, -3),
+            ring(-10.453 + chip, 1.02, -3),
+            ring(-10.437 + chip, 0.89, -1),
+            ring(-10.203, 0.75, -3),
+            ring(-10.037, 0.61, -3),
+            ring(-10.065, 0.52, -1),
+            ring(-9.848, 0.41, -4),
+        ],
+    )
+
+
+def hollow_drives(pieces, faction):
+    for part in pieces:
+        v, t, ids, row, _ = part
+        name = row[0]
+        if faction == "ithar":
+            if name in ("E1_white_bloom", "E1_cut_face"):
+                continue
+            if name == "E1_deep_lens":
+                yield round_liner(row, faction)
+                continue
+            if name in ("E1_grown_stern", "ithar_GL1_mosaic_core"):
+                tool = md.Manifold.cylinder(0.54, 0.42, 0.105, 16).rotate((0, 90, 0)).translate((-4.6, 0, 0))
+                yield from bore(part, tool)
+                continue
+        elif faction == "hegemony" and name.startswith(("E1_", "E2_")):
+            if name.endswith("_body_hlining"):
+                yield square_liner(row, 2.66 if name.startswith("E1_") else 1.24)
+                continue
+            if name.endswith("_body_htrim") and np.ptp(v[:, 1]) > 1:
+                y = 2.66 if name.startswith("E1_") else 1.24
+                # Shave the sealed back at the duct joint. This reopens
+                # the trim along its own rounded inner contour.
+                tool = md.Manifold.cube((2, 3, 3), center=True).translate((-9.365, y, -0.36))
+                yield from bore(part, tool)
+                continue
+        elif faction in ("voidsworn", "corsair") and name.startswith("E1_body_"):
+            if name == "E1_body_ember":
+                yield round_liner(row, faction)
+                continue
+            if name in ("E1_body_glow", "E1_body_dark") or (name == "E1_body_siron2" and v[:, 0].min() < -4.7):
+                continue
+            ash = faction == "corsair"
+            x, y, z = (-8.243, -2.1, 0.46) if ash else (-4.738, 0.55, -0.05)
+            a = np.arctan2(v[:, 2] - z, v[:, 1] - y)
+            weight = np.clip(1 - (v[:, 0] - x) / 0.126, 0, 1)
+            # Buckle adjacent bands together so the torn lip stays seated.
+            tear = (0.034 if ash else 0.021) * weight * (np.sin(5 * a) + 0.73 * np.cos(13 * a))
+            v[:, 0] += tear
+            flare = -0.4 if ash else 0.52
+            v[:, 1] += tear * np.cos(a) * flare
+            v[:, 2] += tear * np.sin(a) * flare
+        yield part
+
+
 def assemble(pieces, faction, index, length):
+    if index == 2 and faction in ("ithar", "voidsworn", "corsair", "hegemony"):
+        pieces[:] = list(hollow_drives(pieces, faction))
     points = np.vstack([p[0] for p in pieces])
     span = np.ptp(points, axis=0).max()
     parts = pieces + list(ribs(pieces, span, index))
@@ -409,9 +580,7 @@ def assemble(pieces, faction, index, length):
                 nearest = cKDTree(source).query(v)[1]
                 for key, values in data.items():
                     attrs[key][offset : offset + len(v)] = values[nearest]
-        labels.extend(
-            ("I", "edge" if i == -1 else "frame") if i < 0 else (group, zones[i].split(".")[0]) for i in ids
-        )
+        labels.extend(("I", LINING[i]) if i < 0 else (group, zones[i].split(".")[0]) for i in ids)
         offset += len(v)
     coords = np.vstack([p[0] for p in parts]).astype(float)
     separate(coords, span * 0.00019)
@@ -502,11 +671,24 @@ def fracture_material(stack, faction, label):
     if faction == "chorus":
         role = "bone" if label == "frame" else "organ"
     cfg = interior_trim.roles_for(faction, getattr(stack, "INSIDE_TRIM_OF", {}))[role]
-    layers = interior_trim.maps(trims[cfg["trim"]], 128)
+    size = 64 if label in ("liner", "throat", "chip") else 128
+    layers = interior_trim.maps(trims[cfg["trim"]], size)
     gain = 1.6 if label == "frame" else 0.7
     if faction == "ithar":
         gain *= 0.42
     base = layers["base"] * (np.array(cfg["rgb"]) * gain * 2) ** (1 / 2.2)
+    if label in ("liner", "throat", "chip"):
+        tint = {
+            "ithar": (0.19, 0.26, 0.33),
+            "corsair": (0.225, 0.194, 0.175),
+            "voidsworn": (0.208, 0.222, 0.243),
+            "hegemony": (0.185, 0.221, 0.267),
+        }[faction]
+        if label == "chip":
+            tint = (0.77, 0.82, 0.89) if faction == "ithar" else (0.54, 0.51, 0.46)
+        gain = 0.43 if label == "throat" else 1.0
+        grain = layers["base"].mean(axis=2, keepdims=True)
+        base = np.array(tint) * gain * np.clip(grain / grain.mean(), 0.6, 1.4)
     images = cold_maps(faction, (base, layers["orm"], layers["normal"]), label)
     return ps.textured(faction + "_" + label, *images)
 
@@ -609,7 +791,8 @@ def paint(obj, labels, faction):
     # together in two draws even when the ship has dozens of paint zones.
     for tag in ("armor", "trim"):
         mesh.materials.append(ps.textured(faction + "_" + tag, *images))
-    for tag in ("edge", "frame"):
+    interior = [tag for tag in LINING.values() if ("I", tag) in labels]
+    for tag in interior:
         mesh.materials.append(fracture_material(stack, faction, tag))
     primary = collections.Counter(k for k in labels if k in mapped).most_common(1)[0][0]
     span = np.ptp(np.array([v.co[:] for v in mesh.vertices]), axis=0).max()
@@ -618,7 +801,7 @@ def paint(obj, labels, faction):
         if label in mapped:
             p.material_index = int(label != primary)
         else:
-            p.material_index = 2 + int(label[1] == "frame")
+            p.material_index = 2 + interior.index(label[1])
             # The exposed cross section uses continuous ship-space trim
             # coordinates independent of the exterior island packing.
             axis = int(np.argmax(np.abs(p.normal)))
@@ -649,6 +832,8 @@ def finish(obj, labels, n, pieces, faction, index):
         cut_faces=labels.count(("I", "edge")),
         projecting_ribs=n,
     )
+    if ("I", "liner") in labels:
+        record["sha256"] = hashlib.sha256(out.read_bytes()).hexdigest()
     return record
 
 

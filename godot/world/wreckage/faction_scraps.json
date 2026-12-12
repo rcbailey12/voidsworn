@@ -222,27 +222,24 @@
           "H.siron2": "siron2",
           "H.sun_gold": "sun_gold",
           "H.sworn": "sworn",
-          "P.ember": "dark",
-          "P.glow": "dark",
           "P.siron": "siron",
           "P.siron2": "siron2",
           "P.sworn": "sworn"
         },
-        "triangles": 5620,
-        "positive_shells": 165,
-        "vertices": 3124,
+        "triangles": 5914,
+        "positive_shells": 162,
+        "vertices": 3265,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.976,
-        "bytes": 1441408,
-        "png_images": 9,
-        "materials": 4,
+        "bytes": 1516028,
+        "png_images": 18,
+        "materials": 7,
         "max_metallic_factor": 1.0,
         "raw_orm_blue_max": 255,
         "source_objects": [
           "E1_body_ember",
-          "E1_body_glow",
           "E1_body_siron",
           "E1_body_siron2",
           "E1_body_sworn",
@@ -287,8 +284,9 @@
           1.15,
           0.5
         ],
-        "cut_faces": 398,
-        "projecting_ribs": 5
+        "cut_faces": 460,
+        "projecting_ribs": 5,
+        "sha256": "3386016d14aac1ca8db8d167eb5077f78c774f75ceceb14dfd5f5e97dd916a25"
       }
     ],
     "hegemony": [
@@ -529,16 +527,16 @@
           "P.hmetal": "hmetal",
           "P.htrim": "htrim"
         },
-        "triangles": 4998,
+        "triangles": 5496,
         "positive_shells": 156,
-        "vertices": 2811,
+        "vertices": 3060,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.976,
-        "bytes": 1394412,
-        "png_images": 9,
-        "materials": 4,
+        "bytes": 1444492,
+        "png_images": 15,
+        "materials": 6,
         "max_metallic_factor": 1.0,
         "raw_orm_blue_max": 255,
         "source_objects": [
@@ -607,8 +605,9 @@
           3.7,
           1.14
         ],
-        "cut_faces": 613,
-        "projecting_ribs": 5
+        "cut_faces": 780,
+        "projecting_ribs": 5,
+        "sha256": "7083844870b38ce97376a261f4a813edb0ae9aad7334cd57efee5e0b2bda52f1"
       }
     ],
     "corsair": [
@@ -809,22 +808,20 @@
           "H.soot2": "soot2",
           "H.steel": "steel",
           "H.violet": "violet",
-          "P.dark": "dark",
-          "P.ember": "dark",
           "P.iron": "iron",
           "P.soot": "soot",
           "P.steel": "steel"
         },
-        "triangles": 4518,
-        "positive_shells": 86,
-        "vertices": 2419,
+        "triangles": 4890,
+        "positive_shells": 85,
+        "vertices": 2603,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.976,
-        "bytes": 1618152,
-        "png_images": 9,
-        "materials": 4,
+        "bytes": 1696856,
+        "png_images": 18,
+        "materials": 7,
         "max_metallic_factor": 1.0,
         "raw_orm_blue_max": 255,
         "source_objects": [
@@ -841,7 +838,6 @@
           "A20_sternframe_plates_steel",
           "A20_sternframe_plates_violet",
           "A20_sternframe_rivets",
-          "E1_body_dark",
           "E1_body_ember",
           "E1_body_iron",
           "E1_body_steel",
@@ -868,8 +864,9 @@
           -1.29,
           1.32
         ],
-        "cut_faces": 310,
-        "projecting_ribs": 5
+        "cut_faces": 390,
+        "projecting_ribs": 5,
+        "sha256": "44c01f7816934292eae72c45a1eeaaf9b0d4625ce97d79c733045c8d0dce06c1"
       }
     ],
     "ithar": [
@@ -1027,28 +1024,23 @@
           "H.gw_prism_lens": "gw_smoke",
           "H.gw_silver": "gw_silver",
           "H.gw_smoke": "gw_smoke",
-          "P.gw_drive": "gw_smoke",
-          "P.gw_drive_core": "gw_smoke",
-          "P.gw_drive_cut": "gw_smoke",
           "P.gw_pearl": "gw_pearl"
         },
-        "triangles": 5708,
-        "positive_shells": 94,
-        "vertices": 3036,
+        "triangles": 5994,
+        "positive_shells": 92,
+        "vertices": 3175,
         "watertight": true,
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.976,
-        "bytes": 1082556,
-        "png_images": 9,
-        "materials": 4,
+        "bytes": 1194020,
+        "png_images": 18,
+        "materials": 7,
         "max_metallic_factor": 0.0,
         "raw_orm_blue_max": 0,
         "source_objects": [
-          "E1_cut_face",
           "E1_deep_lens",
           "E1_grown_stern",
-          "E1_white_bloom",
           "gl1_ribbon_0",
           "gl1_ribbon_0_silver_p",
           "gl1_ribbon_0_silver_s",
@@ -1099,8 +1091,9 @@
           0.33,
           0.52
         ],
-        "cut_faces": 497,
-        "projecting_ribs": 5
+        "cut_faces": 553,
+        "projecting_ribs": 5,
+        "sha256": "46570eba7af2fe1c94f042341716f7fb1cfc92dd39179d6d1e82d6e96d0ed1ca"
       }
     ],
     "deathless": [
