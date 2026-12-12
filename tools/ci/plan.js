@@ -236,11 +236,12 @@ function verify(results, env, pin) {
   if (results.changes?.result !== 'success') throw new Error('The changes job did not pass, so no check can be waived.');
   const main = env.GITHUB_REF === 'refs/heads/main';
   const prepare = prepareEnabled(env);
-  const jobsByOutput = prepare ? { ...JOBS, prepare: 'run_prepare' } : JOBS;
+  const jobsByOutput = prepare ? { ...JOBS, prepare: 'run_prepare', 'godot-prepare': 'run_godot_prepare' } : JOBS;
   if (!main && plan?.pr_head_sha !== env.GITHUB_SHA) throw new Error('No open PR was verified for this exact commit.');
   if (plan?.eligible !== 'true' || plan.run_standing !== 'true' || !SHA.test(plan.main_sha) || plan.main_sha !== pin ||
       (main && plan.main_sha !== env.GITHUB_SHA) || Object.values(jobsByOutput).some(key => !['true', 'false'].includes(plan[key])) ||
-      (prepare && (plan.run_prepare !== 'true' || plan.run_godot_prepare !== String(needsGodot(plan)) || !SHA.test(plan.merged_tree)))) {
+      (prepare && (plan.run_prepare !== 'true' || plan.run_godot_prepare !== String(needsGodot(plan)) ||
+        !SHA.test(plan.merged_tree) || /^0+$/.test(plan.merged_tree)))) {
     throw new Error('Missing or invalid check plan for this commit.');
   }
   const jobs = new Set([...Object.keys(jobsByOutput), ...Object.keys(results).filter(job => job !== 'changes')]);

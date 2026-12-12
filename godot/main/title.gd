@@ -129,7 +129,10 @@ func _build() -> void:
 	menu.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	v.add_child(menu)
 	var camp: bool = main.has_campaign()
-	var saved := camp and _campaign_has_save()
+	# One read per build, including a resize or a return from campaign. Never pass the
+	# preview to new_run: the host loads the current slot again when the player clicks.
+	var summary := _save_summary() if camp else {}
+	var saved := camp and _campaign_has_save(summary)
 	var first: Button
 	if saved:
 		first = _button("Continue run", func() -> void: main.new_run({"continue": true}), true)
@@ -155,7 +158,7 @@ func _build() -> void:
 	_menu_link("Quit", func() -> void: main.quit_clean(), "back")
 	first.grab_focus.call_deferred()  # arrow keys, Enter and a controller work from the start
 	# The playtest notice (R1, Nov 1) reports whether every admiral, hull and variant is unlocked: a quiet line in the corner.
-	var pt := _playtest_on()
+	var pt: Variant = _playtest_on(summary) if camp else null
 	if pt != null:
 		var pl := Kit.label("Playtest: everything unlocked (all admirals, carriers, battleships and hull variants)" if pt else "Playtest unlocks are off: unlock admirals and hulls with renown", 17, k, GS.TEXT3, null, true, col_w / k)
 		pl.custom_minimum_size.x = col_w
@@ -229,23 +232,29 @@ func _title_text(w: float) -> String:
 	return best
 
 
-# the playtest switch as the campaign save has it (on unless the player switched it off; the real game defaults it on,
-# campaign_ui.gd); null when this build has no campaign
-func _playtest_on() -> Variant:
-	if main == null or not main.has_campaign():
-		return null
-	var on := true
-	# Issue 3000 (Astra QA-07): read the save the way the campaign loads it (campaign.gd _read_save), so a damaged main
-	# save that the campaign restores from its .bak shows the backup's switch here too.
+# Use the campaign's resolver for both the run and its profile, including backup recovery.
+func _save_summary() -> Dictionary:
 	var camp: GDScript = load("res://campaign/campaign.gd")
-	var d: Dictionary = camp._read_save(camp.SAVE_PATH)
+	var recovery := {}
+	var d: Dictionary = camp._read_save(camp.SAVE_PATH, recovery)
+	var on := true
 	if d.get("meta") is Dictionary and d["meta"].get("opts") is Dictionary and d["meta"]["opts"].has("playtestAll"):
 		on = bool(d["meta"]["opts"]["playtestAll"])
-	return on
+	return {"has_run": camp._has_run(d.get("run")), "brokenRun": camp.jt(d.get("brokenRun")),
+		"used_backup": recovery.get("used_backup", false), "playtest": on}
 
 
-func _campaign_has_save() -> bool:
-	return main.campaign_has_save()
+# Standalone queries outside a build must see intervening writes (issue 3000).
+func _playtest_on(summary: Dictionary = {}) -> Variant:
+	if not summary.is_empty(): return summary["playtest"]
+	if main == null or not main.has_campaign(): return null
+	return _save_summary()["playtest"]
+
+
+func _campaign_has_save(summary: Dictionary = {}) -> bool:
+	if summary.is_empty(): return main.campaign_has_save()
+	# Match Campaign.has_saved_run: Continue also opens recovery for a broken run.
+	return summary["has_run"] or summary["brokenRun"]
 
 
 func _label(t: String, size: int, col: Color, f: Font) -> Label:

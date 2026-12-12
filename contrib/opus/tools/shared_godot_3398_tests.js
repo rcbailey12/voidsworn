@@ -18,6 +18,10 @@ const fleet = read('tools/pc/look_bench_fleet.ps1');
 const disk = read('tools/pc/shared_godot_disk.ps1');
 const timeoutPs = read('tools/pc/run_timeout.ps1');
 const exeBat = read('tools/pc/jobs/OPUS3055_EXE.bat');
+for (const phase of ['before_import', 'after_import']) {
+  assert(timeoutPs.includes("Write-JobStepEvidence (Format-SharedImportEvidence $sharedImport '" + phase + "')"));
+}
+const evidenceWriter = timeoutPs.match(/function Write-JobStepEvidence\(\$line\) \{[\s\S]*?\n\}/)[0];
 
 assert(/Assert-SharedImportScratch\s+\$Project\s+\$env:TEMP\b/.test(fleet), 'look_bench_fleet.ps1 keeps 2-arg Assert-SharedImportScratch');
 assert(/Assert-SharedImportScratch\s+\$project\s+\$env:TEMP\b/.test(disk), 'shared_godot_disk.ps1 keeps 2-arg Assert-SharedImportScratch');
@@ -114,6 +118,59 @@ try {
     '$exe = New-ExeAttempt $pcRoot "opus3055exe" "out_20261208_120000_1" "new"',
     'Assert-Throws { Assert-SharedImportScratch $exe.Project $plainTemp } "2-arg call must reject OPUS3055_EXE"',
     'Assert-SharedImportScratch $exe.Project $plainTemp $pcRoot',
+    evidenceWriter,
+    `# Exercise the real lookup, seeding and status writer with fixture bytes only.
+    $jobStatus = Join-Path $exe.Attempt 'status.txt'
+    $engine = Join-Path $Fixture 'engine_console.exe'
+    $binary = Join-Path $Fixture 'engine.exe'
+    [IO.File]::WriteAllText($engine, 'console fixture')
+    [IO.File]::WriteAllText($binary, 'engine fixture')
+    $projectFile = Join-Path $exe.Project 'project.godot'
+    $variant = '--headless --import'
+    $cfg = [IO.File]::ReadAllText($projectFile)
+    $cold = Open-SharedImport $pcRoot $exe.Project $engine $variant
+    try {
+      Import-SharedGodotSeed $cold
+      Write-JobStepEvidence (Format-SharedImportEvidence $cold 'before_import')
+      $expected = Get-SharedGodotHash ((Get-FileHash $engine).Hash + (Get-FileHash $binary).Hash + (Get-FileHash $projectFile).Hash + $variant)
+      if ($cold.Compat -cne $expected) { throw 'compatibility key changed' }
+      $data = Join-Path $cold.Snapshot 'imported'
+      $null = [IO.Directory]::CreateDirectory($data)
+      $assets = @(foreach ($name in 'hit.png','option.png','source.png','missing.png','private.png') {
+        $stem = Get-SlotImportBasename "godot/$name"
+        $source = Join-Path $exe.Project $name
+        if ($name -ne 'missing.png') { [IO.File]::WriteAllText($source, 'pixels') }
+        [IO.File]::WriteAllText("$source.import", 'settings')
+        if ($name -eq 'private.png') { [IO.File]::WriteAllText((Join-Path $cold.Target "$stem.md5"), 'private') }
+        [IO.File]::WriteAllText((Join-Path $data "$stem.ctex"), 'linked')
+        @{ path = "$name.import"; source = (Get-FileHash (Join-Path $exe.Project 'hit.png')).Hash;
+          options = (Get-FileHash "$source.import").Hash; files = @("$stem.ctex"); stamp = 'YQ==' }
+      })
+      [IO.File]::WriteAllText((Join-Path $cold.Snapshot 'ready.json'), (@{assets=$assets} | ConvertTo-Json -Depth 5))
+      [IO.File]::WriteAllText((Join-Path $exe.Project 'option.png.import'), 'different')
+      [IO.File]::WriteAllText((Join-Path $exe.Project 'source.png'), 'different')
+    } finally { $cold.Lock.Dispose() }
+    [IO.File]::WriteAllText($projectFile, $cfg + 'effects/idle_motion=true')
+    $changed = Open-SharedImport $pcRoot $exe.Project $engine $variant
+    try {
+      Import-SharedGodotSeed $changed
+      if ($changed.Compat -ceq $expected -or $changed.Snapshots.Count -or $changed.Skips.incompatible -ne 1) {
+        throw 'project change must miss every incompatible donor'
+      }
+      Write-JobStepEvidence (Format-SharedImportEvidence $changed 'before_import')
+    } finally { $changed.Lock.Dispose() }
+    [IO.File]::WriteAllText($projectFile, $cfg)
+    $warm = Open-SharedImport $pcRoot $exe.Project $engine $variant
+    try {
+      Import-SharedGodotSeed $warm
+      Write-JobStepEvidence (Format-SharedImportEvidence $warm 'after_import')
+    } finally { $warm.Lock.Dispose() }
+    $status = [IO.File]::ReadAllText($jobStatus)
+    if ($status -notmatch 'before_import engine=[A-F0-9]{12}[+][A-F0-9]{12} project[.]godot=[A-F0-9]{12} variant="--headless --import".*matchingDonors=0.*incompatible=1.*0 assets, 0 linked bytes' -or
+        $status -notmatch 'after_import .*matchingDonors=1.*missingSource=1,privateStamp=1.*sourceOrDependency=1,options=1.*1 assets, 6 linked bytes') {
+      throw "bad shared import status: $status"
+    }
+    Write-Output 'PASS shared donor diagnostics and exact cold/warm keys'`,
     '# Still accepted even if outer TEMP happens to be an unrelated voidsworn-run-* scratch',
     'Assert-SharedImportScratch $exe.Project $lbScratch $pcRoot',
     '# Uppercase hex in checkouts.txt still matches',
@@ -200,6 +257,7 @@ try {
   });
   assert.equal(run.status, 0, `${shell} fixture failed (exit ${run.status}):\n${run.stdout}\n${run.stderr}`);
   assert.match(run.stdout, /PASS_PS_FIXTURE/, run.stdout);
+  assert.match(run.stdout, /PASS shared donor diagnostics/, run.stdout);
   console.log(`PASS: Assert-SharedImportScratch 2-arg and OPUS3055_EXE 3-arg fixtures verified (${shell} ${psVersion})`);
 } finally {
   // Remove any junction safely before recursive delete.

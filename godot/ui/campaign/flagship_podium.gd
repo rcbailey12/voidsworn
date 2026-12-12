@@ -38,17 +38,20 @@ var _bay_world: Node3D
 var _bay_root: Node3D
 var _bay_side := 0.0
 var _bay_top := 0.0
+var _bay_dirty := true
 var _key: DirectionalLight3D
 var _fill: DirectionalLight3D
 var _base_key_energy := 0.0
 var _base_fill_energy := 0.0
 var _bay_fac := "voidsworn"
 var _bay_kit_id := "industrial"
+var _outline: TextureRect
+var _gantry_assets := {} # At most the selected hull and the last offer, held across a swap.
 
 
 func setup(C, ship: Dictionary, accent: Color, still := false, gantry := false) -> void:
 	if gantry:
-		_setup_gantry(C, ship, accent, still)
+		show_gantry_ship(C, ship, accent, still)
 	# CampaignUI assembles the page off-tree. Wait before using camera or nozzle world transforms.
 	elif is_node_ready():
 		_build(C, ship, accent, still)
@@ -276,25 +279,10 @@ func _show_silhouette(hull_code: String, accent: Color) -> void:
 	tr.offset_right = -24
 
 
-func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
-	# SY-A Gantry (issue 2080): the repair bay. Built at once, as the shipyard and its test expect.
+func _init_bay(run: Dictionary) -> void:
 	_gantry = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	spin = not still
-	var hull = C.HULLS[ship["tpl"]]
-	var fac = C.factionOfTpl(ship["tpl"]); var cls = str(hull.get("cls", "Frigate"))
-	code = HT.code_for(fac, cls)
-	var manifest = Ship.manifest()
-	if manifest.get("ships", {}).has(ship["tpl"]): code = str(ship["tpl"])
-	for kind in ["ships", "hi", "hulls"]:
-		if manifest.get(kind, {}).has(code) and ResourceLoader.exists(manifest[kind][code]["res"]):
-			var asset = load(manifest[kind][code]["res"])
-			installed = asset is Mesh if kind == "hulls" else asset is PackedScene
-			if installed: break
-	if not installed:
-		_add_outline(fac, cls, accent)
-		return
 	var box = SubViewportContainer.new(); box.stretch = true; box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(box)
 	_vp = SubViewport.new(); _vp.own_world_3d = true; _vp.transparent_bg = false; _vp.msaa_3d = Viewport.MSAA_4X
@@ -313,19 +301,92 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	_base_key_energy = key.light_energy
 	_base_fill_energy = fill.light_energy
 	_bay_world = world
-	_bay_fac = resolve_bay_faction(C, str(fac))
-	_bay_kit_id = bay_kit_id_for(_bay_fac)
-	_apply_bay_lighting(_bay_fac)
 	_pivot = Node3D.new(); world.add_child(_pivot)
+	_pivot.rotation_degrees.y = GANTRY_YAW
+	_camera = Camera3D.new(); world.add_child(_camera)
+	_camera.fov = 30.0; _camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	_camera.current = true
+	resized.connect(_frame)
+	# The page may be assembled off-tree. The sky bake needs the tree.
+	if world.is_node_ready():
+		_bay_sky(world, e, run)
+	else:
+		world.ready.connect(_bay_sky.bind(world, e, run), CONNECT_ONE_SHOT)
+
+
+# The outgoing page is queued for deletion. Transfer its live viewport before
+# that happens. ShipView and Fx tear down render state on tree exit, so retire
+# only those children first and let show_gantry_ship install current wear.
+func move_gantry(stage: Control) -> void:
+	_retire_gantry_ship()
+	reparent(stage, false)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func _retire_gantry_ship() -> void:
+	# Fx._exit_tree retires outstanding jobs without waiting. Keep its view alive until then.
+	if is_instance_valid(_fx):
+		_fx.free()
+		_fx = null
+	_ship_key = ""
+	_damage = {}
+	if is_instance_valid(_outline):
+		_outline.free()
+	for child in _pivot.get_children():
+		child.free()
+	_dragging = false
+
+
+func _gantry_asset(manifest: Dictionary, candidate: bool) -> Resource:
+	for kind in ["ships", "hi", "hulls"]:
+		if not manifest.get(kind, {}).has(code): continue
+		var path: String = manifest[kind][code]["res"]
+		if not ResourceLoader.exists(path): continue
+		var asset: Resource = _gantry_assets.get(candidate)
+		if asset == null or asset.resource_path != path:
+			asset = load(path)
+		if (asset is Mesh if kind == "hulls" else asset is PackedScene and asset.can_instantiate()):
+			_gantry_assets[candidate] = asset
+			return asset
+	_gantry_assets.erase(candidate)
+	return null
+
+
+func show_gantry_ship(C, ship: Dictionary, accent: Color, still: bool, candidate := false) -> void:
+	var fac: String = C.factionOfTpl(ship["tpl"])
+	var cls := str(C.HULLS[ship["tpl"]].get("cls", "Frigate"))
+	var manifest := Ship.manifest()
+	code = str(ship["tpl"]) if manifest.get("ships", {}).has(ship["tpl"]) else HT.code_for(fac, cls)
+	var next_fac := resolve_bay_faction(C, fac)
+	var changed := _vp == null or _bay_fac != next_fac
+	if _vp == null:
+		_init_bay(C.RUN if C.RUN is Dictionary else {})
+	else:
+		_retire_gantry_ship()
+	if changed:
+		_bay_fac = next_fac
+		_bay_kit_id = bay_kit_id_for(next_fac)
+		_apply_bay_lighting(next_fac)
+		_bay_dirty = true
+	spin = not still
+	var asset := _gantry_asset(manifest, candidate)
+	installed = asset != null
+	if not installed:
+		_add_outline(fac, cls, accent)
+		return
+	_vp.get_parent().show()
+	# Fit in the same local frame at every yaw, including when changing ships mid-orbit.
+	var orbit := _pivot.rotation
+	_pivot.rotation = Vector3.ZERO
 	var view = Ship.new(); _pivot.add_child(view)
+	if asset is PackedScene and manifest.get("ships", {}).get(code, {}).get("res") == asset.resource_path:
+		view.pre_inst = asset.instantiate()
 	view.setup({"id": ship.get("uid", "podium"), "fac": fac, "cls": cls, "tpl": ship["tpl"], "facing": 0}, Vector3.ZERO)
 	if view.ring != null: view.ring.visible = false
 	if view.hull_source.is_empty():
 		installed = false
-		remove_child(box)
-		box.queue_free()
-		_vp = null
-		_pivot = null
+		view.free()
+		_pivot.rotation = orbit
 		_add_outline(fac, cls, accent)
 		return
 	mouse_default_cursor_shape = CURSOR_DRAG
@@ -340,25 +401,14 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	if fac == "voidsworn":
 		# Issue 3140: banked deep-amber coal-bed inside Sunward bells in the yard (zero white flare, no gray interior).
 		_place_nozzle_glows(view, true)
-	_bounds = _mesh_bounds(view)
-	_pivot.rotation_degrees.y = GANTRY_YAW
-	var L = float(view.L)
-	var camera = Camera3D.new(); world.add_child(camera)
-	camera.fov = 30.0; camera.keep_aspect = Camera3D.KEEP_HEIGHT
-	camera.look_at_from_position(Vector3(0, L * 0.55, L * 1.9), Vector3(0, -L * 0.04, 0)); camera.current = true
-	_camera = camera
-	_build_gantry(world)
-	# Issue 3136 r2 (Neon look r1): the battle sky behind the bay, built once the bay is on screen (the sky bake needs the
-	# tree). The page builds off-tree, so wait for it.
-	var run: Dictionary = C.RUN if C.RUN is Dictionary else {}
-	if world.is_node_ready():
-		_bay_sky(world, e, run)
-	else:
-		world.ready.connect(_bay_sky.bind(world, e, run), CONNECT_ONE_SHOT)
-	_frame()
-	resized.connect(_frame)
+	var bounds := _mesh_bounds(view)
+	_pivot.rotation = orbit
+	if not _bounds.is_equal_approx(bounds):
+		_bounds = bounds
+		_bay_dirty = true
+	if _bay_dirty: _frame()
 	if ship.has("hp") and C != null and C.RUN is Dictionary:
-		_install_damage(world, view, ship, float(C.derive(ship)["maxHp"]))
+		_install_damage(_bay_world, view, ship, float(C.derive(ship)["maxHp"]))
 	set_process(spin or _fx != null)
 
 
@@ -395,9 +445,13 @@ func sky_pending() -> bool:
 
 
 func _add_outline(fac: String, cls: String, accent: Color) -> void:
+	_vp.get_parent().hide()
+	mouse_default_cursor_shape = CURSOR_ARROW
+	set_process(false)
 	var tex := Kit.silhouette(HT.code_for(fac, cls))
 	if tex == null: return
 	var tr := TextureRect.new()
+	_outline = tr
 	tr.texture = tex
 	tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -435,6 +489,9 @@ static func framing_distance(bounds: AABB, aspect: float, fov: float, pitch := 1
 
 
 func _frame() -> void:
+	if not installed:
+		_bay_dirty = true
+		return
 	if not is_instance_valid(_camera): return
 	# Issue 3136 r3 (Neon r2b): a wide bay column (PR 3229, 1044x771) moved the camera in until the overhead left the
 	# picture. The pull-back now stops at a 1.05 wide frame, which still lets the hull fill the bay (the gantry test's 60%),
@@ -444,7 +501,7 @@ func _frame() -> void:
 	var distance := framing_distance(_bounds, fit, _camera.fov, _pitch)
 	var side := BAY_SIDE * maxf(aspect, BAY_ASPECT) / fit
 	var top := BAY_TOP * BAY_ASPECT / fit
-	if is_instance_valid(_bay_world) and (absf(side - _bay_side) > 0.2 or absf(top - _bay_top) > 0.1):
+	if is_instance_valid(_bay_world) and (_bay_dirty or absf(side - _bay_side) > 0.2 or absf(top - _bay_top) > 0.1):
 		_build_gantry(_bay_world, side, top)
 	var tilt := deg_to_rad(_pitch)
 	_camera.near = distance * 0.01
@@ -614,13 +671,12 @@ func bay_kit_id() -> String:
 
 func set_bay_faction(fac: String) -> void:
 	var resolved := bay_faction_id(fac)
+	if _bay_fac == resolved: return
 	_bay_fac = resolved
 	_bay_kit_id = bay_kit_id_for(resolved)
 	_apply_bay_lighting(resolved)
-	if is_instance_valid(_bay_world):
-		var side := _bay_side if _bay_side > 0.0 else BAY_SIDE
-		var top := _bay_top if _bay_top > 0.0 else BAY_TOP
-		_build_gantry(_bay_world, side, top)
+	_bay_dirty = true
+	if is_instance_valid(_bay_world): _frame()
 
 
 func _apply_bay_lighting(fac: String) -> void:
@@ -844,10 +900,15 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	_bay_kit_id = kit_id
 	var kit := _bay_kit(resolved_fac)
 	var k := _bounds.get_longest_axis_size() / BAY_SHIP
-	if is_instance_valid(_bay_root):
-		_bay_root.free()
+	if not is_instance_valid(_bay_root):
+		_bay_root = Node3D.new()
+		_bay_root.name = "ShipyardBayRoot"
+		world.add_child(_bay_root)
+	else:
+		_bay_root.get_node("ShipyardBay").free()
 	_bay_side = side
 	_bay_top = top
+	_bay_dirty = false
 	var inv_k := 1.0 / maxf(k, 0.001)
 	var ship_center := _bounds.get_center()
 	var center_xz := Vector2(ship_center.x, ship_center.z).length()
@@ -859,12 +920,9 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	var bay_side := maxf(side, ship_swept_r + 0.26)
 	var bay_top := maxf(top, ship_half_h + 1.18)
 	var floor_y := minf(-1.72, -(ship_half_h + 1.02))
-	_bay_root = Node3D.new()
-	_bay_root.name = "ShipyardBayRoot"
 	_bay_root.set_meta("bay_faction", resolved_fac)
 	_bay_root.set_meta("bay_kit_id", kit_id)
 	_bay_root.set_meta("bay_kit_path", BAY_KIT_PATHS[kit_id])
-	world.add_child(_bay_root)
 	var bay := Node3D.new()
 	bay.name = "ShipyardBay"
 	bay.position = ship_center
@@ -894,15 +952,17 @@ func _add_bay_spotlights(bay: Node3D, ship_center: Vector3, k: float, spot_side:
 		Vector3(spot_side, bay_top, 1.2),
 	]
 	for idx in positions.size():
-		var lamp := SpotLight3D.new()
-		lamp.name = "BaySpot_%d" % idx
+		var lamp := _bay_root.get_node_or_null("BaySpot_%d" % idx) as SpotLight3D
+		if lamp == null:
+			lamp = SpotLight3D.new()
+			lamp.name = "BaySpot_%d" % idx
+			_bay_root.add_child(lamp)
 		lamp.light_color = spot_col if (idx % 2 == 0) else spot_alt
 		lamp.light_energy = spot_energy
 		lamp.spot_range = 11.5 * k
 		lamp.spot_angle = 30.0
 		lamp.spot_attenuation = 0.8
 		lamp.shadow_enabled = false
-		_bay_root.add_child(lamp)
 		var from: Vector3 = bay.transform * positions[idx]
 		lamp.transform = Transform3D(Basis.looking_at((ship_center - from).normalized(), Vector3.UP), from)
 
