@@ -1,5 +1,5 @@
 extends Node
-# A shared queue survives title, map and battle changes. The worker owns its
+# A shared queue survives title, map and battle changes. Each worker owns its
 # local RenderingDevice, compilation, GPU waits, readback, mipmaps and disk I/O.
 # Scene nodes and texture uploads stay on the main thread, behind loading.
 
@@ -64,36 +64,58 @@ static func unsaved_count(tree: SceneTree = null) -> int:
 # Tickets, pins and the image/texture cache belong to the main thread.
 var _jobs := {}
 var _worker_generation := 0
-var _thread: Thread
 var _exiting := false
-# Only these fields cross the thread boundary. Job payloads and completed maps
-# are passed by ownership, never edited by both threads.
+# Set before the first request. One worker also supports the low-memory comparison.
+var worker_count := 1 if OS.get_environment("VS_WORLD_BAKE_WORKERS") == "1" else 2
+
+class Worker extends RefCounted:
+	var thread := Thread.new()
+	var id: int
+	# Mailbox and sleep state are protected by the service mutex.
+	var wake := Semaphore.new()
+	var sleeping := false
+	var waiting_canvas := false
+	var resume: Dictionary = {}
+	# Only this thread touches its device and the RIDs compiled on it.
+	var rd: RenderingDevice
+	var pipelines := {}
+
+var _workers: Array[Worker] = []
 var _mutex := Mutex.new()
-var _wake := Semaphore.new()
-var _sleeping := true
 var _stopping := false
 var _queue: Array[Dictionary] = []
 var _finished: Array[Dictionary] = []
-var _active := ""
-var _canvas_key := ""
-var _canvas_work: Dictionary = {}
+var _active_keys: Dictionary = {}
+# At most one job can transfer from a failed second device to the healthy one.
+var _retry_work: Dictionary = {}
 var _unsaved: Array[Dictionary] = []
 var _save_ready := false
 var _held_keys := {}
-# The worker owns every GPU object, including destruction before it exits.
-var _rd: RenderingDevice
-var _pipelines := {}
-# Issue 1436: compute recovery. Main owns these two: a missing local device affects every later bake, a shader failure
-# only that shader variant; requests made after either go straight to raster. The worker keeps its own copies so jobs
-# already queued do not try the same device or variant again.
+# Main records warnings once. Workers suppress failed variants even before hand-back.
 var _device_unavailable := false
 var _failed_shaders := {}
-var _worker_no_device := false
 var _worker_failed_shaders := {}
+# Serialize only device creation. Never hold the queue lock across a driver call.
+var _device_mutex := Mutex.new()
+var _has_device := false
+var _worker_no_device := false
 
-# Issue 1434: disk writes and pruning must wait until the loading cover lifts.
-# work_stage (0 idle, 1 read, 2 compute, 3 save, 4 prune, 5 mips) is for the load bench.
-static var work_stage := 0
+# Issue 1434: the bench samples one active stage (0 idle, 1 read, 2 compute,
+# 3 save, 4 prune, 5 mips). One completion must not mask the other worker.
+static var _stage_mutex := Mutex.new()
+static var _stages := {}
+static var work_stage: int:
+	get:
+		_stage_mutex.lock()
+		var stage: int = 0 if _stages.is_empty() else _stages.values().back()
+		_stage_mutex.unlock()
+		return stage
+	set(stage):
+		var id := OS.get_thread_caller_id()
+		_stage_mutex.lock()
+		_stages.erase(id)
+		if stage != 0: _stages[id] = stage
+		_stage_mutex.unlock()
 static var bc7_enabled := false   # sampled on main when queuing a request, never read by the worker
 static var _bc7_encoder_available: Variant = null
 var written := 0
@@ -143,7 +165,7 @@ static func _find_service(tree: SceneTree) -> Node:
 	if node == null and is_instance_valid(_pending) and _pending_tree == tree: return _pending
 	return node
 
-# Keep the active job (including one waiting for its canvas). Cancel only jobs
+# Keep active jobs, including those waiting for canvas. Cancel only jobs
 # the worker has not taken, and release their pins so callers can request them again.
 static func drop_waiting(tree: SceneTree) -> int:
 	var node := _find_service(tree)
@@ -347,11 +369,12 @@ func _begin_shutdown() -> void:
 func busy_status() -> Dictionary:
 	_mutex.lock()
 	var status := {
-		"active": _active,
+		"active": "" if _active_keys.is_empty() else _active_keys.keys().front(),
+		"active_keys": _active_keys.keys(),
 		"queued": _queue.size(),
 		"unsaved": _unsaved.size(),
-		"saving": _active == SAVE_JOB,
-		"busy": _active != "" or not _queue.is_empty() or not _unsaved.is_empty() or not _finished.is_empty(),
+		"saving": _active_keys.has(SAVE_JOB),
+		"busy": not _active_keys.is_empty() or not _queue.is_empty() or not _unsaved.is_empty() or not _finished.is_empty(),
 	}
 	_mutex.unlock()
 	return status
@@ -365,13 +388,13 @@ static func _stop_worker() -> void:
 
 func _join_worker() -> void:
 	_worker_generation += 1
-	if _thread != null:
-		_mutex.lock()
-		_stopping = true
-		_wake_locked()
-		_mutex.unlock()
-		_thread.wait_to_finish()
-		_thread = null
+	_mutex.lock()
+	_stopping = true
+	_wake_locked()
+	_mutex.unlock()
+	for worker in _workers:
+		worker.thread.wait_to_finish()
+	_workers.clear()
 	for key in _jobs:
 		_jobs[key]["cancelled"] = true
 		_jobs[key].done = true
@@ -382,13 +405,15 @@ func _join_worker() -> void:
 	_finished.clear()
 	_unsaved.clear()
 	_held_keys.clear()
-	_canvas_work.clear()
-	_canvas_key = ""
-	_active = ""
+	_active_keys.clear()
+	_retry_work = {}
 	_stopping = false
 	_save_ready = false
-	_sleeping = true
-	_wake = Semaphore.new()
+	_has_device = false
+	_worker_no_device = false
+	_worker_failed_shaders.clear()
+	_device_unavailable = false
+	_failed_shaders.clear()
 	work_stage = 0
 
 # Authored R01 maps use the same shared worker and texture cache as the GPU
@@ -540,15 +565,19 @@ func _enqueue(work: Dictionary, urgent: bool) -> void:
 			_insert_work(_queue.pop_at(at), true)
 	# A job in flight (or awaiting hand-back) is never queued again.
 	_held_keys[key] = true
-	if _thread == null:
-		_thread = Thread.new()
-		var err := _thread.start(_worker_loop)
-		if err != OK:
-			_thread = null
+	if _workers.is_empty():
+		for i in clampi(worker_count, 1, 2):
+			var worker := Worker.new()
+			worker.id = i
+			var err := worker.thread.start(_worker_loop.bind(worker))
+			if err != OK:
+				push_warning("Could not start world bake worker %d: %s" % [i, err])
+				break
+			_workers.append(worker)
+		if _workers.is_empty():
 			_queue.clear()
 			_jobs[key].done = true
 			_jobs.erase(key)
-			push_error("Could not start world bake worker: %s" % err)
 	_wake_locked()
 	_mutex.unlock()
 
@@ -564,9 +593,10 @@ func _insert_work(work: Dictionary, urgent: bool) -> void:
 
 
 func _wake_locked() -> void:
-	if _sleeping:
-		_sleeping = false
-		_wake.post()
+	for worker in _workers:
+		if worker.sleeping and (_stopping or not worker.waiting_canvas or not worker.resume.is_empty()):
+			worker.sleeping = false
+			worker.wake.post()
 
 
 func bake(key: String, code: String, params: Dictionary, size: Vector2i, strips: int, half_mips := false, urgent := false, half_float := false) -> Image:
@@ -716,8 +746,8 @@ func _process(_dt: float) -> void:
 				_record_source(key, str(value.get("source", "")))
 				handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
 			var now := Time.get_ticks_msec()
-			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, handed back at %d ms)" % [
-				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.worker_from, now])
+			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, worker %d until %d, handed back at %d ms)" % [
+				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.worker_from, work.worker_id, work.worker_until, now])
 		elif value.get("error", "") != "":
 			push_error("World bake: " + value.error)
 		_jobs.erase(key)
@@ -728,8 +758,8 @@ func _refresh_worker() -> void:
 	var loading := _loading()
 	_mutex.lock()
 	# Main authorizes only one low-priority write at a time, based on the live loading group.
-	_save_ready = not loading and not _unsaved.is_empty()
-	if _save_ready and _canvas_key == "":
+	_save_ready = not loading and not _unsaved.is_empty() and _active_keys.is_empty()
+	if _save_ready:
 		var keep := {}
 		for key in _cache: keep[key] = true
 		for key in _jobs: keep[key] = true
@@ -740,57 +770,81 @@ func _refresh_worker() -> void:
 
 func _exit_tree() -> void:
 	_exiting = true
+	_join_worker()
 	if name == &"WorldBakes":
-		_join_worker()
 		clear_static()
 
 
-func _worker_loop() -> void:
-	# The worker touches only its own data, the locked mailbox, and the rendering
-	# server's local device. All scene tree work (including the canvas) stays on main.
+# Called with _mutex held. A raster continuation belongs to the worker that
+# requested it. While main draws, that worker sleeps without holding any lock.
+func _take_locked(worker: Worker) -> Dictionary:
+	if worker.waiting_canvas:
+		var resume := worker.resume
+		worker.resume = {}
+		if not resume.is_empty(): worker.waiting_canvas = false
+		return resume
+	var work: Dictionary
+	if not _retry_work.is_empty():
+		work = _retry_work
+		_retry_work = {}
+	elif not _queue.is_empty():
+		work = _queue.pop_front()
+	elif _save_ready and _active_keys.is_empty():
+		work = {"key": SAVE_JOB, "save": _unsaved.pop_front(), "keep": _held_keys.duplicate()}
+		_save_ready = false
+	else:
+		return {}
+	work["worker_id"] = worker.id
+	work["worker_from"] = Time.get_ticks_msec()
+	_active_keys[work.key] = worker.id
+	return work
+
+
+func _worker_loop(worker: Worker) -> void:
 	while true:
-		_wake.wait()
-		while true:
-			_mutex.lock()
-			if _stopping:
-				_mutex.unlock()
-				_free_device()
-				return
-			var work: Dictionary
-			var keep: Dictionary
-			if _canvas_key != "":
-				work = _canvas_work
-				_canvas_work = {}
-			elif not _queue.is_empty():
-				work = _queue.pop_front()
-				work["worker_from"] = Time.get_ticks_msec()
-			elif _save_ready:
-				work = {"key": SAVE_JOB, "save": _unsaved.pop_front()}
-				keep = _held_keys.duplicate()
-				_save_ready = false
-			if work.is_empty():
-				_sleeping = true
-				_mutex.unlock()
-				break
-			_active = work.key
+		_mutex.lock()
+		if _stopping:
 			_mutex.unlock()
-			var value: Dictionary
-			if work.key == SAVE_JOB:
-				var save: Dictionary = work.save
-				var stages := {}
-				value = {"ok": _save(save.key, save.maps, keep, stages, save.folder), "stages": stages}
-			else:
-				value = _work(work)
-			work_stage = 0
-			_mutex.lock()
-			if value.has("save") and not _stopping:
-				_unsaved.append({"key": work.key, "maps": value.save, "folder": work.folder})
-				value.erase("save")
-				value.stages["save"] = "deferred"
-			_finished.append({"work": work, "value": value, "thread_id": OS.get_thread_caller_id()})
-			_canvas_key = work.key if value.get("canvas", false) else ""
-			if _canvas_key == "": _active = ""
+			break
+		var work := _take_locked(worker)
+		if work.is_empty():
+			worker.sleeping = true
 			_mutex.unlock()
+			worker.wake.wait()
+			continue
+		_mutex.unlock()
+
+		var value: Dictionary
+		if work.key == SAVE_JOB:
+			var save: Dictionary = work.save
+			var stages := {}
+			value = {"ok": _save(save.key, save.maps, work.keep, stages, save.folder), "stages": stages}
+		else:
+			value = _work(work, worker)
+		work_stage = 0
+		work["worker_until"] = Time.get_ticks_msec()
+		_mutex.lock()
+		if value.get("retry", false):
+			# Another worker owns a working device. Retire this slot and let
+			# that worker take the original ticket, including all its pins.
+			# Keep it active so drop_waiting cannot cancel it during transfer.
+			if not _stopping:
+				_retry_work = work
+				_wake_locked()
+			_mutex.unlock()
+			print("[world] worker %d could not create a second device, continuing with one worker" % worker.id)
+			break
+		if value.has("save") and not _stopping:
+			_unsaved.append({"key": work.key, "maps": value.save, "folder": work.folder})
+			value.erase("save")
+			value.stages["save"] = "deferred"
+		worker.waiting_canvas = value.get("canvas", false)
+		if not worker.waiting_canvas: _active_keys.erase(work.key)
+		_finished.append({"work": work, "value": value, "thread_id": OS.get_thread_caller_id()})
+		_mutex.unlock()
+	# Release local RIDs on their creating thread. Main joins every started
+	# thread (including a retired slot) before dropping the worker objects.
+	_free_device(worker)
 
 
 func _should_stop() -> bool:
@@ -815,7 +869,8 @@ func _raster(work: Dictionary, job: Dictionary) -> void:
 	else:
 		work["raster_maps"] = images.front() if not images.is_empty() else null
 	_mutex.lock()
-	_canvas_work = work
+	var worker := _workers[work.worker_id]
+	worker.resume = work
 	_wake_locked()
 	_mutex.unlock()
 
@@ -823,28 +878,21 @@ func _raster(work: Dictionary, job: Dictionary) -> void:
 static func _folder() -> String:
 	return OS.get_environment("VS_WORLD_CACHE") if OS.has_environment("VS_WORLD_CACHE") else CACHE_DIR
 
-func _work(work: Dictionary) -> Dictionary:
+func _work(work: Dictionary, worker: Worker) -> Dictionary:
 	var bc7: bool = work.get("bc7", false)
 	var board: bool = work.get("board", false)
 	var half_mips: bool = work.get("half_mips", false)
 	var half_float: bool = work.get("half_float", false) and not board
 	var persist: bool = bool(work.get("persist", true))
-	if bc7 and not work.has("raster_maps"):
+	if not work.has("raster_maps") and (bc7 or not work.has("path")):
 		work_stage = 1
-		var path: String = work.folder.path_join(work.key + BC7_SUFFIX)
-		if FileAccess.file_exists(path):
-			var hit: Variant = _load_board(path, work.size, true) if board else _load_bc7(path, work.size)
-			if hit != null:
-				touch(work.folder, work.key)
-				return {"maps": hit, "source": "loaded BC7"}
-	if half_float and not work.has("raster_maps"):
-		work_stage = 1
-		var hpath: String = work.folder.path_join(work.key + HALF_SUFFIX)
-		if FileAccess.file_exists(hpath):
-			var hhit: Image = _load_half(hpath, work.size)
-			if hhit != null:
-				touch(work.folder, work.key)
-				return {"maps": hhit, "source": "loaded RGBA16F"}
+		_disk_mutex.lock()
+		var hit: Variant = _disk_hit(work, board, bc7, half_float)
+		if hit != null: _touch_locked(work.folder, work.key)
+		_disk_mutex.unlock()
+		if hit != null:
+			if bc7 or half_float: return {"maps": hit, "source": "loaded BC7" if bc7 else "loaded RGBA16F"}
+			return _mip_result(hit, "loaded", {}, half_mips)
 	if work.has("path"):
 		work_stage = 1
 		var img: Image
@@ -863,30 +911,41 @@ func _work(work: Dictionary) -> Dictionary:
 		var maps: Variant = work.raster_maps
 		if maps != null and board: maps[2] = height_float(maps[2])
 		return _mip_result(maps, "baked", {}, half_mips, bc7, persist)
-	# Capture the folder at enqueue, so later VS_WORLD_CACHE changes cannot move a deferred write.
-	work_stage = 1
-	if not bc7 and not half_float:
-		var path: String = work.folder.path_join(work.key + (BOARD_SUFFIX if board else ".png"))
-		if FileAccess.file_exists(path):
-			var loaded: Variant = _load_board(path, work.size) if board else _load_png(path, work.size)
-			if loaded != null:
-				touch(work.folder, work.key)
-				return _mip_result(loaded, "loaded", {}, half_mips)
-	# Issue 1436: a device or shader variant that already failed goes straight to raster.
-	var compute: bool = work.get("compute", false) and not _worker_no_device and not _worker_failed_shaders.has(_shader_variant(work))
+	if not work.get("compute", false): return {"canvas": work.get("canvas", false)}
+	var variant := _shader_variant(work)
+	_mutex.lock()
+	var compute := not _worker_failed_shaders.has(variant)
+	_mutex.unlock()
 	if compute:
 		work_stage = 2
-		var output := _compute(work.code, work.params, work.size, board, half_float)
+		var output := _compute(worker, work.code, work.params, work.size, board, half_float)
 		if output.has("maps"):
 			return _mip_result(output.maps, "baked", output.stages, half_mips, bc7, persist)
 		match output.get("failure", ""):
-			"device": _worker_no_device = true
-			"shader": _worker_failed_shaders[_shader_variant(work)] = true
+			"device": pass
+			"shader":
+				_mutex.lock()
+				_worker_failed_shaders[variant] = true
+				_mutex.unlock()
 			_: return output
 		# Raster once; main warns once per device or variant.
 		output["canvas"] = work.get("canvas", false)
 		return output
 	return {"canvas": work.get("canvas", false)}
+
+
+# Disk reads and their hit stamps share the save/prune lock. Never nest it
+# with the queue lock. The folder was captured at enqueue, even for late saves.
+static var _disk_mutex := Mutex.new()
+
+static func _disk_hit(work: Dictionary, board: bool, bc7: bool, half_float: bool) -> Variant:
+	var suffix := BC7_SUFFIX if bc7 else (HALF_SUFFIX if half_float else (BOARD_SUFFIX if board else ".png"))
+	var path: String = work.folder.path_join(work.key + suffix)
+	if not FileAccess.file_exists(path): return null
+	if board: return _load_board(path, work.size, bc7)
+	if bc7: return _load_bc7(path, work.size)
+	if half_float: return _load_half(path, work.size)
+	return _load_png(path, work.size)
 
 
 static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_mips: bool, bc7 := false, persist := true) -> Dictionary:
@@ -993,6 +1052,13 @@ static func _half_map_bytes(size: Vector2i) -> int:
 
 
 static func _save(key: String, maps: Variant, keep: Dictionary, stages: Dictionary, folder: String) -> bool:
+	_disk_mutex.lock()
+	var saved := _save_locked(key, maps, keep, stages, folder)
+	_disk_mutex.unlock()
+	return saved
+
+
+static func _save_locked(key: String, maps: Variant, keep: Dictionary, stages: Dictionary, folder: String) -> bool:
 	if DirAccess.make_dir_recursive_absolute(folder) != OK: return false
 	var first: Image = maps[0] if maps is Array else maps
 	var bc7 := first.get_format() == Image.FORMAT_BPTC_RGBA
@@ -1009,7 +1075,7 @@ static func _save(key: String, maps: Variant, keep: Dictionary, stages: Dictiona
 	if ok:
 		work_stage = 4
 		t = Time.get_ticks_usec()
-		prune(folder, CACHE_CAP_BYTES, keep, key)
+		_prune_locked(folder, CACHE_CAP_BYTES, keep, key)
 		stages["prune"] = (Time.get_ticks_usec() - t) / 1000
 	work_stage = 0
 	return ok
@@ -1029,13 +1095,16 @@ static func _store_maps(path: String, maps: Array) -> bool:
 # 4K map on the PC. The image is cut to its two height bytes (RG8, in native code), each pixel is read as one 16-bit
 # word and looked up in a 64K table of the exact heights: about half the time of the per-byte loop, same values.
 static var _height_lut := PackedFloat32Array()
+static var _height_mutex := Mutex.new()
 
 static func _height_table() -> PackedFloat32Array:
+	_height_mutex.lock()
 	if _height_lut.is_empty():
 		var lut := PackedFloat32Array()
 		lut.resize(65536)
 		for v in 65536: lut[v] = float((v & 255) * 256 + (v >> 8)) / 65535.0   # the word reads low byte first: R is v & 255
 		_height_lut = lut
+	_height_mutex.unlock()
 	return _height_lut
 
 static func height_float(img: Image) -> Image:
@@ -1116,6 +1185,11 @@ static func _write_used(folder: String, used: Dictionary) -> void:
 	DirAccess.rename_absolute(path + ".tmp", path)
 
 static func touch(folder: String, key: String, now: float = -1.0) -> void:
+	_disk_mutex.lock()
+	_touch_locked(folder, key, now)
+	_disk_mutex.unlock()
+
+static func _touch_locked(folder: String, key: String, now: float = -1.0) -> void:
 	var used := _read_used(folder)
 	used[key] = Time.get_unix_time_from_system() if now < 0.0 else now
 	_write_used(folder, used)
@@ -1124,6 +1198,12 @@ static func touch(folder: String, key: String, now: float = -1.0) -> void:
 # (64 hex digits with .png, .bake or .bc7, their .tmp files, used.json's .tmp) are removed. `keep` and `fresh` (the
 # map just saved) are never removed. Returns what it did, for logs and the check.
 static func prune(folder: String, cap: int, keep: Dictionary, fresh: String, now: float = -1.0) -> Dictionary:
+	_disk_mutex.lock()
+	var result := _prune_locked(folder, cap, keep, fresh, now)
+	_disk_mutex.unlock()
+	return result
+
+static func _prune_locked(folder: String, cap: int, keep: Dictionary, fresh: String, now: float = -1.0) -> Dictionary:
 	if now < 0.0: now = Time.get_unix_time_from_system()
 	var used := _read_used(folder)
 	if fresh != "": used[fresh] = now
@@ -1278,17 +1358,24 @@ static func _compute_source(code: String, params: Dictionary, size: Vector2i, bo
 	return {"code": header + defines + code + entry, "data": values.to_byte_array()}
 
 
-func _compute(code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
+func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
 	var use_half := half_float and not board
 	var source := _compute_source(code, params, size, board, use_half)
 	if source.has("error"): return {"error": source.error, "failure": "shader"}
 	var stages := {"began": Time.get_ticks_msec()}
 	var t := Time.get_ticks_usec()
-	if _rd == null:
-		_rd = _create_local_device()
+	if worker.rd == null:
+		_device_mutex.lock()
+		if not _worker_no_device:
+			worker.rd = _create_local_device()
+		var retry := worker.rd == null and _has_device
+		if worker.rd != null: _has_device = true
+		elif not retry: _worker_no_device = true
+		_device_mutex.unlock()
 		stages["device"] = (Time.get_ticks_usec() - t) / 1000
-		if _rd == null: return {"error": "Local RenderingDevice is unavailable", "failure": "device"}
-	var compiled := _pipeline(source.code, stages)
+		if retry: return {"retry": true}
+		if worker.rd == null: return {"error": "Local RenderingDevice is unavailable", "failure": "device"}
+	var compiled := _pipeline(worker, source.code, stages)
 	if compiled.has("error"): return {"error": compiled.error, "failure": "shader"}
 	if _should_stop(): return {}
 
@@ -1296,7 +1383,7 @@ func _compute(code: String, params: Dictionary, size: Vector2i, board: bool, hal
 	if board: formats.append_array([RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R32_SFLOAT])
 	var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	for format in formats:
-		if not _rd.texture_is_format_supported_for_usage(format, usage):
+		if not worker.rd.texture_is_format_supported_for_usage(format, usage):
 			return {"error": "Unsupported world bake texture format: %d" % format, "failure": "shader"}
 	var outputs: Array[RID] = []
 	var bindings: Array[RDUniform] = []
@@ -1306,59 +1393,59 @@ func _compute(code: String, params: Dictionary, size: Vector2i, board: bool, hal
 		format.height = size.y
 		format.format = formats[i]
 		format.usage_bits = usage
-		var output := _rd.texture_create(format, RDTextureView.new())
+		var output := worker.rd.texture_create(format, RDTextureView.new())
 		if not output.is_valid():
-			_free_bake_rids(RID(), RID(), outputs)
+			_free_bake_rids(worker, RID(), RID(), outputs)
 			return {"error": "Could not allocate world bake output"}
 		outputs.append(output)
 		bindings.append(_binding(RenderingDevice.UNIFORM_TYPE_IMAGE, [0, 2, 3][i], output))
-	var buffer := _rd.storage_buffer_create(source.data.size(), source.data)
+	var buffer := worker.rd.storage_buffer_create(source.data.size(), source.data)
 	if not buffer.is_valid():
-		_free_bake_rids(RID(), buffer, outputs)
+		_free_bake_rids(worker, RID(), buffer, outputs)
 		return {"error": "Could not allocate world bake uniforms"}
 	bindings.append(_binding(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 1, buffer))
-	var uniforms := _rd.uniform_set_create(bindings, compiled.shader, 0)
+	var uniforms := worker.rd.uniform_set_create(bindings, compiled.shader, 0)
 	if not uniforms.is_valid():
-		_free_bake_rids(uniforms, buffer, outputs)
+		_free_bake_rids(worker, uniforms, buffer, outputs)
 		return {"error": "Could not bind world bake pipeline"}
-	var completed := _dispatch_strips(compiled.pipeline, uniforms, size, stages)
+	var completed := _dispatch_strips(worker, compiled.pipeline, uniforms, size, stages)
 	if not completed:
-		_free_bake_rids(uniforms, buffer, outputs)
+		_free_bake_rids(worker, uniforms, buffer, outputs)
 		return {}
 
 	t = Time.get_ticks_usec()
 	var maps: Array[Image] = []
 	var px_bytes := 8 if use_half else 4
 	for i in outputs.size():
-		var bytes := _rd.texture_get_data(outputs[i], 0)
+		var bytes := worker.rd.texture_get_data(outputs[i], 0)
 		if bytes.size() != size.x * size.y * px_bytes: break
 		var img_fmt: Image.Format = Image.FORMAT_RGBAH if use_half else BOARD_FORMATS[i]
 		maps.append(Image.create_from_data(size.x, size.y, false, img_fmt, bytes))
-	_free_bake_rids(uniforms, buffer, outputs)
+	_free_bake_rids(worker, uniforms, buffer, outputs)
 	stages["readback"] = (Time.get_ticks_usec() - t) / 1000
 	if maps.size() != formats.size(): return {"error": "Incomplete bake readback"}
 	return {"maps": maps if board else maps.front(), "stages": stages}
 
 
-func _pipeline(code: String, stages: Dictionary) -> Dictionary:
-	if _pipelines.has(code): return _pipelines[code]
+func _pipeline(worker: Worker, code: String, stages: Dictionary) -> Dictionary:
+	if worker.pipelines.has(code): return worker.pipelines[code]
 	var t := Time.get_ticks_usec()
 	var src := RDShaderSource.new()
 	src.source_compute = code
-	var spirv := _rd.shader_compile_spirv_from_source(src)
+	var spirv := worker.rd.shader_compile_spirv_from_source(src)
 	var error := spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
 	if error != "": return {"error": error}
 	stages["spirv"] = (Time.get_ticks_usec() - t) / 1000
 	t = Time.get_ticks_usec()
-	var shader := _rd.shader_create_from_spirv(spirv)
+	var shader := worker.rd.shader_create_from_spirv(spirv)
 	if not shader.is_valid(): return {"error": "Could not create world bake shader"}
-	var pipeline := _rd.compute_pipeline_create(shader)
+	var pipeline := worker.rd.compute_pipeline_create(shader)
 	if not pipeline.is_valid():
-		_rd.free_rid(shader)
+		worker.rd.free_rid(shader)
 		return {"error": "Could not create world bake pipeline"}
 	stages["pipeline"] = (Time.get_ticks_usec() - t) / 1000
-	_pipelines[code] = {"shader": shader, "pipeline": pipeline}
-	return _pipelines[code]
+	worker.pipelines[code] = {"shader": shader, "pipeline": pipeline}
+	return worker.pipelines[code]
 
 
 static func _binding(type: RenderingDevice.UniformType, at: int, rid: RID) -> RDUniform:
@@ -1369,10 +1456,10 @@ static func _binding(type: RenderingDevice.UniformType, at: int, rid: RID) -> RD
 	return uniform
 
 
-func _dispatch_strips(pipeline: RID, uniforms: RID, size: Vector2i, stages: Dictionary) -> bool:
+func _dispatch_strips(worker: Worker, pipeline: RID, uniforms: RID, size: Vector2i, stages: Dictionary) -> bool:
 	# A short first strip gauges the card for this shader. Cap subsequent strips
 	# at 256 rows and aim well below the Windows GPU watchdog on slower cards.
-	var limit := mini(256, _rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_Y) * 8)
+	var limit := mini(256, worker.rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_Y) * 8)
 	var rows := mini(limit, 256 if size.x <= 256 else 32)
 	var worst := 0
 	var count := 0
@@ -1380,7 +1467,7 @@ func _dispatch_strips(pipeline: RID, uniforms: RID, size: Vector2i, stages: Dict
 	var began := Time.get_ticks_usec()
 	while y < size.y:
 		if _should_stop(): return false
-		var elapsed := _dispatch_strip(pipeline, uniforms, y, Vector2i(size.x, mini(rows, size.y - y)))
+		var elapsed := _dispatch_strip(worker, pipeline, uniforms, y, Vector2i(size.x, mini(rows, size.y - y)))
 		worst = maxi(worst, elapsed)
 		count += 1
 		y += rows
@@ -1391,34 +1478,34 @@ func _dispatch_strips(pipeline: RID, uniforms: RID, size: Vector2i, stages: Dict
 	return not _should_stop()
 
 
-func _dispatch_strip(pipeline: RID, uniforms: RID, y: int, size: Vector2i) -> int:
+func _dispatch_strip(worker: Worker, pipeline: RID, uniforms: RID, y: int, size: Vector2i) -> int:
 	var start := Time.get_ticks_usec()
-	var list := _rd.compute_list_begin()
-	_rd.compute_list_bind_compute_pipeline(list, pipeline)
-	_rd.compute_list_bind_uniform_set(list, uniforms, 0)
+	var list := worker.rd.compute_list_begin()
+	worker.rd.compute_list_bind_compute_pipeline(list, pipeline)
+	worker.rd.compute_list_bind_uniform_set(list, uniforms, 0)
 	var push := PackedInt32Array([y]).to_byte_array()
-	_rd.compute_list_set_push_constant(list, push, push.size())
-	_rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
-	_rd.compute_list_end()
-	_rd.submit()
-	_rd.sync()
+	worker.rd.compute_list_set_push_constant(list, push, push.size())
+	worker.rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
+	worker.rd.compute_list_end()
+	worker.rd.submit()
+	worker.rd.sync()
 	return maxi(1, Time.get_ticks_usec() - start)
 
 
-func _free_bake_rids(uniforms: RID, buffer: RID, outputs: Array[RID]) -> void:
-	if uniforms.is_valid(): _rd.free_rid(uniforms)
-	if buffer.is_valid(): _rd.free_rid(buffer)
-	for output in outputs: _rd.free_rid(output)
+func _free_bake_rids(worker: Worker, uniforms: RID, buffer: RID, outputs: Array[RID]) -> void:
+	if uniforms.is_valid(): worker.rd.free_rid(uniforms)
+	if buffer.is_valid(): worker.rd.free_rid(buffer)
+	for output in outputs: worker.rd.free_rid(output)
 
 
-func _free_device() -> void:
-	if _rd == null: return
-	for compiled in _pipelines.values():
-		_rd.free_rid(compiled.pipeline)
-		_rd.free_rid(compiled.shader)
-	_pipelines.clear()
-	_rd.free()
-	_rd = null
+func _free_device(worker: Worker) -> void:
+	if worker.rd == null: return
+	for compiled in worker.pipelines.values():
+		worker.rd.free_rid(compiled.pipeline)
+		worker.rd.free_rid(compiled.shader)
+	worker.pipelines.clear()
+	worker.rd.free()
+	worker.rd = null
 
 
 # Compatibility and failed compute bakes (issue 1436) use raster under the loading cover; mipmaps and disk work still

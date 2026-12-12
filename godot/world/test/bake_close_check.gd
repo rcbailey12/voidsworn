@@ -47,14 +47,14 @@ func _run() -> void:
 	# Do not give _process a chance to drain the hand-back while observing the worker.
 	while not taken and Time.get_ticks_msec() - t0 < 10000:
 		svc._mutex.lock()
-		taken = svc._active == key or not svc._finished.is_empty()
+		taken = svc._active_keys.has(key) or not svc._finished.is_empty()
 		svc._mutex.unlock()
 		if not taken: OS.delay_msec(1)
-	_expect(taken and svc._thread != null, "the worker took the job (the case under test)")
+	_expect(taken and svc._workers.size() == svc.worker_count, "the worker took the job (the case under test)")
 	var tc := Time.get_ticks_msec()
 	BAKE.clear_static()
 	print("  clear_static with the worker inside the job: %d ms" % (Time.get_ticks_msec() - tc))
-	_expect(svc._thread == null and svc._active == "" and not svc._jobs.has(key), "the close stopped and joined the worker and ended its job")
+	_expect(svc._workers.is_empty() and svc._active_keys.is_empty() and not svc._jobs.has(key), "the close stopped and joined the worker and ended its job")
 	_expect(is_instance_valid(svc) and svc.is_inside_tree(), "the attached service was only forgotten, never freed")
 	await process_frame
 	await process_frame
