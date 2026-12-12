@@ -131,16 +131,49 @@ def select(faction, requested):
     return ships
 
 
-def reference(inputs, name):
-    for p in (inputs / (name + "_trellis.glb"), inputs / (name + "_b0.npz")):
-        if p.is_file() and p.stat().st_size:
-            return p
-    # The Meridian fighter and bomber use the same concept, crop and alignment.
+def sheet_sources(name):
+    recipe = RC / "ships" / (name + ".json")
+    s = read(recipe)
+    sheet = s.get("sheet")
+    require(s.get("hull") == "sheet_hull" and isinstance(sheet, str) and re.fullmatch(r"\w+", sheet),
+            f"No build sheet reference for {name}")
+    source = BL / "build_sheets/ships" / (sheet + ".py")
+    require(source.is_file(), f"Missing build sheet for {name} at {source}")
+    inventory = source.with_name(sheet + "_inv.py")
+    return [recipe, source] + ([inventory] if inventory.is_file() else [])
+
+
+def sheet_fingerprint(name):
+    return {"reference_mode": "sheet_hull", **{p.name: digest(p) for p in sheet_sources(name)}}
+
+
+def cached_reference_names(name):
+    names = {name + "_trellis.glb", name + "_b0.npz"}
     if name == "hegemony_HF1D":
         settings = [read(RC / "ships" / (n + ".json")) for n in (name, "hegemony_HB1")]
         if all(settings[0].get(k) == settings[1].get(k) for k in ("concept", "concept_crop", "shape_ref_yaw")):
-            return reference(inputs, "hegemony_HB1")
-    raise ValueError(f"Need {name}_trellis.glb or {name}_b0.npz in {inputs}")
+            names |= {"hegemony_HB1_trellis.glb", "hegemony_HB1_b0.npz"}
+    return names
+
+
+def reference(inputs, name):
+    """Return a cached file, or None to dump this ship's validated sheet."""
+    def cached(ship):
+        return (inputs / (ship + "_trellis.glb"), inputs / (ship + "_b0.npz"))
+
+    paths = cached(name)
+    for path in paths:
+        if path.is_file() and path.stat().st_size:
+            return path
+    # Share only cached data. The fighter must always dump its own sheet.
+    if name == "hegemony_HF1D" and "hegemony_HB1_b0.npz" in cached_reference_names(name):
+        for path in cached("hegemony_HB1"):
+            if path.is_file() and path.stat().st_size:
+                return path
+    for path in paths:
+        require(not path.exists(), f"Invalid reference {path}")
+    sheet_sources(name)
+    return None
 
 
 def prepare_inputs(dest, strict=False):
@@ -172,7 +205,8 @@ def stage_inputs(dest):
             shutil.copyfile(npz, dest / (name + "_b0.npz"))
     for name in ships:
         try:
-            reference(dest, name)
+            if reference(dest, name) is None:
+                print(f"INFO {name}: using build sheet hull (no legacy TRELLIS reference needed)")
         except ValueError:
             missing.append(f"Need {vt / 'bakeoff' / (name + '_trellis.glb')} or {vt / 'recipe' / name / 'b0.npz'}")
     cruiser = vt / "build/godot/assets/ships" / CRUISER
@@ -223,10 +257,15 @@ def ship_steps(name, job, ref):
         return python(RC / "standing.py", key, "--ship", recipe, "--job", job)
 
     yield Step(1, "concept", python(RC / "ship.py", name, "concept", concept))
-    # Stage 2's cached reference branch. A saved, aligned sil_dump is also reusable.
-    yield Step(2, "reference", ["copy", str(ref), str(b0 if ref.suffix == ".npz" else job / ref.name)])
-    if ref.suffix == ".glb":
-        yield Step(3, "b0dump", blender(R / "sil_dump.py", b0, "b0", job / ref.name), "[sil] dumped")
+    bake_ref = b0
+    if ref is None:
+        yield Step(3, "b0dump", blender(R / "sil_dump.py", b0, "build", s["hull"], cell), "[sil] dumped")
+    else:
+        if ref.suffix == ".glb":
+            bake_ref = job / ref.name
+        yield Step(2, "reference", ["copy", str(ref), str(bake_ref)])
+        if ref.suffix == ".glb":
+            yield Step(3, "b0dump", blender(R / "sil_dump.py", b0, "b0", bake_ref), "[sil] dumped")
     if not s.get("concept_camera"):
         yield Step(3, "fit", python(R / "silhouette4.py", "fit", concept, b0, camera))
     yield Step(3, "trace", python(R / "b0trace.py", "slices", b0, job / "slices.npz"))
@@ -248,7 +287,7 @@ def ship_steps(name, job, ref):
     yield Step(4, "standing_battle", standing("battle"))
     yield Step(5, "stack_cover", blender(RC / "stack_cover_selftest.py", s["faction"]))
     # bake_sheet keeps the positional B0 argument but derives masks from its own geometry.
-    yield Step(5, "bake", blender(R / "bake_sheet.py", job, job / ref.name if ref.suffix == ".glb" else b0,
+    yield Step(5, "bake", blender(R / "bake_sheet.py", job, bake_ref,
                                  "none", cell, s.get("bake_res", 4096), 64), f"[209] {cell} {{", True)
     yield Step(5, "surface", blender(RC / "surface_check.py", job / "surface", scene=blend), "PASS surface check")
     yield Step(5, "detail", blender(RC / "detail_check.py", job, cell, recipe, scene=blend))
@@ -385,10 +424,15 @@ def build(name, code, inputs, job, expected):
         files += [job / "outpost" / f for f in ("station_outpost.glb", "outpost_manifest.json")]
     else:
         ref = reference(inputs, name)
+        if ref is None:
+            check_match(name, expected, sheet_fingerprint(name))
         for d in ("sil", "build", "glb", "export/" + code):
             (job / d).mkdir(parents=True)
         run_steps(ship_steps(name, job, ref), job, name, expected)
-        refs = {ref.name: digest(job / (ref.name if ref.suffix == ".glb" else "b0.npz"))}
+        if ref is None:
+            refs = sheet_fingerprint(name)
+        else:
+            refs = {ref.name: digest(job / (ref.name if ref.suffix == ".glb" else "b0.npz"))}
         ex = job / "export" / code
         require((ex / "export_status.txt").read_text().strip() == "WRITTEN " + code, "Missing export status")
         validate_ship(ex, name, code)
@@ -415,13 +459,39 @@ def check_record(folder, record, name, code, pin):
     require(record["ship"] == name and record["code"] == code and record["git_sha"] == pin
             and record["blender"] == VERSION and record["gpu"].strip() and record["inputs"],
             f"Wrong checkpoint identity for {name}")
-    require(all(re.fullmatch("[0-9a-f]{64}", v) for v in record["inputs"].values()), "Invalid input digest")
+    refs = record["inputs"]
     hashes = inventory(folder)
     require(hashes == record["sha256"], f"File list or SHA-256 mismatch in {folder}")
-    require("timings.json" in hashes and read(folder / "timings.json"), f"Missing timings for {name}")
+    require("timings.json" in hashes, f"Missing timings for {name}")
+    timings = read(folder / "timings.json")
+    require(isinstance(timings, dict) and bool(timings), f"Missing timings for {name}")
     if name == "station":
+        require(all(re.fullmatch("[0-9a-f]{64}", v) for v in refs.values()), "Invalid input digest")
         validate_station(folder)
     else:
+        if "reference_mode" in refs:
+            # Offline verification has the checkout even when Drive is unavailable.
+            check_match(name, sheet_fingerprint(name), refs)
+            require("reference" not in timings and "log_reference.txt" not in hashes
+                    and "b0dump" in timings and "log_b0dump.txt" in hashes,
+                    f"Sheet reference evidence mismatch for {name}")
+        else:
+            require(len(refs) == 1, f"Invalid cached reference for {name}")
+            ref_name, ref_digest = next(iter(refs.items()))
+            require(ref_name in cached_reference_names(name), f"Invalid cached reference for {name}: {ref_name}")
+            require(isinstance(ref_digest, str) and re.fullmatch("[0-9a-f]{64}", ref_digest), "Invalid input digest")
+            require("reference" in timings and "log_reference.txt" in hashes,
+                    f"Missing cached reference evidence for {name}")
+            ref_line = (folder / "log_reference.txt").read_text(encoding="utf-8", errors="replace").strip()
+            prefix = "Cached shape reference from "
+            recorded_name = ref_line[len(prefix):].replace("\\", "/").rsplit("/", 1)[-1] if ref_line.startswith(prefix) else ""
+            require(recorded_name == ref_name, f"Cached reference log mismatch for {name}")
+            if ref_name.endswith("_trellis.glb"):
+                require("b0dump" in timings and "log_b0dump.txt" in hashes,
+                        f"Missing GLB reference dump evidence for {name}")
+            else:
+                require("b0dump" not in timings and "log_b0dump.txt" not in hashes,
+                        f"Unexpected b0dump evidence for cached npz {name}")
         require("contact.png" in hashes and "log_export_check.txt" in hashes, f"Incomplete ship {name}")
         validate_ship(folder, name, code)
 
@@ -534,6 +604,8 @@ def verify(out, pin=None, targets=None, inputs=None):
 def check_inputs(name, inputs):
     if name != "station":
         ref = reference(inputs, name)
+        if ref is None:
+            return "build sheet hull (no TRELLIS needed)", None
         return ref.name, [ref]
     production = (KIT / "production.py").read_text(encoding="utf-8")
     outpost = (KIT / "outpost_production.py").read_text(encoding="utf-8")
@@ -550,7 +622,7 @@ def check_inputs(name, inputs):
 def fingerprint(name, inputs, expected=None):
     try:
         status, paths = check_inputs(name, inputs)
-        current = {p.name: digest(p) for p in paths}
+        current = sheet_fingerprint(name) if paths is None else {p.name: digest(p) for p in paths}
     except ERRORS as exc:
         if expected is not None:
             raise ValueError(f"Cannot read pinned inputs for {name}: {exc}") from exc
