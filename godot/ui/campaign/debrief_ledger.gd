@@ -241,6 +241,7 @@ func _build() -> void:
 	middle.add_child(right_col)
 	_build_renown(left_col)
 	_build_admiral(left_col)
+	_build_distinctions(left_col)
 	_build_heirs(right_col)
 
 	# 3. Recap figures + Run timeline.
@@ -300,6 +301,9 @@ func _build_compact() -> void:
 	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
 	_compact_words(body, "WHAT IT BOUGHT", "heading", GS.TEXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", GS.TEXT)
+	_unlock_progress(body, ui._end_afford(R))
+	_mastery_progress(body, receipt.flown)
+	_build_distinctions(body)
 	var reward = ui.flow(10)
 	for entry in [["Full receipt", "renown"], ["The record", "record"], ["View hull rewards", "hulls"], ["View admiral line", "lineage"]]:
 		reward.add_child(Kit.link(entry[0], k, open_detail.bind(entry[1])))
@@ -341,7 +345,7 @@ func _build_compact() -> void:
 		exits.append(b)
 		footer.add_child(b)
 
-func _run_events() -> Array:
+func _run_events(kind := "battle_end") -> Array:
 	# Stop at this run's end and start, never include events from a previous run.
 	var events := []; var found_end := false
 	for i in range(C.tel_log.size() - 1, -1, -1):
@@ -350,7 +354,7 @@ func _run_events() -> Array:
 			if found_end: break
 			found_end = true
 		if event.get("ev") == "run_start": break
-		if event.get("ev") == "battle_end": events.push_front(event)
+		if event.get("ev") == kind: events.push_front(event)
 	return events
 
 func _build_timeline(parent: VBoxContainer) -> void:
@@ -413,6 +417,85 @@ func _build_timeline(parent: VBoxContainer) -> void:
 func _open_killmail(record: Dictionary) -> void:
 	Killmail.open(self, record, k, C.clsName)
 
+func _build_distinctions(parent: VBoxContainer) -> void:
+	var story = ui._story()
+	var lines: Array = story.distinctions(R) if story != null else []
+	var hulls := []
+	for event in _run_events("arc_unlock"): hulls.append(event.id)
+	for id in C.META.variants:
+		if C.jt(C.META.variants[id]) and not C.jt(ui._end_owned.variants.get(id)): hulls.append(id)
+	for id in hulls:
+		if C.HULL_VARIANTS.has(id):
+			var hull: Dictionary = C.HULL_VARIANTS[id]
+			lines.append("Hull variant: %s. %s" % [hull.n, hull.d])
+	for id in C.META.admirals:
+		if C.ADMIRALS.has(id) and C.jt(C.META.admirals[id]) and not C.jt(ui._end_owned.admirals.get(id)):
+			lines.append("Admiral unlocked: %s. %s" % [C.ADMIRALS[id].n, C.ADMIRALS[id].d])
+	_perks(lines, receipt.flown, float(R.carry.mxGain))
+	for row in receipt.shadow:
+		if float(row.xp) > 0: _perks(lines, row, float(row.xp))
+	if lines.is_empty(): return
+	var awards := _vbox(4)
+	parent.add_child(awards)
+	_heading_in(awards, "New this run", 28)
+	for text in lines: _words_in(awards, text, 18, GS.TEXT2)
+
+func _perks(lines: Array, line: Dictionary, gain: float) -> void:
+	var id: String = line.id
+	var total := float(line.get("total", line.xp))
+	var thresholds: Array = C.masteryThresholds(id)
+	var who: String = C.ADMIRALS[id].n
+	for level in range(1, int(line.level) + 1):
+		if float(thresholds[level]) <= total - gain: continue
+		var perk: Dictionary = C.masteryPerk(level)
+		var effect: String = perk.d
+		if level == 1:
+			var plan: Dictionary = C.altFleetPlan(id, R.fac)
+			var ships := PackedStringArray()
+			for tpl in plan.fleet: ships.append(C.HULLS[tpl].n)
+			if plan.mod != null: ships.append(C.MODULES[plan.mod].n)
+			effect += " " + ", ".join(ships) + "."
+		elif level == 3:
+			var cmd = C.altCommand(id)
+			if cmd != null: effect += " %s. %s" % [cmd.n, ui._cmd_text(cmd, R.fac)]
+		lines.append("%s / %s. %s" % [who, perk.n, effect])
+	for i in int(line.capLevel):
+		if float(C.CAPSTONE_MASTERY_XP[i]) <= total - gain: continue
+		var perk: Dictionary = C.CAPSTONE_MASTERY_PERKS[i]
+		var sig = C.capstoneSignature(id) if i == 2 else null
+		lines.append("%s / %s. %s" % [who, perk.n, ("%s. %s" % [sig.n, sig.d]) if sig != null else perk.d])
+
+func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
+	var balance := float(C.META.get("renown", 0))
+	var next: Dictionary = aff[3]
+	var target: Dictionary = aff[0]
+	if R.carry.has("victoryReward"):
+		_words_in(block, "Victory reward: " + str(C.VICTORY_REWARDS[R.carry.victoryReward].n), 20, GS.TEXT)
+	if not target.is_empty() and balance >= float(target.cost):
+		_words_in(block, "Affordable now: %s (%s Renown)" % [target.n, C.numstr(target.cost)], 17)
+	var bar := _meter_in(block, balance, float(next.get("cost", maxf(1, balance))))
+	bar.name = "NextUnlock"
+	if not next.is_empty():
+		_words_in(block, "Next unlock: %s. %s Renown to go." % [next.n, C.numstr(float(next.cost) - balance)], 18, GS.TEXT)
+	else:
+		_words_in(block, "All rewards owned" if target.is_empty() else "All rewards within reach", 17)
+	return bar
+
+func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
+	var xp_row := _hbox(12.0)
+	parent.add_child(xp_row)
+	var lv := _words_in(xp_row, "LEVEL " + str(line.level), 17, GS.TEXT3, GS.num(), false)
+	lv.size_flags_vertical = SIZE_SHRINK_CENTER
+	var total := float(line.next) if line.next != null else maxf(1, float(line.xp))
+	_meter_in(xp_row, float(line.xp), total).name = "NextMastery"
+	var text: String = "+%s Mastery XP" % C.numstr(R.carry.mxGain)
+	if line.next != null:
+		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if C.inheritanceNextIsCap(line) else C.masteryPerk(int(line.level) + 1)
+		text += " (%s/%s). Next perk: %s in %s XP." % [C.numstr(line.xp), C.numstr(line.next), perk.n, C.numstr(line.remaining)]
+	else:
+		text += ". Full mastery." if line.hasCap else ". Current level cap reached."
+	_words_in(parent, text, 18, GS.TEXT)
+
 func _build_renown(parent: VBoxContainer) -> void:
 	var block := _vbox(6.0)
 	parent.add_child(block)
@@ -438,36 +521,11 @@ func _build_renown(parent: VBoxContainer) -> void:
 	_words_in(right_pair, C.numstr(balance), 48, GS.TEXT, GS.num(), false)
 	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\nFull receipt B."
 	hover(earned, breakdown)
-	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next := {}
-	var available := []
-	for id in C.LEGACY:
-		var u: Dictionary = C.LEGACY[id]
-		if not C.jt(C.META["unlocked"].get(id)) and (not C.jt(u.get("req")) or C.jt(C.META["unlocked"].get(u["req"]))): available.append(u)
-	for u in C.HULL_VARIANTS.values():
-		if not C.jt(u.get("arc")) and not C.jt(C.META["variants"].get(C.HULL_VARIANTS.find_key(u))): available.append(u)
-	for id in C.ADMIRALS:
-		if float(C.ADMIRALS[id].get("cost", 0)) > 0 and not C.jt(C.META["admirals"].get(id)): available.append(C.ADMIRALS[id])
-	available.sort_custom(func(a, b): return float(a["cost"]) < float(b["cost"]))
-	for u in available:
-		if float(u["cost"]) > balance: next = u; break
-	var limit := maxf(1.0, maxf(balance * 1.15, float(next.get("cost", target.get("cost", 1))) * 1.15))
-	var ticks := []
-	if not target.is_empty(): ticks.append(float(target["cost"]))
-	if not next.is_empty() and next.get("cost") != target.get("cost"): ticks.append(float(next["cost"]))
-	var bar := _meter_in(block, balance, limit, 9.0, ticks)
-	var detail: String = "Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else (str(target.get("n", "All rewards owned")) + (" - " + C.numstr(target["cost"]) if not target.is_empty() else ""))
-	var marker: String = "All rewards owned" if target.is_empty() else str(target["n"]) + " - " + C.numstr(target["cost"]) + (" - NOW AFFORDABLE" if balance >= float(target["cost"]) else " - NEXT UNLOCK")
-	var marker_row := _hbox(12.0)
-	block.add_child(marker_row)
-	_words_in(marker_row, marker, 17, GS.TEXT2)
-	if not next.is_empty():
-		var nxt := _words_in(marker_row, "NEXT " + C.numstr(next["cost"]), 17, GS.TEXT3, GS.num(), false)
-		nxt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	else:
-		var reach := _words_in(marker_row, "ALL WITHIN REACH" if not target.is_empty() else "ALL OWNED", 17, GS.TEXT3, null, false)
-		reach.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next: Dictionary = aff[3]; var affordable_now: Array = aff[4]
+	var bar := _unlock_progress(block, aff)
+	var detail: String = (str(target.get("n", "")) + " - " + C.numstr(target["cost"])) if not target.is_empty() else ("Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else "All rewards owned")
 	var reward_lines := [detail, str(next.get("n", "")), str(aff[1]) + " rewards newly within reach."]
-	for item in receipt["affordable"]: reward_lines.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
+	for item in affordable_now: reward_lines.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
 	if float(cy["hl"]) > 0: reward_lines.append("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".")
 	if float(cy["ren"]) == 0: reward_lines.append("No renown earned this run.")
 	hover(bar, "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V.")
@@ -495,13 +553,7 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	var info := _vbox(4.0)
 	row.add_child(info)
 	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
-	var xp_row := _hbox(12.0)
-	info.add_child(xp_row)
-	var lv := _words_in(xp_row, "LEVEL " + str(line["level"]), 17, GS.TEXT3, GS.num(), false)
-	lv.size_flags_vertical = SIZE_SHRINK_CENTER
-	_meter_in(xp_row, float(line["xp"]), float(line["next"]) if line["next"] != null else maxf(1.0, float(line["xp"])), 9.0)
-	var xp: String = C.numstr(line["xp"]) + (" XP - FULL MASTERY" if line["next"] == null else " / " + C.numstr(line["next"]) + " XP - " + C.numstr(line["remaining"]) + " TO NEXT LEVEL")
-	_words_in(info, xp, 17, GS.TEXT2)
+	_mastery_progress(info, line)
 	_link_in(info, "View admiral line   A", func(): open_detail("lineage"))
 
 func _build_heirs(parent: VBoxContainer) -> void:

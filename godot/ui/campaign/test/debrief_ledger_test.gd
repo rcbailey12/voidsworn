@@ -50,7 +50,13 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 	if state == "zero":
 		R["stats"] = {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}
 		R["sector"] = 1; R["t0"] = 0; R["coreSync"] = {}; C.tel_log.clear(); C.META["heirs"].erase(fac)
-	if state == "battle_loss":
+	if state in ["battle_loss", "first_battle"]:
+		if state == "first_battle":
+			C.META = C.migrateMeta(C.defaultMeta())
+			C.META.opts.playtestAll = false
+			C.tel_log.clear()
+			C.newRun("vex", "voidsworn")
+			R = C.RUN
 		var api := preload("res://rules/battle_api.gd").new()
 		check(api.load_rules() == "", "battle rules loaded")
 		api.new_battle(R, {"campaign": true, "node": R["map"]["cols"][0][0]["id"], "seed": 2082, "kind": "battle",
@@ -245,6 +251,136 @@ func _progression_guidance() -> void:
 	var opts = ui._run_options()
 	check(all_text(opts).contains("victory or defeat to unlock Threat"), "Threat explains both qualifying outcomes")
 	opts.free()
+
+func _progression_checks() -> void:
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	fixture("first_battle")
+	C.act("closeModal")
+	await frames()
+	var run_data: Dictionary = C.page.data.run
+	check(run_data.stats.battles == 0 and run_data.stats.kills < 4 and C.META.renown == 8 and C.masteryXP("vex") == 2,
+		"an actual Battle 1 loss pays 8 Renown and 2 XP")
+	var progress := all_text(ui.debrief)
+	var goal: Dictionary = ui._end_afford(run_data)[3]
+	check(progress.contains("Next perk: Alternate fleet in 4 XP") and progress.contains("%s Renown to go" % C.numstr(float(goal.cost) - 8)), "exact first loss targets")
+	for entry in [["NextMastery", 2, 6], ["NextUnlock", 8, goal.cost]]:
+		var bar = ui.debrief.find_child(entry[0], true, false)
+		check(bar != null and bar.get_meta("value") == entry[1] and bar.get_meta("total") == entry[2], "first loss progress " + str(entry[0]))
+	C.newRun("vex", "voidsworn")
+	C.RUN.last_battle_report = run_data.last_battle_report
+	C.endRun(false, true)
+	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "abandon cannot claim participation even with a report")
+	C.newRun("vex", "voidsworn")
+	C.endRun(false)
+	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "unplayed loss earns no floor")
+
+	# Attach in production order. A run can earn a medal before the final reward is saved.
+	ui.queue_free()
+	await frames()
+	C = Campaign.new()
+	check(C.load_tables() == "", "load finale tables")
+	C.arcs_on = true
+	C.teaching_tips = false
+	C.META.opts.playtestAll = false
+	C.META.renown = 200
+	var story = preload("res://story/story.gd").new()
+	story.name = "Story"
+	root.add_child(story)
+	story.attach(C, false)
+	C.bind_story_arcs(story)
+	ui = UI.new()
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(C)
+	C.newRun("vex", "voidsworn")
+	C.tel("run_start")
+	C.RUN.sector = 3
+	C.RUN.stats.battles = 4
+	C.RUN.flags.arc_voidsworn_3 = true
+	C.show_page("battle", {}, [])
+	C.arcComplete("voidsworn")
+	C.RUN.fleet[0].cap.pending = 1
+	C.rewardFlow({"cfg": {"kind": "boss"}, "kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": [{}], "prizes": [{}]})
+	for scale_val in [0.9, 1.0, 1.15, 1.3]:
+		UiScale.set_player(scale_val)
+		await frames(8)
+		var text := all_text(ui.modal_box)
+		check(text.contains("PERSISTENT VICTORY REWARD") and not text.contains("Battle pay"), "only permanent spoils")
+		for reward in C.VICTORY_REWARDS.values(): check(text.contains(reward.n), "choice visible " + str(reward.n))
+		var box = ui.modal_box.find_child("CampaignDialog", true, false)
+		check(box != null and root.get_visible_rect().grow(1).encloses(box.get_global_rect()), "reward dialog fits at %s" % scale_val)
+		for label in ui.modal_box.find_children("*", "Label", true, false):
+			check(label.size.y >= label.get_combined_minimum_size().y - 1 and label.size.x > 0, "reward label fits " + label.text)
+	key(KEY_2)
+	await frames()
+	var hull: Dictionary = C.HULL_VARIANTS[C.ARC_VARIANT.voidsworn]
+	var command: Dictionary = C.altCommand("vex")
+	var awards := all_text(ui.debrief)
+	for phrase in ["Victory reward: +12 Admiral Mastery XP", "Medal: Oath Kept", "Burn out the siphon relay", "Title: the Steadfast",
+			"Balanced fleet doctrine", "Breaker of the Siphon", hull.n, hull.d, C.MASTERY_PERKS[1].d, C.MASTERY_PERKS[2].d,
+			command.n, ui._cmd_text(command, "voidsworn")]:
+		check(awards.contains(phrase), "award on the ledger: " + str(phrase))
+	var locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
+	ui._campaign_action("buyAdmiral", locked)
+	await frames()
+	check(all_text(ui.debrief).contains(C.ADMIRALS[locked].d), "purchased admiral effect on return")
+	# Blocker 3: spending Renown updates both main ledger and full receipt guidance from current balance.
+	var second_locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
+	var second_cost := float(C.ADMIRALS[second_locked]["cost"])
+	C.META.renown = second_cost
+	ui._campaign_action("buyAdmiral", second_locked)
+	await frames()
+	var after_spend_aff: Array = ui._end_afford(C.page.data.run)
+	var after_goal: Dictionary = after_spend_aff[3]
+	check(float(C.META.renown) == 0.0 and not after_goal.is_empty(), "post-spend fixture leaves zero renown with next unlock")
+	ui.debrief.open_detail("renown")
+	await frames()
+	var receipt_txt := all_text(ui.debrief.overlay)
+	check(receipt_txt.contains("0 in the vault.") and receipt_txt.contains("%s more renown." % C.numstr(after_goal.cost)) and not receipt_txt.contains("0 more renown."),
+		"renown receipt uses live balance after spending")
+	ui.debrief.close_detail()
+	await frames()
+	C.META.opts.playtestAll = true
+	ui.debrief.open_detail("renown")
+	await frames()
+	var playtest_receipt := all_text(ui.debrief.overlay)
+	check(not playtest_receipt.contains("Playtest: everything unlocked"), "playtest receipt reflects actual unowned doctrines instead of contradicting Next unlock")
+	ui.debrief.close_detail()
+	await frames()
+	# Blocker 4: early capstone selection in playtest still shows the earliest earned mastery threshold (6 XP).
+	C.META.mastery["vex"] = 2
+	C.META["lineage"] = {"vex": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0, "respecs": 0}}
+	var early_line: Dictionary = C.inheritanceLine("vex")
+	check(early_line.hasCap and not C.inheritanceNextIsCap(early_line) and int(early_line.next) == 6 and int(early_line.remaining) == 4,
+		"early capstone in playtest keeps level 1 (6 XP) as next earned mastery threshold")
+	var early_run: Dictionary = C.page.data.run.duplicate(true)
+	early_run["carry"] = early_run["carry"].duplicate(true)
+	early_run["carry"]["inheritance"] = C.inheritanceSummary(early_run)
+	var orig_end_data: Dictionary = C.page.data
+	var early_data: Dictionary = orig_end_data.duplicate(true)
+	early_data["run"] = early_run
+	C.show_page("end", early_data, C.page.acts)
+	await frames()
+	var early_txt := all_text(ui.debrief)
+	check(early_txt.contains("Next perk: Alternate fleet in 4 XP") and not early_txt.contains("320"),
+		"playtest debrief with early capstone shows Alternate fleet in 4 XP, not 320 XP")
+	C.META.opts.playtestAll = false
+	C.META["lineage"].erase("vex")
+	C.show_page("end", orig_end_data, C.page.acts)
+	for scale_val in [0.9, 1.0, 1.15, 1.3]:
+		UiScale.set_player(scale_val)
+		await frames(8)
+		readability("earned rewards %s" % scale_val)
+	C.newRun("vex", "voidsworn")
+	C.tel("run_start")
+	C.endRun(false)
+	await frames()
+	var later := all_text(ui.debrief)
+	for phrase in ["Victory reward:", "Medal:", "Title:", hull.d, C.MASTERY_PERKS[2].d, C.ADMIRALS[locked].d]:
+		check(not later.contains(phrase), "no stale distinction " + str(phrase))
+	story.queue_free()
+	UiScale.set_player(1.0)
 
 func run() -> void:
 	var args = OS.get_cmdline_user_args()
@@ -460,7 +596,9 @@ func run() -> void:
 	var base_win: String = str(C.TB["RUN_ENDING"]["voidsworn"]["win"])
 	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1}}, true) != base_win, "voidsworn: a sold shard without buyback gets the sale ending")
 	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1, owed: "vs_bought"}}, true) == base_win, "voidsworn: buying back your standing at beat 3 restores the plain win")
-	if shots == "": await save_failure_checks()
+	if shots == "":
+		await save_failure_checks()
+		await _progression_checks()
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)

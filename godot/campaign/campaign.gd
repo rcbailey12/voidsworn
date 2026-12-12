@@ -466,6 +466,9 @@ func repairRunIds(r) -> Variant:
 	if r.get("reward") != null:
 		var R = r["reward"]
 		if not (R is Dictionary): r["reward"] = null
+		elif _is_finale(r):
+			if R.get("summary") is Dictionary: _migrate_report(R["summary"], r)
+			else: R["summary"] = {}
 		else:
 			if not (R.get("stage") in ["prize", "salvage", "victory", "pick", "relic", "promo"]): R["stage"] = "promo"
 			var pz = []
@@ -786,6 +789,9 @@ func _apply_save(o: Dictionary) -> void:
 		META = migrateMeta(m, tel_log)
 	var r = o.get("run")
 	SAVED_RUN = migrateRun(r) if _has_run(r) else null
+	# Recovery can pair an intact checkpoint with the backup's already-paid profile.
+	if _is_finale(SAVED_RUN) and META.get("lastVictoryReward") == _run_identity(SAVED_RUN):
+		SAVED_RUN = null
 	_broken_run = jt(o.get("brokenRun")) or _unplayable_run(SAVED_RUN)
 	_aspect_setup = o["aspectSetup"] if _aspect_pending(SAVED_RUN) and o.get("aspectSetup") is Dictionary else {}
 	_launch_rng = int(z0(_aspect_setup.get("launchRng"))) if _aspect_setup.has("launchRng") else -1
@@ -2046,7 +2052,7 @@ func _resolve_save_failure(action: String) -> void:
 	var ending: bool = page.get("kind") == "end"
 	match action:
 		"retrySave":
-			_write_save(_failed_save_snapshot, false)
+			_write_save(_failed_save_snapshot, ending and page.data.run.carry.has("victoryReward"))
 			if not last_save_ok: return
 			_failed_save_snapshot = ""
 			if ending: close_modal()
@@ -2054,7 +2060,8 @@ func _resolve_save_failure(action: String) -> void:
 		"closeModal":
 			if not ending:
 				_failed_save_snapshot = ""
-				close_modal()
+				if _is_finale(RUN): _victory_reward()
+				else: close_modal()
 		"quitWithoutSaving":
 			# saveRun also staged the failed write in memory. Only offer Continue from disk.
 			_failed_save_snapshot = ""
@@ -2137,7 +2144,7 @@ func act(name: String, arg = "") -> void:
 		"nextFac":
 			picked_faction = a; META["opts"]["lastFac"] = a; admiralScreen()
 		"saveQuit":
-			if page.get("kind") != "battle":
+			if page.get("kind") != "battle" or _is_finale(RUN):
 				saveRun()
 				if not last_save_ok:
 					_show_save_failure()
@@ -2185,7 +2192,7 @@ func act(name: String, arg = "") -> void:
 		"prizeConfirm": ACT_prizeConfirm()
 		"takeSalvage": ACT_takeSalvage(a)
 		"fitWreckRefit": ACT_takeSalvage(a, true)
-		"rewardNext": ACT_rewardNext()
+		"rewardNext": ACT_rewardNext(a)
 		"takeMod": ACT_takeMod(a)
 		"fitRewardRefit":
 			var pair = a.split(":", true, 1)
@@ -2449,10 +2456,11 @@ func masteryCredit(id, xp) -> Dictionary:
 	var cap = masteryXPCap(id); var old = masteryXP(id); var total = old + xp
 	META["mastery"][id] = max(old, min(cap, total))   # a reset evolution keeps its earned XP even when the cap drops back to 230
 	return {"xp": max(0.0, META["mastery"][id] - old), "overflow": max(0.0, total - max(cap, old))}
-func awardLineageXP(flown, fac, xp) -> Dictionary:
-	var active = masteryCredit(flown, xp); var shadow = []
+func awardLineageXP(flown, fac, xp, flown_bonus := 0, shadow_bonus := 0) -> Dictionary:
+	# Victory bonuses are targeted. Only normal earnings generate matching shadow XP.
+	var active = masteryCredit(flown, xp + flown_bonus); var shadow = []
 	for id in shadowAdmirals(fac, flown): shadow.append({"id": id, "xp": 0.0, "rate": shadowRate(id)})
-	var pool = float(z0(META["shadowPool"].get(fac))) + active["overflow"]
+	var pool = float(z0(META["shadowPool"].get(fac))) + active["overflow"] + shadow_bonus
 	for row in shadow:
 		var gain = masteryCredit(row["id"], xp * shadowRate(row["id"])); row["xp"] += gain["xp"]; pool += gain["overflow"]
 	while pool > 0:
@@ -2469,8 +2477,11 @@ func inheritanceLine(id) -> Dictionary:
 	var level = masteryLevel(id); var xp = masteryXP(id); var thresholds = masteryThresholds(id)
 	var tree = LINEAGE_TREES.has(id); var build = lineageBuild(id) if tree else null; var has_cap = build != null and build["capstone"] != null
 	var cap_level = capstoneMasteryLevel(id) if tree else 0; var cap_next = capstoneMasteryNext(id) if tree else null
-	var next = cap_next if has_cap else (thresholds[level + 1] if level + 1 < thresholds.size() else null)
+	var base_next = thresholds[level + 1] if level + 1 < thresholds.size() else null
+	var next = base_next if base_next != null else (cap_next if has_cap else null)
 	return {"id": id, "xp": xp, "level": level, "next": next, "remaining": 0 if next == null else max(0.0, float(next) - xp), "hasCap": has_cap, "capLevel": cap_level, "capNext": cap_next}
+func inheritanceNextIsCap(line: Dictionary) -> bool:
+	return jt(line.get("hasCap")) and line.get("next") != null and line.get("capNext") != null and is_equal_approx(float(line["next"]), float(line["capNext"]))
 func inheritanceSummary(run) -> Dictionary:
 	var cy = run["carry"]; var balance = float(z0(META.get("renown"))); var affordable = []
 	for id in LEGACY:
@@ -2518,9 +2529,12 @@ func ACT_nameHeir(id) -> void:
 	META["heirs"][run["fac"]] = id; persist_save(true)
 	show_page("end", d, endActions(run, d["next"]))
 	if not last_save_ok: _show_save_failure()
-func endRun(victory: bool, abandoned: bool = false) -> void:
+func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	flush_async_saves()
 	if RUN == null or jt(RUN.get("over")): return
+	if victory and _is_finale(RUN) and prize.is_empty(): return
+	if prize != "" and (not victory or abandoned or not VICTORY_REWARDS.has(prize) or not _is_finale(RUN)
+			or META.get("lastVictoryReward") == _run_identity(RUN)): return
 	# Clear the old checkpoint before staging its earnings. Commit both changes together or leave the run as it was.
 	var old = []
 	if abandoned:
@@ -2537,9 +2551,23 @@ func endRun(victory: bool, abandoned: bool = false) -> void:
 	for f in RUN["fallen"]: META["fallen"].append(f)
 	if META["fallen"].size() > 80: META["fallen"] = META["fallen"].slice(META["fallen"].size() - 80)
 	tel("run_end", {"victory": victory, "abandoned": abandoned, "fac": RUN["fac"], "stats": s, "nem": nemTelSummary()})   # #122: the run's Nemesis record
-	var hl = heatLevel(RUN.get("heat")); var ren = jsround(runRenown() * (1.0 + 0.1 * hl)); META["renown"] = float(z0(META.get("renown"))) + ren
+	var hl = heatLevel(RUN.get("heat")); var ren = jsround(runRenown() * (1.0 + 0.1 * hl))
 	var mx0 = masteryLevel(RUN["admiral"]); var mxEarned = (float(s["battles"]) - float(s["elites"]) - float(s["bosses"])) + float(s["elites"]) * 2 + float(s["bosses"]) * 5 + (10.0 if victory else 0.0)
-	var earnings = awardLineageXP(RUN["admiral"], RUN["fac"], mxEarned)
+	# The battle counter only counts wins. A settled combat loss leaves a report even on Battle 1.
+	var report = RUN.get("last_battle_report")
+	var participation := 0
+	if not victory and not abandoned and report is Dictionary and report.get("result") == "loss":
+		participation = maxi(0, 8 - int(ren))
+		ren = maxi(8, int(ren))
+		mxEarned = maxi(2, int(mxEarned))
+	var bonus: Dictionary = VICTORY_REWARDS.get(prize, {})
+	if not bonus.is_empty():
+		META["lastVictoryReward"] = _run_identity(RUN)
+		RUN["reward"] = null
+		ren += int(bonus.get("ren", 0))
+		tel("victory_reward", {"id": prize})
+	META["renown"] = float(z0(META.get("renown"))) + ren
+	var earnings = awardLineageXP(RUN["admiral"], RUN["fac"], mxEarned, int(bonus.get("flown", 0)), int(bonus.get("shadow", 0)))
 	if hl > 0 and not abandoned:
 		# R63: +2 XP per Heat point to the flown line, +1 to the faction shadow pool; cap overflow joins the pool
 		var hx = masteryCredit(RUN["admiral"], hl * 2.0)
@@ -2551,10 +2579,12 @@ func endRun(victory: bool, abandoned: bool = false) -> void:
 		META["heatBest"] = or_(META.get("heatBest"), {}); META["heatBest"][RUN["fac"]] = max(float(z0(META["heatBest"].get(RUN["fac"]))), hl)
 	RUN["carry"] = {"ren": ren, "mx0": mx0, "mx1": mx1, "hl": hl}
 	RUN["carry"].merge(earnings)
+	if participation > 0: RUN["carry"]["participation"] = participation
+	if not bonus.is_empty(): RUN["carry"]["victoryReward"] = prize
 	if arcs_on and not abandoned and arc_end_cb is Callable and (arc_end_cb as Callable).is_valid() and _arc_played(3): arc_end_cb.call(victory)
 	RUN["carry"]["inheritance"] = inheritanceSummary(RUN)
 	RUN["over"] = true; SAVED_RUN = null; saved_battle = null
-	if abandoned: _persist_save(false, true)
+	if abandoned or not bonus.is_empty(): _persist_save(false, true)
 	else: persist_save()
 	if abandoned and not last_save_ok:
 		SAVED_RUN = old[0]; saved_battle = old[1]; saved_in_yard = old[2]; META = old[3]; tel_log = old[4]
@@ -4723,12 +4753,38 @@ func factionWinEcon(credits: float, summary: Dictionary) -> Dictionary:
 # gain live, or the effective rate if Continue only has the saved marker.
 const REPAIR_REWARD := "Field repairs: every ship repairs 25% of its hull."
 
+const VICTORY_REWARDS := {
+	"renown": {"n": "+40 Renown", "d": "Spend it on doctrine, hull variants or admirals.", "ren": 40},
+	"mastery": {"n": "+12 Admiral Mastery XP", "d": "Train your admiral. Excess XP goes to the faction's other admirals.", "flown": 12},
+	"shadow": {"n": "+18 Shadow XP", "d": "Train the other admirals in your faction. Priority training earns a double share.", "shadow": 18},
+}
+
+static func _is_finale(run) -> bool:
+	return run is Dictionary and run.get("sector") == 3 and run.get("reward") is Dictionary \
+		and run.reward.get("kind") == "boss" and run.reward.get("stage") == "finale"
+
+func _victory_reward() -> void:
+	# Keep the victory and rewardNext contract for simulators that take the first choice.
+	var acts := []
+	for id in VICTORY_REWARDS: A(acts, "rewardNext", id)
+	show_modal("victory", {"kind": "boss", "finale": true, "wrecks": [], "summary": RUN.reward.get("summary", {})}, acts)
+
 func rewardFlow(summary: Dictionary) -> void:
 	var cfg = summary["cfg"]; var s = float(RUN["sector"]); var rf = runFx()
 	RUN["stats"]["battles"] = float(RUN["stats"]["battles"]) + 1
 	settleRegrown()   # issue 1290: a regrown ship that has fought decommissions like any other (capped since issue 1384)
 	if cfg["kind"] == "elite": RUN["stats"]["elites"] = float(RUN["stats"]["elites"]) + 1
 	if cfg["kind"] == "boss": RUN["stats"]["bosses"] = float(RUN["stats"]["bosses"]) + 1
+	if cfg["kind"] == "boss" and s == 3:
+		ensureFlagship()
+		var report := {}
+		for key in ["kills", "rounds", "lost", "ship_rollups", "lost_ship_records"]:
+			if summary.has(key): report[key] = summary[key]
+		# A boss reward remains a valid saneRun checkpoint after completeNode clears curNode.
+		RUN["reward"] = {"kind": "boss", "node": cfg.get("node"), "stage": "finale", "summary": report}
+		completeNode()
+		_victory_reward()
+		return
 	var kindMult = 3.0 if cfg["kind"] == "boss" else (1.6 if cfg["kind"] == "elite" else 1.0)
 	var scnd = sectorCond()
 	var credits = jsround((25.0 + 12.0 * s + 3.0 * float(z0(cfg.get("col")))) * kindMult * (1.0 + float(z0(rf.get("credPct"))) + float(z0(scnd.get("cred") if scnd != null else null))))
@@ -4991,7 +5047,13 @@ func ACT_takeSalvage(a: String, fit := false) -> void:
 	W["wrecks"] = []
 	R["wrecks"] = []; R["stage"] = "pick"
 	saveRun(); close_modal(); ACT_rewardNext()
-func ACT_rewardNext() -> void:
+func ACT_rewardNext(choice: String = "") -> void:
+	if RUN == null or jt(RUN.get("over")): return
+	if _is_finale(RUN):
+		if modal_d != null and modal_d["kind"] == "victory" and modal_d["data"].get("finale", false):
+			endRun(true, false, "renown" if choice == "" else choice)
+		return
+	if choice != "": return
 	if RUN.get("reward") != null and RUN["reward"]["stage"] == "victory":
 		RUN["reward"]["stage"] = "pick"
 		saveRun()
@@ -5149,6 +5211,9 @@ func resumeReward() -> bool:
 	W.erase("repairReceipt")
 	var R = RUN.get("reward") if RUN != null else null
 	if R == null: return false
+	if _is_finale(RUN):
+		_victory_reward()
+		return true
 	var rc = {"kind": R.get("kind")}
 	if R.get("node") != null: rc["node"] = R["node"]
 	if jt(R.get("queuedFollowup")): rc["queuedFollowup"] = true
@@ -5425,6 +5490,8 @@ func finishBattle(result: String) -> void:
 	var killmail_by_unit := {}
 	for record in B.get("lost_ship_records", []):
 		killmail_by_unit[record["battle_unit_id"]] = record
+	# Final Sector 3 flagship victory skips dead in-run captain XP/promotions, auto-scrap, prizes, and wrecks.
+	var loot: bool = result == "win" and not (cfg["kind"] == "boss" and RUN["sector"] == 3)
 	for u in B["units"]:
 		if u.get("ship") == null: continue
 		var ship = u["ship"]
@@ -5452,7 +5519,7 @@ func finishBattle(result: String) -> void:
 			ship["yard_sections"] = u["sec"].duplicate(true)
 		if result == "retreat":
 			ship["hp"] = max(1.0, float(ship["hp"]) - jsround(float(u["maxHp"]) * 0.1)); continue
-		if result == "win":
+		if loot:
 			var xp = min(60.0, jsround(8.0 + float(z0(u.get("dealt"))) / 4.0 + float(z0(u.get("kills"))) * 12.0)); var rk = ship["cap"]["rank"]
 			var xp_before: float = ship["cap"]["xp"]
 			addXp(ship, xp)
@@ -5462,7 +5529,7 @@ func finishBattle(result: String) -> void:
 		for sh in RUN["fleet"]:
 			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * 0.15))
 		summary["patched"] = true
-	if result == "win":
+	if loot:
 		for u in B["units"]:
 			if not (jt(u.get("captured")) and u["side"] == "player" and (not jt(u.get("dead")) or jt(u.get("exited"))) and u.get("ship") == null and not jt(u.get("isSq"))): continue
 			var H = HULLS.get(u["tpl"])
@@ -5473,12 +5540,12 @@ func finishBattle(result: String) -> void:
 			summary["prizes"].append({"tpl": u["tpl"], "name": u["name"], "hpf": clampv(float(u["hp"]) / max(1.0, float(u["maxHp"])), 0.05, 1), "fac": u.get("fac"), "wk": _kinds(u["weapons"]),
 				"ab": u.get("ab") if jt(u.get("ab")) else null, "regen": jt(u.get("hullRegen")) or (jt(u.get("regen")) and not jt(u.get("shMax"))), "sh": z0(u.get("shMax")), "cp": or_(H.get("cp"), 1)})
 	# v54 doctrine: a Corsair capture pays a bonus refit and 20 credits on top of the normal rewards, for one prize per battle
-	if result == "win" and RUN["fac"] == "corsair" and summary["prizes"].size() > 0:
+	if loot and RUN["fac"] == "corsair" and summary["prizes"].size() > 0:
 		var p0 = summary["prizes"][0].duplicate(); p0["cause"] = "board"
 		var y0 = salvageYield(p0); var m0 = y0["mod"] if jt(y0.get("mod")) else randomModule()
 		RUN["inventory"].append(m0); RUN["credits"] = float(RUN["credits"]) + 20; summary["corsairBonus"] = m0
 		toast("Prize money: the crews strip a " + modName(m0) + " and 20 credits from " + str(summary["prizes"][0]["name"]) + " before anyone signs for it.")
-	if result == "win":
+	if loot:
 		var dead = B["units"].filter(func(u): return u["side"] == "enemy" and jt(u.get("dead")) and not jt(u.get("fled")) and not jt(u.get("isSq")) and u.get("ship") == null and not jt(u.get("captured")))
 		dead = ssort(dead, func(a, b): return float(z0(b["t"].get("cp"))) - float(z0(a["t"].get("cp"))))
 		var wr = []

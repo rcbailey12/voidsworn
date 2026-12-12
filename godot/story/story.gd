@@ -247,6 +247,20 @@ func medal_name(id: String) -> String:
 	return id
 
 
+func distinctions(run: Dictionary) -> Array:
+	var live: Dictionary = career.P["live"]
+	var lines := []
+	if live.get("key") != Career.run_key(run): return lines
+	if live.has("new_title"):
+		lines.append("Title: %s. %s" % [live.new_title.n, live.new_title.d])
+	if live.get("arc_title", "") != "":
+		lines.append("Title: %s. Completed the faction story." % live.arc_title)
+	for medal in career.all_medals():
+		if live.get("new_medals", []).has(medal["id"]):
+			lines.append("Medal: %s. %s" % [medal.n, medal.d])
+	return lines
+
+
 # ---------------------------------------------------------------- arc rewards (cosmetic; the unlock's rules are stream B's)
 
 # The flagship paint scheme to draw for a faction (default: the current run's), or {} for the faction's normal colours.
@@ -341,7 +355,8 @@ func arc_end(won: bool, choices: Dictionary = {}) -> Dictionary:
 	if choices.is_empty() and str(career.P.get("live", {}).get("key", "")) == career.run_key(run):
 		choices = career.P["live"].get("arc_choices", {}).duplicate()
 	var rfac := str(FAC.get(str(nem.get("fac", "")), {}).get("n", "")) if nem is Dictionary else ""
-	var row: Dictionary = career.record_arc_end(str(run.get("fac", "")), str(run.get("admiral", "")), rival, choices, won, rfac)
+	var run_id: String = C._run_identity(run) if C != null and C.has_method("_run_identity") else Career.run_key(run)
+	var row: Dictionary = career.record_arc_end(str(run.get("fac", "")), str(run.get("admiral", "")), rival, choices, won, rfac, run_id)
 	for id in career.take_new_medals():
 		medal_earned.emit(id, medal_name(id))
 	return row

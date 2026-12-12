@@ -280,6 +280,19 @@ func t_career() -> void:
 	c2.save_path = c.save_path
 	c2.load_profile()
 	ok(JSON.stringify(JSON.parse_string(JSON.stringify(c2.P))) == JSON.stringify(JSON.parse_string(JSON.stringify(c.P))), "career: save and load round trip")
+	c.take_new_medals()
+	c2.persist = false
+	var story = StoryScript.new()
+	story.career = c2
+	var earned := " ".join(story.distinctions(run))
+	ok(earned.contains("First Blood. Win a battle.") and earned.contains("the Hull-Ripper") and earned.count("First Blood") == 1,
+		"career: first awards survive reload after the signal queue drains")
+	var later := run.duplicate(true)
+	later.t0 = 2000
+	c2.record_battle(later, _B("battle", true, 0, 5, us, 3), "win")
+	ok(not " ".join(story.distinctions(later)).contains("First Blood") and story.distinctions(run).is_empty(),
+		"career: a repeat medal and a prior run's title stay off the next ledger")
+	story.free()
 	var f := FileAccess.open(c.save_path, FileAccess.WRITE)
 	f.store_string("{broken")
 	f = null
