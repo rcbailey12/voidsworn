@@ -40,7 +40,7 @@ var in_battle := false
 var story = null            # story hook: res://story/story.gd (null when the story folder is missing)
 var t0 := 0.0
 var _launch_failed := false
-var _first_api: API
+var _rules_cache := API.TableCache.new()
 var _bot_capture := 0
 var _bot_checkpoint: String
 
@@ -64,8 +64,9 @@ func start(m: Node, o: Dictionary) -> void:
 		_stop_launch("Campaign data could not load", err)
 		return
 	# Refuse a broken installation before Continue or the first screen can touch the profile.
-	_first_api = API.new()
-	var rules_error := _load_battle_rules(_first_api)
+	# Warm the verified tables only. Even the first encounter checks for a file
+	# change since launch and starts with a fresh API, just like a restored round.
+	var rules_error := _load_battle_rules(API.new())
 	if rules_error != "":
 		_stop_launch("Battle rules could not load", rules_error)
 		return
@@ -130,7 +131,7 @@ func _load_campaign_tables() -> String:
 
 
 func _load_battle_rules(a: API) -> String:
-	return a.load_rules()
+	return a.load_rules(API.TABLES_PATH, _rules_cache)
 
 
 func _stop_launch(message: String, detail: String) -> void:
@@ -251,10 +252,8 @@ func _setup_battle(run: Dictionary, cfg: Dictionary) -> Dictionary:
 			int(opts.get("seed", 1)), _bot_capture, int(cfg.get("seed", 0)), str(cfg.get("fac"))])
 		run_over.emit.call_deferred({"result": "checkpoint", "battles": battles, "errors": errors, "log": log_b})
 		return {}
-	var loaded := _first_api != null
-	api_now = _first_api if loaded else API.new()
-	_first_api = null
-	var e := "" if loaded else _load_battle_rules(api_now)
+	api_now = API.new()
+	var e := _load_battle_rules(api_now)
 	if e != "":
 		_stop_launch("Battle rules could not load", e)
 		api_now = null
@@ -329,10 +328,8 @@ func round_saves_on() -> bool:
 
 # Issue 1451: the battle saved at a round start, rebuilt on a fresh rules API (the campaign's Continue)
 func _restore_battle(sb: Dictionary) -> Dictionary:
-	var loaded := _first_api != null
-	var a = _first_api if loaded else API.new()
-	_first_api = null
-	var e := "" if loaded else _load_battle_rules(a)
+	var a := API.new()
+	var e := _load_battle_rules(a)
 	if e != "":
 		_stop_launch("Battle rules could not load", e)
 		return {"launch_error": "rules: " + e}
