@@ -12,9 +12,9 @@ Glasswrights, `deathless` = Eclipse, `chorus` = the Chorus, `hegemony` = Meridia
 1. HANDOFF.md section 0: the start page (what is running now, main's sha, open PRs, what waits on Ryan). It wins for status
    only. Then the live issues and PRs, and your job's current issue body.
 2. `docs/RULEBOOK.md`, only the section your job needs, found by heading; never the whole book. **It wins** over this file and
-   every older doc (its section 0.3 says which document wins after it). Sections 3.5 to 9 live in four files under
+   every older doc (its section 0.3 says which document wins after it). Sections 3.5 to 3.7 and 4 to 9 live in four files under
    `.claude/rules/` (pc-harness, ships, godot-battle, godot-ui); they are plain Markdown and part of the rulebook for every
-   seat, not only Claude (issue 1660).
+   seat, not only Claude (issue 1660). Sections 3.8 to 3.15 stay in RULEBOOK.
 3. The playbook for your area: `docs/playbooks/`, by heading. contrib/opus/LOOP.md "The seats" only when you dispatch work.
 4. Rulings: open the matching R-numbered file in `contrib/opus/findings/`. It is dated history, not the live source.
    Anything under `docs/archive/` is history: never follow it.
@@ -32,21 +32,18 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   work is RULEBOOK 2.6; which seats are live today is LOOP.md "The seats".
 - Agents deliver by pushing a branch named `codex/issue-<number>`, `muse/issue-<number>`, `work/issue-<number>` (or
   `work/issue-<number>-<arm>`), `opus/issue-<number>`, `neon/issue-<number>` (Neon, R363) or, for Claude cloud threads,
-  `claude/project-thread-<id>`. Any other one-level `muse/<name>` branch also gets a pull request (Nov 17 audit);
-  Muse names a scratch branch `muse/wip-<name>` to keep it out. Never push to main (R75). Only the Board's bookkeeping
-  exception in RULEBOOK 2.4 allows direct commits (R102).
-- The push makes GitHub open the pull request by itself (.github/workflows/auto_pr.yml, for those branch shapes) and run the
-  checks once (.github/workflows/checks.yml: standing checks, no em dashes in changed files, Godot rules parity, Godot game
-  checks; a docs-only push skips the Godot jobs, "All checks" is the one mark to read, a conflict with main fails, RULEBOOK
-  12.3, R386). When a pushed `*/issue-N` (or `*/issue-N-<arm>`) branch is not an explicit `-look` or `-clips` review-record arm
-  and an open same-repo non-look pull request already tracks issue N (by `*/issue-N` branch name or `Issue N:` title prefix,
-  matched via `tools/ci/pr_dedup.js`), auto_pr.yml skips opening a duplicate pull request, posts a notice comment naming the
-  pushed branch and head SHA on the existing PR, and logs the existing PR URL in the workflow summary (issue 3512); explicit
-  `-look` and `-clips` arm branches still open their own review-record PR. A `claude/**` push starts no checks (issue 3050):
-  auto_pr.yml does not open its pull request, and once the thread opens one by hand, claude_pr_checks.yml starts checks.yml for
-  the PR head on open and on every later push. A branch with any other name gets no automatic checks: open its pull request by
-  hand, then start them by hand (Actions tab, "checks", "Run workflow"; or `gh workflow run checks.yml --ref <branch>`). The
-  Board reviews and merges; nobody merges their own pull request except the Board (R452; RULEBOOK 2.2).
+  `claude/project-thread-<id>`. Never push to main (R75). Only Board bookkeeping qualifies under RULEBOOK 2.4 (R102).
+- Check `branches.autoPr` and `branches.checks` separately in `tools/pc/facts.json`. `tools/ci/plan.js` routes pushes.
+  Auto-PR accepts eligible issue branches and one-level Muse names. It excludes `*-partial` and `muse/wip-*`.
+  Checks cover more branches. They exclude Muse scratch branches and Codex, Work, Opus and Neon partials.
+  Muse partials can still get checks. A `claude/**` push starts neither workflow directly.
+  Open the Claude PR by hand. `claude_pr_checks.yml` dispatches checks on open and each later push (issue 3050).
+  Where automation is absent, open the PR or run `gh workflow run checks.yml --ref <branch>` as needed.
+- For duplicate issue branches and accepted title forms see RULEBOOK 2.4 and `tools/ci/pr_dedup.js` (issue 3512).
+  A skipped arm gets a notice on the existing PR and fails "Require exact PR head" because it has no PR of its own.
+  The workflow exempts `-look` and `-clips` arms from deduplication. Post reviews on the original PR (2.10).
+- Read "All checks" for the PR head. Pushes classified as docs-only by `tools/ci/docs_only.js` skip Godot jobs. A conflict with main fails (12.3, R386).
+  The Board reviews and merges. Only the Board may merge its own PRs (R452, RULEBOOK 2.2).
 - Codex runs locally on the PC only, in up to twelve lanes, with C to L code only (RULEBOOK 2.7, R514). Cloud tasks cannot
   pin the model (R268). The Board launches Codex jobs through the PC queue. See LOOP.md "The seats" for live lane assignments.
 - Every issue opens with this fixed block, so any agent can pick it up without asking:
@@ -61,12 +58,13 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   Done when: <the check that proves it, and what Ryan will see>
   ```
   The diff sets the tier floor. `Tier:` can raise it, and a missing line defaults to normal (R535, R536).
-  Muse's Models line for research, design and review jobs: Rey writes a blind leg first, DeepSeek, Qwen, Grok and Flash each
+  Muse's Models line for research, design and optional finished-work feedback: Rey writes a blind leg first, DeepSeek, Qwen, Grok and Flash each
   write a leg, Rey chairs (R89, R231, RULEBOOK 2.8). Muse's standing instructions: `contrib/opus/briefs/muse_standing_rule.md`.
 - Use the optional Base line for an earlier branch the job needs. The runner merges `origin/<branch>` and commits the
   merge before the agent starts; a conflict stops the run with the checkout kept. Briefs never ask the agent to merge.
   The PC runners set the running label and one status comment per job branch, edit it on retries and at the end, and
-  clear the label at the end. GitHub reporting failures are logged and never fail the job (RULEBOOK 2.4, issue 846).
+  clear the label at the end. Initial claim and readback must succeed. Later status-report failures are logged
+  without changing the job result (RULEBOOK 2.4, issue 846).
 - Ship concept and build issues carry an "Approved pick:" line copied from the fleet list (docs/ship_pipeline/FLEET.md;
   `node contrib/opus/tools/fleet_list.js --pick "faction|Class"`), so no brief goes out without Ryan's earlier pick (issue 1421).
 - Ship build issues add four lines to the block (Ryan, Nov 11 2026, R214; template in docs/playbooks/ships.md section 7):
@@ -81,14 +79,15 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
 - Before queueing or relabelling an issue, check for a merged pull request that names it; issues stay open after merges
   here, so open is not proof of undone work. Close an issue in the same step as its merge when its scope is done
   (R288, RULEBOOK 2.4).
-- Claim before you run: a seat starting a job sets the running label and its status comment first (RULEBOOK 2.4). If a
-  job is already claimed, or its delivery branch already exists, do not run it; tell the Board. Two seats ran issue 872
-  on the same morning because nothing enforced the owner label.
+- Claim before you run. Set and read back the `running` label and owned status comment. Stop and tell the Board
+  about a duplicate claim or a delivery branch already present on first dispatch. Only an assigned same-prefix
+  resume may reuse a branch through RULEBOOK 2.4 runner checks (foreign branches, Base and merged work).
 - **A ruling lands with its document.** A ruling that changes a working method is not landed until the same pull request edits
   the rulebook or the working document a worker reads for that area (the playbook, RECIPE.md, this file) (R214, RULEBOOK 0.2).
   Its ruling file says "landed in <repo path>"; the memory lint fails it otherwise (R291). A one-off job decision stays in
   that job's issue body and gets no FINDINGS row (R532).
-- Commits say "Refs #N", never a GitHub closing word before an issue number; use `gh api` REST, never GraphQL (RULEBOOK 2.5).
+- Commits say "Refs #N", never a GitHub closing word before an issue number. Use `gh api` REST (RULEBOOK 2.5).
+  The sole GraphQL exception is the PC auto-merge command in 2.2.
 
 ## Agent skills (issue 1658)
 
@@ -96,14 +95,18 @@ Skills for every seat live in `.agents/skills/` (copied to `.claude/skills/` by 
 read `.agents/skills/README.md` first, its house notes win over the skill text. Issue tracker: `docs/agents/issue-tracker.md`.
 Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, never ADRs (`docs/agents/domain.md`).
 
-## If you are not the main agent: work in your own folder (RULEBOOK 2.12)
+## Outside contributions (RULEBOOK 2.12)
 
-- Put everything you make in `contrib/<your-agent-name>/`. Do not edit files outside it: no game source, no tools, no docs, no
+Assigned internal workers edit only the files their "Deliver to" scope allows. Read-only briefs stay read-only.
+
+- Keep unsolicited proposals and outside audit files in `contrib/<your-agent-name>/`. Do not edit files outside it: no game source, no tools, no docs, no
   `hulls*/` assets. Muse is the exception: it may deliver low-code fixes in text, data, tests, tools and docs as pull requests
   (R81).
 - Proposing a change to an existing file? Put a copy of the whole changed file in your folder at the same relative path, plus a
-  `NOTES.md` that says what changed and why. A review of a pull request goes on that pull request as a comment (R499, no
-  review-record pull request); only a full audit with no pull request goes in `contrib/<your-agent-name>/reviews/<topic>.md`.
+  `NOTES.md` that says what changed and why. Only standalone audits go in `contrib/<your-agent-name>/reviews/<topic>.md`.
+- Post one verdict on the PR (R499, RULEBOOK 2.10), never a review-record PR. Assigned PC reviewers use
+  `tools/pc/review_verdict.js` for a head-pinned approval or a comment only for holds, other verdicts and ineligible PRs.
+  Follow `docs/REVIEW_PROTOCOL.md` section 5. Artoo stays comments only.
 - The Board merges what works. See `contrib/README.md`.
 
 ## Owner preferences that apply to any agent (RULEBOOK section 1)

@@ -44,7 +44,7 @@ and their reasons live in `docs/RULEBOOK.md`, decisions in `contrib/opus/FINDING
 
 ## The board and the PC
 
-- **Board**: the one Claude thread that owns the job board, reviews and merges.
+- **Board** owns the job board, reviews and merges (RULEBOOK 2.1). HANDOFF.md section 0 names the current occupant.
 - **Seat**: an AI worker (Opus, Codex, Muse, Neon, Artoo) with its own role (RULEBOOK 2.6).
 - **Job board**: the open GitHub issues; the label says which seat has each job.
 - **Lane**: one of the PC's job queues (lanes C to L are code only).
@@ -52,4 +52,4 @@ and their reasons live in `docs/RULEBOOK.md`, decisions in `contrib/opus/FINDING
 - **Attempt folder**: one run of a PC job, `voidsworn_test\<job>\out_<stamp>_<n>`.
 - **Relay**: sending an attempt's results off the PC to the private relay repo, so the job can free its checkouts.
 - **tools_live**: the installed copy of the PC tools that jobs run from.
-- **Pick Sheet**: the Morning or Evening list of Ryan's non-urgent picks, answered as `1=B, 2=Yes` (RULEBOOK 1.8).
+- **Decision card** carries a non-urgent pick for Ryan in a chat batch with the Board's choice and a current labelled picture (RULEBOOK 1.8). "Pick Sheet" is the retired format.

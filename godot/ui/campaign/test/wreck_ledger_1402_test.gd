@@ -154,6 +154,7 @@ func run() -> void:
 	await frames()
 	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")
 	check(ledger() == null, "the ledger closes after the salvage is taken")
+	await missing_row_check()
 	await real_input_check()
 	await blocked_tow_check()
 	print("Wreck ledger 1402: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
@@ -189,6 +190,36 @@ func push_key(code: Key) -> void:
 	var up := e.duplicate(); up.pressed = false
 	root.push_input(up)
 	await frames()
+
+func missing_row_check() -> void:
+	if not setup(): failures += 1; return
+	victory(1)
+	C.W["wrecks"][0]["yield"]["mod"] = "cogitator"
+	C.victoryCard()
+	await frames()
+	var before := JSON.stringify(C.RUN)
+	var l := ledger()
+	check(l != null and l.pick == "mod" and l.options(0) == ["mod", "cred"]
+		and l.detail.find_children("*", "Button", true, false).any(func(b): return b.get_meta("press_act", "") == "fitWreckRefit"),
+		"the single wreck has both choices and a compatible ship")
+	if l == null: return
+	for code in [KEY_2, KEY_KP_2]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		check(l.handle_key(e), "the ledger consumes missing row " + OS.get_keycode_string(code))
+		await push_key(code)
+		check(JSON.stringify(C.RUN) == before and ledger() == l and l.pick == "mod",
+			"missing wreck numbers cannot spend the choice")
+		if ledger() != l: return
+	for i in 2:
+		await push_key(KEY_R)
+		await push_key(KEY_C)
+	check(l.pick == "cred" and ui._modal_acts == C.modal_d["acts"] and ui._number_actions(ui._modal_acts).is_empty(),
+		"credits preview keeps no stale fit actions or generic number shortcuts")
+	await push_key(KEY_3)
+	await push_key(KEY_KP_3)
+	check(JSON.stringify(C.RUN) == before and ledger() == l and l.pick == "cred",
+		"a digit after C cannot fit the previous refit or claim credits")
 
 func real_input_check() -> void:
 	# Artoo on e78dc68c: rows are previews (pickable again), and Enter after a click still confirms.

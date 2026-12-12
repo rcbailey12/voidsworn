@@ -12,6 +12,8 @@ rem                                   path and sha256 of tools_live tmo.bat and 
 rem                                   missing); keeps the watchdog's throwaway Godot profile on (PC_REAL_PROFILE and
 rem                                   PC_KEEP_GODOT_PROFILE cleared, issue 1228); hashes Ryan's real battle_opts.json and
 rem                                   board_look.cfg. Sets OJ_OUT (the attempt folder), OJ_ST (its status.txt), JW, JW_GODOT.
+rem   disk_guard <phase> [GiB or pin] recheck before_snapshot, before_checkout, before_import, before_export or
+rem                                   before_control. DISK_HOLD fails the attempt. Go to tail on nonzero.
 rem   checkout <name> <40-hex sha>    a fresh checkout of that exact commit in OJ_OUT\<name> from the shared mirror; HEAD
 rem                                   must equal the pin. Sets OJ_REPO.
 rem   (OJ_SLOTS=1, issue 1659: checkout resets a warm slot under voidsworn_test\slots to the pin instead of a fresh
@@ -47,6 +49,7 @@ call "%OJ_PIN_HEAD%" %*
 exit /b %ERRORLEVEL%
 :oj_command
 if /i "%~1"=="init" goto oj_init
+if /i "%~1"=="disk_guard" goto oj_disk_guard
 if /i "%~1"=="checkout" goto oj_checkout
 if /i "%~1"=="ships" goto oj_ships
 if /i "%~1"=="tail" goto oj_tail
@@ -117,11 +120,27 @@ set "TMO_SAY_WATCHDOG=1"
 >> "%OJ_ST%" echo watchdog pinned for this job: %JW_TOOLS%\run_timeout.ps1 (tools_live version %OJ_TLV%)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" watchdog "%JW_TOOLS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "watchdog files missing in %JW_TOOLS%" & call "%JW%" end & exit /b 1)
+call :oj_disk_guard disk_guard setup
+if errorlevel 1 (call "%JW%" end & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" hashes "%OJ_OUT%\real_options_before.txt" >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options" & call "%JW%" end & exit /b 1)
+if errorlevel 1 (call :oj_disk_release & call "%JW%" fail "could not hash Ryan's real options" & call "%JW%" end & exit /b 1)
 >> "%OJ_ST%" echo profile: every Godot start gets a throwaway profile from the watchdog
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" set "VS_WORLD_CACHE="
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" set "VS_WORLD_CACHE="
+exit /b 0
+
+:oj_disk_guard
+if not defined OJ_ST (echo DISK_HOLD disk_guard before init & exit /b 2)
+if defined JW_STOP exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" disk_guard "%~2" "%~3" >> "%OJ_ST%" 2>&1
+if not errorlevel 1 exit /b 0
+call "%JW%" fail "DISK_HOLD %~2, evidence retained"
+set "JW_STOP=1"
+exit /b 1
+
+:oj_disk_release
+rem Queue workers own their reservations through queue-finish. A direct cmd may outlive its job.
+if not defined PC_GPU_QUEUE_MODE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" disk_release >> "%OJ_ST%" 2>&1
 exit /b 0
 
 rem ------------------------------------------------------------------ checkout <name> <sha>
@@ -240,6 +259,7 @@ call "%JW%" end
 set "OJ_RC=%ERRORLEVEL%"
 if "%OJ_RC%"=="0" if "%OJ_SLOTS%"=="1" if "%OJ_SHARED_WORLD%"=="1" if defined VS_WORLD_CACHE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" save >> "%OJ_ST%" 2>&1
 if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" relay >> "%OJ_ST%" 2>&1
+call :oj_disk_release
 if not "%OJ_RC%"=="0" if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease
 if not "%OJ_RC%"=="0" set "JW_KEEP_ATTEMPT_LEASE="
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%

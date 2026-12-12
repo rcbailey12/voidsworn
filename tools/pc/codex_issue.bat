@@ -14,7 +14,7 @@ rem  needs no force; GitHub's branch must then carry exactly out\diffstat.txt, o
 rem Runner 3 (issue 722, audit 706 findings 6 and 7), the same start checks as work_issue.bat: refuse to start below
 rem the min_free_gb free-space floor (work217\runner_settings.txt, default 60), stop when this tools
 rem folder's runner and watchdog files differ from the Board's work217\runner_hashes.txt, and stamp the resolved model
-rem (CODEX_MODEL, default gpt-6.2-sol since Nov 17 2026) into out\status.json and result.txt.
+rem (CODEX_MODEL, default gpt-6.3-astra since Dec 11 2026) into out\status.json and result.txt.
 rem Test mode (for the Board's dry runs): CODEX_TEST_ROOT moves repo and out folders there, CODEX_TEST_AGENT is a .bat run
 rem in place of Codex (no Codex usage), CODEX_TEST_BRANCH is the branch pushed to (it must not start with codex/, muse/,
 rem work/ or opus/), CODEX_TEST_SPARSE lists the only folders a lean test clone checks out.
@@ -24,8 +24,8 @@ set "PYTHONDONTWRITEBYTECODE=1"
 if /i "%~1"=="agent-profile" goto :agent_profile
 if /i "%~1"=="agent-checks" goto :agent_checks
 if /i "%~1"=="agent-smoke" goto :agent_smoke
-rem The one Codex model pin (Ryan, Nov 17 2026: fresh work on gpt-6.2-sol). Change it here only.
-if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"
+rem Ryan, Dec 11 2026. Keep an explicit CODEX_MODEL override.
+if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.3-astra"
 set "N=%~1"
 if "%N%"=="" (echo usage: codex_issue.bat ^<issue number^> [queue run number] & exit /b 2)
 if not "%~2"=="" if /i not "%~2"=="locked" set "CODEX_QUEUE_RUN=%~2"

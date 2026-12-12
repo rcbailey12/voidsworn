@@ -203,9 +203,9 @@ def spine(K, HP):
 
 def viewport(K, HP, fid, x, side, slope):
     # Keep the kit's glass and mullions, but seat them in one low, bevelled frame
-    # that beds into the flank. The panes sit below the frame's outer face.
+    # that beds into the flank. The panes sit proud of the saddle skin and recessed inside the sash.
     w, h = 0.33, 0.065
-    part = HP.slit(w, h, depth=0.042, pane=-0.012)
+    part = HP.slit(w, h, depth=0.042, pane=0.006)
     part.comps = [c for c in part.comps if c['name'] in ('glass', 'mullion')]
     for comp in part.comps:
         if comp['name'] == 'mullion':
@@ -308,7 +308,12 @@ def finish_shell(K, HP):
     edges = (KEYS[0][0], *JOINTS, TRANSOM)
     for i, (hi, lo) in enumerate(zip(edges, edges[1:]), 1):
         for side in (1, -1):
-            flank_light(K, i, side, hi - (0.25 if i == 1 else 0.145), lo + (0.23 if i == 3 else 0.145))
+            if i == 3:
+                # Break the aft blue waist race cleanly around the Dp/Ds drone bay doors at x = -5.37.
+                flank_light(K, '3a', side, hi - 0.145, -4.74)
+                flank_light(K, '3b', side, -6.00, lo + 0.23)
+            else:
+                flank_light(K, i, side, hi - (0.25 if i == 1 else 0.145), lo + 0.145)
         steps = int((hi - lo) / 0.45)
         grid = set(stations(hi - 0.15, lo + 0.15))
         grid.update(hi - 0.15 - j * (hi - lo - 0.30) / steps for j in range(1, steps))
@@ -330,6 +335,212 @@ def finish_shell(K, HP):
                     ob = K._obj(f'H9E_{tag}_{i}_panels_{material}', verts, faces_, material, grp='hull',
                                 recalc_normals=False)
                     HP.finish_wells(ob, floors[material], kit.mat('dark'))
+
+
+def meridian_trim(K, HP):
+    """Issue 2916 R2: Meridian Directorate sculptural 3D trim suite at Cruiser scale (H9_23 Spineguard)."""
+    ID = HP.load_identity()
+    from mathutils import Vector
+
+    def surf_deck(x, y):
+        dx = 0.08
+        xa, xb = max(TRANSOM, x - dx), min(KEYS[0][0], x + dx)
+        za, zb = section(xa)[1], section(xb)[1]
+        n = Vector((-(zb - za) / max(1e-4, xb - xa), 0.0, 1.0)).normalized()
+        return Vector((x, y, section(x)[1])), n
+
+    def surf_bevel(x, side, upper=True, frac=0.52):
+        dx = 0.08
+        xa, xb = max(TRANSOM, x - dx), min(KEYS[0][0], x + dx)
+
+        def pt(xv, fr):
+            w, d, b = section(xv)
+            if upper:
+                ya, za, yb, zb = w - 0.32, d, w, d - 0.28
+            else:
+                ya, za, yb, zb = w, b + 0.32, w - 0.35, b
+            return Vector((xv, side * (ya + (yb - ya) * fr), za + (zb - za) * fr))
+
+        p = pt(x, frac)
+        tx = (pt(xb, frac) - pt(xa, frac)).normalized()
+        tu = (pt(x, min(1.0, frac + 0.10)) - pt(x, max(0.0, frac - 0.10))).normalized()
+        n = tu.cross(tx)
+        if n.y * side < 0.0:
+            n = -n
+        return p, n.normalized(), tx
+
+    def surf_flank(x, side, z):
+        dx = 0.08
+        xa, xb = max(TRANSOM, x - dx), min(KEYS[0][0], x + dx)
+        wa, wb = section(xa)[0], section(xb)[0]
+        p = Vector((x, side * section(x)[0], z))
+        tx = Vector((xb - xa, side * (wb - wa), 0.0)).normalized()
+        n = Vector((0.0, 0.0, 1.0)).cross(tx)
+        if n.y * side < 0.0:
+            n = -n
+        return p, n.normalized(), tx
+
+    # 1. Machined titanium-alloy chamfer bevel rails (saddle deck chines, spinal jacket ridges, flanks, lower chines).
+    j_oct = HP.octa(*JACKET_SECTION)
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # Saddle deck-edge chine rails (broken at JOINTS and clear of T1/T2 turrets & H3 hatches).
+        ID.chamfer_rail(
+            K, 'H9E_fs_rail_deck_%s' % sn, TRANSOM + 0.36, 6.18, list(JOINTS),
+            [(2.43, 0.96), (5.30, 0.32)],
+            lambda x, s=side: surf_deck(x, s * (section(x)[0] - 0.32 - 0.075)),
+            step=0.22, w=0.115, h=0.042, sink=0.026, inlay=True, saddles=True,
+            saddle_pitch=1.08, band_clear=0.20, min_run=0.36,
+            cap_max=0.088, saddle_len=0.068, stud_r=0.0115, saddle_min_len=0.40,
+        )
+        # Spinal jacket dorsal ridge chamfer rails cleanly segmented at all 4 capacitor hoops & break joint B-1.
+        jy, jz_off = j_oct[1] if side > 0 else j_oct[2]
+        jnrm = Vector((0.0, jy, jz_off)).normalized()
+        ID.chamfer_rail(
+            K, 'H9E_fs_rail_spine_%s' % sn, -2.80, 6.16, list(HOOPS), [(j, 0.16) for j in JOINTS],
+            lambda x, y_=jy, z_=JACKET_Z + jz_off, n_=jnrm: (Vector((x, y_, z_)), n_),
+            step=0.22, w=0.104, h=0.038, sink=0.024, inlay=True, saddles=True,
+            saddle_pitch=0.96, band_clear=0.36, min_run=0.34,
+            cap_max=0.078, saddle_len=0.060, stud_r=0.011, saddle_min_len=0.38,
+        )
+        # Upper flank bevel rails (clear of T1/T2 overhang, Q thrusters, and Dp/Ds drone bay doors).
+        ID.chamfer_rail(
+            K, 'H9E_fs_rail_flank_%s' % sn, TRANSOM + 0.36, 6.18, list(JOINTS),
+            [(2.43, 0.90), (5.93, 0.38), (-5.37, 0.68)],
+            lambda x, s=side: surf_bevel(x, s, upper=True, frac=0.58)[:2],
+            step=0.22, w=0.095, h=0.036, sink=0.024, inlay=True, saddles=True,
+            saddle_pitch=1.10, band_clear=0.20, min_run=0.34,
+            cap_max=0.075, saddle_len=0.058, stud_r=0.010, saddle_min_len=0.38,
+        )
+        # Lower flank chine rails.
+        ID.chamfer_rail(
+            K, 'H9E_fs_rail_chine_%s' % sn, TRANSOM + 0.36, 6.08, list(JOINTS), [],
+            lambda x, s=side: surf_bevel(x, s, upper=False, frac=0.50)[:2],
+            step=0.24, w=0.092, h=0.034, sink=0.024, inlay=False, saddles=True,
+            saddle_pitch=1.22, band_clear=0.20, min_run=0.36,
+            cap_max=0.072, saddle_len=0.056, stud_r=0.010, saddle_min_len=0.40,
+        )
+
+    # 2. Sculpted recessed 3D louver banks on waist deck, broad stern deck, and upper flank bevels.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        p_w, n_w = surf_deck(-1.26, side * 1.18)
+        ID.recessed_louver_bank(
+            K, 'H9E_fs_louver_waist_%s' % sn, p_w, (1.0, 0.0, 0.0), n_w,
+            0.94, 0.28, slats=7, depth=0.048, sink=0.026, slat_deg=32.0, spine=True, scale=0.76,
+        )
+        p_s, n_s = surf_deck(-5.36, side * 1.26)
+        ID.recessed_louver_bank(
+            K, 'H9E_fs_louver_stern_%s' % sn, p_s, (1.0, 0.0, 0.0), n_s,
+            1.16, 0.38, slats=8, depth=0.052, sink=0.028, slat_deg=32.0, spine=True, scale=0.80,
+        )
+        p_bf, n_bf, t_bf = surf_bevel(4.25, side, upper=True, frac=0.48)
+        ID.recessed_louver_bank(
+            K, 'H9E_fs_louver_bfwd_%s' % sn, p_bf, t_bf, n_bf,
+            0.84, 0.20, slats=6, depth=0.040, sink=0.024, slat_deg=32.0, spine=False, scale=0.70,
+        )
+        p_bm, n_bm, t_bm = surf_bevel(-1.26, side, upper=True, frac=0.48)
+        ID.recessed_louver_bank(
+            K, 'H9E_fs_louver_bmid_%s' % sn, p_bm, t_bm, n_bm,
+            0.94, 0.20, slats=7, depth=0.040, sink=0.024, slat_deg=32.0, spine=False, scale=0.70,
+        )
+
+    # 3a. Twin stepped titanium collar straps, anodized seam lips, and bolted clamps over both hull JOINTS.
+    for i, jx in enumerate(JOINTS):
+        lp = [(y, z) for _, y, z in ring(jx)]
+        ID.stepped_collar_band(
+            K, 'H9E_fs_collar_%d' % i, jx, lp, clamp_indices=(1, 9, 4, 6),
+            # Leave the first joint's projected port breach at x=0.623 clear.
+            crown_out=0.096, base_in=0.048, strap=(0.042, 0.062 if i == 0 else 0.122), lip=(0.030, 0.048),
+            bevel_x=0.012, clamp_x=0.138, clamp_w=0.092, clamp_out=0.020, clamp_in=0.010,
+            stud_r=0.015, stud_h=0.013,
+        )
+
+    # 3b. Machined bow-collar, transom, and capacitor-hoop shoulder collars (strictly inside hull x extents).
+    bow_lp = [(y, z) for _, y, z in octagon(HP, 6.80, 1.17, 0.98, 0.46, BORE_Z)]
+    ID.shoulder_collar(
+        K, 'H9E_fs_shoulder_bow', 6.86, 7.04, bow_lp, bow_lp,
+        base_out=0.034, crown_out=0.056, sink=-0.024,
+    )
+    ID.shoulder_collar(
+        K, 'H9E_fs_shoulder_stern', TRANSOM + 0.04, TRANSOM + 0.16,
+        [(y, z) for _, y, z in ring(TRANSOM + 0.04)], [(y, z) for _, y, z in ring(TRANSOM + 0.16)],
+        base_out=0.038, crown_out=0.062, sink=-0.024,
+    )
+    # Brushed-titanium stepped bevel crowns framing the exposed upper arches of all 4 capacitor hoops.
+    hoop_rim = (1.12, 1.00, 0.40)
+    for i, hx in enumerate(HOOPS):
+        hlp = [(y, z) for _, y, z in octagon(HP, hx, *hoop_rim, JACKET_Z, SADDLE_SEAT)]
+        for sgn, tag in ((1.0, 'f'), (-1.0, 'a')):
+            xa, xb = sorted((hx + sgn * 0.10, hx + sgn * 0.21))
+            ID.shoulder_collar(
+                K, 'H9E_fs_hoop_%d_%s' % (i, tag), xa, xb, hlp, hlp,
+                skip_fn=lambda y, z: z < 0.62,
+                base_out=0.022, crown_out=0.042, sink=-0.020,
+            )
+
+    # 3c. Stern command deck armor frame, aft registry plate, flank registry plates, and spinal foredeck crest.
+    p_cmd, n_cmd = surf_deck(-5.36, 0.0)
+    ID.armor_plate_frame(
+        K, 'H9E_fs_cmdframe', p_cmd, (1.0, 0.0, 0.0), n_cmd,
+        length=1.34, width=0.56, border=0.056, height=0.036, sink=0.022, registry_bars=False, scale=0.76,
+    )
+    p_aftp, n_aftp = surf_deck(-4.40, 0.0)
+    ID.armor_plate_frame(
+        K, 'H9E_fs_aftframe', p_aftp, (1.0, 0.0, 0.0), n_aftp,
+        length=0.58, width=0.92, border=0.050, height=0.034, sink=0.020, registry_bars=True, scale=0.72,
+    )
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        p_reg, n_reg, t_reg = surf_flank(-1.26, side, -0.36)
+        ID.armor_plate_frame(
+            K, 'H9E_fs_regplate_%s' % sn, p_reg, t_reg, n_reg,
+            length=1.08, width=0.25, border=0.040, height=0.028, sink=0.022, registry_bars=True, scale=0.74,
+        )
+    # Iconic rectilinear Meridian tri-bar crest riding atop the forward spinal jacket deck ahead of HOOPS[0].
+    spine_top = JACKET_Z + JACKET_SECTION[1]
+    ID.meridian_insignia_crest(
+        K, 'H9E_fs_crest', 5.48, 0.0, lambda x, y: spine_top,
+        half_x=0.38, half_y=0.46, scale=0.74,
+    )
+
+    # 4. Architectural viewport surrounds on W1/W2 + recessed cool-blue flank optical slit galleries.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for i, (wx, slope) in enumerate(((1.27, -0.28), (-3.79, 0.14)), 1):
+            nrm = Vector((slope, side, 0.0)).normalized()
+            ID.dress_window_cluster(
+                K, 'H9E_fs_trim_win_W%d%s' % (i, sn),
+                (wx, side * section(wx)[0], -0.19), nrm, (0.0, 0.0, 1.0),
+                0.33, 0.065, frame_proud=0.036, sink=0.028, lintel_ext=0.072, mullions=False, scale=0.80,
+                frame_u=0.052, frame_v=0.062, ru=0.034, rv=0.038,
+            )
+        for tag, gx, gz, glen, gpanes in (
+            ('fwd',  3.45, -0.26, 0.84, 4),
+            ('mid', -2.30, -0.26, 0.82, 4),
+            ('aft', -4.12,  0.25, 0.52, 3),
+        ):
+            p_g, n_g, t_g = surf_flank(gx, side, gz)
+            ID.recessed_slit_gallery(
+                K, 'H9E_fs_gallery_%s_%s' % (tag, sn), p_g, t_g, n_g,
+                glen, 0.070, panes=gpanes, depth=0.032, sink=0.022, lintel_ext=0.060, scale=0.76,
+            )
+
+    # 5. Restrained cool blue-white naval approach markers (flanking Dp/Ds drone bay doors + bow/stern corners).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for k, mx in enumerate((-4.60, -6.12)):
+            p_m, n_m, t_m = surf_flank(mx, side, 0.25)
+            ID.naval_approach_marker(
+                K, 'H9E_fs_marker_bay%d_%s' % (k, sn), p_m, t_m, n_m,
+                length=0.14, width=0.048, height=0.026, sink=0.018,
+            )
+        for tag, mx, yin in (('bow', 5.74, 0.16), ('stern', -6.32, 0.22)):
+            p_m, n_m = surf_deck(mx, side * (section(mx)[0] - 0.32 - yin))
+            ID.naval_approach_marker(
+                K, 'H9E_fs_marker_%s_%s' % (tag, sn), p_m, (1.0, 0.0, 0.0), n_m,
+                length=0.18, width=0.048, height=0.026, sink=0.018,
+            )
 
 
 def interior(K):
@@ -376,6 +587,7 @@ def build(K):
     collar(K, HP)
     fittings(K, HP)
     finish_shell(K, HP)
+    meridian_trim(K, HP)
     interior(K)
     for name in HP.METALLIC:
         kit.mat(name).node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.35

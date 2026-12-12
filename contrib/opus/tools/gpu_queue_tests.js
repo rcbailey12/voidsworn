@@ -91,7 +91,7 @@ async function windowsRecovery(root) {
   fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'tmo.bat'), '@exit /b 129\r\n');
   fs.writeFileSync(wrap, `@echo off\r\ncall "${wrapper}" run 60 fake.exe\r\ncall "${wrapper}" fail "caller noticed the step stopped"\r\ncall "${wrapper}" end\r\nexit /b %ERRORLEVEL%\r\n`);
-  const wrapped = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', path.basename(wrap)], {
+  const wrapped = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', '.\\' + path.basename(wrap)], {
     cwd: root, windowsHide: true, timeout: 15000, encoding: 'utf8', env: { ...env, JW_OUT: out, JW_TOOLS: out,
       JW_ST: path.join(out, 'status.txt'), JW_STEP: 'fixture solo', JW_FAILED: '', JW_STOP: '', JW_REQUEUED: '',
       TMO_EXPECT: '', JW_EXPECT: '', TMO_GODOT_PROOF: '', JW_GODOT: '', PC_GPU_ISSUE: 'fixture' } });
@@ -1059,16 +1059,17 @@ async function main() {
   const q = path.join(root, 'queue');
   const claimHeld = new Set();
   const go = line => fs.writeFileSync(path.join(root, 'gpu_go.txt'), line);
-  const good = { ram: 14, vram: 16, disk: 73, diskFloor: 60 };
+  // This overlap fixture needs room for multiple setup leases above the configured floor.
+  const good = { ram: 14, vram: 16, disk: 150, diskFloor: 60 };
   let readings = good;
   const live = new Set([process.pid]);
   const identify = ids => new Map(ids.filter(pid => live.has(pid)).map(pid => [pid, { pid, startTime: String(pid), exe: 'fixture' }]));
   let now = Date.now();
   const slots = new Slots(root, identify, { measure: () => readings, now: () => now });
   const jobs = new Map();
-  const add = (label, spec) => {
+  const add = (label, spec, checkout = 'set "OJ_SLOTS=1"') => {
     const name = label + '.bat';
-    fs.writeFileSync(path.join(q, name), `@echo off\r\nrem PC_GPU_QUEUE=${spec}\r\nexit /b 0\r\n`);
+    fs.writeFileSync(path.join(q, name), `@echo off\r\nrem PC_GPU_QUEUE=${spec}\r\n${checkout}\r\nexit /b 0\r\n`);
     const ready = new EventEmitter();
     const launch = (_batch, holder) => {
       const child = new EventEmitter();
@@ -1120,6 +1121,18 @@ async function main() {
     assert.throws(() => queueSpec('rem PC_GPU_QUEUE=auto', 'test'), /expected one/);
     assert.equal(modeFor('Godot.exe', '--script speed_test.gd'), 'solo');
     go('GPU cleared');
+    readings = { ...good, disk: 55, diskFloor: 42 };
+    for (const [label, checkout] of [['unset', 'rem OJ_SLOTS=1'], ['cold', 'set "OJ_SLOTS=0"'],
+      ['fresh', 'set "OJ_SLOTS=1"\r\nset "LB_FRESH=1"']]) {
+      const cold = add(label, 'staged', checkout);
+      assert.equal(await Promise.race([once(cold.ready, 'ready'), cold.try()]), 3, label + ' checkout needs the cold allowance');
+      assert(cold.queued());
+      fs.renameSync(path.join(q, cold.name), path.join(q, 'done', cold.name));
+    }
+    const warm = await add('warm', 'staged').start();
+    assert.equal(slots.read('queue/logs/setup_disk.json')[0].volumes[0].remainingBytes, 12 * 2 ** 30);
+    await warm.finish();
+    readings = good;
     const held = add('held-before-claim', 'shared');
     claimHeld.add('held-before-claim.bat');
     assert.equal(await held.try(), 3);

@@ -14,6 +14,9 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Map3D := preload("res://ui/campaign/map3d.gd")
+const System := preload("res://ui/campaign/map3d_system.gd")
+const Props := preload("res://ui/campaign/map3d_props.gd")
+const ShaderKeep := preload("res://render/shader_keep.gd")
 const MapSH := preload("res://ui/campaign/map3d_shaders.gd")
 const HT := preload("res://render/hull_table.gd")
 const ShipView := preload("res://render/ship_view.gd")
@@ -280,10 +283,7 @@ func _check_jump_gates() -> void:
 
 		# Also verify Low quality rebuild on Sector 1 keeps clean JumpGate ArrayMesh.
 		if sector == 1:
-			ui.map_quality = "low"
-			chart.set_quality("low")
-			chart.sync()
-			await _wait_map(chart)
+			await _check_hulls(chart)
 			var low_gate: Node3D = chart.root3.get_node_or_null("JumpGate")
 			var low_prims := 0
 			if low_gate != null:
@@ -577,6 +577,193 @@ func _check_frontier_breakup() -> void:
 		await process_frame
 
 
+# Refs #3648. CPU-only checks for sector reuse, truss batching and live comfort settings.
+class MapHost extends RefCounted:
+	var C := {"RUN": {"sector": 1, "pos": "a"}}
+	func px(value): return value
+
+
+class SurfaceWorld extends Node3D:
+	var calls := 0
+	func surface_material(_direction: Vector3) -> ShaderMaterial:
+		calls += 1
+		return ShaderMaterial.new()
+
+
+class CountingSystem extends System:
+	var curves := 0
+	func lane_curve(a: Vector3, b: Vector3) -> Curve3D:
+		curves += 1
+		return super.lane_curve(a, b)
+
+
+func _check_map_performance() -> void:
+	var chart := Map3D.new()
+	chart.ui = MapHost.new()
+	chart.backdrop = true
+	root.add_child(chart)
+	chart.set_process(false)
+	chart.root3 = Node3D.new()
+	chart.vp.add_child(chart.root3)
+	var system := CountingSystem.new()
+	system.rng = RandomNumberGenerator.new()
+	system.set_sector(1)
+	chart.sys = system
+	_check_shaders(chart, system)
+	_check_routes(chart, system)
+	for quality in [1.0, 0.0]:
+		system.q = quality
+		_check_gantry(chart, system)
+	_check_camera(chart)
+	chart.free()
+
+
+func _check_shaders(chart: Map3D, system: System) -> void:
+	var a := system.mat("GLOW", {"gain": 1.0})
+	var b := System.new().mat("GLOW", {"gain": 0.25})
+	_check(a.shader == b.shader and a.shader == ShaderKeep.get_kept(System.SH.GLOW)
+		and a != b and a.get_shader_parameter("gain") == 1.0, "shared code with private uniforms")
+	for split in [false, true]:
+		_check(chart._dead_hull_shader(split) == ShaderKeep.get_kept(System.SH.dead_hull(split)), "wreck shader reuse")
+	var world := SurfaceWorld.new()
+	chart.root3.add_child(world)
+	var reference := RandomNumberGenerator.new()
+	reference.seed = 3648
+	var seed_value := reference.randf() * 40.0
+	var rotation := Vector3(deg_to_rad(reference.randf_range(-20, 20)), 0, deg_to_rad(reference.randf_range(-25, 25)))
+	var cloud_seed := reference.randf() * 30.0
+	for mode in 3:
+		system.rng.seed = 3648
+		system.sector_world = null if mode == 0 else world
+		var surface := system.mat("BRIEFING_WORLD") if mode == 2 else null
+		var body := system.planet(world, System.PLANETS[1], 3.0, Vector3.ZERO, true, surface)
+		var mat: ShaderMaterial = body.get_node("spin").material_override
+		if mode == 0:
+			_check(is_equal_approx(mat.get_shader_parameter("seed"), seed_value), "first draw seeds the fallback surface")
+			_check(mat.shader == ShaderKeep.get_kept(System.SH.PLANET), "fallback planet")
+		elif mode == 1:
+			_check(mat.shader == ShaderKeep.get_kept(mat.shader.code) and mat.shader.code.contains("map_floor")
+				and mat.get_shader_parameter("map_floor") == system.approach["planet_floor"], "final floor shader")
+		else:
+			_check(mat == surface and world.calls == 1, "briefing skips the unused sector surface")
+		var spin := body.get_node("spin") as MeshInstance3D
+		_check(spin.rotation.is_equal_approx(rotation)
+			and is_equal_approx(spin.get_node("clouds").material_override.get_shader_parameter("seed"), cloud_seed)
+			and system.rng.state == reference.state, "planet rotation and clouds consume draws 2 to 4 in mode %d" % mode)
+
+
+func _check_routes(chart: Map3D, system: CountingSystem) -> void:
+	var start := Vector3(0, 0, 10)
+	var end := Vector3(20, 0, 12)
+	var points := chart._route_samples("b", start, end)
+	chart.cam.position += Vector3.RIGHT
+	_check(chart._route_samples("b", start, end) == points and points.size() == 25 and system.curves == 1,
+		"camera changes reuse world samples")
+	_check(chart._route_samples("b", start + Vector3.RIGHT, end) != points and system.curves == 2
+		and chart._lane_samples.size() == 1, "moving endpoint replaces the cached route")
+	var font := ThemeDB.fallback_font
+	for px in [17, 21, 17]:
+		_check(chart._text_width(font, px, "Stop") == font.get_string_size("Stop", HORIZONTAL_ALIGNMENT_LEFT, -1, px).x,
+			"caption width follows font size")
+	_check(chart._text_widths.size() == 2, "one cached width per size")
+
+
+func _check_hulls(chart: Map3D) -> void:
+	var code := chart._code_for("hegemony", "Cruiser")
+	var saved := ShipView.manifest()
+	var path := "user://missing_3648_%d.res" % Time.get_ticks_usec()
+	ShipView._manifest = {"hulls": {code: {"res": path}}}
+	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "reject missing candidate")
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+	mesh.take_over_path(path)
+	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "negative result cached within sector")
+	var fixture: Dictionary = ShipView._manifest
+	ShipView._manifest = saved
+	chart._lane_samples["stale"] = {}
+	chart._text_widths["stale"] = 1.0
+	chart.ui.map_quality = "low"
+	chart.set_quality("low")
+	chart.sync()
+	var loaded := await _wait_map(chart)
+	_check(loaded and not chart._lane_samples.has("stale") and not chart._text_widths.has("stale"),
+		"production quality rebuild drops route and caption caches")
+	ShipView._manifest = fixture
+	_check(chart._wreck_asset("hegemony", "Cruiser") == mesh, "next generation resolves the mesh")
+	var primitive := BoxMesh.new()
+	primitive.take_over_path(path + ".res")
+	ShipView._manifest.hulls[code].res = primitive.resource_path
+	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "new path revalidated and primitive rejected")
+	ShipView._manifest = saved
+
+
+func _check_gantry(chart: Map3D, system: System) -> void:
+	var props := Props.new(system)
+	chart.props = props
+	var high := system.q > 0.5
+	var gantry := props.gantry(chart.root3, 6.4, 3.0, 4.0, Color.GRAY, Color.WHITE)
+	var batches := gantry.find_children("*", "MultiMeshInstance3D", true, false)
+	_check(batches.size() == 1 and batches[0].multimesh.instance_count == (512 if high else 216),
+		"one truss batch with every rail and diagonal at quality " + str(system.q))
+	_check(batches[0].cast_shadow == (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if high else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		and gantry.find_children("*", "SpotLight3D", true, false).size() == 4, "shadow mode and four independent lamps")
+	_check_truss_geometry(batches[0], high)
+	props.sparks(gantry, Vector3.ZERO, 0.5, 6 if high else 3)
+	for b in props.blinkers: b[0].material_override.set_meta("dimk", 0.4)
+	chart._t = 1.3
+	chart.set_accessibility(false, true)
+	var dim := func(b): return is_equal_approx(b[0].material_override.get_shader_parameter("gain"), 0.1)
+	_check(props.blinkers.all(dim), "immediate steady dim gain on running lights and welding sparks")
+	chart._live_frame(0.31)
+	_check(props.blinkers.all(dim), "steady through next cycle")
+	var spark: Array = props.blinkers.back()
+	chart._t = float(spark[2]) * 50.01 - float(spark[1])
+	chart.set_accessibility(false, false)
+	_check(float(spark[0].material_override.get_shader_parameter("gain")) > 0.5, "normal pulse resumes")
+
+
+func _check_truss_geometry(batch: MultiMeshInstance3D, high: bool) -> void:
+	var mm := batch.multimesh
+	var stored: Array = batch.get_meta("truss_xforms", [])
+	var bounds := AABB()
+	var bars: Array[Transform3D] = []
+	for i in mm.instance_count:
+		var xf := mm.get_instance_transform(i)
+		if xf == Transform3D.IDENTITY and i < stored.size(): xf = stored[i]
+		bars.append(xf)
+		var box := xf * mm.mesh.get_aabb()
+		bounds = box if i == 0 else bounds.merge(box)
+	# First upright at (-3.2, 0, -2), square section 0.28. Low uses one brace per face.
+	var start := Vector3(-3.34, 0, -2.14)
+	var end := Vector3(-3.06, 1 if high else 3, -2.14)
+	_check((bars[0] * (Vector3.BACK * 0.5)).is_equal_approx(start)
+		and (bars[0] * (Vector3.FORWARD * 0.5)).is_equal_approx(start + Vector3.UP * 3)
+		and (bars[4] * (Vector3.BACK * 0.5)).is_equal_approx(start)
+		and (bars[4] * (Vector3.FORWARD * 0.5)).is_equal_approx(end)
+		and is_equal_approx(bars[0].basis.x.length(), 0.0448)
+		and is_equal_approx(bars[4].basis.x.length(), 0.02688), "rail and brace endpoints and thickness match the slipway")
+	var extent := Vector3(3.2, 0, 2) + Vector3.ONE * 0.1624
+	_check(bounds.position.is_equal_approx(-extent) and bounds.end.is_equal_approx(extent + Vector3.UP * 3),
+		"batched truss bounds match the unbatched slipway")
+
+
+func _check_camera(chart: Map3D) -> void:
+	chart._arrive(true)
+	_check(chart._arrival_tween != null and chart._cam_zoom < 1.0, "normal arrival starts")
+	chart.set_accessibility(true, false)
+	_check(chart._arrival_tween == null and chart._cam_zoom == 1.0 and chart._cam_focus == Vector3.ZERO,
+		"mid-arrival toggle settles immediately")
+	chart._arrive(true)
+	chart._live_frame(0.1)
+	var settled := chart.cam.transform
+	chart._live_frame(3.0)
+	_check(chart._arrival_tween == null and chart.cam.transform.is_equal_approx(settled), "no arrival tween or idle drift")
+	chart.zoom_by(0.8)
+	chart.pan_by(Vector3.RIGHT)
+	chart._live_frame(0.2)
+	_check(chart._uz < 1.0 and chart._pan.x > 0.0 and chart.cam.transform != settled, "manual zoom and pan still work")
+
+
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	var orig_manifest_path: String = ShipView.manifest_path
@@ -591,6 +778,7 @@ func _run() -> void:
 	await process_frame
 
 	_use_manifest(str(fx["manifest"]))
+	_check_map_performance()
 	await _check_jump_gates()
 	await _check_boneyard_warm_rim(fx)
 	await _check_frontier_breakup()

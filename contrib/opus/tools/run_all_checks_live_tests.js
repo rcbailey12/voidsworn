@@ -6,7 +6,8 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
+const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { ROOT } = require('./run_all_checks');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'checks962 proof '));
 const runner = path.join(root, 'contrib/opus/tools/run_all_checks.js');
@@ -53,13 +54,13 @@ for (const c of require(runner).buildChecks()) {
   ].join('\n')) + ');\n');
 }
 let runs = 0;
-function run(args, verifyLive = false, ci = false) {
+function run(args, verifyLive = false, ci = false, env = {}) {
   const logFile = path.join(root, 'run-' + (++runs) + '.txt');
   const fd = fs.openSync(logFile, 'w');
   let result;
   try {
     result = spawnSync(process.execPath, [runner, ...args], {
-      cwd: root, env: { ...process.env, CI: ci ? 'true' : '', CHECKS962_LOG: logFile, CHECKS962_VERIFY_LIVE: verifyLive ? '1' : '0' },
+      cwd: root, env: { ...process.env, CI: ci ? 'true' : '', CHECKS962_LOG: logFile, CHECKS962_VERIFY_LIVE: verifyLive ? '1' : '0', ...env },
       stdio: ['ignore', fd, fd], windowsHide: true, timeout: launchTimeout,
     });
   } finally { fs.closeSync(fd); }
@@ -102,6 +103,7 @@ assert(require(runner).buildChecks().some(c => c.file === '.claude/hooks/guard.t
 // Exercise the successful CLI exit with a real KNOWN row. On Windows feed that exit through the Codex check
 // step too, with a stand-in watchdog and parity command so this fixture never starts the real suite or Godot.
 write(failFile, "console.log('PASS: fixture repaired');\n");
+write(path.join(path.dirname(runner), 'workflow_config_tests.js'), "console.log('PASS: existing row');\n");
 if (process.platform === 'win32') {
   const bat = path.join(root, 'tools/pc/codex_issue.bat');
   write(bat, codex);
@@ -133,6 +135,103 @@ assert(accepted.every(row => ['PASS', 'KNOWN'].includes(row.result)));
 assert(accepted.some(row => row.result === 'PASS'));
 assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('DEMO-1')));
 
+// Pin the tiny unsharded checkout. Only the PR registers the new explicit row.
+const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+  '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+const timings = path.join(root, 'tools/ci/standing_seconds.json');
+const seconds = { [nextName]: 12, workflow_config_tests: 1 };
+write(timings, JSON.stringify(seconds));
+git('init', '-q');
+git('add', 'contrib/opus/tools', 'tools/ci');
+git('commit', '-qm', 'baseline');
+const pin = git('rev-parse', 'HEAD');
+git('clone', '-q', '.', 'trusted-main');
+write(runner, "if (require.main !== module) throw Error('candidate runner imported');\n" +
+  fs.readFileSync(runner, 'utf8').replace('  return checks;', "  add('tools/ci/new_explicit.js');\n  return checks;"));
+write(path.join(root, 'tools/ci/new_explicit.js'), "console.log('PASS: new explicit row');\n");
+seconds.new_explicit = 1;
+write(timings, JSON.stringify(seconds));
+git('add', 'contrib/opus/tools', 'tools/ci');
+git('commit', '-qm', 'declare new explicit row');
+
+// Exercise both hosted CLI invocations and pass their outputs through the
+// workflow's actual inventory and verifier, including the pinned waiver.
+const suites = [];
+const reports = {};
+for (const shard of ['1', '2']) {
+  const output = path.join(root, 'suite' + shard);
+  const args = ['--jobs', '4', '--standing-shard', shard, '--skip-rows', failName, '--json'];
+  const result = run(args, false, true, { GITHUB_ACTIONS: 'true', SKIP_ROWS: failName, GITHUB_OUTPUT: output });
+  assert.equal(result.status, 0, result.output);
+  const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
+  assert(rows.length);
+  const proof = rows.map(r => [r.check, r.result === 'SKIP']);
+  reports['suite' + shard] = proof;
+  for (const row of rows.filter(r => r.check === 'new_explicit')) assert.equal(row.result, 'PASS');
+  assert.equal(fs.readFileSync(output, 'utf8').trim(), 'suite' + shard + '=' + JSON.stringify(proof));
+  for (const row of rows) assert(result.output.includes(row.result + ': ' + row.check + ' ('));
+  suites.push(...proof);
+}
+assert.deepEqual(suites.sort(), [...accepted.map(r => [r.check, r.check === failName]), ['new_explicit', false]].sort());
+const workflow = prepareTexts().get('checks.yml');
+const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
+function step(name, env) {
+  const result = spawnSync(bash, ['-e', '-c', runBlock(workflow, name, 10)], {
+    cwd: root, encoding: 'utf8', timeout: 15000, env: { ...process.env, ...env },
+  });
+  assert.ifError(result.error);
+  return result;
+}
+function coverage(omit, pass) {
+  const output = path.join(root, 'inventory');
+  write(output, '');
+  const inventory = step('Record the trusted standing inventory', {
+    PINNED_MAIN: pin, GITHUB_OUTPUT: output.replace(/\\/g, '/'), SKIP_ROWS: failName,
+  });
+  assert.equal(inventory.status, 0, inventory.stdout + inventory.stderr);
+  const prepare = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split(/\r?\n/).map(line => line.split('=')));
+  const outputs = Object.fromEntries(Object.entries(reports).map(([key, rows]) =>
+    [key, JSON.stringify(rows.filter(([id]) => id !== omit))]));
+  const verified = step('Verify prepared trees and exact standing coverage', { RESULTS: JSON.stringify({
+    changes: { outputs: { merged_tree: git('rev-parse', 'HEAD^{tree}') } },
+    prepare: { outputs: prepare }, 'standing-checks': { outputs },
+  }) });
+  assert.equal(verified.status, pass ? 0 : 1, verified.stdout + verified.stderr);
+  if (!pass) assert.match(verified.stderr, /Standing rows or waivers differ from the plan/);
+}
+coverage(null, true);
+const candidate = fs.readFileSync(runner, 'utf8');
+for (const [id, time] of [['__proto__', 1], ['constructor', 1], ['new_explicit', 0]]) {
+  write(runner, candidate.replace('new_explicit.js', id + '.js'));
+  write(timings, JSON.stringify({ [nextName]: 12, workflow_config_tests: 1, [id]: time }));
+  git('commit', '-qam', 'invalid timing for matching row ' + id);
+  const error = 'Invalid standing declaration: ' + JSON.stringify(id);
+  const cli = run(['--dry-run', '--jobs', '4', '--standing-shard', '1']);
+  assert.equal(cli.status, 1, cli.output);
+  assert(cli.output.includes(error), cli.output);
+  const inventory = step('Record the trusted standing inventory', {
+    PINNED_MAIN: pin, GITHUB_OUTPUT: 'invalid-inventory', SKIP_ROWS: failName,
+  });
+  assert.equal(inventory.status, 1, inventory.stderr);
+  assert(inventory.stderr.includes(error), inventory.stderr);
+}
+write(runner, candidate);
+console.log('PASS: CLI and trusted inventory reject reserved names and zero seconds');
+delete seconds.new_explicit;
+write(timings, JSON.stringify(seconds));
+git('commit', '-qam', 'drop declaration only');
+coverage(null, false);
+seconds.new_explicit = 1;
+delete seconds.workflow_config_tests;
+write(timings, JSON.stringify(seconds));
+git('rm', '-q', 'contrib/opus/tools/workflow_config_tests.js');
+git('commit', '-qam', 'drop existing test and timing together');
+coverage('workflow_config_tests', false);
+console.log('PASS: explicit addition runs once, undeclared addition and deleted baseline test fail coverage');
+for (const options of [['3'], ['1', '--fast'], ['2', '--only', nextName], ['1', '--standing-shard', '2']]) {
+  assert.equal(run(['--dry-run', '--jobs', '4', '--standing-shard', ...options]).status, 1);
+}
+
 const optional = require(runner).buildChecks().find(c => c.kind === 'optional');
 write(path.join(root, optional.file), "console.error('Cannot find module: planted dependency'); process.exitCode = 1;\n");
 const localMissing = run(['--only', optional.name]);
@@ -149,6 +248,78 @@ assert.match(localSkip.output, new RegExp('SKIP: ' + failName));
 const ciSkip = run(['--only', failName], false, true);
 assert.equal(ciSkip.status, 1, ciSkip.output);
 assert.match(ciSkip.output, /FAIL: check could not run in CI: SKIP fixture: no pwsh/);
+
+// #3515: only the hosted TraceSource startup crash warrants one whole fresh fixture.
+const crash = [
+  'Unhandled exception. System.IO.FileLoadException: The given assembly name was invalid.',
+  "File name: 'System.Diagnostics.TraceSource, Version=10.0.0.0, Culture=neutral, PublicKeyToke??'",
+  '   at System.Reflection.AssemblyNameParser.Parse(ReadOnlySpan`1 name)',
+].join('\n');
+function interruptedFixture(message, second, ci = true) {
+  // Exercise the real parser's error reporting with a controlled pwsh result.
+  const first = typeof message === 'string' ? `console.error(${JSON.stringify(message)}); process.exitCode = 1;` : `
+    require('child_process').spawnSync = (_, args) => args.includes('-Command')
+      ? { status: 0, stdout: '7.6.10' }
+      : { status: null, signal: 'SIGABRT', ...${JSON.stringify(message)} };
+    require(${JSON.stringify(path.join(__dirname, 'ps1_parse_tests.js'))});
+  `;
+  write(failFile, `
+    const fs = require('fs'), marker = process.env.CHECKS962_LOG + '.attempt';
+    if (fs.existsSync(marker)) { ${second} }
+    else {
+      fs.writeFileSync(marker, 'first');
+      ${first}
+    }
+  `);
+  const result = run(['--only', failName + ',' + nextName, '--json'], false, ci);
+  const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
+  assert.deepEqual(rows.map(r => r.check), [failName, nextName]);
+  const attempts = result.output.split('Running ' + failName + ' ').length - 1;
+  return { ...result, row: rows[0], attempts };
+}
+const success = "console.log('PASS: fresh fixture completed');";
+const recovered = interruptedFixture(crash, success);
+assert.equal(recovered.status, 0, recovered.output);
+assert.equal(recovered.row.result, 'PASS');
+assert.strictEqual(recovered.attempts, 2);
+assert.equal(recovered.row.previousAttempt.output.trim(), crash);
+assert(recovered.output.lastIndexOf('Running ' + failName) > recovered.output.indexOf('PASS: ' + nextName));
+const persistent = interruptedFixture(crash, `console.error(${JSON.stringify(crash)}); process.exitCode = 1;`);
+assert.equal(persistent.status, 1, persistent.output);
+assert.strictEqual(persistent.attempts, 2);
+for (const second of ["console.log('SKIP fixture: no pwsh');", "throw Error('real assertion failure');"]) {
+  const failed = interruptedFixture(crash, second);
+  assert.equal(failed.status, 1, failed.output);
+  assert.equal(failed.row.result, 'FAIL');
+}
+const abort = {
+  stderr: crash + '\n   at System.Reflection.AssemblyName.ParseAsAssemblySpec(Char* pAssemblyName, Void* pAssemblySpec)',
+  stdout: 'An error has occurred that was not properly handled. Additional information is shown below. The PowerShell process will exit.',
+};
+const parsed = interruptedFixture(abort, success);
+assert.equal(parsed.status, 0, parsed.output);
+assert.strictEqual(parsed.attempts, 2);
+assert.equal(parsed.row.previousAttempt.output.trim(), 'pwsh exited (SIGABRT):\n' + abort.stderr + '\n' + abort.stdout);
+for (const message of [
+  'pwsh missing', 'AssertionError: cleanup failed', 'FAIL: another check failed\n' + crash,
+  crash.replace('TraceSource', 'Other'), crash.split('\n').reverse().join('\n'),
+  crash + '\nParserError: Missing closing } in statement block.',
+  crash + '\nSystem.IO.FileNotFoundException: Could not find file script.ps1',
+  'Error: ENOENT: no such file or directory\n' + crash,
+  crash + '\nAssertionError [ERR_ASSERTION]: cleanup failed',
+  crash + '\nTypeError: bad input', crash + '\nSyntaxError: unexpected token',
+  crash + '\n    at Object.<anonymous> (test.js:1:1)',
+  { ...abort, stdout: 'PARSE|broken.ps1|1|2|Unexpected token' },
+  { ...abort, stderr: abort.stderr.padEnd(450) + '\nError: independent failure' },
+  { ...abort, stderr: abort.stderr.replace('ParseAsAssemblySpec', 'Other') },
+  null, // pure crash outside CI
+]) {
+  const result = interruptedFixture(message ?? crash, success, message !== null);
+  assert.equal(result.status, 1, result.output);
+  assert.equal(result.row.result, 'FAIL');
+  assert.strictEqual(result.attempts, 1);
+  assert(!result.row.previousAttempt);
+}
 const windowsOnly = 'tools/pc/g2_export_selftest.js';
 const windowsMessage = 'SKIP: playtest export fixture needs Windows cmd.exe';
 write(path.join(root, windowsOnly), 'console.log(' + JSON.stringify(windowsMessage) + ');\n');
@@ -172,6 +343,7 @@ const leaked = rowEnv({ PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C', PC_RUN_TEMP: 'x'
 assert.deepEqual(leaked, { PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C' });
 const rows = new Map(buildChecks().map(c => [c.name, c]));
 assert.equal(rows.get('opus_job_head_tests').timeout, process.platform === 'win32' ? 300 : 600);
+assert.equal(rows.get('waiter_loop_tests').timeout, process.platform === 'win32' ? 300 : 600);
 for (const name of ['runner_job_tests', 'lane_tools_refresh_selftest', 'prune_relay_branches_tests',
   'relay_push_tests', 'runner_selftest', 'pc_jobs_1194_tests']) assert(usesPcFixtures(rows.get(name)), name);
 const a = fs.mkdtempSync(path.join(root, 'a-')), b = fs.mkdtempSync(path.join(root, 'b-'));

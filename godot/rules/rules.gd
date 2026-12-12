@@ -110,11 +110,43 @@ func hook(kind: String, u = null) -> void:
 	if hook_cb != null: hook_cb.call(kind, u)
 
 # ======================= loading =======================
-func load_tables(path: String) -> String:
+const TABLES_PATH := "res://rules/data/tables.json"
+
+# Owned by one campaign host. Only the decoded, verified input belongs here,
+# never the bound table aliases, derived rosters, RNG or other battle state.
+class TableCache:
+	var _key: Array = []
+	var _tables := {}
+
+	func clear() -> void:
+		_key = []
+		_tables = {}
+
+func load_tables(path: String, cache: TableCache = null) -> String:
+	# A host cannot outlive its installed pack. Only the shipped path in an export
+	# can skip opening the file. Development files and custom paths can change.
+	var packed := cache != null and path == TABLES_PATH and OS.has_feature("template")
+	var key: Array = [path]
+	if packed and cache._key == key:
+		return _bind_cached_tables(cache)
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null: return "cannot read " + path
+	if file == null:
+		if cache != null: cache.clear()
+		return "cannot read " + path
+	var source := file.get_as_text()
+	if cache != null:
+		if not packed:
+			# Timestamps have second precision. Compare the actual input too so
+			# even a same-size rewrite in the same second cannot bypass verification.
+			key = [path, file.get_length(), FileAccess.get_modified_time(path), source]
+			if cache._key == key:
+				return _bind_cached_tables(cache)
+		cache.clear()
+	return _verify_tables(path, source, cache, key)
+
+func _verify_tables(path: String, source: String, cache: TableCache, key: Array) -> String:
 	var json := JSON.new()
-	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
+	if json.parse(source) != OK: return "invalid JSON in " + path
 	var j = json.data
 	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
 		return "invalid rules table envelope in " + path
@@ -128,6 +160,21 @@ func load_tables(path: String) -> String:
 	var tables: Dictionary = _dec(j["tables"])
 	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
 	if sum != j["sha256"]: return "table checksum differs: " + sum + " vs " + str(j["sha256"])
+	# Require an explicit success before publishing. A script error during
+	# binding would otherwise return the default String, which means success.
+	if not _bind_tables(tables.duplicate(true) if cache != null else tables):
+		return "cannot bind rules tables in " + path
+	if cache != null:
+		cache._tables = tables
+		cache._key = key
+	return ""
+
+func _bind_cached_tables(cache: TableCache) -> String:
+	if _bind_tables(cache._tables.duplicate(true)): return ""
+	cache.clear()
+	return "cannot bind cached rules tables"
+
+func _bind_tables(tables: Dictionary) -> bool:
 	TB = tables
 	WPN = TB.W; ARC_NAME = TB.ARC_NAME; FAC_WNAMES = TB.FAC_WNAMES; FAC_WTRAIT = TB.FAC_WTRAIT; HULLS = TB.HULLS; MOVE_RULES = TB.MOVE_RULES
 	FACTIONS = HullAvailability.live_factions(TB.FACTIONS, HULLS)
@@ -142,7 +189,7 @@ func load_tables(path: String) -> String:
 	BW = int(TB.BW); BH = int(TB.BH); CX = int(TB.CX); HEX_S = float(TB.HEX_S); HEX_W = float(TB.HEX_W); ENC_ROUNDS = int(TB.ENC_ROUNDS)
 	WELL_RIM = int(TB.WELL_RIM); WELL_PULL = int(TB.WELL_PULL); WELL_ASSIST = int(TB.WELL_ASSIST); WELL_DMG = int(TB.WELL_DMG)
 	META = TB.META.duplicate(true)
-	return ""
+	return true
 func _dec(v):
 	if v is Dictionary:
 		var o = {}
@@ -3762,15 +3809,31 @@ func _expected_hull(raw: float, absorbed: float, armor: float, rear: bool, brace
 	var hull := (raw - absorbed) * (1.0 - (armor * 0.5 if rear else armor))
 	hull *= brace_factor
 	return hull * guard_factor
+# Stillness Counted applies to one direct attack, before the called-section penalty.
+func _direct_aim(source: Dictionary, chance: float, live: bool) -> float:
+	var bonus := float(z0(source.get("treeAimNext")))
+	if bonus <= 0.0: return chance
+	if live: treeFx(source, "stillnessCounted", "the stillness counts")
+	source["treeAimNext"] = 0
+	return minf(95.0, chance + bonus)
+
+# Earlier picks spend shooter bonuses, but their targets have separate shield pools.
+func _preview_attack(source: Dictionary, w: Dictionary, chance: float) -> float:
+	if source["side"] == "player" and not jt(source.get("isSq")):
+		source["sureUsed"] = z0(source.get("sureUsed")) + 1
+	return chance if torpSalvo(w, source) else _direct_aim(source, chance, false)
+
 # HUD only. Carry the expected pool down shot by shot in firing order, using the
 # average damage roll and hit chance. This is an estimate, not a simulated attack.
 # Shield routing only follows a landed hit, as it does in combat, so every shot
 # branches into a hit and a miss and both branches carry their own pool.
-func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null) -> Dictionary:   # issue 2033: called is a priority section ("prow", "mid", "eng") or null
+func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, prior: Array = []) -> Dictionary:
 	var out := {}
 	if guns.is_empty(): return out
 	var callAim: float = calledAim() if (jt(called) and not jt(t.get("isSq"))) else 0.0
 	var source := u.duplicate()
+	for i in prior:
+		_preview_attack(source, source["weapons"][i], 0.0)
 	var target := t.duplicate()
 	var route = t.get("route")
 	if route is Array: target["route"] = route.duplicate()
@@ -3784,10 +3847,9 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null) -> 
 	var states := {Vector2(float(z0(target.get("shp"))), 0.0): 1.0}   # issue 1560: each state is (pool left, this facing routed yet), so a miss never reads as a routed hit
 	for i in guns:
 		var w: Dictionary = u["weapons"][i]
-		var hit := hitChance(source, w, t)
-		if source["side"] == "player" and not jt(source.get("isSq")):
-			source["sureUsed"] = z0(source.get("sureUsed")) + 1
-		var shot := {"hit": hit, "shield": 0.0, "hull": 0.0, "quad": quad, "rear": rear}
+		var sure_used = source.get("sureUsed")
+		var hit := _preview_attack(source, w, hitChance(source, w, t))
+		var shot := {"hit": hit, "sureUsed": sure_used, "shield": 0.0, "hull": 0.0, "quad": quad, "rear": rear}
 		out[i] = shot
 		var torp := torpSalvo(w, u)
 		var scale := 1.0
@@ -4261,8 +4323,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if u["side"] == "player" and not jt(u.get("isSq")) and B.get("treeRazorPrey") != null and B["treeRazorPrey"]["r"] == B["round"] and B["treeRazorPrey"]["id"] == t["id"] and hdist(u, t) == 1 and capM3("preyEveryMouth"): m3Fx(u, "preyEveryMouth", "the pack bites the prey for +15%")
 	if treePen > 0: hc = max(5.0, hc - treePen)
 	if starAim > 0: hc = min(95.0, hc + starAim); treeFx(u, "starlings", "the starlings form up")
-	if z0(u.get("treeAimNext")) > 0:
-		hc = min(95.0, hc + z0(u["treeAimNext"])); treeFx(u, "stillnessCounted", "the stillness counts"); u["treeAimNext"] = 0   # Seveth T3b
+	hc = _direct_aim(u, hc, true)
 	if not jt(opts.get("intercept")) and u.get("treeScent") != null and u["side"] == "player" and not jt(u.get("isSq")):
 		if treeScentAim(u, t) > 0: treeFx(u, "scentDark", "thermal track locks onto a fresh target")
 		u["treeScent"] = null   # Razormaw T2b: spent on the next shot

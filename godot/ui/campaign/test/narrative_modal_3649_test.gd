@@ -235,7 +235,7 @@ func _run() -> void:
 	var ch_b2_txt := _all_text(ui.modal_box)
 	check(ch_b2_txt.contains("Chorus bud-drone") and not ch_b2_txt.to_lower().contains("drone-spawn"),
 		"Chorus Beat 2 names Chorus bud-drone with zero drone-spawn")
-	check(ch_b2_txt.contains("SILENCES MEMORY") and ch_b2_txt.contains("BIO-FLEET -10% CARAPACE"),
+	check(ch_b2_txt.contains("SILENCES MEMORY") and ch_b2_txt.contains("EACH BIO-SHIP LOSES UP TO 10% CARAPACE"),
 		"Chorus Beat 2 renders SILENCES MEMORY and bio-fleet carapace chips")
 
 	# 4b. Chorus map node view labels Shipyard as Growth Cradle
@@ -288,7 +288,7 @@ func _run() -> void:
 			await settle()
 			_check_geometry(ui, "derelict_vs " + d_sz[0])
 			var d_vs_txt := _all_text(ui.modal_box)
-			check(d_vs_txt.contains("60%: REFIT +40 CREDITS") and d_vs_txt.contains("40%: +20 CREDITS") and d_vs_txt.contains("40%: 1 SHIP -25% HULL"),
+			check(d_vs_txt.contains("60%: REFIT +40 CREDITS") and d_vs_txt.contains("40%: +20 CREDITS") and d_vs_txt.contains("40%: 1 SHIP LOSES UP TO 25% HULL"),
 				d_sz[0] + ": non-Chorus derelict chips show +40, +20 credits payout, and 1 ship -25% hull warning")
 
 			c.META = c.defaultMeta()
@@ -299,7 +299,7 @@ func _run() -> void:
 			await settle()
 			_check_geometry(ui, "derelict_chorus " + d_sz[0])
 			var d_ch_txt := _all_text(ui.modal_box)
-			check(d_ch_txt.contains("60%: REFIT +40 BIOMASS") and d_ch_txt.contains("40%: +20 BIOMASS") and d_ch_txt.contains("40%: 1 BIO-SHIP -25% CARAPACE"),
+			check(d_ch_txt.contains("60%: REFIT +40 BIOMASS") and d_ch_txt.contains("40%: +20 BIOMASS") and d_ch_txt.contains("40%: 1 BIO-SHIP LOSES UP TO 25% CARAPACE"),
 				d_sz[0] + ": Chorus derelict chips show +40, +20 biomass payout, and 1 bio-ship -25% carapace warning")
 			check(not d_ch_txt.to_lower().contains("credits") and not d_ch_txt.to_lower().contains("brood"),
 				d_sz[0] + ": Chorus derelict modal stays free of credits and brood")
@@ -532,8 +532,11 @@ func _run() -> void:
 		c.show_event(c._event_for_faction(haven_ev))
 		await settle()
 		var haven_txt := _all_text(ui.modal_box)
-		check(haven_txt.contains("NO COMMAND POINTS") and haven_txt.contains("+40 BIOMASS") and not haven_txt.contains("+1 VETERAN BIO-SHIP") and not haven_txt.to_lower().contains("credits"),
-			"Chorus shipRaw at cap shows NO COMMAND POINTS and +40 BIOMASS without credits")
+		check(not haven_txt.contains("Pull a stray hunter") and not haven_txt.contains("+40 BIOMASS") and not haven_txt.contains("+1 VETERAN BIO-SHIP"),
+			"Chorus hides the Hullbreaker-only hire and its reward chips")
+		var raw_chips := str(ui._event_outcome_chips({"r": {"shipRaw": "c_raider", "vet": 1}}))
+		check("No command points" in raw_chips and "+40 biomass" in raw_chips and "credits" not in raw_chips,
+			"An available Chorus shipRaw offer at cap pays biomass")
 
 	if not merc_ev.is_empty():
 		c.META = c.defaultMeta()

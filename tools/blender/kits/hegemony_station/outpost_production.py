@@ -16,7 +16,6 @@ pixels, so the outpost cannot drift from T2's accepted paint. Without it the til
 import argparse
 import hashlib
 import json
-import struct
 from pathlib import Path
 import sys
 import types
@@ -27,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import production as P          # T2's paint route: tiles, details, masks, materials (imports review, finish, PS, H)
 import outpost
+from production import t2_tiles
 
 # T2's kit-to-world factor: production.py scales T2's 51.69 kit-unit span to the scale table's 99.2 (scale.md, the big
 # station row). The outpost keeps it, so a drum or airlock is the same world size on both stations.
@@ -45,7 +45,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     textures = out / 'textures'
     textures.mkdir(exist_ok=True)
-    P.PS.gpu(16)
+    P.configure_bake()
     print('OUTPOST BAKE DEVICE', bpy.context.scene.cycles.device, flush=True)
     paint_direction = P.finish.configure(P.H)
     if a.t2_glb:
@@ -59,7 +59,6 @@ def main():
         maps = P.fine_details(maps, textures)
     else:
         maps = P.tile_maps(textures, P.cruiser_density(project)['length_world'])
-    glass = P.finish.glass_materials(P.H, P.PS, textures, P.RES, P.TILE_WORLD)
     root, move, objs, rows, details = outpost.build()
     root.name = OUT_NAME
     uniform_scale = P.contract()['range'][0] / T2_KIT_SPAN
@@ -78,23 +77,7 @@ def main():
         P.uv_and_masks(objs, uniform_scale, out)
     finally:
         P.review.D = saved_design
-    materials = {zone: P.finish_material(zone, m) for zone, m in maps.items()}
-    window_counts = []
-    for ob in objs:
-        zone = ob['zone']
-        if zone in P.ZONE:
-            ob.data.materials.clear()
-            ob.data.materials.append(materials[P.ZONE[zone]])
-        elif zone in ('glazing', 'viewport'):
-            window_counts.append(dict(module=ob['module'], zone=zone, **P.finish.assign_glazing(ob, glass)))
-        elif zone == 'blue':
-            ob.data.materials.clear()
-            ob.data.materials.append(glass[2])
-        elif zone == 'battery':
-            ob.data.materials.clear()
-            ob.data.materials.append(glass[3])
-        else:
-            raise RuntimeError('unpainted outpost zone: ' + zone)
+    window_counts = P.paint_station(objs, maps, textures)
     after = P.signature(objs)
     P.write(out / 'outpost_manifest.json', dict(
         code=OUT_NAME, stage='paint proof', route='station_T2 production functions (production.py)',
@@ -105,50 +88,10 @@ def main():
         inside_triangles=sum(v['triangles'] for v in after.values() if v['inside']),
         lit_window_faces=sum(r['lit_faces'] for r in window_counts), paint_direction=paint_direction,
         maps=dict(resolution=P.RES, tile_world=P.TILE_WORLD),
-        source_hashes={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                       for p in [HERE / 'outpost.py', HERE / 'outpost_production.py', HERE / 'production.py',
-                                 HERE / 'production_finish.py', HERE / 'parts.py', HERE.parent / 'hegemony/stack.py']}))
+        source_hashes=P.source_hashes('outpost.py', 'outpost_production.py')))
     bpy.ops.wm.save_as_mainfile(filepath=str(out / 'station_outpost_painted.blend'))
     export(root, move, objs, out)
     print('OUTPOST PRODUCTION COMPLETE', flush=True)
-
-
-def t2_tiles(glb, textures):
-    """The painted tiles of each zone, read from T2's own material (T2_painted_<zone>) in its installed GLB."""
-    data = glb.read_bytes()
-    if data[:4] != b'glTF':
-        raise RuntimeError('not a GLB: ' + str(glb))
-    size, kind = struct.unpack_from('<II', data, 12)
-    gltf = json.loads(data[20:20 + size])
-    blob_at = 20 + size + 8
-    by_name = {m.get('name'): m for m in gltf['materials']}
-
-    def image(info, name, colour):
-        img = gltf['images'][gltf['textures'][info['index']]['source']]
-        view = gltf['bufferViews'][img['bufferView']]
-        start = blob_at + view.get('byteOffset', 0)
-        ext = '.png' if img.get('mimeType', 'image/png') == 'image/png' else '.jpg'
-        path = textures / (name + ext)
-        path.write_bytes(data[start:start + view['byteLength']])
-        im = bpy.data.images.load(str(path))
-        im.name = name
-        if not colour:
-            im.colorspace_settings.name = 'Non-Color'
-        return im
-
-    maps = {}
-    for zone in sorted(set(P.ZONE.values())):
-        m = by_name.get('T2_painted_' + zone)
-        if m is None or 'normalTexture' not in m or 'baseColorTexture' not in m.get('pbrMetallicRoughness', {}) \
-                or 'metallicRoughnessTexture' not in m['pbrMetallicRoughness']:
-            raise RuntimeError('station_T2.glb has no painted tiles for zone ' + zone)
-        pbr = m['pbrMetallicRoughness']
-        # glTF metallicRoughness keeps roughness in G and metal in B, as T2's ORM tiles do
-        maps[zone] = dict(albedo=image(pbr['baseColorTexture'], 'T2_tile_' + zone + '_albedo', True),
-                          orm=image(pbr['metallicRoughnessTexture'], 'T2_tile_' + zone + '_orm', False),
-                          normal=image(m['normalTexture'], 'T2_tile_' + zone + '_normal', False))
-        print('OUTPOST TILE FROM T2', zone, flush=True)
-    return maps
 
 
 def export(root, move, objs, out):

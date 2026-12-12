@@ -4,10 +4,8 @@ signal battle_accent(kind: String)
 const GSRes := preload("res://ui/theme/glass_shell.gd")   # issue 1518: _imported_ok from the light kit, not the battle HUD
 const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
-# The game's sound (sfx.js) in Godot: the same cue table (cues.json, rendered from sfx.js by build/render_synth.js), the
-# same recorded clips (clips/, converted from sfx_data.js) and the same synth takes (synth/, rendered offline from the
-# game's own synth code). A cue plays its recorded layers (round robin, pitch jitter, rate and delay per layer) plus its
-# synth take when listed, exactly as SFX._layers and SFX.play do, with the voice caps, gaps, salvo thinning and buses.
+# The game plays the recordings in clips/ through cues.json. Keep legacy synth lists empty, including
+# on variants: otherwise a sound requested during prefetch can play a retired take.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
 const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
@@ -49,6 +47,7 @@ var tactical_vol := 1.0
 var max_voices := 34
 var _amb: AudioStreamPlayer
 var _terrain_beds := {}
+var _late_beds := {}   # one opening request per bed while its clip is still being prefetched
 var cam: Camera3D
 var focus_fn := Callable()     # issue 2034: returns the selected ship's world position (Vector3) or null; the battle sets it
 var _follow_t := 0.0
@@ -260,7 +259,15 @@ func _collect_late() -> void:
 		if not d.has(e[2]):
 			d[e[2]] = []
 		(d[e[2]] as Array).append(s)
+	var changed := keep.size() != _late.size()
 	_late = keep
+	if changed and not _late_beds.is_empty():
+		# Battle requests these loops just once. Retry on read completion, never after stop_all.
+		var requests := _late_beds
+		_late_beds = {}
+		for request in requests.values():
+			if request.generation == _pending_generation:
+				request.start.call()
 
 
 # the game is closing: whatever finished is collected, the rest is left to the loader (main.gd quit_clean)
@@ -1299,7 +1306,15 @@ func ambient_start() -> void:
 	if silent:
 		return
 	terrain_bed("ambient_bed", true)
-	if _amb != null or not clips.has("ambient"):
+	_start_bridge()
+
+
+func _start_bridge() -> void:
+	if _amb != null:
+		return
+	if not clips.has("ambient"):
+		if not _late.is_empty():
+			_late_beds["ambient"] = {"generation": _pending_generation, "start": _start_bridge}
 		return
 	_amb = AudioStreamPlayer.new()
 	var st: AudioStream = clips["ambient"][0]
@@ -1317,6 +1332,7 @@ func ambient_start() -> void:
 
 # Issue 3055: a battle stage parks between battles. The room tone goes with the battle, so the next one fades it in fresh.
 func ambient_stop() -> void:
+	_late_beds.clear()
 	if is_instance_valid(_amb):
 		_amb.stop()
 		_amb.queue_free()
@@ -1329,7 +1345,11 @@ func terrain_bed(name: String, random_offset := false) -> void:
 		return
 	var c: Dictionary = cues[name]
 	var layers := _layers(name, c)
-	if layers.is_empty() or not layers[0].st is AudioStreamOggVorbis:
+	if layers.is_empty():
+		if not _late.is_empty():
+			_late_beds[name] = {"generation": _pending_generation, "start": terrain_bed.bind(name, random_offset)}
+		return
+	if not layers[0].st is AudioStreamOggVorbis:
 		return
 	var stream := (layers[0].st as AudioStreamOggVorbis).duplicate() as AudioStreamOggVorbis
 	stream.loop = true

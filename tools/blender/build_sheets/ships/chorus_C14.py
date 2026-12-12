@@ -465,6 +465,19 @@ def build(K):
         print('[open_hull] %s: %d faces cut' % (fid, K.open_hull(pos, ax, R_MOUTH * 1.05, keep_grp=fid, depth=2.2)))
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    if grown:
+        from chorus import identity
+        identity.after_armour(K, _k, 1.12,
+            # Keep the comb and five birth mouths clear. The fan curls below
+            # the brood sacs, returning to the shoulder behind the last pair.
+            stations=((5.46, .48, -.28, -.62), (3.38, .77, -.51, -.68),
+                      (2.56, .76, -.53, -.68), (2.04, .58, -.51, -.69),
+                      (.78, .45, .62, -.18), (.22, .58, -.20, -.58),
+                      (-.52, .76, -.31, -.60), (-1.31, .77, -.41, -.68),
+                      (-3.52, .56, .58, -.45)),
+            crowns=((5.47, .39, 1.16, .87), (-.10, .67, 1.20, .96),
+                    (-.84, .64, 1.24, .98), (-1.48, .32, 1.11, .97)))
+
     K.change('The C13 round G look on the shared kit: lumpy swellings and folds grown into the skin (body.field), armadillo bands of grown chitin down to the keel (plates.armadillo, the kit default plates.WRAP), flat caps over the teardrop sacs; the R341 scute shell of v7 retired. The creased front, the spine pore, the honeycomb field and the launch necks stay bare',
              'Ryan, Nov 20 (R349, issue 1291): C13 round G accepted and made the family look; every Chorus ship follows it through the shared kit (R333); Ryan on v5 (Nov 20): "Accept, but armour the sacs"')
     K.change('No modelled hide pads (their pores read as rivets and their edges as panel seams, the Board on v2); the hide\'s grown plates are paint (stage 5). Colour: dark olive flesh with hard chitin hide, bile yellow-green light; the openings dark inside with a dim bile glow at the floor',

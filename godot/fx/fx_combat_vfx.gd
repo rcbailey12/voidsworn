@@ -127,6 +127,8 @@ uniform vec3 velocity = vec3(0.0);
 uniform vec3 tint = vec3(1.0);
 varying float elapsed;
 varying float particle_depth;
+varying vec2 card_right;
+varying vec2 card_up;
 
 vec2 cell_uv(vec2 uv, float frame) {
 	return (vec2(mod(frame, 4.0), floor(frame / 4.0)) + clamp(uv, vec2(0.001), vec2(0.999))) / 4.0;
@@ -140,9 +142,9 @@ void vertex() {
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
 	axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
-	vec2 up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
-	vec2 right = vec2(up.y, -up.x);
-	vec2 offset = (right * (VERTEX.x * aspect_x) + up * (VERTEX.y + anchor_shift * directional)) * size;
+	card_up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
+	card_right = vec2(card_up.y, -card_up.x);
+	vec2 offset = (card_right * (VERTEX.x * aspect_x) + card_up * (VERTEX.y + anchor_shift * directional)) * size;
 	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
 }
 
@@ -166,12 +168,12 @@ void fragment() {
 	vec3 n_view;
 	if (use_normal_map > 0.5) {
 		vec3 nm = mix(texture(normal_atlas, ua).rgb, texture(normal_atlas, ub).rgb, blend) * 2.0 - 1.0;
-		n_view = normalize(vec3(nm.x, nm.y, max(nm.z, 0.15)));
+		n_view = normalize(vec3(card_right * nm.x + card_up * nm.y, max(nm.z, 0.15)));
 	} else {
 		vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
 		float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 		float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
-		n_view = normalize(vec3(-dx * 22.0, dy * 22.0, 0.55));
+		n_view = normalize(vec3((card_up * dy - card_right * dx) * 22.0, 0.55));
 	}
 	float ndotl = max(dot(n_view, sun), 0.0);
 	float rim = smoothstep(0.1, 1.0, clamp(1.0 - max(n_view.z, 0.0), 0.0, 1.0));
@@ -226,6 +228,8 @@ uniform vec3 velocity = vec3(0.0);
 uniform vec3 tint = vec3(1.0);
 varying float elapsed;
 varying float particle_depth;
+varying vec2 card_right;
+varying vec2 card_up;
 
 vec2 cell_uv(vec2 uv, float frame) {
 	return (vec2(mod(frame, 4.0), floor(frame / 4.0)) + clamp(uv, vec2(0.001), vec2(0.999))) / 4.0;
@@ -239,9 +243,9 @@ void vertex() {
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
 	axis_v = length(axis_v) > 0.01 ? normalize(axis_v) : vec2(0.0, 1.0);
-	vec2 up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
-	vec2 right = vec2(up.y, -up.x);
-	vec2 offset = (right * (VERTEX.x * aspect_x) + up * (VERTEX.y + anchor_shift * directional)) * size;
+	card_up = mix(vec2(sin(spin), cos(spin)), axis_v, directional);
+	card_right = vec2(card_up.y, -card_up.x);
+	vec2 offset = (card_right * (VERTEX.x * aspect_x) + card_up * (VERTEX.y + anchor_shift * directional)) * size;
 	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
 }
 
@@ -265,7 +269,7 @@ void fragment() {
 	float spec = 0.0;
 	if (use_normal_map > 0.5) {
 		vec3 nm = mix(texture(normal_atlas, ua).rgb, texture(normal_atlas, ub).rgb, blend) * 2.0 - 1.0;
-		vec3 n_view = normalize(vec3(nm.x, nm.y, max(nm.z, 0.15)));
+		vec3 n_view = normalize(vec3(card_right * nm.x + card_up * nm.y, max(nm.z, 0.15)));
 		vec3 half_v = normalize(sun + vec3(0.0, 0.0, 1.0));
 		float ndoth = max(dot(n_view, half_v), 0.0);
 		float s2 = ndoth * ndoth;

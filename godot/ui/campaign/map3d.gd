@@ -14,6 +14,7 @@ extends Control
 
 const Intel := preload("res://ui/campaign/map_intel.gd")
 const System := preload("res://ui/campaign/map3d_system.gd")
+const ShaderKeep := preload("res://render/shader_keep.gd")
 const Props := preload("res://ui/campaign/map3d_props.gd")
 const World := preload("res://world/world.gd")
 const LIVING := preload("res://world/world_living.gd")
@@ -55,7 +56,9 @@ var ui                        # campaign_ui.gd
 var intel
 var sys                       # map3d_system.gd
 var props                     # map3d_props.gd (stations, gantries, dock frames, drones, asteroids at full finish)
-var _spinners: Array = []     # [node, axis, rate] parts that turn (station rings, the station itself)
+var _wreck_assets := {}       # code, manifest section and path -> validated resource or null
+var _lane_samples := {}       # one current world-space curve per destination
+var _text_widths := {}
 var _drones: Array = []       # [node, center, radius, speed, phase, height]
 var vpc: SubViewportContainer
 var vp: SubViewport
@@ -136,6 +139,9 @@ var _exit_gate_marker_drawn := false
 
 func _exit_tree() -> void:
 	_dead_hull_shaders.clear()
+	_wreck_assets.clear()
+	_lane_samples.clear()
+	_text_widths.clear()
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -166,6 +172,7 @@ func _ready() -> void:
 	card = PanelContainer.new(); card.visible = false; card.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(card)
 	card_box = VBoxContainer.new(); card_box.add_theme_constant_override("separation", 0); card_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(card_box)
+	card.minimum_size_changed.connect(func(): _card_layout_dirty = true)
 	mouse_exited.connect(func():   # the pointer left the chart (onto the briefing column, say): no stop is pointed at
 		if not _hot_by_key and not _flying and intel != null: _set_hot(""))
 
@@ -193,6 +200,9 @@ func set_accessibility(motion: bool, flashing: bool) -> void:
 func _sync_accessibility() -> void:
 	var rm := _reduce_motion()
 	var rf := _reduce_flashing()
+	if rm and _arrival_tween != null: _settle_arrival()
+	if props != null: props.update_blinkers(_t, rf)
+	if sys != null: sys.set_cloud_accessibility(rf)
 	if sector_world != null and is_instance_valid(sector_world) and sector_world.has_method("set_sky_accessibility"):
 		sector_world.set_sky_accessibility(rm, rf, 0.0)
 	if not _sun_body.is_empty():
@@ -301,13 +311,14 @@ func _mat(col: Color, emit: float, metal: float = 0.3, rough: float = 0.5) -> St
 	mt.set_meta("e0", emit); mt.set_meta("c0", col)
 	return mt
 # a hull from G2's ship view (the game's mesh for the faction and class), at map scale; null when the renderer is not in the build
-func _hull(fac: String, cls: String, length: float, code: String = "") -> Node3D:
+func _hull(fac: String, cls: String, length: float, code: String = "", asset: Resource = null) -> Node3D:
 	if not ResourceLoader.exists(SHIP_VIEW): return null
 	var SV = load(SHIP_VIEW)
 	var sv = SV.new()
 	var u = {"fac": fac, "cls": cls, "facing": 0, "tpl": "", "id": "map"}
 	if code != "": u["code"] = code
 	sv.campaign_map = true
+	if asset is PackedScene: sv.pre_inst = asset.instantiate()
 	sv.setup(u, Vector3.ZERO, false)
 	var wrap = Node3D.new(); wrap.add_child(sv)
 	if sv.ring != null: sv.ring.visible = false
@@ -369,6 +380,7 @@ func _build(sig: String) -> void:
 	if root3 != null: root3.queue_free()
 	root3 = Node3D.new(); vp.add_child(root3)
 	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
+	_wreck_assets.clear(); _lane_samples.clear(); _text_widths.clear()
 	_jump_gate = null; _jump_gate_inner = null
 	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
 	var base_sig = str(C.RUN["sector"]) + "|" + str(fac) + "|" + str(m["edges"].hash())   # preserve each stop's existing seed
@@ -377,12 +389,13 @@ func _build(sig: String) -> void:
 	sys.set_sector(int(C.RUN["sector"]))
 	sys.region = str(m.get("region", ""))
 	env.ambient_light_energy = sys.approach["ambient"]; _fill.light_energy = sys.approach["fill"]
-	props = Props.new(sys); _spinners.clear(); _drones.clear()
+	props = Props.new(sys); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
 	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
 	var r_motion := _reduce_motion()
 	var r_flashing := _reduce_flashing()
+	sys.set_cloud_accessibility(r_flashing)
 	_sun_t = 0.0
 	# Issue 3114: share the live SKY-C battle sky (RGBA16F/RGBA8 shared sector bake, P1 galaxy, ST-B stars,
 	# stage 1/2/3), scaled to the map lens and dimmed by BACKDROP_K so routes, stops and words stay crisp.
@@ -469,9 +482,7 @@ func _wreck_scorch_tint(fac: String) -> Color:
 
 func _dead_hull_shader(split: bool) -> Shader:
 	if not _dead_hull_shaders.has(split):
-		var sh := Shader.new()
-		sh.code = System.SH.dead_hull(split)
-		_dead_hull_shaders[split] = sh
+		_dead_hull_shaders[split] = ShaderKeep.of(System.SH.dead_hull(split))
 	return _dead_hull_shaders[split]
 
 const WRECK_TIER_CLASSES := [
@@ -482,26 +493,30 @@ const WRECK_TIER_CLASSES := [
 ]
 
 func _wreck_hull_authored(fac: String, cls: String) -> bool:
+	return _wreck_asset(fac, cls) != null
+
+func _wreck_asset(fac: String, cls: String) -> Resource:
 	var code := _code_for(fac, cls)
-	if code == "":
-		return false
-	if not ResourceLoader.exists(SHIP_VIEW):
-		return false
+	if code == "" or not ResourceLoader.exists(SHIP_VIEW): return null
 	var SV = load(SHIP_VIEW)
 	var man: Dictionary = SV.manifest()
-	if man.get("ships") is Dictionary and man["ships"].has(code) and man["ships"][code] is Dictionary:
-		var spath := str(man["ships"][code].get("res", ""))
-		if spath == "" or not ResourceLoader.exists(spath, "PackedScene"):
-			return false
-		var ps = ResourceLoader.load(spath, "PackedScene")
-		return ps is PackedScene and (ps as PackedScene).can_instantiate()
-	if man.get("hulls") is Dictionary and man["hulls"].has(code) and man["hulls"][code] is Dictionary:
-		var hpath := str(man["hulls"][code].get("res", ""))
-		if hpath == "" or not ResourceLoader.exists(hpath, "Mesh"):
-			return false
-		var m = ResourceLoader.load(hpath, "Mesh")
-		return m is Mesh and not (m is PrimitiveMesh) and (m as Mesh).get_surface_count() > 0
-	return false
+	# Match ShipView's priority. An invalid ships entry must still reject this class.
+	for kind in ["ships", "hulls"]:
+		if not (man.get(kind) is Dictionary and man[kind].get(code) is Dictionary): continue
+		var path := str(man[kind][code].get("res", ""))
+		var key := [code, kind, path]
+		if _wreck_assets.has(key): return _wreck_assets[key]
+		var hint := "PackedScene" if kind == "ships" else "Mesh"
+		var asset: Resource
+		if not path.is_empty() and ResourceLoader.exists(path, hint):
+			asset = ResourceLoader.load(path, hint)
+			if kind == "ships":
+				if not (asset is PackedScene and asset.can_instantiate()): asset = null
+			elif not (asset is Mesh and not asset is PrimitiveMesh and asset.get_surface_count() > 0):
+				asset = null
+		_wreck_assets[key] = asset
+		return asset
+	return null
 
 func _is_authored_hull_node(hull: Node3D) -> bool:
 	if hull == null or hull.get_child_count() == 0:
@@ -639,11 +654,13 @@ func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Dic
 	return {}
 
 func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String = "hegemony", cls: String = "Battleship", opts: Dictionary = {}) -> Node3D:
-	if not _wreck_hull_authored(fac, cls):
+	var asset := _wreck_asset(fac, cls)
+	if asset == null:
 		var resolved := _resolve_wreck_class(fac, 0)
 		if resolved == "":
 			return null
 		cls = resolved
+		asset = _wreck_asset(fac, cls)
 	var body = Node3D.new(); parent.add_child(body)
 	var graveyard: bool = sys.region == "boneyard"
 	var scorch := _wreck_scorch_tint(fac)
@@ -675,7 +692,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 
 	if not split:
 		var anchor := Node3D.new(); anchor.name = "Hulk"; body.add_child(anchor)
-		var hull = _hull(fac, cls, length)
+		var hull = _hull(fac, cls, length, "", asset)
 		if not _is_authored_hull_node(hull):
 			if hull != null:
 				hull.free()
@@ -777,7 +794,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		pivot.position = cm + drift
 		pivot.rotation = rot
 		var anchor := Node3D.new(); anchor.position = -cm; pivot.add_child(anchor)
-		var hull = _hull(fac, cls, length)
+		var hull = _hull(fac, cls, length, "", asset)
 		if not _is_authored_hull_node(hull):
 			if hull != null:
 				hull.free()
@@ -915,7 +932,8 @@ func _build_region() -> void:
 			# Issue 3114 Run 2: smaller, deeper contested planet tucked into the outer lower-right margin,
 			# lit directly by the 3D Hollow Sun with a shadowed night side melting into the sector nebula.
 			landmark.position += WORLD_PLANET_OFFSET - CAM_DIR.normalized() * WORLD_PLANET_DEPTH_PUSH
-			var planet = sys.planet(landmark, System.PLANETS[1], WORLD_PLANET_RADIUS, Vector3.ZERO)
+			var surface: ShaderMaterial = sys.mat("BRIEFING_WORLD")
+			var planet = sys.planet(landmark, System.PLANETS[1], WORLD_PLANET_RADIUS, Vector3.ZERO, true, surface)
 			var sun_col: Color = (sys.approach["sun_color"] as Color).lerp(Color(1.0, 0.78, 0.56), 0.65)
 			var neb_amb := Color(0.06, 0.09, 0.15)
 			if sector_world != null and sector_world.setting is Dictionary and sector_world.setting.has("c1") and sector_world.setting.has("c2"):
@@ -931,9 +949,6 @@ func _build_region() -> void:
 				if existing_cm != null and existing_cm.get_shader_parameter("seed") != null:
 					cloud_seed = float(existing_cm.get_shader_parameter("seed"))
 					break
-			var surface: ShaderMaterial = sys.mat("PLANET")
-			var shader := Shader.new(); shader.code = System.SH.briefing_world()
-			surface.shader = shader
 			var surface_params := {
 				"a": Color(0.42, 0.48, 0.36),
 				"b": Color(0.09, 0.18, 0.30),
@@ -951,8 +966,7 @@ func _build_region() -> void:
 			}
 			for pk in surface_params:
 				surface.set_shader_parameter(pk, surface_params[pk])
-			spin_mi.material_override = surface
-			var cloud_shader := Shader.new(); cloud_shader.code = System.SH.briefing_clouds()
+			var cloud_shader := ShaderKeep.of(System.SH.briefing_clouds())
 			for cloud in spin_mi.get_children():
 				var cloud_mat: ShaderMaterial = cloud.material_override as ShaderMaterial
 				if cloud_mat == null:
@@ -1262,6 +1276,12 @@ func _add_node(n: Dictionary) -> void:
 		var f = C.nodeFaction(n)
 		if f != C.RUN["map"]["fac"] and C.FACTIONS.has(f): rival = f
 	d.merge({"obj": obj, "mats": mats, "top": top, "rival": rival, "ring_r": big, "tier": -1, "sc": 1.0, "nem": false})
+	# Refresh can replace a single stop. Keep its rotating parts with that stop.
+	var spinners := []
+	for part in [["body/spin", 0.08], ["moon", 0.22], ["spin", 0.3], ["spin2", 0.8]]:
+		var spinner := obj.get_node_or_null(part[0]) as Node3D
+		if spinner != null: spinners.append([spinner, part[1]])
+	d["spinners"] = spinners
 	_nodes[n["id"]] = d
 func _torus(r0: float, r1: float) -> TorusMesh:
 	var t = TorusMesh.new(); t.inner_radius = r0; t.outer_radius = r1; t.rings = 48; t.ring_segments = 8; return t
@@ -1472,6 +1492,8 @@ func _refresh() -> void:
 	if token != null and fsig != _token_sig and not _flying:   # the fleet changed (a hull bought, sold or lost): redraw the token
 		_token_sig = fsig; var p0 = token.position; token.queue_free(); token = _make_token(); root3.add_child(token); token.position = p0
 	if not _flying and token != null: token.position = _token_home()
+	# Tier changes write the base gain. Restore steady lighting before the first visible frame.
+	if props != null and _reduce_flashing(): props.update_blinkers(_t, true)
 	overlay.queue_redraw()
 var _kb_order: Array = []     # the stops the arrow keys walk, by column then height
 # One stop's tier: its render layer (which copy of the sun's light reaches it), its own lights, glows and lit windows, and the
@@ -1566,17 +1588,24 @@ func _paint_lanes() -> void:
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart
 	var C = _C()
 	if C == null or C.RUN == null: return
-	var pos = C.RUN.get("pos")
-	var at = _nodes[pos]["pos"] if pos != null and _nodes.has(pos) else _token_home()
+	_arrive_t = 0.0
+	_uz_t = 1.0; _pan_t = Vector3.ZERO
+	if _reduce_motion():
+		_settle_arrival()
+		return
 	if new_sector:
 		_fit(_free_rect())
 		_cam_focus = _fit_target.lerp(sys.sun_pos, float(sys.approach["arrival_lean"]))
 		_cam_zoom = sys.approach["arrival_zoom"]
-	_arrive_t = 0.0
-	_uz_t = 1.0; _pan_t = Vector3.ZERO
 	var tw := _new_arrival_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_property(self, "_cam_zoom", 1.0, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
 	tw.parallel().tween_property(self, "_cam_focus", Vector3.ZERO, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
+
+
+func _settle_arrival() -> void:
+	_cancel_arrival_tween()
+	_cam_zoom = 1.0
+	_cam_focus = Vector3.ZERO
 
 
 func _new_arrival_tween() -> Tween:
@@ -1613,6 +1642,7 @@ func _process(delta: float) -> void:
 func _live_frame(delta: float) -> void:   # everything the map animates, only while it shows
 	_t += delta
 	var rm := _reduce_motion()
+	if rm and _arrival_tween != null: _settle_arrival()
 	if not rm:
 		_sun_t += delta
 		_sync_map_shader_time()
@@ -1630,7 +1660,7 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	var ke = 1.0 - exp(-delta * 7.0)
 	_uz = lerp(_uz, _uz_t, ke); _pan = _pan.lerp(_pan_t, ke)
 	var dist = _fit_dist_now * _cam_zoom * _uz
-	var drift = Vector3(sin(_t * 0.05) * 1.0, sin(_t * 0.037) * 0.4, cos(_t * 0.043) * 0.7)   # small: the fitted frame must hold
+	var drift := Vector3.ZERO if rm else Vector3(sin(_t * 0.05), sin(_t * 0.037) * 0.4, cos(_t * 0.043) * 0.7)
 	var base_t = _fit_target_now + _pan
 	var target = base_t.lerp(_cam_focus, clamp((1.0 - _cam_zoom) / 0.4, 0.0, 1.0)) if _cam_focus != Vector3.ZERO else base_t
 	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
@@ -1638,31 +1668,19 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	if _debris != null and not rm: _debris.rotate_y(delta * 0.012)
 	if _jump_gate_inner != null and is_instance_valid(_jump_gate_inner) and not rm:
 		_jump_gate_inner.rotate_object_local(Vector3.FORWARD, delta * 0.07)
-	for sp in _spinners:
-		if is_instance_valid(sp[0]): sp[0].rotate_object_local(sp[1], delta * sp[2])
 	for dr in _drones:   # repair drones working round the hull
 		var a = dr[4] + _t * dr[3]
 		dr[0].position = dr[1] + Vector3(cos(a) * dr[2], dr[5] + sin(_t * 1.3 + dr[4]) * 0.15, sin(a) * dr[2] * 0.7)
 		dr[0].rotation.y = -a + (PI if dr[3] < 0 else 0.0)
 	if props != null:
-		for b in props.blinkers:   # running lights and welding sparks
-			if is_instance_valid(b[0]):
-				var ph = fmod(_t + b[1], b[2]) / b[2]
-				b[0].material_override.set_shader_parameter("gain", (0.25 + 1.6 * exp(-ph * 9.0)) * float(b[0].material_override.get_meta("dimk", 1.0)))
+		props.update_blinkers(_t, _reduce_flashing())
 	var sync_k = 0.7 + 0.5 * sin(_t * 2.4)   # the Hegemony lights keep one beat
 	for sl in _sync_lights:
 		if is_instance_valid(sl[0]): sl[0].light_energy = sl[1] * sync_k
 	for id in _nodes:
 		var o = _nodes[id]["obj"]
-		for ch in o.get_children():
-			if ch.name == "body":
-				var s = ch.get_node_or_null("spin")
-				if s != null: s.rotate_y(delta * 0.08)
-			elif ch.name == "moon": ch.rotate_y(delta * 0.22)
-		var sp = o.get_node_or_null("spin")
-		if sp != null: sp.rotate_y(delta * 0.3)
-		var sp2 = o.get_node_or_null("spin2")
-		if sp2 != null: sp2.rotate_y(delta * 0.8)
+		for sp in _nodes[id]["spinners"]:
+			sp[0].rotate_y(delta * sp[1])
 		var ts: float = TIER_SCALE[clampi(int(_nodes[id]["tier"]), 0, 2)]   # a stop eases to its tier's size when you jump
 		if absf(float(_nodes[id]["sc"]) - ts) > 0.001:
 			_nodes[id]["sc"] = lerpf(float(_nodes[id]["sc"]), ts, 1.0 - exp(-delta * 6.0)); o.scale = Vector3.ONE * float(_nodes[id]["sc"])
@@ -1682,6 +1700,26 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 
 # ---------------- labels, intel chips, route totals and the hover card ----------------
 func _screen(p: Vector3) -> Vector2: return cam.unproject_position(p)
+
+func _route_samples(id: String, start: Vector3, end: Vector3) -> PackedVector3Array:
+	# Rebuilds clear the table. During travel only the latest endpoints for each stop matter.
+	var cached: Dictionary = _lane_samples.get(id, {})
+	var bend: float = sys.approach["bend"]
+	if not cached.is_empty() and cached.start == start and cached.end == end and cached.sun == sys.sun_pos and cached.bend == bend:
+		return cached.points
+	var curve: Curve3D = sys.lane_curve(start, end)
+	var length := curve.get_baked_length()
+	var points := PackedVector3Array()
+	for j in 25: points.append(curve.sample_baked(length * float(j) / 24.0))
+	_lane_samples[id] = {"start": start, "end": end, "sun": sys.sun_pos, "bend": bend, "points": points}
+	return points
+
+func _text_width(font: Font, px: int, text: String) -> float:
+	var key := [font, px, text]
+	if not _text_widths.has(key):
+		_text_widths[key] = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	return _text_widths[key]
+
 # ---------------- framing: every node, its scene and its labels inside the part of the screen the map really has ----------------
 var _fit_key := ""
 var _fit_target := Vector3(0, 0, 0.5)
@@ -1792,11 +1830,11 @@ func _draw_overlay() -> void:
 				here.x = lerp(here.x, _screen(token.position).x, 0.5)
 				taken.append(Rect2(_screen(token.position) - Vector2(60.0, 40.0) * s, Vector2(120.0, 80.0) * s))
 			if nm != "":
-				var w = f18.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, int(21 * s)).x
+				var w = _text_width(f18, int(21 * s), nm)
 				if Rect2(here.x - w * 0.5, y - 18.0 * s, w, 46.0 * s).intersects(sun_rect): y = sun_rect.end.y + 24.0 * s
 				GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
 				taken.append(Rect2(here.x - w * 0.5, y - 18.0 * s, w, 24.0 * s)); _words.append(taken.back()); y += 22.0 * s
-			var sub = "Your fleet is here"; var w2 = f14.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, int(17 * s)).x
+			var sub = "Your fleet is here"; var w2 = _text_width(f14, int(17 * s), sub)
 			GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
 			taken.append(Rect2(here.x - w2 * 0.5, y - 14.0 * s, w2, 18.0 * s))
 	# the next jumps: marker and name as one caption, under the model unless something is in the way
@@ -1805,15 +1843,14 @@ func _draw_overlay() -> void:
 	var from = _nodes[pos]["pos"] if (pos != null and _nodes.has(pos)) else (Vector3(token.position.x, 0.0, token.position.z) if token != null else Vector3.ZERO)
 	for id in av:
 		if not _nodes.has(id): continue
-		var cv: Curve3D = sys.lane_curve(from, _nodes[id]["pos"]); var cl = cv.get_baked_length()
-		for j in 25: lane_pts.append(_screen(cv.sample_baked(cl * float(j) / 24.0)))
+		for point in _route_samples(id, from, _nodes[id]["pos"]): lane_pts.append(_screen(point))
 	for i in av.size():
 		var id = av[i]
 		if not _nodes.has(id) or cam.is_position_behind(_nodes[id]["pos"]): continue
 		var base = _screen(_nodes[id]["pos"])
 		if base.x < left: continue   # panned under the briefing column: its row still names it
 		var nm = View.stop_name(C, _nodes[id]["n"])
-		var tw = f20.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var tw = _text_width(f20, fs, nm)
 		var cw = m + gp + tw
 		var body: Rect2 = _body_hits[id]
 		var cy = body.get_center().y - m * 0.5
@@ -1848,7 +1885,7 @@ func _draw_overlay() -> void:
 		GS.halo_text(overlay, f20, Vector2(at.x + m + gp, at.y + m * 0.5 + (f20.get_ascent(fs) - f20.get_descent(fs)) * 0.5), nm, fs, GS.TEXT, s)
 	if _flying:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
-		var w3 = f14.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, int(17 * s)).x
+		var w3 = _text_width(f14, int(17 * s), t2)
 		GS.halo_text(overlay, f14, Vector2(fr.get_center().x - w3 * 0.5, fr.end.y + 40.0 * s), t2, int(17 * s), GS.TEXT2, s)
 	if not _flying and not _controls_covered() and _body_hits.has(_hot):
 		var body: Rect2 = _body_hits[_hot]
@@ -1905,6 +1942,7 @@ func _node_at(sp: Vector2) -> String:
 			bd = dd; best = id
 	return best
 var _card_key := ""
+var _card_layout_dirty := true
 var _hot_by_key := false
 var _words: Array = []        # where the map's words were drawn last frame: the tip card keeps off them when it can
 var _caption_hits := {}
@@ -1923,7 +1961,11 @@ func _update_card() -> void:
 	var ck = _hot + "|" + str(_routes.size()) + "|" + str(_danger.get(_hot, {}).get("ratio", 0)) + "|" + str(ui.k)
 	if ck != _card_key:   # the words only change with the stop, its routes or its danger
 		_card_key = ck; _fill_card(_nodes[_hot]["n"])
-	card.visible = true; card.reset_size()
+		_card_layout_dirty = true
+	card.visible = true
+	if _card_layout_dirty:
+		card.reset_size()
+		_card_layout_dirty = false
 	# beside the stop: right and below it first (as the mockup's), else whichever corner covers the least of the map's words
 	var base = _screen(_nodes[_hot]["pos"]); var dx = float(ui.px(24)); var dy = float(ui.px(20)); var cs = card.size
 	var at = base + Vector2(dx, dy); var best = 1e12

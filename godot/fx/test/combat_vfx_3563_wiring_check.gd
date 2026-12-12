@@ -272,6 +272,7 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 		"[%s] ordinary shield block: ripple=%d (want %d), shatter=%d (want 0)" % [mode_label, c_sh, want_canon, c_sh_brk])
 
 	# F. Full breaking-torpedo volley (impact beat + 1.225 s collapse beat together -> exactly 1 canonical shatter, 0 lw_shield_break_hex)
+	tgt_sh._fail_look = 2
 	var r_brk: Dictionary = run_event.call(func() -> void:
 		var res := fx.volley("att_" + mode_label, "torp", "sh_" + mode_label, {
 			"weapon_id": "torp",
@@ -290,6 +291,15 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	_check(c_brk_rip == want_canon and c_brk == want_canon and l_brk == 0,
 		"[%s] breaking torpedo (impact + collapse beats): ripple=%d (want %d), shatter=%d (want %d), legacy_hex_alias=%d (want 0)" % [
 			mode_label, c_brk_rip, want_canon, c_brk, want_canon, l_brk])
+
+	if quality == "high":
+		for look in [0, 1]:
+			tgt_sh._fail_look = look
+			var alt: Dictionary = run_event.call(func() -> void: tgt_sh.shield_break(fx, 1), 100)
+			var count := _count(alt["c"], "shield_break_shatter")
+			_check(count == 1 and _count(alt["l"], "lw_shield_break_hex") == 0,
+				"[%s] Meridian %s: exactly one shatter (got %d)" % [mode_label, tgt_sh.FAIL_LOOKS[look], count])
+		tgt_sh._fail_look = 2
 
 	# G. Live Sunward torpedo volley (hatch -> ignition -> flight -> impact: zero alias overlaps, zero active lifetime overlap)
 	var r_torp: Dictionary = run_event.call(func() -> void:

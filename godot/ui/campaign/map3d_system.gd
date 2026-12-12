@@ -7,6 +7,7 @@ extends RefCounted
 # Faction looks follow the approved lore (lore_bible_r8.md, R59): colours and visuals only; ids never change.
 
 const SH := preload("res://ui/campaign/map3d_shaders.gd")
+const ShaderKeep := preload("res://render/shader_keep.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const World := preload("res://world/world.gd")
 const WR := preload("res://world/world_rocks.gd")
@@ -74,7 +75,7 @@ func set_sector(sector: int) -> void:
 # Reuse the world's baked nebula, with a map-only shader variant. Battle skies are unchanged.
 func approach_sky(env: Environment) -> void:
 	var m: ShaderMaterial = env.sky.sky_material
-	var sh := Shader.new(); sh.code = SH.map_sky(); m.shader = sh
+	m.shader = ShaderKeep.of(SH.map_sky())
 	m.set_shader_parameter("neb_gain", 0.0 if region == "deep" else approach["nebula"])
 	m.set_shader_parameter("map_saturation", approach["saturation"])
 	m.set_shader_parameter("map_heat", approach["heat"])
@@ -110,7 +111,6 @@ var q := 1.0                 # 1 high quality, 0 low
 var backdrop_k := 1.0        # the backdrop's strength (near stars, embers in the debris ring); map3d sets 0.5 for the Briefing build
 var rng: RandomNumberGenerator
 var sun_pos := Vector3(0, 1.0, 0)
-var _shaders := {}
 var _rock_meshes: Array = []
 var sector_world: Node3D
 
@@ -124,14 +124,17 @@ static func look(fac) -> Dictionary:
 static func text_col(fac) -> Color:
 	return OrdersKit.faction_accent(str(fac))
 
+const CODES := {
+	"SKY": SH.SKY, "INFALL": SH.INFALL, "STARPTS": SH.STARPTS, "NEB_SHEET": SH.NEB_SHEET, "GLOW": SH.GLOW,
+	"PLANET": SH.PLANET, "ATMO": SH.ATMO, "ROCK": SH.ROCK, "ORBIT": SH.ORBIT, "LANE": SH.LANE,
+	"LANE_FLAT": SH.LANE_FLAT, "RING": SH.RING, "CLOUD": SH.CLOUD, "HULL": SH.HULL, "SOLAR": SH.SOLAR,
+	"RADIATOR": SH.RADIATOR, "ROCK_HI": SH.ROCK_HI, "CLOUDS": SH.CLOUDS, "HALO": SH.HALO, "TERR": SH.TERR,
+	"BH_DISC": SH.BH_DISC, "BH_FRONT": SH.BH_FRONT, "BH_LENS": SH.BH_LENS, "BH_SHADOW": SH.BH_SHADOW,
+	"BH_LENSED": SH.BH_LENSED, "THREAT": SH.THREAT,
+}
+
 func _sh(name: String) -> Shader:
-	if not _shaders.has(name):
-		var codes = {"SKY": SH.SKY, "INFALL": SH.INFALL, "STARPTS": SH.STARPTS, "NEB_SHEET": SH.NEB_SHEET, "GLOW": SH.GLOW,
-			"PLANET": SH.PLANET, "ATMO": SH.ATMO, "ROCK": SH.ROCK, "ORBIT": SH.ORBIT, "LANE": SH.LANE, "LANE_FLAT": SH.LANE_FLAT, "RING": SH.RING, "CLOUD": SH.CLOUD,
-			"HULL": SH.HULL, "SOLAR": SH.SOLAR, "RADIATOR": SH.RADIATOR, "ROCK_HI": SH.ROCK_HI, "CLOUDS": SH.CLOUDS,
-			"HALO": SH.HALO, "TERR": SH.TERR, "BH_DISC": SH.BH_DISC, "BH_FRONT": SH.BH_FRONT, "BH_LENS": SH.BH_LENS, "BH_SHADOW": SH.BH_SHADOW, "BH_LENSED": SH.BH_LENSED, "THREAT": SH.THREAT}
-		var s = Shader.new(); s.code = codes[name]; _shaders[name] = s
-	return _shaders[name]
+	return ShaderKeep.of(SH.briefing_world() if name == "BRIEFING_WORLD" else CODES[name])
 func mat(name: String, params: Dictionary = {}) -> ShaderMaterial:
 	var m = ShaderMaterial.new(); m.shader = _sh(name)
 	for k in params: m.set_shader_parameter(k, params[k])
@@ -368,18 +371,20 @@ func orbit_arc(parent: Node3D, r: float, a0: float, a1: float, col: Color, w: fl
 	parent.add_child(o); return o
 
 # ---------------------------------------------------------------- bodies
-func planet(parent: Node3D, pal: Array, radius: float, at: Vector3, with_atmo: bool = true) -> Node3D:
+func planet(parent: Node3D, pal: Array, radius: float, at: Vector3, with_atmo: bool = true, surface: ShaderMaterial = null) -> Node3D:
 	var body = Node3D.new(); body.position = at; body.name = "body"; parent.add_child(body)
 	var seg = 64 if q > 0.5 else 32
-	var p = mi(sphere(radius, seg, seg / 2), mat("PLANET", {"a": pal[1], "b": pal[2], "atmo": pal[3], "kind": float(pal[0]), "seed": rng.randf() * 40.0, "q": q, "sun_pos": sun_pos}))
-	if sector_world != null:
-		p.material_override = sector_world.surface_material((sun_pos - parent.global_position - at).normalized())
-		var shader := Shader.new()
-		shader.code = preload("res://world/world_planet.gd").SPHERE.replace("uniform float light = 1.0;", "uniform float light = 1.0;\nuniform float map_floor = 0.0;").replace("ALBEDO = col * light;", "ALBEDO = (col + ground * map_floor) * light;")
-		p.material_override.shader = shader
-		p.material_override.set_shader_parameter("map_floor", approach["planet_floor"])
-		p.material_override.set_shader_parameter("sun_col", approach["sun_color"])
-		p.material_override.set_meta("map_mat", true)   # its "light" follows the stop's tier (map3d _set_tier)
+	var surface_seed := rng.randf() * 40.0 # Keep rotation, clouds and later stops on the same seed sequence.
+	if surface == null and sector_world != null:
+		surface = sector_world.surface_material((sun_pos - parent.global_position - at).normalized())
+		var code := preload("res://world/world_planet.gd").SPHERE.replace("uniform float light = 1.0;", "uniform float light = 1.0;\nuniform float map_floor = 0.0;").replace("ALBEDO = col * light;", "ALBEDO = (col + ground * map_floor) * light;")
+		surface.shader = ShaderKeep.of(code)
+		surface.set_shader_parameter("map_floor", approach["planet_floor"])
+		surface.set_shader_parameter("sun_col", approach["sun_color"])
+	elif surface == null:
+		surface = mat("PLANET", {"a": pal[1], "b": pal[2], "atmo": pal[3], "kind": float(pal[0]), "seed": surface_seed, "q": q, "sun_pos": sun_pos})
+	surface.set_meta("map_mat", true)
+	var p = mi(sphere(radius, seg, seg / 2), surface)
 	p.name = "spin"; p.rotation = Vector3(deg_to_rad(rng.randf_range(-20, 20)), 0, deg_to_rad(rng.randf_range(-25, 25))); body.add_child(p)
 	if q > 0.5: p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if int(pal[0]) in [0, 1, 3]:   # a cloud layer drifting over rock, ocean and ice worlds
@@ -406,6 +411,14 @@ func moon(parent: Node3D, center: Vector3, orbit_r: float, radius: float) -> Nod
 # bank's spread, so a region bank of spread 10 spans up to 66 map units (2 * spread + the widest puff).
 const CLOUD_PUFF_MIN := 2.6
 const CLOUD_PUFF_MAX := 4.6
+var _cloud_materials: Array[ShaderMaterial] = []
+var _reduce_flashing := false
+
+# One system per map build. Cover regional banks, the landmark and individual stops.
+func set_cloud_accessibility(reduce_flashing: bool) -> void:
+	_reduce_flashing = reduce_flashing
+	for material in _cloud_materials:
+		material.set_shader_parameter("reduce_flashing", reduce_flashing)
 
 
 func clouds(parent: Node3D, a: Color, b: Color, n: int, spread: float, at: Vector3, gain: float = 0.6, storm: float = 0.0) -> Node3D:
@@ -414,6 +427,9 @@ func clouds(parent: Node3D, a: Color, b: Color, n: int, spread: float, at: Vecto
 		var s = rng.randf_range(CLOUD_PUFF_MIN, CLOUD_PUFF_MAX) * spread
 		var c = mi(quad(1, 1), mat("CLOUD", {"a": a, "b": b, "gain": gain * rng.randf_range(0.7, 1.1), "seed": rng.randf() * 30.0, "storm": storm, "oct": 4.0 if q > 0.5 else 3.0}),
 			Vector3(rng.randf_range(-1, 1) * spread, rng.randf_range(-0.3, 0.5) * spread, rng.randf_range(-1, 1) * spread), Vector3.ONE * s)
+		var material: ShaderMaterial = c.material_override
+		material.set_shader_parameter("reduce_flashing", _reduce_flashing)
+		_cloud_materials.append(material)
 		c.extra_cull_margin = s; w.add_child(c)
 	return w
 # rocks spread along the sun orbit through a stop (an asteroid field), plus a few big ones at the stop itself

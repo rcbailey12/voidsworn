@@ -1,12 +1,22 @@
 extends SceneTree
 
 const Main := preload("res://main/main.gd")
+const Title := preload("res://main/title.gd")
+const Host := preload("res://main/campaign_host.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const API := preload("res://rules/battle_api.gd")
 
 class TestMain extends Main:
 	func _ready() -> void:
 		pass
+
+class CountingTitle extends Title:
+	var reads := 0
+	var summary := {}
+	func _save_summary() -> Dictionary:
+		reads += 1
+		summary = super._save_summary()
+		return summary
 
 var failures := 0
 
@@ -35,6 +45,7 @@ func _run() -> void:
 	var main := TestMain.new()
 	main.args["no-tips"] = true
 	root.add_child(main)
+	await _check_title_refresh(main, c.save_path, profile)
 	_write(c.save_path, profile)
 	_write(c.save_path + ".bak", profile)
 	await _check_title(main, "New run", "profile-only save")
@@ -54,25 +65,59 @@ func _run() -> void:
 	var old: Dictionary = JSON.parse_string(c.save_text())
 	old["run"].erase("v")
 	old["run"].erase("mapTrial")
+	old["meta"]["opts"]["playtestAll"] = false
 	var old_text := JSON.stringify(old)
 	_write(c.save_path + ".bak", old_text)
 	await _check_title(main, "Continue run", "resumable backup after rejection")
+	_check(main.title.playtest_lbl.text.begins_with("Playtest unlocks are off"), "Continue and Playtest use the same backup")
 	_write(c.save_path, old_text)
 	await _check_title(main, "Continue run", "old resumable run")
 	_check(FileAccess.get_file_as_string(c.save_path) == old_text, "opening the title leaves the old save bytes alone")
+	old["meta"]["renown"] = 23
+	_write(c.save_path, JSON.stringify(old))
 	(main.title.menu.get_child(0) as Button).pressed.emit()
 	var resumed = main.campaign.C if main.campaign != null else null
 	_check(resumed != null and resumed.page.get("kind") == "map" and resumed.RUN["v"] == 2
-		and resumed.RUN["fleet"].size() == old["run"]["fleet"].size() and resumed.META["renown"] == 22,
-		"the actual Continue button resumes the migrated fleet and profile")
+		and resumed.RUN["fleet"].size() == old["run"]["fleet"].size() and resumed.META["renown"] == 23,
+		"the actual Continue button re-reads the latest profile and migrates the fleet")
 	if main.campaign != null:
 		main.campaign.free()
 		main.campaign = null
 	await _check_round_continue_undo(main, c)
 	if main.campaign != null: main.campaign.free()
 	main.free()
-	if failures == 0: print("PASS: title offers Continue only for a resumable run, and loads an old run")
+	_check_rules_cache()
+	if failures == 0: print("PASS: title save preview, Continue recovery and isolated campaign battle rules")
 	quit(0 if failures == 0 else 1)
+
+
+func _check_title_refresh(main: TestMain, path: String, profile: String) -> void:
+	var title := CountingTitle.new()
+	title.main = main
+	main.add_child(title)
+	for i in 3: await process_frame
+	_check(title.reads == 1 and title.first_label == "New run" and title.playtest_lbl.text.begins_with("Playtest:"),
+		"one resolution supplies both controls for an empty slot")
+	_write(path, "{ damaged")
+	title._rebuild()
+	for i in 3: await process_frame
+	_check(title.reads == 2 and title.summary["brokenRun"] and not title.summary["has_run"]
+		and title.first_label == "Continue run", "a corrupt slot offers broken run recovery on refresh")
+	var backup: Dictionary = JSON.parse_string(profile)
+	backup["meta"]["opts"]["playtestAll"] = false
+	_write(path + ".bak", JSON.stringify(backup))
+	title._rebuild()
+	for i in 3: await process_frame
+	_check(title.reads == 3 and title.summary["used_backup"] and title.first_label == "New run"
+		and title.playtest_lbl.text.begins_with("Playtest unlocks are off"), "one refresh recovers the backup profile")
+	backup["meta"]["opts"]["playtestAll"] = true
+	_write(path, JSON.stringify(backup))
+	_check(title._playtest_on() == true, "a standalone query sees a write immediately")
+	title._rebuild()
+	for i in 3: await process_frame
+	_check(title.reads == 5 and not title.summary["used_backup"] and title.playtest_lbl.text.begins_with("Playtest:"),
+		"a valid primary replaces the backup on the next build")
+	title.free()
 
 
 func _check_round_continue_undo(main: TestMain, c: Campaign) -> void:
@@ -138,6 +183,60 @@ func _check_title(main: TestMain, first: String, case_name: String) -> void:
 	for i in 3: await process_frame
 	var button := main.title.menu.get_child(0) as Button
 	_check(button.text == first and button.has_focus(), "%s should show and focus %s, got %s" % [case_name, first, button.text])
+
+
+func _check_rules_cache() -> void:
+	var host := Host.new()
+	var first := API.new()
+	var second := API.new()
+	var reference := API.new()
+	if host._load_battle_rules(first) != "" or reference.load_rules() != "":
+		_check(false, "load campaign and standalone rules")
+		host.free()
+		return
+	var pristine: Dictionary = host._rules_cache._tables
+	_check(not pristine.is_empty() and not is_same(first.R.TB, pristine), "first battle owns a private table copy")
+	for api: API in [reference, first]:
+		api.round_saves = true
+		api.new_battle_scenario("s1")
+	first.R.RAMP["vet"] = -1
+	first.R.META["test"] = true
+	first.R.UID = 9999
+	first.R.rng.rnd_seed(3698)
+	var error := host._load_battle_rules(second)
+	_check(error == "" and is_same(pristine, host._rules_cache._tables), "second battle reuses the verified payload")
+	if error == "":
+		_check(second.R.B == null and second.R.RUN == null and second.R.UID == 1 and second.R.events.is_empty()
+			and second.R.rng != first.R.rng and second.R.rng.rng_s == 0, "battle state, IDs and dice start fresh")
+		_check(second.R.RAMP == reference.R.RAMP and not second.R.META.has("test")
+			and not is_same(second.R.RAMP, pristine["RAMP"]), "nested tables and profile are private on a cache hit")
+		second.round_saves = true
+		second.new_battle_scenario("s1")
+		_check(not reference.round_snap.is_empty() and first.round_snap == reference.round_snap
+			and second.round_snap == reference.round_snap, "both battles match the standalone round snapshot byte for byte")
+	_check_custom_rules(host._rules_cache)
+	host.free()
+
+
+func _check_custom_rules(cache: API.TableCache) -> void:
+	var path := "user://rules_3698.json"
+	var source := FileAccess.get_file_as_string(API.TABLES_PATH)
+	var checksum: String = JSON.parse_string(source)["sha256"]
+	var shipped: Dictionary = cache._tables
+	_write(path, source)
+	_check(API.new().load_rules(path, cache) == "" and not is_same(shipped, cache._tables),
+		"a custom path needs its own verification")
+	_write(path, source.replace(checksum, "0".repeat(checksum.length())))
+	for i in 2:
+		var invalid := API.new()
+		var error := invalid.load_rules(path, cache)
+		_check(error.begins_with("table checksum differs") and invalid.load_error == error
+			and invalid.R.TB.is_empty() and cache._tables.is_empty(), "a same-size checksum failure is never cached")
+	_write(path, "{ damaged")
+	_check(API.new().load_rules(path, cache).begins_with("invalid JSON") and cache._tables.is_empty(),
+		"unreadable table data stays uncached")
+	_write(path, source)
+	_check(API.new().load_rules(path, cache) == "" and not cache._tables.is_empty(), "repaired rules load immediately")
 
 
 func _write(path: String, text: String) -> void:

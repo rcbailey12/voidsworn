@@ -138,7 +138,8 @@ func render(beat_no: int, ctx: Dictionary) -> Dictionary:
 	if vers.is_empty():
 		return {}
 	var prefix := "arc_%s_%d" % [str(A.get("fac", "")), beat_no]
-	var v := pick_variant(vers, ctx.get("seen", {}), prefix, int(ctx.get("seed", 0)))
+	var v := str(ctx.get("variant", ""))
+	if not vers.has(v): v = pick_variant(vers, ctx.get("seen", {}), prefix, int(ctx.get("seed", 0)))
 	var beat: Dictionary = vers[v]
 	var c := ctx.duplicate()
 	c["rival_deed"] = rival.deed(ctx.get("nem"), int(ctx.get("seed", 0))) if ctx.get("nem") is Dictionary else ""

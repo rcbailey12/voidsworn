@@ -949,6 +949,7 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
     $variant = $argLine -replace '(?:^|\s)--path(?:\s+|=)(?:"[^"\r\n]+"|[^\s"]+)', ''
     $sharedImport = Open-SharedImport $gpuRoot $project $engine $variant
     Import-SharedGodotSeed $sharedImport
+    Write-JobStepEvidence (Format-SharedImportEvidence $sharedImport 'before_import')
     $note = "shared Godot import $($sharedImport.Pin): $($sharedImport.Assets) assets, $($sharedImport.Linked) linked bytes"
     Write-Output $note
     Write-JobStepEvidence $note
@@ -1338,7 +1339,10 @@ exit 124
   foreach ($child in $tree.Values) { $child.Dispose() }
 }
 } finally {
-  if ($sharedImport) { $sharedImport.Lock.Dispose() }
+  if ($sharedImport) {
+    $sharedImport.Lock.Dispose()
+    Write-JobStepEvidence (Format-SharedImportEvidence $sharedImport 'after_import')
+  }
   if (-not $watch -and -not $displayReported) {
     $displayWhy = if ($jobGpu -eq 'none') { 'not a GPU step' }
       elseif ($script:pcStepRec.reason) { $script:pcStepRec.reason }

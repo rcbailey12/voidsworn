@@ -273,7 +273,7 @@ def hull_side_point(x0, x1, s, z0, avoid=(), clear=BREACH_CLEAR, zs=None):
     Returns (loc, outward normal, clearance) or None. z0 is the section's preferred side height (the faction's placement); the
     heights searched are zs, else the middle 80 percent of the hull's own height."""
     best = None; xm = (x0 + x1) / 2; h = HULL_Z[1] - HULL_Z[0]
-    for x in np.linspace(x0, x1, 25):
+    for x in ((x0,) if x0 == x1 else np.linspace(x0, x1, 25)):
         for z in (np.linspace(HULL_Z[0] + .1 * h, HULL_Z[1] - .1 * h, 17) if zs is None else zs):
             loc, nrm, _, _ = HT.ray_cast(Vector((x, s * .6, z)), Vector((0, -s, 0)), 1.2)
             if loc is None or nrm.y * s < .55: continue             # a side face, facing out
@@ -333,8 +333,18 @@ def authored(kind):
         x, y, z = p['pos']
         if kind == 'core': out.append(dict(p=Vector((x, y, z)))); continue
         s = 1 if p.get('side') == 'P' else -1 if p.get('side') == 'S' else (1 if y > 0 else -1)
-        got = hull_side_point(x - AUTHORED_REACH, x + AUTHORED_REACH, s, z, avoid, clear=BREACH_CLEAR if kind == 'breach' else 0.0,
-                              zs=np.linspace(z - AUTHORED_REACH, z + AUTHORED_REACH, 17))
+        x0, x1 = x - AUTHORED_REACH, x + AUTHORED_REACH
+        zs = np.linspace(z - AUTHORED_REACH, z + AUTHORED_REACH, 17)
+        # A refit can expose a closer spot. A sheet may reserve its previous sample
+        # on the same grid, still requiring a real outward hull hit and clear parts.
+        sample = sc.get('r209_breach_samples', {}).get(p['name']) if kind == 'breach' else None
+        if sample is not None:
+            dx, dz = sample
+            if not (-12 <= dx <= 12 and -8 <= dz <= 8):
+                die(f'{p["name"]}: breach sample outside the authored search')
+            x0 = x1 = np.linspace(x0, x1, 25)[12 + dx]
+            zs = [zs[8 + dz]]
+        got = hull_side_point(x0, x1, s, z, avoid, clear=BREACH_CLEAR if kind == 'breach' else 0.0, zs=zs)
         if got is None or abs(got[0].z - z) > AUTHORED_REACH:
             die(f'the build\'s {p["name"]} at x {x:.3f}, z {z:.3f} ({"port" if s > 0 else "starboard"}) has no open hull side within {AUTHORED_REACH}'
                 + (f' and {BREACH_CLEAR} clear of every part' if kind == 'breach' else '') + ': move it on the build sheet')
@@ -619,6 +629,10 @@ for m in HP['muzzles']:
               radius=float(m.get('radius') or 0), socket=m['socket'])
     tk = turret_of(m)
     if tk is not None: ex['turret'] = tk
+    if m.get('launch_along_bore'):
+        if tk is not None or (wk, arc) != ('torp', 'F'):
+            die(f'{m["socket"]}: bore launch needs a fixed forward torpedo tube')
+        ex['launch_along_bore'] = True
     if m['socket'] in IRIS_SRC:
         if tk is not None or (wk, arc) != ('pulsar', 'F'):
             die(f'{m["socket"]}: an Iris needs a fixed forward pulsar socket')

@@ -430,6 +430,7 @@ uniform float gain = 0.6;
 uniform float seed = 0.0;
 uniform float storm = 0.0;
 uniform float storm_rate = 3.0;
+uniform bool reduce_flashing = false;
 uniform float oct = 4.0;
 void vertex() {
 	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
@@ -444,7 +445,7 @@ void fragment() {
 	float m = smoothstep(0.32, 0.8, n) * pow(clamp(1.0 - r, 0.0, 1.0), 1.6);
 	vec3 c = mix(a, b, smoothstep(0.4, 0.8, n));
 	float fl = 0.0;
-	if (storm > 0.0) {
+	if (storm > 0.0 && !reduce_flashing) {
 		float k = floor(TIME * storm_rate + seed * 7.0);
 		fl = step(0.86, fract(sin(k * 12.9898 + seed) * 43758.5453)) * storm * smoothstep(0.55, 0.75, n);
 	}

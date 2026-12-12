@@ -103,15 +103,15 @@
       }
     },
     "deed": {
-      "zealous": "{He} chalked the station's crew roll onto the blast doors before torching the fuel bay.",
-      "proud": "{He} burned {his} hull code and command title straight across the main docking apron with a lance.",
-      "cruel": "{He} torched every supply bay except one medical locker and taped a spare beacon to the handle.",
-      "methodical": "{He} pinned a stamped debt sheet to the airlock with your flagship's name written third."
+      "zealous": "{He} chalked the names of the dead across a strip of torn plating.",
+      "proud": "{He} burned {his} hull code and command title into the metal with a lance.",
+      "cruel": "{He} left a rescue beacon calling out to an empty lane.",
+      "methodical": "{He} pinned a stamped debt sheet to the wreckage with your flagship's name written third."
     },
     "final_by": {
       "sun": "Right behind me sits the siphon killing Vesper's stars. Clear out or we burn straight through your hulls!",
       "remembers": "You bloodied us on the way here. I dragged my flagship all the way to the Hollow Sun to pay you back.",
-      "mercy": "Heard you wasted fuel pulling stragglers out of the dark. Nice gesture, won't keep your bulkheads intact here.",
+      "mercy": "You still make room for mercy in a war like this. Let's see how long that lasts.",
       "ruthless": "You looted and burned your way across three sectors just like the raiders we fight. Good, makes shooting you easier."
     }
   },
@@ -208,16 +208,16 @@
       }
     },
     "deed": {
-      "methodical": "{He} bolted an itemized seizure receipt to the docking clamp with a timestamp for the next inspection.",
-      "proud": "{He} stamped a Directorate seizure notice across the main airlock with {his} personal seal.",
-      "patient": "{He} welded the outer hatches shut and broadcast a timetable naming the exact hour your fleet would arrive.",
+      "methodical": "{He} left an itemized seizure receipt on a beacon, complete with an inspection date.",
+      "proud": "{He} stamped the wreckage with a Directorate seizure notice and {his} personal seal.",
+      "patient": "{He} broadcast a timetable naming the exact hour your fleet would arrive.",
       "cunning": "{He} left an open beacon aimed straight into an unmapped minefield and signed it with a polite compliance notice."
     },
     "final_by": {
       "sun": "Registry Order 41 assigns sole orbital control of the Hollow Sun to the Meridian Directorate. Stand down now.",
       "remembers": "Meridian completed its review of our earlier engagement. The conclusion recommends permanent removal of your fleet.",
-      "mercy": "Intelligence reports you diverted to rescue stranded crews along the way. Compassionate, though tactically expensive.",
-      "ruthless": "You abandoned allied convoys and looted neutral depots to reach this rim. Even the Registry considers your record excessive."
+      "mercy": "Your record shows a preference for restraint. Meridian can offer you one last chance to stand down.",
+      "ruthless": "Even the Registry considers your record excessive. We came prepared."
     }
   },
   "corsair": {
@@ -313,15 +313,15 @@
       }
     },
     "deed": {
-      "cunning": "{He} bolted a scorched kill-plate onto the airlock with your flagship's serial gouged through the center.",
-      "greedy": "{He} stripped every gun mount and thruster coil off the depot, then came back for the copper wiring.",
-      "proud": "{He} tore three deep claw-gouges across the docking frame so every passing pack would know {his} mark.",
-      "cruel": "{He} welded the crew inside the outer airlock with ten minutes left on the oxygen scrubbers."
+      "cunning": "{He} left a scorched kill-plate with your flagship's serial gouged through the center.",
+      "greedy": "{He} stripped the metal down to the last scrap of copper wire.",
+      "proud": "{He} tore three deep claw-gouges across the surface so every passing pack would know {his} mark.",
+      "cruel": "{He} nailed a dead distress beacon to a piece of torn armor."
     },
     "final_by": {
       "sun": "Every warlord in the Ashfall belt wants the Hollow Sun's wrecks, and you brought a whole fresh fleet to the pile!",
       "remembers": "You dented my hull last time and let me walk away. Big mistake, {you}, come add another trophy to my bow!",
-      "mercy": "Heard you stopped to play nursemaid for crippled ships on your way in. Soft captains make easy salvage!",
+      "mercy": "Heard you go soft when the begging starts. My pack won't beg!",
       "ruthless": "Heard you tore through three sectors without blinking. Good! Finally somebody worth ripping apart!"
     }
   },
@@ -418,15 +418,15 @@
       }
     },
     "deed": {
-      "ravenous": "{He} dissolved every bulkhead, conduit, and pressure door. Only scorched outer ribs remained.",
-      "cruel": "{He} chewed slowly through the life-support ring. The comms stayed open. The outer docks heard.",
-      "cunning": "{He} left the docking lights green and cargo bays unlocked. Cold spore-sacs waited behind each bulkhead.",
-      "patient": "{He} waited in cold orbital shadow while the convoy unloaded. Only the loaded hulls were eaten."
+      "ravenous": "{He} dissolved the metal to a thin lace of scorched ribs.",
+      "cruel": "{He} left a living nerve strand pulsing a distress call.",
+      "cunning": "{He} left cold spore-sacs tucked behind every loose scrap of plating.",
+      "patient": "{He} left a trail of acid pits leading back into the shadows."
     },
     "final_by": {
       "sun": "Five other cores pour heat behind your ships. Move aside. Or we'll digest you with them.",
       "remembers": "We grew new flesh from your burns. Let's taste those guns again.",
-      "mercy": "You left wounded hulls uneaten. That waste won't live in the cold.",
+      "mercy": "You let prey slip away. That waste won't live in the cold.",
       "ruthless": "You stripped and burned your way to the cores. Hunger knows the taste of its own."
     }
   },
@@ -523,15 +523,15 @@
       }
     },
     "deed": {
-      "cunning": "{He} left the whole station intact except one optical relay pulled so cleanly the crew missed it for six days.",
-      "proud": "{He} mounted one flawless hand-ground prism in the docking bay that no outer yard can match.",
-      "patient": "{He} turned every solar mirror on the depot toward the Hollow Sun and killed the station's clocks.",
-      "cruel": "{He} cut the emergency generators and held orbit until every interior lamp went dark one deck at a time."
+      "cunning": "{He} stole an optical relay so cleanly the empty socket still shines.",
+      "proud": "{He} left a flawless hand-ground prism that no outer yard can match.",
+      "patient": "{He} aligned the fragments to point toward the Hollow Sun.",
+      "cruel": "{He} fused the debris into a glass likeness of Ardent going dark."
     },
     "final_by": {
       "sun": "Our ancestors built the Lattice forty centuries ago, and our optical archives still hold the day it killed Ardent. Neither the Eclipse nor you will steal another core.",
       "remembers": "No commander had scarred my hull in three centuries until you crossed my lane. I've been replaying that fight ever since.",
-      "mercy": "You spared an old relay back in the outer sectors. Rare restraint, though it won't let you pass this rim.",
+      "mercy": "Your restraint has reached our ears. It won't earn you passage through this rim.",
       "ruthless": "You smashed everything in your path to reach this dead star. That's exactly how Ardent died the first time."
     }
   },
@@ -628,10 +628,10 @@
       }
     },
     "deed": {
-      "patient": "{He} left a cold countdown running on the docking screen, zeroed to the minute your fleet dropped out of jump.",
-      "proud": "{He} hijacked every screen on the station to loop the final recorded minute of Ardent burning.",
-      "cruel": "{He} copied the whole crew into {his} mobile Archive and left their living bodies standing at empty consoles.",
-      "methodical": "{He} logged every weapon mount in the depot and left the survey pinned with your hull code circled."
+      "patient": "{He} left a cold countdown running on a beacon, timed to your arrival.",
+      "proud": "{He} hijacked the local band to loop the final recorded minute of Ardent burning.",
+      "cruel": "{He} left a recording of a dying voice asking the Archive for a body.",
+      "methodical": "{He} cataloged every fragment and signed the survey with your hull code."
     },
     "final_by": {
       "sun": "Behind me hangs the stellar frame that will give Ardent back its noon. You won't keep a single core out of it.",
