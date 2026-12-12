@@ -50,6 +50,19 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 	if state == "zero":
 		R["stats"] = {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}
 		R["sector"] = 1; R["t0"] = 0; R["coreSync"] = {}; C.tel_log.clear(); C.META["heirs"].erase(fac)
+	if state == "battle_loss":
+		var api := preload("res://rules/battle_api.gd").new()
+		check(api.load_rules() == "", "battle rules loaded")
+		api.new_battle(R, {"campaign": true, "node": R["map"]["cols"][0][0]["id"], "seed": 2082, "kind": "battle",
+			"obj": "rout", "col": 1, "map": "belt", "shape": "open", "arena": "strip",
+			"fac": "hegemony", "enemies": [{"tpl": "h_picket"}]})
+		for ship in api.R.caps("player"):
+			ship["hp"] = 1.0
+			api.R.B["well"] = {"q": ship["q"], "r": ship["r"]}
+			api.R.wellTick(ship, [])
+			api.R.flush_deferred()
+		C.finish_battle("loss", api.R.B)
+		return
 	C.endRun(state == "win", state == "abandoned")
 
 func lum(c: Color) -> float:
@@ -142,6 +155,73 @@ func capture(name: String) -> void:
 	if preload("res://render/placeholder_guard.gd").stop_if_any(): return
 	check(preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), shots.path_join("DB1_" + name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage()) == OK, "capture " + name)
 	print("shot DB1_" + name)
+
+func close_failed_defeat_report() -> void:
+	check(C.modal_d != null and C.modal_d["kind"] == "defeat_report"
+		and not C.modal_d["data"]["summary"]["ship_rollups"].is_empty()
+		and C.save_failure_open(), "defeat report covers a pending failed save")
+	ui._campaign_action("title")
+	ui._campaign_action("closeModal")
+	await frames()
+	check(C.page["kind"] == "end" and C.modal_d != null and C.modal_d["kind"] == "saveFailed"
+		and not ui._end_confirmed, "closing defeat report restores mandatory recovery")
+
+func save_failure_checks() -> void:
+	var path := "user://debrief_3697_%d.json" % OS.get_process_id()
+	var blocked := path.path_join("no_such_folder/save.json")
+	C.persist_on = true
+	for state in ["win", "loss", "battle_loss"]:
+		C.save_path = blocked
+		fixture(state)
+		await frames()
+		var result: String = C.save_text()
+		if state == "battle_loss": await close_failed_defeat_report()
+		var run: Dictionary = C.page["data"]["run"]
+		var carry: Dictionary = run["carry"].duplicate(true)
+		check(C.save_failure_open() and not C.last_save_ok and ui.debrief.primary.disabled
+			and ui.debrief.exits.all(func(b): return b.disabled), state + " holds the unsaved result")
+		ui.debrief.advance()
+		ui._end_confirm()
+		C.act("closeModal")
+		for action in ["title", "newRunScreen", "nextFac", "progTab"]:
+			ui._campaign_action(action)
+		ui._campaign_action("retrySave")
+		check(not ui._end_confirmed and C.page["kind"] == "end" and C.save_failure_open()
+			and C.save_text() == result, state + " blocks exits and a failed retry pays nothing twice")
+		C.save_path = path
+		ui._campaign_action("retrySave")
+		await frames()
+		check(C.last_save_ok and C.modal_d == null and FileAccess.get_file_as_string(path) == result
+			and C.META["renown"] == 34 + carry["ren"] and run["carry"] == carry and not Campaign.has_saved_run(path),
+			state + " retry saves the exact profile, log and completed checkpoint once")
+		ui._campaign_action("title")
+		check(C.page["kind"] == "end" and not ui._end_confirmed, "saving alone does not confirm training")
+		if state == "win":
+			var heir = C.shadowAdmirals("voidsworn", "vex").back()
+			ui.debrief.choose_heir(heir)
+			C.save_path = blocked
+			ui._end_confirm()
+			check(C.save_failure_open() and not ui._end_confirmed, "a failed priority change keeps exits locked")
+			C.save_path = path
+			ui._campaign_action("retrySave")
+			check(JSON.parse_string(FileAccess.get_file_as_string(path))["meta"]["heirs"]["voidsworn"] == heir,
+				"retry includes the selected priority admiral")
+		else:
+			ui._end_confirm()
+		ui._campaign_action("title")
+		check(C.page["kind"] == "title", state + " allows exit after save and confirmation")
+	var previous := FileAccess.get_file_as_string(path)
+	C.save_path = blocked
+	for state in ["win", "battle_loss"]:
+		fixture(state)
+		await frames()
+		if state == "battle_loss": await close_failed_defeat_report()
+		C.save_path = path
+		ui._campaign_action("quitWithoutSaving")
+		check(C.page["kind"] == "title" and not C.save_failure_open() and FileAccess.get_file_as_string(path) == previous,
+			state + " explicit discard leaves the prior profile intact")
+		C.save_path = blocked
+	C.persist_on = false
 
 func run() -> void:
 	var args = OS.get_cmdline_user_args()
@@ -356,6 +436,7 @@ func run() -> void:
 	var base_win: String = str(C.TB["RUN_ENDING"]["voidsworn"]["win"])
 	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1}}, true) != base_win, "voidsworn: a sold shard without buyback gets the sale ending")
 	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1, owed: "vs_bought"}}, true) == base_win, "voidsworn: buying back your standing at beat 3 restores the plain win")
+	if shots == "": await save_failure_checks()
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)

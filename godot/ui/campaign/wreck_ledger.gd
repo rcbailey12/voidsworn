@@ -95,8 +95,9 @@ func handle_key(e: InputEventKey) -> bool:
 	var n := e.keycode - KEY_1
 	if n < 0 or n >= 9: n = e.keycode - KEY_KP_1
 	if n >= 0 and n < 9:
-		if n >= wrecks.size(): return false
-		select(n); return true
+		# Digits only preview wrecks. Even a missing row owns its key.
+		select(n)
+		return true
 	match e.keycode:
 		KEY_R: return choose("mod")
 		KEY_C: return choose("cred")
@@ -203,7 +204,8 @@ func _draw_detail() -> void:
 	for kind in options(selected):
 		choices.add_child(_option(kind, w, y))
 	if pick == "mod" and C.jt(y.get("mod")):
-		ui._refit_fit_choices(detail, y["mod"], "fitWreckRefit", str(selected) + ":", acts)
+		# Fit buttons belong only to this preview. Never append them to the modal shortcuts.
+		ui._refit_fit_choices(detail, y["mod"], "fitWreckRefit", str(selected) + ":", acts.duplicate())
 	var foot := ui.hbox(12) as HBoxContainer
 	var said := ui.lbl(summary(), 17, ui.BONE, null) as Label
 	said.name = "WreckSummary"
