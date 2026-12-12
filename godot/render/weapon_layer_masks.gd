@@ -4,22 +4,23 @@ extends RefCounted
 const STREAK := """
 vec2 bolt_streak(vec2 uv, int profile, float age) {
 	float x = uv.x;
-	float nose = profile == 10 ? 0.74 : 0.70;
+	float nose = profile == 10 ? 0.78 : 0.72;
 	float taper = max(min(x / nose, (1.0 - x) / (1.0 - nose)), 0.0);
 	float centre = 0.0;
 	if (profile == 12) {
-		centre = sin(x * 11.0 + age * 16.0) * 0.065 * taper;
-		taper *= 0.80 + 0.20 * cos(x * 19.0 - age * 19.0);
+		centre = sin(x * 13.0 + age * 18.0) * 0.075 * taper;
+		taper *= 0.76 + 0.24 * cos(x * 21.0 - age * 21.0);
 	}
 	float y = abs(uv.y - centre);
 	float shape = profile == 11 ? taper : sqrt(taper);
-	float edge = shape * (profile == 10 ? 0.28 : 0.43);
-	float ends = smoothstep(0.0, 0.10, x) * (1.0 - smoothstep(0.91, 1.0, x));
-	float aa = clamp(fwidth(uv.y) * 0.42, 0.015, 0.21);
+	float edge = shape * (profile == 10 ? 0.30 : 0.45);
+	float ends = smoothstep(0.0, 0.08, x) * (1.0 - smoothstep(0.92, 1.0, x));
+	float aa = clamp(fwidth(uv.y) * 0.40, 0.014, 0.20);
 	float sheath = (1.0 - smoothstep(max(edge - aa, 0.0), edge + aa, y)) * ends;
-	float front = profile == 10 ? smoothstep(0.14, 0.49, x) : smoothstep(0.29, 0.73, x);
-	float core = (1.0 - smoothstep(0.02, max(0.03, edge * 0.44 + aa * 0.5), y)) * front * ends;
-	return vec2(core, sheath);
+	float wake = (1.0 - smoothstep(max(edge * 0.65 - aa, 0.0), edge * 1.15 + aa, y)) * smoothstep(0.0, 0.65, 1.0 - x) * smoothstep(0.0, 0.14, x) * 0.55;
+	float front = profile == 10 ? smoothstep(0.16, 0.54, x) : smoothstep(0.32, 0.76, x);
+	float core = (1.0 - smoothstep(0.018, max(0.028, edge * 0.40 + aa * 0.45), y)) * front * ends;
+	return vec2(core, max(sheath, wake));
 }
 """
 

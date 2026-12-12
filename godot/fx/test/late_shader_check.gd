@@ -7,6 +7,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const DEBRIS := preload("res://fx/layers/debris.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const BOOK := preload("res://fx/layers/book.gd")
 
 var failures := 0
 
@@ -117,6 +118,11 @@ func _check_damage_warmup(fx, world: Node3D) -> void:
 	fx.release()
 	await warm.warmup(cam, 0)
 	check(HULL.late_watch, "the warm-up enables the late watch")
+	var wanted := BOOK.warm_paths()
+	var cache: Dictionary = warm.dstate.get("weapon_atlases", {})
+	var cold := wanted.filter(func(p): return not (cache.get(p) is Texture2D))
+	check((wanted.size() >= 60 or not BOOK.FX_LAYERS.on("impact")) and cold.is_empty(),
+		"the warm-up loads every weapon layer atlas (%d wanted, cold: %s)" % [wanted.size(), str(cold.slice(0, 3))])
 	for alpha in [false, true]:
 		var source := StandardMaterial3D.new()
 		source.disable_fog = true

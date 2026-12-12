@@ -352,6 +352,10 @@ func _status_afterbeats() -> void:
 		await process_frame
 
 
+func response_debris(target) -> String:
+	return str(WEAP._impact_response(target).get("debris", ""))
+
+
 # Run each contact recipe on the same box with four different hull materials.
 func _substance_hits() -> void:
 	for look in ["macro", "torp", "rockets", "gauss", "lance", "plasma", "crit"]:
@@ -428,15 +432,18 @@ func _substance_hits() -> void:
 				var maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
 				var flash_pic := target._dmg_root.get_node_or_null(NodePath(maps["flash"]["kind"])) as MeshInstance3D
 				var flash_mat := flash_pic.material_override as ShaderMaterial if flash_pic != null else null
-				var fire_mat := body.material_override as ShaderMaterial if body != null else null
-				var glow: Color = target.fac.damage_glow
 				_check(flash_mat != null and flash_mat.get_shader_parameter("ordnance_contact") == true
 					and (flash_mat.get_shader_parameter("metal_mote_tint") as Color).is_equal_approx(lamp),
 					label + ": capped shared flash takes the hull contact tint")
-				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_tight") == true
-					and fire_mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b)
-					and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
-					label + ": layered ordnance ignites the shared fire briefly")
+				if response_debris(target) == "drop":
+					_check(body == null, label + ": layered ordnance lights no fire on Chorus hide")
+				else:
+					var fire_mat := body.material_override as ShaderMaterial if body != null else null
+					var glow: Color = target.fac.damage_glow
+					_check(fire_mat != null and fire_mat.get_shader_parameter("impact_tight") == true
+						and fire_mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b)
+						and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
+						label + ": layered ordnance ignites the shared fire briefly")
 			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
 				var flash_look := first_flash_look if not first_flash_look.is_empty() else _flash_look(flash)
 				var tint := Vector3(lamp.r, lamp.g, lamp.b)

@@ -2228,8 +2228,23 @@ func _samples(n: int, cancel: GeometryCancel = null) -> void:
 
 
 func _find_bow() -> void:
-	var h = ray(Vector3(box.end.x + 5.0, c.y, c.z), Vector3(-1, 0, 0))
-	if h.is_empty():
+	# Sweep a vertical band along the centerline so a low or high bow cannon/prow
+	# (e.g. a bow lance below box.get_center().y) is never missed by a single c.y ray.
+	var best_x := -1e9
+	var best_p := Vector3.ZERO
+	var found := false
+	for iy in 7:
+		var y: float = box.position.y + (float(iy) + 0.5) / 7.0 * box.size.y
+		var h: Dictionary = ray(Vector3(box.end.x + 5.0, y, c.z), Vector3(-1, 0, 0))
+		if not h.is_empty():
+			var hp: Vector3 = h["p"]
+			if not found or hp.x > best_x:
+				best_x = hp.x
+				best_p = hp
+				found = true
+	if found:
+		bow = best_p
+	else:
 		var best = -1e9
 		for p in sp:
 			if p.x > best:
@@ -2237,8 +2252,6 @@ func _find_bow() -> void:
 				bow = p
 		if best < -1e8:
 			bow = Vector3(box.end.x, c.y, c.z)
-	else:
-		bow = h["p"]
 
 
 func _find_nozzles() -> void:
@@ -2894,7 +2907,7 @@ func surface(through: Vector3, out: Vector3) -> Dictionary:
 
 
 func _hp(pt: Dictionary) -> Dictionary:
-	return {"p": pt["p"], "n": pt["n"], "f": pt["f"], "src": "hp"}
+	return {"p": pt["p"], "n": pt["n"], "f": pt["f"], "src": "hp", "r": float(pt.get("r", 0.0))}
 
 
 # Gun muzzles for one volley: n entries, one per shot (HARDPOINTS.md "When shots outnumber points"). slot is the weapon's
@@ -2975,25 +2988,53 @@ func uses_fitted_weapon(slot: int, weapon: String) -> bool:
 	return false
 
 
+static func _weapon_family(weapon: String) -> String:
+	match weapon:
+		"battery", "hbattery", "autocannon", "scatter":
+			return "shell"
+		"turbo", "hturbo", "laser", "turret", "shard":
+			return "energy"
+		"gauss":
+			return "gauss"
+		"torp", "htorp", "startorp":
+			return "ordnance"
+		"lance", "ion", "pulsar", "nlance", "doom":
+			return "beam"
+		"flak", "gsentry", "spores":
+			return "flak"
+		"bioplasma", "tendril":
+			return "bio"
+		"guns", "bombs", "sporeb":
+			return "craft"
+	return ""
+
+
 # Every tier checks bearing and reach. The exact slot and weapon win among usable muzzles, followed by the weapon on
-# another slot, then another weapon on the requested slot. An empty list sends guns() to the plating fallback.
+# another slot, another weapon on the requested slot, then a compatible weapon-family mount on this hull (e.g. hbattery
+# onto battery broadside barrels, hturbo onto turbo turrets, htorp onto torp tubes) before any plating fallback.
 func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -> Array:
 	var same: Array = []
 	var by_weapon: Array = []
 	var by_slot: Array = []
+	var by_family: Array = []
+	var want_family := _weapon_family(weapon)
 	var fitted := uses_fitted_weapon(slot, weapon)
 	for pt in points.get("gun", []):
-		var ws: bool = weapon != "" and str(pt["weapon"]) == weapon
+		var pt_weapon := str(pt["weapon"])
+		var ws: bool = weapon != "" and pt_weapon == weapon
 		var matches_slot: bool = slot >= 0 and int(pt["slot"]) == slot
+		var matches_family: bool = want_family != "" and _weapon_family(pt_weapon) == want_family
 		var k := int(pt.get("tur", -1))
 		var weapon_skin: bool = k >= 0 and turrets[k].get("fitted_weapon", false)
 		if fitted and (not weapon_skin or k not in flex_mounts):
 			continue
-		if (fitted or weapon_skin) and slot >= 0 and not matches_slot:
-			continue  # do not borrow a different socket, including a fixed lance with the same weapon id
-		if not flank_sacs.is_empty() and str(pt["weapon"]) == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
+		# A fixed iris, flank sac or fitted socket belongs only to its authored weapon.
+		if weapon_skin or k in flank_sacs or pt.has("iris"):
+			if not ws or (slot >= 0 and not matches_slot):
+				continue
+		if not flank_sacs.is_empty() and pt_weapon == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
 			continue  # refuse obsolete deck points on earlier versions of this rig
-		if not (ws or matches_slot) or not _bears(pt, target_local, d):
+		if not (ws or matches_slot or matches_family) or not _bears(pt, target_local, d):
 			continue
 		if matches_slot:
 			by_slot.append(pt)
@@ -3001,11 +3042,15 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 				same.append(pt)
 		if ws:
 			by_weapon.append(pt)
+		if matches_family:
+			by_family.append(pt)
 	if not same.is_empty():
 		return same
 	if not by_weapon.is_empty():
 		return by_weapon
-	return by_slot
+	if not by_slot.is_empty():
+		return by_slot
+	return by_family
 
 
 func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
@@ -3377,6 +3422,7 @@ func muzzle_at(pt: Dictionary, yaw: float) -> Dictionary:
 func _turned(pt: Dictionary, aim: Dictionary) -> Dictionary:
 	var m := muzzle_at(pt, float(aim["yaw"]))
 	m["src"] = "hp"
+	m["r"] = float(pt.get("r", 0.0))
 	m["tur"] = int(pt["tur"])
 	m["yaw"] = float(aim["yaw"])
 	m["arrive"] = float(aim["arrive"])

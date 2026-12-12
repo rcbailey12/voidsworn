@@ -20,6 +20,7 @@ const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
 const INST := preload("res://fx/fx_instance_shader.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SPECIAL := preload("res://fx/fx_special.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const FACTIONS := ["voidsworn", "ithar", "corsair", "hegemony", "deathless", "chorus"]
 const DT := 1.0 / 60.0
 var failures := 0
@@ -78,7 +79,7 @@ func _draws(fx: Node) -> Dictionary:
 	return {"draws": meshes + batches, "pictures": pictures}
 
 
-func _stress(director_on: bool) -> Dictionary:
+func _stress(director_on: bool, frame_ms := 0.0) -> Dictionary:
 	var world := Node3D.new()
 	root.add_child(world)
 	var cam := Camera3D.new()
@@ -91,6 +92,8 @@ func _stress(director_on: bool) -> Dictionary:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "max", "shake": 0.0, "camera": cam, "seed": 3063, "director": director_on})
+	# Manual clocks skip measurement. Supply the same frame cost to both W2 runs.
+	fx.director.frame_ms = frame_ms
 	check(fx.director.idle(), "%s: the director is idle before the first volley" % ("on" if director_on else "off"))
 	var ids: Array = []
 	for row in 4:
@@ -692,8 +695,21 @@ func _run() -> void:
 	await _frame_marks()
 	await _rank_and_reset()
 	await _blast_shadow_filter()
+	var old_split := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "off")
+	LAYERS.reset()
 	var a: Dictionary = await _stress(false)
 	var b: Dictionary = await _stress(true)
+	OS.set_environment("VS_LAYER_SPLIT", "")
+	LAYERS.reset()
+	var la: Dictionary = await _stress(false, DIRECTOR.FRAME_FULL_MS)
+	var lb: Dictionary = await _stress(true, DIRECTOR.FRAME_FULL_MS)
+	OS.set_environment("VS_LAYER_SPLIT", old_split)
+	LAYERS.reset()
+	var lrow: Array = (lb["director"]["counts"] as Dictionary).get("flipbook", [0, 0, 0])
+	check(int(lrow[1]) > 0, "layered default, director on: background weapon pieces thin under load (%s)" % str(lrow))
+	check(int(lrow[2]) > 0, "layered default, director on: the key shot keeps its weapon pieces (%s)" % str(lrow))
+	check(int(lb["peak"]["draws"]) < int(la["peak"]["draws"]), "layered default: fewer effect draws with the director on (%d vs %d)" % [lb["peak"]["draws"], la["peak"]["draws"]])
 	var ca: Dictionary = a["director"]["counts"]
 	var cb: Dictionary = b["director"]["counts"]
 	check(int(a["gas_batched"]) == 0, "director off: every puff is today's picture")

@@ -27,6 +27,8 @@ const LOOK := preload("res://fx/faction_look.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const SP := preload("res://fx/layers/sparks.gd")   # is_glass only
+const DEATH := preload("res://fx/fx_death.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 
 const LIFT := 0.45          # world units (times k) a glow sits off the plate, clear of the soft depth fade
 const CORE_LIFE := 0.22     # seconds the contact core holds (full heat cap 0.25)
@@ -237,7 +239,54 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 # ---------------------------------------------------------------- after the weapon's recipe (fx_weapons._impact)
 
 static func heavy(lk: String) -> bool:
-	return lk in ["torp", "rockets", "star", "macro", "lance", "ion", "pulsar", "doom", "gauss"]
+	return lk in ["torp", "rockets", "star", "macro", "lance", "ion", "pulsar", "doom", "gauss", "nlance", "plasma"]
+
+
+static func light_covered(lk: String) -> bool:
+	return lk in ["las", "auto", "prism", "plasma_cannon", "needle", "junk", "scatter"]
+
+
+# Issue 3130: 3D bouncing hit sparks / molten slag / crystal splinters / organic droplets reusing #3064 DEATH.spawn_debris
+# (shared Jolt RigidBody3D pool with hull-layer bounce) and #3063 fx.director crowd thinning (no second debris system).
+static func bounce_sparks(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Vector3, k: float,
+		col: Color, response: Dictionary) -> void:
+	if fx.quality == "low" or not bool(fx.dstate.get("physics_on", false)):
+		return
+	var p: Vector3 = tg["p"]
+	var n: Vector3 = tg["n"]
+	var director = fx.get("director")
+	if director != null and not director.keep("spark", p):
+		return
+	var faction := str(response.get("faction", W._spark_faction(Tg)))
+	var bio := String(response.get("debris", "")) == "drop"
+	var glass := String(response.get("debris", "")) == "glass"
+	var count := 3 if (w >= 3 or lk in ["torp", "macro", "gauss", "lance", "nlance", "doom"]) else (2 if w >= 2 else 1)
+	if fx.quality != "max":
+		count = mini(count, 2)
+	var skip: Vector3 = W._outward(n, (dir - n * 2.0 * dir.dot(n)) * 0.65 + n * 0.55, 0.28)
+	var speed: float = (14.0 if heavy(lk) else 9.5) * k * fx.unit
+	var chip_size: float = clampf((0.18 if heavy(lk) else 0.13) * k * _weight(fx, W.family_of(lk)), 0.10, 0.27) * fx.unit
+	var rim: Color = col
+	if faction == "deathless":
+		rim = LOOK.core("deathless")
+	elif bio:
+		rim = LOOK.ichor("chorus")
+	elif glass:
+		rim = LOOK.core("ithar")
+	elif response.get("hot_plate", false):
+		rim = Color(1.0, 0.58, 0.18)
+	var piece := {"faction": faction, "dstyle": {"rim": rim}, "surface_origin": true}
+	if Tg != null and W._surface_hull_present(Tg):
+		var frame = tg.get("surface_frame")
+		var pose: Transform3D = frame if frame is Transform3D else Tg.xf()
+		piece["leash"] = Tg.id
+		if not bio:
+			piece["surface_finish"] = FRAGMENTS.plate_source(Tg, p, n, pose)
+	var origin: Vector3 = p + n * (0.28 * k * float(fx.unit))
+	var st_rng: int = fx.rng.state
+	fx.rng.state = st_rng ^ 0x31305b
+	DEATH.spawn_debris(fx, origin, skip * speed, count, chip_size, 0.45, piece)
+	fx.rng.state = st_rng
 
 
 # The star's fracture replaces the secondary glints, below the staged hit's own booked flash.
@@ -248,27 +297,45 @@ static func star_fracture(fx, target, p: Vector3, n: Vector3, at: float, tint: C
 
 
 # A penetrating or damaging hull hit, after its family recipe ran. k is the recipe's matter scale.
-static func contact(fx, W, lk: String, _w: int, Tg, tg: Dictionary, T: float, _col: Color, dir: Vector3, k: float) -> void:
+static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, k: float) -> void:
 	# These hits already stage the flash, core and gas in _big_hit.
-	if lk in ["torp", "rockets", "star"]: return
+	if lk in ["torp", "rockets", "star"]:
+		if Tg != null:
+			bounce_sparks(fx, W, lk, w, Tg, tg, T, dir, k, col, W._impact_response(Tg))
+		return
 	var c: Dictionary = fx.dstate.get("impact_layer_ctx", {})
 	var hd: Dictionary = c.get("hd", {}) if float(c.get("now", -1.0)) == float(fx.now) else {}
 	# the context stays for this hit's later beats (a critical's afterbeats read the same hit, Codex on PR 2461); the
 	# fx.now match above keeps a later hit from reading it
-	if Tg == null or not heavy(lk):
+	if Tg == null or (not heavy(lk) and not light_covered(lk)):
 		return
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var response: Dictionary = W._impact_response(Tg)
-	if response.debris == "drop":
-		return
 	var fam: String = W.family_of(lk)
-	var glow: Color = Color(1.0, 0.62, 0.26) if response.get("hot_plate", false) else Tg.fac.damage_glow
-	var calm := 0.6 if fx.reduce_flashing else 1.0
-	var torp := fam == "torp"
 	var wk: float = BOOK.size(fx, hd)
+	var calm := 0.6 if fx.reduce_flashing else 1.0
 	var st: int = fx.rng.state
+	# Issue 3130: 3D bouncing hit sparks / molten slag / crystal splinters / organic bile droplets
+	bounce_sparks(fx, W, lk, w, Tg, tg, T, dir, k, col, response)
+	if response.debris == "drop":
+		fx.rng.state = st
+		return
+	var glow: Color = Color(1.0, 0.62, 0.26) if response.get("hot_plate", false) else Tg.fac.damage_glow
+	if lk == "nlance" and Tg.faction != "deathless":
+		glow = LOOK.core("deathless")
+	# Issue 3130: extend baked weapon layers to light/energy/prism/plasma/beam weapons sized by BOOK.size (R493).
+	# Metal hulls never emit baked line-thread sparks (use molten embers + 3D bouncing slag via #3064 instead).
+	if fx.quality != "low" and (light_covered(lk) or lk in ["plasma", "ion", "pulsar"]):
+		var skip := _out(n, (dir - n * 2.0 * dir.dot(n)) * 0.7 + n * 0.45)
+		var glass: bool = SP.is_glass(Tg.faction) or lk in ["prism", "pulsar", "needle"]
+		var metal_hull: bool = W._metal_hit(Tg.faction)
+		var kind := "lw_impact_glints" if glass else ("lw_impact_embers" if metal_hull else ("lw_impact_threads_lance" if fam in ["energy", "lance"] else "lw_impact_threads_macro"))
+		var tint: Color = glow if Tg.faction == "deathless" else (col if lk in ["las", "prism", "plasma", "plasma_cannon", "ion", "pulsar", "needle"] else glow)
+		_draw(fx, kind, p + n * 0.12 * k, skip, T + 0.01, (0.95 if light_covered(lk) else 1.25) * k * wk,
+			0.34 if light_covered(lk) else 0.44, tint, 1.35 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, Tg)
 	# 1. Stage 2 kinetic_impact already draws wpn_impact_kinetic_core on macro/gauss entry contact; skip duplicate "impact" alias.
-	if fam != "lance" and not (lk in ["macro", "gauss"]):
+	if heavy(lk) and fam != "lance" and not (lk in ["macro", "gauss", "plasma"]):
+		var torp := fam == "torp"
 		var s: float = (1.8 if torp else 1.0) * k * wk * 0.55
 		var cpx: float = (22.0 if torp else 12.0) * float(tg.get("tk", 1.0))
 		var origin := p + n * LIFT * k
@@ -288,6 +355,14 @@ static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, r
 	var life := 1.65
 	var faction := str(response.get("faction", LOOK.FALLBACK))
 	var amount := LOOK.smoke(faction)
+	if amount <= 0.0:
+		# Issue 3123: a hull that makes no smoke but has its own gas (the Chorus bile mist) keeps its mist.
+		var mist := LOOK.scorch(faction)
+		fx.later(at, func l_ordnance_mist() -> void:
+			W._refresh_surface_contact(target, tg)
+			var normal: Vector3 = tg["n"]
+			W._impact_gas(fx, (tg["p"] as Vector3) + normal * 0.3 * k, normal, at, k, mist, 3, 4.5, "torp", 0.30, response))
+		return
 	fx.later(at, func l_ordnance_smoke() -> void:
 		var anchor: Node3D = W._refresh_surface_contact(target, tg)
 		var p: Vector3 = tg["p"]

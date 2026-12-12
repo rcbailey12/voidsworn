@@ -182,7 +182,21 @@ class Pool:
 		mi = P._instance(arr, mat, parent, name)
 		rid = mi.mesh.get_rid()
 
+	# A beam can bind the just-emitted slot without changing the sprite and ring APIs.
+	var last_packet := PackedFloat32Array()
+
+	func bind_beam(beam: Dictionary, role: String, fraction := -1.0, span_floor := 0.0, span_scale := 0.0) -> void:
+		if beam.is_empty():
+			return
+		var p := last_packet
+		var offset := (Vector3(p[4], p[5], p[6]) - Vector3(beam["from"])).dot(beam["dir"])
+		beam["particles"].append({"pool": self, "slot": posmod(head - 1, cap), "serial": emitted - 1,
+			"data": p, "role": role, "offset": offset})
+		if role == "lens":
+			beam["particles"].back().merge({"fraction": fraction, "floor": span_floor, "scale": span_scale})
+
 	func emit(p: PackedFloat32Array) -> void:
+		last_packet = p
 		if n_pending == 0:
 			start = head
 		for v in vpp:
@@ -193,6 +207,40 @@ class Pool:
 		if head >= cap:
 			flush()
 			head = 0
+
+	# Keep the original birth, lifetime and seed. Never overwrite a slot reused by a later shot.
+	func move_beam(part: Dictionary, origin: Vector3, axis: Vector3, length: float) -> void:
+		if emitted - int(part["serial"]) > cap:
+			return
+		var p: PackedFloat32Array = part["data"]
+		var directed: bool = part["role"] in ["ribbon", "ring", "lens", "harmonic"]
+		var resized := false
+		if part["role"] == "harmonic":
+			var speed := length / p[11]
+			resized = not is_equal_approx(p[1], speed)
+			p[1] = speed
+		elif part["role"] == "lens" and part["scale"] > 0.0:
+			var span := maxf(part["floor"], length * float(part["scale"]))
+			resized = not is_equal_approx(p[16], span * 0.9)
+			p[16] = span * 0.9
+			p[17] = span * 1.15
+		if not resized and Vector3(p[4], p[5], p[6]) == origin and (not directed or Vector3(p[8], p[9], p[10]) == axis) \
+				and (part["role"] != "ribbon" or is_equal_approx(p[11], length)):
+			return
+		p[4] = origin.x
+		p[5] = origin.y
+		p[6] = origin.z
+		if directed:
+			p[8] = axis.x
+			p[9] = axis.y
+			p[10] = axis.z
+		if part["role"] == "ribbon":
+			p[11] = length
+		flush()
+		var data := PackedFloat32Array()
+		for v in vpp:
+			data.append_array(p)
+		RenderingServer.mesh_surface_update_attribute_region(rid, 0, int(part["slot"]) * vpp * STRIDE * 4, data.to_byte_array())
 
 	func flush() -> void:
 		if n_pending == 0:
@@ -347,6 +395,8 @@ class Pictures:
 			return
 		mi.visible = false
 		mi.name = NAME
+		if mi.mesh != quad:
+			mi.mesh = quad
 		for m in mi.get_meta_list():
 			if not m in [&"pic_key", &"pic_bank", &"pic_gen"]: mi.remove_meta(m)
 		mi.set_meta("pic_live", false)

@@ -59,7 +59,7 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 	var hot := col.lerp(Color.WHITE, 0.22)
 	var u: float = fx.unit
 	# 1. today's booked core at the mouth (the one flash this shot spends)
-	W._burst(fx, p + dir * 0.5 * k, dir, t, 1.8 * k, "flash", 0.20, hot, 5.5, px)
+	W._burst(fx, p + dir * 0.14 * k * u, dir, t, 1.65 * k, "flash", 0.20, hot, 5.5, px)
 	fx.record_spawn(src, p, true)
 	if fx.quality == "low":
 		return
@@ -70,17 +70,66 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 		load("res://fx/fx_combat_vfx.gd").heavy_muzzle(fx, p, dir, t, col, k, w, src)
 	# 3. a soft pressure hoop across the bore, skipped under Reduce Flashing
 	if not fx.reduce_flashing:
-		BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.6 * sz * u, dir, 1.3 * sz), dir, t, 1.3 * sz, 0.18,
+		BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.22 * sz * u, dir, 1.05 * sz), dir, t, 1.05 * sz, 0.18,
 			col.lerp(Color.WHITE, 0.6), 1.2 * c, Vector3.ZERO, 0.5, 1.0, px * 0.4)
+		# Issue 3130: 3D sculpted muzzle flare petals and short hot-barrel heat shimmer on heavy guns
+		if w >= 2:
+			W.spawn_w2_muzzle_petals(fx, p + dir * 0.04 * k * u, dir, t, col, sz * (0.85 if w >= 3 else 0.65), 0.22, w >= 3)
+		if not dry and w >= 2:
+			fx.dst(p + dir * 0.35 * k * u, t + 0.02, 0.30, 0.55 * k, 1.45 * k, 1, 0.16, dir)
 	# 6. the barrel mouth glows and cools (heat, not flame: no light, no flash)
 	if dry:
-		BOOK.draw(fx, "lw_muzzle_heat", p, dir, t + 0.03, 0.8 * sz, 0.45, col, 1.1 * c, Vector3.ZERO, 1.0, 0.0)
+		BOOK.draw(fx, "lw_muzzle_heat", p, dir, t + 0.03, 0.72 * sz, 0.40, col, 1.1 * c, Vector3.ZERO, 1.0, 0.0)
 		return
-	BOOK.draw(fx, "lw_muzzle_heat", p + dir * 0.1 * sz * u, dir, t + 0.04, 0.7 * sz, 0.55, col, 1.5 * c, Vector3.ZERO,
+	BOOK.draw(fx, "lw_muzzle_heat", p + dir * 0.04 * sz * u, dir, t + 0.04, 0.65 * sz, 0.45, col, 1.5 * c, Vector3.ZERO,
 		1.0, 0.0, 4.0)
-	# 7. slow curved embers drift off the mouth and cool (no straight spark streaks)
-	BOOK.draw(fx, "lw_muzzle_embers_macro", p, dir, t + 0.02, 2.2 * sz, 0.9, col, 2.2 * c, dir * 1.5 * sz * u, 1.0, 1.0,
-		3.0)
+	# 7. Compact flash-coupled muzzle embers rooted strictly at the barrel mouth (burn out with the muzzle blast, never linger detached)
+	var ember_sz := 1.05 * sz
+	BOOK.draw(fx, "lw_muzzle_embers_macro", p - dir * 0.22 * ember_sz * u, dir, t + 0.015, ember_sz, 0.24, col,
+		1.6 * c, dir * 0.45 * sz * u, 0.92, 1.0, 3.0)
+
+
+# Issue 3130: layered light-weapon muzzle coverage (las, auto, prism, plasma, plasma_cannon, bio) sized by weapon_weight.gd (R493).
+# Spends zero flash budget (book=false); dry factions skip flame and embers.
+static func light_muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, px: float,
+		profile: int, src = null, w := 1, mn := Vector3.ZERO) -> void:
+	var W = _w()
+	var u: float = fx.unit
+	var faction: String = W._spark_faction(src)
+	var dry := _dry(faction)
+	var organic: bool = profile == W.MUZZLE_BIO
+	var ballistic: bool = profile == W.MUZZLE_BALLISTIC
+	var crystal: bool = profile == W.MUZZLE_CRYSTAL
+	var forward: bool = ballistic or organic
+	var offset: Vector3 = dir * k * (0.28 if forward else 0.12) * u
+	var lifetime := 0.23 if organic else 0.16
+	var core_life := 0.12 if forward else 0.15
+	fx.record_spawn(src, p, true)
+	# Book-free core pulse at the bore (preserves light-gun flash budget, issue 2194)
+	W._burst(fx, p + dir * k * 0.10 * u, dir, t, 1.30 * k, "flash", core_life, col,
+		2.4 if organic else 3.8, px, Vector3.ZERO, 1.0, 1.0, true, false)
+	if fx.quality != "low":
+		var c := _calm(fx)
+		var sz: float = k * BOOK.size(fx)
+		var hot := col.lerp(Color.WHITE, 0.25 if crystal else 0.32)
+		BOOK.draw(fx, "lw_muzzle_pop", p + dir * 0.06 * k * u, dir, t, 0.72 * sz, lifetime, hot,
+			(1.65 if organic else 2.2) * c, Vector3.ZERO, 0.95, 0.0, px * 0.55)
+		if not fx.reduce_flashing:
+			BOOK.draw(fx, "lw_muzzle_ring", _centred(p + dir * 0.14 * sz * u, dir, 0.85 * sz), dir, t, 0.85 * sz,
+				0.15 if ballistic else 0.19, hot, (0.95 if ballistic else 1.25) * c, Vector3.ZERO, 0.55, 1.0, px * 0.35)
+		BOOK.draw(fx, "lw_muzzle_heat", p + dir * 0.04 * sz * u, dir, t + 0.03, 0.52 * sz, 0.28, col,
+			1.05 * c, Vector3.ZERO, 1.0, 0.0)
+		if ballistic and not dry:
+			var l_ember_sz := 0.80 * sz
+			BOOK.draw(fx, "lw_muzzle_embers_macro", p - dir * 0.22 * l_ember_sz * u, dir, t + 0.01, l_ember_sz, 0.20, col,
+				1.3 * c, dir * 0.35 * sz * u, 0.88, 1.0, 2.5)
+		if w >= 3 and not ballistic and not organic and not fx.reduce_flashing:
+			W.spawn_w2_muzzle_petals(fx, p + dir * 0.04 * k * u, dir, t, col, sz * 0.68, 0.20, true)
+			fx.dst(p + dir * 0.32 * k * u, t + 0.02, 0.28, 0.50 * k, 1.35 * k, 1, 0.15, dir)
+	if not ballistic:
+		var bounce_dir: Vector3 = (mn + dir * 0.4).normalized() if mn.length_squared() > 0.01 else dir
+		var lp: Vector3 = p + bounce_dir * 1.0 * k * u if mn.length_squared() > 0.01 else p + offset
+		fx.light(lp, t, maxf(lifetime, 0.28), 4.0 if organic else 5.5, col, 1, 20.0)
 
 
 # Wet pressure ring for a fitted Chorus mouth. No smoke, flame or sparks.
@@ -109,76 +158,86 @@ static func gauss(fx, from: Vector3, dir: Vector3, tf: float, wind: float, col: 
 	if fx.quality != "low":
 		# the capacitor dump: hoops close on the mouth and its glow swells into the fire beat (under the flash line)
 		var dump := minf(0.16, wind)
-		BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.2 * ka, dir, 1.6 * sz), dir, tf - dump,
-			1.6 * sz, dump + 0.02, hot, 3.0 * c, Vector3.ZERO, 1.0, 1.0, 10.0)
+		BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.06 * ka, dir, 1.3 * sz), dir, tf - dump,
+			1.3 * sz, dump + 0.02, hot, 3.0 * c, Vector3.ZERO, 1.0, 1.0, 10.0)
 	# the rail's fire: a hot core, a forward glow lobe and the displaced-gas hoop opening down the shot (today's size)
 	# booked like today's flash sprite (kind 0), with the baked piece's own centre, size and life (Codex on PR 2461)
-	BOOK.draw_flash(fx, "lw_muzzle_flash_gauss", _centred(from + dir * 0.4 * ka, dir, 2.8 * sz), dir, tf, 2.8 * sz, 0.4,
+	BOOK.draw_flash(fx, "lw_muzzle_flash_gauss", _centred(from + dir * 0.12 * ka, dir, 2.1 * sz), dir, tf, 2.1 * sz, 0.36,
 		hot, 3.0, 0, W.MUZ_PX[3] * size)
-	fx.dst(from + dir, tf, 0.3, 1.0 * ka, 6.0 * ka, 0, 1.2)
+	fx.dst(from + dir * 0.35 * ka, tf, 0.28, 0.85 * ka, 4.2 * ka, 0, 1.2)
 	if fx.quality == "low":
 		return
+	if not fx.reduce_flashing:
+		W.spawn_w2_muzzle_petals(fx, from + dir * 0.04 * ka * u, dir, tf, col, sz * (0.85 if heavy else 0.65), 0.22, heavy)
 	# the ionised afterglow at the mouth, and the coils cooling along the rails (no flame, no smoke)
-	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.3 * ka * u, dir, tf + 0.04, 0.7 * sz, 0.35, col, 1.2 * c,
+	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.08 * ka * u, dir, tf + 0.04, 0.62 * sz, 0.32, col, 1.2 * c,
 		Vector3.ZERO, 1.0, 0.0)
 	for s in 2:
 		BOOK.draw(fx, "lw_muzzle_heat", from - dir * (1.1 - s * 0.6) * ka, dir, tf + 0.02, 0.5 * sz, 0.4, col, 0.9 * c,
 			Vector3.ZERO, 1.0, 0.0)
 
 
-# The gauss fire light, in the shot's own white (Eclipse violet-white) rather than the fixed cyan.
-static func gauss_light(fx, from: Vector3, mn: Vector3, tf: float, col: Color, ka: float) -> void:
-	fx.light(from + mn * 1.2 * ka, tf, 0.18, 7.8, col.lerp(Color.WHITE, 0.4), 0)
+# The gauss fire light, positioned slightly outside the turning barrel (mn + dir * 0.4) to light the firing ship's hull.
+static func gauss_light(fx, from: Vector3, mn: Vector3, tf: float, col: Color, ka: float, dir := Vector3.ZERO) -> void:
+	var bounce: Vector3 = (mn + dir * 0.4).normalized() if dir.length_squared() > 0.01 else mn
+	fx.light(from + bounce * 1.2 * ka, tf, 0.28, 7.8, col.lerp(Color.WHITE, 0.4), 0, 22.0)
 
 
 # --------------------------------------------------------------------------------------------------- beams
 
 # Replaces fx_weapons._beam_charge: the baked charge (hoops closing on the focus, motes spiralling in, the focus glow
 # swelling), one piece for every beam look; the needle draws it smaller and dimmer.
-static func beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String) -> void:
+static func beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: float, col: Color, k: float, look: String, beam := {}) -> void:
 	if charge <= 0.0:
 		return
 	var needle := look == "needle"
 	var sz: float = k * BOOK.size(fx) * (0.55 if needle else 1.0)
-	var size := 3.8 * sz
-	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.22 * k, dir, size), dir, fire - charge, size, charge,
-		col, (2.0 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, 15.0 if needle else 26.0)
+	var size := 2.6 * sz
+	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from + dir * 0.08 * k, dir, size), dir, fire - charge, size, charge,
+		col, (2.0 if needle else 3.0) * _calm(fx), Vector3.ZERO, 1.0, 1.0, 15.0 if needle else 26.0, null, -1.0, beam)
 
 
-# Replaces the emitter flash burst of the lance, ion, pulsar and doom beams in fx_weapons._shot.
-static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, col: Color, ka: float, lk: String, w := 2) -> void:
+# Replaces the emitter flash burst of the lance, ion, pulsar, needle, nlance and doom beams in fx_weapons._shot.
+static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, col: Color, ka: float, lk: String, w := 2, beam := {}) -> void:
+	var W = _w()
 	var u: float = fx.unit
-	var hot := col.lerp(Color.WHITE, 0.35)
+	var hot := col.lerp(Color.WHITE, 0.32)
 	var c := _calm(fx)
-	var sz: float = ka * BOOK.size(fx)
+	var needle := lk == "needle"
+	var sz: float = ka * BOOK.size(fx) * (0.62 if needle else 1.0)
 	# the emitter pop: a tight white-hot shell that snaps out and thins (it also carries the recoil a ring used to)
-	BOOK.draw(fx, "lw_muzzle_pop", from + dir * 0.2 * ka * u, dir, tf, 1.8 * sz, 0.22, hot, 3.0 * c, Vector3.ZERO, 1.0,
-		0.0, 16.0)
+	BOOK.draw(fx, "lw_muzzle_pop", from + dir * 0.06 * ka * u, dir, tf, 1.25 * sz, 0.18 if needle else 0.22, hot,
+		(2.2 if needle else 3.0) * c, Vector3.ZERO, 1.0, 0.0, 11.0 if needle else 16.0, null, -1.0, beam)
 	if fx.quality == "low":
 		return
+	if not needle and not fx.reduce_flashing:
+		# Issue 3130: 3D muzzle flare petals and shock collar on heavy beams, plus hot-barrel heat shimmer on lances
+		W.spawn_w2_muzzle_petals(fx, from + dir * 0.04 * ka * u, dir, tf, col, sz * (0.85 if w >= 3 or lk in ["lance", "nlance", "doom"] else 0.65), minf(dur, 0.30), true, beam)
+		if lk in ["lance", "nlance", "doom"]:
+			fx.dst(from + dir * 0.35 * ka * u, tf + 0.02, minf(dur + 0.18, 0.65), 0.55 * ka, 1.55 * ka, 1, 0.16, dir, beam)
 	# the emitter core: a flickering white-hearted glow held for the whole beam, so the beam starts on the ship. The baked
 	# core plays its 16 cells at one brightness; a few overlap back to back to cover a long beam.
 	var n := maxi(1, ceili(dur / 0.18))
 	for j in n:
 		var at := tf + dur * float(j) / float(n)
-		BOOK.draw(fx, "lw_muzzle_core_lance", from + dir * 0.18 * ka * u, dir, at, 1.0 * sz, dur / float(n) + 0.08, hot,
-			2.4 * c, Vector3.ZERO, 1.0, 0.0, 9.0)
+		BOOK.draw(fx, "lw_muzzle_core_lance", from + dir * 0.05 * ka * u, dir, at, 0.78 * sz, dur / float(n) + 0.08, hot,
+			(1.8 if needle else 2.4) * c, Vector3.ZERO, 1.0, 0.0, 6.0 if needle else 9.0, null, -1.0, beam)
 	# the emitter cools when the beam cuts off
-	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.15 * ka * u, dir, tf + dur - 0.04, 0.9 * sz, 0.4, col, 1.4 * c,
-		Vector3.ZERO, 1.0, 0.0)
+	BOOK.draw(fx, "lw_muzzle_heat", from + dir * 0.05 * ka * u, dir, tf + dur - 0.04, 0.72 * sz, 0.36, col, 1.4 * c,
+		Vector3.ZERO, 1.0, 0.0, 0.0, null, -1.0, beam)
 
 
 # Replaces the doom charging corona in fx_weapons._shot: the baked charge at the doom's size, today's light, and a
 # flickering core that builds over the last half of the charge.
-static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float, charge: float, col: Color, ka: float, w := 2) -> void:
+static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float, charge: float, col: Color, ka: float, w := 2, beam := {}) -> void:
 	var sz: float = ka * BOOK.size(fx)
 	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from, dir, 4.6 * sz), dir, tf - charge, 4.6 * sz, charge,
-		col.lerp(Color.WHITE, 0.2), 3.2, Vector3.ZERO, 1.0, 1.0, 30.0)
-	fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
+		col.lerp(Color.WHITE, 0.2), 3.2, Vector3.ZERO, 1.0, 1.0, 30.0, null, -1.0, beam)
+	_w().beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
 	if fx.quality == "low":
 		return
 	BOOK.draw(fx, "lw_muzzle_core_lance", from, dir, tf - charge * 0.55, 1.4 * sz, charge * 0.55, col, 2.5 * _calm(fx),
-		Vector3.ZERO, 1.0, 0.0, 26.0)
+		Vector3.ZERO, 1.0, 0.0, 26.0, null, -1.0, beam)
 
 
 # --------------------------------------------------------------------------------------------------- ordnance

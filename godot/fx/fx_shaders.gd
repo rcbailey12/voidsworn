@@ -446,6 +446,7 @@ uniform vec3 throat_base = vec3(0.05, 0.025, 0.015);
 uniform sampler2D throat_atlas : filter_linear, repeat_disable;
 uniform sampler2D throat_thick : filter_linear, repeat_disable;
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
+uniform sampler2D w2_flow : filter_linear, repeat_enable;
 varying vec2 vUv;
 varying vec4 vCol;
 varying vec4 vInfo;
@@ -740,9 +741,14 @@ void fragment() {
 		float ray = spow(abs(cos(atan(p.y, p.x) * 3.0 + age * 9.0)), 24.0) * (1.0 - r);
 		add = vCol.rgb * exp(-r * r * 4.0) * f + vec3(exp(-r * r * 25.0)) * f * 1.5 + vCol.rgb * f * 0.8 * ray;
 	} else if (k == 13) {
-		float fl = flick(0.8 + 0.2 * vnoise(vec2(scene_t * 40.0, seed)), scene_t, seed);
+		// Issue 3130: authored w2_flow plasma core instead of a flat 4-point star (zero ungated floor)
+		float fl = flick(0.84 + 0.16 * vnoise(vec2(scene_t * 36.0, seed)), scene_t, seed);
 		float env = smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(vLife - 0.15, vLife, age));
-		add = (vCol.rgb * exp(-r * r * 3.0) + vec3(exp(-r * r * 12.0)) * 1.5 + vCol.rgb * star * 0.7) * I * fl * env;
+		vec4 wf = texture(w2_flow, vec2(r * 1.3 - age * 2.4 + seed, atan(p.y, p.x) * 0.159155 + 0.5));
+		vec3 core_col = mix(vCol.rgb, vec3(0.96, 0.97, 1.0), 0.36);
+		float halo_m = exp(-r * r * 3.8) * wf.g * 1.25;
+		float hot_m = exp(-r * r * 14.0) * clamp(wf.r * 1.10 + wf.g * 0.45, 0.0, 1.35);
+		add = (vCol.rgb * halo_m + core_col * hot_m) * I * fl * env;
 	} else if (k == 14) {
 		// plasma: a churning molten core and a wobbling corona, nothing like a laser's hard line
 		float n = fbm(p * 2.2 + vec2(seed * 7.0 - age * 6.0, age * 3.0));
@@ -1168,6 +1174,7 @@ const STREAK := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
+uniform sampler2D w2_flow : filter_linear, repeat_enable;
 """ + STREAK_VERTEX + WEAPON_MASKS.STREAK + """
 void fragment() {
 	int k = int(vK + 0.5);
@@ -1195,11 +1202,16 @@ void fragment() {
 		vec3 edge = mix(cool, cool.brg * 0.24 + cool * 0.76, vGlass * smoothstep(0.06, 0.2, y));
 		ALBEDO = clamp((mix(core, edge, smoothstep(0.045, 0.22, y)) * thread + edge * halo) * fx_gain, 0.0, 512.0);
 	} else if (k >= 9 && k <= 12) {
+		// Issue 3130: saturated faction 3-zone bolt (core + turbulent sheath + ionized wake) strictly gated by w2_flow
 		vec2 bolt = bolt_streak(vUv, k, vU);
+		vec4 wf = texture(w2_flow, vec2(vUv.x * 2.8 - scene_t * 4.2, vUv.y * 0.65 + 0.5));
 		float peak = max(vCol.r, max(vCol.g, vCol.b));
-		vec3 hot = mix(vCol, vec3(peak), 0.84);
-		vec3 sheath = k == 11 ? vCol * vec3(0.72, 0.90, 1.0) : vCol;
-		ALBEDO = clamp((hot * bolt.x * 0.27 + sheath * bolt.y * 0.16) * fx_gain, 0.0, 512.0);
+		vec3 hot = mix(vCol, vec3(peak), 0.42);
+		vec3 prism_split = mix(vec3(0.32, 0.86, 1.0), vec3(0.82, 0.46, 1.0), smoothstep(-0.35, 0.35, vUv.y));
+		vec3 sheath = k == 11 ? mix(vCol * vec3(0.76, 0.92, 1.0), prism_split * peak, 0.48) : vCol;
+		float core_w = clamp(wf.r * 0.45 + wf.g * 0.22, 0.0, 0.48);
+		float sheath_w = clamp(mix(wf.g * 0.32 + wf.b * 0.26, wf.r * 0.34 + wf.g * 0.22, smoothstep(0.55, 0.92, vUv.x)), 0.0, 0.42);
+		ALBEDO = clamp((hot * bolt.x * core_w + sheath * bolt.y * sheath_w) * fx_gain, 0.0, 512.0);
 	} else {
 		// The baked tail is displaced across its quad to curve the cooling
 		// history. The hot head stays on the true ballistic position.
@@ -1407,10 +1419,11 @@ const RIB_NEEDLE := 8
 const RIB_NULL_LANCE := 11
 const RIBBON := """
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float gate = 1.0;
 uniform sampler2D kit_flow : filter_linear, repeat_enable;
+uniform sampler2D w2_flow : filter_linear, repeat_enable;
 uniform sampler2D plume_atlas : filter_linear, repeat_disable;
 uniform sampler2D plume_thick : filter_linear, repeat_disable;
 #ifdef NULL_LANCE
@@ -1485,16 +1498,18 @@ void vertex() {
 		float rf = k == 6 ? 64.0 : (k == 8 ? 12.0 : (k == 1 ? 10.0 : ((k == 0 || k == 3) ? 12.0 : 16.0)));
 		if (layered_beam(k)) {
 			// Padding is independent of the hot width: the thin core does not grow just to make room for its edges.
-			rf = k == 5 ? 56.0 : (k == 8 ? 26.0 : (k == 7 ? 38.0 : 60.0));
+			rf = k == 5 ? 30.0 : (k == 8 ? 16.0 : (k == 7 ? 22.0 : 28.0));
 			rf *= beam_taper(s, k);
 			w *= beam_taper(s, k);
 		}
 		float bw = 1.0;
 		float pixel_unit = frame_world(1.0, max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01), PROJECTION_MATRIX, VIEWPORT_SIZE.y);
+		// Project the capped physical diameter before padding the quad.
+		float diameter_px = w / max(pixel_unit, 0.00001);
 		w = max(w, max(px_world(rf, max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01), PROJECTION_MATRIX), pixel_unit * rf));
 		vPixels = w / max(pixel_unit, 0.00001);
 		wp += side * VERTEX.y * w;
-		vInfo2 = vec2(L, w);
+		vInfo2 = vec2(L, diameter_px);
 		POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(wp, 1.0));
 		vSide = VERTEX.y * 2.0;
 		vCol = vec4(a2.rgb, a2.a * gate * bw);
@@ -1514,67 +1529,85 @@ vec3 beam_layers(int k, float s, float y, float age, float seed, out float cover
 	float t = age * mix(1.0, 0.32, fx_calm);
 	float length_k = clamp(vInfo2.x / 55.0, 0.35, 2.0);
 	float along = s * length_k;
-	float flow = texture(kit_flow, vec2(along * 5.0 - t * 4.2 + seed, y * 0.035 + seed)).g;
+	vec4 wf = texture(w2_flow, vec2(along * 4.5 - t * 3.8 + seed, y * 0.042 + 0.5 + seed));
+	float flow = mix(texture(kit_flow, vec2(along * 5.0 - t * 4.2 + seed, y * 0.035 + seed)).g, wf.g, 0.65);
 	vec3 tint = vCol.rgb;
-	vec3 hot = mix(vec3(0.96, 0.97, 1.0), tint, 0.16);
+	// Issue 3130: preserve faction hue under AgX instead of washing to flat white, paired with a dark-tinted occluding sheath
+	vec3 hot = mix(tint, vec3(0.96, 0.97, 1.0), 0.38);
+	vec3 dark_sheath = tint * vec3(0.14, 0.11, 0.16);
+	float cyl = sqrt(clamp(1.0 - vSide * vSide * 0.72, 0.08, 1.0));
 	cover = 0.0;
 	if (k == 2 || k == 11) {
 		float taper = beam_taper(s, k);
 		float twist = along * 35.0 - t * 13.0 + seed * 6.283185;
 		float helix = sin(twist);
-		float body = 6.0 + 4.0 * flow;
+		float body = 3.2 + 2.0 * flow;
 		float channel = 0.8 + 0.2 * sin(along * 120.0 - t * 31.0);
-		float centre = 0.9 * helix;
-		float core = beam_line(y - centre, 1.55 * taper);
-		float braid = beam_line(y + centre * 0.85, 1.15 * taper);
+		float centre = 0.55 * helix;
+		float core = beam_line(y - centre, 1.25 * taper);
+		float braid = beam_line(y + centre * 0.85, 0.90 * taper) * wf.r * 1.25;
 		float sheath = beam_line(y, body * taper);
-		float filaments = beam_line(y - helix * body * taper, 1.25)
-			+ beam_line(y + helix * body * taper, 1.05) * 0.63;
+		float filaments = (beam_line(y - helix * body * taper, 0.95)
+			+ beam_line(y + helix * body * taper, 0.82) * 0.63) * clamp(flow * 0.65 + wf.r * 0.65, 0.0, 1.35);
 		if (k == 11) {
 #ifdef NULL_LANCE
-			float pinch = 3.0 + sin(s * 3.141593) * (4.0 + flow * 2.0);
-			float rails = beam_line(abs(y) - pinch - helix * 1.25, 1.1);
-			cover = sheath * (0.68 + flow * 0.18);
-			return eclipse_sheath * cover + eclipse_core * (rails * 0.8 + sheath * flow * 0.25)
-				+ mix(tint, hot, 0.4) * (core * channel * 0.86 + braid * 0.32);
+			float pinch = 1.8 + sin(s * 3.141593) * (2.2 + flow * 1.1);
+			float rails = beam_line(abs(y) - pinch - helix * 0.85, 0.90);
+			float nl_flow = clamp(flow * 0.78 + wf.g * 0.36, 0.0, 1.0);
+			float nl_core = clamp(wf.r * 0.90 + flow * 0.45, 0.0, 1.25);
+			cover = sheath * nl_flow * 0.90;
+			return eclipse_sheath * cover + eclipse_core * (rails * 0.85 * nl_core + sheath * nl_flow * 0.32)
+				+ mix(tint, hot, 0.4) * (core * channel * 0.86 * nl_core + braid * 0.36);
 #endif
 		}
-		return hot * (core * channel * 0.96 + braid * 0.36)
-			+ tint * (sheath * (0.13 + 0.25 * flow) + filaments * (0.26 + flow * 0.38));
+		float sheath_flow = clamp(flow * 0.72 + wf.g * 0.36, 0.0, 1.0);
+		cover = sheath * sheath_flow * 0.74 * cyl;
+		return dark_sheath * cover + hot * (core * channel * 0.92 * clamp(wf.r * 0.85 + flow * 0.45, 0.0, 1.25) + braid * 0.42)
+			+ tint * (sheath * sheath_flow * 0.44 * cyl + filaments * 0.68);
 	}
 	if (k == 5) {
 		float arcs = 0.0;
 		float halo = 0.0;
+		float arc_mask = clamp(wf.a * 0.85 + wf.r * 0.45 + flow * 0.35, 0.0, 1.25);
 		for (int j = 0; j < 2; j++) {
 			float a = float(j);
 			float lane = along * 11.0 - t * 4.7 + a * 3.37;
-			float bind = pow(abs(sin(lane)), 0.7) * sin(3.141593 * s);
+			float bind = spow(abs(sin(lane)), 0.7) * sin(3.141593 * s);
 			float noise = vnoise(vec2(along * 68.0 - t * 10.0, seed * 7.0 + a * 5.0));
-			float pos = (1.0 - 2.0 * a) * bind * (9.0 + noise * 10.0);
-			float live = smoothstep(0.10, 0.60, noise);
-			arcs += beam_line(y - pos, 1.12) * live;
-			halo += beam_line(y - pos, 2.8) * live;
+			float pos = (1.0 - 2.0 * a) * bind * (4.8 + noise * 5.2);
+			float live = smoothstep(0.10, 0.60, noise) * arc_mask;
+			arcs += beam_line(y - pos, 0.92) * live;
+			halo += beam_line(y - pos, 2.0) * live;
 		}
+		float body_sh = beam_line(y, 3.0);
+		float ion_flow = clamp(flow * 0.65 + wf.g * 0.35, 0.0, 1.0);
+		cover = body_sh * ion_flow * 0.66 * cyl;
 		// In calm mode keep the body and allow smooth movement, but lower the contrast of the moving arcs.
-		return hot * beam_line(y, 1.65) + tint * (beam_line(y, 4.5) * 0.26 + halo * 0.24)
-			+ mix(tint, hot, 0.36) * arcs * mix(0.76, 0.39, fx_calm);
+		return dark_sheath * cover + hot * beam_line(y, 1.30) * clamp(wf.r * 0.95 + flow * 0.45, 0.0, 1.25)
+			+ tint * (body_sh * ion_flow * 0.38 + halo * 0.24)
+			+ mix(tint, hot, 0.36) * arcs * mix(0.82, 0.42, fx_calm);
 	}
 	if (k == 7) {
 		// The travelling hex rings are separate oriented rings; this is their pale glass shaft.
 		float facet = abs(fract(along * 14.0 + abs(y) * 0.12) - 0.5);
-		float edge = beam_line(abs(y) - (5.2 + facet * 2.5), 1.05);
-		vec3 prism = mix(vec3(0.34, 0.83, 1.0), vec3(0.82, 0.48, 1.0), smoothstep(-4.0, 4.0, y));
-		return hot * beam_line(y, 2.05) * (0.58 + flow * 0.16)
-			+ tint * beam_line(y, 5.4) * 0.22 + prism * edge * (0.31 + 0.13 * flow);
+		float edge = beam_line(abs(y) - (2.8 + facet * 1.4), 0.90);
+		vec3 prism = mix(vec3(0.34, 0.83, 1.0), vec3(0.82, 0.48, 1.0), smoothstep(-3.0, 3.0, y));
+		float glass_sh = beam_line(y, 3.0);
+		float glass_flow = clamp(flow * 0.50 + wf.a * 0.50, 0.0, 1.0);
+		cover = glass_sh * glass_flow * 0.52 * cyl;
+		return dark_sheath * cover * 0.7 + hot * beam_line(y, 1.40) * clamp(flow * 0.75 + wf.r * 0.45, 0.0, 1.0)
+			+ tint * glass_sh * glass_flow * 0.34 + prism * edge * clamp(flow * 0.35 + wf.a * 0.52, 0.0, 0.75);
 	}
 	// Needle: spectral separation at the edge, not a screen sample, and a glint that travels down the shaft.
 	float shimmer = sin(along * 59.0 - t * 24.0 + seed * 6.283185);
-	float edge = 3.7 + shimmer * 0.65;
-	float glint = 0.7 + 0.3 * flow;
-	vec3 prism = vec3(0.28, 0.82, 1.0) * beam_line(y - edge, 1.18)
-		+ vec3(0.76, 0.43, 1.0) * beam_line(y + edge, 1.14);
-	return hot * beam_line(y, 1.16) * (0.78 + glint * 0.28)
-		+ tint * beam_line(y, 3.05) * 0.19 + prism * glint * 0.57;
+	float edge = 2.2 + shimmer * 0.45;
+	float glint = clamp(flow * 0.70 + wf.a * 0.45, 0.0, 1.15);
+	vec3 prism = vec3(0.28, 0.82, 1.0) * beam_line(y - edge, 0.92)
+		+ vec3(0.76, 0.43, 1.0) * beam_line(y + edge, 0.88);
+	float needle_sh = beam_line(y, 2.0);
+	cover = needle_sh * glint * 0.44 * cyl;
+	return dark_sheath * cover * 0.65 + hot * beam_line(y, 0.95) * clamp(wf.r * 0.85 + glint * 0.55, 0.0, 1.15)
+		+ tint * needle_sh * glint * 0.30 + prism * glint * 0.58;
 }
 
 void fragment() {
@@ -1585,15 +1618,17 @@ void fragment() {
 	float fr = max(VIEWPORT_SIZE.y / 1080.0, 0.0001);
 	if (layered_beam(k)) {
 		float fade = smoothstep(0.0, mix(0.035, 0.13, fx_calm), age) * (1.0 - smoothstep(life * 0.70, life, age));
-		float anchor = smoothstep(0.0, 0.015, s) * (1.0 - smoothstep(0.982, 1.0, s));
+		float edge_s = clamp(0.20 / max(vInfo2.x, 0.5), 0.001, 0.015);
+		float anchor = smoothstep(0.0, edge_s, s) * (1.0 - smoothstep(1.0 - edge_s, 1.0, s));
 		float cover;
-		float beam_y = vSide * vPixels * 0.5 / fr;
+		float across = vSide * vPixels / max(vInfo2.y, 0.00001);
+		float aperture = 1.0 - smoothstep(0.85, 1.0, abs(across));
+		// Fit the authored detail inside narrow bores without enlarging wide cores.
+		float beam_y = across * max(vInfo2.y / fr, 12.0) * 0.5;
 		vec3 layers = beam_layers(k, s, beam_y, age, seed, cover);
-		float power = fade * anchor * vCol.a;
+		float power = fade * anchor * vCol.a * aperture;
 		ALBEDO = clamp(layers * power * fx_gain, 0.0, 512.0);
-#ifdef NULL_LANCE
 		ALPHA = clamp(cover * power, 0.0, 0.94);
-#endif
 	} else {
 		float beam_pixels = vPixels;
 		float px = x * beam_pixels * 0.5;
@@ -1604,7 +1639,8 @@ void fragment() {
 		float fast = texture(kit_flow, vec2(fract(s * 3.0 - age * 2.4 + seed), vSide * 0.5 + 0.5)).g;
 		float slow = texture(kit_flow, vec2(fract(s * 2.0 + age * 0.7 + seed), vSide * 0.5 + 0.5)).b;
 		float env = smoothstep(0.0, mix(0.025, 0.12, fx_calm), age) * (1.0 - smoothstep(max(life - 0.16, 0.0), life, age));
-		float ends = smoothstep(0.0, 0.025, s) * (1.0 - smoothstep(0.95, 1.0, s));
+		float edge_e = clamp(0.25 / max(vInfo2.x, 0.5), 0.001, 0.025);
+		float ends = smoothstep(0.0, edge_e, s) * (1.0 - smoothstep(0.95, 1.0, s));
 		vec3 hot = mix(vec3(1.0, 0.97, 0.92), vCol.rgb, 0.14);
 		vec3 tint = vCol.rgb;
 		float motion = 0.75 + 0.5 * fast;
@@ -1709,14 +1745,15 @@ void fragment() {
 			colour = hot * (core * 1.35 + fork_hot) + tint * (sheath * (0.55 + slow * 0.7) + fork_glow * 0.5);
 			ALBEDO = clamp(colour * vCol.a * motion * env * ends * fx_gain, 0.0, 512.0);
 		}
+		ALPHA = 0.0;
 	}
 }
 """
 
 
 static func null_lance_code() -> String:
-	# The same beam recipe, with an occluding violet body instead of an additive-only sheath.
-	return patch(RIBBON, "blend_add,", "blend_premul_alpha,")
+	# Issue 3130: RIBBON now uses blend_premul_alpha across all beam kinds (non-beam ribbons keep ALPHA=0.0 additive).
+	return RIBBON
 
 # Directional RCS thruster cone-jet shader (issue 2042): replaces round Gaussian billboard dots with a short
 # nozzle-anchored directional cone jet (hot core, soft wash, quick fade) for mechanical gas factions, plus
@@ -4284,6 +4321,7 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform sampler2D w2_flow : filter_linear, repeat_enable;
 varying vec2 vUv;
 varying vec4 vInfo;
 void vertex() {
@@ -4298,30 +4336,47 @@ void vertex() {
 		float t = age / life;
 		float size = mix(a3.x, a3.y, 1.0 - spow(1.0 - t, 2.5));
 		vec3 c = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
-		vec4 vp = VIEW_MATRIX * vec4(c, 1.0);
-		vp.xy += VERTEX.xy * size;
-		POSITION = PROJECTION_MATRIX * vp;
+		float beam_ribbon = step(1.5, a3.z);
+		if (beam_ribbon > 0.5) {
+			// Issue 3130: align distortion quad along beam axis (a1.xyz) as a heat-shimmer ribbon, not a tiny circle
+			vec3 wdir = snorm((MODEL_MATRIX * vec4(a1.xyz, 0.0)).xyz);
+			vec3 side = snorm(cross(wdir, CAMERA_POSITION_WORLD - c));
+			vec3 wp = c + wdir * (VERTEX.x * size) + side * (VERTEX.y * size * 0.28);
+			POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(wp, 1.0));
+		} else {
+			vec4 vp = VIEW_MATRIX * vec4(c, 1.0);
+			vp.xy += VERTEX.xy * size;
+			POSITION = PROJECTION_MATRIX * vp;
+		}
 		vUv = VERTEX.xy * 2.0;
 		vInfo = vec4(t, a3.z, a3.w, age);
 	}
 }
 void fragment() {
 	vec2 p = vUv;
-	float r = length(p);
+	float beam_ribbon = step(1.5, vInfo.y);
+	float r = mix(length(p), length(vec2(p.x * 0.88, p.y)), beam_ribbon);
 	if (r > 1.0) { discard; }
 	float t = vInfo.x; int k = int(vInfo.y + 0.5); float S = vInfo.z;
 	if (k == 2 && fx_calm > 0.5) { discard; }
 	vec2 off = vec2(0.0);
+	float shimmer_gate = 1.0;
 	if (k == 0) {
 		float d = (r - 0.8) / 0.12;
-		off = normalize(p + 1e-5) * exp(-d * d) * S * 0.03 * (1.0 - t);
+		float plen = length(p);
+		vec2 pdir = plen > 1e-5 ? p / plen : vec2(0.0);
+		off = pdir * exp(-d * d) * S * 0.03 * (1.0 - t);
 	} else {
-		float n1 = vnoise(p * 4.0 + vec2(0.0, scene_t * 3.0)) - 0.5;
-		float n2 = vnoise(p * 4.0 + vec2(5.2, scene_t * 2.6)) - 0.5;
-		off = vec2(n1, n2) * S * 0.012 * (1.0 - r) * sin(3.14159 * t);
+		vec4 wf = texture(w2_flow, vec2(p.x * mix(1.4, 2.8, beam_ribbon) - scene_t * 3.2, p.y * 1.4 + scene_t * 0.9));
+		float wf_gate = clamp(max(wf.b, wf.g) * 2.0, 0.0, 1.0);
+		float n1 = (wf.b - 0.5) * wf_gate;
+		float n2 = (wf.g - 0.5) * wf_gate;
+		float env = sin(3.14159 * t) * mix(1.0, 1.0 - fx_calm, 1.0 - beam_ribbon);
+		off = vec2(n1, n2) * S * mix(0.014, 0.024, beam_ribbon) * (1.0 - r) * env;
+		shimmer_gate = wf_gate;
 	}
 	ALBEDO = textureLod(screen_tex, SCREEN_UV + off, 0.0).rgb;
-	ALPHA = clamp((1.0 - r) * 4.0, 0.0, 1.0);
+	ALPHA = clamp((1.0 - r) * mix(4.0, 3.2, beam_ribbon) * shimmer_gate * mix(1.0, 0.0, fx_calm * step(0.5, vInfo.y)), 0.0, 1.0);
 }
 """
 
@@ -4339,10 +4394,11 @@ varying vec4 vCol;
 varying vec4 vArc;
 varying float vWidth;
 varying float vSeed;
+varying float vLen;
 void vertex() {
 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
 	float age = scene_t - a4.x;
-	vCol = vec4(0.0); vArc = vec4(0.0); vWidth = 1.0; vSeed = a3.z;
+	vCol = vec4(0.0); vArc = vec4(0.0); vWidth = 1.0; vSeed = a3.z; vLen = max(a1.w, 0.5);
 	if (age < 0.0 || age >= a4.y || gate <= 0.001) {
 		""" + HIDE + """
 	} else {
@@ -4352,15 +4408,15 @@ void vertex() {
 		vec3 n2 = cross(n1, dir);
 		float flow_t = age * mix(1.0, 0.35, fx_calm);
 		// Held aim, with small eddies carried down the discharge channel.
-		float jag = (vnoise(vec2(s * 15.0, a3.z * 7.0)) - 0.5) * 1.7;
-		jag += (vnoise(vec2(s * 45.0 - flow_t * 6.0, a3.z * 13.0)) - 0.5) * 0.45;
+		float jag = (vnoise(vec2(s * 15.0, a3.z * 7.0)) - 0.5) * 1.4;
+		jag += (vnoise(vec2(s * 45.0 - flow_t * 6.0, a3.z * 13.0)) - 0.5) * 0.35;
 		vec3 p = a0.xyz + dir * s * a1.w;
-		p += (n1 * jag + n2 * sin(s * 21.0 - flow_t * 3.0 + a3.z) * 0.28) * sin(s * 3.141593) * a1.w * 0.033;
+		p += (n1 * jag + n2 * sin(s * 21.0 - flow_t * 3.0 + a3.z) * 0.24) * sin(s * 3.141593) * a1.w * 0.022;
 		vec3 wp = (MODEL_MATRIX * vec4(p, 1.0)).xyz;
 		vec3 wd = snorm((MODEL_MATRIX * vec4(dir, 0.0)).xyz);
 		vec3 side = snorm(cross(wd, CAMERA_POSITION_WORLD - wp));
 		float du = frame_world(1.0, max(-(VIEW_MATRIX * vec4(wp,1)).z, 0.01), PROJECTION_MATRIX, 1080.0);
-		float width = max(mix(a3.x, a3.y, s), du * 84.0);
+		float width = max(mix(a3.x, a3.y, s), du * 44.0);
 		vWidth = width / du;
 		wp += side * VERTEX.y * width;
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
@@ -4375,39 +4431,40 @@ void fragment() {
 	float advect = s * 32.0 - t * 8.0;
 	float env = smoothstep(0.0, mix(0.035, 0.14, fx_calm), age);
 	env *= 1.0 - smoothstep(max(0.0, life - 0.20), life, age);
-	float ends = smoothstep(0.0, 0.012, s) * (1.0 - smoothstep(0.985, 1.0, s));
+	float edge_s = clamp(0.22 / max(vLen, 0.5), 0.001, 0.012);
+	float ends = smoothstep(0.0, edge_s, s) * (1.0 - smoothstep(1.0 - edge_s, 1.0, s));
 	ends *= 1.0 - smoothstep(age / 0.03 - 0.04, age / 0.03 + 0.04, s);
 	// Independent scales swell, pinch and erode the edge. There is no rim line.
 	float broad = vnoise(vec2(advect * 0.28, vSeed * 21.0));
 	float grain = vnoise(vec2(advect * 2.3, y * 0.42 + vSeed * 9.0));
 	float wisps = texture(kit_flow, vec2(s * 8.0 - t * 1.6, y * 0.035 + vSeed)).b;
-	// R277: the hot braids sit inside a wider, noise-eroded violet body.
-	float radius = 10.0 + broad * 13.0;
-	float edge = radius - abs(y) + (grain - 0.5) * 8.0 + (wisps - 0.5) * 5.0;
-	float sheath = smoothstep(-2.0, 3.0, edge) * (0.55 + grain * 0.4);
-	float haze = exp(-y*y / (radius*radius*1.8)) * (0.18 + wisps * 0.12);
+	// R277: the hot braids sit inside a tighter, barrel-proportional noise-eroded violet body.
+	float radius = 5.2 + broad * 6.0;
+	float edge = radius - abs(y) + (grain - 0.5) * 4.5 + (wisps - 0.5) * 3.0;
+	float sheath = smoothstep(-1.5, 2.5, edge) * (0.55 + grain * 0.4);
+	float haze = exp(-y*y / (radius*radius*1.6)) * (0.16 + wisps * 0.10);
 	float pulse = 0.65 + 0.35 * sin(s * 24.0 - t * 19.0);
 	// Three slender braided filaments, with independent turbulent centres.
 	float twist = s * 46.0 - t * 11.0 + vSeed * 6.0;
-	float centre = (grain - 0.5) * 1.5;
-	float spread = 2.0 + broad * 6.0;
+	float centre = (grain - 0.5) * 0.9;
+	float spread = 1.2 + broad * 3.2;
 	float f0 = centre + sin(twist) * spread;
-	float f1 = centre + sin(twist * 1.13 + 2.094) * spread * 0.82 + (wisps - 0.5) * 2.0;
-	float f2 = centre + sin(twist * 0.91 + 4.189) * spread * 1.12 - (grain - 0.5) * 1.8;
+	float f1 = centre + sin(twist * 1.13 + 2.094) * spread * 0.82 + (wisps - 0.5) * 1.2;
+	float f2 = centre + sin(twist * 0.91 + 4.189) * spread * 1.12 - (grain - 0.5) * 1.1;
 	float d0 = y - f0;
 	float d1 = y - f1;
 	float d2 = y - f2;
-	float hot0 = exp(-((d0 / 0.95) * (d0 / 0.95)));
-	float hot1 = exp(-((d1 / 0.75) * (d1 / 0.75)));
-	float hot2 = exp(-((d2 / 0.85) * (d2 / 0.85)));
+	float hot0 = exp(-((d0 / 0.80) * (d0 / 0.80)));
+	float hot1 = exp(-((d1 / 0.65) * (d1 / 0.65)));
+	float hot2 = exp(-((d2 / 0.72) * (d2 / 0.72)));
 	float filaments = hot0 + hot1 * 0.85 + hot2 * 0.7;
-	float glow = exp(-((d0 / 2.7) * (d0 / 2.7))) + exp(-((d1 / 2.2) * (d1 / 2.2))) * 0.6;
-	float white = exp(-((d0 / 0.28) * (d0 / 0.28)));
+	float glow = exp(-((d0 / 2.1) * (d0 / 2.1))) + exp(-((d1 / 1.7) * (d1 / 1.7))) * 0.6;
+	float white = exp(-((d0 / 0.26) * (d0 / 0.26)));
 	// A fork's tip expires within 3 to 5 frames. Clocks are staggered by root.
 	float lane = floor(s * 13.0); float q = fract(s * 13.0);
 	float beat = fract(t * 10.0 + h21(vec2(lane, vSeed)));
 	float alive = smoothstep(0.0, 0.10, beat) * (1.0 - smoothstep(0.26, 0.55, beat));
-	float branch = (mod(lane, 2.0) * 2.0 - 1.0) * (3.0 + sqrt(q) * 25.0);
+	float branch = (mod(lane, 2.0) * 2.0 - 1.0) * (1.8 + sqrt(q) * 12.0);
 	branch += sin(q * 27.0 + lane) * 1.5;
 	float fb = (y - branch) / 0.65;
 	float fork = exp(-(fb * fb)) * (1.0 - smoothstep(0.32, 0.65, q)) * alive;
@@ -4430,6 +4487,7 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float gate = 1.0;
+uniform sampler2D w2_flow : repeat_enable, filter_linear_mipmap;
 varying vec4 vTrace;
 varying vec4 vTint;
 varying vec3 vShape;
@@ -4444,20 +4502,23 @@ void vertex() {
 		float flight = max(a3.z, a4.x < 0.0 ? 0.0001 : 0.016667);
 		float head_s = clamp(age / flight, 0.0, 1.0);
 		vec3 dir = snorm(a1.xyz);
-		vec3 tail = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
+		vec3 seg_tail = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
 		vec3 head = (MODEL_MATRIX * vec4(a0.xyz + dir * a3.x * head_s, 1.0)).xyz;
 		vec3 wd = snorm((MODEL_MATRIX * vec4(dir, 0.0)).xyz);
-		float du = frame_world(1.0, max(-(VIEW_MATRIX * vec4(head,1)).z, 0.01), PROJECTION_MATRIX, 1080.0);
-		// A tiny head quad exists even at t=0, rooted at the muzzle.
-		tail -= wd * du * 12.0;
-		vec3 front = head + wd * du * 12.0;
-		vec3 side = snorm(cross(wd, CAMERA_POSITION_WORLD - head));
-		float width = max(a3.y, du * 20.0);
-		vec3 p = mix(tail, front, VERTEX.x) + side * VERTEX.y * width;
+		float du_t = frame_world(1.0, max(-(VIEW_MATRIX * vec4(seg_tail, 1.0)).z, 0.01), PROJECTION_MATRIX, 1080.0);
+		float du_h = frame_world(1.0, max(-(VIEW_MATRIX * vec4(head, 1.0)).z, 0.01), PROJECTION_MATRIX, 1080.0);
+		// A tiny head quad exists even at t=0, rooted flush at the muzzle (per-end depth avoids muzzle bloat).
+		vec3 tail = seg_tail - wd * du_t * 8.0;
+		vec3 front = head + wd * du_h * 10.0;
+		vec3 base_p = mix(tail, front, VERTEX.x);
+		float du = mix(du_t, du_h, VERTEX.x);
+		vec3 side = snorm(cross(wd, CAMERA_POSITION_WORLD - base_p));
+		float width = max(a3.y, du * 16.0);
+		vec3 p = base_p + side * VERTEX.y * width;
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
-		float along = mix(-du * 12.0, a3.x * head_s + du * 12.0, VERTEX.x) / max(a3.x, 0.001);
-		vTrace = vec4(along, VERTEX.y * width / du, age, flight);
-		vShape = vec3(head_s, a3.x / du, -a4.x);
+		float along = mix(-du_t * 8.0, a3.x * head_s + du_h * 10.0, VERTEX.x) / max(a3.x, 0.001);
+		vTrace = vec4(along, VERTEX.y * width / max(du, 0.00001), age, flight);
+		vShape = vec3(head_s, a3.x / max(du, 0.00001), -a4.x);
 		vTint = vec4(a2.rgb, a2.a * gate);
 	}
 }
@@ -4466,26 +4527,178 @@ void fragment() {
 	if (vShape.z > 0.0 && s > 1.0) { discard; }
 	float lag = max(age - s * flight, 0.0);
 	float end_age = max(age - flight, 0.0);
-	float rear = smoothstep(0.0, 0.14, s);
-	float taper = mix(0.28, 1.0, smoothstep(0.0, 0.30, s));
-	float ys = y / (1.8 * taper);
+	// Pixel-scaled muzzle anchor so gauss shots emerge strictly flush from the barrel mouth at every range.
+	float muzzle_px = s * vShape.y;
+	float rear = smoothstep(0.0, 5.0, muzzle_px);
+	float taper = mix(0.58, 1.0, smoothstep(0.0, 16.0, muzzle_px));
+	float ys = y / (1.45 * taper);
 	float streak = exp(-(ys * ys)) * rear;
 	float passed = 1.0 - smoothstep(vShape.x, vShape.x + 0.003, s);
 	streak *= passed;
 	streak *= exp(-lag * 4.8) * (1.0 - smoothstep(0.32, 0.52, end_age));
 	float head_x = (vShape.x - s) * vShape.y;
-	float hx = head_x / 5.0;
-	float hy = y / 3.5;
+	float hx = head_x / 4.5;
+	float hy = y / 3.0;
 	float head = exp(-(hx * hx) - (hy * hy));
 	head *= vShape.z > 0.0 ? (scene_t < vShape.z ? 1.0 : 0.0) : 1.0 - smoothstep(flight, flight + 0.018, age);
-	float yw = y / 4.6;
+	float yw = y / 3.4;
 	float wake = exp(-(yw * yw)) * rear * exp(-lag * 3.0) * passed;
 	wake *= 1.0 - smoothstep(0.45, 0.70, end_age);
-	float ions = 0.7 + 0.3 * sin(s * 85.0 - age * 5.0);
+	// Authored filaments and wake, also used when mesh rounds are disabled.
+	vec4 flow = texture(w2_flow, vec2(muzzle_px * 0.016 - age * 1.8, 0.5 + y * 0.06));
+	streak *= clamp(flow.r * 1.6, 0.0, 1.0);
+	head *= clamp(flow.r + flow.a, 0.0, 1.0);
+	wake *= flow.b;
+	float ions = flow.g;
 	vec3 violet = vTint.rgb;
 	vec3 colour = violet * (streak * 3.0 + wake * ions * 0.18);
 	colour += vec3(0.92, 0.86, 1.0) * (head * 5.5 + streak * 1.3);
 	ALBEDO = colour * fx_gain * min(vTint.a / 3.0, 1.0);
 	ALPHA = clamp(max(head, max(streak, wake * 0.15)), 0.0, 1.0);
+}
+"""
+
+# Issue 3130: Round 3D volumetric beam cylinder shader applied to authored Blender w2_beam_tube.glb.
+# Uses premultiplied occluding dark-tinted plasma sheath + cylindrical Fresnel + helical HDR braided cores
+# sampled from authored Blender w2_weapon_flow.png, driven strictly by faction_looks.json colours.
+const W2_BEAM_TUBE := """
+shader_type spatial;
+render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+""" + COMMON + """
+uniform sampler2D w2_flow : filter_linear, repeat_enable;
+uniform vec3 tint = vec3(1.0, 0.65, 0.20);
+uniform vec3 sheath_tint = vec3(0.14, 0.06, 0.02);
+uniform float born = 0.0;
+uniform float lifetime = 0.5;
+uniform float style = 0.0;
+uniform float beam_len = 30.0;
+uniform float taper_end = 0.58;
+uniform float seed = 0.0;
+uniform float power = 1.6;
+varying vec2 vUv;
+varying float vLayer;
+varying float vAge;
+varying vec3 vNormal;
+varying vec3 vWorldPos;
+void vertex() {
+	float age = scene_t - born;
+	vUv = UV;
+	vLayer = COLOR.r;
+	vAge = age;
+	if (age < 0.0 || age >= lifetime) {
+		vNormal = vec3(0.0, 1.0, 0.0);
+		vWorldPos = vec3(0.0);
+		""" + HIDE + """
+	} else {
+		float s = clamp(VERTEX.x, 0.0, 1.0);
+		float taper = mix(1.0, taper_end, s);
+		vec3 pos = vec3(VERTEX.x, VERTEX.y * taper, VERTEX.z * taper);
+		vec4 wp = MODEL_MATRIX * vec4(pos, 1.0);
+		vWorldPos = wp.xyz;
+		vNormal = snorm((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+		POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * wp);
+	}
+}
+void fragment() {
+	float age = vAge;
+	float life = max(lifetime, 0.001);
+	if (age < 0.0 || age >= life) { discard; }
+	float s = clamp(vUv.x, 0.0, 1.0);
+	float t = age * mix(1.0, 0.34, fx_calm);
+	float len_k = clamp(beam_len / 42.0, 0.45, 2.2);
+	float env = smoothstep(0.0, mix(0.035, 0.12, fx_calm), age) * (1.0 - smoothstep(life * 0.68, life, age));
+	float edge_s = clamp(0.22 / max(beam_len, 0.5), 0.001, 0.025);
+	float ends = smoothstep(0.0, edge_s, s) * (1.0 - smoothstep(1.0 - edge_s, 1.0, s));
+	float ndv = abs(dot(snorm(vNormal), snorm(CAMERA_POSITION_WORLD - vWorldPos)));
+	float edge_soft = smoothstep(0.0, 0.45, ndv);
+	float cyl = spow(clamp(ndv, 0.001, 1.0), 0.75) * edge_soft;
+	float rim = spow(clamp(1.0 - ndv, 0.0, 1.0), 1.6) * smoothstep(0.0, 0.38, ndv);
+	vec2 uv_a = vec2(s * len_k * 3.4 - t * 3.8 + seed, vUv.y * 2.0 + s * 1.4 - t * 1.2);
+	vec2 uv_b = vec2(s * len_k * 5.2 - t * 5.4 + seed * 1.7, vUv.y * 3.0 - s * 2.1 + t * 1.8);
+	vec4 f1 = texture(w2_flow, uv_a);
+	vec4 f2 = texture(w2_flow, uv_b);
+	float braid = clamp(f1.r * 0.65 + f2.r * 0.55, 0.0, 1.25);
+	float conv = clamp(f1.g * 0.6 + f2.g * 0.4, 0.0, 1.0);
+	float spark = clamp(f2.a, 0.0, 1.0);
+	vec3 hot = mix(tint, vec3(0.96, 0.97, 1.0), 0.36);
+	vec3 prism_col = mix(vec3(0.30, 0.84, 1.0), vec3(0.82, 0.46, 1.0), clamp(0.5 + 0.5 * sin(vUv.y * 6.283185 + s * 8.0), 0.0, 1.0));
+	float is_glass = step(1.5, style) * (1.0 - step(3.5, style));
+	float is_ion = step(0.5, style) * (1.0 - step(1.5, style));
+	float is_eclipse = step(3.5, style);
+	vec3 accent = mix(tint, prism_col, is_glass * 0.65);
+	vec3 colour = vec3(0.0);
+	float cover = 0.0;
+	if (vLayer < 0.25) {
+		// Outer 3D cylinder: restrained dark-tinted occluding plasma sheath tapering cleanly to zero at silhouette
+		float density = conv * cyl;
+		cover = clamp(density * mix(0.48, 0.68, is_eclipse), 0.0, 0.72);
+		colour = sheath_tint * cover + accent * (rim * conv * 0.38 + spark * is_ion * 0.45 * edge_soft);
+	} else if (vLayer < 0.75) {
+		// Mid 3D cylinder: rotating helical plasma braids and arcs wrapping the core
+		float helix = smoothstep(0.28, 0.82, braid) * cyl;
+		float arc_boost = is_ion * smoothstep(0.55, 0.92, f2.a) * mix(1.0, 0.45, fx_calm);
+		cover = helix * 0.28;
+		colour = accent * (helix * 0.72 + arc_boost * 0.95) + hot * (helix * 0.32);
+	} else {
+		// Inner 3D cylinder: dense saturated braided HDR core strictly gated by authored flow mask
+		float core_mask = clamp(braid * 0.88 + conv * 0.32, 0.0, 1.35);
+		float pulse = 0.84 + 0.16 * sin(s * 85.0 - t * 26.0 + seed * 6.283);
+		cover = clamp(core_mask * 0.24 * cyl, 0.0, 0.36);
+		colour = (hot * (core_mask * 1.05 * pulse) + accent * (core_mask * 0.30)) * cyl;
+	}
+	float k_env = env * ends * power;
+	ALBEDO = clamp(colour * k_env * fx_gain, 0.0, 512.0);
+	ALPHA = clamp(cover * env * ends, 0.0, 0.92);
+}
+"""
+
+# Issue 3130: 3D heavy-gun muzzle flare petals and concentric shock collar shader
+# applied to authored Blender w2_muzzle_petals.glb, sampling authored w2_weapon_flow.png.
+const W2_MUZZLE_PETALS := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+""" + COMMON + """
+uniform sampler2D w2_flow : filter_linear, repeat_enable;
+uniform vec3 tint = vec3(1.0, 0.65, 0.20);
+uniform float born = 0.0;
+uniform float lifetime = 0.22;
+uniform float seed = 0.0;
+uniform float power = 1.6;
+varying vec2 vUv;
+varying vec3 vMask;
+varying float vU;
+void vertex() {
+	float age = scene_t - born;
+	float life = max(lifetime, 0.001);
+	vUv = UV;
+	vMask = COLOR.rgb;
+	vU = clamp(age / life, 0.0, 1.0);
+	if (age < 0.0 || age >= life) {
+		""" + HIDE + """
+	} else {
+		float u = vU;
+		float collar = COLOR.b;
+		float expand = mix(0.55, 1.35, 1.0 - spow(1.0 - u, 2.4));
+		float petal_reach = mix(0.45, 1.18, 1.0 - spow(1.0 - u, 3.0));
+		vec3 pos = VERTEX;
+		pos.x *= mix(petal_reach, 1.0 + u * 1.4, collar);
+		pos.yz *= mix(0.75 + 0.45 * u, expand * 1.35, collar);
+		POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * (MODEL_MATRIX * vec4(pos, 1.0)));
+	}
+}
+void fragment() {
+	float u = vU;
+	float collar = vMask.b;
+	float inner = vMask.g;
+	vec4 wf = texture(w2_flow, vec2(vUv.x * 2.2 - u * 2.5 + seed, vUv.y * 1.8 + seed));
+	float fade = smoothstep(0.0, 0.12, u) * spow(1.0 - u, mix(1.7, 1.25, collar));
+	float tip_fade = 1.0 - smoothstep(0.55, 1.0, vUv.x);
+	float petal_mask = clamp(wf.r * 1.25 + wf.a * 0.25, 0.0, 1.25) * tip_fade;
+	float collar_mask = clamp(wf.g * 1.15 + wf.b * 0.20, 0.0, 1.20);
+	float body = mix(petal_mask, collar_mask, collar);
+	vec3 hot = mix(tint, vec3(0.98, 0.98, 1.0), mix(0.32, 0.58, inner));
+	vec3 col = mix(tint, hot, mix(1.0 - vUv.x, 0.45, collar));
+	ALBEDO = clamp(col * body * fade * power * mix(1.0, 0.52, fx_calm) * fx_gain, 0.0, 512.0);
+	ALPHA = clamp(body * fade, 0.0, 1.0);
 }
 """
