@@ -747,7 +747,7 @@ func _process(_dt: float) -> void:
 				handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
 			var now := Time.get_ticks_msec()
 			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, worker %d until %d, handed back at %d ms)" % [
-				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.worker_from, work.worker_id, work.worker_until, now])
+				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.get("worker_from", work.started), work.get("worker_id", -1), work.get("worker_until", now), now])
 		elif value.get("error", "") != "":
 			push_error("World bake: " + value.error)
 		_jobs.erase(key)
