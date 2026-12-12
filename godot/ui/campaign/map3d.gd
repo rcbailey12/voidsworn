@@ -193,6 +193,7 @@ func set_accessibility(motion: bool, flashing: bool) -> void:
 func _sync_accessibility() -> void:
 	var rm := _reduce_motion()
 	var rf := _reduce_flashing()
+	if sys != null: sys.set_cloud_accessibility(rf)
 	if sector_world != null and is_instance_valid(sector_world) and sector_world.has_method("set_sky_accessibility"):
 		sector_world.set_sky_accessibility(rm, rf, 0.0)
 	if not _sun_body.is_empty():
@@ -383,6 +384,7 @@ func _build(sig: String) -> void:
 	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
 	var r_motion := _reduce_motion()
 	var r_flashing := _reduce_flashing()
+	sys.set_cloud_accessibility(r_flashing)
 	_sun_t = 0.0
 	# Issue 3114: share the live SKY-C battle sky (RGBA16F/RGBA8 shared sector bake, P1 galaxy, ST-B stars,
 	# stage 1/2/3), scaled to the map lens and dimmed by BACKDROP_K so routes, stops and words stay crisp.

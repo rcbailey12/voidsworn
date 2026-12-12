@@ -147,11 +147,16 @@ def _rivet_stud(c, nrm, r):
     return [tuple(v) for v in V], [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
 
 
-def _x_studs_closed(x, rad, count, r, phase=0.0):
-    """ring of watertight forged studs around X at station x and radius rad"""
+def _octagon_studs(x, corner_radius, count, r, phase=0.0):
+    """Seat each VT-A stud on the flat it crosses, including the 12-stud collar."""
+    half_face = math.pi / 8
+    apothem = corner_radius * math.cos(half_face)
     st = []
     for i in range(count):
         a = 2.0 * math.pi * (i + 0.5) / count + phase
+        # VT-A corners start at pi/8, so face normals are multiples of pi/4.
+        offset = math.remainder(a, 2 * half_face)
+        rad = apothem / math.cos(offset) - 0.002
         st.append(_rivet_stud((x, rad * math.cos(a), rad * math.sin(a)), (0.0, math.cos(a), math.sin(a)), r))
     return VS._join(st)
 
@@ -174,7 +179,7 @@ def _vs_vent_closed(w, h, slats=5, depth=0.02, fr=0.018):
           block(-h / 2.0 + ins, h / 2.0 - ins, w / 2.0 - ins, (zb1 - zb0) * 0.5, 0.0, zo=(zb0 + zb1) * 0.5))
     p.add('frame', 'mount', 'siron2',
           _closed_frame_z(-0.02, depth, _rect_xy(h / 2.0, w / 2.0, 0.0), _rect_xy(h / 2.0 - fr, w / 2.0 - fr, 0.0)))
-    yw = w / 2.0 - fr - 0.0005
+    yw = w / 2.0 - fr + 0.001  # overlap both rails, even on the raised top vent
     for i in range(slats):
         z = -h / 2.0 + fr + (h - 2.0 * fr) * (i + 0.5) / slats
         dz = (h - 2.0 * fr) / slats * 0.3
@@ -269,7 +274,7 @@ def _sunward_drive(r_exit, body_len, bell_len=None, cowl_r=None, throat=0.55, re
         (bl * 0.84, rt * 0.80), (bl * 0.84, rt * 0.70), (bl * 0.91, rt * 0.68), (bl * 0.91, rt * 0.80),
     ], seg, closed=True, phase=ph_s))
     p.add('throat', 'body', 'glow', revolve([(bl * 0.91, rt * 0.82), (bl * 0.98, rt * 0.76)], seg, cap0=True, cap1=True, phase=ph_s))
-    prof = [(bl * 0.90, rt * 0.62), (bl * 0.60, rt * 0.50), (bl * 0.30, rt * 0.20), (bl * 0.20, rt * 0.05)]
+    prof = [(bl * 0.93, rt * 0.62), (bl * 0.60, rt * 0.50), (bl * 0.30, rt * 0.20), (bl * 0.20, rt * 0.05)]
     p.add('plug', 'body', 'glow', revolve(prof, seg, cap0=True, cap1=True, phase=ph_s))
     def pr(x):
         for (xa, ra), (xb, rb) in zip(prof, prof[1:]):
@@ -297,7 +302,7 @@ def _sunward_drive(r_exit, body_len, bell_len=None, cowl_r=None, throat=0.55, re
     p.add('collar', 'mount', 'siron', revolve([
         (body_len * 0.50, cr * 0.98), (body_len * 0.50, cr * 1.10), (body_len * 0.70, cr * 1.10), (body_len * 0.70, cr * 0.98),
     ], 8, closed=True, phase=ph))
-    st = [_rivet_stud((xa, (rb + cr) * 0.5 * math.cos(2.0 * math.pi * (i + 0.5) / 8.0 + ph),
+    st = [_rivet_stud((xa + 0.001, (rb + cr) * 0.5 * math.cos(2.0 * math.pi * (i + 0.5) / 8.0 + ph),
                        (rb + cr) * 0.5 * math.sin(2.0 * math.pi * (i + 0.5) / 8.0 + ph)), (-1.0, 0.0, 0.0), r * 0.06)
           for i in range(8)]
     p.add('facestud', 'mount', 'sworn', VS._join(st))
@@ -404,8 +409,9 @@ def sunward_torpedo(variant='A'):
         p.add('noseband', 'body', 'sworn', ring_band(0.70, r * 0.93, 0.07, 0.022, 16))
         p.add('collar', 'body', 'sworn', revolve([(xb1 - 0.02, r * 0.98), (xb1 - 0.02, r * 1.09), (xb1 + 0.07, r * 1.09), (xb1 + 0.07, r * 0.96)], n, closed=True, phase=ph))
         p.add('oath', 'body', 'oath', ring_band(0.30, r * 1.04, 0.12, 0.012, n))
-        for x in (xb1 + 0.025, -0.05, xb0 + 0.05):
-            p.add('rivets%.2f' % x, 'body', 'sworn', _x_studs_closed(x, r * 1.02, 8, 0.016, phase=ph))
+        # Collar, body seam and the taper five sixths of the way up the aft bevel.
+        for x, radius in ((xb1 + 0.025, r * 1.09), (-0.05, r), (xb0 + 0.05, r * (0.9 + 0.1 * 5 / 6))):
+            p.add('rivets%.2f' % x, 'body', 'sworn', _octagon_studs(x, radius, n, 0.016, phase=ph))
         # two heat louvres a side: the motor's heat shed through ember-lit slats (watertight closed frame), on the flank flats
         for k in (2, 6):
             a = 2 * math.pi * (k + 0.5) / n + ph
@@ -419,13 +425,13 @@ def sunward_torpedo(variant='A'):
         ap = r * math.cos(math.pi / n)
         for sgn in (1, -1):
             p.add('spine%d' % (sgn > 0), 'body', 'sworn', block(xb0 + 0.04, xb1 - 0.03, 0.028, 0.009, 0.004, zo=sgn * (ap + 0.009)))
-            st = [_rivet_stud((x, 0, sgn * (ap + 0.018)), (0, 0, sgn), 0.012) for x in [xb0 + 0.10 + i * 0.16 for i in range(8)]]
+            st = [_rivet_stud((x, 0, sgn * (ap + 0.016)), (0, 0, sgn), 0.012) for x in [xb0 + 0.10 + i * 0.16 for i in range(8)]]
             p.add('spinestuds%d' % (sgn > 0), 'body', 'sworn', VS._join(st))
         v = _vs_vent_closed(0.10, 0.20, slats=5, depth=0.02, fr=0.016)
         Mt = Matrix.Translation((-0.62, 0.12, ap + 0.004))
         for c in v.comps:
             p.add('vent_top_%s' % c['name'], 'body', c['mat'], ([Mt @ Vector(q) for q in c['verts']], c['faces']))
-        p.add('nosestuds', 'body', 'sworn', _x_studs_closed(xb1 + 0.035, r * 1.09, 12, 0.014, phase=0.1))
+        p.add('nosestuds', 'body', 'sworn', _octagon_studs(xb1 + 0.035, r * 1.09, 12, 0.014, phase=0.1))
         # fine detail to the ships' density (Ryan, Nov 20, after the PC run: "a bit more fine detail to match the ships"):
         # seam rings worked into the warhead, a frost-white tip band, vacuum-authentic flush stern bronze/steel vernier
         # thruster pods and riveted launch-tube guide lugs (issue 1943 finless pass: zero atmospheric tail fins),
@@ -441,12 +447,7 @@ def sunward_torpedo(variant='A'):
         p.add('stern_bronze', 'body', 'sun_bronze', revolve([
             (-0.790, 0.274), (-0.790, 0.285), (-0.755, 0.285), (-0.755, 0.274),
         ], n, closed=True, phase=ph))
-        p.add('stern_rivets', 'body', 'sworn', VS._join([
-            _rivet_stud((-0.772, 0.285 * math.cos(2.0 * math.pi * (i + 0.5) / 8.0 + ph),
-                         0.285 * math.sin(2.0 * math.pi * (i + 0.5) / 8.0 + ph)),
-                        (0.0, math.cos(2.0 * math.pi * (i + 0.5) / 8.0 + ph),
-                         math.sin(2.0 * math.pi * (i + 0.5) / 8.0 + ph)), 0.013)
-            for i in range(8)]))
+        p.add('stern_rivets', 'body', 'sworn', _octagon_studs(-0.772, 0.285, n, 0.013, phase=ph))
         # four flush Sunward stern attitude-control vernier thruster pods on the 4 diagonal flats (45, 135, 225, 315 deg)
         ap_cowl = 0.25 * math.cos(math.pi / n)
         for k in range(4):
@@ -471,7 +472,7 @@ def sunward_torpedo(variant='A'):
             M_aft = M_vp @ Matrix.Translation((-0.092, 0.0, 0.011)) @ Matrix.Rotation(-math.pi / 2.0, 4, 'Y')
             p.add('vernier_aft%d' % k, 'body', 'sworn', moved(ab_vf, M_aft))
             p.add('vernier_aft_bore%d' % k, 'body', 'dark', moved(abo_vf, M_aft))
-            rv_p = [_rivet_stud(M_vp @ Vector((rx, ry, 0.034)), (M_vp.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized(), 0.0065)
+            rv_p = [_rivet_stud(M_vp @ Vector((rx, ry, 0.033)), (M_vp.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized(), 0.0065)
                     for rx in (-0.064, 0.064) for ry in (-0.025, 0.025)]
             p.add('vernier_rivets%d' % k, 'body', 'sworn', VS._join(rv_p))
         # four compact riveted launch-tube guide lugs on the 4 cardinal flats (0, 90, 180, 270 deg) hugging the stern cowl
@@ -492,7 +493,7 @@ def sunward_torpedo(variant='A'):
                       (0.062, octa(0.017, 0.007, 0.003, zo=0.031)),
                       (0.076, octa(0.014, 0.005, 0.002, zo=0.028)),
                   ]), M_lg))
-            rv_l = [_rivet_stud(M_lg @ Vector((rx, ry, 0.029)), (M_lg.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized(), 0.007)
+            rv_l = [_rivet_stud(M_lg @ Vector((rx, ry, 0.028)), (M_lg.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized(), 0.007)
                     for rx in (-0.050, 0.0, 0.050) for ry in (-0.020, 0.020)]
             p.add('lug_rivets%d' % k, 'body', 'sworn', VS._join(rv_l))
         for sgn in (1, -1):
@@ -732,8 +733,8 @@ def chorus_bolt(variant='A'):
     # knuckle: the lumpy bone where the head grows out of the shaft, with two growth rolls
     p.add('knuckle', 'body', 'bone', CH.blob(0.13, 0.215, 0.215, centre=(0.25, 0, 0), nu=22, nv=12, seed=4, amp=0.12))
     for x, r in ((0.17, 0.19), (0.33, 0.18)):
-        pts = [Vector((x, r * math.cos(2 * math.pi * k / 24), r * math.sin(2 * math.pi * k / 24))) for k in range(25)]
-        p.add('roll%.2f' % x, 'body', 'scar', CH.tube(pts, [0.022] * 25, n=6, cap0=False, cap1=False))
+        pts = [Vector((x, r * math.cos(2 * math.pi * k / 24), r * math.sin(2 * math.pi * k / 24))) for k in range(24)]
+        p.add('roll%.2f' % x, 'body', 'scar', _periodic_torus(pts, [0.022] * 24, n=6))
     # shaft: the bile core, and six splints round it with cracks between (the acid shows only in the cracks)
     xs0, xs1 = -0.80, 0.20
     core = []
@@ -781,12 +782,20 @@ def chorus_bolt(variant='A'):
     # sinew: three tissue wraps binding the splints, slightly spiralled
     for x in (-0.68, -0.38, -0.08):
         pts = [Vector((x + 0.05 * k / 24, 0.178 * math.cos(2 * math.pi * k / 24), 0.178 * math.sin(2 * math.pi * k / 24))) for k in range(25)]
-        p.add('sinew%.2f' % x, 'body', 'tissue', CH.tube(pts, [0.026 + 0.006 * math.sin(k) for k in range(25)], n=6, cap0=False, cap1=False))
+        p.add('sinew%.2f' % x, 'body', 'tissue', CH.tube(pts, [0.026 + 0.006 * math.sin(k) for k in range(25)], n=6))
     # acid pores on the shaft between the wraps (the bile weeps out as it flies)
     for i, (x, a) in enumerate(((-0.52, 0.5), (-0.24, 2.6), (-0.52, 4.3), (0.06, 1.6))):
         nv = Vector((0, math.cos(a), math.sin(a)))
         c = Vector((x, 0, 0)) + nv * 0.175
-        p.add('pore%d' % i, 'body', 'scar', CH.pore(c, nv, 0.03, n=14))
+        # Close the underside below the recessed pit, clear of its deepest point.
+        verts, faces = CH.pore(c, nv, 0.03, n=14)
+        base = len(verts)
+        verts.extend(tuple(Vector(v) - nv * 0.010) for v in verts[:14])
+        for k in range(14):
+            j = (k + 1) % 14
+            faces.append((j, k, base + k, base + j))
+        faces.append(tuple(reversed(range(base, base + 14))))
+        p.add('pore%d' % i, 'body', 'scar', (verts, faces))
     # tail: the shaft narrows into a rough knuckled butt, like the end of a long bone, with three short hooked spurs (no fins:
     # it is grown, not a rocket)
     tl = []
@@ -1822,10 +1831,60 @@ def paint(bpy, root, fac, cell, out, res=512, samples=8, cpu_only=False):
     return info
 
 
+def _audit_contacts(verts, triangles, code):
+    """Joined material meshes can hide loose pieces. Connect actual intersecting
+    triangles as well as shared vertices, then require one connected assembly."""
+    from collections import Counter, defaultdict
+    from mathutils.bvhtree import BVHTree
+
+    parent = list(range(len(verts)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def join(i, j):
+        parent[find(i)] = find(j)
+
+    for a, b, c in triangles:
+        join(a, b)
+        join(a, c)
+    shells = defaultdict(list)
+    for tri in triangles:
+        shells[find(tri[0])].append(tri)
+    tree = BVHTree.FromPolygons(verts, triangles, all_triangles=True)
+    for i, j in tree.overlap(tree):
+        join(triangles[i][0], triangles[j][0])
+    # A fully buried detail has no crossing triangles. For a closed outward
+    # shell the first ray hit from inside is an exit, even in a hollow ring.
+    direction = Vector((0.31, 0.73, 0.61)).normalized()
+    for idx, faces in shells.items():
+        points = [verts[i] for face in faces for i in face]
+        bounds = [(min(axis), max(axis)) for axis in zip(*points)]
+        shell = None
+        for other in shells:
+            if find(idx) == find(other):
+                continue
+            if not all(lo <= x <= hi for x, (lo, hi) in zip(verts[other], bounds)):
+                continue
+            if shell is None:
+                shell = BVHTree.FromPolygons(verts, faces, all_triangles=True)
+            _, normal, _, distance = shell.ray_cast(verts[other], direction)
+            if normal is not None and (distance == 0.0 or normal.dot(direction) > 0):
+                join(idx, other)
+    groups = Counter(find(t[0]) for t in triangles)
+    if len(groups) != 1:
+        loose = [(size, tuple(round(x, 5) for x in verts[idx])) for idx, size in groups.most_common()[1:]]
+        raise RuntimeError('%s: %d detached groups (triangles, sample vertex): %s' % (code, len(loose), loose))
+
+
 def audit_scene(bpy, root, code):
     """verify clean watertight manifold geometry, positive signed volume (outward normals), and casing-frame bounds"""
     bpy.context.view_layer.update()
     pts = []
+    verts, triangles = [], []
     non_manifold = 0
     zero_faces = 0
     inverted = 0
@@ -1834,6 +1893,9 @@ def audit_scene(bpy, root, code):
         if o.type != 'MESH':
             continue
         pts.extend(o.matrix_world @ Vector(c) for c in o.bound_box)
+        start = len(verts)
+        verts.extend(o.matrix_world @ v.co for v in o.data.vertices)
+        triangles.extend(tuple(start + i for i in tri.vertices) for tri in o.data.loop_triangles)
         bm = bmesh.new()
         bm.from_mesh(o.data)
         nm = sum(1 for e in bm.edges if not e.is_manifold)
@@ -1855,6 +1917,9 @@ def audit_scene(bpy, root, code):
           and 2.1 < sz.x < 2.5 and hi.x > 1.0 and lo.x < -1.0 and sz.y < 1.0 and sz.z < 1.0)
     rep = dict(code=code, tris=tris, non_manifold=non_manifold, zero_faces=zero_faces, inverted=inverted,
                bounds_x=[round(lo.x, 3), round(hi.x, 3)], size=[round(sz.x, 3), round(sz.y, 3), round(sz.z, 3)], ok=ok)
+    if ok and code in ('voidsworn_torp', 'chorus_torp', 'chorus_bolt'):
+        _audit_contacts(verts, triangles, code)
+        rep['detached'] = 0
     print('[munitions] audit_scene', rep, flush=True)
     if not ok:
         raise RuntimeError('scene audit failed for %s: %s' % (code, rep))
@@ -1942,13 +2007,13 @@ def audit_glb(path, fac):
         for m in g.get('materials', []):
             pbr = m.get('pbrMetallicRoughness', {})
             mf = pbr.get('metallicFactor', 1.0)
-            if mf > 1e-6:
+            if mf != 0.0:
                 raise RuntimeError('Chorus material %s has metallicFactor=%s (must be 0.0)' % (m.get('name'), mf))
         for idx, rset in roles.items():
             if 'orm' in rset:
                 arr = _img_arr(idx)
                 bmax = float(arr[..., 2].max())
-                if bmax > 1e-3:
+                if bmax != 0.0:
                     raise RuntimeError('Chorus ORM image %d has non-zero metal channel max=%.4f' % (idx, bmax))
     if fac == 'deathless':
         for m in g.get('materials', []):
@@ -2070,17 +2135,15 @@ def _postprocess_glb(path, fac, compress_color=True):
         f.write(blob_padded)
 
 
-def _export_glb(bpy, root, path, lossless=False, fac=None):
+def _export_glb(bpy, root, path, fac):
     bpy.ops.object.select_all(action='DESELECT')
     for o in [root] + list(root.children):
         o.select_set(True)
-    # AUTO preserves packed PNG maps losslessly (normal, ORM, occlusion); legacy bodies keep their JPEG flag unless requested
-    fmt = 'AUTO' if lossless else 'JPEG'
+    # AUTO preserves packed PNG maps losslessly (normal, ORM, occlusion).
     bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB',
                               export_apply=True, export_yup=True, export_extras=True,
-                              export_image_format=fmt, export_jpeg_quality=88)
-    if lossless and fac is not None:
-        _postprocess_glb(path, fac, compress_color=True)
+                              export_image_format='AUTO')
+    _postprocess_glb(path, fac, compress_color=True)
 
 
 def main():
@@ -2140,8 +2203,6 @@ def main():
                             targets.append(m_k)
         else:
             targets = list(MUNITIONS.keys())
-        watertight_bodies = {'voidsworn_torp', 'corsair_rockets', 'hegemony_torp', 'chorus_torp', 'deathless_torp'}
-        lossless_bodies = {'voidsworn_torp', 'corsair_rockets', 'hegemony_torp', 'chorus_torp', 'deathless_torp'}
         tmp_paint = None
         if paint_root is None and os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(OUT_GAME)):
             tmp_paint = tempfile.mkdtemp(prefix='voidsworn_munitions_paint_')
@@ -2152,14 +2213,13 @@ def main():
                 bpy.ops.wm.read_factory_settings(use_empty=True)
                 v = PICK[code]
                 root = to_blender(bpy, fn(v), code)
-                if code in watertight_bodies:
-                    audit_scene(bpy, root, code)
+                audit_scene(bpy, root, code)
                 if mode != 'flat':
                     pdir = os.path.join(paint_root if paint_root else os.path.join(out, '_paint'), code)
                     paint(bpy, root, fac, code, pdir, res=RES.get(code, 512), cpu_only=cpu_only)
                 glb_path = os.path.join(out, code + '.glb')
-                _export_glb(bpy, root, glb_path, lossless=(code in lossless_bodies), fac=fac)
-                if code in lossless_bodies and mode != 'flat':
+                _export_glb(bpy, root, glb_path, fac)
+                if mode != 'flat':
                     audit_glb(glb_path, fac)
                 print('[munitions] wrote', code, v, flush=True)
         finally:

@@ -2,7 +2,7 @@
 # issue 631 (Ryan accepted it Nov 13 2026). Accepted pictures: contrib/muse/design/class_family_chorus_2026_11/
 # chorus_C13_spitter_v7.jpg (beauty) and chorus_C13_spitter_sheet_v1.jpg (top, side and bow-on views, bow LEFT); designs.md
 # governs where a picture differs.
-# data.js b_spitter (Chorus spitter): bioplasma T, bioplasma F; ability regrow; regen 4; no shields; size 0.6.
+# data.js b_spitter (Chorus spitter): bioplasma T, bioplasma F, torp F; ability regrow; regen 4; no shields; size 0.6.
 # Designer of record: Opus (R205, R207). The concept guides; it is not traced. Built and judged from the WHOLE pictures first (R229).
 # Read off the sheet (bow LEFT; about 125 px a unit on the top and side views): the body is 7.6 nose to vents, broad in the
 # middle (widest at 55 percent), short at the tail, the trailing membranes on to the full 9.5; a rounded nose bulb with the
@@ -124,6 +124,23 @@ def build(K):
         K.mass('Spine gland %s' % fid, _bpy.data.objects['%s_mount_flesh' % fid], 'flesh knoll', note=what.split(':')[0])
         # R341 (Ryan, Nov 19: close the gaps round the open skin): a ring of scutes round the gland knoll's lower slopes, under
         # its spines; the vent and the spines stay open
+
+    # Seed pod (#1988). The root grows up into the chin. Its cavity stays
+    # below the nose skin, clear of the spine sac, W1 teeth and both siphons.
+    chin = (4.64, 0, -1.02)
+    organ = K.emit('L1', HP.bow_launcher(), HP.frame(chin, (1, 0, 0), (0, 0, 1)), 'seed_pocket', keep=False)
+    mouth = organ.fit['exits'][0]
+    tip, axis, radius = tuple(mouth['pos'][1]), tuple(mouth['axis'][1]), mouth['radius']
+    lane = dict(apex=tip, dir=axis, u=(0, 1, 0), w=(0, 0, 1), hu=radius + .04, hw=radius + .04,
+                half=3., length=K.length * .8, what='firing lane')
+    aperture = dict(pos=tip, dir=axis, r=radius, length=K.length * .8, cone=4., what='seed pocket',
+                    launch_along_bore=True)
+    K.fitdata.append(dict(id='L1', kind='launcher', slot='F', lanes=[lane], apertures=[aperture]))
+    K.features.append(dict(id='L1', kind='launcher', what='muscular seed pocket below the spine gland',
+                           count=1, pos=chin, aim=(0., 0.), slot='F', weapon='torp', src='designed',
+                           note='Single seed pod, straight ahead', muzzle=[tip], normal=axis, fixed=True,
+                           inv=['seed_pocket']))
+    K.change('A recessed seed pocket grows from the chin', 'Godot added a forward torp slot in #1988.')
 
     # ---------------- the spine bed (regrowth of spent spines) ----------------
     pos, nrm = K.hpt(-1.55, math.pi / 2 + 0.18, out=-0.12)
@@ -267,6 +284,16 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    if grown:
+        from chorus import identity
+        identity.after_armour(K, _k, .66,
+            # The narrow eyebrow over W1 and the high strip between the two dorsal glands.
+            stations=((3.84, .31, 1.04, .52), (2.58, .46, 1.00, .68),
+                      (2.04, .50, .96, .48), (1.51, .48, .99, .45),
+                      (1.00, .37, 1.03, .59), (-1.96, .32, .79, .56)),
+            crowns=((3.81, .28, 1.38, .94), (1.07, .32, 1.15, .87),
+                    (-2.18, .32, 1.27, .89)))
+
     K.change('Colour: bile yellow-green light over dark olive flesh, pale ochre bone', 'R204 and the lore: the colour is fixed in the build; the picture\'s hide is grey-brown with amber light')
     K.change('Three spine glands: one in the nose bulb (bioplasma F) and two on the dorsal knolls (both mounts of bioplasma T)',
              'data.js b_spitter has two bioplasma slots; the picture shows three vents (nose, fore knoll, great knoll). The two dorsal vents share the all-round slot, '

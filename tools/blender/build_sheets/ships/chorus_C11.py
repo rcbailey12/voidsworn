@@ -233,6 +233,15 @@ def build(K):
                      note='armadillo bands of grown chitin wrapping the body down to the keel, lips aft; broken round the face, the blade row, the mane, sacs, siphons and vents; hide rolled at the edges')
     plates.dome_caps(K, _k, caps, seed=1350, flat=True,
                      note='flat grown chitin caps over the bile sacs, two rings of thin plates lying close, the bile window open at each crown (round G)')
+    if grown:
+        from chorus import identity as _chorus_identity
+        _prev_finish = K.finish
+
+        def _finish_with_organic_trim():
+            _prev_finish()
+            _chorus_identity.dress(K, _k)
+
+        K.finish = _finish_with_organic_trim
 
     # ---------------- colour zones ----------------
     K.colour('dark olive flesh, callused olive hide, dark red veins (paint stage, R349)', 7.25, -5.6, 'whole body')
@@ -288,6 +297,8 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    K.change('Issue 2916 R2 (v3): added 100 percent grown organic 3D sculptural trim (tools/blender/kits/chorus/identity.py) across the finalized C1+A3b shell: overlapping dorsal chitin crest folds, swept carapace ridge ribs and fluted bone-cartilage shoulder keels, smoothly tapered anatomically grown dermal flank carapace pleats with integrated cartilage lip-ribs and subtle flush recessed bio-luminous seam grooves under plate overhangs and dorsal spine roots, prow and stern tendon collars, and lower-flank subcutaneous nerve veins, cleanly segmented across B-1 and B-2 with zero pasted-on vents or cut-in boxes (zero metal, R550/R542 compliant)',
+             'Ryan liked the chitin crests, carapace ribs, and bone keels in v2 and asked to remove the pasted-on lateral gills/vents in favor of smoothly tapered grown dermal carapace pleats and subtle flush bio-luminous seam grooves while preserving #2958 flank sacs, #3140 organic vents/RCS pores, and exact break-seam separation.')
     K.change('Issue 3551 (Ryan Dec 10, Option 1): aligned dorsal carapace blades 1-to-1 with the DORSAL_PLATES carapace rhythm with smooth bow-to-stern height and rake graduation, and tamed the tall rear hair-mane (T1) into a low sleek aft-swept grappling crest hugging the stern slope',
              'Ryan, Dec 10 2026: requested consistent carapace-plate rhythm for the bladeback spikes and a much lower, tighter stern profile behind them.')
     K.change('The C13 round G look on the shared kit: lumpy swellings and folds grown into the skin (body.field), armadillo bands of grown '
