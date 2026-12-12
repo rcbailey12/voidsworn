@@ -762,9 +762,12 @@ func _build_engines(fx) -> void:
 				sparks.add(qs, fx.spark_particle(np, -20.0 + k * 1.3, 0.9, faction, 2.2, shutter,
 					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9, ember_tint))
 	var mean_aspect := (aspect_sum / float(aspect_cnt)) if aspect_cnt > 0 else 1.0
-	_eng_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
+	# Losing a nozzle changes the batch, not this ship's private shaders
+	# or atlas bindings. Refresh the palette and all gate writes below.
+	if _eng_mat == null:
+		_eng_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
+		_eng_rib_mat = fx.mat(SH.RIBBON, 1)
 	_apply_throat_palette(_eng_mat, faction, mean_aspect)
-	_eng_rib_mat = fx.mat(SH.RIBBON, 1)
 	_apply_plume_palette(_eng_rib_mat, faction, fac)
 	_eng_gate_written = -1.0
 	_sick_gate_written = -1.0
@@ -784,15 +787,17 @@ func _build_engines(fx) -> void:
 	rb_main.build(_eng_rib_mat, holder, "fx_eng_plumes")
 	_eng_spark_mat = _build_drive_sparks(fx, holder, drive_sparks)
 	_sick_spark_mat = _build_drive_sparks(fx, holder, sick_sparks)
-	_sick_mat = null
-	_sick_rib_mat = null
 	if sick_nozzle >= 0:
-		_sick_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
+		if _sick_mat == null:
+			_sick_mat = _eng_mat.duplicate()
+			_sick_rib_mat = _eng_rib_mat.duplicate()
 		_apply_throat_palette(_sick_mat, faction, mean_aspect)
-		_sick_rib_mat = fx.mat(SH.RIBBON, 1)
 		_apply_plume_palette(_sick_rib_mat, faction, fac)
 		sb.build(_sick_mat, holder, "fx_eng_sick_core")
 		srb.build(_sick_rib_mat, holder, "fx_eng_sick_plume")
+	else:
+		_sick_mat = null
+		_sick_rib_mat = null
 
 
 func _build_drive_sparks(fx, holder: Node3D, batch: POOLS.Batch) -> ShaderMaterial:
@@ -3190,6 +3195,9 @@ func _dmg_request(fx) -> void:
 		if _orig.is_empty():
 			return
 	var work := BREACH.RebuildWork.new()
+	# Replacing _dmg_job used to free every lip, skin and inside array on the
+	# next hit. Release those references on the rebuild worker instead.
+	work.retire(_dmg_job.get("out", {}))
 	work.surface_cache = _dmg_surface_cache
 	_dmg_surface_cache = {}
 	# Keep the result holder with the inputs so FX can retire both safely when a battle ends mid-rebuild.

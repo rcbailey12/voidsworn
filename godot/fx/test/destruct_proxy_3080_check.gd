@@ -11,6 +11,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const CANON := preload("res://bench/destruct_canon.gd")
 
 var world: Node3D
@@ -153,6 +154,7 @@ func _ok(cond: bool, what: String) -> void:
 func _run() -> void:
 	world = Node3D.new()
 	root.add_child(world)
+	_publication_budget()
 	_shared_lip()
 	_overlay_boundary()
 	_surface_bounds()
@@ -180,6 +182,114 @@ func _run() -> void:
 		return
 	print("destruct_proxy_3080_check PASS")
 	quit()
+
+
+func _publication_budget() -> void:
+	var work := DEATH.CutWork.new()
+	var late := DEATH.cold_cut_wall + 0.302
+	work.set_stage("cut")
+	_ok(not DEATH._cut_wall_open(late, work, {}), "a stuck cut still times out at the cold wall")
+	for stage in ["seal", "piece hulls and sites"]:
+		work.set_stage(stage)
+		_ok(DEATH._cut_wall_open(late, work, {}), "partitioned pieces keep their finish window during " + stage)
+	work.set_stage("piece meshes")
+	_ok(DEATH._cut_wall_open(late, work, {}), "I15_11 keeps publishing its completed cut at 5302 ms")
+	_ok(not DEATH._cut_wall_open(DEATH.cold_cut_wall + DEATH.PUBLICATION_GRACE, work, {}),
+		"even a stuck mesh upload has a fixed wall deadline")
+
+	var made := CANON.synthetic_ship(world, 16, false, true)
+	var fx = made[0]
+	var s = made[1]
+	var part: MeshInstance3D = s.meshes[0]
+	var before := part.get_active_material(0)
+	fx._surface_warm.append(fx._warm_damage_surface.bind(s, part, 0))
+	fx._step_mesh_work(0)
+	_ok(fx._surface_warm.size() == 1, "a busy frame skips arrival work")
+	fx._step_mesh_work(Time.get_ticks_usec() + 1000000)
+	_ok(fx._surface_warm.is_empty() and not s._damage_surfaces.is_empty()
+		and part.get_active_material(0) == before and s._orig.is_empty(),
+		"idle time primes a private surface without changing the drawn hull or starting a wound")
+	var mesh := ArrayMesh.new()
+	var arrays := BoxMesh.new().get_mesh_arrays()
+	var surfaces: Array = []
+	for i in 3:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		surfaces.append({"mat": StandardMaterial3D.new(), "arrays": arrays})
+	var pc := {"surfs": surfaces, "scorch": [Vector4.ZERO], "faction": "ithar"}
+	var job := {"meshes": [], "out": [pc], "prepared_meshes": [mesh]}
+	_ok(DEATH._cut_wall_open(late, null, job), "publication grace covers the joined base while it is painted")
+	# Partitioned main-thread upload without prepared_meshes must keep grace after cut_work handoff.
+	var handoff_cut := DEATH.CutWork.new()
+	handoff_cut.build_live_meshes = false
+	handoff_cut.split_route = "cut"
+	handoff_cut.pieces = [pc]
+	var handoff_job := {"death_priority": true}
+	var handoff_tid := WorkerThreadPool.add_task(func() -> void: pass)
+	WorkerThreadPool.wait_for_task_completion(handoff_tid)
+	s.set_meta("cut_task", handoff_tid)
+	s.set_meta("cut_work", handoff_cut)
+	s.set_meta("cut_job", handoff_job)
+	_ok(DEATH.finish_precompute(fx, s) and not s.has_meta("cut_work") and handoff_job.get("partitioned", false)
+		and not handoff_job.has("prepared_meshes") and DEATH._cut_wall_open(late, null, handoff_job),
+		"partitioned handoff without prepared_meshes retains finish grace at 5302 ms")
+	while not DEATH.build_pieces(fx, s, handoff_job, 0):
+		pass
+	_ok(handoff_job.get("built", false) and (handoff_job.get("meshes", []) as Array).size() == 1
+		and not DEATH._cut_wall_open(late, null, handoff_job),
+		"partitioned handoff finishes main-thread upload and releases grace once built")
+	s.remove_meta("cut_job")
+	fx._piece_builds.clear()
+	for i in 2:
+		_ok(not DEATH.build_pieces(fx, s, job, 0) and job["meshes"].is_empty()
+			and job.get("material_surface") == i + 1 and pc["hull_mats"].size() == i + 1,
+			"one surface per expired slice, no partial wreck or duplicate paint")
+	_ok(DEATH.build_pieces(fx, s, job, 0) and job["meshes"] == [mesh] and mesh.get_surface_count() == 3
+		and pc["hull_mats"].size() == 3 and not job.has("upload_mesh"),
+		"the same private mesh publishes once with all three surfaces")
+
+	fx.death_story = true
+	var room := {"mat": StandardMaterial3D.new(), "arrays": arrays, "interior": true}
+	var cabin := {"surfs": [room], "faction": "voidsworn"}
+	var shared: Material = DEATH._wreck_room(fx, room, cabin)
+	var wreck := DEATH._piece_mesh(cabin, false, fx)
+	var private_room := wreck.surface_get_material(0) as ShaderMaterial
+	fx.now = 4.0
+	DEATH._restamp_interiors(fx, wreck, cabin)
+	_ok(private_room != null and private_room != shared and private_room == wreck.surface_get_material(0)
+		and private_room.get_shader_parameter("fx_wreck_t0") == 4.0 and shared.get_shader_parameter("fx_wreck_t0") != 4.0,
+		"split starts the private room clock without rebinding or retiming another wreck")
+
+	var old := BREACH.Part.new()
+	var ref := weakref(old)
+	var rebuild := BREACH.RebuildWork.new()
+	rebuild.retire({"parts": [old], "mesh_src": {}, "skin_a": arrays})
+	old = null
+	_ok(ref.get_ref() != null and rebuild.retired_buffers.size() == 2, "warm hit retains only the previous CPU buffers")
+	rebuild.cancel.stop()
+	var tid := WorkerThreadPool.add_task(BREACH.rebuild.bind(rebuild, {}))
+	WorkerThreadPool.wait_for_task_completion(tid)
+	_ok(ref.get_ref() == null and rebuild.retired_buffers.is_empty(), "worker releases the buffers even on cancellation")
+
+	var baked := ArrayMesh.new()
+	for i in 2:
+		baked.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var patch := {"uv": PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.UP]),
+		"triangle": PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.BACK]), "contact": Vector3.ZERO,
+		"weights": Vector3.RIGHT, "colors": PackedColorArray([Color.RED, Color.GREEN, Color.BLUE])}
+	var pending := {}
+	_ok(PILOT._painted_mesh(baked, patch, 1.0, pending, 0) == null and pending.has("next"),
+		"expired paint budget leaves the scrap private")
+	var end := Time.get_ticks_usec() + 1000000
+	var resumed := PILOT._painted_mesh(baked, patch, 1.0, pending, end)
+	var direct := PILOT._painted_mesh(baked, patch, 1.0, {}, end)
+	_ok(pending.is_empty() and resumed != null and direct != null and resumed.get_surface_count() == 2
+		and resumed.surface_get_arrays(0) == direct.surface_get_arrays(0),
+		"scrap resumes with the same geometry, chart, tangents and paint as an uninterrupted pass")
+	var edges := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.UP, Vector3.BACK])
+	var ribbons := PILOT.seam_arrays(edges)
+	_ok(PILOT.seam_mesh(edges, ribbons).surface_get_arrays(0) == PILOT.seam_mesh(edges).surface_get_arrays(0),
+		"worker ribbon arrays and the direct seam produce identical meshes")
+	fx.queue_free()
 
 
 # Two cut edges leave the same welded corner. One edge has two kept faces.
