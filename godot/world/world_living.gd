@@ -1587,13 +1587,14 @@ func _build_ion_filaments(ps: Array) -> void:
 			var i0: int = int(floor(float(idx) * float(patch.size()) / float(count))) % patch.size()
 			var p0: Vector3 = patch[i0]
 			var p1 := p0
-			# Aim along the bank. Rotate the search so repeated anchors can fan out.
-			for offset in patch.size():
-				var candidate: Vector3 = patch[(idx + 1 + offset) % patch.size()]
+			# Give every nearby hex an equal chance, regardless of patch traversal order.
+			var neighbors: Array[Vector3] = []
+			for candidate: Vector3 in patch:
 				var distance := Vector2(candidate.x - p0.x, candidate.z - p0.z).length()
 				if distance >= 10.0 and distance <= 34.0:
-					p1 = candidate
-					break
+					neighbors.append(candidate)
+			if not neighbors.is_empty():
+				p1 = neighbors[rng.randi_range(0, neighbors.size() - 1)]
 			var ang := float(idx) * TAU / float(count) + rng.randf_range(-0.35, 0.35)
 			var dir_xz := Vector3(cos(ang), 0.0, sin(ang))
 			if patch.size() > 1 and p0.distance_to(p1) > 4.0:
