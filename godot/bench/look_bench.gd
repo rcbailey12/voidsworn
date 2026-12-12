@@ -2111,7 +2111,7 @@ func _props_part() -> void:
 			want += 2
 	report["parts"]["props"]["hulk_factions"] = seen.keys()
 	# issue 2459: a 19 hex hulk hole draws one derelict sized to the hole, wreck pieces on its edge hexes
-	_clear()
+	_clear()   # also removes and queues gy (prop_board)
 	var hh := _prop_board({}, [{"kind": "hulk", "cells": _bench_disk(2)}], {}, [], "")
 	await _prop_still("HH1_hole_19hex_%s" % tag, Vector3.ZERO, [170, 26])
 	want += 2
@@ -2136,8 +2136,6 @@ func _props_part() -> void:
 		_prop_fail("%d props stills saved, want %d" % [got, want])
 	report["parts"]["props"]["failures"] = prop_failures.duplicate()
 	_log("props %s: hulk factions %s" % [tag, str(seen.keys())])
-	world.remove_child(gy)
-	gy.queue_free()
 	_clear()
 
 

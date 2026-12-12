@@ -2,10 +2,10 @@ extends SceneTree
 # Issue 1362: verifies kit-sourced faction debris-hex wreck scraps across all 6 factions:
 #   - All 18 faction scrap GLBs (6 factions x 3 silhouettes) exist with lossless .glb.import sidecars
 #     (gltf/texture_map_mode=1, gltf/embedded_image_handling=3), real tools/blender/kits/ provenance in
-#     faction_scraps.json, watertight <= 600 tri geometry, and GLB v2 + lossless PNG binary audit.
+#     faction_scraps.json, watertight 1200 to 6000 tri geometry, and GLB v2 + lossless PNG binary audit.
 #   - Independent metallicFactor == 0.0 AND raw ORM blue channel == 0 (no masking product) on every
 #     Chorus and Glasswright material slot (binary PNG AND loaded Godot textures), zero matte-black soot,
-#     and strict per-texel violet-only check on every Eclipse albedo and emission texture (R372).
+#     and strict per-texel violet-only check on every Eclipse albedo (R372). No emission in exports, loaded surfaces or scatter shaders.
 #   - Unified faction resolver (LIVING.resolve_debris_factions) across world.gd, world_living.gd,
 #     blocker_visuals.gd, and board.gd; sky opts["fac"] never hijacks participating battle ship factions;
 #     real multi-hex void hole builds and real board.add_wreck() calls spawn faction-matched scraps.
@@ -21,6 +21,9 @@ const BOARD := preload("res://render/board.gd")
 const BL := preload("res://world/board_look.gd")
 
 const PNG_MAGIC := [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+const MIN_TRIS := 1200
+const MAX_TRIS := 6000
+const MAX_BYTES := 1_800_000
 const HS := 10.0
 const HW := 17.320508
 
@@ -139,25 +142,18 @@ func _check_eclipse_per_texel_albedo(img: Image) -> String:
 	return ""
 
 
-func _check_eclipse_per_texel_emission(img: Image) -> String:
-	if img == null or img.is_empty():
-		return "missing emission image"
-	if img.is_compressed():
-		img.decompress()
-	var w := img.get_width()
-	var h := img.get_height()
-	var lit_count := 0
-	for y in h:
-		for x in w:
+func _cold_albedo(img: Image, fac := "", metal_edge := false) -> bool:
+	# Also catch painted lava. Allow oxidised bronze, pale bone and muted rust.
+	for y in img.get_height():
+		for x in img.get_width():
 			var c := img.get_pixel(x, y)
-			var mx := maxi(c.r8, maxi(c.g8, c.b8))
-			if mx > 8:
-				lit_count += 1
-				if c.b8 <= c.r8 or float(c.b8) <= float(c.g8) * 1.35:
-					return "emission texel (%d,%d) RGB8=(%d,%d,%d) violates violet-only" % [x, y, c.r8, c.g8, c.b8]
-	if lit_count == 0:
-		return "emission texture has zero lit violet texels"
-	return ""
+			if metal_edge and maxi(c.r8, maxi(c.g8, c.b8)) > 128:
+				return false
+			if fac == "corsair" and c.r8 >= 80 and c.g8 < c.r8 * 0.68 and c.b8 < c.r8 * 0.68:
+				return false
+			if c.r8 >= 200 and c.g8 < c.r8 * 0.75 and c.b8 < c.r8 * 0.40:
+				return false
+	return true
 
 
 func _vec3i_lt(a: Vector3i, b: Vector3i) -> bool:
@@ -166,6 +162,37 @@ func _vec3i_lt(a: Vector3i, b: Vector3i) -> bool:
 	if a.y != b.y:
 		return a.y < b.y
 	return a.z < b.z
+
+
+func _shell_volumes(verts: PackedVector3Array, indices: PackedInt32Array, edge_faces: Dictionary) -> Array[float]:
+	var neighbours: Array[Array] = []
+	for t in indices.size() / 3:
+		neighbours.append([])
+	for faces in edge_faces.values():
+		neighbours[faces[0]].append(faces[1])
+		neighbours[faces[1]].append(faces[0])
+	var seen := {}
+	var volumes: Array[float] = []
+	for start in neighbours.size():
+		if seen.has(start):
+			continue
+		var origin := verts[indices[3 * start]]
+		var pending: Array[int] = [start]
+		seen[start] = true
+		var volume := 0.0
+		while not pending.is_empty():
+			var t: int = pending.pop_back()
+			var a := verts[indices[t * 3]] - origin
+			var b := verts[indices[t * 3 + 1]] - origin
+			var c := verts[indices[t * 3 + 2]] - origin
+			# Godot imports glTF triangles with clockwise front faces.
+			volume += a.dot(c.cross(b))
+			for other in neighbours[t]:
+				if not seen.has(other):
+					seen[other] = true
+					pending.append(other)
+		volumes.append(volume / 6.0)
+	return volumes
 
 
 func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
@@ -190,13 +217,17 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 	var worst_open := 0
 	var worst_nm := 0
 	var worst_degen := 0
+	var shells := 0
+	var nonpositive := 0
+	var reversed_edges := 0
 	for scale in [1000000.0, 100000.0, 10000.0]:
 		var qkeys: Array[Vector3i] = []
 		qkeys.resize(all_verts.size())
 		for i in all_verts.size():
 			var p := all_verts[i]
 			qkeys[i] = Vector3i(roundi(p.x * scale), roundi(p.y * scale), roundi(p.z * scale))
-		var edge_counts := {}
+		var edge_faces := {}
+		var balance := {}
 		var degen := 0
 		for t in tri_count:
 			var ka := qkeys[all_indices[t * 3]]
@@ -211,19 +242,30 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 				var a: Vector3i = u if _vec3i_lt(u, v) else v
 				var b: Vector3i = v if _vec3i_lt(u, v) else u
 				var ekey := "%d,%d,%d|%d,%d,%d" % [a.x, a.y, a.z, b.x, b.y, b.z]
-				edge_counts[ekey] = int(edge_counts.get(ekey, 0)) + 1
+				if not edge_faces.has(ekey):
+					edge_faces[ekey] = []
+				edge_faces[ekey].append(t)
+				balance[ekey] = int(balance.get(ekey, 0)) + (1 if u == a else -1)
 		var op := 0
 		var nm := 0
-		for cnt in edge_counts.values():
-			if int(cnt) == 1:
+		for faces in edge_faces.values():
+			if faces.size() == 1:
 				op += 1
-			elif int(cnt) > 2:
+			elif faces.size() > 2:
 				nm += 1
+		if op == 0 and nm == 0 and degen == 0:
+			reversed_edges = maxi(reversed_edges, balance.values().count(2) + balance.values().count(-2))
+			var volumes := _shell_volumes(all_verts, all_indices, edge_faces)
+			shells = volumes.size()
+			nonpositive = maxi(nonpositive, volumes.filter(func(v): return not (v > 0.0)).size())
 		worst_open = maxi(worst_open, op)
 		worst_nm = maxi(worst_nm, nm)
 		worst_degen = maxi(worst_degen, degen)
 	return {
-		"ok": worst_open == 0 and worst_nm == 0 and worst_degen == 0,
+		"ok": worst_open == 0 and worst_nm == 0 and worst_degen == 0 and nonpositive == 0 and reversed_edges == 0,
+		"reversed_edges": reversed_edges,
+		"shells": shells,
+		"nonpositive": nonpositive,
 		"open_edges": worst_open,
 		"non_manifold_edges": worst_nm,
 		"degenerate_tris": worst_degen,
@@ -233,6 +275,8 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 
 func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() >= MAX_BYTES:
+		return {"ok": false, "why": "scrap must be under 1.8 MB"}
 	if bytes.size() < 28:
 		return {"ok": false, "why": "file too small"}
 	var magic := bytes.slice(0, 4).get_string_from_ascii()
@@ -296,29 +340,40 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 		if raw_b < 0:
 			return {"ok": false, "why": "%s invalid ORM image" % mname}
 		max_raw_blue = maxi(max_raw_blue, raw_b)
+		var metal_edge := fac not in ["chorus", "ithar"] and mname.ends_with("_edge")
+		if metal_edge or fac == "deathless":
+			var orm: Image = img_decoded[orm_src]
+			var factor := float(pbr.get("roughnessFactor", 1.0))
+			for y in orm.get_height():
+				for x in orm.get_width():
+					if orm.get_pixel(x, y).g * factor < 0.62:
+						return {"ok": false, "why": "%s glossy cut at (%d,%d)" % [mname, x, y]}
 		if fac == "chorus" or fac == "ithar":
 			if mf > 0.0001:
 				return {"ok": false, "why": "%s %s metallicFactor=%.4f (expected 0.0)" % [fac, mname, mf]}
 			if raw_b != 0:
 				return {"ok": false, "why": "%s %s raw ORM blue max=%d (expected 0)" % [fac, mname, raw_b]}
+		if mat.has("emissiveTexture") or mat.get("extensions", {}).has("KHR_materials_emissive_strength") \
+				or mat.get("emissiveFactor", []).any(func(v): return float(v) != 0.0):
+			return {"ok": false, "why": "%s emits light" % mname}
+		var bc_ref: Dictionary = pbr.get("baseColorTexture", {})
+		var bc_idx := int(bc_ref.get("index", -1))
+		if bc_idx < 0 or bc_idx >= textures.size():
+			return {"ok": false, "why": "%s missing albedo" % mname}
+		var bc_src := int(textures[bc_idx].get("source", -1))
+		if bc_src < 0 or bc_src >= img_decoded.size() or not _cold_albedo(img_decoded[bc_src], fac, metal_edge):
+			return {"ok": false, "why": "%s invalid, hot or pale cut albedo" % mname}
 		if fac == "deathless":
-			var bc_ref = pbr.get("baseColorTexture")
-			if bc_ref is Dictionary and bc_ref.has("index"):
-				var bc_src := int((textures[int(bc_ref["index"])] as Dictionary).get("source", -1))
-				var why_bc := _check_eclipse_per_texel_albedo(img_decoded[bc_src])
-				if why_bc != "":
-					return {"ok": false, "why": "%s: %s" % [mname, why_bc]}
-			var em_ref = mat.get("emissiveTexture")
-			if em_ref is Dictionary and em_ref.has("index"):
-				var em_src := int((textures[int(em_ref["index"])] as Dictionary).get("source", -1))
-				var why_em := _check_eclipse_per_texel_emission(img_decoded[em_src])
-				if why_em != "":
-					return {"ok": false, "why": "%s: %s" % [mname, why_em]}
-		for ref in [mat.get("normalTexture"), orm_ref, mat.get("occlusionTexture"), mat.get("emissiveTexture")]:
+			var why_bc := _check_eclipse_per_texel_albedo(img_decoded[bc_src])
+			if why_bc != "":
+				return {"ok": false, "why": "%s: %s" % [mname, why_bc]}
+		for ref in [mat.get("normalTexture"), orm_ref, mat.get("occlusionTexture"), bc_ref]:
 			if ref is Dictionary and ref.has("index"):
 				var src := int((textures[int(ref["index"])] as Dictionary).get("source", -1))
 				if src < 0 or src >= images.size():
 					return {"ok": false, "why": "dangling texture source index"}
+				if mname.ends_with("_armor") and (img_decoded[src].get_width() < 512 or img_decoded[src].get_height() < 512):
+					return {"ok": false, "why": "%s exterior map below 512 square" % mname}
 				lossless_slots += 1
 	return {
 		"ok": true, "pngs": img_decoded.size(), "materials": materials.size(),
@@ -326,7 +381,82 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 	}
 
 
+func _has_cold_finish(mat: ShaderMaterial) -> bool:
+	var code := mat.shader.code
+	var guard := "if (cold_debris) { EMISSION = vec3(0.0); }"
+	return mat.get_shader_parameter("cold_debris") == true \
+		and code.contains("uniform bool cold_debris = false;") \
+		and code.contains(guard) and code.rfind("EMISSION") == code.rfind(guard) + guard.find("EMISSION")
+
+
+func _check_hull_chunks() -> void:
+	# One scatter slot per hex can be replaced by a weathered cut from a live ship.
+	var source := StandardMaterial3D.new()
+	source.emission_enabled = true
+	source.emission = Color.WHITE
+	source.emission_energy_multiplier = 3.0
+	var arrays := BoxMesh.new().get_mesh_arrays()
+	var live := LIVING.DEATH._piece_mesh({"faction": "chorus", "organic": true, "cap_kind": LIVING.DEATH.CAP_FLESH,
+		"surfs": [{"mat": source, "arrays": arrays}], "cap": arrays})
+	for fac in LIVING.FACTION_SCRAP_FACTIONS:
+		var chunk := {"faction": fac, "surfs": [{"mat": source, "arrays": arrays}], "cap": arrays}
+		var mesh := LIVING.HD.build_mesh(chunk)
+		var skin := mesh.surface_get_material(0) as ShaderMaterial
+		var cap := mesh.surface_get_material(1) as ShaderMaterial
+		_check(_has_cold_finish(skin) and _has_cold_finish(cap),
+			"%s field skin and cap both force the final emission to zero" % fac)
+		var kind := LIVING.DEATH.CAP_FLESH if fac == "chorus" else (LIVING.DEATH.CAP_GLASS if fac == "ithar" else LIVING.DEATH.CAP_METAL)
+		_check(skin.get_shader_parameter("fx_power") == 0.0 and skin.get_shader_parameter("interior_light") == Vector3.ZERO
+			and cap.get_shader_parameter("heat") == 0.0 and cap.get_shader_parameter("interior_light") == Vector3.ZERO
+			and cap.get_shader_parameter("cap_kind") == kind, "%s hull insert has a cold skin and faction cut face" % fac)
+	var live_skin := live.surface_get_material(0) as ShaderMaterial
+	var live_cap := live.surface_get_material(1) as ShaderMaterial
+	_check(not live_skin.shader.code.contains("cold_debris") and live_cap.get_shader_parameter("cold_debris") != true,
+		"live Chorus death skin and cap stay outside the field override")
+	_check(source.emission_enabled and source.emission == Color.WHITE and source.emission_energy_multiplier == 3.0,
+		"live hull stays powered")
+
+
+func _check_missing_hulks() -> void:
+	var parent := Node3D.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1362
+	for fac in ["chorus", "ithar"]:
+		var kit := LIVING.faction_wreck_pieces(fac)
+		var cluster := BV.hulk_fallback(parent, Vector3.ZERO, rng, fac)
+		var parts := cluster.get_children()
+		var matched := parts.size() == 9
+		for part: MeshInstance3D in parts:
+			matched = matched and part.material_override == null and part.get_meta("wreck_faction", "") == fac \
+				and kit.any(func(entry): return entry.mesh == part.mesh)
+			for si in part.mesh.get_surface_count():
+				var mat := part.get_active_material(si) as StandardMaterial3D
+				matched = matched and mat != null and mat == part.mesh.surface_get_material(si) \
+					and mat.albedo_texture != null and mat.normal_texture != null and mat.roughness_texture != null
+		_check(matched, "missing %s hulk uses nine pieces with its own kit geometry and PBR maps" % fac)
+	# Simulate an unavailable kit without changing any files.
+	var saved: Array = LIVING._faction_wreck_cache["chorus"]
+	LIVING._faction_wreck_cache["chorus"] = []
+	var fallback := BV.hulk_fallback(parent, Vector3.ZERO, rng, "chorus")
+	LIVING._faction_wreck_cache["chorus"] = saved
+	_check(fallback.get_child_count() == 9 and fallback.get_children().all(func(part: MeshInstance3D):
+		var mat := part.material_override as ShaderMaterial
+		return LIVING.wreck_pieces().has(part.mesh) and mat != null \
+			and mat.get_shader_parameter("use_faction_paint") == true \
+			and mat.get_shader_parameter("fallback_metallic") == 0.0),
+		"unavailable Chorus kit uses generic pieces with non-metallic faction paint")
+	parent.free()
+
+
 func _check_assets_and_materials() -> void:
+	_check(not BV.wreck_material().shader.code.contains("EMISSION"), "fallback wreck shader has no emission")
+	var lava := Image.create_empty(2, 2, false, Image.FORMAT_RGB8)
+	lava.set_pixel(1, 1, Color(1.0, 0.34, 0.02))
+	_check(not _cold_albedo(lava), "a single painted lava texel fails the albedo check")
+	lava.set_pixel(1, 1, Color8(132, 60, 43))
+	_check(not _cold_albedo(lava, "corsair"), "saturated rust below the general orange limit fails on Ashfall")
+	lava.set_pixel(1, 1, Color8(168, 176, 184))
+	_check(not _cold_albedo(lava, "hegemony", true), "pale exposed metal fails on a torn edge")
 	# Self-test: prove welded cross-surface topology audit catches open + >2-face non-manifold edges.
 	var probe := ArrayMesh.new()
 	var s0 := []
@@ -346,6 +476,29 @@ func _check_assets_and_materials() -> void:
 	_check(not bool(probe_res.get("ok", true)) and int(probe_res.get("open_edges", 0)) == 6 and int(probe_res.get("non_manifold_edges", 0)) == 1,
 		"welded topology auditor catches cross-surface open + non-manifold edges (%s)" % str(probe_res))
 
+	# A small inverted shell must fail even when a larger one keeps the total positive.
+	var pair := ArrayMesh.new()
+	var box := BoxMesh.new().get_mesh_arrays()
+	pair.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box)
+	_check(_audit_mesh_welded_topology(pair).ok, "outward closed box passes the signed volume audit")
+	var flipped := ArrayMesh.new()
+	var broken := box.duplicate(true)
+	var indices: PackedInt32Array = broken[Mesh.ARRAY_INDEX]
+	var first := indices[0]
+	indices[0] = indices[1]
+	indices[1] = first
+	broken[Mesh.ARRAY_INDEX] = indices
+	flipped.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, broken)
+	var winding := _audit_mesh_welded_topology(flipped)
+	_check(not winding.ok and winding.reversed_edges == 3, "one reversed triangle fails on its three edges")
+	var small := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.25), Vector3.RIGHT * 2.0)
+	box[Mesh.ARRAY_VERTEX] = small * (box[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	box[Mesh.ARRAY_INDEX].reverse()
+	pair.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box)
+	var inverted := _audit_mesh_welded_topology(pair)
+	_check(not inverted.ok and inverted.shells == 2 and inverted.nonpositive == 1,
+		"one inverted closed box fails independently of its larger neighbour (%s)" % str(inverted))
+
 	var man_path := "res://world/wreckage/faction_scraps.json"
 	_check(FileAccess.file_exists(man_path), "faction_scraps.json manifest exists")
 	var manifest = JSON.parse_string(FileAccess.get_file_as_string(man_path)) if FileAccess.file_exists(man_path) else null
@@ -354,6 +507,7 @@ func _check_assets_and_materials() -> void:
 	var man_factions: Dictionary = manifest.get("factions", {}) if manifest is Dictionary else {}
 
 	var non_metal_slots := 0
+	var shell_count := 0
 	for fac in LIVING.FACTION_SCRAP_FACTIONS:
 		var paths := LIVING.faction_wreck_paths(fac)
 		_check(paths.size() == LIVING.FACTION_SCRAP_PIECES.size(), "%s exposes %d scrap paths" % [fac, LIVING.FACTION_SCRAP_PIECES.size()])
@@ -367,11 +521,20 @@ func _check_assets_and_materials() -> void:
 			var sfile := str(row.get("stack_file", ""))
 			var kit_ok := not kfiles.is_empty() and kfiles.all(func(kf): return str(kf).begins_with("tools/blender/kits/"))
 			kit_ok = kit_ok and sfile.begins_with("tools/blender/kits/") and sfile.ends_with("/stack.py")
+			kit_ok = kit_ok and str(row.get("ship_sheet", "")).begins_with("tools/blender/build_sheets/ships/")
 			kit_ok = kit_ok and not kbuilders.is_empty() and (szones is Dictionary) and not (szones as Dictionary).is_empty()
+			var objects: Array = row.get("source_objects", [])
+			kit_ok = kit_ok and "variants.build" in kbuilders and "paint_stack.zone_material" in kbuilders
+			kit_ok = kit_ok and not objects.is_empty() and row.get("cut_bounds", []).size() == 6
+			kit_ok = kit_ok and int(row.get("cut_faces", 0)) > 0 and int(row.get("projecting_ribs", 0)) >= 3
+			if fac == "ithar" and row.name != "conduit_module":
+				kit_ok = kit_ok and "ithar_GL1_mosaic_core" in objects and "H.gw_pearl" in szones
+				kit_ok = kit_ok and objects.any(func(o): return str(o).begins_with("gw_mullions_"))
 			_check(kit_ok, "%s provenance cites real kit files, builders, and stack zones (%s)" % [rname, ",".join(kbuilders)])
 			_check(bool(row.get("watertight", false)) and int(row.get("open_edges", -1)) == 0 and int(row.get("non_manifold_edges", -1)) == 0,
 				"%s manifest records watertight 2-manifold geometry (open=%d, non_manifold=%d)" % [rname, int(row.get("open_edges", -1)), int(row.get("non_manifold_edges", -1))])
-			_check(int(row.get("triangles", 9999)) <= 600, "%s manifest triangle count <= 600 (%d)" % [rname, int(row.get("triangles", -1))])
+			var count := int(row.get("triangles", -1))
+			_check(count >= MIN_TRIS and count <= MAX_TRIS, "%s manifest triangle count in range (%d)" % [rname, count])
 			if fac == "chorus" or fac == "ithar":
 				_check(float(row.get("max_metallic_factor", 1.0)) <= 0.0001 and int(row.get("raw_orm_blue_max", 255)) == 0,
 					"%s manifest records metallicFactor=0.0 AND raw_orm_blue_max=0" % rname)
@@ -393,10 +556,18 @@ func _check_assets_and_materials() -> void:
 			_check(mesh != null and not (mesh is PrimitiveMesh), "%s is an authored non-primitive Mesh" % label)
 			var tris := mesh.get_faces().size() / 3
 			var rad := LIVING._piece_radius(mesh)
-			_check(tris >= 80 and tris <= 600, "%s has lean kit-sourced triangle count <= 600 (%d)" % [label, tris])
-			_check(rad >= 0.78 and rad <= 1.01, "%s fits unit-sphere AS18 radius cap (%.3f)" % [label, rad])
+			_check(tris >= MIN_TRIS and tris <= MAX_TRIS, "%s has detailed hull geometry within budget (%d)" % [label, tris])
+			_check(rad >= 0.78 and rad <= 0.98, "%s fits AS18 radius cap (%.3f)" % [label, rad])
 			_check(mesh.get_surface_count() >= 2, "%s has multi-surface authored PBR geometry (%d surfaces)" % [label, mesh.get_surface_count()])
 			var topo := _audit_mesh_welded_topology(mesh)
+			shell_count += int(topo.get("shells", 0))
+			var recorded := rows.filter(func(row): return row.name == entry.name)
+			_check(recorded.size() == 1 and int(recorded[0].triangles) == tris
+				and absf(float(recorded[0].radius) - rad) < 0.0001
+				and int(recorded[0].materials) == mesh.get_surface_count(),
+				"%s imported triangles, radius and surfaces match manifest" % label)
+			_check(recorded.size() == 1 and int(recorded[0].get("positive_shells", -1)) == topo.shells,
+				"%s imported shell count matches the binary audit" % label)
 			_check(bool(topo.get("ok", false)),
 				"%s passes welded-position 2-manifold watertight audit across all surfaces (%s)" % [label, str(topo)])
 			for si in mesh.get_surface_count():
@@ -419,19 +590,10 @@ func _check_assets_and_materials() -> void:
 					var alb_img := mat.albedo_texture.get_image() if mat.albedo_texture != null else null
 					var why_a := _check_eclipse_per_texel_albedo(alb_img)
 					_check(why_a == "", "%s surface %d albedo strictly violet-only per texel (%s)" % [label, si, "ok" if why_a == "" else why_a])
-					if mat.emission_enabled:
-						var em_img := mat.emission_texture.get_image() if mat.emission_texture != null else null
-						var why_e := _check_eclipse_per_texel_emission(em_img)
-						_check(why_e == "", "%s surface %d emission strictly violet-only per texel (%s)" % [label, si, "ok" if why_e == "" else why_e])
-				elif fac == "voidsworn" and mat.emission_enabled:
-					var em := _image_mean_rgb(mat.emission_texture) if mat.emission_texture != null else Vector3(mat.emission.r, mat.emission.g, mat.emission.b)
-					_check(em.x > em.z * 2.0, "%s surface %d ember emission has no blue light (mean=%s)" % [label, si, str(em)])
-				elif fac == "hegemony" and mat.emission_enabled:
-					var em := _image_mean_rgb(mat.emission_texture) if mat.emission_texture != null else Vector3(mat.emission.r, mat.emission.g, mat.emission.b)
-					_check(em.z > em.x * 1.2, "%s surface %d conduit emission stays cool blue (mean=%s)" % [label, si, str(em)])
-				elif fac == "corsair" and mat.emission_enabled:
-					var em := _image_mean_rgb(mat.emission_texture) if mat.emission_texture != null else Vector3(mat.emission.r, mat.emission.g, mat.emission.b)
-					_check(em.x > em.y * 1.5 and em.x > em.z * 2.0, "%s surface %d emission stays dirty red (mean=%s)" % [label, si, str(em)])
+				var energy := mat.emission_energy_multiplier if mat.emission_enabled else 0.0
+				_check(energy == 0.0 and mat.emission_texture == null,
+					"%s surface %d has zero emission energy and no emission map" % [label, si])
+	print("Imported closed shells: ", shell_count)
 	_check(non_metal_slots >= 20, "audited all %d Chorus + Glasswright material slots independently (metallicFactor=0 and raw ORM blue=0)" % non_metal_slots)
 
 
@@ -525,7 +687,8 @@ func _check_faction_matching_and_resolver() -> void:
 							gpu_pbr_ok = false
 						for si in sc_mesh.get_surface_count():
 							var sm := sc_mesh.surface_get_material(si) as ShaderMaterial
-							if sm == null or sm.get_shader_parameter("use_pbr_maps") != true \
+							if sm == null or sm.shader == null or sm.shader.code.contains("EMISSION") \
+									or sm.get_shader_parameter("use_pbr_maps") != true \
 									or sm.get_shader_parameter("pbr_has_albedo") != true \
 									or sm.get_shader_parameter("pbr_has_orm") != true \
 									or sm.get_shader_parameter("pbr_has_normal") != true \
@@ -569,6 +732,10 @@ func _check_faction_matching_and_resolver() -> void:
 					clear_ok = false
 			_check(not scrap_nodes.is_empty() and legacy_nodes.is_empty(),
 				"%s vs %s spawns authored WreckScrap batches only (scraps=%d, legacy=%d, total_instances=%d)" % [p_fac, e_fac, scrap_nodes.size(), legacy_nodes.size(), total_instances])
+			# Max quality places 9 to 13 small scraps and 3 to 6 larger ones per hex.
+			_check(living._wreck_slots.size() == debris_hexes.size()
+				and total_instances >= 12 * debris_hexes.size() and total_instances <= 19 * debris_hexes.size(),
+				"%s vs %s keeps the scatter density across %d hexes (%d pieces)" % [p_fac, e_fac, debris_hexes.size(), total_instances])
 			var only_expected := true
 			for wf in seen_factions.keys():
 				if not expected.has(wf):
@@ -771,6 +938,8 @@ func _check_zero_cpu_tumble_and_leaks() -> void:
 func _run() -> void:
 	OS.add_logger(_err_log)
 	_check_assets_and_materials()
+	_check_hull_chunks()
+	_check_missing_hulks()
 	await _check_faction_matching_and_resolver()
 	await _check_zero_cpu_tumble_and_leaks()
 	OS.remove_logger(_err_log)

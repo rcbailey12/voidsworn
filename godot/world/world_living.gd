@@ -9,7 +9,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 #   ion storm   steel-blue gas with pale cyan charge gathering in its cloud masses; raised, forked lightning
 #               now and then, with a faint light on ships inside and scattering in the max-tier fog (R282)
 #   debris      dense rock and wreck clusters: many more rocks of mixed size, wreckage (torn hull plates with their
-#               frames, snapped hull frames, broken truss spars, gutted hull sections; some torn edges still hot, every
+#               frames, snapped hull frames, broken truss spars, gutted hull sections; cold scorched edges, every
 #               piece tumbling slowly), and a haze of fine dust
 #   gravity well  the space round the dead star bends: a ring of lensing and slow twist out to the pull range, with faint
 #               ripples running inward
@@ -2153,23 +2153,10 @@ func _debris(ps: Array) -> void:
 	wreck_base.shader = SHADER_CACHE.for_code(WRECK_SHADER.replace("%NOISE%", WS.NOISE))
 	wreck_base.set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
 	var shard_meshes: Array = []
-	var metal: ShaderMaterial = null
-	var hot_materials := {}
 	if not faction_ready:
 		shard_meshes = _shard_meshes()
-		metal = wreck_base
-		var hot := wreck_base.duplicate() as ShaderMaterial
-		hot.set_shader_parameter("hot", 1.0)
-		var sun := LOOK.sky_sun_direction()
-		for wm in [metal, hot]:
-			(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)
-			(wm as ShaderMaterial).set_shader_parameter("detail_k", 0.0 if low else 1.0)
-		for mk in shard_meshes.size():
-			var hm := hot.duplicate() as ShaderMaterial
-			var points := _hot_points(shard_meshes[mk])
-			for i in 3: hm.set_shader_parameter("hot_p%d" % i, points[i])
-			hot_materials[mk] = hm
-	var shards := {}     # "fac|piece" (issue 1362) or "mesh|mat" (fallback) -> [{xf, cd}]
+		wreck_base.set_shader_parameter("detail_k", 0.0 if low else 1.0)
+	var shards := {}     # "fac|piece" (issue 1362) or mesh index (fallback) -> [{xf, cd}]
 	var key_meta := {}   # key -> {mesh, faction, name, authored}
 	var slots: Array = []
 	var dust: Array = []
@@ -2210,11 +2197,11 @@ func _debris(ps: Array) -> void:
 					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
 			else:
 				var mk := rng.randi() % shard_meshes.size()
-				key = "%d|0" % mk
+				key = str(mk)
 				piece_mesh = shard_meshes[mk]
 				piece_phase = 0.0 if orbiting else float(mk) / 6.0
 				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "mt": 0}
+					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk}
 			if not shards.has(key):
 				shards[key] = []
 			var sc := WRECK_BIT_MIN + (WRECK_BIT_MAX - WRECK_BIT_MIN) * pow(rng.randf(), 2.0)
@@ -2244,12 +2231,11 @@ func _debris(ps: Array) -> void:
 					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
 			else:
 				var mk := rng.randi() % shard_meshes.size()
-				var mt := 1 if rng.randf() < 0.22 else 0
-				key = "%d|%d" % [mk, mt]
+				key = str(mk)
 				piece_mesh = shard_meshes[mk]
 				piece_phase = 0.0 if orbiting else float(mk) / 6.0
 				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "mt": mt}
+					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk}
 			if not shards.has(key):
 				shards[key] = []
 			var sc := rng.randf_range(1.3, 2.6) if i > 0 else rng.randf_range(2.6, 3.8)
@@ -2301,11 +2287,10 @@ func _debris(ps: Array) -> void:
 			mmi.material_override = null   # per-surface GPU PBR tumble materials live on mm.mesh
 		else:
 			var mk := int(km["mk"])
-			var mt := int(km["mt"])
-			mmi.name = "WreckKit_%s_%d" % [WRECK_NAMES[mk], mt]
+			mmi.name = "WreckKit_%s_0" % WRECK_NAMES[mk]
 			mmi.set_meta("wreck_piece", WRECK_NAMES[mk])
 			mmi.multimesh = mm
-			mmi.material_override = hot_materials[mk] if mt == 1 else metal
+			mmi.material_override = wreck_base
 		mmi.extra_cull_margin = 8.0     # tumbling piece clearance
 		add_child(mmi)
 		instances[key] = mmi
@@ -2343,38 +2328,14 @@ func _sync_legacy_debris() -> void:
 		mat.set_shader_parameter("living_terrain", is_visible_in_tree())
 
 
-# Pick three separated points on the kit's authored torn edges, once per mesh.
-# The shader intersects these small disjoint spheres with vertex alpha, never lights an entire edge.
-static func _hot_points(mesh: Mesh) -> Array[Vector3]:
-	var candidates: Array[Vector3] = []
-	for surface in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(surface)
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
-		for i in vertices.size():
-			if colors.size() > i and colors[i].a > 0.5: candidates.append(vertices[i])
-	var points: Array[Vector3] = []
-	for i in 3:
-		var best := -1.0
-		var picked := Vector3(100, 100, 100)
-		for candidate in candidates:
-			var nearest := candidate.length_squared() if points.is_empty() else INF
-			for point in points: nearest = minf(nearest, point.distance_squared_to(candidate))
-			if nearest > best:
-				best = nearest
-				picked = candidate
-		points.append(picked)
-	return points
-
-
 # Six Blender ship-kit pieces and Issue #1362 multi-material PBR faction scraps.
 # GPU vertex tumble rotates VERTEX/NORMAL/TANGENT/BINORMAL continuously from t=0 with zero per-frame CPU updates.
 const WRECK_SHADER := """
 shader_type spatial;
 render_mode cull_disabled;
 """ + "%NOISE%" + """
-uniform float hot = 0.0;
 uniform bool use_faction_paint = false;
+uniform float fallback_metallic = 0.6;
 uniform vec4 faction_paint : source_color = vec4(1.0);
 uniform float tumble_k = 0.10;   // TUMBLE_K, the #230 figure of record; the periods capture variant lifts it
 uniform float tumble_clock = -1.0;   // < 0 uses live TIME on GPU; >= 0 allows deterministic test queries
@@ -2382,24 +2343,15 @@ uniform bool use_pbr_maps = false;
 uniform sampler2D pbr_albedo : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D pbr_orm : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D pbr_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D pbr_emission : source_color, hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform vec4 pbr_albedo_col : source_color = vec4(1.0);
 uniform float pbr_roughness = 1.0;
 uniform float pbr_metallic = 0.0;
 uniform float pbr_normal_scale = 1.0;
-uniform vec3 pbr_emission_col : source_color = vec3(0.0);
-uniform float pbr_emission_energy = 0.0;
 uniform bool pbr_has_albedo = false;
 uniform bool pbr_has_orm = false;
 uniform bool pbr_has_normal = false;
-uniform bool pbr_has_emission = false;
-uniform bool pbr_emission_add = false;
 uniform bool pbr_use_vcol = true;
-uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform float detail_k = 1.0;
-uniform vec3 hot_p0 = vec3(100.0);
-uniform vec3 hot_p1 = vec3(100.0);
-uniform vec3 hot_p2 = vec3(100.0);
 varying vec3 lp;
 
 void vertex() {
@@ -2445,13 +2397,6 @@ void fragment() {
 			NORMAL_MAP = texture(pbr_normal, UV).rgb;
 			NORMAL_MAP_DEPTH = pbr_normal_scale;
 		}
-		if (pbr_has_emission) {
-			vec3 et = texture(pbr_emission, UV).rgb;
-			vec3 em = pbr_emission_add ? (pbr_emission_col + et) : (pbr_emission_col * et);
-			EMISSION = em * pbr_emission_energy;
-		} else if (pbr_emission_energy > 0.0) {
-			EMISSION = pbr_emission_col * pbr_emission_energy;
-		}
 	} else {
 		float g = wfbm3(lp * 2.3);
 		float dirt = wfbm3(lp * 19.0 + 7.1);
@@ -2472,18 +2417,9 @@ void fragment() {
 		float det = dot(dx, rx);
 		vec3 bumped = abs(det) * NORMAL - sign(det) * (dFdx(height) * rx + dFdy(height) * ry);
 		if (dot(bumped, bumped) > 0.000000000001) { NORMAL = normalize(bumped); }
-		METALLIC = 0.6;
+		METALLIC = fallback_metallic;
 		float worn = smoothstep(0.52, 0.78, dirt);
 		ROUGHNESS = mix(0.68, 0.24, worn);
-		float hot_radius = min(0.12, min(distance(hot_p0, hot_p1), min(distance(hot_p1, hot_p2), distance(hot_p2, hot_p0))) * 0.3);
-		float near_hot = min(distance(lp, hot_p0), min(distance(lp, hot_p1), distance(lp, hot_p2)));
-		float points = 1.0 - smoothstep(hot_radius * 0.4, max(hot_radius, 0.0001), near_hot);
-		vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
-		float glint = pow(max(dot(NORMAL, normalize(sun + VIEW)), 0.0), 96.0) * max(dot(NORMAL, sun), 0.0);
-		// There is no victim ship on a map. Use the kit's authored vertex colour.
-		vec3 authored_heat = mix(COLOR.rgb, normalize(COLOR.rgb + vec3(0.001)), 0.62);
-		EMISSION = authored_heat * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
-		EMISSION += paint * glint * worn;
 	}
 }
 """
@@ -2547,18 +2483,6 @@ static func _faction_tumble_mesh(faction: String, piece_name: String, src_mesh: 
 			sm.set_shader_parameter("pbr_has_normal", true)
 		else:
 			sm.set_shader_parameter("pbr_has_normal", false)
-		if src.emission_enabled:
-			sm.set_shader_parameter("pbr_emission_col", Vector3(src.emission.r, src.emission.g, src.emission.b))
-			sm.set_shader_parameter("pbr_emission_energy", src.emission_energy_multiplier)
-			sm.set_shader_parameter("pbr_emission_add", src.emission_operator == BaseMaterial3D.EMISSION_OP_ADD)
-			if src.emission_texture != null:
-				sm.set_shader_parameter("pbr_emission", src.emission_texture)
-				sm.set_shader_parameter("pbr_has_emission", true)
-			else:
-				sm.set_shader_parameter("pbr_has_emission", false)
-		else:
-			sm.set_shader_parameter("pbr_emission_energy", 0.0)
-			sm.set_shader_parameter("pbr_has_emission", false)
 		copy.surface_set_material(si, sm)
 	_faction_tumble_cache[cache_key] = copy
 	return copy
@@ -2900,9 +2824,6 @@ func _install_chunks() -> void:
 		var mesh := HD.build_mesh(chunk)
 		if mesh.get_surface_count() == 0:
 			continue
-		# These are old wrecks, not fresh deaths. Only the kit's torn-edge points carry residual heat.
-		if chunk.get("cap_mat") is ShaderMaterial:
-			(chunk.cap_mat as ShaderMaterial).set_shader_parameter("heat", 0.0)
 		mesh.resource_name = "chunk %d" % meshes.size()
 		meshes.append(mesh)
 		mesh_chunks.append(chunk)
