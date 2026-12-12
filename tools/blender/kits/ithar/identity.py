@@ -443,6 +443,27 @@ class _HullSurface:
         return loc, nrm.normalized(), dist
 
 
+def _side_rays(K):
+    """Reserve the side-facing Stage 7 rays in sheet space, independent of skin depth."""
+    rays = []
+    for point in K.points:
+        if point['kind'] not in ('breach', 'board', 'rcs'):
+            continue
+        # GA1's aft port breach searches past the engine. Its first open
+        # hit is +.113 X, -.170 Z. Keep nearer candidates clear as well.
+        aft = K.code == 'ithar_GA1' and point['name'] == 'hp_breach_4'
+        if K.code != 'ithar_GP1' and not aft:
+            continue
+        rx, rz = (.38, .22) if aft else (.085, .085)
+        rays.append((Vector(point['pos']), rx, rz))
+    return rays
+
+
+def _blocks_ray(pt, rays):
+    return any(pt.y * p.y > 0 and ((pt.x - p.x) / rx) ** 2 + ((pt.z - p.z) / rz) ** 2 < 1
+               for p, rx, rz in rays)
+
+
 class _ClearanceGuard:
     """Strict BVH + analytic clearance guard against weapons, engines, turret, bridges, RCS/hardpoints, and lenses."""
 
@@ -457,8 +478,8 @@ class _ClearanceGuard:
         self.bridge_bvh = _HullSurface(bridge_objs) if bridge_objs else None
         self.yp = yp
 
-        # Collect RCS thruster vent keepout spheres (radius 0.145 clears the 0.085 RCS vent with wide margin;
-        # breach/board combat markers carry no 3D hull fitting so stained-glass tracery stays continuous over them!).
+        self.rays = _side_rays(K)
+        # Keep the physical RCS vent clear in addition to the side ray.
         self.hp_spheres = []
         raw_pts = getattr(K, 'points', None) or []
         if raw_pts:
@@ -468,6 +489,19 @@ class _ClearanceGuard:
         if not self.hp_spheres:
             self.hp_spheres.extend(DEFAULT_RCS_KEEPOUTS)
         self.lens_keepouts = []
+
+    def clears_side_rays(self, mesh):
+        # A smoothed arch can bridge a gap between two valid samples.
+        # Omit only the individual finished cord that crosses a side ray.
+        verts, faces = mesh
+        if not faces:
+            return False
+        tree = BVHTree.FromPolygons(verts, faces)
+        for p, _, _ in self.rays:
+            side = 1 if p.y > 0 else -1
+            if tree.ray_cast(Vector((p.x, side * 8., p.z)), Vector((0, -side, 0)), 8.)[0] is not None:
+                return False
+        return True
 
     def add_lens_keepout(self, center, radius):
         self.lens_keepouts.append((Vector(center), float(radius)))
@@ -494,6 +528,8 @@ class _ClearanceGuard:
             _, _, db = self.bridge_bvh.nearest(pt)
             if db < pad_bridge:
                 return True
+        if _blocks_ray(pt, self.rays):
+            return True
         for hp, hr in self.hp_spheres:
             if (pt - hp).length < hr:
                 return True
@@ -1174,7 +1210,8 @@ def _build_cathedral_windows(K, pod_objs, pod_surfs, yp, guard):
     for sec in ('stern', 'mid', 'bow'):
         _make_trim_obj(K, f'gw_frames_{sec}_silver', *_join(frames_sec[sec]),
                        'gw_silver', smooth=True, tag='frames')
-        _make_trim_obj(K, f'gw_mullions_{sec}_silver', *_join(mullions_sec[sec]),
+        mullions = [mesh for mesh in mullions_sec[sec] if guard.clears_side_rays(mesh)]
+        _make_trim_obj(K, f'gw_mullions_{sec}_silver', *_join(mullions),
                        'gw_silver', smooth=True, tag='mullions')
         _make_trim_obj(K, f'gw_rosettes_{sec}_silver', *_join(rosettes_silver_sec[sec]),
                        'gw_silver', smooth=True, tag='rosettes')
@@ -1770,6 +1807,7 @@ def apply_ribbons(K, core):
     glass, mask, windows = ribbon_windows(core, cover, K.length)
     scale = K.length / 14.5
     cuts = sorted(r['x'] for r in K.inside if r['kind'] == 'break')
+    rays = _side_rays(K)
     vents = [(Vector(p['pos']), p['radius']) for p in K.points if p['kind'] == 'rcs']
     # Account for the broader ribbon lands fitted to the pivots by weapons.fit.
     lands = [(Vector(f['pivot']), f['reach']) for f in K.fitdata
@@ -1782,7 +1820,7 @@ def apply_ribbons(K, core):
 
     def seat(x, angle):
         p, n = glass.pod_hit(x, 0., angle, reach=K.length)
-        if p is None or mask.nearest(p)[2] < .026 * scale:
+        if p is None or _blocks_ray(p, rays) or mask.nearest(p)[2] < .026 * scale:
             return None
         # The final rolled roots extend farther into the glass than the
         # sheet fixtures. Reserve the measured footprints from weapons.fit.

@@ -32,7 +32,56 @@ import variants
 import weapon_match
 from ithar import stack, weapons
 
-FLEET = ('ithar_GS1', 'ithar_GL1', 'ithar_GA1', 'ithar_CD5', 'ithar_GP1')
+WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=37, ithar_CD5=27, ithar_GP1=43)
+FLEET = tuple(WINDOWS)
+BASE = 'bee3db9bca821419e272e4385a94841d9e476d3c'
+
+
+def projected(sc, spec):
+    """Run the production Stage 7 blocks in memory, stopping before mesh export."""
+    import gamedata
+    from shared import hardpoints, turrets
+    path = RECIPE / 'export7.py'
+    source = path.read_text(encoding='utf-8')
+
+    def fail(message):
+        raise AssertionError(message)
+
+    game = spec['game_ship']
+    cls = gamedata.ship_attr(game, 'cls', default='Cruiser')
+    env = dict(sc=sc, bpy=bpy, bmesh=bmesh, Vector=Vector, BVHTree=BVHTree, np=np, json=json,
+               os=os, WING=False, die=fail, HP_CONTRACT=hardpoints, FAC='ithar', CLS=cls,
+               GAME=game, CODE=spec['game_code'], TURRETS=turrets, SHARED=str(BLENDER / 'kits/shared'),
+               HP=json.loads(sc['r209_hp']), WEAPONS=gamedata.weapons(game),
+               HANGAR=int(gamedata.ship_attr(game, 'hangar', default=0) or 0),
+               EXPECTED_BREACH=hardpoints.expected_breach(cls, 'ithar'),
+               ship=dict(parts=spec.get('parts', [])), SAC_SEATS=[], IRIS_SRC={})
+
+    def run(start, stop):
+        a = source.index(start)
+        b = source.index(stop, a)
+        exec(compile(source[a:b], str(path), 'exec'), env)
+
+    for key in ('BREACH_CLEAR', 'ARC_DEG', 'MOUNT_SIZE'):
+        run(key + ' = ', '\n')
+    run('PIVOTS = TURRETS.pivots(sc)', '# issue 1543')
+    # Include the Ark's locked breach frames and their real skin/clearance checks.
+    run('GW_FLEX =', 'destruction =')
+    run('def world_bvh(', 'if AUTHORED:')
+    try:
+        run('if AUTHORED:', 'hbm.free()')
+        run('HPS = [];', 'TURRET_NODES =')
+        rows = {}
+        for h in env['HPS']:
+            row = {key: list(h[key]) for key in ('p', 'fwd', 'up')}
+            rows[h['name']] = row
+        for kind in ('breach', 'rcs', 'board'):
+            for i, point in enumerate(env[kind.upper()]):
+                rows[f'hp_{kind}_{i}'].update(normal=list(point['n']), clear=point['clear'])
+        assert len(rows) == len(env['HPS'])
+        return rows
+    finally:
+        run('hbm.free()\nif pbm:', 'inside_mats =')
 
 
 def build(code):
@@ -56,7 +105,7 @@ def build(code):
     sc = bpy.context.scene
     weapons.fit(ship, sc)
     bpy.context.view_layer.update()
-    parity = dict(scale=rec['scale'], length=rec['model_length'],
+    parity = dict(projected=projected(sc, spec), scale=rec['scale'], length=rec['model_length'],
                   points=json.loads(sc['r209_points']), hp=json.loads(sc['r209_hp']),
                   guns=json.loads(sc['r209_guns']),
                   empties={o.name: [list(row) for row in o.matrix_world]
@@ -69,9 +118,9 @@ def build(code):
 
 
 def baseline():
-    """Run the same measurements in a clean Blender process using only origin/main sources."""
-    sha = subprocess.check_output(['git', 'rev-parse', 'origin/main'], cwd=ROOT, text=True).strip()
-    print('Isolated origin/main', sha, flush=True)
+    """Run the same measurements in a clean Blender process using only pinned main sources."""
+    sha = BASE
+    print('Isolated main', sha, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         archive = repo / 'source.zip'
@@ -243,7 +292,7 @@ def _check_mosaic_coverage(sc, trim_objs, scale):
         bm.free()
 
     global_pct = 100.0 * global_cov / max(1, global_vis)
-    assert win_total == 43, f'expected 43 real gw_mosaic windows across both pods, got {win_total}'
+    assert win_total == WINDOWS[sc['r209_sheet']], f'expected 43 real gw_mosaic windows across both pods, got {win_total}'
     assert win_framed == win_total, f'unframed mosaic windows: {win_framed}/{win_total}'
     assert win_mullioned == win_total, f'unmullioned mosaic windows: {win_mullioned}/{win_total}'
     assert min_win_cov >= 95.0, f'mosaic window {worst_win} under-covered: {min_win_cov:.1f}% < 95.0%'
@@ -295,7 +344,7 @@ def _ribbon_coverage(sc, objs, trim, scale):
             missing.append((tuple(round(v / scale, 2) for v in pts[0]), dist))
     bm.free()
     print(f'{windows - len(missing)}/{windows} visible mosaic windows, missing={missing[:8]}', flush=True)
-    assert windows > 0 and not missing, (sc['r209_sheet'], windows, missing)
+    assert windows == WINDOWS[sc['r209_sheet']] and not missing, (sc['r209_sheet'], windows, missing)
     return windows
 
 
@@ -522,14 +571,23 @@ def main():
         check_scene(identity)
         return
     reference = baseline()
+    total = 0
     for code in FLEET:
         values, fit = build(code)
+        actual = values.pop('projected')
+        expected = reference[code]['projected']
+        assert actual.keys() == expected.keys(), (code, actual.keys() ^ expected.keys())
+        for name, row in actual.items():
+            assert row == expected[name], (code, name, row, expected[name])
+        total += len(actual)
+        print(code, 'Stage 7 projected matches', len(actual), flush=True)
         for key, value in values.items():
             assert value == reference[code][key], (code, key, value, reference[code][key])
         print(code, 'hp_parity=PASS ARC=PASS SWEEP=PASS weapon_match=PASS',
               'pre-fit counts', fit['counts'], flush=True)
         check_scene(identity)
-    print('PASS Glasswrights V3 5/5', flush=True)
+    assert total == 80, total
+    print(f'PASS Glasswrights V3 5/5 projected={total}/80 windows={sum(WINDOWS.values())}/192', flush=True)
 
 
 if __name__ == '__main__':
