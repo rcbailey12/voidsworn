@@ -189,7 +189,7 @@
       ],
       "flagship": [
         "Cut the head off and the rest'll scatter! Put every heavy mount straight onto their flagship!",
-        "Ignore the small picket boats! Crack their flagship and watch the whole column break!"
+        "Ignore the small picket corvettes! Crack their flagship and watch the whole column break!"
       ]
     },
     "hegemony": {
@@ -327,7 +327,7 @@
       ],
       "intercept": [
         "Hostile supply hulls moving toward the far boundary. Destroy the transports before they exit the grid.",
-        "Their cargo ships are the actual prize here. Bypass the picket boats and break the convoy."
+        "Their cargo ships are the actual prize here. Bypass the picket corvettes and break the convoy."
       ],
       "break": [
         "Attrition serves no purpose on this lane. Drive half our hulls cleanly across the far exit rim.",

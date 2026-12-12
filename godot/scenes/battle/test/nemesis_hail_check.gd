@@ -69,7 +69,7 @@ func _run() -> void:
 		quit(1)
 		return
 	var rules_log: Array = api.R.B["log"].map(func(e): return str(e["m"]))
-	var intro_at := _index(rules_log, func(m): return m.contains(" commands this fleet: your Nemesis."))
+	var intro_at := _index(rules_log, func(m): return m.contains(" commands this fleet: your Hunter."))
 	_check(intro_at >= 0, "the rules log the Nemesis intro")
 	var flag_name: String = rules_log[intro_at].substr(0, rules_log[intro_at].find(" commands this fleet")) if intro_at >= 0 else "?"
 	var hail_prefix := flag_name + ": \""
@@ -96,7 +96,7 @@ func _run() -> void:
 	print("  battle log:")
 	for l in shown:
 		print("    ", l)
-	var i_intro := _index(shown, func(l): return l.contains(" commands this fleet: your Nemesis."))
+	var i_intro := _index(shown, func(l): return l.contains(" commands this fleet: your Hunter."))
 	var i_hail := _index(shown, func(l): return l.begins_with(hail_prefix))
 	var i_adm := _index(shown, func(l): return l.begins_with("Admiral "))
 	var i_contact := _index(shown, func(l): return l.begins_with("Contact: "))
@@ -119,12 +119,12 @@ func _run() -> void:
 	# no story hail (an opening with only the admiral's line): the rules hail stays on screen and the voice follows it
 	var b2 := Playback.new()
 	b2.batches = [{"events": [
-		{"t": "log", "text": "X commands this fleet: your Nemesis.", "kind": "e", "nem": "intro"},
+		{"t": "log", "text": "X commands this fleet: your Hunter.", "kind": "e", "nem": "intro"},
 		{"t": "log", "text": "X: \"rules hail\"", "kind": "e", "nem": "hail"},
 		{"t": "log", "text": "Contact: Y.", "kind": "s"}], "view": {}}]
 	var merged: bool = b2._merge_nemesis_opening([{"text": "Admiral Z: \"reply\"", "kind": "s", "who": "admiral", "moment": "nemesis"}])
 	var texts: Array = b2.batches[0]["events"].map(func(e): return e["text"])
-	_check(merged and texts == ["X commands this fleet: your Nemesis.", "X: \"rules hail\"", "Admiral Z: \"reply\"", "Contact: Y."],
+	_check(merged and texts == ["X commands this fleet: your Hunter.", "X: \"rules hail\"", "Admiral Z: \"reply\"", "Contact: Y."],
 		"with no story hail the rules hail shows and the reply follows it: %s" % [texts])
 	# a battle with no Nemesis lines in its opening batch is left to the old path
 	var b3 := Playback.new()

@@ -2351,7 +2351,7 @@
    "wing_role": "bomber"
   },
   "chorus_CS1BA2": {
-   "name": "Sealed Gills spore swarm, the Chorus spore swarm craft (the Chorus)",
+   "name": "Sealed Vents spore swarm, the Chorus spore swarm craft (the Chorus)",
    "faction": "chorus",
    "cls": "Squadron",
    "band": "S",
@@ -2398,7 +2398,7 @@
    "wing_role": "spore"
   },
   "hegemony_HB1": {
-   "name": "Navy bomber, the Hegemony bomber wing craft (Meridian Directorate)",
+   "name": "Meridian bomber, the Hegemony bomber wing craft (Meridian Directorate)",
    "faction": "hegemony",
    "cls": "Squadron",
    "band": "S",

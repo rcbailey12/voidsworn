@@ -52,7 +52,8 @@
       "revived": true,
       "expect": {
         "boss": true,
-        "tag": "Hunter meeting"
+        "tag": "Hunter meeting",
+        "browserTag": "Nemesis meeting"
       }
     },
     {

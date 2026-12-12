@@ -39,10 +39,10 @@ func _find_text(n: Node, needle: String) -> Node:
 		var r = _find_text(ch, needle); if r != null: return r
 	return null
 
-# the side panel scrolls; put the Nemesis head at the top of it so the whole card and what follows it are in view
+# the side panel scrolls; put the Hunter head at the top of it so the whole card and what follows it are in view
 func _side_scroll() -> Control:
-	var head = _find_text(ui, "NEMESIS")
-	if head == null: head = _find_text(ui, "Nemesis")
+	var head = _find_text(ui, "HUNTER")
+	if head == null: head = _find_text(ui, "Hunter")
 	if head == null: return null
 	var p = head.get_parent()
 	while p != null and not (p is ScrollContainer): p = p.get_parent()
