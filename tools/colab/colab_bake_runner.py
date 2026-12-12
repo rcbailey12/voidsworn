@@ -1,0 +1,567 @@
+"""Run the sheet recipe in Colab or verify a downloaded bundle with Python alone."""
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(os.environ["VOIDSWORN_REPO"]) if "VOIDSWORN_REPO" in os.environ else Path(__file__).resolve().parents[2]
+RC = ROOT / "tools/recipe"
+BL = ROOT / "tools/blender"
+R = BL / "r209"
+KIT = BL / "kits/hegemony_station"
+FACTIONS = ("voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus")
+VERSION = "Blender 4.5.14"
+DRIVE = Path("/content/drive/MyDrive")
+CRUISER = "C15s_23"
+ERRORS = (ValueError, OSError, TypeError, KeyError, IndexError, AttributeError, struct.error)
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def atomic_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".tmp") as f:
+            tmp = Path(f.name)
+            f.write((json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+
+
+def safe_file(folder, name):
+    # No absolute paths, drive letters, streams, separators or links from bundle metadata.
+    require(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name) and not name.endswith("."),
+            f"Unsafe file name {name!r}")
+    path = folder / name
+    require(not path.is_symlink() and path.resolve().parent == folder.resolve(), f"Link at {path}")
+    return path
+
+
+def glb_doc(path):
+    with path.open("rb") as f:
+        magic, version, size, n, kind = struct.unpack("<4sIII4s", f.read(20))
+        require((magic, version, size, kind) == (b"glTF", 2, path.stat().st_size, b"JSON")
+                and n <= size - 20, f"Bad GLB header in {path}")
+        return json.loads(f.read(n))
+
+
+def glb_files(folder, code):
+    name = code + ".glb"
+    doc = glb_doc(safe_file(folder, name))
+    names = {name} | {im["uri"] for im in doc.get("images", []) if "uri" in im}
+    for item in names:
+        require(safe_file(folder, item).stat().st_size > 0, f"Empty {item}")
+    return names
+
+
+def discover():
+    """The fleet names the active hulls. Recipes also include wings and variants."""
+    fleet = (ROOT / "docs/ship_pipeline/FLEET.md").read_text(encoding="utf-8")
+    active = {}
+    for row in fleet.splitlines():
+        cols = [v.strip() for v in row.split("|")]
+        if len(cols) >= 11 and re.fullmatch(r"\x60\w+\x60", cols[3]) and cols[8]:
+            # Warden and Wrecker list their previous builds first.
+            chosen = cols[8].split(",")[-1].strip().split("]")[0].strip("[\x60")
+            active[cols[3].strip("\x60")] = chosen
+    require(active, "No fleet rows found")
+    ships = {}
+    for path in sorted((RC / "ships").glob("*.json")):
+        if path.stem.startswith("_") or path.stem == CRUISER:  # pre-sheet tracing example
+            continue
+        s = read(path)
+        name, code = s["ship"], s["game_code"]
+        require(name == path.stem and name.partition("_")[0] in FACTIONS, f"Bad id in {path}")
+        require(s["hull"] == "sheet_hull" and s["bake"] == "stack", f"Unknown recipe {path}")
+        for src in (BL / "build_sheets/ships" / (s["sheet"] + ".py"), ROOT / s["concept"],
+                    BL / "kits" / s["faction"] / "stack.py"):
+            require(src.is_file(), f"Missing input for {name} at {src}")
+        if name == "voidsworn_S9" and active.get(code) == "voidsworn_S9O":
+            continue  # retired Warden shares the same export destination
+        require(code not in ships, f"Duplicate game code {code}")
+        ships[code] = name
+    for code, name in active.items():
+        require(ships.get(code) == name, f"Fleet recipe missing or mismatched for {code} ({name})")
+    return {name: code for code, name in ships.items()}
+
+
+def select(faction, requested):
+    if faction == "station":
+        require(not requested, "Station always builds T2 and outpost together")
+        return {"station": "station"}
+    ships = {name: code for name, code in discover().items()
+             if faction == "all" or name.startswith(faction + "_")}
+    if requested:
+        wanted = {x.strip() for x in requested.split(",")}
+        missing = wanted - ships.keys() - set(ships.values())
+        require(not missing, f"Unknown or out-of-faction selection {sorted(missing)}")
+        ships = {k: v for k, v in ships.items() if k in wanted or v in wanted}
+    require(ships, "Empty selection")
+    return ships
+
+
+def reference(inputs, name):
+    for p in (inputs / (name + "_trellis.glb"), inputs / (name + "_b0.npz")):
+        if p.is_file() and p.stat().st_size:
+            return p
+    # The Meridian fighter and bomber use the same concept, crop and alignment.
+    if name == "hegemony_HF1D":
+        settings = [read(RC / "ships" / (n + ".json")) for n in (name, "hegemony_HB1")]
+        if all(settings[0].get(k) == settings[1].get(k) for k in ("concept", "concept_crop", "shape_ref_yaw")):
+            return reference(inputs, "hegemony_HB1")
+    raise ValueError(f"Need {name}_trellis.glb or {name}_b0.npz in {inputs}")
+
+
+def prepare_inputs(dest):
+    """Only copy reference data to a new local folder. No cloud access or game writes."""
+    vt = Path.home() / "Downloads/voidsworn_test"
+    ships = discover()
+    dest.mkdir(exist_ok=False)
+    for name in ships:
+        glb = vt / "bakeoff" / (name + "_trellis.glb")
+        npz = vt / "recipe" / name / "b0.npz"
+        if glb.is_file():
+            shutil.copyfile(glb, dest / glb.name)
+        elif npz.is_file():
+            shutil.copyfile(npz, dest / (name + "_b0.npz"))
+    for name in ships:
+        try:
+            reference(dest, name)
+        except ValueError as exc:
+            print(exc)
+    cruiser = vt / "build/godot/assets/ships" / CRUISER
+    if (cruiser / (CRUISER + ".glb")).exists():
+        (dest / CRUISER).mkdir()
+        for item in glb_files(cruiser, CRUISER):
+            shutil.copyfile(cruiser / item, dest / CRUISER / item)
+    else:
+        print("Missing station comparison cruiser", cruiser)
+    print("Upload this folder to My Drive", dest)
+
+
+@dataclass
+class Step:
+    stage: int
+    label: str
+    argv: list
+    proof: str = ""
+    gpu: bool = False
+
+
+def python(script, *args):
+    return [sys.executable, "-B", "-u", str(script), *map(str, args)]
+
+
+def blender(script, *args, scene=None):
+    cmd = [os.environ.get("BLENDER", "blender"), "-b", "--factory-startup", "--python-exit-code", "1"]
+    if scene:
+        cmd.append(str(scene))
+    return cmd + ["-P", str(script), "--", *map(str, args)]
+
+
+def ship_steps(name, job, ref):
+    """Linux equivalents of tools/recipe/1_*.bat through 7_*.bat for sheet builds."""
+    recipe = RC / "ships" / (name + ".json")
+    s = read(recipe)
+    cell, code = s["cell"], s["game_code"]
+    concept, b0, sil = job / "concept.png", job / "b0.npz", job / "sil"
+    camera = ROOT / s["concept_camera"] if s.get("concept_camera") else job / "concept_camera.json"
+    hull = job / (cell + ".npz")
+    build = job / "build"
+    blend = job / (cell + ".blend")
+    ex = job / "export" / code
+
+    def standing(key):
+        return python(RC / "standing.py", key, "--ship", recipe, "--job", job)
+
+    yield Step(1, "concept", python(RC / "ship.py", name, "concept", concept))
+    # Stage 2's cached reference branch. A saved, aligned sil_dump is also reusable.
+    yield Step(2, "reference", ["copy", str(ref), str(b0 if ref.suffix == ".npz" else job / ref.name)])
+    if ref.suffix == ".glb":
+        yield Step(3, "b0dump", blender(R / "sil_dump.py", b0, "b0", job / ref.name), "[sil] dumped")
+    if not s.get("concept_camera"):
+        yield Step(3, "fit", python(R / "silhouette4.py", "fit", concept, b0, camera))
+    yield Step(3, "trace", python(R / "b0trace.py", "slices", b0, job / "slices.npz"))
+    for stage in (3, 4):
+        if stage == 4:
+            yield Step(4, "build", blender(R / "sheet_hull.py", build, cell), "[209] {")
+            yield Step(4, "contract", blender(RC / "sheet_contract_selftest.py", recipe, build))
+            yield Step(4, "audit", blender(RC / "audit.py", job / "audit.json", scene=build / blend.name))
+            yield Step(4, "audit_selftest", blender(RC / "audit_selftest.py", job / "audit_selftest",
+                                                  scene=build / blend.name))
+        yield Step(stage, f"dump{stage}", blender(R / "sil_dump.py", hull, "build", s["hull"], cell),
+                   "[sil] dumped")
+        args = (concept, camera, sil, f"{cell}={hull}")
+        yield Step(stage, f"score{stage}", python(R / "silhouette4.py", "score", *args))
+        yield Step(stage, f"thirds{stage}", python(R / "outline_thirds.py", *args))
+        yield Step(stage, f"outline{stage}", standing("outline"))
+        yield Step(stage, f"gate{stage}", python(RC / "ship.py", name, "gate", sil / "silhouette_scores.json"))
+    yield Step(4, "battle", python(R / "outline_battle.py", sil, f"ref={b0}", f"{cell}={hull}"))
+    yield Step(4, "standing_battle", standing("battle"))
+    yield Step(5, "stack_cover", blender(RC / "stack_cover_selftest.py", s["faction"]))
+    # bake_sheet keeps the positional B0 argument but derives masks from its own geometry.
+    yield Step(5, "bake", blender(R / "bake_sheet.py", job, job / ref.name if ref.suffix == ".glb" else b0,
+                                 "none", cell, s.get("bake_res", 4096), 64), f"[209] {cell} {{", True)
+    yield Step(5, "surface", blender(RC / "surface_check.py", job / "surface", scene=blend), "PASS surface check")
+    yield Step(5, "detail", blender(RC / "detail_check.py", job, cell, recipe, scene=blend))
+    for label, flags in (("render", [f"--cam={camera}", "--views=concept,hero,side,top,below,battle"]),
+                         ("render_concept", ["--views=concept", "--light=concept", f"--cam={camera}"]),
+                         ("render_far", ["--views=side_s,hero_s"])):
+        yield Step(5, label, blender(R / "render.py", job / "r", cell, *flags, scene=blend), "RENDER DONE", True)
+    yield Step(5, "blink", python(RC / "blink.py", concept, job / "r" / (cell + "_concept_cl.png"),
+                                 job / "bow_blink.gif"))
+    for key in ("paint", "licences", "lights"):
+        yield Step(5, key, standing(key))
+    yield Step(6, "lod", blender(R / "export3.py", job / "glb" / (cell + ".glb"), scene=blend), "[209] export")
+    yield Step(7, "guard", python(RC / "paint_guard.py", "export", blend))
+    yield Step(7, "standing_all", standing("all"))
+    yield Step(7, "export", blender(RC / "export7.py", recipe, ex, scene=blend))
+    yield Step(7, "export_check", python(RC / "check_export.py", recipe, ex, f"src={job}"),
+               f"PASS {code} game export")
+    yield Step(7, "export_selftest", python(RC / "check_export_selftest.py", recipe, ex, f"src={job}"),
+               "PASS the export check fails when it should")
+
+
+def station_steps(job):
+    t2, small, project = job / "t2", job / "outpost", job / "project"
+    yield Step(5, "station_T2", blender(KIT / "production.py", "--out", t2, "--project", project),
+               "T2 PRODUCTION COMPLETE", True)
+    yield Step(5, "station_outpost", blender(KIT / "outpost_production.py", "--out", small,
+                                            "--project", project, "--t2-glb", t2 / "station_T2.glb"),
+               "OUTPOST PRODUCTION COMPLETE", True)
+    yield Step(6, "production_check", python(KIT / "production_check.py", t2, "--outpost", small, "--selftest"),
+               "T2 / OUTPOST ALBEDO PASS 18 materials")
+
+
+def run_steps(steps, job, name):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PC_GPU_", "R209_", "RECIPE_"))}
+    env.update(RECIPE_SKIP_LOD_BENCH="1", PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0", PYTHONOPTIMIZE="0")
+    if name != "station":
+        env.update(R209_SHIP=str(RC / "ships" / (name + ".json")), R209_HULL="sheet_hull")
+    timings = {}
+    for step in steps:
+        start = time.monotonic()
+        print(f"  {step.stage}  {step.label}", flush=True)
+        log = job / f"log_{step.label}.txt"
+        if step.stage == 2:
+            shutil.copyfile(*step.argv[1:])
+            log.write_text(f"Cached shape reference from {step.argv[1]}\n", encoding="utf-8")
+        else:
+            with log.open("wb") as stream:
+                proc = subprocess.run(step.argv, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
+            output = log.read_text(encoding="utf-8", errors="replace")
+            require(proc.returncode == 0 and step.proof in output,
+                    f"{step.label} failed or missing {step.proof!r}\n{output[-2400:]}")
+            if step.gpu:
+                require(re.search(r"Cycles device: (OPTIX|CUDA) ", output) and "Cycles device: CPU" not in output,
+                        f"{step.label} needs Cycles OptiX or CUDA")
+                require(not re.search("out of SVM stack space|failed to compile|shader compilation (failed|error)"
+                                      "|shader compile error|error compiling|out of memory", output, re.I),
+                        f"GPU or shader failure during {step.label}")
+            if step.label == "station_T2":
+                require("T2 BAKE DEVICE GPU" in output and output.count("T2 TILE ") == 5,
+                        "Expected five fresh GPU coupons")
+            if step.label == "detail":
+                require(re.search(r"^(PASS|OPT-OUT) detail check", output, re.M), "Missing detail verdict")
+        timings[step.label] = round(time.monotonic() - start, 3)
+    atomic_json(job / "timings.json", timings)
+
+
+def contact_sheet(job, name, code):
+    from PIL import Image, ImageDraw, ImageOps
+    sys.path.insert(0, str(ROOT / "tools"))
+    from picture_provenance import Review
+    review = Review("paint proof")
+    cell = read(RC / "ships" / (name + ".json"))["cell"]
+    sheet = Image.new("RGB", (1440, 720), "#10131a")
+    draw = ImageDraw.Draw(sheet)
+    for i, view in enumerate(("hero", "hero_s", "battle", "top", "below", "side_s")):
+        x, y = 480 * (i % 3), 330 * (i // 3)
+        with review.open(job / "r" / f"{cell}_{view}.png") as src:
+            tile = ImageOps.contain(src.convert("RGB"), (474, 296))
+            sheet.paste(tile, (x + (480 - tile.width) // 2, y + (296 - tile.height) // 2))
+        draw.text((x + 10, y + 302), f"{code}   {name}   {view}", fill="white")
+    review.save(sheet, job / "contact.png")
+
+
+def validate_station(folder):
+    report = read(folder / "production_checks.json")
+    matched = report["outpost"]["identical_albedos"]
+    require(report["pass"] is True and len(matched) == len(set(matched)) == 18
+            and set(matched) == set(report["outpost"]["finish"]), "Expected 18 identical outpost albedos")
+    for code, manifest in (("station_T2", "production_manifest.json"),
+                           ("station_outpost", "outpost_manifest.json")):
+        data = read(folder / manifest)
+        require(data["code"] == code and data["maps"]["resolution"] == 2048, f"Wrong bake for {code}")
+        glb_doc(folder / (code + ".glb"))
+        if code == "station_outpost":
+            require(data["tiles"]["sha256"] == digest(folder / "station_T2.glb"), "Wrong T2 texture source")
+
+
+def validate_ship(folder, name, code):
+    require(re.fullmatch(r"[A-Za-z0-9_]+", code), "Invalid ship code")
+    entry = read(folder / "manifest_entry.json")
+    check = read(folder / f"{code}_check.json")
+    export = read(folder / f"{code}_export.json")
+    require(check["ok"] is True and not check["problems"] and check["hardpoints"] == entry["hardpoints"]
+            and export["ship"] == name and export["code"] == code and export["unbaked"] is False
+            and export["manifest"] == entry and entry["pc_path"] == f"godot/assets/ships/{code}/",
+            f"Invalid export verdict or manifest for {name}")
+    files = glb_files(folder, code)
+    require(len(files) > 1 and files == set(entry["files"]), f"Wrong map inventory for {name}")
+    for filename, record in entry["files"].items():
+        path = safe_file(folder, filename)
+        require(path.stat().st_size == record["bytes"] and digest(path) == record["sha256"],
+                f"Bad export size or SHA-256 for {path}")
+
+
+def build(name, code, inputs, job):
+    if name == "station":
+        project = job / "project"
+        cruiser = project / "assets/ships" / CRUISER
+        cruiser.mkdir(parents=True)
+        for filename in glb_files(inputs / CRUISER, CRUISER):
+            shutil.copyfile(inputs / CRUISER / filename, cruiser / filename)
+        (project / "render").mkdir()
+        shutil.copyfile(ROOT / "godot/render/hull_table.gd", project / "render/hull_table.gd")
+        refs = {p.name: digest(p) for p in cruiser.iterdir()}
+        run_steps(station_steps(job), job, name)
+        files = [job / "t2" / f for f in ("station_T2.glb", "production_manifest.json",
+                                          "production_checks.json", "cruiser_density.json", "shape_preservation.json")]
+        files += [job / "outpost" / f for f in ("station_outpost.glb", "outpost_manifest.json")]
+    else:
+        ref = reference(inputs, name)
+        for d in ("sil", "build", "glb", "export/" + code):
+            (job / d).mkdir(parents=True)
+        run_steps(ship_steps(name, job, ref), job, name)
+        refs = {ref.name: digest(job / (ref.name if ref.suffix == ".glb" else "b0.npz"))}
+        ex = job / "export" / code
+        require((ex / "export_status.txt").read_text().strip() == "WRITTEN " + code, "Missing export status")
+        validate_ship(ex, name, code)
+        contact_sheet(job, name, code)
+        files = [ex / f for f in read(ex / "manifest_entry.json")["files"]]
+        files += [ex / f for f in ("manifest_entry.json", code + "_check.json", code + "_export.json")]
+        files += list(ex.glob("*_destruct_v2.json"))
+        files += [job / f for f in ("contact.png", "bow_blink.gif", "audit.json", "density.json")]
+        files += [job / f for f in ("contact.png.provenance.json", "bow_blink.gif.provenance.json")]
+    return files + list(job.glob("log_*.txt")) + [job / "timings.json"], refs
+
+
+def inventory(folder):
+    result = {}
+    for p in folder.iterdir():
+        if p.name == ".done.json" or p.name.endswith(".tmp"):
+            continue
+        require(safe_file(folder, p.name).is_file(), f"Unexpected directory {p}")
+        result[p.name] = digest(p)
+    return result
+
+
+def check_record(folder, record, name, code, pin):
+    require(record["ship"] == name and record["code"] == code and record["git_sha"] == pin
+            and record["blender"] == VERSION and record["gpu"].strip() and record["inputs"],
+            f"Wrong checkpoint identity for {name}")
+    require(all(re.fullmatch("[0-9a-f]{64}", v) for v in record["inputs"].values()), "Invalid input digest")
+    hashes = inventory(folder)
+    require(hashes == record["sha256"], f"File list or SHA-256 mismatch in {folder}")
+    require("timings.json" in hashes and read(folder / "timings.json"), f"Missing timings for {name}")
+    if name == "station":
+        validate_station(folder)
+    else:
+        require("contact.png" in hashes and "log_export_check.txt" in hashes, f"Incomplete ship {name}")
+        validate_ship(folder, name, code)
+
+
+def checkpoint(out, name, code, pin):
+    folder = safe_file(out, name)
+    marker = folder / ".done.json"
+    require(not marker.is_symlink(), f"Linked marker for {name}")
+    record = read(marker)
+    check_record(folder, record, name, code, pin)
+    return record
+
+
+def save_result(out, name, code, pin, gpu, files, refs):
+    folder = safe_file(out, name)
+    folder.mkdir(parents=True, exist_ok=True)
+    hashes = {}
+    for src in files:
+        dst = safe_file(folder, src.name)
+        hashes[src.name] = digest(src)
+        shutil.copyfile(src, dst)
+    record = dict(ship=name, code=code, git_sha=pin, blender=VERSION, gpu=gpu, inputs=refs, sha256=hashes)
+    check_record(folder, record, name, code, pin)
+    atomic_json(folder / ".done.json", record)
+    return record
+
+
+def write_run(out, pin, targets, done):
+    atomic_json(out / "run_manifest.json", dict(schema=1, git_sha=pin, blender=VERSION, targets=targets,
+                                               gpu=sorted({r["gpu"] for r in done.values()}), completed=done))
+
+
+def verify(out, pin=None, targets=None):
+    run = read(safe_file(out, "run_manifest.json"))
+    require(run["schema"] == 1 and run["blender"] == VERSION and re.fullmatch("[0-9a-f]{40}", run["git_sha"]),
+            "Invalid run manifest")
+    require(pin is None or pin == run["git_sha"], "Wrong git pin")
+    require(targets is None or targets == run["targets"], "Wrong target list")
+    require(run["targets"] and run["targets"].keys() == run["completed"].keys(), "Incomplete bake")
+    require({p.name for p in out.iterdir() if not p.name.endswith(".tmp")} ==
+            set(run["targets"]) | {"run_manifest.json"}, "Unexpected or missing run files")
+    require(run["gpu"] == sorted({r["gpu"] for r in run["completed"].values()}), "Wrong GPU list")
+    for name, code in run["targets"].items():
+        row = checkpoint(out, name, code, run["git_sha"])
+        require(row == run["completed"][name], f"Run and checkpoint disagree for {name}")
+        print("PASS", name, code, len(row["sha256"]), "files", row["gpu"])
+    print("PASS", len(run["targets"]), "verified at", run["git_sha"], VERSION, out)
+
+
+def check_inputs(name, inputs):
+    if name != "station":
+        return reference(inputs, name).name
+    production = (KIT / "production.py").read_text(encoding="utf-8")
+    checker = (KIT / "production_check.py").read_text(encoding="utf-8")
+    require(re.search(r"^RES\s*=\s*2048\s*$", production, re.M), "Station needs RES = 2048")
+    require("--outpost" in checker and "identical_albedos" in checker,
+            "Pin main after PR #3684 for the neutral station and 18-material checker")
+    glb_files(inputs / CRUISER, CRUISER)
+    return "fresh 2048px GPU coupons -> station_T2.glb -> station_outpost.glb"
+
+
+def plan(out, pin, targets, inputs):
+    manifest = out / "run_manifest.json"
+    if manifest.exists():
+        old = read(manifest)
+        require(old["git_sha"] == pin and old["targets"] == targets and old["schema"] == 1,
+                "Use a new run folder for a different pin or selection")
+    elif out.exists():
+        require(not any(out.iterdir()), "Choose an empty run folder or restore the missing run manifest")
+    done, blocked = {}, []
+    print("Pin", pin, "Output", out)
+    for name, code in targets.items():
+        detail = ""
+        if (out / name / ".done.json").exists():
+            try:
+                done[name] = checkpoint(out, name, code, pin)
+                print("DONE", name, code, flush=True)
+                continue
+            except ERRORS as exc:
+                detail = f" (invalid checkpoint: {exc})"
+        try:
+            status = check_inputs(name, inputs)
+        except ERRORS as exc:
+            blocked.append(name)
+            status = f"BLOCKED {exc}"
+        print("TODO", name, code, status + detail, flush=True)
+    print(f"{len(targets)} selected, {len(done)} complete, {len(targets)-len(done)} remaining, "
+          f"{len(blocked)} blocked", flush=True)
+    return done, blocked
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def hardware():
+    require(sys.platform == "linux" and Path("/content/drive/MyDrive").is_dir(),
+            "Run bakes in Colab with Drive mounted")
+    exe = os.environ.get("BLENDER", "blender")
+    version = subprocess.check_output([exe, "--version"], text=True).splitlines()[0].strip()
+    require(version.removesuffix(" LTS") == VERSION, f"Expected {VERSION}, got {version}")
+    gpu = subprocess.check_output(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], text=True).strip()
+    require(gpu, "No NVIDIA GPU")
+    probe = (f"import bpy,sys; sys.path.insert(0,{str(R)!r}); "
+             "from cycles_devices import configure_cycles_device; "
+             "backend=configure_cycles_device(bpy.context.scene); "
+             "sys.exit(0 if backend in ('OPTIX','CUDA') else 1)")
+    subprocess.run([exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", probe],
+                   check=True)
+    return gpu
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--faction", choices=("all", *FACTIONS, "station"), default="all")
+    parser.add_argument("--ships", help="Comma-separated recipe IDs or game codes")
+    parser.add_argument("--pin", type=str.lower)
+    parser.add_argument("--out-dir", type=Path)
+    parser.add_argument("--inputs", type=Path, default=DRIVE / "voidsworn_inputs")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--prepare-inputs", action="store_true")
+    args = parser.parse_args()
+    if args.prepare_inputs:
+        prepare_inputs(Path.home() / "Downloads/voidsworn_inputs")
+        return
+    if args.verify:
+        if not args.out_dir:
+            path = input("Paste the extracted run folder path and press Enter: ").strip().strip('"')
+            require(path, "Choose the downloaded run folder")
+            args.out_dir = Path(path)
+        verify(args.out_dir.resolve(), args.pin,
+               select(args.faction, args.ships) if args.pin else None)
+        return
+    head = git("rev-parse", "HEAD")
+    pin = args.pin or (head if args.dry_run else "")
+    require(re.fullmatch("[0-9a-f]{40}", pin) and pin == head, "Pass --pin matching the full checkout SHA")
+    targets = select(args.faction, args.ships)
+    if args.faction != "station":
+        print(f"Validated {len(targets)} selected recipes with their design sheets, concepts and paint stacks")
+    out = (args.out_dir or DRIVE / "voidsworn_bakes" / f"{pin[:12]}-{args.faction}").resolve()
+    inputs = args.inputs.resolve()
+    if args.faction == "station":
+        print("Fresh station_T2 at 2048px, then station_outpost --t2-glb, production_check.py --outpost")
+    done, blocked = plan(out, pin, targets, inputs)
+    if args.dry_run:
+        return
+    require(not blocked, "Resolve blocked targets or select a smaller batch in a new run folder")
+    require(out.parent == (DRIVE / "voidsworn_bakes").resolve(),
+            "Use a run folder under MyDrive/voidsworn_bakes")
+    require(not git("status", "--porcelain"), "Use a clean pinned checkout")
+    gpu = hardware() if done.keys() != targets.keys() else None
+    write_run(out, pin, targets, done)
+    for name, code in targets.items():
+        if name in done:
+            continue
+        print(f"[{len(done)+1}/{len(targets)}] {name} ({code}) on {gpu}", flush=True)
+        with tempfile.TemporaryDirectory(prefix="voidsworn-", dir="/content") as scratch:
+            files, refs = build(name, code, inputs, Path(scratch))
+            done[name] = save_result(out, name, code, pin, gpu, files, refs)
+            write_run(out, pin, targets, done)
+        print("Saved and verified", name, flush=True)
+    verify(out, pin, targets)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (*ERRORS, subprocess.CalledProcessError) as exc:
+        sys.exit(f"FAIL {exc}")
