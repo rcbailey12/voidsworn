@@ -57,6 +57,7 @@ func _run() -> void:
 	_open_bay_material()
 	_lip_leaves_skin()
 	_thick_petals()
+	_chorus_tissue_import()
 	_chorus_cap()
 	_chorus_cap_chord()
 	_chorus_cap_lobe_gap()
@@ -758,6 +759,45 @@ static func _bad_cut_uv(arr: Array, pixels: float, density: float) -> int:
 		if not is_finite(worst) or worst <= 0.0 or worst < density or best_sq > worst * worst * 1.25 * 1.25:
 			failed += 1
 	return failed
+
+
+func _chorus_tissue_import() -> void:
+	var structures := {"septum": 1, "gland": 2, "vein": 3, "organ": 0, "bonefr": 0}
+	for stripped in [false, true]:
+		var ship := Node3D.new()
+		var contract := {"version": 1, "interior_kit": 3, "interior_materials": [],
+			"interior_roles": {}, "interior_zones": {}}
+		var sources := {}
+		for zone: String in structures:
+			var mat := StandardMaterial3D.new()
+			mat.resource_name = "B16_23_inside_%d" % (sources.size() + 1)
+			contract.interior_materials.append(mat.resource_name)
+			contract.interior_roles[mat.resource_name] = {"bonefr": "bone", "gland": "gland"}.get(zone, "organ")
+			if stripped:
+				contract.interior_zones[mat.resource_name] = zone
+			else:
+				mat.set_meta("extras", {"interior_zone": zone})
+			sources[zone] = mat
+			var part := MeshInstance3D.new()
+			var mesh := BoxMesh.new()
+			mesh.material = mat
+			part.mesh = mesh
+			ship.add_child(part)
+		ship.set_meta("extras", {"voidsworn_destruct": contract})
+		HULL.separate_imported_rooms(ship)
+		for zone: String in structures:
+			var source: Material = sources[zone]
+			_check(source.get_meta("interior_zone", "") == zone, "imported Chorus zone " + zone)
+			for wreck in [0.0, 1.0]:
+				var shader := HULL.interior_material_v2(source, Transform3D.IDENTITY, {},
+					BREACH.wound_of("chorus"), 28.0, wreck)
+				_check(shader.get_shader_parameter("rupture_structure") == structures[zone],
+					"Chorus %s structure, stripped=%s wreck=%s" % [zone, stripped, wreck])
+				_check(shader.get_shader_parameter("base_metal") == 0.0, "nonmetallic " + zone)
+				if zone == "bonefr":
+					_check(shader.get_shader_parameter("role") == 1, "dry Chorus bone")
+		ship.free()
+	print("DEATH_INTERIORS Chorus extras and contract checked for live and wreck materials")
 
 
 func _chorus_cap() -> void:
@@ -3049,7 +3089,7 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 		pre_world.add_child(fx_pre)
 		fx_pre.manual = true
 		fx_pre.setup({"death_story": "off", "quality": "low", "camera": null, "shake": 0.0})
-		var make_pre_ship := func(tag: String) -> Node3D:
+		var make_pre_ship := func(tag: String, ratio = null) -> Node3D:
 			var ship_n := Node3D.new()
 			ship_n.name = tag
 			var mi_n := MeshInstance3D.new()
@@ -3086,19 +3126,26 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 			am_n.surface_set_material(2, d_mat)
 			mi_n.mesh = am_n
 			ship_n.add_child(mi_n)
-			# Deliberately omit wreck_skin_ratio (mirrors existing kit-2 V17_37.glb contract).
-			ship_n.set_meta("voidsworn_destruct", {
+			var contract := {
 				"version": 1,
 				"interior_kit": 2,
 				"interior_materials": [tag + "_inside_skin", tag + "_inside_1"],
 				"interior_roles": {tag + "_inside_skin": "wall", tag + "_inside_1": "deck"},
 				"seams": [{"p": [-3.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}, {"p": [2.2, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}],
-			})
+			}
+			if ratio != null:
+				contract["wreck_skin_ratio"] = ratio
+			ship_n.set_meta("voidsworn_destruct", contract)
 			HULL.separate_imported_rooms(ship_n)
 			pre_world.add_child(ship_n)
 			return ship_n
 		var pre_sw_root: Node3D = make_pre_ship.call("pre_sw")
 		var pre_ctrl_root: Node3D = make_pre_ship.call("pre_ctrl")
+		var bastion_ratio := 0.18 / 21.0
+		var pre_bastion: Node3D = make_pre_ship.call("pre_bastion", bastion_ratio)
+		pre_bastion.position = Vector3(0.0, 0.0, -20.0)
+		fx_pre.add_ship("pre_bastion", pre_bastion, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0})
+		var s_bastion = fx_pre.ship("pre_bastion")
 		pre_ctrl_root.position = Vector3(0.0, 0.0, 20.0)
 		fx_pre.add_ship("pre_sw", pre_sw_root, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0})
 		fx_pre.add_ship("pre_ctrl", pre_ctrl_root, {"faction": "hegemony", "cls": "Cruiser", "size": 1.0})
@@ -3112,7 +3159,8 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 		s_ctrl._dmg_job["ents"] = [live_w_ctrl]
 		DEATH.precompute(fx_pre, s_sw, "blast")
 		DEATH.precompute(fx_pre, s_ctrl, "blast")
-		for s_wait in [s_sw, s_ctrl]:
+		DEATH.precompute(fx_pre, s_bastion, "blast")
+		for s_wait in [s_sw, s_ctrl, s_bastion]:
 			if s_wait.has_meta("cut_task"):
 				var tid: int = int(s_wait.get_meta("cut_task"))
 				while not WorkerThreadPool.is_task_completed(tid):
@@ -3120,6 +3168,13 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 				DEATH._prebuild(fx_pre, s_wait)
 		var sw_job: Dictionary = s_sw.get_meta("cut_job", {})
 		var ctrl_job: Dictionary = s_ctrl.get_meta("cut_job", {})
+		var bastion_job: Dictionary = s_bastion.get_meta("cut_job", {})
+		var cut_skin := float(bastion_job.get("wreck_skin", 0.0))
+		_check(is_equal_approx(s_bastion.hull.wreck_skin_ratio, bastion_ratio)
+			and is_equal_approx(cut_skin, bastion_ratio * s_bastion.hull.L),
+			"kit-2 Bastion exports 0.18 / 21 through hull import and cut job (skin=%.6f)" % cut_skin)
+		print("DEATH_INTERIORS kit2_ratio=%.9f L=%.4f cut_skin=%.6f" % [
+			s_bastion.hull.wreck_skin_ratio, s_bastion.hull.L, cut_skin])
 		var sw_out: Array = sw_job.get("out", []) if sw_job.get("out") is Array else []
 		var pre_sw_r09 := 0
 		var pre_sw_int_surfs: Array = []
@@ -3145,6 +3200,7 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 		_check(s_ctrl.hull.wreck_skin_ratio == 0.0 and not ctrl_job.has("wreck_skin") and not ctrl_job.has("open_wounds"),
 			"live DEATH.precompute() leaves non-Sunward control without wreck_skin fallback or open_wounds override")
 		fx_pre.remove_ship("pre_sw")
+		fx_pre.remove_ship("pre_bastion")
 		fx_pre.remove_ship("pre_ctrl")
 		fx_pre.release()
 		fx_pre.free()

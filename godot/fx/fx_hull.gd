@@ -973,13 +973,13 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
 	m.set_shader_parameter("section_role", _section_role(src))
-	if src != null and wreck > 0.0 and int(wv.get("kind", 0)) == 3:
+	if src != null and int(wv.get("kind", 0)) == 3:
 		# The role table groups several organic parts under "organ". Keep the authored zone for their finish.
-		var zone := String(src.get_meta("interior_zone", src.resource_name)).to_lower()
+		var zone := _interior_zone(src).to_lower()
 		var structure := 0
 		if "septum" in zone or "membrane" in zone:
 			structure = 1
-		elif "gland" in zone or "vat" in zone or "brood" in zone:
+		elif "gland" in zone or "vat" in zone or "brood" in zone or "sac" in zone:
 			structure = 2
 		elif "vein" in zone or "vessel" in zone:
 			structure = 3
@@ -1014,7 +1014,8 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
 					elif srole == 0:
 						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
-						m.set_shader_parameter("lamp_hdr", LAMP_HDR)
+						var service := _interior_zone(src) in ["directorate_lens", "work_lamp", "violet_bus"]
+						m.set_shader_parameter("lamp_hdr", 1.0 if service else LAMP_HDR)
 					elif srole == 4:
 						m.set_shader_parameter("fixture_floor", 0.35)
 						m.set_shader_parameter("lamp_hdr", 1.0)
@@ -1060,6 +1061,12 @@ const FIXTURE_FLOOR := 0.72
 # light like the core: this scales its own emission (0.34 x 0.72 floor on a wreck), no pulse, so nothing flashes.
 const LAMP_HDR := 6.0
 const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
+
+
+static func _interior_zone(src: Material) -> String:
+	var extras = src.get_meta("extras", {})
+	var fallback = extras.get("interior_zone", src.resource_name) if extras is Dictionary else src.resource_name
+	return str(src.get_meta("interior_zone", fallback))
 
 
 static func interior_role(src: Material) -> Array:
@@ -1113,7 +1120,12 @@ static func _mark_interior(part: MeshInstance3D, contract: Dictionary) -> void:
 		mat.set_meta("fx_authored_interior", true)
 		if int(contract.get("interior_kit", 0)) == 3:
 			mat.set_meta("fx_open_bay_trim", true)
-		# Godot drops glTF material extras. Roles ride in the hull contract.
+		# Some import paths discard material extras. The hull carries the same keys.
+		var zones = contract.get("interior_zones", {})
+		if zones is Dictionary and zones.has(mat.resource_name):
+			mat.set_meta("interior_zone", str(zones[mat.resource_name]))
+		elif _interior_zone(mat) != mat.resource_name:
+			mat.set_meta("interior_zone", _interior_zone(mat))
 		var roles = contract.get("interior_roles", {})
 		if roles is Dictionary and roles.has(mat.resource_name):
 			mat.set_meta("interior_role", str(roles[mat.resource_name]))
@@ -1472,8 +1484,10 @@ func _authored(root: Node3D) -> void:
 				bb = AABB(xf * p, Vector3.ZERO) if k == 0 else bb.expand(xf * p)
 			machines.append({"name": str(m.get("name", "")), "kind": str(m.get("kind", "")), "box": bb})
 		authored = not seams.is_empty()
-		if authored and int(contract.get("interior_kit", 0)) == 3:
-			wreck_skin_ratio = clampf(float(contract.get("wreck_skin_ratio", 0.0)), 0.0, 0.03)
+		if authored and int(contract.get("interior_kit", 0)) >= 2:
+			var ratio = contract.get("wreck_skin_ratio")
+			if (ratio is float or ratio is int) and is_finite(ratio) and ratio > 0.0:
+				wreck_skin_ratio = clampf(ratio, 0.0, 0.03)
 		var labels := preload("res://fx/fx_destruct_labels.gd")
 		destruct_v2 = labels.read(contract, seams.size())
 		if not destruct_v2.is_empty():

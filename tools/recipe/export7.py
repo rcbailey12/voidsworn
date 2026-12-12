@@ -405,6 +405,13 @@ def inside_material(srcmat, liner=False):
         m = srcmat.copy() if srcmat else bpy.data.materials.new('inside_skin')
         m.name = CODE + '_inside_' + ('skin' if liner else str(len(inside_mats)))
         m.use_nodes = True
+        if srcmat and FAC == 'chorus' and not m.get('interior_zone'):
+            # The unpainted sheet can share a material with the outer skin.
+            # Only this interior copy should acquire a tissue classification.
+            from interior_trim import FACTION_ZONES, role_of
+            zone = re.sub(r'\.\d+$', '', srcmat.name)
+            m['interior_zone'] = zone
+            m['interior_role'] = role_of(zone, FACTION_ZONES['chorus'])
         if not srcmat:
             from interior_trim import faction_interior
             interior = faction_interior(FAC)
@@ -507,6 +514,12 @@ destruction['interior_materials'] = [m for m in destruction['interior_materials'
 _roles = {m.name: str(m['interior_role']) for m in inside_mats.values() if m.get('interior_role') and m.name in destruction['interior_materials']}
 if _roles:
     destruction['interior_roles'] = _roles
+_zones = {m.name: str(m['interior_zone']) for m in inside_mats.values()
+          if m.get('interior_zone') and m.name in destruction['interior_materials']}
+if _zones:
+    destruction['interior_zones'] = _zones
+
+
 def _wreck_skin_ratio_for(src_objs, interior_kit):
     """Export an explicit positive wreck_skin_ratio for interior_kit >= 2 (preserving strict kit-3 requirement)."""
     if interior_kit < 2:

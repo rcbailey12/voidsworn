@@ -79,6 +79,13 @@ def optical_gallery(c, d, bays, tube):
             return [point(u+a, v+b, z) for a, b, z in verts], faces
 
         yield 'frame', seat(flutes)
+        # Split crystal keystones carry the vault diagonally to the next
+        # bay. The narrow amber thread sits behind the two pearl arrises.
+        for sign in (-1, 1):
+            for side in (-1, 1):
+                yield 'frame', tube(point(-.47, side*.18, sign*.37),
+                                    point(.47, 0, sign*.455), .025*t, 5)
+            yield 'hardware', tube(point(-.47, 0, sign*.42), point(.47, 0, sign*.42), .014*t, 6)
         for side in (-1, 1):
             y = side*.329
             yield 'lamp', seat(prism, v=y)

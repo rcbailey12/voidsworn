@@ -182,7 +182,12 @@ def maps(spec, n=SIZE):
         metal = np.zeros((n, n))
         if spec.get('glow'):
             g = spec['glow']
-            if g.get('where') == 'pores':      # R420: only a few deep pores glow, never the veins or the wall
+            if g.get('where') == 'veins':
+                # The mesh is the narrow vessel. Light the sap along it,
+                # leaving dark connective tissue on either side of the channel.
+                pulse = np.clip(.22 + .62*dome + .35*border, 0, 1)
+                em = np.array(g['rgb'], float)[None, None] * pulse[..., None]
+            elif g.get('where') == 'pores':
                 deep = (fine > 0.72) & (border < 0.3)      # the deeper pits round the pores, in about half the cells
                 mask = deep & (pr < min(1.0, 6 * g.get('share', 0.08)))
                 em = np.array(g['rgb'], float)[None, None] * mask[..., None] * 1.0
@@ -323,7 +328,10 @@ EMISSION_AREA_MAX = 0.25   # guide (R555: warns, never fails): a non-core surfac
 TINT_MAX = 0.15            # a zone's own shift off its role colour, so rooms are not all one but never colour-coded (3.1)
 EXEMPT = ('bone', 'glass', 'glass_strut')      # roles the wall ceiling does not bind (dry bone and crystal read lighter)
 # Every kit zone names a role; the zone's kit.py colour and light are never read (3.1). A zone missing here stops the paint.
+SERVICE_STRENGTH = 0.82
+SERVICE_LENSES = ('work_lamp', 'violet_bus', 'directorate_lens')
 ZONE_ROLE = {
+    **dict.fromkeys(SERVICE_LENSES, 'wall'),
     'deck': 'deck', 'darkdeck': 'deck',
     'frame': 'frame', 'armour': 'frame', 'truss': 'frame',
     'core': 'core', 'ecore': 'core',
@@ -443,6 +451,10 @@ def role_material(name, fac, zone, roles, trims, core=None, zones=None):
     w = wall_warning(fac, role, zone, sum(rgb) / 3, wall_max)      # R555: a look number warns, never stops the bake
     if w: print('[interior_trim]', w, flush=True)
     spec = trims.get(zone) or trims[r.get('trim', 'main')]      # a zone may carry its own trim (the Glasswrights' lit crystals)
+    if zone in SERVICE_LENSES:
+        # A whole diffuser on each lens, independent of the wall strip atlas.
+        spec = dict(style='fixture', size=256, seed=3156,
+                    glow=dict(rgb=faction_interior(fac)['cut']['light'], strength=SERVICE_STRENGTH, area_fit=False))
     emission = strength = None; light = bool(r.get('light', True))
     if role == 'core':
         if spec.get('style') == 'fixture':

@@ -908,12 +908,18 @@ def inside_material(zone, trim=False):
         if INSIDE_TRIMS['gland']['glow'] is None:
             g = interior_trim.faction_interior('chorus')['glow']
             INSIDE_TRIMS['gland']['glow'] = dict(rgb=tuple(g['rgb']), share=g['share'], strength=g['strength'], where='pores')
-        m = interior_trim.role_material(f'chorus_inside_{zone}', 'chorus', zone, interior_trim.roles_for('chorus', INSIDE_TRIM_OF), INSIDE_TRIMS)
+            INSIDE_TRIMS['vein'] = dict(_FLESH, seed=3156, glow=dict(
+                rgb=tuple(g['rgb']), strength=1.35, where='veins', area_fit=False))
+        roles = interior_trim.roles_for('chorus', INSIDE_TRIM_OF)
+        if zone == 'vein':
+            roles['organ']['light'] = True
+        m = interior_trim.role_material(f'chorus_inside_{zone}', 'chorus', zone, roles, INSIDE_TRIMS)
         m['authored_look'] = 1
         return m
     material = bpy.data.materials[zone].copy()
     material.name = f'chorus_inside_{zone}'
     bsdf = material.node_tree.nodes.get('Principled BSDF')
+    bsdf.inputs['Metallic'].default_value = 0.0
     colour = bsdf.inputs['Base Color'].default_value
     bsdf.inputs['Base Color'].default_value = tuple(v * .54 for v in colour[:3]) + (1,)
     bsdf.inputs['Roughness'].default_value = .34

@@ -12,7 +12,7 @@
 #   bulkheads         a hull-hugging collar, two stanchions, a cross beam and a framed pass-through arch on both faces;
 #   the Chorus        vascular ridges and sac lobes on organs, glands, guts and vats; knobbed bone cross-struts between hoops;
 #                     fibrous ridges along each septum (no metal anywhere: factions.md, the Chorus Never list);
-#   the Eclipse       trusses, never ribs (factions.md, the Eclipse Never list): its bays take truss braces and archive stacks.
+#   the Eclipse       faceted truss bays with opposing capacitor banks and recessed violet slits.
 # The Glasswrights' insides are modeled in their own kit (tools/blender/kits/ithar/hull.py insides(): prism nodes on the frames,
 # collared lens rings on the light cores). Kit 3 adds vaulted optical galleries inside the fitted rooms.
 #
@@ -23,7 +23,7 @@
 # tears them with the plating (R226, fx/test/death_seam_check.gd; a long sliver face sends a liner to the wrong piece).
 # Last, every inside object gets box-projected UVs at one texel density (TILE of the ship's length per tile), which the faction's
 # shared interior trim maps (tools/blender/kits/shared/interior_trim.py) tile over at paint (stage 5), and each is marked
-# interior_kit = 2 (the export records it; check_export.py holds a V2 export to its trim maps).
+# interior_kit = 3 for an open kit or 2 for legacy rooms. Stage 7 keeps the mark and trim roles.
 import math, os, random
 import bpy
 import bmesh
@@ -38,18 +38,20 @@ CHORUS_ORGANS = ('organ', 'gut', 'gland', 'brood', 'vat', 'ganglion')
 THIN_KINDS = ('hemerg',)   # light strips the sheet builds as rooms: nothing to furnish
 # Open bays are opt-in by ship. Future machine or optical kits supply their
 # own layout; an unlisted faction never inherits Sunward crew spaces.
-OPEN_BAYS = {('voidsworn', 'voidsworn_S10'): 'VIGIL'}
+OPEN_BAYS = {('voidsworn', 'voidsworn_' + code): name for code, name in (
+    ('S10', 'VIGIL'), ('V17', 'BASTION'), ('S9O', 'WARDEN'), ('S11', 'HARROW'),
+    ('S8', 'DAYBREAK'), ('V18', 'HEARTH'))}
 
 # Issue 3156. Kit names differ from the game ids for Eclipse and Ashfall.
-# Use the existing trim zones so paint and export see the same roles as V2.
+# Keep service lenses separate from the high-output reactor role.
 BAY_PROFILES = {
-    'hegemony': dict(panel='deck', frame='frame', hardware='machinery', lamp='hemerg', core_lens='core',
+    'hegemony': dict(panel='deck', frame='frame', hardware='machinery', lamp='directorate_lens', core_lens='core',
                      plate=0.032, rib=0.047, hatch_width=0.57, hatch_height=0.76,
                      risers=(-0.35, 0.35), cable_count=2),
-    'hullbreakers': dict(panel='deck', frame='frame', hardware='machinery', lamp='core', core_lens='core',
+    'hullbreakers': dict(panel='deck', frame='frame', hardware='machinery', lamp='work_lamp', core_lens='core',
                          plate=0.048, rib=0.072, hatch_width=0.50, hatch_height=0.69,
                          risers=(-0.29, 0.29), cable_count=3),
-    'eclipse': dict(panel='darkdeck', frame='frame', hardware='machinery', lamp='ecore', core_lens='ecore'),
+    'eclipse': dict(panel='darkdeck', frame='frame', hardware='machinery', lamp='violet_bus', core_lens='ecore'),
     'ithar': dict(panel='gw_in_frame', frame='gw_in_frame', hardware='gw_in_amber',
                   lamp='gw_in_violet', core_lens='gw_in_amber'),
 }
@@ -138,13 +140,13 @@ def lump(c, radii, seed=0, nu=10, nv=6, amp=0.12):
     return V, F
 
 
-def path_tube(pts, r, n=6):
+def path_tube(pts, r, n=6, reference=(0, 0, 1)):
     """a tube along a polyline (veins, ridges, fibres), capped"""
     pts = [Vector(p) for p in pts]
     V = []
     for i, p in enumerate(pts):
         d = (pts[min(i + 1, len(pts) - 1)] - pts[max(0, i - 1)]).normalized()
-        q = d.cross(Vector((0, 0, 1)))
+        q = d.cross(Vector(reference))
         if q.length < 0.1:
             q = d.cross(Vector((0, 1, 0)))
         q.normalize(); w = d.cross(q).normalized()
@@ -160,6 +162,9 @@ class Dresser:
     def __init__(self, K, faction, profile=None):
         self.K = K; self.fac = faction; self.L = K.length
         self.seg = SEG * K.length; self.margin = MARGIN * K.length
+        if faction == 'chorus':
+            # The Bio-titan's long trailing membranes are no measure of rib thickness.
+            self.margin = min(self.margin, 0.025 * max(s[4] - s[3] for s in K.hull_sections))
         self.kept = 0; self.dropped = 0; self.added = {}; self.why = {}; self.room_box = None
         # the Glasswrights (Ryan, Nov 23): crystal machinery, hexagonal where the others are round, and lit crystals in the
         # leaf colours (their gw_in_ glass zones) where the others have plain caps; rooms placed by kits/ithar/rooms.py
@@ -241,6 +246,7 @@ class Dresser:
     def open_room(self, ob, profile, habitable, kind=None):
         """Turn the sheet's solid room envelope into framed, open geometry."""
         lo, hi = bounds(ob)
+        lo.z += profile.get('floor_lift', {}).get(ob.name, 0)
         self.room_box = (lo, hi)
         d = hi - lo
         c = (hi + lo) / 2
@@ -257,13 +263,14 @@ class Dresser:
         # plate joins against the frames, and leave the room mouths open.
         bays = max(1, math.ceil(d.x / (self.seg * 1.6)))
         dx = d.x / bays
+        open_top = ob.name in profile.get('open_top', ())
         for i in range(bays):
             x = lo.x + (i + 0.5) * dx
             reach = dx * 0.5 - min(t * 0.2, dx * 0.05)
             has_frame = i in (0, bays - 1) or i % 3 == 1
             head = lo.z + d.z * profile['hatch_height']
             if habitable:
-                for z in (lo.z + t, hi.z - t):
+                for z in ((lo.z + t,) if open_top else (lo.z + t, hi.z - t)):
                     member(panels, (x, c.y, z), (reach, d.y * 0.5 - t, t), self.seg)
                 for side in (-1, 1):
                     y = c.y + side * (d.y * 0.5 - 2 * t)
@@ -274,7 +281,12 @@ class Dresser:
                     else:
                         for z in (lo.z + 3 * t, hi.z - 3 * t):
                             member(panels, (x, y, z), (reach * 0.97, t * 0.92, 1.2 * t), self.seg)
-                if i % 2 == 0:
+                if open_top:
+                    # Sill light facing through the peeled roof, clear of the hoists.
+                    y = c.y + (-1 if c.y > 0 else 1) * (d.y * 0.5 - 2 * t)
+                    self.fixture(frames, lamps, (x, y, hi.z - 1.8*t), (1, 0, 0), (0, 0, 1),
+                                 dx * 0.32, 2*t, 1.25*t)
+                elif i % 2 == 0:
                     z = head + 0.3 * t if has_frame else hi.z - 1.72 * t
                     self.fixture(frames, lamps, (x, c.y, z), (1, 0, 0), (0, 0, -1),
                                  min(dx * 0.37, 4.5 * t), 1.65 * t, 1.05 * t)
@@ -295,6 +307,22 @@ class Dresser:
                     else:
                         self.fixture(frames, lamps, (x, y, lo.z + 3 * t), (1, 0, 0),
                                      Vector((0, -side, 0.3)).normalized(), min(dx * 0.36, 5.0 * t), 1.15 * t, 1.0 * t)
+            if habitable and ob.name not in profile.get('clear_passages', ()):
+                # Alternating overhead braces and equipment bays stay out
+                # of the throat. Offset the welded racks on Ashfall ships.
+                for side in (-1, 1):
+                    y = c.y + side*.36*d.y
+                    if not open_top:
+                        self.piece(frames, tube((x-.38*dx, y, hi.z-3*t),
+                                                (x+.38*dx, c.y, head), .64*t, 4))
+                    if not has_frame or bays == 1:
+                        xx = x + (.12*dx*side if self.fac == 'hullbreakers' else 0)
+                        member(cables, (xx, y, lo.z+.27*d.z), (.22*dx, 1.35*t, .18*d.z))
+                        for h in (.18, .29, .40):
+                            member(frames, (xx, y-side*1.38*t, lo.z+h*d.z),
+                                   (.19*dx, .45*t, .022*d.z))
+                        self.fixture(frames, lamps, (xx, y, lo.z+.45*d.z), (1, 0, 0),
+                                     (0, 0, 1), .18*dx, 1.2*t, .65*t)
             if has_frame:
                 # A bulkhead has an actual hatch throat. The crosspiece and
                 # two cheeks are thick enough to cast distinct shadows.
@@ -323,13 +351,15 @@ class Dresser:
                        (hi.x - dx * 0.16, y, z - 4 * t)]
                 self.piece(cables, path_tube(pts, t * 0.43), True)
         self.room_box = None
-        # Keep Meridian's authored trim on the panels and reactor lenses.
+        # Keep Meridian's authored trim on the panels only.
         meridian = self.fac == 'hegemony'
         panel_zone = kind if meridian and kind != 'core' else profile['panel']
         self.emit(ob, panels, panel_zone)
-        self.emit(ob, frames, profile['frame'])
+        frame = self.emit(ob, frames, profile['frame'])
+        if frame:
+            frame['bay_member'] = 'portal'
         self.emit(ob, cables, profile['hardware'])
-        self.emit(ob, lamps, 'core' if meridian and kind == 'core' else profile['lamp'])
+        self.emit(ob, lamps, profile['lamp'])
 
     def gallery(self, ob):
         """Kit 3 service runs. Use the same envelope and segmented members as Vigil.
@@ -360,24 +390,37 @@ class Dresser:
             for side in (-1, 1):
                 y = c.y + side * d.y * 0.40
                 if eclipse:
-                    # Scissor trusses over recessed capacitor banks. Violet bus
-                    # links sit between the black fins, away from the skin.
+                    # Two opposing truss decks flank a clear axis. Faceted
+                    # pylons hang into the cable recess from the stepped ledges.
                     for sign in (-1, 1):
-                        z = c.z + sign * d.z * 0.39
-                        bar((x, y, c.z), (x, c.y + side * d.y * 0.25, z), 1.2*t)
-                        self.piece(frame, box((x, c.y, z), (1.15*t, 0.29*d.y, t), self.seg))
-                        # The bank bolts to a stepped shelf, with a return
-                        # into the transverse truss behind the three cells.
-                        self.piece(frame, box((x, y, z), (0.26*dx, 1.7*t, 0.76*t), self.seg))
-                        bar((x, y, z), (x, c.y + side * d.y * 0.25, z), 1.15*t)
-                        for j in range(3):
-                            xx = x + (j - 1) * dx * 0.16
-                            a = (xx, y, z)
-                            b = (xx, y, c.z + sign * 0.16 * d.z)
-                            self.piece(conduit, tube(a, b, 1.48*t, 8))
-                            self.piece(frame, ring(Vector(a).lerp(Vector(b), 0.66), (0, 0, 1),
-                                                   1.44*t, 0.7*t, 0.28*t, 8))
-                            self.piece(light, tube(b, (xx, y, b[2] - sign * 0.033*d.z), 1.18*t, 8))
+                        z = c.z + sign * d.z * .385
+                        inner = c.y + side * .22*d.y
+                        bar((x-.36*dx, y, c.z), (x, inner, z), 1.35*t)
+                        bar((x+.36*dx, y, c.z), (x, inner, z), 1.35*t)
+                        self.piece(frame, box((x, (inner+y)/2, z), (.48*dx, .106*d.y, .68*t)))
+                        self.piece(frame, box((x, inner, z), (.47*dx, .77*t, 1.45*t)))
+                        if side == 1:
+                            self.piece(frame, box((x, c.y, z), (1.2*t, .23*d.y, t), self.seg))
+                        for j in (-1, 0, 1):
+                            xx = x + j*.25*dx
+                            tip = c.z + sign*(.11 + .045*abs(j))*d.z
+                            yy = c.y + side*.32*d.y
+                            self.piece(conduit, tube((xx, yy, z), (xx, yy, tip), 1.94*t, 6, r1=1.18*t))
+                            self.piece(frame, tube((xx, yy, tip), (xx, yy, tip+sign*t), 1.42*t, 6))
+                        self.fixture(frame, light, (x, inner-side*.71*t, z), (1, 0, 0),
+                                     (0, -side, 0), .39*dx, 1.22*t, .75*t)
+                    # A chamfered crosshead spans each alcove. The broad
+                    # facets carry an axial slit readable through an end cut.
+                    for sign in (-1, 1):
+                        zz = c.z + sign*.29*d.z
+                        self.piece(frame, tube((x, y, zz), (x, c.y+side*.13*d.y, zz),
+                                               1.46*t, 8, r1=1.05*t))
+                        self.fixture(frame, light, (x+1.1*t, c.y+side*.26*d.y, zz), (0, 1, 0),
+                                     (1, 0, 0), .12*d.y, .94*t, .66*t)
+                    # Broad chamfered stanchion and outward facing inspection slit.
+                    self.piece(frame, tube((x, y, c.z-.38*d.z), (x, y, c.z+.38*d.z), 2*t, 8))
+                    self.fixture(frame, light, (x, y+side*1.84*t, c.z), (0, 0, 1),
+                                 (0, side, 0), .27*d.z, 1.08*t, .65*t)
                 elif ash:
                     # Welded X braces on alternate bays, headed fasteners at the four corners.
                     if i % 2 == 0:
@@ -397,11 +440,11 @@ class Dresser:
         for side in (-1, 1):
             y = c.y + side * d.y * 0.40
             if eclipse:
-                for j in range(-2, 3):
+                for j in (-1, 0, 1):
                     pts = [(lo.x + (0.04 + 0.92*u)*d.x, y - side*0.06*d.y*math.sin(math.pi*u),
                             c.z + j*t*0.94 + d.z*0.044*math.sin(math.tau*u))
                            for u in (i / (6*bays) for i in range(6*bays+1))]
-                    self.piece(light if j == 0 else conduit, path_tube(pts, t*0.41), True)
+                    self.piece(conduit, path_tube(pts, t*.43, 5), True)
             else:
                 z = c.z - 0.30*d.z
                 a, b = (lo.x + 0.04*dx, y, z), (hi.x - 0.04*dx, y, z)
@@ -561,19 +604,19 @@ class Dresser:
             for i in range(4):
                 j = (i + 1) % 4
                 faces.append((k + i, k + j, k + 4 + j, k + 4 + i))
-        if self.fac in BAY_PROFILES:
-            faces.append((12, 13, 14, 15))
-        if self.piece(housing, (verts, faces)):
-            # Issue 2966 r8 (Neon look r7, FIX FIRST 3): a lens set flat at the top of the recess faced only straight
-            # down out of its bezel, so the battle cameras (26 and 60, looking in from above and the side) never saw it.
-            # The lens is now a shallow block that stands proud of the bezel's lip: its sides show from any angle into
-            # the bay, its face still points out of the fixture.
-            # Issue 2966 r10: the lens fills its recess (was 0.62 by 0.46 of the bezel), so more of each lamp is light.
-            lens = loop(hx * 0.71, hy * 0.53, depth * 0.47) + loop(hx * 0.71, hy * 0.53, depth * 1.22)
-            sides = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
-            if self.fac in BAY_PROFILES:
-                sides.append((3, 2, 1, 0))
-            self.piece(glass, (lens, sides + [(4, 5, 6, 7)]))
+        faces.append((12, 13, 14, 15))
+        if not self.piece(housing, (verts, faces)):
+            return
+        # The diffuser sits below the bevel. Two narrow guards break up
+        # the longer bars without hiding a short indicator at grazing angles.
+        sides = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
+        closed = sides + [(3, 2, 1, 0), (4, 5, 6, 7)]
+        lens = loop(hx*.71, hy*.53, depth*.49) + loop(hx*.71, hy*.53, depth*.84)
+        self.piece(glass, (lens, closed))
+        if hx > 2.3 * hy:
+            for offset in (-.32, .32):
+                guard = loop(.07*hy, .72*hy, depth*.91) + loop(.05*hy, .72*hy, depth*1.09)
+                self.piece(housing, ([p + u*(hx*offset) for p in guard], closed))
 
     def _room(self, ob, kind):
         lo, hi = bounds(ob)
@@ -622,8 +665,9 @@ class Dresser:
         elif kind == 'hangar':
             self.hangar(lo, hi, mach)
         else:
-            self.bay(lo, hi, kind, furn, mach)
-        self.emit(ob, mach, frame_mat); self.emit(ob, furn, kind if kind != 'engroom' else 'machinery')
+            self.bay(ob, lo, hi, kind, furn, mach)
+        self.emit(ob, mach, frame_mat)
+        self.emit(ob, furn, kind if kind != 'engroom' else 'machinery')
 
     def reactor(self, lo, hi, mach, glow):
         dims = hi - lo; c = (lo + hi) / 2
@@ -751,7 +795,7 @@ class Dresser:
                 self.piece(mach, box((x, c.y + s * (dims.y / 2 - b * 0.7), c.z), (b * 0.7, b * 0.7, dims.z / 2)))
         self.piece(mach, box((c.x, c.y, hi.z - 1.6 * b), (b * 1.2, 0.36 * dims.y, b * 0.6)))   # the trolley across the rails
 
-    def bay(self, lo, hi, kind, furn, mach):
+    def bay(self, ob, lo, hi, kind, furn, mach):
         """ribbed bays (bridge, corridors, crew, dark decks, archives, holds, galleries): wall pilasters and an overhead rib every
         bay, then what the room holds along its walls. The Eclipse take truss braces, never ribs."""
         dims = hi - lo; c = (lo + hi) / 2
@@ -773,6 +817,7 @@ class Dresser:
             else:
                 self.piece(mach, box((x, c.y, hi.z - p / 2), (p / 2, dims.y / 2, p / 2)))
         if kind in ('bridge', 'crew', 'hcorr', 'darkdeck', 'gallery'):
+            indicators = Mesh()
             # consoles along both walls between the pilasters: a low desk and a sloped face
             for k in range(n):
                 xa = lo.x + p + (dims.x - 2 * p) * k / n; xb = lo.x + p + (dims.x - 2 * p) * (k + 1) / n
@@ -784,8 +829,20 @@ class Dresser:
                     h = 0.32 * dims.z
                     self.piece(furn, box(((xa + xb) / 2, yc, lo.z + h / 2), ((xb - xa) / 2 - p, dd / 2, h / 2)))
                     self.piece(furn, box(((xa + xb) / 2, yc + s * dd * 0.2, lo.z + h + 0.08 * dims.z), ((xb - xa) / 2 - 1.5 * p, dd * 0.18, 0.08 * dims.z)))
+                    if self.profile and not self.glass and xb - xa > 3*p:
+                        # The work face sits inboard of the desk. Keep its
+                        # lamp and vent bars visible past the window jambs.
+                        face = yc - s * dd*.50
+                        x = (xa + xb)/2
+                        span = ((xb - xa)/2 - p)*.87
+                        self.fixture(mach, indicators, (x, face, lo.z+h*.81),
+                                     (1, 0, 0), (0, -s, 0), span, h*.155, p*.48)
+                        for row in (.23, .41, .56):
+                            self.piece(mach, box((x, face, lo.z+h*row), (span*.86, p*.21, h*.036)))
                     # Glasswright consoles: a lit crystal set in each desk
                     self.crystal(((xa + xb) / 2, yc - s * dd * 0.15, lo.z + h), (0, 0, 1), 0.08 * dd + 0.2 * p, 0.12 * dims.z, k + (s > 0))
+            if indicators.F:
+                self.emit(ob, indicators, self.profile['lamp'])
         elif kind == 'archive':
             # tall archive stacks in rows down the room, shelves across them
             rows = max(1, min(4, int(dims.y / (0.35 * dims.z))))
@@ -1031,12 +1088,216 @@ class Dresser:
                 pa = max(Pa, key=lambda q: (q - ca).normalized().dot(d) - 0.2 * (q - ca).length / max((q - ca).length, 1e-6))
                 pb = max(Pb, key=lambda q: (q - cb).normalized().dot(d) - 0.2 * (q - cb).length / max((q - cb).length, 1e-6))
                 pa = ca + (pa - ca) * 0.9; pb = cb + (pb - cb) * 0.9
-                r = 0.006 * self.L
+                r = min(0.006 * self.L, 0.039 * min((pa - ca).length, (pb - cb).length))
                 mid = (pa + pb) / 2
                 pts = [pa + (pb - pa) * t for t in (0, 0.25, 0.5, 0.75, 1)]
                 self.piece(struts, path_tube(pts, [r * 1.3, r, r * 0.85, r, r * 1.3], 6), True)
                 self.piece(struts, lump(mid, (r * 1.8, r * 1.6, r * 1.6), seed=int(a * 10)), True)
             self.emit(oa, struts, 'bonefr')
+
+    def fit_chorus(self, objects):
+        """The room fitter measures the last ray hit on a solidified hull.
+        At a deep fold that can be a turned-back inner wall. Check against
+        the actual outer triangles before growing veins on those organs."""
+        from kit import sec_at
+        self.body = next(o for o in self.K.coll.objects if o.name in (self.K.code + '_hull', self.K.code + '_body'))
+        skin = BVHTree.FromPolygons([self.body.matrix_world @ v.co for v in self.body.data.vertices],
+                                    [p.vertices[:] for p in self.body.data.polygons])
+        for ob in objects:
+            # The carrier's launch bores cut the brood sacs open. Give the
+            # surviving membrane an inner wall and a rim, preserving the bore.
+            if ob.get('open_cut') and ob.data.materials[0].name in CHORUS_ORGANS:
+                bm = bmesh.new()
+                bm.from_mesh(ob.data)
+                bmesh.ops.solidify(bm, geom=list(bm.faces), thickness=-0.001 * self.L)
+                bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+                bm.to_mesh(ob.data)
+                bm.free()
+            if not skin.overlap(obj_tree(ob)):
+                continue
+            # Keep each station and the full seam path. Pull the whole part
+            # toward the local spine so a straddling face cannot invert.
+            centers = []
+            for v in ob.data.vertices:
+                s = sec_at(self.K.hull_sections, v.co.x)
+                centers.append(Vector((v.co.x, 0, (s[3] + s[4]) * 0.5)))
+            for _ in range(20):
+                for v, center in zip(ob.data.vertices, centers):
+                    v.co = v.co.lerp(center, 0.04)
+                ob.data.update()
+                if not skin.overlap(obj_tree(ob)):
+                    break
+            else:
+                raise ValueError(f'{self.K.code}: {ob.name} crosses the outer skin')
+
+    def vent_ribs(self, bone, muscle, seam, side, bank, span, radius):
+        """The short carrier stern is pierced by the vent roots. Grow
+        scalloped riblets around each root in the free space between them."""
+        from kit import sec_at
+        for row, u in enumerate((0.50, 0.62)):
+            x = seam['x'] + bank * u * span
+            sec = sec_at(self.K.hull_sections, x)
+            z = (sec[3] + sec[4]) * 0.5 - 0.06 * radius
+            for reach in (0.22, 0.30, 0.37):
+                points = []
+                for j in range(33):
+                    angle = math.tau * j / 32
+                    points.append(Vector((x + bank * 0.045 * span * math.sin(angle * 3),
+                                          side * radius * (0.34 + reach * math.cos(angle)),
+                                          z + radius * reach * math.sin(angle))))
+                # Clip at the vent roots, never bridge an occupied interval.
+                for j in range(0, 32, 2):
+                    arc = points[j:j + 3]
+                    r = span * (0.083 if row else 0.11)
+                    if self.piece(bone, path_tube(arc, [r, r * 1.13, r], 8, (1, 0, 0)), True):
+                        self.piece(muscle, lump(arc[1], (r * 1.4, r * 1.3, r * 1.3), seed=j), True)
+
+    def thorax(self, seam):
+        """Two nested, swept pairs of ribs on each bank. Their tendon fans
+        cross the tear at the flanks, leaving an open central passage."""
+        from kit import sec_at
+        x = seam['x']
+        sec = sec_at(self.K.hull_sections, x)
+        radius = min(sec[1], sec[2], (sec[4] - sec[3]) * 0.5)
+        src = self.body
+        # The carrier tears very close to both ends. Size the fore and
+        # aft banks independently by the space left behind the end wall.
+        wall = src.modifiers['shell'].thickness
+        limits = {-1: self.K.hull_sections[-1][0], 1: self.K.hull_sections[0][0]}
+        spans = {sign: min(radius, abs(end - x) - wall) for sign, end in limits.items()}
+        bone, cords, muscle, marrow, septum = Mesh(), Mesh(), Mesh(), Mesh(), Mesh()
+
+        def station(u, angle, side, scale):
+            xx = x + u * spans[1 if u > 0 else -1]
+            s = sec_at(self.K.hull_sections, xx)
+            z = (s[3] + s[4]) * 0.5
+            return Vector((xx, side * scale * s[1] * math.cos(angle),
+                           z + scale * (s[4] - z) * math.sin(angle)))
+
+        # A folded annular muscle between the two rib courses. Fit the
+        # whole aperture as one part so a tight taper cannot leave loose teeth.
+        for bank, span in spans.items():
+            if span < radius*.3:
+                continue
+            for fit in (1., .79, .59, .42):
+                loops = []
+                for u, r in ((.38, .57), (.48, .64), (.53, .32), (.43, .26)):
+                    loops.append([station(bank*(u+.025*math.sin(3*a)), a, 1,
+                                          r*fit*(1+.085*math.cos(5*a)))
+                                  for a in (math.tau*j/20 for j in range(20))])
+                faces = [(k*20+j, k*20+(j+1)%20, (k+1)%4*20+(j+1)%20, (k+1)%4*20+j)
+                         for k in range(4) for j in range(20)]
+                if self.piece(septum, (sum(loops, []), faces), True):
+                    break
+            else:
+                continue
+            for j in range(0, 20, 2):
+                arc = [loops[-1][k%20] for k in (j, j+1, j+2)]
+                self.piece(bone, path_tube(arc, [.022*radius, .036*radius, .022*radius], 6, (1, 0, 0)), True)
+                # Fluted tissue lips shelter a luminous vessel. Short branches
+                # fork into the membrane and seat the gland clusters.
+                a, b = loops[2][j+1], loops[1][j+1]
+                sweep = (loops[1][j] - b) * (.22 * math.sin(j+bank))
+                mid = a.lerp(b, .58) + Vector((bank*.06*span, 0, 0)) + sweep
+                self.piece(muscle, path_tube([a, mid, b], [.026*radius, .052*radius, .034*radius]), True)
+                offset = Vector((bank*.044*span, 0, 0))
+                channel = [a+offset*.53, mid+offset, b+offset*.7]
+                self.piece(cords, path_tube(channel, [.006*radius, .016*radius, .009*radius], 5), True)
+                for k in (j, (j+2)%20):
+                    end = loops[1][k]
+                    fork = mid.lerp(end, .46) + sweep*.32
+                    self.piece(muscle, path_tube([mid, fork, end], [.026*radius, .02*radius, .011*radius], 5), True)
+                    self.piece(cords, path_tube([channel[1], fork+offset*.44, end+offset*.24],
+                                                [.009*radius, .006*radius, .003*radius], 4), True)
+                if j % 4 == 0:
+                    for k in (-1, 0, 1):
+                        bud = mid.lerp(loops[1][(j+1+k)%20], .55) + offset
+                        self.piece(marrow, lump(bud, (span*.05, radius*.045, radius*.064),
+                                                seed=j+k, nu=6, nv=4), True)
+
+        for side in (-1, 1):
+            roots = []
+            for bank in (-1, 1):
+                arches = []
+                gauge = math.sqrt(radius * spans[bank])
+                for row, reach in enumerate((0.24, 0.56)):
+                    arc, widths = [], []
+                    for j in range(21):
+                        t = j / 20
+                        a = -1.20 + 2.70 * t
+                        sweep = reach + 0.15 * math.cos(a + 0.4) + 0.025 * side * math.sin(4 * a)
+                        scale = 0.67 - 0.08 * row + 0.055 * math.sin(3 * a + bank)
+                        arc.append(station(bank * sweep, a, side, scale))
+                        widths.append(gauge * (0.016 + 0.029 * t + 0.014 * math.sin(math.pi * t)))
+                    # A thick wall in a taper (especially B16's aft cut)
+                    # can reject an entire arch. Retract it toward the local
+                    # spine, keeping the same clearance test at every size.
+                    centers = [station((p.x - x) / spans[bank], 0, side, 0) for p in arc]
+                    for fit in (1.0, 0.87, 0.74, 0.61, 0.48, 0.36):
+                        rib = [c.lerp(p, fit) for c, p in zip(centers, arc)]
+                        if self.piece(bone, path_tube(rib, widths, 10, (1, 0, 0)), True):
+                            break
+                    else:
+                        # A gland can divide the space under the shoulder.
+                        # Grow a shorter lateral spur in the free band there.
+                        for fit in (1.0, 0.82, 0.64, 0.46):
+                            rib = [station(bank * (reach + 0.045 * math.sin(j * 0.3)),
+                                           -0.53 + 0.054 * j, side, fit * 0.62) for j in range(21)]
+                            if self.piece(bone, path_tube(rib, widths, 10, (1, 0, 0)), True):
+                                break
+                        else:
+                            continue
+                    arches.append(rib)
+                    # A tapered cartilage spur grows back from the shoulder.
+                    joint = rib[12]
+                    bud = station(bank * (reach + 0.07), 0.34, side, 0.49 * fit)
+                    self.piece(bone, path_tube([joint, joint.lerp(bud, 0.48) + Vector((0, 0, radius * 0.04)), bud],
+                                               [radius * f for f in (0.045, 0.021, 0.028)], 8), True)
+                    if not self.piece(muscle, lump(bud, (gauge * 0.108, gauge * 0.082, gauge * 0.136),
+                                                   seed=7 + bank + side * 2 + row), True):
+                        continue
+                    for k in (-1, 0, 1):
+                        p = bud + Vector((-bank * 0.086, -side * 0.038, k * 0.055)) * gauge
+                        self.piece(marrow, lump(p, (gauge * 0.033,) * 3, seed=k, nu=8, nv=4), True)
+                if spans[bank] < radius * 0.3:
+                    # Keep a tenth of the available axial depth clear of
+                    # fittings on this short end, including its vent roots.
+                    margin = self.margin
+                    self.margin = min(margin, spans[bank] * 0.10)
+                    self.vent_ribs(bone, muscle, seam, side, bank, spans[bank], radius)
+                    self.margin = margin
+                if arches:
+                    roots.append(arches[0])
+                if len(arches) == 2:
+                    for j in (3, 13, 16):
+                        a, b = arches[0][j], arches[1][j + 2]
+                        mid = a.lerp(b, 0.52) + Vector((0, -side * radius * 0.052, 0))
+                        self.piece(bone, path_tube([a, mid, b], [radius * f for f in (0.024, 0.013, 0.022)], 7), True)
+            if len(roots) == 2:
+                for j in (4, 10, 15):
+                    fan = []
+                    for k in range(4):
+                        a = roots[0][j].lerp(roots[0][j + 1], k / 4)
+                        b = roots[1][j - 1].lerp(roots[1][j + 2], k / 4)
+                        mid = a.lerp(b, 0.5) + Vector((0, -side, 0.3)) * (radius * 0.031)
+                        fan.append((a, mid, b))
+                        self.piece(cords, path_tube([a, mid, b], [radius * f for f in (0.016, 0.008, 0.014)]), True)
+                    # A thin, pleated skin stretched between the outer tendons.
+                    web = [p + Vector((0, side * dz * radius, 0)) for dz in (-0.003, 0.003)
+                           for strand in fan for p in strand]
+                    faces = []
+                    for base in (0, 12):
+                        for i in (0, 1, 3, 4, 6, 7):
+                            v = base + i
+                            faces.append((v, v + 1, v + 4, v + 3))
+                    rim = (0, 1, 2, 5, 8, 11, 10, 9, 6, 3)
+                    faces.extend((a, b, b + 12, a + 12) for a, b in zip(rim, rim[1:] + rim[:1]))
+                    self.piece(muscle, (web, faces), True)
+        for mesh, zone in ((bone, 'bonefr'), (muscle, 'organ'), (cords, 'vein'), (marrow, 'gland'), (septum, 'septum')):
+            ob = self.emit(src, mesh, zone)
+            if ob:
+                ob.name = 'in_thorax_%s_%s' % (seam['name'], zone)
+                ob['dress_of'] = seam['name']
 
     def septum(self, ob):
         """fibrous ridges along the membrane shelf's top and bottom"""
@@ -1141,19 +1402,22 @@ def bay_finish(K, fac, profile):
     for ob in K.cin.objects:
         if ob.type != 'MESH':
             continue
-        # A zero-chamfer loft has two coincident corners at each turn.
-        # Collapse only zero-length edges, without welding adjoining parts.
-        if any(tri.area == 0 for tri in ob.data.loop_triangles):
+        # Orient Sunward lofts that run stern to bow and collapse only
+        # zero-length edges, without welding adjoining parts.
+        orient = fac == 'voidsworn' and ob.name.startswith(('in_deck_', 'in_bh_'))
+        if orient or any(tri.area == 0 for tri in ob.data.loop_triangles):
             bm = bmesh.new()
             bm.from_mesh(ob.data)
             bmesh.ops.dissolve_degenerate(bm, dist=K.length*1e-8, edges=list(bm.edges))
+            if orient and bm.calc_volume(signed=True) < 0:
+                bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
             bm.to_mesh(ob.data)
             bm.free()
         for mat in ob.data.materials:
             if mat in done or mat in outside:
                 continue
             done.add(mat)
-            role = trim.role_of(mat.name)
+            role = trim.role_of(mat.name, trim.FACTION_ZONES.get(fac))
             rgb = look['roles'][role]
             tint = look.get('zone_tint', {}).get(mat.name, (1, 1, 1))
             colour = tuple(a*b for a, b in zip(rgb, tint)) + (1,)
@@ -1161,14 +1425,22 @@ def bay_finish(K, fac, profile):
             mat.use_nodes = True
             bs = mat.node_tree.nodes['Principled BSDF'].inputs
             bs['Base Color'].default_value = colour
-            bs['Metallic'].default_value = 0.0 if fac == 'ithar' else 0.52
+            bs['Metallic'].default_value = 0.0 if fac in ('ithar', 'chorus') else 0.52
             bs['Roughness'].default_value = look['skin']['roughness']
             mat['interior_role'] = role
+            mat['interior_zone'] = mat.name
             crystals = look.get('crystal_glow', {})
-            if mat.name in (profile['lamp'], profile['core_lens']) or mat.name in crystals:
+            if fac == 'chorus':
+                bs['Emission Strength'].default_value = 0.0
+                if mat.name in ('gland', 'vein'):
+                    bs['Emission Color'].default_value = (*look['glow']['rgb'], 1)
+                    bs['Emission Strength'].default_value = look['glow']['strength']
+            elif mat.name in (profile['lamp'], profile['core_lens']) or mat.name in crystals:
                 light = crystals.get(mat.name, look['cut']['light'])
                 bs['Emission Color'].default_value = (*light, 1)
-                bs['Emission Strength'].default_value = look['glow']['strength'] if fac == 'ithar' else look['strip']
+                bs['Emission Strength'].default_value = (
+                    look['glow']['strength'] if fac == 'ithar' else
+                    look['core_strength'] if role == 'core' else trim.SERVICE_STRENGTH)
 
 
 def wall_thickness(K):
@@ -1185,24 +1457,31 @@ def wall_thickness(K):
 def dress(K, kit_name):
     """the pass: add the modeled interior, then UVs and the V2 mark on every inside. Returns a summary for the sheet's INSIDE."""
     fac = faction_of(K, kit_name)
-    src = [ob for ob in list(K.cin.objects) if ob.type == 'MESH']
     profile = BAY_PROFILES.get(fac)
     layout = OPEN_BAYS.get((fac, K.code))
     if layout:
-        K.open_room_boxes = []
         import importlib.util
         path = os.path.join(os.path.dirname(__file__), '..', 'kits', fac, 'rooms.py')
         spec = importlib.util.spec_from_file_location('faction_rooms', path)
         rooms = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(rooms)
         profile = getattr(rooms, layout)
+        if 'prepare' in profile:
+            profile['prepare'](K)
+    if profile:
+        import kit
+        for lens in (profile['lamp'], profile['core_lens']):
+            kit.MATS.setdefault(lens, ((0.05, 0.044, 0.035), 0))
+    src = [ob for ob in K.cin.objects if ob.type == 'MESH']
     D = Dresser(K, fac, profile)
     skins = getattr(K, 'gw_skins', ())
     fleet = fac in BAY_PROFILES
-    if fleet:
+    if profile:
         K.open_room_boxes = []
     rooms_by_name = {'in_' + row['name'] for row in K.inside if row.get('kind') == 'space'}
     hoops = []
+    if fac == 'chorus':
+        D.fit_chorus(src)
     for ob in src:
         m = ob.data.materials[0].name if ob.data.materials else ''
         if m.startswith(('gw_', 'cd5_')):
@@ -1216,6 +1495,8 @@ def dress(K, kit_name):
                 D.septum(ob)
             else:
                 D.deck(ob)
+        elif ob.name.startswith('in_bh_portal_'):
+            continue
         elif ob.name.startswith('in_bh_'):
             if m == 'bonefr':
                 hoops.append(ob)
@@ -1230,7 +1511,7 @@ def dress(K, kit_name):
                 D.bulkhead(ob)
                 if fleet and D.kept > before:
                     bpy.data.objects.remove(ob, do_unlink=True)
-        elif m in CHORUS_ORGANS:
+        elif m in CHORUS_ORGANS or (fac == 'chorus' and m == 'engroom'):
             D.organ(ob, m)
         elif fleet:
             if ob.name not in rooms_by_name:
@@ -1240,12 +1521,23 @@ def dress(K, kit_name):
             lo, hi = bounds(ob)
             K.open_room_boxes.append(dict(name=ob.name[3:], kind=m, lo=list(lo), hi=list(hi)))
             if m in THIN_KINDS:
-                # The room marker's chamfer collapses on thin emergency strips.
-                strip = Mesh()
-                strip.add(*box((hi + lo)/2, (hi - lo)/2, D.seg))
-                D.emit(ob, strip, m)
+                # Keep the authored strip volume, with a diffuser on each face.
+                frame, lamp = Mesh(), Mesh()
+                size = hi - lo
+                u, v, n = sorted(range(3), key=lambda j: -size[j])
+                axes = [Vector(axis) for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
+                count = max(1, math.ceil(size[u] / D.seg))
+                for i in range(count):
+                    centre = (hi+lo)/2 + axes[u]*size[u]*((i+.5)/count-.5)
+                    for side in (-1, 1):
+                        D.fixture(frame, lamp, centre, axes[u], axes[n]*side,
+                                  .48*size[u]/count, .48*size[v], .44*size[n])
+                D.emit(ob, frame, profile['frame'])
+                D.emit(ob, lamp, profile['lamp'])
                 bpy.data.objects.remove(ob, do_unlink=True)
                 continue
+            if fac == 'eclipse' and m in ('core', 'ecore'):
+                D.room(ob, m)
             if fac in ('hegemony', 'hullbreakers'):
                 if m != 'hcorr':
                     D.room(ob, m)
@@ -1253,6 +1545,8 @@ def dress(K, kit_name):
             D.gallery(ob)
             bpy.data.objects.remove(ob, do_unlink=True)
         elif m:
+            if profile and ob.name not in rooms_by_name:
+                continue
             if not profile or ob.name not in profile['clear_passages']:
                 D.room(ob, m)
             if profile and m not in THIN_KINDS:
@@ -1267,6 +1561,11 @@ def dress(K, kit_name):
         D.hoops(hoops)
     if fleet:
         D.seam_frames(skins)
+    if fac == 'chorus':
+        for seam in K.inside:
+            if seam['kind'] == 'break':
+                D.thorax(seam)
+    if profile or fac == 'chorus':
         bay_finish(K, fac, profile)
     if skins:
         from room_skin_check import check
@@ -1275,16 +1574,11 @@ def dress(K, kit_name):
         if bad or not count:
             raise ValueError(f'{K.code} rooms: {bad} of {count} inside parts past the inner skin')
     tile = TILE * K.length
-    version = VERSION + int(profile is not None)
-    skin_ratio = 0.0
-    if fleet:
-        skin_ratio = wall_thickness(K) / K.length
-    elif profile:
-        skin_ratio = next(m.thickness / K.length for o in K.coll.all_objects
-                          for m in o.modifiers if m.name == 'shell' and m.type == 'SOLIDIFY')
+    version = VERSION + int(profile is not None or fac == 'chorus')
+    skin_ratio = wall_thickness(K) / K.length if version == 3 else 0.0
     for ob in K.cin.objects:
         if ob.type == 'MESH':
-            if layout and ob.data.materials and ob.data.materials[0].name in (profile['lamp'], profile['core_lens']):
+            if profile and not D.glass and ob.data.materials[0].name in (profile['lamp'], profile['core_lens']):
                 uv = ob.data.uv_layers.new(name='UVMap').data
                 for face in ob.data.polygons:
                     for i, j in enumerate(face.loop_indices):
@@ -1292,6 +1586,9 @@ def dress(K, kit_name):
             else:
                 box_uv(ob, tile)
             ob['interior_kit'] = version
+            if fac == 'chorus':
+                for mat in ob.data.materials:
+                    mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.0
             if skin_ratio:
                 ob['wreck_skin_ratio'] = skin_ratio
     summary = dict(version=version, faction=fac, pieces=D.kept, dropped_outside=D.dropped, dropped_points=D.why, faces_by_material=D.added,
