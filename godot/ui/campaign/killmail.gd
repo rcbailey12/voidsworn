@@ -43,7 +43,7 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	var heading := HBoxContainer.new()
 	heading.add_theme_constant_override("separation", UiScale.px(8, k))
 	column.add_child(heading)
-	var title := Kit.label("KILLMAIL", 28, k, GS.TEXT, GS.sheet_name(), false)
+	var title := Kit.label("LOSS RECORD", 28, k, GS.TEXT, GS.sheet_name(), false)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(title)
 	var close := Kit.button("Close  Esc", k, "quiet", _close, 17)
@@ -84,7 +84,7 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	else:
 		_field(body, "Killer", "Killer not recorded", k, GS.TEXT2)
 	_field(body, "When", "Round %d  |  Battle %d" % [int(record["round"]), int(record["battle"])], k)
-	_field(body, "FinalBlow", "Final blow: %s damage" % Report.figure(record["final_damage"]), k)
+	_field(body, "FinalBlow", "Killing hit: %s damage" % Report.figure(record["final_damage"]), k)
 	for assist in record["assists"].slice(0, 2):
 		var ship := _ship(str(assist["ship_name"]), str(assist["ship_class"]), class_label)
 		_field(body, "Assist", "Assist: %s  %s%%" % [ship, Report.figure(100.0 * float(assist["damage_share"]))], k, GS.TEXT2)

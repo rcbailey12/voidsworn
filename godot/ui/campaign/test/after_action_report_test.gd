@@ -145,7 +145,7 @@ func _verify_killmail(card: Node, record: Dictionary) -> void:
 	check(_label(card, "Callsign") == cap["callsign"], "callsign comes from record")
 	check(_label(card, "VictimShip") == "%s  /  %s" % [record["ship_name"], c.clsName(record["ship_class"])], "victim ship and class come from record")
 	check(_label(card, "When") == "Round %d  |  Battle %d" % [record["round"], record["battle"]], "round and battle come from record")
-	check(_label(card, "FinalBlow") == "Final blow: %s damage" % Report.figure(record["final_damage"]), "final blow comes from record")
+	check(_label(card, "FinalBlow") == "Killing hit: %s damage" % Report.figure(record["final_damage"]), "final blow comes from record")
 	if record["hazard_name"] != "":
 		check(_label(card, "Hazard") == "Hazard: " + record["hazard_name"] and _label(card, "Killer") == "" and _label(card, "Weapon") == "", "hazard replaces killer and weapon")
 	else:
@@ -215,6 +215,7 @@ func _victory() -> void:
 	check(ui.modal_box.find_children("*", "Label", true, false).any(func(l): return l.text.begins_with("Field repairs:")), "field repairs kept")
 	check(c.screen_acts().any(func(a): return a[0] == "takeSalvage"), "salvage still reachable")
 	var loss_link := table.find_child("ViewKillmail", true, false) as Button
+	check(loss_link != null and loss_link.text == "View loss record", "the report names the loss record")
 	check(loss_link != null and loss_link.get_parent().get_parent().get_meta("lost", false), "permanent loss has a row and killmail link")
 	if loss_link == null: return
 	await _capture("AR-A_victory")
@@ -271,6 +272,7 @@ func _victory() -> void:
 	var cross := ui.debrief.find_child("LossCross", true, false) as Button
 	check(cross != null, "the recorded loss has a direct timeline cross")
 	if cross != null:
+		check(cross.tooltip_text == "View loss record: " + str(record.captain.full_name), "the single-loss tooltip identifies the captain")
 		cross.grab_focus()
 		await _frames()
 		check(cross.has_focus(), "cross takes keyboard focus")

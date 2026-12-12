@@ -508,7 +508,7 @@ func run() -> void:
 		check(is_instance_valid(ui.debrief.overlay), "key opens detail " + str(code))
 		check(C.save_text() == before_open, "detail is read only " + str(code))
 		var text = all_text(ui.debrief.overlay)
-		var expected = {KEY_S: "crossed into", KEY_L: "Nemesis", KEY_R: "sector", KEY_B: "from battles", KEY_A: "XP", KEY_F: "No ships"}
+		var expected = {KEY_S: "crossed into", KEY_L: "Hunter", KEY_R: "sector", KEY_B: "from battles", KEY_A: "XP", KEY_F: "No ships"}
 		check(text.contains(expected[code]), "moved receipt reachable " + str(code))
 		var run_data = C.page["data"]["run"]; var paid = run_data["carry"]["inheritance"]
 		if code == KEY_B:

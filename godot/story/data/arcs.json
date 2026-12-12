@@ -33,11 +33,11 @@
     "title": "Registrar of the Rim",
     "paint": {
       "id": "anchorage_black",
-      "n": "Anchorage Black",
+      "n": "Orbital Black",
       "hull": "#1c2433",
       "trim": "#c4ccd5",
       "glow": "#9fc4ff",
-      "pattern": "Charcoal stealth hull with silver wedge trim and a single white stripe commemorating the column that survived."
+      "pattern": "Charcoal stealth hull with silver twin-hull trim and a single white stripe commemorating the column that survived."
     },
     "unlock_variant": "h_interdictor_e",
     "unlock_name": "Cordon escort column"

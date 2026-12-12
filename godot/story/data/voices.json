@@ -166,7 +166,7 @@
       ],
       "start": [
         "Bring screens to full and let them waste their first salvo on our front plate.",
-        "Easy now, helm. Soak the opening punch and answer once they're inside optimal range.",
+        "Easy now, pilot. Soak the opening punch and answer once they're inside optimal range.",
         "No rushing. Lock the bulkheads, hold steady, and let them burn their ammo first.",
         "Steady advance, everyone. Heavy iron beats fancy flying when the guns stay hot."
       ],
@@ -185,7 +185,7 @@
       ],
       "lost": [
         "Lost a good captain there. Close the formation so the rest of us get through.",
-        "One hull down. Steady on the helm. Panicking only loses a second.",
+        "One hull down. Keep the flight controls steady. Panicking only loses a second.",
         "Tough hit on the flank. Pull the survivors tighter behind our screens."
       ],
       "flag_hurt": [
@@ -223,7 +223,7 @@
         "Advance at regulated burn. Let the synchronized volley resolve the opening exchange."
       ],
       "boss": [
-        "The opposing flagship anchors their command net. Concentrate synchronized fire on its emitters immediately.",
+        "The opposing flagship holds their command net. Concentrate synchronized fire on its emitters immediately.",
         "High-tonnage command vessel identified. Collapse its shields in a single coordinated salvo."
       ],
       "nemesis": [
@@ -242,7 +242,7 @@
       ],
       "flag_hurt": [
         "{flagship} has sustained structural breaches. Disregard alarms and preserve formation geometry.",
-        "Damage confirmed on {flagship}. Keep the sync anchor active and hold position.",
+        "Damage confirmed on {flagship}. Keep the sync hub active and hold position.",
         "{flagship}'s plating is compromised. Escorts, maintain two-hex spacing and suppress enemy batteries."
       ],
       "command": [
@@ -425,7 +425,7 @@
         "Hollow Sun's glowing ahead! Biggest scrap-pile in known space, and we're taking first cut!"
       ],
       "start": [
-        "Full burn, all hulls! First captain to clamp a cruiser keeps its bow plate!",
+        "Stake the claim, all hulls! First captain to clamp a cruiser keeps its bow plate!",
         "Claws armed, rockets hot! Go hard for the biggest heat spike on the plot!",
         "Quit poking from long range! Push the thrusters red and smash into their flank!",
         "Run straight into their firing arc and tear their screens apart up close!"
@@ -439,7 +439,7 @@
         "So you're the famous {rival}? Good, I needed fresh alloy for my bow!"
       ],
       "kill_flag": [
-        "Cracked their big one wide open! Get cutters out there before the good alloys slag!",
+        "Cracked their big one wide open! Get corvettes out there before the good alloys slag!",
         "Flagship's dead! Hands off its main turrets till I claim my cut!",
         "Ha! Folded like cheap tin! Run down the little ones before they jump!"
       ],
@@ -472,7 +472,7 @@
     "sable": {
       "pick": "Run the drives cold, slip behind their thruster plumes, and cut their radiators quiet.",
       "sector": [
-        "Busy sector full of fat cruisers leaving bright ion trails. Tell helms to baffle our drives.",
+        "Busy sector full of fat cruisers leaving bright ion trails. Tell pilots to baffle our drives.",
         "Good debris cover along these lanes. Perfect spots to wait dark and bite their flanks.",
         "Everyone's rushing the Hollow Sun with hot engines and blind sterns. Easy pickings."
       ],
@@ -525,7 +525,7 @@
       "pick": "Forty loudmouths tried taking this hulk off me, and I'm still in the command harness.",
       "sector": [
         "Same old junk floating in these lanes from last year's fights. Wake the hangar gangs.",
-        "Sector two's full of twitchy navies and half-wrecked depots. Keep the listening dishes swept.",
+        "Sector two's full of twitchy fleets and half-wrecked depots. Keep the listening dishes swept.",
         "Hollow Sun's right there, ticking like a cracked boiler. Let's grab our cut before it blows."
       ],
       "start": [
@@ -626,7 +626,7 @@
       ]
     },
     "matriarch": {
-      "pick": "Nine nursery sacs swell. Fresh spore-craft stir when a warm reactor jumps near.",
+      "pick": "Nine nursery sacs stir. Fresh spore-craft stir when a warm reactor jumps near.",
       "sector": [
         "Fresh heat on the dark. Open the nursery valves. Let the young stir.",
         "Thicker hulls cross here. Hotter cores. Bigger clutches.",
@@ -640,7 +640,7 @@
       ],
       "boss": [
         "That huge shell hums with heat. Our young will peel it layer by layer.",
-        "Deep heat behind thick bulkheads. Rush the seams. Split the armor."
+        "Heat behind thick bulkheads. Rush the seams. Split the armor."
       ],
       "nemesis": [
         "We taste your drive-burn, {rival}. You scorched our growth cradles. Feed the next clutch.",
@@ -662,7 +662,7 @@
         "{flagship} spills warm ichor. Rush their flagship before they fire again!"
       ],
       "command": [
-        "Open all chambers at once. Flood the cold with young!",
+        "Open all chambers at once. Fill the void with young!",
         "Every carrier launches now. Let the spore-craft eat through their defenses together!",
         "Empty the warm nursery sacs. Rush every warm hull!"
       ],
@@ -682,7 +682,7 @@
       "sector": [
         "Hot drive trails ahead. Close before they form up.",
         "Prey moves faster here. Good. Slow meat has thin shells.",
-        "Dead-star heat swells our thruster sacs. Tear through anything ahead."
+        "Dead-star heat fills our thruster sacs. Tear through anything ahead."
       ],
       "start": [
         "Burn for the slowest hull. Strip its armor to bare ribs.",
@@ -711,7 +711,7 @@
       "flag_hurt": [
         "{flagship} bleeds into the cold. The burn quickens our pulse!",
         "{flagship}'s spine is gashed. Burn straight into their guns!",
-        "{flagship}'s chitin cracks. Close on the heat. Seal the gap with acid thorns!"
+        "{flagship}'s chitin cracks. Close on the heat. Seal the gap with caustic filaments!"
       ],
       "command": [
         "Every thruster sac at full burn. Close and tear!",
@@ -720,8 +720,8 @@
       ],
       "win": [
         "Nothing moves. Swallow the hot slag. Move on.",
-        "Fast hunt. Deep cuts. Hot metal. Ready to jump.",
-        "We caught every runner. Drain the hot cores. Drift dark.",
+        "Fast hunt. Clean cuts. Hot metal. Ready to jump.",
+        "We caught every runner. Consume the hot cores. Drift dark.",
         "They broke before round four. Rich fuel for the next chase."
       ],
       "loss": [
@@ -751,24 +751,24 @@
         "The same sharp metal, {rival}? Our scars know its heat. They'll seal."
       ],
       "kill_flag": [
-        "Their flagship splits at the seams. Send in acid thorns. Graft the warm pieces that hold.",
+        "Their flagship splits at the seams. Send in caustic filaments. Graft the warm pieces that hold.",
         "Their command shell can't heal. Feed its alloy to our ribs.",
         "Their big hull broke for good. Now strip the wounded escorts while they're warm."
       ],
       "lost": [
         "One hull tore too fast to knit. Draw its warm cells back.",
         "Their fire burned through one cluster. Thicken the hide on the rest.",
-        "That cut ran too deep. Swallow its minerals. Keep closing."
+        "That cut reached the core. Swallow its minerals. Keep closing."
       ],
       "flag_hurt": [
-        "{flagship} splits down the spine. Flood the gaps with warm cells!",
+        "{flagship} splits down the spine. Pack the gaps with warm cells!",
         "{flagship}'s hide burns. Keep the mending sacs pumping!",
         "{flagship} tears under fire. Pull fresh warm tissue over the breach!"
       ],
       "command": [
         "Open every mending gland. Seal every warm wound at once!",
-        "Regrowth floods the bio-fleet. Seal the carapace. Rebuild each torn sac!",
-        "Flood the bio-fleet with warm tissue. Nothing stays broken this round!"
+        "Regrowth spreads through the bio-fleet. Seal the carapace. Rebuild each torn sac!",
+        "Seed the bio-fleet with warm tissue. Nothing stays broken this round!"
       ],
       "win": [
         "Our hulls knit whole on hot alloy. Move on.",
@@ -777,7 +777,7 @@
         "The wreckage cools. Our membranes shine whole. Ready to jump."
       ],
       "loss": [
-        "Too much burned away at once. Even deep tissue can't knit this gap.",
+        "Too much burned away at once. Even fresh tissue can't knit this gap.",
         "Fire outran regrowth. Sleep in the cold dust. Wait."
       ]
     },
@@ -788,8 +788,8 @@
           "Hunger follows the warm trail.",
           "Ardent is cold. Hunger opens every sac at once."
         ],
-        "start": ["Hunger tastes their firing arcs. Strip the hulls bare.", "Drown their bows in acid. Drink the heat."],
-        "boss": ["A bright core behind thick bulkheads. Soak the seams until it vents heat."],
+        "start": ["Hunger tastes their firing arcs. Strip the hulls bare.", "Coat their bows in acid. Drink the heat."],
+        "boss": ["A bright core behind thick bulkheads. Coat the seams until it vents heat."],
         "nemesis": ["Hunger tastes your heat, {rival}. You crossed our hunting ground."],
         "lost": ["A cluster went cold. Hunger surges harder."],
         "win": ["The hulls melted. We took the heat.", "A full melt. Gather the warm metals."],
@@ -798,17 +798,17 @@
       "pick": "Under our bile sacs, we still hear old star coordinates. They come from the vats that grew us.",
       "sector": [
         "Memory knows these dead Fleshwright beacons. Hunger tastes only passing warmth.",
-        "Old Starwright relays tick beneath the dust. Memory listens. Our bile sacs swell.",
+        "Old Starwright relays tick beneath the dust. Memory listens. Our bile sacs fill.",
         "Ardent's cold halo fills Memory with old names. Hunger opens every sac at once."
       ],
       "start": [
         "Open the bile sacs. Wash their shields off the plating.",
         "Our makers taught us what alloy can take. Our acid eats it all.",
-        "Soak the bow plates in acid. When the seams blister, drive spines inside.",
+        "Coat the bow plates in acid. When the seams blister, drive spines inside.",
         "Memory maps their firing arcs. Our acid strips the hulls bare."
       ],
       "boss": [
-        "A bright core behind thick bulkheads. Soak the seams until it vents heat.",
+        "A bright core behind thick bulkheads. Coat the seams until it vents heat.",
         "Memory knows that flagship's shape. Hunger wants to melt its bridge."
       ],
       "nemesis": [
@@ -823,15 +823,15 @@
       "lost": [
         "An acid hull burst silent. Open the rest wider.",
         "A cluster went cold. Memory marks the loss. Hunger surges harder.",
-        "Heavy fire took a hull. Drown whoever fired in bile."
+        "Heavy fire took a hull. Swallow whoever fired."
       ],
       "flag_hurt": [
-        "{flagship} splits and vents bile. Turn the breach on them. Spray!",
+        "{flagship} splits and vents bile. Turn the breach on them. Fire!",
         "Heavy hits tear {flagship}'s sacs. Answer with twice the bile!",
-        "{flagship}'s skin blisters. Flood their bows before they fire again!"
+        "{flagship}'s skin blisters. Coat their bows before they fire again!"
       ],
       "command": [
-        "Open every acid sac. Drown their line.",
+        "Open every acid sac. Coat their line.",
         "All clusters, spit together. Melt shields and plating in one wash!",
         "Every hull spits now. Let bile find every seam!"
       ],
@@ -842,7 +842,7 @@
         "A full melt. Gather the warm metals. Move toward Ardent."
       ],
       "loss": [
-        "The sacs shut. Voices sink into the cold. We surface elsewhere.",
+        "The sacs shut. Voices go dark in the cold. We bloom elsewhere.",
         "Too much burned away. Drift quiet until Memory wakes a new cluster."
       ]
     },
@@ -864,7 +864,7 @@
         "Heavy command hull, sluggish turrets. Swarm its flanks before it settles its arc."
       ],
       "nemesis": [
-        "Outer mirror-buoys flashed your jump signature an hour ago, {rival}. My wings are ready for you.",
+        "Outer mirror-beacons flashed your jump signature an hour ago, {rival}. My wings are ready for you.",
         "{rival} at last. Keep our flight lanes high and deny them a clean flak lock."
       ],
       "kill_flag": [
@@ -1064,7 +1064,7 @@
       "start": [
         "Advance in order. Any mind lost today returns from the Archive once rebuilt.",
         "Open fire along primary vectors. We have outlasted longer wars than this.",
-        "Let their fire strike our sunshade bows while repair swarms stand ready.",
+        "Let their fire strike our sunshade bows while spare frames stand ready.",
         "Steady advance. Every hull here carries centuries of combat memory."
       ],
       "boss": [
@@ -1082,7 +1082,7 @@
       ],
       "lost": [
         "One chassis broken. Confirm the mind's last backup stamp and mark the wreck.",
-        "Frame lost. Ensure repair swarms stand clear to recover its mind-stamp after.",
+        "Frame lost. Ensure spare frames stand clear to recover its mind-stamp after.",
         "A hull goes dark. Keep advancing. The Archive holds its crew."
       ],
       "flag_hurt": [
@@ -1091,7 +1091,7 @@
         "{flagship} sustains heavy structural wear. Maintain position while swarms mend."
       ],
       "command": [
-        "Release repair swarms across the entire formation! Restore every damaged hull!",
+        "Deploy spare frames across the entire formation! Restore every damaged hull!",
         "Emergency restoration pass across all frames! Rebuild every broken section now!",
         "Flood the line with repair drones! Keep every chassis fighting!"
       ],
@@ -1224,7 +1224,7 @@
         "No hasty pivots. Keep our thick armor pointed directly at their main guns."
       ],
       "boss": [
-        "Impressive fortress ship. Let's see whether its armor outlasts our repair swarms.",
+        "Impressive fortress ship. Let's see whether its armor outlasts our spare frames.",
         "Heavy command hull ahead. Trade blows calmly until their plates fail first."
       ],
       "nemesis": [
@@ -1243,7 +1243,7 @@
       ],
       "flag_hurt": [
         "{flagship}'s forward plates are cracking, same as four centuries ago. Hold steady.",
-        "Heavy wear across {flagship}'s sunshade. Repair swarms will handle it.",
+        "Heavy wear across {flagship}'s sunshade. Spare frames will handle it.",
         "{flagship} absorbs another hard volley and stays intact. Keep advancing."
       ],
       "command": [
@@ -1296,19 +1296,19 @@
       "boss_ship": "Iron Mandate"
     },
     "corsair": {
-      "boss_hail": "The Pyre-Barge tracked your hot drive wake across two systems! Thanks for hauling shiny hull plate straight to us!",
+      "boss_hail": "The First Claim tracked your hot drive wake across two systems! Thanks for hauling shiny hull plate straight to us!",
       "boss_down": "Damn it... reactor's blowing... alright, you earned the scrap...",
       "boss_hail_pool": [
-        "The Pyre-Barge tracked your hot drive wake across two systems! Thanks for hauling shiny hull plate straight to us!",
-        "Look at all that clean armor drifting into the Pyre-Barge's kill-box! Claws out, pack!",
-        "Every plate on the Pyre-Barge came off a captain like you. Plenty of room on the bow for one more!",
-        "Pyre-Barge to the whole belt: fresh hulls inbound! First claw to crack their flagship gets the best weld!"
+        "The First Claim tracked your hot drive wake across two systems! Thanks for hauling shiny hull plate straight to us!",
+        "Look at all that clean armor drifting into The First Claim's kill-box! Claws out, pack!",
+        "Every plate on The First Claim came off a captain like you. Plenty of room on the bow for one more!",
+        "The First Claim to the whole belt: fresh hulls inbound! First claw to crack their flagship gets the best weld!"
       ],
       "boss_down_pool": [
         "Damn it... reactor's blowing... alright, you earned the scrap...",
         "Bow's splitting wide open... bolt my good plate onto your hull..."
       ],
-      "boss_ship": "Pyre-Barge"
+      "boss_ship": "The First Claim"
     },
     "chorus": {
       "boss_hail": "The Ninefold Maw tastes your reactors in the cold. Memory knows your shapes. Hunger wants what's hot inside.",

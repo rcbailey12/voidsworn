@@ -29,11 +29,11 @@ func _init() -> void:
 			for ch in (str(boss.get("enc")) + "/" + str(boss.get("shape")) + ";").to_utf8_buffer(): h = (h * 31 + ch) % 2147483647
 			if not (C.jt(boss.get("enc")) and C.jt(boss.get("shape")) and C.TB.BOSS_ENC.has(boss["enc"])): boss_bad += 1
 			for n in cols[cols.size() - 3]:
-				if C.nemNodeIs(n, N) != (C.nemNodeTag(n, N) == "Nemesis meeting") or not C.nemNodeIs(n, N): tag_bad += 1
+				if C.nemNodeIs(n, N) != (C.nemNodeTag(n, N) == "Hunter meeting") or not C.nemNodeIs(n, N): tag_bad += 1
 	C.RUN = null
 	var play_bad := 0 if report else _play_rest_meetings() + _reload_meetings()
 	if not report: play_bad += _route_intel(C) + _raid_recovery(C)
-	print("nem_dodge: %d of %d sectors let an unmet Nemesis be dodged (%.1f%%)" % [dodge, total, 100.0 * dodge / total])
+	print("nem_dodge: %d of %d sectors let an unmet Hunter be dodged (%.1f%%)" % [dodge, total, 100.0 * dodge / total])
 	print("nem_dodge: %d boss stops without an objective and board shape on the map; %d column 4 stops not marked and tagged as the meeting" % [boss_bad, tag_bad])
 	print("nem_dodge: boss roll digest %d" % h)   # node/nem_dodge.js prints the same digest from the browser game
 	if report: quit(0); return
@@ -147,7 +147,7 @@ func _play_rest_meetings() -> int:
 			bad += 1; printerr("FAIL: the %s route does not say what follows the fight" % kind)
 		C.act("enterNode", n["id"])
 		var ok1: bool = C.page.get("kind") == "battle" and C.B != null and C.B.get("cfg") is Dictionary and C.jt(C.B["cfg"].get("nemesis"))
-		if not ok1: bad += 1; printerr("FAIL: a %s in column 4 did not open the Nemesis fight (page %s)" % [kind, C.page.get("kind")]); continue
+		if not ok1: bad += 1; printerr("FAIL: a %s in column 4 did not open the Hunter fight (page %s)" % [kind, C.page.get("kind")]); continue
 		C.act("battle", "win")
 		var stop_id: String = n["id"]
 		var D = _fresh()
@@ -240,6 +240,6 @@ func _reload_meetings() -> int:
 				if Bc.page.get("kind") == "map" and Bc.availableNodes().has(n["id"]): Bc.act("enterNode", n["id"])   # closed mid-fight: Continue, then the same stop
 				prints.append(_fight_print(Bc))
 		if prints[0] == "no battle" or prints.any(func(x): return x != prints[0]):
-			bad += 1; printerr("FAIL: %s: the Nemesis fight at a rest stop changed on reload: %s" % [tag, str(prints)])
+			bad += 1; printerr("FAIL: %s: the Hunter fight at a rest stop changed on reload: %s" % [tag, str(prints)])
 		else: print("nem_dodge: %s, rest-stop meeting replays the same fight on reopen and mid-fight reload (%s)" % [tag, prints[0]])
 	return bad

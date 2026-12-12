@@ -532,12 +532,12 @@ func _top_right(r: Rect2) -> void:
 		y += px(30)
 	if not nem.is_empty():
 		var dw := _right(xr, y, "Hover for details", f_body, 17, TEXT3, "join") + px(13)
-		var nw := _width("Nemesis", f_med, 19) + px(11)
+		var nw := _width("Hunter", f_med, 19) + px(11)
 		var nm := str(nem.get("name", ""))
 		if str(nem.get("state", "")) != "":
 			nm += " (%s)" % str(nem.state)
 		var used := _right(xr - dw, y, _trim(nm, f_med, 19, r.size.x - dw - nw), f_med, 19, TEXT)
-		_right(xr - dw - used - px(11), y, "Nemesis", f_med, 19, NEM)
+		_right(xr - dw - used - px(11), y, "Hunter", f_med, 19, NEM)
 		_hit(Rect2(xr - dw - used - nw, y - px(3), dw + used + nw + px(4), px(28)), "", null, _nem_tip())
 		y += px(24)
 	var bounds := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)

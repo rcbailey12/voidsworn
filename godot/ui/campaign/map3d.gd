@@ -2013,7 +2013,7 @@ func _fill_card(n: Dictionary) -> void:
 	if S["place"] != "": extra.append(S["place"])
 	if not extra.is_empty() and not done: add.call(", ".join(PackedStringArray(extra)), GS.TEXT2)
 	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
-	if S["nemesis"]: add.call("The Nemesis meets you here", GS.NEM)
+	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:
 		var fc = intel.fleet_condition()

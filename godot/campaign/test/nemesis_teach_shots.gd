@@ -85,6 +85,6 @@ func _run() -> void:
 	# lose the meeting: the commander stays the sector's assigned hunter, and the loss teaches one weakness on him
 	C.nemAfterBattle("loss", false, {})
 	C.endRun(false, false)
-	await _shot("debrief_lesson", "Nemesis lesson", false)
+	await _shot("debrief_lesson", "Hunter lesson", false)
 	print("nemesis teach shots done")
 	PG.finish(0)

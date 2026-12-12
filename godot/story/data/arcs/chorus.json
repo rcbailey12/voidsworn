@@ -44,13 +44,13 @@
     "2": {
       "A": {
         "id": "shallows",
-        "title": "The Warm Shallows",
+        "title": "The Warm Belt",
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Dormant Chorus buds pulse beneath an ocean moon's clouds. {rival} seeded the storm deck with mines. The hunter waits above.",
+          "Dormant Chorus buds pulse around a cracked sulfur moon's vents. {rival} seeded the vent belt with mines. The hunter waits above.",
           "{rival_line}",
-          "Hunger wants to dive through blasts and feed. Memory wants to grow fresh bio-ships.",
+          "Hunger wants to burn through the blasts and feed. Memory wants to grow fresh bio-ships.",
           {
             "t": "Our gorged bio-ships run hot across this sector. Mines choke the thickest buds.",
             "if": "flag:ch_ate"
@@ -63,7 +63,7 @@
         "options": [
           {
             "k": "dove",
-            "l": "Dive and feed",
+            "l": "Rush in and feed",
             "s": "We gorge on the live buds. Our wake burns bright.",
             "out": "We drop through the blasts. Acid vats dissolve steel and buds alike.",
             "r": {
@@ -79,7 +79,7 @@
             "k": "spawn",
             "l": "Seed the buds with our tissue",
             "s": "Our carapaces split to grow a fresh Chorus bud-drone.",
-            "out": "Our membranes split over the tide. A fresh bio-ship climbs into vacuum.",
+            "out": "Our membranes split across the vent belt. A fresh bio-ship climbs into vacuum.",
             "r": {
               "dmgAll": 0.05,
               "ship": "b_drone"
@@ -90,7 +90,7 @@
             "k": "hunt",
             "l": "Cut off {his} mine-laying pickets",
             "s": "Acid tears through the picket screen and reveals weak seams.",
-            "out": "We burst from the clouds behind {his} pickets. We taste weak seams.",
+            "out": "We burst from the sulfur plumes behind {his} pickets. We taste weak seams.",
             "r": {
               "dmgAll": 0.08,
               "nemIntel": 1
@@ -106,7 +106,7 @@
             "k": "hunger",
             "l": "Give full control to Hunger",
             "s": "Gorging scars our shells, then knits them thick. Memory goes silent for this run.",
-            "out": "We swallow mines, plasma, and buds. Our makers' voices drown under hunger.",
+            "out": "We swallow mines, plasma, and buds. Our makers' voices fade under hunger.",
             "r": {
               "dmgAll": 0.1,
               "healAll": 0.4

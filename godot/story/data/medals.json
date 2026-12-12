@@ -45,8 +45,8 @@
     },
     {
       "id": "nemesis_slain",
-      "n": "Nemesis Slain",
-      "d": "Destroy your Nemesis's flagship in the final showdown.",
+      "n": "Hunter Slain",
+      "d": "Destroy your Hunter's flagship in the final showdown.",
       "glyph": "N",
       "col": "#c58bff"
     },

@@ -127,7 +127,7 @@ func t_data() -> void:
 				if str(pp[p].get(k, "")) == "":
 					rl_missing.append("%s.%s.%s" % [f, p, k])
 				n_lines += 1
-	ok(rl_missing.is_empty(), "data: Nemesis pools complete for all six factions (%d lines) %s" % [n_lines, str(rl_missing.slice(0, 6))])
+	ok(rl_missing.is_empty(), "data: Hunter pools complete for all six factions (%d lines) %s" % [n_lines, str(rl_missing.slice(0, 6))])
 	ok(not _read("res://story/data/rival_lines.json").contains("\u2014"), "data: rival_lines.json has no em dashes")
 	var SIT = JSON.parse_string(_read("res://story/data/situations.json"))
 	var sit_ok: bool = SIT is Dictionary
@@ -182,13 +182,17 @@ func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) ->
 			"lore: %s describes Glasswright hulls as pearl and glass" % path.get_file())
 		var names: Dictionary = tables["NEM_FAC"]["hegemony"]
 		var retired_name: bool = (names["pre"] + names["post"] + names["fem"]).has("Maren")
-		ok(not retired_name, "lore: %s leaves Maren out of the Directorate Nemesis pool" % path.get_file())
+		ok(not retired_name, "lore: %s leaves Maren out of the Directorate Hunter pool" % path.get_file())
+		for part in ["pre", "post"]:
+			var pool: Array = tables["NEM_FAC"]["chorus"][part]
+			ok(pool.size() == 10 and pool.all(func(word): return pool.count(word) == 1),
+				"lore: %s has ten unique Chorus hunter names in %s" % [path.get_file(), part])
 
 
 # ---------------------------------------------------------------- 2. titles
 
 func _L(over: Dictionary) -> Dictionary:
-	var L := {"battles": 6, "kills": 12, "lost": 3, "unscarred": 2, "captures": 0, "kind": {"battery": 30, "lance": 10, "torp": 5, "sq": 5}, "fire": {"Prow": 25, "Port broadside": 10, "Starboard broadside": 10},
+	var L := {"battles": 6, "kills": 12, "lost": 3, "unscarred": 2, "captures": 0, "kind": {"battery": 30, "lance": 10, "torp": 5, "sq": 5}, "fire": {"Prow": 25, "Port flank": 10, "Starboard flank": 10},
 		"aim": 0, "ram": 0, "board": 0, "ord": {}, "ab": {}, "cmd": 2}
 	for k in over:
 		L[k] = over[k]
@@ -204,7 +208,8 @@ func t_titles() -> void:
 		[_L({"kind": {"lance": 30, "gauss": 5, "battery": 20}}), "lancer"],
 		[_L({"kind": {"torp": 20, "battery": 30, "lance": 10}}), "torpedoer"],
 		[_L({"kind": {"sq": 40, "battery": 30, "lance": 20}}), "carrier"],
-		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "fire": {"Prow": 5, "Port broadside": 20, "Starboard broadside": 20}}), "broadside"],
+		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "fire": {"Prow": 5, "Port flank": 20, "Starboard flank": 20}}), "broadside"],
+		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "fire": {"Prow": 5, "Port broadside": 20, "Starboard flank": 20}}), "broadside"],
 		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "aim": 12}), "marksman"],
 		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "ord": {"brace": 9}}), "anvil"],
 		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "unscarred": 7, "battles": 7}), "unscarred"],
@@ -269,7 +274,7 @@ func t_career() -> void:
 	run["sector"] = 3
 	c.record_battle(run, _B("battle", true, 0, 2, us), "win")
 	ok(c.P["medals"].has("unbroken"), "career: Unbroken for sector II cleared without a loss")
-	var row: Dictionary = c.record_run_end(run, true, "Warlord Grax Ironmaw")
+	var row: Dictionary = c.record_run_end(run, true, "First Claw Dorrin Nine-Weld")
 	ok(str(row.get("title", "")) == "brawler" and str(row.get("title_name", "")) == "the Hull-Ripper", "career: run title (got %s %s)" % [row.get("title"), row.get("title_name")])
 	ok(c.P["medals"].has("victor") and c.P["medals"].has("heat_victor"), "career: victor and threat medals")
 	ok(int(c.P["admirals"]["grax"]["runs"]) == 1 and int(c.P["admirals"]["grax"]["wins"]) == 1 and c.P["admirals"]["grax"]["flagships"] == ["Rust Bucket"], "career: admiral record")
@@ -369,8 +374,8 @@ func t_voice() -> void:
 	var said_final := false
 	for l in RL["deathless"]["final"]:
 		said_final = said_final or str(op2[0]["text"]).contains(str(l))
-	ok(op2.size() == 2 and said_final and str(op2[1]["text"]).contains("High Nadir Halvane of the Late Copy"), "voice: Nemesis opening in sector III uses his final line and his full name with epithet")
-	ok(vn.closing(false).begins_with("High Nadir Halvane of the Late Copy:"), "voice: Nemesis gloats on a loss")
+	ok(op2.size() == 2 and said_final and str(op2[1]["text"]).contains("High Nadir Halvane of the Late Copy"), "voice: Hunter opening in sector III uses his final line and his full name with epithet")
+	ok(vn.closing(false).begins_with("High Nadir Halvane of the Late Copy:"), "voice: Hunter gloats on a loss")
 	# variety: the same moment across many generated Nemeses and seeds
 	var R = load("res://story/rival.gd").new()
 	var seen := {}
@@ -391,7 +396,7 @@ func t_voice() -> void:
 	ok(kinds.size() == 3, "rival: a later meeting mixes memory (rammed him last time), scar ({scars} filled: twice) and rematch lines %s" % str(kinds.keys()))
 	ok(R.memory_key({"seen": {"torp": 3, "lance": 9}}) == "lance" and R.memory_key({"beat": "board"}) == "board" and R.memory_key({"beat": "broad"}) == "battery" and R.memory_key({"beat": "evaded"}) == "evasive", "rival: memory key from stream B's nem.beat (broad to battery, evaded to evasive) or from seen counts")
 	var vs = Voice.new()
-	vs.setup(view, {"admiral": "grax", "admiral_name": "Warlord Grax Ironmaw", "kind": "elite", "enemy_fac": "ithar", "sector": 2, "seed": 4, "nem": {"name": "Korek", "title": "Lens-keeper", "fac": "ithar"}})
+	vs.setup(view, {"admiral": "grax", "admiral_name": "First Claw Dorrin Nine-Weld", "kind": "elite", "enemy_fac": "ithar", "sector": 2, "seed": 4, "nem": {"name": "Korek", "title": "Lens-keeper", "fac": "ithar"}})
 	var sl: Array = vs.on_event({"t": "nem_signature"})
 	sl += vs.on_event({"t": "nem_signature"})
 	ok(sl.size() == 1 and str(sl[0]["text"]).begins_with("Lens-keeper Korek:"), "voice: his faction signature speaks once")
