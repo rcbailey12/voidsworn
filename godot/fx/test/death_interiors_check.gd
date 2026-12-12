@@ -255,6 +255,23 @@ func _open_bay_material() -> void:
 		and SH.INTERIOR.contains("else if (fixture_floor > 0.0 && role == 0 && trusted) {")
 		and SH.INTERIOR.contains("bem = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb * fixture_floor;"),
 		"Meridian bulkheads stay cold and only the mapped lens contributes before the non-HDR clamp")
+	# Ordinary open-bay wall strips (Meridian bridge/corridor, Ashfall wall) never receive HDR lamp_hdr or wreck fixture_floor.
+	var ashfall := BREACH.wound_of("corsair")
+	for pair in [["bridge", meridian], ["corridor", meridian], ["wall", ashfall]]:
+		var strip_src := lamp_src.duplicate() as ORMMaterial3D
+		strip_src.resource_name = "panel_strip_" + str(pair[0])
+		strip_src.emission_texture = ImageTexture.create_from_image(white)
+		strip_src.emission_energy_multiplier = 0.82
+		lamp_mesh.material = strip_src
+		HULL._mark_interior(lamp_inst, {"interior_kit": 3, "interior_materials": [strip_src.resource_name],
+			"interior_roles": {strip_src.resource_name: "wall"}, "interior_zones": {strip_src.resource_name: str(pair[0])}})
+		var live_wall := HULL.interior_material_v2(strip_src, Transform3D.IDENTITY, {}, pair[1], 14.5, 0.0)
+		_check(is_equal_approx(float(live_wall.get_shader_parameter("lamp_hdr")), 1.0)
+			and is_equal_approx(float(live_wall.get_shader_parameter("fixture_floor")), 0.0),
+			"ordinary open-bay wall strip stays strictly non-HDR: " + str(pair[0]))
+	var idx_mix := SH.INTERIOR.find("else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }")
+	var idx_ceil := SH.INTERIOR.find("ALBEDO *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;")
+	_check(idx_mix > 0 and idx_ceil > idx_mix, "R420 wall albedo ceiling applies after the final ALBEDO blend")
 	power_down.free()
 	lamp_inst.free()
 	source.emission_enabled = false

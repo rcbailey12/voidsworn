@@ -3901,16 +3901,16 @@ void fragment() {
 		ao *= 1.0 - 0.60 * socket;
 		lit *= (1.0 - 0.50 * socket) * (1.0 + 0.22 * sheen * trim_sample.r);
 	}
-	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
-	// hue stays; bone and glass trim are exempt unless it is the pearl surface of an open Glasswright wound.
-	if (role == 0 || role == 2 || role == 4 || glass_reveal > 0.0) {
-		float lm = (lit.r + lit.g + lit.b) / 3.0;
-		lit *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;
-	}
 	// an older surface never shows its diagram colour, even away from a mouth: it fades toward a darker faction tone
 	// (Antigravity audit on PR 1755, finding 1); a role-table surface keeps its own colour there
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
+	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
+	// hue stays; bone and glass trim are exempt unless it is the pearl surface of an open Glasswright wound.
+	if (role == 0 || role == 2 || role == 4 || glass_reveal > 0.0) {
+		float lm = (ALBEDO.r + ALBEDO.g + ALBEDO.b) / 3.0;
+		ALBEDO *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;
+	}
 	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
 	float trim_weight = exposed_stock && !stock_trim && section_role == 0 ? 0.55 : 1.0;
 	vec3 orm = mix(vec3(1.0, base_rough, base_metal), trim_sample, trim_weight);

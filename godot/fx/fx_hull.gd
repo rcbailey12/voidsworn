@@ -1019,9 +1019,17 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 					elif int(rl[0]) == 2:
 						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
 					elif srole == 0:
-						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
 						var service := zone in ["directorate_lens", "gw_in_light", "work_lamp", "violet_bus"]
-						m.set_shader_parameter("lamp_hdr", 1.0 if service else LAMP_HDR)
+						var hdr_lamp := not service and (zone == "vigil_lamp" or zone.ends_with("_inside_lamp"))
+						if hdr_lamp:
+							m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+							m.set_shader_parameter("lamp_hdr", LAMP_HDR)
+						elif service:
+							m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+							m.set_shader_parameter("lamp_hdr", 1.0)
+						else:
+							m.set_shader_parameter("fixture_floor", 0.0)
+							m.set_shader_parameter("lamp_hdr", 1.0)
 					elif srole == 4:
 						m.set_shader_parameter("fixture_floor", 0.35)
 						m.set_shader_parameter("lamp_hdr", 1.0)
