@@ -10,6 +10,8 @@ extends RefCounted
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unused_variable", "unused_parameter", "confusable_local_declaration", "confusable_local_usage", "return_value_discarded", "incompatible_ternary")
 const JSM = preload("res://rules/jsm.gd")
 const RulesScript = preload("res://rules/rules.gd")
+const TableCache = RulesScript.TableCache
+const TABLES_PATH := RulesScript.TABLES_PATH
 const Snap = preload("res://rules/battle_snapshot.gd")
 const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): the one terrain words lookup
 
@@ -111,13 +113,13 @@ func _halt(why: String) -> void:
 	if R != null: R.emit({"t": "halt", "why": why})
 	printerr("BATTLE HALTED (hard stop): ", why)
 
-func load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
+func load_rules(tables_path: String = TABLES_PATH, cache: TableCache = null) -> String:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
-	var r = _i_load_rules(tables_path); load_error = r; _leave(true); return r
-func _i_load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
+	var r = _i_load_rules(tables_path, cache); load_error = r; _leave(true); return r
+func _i_load_rules(tables_path: String = TABLES_PATH, cache: TableCache = null) -> String:
 	R = RulesScript.new()
-	return R.load_tables(tables_path)
+	return R.load_tables(tables_path, cache)
 
 # A battle from a test scenario (rules/test/scenarios.json) or a scenario dictionary with the same fields.
 func new_battle_scenario(sc, seed_override: int = -1) -> void:

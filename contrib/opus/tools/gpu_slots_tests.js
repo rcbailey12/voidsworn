@@ -14,7 +14,7 @@ const { EventEmitter } = require('events');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction,
+const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, reserveSetupDisk, releaseSetupDisk,
   JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory,
   readPeakHistory, recordPeakHistory, lastPeakForBat, checkStagedRamAsk, timingClaimPresent } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
@@ -60,8 +60,54 @@ const holder = (pid, mode = 'shared') => ({ ...identity(pid), mode, token: Strin
 const capacity = (root, count) => put(path.join(root, 'gpu_test_resources.json'), JSON.stringify({ vram: count * 4 }));
 const used = slots => slots.names().filter(name => /^gpu_slot_/.test(name) && slots.read(name));
 const waitingSolo = slots => slots.names().some(name => name.startsWith('gpu_wait_') && slots.read(name)?.mode === 'solo');
+async function sharedDiskBudget() {
+  const home = path.join(root, 'shared-disk');
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  const GiB = 2 ** 30;
+  let disk = 60;
+  const identify = pids => new Map(pids.map(pid => [pid, identity(pid)]));
+  const slots = new Slots(home, identify, { measure: () => ({ ram: 64, vram: 16, disk, diskFloor: 30 }) });
+  const token = '00000000-0000-0000-0000-000000000123';
+  const setup = (id = token, tx) => reserveSetupDisk(home, {
+    token: id, job: 'look.bat', phase: 'setup', plan: 'warm', attempt: 1, ownerPid: 1
+  }, { identify, tx, floor: 42, readVolumes: () => new Map([['C:\\', disk * GiB], ['T:', 67 * GiB]]) });
+  const step = { ...holder(2), jobKey: 'look.bat', queueToken: token, needs: { ram: 1, vram: 1, diskBytes: 12 * GiB } };
+  const other = { ...holder(3), jobKey: 'look.bat', queueToken: '00000000-0000-0000-0000-000000000456' };
+  const duringLookup = await slots.step(other, other, { tx: async commit => {
+    assert((await setup()).ok);
+    return transaction(commit);
+  } });
+  assert.equal(duringLookup, null, 'a new setup reservation invalidates a pending step snapshot');
+  assert.equal(await slots.step(other), null, 'different attempt cannot spend setup space, even with the same batch name');
+  assert.equal(await slots.step({ ...step, needs: { ...step.needs, diskBytes: 18 * GiB } }), null,
+    'the larger of the two asks must still clear the strict floor');
+  assert(await slots.step(step), 'one attempt can render inside its own setup budget');
+  disk = 67;
+  assert((await setup(other.queueToken)).ok, 'setup and render together count only once on C:');
+  await releaseSetupDisk(home, other.queueToken);
+  await releaseSetupDisk(home, token);
+  disk = 60;
+  const hold = await setup(other.queueToken);
+  assert.equal(hold.ok, false, 'setup must respect the live GPU step');
+  assert.equal(hold.required, 66 * GiB);
+  assert((await setup()).ok, 'same owner also fits in reverse order');
+  await releaseSetupDisk(home, token);
+  await slots.release(step.token);
+  let commits = 0;
+  const changed = await setup(token, async commit => {
+    if (!commits++) assert(await slots.step(other));
+    return transaction(commit);
+  });
+  assert.equal(commits, 2, 'setup repeats the lookup when a GPU step starts before commit');
+  assert.equal(changed.ok, false, 'unmeasured live steps keep their warm allowance');
+  await slots.release(other.token);
+  assert((await setup()).ok);
+  await releaseSetupDisk(home, token);
+  pass('setup and GPU steps share disk in either order, once per attempt');
+}
 async function main() {
   if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
+  await sharedDiskBudget();
   await oldToolsAfterProgress();
   await peakRamHistory3471();
   await timingClaimGate3471();
@@ -964,7 +1010,7 @@ async function soloWarmQueue3280() {
   const home = path.join(root, '3280-warm-queue');
   const queue = path.join(home, 'queue');
   const checkoutCount = 6;
-  const live = new Set();
+  const live = new Set([process.pid]); // the setup reservation follows the queue worker
   const slots = new Slots(home, pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)])),
     { now: () => 0 });
   put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
