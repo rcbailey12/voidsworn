@@ -10,7 +10,7 @@ Read the [screens playbook](../../docs/playbooks/screens.md) for layouts and pic
 ## 9. Screens and interface
 
 9.1 **One interface for the whole game: the ember orders sheet; lime is retired.** Words on a smooth darkening of the scene, no
-panels, square corners, one accent (ember #ff8a3a) for the next action, NEM red for the Nemesis only. Why: "The whole thing
+panels, square corners, one accent (ember #ff8a3a) for the next action, NEM red for the Hunter only (internal constant `NEM`, R575). Why: "The whole thing
 clearly reads as a Claude based UI." (R137); "the faction specific views went wayyyy too hard. We still need one specific UI
 for the game that is consistent." (R141); "Retire lime" (R191). Set: Ryan (R137, R141, R176, R191). Ids: R137b, R141, R149,
 R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md.

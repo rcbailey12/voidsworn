@@ -4,9 +4,9 @@ Written by L (lore rollout helper). Source of truth: `lore_bible_r8.md` and the 
 
 **Read at:** main `10c9c65` (first written at `e243729`; Where cells re-grepped at `10c9c65`, and a cell starting "applied:" means the owner has already made that change) (every Where cell below was produced by grepping the exact Old string at that commit; `(not found)` would mean the row is stale). Generated files are not listed and follow by re-export: `godot/rules/data/tables.json`, `godot/campaign/data/campaign_tables.json`, the oracle copies under `godot/*/test/oracle/`, and `voidsworn-3d.html`.
 
-## Current Godot names, Nov 24 2026
+## Current Godot names, Dec 12 2026 (R575, PR #3747)
 
-The names here are the live display values from [the Godot campaign tables](../../../godot/campaign/data/campaign_tables.json). They supersede the corresponding October names below. The browser rows document the original rollout.
+The names here are the live display values from [the Godot campaign tables](../../../godot/campaign/data/campaign_tables.json). They supersede the corresponding October and November names below. The browser rows document the original rollout (do not add Godot-only rows to the parsed table below while `naming_lint_game.js` scans the frozen root JS files).
 
 | Old | New | Where | Owner | Note |
 |---|---|---|---|---|
@@ -17,14 +17,15 @@ The names here are the live display values from [the Godot campaign tables](../.
 | Maren | Annika | `NEM_FAC.hegemony.pre` and `.fem` | G3 | Maren is kept as the surname of the playable Line Admiral Oskar Maren. |
 | Dead star | Dead star | `SHAPES.deadstar` | G3 | Generic board label. The sector III name is Hollow Sun. |
 
-### Factions and admirals
+### Factions, admirals and Dec 12 space-first terminology (R575)
 
 - `voidsworn`, Sunward Crusade. Admiral Roderic Vex, Oath-Captain Torben Hark, Commodore Sera Ashgrove, High Admiral Oryn Thale.
 - `hegemony`, Meridian Directorate. First Admiral Ilsa Kassar, Commodore Dace Vorn, Fleet Marshal Corin Reyes, Line Admiral Oskar Maren.
-- `corsair`, Ashfall Hullbreakers. Warlord Grax Ironmaw, Sable the Smiling Knife, Old Mott, Vesh the Collector.
-- `chorus`, The Chorus. The Matriarch of Nine Throats, Red Undertow, Mending Throng, Voice of the Deep.
+- `corsair`, Ashfall Hullbreakers. First Claw Dorrin Nine-Weld (`grax`, command Stake the claim), Sable the Smiling Knife, Old Mott, Vesh the Collector. Flagship: **The First Claim** (`Claimship`, cls `Battle-barge`); carrier: Hullbreaker recovery tender; weapons: Yard turret, Breaker rocket pod; Hunter title `Wreck-Boss` (`First Claw` belongs to Dorrin Nine-Weld).
+- `chorus`, The Chorus. The Matriarch of Nine Throats, Red Wake (`razormaw`, command Thermal rush), Mending Throng (command Regrowth surge), Voice of the Dark (`voice`, doctrine Acid cloud). Hulls: Chorus bud-drone, Chorus spitter, Chorus bladeback, Chorus carrier pod, The Ninefold Maw; weapon: Caustic filaments; Hunter title: `Bio-Mind`; zero oceanic/sea/mold words (`Sealed Vents` replaces `Sealed Gills`).
 - `ithar`, The Glasswrights. Tamsa of the Clear Aperture, Saro of Long Focus, Vell of the Third Mirror, Brin of the Fourth Lens.
-- `deathless`, Eclipse. Nadir Aurex, Ninth Frame. Umbra Vessane, Third-Housed. Ostrel of the Long Copy. Seveth, Twice-Restored.
+- `deathless`, Eclipse. Nadir Aurex, Ninth Frame (`nekhet`, doctrine Continuity of record, command Deploy spare frames; ability Spare frame link), Umbra Vessane, Third-Housed, Ostrel of the Long Copy, Seveth, Twice-Restored. Variant: Archive guard frame (`d_jackal_h`).
+- Global player-facing terms (R575): **Hunter** replaces Nemesis (internal keys `NEM`/`nem_` stay); **Port flank** and **Starboard flank** replace broadsides (legacy counter keys stay readable); **picket corvettes**, **fleets**, **Meridian bomber**, **Born pilot**, and **killing hit** replace remaining maritime/naval holdouts.
 
 The six cores are K-1 Kovar, the Unbent (`iron`), V-2 Vyre, the Storm Queen (`storm`), H-3 Calyx, "the Hunger Below" (`hunger`), A-4 Astra, the Silent Star (`star`), R-5 Rook, the Breaker (`rook`), and S-6 Seren, the Last Flame (`ember`).
 
