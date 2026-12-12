@@ -53,13 +53,13 @@ for (const c of require(runner).buildChecks()) {
   ].join('\n')) + ');\n');
 }
 let runs = 0;
-function run(args, verifyLive = false, ci = false) {
+function run(args, verifyLive = false, ci = false, env = {}) {
   const logFile = path.join(root, 'run-' + (++runs) + '.txt');
   const fd = fs.openSync(logFile, 'w');
   let result;
   try {
     result = spawnSync(process.execPath, [runner, ...args], {
-      cwd: root, env: { ...process.env, CI: ci ? 'true' : '', CHECKS962_LOG: logFile, CHECKS962_VERIFY_LIVE: verifyLive ? '1' : '0' },
+      cwd: root, env: { ...process.env, CI: ci ? 'true' : '', CHECKS962_LOG: logFile, CHECKS962_VERIFY_LIVE: verifyLive ? '1' : '0', ...env },
       stdio: ['ignore', fd, fd], windowsHide: true, timeout: launchTimeout,
     });
   } finally { fs.closeSync(fd); }
@@ -132,6 +132,27 @@ const accepted = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'
 assert(accepted.every(row => ['PASS', 'KNOWN'].includes(row.result)));
 assert(accepted.some(row => row.result === 'PASS'));
 assert(accepted.some(row => row.result === 'KNOWN' && row.detail.includes('DEMO-1')));
+
+// Exercise both hosted CLI invocations on the same tiny fixtures. Compare the
+// finished rows, the live log and the matrix outputs against the unsharded run.
+write(path.join(root, 'tools/ci/standing_seconds.json'), JSON.stringify({ [nextName]: 12 }));
+const suites = [];
+for (const shard of ['1', '2']) {
+  const output = path.join(root, 'suite' + shard);
+  const args = ['--jobs', '4', '--standing-shard', shard, '--skip-rows', failName, '--json'];
+  const result = run(args, false, true, { GITHUB_ACTIONS: 'true', SKIP_ROWS: failName, GITHUB_OUTPUT: output });
+  assert.equal(result.status, 0, result.output);
+  const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
+  assert(rows.length);
+  const proof = rows.map(r => [r.check, r.result === 'SKIP']);
+  assert.equal(fs.readFileSync(output, 'utf8').trim(), 'suite' + shard + '=' + JSON.stringify(proof));
+  for (const row of rows) assert(result.output.includes(row.result + ': ' + row.check + ' ('));
+  suites.push(...proof);
+}
+assert.deepEqual(suites.sort(), accepted.map(r => [r.check, r.check === failName]).sort());
+for (const options of [['3'], ['1', '--fast'], ['2', '--only', nextName], ['1', '--standing-shard', '2']]) {
+  assert.equal(run(['--dry-run', '--jobs', '4', '--standing-shard', ...options]).status, 1);
+}
 
 const optional = require(runner).buildChecks().find(c => c.kind === 'optional');
 write(path.join(root, optional.file), "console.error('Cannot find module: planted dependency'); process.exitCode = 1;\n");

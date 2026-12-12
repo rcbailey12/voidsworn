@@ -141,7 +141,7 @@ function exitCodeFor(report) {
 
 // ---------- the checks ----------
 
-function buildChecks() {
+function buildChecks(files = fs.readdirSync(__dirname)) {
   const OPUS = 'contrib/opus/tools/';
   const MUSE = 'contrib/muse/tools/';
   const checks = [];
@@ -201,7 +201,7 @@ function buildChecks() {
     'relay_push_tests.js': 600,
     'runner_cleanup_tests.js': 600,
   };
-  fs.readdirSync(__dirname).filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
+  files.filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : hostedRunnerTimeouts[f] ?? 300;
     add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });
@@ -268,6 +268,29 @@ function selectionSkips(checks, list, planRows) {
     skips.set(name, 'SKIP: ' + why);
   }
   return skips;
+}
+
+// GitHub job 150448754301 (PR #3689), final table in seconds. Zero was a planned
+// skip. Give new or previously skipped rows a small cost when they actually run.
+// Schedule longest first across eight workers, four per runner. Break ties by
+// table order and alternate workers between runners. Keep waived rows in the log.
+function standingShards(checks, skips, seconds = require('../../../tools/ci/standing_seconds.json')) {
+  const ids = new Set();
+  const weighted = checks.map(check => {
+    const id = check.name;
+    if (ids.has(id)) throw new Error('Duplicate standing row: ' + id);
+    ids.add(id);
+    const time = Object.hasOwn(seconds, id) && seconds[id] > 0 ? seconds[id] : 1;
+    return { check, cost: skips.has(id) ? 0 : Math.round(time * 100) };
+  });
+  const loads = Array(8).fill(0);
+  const shards = [[], []];
+  for (const { check, cost } of weighted.sort((a, b) => b.cost - a.cost)) {
+    const worker = loads.indexOf(Math.min(...loads));
+    shards[worker % 2].push(check);
+    loads[worker] += cost;
+  }
+  return shards;
 }
 
 // ---------- running ----------
@@ -433,13 +456,15 @@ async function execute(c, baseline) {
 // so a PC run reads its log live row by row as before (issue 962).
 async function main() {
   const args = process.argv.slice(2);
-  let only, jobs = 1, skipList = '';
+  let only, shard, jobs = 1, skipList = '';
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--only' && args[i + 1] && !args[i + 1].startsWith('--')) only = args[++i];
     else if (args[i] === '--jobs' && /^[1-9][0-9]?$/.test(args[i + 1] || '')) jobs = Number(args[++i]);
+    else if (args[i] === '--standing-shard' && !shard && /^[12]$/.test(args[i + 1])) shard = Number(args[++i]);
     else if (args[i] === '--skip-rows' && i + 1 < args.length && !args[i + 1].startsWith('--')) skipList = args[++i];
-    else if (!['--json', '--fast', '--dry-run'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>]'); process.exit(1); }
+    else if (!['--json', '--fast', '--dry-run'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>] [--standing-shard <1|2>]'); process.exit(1); }
   }
+  if (shard && (only || args.includes('--fast') || jobs !== 4)) throw new Error('Standing shards need --jobs 4 without --fast or --only');
   const checks = buildChecks();
   const planRows = process.env.GITHUB_ACTIONS === 'true' ? process.env.SKIP_ROWS : undefined;
   let skips;
@@ -447,7 +472,8 @@ async function main() {
   const onlyList = only ? only.split(',').map(n => n.trim()).filter(Boolean) : [];
   const unknownOnly = onlyList.filter(o => !checks.some(c => c.name === o || c.file === o));
   if (only && (!onlyList.length || unknownOnly.length)) { console.error('Unknown check: ' + (unknownOnly.length ? unknownOnly.join(', ') : only) + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
-  const selected = onlyList.length ? checks.filter(c => onlyList.some(o => c.name === o || c.file === o)) : checks;
+  const selected = shard ? standingShards(checks, skips)[shard - 1]
+    : onlyList.length ? checks.filter(c => onlyList.some(o => c.name === o || c.file === o)) : checks;
   const skipFor = c => skips.get(c.name) || (args.includes('--fast') && !c.fast && !c.gate ? 'SKIP: fast' : '');
   if (args.includes('--dry-run')) {
     for (const c of selected) {
@@ -458,12 +484,14 @@ async function main() {
   }
   const baseline = readBaseline();
   const report = new Array(selected.length);
+  const waived = new Set();
   const interrupted = [];
   const runOne = async (c, i, previous) => {
     // A gating row is never downgraded to SKIP: --fast still runs it, and a SKIP that still happens is a FAIL.
     // Issue 946: --fast selects by the fast mark from the timed run, not by the limit.
     const reason = skipFor(c);
     if (reason) {
+      waived.add(c.name);
       const row = { check: c.name, result: 'SKIP', seconds: 0, detail: reason, output: '' };
       report[i] = row;
       console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
@@ -498,7 +526,7 @@ async function main() {
   // does not start last and hold the run; the table order does not change.
   const rank = c => (c.timeout > 300 ? 0 : c.fast ? 2 : 1);
   const order = selected.map((c, i) => i);
-  if (jobs > 1) order.sort((a, b) => rank(selected[a]) - rank(selected[b]) || a - b);
+  if (jobs > 1 && !shard) order.sort((a, b) => rank(selected[a]) - rank(selected[b]) || a - b);
   let next = 0;
   const worker = async () => { while (next < order.length) { const i = order[next++]; await runOne(selected[i], i); } };
   await Promise.all(Array.from({ length: Math.min(jobs, selected.length || 1) }, worker));
@@ -532,6 +560,12 @@ async function main() {
     for (const l of lines) console.log(l);
   }
   if (args.includes('--json')) fs.writeFileSync(path.join(ROOT, 'checks_report.json'), JSON.stringify(report, null, 2) + '\n');
+  if (shard && process.env.GITHUB_OUTPUT) {
+    // Windows-only probes still run on Linux and may legitimately report SKIP.
+    // Only the planner's waivers count as rows that were not launched.
+    const rows = report.map(r => [r.check, waived.has(r.check)]);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, 'suite' + shard + '=' + JSON.stringify(rows) + '\n');
+  }
   process.exitCode = exitCodeFor(report);
 }
 
@@ -539,4 +573,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { selectionSkips, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
+module.exports = { selectionSkips, standingShards, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
