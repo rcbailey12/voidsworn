@@ -1,156 +1,42 @@
-Saved manifest before: 92da9061b8b00f54d9ae0751b448a260abce7def99a7583ec100c17b7a095ad9
-Saved manifest after: 14a6c13b3b2fb1f1bfd30db9b30852da86313de89f9cf2fbdc42f0113566264d
+Saved manifest before: 14a6c13b3b2fb1f1bfd30db9b30852da86313de89f9cf2fbdc42f0113566264d
+Saved manifest after: 78493784826b25e54bbe605bda10a22ff1267e04cf916df38b2055947b550bd1
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
+FAIL battle s8
+  turn 53, round 2, after fire x06; unit x011 (enemy i_blade)
+  state.units[6].killedBy: "Debt of Vesper" -> <missing>
+  later changed records: 18; total records: 72 -> 72
 FAIL battle s9
-  turn 144, round 4, after tick enemy; unit x06 (player penitent)
-  state.units[1].kills: 1 -> 0
-  later changed records: 246; total records: 391 -> 391
-FAIL battle s15
-  turn 117, round 5, after tick enemy; unit x06 (player harrow)
-  state.units[1].kills: 1 -> 0
-  later changed records: 94; total records: 212 -> 212
-FAIL battle s19
-  turn 128, round 5, after tick enemy; unit x06 (player penitent)
-  state.units[1].kills: 1 -> 0
-  later changed records: 124; total records: 253 -> 253
-FAIL battle s28
-  turn 88, round 3, after tick player; unit x09 (player d_jackal)
-  state.units[2].killCause: "flay" -> <missing>
-  later changed records: 146; total records: 235 -> 235
-FAIL battle s39
-  turn 198, round 4, after tick enemy; unit x07 (player cathedral)
-  state.units[0].kills: 1 -> 0
-  later changed records: 178; total records: 377 -> 377
-FAIL battle t_longfocus
-  turn 28, round 2, after tick enemy; unit x06 (player i_song)
-  state.units[2].kills: 1 -> 0
-  later changed records: 26; total records: 55 -> 55
-FAIL battle t_recordedangle
-  turn 43, round 3, after tick enemy; unit x05 (player i_song)
-  state.units[1].kills: 1 -> 0
-  later changed records: 11; total records: 55 -> 55
-FAIL battle t_longlight
-  turn 46, round 4, after tick enemy; unit x04 (player i_song)
-  state.units[1].kills: 1 -> 0
-  later changed records: 6; total records: 53 -> 53
-FAIL battle t_flawforever
-  turn 42, round 3, after tick enemy; unit x04 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 10; total records: 53 -> 53
-FAIL battle t_twoimages
-  turn 56, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 12; total records: 69 -> 69
-FAIL battle t_refraction
-  turn 42, round 4, after tick enemy; unit x04 (player i_wisp)
-  state.units[1].kills: 1 -> 0
-  later changed records: 18; total records: 61 -> 61
-FAIL battle t_falsehulls
-  turn 63, round 5, after tick enemy; unit x04 (player i_wisp)
-  state.units[1].kills: 1 -> 0
-  later changed records: 6; total records: 70 -> 70
-FAIL battle t_rechargelit
-  turn 32, round 3, after tick enemy; unit x04 (player i_wisp)
-  state.units[1].kills: 1 -> 0
-  later changed records: 6; total records: 39 -> 39
-FAIL battle t_wardglass
-  turn 53, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 6; total records: 60 -> 60
-FAIL battle t_firstlight
-  turn 55, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 6; total records: 62 -> 62
-FAIL battle t_ecl_copyfires
-  turn 71, round 4, after tick player; unit x07 (player d_jackal)
-  state.units[2].killCause: "big" -> <missing>
-  later changed records: 14; total records: 86 -> 86
-FAIL battle t_ecl_onesuncopy
-  turn 41, round 3, after tick player; unit x06 (player d_scythe)
-  state.units[2].killCause: "cut" -> <missing>
-  later changed records: 23; total records: 65 -> 65
-FAIL battle t_ecl_copiedbehind
-  turn 73, round 4, after end win; unit x06 (player d_scythe)
-  state.units[2].killCause: "cut" -> <missing>
-  later changed records: 0; total records: 74 -> 74
-FAIL battle t_ecl_twicerestored
-  turn 89, round 5, after tick player; unit x06 (player d_scythe)
-  state.units[2].killCause: "cut" -> <missing>
-  later changed records: 5; total records: 95 -> 95
-FAIL battle t_ecl_stillness
-  turn 76, round 4, after tick player; unit x07 (player d_scythe)
-  state.units[2].killCause: "big" -> <missing>
-  later changed records: 24; total records: 101 -> 101
-FAIL battle t_ecl_tenthousand
-  turn 91, round 4, after tick player; unit x07 (player d_scythe)
-  state.units[2].killCause: "big" -> <missing>
-  later changed records: 64; total records: 156 -> 156
-FAIL battle t7a_onelens
-  turn 29, round 2, after tick enemy; unit x06 (player i_song)
-  state.units[2].kills: 1 -> 0
-  later changed records: 8; total records: 38 -> 38
-FAIL battle t7a_mirroraside
-  turn 56, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 13; total records: 70 -> 70
-FAIL battle t7a_splitthree
-  turn 57, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 20; total records: 78 -> 78
-FAIL battle t7a_fleetelsewhere
-  turn 54, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 19; total records: 74 -> 74
-FAIL battle t7b_ecl_formation_b
-  turn 72, round 4, after tick player; unit x06 (player d_jackal)
-  state.units[1].killCause: "blast" -> <missing>
-  later changed records: 18; total records: 91 -> 91
-FAIL battle t7b_ecl_wall
-  turn 52, round 3, after tick player; unit x06 (player d_scythe)
-  state.units[2].killCause: "cut" -> <missing>
-  later changed records: 39; total records: 92 -> 92
-FAIL battle t7b_ecl_archive
-  turn 43, round 3, after tick player; unit x06 (player d_scythe)
-  state.units[2].killCause: "big" -> <missing>
-  later changed records: 56; total records: 100 -> 100
-FAIL battle t7b_ecl_iterfire
-  turn 42, round 3, after tick player; unit x05 (player d_jackal)
-  state.units[1].killCause: "blast" -> <missing>
-  later changed records: 69; total records: 112 -> 112
-FAIL battle r1423_totality_escort
-  turn 247, round 7, after tick enemy; unit x07 (player cathedral)
-  state.units[1].kills: 1 -> 0
-  later changed records: 65; total records: 313 -> 313
-FAIL battle t7b_ecl_triage
-  turn 110, round 6, after tick player; unit x06 (player d_scythe)
-  state.units[2].killCause: "melt" -> <missing>
-  later changed records: 3; total records: 114 -> 114
-FAIL battle s1649_fold
-  turn 38, round 2, after tick enemy; unit x08 (player d_jackal)
-  state.units[3].kills: 1 -> 0
-  later changed records: 68; total records: 107 -> 107
-FAIL battle t_ecl_tenthousand_m3
-  turn 90, round 4, after tick player; unit x07 (player d_scythe)
-  state.units[2].killCause: "cut" -> <missing>
-  later changed records: 64; total records: 155 -> 155
-FAIL battle t_wardglass_m3
-  turn 53, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 6; total records: 60 -> 60
-FAIL battle t7a_fleetelsewhere_m3
-  turn 57, round 5, after tick enemy; unit x03 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 12; total records: 70 -> 70
-FAIL battle t_flawforever_m3
-  turn 41, round 3, after tick enemy; unit x04 (player i_song)
-  state.units[0].kills: 1 -> 0
-  later changed records: 7; total records: 49 -> 49
-FAIL file threat_s4.json
-  map.1.0,10: "4080628f5c28f5c3" -> "407f770a3d70a3d8"
-FAIL file threat_s19.json
-  map.1.-1,16: "40659ae147ae147a" -> "406471eb851eb851"
-FAIL file threat_s23.json
-  map.1.10,13: "40718b851eb851ec" -> "40703d70a3d70a3e"
-FAIL: saved Godot results; 380 battles checked, 36 changed, 3 other files changed, 39 failures; 51.195 s
+  turn 75, round 2, after fire x012; unit x08 (player warden)
+  state.units[3].killedBy: "Eclipse zenith" -> <missing>
+  later changed records: 1; total records: 391 -> 391
+FAIL battle s21
+  turn 40, round 2, after tick enemy; unit x09 (enemy h_vanguard)
+  state.units[4].activated: true -> false
+  later changed records: 74; total records: 222 -> 222
+FAIL battle s22
+  turn 28, round 2, after tick enemy; unit x07 (enemy c_marauder)
+  state.units[3].activated: true -> false
+  later changed records: 76; total records: 145 -> 145
+FAIL battle s25
+  turn 74, round 2, after tick enemy; unit x011 (enemy h_vanguard)
+  state.units[5].activated: true -> false
+  later changed records: 191; total records: 380 -> 380
+FAIL battle s31
+  turn 39, round 2, after tick enemy; unit x011 (enemy h_vanguard)
+  state.units[5].activated: true -> false
+  later changed records: 62; total records: 174 -> 174
+FAIL battle s56
+  turn 44, round 2, after tick enemy; unit x07 (enemy h_vanguard)
+  state.units[3].activated: true -> false
+  later changed records: 43; total records: 157 -> 157
+FAIL battle s57
+  turn 35, round 2, after tick enemy; unit x09 (enemy h_interdictor)
+  state.units[4].activated: true -> false
+  later changed records: 31; total records: 100 -> 100
+FAIL battle s1450_undo_classic
+  turn 71, round 2, after tick enemy; unit x09 (enemy h_vanguard)
+  state.units[4].activated: true -> false
+  later changed records: 121; total records: 363 -> 363
+FAIL: saved Godot results; 380 battles checked, 9 changed, 0 other files changed, 9 failures; 27.042 s
