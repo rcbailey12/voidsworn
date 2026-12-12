@@ -190,8 +190,8 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
   // with the #3431 lease fixtures adding more PowerShell starts; 336 to 359 s on the PC; janitor_r455_tests 142 to 240 s
   // on quiet runs, then a 300 s timeout on PR 3412; opus_job_slots_tests 587 s on PR 3085 and a 600 s timeout on PR 3381,
   // janitor_r505_tests 565 s on PR 3085, after the #3423 and #3431 fixtures; Dec 11 2026: relay_push_tests hit two
-  // consecutive 300 s timeouts on PR 3645 under hosted full-suite pwsh load). Give only these headroom so a busy runner
-  // stops failing green work.
+  // consecutive 300 s timeouts on PR 3645 under hosted full-suite pwsh load, and waiter_loop_tests hit 300 s
+  // alongside three other heavy fixtures on PR 3695). Give only these headroom on busy runners.
   const hostedRunnerTimeouts = {
     'janitor_r455_tests.js': 600,
     'janitor_r505_tests.js': 900,
@@ -200,6 +200,7 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
     'r1_tests.js': 600,
     'relay_push_tests.js': 600,
     'runner_cleanup_tests.js': 600,
+    'waiter_loop_tests.js': 600,
   };
   files.filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : hostedRunnerTimeouts[f] ?? 300;
@@ -274,8 +275,8 @@ function selectionSkips(checks, list, planRows) {
 
 // GitHub job 150448754301 (PR #3689), final table in seconds. Use one second for
 // new or previously skipped rows until they have a measured time.
-// Schedule longest first across eight workers, four per runner. Break ties by
-// table order and alternate workers between runners. Keep waived rows in the log.
+// Assign the longest remaining row to the lighter runner. Equal times keep table
+// order, equal loads favor shard 1, and waived rows stay in the log at zero cost.
 function standingShards(checks, skips, seconds = require('../../../tools/ci/standing_seconds.json')) {
   if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw Error('Invalid standing timings');
   for (const [id, time] of Object.entries(seconds)) {
@@ -292,12 +293,12 @@ function standingShards(checks, skips, seconds = require('../../../tools/ci/stan
     const time = Object.hasOwn(seconds, id) ? seconds[id] : 1;
     return { check, cost: skips.has(id) ? 0 : Math.round(time * 100) };
   });
-  const loads = Array(8).fill(0);
+  const shardLoads = [0, 0];
   const shards = [[], []];
   for (const { check, cost } of weighted.sort((a, b) => b.cost - a.cost)) {
-    const worker = loads.indexOf(Math.min(...loads));
-    shards[worker % 2].push(check);
-    loads[worker] += cost;
+    const shard = shardLoads[0] <= shardLoads[1] ? 0 : 1;
+    shards[shard].push(check);
+    shardLoads[shard] += cost;
   }
   return shards;
 }
@@ -531,8 +532,8 @@ async function main() {
     report[i] = row;
     printRow(row);
   };
-  // With more than one job, the slow rows start first (600 s limit, then rows without the fast mark), so one long row
-  // does not start last and hold the run; the table order does not change.
+  // Shards already run longest first. Other parallel runs prioritize extended
+  // timeouts, then rows without the fast mark, while retaining table order.
   const rank = c => (c.timeout > 300 ? 0 : c.fast ? 2 : 1);
   const order = selected.map((c, i) => i);
   if (jobs > 1 && !shard) order.sort((a, b) => rank(selected[a]) - rank(selected[b]) || a - b);

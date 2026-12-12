@@ -192,6 +192,11 @@ function standingCoverage() {
   const names = new Set(checks.map(c => c.name));
   for (const { name } of buildChecks([])) assert.ok(Object.hasOwn(seconds, name), 'Undeclared standing row: ' + name);
   for (const name of Object.keys(seconds)) assert.ok(names.has(name), 'Unregistered standing row: ' + name);
+  // A balanced final total can hide a skewed start. With the first two nearly
+  // tied, the second runner should take the third row and the first the fourth.
+  const sample = { first: 336, second: 335, third: 318, fourth: 213 };
+  const split = standingShards(Object.keys(sample).reverse().map(name => ({ name })), new Map(), sample);
+  assert.deepEqual(split.map(rows => rows.map(c => c.name)), [['first', 'fourth'], ['second', 'third']]);
   const tree = 'c'.repeat(40);
   const script = runBlock(workflow, 'Verify prepared trees and exact standing coverage', 10);
   const verifyCoverage = (results, pass) => {
@@ -216,9 +221,14 @@ function standingCoverage() {
       'standing-checks': { outputs: { suite1: proof(a), suite2: proof(b) } },
     };
     verifyCoverage(results, true);
-    if (file !== '.github/ISSUE_TEMPLATE/job.md') continue;
     const cost = rows => rows.reduce((sum, c) => sum + (skips.has(c.name) ? 0 : seconds[c.name] || 1), 0);
-    assert.ok(Math.abs(cost(a) - cost(b)) < cost(checks) * 0.05, 'unbalanced #3689 replay');
+    assert.ok(Math.abs(cost(a) - cost(b)) <= 1, 'standing loads differ by over one second for ' + file);
+    if (file !== '.github/ISSUE_TEMPLATE/job.md') continue;
+    const heavy = new Set(['opus_job_slots_tests', 'janitor_r505_tests', 'janitor_r455_tests',
+      'relay_push_tests', 'opus_job_head_tests', 'waiter_loop_tests']);
+    for (const rows of shards) {
+      assert.ok(rows.slice(0, 4).filter(c => heavy.has(c.name)).length <= 3, 'four heavy fixtures start together');
+    }
     const badSuite = suite2 => verifyCoverage({ ...results, 'standing-checks': { outputs: { suite1: proof(a), suite2 } } }, false);
     badSuite(undefined);
     badSuite(proof([]));

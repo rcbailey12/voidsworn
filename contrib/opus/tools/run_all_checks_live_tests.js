@@ -343,6 +343,7 @@ const leaked = rowEnv({ PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C', PC_RUN_TEMP: 'x'
 assert.deepEqual(leaked, { PATH: 'p', TEMP: 't', PC_GPU_LANE: 'C' });
 const rows = new Map(buildChecks().map(c => [c.name, c]));
 assert.equal(rows.get('opus_job_head_tests').timeout, process.platform === 'win32' ? 300 : 600);
+assert.equal(rows.get('waiter_loop_tests').timeout, process.platform === 'win32' ? 300 : 600);
 for (const name of ['runner_job_tests', 'lane_tools_refresh_selftest', 'prune_relay_branches_tests',
   'relay_push_tests', 'runner_selftest', 'pc_jobs_1194_tests']) assert(usesPcFixtures(rows.get(name)), name);
 const a = fs.mkdtempSync(path.join(root, 'a-')), b = fs.mkdtempSync(path.join(root, 'b-'));
