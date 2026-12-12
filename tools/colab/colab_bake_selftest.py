@@ -209,13 +209,15 @@ class Tests(unittest.TestCase):
         targets = {"station": "station"}
         refs = {p.name: bake.digest(p) for p in cruiser.iterdir()}
         row = bake.save_result(self.out, "station", "station", PIN, "A100", list(self.src.iterdir()), refs)
-        bake.write_run(self.out, PIN, targets, {"station": row})
+        bake.write_run(self.out, PIN, targets, {"station": row}, {"station": refs})
         bake.verify(self.out)
-        self.assertEqual(bake.plan(self.out, PIN, targets, self.inputs), ({"station": row}, {}))
+        self.assertEqual(bake.plan(self.out, PIN, targets, self.inputs), ({"station": row}, {}, {"station": refs}))
         (cruiser / "base.jpg").write_bytes(b"changed map")
-        self.assertEqual(bake.plan(self.out, PIN, targets, self.inputs), ({}, {}))
+        with self.assertRaisesRegex(ValueError, "Changed inputs for station"):
+            bake.plan(self.out, PIN, targets, self.inputs)
+        self.assertNotEqual(self.cli("--verify", "--inputs", str(self.inputs)).returncode, 0)
 
-    def fake_build(self, name, code, inputs, job):
+    def fake_build(self, name, code, inputs, job, expected=None):
         ref = bake.reference(inputs, name)
         texture = code + "_base.png"
         (job / texture).write_bytes(b"test map")
@@ -235,14 +237,14 @@ class Tests(unittest.TestCase):
         self.ref.write_bytes(b"reference")
         files, refs = self.fake_build(NAME, CODE, self.inputs, self.src)
         done = bake.save_result(self.out, NAME, CODE, PIN, "A100", files, refs)
-        bake.write_run(self.out, PIN, TARGETS, {NAME: done})
+        bake.write_run(self.out, PIN, TARGETS, {NAME: done}, {NAME: refs})
         return self.out / NAME
 
     @contextlib.contextmanager
-    def simulated_run(self, *selection):
-        args = ["runner", "--pin", PIN, "--out-dir", str(self.out), "--inputs", str(self.inputs), *selection]
+    def simulated_run(self, *selection, pin=PIN):
+        args = ["runner", "--pin", pin, "--out-dir", str(self.out), "--inputs", str(self.inputs), *selection]
         with patch.object(bake, "DRIVE", self.root), patch.object(bake, "SCRATCH", self.root), \
-                patch.object(sys, "argv", args), patch.object(bake, "git", side_effect=[PIN, ""]), \
+                patch.object(sys, "argv", args), patch.object(bake, "git", side_effect=[pin, ""]), \
                 patch.object(bake, "hardware", return_value="A100") as probe, \
                 patch.object(bake, "build", side_effect=self.fake_build) as build:
             yield probe, build
@@ -262,6 +264,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(manifest["status"], "incomplete")
         self.assertEqual(manifest["completed"].keys(), ready)
         self.assertEqual(manifest["blocked"].keys(), missing)
+        self.assertEqual(manifest["inputs"].keys(), ready)
         for name in missing:
             self.assertIn(name + "_b0.npz", manifest["blocked"][name])
         self.assertNotEqual(self.cli("--verify").returncode, 0)
@@ -278,16 +281,70 @@ class Tests(unittest.TestCase):
         self.assertEqual(bake.read(self.out / "run_manifest.json")["blocked"], {})
         bake.verify(self.out, PIN, targets)
 
-    def test_changed_reference_rebakes(self):
-        folder = self.fixture()
+    def test_changed_reference_stops_resume(self):
+        self.fixture()
         self.ref.write_bytes(b"different")
-        with self.simulated_run("--ships", NAME) as (_, build):
+        with self.simulated_run("--ships", NAME) as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Changed inputs for " + NAME):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        result = self.cli("--verify", "--inputs", str(self.inputs))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Changed inputs for " + NAME, result.stderr)
+
+    def test_interrupted_batch_pins_unfinished_reference(self):
+        second = "voidsworn_S9O"
+        selection = ("--ships", NAME + "," + second)
+        pin = bake.git("rev-parse", "HEAD")
+        refs = {name: self.inputs / (name + "_b0.npz") for name in (NAME, second)}
+        for ref in refs.values():
+            ref.write_bytes(b"original")
+
+        def interrupt(name, *args):
+            if name == second:
+                raise InterruptedError("disconnect")
+            return self.fake_build(name, *args)
+
+        with self.simulated_run(*selection, pin=pin) as (_, build):
+            build.side_effect = interrupt
+            with self.assertRaises(InterruptedError):
+                bake.main()
+        run = bake.read(self.out / "run_manifest.json")
+        self.assertEqual(list(run["completed"]), [NAME])
+        self.assertEqual(run["inputs"], {n: {p.name: bake.digest(p)} for n, p in refs.items()})
+
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.out.rglob("*") if p.is_file()}
+
+        before = snapshot()
+        refs[second].write_bytes(b"replacement")
+        with self.simulated_run(*selection, pin=pin) as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Changed inputs for " + second):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        for mode in ((), ("--verify",)):
+            result = self.cli(*mode, *selection, "--pin", pin, "--inputs", str(self.inputs))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Changed inputs for " + second, result.stderr)
+        self.assertEqual(snapshot(), before)
+
+    def test_shared_reference_filename_is_pinned(self):
+        fighter, bomber = "hegemony_HF1D", "hegemony_HB1"
+        shared = self.inputs / (bomber + "_b0.npz")
+        shared.write_bytes(b"shared")
+        selection = ("--ships", fighter + "," + bomber)
+        with self.simulated_run(*selection):
             bake.main()
-            build.assert_called_once()
-        row = bake.read(folder / ".done.json")
-        self.assertEqual(row["inputs"], {self.ref.name: bake.digest(self.ref)})
-        self.assertEqual(row["git_sha"], PIN)
-        self.assertEqual(bake.read(self.out / "run_manifest.json")["completed"][NAME], row)
+        pins = bake.read(self.out / "run_manifest.json")["inputs"]
+        self.assertEqual(pins, {name: {shared.name: bake.digest(shared)} for name in (fighter, bomber)})
+        (self.inputs / (fighter + "_b0.npz")).write_bytes(shared.read_bytes())
+        with self.simulated_run(*selection) as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Changed inputs for " + fighter):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
 
     def test_conflicting_receipt_preserves_manifest(self):
         folder = self.fixture()
@@ -356,7 +413,7 @@ class Tests(unittest.TestCase):
         result = self.cli("--verify")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.out.rglob("*")})
-        done, blocked = bake.plan(self.out, PIN, TARGETS, self.inputs)
+        done, blocked, _ = bake.plan(self.out, PIN, TARGETS, self.inputs)
         self.assertEqual(list(done), [NAME])
         self.assertFalse(blocked)
         self.assertRaises(ValueError, bake.plan, self.out, "c"*40, TARGETS, self.inputs)
@@ -380,11 +437,12 @@ class Tests(unittest.TestCase):
         self.assertRaises(ValueError, bake.verify, self.out)
         with self.assertRaisesRegex(ValueError, "Run and checkpoint disagree"):
             bake.plan(self.out, PIN, TARGETS, self.inputs)
-        bake.write_run(self.out, PIN, TARGETS, {})
+        bake.write_run(self.out, PIN, TARGETS, {}, record["inputs"])
         self.assertRaises(ValueError, bake.verify, self.out)
         # Simulate a disconnect between .done.json and the run manifest.
         self.ref.write_bytes(b"different")
-        self.assertEqual(bake.plan(self.out, PIN, TARGETS, self.inputs), ({}, {}))
+        with self.assertRaisesRegex(ValueError, "Changed inputs"):
+            bake.plan(self.out, PIN, TARGETS, self.inputs)
         self.ref.write_bytes(b"reference")
         with self.simulated_run("--ships", NAME) as (probe, build):
             bake.main()

@@ -260,7 +260,7 @@ def station_steps(job):
                "T2 / OUTPOST ALBEDO PASS 18 materials")
 
 
-def run_steps(steps, job, name):
+def run_steps(steps, job, name, expected=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PC_GPU_", "R209_", "RECIPE_"))}
     env.update(RECIPE_SKIP_LOD_BENCH="1", PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0", PYTHONOPTIMIZE="0")
     if name != "station":
@@ -272,6 +272,7 @@ def run_steps(steps, job, name):
         log = job / f"log_{step.label}.txt"
         if step.stage == 2:
             shutil.copyfile(*step.argv[1:])
+            check_match(name, expected, {Path(step.argv[1]).name: digest(Path(step.argv[2]))})
             log.write_text(f"Cached shape reference from {step.argv[1]}\n", encoding="utf-8")
         else:
             with log.open("wb") as stream:
@@ -346,7 +347,7 @@ def validate_ship(folder, name, code):
                 f"Bad export size or SHA-256 for {path}")
 
 
-def build(name, code, inputs, job):
+def build(name, code, inputs, job, expected):
     if name == "station":
         project = job / "project"
         cruiser = project / "assets/ships" / CRUISER
@@ -356,6 +357,7 @@ def build(name, code, inputs, job):
         (project / "render").mkdir()
         shutil.copyfile(ROOT / "godot/render/hull_table.gd", project / "render/hull_table.gd")
         refs = {p.name: digest(p) for p in cruiser.iterdir()}
+        check_match(name, expected, refs)
         run_steps(station_steps(job), job, name)
         files = [job / "t2" / f for f in ("station_T2.glb", "production_manifest.json",
                                           "production_checks.json", "cruiser_density.json", "shape_preservation.json")]
@@ -364,7 +366,7 @@ def build(name, code, inputs, job):
         ref = reference(inputs, name)
         for d in ("sil", "build", "glb", "export/" + code):
             (job / d).mkdir(parents=True)
-        run_steps(ship_steps(name, job, ref), job, name)
+        run_steps(ship_steps(name, job, ref), job, name, expected)
         refs = {ref.name: digest(job / (ref.name if ref.suffix == ".glb" else "b0.npz"))}
         ex = job / "export" / code
         require((ex / "export_status.txt").read_text().strip() == "WRITTEN " + code, "Missing export status")
@@ -463,19 +465,39 @@ def save_result(out, name, code, pin, gpu, files, refs):
     return record
 
 
-def write_run(out, pin, targets, done, blocked=None):
+def check_match(name, expected, actual):
+    require(expected == actual, f"Changed inputs for {name}. Restore the original files or use a new run folder")
+
+
+def pinned_inputs(run):
+    pins = run.get("inputs")
+    blocked = run.get("blocked", {})
+    require(isinstance(pins, dict) and blocked.keys() <= run["targets"].keys()
+            and pins.keys() == run["targets"].keys() - blocked.keys()
+            and all(isinstance(refs, dict) and refs for refs in pins.values()),
+            "Missing or inconsistent input fingerprints. Use a new run folder")
+    for name, row in run["completed"].items():
+        check_match(name, pins.get(name), row["inputs"])
+    return pins
+
+
+def write_run(out, pin, targets, done, pins, blocked=None):
     status = "complete" if not blocked and targets.keys() == done.keys() else "incomplete"
     atomic_json(out / "run_manifest.json", dict(schema=1, git_sha=pin, blender=VERSION, targets=targets,
-                                               status=status, blocked=blocked or {},
+                                               status=status, blocked=blocked or {}, inputs=pins,
                                                gpu=sorted({r["gpu"] for r in done.values()}), completed=done))
 
 
-def verify(out, pin=None, targets=None):
+def verify(out, pin=None, targets=None, inputs=None):
     run = read(safe_file(out, "run_manifest.json"))
     require(run["schema"] == 1 and run["blender"] == VERSION and re.fullmatch("[0-9a-f]{40}", run["git_sha"]),
             "Invalid run manifest")
     require(pin is None or pin == run["git_sha"], "Wrong git pin")
     require(targets is None or targets == run["targets"], "Wrong target list")
+    pins = pinned_inputs(run)
+    if inputs is not None:
+        for name, expected in pins.items():
+            fingerprint(name, inputs, expected)
     require(not run.get("blocked") and run.get("status", "complete") == "complete"
             and run["targets"] and run["targets"].keys() == run["completed"].keys(), "Incomplete bake")
     require({p.name for p in out.iterdir() if not p.name.endswith(".tmp")} ==
@@ -504,15 +526,29 @@ def check_inputs(name, inputs):
             [cruiser / f for f in glb_files(cruiser, CRUISER)])
 
 
+def fingerprint(name, inputs, expected=None):
+    try:
+        status, paths = check_inputs(name, inputs)
+        current = {p.name: digest(p) for p in paths}
+    except ERRORS as exc:
+        if expected is not None:
+            raise ValueError(f"Cannot read pinned inputs for {name}: {exc}") from exc
+        raise
+    if expected is not None:
+        check_match(name, expected, current)
+    return status, current
+
+
 def plan(out, pin, targets, inputs):
     manifest = safe_file(out, "run_manifest.json")
-    completed = {}
+    completed, pins = {}, {}
     if manifest.exists():
         old = read(manifest)
         require(old["git_sha"] == pin and old["targets"] == targets and old["schema"] == 1
                 and old["blender"] == VERSION,
                 "Use a new run folder for a different pin or selection")
         completed = old["completed"]
+        pins = pinned_inputs(old)
         require(completed.keys() <= targets.keys(), "Unknown completed target in run manifest")
         require(old["gpu"] == sorted({r["gpu"] for r in completed.values()}), "Wrong GPU list")
         require(not (completed.keys() & old.get("blocked", {}).keys())
@@ -535,16 +571,17 @@ def plan(out, pin, targets, inputs):
                 require(name not in completed or completed[name] == row,
                         f"Run and checkpoint disagree for {name}")
         try:
-            status, paths = check_inputs(name, inputs)
-            if row is not None:
-                current = {p.name: digest(p) for p in paths}
+            status, current = fingerprint(name, inputs, pins.get(name))
         except ERRORS as exc:
+            if name in pins or row is not None:
+                raise
             blocked[name] = str(exc)
             print("TODO", name, code, "BLOCKED", exc, flush=True)
             continue
+        pins[name] = current
         if row is not None:
+            check_match(name, current, row["inputs"])
             try:
-                require(row["inputs"] == current, f"Changed inputs for {name}")
                 check_record(folder, row, name, code, pin)
             except ERRORS as exc:
                 detail = f" (invalid checkpoint: {exc})"
@@ -555,7 +592,7 @@ def plan(out, pin, targets, inputs):
         print("TODO", name, code, status + detail, flush=True)
     print(f"{len(targets)} selected, {len(done)} complete, {len(targets)-len(done)} remaining, "
           f"{len(blocked)} blocked", flush=True)
-    return done, blocked
+    return done, blocked, pins
 
 
 def git(*args):
@@ -585,7 +622,7 @@ def main():
     parser.add_argument("--ships", help="Comma-separated recipe IDs or game codes")
     parser.add_argument("--pin", type=str.lower)
     parser.add_argument("--out-dir", type=Path)
-    parser.add_argument("--inputs", type=Path, default=DRIVE / "voidsworn_inputs")
+    parser.add_argument("--inputs", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--verify", action="store_true")
@@ -594,13 +631,15 @@ def main():
     if args.prepare_inputs:
         prepare_inputs(Path.home() / "Downloads/voidsworn_inputs")
         return
+    inputs = args.inputs or DRIVE / "voidsworn_inputs"
     if args.verify:
         if not args.out_dir:
             path = input("Paste the extracted run folder path and press Enter: ").strip().strip('"')
             require(path, "Choose the downloaded run folder")
             args.out_dir = Path(path)
         verify(args.out_dir.resolve(), args.pin,
-               select(args.faction, args.ships) if args.pin else None)
+               select(args.faction, args.ships) if args.pin else None,
+               inputs if args.inputs or args.pin or DRIVE.exists() else None)
         return
     head = git("rev-parse", "HEAD")
     pin = args.pin or (head if args.dry_run else "")
@@ -609,28 +648,29 @@ def main():
     if args.faction != "station":
         print(f"Validated {len(targets)} selected recipes with their design sheets, concepts and paint stacks")
     out = (args.out_dir or DRIVE / "voidsworn_bakes" / f"{pin[:12]}-{args.faction}").resolve()
-    inputs = args.inputs.resolve()
+    inputs = inputs.resolve()
     if args.faction == "station":
         print("Fresh station_T2 at 2048px, then station_outpost --t2-glb, production_check.py --outpost")
-    done, blocked = plan(out, pin, targets, inputs)
+    done, blocked, pins = plan(out, pin, targets, inputs)
     if args.dry_run:
         return
     require(out.parent == (DRIVE / "voidsworn_bakes").resolve(),
             "Use a run folder under MyDrive/voidsworn_bakes")
     require(not git("status", "--porcelain"), "Use a clean pinned checkout")
-    write_run(out, pin, targets, done, blocked)
+    write_run(out, pin, targets, done, pins, blocked)
     gpu = hardware() if targets.keys() - done.keys() - blocked.keys() else None
     for name, code in targets.items():
         if name in done or name in blocked:
             continue
         print(f"[{len(done)+1}/{len(targets)}] {name} ({code}) on {gpu}", flush=True)
         with tempfile.TemporaryDirectory(prefix="voidsworn-", dir=SCRATCH) as scratch:
-            files, refs = build(name, code, inputs, Path(scratch))
+            files, refs = build(name, code, inputs, Path(scratch), pins[name])
+            check_match(name, pins[name], refs)
             done[name] = save_result(out, name, code, pin, gpu, files, refs)
-            write_run(out, pin, targets, done, blocked)
+            write_run(out, pin, targets, done, pins, blocked)
         print("Saved and verified", name, flush=True)
     require(not blocked, f"Incomplete bake: {len(done)}/{len(targets)} complete, blocked: {', '.join(blocked)}")
-    verify(out, pin, targets)
+    verify(out, pin, targets, inputs)
 
 
 if __name__ == "__main__":
