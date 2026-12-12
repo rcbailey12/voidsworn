@@ -76,8 +76,12 @@ def glb_files(folder, code):
     name = code + ".glb"
     doc = glb_doc(safe_file(folder, name))
     names = {name} | {im["uri"] for im in doc.get("images", []) if "uri" in im}
-    for item in names:
-        require(safe_file(folder, item).stat().st_size > 0, f"Empty {item}")
+    missing = []
+    for item in sorted(names):
+        path = safe_file(folder, item)
+        if not path.is_file() or not path.stat().st_size:
+            missing.append(item)
+    require(not missing, f"Missing or empty files in {folder}: {', '.join(missing)}")
     return names
 
 
@@ -139,31 +143,48 @@ def reference(inputs, name):
     raise ValueError(f"Need {name}_trellis.glb or {name}_b0.npz in {inputs}")
 
 
-def prepare_inputs(dest):
+def prepare_inputs(dest, strict=False):
     """Only copy reference data to a new local folder. No cloud access or game writes."""
+    if dest.exists():
+        raise FileExistsError(f"Choose a fresh destination. Already exists: {dest}")
+    # Publish only after validation so a failed strict attempt can be retried.
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        staged = Path(tmp) / dest.name
+        missing = stage_inputs(staged)
+        for message in missing:
+            print(message)
+        require(not strict or not missing, "Incomplete inputs. Restore the files listed above and retry.")
+        staged.rename(dest)
+    print("Upload this folder to My Drive", dest)
+
+
+def stage_inputs(dest):
+    missing = []
     vt = Path.home() / "Downloads/voidsworn_test"
     ships = discover()
     dest.mkdir(exist_ok=False)
     for name in ships:
         glb = vt / "bakeoff" / (name + "_trellis.glb")
         npz = vt / "recipe" / name / "b0.npz"
-        if glb.is_file():
+        if glb.is_file() and glb.stat().st_size:
             shutil.copyfile(glb, dest / glb.name)
         elif npz.is_file():
             shutil.copyfile(npz, dest / (name + "_b0.npz"))
     for name in ships:
         try:
             reference(dest, name)
-        except ValueError as exc:
-            print(exc)
+        except ValueError:
+            missing.append(f"Need {vt / 'bakeoff' / (name + '_trellis.glb')} or {vt / 'recipe' / name / 'b0.npz'}")
     cruiser = vt / "build/godot/assets/ships" / CRUISER
-    if (cruiser / (CRUISER + ".glb")).exists():
-        (dest / CRUISER).mkdir()
-        for item in glb_files(cruiser, CRUISER):
-            shutil.copyfile(cruiser / item, dest / CRUISER / item)
+    try:
+        files = glb_files(cruiser, CRUISER)
+    except ERRORS as exc:
+        missing.append(f"Missing or invalid station comparison cruiser {CRUISER}: {exc}")
     else:
-        print("Missing station comparison cruiser", cruiser)
-    print("Upload this folder to My Drive", dest)
+        (dest / CRUISER).mkdir()
+        for item in files:
+            shutil.copyfile(cruiser / item, dest / CRUISER / item)
+    return missing
 
 
 @dataclass
@@ -618,9 +639,11 @@ def hardware():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--faction", choices=("all", *FACTIONS, "station"), default="all")
+    parser.add_argument("--faction", choices=("all", *FACTIONS, "station"), help="Defaults to all ships")
     parser.add_argument("--ships", help="Comma-separated recipe IDs or game codes")
     parser.add_argument("--pin", type=str.lower)
+    parser.add_argument("--strict", action="store_true",
+                        help="Require every selected input. Verification requires --pin and exact targets.")
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--inputs", type=Path)
     mode = parser.add_mutually_exclusive_group()
@@ -628,30 +651,36 @@ def main():
     mode.add_argument("--verify", action="store_true")
     mode.add_argument("--prepare-inputs", action="store_true")
     args = parser.parse_args()
+    faction = args.faction or "all"
     if args.prepare_inputs:
-        prepare_inputs(Path.home() / "Downloads/voidsworn_inputs")
+        prepare_inputs(Path.home() / "Downloads/voidsworn_inputs", args.strict)
         return
     inputs = args.inputs or DRIVE / "voidsworn_inputs"
     if args.verify:
+        if args.strict:
+            require(re.fullmatch("[0-9a-f]{40}", args.pin or ""), "Strict verification needs a full --pin")
         if not args.out_dir:
             path = input("Paste the extracted run folder path and press Enter: ").strip().strip('"')
             require(path, "Choose the downloaded run folder")
             args.out_dir = Path(path)
+        check_targets = args.pin or args.ships or args.faction
         verify(args.out_dir.resolve(), args.pin,
-               select(args.faction, args.ships) if args.pin else None,
-               inputs if args.inputs or args.pin or DRIVE.exists() else None)
+               select(faction, args.ships) if check_targets else None,
+               inputs if args.inputs or DRIVE.exists() else None)
         return
     head = git("rev-parse", "HEAD")
     pin = args.pin or (head if args.dry_run else "")
     require(re.fullmatch("[0-9a-f]{40}", pin) and pin == head, "Pass --pin matching the full checkout SHA")
-    targets = select(args.faction, args.ships)
-    if args.faction != "station":
+    targets = select(faction, args.ships)
+    if faction != "station":
         print(f"Validated {len(targets)} selected recipes with their design sheets, concepts and paint stacks")
-    out = (args.out_dir or DRIVE / "voidsworn_bakes" / f"{pin[:12]}-{args.faction}").resolve()
+    out = (args.out_dir or DRIVE / "voidsworn_bakes" / f"{pin[:12]}-{faction}").resolve()
     inputs = inputs.resolve()
-    if args.faction == "station":
+    if faction == "station":
         print("Fresh station_T2 at 2048px, then station_outpost --t2-glb, production_check.py --outpost")
     done, blocked, pins = plan(out, pin, targets, inputs)
+    if args.strict and blocked:
+        raise ValueError(f"Blocked targets: {', '.join(blocked)}. Restore inputs before baking.")
     if args.dry_run:
         return
     require(out.parent == (DRIVE / "voidsworn_bakes").resolve(),

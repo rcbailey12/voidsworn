@@ -3,6 +3,7 @@ import ast
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -74,6 +75,9 @@ class Tests(unittest.TestCase):
         self.assertIn('userdata.get("GITHUB_TOKEN")', checkout)
         self.assertIn("--detach", checkout)
         self.assertNotIn("@github.com", checkout)
+
+        self.assertIn("STRICT = True", checkout)
+        self.assertIn('cmd.append("--strict")', checkout)
 
     def cli(self, *args):
         return subprocess.run([sys.executable, "-B", str(HERE / "colab_bake_runner.py"),
@@ -248,6 +252,46 @@ class Tests(unittest.TestCase):
                 patch.object(bake, "hardware", return_value="A100") as probe, \
                 patch.object(bake, "build", side_effect=self.fake_build) as build:
             yield probe, build
+
+    def test_strict_preflight_stops_before_output_or_gpu(self):
+        (self.inputs / (NAME + "_b0.npz")).write_bytes(b"ready")
+        missing = "voidsworn_SF3"
+        for mode in (("--dry-run",), ()):
+            with self.subTest(mode=mode), self.simulated_run(
+                    "--strict", "--ships", NAME + "," + missing, *mode) as (probe, build):
+                with self.assertRaisesRegex(ValueError, "Blocked targets: " + missing):
+                    bake.main()
+                probe.assert_not_called()
+                build.assert_not_called()
+                self.assertFalse(self.out.exists())
+        with self.simulated_run("--strict", "--ships", NAME) as (probe, build):
+            bake.main()
+            probe.assert_called_once()
+            build.assert_called_once()
+
+    def test_strict_verify_offline_selection_and_pin(self):
+        self.fixture()
+        self.assertNotEqual(self.cli("--verify", "--faction", "all").returncode, 0)
+        args = ("--verify", "--strict")
+        for flags, error in (
+                ((), "full --pin"),
+                (("--pin", PIN), "Wrong target list"),
+                (("--pin", PIN, "--faction", "voidsworn"), "Wrong target list"),
+                (("--pin", "b" * 40, "--ships", CODE), "Wrong git pin")):
+            result = self.cli(*args, *flags)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        result = self.cli(*args, "--pin", PIN, "--faction", "voidsworn", "--ships", CODE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_strict_verify_full_fleet(self):
+        for name in bake.discover():
+            (self.inputs / (name + "_b0.npz")).write_bytes(b"reference")
+        with self.simulated_run("--strict"):
+            bake.main()
+        result = self.cli("--verify", "--strict", "--pin", PIN)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PASS 45 verified", result.stdout)
 
     def test_partial_fleet_then_resume(self):
         targets = bake.discover()
@@ -459,6 +503,42 @@ class Tests(unittest.TestCase):
             probe.assert_not_called()
             build.assert_not_called()
 
+    def test_strict_prepare_reports_missing_and_retries(self):
+        vt = self.root / "Downloads/voidsworn_test"
+        refs = vt / "bakeoff"
+        refs.mkdir(parents=True)
+        dest = self.root / "Downloads/voidsworn_inputs"
+
+        def prepare():
+            return subprocess.run([sys.executable, "-B", str(HERE / "colab_bake_runner.py"),
+                                   "--strict", "--prepare-inputs"], capture_output=True, text=True,
+                                  env=dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root)))
+
+        missing = {"voidsworn_SF3", "voidsworn_SB4"}
+        for name in bake.discover().keys() - missing:
+            fixture_glb(refs / (name + "_trellis.glb"))
+        result = prepare()
+        self.assertNotEqual(result.returncode, 0)
+        for name in missing | {bake.CRUISER}:
+            self.assertIn(name, result.stdout)
+        self.assertNotIn("Upload this folder", result.stdout)
+        self.assertFalse(dest.exists())
+        for name in missing:
+            fixture_glb(refs / (name + "_trellis.glb"))
+        cruiser = vt / "build/godot/assets/ships" / bake.CRUISER
+        cruiser.mkdir(parents=True)
+        fixture_glb(cruiser / (bake.CRUISER + ".glb"), ["base.jpg", "detail.jpg"])
+        result = prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(dest.exists())
+        for item in ("base.jpg", "detail.jpg"):
+            self.assertIn(item, result.stdout)
+            (cruiser / item).write_bytes(b"map")
+        result = prepare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 45)
+        self.assertTrue((dest / bake.CRUISER / "detail.jpg").is_file())
+
     def test_prepare_only_needed_inputs(self):
         vt = self.root / "Downloads/voidsworn_test"
         recipe = vt / "recipe/hegemony_HB1"
@@ -506,7 +586,8 @@ class Tests(unittest.TestCase):
             self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
             self.assertIn(b"-I -B", raw)
         verifier = (HERE / "SYNC_FROM_DRIVE_CHECK.bat").read_text()
-        self.assertIn("--verify", verifier)
+        self.assertIn("--verify %*", verifier)
+        self.assertIn("--prepare-inputs --strict", (HERE / "PREPARE_DRIVE_INPUTS.bat").read_text())
         self.assertNotIn("build", verifier.lower())
 
 

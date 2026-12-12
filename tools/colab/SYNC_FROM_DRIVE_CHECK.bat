@@ -6,7 +6,8 @@ if not exist "%PY%" (
     pause
     exit /b 1
 )
-"%PY%" -I -B "%~dp0colab_bake_runner.py" --verify
+rem Optional arguments: --strict --pin FULL_SHA --faction all
+"%PY%" -I -B "%~dp0colab_bake_runner.py" --verify %*
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" echo Check failed. Stop here and share the message above.
 pause

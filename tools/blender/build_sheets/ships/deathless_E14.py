@@ -6,8 +6,8 @@
 # find a way to make it built around one larger gun and that's the center of the ring? Like a glass cannon basically". So the
 # ring stands upright and faces forward as in the concept, the ship runs through its middle, and the ship is built round one
 # big fixed gun whose muzzle is the glowing aperture at the ring's centre: the ring is that gun's focusing ring.
-# data.js d_jackal after issue 784 (branch opus/issue-784, the rules half of R256): one null lance, nlance F, the gauss kind;
-# ability phase, regen 2, reanimate; speed 3; no hangar. This branch merges 784's; main's data.js lists gauss T and gauss F until it merges.
+# d_jackal carries a forward null lance and twin forward Shade torpedo tubes.
+# The Archive guard variant (d_jackal_h) adds an all-round sentry on the stern block.
 # Designer of record: Opus (R205, R207); the Board is the final designer (R233, R236): the concept is a base.
 # +X bow, +Y port, +Z up. Bow (the lance's muzzle lip) x = +4.75, engine exit x = -4.75. The ring stands in the Y-Z plane.
 import math
@@ -47,7 +47,7 @@ def build_guard(K):
           size=0.48, slot='T', weapon='gsentry', inv='guard_spire', src='designed',
           note='Archive guard only: the null spire seated on the stern block roof, clear of the forward lance')
     K.change('Archive guard adds a null spire on the stern block',
-             'data.js d_jackal_h adds gsentry T; the base flare keeps its single null lance')
+             'd_jackal_h adds gsentry T to the base flare\'s null lance and twin torpedo tubes')
 
 
 VARIANTS = {'d_jackal_h': build_guard}
@@ -229,7 +229,7 @@ def build(K):
             K.loft_rings('E14_cage_%d_web%s' % (j, 'f' if xx > 0 else 'a'), web, 'gunv')
         K.built.append(dict(id='cage_%d' % j, kind='feather', inv=['cage'], shaped=True, detailed=True, subs=['blade', 'step']))
 
-    # ---------------- the weapons, by data.js slots: null lance (nlance F) and Shade torpedo launcher (torp F) ----------------
+    # ---------------- base weapons: null lance (nlance F) and Shade torpedo launcher (torp F) ----------------
     K.spinal('L1', (XL, 0.0, 0.0), LL, r=RL, slot='F', weapon='nlance', inv='lance', kind='lance',
              note='the null lance (data.js nlance F, issue 784): one fixed spinal rail gun on the gun heart\'s face, firing forward through the ring\'s centre; its muzzle, a recessed aperture with a glowing lens and a violet focus ring, is the ship\'s bow')
     # Forward Shade torpedo bow launcher (data.js torp F, issue #1988, 1 shot): twin recessed tubes in one hull-fused

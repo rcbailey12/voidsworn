@@ -1,6 +1,6 @@
 # corsair_A19: Hullbreaker gutship, the Mauler (Ashfall Hullbreakers destroyer, class Destroyer, 9.5 world units; issue 633).
 # Accepted picture: contrib/muse/design/class_family_corsair_2026_11/corsair_A19_beauty.jpg (v6, accepted by Ryan Nov 12 2026,
-# PR 625) and corsair_A19_sheet.jpg; designs.md is the design of record for the fittings. data.js c_reaver: torp F, scatter S,
+# PR 625) and corsair_A19_sheet.jpg; designs.md is the design of record for the fittings. tables.json c_reaver: torp F, scatter T,
 # ability reload. Ryan's ruling for the round: "the two mismatched casemates sit IN the bow face", whatever the beauty's
 # foredeck housings suggest; and on v4 and v5, no big gun on the prow ("added a giant front gun again?").
 # Measured off the whole concept first (R229): a long flat slab (hull length to beam about 5, length to height about 8.5), its
@@ -10,7 +10,7 @@
 # arms under the bow and under the forefoot.
 # The Board is the final designer (R233): the build keeps that mass and the wedge (round 2: the Board found round 1's bow
 # blunt and square from above), the two casemates in the narrow bow face under the plate's point, and makes the destroyer
-# lopsided: its whole scatter battery on the STARBOARD side (data.js scatter S) and the port flank widened by the side block
+# lopsided: two all-round scatter turrets resting to starboard and the port flank widened by the side block
 # with a big pale trophy plate. It is never a small A16 (the barge's wide body and pods) or a small A17 (the cruiser's boxy
 # head with two ears).
 # +X bow, +Y port, +Z up. Long tube muzzle about x = +4.83, engine exits about x = -4.66. Flat belly z = -0.5, stern block top 0.66.
@@ -409,8 +409,8 @@ def build(K):
     # ---------------- the dishes: large on the port bow shoulder, small on the starboard side of the stern block ----------------
     K.dish('D1', (3.0, 0.55, 0.427), 0.28, yaw=30, pitch=22, post=1.3, inv='dishes', note='the larger listening dish on the foredeck plate to port')
     K.dish('D2', (-3.45, -0.3, SB_TOP), 0.22, yaw=-55, pitch=18, post=1.25, inv='dishes', note='the small dish on the stern block, starboard')
-    # ---------------- the scatter battery: data.js scatter S, all on the starboard side ----------------
-    # R241 (issue 676): the scatter S slot (5 shots) shows its two matched spine turrets only; the three flank casemates S1 to S3
+    # ---------------- the scatter battery: all-round spine turrets (scatter T) ----------------
+    # R241 (issue 676): the scatter T slot shows its two matched spine turrets only; the three flank casemates S1 to S3
     # are cut (mixed barrels and sizes and fixed beside turning turrets)
     K.gun('S4', (1.12, -0.05, 0.58), -35, 4, barrels=2, cal=0.062, blen=0.72, size=0.62, slot='T', weapon='scatter', inv='deck_turrets',
           note='fore spine turret, resting to starboard')
@@ -484,8 +484,8 @@ def build(K):
     K.change('Issue 875 (R289): mixed-size, skewed slabs, overlapping patches, varied thickness and welded lap joints on every plated mass',
              'The issue 633 course builder made ordered rows; the faction kit\'s plating.py restores the irregular A16/A17 character without changing the trophy mix or paint stack')
 
-    K.change('The whole scatter battery on the starboard side: two spine turrets resting to starboard',
-             'data.js c_reaver: scatter S (one starboard battery); the picture\'s pods on both flanks and its foredeck guns have no other slot (R221)')
+    K.change('Two all-round scatter turrets on the spine rest facing starboard',
+             'tables.json c_reaver: scatter T (all-round); the picture\'s pods on both flanks and its foredeck guns have no other slot (R221)')
     K.change('One rocket casemate in the bow face (R2, the three short fat tubes); the long tube R1 and the three starboard flank casemates S1 to S3 cut',
              'R241 (Ryan, Nov 13 2026: "all ships should have weapons that match their actual weapons in game"; issue 676 weapon-match check): '
              'the mounts on one slot must match: a single long tube beside a three-tube cluster did not, and torp fires one shot a volley, so one launcher is the plain match; the casemates mixed one and two barrels and '
