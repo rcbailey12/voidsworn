@@ -41,9 +41,9 @@ set "LABEL=3123"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot pil"
 rem Set PIN_NEW to the reviewed PR head before queueing. Default is the tested implementation commit.
-rem PIN_OLD is origin/main at the W2 audit fix.
-if not defined PIN_NEW set "PIN_NEW=a9e85bb3ddabd02f1942162e020db6e55226ac41"
-set "PIN_OLD=ca3ad473ebb452104ff48c899a4b1d002b75c193"
+rem PIN_OLD is origin/main at the W2 merge.
+if not defined PIN_NEW set "PIN_NEW=9a7acedf9a1f86351173d658d007bcd58f04ea1c"
+set "PIN_OLD=71a039d90c3e045f133121cd5befdb2b832768d1"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
 set "OJ_SLOTS=1"
