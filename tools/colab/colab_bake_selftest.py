@@ -93,6 +93,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(sheets - set(ships), {"voidsworn_S9"})
         self.assertGreaterEqual(len(ships), 45)
         self.assertEqual(len(set(ships.values())), len(ships))
+        self.assertNotIn("BLOCKED", result.stdout)
         self.assertEqual(set(re.findall(r"^TODO (\w+) ", result.stdout, re.M)), set(ships))
         self.assertEqual(set(ships), set().union(*(bake.select(f, "") for f in bake.FACTIONS)))
         self.assertEqual(bake.select("voidsworn", "V14_23"), {"voidsworn_S9O": "V14_23"})
@@ -222,7 +223,7 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(self.cli("--verify", "--inputs", str(self.inputs)).returncode, 0)
 
     def fake_build(self, name, code, inputs, job, expected=None):
-        ref = bake.reference(inputs, name)
+        _, refs = bake.fingerprint(name, inputs)
         texture = code + "_base.png"
         (job / texture).write_bytes(b"test map")
         fixture_glb(job / (code + ".glb"), [texture])
@@ -234,7 +235,7 @@ class Tests(unittest.TestCase):
         bake.atomic_json(job / "timings.json", {"bake": 2})
         (job / "contact.png").write_bytes(b"proof")
         (job / "log_export_check.txt").write_text("PASS")
-        return list(job.iterdir()), {ref.name: bake.digest(ref)}
+        return list(job.iterdir()), refs
 
     def fixture(self):
         self.ref = self.inputs / (NAME + "_b0.npz")
@@ -256,6 +257,7 @@ class Tests(unittest.TestCase):
     def test_strict_preflight_stops_before_output_or_gpu(self):
         (self.inputs / (NAME + "_b0.npz")).write_bytes(b"ready")
         missing = "voidsworn_SF3"
+        (self.inputs / (missing + "_b0.npz")).touch()  # corrupt cache
         for mode in (("--dry-run",), ()):
             with self.subTest(mode=mode), self.simulated_run(
                     "--strict", "--ships", NAME + "," + missing, *mode) as (probe, build):
@@ -284,6 +286,73 @@ class Tests(unittest.TestCase):
         result = self.cli(*args, "--pin", PIN, "--faction", "voidsworn", "--ships", CODE)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_sheet_commands_and_external_preference(self):
+        for name in ("voidsworn_SF3", "voidsworn_SB4"):
+            recipe = bake.read(bake.RC / "ships" / (name + ".json"))
+            self.assertIsNone(bake.reference(self.inputs, name))
+            steps = list(bake.ship_steps(name, self.root, None))
+            b0 = self.root / "b0.npz"
+            self.assertEqual(steps[1], bake.Step(3, "b0dump", bake.blender(
+                bake.R / "sil_dump.py", b0, "build", "sheet_hull", recipe["cell"]), "[sil] dumped"))
+            self.assertFalse(any(step.stage == 2 for step in steps))
+            npz = self.inputs / (name + "_b0.npz")
+            npz.write_bytes(b"cached")
+            self.assertEqual(bake.reference(self.inputs, name), npz)
+            cached = list(bake.ship_steps(name, self.root, npz))
+            self.assertEqual(steps[2:], cached[2:])
+            self.assertIn(str(b0), next(step.argv for step in steps if step.label == "bake"))
+            glb = self.inputs / (name + "_trellis.glb")
+            fixture_glb(glb)
+            self.assertEqual(bake.fingerprint(name, self.inputs), (glb.name, {glb.name: bake.digest(glb)}))
+
+    def test_sheet_requires_recipe_and_source(self):
+        name = "voidsworn_SF3"
+        recipes = self.root / "ships"
+        recipes.mkdir()
+        recipe = recipes / (name + ".json")
+        with patch.object(bake, "RC", self.root):
+            bake.atomic_json(recipe, dict(hull="other", sheet=name))
+            with self.assertRaisesRegex(ValueError, "No build sheet"):
+                bake.reference(self.inputs, name)
+            bake.atomic_json(recipe, dict(hull="sheet_hull", sheet="absent"))
+            with self.assertRaisesRegex(ValueError, "Missing build sheet"):
+                bake.reference(self.inputs, name)
+
+    def test_sheet_offline_and_resume(self):
+        name = "voidsworn_SF3"
+        with self.simulated_run("--strict", "--ships", name):
+            bake.main()
+        args = ("--verify", "--strict", "--pin", PIN, "--ships", name)
+        result = self.cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = self.out / "run_manifest.json"
+        run = bake.read(manifest)
+        refs = run["inputs"][name]
+        self.assertEqual(refs["reference_mode"], "sheet_hull")
+        self.assertEqual(set(refs), {"reference_mode", name + ".json", name + ".py", name + "_inv.py"})
+        sheets = self.root / "build_sheets/ships"
+        sheets.mkdir(parents=True)
+        for source in bake.sheet_sources(name):
+            if source.suffix == ".py":
+                (sheets / source.name).write_bytes(source.read_bytes())
+        with patch.object(bake, "BL", self.root):
+            bake.verify(self.out, PIN, run["targets"])
+            (sheets / (name + "_inv.py")).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Changed inputs"):
+                bake.verify(self.out, PIN, run["targets"])
+        marker = self.out / name / ".done.json"
+        row = bake.read(marker)
+        row["inputs"][name + ".py"] = "0" * 64
+        bake.atomic_json(marker, row)
+        self.assertNotEqual(self.cli(*args).returncode, 0)
+        # Even matching forged receipts must disagree with the actual checkout.
+        run["completed"][name] = row
+        run["inputs"][name] = row["inputs"]
+        bake.atomic_json(manifest, run)
+        self.assertIn("Changed inputs", self.cli(*args).stderr)
+        with self.assertRaisesRegex(ValueError, "Changed inputs"):
+            bake.plan(self.out, PIN, run["targets"], self.inputs)
+
     def test_strict_verify_full_fleet(self):
         for name in bake.discover():
             (self.inputs / (name + "_b0.npz")).write_bytes(b"reference")
@@ -296,6 +365,8 @@ class Tests(unittest.TestCase):
     def test_partial_fleet_then_resume(self):
         targets = bake.discover()
         missing = {"voidsworn_SF3", "voidsworn_SB4"}
+        for name in missing:
+            (self.inputs / (name + "_b0.npz")).touch()
         ready = targets.keys() - missing
         self.assertEqual(len(ready), 43)
         for name in ready:
@@ -523,8 +594,6 @@ class Tests(unittest.TestCase):
             self.assertIn(name, result.stdout)
         self.assertNotIn("Upload this folder", result.stdout)
         self.assertFalse(dest.exists())
-        for name in missing:
-            fixture_glb(refs / (name + "_trellis.glb"))
         cruiser = vt / "build/godot/assets/ships" / bake.CRUISER
         cruiser.mkdir(parents=True)
         fixture_glb(cruiser / (bake.CRUISER + ".glb"), ["base.jpg", "detail.jpg"])
@@ -536,7 +605,10 @@ class Tests(unittest.TestCase):
             (cruiser / item).write_bytes(b"map")
         result = prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 45)
+        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 43)
+        for name in missing:
+            self.assertIn(f"INFO {name}: using build sheet hull", result.stdout)
+            self.assertIsNone(bake.reference(dest, name))
         self.assertTrue((dest / bake.CRUISER / "detail.jpg").is_file())
 
     def test_prepare_only_needed_inputs(self):
