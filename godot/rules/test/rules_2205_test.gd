@@ -37,6 +37,13 @@ func _init() -> void:
 	_shields()
 	_determinism()
 	_kill_and_arc()
+	_empty_rounds()
+	_escapes()
+	_threats()
+	_planned_aim()
+	_breakthrough()
+	_board_activation()
+	_reassembly_credit()
 	print("rules_2205: ", failures, " failures")
 	quit(0 if failures == 0 else 1)
 
@@ -316,3 +323,227 @@ func _kill_and_arc() -> void:
 	check(mounts == [["torp", "F"], ["scatter", "T"]] and c.HULLS.c_reaver.w == mounts
 		and not r.inArc({"q": 8, "r": 8, "facing": 0}, {"q": 7, "r": 8}, "R"),
 		"M5 the Reaver's spine turrets share one symmetric Scatter mount")
+
+
+# Issue 3728. Use the same stepped queue as the scene, including a saved
+# round in which the last hull has just burned out.
+func _empty_rounds() -> void:
+	setup("matriarch", "chorus", ["b_brood"], ["B:0:1"])
+	check(r.treeHas("broodReserve") and api.phase == "player" and api._pendingP().size() == 1,
+		"Reserve leaves a lone Chorus carrier deployable")
+	setup("nekhet", "deathless", ["d_jackal"], [], null, ["h_picket", "h_picket"])
+	var ship: Dictionary = r.caps("player")[0]
+	ship.pflag = false
+	ship.hp = 1
+	ship.st.fire = 1
+	ship.st.fireDmg = ship.maxHp  # Lethal even after Eclipse regeneration.
+	r.B.legion.player.max = 1
+	r.B.cp0 = null
+	api.round_saves = true
+	for e in r.caps("enemy"): e.activated = true
+	api.end_activation(ship.id)
+	var snap := api.take_round_snapshot()
+	check(api.phase == "enemy" and ship.dead and ship.riseAt == 3 and snap.get("round") == 2,
+		"Round two burnout sends play to the enemy while the last wreck waits")
+	if not snap.is_empty():
+		for restored in [false, true]:
+			if restored:
+				check(api.restore_round(snap.bytes, snap.size, snap.fp) == "" and api.phase == "enemy",
+					"Continue sends the empty round to the same enemy batch")
+			var activations := 0
+			for i in 5:
+				if api.phase != "enemy": break
+				for event in api.step():
+					if event.t == "activation" and event.side == "enemy": activations += 1
+			check(activations == 2 and api.phase == "player" and r.B.round == 3 and api._pendingP().size() == 1
+				and api.unit(ship.id).risen == 3, "Both enemies act once and the wreck returns (restore %s)" % restored)
+	api.round_saves = false
+	setup("vex", "voidsworn", ["warden"])
+	r.caps("player")[0].treeOff = 1
+	r.B.cfg.kind = "boss"
+	r.B.campaign = true
+	api._prep()
+	for i in (API.MAX_EMPTY_ROUNDS + 1) * 2:
+		if api.phase != "enemy": break
+		api.step()
+	check(api.phase == "over" and api.battle_result() == "loss" and r.B.round <= API.MAX_EMPTY_ROUNDS + 1,
+		"A permanently missing deployment cannot keep passing empty rounds")
+
+
+func _escapes() -> void:
+	for escorts in [0, 1]:
+		for objective in ["hunt", "intercept"]:
+			setup("vex", "voidsworn", ["warden"])
+			var enemies := r.caps("enemy")
+			enemies[1].dead = escorts == 0
+			var target: Dictionary = enemies[0]
+			if objective == "hunt":
+				target.flagship = true
+				r.B.obj = {"type": "hunt", "rounds": 1}
+				r.B.round = 2
+				r.objectiveTick([])
+			else:
+				target.transport = true
+				r.B.obj = {"type": "intercept", "need": 1, "total": 1, "exitR": target.r}
+				r.objAfterMove(target)
+			var cause := "flagship_escaped" if objective == "hunt" else "convoy_escaped"
+			check(target.get("fled") and r.B.over == "win" and r.B.get("partial") and r.end_cause == cause,
+				"%s escape pays partial rewards with %d escorts" % [objective, escorts])
+
+
+func _threats() -> void:
+	setup("vex", "voidsworn", ["warden"], [], null, ["warden"], "voidsworn")
+	var warden: Dictionary = r.caps("enemy")[0]
+	warden.weapons[0].off = 2
+	var threat := api.threat_both(warden.id)
+	check(warden.weapons[1].k == "flak" and r.weaponReady(warden.weapons[1]) and threat.dmg.is_empty()
+		and threat.n.is_empty() and threat.attackers.is_empty(), "A Warden with only flak threatens no capital")
+	setup("vex", "voidsworn", ["warden"], [], null, ["reliquary"], "voidsworn")
+	var carrier: Dictionary = r.caps("enemy")[0]
+	var wing: Dictionary = r.squadronsOf(carrier)[0]
+	at(carrier, 7, 8)
+	at(wing, 8, 8)
+	wing.mp = 0
+	var destination := r.hkey(10, 8)
+	threat = api.threat_both(wing.id)
+	check(threat.attackers.get(destination) == [wing.id] and threat.n.get(destination) == 1 and wing.mp == 0,
+		"A spent wing projects next turn's movement once without moving")
+
+
+func _planned_aim() -> void:
+	setup("maren", "hegemony", ["h_picket", "h_picket", "h_picket"], ["B:0:0"])
+	var fleet := r.caps("player")
+	var ship: Dictionary = fleet[0]
+	var target: Dictionary = r.caps("enemy")[0]
+	at(ship, 8, 8)
+	at(fleet[1], 9, 7)
+	at(fleet[2], 9, 9)
+	at(target, 12, 8, 3)
+	var move := {}
+	for state in api.reach(ship.id):
+		if state.q == 9 and state.r == 8 and state.f == 0:
+			move = state
+			break
+	check(not move.is_empty(), "Formation move is legal")
+	if move.is_empty(): return
+	var dice: int = r.rng.rng_s
+	var planned := api.preview_fire_at(ship.id, 0, target.id, move)
+	at(fleet[2], 6, 9)
+	var alone := api.preview_fire_at(ship.id, 0, target.id, move)
+	at(fleet[2], 9, 9)
+	check(planned.bears and planned.hit == alone.hit + 10 and not ship.get("treeFormation") and dice == r.rng.rng_s,
+		"Formation needs two other hulls and a preview spends no dice")
+	check(api.move(ship.id, move) and planned.hit == api.preview_fire(ship.id, 0, target.id).hit,
+		"Formation odds survive committing the move")
+	setup("sable", "corsair", ["c_reaver"])
+	ship = r.caps("player")[0]
+	target = r.caps("enemy")[0]
+	at(ship, 8, 8)
+	at(target, 10, 8, 3)
+	var base := r.hitChance(ship, ship.weapons[1], target)
+	var torpedo := r.hitChance(ship, ship.weapons[0], target)
+	ship.m3AimR = r.B.round
+	var forecast: Dictionary = r.previewVolley(ship, [1], target)[1]
+	check(forecast.hit == base + 10 and r.hitChance(ship, ship.weapons[1], target, true) == base
+		and r.hitChance(ship, ship.weapons[0], target) == torpedo, "Sable boosts direct fire only")
+	api.take_events()
+	api.fire(ship.id, 1, target.id)
+	var shots := api.take_events().filter(func(e): return e.t == "fire" and e.unit == ship.id)
+	check(shots.size() == 1 and shots[0].hc == forecast.hit, "Sable preview equals live hit odds")
+
+
+func _breakthrough() -> void:
+	for action in ["ram", "command", "fatal ram"]:
+		setup("vex", "voidsworn", ["penitent"])
+		var ship: Dictionary = r.caps("player")[0]
+		at(ship, 8, 8)
+		at(r.caps("enemy")[0], 10, 8, 3)
+		r.B.obj = {"type": "break", "exitC": 13, "need": 1}
+		if action == "command":
+			r.treeStepToward(ship, {"q": 9, "r": 8}, 1)
+		else:
+			if action == "fatal ram":
+				ship.hp = 1
+				ship.shp = 0
+				r.syncShields(ship)
+			check(r.ramUnit(ship), "Ram reaches the exit")
+		if action == "fatal ram":
+			check(ship.dead and not ship.get("exited"), "Recoil deaths cannot jump clear")
+		else:
+			check(ship.get("exited") and r.end_cause == "breakthrough", action + " earns a surviving exit")
+
+
+func _board_activation() -> void:
+	setup("vex", "voidsworn", ["warden", "warden"])
+	var fleet := r.caps("player")
+	var target: Dictionary = r.caps("enemy")[0]
+	at(fleet[0], 7, 8)
+	at(fleet[1], 9, 8)
+	at(target, 10, 8, 3)
+	api.take_events()
+	var version := api.version
+	check(not api.board(fleet[0].id, target.id) and r.B.get("activeUnit") == null
+		and api.take_events().is_empty() and api.version == version, "Rejected boarding claims no activation")
+	check(api.board(fleet[1].id, target.id), "A different ship can immediately board")
+
+
+func _reassembly_credit() -> void:
+	setup("vex", "voidsworn", ["warden", "harrow"], [], null, ["d_jackal"], "deathless")
+	var fleet := r.caps("player")
+	var wreck: Dictionary = r.caps("enemy")[0]
+	r.B.legion.enemy.max = 1
+	for ship in fleet:
+		var hit := r._combat_hull(wreck, wreck.hp, r._combat_source(ship, ship.weapons[0]))
+		r.killUnit(wreck, ship, false, hit)
+		if ship == fleet[0]:
+			check(ship.kills == 1 and wreck.get("riseAt") == 2, "First kill is provisional")
+			r.B.round += 1
+			r.legionTurn("enemy")
+			check(ship.kills == 0 and not wreck.has("killedBy") and not wreck.has("killCause"),
+				"Reassembly reverses provisional credit and clears attribution")
+	check(wreck.killedBy == fleet[1].name and fleet[1].kills == 1 and not r.B.combat_events[0].is_killing_blow
+		and r.B.combat_events[1].is_killing_blow, "Only the second attacker owns the final kill")
+	c.newRun("vex", "voidsworn", {})
+	c.RUN.fleet = r.RUN.fleet
+	c.B = r.B
+	c.finishBattle("win")
+	for i in 2:
+		var row: Dictionary = r.B.ship_rollups[fleet[i].id]
+		check(row.kills == i and fleet[i].ship.car.kills == i and row.captain_xp == 8 + i * 12,
+			"Report, career and captain XP agree for attacker %d" % i)
+
+	# Fire can retain an origin in the report, but queueDeath passes no attacker.
+	setup("vex", "voidsworn", ["warden"], [], null, ["d_jackal"], "deathless")
+	var attacker: Dictionary = r.caps("player")[0]
+	wreck = r.caps("enemy")[0]
+	r.B.legion.enemy.max = 1
+	attacker.kills = 1
+	r._combat_status(wreck, "fire", r._combat_source(attacker, attacker.weapons[0]))
+	r.queueDeath(wreck, [], r._combat_tick(wreck, "fire", "Fire", wreck.hp))
+	r.flush_deferred()
+	r.B.round += 1
+	r.legionTurn("enemy")
+	check(not wreck.dead and attacker.kills == 1 and r.B.ship_rollups[attacker.id].kills == 0,
+		"Undoing a burn-out cannot take an unrelated unit kill")
+	setup("vex", "voidsworn", ["warden"], [], null, ["d_jackal"], "deathless")
+	attacker = r.caps("player")[0]
+	wreck = r.caps("enemy")[0]
+	r.B.legion.enemy.max = 1
+	r.killUnit(wreck, attacker)
+	r.B.round += 1
+	r.legionTurn("enemy")
+	check(not wreck.dead and attacker.kills == 0, "A kill without a fatal hit also reverses on reassembly")
+
+	# Wing kills roll up to the carrier in the report and to the wing on the board.
+	setup("ashgrove", "voidsworn", ["reliquary"], [], null, ["d_jackal"], "deathless")
+	var carrier: Dictionary = r.caps("player")[0]
+	var wing: Dictionary = r.squadronsOf(carrier)[0]
+	wreck = r.caps("enemy")[0]
+	r.B.legion.enemy.max = 1
+	carrier.kills = 1
+	var fatal := r._combat_hull(wreck, wreck.hp, r._combat_source(wing, wing.weapons[0]))
+	r.killUnit(wreck, wing, false, fatal)
+	r.B.round += 1
+	r.legionTurn("enemy")
+	check(not wreck.dead and wing.kills == 0 and carrier.kills == 1 and r.B.ship_rollups[carrier.id].kills == 0,
+		"Reassembly removes the wing's kill and preserves its carrier's other kills")

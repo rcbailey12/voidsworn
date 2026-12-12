@@ -103,7 +103,7 @@ const TIPS := [
 	["target", "Firing", "A red ring marks an enemy your ship can aim at. Click it to see the hit chance and expected damage. Click again or press Enter to fire. Use keys 1 to 6 to arm just one gun."],
 	["fired", "Taking turns", "Sides take turns, one ship at a time, until every ship has acted. That is one round. Press Space to end this ship early, or Tab for the next ship. A ship with nothing left to do ends itself."],
 	["move", "Shields and hull", "The blue bar shows your shield pool. All four sides share it. Sides with more coverage block more damage while shields hold. Shields recharge each round. The pale bar shows hull. Hull damage needs repairs."],
-	["threat", "Threat map", "Press R for the threat map. It shades every hex enemy guns can reach next turn. Darker means more damage waiting there."],
+	["threat", "Threat map", "Press R to see where enemy ships and wings can fire next turn. Darker means more raw firepower before misses, shields and armor. Point defense is excluded."],
 	["reinforce_warn", "More ships are coming", "Reinforcements arrive at the map edge. A glowing strip on the edge marks where they will enter, and a toast names the ship when they do. A new arrival acts in the turn order like any other ship."],
 	["close", "Close action", "Up close you have two more attacks. Press X to ram an enemy dead ahead. Press G to board an enemy next to your ship. Win a boarding and the ship is yours for the rest of the fight."],
 	["resolve", "Admiral's Command", "Your admiral's Command is ready. Hover over it to see what it does now and what waiting adds. You can give it once per battle. The icon turns orange after the first press. Press again to give the order."],
@@ -7184,11 +7184,14 @@ func _board_odds_text(id: String, b: Dictionary) -> String:
 	return "[b]%s[/b]: [color=#ffb23e]%d%% %s chance[/color], %s. Kills about %d defenders; you lose about %d of %d crew." % [_name(b["target"]), cap, word, cap_t, int(b["kill"]), loss, crew]
 
 
+const BOARD_OUT_OF_REACH := "Out of reach: boarding needs an enemy ship next to yours."
+
+
 func _board_tip(id: String, tid: String) -> String:
 	for b in _ui(id).get("board", []):
 		if str(b["target"]) == tid:
 			return "[b][color=#ffc04d]Board[/color][/b]\n%s\n[color=#ff8a3a]Click to send the boarders. Esc cancels.[/color]" % _board_odds_text(id, b)
-	return "[b][color=#ffc04d]Board[/color][/b]\n[color=#a7b09d]Out of reach: boarding needs an enemy ship next to yours.[/color]"
+	return "[b][color=#ffc04d]Board[/color][/b]\n[color=#a7b09d]%s[/color]" % BOARD_OUT_OF_REACH
 
 
 # the nova shell's blast around a centre hex: the 7 hexes, every ship inside, and the friendly ones (empty unless the
@@ -7865,12 +7868,14 @@ func _on_click() -> void:
 			_ram_commit()
 			return
 	if mode == "board" and not s.is_empty():
-		mode = ""
 		if not u.is_empty() and u["side"] == "enemy":
 			var id := sel
 			var tid: String = u["id"]
+			if not _cmd(func(): return api.board(id, tid)):
+				hud.toast(BOARD_OUT_OF_REACH)
+				return
 			plog.act("board", {"target": str(u.get("cls", ""))})
-			_cmd(func(): return api.board(id, tid))
+		mode = ""
 		_refresh_ui()
 		return
 	if wing_sel != "":
@@ -8928,7 +8933,15 @@ func _on_action(name: String, arg) -> void:
 			hud.hide_end()
 			_finish(result)
 		"retreat":
-			if can_retreat and _can_act():
+			if can_retreat and _can_act() and hud.menu == null:
+				var cost := "Leave this battle?"
+				if in_campaign:
+					cost = "Return to the previous stop. Each surviving ship loses 10% of its maximum hull."
+				hud.show_menu("Retreat?", [["Stay", "menu_close"], ["Retreat", "retreat_confirm"]], 0, cost)
+				hud.menu.set_meta("retreat_prompt", true)
+		"retreat_confirm":
+			if can_retreat and _can_act() and hud.menu != null and hud.menu.has_meta("retreat_prompt"):
+				hud.hide_menu()
 				ended = true
 				result = {"result": "retreat", "rounds": int(V["round"]), "errors": errors.duplicate(), "secs": Time.get_ticks_msec() / 1000.0 - t_start, "view": V}
 				_play_log_out("retreat")

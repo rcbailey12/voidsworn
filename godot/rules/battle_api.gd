@@ -275,9 +275,8 @@ func _prep() -> void: # ui3d.js prepBattle
 	if _alt:
 		R.startSideTurn("enemy"); R.flush_deferred()
 	B["busy"] = true; R.swarmPhase("player"); R.flush_deferred(); B["busy"] = false
-	phase = "over" if R.jt(B.get("over")) else "player"
-	R.emit({"t": "round", "round": int(B["round"])}); R.emit({"t": "side", "side": "player"})
-	_round_capture()
+	R.emit({"t": "round", "round": int(B["round"])})
+	_player_handoff()
 
 # ---------------- reading state ----------------
 func unit(id: String) -> Variant:
@@ -386,7 +385,10 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 	if R.jt(B.get("over")):
 		_finish(); return
 	var a = B.get("activeUnit")
-	if not R.jt(B.get("alt")) or a == null: return
+	if not R.jt(B.get("alt")): return
+	if a == null:
+		if _pendingP().is_empty(): _ai_step_begin()
+		return
 	if R.jt(a.get("dead")): end_activation(); return
 	# Issue 2463 (Astra on PR 2470): a ship a person plays is never ended under them by the rules' old test. The battle
 	# scene hands it over from the shared verdict (rules.gd canStillAct through ui_info "can_act"), with its "nothing left"
@@ -525,10 +527,10 @@ func _i_ram(id: String) -> bool:
 func board(id: String, target_id: String) -> bool:
 	_enter()
 	if halted != "": var h = false; _leave(false); return h
-	var r = _i_board(id, target_id); _leave(true); return r
+	var r = _i_board(id, target_id); _leave(r); return r
 func _i_board(id: String, target_id: String) -> bool:
 	var u = unit(id); var t = unit(target_id)
-	if t == null or not _guard(u): return false
+	if t == null or not JSM.has_same(R.boardTargets(u), t) or not _guard(u): return false
 	R.B["busy"] = true; var ok = R.boardUnit(u, t); _after_act(); return ok
 # Issue 1450 (Ryan, Nov 21 2026): take back the ship's last move or turn, while nothing else has happened since (no shot, ram,
 # boarding, ability, order, Command, dice or other change: rules.gd canUndo). view().units[i].undo says when it is allowed.
@@ -776,13 +778,24 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 	for e in list:
 		var ws = []
 		for w in e["weapons"]:
-			if R.le(w.get("off"), 1) and R.le(w.get("cdLeft"), 1): ws.append(w)   # JS: undefined <= 1 is false (B-20 refits never count)
+			if w["k"] != "flak" and R.le(w.get("off"), 1) and R.le(w.get("cdLeft"), 1): ws.append(w)   # JS: undefined <= 1 is false (B-20 refits never count)
 		if ws.size() == 0: continue
 		var seen := {}; var states = []
 		var all = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
-		if not R.jt(e.get("isSq")): all += R.computeReach(e, true).states
+		var mover = e
+		var turret_wing := false
+		var leash := Callable()
+		if R.jt(e.get("isSq")):
+			# Wings can already have spent this round's movement in swarmPhase.
+			mover = e.duplicate()
+			mover["mp"] = max(1, e["speed"] - e["st"]["engine"])
+			mover["postFire"] = false
+			leash = R.sqLeash(mover, R.sqOrder(mover)).allows
+			turret_wing = ws.all(func(gun): return gun["arc"] == "T")
+		all += R.computeReach(mover, true).states
 		for st in all:
-			var k = str(int(st.q)) + "," + str(int(st.r)) + "," + str(int(st.f))
+			if leash.is_valid() and not leash.call(st): continue
+			var k = Vector3i(int(st.q), int(st.r), 0 if turret_wing else int(st.f))
 			if seen.has(k): continue
 			seen[k] = true; states.append(st)
 		var per := {}; var maxR = 0.0; var mul = e["dmg"] if R.jt(e.get("dmg")) else 1
@@ -799,7 +812,7 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 			for n in lc["near"]:
 				var val = 0.0
 				for w in ws:
-					if n.d > w["r"] or not R.inArc(v, n.h, w["arc"]): continue
+					if n.d < 1 or n.d > w["r"] or not R.inArc(v, n.h, w["arc"]): continue
 					val += w["shots"] * w["dmg"] * mul
 				if val == 0.0: continue
 				var l = lc["los"].get(n.k)
@@ -1120,8 +1133,7 @@ func _c_end() -> void:
 	B["busy"] = false; R.hook("round")
 	if R.jt(B.get("over")):
 		_finish(); return
-	phase = "player"; R.emit({"t": "side", "side": "player"})
-	_round_capture()
+	_player_handoff()
 
 func _pendingP() -> Array:
 	var o := []
@@ -1175,9 +1187,38 @@ func _next_round() -> void: # ui3d.js nextRound
 	R.hook("round")
 	if R.jt(B.get("over")):
 		_finish(); return
+	_player_handoff()
+
+# A wreck can burn out after the round's reassembly tick. Let the normal enemy
+# queue play out, even across step() calls. A permanently blocked reserve must
+# eventually concede, including when neither side can field an activation.
+const MAX_EMPTY_ROUNDS := 8
+
+func _player_handoff(restored := false) -> void:
+	var B = R.B
+	if R.jt(B.get("over")):
+		_finish()
+		return
 	phase = "player"
-	R.emit({"t": "side", "side": "player"})
-	_round_capture()
+	if not _pendingP().is_empty():
+		B.erase("emptyRounds")
+		R.emit({"t": "side", "side": "player"})
+		if not restored: _round_capture()
+		return
+	R.checkEnd()
+	if not R.jt(B.get("over")) and B.get("emptyRounds", 0) >= MAX_EMPTY_ROUNDS:
+		R.logm("No ships can return to the field. The battle is lost.", "e")
+		# Boss battles cannot settle as a retreat.
+		if B["cfg"].get("kind") != "boss": B["withdraw"] = true
+		R._set_battle_end("loss", "fleet_lost")
+	if R.jt(B.get("over")):
+		_finish()
+		return
+	if not restored: _round_capture()
+	B["emptyRounds"] = B.get("emptyRounds", 0) + 1
+	if _alt: _ai_step_begin()
+	else: _i_end_turn()
+
 func _finish() -> void:
 	phase = "over"; _queue.clear(); R.emit({"t": "end", "result": R.B["over"]})
 
@@ -1267,7 +1308,8 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]; _alt = bool(S["alt"])
 	_c_order = S["c"][0]; _c_i = int(S["c"][1]); _c_g = int(S["c"][2]); _c_done = S["c"][3]
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""
-	R.emit({"t": "round", "round": int(R.B["round"])}); R.emit({"t": "side", "side": "player"})
+	R.emit({"t": "round", "round": int(R.B["round"])})
+	_player_handoff(true)
 	return ""
 
 func _round_snapshot_has_shape(s: Variant) -> bool:
