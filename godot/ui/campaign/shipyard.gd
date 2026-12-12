@@ -150,6 +150,37 @@ func _build_head(page: VBoxContainer) -> void:
 	Kit.append_text(info, "Repairs cost %s %s per 2 hull, rounded up. A Mark upgrade adds 20%% hull and shields and 15%% damage. New %s come with a fresh %s." % [rate, unit, hull_word, rank], "Shipyard list", "detail", k)
 
 
+const PODIUM_HOLD := &"_shipyard_podium_hold"
+
+
+# The UI owns this handle across page redraws. The podium stays parented to
+# the current stage, and can be freed synchronously by this separate listener.
+class PodiumHold extends RefCounted:
+	var podium: Control
+	var ui: CanvasLayer
+	var run: Dictionary
+	var sector: int
+	var stop: String
+
+	func _init(owner_ui, bay: Control) -> void:
+		ui = owner_ui
+		podium = bay
+		run = ui.C.RUN
+		sector = run.sector
+		stop = str(ui.C.page.data.node.id)
+		ui.C.changed.connect(check_stop)
+		ui.tree_exiting.connect(release)
+
+	func check_stop() -> void:
+		if ui.C.page.get("kind") != "shipyard" or not is_same(run, ui.C.RUN) \
+				or sector != run.sector or stop != str(ui.C.page.data.node.id):
+			release()
+
+	func release() -> void:
+		ui.remove_meta(PODIUM_HOLD)
+		if is_instance_valid(podium): podium.free()
+
+
 func _build_bay() -> Control:
 	var bay := _column(6)
 	bay.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -172,6 +203,13 @@ func _build_bay() -> Control:
 	backing.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage.add_child(backing)
 	bay.add_child(_stage)
+	# Claim the bay synchronously. The old page can be deleted before deferred model setup.
+	if ui.has_meta(PODIUM_HOLD):
+		var held: PodiumHold = ui.get_meta(PODIUM_HOLD)
+		held.check_stop()
+		if is_instance_valid(held.podium):
+			_podium = held.podium
+			_podium.move_gantry(_stage)
 	_bay_status = _word("", GS.TEXT2)
 	bay.add_child(_bay_status)
 	return bay
@@ -552,6 +590,7 @@ func _reset_meters() -> void:
 
 
 func _show_model(ship: Dictionary, candidate: bool) -> void:
+	if C.page.get("kind") != "shipyard" or is_queued_for_deletion(): return
 	_preview_tpl = str(ship["tpl"]) if candidate else ""
 	if not _stage.is_inside_tree():
 		# ShipView's fitted mesh transforms are valid only after the bay has entered the tree.
@@ -561,6 +600,7 @@ func _show_model(ship: Dictionary, candidate: bool) -> void:
 		_podium = Podium.new()
 		_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		_stage.add_child(_podium)
+		ui.set_meta(PODIUM_HOLD, PodiumHold.new(ui, _podium))
 	_podium.modulate = Color(0.81, 0.9, 1.0) if candidate else Color.WHITE
 	_podium.show_gantry_ship(C, ship, GS.TEXT2, ui._reduce_motion(), candidate)
 	_bay_code.text = _podium.code

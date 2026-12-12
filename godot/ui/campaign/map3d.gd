@@ -932,8 +932,7 @@ func _build_region() -> void:
 			# Issue 3114 Run 2: smaller, deeper contested planet tucked into the outer lower-right margin,
 			# lit directly by the 3D Hollow Sun with a shadowed night side melting into the sector nebula.
 			landmark.position += WORLD_PLANET_OFFSET - CAM_DIR.normalized() * WORLD_PLANET_DEPTH_PUSH
-			var surface := ShaderMaterial.new()
-			surface.shader = ShaderKeep.of(System.SH.briefing_world())
+			var surface: ShaderMaterial = sys.mat("BRIEFING_WORLD")
 			var planet = sys.planet(landmark, System.PLANETS[1], WORLD_PLANET_RADIUS, Vector3.ZERO, true, surface)
 			var sun_col: Color = (sys.approach["sun_color"] as Color).lerp(Color(1.0, 0.78, 0.56), 0.65)
 			var neb_amb := Color(0.06, 0.09, 0.15)

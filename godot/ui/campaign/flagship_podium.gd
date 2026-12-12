@@ -314,6 +314,15 @@ func _init_bay(run: Dictionary) -> void:
 		world.ready.connect(_bay_sky.bind(world, e, run), CONNECT_ONE_SHOT)
 
 
+# The outgoing page is queued for deletion. Transfer its live viewport before
+# that happens. ShipView and Fx tear down render state on tree exit, so retire
+# only those children first and let show_gantry_ship install current wear.
+func move_gantry(stage: Control) -> void:
+	_retire_gantry_ship()
+	reparent(stage, false)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
 func _retire_gantry_ship() -> void:
 	# Fx._exit_tree retires outstanding jobs without waiting. Keep its view alive until then.
 	if is_instance_valid(_fx):

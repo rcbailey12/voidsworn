@@ -134,7 +134,7 @@ const CODES := {
 }
 
 func _sh(name: String) -> Shader:
-	return ShaderKeep.of(CODES[name])
+	return ShaderKeep.of(SH.briefing_world() if name == "BRIEFING_WORLD" else CODES[name])
 func mat(name: String, params: Dictionary = {}) -> ShaderMaterial:
 	var m = ShaderMaterial.new(); m.shader = _sh(name)
 	for k in params: m.set_shader_parameter(k, params[k])

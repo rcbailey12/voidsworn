@@ -312,6 +312,9 @@ func _check_loaded_mesh() -> void:
 		check(yard.selected["uid"] == uid and stage.installed and yard._bay_code.text == codes[uid], "%s selected in the bay" % codes[uid])
 		if stage.installed:
 			check(not stage.spin, "%s holds still with reduced motion" % codes[uid])
+			# The previous hull's orbit now survives redraws. Check beacons at rest pitch.
+			stage._pitch = 18.0
+			stage._frame()
 			_check_authored_bay(stage)
 			spans.append(stage._bounds.get_longest_axis_size())
 			for pitch in [4.0, 18.0, 44.0]:
@@ -332,6 +335,30 @@ func _check_loaded_mesh() -> void:
 	check(spans.size() == 2 and want > 1.5 and absf(spans[1] / spans[0] - want) < 0.1 * want,
 		"the framing check covers distinct escort and dreadnought scales (%.2f to 1, the size law gives %.2f)"
 		% [spans[1] / spans[0] if spans.size() == 2 else 0.0, want])
+	var leaving: Podium = _yard()._podium
+	var viewport := leaving._vp
+	var orphans := Node.get_orphan_node_ids()
+	C.show_page("map", {}, [])
+	check(not ui.has_meta(Yard.PODIUM_HOLD) and not is_instance_valid(leaving) and not is_instance_valid(viewport),
+		"leaving the shipyard immediately frees the held podium and viewport")
+	await _frames()
+	check(Node.get_orphan_node_ids().all(func(id): return id in orphans), "departure leaves no new orphan nodes")
+	C.shipyardScreen(stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	leaving = _yard()._podium
+	viewport = leaving._vp
+	var other_stop: Dictionary = stop.duplicate(true)
+	other_stop.id = "SY-B"
+	C.shipyardScreen(other_stop)
+	check(not ui.has_meta(Yard.PODIUM_HOLD) and not is_instance_valid(leaving) and not is_instance_valid(viewport),
+		"changing stops releases the old bay before rendering the next one")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	leaving = _yard()._podium
+	viewport = leaving._vp
+	root.remove_child(ui)
+	check(not ui.has_meta(Yard.PODIUM_HOLD) and not is_instance_valid(leaving) and not is_instance_valid(viewport),
+		"UI tree exit releases the bay even while the shipyard page is active")
+	ui.free()
 	settings.free()
 	manifest.clear()
 	manifest.merge(saved)
@@ -397,6 +424,10 @@ func _check_podium_reuse(yard: Yard, stage: Podium, escort: Dictionary, other: D
 
 func _check_projected_wear(ship: Dictionary, stage: Podium) -> void:
 	var uid: String = ship["uid"]
+	var viewport := stage._vp
+	var camera := stage._camera
+	var orbit := stage._pivot.basis
+	var sky := stage._env.sky
 	var dressing = stage._fx.ship(uid)
 	var repair := _button("repair", uid)
 	var before := _snapshot()
@@ -411,6 +442,12 @@ func _check_projected_wear(ship: Dictionary, stage: Podium) -> void:
 	repair.pressed.emit()
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var committed := _yard()._podium
+	check(committed == stage and committed._vp == viewport, "partial repair keeps the exact podium and viewport")
+	await _resize(Vector2i(1600, 900), 1.0)
+	committed = _yard()._podium
+	check(committed == stage and committed._vp == viewport and committed._camera == camera
+		and committed._pivot.basis.is_equal_approx(orbit) and committed._env.sky == sky,
+		"window resize keeps the exact podium, viewport, camera, orbit and sky")
 	check(committed.installed and is_instance_valid(committed._fx) and is_equal_approx(committed._fx.ship(uid).hull_wear, projected), "committed partial repair has exactly the previewed wear")
 	check(not ship.has("yard_sections"), "committed partial repair removes the recorded cutout")
 

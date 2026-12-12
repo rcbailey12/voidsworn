@@ -85,6 +85,8 @@ func _flush_trusses(parent: Node3D, m: Material, transforms: Array[Transform3D])
 	for i in transforms.size():
 		mm.set_instance_transform(i, transforms[i])
 	var n = MultiMeshInstance3D.new(); n.multimesh = mm; n.material_override = m; caster(n); parent.add_child(n)
+	# The dummy renderer cannot read back instance transforms.
+	if DisplayServer.get_name() == "headless": n.set_meta("truss_xforms", transforms)
 
 func update_blinkers(time: float, steady: bool) -> void:
 	for b in blinkers:
