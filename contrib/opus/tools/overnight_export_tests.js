@@ -86,7 +86,7 @@ try {
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(queued(), [`OVERNIGHT_EXPORT_${c1.slice(0, 12)}.bat`], 'all gates hold: one job for main: ' + r.out);
   const bat = fs.readFileSync(path.join(vt, 'queue', queued()[0]), 'utf8');
-  assert(bat.includes(`set "ON_PIN=${c1}"\r\n`) && /set "ON_DATE=\d{4}-\d\d-\d\dT[^"]+"\r\n/.test(bat) && bat.includes('pc\\jobs\\overnight_export_job.bat"'), bat);
+  assert(bat.includes('rem PC_GPU_QUEUE=staged\r\n') && bat.includes(`set "ON_PIN=${c1}"\r\n`) && /set "ON_DATE=\d{4}-\d\d-\d\dT[^"]+"\r\n/.test(bat) && bat.includes('pc\\jobs\\overnight_export_job.bat"'), bat);
   fs.rmSync(path.join(vt, 'queue', queued()[0]));
   assert.equal(run().status, 0); assert.equal(queued().length, 0, 'one try a night');
 

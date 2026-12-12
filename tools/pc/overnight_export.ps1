@@ -122,6 +122,7 @@ if ($state.exported) { $lines += "exported $($state.exported)" }
 $job = Join-Path (Join-Path $vt 'queue') ("OVERNIGHT_EXPORT_{0}.bat" -f $main.Substring(0, 12))
 $bat = @(
   '@echo off',
+  'rem PC_GPU_QUEUE=staged',
   'rem Made by tools\pc\overnight_export.ps1 (issue 1663): refresh build\export from main overnight. Never edited.',
   'setlocal',
   "set `"ON_PIN=$main`"",
