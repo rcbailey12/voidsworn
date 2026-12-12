@@ -186,6 +186,8 @@ func _play(reduced: bool, together: bool) -> void:
 	# Keep random lightning out of the deterministic drain playback.
 	for burst in living._storm_bursts:
 		burst.next = INF
+	for patch_group in living._filament_patches:
+		patch_group.next = INF
 	battle.gfx.flash_area_log.clear()
 	battle.gfx._flashes.clear()
 	battle.gfx.flash_cands.clear()

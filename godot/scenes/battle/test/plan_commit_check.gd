@@ -28,10 +28,11 @@ func _idle() -> bool:
 
 func _wait_idle(ms: int) -> void:
 	var t0 := Time.get_ticks_msec()
-	while not _idle() and Time.get_ticks_msec() - t0 < ms:
+	# A terrain threat refresh can start during the settling frames after selection.
+	var idle_frames := 0
+	while idle_frames < 10 and Time.get_ticks_msec() - t0 < ms:
 		await process_frame
-	for k in 10:
-		await process_frame
+		idle_frames = idle_frames + 1 if _idle() else 0
 
 
 func _rules() -> String:
@@ -98,7 +99,7 @@ func _last_enemy(distance := 2) -> String:
 	b.V = b.api.view()
 	b._index_view()
 	b.select(ship.id, "roster")
-	await _wait_idle(5000)
+	await _wait_idle(30000)
 	return last.id
 
 

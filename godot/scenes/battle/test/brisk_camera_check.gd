@@ -69,7 +69,8 @@ func _run() -> void:
 	b = BATTLE.instantiate()
 	b.set_script(Playback)
 	b.external = true
-	b.args.merge({"scenario": "s1", "seed": 1871, "quality": "low", "noworld": true, "no-tips": true})
+	# The first firing batch must be a routine volley alone, so K cannot also skip torpedoes.
+	b.args.merge({"scenario": "s1", "seed": 1875, "quality": "low", "noworld": true, "no-tips": true})
 	root.add_child(b)
 	var main := MAIN.new()
 	_check(not main.settings["brisk_camera"], "the saved preference defaults to off")
