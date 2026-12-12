@@ -47,7 +47,7 @@ def build_guard(K):
           size=0.48, slot='T', weapon='gsentry', inv='guard_spire', src='designed',
           note='Archive guard only: the null spire seated on the stern block roof, clear of the forward lance')
     K.change('Archive guard adds a null spire on the stern block',
-             'd_jackal_h adds gsentry T to the base flare\'s null lance and twin torpedo tubes')
+             'data.js d_jackal_h adds gsentry T; the base flare keeps its single null lance')
 
 
 VARIANTS = {'d_jackal_h': build_guard}

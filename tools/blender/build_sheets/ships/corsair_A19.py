@@ -484,8 +484,8 @@ def build(K):
     K.change('Issue 875 (R289): mixed-size, skewed slabs, overlapping patches, varied thickness and welded lap joints on every plated mass',
              'The issue 633 course builder made ordered rows; the faction kit\'s plating.py restores the irregular A16/A17 character without changing the trophy mix or paint stack')
 
-    K.change('Two all-round scatter turrets on the spine rest facing starboard',
-             'tables.json c_reaver: scatter T (all-round); the picture\'s pods on both flanks and its foredeck guns have no other slot (R221)')
+    K.change('The whole scatter battery on the starboard side: two spine turrets resting to starboard',
+             'data.js c_reaver: scatter S (one starboard battery); the picture\'s pods on both flanks and its foredeck guns have no other slot (R221)')
     K.change('One rocket casemate in the bow face (R2, the three short fat tubes); the long tube R1 and the three starboard flank casemates S1 to S3 cut',
              'R241 (Ryan, Nov 13 2026: "all ships should have weapons that match their actual weapons in game"; issue 676 weapon-match check): '
              'the mounts on one slot must match: a single long tube beside a three-tube cluster did not, and torp fires one shot a volley, so one launcher is the plain match; the casemates mixed one and two barrels and '
