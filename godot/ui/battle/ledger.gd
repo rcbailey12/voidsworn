@@ -513,7 +513,7 @@ func _top_right(r: Rect2) -> void:
 		var rx := xr - mw - px(24)
 		var disabled := bool(retreat.get("off", false))
 		var rw := _right(rx, y, "Retreat", f_med, 19, TEXT3 if disabled else TEXT, "join" if disabled else "")
-		_hit(Rect2(rx - rw - px(4), y - px(5), rw + px(8), px(30)), "" if disabled else "retreat", null, "Pull the fleet out of this battle.")
+		_hit(Rect2(rx - rw - px(4), y - px(5), rw + px(8), px(30)), "" if disabled else "retreat", null, "Review the cost before you retreat. Esc cancels.")
 	y += px(36)
 	var hw := 0.0
 	if int(info.get("heat", -1)) >= 0:
