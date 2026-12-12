@@ -157,38 +157,68 @@ const crash = [
   '   at System.Reflection.AssemblyNameParser.Parse(ReadOnlySpan`1 name)',
 ].join('\n');
 function interruptedFixture(message, second, ci = true) {
+  // Exercise the real parser's error reporting with a controlled pwsh result.
+  const first = typeof message === 'string' ? `console.error(${JSON.stringify(message)}); process.exitCode = 1;` : `
+    require('child_process').spawnSync = (_, args) => args.includes('-Command')
+      ? { status: 0, stdout: '7.6.10' }
+      : { status: null, signal: 'SIGABRT', ...${JSON.stringify(message)} };
+    require(${JSON.stringify(path.join(__dirname, 'ps1_parse_tests.js'))});
+  `;
   write(failFile, `
     const fs = require('fs'), marker = process.env.CHECKS962_LOG + '.attempt';
     if (fs.existsSync(marker)) { ${second} }
     else {
       fs.writeFileSync(marker, 'first');
-      console.error(${JSON.stringify(message)});
-      process.exitCode = 1;
+      ${first}
     }
   `);
   const result = run(['--only', failName + ',' + nextName, '--json'], false, ci);
   const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
   assert.deepEqual(rows.map(r => r.check), [failName, nextName]);
-  return { ...result, row: rows[0] };
+  const attempts = result.output.split('Running ' + failName + ' ').length - 1;
+  return { ...result, row: rows[0], attempts };
 }
 const success = "console.log('PASS: fresh fixture completed');";
 const recovered = interruptedFixture(crash, success);
 assert.equal(recovered.status, 0, recovered.output);
 assert.equal(recovered.row.result, 'PASS');
+assert.strictEqual(recovered.attempts, 2);
 assert.equal(recovered.row.previousAttempt.output.trim(), crash);
 assert(recovered.output.lastIndexOf('Running ' + failName) > recovered.output.indexOf('PASS: ' + nextName));
 const persistent = interruptedFixture(crash, `console.error(${JSON.stringify(crash)}); process.exitCode = 1;`);
 assert.equal(persistent.status, 1, persistent.output);
-assert.equal(persistent.output.split('Running ' + failName).length - 1, 2);
+assert.strictEqual(persistent.attempts, 2);
 for (const second of ["console.log('SKIP fixture: no pwsh');", "throw Error('real assertion failure');"]) {
   const failed = interruptedFixture(crash, second);
   assert.equal(failed.status, 1, failed.output);
   assert.equal(failed.row.result, 'FAIL');
 }
-for (const result of [interruptedFixture(crash, success, false), interruptedFixture('pwsh missing', success),
-  interruptedFixture('FAIL: another check failed\n' + crash, success),
-  interruptedFixture(crash.replace('TraceSource', 'Other'), success), interruptedFixture('AssertionError: cleanup failed', success)]) {
+const abort = {
+  stderr: crash + '\n   at System.Reflection.AssemblyName.ParseAsAssemblySpec(Char* pAssemblyName, Void* pAssemblySpec)',
+  stdout: 'An error has occurred that was not properly handled. Additional information is shown below. The PowerShell process will exit.',
+};
+const parsed = interruptedFixture(abort, success);
+assert.equal(parsed.status, 0, parsed.output);
+assert.strictEqual(parsed.attempts, 2);
+assert.equal(parsed.row.previousAttempt.output.trim(), 'pwsh exited (SIGABRT):\n' + abort.stderr + '\n' + abort.stdout);
+for (const message of [
+  'pwsh missing', 'AssertionError: cleanup failed', 'FAIL: another check failed\n' + crash,
+  crash.replace('TraceSource', 'Other'), crash.split('\n').reverse().join('\n'),
+  crash + '\nParserError: Missing closing } in statement block.',
+  crash + '\nSystem.IO.FileNotFoundException: Could not find file script.ps1',
+  'Error: ENOENT: no such file or directory\n' + crash,
+  crash + '\nAssertionError [ERR_ASSERTION]: cleanup failed',
+  crash + '\nTypeError: bad input', crash + '\nSyntaxError: unexpected token',
+  crash + '\n    at Object.<anonymous> (test.js:1:1)',
+  { ...abort, stdout: 'PARSE|broken.ps1|1|2|Unexpected token' },
+  { ...abort, stderr: abort.stderr.padEnd(450) + '\nError: independent failure' },
+  { ...abort, stderr: abort.stderr.replace('ParseAsAssemblySpec', 'Other') },
+  null, // pure crash outside CI
+]) {
+  const result = interruptedFixture(message ?? crash, success, message !== null);
   assert.equal(result.status, 1, result.output);
+  assert.equal(result.row.result, 'FAIL');
+  assert.strictEqual(result.attempts, 1);
   assert(!result.row.previousAttempt);
 }
 const windowsOnly = 'tools/pc/g2_export_selftest.js';

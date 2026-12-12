@@ -318,10 +318,18 @@ function printRow(row) {
 // #3515: hosted pwsh 7.6.10 aborted in several unrelated fixtures within five seconds
 // (job 150351782405). Match the corrupt .NET 10 assembly name after ascii() conversion.
 function traceSourceCrash(row) {
-  return row.result === 'FAIL' && row.exitCode === 1 && !/^\s*FAIL\b/m.test(row.output) &&
-    row.output.includes('Unhandled exception. System.IO.FileLoadException: The given assembly name was invalid.') &&
-    row.output.includes("File name: 'System.Diagnostics.TraceSource, Version=10.0.0.0, Culture=neutral, PublicKeyToke??'") &&
-    row.output.includes('at System.Reflection.AssemblyNameParser.Parse(');
+  if (row.result !== 'FAIL' || row.exitCode !== 1) return false;
+  // Consume the entire diagnostic. Never discard unrelated errors or assertion stacks.
+  const lines = row.output.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines[0] === 'pwsh exited (SIGABRT):' || lines[0] === 'pwsh version probe failed (SIGABRT):') lines.shift();
+  const banner = 'An error has occurred that was not properly handled. Additional information is shown below. The PowerShell process will exit.';
+  if (lines[0] === banner) lines.shift();
+  else if (lines[lines.length - 1] === banner) lines.pop();
+  return lines[0] === 'Unhandled exception. System.IO.FileLoadException: The given assembly name was invalid.' &&
+    lines[1] === "File name: 'System.Diagnostics.TraceSource, Version=10.0.0.0, Culture=neutral, PublicKeyToke??'" &&
+    lines[2] === 'at System.Reflection.AssemblyNameParser.Parse(ReadOnlySpan`1 name)' &&
+    (lines.length === 3 || (lines.length === 4 &&
+      lines[3] === 'at System.Reflection.AssemblyName.ParseAsAssemblySpec(Char* pAssemblyName, Void* pAssemblySpec)'));
 }
 
 // Issue 1739: a FAIL row keeps its whole output in the log (the first 15 lines hid every Windows-only cause). Only a
