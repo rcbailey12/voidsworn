@@ -399,6 +399,25 @@ func _check_take_gain_coverage(s: Sfx) -> void:
 	_check(checked >= 80, "all calibrated weapon/contact/shield routes checked (%d)" % checked)
 
 
+# Decode through the live looping stream, including the resampler's few frames of latency.
+func _terrain_seam(st: AudioStreamOggVorbis, label: String) -> void:
+	var frames := roundi(st.get_length() * AudioServer.get_mix_rate())
+	var playback := st.instantiate_playback()
+	playback.start()
+	var pcm := playback.mix_audio(1.0, frames + 16)
+	playback.stop()
+	var seam := 0.0
+	var internal := 0.0
+	for i in range(16, pcm.size()):
+		var step := (pcm[i] - pcm[i - 1]).abs()
+		if absi(i - frames) <= 8:
+			seam = maxf(seam, maxf(step.x, step.y))
+		elif i < frames:
+			internal = maxf(internal, maxf(step.x, step.y))
+	_check(pcm.size() == frames + 16 and seam < internal and seam < db_to_linear(-45.0) and _peak(pcm) < db_to_linear(-0.5),
+		"%s wrap %.1f dBFS below internal steps %.1f dBFS" % [label, linear_to_db(seam), linear_to_db(internal)])
+
+
 func _check_engines_and_bodies(s: Sfx, index: Dictionary) -> void:
 	var anchor := func() -> Vector3: return Vector3(10.0, 0.0, 0.0)
 	var fingerprints := {}
@@ -478,6 +497,8 @@ func _check_engines_and_bodies(s: Sfx, index: Dictionary) -> void:
 		var st := bed.stream as AudioStreamOggVorbis if bed != null else null
 		_check(bed != null and bed.playing and bed.bus == &"ambient" and st != null and st.loop and st.get_length() > 1.0,
 			bed_key + " starts a looping stream on ambient bus")
+		if st != null and bed_key != "ambient_bed":
+			_terrain_seam(st, bed_key)
 	var bridge_st := s._amb.stream as AudioStreamOggVorbis if s._amb != null else null
 	_check(s._amb != null and s._amb.playing and s._amb.bus == &"ambient" and bridge_st != null and bridge_st.loop and bridge_st.get_length() > 1.0,
 		"bridge layer (amb_bridge_bed_0.ogg) loops on ambient bus")
@@ -655,7 +676,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	s.stop_all()
 
 	# Heavy fire saturation: all 12 faction+craft engine loops survive a full 34-voice gun/explosion storm,
-	# and higher-priority combat cues outrank pri-0 cooling/vent tails in the one-shot pool.
+	# and higher-priority combat cues outrank pri-0 cooling tails in the one-shot pool.
 	var anchor := func() -> Vector3: return Vector3.ZERO
 	for fac in FACTIONS:
 		s.move_engine("storm_ship_" + fac, anchor, fac, 0.75, false, false)
@@ -680,6 +701,20 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var hi_pri_alive: int = s.active.filter(func(v): return int(v["pri"]) >= 2).size()
 	_check(pri0_after == 0, "guns and explosions evict all pri-0 voices under full saturation (%d -> %d)" % [pri0_before, pri0_after])
 	_check(hi_pri_alive >= 6, "high-priority shield breaks and explosions stay alive under saturation (%d)" % hi_pri_alive)
+
+	var alerts := ["evt_hull_alarm", "ui_alert", "ui_command_issue", "ui_your", "ui_enemy", "ui_round",
+		"ui_ship_lost", "shield_break", "death_run", "death_vent", "death_crack", "wreck"]
+	for key in alerts:
+		s.last.clear()
+		s.play(key, {"duration": 2.0, "tag": "alert"})
+	for key in ["gun_shell", "hit", "gun_las", "gun_tracer", "gun_rail", "gun_flak", "hit_heavy"]:
+		for i in int(s.cues[key].max):
+			s.last.clear()
+			s.play(key, {"duration": 2.0})
+	for key in alerts:
+		_check(s.cues[key].pri > s.cues.gun_shell.pri and s.active.any(func(v): return v.name == key and v.tag == "alert"),
+			key + " enters a full pool and survives sustained fire")
+	_check(s.active.size() == 34, "alerts replace voices within the cap")
 
 	# A new pri-0 request cannot evict guns or explosions once the pool is saturated by pri >= 1 voices.
 	s.last.clear()

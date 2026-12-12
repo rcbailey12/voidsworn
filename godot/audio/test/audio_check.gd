@@ -63,6 +63,11 @@ class QuietBattle extends "res://scenes/battle/battle.gd":
 		if gfx != null:
 			await super._play_fire(e, grp)
 
+class RestartBattle extends QuietBattle:
+	var restarted := false
+	func start_default() -> void:
+		restarted = true
+
 class AudioBattle extends QuietBattle:
 	func _enemy_phase(_id: String) -> void:
 		pass
@@ -89,6 +94,13 @@ class MusicEar extends Node:
 
 class HudEar extends CanvasLayer:
 	signal end_shown
+	var menu: Node
+	var log_open := false
+	var legend_open := false
+	func toggle_log() -> void:
+		log_open = not log_open
+	func toggle_legend() -> void:
+		legend_open = not legend_open
 	func set_phase(_a, _b) -> void:
 		pass
 	func banner(_t, _c = null, _d = 0.0) -> void:
@@ -102,7 +114,7 @@ class HudEar extends CanvasLayer:
 	func hide_end() -> void:
 		pass
 	func hide_menu() -> void:
-		pass
+		menu = null
 
 class ResultApi extends RefCounted:
 	var outcome := "win"
@@ -494,7 +506,38 @@ func _weapon_mix_2465(s: Sfx) -> void:
 	print("2465 runtime weapon mix checked %d routes" % routes)
 
 
+func _audio_exits(restart: bool) -> void:
+	var battle := RestartBattle.new()
+	var sound := Sfx.new()
+	battle.sfx = sound
+	battle.hud = HudEar.new()
+	battle.add_child(sound)
+	battle.add_child(battle.hud)
+	root.add_child(battle)
+	var events := []
+	sound.cue_started.connect(func(n, _o): events.append(n))
+	sound.ambient_start()
+	sound.terrain_bed("evt_gravity_well")
+	sound.terrain_bed("evt_nebula_bed")
+	sound.move_engine("drive", func(): return Vector3.ZERO, "hegemony", 0.8, false)
+	sound.play("boom_m", {"delay": 0.1})
+	await process_frame
+	_ok(sound._terrain_beds.size() == 3 and sound.by_cue.has("engine") and sound.explosion_pending(), "terrain, drive and delayed death armed")
+	var players := sound.get_children()
+	if restart:
+		battle._on_action("restart", "")
+	else:
+		battle.park_for_recovery()
+	_ok(players.all(func(p): return not p.playing) and battle.restarted == restart, "exit stops playback before restart or park")
+	await create_timer(0.2).timeout
+	_ok(sound._terrain_beds.is_empty() and sound.get_child_count() == 0 and sound.active.is_empty()
+		and sound.by_cue.is_empty() and not events.has("boom_m"), "no loops or deferred deaths after exit, restart = %s" % restart)
+	battle.free()
+
+
 func _run() -> void:
+	await _audio_exits(true)
+	await _audio_exits(false)
 	# Parsing battle.gd also checks the semantic dispatch integration.
 	_ok(load("res://scenes/battle/battle.gd") != null, "battle script compiles")
 	var m := Music.new()
@@ -517,6 +560,29 @@ func _run() -> void:
 	_ok(heard.count("brace_lock") == 2, "brace dispatches for both sides")
 	_ok(heard.count("board_grapple") == 2, "boarding dispatches for both sides")
 	_ok(heard.count("adapt_shift") == 1, "adaptation dispatches once per battle")
+	for group in [["shd_raise", "regrow", "reclaim"], ["brace_lock", "reload"], ["charge", "overburn", "focus", "frenzy", "surge", "ionpulse", "evasive"]]:
+		for ab in group.slice(1):
+			s.stop_all()
+			heard.clear()
+			await battle._play_event({"t": "ability", "unit": "p", "ab": ab})
+			_ok(heard == [group[0]], ab + " plays one role cue")
+	heard.clear()
+	for i in 10:
+		battle._on_torpedo_shot_down(Vector3.ZERO)
+	await create_timer(0.2).timeout
+	_ok(heard.count("pop") == 1 and heard.has("evt_torp_intercept"), "one pop for a cascade of intercepts")
+	var hud := HudEar.new()
+	battle.hud = hud
+	hud.menu = hud
+	hud.log_open = true
+	hud.legend_open = true
+	for i in 3:
+		s.stop_all()
+		heard.clear()
+		battle._on_key(KEY_ESCAPE)
+		_ok(heard == ["ui_cancel"], "Escape closes one overlay with a single cancel")
+	_ok(hud.menu == null and not hud.log_open and not hud.legend_open, "Escape dismissed menu, log and legend")
+	hud.free()
 	battle.free()
 	await _shield_recovery_2366(s)
 	var api := API.new()
@@ -582,9 +648,9 @@ func _run() -> void:
 			if l.has("s"):
 				_ok(s.clips.has(l.s), name + " clip exists: " + l.s)
 	# issue 1238 (F5.4): Chorus and Glasswright deaths have their own sound at every step, with no steel layer
-	var steel := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge"]
+	var steel := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge", "boom_medium_metal", "boom_pop_metal"]
 	for fac in ["chorus", "ithar"]:
-		for cue in ["death_powerdown", "death_vent", "death_run", "death_crack", "hulk_vent", "boom_l", "boom_s", "chunk_cool", "death_tail", "wreck", "hit_heavy"]:
+		for cue in ["death_powerdown", "death_vent", "death_run", "death_crack", "hulk_vent", "boom_l", "boom_m", "boom_s", "pop", "chunk_cool", "death_tail", "wreck", "hit_heavy"]:
 			var v: Dictionary = s.cues[cue].get("variants", {}).get(fac, {})
 			_ok(bool(v.get("replace", false)), cue + " has a " + fac + " sound of its own")
 			for l in v.get("layers", []):

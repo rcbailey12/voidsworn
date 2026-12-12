@@ -10,6 +10,12 @@ const HT = preload("res://render/hull_table.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const Picture = preload("res://tools/picture_provenance.gd")
 
+class Ear extends Node:
+	var heard := []
+	func play(cue: String) -> void:
+		heard.append(cue)
+
+
 class RewardUI extends CampaignUI:
 	func _map() -> Control: return Control.new()
 
@@ -123,6 +129,14 @@ func run() -> void:
 	if l == null: quit(1); return
 	var list: Node = l.find_child("WreckList", true, false)
 	check(list != null and list.get_child_count() == 4, "one ledger row per wreck")
+	var ear := Ear.new()
+	var old_sound = Kit.sound
+	Kit.sound = ear
+	list.get_child(0).pressed.emit()
+	l.find_child("Pick_mod", true, false).pressed.emit()
+	Kit.sound = old_sound
+	check(ear.heard == ["ui_click", "ui_click"], "wreck and salvage presses each click once without hover")
+	ear.free()
 	var words := texts(list)
 	for name in ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]:
 		check(words.contains(name), "the ledger lists the " + name)

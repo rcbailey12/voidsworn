@@ -30,6 +30,10 @@ func watch(id: String, pos: Vector3) -> void:
 	if bool(ship.get_meta("death_hulk", false)):
 		sfx.play("hulk_vent", {"pos": pos, "variant": fac})
 		return
+	# A wing hides on contact. One pop covers all its craft, with no hull run or debris tail.
+	if ship.get("death_tier") == "wing":
+		sfx.play("pop", {"pos": pos, "variant": fac})
+		return
 	if ship.death_big:
 		sfx.play("death_powerdown", {"pos": pos, "variant": fac})
 		var span := 0.0
@@ -86,7 +90,8 @@ func _process(_delta: float) -> void:
 			d.quiet_at = d.core + 0.9
 			d.cleanup = d.split + 2.6
 			sfx.stop_tag(d.tag)
-			sfx.play("boom_l" if ship.death_big else "boom_s", {"pos": d.pos, "death": true, "variant": d.fac})
+			var burst := "boom_m" if ship.get("death_tier") in ["destroyer", "cruiser"] else "boom_s"
+			sfx.play("boom_l" if ship.death_big else burst, {"pos": d.pos, "death": true, "variant": d.fac})
 			if not ship.death_big:
 				sfx.play("chunk_cool", {"pos": d.pos, "delay": 0.12, "variant": d.fac})
 				deaths.erase(d)

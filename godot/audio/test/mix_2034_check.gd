@@ -35,7 +35,41 @@ func _fresh() -> void:
 	s.focus_fn = Callable()
 	seed(2034)
 
+func _mixer_owners(ui_first: bool) -> void:
+	var ui := Sfx.new()
+	ui.only = "ui_"
+	var battle := Sfx.new()
+	root.add_child(ui if ui_first else battle)
+	root.add_child(battle if ui_first else ui)
+	battle.set_volume(0.6)
+	var base := _db("sfx")
+	var effects := _db("battle_sfx")
+	battle.death_beat(true)
+	ui.set_volume(0.3)
+	for i in 3:
+		await process_frame
+		_ok(is_equal_approx(_db("battle_sfx"), effects - 6.0) and is_equal_approx(_db("music_duck"), -6.0),
+			"beat dip survives both controllers, UI first = %s" % ui_first)
+	battle.play("boom_l")
+	battle.mix_duck(-9.0, 1.0)
+	battle.quiet(-26.0, 1.0)
+	for i in 4:
+		await process_frame
+		_ok(is_equal_approx(_db("battle_sfx"), effects - 9.0) and is_equal_approx(_db("music_duck"), -26.0)
+			and is_equal_approx(_db("sfx"), base - 26.0) and _db("ambient") < linear_to_db(Sfx.BUSES.ambient) - 10.0,
+			"core, quiet and terrain dips survive both controllers, UI first = %s" % ui_first)
+	battle.stop_all(true)
+	battle.process_mode = Node.PROCESS_MODE_DISABLED
+	ui.set_volume(0.3)
+	ui.play("ui_confirm")
+	_ok(_db("sfx") < base and not ui.active.is_empty(), "menu applies volume and plays while battle is parked")
+	ui.free()
+	battle.free()
+
+
 func _run() -> void:
+	await _mixer_owners(true)
+	await _mixer_owners(false)
 	cam = Camera3D.new()
 	root.add_child(cam)
 	cam.position = Vector3(0, 120, 0)

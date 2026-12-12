@@ -82,6 +82,7 @@ var _sick_spark_mat: ShaderMaterial
 var _sick_mat: ShaderMaterial
 var _sick_rib_mat: ShaderMaterial
 var _cough_next := 0.0
+var _cough_sound_next := 0.0
 var _was_moving := false
 var _jammed := {}            # section -> {"k": turret, "next": the next spark pop} (issue 1587)
 var _power_shown := 1.0
@@ -3774,6 +3775,7 @@ func _clear_wing_smoke() -> void:
 #   - a hit that pushes a section into stage 3 or 4: a one-shot blowout jet of vapour and a few tumbling bits
 #   - a felt hull hit (crit, ion, lance, heavy shot): hit_power browns the hull's lights out (fx_flick) for about half a second
 const SICK_LEN := 0.6          # the sick nozzle's plume length against the others (the brief: about 40% shorter)
+const COUGH_SOUND_GAP := 3.0
 const COUGH_GAP := 0.7         # seconds between two coughs of the sick nozzle
 const BLOWOUT_LIFE := 1.2
 
@@ -3817,6 +3819,10 @@ func _cough(fx) -> void:
 	for j in (0 if faction == "chorus" else 5):   # issue 1741: a Chorus drive coughs spores, no sparks
 		fx.spark(p + d * r * 0.4, fx.now + fx.rng.randf() * 0.12, 0.18 + 0.12 * fx.rng.randf(), faction, 3.0,
 			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
+	# Keep the smoke responsive on short moves without repeating the recording.
+	if fx.now >= _cough_sound_next:
+		_cue(fx, "cough", p)
+		_cough_sound_next = fx.now + COUGH_SOUND_GAP
 	_wlog(["cough", sick_nozzle, fx.now])
 
 
