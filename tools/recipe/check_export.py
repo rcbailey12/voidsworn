@@ -45,15 +45,16 @@
 #     own (the export merged it into the ship mesh), or one of its muzzles hangs on the ship node instead of under its turret; a
 #     turret node lacks its turning mesh, a muzzle, an extra (TURRET_EXTRAS), sits off the mesh, rests aimed backward or rests
 #     outside its own arc.
+#   - a turret owns the wrong slot, weapon, sweep or muzzle, or an all-round exit lacks its moving parent (see export_slots).
 # Every position and axis is read through the node tree (a turret's muzzle is in its turret's frame), as the game reads it.
 # usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR]   (src: the stage 5 job folder)
 import os, sys, json, struct, re
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 SHARED = os.path.normpath(os.path.join(HERE, '..', 'blender', 'kits', 'shared')); sys.path.insert(0, SHARED)
-import gamedata, hardpoints as HP_CONTRACT
+import gamedata, hardpoints as HP_CONTRACT, export_slots
 INTERIOR_SHARE_MAX = .45   # issue 1743: the modeled interior's guide (reported, never a fail: rule 3.9), as a share of the ship's triangles (H10 34, A16 30 at V2)
-BREACH_CLEAR = .030; BREACH_SECTIONS = ('prow', 'mid', 'eng'); WEAPON_EXTRAS = ('kind', 'size', 'arc', 'arc_deg', 'slot', 'weapon', 'radius', 'socket')
+BREACH_CLEAR = .030; BREACH_SECTIONS = ('prow', 'mid', 'eng')
 
 from glb_io import read_glb  # noqa: E402 (one copy, shared with stage 7)
 import lossless_maps as LOSSLESS  # noqa: E402 (issue 2391: normal and ORM maps stored lossless)
@@ -496,7 +497,9 @@ def main():
     notes.append(f'{len(T)} triangles ({len(PT)} on part surfaces), box x {lo[0]:.3f} to {hi[0]:.3f}, y {lo[1]:.3f} to {hi[1]:.3f}, z {lo[2]:.3f} to {hi[2]:.3f}')
     notes.append(f'ship length {LEN:.4f}: off-mesh limit {TOL_FRAC} of it, {TOL:.4f}; breach clearance at least {BREACH_CLEAR}')
     kids = set(nodes[root].get('children', [])); hps = [(i, n) for i, n in enumerate(nodes) if str(n.get('name', '')).startswith('hp_')]
-    by_slot = {}; count = {}; rows = []
+    slot_problems, by_slot = export_slots.check(g, root, ship['game_ship'], weapons, req)
+    probs.extend(slot_problems)
+    count = {}; rows = []
     origin_sides = {'rcs': set(), 'board': set()}
     for i, n in hps:
         before = len(probs)
@@ -513,7 +516,7 @@ def main():
             rows.append(row); continue
         d = float(tri_dist(p, A, B, C).min()); row['off_mesh'] = round(d, 4)
         extras = n.get('extras') or {}
-        m = re.fullmatch(r'hp_w(\d+)_([A-Za-z0-9_]+)_([FTPS])_(\d+)', nm)
+        m = re.fullmatch(HP_CONTRACT.NAME_PATTERNS['gun'], nm)
         aperture = extras.get('aperture') if nm.startswith('hp_eng_') else None
         if aperture is not None:
             exhaust = open_rectangular_exhaust(p, fwd, up, aperture, VERTS, TOL)
@@ -560,19 +563,11 @@ def main():
                         probs.append(f'{nm}: Iris exit is {dist:.4f} off the mesh of its blades (limit {TOL:.4f})')
         elif d > TOL: probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f})')
         if m:
-            slot, wk, arc = int(m.group(1)), m.group(2), m.group(3); count['gun'] = count.get('gun', 0) + 1
-            if slot >= len(weapons) or weapons[slot] != (wk, arc):
-                probs.append(f'{nm}: Godot has ' + (f'{weapons[slot][0]} {weapons[slot][1]}' if slot < len(weapons) else 'no weapon') + f' in slot {slot}')
-            else: by_slot.setdefault(slot, []).append(nm)
+            arc = m.group(3); count['gun'] = count.get('gun', 0) + 1
             if fwd[0] < -.05: probs.append(f'{nm} rests aimed backward (x {fwd[0]:+.2f})')
             if arc == 'P' and (p[2] > 0 or fwd[2] > .05): probs.append(f'{nm}: a port mount must sit and aim to port (z below 0)')
             if arc == 'S' and (p[2] < 0 or fwd[2] < -.05): probs.append(f'{nm}: a starboard mount must sit and aim to starboard (z above 0)')
             if arc == 'F' and fwd[0] < .5: probs.append(f'{nm}: a forward weapon must point forward')
-            ex = n.get('extras', {})
-            for k in WEAPON_EXTRAS:
-                if k not in ex: probs.append(f'{nm} has no extras.{k}')
-            for k, v in (('slot', slot), ('weapon', wk), ('arc', arc)):
-                if k in ex and ex[k] != v: probs.append(f'{nm}: extras.{k} is {ex[k]!r}, its name says {v!r}')
         elif nm.startswith('hp_eng_'):
             count['engine'] = count.get('engine', 0) + 1
             if fwd[0] > -.7: probs.append(f'{nm}: an engine exit must point aft')
@@ -590,9 +585,8 @@ def main():
             if len(PT):
                 cl = float(tri_dist(p, PT[:, 0], PT[:, 1], PT[:, 2]).min()); row['clear'] = round(cl, 4)
                 if cl < BREACH_CLEAR - 1e-5: probs.append(f'{nm} is {cl:.4f} from a part (at least {BREACH_CLEAR})')   # 1e-5: float32 rounding only
-        elif nm.startswith('hp_bay_'):
+        elif re.fullmatch(HP_CONTRACT.NAME_PATTERNS['bay'], nm):
             count['bay'] = count.get('bay', 0) + 1
-            if 'hangar' not in n.get('extras', {}): probs.append(f'{nm} has no extras.hangar')
         elif nm.startswith('hp_rcs_'):
             count['rcs'] = count.get('rcs', 0) + 1; ex = n.get('extras', {})
             side = ex.get('side')
@@ -617,7 +611,6 @@ def main():
     for t in turret_ids:
         n = nodes[t]; nm = str(n.get('name', '')); ex = n.get('extras') or {}; M = WM[t]; p = M[:3, 3]
         R3 = M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)[None, :]; fwd = R3 @ np.array((0, 0, -1.0)); ax = R3 @ np.array((0, 1.0, 0))
-        if parent.get(t) != root: probs.append(f'{nm} is not a child of the ship node')
         ch = n.get('children', [])
         mz = [c for c in ch if str(nodes[c].get('name', '')).startswith('hp_w')]
         k = re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm)
@@ -655,9 +648,6 @@ def main():
         d = float(tri_dist(p, A, B, C).min())
         if d > TOL: probs.append(f'{nm}: its pivot is {d:.4f} off the mesh (limit {TOL:.4f}): the turret must turn about its own ring')
         if fwd[0] < -.05: probs.append(f'{nm} rests aimed backward (x {fwd[0]:+.2f}): no gun faces backward (RULEBOOK 4.2)')
-        for c in mz:
-            if k and (nodes[c].get('extras') or {}).get('turret') != int(k.group(1)):
-                probs.append(f'{nodes[c]["name"]}: extras.turret is {(nodes[c].get("extras") or {}).get("turret")!r}, its turret is {nm}')
         tinfo.append(dict(name=nm, id=ex.get('id'), socket=ex.get('socket'), p=[round(v, 4) for v in p], fwd=[round(v, 3) for v in fwd],
                           axis=[round(v, 3) for v in ax], arc=[ex.get('arc_lo'), ex.get('arc_hi')], muzzles=[nodes[c]['name'] for c in mz], off_mesh=round(d, 4)))
     if flank_seats and (sorted(flank_seats) != list(range(1, 7)) or set(flank_muzzles) != {
@@ -678,8 +668,6 @@ def main():
         if sock in marked and parent.get(i) == root:
             probs.append(f'{n["name"]}: a muzzle of turret {sock} hangs on the ship node, so it would not turn with its barrels (merged turret)')
     notes.append(f'turrets: {len(turret_ids)} written ({", ".join(t["name"] + " " + str(t["id"]) for t in tinfo) or "none"}); marked by the kit: {sorted(marked) or "none"}')
-    for slot, (wk, arc) in enumerate(weapons):
-        if slot not in by_slot: probs.append(f'weapon slot {slot} ({wk} {arc}) has no hard point')
     if count.get('core', 0) > 1: probs.append('more than one hp_core')
     for prob in HP_CONTRACT.missing_required(count, weapons, cls, fac, hangar): probs.append(prob)
     probs.extend(HP_CONTRACT.missing_sides(req, origin_sides))
