@@ -1223,6 +1223,7 @@ func _add_node(n: Dictionary) -> void:
 	var t = n["type"]; var mats = []; var top = 2.0
 	var gold = Color("#d0a64b"); var teal = Color("#5fb3a6"); var cyan = Color("#62ccff")
 	var fight = t in ["battle", "elite", "boss"]
+	var needs_fill: bool = t in ["drydock", "field"]
 	var nfac = C.nodeFaction(n) if fight else ""
 	var d = {"n": n, "pos": p, "theta": pp.x, "r": pp.y, "fac": nfac if nfac != "" else str(C.RUN["map"]["fac"])}
 	if fight:
@@ -1230,7 +1231,9 @@ func _add_node(n: Dictionary) -> void:
 	else:
 		match t:
 			"shipyard":
-				_shipyard(obj, C.RUN["fac"])
+				var yard := _shipyard(obj, C.RUN["fac"])
+				# The organic, monolith and kiln kits supply their own key and rim.
+				needs_fill = yard != null and yard.get_meta("bay_kit_id", "") == "industrial"
 				top = 3.8
 			"drydock":
 				# a dock frame round a docked hull, work lights on it, drones at the plates
@@ -1265,7 +1268,7 @@ func _add_node(n: Dictionary) -> void:
 				sys.glow(obj, cyan, 3.4, Vector3(0, 1.8, 0), 2.2, 0.8, 1.0)
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
-	if t in ["shipyard", "drydock", "field"]:
+	if needs_fill:
 		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 2.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
 		fl.position = Vector3(3.0, 5.0, 4.5); fl.shadow_enabled = false; obj.add_child(fl)
 		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 1.1; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a faint key from the camera's side
