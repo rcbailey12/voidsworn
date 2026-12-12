@@ -232,6 +232,12 @@ function standingCoverage() {
     }
   }
   assert.throws(() => standingShards([...checks, checks[0]], new Map()), /Duplicate standing row/);
+  for (const name of ['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']) {
+    assert.throws(() => standingShards([{ name }], new Map(), { [name]: 1 }), /Invalid standing declaration/);
+  }
+  for (const time of [0, -1, Infinity, NaN, '1', null]) {
+    assert.throws(() => standingShards([{ name: 'row' }], new Map(), { row: time }), /Invalid standing declaration/);
+  }
   console.log('PASS standing coverage: balanced replay, docs and browser plans, missing, extra, duplicate, waived and wrong-tree results');
 }
 

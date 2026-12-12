@@ -206,7 +206,7 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
     add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });
   // Declare each explicit add() below in tools/ci/standing_seconds.json too
-  // (0 until measured). The trusted workflow reads only data from a PR.
+  // (1 second until measured). The trusted workflow reads only data from a PR.
   add(OPUS + 'progression_telemetry_test.js', [], 'normal', 300, false, true); // #27 step 11: per run XP by line and the F1 play log report
   add(OPUS + 'tree_effects_test.js'); // #305 jobs 1 to 4: every Glasswrights, Sunward, Eclipse and Chorus parity fixture actually fires its pick
   add(OPUS + 'tree_handoff_test.js', [], 'normal', 300, false, true); // #335: a tree pick made through the real campaign reaches the battle in both twins
@@ -272,17 +272,24 @@ function selectionSkips(checks, list, planRows) {
   return skips;
 }
 
-// GitHub job 150448754301 (PR #3689), final table in seconds. Zero was a planned
-// skip. Give new or previously skipped rows a small cost when they actually run.
+// GitHub job 150448754301 (PR #3689), final table in seconds. Use one second for
+// new or previously skipped rows until they have a measured time.
 // Schedule longest first across eight workers, four per runner. Break ties by
 // table order and alternate workers between runners. Keep waived rows in the log.
 function standingShards(checks, skips, seconds = require('../../../tools/ci/standing_seconds.json')) {
+  if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw Error('Invalid standing timings');
+  for (const [id, time] of Object.entries(seconds)) {
+    if (id === 'prototype' || Object.hasOwn(Object.prototype, id) ||
+        !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id) || !Number.isFinite(time) || time <= 0) {
+      throw Error('Invalid standing declaration: ' + JSON.stringify(id));
+    }
+  }
   const ids = new Set();
   const weighted = checks.map(check => {
     const id = check.name;
     if (ids.has(id)) throw new Error('Duplicate standing row: ' + id);
     ids.add(id);
-    const time = Object.hasOwn(seconds, id) && seconds[id] > 0 ? seconds[id] : 1;
+    const time = Object.hasOwn(seconds, id) ? seconds[id] : 1;
     return { check, cost: skips.has(id) ? 0 : Math.round(time * 100) };
   });
   const loads = Array(8).fill(0);

@@ -149,7 +149,7 @@ git('clone', '-q', '.', 'trusted-main');
 write(runner, "if (require.main !== module) throw Error('candidate runner imported');\n" +
   fs.readFileSync(runner, 'utf8').replace('  return checks;', "  add('tools/ci/new_explicit.js');\n  return checks;"));
 write(path.join(root, 'tools/ci/new_explicit.js'), "console.log('PASS: new explicit row');\n");
-seconds.new_explicit = 0;
+seconds.new_explicit = 1;
 write(timings, JSON.stringify(seconds));
 git('add', 'contrib/opus/tools', 'tools/ci');
 git('commit', '-qm', 'declare new explicit row');
@@ -200,11 +200,28 @@ function coverage(omit, pass) {
   if (!pass) assert.match(verified.stderr, /Standing rows or waivers differ from the plan/);
 }
 coverage(null, true);
+const candidate = fs.readFileSync(runner, 'utf8');
+for (const [id, time] of [['__proto__', 1], ['constructor', 1], ['new_explicit', 0]]) {
+  write(runner, candidate.replace('new_explicit.js', id + '.js'));
+  write(timings, JSON.stringify({ [nextName]: 12, workflow_config_tests: 1, [id]: time }));
+  git('commit', '-qam', 'invalid timing for matching row ' + id);
+  const error = 'Invalid standing declaration: ' + JSON.stringify(id);
+  const cli = run(['--dry-run', '--jobs', '4', '--standing-shard', '1']);
+  assert.equal(cli.status, 1, cli.output);
+  assert(cli.output.includes(error), cli.output);
+  const inventory = step('Record the trusted standing inventory', {
+    PINNED_MAIN: pin, GITHUB_OUTPUT: 'invalid-inventory', SKIP_ROWS: failName,
+  });
+  assert.equal(inventory.status, 1, inventory.stderr);
+  assert(inventory.stderr.includes(error), inventory.stderr);
+}
+write(runner, candidate);
+console.log('PASS: CLI and trusted inventory reject reserved names and zero seconds');
 delete seconds.new_explicit;
 write(timings, JSON.stringify(seconds));
 git('commit', '-qam', 'drop declaration only');
 coverage(null, false);
-seconds.new_explicit = 0;
+seconds.new_explicit = 1;
 delete seconds.workflow_config_tests;
 write(timings, JSON.stringify(seconds));
 git('rm', '-q', 'contrib/opus/tools/workflow_config_tests.js');

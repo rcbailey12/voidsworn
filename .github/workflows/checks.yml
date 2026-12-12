@@ -148,7 +148,8 @@ jobs:
           const seconds = JSON.parse(git('show', 'HEAD:tools/ci/standing_seconds.json'));
           if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw Error('Invalid standing timings');
           for (const [id, time] of Object.entries(seconds)) {
-            if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id) || !Number.isFinite(time) || time < 0) {
+            if (id === 'prototype' || Object.hasOwn(Object.prototype, id) ||
+                !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id) || !Number.isFinite(time) || time <= 0) {
               throw Error('Invalid standing declaration: ' + JSON.stringify(id));
             }
             ids.add(id);
