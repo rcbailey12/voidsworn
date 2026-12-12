@@ -133,9 +133,10 @@ const CODES := {
 	"BH_LENSED": SH.BH_LENSED, "THREAT": SH.THREAT,
 }
 
-func _sh(name: String) -> Shader:
+func _sh(name: Variant) -> Shader:
+	if name is Shader: return name  # Dead hulls already have a kept shader for their cut.
 	return ShaderKeep.of(SH.briefing_world() if name == "BRIEFING_WORLD" else CODES[name])
-func mat(name: String, params: Dictionary = {}) -> ShaderMaterial:
+func mat(name: Variant, params: Dictionary = {}) -> ShaderMaterial:
 	var m = ShaderMaterial.new(); m.shader = _sh(name)
 	for k in params: m.set_shader_parameter(k, params[k])
 	m.set_meta("map_mat", true)   # one of the map's own shaders: map3d dims a stop's by "gain", "light" or "ember"
@@ -445,20 +446,36 @@ func belt(parent: Node3D, theta: float, r: float, node_pos: Vector3, kind: int) 
 		for i in 3:
 			items.append([Transform3D(rand_basis(rng.randf_range(0.5, 0.95)), Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(0.6, 1.8), rng.randf_range(-1.2, 1.2))), 0.0])
 		scatter(parent, lib[(k + kind) % lib.size()], mat("ROCK", {"tint": tints[kind % 3], "metal": 0.1 if kind != 1 else 0.5}), items)
-func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.20, 0.19, 0.19), kit_override = null) -> void:
-	if n <= 0:
-		return
-	var pieces: Array = kit_override if kit_override is Array else LIVING.wreck_pieces_strict()
+
+static func wreck_metal(fac: String, metal: float) -> float:
+	return 0.0 if fac in ["chorus", "ithar"] else metal
+
+# Share the same authored kit between the hull's torn edges and the loose pieces around it.
+static func wreck_meshes(fac: String, kit_override = null) -> Array:
 	var usable: Array = []
+	if not (kit_override is Array) and fac != "":
+		for entry in LIVING.faction_wreck_entries([fac]):
+			var mesh := entry["mesh"] as Mesh
+			if mesh != null and not (mesh is PrimitiveMesh) and mesh.get_surface_count() > 0:
+				usable.append(mesh)
+		if not usable.is_empty():
+			return usable
+	var pieces: Array = kit_override if kit_override is Array else LIVING.wreck_pieces_strict()
 	for p in pieces:
 		if p is Mesh and not (p is PrimitiveMesh) and (p as Mesh).get_surface_count() > 0:
 			usable.append(p)
+	return usable
+
+func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.20, 0.19, 0.19), kit_override = null, fac := "") -> void:
+	if n <= 0:
+		return
+	var usable := wreck_meshes(fac, kit_override)
 	if usable.is_empty():
 		return
 	var rim_col := Color(1.0, 0.70, 0.34)
 	var rim_k := 0.65 if region == "boneyard" else 0.45
-	var mat_plate := mat("ROCK", {"tint": tint, "metal": 0.72, "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k})
-	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": 0.78, "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k * 0.92})
+	var mat_plate := mat("ROCK", {"tint": tint, "metal": wreck_metal(fac, 0.72), "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k})
+	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": wreck_metal(fac, 0.78), "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k * 0.92})
 	# Use distinct Blender hull plates, broken frames, truss girders and torn hull sections (never asteroid rocks).
 	var batch_count := mini(4, usable.size())
 	var buckets: Array = []

@@ -3,7 +3,7 @@ extends SceneTree
 # 1. Jump Gate 3D landmark & exit stop marker on Sectors I and II (sector < 3) ONLY; absent on Sector III (Hollow Sun finale).
 #    - Custom faceted ArrayMesh via SurfaceTool (zero PrimitiveMesh, zero procedural noise volumetric shaders).
 #    - Clears boss hull and Hollow Sun disc; boss stop click/pick hit test remains unobstructed across Sectors 1, 2, 3.
-# 2. Old Battlefield ("boneyard") wrecks & scraps keep cold dead steel (ember == 0.0, zero orange embers) AND carry
+# 2. Old Battlefield ("boneyard") wrecks & scraps keep cold faction materials (zero orange embers) AND carry
 #    warm amber-gold Hollow Sun directional rim lighting (sun_pos, rim_col, rim_strength) plus CRLF-safe shader output.
 # 3. Asteroid Frontier ("frontier") breaks up the linear fence row into asymmetric multi-tier pockets, hero monoliths,
 #    sweeping pebble drift (wide scale contrast, 2D XZ + Y non-collinearity, varied rock meshes/orientations/aspects),
@@ -298,7 +298,67 @@ func _check_jump_gates() -> void:
 		await process_frame
 
 
+func _check_grave_materials(landmark: Node3D, sector_fac: String) -> void:
+	var shapes := []
+	for field in landmark.get_children():
+		for body in field.get_children():
+			if not body.has_meta("wreck"):
+				continue
+			var wreck: Dictionary = body.get_meta("wreck")
+			var fac: String = wreck["fac"]
+			var split: bool = wreck["split"]
+			if fac == sector_fac:
+				shapes.append(split)
+			var nonmetal := fac in ["chorus", "ithar"]
+			var kit := LIVING.faction_wreck_entries([fac]).map(func(entry): return entry["mesh"])
+			if kit.is_empty():
+				kit = LIVING.wreck_pieces_strict()
+			var hulls := 0
+			var chunks := 0
+			var scraps := 0
+			var ok := true
+			for mi: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+				if mi.get_parent() == body:
+					chunks += 1
+					var chunk := mi.material_override as ShaderMaterial
+					ok = ok and kit.has(mi.mesh) and chunk != null and chunk.get_shader_parameter("ember") == 0.0 \
+						and chunk.get_shader_parameter("metal") == (0.0 if nonmetal else (0.74 if split else 0.72))
+					continue
+				if not mi.visible or mi.mesh == null:
+					continue
+				for surface in mi.mesh.get_surface_count():
+					hulls += 1
+					var hull := mi.get_active_material(surface) as ShaderMaterial
+					# Hull shaders have no ember channel. Only the sun rim can emit.
+					ok = ok and hull != null and hull.get_shader_parameter("metal") == (0.0 if nonmetal else 0.30) \
+						and hull.get_shader_parameter("windows") == 0.0 and not hull.shader.code.contains("ember") \
+						and hull.shader.code.contains("EMISSION = rim_col * sun_rim * rim_strength;")
+			for batch in field.get_children():
+				if batch is MultiMeshInstance3D:
+					var scrap := batch.material_override as ShaderMaterial
+					var metal := 0.72 if scraps % 2 == 0 else 0.78
+					ok = ok and kit.has(batch.multimesh.mesh) and scrap != null and scrap.get_shader_parameter("ember") == 0.0 \
+						and scrap.get_shader_parameter("metal") == (0.0 if nonmetal else metal)
+					scraps += 1
+			_check(ok and hulls > 0 and chunks > 0 and scraps > 0,
+				"%s %s uses cold faction materials on %d surfaces, %d chunks and %d scrap batches" % [
+					fac, wreck["archetype"], hulls, chunks, scraps])
+	_check(shapes.has(true) and shapes.has(false), "%s has both torn and intact wrecks" % sector_fac)
+
+
 func _check_boneyard_warm_rim(fx: Dictionary) -> void:
+	var system := System.new()
+	system.rng = RandomNumberGenerator.new()
+	var field := Node3D.new()
+	system.rng.seed = 3702
+	system.wreck_scraps(field, 8, 3.0)
+	var after_default: int = system.rng.state
+	system.rng.seed = 3702
+	system.wreck_scraps(field, 8, 3.0, Color.WHITE, null, "chorus")
+	_check(system.rng.state == after_default and System.wreck_meshes("missing") == LIVING.wreck_pieces_strict(),
+		"faction scrap preserves scatter draws and missing factions fall back to the authored kit")
+	field.free()
+
 	# 1. CRLF-safe shader output + warm Hollow Sun rim lighting terms on BOTH intact and split dead_hull + ROCK.
 	var sh_src := FileAccess.get_file_as_string("res://ui/campaign/map3d_shaders.gd")
 	var crlf_src := sh_src.replace("\r\n", "\n").replace("\n", "\r\n")
@@ -358,15 +418,17 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		"Non-uniformly scaled MultiMesh scrap normal matches exact inverse-transpose (inv_t_err=%.4f deg, raw_basis_err=%.2f deg)" % [
 			inv_t_err_deg, raw_err_deg])
 
-	# 2. Live boneyard on Sectors 1 and 2: cold metal (ember == 0.0) + warm directional Hollow Sun rim parameters.
+	# 2. Live boneyard on Sectors 1 and 2: cold wrecks and warm directional Hollow Sun rim parameters.
 	for sector: int in [1, 2]:
-		var built := await _open_map(sector, "boneyard", "high", 3633 + sector * 31, "hegemony")
+		var sector_fac := "chorus" if sector == 1 else "ithar"
+		var built := await _open_map(sector, "boneyard", "high", 3633 + sector * 31, sector_fac)
 		_check(not built.is_empty() and bool(built["loaded"]), "Boneyard Sector %d loads cleanly" % sector)
 		if built.is_empty():
 			continue
 		var ui: CanvasLayer = built["ui"]
 		var chart: Control = built["chart"]
 		var landmark: Node3D = chart.region_scenery.get_node("Landmark")
+		_check_grave_materials(landmark, sector_fac)
 		var hull_mats_checked := 0
 		var hull_rim_ok := true
 		var scrap_mats_checked := 0
@@ -429,6 +491,7 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 	if not bare_ctx.is_empty():
 		var bare_chart: Control = bare_ctx["chart"]
 		var bare_ui: CanvasLayer = bare_ctx["ui"]
+		_check_grave_materials(bare_chart.region_scenery.get_node("Landmark"), "hegemony")
 		var pg_before: int = PG.count
 		_use_manifest(str(fx["missing_manifest"]))
 		for reg_name in ["boneyard", "frontier"]:
@@ -624,7 +687,9 @@ func _check_shaders(chart: Map3D, system: System) -> void:
 	_check(a.shader == b.shader and a.shader == ShaderKeep.get_kept(System.SH.GLOW)
 		and a != b and a.get_shader_parameter("gain") == 1.0, "shared code with private uniforms")
 	for split in [false, true]:
-		_check(chart._dead_hull_shader(split) == ShaderKeep.get_kept(System.SH.dead_hull(split)), "wreck shader reuse")
+		var shader := chart._dead_hull_shader(split)
+		_check(shader == ShaderKeep.get_kept(shader.code) and (not split or shader.code.contains("METALLIC = min(metal, 0.08);")),
+			"shared wreck shader respects faction metal on both faces")
 	var world := SurfaceWorld.new()
 	chart.root3.add_child(world)
 	var reference := RandomNumberGenerator.new()
