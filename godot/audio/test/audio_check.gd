@@ -68,6 +68,21 @@ class RestartBattle extends QuietBattle:
 	func start_default() -> void:
 		restarted = true
 
+class LaterFxStub extends Node:
+	var now := 0.0
+	var queue: Array = []
+	func later(at: float, fn: Callable) -> void:
+		queue.append({"at": at, "fn": fn})
+	func advance(to_t: float) -> void:
+		now = to_t
+		var due := queue.duplicate()
+		queue.clear()
+		for item in due:
+			if float(item["at"]) <= now:
+				(item["fn"] as Callable).call()
+			else:
+				queue.append(item)
+
 class AudioBattle extends QuietBattle:
 	func _enemy_phase(_id: String) -> void:
 		pass
@@ -509,10 +524,15 @@ func _weapon_mix_2465(s: Sfx) -> void:
 func _audio_exits(restart: bool) -> void:
 	var battle := RestartBattle.new()
 	var sound := Sfx.new()
+	var fx_stub := LaterFxStub.new()
+	var sting_owner := Node.new()
 	battle.sfx = sound
+	battle.gfx = fx_stub
 	battle.hud = HudEar.new()
 	battle.add_child(sound)
+	battle.add_child(fx_stub)
 	battle.add_child(battle.hud)
+	root.add_child(sting_owner)
 	root.add_child(battle)
 	var events := []
 	sound.cue_started.connect(func(n, _o): events.append(n))
@@ -521,18 +541,75 @@ func _audio_exits(restart: bool) -> void:
 	sound.terrain_bed("evt_nebula_bed")
 	sound.move_engine("drive", func(): return Vector3.ZERO, "hegemony", 0.8, false)
 	sound.play("boom_m", {"delay": 0.1})
+	sound.sting(false, sting_owner)
+	var fx_fired := [false]
+	battle._at_fx(0.05, func():
+		fx_fired[0] = true
+		sound.play("gun_shell", {"pos": Vector3.ZERO}))
 	await process_frame
+	var sting_players := sting_owner.get_children()
+	_ok(not sting_players.is_empty() and sting_players.all(func(p): return p.playing), "transferred result sting starts on external owner")
 	_ok(sound._terrain_beds.size() == 3 and sound.by_cue.has("engine") and sound.explosion_pending(), "terrain, drive and delayed death armed")
 	var players := sound.get_children()
 	if restart:
 		battle._on_action("restart", "")
 	else:
 		battle.park_for_recovery()
+	fx_stub.advance(1.0)
 	_ok(players.all(func(p): return not p.playing) and battle.restarted == restart, "exit stops playback before restart or park")
+	_ok(sting_players.all(func(p): return not is_instance_valid(p) or not p.playing), "exceptional exit stops externally owned result sting, restart = %s" % restart)
+	_ok(not fx_fired[0] and not events.has("gun_shell"), "exceptional exit invalidates scheduled GFx audio callbacks, restart = %s" % restart)
 	await create_timer(0.2).timeout
 	_ok(sound._terrain_beds.is_empty() and sound.get_child_count() == 0 and sound.active.is_empty()
 		and sound.by_cue.is_empty() and not events.has("boom_m"), "no loops or deferred deaths after exit, restart = %s" % restart)
 	battle.free()
+	sting_owner.free()
+
+
+func _surge_and_null_sfx_checks(s: Sfx) -> void:
+	var b := RestartBattle.new()
+	b.sfx = s
+	b.hud = HudEar.new()
+	b.board = Board.new()
+	b.add_child(b.board)
+	b.add_child(b.hud)
+	root.add_child(b)
+	var sv := ShipView.new()
+	sv.set_process(false)
+	sv.hull = Node3D.new()
+	sv.add_child(sv.hull)
+	sv.ring = MeshInstance3D.new()
+	sv.add_child(sv.ring)
+	b.board.add_child(sv)
+	b.views["p"] = sv
+	b.VU["p"] = {"id": "p", "fac": "hegemony", "side": "player", "name": "player", "hp": 30, "maxHp": 30, "sh": [0, 0, 0, 0], "shp": 0, "q": 0, "r": 0, "facing": 0}
+	# Zero-to-full Shield Surge: batch recovery plays shd_raise once, without stacking charge.
+	b.disp["p"] = {"hp": 30.0, "sh": [0, 0, 0, 0], "shp": 0.0}
+	s.stop_all()
+	heard.clear()
+	await b._play_batch({
+		"events": [{"t": "ability", "unit": "p", "ab": "surge"}],
+		"view": {"units": [{"id": "p", "dead": false, "fled": false, "shieldOff": false, "shp": 15.0}]},
+	})
+	_ok(heard == ["shd_raise"], "zero-to-full Shield Surge plays only shd_raise (%s)" % str(heard))
+	# Partial-refill Shield Surge: shield already online, so surge plays charge once.
+	b.disp["p"] = {"hp": 30.0, "sh": [1, 1, 1, 1], "shp": 6.0}
+	s.stop_all()
+	heard.clear()
+	await b._play_batch({
+		"events": [{"t": "ability", "unit": "p", "ab": "surge"}],
+		"view": {"units": [{"id": "p", "dead": false, "fled": false, "shieldOff": false, "shp": 15.0}]},
+	})
+	_ok(heard == ["charge"], "partial Shield Surge plays only charge (%s)" % str(heard))
+	# Null-SFX safety across ability, Eclipse reassembly, and Fight Again restart.
+	b.sfx = null
+	b.TBL = {"LEGION_HP": 0.5}
+	await b._play_event({"t": "ability", "unit": "p", "ab": "overburn"})
+	await b._play_event({"t": "ability", "unit": "p", "ab": "surge"})
+	b._reassemble({"unit": "p", "q": 0, "r": 0}, {"units": [{"id": "p", "fac": "deathless", "hp": 15, "maxHp": 30, "sh": [0, 0, 0, 0], "q": 0, "r": 0, "facing": 0}]})
+	b._on_action("restart", "")
+	_ok(b.restarted, "null-SFX fixture survives ability, Eclipse reassembly and Fight Again restart")
+	b.free()
 
 
 func _run() -> void:
@@ -584,6 +661,7 @@ func _run() -> void:
 	_ok(hud.menu == null and not hud.log_open and not hud.legend_open, "Escape dismissed menu, log and legend")
 	hud.free()
 	battle.free()
+	await _surge_and_null_sfx_checks(s)
 	await _shield_recovery_2366(s)
 	var api := API.new()
 	_ok(api.load_rules() == "", "rules data loads")

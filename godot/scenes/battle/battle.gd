@@ -2603,6 +2603,7 @@ var _ptr_stale := false
 var _ptr_pos := Vector2.ZERO
 var _click_q := {}
 var _gen := 0
+var _audio_gen := 0
 var _threat_gen := -1
 var retiring := false
 
@@ -2856,7 +2857,7 @@ func recovery_worker_active() -> bool:
 # Keep the battle alive for its worker, but remove its rendering from the shared title viewport immediately.
 func park_for_recovery() -> void:
 	stop_build()
-	_retire_audio()
+	_retire_audio(true)
 	quitting = true
 	process_mode = Node.PROCESS_MODE_DISABLED
 	hide()
@@ -3467,13 +3468,17 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				sfx.boom(1.0, p)
 			else:
 				# Launch has its own event when the wing actually leaves the carrier.
-				match ab:
-					"regrow", "reclaim", "repair":
-						sfx.play("shd_raise", {"pos": _pos(id), "gain": 0.7, "rate": 0.85})
-					"reload", "rearm":
-						sfx.play("brace_lock", {"pos": _pos(id), "gain": 0.65, "rate": 1.12})
-					"focus", "overburn", "frenzy", "surge", "ionpulse", "evasive":
-						sfx.play("charge", {"pos": _pos(id), "gain": 0.55})
+				if sfx != null:
+					match ab:
+						"regrow", "reclaim", "repair":
+							sfx.play("shd_raise", {"pos": _pos(id), "gain": 0.7, "rate": 0.85})
+						"reload", "rearm":
+							sfx.play("brace_lock", {"pos": _pos(id), "gain": 0.65, "rate": 1.12})
+						"surge":
+							if not _ability_recovers_shield(id, batch_view):
+								sfx.play("charge", {"pos": _pos(id), "gain": 0.55})
+						"focus", "overburn", "frenzy", "ionpulse", "evasive":
+							sfx.play("charge", {"pos": _pos(id), "gain": 0.55})
 				if gfx != null:
 					gfx.ability(id, ab)
 				else:
@@ -3758,8 +3763,9 @@ func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:
 			gfx.sync_ship(id, {"hp": hp, "maxHp": ru["maxHp"], "sec": sec, "sh": d["sh"], "burning": false})
 	# Eclipse returns with a low fold followed by the fleet arrival swell.
 	var pos := sv.visual_position()
-	sfx.play("phase", {"pos": pos, "rate": 0.75})
-	sfx.play("arrive_jump", {"pos": pos, "delay": 0.18, "gain": 0.85})
+	if sfx != null:
+		sfx.play("phase", {"pos": pos, "rate": 0.75})
+		sfx.play("arrive_jump", {"pos": pos, "delay": 0.18, "gain": 0.85})
 	if gfx == null or gfx.rift_in(id, speed, 0.0, true) < 0.0:
 		_flash(sv.visual_position() + Vector3(0, 2, 0), 16.0, FLOOK.engine(str(ru.get("fac", "deathless"))), 0.8)
 
@@ -4971,11 +4977,28 @@ func _torp_ft_step(dt: float) -> void:
 	torp_ft = {}
 
 
+func _ability_recovers_shield(id: String, batch_view: Dictionary) -> bool:
+	if not disp.has(id) or float(disp[id].get("shp", 0.0)) >= 1.0:
+		return false
+	if not is_instance_valid(views.get(id)):
+		return false
+	for u in batch_view.get("units", []):
+		if str(u.get("id", "")) == id:
+			return not u.get("dead", false) and not u.get("fled", false) and not u.get("shieldOff", false) and float(_z0(u.get("shp"))) >= 1.0
+	return false
+
+
 func _at_fx(at: float, f: Callable) -> void:
+	var gen := _gen
+	var audio_gen := _audio_gen
+	var guarded := func() -> void:
+		if _stale(gen) or audio_gen != _audio_gen:
+			return
+		f.call()
 	if gfx != null and gfx.has_method("later"):
-		gfx.later(float(gfx.now) + maxf(at, 0.0), f)
+		gfx.later(float(gfx.now) + maxf(at, 0.0), guarded)
 	else:
-		get_tree().create_timer(maxf(at, 0.001)).timeout.connect(f)
+		get_tree().create_timer(maxf(at, 0.001)).timeout.connect(guarded)
 
 
 # Issue 1211: one hit lands. Its HP and shield drop, its number rises (one running total per volley for shield, one for
@@ -8800,7 +8823,8 @@ func _on_action(name: String, arg) -> void:
 	if name == "end":
 		_end_ship("button")
 		return
-	sfx.play("ui_click")
+	if sfx != null:
+		sfx.play("ui_click")
 	match name:
 		"undo":
 			_undo("button")
@@ -8961,7 +8985,7 @@ func _on_action(name: String, arg) -> void:
 				_play_log_out("retreat")
 				_finish(result)
 		"restart":
-			_retire_audio()
+			_retire_audio(true)
 			hud.hide_end()
 			hud.hide_menu()
 			args.erase("seed")
@@ -11263,8 +11287,11 @@ static func _stage_obj_restore(o: Object, d: Dictionary) -> void:
 		o.set(n, v.duplicate(true) if (v is Array or v is Dictionary) else v)
 
 
-func _retire_audio() -> void:
+func _retire_audio(stop_result_sting := false) -> void:
+	_audio_gen += 1
 	if sfx != null:
+		if stop_result_sting:
+			sfx.stop_sting()
 		sfx.stop_all(true)
 	if death_audio != null:
 		death_audio.deaths.clear()
