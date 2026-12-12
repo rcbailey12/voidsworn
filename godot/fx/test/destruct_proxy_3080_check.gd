@@ -154,6 +154,7 @@ func _run() -> void:
 	world = Node3D.new()
 	root.add_child(world)
 	_shared_lip()
+	_overlay_boundary()
 	_surface_bounds()
 	_midpoint_channels()
 	_boundary_triangle()
@@ -232,6 +233,46 @@ func _shared_lip() -> void:
 			var other := CANON.wound_canon({"inside_a": BREACH._merged([hole], [swapped], false)}, 4.0)
 			_ok(CANON.diff(grid, other).has("inside_lip"), "shared lip: reversing first visits changes drawn geometry")
 		_ok(not part.pos.is_empty() and actual == first, "shared lip %d: exact welded bevel positions, normals and colors" % mode)
+	PROXY.enabled_override = -1
+
+
+# ABC fails the exact squared reach test by one float32 rounding step.
+# Its 63 PAB neighbours in the first Morton leaf must not pull it into the overlay.
+func _overlay_boundary() -> void:
+	PROXY.clear_session()
+	var a := Vector3(-0.149228588, -0.113385864, -0.00006675787)
+	var b := a + Vector3(0.000002, 0, 0)
+	var c := a + Vector3(0, 0.000002, 0)
+	var p := Vector3(-0.148980066, -0.113137476, 0.00006675787)
+	var idx := PackedInt32Array([0, 1, 2])
+	for i in 19999:
+		idx.append(3)
+		idx.append(0)
+		idx.append(1)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([a, b, c, p])
+	arr[Mesh.ARRAY_INDEX] = idx
+	var marks := [BREACH.surface(Vector3(65, 65, 35), Vector3.BACK, 98.5351725, 0.0)]
+	var exact := []
+	for mode in [0, 1]:
+		PROXY.enabled_override = mode
+		var sd := {"arrays": arr, "xf": Transform3D.IDENTITY, "authored": true, "mesh": ArrayMesh.new()}
+		BREACH._prepare_surface(sd, 100.0)
+		_ok(sd.has("stand") == (mode == 1), "overlay boundary %d: expected path" % mode)
+		if sd.has("stand"):
+			var g := PROXY.gather(sd["stand"], marks, 0.008)
+			var still: PackedInt32Array = g["still"]
+			_ok(sd["stand_slack"] == 0.0 and still.size() >= 2 and still[0] == 0
+					and g["lin"][still[1]][0] == PROXY.O_PART,
+				"overlay boundary: test the mixed leaf triangle by triangle")
+		var part := BREACH.Part.new()
+		BREACH._surface(sd, marks, [part], {}, 0.001, 100.0, 0.001, 0.008, null)
+		var actual := [part.opos, part.onrm, part.ocol]
+		if mode == 0:
+			exact = actual
+		_ok(part.opos.size() == 19999 * 3 and actual == exact,
+			"overlay boundary %d: omit ABC and keep every PAB unchanged" % mode)
 	PROXY.enabled_override = -1
 
 

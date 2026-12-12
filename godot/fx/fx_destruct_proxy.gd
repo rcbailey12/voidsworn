@@ -477,7 +477,7 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 
 
 # How far each mark can reach any point it changes, by kind of change (the same bounds the exact tests use):
-# [any, influence (vertices move), cut, overlay, refine]
+# [any, influence (vertices move), cut, overlay, refine, mark rounding allowance]
 static func _reach(E: Mark) -> PackedFloat32Array:
 	var r_inf := sqrt(E.inf2) if E.kind != 5 else 0.0
 	var r_cut := sqrt(maxf(E.cutr2, 0.0)) if E.has_cut else 0.0
@@ -492,7 +492,7 @@ static func _reach(E: Mark) -> PackedFloat32Array:
 	# per mark, outside both spatial loops, before packing the reach values.
 	var reach := maxf(maxf(r_inf, r_cut), maxf(r_ovl, r_ref))
 	var pad := _spatial_pad(E.c, reach)
-	return PackedFloat32Array([reach + pad, r_inf + pad, r_cut + pad, r_ovl + pad, r_ref + pad])
+	return PackedFloat32Array([reach + pad, r_inf + pad, r_cut + pad, r_ovl + pad, r_ref + pad, pad])
 
 
 # Is every point within rad of cen inside E's overlay (the exact _in_overlay test), and does every triangle of the
@@ -607,8 +607,10 @@ static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0, pmarks
 				if M.ov > 0.0 and d <= rr[3] + lr:
 					o = O_PART
 					# the whole-patch answer only where nothing moves the skin (the gate reads the moved normals there)
-					# and the patch sits inside the exact pass's own reach test (centre within ov + hl)
-					if d + lr <= M.ov + M.hl and _overlay_whole(M, lc, lr, st.leaf_axis[l], lcos):
+					# Expand the leaf by the mark allowance too. Leave room for float32
+					# rounding in the exact squared distance and the slab and disc projections.
+					var whole_rad := lr + rr[5]
+					if d + whole_rad <= M.ov + M.hl and _overlay_whole(M, lc, whole_rad, st.leaf_axis[l], lcos):
 						o = O_IN
 				rel.append(o)
 			if sub.is_empty():
