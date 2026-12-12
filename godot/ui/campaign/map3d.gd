@@ -17,7 +17,6 @@ const System := preload("res://ui/campaign/map3d_system.gd")
 const ShaderKeep := preload("res://render/shader_keep.gd")
 const Props := preload("res://ui/campaign/map3d_props.gd")
 const World := preload("res://world/world.gd")
-const LIVING := preload("res://world/world_living.gd")
 const Loading := preload("res://main/load_screen.gd")
 const SHIP_VIEW := "res://render/ship_view.gd"
 const HT_PATH := "res://render/hull_table.gd"
@@ -482,7 +481,9 @@ func _wreck_scorch_tint(fac: String) -> Color:
 
 func _dead_hull_shader(split: bool) -> Shader:
 	if not _dead_hull_shaders.has(split):
-		_dead_hull_shaders[split] = ShaderKeep.of(System.SH.dead_hull(split))
+		# Exposed back faces inside a tear must respect glass and grown armour too.
+		var code := System.SH.dead_hull(split).replace("METALLIC = 0.08;", "METALLIC = min(metal, 0.08);")
+		_dead_hull_shaders[split] = ShaderKeep.of(code)
 	return _dead_hull_shaders[split]
 
 const WRECK_TIER_CLASSES := [
@@ -667,20 +668,15 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	var base := scorch.lightened(0.08) if graveyard else Color(0.20, 0.21, 0.23)
 	var accent := scorch.lerp(System.look(fac)["main"], 0.25) if graveyard else Color(0.24, 0.25, 0.27)
 	var arch: String = str(opts.get("archetype", "sheared_drift" if split else "hulk"))
-	var wreck_meshes: Array = opts["wreck_kit"] if opts.has("wreck_kit") and opts["wreck_kit"] is Array else LIVING.wreck_pieces_strict()
-	var usable_wreck: Array = []
-	for wm in wreck_meshes:
-		if wm is Mesh and not (wm is PrimitiveMesh) and (wm as Mesh).get_surface_count() > 0:
-			usable_wreck.append(wm)
-	# One ShaderMaterial.new() per call (RULEBOOK 6.9a budget); shader cached per map instance and duplicated per texture.
+	var usable_wreck := System.wreck_meshes(fac, opts.get("wreck_kit"))
 	var rim_col := Color(1.0, 0.70, 0.34)
 	var rim_k := 0.85 if graveyard else 0.28
-	var mat_tpl := ShaderMaterial.new(); mat_tpl.shader = _dead_hull_shader(split)
+	var mat_tpl: ShaderMaterial = sys.mat(_dead_hull_shader(split))
 	mat_tpl.set_shader_parameter("base", base)
 	mat_tpl.set_shader_parameter("accent", accent)
 	mat_tpl.set_shader_parameter("windows", 0.0)
 	mat_tpl.set_shader_parameter("gain", 0.22 if graveyard else 0.14)
-	mat_tpl.set_shader_parameter("metal", 0.30 if graveyard else 0.45)
+	mat_tpl.set_shader_parameter("metal", System.wreck_metal(fac, 0.30 if graveyard else 0.45))
 	mat_tpl.set_shader_parameter("sun_pos", sys.sun_pos)
 	mat_tpl.set_shader_parameter("rim_col", rim_col)
 	mat_tpl.set_shader_parameter("rim_strength", rim_k)
@@ -728,7 +724,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		# Battle-scarred flank fragments so intact hulks still read as crippled derelicts.
 		if graveyard and not usable_wreck.is_empty():
 			var scar_mat: ShaderMaterial = sys.mat("ROCK", {
-				"tint": scorch.darkened(0.12), "metal": 0.72, "ember": 0.0,
+				"tint": scorch.darkened(0.12), "metal": System.wreck_metal(fac, 0.72), "ember": 0.0,
 				"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65,
 			})
 			var flank_z := -1.0 if _rng.randf() < 0.5 else 1.0
@@ -840,7 +836,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		var tear_center := Vector3(cut_offset * length, 0.0, 0.0) + (section_defs[0]["drift"] as Vector3)
 		var chunk_count := 8 if arch == "shattered_end" else 7
 		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {
-			"tint": scorch.darkened(0.14), "metal": 0.74, "ember": 0.0,
+			"tint": scorch.darkened(0.14), "metal": System.wreck_metal(fac, 0.74), "ember": 0.0,
 			"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65 if graveyard else 0.22,
 		})
 		for k in chunk_count:
@@ -907,7 +903,7 @@ func _build_region() -> void:
 					field.queue_free()
 					continue
 				placed.append({"pos": at, "radius": float(spec["radius"])})
-				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac))
+				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac), null, wfac)
 			if not placed.is_empty():
 				var sun_rim_light := DirectionalLight3D.new()
 				sun_rim_light.name = "BoneyardSunRim"
@@ -1073,7 +1069,7 @@ func _build_region() -> void:
 				derelict_anchor.rotation = Vector3(0.38, -2.15, -0.44)
 				var dbody := _dead_hull(derelict_anchor, 5.4, true, fr_fac, fr_cls, {"archetype": "shattered_end", "major_sign": 1.0})
 				if dbody != null:
-					sys.wreck_scraps(derelict_anchor, 5 if quality != "low" else 3, 2.4, _wreck_scorch_tint(fr_fac))
+					sys.wreck_scraps(derelict_anchor, 5 if quality != "low" else 3, 2.4, _wreck_scorch_tint(fr_fac), null, fr_fac)
 				else:
 					region_scenery.remove_child(derelict_anchor)
 					derelict_anchor.queue_free()
