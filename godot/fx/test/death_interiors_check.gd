@@ -220,6 +220,32 @@ func _open_bay_material() -> void:
 		and is_equal_approx(float(lamp.get_shader_parameter("lamp_hdr")), HULL.LAMP_HDR) and HULL.LAMP_HDR > 1.0,
 		"a wreck lamp lens is a small HDR light (lamp_hdr), not held at R420's 0.25")
 	_check(SH.INTERIOR.contains("bool hdr_core = (role == 2 || lens > 0.0)"), "the lens joins the core's HDR band in the room shader")
+	# The same powered-down source and bright map must stay cold on a bulkhead,
+	# even if it shares the lens wall role. Use contract zones after export renames.
+	var meridian := BREACH.wound_of("hegemony")
+	var power_down := FX.new()
+	var white := Image.create_empty(4, 4, false, Image.FORMAT_RGB8)
+	white.fill(Color.WHITE)
+	for zone in ["directorate_lens", "bulkhead", "frame", "core"]:
+		var panel := lamp_src.duplicate() as ORMMaterial3D
+		panel.resource_name = "H7_23_inside_1"
+		panel.emission_texture = ImageTexture.create_from_image(white)
+		panel.emission_energy_multiplier = 0.82
+		lamp_mesh.material = panel
+		var panel_role: String = zone if zone in ["frame", "core"] else "wall"
+		HULL._mark_interior(lamp_inst, {"interior_kit": 3, "interior_materials": [panel.resource_name],
+			"interior_roles": {panel.resource_name: panel_role}, "interior_zones": {panel.resource_name: zone}})
+		var dead := HULL.interior_material_v2(power_down.dark_interior(panel), Transform3D.IDENTITY, {}, meridian, 14.5, 1.0)
+		var floor_value := float(dead.get_shader_parameter("fixture_floor"))
+		_check(dead.get_shader_parameter("base_em_tex") == panel.emission_texture
+			and dead.get_shader_parameter("wound_v2") == 1 and dead.get_shader_parameter("fx_wreck") == 1.0
+			and is_equal_approx(floor_value, HULL.FIXTURE_FLOOR if zone == "directorate_lens" else 0.0),
+			"Meridian wreck retains mapped fixture emission only on the service lens: " + zone)
+	_check(SH.INTERIOR.contains("if (directorate_wreck) { em = vec3(0.0); }")
+		and SH.INTERIOR.contains("else if (fixture_floor > 0.0 && role == 0 && trusted) {")
+		and SH.INTERIOR.contains("bem = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb * fixture_floor;"),
+		"Meridian bulkheads stay cold and only the mapped lens contributes before the non-HDR clamp")
+	power_down.free()
 	lamp_inst.free()
 	source.emission_enabled = false
 	var wall := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)

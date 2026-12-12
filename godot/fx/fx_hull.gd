@@ -1010,11 +1010,17 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 				# inside R420's 0.25 cap so consoles and power trunks read warmly without neon washout.
 				if bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)) and int(rl[0]) in [0, 2]:
 					var srole := _section_role(src)
-					if int(rl[0]) == 2:
+					var zone := _interior_zone(src)
+					if wreck > 0.0 and int(wv.get("kind", 0)) == 1:
+						# Only a mapped kit lens can relight on a Meridian wreck.
+						var lens := zone == "directorate_lens" and int(rl[0]) == 0 and srole == 0
+						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR if lens else 0.0)
+						m.set_shader_parameter("lamp_hdr", 1.0)
+					elif int(rl[0]) == 2:
 						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
 					elif srole == 0:
 						m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
-						var service := _interior_zone(src) in ["directorate_lens", "work_lamp", "violet_bus"]
+						var service := zone in ["directorate_lens", "gw_in_light", "work_lamp", "violet_bus"]
 						m.set_shader_parameter("lamp_hdr", 1.0 if service else LAMP_HDR)
 					elif srole == 4:
 						m.set_shader_parameter("fixture_floor", 0.35)

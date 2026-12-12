@@ -329,7 +329,7 @@ TINT_MAX = 0.15            # a zone's own shift off its role colour, so rooms ar
 EXEMPT = ('bone', 'glass', 'glass_strut')      # roles the wall ceiling does not bind (dry bone and crystal read lighter)
 # Every kit zone names a role; the zone's kit.py colour and light are never read (3.1). A zone missing here stops the paint.
 SERVICE_STRENGTH = 0.82
-SERVICE_LENSES = ('work_lamp', 'violet_bus', 'directorate_lens')
+SERVICE_LENSES = ('work_lamp', 'violet_bus', 'directorate_lens', 'gw_in_light')
 ZONE_ROLE = {
     **dict.fromkeys(SERVICE_LENSES, 'wall'),
     'deck': 'deck', 'darkdeck': 'deck',
@@ -342,6 +342,7 @@ ZONE_ROLE = {
     'organ': 'organ', 'gut': 'organ', 'brood': 'organ', 'ganglion': 'organ', 'septum': 'organ', 'tissue': 'organ', 'vein': 'organ',
     'gland': 'gland', 'vat': 'gland',
     'bonefr': 'bone',
+    'gw_in_socket': 'frame', 'gw_in_light': 'wall',
     'gw_in_frame': 'glass_strut', 'gw_in_amber': 'glass', 'gw_in_green': 'glass', 'gw_in_violet': 'glass',
     # CD5 (I8_37) builds its insides in its own zones; same roles as the shared Glasswright ones
     'cd5_frame': 'glass_strut', 'cd5_silver': 'glass_strut', 'cd5_amber': 'glass', 'cd5_violet': 'glass', 'cd5_green': 'glass',

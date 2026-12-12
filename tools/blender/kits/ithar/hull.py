@@ -35,7 +35,8 @@ TAU = 2 * math.pi
 
 # Inside zones, seen only in the break-up (rgb, emission, roughness, transmission, metallic). Transmission is forced to 0.
 ZONES = {
-    'gw_in_frame': ((0.16, 0.24, 0.28), 0, 0.28, 0.0, 0.42),
+    'gw_in_frame': ((0.16, 0.24, 0.28), 0, 0.28, 0.0, 0.0),
+    'gw_in_socket': ((0.035, 0.047, 0.063), 0, 0.20, 0.0, 0.0),
     'gw_in_amber': ((0.95, 0.16, 0.006), 2.5, 0.13, 0.0, 0.0),
     'gw_in_violet': ((0.20, 0.002, 0.68), 2.8, 0.13, 0.0, 0.0),
     'gw_in_green': ((0.08, 0.43, 0.004), 2.3, 0.13, 0.0, 0.0),
@@ -75,7 +76,7 @@ def ellipsoid(c, r, n=40, rings=20):
                                      c[2] + r[2] * math.sin(u) * math.sin(v)), rings, n, 0.001, math.pi - 0.001)
 
 
-def tube_mesh(points, radii, n=10, closed=False):
+def tube_mesh(points, radii, n=10, closed=False, reference=(0, 0, 1)):
     from mathutils import Vector
     vv, ff = [], []
     points = [Vector(p) for p in points]
@@ -84,7 +85,7 @@ def tube_mesh(points, radii, n=10, closed=False):
             d = (points[(i + 1) % len(points)] - points[i - 1]).normalized()
         else:
             d = (points[min(i + 1, len(points) - 1)] - points[max(0, i - 1)]).normalized()
-        q = d.cross(Vector((0, 0, 1))).normalized()
+        q = d.cross(Vector(reference)).normalized()
         if q.length < 0.1:
             q = d.cross(Vector((0, 1, 0))).normalized()
         w = d.cross(q).normalized()
@@ -1275,7 +1276,7 @@ def lens_collars(points, r, every=4, fits=None):
         p = points[i]; d = (points[i + 1] - points[i - 1 if i else 0]).normalized()
         q = d.cross(Vector((0, 0, 1)))
         q = (q if q.length > 0.1 else d.cross(Vector((0, 1, 0)))).normalized(); w = d.cross(q).normalized()
-        o = len(vv); n = 10; ring = []
+        o = len(vv); n = 24; ring = []
         profile = ((-.89, 1.30), (-.68, 1.55), (-.42, 1.55), (-.42, 1.23),
                    (.42, 1.23), (.42, 1.55), (.68, 1.55), (.89, 1.30), (.89, .89), (-.89, .89))
         for s_, rr in profile:
@@ -1319,10 +1320,11 @@ def insides(K, half_w, half_h, x0, x1, breaks, breach_x, decks=(-0.3, 0.2), fram
             x = near[0] + (lim + 0.01) * (1 if x >= near[0] else -1)
         if not (x0 < x < x1) or any(abs(x - b) < clear_b for b in breaks) or any(abs(x - b) < clear_r for b in breach_x):
             continue
-        pts = [(x, y0 + 0.8 * half_w(x) * math.cos(a), 0.8 * half_h(x) * math.sin(a)) for a in [TAU * j / 48 for j in range(49)]]
-        K._obj('in%s_frame_%02d' % (tag, i), *tube_mesh(pts, [0.012 * K.length] * len(pts), 8), 'gw_in_frame', inside=True)
+        pts = [(x, y0 + 0.8 * half_w(x) * math.cos(a), 0.8 * half_h(x) * math.sin(a)) for a in [TAU * j / 96 for j in range(96)]]
+        K._obj('in%s_frame_%02d' % (tag, i), *tube_mesh(pts, [0.012 * K.length] * len(pts), 20, closed=True, reference=(1, 0, 0)),
+               'gw_in_frame', inside=True, smooth=True)
         # Interior Kit V2 (issue 1743): faceted prism nodes along the annealed frame, the same glass, pointing in toward the core
-        K._obj('in%s_frame_%02d_prisms' % (tag, i), *prism_nodes(pts[:-1:6], (x, y0, 0.0), 0.022 * K.length), 'gw_in_frame', inside=True)
+        K._obj('in%s_frame_%02d_prisms' % (tag, i), *prism_nodes(pts[::12], (x, y0, 0.0), 0.022 * K.length), 'gw_in_frame', inside=True)
         K.inside.append(dict(kind='bulkhead', name='%sannealed frame %02d' % (tag and tag + ' ', i), x=x, note='open structural glass frame'))
     if cores:
         skins = getattr(K, 'gw_skins', ())
@@ -1335,17 +1337,17 @@ def insides(K, half_w, half_h, x0, x1, breaks, breach_x, decks=(-0.3, 0.2), fram
         fits = None if inner is None else lambda x, y, z: inner.overrun(x, y, z) <= -collar_clearance
         for k, col in enumerate(('amber', 'violet', 'green')):
             for si, (a, b) in enumerate(spans):
-                n = max(4, int(50 * (b - a) / K.length))
+                n = max(8, int(100 * (b - a) / K.length))
                 pts = [(a + (b - a) * i / n, 0, 0) for i in range(n + 1)]
                 pts = [(p[0], y0 + 0.30 * half_w(p[0]) * math.cos(p[0] * 2.2 / K.length * 6 + k * 2.1),
                         0.30 * half_h(p[0]) * math.sin(p[0] * 2.2 / K.length * 6 + k * 2.1)) for p in pts]
-                K._obj('in%s_light_core_%s_%d' % (tag, col, si), *tube_mesh(pts, [guide_r] * len(pts), 8), 'gw_in_' + col,
+                K._obj('in%s_light_core_%s_%d' % (tag, col, si), *tube_mesh(pts, [guide_r] * len(pts), 18), 'gw_in_' + col,
                        inside=True)
                 # Interior Kit V2 (issue 1743): collared lens rings along the waveguide, in the frame's glass
                 if len(pts) >= 5:
                     v, f = lens_collars(pts, guide_r, every=max(2, len(pts) // 5), fits=fits)
                     if f:
-                        K._obj('in%s_light_core_%s_%d_collars' % (tag, col, si), v, f, 'gw_in_frame', inside=True)
+                        K._obj('in%s_light_core_%s_%d_collars' % (tag, col, si), v, f, 'gw_in_socket', inside=True)
         K.inside.append(dict(kind='space', name='%scontinuous light core' % (tag and tag + ' '), x=(x0, x1), y=(y0 - 0.3, y0 + 0.3),
                              z=(-0.3, 0.3), mat='layered glass and light', note='three braided waveguides of amber, violet and green light'))
     return spans

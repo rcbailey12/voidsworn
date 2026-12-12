@@ -53,7 +53,7 @@ BAY_PROFILES = {
                          risers=(-0.29, 0.29), cable_count=3),
     'eclipse': dict(panel='darkdeck', frame='frame', hardware='machinery', lamp='violet_bus', core_lens='ecore'),
     'ithar': dict(panel='gw_in_frame', frame='gw_in_frame', hardware='gw_in_amber',
-                  lamp='gw_in_violet', core_lens='gw_in_amber'),
+                  lamp='gw_in_light', core_lens='gw_in_violet', socket='gw_in_socket'),
 }
 
 
@@ -155,6 +155,45 @@ def path_tube(pts, r, n=6, reference=(0, 0, 1)):
     F = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(pts) - 1) for j in range(n)]
     F += [tuple(range(n))[::-1], tuple(range((len(pts) - 1) * n, len(pts) * n))]
     return V, F
+
+
+def bone_sweep(knots, radii, closed=False, steps=3, sides=16):
+    """Interpolate the tendon attachment points. A cyclic sweep has no end caps
+    or duplicated normals around the pupil. Carry a flute along each shoulder.
+    """
+    def interpolate(values, i, t):
+        a, b, c, d = (values[j % len(values) if closed else min(max(j, 0), len(values)-1)]
+                      for j in range(i-1, i+3))
+        return b + .5*t*((c-a) + t*((2*a-5*b+4*c-d) + t*(3*(b-c)+d-a)))
+
+    count = len(knots) if closed else len(knots)-1
+    samples = [(i, j/steps) for i in range(count) for j in range(steps)]
+    if not closed:
+        samples.append((count-1, 1.0))
+    pts = [interpolate(knots, i, t) for i, t in samples]
+    verts, faces = [], []
+    normal = None
+    for k, (i, t) in enumerate(samples):
+        prev = pts[k-1] if closed or k else pts[0]
+        nxt = pts[(k+1) % len(pts)] if closed else pts[min(k+1, len(pts)-1)]
+        tangent = (nxt-prev).normalized()
+        if closed or normal is None:
+            normal = tangent.orthogonal() if abs(tangent.x) > .94 else tangent.cross(Vector((1, 0, 0)))
+        normal = (normal - tangent * tangent.dot(normal)).normalized()
+        across = tangent.cross(normal)
+        width = interpolate(radii, i, t)
+        for j in range(sides):
+            angle = math.tau*j/sides
+            r = width*(1 + .055*math.cos(4*angle))
+            verts.append(pts[k] + r*(normal*math.cos(angle) + .88*across*math.sin(angle)))
+    for i in range(count*steps):
+        a, b = i*sides, ((i+1) % len(pts))*sides
+        for j in range(sides):
+            h = (j+1) % sides
+            faces.append((a+j, a+h, b+h, b+j))
+    if not closed:
+        faces.extend((tuple(reversed(range(sides))), tuple(range(len(verts)-sides, len(verts)))))
+    return verts, faces
 
 
 # ------------------------------------------------------------------------------------------------------------ the pass
@@ -372,10 +411,15 @@ class Dresser:
         frame, conduit, light = Mesh(), Mesh(), Mesh()
         bays = max(1, math.ceil(d.x / (1.6 * self.seg)))
         if self.glass:
-            parts = {'frame': frame, 'hardware': conduit, 'lamp': light}
-            for zone, geometry in self.optical_gallery(c, d, bays, tube):
-                self.piece(parts[zone], geometry)
+            sockets, crystals = Mesh(), Mesh()
+            parts = {'frame': frame, 'hardware': conduit, 'crystal': crystals, 'socket': sockets}
+            for zone, geometry in self.optical_gallery(c, d, bays, tube, path_tube, self.fixture, sockets, light):
+                self.piece(parts[zone], geometry, zone == 'frame')
             self.emit_gallery(ob, frame, conduit, light)
+            for mesh, key in ((sockets, 'socket'), (crystals, 'core_lens')):
+                made = self.emit(ob, mesh, self.profile[key])
+                if made:
+                    made['bay_member'] = key
             return
         dx = d.x / bays
         t = min(dx, d.y, d.z) * 0.045
@@ -1149,7 +1193,7 @@ class Dresser:
                 for j in range(0, 32, 2):
                     arc = points[j:j + 3]
                     r = span * (0.083 if row else 0.11)
-                    if self.piece(bone, path_tube(arc, [r, r * 1.13, r], 8, (1, 0, 0)), True):
+                    if self.piece(bone, bone_sweep(arc, [r, r * 1.06, r], sides=12), True):
                         self.piece(muscle, lump(arc[1], (r * 1.4, r * 1.3, r * 1.3), seed=j), True)
 
     def thorax(self, seam):
@@ -1187,13 +1231,22 @@ class Dresser:
                                   for a in (math.tau*j/20 for j in range(20))])
                 faces = [(k*20+j, k*20+(j+1)%20, (k+1)%4*20+(j+1)%20, (k+1)%4*20+j)
                          for k in range(4) for j in range(20)]
-                if self.piece(septum, (sum(loops, []), faces), True):
-                    break
+                # A carrier vent can clear the membrane but graze the rim.
+                # Try a finer ring first, keeping the tissue in its original seat.
+                membrane = Mesh()
+                if not self.piece(membrane, (sum(loops, []), faces), True):
+                    continue
+                for gauge in (1., .75, .5):
+                    widths = [gauge*radius*(.030 + .003*math.cos(j*math.pi/2)) for j in range(20)]
+                    if self.piece(bone, bone_sweep(loops[-1], widths, closed=True, steps=5), True):
+                        break
+                else:
+                    continue
+                septum.extend(membrane)
+                break
             else:
                 continue
             for j in range(0, 20, 2):
-                arc = [loops[-1][k%20] for k in (j, j+1, j+2)]
-                self.piece(bone, path_tube(arc, [.022*radius, .036*radius, .022*radius], 6, (1, 0, 0)), True)
                 # Fluted tissue lips shelter a luminous vessel. Short branches
                 # fork into the membrane and seat the gland clusters.
                 a, b = loops[2][j+1], loops[1][j+1]
@@ -1235,7 +1288,7 @@ class Dresser:
                     centers = [station((p.x - x) / spans[bank], 0, side, 0) for p in arc]
                     for fit in (1.0, 0.87, 0.74, 0.61, 0.48, 0.36):
                         rib = [c.lerp(p, fit) for c, p in zip(centers, arc)]
-                        if self.piece(bone, path_tube(rib, widths, 10, (1, 0, 0)), True):
+                        if self.piece(bone, bone_sweep(rib, widths), True):
                             break
                     else:
                         # A gland can divide the space under the shoulder.
@@ -1243,7 +1296,7 @@ class Dresser:
                         for fit in (1.0, 0.82, 0.64, 0.46):
                             rib = [station(bank * (reach + 0.045 * math.sin(j * 0.3)),
                                            -0.53 + 0.054 * j, side, fit * 0.62) for j in range(21)]
-                            if self.piece(bone, path_tube(rib, widths, 10, (1, 0, 0)), True):
+                            if self.piece(bone, bone_sweep(rib, widths), True):
                                 break
                         else:
                             continue
@@ -1251,8 +1304,8 @@ class Dresser:
                     # A tapered cartilage spur grows back from the shoulder.
                     joint = rib[12]
                     bud = station(bank * (reach + 0.07), 0.34, side, 0.49 * fit)
-                    self.piece(bone, path_tube([joint, joint.lerp(bud, 0.48) + Vector((0, 0, radius * 0.04)), bud],
-                                               [radius * f for f in (0.045, 0.021, 0.028)], 8), True)
+                    self.piece(bone, bone_sweep([joint, joint.lerp(bud, 0.48) + Vector((0, 0, radius * 0.04)), bud],
+                                               [radius * f for f in (0.045, 0.021, 0.028)], sides=12), True)
                     if not self.piece(muscle, lump(bud, (gauge * 0.108, gauge * 0.082, gauge * 0.136),
                                                    seed=7 + bank + side * 2 + row), True):
                         continue
@@ -1272,7 +1325,7 @@ class Dresser:
                     for j in (3, 13, 16):
                         a, b = arches[0][j], arches[1][j + 2]
                         mid = a.lerp(b, 0.52) + Vector((0, -side * radius * 0.052, 0))
-                        self.piece(bone, path_tube([a, mid, b], [radius * f for f in (0.024, 0.013, 0.022)], 7), True)
+                        self.piece(bone, bone_sweep([a, mid, b], [radius * f for f in (0.024, 0.013, 0.022)], sides=12), True)
             if len(roots) == 2:
                 for j in (4, 10, 15):
                     fan = []
@@ -1367,7 +1420,7 @@ def _gw_zones():
     when the sheet has not (a strike craft sets up only the paint stack)"""
     import sys
     km = sys.modules.get('kit')
-    zones = ('amber', 'violet', 'green', 'frame')
+    zones = ('amber', 'violet', 'green', 'frame', 'socket', 'light')
     if km is None or all(('gw_in_' + c) in km.MATS for c in zones):
         return
     hm = _glass_module('hull')
@@ -1439,7 +1492,7 @@ def bay_finish(K, fac, profile):
                 light = crystals.get(mat.name, look['cut']['light'])
                 bs['Emission Color'].default_value = (*light, 1)
                 bs['Emission Strength'].default_value = (
-                    look['glow']['strength'] if fac == 'ithar' else
+                    look['glow']['strength'] if fac == 'ithar' and mat.name != profile['lamp'] else
                     look['core_strength'] if role == 'core' else trim.SERVICE_STRENGTH)
 
 
@@ -1578,7 +1631,8 @@ def dress(K, kit_name):
     skin_ratio = wall_thickness(K) / K.length if version == 3 else 0.0
     for ob in K.cin.objects:
         if ob.type == 'MESH':
-            if profile and not D.glass and ob.data.materials[0].name in (profile['lamp'], profile['core_lens']):
+            if profile and (ob.data.materials[0].name == profile['lamp'] or
+                            (not D.glass and ob.data.materials[0].name == profile['core_lens'])):
                 uv = ob.data.uv_layers.new(name='UVMap').data
                 for face in ob.data.polygons:
                     for i, j in enumerate(face.loop_indices):
@@ -1586,7 +1640,7 @@ def dress(K, kit_name):
             else:
                 box_uv(ob, tile)
             ob['interior_kit'] = version
-            if fac == 'chorus':
+            if fac in ('chorus', 'ithar'):
                 for mat in ob.data.materials:
                     mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.0
             if skin_ratio:

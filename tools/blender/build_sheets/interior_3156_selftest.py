@@ -23,7 +23,7 @@ PILOTS = ('chorus_C10', 'voidsworn_V17', 'hegemony_H7', 'hegemony_H10', 'corsair
 FACTIONS = ('hegemony', 'corsair', 'deathless', 'ithar')
 SUNWARD = ('voidsworn_S10', 'voidsworn_S8', 'voidsworn_S9O', 'voidsworn_S11', 'voidsworn_V17', 'voidsworn_V18')
 LAMPS = {'hegemony': 'directorate_lens', 'hullbreakers': 'work_lamp', 'eclipse': 'violet_bus',
-         'voidsworn': 'vigil_lamp'}
+         'voidsworn': 'vigil_lamp', 'ithar': 'gw_in_light'}
 
 
 def snapshot(scene):
@@ -200,6 +200,34 @@ def check_chorus(k):
     for ob in k.cin.objects:
         if ob.type != 'MESH':
             continue
+        if ob.name.startswith('in_thorax_') and ob.name.endswith('_bonefr'):
+            mesh = ob.data
+            assert all(face.use_smooth for face in mesh.polygons), ob.name
+            assert all(len(face.vertices) == 4 or len(face.vertices) >= 12 for face in mesh.polygons), ob.name
+            # Each fitted membrane should have a continuous aperture ring.
+            # Count closed quad-only components, excluding all capped ribs.
+            septum = k.cin.objects.get(ob.name.replace('_bonefr', '_septum'))
+            if septum:
+                neighbors = [set() for _ in mesh.vertices]
+                for edge in mesh.edges:
+                    a, b = edge.vertices
+                    neighbors[a].add(b)
+                    neighbors[b].add(a)
+                caps = {v for f in mesh.polygons if len(f.vertices) > 4 for v in f.vertices}
+                todo = set(range(len(neighbors)))
+                rings = 0
+                while todo:
+                    island = {todo.pop()}
+                    stack = list(island)
+                    while stack:
+                        new = neighbors[stack.pop()] & todo
+                        todo.difference_update(new)
+                        island.update(new)
+                        stack.extend(new)
+                    if island.isdisjoint(caps):
+                        assert len(island) >= 100 * 16 and all(len(neighbors[v]) == 4 for v in island)
+                        rings += 1
+                assert rings * 80 == len(septum.data.polygons), (ob.name, rings)
         offset = len(verts)
         verts.extend(ob.matrix_world @ v.co for v in ob.data.vertices)
         for tri in ob.data.loop_triangles:
@@ -237,7 +265,7 @@ def check_lenses(inside, faction):
     lenses = []
     for ob in inside:
         mat = ob.data.materials[0]
-        if mat.name == 'frame' and ob.get('dress_of'):
+        if mat.name in ('frame', 'gw_in_socket') and ob.get('dress_of'):
             frames.setdefault(ob['dress_of'], []).append(BVHTree.FromPolygons(
                 [v.co for v in ob.data.vertices], [p.vertices[:] for p in ob.data.polygons]))
         if mat.name == lamp:

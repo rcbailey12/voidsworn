@@ -46,26 +46,28 @@ def _facets(outline, courses, hollow=True):
     return verts, faces
 
 
-def optical_gallery(c, d, bays, tube):
-    """A double lancet vault around a clear optical axis. All dimensions are
-    fractions of one fitted bay, including the stepped reveals at each end.
+def optical_gallery(c, d, bays, tube, path_tube, fixture, sockets, lamps):
+    """A lancet vault around each pair of optical guides. Dimensions are
+    fractions of a fitted bay so even the tapering end galleries stay clear.
     """
-    # Mirrored point at the keel. Vertical jambs give the focusing cells a
-    # flat seat, then the ceramic ribs turn inwards to meet at the ridge.
-    quadrant = ((.47, 0), (.47, .17), (.43, .26), (.35, .33), (.20, .39))
-    upper = [*quadrant, (0, .48), *((-y, z) for y, z in reversed(quadrant))]
+    # Bezier shoulders meet at a pointed ridge. A narrow shadow channel
+    # separates the two chamfered beads of the porcelain moulding.
+    quarter = [(.466*(1-t**2), .48*t*(1.24-.24*t)) for t in (j/12 for j in range(13))]
+    upper = quarter + [(-y, z) for y, z in reversed(quarter[:-1])]
     vault = upper + [(y, -z) for y, z in reversed(upper[1:-1])]
-    flutes = _facets(vault, ((-.075, .96), (-.052, 1), (.052, 1), (.075, .96),
-                            (.075, .89), (.039, .89), (.026, .80), (-.026, .80),
-                            (-.039, .89), (-.075, .89)))
-    # A pair of octagonal stops grip each cut jewel at its shoulders. The
-    # recessed band between them is visible through the side of a breach.
-    lens = ((.083, 0), (.058, .113), (0, .169), (-.058, .113),
-            (-.083, 0), (-.058, -.113), (0, -.169), (.058, -.113))
-    bezel = _facets(lens, ((-.045, 1.15), (.018, 1.15), (.046, 1.04),
-                           (.046, .76), (-.045, .76)))
-    prism = _facets(lens, ((-.49, .38), (-.30, .92), (-.13, .81), (.13, .81),
-                           (.30, .92), (.49, .38)), hollow=False)
+    flutes = _facets(vault, ((-.055, .98), (-.043, 1), (.043, 1), (.055, .98),
+                             (.055, .943), (.041, .925), (.057, .902), (.057, .874),
+                             (.043, .85), (-.043, .85), (-.057, .874), (-.057, .902),
+                             (-.041, .925), (-.055, .943)))
+    inlay = _facets(vault, ((.042, .925), (.053, .938), (.053, .910)))
+    # Polished facets stay planar. The dark collet and two raised amber
+    # retaining wires sit just proud of the cut shoulders of the prism.
+    lens = [(.064*math.cos(a), .139*math.sin(a)) for a in (math.tau*j/16 for j in range(16))]
+    collet = _facets(lens, ((-.048, 1.02), (-.034, 1.16), (.034, 1.16), (.048, 1.02),
+                            (.048, .86), (-.048, .86)))
+    wire = _facets(lens, ((-.007, 1.14), (0, 1.21), (.007, 1.14)))
+    prism = _facets(lens, ((-.495, .29), (-.45, .53), (-.33, 1), (-.27, 1), (-.16, .84),
+                           (.16, .84), (.27, 1), (.33, 1), (.45, .53), (.495, .29)), hollow=False)
     dx = d.x / bays
     t = min(dx, d.y, d.z)
     for i in range(bays):
@@ -79,29 +81,36 @@ def optical_gallery(c, d, bays, tube):
             return [point(u+a, v+b, z) for a, b, z in verts], faces
 
         yield 'frame', seat(flutes)
-        # Split crystal keystones carry the vault diagonally to the next
-        # bay. The narrow amber thread sits behind the two pearl arrises.
+        yield 'hardware', seat(inlay)
         for sign in (-1, 1):
-            for side in (-1, 1):
-                yield 'frame', tube(point(-.47, side*.18, sign*.37),
-                                    point(.47, 0, sign*.455), .025*t, 5)
-            yield 'hardware', tube(point(-.47, 0, sign*.42), point(.47, 0, sign*.42), .014*t, 6)
+            yield 'hardware', tube(point(-.5, 0, sign*.445), point(.5, 0, sign*.445), .012*t, 10)
         for side in (-1, 1):
-            y = side*.329
-            yield 'lamp', seat(prism, v=y)
+            y = side*.331
+            yield 'crystal', seat(prism, v=y)
             for u in (-.30, .30):
-                yield 'frame', seat(bezel, u, y)
+                yield 'socket', seat(collet, u, y)
+                for offset in (-.026, .026):
+                    yield 'hardware', seat(wire, u+offset, y)
+                for sign in (-1, 1):
+                    # A sweeping flying buttress springs from each retaining
+                    # collar to the next rib, with a gold thread on its intrados.
+                    for zone, radius, inset in (('frame', .022, 0), ('hardware', .008, .027)):
+                        arc = [point(u*(1-h*h), side*(.331-.21*h*h),
+                                     sign*(.15+.48*h-.22*h*h-inset)) for h in (j/8 for j in range(9))]
+                        yield zone, path_tube(arc, radius*t, 8, (1, 0, 0))
+            # Recessed inspection lights look down the gallery from both
+            # faces of each jamb. Twin buses skirt the diffuser and terminate
+            # in the outermost seats instead of crossing the emitting surface.
             for sign in (-1, 1):
-                # Pearl ledges on either side of a recessed honey-glass slit.
-                for h, r, zone in ((.196, .029, 'frame'), (.244, .018, 'hardware'), (.284, .026, 'frame')):
-                    a, b = (point(u, side*.343, sign*h) for u in (-.5, .5))
-                    yield zone, tube(a, b, r*t, 6)
-                # Slender tracery carries the stops back to the crown. Keep
-                # the central field open so the next arch reads in silhouette.
-                for u in (-.30, .30):
-                    yield 'frame', tube(point(u, y, sign*.16), point(0, side*.16, sign*.394), .017*t, 4)
-                    yield 'frame', tube(point(u, y, sign*.16), point(u, side*.454, 0), .021*t, 4)
-            yield 'hardware', tube(point(-.5, side*.454, 0), point(.5, side*.454, 0), .021*t, 6)
+                if bays > 1:
+                    a = -.058 if i == 0 else -.5
+                    b = .058 if i == bays-1 else .5
+                    yield 'hardware', tube(point(a, side*.432, sign*.118),
+                                           point(b, side*.432, sign*.118), .010*t, 10)
+                fixture(sockets, lamps, point(sign*.054, side*.431, 0), (0, 0, 1),
+                        (sign, 0, 0), .138*d.z, .031*d.y, .025*t)
+                for zone, h, r in (('frame', .19, .024), ('hardware', .224, .011)):
+                    yield zone, tube(point(-.5, y, sign*h), point(.5, y, sign*h), r*t, 10)
 
 
 def end_lining(K, skin, x, inset, n, name, depth=0.14, zone='gw_smoke'):

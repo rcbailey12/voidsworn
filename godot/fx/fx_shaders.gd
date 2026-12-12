@@ -3972,8 +3972,9 @@ void fragment() {
 		em += section_light(interior_light, section_finish.z * core_mask, 0.14 * open_f);
 	}
 	// Cut full-face Directorate emission on the first wreck frame. A 0.8 s fade could still light the entire box.
-	// Keep the narrow blue strips above, which still pulse and fade on the death clock.
+	// Kill procedural light too. Only the mapped service lens retains steady emergency power.
 	bool directorate_wreck = wound_v2 == 1 && fx_wreck > 0.0;
+	if (directorate_wreck) { em = vec3(0.0); }
 	float lens = 0.0;   // issue 2966 r10b: how much of this texel is a lamp lens (open-bay kit only)
 	vec3 bem = vec3(0.0);
 	if (!directorate_wreck) {
@@ -3995,6 +3996,8 @@ void fragment() {
 			bem *= lamp_hdr * fixture_floor / max(keep, 1e-3) * mix(vec3(1.0), LAMP_DEEPEN, lens);   // deeper orange, so AgX keeps it amber
 			ALBEDO *= mix(1.0, 0.1, lens);
 		}
+	} else if (fixture_floor > 0.0 && role == 0 && trusted) {
+		bem = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb * fixture_floor;
 	}
 	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
 	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
