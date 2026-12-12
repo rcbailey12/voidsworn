@@ -160,20 +160,27 @@ class PodiumHold extends RefCounted:
 	var ui: CanvasLayer
 	var run: Dictionary
 	var sector: int
-	var stop: String
+	var stop: Variant
+
+	func _stop_key() -> Variant:
+		var yard: Dictionary = ui.C.page.data.node
+		# Fleet returns can supply only stock. Keep those yards distinct by reference.
+		var id = yard.get("id")
+		if id == null: return yard
+		return str(id)
 
 	func _init(owner_ui, bay: Control) -> void:
 		ui = owner_ui
 		podium = bay
 		run = ui.C.RUN
 		sector = run.sector
-		stop = str(ui.C.page.data.node.id)
+		stop = _stop_key()
 		ui.C.changed.connect(check_stop)
 		ui.tree_exiting.connect(release)
 
 	func check_stop() -> void:
 		if ui.C.page.get("kind") != "shipyard" or not is_same(run, ui.C.RUN) \
-				or sector != run.sector or stop != str(ui.C.page.data.node.id):
+				or sector != run.sector or not is_same(stop, _stop_key()):
 			release()
 
 	func release() -> void:
