@@ -19,11 +19,22 @@
   "lanes": { "ids": "ABCDEFGHIJKL", "codeOnly": "CDEFGHIJKL", "shareGpu": "AB", "waitForSolo": "GHIJKL", "defaultActive": 4 },
   "tools": { "hashed": ["tmo.bat", "run_timeout.ps1", "gpu_slots.js", "job_wrap.bat", "runner_common.ps1", "facts.json",
     "gpu_queue.js", "jobs\\opus_job_head.bat", "jobs\\opus_job_head.ps1", "jobs\\slot_payloads.ps1"] },
+  "codexDefaultModel": "gpt-6.3-astra",
   "codexEffort": ["low", "medium", "high", "xhigh"],
   "review": {
     "codexAndDeepSeekCode": "Board (Opus)",
     "visualAudioFx": "Neon",
-    "boardCode": "Codex sol",
+    "boardCode": "Codex Astra",
+    "differentFamilyByDefault": true,
+    "opusQuotaException": {
+      "approved": "2026-12-11T20:04:00-06:00",
+      "onlyDuring": "Scheduled Opus quota pause or reset until Opus returns",
+      "buildModel": "gpt-6.3-astra",
+      "auditModel": "gpt-6.3-astra",
+      "freshThreadEachRound": "delegate_task",
+      "boardCrossCheckRequired": true,
+      "allowSelfReview": false
+    },
     "visualFallback": "Board (Opus)",
     "defaultCount": 1,
     "maxRounds": 2
