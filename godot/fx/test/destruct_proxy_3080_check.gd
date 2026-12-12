@@ -156,6 +156,8 @@ func _run() -> void:
 	_shared_lip()
 	_surface_bounds()
 	_midpoint_channels()
+	_boundary_triangle()
+	_naive_remap()
 	_cut_blocks()
 	for spec in [[true, "ithar"], [false, "ithar"], [true, "voidsworn"]]:
 		await _case(bool(spec[0]), str(spec[1]))
@@ -291,6 +293,78 @@ func _midpoint_channels() -> void:
 			and out[Mesh.ARRAY_CUSTOM0].slice(6) == PackedByteArray([3,2])
 			and out[Mesh.ARRAY_BONES].slice(6) == PackedInt32Array([5,6]) and arr[Mesh.ARRAY_NORMAL].size() == 2,
 		"midpoints: normalized parents, first-parent W, byte and bone IDs, immutable source")
+
+
+# Repeat the same face to reach the real stand-in threshold, then refine one copy.
+# The origin belongs to piece zero even when float32 rounds cn - rn above zero.
+func _boundary_triangle() -> void:
+	var vl := PackedVector3Array([Vector3.ZERO, Vector3(2, 0, 0), Vector3(0, 2, 0)])
+	var idx := PackedInt32Array([0, 1, 2])
+	var dense := PackedInt32Array()
+	for i in PROXY.MIN_TRIS:
+		dense.append_array(idx)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vl
+	arr[Mesh.ARRAY_INDEX] = idx
+	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.UP, Vector3.RIGHT])
+	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN])
+	arr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.RED, Color.GREEN, Color.BLUE])
+	var plan := {"L": 3.0, "n_main": 2, "n_frag": 0, "bite": {}, "chips": {}, "breaks": [
+		{"at": Vector3.ZERO, "n": Vector3(1, 1, 0).normalized(), "side": Vector3.BACK,
+			"k": 0.0, "zk": 0.0, "waves": []}]}
+	var exact := {}
+	for mode in [0, 1]:
+		PROXY.enabled_override = mode
+		var pre := PROXY.plan_pieces(vl, dense, plan, DEATH._piece_at)
+		_ok(pre.is_empty() if mode == 0 else pre.size() == PROXY.MIN_TRIS and pre[0] == -1,
+			"boundary: tangent patch needs exact edge tests (mode=%d)" % mode)
+		var result := DEATH._refine(plan, vl, arr, idx, 3.0 * DEATH.REFINE_EPS_SKIN, false, null, false, pre.slice(0, 1))
+		if mode == 0:
+			exact = result
+			_ok(exact["idx"].size() > 3, "boundary: exact cut subdivides at the origin")
+		else:
+			_ok(result["idx"] == exact["idx"] and result["piece"] == exact["piece"]
+				and result["vl"] == exact["vl"] and result["arr"] == exact["arr"],
+				"boundary: identical indices, pieces, positions and attributes")
+	PROXY.enabled_override = -1
+
+
+# Independent first-seen lookup per piece. Shared vertices change local index
+# across the seam and must be transformed exactly once, even under reflection.
+func _naive_remap() -> void:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	var v := PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP, Vector3.ONE, Vector3.BACK])
+	var idx := PackedInt32Array([2, 0, 1, 3, 2, 4, 1, 3, 2])
+	var labels := PackedInt32Array([0, 1, 0])
+	var xf := Transform3D(Basis.from_scale(Vector3(-2, 1, 3)), Vector3.ONE)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_INDEX] = idx
+	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.RIGHT, Vector3.ONE.normalized(), Vector3.BACK, Vector3.LEFT])
+	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2.ZERO, Vector2.ONE, Vector2.UP, Vector2.DOWN, Vector2.RIGHT])
+	var sd := {"arrays": arr, "xf": xf, "label_pieces": labels, "mat": StandardMaterial3D.new()}
+	var pieces := DEATH._blank_pieces({}, {}, 2, 2)
+	DEATH._cut_surface({}, sd, pieces, 2, {}, [], PackedVector3Array(), null)
+	for p in 2:
+		var order := PackedInt32Array()
+		var expected := PackedInt32Array()
+		for t in labels.size():
+			if labels[t] != p: continue
+			for corner: int in [0, 2, 1]:
+				var source := idx[3 * t + corner]
+				if not order.has(source): order.append(source)
+				expected.append(order.find(source))
+		var actual: Array = pieces[p]["surfs"][0]["arrays"]
+		_ok(actual[Mesh.ARRAY_INDEX] == expected and actual[Mesh.ARRAY_VERTEX].size() == order.size(),
+			"remap: mirrored winding and local indices for piece %d" % p)
+		for i in order.size():
+			var src := order[i]
+			var normal: Vector3 = arr[Mesh.ARRAY_NORMAL][src]
+			_ok(actual[Mesh.ARRAY_VERTEX][i] == xf * v[src]
+				and actual[Mesh.ARRAY_NORMAL][i] == (xf.basis * normal).normalized()
+				and actual[Mesh.ARRAY_TEX_UV][i] == arr[Mesh.ARRAY_TEX_UV][src],
+				"remap: piece %d vertex %d matches original source" % [p, i])
 
 
 func _cut_blocks() -> void:

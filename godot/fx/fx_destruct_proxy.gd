@@ -805,8 +805,11 @@ static func plan_decided(plan: Dictionary, c: Vector3, r: float) -> bool:
 			var zk := float(b["zk"])
 			var cn := d.dot(n)
 			var m := absf(d.dot(sd) - zk)
-			var rn := r * n.length()
-			var rs := r * sd.length()
+			# Float32 leaf bounds and dot products can round a touching vertex onto
+			# the strict positive side. Expand both projections before bounding the kink.
+			var padded_r := r + maxf(1e-5, (c.length() + d.length() + r) * 1e-5)
+			var rn := padded_r * n.length()
+			var rs := padded_r * sd.length()
 			var w := _wave_amp(b.get("waves", []))
 			# the kink term -k |m| over the patch, for either sign of k (the plan bends breaks both ways)
 			var mlo := maxf(0.0, m - rs)
