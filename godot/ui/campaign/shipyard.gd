@@ -21,6 +21,8 @@ var C
 var k := 1.0
 var selected := {}
 var state: Dictionary
+var _generation: int
+var _page: Dictionary
 var stock: Dictionary
 var market_scroll: ScrollContainer
 var inspector_scroll: ScrollContainer
@@ -51,7 +53,10 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	C = ui.C
 	k = ui.k
 	state = shared_state
-	stock = C.page["data"]["node"]["stock"]
+	_generation = int(state.get("generation", 0)) + 1
+	state["generation"] = _generation
+	_page = C.page
+	stock = _page["data"]["node"]["stock"]
 	theme = load("res://ui/theme/ui_f2_theme.gd").build_theme(k)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -425,7 +430,7 @@ func _build_refits() -> void:
 		var mod: String = C.RUN["inventory"][i]
 		var name: String = ("Graft " if is_ch else "Fit ") + C.modName(mod)
 		var rows: Array = C.preview_op("refit", uid, i)
-		var b := _campaign_button(name, "equip", "%d:%s" % [i, uid])
+		var b := _campaign_button(name, "equip", "%d:%s" % [i, uid], mod)
 		b.disabled = not str(rows[0]["disabled_reason"]).is_empty()
 		b.tooltip_text = str(C.MODULES[mod]["d"])
 		var item := _with_reason(_refits, b, str(rows[0]["disabled_reason"]))
@@ -459,7 +464,7 @@ func _build_market() -> void:
 	for i in cores.size():
 		_market.add_child(_word(str(C.HULLS[cores[i]]["n"]), GS.TEXT, 18, Kit.medium_font()))
 		ui._hull_summary(_market, C.incoming_ship(cores[i]), "core:" + str(i))
-		var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i)
+		var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i, cores[i])
 		var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
 		_with_reason(_market, b, reason if b.disabled else "")
 	_market.add_child(_section("Grafts for sale" if is_ch else "Refits for sale"))
@@ -470,7 +475,7 @@ func _build_market() -> void:
 		if C._has_num(stock["sold"], i): _market.add_child(_word("Grafted" if is_ch else "Bought", GS.TEXT2))
 		else:
 			var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
-			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i), str(quote["disabled_reason"]))
+			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod), str(quote["disabled_reason"]))
 	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
 	_market.add_child(_word("A class graft upgrades every bio-ship of that class you own now or later. +6% carapace and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", GS.TEXT2))
 	for cls in C.fleetClasses():
@@ -649,8 +654,9 @@ func _price(row: Dictionary, with_credits := true) -> String:
 	return C.numstr(row["cost"]) + (" biomass" if purse == "bio" else (" credits" if purse == "credits" and with_credits else ""))
 
 
-func _campaign_button(text: String, action: String, arg = "") -> Button:
-	var b := Kit.button(text, k, ui.cue_role(action, "quiet"), _activate.bind(action, arg), 17)
+func _campaign_button(text: String, action: String, arg = "", expected_item := "") -> Button:
+	var b := Kit.button(text, k, ui.cue_role(action, "quiet"), Callable(), 17)
+	b.pressed.connect(_activate.bind(b, _generation, action, arg, expected_item))
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
@@ -661,7 +667,26 @@ func _campaign_button(text: String, action: String, arg = "") -> Button:
 	return b
 
 
-func _activate(action: String, arg) -> void:
+func _matches_slot(action: String, arg, expected_item: String) -> bool:
+	var items: Variant
+	match action:
+		"restoreCore": items = C.RUN.get("cores")
+		"equip": items = C.RUN.get("inventory")
+		"buyMod": items = C.page["data"]["node"]["stock"].get("mods")
+		_: return true
+	var index := int(str(arg).get_slice(":", 0))
+	return items is Array and index >= 0 and index < items.size() and items[index] == expected_item
+
+
+func _activate(button: Button, generation: int, action: String, arg, expected_item: String) -> void:
+	if button.disabled or not button.is_inside_tree() or generation != state["generation"]:
+		return
+	if C.page.get("kind") != "shipyard" or C.modal_d != null or not is_same(C.page, _page):
+		return
+	if not _matches_slot(action, arg, expected_item):
+		return
+	# Consume the whole build before dispatch. Campaign changes immediately, UI redraws next frame.
+	state["generation"] += 1
 	var count: int = C.RUN["fleet"].size()
 	ui._campaign_action(action, arg)
 	if action == "buyHull" and C.RUN["fleet"].size() > count:
