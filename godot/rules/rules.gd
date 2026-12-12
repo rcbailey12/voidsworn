@@ -3762,15 +3762,31 @@ func _expected_hull(raw: float, absorbed: float, armor: float, rear: bool, brace
 	var hull := (raw - absorbed) * (1.0 - (armor * 0.5 if rear else armor))
 	hull *= brace_factor
 	return hull * guard_factor
+# Stillness Counted applies to one direct attack, before the called-section penalty.
+func _direct_aim(source: Dictionary, chance: float, live: bool) -> float:
+	var bonus := float(z0(source.get("treeAimNext")))
+	if bonus <= 0.0: return chance
+	if live: treeFx(source, "stillnessCounted", "the stillness counts")
+	source["treeAimNext"] = 0
+	return minf(95.0, chance + bonus)
+
+# Earlier picks spend shooter bonuses, but their targets have separate shield pools.
+func _preview_attack(source: Dictionary, w: Dictionary, chance: float) -> float:
+	if source["side"] == "player" and not jt(source.get("isSq")):
+		source["sureUsed"] = z0(source.get("sureUsed")) + 1
+	return chance if torpSalvo(w, source) else _direct_aim(source, chance, false)
+
 # HUD only. Carry the expected pool down shot by shot in firing order, using the
 # average damage roll and hit chance. This is an estimate, not a simulated attack.
 # Shield routing only follows a landed hit, as it does in combat, so every shot
 # branches into a hit and a miss and both branches carry their own pool.
-func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null) -> Dictionary:   # issue 2033: called is a priority section ("prow", "mid", "eng") or null
+func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, prior: Array = []) -> Dictionary:
 	var out := {}
 	if guns.is_empty(): return out
 	var callAim: float = calledAim() if (jt(called) and not jt(t.get("isSq"))) else 0.0
 	var source := u.duplicate()
+	for i in prior:
+		_preview_attack(source, source["weapons"][i], 0.0)
 	var target := t.duplicate()
 	var route = t.get("route")
 	if route is Array: target["route"] = route.duplicate()
@@ -3784,10 +3800,9 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null) -> 
 	var states := {Vector2(float(z0(target.get("shp"))), 0.0): 1.0}   # issue 1560: each state is (pool left, this facing routed yet), so a miss never reads as a routed hit
 	for i in guns:
 		var w: Dictionary = u["weapons"][i]
-		var hit := hitChance(source, w, t)
-		if source["side"] == "player" and not jt(source.get("isSq")):
-			source["sureUsed"] = z0(source.get("sureUsed")) + 1
-		var shot := {"hit": hit, "shield": 0.0, "hull": 0.0, "quad": quad, "rear": rear}
+		var sure_used = source.get("sureUsed")
+		var hit := _preview_attack(source, w, hitChance(source, w, t))
+		var shot := {"hit": hit, "sureUsed": sure_used, "shield": 0.0, "hull": 0.0, "quad": quad, "rear": rear}
 		out[i] = shot
 		var torp := torpSalvo(w, u)
 		var scale := 1.0
@@ -4261,8 +4276,7 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 	if u["side"] == "player" and not jt(u.get("isSq")) and B.get("treeRazorPrey") != null and B["treeRazorPrey"]["r"] == B["round"] and B["treeRazorPrey"]["id"] == t["id"] and hdist(u, t) == 1 and capM3("preyEveryMouth"): m3Fx(u, "preyEveryMouth", "the pack bites the prey for +15%")
 	if treePen > 0: hc = max(5.0, hc - treePen)
 	if starAim > 0: hc = min(95.0, hc + starAim); treeFx(u, "starlings", "the starlings form up")
-	if z0(u.get("treeAimNext")) > 0:
-		hc = min(95.0, hc + z0(u["treeAimNext"])); treeFx(u, "stillnessCounted", "the stillness counts"); u["treeAimNext"] = 0   # Seveth T3b
+	hc = _direct_aim(u, hc, true)
 	if not jt(opts.get("intercept")) and u.get("treeScent") != null and u["side"] == "player" and not jt(u.get("isSq")):
 		if treeScentAim(u, t) > 0: treeFx(u, "scentDark", "thermal track locks onto a fresh target")
 		u["treeScent"] = null   # Razormaw T2b: spent on the next shot

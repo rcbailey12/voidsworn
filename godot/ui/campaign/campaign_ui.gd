@@ -2862,11 +2862,14 @@ func _modal(md: Dictionary) -> void:
 			var choices := vbox(10); choices.set_meta("keep", true); choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			for i in range(ev["o"].size()):
 				var o = ev["o"][i]
-				var r_val = o.get("r")
-				var cost = r_val.get("cost") if r_val is Dictionary else null
-				var ok = not C.jt(cost) or C.hullFunds() >= float(cost)
+				var cost: float = C.eventOptCost(o)
+				var detail: String = str(o.get("s", "")) + C.relicTradeNote(o)
+				if C.intelPurchaseBlocked(o.get("r")):
+					detail = C.INTEL_EXHAUSTED
+				elif cost > C.hullFunds():
+					detail += " (not enough " + C.hullWord() + ")"
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(choices, choice(str(o.get("l", "")), str(o.get("s", "")) + C.relicTradeNote(o) + ("" if ok else (" (not enough " + C.hullWord() + ")")), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, "", _event_outcome_chips(o)))
+				add(choices, choice(str(o.get("l", "")), detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, "", _event_outcome_chips(o)))
 			v.add_child(choices)
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
 			v.add_child(_event_header(d["ev"], screen, false))
@@ -3287,7 +3290,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 				out.append(["No command points", EMBER, EMBER])
 				out.append(["+40 " + cur, VERD, VERD])
 		if C.jt(r.get("wingPerk")): out.append(["Wing veteran perk", VERD, VERD])
-		if C.jt(r.get("nemIntel")): out.append(["Hunter weakness", VERD, VERD])
+		if C.jt(r.get("nemIntel")) and C.nemUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
 		if C.jt(r.get("nemClock")):
 			var clk := float(r["nemClock"])
 			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD])

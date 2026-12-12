@@ -711,10 +711,25 @@ func _run() -> void:
 		for reg in ["boneyard", "world", "frontier", "nebula", "deep"]:
 			for qv in ["high", "low"]:
 				c_s.RUN["map"]["region"] = reg
+				if reg == "nebula": chart_s.set_accessibility(false, true)
 				ui_s.map_quality = qv
 				chart_s.set_quality(qv)
 				chart_s.sync()
 				var ok_r := await _wait_map(chart_s)
+				if reg == "nebula":
+					var clouds: Array[ShaderMaterial] = []
+					for mesh in chart_s.root3.find_children("*", "MeshInstance3D", true, false):
+						var mat := mesh.material_override as ShaderMaterial
+						if mat != null and mat.shader != null and mat.shader.code == MapSH.CLOUD:
+							clouds.append(mat)
+					var storms := clouds.filter(func(m): return m.get_shader_parameter("storm") > 0.0)
+					_check(storms.size() == (33 + 8 if qv == "high" else 22 + 4)
+						and MapSH.CLOUD.contains("storm > 0.0 && !reduce_flashing"),
+						qv + " regional and landmark storm flashes share the accessibility guard")
+					for reduced in [true, false, true]:
+						_check(clouds.all(func(m): return m.get_shader_parameter("reduce_flashing") == reduced),
+							qv + " all cloud cards honor Reduce Flashing " + str(reduced))
+						chart_s.set_accessibility(false, not reduced)
 				chart_s._live_frame(0.1)
 				if not ok_r or chart_s.region_scenery == null or str(chart_s.region_scenery.get_meta("region", "")) != reg:
 					region_ok = false
