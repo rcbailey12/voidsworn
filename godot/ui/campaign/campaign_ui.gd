@@ -134,6 +134,10 @@ func bind(campaign) -> void:
 	teaching = CampaignTips.new(); add_child(teaching); teaching.bind(C)
 	if "playtest_default" in C: C.playtest_default = true   # R1 (Ryan, Nov 1): the real game opens with everything unlocked for playtests; the player can switch it off
 	C.changed.connect(func(): _dirty = true)
+	var story := _story()
+	if story != null:
+		story.title_earned.connect(func(_row): _dirty = true)
+		story.medal_earned.connect(func(_id, _name): _dirty = true)
 	_dirty = true
 
 func _rescale() -> void:
@@ -2115,7 +2119,7 @@ func _legacy() -> Control:
 				lc.add_child(cv[0])
 			v.add_child(lc)
 		"mastery":
-			v.add_child(lbl("Every run levels up the admiral who led it: 1 per battle won, 2 per elite, 5 per flagship and 10 for a victory.", 17, BONE2))
+			v.add_child(lbl("Earn 1 XP per battle won, 2 per elite, 5 per flagship and 10 for victory. A combat defeat pays at least 2 XP.", 17, BONE2))
 			var mc = flow()
 			for i in range(1, C.MASTERY_PERKS.size()):
 				var cv = card(false, 300)
@@ -2145,7 +2149,7 @@ func _legacy() -> Control:
 				r.add_child(rich("[right][b]" + c(esc(C.FAVOUR_TIERS[t]["n"]), Color(P["col"])) + "[/b]\n" + c(C.numstr(f) + ((" / " + C.numstr(nx["at"])) if nx != null else ""), BONE3) + "[/right]", 17)); v.add_child(r)
 		"heat":
 			var heat_open = C.heatUnlocked()
-			v.add_child(lbl("Threat is open. Pick rules on the admiral screen before a run, and each level adds 10% renown." if heat_open else "Lose a run to open Threat.", 17, BONE2))
+			v.add_child(lbl("Threat is optional. Each level adds 10% renown. Leave it at zero for standard difficulty." if heat_open else "Finish a run in victory or defeat to unlock Threat.", 17, BONE2))
 			var hc = flow()
 			for kk in C.HEAT.keys():
 				var cv = card(false, 300)
@@ -2353,22 +2357,24 @@ func _end_row(parent: VBoxContainer, title: String) -> VBoxContainer:
 	return v
 
 func _end_afford(R: Dictionary) -> Array:
-	var all = []; var balance = float(R["carry"]["inheritance"]["balance"]); var before = balance - float(R["carry"]["ren"])
+	var all = []; var balance := float(C.META.get("renown", 0))
+	var before := float(R["carry"]["inheritance"]["balance"]) - float(R["carry"]["ren"])
 	for id in C.LEGACY:
 		var u = C.LEGACY[id]
-		if not C.jt(C.META["unlocked"].get(id)) and (not C.jt(u.get("req")) or C.jt(C.META["unlocked"].get(u["req"]))): all.append({"n": u["n"], "cost": u["cost"], "tab": "legacy"})
+		if not C.legacyHullOn(id) and (not C.jt(u.get("req")) or C.jt(C.META["unlocked"].get(u["req"]))): all.append({"n": u["n"], "cost": u["cost"], "tab": "legacy"})
 	for id in C.HULL_VARIANTS:
 		var u = C.HULL_VARIANTS[id]
-		if not C.jt(u.get("arc")) and not C.jt(C.META["variants"].get(id)): all.append({"n": u["n"], "cost": u["cost"], "tab": "variants"})
+		if not C.jt(u.get("arc")) and not C.variantOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "variants"})
 	for id in C.ADMIRALS:
 		var u = C.ADMIRALS[id]
 		if not C.admiralOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "admiral", "fac": u.get("fac", "voidsworn")})
 	if C.lineageCanRespec(R["admiral"]): all.append({"n": str(C.ADMIRALS[R["admiral"]]["n"]) + " line reset", "cost": C.lineageRespecCost(R["admiral"]), "tab": "mastery"})
 	all.sort_custom(func(x, y): return float(x["cost"]) < float(y["cost"]))
 	var fresh = all.filter(func(x): return float(x["cost"]) > before and float(x["cost"]) <= balance)
-	if not fresh.is_empty(): return [fresh[0], fresh.size(), true]
-	var next = all.filter(func(x): return float(x["cost"]) > balance)
-	return [next[0] if not next.is_empty() else (all[0] if not all.is_empty() else {}), 0, false]
+	var next = all.filter(func(x): return float(x["cost"]) > balance and x["tab"] != "mastery")
+	var goal: Dictionary = next[0] if not next.is_empty() else {}
+	var target: Dictionary = goal if not goal.is_empty() else (all[0] if not all.is_empty() else {})
+	return [fresh[0] if not fresh.is_empty() else target, fresh.size(), not fresh.is_empty(), goal]
 
 func _end_nem_name(entry: Dictionary) -> String:
 	var title = str(entry.get("title", "")); var name = str(entry.get("name", "")).trim_prefix(title + " ")
@@ -2425,6 +2431,7 @@ var _end_confirmed := false
 var _end_return := false
 var _end_last_flagship: Dictionary = {}
 var _end_live_run = null
+var _end_owned: Dictionary = {}
 var debrief: Control
 const Debrief = preload("res://ui/campaign/debrief_ledger.gd")
 
@@ -2432,6 +2439,7 @@ func _end(d: Dictionary) -> Control:
 	var R = d["run"]
 	if not is_same(_end_run, R):
 		_end_run = R; _end_heir_named = ""; _end_confirmed = false
+		_end_owned = {"variants": C.META.variants.duplicate(), "admirals": C.META.admirals.duplicate()}
 		_end_heir_pick = str(C.META["heirs"].get(R["fac"], ""))
 		if not C.shadowAdmirals(R["fac"], R["admiral"]).has(_end_heir_pick):
 			var ids = C.shadowAdmirals(R["fac"], R["admiral"])
@@ -2477,6 +2485,8 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		var r1 = _end_row(v, "Doctrine and renown")
 		r1.add_child(lbl("Renown: " + C.numstr(cy["ren"]) + " earned. " + C.numstr(receipt["balance"]) + " in the vault.", 18, GS.TEXT))
 		if float(cy["ren"]) == 0: r1.add_child(lbl("No renown earned this run", 18, GS.TEXT2))
+		if cy.has("participation"): r1.add_child(lbl("+%s Renown for combat participation." % C.numstr(cy.participation), 17, GS.TEXT2))
+		if cy.has("victoryReward"): r1.add_child(lbl("Victory reward: " + str(C.VICTORY_REWARDS[cy.victoryReward].n), 17, GS.TEXT2))
 		r1.add_child(lbl(C.numstr(float(s["battles"]) * 2) + " from battles, " + C.numstr(float(s["elites"]) * 4) + " from elites, " + C.numstr(float(s["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(s["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.", 17, GS.TEXT2))
 		if float(cy["hl"]) > 0: r1.add_child(lbl("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".", 17, GS.TEXT2))
 		var aff = _end_afford(R); var target = aff[0]
@@ -2920,9 +2930,17 @@ func _modal(md: Dictionary) -> void:
 			var title := "Defeat" if not victory else ("Victory / Flagship destroyed" if d["kind"] == "boss" else "Victory")
 			v.add_child(Kit.label(title.to_upper(), 40, k, GS.TEXT, GS.sheet_name()))
 			if str(d.get("beat3Debrief", "")) != "": p.call(d["beat3Debrief"], VERD)
+			var finale: bool = d.get("finale", false)
+			if finale:
+				h2.call("Persistent victory reward")
+				p.call("Choose one reward to keep for future runs.")
+				for id in C.VICTORY_REWARDS:
+					var option: Dictionary = C.VICTORY_REWARDS[id]
+					add(v, choice(option.n, option.d, "rewardNext", id, acts))
+				v.add_child(_modal_rule())
 			if not sm.is_empty():
 				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
-				if victory:
+				if victory and not finale:
 					var biomass: bool = d.get("econ") is Dictionary and d["econ"].has("bio")
 					tally += " " + c("Battle pay +", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
 				v.add_child(rich(tally, 17))
@@ -2949,7 +2967,7 @@ func _modal(md: Dictionary) -> void:
 			if not lost.is_empty(): p.call("Lost: " + ", ".join(lost) + ".", BLOOD)
 			for line in fates: p.call(line, BONE2)
 			if victory and not d["wrecks"].is_empty(): _salvage_choices(v, d["wrecks"], acts, width)
-			if victory and not sm.is_empty() and (R.get("boons") as Array).size() > 0 and (sm.get("boonStats", {}) as Dictionary).is_empty(): p.call("No protocol triggered this battle. Check the Fleet protocols section on a ship to see what sets each one off.", BONE3)
+			if victory and not finale and not sm.is_empty() and (R.get("boons") as Array).size() > 0 and (sm.get("boonStats", {}) as Dictionary).is_empty(): p.call("No protocol triggered this battle. Check the Fleet protocols section on a ship to see what sets each one off.", BONE3)
 			var tstats: Dictionary = sm.get("treeStats", {}) if sm.get("treeStats") is Dictionary else {}
 			if not tstats.is_empty():
 				var tks = tstats.keys(); tks.sort(); var tls = []
@@ -2958,7 +2976,9 @@ func _modal(md: Dictionary) -> void:
 			if d.get("flagName", "") != "": p.call("The admiral transfers the flag to " + C.ship_with_article(str(d["flagName"])) + ". Its refit goes with it.", VERD)
 			if not has_table:
 				for x in sm.get("xp", []): v.add_child(rich("• " + esc(x["cap"]["full_name"]) + " (" + esc(x["ship"]) + "): +" + C.numstr(x["xp"]) + " experience" + ((" " + c("promoted to " + str(C.RANKS[int(x["cap"]["rank"])]), VERD)) if x["up"] else ""), 18))
-			if not victory or d["wrecks"].is_empty():
+			if finale:
+				v.add_child(foot([Kit.button("Save and quit", k, "quiet", _campaign_action.bind("saveQuit"))]))
+			elif not victory or d["wrecks"].is_empty():
 				var next := "Continue to run debrief"
 				if victory:
 					var rw = d["rw"]

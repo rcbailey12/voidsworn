@@ -83,6 +83,7 @@ func record_arc_end(fac: String, admiral: String, rival: String, choices: Dictio
 		var who: Array = P["arc_rewards"].get(fac, {}).get("admirals", []).duplicate()
 		if admiral != "" and not who.has(admiral):
 			who.append(admiral)
+			if L.get("admiral") == admiral: L["arc_title"] = A.get("title", "")
 		P["arc_rewards"][fac] = {"title": str(A.get("title", "")), "paint": str(A.get("paint", {}).get("id", "")), "unlock": str(A.get("unlock_variant", "")),
 			"first": P["arc_rewards"].get(fac, {}).get("first", row["t"]), "count": int(P["arc_rewards"].get(fac, {}).get("count", 0)) + 1, "admirals": who}
 		if first:
@@ -269,6 +270,11 @@ func award(id: String, note: String = "") -> void:
 	var m: Dictionary = P["medals"].get(id, {})
 	if m.is_empty():
 		new_medals.append(id)
+		# The signal queue drains each screen. Keep this run's first awards across Continue.
+		var live: Dictionary = P["live"]
+		if live.has("key"):
+			if not live.has("new_medals"): live["new_medals"] = []
+			live["new_medals"].append(id)
 		m = {"count": 0, "first": int(Time.get_unix_time_from_system()), "note": note}
 	m["count"] = int(m.get("count", 0)) + 1
 	P["medals"][id] = m
@@ -460,6 +466,8 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", a
 			award("unbroken", "sector %d" % int(L["sector"]))
 	var title := title_for(L, fac)
 	var A := _adm(adm_id)
+	if not A["titles"].has(title["id"]):
+		L["new_title"] = {"n": title["name"], "d": title["rule"]}
 	if not abandoned: _add(A, "runs", 1)
 	A["best"] = maxi(int(A.get("best", 0)), int(run.get("sector", 1)))
 	A["titles"][title["id"]] = int(A["titles"].get(title["id"], 0)) + 1

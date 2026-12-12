@@ -247,6 +247,20 @@ func medal_name(id: String) -> String:
 	return id
 
 
+func distinctions(run: Dictionary) -> Array:
+	var live: Dictionary = career.P["live"]
+	var lines := []
+	if live.get("key") != Career.run_key(run): return lines
+	if live.has("new_title"):
+		lines.append("Title: %s. %s" % [live.new_title.n, live.new_title.d])
+	if live.get("arc_title", "") != "":
+		lines.append("Title: %s. Completed the faction story." % live.arc_title)
+	for medal in career.all_medals():
+		if live.get("new_medals", []).has(medal["id"]):
+			lines.append("Medal: %s. %s" % [medal.n, medal.d])
+	return lines
+
+
 # ---------------------------------------------------------------- arc rewards (cosmetic; the unlock's rules are stream B's)
 
 # The flagship paint scheme to draw for a faction (default: the current run's), or {} for the faction's normal colours.

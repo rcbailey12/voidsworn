@@ -101,5 +101,83 @@ func _init() -> void:
 				if int(D.RUN["sector"]) != 2 or D.availableNodes().is_empty():
 					fails += 1; printerr("FAIL: completed boss did not advance to sector 2 (sector=%s)" % str(D.RUN["sector"]))
 		D.close_modal()
+	fails += _finale_checks()
 	print("save: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
+
+func _finale_checks() -> int:
+	var fails := 0
+	var c = CampaignScript.new()
+	c.load_tables()
+	c.persist_on = true
+	c.save_path = "user://finale_3733.json"
+	for sector in [1, 2, 3]:
+		c.newRun("vex", "voidsworn")
+		c.RUN.sector = sector
+		var boss: Dictionary = c.RUN.map.cols.back()[0]
+		c.RUN.pos = boss.id
+		c.RUN.curNode = boss.id
+		var credits := int(c.RUN.credits)
+		c.rewardFlow({"cfg": {"kind": "boss", "node": boss.id}, "kills": 0, "rounds": 4, "lost": [], "xp": []})
+		if sector < 3:
+			if c.RUN.credits <= credits or c.RUN.reward.stage != "victory" or c.RUN.reward.relics.is_empty():
+				fails += 1; printerr("FAIL: missing normal sector %d boss spoils" % sector)
+			continue
+		if c.RUN.credits != credits or c.RUN.reward.stage != "finale" or c.screen_acts().size() != 3 or not c.saneRun(c.SAVED_RUN):
+			fails += 1; printerr("FAIL: final boss must checkpoint only the three permanent choices")
+	var choices: Array = c.screen_acts().duplicate(true)
+	var path: String = c.save_path
+	c.save_path = path.path_join("unwritable/save.json")
+	c.act("saveQuit")
+	c.act("closeModal")
+	if c.modal_d == null or c.screen_acts() != choices:
+		fails += 1; printerr("FAIL: cancelling failed save must return to the choice")
+	c.save_path = path
+	c.act("saveQuit")
+	var checkpoint := FileAccess.get_file_as_string(c.save_path)
+	for choice in choices:
+		var resumed = CampaignScript.new()
+		resumed.load_tables()
+		resumed.save_path = c.save_path
+		resumed.persist_on = true
+		resumed.load_save_text(checkpoint)
+		resumed.act("continueRun")
+		if resumed.modal_d == null or not resumed.modal_d.data.get("finale", false) or resumed.screen_acts() != choices:
+			fails += 1; printerr("FAIL: lost pending victory on Continue"); continue
+		resumed.act("rewardNext", "invalid")
+		if resumed.RUN == null:
+			fails += 1; printerr("FAIL: invalid claim paid"); continue
+		if choice[1] == "shadow": resumed.save_path = path.path_join("unwritable/save.json")
+		resumed.act(choice[0], choice[1])
+		if choice[1] == "shadow":
+			if not resumed.save_failure_open():
+				fails += 1; printerr("FAIL: failed claim must hold the paid snapshot")
+			resumed.save_path = path
+			resumed.act("retrySave")
+		if resumed.page.kind != "end" or not resumed.page.data.victory or resumed.page.data.run.carry.victoryReward != choice[1]:
+			fails += 1; printerr("FAIL: missing victory receipt"); continue
+		var expected_ren := 27 + (40 if choice[1] == "renown" else 0)
+		var expected_xp := 15 + (12 if choice[1] == "mastery" else 0)
+		var shadow := 0.0
+		for id in resumed.shadowAdmirals("voidsworn", "vex"): shadow += resumed.masteryXP(id) - 15.0 * resumed.shadowRate(id)
+		if resumed.META.renown != expected_ren or resumed.masteryXP("vex") != expected_xp or not is_equal_approx(shadow, 18.0 if choice[1] == "shadow" else 0.0):
+			fails += 1; printerr("FAIL: incorrect victory payout " + str(choice))
+		var paid: Dictionary = resumed.META.duplicate(true)
+		resumed.act(choice[0], choice[1])
+		resumed.persist_load()
+		if resumed.SAVED_RUN != null or resumed.META.stats.wins != 1 or resumed.META.renown != paid.renown or resumed.META.mastery != paid.mastery:
+			fails += 1; printerr("FAIL: duplicate claim or reload changed victory")
+		var backup := FileAccess.get_file_as_string(c.save_path + ".bak")
+		if JSON.parse_string(backup).run.get("none") != true:
+			fails += 1; printerr("FAIL: paid victory can replay from backup")
+		var mixed: Dictionary = JSON.parse_string(checkpoint)
+		mixed.meta = "corrupt"
+		resumed.load_save_text(JSON.stringify(mixed), backup)
+		if resumed.SAVED_RUN != null or resumed.META.stats.wins != 1:
+			fails += 1; printerr("FAIL: pending checkpoint with paid recovery profile can replay")
+	c.load_save_text(checkpoint)
+	c.act("continueRun")
+	c.act("rewardNext")
+	if c.page.kind != "end" or c.page.data.run.carry.victoryReward != "renown":
+		fails += 1; printerr("FAIL: headless simulator default did not finish")
+	return fails
