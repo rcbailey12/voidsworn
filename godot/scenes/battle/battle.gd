@@ -14,7 +14,7 @@ extends Node3D
 # left-drag or WASD pan, wheel zoom.
 
 signal finished(result: Dictionary)
-signal storm_drained(pos: Vector3)
+signal storm_drained(pos: Vector3, unit_id: String, footprint: PackedVector3Array)
 signal arrival(units: Array)   # F1: reinforcements are arriving (the acceptance trace films it)
 signal wings_together(n: int)   # F1: your strike craft just started their moves together (the trace films it)
 signal recording_cue(kind: String, text: String)
@@ -2907,6 +2907,22 @@ func _pos(id) -> Vector3:
 	return Vector3.ZERO
 
 
+# The visual centre of a two-hex ship lies between terrain cells. Send the
+# occupied cell centres separately so either end can trigger the storm patch.
+func _emit_storm_drain(unit_id: String, batch_view := {}) -> void:
+	var unit: Dictionary = VU.get(unit_id, {})
+	for row in batch_view.get("units", []):
+		if row["id"] == unit_id:
+			unit = row
+			break
+	if unit.is_empty():
+		return
+	var footprint := PackedVector3Array()
+	for cell in unit.get("foot", [unit]):
+		footprint.append(board.hex_world(cell.q, cell.r))
+	storm_drained.emit(_pos(unit_id), unit_id, footprint)
+
+
 func _name(id) -> String:
 	return str(VU[id]["name"]) if VU.has(id) else "?"
 
@@ -3221,7 +3237,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var lbl := {"fire": ["Fire", "#f08a4b"], "acid": ["Acid", "#c8e04a"], "tidal": ["Tidal stress", "#c79bff"], "storm": ["Ion storm", "#9fd4ff"]}.get(str(e["kind"]), ["", "#ffffff"])
 			_float(e["unit"], "%s −%d" % [lbl[0], int(e["hull"])] if float(e["hull"]) > 0 else str(lbl[0]), Color(lbl[1]))
 			if e["kind"] == "storm" and views.has(e["unit"]):
-				storm_drained.emit(_pos(e["unit"]))
+				_emit_storm_drain(e["unit"], batch_view)
 			if gfx != null and gfx.has_method("tick"):
 				gfx.tick(str(e["unit"]), str(e["kind"]))
 			await wait(120.0)

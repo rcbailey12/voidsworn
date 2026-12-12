@@ -118,7 +118,7 @@ def compute_normal_cell(rgba_u8):
     gy, gx = np.gradient(height)
     scale = 3.2
     nx = -gx * scale
-    ny = -gy * scale
+    ny = gy * scale  # Image rows run down, card Y points up.
     nz = np.ones_like(height)
     inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-8)
     nx *= inv_len
