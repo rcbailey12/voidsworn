@@ -250,6 +250,7 @@ func _finale_checks() -> int:
 	arc_c2.act("rewardNext", "renown")
 	if arc_c2.page.kind != "end" or st2.career.P["chronicle"].size() != 1 \
 			or str(st2.career.P["chronicle"][0].get("run_key", "")) != expected_run_id \
+			or not (st2.career.P.get("arc_runs") is Dictionary and st2.career.P["arc_runs"].has(expected_run_id)) \
 			or int(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
 		fails += 1; printerr("FAIL: replaying pending victory after failed save duplicated Chronicle or arc rewards (chron=%d count=%s)" % [
 			st2.career.P["chronicle"].size(), str(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0))])
