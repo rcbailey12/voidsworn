@@ -49,6 +49,7 @@ var _bot_checkpoint: String
 # hidden map keeps its fleets' hulls with their own rim override copies (map3d.gd _map_ship_rim), and freeing the host
 # let those copies go before their instances (Godot #85817). Unbind them first, as the battle does with its own tree.
 func _exit_tree() -> void:
+	if C is Campaign: C.flush_async_saves()
 	MESH_RETIRE.detach_tree(self)
 
 
@@ -345,7 +346,7 @@ func _restore_battle(sb: Dictionary) -> Dictionary:
 
 
 # Issue 1451: the battle scene's round start has settled (no animation playing, the player to act): write that round's save.
-# True only when it reached the disk (the battle menu offers Save and quit on that alone, Artoo on PR 1486).
+# This reports acceptance. The menu reads durable_round separately.
 func _save_round() -> bool:
 	if api_now == null or C == null:
 		return false
@@ -376,10 +377,12 @@ func _play_battle() -> void:
 	var po := {"bot": bot, "can_retreat": C.can_retreat()}
 	if a.round_saves:
 		po["on_round"] = _save_round
+		po["durable_round"] = C.durable_round
 	var map3d = ui.get("map3d") if ui != null else null
 	if map3d != null and is_instance_valid(map3d) and map3d.has_method("release_for_battle"):
 		map3d.release_for_battle()   # issue 3055: the hidden map's full-screen buffers go for the battle
 	var r: Dictionary = await main.play_api(a, po)
+	if a.round_saves: C.flush_async_saves()
 	if map3d != null and is_instance_valid(map3d) and map3d.has_method("restore_after_battle"):
 		map3d.restore_after_battle()
 	if str(r.get("result", "")) == "recovery_quit":
@@ -397,8 +400,7 @@ func _play_battle() -> void:
 			ui.visible = true
 		in_battle = false
 		_music_page = ""   # issue 1482
-		if a.phase != "halted":
-			_save_round()   # keep the last safe checkpoint if the rules stopped with an error
+		# Leave the advertised checkpoint intact, including after a rejected round.
 		C.leave_battle_saved()
 		return
 	battles += 1

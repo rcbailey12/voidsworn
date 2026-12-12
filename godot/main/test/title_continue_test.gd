@@ -81,6 +81,10 @@ func _run() -> void:
 		and resumed.RUN["fleet"].size() == old["run"]["fleet"].size() and resumed.META["renown"] == 23,
 		"the actual Continue button re-reads the latest profile and migrates the fleet")
 	if main.campaign != null:
+		var map = main.campaign.ui.map3d
+		var deadline := Time.get_ticks_msec() + 30000
+		while is_instance_valid(map) and map.loading and Time.get_ticks_msec() < deadline:
+			await process_frame
 		main.campaign.free()
 		main.campaign = null
 	await _check_round_continue_undo(main, c)
@@ -145,6 +149,7 @@ func _check_round_continue_undo(main: TestMain, c: Campaign) -> void:
 		return
 	c.leave_battle_saved()
 	_write(c.save_path, c.save_text())
+	main.settings.merge({"reduce_motion": true, "reduce_flashing": true, "shake": 0.0}, true)
 	await _check_title(main, "Continue run", "saved battle round")
 	(main.title.menu.get_child(0) as Button).pressed.emit()
 	var a := main.campaign.api_now as API if main.campaign != null else null
@@ -152,6 +157,21 @@ func _check_round_continue_undo(main: TestMain, c: Campaign) -> void:
 		_check(false, "Continue restored the saved battle round")
 		return
 	_check_undo(a)
+	var deadline := Time.get_ticks_msec() + 15000
+	while main.battle == null and Time.get_ticks_msec() < deadline:
+		await process_frame
+	var b = main.battle
+	_check(b != null and b.reduce_motion and b.reduce_flashing and b.gfx.reduce_motion
+		and b.gfx.reduce_flashing and b.gfx.shake_scale == 0.0, "Campaign Continue applies comfort before the first battle frame")
+	if b == null: return
+	deadline = Time.get_ticks_msec() + 60000
+	while b.round_saved == 0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(b.round_status_cb.is_valid() and b.round_saved == source.round_snap_round,
+		"campaign round start reached the ordered writer")
+	b._open_menu()
+	_check(b.round_on_disk == b.round_saved and b.round_on_disk > 0 and main.campaign.C.durable_round() == b.round_on_disk,
+		"the menu verifies the durable round before promising Save and quit")
 
 
 func _check_undo(a: API) -> void:

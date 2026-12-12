@@ -2475,7 +2475,7 @@ static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
 const KIT_CORE := 0.62          # the drive core billboard on a kit body (body units; the nozzle exit radius is about 0.17)
 const ROCKET_SMOKE_LIFE := 0.30  # a short cold second layer, independent of the luminous kit wake
 const KIT_TRAIL_LIFE := 0.38    # seconds a trail sample lives (a short wake: longer read as ruler lines at rocket speed)
-const KIT_TRAIL_PTS := 28
+const KIT_TRAIL_PTS := 64
 static var _kit_trail_code := ""
 
 
@@ -2526,7 +2526,10 @@ static func _kit_trail_push(fx, p: Dictionary) -> void:
 	var t: Dictionary = p["trail"]
 	var hist: Array = t["hist"]
 	var at: Vector3 = (node as Node3D).global_transform * Vector3(float(node.get_meta("wake_nozzle", -1.3)), 0, 0)
-	if hist.is_empty() or (hist[0][0] as Vector3).distance_to(at) > 0.02 * fx.unit:
+	if not hist.is_empty() and fx.now == hist[0][1]:
+		hist[0][0] = at
+		t["dirty"] = true
+	elif hist.is_empty() or (hist[0][0] as Vector3).distance_to(at) > 0.02 * fx.unit:
 		hist.push_front([at, fx.now])
 		t["dirty"] = true
 
@@ -2543,9 +2546,13 @@ static func _kit_trails_update(fx) -> void:
 	var keep: Array = []
 	for t in all:
 		var hist: Array = t["hist"]
-		while not hist.is_empty() and (hist.size() > KIT_TRAIL_PTS or fx.now - float(hist.back()[1]) >= KIT_TRAIL_LIFE):
+		# Keep one sample bracketing the cutoff for an exact tail at any frame rate.
+		var cutoff: float = fx.now - KIT_TRAIL_LIFE
+		while hist.size() >= 2 and float(hist[-2][1]) <= cutoff:
 			hist.pop_back()
 			t["dirty"] = true
+		if hist.size() == 1 and float(hist[0][1]) <= cutoff:
+			hist.clear()
 		var mi: MeshInstance3D = t["mi"]
 		if not is_instance_valid(mi):
 			continue
@@ -2560,23 +2567,31 @@ static func _kit_trails_update(fx) -> void:
 			continue
 		if t.get("dirty", false):
 			t["dirty"] = false
-			_kit_trail_upload(t)
+			_kit_trail_upload(t, cutoff)
 	fx.dstate["ptrails"] = keep
 
 
 # The samples go to the material as a small uniform array; the strip mesh never changes (issue 1558 item 8).
-static func _kit_trail_upload(t: Dictionary) -> void:
+static func _kit_trail_upload(t: Dictionary, cutoff: float) -> void:
 	var hist: Array = t["hist"]
 	var pts := PackedVector4Array()
 	pts.resize(KIT_TRAIL_PTS)
-	var n := mini(hist.size(), KIT_TRAIL_PTS)
+	# Walk the actual nozzle path once, sampling equal time intervals from
+	# the attached head to the oldest visible point. No flight or puff steps.
+	var head: float = hist[0][1]
+	var tail := maxf(cutoff, float(hist.back()[1]))
+	var j := 1
 	for i in KIT_TRAIL_PTS:
-		var h: Array = hist[mini(i, n - 1)]
-		var at: Vector3 = h[0]
-		pts[i] = Vector4(at.x, at.y, at.z, float(h[1]))
+		var birth := lerpf(head, tail, float(i) / (KIT_TRAIL_PTS - 1))
+		while j + 1 < hist.size() and hist[j][1] > birth:
+			j += 1
+		var a: Array = hist[j - 1]
+		var b: Array = hist[j]
+		var at := (a[0] as Vector3).lerp(b[0], inverse_lerp(a[1], b[1], birth))
+		pts[i] = Vector4(at.x, at.y, at.z, birth)
 	var m := (t["mi"] as MeshInstance3D).material_override as ShaderMaterial
 	m.set_shader_parameter("pts", pts)
-	m.set_shader_parameter("count", n)
+	m.set_shader_parameter("count", KIT_TRAIL_PTS)
 
 
 # ---------------------------------------------------------------- shot down (issue 1379 round 5)
