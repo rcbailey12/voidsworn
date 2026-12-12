@@ -1,0 +1,517 @@
+"""CPU-only contracts and failure tests. Never starts Blender or nvidia-smi."""
+import ast
+import contextlib
+import io
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+import colab_bake_runner as bake
+
+HERE = Path(__file__).resolve().parent
+PIN = "a" * 40
+NAME, CODE = "voidsworn_S10", "V16_37"
+TARGETS = {NAME: CODE}
+
+
+def fixture_glb(path, images=()):
+    # Distinct, self-contained triangle meshes for the two station reports.
+    vertices = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    model = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+             "nodes": [{"name": path.stem, "mesh": 0}],
+             "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+             "buffers": [{"byteLength": len(vertices)}],
+             "bufferViews": [{"buffer": 0, "byteLength": len(vertices)}],
+             "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                            "min": [0, 0, 0], "max": [1, 1, 0]}]}
+    if images:
+        model["images"] = [{"uri": i} for i in images]
+    doc = json.dumps(model).encode()
+    doc += b" " * (-len(doc) % 4)
+    binary = struct.pack("<I4s", len(vertices), b"BIN\0") + vertices
+    header = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(doc) + len(binary), len(doc), b"JSON")
+    path.write_bytes(header + doc + binary)
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.inputs = self.root / "inputs"
+        self.out = self.root / "voidsworn_bakes/one"
+        self.src = self.root / "export"
+        self.inputs.mkdir()
+        self.src.mkdir()
+        self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def test_notebook(self):
+        nb = bake.read(HERE / "voidsworn_a100_bulk_bake.ipynb")
+        self.assertEqual((nb["nbformat"], nb["nbformat_minor"], len(nb["cells"])), (4, 5, 6))
+        self.assertEqual(len({c["id"] for c in nb["cells"]}), 6)
+        self.assertEqual(nb["metadata"]["kernelspec"]["language"], "python")
+        for i, (cell, token) in enumerate(zip(nb["cells"], (
+                "nvidia-smi", "sha256", "userdata.get", "--dry-run", "START_BAKE = False", "--verify"))):
+            self.assertEqual(cell["cell_type"], "code")
+            self.assertIsNone(cell["execution_count"])
+            self.assertEqual(cell["outputs"], [])
+            self.assertIsInstance(cell["metadata"], dict)
+            source = "".join(cell["source"])
+            compile(source, f"cell {i+1}", "exec")
+            self.assertIn(token, source)
+        setup = "".join(nb["cells"][1]["source"])
+        ci = (bake.ROOT / ".github/actions/setup-blender/action.yml").read_text(encoding="utf-8")
+        self.assertIn(re.search("[a-f0-9]{64}", ci).group(), setup)
+        self.assertIn("blender-4.5.14-linux-x64.tar.xz", setup)
+        checkout = "".join(nb["cells"][2]["source"])
+        self.assertIn('userdata.get("GITHUB_TOKEN")', checkout)
+        self.assertIn("--detach", checkout)
+        self.assertNotIn("@github.com", checkout)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-B", str(HERE / "colab_bake_runner.py"),
+                               "--out-dir", str(self.out), *args], capture_output=True, text=True)
+
+    def test_dry_run_all_and_selection(self):
+        head = bake.git("rev-parse", "HEAD")
+        result = self.cli("--dry-run", "--faction", "all", "--inputs", str(self.inputs), "--pin", head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ships = bake.discover()
+        paths = [p for p in (bake.RC / "ships").glob("*.json") if not p.stem.startswith("_")]
+        sheets = {p.stem for p in paths if bake.read(p).get("sheet")}
+        self.assertEqual(sheets - set(ships), {"voidsworn_S9"})
+        self.assertGreaterEqual(len(ships), 45)
+        self.assertEqual(len(set(ships.values())), len(ships))
+        self.assertEqual(set(re.findall(r"^TODO (\w+) ", result.stdout, re.M)), set(ships))
+        self.assertEqual(set(ships), set().union(*(bake.select(f, "") for f in bake.FACTIONS)))
+        self.assertEqual(bake.select("voidsworn", "V14_23"), {"voidsworn_S9O": "V14_23"})
+        self.assertEqual(bake.select("all", "corsair_A17, V16_37"), {"corsair_A17": "C15s_23", **TARGETS})
+        self.assertRaises(ValueError, bake.select, "chorus", NAME)
+        self.assertRaises(ValueError, bake.select, "all", "missing")
+        self.assertNotEqual(self.cli("--dry-run", "--pin", "123").returncode, 0)
+        self.assertNotEqual(self.cli("--dry-run", "--pin", PIN).returncode, 0)
+        self.assertFalse(self.out.exists())
+
+    def test_all_stage_commands(self):
+        for name, code in bake.discover().items():
+            path = bake.RC / "ships" / (name + ".json")
+            recipe = bake.read(path)
+            self.assertTrue((bake.ROOT / recipe["concept"]).is_file())
+            sheet = bake.BL / "build_sheets/ships" / (recipe["sheet"] + ".py")
+            ast.parse(sheet.read_text(encoding="utf-8-sig"))
+            ref = self.inputs / (name + "_trellis.glb")
+            steps = list(bake.ship_steps(name, self.root, ref))
+            self.assertEqual(sorted({s.stage for s in steps}), list(range(1, 8)))
+            commands = {s.label: s.argv for s in steps}
+            for step in steps:
+                for arg in step.argv:
+                    if arg.endswith(".py"):
+                        self.assertTrue(Path(arg).is_file(), arg)
+                if "-P" in step.argv:
+                    self.assertIn("--python-exit-code", step.argv)
+                    self.assertIn("--", step.argv)
+            self.assertIn(str(bake.R / "bake_sheet.py"), commands["bake"])
+            self.assertEqual(commands["bake"][-4:], ["none", recipe["cell"], str(recipe.get("bake_res", 4096)), "64"])
+            self.assertIn(str(bake.R / "export3.py"), commands["lod"])
+            self.assertIn(str(bake.RC / "export7.py"), commands["export"])
+            self.assertEqual(commands["export_check"][-4:],
+                             [str(bake.RC / "check_export.py"), str(path), str(self.root / "export" / code),
+                              f"src={self.root}"])
+            self.assertIn("export_selftest", commands)
+            self.assertIn("b0dump", commands)
+            cached = list(bake.ship_steps(name, self.root, ref.with_suffix(".npz")))
+            self.assertNotIn("b0dump", [s.label for s in cached])
+            self.assertEqual(cached[1].argv[-1], str(self.root / "b0.npz"))
+
+    def station_inputs(self):
+        # This toolkit branch predates #3684. Exercise the merged scripts until
+        # they are part of the checkout, without importing Blender or editing it.
+        if "--outpost" not in (bake.KIT / "production_check.py").read_text(encoding="utf-8"):
+            kit = self.root / "station_kit"
+            kit.mkdir()
+            for script in ("production.py", "outpost_production.py", "production_check.py"):
+                path = (bake.KIT / script).relative_to(bake.ROOT).as_posix()
+                (kit / script).write_bytes(subprocess.check_output(["git", "show", "origin/main:" + path],
+                                                                  cwd=bake.ROOT))
+            self.enterContext(patch.object(bake, "KIT", kit))
+        cruiser = self.inputs / bake.CRUISER
+        cruiser.mkdir()
+        fixture_glb(cruiser / (bake.CRUISER + ".glb"), ["base.jpg"])
+        (cruiser / "base.jpg").write_bytes(b"cruiser map")
+        return cruiser
+
+    def test_station_contract(self):
+        self.station_inputs()
+        with patch.object(sys, "argv", ["runner", "--dry-run", "--faction", "station",
+                                       "--inputs", str(self.inputs), "--out-dir", str(self.out)]):
+            bake.main()
+        self.assertIn("TODO station station fresh 2048px GPU coupons", self.output.getvalue())
+        self.assertIn("1 selected, 0 complete, 1 remaining, 0 blocked", self.output.getvalue())
+        self.assertNotIn("BLOCKED", self.output.getvalue())
+        t2, small, check = bake.station_steps(self.root)
+        self.assertTrue(t2.gpu and small.gpu)
+        self.assertIn(str(bake.KIT / "production.py"), t2.argv)
+        self.assertNotIn("--t2-glb", t2.argv)
+        self.assertNotIn("--reuse-tiles", t2.argv + small.argv)
+        self.assertRegex((bake.KIT / "production.py").read_text(encoding="utf-8"), r"(?m)^RES = 2048$")
+        self.assertIn(str(bake.KIT / "outpost_production.py"), small.argv)
+        self.assertEqual(small.argv[-2:], ["--t2-glb", str(self.root / "t2/station_T2.glb")])
+        self.assertEqual(check.argv[-5:], [str(bake.KIT / "production_check.py"), str(self.root / "t2"),
+                                           "--outpost", str(self.root / "outpost"), "--selftest"])
+
+    def station_fixture(self):
+        for code, file in (("station_T2", "production_manifest"), ("station_outpost", "outpost_manifest")):
+            fixture_glb(self.src / (code + ".glb"))
+            data = dict(code=code, maps={"resolution": 2048})
+            if code == "station_outpost":
+                data["tiles"] = {"sha256": bake.digest(self.src / "station_T2.glb")}
+            bake.atomic_json(self.src / (file + ".json"), data)
+        keys = [f"material{i}" for i in range(18)]
+        report = {"pass": True, "glb_sha256": bake.digest(self.src / "station_T2.glb"),
+                  "outpost": {"finish": dict.fromkeys(keys), "identical_albedos": keys,
+                              "glb_sha256": bake.digest(self.src / "station_outpost.glb")}}
+        bake.atomic_json(self.src / "production_checks.json", report)
+        bake.atomic_json(self.src / "timings.json", {"station_T2": 2})
+        return report
+
+    def test_station_reports(self):
+        report = self.station_fixture()
+        bake.validate_station(self.src)
+        check_path = self.src / "production_checks.json"
+        for code, section in (("station_T2", report), ("station_outpost", report["outpost"])):
+            actual = section["glb_sha256"]
+            for value in ("0" * 64, None):
+                with self.subTest(code=code, value=value):
+                    if value is None:
+                        del section["glb_sha256"]
+                    else:
+                        section["glb_sha256"] = value
+                    bake.atomic_json(check_path, report)
+                    with self.assertRaisesRegex(ValueError, "glb_sha256 for " + code):
+                        bake.validate_station(self.src)
+            section["glb_sha256"] = actual
+        keys = report["outpost"]["identical_albedos"]
+        keys[-1] = keys[0]
+        bake.atomic_json(check_path, report)
+        with self.assertRaisesRegex(ValueError, "18 identical"):
+            bake.validate_station(self.src)
+
+    def test_station_resume_checks_cruiser_maps(self):
+        cruiser = self.station_inputs()
+        self.station_fixture()
+        targets = {"station": "station"}
+        refs = {p.name: bake.digest(p) for p in cruiser.iterdir()}
+        row = bake.save_result(self.out, "station", "station", PIN, "A100", list(self.src.iterdir()), refs)
+        bake.write_run(self.out, PIN, targets, {"station": row}, {"station": refs})
+        bake.verify(self.out)
+        self.assertEqual(bake.plan(self.out, PIN, targets, self.inputs), ({"station": row}, {}, {"station": refs}))
+        (cruiser / "base.jpg").write_bytes(b"changed map")
+        with self.assertRaisesRegex(ValueError, "Changed inputs for station"):
+            bake.plan(self.out, PIN, targets, self.inputs)
+        self.assertNotEqual(self.cli("--verify", "--inputs", str(self.inputs)).returncode, 0)
+
+    def fake_build(self, name, code, inputs, job, expected=None):
+        ref = bake.reference(inputs, name)
+        texture = code + "_base.png"
+        (job / texture).write_bytes(b"test map")
+        fixture_glb(job / (code + ".glb"), [texture])
+        files = {p.name: dict(bytes=p.stat().st_size, sha256=bake.digest(p)) for p in job.iterdir()}
+        entry = dict(files=files, hardpoints={}, pc_path=f"godot/assets/ships/{code}/")
+        bake.atomic_json(job / "manifest_entry.json", entry)
+        bake.atomic_json(job / (code + "_check.json"), dict(ok=True, problems=[], hardpoints={}))
+        bake.atomic_json(job / (code + "_export.json"), dict(ship=name, code=code, unbaked=False, manifest=entry))
+        bake.atomic_json(job / "timings.json", {"bake": 2})
+        (job / "contact.png").write_bytes(b"proof")
+        (job / "log_export_check.txt").write_text("PASS")
+        return list(job.iterdir()), {ref.name: bake.digest(ref)}
+
+    def fixture(self):
+        self.ref = self.inputs / (NAME + "_b0.npz")
+        self.ref.write_bytes(b"reference")
+        files, refs = self.fake_build(NAME, CODE, self.inputs, self.src)
+        done = bake.save_result(self.out, NAME, CODE, PIN, "A100", files, refs)
+        bake.write_run(self.out, PIN, TARGETS, {NAME: done}, {NAME: refs})
+        return self.out / NAME
+
+    @contextlib.contextmanager
+    def simulated_run(self, *selection, pin=PIN):
+        args = ["runner", "--pin", pin, "--out-dir", str(self.out), "--inputs", str(self.inputs), *selection]
+        with patch.object(bake, "DRIVE", self.root), patch.object(bake, "SCRATCH", self.root), \
+                patch.object(sys, "argv", args), patch.object(bake, "git", side_effect=[pin, ""]), \
+                patch.object(bake, "hardware", return_value="A100") as probe, \
+                patch.object(bake, "build", side_effect=self.fake_build) as build:
+            yield probe, build
+
+    def test_partial_fleet_then_resume(self):
+        targets = bake.discover()
+        missing = {"voidsworn_SF3", "voidsworn_SB4"}
+        ready = targets.keys() - missing
+        self.assertEqual(len(ready), 43)
+        for name in ready:
+            (self.inputs / (name + "_b0.npz")).write_bytes(b"reference")
+        with self.simulated_run("--faction", "all") as (_, build):
+            with self.assertRaisesRegex(ValueError, "Incomplete bake: 43/45"):
+                bake.main()
+            self.assertCountEqual([call.args[0] for call in build.call_args_list], ready)
+        manifest = bake.read(self.out / "run_manifest.json")
+        self.assertEqual(manifest["status"], "incomplete")
+        self.assertEqual(manifest["completed"].keys(), ready)
+        self.assertEqual(manifest["blocked"].keys(), missing)
+        self.assertEqual(manifest["inputs"].keys(), ready)
+        for name in missing:
+            self.assertIn(name + "_b0.npz", manifest["blocked"][name])
+        self.assertNotEqual(self.cli("--verify").returncode, 0)
+        with self.simulated_run() as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Incomplete bake"):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        for name in missing:
+            (self.inputs / (name + "_b0.npz")).write_bytes(b"restored")
+        with self.simulated_run() as (_, build):
+            bake.main()
+            self.assertCountEqual([call.args[0] for call in build.call_args_list], missing)
+        self.assertEqual(bake.read(self.out / "run_manifest.json")["blocked"], {})
+        bake.verify(self.out, PIN, targets)
+
+    def test_changed_reference_stops_resume(self):
+        self.fixture()
+        self.ref.write_bytes(b"different")
+        with self.simulated_run("--ships", NAME) as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Changed inputs for " + NAME):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        result = self.cli("--verify", "--inputs", str(self.inputs))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Changed inputs for " + NAME, result.stderr)
+
+    def test_interrupted_batch_pins_unfinished_reference(self):
+        second = "voidsworn_S9O"
+        selection = ("--ships", NAME + "," + second)
+        pin = bake.git("rev-parse", "HEAD")
+        refs = {name: self.inputs / (name + "_b0.npz") for name in (NAME, second)}
+        for ref in refs.values():
+            ref.write_bytes(b"original")
+
+        def interrupt(name, *args):
+            if name == second:
+                raise InterruptedError("disconnect")
+            return self.fake_build(name, *args)
+
+        with self.simulated_run(*selection, pin=pin) as (_, build):
+            build.side_effect = interrupt
+            with self.assertRaises(InterruptedError):
+                bake.main()
+        run = bake.read(self.out / "run_manifest.json")
+        self.assertEqual(list(run["completed"]), [NAME])
+        self.assertEqual(run["inputs"], {n: {p.name: bake.digest(p)} for n, p in refs.items()})
+
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.out.rglob("*") if p.is_file()}
+
+        before = snapshot()
+        refs[second].write_bytes(b"replacement")
+        with self.simulated_run(*selection, pin=pin) as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Changed inputs for " + second):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        for mode in ((), ("--verify",)):
+            result = self.cli(*mode, *selection, "--pin", pin, "--inputs", str(self.inputs))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Changed inputs for " + second, result.stderr)
+        self.assertEqual(snapshot(), before)
+
+    def test_shared_reference_filename_is_pinned(self):
+        fighter, bomber = "hegemony_HF1D", "hegemony_HB1"
+        shared = self.inputs / (bomber + "_b0.npz")
+        shared.write_bytes(b"shared")
+        selection = ("--ships", fighter + "," + bomber)
+        with self.simulated_run(*selection):
+            bake.main()
+        pins = bake.read(self.out / "run_manifest.json")["inputs"]
+        self.assertEqual(pins, {name: {shared.name: bake.digest(shared)} for name in (fighter, bomber)})
+        (self.inputs / (fighter + "_b0.npz")).write_bytes(shared.read_bytes())
+        with self.simulated_run(*selection) as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Changed inputs for " + fighter):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+
+    def test_conflicting_receipt_preserves_manifest(self):
+        folder = self.fixture()
+        path = self.out / "run_manifest.json"
+        before = path.read_bytes()
+        row = bake.read(folder / ".done.json")
+        row["gpu"] = "T4"
+        bake.atomic_json(folder / ".done.json", row)
+        with self.simulated_run("--ships", NAME) as (probe, build):
+            with self.assertRaisesRegex(ValueError, "Run and checkpoint disagree"):
+                bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        self.assertEqual(path.read_bytes(), before)
+        self.assertNotEqual(self.cli("--verify").returncode, 0)
+
+    def test_staged_rebuild_removes_obsolete_map(self):
+        folder = self.fixture()
+        obsolete = folder / "old_map.png"
+        obsolete.write_bytes(b"obsolete")
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
+        (self.src / (CODE + "_base.png")).write_bytes(b"broken")
+        with self.assertRaisesRegex(ValueError, "Bad export size"):
+            bake.save_result(self.out, NAME, CODE, PIN, "A100", list(self.src.iterdir()),
+                             {self.ref.name: bake.digest(self.ref)})
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
+        with self.simulated_run("--ships", NAME) as (_, build):
+            bake.main()
+            build.assert_called_once()
+        self.assertFalse(obsolete.exists())
+        self.assertEqual(set(self.out.iterdir()), {folder, self.out / "run_manifest.json"})
+        bake.verify(self.out)
+
+    def test_failed_publish_restores_previous_folder(self):
+        folder = self.fixture()
+        stage = self.out / "replacement.tmp"
+        stage.mkdir()
+        with patch.object(sys, "platform", "win32"), patch.object(bake.os, "replace", side_effect=OSError):
+            self.assertRaises(OSError, bake.publish, stage, folder)
+        self.assertTrue(stage.is_dir())
+        bake.verify(self.out)
+
+    def test_contact_labels_above_provenance(self):
+        from PIL import Image, ImageChops
+        with patch.object(sys, "path", [str(bake.ROOT / "tools"), *sys.path]):
+            import picture_provenance as provenance
+            cell = bake.read(bake.RC / "ships" / (NAME + ".json"))["cell"]
+            blank = Image.new("RGB", (480, 320), "#10131a")
+            for view in ("hero", "hero_s", "battle", "top", "below", "side_s"):
+                provenance.save_picture(blank, self.root / "r" / f"{cell}_{view}.png", "paint proof")
+            bake.contact_sheet(self.root, NAME, CODE)
+        path = self.root / "contact.png"
+        self.assertEqual(provenance.verify(path)["stamp_box"][1], 622)
+        # Restore the pixels under the real strip so an obscured label also fails.
+        with provenance.open_picture(path) as sheet:
+            self.assertEqual(sheet.size, (1440, 720))
+            ink = ImageChops.difference(sheet, Image.new("RGB", sheet.size, "#10131a"))
+            for x in (0, 480, 960):
+                label = ink.crop((x, 311, x + 480, 720)).getbbox()
+                self.assertIsNotNone(label)
+                self.assertLessEqual(311 + label[3], 720 - 98)
+
+    def test_resume_verify_and_corruption(self):
+        folder = self.fixture()
+        before = {p: p.stat().st_mtime_ns for p in self.out.rglob("*")}
+        result = self.cli("--verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.out.rglob("*")})
+        done, blocked, _ = bake.plan(self.out, PIN, TARGETS, self.inputs)
+        self.assertEqual(list(done), [NAME])
+        self.assertFalse(blocked)
+        self.assertRaises(ValueError, bake.plan, self.out, "c"*40, TARGETS, self.inputs)
+        self.assertRaises(ValueError, bake.plan, self.out, PIN, {"other": CODE}, self.inputs)
+        p = folder / (CODE + "_base.png")
+        p.write_bytes(b"bad data")
+        self.assertFalse(bake.plan(self.out, PIN, TARGETS, self.inputs)[0])
+        self.assertNotEqual(self.cli("--verify").returncode, 0)
+        self.assertRaises(ValueError, bake.validate_ship, folder, NAME, CODE)
+        p.write_bytes(b"test map")
+        (folder / ".done.json").write_text("{")
+        self.assertFalse(bake.plan(self.out, PIN, TARGETS, self.inputs)[0])
+        self.assertNotEqual(self.cli("--verify").returncode, 0)
+
+    def test_manifest_tampering_and_interrupt(self):
+        folder = self.fixture()
+        path = self.out / "run_manifest.json"
+        record = bake.read(path)
+        record["completed"][NAME]["sha256"]["contact.png"] = "0"*64
+        bake.atomic_json(path, record)
+        self.assertRaises(ValueError, bake.verify, self.out)
+        with self.assertRaisesRegex(ValueError, "Run and checkpoint disagree"):
+            bake.plan(self.out, PIN, TARGETS, self.inputs)
+        bake.write_run(self.out, PIN, TARGETS, {}, record["inputs"])
+        self.assertRaises(ValueError, bake.verify, self.out)
+        # Simulate a disconnect between .done.json and the run manifest.
+        self.ref.write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "Changed inputs"):
+            bake.plan(self.out, PIN, TARGETS, self.inputs)
+        self.ref.write_bytes(b"reference")
+        with self.simulated_run("--ships", NAME) as (probe, build):
+            bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        bake.verify(self.out)
+        (folder / "manifest_entry.json").unlink()
+        self.assertFalse(bake.plan(self.out, PIN, TARGETS, self.inputs)[0])
+
+    def test_fully_resumed_run_never_probes_gpu(self):
+        self.fixture()
+        with self.simulated_run("--ships", NAME) as (probe, build):
+            bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+
+    def test_prepare_only_needed_inputs(self):
+        vt = self.root / "Downloads/voidsworn_test"
+        recipe = vt / "recipe/hegemony_HB1"
+        recipe.mkdir(parents=True)
+        (recipe / "b0.npz").write_bytes(b"reference")
+        (vt / "bakeoff").mkdir()
+        fixture_glb(vt / "bakeoff" / (NAME + "_trellis.glb"))
+        cruiser = vt / "build/godot/assets/ships/C15s_23"
+        cruiser.mkdir(parents=True)
+        fixture_glb(cruiser / "C15s_23.glb", ["base.jpg"])
+        (cruiser / "base.jpg").write_bytes(b"base")
+        (cruiser / "other.jpg").write_bytes(b"unrelated")
+        dest = self.root / "new"
+        with patch.object(Path, "home", return_value=self.root):
+            bake.prepare_inputs(dest)
+            self.assertRaises(FileExistsError, bake.prepare_inputs, dest)
+        self.assertEqual(bake.reference(dest, NAME).suffix, ".glb")
+        self.assertEqual(bake.reference(dest, "hegemony_HF1D").name, "hegemony_HB1_b0.npz")
+        self.assertEqual({p.name for p in (dest / "C15s_23").iterdir()}, {"base.jpg", "C15s_23.glb"})
+        self.assertTrue((cruiser / "other.jpg").exists())
+
+    def test_atomic_marker_and_paths(self):
+        marker = self.root / ".done.json"
+        bake.atomic_json(marker, {"old": True})
+        with patch.object(bake.os, "replace", side_effect=OSError("interrupted")):
+            self.assertRaises(OSError, bake.atomic_json, marker, {"new": True})
+        self.assertEqual(bake.read(marker), {"old": True})
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+        for bad in ("../outside", "C:drive", "x/y", r"..\outside", ".git", "x:stream"):
+            self.assertRaises(ValueError, bake.safe_file, self.root, bad)
+
+    def test_device_and_shader_failures(self):
+        for text in ("Cycles device: CPU", "Cycles device: CUDA (T4)\nshader compilation failed"):
+            def stub(*args, stdout, **kwargs):
+                stdout.write(text.encode())
+                return subprocess.CompletedProcess([], 0)
+            with patch.object(subprocess, "run", side_effect=stub):
+                self.assertRaises(ValueError, bake.run_steps, [bake.Step(5, "bake", ["stub"], gpu=True)],
+                                  self.root, NAME)
+
+    def test_windows_launchers(self):
+        for p in HERE.glob("*.bat"):
+            raw = p.read_bytes()
+            self.assertIn(b"\r\n", raw)
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
+            self.assertIn(b"-I -B", raw)
+        verifier = (HERE / "SYNC_FROM_DRIVE_CHECK.bat").read_text()
+        self.assertIn("--verify", verifier)
+        self.assertNotIn("build", verifier.lower())
+
+
+if __name__ == "__main__":
+    result = unittest.main(verbosity=2, exit=False).result
+    if not result.wasSuccessful():
+        sys.exit(1)
+    print(f"PASS {result.testsRun} CPU-only checks, {len(bake.discover())} active recipes plus the station pair")
