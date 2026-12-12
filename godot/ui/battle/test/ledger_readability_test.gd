@@ -614,6 +614,25 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	root.size = Vector2i(1280, 720)
 	await process_frame
 	h._ledger_tip("", Vector2.ZERO)
+	# Wheel input over a multi-page fleet strip must keep paging even if a scrollable board tip is visible.
+	h.set_roster(rows(20))
+	h.ledger.fleet_page = 0
+	h.ledger.ensure_layout()
+	h.show_tip(h._detail_bb(long_panel), Vector2(h.s(120), h.s(120)))
+	await process_frame
+	await process_frame
+	var tip_bar: VScrollBar = h.tip_text.get_v_scroll_bar()
+	var fleet_wheel := InputEventMouseButton.new()
+	fleet_wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	fleet_wheel.pressed = true
+	fleet_wheel.position = Vector2(h.ledger.sheet_r.position.x + h.s(60), h.ledger.sheet_r.end.y - h.s(12))
+	root.push_input(fleet_wheel)
+	await process_frame
+	check(int(h.ledger.fleet_fit.get("pages", 1)) > 1 and h.tip.visible and h.tip_text.scroll_active
+		and h.ledger.fleet_page == 1 and tip_bar.value <= 1.0,
+		"wheel over multi-page fleet strip pages the fleet instead of scrolling a visible board tip")
+	h.show_tip("", Vector2.ZERO)
+	h.set_roster(rows())
 	# Normal short detail restores non-scrolling fit_content.
 	h.set_panel(b._panel_info())
 	h._show_dtip()

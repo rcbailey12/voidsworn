@@ -910,12 +910,13 @@ func _input(e: InputEvent) -> void:
 		return
 	if is_instance_valid(menu) or is_instance_valid(endcard) or log_open:
 		return
+	if ledger != null and not ledger.playing \
+		and int(ledger.fleet_fit.get("pages", 1)) > 1 \
+		and mb.position.y >= ledger.sheet_r.end.y - ledger.px(Ledger.FLEET_H):
+		return
 	var dir := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 	if dtip != null and dtip.visible and dtip_text != null and dtip_text.scroll_active:
-		var on_fleet_pages: bool = ledger != null and not ledger.playing \
-			and int(ledger.fleet_fit.get("pages", 1)) > 1 \
-			and mb.position.y >= ledger.sheet_r.end.y - ledger.px(Ledger.FLEET_H)
-		if not on_fleet_pages and _scroll_tip(dtip_text, dir):
+		if _scroll_tip(dtip_text, dir):
 			get_viewport().set_input_as_handled()
 			return
 	if tip != null and tip.visible and tip_text != null and tip_text.scroll_active:
