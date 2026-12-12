@@ -509,8 +509,9 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	var committed_bb: String = b._attack_tip(b.target)
 	var committed_total: int = int(committed_info["exp_shields"]) + int(committed_info["exp_hull"])
 	check(committed_total > 0 and h.ledger.plain(committed_bb).begins_with("About %d damage" % committed_total)
-		and committed_bb.count("[font_size=%d]" % h.s(17)) == 3,
-		"committed hover volley matches target card even after switching armed gun")
+		and committed_bb.count("[font_size=%d]" % h.s(17)) == 3
+		and committed_bb.contains("not in volley") and not committed_bb.contains("no shot from the ghost"),
+		"committed hover volley matches target card and labels unaimed ready guns clearly")
 	# Production _card_info() planned vs unplanned states (not hand-edited keys).
 	var prod_planned: Dictionary = b._card_info()
 	h.set_top(1, "Your turn (2 ready)", "", "End ship (Space)", true, false, false)
@@ -526,8 +527,9 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	var prod_unplanned: Dictionary = b._card_info()
 	h.set_card(prod_unplanned)
 	h.ledger.ensure_layout()
-	check(str(prod_unplanned.get("keys", "")).is_empty() and not acts(h).has("confirm"),
-		"production unplanned _card_info leaves Confirm Plan off")
+	check(not prod_unplanned.is_empty() and str(prod_unplanned.get("keys", "")).is_empty()
+		and not acts(h).has("confirm") and acts(h).has("end"),
+		"production unplanned _card_info keeps End ship ready with Confirm Plan off")
 	# Blocker 2: mode-aware Space shortcut wording in Alternating vs Classic Controls and ship details.
 	b._open_controls()
 	await process_frame
@@ -569,6 +571,48 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	var long_rect: Rect2 = h.dtip.get_global_rect()
 	check(root.get_visible_rect().encloses(long_rect) and not long_rect.intersects(h.ledger.sheet_r) and h.dtip_text.scroll_active,
 		"late-campaign hover details stay bounded above the shelf with scroll fallback at 720p/130% " + str(long_rect))
+	# Wheel scrolling while hovering must reach the final line of a long detail tip.
+	var vbar: VScrollBar = h.dtip_text.get_v_scroll_bar()
+	var start_scroll: float = vbar.value
+	var max_scroll: float = maxf(0.0, vbar.max_value - vbar.page)
+	var wheel_pos: Vector2 = h.ledger.sheet_r.position + Vector2(h.s(40), h.s(24))
+	var wheel_down := InputEventMouseButton.new()
+	wheel_down.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel_down.pressed = true
+	wheel_down.position = wheel_pos
+	root.push_input(wheel_down)
+	await process_frame
+	var after_one: float = vbar.value
+	for _step in 40:
+		if vbar.value >= max_scroll - 1.0:
+			break
+		root.push_input(wheel_down)
+		await process_frame
+	var at_bottom: float = vbar.value
+	var wheel_up := InputEventMouseButton.new()
+	wheel_up.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel_up.pressed = true
+	wheel_up.position = wheel_pos
+	root.push_input(wheel_up)
+	await process_frame
+	check(max_scroll > 20.0 and start_scroll <= 1.0 and after_one > start_scroll
+		and at_bottom >= max_scroll - 1.0 and vbar.value < at_bottom,
+		"mouse wheel scrolls bounded hover details to the final line and back (max=%s end=%s)" % [str(max_scroll), str(at_bottom)])
+	# Width-only resize at unchanged scale must refit cached hover tooltips inside the narrower viewport.
+	var prev_k: float = h.k
+	root.size = Vector2i(860, 720)
+	await process_frame
+	await process_frame
+	var narrow_rect: Rect2 = h.dtip.get_global_rect()
+	h._show_dtip()
+	await process_frame
+	var narrow_reopen: Rect2 = h.dtip.get_global_rect()
+	check(absf(h.scale_for(Vector2(860, 720)) - prev_k) < 0.004
+		and root.get_visible_rect().encloses(narrow_rect) and not narrow_rect.intersects(h.ledger.sheet_r)
+		and root.get_visible_rect().encloses(narrow_reopen) and not narrow_reopen.intersects(h.ledger.sheet_r),
+		"width-only resize at same scale refits cached hover details inside the viewport " + str(narrow_rect))
+	root.size = Vector2i(1280, 720)
+	await process_frame
 	h._ledger_tip("", Vector2.ZERO)
 	# Normal short detail restores non-scrolling fit_content.
 	h.set_panel(b._panel_info())

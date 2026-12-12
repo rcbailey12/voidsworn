@@ -8748,6 +8748,7 @@ func _attack_tip(t_id: String) -> String:
 	# The same weapon set and position as the activation card and target box.
 	var firing := _shown_set(t_id)
 	var volley := _volley_preview(sel, firing, t_id, shot, _aim_sec(t_id))
+	var ready_unaimed: Array = _firing_set(t_id, true, [-1]) if _aimed(t_id) else []
 	var idx: Array = range(su["weapons"].size()) if (burn or _aimed(t_id) or armed < 0) else [armed]
 	var blockers := _shot_blockers(tv)
 	for i in idx:
@@ -8777,6 +8778,8 @@ func _attack_tip(t_id: String) -> String:
 			right = "[color=#7c8674]braced[/color]"
 		elif _gun_aimed(i):
 			right = "[color=#7c8674]aimed at another target[/color]"
+		elif i in ready_unaimed:
+			right = "[color=#7c8674]not in volley[/color]"
 		elif shot != null:
 			var d: float = api.R.hdist(gsrc, tu)
 			if d < 1 or d > float(w["r"]):

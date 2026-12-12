@@ -241,7 +241,10 @@ func _rebuild() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	_built_vs = vs
 	var nk := scale_for(vs)
-	if absf(nk - k) < 0.004 or root == null:
+	if root == null:
+		return
+	if absf(nk - k) < 0.004:
+		_refit_hovers()
 		return
 	var keep := {
 		"banner": banner_lbl.text, "banner_col": banner_lbl.get_theme_color("font_color"), "banner_a": banner_lbl.modulate.a,
@@ -826,6 +829,8 @@ func _build_tip() -> void:
 	dtip_text.add_theme_font_size_override("bold_font_size", s(18))
 	dtip.add_child(dtip_text)
 	root.add_child(dtip)
+	_tip_vp = Vector2.ZERO
+	_dtip_vp = Vector2.ZERO
 
 
 # Keep detail tips off the controls. Shelf tips open upward; corner tips face the board.
@@ -833,22 +838,33 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	if t == "" or bool(_last.get("letterbox", false)):
 		dtip.visible = false
 		return
+	var vs := root.get_viewport_rect().size
 	var bb: String = recol(t)
-	if dtip_text.text != bb:
+	if dtip_text.text != bb or _dtip_vp != vs:
 		_fit_hover(dtip, dtip_text, bb, 420)
+		_dtip_vp = vs
+	elif not dtip.visible and dtip_text.scroll_active:
+		dtip_text.scroll_to_line(0)
+	_dtip_at = at
 	dtip.visible = true
 	dtip.reset_size()
+	_place_dtip()
+
+
+func _place_dtip() -> void:
+	ledger.ensure_layout()
 	var vs := root.get_viewport_rect().size
 	var p: Vector2
-	if at.y >= ledger.sheet_r.position.y:
-		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - s(10))
+	if _dtip_at.y >= ledger.sheet_r.position.y:
+		p = Vector2(_dtip_at.x, ledger.sheet_r.position.y - dtip.size.y - s(10))
 		if p.x + dtip.size.x > vs.x * 0.67 and ledger.log_r.has_area():
 			p.y = ledger.log_r.position.y - dtip.size.y - s(10)
-	elif at.x < vs.x * 0.5:
-		p = at + Vector2(s(20), s(28))
+	elif _dtip_at.x < vs.x * 0.5:
+		p = _dtip_at + Vector2(s(20), s(28))
 	else:
-		p = Vector2(at.x - dtip.size.x - s(16), at.y - s(6))
-	p.y = clampf(p.y, float(s(8)), maxf(float(s(8)), vs.y - dtip.size.y - s(8)))
+		p = Vector2(_dtip_at.x - dtip.size.x - s(16), _dtip_at.y - s(6))
+	var max_y: float = ledger.sheet_r.position.y - dtip.size.y - s(10) if _dtip_at.y >= ledger.sheet_r.position.y else vs.y - dtip.size.y - s(8)
+	p.y = clampf(p.y, float(s(8)), maxf(float(s(8)), max_y))
 	p.x = clampf(p.x, float(s(8)), maxf(float(s(8)), vs.x - dtip.size.x - s(8)))
 	dtip.position = p.round()
 
@@ -857,13 +873,66 @@ func show_tip(bb: String, at: Vector2) -> void:
 	if bb == "" or bool(_last.get("letterbox", false)):
 		tip.visible = false
 		return
+	var vs := root.get_viewport_rect().size
 	var rb := recol(bb)
-	if tip_text.text != rb:
+	if tip_text.text != rb or _tip_vp != vs:
 		_fit_hover(tip, tip_text, rb, 340)
+		_tip_vp = vs
+	elif not tip.visible and tip_text.scroll_active:
+		tip_text.scroll_to_line(0)
 	tip.visible = true
 	tip.reset_size()
 	_tip_at = at
 	_place_tip()
+
+
+func _refit_hovers() -> void:
+	if root == null:
+		return
+	var vs := root.get_viewport_rect().size
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.text != "" and _dtip_vp != vs:
+		_fit_hover(dtip, dtip_text, dtip_text.text, 420)
+		_dtip_vp = vs
+		dtip.reset_size()
+		_place_dtip()
+	if tip != null and tip.visible and tip_text != null and tip_text.text != "" and _tip_vp != vs:
+		_fit_hover(tip, tip_text, tip_text.text, 340)
+		_tip_vp = vs
+		tip.reset_size()
+		_place_tip()
+
+
+func _input(e: InputEvent) -> void:
+	if not (e is InputEventMouseButton):
+		return
+	var mb := e as InputEventMouseButton
+	if not mb.pressed or (mb.button_index != MOUSE_BUTTON_WHEEL_UP and mb.button_index != MOUSE_BUTTON_WHEEL_DOWN):
+		return
+	if is_instance_valid(menu) or is_instance_valid(endcard) or log_open:
+		return
+	var dir := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.scroll_active:
+		var on_fleet_pages: bool = ledger != null and not ledger.playing \
+			and int(ledger.fleet_fit.get("pages", 1)) > 1 \
+			and mb.position.y >= ledger.sheet_r.end.y - ledger.px(Ledger.FLEET_H)
+		if not on_fleet_pages and _scroll_tip(dtip_text, dir):
+			get_viewport().set_input_as_handled()
+			return
+	if tip != null and tip.visible and tip_text != null and tip_text.scroll_active:
+		if _scroll_tip(tip_text, dir):
+			get_viewport().set_input_as_handled()
+
+
+func _scroll_tip(label: RichTextLabel, dir: int) -> bool:
+	if label == null or not label.scroll_active:
+		return false
+	var bar: VScrollBar = label.get_v_scroll_bar()
+	if bar == null or bar.max_value <= bar.page:
+		return false
+	var step: float = maxf(float(s(48)), bar.page * 0.25)
+	var max_scroll: float = maxf(0.0, bar.max_value - bar.page)
+	bar.value = clampf(bar.value + float(dir) * step, 0.0, max_scroll)
+	return true
 
 
 # Let long forecasts and the ship's controls use more width before they reach the shelf.
@@ -893,6 +962,9 @@ func _fit_hover(panel: PanelContainer, label: RichTextLabel, bb: String, preferr
 
 
 var _tip_at := Vector2.ZERO
+var _tip_vp := Vector2.ZERO
+var _dtip_at := Vector2.ZERO
+var _dtip_vp := Vector2.ZERO
 
 
 # the hover tip beside the cursor, kept inside the middle column (never over the fleet list or the shell) and off the
@@ -1529,6 +1601,7 @@ func _process(dt: float) -> void:
 
 func _layout() -> void:
 	var vs := root.get_viewport_rect().size
+	_refit_hovers()
 	var col := _column()
 	_layout_log()
 	if not comms.current.is_empty() or not comms.pending.is_empty():
