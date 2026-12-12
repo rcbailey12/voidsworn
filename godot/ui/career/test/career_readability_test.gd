@@ -9,6 +9,7 @@ extends SceneTree
 const Screen = preload("res://ui/career/career_screen.gd")
 const StoryScript = preload("res://story/story.gd")
 const Career = preload("res://story/career.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
 
 var fails := 0
 
@@ -67,7 +68,45 @@ func screen_bg(scr: Node) -> Color:
 	return Color(0, 0, 0)
 
 
+func _service_record() -> void:
+	var story := StoryScript.new()
+	root.add_child(story)
+	story.career.P = Career.default_profile()
+	var profile: Dictionary = story.career.P
+	profile.admirals = {"vex": {"battles": 2}, "kassar": {"battles": 17}}
+	profile.medals[story.career.all_medals()[0].id] = {"count": 3}
+	var before := var_to_bytes(profile)
+	var screen = story.open_career()
+	for i in 5: await process_frame
+	var record: PanelContainer = screen.service_record
+	var lifetime := screen.find_child("Lifetime", true, false) as Control
+	check(record.get_global_rect().end.y <= lifetime.global_position.y and lifetime.get_global_rect().end.y <= screen.scroll.global_position.y,
+		"service record above the lifetime figures")
+	var words := []
+	for l in record.find_children("*", "Label", true, false):
+		words.append(l.text)
+		check(record.get_global_rect().encloses(l.get_global_rect()) and l.size.y >= l.get_minimum_size().y
+			and l.get_theme_font_size("font_size") >= screen.px(17), "record text fits: " + l.text)
+	check("SERVICE RECORD" in words and story.admiral_name("kassar").to_upper() in words and "17" in words
+		and "1" in words and "MEDALS EARNED" in words, "most battles and distinct medals")
+	screen.set_tab("medals")
+	check(not record.visible, "record belongs to Records alone")
+	screen.set_tab("records")
+	for i in 5: await process_frame
+	check(record.visible and screen.tab_row.get_node("records").has_focus() and before == var_to_bytes(profile),
+		"returning preserves keyboard focus and profile")
+	screen._close()
+	for i in 5: await process_frame
+	story.free()
+
+
 func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = Vector2i.ZERO
+	for scale in [0.9, 1.0, 1.15, 1.3]:
+		UiScale.set_player(scale)
+		await _service_record()
+	UiScale.set_player(1.0)
 	for sz in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
 		root.size = sz
 		root.content_scale_size = Vector2i.ZERO

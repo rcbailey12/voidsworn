@@ -33,6 +33,7 @@ var goth: Font
 var figures: Font
 var body: VBoxContainer
 var tab_row: Container
+var service_record: PanelContainer
 var scroll: ScrollContainer
 var _layout_size := Vector2.ZERO
 
@@ -163,6 +164,8 @@ func _build() -> Button:
 	if tab_row is HFlowContainer:
 		tab_row.add_theme_constant_override("v_separation", px(8))
 	v.add_child(tab_row)
+	service_record = _service_record()
+	v.add_child(service_record)
 	v.add_child(_lifetime())
 	v.add_child(_rule())
 	var sc := ScrollContainer.new()
@@ -189,6 +192,7 @@ func set_tab(t: String) -> void:
 
 
 func render() -> void:
+	service_record.visible = tab == "records"
 	for c in tab_row.get_children():
 		tab_row.remove_child(c)
 		c.queue_free()
@@ -231,6 +235,41 @@ func _tile(label: String, value: String, col := BONE) -> Control:
 
 func _n(x) -> String:
 	return str(int(float(x if x != null else 0)))
+
+
+func _service_record() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "ServiceRecord"
+	UiF2.style_panel(panel, UiF2.VAR_PANEL, k, 24, 12)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", px(28))
+	panel.add_child(row)
+	var heading := lbl("SERVICE RECORD", 34, BONE, goth, false)
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(heading)
+	var admirals: Dictionary = _P().get("admirals", {})
+	var leader := ""
+	var battles := 0
+	for id in story.ADM:
+		var count := int(admirals.get(id, {}).get("battles", 0))
+		if count > battles:
+			leader = id
+			battles = count
+	var detail := VBoxContainer.new()
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.size_flags_stretch_ratio = 2.0
+	detail.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	detail.add_theme_constant_override("separation", 0)
+	row.add_child(detail)
+	if leader.is_empty():
+		detail.add_child(lbl("Your first service record will appear here after battle.", 19, BONE2))
+	else:
+		var fac: String = story.admiral_fac(leader)
+		detail.add_child(lbl("MOST BATTLES   /   " + str(story.FAC[fac]["n"]).to_upper(), 19, BONE2))
+		detail.add_child(lbl(story.admiral_name(leader).to_upper(), 28, BONE, goth))
+		row.add_child(_tile("Battles led", str(battles)))
+	row.add_child(_tile("Medals earned", str(_medal_count())))
+	return panel
 
 
 func _lifetime() -> Control:
@@ -290,8 +329,6 @@ func _records() -> void:
 	for id in served:
 		heroes.add_child(_admiral_card(id, adm[id]))
 	body.add_child(heroes)
-	if served.is_empty():
-		body.add_child(lbl("Your first service record will appear here after battle.", 18, BONE2))
 	if unserved.is_empty():
 		return
 	body.add_child(_rule())
@@ -410,13 +447,18 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	return v
 
 
-func _medals() -> void:
+func _medal_count() -> int:
 	var have: Dictionary = _P().get("medals", {})
 	var n := 0
 	for m in story.career.all_medals():
 		if have.has(str(m["id"])):
 			n += 1
-	body.add_child(lbl("%d of %d medals earned." % [n, story.career.all_medals().size()], 17, BONE2))
+	return n
+
+
+func _medals() -> void:
+	var have: Dictionary = _P().get("medals", {})
+	body.add_child(lbl("%d of %d medals earned." % [_medal_count(), story.career.all_medals().size()], 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))

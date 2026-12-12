@@ -2,6 +2,10 @@ extends SceneTree
 
 const Main := preload("res://main/main.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
+const Title := preload("res://main/title.gd")
+const Loading := preload("res://main/load_screen.gd")
+const Kit := preload("res://ui/theme/orders_kit.gd")
+const Campaign := preload("res://campaign/campaign.gd")
 
 class TestMain extends Main:
 	var force_showcase := false
@@ -56,6 +60,9 @@ func _run() -> void:
 	f.store_string('{"sound":true,"quality":"max","volume":0.35}')
 	f.close()
 	root.size = Vector2i(1920, 1080)
+	if not await _check_front_screens():
+		quit(1)
+		return
 	var main := TestMain.new()
 	main.mock_bc7_available = true   # The headless renderer cannot sample BC7.
 	root.add_child(main)
@@ -213,6 +220,118 @@ func _run() -> void:
 	if ok: print("PASS: title settings update their labels, save each press, and apply UI scale live; an old nebula_wake false no longer keeps the wake off; the Nebula wakes toggle starts on and its Off survives a restart")
 	else: printerr("FAIL: a title setting did not update, save, or apply on press")
 	quit(0 if ok else 1)
+
+
+class Shell extends Node:
+	var settings := {"reduce_motion": true, "volume": 0.8, "battle_aa": "fsr2_native"}
+	func has_campaign() -> bool: return true
+	func save_settings() -> void: pass
+
+class PreviewTitle extends Title:
+	func _save_summary() -> Dictionary:
+		var run := {"fac": "hegemony", "sector": 3.0, "fleet": [{}, {}, {}]}
+		return {"has_run": true, "brokenRun": false, "playtest": true,
+			"preview": _run_preview(run, Campaign.TABLES_PATH)}
+
+class Chart extends Node:
+	var campaign := Campaign.new()
+	func _C(): return campaign
+	func _reduce_motion() -> bool: return true
+
+
+func _check_front_screens() -> bool:
+	var saved_scale := UiScale.player
+	var errors := []
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.15, 1.3]:
+			UiScale.set_player(scale)
+			await _title_and_settings(errors)
+			await _loading(errors)
+	UiScale.set_player(saved_scale)
+	for error in errors: printerr("FAIL: ", error)
+	return errors.is_empty()
+
+
+func _check(errors: Array, ok: bool, message: String) -> void:
+	if not ok: errors.append("%s at %s: %s" % [root.size, UiScale.player, message])
+
+
+func _settle() -> void:
+	for i in 5: await process_frame
+
+
+func _title_and_settings(errors: Array) -> void:
+	var shell := Shell.new()
+	root.add_child(shell)
+	var title := PreviewTitle.new()
+	title.main = shell
+	shell.add_child(title)
+	await _settle()
+	var menu := title.menu
+	var first := menu.get_child(0) as Button
+	var preview := menu.get_node("RunPreview") as Label
+	var buttons := menu.find_children("*", "Button", false, false)
+	_check(errors, preview.text == "Meridian Directorate  ·  Sector III  ·  3 ships"
+		and preview.get_line_count() == 1 and preview.position.y >= first.size.y, "saved fleet under Continue")
+	_check(errors, menu.get_global_rect().end.y < title.playtest_lbl.get_global_rect().position.y, "menu clears playtest note")
+	_check(errors, first.get_node("FocusRule").visible, "Continue has the initial focus rule")
+	buttons[1].grab_focus()
+	_check(errors, not first.get_node("FocusRule").visible and buttons[1].get_node("FocusRule").visible,
+		"focus rule follows the keyboard")
+	var divider := menu.get_node("RunDivider")
+	_check(errors, buttons[1].get_index() < divider.get_index() and divider.get_index() < buttons[2].get_index(),
+		"divider between New run and Quick battle")
+	title._settings()
+	await _settle()
+	var controls := {}
+	for c in title.settings_panel.find_children("*", "Control", true, false):
+		if c.has_meta("setting_key"): controls[c.get_meta("setting_key")] = c
+	var toggle: Button = controls.sound
+	var thumb := toggle.get_node("Switch").get_child(0) as ColorRect
+	var start := thumb.position.x
+	toggle.pressed.emit()
+	_check(errors, thumb.position.x < start and toggle.text == "Off", "switch moves with its value")
+	var choice: Button = controls.battle_aa
+	var arrow := choice.get_node("NextChoice") as Label
+	var width := choice.get_theme_font("font").get_string_size(choice.text, HORIZONTAL_ALIGNMENT_LEFT, -1, choice.get_theme_font_size("font_size")).x
+	_check(errors, arrow.position.x >= (choice.size.x + width) / 2 and choice.get_global_rect().encloses(arrow.get_global_rect()),
+		"step marker clears the longest AA choice")
+	for key in ["volume", "music_volume", "effects_volume", "tactical_volume"]:
+		var slider: HSlider = controls[key]
+		var value := slider.get_parent().get_node("VolumeValue") as Label
+		_check(errors, value.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT and value.get_theme_font("font") == Kit.mono_font()
+			and value.text == "%d%%" % roundi(slider.value * 100), "initial mono value for " + key)
+		slider.value = 0.45
+		_check(errors, value.text == "45%" and value.get_global_rect().end.x <= slider.global_position.x, "live value for " + key)
+	shell.free()
+
+
+func _loading(errors: Array) -> void:
+	var plain := Loading.new()
+	root.add_child(plain)
+	await _settle()
+	var activity := plain.find_child("Activity", true, false) as ColorRect
+	var start := activity.anchor_left
+	plain._process(0.2)
+	_check(errors, activity.anchor_left != start and plain.find_child("Destination", true, false).text == "Sector chart",
+		"standalone cover has a default and moving activity rule")
+	plain.free()
+	var chart := Chart.new()
+	root.add_child(chart)
+	chart.campaign.RUN = {"sector": 2, "map": {"region": "nebula"}}
+	chart.campaign.REGIONS = {"nebula": {"n": "Ion nebula"}}
+	var cover := Loading.new()
+	chart.add_child(cover)
+	await _settle()
+	activity = cover.find_child("Activity", true, false)
+	start = activity.anchor_left
+	cover._process(0.3)
+	_check(errors, activity.anchor_left == start and cover.reduce_motion, "Reduce motion keeps the rule still")
+	_check(errors, cover.find_child("Destination", true, false).text == "Sector II   /   Ion nebula", "live map context")
+	for l in cover.find_children("*", "Label", true, false):
+		_check(errors, not l.text.contains("%"), "no simulated progress")
+	chart.free()
 
 
 func _check_recovery() -> bool:
