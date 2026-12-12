@@ -53,7 +53,7 @@ His scope answers:
 2. **Pick.** Ryan picks, with one image and two lines in front of him. The pick is recorded in FINDINGS with his words.
 3. **Build.** Use the dated routing in contrib/opus/LOOP.md "The seats". Build one worked example first.
 4. **Proof.** Follow RULEBOOK 12.5 for the before and after. Run the same pins, rows and fleet twice with distinct
-   unused `LB_HOME` folders, keep both render logs and use the second result. The Board checks camera 170 first
+   unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`), keep both render logs and use the second result. The Board checks camera 170 first
    and applies the area's own check.
 5. **Recipe.** What worked is written into the area's playbook the same day: target, steps, check, traps, job template.
 6. **Roll out.** Write jobs for the remaining items from the playbook template. Select the owner from LOOP.md's

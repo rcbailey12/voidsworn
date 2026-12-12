@@ -956,8 +956,11 @@ Id: R155b.
 
 12.5 **The look bench: bench a commit twice and keep the second run; a change differs where it is meant to and nowhere else;
 a new baseline is committed only when the Board accepts the change.** Why: the first run pays for shader warm-up (R162).
-Set a distinct, unused `LB_HOME` for each of two sequential invocations, for example `look_a` then `look_b` under the
-job folder. Keep pins, rows, settings and fleet identical. Use separate sheet outputs and render each pin both times.
+Run twice in sequence with distinct, unused `LB_HOME` folders inside the enclosing job's attempt directory,
+for example `%OJ_OUT%\look_a` then `%OJ_OUT%\look_b`. The job's `opus_job_head.bat` relays that directory to the
+private relay (3.3a). The bench itself only auto-relays the default `%VT%\look_bench` or a run with `LB_FRESH=1`.
+If you put custom homes elsewhere, explicitly relay both and verify both copies on the private relay.
+Keep pins, rows, settings and fleet identical. Use separate sheet outputs and render each pin both times.
 Do not reuse a prior run or delete its cache. Check each pin's `commit.txt`, `bench_log.txt` and `bench.json` under
 both run directories. Keep both render logs and use the second result. A cache hit or internal warm-up does not
 count as a second render. Set: Board. Ids: R162c, program-07, skill-sv-02, skill-sv-03.

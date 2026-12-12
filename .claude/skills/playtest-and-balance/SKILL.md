@@ -26,7 +26,9 @@ The root browser rules are frozen history.
   `campaignrewards` for reward carry, `fmatrix` for faction matchups or `run` for full campaigns.
   See `godot/rules/sim/README.md` for counts and output. Queue large runs through the Board.
 - Follow `docs/playbooks/balance.md`. Match `PAIRSEED`, mode, difficulty, filters and sample size. Give each arm
-  a distinct `SIM_ARM`. For paired trials save both logs through `TRIALS_COMPLETE` and run
+  a distinct `SIM_ARM`. Save both logs through `TRIALS_COMPLETE` for `campaign` and `campaignrewards`, or
+  `RUNS_COMPLETE` for full campaigns (`run`). For `fmatrix`, keep the `FM` and `FID` records instead.
+  For paired trials and full campaigns run
   `node godot/rules/sim/compare_trials.js <control-log> <treatment-log>` before reporting deltas.
 - Browser-only modes and `contrib/opus/compute/balance_reference.md` are historical. Use a matched Godot control.
 

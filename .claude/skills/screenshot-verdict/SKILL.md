@@ -41,7 +41,7 @@ What it draws, on a fixed seed and a frame-locked clock:
    Never judge on a view closer than 26 (the effects gallery's free camera is a build check only).
 2. If the change needs a new moment, add a row to `godot/bench/look_moments.json` in the same pull request (no new capture script).
 3. Queue staged captures with gpu_go.txt clearance. Follow RULEBOOK 12.5. Run twice in sequence with distinct,
-   unused `LB_HOME` folders, identical pins, rows, settings and fleet, and separate sheet outputs. For each pin
+   unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`), identical pins, rows, settings and fleet, and separate sheet outputs. For each pin
    verify both `commit.txt` files and two fresh `bench_log.txt` render logs. Keep both logs and judge the second
    result. A warm-up or a cache hit does not count. Leave the cache intact.
 4. Read `summary.txt`: every still over the tolerance is listed by moment and camera. A change must differ where it is meant to and

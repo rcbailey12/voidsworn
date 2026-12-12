@@ -551,7 +551,7 @@ retain their smaller recipe. Do not invent a separate metres-per-hex value. The 
 and Carrier death core flash.
 
 For the pass 2 proof use `look_bench.bat` with `LB_ARGS=--part moments --moments res://bench/look_moments_hits2.json`.
-Follow RULEBOOK 12.5. Run twice with distinct unused `LB_HOME` folders and identical pins, rows and fleet. Keep
+Follow RULEBOOK 12.5. Run twice with distinct unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`) and identical pins, rows and fleet. Keep
 both render logs and judge the second result. Single-shot rows include guns, plasma, prism, gauss, rockets, torpedoes, star torpedoes,
 beams, ion, doom arcs and bio, through 8 s at camera 170 and true source pixels. For the 20-ship film use
 `scene_gate.tscn -- --still --film 2 --follow_hits`: the camera follows arriving hits and holds through deaths,

@@ -22,8 +22,9 @@ look_bench.bat origin/main none               one commit, no comparison
 look_bench.bat origin/main <commit> go        the same, but first wait for Downloads\voidsworn_test\look_bench\go.txt
 ```
 
-It uses a leased GPU slot for the game and keeps that slot's Godot import cache. It stages only the files from the pinned
-bench tool, copies in the PC-built hulls from `LB_SHIPS` and imports without a GPU booking. The watchdog books only the
+The leased warm slot keeps its Godot import cache, stages the fleet from `build\godot` and ignores `LB_SHIPS`.
+To use another built Godot folder, set `LB_SHIPS` in a private wrapper with `LB_FRESH=1` and `OJ_SLOTS=0`.
+The bench stages the pinned bench tool files and imports without a GPU booking. The watchdog books only the
 render. Sheets use Python with Pillow. Compatible game pins older than the bench tool can still be benched. Results in
 `runs\<commit>\` are reused. Sheets land in `sheets\<before>_vs_<after>\` and the folder opens.
 

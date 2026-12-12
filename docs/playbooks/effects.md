@@ -105,7 +105,7 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
 3. Author and place each layer for the row. The flash reaches its size inside two frames, the body and aftermath follow
    the table, and the hot core obeys the flame cap. Start the effect at a hard point or surface hit on the ship, never on
    a guessed box point (issue 370).
-4. Follow RULEBOOK 12.5 for the change too. Use two distinct unused `LB_HOME` folders for identical pins, rows
+4. Follow RULEBOOK 12.5 for the change too. Use two distinct unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`) for identical pins, rows
    and fleet. Keep both render logs and use the second result. A cached run does not count.
 5. Measure on the strip at camera 170: the flash's widest lit extent in pixels and how many frames it lasts. Put the
    numbers beside the table's in the report.
