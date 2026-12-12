@@ -23,23 +23,28 @@
 import hashlib, json, math
 import numpy as np
 
-SIZE = 1024
+SIZE = 2048
+# The stack's absolute widths and slopes were authored on a 1024 tile.
+REFERENCE = 1024
 
 
-def _noise(n, sigma, rng):
-    """tileable smooth noise in 0..1 (white noise low-passed in the frequency domain)"""
-    f = np.fft.fft2(rng.standard_normal((n, n)))
-    k = np.fft.fftfreq(n)[:, None] ** 2 + np.fft.fftfreq(n)[None, :] ** 2
-    a = np.real(np.fft.ifft2(f * np.exp(-k * (2 * math.pi * sigma) ** 2 / 2)))
+def _blur(a, sigma, along=None):
+    """Periodic Gaussian. A longer U kernel follows the roll of the plate or rib."""
+    n = a.shape[0]
+    kernel = lambda f, width: np.exp(-0.5 * (2 * math.pi * width * f) ** 2)
+    spectrum = np.fft.rfft2(a)
+    spectrum *= kernel(np.fft.fftfreq(n), sigma)[:, None]
+    spectrum *= kernel(np.fft.rfftfreq(n), along or sigma)
+    return np.fft.irfft2(spectrum, s=a.shape, axes=(0, 1)).astype(np.float32)
+
+
+def _noise(n, sigma, rng, along=None):
+    a = _blur(rng.standard_normal((n, n), dtype=np.float32), sigma, along)
     return (a - a.min()) / (a.max() - a.min() + 1e-9)
 
 
-def _blur(a, sigma):
-    k = np.fft.fftfreq(a.shape[0])[:, None] ** 2 + np.fft.fftfreq(a.shape[1])[None, :] ** 2
-    return np.real(np.fft.ifft2(np.fft.fft2(a) * np.exp(-k * (2 * math.pi * sigma) ** 2 / 2)))
-
-
 def _normal(h, strength):
+    strength *= h.shape[0] / REFERENCE
     dx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 0.5 * strength
     dy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 0.5 * strength
     n = np.stack([-dx, -dy, np.ones_like(h)], -1)
@@ -47,34 +52,40 @@ def _normal(h, strength):
 
 
 def _panels(n, spec, rng):
-    """the metal styles: height, a per-pixel panel value (0..1), a light-strip mask and a rust mask"""
+    """Plate height and value, light strips, oxide, countersink AO and exposed bevels."""
     G = int(spec.get('panel', 8)); cs = n / G
-    Y, X = np.mgrid[0:n, 0:n].astype(float)
-    ci, cj = np.minimum((X // cs).astype(int), G - 1), np.minimum((Y // cs).astype(int), G - 1); fx, fy = X - ci * cs, Y - cj * cs
+    scale = n / REFERENCE
+    axis = np.arange(n, dtype=np.float32) + .5
+    Y, X = axis[:, None], axis[None, :]
+    ci, cj = (X / cs).astype(np.int32), (Y / cs).astype(np.int32)
+    fx, fy = X % cs, Y % cs
     split = rng.integers(0, 3, (G, G)) if spec.get('split', 0.5) > 0 else np.zeros((G, G), int)
     split = np.where(rng.random((G, G)) < spec.get('split', 0.5), split, 0)
     sp = split[cj, ci]
-    w = np.where(sp == 1, cs / 2, cs).astype(float); hgt = np.where(sp == 2, cs / 2, cs).astype(float)
+    w = np.where(sp == 1, cs / 2, cs).astype(np.float32); hgt = np.where(sp == 2, cs / 2, cs).astype(np.float32)
     lx = np.where(sp == 1, fx % (cs / 2), fx); ly = np.where(sp == 2, fy % (cs / 2), fy)
     sub = np.where(sp == 1, fx // (cs / 2), np.where(sp == 2, fy // (cs / 2), 0)).astype(int).clip(0, 1)
     pid = (cj * G + ci) * 2 + sub
-    pr = rng.random(G * G * 2)[pid]                                         # one value per panel
-    edge = np.minimum(np.minimum(lx, w - 1 - lx), np.minimum(ly, hgt - 1 - ly))
-    sw = max(2.0, cs * 0.025)
-    h = np.clip(edge / sw, 0, 1) ** 0.7 * (0.75 + 0.25 * pr)               # seams: grooves at every panel edge
-    # bolts in the panel corners
-    b = cs * 0.07; br = max(1.6, cs * 0.018)
-    for cx in (b, None):
-        for cy in (b, None):
-            px = lx - (b if cx else w - 1 - b); py = ly - (b if cy else hgt - 1 - b)
-            d = np.sqrt(px ** 2 + py ** 2)
-            h = h + np.clip(1 - d / br, 0, 1) ** 0.5 * 0.35 * (edge > sw)
+    pr = rng.random(G * G * 2).astype(np.float32)[pid]                                         # one value per panel
+    ex, ey = np.minimum(lx, w - lx), np.minimum(ly, hgt - ly)
+    edge = np.minimum(ex, ey)
+    sw = max(2.0 * scale, cs * .025)
+    bevel = np.clip((edge / sw - .16) / 1.25, 0, 1)
+    h = bevel * (2 - bevel) * (.75 + .25 * pr)
+    # One distance to the nearest corner gives all four countersinks.
+    br = max(1.6 * scale, cs * .018)
+    d = np.hypot(ex - cs * .07, ey - cs * .07) / br
+    seat = np.clip((1.55 - d) * 2, 0, 1)
+    head = np.clip((.90 - d) * 4, 0, 1)
+    h += .31 * head - .44 * seat
+    halo = np.clip(1 - d / 2.35, 0, 1) * (1 - head)
+    wear = np.maximum(head, 4 * bevel * (1 - bevel))
     # grilles: some panels carry slats
     g = (rng.random(G * G * 2)[pid] < spec.get('grille', 0.2)) & (edge > cs * 0.12)
-    period = max(4.0, cs * 0.06)
+    period = max(4.0 * scale, cs * 0.06)
     h = h - g * 0.35 * (np.sin(2 * math.pi * ly / period) > 0.2)
     # conduits: a few full-width pipes along panel rows
-    strip = np.zeros((n, n))
+    strip = np.zeros((n, n), np.float32)
     rows = spec.get('conduit_rows', 2)
     for k in range(rows):
         yc = (k + 0.5) * n / rows + cs * 0.5; r = cs * 0.09
@@ -83,31 +94,52 @@ def _panels(n, spec, rng):
     # light strips: thin recessed lines along every few panel rows
     st = spec.get('strip')
     if st:
-        every = int(st.get('every', 4)); thick = max(2.0, cs * 0.03)
+        every = int(st.get('every', 4)); thick = max(2.0 * scale, cs * 0.03)
         for k in range(0, G, every):
             yc = k * cs + cs * 0.5
             d = np.abs(((Y - yc + n / 2) % n) - n / 2)
             on = d < thick
             h = np.where(on, 0.55, h); strip = np.maximum(strip, on * np.clip(1 - d / thick, 0, 1) ** 0.5)
-    rust = np.zeros((n, n))
+    rust = np.zeros_like(h)
     if spec.get('rust', 0) > 0:
         rn = _noise(n, n * 0.05, rng) * 0.7 + _noise(n, n * 0.012, rng) * 0.3
         rust = np.clip((rn - (1 - spec['rust'])) / 0.12, 0, 1)
-    return h, pr, strip, rust
+    return h, pr, strip, rust, halo, wear
 
 
 def _cells(n, count, rng, warp=None):
     """tileable Worley distances (F1, F2) and the nearest cell's id; warp: (dx, dy) pixel offsets bending the cells (flesh)"""
-    pts = rng.random((count, 2)) * n
-    Y, X = np.mgrid[0:n, 0:n].astype(np.float32)
+    pts = rng.random((count, 2)).astype(np.float32) * n
+    Y, X = np.indices((n, n), dtype=np.float32)
     if warp is not None:
         X = (X + warp[0]) % n; Y = (Y + warp[1]) % n
-    F1 = np.full((n, n), 1e9, np.float32); F2 = np.full((n, n), 1e9, np.float32); idn = np.zeros((n, n), np.int32)
-    for i, (px, py) in enumerate(pts):
-        dx = np.abs(X - px); dx = np.minimum(dx, n - dx); dy = np.abs(Y - py); dy = np.minimum(dy, n - dy)
-        d = np.sqrt(dx * dx + dy * dy)
-        closer = d < F1
-        F2 = np.where(closer, F1, np.minimum(F2, d)); idn = np.where(closer, i, idn); F1 = np.where(closer, d, F1)
+    # Compare only sites that can reach this block. On the torus the second
+    # distance can grow by at most the block radius, and a rival can shrink
+    # by at most the same amount. Include the warp in the radius.
+    F1 = np.full_like(X, np.inf)
+    F2 = F1.copy()
+    idn = np.zeros(X.shape, np.int32)
+    for y in range(0, n, 128):
+        for x in range(0, n, 128):
+            block = np.s_[y:y+128, x:x+128]
+            centre = (x + 64, y + 64)
+            delta = np.abs(pts - centre)
+            distances = np.linalg.norm(np.minimum(delta, n - delta), axis=1)
+            radius = math.sqrt(2) * 64
+            if warp is not None:
+                radius += np.hypot(warp[0][block], warp[1][block]).max()
+            reach = np.partition(distances, 1)[1] + 2 * radius if count > 1 else np.inf
+            first, second = F1[block], F2[block]
+            for i in np.flatnonzero(distances <= reach):
+                dx = np.abs(X[block] - pts[i, 0])
+                dy = np.abs(Y[block] - pts[i, 1])
+                d = np.minimum(dx, n - dx)**2 + np.minimum(dy, n - dy)**2
+                closer = d < first
+                second[:] = np.where(closer, first, np.minimum(second, d))
+                idn[block][closer] = i
+                np.minimum(first, d, out=first)
+    np.sqrt(F1, out=F1)
+    np.sqrt(F2, out=F2)
     return F1, F2, idn
 
 
@@ -116,27 +148,34 @@ def maps(spec, n=SIZE):
     or None). Row 0 is the bottom of the image (Blender's pixel order)."""
     rng = np.random.default_rng(int(spec.get('seed', 1743)))
     style = spec.get('style', 'panels')
-    tint = np.array(spec.get('tones', ((1.0, 1.0, 1.0),)), float)          # detail tones (relative), averaged to 0.5 below
+    tint = np.array(spec.get('tones', ((1.0, 1.0, 1.0),)), np.float32)          # detail tones (relative), averaged to 0.5 below
     em = None
+    scale = n / REFERENCE
     if style == 'panels':
-        h, pr, strip, rust = _panels(n, spec, rng)
+        h, pr, strip, rust, halo, wear = _panels(n, spec, rng)
         grime = _noise(n, n * 0.02, rng)
+        brush = _noise(n, .48 * scale, rng, 12 * scale) - .5
+        scratches = np.clip((np.abs(brush) - .24) * 8, 0, 1)
+        oil = _noise(n, 6 * scale, rng, 22 * scale) * (.3 + .7 * pr)
+        wear *= (.45 + grime) * (1 - rust)
+        h += .046 * brush - .034 * scratches
         forged = float(spec.get('forged', 0.0))
         seam_soot = float(spec.get('seam_soot', 0.0))
         if forged > 0.0:
-            # Fine hammered iron scale and mill-oxide grain (opt-in per stack so other factions stay byte-identical).
-            hammer = _noise(n, 2.2, rng) * 0.6 + _noise(n, n * 0.006, rng) * 0.4
+            # Fine hammered iron scale and mill-oxide grain (opt-in per stack for forged stock).
+            hammer = _noise(n, 2.2 * scale, rng) * 0.6 + _noise(n, n * 0.006, rng) * 0.4
             h = h + (hammer - 0.5) * 0.24 * forged
         else:
             hammer = None
-        cav = np.clip(_blur(h, 3.0) - h, 0, None) + np.clip(_blur(h, 10.0) - h, 0, None) * 0.5
+        cav = np.clip(_blur(h, 3.0 * scale) - h, 0, None) + np.clip(_blur(h, 10.0 * scale) - h, 0, None) * 0.5
         ao_floor = 0.14 if seam_soot > 0.0 else 0.25
         ao_gain = 3.0 + 2.4 * seam_soot
-        ao = np.clip(1 - ao_gain * cav, ao_floor, 1)
+        ao = np.clip(1 - ao_gain * cav - .88 * halo, ao_floor, 1)
         tone = tint[np.minimum((pr * len(tint)).astype(int), len(tint) - 1)]
         var = spec.get('var', 0.12)
         ao_dark = float(spec.get('ao_dark', 0.25))
         alb = tone * (1 + var * (pr[..., None] - 0.5) * 2) * ((1.0 - ao_dark) + ao_dark * ao[..., None]) * (1 - spec.get('grime', 0.2) * grime[..., None])
+        alb *= (1 + .26 * wear + .15 * brush + .18 * scratches - .15 * oil - .40 * halo)[..., None]
         if hammer is not None:
             alb = alb * (1.0 - forged * 0.28 * (1.0 - hammer[..., None]))
         if seam_soot > 0.0:
@@ -146,6 +185,7 @@ def maps(spec, n=SIZE):
             alb = alb * (1 - rust[..., None]) + np.array(spec.get('rust_tone', (1.6, 0.75, 0.45)))[None, None] * rust[..., None] * 0.6
         rlo, rhi = spec.get('rough', (0.45, 0.8))
         rough = rlo + (rhi - rlo) * (0.6 * pr + 0.4 * grime) + 0.15 * rust
+        rough += .21 * brush - .13 * wear - .14 * oil + .09 * scratches + .12 * halo
         if hammer is not None:
             rough = rough + forged * 0.10 * (0.5 - hammer)
         if seam_soot > 0.0:
@@ -165,24 +205,28 @@ def maps(spec, n=SIZE):
         wa = spec.get('warp', 0.04) * n
         warp = ((_noise(n, n * 0.03, rng) - 0.5) * 2 * wa, (_noise(n, n * 0.03, rng) - 0.5) * 2 * wa)
         F1, F2, idn = _cells(n, int(spec.get('cells', 90)), rng, warp)         # bent cells: tissue, never tiles
-        border = np.clip(1 - (F2 - F1) / spec.get('vein_w', 6.0), 0, 1)            # veins on the cell borders
+        border = np.clip(1 - (F2 - F1) / (scale * spec.get('vein_w', 6.0)), 0, 1)            # veins on the cell borders
         dome = np.clip(1 - F1 / (F1.max() * 0.8), 0, 1) ** 0.6 * 0.6 + 0.4 * _noise(n, n * 0.008, rng)
         pr = rng.random(int(spec.get('cells', 90)))[idn]
-        fine = _noise(n, 3.0, rng)
-        h = 0.55 * dome + 0.5 * border ** 1.5 + 0.08 * fine
+        fine = _noise(n, 3.0 * scale, rng)
+        cells = _noise(n, .92 * scale, rng)
+        furrow = np.clip(1 - (F2 - F1) / (scale * 19), 0, 1)
+        bruise = furrow * (.45 + .55 * pr) + .32 * (1 - dome)
+        h = .55 * dome + .50 * border ** 1.5 - .26 * furrow + .10 * fine + .066 * cells
         pores = (fine > 0.82) & (border < 0.2)
         h = np.where(pores, h - 0.25, h)
-        cav = np.clip(_blur(h, 4.0) - h, 0, None)
+        cav = np.clip(_blur(h, 4.0 * scale) - h, 0, None)
         ao = np.clip(1 - 3.0 * cav, 0.3, 1)
         flesh = np.array(spec.get('flesh_tone', (1.0, 0.95, 0.7)), float); vein = np.array(spec.get('vein_tone', (0.7, 0.18, 0.12)), float)
         alb = flesh[None, None] * (0.8 + 0.4 * pr[..., None]) * (1 - border[..., None] ** 2) + vein[None, None] * border[..., None] ** 2
         alb = alb * (0.7 + 0.3 * ao[..., None]) * np.where(pores, 0.35, 1.0)[..., None]
         rlo, rhi = spec.get('rough', (0.28, 0.5))
-        rough = rlo + (rhi - rlo) * (1 - dome) + 0.1 * pores
+        alb *= (1 - bruise[..., None] * np.array([.32, .57, .48])) * (.72 + .5 * dome + .14 * cells)[..., None]
+        rough = rlo + (rhi - rlo) * np.clip(.89 - dome + .58 * furrow - .33 * border + .2 * cells, 0, 1) + .1 * pores
         metal = np.zeros((n, n))
         if spec.get('glow'):
             g = spec['glow']
-            if g.get('where') == 'pores':      # R420: only a few deep pores glow, never the veins or the wall
+            if g.get('where') == 'pores':
                 deep = (fine > 0.72) & (border < 0.3)      # the deeper pits round the pores, in about half the cells
                 mask = deep & (pr < min(1.0, 6 * g.get('share', 0.08)))
                 em = np.array(g['rgb'], float)[None, None] * mask[..., None] * 1.0
@@ -191,37 +235,70 @@ def maps(spec, n=SIZE):
                 em = np.array(g['rgb'], float)[None, None] * mask[..., None] * border[..., None]
         nrm = _normal(h, spec.get('relief', 5.0))
     elif style == 'bone':                                                     # dry weathered bone: no veins, no glow
-        grain = _noise(n, n * 0.01, rng); fine = _noise(n, 2.0, rng)
-        Y, X = np.mgrid[0:n, 0:n].astype(float)
-        streak = 0.5 + 0.5 * np.sin(2 * math.pi * (Y / n * spec.get('streaks', 9) + 0.35 * _noise(n, n * 0.05, rng)))
-        pits = (fine > spec.get('pits', 0.86))
-        h = 0.6 * grain + 0.25 * streak + 0.1 * fine
-        h = np.where(pits, h - 0.3, h)
-        cav = np.clip(_blur(h, 3.0) - h, 0, None)
-        ao = np.clip(1 - 3.0 * cav, 0.35, 1)
-        tone = np.array(spec.get('bone_tone', (1.0, 0.92, 0.75)), float)
-        alb = tone[None, None] * (0.85 + 0.3 * grain[..., None]) * (0.75 + 0.25 * ao[..., None]) * np.where(pits, 0.55, 1.0)[..., None]
-        rlo, rhi = spec.get('rough', (0.6, 0.72))
-        rough = rlo + (rhi - rlo) * (0.5 * grain + 0.5 * fine)
-        metal = np.zeros((n, n))
+        grain = _noise(n, 8 * scale, rng, 35 * scale)
+        # Broad mineral bands survive the first few mips on thin arches.
+        bands = _noise(n, 5 * scale, rng, 67 * scale)
+        fibres = .58 * _noise(n, 1.3 * scale, rng, 26 * scale) + .42 * bands
+        fine = _noise(n, 1.2 * scale, rng)
+        pits = np.clip((fine + .22 * grain - spec.get('pits', .73)) * 9, 0, 1)
+        # U runs from socket to socket. Break up the boundary with mineral deposits.
+        u = np.arange(n, dtype=np.float32)[None, :] / n
+        joint = np.clip(1.2 - np.minimum(u, 1-u) * 9 - .6 * grain, 0, 1)
+        h = .46 * grain + .34 * fibres + .052 * fine - .28 * pits
+        cav = np.clip(_blur(h, 3 * scale) - h, 0, 1)
+        ao = np.clip(1 - 3.2 * cav - .35 * joint, .24, 1)
+        ochre = np.clip(.65 * grain + .45 * joint + .24 * pits, 0, 1)
+        tone = np.array(spec.get('bone_tone', (1., .92, .75)), np.float32)
+        alb = 1 - (1 - tone) * ochre[..., None]
+        alb *= ((.36 + .75 * fibres + .54 * grain) * (.45 + .55 * ao) * (1 - .48 * joint - .40 * pits))[..., None]
+        rlo, rhi = spec.get('rough', (.6, .72))
+        rough = rlo + (rhi - rlo) * (.54 * ochre + .46 * fibres) + .15 * pits
+        metal = np.zeros_like(ao)
         nrm = _normal(h, spec.get('relief', 4.0))
     elif style == 'glass':
-        F1, F2, idn = _cells(n, int(spec.get('cells', 60)), rng)
-        k = int(spec.get('cells', 60))
-        tilt = rng.normal(0, spec.get('facet', 0.18), (k, 2))[idn]
-        line = np.clip(1 - (F2 - F1) / spec.get('line_w', 2.5), 0, 1)
-        nrm = np.stack([tilt[..., 0], tilt[..., 1], np.ones((n, n))], -1)
-        nrm = nrm / np.linalg.norm(nrm, axis=-1, keepdims=True)
-        pr = rng.random(k)[idn]
-        alb = np.ones((n, n, 3)) * (0.85 + 0.3 * pr[..., None]) * (1 - 0.35 * line[..., None])
-        ao = np.clip(1 - 0.25 * line, 0, 1)
-        rlo, rhi = spec.get('rough', (0.08, 0.3))
-        rough = rlo + (rhi - rlo) * (0.5 * pr + 0.5 * line)
-        metal = np.zeros((n, n))
+        finish = spec.get('finish', 'crystal')
+        rlo, rhi = spec.get('rough', (.08, .3))
+        glaze = _noise(n, .72 * scale, rng, (19 if finish == 'gilt' else 1.4) * scale)
+        if finish in ('porcelain', 'gilt'):
+            # Fine amber cane and fired pearl glaze remain dielectric.
+            flow = _noise(n, 17 * scale, rng, 46 * scale)
+            vein = np.clip(1 - np.abs(flow - .48) * 60, 0, 1)
+            gilt = finish == 'gilt'
+            line = glaze ** 4 if gilt else vein * .32
+            pr = .52 * glaze + .48 * flow
+            if gilt:
+                # Reflected bands run around the collet and along the rails.
+                satin = _noise(n, 8 * scale, rng, 92 * scale)
+                pr = .42 * pr + .58 * satin
+                value = .37 + 1.26 * pr
+            else:
+                value = .74 + .52 * pr - .23 * vein
+            ao = 1 - .12 * line
+            rough = rlo + (rhi - rlo) * pr
+            nrm = _normal(glaze * (.089 if gilt else .027) + .028 * line, 4)
+        else:
+            k = int(spec.get('cells', 60))
+            f1, f2, cell = _cells(n, k, rng)
+            fine, second, sub = _cells(n, 3 * k, rng)
+            width = scale * spec.get('line_w', 2.5)
+            line = np.clip(1 - (f2 - f1) / (2 * width), 0, 1)
+            cut = np.clip(1 - (second - fine) / width, 0, 1)
+            slope = rng.normal(0, spec.get('facet', .12), (k, 2)).astype(np.float32)[cell]
+            slope += rng.normal(0, .044, (k * 3, 2)).astype(np.float32)[sub]
+            nrm = _normal(-.32 * line - .055 * cut + .009 * glaze, 3)
+            nrm[..., :2] += slope
+            nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
+            centre = np.clip(1 - f1 * math.sqrt(k) / n, 0, 1)
+            pr = .44 * rng.random(k).astype(np.float32)[cell] + .38 * centre + .18 * rng.random(3*k).astype(np.float32)[sub]
+            value = .18 + 1.44 * pr + .74 * line + .23 * cut
+            ao = 1 - .09 * line
+            rough = rlo + (rhi - rlo) * (.75 * pr + .25 * glaze) * (1 - .68 * line)
+        alb = np.repeat(value[..., None], 3, axis=2)
+        metal = np.zeros_like(ao)
         if spec.get('glow'):
-            g = spec['glow']; em = np.array(g['rgb'], float)[None, None] * (line[..., None] ** 2) * g.get('share', 0.4)
-            if g.get('fill'):      # lit crystal (Glasswright pearl insides, Ryan Nov 24): the faces glow too, brightest on the lines
-                em = em + np.array(g['rgb'], float)[None, None] * (g['fill'] * (0.4 + 0.6 * pr))[..., None]
+            g = spec['glow']
+            radiance = line**2 * g.get('share', .4) + g.get('fill', 0) * (.04 + 1.37 * pr**1.6)
+            em = np.array(g['rgb'], np.float32) * radiance[..., None]
     elif style == 'fixture':
         # This chart covers one physical diffuser, not the wall around it.
         y, x = np.mgrid[0:n, 0:n] / (n - 1)
@@ -238,19 +315,19 @@ def maps(spec, n=SIZE):
         em = np.array(spec['glow']['rgb'], float)[None, None] * diffuser[..., None]
     else:
         raise ValueError(f'unknown interior trim style {style!r}')
-    alb = np.clip(alb, 0, None); alb = alb / (alb.reshape(-1, 3).mean(0) + 1e-6) * 0.5     # the detail averages 0.5 per channel
+    alb = np.clip(alb, 0, None); alb = alb / (alb.reshape(-1, 3).mean(0, dtype=np.float64) + 1e-6) * 0.5     # the detail averages 0.5 per channel
     alb = np.clip(alb, 0, 1)
     srgb = lambda c: np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.clip(c, 0, None) ** (1 / 2.4) - 0.055)
     out = dict(base=srgb(alb), orm=np.stack([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1)], -1),
                normal=nrm * 0.5 + 0.5, emission=None if em is None else srgb(np.clip(em, 0, 1)))
     # the linear means the budgets read (base about 0.5 per channel by construction; emission: the area its light covers)
-    out['_stats'] = dict(base=[float(v) for v in alb.reshape(-1, 3).mean(0)],
-                         emission=None if em is None else [float(v) for v in np.clip(em, 0, 1).reshape(-1, 3).mean(0)])
+    out['_stats'] = dict(base=[float(v) for v in alb.reshape(-1, 3).mean(0, dtype=np.float64)],
+                         emission=None if em is None else [float(v) for v in np.clip(em, 0, 1).reshape(-1, 3).mean(0, dtype=np.float64)])
     return out
 
 
 def _key(fac, spec, n):
-    key = [fac, spec] if n == SIZE else [fac, spec, n]
+    key = [fac, spec, n]
     return hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:8]
 
 
@@ -283,6 +360,78 @@ def images(fac, spec, n=SIZE):
         out[k] = im
     out.setdefault('emission', None)
     return out
+
+
+def wrap_sweeps(zone, bone=False):
+    """At trim assignment, unwrap the kit's ordered quad rings along arc length.
+    Keep the box charts on end caps, non-swept fittings and older sheets.
+    """
+    import bpy
+    for ob in bpy.context.scene.objects:
+        if ob.get('role') != 'interior' or ob.get('interior_kit') != 3:
+            continue
+        if bone:
+            if not ob.name.startswith('in_thorax_'):
+                continue
+        elif ob.get('bay_member') not in ('frame', 'hardware', 'core_lens', 'socket'):
+            continue
+        me = ob.data
+        if len(me.materials) != 1 or me.materials[0].name != zone or not me.uv_layers.get('UVMap'):
+            continue
+        _wrap_mesh(me, bone)
+
+
+def _wrap_mesh(me, bone):
+    # tube, path_tube, bone_sweep and optical_gallery all advance by one
+    # complete ring per course. Validate each course before changing its UVs.
+    faces = me.polygons
+    uv = me.uv_layers['UVMap'].data
+    pos = np.array([v.co[:] for v in me.vertices])
+    i = 0
+    while i < len(faces):
+        face = faces[i]
+        if face.loop_total != 4:
+            i += 1
+            continue
+        start, _, _, end = face.vertices
+        n = end - start
+        if n < 6 or n > 64:
+            i += 1
+            continue
+        rings = [start]
+        while i + n <= len(faces):
+            a = rings[-1]
+            b = faces[i].vertices[-1]
+            if b not in (a+n, start) or not all(
+                    tuple(faces[i+j].vertices) == (a+j, a+(j+1)%n, b+(j+1)%n, b+j)
+                    for j in range(n)):
+                break
+            rings.append(b)
+            i += n
+            if b == start:
+                break
+        if len(rings) == 1:
+            i += 1
+            continue
+        grid = pos[np.asarray(rings)[:, None] + np.arange(n)]
+        ds = np.linalg.norm(np.diff(grid, axis=0), axis=2).mean(axis=1)
+        dt = np.linalg.norm(np.roll(grid, -1, axis=1) - grid, axis=2).mean(axis=0)
+        # One full repeat across a closed seam. Keep the grain longitudinal
+        # on tubes and around the perimeter of hollow bezels and vaults.
+        u = np.r_[0., ds.cumsum()] / max(ds.sum(), 1e-9)
+        v = np.r_[0., dt.cumsum()] / max(dt.sum(), 1e-9)
+        closed = rings[-1] == start
+        if closed and not bone:
+            v *= min(16, max(1, round(dt.sum() / max(ds.sum(), 1e-9))))
+        elif not bone:
+            u *= min(16, max(1, round(ds.sum() / max(dt.sum(), 1e-9))))
+        first = i - n * len(ds)
+        for k in range(len(ds)):
+            for j in range(n):
+                face = faces[first + k*n + j]
+                corners = ((k, j), (k, j+1), (k+1, j+1), (k+1, j))
+                for loop, (a, b) in zip(face.loop_indices, corners):
+                    uv[loop].uv = (v[b], u[a]) if closed and not bone else (u[a], v[b])
 
 
 def trim_material(name, fac, spec, albedo, emission=None, strip_strength=None, light=True):
@@ -323,7 +472,10 @@ EMISSION_AREA_MAX = 0.25   # guide (R555: warns, never fails): a non-core surfac
 TINT_MAX = 0.15            # a zone's own shift off its role colour, so rooms are not all one but never colour-coded (3.1)
 EXEMPT = ('bone', 'glass', 'glass_strut')      # roles the wall ceiling does not bind (dry bone and crystal read lighter)
 # Every kit zone names a role; the zone's kit.py colour and light are never read (3.1). A zone missing here stops the paint.
+SERVICE_STRENGTH = 0.82
+SERVICE_LENSES = ('work_lamp', 'violet_bus', 'directorate_lens', 'gw_in_light')
 ZONE_ROLE = {
+    **dict.fromkeys(SERVICE_LENSES, 'wall'),
     'deck': 'deck', 'darkdeck': 'deck',
     'frame': 'frame', 'armour': 'frame', 'truss': 'frame',
     'core': 'core', 'ecore': 'core',
@@ -334,6 +486,7 @@ ZONE_ROLE = {
     'organ': 'organ', 'gut': 'organ', 'brood': 'organ', 'ganglion': 'organ', 'septum': 'organ', 'tissue': 'organ', 'vein': 'organ',
     'gland': 'gland', 'vat': 'gland',
     'bonefr': 'bone',
+    'gw_in_socket': 'frame', 'gw_in_light': 'wall',
     'gw_in_frame': 'glass_strut', 'gw_in_amber': 'glass', 'gw_in_green': 'glass', 'gw_in_violet': 'glass',
     # CD5 (I8_37) builds its insides in its own zones; same roles as the shared Glasswright ones
     'cd5_frame': 'glass_strut', 'cd5_silver': 'glass_strut', 'cd5_amber': 'glass', 'cd5_violet': 'glass', 'cd5_green': 'glass',
@@ -443,6 +596,10 @@ def role_material(name, fac, zone, roles, trims, core=None, zones=None):
     w = wall_warning(fac, role, zone, sum(rgb) / 3, wall_max)      # R555: a look number warns, never stops the bake
     if w: print('[interior_trim]', w, flush=True)
     spec = trims.get(zone) or trims[r.get('trim', 'main')]      # a zone may carry its own trim (the Glasswrights' lit crystals)
+    if zone in SERVICE_LENSES:
+        # A whole diffuser on each lens, independent of the wall strip atlas.
+        spec = dict(style='fixture', size=256, seed=3156,
+                    glow=dict(rgb=faction_interior(fac)['cut']['light'], strength=SERVICE_STRENGTH))
     emission = strength = None; light = bool(r.get('light', True))
     if role == 'core':
         if spec.get('style') == 'fixture':

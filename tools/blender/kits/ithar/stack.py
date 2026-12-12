@@ -927,6 +927,8 @@ def inside_material(zone, trim=False):
         sh_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'shared')
         if sh_ not in sys.path: sys.path.insert(0, sh_)
         import interior_trim
+        if zone in ('gw_in_frame', 'gw_in_amber', 'gw_in_socket', 'gw_in_violet'):
+            interior_trim.wrap_sweeps(zone)
         if INSIDE_TRIMS['main']['glow'] is None:
             g = interior_trim.faction_interior('ithar')['glow']
             INSIDE_TRIMS['main']['glow'] = dict(rgb=tuple(g['rgb']), share=g['share'], strength=g['strength'])
@@ -934,6 +936,11 @@ def inside_material(zone, trim=False):
             # inside the faction's area light budget (role_material caps the strength)
             for z, c in interior_trim.faction_interior('ithar').get('crystal_glow', {}).items():
                 INSIDE_TRIMS[z] = dict(INSIDE_TRIMS['main'], glow=dict(rgb=tuple(c), share=g['share'], fill=0.8, strength=1.0))
+            pearl = dict(INSIDE_TRIMS['main'], finish='porcelain', rough=(.16, .38))
+            for z in ('deck', 'darkdeck', 'frame', 'gw_in_frame', 'cd5_frame', 'cd5_silver'):
+                INSIDE_TRIMS[z] = pearl
+            INSIDE_TRIMS['gw_in_socket'] = dict(pearl, finish='gilt', rough=(.23, .48), glow=None)
+            INSIDE_TRIMS['gw_in_amber'].update(finish='gilt', rough=(.09, .34))
         t = interior_trim.faction_interior('ithar')
         core = (tuple(t['core_rgb']), t['core_strength']) if 'core_rgb' in t else None   # the rooms' crystal heart (Ryan, Nov 23)
         m = interior_trim.role_material(f'ithar_inside_{zone}', 'ithar', zone, interior_trim.roles_for('ithar', {}), INSIDE_TRIMS,

@@ -95,6 +95,11 @@ TORP_X0, TORP_X1 = -0.12, 0.33         # the torpedoes' tail and star-head stati
 def build(K):
     from mathutils import Vector
     F.body(K)
+    # Line each lobe separately behind the stern optic. The groove stays open.
+    for side in (-1, 1):
+        centre = (F.X0 + U(0.06), side * U(0.105), 0)
+        K._obj('inner_pearl_%d' % side, *F.ellipsoid(centre, (U(0.02), U(0.055), U(0.055))),
+               'gw_pearl', smooth=True, grp='hull')
     P = F.gw_kit('parts')
     # ---------------- the drive: the big ships' grown stern optic (kit hull.stern_drive), where the lobes taper together ----------------
     R_DRIVE = U(0.075)

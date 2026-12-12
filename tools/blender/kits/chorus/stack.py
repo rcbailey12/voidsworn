@@ -890,11 +890,11 @@ def for_ship(code):
 # the hull keeps its olive-brown hide. The values match the 1741 breach interior (faction_looks.json wound).
 INSIDE_TRIM_OF = dict(organ='flesh', gland='gland', bone='bone')     # the trim set per role; colours, lights in faction_looks.json
 # the Chorus zone roles (no metal rooms) live in interior_trim.FACTION_ZONES['chorus']
-_FLESH = dict(style='flesh', seed=1747, cells=170, vein_w=7.0, warp=0.05, relief=5.0, rough=(0.24, 0.46), flesh_tone=(1.0, 0.92, 0.88),
+_FLESH = dict(style='flesh', seed=1747, cells=170, vein_w=7.0, warp=0.05, relief=5.0, rough=(0.19, 0.54), flesh_tone=(1.0, 0.92, 0.88),
               vein_tone=(0.55, 0.3, 0.26))
 INSIDE_TRIMS = dict(flesh=_FLESH,
                     gland=dict(_FLESH, seed=1749, glow=None),      # glow from faction_looks.json on first use
-                    bone=dict(style='bone', seed=1750, rough=(0.6, 0.72), relief=4.0, bone_tone=(1.0, 0.94, 0.8)))
+                    bone=dict(style='bone', seed=1750, rough=(0.46, 0.8), relief=4.0, bone_tone=(1.0, 0.73, 0.39)))
 
 
 def inside_material(zone, trim=False):
@@ -905,15 +905,21 @@ def inside_material(zone, trim=False):
         sh_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'shared')
         if sh_ not in sys.path: sys.path.insert(0, sh_)
         import interior_trim
+        if zone == 'bonefr':
+            interior_trim.wrap_sweeps(zone, bone=True)
         if INSIDE_TRIMS['gland']['glow'] is None:
             g = interior_trim.faction_interior('chorus')['glow']
             INSIDE_TRIMS['gland']['glow'] = dict(rgb=tuple(g['rgb']), share=g['share'], strength=g['strength'], where='pores')
-        m = interior_trim.role_material(f'chorus_inside_{zone}', 'chorus', zone, interior_trim.roles_for('chorus', INSIDE_TRIM_OF), INSIDE_TRIMS)
+            # Veins retain the organ role and its unlit contract. Moisture catches the key.
+            INSIDE_TRIMS['vein'] = dict(_FLESH, seed=3156, rough=(.14, .36), vein_tone=(.68, .49, .19))
+        roles = interior_trim.roles_for('chorus', INSIDE_TRIM_OF)
+        m = interior_trim.role_material(f'chorus_inside_{zone}', 'chorus', zone, roles, INSIDE_TRIMS)
         m['authored_look'] = 1
         return m
     material = bpy.data.materials[zone].copy()
     material.name = f'chorus_inside_{zone}'
     bsdf = material.node_tree.nodes.get('Principled BSDF')
+    bsdf.inputs['Metallic'].default_value = 0.0
     colour = bsdf.inputs['Base Color'].default_value
     bsdf.inputs['Base Color'].default_value = tuple(v * .54 for v in colour[:3]) + (1,)
     bsdf.inputs['Roughness'].default_value = .34

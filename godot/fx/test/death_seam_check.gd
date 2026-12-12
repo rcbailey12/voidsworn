@@ -332,6 +332,7 @@ func _run() -> void:
 	var fit_outside := 0
 	var fitted := 0
 	var kit_pieces := 0
+	var open_pieces := 0
 	var flesh_faces := 0
 	var flesh_outside := 0
 	var flesh_fit := DEATH.FleshCapFit.new(whole, L)
@@ -362,6 +363,7 @@ func _run() -> void:
 				if not _enclosed(whole, verts[i], tol): fit_outside += 1
 			if roles.has(DEATH.CAP_WALL.r) and roles.has(DEATH.CAP_DECK.r) and roles.has(DEATH.CAP_RIB.r):
 				kit_pieces += 1
+		var open_roles := {}
 		for sd in pc["surfs"]:
 			if not bool(sd.get("interior", false)): continue
 			# Authored joint faces bound the opened piece, like a legacy cap.
@@ -369,6 +371,12 @@ func _run() -> void:
 			if sd.has("joint_face"): continue
 			var v: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
 			var idx: PackedInt32Array = sd["arrays"][Mesh.ARRAY_INDEX]
+			# Kit 3 leaves the bay open. Count surviving authored faces, since
+			# there is deliberately no fitted wall across this cut.
+			if idx.size() >= 3 and bool(sd.get("kit_detail", false)):
+				var mat: Material = sd["mat"]
+				var source: Material = mat.get_meta("fx_hull_source", mat)
+				open_roles[str(source.get_meta("interior_role", ""))] = true
 			for t in range(0, idx.size() - 2, 3):
 				inside_total += 1
 				# every corner: a slab that goes whole to the piece its middle lies in sticks out by its far corners
@@ -381,6 +389,8 @@ func _run() -> void:
 						bad = true
 				if bad: outside += 1
 				if sheet: outside_whole += 1
+		if open_roles.has("deck") and open_roles.has("frame") and open_roles.has("machinery"):
+			open_pieces += 1
 	var cut_ms := float(job.get("cut_usec", -1)) / 1000.0
 	print("DEATH_SEAM machines=%d machines_split=%d %s" % [sets.size(), split, str(names)])
 	print("DEATH_SEAM inside_triangles=%d inside_outside_hull=%d fragment_inside_triangles=%d pieces=%d main=%d (outside the whole ship before the break, a sheet matter: %d)" % [inside_total, outside, frag_inside, pieces.size(), n_main, outside_whole])
@@ -400,7 +410,14 @@ func _run() -> void:
 	if gs in ["b_razor", "b_brood"] and not labelled:
 		check(flesh_faces > 0, "the Chorus breakup has cap triangles to check")
 	if args.is_empty() or args[0].get_file().begins_with("C19_51"):
-		check(n_main > 0 and kit_pieces == n_main, "every A16 main piece carries a bulkhead, deck and rib (%d of %d)" % [kit_pieces, n_main])
+		if is_fixture:
+			check(s.hull.wreck_skin_ratio > 0.0, "the A16 fixture exports its open bay skin thickness")
+			check(outside_whole == 0, "A16 room triangles outside the intact hull: %d" % outside_whole)
+		if s.hull.wreck_skin_ratio > 0.0:
+			print("DEATH_SEAM authored_bays=%d main=%d" % [open_pieces, n_main])
+			check(n_main > 0 and open_pieces == n_main, "every open A16 piece carries a deck, frame and machinery (%d of %d)" % [open_pieces, n_main])
+		else:
+			check(n_main > 0 and kit_pieces == n_main, "every A16 main piece carries a bulkhead, deck and rib (%d of %d)" % [kit_pieces, n_main])
 	fx.remove_ship("a16")
 	world.queue_free()
 	print("DEATH_SEAM failures=%d" % failures)
