@@ -176,6 +176,11 @@ function Parse-DoubleInvariant([string]$Raw) {
 
 function Get-FreeRamGb {
   if ($isTest -and $null -ne $script:ramSeq) {
+    # In watchdog fixtures switch samples only once fake Git has finished writing its packs.
+    if ($env:PC_TEST_REPACK_RAM_DROP_MARKER) {
+      if ([IO.File]::Exists($env:PC_TEST_REPACK_RAM_DROP_MARKER)) { return Parse-DoubleInvariant $script:ramSeq[-1] }
+      return Parse-DoubleInvariant $script:ramSeq[0]
+    }
     $idx = [Math]::Min($script:ramSeqIndex, $script:ramSeq.Count - 1)
     $script:ramSeqIndex++
     return Parse-DoubleInvariant $script:ramSeq[$idx]

@@ -19,9 +19,23 @@ function trackedScripts() {
   return r.stdout.split('\0').filter(f => f && !f.startsWith('docs/archive/')).sort();
 }
 
+// Keep both streams intact. A PARSE line before an abort must prevent a retry.
+class PwshAbort extends Error {}
+function checkPwsh(r, stage) {
+  if (r.error) throw r.error;
+  if (r.status === 0) return;
+  const diagnostic = [r.stderr, r.stdout].filter(Boolean).join('\n').trim();
+  const message = stage + ' (' + (r.signal || r.status) + '):\n' + diagnostic;
+  if (r.signal === 'SIGABRT') throw new PwshAbort(message);
+  throw new Error(message);
+}
+
 function havePwsh() {
-  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.trim() : '';
+  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], { encoding: 'utf8', windowsHide: true });
+  if (r.error?.code === 'ENOENT') return '';
+  checkPwsh(r, 'pwsh version probe failed');
+  if (!r.stdout.trim()) throw new Error('pwsh version probe returned no version: ' + r.stderr);
+  return r.stdout.trim();
 }
 
 const PARSER = `param([string]$List)
@@ -44,7 +58,7 @@ function parse(files) {
     fs.writeFileSync(script, PARSER);
     fs.writeFileSync(list, files.join('\n') + '\n');
     const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', script, '-List', list], { encoding: 'utf8', maxBuffer: 64 << 20 });
-    if (r.status !== 0) throw new Error('pwsh exited ' + r.status + ': ' + (r.stderr || '').trim().slice(0, 400));
+    checkPwsh(r, 'pwsh exited');
     const out = r.stdout.split(/\r?\n/);
     const counted = out.find(l => l.startsWith('FILES|'));
     const errors = out.filter(l => l.startsWith('PARSE|')).map(l => {
@@ -122,4 +136,9 @@ function main() {
   console.log('PASS: all ' + files.length + ' tracked PowerShell scripts parse (pwsh ' + version + ', broken fixture caught' + (back.size ? ', ' + back.size + ' read from the index in this lean checkout' : '') + ')');
 }
 
-main();
+try { main(); } catch (e) {
+  // Emit a stable abort diagnostic without Node's source excerpt and uncaught stack.
+  if (!(e instanceof PwshAbort)) throw e;
+  console.error(e.message);
+  process.exitCode = 1;
+}
