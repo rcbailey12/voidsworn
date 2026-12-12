@@ -130,6 +130,7 @@ func _run() -> void:
 		fx.volley(a.id, kind, b.id, {"shots": [true], "hits": [hit]})
 		_check(b.hull.calls > 0, "%s keeps first-surface rays" % kind)
 	_guided(a, b)
+	_bow_launch(a)
 	for weapon in ["torp", "htorp", "startorp"]:
 		_hero_flash(weapon)
 	_projectiles()
@@ -214,6 +215,32 @@ func _guided(a, b) -> void:
 		and float(projectiles[4]["t1"]) >= float(projectiles[0]["t1"]) + 0.0199,
 		"guided salvo keeps the shield-break lead and orders the bodies by actual arrival")
 	a.hull.test_muzzles = []
+
+
+func _bow_launch(a) -> void:
+	# C13 exports an orthogonal frame: up is still up, the barrel points forward.
+	var seat := Vector3(7, -1, 0)
+	var origin: Vector3 = a.to_world(seat)
+	var guns: Array = a.hull.points["gun"]
+	var extra := {}
+	guns.append({"p": seat, "n": Vector3.UP, "f": Vector3.RIGHT, "weapon": "torp", "ex": extra})
+	for bore in [false, true]:
+		if bore:
+			extra["launch_along_bore"] = true
+		for side in [-1, 0, 1]:
+			var to: Vector3 = origin + a.dir_world(Vector3(1, 0, side)) * 40.0
+			WEAP._launch(fx, "torp", origin, a.dir_world(Vector3.UP), to, 1.0, 3.0, Color.WHITE,
+				{"engine": Color.WHITE}, 0.75, 0, false, a, null, 1.0, "chorus")
+			var p: Dictionary = fx.dstate["proj"].pop_back()
+			var expected: Vector3 = a.dir_world(Vector3.RIGHT if bore else Vector3.UP)
+			_check(p["mouth"]["n"].is_equal_approx(expected) and p["ed"].is_equal_approx(
+				WEAP._launch_dir(expected, origin, to)), "booked slide and live hatch use the same tube axis")
+			if bore:
+				_check(p["ed"].is_equal_approx(expected), "C13 clears the bore before steering")
+			else:
+				_check(is_equal_approx(p["ed"].y, WEAP.LAUNCH_MAX_RISE), "deck launch keeps its rise")
+			p["mesh"].queue_free()
+	guns.pop_back()
 
 
 func _hero_flash(weapon: String) -> void:

@@ -619,6 +619,10 @@ for m in HP['muzzles']:
               radius=float(m.get('radius') or 0), socket=m['socket'])
     tk = turret_of(m)
     if tk is not None: ex['turret'] = tk
+    if m.get('launch_along_bore'):
+        if tk is not None or (wk, arc) != ('torp', 'F'):
+            die(f'{m["socket"]}: bore launch needs a fixed forward torpedo tube')
+        ex['launch_along_bore'] = True
     if m['socket'] in IRIS_SRC:
         if tk is not None or (wk, arc) != ('pulsar', 'F'):
             die(f'{m["socket"]}: an Iris needs a fixed forward pulsar socket')

@@ -230,10 +230,10 @@ static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Col
 		COMBAT_VFX.shield_break(fx, p, n, T, k, col, size, maxf(life, 0.52), target)
 
 
-# Stage 2 (Issue 3563): break_shock owns the single canonical shield_break_shatter burst on collapse.
-# Skip duplicate lw_shield_break_hex alias draws that reuse the identical R4 shatter PNGs.
-static func hex_shards(_fx, _p: Vector3, _n: Vector3, _T: float, _k: float, _col: Color, _size := 2.4, _life := 0.50) -> void:
-	return
+# Meridian's alternate breaks release one lattice burst at contact. Collapse
+# already releases it at the closing knot through break_shock.
+static func lattice_break(fx, p: Vector3, n: Vector3, at: float, k: float, col: Color) -> void:
+	COMBAT_VFX.shield_break(fx, p, n, at, k, col.lerp(Color.WHITE, 0.35), 2.8 * k, 0.65)
 
 
 # Today's contact booking (the same centre, size, pixel floor and refusals as fx_weapons._shield_crackle), drawn as the

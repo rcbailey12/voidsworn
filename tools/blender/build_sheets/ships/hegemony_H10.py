@@ -661,6 +661,22 @@ def build(K):
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.35
 
     # ---------- the flush panel grid, laid last so every mount has claimed its ground (keep-outs) ----------
+    # Reserve keep-outs for the FS rail window pockets (FRp/FRs) before plating so no rail panel bridges a cut pocket.
+    FS = HP.load_identity()
+    rail_stops = [(-1.6, 0.25), (-4.3, 0.25), (-0.55, 0.3)]               # W4, W5, seam B-2
+    rail_stops += [(x, 0.33) for x in (-2.5, -5.1, -7.7)]                 # the rail flank hatches H60 to H62 under the row
+    fr_groups = {}
+    fr_reports = {}
+    for side in (1, -1):
+        anchors = [(x, 1.2) for x, s_ in ((-3.0, -1), (-5.6, 1), (-8.2, -1)) if s_ == side]
+        rep = []
+        gs = FS.group_stations(RX1 + 0.2, RX0, BANDS_R, rail_stops + anchors, per_group=1, per_band=True, report=rep)
+        fr_groups[side] = gs
+        fr_reports[side] = rep
+        for xs_g in gs:
+            for x_w in xs_g:
+                K.keepouts.append((Vector((x_w, side * (RY + RHW), -0.55)), 0.24))
+
     def keep(pc, hd):
         if abs(pc.y) < BAY['hw'] + 0.02 and BAY['x1'] - 0.05 < pc.x < BAY['x0'] + 0.05 and pc.z < BAY['z1'] + 0.05:
             return True   # the rails' inner faces inside the bay block
@@ -680,15 +696,18 @@ def build(K):
     K.finish()
     K.interior_kit_off = True
 
-    # ---------------- FS-hegemony (issue 2916 run 3): window groups and blue-steel seam inlay ----------------
-    # Ryan, Dec 5 2026 01:52 UTC: build "blue-white window rows, thin blue-steel seam inlay, no badge" as real hull detail. The
-    # kit (tools/blender/kits/hegemony/identity.py) draws them; this sheet says where: one window cluster centred in each module
-    # of the flank band's upper tier (at most one a 0.6 panel module) and of the rails' lower tier (at most one a band-delimited rail
-    # module, nearest its centre), on the lines the crew windows W1 to W6 already set, and the inlay
-    # in the seams the hull already has (the flank band's two edges, the deck-edge chamfer, the rails' top chamfer).
-    import importlib.util as _ilu, os as _os
-    _sp = _ilu.spec_from_file_location('hegemony_identity', _os.path.join(_os.path.dirname(_os.path.abspath(HP.__file__)), 'identity.py'))
-    FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
+    # ---------------- FS-hegemony R2 (issue 2916): Sunward-bar Meridian 3D sculptural trim ----------------
+    # Raises Meridian H10_23 to full sculptural 3D naval craftsmanship (100% Meridian-authentic, zero Sunward gold/sun):
+    #   1. Machined brushed-titanium + gunmetal chamfer bevel rails along dorsal deck chines, prow coamings, flank
+    #      knuckles, and twin rail shoulders, cleanly broken at module bands with machined end-caps and bolted saddles.
+    #   2. Sculpted recessed 3D louver banks with angled beveled slats inside dark recessed wells on the prow deck,
+    #      mid-foredeck, command deck, upper flank facets, and twin rail decks.
+    #   3. Twin stepped titanium collar straps + anodized seam lips + bolted bridge clamps wrapping every module band
+    #      and prow/stern shoulders, raised beveled command/registry armor-plate frames, and a rectilinear Meridian
+    #      naval insignia tri-bar crest mounted cleanly on the dorsal foredeck.
+    #   4. Deeper framed recessed blue-white viewport clusters (FW*, FR*, W1..W5) with cantilevered titanium brows,
+    #      anodized sill bolsters, structural corbels, and architectural bay-lintel framing.
+    #   5. Restrained cool blue-white hooded hairline naval approach markers along the drone trough and hull corners.
 
     def hw_slope(x):
         return (half_ring(x + 0.05)[5][0] - half_ring(x - 0.05)[5][0]) / 0.1
@@ -701,38 +720,172 @@ def build(K):
             h = half_ring(x); nrm = Vector((-k, side, 0)).normalized()
             return Vector((x, side * h[5][0], zfn(h))) + nrm * out, nrm
         return at
+
+    def upper_facet_at(side, x, frac=0.5):
+        h = half_ring(x)
+        a = Vector((x, side * h[4][0], h[4][1]))
+        b = Vector((x, side * h[5][0], h[5][1]))
+        p = a.lerp(b, frac)
+        dy = side * (h[5][0] - h[4][0])
+        dz = h[5][1] - h[4][1]
+        nrm = Vector((0.0, side * abs(dz), abs(dy))).normalized()
+        # Include slight longitudinal taper of the wedge facets.
+        h_f = half_ring(x + 0.05)
+        h_a = half_ring(x - 0.05)
+        pf = Vector((x + 0.05, side * (h_f[4][0] * (1 - frac) + h_f[5][0] * frac),
+                     h_f[4][1] * (1 - frac) + h_f[5][1] * frac))
+        pa = Vector((x - 0.05, side * (h_a[4][0] * (1 - frac) + h_a[5][0] * frac),
+                     h_a[4][1] * (1 - frac) + h_a[5][1] * frac))
+        fwd = (pf - pa).normalized()
+        nrm = (nrm - fwd * nrm.dot(fwd)).normalized()
+        return p, fwd, nrm
+
     wedge_stops = [(8.9, 0.2), (8.2, 0.2), (7.5, 0.2), (-0.55, 0.3)]        # the W1 to W3 crew windows, seam B-2
-    rail_stops = [(-1.6, 0.25), (-4.3, 0.25), (-0.55, 0.3)]               # W4, W5, seam B-2
-    rail_stops += [(x, 0.33) for x in (-2.5, -5.1, -7.7)]                 # the rail flank hatches H60 to H62 under the row
     wedge_pockets = []
     rail_pockets = {1: [], -1: []}
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
-        # the breach anchors on this side's rail (hp_breach_3 to 5 below) keep open hull round them: export7 looks for a spot
-        # 0.03 of the length clear of every part within 0.04 of the authored point
-        anchors = [(x, 1.2) for x, s_ in ((-3.0, -1), (-5.6, 1), (-8.2, -1)) if s_ == side]
         FS.window_groups(K, HP, 'FW%s' % sn, FS.group_stations(0.2, XB - 0.1, BANDS_W, wedge_stops, per_group=1),
                          flank_at(side, lambda h: h[5][1] - 0.13, out=0.0, steep=0.04), wedge_pockets,
-                         note='FS-hegemony: crew windows along the flank band\'s upper tier, at most one cluster a 0.6 panel module (issue 2916 run 3)')
-        rail_modules = []
-        FS.window_groups(K, HP, 'FR%s' % sn, FS.group_stations(RX1 + 0.2, RX0, BANDS_R, rail_stops + anchors, per_group=1, per_band=True,
-                                                           report=rail_modules),
+                         dress=True, dress_kw=dict(lintel_ext=0.090),
+                         note='FS-hegemony: crew windows along the flank band\'s upper tier, at most one cluster a 0.6 panel module (issue 2916 R2)')
+        FS.window_groups(K, HP, 'FR%s' % sn, fr_groups[side],
                          lambda x, side=side: (Vector((x, side * (RY + RHW), -0.55)), Vector((0, side, 0))), rail_pockets[side],
-                         note='FS-hegemony: crew windows along the rail\'s lower tier, at most one cluster a rail module (issue 2916 run 3)')
-        print('[2916] FS-hegemony rail %s modules (lo, hi, window x or None when blocked):' % sn, rail_modules, flush=True)
-        # the inlay: the flank band's top and bottom edges on the wedge
-        FS.seam_inlay(K, 'H10_fs_inlay_kt%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[5][1] - 0.03, out=0.001, steep=None))
-        FS.seam_inlay(K, 'H10_fs_inlay_kb%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[6][1] + 0.03, out=0.001, steep=None))
+                         dress=True, dress_kw=dict(lintel_ext=0.110),
+                         note='FS-hegemony: crew windows along the rail\'s lower tier, at most one cluster a rail module (issue 2916 R2)')
+        print('[2916] FS-hegemony rail %s modules (lo, hi, window x or None when blocked):' % sn, fr_reports[side], flush=True)
 
-        def chamfer(x, side=side):
-            h = half_ring(x); a, b = Vector((side * h[3][0], h[3][1])), Vector((side * h[4][0], h[4][1]))
-            m = (a + b) / 2; d = (b - a).normalized()
-            nrm = Vector((0, side * abs(d.y), abs(d.x))).normalized()
-            return Vector((x, m.x, m.y)) + nrm * 0.001, nrm
-        FS.seam_inlay(K, 'H10_fs_inlay_ch%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(TURRET[0], 1.55), (8.0, 0.35), (-0.55, 0.3)], chamfer)
-        a_ = RHW
-        FS.seam_inlay(K, 'H10_fs_inlay_rc%s' % sn, RX1 + 0.15, RX0 - 0.15, BANDS_R, [(-0.55, 0.3)],
-                      lambda x, side=side: (Vector((x, side * (RY + a_ - 0.15 + 0.0007), RZT - 0.15 + 0.0007)), Vector((0, side * 0.7071, 0.7071))))
+        # Dress existing crew windows W1..W5 with matching architectural brows, sills, and compact bay-lintel framing.
+        for i, wx in enumerate((8.9, 8.2, 7.5)):
+            hw_ = half_ring(wx)
+            FS.dress_window_cluster(K, 'H10_fs_trim_win_W%d%s' % (i + 1, sn),
+                                    (wx, side * (hw_[5][0] + 0.035), hw_[5][1] - 0.13), (0, side, 0), (0, 0, 1),
+                                    0.40, 0.09, frame_proud=0.060, sink=0.055, lintel_ext=0.032, mullions=False,
+                                    frame_u=0.036, frame_v=0.036, ru=0.038, rv=0.036)
+        for i, wx in enumerate((-1.6, -4.3)):
+            FS.dress_window_cluster(K, 'H10_fs_trim_win_W%d%s' % (i + 4, sn),
+                                    (wx, side * (RY + RHW + 0.004), -0.55), (0, side, 0), (0, 0, 1),
+                                    0.50, 0.09, frame_proud=0.060, sink=0.032, lintel_ext=0.085, mullions=False,
+                                    frame_u=0.036, frame_v=0.036)
+
+        # --- Pillar 1: Machined titanium-alloy chamfer bevel rails + bolted transverse collar saddles ---
+        # 1a. Wedge dorsal deck-edge chine bevel rails (bow aft to shoulder terrace, broken at BANDS_W).
+        def wedge_chine(x, side=side):
+            h = half_ring(x)
+            a, b = Vector((side * h[3][0], h[3][1])), Vector((side * h[4][0], h[4][1]))
+            m = (a + b) * 0.5
+            d = (b - a).normalized()
+            nrm = Vector((0.0, side * abs(d.y), abs(d.x))).normalized()
+            return Vector((x, m.x, m.y)), nrm
+
+        FS.chamfer_rail(K, 'H10_fs_rail_dch_%s' % sn, 4.52, 10.18, BANDS_W, (), wedge_chine,
+                        w=0.165, h=0.058, saddle_pitch=1.15)
+        # 1b. Prow dorsal ion-trench shoulder coaming rails flanking the open bow accelerator window.
+        FS.chamfer_rail(K, 'H10_fs_rail_prow_%s' % sn, 9.46, 10.38, (), (),
+                        lambda x, side=side: (Vector((x, side * 0.98, deck_z(x, side * 0.98))), Vector((0.077, 0.0, 1.0)).normalized()),
+                        step=0.18, w=0.175, h=0.064, inlay=True, saddles=True, saddle_pitch=0.55, min_run=0.35)
+        # 1c. Wedge flank armor step rails (upper & lower knuckle steps framing the flank band and blue line).
+        FS.chamfer_rail(K, 'H10_fs_rail_fkt_%s' % sn, XA + 0.25, 10.18, BANDS_W, [(-0.55, 0.30), (8.0, 0.36)],
+                        flank_at(side, lambda h: h[5][1] + 0.026, out=0.0, steep=None),
+                        w=0.095, h=0.044, inlay=True, saddles=True, saddle_pitch=1.30)
+        FS.chamfer_rail(K, 'H10_fs_rail_fkb_%s' % sn, XA + 0.25, 10.18, BANDS_W, [(-0.55, 0.30)],
+                        flank_at(side, lambda h: h[6][1] - 0.012, out=0.0, steep=None),
+                        w=0.095, h=0.044, inlay=True, saddles=True, saddle_pitch=1.30)
+        # 1d. Twin rail outer upper 45-deg chine bevel rails (primary silhouette-defining titanium chine rails).
+        FS.chamfer_rail(K, 'H10_fs_rail_roch_%s' % sn, RX1 + 0.32, RX0 - 0.40, BANDS_R, [(-0.55, 0.32)],
+                        lambda x, side=side: (Vector((x, side * (RY + RHW - 0.15), RZT - 0.15)),
+                                              Vector((0.0, side * 0.7071, 0.7071))),
+                        w=0.195, h=0.068, inlay=True, saddles=True, saddle_pitch=1.18)
+        # 1e. Twin rail inner trough upper shoulder bevel rails framing the drone bay canyon.
+        FS.chamfer_rail(K, 'H10_fs_rail_rich_%s' % sn, RX1 + 0.32, RX0 - 0.40, BANDS_R, [(-0.55, 0.32)],
+                        lambda x, side=side: (Vector((x, side * (RY - RHW + 0.05), RZT - 0.05)),
+                                              Vector((0.0, -side * 0.7071, 0.7071))),
+                        w=0.115, h=0.046, inlay=True, saddles=True, saddle_pitch=1.30)
+        # 1f. Twin rail mid-flank recess lip rails framing the recessed blue light slot.
+        FS.chamfer_rail(K, 'H10_fs_rail_rfu_%s' % sn, RX1 + 0.32, RX0 - 0.40, BANDS_R, [(-0.55, 0.32)],
+                        lambda x, side=side: (Vector((x, side * (RY + RHW), 0.02)), Vector((0.0, side, 0.0))),
+                        w=0.088, h=0.038, inlay=False, saddles=True, saddle_pitch=1.35)
+        FS.chamfer_rail(K, 'H10_fs_rail_rfl_%s' % sn, RX1 + 0.32, RX0 - 0.40, BANDS_R, [(-0.55, 0.32)],
+                        lambda x, side=side: (Vector((x, side * (RY + RHW), -0.36)), Vector((0.0, side, 0.0))),
+                        w=0.088, h=0.038, inlay=False, saddles=True, saddle_pitch=1.35)
+
+        # --- Pillar 2: Sculpted recessed 3D bridge / dorsal louvers & upper-facet radiator grilles ---
+        # 2a. Command deck bridge louver banks flanking sensor fin A1.
+        FS.recessed_louver_bank(K, 'H10_fs_louver_cmd_%s' % sn,
+                                (2.45, side * 0.82, deck_z(2.45, side * 0.82)), (1, 0, 0), (0, 0, 1),
+                                length=1.18, width=0.44, slats=9, depth=0.068)
+        # 2b. Mid-foredeck outboard radiator louver banks beside V4.
+        z_mid = deck_z(5.90, side * 1.70)
+        n_mid = Vector((-(deck_z(6.10, side * 1.70) - deck_z(5.70, side * 1.70)) / 0.40, 0.0, 1.0)).normalized()
+        FS.recessed_louver_bank(K, 'H10_fs_louver_mid_%s' % sn,
+                                (5.90, side * 1.70, z_mid), (1, 0, 0), n_mid,
+                                length=1.04, width=0.50, slats=8, depth=0.066)
+        # 2c. Prow glacis dorsal louver banks flanking forward hatch H1.
+        z_prw = deck_z(8.05, side * 1.38)
+        n_prw = Vector((-(deck_z(8.25, side * 1.38) - deck_z(7.85, side * 1.38)) / 0.40, 0.0, 1.0)).normalized()
+        FS.recessed_louver_bank(K, 'H10_fs_louver_prow_%s' % sn,
+                                (8.05, side * 1.38, z_prw), (1, 0, 0), n_prw,
+                                length=0.86, width=0.46, slats=7, depth=0.062)
+        # 2d. Twin rail outboard dorsal radiator louver banks (paired with V1..V3 along each rail module).
+        for k_, lx_ in enumerate((-1.7, -4.3, -6.9)):
+            FS.recessed_louver_bank(K, 'H10_fs_louver_rail%d_%s' % (k_, sn),
+                                    (lx_, side * 2.54, RZT), (1, 0, 0), (0, 0, 1),
+                                    length=1.04, width=0.36, slats=8, depth=0.062)
+        # 2e. Wedge upper sloped-facet flank radiator grille (mid-fore bay between bands 7.0 and 4.75).
+        pf_, fwdf_, nrmf_ = upper_facet_at(side, 5.85, frac=0.50)
+        FS.recessed_louver_bank(K, 'H10_fs_louver_facet_%s' % sn,
+                                pf_, fwdf_, nrmf_, length=1.16, width=0.36, slats=9, depth=0.058)
+
+        # --- Pillar 3b (flanks & rails): Engraved / framed hull registry plates & rail deck frames ---
+        pr_, fwdr_, nrmr_ = upper_facet_at(side, 9.05, frac=0.50)
+        FS.armor_plate_frame(K, 'H10_fs_regplate_%s' % sn,
+                             pr_, fwdr_, nrmr_, length=0.88, width=0.34, border=0.055, height=0.038, registry_bars=True)
+        # Inner rail deck module armor border strips along each twin rail bay (clear of V1..V3 and LR latches).
+        FS.chamfer_rail(K, 'H10_fs_rail_rdeck_%s' % sn, RX1 + 0.42, RX0 - 0.50, BANDS_R, [(-0.55, 0.32)],
+                        lambda x, side=side: (Vector((x, side * 1.16, RZT)), Vector((0.0, 0.0, 1.0))),
+                        w=0.110, h=0.038, inlay=True, saddles=True, saddle_pitch=1.25, band_clear=0.48)
+
+        # --- Pillar 5: Restrained cool blue-white hooded naval approach & corner markers ---
+        for k_, mx_ in enumerate((-1.15, -2.45, -3.75)):
+            FS.naval_approach_marker(K, 'H10_fs_marker_bay%d_%s' % (k_, sn),
+                                     (mx_, side * (RY - RHW), 0.72), (1, 0, 0), (0, -side, 0),
+                                     length=0.22, width=0.052, height=0.028)
+        # Prow upper facet & stern rail corner registration hairline ticks.
+        pm_p, fwd_p, nrm_p = upper_facet_at(side, 9.85, frac=0.52)
+        FS.naval_approach_marker(K, 'H10_fs_marker_prow_%s' % sn,
+                                 pm_p, fwd_p, nrm_p, length=0.22, width=0.052, height=0.028)
+        FS.naval_approach_marker(K, 'H10_fs_marker_stern_%s' % sn,
+                                 (-8.72, side * (RY + RHW), 0.52), (1, 0, 0), (0, side, 0),
+                                 length=0.24, width=0.054, height=0.028)
+
+    # --- Pillar 3a: Twin stepped machined module collar bands + bolted bridge clamps + prow/stern shoulder collars ---
+    for i, bx_ in enumerate(BANDS_W):
+        FS.stepped_collar_band(K, 'H10_fs_collar_w%d' % i, bx_, [(y, z) for (_, y, z) in ring(bx_)],
+                               clamp_indices=(3, 4, 7, 11, 14, 15))
+    for i, bx_ in enumerate(BANDS_R):
+        for side in (1, -1):
+            # Keep the rail inner face inside the drone bay trough strictly clear of B1's mount frame and lamps.
+            bay_skip = (lambda y, z: abs(y) < 0.72 and z < 0.96) if i == 0 else None
+            FS.stepped_collar_band(K, 'H10_fs_collar_r%d%s' % (i, 'p' if side > 0 else 's'), bx_, rail_half(side),
+                                   clamp_indices=(0, 1, 2, 7), skip_fn=bay_skip)
+    # Prow structural shoulder collar framing the blunt bow ahead of the ion roof opening's flanks.
+    FS.shoulder_collar(K, 'H10_fs_shoulder_prow', 10.22, 10.40,
+                       [(y, z) for (_, y, z) in ring(10.22)], [(y, z) for (_, y, z) in ring(10.40)],
+                       skip_fn=lambda y, z: abs(y) < 1.12 and z > 0.25, base_out=0.044, crown_out=0.068)
+    # Stern twin rail structural shoulder collars framing the four rectangular nozzle housings.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        rloop = rail_half(side)
+        FS.shoulder_collar(K, 'H10_fs_shoulder_stern_%s' % sn, -9.12, -8.92, rloop, rloop,
+                           base_out=0.046, crown_out=0.072)
+
+    # --- Pillar 3b (centerline): Raised beveled Command Deck Perimeter Armor Frame around sensor fin A1 & H2 ---
+    FS.armor_plate_frame(K, 'H10_fs_cmdframe', (2.04, 0.0, 1.02), (1, 0, 0), (0, 0, 1),
+                         length=4.04, width=2.66, border=0.088, height=0.050, registry_bars=False)
+
+    # --- Pillar 3c: Sculpted Geometric Meridian Naval Insignia Tri-Bar Crest on the dorsal foredeck ---
+    FS.meridian_insignia_crest(K, 'H10_fs_crest', 8.88, 0.0, deck_z, half_x=0.42, half_y=0.84, scale=1.0)
+
     K.mark('fs_inlay', 'band', ['band', 'seam', 'strip'], fid='fs_inlay')
 
     FS.cut_window_pockets(HP, hull, wedge_pockets)
@@ -740,8 +893,8 @@ def build(K):
         FS.cut_window_pockets(HP, rails[side], pockets)
 
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
-    K.change('The FS viewport panes sit in blind pockets in the flank and lower rail tiers, behind shallow alloy rims',
-             'Ryan Dec 10: windows and trim read as part of one engineered hull, never boxes stuck to the surface')
+    K.change('Meridian sculptural 3D naval trim (issue 2916 R2): machined titanium-alloy chamfer bevel rails with end-caps and bolted transverse collar saddles, sculpted recessed 3D louver banks with angled slats, twin stepped module collar bands, prow/stern shoulder collars, raised command/registry armor frames, rectilinear foredeck tri-bar naval insignia crest, deeper architecturally framed recessed viewports, and restrained cool blue-white approach markers',
+             'Ryan Dec 11 (issue 2916 R2): raises Meridian to Sunward #2910 sculptural 3D craftsmanship bar using 100% Meridian naval engineering (brushed titanium, dark gunmetal alloy, anodized steel-blue trim, cool blue-white lighting; zero gold, sun disc, or warm light)')
     K.change('H10\'s two tall box turrets with long thin twin barrels become low wide lance mounts sunk in shoulder terraces: a faceted housing with a sloped glacis, armoured cheeks, a capacitor bustle, two short thick containment barrels with coil rings and vented shrouds',
              'Ryan, R185 (4): "The hegemony guns look weird and almost cartoonish"; factions.md: low armoured mounts sunk into the shoulder armour, short thick barrels, never tall round turrets with long thin barrels. The turret top stands 0.1 over the deck; the barrels sit at deck level')
     K.change('One shoulder turret a side, each one data.js slot: the port turret is hturbo P, the starboard hturbo S; each turns through its own broadside arc (30 to 150 degrees off the bow)',

@@ -202,9 +202,15 @@ func run() -> void:
 					portraits += 1
 			check(portraits >= 3, stag + ": admiral portrait and heir crests visible (%d)" % portraits)
 			var meters := 0
+			var renown_hover := false
 			for m in L.find_children("*", "Control", true, false):
 				if m.visible and m.has_meta("value") and m.has_meta("total") and m.size.x > 20.0 and m.size.y > 0.0:
 					meters += 1
+					if m.tooltip_text.contains("Spend renown"):
+						renown_hover = m.mouse_filter == Control.MOUSE_FILTER_PASS
+						for child in m.get_children():
+							if child is Control and child.mouse_filter != Control.MOUSE_FILTER_IGNORE: renown_hover = false
+			check(renown_hover, stag + ": the renown track accepts hover through its decoration")
 			check(meters >= 4, stag + ": renown and XP meters visible (%d)" % meters)
 			var samples := {"headline": null, "section": null, "outcome": null, "caption": null}
 			for item in L.ink:

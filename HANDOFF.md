@@ -1,63 +1,43 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main 75e124b9, Dec 9 2026 15:45 UTC; Board thread "Run the board Dec 9")
+## 0. Start here (main bee3db9bca, Dec 11 2026)
 
-**Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is followed. Order of all
-open work: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).
+**Board and lanes**
+Neon (Gemini 4) runs the Board. Codex workers and independent auditors use only `gpt-6.3-astra`.
+Use medium effort by default, high for complex builds and audits. Give each review and recheck to a fresh
+auditor via `delegate_task`. Nobody reviews their own work. Check the latest head, approval and green All checks
+before merging. Clear #3222 hourly and take items over two hours to Ryan in chat.
+Read only the relevant sections of docs/RULEBOOK.md and the playbook. See contrib/opus/LOOP.md for seats
+and docs/RYANS_BAR.md for visual, sound and feel checks. Check live issues and PRs before dispatch.
 
-**Who runs the board now (Ryan Dec 9 12:57 and 15:41 UTC).** Claude usage is spent until Saturday's reset (6 PM CT).
-Neon (Gemini, one T3 thread in the t3_neon project) runs the board and watches the PC until then; Opus on Antigravity is for code reviews only (Ryan 15:44 UTC), following contrib/neon/BOARD_BRIEF.md. When Claude is
-back, a new Opus Board starts from this page.
+**PC at the 15:30 CT checkpoint**
+C: had 80 GB free. Both slot_gpu_1 and slot_gpu_2 were warm and idle. Recheck before starting work.
+Leave at least 42 GB free on C: and 8 GB of RAM after each start. Outside janitor rules, deletion needs Ryan's
+typed @PC approval. Keep the slots warm. Run each timing test alone on the RTX 5080 with a quiet CPU.
+Stop Blender CPU work for timing. Staged look_bench captures can overlap CPU work.
 
-**Board mechanics.** Ruleset 28588337 needs All checks and one approval. Merge with `gh api -X PUT .../pulls/N/merge -f
-merge_method=squash -f sha=<head>`; Neon look-record PRs use merge_method=merge; a draft goes ready_for_review first.
-Confirm the newest "All checks" on that exact head is `success` before merging. Merges need Ryan's words or card tap, or
-an Artoo approval of that head; while Neon runs the board (to Sat Dec 12), Neon may merge on an Opus-lane MERGE of that head
-plus green All checks and no open Artoo change request (Ryan's card, Dec 9 15:45 UTC). Small fixes go on the branch, not a new run (R534). Pushing a neon/ branch makes auto_pr
-open a duplicate PR: close it and move the job's real PR branch to the new commit. A Board PR must not say "Refs #N" for
-an issue with a queued job (runner exit 14).
+**First priority: 48-hour audit**
+Review all 72 merged PRs in `3e454e1b15..bee3db9bca` across battle effects, rules and UI, ship kits,
+world art, and PC tools and CI. Combine findings, separate blockers from minor notes and fix confirmed bugs.
 
-**Ryan's standing tests.** One model (R558): detail and damage come from geometry and kit, never paint. Ryan's bar
-(docs/RYANS_BAR.md, R569). R547: he sees final cam 26/170 of every ship before its final rebake or install. R553 no
-triangle budget; R555 texture sizes are floors; R556 every cap names a real reason or goes. RULEBOOK 6.9a: every effect
-authored or baked, never code-drawn; a worker's 6.9a flag stops the job.
+**Open PRs to follow**
+- #3670 destruction proxy needs combined proof with the merged wreck interiors. Run OPUS3080_PROXY.bat solo.
+- #3674 Meridian trim and H8 mounts have Ryan's visual approval. Check parity, independent review and fresh CI.
+- #3663 weapon fire W2 needs a green Godot shard 3 and review before new clips for Ryan. Run
+  OPUS3123_FRAMETIME4.bat solo before merge, then retire draft #3153.
+- #3675 ion storm streaks and #3676 cold debris scraps need before and after pictures for Ryan.
+- #3506 persistent battle stage needs a refresh against main, independent review and solo EXE3055R10.
 
-**Reviews (Ryan Dec 9 13:44 UTC).** Neon (Gemini) never reviews its own builds. The review lane is claude-opus-5-5 on
-Antigravity (a separate Google quota, not Claude usage); its comments start "Opus via Antigravity (review):". Every
-finished Neon head goes on its list. If that quota runs out the lane stops (no Gemini fallback): then Artoo reviews and
-Muse takes outside reviews. Neon still does the looks at every visual relay before Ryan, and every PASS goes to Ryan the
-same hour with pictures.
+**Approved work**
+- #2916 roll out Glasswrights, Chorus and Ashfall Hullbreakers trim one faction PR at a time. Keep #1988
+  open until both H8 and Chorus C13 (B20_11) mounts merge. Keep the station dark, recess the white squares
+  into framed windows and show Ryan a close view.
+- #2966 Vigil passed. Open Bastion's dorsal crater to show lit decks and recapture for Ryan. Extend Vigil's
+  bays to Meridian, Ashfall, Glasswrights and Eclipse (#3156). Use B21_11's hollow ribs for B16_23 and Chorus.
 
-**PC (Downloads\voidsworn_test).** Deletes outside the janitor's rules need Ryan's own typed "@PC ..." line. Neon lanes:
-start one only if free RAM minus its size stays >= 8 GB and C: free minus about 4 GB per lane stays >= 42 GB; if a GPU
-picture job waits over 60 min with Neon running, pause NEW Neon starts until it runs. Hold every ship publish while a
-paired (head vs control) job runs (issue 3504 is the real fix). Disk: C: about 116-123 GB at 15:30 UTC after Ryan's
-three @PC cleanups; janitor trigger 250 GB, target 400. A waiter (board\repack_relay2_gap_1209.ps1) repacks
-relay2-mirror.git (53 GB of loose objects) in the next GPU-idle gap.
-
-**In flight (each PR's newest Board/Opus comment and issue body win):**
-- PR 3508 merged (b1e51465, 3499 closed). PRs 3378 and 3500 now conflict with main in fx_death.gd: merge main into
-  codex/issue-3374, then into neon/issue-3495 after 3495 run 3 pushes.
-- PR 3485 (3394 requeue keeps passed steps): card waits on Ryan; on yes merge e827dc45, close 3394.
-- PR 3500 (3495 Eclipse EW-1 weapons): run 3 running (flak aim + proof output). BAKE3495 (E15 + D21_23) running at
-  4a765fab, then Neon look, then Ryan R547. Merge after PR 3378.
-- 3139 Meridian death, PR 3204: BAKE3139R8 then install from relay pc-out-opus3139bake-r8, DEATH3139R8 with the receipt
-  gate, Neon look, Ryan. PR 3204 waits for 3503 r2 (PR 3505: Meridian hard core passes blast_shadow) to land on it.
-- 3376 deaths one note, PR 3381: run 3 GATED until PR 3204 merges (Opus FIX FIRST at 97935f85).
-- 3374 Eclipse Gatehouse, PR 3378: PILOT3374R4B Neon look (record PR 3501), then show Ryan.
-- 3055 battle stage kept alive, PRs 3386/3493/3506: run 6 (Neon) then EXE3055R10.
-- 3123 layered weapons, PR 3153: R3 running; then main merge 399bb736 pushed and OPUS3123_FRAMETIME3 (GPU solo) after R3
-  relays.
-- 3475 janitor Neon worktrees, PR 3477: run 2; then 3507 (janitor proves and clears relay stages).
-- 3504 freeze one ship set per paired job: Neon. BAKES3458R2 rerun when disk allows.
-- UI captures 3350/3352/3370 get Neon looks when they run.
-
-**Waiting on Ryan:** PR 3485 card; R547 looks as 3495, 3374 and 3139 land.
-
-**Stale-work sweep (issue 3222)** runs only about twice a day on GitHub; the Board checks green PRs and finished PC jobs
-itself each turn.
-
-
-**Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat shows every
-fitted anchor at cameras 26, 60 and 170 with off-hull marks ringed; jobs that move anchors show it for their ships.
+**Ryan's sign-offs and hard holds**
+- R547 views at cameras 26 and 170 still due for H9E (#3219), H4_11 (#1681), B20_11 and B23_51.
+  Hold #3245 until trim, interiors and station land and Ryan signs off. Only then do one final bake and
+  publish per faction to `build\godot`. Export the Windows playtest for Ryan's audio and feel pass (#3549).
+- Leave #1941, #3065, #3077, #1454, #1508, #1940, #3350, #3352, #3370, PR #3381 and tools_live (#3517)
+  until after playtest. Do not build, merge or delete them.

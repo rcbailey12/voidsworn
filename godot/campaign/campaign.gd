@@ -2653,12 +2653,7 @@ func _resume_node() -> bool:
 		for e in EVENTS:
 			if e["id"] != id: continue
 			var ev = _event_for_faction(e)
-			for i in range(ev["o"].size()):
-				var o = ev["o"][i]; var r = o.get("r")
-				if RUN["flags"].get(id) == or_(o.get("k"), str(i)) and r is Dictionary and jt(r.get("fight")):
-					_restore_legacy_story_modifier()
-					battleScreen(_event_battle_cfg(n, r))
-					return true
+			if _resume_event_fight(n, ev, true): return true
 			show_event(ev)
 			return true
 		if jt(n.get("nemCleared")):
@@ -3187,15 +3182,26 @@ func nextEvent() -> Dictionary:
 		return qev
 	var pool = EVENTS.filter(func(e): return _ev_fits(e) and not RUN["seenEvents"].has(e["id"]))
 	var ev = null
-	if pool.size() > 0: ev = pick(pool)
-	else:
+	if not pool.is_empty(): ev = pick(pool)
+	# Keep the original draw for every other card. Collection needs two stops,
+	# then winning the blockade needs one more, including the boss stop.
+	if ev != null and ev["id"] == "chain_factor_1" and RUN["sector"] == 3 and RUN.get("curNode") != null:
+		var node = findNode(RUN["curNode"])
+		if node != null and RUN["map"]["cols"].size() - 1 - int(node["col"]) < 3:
+			pool.erase(ev)
+			ev = pick(pool) if not pool.is_empty() else null
+	if ev == null:
 		for e in EVENTS:
 			if e["id"] == EVENT_FALLBACK:
 				ev = e; break
 	RUN["seenEvents"].append(ev["id"]); return ev
 func eventOptOk(o) -> bool:
 	var cost := eventOptCost(o)
-	return (cost <= 0.0 or hullFunds() >= cost) and needMet(o.get("need"))
+	return (cost <= 0.0 or hullFunds() >= cost) and not intelPurchaseBlocked(o.get("r")) and needMet(o.get("need"))
+const INTEL_EXHAUSTED := "You already know all of this commander's weaknesses."
+func intelPurchaseBlocked(r) -> bool:
+	# Only the broker's cost + intel trade has no other reward.
+	return r is Dictionary and jt(r.get("nemIntel")) and r.has("cost") and r.size() == 2 and nemUnrevealed() == null
 func _event_for_faction(ev: Dictionary) -> Dictionary:
 	var out = ev.duplicate(false)
 	if jt(ev.get("v")) and jt(ev["v"].get(RUN["fac"])): out.merge(ev["v"][RUN["fac"]], true)
@@ -3216,15 +3222,22 @@ func eventScreen(n) -> void:
 			if _last_queued_seed != null: n["evSeed"] = float(_last_queued_seed)
 	if n != null and jt(n.get("nemCleared")): n["nemEvent"] = event["id"]
 	if n != null: saveRun()
-	if n != null and (jt(n.get("nemCleared")) or n.get("evFight") != null):   # issue 1628: a stop whose fight choice was made (then retreated from) goes straight back to that fight (twin: campaign_run.js)
-		var evf = _event_for_faction(event); var want_k = n["evFight"] if n.get("evFight") != null else RUN["flags"].get(event["id"])
-		for i in range(evf["o"].size()):
-			var o = evf["o"][i]; var r = o.get("r")
-			if want_k == or_(o.get("k"), str(i)) and r is Dictionary and jt(r.get("fight")):
-				var ecfg := _event_battle_cfg(n, r)
-				if n.get("evSeed") != null: ecfg["seed"] = float(n["evSeed"])
-				battleScreen(ecfg); return
-	show_event(_event_for_faction(event))
+	var ev := _event_for_faction(event)
+	if n != null and (jt(n.get("nemCleared")) or n.get("evFight") != null):
+		if _resume_event_fight(n, ev, false): return
+	show_event(ev)
+# A retry can move to a sibling stop. Both entry and Continue use the original fight and seed.
+func _resume_event_fight(n: Dictionary, ev: Dictionary, continuing: bool) -> bool:
+	var choice = n["evFight"] if n.get("evFight") != null else RUN["flags"].get(ev["id"])
+	for i in range(ev["o"].size()):
+		var o = ev["o"][i]; var r = o.get("r")
+		if choice == or_(o.get("k"), str(i)) and r is Dictionary and jt(r.get("fight")):
+			if continuing: _restore_legacy_story_modifier()
+			var cfg := _event_battle_cfg(n, r)
+			if n.get("evSeed") != null: cfg["seed"] = float(n["evSeed"])
+			battleScreen(cfg)
+			return true
+	return false
 func show_event(ev: Dictionary) -> void:
 	cur_event = ev
 	mapScreen()
@@ -3458,13 +3471,16 @@ func nemWarnLine(N) -> String:
 func nemFull(N0 = null) -> String:
 	var N = N0 if jt(N0) else nemActive()
 	return (str(N["title"]) + " " + str(N["name"]) + ((" " + str(N["epithet"])) if jt(N.get("epithet")) else "")) if jt(N) else ""
+func nemUnrevealed() -> Variant:
+	var N = nemRead()
+	if not jt(N): return null
+	for x in N["weak"]:
+		if not N["revealed"].has(x): return x
+	return null
 func nemReveal() -> Variant:
 	var N = ensureNemesis()
 	if not jt(N): return null
-	var w = null
-	for x in N["weak"]:
-		if not N["revealed"].has(x):
-			w = x; break
+	var w = nemUnrevealed()
 	if w != null: N["revealed"].append(w)
 	return w
 # R42: his faction behaviour firing (raid, tithe, flee, revive, feed, fast_adapt, reinforce, duel, challenge) is logged as a 'nem_signature' event
@@ -3972,6 +3988,7 @@ func applyOutcome(r) -> Array:
 			out.append(("Something woke inside. " + str(s["name"]) + " takes " + numstr(dm) + " hull damage pulling back. You pull 20 biomass.") if _is_chorus() else ("Something was awake. " + str(s["name"]) + " takes " + numstr(dm) + " hull damage covering the retreat. You pull 20 credits in spoils."))
 		return out
 	if not (r is Dictionary): r = {}
+	if intelPurchaseBlocked(r): return [INTEL_EXHAUSTED]
 	var eff_cost := _outcome_cost(r)
 	if eff_cost > 0.0: hullPay(eff_cost)
 	if jt(r.get("cred")):

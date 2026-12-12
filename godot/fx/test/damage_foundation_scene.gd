@@ -11,7 +11,7 @@ extends Node3D
 #      overlap kill-frame ms, peak_step_ms) plus finite transform/vertex audits and clean teardown.
 #
 # Capture-ready: open res://fx/test/damage_foundation_scene.tscn directly or run:
-#   godot --path godot res://fx/test/damage_foundation_scene.tscn -- [--glb <v2.glb>] [--out <dir>] [--mode <all|wounded|combos|coexist>]
+#   godot --path godot res://fx/test/damage_foundation_scene.tscn -- [--glb <v2.glb>] [--out <dir>] [--mode <all|wounded|combos|coexist|overlap>]
 # CI headless verification runs through res://fx/test/damage_foundation_scene_check.gd.
 
 const FX := preload("res://fx/fx.gd")
@@ -78,9 +78,11 @@ func _parse_cli_args(args: PackedStringArray) -> Dictionary:
 					opts["out_dir"] = args[i + 1]
 					i += 1
 			"--mode":
-				if i + 1 < args.size():
-					opts["mode"] = args[i + 1]
-					i += 1
+				if i + 1 >= args.size() or args[i + 1].begins_with("--"):
+					opts["mode"] = ""
+					return opts
+				opts["mode"] = args[i + 1]
+				i += 1
 		i += 1
 	return opts
 
@@ -289,6 +291,17 @@ func _spawn_v1_legacy_ship(fx, world: Node3D, id: String, at: Vector3, faction: 
 	return s
 
 
+# A live flush can return with work pending after its short drain deadline.
+# Settle the fixture before sampling the skin, including any queued rebuild.
+func _settle_damage(fx, s) -> void:
+	var deadline := Time.get_ticks_msec() + SPLIT_TIMEOUT_MS
+	while s.damage_pending():
+		if not FX.worker_ready_before(s._dmg_task, deadline):
+			_check(false, "%s: timed out waiting for wound rebuild" % s.id)
+			return
+		s.flush_damage(fx)
+
+
 func _wound_ship_at(fx, s, probe_local: Vector3, radius_frac: float, flush_now: bool, label: String) -> Dictionary:
 	var hit: Dictionary = s.hull.ray(probe_local + Vector3.UP * 30.0, Vector3.DOWN)
 	_check(not hit.is_empty(), "%s: wound ray hit outer plating" % label)
@@ -301,7 +314,7 @@ func _wound_ship_at(fx, s, probe_local: Vector3, radius_frac: float, flush_now: 
 	s._dmg_request(fx)
 	var damaged := {}
 	if flush_now:
-		s.flush_damage(fx)
+		_settle_damage(fx, s)
 		damaged = _skin_snapshot(s, true)
 		_check(clean != damaged, "%s: wound rebuild modified hull plating triangles" % label)
 		_check(_ray_passes_open_wound(_skin_faces_from_ship(s), hole),
@@ -751,7 +764,7 @@ func _run_wounded_kills_pass(glb_path: String, out_dir: String, is_default_fixtu
 	_check(not drifted.origin.is_equal_approx(def_destruct_pose.origin),
 		"wk_deferred: hull drifted during tell before pending wound flushed")
 	_check(s_def.damage_pending(), "wk_deferred: wound rebuild still pending after first drifting frame")
-	s_def.flush_damage(fx)
+	_settle_damage(fx, s_def)
 	_check(not s_def._dmg_death_out.is_empty(),
 		"wk_deferred: pending wound handed off cleanly to death snapshot")
 	w_def["damaged"] = _skin_snapshot(s_def, true, def_skin_frames)
@@ -863,7 +876,7 @@ func _run_coexistence_and_combos_pass(glb_path: String, out_dir: String, is_defa
 
 	# Wound the v1 authored ship too so its refreshed cut coexists with v2 label splits.
 	s_v1_auth.add_mark(fx, "torp", 3, Vector3(0.0, 1.5, 0.0), Vector3.UP, Vector3.DOWN)
-	s_v1_auth.flush_damage(fx)
+	_settle_damage(fx, s_v1_auth)
 
 	# Aim lethal hits to trigger each specific joint combination naturally.
 	s_both.set_meta("last_hit", [w_both["hit"]["p"], Vector3.DOWN, fx.now])
@@ -1038,14 +1051,19 @@ func run_suite(opts := {}) -> Dictionary:
 	var mode := String(opts.get("mode", "all"))
 	var is_default_fixture := glb_path == V2_FIXTURE
 
+	_check(mode in ["all", "wounded", "combos", "coexist", "overlap"], "unknown or missing --mode value: %s" % mode)
 	_configure_capture_environment(out_dir)
 
 	if mode == "all" or mode == "wounded":
 		await _run_wounded_kills_pass(glb_path, out_dir, is_default_fixture)
+		_check(not kill_records.is_empty(), "wounded produced no kill records")
 	if mode == "all" or mode == "combos" or mode == "coexist":
+		var prior_kills := kill_records.size()
 		await _run_coexistence_and_combos_pass(glb_path, out_dir, is_default_fixture)
+		_check(kill_records.size() > prior_kills, "combos produced no kill records")
 	if mode == "all" or mode == "overlap":
 		await _run_overlap_pass(glb_path, out_dir, is_default_fixture)
+		_check(not overlap_records.is_empty(), "overlap produced no scenario records")
 
 	var max_kill_ms := 0.0
 	var sum_kill_ms := 0.0

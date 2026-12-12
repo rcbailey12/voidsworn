@@ -453,7 +453,7 @@ func _check_battle_states() -> void:
 	gfx._flashes.clear()
 	gfx.flash_cands.clear()
 	gfx.flash_area_log.clear()
-	battle.storm_drained.emit(drain_pos)
+	battle._emit_storm_drain(enemies[0]["id"])
 	_check(living._corona_arcs.is_empty(),
 		"S2 storm_drained: corona waits for _present_storm_ticks flash_at booking before spawning")
 	gfx.now += STEP
@@ -483,7 +483,7 @@ func _check_battle_states() -> void:
 	gfx.now = base_t
 	for k in 3:
 		gfx.flash_at(drain_pos, base_t - 0.72 + float(k) * 0.26, 220.0, 0.0, 0.45)
-	battle.storm_drained.emit(drain_pos)
+	battle._emit_storm_drain(enemies[0]["id"])
 	gfx.now = base_t + STEP
 	living._process(STEP)
 	var denied_flare: Dictionary = living._storm_patches[0].flares.back() if not living._storm_patches[0].flares.is_empty() else {}
@@ -500,7 +500,7 @@ func _check_battle_states() -> void:
 	# Reduced Flashing softens corona via both soft intensity cap and calm uniform
 	battle.reduce_flashing = true
 	gfx.reduce_flashing = true
-	battle.storm_drained.emit(drain_pos)
+	battle._emit_storm_drain(enemies[0]["id"])
 	gfx.now += STEP
 	living._process(STEP)
 	var calm_intensity: float = float(living._corona_arcs[0].get("intensity", 1.0)) if not living._corona_arcs.is_empty() else 1.0
