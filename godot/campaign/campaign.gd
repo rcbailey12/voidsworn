@@ -2457,7 +2457,7 @@ func mapScreen() -> void:
 	var acts = []
 	A(acts, "saveQuit")
 	for n in all:
-		if avail.has(n["id"]) and not RUN.has("pendingArc"): A(acts, "enterNode", n["id"])
+		if avail.has(n["id"]): A(acts, "enterNode", n["id"])
 	if verbFor() != null: A(acts, "factionVerb", "", verbCanUse())
 	A(acts, "fleetScreen")
 	show_page("map", {"avail": avail}, acts)
@@ -3567,7 +3567,10 @@ func nemStrike() -> String:
 			return "With your " + hullWord() + " empty, his raiders clamp onto the crippled " + str(cand["name"]) + " and tow it away. Kill him and you take it back."
 		return "His raiders find nothing worth taking."
 	if st == "tithe":
-		return "The hunt takes its tithe. " + _damage_fleet(0.06)
+		var damage := _damage_fleet(0.06)
+		if damage.lost > 0 and damage.lost == damage.nominal:
+			return "The hunt wears on your fleet: every ship loses 6% of its hull."
+		return "The hunt takes its tithe. " + _fleet_loss_line(damage.lost)
 	# NEM-4: the four battle strikes are ruled effects that land in the meeting (rules.gd applyNemesis / campaign.gd's round 3 reinforcement); the clock line names the one coming
 	if st == "duel": return "He will meet you with a small elite fleet, keep his range and cut out your damaged ships."
 	if st == "swarm": return "He will come at you in numbers, and his bio-fleet grows tougher with every ship you lose."
@@ -4035,14 +4038,27 @@ func refitTradePreview() -> Dictionary:
 	return {"label": "Recover the decoy" if _is_chorus() else "Accept the keeper's gift",
 		"detail": "Catch the pod without shedding a graft." if _is_chorus() else "The keeper offers the salvage for free.", "chip": "No cost"}
 
+func _nominal_hit(ship, fraction) -> float:
+	return jsround(float(derive(ship)["maxHp"]) * float(fraction))
+
 func _damage_ship(ship, fraction) -> float:
+	return _apply_hit(ship, _nominal_hit(ship, fraction))
+
+func _apply_hit(ship, hit: float) -> float:
 	var before := float(ship["hp"])
-	ship["hp"] = max(1.0, before - jsround(float(derive(ship)["maxHp"]) * float(fraction)))
+	ship["hp"] = max(1.0, before - hit)
 	return before - float(ship["hp"])
 
-func _damage_fleet(fraction) -> String:
+func _damage_fleet(fraction) -> Dictionary:
 	var lost := 0.0
-	for ship in RUN["fleet"]: lost += _damage_ship(ship, fraction)
+	var nominal := 0.0
+	for ship in RUN["fleet"]:
+		var hit := _nominal_hit(ship, fraction)
+		nominal += hit
+		lost += _apply_hit(ship, hit)
+	return {"lost": lost, "nominal": nominal}
+
+func _fleet_loss_line(lost: float) -> String:
 	return ("Bio-fleet loses " if _is_chorus() else "Fleet loses ") + numstr(lost) + (" carapace in total." if _is_chorus() else " hull in total.")
 
 func _restore_fleet(rate: float) -> String:
@@ -4098,7 +4114,7 @@ func applyOutcome(r) -> Array:
 	if jt(r.get("dmgOne")):
 		var s = randShip(); var dm := _damage_ship(s, r["dmgOne"])
 		out.append(ship_with_article(s["name"], true) + " takes " + numstr(dm) + (" carapace damage." if _is_chorus() else " hull damage."))
-	if jt(r.get("dmgAll")): out.append(_damage_fleet(r["dmgAll"]))
+	if jt(r.get("dmgAll")): out.append(_fleet_loss_line(_damage_fleet(r["dmgAll"]).lost))
 	if jt(r.get("ship")):
 		var tp = equivHull(r["ship"], RUN["fac"])
 		if fleetCP() + float(HULLS[tp]["cp"]) <= float(RUN["cpCap"]):
@@ -4252,6 +4268,9 @@ func _show_pending_arc(prepared = null) -> bool:
 		mapScreen()
 		return false
 	cur_event = card.duplicate(false); cur_event["arc"] = true
+	# A bare map can queue a route under the loading cover. Hide entry actions
+	# while the choice is open. ACT_enterNode also guards a queued arrival.
+	page["acts"] = page["acts"].filter(func(a): return a[0] != "enterNode")
 	var acts = []
 	for i in range(cur_event["o"].size()):
 		A(acts, "eventChoice", i, eventOptOk(cur_event["o"][i]))

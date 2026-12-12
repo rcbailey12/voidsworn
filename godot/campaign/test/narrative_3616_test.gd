@@ -56,6 +56,9 @@ func checkpoints() -> void:
 		check(not c.page.acts.any(func(a): return a[0] == "enterNode"), "no jump before answer")
 		c.act("enterNode", c.availableNodes()[0])
 		check(c.RUN.pos == null and c.cur_event.id == id, "direct map input cannot bypass story")
+		c.mapScreen()
+		c.act("enterNode", c.availableNodes()[0])
+		check(c.RUN.pos == null and c.modal_d.kind == "event" and c.cur_event.id == id, "queued arrival restores unanswered beat")
 		if beat == 1:
 			c.act("eventChoice", "0")
 		else:
@@ -137,6 +140,11 @@ func receipts() -> void:
 		c.RUN.fleet[0].hp = 2
 		check(c.nemStrike() == "The hunt takes its tithe. " + fleet_loss.replace("loses 0", "loses 1"), "capped tithe receipt")
 		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe takes one HP")
+		for ship in c.RUN.fleet: ship.hp = c.derive(ship).maxHp
+		check(c.nemStrike() == "The hunt wears on your fleet: every ship loses 6% of its hull.", "full tithe receipt")
+		for ship in c.RUN.fleet:
+			var max_hp = c.derive(ship).maxHp
+			check(ship.hp == max_hp - c.jsround(max_hp * 0.06), "full tithe damage")
 		check(event(c, "reactor").o[1].s == "Uses one refit from the hold. Zero " + material + " damage.", "reactor refit wording")
 		for key in ["war", "scarce"]:
 			c.RUN.map.cond = key

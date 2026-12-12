@@ -191,6 +191,7 @@ multi_kill_pace_check 6
 munition_body_check 2
 munition_warm_nova_check 17
 music_check 2
+narrative_3616_test 12
 nebula_wake_check 4
 nem_assign_enum_check 34
 nem_dodge_test 6
