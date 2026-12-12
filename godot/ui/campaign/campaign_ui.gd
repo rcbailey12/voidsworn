@@ -2531,7 +2531,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		var track = ColorRect.new(); track.color = GS.SHEET_HAIR; track.custom_minimum_size.y = px(6)
 		var fill = ColorRect.new(); fill.color = GS.TEXT2; fill.anchor_bottom = 1; fill.anchor_right = 1.0 if flown["next"] == null else clampf(float(flown["xp"]) / maxf(1, float(flown["next"])), 0, 1); track.add_child(fill); r2.add_child(track)
 		if float(cy["mxGain"]) == 0: r2.add_child(lbl("No mastery earned this run", 18, GS.TEXT2))
-		r2.add_child(lbl(C.numstr(flown["xp"]) + (" XP. This evolution is at full mastery." if flown.get("hasCap", false) else " XP. This line is at its current cap.") if flown["next"] == null else C.numstr(flown["xp"]) + " of " + C.numstr(flown["next"]) + " XP. " + C.numstr(flown["remaining"]) + (" XP to capstone mastery " + C.roman(int(flown.get("capLevel", 0)) + 1) if flown.get("nextIsCap", false) else " XP to level " + str(int(flown["level"]) + 1)) + ".", 17, GS.TEXT2))
+		r2.add_child(lbl(C.numstr(flown["xp"]) + (" XP. This evolution is at full mastery." if flown.get("hasCap", false) else " XP. This line is at its current cap.") if flown["next"] == null else C.numstr(flown["xp"]) + " of " + C.numstr(flown["next"]) + " XP. " + C.numstr(flown["remaining"]) + (" XP to capstone mastery " + C.roman(int(flown.get("capLevel", 0)) + 1) if C.inheritanceNextIsCap(flown) else " XP to level " + str(int(flown["level"]) + 1)) + ".", 17, GS.TEXT2))
 		var linebtn = _end_btn("Choose " + str(C.ADMIRALS[flown["id"]]["n"]) + "'s level " + str(5 + C.lineageBuild(flown["id"])["picks"].size()) + " skill" if int(flown["pending"]) > 0 else ("Choose Command evolution" if flown["capstoneReady"] else "View admiral line"), "lineage" if flown["tree"] else "progTab", flown["id"] if flown["tree"] else "mastery")
 		if linebtn != null:
 			linebtn.tooltip_text = "Recorded skills: " + (", ".join(PackedStringArray(flown["chosen"])) if not flown["chosen"].is_empty() else "None yet") + "."
@@ -2543,7 +2543,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		for row in receipt["shadow"]:
 			if float(row["xp"]) > 0:
 				var shadow = lbl(str(C.ADMIRALS[row["id"]]["n"]) + ": +" + C.numstr(snapped(float(row["xp"]), 0.01)) + " shadow XP (Level " + C.numstr(row["level"]) + ")." + (" Priority: double rate." if float(row["rate"]) == 0.5 else ""), 17, GS.TEXT2)
-				shadow.mouse_filter = Control.MOUSE_FILTER_PASS; shadow.tooltip_text = "Total " + C.numstr(row["total"]) + " XP. " + ("Fully mastered." if row["next"] == null else C.numstr(row["remaining"]) + " XP to " + ("capstone mastery " + C.roman(int(row.get("capLevel", 0)) + 1) if row.get("nextIsCap", false) else "level " + str(int(row["level"]) + 1)) + ".")
+				shadow.mouse_filter = Control.MOUSE_FILTER_PASS; shadow.tooltip_text = "Total " + C.numstr(row["total"]) + " XP. " + ("Fully mastered." if row["next"] == null else C.numstr(row["remaining"]) + " XP to " + ("capstone mastery " + C.roman(int(row.get("capLevel", 0)) + 1) if C.inheritanceNextIsCap(row) else "level " + str(int(row["level"]) + 1)) + ".")
 				r2.add_child(shadow)
 		if float(cy["mxOverflow"]) > 0: r2.add_child(lbl(C.numstr(cy["mxOverflow"]) + " XP past this line's cap went to shadow learning.", 17, GS.TEXT2))
 		if float(cy["shadowBank"]) > 0: r2.add_child(lbl(C.numstr(cy["shadowBank"]) + " shadow XP saved for an uncapped benched line.", 17, GS.TEXT2))

@@ -490,7 +490,7 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	_meter_in(xp_row, float(line.xp), total).name = "NextMastery"
 	var text: String = "+%s Mastery XP" % C.numstr(R.carry.mxGain)
 	if line.next != null:
-		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if line.get("nextIsCap", false) else C.masteryPerk(int(line.level) + 1)
+		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if C.inheritanceNextIsCap(line) else C.masteryPerk(int(line.level) + 1)
 		text += " (%s/%s). Next perk: %s in %s XP." % [C.numstr(line.xp), C.numstr(line.next), perk.n, C.numstr(line.remaining)]
 	else:
 		text += ". Full mastery." if line.hasCap else ". Current level cap reached."

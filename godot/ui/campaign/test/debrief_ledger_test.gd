@@ -352,7 +352,7 @@ func _progression_checks() -> void:
 	C.META.mastery["vex"] = 2
 	C.META["lineage"] = {"vex": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0, "respecs": 0}}
 	var early_line: Dictionary = C.inheritanceLine("vex")
-	check(early_line.hasCap and not early_line.nextIsCap and int(early_line.next) == 6 and int(early_line.remaining) == 4,
+	check(early_line.hasCap and not C.inheritanceNextIsCap(early_line) and int(early_line.next) == 6 and int(early_line.remaining) == 4,
 		"early capstone in playtest keeps level 1 (6 XP) as next earned mastery threshold")
 	var early_run: Dictionary = C.page.data.run.duplicate(true)
 	early_run["carry"] = early_run["carry"].duplicate(true)
