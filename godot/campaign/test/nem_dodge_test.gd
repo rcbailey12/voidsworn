@@ -64,6 +64,26 @@ func _route_intel(c) -> int:
 	c.nemActive().met = 1
 	if intel.path_stats([stop.id, boss.id]).fights != 0:
 		printerr("FAIL: met hunter still counted"); return 1
+	# Projecting the hunter clock along the route arms strike early so a column-4 rest stop is not counted as an extra fight.
+	c.seed_rng(14)
+	c.newRun("vex", "voidsworn")
+	c.RUN["nemAssign"] = ["hegemony", "corsair", "ithar"]
+	c.RUN["nems"] = {}
+	c.nemActive()
+	var cols2 = c.RUN["map"]["cols"]
+	var b1: Dictionary = cols2[1][0]; b1["type"] = "battle"
+	var b2: Dictionary = cols2[2][0]; b2["type"] = "battle"
+	var rest4: Dictionary = cols2[4][0]; rest4["type"] = "field"
+	var boss2: Dictionary = cols2.back()[0]
+	c.RUN["nemClock"] = float(c.NEM_CLOCK) - 1.0
+	c.RUN["nemStrike"] = false
+	var proj = intel.path_stats([b1["id"], b2["id"], rest4["id"], boss2["id"]])
+	if proj["fights"] != 2 or proj["elites"] != 1 or proj["repairs"] != 1:
+		printerr("FAIL: projected hunter clock miscounted route fights (got fights=%s elites=%s repairs=%s)" % [proj["fights"], proj["elites"], proj["repairs"]]); return 1
+	c.RUN["nemClock"] = 0.0
+	var late = intel.path_stats([b1["id"], b2["id"], rest4["id"], boss2["id"]])
+	if late["fights"] != 3 or late["elites"] != 1:
+		printerr("FAIL: unclocked route missed column-4 forced meeting (got fights=%s elites=%s)" % [late["fights"], late["elites"]]); return 1
 	return 0
 
 func _raid_recovery(c) -> int:

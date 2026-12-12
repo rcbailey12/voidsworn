@@ -521,8 +521,20 @@ func t_ui() -> void:
 	var profile = S.career.P
 	ok(profile.history.back().get("abandoned", false) and profile.totals.runs == 9 and profile.admirals.vex.runs == 0
 		and not profile.medals.has("long_service"), "standing down is recorded without a completion or Long Service")
-	S.career.record_run_end({"t0": 6, "admiral": "vex", "fac": "voidsworn", "sector": 2}, false)
+	var ctx_after_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	ok(S.career.last_run_of("voidsworn").is_empty() and not bool(ctx_after_standdown["prior_loss"]) and not bool(ctx_after_standdown["prior_win"]),
+		"standing down with no finished faction run does not set prior_loss")
+	S.career.record_run_end({"t0": 6, "admiral": "vex", "fac": "voidsworn", "sector": 2, "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Ash Lance"}]}, false)
 	ok(profile.totals.runs == 10 and profile.medals.has("long_service"), "a real defeat counts for Long Service")
+	S.career.record_run_end({"t0": 7, "admiral": "vex", "fac": "voidsworn", "sector": 1}, false, "", true)
+	var ctx_after_defeat_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	ok(bool(ctx_after_defeat_standdown["prior_loss"]) and str(ctx_after_defeat_standdown["prior_flagship"]) == "Ash Lance",
+		"standing down after a real defeat preserves that defeat for arc memory")
+	S.career.record_run_end({"t0": 8, "admiral": "vex", "fac": "voidsworn", "sector": 3}, true)
+	S.career.record_run_end({"t0": 9, "admiral": "vex", "fac": "voidsworn", "sector": 1}, false, "", true)
+	var ctx_after_win_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	ok(bool(ctx_after_win_standdown["prior_win"]) and not bool(ctx_after_win_standdown["prior_loss"]),
+		"standing down after a victory preserves prior_win instead of triggering defeat dialogue")
 	var scr = S.open_career()
 	ok(scr != null, "ui: career screen opens")
 	if scr != null:

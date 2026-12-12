@@ -145,8 +145,9 @@ func arcs_finished(fac: String) -> int:
 # The last finished run with this faction: {} or its history row.
 func last_run_of(fac: String) -> Dictionary:
 	for i in range(P["history"].size() - 1, -1, -1):
-		if str(P["history"][i].get("fac", "")) == fac:
-			return P["history"][i]
+		var row = P["history"][i]
+		if row is Dictionary and str(row.get("fac", "")) == fac and not bool(row.get("abandoned", false)):
+			return row
 	return {}
 
 

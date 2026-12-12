@@ -311,7 +311,8 @@ func migrateRun(r) -> Variant:
 
 # Old checkpoints and round snapshots included the equipped Ledger in permanent capacity.
 func _migrate_ledger(run: Dictionary) -> void:
-	if run.get("relics", []).has("ledger2") and not run.get("ledgerBaseCap", false):
+	var relics = run.get("relics")
+	if relics is Array and relics.has("ledger2") and not run.get("ledgerBaseCap", false):
 		run["cpCap"] = float(run["cpCap"]) - 1
 		run["ledgerBaseCap"] = true
 func runDefaults() -> Dictionary:
@@ -516,28 +517,37 @@ static func saneRun(r) -> bool:
 	if not (r.get("fleet") is Array and m is Dictionary and m.get("cols") is Array and m.get("edges") is Array): return false
 	if m["cols"].is_empty() or not (m["cols"][0] is Array) or m["cols"][0].is_empty(): return false
 	var columns := {}
+	var nodes := {}
 	var next := {}
 	for i in m["cols"].size():
 		var col = m["cols"][i]
 		if not (col is Array) or not col.all(func(n): return n is Dictionary and n.get("id") is String and n.get("type") is String): return false
 		for n in col:
-			if n.id.is_empty() or columns.has(n.id): return false
-			columns[n.id] = i
-			next[n.id] = []
+			var nid: String = n["id"]
+			if nid.is_empty() or columns.has(nid): return false
+			columns[nid] = i
+			nodes[nid] = n
+			next[nid] = []
 	for key in ["pos", "curNode"]:
 		if r.get(key) != null and not columns.has(r[key]): return false
-	for e in m.edges:
+	for e in m["edges"]:
 		if not (e is Array) or e.size() < 2 or not columns.has(e[0]) or not columns.has(e[1]): return false
 		if columns[e[0]] >= columns[e[1]]: return false
 		next[e[0]].append(e[1])
 	if jt(r.get("over")): return true
-	# Follow the same forward jumps as availableNodes. A boss reward can save at the boss itself.
+	# Follow the same forward jumps as availableNodes. A boss stop needs a resumable fight, boss reward or completion.
 	var reachable := {}
-	for i in range(m.cols.size() - 1, -1, -1):
-		for n in m.cols[i]:
-			if n.type == "boss" or next[n.id].any(func(dest): return reachable.has(dest)): reachable[n.id] = true
-	if r.get("pos") != null: return reachable.has(r.pos)
-	return m.cols[0].any(func(n): return reachable.has(n.id))
+	for i in range(m["cols"].size() - 1, -1, -1):
+		for n in m["cols"][i]:
+			var nid: String = n["id"]
+			if n["type"] == "boss" or next[nid].any(func(dest): return reachable.has(dest)): reachable[nid] = true
+	if r.get("pos") != null:
+		var cur: Dictionary = nodes[r["pos"]]
+		if cur["type"] == "boss":
+			var rw = r.get("reward")
+			return jt(cur.get("done")) or r.get("curNode") == r["pos"] or (rw is Dictionary and rw.get("kind") == "boss")
+		return reachable.has(r["pos"])
+	return m["cols"][0].any(func(n): return reachable.has(n["id"]))
 static func saneSave(o) -> bool:
 	return o is Dictionary and (o.has("run") or o.get("meta") != null) and (o.get("meta") == null or saneMeta(o["meta"])) and saneRun(o.get("run"))
 
@@ -1198,7 +1208,9 @@ func changeFleet(fn: Callable) -> void:
 	for i in range(RUN["fleet"].size()):
 		var s = RUN["fleet"][i]; adjustHull(s, b[i], derive(s)["maxHp"])
 func commandCap() -> float:
-	return float(RUN["cpCap"]) + (1.0 if RUN["relics"].has("ledger2") else 0.0)
+	if RUN == null: return 0.0
+	var relics = RUN.get("relics")
+	return float(z0(RUN.get("cpCap"))) + (1.0 if relics is Array and relics.has("ledger2") else 0.0)
 func fleetCP() -> float:
 	var t = 0.0
 	for s in RUN["fleet"]: t += float(HULLS[s["tpl"]]["cp"])
