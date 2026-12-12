@@ -3417,12 +3417,8 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 			else:
 				out.append(["No command points", EMBER, EMBER])
 				out.append(["+40 " + cur, VERD, VERD])
-		if C.jt(r.get("wingPerk")):
-			if C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD])
-			else: out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2])
-		if C.jt(r.get("nemIntel")):
-			if C.nemUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
-			else: out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2])
+		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD])
+		if C.jt(r.get("nemIntel")) and C.nemUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
 		if C.jt(r.get("nemClock")):
 			var projected: Dictionary = C.nemClockProjection(r["nemClock"])
 			var clk := float(projected["delta"])
@@ -3464,8 +3460,13 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	var fl = o.get("fl")
 	if (fl is Dictionary and C.jt(fl.get("ch_hunger"))) or str(o.get("flag", "")) == "ch_hunger":
 		out.append(["Silences Memory", BLOOD, BLOOD])
-	if out.is_empty() and r is Dictionary and r.is_empty():
-		out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2])
+	if out.is_empty() and r is Dictionary:
+		if C.jt(r.get("nemIntel")) and C.nemUnrevealed() == null:
+			out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2])
+		elif C.jt(r.get("wingPerk")) and C.wingPerkTarget() == null:
+			out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2])
+		elif r.is_empty():
+			out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2])
 	return out
 
 func _exhausted_intel_detail(o: Dictionary) -> String:

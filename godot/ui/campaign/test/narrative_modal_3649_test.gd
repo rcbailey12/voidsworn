@@ -776,10 +776,10 @@ func _run() -> void:
 		await settle()
 		_check_geometry(ui, "saboteur_chorus_intel_exhausted")
 		var sab_txt := _all_text(ui.modal_box)
-		check(sab_txt.contains("NO NEW INTEL") and sab_txt.contains(c.INTEL_EXHAUSTED)
-			and sab_txt.contains("Remaining effect:") and sab_txt.contains("carapace")
-			and not sab_txt.contains("reveals a hunter flaw"),
-			"exhausted Chorus Sabotage removes false intel promise and keeps carapace damage outcome")
+		check(sab_txt.contains(c.INTEL_EXHAUSTED)
+			and sab_txt.contains("Remaining effect: 1 bio-ship loses up to 10%.")
+			and not sab_txt.contains("HUNTER WEAKNESS") and not sab_txt.contains("reveals a hunter flaw"),
+			"exhausted Chorus Sabotage removes false intel promise and keeps exact remaining damage outcome")
 
 	UiScale.set_player(1.0)
 	host.queue_free()
