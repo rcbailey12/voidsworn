@@ -355,15 +355,15 @@ func _check_loaded_mesh() -> void:
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var stock_only := {"stock": other_stop["stock"]}
 	C.shipyardScreen(stock_only)
-	await _frames()
+	await _resize(Vector2i(1920, 1080), 1.0)
 	leaving = _yard()._podium
 	C.shipyardScreen(stock_only)
-	await _frames()
+	await _resize(Vector2i(1920, 1080), 1.0)
 	check(is_instance_valid(leaving) and _yard()._podium == leaving,
 		"a stock-only shipyard keeps its podium on redraw")
 	C.shipyardScreen(stock_only.duplicate(true))
 	check(not is_instance_valid(leaving), "a different stock-only yard releases the old podium")
-	await _frames()
+	await _resize(Vector2i(1920, 1080), 1.0)
 	leaving = _yard()._podium
 	viewport = leaving._vp
 	root.remove_child(ui)
