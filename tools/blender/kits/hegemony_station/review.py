@@ -24,6 +24,7 @@ from cycles_devices import configure_cycles_device
 import design as D
 from parts import Parts
 import stack
+import trim as station_trim
 from scale import contract
 
 
@@ -33,7 +34,31 @@ def empty(name, parent=None, pos=(0,0,0)):
     return ob
 
 
-def build(repair_loose=False):
+def original_markers(parts, drums, clusters, ring=None):
+    """Reproduce the untrimmed T2 and outpost markers for baseline measurements."""
+    rng = random.Random(373 if ring else 1791)
+    for cl in clusters:
+        for _ in range(cl['count']):
+            size = (.11, .17, .17)
+            if 'deck' in cl:
+                spread = 8 if ring else 9
+                a = math.radians(cl['angle'] + rng.uniform(-spread, spread))
+                drum = drums[cl['deck']]
+                z = drum['bottom'] + drum['height'] * (.69 + rng.uniform(0, .10))
+                radius = drum['radius'] + .11
+            elif cl['kind'] == 'ring':
+                a = math.radians(cl['angle'] + rng.uniform(-7, 7))
+                radius = ring['outer'] + .10
+                z = ring['bottom'] + rng.uniform(.35, 2.4)
+            else:
+                a = math.radians(155 + rng.uniform(-4, 4))
+                radius = ring['inner'] - .10
+                z = ring['bottom'] + rng.uniform(.3, 1.5)
+                size = (.12, .18, .14)
+            parts.box((radius * math.cos(a), radius * math.sin(a), z), size, 'blue', rotation=a)
+
+
+def build(repair_loose=False, sculpt_trim=True, neutral_palette=True):
     bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
     root=empty(D.CODE)
     root['status']='BUILD SHEET - AWAITING BOARD REVIEW'
@@ -42,7 +67,8 @@ def build(repair_loose=False):
     move=empty('T2_hanging_radiator',root,D.MOTION['pivot'])
     move['period_seconds']=D.MOTION['period']; move['swing_period_seconds']=D.MOTION['swing_period']
     move['swing_degrees']=D.MOTION['swing_degrees']
-    p=Parts(stack.materials(),repair_loose=repair_loose)
+    mats=stack.materials(neutral=neutral_palette)
+    p=Parts(mats,repair_loose=repair_loose)
     c=D.CORE
     for i,drum in enumerate(D.DRUMS):
         z=drum['bottom']; radius=drum['radius']; height=drum['height']
@@ -360,24 +386,9 @@ def build(repair_loose=False):
         old=p.matrix.copy(); p.matrix=Matrix.Translation(Vector((-12.4,-2.6,3.65))) @ Matrix.Rotation(-.95,4,'X')
         p.box((0,-.8,-.12),(2.7,1.8,.16),'edge')
         p.matrix=old
-    p.record('emergency_lights','lights','90 implant-blue markers in six scattered clusters; five dull battery strips',inside='module-local batteries')
-    rng=random.Random(373)
-    for cl in D.LIGHT_CLUSTERS:
-        for j in range(cl['count']):
-            # Jittered two-dimensional clusters, never a dotted running row.
-            if cl['kind']=='core':
-                a=math.radians(cl['angle']+rng.uniform(-8,8))
-                drum=D.DRUMS[cl['deck']]
-                z=drum['bottom']+drum['height']*(.69+rng.uniform(0,.10))
-                rr=drum['radius']+.11
-                p.box((rr*math.cos(a),rr*math.sin(a),z),(.11,.17,.17),'blue',rotation=a)
-            elif cl['kind']=='ring':
-                a=math.radians(cl['angle']+rng.uniform(-7,7))
-                rr=r['outer']+.10; z=r['bottom']+rng.uniform(.35,2.4)
-                p.box((rr*math.cos(a),rr*math.sin(a),z),(.11,.17,.17),'blue',rotation=a)
-            else:
-                a=math.radians(155+rng.uniform(-4,4)); rr=r['inner']-.10
-                p.box((rr*math.cos(a),rr*math.sin(a),r['bottom']+rng.uniform(.3,1.5)),(.12,.18,.14),'blue',rotation=a)
+    p.record('emergency_lights','lights','90 inset panes in framed emergency bays and five battery strips',inside='module-local batteries')
+    if not sculpt_trim:
+        original_markers(p, D.DRUMS, D.LIGHT_CLUSTERS, D.RING)
     for pos in D.BATTERIES: p.box(pos,(.65,.12,.10),'battery')
     objs=p.finish(root,move)
     # Passive animation only, with a separate transform preserved in the export.
@@ -393,6 +404,9 @@ def build(repair_loose=False):
         for curve in move.animation_data.action.fcurves:
             for key in curve.keyframe_points: key.interpolation='LINEAR'
     bpy.context.scene.frame_set(1)
+    trim_objs, trim_stats = station_trim.apply_t2(root, move, objs, mats, D, sculpt_trim)
+    objs.extend(trim_objs)
+    root['trim_stats_json'] = json.dumps(trim_stats)
     return root,move,objs,p.rows,p.details
 
 
@@ -567,7 +581,7 @@ def main():
     counts['total']=sum(counts.values())
     fit=geometry_report(bpy.context.scene,objs,move,inputs,uniform_scale)
     (out/'fit.json').write_text(json.dumps(fit,indent=2)+'\n',encoding='utf-8')
-    src=[HERE/n for n in ('design.py','parts.py','stack.py','review.py','inspect.gd','check.py','sheets.py','scale.py','capture.gd','range_selftest.py','review_run.bat')]
+    src=[HERE/n for n in ('design.py','parts.py','stack.py','trim.py','review.py','inspect.gd','check.py','sheets.py','scale.py','capture.gd','range_selftest.py','review_run.bat')]
     manifest=dict(code=D.CODE,status='BUILD SHEET - NOT APPROVED FOR INSTALL',
                   station_kind='fleet',concept=D.CONCEPT,plan=D.PLAN,pack=D.PACK,
                   units='world units; Blender Z up; glTF Y up',bounds=bb,triangles=counts,
