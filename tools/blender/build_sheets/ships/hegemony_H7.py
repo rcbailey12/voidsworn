@@ -579,6 +579,170 @@ def plates(K):
         bpy.data.meshes.remove(skin)
 
 
+def meridian_trim(K, HP):
+    """Issue 2916 R2: Meridian Directorate sculptural 3D trim suite at Frigate scale (H7_23)."""
+    ID = HP.load_identity()
+    from mathutils import Vector
+
+    bands = list(SEAMS)
+
+    def surf_deck(x, y):
+        dx = 0.05
+        xa, xb = max(STATIONS[0][0], x - dx), min(FACE, x + dx)
+        za, zb = deck_z(xa), deck_z(xb)
+        n = Vector((-(zb - za) / max(1e-4, xb - xa), 0.0, 1.0)).normalized()
+        return Vector((x, y, deck_z(x) + PLATE_TOP)), n
+
+    def surf_upper(x, side, frac=0.50):
+        dx = 0.04
+        xa, xb = max(STATIONS[0][0], x - dx), min(FACE, x + dx)
+        pa, _ = facet(xa, side, frac)
+        pb, _ = facet(xb, side, frac)
+        p, _ = facet(x, side, frac)
+        p0, _ = facet(x, side, max(0.0, frac - 0.08))
+        p1, _ = facet(x, side, min(1.0, frac + 0.08))
+        tx = (pb - pa).normalized()
+        tu = (p1 - p0).normalized()
+        n = tu.cross(tx)
+        if n.y * side < 0.0:
+            n = -n
+        return p, n.normalized(), tx
+
+    def surf_lower(x, side, frac=0.50):
+        dx = 0.04
+        xa, xb = max(STATIONS[0][0], x - dx), min(FACE, x + dx)
+
+        def pt(xv, fr):
+            w, _ = station(xv)
+            ya, za, yb, zb = w, -.09, .87 * w, SOLE + .055
+            return Vector((xv, side * (ya + (yb - ya) * fr), za + (zb - za) * fr))
+
+        p = pt(x, frac)
+        tx = (pt(xb, frac) - pt(xa, frac)).normalized()
+        tu = (pt(x, min(1.0, frac + 0.08)) - pt(x, max(0.0, frac - 0.08))).normalized()
+        n = tx.cross(tu)
+        if n.y * side < 0.0:
+            n = -n
+        return p, n.normalized()
+
+    # 1. Machined titanium-alloy chamfer bevel rails (dorsal chines, upper flanks, bow intake coaming, lower chines).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        ID.chamfer_rail(
+            K, 'H7_fs_rail_deck_%s' % sn, -2.54, 3.04, bands, [],
+            lambda x, s=side: surf_deck(x, s * (0.83 * station(x)[0] - 0.048)),
+            step=0.14, w=0.060, h=0.023, sink=0.016, inlay=True, saddles=True,
+            saddle_pitch=0.66, band_clear=0.14, min_run=0.24,
+            cap_max=0.046, saddle_len=0.040, stud_r=0.0058, saddle_min_len=0.26,
+        )
+        ID.chamfer_rail(
+            K, 'H7_fs_rail_flank_%s' % sn, -2.74, 3.04, bands,
+            [(2.30, 0.24), (-0.02, 0.22), (-2.60, 0.24)],
+            lambda x, s=side: surf_upper(x, s, 0.78)[:2],
+            step=0.14, w=0.050, h=0.019, sink=0.014, inlay=True, saddles=True,
+            saddle_pitch=0.70, band_clear=0.14, min_run=0.22,
+            cap_max=0.040, saddle_len=0.035, stud_r=0.0052, saddle_min_len=0.24,
+        )
+        ID.chamfer_rail(
+            K, 'H7_fs_rail_intake_%s' % sn, INTAKE_X[0] - 0.02, INTAKE_X[1] + 0.01, [], [],
+            lambda x, s=side: surf_deck(x, s * (intake_outline(x) + 0.046)),
+            step=0.10, w=0.044, h=0.018, sink=0.014, inlay=True, saddles=False,
+            band_clear=0.05, min_run=0.18, cap_max=0.034,
+        )
+        ID.chamfer_rail(
+            K, 'H7_fs_rail_chine_%s' % sn, -2.72, 2.94, bands, [],
+            lambda x, s=side: surf_lower(x, s, 0.52),
+            step=0.16, w=0.046, h=0.017, sink=0.014, inlay=False, saddles=True,
+            saddle_pitch=0.82, band_clear=0.14, min_run=0.24,
+            cap_max=0.038, saddle_len=0.034, stud_r=0.0050, saddle_min_len=0.26,
+        )
+
+    # 2. Sculpted recessed 3D louver banks on dorsal deck shoulders (clear of hatches, fin, latches, barbette sweep).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for tag, lx, ly, llen, lw, nslat in (
+            ('fwd',   0.86, 0.56, 0.50, 0.21, 6),
+            ('mid',  -0.14, 0.60, 0.42, 0.20, 5),
+            ('stern', -1.32, 0.64, 0.44, 0.20, 5),
+        ):
+            p, n = surf_deck(lx, side * ly)
+            ID.recessed_louver_bank(
+                K, 'H7_fs_louver_%s_%s' % (tag, sn), p, (1.0, 0.0, 0.0), n,
+                llen, lw, slats=nslat, depth=0.026, sink=0.016, slat_deg=32.0, spine=True, scale=0.44,
+            )
+
+    # 3a. Twin stepped titanium collar straps, anodized seam lips, and bolted clamps over both module seams.
+    for i, s in enumerate(SEAMS):
+        lp = [(y, z) for _, y, z in ring(s)]
+        ID.stepped_collar_band(
+            K, 'H7_fs_collar_%d' % i, s, lp, clamp_indices=(0, 1, 4, 7),
+            crown_out=0.044, base_in=0.016, strap=(0.026, 0.068), lip=(0.018, 0.028),
+            bevel_x=0.006, clamp_x=0.072, clamp_w=0.046, clamp_out=0.012, clamp_in=0.004,
+            stud_r=0.0075, stud_h=0.007,
+        )
+
+    # 3b. Machined prow and stern shoulder collars (strictly inside existing hull x extents & clear of drive mounts).
+    ID.shoulder_collar(
+        K, 'H7_fs_shoulder_bow', 3.12, 3.185,
+        [(y, z) for _, y, z in ring(3.12)], [(y, z) for _, y, z in ring(3.185)],
+        base_out=0.016, crown_out=0.028, sink=-0.014,
+    )
+    ID.shoulder_collar(
+        K, 'H7_fs_shoulder_stern', -2.72, -2.65,
+        [(y, z) for _, y, z in ring(-2.72)], [(y, z) for _, y, z in ring(-2.65)],
+        skip_fn=lambda y, z: abs(y) < 0.84,
+        base_out=0.016, crown_out=0.028, sink=-0.014,
+    )
+
+    # 3c. Raised command armor frame around receiver fin + upper-facet hull registry plates + foredeck Meridian crest.
+    p_cmd, n_cmd = surf_deck(1.10, 0.0)
+    ID.armor_plate_frame(
+        K, 'H7_fs_cmdframe', p_cmd, (1.0, 0.0, 0.0), n_cmd,
+        length=0.58, width=0.28, border=0.036, height=0.022, sink=0.015, registry_bars=False, scale=0.45,
+    )
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        p_reg, n_reg, t_reg = surf_upper(0.62, side, 0.46)
+        ID.armor_plate_frame(
+            K, 'H7_fs_regplate_%s' % sn, p_reg, t_reg, n_reg,
+            length=0.52, width=0.135, border=0.022, height=0.018, sink=0.014, registry_bars=True, scale=0.42,
+        )
+    ID.meridian_insignia_crest(
+        K, 'H7_fs_crest', 1.98, 0.0, lambda x, y: deck_z(x) + PLATE_TOP,
+        half_x=0.38, half_y=0.68, scale=0.44,
+    )
+
+    # 4. Recessed cool-blue flank optical slit galleries along the upper facets (clear of Q2/Q3, seams, boarding doors).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for tag, gx, glen, gpanes in (
+            ('bow',  1.90, 0.34, 3),
+            ('fwd',  1.16, 0.38, 3),
+            ('mid', -0.72, 0.44, 4),
+        ):
+            p_g, n_g, t_g = surf_upper(gx, side, 0.46)
+            ID.recessed_slit_gallery(
+                K, 'H7_fs_gallery_%s_%s' % (tag, sn), p_g, t_g, n_g,
+                glen, 0.044, panes=gpanes, depth=0.022, sink=0.016, lintel_ext=0.038, scale=0.44,
+            )
+
+    # 5. Restrained cool blue-white naval approach markers (boarding doors & bow/stern deck shoulders).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for k, mx in enumerate((-0.24, 0.20)):
+            p_m, n_m, t_m = surf_upper(mx, side, 0.72)
+            ID.naval_approach_marker(
+                K, 'H7_fs_marker_door%d_%s' % (k, sn), p_m, t_m, n_m,
+                length=0.10, width=0.028, height=0.016, sink=0.012,
+            )
+        for tag, mx, yin in (('bow', 2.92, 0.14), ('stern', -2.66, 0.16)):
+            p_m, n_m = surf_deck(mx, side * (0.83 * station(mx)[0] - yin))
+            ID.naval_approach_marker(
+                K, 'H7_fs_marker_%s_%s' % (tag, sn), p_m, (1.0, 0.0, 0.0), n_m,
+                length=0.10, width=0.028, height=0.016, sink=0.012,
+            )
+
+
 def build(K):
     import kit
     kit.MATS.update(kit.HP.MATS)
@@ -587,6 +751,7 @@ def build(K):
     machinery(K)
     interior(K)
     plates(K)
+    meridian_trim(K, kit.HP)
     K.colour('Navy grey and steel-blue trim', -3.25, 3.25, 'outer armour and panel edges')
     K.colour('Implant blue', -2.89, 3.22, 'segmented flank race')
     K.colour('no rust, no warm light, no asymmetry', -3.25, 3.25, 'factions.md Never')
