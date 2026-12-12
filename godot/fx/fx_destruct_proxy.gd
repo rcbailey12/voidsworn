@@ -29,6 +29,7 @@ const O_IN := 2
 
 static var enabled_override := -1   # probes and checks: 1 on, 0 off, -1 the default (on unless VS_DESTRUCT_PROXY=0)
 static var _cache := {}
+static var _surface_boxes := {}     # immutable mesh ID and surface -> local AABB, no mesh references
 static var _order: Array = []       # _cache keys, least recently used first
 static var _cut_cache := {}
 static var _cut_order: Array = []
@@ -67,6 +68,7 @@ static func clear_static() -> void:
 		for entry: Array in c.values():
 			_drop(entry)
 	_cache.clear()
+	_surface_boxes.clear()
 	_order.clear()
 	_cut_cache.clear()
 	_cut_order.clear()
@@ -78,6 +80,39 @@ static func clear_static() -> void:
 # A fresh session (probes and checks): the same as the quit path.
 static func clear_session() -> void:
 	clear_static()
+
+
+# The coarse mesh box remains the LOD bound and the fallback. Scan only multi-surface
+# meshes on the worker, once per immutable source. Poses never enter the shared cache.
+static func surface_box(sd: Dictionary) -> AABB:
+	var fallback: AABB = sd["aabb"]
+	var mesh: Variant = sd.get("mesh")
+	if int(sd.get("n", 1)) <= 1 or not mesh is ArrayMesh:
+		return fallback
+	var arrays: Array = sd["arrays"]
+	if not arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+		return fallback
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	if v.is_empty():
+		return fallback
+	var key := [(mesh as ArrayMesh).get_instance_id(), int(sd["si"]), v.size()]
+	var xf: Transform3D = sd["xf"]
+	_mutex.lock()
+	var generation := _gen
+	var cached: Variant = _surface_boxes.get(key)
+	_mutex.unlock()
+	if cached is AABB:
+		return xf * (cached as AABB)
+	var box := AABB(v[0], Vector3.ZERO)
+	for p: Vector3 in v:
+		if not p.is_finite():
+			return fallback
+		box = box.expand(p)
+	_mutex.lock()
+	if generation == _gen:
+		_surface_boxes[key] = box
+	_mutex.unlock()
+	return xf * box
 
 
 # Add the time since t_us (microseconds) to prof[key] in milliseconds; returns now.
@@ -504,7 +539,6 @@ static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0, pmarks
 	var lin: Array = [all_part]
 	var lflags := PackedByteArray([F_NEAR | F_CUT | F_REFINE])
 	var cand := PackedInt32Array()
-	var rcand := PackedInt32Array()
 	var tl := PackedInt32Array()
 	tl.resize(st.tris)
 	var tf := PackedByteArray()
@@ -579,12 +613,10 @@ static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0, pmarks
 				still.append(li)
 				continue
 			cand.append_array(tris)
-			if (fl & F_REFINE) != 0:
-				rcand.append_array(tris)
 			for t: int in tris:
 				tl[t] = li
 				tf[t] = fl
-	return {"cand": cand, "rcand": rcand, "tl": tl, "tf": tf, "lists": lists, "maps": maps, "lin": lin,
+	return {"cand": cand, "tl": tl, "tf": tf, "lists": lists, "maps": maps, "lin": lin,
 		"leaves": leaves_on, "still": still}
 
 

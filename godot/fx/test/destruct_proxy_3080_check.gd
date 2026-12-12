@@ -153,6 +153,10 @@ func _ok(cond: bool, what: String) -> void:
 func _run() -> void:
 	world = Node3D.new()
 	root.add_child(world)
+	_shared_lip()
+	_surface_bounds()
+	_midpoint_channels()
+	_cut_blocks()
 	for spec in [[true, "ithar"], [false, "ithar"], [true, "voidsworn"]]:
 		await _case(bool(spec[0]), str(spec[1]))
 	_two_ships()
@@ -173,6 +177,154 @@ func _run() -> void:
 		return
 	print("destruct_proxy_3080_check PASS")
 	quit()
+
+
+# Two cut edges leave the same welded corner. One edge has two kept faces.
+# Morton visits the low-Z edge first, while the grid visits the high-Z edge
+# first. Both the winning face and the order of the bevel slots must match.
+func _shared_lip() -> void:
+	PROXY.clear_session()
+	var v := PackedVector3Array([Vector3(2, 1, 2), Vector3(2, 1, 2.5), Vector3(2, 1, 1.5),
+		Vector3(1, 1, 2), Vector3(1, 1, 2.25), Vector3(1, 1, 1.75), Vector3(3.5, 1, 2),
+		Vector3(12, 1, 2), Vector3(13, 1, 2), Vector3(12, 1, 3)])
+	var idx := PackedInt32Array([0,1,3, 1,0,6, 0,2,5, 2,0,6, 0,1,4])
+	while idx.size() < PROXY.MIN_TRIS * 3:
+		idx.append(7)
+		idx.append(8)
+		idx.append(9)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_INDEX] = idx
+	var hole := BREACH.hole(null, Vector3(2.6, 1, 2), Vector3.UP, 0.5, 0.0, 0.0, 0.42)
+	hole.v2 = 0
+	hole.tess = 0.0
+	hole.ov = 0.0
+	# Force both outgoing bevels into one weld slot. The second one must move.
+	hole.th = BREACH.SW_BEVEL_WELD * 0.6
+	var base := 7 << 32
+	var key := BREACH._edge_key(v[0], v[1], 0.001)
+	var first := []
+	for mode in [0, 1]:
+		PROXY.enabled_override = mode
+		var sd := {"arrays": arr, "xf": Transform3D.IDENTITY, "authored": true, "mesh": ArrayMesh.new()}
+		BREACH._prepare_surface(sd, 4.0)
+		var edges := {}
+		BREACH._surface(sd, [hole], [BREACH.Part.new()], edges, 0.001, 4.0, 0.001, 0.008, null, {}, base)
+		var rim: Array[Dictionary] = []
+		for ed: Dictionary in edges.values():
+			if ed.has("k") and ed.has("r"): rim.append(ed)
+		var shared: Dictionary = edges.get(key, {})
+		_ok(sd.has("stand") == (mode == 1) and rim.size() == 2 and shared.get("k") == 2
+				and shared.get("kt") == base + 4 and shared.get("rt") == base + 1,
+			"shared lip %d: later kept face and removed owner survive the surface offset" % mode)
+		var part := BREACH.Part.new()
+		BREACH._emit_sunward_rim(rim, [hole], [part])
+		var actual := [part.pos, part.nrm, part.col]
+		if mode == 0:
+			first = actual
+			var swapped := BREACH.Part.new()
+			rim.reverse()
+			BREACH._emit_sunward_rim(rim, [hole], [swapped])
+			var grid := CANON.wound_canon({"inside_a": BREACH._merged([hole], [part], false)}, 4.0)
+			var other := CANON.wound_canon({"inside_a": BREACH._merged([hole], [swapped], false)}, 4.0)
+			_ok(CANON.diff(grid, other).has("inside_lip"), "shared lip: reversing first visits changes drawn geometry")
+		_ok(not part.pos.is_empty() and actual == first, "shared lip %d: exact welded bevel positions, normals and colors" % mode)
+	PROXY.enabled_override = -1
+
+
+func _surface_bounds() -> void:
+	var mesh := CANON.dense_mesh(165, false)
+	var far := BoxMesh.new().get_mesh_arrays()
+	far[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, Vector3(60, 0, 0)) * (far[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, far)
+	mesh.surface_set_material(1, StandardMaterial3D.new())
+	var pose := Transform3D(Basis(Vector3.UP, 0.47), Vector3(1, 2, 3))
+	var made := CANON.synthetic_ship(world, 0, false, true, "ithar", null, "bounds", Vector3.ZERO, mesh, 0.0, pose)
+	var s = made[1]
+	s._orig = BREACH.gather(s)
+	var xf: Transform3D = s._orig[0]["xf"]
+	var hit := BREACH.dent(xf * Vector3(0, 2.5, 0), Vector3.UP, 1.5, 0.1, 7.0)
+	var marks := [hit]
+	var canon := {}
+	for mode in [0, 1]:
+		PROXY.enabled_override = mode
+		var cache := {}
+		var res := CANON.worker_rebuild(s, marks, cache)
+		print("dense multi-surface proxy=", mode, " ms=", res["ms"], " phases=", res["surface_ms"])
+		_ok(cache.keys() == [0] and res["surfs"].size() == 2 and res["surfs"][0] != null and res["surfs"][1] == null,
+			"bounds %d: distant grid skipped without renumbering surfaces" % mode)
+		var actual := CANON.wound_canon(res, s.hull.L)
+		if mode == 0: canon = actual
+		_ok(CANON.diff(canon, actual).is_empty(), "bounds %d: rotated dense wound matches grid" % mode)
+	# Bypass the surface bound with the same input arrays and mesh-wide fallback.
+	var tight: Array = s._orig
+	s._orig = [tight[0].duplicate(), tight[1].duplicate()]
+	for sd: Dictionary in s._orig:
+		sd.erase("mesh")
+	PROXY.enabled_override = 0
+	var full := {}
+	var reference := CANON.worker_rebuild(s, marks, full)
+	_ok(full.size() == 2 and CANON.diff(canon, CANON.wound_canon(reference, s.hull.L)).is_empty(),
+		"bounds: full scan and tight boxes give identical geometry")
+	var far_hit := BREACH.dent(xf * Vector3(60, 0.5, 0), Vector3.UP, 1.0, 0.1, 8.0)
+	_ok(BREACH._prepare_surfaces(tight, [far_hit], 1.0, {}, null) == PackedInt32Array([1]),
+		"bounds: later hit reaches the second surface in its captured pose")
+	PROXY.enabled_override = -1
+	made[0].queue_free()
+
+
+func _midpoint_channels() -> void:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.RIGHT, Vector3.UP])
+	arr[Mesh.ARRAY_TANGENT] = PackedFloat32Array([1,0,0,-1, 0,1,0,1])
+	arr[Mesh.ARRAY_CUSTOM0] = PackedByteArray([9,8, 3,2])
+	arr[Mesh.ARRAY_BONES] = PackedInt32Array([3,4, 5,6])
+	var parents: Array[Vector2i] = [Vector2i(1,0), Vector2i(2,0)]
+	var out := arr.duplicate()
+	for k: int in [Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_BONES]:
+		BREACH._extend_channel(out, k, 2, parents)
+	var n := (Vector3(1,1,0).normalized() + Vector3.RIGHT).normalized()
+	var t: PackedFloat32Array = out[Mesh.ARRAY_TANGENT]
+	_ok(out[Mesh.ARRAY_NORMAL][3] == n and Vector3(t[12], t[13], t[14]) == n and t[15] == 1.0
+			and out[Mesh.ARRAY_CUSTOM0].slice(6) == PackedByteArray([3,2])
+			and out[Mesh.ARRAY_BONES].slice(6) == PackedInt32Array([5,6]) and arr[Mesh.ARRAY_NORMAL].size() == 2,
+		"midpoints: normalized parents, first-parent W, byte and bone IDs, immutable source")
+
+
+func _cut_blocks() -> void:
+	var box := BoxMesh.new()
+	box.subdivide_width = 60
+	box.subdivide_height = 60
+	box.subdivide_depth = 60
+	var arr := box.get_mesh_arrays()
+	var sd := {"arrays": arr, "xf": Transform3D(Basis.from_scale(Vector3(-2, 1, 3)), Vector3.ZERO),
+		"mat": StandardMaterial3D.new(), "interior": true}
+	var plan := {"L": 3.0, "n_main": 2, "n_frag": 0, "bite": {}, "chips": {}, "breaks": [
+		{"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.BACK, "k": 0.0, "zk": 0.0, "waves": []}]}
+	var job := {"L": 3.0, "faction": "ithar"}
+	var seeds := PackedVector3Array([Vector3.LEFT, Vector3.RIGHT])
+	for authored in [false, true]:
+		job["authored"] = authored
+		sd["interior"] = not authored
+		sd["skin"] = authored
+		var serial := DEATH._blank_pieces(job, plan, 2, 2)
+		var parallel := DEATH._blank_pieces(job, plan, 2, 2)
+		PROXY.enabled_override = 0
+		DEATH._cut_surface(job, sd, serial, 2, plan, [], seeds, null)
+		PROXY.enabled_override = 1
+		var work := DEATH.CutWork.new()
+		var tid := WorkerThreadPool.add_task(func() -> void:
+			DEATH._cut_surface(job, sd, parallel, 2, plan, [], seeds, null, work, true))
+		WorkerThreadPool.wait_for_task_completion(tid)
+		var ids = DEATH.take_cut_helper_ids()
+		if ids != null:
+			for id in ids: WorkerThreadPool.wait_for_task_completion(id)
+		_ok(serial[0]["n"] > 0 and serial[1]["n"] > 0 and serial == parallel,
+			"death blocks: mirrored pieces, attributes and samples match serial (authored=%s)" % authored)
+		print("death surface authored=", authored, " usec=", work.surface_usec)
+	PROXY.enabled_override = -1
 
 
 # Kept overlay copies stay inside their budget however many ship poses use one stand-in, and the least recently used

@@ -687,51 +687,9 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 			lmin = minf(lmin, maxf(E.tess, tess_min))
 	var lmin2 := lmin * lmin
 	var nv0 := P.size()
-	# attributes to interpolate: [array index, comps, kind] (kind 0 vec3, 1 vec2, 2 color, 3 float comps, 4 copy bytes, 5 copy ints)
-	var attrs: Array = []
-	var A := arr.duplicate()
-	for k in Mesh.ARRAY_MAX:
-		var v: Variant = A[k]
-		if k == Mesh.ARRAY_INDEX or is_same(v, null):
-			continue
-		if v is PackedVector3Array:
-			var pv3: PackedVector3Array = v as PackedVector3Array
-			if pv3.size() != nv0:
-				return {}
-			attrs.append([k, 3, 0])
-			A[k] = pv3.duplicate()
-		elif v is PackedVector2Array:
-			var pv2: PackedVector2Array = v as PackedVector2Array
-			if pv2.size() != nv0:
-				return {}
-			attrs.append([k, 2, 1])
-			A[k] = pv2.duplicate()
-		elif v is PackedColorArray:
-			var pcol: PackedColorArray = v as PackedColorArray
-			if pcol.size() != nv0:
-				return {}
-			attrs.append([k, 4, 2])
-			A[k] = pcol.duplicate()
-		elif v is PackedFloat32Array:
-			var pf32: PackedFloat32Array = v as PackedFloat32Array
-			if pf32.size() <= 0 or pf32.size() % nv0 != 0:
-				return {}
-			attrs.append([k, pf32.size() / nv0, 3])
-			A[k] = pf32.duplicate()
-		elif v is PackedByteArray:
-			var pbyte: PackedByteArray = v as PackedByteArray
-			if pbyte.size() <= 0 or pbyte.size() % nv0 != 0:
-				return {}
-			attrs.append([k, pbyte.size() / nv0, 4])
-			A[k] = pbyte.duplicate()
-		elif v is PackedInt32Array:
-			var pi32: PackedInt32Array = v as PackedInt32Array
-			if pi32.size() <= 0 or pi32.size() % nv0 != 0:
-				return {}
-			attrs.append([k, pi32.size() / nv0, 5])
-			A[k] = pi32.duplicate()
-		else:
-			return {}
+	# Child positions drive later passes. Other channels need only the ordered
+	# parent pairs, including the original orientation for tangent W and IDs.
+	var parents: Array[Vector2i] = []
 	var P2 := P.duplicate()
 	var I2 := idx.duplicate()
 	var C2 := cand.duplicate()
@@ -760,122 +718,159 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 			var ns := int(s01) + int(s12) + int(s20)
 			if ns == 0:
 				continue
-			var tris: Array = []
+			var at := t * 3
+			var tail := I2.size()
+			I2.resize(tail + 3 * ns)
 			if ns == 3:
-				var m01 := _mid(A, attrs, P2, mids, i0, i1)
-				var m12 := _mid(A, attrs, P2, mids, i1, i2)
-				var m20 := _mid(A, attrs, P2, mids, i2, i0)
-				tris = [[i0, m01, m20], [m01, i1, m12], [m20, m12, i2], [m01, m12, m20]]
+				var m01 := _mid(P2, parents, mids, i0, i1)
+				var m12 := _mid(P2, parents, mids, i1, i2)
+				var m20 := _mid(P2, parents, mids, i2, i0)
+				I2[at + 1] = m01
+				I2[at + 2] = m20
+				I2[tail] = m01
+				I2[tail + 1] = i1
+				I2[tail + 2] = m12
+				I2[tail + 3] = m20
+				I2[tail + 4] = m12
+				I2[tail + 5] = i2
+				I2[tail + 6] = m01
+				I2[tail + 7] = m12
+				I2[tail + 8] = m20
 			else:
-				# rotate so the split edges come first: (a, b, c) with ab split, and bc too when two are split
+				# Rotate to put the split edge(s) first, preserving winding.
 				var a := i0
 				var b := i1
 				var c := i2
+				if (ns == 1 and s12) or (ns == 2 and not s01):
+					a = i1
+					b = i2
+					c = i0
+				elif (ns == 1 and s20) or (ns == 2 and not s12):
+					a = i2
+					b = i0
+					c = i1
+				var mab := _mid(P2, parents, mids, a, b)
 				if ns == 1:
-					if s12:
-						a = i1; b = i2; c = i0
-					elif s20:
-						a = i2; b = i0; c = i1
-					var m := _mid(A, attrs, P2, mids, a, b)
-					tris = [[a, m, c], [m, b, c]]
+					I2[at] = a
+					I2[at + 1] = mab
+					I2[at + 2] = c
+					I2[tail] = mab
+					I2[tail + 1] = b
+					I2[tail + 2] = c
 				else:
-					if not s01:
-						a = i1; b = i2; c = i0
-					elif not s12:
-						a = i2; b = i0; c = i1
-					var mab := _mid(A, attrs, P2, mids, a, b)
-					var mbc := _mid(A, attrs, P2, mids, b, c)
-					tris = [[mab, b, mbc], [a, mab, mbc], [a, mbc, c]]
-			for j in tris.size():
-				var tr: Array = tris[j]
-				var slot_t: int = t
-				if j > 0:
-					slot_t = I2.size() / 3
-					I2.append(0)
-					I2.append(0)
-					I2.append(0)
-					C2.append(slot_t)
-					added += 1
-				I2[slot_t * 3] = int(tr[0])
-				I2[slot_t * 3 + 1] = int(tr[1])
-				I2[slot_t * 3 + 2] = int(tr[2])
-				nxt.append(slot_t)
+					var mbc := _mid(P2, parents, mids, b, c)
+					I2[at] = mab
+					I2[at + 1] = b
+					I2[at + 2] = mbc
+					I2[tail] = a
+					I2[tail + 1] = mab
+					I2[tail + 2] = mbc
+					I2[tail + 3] = a
+					I2[tail + 4] = mbc
+					I2[tail + 5] = c
+			nxt.append(t)
+			for j in ns:
+				var child := tail / 3 + j
+				C2.append(child)
+				nxt.append(child)
+			added += ns
 		queue = nxt
 	if added == 0:
 		return {}
+	var A := arr.duplicate()
+	for k in Mesh.ARRAY_MAX:
+		if k == Mesh.ARRAY_INDEX or is_same(A[k], null):
+			continue
+		if _cancelled(cancel) or not _extend_channel(A, k, nv0, parents):
+			return {}
 	return {"arr": A, "P": P2, "idx": I2, "cand": C2}
 
 
-# The midpoint vertex of edge ia-ib (shared by both triangles on a welded edge), every attribute interpolated.
-# Issue 3250: every attribute branch binds its exact Packed*Array type so zero dynamic Variant operators run on workers.
-static func _mid(A: Array, attrs: Array, P2: PackedVector3Array, mids: Dictionary, ia: int, ib: int) -> int:
+static func _mid(P2: PackedVector3Array, parents: Array[Vector2i], mids: Dictionary, ia: int, ib: int) -> int:
 	var key := Vector2i(mini(ia, ib), maxi(ia, ib))
 	var got: Variant = mids.get(key)
 	if got is int:
 		return int(got)
 	var ni := P2.size()
 	P2.append((P2[ia] + P2[ib]) * 0.5)
-	for at_v: Variant in attrs:
-		var at: Array = at_v as Array
-		var k: int = int(at[0])
-		var cmp: int = int(at[1])
-		var kind: int = int(at[2])
-		match kind:
-			0:
-				var pv3: PackedVector3Array = A[k] as PackedVector3Array
-				var a3: Vector3 = pv3[ia]
-				var b3: Vector3 = pv3[ib]
-				var m: Vector3 = (a3 + b3) * 0.5
-				if k == Mesh.ARRAY_NORMAL and m.length_squared() > 1e-12:
-					m = m.normalized()
-				pv3.append(m)
-				A[k] = pv3
-			1:
-				var pv2: PackedVector2Array = A[k] as PackedVector2Array
-				var a2: Vector2 = pv2[ia]
-				var b2: Vector2 = pv2[ib]
-				pv2.append((a2 + b2) * 0.5)
-				A[k] = pv2
-			2:
-				var pcol: PackedColorArray = A[k] as PackedColorArray
-				var ca: Color = pcol[ia]
-				var cb: Color = pcol[ib]
-				pcol.append(ca.lerp(cb, 0.5))
-				A[k] = pcol
-			3:
-				var pf32: PackedFloat32Array = A[k] as PackedFloat32Array
-				var vals := PackedFloat32Array()
-				vals.resize(cmp)
-				var base_a: int = ia * cmp
-				var base_b: int = ib * cmp
-				for q: int in cmp:
-					var fa: float = pf32[base_a + q]
-					var fb: float = pf32[base_b + q]
-					vals[q] = (fa + fb) * 0.5
-				if k == Mesh.ARRAY_TANGENT and cmp == 4:
-					var tv := Vector3(vals[0], vals[1], vals[2])
-					if tv.length_squared() > 1e-12:
-						tv = tv.normalized()
-					vals[0] = tv.x
-					vals[1] = tv.y
-					vals[2] = tv.z
-					vals[3] = pf32[base_a + 3]
-				pf32.append_array(vals)
-				A[k] = pf32
-			4:
-				var pbyte: PackedByteArray = A[k] as PackedByteArray
-				var base_a: int = ia * cmp
-				for q: int in cmp:
-					pbyte.append(pbyte[base_a + q])
-				A[k] = pbyte
-			5:
-				var pi32: PackedInt32Array = A[k] as PackedInt32Array
-				var base_a: int = ia * cmp
-				for q: int in cmp:
-					pi32.append(pi32[base_a + q])
-				A[k] = pi32
+	parents.append(Vector2i(ia, ib))
 	mids[key] = ni
 	return ni
+
+
+# Bind and grow a private typed channel once. Read each already-rounded, normalized
+# parent back from that channel so later passes see exactly the same intermediate values.
+static func _extend_channel(A: Array, k: int, n: int, parents: Array[Vector2i]) -> bool:
+	var src: Variant = A[k]
+	var total := n + parents.size()
+	if src is PackedVector3Array:
+		var v: PackedVector3Array = (src as PackedVector3Array).duplicate()
+		if v.size() != n: return false
+		v.resize(total)
+		for j in parents.size():
+			var p := parents[j]
+			var m := (v[p.x] + v[p.y]) * 0.5
+			if k == Mesh.ARRAY_NORMAL and m.length_squared() > 1e-12:
+				m = m.normalized()
+			v[n + j] = m
+		A[k] = v
+	elif src is PackedVector2Array:
+		var v: PackedVector2Array = (src as PackedVector2Array).duplicate()
+		if v.size() != n: return false
+		v.resize(total)
+		for j in parents.size():
+			var p := parents[j]
+			v[n + j] = (v[p.x] + v[p.y]) * 0.5
+		A[k] = v
+	elif src is PackedColorArray:
+		var v: PackedColorArray = (src as PackedColorArray).duplicate()
+		if v.size() != n: return false
+		v.resize(total)
+		for j in parents.size():
+			var p := parents[j]
+			v[n + j] = v[p.x].lerp(v[p.y], 0.5)
+		A[k] = v
+	elif src is PackedFloat32Array:
+		var v: PackedFloat32Array = (src as PackedFloat32Array).duplicate()
+		if v.is_empty() or v.size() % n != 0: return false
+		var width := v.size() / n
+		v.resize(total * width)
+		for j in parents.size():
+			var a := parents[j].x * width
+			var b := parents[j].y * width
+			var dest := (n + j) * width
+			for q in width:
+				v[dest + q] = (v[a + q] + v[b + q]) * 0.5
+			if k == Mesh.ARRAY_TANGENT and width == 4:
+				var tv := Vector3(v[dest], v[dest + 1], v[dest + 2])
+				if tv.length_squared() > 1e-12:
+					tv = tv.normalized()
+				v[dest] = tv.x
+				v[dest + 1] = tv.y
+				v[dest + 2] = tv.z
+				v[dest + 3] = v[a + 3]
+		A[k] = v
+	elif src is PackedByteArray:
+		var v: PackedByteArray = (src as PackedByteArray).duplicate()
+		if v.is_empty() or v.size() % n != 0: return false
+		var width := v.size() / n
+		v.resize(total * width)
+		for j in parents.size():
+			for q in width:
+				v[(n + j) * width + q] = v[parents[j].x * width + q]
+		A[k] = v
+	elif src is PackedInt32Array:
+		var v: PackedInt32Array = (src as PackedInt32Array).duplicate()
+		if v.is_empty() or v.size() % n != 0: return false
+		var width := v.size() / n
+		v.resize(total * width)
+		for j in parents.size():
+			for q in width:
+				v[(n + j) * width + q] = v[parents[j].x * width + q]
+		A[k] = v
+	else:
+		return false
+	return true
 
 
 # ---------------------------------------------------------------- the worker
@@ -969,8 +964,15 @@ static func _cancelled(cancel: HULL.GeometryCancel) -> bool:
 
 # Hash only the surfaces this job touches, on copies owned by the worker and reusable for the next rebuild.
 static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dictionary,
-		cancel: HULL.GeometryCancel) -> PackedInt32Array:
+		cancel: HULL.GeometryCancel, margin := 0.0) -> PackedInt32Array:
 	var active := PackedInt32Array()
+	var reach: Array[float] = []
+	for e: Ent in ents:
+		# Keep the original displacement allowance, plus slot ends, open edges,
+		# overlay depth and the weld tolerance even on zero-thickness plates.
+		var r := maxf(sqrt(e.inf2) + e.ov, maxf(sqrt(e.cutr2), e.treach + e.hl))
+		r = maxf(r, Vector2(e.ov + e.hl, e.ov * 0.6 + absf(e.depth)).length())
+		reach.append(r + e.th + margin + 1e-5)
 	for k in surfs.size():
 		if _cancelled(cancel):
 			return active
@@ -978,14 +980,23 @@ static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dic
 		if bool(sd.get("interior", false)):
 			continue
 		var aabb: AABB = sd["aabb"]
-		for e: Ent in ents:
-			if aabb.grow(sqrt(e.inf2) + e.ov).has_point(e.c):
-				if not cache.has(k):
-					var prepared := sd.duplicate()
-					_prepare_surface(prepared, cell)
-					cache[k] = prepared
-				active.append(k)
-				break
+		var coarse := int(sd.get("n", 1)) > 1
+		for i in ents.size():
+			var e: Ent = ents[i]
+			if not aabb.grow(reach[i]).has_point(e.c):
+				continue
+			if coarse:
+				aabb = PROXY.surface_box(sd)
+				coarse = false
+				if not aabb.grow(reach[i]).has_point(e.c):
+					continue
+			if not cache.has(k):
+				var prepared := sd.duplicate()
+				prepared["aabb"] = aabb
+				_prepare_surface(prepared, cell)
+				cache[k] = prepared
+			active.append(k)
+			break
 	return active
 
 
@@ -1436,7 +1447,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		parts.append(Part.new())
 	var surfs: Array = job["surfs"]
 	var cell := float(job.get("cell", 1.0))
-	var active := _prepare_surfaces(surfs, ents, cell, surface_cache, cancel)
+	var active := _prepare_surfaces(surfs, ents, cell, surface_cache, cancel, q + absf(float(job.get("ovl", 0.02))))
 	var out_s: Array = []
 	out_s.resize(surfs.size())
 	var edges := {}
@@ -1673,9 +1684,10 @@ static func _proxy_marks(ents: Array) -> Array[PROXY.Mark]:
 	return out
 
 
-# Issue 3080: order the stand-in's refinement subset in the exact same cell-grid visit order as the baseline grid
-# path (ascending t per cell, cells in ei -> cx -> cy -> cz order, then big plates), so cap-bound surfaces hitting
-# REFINE_MAX_TRIS split the exact same triangles as unchanged main without altering the proxy-off baseline order.
+# Reproduce grid visits (mark, x, y, z, ascending triangle, then big plates).
+# This order controls the split cap, floating-point face sums and the FIRST visit
+# to each welded edge. The latter decides which Sunward bevel gets a contested slot,
+# independently of which triangle ultimately contributes that edge's geometry.
 static func _grid_order_subset(P: PackedVector3Array, idx: PackedInt32Array, rcand: PackedInt32Array,
 		ents: Array, cell: float) -> PackedInt32Array:
 	var sorted := rcand.duplicate()
@@ -1767,14 +1779,12 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	# issue 3080: the stand-in's per-triangle flags and per-list overlay answers (empty on the grid path: test everything)
 	var tf := PackedByteArray()
 	var lin: Array = []
-	var rcand := PackedInt32Array()
 	var still := PackedInt32Array()
 	var stand: PROXY.Stand = sd.get("stand") as PROXY.Stand
 	if not is_same(stand, null):
 		var g: Dictionary = PROXY.gather(stand, ents, tess_min, float(sd.get("stand_slack", 0.0)), _proxy_marks(ents))
 		still = g["still"]
 		cand = g["cand"]
-		rcand = g["rcand"]
 		lists = g["lists"]
 		maps = g["maps"]
 		tl = g["tl"]
@@ -1837,7 +1847,12 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	# split the big triangles near cutting and denting marks first, so a hole smaller than a plate can still be cut
 	var rcand_in := cand
 	if not is_same(stand, null):
-		rcand_in = _grid_order_subset(P, idx, rcand, ents, cell) if not rcand.is_empty() else PackedInt32Array()
+		cand = _grid_order_subset(P, idx, cand, ents, cell)
+		rcand_in = PackedInt32Array()
+		for t: int in cand:
+			if (tf[t] & PROXY.F_REFINE) != 0:
+				rcand_in.append(t)
+	t_us = PROXY.lap(prof, "order", t_us)
 	var rf: Dictionary = _refine(arr, P, idx, rcand_in, ents, tess_min, cancel) if not rcand_in.is_empty() else {}
 	if _cancelled(cancel):
 		return null
