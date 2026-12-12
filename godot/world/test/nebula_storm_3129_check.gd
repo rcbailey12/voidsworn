@@ -16,6 +16,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const WORLD := preload("res://world/world.gd")
 const LIVING := preload("res://world/world_living.gd")
 const ION := preload("res://world/ion_storm.gd")
+const GAS_CAPTURE := preload("res://world/gas_2035_capture.gd")
 const LOOK := preload("res://render/look.gd")
 const LS := preload("res://render/line_style.gd")
 const BL := preload("res://world/board_look.gd")
@@ -248,6 +249,10 @@ func _check_shaders_and_palette() -> void:
 	_check(LIVING.GAS_SHADER.contains("c_dust") and LIVING.GAS_SHADER.contains("dust_pocket")
 		and LIVING.GAS_SHADER.contains("billow_a") and LIVING.GAS_SHADER.contains("billow_b") and LIVING.GAS_SHADER.contains("billow_c"),
 		"N2: GAS_SHADER samples all three authored billow maps and separates dark dust cores")
+	var uv := LIVING.GAS_SHADER.get_slice("vec2 buv = ", 1).get_slice(";", 0)
+	_check(uv.contains("vQ") and uv.contains("gas_time") and not uv.contains(".xz")
+		and LIVING.GAS_SHADER.contains("gas_card_sun(vI.y,") and LIVING.GAS_SHADER.contains("dot(b_norm, card_sun)"),
+		"N2: drifting relief and the sun use the rotated card plane at every camera angle")
 	_check(LIVING.GAS_SHADER.count("// WAKE_SHIFT") == 1 and LIVING.GAS_SHADER.count("// WAKE_THIN") == 1
 		and LIVING.FOG_SHADER.count("// WAKE_SHIFT") == 1 and LIVING.FOG_SHADER.count("// WAKE_THIN") == 1,
 		"N2: WAKE_SHIFT and WAKE_THIN markers stay intact in card and fog shaders")
@@ -392,6 +397,30 @@ func _check_storm_setup(living) -> void:
 			_check(valid, "S2: cards and fog use only the strongest active flashes (%d of %d)" % [count, amount])
 
 
+func _check_capture_weather(living, gfx) -> void:
+	var fp: Dictionary = living._filament_patches[0]
+	var center: Vector3 = fp.center
+	var focus: Vector3 = fp.slots[0].pos
+	for target in [focus, center]:
+		# The captures pause the world while combat setup advances gfx.now.
+		gfx.now += 0.8
+		GAS_CAPTURE._stage_weather(living, true, center, target)
+		var phases := []
+		for slot in fp.slots:
+			if slot.amp > 0.65:
+				phases.append(slot.travel)
+		phases.sort()
+		_check(phases.size() == 3 and phases[0] > 0.15 and phases[2] < 0.50
+			and phases[1] - phases[0] > 0.1 and phases[2] - phases[1] > 0.1,
+			"S2 capture: three staggered arcs near peak on the FX clock (%s)" % str(phases))
+		for mat in living.storm_mats:
+			_check(mat.get_shader_parameter("flash_count") == 3,
+				"S2 capture: storm cards and fog see the same three active surges")
+	GAS_CAPTURE._stage_weather(living, false, center, focus)
+	for mat in living.storm_mats:
+		_check(mat.get_shader_parameter("flash_count") == 0, "N2 capture: no residual storm flashes")
+
+
 func _check_battle_states() -> void:
 	OS.unset_environment("VS_STORM_BOLTS")
 	OS.set_environment("VS_NEBULA_ROUTE", "fog")
@@ -498,6 +527,7 @@ func _check_battle_states() -> void:
 		"S2 idle: filaments keep subtle ambient magnetic shimmer (%.3f)" % idle_amp)
 	_check(living._corona_mmi == null or not living._corona_mmi.visible,
 		"S2 idle: StormHullCorona hidden until storm_drained fires")
+	_check_capture_weather(living, gfx)
 
 	# 4. Mid-discharge cascade (Standard and Reduced Flashing) + WCAG < 3 flashes/s budget
 	for reduced in [false, true]:
@@ -513,6 +543,7 @@ func _check_battle_states() -> void:
 		var saw_dur_ok := true
 		var lit_storm_gas := false
 		var saw_cyan_light := false
+		var peak_sheet := 0.0
 		for _f in 90:
 			gfx.now += STEP
 			living._process(STEP)
@@ -532,10 +563,13 @@ func _check_battle_states() -> void:
 				var fl = sm.get_shader_parameter("flashes")
 				if int(sm.get_shader_parameter("flash_count")) > 0 and fl is Array and not fl.is_empty() and (fl[0] as Vector4).w > 0.0:
 					lit_storm_gas = true
+					peak_sheet = maxf(peak_sheet, fl[0].w)
 		var tag := "Reduced Flashing" if reduced else "Standard"
 		_check(saw_dur_ok, "S2 %s: travelling filament surges run 0.45 to 0.75 s" % tag)
 		_check(peak_amp <= 0.22 + 1e-4 if reduced else peak_amp > 0.65,
 			"S2 %s: cascade peak amplitude obeys comfort cap (%.3f)" % [tag, peak_amp])
+		_check(peak_sheet <= 0.22 + 1e-4 if reduced else peak_sheet > 0.90,
+			"S2 %s: sheet lightning tracks the allowed surge strength (%.3f)" % [tag, peak_sheet])
 		_check(lit_storm_gas and saw_cyan_light,
 			"S2 %s: filament cascade lights storm clouds and electric-cyan hull bounce OmniLight3D" % tag)
 		_check(gfx.flash_area_log.size() <= 3,

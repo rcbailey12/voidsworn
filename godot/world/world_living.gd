@@ -239,11 +239,11 @@ void fog() {
 
 # Issue 1268 + issue 3129 N2 (RULEBOOK 10.9): one hydrogen-rose nebula in every region and against every faction,
 # split into dark absorption dust cores (NEBULA_DUST) and ionized hydrogen-rose emission ridges (NEBULA_LIT -> crest).
-const NEBULA_LIT := Vector3(0.55, 0.13, 0.22)
-const NEBULA_GLOW := Vector3(1.0, 0.72, 0.76)
-const NEBULA_SHADOW := Vector3(0.09, 0.015, 0.04)
-const NEBULA_DARK := Vector3(0.014, 0.002, 0.006)
-const NEBULA_DUST := Vector3(0.018, 0.006, 0.012)
+const NEBULA_LIT := Vector3(0.80, 0.105, 0.30)
+const NEBULA_GLOW := Vector3(1.18, 0.58, 0.70)
+const NEBULA_SHADOW := Vector3(0.15, 0.014, 0.075)
+const NEBULA_DARK := Vector3(0.025, 0.003, 0.021)
+const NEBULA_DUST := Vector3(0.016, 0.003, 0.014)
 # The one scale table's terrain sizes (issue 710, R247; docs/playbooks/scale.md), world units, HEX_S = 10.
 const GAS_PUFF_MIN := 24.0       # a nebula or storm puff's width
 const GAS_PUFF_MAX := 34.0
@@ -342,6 +342,12 @@ void gas_layer_style(float band, out vec3 scale_v, out vec3 offset_v, out vec2 e
 """
 
 const GAS_CARD_OFFSET := """
+// Transform the landmark into the same rotated plane as the baked RG slopes.
+vec3 gas_card_sun(float spin_seed, vec3 light_v) {
+	float angle = spin_seed * 6.2831;
+	vec2 axis = vec2(cos(angle), sin(angle));
+	return vec3(dot(light_v.xy, axis), dot(light_v.xy, vec2(-axis.y, axis.x)), light_v.z);
+}
 vec2 gas_card_offset(inout vec2 vertex, vec4 card, vec4 centre, mat4 inv_view, float height_scale) {
 	float angle = card.y * 6.2831;
 	mat2 spin = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
@@ -382,14 +388,14 @@ uniform sampler2D billow_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D billow_b : filter_linear_mipmap, repeat_enable;
 uniform sampler2D billow_c : filter_linear_mipmap, repeat_enable;
 uniform vec4 mask_box = vec4(0.0, 0.0, 1.0, 1.0);
-uniform vec3 c_dark = vec3(0.014, 0.002, 0.006);
-uniform vec3 c_shadow = vec3(0.09, 0.015, 0.04);
-uniform vec3 c_lit = vec3(0.55, 0.13, 0.22);
-uniform vec3 c_glow = vec3(1.0, 0.72, 0.76);
-uniform vec3 c_dust = vec3(0.018, 0.006, 0.012);
+uniform vec3 c_dark;
+uniform vec3 c_shadow;
+uniform vec3 c_lit;
+uniform vec3 c_glow;
+uniform vec3 c_dust;
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform vec3 sun_col = vec3(1.0, 0.78, 0.56);
-uniform float dens = 0.5;
+uniform float dens = 0.86;
 uniform float gas_time = 0.0;
 uniform float height_scale = 1.0;
 uniform float glow_from = 0.56;
@@ -402,11 +408,13 @@ uniform float hull_wisp_cap = 0.0;
 varying vec4 vI;
 varying vec2 vQ;
 varying vec3 vW;
+varying vec3 card_sun;
 void vertex() {
 	vI = INSTANCE_CUSTOM; // x size, y spin, z density, floor(w) layer, fract(w) phase
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
 	vec2 q = gas_card_offset(VERTEX.xy, vI, c, INV_VIEW_MATRIX, height_scale);
 	vQ = VERTEX.xy * 2.0;
+	card_sun = gas_card_sun(vI.y, normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz));
 	c.xy += q * vI.x;
 	vW = (INV_VIEW_MATRIX * c).xyz;
 	POSITION = PROJECTION_MATRIX * c;
@@ -429,11 +437,11 @@ void fragment() {
 	float cam_d = length(CAMERA_POSITION_WORLD - vW);
 	// Keep the main bank at close inspection distance. Fade the near veil
 	// before it can fill the lens, leaving the deeper folds in view.
-	float near_cam = smoothstep(6.0, 23.0, cam_d);
+	float near_cam = smoothstep(5.0, 16.0, cam_d);
 	if (near_cam <= 0.001) { discard; }
 	float band = floor(vI.w);
 	float layer = gas_layer(band, vW.y / height_scale);
-	float rs = 1.0 - smoothstep(0.06, 1.0, r);
+	float rs = 1.0 - smoothstep(0.18, 1.0, r);
 	float shape = rs * rs * (3.0 - 2.0 * rs);
 #ifdef HIGH_GAS_CARDS
 	if (shape * layer * near_cam * vI.z < GAS_DENSITY_BOUND) { discard; }
@@ -468,9 +476,10 @@ void fragment() {
 	vec2 cn = gas_cloud3(pl + warp_v, close_k);
 	float n = cn.x;
 	float n_macro = cn.y;
-	// Issue 3129 N2 (RULEBOOK 6.9a): sample authored volumetric cauliflower cloud maps in advected world+card UV
-	// so neighbouring cards fuse seamlessly into one sculpted 3D cloud bank with real ridges and dust pockets.
-	vec2 buv = pl.xz * 0.22 + warp_v.xz * 0.14 + vec2(vI.y * 0.37, -vI.y * 0.29) + vQ * 0.16;
+	// vQ already undoes the card spin, including on height-clipped quads.
+	// Keep the 3D mass continuous across cards, but drift the baked relief in
+	// their own plane so a low camera never foreshortens a texture axis.
+	vec2 buv = vQ * 0.34 + vec2(vI.y, phase) + vec2(0.0032, 0.0017) * gas_time * rate;
 	// Use the same two taps for body and wisp lighting at both zooms.
 	// Rotate the finer field off the broad folds and undo that turn on its slopes.
 	vec2 crest_uv = vec2(-buv.y, buv.x) + vec2(phase, -phase) * 0.31;
@@ -491,10 +500,10 @@ void fragment() {
 	} else {
 		bsample = texture(billow_c, buv * 1.12);
 	}
-	float n_sculpt = clamp(mix(n, n * 0.44 + bsample.a * 0.62, 0.72), 0.0, 1.0);
+	float n_sculpt = clamp(n * 0.54 + bsample.a * 0.56, 0.0, 1.0);
 	float breath = band > 0.5 && band < 1.5 ? sin(gas_time * 0.785398 + phase) * 0.025 : 0.0;
-	float lo_cut = (band < 0.5 ? 0.24 : (band < 1.5 ? 0.26 : (band < 2.5 ? 0.32 : 0.36))) + breath;
-	float field = smoothstep(lo_cut, lo_cut + 0.40, n_sculpt);
+	float lo_cut = (band < 0.5 ? 0.16 : (band < 1.5 ? 0.18 : (band < 2.5 ? 0.23 : 0.32))) + breath;
+	float field = smoothstep(lo_cut, lo_cut + 0.34, n_sculpt);
 #ifdef HIGH_GAS_CARDS
 	if (shape * fmask.g * layer * field * near_cam * vI.z < GAS_DENSITY_BOUND) { discard; }
 #endif
@@ -518,11 +527,10 @@ void fragment() {
 	float beer = exp(-tau_sun * 2.35);
 	float powder = 1.0 - exp(-max(density * 1.25, 0.04) * 2.4);
 	float sun_scatter = beer * mix(0.45, 1.35, powder);
-	// The bank is predominantly mapped in world XZ. Keep its lighting
-	// attached to the Hollow Sun when the camera orbits.
-	vec3 b_norm = normalize(vec3(bsample.r * 2.0 - 1.0, 0.74, bsample.g * 2.0 - 1.0));
-	float n_dot_s = clamp(dot(b_norm, sdir) * 0.5 + 0.5, 0.0, 1.0);
-	float lit = clamp(sun_scatter * (0.48 + 0.52 * n_dot_s), 0.0, 1.35);
+	vec2 slope = bsample.rg * 2.0 - 1.0;
+	vec3 b_norm = normalize(vec3(slope, sqrt(max(0.04, 1.0 - dot(slope, slope)))));
+	float n_dot_s = smoothstep(-0.36, 0.86, dot(b_norm, card_sun));
+	float lit = clamp(sun_scatter * (0.38 + 0.90 * n_dot_s), 0.0, 1.25);
 	// Dual-lobe Henyey-Greenstein forward amber-rose lining + warm back-scatter rim.
 	vec3 view_dir = normalize(vW - CAMERA_POSITION_WORLD);
 	float cos_t = dot(view_dir, sdir);
@@ -532,33 +540,33 @@ void fragment() {
 	// dark sculptural dust cushion below ships, ionized rose-lit billows, warm Hollow Sun crests.
 	float alt_k = clamp((vW.y / height_scale + 6.0) / 22.0, 0.0, 1.0);
 	float stratum_lit = band < 0.5 ? 0.58 : (band < 1.5 ? 0.96 : (band < 2.5 ? 1.08 : 0.92));
-	vec3 crest_col = mix(c_glow, sun_col, 0.45);
-	vec3 col = mix(c_dark, c_shadow, smoothstep(0.0, 0.34, density));
-	col = mix(col, c_lit, smoothstep(0.28, 0.68, density) * mix(0.68, 1.02, alt_k));
-	col = mix(col, crest_col, smoothstep(0.62, 0.92, density) * mix(0.45, 0.92, alt_k) * clamp(0.45 + 0.55 * lit, 0.0, 1.2));
-	col *= (0.18 + 0.82 * lit) * stratum_lit;
+	vec3 crest_col = mix(c_glow, sun_col, 0.26);
+	vec3 col = mix(c_dark, c_shadow, smoothstep(0.02, 0.28, density));
+	float rose = smoothstep(0.12, 0.54, density) * mix(0.64, 1.0, alt_k);
+	col = mix(col, c_lit, rose) * (0.34 + 0.84 * lit) * stratum_lit;
 	// Dark absorption dust cores in lower/interior pockets carve negative space and darken stars behind the cloud.
-	float dust_pocket = smoothstep(0.30, 0.76, bsample.b) * smoothstep(0.23, 0.63, n_sculpt) * mix(1.0, 0.28, alt_k) * (1.0 - clamp(sun_scatter * 0.55, 0.0, 0.65));
-	col = mix(col, c_dust * (0.40 + 0.60 * beer), dust_pocket * 0.84);
-	// Sunward ionized hydrogen-rose crest rim glow (warm amber-gold-to-rose along backlit ridges).
-	float exposed = (1.0 - bsample.b) * smoothstep(0.15, 0.76, bsample.a);
-	float lining = exposed * (0.25 + 0.75 * n_dot_s) * (1.0 - density * 0.72);
-	float ridge_edge = (1.0 - density * 0.76) * smoothstep(0.22, 0.68, n_sculpt) + 0.55 * lining;
-	vec3 rim_glow = crest_col * ridge_edge * sun_scatter * (0.28 + 0.42 * phase_rim) * mix(0.28, 1.12, alt_k) * (1.0 - dust_pocket * 0.65);
+	float dust_pocket = smoothstep(0.24, 0.72, bsample.b) * smoothstep(0.22, 0.52, n_sculpt);
+	dust_pocket *= (1.0 - 0.72 * smoothstep(0.32, 0.90, alt_k)) * (1.0 - 0.24 * lit);
+	col = mix(col, c_dust * (0.60 + 0.40 * beer), dust_pocket);
+	// Keep the lining on exposed, sunward folds even when backlit.
+	float exposed = (1.0 - bsample.b) * smoothstep(0.10, 0.60, bsample.a);
+	float grazing = max(dot(slope, card_sun.xy), 0.0);
+	float lining = exposed * smoothstep(0.10, 0.85, grazing + 0.36 * n_dot_s + 0.22 * phase_rim);
+	vec3 rim_glow = crest_col * lining * (0.42 + 0.72 * sun_scatter + 0.32 * phase_rim) * mix(0.42, 1.18, alt_k);
 	// R289: calm gas has broad soft radiance, never fine isocontours or electrical veins.
-	vec3 energy = mix(c_glow, crest_col, 0.5) * smoothstep(0.68, 0.88, n_sculpt) * 0.16 * mix(0.60, 1.0, alt_k) * (1.0 - dust_pocket * 0.7);
+	vec3 energy = c_glow * smoothstep(0.55, 0.84, n_sculpt) * 0.24 * (1.0 - dust_pocket);
 	vec3 c_flash = combat_scatter(vW, field) * (0.48 * field);
-	float layer_gain = band < 0.5 ? 0.68 : (band < 1.5 ? 0.92 : (band < 2.5 ? 0.48 : 0.16));
+	float layer_gain = band < 0.5 ? 1.02 : (band < 1.5 ? 1.18 : (band < 2.5 ? 0.78 : 0.21));
 	// Optical depth accumulates across overlapping strata; dust cores reach higher occlusion behind ships (never over hulls).
-	float a = 1.0 - exp(-d * dens * layer_gain * (3.1 + dust_pocket * 1.4));
+	float a = 1.0 - exp(-d * dens * layer_gain * (3.5 + dust_pocket * 1.8));
 	float ship_band = smoothstep(-0.5, 2.5, vW.y) * (1.0 - smoothstep(3.5, 6.0, vW.y));
-	float max_a = mix(mix(0.64, 0.78, dust_pocket), 0.42, ship_band);
+	float max_a = mix(mix(0.74, 0.89, dust_pocket), 0.42, ship_band);
 	a = min(a, max_a);
 	// issue 3062: over a hull, keep only the densest strands of this layer, capped low
 	a = mix(a, min(a * smoothstep(0.52, 0.82, n_sculpt), hull_wisp_cap), over_hull);
 	// Unshaded gas carries its internal light in the final radiance.
 	ALBEDO = col + rim_glow + energy + c_flash;
-	ALPHA = clamp(a * gain_a, 0.0, 0.78);
+	ALPHA = clamp(a * gain_a, 0.0, max_a);
 }
 """
 
@@ -1110,7 +1118,6 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		m.set_shader_parameter("c_lit", NEBULA_LIT)
 		m.set_shader_parameter("c_glow", NEBULA_GLOW)
 		m.set_shader_parameter("c_dust", NEBULA_DUST)
-		m.set_shader_parameter("dens", 0.54)
 		_sheet_colour_override(m)
 	# drawn before the board's own fills, so a move hex inside the gas still shows on top
 	m.render_priority = -5
@@ -1612,7 +1619,7 @@ func _build_ion_filaments(ps: Array) -> void:
 			lit += 1
 		_filament_patches.append({
 			"mmi": mmi, "mm": mm, "mat": mat, "slots": slots, "lights": patch_lights,
-			"center": center, "next": now + rng.randf_range(0.35, 2.4), "cursor": 0,
+			"center": center, "next": now + rng.randf_range(0.35, 1.6), "cursor": 0,
 		})
 
 
@@ -1678,17 +1685,20 @@ func _start_filament_cascade(fp: Dictionary) -> void:
 	var chain := mini(slots.size(), rng.randi_range(2, 3))
 	var start_idx := int(fp.cursor) % slots.size()
 	fp.cursor = (start_idx + chain) % slots.size()
+	# Overlap the travel peaks within a single cascade. Leave over a second
+	# from the last onset to the next chain and book every branch separately.
+	var spacing := rng.randf_range(0.08, 0.11)
 	for k in chain:
 		var slot: Dictionary = slots[(start_idx + k) % slots.size()]
-		var delay := float(k) * rng.randf_range(0.11, 0.16)
-		var dur := rng.randf_range(0.45, 0.75)
+		var delay := float(k) * spacing
+		var dur := rng.randf_range(0.60, 0.75)
 		slot.start = now + delay
 		slot.dur = dur
 		slot.soft = false
 		if is_instance_valid(effects):
 			# Book on the shared WCAG 2.3.1 flash-area counter (< 3 flashes/s across weapons and storms).
-			slot.soft = not effects.flash_at(slot.pos, now + delay, 42.0, 0.0, dur)
-	fp.next = now + rng.randf_range(1.6, 3.8)
+			slot.soft = not effects.flash_at(slot.pos, now + delay, 48.0, 0.0, dur)
+	fp.next = now + rng.randf_range(1.35, 2.15)
 
 
 func _ensure_storm_corona() -> void:
@@ -2115,14 +2125,17 @@ func _process(dt: float) -> void:
 				mm.set_instance_custom_data(idx, Color(amp, travel, float(slot.seed), float(slot.half_w)))
 				if surge_v > 0.001:
 					var sp: Vector3 = slot.pos
-					fs.append(Vector4(sp.x, sp.y, sp.z, surge_v))
+					var flare := surge_v * (1.0 if soft else 1.12)
+					fs.append(Vector4(sp.x, sp.y, sp.z, flare))
 					if surge_v > peak_v:
 						peak_v = surge_v
 						peak_pos = sp
 			for l in fp.lights:
 				var ol := l as OmniLight3D
 				ol.position = peak_pos
-				ol.light_energy = peak_v * 1.15
+				var charge := smoothstep(0.22, 0.75, peak_v)
+				ol.omni_range = lerpf(42.0, 48.0, charge)
+				ol.light_energy = peak_v * lerpf(1.15, 1.85, charge)
 	else:
 		for burst in _storm_bursts:
 			if now >= float(burst.next): _start_storm_burst(burst)

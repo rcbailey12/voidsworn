@@ -19,7 +19,8 @@ float tick_light(vec2 world_xz) {
 	}
 	return light;
 }
-// Nearby dust catches the strongest discharge. Multiple arcs never add up to a sheet of light.
+// Keep the documented 8-unit falloff for each strike. Overlaps take the
+// brightest local source, so several bright branches cannot blow out a cell.
 float discharge(vec3 wp) {
 	float light = tick_light(wp.xz);
 	for (int i = 0; i < flash_count; i++) {
@@ -59,11 +60,7 @@ void vertex() {
 	disc = VERTEX.xy * 2.0;
 	c.xy += q * cloud.x;
 	card_world = (INV_VIEW_MATRIX * c).xyz;
-	// Undo gas_card_offset's spin so all the baked normals face the same landmark.
-	float angle = cloud.y * 6.2831;
-	vec2 axis = vec2(cos(angle), sin(angle));
-	vec3 light_v = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
-	cell_sun = vec3(dot(light_v.xy, axis), dot(light_v.xy, vec2(-axis.y, axis.x)), light_v.z);
+	cell_sun = gas_card_sun(cloud.y, normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz));
 	POSITION = PROJECTION_MATRIX * c;
 }
 vec2 storm_foot(vec2 xz) {
@@ -137,12 +134,13 @@ void fragment() {
 	// Exposed folds carry cold scattered light. Slopes facing the landmark
 	// catch a silver lining even with the sun behind the card.
 	float grazing = max(dot(slope, cell_sun.xy), 0.0);
-	float crest = smoothstep(0.035, 0.21, dust.b) * (1.0 - fold.b);
+	float crest = smoothstep(0.014, 0.16, dust.b) * (1.0 - fold.b);
 	float backlight = max(-cell_sun.z, 0.0) * (1.0 - cavity) * fringe;
 	float lining = smoothstep(0.06, 0.55, grazing + 0.26 * rim + 0.22 * backlight);
-	vec3 silver = vec3(0.115, 0.148, 0.19) * clamp(sun_col, vec3(0.0), vec3(1.0));
-	vec3 scatter = mix(vec3(0.028, 0.123, 0.27), silver, lining);
-	col = mix(col, scatter, crest * (0.42 + 0.36 * lining));
+	vec3 silver = vec3(0.15, 0.25, 0.43) * mix(vec3(1.0), clamp(sun_col, vec3(0.0), vec3(1.0)), 0.42);
+	vec3 scatter = mix(vec3(0.032, 0.145, 0.36), silver, lining);
+	col = mix(col, scatter, crest * (0.54 + 0.36 * lining));
+	col += vec3(0.025, 0.064, 0.16) * core * fringe * lining * (1.0 - cavity);
 	// Borrow a torn section of the baked rim inside each cell, offset per
 	// stratum. A second, unwrapped cut through the dust avoids parallel bands.
 	vec2 inner_uv = cell_uv + vec2(0.26, fract(cloud.w) * 0.26 - 0.13);
@@ -152,9 +150,13 @@ void fragment() {
 	float strand_light = texture(flow_tex, inner_uv).b;
 	float surround = texture(flow_tex, inner_uv, 2.5).b;
 	float vein = core * smoothstep(0.014, 0.096, strand_light - 0.86 * surround) * (1.0 - billow.b);
-	col = mix(col, vec3(0.014, 0.056, 0.105), vein * 0.78);
-	// Use only the already budgeted discharge envelope, including soft cues.
-	col += vec3(0.065, 0.24, 0.46) * discharge(world) * (0.055 + 0.945 * max(wisp, vein));
+	col = mix(col, vec3(0.024, 0.09, 0.20), vein * 0.78);
+	// Light the embedded folds as well as the rim. Refused and reduced
+	// surges peak at 0.22 and keep the original soft response.
+	float flash = discharge(world);
+	float sheet = flash * smoothstep(0.22, 0.62, flash);
+	col += vec3(0.065, 0.24, 0.46) * flash * (0.055 + 0.945 * max(wisp, vein));
+	col += vec3(0.13, 0.60, 1.20) * sheet * (0.20 + 0.55 * fringe * (1.0 - cavity) + 0.25 * max(vein, wisp));
 	col += combat_scatter_storm(world, dust.a) * (0.08 + 0.20 * wisp);
 	ALBEDO = col;
 	float weight = band < 1.5 ? 1.0 : (band < 2.5 ? 0.60 : 0.24);
@@ -211,7 +213,9 @@ void fog() {
 		vec3 rim_tint = mix(vec3(0.025, 0.05, 0.10), sun_col * 0.06, 0.38);
 		ALBEDO = vec3(0.012, 0.022, 0.044) * (1.0 - 0.62 * pocket) + rim_tint * sun_rim * ridge;
 		EMISSION = vec3(0.003, 0.008, 0.018) * ridge * field;
-		EMISSION += vec3(0.035, 0.14, 0.28) * discharge(WORLD_POSITION) * field;
+		float flash = discharge(WORLD_POSITION);
+		vec3 sheet = vec3(0.075, 0.33, 0.72) * smoothstep(0.22, 0.62, flash) * (1.0 - 0.65 * pocket);
+		EMISSION += (vec3(0.035, 0.14, 0.28) + sheet) * flash * field;
 		EMISSION += combat_scatter_storm(WORLD_POSITION, field) * field * 0.24;
 	}
 }
@@ -291,11 +295,11 @@ void fragment() {
 	float flow_t = gas_time * mix(1.0, 0.35, calm);
 	float ends = arc_fade(vArc);
 	// Smooth travelling surge wave along the magnetic field line (ambient shimmer at rest, braided cascade on surge).
-	float active_k = smoothstep(0.18, 0.55, surge);
-	float surge_d = (s - travel) * 2.7;
+	float active_k = smoothstep(0.22, 0.55, surge);
+	float surge_d = (s - travel) * 2.2;
 	float phase = s * 9.4247 + seed * 6.2831;
 	float wave = mix(0.75 - 0.25 * sin(gas_time * 2.2 * mix(1.0, 0.35, calm) - phase),
-		0.22 + 0.78 * exp(-(surge_d * surge_d)), active_k);
+		0.40 + 0.60 * exp(-(surge_d * surge_d)), active_k);
 	float amp = surge * wave;
 	vec4 fl1 = texture(flow_tex, vec2(s * 2.2 - flow_t * 0.92 + seed, y * 0.42 + 0.5 + seed * 1.7));
 	vec4 fl2 = texture(flow_tex, vec2(s * 3.4 - flow_t * 1.48 - seed * 1.3, y * 0.46 + 0.5 - seed * 2.1));
@@ -324,18 +328,21 @@ void fragment() {
 	float g1 = (y - f1) / (w1 * 2.8);
 	float glow = exp(-(g0 * g0)) + exp(-(g1 * g1)) * 0.65;
 	// Authored micro-forks peeling off the braided strands during surges.
-	float forks = smoothstep(0.32, 0.88, fl1.r * 0.65 + fl2.g * 0.55) * exp(-y * y * 2.6) * (0.25 + 0.75 * active_k);
+	float fork_mask = max(fl1.r, fl2.g);
+	float forks = smoothstep(0.22, 0.82, fork_mask) * exp(-y * y * 1.8) * (0.12 + 0.88 * active_k);
 	float beads = fl1.a * braids * 0.45;
 	// Saturated electric-blue sheath -> electric cyan skirt -> ice-cyan core (no blown-out flat white AgX clip).
 	vec3 sheath_col = vec3(0.015, 0.08, 0.22) * (0.60 + 0.75 * fl1.b);
 	vec3 col = sheath_col * sheath;
 	col += LS_BOLT_SKIRT * (glow * 0.36 + sheath * 0.18 + forks * 0.26) * (0.45 + 0.75 * active_k);
-	col += LS_BOLT_CORE * (braids * (0.48 + 0.52 * active_k) + forks * 0.28 + beads * 0.42);
+	float charge = braids * (0.48 + 1.52 * active_k) + forks * 0.74 + beads * 0.56;
+	// Roll off the bright intersections without flattening the cyan skirt.
+	col += LS_BOLT_CORE * (charge / (1.0 + 0.34 * charge));
 	col += LS_BOLT_CORONA * (haze * 0.30 + glow * 0.16);
 	// Optical thickness falls off through the outer envelope. Fade after
 	// saturation so even overlapping hot cores dissolve at the boundaries.
 	float column = (1.0 - y * y) * (0.64 + 0.30 * fl1.b + 0.24 * fl2.b);
-	float plasma = sheath * 0.48 + haze * 0.36 + glow * 0.18 + braids * 0.86 + forks * 0.55;
+	float plasma = sheath * 0.48 + haze * 0.36 + glow * 0.18 + braids * (0.86 + 0.64 * active_k) + forks * 0.88;
 	float alpha = min(0.90, plasma * amp * gain_a * column) * ends;
 	if (alpha <= 0.002) { discard; }
 	ALBEDO = col;
