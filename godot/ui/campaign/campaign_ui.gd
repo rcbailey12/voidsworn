@@ -468,6 +468,16 @@ func _boon_fleet_line(id: String, rarity: int) -> String:
 	if relevance.has("hull"): return "No ship %s now. Could use later on a fitting hull." % kit
 	return "No current ship %s." % kit
 
+func _boon_fleet_gain(id: String, rarity: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	if C == null or C.RUN == null: return out
+	var fx_tiers = C.BOON_FX.get(id)
+	var fx: Dictionary = fx_tiers[rarity] if (fx_tiers is Array and rarity >= 0 and rarity < fx_tiers.size() and fx_tiers[rarity] is Dictionary) else {}
+	for sh in C.RUN["fleet"]:
+		if fx.is_empty() or C._boon_has_room(C.derive(sh), fx):
+			out.append(str(sh["name"]))
+	return out
+
 func _toast(msg: String) -> void:   # a strip with a calm VERD bar (ui_style.md 3): toasts here are news, not warnings
 	var p = PanelContainer.new(); var sb = GS.strip(k, VERD); sb.content_margin_left = px(14); sb.content_margin_right = px(18); sb.content_margin_top = px(8); sb.content_margin_bottom = px(8)
 	p.add_theme_stylebox_override("panel", sb); p.add_child(lbl(msg, 18, BONE)); p.custom_minimum_size.x = px(min(900, 260 + msg.length() * 7))
@@ -2958,8 +2968,14 @@ func _modal(md: Dictionary) -> void:
 					else: detail = "You need a carrier to train a wing."
 				if C.intelPurchaseBlocked(o.get("r")):
 					detail = C.INTEL_EXHAUSTED
-				elif cost > C.hullFunds():
-					detail += " (not enough " + C.hullWord() + ")"
+				else:
+					if effect is Dictionary and C.jt(effect.get("nemIntel")) and C.nemUnrevealed() == null:
+						if effect.size() == 1:
+							detail = C.INTEL_EXHAUSTED
+						elif not detail.contains(C.INTEL_EXHAUSTED):
+							detail = (detail + " " + C.INTEL_EXHAUSTED).strip_edges()
+					if cost > C.hullFunds():
+						detail += " (not enough " + C.hullWord() + ")"
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
 				add(choices, choice(label, detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, "", _event_outcome_chips(o)))
 			v.add_child(choices)
@@ -3124,7 +3140,17 @@ func _modal(md: Dictionary) -> void:
 				var fleet_line := _boon_fleet_line(o["id"], r)
 				# The eligibility line already gives names and a count for matching equipment.
 				if fleet_line.is_empty():
-					tag += "  ·  Fleet-wide (%d)" % R.fleet.size()
+					var gaining := _boon_fleet_gain(o["id"], r)
+					var total: int = R.fleet.size()
+					if total == 0 or gaining.is_empty():
+						fleet_line = "No added benefit: every ship is already at the limit." if total > 0 else "No eligible ships."
+						tag += "  ·  0 eligible ships"
+					elif gaining.size() == total:
+						tag += "  ·  Fleet-wide (%d)" % total
+					else:
+						var names := ", ".join(gaining.slice(0, 3))
+						if gaining.size() > 3: names += " and %d more" % (gaining.size() - 3)
+						fleet_line = "Affects %d of %d ships: %s" % [gaining.size(), total, names]
 				elif not fleet_line.begins_with("Affects "):
 					tag += "  ·  0 eligible ships"
 				add(v, choice(b["n"], detail, "takeBoon", i, acts, null,
@@ -3394,8 +3420,12 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 			else:
 				out.append(["No command points", EMBER, EMBER])
 				out.append(["+40 " + cur, VERD, VERD])
-		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD])
-		if C.jt(r.get("nemIntel")) and C.nemUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
+		if C.jt(r.get("wingPerk")):
+			if C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD])
+			else: out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2])
+		if C.jt(r.get("nemIntel")):
+			if C.nemUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
+			else: out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2])
 		if C.jt(r.get("nemClock")):
 			var projected: Dictionary = C.nemClockProjection(r["nemClock"])
 			var clk := float(projected["delta"])

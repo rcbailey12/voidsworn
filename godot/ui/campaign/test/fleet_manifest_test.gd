@@ -249,6 +249,26 @@ func run() -> void:
 				check(row.get_child_count() == 4 and row.get_global_rect().end.x <= p.detail.get_global_rect().end.x + 1, "weapon row fits")
 				for i in row.get_child_count():
 					check(row.get_child(i).global_position.x == rows[0].get_child(i).global_position.x, "weapon columns align")
+		# Longest faction action title ("Shake down the lanes") must not overflow price or cross the separator at 130%.
+		UI.UiScale.set_player(1.3)
+		ui._rescale()
+		fixture("corsair", 3)
+		await frames()
+		var cp = page()
+		var fa_titles: Array = cp.find_children("*", "Label", true, false).filter(func(l): return l.has_meta("fa_title"))
+		var fa_prices: Array = cp.find_children("*", "Label", true, false).filter(func(l): return l.has_meta("fa_price"))
+		var fa_rules: Array = cp.find_children("*", "ColorRect", true, false).filter(func(r): return r.has_meta("fa_rule"))
+		check(fa_titles.size() == 1 and fa_prices.size() == 1 and fa_rules.size() == 1, "corsair action header nodes exist at %s" % [size])
+		if fa_titles.size() == 1 and fa_prices.size() == 1 and fa_rules.size() == 1:
+			var t_lbl: Label = fa_titles[0]
+			var p_lbl: Label = fa_prices[0]
+			var r_rect: ColorRect = fa_rules[0]
+			var t_r := t_lbl.get_global_rect()
+			var p_r := p_lbl.get_global_rect()
+			var r_r := r_rect.get_global_rect()
+			check(t_r.end.x <= p_r.position.x + 1.0 and t_r.end.y <= r_r.position.y + 1.0
+				and p_r.end.y <= r_r.position.y + 1.0 and t_lbl.get_visible_line_count() >= t_lbl.get_line_count(),
+				"corsair Shake down the lanes heading stays clear of price and separator at %s 130%% (title=%s price=%s rule=%s)" % [size, t_r, p_r, r_r])
 	UI.UiScale.player = 1.0; ui._rescale()
 	fixture("voidsworn", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
 	print("FL5: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))

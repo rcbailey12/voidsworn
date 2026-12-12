@@ -92,24 +92,38 @@ func build() -> void:
 	words("SHIPS", Rect2(middle_x + middle_w * 0.2, 108, 150, 26), 17, GS.TEXT3)
 	words(str(damaged.size()), Rect2(middle_x + middle_w * 0.55, 48, 150, 56), 40, GS.TEXT, GS.num_bold())
 	words("DAMAGED", Rect2(middle_x + middle_w * 0.55, 108, 160, 26), 17, GS.TEXT3)
+	var rule_y := 184.0
 	var fa = View.faction_action(C)
 	if not fa.is_empty():
-		var title = head(fa["n"], Rect2(72, 140, manifest_w * 0.55, 38))
-		title.mouse_filter = MOUSE_FILTER_PASS; title.tooltip_text = fa["d"] + "\n" + fa["cost"]
 		var cost = str(fa["cost_short"]).replace("credits", "CR").replace("a refit from the hold", "1 refit").replace("experience from your flagship captain", "XP")
 		if cost.begins_with("Free"): cost = "Free"
 		var change_text := "Change"
-		var change_w := ceilf(GS.sheet_body().get_string_size(change_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(18)).x / k) + 4
-		var price = words(cost, Rect2(72 + manifest_w * 0.55, 148, manifest_w * 0.45 - change_w - 12, 28), 17, GS.TEXT2, GS.num())
+		var change_w := ceilf(GS.sheet_body().get_string_size(change_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(18)).x / k) + 8.0
+		var cost_w := minf(manifest_w * 0.34, ceilf(GS.num().get_string_size(cost, HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(17)).x / k) + 8.0)
+		var title_w := maxf(120.0, manifest_w - cost_w - change_w - 20.0)
+		var title_text := str(fa["n"]).to_upper()
+		var measured_h := ceilf(GS.sheet_name().get_multiline_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, title_w * k, ui.px(28)).y / k)
+		var title_h := maxf(38.0, measured_h + 4.0)
+		var title = head(fa["n"], Rect2(72, 140, title_w, title_h))
+		title.set_meta("fa_title", true)
+		title.mouse_filter = MOUSE_FILTER_PASS; title.tooltip_text = fa["d"] + "\n" + fa["cost"]
+		var cost_h := maxf(28.0, ceilf(GS.num().get_multiline_string_size(cost, HORIZONTAL_ALIGNMENT_RIGHT, cost_w * k, ui.px(17)).y / k) + 4.0)
+		var price_x := 72.0 + manifest_w - change_w - 10.0 - cost_w
+		var price = words(cost, Rect2(price_x, 148, cost_w, cost_h), 17, GS.TEXT2, GS.num())
+		price.set_meta("fa_price", true)
+		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		price.mouse_filter = MOUSE_FILTER_PASS; price.tooltip_text = fa["cost"]
 		var change := link(change_text, Rect2(72 + manifest_w - change_w, 142, change_w, 36), func(): mode("doctrine"))
 		change.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		change.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		change.position.x = (72 + manifest_w) * k - change.size.x
+		rule_y = maxf(184.0, maxf(140.0 + title_h, 148.0 + cost_h) + 6.0)
+	var extra_y := rule_y - 184.0
 	var rule = ColorRect.new(); rule.color = GS.SHEET_HAIR; rule.mouse_filter = MOUSE_FILTER_IGNORE
-	at(rule, Rect2(72, 184, width - 144, 1))
+	rule.set_meta("fa_rule", true)
+	at(rule, Rect2(72, rule_y, width - 144, 1))
 	manifest_scroll = ScrollContainer.new(); manifest_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	at(manifest_scroll, Rect2(50, 210, manifest_w + 22, height - 314))
+	at(manifest_scroll, Rect2(50, 210 + extra_y, manifest_w + 22, height - 314 - extra_y))
 	row_hover = RowHover.new()
 	row_hover.column = manifest_scroll
 	row_hover.gap = ui.px(12)
@@ -122,8 +136,8 @@ func build() -> void:
 		words("Command points", Rect2(manifest_w - 148, 4, 148, 28), 17, GS.TEXT2, null, heading)
 		for ship in group: row(ship, group == damaged, list)
 	if C.RUN["fleet"].is_empty(): words("No ships in the fleet.", Rect2(72, 216, manifest_w, 40))
-	workspace = Control.new(); at(workspace, Rect2(middle_x, 216, middle_w, height - 330))
-	detail = Control.new(); at(detail, Rect2(sheet_x, 210, sheet_w, height - 330))
+	workspace = Control.new(); at(workspace, Rect2(middle_x, 216 + extra_y, middle_w, height - 330 - extra_y))
+	detail = Control.new(); at(detail, Rect2(sheet_x, 210 + extra_y, sheet_w, height - 330 - extra_y))
 	primary = link("", Rect2(sheet_x, height - 80, sheet_w, 56), done)
 	primary.theme_type_variation = UiF2.VAR_BTN_CTA
 	var boxes := GS.sheet_jump_boxes(k)

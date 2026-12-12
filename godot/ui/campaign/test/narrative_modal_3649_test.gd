@@ -734,6 +734,31 @@ func _run() -> void:
 						and is_equal_approx(float(sh_max["hp"]), float(c.derive(sh_max)["maxHp"])),
 						"%s %s: upgradeOne at Mk III execution keeps Mk III/I unchanged and fully heals damaged ship" % [u_fac, u_sz[0]])
 
+	# Exhausted free Nemesis intel (Rival Defector): shows explicit No new intel chip and truthful exhausted prose.
+	var defector_ev: Dictionary = {}
+	for ev in c.EVENTS:
+		if str(ev.get("id", "")) == "defector":
+			defector_ev = ev
+			break
+	check(not defector_ev.is_empty(), "defector event exists in EVENTS")
+	if not defector_ev.is_empty():
+		root.size = Vector2i(1920, 1080)
+		UiScale.set_player(1.0)
+		await settle()
+		c.META = c.defaultMeta()
+		c.rng.rnd_seed(3649)
+		c.newRun("vex", "voidsworn")
+		while c.nemReveal() != null:
+			pass
+		c.show_event(c._event_for_faction(defector_ev))
+		await settle()
+		_check_geometry(ui, "defector_intel_exhausted")
+		var def_txt := _all_text(ui.modal_box)
+		check(def_txt.contains("NO NEW INTEL") and def_txt.contains(c.INTEL_EXHAUSTED),
+			"exhausted Rival Defector shows NO NEW INTEL chip and exhausted detail text")
+		check(not def_txt.contains("HUNTER WEAKNESS"),
+			"exhausted Rival Defector does not promise a Hunter weakness chip")
+
 	UiScale.set_player(1.0)
 	host.queue_free()
 	await settle()
