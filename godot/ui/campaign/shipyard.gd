@@ -178,7 +178,7 @@ func _build_bay() -> Control:
 
 
 func _select(ship: Dictionary, keep_focus: bool) -> void:
-	_clear_preview(_preview_key)
+	_clear_preview(_preview_key, false)
 	selected = ship
 	state["uid"] = ship["uid"]
 	_clear(_roster)
@@ -526,10 +526,10 @@ func _preview(id: String, action: String, key: String, slot: int, label: String)
 
 func _preview_model_after(ticket: int, ship: Dictionary) -> void:
 	await get_tree().create_timer(0.18).timeout
-	if ticket == _pending_model and not is_queued_for_deletion() and C.modal_d == null: _show_model(ship, true)
+	if ticket == _pending_model and is_inside_tree() and not is_queued_for_deletion() and C.modal_d == null: _show_model(ship, true)
 
 
-func _clear_preview(id: String) -> void:
+func _clear_preview(id: String, restore := true) -> void:
 	if id.is_empty() or id != _preview_key: return
 	_preview_key = ""
 	_pending_model += 1
@@ -537,6 +537,9 @@ func _clear_preview(id: String) -> void:
 	_delta_stats.hide()
 	_live_stats.show()
 	_reset_meters()
+	if not restore:
+		_preview_tpl = ""
+		return
 	if not _preview_tpl.is_empty(): _show_model(selected, false)
 	elif is_instance_valid(_podium): _podium.preview_repair()
 
@@ -554,14 +557,12 @@ func _show_model(ship: Dictionary, candidate: bool) -> void:
 		# ShipView's fitted mesh transforms are valid only after the bay has entered the tree.
 		_show_initial_model.call_deferred(ship, candidate)
 		return
-	if is_instance_valid(_podium):
-		_stage.remove_child(_podium)
-		_podium.queue_free()
-	_podium = Podium.new()
-	_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_stage.add_child(_podium)
-	_podium.setup(C, ship, GS.TEXT2, ui._reduce_motion(), true)
-	if candidate: _podium.modulate = Color(0.81, 0.9, 1.0)
+	if not is_instance_valid(_podium):
+		_podium = Podium.new()
+		_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_stage.add_child(_podium)
+	_podium.modulate = Color(0.81, 0.9, 1.0) if candidate else Color.WHITE
+	_podium.show_gantry_ship(C, ship, GS.TEXT2, ui._reduce_motion(), candidate)
 	_bay_code.text = _podium.code
 	_bay_status.text = ("Offer preview · " if candidate else "") + ("Drag to orbit" if _podium.installed else "Model unavailable")
 
