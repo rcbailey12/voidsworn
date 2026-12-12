@@ -2808,7 +2808,7 @@ func _modal(md: Dictionary) -> void:
 				bl.add_theme_constant_override("line_spacing", px(4))
 				dv.add_child(bl)
 			if d["cond"] != null:
-				for block in Kit.text_blocks(str(d["cond"]["n"]) + ": " + str(d["cond"]["d"]), Kit.text_cap(screen, "detail")[0]):
+				for block in Kit.text_blocks(str(d["cond"]["n"]) + ": " + View.condition_detail(C, d["cond"]), Kit.text_cap(screen, "detail")[0]):
 					var cl2 := _plain(block, screen, "detail", BONE2, null, "body")
 					cl2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 					cl2.add_theme_constant_override("line_spacing", px(4))

@@ -3567,8 +3567,7 @@ func nemStrike() -> String:
 			return "With your " + hullWord() + " empty, his raiders clamp onto the crippled " + str(cand["name"]) + " and tow it away. Kill him and you take it back."
 		return "His raiders find nothing worth taking."
 	if st == "tithe":
-		for x in RUN["fleet"]: _damage_ship(x, 0.06)
-		return "The hunt wears on your fleet: every ship loses 6% of its hull."
+		return "The hunt takes its tithe. " + _damage_fleet(0.06)
 	# NEM-4: the four battle strikes are ruled effects that land in the meeting (rules.gd applyNemesis / campaign.gd's round 3 reinforcement); the clock line names the one coming
 	if st == "duel": return "He will meet you with a small elite fleet, keep his range and cut out your damaged ships."
 	if st == "swarm": return "He will come at you in numbers, and his bio-fleet grows tougher with every ship you lose."

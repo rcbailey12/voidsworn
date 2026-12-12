@@ -390,6 +390,14 @@ static func here_name(C) -> String:
 	return stop_name(C, n)
 
 
+static func condition_detail(C, cond) -> String:
+	if cond == null: return ""
+	if C._is_chorus():
+		if cond == C.SECTOR_CONDS["scarce"]:
+			return "Growth Cradle costs rise 20%. Regrowth restores 25% less. Battles yield 25% more biomass."
+		return str(cond["d"]).replace("credits", "biomass")
+	return str(cond["d"])
+
 # The sector in words: who holds it, the sector condition, the rival raiders, the cores in range and the run's Heat rules.
 # The header carries holder and cond; the rest sits in the Map key under "This sector".
 static func sector_notes(C) -> Dictionary:
@@ -408,11 +416,8 @@ static func sector_notes(C) -> Dictionary:
 	if R.get("heat") is Array:
 		for kk in R["heat"]:
 			if C.HEAT.has(kk): heat.append({"n": str(C.HEAT[kk]["n"]), "d": str(C.HEAT[kk]["d"])})
-	var detail := str(cond["d"]) if cond != null else ""
-	if C._is_chorus() and m.get("cond") == "scarce":
-		detail = "Growth Cradle costs rise 20%. Regrowth restores 25% less. Battles yield 25% more biomass."
 	return {"holder": str(F.get("n", "")), "holder_blurb": str(F.get("blurb", "")),
-		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": detail,
+		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": condition_detail(C, cond),
 		"rivals": rivals, "cores": cores, "heat": heat, "heat_level": float(C.heatLevel(R["heat"])) if R.get("heat") is Array and R["heat"].size() > 0 else 0.0}
 
 

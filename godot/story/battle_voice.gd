@@ -1,6 +1,6 @@
 extends RefCounted
 # Admiral, enemy flagship, Nemesis, and situational combat lines (R37 + reactive variety upgrade).
-# Presentation only: reads rules view() and event stream, never modifies rules state, never touches rules PRNG.
+# Presentation only. The campaign owns saved dialogue memory. Voice never touches the rules PRNG.
 
 const Tokens := preload("res://story/tokens.gd")
 const RivalScript := preload("res://story/rival.gd")
@@ -314,7 +314,13 @@ func _nem_text(k: String) -> String:
 		return ""
 	var bag = _spoken_bag() if (str(info.get("run_key", "")) != "" or _mem_override != null) else null
 	if k == "open":
-		return rival.opening(nem, int(info.get("sector", 1)), int(info.get("seed", 0)), _ctx(), bag)
+		var sector := int(info.get("sector", 1))
+		var ctx := _ctx()
+		# Battle API shares RUN with the campaign. Only spoken story beats need a save field.
+		if sector >= 3 and _R != null and "RUN" in _R and _R.RUN is Dictionary:
+			if not (_R.RUN.get("storyMemory") is Dictionary): _R.RUN["storyMemory"] = {}
+			ctx["story_memory"] = _R.RUN["storyMemory"]
+		return rival.opening(nem, sector, int(info.get("seed", 0)), ctx, bag)
 	return rival.line(k, nem, int(info.get("seed", 0)), _ctx(), bag)
 
 

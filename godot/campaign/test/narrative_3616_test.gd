@@ -120,9 +120,29 @@ func receipts() -> void:
 		c.resumeReward()
 		check("9.375%" in c.modal_d.data.extra, "restored victory shows effective heat and Scarcity rate")
 		for ship in c.RUN.fleet: ship.hp = 1
+		var material := "carapace" if fac == "chorus" else "hull"
+		var fleet_loss := ("Bio-fleet" if fac == "chorus" else "Fleet") + " loses 0 " + material + " in total."
+		var single_losses: Array = c.RUN.fleet.map(func(ship): return Campaign.ship_with_article(ship.name, true) + " takes 0 " + material + " damage.")
 		for field in ["dmgOne", "dmgAll", "dmgBig"]:
 			var r := {field: 0.25}
-			check("0 " in str(c.applyOutcome(r)) and "up to" in str(ui._event_outcome_chips({"r": r})), "one HP floor " + field)
+			var receipt: Array = c.applyOutcome(r)
+			var expected := [fleet_loss] if field == "dmgAll" else single_losses
+			check(receipt.size() == 1 and receipt[0] in expected, "zero damage receipt " + field)
+			check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "one HP floor " + field)
+			check("up to" in str(ui._event_outcome_chips({"r": r})), "damage preview " + field)
+		c.nemMigrate()
+		c.RUN.nemAssign[0] = "deathless"
+		check(c.nemStrike() == "The hunt takes its tithe. " + fleet_loss, "zero tithe receipt")
+		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe respects floor")
+		c.RUN.fleet[0].hp = 2
+		check(c.nemStrike() == "The hunt takes its tithe. " + fleet_loss.replace("loses 0", "loses 1"), "capped tithe receipt")
+		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe takes one HP")
+		check(event(c, "reactor").o[1].s == "Uses one refit from the hold. Zero " + material + " damage.", "reactor refit wording")
+		for key in ["war", "scarce"]:
+			c.RUN.map.cond = key
+			var detail := View.condition_detail(c, c.sectorCond())
+			var bonus := "20%" if key == "war" else "25%"
+			check(detail == View.sector_notes(c).cond_d and bonus + " more " + c.hullWord() in detail, "briefing and map currency " + key)
 		var cap = c.flagshipOf().cap
 		cap.xp = c.RANK_XP[int(cap.rank)] + 2
 		check("loses 2 experience" in str(c.applyOutcome({"payXp": 15})), "rank floor caps discipline")
@@ -196,15 +216,31 @@ func endings() -> void:
 			var line := str(c.runEnding(run, false))
 			check(("rim" in line or "Rook" in line) == (sector == 3), "loss location " + fac + str(sector))
 			check(c.runEnding(run, false, true).is_empty(), "abandonment suppressed")
+	c.arc_source = null
+	c.act("pickAspect", c.ASPECTS.keys()[0])
+	c.act("closeModal")
 	c.RUN.sector = 3
 	c.RUN.flags = {"mercy": 2}
-	var nem := {"fac": "ithar", "name": "Test", "scars": 0, "beaten": 0}
-	c.B = {"nem": nem, "units": []}
+	c.nemMigrate()
+	c.RUN.nemAssign[2] = "deathless"
+	var nem = c.nemActive()
+	c.B = {"nem": nem, "units": [], "cfg": {"kind": "nemesis"}}
 	var voice := Voice.new()
-	voice.bind_memory({})
 	voice.setup_from_rules(c, {})
-	check(voice._nem_text("open") == voice.rival.D.ithar.final_by.mercy, "first hail reads actual mercy")
-	check(voice._nem_text("open") in voice.rival.D.ithar.final, "repeat uses ordinary final pool")
+	check(voice._nem_text("open") == voice.rival.D.deathless.final_by.mercy, "first hail reads actual mercy")
+	nem.revived = true
+	nem.scars = 1
+	c.B = null
+	c.saveRun()
+	var saved: String = c.save_text()
+	Voice._run_memory.clear()
+	c = start("voidsworn", saved)
+	nem = c.nemActive()
+	check(c.nemBossOnly(nem), "revived Eclipse returns at the boss")
+	c.B = {"nem": nem, "units": [], "cfg": {"kind": "boss"}}
+	voice = Voice.new()
+	voice.setup_from_rules(c, {})
+	check(voice._nem_text("open") in voice.rival.D.deathless.final, "restart keeps ordinary final pool")
 
 func _init() -> void:
 	checkpoints()
