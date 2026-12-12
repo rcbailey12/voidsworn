@@ -147,6 +147,15 @@ def sheet_fingerprint(name):
     return {"reference_mode": "sheet_hull", **{p.name: digest(p) for p in sheet_sources(name)}}
 
 
+def cached_reference_names(name):
+    names = {name + "_trellis.glb", name + "_b0.npz"}
+    if name == "hegemony_HF1D":
+        settings = [read(RC / "ships" / (n + ".json")) for n in (name, "hegemony_HB1")]
+        if all(settings[0].get(k) == settings[1].get(k) for k in ("concept", "concept_crop", "shape_ref_yaw")):
+            names |= {"hegemony_HB1_trellis.glb", "hegemony_HB1_b0.npz"}
+    return names
+
+
 def reference(inputs, name):
     """Return a cached file, or None to dump this ship's validated sheet."""
     def cached(ship):
@@ -157,12 +166,10 @@ def reference(inputs, name):
         if path.is_file() and path.stat().st_size:
             return path
     # Share only cached data. The fighter must always dump its own sheet.
-    if name == "hegemony_HF1D":
-        settings = [read(RC / "ships" / (n + ".json")) for n in (name, "hegemony_HB1")]
-        if all(settings[0].get(k) == settings[1].get(k) for k in ("concept", "concept_crop", "shape_ref_yaw")):
-            for path in cached("hegemony_HB1"):
-                if path.is_file() and path.stat().st_size:
-                    return path
+    if name == "hegemony_HF1D" and "hegemony_HB1_b0.npz" in cached_reference_names(name):
+        for path in cached("hegemony_HB1"):
+            if path.is_file() and path.stat().st_size:
+                return path
     for path in paths:
         require(not path.exists(), f"Invalid reference {path}")
     sheet_sources(name)
@@ -453,20 +460,38 @@ def check_record(folder, record, name, code, pin):
             and record["blender"] == VERSION and record["gpu"].strip() and record["inputs"],
             f"Wrong checkpoint identity for {name}")
     refs = record["inputs"]
-    if name != "station" and "reference_mode" in refs:
-        # Offline verification has the checkout even when Drive is unavailable.
-        check_match(name, sheet_fingerprint(name), refs)
-    else:
-        if name != "station":
-            require(len(refs) == 1 and next(iter(refs)).endswith(("_trellis.glb", "_b0.npz")),
-                    f"Invalid cached reference for {name}")
-        require(all(re.fullmatch("[0-9a-f]{64}", v) for v in refs.values()), "Invalid input digest")
     hashes = inventory(folder)
     require(hashes == record["sha256"], f"File list or SHA-256 mismatch in {folder}")
-    require("timings.json" in hashes and read(folder / "timings.json"), f"Missing timings for {name}")
+    require("timings.json" in hashes, f"Missing timings for {name}")
+    timings = read(folder / "timings.json")
+    require(isinstance(timings, dict) and bool(timings), f"Missing timings for {name}")
     if name == "station":
+        require(all(re.fullmatch("[0-9a-f]{64}", v) for v in refs.values()), "Invalid input digest")
         validate_station(folder)
     else:
+        if "reference_mode" in refs:
+            # Offline verification has the checkout even when Drive is unavailable.
+            check_match(name, sheet_fingerprint(name), refs)
+            require("reference" not in timings and "log_reference.txt" not in hashes
+                    and "b0dump" in timings and "log_b0dump.txt" in hashes,
+                    f"Sheet reference evidence mismatch for {name}")
+        else:
+            require(len(refs) == 1, f"Invalid cached reference for {name}")
+            ref_name, ref_digest = next(iter(refs.items()))
+            require(ref_name in cached_reference_names(name), f"Invalid cached reference for {name}: {ref_name}")
+            require(isinstance(ref_digest, str) and re.fullmatch("[0-9a-f]{64}", ref_digest), "Invalid input digest")
+            require("reference" in timings and "log_reference.txt" in hashes,
+                    f"Missing cached reference evidence for {name}")
+            ref_line = (folder / "log_reference.txt").read_text(encoding="utf-8", errors="replace").strip()
+            prefix = "Cached shape reference from "
+            recorded_name = ref_line[len(prefix):].replace("\\", "/").rsplit("/", 1)[-1] if ref_line.startswith(prefix) else ""
+            require(recorded_name == ref_name, f"Cached reference log mismatch for {name}")
+            if ref_name.endswith("_trellis.glb"):
+                require("b0dump" in timings and "log_b0dump.txt" in hashes,
+                        f"Missing GLB reference dump evidence for {name}")
+            else:
+                require("b0dump" not in timings and "log_b0dump.txt" not in hashes,
+                        f"Unexpected b0dump evidence for cached npz {name}")
         require("contact.png" in hashes and "log_export_check.txt" in hashes, f"Incomplete ship {name}")
         validate_ship(folder, name, code)
 

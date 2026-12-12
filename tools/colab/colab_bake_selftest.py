@@ -232,7 +232,19 @@ class Tests(unittest.TestCase):
         bake.atomic_json(job / "manifest_entry.json", entry)
         bake.atomic_json(job / (code + "_check.json"), dict(ok=True, problems=[], hardpoints={}))
         bake.atomic_json(job / (code + "_export.json"), dict(ship=name, code=code, unbaked=False, manifest=entry))
-        bake.atomic_json(job / "timings.json", {"bake": 2})
+        if "reference_mode" in refs:
+            timings = {"b0dump": 1, "bake": 2}
+            (job / "log_b0dump.txt").write_text("[sil] dumped\n", encoding="utf-8")
+        else:
+            ref_name = next(iter(refs))
+            ref_path = inputs / ref_name
+            (job / "log_reference.txt").write_text(f"Cached shape reference from {ref_path}\n", encoding="utf-8")
+            if ref_name.endswith("_trellis.glb"):
+                timings = {"reference": 1, "b0dump": 1, "bake": 2}
+                (job / "log_b0dump.txt").write_text("[sil] dumped\n", encoding="utf-8")
+            else:
+                timings = {"reference": 1, "bake": 2}
+        bake.atomic_json(job / "timings.json", timings)
         (job / "contact.png").write_bytes(b"proof")
         (job / "log_export_check.txt").write_text("PASS")
         return list(job.iterdir()), refs
@@ -352,6 +364,19 @@ class Tests(unittest.TestCase):
         self.assertIn("Changed inputs", self.cli(*args).stderr)
         with self.assertRaisesRegex(ValueError, "Changed inputs"):
             bake.plan(self.out, PIN, run["targets"], self.inputs)
+        # Forged cached-reference substitutions must fail offline strict verify too.
+        for forged_name, pattern in (
+                (name + "_b0.npz", "Missing cached reference evidence"),
+                ("other_trellis.glb", "Invalid cached reference")):
+            forged = {forged_name: "0" * 64}
+            row["inputs"] = forged
+            bake.atomic_json(marker, row)
+            run["completed"][name] = row
+            run["inputs"][name] = forged
+            bake.atomic_json(manifest, run)
+            bad = self.cli(*args)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn(pattern, bad.stderr)
 
     def test_strict_verify_full_fleet(self):
         for name in bake.discover():
