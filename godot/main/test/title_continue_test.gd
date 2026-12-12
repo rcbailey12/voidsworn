@@ -78,6 +78,19 @@ func _run() -> void:
 	_write(c.save_path, old_text)
 	await _check_title(main, "Continue run", "old resumable run")
 	_check(FileAccess.get_file_as_string(c.save_path) == old_text, "opening the title leaves the old save bytes alone")
+	var empty_fleet: Dictionary = JSON.parse_string(old_text)
+	empty_fleet["run"]["fleet"] = []
+	_write(c.save_path, JSON.stringify(empty_fleet))
+	await _check_title(main, "Continue run", "valid map with empty fleet still offers recovery")
+	_check(not main.title.menu.has_node("RunPreview"), "valid map with empty fleet suppresses unplayable fleet preview")
+	(main.title.menu.get_child(0) as Button).pressed.emit()
+	var rec_c = main.campaign.C if main.campaign != null else null
+	_check(rec_c != null and rec_c.modal_d is Dictionary and rec_c.modal_d.get("kind") == "brokenRun", "empty-fleet Continue still opens recovery")
+	if main.campaign != null:
+		main.campaign.free()
+		main.campaign = null
+	_write(c.save_path, old_text)
+	await _check_title(main, "Continue run", "restored valid run before Continue")
 	old["meta"]["renown"] = 23
 	_write(c.save_path, JSON.stringify(old))
 	(main.title.menu.get_child(0) as Button).pressed.emit()

@@ -24,6 +24,9 @@ var first_label := ""   # the menu's first button, "Continue run" or "New run" (
 var settings_dim: ColorRect
 var toast_lbl: Label
 var _toast_t := 0.0
+var _menu_rules := {}
+var _hovered_btn: Button = null
+var _focused_btn: Button = null
 
 
 func s(v: float) -> int:
@@ -60,6 +63,9 @@ const SHADE_SHOWN := 0.10    # once the battle is in: the veil carries the words
 var _veil: TextureRect
 
 func _build() -> void:
+	_menu_rules.clear()
+	_hovered_btn = null
+	_focused_btn = null
 	var vs := get_viewport().get_visible_rect().size
 	_built_vs = vs
 	k = UiScale.k_for(vs)
@@ -209,6 +215,19 @@ func _restore_menu_focus() -> void:
 		_focus_first(menu)
 
 
+func _sync_menu_accent() -> void:
+	var active: Button = null
+	if is_instance_valid(_hovered_btn) and _menu_rules.has(_hovered_btn):
+		active = _hovered_btn
+	elif is_instance_valid(_focused_btn) and _menu_rules.has(_focused_btn):
+		active = _focused_btn
+	for btn in _menu_rules:
+		if is_instance_valid(btn):
+			var rule: Control = _menu_rules[btn]
+			if is_instance_valid(rule):
+				rule.visible = (btn == active)
+
+
 func _focus_rule(b: Button) -> void:
 	var rule := ColorRect.new()
 	rule.name = "FocusRule"
@@ -221,8 +240,22 @@ func _focus_rule(b: Button) -> void:
 	rule.offset_bottom = -s(4)
 	rule.hide()
 	b.add_child(rule)
-	b.focus_entered.connect(rule.show)
-	b.focus_exited.connect(rule.hide)
+	_menu_rules[b] = rule
+	b.focus_entered.connect(func() -> void:
+		_focused_btn = b
+		_hovered_btn = null
+		_sync_menu_accent())
+	b.focus_exited.connect(func() -> void:
+		if _focused_btn == b:
+			_focused_btn = null
+		_sync_menu_accent())
+	b.mouse_entered.connect(func() -> void:
+		_hovered_btn = b
+		_sync_menu_accent())
+	b.mouse_exited.connect(func() -> void:
+		if _hovered_btn == b:
+			_hovered_btn = null
+		_sync_menu_accent())
 
 
 func _menu_link(t: String, cb: Callable, role := "link") -> Button:
@@ -289,23 +322,54 @@ func _save_summary() -> Dictionary:
 # Keep only display names across resizes. The slot and its fleet are never cached.
 var _faction_names := {}
 
-func _run_preview(run: Dictionary, tables_path: String) -> String:
+func _load_faction_names(tables_path: String) -> Dictionary:
 	if _faction_names.is_empty() and FileAccess.file_exists(tables_path):
 		var data = JSON.parse_string(FileAccess.get_file_as_string(tables_path))
 		if data is Dictionary and data.get("tables") is Dictionary:
-			var factions = data.tables.get("FACTIONS")
+			var tables: Dictionary = data["tables"]
+			var factions = tables.get("FACTIONS")
 			if factions is Dictionary:
 				for id in factions:
 					if factions[id] is Dictionary:
 						_faction_names[id] = str(factions[id].get("n", "Fleet"))
+	return _faction_names
+
+
+func _playable_preview_run(run: Dictionary, fac_names: Dictionary) -> bool:
+	var fleet = run.get("fleet")
+	if not (fleet is Array) or (fleet as Array).is_empty():
+		return false
+	for ship in fleet:
+		if not (ship is Dictionary) or not (ship as Dictionary).has("uid"):
+			return false
+	var sector = run.get("sector")
+	if not (sector is int or sector is float):
+		return false
+	var map_d = run.get("map")
+	if not (map_d is Dictionary):
+		return false
+	var map_fac = (map_d as Dictionary).get("fac")
+	if not fac_names.is_empty() and not fac_names.has(map_fac):
+		return false
+	return true
+
+
+func _run_preview(run: Dictionary, tables_path: String) -> String:
+	var fleet = run.get("fleet")
+	if not (fleet is Array) or (fleet as Array).is_empty():
+		return ""
+	var fac_names := _load_faction_names(tables_path)
+	if not _playable_preview_run(run, fac_names):
+		return ""
 	var parts: PackedStringArray = []
-	if _faction_names.has(run.get("fac")):
-		parts.append(_faction_names[run.fac])
-	if (run.get("sector") is float or run.get("sector") is int) and int(run.sector) in [1, 2, 3, 4]:
-		parts.append("Sector " + ["", "I", "II", "III", "IV"][int(run.sector)])
-	if run.get("fleet") is Array:
-		var ships: int = run.fleet.size()
-		parts.append("%d ship%s" % [ships, "" if ships == 1 else "s"])
+	var fac = run.get("fac")
+	if fac_names.has(fac):
+		parts.append(str(fac_names[fac]))
+	var sector = run.get("sector")
+	if (sector is float or sector is int) and int(sector) in [1, 2, 3, 4]:
+		parts.append("Sector " + ["", "I", "II", "III", "IV"][int(sector)])
+	var ships: int = (fleet as Array).size()
+	parts.append("%d ship%s" % [ships, "" if ships == 1 else "s"])
 	return "  ·  ".join(parts)
 
 

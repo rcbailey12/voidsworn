@@ -80,6 +80,8 @@ func _service_record() -> void:
 	for i in 5: await process_frame
 	var record: PanelContainer = screen.service_record
 	var lifetime := screen.find_child("Lifetime", true, false) as Control
+	var view_rect := Rect2(Vector2.ZERO, Vector2(root.size))
+	check(view_rect.encloses(record.get_global_rect()), "service record fits inside the viewport at %dx%d scale %.2f" % [root.size.x, root.size.y, UiScale.player])
 	check(record.get_global_rect().end.y <= lifetime.global_position.y and lifetime.get_global_rect().end.y <= screen.scroll.global_position.y,
 		"service record above the lifetime figures")
 	var words := []
@@ -100,13 +102,39 @@ func _service_record() -> void:
 	story.free()
 
 
+func _malformed_profile() -> void:
+	var story := StoryScript.new()
+	root.add_child(story)
+	story.career.P = Career.default_profile()
+	var profile: Dictionary = story.career.P
+	profile["admirals"] = {"vex": null, "kassar": {"battles": null, "runs": "bad"}, "grax": {"battles": 4}}
+	profile["medals"] = null
+	var screen = story.open_career()
+	for i in 5: await process_frame
+	var record: PanelContainer = screen.service_record
+	var words := []
+	for l in record.find_children("*", "Label", true, false):
+		words.append(l.text)
+	check(story.admiral_name("grax").to_upper() in words and "4" in words and "0" in words,
+		"malformed admiral and medal entries are skipped cleanly in Service Record")
+	var heroes := screen.find_child("Heroes", true, false)
+	check(heroes != null and heroes.get_child_count() == 1 and heroes.get_child(0).name == "Hero_grax",
+		"malformed admiral entries do not crash Records tab")
+	screen._close()
+	for i in 5: await process_frame
+	story.free()
+
+
 func _run() -> void:
-	root.size = Vector2i(1920, 1080)
-	root.content_scale_size = Vector2i.ZERO
-	for scale in [0.9, 1.0, 1.15, 1.3]:
-		UiScale.set_player(scale)
-		await _service_record()
+	for sz in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = sz
+		root.content_scale_size = Vector2i.ZERO
+		for scale in [0.9, 1.0, 1.15, 1.3]:
+			UiScale.set_player(scale)
+			await _service_record()
 	UiScale.set_player(1.0)
+	root.size = Vector2i(1920, 1080)
+	await _malformed_profile()
 	for sz in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
 		root.size = sz
 		root.content_scale_size = Vector2i.ZERO

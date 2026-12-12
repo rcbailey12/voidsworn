@@ -233,8 +233,12 @@ func _tile(label: String, value: String, col := BONE) -> Control:
 	return v
 
 
+func _safe_int(x) -> int:
+	return int(x) if (x is int or x is float) else 0
+
+
 func _n(x) -> String:
-	return str(int(float(x if x != null else 0)))
+	return str(_safe_int(x))
 
 
 func _service_record() -> PanelContainer:
@@ -247,25 +251,30 @@ func _service_record() -> PanelContainer:
 	var heading := lbl("SERVICE RECORD", 34, BONE, goth, false)
 	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(heading)
-	var admirals: Dictionary = _P().get("admirals", {})
+	var raw_admirals = _P().get("admirals")
+	var admirals: Dictionary = raw_admirals if raw_admirals is Dictionary else {}
 	var leader := ""
 	var battles := 0
-	for id in story.ADM:
-		var count := int(admirals.get(id, {}).get("battles", 0))
-		if count > battles:
-			leader = id
-			battles = count
+	if story != null:
+		for id in story.ADM:
+			var entry = admirals.get(id)
+			var count := _safe_int(entry.get("battles")) if entry is Dictionary else 0
+			if count > battles:
+				leader = id
+				battles = count
 	var detail := VBoxContainer.new()
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail.size_flags_stretch_ratio = 2.0
 	detail.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	detail.add_theme_constant_override("separation", 0)
 	row.add_child(detail)
-	if leader.is_empty():
+	if leader.is_empty() or story == null:
 		detail.add_child(lbl("Your first service record will appear here after battle.", 19, BONE2))
 	else:
 		var fac: String = story.admiral_fac(leader)
-		detail.add_child(lbl("MOST BATTLES   /   " + str(story.FAC[fac]["n"]).to_upper(), 19, BONE2))
+		var fac_entry = story.FAC.get(fac)
+		var fac_name: String = str(fac_entry.get("n", fac)) if fac_entry is Dictionary else fac
+		detail.add_child(lbl("MOST BATTLES   /   " + fac_name.to_upper(), 19, BONE2))
 		detail.add_child(lbl(story.admiral_name(leader).to_upper(), 28, BONE, goth))
 		row.add_child(_tile("Battles led", str(battles)))
 	row.add_child(_tile("Medals earned", str(_medal_count())))
@@ -297,8 +306,8 @@ func _rule() -> Control:
 	return r
 
 
-func _served(a: Dictionary) -> bool:
-	return int(a.get("runs", 0)) > 0 or int(a.get("battles", 0)) > 0
+func _served(a) -> bool:
+	return a is Dictionary and (_safe_int(a.get("runs")) > 0 or _safe_int(a.get("battles")) > 0)
 
 
 func _grid(columns: int, gap := 40.0, min_col_w := 355.0) -> GridContainer:
@@ -312,14 +321,15 @@ func _grid(columns: int, gap := 40.0, min_col_w := 355.0) -> GridContainer:
 
 
 func _records() -> void:
-	var adm: Dictionary = _P().get("admirals", {})
+	var raw_adm = _P().get("admirals")
+	var adm: Dictionary = raw_adm if raw_adm is Dictionary else {}
 	var served: Array = []
 	var unserved: Array = []
 	for fac in story.FACS:
 		for id in story.ADM:
 			if story.admiral_fac(id) != fac:
 				continue
-			if _served(adm.get(id, {})):
+			if _served(adm.get(id)):
 				served.append(id)
 			else:
 				unserved.append(id)
@@ -448,7 +458,10 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 
 
 func _medal_count() -> int:
-	var have: Dictionary = _P().get("medals", {})
+	if story == null or story.career == null:
+		return 0
+	var raw_have = _P().get("medals")
+	var have: Dictionary = raw_have if raw_have is Dictionary else {}
 	var n := 0
 	for m in story.career.all_medals():
 		if have.has(str(m["id"])):

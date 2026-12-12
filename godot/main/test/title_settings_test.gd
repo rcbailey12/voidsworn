@@ -229,7 +229,7 @@ class Shell extends Node:
 
 class PreviewTitle extends Title:
 	func _save_summary() -> Dictionary:
-		var run := {"fac": "hegemony", "sector": 3.0, "fleet": [{}, {}, {}]}
+		var run := {"fac": "hegemony", "sector": 3.0, "map": {"fac": "hegemony"}, "fleet": [{"uid": "s1"}, {"uid": "s2"}, {"uid": "s3"}]}
 		return {"has_run": true, "brokenRun": false, "playtest": true,
 			"preview": _run_preview(run, Campaign.TABLES_PATH)}
 
@@ -279,6 +279,24 @@ func _title_and_settings(errors: Array) -> void:
 	buttons[1].grab_focus()
 	_check(errors, not first.get_node("FocusRule").visible and buttons[1].get_node("FocusRule").visible,
 		"focus rule follows the keyboard")
+	buttons[2].mouse_entered.emit()
+	var shown := buttons.filter(func(b: Button) -> bool: return b.get_node("FocusRule").visible)
+	_check(errors, shown.size() == 1 and shown[0] == buttons[2], "mouse hover moves the single ember accent")
+	buttons[2].mouse_exited.emit()
+	shown = buttons.filter(func(b: Button) -> bool: return b.get_node("FocusRule").visible)
+	_check(errors, shown.size() == 1 and shown[0] == buttons[1], "mouse exit returns the accent to focus")
+	buttons[2].mouse_entered.emit()
+	first.grab_focus()
+	shown = buttons.filter(func(b: Button) -> bool: return b.get_node("FocusRule").visible)
+	_check(errors, shown.size() == 1 and shown[0] == first, "keyboard focus overrides hover cleanly")
+	buttons[2].mouse_entered.emit()
+	title._rebuild()
+	await _settle()
+	menu = title.menu
+	first = menu.get_child(0) as Button
+	buttons = menu.find_children("*", "Button", false, false)
+	shown = buttons.filter(func(b: Button) -> bool: return b.get_node("FocusRule").visible)
+	_check(errors, shown.size() == 1 and shown[0] == first, "rebuild resets to one ember accent on the primary action")
 	var divider := menu.get_node("RunDivider")
 	_check(errors, buttons[1].get_index() < divider.get_index() and divider.get_index() < buttons[2].get_index(),
 		"divider between New run and Quick battle")
@@ -316,10 +334,12 @@ func _loading(errors: Array) -> void:
 	plain._process(0.2)
 	_check(errors, activity.anchor_left != start and plain.find_child("Destination", true, false).text == "Sector chart",
 		"standalone cover has a default and moving activity rule")
+	_check(errors, plain.find_child("RegionEmblem", true, false) != null and plain.find_child("FactionCrest", true, false) == null,
+		"standalone cover falls back to region emblem")
 	plain.free()
 	var chart := Chart.new()
 	root.add_child(chart)
-	chart.campaign.RUN = {"sector": 2, "map": {"region": "nebula"}}
+	chart.campaign.RUN = {"sector": 2, "fac": "hegemony", "map": {"region": "nebula"}}
 	chart.campaign.REGIONS = {"nebula": {"n": "Ion nebula"}}
 	var cover := Loading.new()
 	chart.add_child(cover)
@@ -329,8 +349,26 @@ func _loading(errors: Array) -> void:
 	cover._process(0.3)
 	_check(errors, activity.anchor_left == start and cover.reduce_motion, "Reduce motion keeps the rule still")
 	_check(errors, cover.find_child("Destination", true, false).text == "Sector II   /   Ion nebula", "live map context")
+	var crest := cover.find_child("FactionCrest", true, false) as TextureRect
+	_check(errors, crest != null and crest.texture != null and cover.find_child("RegionEmblem", true, false) == null,
+		"recognized faction shows faction crest framing")
 	for l in cover.find_children("*", "Label", true, false):
 		_check(errors, not l.text.contains("%"), "no simulated progress")
+	cover.free()
+	for bad_fac in ["unknown_fac", null]:
+		chart.campaign.RUN = {"sector": 2, "fac": bad_fac, "map": {"region": "nebula"}}
+		var fallback := Loading.new()
+		chart.add_child(fallback)
+		await _settle()
+		_check(errors, fallback.find_child("FactionCrest", true, false) == null and fallback.find_child("RegionEmblem", true, false) != null,
+			"invalid or null faction falls back to region emblem safely")
+		fallback.free()
+	chart.campaign.RUN = {"sector": 2, "map": {"region": "nebula"}}
+	var missing := Loading.new()
+	chart.add_child(missing)
+	await _settle()
+	_check(errors, missing.find_child("FactionCrest", true, false) == null and missing.find_child("RegionEmblem", true, false) != null,
+		"missing faction falls back to region emblem safely")
 	chart.free()
 
 

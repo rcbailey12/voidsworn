@@ -5,9 +5,12 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const Portraits := preload("res://portraits/portraits.gd")
+const FACTION_IDS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
 
 # Optional before add_child. The live map already has both values.
 var destination := ""
+var faction := ""
 var reduce_motion := false
 var _region := "deep"
 var _center: CenterContainer
@@ -44,20 +47,34 @@ func _ready() -> void:
 func _read_context() -> void:
 	var chart := get_parent()
 	var shell := get_tree().root.get_node_or_null("Main")
-	if chart.has_method("_reduce_motion"):
+	if chart != null and chart.has_method("_reduce_motion"):
 		reduce_motion = reduce_motion or chart._reduce_motion()
-	elif shell != null and "settings" in shell:
+	elif shell != null and "settings" in shell and shell.settings is Dictionary:
 		reduce_motion = reduce_motion or bool(shell.settings.get("reduce_motion", false))
 	destination = destination.strip_edges()
-	if not destination.is_empty() or not chart.has_method("_C"): return
+	faction = faction.strip_edges()
+	if chart == null or not chart.has_method("_C"): return
 	var campaign = chart._C()
 	if campaign == null or not (campaign.RUN is Dictionary): return
 	var run: Dictionary = campaign.RUN
+	if faction.is_empty():
+		var raw_fac = run.get("fac")
+		if raw_fac is String:
+			faction = raw_fac.strip_edges()
+	if not destination.is_empty(): return
 	destination = "Sector " + campaign.roman(run.get("sector", 1))
-	var region := str(run.get("map", {}).get("region", ""))
+	var raw_map = run.get("map")
+	var map_d: Dictionary = raw_map if raw_map is Dictionary else {}
+	var region := str(map_d.get("region", ""))
 	if campaign.REGIONS.has(region):
 		_region = region
 		destination += "   /   " + str(campaign.REGIONS[region]["n"])
+
+
+func _faction_crest() -> Texture2D:
+	if faction in FACTION_IDS:
+		return Portraits.faction_crest(faction)
+	return null
 
 func _input(e: InputEvent) -> void:
 	if not (e is InputEventKey): return
@@ -70,7 +87,8 @@ func _apply_load_size() -> void:
 	_load_vs = get_viewport().get_visible_rect().size
 	var k := UiScale.k_for(_load_vs)
 	for child in _center.get_children():
-		child.free()
+		_center.remove_child(child)
+		child.queue_free()
 	var plate := PanelContainer.new()
 	plate.name = "SectorPlate"
 	plate.custom_minimum_size.x = minf(UiScale.px(520, k), _load_vs.x * 0.9)
@@ -79,9 +97,22 @@ func _apply_load_size() -> void:
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", UiScale.px(14, k))
 	plate.add_child(stack)
-	var emblem := GS.region_emblem(_region, k)
-	emblem.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	stack.add_child(emblem)
+	var crest_tex := _faction_crest()
+	if crest_tex != null:
+		var crest := TextureRect.new()
+		crest.name = "FactionCrest"
+		crest.texture = crest_tex
+		crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		crest.custom_minimum_size = Vector2(UiScale.px(52, k), UiScale.px(52, k))
+		crest.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		crest.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stack.add_child(crest)
+	else:
+		var emblem := GS.region_emblem(_region, k)
+		emblem.name = "RegionEmblem"
+		emblem.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		stack.add_child(emblem)
 	var heading := Kit.label("Sector chart" if destination.is_empty() else destination, 34, k, GS.TEXT, Kit.head_font(), true, 200)
 	heading.name = "Destination"
 	heading.uppercase = true
