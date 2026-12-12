@@ -1370,6 +1370,9 @@ func _approach_strip(H: Dictionary) -> Control:
 
 func _condition_line(S: Dictionary) -> String:
 	var short = {"Ion season": "shields recharge 25% slower.", "Dark sector": "nebula hexes give -15 to hit.", "Wreck belt": "wreckage pays 15% more credits.", "War zone": "reinforcements arrive, +20% battle pay.", "Scarcity": "repairs restore 25% less."}
+	if C._is_chorus():
+		short["Scarcity"] = "regrowth restores 25% less."
+		short["Wreck belt"] = "wreckage yields 15% more biomass."
 	return str(S["cond_n"]) + ": " + str(short.get(S["cond_n"], S["cond_d"])) if S["cond_n"] != "" else ""
 
 func _briefing_column() -> Control:
@@ -1984,12 +1987,13 @@ func _preview_row(rows: Array, stat_key: String) -> Dictionary:
 func _yard_repair_label(rows: Array, currency_suffix: String) -> String:
 	var hull := _preview_row(rows, "hull")
 	var max_hull := _preview_row(rows, "max_hull")
-	if hull.is_empty() or max_hull.is_empty(): return "Repair"
+	var verb := "Regrow" if C._is_chorus() else "Repair"
+	if hull.is_empty() or max_hull.is_empty(): return verb
 	var missing: float = max_hull["old"] - hull["old"]
-	if missing <= 0.0: return "Fully repaired"
+	if missing <= 0.0: return "Fully regrown" if C._is_chorus() else "Fully repaired"
 	var points: float = hull["delta"]
 	var partial: String = C.numstr(points) + " of " if points > 0.0 and points < missing else ""
-	return "Repair " + partial + C.numstr(missing) + " for " + C.numstr(hull["cost"]) + currency_suffix
+	return verb + " " + partial + C.numstr(missing) + " for " + C.numstr(hull["cost"]) + currency_suffix
 
 const Shipyard := preload("res://ui/campaign/shipyard.gd")
 var _yard_run = null
@@ -2293,7 +2297,7 @@ func _help_keys(v: VBoxContainer) -> void:
 	Kit.append_text(battle, HELP[-1][1], "Help", "detail", k)
 	Kit.append_text(v, "Click a route to select it and double-click to jump. Point at any stop to preview it, or open Route details for the selected stop.", "Help", "detail", k)
 	var tips := Kit.disclosure(v, "First-use tips", "Help", k)
-	for tip in CampaignTips.CARDS:
+	for tip in CampaignTips.cards_for(C._is_chorus()):
 		tips.add_child(_plain(tip[1], "Help", "heading", BONE, font_caps, "label"))
 		Kit.append_text(tips, tip[2], "Help", "body", k)
 
@@ -2547,7 +2551,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 	if section == "record":
 		var ending: String = C.runEnding(R, victory, bool(d["abandoned"]))
 		if ending != "": Kit.append_text(v, ending, "Run debrief", "ending", k)
-		for teaching_card in CampaignTips.CARDS:
+		for teaching_card in CampaignTips.cards_for(R.get("fac") == "chorus"):
 			if teaching_card[0] == "c_loss": v.add_child(lbl(str(teaching_card[2]), 18, GS.TEXT2))
 		v.add_child(lbl(_story_text(), 18, _story_col()))
 		var payoff: String = C.beat3Payoff(R)
@@ -2846,10 +2850,10 @@ func _modal(md: Dictionary) -> void:
 		"repair_stop":
 			var drydock: bool = d["kind"] == "drydock"
 			var is_ch_rep: bool = str(R.get("fac", "")) == "chorus"
-			h2.call("Repair dock" if drydock else "Field repairs")
+			h2.call(("Regrowth pool" if drydock else "Field regrowth") if is_ch_rep else ("Repair dock" if drydock else "Field repairs"))
 			for i in range(d["options"].size()):
 				var opt: Dictionary = d["options"][i]
-				var detail := ("%s of each bio-ship's %s carapace. +%s hull across the bio-fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])]) if is_ch_rep else ("%s of each ship's %s hull. +%s hull across the fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])])
+				var detail := ("%s of each bio-ship's %s carapace. +%s carapace across the bio-fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])]) if is_ch_rep else ("%s of each ship's %s hull. +%s hull across the fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])])
 				if opt["credits"] > 0: detail += " and +" + C.numstr(opt["credits"]) + " " + C.hullWord()
 				add(v, choice((("Regrowth and " if is_ch_rep else "Repairs and ") + C.hullWord()) if i else ("Take full regrowth" if is_ch_rep else "Take the full service"), detail + ".", "repairStop", "stipend" if i else "service", acts))
 		"event":
@@ -2860,16 +2864,27 @@ func _modal(md: Dictionary) -> void:
 				v.add_child(_event_story_well(ev_body, screen))
 			v.add_child(_modal_rule(6.0, 2.0))
 			var choices := vbox(10); choices.set_meta("keep", true); choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			for i in range(ev["o"].size()):
+			for i in C.eventChoiceIndices(ev):
 				var o = ev["o"][i]
 				var cost: float = C.eventOptCost(o)
+				var label := str(o.get("display", o.get("l", "")))   # l is also the saved campaign action identity
 				var detail: String = str(o.get("s", "")) + C.relicTradeNote(o)
+				var effect = o.get("r")
+				if effect is Dictionary and C.jt(effect.get("loseMod")):
+					var trade: Dictionary = C.refitTradePreview()
+					label = trade["label"]
+					detail = trade["detail"]
+				if effect is Dictionary and C.jt(effect.get("wingPerk")):
+					var carrier = C.wingPerkTarget()
+					if carrier != null: detail = str(carrier["name"]) + " gains a veteran wing perk."
+					elif C.fleetKit().get("carrier"): detail = "Every carrier already has three wing perks."
+					else: detail = "You need a carrier to train a wing."
 				if C.intelPurchaseBlocked(o.get("r")):
 					detail = C.INTEL_EXHAUSTED
 				elif cost > C.hullFunds():
 					detail += " (not enough " + C.hullWord() + ")"
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(choices, choice(str(o.get("l", "")), detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, "", _event_outcome_chips(o)))
+				add(choices, choice(label, detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, "", _event_outcome_chips(o)))
 			v.add_child(choices)
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
 			v.add_child(_event_header(d["ev"], screen, false))
@@ -3236,9 +3251,11 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	var is_ch: bool = C != null and bool(C._is_chorus())
 	var cur := "biomass" if is_ch else "credits"
 	var r = o.get("r")
+	var required_fac = o.get("need", {}).get("fac")
+	if C.jt(required_fac) and not C.needMet({"fac": required_fac}): return out
 	if r is String and r == "derelictBoard":
 		out.append(["60%: Refit +40 " + cur, VERD, VERD])
-		out.append(["40%: 1 Bio-Ship -25% Carapace" if is_ch else "40%: 1 Ship -25% Hull", BLOOD, BLOOD])
+		out.append(["40%: 1 bio-ship loses up to 25% carapace" if is_ch else "40%: 1 ship loses up to 25% hull", BLOOD, BLOOD])
 		out.append(["40%: +20 " + cur, VERD, VERD])
 		return out
 	if r is Dictionary:
@@ -3251,8 +3268,8 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 			out.append(["-" + C.numstr(eff_cost) + " " + cur, EMBER, EMBER])
 		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER])
 		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER])
-		if C.jt(r.get("loseMod")): out.append(["Lose 1 refit", EMBER, EMBER])
-		if C.jt(r.get("payXp")): out.append(["Flagship -" + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD])
+		if C.jt(r.get("loseMod")): out.append([C.refitTradePreview()["chip"], EMBER, EMBER])
+		if C.jt(r.get("payXp")): out.append(["Flagship loses up to " + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD])
 		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD])
 		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD])
 		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD])
@@ -3277,6 +3294,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		if has_ship:
 			if ship_fits:
 				var ship_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
+				if eff_cost > 0.0 and C.HULLS.has(ship_tp): ship_lbl += ": " + str(C.HULLS[ship_tp]["n"])
 				out.append([ship_lbl, VERD, VERD])
 			else:
 				out.append(["No command points", EMBER, EMBER])
@@ -3289,16 +3307,20 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 			else:
 				out.append(["No command points", EMBER, EMBER])
 				out.append(["+40 " + cur, VERD, VERD])
-		if C.jt(r.get("wingPerk")): out.append(["Wing veteran perk", VERD, VERD])
+		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD])
 		if C.jt(r.get("nemIntel")) and C.nemUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
 		if C.jt(r.get("nemClock")):
-			var clk := float(r["nemClock"])
+			var projected: Dictionary = C.nemClockProjection(r["nemClock"])
+			var clk := float(projected["delta"])
 			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD])
 			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD])
-		if C.jt(r.get("dmgOne")): out.append([("1 Bio-ship -" if is_ch else "1 Ship -") + C.pct(r["dmgOne"]), BLOOD, BLOOD])
-		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship -" if is_ch else "Heaviest -") + C.pct(r["dmgBig"]), BLOOD, BLOOD])
-		if C.jt(r.get("dmgAll")): out.append([("Bio-fleet -" if is_ch else "Fleet -") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD])
-		if C.jt(r.get("ambush")): out.append(["Ambush risk", BLOOD, BLOOD])
+			else: out.append(["Hunter clock unchanged", UiF2.STEEL_LIGHT, BONE])
+			if projected["strike"]: out.append(["Hunter strike", BLOOD, BLOOD])
+		if C.jt(r.get("dmgFlag")): out.append(["Flagship loses up to " + C.pct(r["dmgFlag"]), BLOOD, BLOOD])
+		if C.jt(r.get("dmgOne")): out.append([("1 bio-ship loses up to " if is_ch else "1 ship loses up to ") + C.pct(r["dmgOne"]), BLOOD, BLOOD])
+		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship loses up to " if is_ch else "Heaviest loses up to ") + C.pct(r["dmgBig"]), BLOOD, BLOOD])
+		if C.jt(r.get("dmgAll")): out.append([("Each bio-ship loses up to " if is_ch else "Each ship loses up to ") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD])
+		if C.jt(r.get("ambush")): out.append(["Next ordinary patrol: elite ambush", BLOOD, BLOOD])
 		if C.jt(r.get("fight")):
 			if str(r.get("fightGrade", "")) == "boss":
 				out.append(["Boss-grade battle", BLOOD, BLOOD])
@@ -3312,8 +3334,12 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE])
 		if r.get("queue") is Dictionary:
 			var qstops := maxi(1, int(r["queue"].get("afterStops", 1)))
-			out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE])
 			var qstate = r["queue"].get("state")
+			if r["queue"].get("evId") == "chain_factor_2":
+				var due: String = C.numstr(C.factorRepayment(qstate)) + " " + cur
+				out.append([("Shed " if is_ch else "Repay ") + due + " in %d stops" % qstops, EMBER, EMBER])
+			else:
+				out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE])
 			if qstate is Dictionary and qstate.has("silenced"):
 				out.append(["Vault guard weakened", VERD, VERD] if bool(qstate["silenced"]) else ["Vault guard alert", BLOOD, BLOOD])
 		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD])

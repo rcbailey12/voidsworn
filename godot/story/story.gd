@@ -153,7 +153,8 @@ func _fill(t: String, run) -> String:
 
 # The admiral's raw line for a moment (pick, sector, start, boss, nemesis, kill_flag, lost, flag_hurt, command, win, loss).
 func line(admiral_id: String, moment: String, run = null, seed := 0) -> String:
-	var t = V.get("admirals", {}).get(admiral_id, {}).get(moment)
+	var lines: Dictionary = V.get("admirals", {}).get(admiral_id, {})
+	var t = Voice.player_pool(lines, run.get("flags") if run is Dictionary else null, moment)
 	if t is Array:
 		t = t[absi(seed) % t.size()] if t.size() > 0 else null
 	return _fill(str(t), run) if t != null else ""
@@ -311,7 +312,10 @@ func arc_beat(beat_no: int) -> Dictionary:
 	var a = ArcScript.new()
 	if not a.load_arc(str(C.RUN.get("fac", ""))):
 		return {}
-	return a.render(beat_no, arc_context())
+	var ctx := arc_context()
+	var pending = C.RUN.get("pendingArc")
+	if pending is Dictionary and pending.get("beat") == beat_no: ctx["variant"] = pending.get("variant", "")
+	return a.render(beat_no, ctx)
 
 
 # Record a choice on an arc card (after the campaign applied its outcome): the variant counts as seen and the choice

@@ -30,21 +30,21 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 	C.META["admirals"][admiral] = true
 	C.newRun(admiral, fac)
 	var R = C.RUN
-	R["sector"] = 3 if state == "win" else 2
+	R["sector"] = 3 if state in ["win", "rim_loss"] else 2
 	R["stats"] = {"battles": 6, "elites": 1, "bosses": 1, "kills": 24, "lost": 2}
 	R["t0"] = C.now_ms() - 47 * 60000
 	var flag = C.flagshipOf()
 	for ship in R["fleet"]: ship["car"] = {"dealt": 612, "kills": 7, "battles": 6}
-	if state in ["loss", "first_loss"]:
+	if state in ["loss", "rim_loss", "first_loss"]:
 		# Ordinary play's UI retains the last real flagship before applyBattle removes it.
 		ui._end_live_run = R; ui._end_last_flagship = flag.duplicate(true)
 		R["fleet"] = []
 	if state == "empty": R["fleet"] = []; ui._end_last_flagship = {}
 	R["fallen"] = C._migrate_fallen([{"name": "Ilse Marrow", "ship": "Last Light", "fac": fac, "rank": 1, "sector": 2}], fac, "test")
 	for i in 6:
-		R["sector"] = 1 + i / 2 if state == "win" else 1 + i / 3
+		R["sector"] = 1 + i / 2 if state in ["win", "rim_loss"] else 1 + i / 3
 		C.tel("battle_end", {"kind": "boss" if i == 3 else "battle", "result": "win", "lost": 1 if i in [2, 4] else 0})
-	R["sector"] = 3 if state == "win" else 2
+	R["sector"] = 3 if state in ["win", "rim_loss"] else 2
 	var patrons = C.PATRONS.keys()
 	R["coreSync"] = {patrons[0]: 9.0}; C.META["favour"][patrons[0]] = 13.0
 	if state == "zero":
@@ -333,9 +333,9 @@ func run() -> void:
 			var adm = ""
 			for id in C.ADMIRALS:
 				if C.ADMIRALS[id].get("fac", "voidsworn") == fac and (adm == "" or str(C.ADMIRALS[id]["n"]).length() > str(C.ADMIRALS[adm]["n"]).length()): adm = id
-			for state in ["win", "loss"]:   # 2732: each full faction ending is one action away, in The record.
+			for state in ["win", "loss", "rim_loss"]:   # 2732: each full faction ending is one action away, in The record.
 				fixture(state, fac, adm); await frames(); readability(str(sz) + " " + fac + " " + state)
-				var ending: String = C.runEnding({"fac": fac}, state == "win")
+				var ending: String = C.runEnding({"fac": fac, "sector": 2 if state == "loss" else 3}, state == "win")
 				check(ending.count(". ") + 1 == 2 and ending.ends_with("."), fac + " " + state + " ending is two sentences")
 				check(all_text(ui).replace("\n", " ").contains(ending), fac + " " + state + " ending shows directly on the main debrief screen")
 				key(KEY_R); await frames()

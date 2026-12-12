@@ -69,6 +69,7 @@ func _init() -> void:
 	check(got is Dictionary and str(got.get("fac", "")) == f2, "story arc context asks the campaign and gets the sector 2 commander (" + f2 + ")")
 	check(got is Dictionary and str(got.get("name", "")) == str(reg[f2].get("name", "")), "the sector 2 commander's name reaches the story context")
 	var rival: String = S._fill("{rival}", C.RUN)
+	S.free()
 	check(rival == Tokens.full_name(reg[f2]), "the story text reader names the sector 2 commander: " + rival)
 	check(reg.size() == reg_n and C.rng.rng_s == rng0 and is_same(C.RUN.get("nem"), cache0), "asking for the Nemesis changed nothing: registry, PRNG and the RUN.nem alias are as they were")
 
