@@ -9,6 +9,7 @@ const Kit = preload("res://ui/theme/orders_kit.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const World = preload("res://world/world.gd")
 const Look = preload("res://render/look.gd")
+const Portrait = preload("res://ui/campaign/fleet_portrait.gd")
 const CameraRig = preload("res://render/camera_rig.gd")
 const Fx := preload("res://fx/fx.gd")
 const TURN_DEG_PER_S := 4.0
@@ -89,12 +90,7 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	var world := World.new()
 	_vp.add_child(world)
 	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.75, 0.78, 0.86)
-	e.ambient_light_energy = 0.32
-	e.ambient_light_sky_contribution = 0.0
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var e := Portrait.preview_environment()
 	env.environment = e
 	world.add_child(env)
 
