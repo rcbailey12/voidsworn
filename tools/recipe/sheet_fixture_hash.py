@@ -37,6 +37,7 @@ FILES = (
     'tools/blender/build_sheets/kit.py',
     'tools/blender/build_sheets/interior_kit.py',   # issue 1743: Kit.finish() runs it, so it shapes the fixture's insides
     'tools/blender/kits/hullbreakers/parts.py',
+    'tools/blender/kits/hullbreakers/identity.py',
     'tools/blender/build_sheets/contract.py',
     'tools/blender/build_sheets/variants.py',
     EXPORTER, HULL_BUILDER, SHIP_JSON,

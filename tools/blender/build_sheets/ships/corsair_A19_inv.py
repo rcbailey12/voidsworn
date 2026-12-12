@@ -58,16 +58,22 @@ INVENTORY = [
     dict(id='vents', job='shed engine-room heat', type='vent', what='louvre panels on the stern block flanks', count=2, cells=['stern/side'], reads='frames, slats', src='designed'),
     dict(id='antenna', job='comms: hears the Sniffer\'s calls and the pack\'s orders', type='antenna', what='an antenna array on the stern block', count=1,
          cells=['stern/top', 'stern/side'], reads='a base, a mast, whips, a pod (never a crossbar mast)', src='designed'),
-    # FS-corsair (issue 2916 run 3; Ryan Dec 5 2026 01:52 UTC "Build those three"): the identity supplement, placed by the kit
-    dict(id='fs_markers', job='FS-corsair: dim red marker lamps scattered over the flanks, salvage lamps never matched (Ryan Dec 5 2026; the Never list bans bright light)', type='lamp',
-         what='small mismatched marker lamps: an iron housing, a dull red lens, a bent hood on some', count=1, cells=['mid/side'],
-         reads='a housing, a hood, a dull red lens', src='designed'),
-    dict(id='fs_repairs', job='FS-corsair: small welded repair plates over the plating, the patched-up wear of a salvaged hull (Ryan Dec 5 2026)', type='patch',
-         what='small crooked salvage plates welded on over the plating, a weld bead round each', count=1, cells=['mid/side'],
-         reads='a slab standing proud, a weld bead at its foot', src='designed'),
-    dict(id='fs_scrapes', job='FS-corsair: scraped bare-metal edges where hulls are rammed and grappled (Ryan Dec 5 2026)', type='rib',
-         what='short ragged runs of worn bare metal along the hull\'s and the blocks\' top chamfers', count=1, cells=['mid/top'],
-         reads='a thin raised worn strip', src='designed'),
+    # FS-corsair v2 (issue 2916 R2): Ashfall Hullbreakers cohesive zero-clash 3D structural trim, placed by hullbreakers/identity.py
+    dict(id='fs_rails', job='FS-corsair: continuous shaped chine and gunwale angle-iron framing rails with chamfered bolted end-caps hugging bare hull edges (issue 2916 R2 v2)', type='rib',
+         what='beveled steel angle-iron framing rails with oxidized-bronze wear crowns, bolted saddle clips, and chamfered 3D end-shoes around the prow spade, sideblock, hull chines, and stern cornice', count=1, cells=['bow/side', 'bow/top', 'mid/side', 'mid/top', 'stern/side', 'stern/top'],
+         reads='beveled angle-iron chine rails, bronze wear crowns, bolted clamp shoes, chamfered end-caps', src='designed'),
+    dict(id='fs_collars', job='FS-corsair: flanged hull-rib structural bay collars and stepped deck coamings framing open bare hull bays (issue 2916 R2 v2)', type='rib',
+         what='flanged dark-iron and oxidized-bronze structural bay ribs and stepped coaming strips with bolted mounting feet', count=1, cells=['bow/side', 'mid/side', 'stern/side', 'bow/top', 'stern/top'],
+         reads='flanged structural bay ribs, stepped coamings, bolted mounting feet, hex-bolt rows', src='designed'),
+    dict(id='fs_hatches', job='FS-corsair: recessed armored bulkhead inspection hatches seated cleanly on open bare hull flats (issue 2916 R2 v2)', type='hatch',
+         what='beveled iron coaming frames, shadowed perimeter recesses, inset armored steel doors with bronze locking bars, hinges, and flush latches', count=1, cells=['bow/side', 'stern/side', 'bow/top', 'stern/top'],
+         reads='a beveled coaming rim, recessed shadow groove, inset bolted door leaf, hinges, locking bar', src='designed'),
+    dict(id='fs_markers', job='FS-corsair: unobstructed recessed armored work-lamp hoods with slit_b lenses under brightness cap (issue 2916 R2 v2; zero bars blocking lights)', type='lamp',
+         what='bolted dark-iron brow hoods with cheek guards, bronze visor trim, dark inner recesses, and unobstructed recessed slit_b lenses', count=1, cells=['bow/side', 'mid/side', 'stern/side'],
+         reads='a bolted iron housing, cantilevered armored brow hood, unobstructed recessed slit_b lens', src='designed'),
+    dict(id='fs_shackles', job='FS-corsair: flush bolted forged D-ring tow shackles and bare-deck mooring cleats on verified open flats (issue 2916 R2 v2)', type='chain',
+         what='bolted chamfered iron anchor pads, twin steel clevis lugs, oxidized-bronze cross-pins, forged D-rings, and recessed deck cleats', count=1, cells=['bow/side', 'mid/side', 'stern/side', 'bow/top', 'stern/top'],
+         reads='bolted anchor pads, forged D-ring shackles, bronze cross-pins, deck cleats', src='designed'),
 ]
 STRUCTURE = {'bow/top': 3, 'bow/side': 4, 'mid/top': 5, 'mid/side': 5, 'stern/top': 4, 'stern/side': 4}
 STRUCTURE_NOTE = ('A19 sheet: bow, the foredeck plate, the face, the chin and the belly; midships, two spine blocks, the main body and the '
