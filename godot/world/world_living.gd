@@ -37,8 +37,8 @@ const ION_FILAMENT_FLOW_PATH := "res://world/gas/ion_filament_flow.png"
 const ION_ARC_PATH := "res://world/gas/ion_arc_braids.png"
 const STORM_CORONA_LIFE := 0.35
 const STORM_CORONA_POOL := 24
-const FILAMENT_SUBDIV := 24
-const CORONA_SUBDIV := 12
+const FILAMENT_SUBDIV := 95
+const CORONA_SUBDIV := 47
 var _chunk_task := -1
 var _chunk_job := {}
 var _wreck_slots: Array = []  # one replaceable kit slot per hex for issue 49's painted hull chunks
@@ -48,6 +48,7 @@ var W = null                 # the world (world.gd)
 var rng := RandomNumberGenerator.new()
 var gas_mats: Array = []     # [ShaderMaterial, base alpha gain]
 var storm_mats: Array[ShaderMaterial] = []
+var _flash_count := 0
 var _gas_patches: Array = [] # {mat, fog_mat, lo, hi, storm, lit_count, pos_arr, col_arr, last_hash}
 var _storm_patches: Array = []
 var _tick_presenter: Node = null
@@ -426,7 +427,9 @@ void fragment() {
 	vec2 mask = foot_at(vW.xz);
 	if (mask.g <= 0.001 && mask.r <= 0.003) { discard; }
 	float cam_d = length(CAMERA_POSITION_WORLD - vW);
-	float near_cam = smoothstep(10.0, 32.0, cam_d);
+	// Keep the main bank at close inspection distance. Fade the near veil
+	// before it can fill the lens, leaving the deeper folds in view.
+	float near_cam = smoothstep(6.0, 23.0, cam_d);
 	if (near_cam <= 0.001) { discard; }
 	float band = floor(vI.w);
 	float layer = gas_layer(band, vW.y / height_scale);
@@ -468,13 +471,23 @@ void fragment() {
 	// Issue 3129 N2 (RULEBOOK 6.9a): sample authored volumetric cauliflower cloud maps in advected world+card UV
 	// so neighbouring cards fuse seamlessly into one sculpted 3D cloud bank with real ridges and dust pockets.
 	vec2 buv = pl.xz * 0.22 + warp_v.xz * 0.14 + vec2(vI.y * 0.37, -vI.y * 0.29) + vQ * 0.16;
+	// Use the same two taps for body and wisp lighting at both zooms.
+	// Rotate the finer field off the broad folds and undo that turn on its slopes.
+	vec2 crest_uv = vec2(-buv.y, buv.x) + vec2(phase, -phase) * 0.31;
 	vec4 bsample;
 	if (band < 0.5) {
 		bsample = texture(billow_a, buv);
 	} else if (band < 1.5) {
-		bsample = mix(texture(billow_a, buv), texture(billow_b, buv * 1.08 + vec2(0.19, 0.31)), 0.45);
+		vec4 broad = texture(billow_a, buv);
+		vec4 crest = texture(billow_b, crest_uv * 1.63 + (broad.ba - 0.5) * 0.042);
+		crest.rg = vec2(crest.g, 1.0 - crest.r);
+		bsample = mix(broad, crest, 0.39);
+		bsample.b = max(broad.b, crest.b * 0.68);
 	} else if (band < 2.5) {
-		bsample = mix(texture(billow_b, buv * 1.05), texture(billow_c, buv * 1.18 - vec2(0.27, 0.14)), 0.48);
+		vec4 broad = texture(billow_b, buv * 1.05);
+		vec4 crest = texture(billow_c, crest_uv * 1.41 + (broad.ba - 0.5) * 0.036);
+		crest.rg = vec2(crest.g, 1.0 - crest.r);
+		bsample = mix(broad, crest, 0.46);
 	} else {
 		bsample = texture(billow_c, buv * 1.12);
 	}
@@ -505,10 +518,10 @@ void fragment() {
 	float beer = exp(-tau_sun * 2.35);
 	float powder = 1.0 - exp(-max(density * 1.25, 0.04) * 2.4);
 	float sun_scatter = beer * mix(0.45, 1.35, powder);
-	// Baked 3D directional billow normal aligned against the live landmark light in view space.
-	vec3 b_norm = normalize(vec3(bsample.r * 2.0 - 1.0, bsample.g * 2.0 - 1.0, 0.74));
-	vec3 sun_view = normalize((VIEW_MATRIX * vec4(sdir, 0.0)).xyz);
-	float n_dot_s = clamp(dot(b_norm, sun_view) * 0.5 + 0.5, 0.0, 1.0);
+	// The bank is predominantly mapped in world XZ. Keep its lighting
+	// attached to the Hollow Sun when the camera orbits.
+	vec3 b_norm = normalize(vec3(bsample.r * 2.0 - 1.0, 0.74, bsample.g * 2.0 - 1.0));
+	float n_dot_s = clamp(dot(b_norm, sdir) * 0.5 + 0.5, 0.0, 1.0);
 	float lit = clamp(sun_scatter * (0.48 + 0.52 * n_dot_s), 0.0, 1.35);
 	// Dual-lobe Henyey-Greenstein forward amber-rose lining + warm back-scatter rim.
 	vec3 view_dir = normalize(vW - CAMERA_POSITION_WORLD);
@@ -525,10 +538,12 @@ void fragment() {
 	col = mix(col, crest_col, smoothstep(0.62, 0.92, density) * mix(0.45, 0.92, alt_k) * clamp(0.45 + 0.55 * lit, 0.0, 1.2));
 	col *= (0.18 + 0.82 * lit) * stratum_lit;
 	// Dark absorption dust cores in lower/interior pockets carve negative space and darken stars behind the cloud.
-	float dust_pocket = smoothstep(0.36, 0.80, bsample.b) * smoothstep(0.28, 0.70, n_sculpt) * mix(1.0, 0.18, alt_k) * (1.0 - clamp(sun_scatter * 0.55, 0.0, 0.65));
+	float dust_pocket = smoothstep(0.30, 0.76, bsample.b) * smoothstep(0.23, 0.63, n_sculpt) * mix(1.0, 0.28, alt_k) * (1.0 - clamp(sun_scatter * 0.55, 0.0, 0.65));
 	col = mix(col, c_dust * (0.40 + 0.60 * beer), dust_pocket * 0.84);
 	// Sunward ionized hydrogen-rose crest rim glow (warm amber-gold-to-rose along backlit ridges).
-	float ridge_edge = pow(clamp(1.0 - density * 0.62, 0.0, 1.0), 1.55) * smoothstep(0.22, 0.68, n_sculpt);
+	float exposed = (1.0 - bsample.b) * smoothstep(0.15, 0.76, bsample.a);
+	float lining = exposed * (0.25 + 0.75 * n_dot_s) * (1.0 - density * 0.72);
+	float ridge_edge = (1.0 - density * 0.76) * smoothstep(0.22, 0.68, n_sculpt) + 0.55 * lining;
 	vec3 rim_glow = crest_col * ridge_edge * sun_scatter * (0.28 + 0.42 * phase_rim) * mix(0.28, 1.12, alt_k) * (1.0 - dust_pocket * 0.65);
 	// R289: calm gas has broad soft radiance, never fine isocontours or electrical veins.
 	vec3 energy = mix(c_glow, crest_col, 0.5) * smoothstep(0.68, 0.88, n_sculpt) * 0.16 * mix(0.60, 1.0, alt_k) * (1.0 - dust_pocket * 0.7);
@@ -832,6 +847,9 @@ func build(world) -> void:
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
 	if not (pts["storm"] as Array).is_empty():
+		_ensure_storm_corona()
+		if DisplayServer.get_name() != "headless":
+			_warm_storm_corona()
 		_bolts(pts["storm"])
 	if bool(W.get("slice_yield")):
 		await get_tree().process_frame
@@ -1081,7 +1099,7 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		m.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
 		storm_mats.append(m)
 		_storm_patches.append({"mat": m, "points": ps, "pending": [], "flares": []})
-		_set_flashes([])
+		m.set_shader_parameter("flash_count", 0)
 	else:
 		# Issue 3129 N2: three authored seamless volumetric billow maps + dark dust core separation (RULEBOOK 10.9).
 		m.set_shader_parameter("billow_a", load(NEBULA_BILLOW_A_PATH))
@@ -1146,6 +1164,7 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 		patch_rec["fog_mat"] = mat
 	if storm:
 		storm_mats.append(mat)
+		mat.set_shader_parameter("flash_count", 0)
 		_storm_patches.back()["fog_mat"] = mat
 	else:
 		mat.set_shader_parameter("storm", 0.0)
@@ -1251,12 +1270,18 @@ func cloud_span() -> float:
 
 
 func _set_flashes(fs: Array) -> void:
-	fs.sort_custom(func(a, z): return a.w > z.w)
+	var count := mini(fs.size(), 8)
+	if count == 0 and _flash_count == 0:
+		return
+	if count > 1:
+		fs.sort_custom(func(a, z): return a.w > z.w)
 	var arr: Array = []
 	for k in 8:
-		arr.append(fs[k] if k < fs.size() else Vector4.ZERO)
+		arr.append(fs[k] if k < count else Vector4.ZERO)
 	for mat in storm_mats:
 		mat.set_shader_parameter("flashes", arr)
+		mat.set_shader_parameter("flash_count", count)
+	_flash_count = count
 
 
 # Issue 3129 (Direction S2): batched curved 3D braided magnetic plasma filaments + drifting charged ion motes
@@ -1591,7 +1616,7 @@ func _build_ion_filaments(ps: Array) -> void:
 		})
 
 
-# Issue 3129 (Direction S2): batched MultiMeshInstance3D of sheared electric-cyan drifting ion motes inside storm hexes.
+# Issue 3129 (Direction S2): batched MultiMeshInstance3D of drifting ion dust inside storm hexes.
 func _build_ion_motes(ps: Array) -> void:
 	var per_hex := 10 if W.quality == "low" else 24
 	for patch in _patches(ps):
@@ -1623,7 +1648,7 @@ func _build_ion_motes(ps: Array) -> void:
 			for _k in per_hex:
 				var off := Vector3(rng.randf_range(-8.0, 8.0), rng.randf_range(-2.2, 11.5), rng.randf_range(-8.0, 8.0))
 				mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY, hp + off))
-				mm.set_instance_custom_data(idx, Color(rng.randf_range(0.32, 0.78), rng.randf(), hp.x, hp.z))
+				mm.set_instance_custom_data(idx, Color(rng.randf_range(0.16, 0.52), rng.randf(), hp.x, hp.z))
 				idx += 1
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "IonMotes"
@@ -1698,6 +1723,29 @@ func _ensure_storm_corona() -> void:
 	_corona_mmi = mmi
 
 
+# Use the live batch for one draw under the loading cover. At age zero
+# the shader submits the full geometry but its envelope gives no visible light.
+func _warm_storm_corona() -> void:
+	var camera := get_viewport().get_camera_3d()
+	var pose := Transform3D.IDENTITY
+	if camera != null:
+		pose = global_transform.affine_inverse() * camera.global_transform
+	pose.origin -= pose.basis.z * 8.0
+	pose.basis = pose.basis.scaled_local(Vector3(1.6, 0.4, 0.25))
+	_corona_mm.set_instance_transform(0, pose)
+	_corona_mm.set_instance_custom_data(0, Color(0.0, 1.0, 0.37, 0.22))
+	_corona_mm.visible_instance_count = 1
+	_corona_mmi.visible = true
+	RenderingServer.frame_post_draw.connect(_finish_corona_warmup, CONNECT_ONE_SHOT)
+
+
+func _finish_corona_warmup() -> void:
+	# A real drain delivered before the first draw already owns these slots.
+	if is_instance_valid(_corona_mmi) and _corona_arcs.is_empty():
+		_corona_mm.visible_instance_count = 0
+		_corona_mmi.visible = false
+
+
 func _can_follow_corona_ship(ship) -> bool:
 	if not is_instance_valid(ship) or ship.dead or ship.gone:
 		return false
@@ -1770,7 +1818,7 @@ func _spawn_storm_corona(pos: Vector3, unit_id: String, soft := false) -> void:
 
 
 func _update_storm_corona(reduced: bool) -> void:
-	if _corona_mmi == null or not is_instance_valid(_corona_mmi):
+	if _corona_arcs.is_empty() or not is_instance_valid(_corona_mmi):
 		return
 	_corona_mat.set_shader_parameter("gas_time", clock)
 	_corona_mat.set_shader_parameter("calm", 1.0 if reduced else 0.0)

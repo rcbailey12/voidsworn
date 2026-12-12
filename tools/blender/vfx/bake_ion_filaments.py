@@ -3,7 +3,7 @@
 Runs strictly on Cycles CPU (never GPU/OPTIX) to avoid colliding with GPU capture slots:
   blender -b --factory-startup --threads 4 -P tools/blender/vfx/bake_ion_filaments.py -- godot/world/gas
 
-ion_filament_flow.png: one isolated 512px storm cell, sRGB scattered light and straight dust opacity.
+ion_filament_flow.png: one isolated 1024px storm cell, sRGB scattered light and straight dust opacity.
 Use --arcs to rebuild the original seamless ion_arc_braids.png for lightning and motes separately.
 
 Arc channel layout (linear data map, no sRGB curve):
@@ -26,7 +26,7 @@ import bpy
 import numpy as np
 
 
-SIZE = 512
+SIZE = 1024
 SEED = 3129
 
 
@@ -34,7 +34,10 @@ def write_png_rgba8(path: pathlib.Path, rgba: np.ndarray) -> None:
     """Write a lossless 8-bit RGBA PNG directly with zero color-space conversion."""
     h, w, c = rgba.shape
     assert c == 4 and rgba.dtype == np.uint8
-    raw = b"".join(b"\x00" + rgba[y].tobytes() for y in range(h))
+    # PNG Sub filter keeps smooth gradients compact without changing any sample.
+    delta = rgba.copy()
+    delta[:, 1:] -= rgba[:, :-1]
+    raw = b"".join(b"\x01" + row.tobytes() for row in delta)
 
     def chunk(tag: bytes, data: bytes) -> bytes:
         body = tag + data
@@ -144,7 +147,7 @@ def build_periodic_strand(
     amp_micro: float,
     base_radius: float,
     z_layer: float,
-    steps: int = 96,
+    steps: int = 192,
 ) -> tuple[list[tuple[float, float, float]], list[float]]:
     """Generate a horizontally periodic sinuous magnetic plasma filament (x from -0.5 to +0.5)."""
     p1 = rng.uniform(0.0, math.tau)
@@ -202,14 +205,14 @@ def build_fork_spur(
 
 
 def add_spark_motes(collection, rng: random.Random, mat: bpy.types.Material, count: int) -> None:
-    """Place sheared 3D ionized plasma spark kernels wrapped periodically for seamless tiling."""
+    """Place scattered 3D ionized plasma spark kernels wrapped periodically for seamless tiling."""
     mesh_base = bpy.data.meshes.new("IonSparkMote")
-    # Diamond-spindle spark mesh stretched along the magnetic shear axis (X)
+    # Compact spark with a small, randomly oriented flare
     verts = [
         (-1.0, 0.0, 0.0),
         (1.0, 0.0, 0.0),
-        (0.0, 0.34, 0.0),
-        (0.0, -0.34, 0.0),
+        (0.0, 0.85, 0.0),
+        (0.0, -0.85, 0.0),
         (0.0, 0.0, 0.25),
         (0.0, 0.0, -0.25),
     ]
@@ -224,9 +227,9 @@ def add_spark_motes(collection, rng: random.Random, mat: bpy.types.Material, cou
     for i in range(count):
         cx = rng.uniform(-0.5, 0.5)
         cy = rng.uniform(-0.5, 0.5)
-        sx = rng.uniform(0.011, 0.028)
-        sy = sx * rng.uniform(0.32, 0.58)
-        rot = rng.uniform(-0.22, 0.22)
+        sx = rng.uniform(0.004, 0.012)
+        sy = sx * rng.uniform(0.72, 1.0)
+        rot = rng.uniform(0.0, math.tau)
         for ox in (-1.0, 0.0, 1.0):
             for oy in (-1.0, 0.0, 1.0):
                 px, py = cx + ox, cy + oy
@@ -313,7 +316,7 @@ def render_braids_pass(tmp_dir: pathlib.Path) -> np.ndarray:
             fpts, frad = build_fork_spur(rng, pts[pick], sgn, rng.uniform(0.06, 0.15), 0.0024)
             add_periodic_curve(scene.collection, f"SecondaryFork_{idx}_{f_i}", fpts, frad, mat_secondary)
 
-    # Charged sheared spark motes & plasma knots (blue channel of pass 1 -> packed into A)
+    # Scattered spark motes & plasma knots (blue channel of pass 1 -> packed into A)
     add_spark_motes(scene.collection, rng, mat_mote, count=58)
 
     exr_path = tmp_dir / "ion_braids.exr"
@@ -485,9 +488,9 @@ def pack_ion_flow(braids_rgb: np.ndarray, sheath_rgb: np.ndarray) -> np.ndarray:
     sh_warp = sheath_rgb[:, :, 2]
 
     # Build sharp braided filament core + soft tight plasma skirt (periodic Gaussian)
-    p_glow = gaussian_blur_periodic(p_raw, 2.6)
-    s_glow = gaussian_blur_periodic(s_raw, 1.8)
-    m_glow = gaussian_blur_periodic(m_raw, 2.2)
+    p_glow = gaussian_blur_periodic(p_raw, 4.8)
+    s_glow = gaussian_blur_periodic(s_raw, 3.2)
+    m_glow = gaussian_blur_periodic(m_raw, 3.6)
 
     # Ridged current striations from Cycles sheath pass
     ridge = np.power(np.clip(1.0 - np.abs(sh_ridge_n * 2.0 - 1.0), 0.0, 1.0), 3.2)
@@ -496,13 +499,16 @@ def pack_ion_flow(braids_rgb: np.ndarray, sheath_rgb: np.ndarray) -> np.ndarray:
     # Secondary channel G: counter-weaving finer 3D curves + tighter glow
     g_ch = np.clip(s_raw * 0.88 + s_glow * 0.42 + ridge * 0.18, 0.0, 1.0)
     # Sheath channel B: anisotropic Cycles plasma envelope + broad discharge sheath around primary braids
-    broad_halo = gaussian_blur_periodic(p_raw * 0.7 + s_raw * 0.5, 9.0)
+    broad_halo = gaussian_blur_periodic(p_raw * 0.7 + s_raw * 0.5, 18.0)
     sh_norm = np.clip((sh_base - np.percentile(sh_base, 6.0)) / max(np.percentile(sh_base, 98.0) - np.percentile(sh_base, 6.0), 1e-5), 0.0, 1.0)
     b_ch = np.clip(sh_norm * 0.62 + broad_halo * 0.72 + ridge * 0.16, 0.0, 1.0)
-    # Alpha channel A: sheared 3D ionized spark motes + hot discharge beads along primary and secondary strands
+    # Alpha channel A: scattered 3D ionized spark motes + hot discharge beads along primary and secondary strands
     beads = np.clip((p_raw + s_raw * 0.7) * np.power(np.clip(sh_warp * 1.45, 0.0, 1.0), 2.4), 0.0, 1.0)
     a_ch = np.clip(m_raw * 0.92 + m_glow * 0.55 + beads * 0.62, 0.0, 1.0)
 
+    # Keep the turbulent sheath continuous, confine braid detail to the current paths.
+    r_ch *= np.clip(p_glow * 6.0, 0.0, 1.0)
+    g_ch *= np.clip(s_glow * 6.0, 0.0, 1.0)
     rgba = np.stack([r_ch, g_ch, b_ch, a_ch], axis=-1)
     return np.clip(np.rint(rgba * 255.0), 0, 255).astype(np.uint8)
 
@@ -579,7 +585,9 @@ def render_dust(tmp_dir: pathlib.Path) -> np.ndarray:
         # Bright, ragged folds form at density transitions. Foreground dust absorbs the far side.
         strand = np.exp(-((fine - 0.53) / 0.023) ** 2)
         rim = ramp(0.29, 0.75, edge) * ramp(0.43, 0.61, eddy)
-        scatter += trans * dust * rim * (0.18 + 1.5 * strand)
+        # A softer secondary fold one eddy upstream breaks up the bright inner seam.
+        fold = ramp(0.38, 0.62, fine + 0.32 * (eddy - body))
+        scatter += trans * dust * rim * (0.09 + 0.25 * fold + 1.36 * strand)
         trans *= np.exp(-0.64 * dust)
 
     opacity = (1.0 - trans) * fade

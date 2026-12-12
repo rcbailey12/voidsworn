@@ -53,7 +53,9 @@ accepted 38.5-unit-tall volume. Its drift is unchanged by R289.
 | Tying veil (3) | 12 to 18 | 0.4 | 0.077 u/s (0.0045 hex/s) | SHIPPED, DERIVED |
 
 - Nebula has no fine filament field or electrical contour lines. Broad soft
-  radiance uses the body density, so it moves with the calm gas.
+  radiance uses the body density, so it moves with the calm gas. The 1024 px
+  billows carry a slower dust lane below each crest. The second layer turns
+  a quarter turn to break up repeated patterns. Both follow the same drift.
 - Storms use `CARDS` and `FOG` in `godot/world/ion_storm.gd`, selected explicitly
   by the world builder. R282 moved storms out of the shared nebula shader;
   R289 keeps that charged cloud and makes it steel-blue/cyan, darker between
@@ -88,12 +90,18 @@ pulse, Gaussian denominator 500 and 8-to-12-unit spot response. The live storm
 module lights narrow ridges in the baked dust. Only the storm's separate
 filament meshes draw travelling branches. The ridges have no flash clock.
 
+The storm uses 96 spans per cubic filament and 48 per hull arc. Their widths
+narrow through tight bends and both ends fade into the gas. Ion dust drifts
+in independent eddies within 0.86, 0.48 and 0.91 units of its starting X, Y
+and Z. Reduced Flashing slows this motion to 35 percent. Cards and fog read
+only the brightest eight active flashes. At rest they skip the discharge loop.
+
 | Element | Value | Provenance |
 |---|---|---|
 | Electric filaments | Storm cards isolate fine veins by comparing the baked rim with a coarser mip. The volume and calm gas have no veins. | SHIPPED, S2 |
 | Glow around a bolt | `exp(-d^2 / 64)` in cards and volume, 1/e at 0.46 hex (8.0 u), one tenth at 0.70 hex (12.1 u) | SHIPPED, DERIVED |
 | Shader response | Both paths use the strongest local discharge, capped at 1. Cards take the stronger of the wisp and vein masks. The volume weights it by density. | SHIPPED, S2 |
-| Flashes the gas can see at once | 8 (`flashes[8]`) in each storm shader, none in calm gas | SHIPPED |
+| Flashes the gas can see at once | Up to 8 (`flashes[8]`) in each storm shader, none in calm gas | SHIPPED |
 | Bolt count | 2 to 4 channels per storm patch, each with 2 to 4 tapered branches | SHIPPED, run 6 |
 | Bolt cadence | a patch burst waits 2.2 to 6.5 s; its strikes start 0.075 s apart | SHIPPED, run 6 |
 | Bolt envelope | one 0.018 s rise and a cooling tail to 0.52 s; no second peak. Refused or reduced flashes ease up over 0.20 s and fade by 0.9 s at a 0.22 peak | SHIPPED |

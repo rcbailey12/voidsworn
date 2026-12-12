@@ -25,7 +25,7 @@ func _check(ok: bool, msg: String) -> void:
 		printerr("FAIL: ", msg)
 
 
-func _build_fixture(quality: String, fac: String, with_fx: bool) -> Dictionary:
+func _build_fixture(quality: String, fac: String, with_fx: bool, with_storm := true) -> Dictionary:
 	var api := API.new()
 	_check(api.load_rules() == "", "rules load")
 	api.new_battle_scenario({"seed": 4103, "sector": 1, "admiral": "vex", "fleet": ["warden"], "fac": fac,
@@ -35,8 +35,9 @@ func _build_fixture(quality: String, fac: String, with_fx: bool) -> Dictionary:
 	# Separate nebula patch on the left (-6,0..-4,0) and ion storm patch on the right (4,0..6,0)
 	for q in range(-6, -3):
 		terrain["%d,0" % q] = "neb"
-	for q in range(4, 7):
-		terrain["%d,0" % q] = "storm"
+	if with_storm:
+		for q in range(4, 7):
+			terrain["%d,0" % q] = "storm"
 	var host := Node3D.new()
 	root.add_child(host)
 	var fx: Node3D = null
@@ -271,6 +272,10 @@ func _run() -> void:
 		var f := _build_fixture(quality, "corsair", false)
 		_check_layers(f.living, quality)
 		f.host.free()
+	var calm := _build_fixture("max", "corsair", false, false)
+	_check(calm.living._corona_mmi == null and calm.living.storm_mats.is_empty(),
+		"nebula-only world builds no storm corona or flash materials")
+	calm.host.free()
 	_check_organic_mask()
 	_check_faction_neutral()
 	_check_combat_lights()

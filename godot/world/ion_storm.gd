@@ -1,12 +1,13 @@
 extends RefCounted
 # Issue 368, R289; upgraded issue 2035 (AAA item 9) and issue 3129 (Direction S2):
 # Absorbing navy dust cells with a baked ionized rim,
-# live Hollow Sun rim lighting, batched curved 3D internal plasma filaments, sheared charged ion motes,
+# live Hollow Sun rim lighting, batched curved 3D internal plasma filaments, drifting charged ion motes,
 # and decoupled surface-anchored St. Elmo's fire hull corona arcs on storm_drained ticks.
 const LS := preload("res://render/line_style.gd")
 const TICK_FLARE_SLOTS := 8
 const TICK_SHADER := """
 uniform vec4 flashes[8];
+uniform int flash_count = 0;
 uniform vec4 tick_flares[%d];
 uniform int tick_flare_count = 0;
 float tick_light(vec2 world_xz) {
@@ -21,7 +22,7 @@ float tick_light(vec2 world_xz) {
 // Nearby dust catches the strongest discharge. Multiple arcs never add up to a sheet of light.
 float discharge(vec3 wp) {
 	float light = tick_light(wp.xz);
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < flash_count; i++) {
 		vec3 delta = wp - flashes[i].xyz;
 		light = max(light, exp(-dot(delta, delta) / 64.0) * flashes[i].w);
 	}
@@ -99,7 +100,10 @@ void fragment() {
 	// One isolated Cycles cell in the card's own rotated plane. Never project the
 	// repeating lightning braids onto the board or stretch them across depth.
 	float rate = band < 0.5 ? 0.6 : (band < 1.5 ? 1.0 : (band < 2.5 ? 1.6 : -0.4));
+	// Vary the silhouette inside the fully transparent border. Adjacent
+	// cards cut different swirls out of the same absorbing dust cell.
 	vec2 cell_uv = disc * 0.5 + 0.5;
+	cell_uv += disc.yx * (1.0 - radius) * (fract(cloud.w) - 0.45) * vec2(0.26, -0.19);
 	vec4 dust = texture(flow_tex, cell_uv);
 	if (dust.a < MIN_GAS_DENSITY) { discard; }
 	// The billow bake packs warped FBM relief in RG, cavity depth in B and
@@ -118,7 +122,8 @@ void fragment() {
 	vec4 fold = texture(billow_a, fold_uv + (billow.ba - 0.5) * vec2(0.085, 0.022));
 	float structure = billow.a * 0.62 + fold.a * 0.38;
 	float core = smoothstep(0.54, 0.94, dust.a) * (1.0 - smoothstep(0.018, 0.105, dust.b));
-	float extinction = core * (0.38 + 0.62 * billow.b);
+	float cavity = max(billow.b, fold.b * 0.65);
+	float extinction = core * (0.38 + 0.62 * cavity);
 	float fringe = smoothstep(0.025, 0.46, structure + dust.b * 1.8);
 	density *= mix(0.16 + fringe, 1.0 + 0.42 * extinction, core);
 	vec2 slope = billow.rg - 0.5;
@@ -133,7 +138,8 @@ void fragment() {
 	// catch a silver lining even with the sun behind the card.
 	float grazing = max(dot(slope, cell_sun.xy), 0.0);
 	float crest = smoothstep(0.035, 0.21, dust.b) * (1.0 - fold.b);
-	float lining = smoothstep(0.06, 0.55, grazing + 0.26 * rim);
+	float backlight = max(-cell_sun.z, 0.0) * (1.0 - cavity) * fringe;
+	float lining = smoothstep(0.06, 0.55, grazing + 0.26 * rim + 0.22 * backlight);
 	vec3 silver = vec3(0.115, 0.148, 0.19) * clamp(sun_col, vec3(0.0), vec3(1.0));
 	vec3 scatter = mix(vec3(0.028, 0.123, 0.27), silver, lining);
 	col = mix(col, scatter, crest * (0.42 + 0.36 * lining));
@@ -211,6 +217,34 @@ void fog() {
 }
 """
 
+# Both arc meshes use a cubic spine with fixed endpoints. The bend and skew are
+# the even and odd parts of the two interior control offsets.
+const ARC_SHAPE := """
+vec3 arc_point(float s, float y, vec3 origin, vec3 chord, vec3 bend, vec3 skew, float width, vec3 eye) {
+	float t = 2.0 * s - 1.0;
+	float arch = 4.0 * s * (1.0 - s);
+	vec3 p = origin + chord * t + (bend + skew * t) * arch;
+	// Analytic derivatives in t. The camera-facing binormal stays perpendicular
+	// to the projected tangent. Keep the inner edge inside its radius of curvature.
+	vec3 tangent = chord - 2.0 * t * bend + (1.0 - 3.0 * t * t) * skew;
+	vec3 accel = -2.0 * bend - 6.0 * t * skew;
+	vec3 sight = eye - p;
+	vec3 side = cross(tangent, sight * inversesqrt(max(dot(sight, sight), 0.00001)));
+	float speed_sq = dot(side, side);
+	side *= inversesqrt(max(speed_sq, 0.00001));
+	float limit = 0.62 * speed_sq / max(abs(dot(accel, side)), 0.0001);
+	float tapered = width * smoothstep(0.0, 0.72, arch);
+	// A smooth minimum avoids a visible corner where the width limit takes over.
+	float span = tapered * limit * inversesqrt(max(tapered * tapered + limit * limit, 0.00001));
+	return p + side * y * span;
+}
+float arc_fade(vec2 uv) {
+	float tips = smoothstep(0.0, 0.22, min(uv.x, 1.0 - uv.x));
+	float edges = 1.0 - smoothstep(0.45, 1.0, abs(uv.y));
+	return tips * tips * edges * edges;
+}
+"""
+
 # Issue 3129 (Direction S2): batched curved 3D braided magnetic plasma ribbons embedded inside storm hexes
 # (y = -1..+11), replacing floating vertical cartoon lightning clipart cards.
 const FILAMENT := """
@@ -222,16 +256,9 @@ uniform float gas_time = 0.0;
 uniform float gain_a = 1.0;
 uniform float calm = 0.0;
 uniform float hull_wisp_cap = 0.0;
-""" + LS.GLSL + """
+""" + LS.GLSL + ARC_SHAPE + """
 varying vec2 vArc;
 varying vec4 vInst;
-varying vec3 vWorld;
-vec3 filament_pos(float s, vec3 origin, vec3 chord, vec3 arch_v, vec3 curl_v, float seed, float flow_t) {
-	float arch = sin(s * 3.14159265);
-	float sway = sin(s * 6.2831853 + seed * 6.2831853 + flow_t * 0.55) * 0.52
-		+ sin(s * 12.5663706 - flow_t * 0.85 + seed * 11.3) * 0.14;
-	return origin + chord * (s * 2.0 - 1.0) + arch_v * arch + curl_v * (sway * arch);
-}
 void vertex() {
 	vInst = INSTANCE_CUSTOM; // r: surge intensity, g: surge travel 0..1, b: seed, a: half-width
 	float s = UV.x;
@@ -240,17 +267,11 @@ void vertex() {
 	vec3 chord = MODEL_MATRIX[0].xyz;
 	vec3 arch_v = MODEL_MATRIX[1].xyz;
 	vec3 curl_v = MODEL_MATRIX[2].xyz;
-	vec3 p = filament_pos(s, origin, chord, arch_v, curl_v, vInst.b, flow_t);
-	vec3 p_next = filament_pos(min(s + 0.02, 1.0), origin, chord, arch_v, curl_v, vInst.b, flow_t);
-	vec3 p_prev = filament_pos(max(s - 0.02, 0.0), origin, chord, arch_v, curl_v, vInst.b, flow_t);
-	vec3 tang = p_next - p_prev;
-	tang = length(tang) > 0.0001 ? normalize(tang) : normalize(chord);
-	vec3 to_cam = CAMERA_POSITION_WORLD - p;
-	vec3 side = cross(tang, to_cam);
-	side = length(side) > 0.0001 ? normalize(side) : vec3(0.0, 1.0, 0.0);
-	float swell = mix(0.72, 1.18, clamp(vInst.r, 0.0, 1.0));
-	vec3 world_p = p + side * (VERTEX.y * 2.0) * vInst.a * swell;
-	vWorld = world_p;
+	float roll = vInst.b * 6.2831853 + flow_t * 0.55;
+	vec3 bend = arch_v + curl_v * (0.38 * sin(roll));
+	vec3 skew = curl_v * (1.08 + 0.36 * cos(roll * 1.37));
+	float swell = mix(0.68, 1.03, clamp(vInst.r, 0.0, 1.0));
+	vec3 world_p = arc_point(s, VERTEX.y * 2.0, origin, chord, bend, skew, vInst.a * swell, CAMERA_POSITION_WORLD);
 	vArc = vec2(s, VERTEX.y * 2.0);
 	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(world_p, 1.0));
 }
@@ -268,15 +289,14 @@ void fragment() {
 	float travel = vInst.g;
 	float seed = vInst.b;
 	float flow_t = gas_time * mix(1.0, 0.35, calm);
-	float ends = smoothstep(0.0, 0.14, s) * (1.0 - smoothstep(0.86, 1.0, s));
-	if (ends <= 0.001) { discard; }
+	float ends = arc_fade(vArc);
 	// Smooth travelling surge wave along the magnetic field line (ambient shimmer at rest, braided cascade on surge).
 	float active_k = smoothstep(0.18, 0.55, surge);
 	float surge_d = (s - travel) * 2.7;
 	float phase = s * 9.4247 + seed * 6.2831;
 	float wave = mix(0.75 - 0.25 * sin(gas_time * 2.2 * mix(1.0, 0.35, calm) - phase),
 		0.22 + 0.78 * exp(-(surge_d * surge_d)), active_k);
-	float amp = surge * wave * ends;
+	float amp = surge * wave;
 	vec4 fl1 = texture(flow_tex, vec2(s * 2.2 - flow_t * 0.92 + seed, y * 0.42 + 0.5 + seed * 1.7));
 	vec4 fl2 = texture(flow_tex, vec2(s * 3.4 - flow_t * 1.48 - seed * 1.3, y * 0.46 + 0.5 - seed * 2.1));
 	// Occluding deep electric-blue sheath framing the braided razor filaments (ECLIPSE_ARC craft).
@@ -284,7 +304,7 @@ void fragment() {
 	float sheath = (1.0 - smoothstep(sheath_r * 0.20, sheath_r, abs(y))) * (0.48 + 0.52 * fl1.b);
 	float haze = exp(-y * y * 4.2) * (0.20 + 0.30 * fl2.b);
 	// Three independent braided razor-thin plasma strands (pixel-floor guarded so they never bloat or vanish).
-	float px_y = max(fwidth(y), 0.003);
+	float px_y = clamp(fwidth(y), 0.003, 0.19);
 	float twist = s * 18.85 - flow_t * 4.2 + seed * 6.2831;
 	float spread = 0.14 + 0.18 * fl1.b + 0.12 * active_k;
 	float f0 = sin(twist) * spread + (fl1.r - 0.5) * 0.20;
@@ -312,14 +332,18 @@ void fragment() {
 	col += LS_BOLT_SKIRT * (glow * 0.36 + sheath * 0.18 + forks * 0.26) * (0.45 + 0.75 * active_k);
 	col += LS_BOLT_CORE * (braids * (0.48 + 0.52 * active_k) + forks * 0.28 + beads * 0.42);
 	col += LS_BOLT_CORONA * (haze * 0.30 + glow * 0.16);
-	float alpha = clamp((sheath * 0.68 + haze * 0.32 + braids * 0.86 + forks * 0.55) * amp * gain_a, 0.0, 0.90);
+	// Optical thickness falls off through the outer envelope. Fade after
+	// saturation so even overlapping hot cores dissolve at the boundaries.
+	float column = (1.0 - y * y) * (0.64 + 0.30 * fl1.b + 0.24 * fl2.b);
+	float plasma = sheath * 0.48 + haze * 0.36 + glow * 0.18 + braids * 0.86 + forks * 0.55;
+	float alpha = min(0.90, plasma * amp * gain_a * column) * ends;
 	if (alpha <= 0.002) { discard; }
 	ALBEDO = col;
 	ALPHA = over_hull ? min(alpha, hull_wisp_cap) : alpha;
 }
 """
 
-# Issue 3129 (Direction S2): batched sheared drifting charged ion motes inside storm hexes.
+# Issue 3129 (Direction S2): batched drifting charged ion motes inside storm hexes.
 const MOTES := """
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
@@ -339,19 +363,18 @@ void vertex() {
 	vec2 hex_xz = INSTANCE_CUSTOM.ba;
 	float flow_t = gas_time * mix(1.0, 0.35, calm);
 	vec3 base_pos = MODEL_MATRIX[3].xyz;
-	// Drift along magnetic shear lines and wrap smoothly inside the hex cell.
-	vec3 shear = vec3(0.68, 0.10, 0.42);
-	vec3 pos = base_pos;
-	pos.xz = hex_xz + mod(pos.xz - hex_xz + shear.xz * flow_t * (0.75 + 0.55 * fract(seed * 7.3)) + 9.0, 18.0) - 9.0;
-	pos.y = mod(pos.y + shear.y * flow_t + 2.5, 14.5) - 2.5;
-	vec2 sv = (VIEW_MATRIX * vec4(shear, 0.0)).xy;
-	float sl = length(sv);
-	vec2 ax = sl > 0.0001 ? sv / sl : vec2(1.0, 0.0);
+	// Independent, bounded eddies. There is no shared velocity or restart seam.
+	float phase = seed * 6.2831853;
+	float drift = flow_t * mix(0.12, 0.31, fract(seed * 17.3));
+	vec3 pos = base_pos + vec3(0.86 * sin(phase + drift),
+		0.48 * cos(phase * 3.0 - drift * 0.79), 0.91 * sin(phase * 7.0 - drift * 1.13));
+	float angle = phase * 5.0 + drift * 0.42;
+	vec2 ax = vec2(cos(angle), sin(angle));
 	vec2 ay = vec2(-ax.y, ax.x);
-	float stretch = mix(2.4, 4.0, fract(seed * 13.7));
+	float aspect = mix(0.76, 1.0, fract(seed * 13.7));
 	vec4 c = VIEW_MATRIX * vec4(pos, 1.0);
 	vQ = VERTEX.xy * 2.0;
-	c.xy += (ax * VERTEX.x * stretch + ay * VERTEX.y * 0.52) * size;
+	c.xy += (ax * VERTEX.x + ay * VERTEX.y * aspect) * size;
 	POSITION = PROJECTION_MATRIX * c;
 	vec2 rel = abs(pos.xz - hex_xz);
 	float edge = 8.4 - max(rel.x, rel.x * 0.5 + rel.y * 0.8660254);
@@ -362,18 +385,18 @@ void vertex() {
 	vSeed = seed;
 }
 void fragment() {
-	if (abs(vQ.x) > 1.0 || abs(vQ.y) > 1.0 || vAlpha <= 0.005) { discard; }
+	float r2 = dot(vQ, vQ);
+	if (r2 >= 1.0 || vAlpha <= 0.005) { discard; }
 	float depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	vec3 opaque = (INV_VIEW_MATRIX * vec4(vp.xyz / vp.w, 1.0)).xyz;
 	if (depth > 0.000001 && opaque.y > -20.0) { discard; }
-	// Sample authored ion_arc_braids.png spark kernel & streak structure (RULEBOOK 6.9a).
+	// Sample authored ion_arc_braids.png spark and sheath structure (RULEBOOK 6.9a).
 	vec2 tile_uv = (vQ * 0.5 + 0.5) * 0.22 + vec2(fract(vSeed * 3.7), fract(vSeed * 9.1));
 	vec4 fl = texture(flow_tex, tile_uv);
-	float r = length(vec2(vQ.x * 0.92, vQ.y * 1.45));
-	float kernel = exp(-r * r * 5.2) * (0.58 + 0.42 * fl.a + 0.25 * fl.r);
-	float halo = exp(-r * r * 2.1) * (0.28 + 0.25 * fl.b);
-	float body = max(kernel, halo * 0.55);
+	float kernel = exp(-r2 * 14.0) * (0.65 + 0.32 * fl.a + 0.18 * fl.r);
+	float halo = exp(-r2 * 3.8) * (0.12 + 0.22 * fl.b);
+	float body = (kernel + halo) * (1.0 - r2);
 	vec3 col = mix(LS_BOLT_SKIRT, LS_BOLT_CORE, smoothstep(0.25, 0.85, kernel));
 	float a = clamp(body * vAlpha * gain_a, 0.0, 0.85);
 	if (a <= 0.004) { discard; }
@@ -390,14 +413,9 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabl
 uniform sampler2D flow_tex : filter_linear_mipmap, repeat_enable;
 uniform float gas_time = 0.0;
 uniform float calm = 0.0;
-""" + LS.GLSL + """
+""" + LS.GLSL + ARC_SHAPE + """
 varying vec2 vArc;
 varying vec4 vInst;
-vec3 corona_pos(float s, vec3 origin, vec3 chord, vec3 lift, vec3 side_v, float seed, float flow_t) {
-	float arch = sin(s * 3.14159265);
-	float crackle = sin(s * 12.5663706 + flow_t * 7.5 + seed * 19.0) * 0.28;
-	return origin + chord * (s * 2.0 - 1.0) + lift * arch + side_v * (crackle * arch);
-}
 void vertex() {
 	vInst = INSTANCE_CUSTOM; // r: age_norm 0..1, g: intensity, b: seed, a: half-width
 	float s = UV.x;
@@ -406,14 +424,8 @@ void vertex() {
 	vec3 chord = MODEL_MATRIX[0].xyz;
 	vec3 lift = MODEL_MATRIX[1].xyz;
 	vec3 side_v = MODEL_MATRIX[2].xyz;
-	vec3 p = corona_pos(s, origin, chord, lift, side_v, vInst.b, flow_t);
-	vec3 p_n = corona_pos(min(s + 0.04, 1.0), origin, chord, lift, side_v, vInst.b, flow_t);
-	vec3 p_p = corona_pos(max(s - 0.04, 0.0), origin, chord, lift, side_v, vInst.b, flow_t);
-	vec3 tang = p_n - p_p;
-	tang = length(tang) > 0.0001 ? normalize(tang) : normalize(chord);
-	vec3 side = cross(tang, CAMERA_POSITION_WORLD - p);
-	side = length(side) > 0.0001 ? normalize(side) : vec3(0.0, 1.0, 0.0);
-	vec3 world_p = p + side * (VERTEX.y * 2.0) * vInst.a;
+	float flicker = sin(flow_t * 7.5 + vInst.b * 19.0);
+	vec3 world_p = arc_point(s, VERTEX.y * 2.0, origin, chord, lift, side_v * (0.72 * flicker), vInst.a, CAMERA_POSITION_WORLD);
 	vArc = vec2(s, VERTEX.y * 2.0);
 	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(world_p, 1.0));
 }
@@ -426,9 +438,9 @@ void fragment() {
 	float seed = vInst.b;
 	float flow_t = gas_time * mix(1.0, 0.35, calm);
 	float env = smoothstep(0.0, 0.14, age_n) * (1.0 - smoothstep(0.45, 1.0, age_n));
-	float ends = smoothstep(0.0, 0.12, s) * (1.0 - smoothstep(0.88, 1.0, s));
+	float ends = arc_fade(vArc);
 	vec4 fl = texture(flow_tex, vec2(s * 2.8 - flow_t * 2.1 + seed, y * 0.44 + 0.5 + seed * 3.1));
-	float px_y = max(fwidth(y), 0.005);
+	float px_y = clamp(fwidth(y), 0.005, 0.24);
 	float f0 = sin(s * 16.0 - flow_t * 8.0 + seed * 6.2831) * 0.22 + (fl.r - 0.5) * 0.24;
 	float f1 = sin(s * 22.0 + flow_t * 6.5 - seed * 9.0) * 0.26 + (fl.g - 0.5) * 0.26;
 	float w0 = max(0.075, px_y * 1.1);
@@ -439,7 +451,7 @@ void fragment() {
 		+ exp(-(c1 * c1)) * (0.45 + 0.55 * fl.g) * 0.80;
 	float sheath = (1.0 - smoothstep(0.12, 0.75, abs(y))) * (0.35 + 0.65 * fl.b);
 	vec3 col = vec3(0.015, 0.08, 0.22) * sheath + LS_BOLT_SKIRT * (sheath * 0.38 + arc * 0.30) + LS_BOLT_CORE * arc * mix(0.35, 0.85, intensity);
-	float a = clamp((sheath * 0.42 + arc * 0.88) * env * ends * intensity * mix(1.0, 0.78, calm), 0.0, 0.88);
+	float a = clamp((sheath * 0.42 + arc * 0.88) * env * intensity * mix(1.0, 0.78, calm), 0.0, 0.88) * ends;
 	if (a <= 0.004) { discard; }
 	ALBEDO = col;
 	ALPHA = a;

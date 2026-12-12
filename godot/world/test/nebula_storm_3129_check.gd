@@ -1,6 +1,6 @@
 extends SceneTree
 # Issue 3129: verifies sculpted volumetric nebula (Direction N2) and braided plasma ion storm (Direction S2):
-#   - All five authored 512x512 PNGs load losslessly with mipmaps. Only the isolated dust card fades to zero.
+#   - All five authored 1024x1024 PNGs load losslessly with mipmaps. Only the isolated dust card fades to zero.
 #   - Every updated nebula, storm, filament, mote, corona and fallback shader compiles with zero shader errors.
 #   - Nebula N2: Max multi-strata card counts (5/hex + veil + hero dust cores), live Hollow Sun / planet sun_v + sun_col
 #     plumbed into GAS_SHADER, FOG_SHADER and LookFogKey, Henyey-Greenstein + 3-step Beer-Lambert + powder self-shadowing,
@@ -24,6 +24,7 @@ const WAKE := preload("res://world/nebula_wake.gd")
 const API := preload("res://rules/battle_api.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 
+const MAP_SIZE := 1024
 const STEP := 1.0 / 60.0
 const SEED := 4129
 
@@ -78,6 +79,7 @@ func _check_storm_dust(img: Image) -> void:
 	_check(ION.CARDS.contains("flow_tex : source_color, filter_linear_mipmap, repeat_disable")
 		and ION.CARDS.contains("dust.rgb * (0.82 + 0.34 * rim") and ION.CARDS.contains("blend_mix"),
 		"S2: the isolated dust card uses linear light, bounded sun gain and alpha blending")
+	var half_size := img.get_width() * 0.5
 	var border := 0.0
 	var peak := 0.0
 	var core := 0.0
@@ -88,7 +90,7 @@ func _check_storm_dust(img: Image) -> void:
 	for y in img.get_height():
 		for x in img.get_width():
 			var pixel := img.get_pixel(x, y)
-			var radius := Vector2(x + 0.5, y + 0.5).distance_to(Vector2(256, 256)) / 256.0
+			var radius := Vector2(x + 0.5, y + 0.5).distance_to(Vector2(half_size, half_size)) / half_size
 			if radius >= 0.98:
 				border = maxf(border, pixel.a)
 			var luminance := pixel.srgb_to_linear().get_luminance() * 1.16
@@ -124,8 +126,10 @@ func _check_authored_textures() -> void:
 		_check(_import_param(p, "compress/mode") == "0", "%s imports lossless (compress/mode=0)" % p.get_file())
 		_check(_import_param(p, "mipmaps/generate") == "true", "%s generates mipmaps" % p.get_file())
 		_check(_import_param(p, "process/fix_alpha_border") == "false", "%s preserves linear alpha data (fix_alpha_border=false)" % p.get_file())
+		var png := FileAccess.open(p, FileAccess.READ)
+		_check(png != null and png.get_length() < 2000000, "%s stays below 2 MB" % p.get_file())
 		var tex := load(p) as Texture2D
-		_check(tex != null and tex.get_width() == 512 and tex.get_height() == 512, "%s loads as 512x512 Texture2D" % p.get_file())
+		_check(tex != null and tex.get_width() == MAP_SIZE and tex.get_height() == MAP_SIZE, "%s loads as 1024x1024 Texture2D" % p.get_file())
 		if tex == null:
 			continue
 		var img := tex.get_image()
@@ -139,21 +143,21 @@ func _check_authored_textures() -> void:
 		var max_r := 0.0
 		var seam_lr := 0.0
 		var seam_tb := 0.0
-		for y in range(0, 512, 4):
+		for y in range(0, MAP_SIZE, 4):
 			var c_l := img.get_pixel(0, y)
-			var c_r := img.get_pixel(511, y)
+			var c_r := img.get_pixel(MAP_SIZE - 1, y)
 			seam_lr += absf(c_l.r - c_r.r) + absf(c_l.g - c_r.g) + absf(c_l.b - c_r.b) + absf(c_l.a - c_r.a)
-			for x in range(0, 512, 8):
+			for x in range(0, MAP_SIZE, 8):
 				var c := img.get_pixel(x, y)
 				min_a = minf(min_a, c.a)
 				max_a = maxf(max_a, c.a)
 				max_r = maxf(max_r, c.r)
-		for x in range(0, 512, 4):
+		for x in range(0, MAP_SIZE, 4):
 			var c_t := img.get_pixel(x, 0)
-			var c_b := img.get_pixel(x, 511)
+			var c_b := img.get_pixel(x, MAP_SIZE - 1)
 			seam_tb += absf(c_t.r - c_b.r) + absf(c_t.g - c_b.g) + absf(c_t.b - c_b.b) + absf(c_t.a - c_b.a)
-		seam_lr /= 512.0
-		seam_tb /= 512.0
+		seam_lr /= MAP_SIZE
+		seam_tb /= MAP_SIZE
 		_check(max_a > 0.75 and min_a < 0.15 and max_r > 0.65,
 			"%s has full sculptural dynamic range (A=%.2f..%.2f Rmax=%.2f)" % [p.get_file(), min_a, max_a, max_r])
 		_check(seam_lr < 0.08 and seam_tb < 0.08,
@@ -272,6 +276,11 @@ func _check_shaders_and_palette() -> void:
 		and ION.FILAMENT.contains("if (over_hull && hull_wisp_cap <= 0.0) { discard; }")
 		and ION.FILAMENT.contains("ALPHA = over_hull ? min(alpha, hull_wisp_cap) : alpha;"),
 		"S2: opaque hulls reject filaments or cap their final alpha at hull_wisp_cap")
+	_check(LIVING.FILAMENT_SUBDIV >= 63 and LIVING.CORONA_SUBDIV >= 31 and ION.FILAMENT.contains("arc_fade(vArc)")
+		and ION.CORONA.contains("arc_fade(vArc)") and ION.ARC_SHAPE.contains("tips * tips * edges * edges"),
+		"S2: both cubic strips taper at both ends and fade across their width")
+	_check(ION.MOTES.contains("dot(vQ, vQ)") and not ION.MOTES.contains("stretch"),
+		"S2: ion dust uses round kernels without speed streaks")
 	_check(ION.MOTES.contains("vertical_fade = smoothstep(-2.5, -1.5, pos.y) * (1.0 - smoothstep(11.0, 12.0, pos.y));")
 		and ION.MOTES.contains("vAlpha = smoothstep(0.0, 2.2, edge) * vertical_fade *"),
 		"S2: mote alpha fades to zero at both vertical wrap boundaries (-2.5 and 12.0)")
@@ -349,6 +358,40 @@ func _check_landmark_and_fog_alignment() -> void:
 	parent.free()
 
 
+func _check_storm_setup(living) -> void:
+	var mm: MultiMesh = living._corona_mm
+	_check(mm != null and mm.visible_instance_count == 0 and not living._corona_mmi.visible,
+		"S2: storm setup prepares an idle corona batch before the first drain")
+	if mm == null:
+		return
+	var state_before: int = living.rng.state
+	# Headless has no draw. Exercise the same submission and cleanup explicitly.
+	living._warm_storm_corona()
+	living._update_storm_corona(false)
+	_check(mm.visible_instance_count == 1 and living._corona_mmi.visible and mm.use_custom_data
+		and mm.mesh.subdivide_width == LIVING.CORONA_SUBDIV and living._corona_mat.render_priority == 4
+		and living._corona_mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		and RenderingServer.frame_post_draw.is_connected(living._finish_corona_warmup),
+		"S2: the live subdivided corona draw survives idle updates until frame_post_draw")
+	RenderingServer.frame_post_draw.disconnect(living._finish_corona_warmup)
+	living._finish_corona_warmup()
+	_check(mm.visible_instance_count == 0 and not living._corona_mmi.visible and living.rng.state == state_before
+		and living._corona_arcs.is_empty() and living._storm_patches[0].pending.is_empty(),
+		"S2: warmup leaves no draw, drain or RNG change")
+	for amount in [0, 1, 8, 10, 0, 0]:
+		var fs: Array = []
+		for i in amount:
+			fs.append(Vector4(i, 0, 0, (i + 1) * 0.1))
+		living._set_flashes(fs)
+		for mat in living.storm_mats:
+			var count: int = mat.get_shader_parameter("flash_count")
+			var valid := count == mini(8, amount)
+			if count > 0:
+				var values: Array = mat.get_shader_parameter("flashes")
+				valid = valid and values.size() == 8 and values[0].x == amount - 1 and values[count - 1].x == amount - count
+			_check(valid, "S2: cards and fog use only the strongest active flashes (%d of %d)" % [count, amount])
+
+
 func _check_battle_states() -> void:
 	OS.unset_environment("VS_STORM_BOLTS")
 	OS.set_environment("VS_NEBULA_ROUTE", "fog")
@@ -383,6 +426,8 @@ func _check_battle_states() -> void:
 	if living == null:
 		battle.free()
 		return
+
+	_check_storm_setup(living)
 
 	# 1. N2 & S2 card counts and authored map bindings
 	var neb_cards := 0
@@ -485,7 +530,7 @@ func _check_battle_states() -> void:
 						saw_cyan_light = true
 			for sm in living.storm_mats:
 				var fl = sm.get_shader_parameter("flashes")
-				if fl is Array and not fl.is_empty() and (fl[0] as Vector4).w > 0.0:
+				if int(sm.get_shader_parameter("flash_count")) > 0 and fl is Array and not fl.is_empty() and (fl[0] as Vector4).w > 0.0:
 					lit_storm_gas = true
 		var tag := "Reduced Flashing" if reduced else "Standard"
 		_check(saw_dur_ok, "S2 %s: travelling filament surges run 0.45 to 0.75 s" % tag)
@@ -503,11 +548,18 @@ func _check_battle_states() -> void:
 	gfx._flashes.clear()
 	gfx.flash_cands.clear()
 	gfx.flash_area_log.clear()
+	var prepared_mat: ShaderMaterial = living._corona_mat
+	LIVING.HULL.start_late_watch()
 	battle._emit_storm_drain(enemies[0]["id"])
 	_check(living._corona_arcs.is_empty(),
 		"S2 storm_drained: corona waits for _present_storm_ticks flash_at booking before spawning")
 	gfx.now += STEP
 	living._process(STEP)
+	LIVING.HULL.pause_late_watch()
+	# A queued first-frame cleanup must never hide an actual drain.
+	living._finish_corona_warmup()
+	_check(living._corona_mat == prepared_mat and not str(LIVING.HULL.late_shader_names()).contains("ion hull corona"),
+		"S2: first drain reuses the prepared corona with zero late corona shaders")
 	_check(living._corona_mmi != null and living._corona_mmi.visible and living._corona_mm.visible_instance_count == 3,
 		"S2 storm_drained: spawns 3 surface/hull-anchored St. Elmo's fire corona arcs")
 	_check(gfx.flash_area_log.size() == 1,
