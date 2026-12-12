@@ -4,6 +4,9 @@ const Main := preload("res://main/main.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
 class TestMain extends Main:
+	var force_showcase := false
+	func _showcase_wanted() -> bool:
+		return force_showcase and settings["quality"] != "low"
 	var saves := 0
 	var mock_bc7_available := false
 	func _ready() -> void:
@@ -147,6 +150,36 @@ func _run() -> void:
 	Main.WORLD_BAKE.clear_static()
 	print(("PASS" if unavailable_ok else "FAIL") + ": unavailable BC7 explains disabled Off and clears a stale BC7 preference")
 	ok = ok and unavailable_ok
+	# Force the real backdrop through the headless launch gate only for this fixture.
+	main.settings.merge({"reduce_motion": true, "reduce_flashing": true, "shake": 0.5}, true)
+	main.save_settings()
+	main._load_settings()
+	main.force_showcase = true
+	await main._start_showcase()
+	var sc = main.showcase
+	var comfort_ok := _comfort_matches(sc, true, true)
+	var angle: float = sc.cam.a
+	await process_frame
+	comfort_ok = comfort_ok and is_equal_approx(sc.cam.a, angle)
+	# Rebuild the drawer to read the saved switches.
+	main.title._settings()
+	await process_frame
+	var motion := _row_button(main.title.settings_panel, "Reduce motion")
+	var flashing := _row_button(main.title.settings_panel, "Reduce flashing")
+	if motion != null and flashing != null:
+		motion.pressed.emit()
+		comfort_ok = comfort_ok and _comfort_matches(sc, false, true)
+		flashing.pressed.emit()
+		comfort_ok = comfort_ok and _comfort_matches(sc, false, false)
+	else:
+		comfort_ok = false
+	main.settings["quality"] = "low"
+	main.restart_showcase()
+	comfort_ok = comfort_ok and main.showcase == null and not main._showcase_wanted()
+	main.force_showcase = false
+	await process_frame
+	print(("PASS" if comfort_ok else "FAIL") + ": title sky and FX follow both saved and live comfort settings until Low removes the showcase")
+	ok = ok and comfort_ok
 	# Issue 2161 follow-up: a settings write that cannot reach the disk keeps the old file, says so on screen, and a
 	# damaged file falls back to the last good copy
 	var before_fail := FileAccess.get_file_as_string(Main.SETTINGS_PATH)
@@ -176,6 +209,12 @@ func _run() -> void:
 	if ok: print("PASS: title settings update their labels, save each press, and apply UI scale live; an old nebula_wake false no longer keeps the wake off; the Nebula wakes toggle starts on and its Off survives a restart")
 	else: printerr("FAIL: a title setting did not update, save, or apply on press")
 	quit(0 if ok else 1)
+
+
+func _comfort_matches(sc, motion: bool, flashing: bool) -> bool:
+	return sc != null and sc.world != null and sc.gfx != null and sc.reduce_motion == motion and sc.reduce_flashing == flashing \
+		and sc.gfx.reduce_motion == motion and sc.gfx.reduce_flashing == flashing and sc.gfx.shake_scale == 0.5 \
+		and sc.world._sky_preview_cfg.get("reduce_motion") == motion and sc.world._sky_preview_cfg.get("reduce_flashing") == flashing
 
 
 func _row_button(panel: Control, label: String) -> Button:

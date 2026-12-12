@@ -226,8 +226,10 @@ var ai_level := ""         # "veteran" or "standard" (settings); empty keeps the
 var in_campaign := false   # a campaign battle (no quit to title: the run decides what a battle ends as)
 var can_retreat := false   # campaign battles (not against a sector flagship): the top bar offers Retreat
 var round_save_cb: Callable = Callable()   # issue 1451: campaign battles save each round start once it has settled (main.play_api)
+var round_status_cb: Callable = Callable() # durable_round(wait) for the asynchronous campaign writer
+var _round_pending := false
 var round_saved := 0                       # the newest round handed to round_save_cb
-var round_on_disk := 0                     # the newest round round_save_cb reported written (0: only the pre-fight save)
+var round_on_disk := 0                     # the newest confirmed write (0: only the pre-fight save)
 # Issue 1434: the title's own backdrop (main.gd sets it with showcase). Tests and benches set showcase alone for a battle
 # that takes no turns; only the title backdrop is capped at High, silent and skips the combat warm-up.
 var title_backdrop := false
@@ -938,6 +940,7 @@ func _begin(a) -> void:
 	bot_tried.clear()
 	bot_cmd_used = false
 	roles_opened = false
+	_round_pending = false
 	round_saved = 0
 	round_on_disk = 0
 	t_start = Time.get_ticks_msec() / 1000.0
@@ -1019,6 +1022,10 @@ func _begin(a) -> void:
 		world_opts["key_light"] = key_light
 		world_opts["reduce_motion"] = reduce_motion
 		world_opts["reduce_flashing"] = reduce_flashing
+		# Title bakes stay half-size and ephemeral. Their legacy sky ignores
+		# set_sky_accessibility, so opt into the configurable sky at build time.
+		if title_backdrop:
+			world_opts["sky_preview"] = _title_sky_options()
 		# The campaign passes a stage separately from its shared, stable bake setting.
 		world_opts["sky_stage"] = args.get("sky_stage", battle_cfg.get("sector", 1))
 		if args.has("sector_setting"): world_opts["sector_setting"] = args["sector_setting"]
@@ -2653,6 +2660,7 @@ func _left(build_gen: int) -> bool:
 
 # mark the battle retired before finished goes out: post-await work from it is rejected from here on
 func _retire() -> void:
+	_close_round_writer()
 	retiring = true
 	_clear_comms()
 	_reset_battle_lens()
@@ -2676,6 +2684,7 @@ static var last_exit_id := 0   # which battle the two above belong to (the bench
 
 
 func _exit_tree() -> void:
+	_close_round_writer()
 	var t_exit := Time.get_ticks_usec()
 	# Unbind retiring painted meshes while they still own their materials.
 	MESH_RETIRE.detach_tree(self)
@@ -2718,16 +2727,40 @@ var reduce_flashing := false
 var shake_scale := 1.0
 
 
+var _title_sky_comfort: Array = []
+
+
+func _title_sky_options() -> Dictionary:
+	_title_sky_comfort = [reduce_motion, reduce_flashing]
+	return {"stage": 1, "reduce_motion": reduce_motion, "reduce_flashing": reduce_flashing}
+
+
 func set_fx_opts(rf: bool, sh: float) -> void:
-	reduce_flashing = rf
-	shake_scale = sh
+	set_comfort(reduce_motion, rf, sh)
+
+
+func set_comfort(motion: bool, flashing: bool, shake: float) -> void:
+	var update_sky := _title_sky_comfort != [motion, flashing]
+	reduce_motion = motion
+	if hud is HUD:
+		hud.comms_still = motion
+	for view in views.values():
+		if is_instance_valid(view):
+			view.calm = motion
+	if gfx != null and "reduce_motion" in gfx:
+		gfx.reduce_motion = motion
+	reduce_flashing = flashing
+	shake_scale = shake
 	if world != null:
-		world.set_sky_accessibility(reduce_motion, reduce_flashing, float(gfx.now) if gfx != null else 0.0)
+		if title_backdrop:
+			if update_sky: world.apply_sky_preview(_title_sky_options())
+		else:
+			world.set_sky_accessibility(reduce_motion, reduce_flashing, float(gfx.now) if gfx != null else 0.0)
 	if gfx != null:
 		if "reduce_flashing" in gfx:
-			gfx.reduce_flashing = rf
+			gfx.reduce_flashing = flashing
 		if "shake_scale" in gfx:
-			gfx.shake_scale = sh
+			gfx.shake_scale = shake
 
 
 # Every bright flash the scene itself asks for (boarding, ramming, blink, risen wrecks, nova, launches) goes through G4's
@@ -8871,8 +8904,11 @@ func _on_action(name: String, arg) -> void:
 			# The victory beat sets ended before its card, but the battle can still leave from the menu.
 			if retiring or not round_save_cb.is_valid():
 				return
+			if name == "save_quit":
+				_submit_round_snapshot(true)
+			_check_round_write(true)
 			# Save and quit is offered only while this round's save is on disk (a failed write offers the older start instead,
-			# by name), so leaving never promises more than Continue will load; the host still tries to write a newer round
+			# by name), so leaving never promises more than Continue will load
 			if name == "save_quit" and round_on_disk != round_saved:
 				_open_menu()
 				return
@@ -9052,7 +9088,44 @@ func _first_player() -> String:
 signal option_changed(key: String, value: Variant)
 
 
+func _close_round_writer() -> void:
+	if round_status_cb.is_valid():
+		round_on_disk = round_status_cb.call(true)
+	round_status_cb = Callable()
+	round_save_cb = Callable()
+	_round_pending = false
+
+
+func _submit_round_snapshot(force := false) -> void:
+	if not round_save_cb.is_valid() or api == null or ended or quitting:
+		return
+	if not force and not _can_act():
+		return
+	if int(api.round_snap_round) <= round_saved:
+		return
+	round_saved = int(api.round_snap_round)
+	if bool(round_save_cb.call()):
+		if round_status_cb.is_valid():
+			_round_pending = true
+		else:
+			round_on_disk = round_saved # synchronous callback
+	elif hud != null:
+		hud.toast("This computer could not save the game (is the disk full?).")
+
+
+func _check_round_write(wait := false) -> void:
+	if not _round_pending or not round_status_cb.is_valid(): return
+	var written: int = round_status_cb.call(wait)
+	if written >= 0:
+		round_on_disk = written
+		_round_pending = false
+		if round_on_disk < round_saved and hud != null:
+			hud.toast("This computer could not save the game (is the disk full?).")
+
+
 func _open_menu(row := -1) -> void:
+	_submit_round_snapshot(true)
+	_check_round_write(true)
 	var items: Array = [["Resume", "menu_close"]]
 	items.append(["Sound: %s" % ("on" if sfx.on else "off"), "opt", "sound"])
 	items.append(["Speed: %s" % ("fast" if user_speed < 1.0 else "normal"), "opt", "speed"])
@@ -9134,15 +9207,7 @@ func _toggle_opt(k: String) -> void:
 			option_changed.emit("reduce_flashing", reduce_flashing)
 		"motion":
 			reduce_motion = not reduce_motion
-			if hud is HUD:
-				hud.comms_still = reduce_motion
-			for vv in views.values():   # issue 1581: no idle drift, bob or trim nod with Reduce motion
-				if is_instance_valid(vv):
-					vv.calm = reduce_motion
-			if gfx != null and "reduce_motion" in gfx:
-				gfx.reduce_motion = reduce_motion
-			if world != null:
-				world.set_sky_accessibility(reduce_motion, reduce_flashing, float(gfx.now) if gfx != null else 0.0)
+			set_comfort(reduce_motion, reduce_flashing, shake_scale)
 			option_changed.emit("reduce_motion", reduce_motion)
 		"uiscale":
 			var i := 0
@@ -9958,7 +10023,7 @@ func _process(dt: float) -> void:
 	if not torp_ft.is_empty():
 		_torp_ft_step(dt)
 	cam.keyboard_enabled = not warming and not ended and (hud == null or (hud.menu == null and hud.get("endcard") == null))
-	if showcase_ready:
+	if showcase_ready and not reduce_motion:
 		cam.a += dt * 0.035
 	# issue 1777 (Ship Look V2): the key light's shadow reach follows the zoom, so its cascades spend their texels on the
 	# ships in view (the fixed 600 spread them over empty space: soft, blocky hull shadows)
@@ -9976,11 +10041,9 @@ func _process(dt: float) -> void:
 	# The worker may be done already. Retry orders held by playback or a modal as soon as the player can act again.
 	if not _threat_inputs.is_empty():
 		_replay_threat_inputs(_gen)
+	_check_round_write()
 	# issue 1451: the rules packed this round's start; save it once its animations have played and the player has the turn
-	if round_save_cb.is_valid() and _can_act() and int(api.round_snap_round) > round_saved:
-		round_saved = int(api.round_snap_round)
-		if bool(round_save_cb.call()):
-			round_on_disk = round_saved
+	_submit_round_snapshot()
 	var show_up: bool = not bot and not thinking and not ended and api.phase == "player"
 	var ui_us := _live_cpu_start()
 	_board_marks(show_up)
@@ -11093,7 +11156,7 @@ var _stage_kids := {}          # instance id -> true: the children _ready made, 
 const STAGE_KEEP := ["_build_gen", "_gen", "_stage_snap", "_stage_kids", "_stage_parts", "stage_mode", "stage_parked", "stage_battles",
 	"made_us", "music", "softlock_s", "live_cpu_trace", "_vp_saved", "stage", "hud", "quitting", "warmed_hulls",
 	"_threat_tid", "_think_tid", "_kill_hold_n", "_stage_models", "_stage_rock_stock", "_stage_opening_threat",
-	"_stage_world_key"]
+	"_stage_world_key", "round_save_cb", "round_status_cb"]
 const STAGE_MODEL_LIMIT := 12   # one recent fleet pair, without retaining the whole campaign's 4K hulls
 const STAGE_PAINT_LIMIT := 256  # per model and paint pass, including different fitted scales
 var _stage_models := {}        # import path -> source PackedScene and stage-local paint; no live ship nodes
@@ -11241,6 +11304,7 @@ func stage_encounter_nodes() -> Array:
 # After the slices (or at once, before a battle that comes sooner): refill the stage as it was at the end of _ready.
 # False when a kept part is gone: main makes a fresh scene.
 func reset_encounter() -> bool:
+	_close_round_writer()
 	for n in stage_encounter_nodes():
 		if is_instance_valid(n):
 			MESH_RETIRE.detach(n)
@@ -11272,7 +11336,6 @@ func reset_encounter() -> bool:
 	bot = false
 	in_campaign = false
 	can_retreat = false
-	round_save_cb = Callable()
 	hud.reset_encounter()
 	# Audit Dec 8: a parked stage's HUD (layer 10, ledger MOUSE_FILTER_STOP) must not take the title's or map's clicks.
 	if stage_parked:

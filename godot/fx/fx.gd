@@ -3465,16 +3465,19 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 		tmp.add_child(pm)
 		# R416 (Wounds V2): the interior shader in this hull's vertex format, once per format, before the first breach
 		var ikey := "interior_warm_%d" % smi.mesh.surface_get_format(0) if smi.mesh.get_surface_count() > 0 else "interior_warm_none"
-		if BREACH.v2_on() and sh.hull.authored and not _damage_templates.has("interior_v2_" + ikey):
-			_warm_seen[ikey] = true
-			var im := MeshInstance3D.new()
-			im.mesh = smi.mesh
-			im.material_override = HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": -1}, BREACH.wound_of(sh.faction), sh.hull.L)
-			# kept for the battle (the shader cache is weak): freed with the stand-in, the shader was made again on the
-			# first breach and compiled late (V2B PC run, Nov 22: "late shader: interior v2")
-			_damage_templates["interior_v2_" + ikey] = im.material_override
-			im.scale = dm.scale
-			im.position = dm.position + Vector3.LEFT * unit
-			tmp.add_child(im)
-			stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
+		if BREACH.v2_on() and sh.hull.authored:
+			# Live mouths keep early depth. Wreck rooms write depth, so the two
+			# shaders need separate draws and strong references until release.
+			for count in [1, -1]:
+				var key := ("interior_v2_live_" if count > 0 else "interior_v2_") + ikey
+				if _damage_templates.has(key): continue
+				_warm_seen[ikey] = true
+				var im := MeshInstance3D.new()
+				im.mesh = smi.mesh
+				im.material_override = HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": count}, BREACH.wound_of(sh.faction), sh.hull.L, 0.0)
+				_damage_templates[key] = im.material_override
+				im.scale = dm.scale
+				im.position = dm.position + Vector3.LEFT * unit * (1.0 if count > 0 else 2.0)
+				tmp.add_child(im)
+				stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
 	return hk

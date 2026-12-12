@@ -95,6 +95,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 		return
 	quitting = true
 	quit_route = route
+	if is_instance_valid(campaign) and campaign.C != null:
+		campaign.C.flush_async_saves()
 	var t0 := Time.get_ticks_msec()
 	# Hide first, then prevent a last resize/minimize draw from submitting more pipelines.
 	if route == "window" and DisplayServer.get_name() != "headless":
@@ -495,6 +497,8 @@ func _apply_settings() -> void:
 		_apply_display()
 	if battle != null and is_instance_valid(battle):
 		_settings_to_battle(battle)
+	if is_instance_valid(showcase):
+		_apply_comfort(showcase)
 	if music != null:
 		music.set_volume(float(settings.get("music_volume", 0.7)))
 		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
@@ -552,6 +556,11 @@ func _settings_to_ui_sound() -> void:
 		ui_sound.set_tactical_volume(float(settings.get("tactical_volume", 1.0)))
 
 
+func _apply_comfort(b: Node) -> void:
+	b.reduce_motion = bool(settings.get("reduce_motion", false))
+	b.set_comfort(b.reduce_motion, bool(settings["reduce_flashing"]), float(settings["shake"]))
+
+
 func _settings_to_battle(b: Node) -> void:
 	b.music = music
 	if not b.option_changed.is_connected(_on_battle_option):
@@ -569,8 +578,7 @@ func _settings_to_battle(b: Node) -> void:
 	b.cine = str(settings.get("cine", "key"))
 	b.brisk_camera = bool(settings.get("brisk_camera", false))
 	b._sync_teaching_switch()
-	b.set_fx_opts(bool(settings["reduce_flashing"]), float(settings["shake"]))
-	b.reduce_motion = bool(settings.get("reduce_motion", false))   # issue 521: no key in old settings reads off
+	_apply_comfort(b)
 	if b.hud != null:
 		b.hud.set_log_preferences(bool(settings.get("battle_log_enabled", true)), bool(settings.get("battle_log_collapsed", false)))
 
@@ -703,6 +711,7 @@ func _start_showcase() -> void:
 	showcase.args["quality"] = "high"
 	showcase.args["fac"] = next_showcase_fac()
 	showcase.args["map"] = ["open", "planet", "station", "storm"][randi() % 4]  # open fields: the dense belts hide the ships at this height
+	_apply_comfort(showcase)
 	add_child(showcase)
 	move_child(showcase, 0)
 	# issue 1434: the backdrop builds a few ships per frame behind the live menu; this wait belongs to this title and this
@@ -791,6 +800,7 @@ func new_run(opts := {}) -> void:
 	campaign = load(HOST_SCRIPT).new()
 	add_child(campaign)
 	campaign.run_over.connect(func(summary: Dictionary) -> void:
+		campaign.C.flush_async_saves()
 		campaign.queue_free()
 		campaign = null
 		await show_title()
@@ -1147,6 +1157,7 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
+	_apply_comfort(b)
 	add_child(b)
 	_settings_to_battle(b)
 	battle = b
@@ -1189,6 +1200,7 @@ func play_api(a, opts := {}) -> Dictionary:
 	b.can_retreat = bool(opts.get("can_retreat", false))
 	b.in_campaign = true
 	if opts.get("on_round") is Callable:
+		b.round_status_cb = opts.get("durable_round", Callable())
 		b.round_save_cb = opts["on_round"]   # issue 1451: the campaign saves each round start
 	_enter_battle(b)
 	LoadClock.mark("scene_instanced")
@@ -1301,6 +1313,7 @@ func _free_dropped_stage(st: Node) -> void:
 
 
 func _enter_battle(b: Node) -> void:
+	_apply_comfort(b) # _ready constructs the world and FX immediately
 	if b.get_parent() == null:
 		add_child(b)
 	else:

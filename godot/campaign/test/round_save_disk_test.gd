@@ -1,7 +1,7 @@
 # Issue 1451, Artoo on PR 1486: a round save the disk rejects is never promised. Real files, cold restart.
 #   godot --headless --path godot --script res://campaign/test/round_save_disk_test.gd
 # A campaign with saves on (persist_on, its own file under user://) plays a fight. Round 2's save is written. Then the disk refuses
-# writes (a folder sits where the temp file must go), so round 3's save fails: save_battle_round says so, the campaign keeps round
+# writes (a folder sits where the temp file must go), so round 3's save fails: completion reports it, the campaign keeps round
 # 2 as its battle save, and Save and quit leaves without settling. A brand-new campaign then loads the file from disk and
 # Continue must resume round 2, not round 3 and not the pre-fight start. Exit 0 when every step holds.
 extends SceneTree
@@ -71,11 +71,37 @@ func _init() -> void:
 	C._enter_battle_node(node)
 	_play_to(C, 2)
 	_check(api.phase == "player" and api.round_snap_round == 2, "the fight reached round 2 (round %d, phase %s)" % [api.round_snap_round, api.phase])
-	_check(C.save_battle_round(api.take_round_snapshot()) == true, "round 2's save is written")
+	var snap: Dictionary = api.take_round_snapshot()
+	var earlier := snap.duplicate()
+	earlier["round"] = 1
+	_check(C.save_battle_round(earlier) and C.save_battle_round(snap), "two round saves accepted in order")
+	snap["round"] = 99
+	C.META["updated"] = -1
+	C.flush_async_saves()
+	var primary := JSON.parse_string(FileAccess.get_file_as_string(path)) as Dictionary
+	var backup := JSON.parse_string(FileAccess.get_file_as_string(path + ".bak")) as Dictionary
+	_check(C._writer == null and C.last_save_ok and C.durable_round() == 2 and primary.battle.round == 2
+		and primary.meta.updated != -1 and backup.battle.round == 1, "frozen FIFO payloads reach primary and backup and the writer joins")
+	C.save_battle_round(earlier)
+	C.META["testSync"] = true
+	C.persist_save()
+	primary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	backup = JSON.parse_string(FileAccess.get_file_as_string(path + ".bak"))
+	_check(C._writer == null and primary.meta.testSync and primary.battle.round == 1 and not backup.meta.has("testSync")
+		and backup.battle.round == 1, "synchronous save drains first and includes the completed round")
+	C.save_battle_round(api.take_round_snapshot())
+	C.persist_load()
+	_check(C._writer == null and C.durable_round() == 2, "load joins the writer before reading the new primary")
 	_play_to(C, 3)
 	_check(api.phase == "player" and api.round_snap_round == 3, "the fight reached round 3 (round %d, phase %s)" % [api.round_snap_round, api.phase])
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path + ".tmp"))   # the disk now refuses the save
-	_check(C.save_battle_round(api.take_round_snapshot()) == false, "round 3's save is reported failed")
+	var messages: int = C.toasts.size()
+	_check(C.save_battle_round(api.take_round_snapshot()), "a pending write is accepted without promising success")
+	var deadline := Time.get_ticks_msec() + 5000
+	while C.durable_round() < 0 and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(1)
+	_check(not C.last_save_ok and C.toasts.size() == messages + 1 and C.durable_round() == 2,
+		"nonblocking poll reports the failure once and keeps the durable round")
 	_check(C.saved_battle != null and int(C.saved_battle["round"]) == 2, "the campaign keeps round 2 as its battle save (in memory as on disk)")
 	C.leave_battle_saved()
 	_check(C.page.get("kind") == "title" and C.SAVED_RUN != null, "Save and quit reaches the title with the run still saved, nothing settled")
@@ -85,5 +111,12 @@ func _init() -> void:
 	D.persist_load(); D.titleScreen(); D.act("continueRun")
 	_check(D.pending_battle != null and api != null, "Continue from disk resumes the fight (page %s)" % str(D.page.get("kind")))
 	if api != null: _check(int(api.R.B["round"]) == 2, "Continue from disk starts round 2, the last round that reached the disk (got %d)" % int(api.R.B["round"]))
+	var last: Dictionary = api.take_round_snapshot()
+	D.save_path = DIR.path_join("teardown.json")
+	_check(D.save_battle_round(last), "queued a write before dropping the last campaign reference")
+	var writer = D._writer
+	D = null
+	_check(writer != null and not writer.thread.is_started() and FileAccess.file_exists(DIR.path_join("teardown.json")),
+		"campaign teardown joins its worker after the last write")
 	_rmdir(DIR)
 	quit(1 if fails > 0 else 0)

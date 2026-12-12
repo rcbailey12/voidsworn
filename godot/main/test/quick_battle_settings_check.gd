@@ -36,6 +36,7 @@ func _run() -> void:
 	var main := TestMain.new()
 	main.settings["ai"] = "standard"
 	main.settings["sound"] = false
+	main.settings.merge({"reduce_motion": true, "reduce_flashing": true, "shake": 0.5}, true)
 	root.add_child(main)
 	main.quick_battle()
 	var battle := main.battle as BATTLE
@@ -64,6 +65,14 @@ func _run() -> void:
 			"the seed gives different Standard and Veteran fleets")
 		_check(fleet == standard, "Quick Battle built the Standard fleet (got %s, expected %s)" % [fleet, standard])
 		_check(actual.R.UNDO_ON, "Quick Battle has Undo enabled")
+		_check(battle.reduce_motion and battle.reduce_flashing and battle.gfx.reduce_motion
+			and battle.gfx.reduce_flashing and battle.gfx.shake_scale == 0.5, "Quick Battle starts with both comfort options and reduced shake")
+		battle._toggle_opt("motion")
+		_check(not battle.reduce_motion and not battle.gfx.reduce_motion and battle.gfx.reduce_flashing
+			and not battle.hud.comms_still and battle.views.values().all(func(v): return not v.calm), "live motion toggle leaves flashing reduced")
+		battle._toggle_opt("flash")
+		_check(not battle.reduce_flashing and not battle.gfx.reduce_flashing and battle.gfx.shake_scale == 0.5,
+			"live flashing toggle keeps the shake setting")
 	main.queue_free()
 	await process_frame
 	quit(1 if failures else 0)
