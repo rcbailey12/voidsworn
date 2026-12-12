@@ -149,6 +149,48 @@ assert.match(localSkip.output, new RegExp('SKIP: ' + failName));
 const ciSkip = run(['--only', failName], false, true);
 assert.equal(ciSkip.status, 1, ciSkip.output);
 assert.match(ciSkip.output, /FAIL: check could not run in CI: SKIP fixture: no pwsh/);
+
+// #3515: only the hosted TraceSource startup crash warrants one whole fresh fixture.
+const crash = [
+  'Unhandled exception. System.IO.FileLoadException: The given assembly name was invalid.',
+  "File name: 'System.Diagnostics.TraceSource, Version=10.0.0.0, Culture=neutral, PublicKeyToke??'",
+  '   at System.Reflection.AssemblyNameParser.Parse(ReadOnlySpan`1 name)',
+].join('\n');
+function interruptedFixture(message, second, ci = true) {
+  write(failFile, `
+    const fs = require('fs'), marker = process.env.CHECKS962_LOG + '.attempt';
+    if (fs.existsSync(marker)) { ${second} }
+    else {
+      fs.writeFileSync(marker, 'first');
+      console.error(${JSON.stringify(message)});
+      process.exitCode = 1;
+    }
+  `);
+  const result = run(['--only', failName + ',' + nextName, '--json'], false, ci);
+  const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
+  assert.deepEqual(rows.map(r => r.check), [failName, nextName]);
+  return { ...result, row: rows[0] };
+}
+const success = "console.log('PASS: fresh fixture completed');";
+const recovered = interruptedFixture(crash, success);
+assert.equal(recovered.status, 0, recovered.output);
+assert.equal(recovered.row.result, 'PASS');
+assert.equal(recovered.row.previousAttempt.output.trim(), crash);
+assert(recovered.output.lastIndexOf('Running ' + failName) > recovered.output.indexOf('PASS: ' + nextName));
+const persistent = interruptedFixture(crash, `console.error(${JSON.stringify(crash)}); process.exitCode = 1;`);
+assert.equal(persistent.status, 1, persistent.output);
+assert.equal(persistent.output.split('Running ' + failName).length - 1, 2);
+for (const second of ["console.log('SKIP fixture: no pwsh');", "throw Error('real assertion failure');"]) {
+  const failed = interruptedFixture(crash, second);
+  assert.equal(failed.status, 1, failed.output);
+  assert.equal(failed.row.result, 'FAIL');
+}
+for (const result of [interruptedFixture(crash, success, false), interruptedFixture('pwsh missing', success),
+  interruptedFixture('FAIL: another check failed\n' + crash, success),
+  interruptedFixture(crash.replace('TraceSource', 'Other'), success), interruptedFixture('AssertionError: cleanup failed', success)]) {
+  assert.equal(result.status, 1, result.output);
+  assert(!result.row.previousAttempt);
+}
 const windowsOnly = 'tools/pc/g2_export_selftest.js';
 const windowsMessage = 'SKIP: playtest export fixture needs Windows cmd.exe';
 write(path.join(root, windowsOnly), 'console.log(' + JSON.stringify(windowsMessage) + ');\n');

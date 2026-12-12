@@ -315,6 +315,15 @@ function printRow(row) {
   if (row.result === 'FAIL') console.log('\nFAIL ' + row.check + ' output:\n' + failOutput(row.output));
 }
 
+// #3515: hosted pwsh 7.6.10 aborted in several unrelated fixtures within five seconds
+// (job 150351782405). Match the corrupt .NET 10 assembly name after ascii() conversion.
+function traceSourceCrash(row) {
+  return row.result === 'FAIL' && row.exitCode === 1 && !/^\s*FAIL\b/m.test(row.output) &&
+    row.output.includes('Unhandled exception. System.IO.FileLoadException: The given assembly name was invalid.') &&
+    row.output.includes("File name: 'System.Diagnostics.TraceSource, Version=10.0.0.0, Culture=neutral, PublicKeyToke??'") &&
+    row.output.includes('at System.Reflection.AssemblyNameParser.Parse(');
+}
+
 // Issue 1739: a FAIL row keeps its whole output in the log (the first 15 lines hid every Windows-only cause). Only a
 // runaway output is cut, keeping its first and last 1000 lines.
 function failOutput(text) {
@@ -441,7 +450,8 @@ async function main() {
   }
   const baseline = readBaseline();
   const report = new Array(selected.length);
-  const runOne = async (c, i) => {
+  const interrupted = [];
+  const runOne = async (c, i, previous) => {
     // A gating row is never downgraded to SKIP: --fast still runs it, and a SKIP that still happens is a FAIL.
     // Issue 946: --fast selects by the fast mark from the timed run, not by the limit.
     const reason = skipFor(c);
@@ -454,6 +464,21 @@ async function main() {
     }
     console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
     const row = await execute(c, baseline);
+    // Run the entire interrupted fixture once in a fresh process after the parallel batch.
+    // Never retry a missing shell, timeout, or ordinary test failure.
+    if (!previous && process.env.CI && c.kind === 'normal' && traceSourceCrash(row)) {
+      console.log('WARN: pwsh TraceSource crash in ' + c.name + ', deferring one full rerun\n' + failOutput(row.output));
+      interrupted.push({ i, row });
+      return;
+    }
+    if (previous) {
+      row.previousAttempt = previous;
+      row.seconds = Math.round((previous.seconds + row.seconds) * 100) / 100;
+      if (row.result === 'SKIP') {
+        row.result = 'FAIL';
+        row.detail = 'FAIL: interrupted fixture skipped on rerun: ' + row.detail;
+      }
+    }
     if (row.result === 'SKIP' && (c.gate || (process.env.CI && !windowsSkipAllowed(c.file, row.output)))) {
       row.result = 'FAIL';
       row.detail = 'FAIL: ' + (c.gate ? 'gating row would skip' : 'check could not run in CI') + ': ' + row.detail;
@@ -469,6 +494,7 @@ async function main() {
   let next = 0;
   const worker = async () => { while (next < order.length) { const i = order[next++]; await runOne(selected[i], i); } };
   await Promise.all(Array.from({ length: Math.min(jobs, selected.length || 1) }, worker));
+  for (const { i, row } of interrupted) await runOne(selected[i], i, row);
   console.log('\ncheck | result | seconds | detail');
   console.log('--- | --- | --- | ---');
   for (const r of report) console.log(`${r.check} | ${r.result} | ${r.seconds.toFixed(2)} | ${r.detail}`);

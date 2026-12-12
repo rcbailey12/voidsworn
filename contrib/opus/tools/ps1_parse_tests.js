@@ -20,8 +20,12 @@ function trackedScripts() {
 }
 
 function havePwsh() {
-  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.trim() : '';
+  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], { encoding: 'utf8', windowsHide: true });
+  if (r.error?.code === 'ENOENT') return '';
+  if (r.status !== 0 || !r.stdout.trim()) {
+    throw new Error(`pwsh version probe failed (${r.signal || r.status}): ${r.error || r.stderr || r.stdout}`);
+  }
+  return r.stdout.trim();
 }
 
 const PARSER = `param([string]$List)
