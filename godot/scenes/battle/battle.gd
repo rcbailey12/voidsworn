@@ -2152,6 +2152,11 @@ func _make_views_sliced(gen: int) -> bool:
 			var analysis: Dictionary = await load("res://fx/fx_ship.gd").begin_hull_analysis(gfx, sv, str(u["id"]), squad, ms_list, checkpoint)
 			if analysis.is_empty():
 				return false
+			# Issue 3722: FxHull._join_geometry caches faces and the collision tree
+			# only for a keyed build. Reuse existing stage hits, but keep new title
+			# geometry local to this ship's registration.
+			if title_backdrop:
+				(analysis["geometry"] as Dictionary).erase("key")
 			_hull_analysis = analysis
 			var g_us := int(geo_time[1]) + Time.get_ticks_usec() - int(geo_time[0])
 			_ls["geo"] = int(_ls.get("geo", 0)) + g_us
@@ -2242,6 +2247,11 @@ func _register_fx_ship(u: Dictionary, sv: ShipView, analysis := {}) -> void:
 		if not analysis.is_empty():
 			info["hull_analysis"] = analysis
 		gfx.add_ship(str(u["id"]), sv, info)
+		# Registration has fitted the engines, lamps and mounts. Station-keeping
+		# uses authored nozzles only. No hits or fragment queries run on the title.
+		if title_backdrop and sv.attach != null:
+			sv.attach.tm = null
+			sv.attach.bvh_ranges.clear()
 		sv.fx_engines = true   # G4 draws the engines at the hull's real nozzles: hide ShipView's guessed glows
 		if movement != "brisk" and gfx.has_method("set_engine"):
 			gfx.set_engine(str(u["id"]), ENGINE_IDLE)
