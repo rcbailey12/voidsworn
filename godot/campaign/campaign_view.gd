@@ -332,7 +332,7 @@ static func stop(C, n) -> Dictionary:
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
 	if row["nemesis"]:
-		row["what"] = "Nemesis meeting: an elite fight with " + str(C.nemPr(nem(C))["his"]) + " fleet"
+		row["what"] = "Hunter meeting: an elite fight with " + str(C.nemPr(nem(C))["his"]) + " fleet"
 		row["what_tip"] = "Elite fight against " + str(C.nemFull(nem(C))) + "'s fleet"   # the tip says "The Nemesis meets you here" on its own red line
 	elif row["arch"] != "":
 		var adj := str(row["fac_name"]).trim_prefix("The ")
@@ -440,7 +440,7 @@ static func run_notes(C) -> Dictionary:
 	var boons: Array = []
 	for b in R["boons"]:
 		var B0 = C.BOONS[b["id"]]; var r := int(float(C.z0(b.get("r"))))
-		boons.append({"n": str(B0["n"]), "tier": "Duo" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
+		boons.append({"n": str(B0["n"]), "tier": "Linked" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
 	var relics: Array = []
 	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.RELICS[r]["d"])})
 	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C)}

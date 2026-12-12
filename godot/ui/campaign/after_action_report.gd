@@ -126,7 +126,7 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 		identity.add_child(Kit.label(str(row["ship_name"]) + ("  (Lost)" if row["lost"] else ""), 19, k, col, GS.sheet_medium()))
 		identity.add_child(Kit.label(str(row["captain"]["full_name"]), 17, k, GS.TEXT2))
 		if row["lost"] and losses.has(row["ship_uid"]):
-			var link := Kit.button("View killmail", k, "quiet", open_loss.bind(losses[row["ship_uid"]]), 17)
+			var link := Kit.button("View loss record", k, "quiet", open_loss.bind(losses[row["ship_uid"]]), 17)
 			link.name = "ViewKillmail"
 			link.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			identity.add_child(link)

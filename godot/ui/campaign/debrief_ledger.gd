@@ -326,7 +326,7 @@ func _build_compact() -> void:
 	timeline = _run_events()
 	loss_records = _saved_losses()
 	var recap = ui.flow(10)
-	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet", "fleet"], ["Core sync", "cores"], ["Nemesis lesson", "nemesis"]]:
+	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet", "fleet"], ["Core sync", "cores"], ["Hunter lesson", "nemesis"]]:
 		recap.add_child(Kit.link(entry[0], k, open_detail.bind(entry[1])))
 	body.add_child(recap)
 	if not ui._end_confirmed: _compact_words(body, "Confirm priority training first.", "note")
@@ -405,7 +405,7 @@ func _loss_link(chart: Control, x: float, records: Array) -> void:
 	link.offset_right = px(11)
 	link.offset_top = px(19)
 	link.offset_bottom = px(41)
-	link.tooltip_text = "View killmail: " + str(records[0].captain.full_name) if records.size() == 1 else "Choose a captain from this battle"
+	link.tooltip_text = "View loss record: " + str(records[0].captain.full_name) if records.size() == 1 else "Choose a captain from this battle"
 	link.gui_input.connect(func(event: InputEvent):
 		if event is InputEventKey and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			link.accept_event()
@@ -826,7 +826,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	var detail_links := _flow(18.0, 4.0)
 	mid_box.add_child(detail_links)
 	_link_in(detail_links, "Core sync S", func(): open_detail("cores"))
-	_link_in(detail_links, "Nemesis lesson L", func(): open_detail("nemesis"))
+	_link_in(detail_links, "Hunter lesson L", func(): open_detail("nemesis"))
 	_link_in(detail_links, "Full fleet", open_detail.bind("fleet"))
 
 	# Right: Next run + gated exits.
@@ -873,7 +873,7 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	panel.add_child(col)
 	var close := _link_in(col, "Close", close_detail, "", false)
 	close.custom_minimum_size = Vector2(px(120), px(40))
-	var titles := {"cores": "Core sync", "nemesis": "Nemesis lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
+	var titles := {"cores": "Core sync", "nemesis": "Hunter lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
 	var title = ui.lbl(str(titles.get(which, which)).to_upper(), 32, GS.TEXT, GS.sheet_name()); col.add_child(title)
 	var sc := ScrollContainer.new(); sc.size_flags_vertical = SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; col.add_child(sc)
 	sc.follow_focus = true

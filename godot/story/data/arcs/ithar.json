@@ -3,26 +3,26 @@
   "fac": "ithar",
   "arc": "The Last Lens",
   "charge": "Recover the Lattice's last primary lens before the Eclipse mounts it on a stolen star.",
-  "prior_loss": "Nobody speaks of the earlier voyage that never came home.",
+  "prior_loss": "Nobody speaks of the earlier crossing that never came home.",
   "prior_win": "",
   "beats": {
     "1": {
       "A": {
         "id": "mirror_buoy",
-        "title": "The Mirror-Buoy",
+        "title": "The Mirror-Beacon",
         "rival_line": "",
         "skim": "",
         "text": [
           "Your ancestors recovered A-4 Astra in the long drift after Ardent fell. Now the Lens-keepers send you for the last primary lens.",
-          "Ahead, an ancient optical buoy flashes warning code. {rival} passed here first. {rival_deed}",
+          "Ahead, an ancient optical beacon flashes warning code. {rival} passed here first. {rival_deed}",
           "Drain its stored starlight to trace the hunter's lane and leave it dark forever, or study its warning angles instead."
         ],
         "options": [
           {
             "k": "song",
-            "l": "Draw the buoy's stored light",
-            "s": "Pull the last starlight to trace your hunter's lane. The buoy goes dark forever.",
-            "out": "Your flagship drains the buoy's last starlight while your cataloger marks it irreplaceable in violet.",
+            "l": "Draw the beacon's stored light",
+            "s": "Pull the last starlight to trace your hunter's lane. The beacon goes dark forever.",
+            "out": "Your flagship drains the beacon's last starlight while your cataloger marks it irreplaceable in violet.",
             "r": {
               "nemClock": -1
             },
@@ -30,9 +30,9 @@
           },
           {
             "k": "mercy",
-            "l": "Leave the buoy lit",
+            "l": "Leave the beacon lit",
             "s": "Study its warning angles and sharpen your captains' plots without spending its light.",
-            "out": "The buoy settles onto its quiet orbit while your cataloger logs two stiff footnotes of protest.",
+            "out": "The beacon settles onto its quiet orbit while your cataloger logs two stiff footnotes of protest.",
             "r": {
               "xp": 15
             },
@@ -55,11 +55,11 @@
           "{rival_line}",
           "Your eldest Mirror can pulse one damping tone to quiet the shards, though holding station gives {rival} room to flank.",
           {
-            "t": "The buoy's resonance maps which wrecks {rival} plans to shatter next.",
+            "t": "The beacon's resonance maps which wrecks {rival} plans to shatter next.",
             "if": "flag:it_song"
           },
           {
-            "t": "The spared buoy's angles mark a clear corridor around the glare.",
+            "t": "The spared beacon's angles mark a clear corridor around the glare.",
             "if": "flag:it_mercy"
           }
         ],
@@ -92,7 +92,7 @@
           {
             "k": "vent",
             "l": "Vent the stored light across the field",
-            "s": "Spend the buoy's reserve to snuff the glare cleanly and throw off your hunter.",
+            "s": "Spend the beacon's reserve to snuff the glare cleanly and throw off your hunter.",
             "out": "The glare dies in half a second, and your cataloger strikes a neat line through the entry.",
             "r": {
               "nemClock": -1
@@ -101,13 +101,13 @@
             "if": "flag:it_song",
             "need": {
               "flag": "it_song",
-              "say": "the buoy's light"
+              "say": "the beacon's light"
             }
           },
           {
             "k": "path",
             "l": "Thread the warned corridor",
-            "s": "Ride the spared buoy's lane past the glare with zero hull damage.",
+            "s": "Ride the spared beacon's lane past the glare with zero hull damage.",
             "out": "The clear lane holds to the exact arc, earning a rare note of praise from your cataloger.",
             "r": {
               "xp": 10
@@ -116,7 +116,7 @@
             "if": "flag:it_mercy",
             "need": {
               "flag": "it_mercy",
-              "say": "the buoy spared"
+              "say": "the beacon spared"
             }
           }
         ]

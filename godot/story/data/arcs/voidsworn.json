@@ -112,9 +112,9 @@
           },
           {
             "k": "cutter",
-            "l": "Hire a salvage cutter for the codes (40 cr)",
+            "l": "Hire a salvage corvette for the codes (40 cr)",
             "s": "They haul the route drive clear while your ships keep the enemy pinned.",
-            "out": "The cutter crew clamps onto the frozen hull under fire, pulling the route drive and every chalked name off its flank.",
+            "out": "The corvette crew clamps onto the frozen hull under fire, pulling the route drive and every chalked name off its flank.",
             "r": {
               "cost": 40,
               "xp": 15,

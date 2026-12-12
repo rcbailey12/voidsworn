@@ -1546,9 +1546,9 @@ func _route_row(r: Dictionary) -> Control:
 			danger.add_child(no_fight)
 		tv.add_child(danger)
 	else:
-		var note = ("Nemesis meeting. " if r.get("nemesis", false) else "") + (str(dg.get("band", "")) + " fight." if r["fight"] else "No fight")   # issue 1175
+		var note = ("Hunter meeting. " if r.get("nemesis", false) else "") + (str(dg.get("band", "")) + " fight." if r["fight"] else "No fight")   # issue 1175
 		if r.get("nemesis", false) and r["kind"] in ["shipyard", "drydock", "field", "event"]:
-			note = "Nemesis fight, then use the stop."
+			note = "Hunter fight, then use the stop."
 		tv.add_child(_plain(note, "Campaign map", "warning" if r.get("nemesis", false) else "danger", GS.TEXT2))
 	var row_height = 82 if on else 51
 	b.custom_minimum_size.y = maxf(px(row_height), tv.get_combined_minimum_size().y)
@@ -1569,7 +1569,7 @@ func _route_row(r: Dictionary) -> Control:
 	b.tooltip_text = _wrap_words(_detail_text(r)); v.add_child(b)
 	if on:
 		if r.get("nemesis", false):
-			v.add_child(_plain("Nemesis fight, then use the stop." if r["kind"] in ["shipyard", "drydock", "field", "event"] else "Nemesis meeting", "Campaign map", "warning", ALERT))
+			v.add_child(_plain("Hunter fight, then use the stop." if r["kind"] in ["shipyard", "drydock", "field", "event"] else "Hunter meeting", "Campaign map", "warning", ALERT))
 		v.add_child(gap(8)); v.add_child(tbtn("Route details", 17, 28, _open_overlay.bind("route")))
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return v
@@ -1729,7 +1729,7 @@ func _nemesis_block(N: Dictionary, cw: float) -> Array:
 		var tr = TextureRect.new(); tr.texture = tex; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		frame.custom_minimum_size = Vector2(px(64), px(64)); frame.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; frame.add_child(tr); h.add_child(frame)
 	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(tv)
-	var hd = row0(0); hd.add_child(_sheet_words("Nemesis", 17, GS.NEM, true)); hd.add_child(spacer()); hd.add_child(tbtn("Dossier", 17, 22, func(): _open_overlay("dossier")))
+	var hd = row0(0); hd.add_child(_sheet_words("Hunter", 17, GS.NEM, true)); hd.add_child(spacer()); hd.add_child(tbtn("Dossier", 17, 22, func(): _open_overlay("dossier")))
 	tv.add_child(hd); tv.add_child(_sheet_name(N["full"], 32, cw - 80)); v.add_child(h)
 	var clock = row0(16); clock.add_child(GS.sheet_pips(k, float(N["clock"]), GS.NEM, 12))
 	clock.add_child(_baseline_row([["Hunt clock ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock"]), font_num, 17, GS.TEXT], [" of ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock_max"]), font_num, 17, GS.TEXT]], 24)); v.add_child(clock)
@@ -1822,7 +1822,7 @@ func _over_head(kicker: String, kicker_col: Color, title: String) -> Control:
 	var h = row0(0); h.add_child(tl(kicker, 17, 24, kicker_col, GS.sheet_medium())); h.add_child(spacer())
 	h.add_child(tbtn("Close", 17, 24, _close_overlay))
 	v.add_child(h); v.add_child(gap(8))
-	v.add_child(_sheet_name(title, 32, OVER_W - COL_PAD * 2) if kicker == "Nemesis" else _sheet_words(title, 28, GS.TEXT, true))
+	v.add_child(_sheet_name(title, 32, OVER_W - COL_PAD * 2) if kicker == "Hunter" else _sheet_words(title, 28, GS.TEXT, true))
 	return v
 func _over_text(bb: String, size: float = 17, col: Color = GS.TEXT2) -> RichTextLabel:
 	var r = rich(c(bb, col).replace("[b]", "[b][color=" + hexs(GS.TEXT) + "]").replace("[/b]", "[/color][/b]"), size)
@@ -1836,8 +1836,8 @@ func _over_scroll(v: VBoxContainer) -> ScrollContainer:
 # comeback, weaknesses, adaptations, lessons, earlier hunters), unchanged in wording, from View.nem_dossier.
 func _dossier() -> Control:
 	var N = View.nemesis(C); var v = VBoxContainer.new(); v.add_theme_constant_override("separation", 0)
-	if N.is_empty(): v.add_child(_over_head("Nemesis", GS.NEM, "No hunter")); return v
-	v.add_child(_over_head("Nemesis", GS.NEM, N["full"])); v.add_child(gap(16))
+	if N.is_empty(): v.add_child(_over_head("Hunter", GS.NEM, "No hunter")); return v
+	v.add_child(_over_head("Hunter", GS.NEM, N["full"])); v.add_child(gap(16))
 	var top = row0(20); var tex = nem_portrait()
 	if tex != null:
 		var tr = TextureRect.new(); tr.texture = tex; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -1881,7 +1881,7 @@ func _map_key() -> Control:
 	body.add_child(_key_mark("marker", "Your next jumps, numbered as in the route list. The filled one is picked."))
 	body.add_child(_key_mark("ember", "A route you can fly now."))
 	body.add_child(_key_mark("pale", "Every other route. Fainter: cut off. Flown routes are hidden."))
-	body.add_child(_key_mark("nem", "The Nemesis meets you at this stop."))
+	body.add_child(_key_mark("nem", "The Hunter meets you at this stop."))
 	body.add_child(_over_text("Stops further on are smaller and darker. Point at any stop for its card: what it is, its danger, its reward and the route on from it.", 17))
 	head.call("Stops")
 	var _ch_map: bool = C._is_chorus()
@@ -2284,7 +2284,7 @@ const HELP := [
 	["", "Embers of the Hollow Sun is a hex fleet-tactics roguelite. Lead your ships across three contested sectors toward the Hollow Sun, fighting a sector flagship at the end of each map. Any hull or captain lost in battle stays lost for the rest of the run."],
 	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
 	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press Q or E to turn the ghost in place. The turn happens when you commit."],
-	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the Helm readout)."],
+	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the flight readout)."],
 	["", "Click an enemy outside current weapon range to plot the cleanest burn into firing range (the ghost shows the stop). Click it again or press Enter to burn and fire on arrival."],
 	["", "Keep moving. Stationary ships take +10 enemy aim, while moving 3+ hexes grants -5 to be hit. Port and starboard flank batteries hit 10% harder after moving 2+ hexes (45% harder for Sunward Crusade)."],
 	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press 1 to 6 first to aim one gun alone. Nothing fires until you commit."],
@@ -2293,7 +2293,7 @@ const HELP := [
 	["Different fights", "Every battle stop shows its objective on the star map. Engagement and Ambush end when one fleet breaks. Hold the station defends an ally through round 6. Hunt destroys a fleeing flagship before round 6 ends. Intercept stops escaping transports. Breakthrough gets half your fleet onto the far jump edge. Relay holds the central beacon unopposed for 3 rounds. Decapitation breaks the enemy fleet by killing its flagship."],
 	["", "Some battles shift mid-fight with jump-in reinforcements or a solar flare that knocks shields offline for a round. You always receive one full round of warning."],
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright, while enemy boarders can cripple your systems without stealing your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
-	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Duo protocols, and every run opens by choosing a flagship Refit."],
+	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
 	["Keys", "Plan each ship's turn on its ghost: click a blue hex to move it, Q/E to turn it, click enemies to aim. Enter (or a second click on the hex or a target) plays the plan, Space ends the ship. Tab next ship, Backspace take back the plan's last step (with no plan, the last move, until the ship fires), 1 to 6 aim one weapon, B brace, V firing arcs, Esc clears the plan. On campaign screens: Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog, 1 to 9 pick a dialog's choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
@@ -2345,7 +2345,7 @@ func _help_keys(v: VBoxContainer) -> void:
 		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
 		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "WASD / right drag"], ["Reset view", "Home"]]],
 		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter"], ["Back", "Esc"]]],
-		["Debrief and Career", [["Core sync / Nemesis lesson", "S / L"], ["The record / spend renown", "R / P"], ["Full receipt / hull rewards", "B / V"], ["Admiral line / fleet", "A / F"], ["Switch Career tabs", "1 to 5"]]],
+		["Debrief and Career", [["Core sync / Hunter lesson", "S / L"], ["The record / spend renown", "R / P"], ["Full receipt / hull rewards", "B / V"], ["Admiral line / fleet", "A / F"], ["Switch Career tabs", "1 to 5"]]],
 	]:
 		v.add_child(_plain(group[0].to_upper(), "Help", "heading", BONE2, font_caps, "label"))
 		for pair in group[1]:
@@ -2448,7 +2448,7 @@ func _end_nem(v: VBoxContainer, R: Dictionary) -> void:
 	for l in lessons:
 		var nw = C.BattleAPI.nem_entry(C.NEM_WEAK, l.get("w"), l.get("fac"))
 		var lead = " beat you and taught you a weakness: " if l.get("taught", true) else ". Weakness found: "
-		v.add_child(rich("Nemesis lesson: " + ("you broke " if not l.get("taught", true) else "") + c(esc(_end_nem_name(l)), GS.NEM) + lead + esc(nw["n"] if nw != null else "the hunter's tactics") + ".", 18)); shown = true
+		v.add_child(rich("Hunter lesson: " + ("you broke " if not l.get("taught", true) else "") + c(esc(_end_nem_name(l)), GS.NEM) + lead + esc(nw["n"] if nw != null else "the hunter's tactics") + ".", 18)); shown = true
 		if str(l.get("text", "")) != "": v.add_child(lbl(str(l["text"]), 17, GS.TEXT2))
 	for N in R.get("nems", {}).values():
 		if not N is Dictionary: continue
@@ -2458,13 +2458,13 @@ func _end_nem(v: VBoxContainer, R: Dictionary) -> void:
 		for w in N.get("revealed", []):
 			if lessons.any(func(l): return l.get("fac") == N.get("fac") and l.get("w") == w): continue
 			var entry = C.BattleAPI.nem_entry(C.NEM_WEAK, w, N.get("fac"))
-			if entry != null: v.add_child(rich("Nemesis lesson: you broke " + who + ". Weakness found: " + esc(entry["n"]) + ".", 18)); shown = true
+			if entry != null: v.add_child(rich("Hunter lesson: you broke " + who + ". Weakness found: " + esc(entry["n"]) + ".", 18)); shown = true
 		for ad in N.get("adapt", []):
-			v.add_child(rich("Nemesis lesson: " + who + " adapted. " + esc(C.nemAdaptName(ad, N["fac"])) + ": " + esc(C.nemAdaptWhyLine(ad, N)) + ".", 18)); shown = true
+			v.add_child(rich("Hunter lesson: " + who + " adapted. " + esc(C.nemAdaptName(ad, N["fac"])) + ": " + esc(C.nemAdaptWhyLine(ad, N)) + ".", 18)); shown = true
 		if float(N.get("loot", 0)) > 0:
 			v.add_child(rich("Raided: " + c(esc(N["name"]), GS.NEM) + "'s Hullbreakers took " + C.numstr(N["loot"]) + " " + C.hullWord() + " this run. One raider line crossed.", 18)); shown = true
-		if N.get("dead", false): v.add_child(rich("Nemesis lesson: " + who + " is destroyed. Everything you learned fighting them carries forward.", 18)); shown = true
-	if not shown: v.add_child(lbl("No Nemesis meeting this run." if int(nz.get("met", 0)) == 0 else "No weakness was taught this run.", 18, GS.TEXT2))
+		if N.get("dead", false): v.add_child(rich("Hunter lesson: " + who + " is destroyed. Everything you learned fighting them carries forward.", 18)); shown = true
+	if not shown: v.add_child(lbl("No Hunter meeting this run." if int(nz.get("met", 0)) == 0 else "No weakness was taught this run.", 18, GS.TEXT2))
 
 func _end_heir_rank_words() -> Array:
 	var out = []
@@ -2853,7 +2853,7 @@ func _modal(md: Dictionary) -> void:
 				var na = d["adapt"]; var nf = d["adaptFac"]
 				var aw = blk(ALERT, 6, 16, 12); aw[0].set_meta("keep", true)
 				aw[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				var ah = hbox(8); ah.add_child(tagl("Nemesis", ALERT, true)); ah.add_child(lbl("ADAPTED TO YOU", 17, BONE, GS.medium(), false)); aw[1].add_child(ah)
+				var ah = hbox(8); ah.add_child(tagl("Hunter", ALERT, true)); ah.add_child(lbl("ADAPTED TO YOU", 17, BONE, GS.medium(), false)); aw[1].add_child(ah)
 				Kit.append_text(aw[1], str(d.get("adaptWho", "")) + " has adapted: " + str(C.nemAdaptName(na, nf)), screen, "detail", k, BONE)
 				Kit.append_text(aw[1], "If you meet this hunter again: " + str(C.nemAdaptDesc(na, nf)), screen, "detail", k, BONE2)
 				var adapt_why := str(d.get("adaptWhy", "")).strip_edges()
@@ -3132,7 +3132,7 @@ func _modal(md: Dictionary) -> void:
 			var offer = d["offer"]
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
-				var tag = ("Duo: " + " + ".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["short"]))))) if C.jt(duo) else str(R0["n"])
+				var tag = ("Linked: " + " + ".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["short"]))))) if C.jt(duo) else str(R0["n"])
 				var detail: String = C.BOON_D[o["id"]][r]
 				var fleet_line := _boon_fleet_line(o["id"], r)
 				# The eligibility line already gives names and a count for matching equipment.

@@ -429,7 +429,7 @@ func _audit_debrief() -> void:
 							var nem_text := ""
 							for rt in ov.find_children("*", "RichTextLabel", true, false):
 								nem_text += (rt as RichTextLabel).get_parsed_text() + "\n"
-							check(nem_text.contains("Nemesis lesson:"), tag + " detail nemesis: renders live Nemesis lesson records")
+							check(nem_text.contains("Hunter lesson:"), tag + " detail nemesis: renders live Hunter lesson records")
 					L.close_detail()
 					await settle(2)
 
@@ -473,7 +473,7 @@ func _audit_progression_lineage_help() -> void:
 	c.META["fallen"] = c._migrate_fallen([
 		{"name": "Commander Alexandros Vance-Keller", "ship": "Sunward Martyr of the Ninth Pyre", "fac": "voidsworn", "rank": 3, "sector": 3,
 			"loss": {"battle": 9, "round": 6, "killer_ship_name": "Meridian Directorate Dreadnought", "weapon_name": "Heavy sear flank battery"}},
-		{"name": "Sub-Marshal Talia Orlova", "ship": "Ashfall Hullbreaker War-Barge", "fac": "corsair", "rank": 2, "sector": 2,
+		{"name": "Sub-Marshal Talia Orlova", "ship": "Ashfall Hullbreaker Claimship", "fac": "corsair", "rank": 2, "sector": 2,
 			"loss": {"battle": 4, "round": 3, "hazard_name": "Hollow Sun tidal flare"}},
 	], "voidsworn", "test")
 
@@ -570,7 +570,7 @@ func _audit_career() -> void:
 		"kills": 64, "lost": 2, "captures": 3, "flagship": "Sunward Martyr of the Ninth Pyre", "mins": 68, "t": 1700000000,
 	}]
 	p.chronicle = [{
-		"fac": "hegemony", "won": true, "rival": "Warlord Grax", "rival_fac": "Ashfall Hullbreakers",
+		"fac": "hegemony", "won": true, "rival": "Warlord Dorrin", "rival_fac": "Ashfall Hullbreakers",
 		"said": {"b1": "Held the line at Meridian Gate.", "b2": "Refused the salvage tribute."},
 		"first_lost": "Daybreak-class dreadnought",
 	}]

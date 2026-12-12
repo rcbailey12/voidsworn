@@ -212,7 +212,7 @@ func _battle_tips(c: Campaign) -> void:
 	_check("most damaged adjacent ally facing the same way" in b._brace_tip({"fac": "voidsworn"})
 		and "adjacent ally" not in b._brace_tip({"fac": "hegemony"}) and "cannot Brace" in b._brace_tip({"fac": "ithar"}),
 		"Brace text follows hull faction and only promises Sunward cover where it applies")
-	_check(b._class_label("Tomb-ark") == "Archive-ship" and b._class_label("Bio-titan") == "Colossus" and b._class_label("Battle-barge") == "War-barge",
+	_check(b._class_label("Tomb-ark") == "Archive-ship" and b._class_label("Bio-titan") == "Colossus" and b._class_label("Battle-barge") == "Claimship",
 		"battle display class names use the existing alias table")
 	b.free()
 

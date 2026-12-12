@@ -1,5 +1,5 @@
 {
-  "_about": "Expanded high-variety Nemesis lines (R42; human-voiced rewrite). Pools keyed by faction, moment, personality, scars, memory.<how>, and vs_faction.<player_fac>. Placeholders: {rival}, {you}, {flagship}, {scars}, {He}/{he}/{him}/{his}. All personalities gender-neutral. US English, space-first, no em or en dashes.",
+  "_about": "Expanded high-variety Hunter lines (R42; human-voiced rewrite). Pools keyed by faction, moment, personality, scars, memory.<how>, and vs_faction.<player_fac>. Placeholders: {rival}, {you}, {flagship}, {scars}, {He}/{he}/{him}/{his}. All personalities gender-neutral. US English, space-first, no em or en dashes.",
   "personalities": {
     "cunning": "Targets your flanks and picks off damaged ships.",
     "zealous": "Closes fast and refuses to break off.",
@@ -127,7 +127,7 @@
       "voidsworn": "Vesper Crusade insurgent fleet verified. Your unpaid fuel tariffs and border violations conclude in this corridor.",
       "hegemony": "Unauthorized Meridian transponder confirmed. Relinquish command to Registry oversight or be treated as mutinous.",
       "corsair": "Ashfall salvage raiders operating inside regulated space. Prepare to have your stolen hulls reclaimed by force.",
-      "chorus": "Bio-quarantine breach verified on scopes. Full thermal purge authorized across this engagement zone.",
+      "chorus": "Bio-quarantine breach verified on scopes. Full thermal sterilization authorized across this engagement zone.",
       "ithar": "Unlicensed Starwright vessels obstructing a Meridian lane. Surrender your optical hardware for inspection or withdraw.",
       "deathless": "Priority-One Eclipse targets confirmed. Meridian has authorized permanent severance of your uplink nodes."
     },
@@ -388,16 +388,16 @@
       "You burned our hide {scars}. Each scar set into thicker bone.",
       "Your fire burned us {scars}. Our cells know its taste. Cut this new hide.",
       "You cut us {scars}. Each ridge grew denser than the flesh you burned.",
-      "Your guns cut us deep {scars}. Every hot wound taught us an answer."
+      "Your guns split our shells {scars}. Every hot wound taught us an answer."
     ],
     "memory": {
       "lance": "Your beams seared our sacs. Between jumps, we grew chitin that throws back heat.",
-      "torp": "Your heavy warheads dug deep. Thicker spores will burst them early.",
+      "torp": "Your heavy warheads pierced our shells. Thicker spores will burst them early.",
       "sq": "Your interceptors stung our carrier pods. We grew thicker spores to choke their intakes.",
       "ram": "Your prows tore our flesh. Our ribs grew thicker. Now taste the bone.",
       "board": "Your boarders cut into our sacs. We dissolved their suits. We kept what they knew.",
-      "battery": "Your flank guns shredded our lighter shells. We shifted our fins. Now we turn between burns.",
-      "evasive": "You kept slipping past our acid thorns. Our thruster sacs grew. Now we burn closer."
+      "battery": "Your flank guns shredded our lighter shells. We shifted our steering vents. Now we turn between burns.",
+      "evasive": "You kept slipping past our caustic filaments. Our thruster sacs grew. Now we burn closer."
     },
     "personality": {
       "ravenous": {
@@ -435,14 +435,14 @@
       "We tracked your jump signatures across three systems hoping you'd turn back. You didn't, so we won't waste another cycle warning you.",
       "You're reaching for Starwright hardware you barely understand, built by ancestors who paid for their arrogance with a star. Stand down.",
       "Clear this jump lane while your hulls are still intact. We take no pleasure in burning crews who don't even know what they're fighting over.",
-      "Every empire that tries to pry open Ardent's ruins leaves a fresh belt of wrecks behind. Turn around before yours joins them.",
+      "Every power that tries to pry open Ardent's ruins leaves a fresh belt of wrecks behind. Turn around before yours joins them.",
       "Your ships carry too much fire and too little memory for these corridors. Yield the lane now."
     ],
     "vs_faction": {
       "voidsworn": "Desperate crews from Vesper charging toward a ruin that killed a far older world. Turn back before you burn twice.",
       "hegemony": "Meridian clerks waving seizure orders over Starwright hardware. Your statutes mean nothing out here.",
       "corsair": "Ashfall scavengers who would shatter three-century lenses for scrap iron. You will not pass this lane.",
-      "chorus": "Our dead cousins' war-beasts still crawling through the dark. Every mirror in my line is tuned to purge you.",
+      "chorus": "Our dead cousins' war-beasts still crawling through the dark. Every mirror in my line is tuned to burn you out.",
       "ithar": "Another Glasswright line reaching for the cores we agreed to seal? Lower your mirrors before we spill more ancient glass across the void.",
       "deathless": "Estranged siblings who traded living worlds for cold metal and still refuse to let Ardent rest. We stop you here."
     },
@@ -547,7 +547,7 @@
       "voidsworn": "Forty frontier worlds complain of a few cold winters while we endured forty centuries of night. Clear our vector.",
       "hegemony": "Meridian clerks filing ownership over Starwright corridors. Your paperwork will outlive your hulls by minutes.",
       "corsair": "Scavengers prying alloy off vessels older than your oldest star-den. Come closer and learn what endures.",
-      "chorus": "Fleshwright war-beasts still biting at our heels four millennia after your makers died. Purge every spore!",
+      "chorus": "Fleshwright war-beasts still biting at our heels four millennia after your makers died. Burn every pod!",
       "ithar": "Our Glasswright kin, still guarding Ardent's ashes out of guilt. Step aside or shatter along with the past!",
       "deathless": "A corrupted Archive branch blocking the Homecoming? We will overwrite your frames and restore clean alignment."
     },
@@ -589,14 +589,14 @@
       "Another fragile frame broken. Maintain firing cadence."
     ],
     "signature": [
-      "Did you really believe cracking one chassis would end this? Repair swarms, rebuild the line!",
+      "Did you really believe cracking one chassis would end this? Spare frames, rebuild the line!",
       "Initiate emergency restoration! Stream every fallen crew back from their last clean backup!",
       "Broken steel is merely a pause. Print the replacement hulls and press forward!",
       "Swarms active, stamps restored! Watch how poorly your fleet handles hulls that refuse to stay down!"
     ],
     "scar": [
       "You broke my frame {scars}, and each restoration left me remembering your tactics more vividly than my own childhood.",
-      "My repair swarms rebuilt the hull after you crippled it {scars}, though I kept the telemetry from every hit you landed.",
+      "My spare frames rebuilt the hull after you crippled it {scars}, though I kept the telemetry from every hit you landed.",
       "You forced me to restore my frame {scars} along this crossing. Every fresh chassis came out harder than the last.",
       "You defeated me {scars}, {you}. I archived each engagement. Today we close that series."
     ],

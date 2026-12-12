@@ -589,7 +589,7 @@ func _history() -> void:
 
 func _chronicle() -> void:
 	var ch: Array = _P().get("chronicle", [])
-	body.add_child(lbl("Each faction has its own story, told across the three sectors of a run and settled against your Nemesis. Finished stories are recorded here with the choices you made.", 17, BONE2))
+	body.add_child(lbl("Each faction has its own story, told across the three sectors of a run and settled against your Hunter. Finished stories are recorded here with the choices you made.", 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))

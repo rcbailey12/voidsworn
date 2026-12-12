@@ -74,9 +74,13 @@ func _init() -> void:
 	check(reg.size() == reg_n and C.rng.rng_s == rng0 and is_same(C.RUN.get("nem"), cache0), "asking for the Nemesis changed nothing: registry, PRNG and the RUN.nem alias are as they were")
 
 	# A save written after the advance loads and reads the same commander through the real continue path.
+	# Old saves keep the hunter they rolled, even after a name leaves the pool.
+	reg[f2]["name"] = "Krag Ironclaw"
+	var historical: Dictionary = reg[f2].duplicate(true)
 	C.saveRun()
 	C.ACT_continueRun()
 	var loaded = C.nemRead()
+	check(loaded == historical and C.nemFull(loaded).contains("Krag Ironclaw"), "Continue preserves a retired hunter name and progress")
 	check(loaded is Dictionary and str(loaded.get("fac", "")) == f2, "a save written after the advance loads and still reads the sector 2 commander (" + f2 + ")")
 	check(is_same(C.RUN.get("nem"), loaded), "the RUN.nem alias is kept, as the job asks")
 

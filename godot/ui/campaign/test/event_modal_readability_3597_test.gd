@@ -308,7 +308,7 @@ func _run() -> void:
 		await settle()
 		_inspect_modal(ui, "relic_pick " + cs[0], true)
 
-		c.show_modal("event_result", {"ev": ember, "lines": [ember["outs"]["carry"], "Gain salvage: Seren's shard.", "Nemesis clock moves on 1."]}, [["closeModal", "", 1]])
+		c.show_modal("event_result", {"ev": ember, "lines": [ember["outs"]["carry"], "Gain salvage: Seren's shard.", "Hunter clock moves on 1."]}, [["closeModal", "", 1]])
 		await settle()
 		_inspect_modal(ui, "event_result " + cs[0], false)
 
@@ -342,7 +342,7 @@ func _run() -> void:
 	var no_r_event := {
 		"id": "test_no_r",
 		"t": "Silent Relay",
-		"b": "A drifting buoy repeats an empty carrier wave.",
+		"b": "A drifting beacon repeats an empty carrier wave.",
 		"o": [
 			{"k": "listen", "l": "Log the frequency", "s": "Nothing happens."},
 			{"k": "leave", "l": "Move on", "s": "Nothing happens.", "r": {}},

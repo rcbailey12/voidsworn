@@ -9997,7 +9997,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 				var anc = R.syncAnchor(ru["side"])
 				var sr := int(TBL.get("SYNC_R", 3))
 				if not (ru["side"] == "player" and Bs["round"] == 1 and _jt(Bs.get("cfg", {}).get("storyMods", {}).get("syncDown"))):
-					tr.append("Synchronized fire lost: the flagship is gone." if not _jt(anc) else ("Sync anchor: Directorate ships within %d hexes fire as one." % sr if _jt(ru.get("anchor")) else ("In sync with the flagship." if R.inSync(ru) else "Out of sync: more than %d hexes from the flagship." % sr)))
+					tr.append("Synchronized fire lost: the flagship is gone." if not _jt(anc) else ("Sync hub: Directorate ships within %d hexes fire as one." % sr if _jt(ru.get("anchor")) else ("In sync with the flagship." if R.inSync(ru) else "Out of sync: more than %d hexes from the flagship." % sr)))
 		if fac == "ithar" and float(u["shMax"]) > 0.0:
 			tr.append("Prism charge: an untouched pool snaps back to full, while a pool struck since its last turn recharges twice.")
 		if fac == "chorus":
@@ -10026,7 +10026,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 			if not _jt(nem_now):
 				nem_now = Bs.get("nem")   # no campaign run (showcase or quick battle): the battle's own copy is the only source
 			if _jt(nem_now):
-				tr.append("[color=#ff8a72]Your Nemesis commands from this ship.[/color]")
+				tr.append("[color=#ff8a72]Your Hunter commands from this ship.[/color]")
 				var kn: Array = []
 				var weak: Array = nem_now["weak"] if nem_now.get("weak") is Array else []
 				for w in (nem_now.get("revealed") if nem_now.get("revealed") is Array else []):
@@ -10528,7 +10528,7 @@ func _nem_info() -> Dictionary:
 		var T = fl.get("t")
 		ship = str(T.get("n", "")) if T is Dictionary else ""
 		if ship == "":
-			ship = str(fl.get("cls", ""))
+			ship = _class_label(fl.get("cls", ""))
 		if _jt(fl.get("dead")):
 			state = "fled" if _jt(fl.get("fled")) else "destroyed"
 	var flee := ""

@@ -175,10 +175,10 @@ func receipts() -> void:
 			check("up to" in str(ui._event_outcome_chips({"r": r})), "damage preview " + field)
 		c.nemMigrate()
 		c.RUN.nemAssign[0] = "deathless"
-		check(c.nemStrike() == "The hunt takes its tithe. " + fleet_loss, "zero tithe receipt")
+		check(c.nemStrike() == "The hunt takes its toll. " + fleet_loss, "zero toll receipt")
 		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe respects floor")
 		c.RUN.fleet[0].hp = 2
-		check(c.nemStrike() == "The hunt takes its tithe. " + fleet_loss.replace("loses 0", "loses 1"), "capped tithe receipt")
+		check(c.nemStrike() == "The hunt takes its toll. " + fleet_loss.replace("loses 0", "loses 1"), "capped toll receipt")
 		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe takes one HP")
 		for ship in c.RUN.fleet: ship.hp = c.derive(ship).maxHp
 		check(c.nemStrike() == "The hunt wears on your fleet: every ship loses 6% of its hull.", "full tithe receipt")

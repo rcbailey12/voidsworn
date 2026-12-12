@@ -441,7 +441,7 @@
    "pc_path": "godot/assets/ships/C15s_23/"
   },
   "C16s_23": {
-   "name": "Hullbreaker hulk-carrier, the Den (Ashfall Hullbreakers)",
+   "name": "Hullbreaker recovery tender, the Den (Ashfall Hullbreakers)",
    "faction": "corsair",
    "cls": "Carrier",
    "band": "L",
@@ -491,7 +491,7 @@
    "pc_path": "godot/assets/ships/C16s_23/"
   },
   "C19_51": {
-   "name": "Warlord's Pyre-Barge (Ashfall Hullbreakers)",
+   "name": "The First Claim (Ashfall Hullbreakers)",
    "faction": "corsair",
    "cls": "Battle-barge",
    "band": "L",
@@ -821,7 +821,7 @@
    "pc_path": "godot/assets/ships/D9_23/"
   },
   "H10_23": {
-   "name": "Dominion-class dreadnought, the Hegemony line flagship (Hegemony Navy)",
+   "name": "Dominion-class dreadnought, the Hegemony line flagship (Meridian Directorate)",
    "faction": "hegemony",
    "cls": "Battleship",
    "band": "L",
@@ -891,7 +891,7 @@
    "pc_path": "godot/assets/ships/H10_23/"
   },
   "H4_11": {
-   "name": "The Iron Mandate, super-dreadnought, the Hegemony flagship and boss (Hegemony Navy)",
+   "name": "The Iron Mandate, super-dreadnought, the Hegemony flagship and boss (Meridian Directorate)",
    "faction": "hegemony",
    "cls": "Super-dreadnought",
    "band": "XL",
@@ -944,7 +944,7 @@
    "pc_path": "godot/assets/ships/H4_11/"
   },
   "H7_23": {
-   "name": "Picket frigate, the Hegemony Navy's smallest escort (Hegemony Navy)",
+   "name": "Picket frigate, the Meridian Directorate's smallest escort (Meridian Directorate)",
    "faction": "hegemony",
    "cls": "Frigate",
    "band": "S",
@@ -1013,7 +1013,7 @@
    "pc_path": "godot/assets/ships/H7_23/"
   },
   "H8_23": {
-   "name": "Cordon destroyer, the Hegemony Navy's ion escort (Hegemony Navy)",
+   "name": "Cordon destroyer, the Meridian Directorate's ion escort (Meridian Directorate)",
    "faction": "hegemony",
    "cls": "Destroyer",
    "band": "M",
@@ -1470,7 +1470,7 @@
    "damage_preview": "previews/O1_37_damage.jpg"
   },
   "O2_37": {
-   "name": "Convoy transport (Hegemony Navy objective)",
+   "name": "Convoy transport (Meridian Directorate objective)",
    "faction": "hegemony",
    "cls": "transport",
    "band": "M",
@@ -1522,7 +1522,7 @@
    "pc_path": "Downloads\\voidsworn_test\\build\\godot\\assets\\ships\\O2_37\\"
   },
   "O3_11": {
-   "name": "Relay beacon (Hegemony Navy objective)",
+   "name": "Relay beacon (Meridian Directorate objective)",
    "faction": "hegemony",
    "cls": "beacon",
    "band": "S",
@@ -2096,7 +2096,7 @@
    "wing_role": "fighter"
   },
   "hegemony_HF1D": {
-   "name": "Spined Shield fighter, the Hegemony fighter wing craft (Hegemony Navy)",
+   "name": "Spined Shield fighter, the Hegemony fighter wing craft (Meridian Directorate)",
    "faction": "hegemony",
    "cls": "Squadron",
    "band": "S",
@@ -2398,7 +2398,7 @@
    "wing_role": "spore"
   },
   "hegemony_HB1": {
-   "name": "Navy bomber, the Hegemony bomber wing craft (Hegemony Navy)",
+   "name": "Navy bomber, the Hegemony bomber wing craft (Meridian Directorate)",
    "faction": "hegemony",
    "cls": "Squadron",
    "band": "S",

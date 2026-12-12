@@ -3416,7 +3416,7 @@ func needText(nd) -> String:
 		var ranks = CAPTAINS[fac]["ranks"] if fac in ["chorus", "deathless"] else RANKS
 		p.append("a " + str(ranks[int(nd["vet"])]) + " or better")
 	if jt(nd.get("flag")): p.append("an earlier choice")
-	if jt(nd.get("intel")): p.append(numstr(nd["intel"]) + " Nemesis weakness" + ("es" if float(nd["intel"]) > 1 else "") + " known")
+	if jt(nd.get("intel")): p.append(numstr(nd["intel"]) + " Hunter weakness" + ("es" if float(nd["intel"]) > 1 else "") + " known")
 	return "Needs " + ", ".join(PackedStringArray(p))
 var _last_queued_state: Dictionary = {}
 var _last_queued_fight = null
@@ -3813,7 +3813,7 @@ func nemStrike() -> String:
 		var damage := _damage_fleet(0.06)
 		if damage.lost > 0 and damage.lost == damage.nominal:
 			return "The hunt wears on your fleet: every ship loses 6% of its hull."
-		return "The hunt takes its tithe. " + _fleet_loss_line(damage.lost)
+		return "The hunt takes its toll. " + _fleet_loss_line(damage.lost)
 	# NEM-4: the four battle strikes are ruled effects that land in the meeting (rules.gd applyNemesis / campaign.gd's round 3 reinforcement); the clock line names the one coming
 	if st == "duel": return "He will meet you with a small elite fleet, keep his range and cut out your damaged ships."
 	if st == "swarm": return "He will come at you in numbers, and his bio-fleet grows tougher with every ship you lose."
@@ -3833,7 +3833,7 @@ func nemNodeIs(n, N0 = null) -> bool:
 # issue 1480 (R384): the revived rival waits for the boss battle
 func nemBossOnly(N) -> bool: return jt(N) and jt(N.get("revived")) and float(RUN["sector"]) >= 3
 # Job 7 step 7 (R85 Q5): the map tag and the one sentence that name the meeting as a certainty, not a chance.
-func nemNodeTag(n, N0 = null) -> String: return "Nemesis meeting" if nemNodeIs(n, N0) else ""
+func nemNodeTag(n, N0 = null) -> String: return "Hunter meeting" if nemNodeIs(n, N0) else ""
 func nemMeetingLine(N0 = null) -> String:
 	var N = N0 if jt(N0) else nemActive()
 	if not jt(N): return ""
@@ -4433,7 +4433,7 @@ func applyOutcome(r) -> Array:
 	if jt(r.get("nemIntel")):
 		var w = nemReveal()
 		var entry = BattleAPI.nem_entry(NEM_WEAK, w, nemRead()["fac"]) if w != null else null
-		out.append(("Nemesis weakness revealed: " + str(entry["n"]) + ". " + str(entry["d"])) if entry is Dictionary else (("Nemesis weakness revealed: " + str(w) + ".") if w != null else "You learn nothing new about the enemy commander."))
+		out.append(("Hunter weakness revealed: " + str(entry["n"]) + ". " + str(entry["d"])) if entry is Dictionary else (("Hunter weakness revealed: " + str(w) + ".") if w != null else "You learn nothing new about the enemy commander."))
 	if jt(r.get("nemClock")):
 		var before_clk := nemClockGet()
 		var m2 = nemClockAdd(r["nemClock"])
@@ -4441,9 +4441,9 @@ func applyOutcome(r) -> Array:
 		elif float(r["nemClock"]) < 0:
 			var delta := before_clk - nemClockGet()
 			if delta > 0.0:
-				out.append(("Hunter clock cooled by -" if _is_chorus() else "Nemesis clock cooled by -") + numstr(delta) + ".")
+				out.append("Hunter clock cooled by -" + numstr(delta) + ".")
 			else:
-				out.append("Hunter clock stays at 0." if _is_chorus() else "Nemesis clock stays at 0.")
+				out.append("Hunter clock stays at 0.")
 	if jt(r.get("power")) or jt(r.get("syncDown")) or jt(r.get("dmgPctUp")) or jt(r.get("dmgPctDown")):
 		RUN["storyNext"] = _story_modifiers(r, or_(RUN.get("storyNext"), {}))
 		if jt(r.get("power")):

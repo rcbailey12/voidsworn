@@ -56,8 +56,8 @@ func _init() -> void:
 
 func weapons(odds := true) -> Array:
 	return [
-		{"i": 0, "name": "Sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range", "ready": true, "cost": "free", "desc": "Port broadside, 3x6 damage, range 5"},
-		{"i": 1, "name": "Sear battery", "arc": "S", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range", "ready": true, "cost": "free", "desc": "Starboard broadside, 3x6 damage, range 5"},
+		{"i": 0, "name": "Sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range", "ready": true, "cost": "free", "desc": "Port flank, 3x6 damage, range 5"},
+		{"i": 1, "name": "Sear battery", "arc": "S", "kind": "battery", "range": 5, "distance": 6, "hit": -1, "why": "out of range", "ready": true, "cost": "free", "desc": "Starboard flank, 3x6 damage, range 5"},
 		{"i": 2, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 6, "hit": 92 if odds else -1, "ready": true, "dmg": 16, "cost": "CD 2", "desc": "Forward, 1x18 damage, range 7, reload 2"}]
 
 
@@ -165,8 +165,8 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 			check(false, "%s: TEXT3 only for joining words and paused orders ('%s', role %s)" % [label, it["t"], it["role"]])
 		if nm == "GLACIER" and str(it["role"]) != "shield":
 			check(false, "%s: Glacier only for shield readouts ('%s')" % [label, it["t"]])
-		if nm == "NEM" and not ("Nemesis" == str(it["t"]) or str(h.ledger.target.get("name", "")).to_upper().begins_with(str(it["t"]).trim_suffix("..."))):
-			check(false, "%s: NEM only for the Nemesis ('%s')" % [label, it["t"]])
+		if nm == "NEM" and not ("Hunter" == str(it["t"]) or str(h.ledger.target.get("name", "")).to_upper().begins_with(str(it["t"]).trim_suffix("..."))):
+			check(false, "%s: NEM only for the Hunter ('%s')" % [label, it["t"]])
 		var r: Rect2 = L.item_rect(it)
 		if not screen.encloses(r):
 			out += 1
@@ -261,7 +261,7 @@ func plate_contrast(tag: String) -> void:
 	for entry in [
 		["active ship name (ember)", GS.MAP_EMBER],
 		["ship name (TEXT)", GS.TEXT],
-		["Nemesis name (NEM)", GS.NEM],
+		["Hunter name (NEM)", GS.NEM],
 		["intact section (TEXT2)", GS.TEXT2],
 		["damaged section (LOW)", ShipPlate.LOW],
 		["lost section (LOST)", ShipPlate.LOST],
@@ -369,7 +369,7 @@ func _run() -> void:
 		var ws: Array = weapons()
 		for i in 3:
 			ws.append({"i": 3 + i, "name": "Hellfire torpedo rack", "arc": "T", "kind": "torp", "range": 9, "distance": 6, "hit": 41 + i, "ready": true, "armed": i == 1, "dmg": 30, "cost": "CD 3", "desc": "Turret, 1x30 damage."})
-		var long_ship := ship("Sunward Martyr of the Ninth Pyre", "Pyre-Barge, elite captain", ws, orders(true),
+		var long_ship := ship("Sunward Martyr of the Ninth Pyre", "The First Claim, elite captain", ws, orders(true),
 			"[color=#9fd4ff]Braced: hull damage -40% until its next turn.[/color] [color=#ff8a72]The enemy fleet is focusing its fire on this ship.[/color]")
 		var big := rows(20, true)
 		feed(h, {"rows": big})
@@ -844,7 +844,7 @@ func _interaction_states(h) -> void:
 	check(lost.size() == 1 and lost[0].act == "" and "Lost" in lost[0].tip and "Click to pick" not in lost[0].tip and picks.is_empty(),
 		"D4: a Lost ship keeps its tooltip but cannot be picked")
 	h.action.disconnect(on_action)
-	check(h.ledger.items.any(func(it): return it.t == "Hover for details"), "D4: the Nemesis line advertises its hover details")
+	check(h.ledger.items.any(func(it): return it.t == "Hover for details"), "D4: the Hunter line advertises its hover details")
 	var button: Button = h._button("Close", "log")
 	check(button.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "D4: HUD buttons show the pointing hand")
 	button.free()

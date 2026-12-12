@@ -67,7 +67,7 @@ func expected(fac: String, a: String, b: String) -> Array:
 const NEVER := {
 	"vs_rang": ["demanding Seren's casing"], "vs_sold": ["demanding Seren's casing", "sector-wide surge"],
 	"hg_offbook": [], "hg_left": ["reprimand", "port bow"], "hg_broke": ["lost freighters", "eleven lost"],
-	"ch_ate": ["acid scars"], "it_spent": ["light is still aboard"], "it_song": ["spared buoy's beacon"],
+	"ch_ate": ["acid scars"], "it_spent": ["light is still aboard"], "it_song": ["spared beacon's pulse"],
 	"dd_broke": ["request clearance"], "dd_lawful": ["refusing to align"],
 }
 

@@ -49,7 +49,7 @@
         "Starwright remnant craft on scope. Expect high precision at long range and minimal hull redundancy."
       ],
       "deathless": [
-        "Priority-One Eclipse hulls confirmed. Track disabled wrecks closely and suppress all automated repair swarms.",
+        "Priority-One Eclipse hulls confirmed. Track disabled wrecks closely and suppress all automated spare frames.",
         "Hostile Eclipse column blocking the approach. Break their primary command node to disrupt backup relays."
       ]
     },
@@ -105,7 +105,7 @@
       ],
       "deathless": [
         "Violet-black shells. We were grown to crack them four millennia ago. Their cold signal wakes every spore.",
-        "Eclipse frames ahead. Old war-code burns through our bio-fleet. Tear their repair swarms apart!"
+        "Eclipse frames ahead. Old war-code burns through our bio-fleet. Tear their spare frames apart!"
       ]
     },
     "ithar": {
@@ -148,7 +148,7 @@
         "Ashfall raiders mistaking Archive craft for salvage. Show them what self-restoring hulls can endure."
       ],
       "chorus": [
-        "The Fleshwrights' old war-beasts still prowling the rim. Keep repair swarms clear of their acid and burn them.",
+        "The Fleshwrights' old war-beasts still prowling the rim. Keep spare frames clear of their acid and burn them.",
         "Chorus tissue detected. The Fleshwrights grew them to destroy us after Ardent fell. Purge the cluster."
       ],
       "ithar": [
@@ -236,7 +236,7 @@
         "That fat flagship thinks she can outrun us! Corner her before round six or we lose the best plate!"
       ],
       "intercept": [
-        "Fat cargo barges running for the edge! Forget the guards, crack those freighters before they jump out!",
+        "Fat cargo haulers running for the edge! Forget the guards, crack those freighters before they jump out!",
         "Easy loot trying to slip past us! Cut off those transports and pop their holds wide open!"
       ],
       "break": [
@@ -304,7 +304,7 @@
         "Bend around their heavy bows and push enough hulls across the extraction rim to clear the trap."
       ],
       "hold": [
-        "Anchor one vessel cleanly beside the central relay and keep hostile hulls off it for three cycles.",
+        "Hold one vessel cleanly beside the central relay and keep hostile hulls off it for three cycles.",
         "Secure the relay hex with steady spacing. Deny their escorts any foothold near the spire."
       ],
       "flagship": [
@@ -404,7 +404,7 @@
         "Our carapaces hold. Their hulls cool into food. The bio-fleet grows heavier."
       ],
       "win_bloody": [
-        "Deep cuts in the bio-fleet. Still enough warm tissue to feed and regrow.",
+        "Torn shells across the bio-fleet. Still enough warm tissue to feed and regrow.",
         "A costly bite. Draw our torn shells and their broken metal into the vats."
       ],
       "win_fast": [
@@ -440,7 +440,7 @@
         "Not a single restoration required. The column remains whole and on timetable."
       ],
       "win_bloody": [
-        "Heavy hull attrition, though the Archive retained every stamp. Dispatch the repair swarms and recover.",
+        "Heavy hull attrition, though the Archive retained every stamp. Dispatch the spare frames and recover.",
         "Costly engagement. Several frames will need rebuilding, yet the corridor is finally ours."
       ],
       "win_fast": [
@@ -583,7 +583,7 @@
       ],
       "enemy_cmd_warn": [
         "Heat builds in their lead hull. Spread the bio-fleet before it bursts.",
-        "Their command core runs hot. Brace our chitin for the wave."
+        "Their command core runs hot. Brace our chitin for the blast."
       ],
       "enemy_flee": [
         "One wounded hull slips into the cold. Close on the heat that's left.",
@@ -602,7 +602,7 @@
         "The star burns out their deflectors. Rush their bare steel!"
       ],
       "deadstar": [
-        "The dead star tugs our fins. Ride its curve for speed. Keep clear of the tearing rim.",
+        "The dead star pulls at our steering vents. Ride its curve for speed. Keep clear of the tearing rim.",
         "Ardent's corpse stirs the drift. Take the slingshot. Don't feed the well."
       ]
     },
@@ -617,7 +617,7 @@
       ],
       "enemy_risen": [
         "An Eclipse frame is reassembling from its own slag. Focus beam fire before its swarms finish!",
-        "Their dead vessel rises again. Burn straight through its archive stamp this time."
+        "A spare frame locks into their dead hull's vector. Burn straight through its archive stamp this time."
       ],
       "enemy_cmd_warn": [
         "Command surge building on their flagship. Shift prism angles and prepare to absorb the stroke.",
@@ -651,7 +651,7 @@
       ],
       "ram_kill": [
         "Target hull collapsed under impact. Forward sunshade plates held. Resume formation.",
-        "Direct ram extinguished their reactor. Repair swarms will polish the bow after the lane clears."
+        "Direct ram extinguished their reactor. Spare frames will polish the bow after the lane clears."
       ],
       "enemy_risen": [
         "A rival frame just completed emergency restoration. Sever its carrier link before it stabilizes.",

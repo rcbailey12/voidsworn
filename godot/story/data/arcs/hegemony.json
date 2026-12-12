@@ -22,7 +22,7 @@
             "k": "offbook",
             "l": "Recover the black box off-book",
             "s": "Pull a refit from M-14's locker. The detour trips local relays and alerts your hunter.",
-            "out": "The black box arrives in a galley crate, taped beside fourteen handwritten names.",
+            "out": "The black box arrives in a supply crate, taped beside fourteen handwritten names.",
             "r": {
               "mod": 1,
               "nemClock": 1
@@ -49,11 +49,11 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "Eleven Directorate haulers and a battered picket sit pinned against a gravity shoal. {rival} holds the only clean exit.",
+          "Eleven Directorate haulers and a battered picket sit pinned against a gravity shelf. {rival} holds the only clean exit.",
           "{rival_line}",
           "Meridian writes off the convoy and orders you to keep schedule. Then an unlinked voice breaks through from the picket's junior lieutenant.",
           {
-            "t": "M-14's black box logged relay blind spots along the shoal, opening a dark lane past {rival}.",
+            "t": "M-14's black box logged relay blind spots along the shelf, opening a dark lane past {rival}.",
             "if": "flag:hg_offbook"
           },
           {
