@@ -6,11 +6,13 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const PLANET := preload("res://world/world_planet.gd")
+const WORLD := preload("res://world/world.gd")
 const SMALL := Vector2i(16, 8)
 const PARITY_SIZE := Vector2i(256, 128)
 
 class GateBake extends BAKE:
 	var gate_key := ""
+	var fail_key := ""
 	var mock_board_key := ""
 	var mock_bc7_support := false
 	var gate := Semaphore.new()
@@ -19,6 +21,7 @@ class GateBake extends BAKE:
 	var strips := 0
 
 	func _work(work: Dictionary) -> Dictionary:
+		if work.key == fail_key: return {}
 		if work.key == gate_key:
 			entered.post()
 			while not _should_stop() and not gate.try_wait(): OS.delay_msec(1)
@@ -159,6 +162,132 @@ func _queue_and_close() -> void:
 
 func _collect(svc: Node, key: String, got: Array) -> void:
 	got.append(await svc.result(key))
+
+
+func _fallback(m: ShaderMaterial) -> bool:
+	return m.get_shader_parameter("tex_a") == null and m.get_shader_parameter("tex_b") == null \
+		and m.get_shader_parameter("has_tex") != 1.0
+
+
+func _planet_pair() -> void:
+	var svc := GateBake.new()
+	svc.name = "WorldBakes"
+	root.add_child(svc)
+	var world := WORLD.new()
+	world._baker = svc
+	root.add_child(world)
+	var palette := {"kind": 3, "a": Vector3.RIGHT, "b": Vector3.UP, "c": Vector3.BACK}
+	var key := "planet|3|1011|16"
+	# The original two cache keys, derived independently of the new request path.
+	var params := {"seed": 14.0 * 0.71, "kind": 3, "ca": Vector3.RIGHT, "cb": Vector3.UP, "cc": Vector3.BACK, "pass_id": 0}
+	var a := BAKE.cache_key(key + "|a", PLANET.bake_code(), params, SMALL)
+	params.pass_id = 1
+	var b := BAKE.cache_key(key + "|b", PLANET.bake_code(), params, SMALL)
+	var img := Image.create_empty(SMALL.x, SMALL.y, false, Image.FORMAT_RGBA8)
+	img.fill(Color.RED)
+	_check(BAKE._save(a, img, {}, {}, folder), "seed legacy planet A")
+	img.fill(Color.BLUE)
+	_check(BAKE._save(b, img, {}, {}, folder), "seed legacy planet B")
+	var m := ShaderMaterial.new()
+	m.shader = Shader.new()
+	m.shader.code = PLANET.SPHERE
+	svc.gate_key = b
+	world._bake_planet(m, key, palette, 1011, SMALL)
+	_check(BAKE._pins.get(a) == 1 and BAKE._pins.get(b) == 1 and _entered(svc),
+		"both legacy keys requested and B started before A hand-back")
+	await process_frame
+	await process_frame
+	_check(BAKE.has_cached(a) and not BAKE.has_cached(b) and world.pending_bakes == 1 and _fallback(m),
+		"one completed pass leaves the planet entirely on its fallback")
+	svc.gate.post()
+	await world.wait_ready()
+	_check(m.get_shader_parameter("has_tex") == 1.0 and m.get_shader_parameter("tex_a") == BAKE.texture(BAKE.cached(a)) \
+		and m.get_shader_parameter("tex_b") == BAKE.texture(BAKE.cached(b)) and BAKE._pins.is_empty(),
+		"both legacy maps bind together and release both pins")
+	_check(BAKE.cached(a).get_pixel(0, 0) == Color.RED and BAKE.cached(b).get_pixel(0, 0) == Color.BLUE,
+		"legacy albedo and packed pixels stay in their original passes")
+	world.title_backdrop = true
+	var warm := ShaderMaterial.new()
+	warm.shader = m.shader
+	world._bake_planet(warm, key, palette, 1011, SMALL)
+	_check(world.pending_bakes == 0 and warm.get_shader_parameter("has_tex") == 1.0 and BAKE._pins.is_empty() \
+		and BAKE.cached_image_count() == 2, "two title cache hits bind immediately and preserve battle maps")
+	BAKE.evict_memory(a)
+	svc.gate_key = ""
+	var mixed := ShaderMaterial.new()
+	mixed.shader = m.shader
+	await world._bake_planet(mixed, key, palette, 1011, SMALL)
+	_check(mixed.get_shader_parameter("has_tex") == 1.0 and not BAKE.has_cached(a) and BAKE.has_cached(b) \
+		and BAKE.cached_texture_count() == 1 and BAKE._pins.is_empty(), "title evicts only its new pass on a mixed hit")
+	BAKE.clear_static()
+
+	for failed in [a, b]:
+		svc.fail_key = failed
+		var missing := ShaderMaterial.new()
+		missing.shader = m.shader
+		await world._bake_planet(missing, key, palette, 1011, SMALL)
+		_check(_fallback(missing) and BAKE._pins.is_empty() and BAKE.cached_image_count() == 0 \
+			and BAKE._evict_on_unpin.is_empty(), "a failed pass drains its partner without a partial reveal")
+	svc.fail_key = ""
+	svc.gate_key = a
+	var retired := ShaderMaterial.new()
+	retired.shader = m.shader
+	world._bake_planet(retired, key, palette, 1011, SMALL)
+	_check(_entered(svc) and BAKE.drop_waiting(self) == 1, "drop queued B while A is active")
+	var fresh := svc.request_bake(key + "|b", PLANET.bake_code(), params, SMALL, 16)
+	svc.gate.post()
+	await world.wait_ready()
+	_check(_fallback(retired) and BAKE._pins.size() == 1 and BAKE._pins.get(fresh) == 1,
+		"cancelled B cannot bind or unpin a new battle's request for B")
+	_check(await svc.result(fresh) != null, "the fresh B is still collectable")
+	BAKE.clear_static()
+
+	# A reset can land between service hand-back and the waiters' next frame.
+	svc.gate_key = ""
+	world._bake_planet(retired, key, palette, 1011, SMALL)
+	_check(_finished(svc, 2).size() == 2, "both passes ready for hand-back before reset")
+	svc._process(0.0)
+	BAKE.clear_static()
+	fresh = svc.request_bake(key + "|b", PLANET.bake_code(), params, SMALL, 16)
+	await process_frame
+	await process_frame
+	_check(_fallback(retired) and world.pending_bakes == 0 and BAKE._pins.get(fresh) == 1,
+		"reset invalidates completed but uncollected maps without releasing a fresh pin")
+	await svc.result(fresh)
+	BAKE.clear_static()
+
+	svc.gate_key = a
+	for reset in [false, true]:
+		world._bake_planet(retired, key, palette, 1011, SMALL)
+		_check(_entered(svc), "retire with A active and B queued")
+		if reset:
+			world.free()
+		else:
+			root.remove_child(world)
+			root.add_child(world)
+		svc.gate.post()
+		_check(_finished(svc, 2).size() == 2, "both passes finish after title retirement")
+		await process_frame
+		await process_frame
+		_check(_fallback(retired) and BAKE._pins.is_empty() and BAKE._evict_on_unpin.is_empty() \
+			and BAKE.cached_texture_count() == 0 and BAKE.cached_image_count() == 0 and BAKE.unsaved_count(self) == 0,
+			"retired world leaves no stale binding, pins, textures, images or writes (freed=%s)" % reset)
+	var closing := WORLD.new()
+	closing._baker = svc
+	closing.title_backdrop = true
+	root.add_child(closing)
+	closing._bake_planet(retired, key, palette, 1011, SMALL)
+	_check(_entered(svc), "close with A active and B queued")
+	BAKE.begin_shutdown(self)
+	await process_frame
+	await process_frame
+	_check(_fallback(retired) and closing.pending_bakes == 0 and BAKE._pins.is_empty() and BAKE._evict_on_unpin.is_empty(),
+		"shutdown drains the active and queued title requests before the worker joins")
+	closing.free()
+	BAKE.clear_static()
+	svc.queue_free()
+	await process_frame
+	await process_frame
 
 
 func _disk() -> void:
@@ -409,6 +538,7 @@ func _run() -> void:
 	_save_png("b")
 	await _early()
 	await _queue_and_close()
+	await _planet_pair()
 	await _disk()
 	await _compression()
 	if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "gl_compatibility":

@@ -63,6 +63,7 @@ static func unsaved_count(tree: SceneTree = null) -> int:
 	return n
 # Tickets, pins and the image/texture cache belong to the main thread.
 var _jobs := {}
+var _worker_generation := 0
 var _thread: Thread
 var _exiting := false
 # Only these fields cross the thread boundary. Job payloads and completed maps
@@ -154,16 +155,22 @@ func _drop_queue() -> int:
 	var dropped := _queue
 	_queue = []
 	_mutex.unlock()
-	for work in dropped:
-		_jobs[work.key]["cancelled"] = true
-		_jobs[work.key].done = true
-		_jobs.erase(work.key)
-		_pins.erase(work.key)
-		_evict_on_unpin.erase(work.key)
-		_keep_after_bake.erase(work.key)
+	_cancel_waiting(dropped)
 	_refresh_worker()
 	_trim(CACHE_MAX)
 	return dropped.size()
+
+
+func _cancel_waiting(dropped: Array[Dictionary]) -> void:
+	for work in dropped:
+		if _jobs.has(work.key):
+			_jobs[work.key]["cancelled"] = true
+			_jobs[work.key].done = true
+			_jobs.erase(work.key)
+		_pins.erase(work.key)
+		_evict_on_unpin.erase(work.key)
+		_keep_after_bake.erase(work.key)
+
 
 func _tree() -> SceneTree:
 	return get_tree() if is_inside_tree() else _pending_tree
@@ -333,12 +340,7 @@ func _begin_shutdown() -> void:
 	_stopping = true
 	_wake_locked()
 	_mutex.unlock()
-	for work in dropped:
-		if _jobs.has(work.key):
-			_jobs[work.key]["cancelled"] = true
-			_jobs[work.key].done = true
-			_jobs.erase(work.key)
-		_pins.erase(work.key)
+	_cancel_waiting(dropped)
 
 
 # Locked snapshot of worker state for main-thread callers (quit logs, load bench).
@@ -362,6 +364,7 @@ static func _stop_worker() -> void:
 
 
 func _join_worker() -> void:
+	_worker_generation += 1
 	if _thread != null:
 		_mutex.lock()
 		_stopping = true
@@ -423,6 +426,31 @@ func result(key: String) -> Image:
 	return entry.height if entry is RockyRelief else entry as Image
 
 
+# Start both result waiters before yielding. Each captures its own job, even if
+# the queue is dropped and a new battle requests the same key on the next frame.
+# The waiters own the pins independently of the lifetime of the world node.
+class PlanetPair extends RefCounted:
+	signal complete
+	var maps: Array[Image] = [null, null]
+	var pending := 2
+
+	func results(baker: Node, a: String, b: String, ephemeral: bool) -> Array[Image]:
+		_take(baker, a, 0, ephemeral)
+		_take(baker, b, 1, ephemeral)
+		if pending > 0:
+			await complete
+		return maps
+
+	func _take(baker: Node, key: String, index: int, ephemeral: bool) -> void:
+		# Arrange eviction while still pinned. A persistent claimant overrides it.
+		if ephemeral and not baker.has_cached(key):
+			baker.evict_ephemeral(key)
+		maps[index] = await baker.result(key)
+		pending -= 1
+		if pending == 0:
+			complete.emit()
+
+
 func relief_result(key: String) -> RockyRelief:
 	return (await _owner()._result(key)) as RockyRelief
 
@@ -466,8 +494,12 @@ func _result(key: String) -> Variant:
 	if job == null:
 		_unpin(key)
 		return null
+	var generation := _worker_generation
 	while not job.done:
 		await tree.process_frame
+		# clear_static can run after hand-back removed this job from _jobs, but
+		# before this waiter wakes. Its old pin was cleared with the cache.
+		if generation != _worker_generation: return null
 		if _exiting:
 			if not job.get("cancelled", false): _unpin(key)
 			return null
@@ -543,7 +575,7 @@ func bake(key: String, code: String, params: Dictionary, size: Vector2i, strips:
 
 func request_bake(key: String, code: String, params: Dictionary, size: Vector2i, _strips: int, half_mips := false, urgent := false, half_float := false, persist := true) -> String:
 	var owner := _owner()
-	# World._load_planet names the backdrop albedo pass planet|...|a. Leave packed data and all sky keys alone.
+	# WorldPlanet.backdrop_maps names the backdrop albedo pass planet|...|a. Leave packed data and all sky keys alone.
 	var bc7: bool = owner._use_bc7(not half_mips and not half_float and key.begins_with("planet|") and key.ends_with("|a"), size)
 	# Issue 1502 / 2662: sky panoramas bake to RGBA16F (FORMAT_RGBAH) on Forward+/Mobile to eliminate 8-bit banding.
 	var use_half: bool = half_float and not half_mips and not bc7 and owner._display_renderer() != "gl_compatibility"

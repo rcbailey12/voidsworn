@@ -671,6 +671,17 @@ void fragment() {
 }
 """
 
+static func backdrop_maps(baker: Node, key: String, palette: Dictionary, seed_v: int, size: Vector2i, persist: bool) -> Array[Image]:
+	var a := {"seed": float(seed_v % 997) * 0.71, "kind": int(palette["kind"]),
+		"ca": palette["a"], "cb": palette["b"], "cc": palette["c"], "pass_id": 0}
+	var b := a.duplicate()
+	b["pass_id"] = 1
+	var code := bake_code()
+	var key_a: String = baker.request_bake(key + "|a", code, a, size, 16, false, false, false, persist)
+	var key_b: String = baker.request_bake(key + "|b", code, b, size, 16, false, false, false, persist)
+	return await BK.PlanetPair.new().results(baker, key_a, key_b, not persist)
+
+
 static func bake_code() -> String:
 	return BAKE_HEAD + NOISE.NOISE + BAKE_BODY
 
