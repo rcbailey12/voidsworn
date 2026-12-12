@@ -85,13 +85,14 @@ accepted 38.5-unit-tall volume. Its drift is unchanged by R289.
 
 R289 replaces the old shared-shader 1.7 multiplier, fine veins, 2-second vein
 pulse, Gaussian denominator 500 and 8-to-12-unit spot response. The live storm
-module supplies broad charge; only the intermittent bolt meshes draw branches.
+module lights narrow ridges in the baked dust. Only the storm's separate
+filament meshes draw travelling branches. The ridges have no flash clock.
 
 | Element | Value | Provenance |
 |---|---|---|
-| Electric filaments | absent in both gas shaders; only storm has bolt meshes | SHIPPED, R289 |
+| Electric filaments | Storm cards isolate fine veins by comparing the baked rim with a coarser mip. The volume and calm gas have no veins. | SHIPPED, S2 |
 | Glow around a bolt | `exp(-d^2 / 64)` in cards and volume, 1/e at 0.46 hex (8.0 u), one tenth at 0.70 hex (12.1 u) | SHIPPED, DERIVED |
-| Shader response | Both paths use the strongest local discharge, capped at 1. Cards weight it by dust wisps and volume by the density field. | SHIPPED, S2 |
+| Shader response | Both paths use the strongest local discharge, capped at 1. Cards take the stronger of the wisp and vein masks. The volume weights it by density. | SHIPPED, S2 |
 | Flashes the gas can see at once | 8 (`flashes[8]`) in each storm shader, none in calm gas | SHIPPED |
 | Bolt count | 2 to 4 channels per storm patch, each with 2 to 4 tapered branches | SHIPPED, run 6 |
 | Bolt cadence | a patch burst waits 2.2 to 6.5 s; its strikes start 0.075 s apart | SHIPPED, run 6 |

@@ -2,6 +2,7 @@ extends "res://world/nebula_capture.gd"
 # Issue 2035 (AAA item 9): before/after PC capture rows of a nebula hex and an ion storm hex
 # with real built ships inside at cameras 170 and 26, calm and during a weapon flash + explosion
 # passing through. Designed to run cleanly on both main (before) and neon/issue-2035 (after).
+# Issue 3129: --captures --map-case storm --storm-only isolates the same idle cell at 26 and 170.
 
 const SHOT_CAMS := [170.0, 26.0]
 
@@ -19,9 +20,16 @@ func _capture_routes() -> void:
 	b.world.set_process(false)
 	living.set_process(false)
 	living.clock = 1.4
+	var storm_only := kind == "storm" and args.has("storm-only")
 	for i in living.bolts.size():
 		living.bolts[i]["next"] = 1000.0
-		living.bolts[i]["start"] = 1.32 if (map_case == "storm" and i == 0) else -10.0
+		living.bolts[i]["start"] = 1.32 if (not storm_only and map_case == "storm" and i == 0) else -10.0
+	if storm_only:
+		for fp in living._filament_patches:
+			fp.next = INF
+			for slot in fp.slots:
+				slot.start = -1e9
+		_clear_combat_fx()
 	living._process(0.0)
 
 	var patches: Array = living._patches(b.world._terr_pts[kind])
@@ -32,6 +40,21 @@ func _capture_routes() -> void:
 		center += p
 	center /= float(patch.size())
 	_capture_center = center
+	if storm_only:
+		# A crescent-shaped patch can have empty space at its centroid. Aim at
+		# an occupied hex in the main cloud deck, keeping the real battle sky.
+		var focus: Vector3 = patch[0]
+		for point: Vector3 in patch:
+			if point.distance_squared_to(center) < focus.distance_squared_to(center):
+				focus = point
+		b.board.visible = false
+		for view in _views():
+			view.visible = false
+		for radius in SHOT_CAMS:
+			await _snap_at(focus + Vector3.UP * 5.0, radius, "storm_only_c%d.png" % int(radius))
+		b.queue_free()
+		b = null
+		return
 	# Pick two real ships inside the patch (a Cruiser at center, a Frigate one hex off-center).
 	var cruiser = null
 	var escort = null

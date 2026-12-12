@@ -50,6 +50,7 @@ uniform float hull_wisp_cap = 0.0;   // issue 3062: a thin wisp over a hull when
 varying vec4 cloud;
 varying vec2 disc;
 varying vec3 card_world;
+varying vec3 cell_sun;
 void vertex() {
 	cloud = INSTANCE_CUSTOM;
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
@@ -57,6 +58,11 @@ void vertex() {
 	disc = VERTEX.xy * 2.0;
 	c.xy += q * cloud.x;
 	card_world = (INV_VIEW_MATRIX * c).xyz;
+	// Undo gas_card_offset's spin so all the baked normals face the same landmark.
+	float angle = cloud.y * 6.2831;
+	vec2 axis = vec2(cos(angle), sin(angle));
+	vec3 light_v = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
+	cell_sun = vec3(dot(light_v.xy, axis), dot(light_v.xy, vec2(-axis.y, axis.x)), light_v.z);
 	POSITION = PROJECTION_MATRIX * c;
 }
 vec2 storm_foot(vec2 xz) {
@@ -96,20 +102,53 @@ void fragment() {
 	vec2 cell_uv = disc * 0.5 + 0.5;
 	vec4 dust = texture(flow_tex, cell_uv);
 	if (dust.a < MIN_GAS_DENSITY) { discard; }
-	// The baked billow normals move the footprint and shade the rim in the live sun.
-	vec4 billow = texture(billow_a, billow_uv(vec3(cell_uv * 26.0, 0.0), rate) + cloud.y);
+	// The billow bake packs warped FBM relief in RG, cavity depth in B and
+	// eroded density in A. Keep the broad drift and the footprint in lockstep.
+	vec2 drift_uv = billow_uv(vec3(cell_uv * 26.0, 0.0), rate) + cloud.y;
+	vec4 billow = texture(billow_a, drift_uv);
 	vec2 wv = (billow.rg - 0.5) * 9.0;
 	vec2 fmask = storm_foot(world.xz + wv);
 	float foot = fmask.g * smoothstep(0.08, 0.56, fmask.r);
 	float density = dust.a * layer * foot * near_cam * cloud.z;
 	density *= clamp((-view_pos.z / view_pos.w + VERTEX.z) / 5.0, 0.0, 1.0);
 	if (density < MIN_GAS_DENSITY) { discard; }
-	vec3 s_view = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
-	vec3 normal_v = normalize(vec3(billow.rg * 2.0 - 1.0, 0.78));
-	float rim = max(dot(normal_v, s_view), 0.0) * (1.0 - billow.b);
+	// Fold a finer octave around the slow cavities. Rotate its normals back
+	// with the inverse quarter turn. Erode the fringe and keep the core dense.
+	vec2 fold_uv = vec2(-drift_uv.y, drift_uv.x) * 2.37 + vec2(0.31, 0.73);
+	vec4 fold = texture(billow_a, fold_uv + (billow.ba - 0.5) * vec2(0.085, 0.022));
+	float structure = billow.a * 0.62 + fold.a * 0.38;
+	float core = smoothstep(0.54, 0.94, dust.a) * (1.0 - smoothstep(0.018, 0.105, dust.b));
+	float extinction = core * (0.38 + 0.62 * billow.b);
+	float fringe = smoothstep(0.025, 0.46, structure + dust.b * 1.8);
+	density *= mix(0.16 + fringe, 1.0 + 0.42 * extinction, core);
+	vec2 slope = billow.rg - 0.5;
+	slope += vec2(fold.g - 0.5, 0.5 - fold.r) * 0.48;
+	vec3 normal_v = normalize(vec3(slope, 0.36));
+	float facing = max(dot(normal_v, cell_sun), 0.0);
+	float rim = facing * (1.0 - billow.b);
 	float wisp = smoothstep(0.005, 0.15, dust.b);
 	vec3 col = dust.rgb * (0.82 + 0.34 * rim * clamp(sun_col, vec3(0.0), vec3(1.0)));
-	col += vec3(0.065, 0.24, 0.46) * discharge(world) * (0.055 + 0.945 * wisp);
+	col *= (0.54 + 0.46 * fringe) * (1.0 - 0.66 * extinction);
+	// Exposed folds carry cold scattered light. Slopes facing the landmark
+	// catch a silver lining even with the sun behind the card.
+	float grazing = max(dot(slope, cell_sun.xy), 0.0);
+	float crest = smoothstep(0.035, 0.21, dust.b) * (1.0 - fold.b);
+	float lining = smoothstep(0.06, 0.55, grazing + 0.26 * rim);
+	vec3 silver = vec3(0.115, 0.148, 0.19) * clamp(sun_col, vec3(0.0), vec3(1.0));
+	vec3 scatter = mix(vec3(0.028, 0.123, 0.27), silver, lining);
+	col = mix(col, scatter, crest * (0.42 + 0.36 * lining));
+	// Borrow a torn section of the baked rim inside each cell, offset per
+	// stratum. A second, unwrapped cut through the dust avoids parallel bands.
+	vec2 inner_uv = cell_uv + vec2(0.26, fract(cloud.w) * 0.26 - 0.13);
+	inner_uv += (vec2(billow.b, fold.b) - 0.5) * 0.075;
+	// Subtract the surrounding light at a coarser mip. Only narrow ridges
+	// survive, with no hard contour or independent pulse as the camera moves.
+	float strand_light = texture(flow_tex, inner_uv).b;
+	float surround = texture(flow_tex, inner_uv, 2.5).b;
+	float vein = core * smoothstep(0.014, 0.096, strand_light - 0.86 * surround) * (1.0 - billow.b);
+	col = mix(col, vec3(0.014, 0.056, 0.105), vein * 0.78);
+	// Use only the already budgeted discharge envelope, including soft cues.
+	col += vec3(0.065, 0.24, 0.46) * discharge(world) * (0.055 + 0.945 * max(wisp, vein));
 	col += combat_scatter_storm(world, dust.a) * (0.08 + 0.20 * wisp);
 	ALBEDO = col;
 	float weight = band < 1.5 ? 1.0 : (band < 2.5 ? 0.60 : 0.24);
@@ -146,8 +185,11 @@ void fog() {
 		float alt = clamp((WORLD_POSITION.y + 7.0) / 38.5, 0.0, 1.0);
 		vec3 p_alt = p + vec3(0.06, -0.02, 0.04) * alt + vec3(0.0016, 0.0, 0.0009) * gas_time * (alt - 0.35);
 		float warp = texture(noise_tex, p_alt * 0.55 + 0.31).r;
-		float n = texture(noise_tex, p_alt + vec3(warp - 0.5) * 0.18).r;
-		float n_sun = texture(noise_tex, p_alt + normalize(sun_v) * 0.042).r;
+		// Compare the same fold toward the sun. Offset each axis differently
+		// so the volume does not shear along a single diagonal.
+		vec3 fold_p = p_alt + vec3(0.18, -0.09, 0.12) * (warp - 0.5);
+		float n = texture(noise_tex, fold_p).r;
+		float n_sun = texture(noise_tex, fold_p + normalize(sun_v) * 0.042).r;
 		vec2 wv = vec2(warp - 0.5, n - 0.5) * 9.0 + vec2(alt - 0.5, 0.5 - alt) * 3.0;
 		vec2 uv = (WORLD_POSITION.xz + wv - mask_box.xy) * mask_box.zw;
 		vec2 foot = texture(mask_tex, uv).rg;
@@ -156,11 +198,12 @@ void fog() {
 		float strata = 0.78 + 0.22 * cos((alt - 0.28) * 6.28318);
 		float field = smoothstep(0.44, 0.72, n);
 		float shape = foot.g * smoothstep(0.08, 0.62, foot.r) * height * strata;
-		float ridge = pow(clamp(1.0 - abs(n * 2.0 - 1.0), 0.0, 1.0), 4.0) * field;
-		float sun_rim = clamp(0.45 + (n - n_sun) * 2.2, 0.0, 1.0);
-		DENSITY = field * shape * 0.022 * gain_a;
+		float pocket = smoothstep(0.54, 0.73, n) * smoothstep(0.42, 0.64, n_sun);
+		float ridge = field * (1.0 - smoothstep(0.52, 0.68, n));
+		float sun_rim = smoothstep(0.0, 0.16, n - n_sun);
+		DENSITY = field * shape * (0.017 + 0.005 * pocket) * gain_a;
 		vec3 rim_tint = mix(vec3(0.025, 0.05, 0.10), sun_col * 0.06, 0.38);
-		ALBEDO = vec3(0.012, 0.022, 0.044) + rim_tint * sun_rim * ridge;
+		ALBEDO = vec3(0.012, 0.022, 0.044) * (1.0 - 0.62 * pocket) + rim_tint * sun_rim * ridge;
 		EMISSION = vec3(0.003, 0.008, 0.018) * ridge * field;
 		EMISSION += vec3(0.035, 0.14, 0.28) * discharge(WORLD_POSITION) * field;
 		EMISSION += combat_scatter_storm(WORLD_POSITION, field) * field * 0.24;
