@@ -209,6 +209,9 @@ func show_page(kind: String, data: Dictionary, acts: Array) -> void:
 func show_modal(kind: String, data: Dictionary, acts: Array) -> void:
 	modal_d = {"kind": kind, "data": data, "acts": acts}; changed.emit()
 func close_modal() -> void:
+	if save_failure_open():
+		_show_save_failure()
+		return
 	modal_d = null; changed.emit()
 func screen_acts() -> Array: return modal_d["acts"] if modal_d != null else page["acts"]
 func A(list: Array, act: String, arg = "", on: bool = true) -> void: list.append([act, str(arg), 1 if on else 0])
@@ -538,6 +541,7 @@ func save_text() -> String:
 	if not _aspect_setup.is_empty() and _aspect_pending(SAVED_RUN): data["aspectSetup"] = _aspect_setup
 	return JSON.stringify(_enc(data))
 var last_save_ok := true   # issue 1451: did the newest persist_save reach the disk (true while saves are off)
+var _failed_save_snapshot := ""
 func persist_save(meta_only: bool = false) -> void:
 	_persist_save(meta_only, false)
 func _persist_save(meta_only: bool, cleared_run: bool) -> void:
@@ -1893,7 +1897,7 @@ func findNode(id) -> Variant:
 
 # ======================= the click dispatcher (the JS ACT table) =======================
 func save_failure_open() -> bool:
-	return modal_d is Dictionary and modal_d.get("kind") == "saveFailed"
+	return _failed_save_snapshot != ""
 
 func _show_save_failure() -> void:
 	var acts = []
@@ -1901,20 +1905,29 @@ func _show_save_failure() -> void:
 	if page.get("kind") != "end": A(acts, "closeModal")
 	A(acts, "quitWithoutSaving")
 	# Freeze the failed checkpoint, including its timestamps. Never settle the run again on retry.
-	show_modal("saveFailed", {"snapshot": save_text()}, acts)
+	if not save_failure_open(): _failed_save_snapshot = save_text()
+	show_modal("saveFailed", {}, acts)
 
 func _resolve_save_failure(action: String) -> void:
-	var ending := page.get("kind") == "end"
+	# A defeat report can cover recovery. Only dismiss the report until recovery is visible.
+	if modal_d == null or modal_d.get("kind") != "saveFailed":
+		if action == "closeModal": close_modal()
+		return
+	var ending: bool = page.get("kind") == "end"
 	match action:
 		"retrySave":
-			_write_save(modal_d["data"]["snapshot"], false)
+			_write_save(_failed_save_snapshot, false)
 			if not last_save_ok: return
+			_failed_save_snapshot = ""
 			if ending: close_modal()
 			else: titleScreen()
 		"closeModal":
-			if not ending: close_modal()
+			if not ending:
+				_failed_save_snapshot = ""
+				close_modal()
 		"quitWithoutSaving":
 			# saveRun also staged the failed write in memory. Only offer Continue from disk.
+			_failed_save_snapshot = ""
 			META = defaultMeta()
 			persist_load()
 			titleScreen()
