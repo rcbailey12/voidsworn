@@ -7,6 +7,7 @@ const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
 const Podium := preload("res://ui/campaign/flagship_podium.gd")
 const Portrait := preload("res://ui/campaign/fleet_portrait.gd")
+const FleetManifest := preload("res://ui/campaign/fleet_manifest.gd")
 const Ledger := preload("res://ui/campaign/ledger_ship.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const HullTable := preload("res://render/hull_table.gd")
@@ -373,7 +374,7 @@ func _check_agx(vp: SubViewport, label: String) -> void:
 		and env.ambient_light_color.b > env.ambient_light_color.r, label + " battle AgX and cool ambient")
 
 
-func _check_framing(vp: SubViewport, code: String) -> void:
+func _check_framing(vp: SubViewport, code: String, display_rect: TextureRect = null) -> void:
 	var tag := code + " at " + str(vp.size)
 	_check_agx(vp, tag)
 	var camera := vp.get_camera_3d()
@@ -395,6 +396,18 @@ func _check_framing(vp: SubViewport, code: String) -> void:
 	check(lo.x >= 0.04 and lo.y >= 0.04 and hi.x <= 0.96 and hi.y <= 0.96
 		and (lo + hi).distance_to(Vector2.ONE) < 0.002 and maxf(hi.x - lo.x, hi.y - lo.y) > 0.86,
 		tag + " centered and fills the limiting axis with padding " + str([lo, hi]))
+	if display_rect != null:
+		check(display_rect.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED,
+			tag + " fleet row keeps full portrait centered without cropping")
+		var tex_sz := Vector2(vp.size)
+		var disp_sz := display_rect.size
+		var sc := minf(disp_sz.x / maxf(1.0, tex_sz.x), disp_sz.y / maxf(1.0, tex_sz.y))
+		var drawn := tex_sz * sc
+		var off := (disp_sz - drawn) * 0.5
+		var dlo := off + lo * drawn
+		var dhi := off + hi * drawn
+		check(dlo.x >= 0.5 and dlo.y >= 0.5 and dhi.x <= disp_sz.x - 0.5 and dhi.y <= disp_sz.y - 0.5,
+			tag + " displayed fleet row keeps hull inside rect " + str([dlo, dhi, disp_sz]))
 
 
 func _check_campaign_previews() -> void:
@@ -428,6 +441,31 @@ func _check_campaign_previews() -> void:
 			podium.setup(C, ship, Color.GOLD, true)
 			_check_agx(podium._vp, "standalone podium")
 			podium.free()
+	var saved_fleet: Array = C.RUN["fleet"].duplicate(true)
+	var saved_flag := str(C.RUN.get("flagUid", ""))
+	var saved_win := root.size
+	var saved_k := ui.k
+	C.RUN["fleet"] = [C.newShip("d_jackal"), C.newShip("d_jackal_h"), C.newShip("warden")]
+	C.RUN["flagUid"] = str(C.RUN["fleet"][0]["uid"])
+	for cfg in [[Vector2i(1280, 720), UiScale.K_MIN * UiScale.PLAYER_MIN], [Vector2i(3840, 2160), UiScale.K_MAX * UiScale.PLAYER_MAX]]:
+		root.size = cfg[0]
+		ui.k = float(cfg[1])
+		var page := FleetManifest.new()
+		root.add_child(page)
+		page.setup(ui, {"back": ""}, {"uid": str(C.RUN["fleet"][0]["uid"]), "mode": "ship"})
+		for row_info: Dictionary in page.rows:
+			var ship: Dictionary = row_info["ship"]
+			var tpl := str(ship["tpl"])
+			var art: Dictionary = page.portraits[tpl]
+			var trs: Array = (row_info["button"] as Control).find_children("*", "TextureRect", true, false)
+			check(trs.size() == 1, tpl + " fleet row renders one portrait rect at scale " + str(cfg[1]))
+			if trs.size() == 1:
+				_check_framing(art["viewport"], cases[tpl], trs[0] as TextureRect)
+		page.free()
+	root.size = saved_win
+	ui.k = saved_k
+	C.RUN["fleet"] = saved_fleet
+	C.RUN["flagUid"] = saved_flag
 	for item: Dictionary in manifest["ships"].values():
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(item["res"]))
 	manifest.clear()

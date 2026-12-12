@@ -62,7 +62,7 @@ static func _visible_bounds(view: Ship) -> AABB:
 		if mi.mesh == null or mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY: continue
 		var xf := Transform3D.IDENTITY
 		var node: Node = mi
-		while node != world:
+		while node != null and node != world:
 			if node is Node3D:
 				if not node.visible: break
 				xf = node.transform * xf
@@ -86,5 +86,6 @@ static func _frame(vp: SubViewport, camera: Camera3D, bounds: AABB) -> void:
 	vp.size_changed.connect(_resize.bind(vp, camera, half))
 
 static func _resize(vp: SubViewport, camera: Camera3D, half: Vector3) -> void:
+	if not is_instance_valid(camera) or not is_instance_valid(vp): return
 	var aspect := float(maxi(1, vp.size.x)) / maxi(1, vp.size.y)
 	camera.size = maxf(0.01, maxf(half.y, half.x / aspect) * 2.0 / 0.90)

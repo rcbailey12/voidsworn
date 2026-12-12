@@ -242,7 +242,10 @@ func _build_cradle(yard: Node3D, fac: String, kind: String, length: float) -> vo
 		batch.multimesh.mesh = mesh
 		var guide := batch.name.begins_with("glass_filament") or batch.name.begins_with("eclipse_tether")
 		for i in mesh.get_surface_count():
-			var mat := mesh.surface_get_material(i).duplicate() as BaseMaterial3D
+			var raw_mat := mesh.surface_get_material(i)
+			if raw_mat == null: continue
+			var mat := raw_mat.duplicate() as BaseMaterial3D
+			if mat == null: continue
 			if kind != "eclipse": mat.metallic = 0.0
 			if guide:
 				mat.albedo_color = Color("#ffbc53") if kind == "glasswright" else Color("#9871ff")
