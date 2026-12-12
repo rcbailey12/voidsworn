@@ -223,6 +223,29 @@ func save_failure_checks() -> void:
 		C.save_path = blocked
 	C.persist_on = false
 
+func _progression_guidance() -> void:
+	fixture("loss")
+	await frames()
+	var run_data = C.page.data.run
+	for id in C.LEGACY: C.META.unlocked[id] = true
+	for id in C.HULL_VARIANTS: C.META.variants[id] = true
+	C.META.opts.playtestAll = true
+	check(ui._end_afford(run_data)[0].is_empty(), "no line reset on an untouched line or paid admirals in playtest")
+	ui.debrief.open_detail("admirals"); await frames()
+	check(not all_text(ui.debrief.overlay).contains("Unlock for "), "no paid unlock buttons for owned admirals")
+	ui.debrief.close_detail()
+	C.META.mastery.vex = 75
+	check(C.lineagePick("vex:A:0:0") and ui._end_afford(run_data)[0].get("tab") == "mastery", "a purchased pick allows reset guidance")
+	C.META.opts.playtestAll = false
+	ui.debrief.open_detail("admirals"); await frames()
+	check(all_text(ui.debrief.overlay).contains("Unlock for "), "admiral purchase buttons return with progression enabled")
+	ui.debrief.close_detail()
+	C.META.stats.wins = 0; C.META.stats.losses = 0
+	C.admiralScreen()
+	var opts = ui._run_options()
+	check(all_text(opts).contains("victory or defeat to unlock Threat"), "Threat explains both qualifying outcomes")
+	opts.free()
+
 func run() -> void:
 	var args = OS.get_cmdline_user_args()
 	if args.size() == 2 and args[0] == "--shots":
@@ -234,6 +257,7 @@ func run() -> void:
 	C.persist_on = false; C.fixed_clock = true; C.teaching_tips = false
 	ui = UI.new(); root.add_child(ui); ui.bind(C)
 	await frames()
+	await _progression_guidance()
 	if shots != "":
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED); DisplayServer.window_set_size(Vector2i(1920, 1080)); await frames()
 	for state in ["win", "loss", "first_loss", "abandoned", "zero", "empty"]:

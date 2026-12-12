@@ -305,7 +305,16 @@ func migrateRun(r) -> Variant:
 	if r != null and not jt(r.get("fac")): r["fac"] = "voidsworn"
 	if r != null and (not jt(r.get("v")) or float(r["v"]) < 2):
 		r["v"] = 2; r["stats"] = or_(r.get("stats"), {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}); r["fallen"] = or_(r.get("fallen"), [])
-	return normalizeRun(r)
+	r = normalizeRun(r)
+	if r is Dictionary: _migrate_ledger(r)
+	return r
+
+# Old checkpoints and round snapshots included the equipped Ledger in permanent capacity.
+func _migrate_ledger(run: Dictionary) -> void:
+	var relics = run.get("relics")
+	if relics is Array and relics.has("ledger2") and not run.get("ledgerBaseCap", false):
+		run["cpCap"] = float(run["cpCap"]) - 1
+		run["ledgerBaseCap"] = true
 func runDefaults() -> Dictionary:
 	return {"fac": "voidsworn", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": 0, "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "patrons": [],
@@ -507,9 +516,38 @@ static func saneRun(r) -> bool:
 	var m = r.get("map")
 	if not (r.get("fleet") is Array and m is Dictionary and m.get("cols") is Array and m.get("edges") is Array): return false
 	if m["cols"].is_empty() or not (m["cols"][0] is Array) or m["cols"][0].is_empty(): return false
-	for col in m["cols"]:
+	var columns := {}
+	var nodes := {}
+	var next := {}
+	for i in m["cols"].size():
+		var col = m["cols"][i]
 		if not (col is Array) or not col.all(func(n): return n is Dictionary and n.get("id") is String and n.get("type") is String): return false
-	return m["edges"].all(func(e): return e is Array and e.size() >= 2)
+		for n in col:
+			var nid: String = n["id"]
+			if nid.is_empty() or columns.has(nid): return false
+			columns[nid] = i
+			nodes[nid] = n
+			next[nid] = []
+	for key in ["pos", "curNode"]:
+		if r.get(key) != null and not columns.has(r[key]): return false
+	for e in m["edges"]:
+		if not (e is Array) or e.size() < 2 or not columns.has(e[0]) or not columns.has(e[1]): return false
+		if columns[e[0]] >= columns[e[1]]: return false
+		next[e[0]].append(e[1])
+	if jt(r.get("over")): return true
+	# Follow the same forward jumps as availableNodes. A boss stop needs a resumable fight, boss reward or completion.
+	var reachable := {}
+	for i in range(m["cols"].size() - 1, -1, -1):
+		for n in m["cols"][i]:
+			var nid: String = n["id"]
+			if n["type"] == "boss" or next[nid].any(func(dest): return reachable.has(dest)): reachable[nid] = true
+	if r.get("pos") != null:
+		var cur: Dictionary = nodes[r["pos"]]
+		if cur["type"] == "boss":
+			var rw = r.get("reward")
+			return jt(cur.get("done")) or r.get("curNode") == r["pos"] or (rw is Dictionary and rw.get("kind") == "boss")
+		return reachable.has(r["pos"])
+	return m["cols"][0].any(func(n): return reachable.has(n["id"]))
 static func saneSave(o) -> bool:
 	return o is Dictionary and (o.has("run") or o.get("meta") != null) and (o.get("meta") == null or saneMeta(o["meta"])) and saneRun(o.get("run"))
 
@@ -984,7 +1022,7 @@ func boonUseful(id, kit: Dictionary) -> bool:
 	var n = BOON_NEED.get(id)
 	return not jt(n) or jt(kit.get(n))
 # R1 (Nov 1, Codex PR #1 boon fix, Ryan's ruling R64; port of core.js): one pool of useful ordinary protocols from the offering core and the run's
-# other cores, the offering core's picks weighted 3 to 1, without replacement, every pick at the offering core's sync; no owned, duplicate or
+# other cores, the offering core's picks weighted 3 to 1, without replacement, every pick at its own core's sync; no owned, duplicate or
 # useless fillers (an exhausted pool gives a short offer, which boonStep pays 60 credits for). One special slot: legendary or duo, duo 45%.
 func boonOfferPool(p) -> Array:
 	var kit = fleetKit(); var pool = []
@@ -1016,11 +1054,13 @@ func rollBoonOffer(p, minR) -> Array:
 			var weight = 3 if BOONS[pool[at]].get("p") == p else 1
 			if x < weight: break
 			x -= weight; at += 1
-		var id = pool[at]; pool.remove_at(at); out.append({"id": id, "r": rollRarity(minR, s, p)})
+		var id = pool[at]; pool.remove_at(at); out.append({"id": id, "r": rollRarity(minR, s, BOONS[id]["p"])})
 	var duos = boonOfferDuos(p); var L = legendaryFor(p, minR); var special = null
 	if L != null: special = {"id": pick(duos), "r": 0} if (not duos.is_empty() and rnd() < 0.45) else {"id": L, "r": 3}
 	elif not duos.is_empty() and (out.size() < 3 or rnd() < 0.45): special = {"id": pick(duos), "r": 0}
 	if special != null:
+		# Duos have a fixed effect. Honour either owner's floor without another random draw.
+		if BOONS[special.id].get("duo", []).any(func(core): return favourTier(core) >= 3): special.r = 1
 		if out.size() >= 3: out[2] = special
 		else: out.append(special)
 	return out
@@ -1167,6 +1207,10 @@ func changeFleet(fn: Callable) -> void:
 	fn.call()
 	for i in range(RUN["fleet"].size()):
 		var s = RUN["fleet"][i]; adjustHull(s, b[i], derive(s)["maxHp"])
+func commandCap() -> float:
+	if RUN == null: return 0.0
+	var relics = RUN.get("relics")
+	return float(z0(RUN.get("cpCap"))) + (1.0 if relics is Array and relics.has("ledger2") else 0.0)
 func fleetCP() -> float:
 	var t = 0.0
 	for s in RUN["fleet"]: t += float(HULLS[s["tpl"]]["cp"])
@@ -1842,7 +1886,7 @@ func heatLevel(list) -> float:
 	var t = 0.0
 	for k in or_(list, []): t += float(z0(HEAT[k].get("w"))) if HEAT.has(k) else 0.0
 	return t
-# Heat opens after the first loss; a winner from an older profile keeps it open too.
+# A victory or defeat opens Threat.
 func heatUnlocked() -> bool:
 	var s = META.get("stats") if META.get("stats") is Dictionary else {}
 	return float(z0(s.get("losses"))) > 0 or float(z0(s.get("wins"))) > 0
@@ -1913,8 +1957,6 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	if jt(META["unlocked"].get("chest3")): RUN["credits"] += 75
 	if fac == "chorus":   # issue 1178: the Chorus start with their purse as biomass
 		RUN["bio"] = RUN["credits"]; RUN["credits"] = 0.0
-	if jt(META["unlocked"].get("cmd1")): RUN["cpCap"] += 2
-	if jt(META["unlocked"].get("cmd2")): RUN["cpCap"] += 2
 	if jt(META["unlocked"].get("founder")):
 		var r = randomRelic()
 		if r != null: addRelic(r)
@@ -1935,6 +1977,8 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 		var c2 = altCommand(admiralId)
 		if c2 != null: RUN["cmdOverride"] = c2
 	RUN["cpCap"] = max(float(RUN["cpCap"]), fleetCP() + 3); ensureFlagship()
+	if jt(META["unlocked"].get("cmd1")): RUN["cpCap"] += 2
+	if jt(META["unlocked"].get("cmd2")): RUN["cpCap"] += 2
 	if RUN["mastery"] >= 4:
 		var f = flagshipOf()
 		if f != null:
@@ -2105,7 +2149,11 @@ func act(name: String, arg = "") -> void:
 			saveRun(); mapScreen()
 		"equip": ACT_equip(a)
 		"unequip": ACT_unequip(a)
-		"promote": promoteModal(a, Callable(self, "_fleet_back"))
+		"promote":
+			match page.get("kind"):
+				"shipyard": promoteModal(a, shipyardScreen.bind(yard_node))
+				"fleet": promoteModal(a, fleetScreen.bind(page.data.back))
+				"map": promoteModal(a, mapScreen)
 		"takePerk": ACT_takePerk(a)
 		"yardFleet": fleetScreen("shipyard")
 		"backShipyard": shipyardScreen(yard_node)
@@ -2479,7 +2527,7 @@ func endRun(victory: bool, abandoned: bool = false) -> void:
 		old = [SAVED_RUN, saved_battle, saved_in_yard, META.duplicate(true), tel_log.duplicate()]
 		SAVED_RUN = null; saved_battle = null; saved_in_yard = false
 	var s = RUN["stats"]
-	if META["stats"].has("finishedRuns") and not jt(RUN.get("over")): META["stats"]["finishedRuns"] += 1
+	if not abandoned and META["stats"].has("finishedRuns"): META["stats"]["finishedRuns"] += 1
 	var prevBest = float(z0(META["stats"].get("best"))); META["stats"]["best"] = max(prevBest, float(RUN["sector"]))
 	if victory:
 		META["stats"]["wins"] = float(META["stats"]["wins"]) + 1; META["stats"]["wonFacs"] = or_(META["stats"].get("wonFacs"), [])
@@ -2492,7 +2540,7 @@ func endRun(victory: bool, abandoned: bool = false) -> void:
 	var hl = heatLevel(RUN.get("heat")); var ren = jsround(runRenown() * (1.0 + 0.1 * hl)); META["renown"] = float(z0(META.get("renown"))) + ren
 	var mx0 = masteryLevel(RUN["admiral"]); var mxEarned = (float(s["battles"]) - float(s["elites"]) - float(s["bosses"])) + float(s["elites"]) * 2 + float(s["bosses"]) * 5 + (10.0 if victory else 0.0)
 	var earnings = awardLineageXP(RUN["admiral"], RUN["fac"], mxEarned)
-	if hl > 0:
+	if hl > 0 and not abandoned:
 		# R63: +2 XP per Heat point to the flown line, +1 to the faction shadow pool; cap overflow joins the pool
 		var hx = masteryCredit(RUN["admiral"], hl * 2.0)
 		earnings["mxGain"] = float(earnings["mxGain"]) + float(hx["xp"]); earnings["mxOverflow"] = float(earnings["mxOverflow"]) + float(hx["overflow"])
@@ -2724,6 +2772,7 @@ func _resume_saved_battle() -> bool:
 		toast(_round_restore_message(why))
 		return false
 	RUN = res["run"]; B = res["B"]
+	_migrate_ledger(RUN)
 	if sb.get("campaignRng") is int or sb.get("campaignRng") is float:
 		rng.rng_s = int(sb["campaignRng"])
 	var c = B["cfg"]
@@ -2936,6 +2985,8 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 	for h in hulls:
 		var e = equivHull(h, RUN["fac"])
 		if not own.has(e): own.append(e)
+	# The standard hulls skip the four-point Prism when mapped by command cost.
+	if RUN["fac"] == "ithar" and not own.has("i_song"): own.append("i_song")
 	hulls = own
 	var pickH = ssort(shuffle(hulls.duplicate()).slice(0, 3), func(a, b): return float(or_(HULLS[a].get("cp"), 1)) - float(or_(HULLS[b].get("cp"), 1)))
 	for h in pickH.duplicate():
@@ -2974,7 +3025,7 @@ func ACT_lateBuy(id: String) -> void:
 		toast(relicName(o["r"]) + " is yours. " + str(RELICS[o["r"]]["d"]))
 	else:
 		st["cp"] = true; RUN["lateCp"] = float(z0(RUN.get("lateCp"))) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 1
-		toast("Command grows: " + numstr(RUN["cpCap"]) + " command points.")
+		toast("Command grows: " + numstr(commandCap()) + " command points.")
 	tel("shop", {"k": "late", "id": id, "cost": o["cost"]}); shipyardScreen(yard_node)
 # issue 1178: Eclipse core recovery (twin of campaign_run.js coreCost / ACT.restoreCore)
 func coreCost(tpl) -> float: return jsround(shipValue(tpl) * float(TB["LATE_SHOP"]["core"]) * priceMult())
@@ -2988,7 +3039,7 @@ func ACT_restoreCore(a: String) -> void:
 	var cs = or_(RUN.get("cores"), []); var i = int(a)
 	if i < 0 or i >= cs.size() or not HULLS.has(cs[i]): return
 	var tpl = cs[i]; var c = coreCost(tpl)
-	if float(RUN["credits"]) < c or fleetCP() + float(or_(HULLS[tpl].get("cp"), 1)) > float(RUN["cpCap"]): return
+	if float(RUN["credits"]) < c or fleetCP() + float(or_(HULLS[tpl].get("cp"), 1)) > commandCap(): return
 	RUN["credits"] = float(RUN["credits"]) - c; cs.remove_at(i); var s = newShip(tpl); s["regrown"] = true; s["corePaid"] = c; RUN["fleet"].append(s)
 	tel("shop", {"k": "core", "id": tpl, "cost": c}); toast(ship_with_article(s["name"], true) + " wakes from its mind-stamp."); shipyardScreen(yard_node)
 func shipyardScreen(n) -> void:
@@ -2999,7 +3050,7 @@ func shipyardScreen(n) -> void:
 	A(acts, "repairAll", "", preview_op("repairAll")[0]["disabled_reason"].is_empty())
 	var cores = or_(RUN.get("cores"), [])
 	for i in range(cores.size()):
-		A(acts, "restoreCore", i, float(RUN["credits"]) >= coreCost(cores[i]) and cp + float(or_(HULLS[cores[i]].get("cp"), 1)) <= float(RUN["cpCap"]))
+		A(acts, "restoreCore", i, float(RUN["credits"]) >= coreCost(cores[i]) and cp + float(or_(HULLS[cores[i]].get("cp"), 1)) <= commandCap())
 	for o in lateShopOffers():
 		if not jt(o["done"]) and not jt(o.get("full")): A(acts, "lateBuy", o["id"], o["ok"])
 	for s in RUN["fleet"]:
@@ -3904,10 +3955,11 @@ func nemAfterBattle(result: String, flagDead: bool, o: Dictionary = {}) -> Array
 			nemScar(o.get("cause") if jt(o.get("cause")) else "big"); nemEscape(N, "flagship"); out.append(nemSay(nemFull() + "'s flagship breaks apart, " + ("and he withdraws" if (jt(beh.get("noFlee")) or jt(beh.get("revive"))) else "but he escapes") + ", scarred and furious. He will be back.", N))
 			_speak(out, N, "fall")
 		else: out.append(nemSay(nemFull() + " withdraws to fight another day.", N))
-		# R49 fairness: what a Corsair raid took (credits or biomass, and a towed ship) comes back when he dies
-		if jt(N.get("dead")) and jt(N.get("loot")):
+		# A raider can leave the schedule before Sector III. Settle the raid on his final defeat.
+		var recover_raid: bool = beh.get("strike") == "raid" and not nemCanReturn(N["fac"])
+		if recover_raid and jt(N.get("loot")):
 			_add_currency(float(N["loot"])); out.append(nemSay("You take back " + numstr(N["loot"]) + " " + hullWord() + " from his hold.", N)); N["loot"] = 0
-		if jt(N.get("dead")) and jt(N.get("held")):
+		if recover_raid and jt(N.get("held")):
 			var held: Dictionary = N["held"]
 			held["cap"] = CaptainData.migrate(held.get("cap"), "captain:" + str(held["uid"]), RUN["fac"], PERKS)
 			CaptainData.assign_portrait(held["cap"], CaptainData.used_portraits(RUN))
@@ -4244,6 +4296,11 @@ func applyOutcome(r) -> Array:
 		return out
 	if not (r is Dictionary): r = {}
 	if intelPurchaseBlocked(r): return [INTEL_EXHAUSTED]
+	# Resolve the price against the original inventory. Keep it out of the replacement draw.
+	var payment := -1
+	if jt(r.get("payRelic")) and not RUN["relics"].is_empty():
+		if r.get("payRelicAt") != null: payment = int(r["payRelicAt"])
+		if payment < 0 or payment >= RUN["relics"].size(): payment = RUN["relics"].size() - 1
 	var eff_cost := _outcome_cost(r)
 	if eff_cost > 0.0: hullPay(eff_cost)
 	if jt(r.get("cred")):
@@ -4279,7 +4336,7 @@ func applyOutcome(r) -> Array:
 	if jt(r.get("dmgAll")): out.append(_fleet_loss_line(_damage_fleet(r["dmgAll"]).lost))
 	if jt(r.get("ship")):
 		var tp = equivHull(r["ship"], RUN["fac"])
-		if fleetCP() + float(HULLS[tp]["cp"]) <= float(RUN["cpCap"]):
+		if fleetCP() + float(HULLS[tp]["cp"]) <= commandCap():
 			var s = newShip(tp, r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + (" joins the bio-fleet under " if _is_chorus() else " joins the fleet under ") + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
@@ -4310,10 +4367,10 @@ func applyOutcome(r) -> Array:
 			var before := float(f["cap"]["xp"])
 			f["cap"]["xp"] = max(float(z0(RANK_XP[int(f["cap"]["rank"])])), before - float(r["payXp"]))
 			out.append(str(f["cap"]["full_name"]) + " loses " + numstr(before - float(f["cap"]["xp"])) + " experience.")
-	if jt(r.get("payRelic")):
-		if RUN["relics"].size() > 0:
-			var at: int = int(r["payRelicAt"]) if r.get("payRelicAt") != null and int(r["payRelicAt"]) >= 0 and int(r["payRelicAt"]) < RUN["relics"].size() else RUN["relics"].size() - 1
-			var rl = RUN["relics"].pop_at(at); changeFleet(_noop); out.append("You give up " + relicName(rl) + ".")
+	if payment >= 0:
+		var rl = RUN["relics"].pop_at(payment); changeFleet(_noop); out.append("You give up " + relicName(rl) + ".")
+		if rl == "ledger2" and fleetCP() > commandCap():
+			out.append("Your fleet is over its command limit. You keep every ship, but need room before adding another.")
 	if jt(r.get("repairOne")):
 		var cands = RUN["fleet"]
 		if jt(upgraded_uid) and cands.size() > 1: cands = cands.filter(func(sh): return sh.get("uid") != upgraded_uid)
@@ -4333,7 +4390,7 @@ func applyOutcome(r) -> Array:
 	if jt(r.get("modId")) and MODULES.has(r["modId"]):
 		RUN["inventory"].append(r["modId"]); out.append("Found: " + modName(r["modId"]) + ". It’s in the hold.")
 	if jt(r.get("shipRaw")) and HULLS.has(r["shipRaw"]):
-		if fleetCP() + float(or_(HULLS[r["shipRaw"]].get("cp"), 1)) <= float(RUN["cpCap"]):
+		if fleetCP() + float(or_(HULLS[r["shipRaw"]].get("cp"), 1)) <= commandCap():
 			var s = newShip(r["shipRaw"], r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
@@ -4791,7 +4848,7 @@ func salvageYield(w: Dictionary) -> Dictionary:
 	var intact = multiplier == 1.0
 	var m = pickM[0] if (intact and pickM.size() > 0) else null
 	var cred = jsround((10.0 + 9.0 * float(w["cp"])) * multiplier)
-	var tow = RUN != null and RUN["fac"] == "corsair" and float(w["cp"]) <= 2 and intact and w.get("cause") != "dark" and HULLS.has(w.get("tpl")) and factionGate(RUN["fac"], w["tpl"]) == null and fleetCP() + float(or_(HULLS[w["tpl"]].get("cp"), 1)) <= float(RUN["cpCap"])
+	var tow = RUN != null and RUN["fac"] == "corsair" and float(w["cp"]) <= 2 and intact and w.get("cause") != "dark" and HULLS.has(w.get("tpl")) and factionGate(RUN["fac"], w["tpl"]) == null and fleetCP() + float(or_(HULLS[w["tpl"]].get("cp"), 1)) <= commandCap()
 	return {"mod": m, "cred": cred, "tow": tow}
 func prizeRansom(p: Dictionary, n) -> float:
 	return jsround(shipValue(p["tpl"]) * 0.55 * (0.6 + 0.4 * float(or_(p.get("hpf"), 1))) * max(0.4, pow(0.85, float(z0(n)))) * priceMult())   # R1 (ECO-4): capture money passes through the same price multiplier as the shop
@@ -4801,7 +4858,7 @@ func prizeOffer(p: Dictionary, nR) -> Dictionary:
 	var pool = modulePool()
 	var mod = y["mod"]
 	if not jt(mod): mod = pool[int(floor(fmod(v * 7.0 + float(or_(p.get("cp"), 1)) * 13.0, float(pool.size()))))] if pool.size() > 0 else null
-	return {"fits": fleetCP() + float(or_(p.get("cp"), 1)) <= float(RUN["cpCap"]), "ransom": prizeRansom(p, RUN.get("ransoms") if nR == null else nR), "strip": {"mod": mod, "cred": jsround(v * 0.15)}}
+	return {"fits": fleetCP() + float(or_(p.get("cp"), 1)) <= commandCap(), "ransom": prizeRansom(p, RUN.get("ransoms") if nR == null else nR), "strip": {"mod": mod, "cred": jsround(v * 0.15)}}
 func prizePlan(R: Dictionary) -> Array:
 	var sel = or_(R.get("prizeSel"), []); var cp = fleetCP(); var nR = float(z0(RUN.get("ransoms")))
 	var allow_ransom := not _is_chorus()
@@ -4811,7 +4868,7 @@ func prizePlan(R: Dictionary) -> Array:
 		var hf = HULLS[p["tpl"]]["fac"] if HULLS.has(p["tpl"]) else null
 		var rip = RUN["fac"] == "voidsworn" and (hf == "hegemony" or hf == "deathless")
 		var cinder = rip and not cinderOpen()   # R78 Q9: before run 3 the Crusade cannot keep a Hegemony or Eclipse prize
-		var room = cp + c <= float(RUN["cpCap"]) and gate == null and not cinder   # B3: a prize your faction cannot field can only be stripped or ransomed
+		var room = cp + c <= commandCap() and gate == null and not cinder   # B3: a prize your faction cannot field can only be stripped or ransomed
 		var sv = float(o["strip"]["cred"]) + (jsround(float(MODULES[o["strip"]["mod"]]["cost"]) * 0.5) if jt(o["strip"]["mod"]) else 0.0)
 		var dk = "add" if (room and float(or_(p.get("hpf"), 1)) >= 0.4) else ("strip" if (not allow_ransom or sv >= float(o["ransom"])) else "ransom")
 		var s_i = sel[i] if i < sel.size() else null
@@ -4906,7 +4963,7 @@ func loss_captain_escaped(loss: Dictionary) -> bool:
 
 func wreck_tow_over_cap(w: Dictionary) -> bool:
 	var hull = HULLS.get(w.get("tpl"))
-	return hull != null and fleetCP() + float(or_(hull.get("cp"), 1)) > float(RUN["cpCap"])
+	return hull != null and fleetCP() + float(or_(hull.get("cp"), 1)) > commandCap()
 
 func ACT_takeSalvage(a: String, fit := false) -> void:
 	if RUN == null: return
@@ -5065,10 +5122,9 @@ func relicStep() -> void:
 		show_modal("relic", {"boss": or_(W.get("rewardCfg"), {}).get("kind") == "boss", "opts": rc}, acts); return
 	promotionsStep()
 func _add_relic(r) -> void: addRelic(r)
-# issue 1653: every way a relic joins the run goes through here, so Black Fleet Ledger's command point is never missed
 func addRelic(r) -> void:
 	RUN["relics"].append(r)
-	if r == "ledger2": RUN["cpCap"] = float(RUN["cpCap"]) + 1
+	if r == "ledger2": RUN["ledgerBaseCap"] = true
 func ACT_takeRelic(r: String) -> void:
 	if not or_(W.get("relicChoice"), []).has(r): return
 	changeFleet(_add_relic.bind(r))
@@ -5411,7 +5467,7 @@ func finishBattle(result: String) -> void:
 			if not (jt(u.get("captured")) and u["side"] == "player" and (not jt(u.get("dead")) or jt(u.get("exited"))) and u.get("ship") == null and not jt(u.get("isSq"))): continue
 			var H = HULLS.get(u["tpl"])
 			if H == null or jt(H.get("boss")) or jt(u.get("boss")): continue
-			if fleetCP() + float(or_(H.get("cp"), 1)) > float(RUN["cpCap"]):
+			if fleetCP() + float(or_(H.get("cp"), 1)) > commandCap():
 				var v = prizeScrap(u["tpl"]); _add_currency(v)
 				summary["scrapped"] = or_(summary.get("scrapped"), []); summary["scrapped"].append({"name": u["name"], "cred": v}); continue
 			summary["prizes"].append({"tpl": u["tpl"], "name": u["name"], "hpf": clampv(float(u["hp"]) / max(1.0, float(u["maxHp"])), 0.05, 1), "fac": u.get("fac"), "wk": _kinds(u["weapons"]),

@@ -1083,7 +1083,7 @@ func _run_options() -> Control:
 		cards.add_child(cv3[0])
 	else:
 		var cv4 = card(false, 380); cv4[0].modulate.a = 0.55; cv4[1].add_child(lbl("Threat", 20, BONE, font_semi))
-		cv4[1].add_child(lbl("Lose a run to unlock Threat: optional rules that make runs harder and pay more renown.", 18, BONE3)); cards.add_child(cv4[0])
+		cv4[1].add_child(lbl("Finish a run in victory or defeat to unlock Threat. These optional rules make runs harder and pay more renown.", 18, BONE3)); cards.add_child(cv4[0])
 	v.add_child(cards)
 	v.add_child(gap(8))   # Keep space after the last choice when scrolling above the fixed Done button.
 	return v
@@ -2362,8 +2362,8 @@ func _end_afford(R: Dictionary) -> Array:
 		if not C.jt(u.get("arc")) and not C.jt(C.META["variants"].get(id)): all.append({"n": u["n"], "cost": u["cost"], "tab": "variants"})
 	for id in C.ADMIRALS:
 		var u = C.ADMIRALS[id]
-		if float(u.get("cost", 0)) > 0 and not C.jt(C.META["admirals"].get(id)): all.append({"n": u["n"], "cost": u["cost"], "tab": "admiral", "fac": u.get("fac", "voidsworn")})
-	if C.LINEAGE_TREES.has(R["admiral"]): all.append({"n": str(C.ADMIRALS[R["admiral"]]["n"]) + " line reset", "cost": C.lineageRespecCost(R["admiral"]), "tab": "mastery"})
+		if not C.admiralOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "admiral", "fac": u.get("fac", "voidsworn")})
+	if C.lineageCanRespec(R["admiral"]): all.append({"n": str(C.ADMIRALS[R["admiral"]]["n"]) + " line reset", "cost": C.lineageRespecCost(R["admiral"]), "tab": "mastery"})
 	all.sort_custom(func(x, y): return float(x["cost"]) < float(y["cost"]))
 	var fresh = all.filter(func(x): return float(x["cost"]) > before and float(x["cost"]) <= balance)
 	if not fresh.is_empty(): return [fresh[0], fresh.size(), true]
@@ -2499,7 +2499,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 			var adm = C.ADMIRALS[id]
 			v.add_child(lbl(str(adm["n"]), 20, GS.TEXT))
 			v.add_child(lbl(str(adm.get("doc", "")), 18, GS.TEXT2))
-			if C.jt(C.META["admirals"].get(id)) or float(adm.get("cost", 0)) == 0:
+			if C.admiralOwned(id):
 				v.add_child(lbl("Unlocked", 17, GS.TEXT2))
 			else:
 				var buy = Button.new(); buy.text = "Unlock for " + C.numstr(adm["cost"]) + " renown"
@@ -2977,7 +2977,7 @@ func _modal(md: Dictionary) -> void:
 				if r["k"] == "strip":
 					cred += float(r["o"]["strip"]["cred"])
 					if C.jt(r["o"]["strip"]["mod"]): refits += 1
-			var cap := C.numstr(R["cpCap"]) as String
+			var cap := C.numstr(C.commandCap()) as String
 			v.add_child(_plain("Command points: " + C.numstr(C.fleetCP()) + "/" + cap + " used" + (", " + C.numstr(cpAfter) + "/" + cap + " after joining" if joins > 0 else "") + ".", screen, "command points", BONE2))
 			for i in range(n):
 				var r = rows[i]; var H = C.HULLS[r["p"]["tpl"]]; var hp = int(C.jsround(float(C.or_(r["p"].get("hpf"), 1)) * 100))
@@ -3214,7 +3214,7 @@ func _ship_fits_cap(tpl: String, use_default_cp: bool) -> bool:
 	if C == null or C.RUN == null or not C.HULLS.has(tpl): return true
 	var raw_cp = C.HULLS[tpl].get("cp")
 	var ship_cp: float = float(C.or_(raw_cp, 1)) if use_default_cp else float(raw_cp)
-	return C.fleetCP() + ship_cp <= float(C.RUN["cpCap"])
+	return C.fleetCP() + ship_cp <= C.commandCap()
 
 func _has_available_relic() -> bool:
 	if C == null or C.RUN == null: return true
