@@ -1042,7 +1042,6 @@ func genTerrain(map, shape, opt) -> Dictionary:
 			if d < 1.1 and rnd() < 0.72: put.call(h, "rock")
 			elif d < 2.4 and rnd() < 0.16: put.call(h, "rock")
 			elif d < 3 and rnd() < 0.12: put.call(h, "debris")
-		for i in range(2): blob.call("neb", ri(5, 9), 5, BW - 6, 1, BH - 2)
 	if m == "station":
 		var want
 		if jt(opt.get("stationAt")): want = opt["stationAt"]
@@ -1080,7 +1079,6 @@ func genTerrain(map, shape, opt) -> Dictionary:
 			if d <= 2: T[hkey(h.q, h.r)] = "station"
 			elif d <= 4 and rnd() < 0.42: put.call(h, "debris")
 		for i in range(3): blob.call("rock", ri(2, 4), 5, BW - 6, 1, BH - 2)
-		blob.call("neb", ri(5, 8), 5, BW - 6, 1, BH - 2)
 	if m == "planet":
 		var top = rnd() < 0.5; var a1 = ri(-3, 3); var c = offToAx(floori(BW / 2.0) + a1, -5 if top else BH + 4); var R = 8; var edge = planetEdge(R); var cw = hexXZ(c)
 		TERRAIN_META["planet"] = {"q": c.q, "r": c.r, "R": R, "top": top}
@@ -1089,10 +1087,8 @@ func genTerrain(map, shape, opt) -> Dictionary:
 			if d <= edge + HEX_S * 0.45: T[hkey(h.q, h.r)] = "planet"
 			elif d <= edge + HEX_S * 3 and rnd() < 0.22: put.call(h, "debris")
 		for i in range(3): blob.call("rock", ri(2, 4), 5, BW - 6, 6 if top else 1, BH - 2 if top else BH - 7)
-		blob.call("neb", ri(4, 7), 5, BW - 6, 1, BH - 2); TERRAIN_META["planetKeep"] = {"cw": cw, "edge": edge}
+		TERRAIN_META["planetKeep"] = {"cw": cw, "edge": edge}
 	if m == "storm":
-		for i in range(4): blob.call("storm", ri(8, 14), 5, BW - 6, 1, BH - 2)
-		for i in range(2): blob.call("neb", ri(5, 8), 5, BW - 6, 1, BH - 2)
 		for i in range(2): blob.call("rock", ri(2, 4), 6, BW - 7, 1, BH - 2)
 	if m == "graveyard":
 		var spots = []; var k = 0
@@ -1108,11 +1104,10 @@ func genTerrain(map, shape, opt) -> Dictionary:
 				if rnd() < 0.55: put.call({"q": h.q + d[0], "r": h.r + d[1]}, "debris")
 		TERRAIN_META["wrecks"] = spots
 		for i in range(2): blob.call("rock", ri(2, 4), 6, BW - 7, 1, BH - 2)
-		blob.call("neb", ri(4, 7), 5, BW - 6, 1, BH - 2)
 	var sc = opt.get("cond")
-	if jt(sc) and jt(sc.get("terr")):
-		var tt = sc["terr"]; var n = 3 if tt == "storm" else (3 if tt == "neb" else 4)
-		for i in range(n): blob.call(tt, ri(4 if tt == "debris" else 6, 7 if tt == "debris" else 11), 8, BW - 9, 1, BH - 2)
+	var tt = sc.get("terr") if jt(sc) else null
+	if jt(tt) and tt != "storm" and tt != "neb":
+		for i in range(4): blob.call(tt, ri(4, 7), 8, BW - 9, 1, BH - 2)
 	var force = func(h, t):
 		var k = hkey(h.q, h.r)
 		if onBoard(h.q, h.r) and not (T.has(k) and BLOCKING.has(T[k])): T[k] = t
@@ -1131,7 +1126,6 @@ func genTerrain(map, shape, opt) -> Dictionary:
 	if shape == "dense":
 		for i in range(4): blob.call("rock", ri(3, 5), 6, BW - 7, 1, BH - 2)
 		for i in range(3): blob.call("debris", ri(4, 7), 5, BW - 6, 1, BH - 2)
-		blob.call("neb", ri(4, 7), 5, BW - 6, 1, BH - 2)
 	if shape == "archipelago":
 		var cs = []; var k = 0
 		while k < 120 and cs.size() < 6:
@@ -1164,6 +1158,16 @@ func genTerrain(map, shape, opt) -> Dictionary:
 			var qr = String(k).split(","); var p = hexXZ({"q": float(qr[0]), "r": float(qr[1])})
 			if JSM.hypot([p.x - cw.x, p.z - cw.z]) < edge + HEX_S * 1.8: T.erase(k)
 		TERRAIN_META.erase("planetKeep")
+	# Grow last so forced rocks in lanes, rings and archipelagos cannot split a bank.
+	# A matching sector condition uses the narrower sector bounds for the one bank.
+	if m == "belt" and tt != "neb":
+		_cloud_blob(T, "neb", ri(14, 22), 5, BW - 6, 1, BH - 2)
+	if m == "storm" and tt != "storm":
+		_cloud_blob(T, "storm", ri(16, 24), 5, BW - 6, 1, BH - 2)
+	if tt == "storm":
+		_cloud_blob(T, "storm", ri(16, 24), 7, BW - 8, 1, BH - 2)
+	elif tt == "neb":
+		_cloud_blob(T, "neb", ri(14, 22), 7, BW - 8, 1, BH - 2)
 	for k in VOID.keys(): TERRAIN_META[k] = VOID[k]
 	TERRAIN_META["shape"] = shape if jt(shape) else "open"
 	return T
@@ -1174,6 +1178,66 @@ func _blob(T: Dictionary, type, n, c0, c1, r0, r1) -> void:
 	var a1 = ri(c0, c1); var a2 = ri(r0, r1); var cur = offToAx(a1, a2)
 	for k in range(int(n)):
 		_put(T, cur, type); var d = pick(DIRS); cur = {"q": cur.q + d[0], "r": cur.r + d[1]}
+
+func _cloud_blob(T: Dictionary, type: String, target_n: int, c0: int, c1: int, r0: int, r1: int) -> void:
+	# Sample only open cells, in a stable row order, even on heavily cut boards.
+	var available := {}
+	for r in range(r0, r1 + 1):
+		for c in range(c0, c1 + 1):
+			var h := offToAx(c, r)
+			var key := hkey(h.q, h.r)
+			if onBoard(h.q, h.r) and not T.has(key):
+				available[Vector2i(h.q, h.r)] = key
+	# Compare distinct starts on the same open board. A full bank can still be
+	# strung out through a corridor, even with plenty of space elsewhere.
+	var starts := available.keys()
+	var best := {}
+	var best_score := -INF
+	for attempt in mini(10, starts.size()):
+		var centre: Vector2i = starts.pop_at(int(ri(0, starts.size() - 1)))
+		var bank := _grow_cloud(available, centre, target_n)
+		var diameter := 0
+		var degree_sum := 0
+		var thin := 0
+		for cell: Vector2i in bank:
+			var degree := 0
+			for d in DIRS:
+				if bank.has(cell + Vector2i(d[0], d[1])): degree += 1
+			degree_sum += degree
+			if degree <= 2: thin += 1
+			for other: Vector2i in bank:
+				diameter = maxi(diameter, _cloud_distance(cell - other))
+		# Prefer size first, then shared sides and a short, thick rim.
+		var score := degree_sum - 2 * thin - 4 * diameter
+		if bank.size() > best.size() or (bank.size() == best.size() and score > best_score):
+			best = bank
+			best_score = score
+		if bank.size() == target_n and diameter <= 5 and degree_sum >= 3.6 * target_n and thin <= 2:
+			break
+	for cell in best: T[available[cell]] = type
+
+func _cloud_distance(delta: Vector2i) -> int:
+	return maxi(maxi(absi(delta.x), absi(delta.y)), absi(delta.x + delta.y))
+
+func _grow_cloud(available: Dictionary, centre: Vector2i, target_n: int) -> Dictionary:
+	var bank := {}
+	var frontier := {}
+	var cell := centre
+	for i in target_n:
+		bank[cell] = true
+		frontier.erase(cell)
+		if bank.size() == target_n: break
+		for d in DIRS:
+			var next := cell + Vector2i(d[0], d[1])
+			if not available.has(next) or bank.has(next): continue
+			# Break ties once per rim cell. Reward every shared side, but
+			# favour filling close gaps over extending a narrow arm.
+			if not frontier.has(next): frontier[next] = rnd() - _cloud_distance(next - centre)
+			frontier[next] += 2.0
+		if frontier.is_empty(): break
+		cell = frontier.find_key(frontier.values().max())
+	return bank
+
 func deploy(units: Array, side, zoneFn = null) -> void:
 	var mode = B["deployMode"] if jt(B.get("deployMode")) else "line"; var midR = floori(BH / 2.0)
 	var capsl = []

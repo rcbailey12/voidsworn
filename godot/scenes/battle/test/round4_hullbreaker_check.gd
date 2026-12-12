@@ -1,5 +1,5 @@
 extends SceneTree
-# Issue 1982: keep round 4 of the seed 7 Hullbreaker replay off the frame thread.
+# Issue 1982: keep round 4 of the Hullbreaker replay off the frame thread.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 
@@ -13,7 +13,7 @@ class Replay extends "res://scenes/battle/battle.gd":
 
 	func _args() -> void:
 		args = {"bot": true, "fac": "corsair", "obj": "ambush", "map": "open",
-			"seed": 7, "movement": "brisk", "no-tips": true, "noworld": true}
+			"seed": 11, "movement": "brisk", "no-tips": true, "noworld": true}
 
 	func _bot_step() -> void:
 		var round4 := int(V.get("round", 0)) == 4
@@ -50,9 +50,9 @@ func _run() -> void:
 	root.add_child(battle)
 	while int(battle.V.get("round", 0)) < 5 and battle.errors.is_empty() and not battle.ended:
 		await process_frame
-	# With symmetric deployment and Veteran called shots, the second salvo still meets point defense.
-	# R560 (issue 3111 run 2) odds moved the AI target pick: x09 now fires on x06; the salvo still meets point defense.
-	var expected := {"x05": ["x08", 1, 0], "x09": ["x06", 3, 1]}
+	# Issue 3714: seed 7 now ends in round 4. Seed 11 keeps the Warden's evasive
+	# maneuver and three salvos, including one that meets point defense.
+	var expected := {"x05": ["x09", 1, 0], "x010": ["x05", 3, 1], "x08": ["x05", 3, 0]}
 	var on_worker := battle.round4_steps > 0 and battle.round4_steps == battle.round4_worker_steps and battle.round4_sync_commands == 0
 	var reached_round5 := battle.errors.is_empty() and int(battle.V.get("round", 0)) >= 5
 	var ok := on_worker and reached_round5 and battle.salvos == expected and battle.evasive
