@@ -710,23 +710,32 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 	m._process(Music.FADE_IN)
 	_check(map.is_queued_for_deletion() and m._old.is_empty(), "the old map loop retires")
 	var meters := {}
-	for bus in ["engines", "weapons", "music", "Master"]:
+	for bus in ["engines", "weapons", "death", "music", "Master"]:
 		var meter := AudioEffectCapture.new()
 		meter.buffer_length = 1.0
 		AudioServer.add_bus_effect(AudioServer.get_bus_index(bus), meter)
 		meters[bus] = meter
 	for fac in FACTIONS:
 		s.move_engine(fac, func(): return Vector3.ZERO, fac, 0.75, false)
-	for cue in ["gun_shell", "gun_rail", "gun_las", "shield_break", "boom_l"]:
+	for cue in ["gun_shell", "gun_rail", "gun_las", "shield_break"]:
 		s.play(cue, {"pos": Vector3.ZERO})
-	await create_timer(0.45).timeout
+	var heavy: Dictionary = s.cues["boom_l"]
+	_check(heavy.max == 4 and is_equal_approx(heavy.gap, 0.08) and float(heavy.defer) >= 0.4,
+		"heavy breaks allow four simultaneous voices with an 80 ms gap and defer headroom")
+	for i in 4:
+		s.play("boom_l", {"pos": Vector3(i, 0, 0), "death": true})
+	await create_timer(0.50).timeout
+	_check(s.by_cue.get("boom_l", []).size() == 4, "four simultaneous death breaks overlap without dropping or stealing")
 	for bus in meters:
 		var meter: AudioEffectCapture = meters[bus]
 		var bi := AudioServer.get_bus_index(bus)
 		AudioServer.remove_bus_effect(bi, AudioServer.get_bus_effect_count(bi) - 1)
 		var peak := _peak(meter.get_buffer(meter.get_frames_available()))
 		print("Live ", bus, " peak %.2f dBFS" % linear_to_db(peak))
-		_check(peak > 0.0001 and peak < 1.0, bus + " has live signal below full scale under fire")
+		if bus == "death":
+			_check(peak > 0.0001 and peak < 4.0, "death bus carries live float signal without blowup under four breaks")
+		else:
+			_check(peak > 0.0001 and peak < 1.0, bus + " has live signal below full scale under fire")
 		if bus == "Master":
 			_check(peak <= db_to_linear(-0.99), "post-limiter mix stays below the -1 dB ceiling")
 	s.stop_all()

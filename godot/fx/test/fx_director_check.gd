@@ -8,7 +8,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # effect nodes that draw (each visible MeshInstance3D or MultiMeshInstance3D is one draw; the GPU pools count once),
 # live pictures, gas puffs, sparks, lights and blast shadows, and the director's kept and thinned counts.
 # Checks: the batched gas shader is made; nothing on the key shot is ever thinned (and the key shot spawns the same with
-# the director on as off); the background really thins and keeps at least the floor share; fewer draws with it on; at
+# the director on as off); only measured overload thins the background down to its floor; fewer draws with it on; at
 # most two blast shadows at once, and at least one claimed by a capital's core flash; the director is idle before the
 # first volley and with the setting off.
 # Headless: frame times are the PC capture's job (scene_gate, 1080p and 4K, GPU solo).
@@ -180,18 +180,37 @@ func _units() -> void:
 	d.busy = 1.0
 	d._spheres = [[Vector3.ZERO, 20.0]]
 	d._lines = [[Vector3.ZERO, Vector3(100, 0, 0)]]
-	var key_kept := 0
-	var bg_kept := 0
-	for i in 100:
-		if d.keep("spark", Vector3(5, 0, 0)): key_kept += 1
-		if d.keep("spark", Vector3(60, 0, 2)): key_kept += 1   # on the line of fire
-		if d.keep("spark", Vector3(60, 0, 60)): bg_kept += 1
-	check(key_kept == 200, "the key hull and its line of fire are never thinned (%d of 200)" % key_kept)
-	check(bg_kept == 40, "at full pressure the background keeps 40 in 100, evenly (%d)" % bg_kept)
-	check(d.light_k(Vector3(60, 0, 60)) == 0.0 and d.light_k(Vector3(5, 0, 0)) == 1.0, "background cavity light fades out, key stays lit")
-	check(not d.lens_ok(Vector3(60, 0, 60)) and d.lens_ok(Vector3(5, 0, 0)), "no background lensing at full pressure, key keeps it")
+	d._cam = Vector3.ZERO
+	var far := Vector3(0, 0, 250)
+	var near := Vector3(60, 0, 60)
+	for channel in ["spark", "flipbook", "gas"]:
+		var kept := 0
+		for i in 100:
+			if d.keep(channel, far): kept += 1
+		check(kept == 100, "fast frame keeps every distant %s in a busy volley" % channel)
+	check(d.thin_at(far) == 0.0 and d.light_k(far) == 1.0 and d.lens_ok(far),
+		"fast frame keeps distant lights and lensing at full volley load")
+	for i in range(1, 11):
+		d.strain = i / 10.0
+		d.busy = 0.0
+		check(is_equal_approx(d.thin_at(near), 0.65 * d.strain) and is_equal_approx(d.thin_at(far), d.strain),
+			"thinning rises smoothly with strain, distant background first")
+		d.busy = 1.0
+		check(is_equal_approx(d.thin_at(near), d.strain), "busy background tracks strain at any distance")
+	for channel in ["spark", "flipbook", "gas"]:
+		var key_kept := 0
+		var bg_kept := 0
+		for i in 100:
+			if d.keep(channel, Vector3(5, 0, 0)): key_kept += 1
+			if d.keep(channel, Vector3(60, 0, 2)): key_kept += 1   # on the line of fire
+			if d.keep(channel, far): bg_kept += 1
+		check(key_kept == 200, "the key hull and its line of fire keep every %s" % channel)
+		check(bg_kept == 40, "full pressure keeps 40 of 100 background %s spawns" % channel)
+	check(d.light_k(far) == 0.0 and d.light_k(Vector3(5, 0, 0)) == 1.0, "background cavity light fades out, key stays lit")
+	check(not d.lens_ok(far) and d.lens_ok(Vector3(5, 0, 0)), "no background lensing at full pressure, key keeps it")
 	d.busy = 0.0
-	check(d.thin_at(Vector3(60, 0, 60)) == 0.0, "calm and near: nothing thins")
+	d.strain = 0.0
+	check(d.thin_at(near) == 0.0, "calm and near: nothing thins")
 	check(d.shadow_slots() == 2, "two blast shadows with room in the frame")
 	d.frame_ms = 11.0
 	check(d.shadow_slots() == 1, "one blast shadow between 10 ms and the 12.5 ms gate")
@@ -681,9 +700,8 @@ func _run() -> void:
 	check(bool(a["director"]["idle"]), "director off: idle all battle")
 	for ch in ["spark", "flipbook", "gas"]:
 		var row: Array = cb.get(ch, [0, 0, 0])
-		check(int(row[1]) > 0, "director on: background %s thins under load (%s)" % [ch, str(row)])
 		var bg_kept := int(row[0]) - int(row[2])
-		check(float(bg_kept) >= 0.35 * float(bg_kept + int(row[1])), "director on: background %s keeps at least about 40 percent (%s)" % [ch, str(row)])
+		check(bg_kept > 0 and int(row[1]) == 0, "manual clock keeps every background %s during salvos (%s)" % [ch, str(row)])
 		if ch == "gas":
 			continue   # only background puffs ask the director; key gas is today's picture, never counted
 		# the same battle asks for the same spawns: off counts every one of them as kept

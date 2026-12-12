@@ -1,13 +1,13 @@
 extends RefCounted
 # Issue 3063 (R554 item 3, Neon graphics moonshot section 5 item 5): the effects director. One small object on the fx
-# node (fx.director) that decides, per spawn, how much of the background a busy or wide frame keeps, so the key shot
-# never loses anything and a 20-ship brawl does not pay full price for effects nobody is looking at.
+# node (fx.director) that reduces background effects only under measured frame pressure.
 #
 # The key shot is the latest volley's attacker and target, the line between them (the shots in flight), and every
 # ship that is dying. The battle plays volleys one after another and aims at each (battle.gd _aim_on), so the latest is
 # the one on show. Volleys fired on the same beat (SAME_BEAT_S, a whole fleet's salvo in a stress scene) do not each
 # take the key: the pair nearest the middle of the camera's view keeps it. The previous pair stays key for HANDOVER_S,
-# so its shots land as fired. Nothing near the key shot is ever thinned. Everything else is the background, and it thins by the larger of three pressures:
+# so its shots land as fired. Nothing near the key shot is ever thinned. When frame work exceeds the gate, the
+# larger of distance and load raises the background response from 65 to 100 percent of frame pressure:
 #   distance  from the camera, past FAR (Neon: about 140 units) to full at FAR_FULL;
 #   load      volleys in flight in the last IN_FLIGHT_S, past BUSY (Neon: more than 6) to full at BUSY_FULL;
 #   frame     when unpaced (timing benches, VSync off and Engine.max_fps == 0), the real wall-clock frame interval
@@ -470,12 +470,12 @@ func is_key(p: Vector3) -> bool:
 
 # How thinned the background is at p, 0 (all of it) to 1 (FLOOR of it). Always 0 on the key shot.
 func thin_at(p: Vector3) -> float:
-	if is_key(p):
+	if strain <= 0.0 or is_key(p):
 		return 0.0
 	var far := 0.0
 	if _cam.is_finite():
 		far = smoothstep(FAR, FAR_FULL, p.distance_to(_cam) / _unit)
-	return maxf(far, maxf(busy, strain))
+	return clampf(strain * lerpf(0.65, 1.0, maxf(far, busy)), 0.0, 1.0)
 
 
 # Is this spawn born? channel: "spark", "flipbook", "gas" (counts and spreads are per channel).

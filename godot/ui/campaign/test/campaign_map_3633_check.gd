@@ -346,9 +346,44 @@ func _check_grave_materials(landmark: Node3D, sector_fac: String) -> void:
 	_check(shapes.has(true) and shapes.has(false), "%s has both torn and intact wrecks" % sector_fac)
 
 
+func _check_scrap_batches(system: System) -> void:
+	var source := LIVING.wreck_pieces_strict()
+	if source.is_empty():
+		_check(false, "authored scrap fixture available")
+		return
+	var kit := []
+	for i in 6:
+		kit.append(source[i % source.size()].duplicate())
+	var seen := {}
+	for site in 7:
+		var field := Node3D.new()
+		field.name = "Grave%d" % site
+		var n := 8 if site == 0 else 3
+		var reference := RandomNumberGenerator.new()
+		reference.seed = 3704
+		for i in n * 11:
+			reference.randf()
+		system.rng.seed = 3704
+		system.wreck_scraps(field, n, 3.0, Color.WHITE, kit)
+		var meshes := []
+		var total := 0
+		for batch: MultiMeshInstance3D in field.get_children():
+			var mm := batch.multimesh
+			meshes.append(mm.mesh)
+			total += mm.instance_count
+			_check(mm.instance_count > 0, "scrap batches are never empty")
+			if site > 0: seen[mm.mesh] = true
+		_check(total == n and meshes.size() == mini(n, kit.size()) and system.rng.state == reference.state,
+			"%s keeps the piece count and seeded scatter draws" % field.name)
+		if site == 0: _check(meshes == kit, "large fields use all six authored meshes in kit order")
+		field.free()
+	_check(seen.size() == kit.size(), "small fields rotate through all six meshes")
+
+
 func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 	var system := System.new()
 	system.rng = RandomNumberGenerator.new()
+	_check_scrap_batches(system)
 	var field := Node3D.new()
 	system.rng.seed = 3702
 	system.wreck_scraps(field, 8, 3.0)
