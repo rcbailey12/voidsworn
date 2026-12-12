@@ -8,6 +8,7 @@ extends RefCounted
 # or funnels. Presentation only; randomness is the map's own generator.
 
 const WR := preload("res://world/world_rocks.gd")
+const Podium := preload("res://ui/campaign/flagship_podium.gd")
 const ShaderKeep := preload("res://render/shader_keep.gd")
 const ROCK_TINTS := [Color(0.24, 0.20, 0.17), Color(0.18, 0.19, 0.21), Color(0.24, 0.27, 0.31)]
 const ROCK_NAMES_HI := ["scan_01_lo", "scan_02_lo", "scan_03_lo", "scan_05_lo", "frag_01_lo", "shard_01_lo"]
@@ -21,6 +22,7 @@ const ROCK_NAMES_FRONTIER := [
 var sys                       # map3d_system.gd (materials, glows, the map's random generator)
 var q := 1.0                  # 1 high, 0 low
 var blinkers: Array = []      # [glow mesh, phase, period] running lights that blink (map3d animates them)
+var growth: Array[BaseMaterial3D] = []
 static var _rock_cache := {}
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
@@ -89,6 +91,9 @@ func _flush_trusses(parent: Node3D, m: Material, transforms: Array[Transform3D])
 	if DisplayServer.get_name() == "headless": n.set_meta("truss_xforms", transforms)
 
 func update_blinkers(time: float, steady: bool) -> void:
+	for vein in growth:
+		var breath := 1.0 if steady else 1.0 + 0.24 * sin(time * 1.6)
+		vein.emission_energy_multiplier = float(vein.get_meta("growth_gain")) * breath
 	for b in blinkers:
 		if not is_instance_valid(b[0]): continue
 		var material: ShaderMaterial = b[0].material_override
@@ -167,7 +172,92 @@ func station(parent: Node3D, base: Color, accent: Color) -> Node3D:
 	return root
 
 # ---------------------------------------------------------------- construction gantry (a slipway frame round a hull)
-func gantry(parent: Node3D, L: float, H: float, W: float, base: Color, accent: Color) -> Node3D:
+func shipyard(parent: Node3D, fac: String, length: float, occupied: bool) -> Node3D:
+	var preset := Podium.bay_preset_for(fac)
+	var kind: String = preset["kit"]
+	var count := 6 if q > 0.5 else 3
+	var yard: Node3D
+	if kind == "industrial":
+		var steel := Color(0.46, 0.47, 0.5) * Color(preset.get("steel_tint", Color.WHITE))
+		yard = gantry(parent, length, 2.8, 3.0, steel, sys.look(fac)["main"], preset)
+	else:
+		yard = Node3D.new()
+		parent.add_child(yard)
+		_build_cradle(yard, fac, kind, length)
+		# Five running lights draw phase and period, then one trolley position.
+		for i in 11: sys.rng.randf()
+	if kind == "industrial" and occupied:
+		sparks(yard, Vector3(0, 1.5, 0), 1.8, count)
+	else:
+		# Preserve the stop stream even without welding: xyz, phase, period, fast period.
+		for i in count * 6: sys.rng.randf()
+	yard.name = "MapShipyard"
+	yard.set_meta("bay_kit_id", kind)
+	return yard
+
+# The two towers and side gallery define the old gantry's projected pick area.
+# Transform them separately so empty corners between them don't enlarge it.
+static func gantry_bounds(xf: Transform3D, length: float) -> AABB:
+	var towers := AABB(Vector3(-length * 0.5 - 0.8, 0, -1.9), Vector3(length + 1.6, 3.3, 0.8))
+	var gallery := AABB(Vector3(-length * 0.25, 1.29, 1.575), Vector3(length * 0.5, 0.5, 0.55))
+	return (xf * towers).merge(xf * gallery)
+
+func _build_cradle(yard: Node3D, fac: String, kind: String, length: float) -> void:
+	# The bay kits face down Z. Turn paired halves across the map's X-axis berth.
+	var batches := {}
+	var end := length * 0.44
+	var half_pi := PI * 0.5
+	for side: float in [-1.0, 1.0]:
+		var turn := Basis(Vector3.UP, -side * half_pi)
+		match kind:
+			"chorus":
+				for x: float in [-end, 0.0, end]:
+					var size := 1.0 if x == 0.0 else 0.84
+					Podium._bay_batch_add(batches, "chorus_cradle_rib", Vector3(x, 1.6, side * 1.66 * size),
+						Vector3(0.92 * size, 0.73 * size, 1.2), turn)
+				Podium._bay_batch_add(batches, "chorus_overhead_arch", Vector3(0, 0.32, side * 0.74))
+			"glasswright":
+				for x: float in [-end, end]:
+					Podium._bay_batch_add(batches, "glass_kiln_arch", Vector3(x, 1.55, side * 1.50),
+						Vector3(1.04, 0.73, 1.25), turn)
+				Podium._bay_batch_add(batches, "glass_prism_rib", Vector3(0, 0.26, side * 0.86),
+					Vector3(1.0, 1.0, length), turn)
+				Podium._bay_batch_add(batches, "glass_filament_tether", Vector3(-end, 2.7, side * 1.2),
+					Vector3(0.24, 0.24, end * 2.0), Basis(Vector3.UP, -half_pi))
+			"eclipse":
+				for x: float in [-end, end]:
+					Podium._bay_batch_add(batches, "eclipse_monolith_pillar", Vector3(x, 1.55, side * 1.5),
+						Vector3(0.74, 0.77, 0.84), Basis(Vector3.RIGHT, -side * 0.26) * turn)
+				Podium._bay_batch_add(batches, "eclipse_overhead_ring", Vector3(side * end, 3.05, 0),
+					Vector3(0.38, 1.0, 1.0), turn)
+				Podium._bay_batch_add(batches, "eclipse_tether_emitter", Vector3(-end, 1.55, side * 1.5),
+					Vector3(0.30, 0.30, end * 2.0), Basis(Vector3.UP, -half_pi))
+	Podium._bay_flush_batches(yard, Podium._bay_kit(fac), batches)
+	# Copy only the selected parts. Dimming and growth must never tint the live
+	# podium or another stop sharing its cached GLB.
+	var emissions := []
+	for batch: MultiMeshInstance3D in yard.get_children():
+		caster(batch)
+		var mesh := batch.multimesh.mesh.duplicate() as Mesh
+		batch.multimesh.mesh = mesh
+		var guide := batch.name.begins_with("glass_filament") or batch.name.begins_with("eclipse_tether")
+		for i in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(i).duplicate() as BaseMaterial3D
+			if kind != "eclipse": mat.metallic = 0.0
+			if guide:
+				mat.albedo_color = Color("#ffbc53") if kind == "glasswright" else Color("#9871ff")
+				mat.emission_enabled = true
+				mat.emission = mat.albedo_color
+				mat.emission_energy_multiplier = 1.6
+			if mat.emission_enabled:
+				emissions.append(mat)
+				if kind == "chorus":
+					mat.set_meta("growth_gain", mat.emission_energy_multiplier)
+					growth.append(mat)
+			mesh.surface_set_material(i, mat)
+	yard.set_meta("yard_emissions", emissions)
+
+func gantry(parent: Node3D, L: float, H: float, W: float, base: Color, accent: Color, preset := {}) -> Node3D:
 	var root = Node3D.new(); parent.add_child(root)
 	var gm = hull_mat(base, accent, 5.0, 0.0, 0.55)
 	# One local batch: all spans share the unit box, gm, quality and caster mode.
@@ -188,11 +278,15 @@ func gantry(parent: Node3D, L: float, H: float, W: float, base: Color, accent: C
 	part(root, box(L * 0.72, 0.32, W * 0.42), pm, Vector3(0, H * 0.18, 0))
 	for sx in [-1.0, 1.0]:
 		part(root, box(0.7, H + 0.5, 0.8), hull_mat(base.lerp(Color(0.55, 0.55, 0.56), 0.5), accent, 1.4, 0.35, 0.35), Vector3(sx * (L * 0.5 + 0.45), (H + 0.5) * 0.5, -W * 0.5))
-		light(root, Vector3(sx * (L * 0.5 + 0.45), H + 0.6, -W * 0.5), Color(1.0, 0.3, 0.25), 0.4, true)
+		light(root, Vector3(sx * (L * 0.5 + 0.45), H + 0.6, -W * 0.5), preset.get("beacon_red", Color(1.0, 0.3, 0.25)), 0.4, true)
 	part(root, box(L * 0.5, 0.5, 0.55), hull_mat(base, accent, 1.6, 0.3, 0.35), Vector3(0, H * 0.55, W * 0.5 + 0.35))
-	for i in 3:
-		var px = -L * 0.3 + i * L * 0.2
-		part(root, box(L * 0.16, 0.06, W * 0.8), pm, Vector3(px, H + 0.05, 0))
+	# Sunward's broad plates, Meridian's even slats and Ashfall's staggered patches.
+	var variant := str(preset.get("variant", "voidsworn"))
+	var panels := 5 if variant == "hegemony" else 3
+	for i in panels:
+		var px := L * (-0.3 + 0.6 * i / panels)
+		var offset := W * (0.12 if i % 2 == 0 else -0.12) if variant == "corsair" else 0.0
+		part(root, box(L * 0.48 / panels, 0.06, W * 0.8), pm, Vector3(px, H + 0.05, offset))
 	# a crane trolley on the top rails with its hoist
 	var cx = sys.rng.randf_range(-L * 0.3, L * 0.3)
 	part(root, box(0.5, 0.3, W + 0.3), hull_mat(accent.darkened(0.2), base, 2.5, 0.0, 0.3), Vector3(cx, H + 0.2, 0))
@@ -200,8 +294,8 @@ func gantry(parent: Node3D, L: float, H: float, W: float, base: Color, accent: C
 	# floodlights on the top corners onto the work, and amber warning lights
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			spot(root, Vector3(sx * L * 0.45, H, sz * W * 0.5), Vector3(0, H * 0.3, 0), Color(1.0, 0.93, 0.8), 2.5, H * 2.5)
-	for i in 3: light(root, Vector3(-L * 0.5 + L * i / 2.0, H + 0.15, 0), Color(1.0, 0.6, 0.15), 0.35, true)
+			spot(root, Vector3(sx * L * 0.45, H, sz * W * 0.5), Vector3(0, H * 0.3, 0), preset.get("spot_color", Color(1.0, 0.93, 0.8)), 2.5, H * 2.5)
+	for i in 3: light(root, Vector3(-L * 0.5 + L * i / 2.0, H + 0.15, 0), preset.get("beacon_amber", Color(1.0, 0.6, 0.15)), 0.35, true)
 	return root
 # welding sparks: small hot flickering points on the work
 func sparks(parent: Node3D, center: Vector3, spread: float, n: int) -> void:
