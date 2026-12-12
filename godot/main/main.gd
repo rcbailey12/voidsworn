@@ -557,8 +557,11 @@ func _settings_to_ui_sound() -> void:
 
 
 func _apply_comfort(b: Node) -> void:
-	b.reduce_motion = bool(settings.get("reduce_motion", false))
-	b.set_comfort(b.reduce_motion, bool(settings["reduce_flashing"]), float(settings["shake"]))
+	var rm := bool(settings.get("reduce_motion", false))
+	if "reduce_motion" in b:
+		b.reduce_motion = bool(settings.get("reduce_motion", false))
+	if b.has_method("set_comfort"):
+		b.set_comfort(rm, bool(settings["reduce_flashing"]), float(settings["shake"]))
 
 
 func _settings_to_battle(b: Node) -> void:
