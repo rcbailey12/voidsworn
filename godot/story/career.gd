@@ -66,17 +66,33 @@ func all_medals() -> Array:
 # A faction arc's ending (beat 3 fought). won: the Nemesis's last fight was won, which finishes the arc and pays its
 # rewards: the arc medal, the arc title, the flagship paint (switched on), and the unlock id stream B's rules read.
 # choices: {beat: option key}, kept for the Chronicle. Returns the Chronicle row.
-func record_arc_end(fac: String, admiral: String, rival: String, choices: Dictionary, won: bool, rival_fac: String = "") -> Dictionary:
+func record_arc_end(fac: String, admiral: String, rival: String, choices: Dictionary, won: bool, rival_fac: String = "", run_id: String = "") -> Dictionary:
+	var L: Dictionary = P.get("live", {}) if P.get("live") is Dictionary else {}
+	if run_id != "":
+		var settled_runs = P.get("arc_runs")
+		if settled_runs is Dictionary and settled_runs.has(run_id):
+			for existing in P.get("chronicle", []):
+				if existing is Dictionary and str(existing.get("run_key", "")) == run_id:
+					return existing
+			return {}
+		for existing in P.get("chronicle", []):
+			if existing is Dictionary and str(existing.get("run_key", "")) == run_id:
+				return existing
 	var A: Dictionary = arcs().get(fac, {})
 	var row := {"t": int(Time.get_unix_time_from_system()), "fac": fac, "arc": str(A.get("arc", fac)), "admiral": admiral, "rival": rival, "choices": choices, "won": won}
+	if run_id != "":
+		row["run_key"] = run_id
 	# the run facts the Chronicle shows (outlines.md, "What a Chronicle entry records")
-	var L: Dictionary = P.get("live", {})
 	row["said"] = L.get("arc_labels", {}).duplicate() if L.get("arc_labels") is Dictionary else {}
 	row["first_lost"] = str(L.get("first_lost", ""))
 	row["rival_fac"] = rival_fac
 	P["chronicle"].append(row)
 	if P["chronicle"].size() > 60:
 		P["chronicle"] = P["chronicle"].slice(P["chronicle"].size() - 60)
+	if run_id != "":
+		if not (P.get("arc_runs") is Dictionary):
+			P["arc_runs"] = {}
+		P["arc_runs"][run_id] = true
 	if won and not A.is_empty():
 		award(str(A["medal"]["id"]))
 		var first: bool = not P["arc_rewards"].has(fac)

@@ -355,7 +355,8 @@ func arc_end(won: bool, choices: Dictionary = {}) -> Dictionary:
 	if choices.is_empty() and str(career.P.get("live", {}).get("key", "")) == career.run_key(run):
 		choices = career.P["live"].get("arc_choices", {}).duplicate()
 	var rfac := str(FAC.get(str(nem.get("fac", "")), {}).get("n", "")) if nem is Dictionary else ""
-	var row: Dictionary = career.record_arc_end(str(run.get("fac", "")), str(run.get("admiral", "")), rival, choices, won, rfac)
+	var run_id: String = C._run_identity(run) if C != null and C.has_method("_run_identity") else Career.run_key(run)
+	var row: Dictionary = career.record_arc_end(str(run.get("fac", "")), str(run.get("admiral", "")), rival, choices, won, rfac, run_id)
 	for id in career.take_new_medals():
 		medal_earned.emit(id, medal_name(id))
 	return row

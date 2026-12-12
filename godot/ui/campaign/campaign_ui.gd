@@ -2370,11 +2370,12 @@ func _end_afford(R: Dictionary) -> Array:
 		if not C.admiralOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "admiral", "fac": u.get("fac", "voidsworn")})
 	if C.lineageCanRespec(R["admiral"]): all.append({"n": str(C.ADMIRALS[R["admiral"]]["n"]) + " line reset", "cost": C.lineageRespecCost(R["admiral"]), "tab": "mastery"})
 	all.sort_custom(func(x, y): return float(x["cost"]) < float(y["cost"]))
-	var fresh = all.filter(func(x): return float(x["cost"]) > before and float(x["cost"]) <= balance)
+	var affordable = all.filter(func(x): return float(x["cost"]) <= balance)
+	var fresh = affordable.filter(func(x): return float(x["cost"]) > before)
 	var next = all.filter(func(x): return float(x["cost"]) > balance and x["tab"] != "mastery")
 	var goal: Dictionary = next[0] if not next.is_empty() else {}
 	var target: Dictionary = goal if not goal.is_empty() else (all[0] if not all.is_empty() else {})
-	return [fresh[0] if not fresh.is_empty() else target, fresh.size(), not fresh.is_empty(), goal]
+	return [fresh[0] if not fresh.is_empty() else target, fresh.size(), not fresh.is_empty(), goal, affordable]
 
 func _end_nem_name(entry: Dictionary) -> String:
 	var title = str(entry.get("title", "")); var name = str(entry.get("name", "")).trim_prefix(title + " ")
@@ -2483,17 +2484,26 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 	var v = vbox(10)
 	if section == "renown":
 		var r1 = _end_row(v, "Doctrine and renown")
-		r1.add_child(lbl("Renown: " + C.numstr(cy["ren"]) + " earned. " + C.numstr(receipt["balance"]) + " in the vault.", 18, GS.TEXT))
+		var balance := float(C.META.get("renown", receipt["balance"]))
+		r1.add_child(lbl("Renown: " + C.numstr(cy["ren"]) + " earned. " + C.numstr(balance) + " in the vault.", 18, GS.TEXT))
 		if float(cy["ren"]) == 0: r1.add_child(lbl("No renown earned this run", 18, GS.TEXT2))
 		if cy.has("participation"): r1.add_child(lbl("+%s Renown for combat participation." % C.numstr(cy.participation), 17, GS.TEXT2))
 		if cy.has("victoryReward"): r1.add_child(lbl("Victory reward: " + str(C.VICTORY_REWARDS[cy.victoryReward].n), 17, GS.TEXT2))
 		r1.add_child(lbl(C.numstr(float(s["battles"]) * 2) + " from battles, " + C.numstr(float(s["elites"]) * 4) + " from elites, " + C.numstr(float(s["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(s["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.", 17, GS.TEXT2))
 		if float(cy["hl"]) > 0: r1.add_child(lbl("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".", 17, GS.TEXT2))
-		var aff = _end_afford(R); var target = aff[0]
-		var at = "Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else ("Now affordable: " + str(target["n"]) + ", " + C.numstr(target["cost"]) + " renown" + (", and " + str(aff[1] - 1) + " more within reach." if aff[1] > 1 else ".") if aff[2] else ("Next: " + str(target["n"]) + " at " + C.numstr(target["cost"]) + ". " + C.numstr(max(0, float(target["cost"]) - float(receipt["balance"]))) + " more renown." if not target.is_empty() else "All rewards owned."))
+		var aff = _end_afford(R); var target: Dictionary = aff[0]; var affordable_now: Array = aff[4]
+		var at := ""
+		if aff[2]:
+			at = "Now affordable: " + str(target["n"]) + ", " + C.numstr(target["cost"]) + " renown" + (", and " + str(aff[1] - 1) + " more within reach." if aff[1] > 1 else ".")
+		elif not target.is_empty() and balance >= float(target["cost"]):
+			at = "Affordable now: " + str(target["n"]) + ", " + C.numstr(target["cost"]) + " renown."
+		elif not target.is_empty():
+			at = "Next: " + str(target["n"]) + " at " + C.numstr(target["cost"]) + ". " + C.numstr(max(0.0, float(target["cost"]) - balance)) + " more renown."
+		else:
+			at = "Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else "All rewards owned."
 		var affordability = lbl(at, 18, GS.TEXT); affordability.mouse_filter = Control.MOUSE_FILTER_PASS
 		var available = []
-		for item in receipt["affordable"]: available.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
+		for item in affordable_now: available.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
 		affordability.tooltip_text = "\n".join(PackedStringArray(available)); r1.add_child(affordability)
 		var spend = flow(8)
 		var tab = str(target.get("tab", "legacy"))
@@ -2521,7 +2531,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		var track = ColorRect.new(); track.color = GS.SHEET_HAIR; track.custom_minimum_size.y = px(6)
 		var fill = ColorRect.new(); fill.color = GS.TEXT2; fill.anchor_bottom = 1; fill.anchor_right = 1.0 if flown["next"] == null else clampf(float(flown["xp"]) / maxf(1, float(flown["next"])), 0, 1); track.add_child(fill); r2.add_child(track)
 		if float(cy["mxGain"]) == 0: r2.add_child(lbl("No mastery earned this run", 18, GS.TEXT2))
-		r2.add_child(lbl(C.numstr(flown["xp"]) + (" XP. This evolution is at full mastery." if flown.get("hasCap", false) else " XP. This line is at its current cap.") if flown["next"] == null else C.numstr(flown["xp"]) + " of " + C.numstr(flown["next"]) + " XP. " + C.numstr(flown["remaining"]) + (" XP to capstone mastery " + C.roman(int(flown.get("capLevel", 0)) + 1) if flown.get("hasCap", false) else " XP to level " + str(int(flown["level"]) + 1)) + ".", 17, GS.TEXT2))
+		r2.add_child(lbl(C.numstr(flown["xp"]) + (" XP. This evolution is at full mastery." if flown.get("hasCap", false) else " XP. This line is at its current cap.") if flown["next"] == null else C.numstr(flown["xp"]) + " of " + C.numstr(flown["next"]) + " XP. " + C.numstr(flown["remaining"]) + (" XP to capstone mastery " + C.roman(int(flown.get("capLevel", 0)) + 1) if flown.get("nextIsCap", false) else " XP to level " + str(int(flown["level"]) + 1)) + ".", 17, GS.TEXT2))
 		var linebtn = _end_btn("Choose " + str(C.ADMIRALS[flown["id"]]["n"]) + "'s level " + str(5 + C.lineageBuild(flown["id"])["picks"].size()) + " skill" if int(flown["pending"]) > 0 else ("Choose Command evolution" if flown["capstoneReady"] else "View admiral line"), "lineage" if flown["tree"] else "progTab", flown["id"] if flown["tree"] else "mastery")
 		if linebtn != null:
 			linebtn.tooltip_text = "Recorded skills: " + (", ".join(PackedStringArray(flown["chosen"])) if not flown["chosen"].is_empty() else "None yet") + "."
@@ -2533,7 +2543,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		for row in receipt["shadow"]:
 			if float(row["xp"]) > 0:
 				var shadow = lbl(str(C.ADMIRALS[row["id"]]["n"]) + ": +" + C.numstr(snapped(float(row["xp"]), 0.01)) + " shadow XP (Level " + C.numstr(row["level"]) + ")." + (" Priority: double rate." if float(row["rate"]) == 0.5 else ""), 17, GS.TEXT2)
-				shadow.mouse_filter = Control.MOUSE_FILTER_PASS; shadow.tooltip_text = "Total " + C.numstr(row["total"]) + " XP. " + ("Fully mastered." if row["next"] == null else C.numstr(row["remaining"]) + " XP to " + ("capstone mastery " + C.roman(int(row.get("capLevel", 0)) + 1) if row.get("hasCap", false) else "level " + str(int(row["level"]) + 1)) + ".")
+				shadow.mouse_filter = Control.MOUSE_FILTER_PASS; shadow.tooltip_text = "Total " + C.numstr(row["total"]) + " XP. " + ("Fully mastered." if row["next"] == null else C.numstr(row["remaining"]) + " XP to " + ("capstone mastery " + C.roman(int(row.get("capLevel", 0)) + 1) if row.get("nextIsCap", false) else "level " + str(int(row["level"]) + 1)) + ".")
 				r2.add_child(shadow)
 		if float(cy["mxOverflow"]) > 0: r2.add_child(lbl(C.numstr(cy["mxOverflow"]) + " XP past this line's cap went to shadow learning.", 17, GS.TEXT2))
 		if float(cy["shadowBank"]) > 0: r2.add_child(lbl(C.numstr(cy["shadowBank"]) + " shadow XP saved for an uncapped benched line.", 17, GS.TEXT2))

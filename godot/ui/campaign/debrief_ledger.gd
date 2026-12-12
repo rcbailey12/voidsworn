@@ -490,7 +490,7 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	_meter_in(xp_row, float(line.xp), total).name = "NextMastery"
 	var text: String = "+%s Mastery XP" % C.numstr(R.carry.mxGain)
 	if line.next != null:
-		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if line.hasCap else C.masteryPerk(int(line.level) + 1)
+		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if line.get("nextIsCap", false) else C.masteryPerk(int(line.level) + 1)
 		text += " (%s/%s). Next perk: %s in %s XP." % [C.numstr(line.xp), C.numstr(line.next), perk.n, C.numstr(line.remaining)]
 	else:
 		text += ". Full mastery." if line.hasCap else ". Current level cap reached."
@@ -521,11 +521,11 @@ func _build_renown(parent: VBoxContainer) -> void:
 	_words_in(right_pair, C.numstr(balance), 48, GS.TEXT, GS.num(), false)
 	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\nFull receipt B."
 	hover(earned, breakdown)
-	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next: Dictionary = aff[3]
+	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next: Dictionary = aff[3]; var affordable_now: Array = aff[4]
 	var bar := _unlock_progress(block, aff)
-	var detail: String = "Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else (str(target.get("n", "All rewards owned")) + (" - " + C.numstr(target["cost"]) if not target.is_empty() else ""))
+	var detail: String = (str(target.get("n", "")) + " - " + C.numstr(target["cost"])) if not target.is_empty() else ("Playtest: everything unlocked. Earnings recorded." if C.playtestAll() else "All rewards owned")
 	var reward_lines := [detail, str(next.get("n", "")), str(aff[1]) + " rewards newly within reach."]
-	for item in receipt["affordable"]: reward_lines.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
+	for item in affordable_now: reward_lines.append(str(item["n"]) + ": " + C.numstr(item["cost"]) + " renown")
 	if float(cy["hl"]) > 0: reward_lines.append("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".")
 	if float(cy["ren"]) == 0: reward_lines.append("No renown earned this run.")
 	hover(bar, "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V.")

@@ -2477,8 +2477,10 @@ func inheritanceLine(id) -> Dictionary:
 	var level = masteryLevel(id); var xp = masteryXP(id); var thresholds = masteryThresholds(id)
 	var tree = LINEAGE_TREES.has(id); var build = lineageBuild(id) if tree else null; var has_cap = build != null and build["capstone"] != null
 	var cap_level = capstoneMasteryLevel(id) if tree else 0; var cap_next = capstoneMasteryNext(id) if tree else null
-	var next = cap_next if has_cap else (thresholds[level + 1] if level + 1 < thresholds.size() else null)
-	return {"id": id, "xp": xp, "level": level, "next": next, "remaining": 0 if next == null else max(0.0, float(next) - xp), "hasCap": has_cap, "capLevel": cap_level, "capNext": cap_next}
+	var base_next = thresholds[level + 1] if level + 1 < thresholds.size() else null
+	var next_is_cap: bool = base_next == null and has_cap and cap_next != null
+	var next = base_next if base_next != null else (cap_next if has_cap else null)
+	return {"id": id, "xp": xp, "level": level, "next": next, "remaining": 0 if next == null else max(0.0, float(next) - xp), "hasCap": has_cap, "capLevel": cap_level, "capNext": cap_next, "nextIsCap": next_is_cap}
 func inheritanceSummary(run) -> Dictionary:
 	var cy = run["carry"]; var balance = float(z0(META.get("renown"))); var affordable = []
 	for id in LEGACY:
@@ -5487,6 +5489,8 @@ func finishBattle(result: String) -> void:
 	var killmail_by_unit := {}
 	for record in B.get("lost_ship_records", []):
 		killmail_by_unit[record["battle_unit_id"]] = record
+	# Final Sector 3 flagship victory skips dead in-run captain XP/promotions, auto-scrap, prizes, and wrecks.
+	var loot: bool = result == "win" and not (cfg["kind"] == "boss" and RUN["sector"] == 3)
 	for u in B["units"]:
 		if u.get("ship") == null: continue
 		var ship = u["ship"]
@@ -5514,7 +5518,7 @@ func finishBattle(result: String) -> void:
 			ship["yard_sections"] = u["sec"].duplicate(true)
 		if result == "retreat":
 			ship["hp"] = max(1.0, float(ship["hp"]) - jsround(float(u["maxHp"]) * 0.1)); continue
-		if result == "win":
+		if loot:
 			var xp = min(60.0, jsround(8.0 + float(z0(u.get("dealt"))) / 4.0 + float(z0(u.get("kills"))) * 12.0)); var rk = ship["cap"]["rank"]
 			var xp_before: float = ship["cap"]["xp"]
 			addXp(ship, xp)
@@ -5524,8 +5528,6 @@ func finishBattle(result: String) -> void:
 		for sh in RUN["fleet"]:
 			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * 0.15))
 		summary["patched"] = true
-	# No auto-scrap or capture bonus before the final victory choice either.
-	var loot: bool = result == "win" and not (cfg["kind"] == "boss" and RUN["sector"] == 3)
 	if loot:
 		for u in B["units"]:
 			if not (jt(u.get("captured")) and u["side"] == "player" and (not jt(u.get("dead")) or jt(u.get("exited"))) and u.get("ship") == null and not jt(u.get("isSq"))): continue

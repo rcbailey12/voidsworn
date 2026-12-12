@@ -180,4 +180,73 @@ func _finale_checks() -> int:
 	c.act("rewardNext")
 	if c.page.kind != "end" or c.page.data.run.carry.victoryReward != "renown":
 		fails += 1; printerr("FAIL: headless simulator default did not finish")
+	# Blocker 1: Sector 3 flagship finishBattle skips captain XP and promotions (and rank-up audio signal).
+	var b3 = CampaignScript.new()
+	b3.load_tables()
+	b3.newRun("vex", "voidsworn")
+	b3.RUN.sector = 3
+	var b3_boss: Dictionary = b3.RUN.map.cols.back()[0]
+	b3.RUN.pos = b3_boss.id
+	b3.RUN.curNode = b3_boss.id
+	var ship0: Dictionary = b3.RUN.fleet[0]
+	var xp_before := float(ship0["cap"]["xp"])
+	var rank_before := int(ship0["cap"]["rank"])
+	var pend_before := int(ship0["cap"].get("pending", 0))
+	var rankup_fired := [false]
+	b3.fleet_results.connect(func(_lost, promoted): if promoted: rankup_fired[0] = true)
+	b3.B = {"campaign": true, "finished": false, "round": 3, "cfg": {"kind": "boss", "node": b3_boss.id}, "units": [
+		{"id": "p0", "side": "player", "ship": ship0, "hp": 100, "maxHp": 100, "dealt": 240, "kills": 3, "dead": false, "ev": 10}]}
+	b3.finishBattle("win")
+	if float(ship0["cap"]["xp"]) != xp_before or int(ship0["cap"]["rank"]) != rank_before or int(ship0["cap"].get("pending", 0)) != pend_before or rankup_fired[0]:
+		fails += 1; printerr("FAIL: final Sector 3 boss win must not award captain XP or promotions")
+	# Blocker 2: failed campaign victory save after Career arc settlement must not duplicate Chronicle or arc rewards on Continue.
+	var StoryScript = preload("res://story/story.gd")
+	var arc_c = CampaignScript.new()
+	arc_c.load_tables()
+	arc_c.arcs_on = true
+	arc_c.persist_on = true
+	var arc_save_path := "user://finale_arc_3733.json"
+	var arc_career_path := "user://finale_career_3733.json"
+	arc_c.save_path = arc_save_path
+	var st1 = StoryScript.new()
+	st1.career.save_path = arc_career_path
+	st1.career.persist = true
+	st1.career.P = preload("res://story/career.gd").default_profile()
+	st1.career.save_profile()
+	st1.attach(arc_c, false)
+	arc_c.bind_story_arcs(st1)
+	arc_c.newRun("vex", "voidsworn")
+	arc_c.RUN.sector = 3
+	arc_c.RUN.flags["arc_voidsworn_3"] = true
+	arc_c.arcComplete("voidsworn")
+	var aboss: Dictionary = arc_c.RUN.map.cols.back()[0]
+	arc_c.RUN.pos = aboss.id
+	arc_c.RUN.curNode = aboss.id
+	arc_c.rewardFlow({"cfg": {"kind": "boss", "node": aboss.id}, "kills": 1, "rounds": 3, "lost": [], "xp": []})
+	arc_c.act("saveQuit")
+	var arc_ckpt := FileAccess.get_file_as_string(arc_save_path)
+	arc_c.act("continueRun")
+	arc_c.save_path = arc_save_path.path_join("unwritable/save.json")
+	arc_c.act("rewardNext", "renown")
+	if not arc_c.save_failure_open() or st1.career.P["chronicle"].size() != 1 or int(st1.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+		fails += 1; printerr("FAIL: failed victory save fixture did not settle arc once on Career")
+	st1.free()
+	var arc_c2 = CampaignScript.new()
+	arc_c2.load_tables()
+	arc_c2.arcs_on = true
+	arc_c2.persist_on = true
+	arc_c2.save_path = arc_save_path
+	var st2 = StoryScript.new()
+	st2.career.save_path = arc_career_path
+	st2.career.persist = true
+	st2.career.load_profile()
+	st2.attach(arc_c2, false)
+	arc_c2.bind_story_arcs(st2)
+	arc_c2.load_save_text(arc_ckpt)
+	arc_c2.act("continueRun")
+	arc_c2.act("rewardNext", "renown")
+	if arc_c2.page.kind != "end" or st2.career.P["chronicle"].size() != 1 or int(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+		fails += 1; printerr("FAIL: replaying pending victory after failed save duplicated Chronicle or arc rewards (chron=%d count=%s)" % [
+			st2.career.P["chronicle"].size(), str(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0))])
+	st2.free()
 	return fails

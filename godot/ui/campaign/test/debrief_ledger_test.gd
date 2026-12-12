@@ -325,6 +325,49 @@ func _progression_checks() -> void:
 	ui._campaign_action("buyAdmiral", locked)
 	await frames()
 	check(all_text(ui.debrief).contains(C.ADMIRALS[locked].d), "purchased admiral effect on return")
+	# Blocker 3: spending Renown updates both main ledger and full receipt guidance from current balance.
+	var second_locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
+	var second_cost := float(C.ADMIRALS[second_locked]["cost"])
+	C.META.renown = second_cost
+	ui._campaign_action("buyAdmiral", second_locked)
+	await frames()
+	var after_spend_aff: Array = ui._end_afford(C.page.data.run)
+	var after_goal: Dictionary = after_spend_aff[3]
+	check(float(C.META.renown) == 0.0 and not after_goal.is_empty(), "post-spend fixture leaves zero renown with next unlock")
+	ui.debrief.open_detail("renown")
+	await frames()
+	var receipt_txt := all_text(ui.debrief.overlay)
+	check(receipt_txt.contains("0 in the vault.") and receipt_txt.contains("%s more renown." % C.numstr(after_goal.cost)) and not receipt_txt.contains("0 more renown."),
+		"renown receipt uses live balance after spending")
+	ui.debrief.close_detail()
+	await frames()
+	C.META.opts.playtestAll = true
+	ui.debrief.open_detail("renown")
+	await frames()
+	var playtest_receipt := all_text(ui.debrief.overlay)
+	check(not playtest_receipt.contains("Playtest: everything unlocked"), "playtest receipt reflects actual unowned doctrines instead of contradicting Next unlock")
+	ui.debrief.close_detail()
+	await frames()
+	# Blocker 4: early capstone selection in playtest still shows the earliest earned mastery threshold (6 XP).
+	C.META.mastery["vex"] = 2
+	C.META["lineage"] = {"vex": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0, "respecs": 0}}
+	var early_line: Dictionary = C.inheritanceLine("vex")
+	check(early_line.hasCap and not early_line.nextIsCap and int(early_line.next) == 6 and int(early_line.remaining) == 4,
+		"early capstone in playtest keeps level 1 (6 XP) as next earned mastery threshold")
+	var early_run: Dictionary = C.page.data.run.duplicate(true)
+	early_run["carry"] = early_run["carry"].duplicate(true)
+	early_run["carry"]["inheritance"] = C.inheritanceSummary(early_run)
+	var orig_end_data: Dictionary = C.page.data
+	var early_data: Dictionary = orig_end_data.duplicate(true)
+	early_data["run"] = early_run
+	C.show_page("end", early_data, C.page.acts)
+	await frames()
+	var early_txt := all_text(ui.debrief)
+	check(early_txt.contains("Next perk: Alternate fleet in 4 XP") and not early_txt.contains("320"),
+		"playtest debrief with early capstone shows Alternate fleet in 4 XP, not 320 XP")
+	C.META.opts.playtestAll = false
+	C.META["lineage"].erase("vex")
+	C.show_page("end", orig_end_data, C.page.acts)
 	for scale_val in [0.9, 1.0, 1.15, 1.3]:
 		UiScale.set_player(scale_val)
 		await frames(8)
