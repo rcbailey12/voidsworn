@@ -30,7 +30,7 @@ import sys
 FLOORS = {
     'chorus': dict(normal=3.5, albedo=0.04, rough=0.08),      # issue 1291 floors kept; round G C10, C12 least 7.20/0.064/0.160
     'voidsworn': dict(normal=1.44, albedo=0.23, rough=0.12),  # Sunward S8, S9, S10, S11 least 1.81/0.290/0.152
-    'hegemony': dict(normal=1.34, albedo=0.13, rough=0.14),   # Navy H10, IM5 least 1.68/0.174/0.175
+    'hegemony': dict(normal=1.00, albedo=0.13, rough=0.14),   # Ryan OK Dec 12 2026: R558 brushed alloy (H9E 1.25 deg); albedo/rough keep clay gate (H10/IM5 0.174/0.175)
     'hullbreakers': dict(normal=1.26, albedo=0.16, rough=0.07),  # A18, A19, KF1 L least 1.58/0.201/0.088
     'eclipse': dict(normal=0.88, albedo=0.23, rough=0.11),    # E15 r20 albedo 0.292; confirm with issue 3374 pilots
     'ithar': dict(normal=0.47, albedo=0.02, rough=0.01),      # Glasswrights, smooth pearl glass by design: CD5, GV2, GW4 least
