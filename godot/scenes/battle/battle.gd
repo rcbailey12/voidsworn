@@ -564,7 +564,6 @@ func _build_world() -> void:
 func _on_torpedo_shot_down(pos: Vector3) -> void:
 	if sfx != null:
 		sfx.play("evt_torp_intercept", {"pos": pos})
-		sfx.play("pop", {"pos": pos, "gain": 0.65})
 
 
 # the Graphics setting: max (everything but SSIL since issue 1262), high (no SSIL, smaller shadows), low (no MSAA, SSAO or volumetric haze)

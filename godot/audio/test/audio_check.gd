@@ -644,10 +644,13 @@ func _run() -> void:
 			await battle._play_event({"t": "ability", "unit": "p", "ab": ab})
 			_ok(heard == [group[0]], ab + " plays one role cue")
 	heard.clear()
+	battle._on_torpedo_shot_down(Vector3.ZERO)
+	_ok(heard == ["evt_torp_intercept"], "torpedo shot down plays only evt_torp_intercept")
+	heard.clear()
 	for i in 10:
-		battle._on_torpedo_shot_down(Vector3.ZERO)
+		s.play("pop", {"pos": Vector3.ZERO})
 	await create_timer(0.2).timeout
-	_ok(heard.count("pop") == 1 and heard.has("evt_torp_intercept"), "one pop for a cascade of intercepts")
+	_ok(heard.count("pop") == 1, "one pop for a cascade of rapid wing pops")
 	var hud := HudEar.new()
 	battle.hud = hud
 	hud.menu = hud
