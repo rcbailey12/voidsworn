@@ -717,9 +717,14 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		meters[bus] = meter
 	for fac in FACTIONS:
 		s.move_engine(fac, func(): return Vector3.ZERO, fac, 0.75, false)
-	for cue in ["gun_shell", "gun_rail", "gun_las", "shield_break", "boom_l"]:
+	for cue in ["gun_shell", "gun_rail", "gun_las", "shield_break"]:
 		s.play(cue, {"pos": Vector3.ZERO})
+	var heavy: Dictionary = s.cues["boom_l"]
+	_check(heavy.max == 4 and is_equal_approx(heavy.gap, 0.08), "heavy breaks allow four voices with an 80 ms gap")
+	for i in 4:
+		s.play("boom_l", {"pos": Vector3(i, 0, 0), "delay": i * 0.09})
 	await create_timer(0.45).timeout
+	_check(s.by_cue.get("boom_l", []).size() == 4, "four heavy breaks overlap without stealing during combat")
 	for bus in meters:
 		var meter: AudioEffectCapture = meters[bus]
 		var bi := AudioServer.get_bus_index(bus)

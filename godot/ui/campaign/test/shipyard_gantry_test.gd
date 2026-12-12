@@ -390,6 +390,7 @@ func _check_loaded_mesh() -> void:
 					stage._pivot.rotation_degrees.y = float(yaw)
 					_check_projection(stage, yaw == -23 and pitch == 18.0)
 			if ship == escort:
+				_check_bay_quality(yard, stage, settings, escort)
 				await _check_podium_reuse(yard, stage, escort, fleet[1])
 				await _check_projected_wear(ship, stage)
 			else:
@@ -440,6 +441,22 @@ func _check_loaded_mesh() -> void:
 	manifest.clear()
 	manifest.merge(saved)
 	for fixture: Dictionary in hulls.values(): DirAccess.remove_absolute(ProjectSettings.globalize_path(fixture["res"]))
+
+
+func _check_bay_quality(yard: Yard, stage: Podium, settings: SettingsHost, escort: Dictionary) -> void:
+	var viewport := stage._vp
+	var sky := stage._env.sky
+	for preset in ["", "low", "high", "max"]:
+		if preset != "":
+			settings.settings["quality"] = preset
+			yard._show_model(escort, false)
+		var expected := "max" if preset == "" else str(preset)
+		var splits := DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if expected == "low" else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		check(stage._vp == viewport and stage._env.sky == sky and stage._env.ssao_enabled == (expected == "max")
+			and stage._key.directional_shadow_mode == splits, "bay lighting honors %s on the same viewport" % expected)
+		check(is_instance_valid(stage._fx) and stage._fx.reduce_flashing
+			and stage._fx.quality == ("low" if stage._fx.compat else expected), "bay wear honors %s and reduces flashing" % expected)
+	settings.settings.erase("quality")
 
 
 func _check_podium_reuse(yard: Yard, stage: Podium, escort: Dictionary, other: Dictionary) -> void:

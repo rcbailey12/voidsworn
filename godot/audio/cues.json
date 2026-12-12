@@ -2099,8 +2099,8 @@
  "boom_l": {
   "bus": "explosions",
   "g": 0.8,
-  "max": 2,
-  "gap": 0.12,
+  "max": 4,
+  "gap": 0.08,
   "defer": 0.2,
   "pri": 4,
   "pj": 0.04,

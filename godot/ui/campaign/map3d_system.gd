@@ -477,7 +477,9 @@ func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.2
 	var mat_plate := mat("ROCK", {"tint": tint, "metal": wreck_metal(fac, 0.72), "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k})
 	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": wreck_metal(fac, 0.78), "ember": 0.0, "sun_pos": sun_pos, "rim_col": rim_col, "rim_strength": rim_k * 0.92})
 	# Use distinct Blender hull plates, broken frames, truss girders and torn hull sections (never asteroid rocks).
-	var batch_count := mini(4, usable.size())
+	var batch_count := usable.size()
+	# Grave0, Grave1, etc. rotate through short draws without consuming the map RNG.
+	var first := str(parent.name).hash() % batch_count if n < batch_count else 0
 	var buckets: Array = []
 	for b in batch_count:
 		buckets.append([])
@@ -491,7 +493,7 @@ func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.2
 		buckets[i % batch_count].append([Transform3D(basis.scaled(aspect * sc), pos), 1.0 if rng.randf() < 0.14 else 0.0])
 	for b in batch_count:
 		if not (buckets[b] as Array).is_empty():
-			scatter(parent, usable[b], mat_plate if b % 2 == 0 else mat_frame, buckets[b])
+			scatter(parent, usable[(first + b) % batch_count], mat_plate if b % 2 == 0 else mat_frame, buckets[b])
 # the threat marker over a fight: a holographic diamond in the danger band's colour (set by map3d after the danger
 # estimate), the enemy faction's light at its centre
 func threat(parent: Node3D, at: Vector3, size: float, fac: String, elite: bool) -> MeshInstance3D:
