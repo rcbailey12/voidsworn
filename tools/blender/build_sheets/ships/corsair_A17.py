@@ -45,6 +45,23 @@ TOP = [
 
 def build(K):
     import kit as _k
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('hullbreaker_identity',
+        Path(__file__).resolve().parents[2] / 'kits/hullbreakers/identity.py')
+    _identity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(_identity)
+    # Cap the stepped saddle blocks and frame the lower armoured flank.
+    decks = [(a - slope - 0.04, b + 0.04, half - 0.05, top - 0.05, dy)
+             for _, a, b, half, _, top, slope, dy in TOP]
+    plan = _identity.flank_plan(HULL, 3.1,
+        (5.9, 5.25, 4.55, 3.9, 3.1, 2.25, 1.4, 0.6, -0.25, -1.1, -2.05, -2.9, -3.8, -4.6, -5.5),
+        (0.98, -0.38, -0.79), width=0.035, decks=decks)
+    # Leave the two forward bays under the dish rims without a work lamp.
+    plan['lamp_spots'] = [spot for spot in plan['lamp_spots'] if spot['origin'][0] < 5.0]
+    _identity.install(K, plan)
+    K.change('Issue 2916 V3: fitted bolted chine rails, bay ribs, inspection doors, tow fittings and work lamps',
+             'Recessed open bezels keep each running light clear on its original mount.')
     sy = lambda x, side: _k.sec_at(HULL, x)[1 if side > 0 else 2] * side  # noqa: E731
     K.mass('Base hull (head and flank tier)', K.hull(HULL, 'soot', shell=0.2, plates=dict(PL, seed=17, inv=['head_plates', 'belly_plates'])),
            'weathered grey and soot plate', note='narrow head over a cut-in jaw mouth, then the long low body')
@@ -197,8 +214,8 @@ def build(K):
     for side in (1, -1):
         K.vent('VS%s' % ('p' if side > 0 else 's'), (-5.0, 2.15 if side > 0 else -2.05, 0.92), (0, side, 0), 0.5, 0.45, inv='stern_vents')
         for i, x in enumerate((3.3, 1.85, 0.2, -1.6, -3.4)):
-            K.lamp('L%d%s' % (i, 'p' if side > 0 else 's'), (x, max(sy(x - 0.1, side), sy(x + 0.1, side), key=abs) + 0.02 * side, -0.88), (0, side, 0), inv='lamps')
-        K.lamp('LH%s' % ('p' if side > 0 else 's'), (-3.4, 2.15 if side > 0 else -2.05, 1.18), (0, side, 0), inv='lamps')
+            _identity.running_lamp(K, _k.HP, 'L%d%s' % (i, 'p' if side > 0 else 's'), (x, max(sy(x - 0.1, side), sy(x + 0.1, side), key=abs) + 0.02 * side, -0.88), (0, side, 0), inv='lamps')
+        _identity.running_lamp(K, _k.HP, 'LH%s' % ('p' if side > 0 else 's'), (-3.4, 2.15 if side > 0 else -2.05, 1.18), (0, side, 0), inv='lamps')
     K.hatchbox('HB1', (4.95, 0.0, 1.98), 0.35, 0.3, 0.12, inv='head_hatchboxes', note='framed box on the crown')
     K.hatchbox('HB2', (5.55, 0.85, 1.76), 0.25, 0.25, 0.1, inv='head_hatchboxes', note='framed box on the brow, port')
     K.hatchbox('HB3', (5.55, -0.85, 1.76), 0.22, 0.22, 0.1, inv='head_hatchboxes', note='framed box on the brow, starboard')

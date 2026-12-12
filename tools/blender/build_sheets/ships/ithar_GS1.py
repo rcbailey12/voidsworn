@@ -38,12 +38,11 @@ CLEFT = (-1.25, 1.15)         # the short cleft amidships
 
 
 def hk(name):
-    import importlib.util
-    key = 'ithar_' + name
-    if key not in sys.modules:
-        spec = importlib.util.spec_from_file_location(key, ROOT / 'tools/blender/kits/ithar' / (name + '.py'))
-        mod = importlib.util.module_from_spec(spec); sys.modules[key] = mod; spec.loader.exec_module(mod)
-    return sys.modules[key]
+    from importlib import import_module
+    kits = str(ROOT / 'tools/blender/kits')
+    if kits not in sys.path:
+        sys.path.insert(0, kits)
+    return import_module('ithar.' + name)
 
 
 def t_of(x):
@@ -142,6 +141,7 @@ def build(K):
         hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, side, radius=0.048)
     for i, (x, a, side) in enumerate(((-1.9, 0.0, 'port'), (1.5, math.pi, 'stbd'))):
         K.point('board', 'hp_board_%d' % i, skin(x - 0.3, a), side=side)
+    hk('identity').apply_ribbons(K, core)
     K.colour('opaque pearl ribbons, silver edges', XB, XS, 'eight long ribbons over the twisted core, two bracketing each lobe\'s crest')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')
     K.colour('soft white bloom', XS + 0.2, XS - 0.2, 'stern drive optic, no flame')

@@ -120,6 +120,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    old 0.42 cap (`stack.MOSAIC_MAX`) was removed by R555 (Ryan Dec 6 2026) for the blown-glass B "drawn cane" pick; a slender spindle, about 4 to 1; stones are cut and
    glowing, and optics are small glints, never domes (round 5 outside read, Nov 19). Judge each round at camera 170 beside the
    concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up. Glasswright refraction is allowed again (R555). **Blown body (Ryan Dec 6 2026 pick B "Drawn cane", issue 2964 run 13):** the hull is one blown gather, never parts laid on a body: `kits/ithar/blown_body.py` meshes each pod, the pulled bridge arches, the O1 swan neck and the cane lance as one signed-distance field joined with smooth fillets, then splits it into named objects only for export. Canes are swells of that one wall that spiral and pull to points; the coloured glass is the wall rolled inward in meniscus coves (`gw_blown` opens the lead lines, no Voronoi crackle); the O1 crown is cut level at the waist on an exact circle so it turns rigidly over a flexing neck (`weapons.blown_crown`, gw_flex 0 on the rim). The Prism (`ithar_GP1.py` BLOWN) is the pilot; the other hulls follow after Ryan's OK on it.
+   **Drawn-cane exception (R572).** Follow the Glasswright cane finish in `docs/playbooks/factions.md`. Every cane,
+   bridge and crown takes smooth combed glass with fine lengthwise strands. Omit pearl dashes, silver lines,
+   ripple and prism etch there. Keep cove glass hammering at a quarter of its former strength.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
    **Glasswright weapons** (Ryan Dec 5, issues 2959 and 2964): fixed fore lances roll the bow pearl ribbon into a long fluted
@@ -141,12 +144,12 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    Bank every upward pearl crown toward the ship's up in its shading normals (issue 2964 run 11, `hull.crown_normals`):
    tilts under 22 degrees keep 0.15 of their angle, fading back to the surface by 72, so the crown stays lit from any
    heading and the terminator falls on the shoulders; the detail normal's grain keeps 0.25 of its strength on those
-   crowns (`stack.bump_strength`). The satin pearl carries nacre streaks along each strand and a cool silver edge line
+   crowns (`stack.bump_strength`). On non-cane ribbons the satin pearl carries nacre streaks along each strand and a cool silver edge line
    (`stack.NACRE`, colour only). Ribbon tips near a lance root are drawn in under the barrel (`weapons.sink_into_root`).
    The Prism's bridges cross the cleft on a diagonal (`BRIDGE_SWEEP`), their seat under the knot stays level, and the
    stored-light strip runs tucked into the middle of the underside. The other knots seat their land 0.30 deep and rise on
    a concave curve (`KNOT_INSET`, `KNOT_FLARE`), so the knot flares out of the ribbon instead of sitting on a puck.
-   Run 12: the silver lines keep one satin roughness (`stack.SILVER_SATIN` 0.30, twist spread 0.06) and 0.30 of their
+   On non-cane ribbons the run 12 silver lines keep one satin roughness (`stack.SILVER_SATIN` 0.30, twist spread 0.06) and 0.30 of their
    detail normal, and the pearl grain also fades wherever the shading normal leans over 12 to 30 degrees off the face
    (`LEAN_FADE`), so ribbon edges never read as black-and-white speckle at full metal. A lance's land outline is eased
    round the barrel (`HEEL_EASE`, `HEEL_LEAD`: no flat flap where the bow skin falls away), and ribbon tips are held under
@@ -155,19 +158,19 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    to a rounded buried tip (`END_ROUND`).
 
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
-   two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
+   two-sided split, the pearl shell, non-cane silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
    value, with `PEARL_LIFT` 1.0; the two are the dials the pilot tunes in the game light, never per ship; rev 1's 0.86 greyed
    I8_37's warm white; silver and lead 1.0) and the stones, drive gems and smoked lining genuinely not
-   (0.0). The scale cue is fine prism etching on the pearl shell (`stack.ETCH`, `stack.etching`): bands of small
+   (0.0). On non-cane ribbons the scale cue is fine prism etching on the pearl shell (`stack.ETCH`, `stack.etching`): bands of small
    triangular prism facets round every ribbon at a fixed pitch along the ship, as frost only (a hair of colour and
    roughness, no relief), so it reads at camera 26 and stays below a pixel, with no sparkle, at camera 170. The lance stays
    smooth. The pearl shell is smooth poured nacre (issue 2440, Ryan Nov 30 2026: the V2 pilot read lumpy and rippled): no
    raised etching, strand ridges or silver lines in the normal relief, only a gentle one-octave ripple (`stack.RELIEF`
-   pearl_*); the strands and silver lines live in the colour and metal.
+   pearl_*); on these non-cane ribbons the strands and silver lines live in the colour and metal.
    **The Eclipse paint** (issue 642, set in `tools/blender/kits/eclipse/stack.py` for every Eclipse sheet ship, never on one
    ship; factions.md Eclipse and Ryan's rulings): a black shade with a thin ring of violet-white fire at its edge; all violet, no green on the hull (Ryan, Nov 20 2026,
-   issue 1419, replacing the green corona of Nov 10 and R237; the installed E11 to E14 keep the green until the stack is
-   repainted and rebaked, contrib/opus/plans/eclipse_1419.md). (1) Dark
+   issue 1419, replacing the green corona of Nov 10 and R237). See the dated Nov 29 violet install records in
+   `docs/ship_pipeline/FLEET.md`. (1) Dark
    violet-black plates, never lavender or grey: the stack's colours are the tones to show in the game. Since ship exteriors
    Wave 1 (issue 2408, R411 item 3) the stack is an authored look: its materials carry authored_look, the game's READ lift 2.2
    and metal 0.7 no longer apply to them, and the bake carries the old lift itself (lin() stops dividing by it), so a rebaked
@@ -176,7 +179,10 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    row. The two-sided PBR split (Wave 1 step 1): the coated plates are a satin composite, not metal (metallic 0.15 to 0.32),
    the machinery, rails and fasteners are the dark metal bus channels (0.86 to 0.92), worn edges reach bare metal. The scale
    cue is the alien one (Ryan, Nov 29 2026, plan section 8 item 1): hairline joints cut each monolith plate (`HAIRLINE`, under
-   half the panel seam's width), never windows, lamps or greebles; (2) separation by structure, not noise (Ryan, Nov 13 2026
+   half the panel seam's width), never windows, lamps or greebles; (2) **Finish history before Gatehouse.**
+   For current plating use the Eclipse Finish in `docs/playbooks/factions.md` (R571). Keep each hull's shape and
+   obtain the final views in item 17. The earlier E11 recipe below records the old finish through R243.
+   Separation by structure, not noise (Ryan, Nov 13 2026
    11:06 CST, on the first E11 picture: "Not a ton of details elsewhere, it looks like grainy paint almost. Everything kind of
    blends together"): clear value steps between big calm panels and plate families (near-black heat-shield plates most, deep
    violet, a lighter dusk violet, a few mauve and cool dark gunmetal plates, rare pale plates on small plates only), dark seams
@@ -184,7 +190,7 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    (matte), the body behind them (satin) and the machines (worked metal), no fine mottle or grain and almost no per-island tone;
    no rust or soot; a roughness floor of 0.50. R243 (Ryan, Nov 13): panels are dead even, ordered and aligned across the hull
    and crescent, with recessed seams and slight relief; the stack bakes that relief into the hull's detail normal. E11's
-   accepted colour pairs stay unchanged. This order is the Eclipse's own, never the Hullbreakers' patchwork;
+   accepted colour pairs belonged to that pass. Preserve the ordered layout across hull and crescent.
    (3) the corona is light, not paint (Ryan, same message: "that green looks so plain
    and stark, just like neon paint"; still binding in violet): the corona line on every shade rim is a faint ring of light, thin at rest,
    brighter arcs and dimmer stretches along it with a few short breaks, a soft falloff into the plate edge, cold violet-white at
@@ -368,8 +374,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    - Sacs, glands, weapon roots, spines, engines and armour plates grow out of the body. The surface flows from the shell
      into each part in one continuous form (tissue that thins, folds and wraps into it), with no collar ring, stacked disc,
      hard rim or seam where a part meets the body.
-   - The grown C1+A3b shell and its satin stack are the kit default on every Chorus hull (Ryan's R547 "Roll it out",
-     Dec 6 2026, issue 3018 run 3). `plates.armadillo` and `plates.dome_caps` grow the plates and sac chitin into the
+   - The grown C1+A3b shell and its satin stack are the kit default on every Chorus hull (Ryan's "Roll it out",
+     Dec 6 2026, issue 3018 run 3). Item 17 still gates each ship's final bake and install.
+     `plates.armadillo` and `plates.dome_caps` grow the plates and sac chitin into the
      skin with no switch set; `R209_LOOK_VARIANT` only names a private B21_11 comparison in its preview root (C0 is the
      old shell). Stage 5's `stack_cover_selftest.py` and stage 7's `check_export.py` fail a Chorus bake that fell back.
    - B21_11 flank mouths train with the turret aim clock, up to 32 degrees either way. Paint the continuous skin before export
@@ -443,7 +450,8 @@ review sheets in the job's shots folder. No test export is installed into the li
 ## 2. Inputs (what must exist before a hull is started)
 
 The fleet list (docs/ship_pipeline/FLEET.md, made from docs/ship_pipeline/fleet.json; issue 1421) names, for every ship the
-game draws, the concept Ryan approved, its ruling, its job and whether the new build is installed. Read its row before
+game draws, the concept Ryan approved, its ruling, job and manifest stage. Check look acceptance separately.
+A PC install requires its own receipt for the exact build. Read the row before
 writing a concept or build brief, and copy its "Approved pick" line into the brief. A new pick is added to fleet.json in
 the same pull request that records it.
 
@@ -811,12 +819,16 @@ concept is one of the old ones: the redo replaces the concept, not the recipe.
 
 ## 7. Job template (one ship through the recipe)
 
+The example uses the Blender specialization (RULEBOOK 2.6). Follow the dated line in contrib/opus/LOOP.md
+"The seats" for new assignments. Match Owner and Branch, pick one Tier (light, normal or heavy), add Base only
+for a dependency and include Effort (Codex) or Models (Muse) where applicable. Queue GPU runs on the PC.
+
 ```
-Owner: opus (Board assigns the API arm or a closeout helper; RULEBOOK 2.6)
+Owner: opus
 Brief: docs/playbooks/ships.md (section 0 binds); docs/ship_pipeline/RECIPE.md; docs/playbooks/factions.md (the FACTION sheet); the ship's build sheet docs/ship_pipeline/build_sheets/SHIP/
 Deliver to: tools/recipe/ships/SHIP.json, tools/blender/kits/FACTION/ (only what this hull adds), docs/shots/ships/SHIP/ (blob sweep, bench sheet), docs/ship_pipeline/build_sheets/SHIP/manifest.json
 Branch: opus/issue-<number>
-Effort: one assigned builder; GPU jobs through the PC queue
+Tier: normal
 Done when: stages 1 to 7 end without FAILED; the outline overlap is reported, the audit and check_export.py pass and their output is pasted in the report; the manifest matches the build sheet (run_all_checks); a break render of every break line shows decks and frames, never a hollow; the nine-cell blob sweep and one battle camera bench image are committed. What Ryan will see: the ship at the battle camera beside its concept.
 Approved pick: <the line from `node contrib/opus/tools/fleet_list.js --pick "FACTION|Class"`: the concept Ryan approved, with its ruling>
 Build sheet: docs/ship_pipeline/build_sheets/SHIP/ (passed standard.md on <date>; Ryan's look on <date>)
@@ -834,9 +846,10 @@ results, and every change made to the sheet. A build pull request without it com
 
 ## 8. Seat
 
-The Board assigns the Blender build and recipe run (RULEBOOK 2.6). Codex makes concept pictures and runs captures and
-benches that shape no ship. Muse supplies written design, research and reviews (R451). DeepSeek does well-specified tool
-repairs until its API credit runs out, then an Opus worker (R557) (a check, a table, a file format). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
+The Board assigns the Blender build and recipe run under RULEBOOK 2.6. Keep the Blender specialization and
+existing assignments. Follow the dated routing in contrib/opus/LOOP.md "The seats" for new tasks, including
+tool repairs and captures. Codex makes concept pictures. Muse supplies written design, research and optional
+feedback on finished work (R451, R541). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
 puts one image in front of Ryan. Hand a picture back to the Board whenever a gate passes but the ship looks wrong:
 a pass on the numbers is not a pass on the look.
 

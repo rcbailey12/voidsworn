@@ -1,6 +1,6 @@
 extends RefCounted
 # Admiral, enemy flagship, Nemesis, and situational combat lines (R37 + reactive variety upgrade).
-# Presentation only: reads rules view() and event stream, never modifies rules state, never touches rules PRNG.
+# Presentation only. The campaign owns saved dialogue memory. Voice never touches the rules PRNG.
 
 const Tokens := preload("res://story/tokens.gd")
 const RivalScript := preload("res://story/rival.gd")
@@ -140,6 +140,7 @@ func setup_from_rules(R, view: Dictionary) -> void:
 	_R = R
 	setup(view, {
 		"admiral": adm,
+		"flags": run.get("flags", {}) if run is Dictionary else {},
 		"admiral_name": str(ADM.get(adm, {}).get("n", adm)) if ADM is Dictionary else adm,
 		"enemy_name": str(FAC.get(str(cfg.get("fac", "")), {}).get("n", "the enemy")) if FAC is Dictionary else "the enemy",
 		"fac": str(run.get("fac", "")) if run is Dictionary else "",
@@ -242,10 +243,16 @@ func _fill(t: String) -> String:
 	return out
 
 
+# Only the player's voice pools change. The enemy Maw has its own Memory.
+static func player_pool(lines: Dictionary, flags, moment: String):
+	if flags is Dictionary and flags.has("ch_hunger") and lines.get("hunger", {}).has(moment):
+		return lines["hunger"][moment]
+	return lines.get(moment)
+
 func adm_text(moment: String) -> String:
 	var adm := str(info.get("admiral", ""))
 	var A: Dictionary = V.get("admirals", {}).get(adm, {})
-	var t = A.get(moment)
+	var t = player_pool(A, info.get("flags"), moment)
 	if t == null:
 		return ""
 	var picked := _pick_from(t, "adm:%s:%s" % [adm, moment], moment)
@@ -256,7 +263,7 @@ func sit_text(cat: String, key: String) -> String:
 	var fac := str(info.get("fac", ""))
 	if fac == "" or key == "" or S.is_empty():
 		return ""
-	var pool = S.get(cat, {}).get(fac, {}).get(key)
+	var pool = player_pool(S.get(cat, {}).get(fac, {}), info.get("flags"), key)
 	if pool == null:
 		return ""
 	var picked := _pick_from(pool, "sit:%s:%s:%s" % [cat, fac, key], key)
@@ -297,6 +304,7 @@ func _ctx() -> Dictionary:
 		"you": admiral_name(),
 		"flagship": str(info.get("flagship_name", "")) if str(info.get("flagship_name", "")) != "" else "your flagship",
 		"player_fac": str(info.get("fac", "")),
+		"flags": info.get("flags"),
 	}
 
 
@@ -306,7 +314,13 @@ func _nem_text(k: String) -> String:
 		return ""
 	var bag = _spoken_bag() if (str(info.get("run_key", "")) != "" or _mem_override != null) else null
 	if k == "open":
-		return rival.opening(nem, int(info.get("sector", 1)), int(info.get("seed", 0)), _ctx(), bag)
+		var sector := int(info.get("sector", 1))
+		var ctx := _ctx()
+		# Battle API shares RUN with the campaign. Only spoken story beats need a save field.
+		if sector >= 3 and _R != null and "RUN" in _R and _R.RUN is Dictionary:
+			if not (_R.RUN.get("storyMemory") is Dictionary): _R.RUN["storyMemory"] = {}
+			ctx["story_memory"] = _R.RUN["storyMemory"]
+		return rival.opening(nem, sector, int(info.get("seed", 0)), ctx, bag)
 	return rival.line(k, nem, int(info.get("seed", 0)), _ctx(), bag)
 
 

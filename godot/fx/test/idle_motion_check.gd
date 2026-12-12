@@ -552,6 +552,12 @@ func _sunward_3140_interaction_checks() -> void:
 		var g1 := sv.nozzle_glows[1] as Sprite3D
 		var init_l0: Vector3 = hp0.global_transform.affine_inverse() * g0.global_position
 		var init_l1: Vector3 = hp1.global_transform.affine_inverse() * g1.global_position
+		var collider := Node3D.new()
+		sv.hull_pivot.add_child(collider)
+		collider.transform = Transform3D(Basis(Vector3.UP, 0.2), Vector3(1.5, 0.3, -0.7))
+		sv.follow_rest(collider)
+		var relative := sv.hull.transform.affine_inverse() * collider.transform
+		var attached := true
 		var start_xf: Transform3D = sv.hull.global_transform
 		var max_move := 0.0
 		var max_rot_deg := 0.0
@@ -560,6 +566,7 @@ func _sunward_3140_interaction_checks() -> void:
 		for _f in 600:
 			sv._step_motion(1.0 / 60.0)
 			var cur_xf: Transform3D = sv.hull.global_transform
+			attached = attached and collider.transform.is_equal_approx(sv.hull.transform * relative)
 			max_move = maxf(max_move, cur_xf.origin.distance_to(start_xf.origin))
 			var rel: Basis = start_xf.basis.orthonormalized().inverse() * cur_xf.basis.orthonormalized()
 			max_rot_deg = maxf(max_rot_deg, rad_to_deg(rel.get_rotation_quaternion().get_angle()))
@@ -574,6 +581,7 @@ func _sunward_3140_interaction_checks() -> void:
 		check(max_move > 0.25 and max_rot_deg > 0.5 and max_local_drift < 1e-4 and always_recessed,
 			"3140+3157: parked Sunward nozzle_glows stay recessed and locked to hp_eng across 600 swaying frames (move=%.3f, rot=%.2f deg, drift=%.6f)"
 			% [max_move, max_rot_deg, max_local_drift])
+		check(attached, "debris collider follows hull translation and rotation across all 600 frames")
 		var rcs_counts: Dictionary = sv.attach.attach_counts.get("rcs", {}) if sv.attach != null else {}
 		var align_dot: float = (sv.last_puff_rcs.get("dir", Vector3.ZERO) as Vector3).normalized().dot(
 			(sv.last_puff_rcs.get("mouth_dir", Vector3.ZERO) as Vector3).normalized()) if not sv.last_puff_rcs.is_empty() else 0.0
@@ -584,6 +592,15 @@ func _sunward_3140_interaction_checks() -> void:
 			and int(rcs_counts.get("ray", 0)) == 0,
 			"3140+3157: station-keeping trims on 2-bow-only modeled Sunward export emit from exact mouths along mouth_dir with zero fallback/rays (trims=%d/%d, align=%.5f, fb=%d, ray=%d)"
 			% [sv.trim_jets, sv.trim_asked, align_dot, sv.puff_fallback_count, int(rcs_counts.get("ray", 0))])
+		sv.calm = true
+		sv._sway_v = Vector3.ONE
+		for _f in 40:
+			sv._step_motion(1.0 / 60.0)
+		check(sv._sway_last.is_empty() and sv._sway_v == Vector3.ZERO, "settled sway clears trim velocity")
+		sv._sway_last = {"off": Vector3.ONE, "yaw": 0.1}
+		sv._sway_v = Vector3.ONE
+		sv.revive()
+		check(sv._sway_last.is_empty() and sv._sway_v == Vector3.ZERO, "revival clears trim history")
 	holder.free()
 	SV.clear_static()
 

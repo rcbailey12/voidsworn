@@ -14,7 +14,7 @@ extends Node3D
 # left-drag or WASD pan, wheel zoom.
 
 signal finished(result: Dictionary)
-signal storm_drained(pos: Vector3)
+signal storm_drained(pos: Vector3, unit_id: String, footprint: PackedVector3Array)
 signal arrival(units: Array)   # F1: reinforcements are arriving (the acceptance trace films it)
 signal wings_together(n: int)   # F1: your strike craft just started their moves together (the trace films it)
 signal recording_cue(kind: String, text: String)
@@ -2907,6 +2907,22 @@ func _pos(id) -> Vector3:
 	return Vector3.ZERO
 
 
+# The visual centre of a two-hex ship lies between terrain cells. Send the
+# occupied cell centres separately so either end can trigger the storm patch.
+func _emit_storm_drain(unit_id: String, batch_view := {}) -> void:
+	var unit: Dictionary = VU.get(unit_id, {})
+	for row in batch_view.get("units", []):
+		if row["id"] == unit_id:
+			unit = row
+			break
+	if unit.is_empty():
+		return
+	var footprint := PackedVector3Array()
+	for cell in unit.get("foot", [unit]):
+		footprint.append(board.hex_world(cell.q, cell.r))
+	storm_drained.emit(_pos(unit_id), unit_id, footprint)
+
+
 func _name(id) -> String:
 	return str(VU[id]["name"]) if VU.has(id) else "?"
 
@@ -3221,7 +3237,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var lbl := {"fire": ["Fire", "#f08a4b"], "acid": ["Acid", "#c8e04a"], "tidal": ["Tidal stress", "#c79bff"], "storm": ["Ion storm", "#9fd4ff"]}.get(str(e["kind"]), ["", "#ffffff"])
 			_float(e["unit"], "%s −%d" % [lbl[0], int(e["hull"])] if float(e["hull"]) > 0 else str(lbl[0]), Color(lbl[1]))
 			if e["kind"] == "storm" and views.has(e["unit"]):
-				storm_drained.emit(_pos(e["unit"]))
+				_emit_storm_drain(e["unit"], batch_view)
 			if gfx != null and gfx.has_method("tick"):
 				gfx.tick(str(e["unit"]), str(e["kind"]))
 			await wait(120.0)
@@ -8457,7 +8473,9 @@ func _attack_tip(t_id: String) -> String:
 			right = "[color=#7c8674]blocked[/color]"
 		rows += "%s  %s\n" % [str(vw["name"]), right]
 		if i in firing:   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
-			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(gsrc, w, tu, float(tg.get("hit", 0)))]
+			var why_source: Dictionary = gsrc.duplicate()
+			why_source["sureUsed"] = tg["sureUsed"]
+			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(why_source, w, tu, float(tg.get("hit", 0)))]
 	if shot != null:
 		# Codex on PR 1643: the side it hits and the rear arc are read from the ghost, as the damage is
 		quad = int(api.R.shieldQuad(tu, gsrc))
@@ -10032,12 +10050,22 @@ func _float_at(pos: Vector3, text: String, col: Color, dy := 0.0) -> void:
 	floats.append({"lbl": lbl, "pos": pos, "t": 0.0, "dy": dy * hud.k})
 
 
+# Walk picks in commit order. An unassigned gun would fire after every planned attack.
+func _prior_guns(id: String, tid: String, first: int) -> Array:
+	var prior := []
+	if id == sel:
+		for pick in aims:
+			for i in pick["guns"]:
+				if pick["tid"] == tid and i == first: return prior
+				prior.append(i)
+	return prior
+
 # Presentation queries after _api_join. Each gun tooltip estimates that gun alone.
 func _volley_preview(id: String, guns: Array, tid: String, st = null, sec := "") -> Dictionary:
 	if guns.is_empty(): return {}
 	var u = api.unit(id)
 	var source = u if st == null else api.R.stateView(u, st)
-	return api.R.previewVolley(source, guns, api.unit(tid), sec if sec != "" else null)   # issue 2033: a called section costs aim
+	return api.R.previewVolley(source, guns, api.unit(tid), sec if sec != "" else null, _prior_guns(id, tid, guns[0]))
 
 
 func _fire_preview(id: String, wi: int, tid: String) -> Dictionary:
@@ -10051,8 +10079,7 @@ func _fire_preview_at(id: String, wi: int, tid: String, st: Dictionary) -> Dicti
 	if u == null or t == null or wi < 0 or wi >= u["weapons"].size(): return {}
 	var source = api.R.stateView(u, st)
 	if not api.R.canFire(source, u["weapons"][wi], t): return {}
-	var sec := _aim_sec(tid)
-	var preview: Dictionary = api.R.previewVolley(source, [wi], t, sec if sec != "" else null)[wi]   # issue 2033
+	var preview: Dictionary = api.R.previewVolley(source, [wi], t, _aim_sec(tid), _prior_guns(id, tid, wi))[wi]
 	preview["bears"] = true
 	return preview
 

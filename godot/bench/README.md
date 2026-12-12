@@ -22,8 +22,9 @@ look_bench.bat origin/main none               one commit, no comparison
 look_bench.bat origin/main <commit> go        the same, but first wait for Downloads\voidsworn_test\look_bench\go.txt
 ```
 
-It uses a leased GPU slot for the game and keeps that slot's Godot import cache. It stages only the files from the pinned
-bench tool, copies in the PC-built hulls from `LB_SHIPS` and imports without a GPU booking. The watchdog books only the
+The leased warm slot keeps its Godot import cache, stages the fleet from `build\godot` and ignores `LB_SHIPS`.
+To use another built Godot folder, set `LB_SHIPS` in a private wrapper with `LB_FRESH=1` and `OJ_SLOTS=0`.
+The bench stages the pinned bench tool files and imports without a GPU booking. The watchdog books only the
 render. Sheets use Python with Pillow. Compatible game pins older than the bench tool can still be benched. Results in
 `runs\<commit>\` are reused. Sheets land in `sheets\<before>_vs_<after>\` and the folder opens.
 
@@ -64,9 +65,9 @@ python tools/pc/jobs/look_bench_sheets.py --after DIR [--before DIR2] --out SHEE
   clocks. So the wreck physics, which the game runs on real time (R118), is frame-locked here and deaths repeat.
 - Each part starts on a frame grid (a multiple of 900 drawn frames) after its world is built twice (the second build reuses the
   baked sky in one frame), so bake time on the PC does not shift the shader clock.
-- `render/ship_view.gd` runs its idle bob and station-keeping jets on the wall clock (`Time.get_ticks_msec`, lines 1277 and 1282):
-  the bench turns ShipView processing off, so ships hold still and those jets are not drawn. Shake is off; hit pause and death
-  slow motion stay on.
+- The bench disables ShipView processing, so stills omit idle sway and station-keeping jets. Gameplay uses
+  the FX clock when available. Judge sway and jets in a motion-enabled clip. Shake is off in the bench.
+  Hit pause and death slow motion stay on.
 - Measured (`docs/shots/look_bench/README.md`): two runs after the first on a checkout match to the pixel on all 2,484 stills,
   deaths and the storm included; the first run after an import is off by up to 1.63 levels on a few stills. The tolerance is
   2.0 levels per still (the sheet maker's default). No still is exempt.

@@ -2047,9 +2047,14 @@ def bone_crest(length, h, w=None, knuckles=3, seed=0, jagged=0.0):
     V, F = prism(secs)
     V = [(x, y * (1 + 0.12 * math.sin(7 * x + seed)), z) for (x, y, z) in V]
     p.add('blade', 'body', 'bone', (V, F))
-    for i, (pk, hk) in enumerate(zip(peaks, hts)):
-        t = pk + 0.5; x = -length / 2 + length * t
-        p.add('edge%d' % i, 'body', 'bone', blob(w * 0.22, w * 0.2, h * 0.12, centre=(x, 0, top(t) - h * 0.02), nu=12, nv=8, seed=seed + i, amp=0.2))
+    for i, pk in enumerate(peaks):
+        t = pk + 0.5
+        # The centre of the blade runs between equal-height vertices 4 and 5.
+        # Interpolate the built sections, leaving half a knob radius in the bone.
+        j = int(t * k)
+        z0, z1 = (secs[s][1][4][1] for s in (j, j + 1))
+        ridge = z0 + (z1 - z0) * (t * k - j)
+        p.add('edge%d' % i, 'body', 'bone', blob(w * 0.22, w * 0.2, h * 0.12, centre=(length * pk, 0, ridge + h * 0.06), nu=12, nv=8, seed=seed + i, amp=0.2))
     for g in range(int(length / 0.12)):
         t = (g + 0.5) * 0.12 / length
         x = -length / 2 + length * t; zt = top(t)
@@ -2080,6 +2085,57 @@ WEAPONS['sporeb'] = dict(
             'bands across it in a slow rhythm, a muted matte amber blush in the shallow valleys between the bands (never an open '
             'groove, never a glow), and at its front a closed muscular sphincter, puckered shut, that squeezes the burst out. Fixed: '
             'the swarm turns onto its prey on a strafing run, as a bomber does.'))
+
+
+SUBPARTS['bow_launcher'] = ['root', 'sphincter', 'bore', 'fold']
+WEAPONS['torp'] = dict(
+    name='Seed pod', rules='Godot b_spitter slot 2, torp F (#1988)',
+    lore='The Chorus grows a single seed in a muscular pocket below the spine gland.',
+    design='Swept chin, puckered annular lip, deep umber throat and radiating folds.')
+
+
+def bow_launcher():
+    """Spitter seed pocket. Local +X leaves the mouth at the origin."""
+    part = Part('launcher')
+    part.type = 'bow_launcher'
+    steps = 64
+
+    def contour(name, mat, profile, lobes, ripple):
+        # Follow the outside forward, roll over the lip, then return down the
+        # inside. Every section is annular, with no face spanning the mouth.
+        verts, faces = [], []
+        for j, (x, radius, lift) in enumerate(profile):
+            for i in range(steps):
+                a = math.tau * i / steps
+                flute = math.cos(lobes * a + 2.7 * x) + 0.32 * math.sin(3 * a)
+                r = radius * (1 + ripple * flute)
+                verts.append((x + ripple * 0.11 * flute, r * math.cos(a), lift + r * math.sin(a)))
+                m, n = j * steps, ((j + 1) % len(profile)) * steps
+                h = (i + 1) % steps
+                faces.append((m + i, m + h, n + h, n + i))
+        part.add(name, 'mount', mat, (verts, faces))
+
+    contour('root', 'flesh', [
+        (-.94, .065, .11), (-.81, .158, .10), (-.65, .217, .057), (-.48, .243, .022),
+        (-.32, .248, 0), (-.175, .225, 0), (-.085, .204, 0), (-.048, .178, 0),
+        (-.059, .15, 0), (-.19, .141, 0), (-.45, .14, 0), (-.56, .08, .012),
+        (-.79, .035, .085)], 9, .038)
+    contour('sphincter', 'tissue', [
+        (-.115, .168, 0), (-.073, .197, 0), (-.031, .19, 0), (-.006, .167, 0),
+        (0, .145, 0), (-.017, .128, 0), (-.057, .121, 0), (-.105, .134, 0)], 9, .065)
+    contour('bore', 'pit', [
+        (-.52, .105, 0), (-.42, .156, 0), (-.072, .159, 0), (-.047, .131, 0),
+        (-.108, .116, 0), (-.20, .124, 0), (-.31, .116, 0), (-.42, .107, 0),
+        (-.49, .067, 0)], 9, .025)
+    part.add('fundus', 'mount', 'pit', blob(.093, .143, .143, centre=(-.525, 0, 0), amp=.026))
+    for i in range(9):
+        a = i * math.tau / 9
+        points = [Vector((x, r * math.cos(a - .3*x), lift + r * math.sin(a - .3*x)))
+                  for x, r, lift in ((-.70, .173, .074), (-.54, .234, .034), (-.36, .25, .01),
+                                     (-.23, .245, 0), (-.15, .226, 0), (-.068, .185, 0))]
+        part.add('fold%d' % i, 'mount', 'flesh2', tube(points, [.009, .023, .032, .030, .024, .009], n=10))
+    part.fit = dict(exits=[dict(pos=P((0, 0, 0)), axis=D((1, 0, 0)), radius=.10)])
+    return part
 
 
 def rocket_rack(rows, cols, cell, depth, variant=0):

@@ -178,7 +178,9 @@ static func nem_dossier(C) -> Array:
 			var entry = C.BattleAPI.nem_entry(C.NEM_TRAITS, t, N["fac"])
 			if entry is Dictionary: ts.append("[b]" + str(entry["n"]) + "[/b] (" + str(entry["d"]).trim_suffix(".") + ")")
 		if not ts.is_empty(): out.append(["text", "Strengths: " + ", ".join(PackedStringArray(ts))])
-	if beh.get("d") != null: out.append(["text", str(C.nemSay(str(beh["d"]), N))])
+	if beh.get("strike") == "raid" and C._is_chorus():
+		out.append(["text", "At full clock, raiders steal 25% of our biomass. Below 30 biomass, they can tow a non-flagship bio-ship under 25% carapace if we have at least three. Kill the commander to recover it all. Each escape adds a raider."])
+	elif beh.get("d") != null: out.append(["text", str(C.nemSay(str(beh["d"]), N))])
 	var warn := nem_warn(C, N)
 	if warn != "": out.append(["warn", warn])
 	var ck: float = C.nemClockGet()
@@ -388,6 +390,14 @@ static func here_name(C) -> String:
 	return stop_name(C, n)
 
 
+static func condition_detail(C, cond) -> String:
+	if cond == null: return ""
+	if C._is_chorus():
+		if cond == C.SECTOR_CONDS["scarce"]:
+			return "Growth Cradle costs rise 20%. Regrowth restores 25% less. Battles yield 25% more biomass."
+		return str(cond["d"]).replace("credits", "biomass")
+	return str(cond["d"])
+
 # The sector in words: who holds it, the sector condition, the rival raiders, the cores in range and the run's Heat rules.
 # The header carries holder and cond; the rest sits in the Map key under "This sector".
 static func sector_notes(C) -> Dictionary:
@@ -407,7 +417,7 @@ static func sector_notes(C) -> Dictionary:
 		for kk in R["heat"]:
 			if C.HEAT.has(kk): heat.append({"n": str(C.HEAT[kk]["n"]), "d": str(C.HEAT[kk]["d"])})
 	return {"holder": str(F.get("n", "")), "holder_blurb": str(F.get("blurb", "")),
-		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": str(cond["d"]) if cond != null else "",
+		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": condition_detail(C, cond),
 		"rivals": rivals, "cores": cores, "heat": heat, "heat_level": float(C.heatLevel(R["heat"])) if R.get("heat") is Array and R["heat"].size() > 0 else 0.0}
 
 

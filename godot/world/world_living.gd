@@ -1684,29 +1684,20 @@ func _ensure_storm_corona() -> void:
 	_corona_mmi = mmi
 
 
-func _find_drained_ship(pos: Vector3):
-	var effects = _find_effects()
-	if is_instance_valid(effects):
-		var ships = effects.get("ships")
-		if ships is Dictionary:
-			var best = null
-			var best_d2 := 100.0
-			for s in (ships as Dictionary).values():
-				if s == null or not is_instance_valid(s.get("root")):
-					continue
-				var sp: Vector3 = (s.root as Node3D).global_position if (s.root as Node3D).is_inside_tree() else (s.root as Node3D).position
-				var d2 := Vector2(sp.x - pos.x, sp.z - pos.z).length_squared()
-				if d2 < best_d2:
-					best_d2 = d2
-					best = s
-			if best != null:
-				return best
-	return null
+func _can_follow_corona_ship(ship) -> bool:
+	if not is_instance_valid(ship) or ship.dead or ship.gone:
+		return false
+	var ship_root = ship.root
+	return is_instance_valid(ship_root) and not ship_root.is_queued_for_deletion()
 
 
-func _spawn_storm_corona(pos: Vector3, soft := false) -> void:
+func _spawn_storm_corona(pos: Vector3, unit_id: String, soft := false) -> void:
 	_ensure_storm_corona()
-	var ship = _find_drained_ship(pos)
+	var effects = _find_effects()
+	var ships = effects.get("ships") if is_instance_valid(effects) else null
+	var ship = ships.get(unit_id) if ships is Dictionary else null
+	if not _can_follow_corona_ship(ship):
+		ship = null
 	var use_surface := ship != null and ship.get("hull") != null and not (ship.hull.sp as PackedVector3Array).is_empty()
 	var xf: Transform3D = ship.xf() if use_surface else Transform3D(Basis.IDENTITY, pos)
 	var reach := clampf(float(ship.hull.L) * 0.18, 1.6, 5.2) if use_surface else 2.8
@@ -1788,11 +1779,13 @@ func _update_storm_corona(reduced: bool) -> void:
 		var w1: Vector3 = arc["w1"]
 		var wn: Vector3 = arc["wn"]
 		var ship = arc["ship"]
-		if ship != null and is_instance_valid(ship.get("root")):
+		if _can_follow_corona_ship(ship):
 			var xf: Transform3D = ship.xf()
 			w0 = xf * (arc["lp0"] as Vector3)
 			w1 = xf * (arc["lp1"] as Vector3)
 			wn = (xf.basis * (arc["ln"] as Vector3)).normalized()
+		else:
+			arc["ship"] = null
 		var offset := wn * 0.14
 		var p0 := w0 + offset
 		var p1 := w1 + offset
@@ -1809,13 +1802,13 @@ func _update_storm_corona(reduced: bool) -> void:
 	_corona_mmi.visible = true
 
 
-func _queue_storm_tick(pos: Vector3) -> void:
+func _queue_storm_tick(pos: Vector3, unit_id: String, footprint: PackedVector3Array) -> void:
 	if not visible:
 		return
 	for patch in _storm_patches:
-		for p in patch.points:
-			if Vector2(pos.x - p.x, pos.z - p.z).length_squared() <= 100.0:
-				patch.pending.append(pos)
+		for cell in footprint:
+			if patch.points.has(cell):
+				patch.pending.append({"pos": pos, "unit_id": unit_id})
 				return
 
 
@@ -1831,10 +1824,11 @@ func _present_storm_ticks(reduced: bool) -> void:
 		# An unusually large batch waits for free shader slots. Book each cue
 		# when it starts so the counter sees weapon and lightning overlap.
 		while not pending.is_empty() and flares.size() < ION.TICK_FLARE_SLOTS:
-			var pos: Vector3 = pending.pop_front()
+			var tick: Dictionary = pending.pop_front()
+			var pos: Vector3 = tick.pos
 			var soft: bool = is_instance_valid(effects) and not effects.flash_at(pos, effects.now, 36.0, 0.0, STORM_TICK_LIFE)
 			flares.append({"pos": pos, "start": clock, "soft": soft})
-			_spawn_storm_corona(pos, soft)
+			_spawn_storm_corona(pos, tick.unit_id, soft)
 		var values := PackedVector4Array()
 		if not flares.is_empty():
 			values.resize(ION.TICK_FLARE_SLOTS)

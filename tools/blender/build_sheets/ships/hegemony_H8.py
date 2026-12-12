@@ -2,7 +2,7 @@
 # destroyer", class Destroyer, 9.5 world units). Issue 1412. Shape of record: Muse run 3 (issue 1146, PR 1707):
 # contrib/muse/design/class_family_hegemony_2026_11/cordon_sheet.webp and cordon_beauty.webp, copied to
 # docs/ship_pipeline/build_sheets/hegemony_H8/concept_*.jpg; designs.md "CORDON" is the table. Ryan took the Cordon Nov 22 2026.
-# Rules: ion F (1 shot), turbo T (the Plasma lance, 2 shots); ability ionpulse; no hangar.
+# Rules: ion F (1 shot), turbo T (the Plasma lance, 2 shots), torp F (Module torpedo, 1 shot); ability ionpulse; no hangar.
 # Designer of record: the Opus builder, the Board the final designer (R205, R207, R233, R236): the concept is a base.
 # Family pattern: the Dominion (hegemony_H10.py, its ion accelerator shared), the Picket (hegemony_H7.py): pale grey module
 # plate, the faceted section round a vertical flank band with the blue line, module bands with a deep seam, the flush panel grid.
@@ -38,6 +38,10 @@ XS = TIP - LENGTH + ENGINE_SETBACK
 XB = 3.8                        # the trench's back wall: the block's loft ends here, the bow frame runs on to the face
 STEP = TIP - LENGTH * 0.35      # the step: the ion block's aft face, the aft body starts here
 TRENCH = dict(w=1.1, h=0.6, zc=-0.05)
+TORP_Y = 0.99                   # twin bow-cheek modular torpedo silos flanking the ion trench (Issue #1988, torp F)
+TORP_Z = TRENCH['zc']
+TORP_DEPTH = 0.56               # recessed silo depth inside bow cheek, well ahead of XB=3.8
+TORP_REACH = 0.056              # proud titanium bezel x_max = 4.806 < TIP = 4.821 (preserves model_length = 9.5)
 BANDS_B = (2.75,)               # module band on the ion block
 BANDS_A = (STEP - 0.12, TIP - LENGTH * 0.70)
 TURRET = 2.55                   # the lance stays on the high deck and clear of the forward break
@@ -252,6 +256,27 @@ def build(K):
     bpy.context.view_layer.objects.active = bowf
     bpy.ops.object.modifier_apply(modifier=cut.name)
     bpy.data.objects.remove(cutter, do_unlink=True)
+    # Cut twin recessed blind torpedo silo pockets into the blunt bow cheeks flanking the ion trench (Issue #1988, torp F).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        tc = K.box('torp_silo_cutter_%s' % sn, XF - TORP_DEPTH - 0.03, XF + 0.04,
+                   side * TORP_Y - 0.132, side * TORP_Y + 0.132,
+                   TORP_Z - 0.132, TORP_Z + 0.132, 'hgrey', grp='hull')
+        tcut = bowf.modifiers.new('torp silo %s' % sn, 'BOOLEAN')
+        tcut.operation = 'DIFFERENCE'; tcut.solver = 'EXACT'; tcut.object = tc
+        bpy.context.view_layer.objects.active = bowf
+        bpy.ops.object.modifier_apply(modifier=tcut.name)
+        bpy.data.objects.remove(tc, do_unlink=True)
+    # Triangulate boolean-cut concave n-gons on bowf so the recessed silo openings stay strictly hollow in every tool.
+    import bmesh as _bm_h8
+    _bm = _bm_h8.new()
+    _bm.from_mesh(bowf.data)
+    _ngons = [f for f in _bm.faces if len(f.verts) > 4]
+    if _ngons:
+        _bm_h8.ops.triangulate(_bm, faces=_ngons)
+        _bm.to_mesh(bowf.data)
+        bowf.data.update()
+    _bm.free()
     K.mass('Bow face round the ion trench', bowf, 'pale grey module plate', note='the blunt bow face (never a ship\'s stem): the block\'s facets run to it, the trench recessed in its middle')
     K.mark('bow_face', 'hull', ['facet', 'step', 'chamfer'])
     for k, (y0, y1, z0, z1) in enumerate(((-tw - 0.1, tw + 0.1, tz + th + 0.04, tz + th + 0.13), (-tw - 0.1, tw + 0.1, tz - th - 0.2, tz - th - 0.04),
@@ -262,6 +287,31 @@ def build(K):
     for s_ in (1, -1):
         K.box('H8_bowtrim_%s' % ('p' if s_ > 0 else 's'), XF, XF + 0.06, tw if s_ > 0 else -tw - 0.035, tw + 0.035 if s_ > 0 else -tw, tz - th, tz + th, 'htrim', grp='hull')
     ion_trench(K, (XB, 0.0, tz), XF - XB, TRENCH['w'], TRENCH['h'], coils=3, r=0.3, open_roof=True)
+    # Issue #1988: Module torpedo (torp F, 1 shot): twin symmetrical modular bow silos flanking the ion trench,
+    # registered as ONE fixed forward launcher so each 1-shot salvo alternates cleanly port/starboard (weapon_match SPLIT).
+    torp_origin = Vector((XF, 0.0, TORP_Z))
+    torp_part = HP.bow_launcher(gap=2.0 * TORP_Y, bore_r=0.096, depth=TORP_DEPTH, reach=TORP_REACH, tail=0.32)
+    torp_part = K.emit('L1', torp_part, HP.frame(torp_origin, (1, 0, 0), (0, 0, 1)), 'bow_face', keep=False)
+    for ob in K.coll.objects:
+        if ob.get('grp') == 'L1' and ob.get('role') != 'mount':
+            ob['gun_fixed'] = 1
+            ob['turret'] = 0
+    torp_ex = [dict(pos=tuple(e['pos'][1]), axis=tuple(e['axis'][1]), r=e['radius']) for e in torp_part.fit['exits']]
+    torp_lanes = [
+        dict(apex=e['pos'], dir=(1.0, 0.0, 0.0), u=(0.0, 1.0, 0.0), w=(0.0, 0.0, 1.0),
+             hu=e['r'] + 0.04, hw=e['r'] + 0.04, half=3.0, length=K.length * 0.8, what='firing lane')
+        for e in torp_ex
+    ]
+    K.fitdata.append(dict(
+        id='L1', kind='launcher', slot='F', lanes=torp_lanes,
+        apertures=[dict(pos=e['pos'], dir=e['axis'], r=e['r'], length=K.length * 0.8, cone=4.0, what='launch tube') for e in torp_ex],
+    ))
+    K.features.append(dict(
+        id='L1', kind='launcher', what='twin modular bow torpedo silos (one launcher, fixed forward)', count=2,
+        pos=tuple(torp_origin), aim=(0.0, 0.0), slot='F', weapon='torp', src='designed',
+        note='Module torpedo (torp F, 1 shot, Issue #1988): twin recessed bow-cheek silos flanking the ion trench',
+        muzzle=[e['pos'] for e in torp_ex], normal=(1, 0, 0), fixed=True, inv=['bow_face'],
+    ))
 
     # ---------------- the module bands ----------------
     def band(x, loop, tag):
@@ -475,6 +525,227 @@ def build(K):
                 HP.finish_wells(obj, floors[m_], _k.mat('dark'))
         K.built.append(dict(id='H8_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
+
+    # ---------- Issue 2916 R2: Meridian Directorate sculptural 3D trim suite at Destroyer scale (H8_23) ----------
+    ID = HP.load_identity()
+
+    def surf_deck_m(x, y, m):
+        dx = 0.06
+        lo_x = STEP + 0.01 if m is BLOCK else XS
+        hi_x = XF if m is BLOCK else STEP - 0.01
+        xa, xb = max(lo_x, x - dx), min(hi_x, x + dx)
+        za = half_ring(xa, m=m)[0][1]
+        zb = half_ring(xb, m=m)[0][1]
+        z0 = half_ring(x, m=m)[0][1]
+        n = Vector((-(zb - za) / max(1e-4, xb - xa), 0.0, 1.0)).normalized()
+        return Vector((x, y, z0)), n
+
+    def surf_facet_m(x, idx, side, frac, m):
+        dx = 0.05
+        lo_x = STEP + 0.01 if m is BLOCK else XS
+        hi_x = XF if m is BLOCK else STEP - 0.01
+        xa, xb = max(lo_x, x - dx), min(hi_x, x + dx)
+
+        def pt(xv, fr):
+            h = half_ring(xv, m=m)
+            (ya, za), (yb, zb) = h[idx], h[idx + 1]
+            return Vector((xv, side * (ya + (yb - ya) * fr), za + (zb - za) * fr))
+
+        p = pt(x, frac)
+        tx = (pt(xb, frac) - pt(xa, frac)).normalized()
+        tu = (pt(x, min(1.0, frac + 0.08)) - pt(x, max(0.0, frac - 0.08))).normalized()
+        n = tu.cross(tx)
+        if idx >= 6:
+            if n.y * side < 0.0:
+                n = -n
+        elif n.y * side < 0.0:
+            n = -n
+        return p, n.normalized(), tx
+
+    # 1. Machined titanium-alloy chamfer bevel rails along BLOCK and AFT chines, ion coaming, and flanks.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # BLOCK dorsal deck-edge chine rails.
+        ID.chamfer_rail(
+            K, 'H8_fs_rail_blk_deck_%s' % sn, STEP + 0.26, XF - 0.14, list(BANDS_B), [],
+            lambda x, s=side: surf_deck_m(x, s * (st_at(x, BLOCK)[6] - 0.058), BLOCK),
+            step=0.16, w=0.092, h=0.034, sink=0.022, inlay=True, saddles=True,
+            saddle_pitch=0.92, band_clear=0.18, min_run=0.30,
+            cap_max=0.070, saddle_len=0.056, stud_r=0.009, saddle_min_len=0.34,
+        )
+        # BLOCK ion-trench open-roof coaming rails.
+        ID.chamfer_rail(
+            K, 'H8_fs_rail_ion_%s' % sn, XB + 0.08, XF - 0.10, [], [],
+            lambda x, s=side: surf_deck_m(x, s * (tw + 0.068), BLOCK),
+            step=0.14, w=0.072, h=0.028, sink=0.020, inlay=True, saddles=False,
+            band_clear=0.06, min_run=0.24, cap_max=0.052,
+        )
+        # BLOCK upper-flank knuckle rails (stopped cleanly around Q2).
+        ID.chamfer_rail(
+            K, 'H8_fs_rail_blk_flank_%s' % sn, STEP + 0.26, XF - 0.24, list(BANDS_B), [(3.30, 0.34)],
+            lambda x, s=side: surf_facet_m(x, 4, s, 0.72, BLOCK)[:2],
+            step=0.16, w=0.074, h=0.028, sink=0.018, inlay=True, saddles=True,
+            saddle_pitch=0.94, band_clear=0.18, min_run=0.28,
+            cap_max=0.060, saddle_len=0.048, stud_r=0.008, saddle_min_len=0.32,
+        )
+        # AFT dorsal deck-edge chine rails (cleanly stopped at bands & LA latch rows around BANDS_A[1]).
+        ID.chamfer_rail(
+            K, 'H8_fs_rail_aft_deck_%s' % sn, XS + 0.28, BANDS_A[0] - 0.18, list(BANDS_A),
+            [(BANDS_A[1], 0.44)],
+            lambda x, s=side: surf_deck_m(x, s * (st_at(x, AFT)[6] - 0.050), AFT),
+            step=0.18, w=0.078, h=0.028, sink=0.018, inlay=True, saddles=True,
+            saddle_pitch=0.92, band_clear=0.16, min_run=0.30,
+            cap_max=0.060, saddle_len=0.048, stud_r=0.008, saddle_min_len=0.32,
+        )
+        # AFT upper-flank knuckle rails (clear of D1 drone doors and Q3 attitude thrusters).
+        ID.chamfer_rail(
+            K, 'H8_fs_rail_aft_flank_%s' % sn, XS + 0.28, BANDS_A[0] - 0.18, list(BANDS_A),
+            [(-3.00, 0.44), (-3.55, 0.30)],
+            lambda x, s=side: surf_facet_m(x, 4, s, 0.74, AFT)[:2],
+            step=0.18, w=0.066, h=0.024, sink=0.016, inlay=True, saddles=True,
+            saddle_pitch=0.94, band_clear=0.16, min_run=0.28,
+            cap_max=0.054, saddle_len=0.044, stud_r=0.007, saddle_min_len=0.30,
+        )
+        # AFT lower-facet chine rails (clear of H51 flank hatch).
+        ID.chamfer_rail(
+            K, 'H8_fs_rail_aft_chine_%s' % sn, XS + 0.28, BANDS_A[0] - 0.18, list(BANDS_A),
+            [(-3.50, 0.34)],
+            lambda x, s=side: surf_facet_m(x, 6, s, 0.48, AFT)[:2],
+            step=0.18, w=0.064, h=0.022, sink=0.016, inlay=False, saddles=True,
+            saddle_pitch=1.05, band_clear=0.16, min_run=0.28,
+            cap_max=0.052, saddle_len=0.042, stud_r=0.007, saddle_min_len=0.30,
+        )
+
+    # 2. Sculpted recessed 3D louver banks on BLOCK upper facets and AFT deck/flanks.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        p_bf, n_bf, t_bf = surf_facet_m(2.08, 4, side, 0.48, BLOCK)
+        ID.recessed_louver_bank(
+            K, 'H8_fs_louver_blk_%s' % sn, p_bf, t_bf, n_bf,
+            0.70, 0.21, slats=6, depth=0.036, sink=0.020, slat_deg=32.0, spine=True, scale=0.58,
+        )
+        p_ad, n_ad = surf_deck_m(0.45, side * 0.44, AFT)
+        ID.recessed_louver_bank(
+            K, 'H8_fs_louver_aftdeck_%s' % sn, p_ad, (1.0, 0.0, 0.0), n_ad,
+            0.72, 0.21, slats=6, depth=0.034, sink=0.020, slat_deg=32.0, spine=True, scale=0.56,
+        )
+        p_af, n_af, t_af = surf_facet_m(-0.35, 4, side, 0.46, AFT)
+        ID.recessed_louver_bank(
+            K, 'H8_fs_louver_aftmid_%s' % sn, p_af, t_af, n_af,
+            0.80, 0.19, slats=7, depth=0.032, sink=0.018, slat_deg=32.0, spine=True, scale=0.54,
+        )
+        p_as, n_as, t_as = surf_facet_m(-2.28, 4, side, 0.46, AFT)
+        ID.recessed_louver_bank(
+            K, 'H8_fs_louver_aftstern_%s' % sn, p_as, t_as, n_as,
+            0.38, 0.17, slats=5, depth=0.030, sink=0.018, slat_deg=32.0, spine=True, scale=0.50,
+        )
+
+    # 3a. Twin stepped titanium collar straps, anodized seam lips, and split clamps over all 3 module bands.
+    for i, bx in enumerate(BANDS_B):
+        lp = dedupe([(y, z) for (_, y, z) in ring(bx, m=BLOCK)])
+        ID.stepped_collar_band(
+            K, 'H8_fs_collar_b%d' % i, bx, lp, clamp_indices=(3, 15, 7, 11),
+            crown_out=0.078, base_in=0.036,
+            skip_fn=lambda y, z: abs(y) < 0.64 and z > 0.55,
+            # Keep the aft edge inside the breach_0 ray at x=2.687.
+            strap=(0.036, 0.054), lip=(0.024, 0.040), bevel_x=0.005,
+            clamp_x=0.118, clamp_w=0.072, clamp_out=0.016, clamp_in=0.008,
+            stud_r=0.012, stud_h=0.010,
+        )
+    for i, bx in enumerate(BANDS_A):
+        lp = dedupe([(y, z) for (_, y, z) in ring(bx, m=AFT)])
+        # BANDS_A[0] sits just aft of STEP (1.496), so keep fore strap strictly clear of the step break.
+        strap_use = (0.036, 0.098) if i == 0 else (0.036, 0.102)
+        clamp_x_use = 0.108 if i == 0 else 0.116
+        ID.stepped_collar_band(
+            K, 'H8_fs_collar_a%d' % i, bx, lp, clamp_indices=(3, 15, 7, 11),
+            crown_out=0.074, base_in=0.034, strap=strap_use, lip=(0.024, 0.040),
+            bevel_x=0.010, clamp_x=clamp_x_use, clamp_w=0.068, clamp_out=0.015, clamp_in=0.008,
+            stud_r=0.011, stud_h=0.010,
+        )
+
+    # 3b. Prow, anvil-step, and transom machined shoulder collars (strictly inside existing hull x extents).
+    ID.shoulder_collar(
+        K, 'H8_fs_shoulder_bow', 4.50, 4.66,
+        dedupe([(y, z) for (_, y, z) in ring(4.50, m=BLOCK)]),
+        dedupe([(y, z) for (_, y, z) in ring(4.66, m=BLOCK)]),
+        skip_fn=lambda y, z: abs(y) < tw + 0.08 and z > 0.35,
+        base_out=0.028, crown_out=0.046, sink=-0.020,
+    )
+    ID.shoulder_collar(
+        K, 'H8_fs_shoulder_step', STEP + 0.02, STEP + 0.10,
+        dedupe([(y, z) for (_, y, z) in ring(STEP + 0.02, m=BLOCK)]),
+        dedupe([(y, z) for (_, y, z) in ring(STEP + 0.10, m=BLOCK)]),
+        skip_fn=lambda y, z: z < -0.20,
+        base_out=0.028, crown_out=0.046, sink=-0.020,
+    )
+    ID.shoulder_collar(
+        K, 'H8_fs_shoulder_stern', -4.04, -3.95,
+        dedupe([(y, z) for (_, y, z) in ring(-4.04, m=AFT)]),
+        dedupe([(y, z) for (_, y, z) in ring(-3.95, m=AFT)]),
+        base_out=0.026, crown_out=0.042, sink=-0.018,
+    )
+
+    # 3c. Raised command armor frame around sensor fin A1, flank registry plates, and unobstructed Meridian crest.
+    p_cmd, n_cmd = surf_deck_m(0.44, 0.0, AFT)
+    ID.armor_plate_frame(
+        K, 'H8_fs_cmdframe', p_cmd, (1.0, 0.0, 0.0), n_cmd,
+        length=1.18, width=0.56, border=0.044, height=0.028, sink=0.018, registry_bars=False, scale=0.58,
+    )
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        p_reg, n_reg, t_reg = surf_facet_m(0.65, 4, side, 0.46, AFT)
+        ID.armor_plate_frame(
+            K, 'H8_fs_regplate_%s' % sn, p_reg, t_reg, n_reg,
+            length=0.74, width=0.17, border=0.028, height=0.022, sink=0.016, registry_bars=True, scale=0.52,
+        )
+    # Bold unobstructed Meridian tri-bar insignia crest on the clear AFT command deck between LA and H2.
+    ID.meridian_insignia_crest(
+        K, 'H8_fs_crest', -2.52, 0.0, lambda x, y: half_ring(x, m=AFT)[0][1],
+        half_x=0.38, half_y=0.78, scale=0.58,
+    )
+
+    # 4. Architectural viewport surrounds on BLOCK W1..W4 + recessed cool-blue optical slit galleries on BLOCK & AFT.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for i, wx in enumerate((3.55, 3.15, 2.2, 1.75)):
+            h = half_ring(wx, m=BLOCK)
+            ID.dress_window_cluster(
+                K, 'H8_fs_trim_win_W%d%s' % (i + 1, sn),
+                (wx, side * (h[5][0] + 0.01), -0.07), (0.0, side, 0.0), (0.0, 0.0, 1.0),
+                0.28, 0.06, frame_proud=0.022, sink=0.022, lintel_ext=0.0, mullions=False, scale=0.72,
+                frame_u=0.036, frame_v=0.036, ru=0.024, rv=0.016, ears=False,
+            )
+        p_gb, n_gb, t_gb = surf_facet_m(3.96, 4, side, 0.48, BLOCK)
+        ID.recessed_slit_gallery(
+            K, 'H8_fs_gallery_blk_%s' % sn, p_gb, t_gb, n_gb,
+            0.50, 0.054, panes=3, depth=0.026, sink=0.018, lintel_ext=0.036, scale=0.56,
+        )
+        p_ga, n_ga, t_ga = surf_facet_m(-1.26, 4, side, 0.46, AFT)
+        ID.recessed_slit_gallery(
+            K, 'H8_fs_gallery_aft_%s' % sn, p_ga, t_ga, n_ga,
+            0.58, 0.054, panes=4, depth=0.026, sink=0.018, lintel_ext=0.042, scale=0.56,
+        )
+
+    # 5. Restrained cool blue-white naval approach markers (clear of drone bay D1 & Q3 + bow/step/stern corners).
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for k, (mx, mlen) in enumerate(((-2.56, 0.09), (-3.78, 0.11))):
+            p_m, n_m, t_m = surf_facet_m(mx, 4, side, 0.50, AFT)
+            ID.naval_approach_marker(
+                K, 'H8_fs_marker_bay%d_%s' % (k, sn), p_m, t_m, n_m,
+                length=mlen, width=0.036, height=0.020, sink=0.015,
+            )
+        for tag, mx, yin, m_ref in (
+            ('bow', 4.38, 0.16, BLOCK),
+            ('step', STEP + 0.34, 0.18, BLOCK),
+            ('stern', XS + 0.34, 0.16, AFT),
+        ):
+            p_m, n_m = surf_deck_m(mx, side * (st_at(mx, m_ref)[6] - yin), m_ref)
+            ID.naval_approach_marker(
+                K, 'H8_fs_marker_%s_%s' % (tag, sn), p_m, (1.0, 0.0, 0.0), n_m,
+                length=0.14, width=0.038, height=0.022, sink=0.016,
+            )
 
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
     K.change('The same transverse station steps both beam and deck at 35 percent from the bow. The aft break is at 70 percent.',

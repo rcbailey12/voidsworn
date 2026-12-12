@@ -139,6 +139,8 @@ uniform vec2 frame_range = vec2(0.0, 15.0);
 uniform vec2 atlas_grade = vec2(1.0, 1.0);
 varying float elapsed;
 varying float particle_depth;
+varying vec2 card_right;
+varying vec2 card_up;
 
 vec2 cell_uv(vec2 uv, float frame) {
 	return (vec2(mod(frame, 4.0), floor(frame / 4.0)) + clamp(uv, vec2(0.001), vec2(0.999))) / 4.0;
@@ -171,17 +173,16 @@ void vertex() {
 	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	if (max_extent > 0.0) { size = min(size, max_extent); }
-	vec2 local;
 	if (oriented_axis) {
 		vec2 dir2 = (VIEW_MATRIX * vec4(card_axis, 0.0)).xy;
 		float dl = length(dir2);
-		vec2 ax = dl > 0.0001 ? dir2 / dl : vec2(1.0, 0.0);
-		vec2 ay = vec2(-ax.y, ax.x);
-		local = ax * VERTEX.x + ay * VERTEX.y;
+		card_right = dl > 0.0001 ? dir2 / dl : vec2(1.0, 0.0);
 	} else {
 		float sp = seed * 6.2831853;
-		local = vec2(VERTEX.x * cos(sp) - VERTEX.y * sin(sp), VERTEX.x * sin(sp) + VERTEX.y * cos(sp));
+		card_right = vec2(cos(sp), sin(sp));
 	}
+	card_up = vec2(-card_right.y, card_right.x);
+	vec2 local = card_right * VERTEX.x + card_up * VERTEX.y;
 	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(local * size, 0.0), 1.0);
 }
 
@@ -216,7 +217,7 @@ void fragment() {
 	vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
 	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
-	vec3 normal = normalize(vec3(-dx * 18.0, dy * 18.0, 0.55));
+	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 18.0, 0.55));
 	vec3 sun = normalize((VIEW_MATRIX * vec4(0.45, 0.70, 0.55, 0.0)).xyz);
 	float lit = 0.50 + 0.50 * max(dot(normal, sun), 0.0);
 
@@ -238,13 +239,14 @@ void fragment() {
 		float n_lit = mix(0.90, 1.12, lit);
 		if (use_normal_map) {
 			vec3 nm = mix(texture(normal_map, ua).rgb, texture(normal_map, ub).rgb, blend) * 2.0 - 1.0;
+			nm.xy = card_right * nm.x + card_up * nm.y;
 			float nlen = length(nm);
 			vec3 n_surf = nlen > 0.05 ? nm / nlen : vec3(0.0, 0.0, 1.0);
 			n_lit = 0.76 + 0.34 * max(dot(n_surf, sun), 0.0);
 		}
 		float fade_in = smoothstep(0.0, 0.03, age);
 		if (organic_mode > 0.5) {
-			col = gas.rgb * n_lit * mix(1.0, 0.88, calm);
+			col = gas.rgb * n_lit * mix(1.0, 0.88, calm) * fx_gain;
 			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
 		} else {
 			float luma = dot(gas.rgb, vec3(0.2126, 0.7152, 0.0722));

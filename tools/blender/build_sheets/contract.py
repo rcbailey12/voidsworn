@@ -168,6 +168,8 @@ def to_recipe(K, ship):
             for i, e in enumerate(ap):
                 hp['muzzles'].append(dict(name=f'{fid}_{i}', socket=fid, tip=P(e['pos']), aim=list(e['dir']), normal=[0.0, 0.0, 1.0],
                                           radius=float(e.get('r', 0)) * s, slot=slot, part='drum_rack'))
+                if e.get('launch_along_bore'):
+                    hp['muzzles'][-1]['launch_along_bore'] = True
             guns.append([fid, aim, [0.0, 0.0, 1.0]])
     for f in K.features:
         if f['kind'] == 'engine':

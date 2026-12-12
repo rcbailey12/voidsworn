@@ -147,7 +147,9 @@ func _build_head(page: VBoxContainer) -> void:
 	var unit: String = "biomass" if biomass else ("credit" if pm == 1.0 else "credits")
 	var rank: String = str(C.CAPTAINS[C.RUN["fac"]]["ranks"][0]).to_lower()
 	var hull_word: String = "bio-ships" if is_ch else "hulls"
-	Kit.append_text(info, "Repairs cost %s %s per 2 hull, rounded up. A Mark upgrade adds 20%% hull and shields and 15%% damage. New %s come with a fresh %s." % [rate, unit, hull_word, rank], "Shipyard list", "detail", k)
+	var service := "Regrowth costs" if is_ch else "Repairs cost"
+	var plating := "carapace" if is_ch else "hull"
+	Kit.append_text(info, "%s %s %s per 2 %s, rounded up. A Mark upgrade adds 20%% %s and shields and 15%% damage. New %s come with a fresh %s." % [service, rate, unit, plating, plating, hull_word, rank], "Shipyard list", "detail", k)
 
 
 func _build_bay() -> Control:
@@ -208,10 +210,10 @@ func _roster_row(ship: Dictionary) -> Control:
 	b.size_flags_vertical = SIZE_EXPAND_FILL
 	b.custom_minimum_size.y = px(74)
 	b.pressed.connect(_select.bind(ship, true))
-	b.tooltip_text = "%s\n%s\nHull %s/%s" % [
+	b.tooltip_text = "%s\n%s\n%s %s/%s" % [
 		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
 		Kit.preview("%s · Mk %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
-		C.hull_text(ship["hp"]), C.hull_text(full)]
+		"Carapace" if C._is_chorus() else "Hull", C.hull_text(ship["hp"]), C.hull_text(full)]
 	slot.add_child(b)
 	var inset := MarginContainer.new()
 	inset.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -236,7 +238,7 @@ func _roster_row(ship: Dictionary) -> Control:
 	if hurt:
 		var pip := _line("●", GS.HULL_LOW)
 		pip.size_flags_vertical = SIZE_SHRINK_CENTER
-		pip.tooltip_text = "Hull damaged"
+		pip.tooltip_text = "Carapace damaged" if C._is_chorus() else "Hull damaged"
 		line.add_child(pip)
 	_ignore_input(inset)
 	return slot
@@ -258,7 +260,7 @@ func _build_inspector() -> void:
 	var details := _column(6)
 	inspector_scroll.add_child(details)
 	_captain(details, cap)
-	_add_meter(details, "hull", "Hull", selected["hp"], d["maxHp"], GS.HULL_LOW if selected["hp"] < d["maxHp"] else GS.HULL)
+	_add_meter(details, "hull", "Carapace" if C._is_chorus() else "Hull", selected["hp"], d["maxHp"], GS.HULL_LOW if selected["hp"] < d["maxHp"] else GS.HULL)
 	_add_meter(details, "shield_pool", "Shield pool", d["shMax"], d["shMax"], GS.GLACIER)
 	if float(selected["hp"]) < float(d["maxHp"]) and selected.get("yard_sections") is Dictionary:
 		var cut := PackedStringArray()
@@ -337,8 +339,8 @@ func _build_actions() -> void:
 	_inspector.add_child(actions)
 	var repair_label: String = ui._yard_repair_label(repairs, " biomass" if repairs[0]["currency"] == "bio" else "")
 	var b := _campaign_button(repair_label, "repair", uid)
-	var item := _with_reason(actions, b, str(repairs[0]["disabled_reason"]), repair_label != "Fully repaired")
-	_wire_preview(b, "repair", uid, -1, "Repair", item)
+	var item := _with_reason(actions, b, str(repairs[0]["disabled_reason"]), repair_label not in ["Fully repaired", "Fully regrown"])
+	_wire_preview(b, "repair", uid, -1, "Regrow" if C._is_chorus() else "Repair", item)
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	item = _with_reason(actions, b, str(mark["disabled_reason"]))
 	_wire_preview(b, "upgradeMk", uid, -1, mark_label, item)
@@ -425,7 +427,7 @@ func _build_market() -> void:
 			var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
 			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i), str(quote["disabled_reason"]))
 	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
-	_market.add_child(_word("A class refit upgrades every bio-ship of that class you own now or later. +6% hull and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", GS.TEXT2))
+	_market.add_child(_word("A class graft upgrades every bio-ship of that class you own now or later. +6% carapace and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", GS.TEXT2))
 	for cls in C.fleetClasses():
 		var lv := int(C.classTrack(cls))
 		var mx := int(C.CLASS_TRACK_MAX)
@@ -578,7 +580,9 @@ func _stat_name(row: Dictionary, plan: Dictionary) -> String:
 		return "%s · %s" % [guns[int(parts[1])]["n"], WEAPON_NAMES[parts[2]]]
 	if plan["action"] == "repairAll":
 		var ship = C._ship(row["ship_uid"])
-		if ship != null and ship["uid"] != selected["uid"]: return "%s hull" % ship["name"]
+		if ship != null and ship["uid"] != selected["uid"]: return ("%s carapace" if C._is_chorus() else "%s hull") % ship["name"]
+	if C._is_chorus() and key in ["hull", "max_hull", "hull_regen"]:
+		return {"hull": "Carapace", "max_hull": "Carapace capacity", "hull_regen": "Regrowth"}[key]
 	return STAT_NAMES.get(key, key.capitalize())
 
 

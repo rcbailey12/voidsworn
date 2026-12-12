@@ -68,7 +68,7 @@
           {
             "k": "smash",
             "l": "Smash the docks and snatch the log",
-            "s": "Tear salvage off the clamps on your way out. Rival clans will try to jump you next fight.",
+            "s": "Rival clans tip off the Directorate. The next ordinary patrol becomes an elite ambush.",
             "out": "Rattlehold's outer bays burn for four days, and three rival clans post bounties on your hull.",
             "r": {
               "relic": 1,

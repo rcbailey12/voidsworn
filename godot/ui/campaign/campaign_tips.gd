@@ -11,6 +11,17 @@ const CARDS := [
 	["c_loss", "The next run", "The run is over, and that is expected. Losing teaches your faction: renown, core progress, and what your admiral learned all carry into the next run. Your ships and credits do not."],
 ]
 
+static func cards_for(chorus: bool) -> Array:
+	if not chorus: return CARDS
+	var cards := []
+	for card in CARDS:
+		match card[0]:
+			"c_reward": cards.append([card[0], "Rewards", "Victories yield biomass, protocols and refits. Add an eligible prize if you have room, or strip it for parts. Spend biomass to reroll protocols."])
+			"c_shipyard": cards.append([card[0], "Growth Cradle", "Spend biomass on carapace regrowth, upgrades and new bio-ships. Use Refits to move grafts between bio-ships and the hold."])
+			"c_loss": cards.append([card[0], card[1], "Renown, core progress and your admiral's lessons carry over. Your bio-ships and biomass do not."])
+			_: cards.append(card)
+	return cards
+
 var C
 var hud: CanvasLayer
 var current := ""
@@ -86,7 +97,7 @@ func open_screen(key: String, ids: Array) -> void:
 func try_show(id: String, clock_pair := false) -> bool:
 	if disabled or is_off() or current != "" or (shown_on_screen and not clock_pair): return false
 	if _read_opts()["tips"].has(id): return false
-	for t in CARDS:
+	for t in cards_for(C != null and C._is_chorus()):
 		if t[0] != id: continue
 		if hud == null:
 			hud = load(HUD_SCRIPT).new()

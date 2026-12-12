@@ -13,6 +13,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const LOOK := preload("res://render/look.gd")
 const CORE := preload("res://fx/layers/core.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
@@ -239,6 +240,11 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 					if bool(spec.get("organic", false)):
 						if float(mat.get_shader_parameter("organic_mode")) < 0.5:
 							atlas_binding_errors.append(vfx_asset + " missing organic_mode preservation")
+						# Headless cannot sample pixels. Check the live shader's organic branch
+						# for one RGB gain and an independent alpha envelope.
+						var organic := mat.shader.code.get_slice("if (organic_mode > 0.5) {", 1).get_slice("}", 0)
+						if organic.count("fx_gain") != 1 or not organic.get_slice(";", 0).contains("* fx_gain"):
+							atlas_binding_errors.append(vfx_asset + " must apply fx_gain once to organic RGB")
 					if reduce_flashing:
 						var sf := float(mat.get_shader_parameter("soft_flash"))
 						var inten := float(mat.get_shader_parameter("intensity"))
@@ -1146,6 +1152,15 @@ func _run() -> void:
 	_verify_manifest_and_atlases()
 
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	# Exercise both Chorus cards with ACES, then restore AgX for the full matrix.
+	var env := Environment.new()
+	LOOK.apply(env, null, null, {"tonemap": "aces"})
+	var aces := await _run_faction_death("chorus", "high")
+	for asset in ["death_chorus_rupture", "death_chorus_ichor"]:
+		_check(int(aces["vfx_assets"].get(asset, 0)) > 0 and aces["atlas_binding_errors"].is_empty(),
+			"ACES %s uses the organic shader with a single RGB gain" % asset)
+	LOOK.apply(env, null, null, {"tonemap": "agx"})
 
 	# 1. All 6 factions under default high quality.
 	var expected_by_faction := {
