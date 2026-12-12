@@ -267,9 +267,10 @@ the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and
 (Nov 14, superseded by R253).
 Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
-2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
-model by accident (Luna) and never switched to another one without his yes (Codex code review jobs run gpt-6.2-sol and plan or roadmap reviews run gpt-6.2-astra, R502: Ryan, Nov 30 2026 22:38 UTC, "Astra review was for big plans and roadmap work ... For code review work, would sol be fine?"; earlier R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
-because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
+2.7 **Codex defaults to `gpt-6.3-astra` for builds, audits, code reviews and plan or roadmap reviews.**
+Ryan chose this model on Dec 11 2026 at 20:04 CT (R573). This supersedes the R502 review split. `tools/pc/codex_issue.bat`
+keeps an explicit `CODEX_MODEL` override. Never switch models without Ryan's approval or silently substitute another model.
+No Codex cloud tasks or cloud reviews because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
 runs up to twelve local lanes on the PC, one job per lane. Lanes C to L are code only, with no GPU work (R268, R301, R514, issues 2057, 2389 and 2604).
 Before starting a job, each Codex lane waits for at least 8 GB of free RAM (R539). G to L also wait while a solo GPU bench holds
 or reserves the GPU, so new jobs do not add load during frame-time measurements (issue 2389, R293).
@@ -321,14 +322,20 @@ status lines in HANDOFF and LOOP were hand-fixed again and again until GitHub it
 work (0.10, issue 890). Set: Ryan (R291).
 Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
 sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
-(2.17). The issue body carries that trace before any build run. A reviewer from a different model family checks the fix against the trace (R501).
-**One reviewer per pull request, two rounds at most (R532).** The reviewer is from a different family than the builder: the
-Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex sol for Board-built code. Artoo's notes
+(2.17). The issue body carries that trace before any build run. The independent reviewer checks the fix against the trace (R501).
+**One reviewer per pull request, two rounds at most (R532).** By default, choose a different family from the builder.
+Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code. Artoo's notes
 come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
 the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR, no second
 opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse
 gives big finished work only optional feedback, above all for design, never on PR reviews (R541). Use the independent-audit
 checks for the work listed in 3.13.
+
+**Opus quota exception (R574, Ryan, Dec 11 2026 at 20:04 CT).** Only while Opus conserves quota during a scheduled pause
+or reset window, a `gpt-6.3-astra` build passes independent technical review with both a fresh independent
+read-only `gpt-6.3-astra` audit and a Board cross-check of the same head. Use `delegate_task` with fresh context for each
+review and recheck. Nobody reviews or cross-checks their own work. The two-round cap still applies. Resume
+cross-family review when Opus returns (scheduled Dec 12 2026 at 6 PM CT for this pause).
 
 **Small fixes (R534).** The Board handles small fixes on the branch. A reviewer may do this only when assigned write access to that branch.
 Read-only reviewers and Artoo send notes to the Board. Only real rework goes back for a new agent run.

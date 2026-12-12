@@ -38,7 +38,7 @@ The Board owns the WHOLE board. These duties hold for every Board thread, whatev
 
 **Durable seat rules and launch pointers** (live sources, not duplicated here):
 - Seat roles and standing rules: `docs/RULEBOOK.md` sections 2.6, 2.7 and 2.7a (`docs/RULEBOOK.md` wins on rules).
-- Codex PC lanes (up to twelve local lanes A to L, C to L code only, `gpt-6.2-sol` pinned in `tools/pc/codex_issue.bat`, results under `board\issue-N\`): [PC playbook](../../docs/playbooks/pc.md#codex-lanes).
+- Codex PC lanes (up to twelve local lanes A to L, C to L code only, `gpt-6.3-astra` by default unless `CODEX_MODEL` is set in the environment, see `tools/pc/codex_issue.bat`, results under `board\issue-N\`): [PC playbook](../../docs/playbooks/pc.md#codex-lanes).
 - Shared PC harness and Board operating notes for all seats: `.claude/rules/pc-harness.md` and `docs/playbooks/pc.md`.
 - Dispatch (issue 880, RULEBOOK 2.4). Check for merged work first (R288). Stop and tell the Board about a duplicate claim or a branch already present on first dispatch. Only assigned same-prefix resumes go through the runner's 2.4 checks for foreign branches, Base and merged work. Set and verify `running` and one owned status comment before starting. Keep the brief in the body (R281). Artoo's general technical sweeps go on issue 906 (R295).
 - Muse's watcher checks the `muse` label every two minutes. No concept pictures (R451) or PR reviews (R541). Check `branches.autoPr` and `branches.checks` in `tools/pc/facts.json` separately. See `tools/ci/plan.js` for routing and RULEBOOK 2.4 for Claude dispatch and duplicate matching.

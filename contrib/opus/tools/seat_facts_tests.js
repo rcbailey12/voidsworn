@@ -24,7 +24,7 @@ const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7,
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const FACTS = 'tools/pc/facts.json';
 const RULEBOOK = 'docs/RULEBOOK.md';
-const DOC_FILES = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', RULEBOOK, LOOP];
+const DOC_FILES = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', RULEBOOK, LOOP, 'tools/pc/work/README.md'];
 const DOC_DIRS = ['.claude/rules', 'docs/playbooks', 'docs/plans', '.agents/skills'];
 const TEMPLATE = '.github/ISSUE_TEMPLATE/job.md';
 const WORKFLOWS = { autoPr: '.github/workflows/auto_pr.yml', checks: '.github/workflows/checks.yml' };
@@ -49,25 +49,36 @@ function scannedDocs(root) {
   return [...DOC_FILES, ...DOC_DIRS.flatMap(dir => listMd(root, dir))].filter(f => readIf(root, f) !== null);
 }
 
+// Only accept a single guarded assignment. An unconditional set would discard the caller's model.
+function resolveCodexModel(bat, env) {
+  const assignments = bat.split(/\r?\n/).filter(line => /\bset\s+"?CODEX_MODEL=/i.test(line));
+  if (assignments.length !== 1) return null;
+  const pin = /^if not defined CODEX_MODEL set "CODEX_MODEL=(gpt-\d+\.\d+-(?:astra|sol))"$/i.exec(assignments[0]);
+  return pin && (env.CODEX_MODEL || pin[1].toLowerCase());
+}
+
 function toolingFacts(root) {
   const bat = readIf(root, 'tools/pc/codex_issue.bat') || '';
-  const pin = /set "CODEX_MODEL=gpt-(\d+\.\d+)-([a-z]+)"/i.exec(bat);
+  const pin = resolveCodexModel(bat, {});
   const policy = JSON.parse(fs.readFileSync(path.join(root, FACTS), 'utf8'));
-  return { model: pin ? pin[1] : null, family: pin ? pin[2].toLowerCase() : null, policy,
+  return { model: pin, policy,
     lanes: policy.lanes.ids.length, codeOnly: [...policy.lanes.codeOnly] };
 }
 
 function checkModelsAndLanes(root, facts) {
   const fails = [];
+  if (!facts.model || facts.model !== facts.policy.codexDefaultModel) {
+    fails.push('A tools/pc/codex_issue.bat must default CODEX_MODEL to ' + facts.policy.codexDefaultModel + ' only when unset');
+  }
   const range = facts.codeOnly.length ? facts.codeOnly[0] + '-' + facts.codeOnly[facts.codeOnly.length - 1] : '';
   for (const file of scannedDocs(root)) {
     const lines = unquote(readIf(root, file)).split(/\r?\n/);
     lines.forEach((line, i) => {
       const at = file + ':' + (i + 1);
       if (facts.model && /codex/i.test(line)) {
-        for (const m of line.matchAll(/\b(?:GPT[ -]?)?(\d+\.\d+)[ -]Sol\b|\bgpt-(\d+\.\d+)-sol\b|\bSol (\d+\.\d+)\b/gi)) {
-          const v = m[1] || m[2] || m[3];
-          if (v !== facts.model) fails.push('A ' + at + ' names Codex model "' + m[0] + '" but tools/pc/codex_issue.bat pins gpt-' + facts.model + '-' + facts.family);
+        for (const m of line.matchAll(/\b(?:GPT[ -]?)?(\d+\.\d+)[ -](Sol|Astra)\b|\b(Sol|Astra) (\d+\.\d+)\b/gi)) {
+          const model = 'gpt-' + (m[1] || m[4]) + '-' + (m[2] || m[3]).toLowerCase();
+          if (model !== facts.model) fails.push('A ' + at + ' names Codex model "' + m[0] + '" but tools/pc/codex_issue.bat pins ' + facts.model);
         }
       }
       if (facts.lanes) {
@@ -253,7 +264,7 @@ function plant(files) {
   for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
   return dir;
 }
-const BAT = 'if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"\n';
+const BAT = 'if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.3-astra"\r\n';
 const AUTO = "on:\n  push:\n    branches-ignore: [main]\njobs: {}\n";
 function fixture(bad, opts = {}) {
   const count = opts.count != null ? opts.count : (bad ? 30 : 10);
@@ -270,8 +281,8 @@ function fixture(bad, opts = {}) {
       ramFloorGb: 7, disk: { floorGb: 50, targetGb: 200 },
       gpu: { warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, jobWaitSeconds: 600 },
       lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD' },
-      codexEffort: ['high', 'xhigh'],
-      review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex sol',
+      codexDefaultModel: 'gpt-6.3-astra', codexEffort: ['high', 'xhigh'],
+      review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex Astra',
         visualFallback: 'Board (Opus)', maxRounds: 2, defaultCount: 1 },
       merge: { owner: 'Board', requiredApprovals: 1, autoOnGreen: true, method: 'squash' },
       branches: { autoPr: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'], checks: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'] } }),
@@ -285,8 +296,9 @@ function fixture(bad, opts = {}) {
     'docs/playbooks/pc.md': (bad ? 'The RAM floor is 8 GiB.\nFour warm slots' : 'The RAM floor is 7 GiB.\nThree warm slots')
       + ' are listed in `tools/pc/facts.json`.\n',
     'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to four lanes, C to D code only.\n',
+    'tools/pc/work/README.md': bad ? 'Codex defaults to gpt-6.2-sol.' : 'Codex defaults to gpt-6.3-astra.',
     [RULEBOOK]: '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
-      + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
+      + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\nCodex gpt-6.3-sol and Astra 6.2.\n' : '2.7 Codex runs GPT 6.3 Astra. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
       + 'A temporary rule. Expires: ' + (bad ? '2026-11-24' : '2026-11-25') + '\n',
     'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and E are code only).\n' : '- **Lane**: a queue (lanes C to D are code only).\n',
     'HANDOFF.md': '## 0. Start here\n' + (bad ? '- **Neon: paused** until Nov 20.\n' : '- **Neon: on.**\n')
@@ -309,12 +321,24 @@ if (require.main === module) {
   const fixtureDay = new Date('2026-11-25T00:00:00Z');
   const bad = lint(fixture(true), fixtureDay), good = lint(fixture(false), fixtureDay);
   let ok = true;
+  for (const [label, actual, expected] of [
+    ['unset CODEX_MODEL', resolveCodexModel(BAT, {}), 'gpt-6.3-astra'],
+    ['explicit CODEX_MODEL', resolveCodexModel(BAT, { CODEX_MODEL: 'gpt-6.2-sol' }), 'gpt-6.2-sol'],
+    ['unguarded assignment rejected', resolveCodexModel(BAT.slice(BAT.indexOf('set ')), {}), null],
+    ['second assignment rejected', resolveCodexModel(BAT + BAT, {}), null],
+  ]) {
+    console.log((actual === expected ? 'PASS' : 'FAIL') + ' fixture ' + label);
+    ok = ok && actual === expected;
+  }
   for (const check of ['A', 'B', 'C', 'D', 'E', 'F', 'G']) {
     const fired = bad.some(f => f.startsWith(check + ' '));
     console.log((fired ? 'PASS' : 'FAIL') + ' fixture check ' + check + ' fires on a bad tree');
     ok = ok && fired;
   }
   for (const [label, expected] of [
+    ['A catches a stale Codex default in the Work README', /^A tools\/pc\/work\/README\.md:1 names Codex model "gpt-6\.2-sol"/],
+    ['A catches Sol with the right version', /^A .*names Codex model "gpt-6\.3-sol"/],
+    ['A catches Astra with the wrong version', /^A .*names Codex model "Astra 6\.2"/],
     ['D reports a passed seat pause in HANDOFF section 0', /^D HANDOFF\.md:2 holds a seat "until Nov 20"/],
     ['D reports a passed ruling expiry', /^D contrib\/opus\/findings\/R537\.md:1 expiry 2026-11-24/],
     ['D reports a passed RULEBOOK expiry', /^D docs\/RULEBOOK\.md:\d+ expiry 2026-11-24/],
