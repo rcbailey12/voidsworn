@@ -212,8 +212,10 @@ func _build_all() -> void:
 		# Keep the active line and backlog when a scale change replaces the HUD root.
 		comms.get_parent().remove_child(comms)
 	root.add_child(comms)
-	# the full log (L) sits over the sheet's corner; the banner, toasts, tips and dialogs over everything
-	root.move_child(log_panel, ledger.get_index() + 1)
+	if log_open:
+		_raise_log()
+	else:
+		root.move_child(log_panel, ledger.get_index() + 1)
 
 
 # the orders sheet: every setter hands it its data (ledger.gd lays it out and draws it)
@@ -254,6 +256,9 @@ func _rebuild() -> void:
 	plates_root.get_parent().remove_child(plates_root)
 	floats_root.get_parent().remove_child(floats_root)
 	log_text.get_parent().remove_child(log_text)
+	# Battle owns the deployment grid as a sibling above the opaque ledger.
+	# Replace the root in its original slot without detaching any live overlays.
+	var root_index := root.get_index()
 	remove_child(root)
 	root.queue_free()
 	menu = null
@@ -267,6 +272,7 @@ func _rebuild() -> void:
 	k = nk
 	_scaled_fonts()
 	_build_all()
+	move_child(root, root_index)
 	ledger.fleet_page = fleet_page
 	ledger._fleet_id = fleet_id
 	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_nemesis", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
@@ -628,18 +634,21 @@ func _log_bar() -> void:
 	sb.mouse_filter = Control.MOUSE_FILTER_STOP if log_open else Control.MOUSE_FILTER_IGNORE
 
 
+# History covers the terrain key, including after a resize or follow mode.
+func _raise_log() -> void:
+	log_panel.move_to_front()
+	for c in [end_block, endcard, menu_block, menu]:
+		if is_instance_valid(c):
+			c.move_to_front()
+
+
 func toggle_log() -> void:
 	if _log_follow_folded:
 		return
 	log_open = not log_open
 	log_panel.visible = _full_log_visible()
 	if log_open:
-		# issue 1559 item 10: the open log draws over the terrain key, and _layout puts the tip card beside it, so its Close
-		# button is never under either
-		log_panel.move_to_front()
-		for c in [end_block, endcard, menu_block, menu]:   # the overlays stay on top of it
-			if c != null and is_instance_valid(c):
-				c.move_to_front()
+		_raise_log()
 	_layout_log()
 	_log_bar()
 	log_text.scroll_to_line(maxi(0, log_text.get_line_count() - 1))
@@ -672,10 +681,7 @@ func fold_log_for_follow(on: bool) -> void:
 	if log_panel != null:
 		log_panel.visible = _full_log_visible()
 		if log_panel.visible:
-			log_panel.move_to_front()
-			for c in [end_block, endcard, menu_block, menu]:
-				if is_instance_valid(c):
-					c.move_to_front()
+			_raise_log()
 		_layout()
 
 
@@ -1179,6 +1185,8 @@ func _modal(pad_x: float, pad_y: float) -> Array:
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	# A deployment grid draws above root but ignores GUI input.
+	p.z_index = 1
 	root.add_child(p)
 	return [p, p]
 
@@ -1275,7 +1283,13 @@ func show_menu(title: String, items: Array, row := -1, body := "") -> void:
 	sc.custom_minimum_size = Vector2(want.x + (float(sc.get_v_scroll_bar().get_combined_minimum_size().x) + s(6) if tall else 0.0), minf(want.y, maxf(room, float(s(120)))))
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if tall else ScrollContainer.SCROLL_MODE_DISABLED
 	if items.size() > 0:
-		(v.get_child(1 + mini(refocus, items.size() - 1)) as Button).grab_focus.call_deferred()
+		_focus_menu_button.call_deferred(v.get_child(1 + mini(refocus, items.size() - 1)))
+
+
+func _focus_menu_button(button: Button) -> void:
+	# A scale change can replace this menu before deferred focus runs.
+	if is_instance_valid(button) and button.is_inside_tree() and is_instance_valid(menu) and menu.is_ancestor_of(button):
+		button.grab_focus()
 
 
 # cut-in letterbox bars

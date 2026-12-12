@@ -90,6 +90,7 @@ var _dawn_to := 0.0
 var _disc_mats: Array = []      # [{mat, key, gain}] the Hollow Sun's disc, haze and lens, for the dawn ramp
 var _disc_light: OmniLight3D = null
 var pending_bakes := 0
+var _planet_generation := 0
 # Issue 1434: the battle's sliced load sets this for build(), which then yields a frame between its big steps (and the
 # living terrain's); every other caller leaves it off and build() runs straight through in one call, as before.
 var slice_yield := false
@@ -259,12 +260,14 @@ func begin_world_slice() -> void:
 
 
 func _exit_tree() -> void:
+	_planet_generation += 1
 	for k in _ephemeral_bakes:
 		BAKER.evict_ephemeral(k)
 	_ephemeral_bakes.clear()
 
 
 func build(view: Dictionary, opts: Dictionary) -> void:
+	_planet_generation += 1
 	var t0 := Time.get_ticks_usec()
 	_slice_started = t0
 	title_backdrop = bool(opts.get("title_backdrop", false))
@@ -1346,39 +1349,19 @@ func _bake_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 
 
 func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int, size: Vector2i) -> void:
-	var params := {"seed": float(bake_seed % 997) * 0.71, "kind": int(P["kind"]), "ca": P["a"], "cb": P["b"], "cc": P["c"], "pass_id": 0}
-	var code := PL.bake_code()
-	var key_a: String = _baker.request_bake(key + "|a", code, params, size, 16, false, false, false, not title_backdrop)
-	var eph_a := title_backdrop and not BAKER.has_cached(key_a)
-	if eph_a and not _ephemeral_bakes.has(key_a):
-		_ephemeral_bakes.append(key_a)
-	var a: Image = await _baker.result(key_a)
-	if not is_inside_tree() or a == null or not is_instance_valid(m) or not is_instance_valid(_baker):
-		if eph_a:
-			BAKER.evict_ephemeral(key_a)
+	var generation := _planet_generation
+	var persist := not title_backdrop
+	var maps := await PL.backdrop_maps(_baker, key, P, bake_seed, size, persist)
+	if generation != _planet_generation or _parked() or is_queued_for_deletion() or maps.has(null):
 		return
-	params["pass_id"] = 1
-	var key_b: String = _baker.request_bake(key + "|b", code, params, size, 16, false, false, false, not title_backdrop)
-	var eph_b := title_backdrop and not BAKER.has_cached(key_b)
-	if eph_b and not _ephemeral_bakes.has(key_b):
-		_ephemeral_bakes.append(key_b)
-	var b: Image = await _baker.result(key_b)
-	if not is_inside_tree() or b == null or not is_instance_valid(m):
-		if eph_a:
-			BAKER.evict_ephemeral(key_a)
-		if eph_b:
-			BAKER.evict_ephemeral(key_b)
+	# Keep the fallback intact until both uploads succeed. No frame boundary
+	# between changing the two samplers and enabling them on the sphere.
+	var a := BAKER.texture(maps[0], persist)
+	var b := BAKER.texture(maps[1], persist)
+	if a == null or b == null:
 		return
-	m.set_shader_parameter("tex_a", BAKER.texture(a, not title_backdrop))
-	m.set_shader_parameter("tex_b", BAKER.texture(b, not title_backdrop))
-	if eph_a:
-		BAKER.evict_ephemeral(key_a)
-		if not BAKER.has_cached(key_a):
-			_ephemeral_bakes.erase(key_a)
-	if eph_b:
-		BAKER.evict_ephemeral(key_b)
-		if not BAKER.has_cached(key_b):
-			_ephemeral_bakes.erase(key_b)
+	m.set_shader_parameter("tex_a", a)
+	m.set_shader_parameter("tex_b", b)
 	m.set_shader_parameter("has_tex", 1.0)
 	SKEEP.event("backdrop planet maps set")
 
