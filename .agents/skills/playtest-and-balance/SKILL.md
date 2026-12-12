@@ -16,17 +16,19 @@ The root browser rules are frozen history.
    (`godot/rules/test/saved/README.md`) and say why each battle moved.
 3. `GODOT=godot sh godot/campaign/test/run_campaign_checks.sh 1 30`: the 30 seeded campaign runs and the Nemesis
    scenarios against their saved results; after a reviewed change, `node godot/campaign/test/node/saved_campaign.js update 1 30`.
+   When saved outcomes move, include a nonempty `Rules change:` line and explain each changed battle or run (12.4).
 4. After editing `godot/rules/data/tables.json` or `godot/campaign/data/campaign_tables.json`, reseal their checksums:
    `godot --headless --path godot --script res://rules/tools/reseal_tables.gd`.
 5. No em dashes in what you wrote (`node contrib/opus/tools/check_em_dashes.js`).
 
 ## Sims
-- The balance sim `node sim3d.js <mode>` plays the frozen browser rules, so it measures nothing added since R405. Until its
-  Godot port lands (issue 1656), say so in any balance report and do not present its numbers as the new rules.
-- Modes: `campaign` (win rate, rounds, hull left, ships lost and waits per sector and kind; `real` timing model, FINDINGS
-  S8), `bossmatrix N` (`BS=2` or `BS=3` for later sectors), `archmatrix`, `fmatrix`, `matrix`, `shipcount`, `fuzz N`
-  (crash test; must show 0 exceptions). Big runs go to the PC.
-- Baseline: `contrib/opus/compute/balance_reference.md` and its CSVs (`python3 contrib/opus/tools/mega_report.py`).
+- Use `tools\pc\balance_sim.bat` (`godot/rules/sim/balance_sim.gd`). Choose `campaign` for battle cells,
+  `campaignrewards` for reward carry, `fmatrix` for faction matchups or `run` for full campaigns.
+  See `godot/rules/sim/README.md` for counts and output. Queue large runs through the Board.
+- Follow `docs/playbooks/balance.md`. Match `PAIRSEED`, mode, difficulty, filters and sample size. Give each arm
+  a distinct `SIM_ARM`. For paired trials save both logs through `TRIALS_COMPLETE` and run
+  `node godot/rules/sim/compare_trials.js <control-log> <treatment-log>` before reporting deltas.
+- Browser-only modes and `contrib/opus/compute/balance_reference.md` are historical. Use a matched Godot control.
 
 ## Report
 Only deltas against the baseline, in a table: cell, before, after, the mode and sample size. Flag exit criteria: no admiral
@@ -38,5 +40,7 @@ Ryan's own run is the exit. Give him a short list of what to feel for, and recor
 
 ## Heavy jobs on Ryan's PC
 Helper threads never drive the PC: write a proof bat from `tools/pc/jobs/opus_job_template.bat` and send its path to the
-Board, which queues it (R334; how: `docs/playbooks/pc.md`; rules: RULEBOOK section 3). GPU captures wait for green checks
-and a passed review (R407, RULEBOOK 3.12). Results come back on the private relay repo (RULEBOOK 3.3a, after PR 1672).
+Board, which queues it (R334, `docs/playbooks/pc.md`, RULEBOOK section 3). Use staged captures and solo frame-time
+measurements subject to measured admission and gpu_go.txt clearance (3.4). Quick look_bench captures need green
+"All checks" at the PR head. Heavy captures also need a passed review at that head. Repeat after a push (R407,
+R476, 3.12). Results come back on the private relay repo (3.3a).

@@ -25,7 +25,8 @@ PC's explicit ffmpeg settings. It installs nothing. For other Godot still jobs, 
 `job_wrap init`. The disk check uses C: and the runner's `min_free_gb` setting.
 
 The look bench checks GPU clearance and its pinned Godot before checkout. Once the pins are local, it checks the
-selected rows on both before import or capture, copying missing generated hulls from `LB_SHIPS` and checking again.
+selected rows on both before import or capture. Slots stage the fleet from `build\godot` and ignore `LB_SHIPS`.
+For alternate hulls follow the `LB_FRESH=1` procedure under "GPU queue". Record the fleet source and pins.
 `player_path` checks the installed pack before recording. Loose hull files cannot fix a pack, so re-export it if
 the check names a missing hull. The watchdog still controls GPU admission. Run the fake-folder check in Windows
 PowerShell with `powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/capture_preflight_selftest.ps1`.
@@ -365,13 +366,15 @@ checkout. In a leased slot the bench hashes changes immediately before and after
 switching pins in the same live lease can reset completed hook writes that still match the ledger without saving them
 as leftovers. For the next attempt, only matching declared hook inputs get that treatment. Unrecorded or changed
 files still go through the normal save and hold checks. The bench keeps its results in `LB_HOME`, outside the checkout.
-For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
+For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. Set `LB_SHIPS` to the alternate built Godot folder for this mode only. The bench removes only
 that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
 
 `tools/pc/gpu_slots.js` checks RAM, free VRAM from `nvidia-smi` (at least the job's declared need), and C: space
-(strictly above `min_free_gb` from `work217/runner_settings.txt`, plus 12 GiB for a warm slot, rounded up from
-11.41 GiB unique on the PC).
+strictly above the configured floor plus projected growth and outstanding disk reservations. The floor defaults
+to 30 GiB (`min_free_gb` in `work217/runner_settings.txt` overrides it). Unmeasured jobs use the 12 GiB warm-slot
+allowance. The waiter's `waiting_deps` default of 42 GB and the shift reserve in HANDOFF section 0 are separate
+checks (RULEBOOK 3.4).
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
 A job preparing to use the GPU reserves its declared
 memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
@@ -423,7 +426,8 @@ commands for when they are needed. The post-job smoke step below is separate.
 stopped, then tries once more under the same run and claim, in a fresh probe directory. Both attempts go into
 `preflight_log.txt`. A second timeout or any other probe failure stops before the agent starts.
 
-**Board CI handoff for issue 2755.** Apply these changes in `.github/workflows/checks.yml` with workflow write access:
+**Proposed CI handoff for issue 2755.** Current CI still follows the normal path (RULEBOOK 2.10). The following
+changes to `.github/workflows/checks.yml` require workflow write access and are pending.
 
 1. Keep the existing pinned-main, conflict, exact-open-PR-head and saved-results checks. In `changes`, classify the
    union of the branch-side and pinned merged-tree changed paths with `node tools/ci/tier_floor.js <paths-file> [issue-body-file]`.
@@ -497,7 +501,7 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
-The main watcher checks once a minute even with an empty queue and starts the installed janitor in the background once C: falls below `disk.watchCleanGb` (250 GB in `tools/pc/facts.json`, overridable via `janitor_watch_gb` in `work217/runner_settings.txt`), so cleanup starts early instead of waiting until C: drains to the 42 GB GPU disk gate (`min_free_gb` 30 GB plus the 12 GiB warm-slot budget). Above the 42 GB gate the watcher probe uses a 60-minute cooldown; below 42 GB it retries every 10 minutes. The 30 GB job floor, the 42 GB job-start gate and the runner's job-start cleanup below 400 GB stay unchanged (issue 3395).
+The main watcher checks once a minute even with an empty queue and starts the installed janitor in the background once C: falls below `disk.watchCleanGb` (250 GB in `tools/pc/facts.json`, overridable via `janitor_watch_gb` in `work217/runner_settings.txt`), so cleanup starts early instead of waiting until C: drains to the watcher's default 42 GiB threshold (30 GiB floor plus the 12 GiB warm-slot budget). Above the 42 GB gate the watcher probe uses a 60-minute cooldown; below 42 GB it retries every 10 minutes. The runner still checks for cleanup below 400 GB at job start. Actual GPU admission uses the calculation under "GPU queue" (issue 3395).
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
 janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
 priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.

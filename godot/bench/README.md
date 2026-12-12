@@ -64,9 +64,9 @@ python tools/pc/jobs/look_bench_sheets.py --after DIR [--before DIR2] --out SHEE
   clocks. So the wreck physics, which the game runs on real time (R118), is frame-locked here and deaths repeat.
 - Each part starts on a frame grid (a multiple of 900 drawn frames) after its world is built twice (the second build reuses the
   baked sky in one frame), so bake time on the PC does not shift the shader clock.
-- `render/ship_view.gd` runs its idle bob and station-keeping jets on the wall clock (`Time.get_ticks_msec`, lines 1277 and 1282):
-  the bench turns ShipView processing off, so ships hold still and those jets are not drawn. Shake is off; hit pause and death
-  slow motion stay on.
+- The bench disables ShipView processing, so stills omit idle sway and station-keeping jets. Gameplay uses
+  the FX clock when available. Judge sway and jets in a motion-enabled clip. Shake is off in the bench.
+  Hit pause and death slow motion stay on.
 - Measured (`docs/shots/look_bench/README.md`): two runs after the first on a checkout match to the pixel on all 2,484 stills,
   deaths and the storm included; the first run after an import is off by up to 1.63 levels on a few stills. The tolerance is
   2.0 levels per still (the sheet maker's default). No still is exempt.
