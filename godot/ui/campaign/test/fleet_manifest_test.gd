@@ -269,6 +269,13 @@ func run() -> void:
 			check(t_r.end.x <= p_r.position.x + 1.0 and t_r.end.y <= r_r.position.y + 1.0
 				and p_r.end.y <= r_r.position.y + 1.0 and t_lbl.get_visible_line_count() >= t_lbl.get_line_count(),
 				"corsair Shake down the lanes heading stays clear of price and separator at %s 130%% (title=%s price=%s rule=%s)" % [size, t_r, p_r, r_r])
+		fixture("corsair", 0)
+		await frames()
+		var ep = page()
+		var e_rules: Array = ep.find_children("*", "ColorRect", true, false).filter(func(r): return r.has_meta("fa_rule"))
+		var e_lbls: Array = ep.find_children("*", "Label", true, false).filter(func(l): return l.has_meta("fa_empty"))
+		check(e_rules.size() == 1 and e_lbls.size() == 1 and e_lbls[0].get_global_rect().position.y >= e_rules[0].get_global_rect().end.y,
+			"empty corsair fleet label stays below the separator at %s 130%%" % [size])
 	UI.UiScale.player = 1.0; ui._rescale()
 	fixture("voidsworn", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
 	print("FL5: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))

@@ -758,6 +758,28 @@ func _run() -> void:
 			"exhausted Rival Defector shows NO NEW INTEL chip and exhausted detail text")
 		check(not def_txt.contains("HUNTER WEAKNESS"),
 			"exhausted Rival Defector does not promise a Hunter weakness chip")
+	# Mixed-effect exhausted Nemesis intel (Chorus Sabotage): removes false intel promise while keeping carapace damage warning.
+	var saboteur_ev: Dictionary = {}
+	for ev in c.EVENTS:
+		if str(ev.get("id", "")) == "saboteur":
+			saboteur_ev = ev
+			break
+	check(not saboteur_ev.is_empty(), "saboteur event exists in EVENTS")
+	if not saboteur_ev.is_empty():
+		c.META = c.defaultMeta()
+		c.META["admirals"]["matriarch"] = true
+		c.rng.rnd_seed(3649)
+		c.newRun("matriarch", "chorus")
+		while c.nemReveal() != null:
+			pass
+		c.show_event(c._event_for_faction(saboteur_ev))
+		await settle()
+		_check_geometry(ui, "saboteur_chorus_intel_exhausted")
+		var sab_txt := _all_text(ui.modal_box)
+		check(sab_txt.contains("NO NEW INTEL") and sab_txt.contains(c.INTEL_EXHAUSTED)
+			and sab_txt.contains("Remaining effect:") and sab_txt.contains("carapace")
+			and not sab_txt.contains("reveals a hunter flaw"),
+			"exhausted Chorus Sabotage removes false intel promise and keeps carapace damage outcome")
 
 	UiScale.set_player(1.0)
 	host.queue_free()

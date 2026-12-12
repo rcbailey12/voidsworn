@@ -2970,10 +2970,7 @@ func _modal(md: Dictionary) -> void:
 					detail = C.INTEL_EXHAUSTED
 				else:
 					if effect is Dictionary and C.jt(effect.get("nemIntel")) and C.nemUnrevealed() == null:
-						if effect.size() == 1:
-							detail = C.INTEL_EXHAUSTED
-						elif not detail.contains(C.INTEL_EXHAUSTED):
-							detail = (detail + " " + C.INTEL_EXHAUSTED).strip_edges()
+						detail = _exhausted_intel_detail(o)
 					if cost > C.hullFunds():
 						detail += " (not enough " + C.hullWord() + ")"
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
@@ -3470,6 +3467,16 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	if out.is_empty() and r is Dictionary and r.is_empty():
 		out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2])
 	return out
+
+func _exhausted_intel_detail(o: Dictionary) -> String:
+	var other := PackedStringArray()
+	for ch in _event_outcome_chips(o):
+		var label := str(ch[0])
+		if label != "No new intel" and label != "Hunter weakness":
+			other.append(label)
+	if other.is_empty():
+		return C.INTEL_EXHAUSTED
+	return C.INTEL_EXHAUSTED + " Remaining effect: " + ", ".join(other) + "."
 
 func _event_header(ev: Dictionary, screen: String, show_charge := true) -> Control:
 	var box := vbox(6); box.set_meta("keep", true); box.size_flags_horizontal = Control.SIZE_EXPAND_FILL

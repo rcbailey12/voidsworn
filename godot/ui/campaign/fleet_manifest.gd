@@ -135,7 +135,9 @@ func build() -> void:
 		head(("Damaged" if group == damaged else "Full hull") + "  " + str(group.size()), Rect2(22, 0, manifest_w, 36), 28, heading)
 		words("Command points", Rect2(manifest_w - 148, 4, 148, 28), 17, GS.TEXT2, null, heading)
 		for ship in group: row(ship, group == damaged, list)
-	if C.RUN["fleet"].is_empty(): words("No ships in the fleet.", Rect2(72, 216, manifest_w, 40))
+	if C.RUN["fleet"].is_empty():
+		var empty_lbl := words("No ships in the fleet.", Rect2(72, 216 + extra_y, manifest_w, 40))
+		empty_lbl.set_meta("fa_empty", true)
 	workspace = Control.new(); at(workspace, Rect2(middle_x, 216 + extra_y, middle_w, height - 330 - extra_y))
 	detail = Control.new(); at(detail, Rect2(sheet_x, 210 + extra_y, sheet_w, height - 330 - extra_y))
 	primary = link("", Rect2(sheet_x, height - 80, sheet_w, 56), done)
