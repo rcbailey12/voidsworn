@@ -218,7 +218,7 @@ func render() -> void:
 # ---------------------------------------------------------------- tabs
 
 func _P() -> Dictionary:
-	return story.career.P if story != null else {}
+	return story.career.P if story != null and story.career != null and story.career.P is Dictionary else {}
 
 
 func _tile(label: String, value: String, col := BONE) -> Control:
@@ -282,7 +282,8 @@ func _service_record() -> PanelContainer:
 
 
 func _lifetime() -> Control:
-	var T: Dictionary = _P().get("totals", {})
+	var raw_t = _P().get("totals")
+	var T: Dictionary = raw_t if raw_t is Dictionary else {}
 	var f: Container = HFlowContainer.new() if _layout_size.x / k < 1300 else HBoxContainer.new()
 	f.name = "Lifetime"
 	f.add_theme_constant_override("h_separation" if f is HFlowContainer else "separation", px(24))
@@ -321,6 +322,8 @@ func _grid(columns: int, gap := 40.0, min_col_w := 355.0) -> GridContainer:
 
 
 func _records() -> void:
+	if story == null:
+		return
 	var raw_adm = _P().get("admirals")
 	var adm: Dictionary = raw_adm if raw_adm is Dictionary else {}
 	var served: Array = []
@@ -457,26 +460,45 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	return v
 
 
+func _medals_map() -> Dictionary:
+	var raw_have = _P().get("medals")
+	return raw_have if raw_have is Dictionary else {}
+
+
+func _medal_entry(have: Dictionary, id: String) -> Dictionary:
+	var raw = have.get(id)
+	if not (raw is Dictionary):
+		return {}
+	var entry: Dictionary = raw
+	if entry.is_empty():
+		return {}
+	if entry.has("count") and _safe_int(entry.get("count")) <= 0:
+		return {}
+	return entry
+
+
 func _medal_count() -> int:
 	if story == null or story.career == null:
 		return 0
-	var raw_have = _P().get("medals")
-	var have: Dictionary = raw_have if raw_have is Dictionary else {}
+	var have := _medals_map()
 	var n := 0
 	for m in story.career.all_medals():
-		if have.has(str(m["id"])):
+		if not _medal_entry(have, str(m["id"])).is_empty():
 			n += 1
 	return n
 
 
 func _medals() -> void:
-	var have: Dictionary = _P().get("medals", {})
+	if story == null or story.career == null:
+		return
+	var have := _medals_map()
 	body.add_child(lbl("%d of %d medals earned." % [_medal_count(), story.career.all_medals().size()], 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))
 	for m in story.career.all_medals():
-		var got: Dictionary = have.get(str(m["id"]), {})
+		var got := _medal_entry(have, str(m["id"]))
+		var count := _safe_int(got.get("count"))
 		var p := _panel(IRON if not got.is_empty() else INK, GILT2 if not got.is_empty() else IRON3, 10)
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var h := HBoxContainer.new()
@@ -490,7 +512,7 @@ func _medals() -> void:
 		h.add_child(cr)
 		var v := VBoxContainer.new()
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		v.add_child(lbl(str(m["n"]) + ("" if got.is_empty() or int(got.get("count", 1)) <= 1 else "  x%d" % int(got["count"])), 18, BONE if not got.is_empty() else BONE3, semi))
+		v.add_child(lbl(str(m["n"]) + ("" if got.is_empty() or count <= 1 else "  x%d" % count), 18, BONE if not got.is_empty() else BONE3, semi))
 		v.add_child(lbl(str(m["d"]), 17, BONE2 if not got.is_empty() else BONE3))
 		h.add_child(v)
 		p.add_child(h)

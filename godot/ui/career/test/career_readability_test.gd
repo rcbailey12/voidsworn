@@ -107,22 +107,52 @@ func _malformed_profile() -> void:
 	root.add_child(story)
 	story.career.P = Career.default_profile()
 	var profile: Dictionary = story.career.P
+	var medals: Array = story.career.all_medals()
+	var m0 := str(medals[0]["id"])
+	var m1 := str(medals[1]["id"])
+	var m2 := str(medals[2]["id"])
 	profile["admirals"] = {"vex": null, "kassar": {"battles": null, "runs": "bad"}, "grax": {"battles": 4}}
-	profile["medals"] = null
+	profile["medals"] = {m0: null, m1: {"count": 2}, m2: {}}
 	var screen = story.open_career()
 	for i in 5: await process_frame
 	var record: PanelContainer = screen.service_record
 	var words := []
 	for l in record.find_children("*", "Label", true, false):
 		words.append(l.text)
-	check(story.admiral_name("grax").to_upper() in words and "4" in words and "0" in words,
+	check(story.admiral_name("grax").to_upper() in words and "4" in words and "1" in words,
 		"malformed admiral and medal entries are skipped cleanly in Service Record")
 	var heroes := screen.find_child("Heroes", true, false)
 	check(heroes != null and heroes.get_child_count() == 1 and heroes.get_child(0).name == "Hero_grax",
 		"malformed admiral entries do not crash Records tab")
+	screen.set_tab("medals")
+	for i in 3: await process_frame
+	var medal_words := []
+	for l in screen.body.find_children("*", "Label", true, false):
+		medal_words.append(l.text)
+	check(("1 of %d medals earned." % medals.size()) in medal_words,
+		"Medals tab skips null and empty medal entries consistently with Service Record")
+	profile["medals"] = null
+	screen.set_tab("medals")
+	for i in 3: await process_frame
+	medal_words.clear()
+	for l in screen.body.find_children("*", "Label", true, false):
+		medal_words.append(l.text)
+	check(("0 of %d medals earned." % medals.size()) in medal_words,
+		"Medals tab survives a null medals container cleanly")
 	screen._close()
 	for i in 5: await process_frame
 	story.free()
+	var blank := Screen.new()
+	root.add_child(blank)
+	blank.open(null)
+	for i in 3: await process_frame
+	check(blank.service_record != null and blank._medal_count() == 0 and blank.body.get_child_count() == 0,
+		"Career screen builds Records safely when story is null")
+	blank.set_tab("medals")
+	for i in 2: await process_frame
+	check(blank.body.get_child_count() == 0, "Medals tab returns safely when story is null")
+	blank._close()
+	for i in 3: await process_frame
 
 
 func _run() -> void:
