@@ -23,7 +23,7 @@ const BL := preload("res://world/board_look.gd")
 const PNG_MAGIC := [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 const MIN_TRIS := 1200
 const MAX_TRIS := 6000
-const MAX_BYTES := 2_000_000
+const MAX_BYTES := 1_800_000
 const HS := 10.0
 const HW := 17.320508
 
@@ -219,6 +219,7 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 	var worst_degen := 0
 	var shells := 0
 	var nonpositive := 0
+	var reversed_edges := 0
 	for scale in [1000000.0, 100000.0, 10000.0]:
 		var qkeys: Array[Vector3i] = []
 		qkeys.resize(all_verts.size())
@@ -226,6 +227,7 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 			var p := all_verts[i]
 			qkeys[i] = Vector3i(roundi(p.x * scale), roundi(p.y * scale), roundi(p.z * scale))
 		var edge_faces := {}
+		var balance := {}
 		var degen := 0
 		for t in tri_count:
 			var ka := qkeys[all_indices[t * 3]]
@@ -243,6 +245,7 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 				if not edge_faces.has(ekey):
 					edge_faces[ekey] = []
 				edge_faces[ekey].append(t)
+				balance[ekey] = int(balance.get(ekey, 0)) + (1 if u == a else -1)
 		var op := 0
 		var nm := 0
 		for faces in edge_faces.values():
@@ -251,6 +254,7 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 			elif faces.size() > 2:
 				nm += 1
 		if op == 0 and nm == 0 and degen == 0:
+			reversed_edges = maxi(reversed_edges, balance.values().count(2) + balance.values().count(-2))
 			var volumes := _shell_volumes(all_verts, all_indices, edge_faces)
 			shells = volumes.size()
 			nonpositive = maxi(nonpositive, volumes.filter(func(v): return not (v > 0.0)).size())
@@ -258,7 +262,8 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 		worst_nm = maxi(worst_nm, nm)
 		worst_degen = maxi(worst_degen, degen)
 	return {
-		"ok": worst_open == 0 and worst_nm == 0 and worst_degen == 0 and nonpositive == 0,
+		"ok": worst_open == 0 and worst_nm == 0 and worst_degen == 0 and nonpositive == 0 and reversed_edges == 0,
+		"reversed_edges": reversed_edges,
 		"shells": shells,
 		"nonpositive": nonpositive,
 		"open_edges": worst_open,
@@ -271,7 +276,7 @@ func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
 func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if bytes.size() >= MAX_BYTES:
-		return {"ok": false, "why": "scrap must be under 2 MB"}
+		return {"ok": false, "why": "scrap must be under 1.8 MB"}
 	if bytes.size() < 28:
 		return {"ok": false, "why": "file too small"}
 	var magic := bytes.slice(0, 4).get_string_from_ascii()
@@ -476,6 +481,16 @@ func _check_assets_and_materials() -> void:
 	var box := BoxMesh.new().get_mesh_arrays()
 	pair.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box)
 	_check(_audit_mesh_welded_topology(pair).ok, "outward closed box passes the signed volume audit")
+	var flipped := ArrayMesh.new()
+	var broken := box.duplicate(true)
+	var indices: PackedInt32Array = broken[Mesh.ARRAY_INDEX]
+	var first := indices[0]
+	indices[0] = indices[1]
+	indices[1] = first
+	broken[Mesh.ARRAY_INDEX] = indices
+	flipped.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, broken)
+	var winding := _audit_mesh_welded_topology(flipped)
+	_check(not winding.ok and winding.reversed_edges == 3, "one reversed triangle fails on its three edges")
 	var small := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.25), Vector3.RIGHT * 2.0)
 	box[Mesh.ARRAY_VERTEX] = small * (box[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 	box[Mesh.ARRAY_INDEX].reverse()
@@ -508,6 +523,13 @@ func _check_assets_and_materials() -> void:
 			kit_ok = kit_ok and sfile.begins_with("tools/blender/kits/") and sfile.ends_with("/stack.py")
 			kit_ok = kit_ok and str(row.get("ship_sheet", "")).begins_with("tools/blender/build_sheets/ships/")
 			kit_ok = kit_ok and not kbuilders.is_empty() and (szones is Dictionary) and not (szones as Dictionary).is_empty()
+			var objects: Array = row.get("source_objects", [])
+			kit_ok = kit_ok and "variants.build" in kbuilders and "paint_stack.zone_material" in kbuilders
+			kit_ok = kit_ok and not objects.is_empty() and row.get("cut_bounds", []).size() == 6
+			kit_ok = kit_ok and int(row.get("cut_faces", 0)) > 0 and int(row.get("projecting_ribs", 0)) >= 3
+			if fac == "ithar" and row.name != "conduit_module":
+				kit_ok = kit_ok and "ithar_GL1_mosaic_core" in objects and "H.gw_pearl" in szones
+				kit_ok = kit_ok and objects.any(func(o): return str(o).begins_with("gw_mullions_"))
 			_check(kit_ok, "%s provenance cites real kit files, builders, and stack zones (%s)" % [rname, ",".join(kbuilders)])
 			_check(bool(row.get("watertight", false)) and int(row.get("open_edges", -1)) == 0 and int(row.get("non_manifold_edges", -1)) == 0,
 				"%s manifest records watertight 2-manifold geometry (open=%d, non_manifold=%d)" % [rname, int(row.get("open_edges", -1)), int(row.get("non_manifold_edges", -1))])
@@ -535,11 +557,15 @@ func _check_assets_and_materials() -> void:
 			var tris := mesh.get_faces().size() / 3
 			var rad := LIVING._piece_radius(mesh)
 			_check(tris >= MIN_TRIS and tris <= MAX_TRIS, "%s has detailed hull geometry within budget (%d)" % [label, tris])
-			_check(rad >= 0.78 and rad <= 1.0, "%s fits unit-sphere AS18 radius cap (%.3f)" % [label, rad])
+			_check(rad >= 0.78 and rad <= 0.98, "%s fits AS18 radius cap (%.3f)" % [label, rad])
 			_check(mesh.get_surface_count() >= 2, "%s has multi-surface authored PBR geometry (%d surfaces)" % [label, mesh.get_surface_count()])
 			var topo := _audit_mesh_welded_topology(mesh)
 			shell_count += int(topo.get("shells", 0))
 			var recorded := rows.filter(func(row): return row.name == entry.name)
+			_check(recorded.size() == 1 and int(recorded[0].triangles) == tris
+				and absf(float(recorded[0].radius) - rad) < 0.0001
+				and int(recorded[0].materials) == mesh.get_surface_count(),
+				"%s imported triangles, radius and surfaces match manifest" % label)
 			_check(recorded.size() == 1 and int(recorded[0].get("positive_shells", -1)) == topo.shells,
 				"%s imported shell count matches the binary audit" % label)
 			_check(bool(topo.get("ok", false)),
