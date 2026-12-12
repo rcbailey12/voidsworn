@@ -218,6 +218,27 @@ func _publication_budget() -> void:
 	var pc := {"surfs": surfaces, "scorch": [Vector4.ZERO], "faction": "ithar"}
 	var job := {"meshes": [], "out": [pc], "prepared_meshes": [mesh]}
 	_ok(DEATH._cut_wall_open(late, null, job), "publication grace covers the joined base while it is painted")
+	# Partitioned main-thread upload without prepared_meshes must keep grace after cut_work handoff.
+	var handoff_cut := DEATH.CutWork.new()
+	handoff_cut.build_live_meshes = false
+	handoff_cut.split_route = "cut"
+	handoff_cut.pieces = [pc]
+	var handoff_job := {"death_priority": true}
+	var handoff_tid := WorkerThreadPool.add_task(func() -> void: pass)
+	WorkerThreadPool.wait_for_task_completion(handoff_tid)
+	s.set_meta("cut_task", handoff_tid)
+	s.set_meta("cut_work", handoff_cut)
+	s.set_meta("cut_job", handoff_job)
+	_ok(DEATH.finish_precompute(fx, s) and not s.has_meta("cut_work") and handoff_job.get("partitioned", false)
+		and not handoff_job.has("prepared_meshes") and DEATH._cut_wall_open(late, null, handoff_job),
+		"partitioned handoff without prepared_meshes retains finish grace at 5302 ms")
+	while not DEATH.build_pieces(fx, s, handoff_job, 0):
+		pass
+	_ok(handoff_job.get("built", false) and (handoff_job.get("meshes", []) as Array).size() == 1
+		and not DEATH._cut_wall_open(late, null, handoff_job),
+		"partitioned handoff finishes main-thread upload and releases grace once built")
+	s.remove_meta("cut_job")
+	fx._piece_builds.clear()
 	for i in 2:
 		_ok(not DEATH.build_pieces(fx, s, job, 0) and job["meshes"].is_empty()
 			and job.get("material_surface") == i + 1 and pc["hull_mats"].size() == i + 1,

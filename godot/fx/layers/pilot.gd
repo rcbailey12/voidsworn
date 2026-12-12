@@ -965,6 +965,11 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 
 static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int) -> ArrayMesh:
 	if baked == null or baked.get_surface_count() != 2: return null
+	if pending.has("mesh"):
+		var ready: ArrayMesh = pending["mesh"]
+		pending.clear()
+		ready.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
+		return ready
 	var arrays: Array = pending["arrays"] if pending.has("arrays") else baked.surface_get_arrays(0)
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	# The geometry-only GLB separates its two surfaces but has no hull UVs.
@@ -1010,6 +1015,9 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: 
 	pending.clear()
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if Time.get_ticks_usec() >= deadline:
+		pending["mesh"] = mesh
+		return null
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
 	return mesh
 

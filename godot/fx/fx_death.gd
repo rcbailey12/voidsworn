@@ -2595,6 +2595,7 @@ static func finish_precompute(fx, s) -> bool:
 		for piece: Dictionary in cut.pieces:
 			pieces.append(piece.duplicate())
 		job["out"] = pieces
+		job["partitioned"] = not pieces.is_empty()
 		job["cut_ready_at"] = fx.now
 		job["split_route"] = cut.split_route
 		job["proxy_surfaces_cut"] = cut.proxy_surfaces_cut
@@ -8580,7 +8581,7 @@ static func _cut_wall_open(waited: float, cut: CutWork, job: Dictionary) -> bool
 		return false
 	if cut != null:
 		return cut.stage() in ["seal", "piece hulls and sites", "piece meshes"] or cut.base_ready()
-	return not job.get("prepared_meshes", []).is_empty() and not job.get("built", false)
+	return (job.get("partitioned", false) or not job.get("prepared_meshes", []).is_empty()) and not job.get("built", false)
 
 
 static func cut_wait_stage(s) -> String:
