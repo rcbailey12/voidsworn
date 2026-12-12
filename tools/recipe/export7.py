@@ -232,14 +232,21 @@ def room_boxes():
     """each room the build placed (an interior object in_<name>, not the kit's dressing, decks or bulkheads), its kind from its
     zone material, its box in the GLB ship frame"""
     dg = bpy.context.evaluated_depsgraph_get(); out = []
+    def add_room(name, kind, pts):
+        # Both the mesh and the saved box are in scaled Blender world space.
+        # Taking min/max after the axis flip also swaps the two Z bounds.
+        q = np.array([(p.x, p.z, -p.y) for p in pts])
+        out.append(dict(name=name, kind=re.sub(r'\.\d+$', '', kind), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+
+    for r in json.loads(sc.get('r209_room_boxes', '[]')):
+        add_room(r['name'], r['kind'], (Vector(r['lo']), Vector(r['hi'])))
     for o in src:
         if o.get('role') != 'interior' or not o.name.startswith('in_') or o.name.startswith(ROOM_SKIP) or not o.data.materials: continue
         m = o.data.materials[0]
         if m is None: continue
         oe = o.evaluated_get(dg); me = oe.to_mesh(); pts = [o.matrix_world @ v.co for v in me.vertices]; oe.to_mesh_clear()
         if not pts: continue
-        q = np.array([(p.x, p.z, -p.y) for p in pts])
-        out.append(dict(name=o.name[3:], kind=re.sub(r'\.\d+$', '', m.name), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+        add_room(o.name[3:], m.name, pts)
     return sorted(out, key=lambda r: r['name'])
 ROOMS = room_boxes() if DESTRUCT_V2 else []
 

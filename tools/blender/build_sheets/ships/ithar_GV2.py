@@ -81,6 +81,9 @@ F.GX = U(0.20)   # the shard lens on the crown of the fore lobe, where it sees a
 def build(K):
     from mathutils import Vector
     F.body(K)
+    # A shallow pearl lining behind the small stern stone seals the waist.
+    F.gw_kit('rooms').end_lining(K, core, F.X0 + U(0.09), U(0.002), 64,
+                                 'stern_inner_pearl', depth=U(0.012), zone='gw_pearl')
     F.gun_optic(K)
     # ---------------- the needle nose: a fine pearl spike from the fore lobe's point ----------------
     n0, n1 = F.X1 - U(0.03), U(0.5)
