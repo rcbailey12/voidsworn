@@ -24,7 +24,7 @@ const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7,
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const FACTS = 'tools/pc/facts.json';
 const RULEBOOK = 'docs/RULEBOOK.md';
-const DOC_FILES = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', RULEBOOK, LOOP];
+const DOC_FILES = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', RULEBOOK, LOOP, 'tools/pc/work/README.md'];
 const DOC_DIRS = ['.claude/rules', 'docs/playbooks', 'docs/plans', '.agents/skills'];
 const TEMPLATE = '.github/ISSUE_TEMPLATE/job.md';
 const WORKFLOWS = { autoPr: '.github/workflows/auto_pr.yml', checks: '.github/workflows/checks.yml' };
@@ -296,6 +296,7 @@ function fixture(bad, opts = {}) {
     'docs/playbooks/pc.md': (bad ? 'The RAM floor is 8 GiB.\nFour warm slots' : 'The RAM floor is 7 GiB.\nThree warm slots')
       + ' are listed in `tools/pc/facts.json`.\n',
     'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to four lanes, C to D code only.\n',
+    'tools/pc/work/README.md': bad ? 'Codex defaults to gpt-6.2-sol.' : 'Codex defaults to gpt-6.3-astra.',
     [RULEBOOK]: '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
       + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\nCodex gpt-6.3-sol and Astra 6.2.\n' : '2.7 Codex runs GPT 6.3 Astra. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
       + 'A temporary rule. Expires: ' + (bad ? '2026-11-24' : '2026-11-25') + '\n',
@@ -335,6 +336,7 @@ if (require.main === module) {
     ok = ok && fired;
   }
   for (const [label, expected] of [
+    ['A catches a stale Codex default in the Work README', /^A tools\/pc\/work\/README\.md:1 names Codex model "gpt-6\.2-sol"/],
     ['A catches Sol with the right version', /^A .*names Codex model "gpt-6\.3-sol"/],
     ['A catches Astra with the wrong version', /^A .*names Codex model "Astra 6\.2"/],
     ['D reports a passed seat pause in HANDOFF section 0', /^D HANDOFF\.md:2 holds a seat "until Nov 20"/],

@@ -268,7 +268,7 @@ the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and
 Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex defaults to `gpt-6.3-astra` for builds, audits, code reviews and plan or roadmap reviews.**
-Ryan chose this model on Dec 11 2026 at 20:04 CT, replacing the R502 review split. `tools/pc/codex_issue.bat`
+Ryan chose this model on Dec 11 2026 at 20:04 CT (R573). This supersedes the R502 review split. `tools/pc/codex_issue.bat`
 keeps an explicit `CODEX_MODEL` override. Never switch models without Ryan's approval or silently substitute another model.
 No Codex cloud tasks or cloud reviews because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
 runs up to twelve local lanes on the PC, one job per lane. Lanes C to L are code only, with no GPU work (R268, R301, R514, issues 2057, 2389 and 2604).
@@ -331,9 +331,9 @@ opinion of an audit): an outside audit becomes one fix job with its list, and ea
 gives big finished work only optional feedback, above all for design, never on PR reviews (R541). Use the independent-audit
 checks for the work listed in 3.13.
 
-**Opus quota exception (Ryan, Dec 11 2026 at 20:04 CT).** Only while Opus conserves quota during a scheduled pause
+**Opus quota exception (R574, Ryan, Dec 11 2026 at 20:04 CT).** Only while Opus conserves quota during a scheduled pause
 or reset window, a `gpt-6.3-astra` build passes independent technical review with both a fresh independent
-`gpt-6.3-astra` audit and a Board cross-check of the same head. Use `delegate_task` with fresh context for each
+read-only `gpt-6.3-astra` audit and a Board cross-check of the same head. Use `delegate_task` with fresh context for each
 review and recheck. Nobody reviews or cross-checks their own work. The two-round cap still applies. Resume
 cross-family review when Opus returns (scheduled Dec 12 2026 at 6 PM CT for this pause).
 
