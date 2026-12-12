@@ -34,7 +34,7 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Euler, Matrix, Vector
+from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
@@ -671,13 +671,37 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
         metal = np.minimum(metal, 0.20 + scuff * 0.44)
         rough = np.maximum(rough, 0.88 - scuff * 0.24)
     elif faction == 'deathless':
-        rgb *= 0.46
+        rgb *= 0.81 if slot == 'trim' else 0.34
         rough = np.maximum(rough, 0.54 + 0.12 * macro)
     else:
         ash = np.clip(0.22 - macro * 0.66 + fine * 0.15, 0.0, 0.82)
         rgb = _mix_rgb(rgb, (0.018, 0.022, 0.029), ash)
         rough = np.maximum(rough, 0.44 + ash * 0.54)
         metal *= 1.0 - ash * 0.85
+    if faction == 'voidsworn' and slot == 'trim':
+        rgb = _mix_rgb(rgb, (0.49, 0.294, 0.106), np.clip(.48 + fine * .36, 0, 1))
+    elif faction == 'corsair' and slot == 'armor':
+        oxide = np.clip(.46 + macro * .85 + fine * .31, 0, 1)
+        rgb = _mix_rgb(rgb, (.177, .112, .079), oxide)
+        rgb[..., 1] = np.maximum(rgb[..., 1], rgb[..., 0] * .52)
+    # Grain, chips and raised fastener rims at the hull kit's secondary scale.
+    # Keep the material breakup off the fracture, which carries a dull oxide.
+    grit = np.random.default_rng(61362 + seed).standard_normal(xx.shape).astype(np.float32)
+    if style in ('forged_iron', 'machined_panel') and slot != 'edge':
+        pitch = 8 if faction == 'corsair' else 12
+        dx = np.abs(((xx * pitch) % 1) - .5) / pitch
+        dy = np.abs(((yy * 4 + .13) % 1) - .5) / 4
+        distance = np.hypot(dx, dy)
+        ring = np.clip(1 - abs(distance - .013) * 200, 0, 1)
+        stud = np.clip(1 - distance * 90, 0, 1)
+        chip = np.clip((grit + fine * 2.6 - 1.56) * .72, 0, 1)
+        h += .0023 * stud - .0016 * ring - .0007 * chip
+        rgb *= (1 - .52 * ring + .065 * grit)[..., None]
+        rgb = _mix_rgb(rgb, (.31, .32, .34), .55 * stud + chip * .28)
+        rough = np.clip(rough + grit * .036 - .12 * chip, .36, .95)
+    elif style in ('dry_bone', 'dry_hide', 'carapace'):
+        rgb *= (1 + .12 * grit + .34 * grain)[..., None]
+        h += .00039 * grit
     if slot == 'socket':
         rgb *= 0.66 if faction in ('chorus', 'ithar') else 0.32
         rough = np.maximum(rough, 0.76)
@@ -781,14 +805,6 @@ def _build_materials_for_faction(faction: str, stack_mod, tmp_dir: Path):
 # ---------------------------------------------------------------------------
 # Kit-sourced watertight bmesh assembler & shear/fracture pipeline
 # ---------------------------------------------------------------------------
-def _make_xform(loc=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0)):
-    if isinstance(scale, (int, float)):
-        sx = sy = sz = float(scale)
-    else:
-        sx, sy, sz = float(scale[0]), float(scale[1]), float(scale[2])
-    return Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4() @ Matrix.Diagonal((sx, sy, sz, 1.0))
-
-
 def _signed_shells(points, triangles, edge_faces):
     """Traverse shared edges, never joining separate shells at a touching vertex."""
     neighbours = [[] for _ in triangles]
@@ -828,42 +844,6 @@ def _orient_closed_shells(bm):
     bm.normal_update()
 
 
-def _bmesh_welded_topology(bm: bmesh.types.BMesh, scales=(1e6, 1e5, 1e4)):
-    """Check closed 2-manifoldness across multiple position-welding tolerances on triangulated bmesh."""
-    verts = list(bm.verts)
-    coords = {v: (float(v.co.x), float(v.co.y), float(v.co.z)) for v in verts}
-    tris = []
-    for f in bm.faces:
-        fv = list(f.verts)
-        if len(fv) < 3:
-            return (1, 0, 1)
-        for i in range(1, len(fv) - 1):
-            tris.append((fv[0], fv[i], fv[i + 1]))
-    if not tris:
-        return (1, 0, 0)
-    worst_open = 0
-    worst_nm = 0
-    worst_degen = 0
-    for sc in scales:
-        keys = {v: (int(round(c[0] * sc)), int(round(c[1] * sc)), int(round(c[2] * sc))) for v, c in coords.items()}
-        ec = collections.Counter()
-        degen = 0
-        for a, b, c in tris:
-            ka, kb, kc = keys[a], keys[b], keys[c]
-            if ka == kb or kb == kc or kc == ka:
-                degen += 1
-                continue
-            for u, v in ((ka, kb), (kb, kc), (kc, ka)):
-                e = (u, v) if u < v else (v, u)
-                ec[e] += 1
-        op = sum(1 for n in ec.values() if n == 1)
-        nm = sum(1 for n in ec.values() if n > 2)
-        worst_open = max(worst_open, op)
-        worst_nm = max(worst_nm, nm)
-        worst_degen = max(worst_degen, degen)
-    return (worst_open, worst_nm, worst_degen)
-
-
 def _close_bmesh_subpart(bm: bmesh.types.BMesh, edge_mi: int, weld_dist: float = 1e-4):
     """Weld close verts, fill any open boundary loops, and orient normals outward."""
     if len(bm.verts) == 0:
@@ -888,39 +868,6 @@ def _close_bmesh_subpart(bm: bmesh.types.BMesh, edge_mi: int, weld_dist: float =
         except Exception:
             pass
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-
-
-def _try_decimate_subpart(sub: bmesh.types.BMesh, ratio: float, edge_mi: int):
-    """Safely decimate ONE closed 2-manifold subpart; return new bmesh only if strictly 2-manifold & valid."""
-    tmp_me = bpy.data.meshes.new('_sub_dec_tmp')
-    sub.to_mesh(tmp_me)
-    tmp_ob = bpy.data.objects.new('_sub_dec_tmp', tmp_me)
-    bpy.context.collection.objects.link(tmp_ob)
-    mod = tmp_ob.modifiers.new('DecSub', 'DECIMATE')
-    mod.decimate_type = 'COLLAPSE'
-    mod.ratio = float(ratio)
-    mod.use_collapse_triangulate = True
-    bpy.context.view_layer.objects.active = tmp_ob
-    bpy.ops.object.select_all(action='DESELECT')
-    tmp_ob.select_set(True)
-    bpy.ops.object.modifier_apply(modifier=mod.name)
-    res_me = tmp_ob.data
-    had_invalid = res_me.validate(verbose=False)
-    cand = bmesh.new()
-    cand.from_mesh(res_me)
-    bpy.data.objects.remove(tmp_ob, do_unlink=True)
-    bpy.data.meshes.remove(res_me, do_unlink=True)
-    if had_invalid or len(cand.faces) < 4:
-        cand.free()
-        return None
-    bmesh.ops.triangulate(cand, faces=list(cand.faces))
-    _close_bmesh_subpart(cand, edge_mi, weld_dist=3e-4)
-    bmesh.ops.triangulate(cand, faces=list(cand.faces))
-    op, nm, deg = _bmesh_welded_topology(cand)
-    if op != 0 or nm != 0 or deg != 0 or len(cand.faces) < 4:
-        cand.free()
-        return None
-    return cand
 
 
 def _separate_subparts(subparts: list, min_gap: float = 6e-4):
@@ -970,268 +917,103 @@ def _separate_subparts(subparts: list, min_gap: float = 6e-4):
         placed_pts.append(pts)
 
 
-def _shear_bmesh_subpart(bm: bmesh.types.BMesh, planes, edge_mi: int):
-    """Apply clean fracture cut planes to a closed kit subpart and cap cuts in edge_mi."""
-    for p_co, p_no in planes:
-        if len(bm.faces) == 0:
-            break
-        geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
-        res = bmesh.ops.bisect_plane(
-            bm,
-            geom=geom,
-            dist=1e-4,
-            plane_co=Vector(p_co),
-            plane_no=Vector(p_no).normalized(),
-            use_snap_center=False,
-            clear_outer=True,
-            clear_inner=False,
-        )
-        cut_edges = [g for g in res.get('geom_cut', []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
-        open_cut = [e for e in cut_edges if len(e.link_faces) == 1]
-        if open_cut:
-            filled = bmesh.ops.holes_fill(bm, edges=open_cut, sides=64)
-            for f in filled.get('faces', []):
-                if f.is_valid:
-                    f.material_index = edge_mi
-                    f.smooth = False
-    _close_bmesh_subpart(bm, edge_mi)
+class Plating:
+    """Form the skin, its fittings and the exposed frame in one hull coordinate system."""
 
-
-class KitScrapAssembler:
-    """Assembles torn ship-kit subparts from tools/blender/kits/ into a watertight GLB mesh."""
-
-    def __init__(self, mat_slots=('armor', 'frame', 'trim', 'edge', 'socket')):
-        self.slots = list(mat_slots)
-        self.slot_idx = {k: i for i, k in enumerate(self.slots)}
-        self.subparts = []   # list of standalone closed bmesh objects
+    def __init__(self, faction, piece):
+        self.faction = faction
+        self.piece = piece
+        self.slots = ['armor', 'frame', 'trim', 'edge', 'socket']
         self.builders_used = []
+        self.subparts = []
 
-    def record(self, builder_name: str):
-        if builder_name not in self.builders_used:
-            self.builders_used.append(builder_name)
+    def point(self, x, y, z):
+        # x runs along the hull. y is distance around the shell in the flat pattern.
+        # Bend every layer together so fasteners stay buried even at the broken rim.
+        f = self.faction
+        if f == 'ithar':
+            x += .20 * math.sin(6 * y) + .19 * y
+            z += .085 * math.cos(6 * y) + .15 * x * y
+        elif f == 'deathless':
+            x += .89 * abs(y) - .22
+            z -= .27 * abs(y)
+        elif f == 'chorus':
+            x += .28 * math.cos(5 * y) - .08
+            z += .125 * math.cos(4 * y) + .09 * x
+        elif f == 'voidsworn':
+            z -= .22 * abs(y)
+        elif f == 'corsair':
+            x += .19 * y
+            z += .065 * math.sin(5 * y) + .10 * x * y
+        if self.piece == 'conduit_module':
+            # Only a sector of the annulus remains, with its inner lining intact.
+            sweep = {'voidsworn': 4.2, 'hegemony': 3.0, 'corsair': 4.55,
+                     'chorus': 3.3, 'ithar': 3.62, 'deathless': 2.78}
+            a = y * sweep[f] + .34
+            r = .46 + z + .11 * x
+            return (x * .86, r * math.sin(a), r * math.cos(a))
+        if self.piece == 'rib_frame':
+            # A swept vane twisted away from its deep, split root.
+            return (x * (.82 - .52 * y) + .82 * y, y * 1.32,
+                    z * (1.06 - .58 * y) + .56 * max(0, y) + .42 * x * y)
+        return (x * 1.13 + .23 * y, y * (1.0 - .27 * x),
+                z - .76 * y * y + .23 * x * y)
 
-    def _mi(self, slot: str) -> int:
-        return self.slot_idx[slot]
-
-    def add_vf(self, verts, faces, slot='armor', xf=None, smooth=False, shear_planes=()):
-        if not verts or not faces:
-            return
+    def add(self, vf, slot, builder=None):
+        if builder and builder not in self.builders_used:
+            self.builders_used.append(builder)
+        points, faces = vf
         bm = bmesh.new()
-        mi = self._mi(slot)
-        bverts = []
-        for p in verts:
-            v = Vector(p)
-            if xf is not None:
-                v = xf @ v
-            bverts.append(bm.verts.new(v))
-        bm.verts.ensure_lookup_table()
-        for fidx in faces:
-            # Skip degenerate faces with repeated vertices
-            uniq = []
-            for idx in fidx:
-                bv = bverts[idx]
-                if bv not in uniq:
-                    uniq.append(bv)
-            if len(uniq) < 3:
-                continue
-            try:
-                f = bm.faces.new(uniq)
-                f.material_index = mi
-                f.smooth = smooth
-            except ValueError:
-                pass
-        if len(bm.faces) == 0:
-            bm.free()
-            return
-        _close_bmesh_subpart(bm, self._mi('edge'))
-        if shear_planes:
-            _shear_bmesh_subpart(bm, shear_planes, self._mi('edge'))
-        if len(bm.faces) > 0:
-            self.subparts.append(bm)
-        else:
-            bm.free()
+        verts = [bm.verts.new(self.point(*p)) for p in points]
+        for i, face in enumerate(faces):
+            polygon = bm.faces.new([verts[k] for k in face])
+            polygon.material_index = self.slots.index(slot if isinstance(slot, str) else slot[i])
+        _close_bmesh_subpart(bm, self.slots.index('edge'))
+        bmesh.ops.triangulate(bm, faces=list(bm.faces))
+        self.subparts.append(bm)
 
-    def add_part(self, part, mat_map, default_slot='armor', xf=None, smooth=False, shear_planes=()):
-        """Import every component of a real kit Part(comps) into watertight subparts."""
-        for comp in part.comps:
-            slot = mat_map.get(comp['mat'], default_slot)
-            self.add_vf(comp['verts'], comp['faces'], slot=slot, xf=xf, smooth=smooth, shear_planes=shear_planes)
-
-    def add_solid_ribbon(self, verts, faces, thickness=0.06, face_slot='armor', edge_slot='edge',
-                         xf=None, smooth=True, shear_planes=()):
-        """Solidify an open Glasswright Ribbon strip (V, F) into a closed thick prism shard."""
-        if not verts or not faces:
-            return
-        bm = bmesh.new()
-        f_mi = self._mi(face_slot)
-        e_mi = self._mi(edge_slot)
-        bverts = [bm.verts.new((xf @ Vector(p)) if xf is not None else Vector(p)) for p in verts]
-        bm.verts.ensure_lookup_table()
-        for fidx in faces:
-            uniq = []
-            for idx in fidx:
-                bv = bverts[idx]
-                if bv not in uniq:
-                    uniq.append(bv)
-            if len(uniq) >= 3:
-                try:
-                    f = bm.faces.new(uniq)
-                    f.material_index = f_mi
-                    f.smooth = smooth
-                except ValueError:
-                    pass
-        if len(bm.faces) == 0:
-            bm.free()
-            return
-        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-        bm.verts.ensure_lookup_table()
-        bm.normal_update()
-        # Offset copy along vertex normals to build a clean watertight thickened slab
-        orig_verts = list(bm.verts)
-        orig_faces = list(bm.faces)
-        orig_edges = [e for e in bm.edges if len(e.link_faces) == 1]
-        v_map = {}
-        half_t = thickness * 0.5
-        for v in orig_verts:
-            nrm = v.normal.normalized() if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
-            v.co = v.co + nrm * half_t
-            v_map[v] = bm.verts.new(v.co - nrm * thickness)
-        for f in orig_faces:
-            try:
-                bf = bm.faces.new([v_map[v] for v in reversed(f.verts)])
-                bf.material_index = f_mi
-                bf.smooth = smooth
-            except ValueError:
-                pass
-        for e in orig_edges:
-            v0, v1 = e.verts[0], e.verts[1]
-            try:
-                sf = bm.faces.new((v0, v1, v_map[v1], v_map[v0]))
-                sf.material_index = e_mi
-                sf.smooth = False
-            except ValueError:
-                pass
-        _close_bmesh_subpart(bm, e_mi)
-        if shear_planes:
-            _shear_bmesh_subpart(bm, shear_planes, e_mi)
-        if len(bm.faces) > 0:
-            self.subparts.append(bm)
-        else:
-            bm.free()
-
-    def finish(self, name: str, mats: dict, faction: str):
-        edge_mi = self._mi('edge')
-
-        # Deform the assembly together, including fasteners. Break up long,
-        # straight shears before triangulation so the ripped outline survives.
-        for sub in self.subparts:
-            if name.endswith('armor_plate') and faction not in ('ithar', 'chorus'):
-                tears = [e for e in sub.edges if e.calc_length() > 0.32
-                         and sum(f.material_index == edge_mi for f in e.link_faces) == 1]
-                if tears:
-                    bmesh.ops.subdivide_edges(sub, edges=tears, cuts=5, use_grid_fill=False)
-            for v in sub.verts:
-                x, y, z = v.co
-                if name.endswith('armor_plate'):
-                    if faction not in ('ithar', 'chorus'):
-                        v.co.z += 0.58 * max(0.0, x - 0.23) - 0.40 * max(0.0, -y - 0.24)
-                        if any(f.material_index == edge_mi for f in v.link_faces):
-                            bite = 0.050 * math.sin(35 * (y - x)) + 0.025 * math.sin(21 * y)
-                            v.co.x += bite
-                            v.co.y += bite * 0.68
-                elif name.endswith('rib_frame'):
-                    # A torsional buckle through the spine, with a kink at one end.
-                    a = x * 0.65
-                    v.co.y = y * math.cos(a) - z * math.sin(a)
-                    v.co.z = z * math.cos(a) + y * math.sin(a) + 0.38 * max(0.0, x - 0.18)
-
-        # 1. Compute global normalization transform across all subparts before cleaning at final scale
-        all_coords = np.array(
-            [[v.co.x, v.co.y, v.co.z] for sub in self.subparts for v in sub.verts],
-            dtype=np.float64,
-        )
-        lo = all_coords.min(axis=0)
-        hi = all_coords.max(axis=0)
-        ctr = Vector((lo + hi) * 0.5)
-        max_r = max(((v.co - ctr).length for sub in self.subparts for v in sub.verts), default=1.0)
-        sc = TARGET_RADIUS / max(max_r, 1e-6)
-
-        clean_subs = []
-        for sub in self.subparts:
-            for v in sub.verts:
-                v.co = (v.co - ctr) * sc
-            bmesh.ops.triangulate(sub, faces=list(sub.faces))
-            _close_bmesh_subpart(sub, edge_mi, weld_dist=3e-4)
-            bmesh.ops.triangulate(sub, faces=list(sub.faces))
-            op, nm, deg = _bmesh_welded_topology(sub)
-            if op == 0 and nm == 0 and deg == 0 and len(sub.faces) >= 4:
-                clean_subs.append(sub)
+    def course(self, stations, bottom, top, paint, bevel=0, rim=None, torn=False):
+        """Loft along (y, left x, right x) stations. Return a solid with cut ends.
+        Each shoulder has its own faces, preserving the chamfer at grazing angles.
+        """
+        vertices, faces, paints = [], [], []
+        n = 6 if bevel else 4
+        for i, (y, left, right) in enumerate(stations):
+            ring = [(left, bottom), (right, bottom)]
+            if bevel:
+                ring += [(right, top - bevel), (right - bevel, top),
+                         (left + bevel, top), (left, top - bevel)]
             else:
-                # Re-try slightly firmer weld on microscopic sheared sliver; drop only zero-thickness slivers
-                _close_bmesh_subpart(sub, edge_mi, weld_dist=8e-4)
-                bmesh.ops.triangulate(sub, faces=list(sub.faces))
-                op, nm, deg = _bmesh_welded_topology(sub)
-                if op == 0 and nm == 0 and deg == 0 and len(sub.faces) >= 4:
-                    clean_subs.append(sub)
-                else:
-                    sub.free()
-        self.subparts = clean_subs
+                ring += [(right, top), (left, top)]
+            vertices.extend((x, y, z) for x, z in ring)
+            if i == 0:
+                continue
+            for k in range(n):
+                a = (i - 1) * n + k
+                b = (i - 1) * n + (k + 1) % n
+                faces.append((a, b, b + n, a + n))
+                shade = rim if bevel and k in (2, 4) and rim else paint
+                paints.append('edge' if torn and k == n - 1 else shade)
+        last = len(vertices) - n
+        faces.extend([tuple(range(n)), tuple(range(last, last + n))])
+        paints.extend(['edge' if torn else paint, paint])
+        self.add((vertices, faces), paints)
 
-        # 2. If total triangles exceed MAX_TRIS, safely decimate ONLY large closed 2-manifold subparts individually
-        #    (reverting any ratio that causes invalid/open/non-manifold edges) so watertightness is never broken.
-        total_tris = sum(len(s.faces) for s in self.subparts)
-        if total_tris > MAX_TRIS:
-            # Order largest subparts first so organic shells (e.g. Chorus chitin/bone_crest) reduce cleanly
-            order = sorted(range(len(self.subparts)), key=lambda i: len(self.subparts[i].faces), reverse=True)
-            for si in order:
-                if total_tris <= MAX_TRIS - 12:
-                    break
-                sub = self.subparts[si]
-                n_f = len(sub.faces)
-                if n_f < 32:
-                    continue
-                excess = total_tris - (MAX_TRIS - 16)
-                want_f = max(24, n_f - excess)
-                base_ratio = max(0.22, float(want_f) / float(n_f))
-                for mult in (1.0, 1.25, 1.5, 1.75):
-                    r_try = min(0.92, base_ratio * mult)
-                    cand = _try_decimate_subpart(sub, r_try, edge_mi)
-                    if cand is not None and len(cand.faces) < n_f:
-                        total_tris -= (n_f - len(cand.faces))
-                        sub.free()
-                        self.subparts[si] = cand
-                        break
+    def finish(self, name, mats):
+        faction = self.faction
+        # Budget at source. Never decimate away the bevel or discard a fitting.
+        total = sum(len(sub.faces) for sub in self.subparts)
+        if total > MAX_TRIS:
+            raise ValueError(f'{name}: {total} triangles exceed {MAX_TRIS}')
+        _separate_subparts(self.subparts)
+        points = np.array([tuple(v.co) for sub in self.subparts for v in sub.verts])
+        centre = Vector((points.min(axis=0) + points.max(axis=0)) * .5)
+        scale = TARGET_RADIUS / max((v.co - centre).length for sub in self.subparts for v in sub.verts)
+        for sub in self.subparts:
+            for v in sub.verts:
+                v.co = (v.co - centre) * scale
 
-        # If still slightly over MAX_TRIS (e.g. many tiny repeated detail subparts), drop smallest duplicate-slot slivers
-        if sum(len(s.faces) for s in self.subparts) > MAX_TRIS:
-            def sub_vol(bm_s):
-                try:
-                    return abs(bm_s.calc_volume(signed=True))
-                except Exception:
-                    return 0.0
-            def sub_slot(bm_s):
-                return bm_s.faces[0].material_index if len(bm_s.faces) else 0
-            while sum(len(s.faces) for s in self.subparts) > MAX_TRIS and len(self.subparts) > 2:
-                slot_counts = collections.Counter(sub_slot(s) for s in self.subparts)
-                removable = [i for i, s in enumerate(self.subparts) if slot_counts[sub_slot(s)] > 1]
-                if not removable:
-                    break
-                drop_i = min(removable, key=lambda i: (sub_vol(self.subparts[i]), len(self.subparts[i].faces)))
-                self.subparts[drop_i].free()
-                self.subparts.pop(drop_i)
-
-        # 3. Guarantee strict inter-subpart vertex separation (> 6e-4 >> 1e-4 weld tolerance)
-        _separate_subparts(self.subparts, min_gap=6e-4)
-
-        # Re-clamp radius gently if micro-separation nudged outer vertex slightly past TARGET_RADIUS
-        max_r = max((v.co.length for sub in self.subparts for v in sub.verts), default=1.0)
-        if max_r > 0.992:
-            sc2 = TARGET_RADIUS / max_r
-            for sub in self.subparts:
-                for v in sub.verts:
-                    v.co *= sc2
-
-        # 4. Merge disjoint closed 2-manifold subparts into master WITHOUT cross-subpart welding
+        # Merge closed 2-manifold subparts into master WITHOUT cross-subpart welding
         master = bmesh.new()
         for sub in self.subparts:
             v_map = {}
@@ -1367,399 +1149,149 @@ def _bake_scrap_vertex_colors(me: bpy.types.Mesh, faction: str):
 # ---------------------------------------------------------------------------
 # Faction kit-sourced scrap builders (all 6 factions x 3 pieces)
 # ---------------------------------------------------------------------------
-def _build_voidsworn(piece: str, mats: dict, parts_mod, _plating_mod):
-    b = KitScrapAssembler()
-    mat_map = {
-        'siron': 'armor', 'siron_radiator': 'armor', 'siron_engine': 'armor', 'siron_gun': 'armor',
-        'siron2': 'frame', 'siron2_radiator': 'frame', 'siron2_engine': 'frame', 'dark': 'frame',
-        'sbronze': 'trim', 'sun_bronze': 'trim', 'sun_gold': 'trim',
-        'sworn': 'edge', 'sworn_radiator': 'edge',
-        'glow': 'socket', 'ember': 'socket', 'embar': 'socket', 'frost': 'socket',
-    }
-    if piece == 'armor_plate':
-        # Two overlapping riveted Sunward armor plates + sheared bronze collar ring
-        bot1 = [Vector((-0.82, -0.48, -0.06)), Vector((0.74, -0.52, -0.06)),
-                Vector((0.86, 0.36, -0.06)), Vector((-0.68, 0.50, -0.06))]
-        slab1, riv1 = parts_mod.plate_slab(bot1, Vector((0, 0, 1)), 0.16, bevel=0.25, rivets=True, rr=0.032)
-        b.record('voidsworn.parts.plate_slab')
-        planes = [((0.46, 0.18, 0.0), (0.82, 0.54, 0.18)), ((-0.52, -0.26, 0.0), (-0.75, -0.62, -0.15))]
-        b.add_vf(slab1[0], slab1[1], slot='armor', shear_planes=planes)
-        b.add_vf(riv1[0], riv1[1], slot='trim', shear_planes=planes)
+def _break_line(faction, piece):
+    # Each station is shared along the sheet, never across its thickness.
+    # Rotate the tear pattern between wrecks to avoid repeating the silhouette.
+    cuts = [-.77, -.44, -.58, -.29, -.53, -.38, -.72, -.46, -.60]
+    offset = (FACTIONS.index(faction) + 3 * PIECES.index(piece)) % len(cuts)
+    return cuts[offset:] + cuts[:offset]
 
-        bot2 = [Vector((-0.44, -0.32, 0.08)), Vector((0.36, -0.26, 0.08)),
-                Vector((0.30, 0.34, 0.08)), Vector((-0.42, 0.30, 0.08))]
-        slab2, riv2 = parts_mod.plate_slab(bot2, Vector((0, 0, 1)), 0.10, bevel=0.30, rivets=True, rr=0.025)
-        b.add_vf(slab2[0], slab2[1], slot='frame', shear_planes=planes)
-        b.add_vf(riv2[0], riv2[1], slot='trim', shear_planes=planes)
 
-        ring_vf = parts_mod.bronze_ring(Vector((0.16, -0.04, 0.16)), Vector((0, 0, 1)), 0.16, 0.27, 0.14, n=12)
-        b.record('voidsworn.parts.bronze_ring')
-        b.add_vf(ring_vf[0], ring_vf[1], slot='trim', shear_planes=planes)
+def _framework(b, cuts):
+    """Split double skin. The shadowed gap is open between the bent webs."""
+    vane = b.piece == 'rib_frame'
+    cowl = b.piece == 'conduit_module'
+    depth = .19 if vane else (.12 if cowl else .155)
+    # The inner and outer fracture lines run past each other.
+    b.course([(-.52 + .13 * i, cuts[i] + .05, .49 - .10 * abs(i - 4) / 4)
+              for i in range(9)], -.061, .006, 'frame', torn=True)
+    b.course([(-.49 + .1225 * i, cuts[8 - i] * .83, .55 if cowl else .39 + .055 * math.sin(i))
+              for i in range(9)], -depth - .038, -depth, 'socket', torn=True)
+    for i, y in enumerate((-.438, -.194, .054, .31, .45)):
+        tip = (-.92, -.54, -.79, -.65, -.48)[i]
+        # A raked, splintered end exposes the depth of the web.
+        b.course([(y - .021, tip, .35), (y + .021, tip + .106, .37)],
+                 -depth - .019, -.024, 'frame', torn=True)
+        if i in (0, 2, 3) and not cowl:
+            b.course([(y - .035, tip + .025, -.14), (y + .035, tip + .13, -.17)],
+                     -depth - .027, -depth + .012, 'edge')
 
-    elif piece == 'rib_frame':
-        # Sheared Sunward radiator fin spine + riveted backing plate
-        rad = parts_mod.radiator(h=0.58, L=1.36, spread=0.34, fins=4, pitch=0.26, t=0.14, seed=7, bars=2, open_fins=False)
-        b.record('voidsworn.parts.radiator')
-        planes = [((0.48, 0.0, 0.0), (0.86, 0.42, 0.22)), ((-0.52, 0.0, 0.0), (-0.88, -0.36, 0.18))]
-        b.add_part(rad, mat_map, default_slot='frame', xf=_make_xform(rot=(0.14, 0.08, 0.10)), shear_planes=planes)
 
-        bot = [Vector((-0.64, -0.24, -0.12)), Vector((0.58, -0.22, -0.12)),
-               Vector((0.56, 0.24, -0.12)), Vector((-0.60, 0.22, -0.12))]
-        slab, riv = parts_mod.plate_slab(bot, Vector((0, 0, -1)), 0.10, bevel=0.25, rivets=True, rr=0.026)
-        b.record('voidsworn.parts.plate_slab')
-        b.add_vf(slab[0], slab[1], slot='armor', shear_planes=planes)
-        b.add_vf(riv[0], riv[1], slot='trim', shear_planes=planes)
-
+def _outer_courses(b, cuts):
+    f = b.faction
+    cowl = b.piece == 'conduit_module'
+    vane = b.piece == 'rib_frame'
+    # The three big courses are separately sheared. No painted-on silhouette.
+    layout = ((0, 3), (3, 5), (5, 8)) if not vane else ((0, 2), (2, 6), (6, 8))
+    for j, (start, end) in enumerate(layout):
+        row = []
+        for i in range(start, end + 1):
+            y = -.52 + .13 * i + (.007 if i == start else -.007 if i == end else 0)
+            left = cuts[i] + (.094, -.036, .056)[j]
+            right = (.42, .54, .39)[j] if not cowl else .31
+            if f == 'deathless':
+                right += .19 * (1.0 - abs(i - 4) / 4)
+            elif f in ('ithar', 'chorus'):
+                right += .14 * math.sin(math.pi * (i - start) / (end - start))
+            elif f == 'corsair':
+                right -= .055 * (i - start)
+            row.append((y, left, right))
+        rim = 'trim' if f in ('voidsworn', 'deathless', 'ithar') else 'frame'
+        b.course(row, -.032, .064 if j != 1 else .083, 'armor', .025, rim, torn=True)
+    if cowl:
+        # Split lip, broken out on the near side, plus a dark sleeve inside it.
+        b.course([(-.39 + .125 * i, .42 if i > 0 else .49, .63 if i != 6 else .55)
+                  for i in range(7)], -.155, .071, 'frame', .042, 'trim', torn=True)
+    elif vane:
+        # Root cap and a diagonal spar that continues past the break.
+        b.course([(-.59, -.31, .23), (-.46, -.54, .56), (-.39, -.36, .53)],
+                 -.022, .112, 'frame', .026, 'trim', torn=True)
+        b.course([(-.48, -.18, -.07), (-.05, .08, .17), (.49, .27, .32)],
+                 .008, .128, 'trim', .016, torn=True)
     else:
-        # Sheared Sunward hatchbox + slotted radiator vent + bronze ring collar
-        hb = parts_mod.hatchbox(w=0.76, l=1.08, h=0.44, fins=0)
-        b.record('voidsworn.parts.hatchbox')
-        vt = parts_mod.vent(w=0.62, h=0.40, slats=3, depth=0.12, fr=0.05)
-        b.record('voidsworn.parts.vent')
-        ring_vf = parts_mod.bronze_ring(Vector((0.20, 0.0, 0.42)), Vector((0.2, 0.0, 1.0)), 0.14, 0.26, 0.14, n=10)
-        b.record('voidsworn.parts.bronze_ring')
-        planes = [((0.36, 0.26, 0.16), (0.74, 0.58, 0.34))]
-        b.add_part(hb, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.18)), shear_planes=planes)
-        b.add_part(vt, mat_map, default_slot='frame', xf=_make_xform(loc=(-0.18, 0.0, 0.26), rot=(0.0, -0.18, 0.0)), shear_planes=planes)
-        b.add_vf(ring_vf[0], ring_vf[1], slot='trim', shear_planes=planes)
-        # Exposed unpowered conduit core from a sheared radiator fin element
-        rad_core = parts_mod.radiator(h=0.24, L=0.48, spread=0.18, fins=2, pitch=0.16, t=0.08, seed=11, bars=1, glow='fins')
-        b.record('voidsworn.parts.radiator')
-        b.add_part(rad_core, mat_map, default_slot='socket', xf=_make_xform(loc=(0.14, 0.08, 0.08), rot=(0.3, 0.2, 0.4)), shear_planes=planes)
-
-    return b.finish(f'voidsworn_{piece}', mats, 'voidsworn')
+        b.course([(-.56, -.18, .29), (-.51, -.77, .56), (-.455, -.51, .44)],
+                 -.037, .097, 'frame', .028, 'trim', torn=True)
+        b.course([(-.423, -.67, .30), (-.392, -.52, .38)],
+                 .031, .082, 'trim', torn=True)
 
 
-def _build_hegemony(piece: str, mats: dict, parts_mod, _plating_mod):
-    b = KitScrapAssembler()
-    mat_map = {
-        'hgrey': 'armor', 'hpanel': 'armor', 'hroof': 'armor', 'nozzle_hgrey': 'armor', 'nozzle_hpanel': 'armor',
-        'hgrey2': 'frame', 'dark': 'frame', 'nozzle_hgrey2': 'frame',
-        'htrim': 'trim', 'hmetal': 'trim', 'hinlay': 'trim', 'nozzle_htrim': 'trim', 'nozzle_hmetal': 'trim',
-        'hblue': 'socket', 'hlens': 'socket', 'hnozzle': 'socket', 'hlining': 'socket', 'hwin': 'socket',
-    }
-    if piece == 'armor_plate':
-        # Stepped Meridian beveled panels + precision latches + recessed slit housing
-        bot1 = [Vector((-0.84, -0.50, -0.07)), Vector((0.80, -0.50, -0.07)),
-                Vector((0.80, 0.48, -0.07)), Vector((-0.84, 0.48, -0.07))]
-        p1 = parts_mod.panel_slab(bot1, Vector((0, 0, 1)), 0.16, bevel=0.42)
-        b.record('hegemony.parts.panel_slab')
-        bot2 = [Vector((-0.48, -0.34, 0.09)), Vector((0.46, -0.34, 0.09)),
-                Vector((0.46, 0.30, 0.09)), Vector((-0.48, 0.30, 0.09))]
-        p2 = parts_mod.panel_slab(bot2, Vector((0, 0, 1)), 0.09, bevel=0.45)
-        lt = parts_mod.latch(n=3, pitch=0.24, w=0.16)
-        b.record('hegemony.parts.latch')
-        sl = parts_mod.slit(w=0.44, h=0.12, depth=0.07, fr=0.035)
-        b.record('hegemony.parts.slit')
-        planes = [((0.48, 0.24, 0.0), (0.85, 0.52, 0.08)), ((-0.58, -0.26, 0.0), (-0.72, -0.68, 0.12))]
-        b.add_vf(p1[0], p1[1], slot='armor', shear_planes=planes)
-        b.add_vf(p2[0], p2[1], slot='frame', shear_planes=planes)
-        b.add_part(lt, mat_map, default_slot='trim', xf=_make_xform(loc=(0.0, 0.26, 0.17)), shear_planes=planes)
-        b.add_part(sl, mat_map, default_slot='socket', xf=_make_xform(loc=(-0.08, -0.06, 0.18)), shear_planes=planes)
-
-    elif piece == 'rib_frame':
-        # Meridian finned exchanger bulkhead + beveled structural plate
-        ex = parts_mod.exchanger(l=1.32, w=0.86, h=0.44, fins=5)
-        b.record('hegemony.parts.exchanger')
-        bot = [Vector((-0.66, -0.40, -0.14)), Vector((0.66, -0.40, -0.14)),
-               Vector((0.66, 0.40, -0.14)), Vector((-0.66, 0.40, -0.14))]
-        ps = parts_mod.panel_slab(bot, Vector((0, 0, 1)), 0.12, bevel=0.40)
-        b.record('hegemony.parts.panel_slab')
-        planes = [((0.42, 0.28, 0.08), (0.78, 0.58, 0.22)), ((-0.54, -0.22, 0.0), (-0.84, -0.52, -0.12))]
-        b.add_part(ex, mat_map, default_slot='frame', xf=_make_xform(loc=(0.0, 0.0, -0.06)), shear_planes=planes)
-        b.add_vf(ps[0], ps[1], slot='armor', shear_planes=planes)
-
+def _hardware(b, kit, plating):
+    """Use exterior kit fittings in the same coordinates as the surrounding skin."""
+    f = b.faction
+    up = Vector((0, 0, 1))
+    if f == 'voidsworn':
+        # Stepped gold coaming, nested dark inlay and two runs of hull studs.
+        for y, size in ((.26, .115), (-.245, .082)):
+            for w, z, paint in ((size, .113, 'trim'), (size * .54, .132, 'armor')):
+                corners = [(-.38, y - w, z - .038), (.25, y - w, z - .038),
+                           (.18, y + w, z - .038), (-.26, y + w, z - .038)]
+                plate, _ = kit.plate_slab(corners, up, .038, rivets=False)
+                b.add(plate, paint, 'voidsworn.parts.plate_slab')
+            for x in (-.20, -.11, -.02, .07):
+                b.add(kit._stud((x, y, .124), up, .021), 'trim', 'voidsworn.parts._stud')
+        b.course([(-.067, -.23, .25), (.004, -.32, .28), (.07, -.20, .23)],
+                 .046, .122, 'trim', .023)
+    elif f == 'corsair':
+        # Overlapping salvage with a different bolt pitch on each patch.
+        for x, y, w, h, paint in ((-.09, .27, .46, .235, 'trim'),
+                                  (-.12, -.21, .53, .185, 'frame'), (.02, .018, .30, .16, 'armor')):
+            base = [(x - w/2, y - h/2, .056), (x + w/2, y - h/2 + .027, .056),
+                    (x + w/2 - .044, y + h/2, .056), (x - w/2, y + h/2, .056)]
+            panel, bolts = kit.plate_slab(base, up, .057, rr=.022)
+            b.add(panel, paint, 'hullbreakers.parts.plate_slab')
+            b.add(bolts, 'edge' if paint == 'trim' else 'trim')
+        b.add(plating._slab(Vector((-.18, .04, .085)), up, Vector((1, 0, 0)),
+                            Vector((0, 1, 0)), .072, .76, .054, .72, -.046, .061),
+              'frame', 'hullbreakers.plating._slab')
+    elif f == 'hegemony':
+        # Raised shoulder plates leave a recessed slotted service channel between.
+        for y in (-.247, .247):
+            for x in (-.145, .115):
+                corners = [(x + dx, y + dy, .054) for dx, dy in
+                           ((-.132, -.113), (.116, -.113), (.116, .074), (.072, .114), (-.132, .114))]
+                b.add(kit.panel_slab(corners, up, .052, bevel=.23), 'armor', 'hegemony.parts.panel_slab')
+        b.course([(-.102, -.32, .23), (.098, -.27, .24)], .057, .092, 'socket')
+        for i in range(5):
+            x = -.24 + .092 * i
+            b.course([(-.085, x, x + .032), (.083, x + .042, x + .074)],
+                     .071, .123, 'trim' if i in (0, 4) else 'frame', .009)
+    elif f == 'ithar':
+        # Rose-cut petals over the broken coloured glazing.
+        for i in range(5):
+            y = -.345 + .172 * i
+            x = -.063 + .078 * math.sin(i * 2)
+            b.add(kit.cut_lens((x, y, .042), up, .096, .15 if i == 2 else .12,
+                               sides=5, ry=.096, rz=.334), 'trim' if i in (1, 3) else 'armor',
+                  'ithar.parts.cut_lens')
+    elif f == 'chorus':
+        # Grown, tapering calcified ridges curve across the remaining chitin.
+        for i in range(5):
+            y = -.346 + i * .173
+            pts = [(-.46 + .04 * i, y + .052, .043), (-.19, y, .114),
+                   (.052, y - .012, .088), (.31, y + .042, .041)]
+            b.add(kit.tube(pts, [.012, .086, .077, .018], n=5, up=up, flat=1.06),
+                  'trim' if i % 2 == 0 else 'armor', 'chorus.parts.tube')
     else:
-        # Iconic Meridian rectangular engine_bell nozzle (with guide vanes) + sheared capbank
-        bell = parts_mod.engine_bell(r_exit=0.44, body_len=0.78, bell_len=0.52, throat=0.60, rings=1, seg=6, cells=2)
-        b.record('hegemony.parts.engine_bell')
-        cb = parts_mod.capbank(n=2, l=0.74, w=0.48, h=0.28)
-        b.record('hegemony.parts.capbank')
-        planes = [((0.34, 0.22, 0.14), (0.70, 0.62, 0.34))]
-        b.add_part(bell, mat_map, default_slot='armor', xf=_make_xform(loc=(-0.10, 0.0, 0.0), rot=(0.0, 0.12, 0.0)), shear_planes=planes)
-        b.add_part(cb, mat_map, default_slot='trim', xf=_make_xform(loc=(0.12, 0.0, 0.30), rot=(0.0, -0.10, 0.0)), shear_planes=planes)
-
-    return b.finish(f'hegemony_{piece}', mats, 'hegemony')
-
-
-def _build_corsair(piece: str, mats: dict, parts_mod, plating_mod):
-    b = KitScrapAssembler()
-    mat_map = {
-        'soot': 'armor', 'rust': 'armor', 'blood': 'armor', 'pale': 'armor',
-        'soot2': 'frame', 'iron': 'frame', 'dark': 'frame', 'iron_bay': 'frame',
-        'steel': 'trim', 'brass': 'trim', 'slit_frame': 'trim', 'bell': 'trim', 'dish': 'trim', 'warhead': 'trim',
-        'iron_edge': 'edge',
-        'slit_a': 'socket', 'slit_b': 'socket', 'slit_c': 'socket', 'glow': 'socket', 'ember': 'socket', 'light': 'socket',
-    }
-    n_up = Vector((0.0, 0.0, 1.0))
-    u_x = Vector((1.0, 0.0, 0.0))
-    v_y = Vector((0.0, 1.0, 0.0))
-
-    if piece == 'armor_plate':
-        # Hullbreaker lap-welded patchwork slabs + weld beads + salvaged slit housing
-        s1 = plating_mod._slab(Vector((-0.08, 0.0, -0.06)), n_up, u_x, v_y, 1.44, 0.96, 1.34, 0.88, 0.0, 0.13)
-        s2 = plating_mod._slab(Vector((0.26, 0.14, 0.05)), n_up, u_x, v_y, 0.86, 0.64, 0.78, 0.56, 0.0, 0.11)
-        s3 = plating_mod._slab(Vector((-0.34, -0.18, 0.04)), n_up, u_x, v_y, 0.68, 0.52, 0.62, 0.46, 0.0, 0.10)
-        b.record('hullbreakers.plating._slab')
-        wb1 = plating_mod._weld_bead(Vector((-0.14, -0.18, 0.09)), Vector((-0.14, 0.40, 0.09)),
-                                     Vector((0.0, 0.0, 0.0)), n_up, 0.045, 0.022, 6)
-        wb2 = plating_mod._weld_bead(Vector((-0.62, 0.08, 0.08)), Vector((0.10, 0.08, 0.08)),
-                                     Vector((0.0, 0.0, 0.0)), n_up, 0.040, 0.020, 6)
-        b.record('hullbreakers.plating._weld_bead')
-        slit_dict = plating_mod.salvaged_slit(Vector((0.18, -0.16, 0.14)), n_up, u_x, v_y, 0.34, 0.09, 0.04, 0.07, 'slit_b')
-        b.record('hullbreakers.plating.salvaged_slit')
-        planes = [((0.50, 0.24, 0.0), (0.82, 0.55, 0.16)), ((-0.54, -0.28, 0.0), (-0.76, -0.62, -0.18))]
-        b.add_vf(s1[0], s1[1], slot='armor', shear_planes=planes)
-        b.add_vf(s2[0], s2[1], slot='frame', shear_planes=planes)
-        b.add_vf(s3[0], s3[1], slot='trim', shear_planes=planes)
-        b.add_vf(wb1[0], wb1[1], slot='trim', shear_planes=planes)
-        b.add_vf(wb2[0], wb2[1], slot='trim', shear_planes=planes)
-        for mk, vf in slit_dict.items():
-            b.add_vf(vf[0], vf[1], slot=mat_map.get(mk, 'trim'), shear_planes=planes)
-
-    elif piece == 'rib_frame':
-        # Sheared Hullbreaker hatchbox + salvage vent grille + lap-welded structural girder
-        hb = parts_mod.hatchbox(w=0.84, l=1.12, h=0.40, fins=2)
-        b.record('hullbreakers.parts.hatchbox')
-        vt = parts_mod.vent(w=0.66, h=0.42, slats=4, depth=0.14)
-        b.record('hullbreakers.parts.vent')
-        girder = plating_mod._slab(Vector((0.0, 0.0, -0.22)), n_up, u_x, v_y, 1.56, 0.36, 1.48, 0.30, 0.0, 0.14)
-        b.record('hullbreakers.plating._slab')
-        planes = [((0.46, 0.20, 0.10), (0.84, 0.50, 0.20)), ((-0.54, -0.24, 0.0), (-0.82, -0.52, -0.24))]
-        b.add_part(hb, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.12), rot=(0.08, 0.05, 0.12)), shear_planes=planes)
-        b.add_part(vt, mat_map, default_slot='frame', xf=_make_xform(loc=(0.06, 0.04, 0.26), rot=(-0.12, 0.14, 0.0)), shear_planes=planes)
-        b.add_vf(girder[0], girder[1], slot='trim', shear_planes=planes)
-
-    else:
-        # Sheared Hullbreaker launch_tube + barrel stub + salvaged slit casemate
-        lt = parts_mod.launch_tube(r=0.28, depth=0.72, lip=0.14, hood=0.16, bands=1, grille=False, seg=8, wall=0.10)
-        b.record('hullbreakers.parts.launch_tube')
-        br = parts_mod.barrel(L=0.88, cal=0.12, brake=False, sleeve=0.34, seg=6)
-        b.record('hullbreakers.parts.barrel')
-        case_s = plating_mod._slab(Vector((-0.14, 0.0, -0.28)), n_up, u_x, v_y, 1.18, 0.78, 1.08, 0.68, 0.0, 0.24)
-        b.record('hullbreakers.plating._slab')
-        slit_dict = plating_mod.salvaged_slit(Vector((0.04, 0.34, -0.08)), Vector((0, 1, 0)), u_x, n_up, 0.36, 0.10, 0.04, 0.06, 'slit_a')
-        b.record('hullbreakers.plating.salvaged_slit')
-        planes = [((0.42, 0.26, 0.14), (0.76, 0.56, 0.32))]
-        b.add_part(lt, mat_map, default_slot='frame', xf=_make_xform(loc=(0.08, -0.06, 0.12), rot=(0.0, 0.10, -0.18)), shear_planes=planes)
-        b.add_part(br, mat_map, default_slot='trim', xf=_make_xform(loc=(-0.22, 0.24, 0.20), rot=(0.0, -0.14, 0.16)), shear_planes=planes)
-        b.add_vf(case_s[0], case_s[1], slot='armor', shear_planes=planes)
-        for mk, vf in slit_dict.items():
-            b.add_vf(vf[0], vf[1], slot=mat_map.get(mk, 'trim'), shear_planes=planes)
-
-    return b.finish(f'corsair_{piece}', mats, 'corsair')
+        # Deeply chamfered interlocking facets with broken, cold leading edges.
+        for i in range(5):
+            y = -.346 + i * .173
+            x = -.11 - .56 * abs(y)
+            corners = [(x - .23, y, .057), (x + .19, y - .095, .057),
+                       (x + .51, y, .057), (x + .16, y + .095, .057)]
+            facet, _ = kit.plate_slab(corners, up, .095 if i % 2 == 0 else .054, rivets=False)
+            b.add(facet, 'armor', 'eclipse.parts.plate_slab')
+            b.course([(y - .014, x + .06, x + .34), (y + .014, x + .01, x + .29)],
+                     .082, .158 if i % 2 == 0 else .12, 'trim')
 
 
-def _build_ithar(piece: str, mats: dict, parts_mod, _plating_mod):
-    b = KitScrapAssembler()
+def build_fragment(faction, piece, mats, kit, plating):
+    b = Plating(faction, piece)
+    cuts = _break_line(faction, piece)
+    _framework(b, cuts)
+    _outer_courses(b, cuts)
+    _hardware(b, kit, plating)
+    return b.finish(f'{faction}_{piece}', mats)
 
-    # Compact elliptical hull-core surface for real Glasswright Ribbon.mesh() sampling
-    def core_fn(x, a):
-        t = max(-1.0, min(1.0, x / 1.1))
-        rad = 0.42 * math.sqrt(max(0.18, 1.0 - 0.52 * t * t))
-        return (x, rad * math.cos(a), rad * 0.68 * math.sin(a))
-
-    if piece == 'armor_plate':
-        # Sweeping Glasswright pearl Ribbon shard + stained-glass mosaic backing + cut_lens jewel
-        rib = parts_mod.Ribbon(
-            x0=-0.92, x1=0.88,
-            centre=lambda x: 0.55 + 0.45 * x,
-            half=lambda t: 0.68 * parts_mod.leaf(p=0.65, floor=0.22, peak=0.46, tip=0.14)(t),
-            lift=lambda t, v: 0.08 + 0.07 * (v * v),
-            name='pearl_shard',
-        )
-        V, F, _ = rib.mesh(core_fn, nu=10, nv=4)
-        b.record('ithar.parts.Ribbon.mesh')
-        b.record('ithar.parts.leaf')
-        planes = [((0.52, 0.24, 0.18), (0.82, 0.52, 0.24)), ((-0.58, -0.26, 0.0), (-0.78, -0.58, 0.22))]
-        b.add_solid_ribbon(V, F, thickness=0.075, face_slot='armor', edge_slot='edge', smooth=True, shear_planes=planes)
-
-        # Mosaic backing ribbon tucked under the pearl ribbon
-        mos = parts_mod.Ribbon(
-            x0=-0.62, x1=0.58,
-            centre=lambda x: 0.52 + 0.42 * x,
-            half=lambda t: 0.48 * parts_mod.leaf(p=0.75, floor=0.28, peak=0.5, tip=0.20)(t),
-            lift=lambda t, v: -0.01,
-            name='mosaic_core',
-        )
-        Vm, Fm, _ = mos.mesh(core_fn, nu=8, nv=3)
-        b.add_solid_ribbon(Vm, Fm, thickness=0.065, face_slot='trim', edge_slot='edge', smooth=False, shear_planes=planes)
-
-        lv, lf = parts_mod.cut_lens(Vector((0.06, 0.18, 0.34)), Vector((0.2, 0.5, 0.85)), 0.20, 0.12, sides=8)
-        b.record('ithar.parts.cut_lens')
-        b.add_vf(lv, lf, slot='socket', smooth=False, shear_planes=planes)
-
-    elif piece == 'rib_frame':
-        # Twin crossed Glasswright pearl ribbon spars framing a cleaved stained-glass prism facet
-        r1 = parts_mod.Ribbon(
-            x0=-0.95, x1=0.92,
-            centre=lambda x: 0.35 + 0.55 * x,
-            half=lambda t: 0.32 * parts_mod.leaf(p=0.60, floor=0.24, peak=0.42, tip=0.18)(t),
-            lift=lambda t, v: 0.10 + 0.05 * abs(v),
-            name='spar_a',
-        )
-        r2 = parts_mod.Ribbon(
-            x0=-0.82, x1=0.80,
-            centre=lambda x: 1.35 - 0.50 * x,
-            half=lambda t: 0.28 * parts_mod.leaf(p=0.70, floor=0.22, peak=0.55, tip=0.16)(t),
-            lift=lambda t, v: 0.06 + 0.04 * abs(v),
-            name='spar_b',
-        )
-        V1, F1, _ = r1.mesh(core_fn, nu=10, nv=3)
-        V2, F2, _ = r2.mesh(core_fn, nu=8, nv=3)
-        b.record('ithar.parts.Ribbon.mesh')
-        b.record('ithar.parts.leaf')
-        planes = [((0.46, 0.30, 0.18), (0.76, 0.58, 0.28)), ((-0.54, -0.32, 0.0), (-0.82, -0.52, -0.22))]
-        b.add_solid_ribbon(V1, F1, thickness=0.070, face_slot='armor', edge_slot='edge', smooth=True, shear_planes=planes)
-        b.add_solid_ribbon(V2, F2, thickness=0.065, face_slot='frame', edge_slot='edge', smooth=True, shear_planes=planes)
-
-        lv1, lf1 = parts_mod.cut_lens(Vector((0.0, 0.12, 0.26)), Vector((0.0, 0.25, 0.96)), 0.26, 0.16, sides=8)
-        lv2, lf2 = parts_mod.cut_lens(Vector((-0.24, 0.22, 0.22)), Vector((-0.3, 0.5, 0.8)), 0.16, 0.12, sides=6)
-        b.record('ithar.parts.cut_lens')
-        b.add_vf(lv1, lf1, slot='trim', smooth=False, shear_planes=planes)
-        b.add_vf(lv2, lf2, slot='socket', smooth=False, shear_planes=planes)
-
-    else:
-        # Fractured Glasswright faceted cut_lens optic housing cradled by a torn pearl Ribbon arc
-        lv_main, lf_main = parts_mod.cut_lens(Vector((0.0, 0.0, 0.06)), Vector((0.15, 0.22, 0.96)), 0.56, 0.34, sides=10)
-        lv_core, lf_core = parts_mod.cut_lens(Vector((0.06, 0.04, 0.22)), Vector((0.15, 0.22, 0.96)), 0.28, 0.20, sides=8)
-        b.record('ithar.parts.cut_lens')
-        cradle = parts_mod.Ribbon(
-            x0=-0.78, x1=0.76,
-            centre=lambda x: -0.35 + 0.65 * x,
-            half=lambda t: 0.44 * parts_mod.leaf(p=0.68, floor=0.30, peak=0.50, tip=0.22)(t),
-            lift=lambda t, v: 0.06,
-            name='lens_cradle',
-        )
-        Vc, Fc, _ = cradle.mesh(core_fn, nu=8, nv=3)
-        b.record('ithar.parts.Ribbon.mesh')
-        b.record('ithar.parts.leaf')
-        planes = [((0.36, 0.24, 0.16), (0.72, 0.62, 0.30))]
-        b.add_vf(lv_main, lf_main, slot='trim', smooth=False, shear_planes=planes)
-        b.add_vf(lv_core, lf_core, slot='socket', smooth=False, shear_planes=planes)
-        b.add_solid_ribbon(Vc, Fc, thickness=0.075, face_slot='armor', edge_slot='edge',
-                           xf=_make_xform(loc=(0.0, -0.06, -0.14), rot=(0.45, 0.12, 0.0)), smooth=True, shear_planes=planes)
-
-    return b.finish(f'ithar_{piece}', mats, 'ithar')
-
-
-def _build_deathless(piece: str, mats: dict, parts_mod, _plating_mod):
-    b = KitScrapAssembler()
-    mat_map = {
-        'shade2': 'armor', 'violet': 'armor', 'mauve': 'armor',
-        'shade': 'frame', 'dark': 'frame', 'iron': 'frame', 'sglass': 'frame',
-        'gunv': 'trim', 'lilac': 'trim', 'steel': 'trim', 'bell': 'trim',
-        'corona': 'socket', 'ecore': 'socket', 'lens': 'socket',
-    }
-    if piece == 'armor_plate':
-        # Faceted Eclipse obsidian plate_slabs + machined angular brace strut
-        bot1 = [Vector((-0.82, -0.44, -0.07)), Vector((0.68, -0.50, -0.07)),
-                Vector((0.86, 0.24, -0.07)), Vector((-0.24, 0.56, -0.07)), Vector((-0.86, 0.22, -0.07))]
-        s1, r1 = parts_mod.plate_slab(bot1, Vector((0, 0, 1)), 0.16, bevel=0.38, rivets=False)
-        b.record('eclipse.parts.plate_slab')
-        bot2 = [Vector((-0.44, -0.26, 0.09)), Vector((0.40, -0.22, 0.09)),
-                Vector((0.28, 0.32, 0.09)), Vector((-0.48, 0.24, 0.09))]
-        s2, _ = parts_mod.plate_slab(bot2, Vector((0, 0, 1)), 0.10, bevel=0.40, rivets=False)
-        st = parts_mod.strut(Vector((-0.58, -0.16, 0.20)), Vector((0.48, 0.18, 0.22)), w=0.18, r=0.04, machined=True)
-        b.record('eclipse.parts.strut')
-        planes = [((0.48, 0.22, 0.0), (0.84, 0.52, 0.14)), ((-0.56, -0.24, 0.0), (-0.76, -0.62, 0.18))]
-        b.add_vf(s1[0], s1[1], slot='armor', shear_planes=planes)
-        b.add_vf(s2[0], s2[1], slot='frame', shear_planes=planes)
-        b.add_part(st, mat_map, default_slot='trim', shear_planes=planes)
-
-    elif piece == 'rib_frame':
-        # Iconic shattered Eclipse phase core_cage arc + radial machined struts
-        cage = parts_mod.core_cage(r=0.76, hub_r=0.22, seg=8)
-        b.record('eclipse.parts.core_cage')
-        st1 = parts_mod.strut(Vector((-0.70, -0.10, 0.0)), Vector((0.48, 0.34, 0.06)), w=0.18, r=0.036, machined=False)
-        b.record('eclipse.parts.strut')
-        # Shear cleanly through one quadrant so the phase ring reads as a broken curved arc
-        planes = [((0.18, 0.28, 0.0), (0.64, 0.76, 0.12)), ((-0.26, -0.46, 0.0), (-0.42, -0.90, 0.14))]
-        b.add_part(cage, mat_map, default_slot='armor', xf=_make_xform(rot=(0.14, 0.10, 0.0)), shear_planes=planes)
-        b.add_part(st1, mat_map, default_slot='trim', shear_planes=planes)
-
-    else:
-        # Sheared Eclipse corewin barred aperture + obsidian hatchbox + recessed violet corona
-        cw = parts_mod.corewin(r=0.44, depth=0.16, bars=3)
-        b.record('eclipse.parts.corewin')
-        hb = parts_mod.hatchbox(w=0.78, l=1.02, h=0.38, fins=2)
-        b.record('eclipse.parts.hatchbox')
-        vt = parts_mod.vent(w=0.52, h=0.34, slats=3, depth=0.10)
-        b.record('eclipse.parts.vent')
-        planes = [((0.36, 0.26, 0.16), (0.72, 0.62, 0.30))]
-        b.add_part(hb, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.18)), shear_planes=planes)
-        b.add_part(cw, mat_map, default_slot='socket', xf=_make_xform(loc=(0.04, 0.0, 0.22), rot=(0.0, 0.10, 0.0)), shear_planes=planes)
-        b.add_part(vt, mat_map, default_slot='frame', xf=_make_xform(loc=(-0.18, 0.22, 0.08), rot=(0.4, 0.0, 0.0)), shear_planes=planes)
-
-    return b.finish(f'deathless_{piece}', mats, 'deathless')
-
-
-def _build_chorus(piece: str, mats: dict, parts_mod, _plating_mod):
-    b = KitScrapAssembler()
-    mat_map = {
-        'carapace': 'armor', 'chitin': 'armor',
-        'flesh': 'frame', 'flesh2': 'frame', 'hide': 'frame', 'maw': 'frame',
-        'pore': 'frame', 'pit': 'frame', 'membrane': 'frame', 'vein': 'frame',
-        'bone': 'trim',
-        'scar': 'edge', 'tissue': 'edge',
-        'bile': 'socket', 'bilewet': 'socket', 'amber': 'socket',
-    }
-    if piece == 'armor_plate':
-        # Torn Chorus keratin chitin scute + weathered bone_crest keel + organic breathing pores
-        scute = parts_mod.chitin(w=1.08, l=1.42, t=0.14, growth=3, seed=13)
-        b.record('chorus.parts.chitin')
-        crest = parts_mod.bone_crest(length=1.10, h=0.28, w=0.22, knuckles=3, seed=19, jagged=0.18)
-        b.record('chorus.parts.bone_crest')
-        pr1 = parts_mod.pore(Vector((0.20, 0.22, 0.10)), Vector((0.0, 0.12, 0.99)), 0.12, depth=0.10, n=7)
-        b.record('chorus.parts.pore')
-        planes = [((0.46, 0.26, 0.04), (0.80, 0.56, 0.20)), ((-0.54, -0.28, 0.0), (-0.78, -0.60, -0.18))]
-        b.add_part(scute, mat_map, default_slot='armor', smooth=True, shear_planes=planes)
-        b.add_part(crest, mat_map, default_slot='trim', xf=_make_xform(loc=(-0.06, 0.0, 0.08)), smooth=True, shear_planes=planes)
-        b.add_vf(pr1[0], pr1[1], slot='frame', smooth=True, shear_planes=planes)
-
-    elif piece == 'rib_frame':
-        # Broken Chorus calcified bone_crest + serrated spine_blade cluster
-        crest = parts_mod.bone_crest(length=1.46, h=0.40, w=0.28, knuckles=3, seed=23, jagged=0.22)
-        b.record('chorus.parts.bone_crest')
-        sp1 = parts_mod.spine_blade(h=0.84, w=0.30, t=0.11, rake=24.0, teeth=3, growth=3, seed=29)
-        sp2 = parts_mod.spine_blade(h=0.68, w=0.26, t=0.09, rake=30.0, teeth=3, growth=2, seed=31)
-        b.record('chorus.parts.spine_blade')
-        planes = [((0.48, 0.24, 0.12), (0.84, 0.50, 0.22)), ((-0.56, -0.26, 0.0), (-0.82, -0.54, -0.18))]
-        b.add_part(crest, mat_map, default_slot='trim', xf=_make_xform(loc=(0.0, 0.0, -0.14)), smooth=True, shear_planes=planes)
-        b.add_part(sp1, mat_map, default_slot='armor', xf=_make_xform(loc=(-0.18, 0.12, 0.04), rot=(0.24, 0.10, -0.28)), smooth=True, shear_planes=planes)
-        b.add_part(sp2, mat_map, default_slot='trim', xf=_make_xform(loc=(0.22, -0.14, 0.02), rot=(-0.22, -0.14, 0.36)), smooth=True, shear_planes=planes)
-
-    else:
-        # Ruptured Chorus organic vessel tube + chitin shell shroud + breathing pore + faint bile gland
-        pts = [Vector((-0.68, -0.20, -0.06)), Vector((-0.22, 0.06, 0.14)),
-               Vector((0.24, 0.12, 0.10)), Vector((0.66, -0.10, -0.08))]
-        radii = [0.16, 0.24, 0.22, 0.14]
-        tv, tf = parts_mod.tube(pts, radii, n=8, cap0=True, cap1=True, flat=0.85)
-        b.record('chorus.parts.tube')
-        scute = parts_mod.chitin(w=0.96, l=1.22, t=0.12, growth=3, seed=37)
-        b.record('chorus.parts.chitin')
-        pr = parts_mod.pore(Vector((0.12, 0.08, 0.26)), Vector((0.1, 0.1, 0.99)), 0.18, depth=0.14, n=8)
-        b.record('chorus.parts.pore')
-        gland_v, gland_f = parts_mod.tube(
-            [Vector((0.02, 0.02, 0.06)), Vector((0.14, 0.08, 0.22))], [0.11, 0.07], n=7, cap0=True, cap1=True,
-        )
-        planes = [((0.40, 0.26, 0.14), (0.76, 0.56, 0.32))]
-        b.add_vf(tv, tf, slot='frame', smooth=True, shear_planes=planes)
-        b.add_part(scute, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.12), rot=(0.12, -0.08, 0.0)), smooth=True, shear_planes=planes)
-        b.add_vf(pr[0], pr[1], slot='trim', smooth=True, shear_planes=planes)
-        b.add_vf(gland_v, gland_f, slot='socket', smooth=True, shear_planes=planes)
-
-    return b.finish(f'chorus_{piece}', mats, 'chorus')
-
-
-BUILDERS = {
-    'voidsworn': _build_voidsworn,
-    'hegemony': _build_hegemony,
-    'corsair': _build_corsair,
-    'ithar': _build_ithar,
-    'deathless': _build_deathless,
-    'chorus': _build_chorus,
-}
 
 
 # ---------------------------------------------------------------------------
@@ -1893,6 +1425,7 @@ def _audit_glb_binary_topology(gltf: dict, bin_data: bytes, glb_path: Path):
     for label, scale in (('1e-6', 1e6), ('1e-5', 1e5), ('1e-4', 1e4)):
         keys = [tuple(int(round(c * scale)) for c in p) for p in pts]
         edge_faces = collections.defaultdict(list)
+        winding = collections.Counter()
         degen = 0
         for face, (a, b, c) in enumerate(all_tris):
             ka, kb, kc = keys[a], keys[b], keys[c]
@@ -1902,27 +1435,40 @@ def _audit_glb_binary_topology(gltf: dict, bin_data: bytes, glb_path: Path):
             for u, v in ((ka, kb), (kb, kc), (kc, ka)):
                 e = (u, v) if u < v else (v, u)
                 edge_faces[e].append(face)
+                winding[e] += 1 if u < v else -1
         op = sum(1 for faces in edge_faces.values() if len(faces) == 1)
         nm = sum(1 for faces in edge_faces.values() if len(faces) > 2)
-        if op != 0 or nm != 0 or deg_check(degen):
+        if op or nm or degen or any(winding.values()):
             raise RuntimeError(
                 f'{glb_path}: failed binary welded topology at tol={label} '
-                f'(open_edges={op}, non_manifold_edges={nm}, degenerate_tris={degen})'
+                f'(open_edges={op}, non_manifold_edges={nm}, degenerate_tris={degen}, '
+                f'unbalanced_edges={sum(bool(v) for v in winding.values())})'
             )
         shells = 0
+        contacts = []
         for shell, volume in _signed_shells(pts, triangles, edge_faces.values()):
             if not volume > 0:
                 raise RuntimeError(f'{glb_path}: {len(shell)}-triangle shell at tol={label} '
                                    f'has invalid signed volume {volume}')
             shells += 1
+            if scale == 1e6:
+                # A sealed bolt floating above the plate still passes volume and winding.
+                coords = pts[triangles[shell]].reshape(-1, 3).tolist()
+                faces = [(i, i + 1, i + 2) for i in range(0, len(coords), 3)]
+                contacts.append(BVHTree.FromPolygons(coords, faces, all_triangles=True))
+        if contacts:
+            joined = [contacts.pop()]
+            for tree in joined:
+                for other in contacts[:]:
+                    if tree.overlap(other):
+                        joined.append(other)
+                        contacts.remove(other)
+            if contacts:
+                raise RuntimeError(f'{glb_path}: {len(contacts)} disconnected shells')
         worst_open = max(worst_open, op)
         worst_nm = max(worst_nm, nm)
         worst_degen = max(worst_degen, degen)
     return len(all_tris), worst_open, worst_nm, shells
-
-
-def deg_check(degen: int) -> bool:
-    return degen != 0
 
 
 def audit_glb(glb_path: Path, faction: str):
@@ -2045,8 +1591,8 @@ def export_piece(ob, builders_used: list, stack_refs: dict, out_path: Path, fact
     radius = max((v.co.length for v in me.vertices), default=0.0)
     if tris > MAX_TRIS:
         raise RuntimeError(f'{out_path}: triangle count {tris} exceeds budget {MAX_TRIS}')
-    if radius > 1.001 or radius < 0.78:
-        raise RuntimeError(f'{out_path}: radius {radius:.4f} outside normalized [0.78, 1.001]')
+    if radius > 1.0 or radius < 0.78:
+        raise RuntimeError(f'{out_path}: radius {radius:.4f} outside normalized [0.78, 1.0]')
 
     bpy.ops.object.select_all(action='DESELECT')
     ob.select_set(True)
@@ -2120,7 +1666,7 @@ def main():
             mats, stack_refs = _build_materials_for_faction(faction, stack_mod, tmp_dir)
             fac_rows = []
             for piece in PIECES:
-                ob, builders_used = BUILDERS[faction](piece, mats, parts_mod, plating_mod)
+                ob, builders_used = build_fragment(faction, piece, mats, parts_mod, plating_mod)
                 out_path = OUT_ROOT / faction / f'{piece}.glb'
                 row = export_piece(ob, builders_used, stack_refs, out_path, faction)
                 fac_rows.append(row)

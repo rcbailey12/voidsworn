@@ -1259,6 +1259,11 @@ func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: 
 			off = Vector3(cos(phase) * radius, rng.randf_range(-1.6, 0.4), sin(phase) * radius)
 		else:
 			off = Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
+			# The square scatter can overshoot the hex at its corners. Reserve the
+			# same unit mesh radius as the hulk flank without changing random draws.
+			var horizontal := Vector2(off.x, off.z).limit_length(HT.hulk_fit_radius() - s)
+			off.x = horizontal.x
+			off.z = horizontal.y
 		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)
 		props.add_child(mi)
 
