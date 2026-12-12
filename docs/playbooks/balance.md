@@ -35,9 +35,9 @@ Ryan's Dec 12 pick (R576, issue 3748) supersedes the Nov 24 flat difficulty-targ
 roguelite pacing across the three sectors:
 
 - **Forward-escalating sector curve:** Sector 1 stays forgiving so runs build momentum instead of dying in early Sector 1
-  fights (baseline 480-campaign sim on `150ec728` lost 59% of Standard and 70% of Veteran runs in Sector 1), while
-  Sectors 2 and 3 ramp steadily into a climactic Sector 3 boss fight (replacing the reverse-funnel `RAMP.thin` and low
-  Sector 3 `BOSS_SCALE` / `BOSS_DMG` curve).
+  fights (in the baseline 480-campaign sim on `150ec728`, 59% of Standard losses [45/76] and 70% of Veteran losses
+  [111/158] happened in Sector 1), while Sectors 2 and 3 ramp steadily into a climactic Sector 3 boss fight (replacing
+  the reverse-funnel `RAMP.thin` and low Sector 3 `BOSS_SCALE` / `BOSS_DMG` curve).
 - **Outlier and parity cleanup:** bring down Eclipse / `khepra` dominance, lift Glasswrights (`i_wisp`, Sector 1 boss,
   `mirelle`) and under-CP Sector 1 admirals (`mending`, `thale`, `kassar`, `maren`, `mott`), and sync stale
   `campaign_tables.json` torpedo `evMult` to `1.5` (matching `tables.json` and R560).

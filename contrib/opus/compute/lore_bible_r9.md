@@ -296,7 +296,7 @@ They are the Glasswrights' opposite in every way: hulking, short-lived, fast-bre
 - **Sound & Ritual:** Boarding clamps firing and the pack's howl over open comms, plus the challenge for captaincy.
 - **Saying:** "Strongest keeps it."
 - **Live Admirals:** First Claw Dorrin Nine-Weld (`grax`), Sable the Smiling Knife, Old Mott, Vesh the Collector.
-- **Naming rules:** Harsh one- or two-syllable names plus a sharp fight-earned epithet (`Tark Ironclaw`, `Skarn Coldwake`, `Varn Hullrend`, `Brak Rattlebone`). Zero human surnames, zero cartoon gross-out names (`Snag`, `Murg`, `Gut`, `Rot`), and zero human two-eyed scars (`One-Eye`, `Half-Face`). Ranks are outsiders' translations of Hullbreaker growls and howls.
+- **Naming rules:** Harsh one- or two-syllable names plus a sharp fight-earned epithet (`Tark Claim-Hook`, `Skarn Coldwake`, `Varn Hullrend`, `Brak Rattlebone`). Zero human surnames, zero cartoon gross-out names (`Snag`, `Murg`, `Gut`, `Rot`), and zero human two-eyed scars (`One-Eye`, `Half-Face`). Ranks are outsiders' translations of Hullbreaker growls and howls.
 - **Ranks:** Claw, Fang, Howler, Ripper, Warlord. Hunter titles: Apex, Wreck-Boss, Den-alpha, Warlord (`First Claw` is reserved for Dorrin Nine-Weld). Hunter scars: the Burned, Broken-Jaw, Split-Plate, the Uncaught, Patchwork, Scar-Brow.
 - **Ship classes:** Hullbreaker raider (frigate), Hullbreaker gutship (destroyer), Hullbreaker wrecker (cruiser), Hullbreaker recovery tender (carrier), and **The First Claim** (Claimship class, internal cls `Battle-barge`).
 - **Weapons:** Autocannon, Scrap scatter gun, Yard turret, Breaker rocket pod, Heavy rocket pod, Chaff guns.
@@ -386,7 +386,7 @@ Inside one swarm, two throats argue: **Hunger** (raw appetite) and **Memory** (w
 
 - **Origin:** The Ardent system, now the Hollow Sun, and wandering kiln-flocks ever since.
 - **Want:** Recover Ardent's last intact primary lens before the Eclipse mounts it on a stolen star, shut down all six Lattice cores (Astra last), and destroy the Eclipse's siphon arrays.
-- **How they fight:** Small elite fleet, never a swarm. Blindingly fast with crystal vanes (-18 to enemy aim after moving 2+ hexes) and massive shields that refill fully if untouched since their last turn. Ships can move after firing, **cannot Brace**, and shatter quickly once shields fall. Needle beams score high-precision crits, Prism lances carve deep, and starling wings screen the flanks. Their Hunter runs a small elite duelist group that withdraws when shields drop below 60% hull and returns sharper.
+- **How they fight:** Small elite fleet, never a swarm. Blindingly fast with crystal vanes (-18 to enemy aim after moving 2+ hexes) and massive shields that refill fully if untouched since their last turn. Ships can move after firing, **cannot Brace**, and shatter quickly once shields fall. Needle beams score high-precision crits, Prism lances carve deep, and starling wings screen the flanks. Their Hunter runs a small elite duelist group that withdraws when shields drop and hull falls below 60% and returns sharper.
 
 ### 6.5 Captives and the Dead
 
