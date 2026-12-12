@@ -34,7 +34,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 453400,
+        "bytes": 448604,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
@@ -65,7 +65,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 575436,
+        "bytes": 570640,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -98,7 +98,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.97,
-        "bytes": 577988,
+        "bytes": 573192,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -132,7 +132,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 444520,
+        "bytes": 436648,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -163,7 +163,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 391100,
+        "bytes": 383228,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
@@ -194,7 +194,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.9792,
-        "bytes": 468840,
+        "bytes": 460968,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
@@ -216,11 +216,11 @@
           "hullbreakers.plating.salvaged_slit"
         ],
         "stack_zones": {
-          "armor": "ZONES.soot + ZONES.rust + CONCEPT.blood",
-          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
-          "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
-          "edge": "CONCEPT.bare + CONCEPT.scrape",
-          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
+          "armor": "ZONES.soot + ZONES.blood + CONCEPT.steel + CONCEPT.bare",
+          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare",
+          "trim": "ZONES.steel + CONCEPT.bare",
+          "edge": "CONCEPT.steel + CONCEPT.bare",
+          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare (unpowered)"
         },
         "triangles": 282,
         "positive_shells": 12,
@@ -229,11 +229,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 657108,
+        "bytes": 519564,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 227
+        "raw_orm_blue_max": 255
       },
       {
         "name": "rib_frame",
@@ -249,11 +249,11 @@
           "hullbreakers.plating._slab"
         ],
         "stack_zones": {
-          "armor": "ZONES.soot + ZONES.rust + CONCEPT.blood",
-          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
-          "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
-          "edge": "CONCEPT.bare + CONCEPT.scrape",
-          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
+          "armor": "ZONES.soot + ZONES.blood + CONCEPT.steel + CONCEPT.bare",
+          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare",
+          "trim": "ZONES.steel + CONCEPT.bare",
+          "edge": "CONCEPT.steel + CONCEPT.bare",
+          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare (unpowered)"
         },
         "triangles": 324,
         "positive_shells": 21,
@@ -262,11 +262,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 552068,
+        "bytes": 442844,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 227
+        "raw_orm_blue_max": 255
       },
       {
         "name": "conduit_module",
@@ -283,11 +283,11 @@
           "hullbreakers.plating.salvaged_slit"
         ],
         "stack_zones": {
-          "armor": "ZONES.soot + ZONES.rust + CONCEPT.blood",
-          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel",
-          "trim": "ZONES.steel + ZONES.slit_frame + CONCEPT.bare",
-          "edge": "CONCEPT.bare + CONCEPT.scrape",
-          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel (unpowered)"
+          "armor": "ZONES.soot + ZONES.blood + CONCEPT.steel + CONCEPT.bare",
+          "frame": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare",
+          "trim": "ZONES.steel + CONCEPT.bare",
+          "edge": "CONCEPT.steel + CONCEPT.bare",
+          "socket": "ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare (unpowered)"
         },
         "triangles": 584,
         "positive_shells": 42,
@@ -296,11 +296,11 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 682128,
+        "bytes": 544588,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,
-        "raw_orm_blue_max": 227
+        "raw_orm_blue_max": 255
       }
     ],
     "ithar": [
@@ -427,7 +427,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 461396,
+        "bytes": 484824,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
@@ -458,7 +458,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 474388,
+        "bytes": 497816,
         "png_images": 12,
         "materials": 4,
         "max_metallic_factor": 1.0,
@@ -490,7 +490,7 @@
         "open_edges": 0,
         "non_manifold_edges": 0,
         "radius": 0.98,
-        "bytes": 535204,
+        "bytes": 558632,
         "png_images": 15,
         "materials": 5,
         "max_metallic_factor": 1.0,

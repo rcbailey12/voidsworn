@@ -139,11 +139,15 @@ func _check_eclipse_per_texel_albedo(img: Image) -> String:
 	return ""
 
 
-func _cold_albedo(img: Image) -> bool:
+func _cold_albedo(img: Image, fac := "", metal_edge := false) -> bool:
 	# Also catch painted lava. Allow oxidised bronze, pale bone and muted rust.
 	for y in img.get_height():
 		for x in img.get_width():
 			var c := img.get_pixel(x, y)
+			if metal_edge and maxi(c.r8, maxi(c.g8, c.b8)) > 128:
+				return false
+			if fac == "corsair" and c.r8 >= 80 and c.g8 < c.r8 * 0.68 and c.b8 < c.r8 * 0.68:
+				return false
 			if c.r8 >= 200 and c.g8 < c.r8 * 0.75 and c.b8 < c.r8 * 0.40:
 				return false
 	return true
@@ -326,6 +330,14 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 		if raw_b < 0:
 			return {"ok": false, "why": "%s invalid ORM image" % mname}
 		max_raw_blue = maxi(max_raw_blue, raw_b)
+		var metal_edge := fac not in ["chorus", "ithar"] and mname.ends_with("_edge")
+		if metal_edge:
+			var orm: Image = img_decoded[orm_src]
+			var factor := float(pbr.get("roughnessFactor", 1.0))
+			for y in orm.get_height():
+				for x in orm.get_width():
+					if orm.get_pixel(x, y).g * factor < 0.62:
+						return {"ok": false, "why": "%s glossy cut at (%d,%d)" % [mname, x, y]}
 		if fac == "chorus" or fac == "ithar":
 			if mf > 0.0001:
 				return {"ok": false, "why": "%s %s metallicFactor=%.4f (expected 0.0)" % [fac, mname, mf]}
@@ -339,8 +351,8 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 		if bc_idx < 0 or bc_idx >= textures.size():
 			return {"ok": false, "why": "%s missing albedo" % mname}
 		var bc_src := int(textures[bc_idx].get("source", -1))
-		if bc_src < 0 or bc_src >= img_decoded.size() or not _cold_albedo(img_decoded[bc_src]):
-			return {"ok": false, "why": "%s invalid or bright orange albedo" % mname}
+		if bc_src < 0 or bc_src >= img_decoded.size() or not _cold_albedo(img_decoded[bc_src], fac, metal_edge):
+			return {"ok": false, "why": "%s invalid, hot or pale cut albedo" % mname}
 		if fac == "deathless":
 			var why_bc := _check_eclipse_per_texel_albedo(img_decoded[bc_src])
 			if why_bc != "":
@@ -429,6 +441,10 @@ func _check_assets_and_materials() -> void:
 	var lava := Image.create_empty(2, 2, false, Image.FORMAT_RGB8)
 	lava.set_pixel(1, 1, Color(1.0, 0.34, 0.02))
 	_check(not _cold_albedo(lava), "a single painted lava texel fails the albedo check")
+	lava.set_pixel(1, 1, Color8(132, 60, 43))
+	_check(not _cold_albedo(lava, "corsair"), "saturated rust below the general orange limit fails on Ashfall")
+	lava.set_pixel(1, 1, Color8(168, 176, 184))
+	_check(not _cold_albedo(lava, "hegemony", true), "pale exposed metal fails on a torn edge")
 	# Self-test: prove welded cross-surface topology audit catches open + >2-face non-manifold edges.
 	var probe := ArrayMesh.new()
 	var s0 := []

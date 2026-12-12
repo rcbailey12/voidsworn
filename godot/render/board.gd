@@ -1114,8 +1114,8 @@ func _terrain(warm_station := false, wreck_cells := {}) -> void:
 				if not props_world:
 					_rocks(c, rng, 3 + rng.randi() % 3, 2.5, 6.5)
 			"hulk":
-				_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6): torn pieces, never asteroids, round a hulk
-				_hulk(c, rng)
+				var faction := _hulk(c, rng)
+				_hulk_bits(c, rng, faction)
 			"debris":
 				if not props_world:
 					_wreck_bits(c, rng, 5, 0.5, 1.4)
@@ -1226,14 +1226,19 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 		props.add_child(mi)
 
 
+func _hulk_bits(c: Vector3, rng: RandomNumberGenerator, faction: String) -> void:
+	_wreck_bits(c, rng, 2, 1.25, 1.8, faction, true)
+
+
 # Issue 2459 (RC6) + 1362: loose pieces round a hulk hex and on a debris hex draw faction-matched ship-kit scraps
 # via the shared resolver (BV.LIVING.resolve_debris_factions) so populated and empty/unknown rosters use the same
 # authored scraps as world_living.gd and blocker_visuals.gd, with the same random draws as _rocks.
-func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "") -> void:
+func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "", around_hulk := false) -> void:
 	var raw_facs: Variant = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
 	var facs := BV.LIVING.resolve_debris_factions(raw_facs)
 	var faction_entries: Array = BV.LIVING.faction_wreck_entries(facs)
 	var pieces: Array = BV.LIVING.wreck_pieces() if faction_entries.is_empty() else []
+	var phase := 0.0
 	for i in n:
 		var mi := MeshInstance3D.new()
 		if not faction_entries.is_empty():
@@ -1246,12 +1251,19 @@ func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: 
 			mi.material_override = BV.wreck_material()
 		mi.set_meta("wreck_bit", true)
 		var s := rng.randf_range(s0, s1)
-		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
+		var off: Vector3
+		if around_hulk:
+			# Opposite flanks, below the raised hull. Keep the whole scrap inside the hex.
+			phase += rng.randf() * TAU if i == 0 else PI + rng.randf_range(-0.55, 0.55)
+			var radius := HT.hulk_fit_radius() - s - rng.randf_range(0.0, 0.45)
+			off = Vector3(cos(phase) * radius, rng.randf_range(-1.6, 0.4), sin(phase) * radius)
+		else:
+			off = Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
 		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)
 		props.add_child(mi)
 
 
-func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
+func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> String:
 	# issue 1767 (R419): all six factions' derelicts, mostly the factions in this battle, so a Chorus or Glasswright
 	# graveyard shows their own dead. One draw, as before, so the rest of the board's props do not shift.
 	var code := A4P.pick_hulk(rng.randi(), _battle_factions(), own)
@@ -1260,10 +1272,10 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	var warmed := is_instance_valid(node)
 	if not warmed:
 		node = _make_hulk(code, own)
+	var faction := own if not own.is_empty() else A4P.hulk_faction(code)
 	if node == null:
-		var faction := own if not own.is_empty() else A4P.hulk_faction(code)
 		BV.hulk_fallback(props, c, rng, faction)
-		return
+		return faction
 	# Same rotation draws and scale as the cold path. Move the parked hulk before making it visible.
 	var turn := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
 	node.transform = Transform3D(turn.scaled(_hulk_scale(node)), c)
@@ -1272,6 +1284,7 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	BV.fit_hulk(node, c)
 	if warmed:
 		node.show()
+	return str(node.get_meta("hulk_faction", node.get_meta("wreck_fallback_faction", faction)))
 
 
 func _make_hulk(code: String, faction := "") -> Node3D:
@@ -1662,11 +1675,12 @@ func _put_wreck(id: String, q: int, r: int, hull: bool, fac: String) -> bool:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("wreck|%s|%s" % [id, k])
 	var c := hex_world(q, r)
-	if fresh:
-		_wreck_bits(c, rng, 2, 1.5, 3.0, fac if fac != "" else _unit_faction(id))   # issue 2459 + 1362: kill hulk gets faction torn pieces, not asteroids
+	var faction := fac if fac != "" else _unit_faction(id)
 	if hull and not wreck_hulls.has(id):
 		wreck_hulls[id] = true
-		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)
+		faction = _hulk(c, rng, faction)
+	if fresh:
+		_hulk_bits(c, rng, faction)
 	return fresh
 
 

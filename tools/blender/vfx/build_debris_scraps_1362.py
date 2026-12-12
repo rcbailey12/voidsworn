@@ -150,10 +150,10 @@ def _derive_faction_zones(faction: str, stack_mod):
             ),
             'edge': dict(
                 style='forged_iron',
-                lo=_scale_rgb(Z['sworn']['lo'], 3.20),
-                hi=_scale_rgb(wear_hi, 1.45),
-                accent=_scale_rgb(wear_hi, 1.80),
-                rough=float(Z['sworn']['rough']) + 0.10,
+                lo=Z['sworn']['lo'],
+                hi=_scale_rgb(wear_hi, 0.62),
+                accent=wear_hi,
+                rough=0.72,
                 metal=float(Z['sworn']['metal']),
                 soot=0.14,
                 stack_ref='ZONES.sworn + CONCEPT.wear',
@@ -202,10 +202,10 @@ def _derive_faction_zones(faction: str, stack_mod):
             ),
             'edge': dict(
                 style='machined_panel',
-                lo=_scale_rgb(trim_hi, 1.15),
-                hi=_scale_rgb(cap_lin, 1.75),
-                accent=_scale_rgb(cap_lin, 2.15),
-                rough=float(Z['hmetal']['rough']),
+                lo=_scale_rgb(trim_hi, 0.45),
+                hi=_scale_rgb(cap_lin, 0.60),
+                accent=cap_lin,
+                rough=0.70,
                 metal=float(Z['hmetal']['metal']),
                 soot=0.06,
                 stack_ref='ZONES.hmetal + CAP',
@@ -214,51 +214,49 @@ def _derive_faction_zones(faction: str, stack_mod):
     elif faction == 'corsair':
         Z = stack_mod.ZONES
         C = stack_mod.CONCEPT
-        rust_hi = _srgb255_to_lin(C['rust'][1])
         blood_hi = _srgb255_to_lin(C['blood'][1])
         bare_lo = _srgb255_to_lin(C['bare'][0])
-        bare_hi = _srgb255_to_lin(C['bare'][1])
         steel_hi = _srgb255_to_lin(C['steel'][1])
         zones = {
             'armor': dict(
-                style='salvage_quilt',
-                lo=_scale_rgb(Z['soot']['hi'], 1.60),
-                hi=_blend_rgb(rust_hi, blood_hi, 0.45),
-                accent=_scale_rgb(rust_hi, 1.35),
-                rough=float(Z['rust']['rough']),
+                style='forged_iron',
+                lo=Z['soot']['hi'],
+                hi=_blend_rgb(steel_hi, blood_hi, 0.52),
+                accent=bare_lo,
+                rough=float(Z['blood']['rough']),
                 metal=float(Z['soot']['metal']) + 0.04,
                 soot=0.68,
-                stack_ref='ZONES.soot + ZONES.rust + CONCEPT.blood',
+                stack_ref='ZONES.soot + ZONES.blood + CONCEPT.steel + CONCEPT.bare',
             ),
             'frame': dict(
-                style='salvage_quilt',
+                style='forged_iron',
                 lo=_scale_rgb(Z['soot2']['hi'], 2.10),
                 hi=_scale_rgb(steel_hi, 1.65),
-                accent=rust_hi,
+                accent=bare_lo,
                 rough=float(Z['iron']['rough']) + 0.16,
                 metal=float(Z['iron']['metal']) - 0.10,
                 soot=0.65,
-                stack_ref='ZONES.iron + ZONES.soot2 + CONCEPT.steel',
+                stack_ref='ZONES.iron + ZONES.soot2 + CONCEPT.steel + CONCEPT.bare',
             ),
             'trim': dict(
-                style='salvage_quilt',
+                style='forged_iron',
                 lo=_scale_rgb(steel_hi, 2.00),
-                hi=_scale_rgb(bare_lo, 0.90),
-                accent=rust_hi,
-                rough=float(Z['steel']['rough']),
+                hi=_scale_rgb(bare_lo, 0.60),
+                accent=bare_lo,
+                rough=0.68,
                 metal=float(Z['steel']['metal']),
                 soot=0.42,
-                stack_ref='ZONES.steel + ZONES.slit_frame + CONCEPT.bare',
+                stack_ref='ZONES.steel + CONCEPT.bare',
             ),
             'edge': dict(
-                style='salvage_quilt',
-                lo=_scale_rgb(bare_lo, 0.92),
-                hi=_scale_rgb(bare_hi, 0.85),
-                accent=rust_hi,
-                rough=0.42,
-                metal=0.84,
+                style='forged_iron',
+                lo=steel_hi,
+                hi=_scale_rgb(bare_lo, 0.70),
+                accent=bare_lo,
+                rough=0.76,
+                metal=0.62,
                 soot=0.26,
-                stack_ref='CONCEPT.bare + CONCEPT.scrape',
+                stack_ref='CONCEPT.steel + CONCEPT.bare',
             ),
         }
     elif faction == 'ithar':
@@ -360,10 +358,10 @@ def _derive_faction_zones(faction: str, stack_mod):
             ),
             'edge': dict(
                 style='obsidian_violet',
-                lo=_clamp_violet_rgb(_scale_rgb(lilac_hi, 2.60)),
-                hi=_clamp_violet_rgb(_scale_rgb(bare_hi, 1.05)),
-                accent=_clamp_violet_rgb(_scale_rgb(bare_hi, 1.35)),
-                rough=0.32,
+                lo=_clamp_violet_rgb(lilac_hi),
+                hi=_clamp_violet_rgb(_scale_rgb(bare_hi, 0.58)),
+                accent=_clamp_violet_rgb(_scale_rgb(bare_hi, 0.70)),
+                rough=0.70,
                 metal=0.42,
                 soot=0.0,
                 stack_ref='CONCEPT.bare + CONCEPT.lilac',
@@ -537,6 +535,7 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
     n = TEX_RES
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32) / float(n)
     style = cfg['style']
+    slot = zname.rsplit('_', 1)[-1]
     lo = cfg['lo']
     hi = cfg['hi']
     accent = cfg.get('accent', hi)
@@ -583,21 +582,6 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
         rough = np.clip(base_rough + seam * 0.14 - lip * 0.08 + fine * 0.04, 0.18, 0.85)
         metal = np.clip(base_metal + lip * 0.06 - seam * 0.04, 0.0, 1.0)
 
-    elif style == 'salvage_quilt':
-        d1, ed, chash, _, _ = _periodic_voronoi(n, 10, seed=seed + 11)
-        weld = np.clip(1.0 - ed / 0.028, 0.0, 1.0)
-        rust_m = np.clip(0.45 + macro * 0.45 + fine * 0.30 + weld * 0.35, 0.0, 1.0)
-        h = fine * 0.0024 + macro * 0.0016 + weld * 0.0032
-        t = np.clip(0.35 + chash * 0.45 + macro * 0.22, 0.0, 1.0)
-        rgb = _mix_rgb(lo, hi, t)
-        rgb = _mix_rgb(rgb, accent, np.clip((rust_m - 0.45) * 1.3, 0.0, 1.0) * 0.55)
-        if soot_amt > 0.0:
-            soot_m = np.clip(-macro * 0.65 + (1.0 - chash) * 0.35, 0.0, 1.0) * soot_amt
-            rgb = _mix_rgb(rgb, (0.018, 0.015, 0.014), soot_m * 0.62)
-        ao = np.clip(0.88 - weld * 0.18 - np.clip(-macro, 0.0, 1.0) * 0.16, 0.52, 1.0)
-        rough = np.clip(base_rough + rust_m * 0.16 - weld * 0.08, 0.30, 0.94)
-        metal = np.clip(base_metal * (1.0 - rust_m * 0.45) + weld * 0.12, 0.0, 1.0)
-
     elif style == 'pearl_nacre':
         strands = np.sin((yy * 12.0 + macro * 0.35) * math.tau).astype(np.float32) * 0.5 + 0.5
         silk = _periodic_fbm(xx, yy, seed=seed + 13, freqs=(4, 12, 28), aniso=(0.25, 2.2))
@@ -643,7 +627,7 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
         rgb[..., 1] = np.minimum(rgb[..., 1], rgb[..., 0] * 0.74)
         rgb[..., 2] = np.maximum(rgb[..., 2], np.maximum(rgb[..., 0] * 1.48, rgb[..., 1] * 1.95))
         ao = np.clip(0.92 - step_line * 0.20, 0.58, 1.0)
-        rough = np.clip(base_rough + step_line * 0.10 + fine * 0.05, 0.20, 0.60)
+        rough = np.clip(base_rough + step_line * 0.10 + fine * 0.05, 0.20, 0.85 if slot == 'edge' else 0.60)
         metal = np.clip(base_metal + step_line * 0.08, 0.0, 1.0)
 
     elif style in ('carapace', 'dry_bone', 'dry_hide'):
@@ -667,7 +651,6 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
     else:
         raise ValueError(f'Unknown style {style}')
 
-    slot = zname.rsplit('_', 1)[-1]
     if faction in ('chorus', 'ithar'):
         metal = np.zeros_like(rough)
         if faction == 'ithar':
@@ -677,21 +660,24 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
             rough = np.maximum(rough, 0.38 + 0.14 * fine)
         else:
             rgb = _mix_rgb(rgb, (0.63, 0.55, 0.42), 0.28 if slot in ('edge', 'trim') else 0.10)
+    elif slot == 'edge':
+        # Broad, dull scuffs across oxidized cuts. Keep Eclipse's violet tint.
+        scuff = np.clip(0.54 + macro * 1.35 + fine * 0.42, 0.0, 1.0)
+        if faction == 'deathless':
+            rgb *= (0.36 + scuff * 0.46)[..., None]
+        else:
+            steel = np.minimum(rgb * 0.36, 0.056) + (0.060, 0.074, 0.092)
+            rgb = _mix_rgb((0.020, 0.024, 0.030), steel, scuff)
+        metal = np.minimum(metal, 0.20 + scuff * 0.44)
+        rough = np.maximum(rough, 0.88 - scuff * 0.24)
     elif faction == 'deathless':
-        rgb *= 0.72 if slot == 'edge' else 0.46
+        rgb *= 0.46
         rough = np.maximum(rough, 0.54 + 0.12 * macro)
     else:
-        # Thin scuffed steel breaks through matte ash on the faces of the tears.
-        if slot == 'edge':
-            bright = np.clip(0.55 + macro * 1.6 + fine * 0.54, 0.0, 1.0)
-            rgb = _mix_rgb((0.023, 0.027, 0.033), rgb * 0.32 + (0.28, 0.32, 0.36), bright)
-            metal = 0.09 + bright * 0.80
-            rough = 0.88 - bright * 0.51
-        else:
-            ash = np.clip(0.22 - macro * 0.66 + fine * 0.15, 0.0, 0.82)
-            rgb = _mix_rgb(rgb, (0.018, 0.022, 0.029), ash)
-            rough = np.maximum(rough, 0.44 + ash * 0.54)
-            metal *= 1.0 - ash * 0.85
+        ash = np.clip(0.22 - macro * 0.66 + fine * 0.15, 0.0, 0.82)
+        rgb = _mix_rgb(rgb, (0.018, 0.022, 0.029), ash)
+        rough = np.maximum(rough, 0.44 + ash * 0.54)
+        metal *= 1.0 - ash * 0.85
     if slot == 'socket':
         rgb *= 0.66 if faction in ('chorus', 'ithar') else 0.32
         rough = np.maximum(rough, 0.76)
@@ -2019,6 +2005,11 @@ def audit_glb(glb_path: Path, faction: str):
         _, _, rgb_bc = _decode_png_rgb_bytes(raw_bc)
         r, g, b = rgb_bc.transpose(2, 0, 1)
         orange = (r >= 200) & (g < r * 0.75) & (b < r * 0.40)
+        if faction == 'corsair':
+            orange |= (r >= 80) & (g < r * 0.68) & (b < r * 0.68)
+        if faction not in ('chorus', 'ithar') and mname.endswith('_edge'):
+            if rgb_orm[..., 1].min() * pbr.get('roughnessFactor', 1.0) < 0.62 * 255 or rgb_bc.max() > 128:
+                raise RuntimeError(f'{glb_path}: {mname} glossy or pale torn metal')
         if np.any(orange):
             py, px = np.argwhere(orange)[0]
             raise RuntimeError(f'{glb_path}: {mname} bright-orange albedo at ({px},{py})')

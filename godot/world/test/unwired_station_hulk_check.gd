@@ -153,6 +153,22 @@ func _board_wiring() -> void:
 	var b3 := _board(field, [], {}, 7)
 	var got := _count(b3, "hulk_faction")
 	_report(got.size() == 6, "the live _hulk() draws all six factions over %d hulk hexes: %s" % [field.size(), str(got)])
+	var bits: Array = b3.props.get_children().filter(func(n): return n.has_meta("wreck_bit"))
+	var matched := 0
+	for hulk: Node3D in b3.props.get_children():
+		if not hulk.has_meta("hulk_faction"):
+			continue
+		var cell: Vector2i = b3.world_hex(hulk.position)
+		var centre: Vector3 = b3.hex_world(cell.x, cell.y)
+		var pair := bits.filter(func(n): return b3.world_hex(n.position) == cell)
+		if pair.size() == 2 and pair.all(func(n):
+			var delta: Vector3 = n.position - centre
+			var distance := Vector2(delta.x, delta.z).length()
+			return n.get_meta("wreck_faction", "") == hulk.get_meta("hulk_faction") \
+				and distance >= 6.0 and distance + n.scale.x <= BOARD.HT.hulk_fit_radius() + 0.001):
+			matched += 1
+	_report(matched == field.size() and bits.size() == 2 * matched,
+		"%d/%d graveyard hulks have two matching scraps clear of the centre and inside their hex" % [matched, field.size()])
 	b3.free()
 
 
@@ -201,7 +217,8 @@ func _no_mesh_fallback() -> void:
 		var expected: String = A4P.hulk_faction(picked) if own.is_empty() else own
 		_report(not expected.is_empty(), "no-mesh test has a known wreck faction")
 		rng.seed = 157
-		board._hulk(Vector3.ZERO, rng, own)
+		var faction := board._hulk(Vector3.ZERO, rng, own)
+		_report(faction == expected, "the missing hulk selects its own faction for loose scraps")
 		var cluster := board.props.get_node_or_null("SolidDerelict") as Node3D
 		_report(cluster != null, "the board builds a wreck without a prebuilt scene or legacy mesh")
 		if cluster == null: continue
