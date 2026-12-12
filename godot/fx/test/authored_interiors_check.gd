@@ -21,6 +21,14 @@ func check(ok: bool, why: String) -> void:
 		failures += 1
 		push_error(why)
 
+func _valid_cut_uv(arr: Array, pixels: float, density: float) -> bool:
+	# On near-collinear caps the float32 projection can lose the entire
+	# short axis. Measure the stored vertices and UVs in scalar doubles.
+	if not arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array: return false
+	if arr[Mesh.ARRAY_TEX_UV].size() != arr[Mesh.ARRAY_VERTEX].size(): return false
+	var stats := CUT_UV._cut_uv_array_stats_double(arr, pixels)
+	return stats.checked > 0 and is_finite(stats.min_s_min) and stats.min_s_min >= density and stats.max_stretch <= 1.25
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -141,21 +149,23 @@ func _run() -> void:
 	for sd in job.surfs:
 		if sd.interior and not sd.has("joint_face"):
 			original_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], sd.xf)
+	# Labelled hulls can have only joint faces. Check their unbaked charts
+	# against the same physical scale as caps when no atlas is present.
+	var pixels := metrics.y if metrics.y > 0.0 else 1.0
+	var floor_density := density if density > 0.0 else 0.98 * DEATH._section_texel_scale(s.hull.L)
 	for pc in job.out:
 		check(pc.authored, "cut retains authored interior ownership")
 		for sd in pc.surfs:
-			if sd.has("joint_face") and density > 0.0:
+			if sd.has("joint_face") and (density > 0.0 or s.hull.wreck_skin_ratio > 0.0):
 				cut_faces += 1
-				check(CUT_UV._bad_cut_uv(sd.arrays, metrics.y, density) == 0, "joint trim meets hull texel density and stretch")
+				check(_valid_cut_uv(sd.arrays, pixels, floor_density), "joint trim meets hull texel density and stretch")
 			if sd.interior and not sd.has("joint_face"):
 				interior_triangles += sd.arrays[Mesh.ARRAY_INDEX].size() / 3
 				piece_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], Transform3D.IDENTITY)
 				check(HULL.interior_material(sd.mat), "cut retains authored material")
 		if pc.has("cap") and (s.hull.wreck_skin_ratio > 0.0):
 			cut_faces += 1
-			var pixels := metrics.y if metrics.y > 0.0 else 1.0
-			var floor_density := density if density > 0.0 else 0.98 * DEATH._section_texel_scale(s.hull.L)
-			check(CUT_UV._bad_cut_uv(pc.cap, pixels, floor_density) == 0, "cap trim meets hull texel density and stretch")
+			check(_valid_cut_uv(pc.cap, pixels, floor_density), "cap trim meets hull texel density and stretch")
 	if s.hull.wreck_skin_ratio > 0.0:
 		check(cut_faces > 0, "the open bay cut still carries skin rims")
 		print("CUT_UV surfaces=%d hull_texels_per_unit=%.2f trim_px=%.0f" % [cut_faces, density, metrics.y])

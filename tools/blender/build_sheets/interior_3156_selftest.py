@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -59,19 +60,25 @@ def check_rooms(rooms, authored, scale):
     print('Verified', len(rooms), 'authored rooms, kinds, roles and bounds', flush=True)
 
 
-def export_check(path, ship, ratio, authored, scale):
+def export_check(path, ship, ratio, authored, scale, keep=None):
     """Read back the real GLB, keeping the test export out of the game."""
     # The exporter deliberately strips interiors from strike craft.
     import gamedata
-    if gamedata.ship_attr(ship['game_ship'], 'cls') == 'Squadron':
-        return False
+    wing = gamedata.ship_attr(ship['game_ship'], 'cls') == 'Squadron'
     with tempfile.TemporaryDirectory(prefix='bays3156-') as tmp:
         sys.argv = ['export7.py', '--', str(path), tmp, 'maps=2048', 'unbaked=1']
         runpy.run_path(str(path.parents[1] / 'export7.py'), run_name='__main__')
-        with (Path(tmp) / (ship['game_code'] + '.glb')).open('rb') as stream:
+        # Keep a copy for independent check_export and headless seam runs.
+        model = Path(tmp) / (ship['game_code'] + '.glb')
+        if keep:
+            shutil.copytree(tmp, keep / ship['ship'], dirs_exist_ok=True)
+        with model.open('rb') as stream:
             header = stream.read(20)
             assert header[:4] == b'glTF' and header[16:20] == b'JSON'
             doc = json.loads(stream.read(struct.unpack_from('<I', header, 12)[0]))
+        if wing:
+            assert not any('voidsworn_destruct' in node.get('extras', {}) for node in doc['nodes'])
+            return True
         contract = next(node['extras']['voidsworn_destruct'] for node in doc['nodes']
                         if 'voidsworn_destruct' in node.get('extras', {}))
         assert contract['interior_kit'] == 3 and contract['interior_materials']
@@ -473,19 +480,53 @@ def worker(args):
             for mat in materials:
                 mat.name = 'ps_inside_' + mat.name
         scale = scene['r209_scale']
-        data['glb'] = export_check(path, ship, data['ratio'], authored, scale)
+        data['glb'] = export_check(path, ship, data['ratio'], authored, scale,
+                                   Path(report).parent if mode in ('save', 'keep') else None)
         if authored:
             data['rooms'] = len(authored)
     Path(report).write_text(json.dumps(data, indent=2))
+
+
+def check_trim_maps():
+    """Check the four material families without importing Blender or baking a hull."""
+    import numpy as np
+    sys.path.insert(0, str(ROOT / 'tools/blender/kits/shared'))
+    import interior_trim as trim
+
+    assert trim.SIZE == 2048
+    for style, finish in [('panels', ''), ('bone', ''), ('flesh', ''), ('glass', 'porcelain'),
+                          ('glass', 'gilt'), ('glass', 'crystal')]:
+        spec = dict(style=style, finish=finish, cells=32, seed=3156)
+        if finish == 'crystal':
+            spec['glow'] = dict(rgb=(.6, .25, 1.), fill=.8)
+        sample = trim.maps(spec, 256)
+        twin = trim.maps(spec, 256)
+        for key in ('base', 'orm', 'normal'):
+            channel = sample[key]
+            assert channel.shape == (256, 256, 3) and np.isfinite(channel).all()
+            assert np.array_equal(channel, twin[key])
+        assert np.allclose(sample['_stats']['base'], .5, atol=.015)
+        assert np.allclose(np.linalg.norm(2 * sample['normal'] - 1, axis=2), 1, atol=1e-5)
+        assert np.std(sample['normal'][..., :2]) > .001
+        ao, rough, metal = sample['orm'].transpose(2, 0, 1)
+        assert np.ptp(rough) > .05
+        if style != 'panels':
+            assert not metal.any()
+        if style == 'bone':
+            assert sample['emission'] is None and ao[:, :5].mean() < ao[:, 110:140].mean()
+        if finish == 'crystal':
+            assert np.ptp(sample['emission'][..., 2]) > .25
+    print('PASS interior trim recipes', flush=True)
 
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('blender')
     parser.add_argument('--base', default='origin/main')
-    parser.add_argument('--out', type=Path, help='keep metrics, logs and pilot blends outside the repo')
+    parser.add_argument('--out', type=Path, help='keep metrics, logs, GLBs and pilot blends outside the repo')
     parser.add_argument('--ships', nargs='+')
     args = parser.parse_args()
+    check_trim_maps()
     sha = subprocess.check_output(['git', 'rev-parse', args.base], cwd=ROOT, text=True).strip()
     recipes = sorted(p.stem for p in (ROOT / 'tools/recipe/ships').glob('*.json')
                      if (p.stem.split('_')[0] in (*FACTIONS, 'chorus') or p.stem in SUNWARD)
@@ -504,8 +545,9 @@ def run():
             tar.extractall(base, filter='data')
         print('Reference', sha, flush=True)
         for name in targets:
+            mode_out = ('save' if name in PILOTS else 'keep') if args.out else 'test'
             results = []
-            for source, mode in ((base, 'base'), (ROOT, 'save' if args.out and name in PILOTS else 'test')):
+            for source, mode in ((base, 'base'), (ROOT, mode_out)):
                 path = out / (name + ('.base' if mode == 'base' else '') + '.json')
                 cmd = [args.blender, '-b', '--threads', '4', '--python-exit-code', '1', '-P', __file__,
                        '--', str(source), name, str(path), mode]

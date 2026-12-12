@@ -182,6 +182,16 @@ func _open_bay_material() -> void:
 	source.emission_enabled = true
 	source.emission = Color.WHITE
 	source.emission_texture = map
+	for faction in ["hegemony", "corsair", "ithar", "deathless"]:
+		var profile := BREACH.wound_of(faction)
+		var cut: Dictionary = profile.interior.cut
+		for open_wreck in [0.0, 1.0]:
+			var bay := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, profile, 14.5, open_wreck)
+			var light: Vector2 = bay.get_shader_parameter("cavity_light")
+			_check(bay.shader.get_shader_uniform_list().any(func(u): return u.name == "cavity_light")
+				and light.is_equal_approx(Vector2(cut.shadow_fill, cut.bounce))
+				and light.x > 0.0 and light.x < 0.3 and light.y > 0.0 and light.y < 0.025,
+				"%s live and wreck shaders bind restrained cavity light" % faction)
 	for wreck in [0.0, 1.0]:
 		var material := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, wreck)
 		_check(material.get_shader_parameter("stock_trim") == true
@@ -2497,12 +2507,14 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 	var idx_hdr_gate: int = SH.INTERIOR.find("if (role == 0 && fixture_floor > 0.0 && lamp_hdr > 1.5)")
 	var idx_fill_bounce: int = SH.INTERIOR.find("soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;")
 	var idx_fill_cavity: int = SH.INTERIOR.find("soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;")
+	var idx_reflection := SH.INTERIOR.find("soft += (fill + v2_interior_accent * bounce) * open_f;")
 	var idx_r420_scale: int = SH.INTERIOR.find("soft *= pk > 0.25 ? 0.25 / pk : 1.0;")
 	var idx_r420_min: int = SH.INTERIOR.find("soft = min(soft, vec3(0.25));")
-	var idx_emit_out: int = SH.INTERIOR.find("EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));")
+	var idx_emit_out: int = SH.INTERIOR.find("EMISSION = (bone || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));")
 	var post_emit_tail: String = SH.INTERIOR.substr(idx_emit_out) if idx_emit_out >= 0 else ""
 	_check(idx_hdr_gate > 0 and idx_fill_bounce > idx_hdr_gate and idx_fill_cavity > idx_fill_bounce
-		and idx_r420_scale > idx_fill_cavity and idx_r420_min > idx_r420_scale and idx_emit_out > idx_r420_min
+		and idx_reflection > idx_fill_cavity and idx_r420_scale > idx_reflection
+		and idx_r420_min > idx_r420_scale and idx_emit_out > idx_r420_min
 		and not post_emit_tail.contains("EMISSION +="),
 		"SH.INTERIOR adds Sunward wreck fill before R420 0.25 non-HDR clamp and keeps HDR lamp/core strictly separate after clamp")
 	print("DEATH_INTERIORS vigil_lighting_2966_r2 lamp_floor=%.2f lamp_hdr=%.2f mach_floor=%.2f mach_hdr=%.2f mach_peak=%.3f" % [
