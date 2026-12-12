@@ -131,15 +131,24 @@ func _malformed_profile() -> void:
 		medal_words.append(l.text)
 	check(("1 of %d medals earned." % medals.size()) in medal_words,
 		"Medals tab skips null and empty medal entries consistently with Service Record")
+	screen._close()
+	for i in 5: await process_frame
 	profile["medals"] = null
-	screen.set_tab("medals")
+	var screen_null = story.open_career()
+	for i in 5: await process_frame
+	var null_record_words := []
+	for l in screen_null.service_record.find_children("*", "Label", true, false):
+		null_record_words.append(l.text)
+	check("0" in null_record_words and "MEDALS EARNED" in null_record_words,
+		"Service Record reports zero medals when medals container is null")
+	screen_null.set_tab("medals")
 	for i in 3: await process_frame
 	medal_words.clear()
-	for l in screen.body.find_children("*", "Label", true, false):
+	for l in screen_null.body.find_children("*", "Label", true, false):
 		medal_words.append(l.text)
 	check(("0 of %d medals earned." % medals.size()) in medal_words,
 		"Medals tab survives a null medals container cleanly")
-	screen._close()
+	screen_null._close()
 	for i in 5: await process_frame
 	story.free()
 	var blank := Screen.new()
