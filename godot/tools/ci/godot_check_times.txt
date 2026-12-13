@@ -47,6 +47,7 @@ battle_recovery_2171_test 4
 battle_sfx_cache_check 4
 beat3_paths_test 6
 big_moments_check 4
+board_lost_3837_test 2
 board_terrain_load_check 1
 boon_fleet_test 5
 boss_1885_test 1
