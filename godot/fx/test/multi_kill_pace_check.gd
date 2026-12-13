@@ -2,7 +2,7 @@ extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1238 (Board review of PR 1243): three Chorus Bio-Titans killed in one volley. Each now reports its class's full
 # death (2.67 s) to the turn flow, like a steel capital. The battle's death waits must overlap, not stack: every kill but
-# the batch's last waits only its 0.8 s floor, so the next death starts while the last one plays. Measures the real
+# the batch's last waits only its 0.8 s floor, so the next death starts while the last one plays. Measures the game
 # seconds the turn flow spends on the three deaths through battle.gd _play_death. Headless.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -22,7 +22,9 @@ class TestHud extends CanvasLayer:
 
 class Stepper extends Node:
 	var fx
-	func _process(_d: float) -> void:
+	var elapsed := 0.0
+	func _process(delta: float) -> void:
+		elapsed += delta
 		fx.step(1.0 / 60.0)
 
 class TestDeathAudio extends Node:
@@ -83,13 +85,24 @@ func _run() -> void:
 		battle.VU[id] = {"name": "Titan %d" % i, "side": "enemy", "size": 1.25}
 	# what _play_batch counts for a batch with three death events
 	battle._deaths_left = ids.size()
-	var t0 := Time.get_ticks_msec()
+	# SceneTree timers consume process delta after _process. Even a stalled frame can
+	# overshoot a timeout by one delta. Bound that rounding across all three waits.
+	var old_scale := Engine.time_scale
+	Engine.time_scale = 0.5
+	await process_frame
+	var t0 := stepper.elapsed
 	for id in ids:
 		# A settled kill may retire its FX ship inside _play_death (issue 2198), so read the timeline from the same node.
 		var ship = fx.ship(id)
+		var start := stepper.elapsed
 		await battle._play_death({"unit": id})
 		reported = maxf(reported, float(ship.get_meta("death_timeline").end))
-	var spent := (Time.get_ticks_msec() - t0) / 1000.0
+		var expected := reported * 0.6 if id == ids.back() else 0.8
+		var duration := stepper.elapsed - start
+		_check(duration >= expected - 0.00001 and duration <= expected + stepper.get_process_delta_time() + 0.00001,
+			"%s held %.4f s, expected %.4f s to the next frame" % [id, duration, expected])
+	var spent := stepper.elapsed - t0
+	Engine.time_scale = old_scale
 	var full := reported * 0.6
 	var stacked := full * ids.size()
 	var overlapped := 0.8 * (ids.size() - 1) + full
