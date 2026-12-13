@@ -229,11 +229,13 @@ NACRE = dict(streaks=46.0, along=2.2, deep=lin((188, 172, 174), PEARL_LIFT), bri
 # blotches and no darkened frost. The satin shell's nacre gets fine cane-flow streaks drawn along the ship (x, length one),
 # sized per ship length so every class (craft and fleet) gets the same streak width in its own atlas, gentle (STREAK tone,
 # a share of the NACRE deep-to-bright range), and held off smooth combed canes (keep = 1 - gw_smooth, R572). The frost
-# bands go milky (toward NACRE bright, never darker) and lose their prism pits on G3s (R572), and their pitch follows the
+# bands go milky (toward NACRE bright, never darker), lose their prism pits on G3s (R572) and frost as one even band with
+# no facet dots (the dotted facet mask baked rows of dark flecks into the roughness), and their pitch follows the
 # ship's world length (ETCH pitch was set on the 26-unit Ark), clamped to FROST_PITCH. The silver wire (gw_silver) was one
 # flat bright tone; its existing twist noise now shades it a little along each wire. Cloud 2048 x4 on GL1: 0.019 to 0.028.
 STREAK = dict(across=170.0, along=4.0, tone=1.0, detail=2.0)
 SILVER_TWIST_TONE = 0.5         # the silver wire's twist tone, down to 0.70 of its base at the darkest turn
+FROST_SATIN_ROUGH = 0.5          # share of the frost's added roughness on the satin shell's even band
 FROST_PITCH = dict(ref_length=26.0, lo=0.040, hi=0.12)
 
 
@@ -770,7 +772,8 @@ def surface_layers(c, zone, tiles):
             col = mixc(nt, col, (0.50, 0.48, 0.56), math_(nt, 'MULTIPLY', overlap, 0.34))
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', 0.5, height), 0.06))
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
-            eh, emask = etching(nt, c.x, across, etched=variant == 'G3', pitch=frost_pitch() if satin_shell else None)
+            eh, emask = etching(nt, c.x, across, etched=variant == 'G3', pitch=frost_pitch() if satin_shell else None,
+                               smooth=satin_shell)
             eh, emask = _m(nt, 'MULTIPLY', eh, keep), _m(nt, 'MULTIPLY', emask, keep)
             if satin_shell:
                 eh = _m(nt, 'MULTIPLY', eh, 0.0)  # issue 3836 round 2: no prism pits on the satin shell (R572)
@@ -779,7 +782,7 @@ def surface_layers(c, zone, tiles):
             etch_rough = 0.14 if contrast or variant == 'G3' else ETCH['rough']
             # issue 3836 round 2: on the satin shell the frost scatters milky (NACRE bright), never darker
             col = _mix(nt, col, NACRE['bright'] if satin_shell else L['iris'][3], _m(nt, 'MULTIPLY', emask, etch_tint))
-            rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough))
+            rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough * (FROST_SATIN_ROUGH if satin_shell else 1.0)))
             if variant == 'G3':
                 h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', line, .055 if satin_shell else .16))
             if variant == 'G5':
@@ -898,7 +901,7 @@ def surface_layers(c, zone, tiles):
     return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0
 
 
-def etching(nt, x, across, etched=False, pitch=None):
+def etching(nt, x, across, etched=False, pitch=None, smooth=False):
     """the prism etching (issue 2409): (height, facet mask 0..1). x is the ship station (length one), across the ribbon's own
     across coordinate (-1..1), so every band runs round the ribbon it is cut in and its facets follow that ribbon's width.
     Each band is ETCH['rows'] rows of small triangular prisms, alternate rows staggered by half a facet; a bevelled groove (the
@@ -926,6 +929,8 @@ def etching(nt, x, across, etched=False, pitch=None):
     dmin = _m(nt, 'MINIMUM', _m(nt, 'MINIMUM', d0, d1), d2)
     groove = _m(nt, 'MAXIMUM', _m(nt, 'SUBTRACT', 1.0, _m(nt, 'DIVIDE', dmin, fw * 0.5)), 0.0)
     h = _m(nt, 'SUBTRACT', _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', facet, inb), E['depth']), _m(nt, 'MULTIPLY', groove, E['groove']))
+    if smooth:      # issue 3836 round 2: the band's frost as one even band, no facet dots (the satin shell)
+        return h, inb
     return h, _m(nt, 'MULTIPLY', inb, _m(nt, 'SUBTRACT', 1.0, facet))
 
 
