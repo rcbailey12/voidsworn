@@ -518,6 +518,17 @@ Both scans run after the existing cleanup steps and use the time left in the run
 the backup in progress, then logs the first backup it could not start. A live run saves that name in
 `janitor_resume.txt` so the next run starts there and wraps around after the other lanes.
 
+Both scans report candidate counts even when they remove nothing. The ship scan counts jobs with a marker
+but no repo separately and gives a reason for each checkout it keeps. Only backups older than the newest
+three in each lane are candidates. If the count is zero, check `lane_tools_refresh.txt` for earlier rotations.
+The report gives the count seen when a pause, free-space target, time cap or busy refresh lock stops a scan.
+It also says when the janitor skipped the run before scanning.
+
+For TEMP folders that another account owns or the janitor cannot read, the report lists the five owners with
+the most blocked folders and the ten largest folders by readable bytes. It gives the account name or ID when
+available and flags incomplete sizes. This read-only walk skips links, leaves permissions alone and adds
+nothing to the space freed.
+
 - A job with `ship_job_running.bat` and an `out\result.txt` ship receipt can lose only its plain `repo` clone on branch
   `shipjob`. The receipt must have a final PASS or FAIL and be untouched for more than 72 hours. Running processes,
   pending or running queue scripts, live waiters, locks, pause, links and the Board keep list protect the job.
