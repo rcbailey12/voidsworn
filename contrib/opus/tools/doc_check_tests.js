@@ -2,9 +2,9 @@
 // Issue 375 (audit pass 1 finding 13, Refs #216): entry documents tell the truth.
 // Issue 720 (Muse audit 706 finding 1, R251): the hand-over cannot be stale.
 // A normal row in contrib/opus/tools/run_all_checks.js (the runner picks up every *_tests.js).
-// It checks four things on every pull request:
-//   1. every repo path named in AGENTS.md, CLAUDE.md, HANDOFF.md section 0, the three
-//      skills under .claude/skills/ and every docs/playbooks/*.md exists (history files are
+// It checks five things on every pull request:
+//   1. every repo path named in AGENTS.md, CLAUDE.md, HANDOFF.md section 0, .claude/rules/pc-harness.md,
+//      the three skills under .claude/skills/ and every docs/playbooks/*.md exists (history files are
 //      out of scope: they name paths that are gone on purpose);
 //   2. HANDOFF.md section 0 is readable. No ruling range is required. The memory lint forbids
 //      ruling ranges in HANDOFF.md, and this check still flags a stale range if one appears;
@@ -13,14 +13,20 @@
 //      section (counts and records are generated or deleted, never hand-synced);
 //   4. the two stale entry-document claims from the audit stay gone: AGENTS.md does not call
 //      docs/ship_pipeline/TEXTURE_PASS.md current, and contrib/README.md does not say that
-//      nothing in contrib/ is run by the gate.
+//      nothing in contrib/ is run by the gate;
+//   5. startup unity (issue 3514): contrib/opus/LOOP.md "The seats" keeps a dated Live routing
+//      line and points to HANDOFF.md section 0 without a Markdown seat table or inline Board
+//      handoff bullets, its archive links exist, and .claude/rules/pc-harness.md keeps the
+//      Board operating notes section with a Source: tag on every numbered item (verified by
+//      an isolated TEMP fixture self-test covering all 9 fail paths).
 // Dated result snapshots (paths under results/ or shots/, and dated folder names) are
 // records of a past run, so the count and latest-record rules do not apply to them.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 // An entry doc can link to any tracked file, and the README scan spans the tree.
-module.exports = { inputGlobs: ['**'] };
+module.exports = { inputGlobs: ['**'], checkStartupUnity };
 if (require.main !== module) return;
 const ROOT = process.env.VS_ROOT || path.resolve(__dirname, '../../..');
 const { RULINGS, readRulings } = require('./board_logs');
@@ -37,6 +43,7 @@ const ENTRY_FILES = [
   { file: 'AGENTS.md' },
   { file: 'CLAUDE.md' },
   { file: 'HANDOFF.md', section0: true },
+  { file: '.claude/rules/pc-harness.md' },
   { file: '.claude/skills/playtest-and-balance/SKILL.md' },
   { file: '.claude/skills/screenshot-verdict/SKILL.md' },
   { file: '.claude/skills/ship-kit/SKILL.md' },
@@ -125,7 +132,7 @@ for (const token of NOT_YET_WRITTEN) {
   }
 }
 
-// ---------- 1b. HANDOFF section 0 names rulings that are not stale ----------
+// ---------- 2. HANDOFF section 0 names rulings that are not stale ----------
 
 let rulingLine = '';
 const handoffSection = handoffSection0(read('HANDOFF.md'));
@@ -149,7 +156,7 @@ if (!handoffSection.trim()) {
   }
 }
 
-// ---------- 2. no stale scenario, battle or latest-record claims in a README ----------
+// ---------- 3. no stale scenario, battle or latest-record claims in a README ----------
 
 const datedSnapshot = p => {
   const posix = p.split(path.sep).join('/');
@@ -205,7 +212,7 @@ for (const full of readmes) {
   }
 }
 
-// ---------- 3. the two stale entry-document claims stay gone ----------
+// ---------- 4. the two stale entry-document claims stay gone ----------
 
 const agents = read('AGENTS.md');
 if (/TEXTURE_PASS\.md[^\r\n]*\(current\)/.test(agents)) {
@@ -220,6 +227,156 @@ if (!/run_all_checks\.js/.test(contrib)) {
   fail('contrib/README.md does not name the pull request gate, contrib/opus/tools/run_all_checks.js');
 }
 
+// ---------- 5. startup unity: LOOP.md keeps live routing + HANDOFF pointer, pc-harness holds sourced Board notes ----------
+
+function checkStartupUnity(root, fileExists) {
+  const errs = [];
+  const exists = fileExists || (p => fs.existsSync(p));
+  const readAt = p => fs.readFileSync(path.join(root, p), 'utf8');
+
+  const loopText = readAt('contrib/opus/LOOP.md');
+  const seatsStart = /^## The seats[^\r\n]*\r?\n/m.exec(loopText);
+  if (!seatsStart) {
+    errs.push('contrib/opus/LOOP.md is missing its "## The seats" section');
+  } else {
+    const rest = loopText.slice(seatsStart.index + seatsStart[0].length);
+    const next = /^## /m.exec(rest);
+    const seatsBody = next ? rest.slice(0, next.index) : rest;
+    if (!/\*\*Live routing \(dated;/i.test(seatsBody)) {
+      errs.push('contrib/opus/LOOP.md "## The seats" must keep a dated "Live routing (dated; ...)" line (R569)');
+    }
+    if (!/HANDOFF\.md[^\r\n]*section 0/i.test(seatsBody)) {
+      errs.push('contrib/opus/LOOP.md "## The seats" must point directly to HANDOFF.md section 0 for live shift and caps');
+    }
+    if (/^\|.*\|/m.test(seatsBody)) {
+      errs.push('contrib/opus/LOOP.md "## The seats" still holds a Markdown table; keep live seat status tables out of LOOP.md');
+    }
+  }
+  if (/^- (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2} 20\d\d \d{2}:\d{2} UTC, Board\b/m.test(loopText)) {
+    errs.push('contrib/opus/LOOP.md has dated Board handoff bullets inline; put LATEST entries in contrib/opus/loop/ and live status in HANDOFF.md section 0');
+  }
+  for (const m of loopText.matchAll(/\b(docs\/archive\/LOOP_history_[A-Za-z0-9_.\-]+\.md)\b/g)) {
+    if (!exists(path.join(root, m[1]))) {
+      errs.push('contrib/opus/LOOP.md names missing archive file: ' + m[1]);
+    }
+  }
+
+  const pcHarness = readAt('.claude/rules/pc-harness.md');
+  const notesStart = /^## Board operating notes for all seats\b[^\r\n]*\r?\n/m.exec(pcHarness);
+  if (!notesStart) {
+    errs.push('.claude/rules/pc-harness.md is missing its "## Board operating notes for all seats" section');
+  } else {
+    const rest = pcHarness.slice(notesStart.index + notesStart[0].length);
+    const next = /^## /m.exec(rest);
+    const notesBody = next ? rest.slice(0, next.index) : rest;
+    const numbered = notesBody.split(/\r?\n/).filter(l => /^\d+\.\s+/.test(l));
+    if (numbered.length === 0) {
+      errs.push('.claude/rules/pc-harness.md "## Board operating notes for all seats" has no numbered items');
+    }
+    for (const line of numbered) {
+      if (!/\bSource:\s*\S/.test(line)) {
+        errs.push('.claude/rules/pc-harness.md Board operating note is missing a Source: tag: ' + line.slice(0, 60));
+      }
+    }
+  }
+  return errs;
+}
+
+function runStartupUnitySelfTest() {
+  const plant = files => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doccheck-unity-'));
+    for (const [f, content] of Object.entries(files)) {
+      const full = path.join(dir, f);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf8');
+    }
+    return dir;
+  };
+  const dirs = [];
+  try {
+    const goodDir = plant({
+      'contrib/opus/LOOP.md': [
+        '# LOOP',
+        '## The seats: who does what',
+        '**Live routing (dated; newest wins, R569):** Dec 7 to Dec 13: Neon builds.',
+        'Read [HANDOFF.md](../../HANDOFF.md) section 0 for live shift and caps.',
+        'History in `docs/archive/LOOP_history_2026-12-09.md`.',
+        '## Current state',
+      ].join('\n') + '\n',
+      'docs/archive/LOOP_history_2026-12-09.md': '# history\n',
+      '.claude/rules/pc-harness.md': [
+        '# Harness',
+        '## Board operating notes for all seats (issue 3514)',
+        '1. **Note one.** Keep it clean. Source: Board lesson (Dec 9 2026).',
+      ].join('\n') + '\n',
+    });
+    dirs.push(goodDir);
+    const goodErrs = checkStartupUnity(goodDir);
+    if (goodErrs.length) fail('startup-unity self-test good fixture failed: ' + goodErrs.join(' | '));
+
+    const badMissingDir = plant({
+      'contrib/opus/LOOP.md': '# LOOP\n## Current state\n',
+      '.claude/rules/pc-harness.md': '# Harness\n',
+    });
+    dirs.push(badMissingDir);
+    const missingErrs = checkStartupUnity(badMissingDir);
+
+    const badContentDir = plant({
+      'contrib/opus/LOOP.md': [
+        '# LOOP',
+        '## The seats',
+        '| Seat | Status |',
+        '|---|---|',
+        'See docs/archive/LOOP_history_2099-01-01.md.',
+        '## Current state',
+        '- Dec 9 2026 00:10 UTC, Board hands off at main deadbeef.',
+      ].join('\n') + '\n',
+      '.claude/rules/pc-harness.md': [
+        '# Harness',
+        '## Board operating notes for all seats (issue 3514)',
+        '1. **Unsourced note.** No tag here.',
+      ].join('\n') + '\n',
+    });
+    dirs.push(badContentDir);
+    const contentErrs = checkStartupUnity(badContentDir);
+    const badEmptyNotesDir = plant({
+      'contrib/opus/LOOP.md': [
+        '# LOOP',
+        '## The seats',
+        '**Live routing (dated; newest wins, R569):** Dec 7 to Dec 13: Neon builds.',
+        'Read [HANDOFF.md](../../HANDOFF.md) section 0.',
+      ].join('\n') + '\n',
+      '.claude/rules/pc-harness.md': '# Harness\n## Board operating notes for all seats (issue 3514)\nNo list yet.\n',
+    });
+    dirs.push(badEmptyNotesDir);
+    const emptyNotesErrs = checkStartupUnity(badEmptyNotesDir);
+    const allBad = [...missingErrs, ...contentErrs, ...emptyNotesErrs];
+
+    const expected = [
+      ['missing The seats section', /missing its "## The seats" section/],
+      ['missing Live routing line', /must keep a dated "Live routing \(dated;/],
+      ['missing HANDOFF section 0 pointer', /must point directly to HANDOFF\.md section 0/],
+      ['Markdown table in The seats', /still holds a Markdown table/],
+      ['inline Board handoff bullet', /dated Board handoff bullets inline/],
+      ['missing archive link', /names missing archive file: docs\/archive\/LOOP_history_2099-01-01\.md/],
+      ['missing Board operating notes section', /missing its "## Board operating notes for all seats" section/],
+      ['empty Board operating notes list', /has no numbered items/],
+      ['missing Source: tag', /missing a Source: tag/],
+    ];
+    for (const [label, re] of expected) {
+      if (!allBad.some(e => re.test(e))) {
+        fail('startup-unity self-test did not fire on: ' + label);
+      }
+    }
+    return expected.length;
+  } finally {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  }
+}
+
+const unityFixtureCount = runStartupUnitySelfTest();
+for (const err of checkStartupUnity(ROOT, inputs.exists)) fail(err);
+
 // ---------- verdict ----------
 
 if (fails.length) {
@@ -230,4 +387,5 @@ if (fails.length) {
 console.log('PASS: ' + checkedPaths + ' paths named in the entry documents and playbooks exist, '
   + (rulingLine ? rulingLine + ', ' : 'HANDOFF section 0 names no ruling range, ')
   + readmes.length + ' READMEs state no stale scenario count (' + scenariosFile + ' holds ' + scenarioCount
-  + ') or latest record, and the two stale entry-document claims stay gone');
+  + ') or latest record, the two stale entry-document claims stay gone, and LOOP.md / pc-harness.md startup unity holds ('
+  + unityFixtureCount + '/' + unityFixtureCount + ' fixture fail paths verified)');

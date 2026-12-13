@@ -64,7 +64,8 @@ func _check_first_battle_gap() -> void:
 		for player in api.R.caps("player"):
 			for enemy in api.R.caps("enemy"):
 				gap = minf(gap, api.R.hdist(player, enemy))
-		check(gap >= 6.0 and gap <= 8.0, "C16 seed %d starts the fleets about 7 hexes apart (got %s)" % [seed, gap])
+		# close_line places capitals in columns mid-5..mid-3 vs mid+2..mid+4 with abs(r - midR) <= 5, so the closest-pair axial hex distance (hdist) reaches as low as 5 and stays near 7 (down from ~17).
+		check(gap >= 5.0 and gap <= 9.0, "C16 seed %d starts the fleets about 7 hexes apart (got %s)" % [seed, gap])
 
 func _run() -> void:
 	# This test must never touch the player's profile.
@@ -283,8 +284,9 @@ func _run() -> void:
 	var all_listed := roster_names.size() == expected_names.size() and expected_names.all(func(n): return n in roster_names)
 	check(tip.is_visible_in_tree() and all_listed and overlaps.is_empty(),
 		"Y1 the visible repair tip clears the ship names (%d/%d roster names, overlap %s)" % [roster_names.size(), ship_names.size(), str(overlaps)])
-	check(tip.get_parent() == ui._yard_tip_dock and tip_rect.end.y <= ui._page_scroll.get_global_rect().position.y,
-		"Y1 the repair tip docks above the shipyard list")
+	# issue 3763 run 2: the tip docks at the top of the gantry column, clear of the shipyard list
+	check(tip.get_parent() == ui._yard_tip_dock and not tip_rect.grow(-1.0).intersects(ui._page_scroll.get_global_rect()),
+		"Y1 the repair tip docks clear of the shipyard list")
 	ui.queue_free(); await process_frame
 	print("ONBOARDING " + ("PASS" if fails == 0 else "FAIL: %d" % fails))
 	quit(0 if fails == 0 else 1)

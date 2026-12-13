@@ -8,6 +8,7 @@ signal pressed
 var disabled := false
 var sb_normal: StyleBox
 var sb_hover: StyleBox
+var sb_selected: StyleBox
 var sb_pressed: StyleBox
 var _hover := false
 var _mouse_down := false
@@ -18,6 +19,8 @@ func setup(normal: StyleBox, hover: StyleBox, down: StyleBox, is_disabled: bool)
 	focus_mode = Control.FOCUS_NONE if disabled else Control.FOCUS_ALL
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	mouse_default_cursor_shape = Control.CURSOR_ARROW if disabled else Control.CURSOR_POINTING_HAND
+	if hover is StyleBoxTexture:
+		preload("res://ui/theme/orders_kit.gd").wire_feedback(self, hover)
 	mouse_entered.connect(func(): _hover = true; _style())
 	mouse_exited.connect(func(): _hover = false; _style())
 	focus_entered.connect(_style); focus_exited.connect(_style)
@@ -26,6 +29,7 @@ func setup(normal: StyleBox, hover: StyleBox, down: StyleBox, is_disabled: bool)
 func _style() -> void:
 	var s = sb_normal
 	if not disabled and _mouse_down and _hover: s = sb_pressed
+	elif not disabled and has_focus() and sb_selected != null: s = sb_selected
 	elif not disabled and (_hover or has_focus()): s = sb_hover
 	add_theme_stylebox_override("panel", s)
 	queue_redraw()
@@ -40,6 +44,7 @@ func _gui_input(e: InputEvent) -> void:
 		var inside := Rect2(Vector2.ZERO, size).has_point(e.position)
 		if e.pressed:
 			_mouse_down = inside
+			_hover = inside
 			if inside: grab_focus()
 			_style()
 		else:

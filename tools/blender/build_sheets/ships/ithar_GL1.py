@@ -39,12 +39,11 @@ TORP = dict(x=0.35, len=2.7, r=0.31)
 
 
 def hk(name):
-    import importlib.util
-    key = 'ithar_' + name
-    if key not in sys.modules:
-        spec = importlib.util.spec_from_file_location(key, ROOT / 'tools/blender/kits/ithar' / (name + '.py'))
-        mod = importlib.util.module_from_spec(spec); sys.modules[key] = mod; spec.loader.exec_module(mod)
-    return sys.modules[key]
+    from importlib import import_module
+    kits = str(ROOT / 'tools/blender/kits')
+    if kits not in sys.path:
+        sys.path.insert(0, kits)
+    return import_module('ithar.' + name)
 
 
 def width(x):
@@ -114,9 +113,11 @@ def build(K):
     K.point('core', 'hp_core', (-0.4, 0, 0.0))
     K.point('breach', 'hp_breach_0', skin(breach_x[0], 0.30), side='port', section='prow')
     K.point('breach', 'hp_breach_1', skin(breach_x[1], math.pi - 0.30), side='stbd', section='eng')
+    for i, (x, a, side) in enumerate(((-2.9, 0.0, 'port'), (-2.9, math.pi, 'stbd'), (2.2, 0.0, 'port'), (2.2, math.pi, 'stbd'))):
+        hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, side, radius=0.065)
     for i, (x, a, side) in enumerate(((-2.9, 0.0, 'port'), (2.2, math.pi, 'stbd'))):
-        K.point('rcs', 'hp_rcs_%d' % i, skin(x, a), side=side)
         K.point('board', 'hp_board_%d' % i, skin(x - 0.5, a), side=side)
+    hk('identity').apply_ribbons(K, core)
     K.colour('opaque pearl ribbons, silver edges', XB, XS, 'seven narrow ribbons and four low crest leaves sweep stern to bow')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')
     K.colour('soft white bloom', XS + 0.3, XS - 0.3, 'stern drive optic, no flame')

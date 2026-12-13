@@ -27,6 +27,7 @@ const A16_HASHED_INPUTS = [
   'tools/blender/build_sheets/kit.py',
   'tools/blender/build_sheets/interior_kit.py',
   'tools/blender/kits/hullbreakers/parts.py',
+  'tools/blender/kits/hullbreakers/identity.py',
   'tools/blender/build_sheets/contract.py',
   'tools/blender/build_sheets/variants.py',
   'tools/recipe/export7.py',

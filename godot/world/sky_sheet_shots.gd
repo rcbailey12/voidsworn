@@ -60,7 +60,7 @@ func _run() -> void:
 	var sc := {"seed": 1268, "sector": 2, "admiral": "vex", "fleet": ["penitent", "harrow", "warden", "warden"],
 		"enemies": ["h_picket", "h_dominion", "h_picket"], "fac": "hegemony", "obj": "rout",
 		"shape": "open", "map": "storm", "dep": "line", "kind": "battle"}
-	# The first seed from 1268 whose generated storm map puts a real nebula (5+ hexes) within 4 hexes of the storm.
+	# Test scenarios have no sector. Generate the dark sector's nebula alongside the map's storm.
 	var neb := []
 	var storm := []
 	var best := [null, null]
@@ -68,6 +68,8 @@ func _run() -> void:
 	for sd in range(1268, 1468):
 		sc["seed"] = sd
 		api.new_battle_scenario(sc, sd)
+		api.R.B.terrain = api.R.genTerrain("storm", "open", {"cond": {"terr": "neb"}})
+		api.R.B.map = api.R.TERRAIN_META.duplicate(true)
 		neb = []
 		storm = []
 		for key in api.R.B["terrain"]:
@@ -84,11 +86,15 @@ func _run() -> void:
 				if d < bd and d >= 2:
 					bd = d
 					best = [n, s]
-		if neb.size() >= 5 and bd <= 4: break
+		if neb.size() >= 14 and storm.size() >= 16 and bd <= 4: break
+	if neb.size() < 14 or storm.size() < 16 or bd > 4:
+		printerr("sky sheet: no nearby nebula and storm banks")
+		quit(1)
+		return
 	api.R.B["biome"] = BIOME.get(region, BIOME["nebula"]).duplicate()
 	# Ships stand on free hexes near the pair, as in a mid-battle frame.
 	var occupied := {}
-	var anchor: Dictionary = best[0] if best[0] != null else {"q": 12, "r": 8}
+	var anchor: Dictionary = best[0]
 	for i in api.R.B["units"].size():
 		var unit: Dictionary = api.R.B["units"][i]
 		var h := {}
@@ -158,8 +164,8 @@ func _run() -> void:
 		b.fill_light.light_color = b.fill_light.light_color.lerp(tc, light_share * 0.5)
 	b.cam.input_enabled = false
 	b.cam.screen_shift = 0.0
-	var pn: Vector3 = b.board.hex_world(int(best[0]["q"]), int(best[0]["r"])) if best[0] != null else Vector3.ZERO
-	var ps: Vector3 = b.board.hex_world(int(best[1]["q"]), int(best[1]["r"])) if best[1] != null else pn
+	var pn: Vector3 = b.board.hex_world(int(best[0]["q"]), int(best[0]["r"]))
+	var ps: Vector3 = b.board.hex_world(int(best[1]["q"]), int(best[1]["r"]))
 	var focus := (pn + ps) * 0.5
 	focus.y = 0.0
 	var ship_focus := Vector3.ZERO

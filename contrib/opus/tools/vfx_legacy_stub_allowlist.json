@@ -1,0 +1,567 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+  "description": "Strict burn-down allowlist of pre-existing legacy VFX stubs on main. Every entry is pinned by SHA-256 and tracked by #3562 (Death VFX Rebuild) or #3563 (Weapon/Shield/Trail VFX Rebuild). Remove entries as real RTX 5080 bakes land; stale or modified entries hard-fail CI.",
+  "entries": [
+    {
+      "id": "godot/fx/atlases/cores/bake_manifest.json#core_hullbreaker",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "616b5ed7a647fae8461467b21455f3d29665e9550fdfd811a073a057c37b512a",
+      "reason": "resolution=64 < 128 min"
+    },
+    {
+      "id": "godot/fx/atlases/cores/bake_manifest.json#core_station",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "333a2af89c0e6f817037e654d483a67add8b7961eb566b88db45e6aede2e6ae0",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer; resolution=64 < 128 min"
+    },
+    {
+      "id": "godot/fx/atlases/cores/bake_manifest.json#core_wing",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "b36551cfe569d212439b2b25ce22b8934019cd162c327b82c3bd9aae5b37d97a",
+      "reason": "resolution=64 < 128 min"
+    },
+    {
+      "id": "godot/fx/atlases/death/bake_manifest.json#cool",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "95cd1566a69e7130bf369c0fe9c0b7464b39da63c176bd6b6fee048323212848",
+      "reason": "resolution=64 < 128 min"
+    },
+    {
+      "id": "godot/fx/atlases/death/bake_manifest.json#flash",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "f416eff640e7a8affb98fdf54be880e2122b81da1a719083ed4df223a3369021",
+      "reason": "resolution=64 < 128 min"
+    },
+    {
+      "id": "godot/fx/atlases/death/bake_manifest.json#vent",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "c0489e070ed9fc75002fd5623d7e27506595d1b8df3177cd10e6c665dfa42915",
+      "reason": "resolution=64 < 128 min"
+    },
+    {
+      "id": "godot/fx/atlases/death/capital/cool_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "07cc94b4468130ada7eda2736251e8be340d28d3eff2c4b6dea687f9b741d72a",
+      "reason": "low coverage mean=1.45% peak_tile=1.73% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/capital/flash_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "30f21925061f27e0dec38c4e5f66f38363ef26d0f1c002cd1a74e07ad273c09c",
+      "reason": "low coverage mean=1.14% peak_tile=2.43% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/capital/vent_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "db9430d4d78d878aebb1e36f3a729690bafaa4986a0622b61279742bbcdd6c8e",
+      "reason": "low coverage mean=1.25% peak_tile=2.42% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/chorus/bake_manifest.json",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "026e87bc548b751b517854d3e20a6f5ce211a08c992d9e43d7419ae3f46109ff",
+      "reason": "status=\"placeholder\" forbidden; tile=64 < 128 min"
+    },
+    {
+      "id": "godot/fx/atlases/death/chorus/ichor_jet_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "5d7cfb57945233beabce73d9f3bc6305f7c290cfb56677b59637b3921b60f2da",
+      "reason": "tiny sheet 256x256 (64px tiles on 4x4 < 128px min); low coverage mean=4.37% peak_tile=5.71% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/chorus/tissue_tear_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "549a49bffa505ff8b3a0eb92c45a7c7f9734f45951fb983e301b57a158646b3f",
+      "reason": "tiny sheet 256x256 (64px tiles on 4x4 < 128px min)"
+    },
+    {
+      "id": "godot/fx/atlases/death/chorus/wound_lip_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "08c0d9dec59ab265adb101d58625f840a39340e8879840a54306e0eb4d10985b",
+      "reason": "tiny sheet 256x256 (64px tiles on 4x4 < 128px min)"
+    },
+    {
+      "id": "godot/fx/atlases/death/cruiser/cool_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "d558ffd543bb30246b2c95eb40e0162e73e1b1e6647ab4d076cb8d9b36f73f21",
+      "reason": "low coverage mean=1.45% peak_tile=1.74% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/cruiser/flash_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "24971103aa4c3479396a2ed14e10ccc80d187c800cc29e68eec0a7aad6727488",
+      "reason": "low coverage mean=1.15% peak_tile=2.44% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/cruiser/vent_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "a3d2572fb945303ba42242d02ae495fa0323c7ac384831bee74ec397e9e83e57",
+      "reason": "low coverage mean=1.25% peak_tile=2.43% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/small/cool_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "6f0ba3c31d2bfde582f9dfeb96d585384138de6aaba39ae216ea6c564e07fe4e",
+      "reason": "low coverage mean=1.45% peak_tile=1.74% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/small/flash_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "33c7d7bf2bc73c8ae6362f3a6dccb9350b53997ac976c888f68f362040f434ca",
+      "reason": "low coverage mean=1.15% peak_tile=2.45% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/death/small/vent_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "04b9c74975f7334499900c81e3e5ab25be6dd07db0ebf42e1a2a9917167ce8a1",
+      "reason": "low coverage mean=1.26% peak_tile=2.42% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_arc_meridian_death/lw_arc_meridian_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "c21fbf68dd8e98677042820b94f0c7ea36d9b033dbd4b6152db9f7aaf62f72a0",
+      "reason": "low coverage mean=2.49% peak_tile=3.72% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "7a8ae816a31fa399903ad6625c99e4c7fbad858e683973e8288a51bf59c5979f",
+      "reason": "low coverage mean=0.41% peak_tile=2.37% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_core_sunward_heavy_hit/lw_core_sunward_heavy_hit_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "4bae43d1f099f731a8c1011bb5ee37fa5a404eb181d4b5ab471b87ae82148468",
+      "reason": "low coverage mean=0.41% peak_tile=1.93% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_flash_glasswright_death/lw_flash_glasswright_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "a3bddeba0262ec4e57f3e9b88f31fea1588dd3bca9ae556ff7415321508e6dda",
+      "reason": "low coverage mean=0.39% peak_tile=3.14% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_flash_meridian_death/lw_flash_meridian_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "2d15035ab6ee410cc10d8aed409dfb6939c68eb563cb0f13ce047bd22ec17619",
+      "reason": "low coverage mean=4.80% peak_tile=7.18% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_flash_sunward_death/lw_flash_sunward_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "98d117957ab729ad14025d304908ffea4bc2c12292746c733e34e6a8da0ca818",
+      "reason": "low coverage mean=0.31% peak_tile=2.66% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_flash_sunward_heavy_hit/lw_flash_sunward_heavy_hit_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "42b80c2446455ec086326abd948788ed34d5d028eff09d98944c95c854191e6c",
+      "reason": "low coverage mean=0.27% peak_tile=2.42% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_pop_meridian_death/lw_pop_meridian_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "13862eb22356cdaac204b9ed08328463512a10a8fb15a971c19a384bc839b58f",
+      "reason": "low coverage mean=1.15% peak_tile=3.72% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_scorch_sunward_heavy_hit/lw_scorch_sunward_heavy_hit_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "509890bc24b9052cc39505414807a6c15079f61d1f51b7c38c98b882bb360668",
+      "reason": "low coverage mean=0.75% peak_tile=0.79% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_smoke_meridian_death/lw_smoke_meridian_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "5ca14eb67a5f7d5fd2ab3edd4cdd8139ffa023360720c0356a64e19e5b28def1",
+      "reason": "low coverage mean=4.91% peak_tile=7.73% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_smoke_sunward_heavy_hit/lw_smoke_sunward_heavy_hit_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "1351a0ad77c56173df8d5ff1c8935afe2dbf20b3eae3aec59d5be209788b8889",
+      "reason": "low coverage mean=0.41% peak_tile=1.98% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_sparks_meridian_death/lw_sparks_meridian_death_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "a6f2cbb2088acaa7a026db0f6828167fbc6e41fac5c5cd53efb2b3796fba3670",
+      "reason": "low coverage mean=0.31% peak_tile=0.79% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/lw_sparks_sunward_heavy_hit/lw_sparks_sunward_heavy_hit_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "07c22e42b37d5c39990f488233edd05c03caebe6cd4f95624a9d82ed3ea0ea98",
+      "reason": "low coverage mean=0.12% peak_tile=0.38% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/registry.json#glasswright_death",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "97a41512e8729fb0850a94b0c1ab7f46d97259b5f411ab9e73f82386e2edebad",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root)"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/registry.json#sunward_death",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "ccaac4efab5ca627e60528b9c2b6987631d2bb28fa2128489915451cac700925",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root)"
+    },
+    {
+      "id": "godot/fx/atlases/layer_pilots/registry.json#sunward_heavy_hit",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "6d7ef72ae4c7a3fd73fbcf76f817f8e9aa29e141ccffa478ccb0d8ab5af52c71",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root)"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/bake_manifest.json#glasswright_death",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "035ef78e052a16fe999794a918c6a6ca8a33a72fa2d66e243b26bfc648d4757f",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root); device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/bake_manifest.json#sunward_death",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "a1b91f0b769ffc7f888b459778a8d00c6a63c425e51a3168b9485e3125a190b9",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root); device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/bake_manifest.json#sunward_heavy_hit",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "aa49e081c4cef01007638ca12a2e3cc0138b2f3a78120b1249992861bbb854c0",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root); device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/bake_manifest.json#glasswright_death",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "0e539f354611fe9f188fef8b2ef22314cbac502d4601cbb686feeffc6abac91c",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root); device=[\"CPU\"] forbidden CPU renderer; samples=12 < 16 min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/bake_manifest.json#sunward_death",
+      "kind": "manifest",
+      "issue": 3562,
+      "sha256": "74bb303b7f485b312878dec5954a4ab382e85c91df9aeb30ab0310d3580631a4",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root); device=[\"CPU\"] forbidden CPU renderer; samples=12 < 16 min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/bake_manifest.json#sunward_heavy_hit",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "24c85e2f3410f8bb5fdb390eef76c8a3247e43bd7cdc43ffd9c033abe1f9c2f6",
+      "reason": "mode=\"cpu-smoke\" forbidden (inherited from root); device=[\"CPU\"] forbidden CPU renderer; samples=12 < 16 min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/glasswright_death/core_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "7a8ae816a31fa399903ad6625c99e4c7fbad858e683973e8288a51bf59c5979f",
+      "reason": "low coverage mean=0.41% peak_tile=2.37% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/glasswright_death/flash_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "a3bddeba0262ec4e57f3e9b88f31fea1588dd3bca9ae556ff7415321508e6dda",
+      "reason": "low coverage mean=0.39% peak_tile=3.14% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/glasswright_death/sparks_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "edb720706a69a45b1f350c28754fa06336110211a13813f797a262b3a77cc081",
+      "reason": "low coverage mean=0.08% peak_tile=0.27% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_death/core_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "bb50927afacfc550eecc97a1049865bdbe9f5f340cc981c43fad8b9abdd197a5",
+      "reason": "low coverage mean=0.45% peak_tile=1.92% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_death/flash_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "98d117957ab729ad14025d304908ffea4bc2c12292746c733e34e6a8da0ca818",
+      "reason": "low coverage mean=0.31% peak_tile=2.66% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_death/scorch_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "dc1abfd5725df9687bc992effb7fdfe1916cb95787f1601f21936dcf0361cdf1",
+      "reason": "low coverage mean=1.32% peak_tile=1.36% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_death/smoke_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "f26a68dc08f2206ece3baa1ba32d48dd647b1f12cbdbbd039c87c7a84ce71108",
+      "reason": "low coverage mean=0.41% peak_tile=1.60% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_death/sparks_color.png",
+      "kind": "png",
+      "issue": 3562,
+      "sha256": "17ce8d08b91c2196a2ff35e29c0c28cd9bbdbc200b1b9aa5ec3f4ab33c6419f1",
+      "reason": "low coverage mean=0.10% peak_tile=0.28% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_heavy_hit/core_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "4bae43d1f099f731a8c1011bb5ee37fa5a404eb181d4b5ab471b87ae82148468",
+      "reason": "low coverage mean=0.41% peak_tile=1.93% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_heavy_hit/flash_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "42b80c2446455ec086326abd948788ed34d5d028eff09d98944c95c854191e6c",
+      "reason": "low coverage mean=0.27% peak_tile=2.42% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_heavy_hit/scorch_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "509890bc24b9052cc39505414807a6c15079f61d1f51b7c38c98b882bb360668",
+      "reason": "low coverage mean=0.75% peak_tile=0.79% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_heavy_hit/smoke_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "1351a0ad77c56173df8d5ff1c8935afe2dbf20b3eae3aec59d5be209788b8889",
+      "reason": "low coverage mean=0.41% peak_tile=1.98% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/pilot/smoke_r2/sunward_heavy_hit/sparks_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "07c22e42b37d5c39990f488233edd05c03caebe6cd4f95624a9d82ed3ea0ea98",
+      "reason": "low coverage mean=0.12% peak_tile=0.38% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/shields/bake_manifest.json#shield_events_atlas",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "79a15b7d7414c29a6925da78356ab7bfd317e4ac88412f3356a4303e7858db48",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/shields/bake_manifest.json#shield_glasswright_surface",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "959bbf5a8155ca1bd5c76b66843756b697f851d1f048709e355e3a0e34797875",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/shields/bake_manifest.json#shield_hullbreaker_surface",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "8f795adcc2c46e914547c65a73ab8b3ad02fcce50d5e39d9bbdf495c7686611a",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/shields/bake_manifest.json#shield_meridian_surface",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "e6c5ac7fc9df8e2040a4d058a002683679074bc93dbd48500d72409fd99bfee1",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/shields/bake_manifest.json#shield_ripple_atlas",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "d6fca582dd5882bed60f8f6eede702cb398533b30819fa53a5f8852836fe18f7",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/shields/bake_manifest.json#shield_sunward_surface",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "51680ce2b1aeedbbedbb69d88a6ed39bff69fd45e9f848a57821f6a44e92b044",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/shields/shield_ripple_atlas.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "34b703d718515b9878e39a398feed4a6b0ff3db601b835f4573ed0dad868a35c",
+      "reason": "low coverage mean=3.14% peak_tile=4.65% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/bake_manifest_lw_shield.json#lw_shield_break_ring",
+      "kind": "manifest",
+      "issue": 3563,
+      "sha256": "6a81beffe74646343ed9709d9ae42924a7751472381421fd713b0db9a5f5e287",
+      "reason": "device=[\"CPU\"] forbidden CPU renderer"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_body_glints_star/lw_body_glints_star_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "b54817db3caedeeef1d6751f418ace00190e9ea24cc49f2b4c9e0958510715d8",
+      "reason": "low coverage mean=0.71% peak_tile=0.72% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_debris/lw_impact_debris_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "a3f14ffe489d5bcbc347be0e8ea551898dda2ec03b336110c163a088986af682",
+      "reason": "low coverage mean=1.19% peak_tile=1.54% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_embers/lw_impact_embers_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "ac838d956be56116fb8df95e003951706e3f816d6620ca8164f68b5892303997",
+      "reason": "low coverage mean=0.26% peak_tile=0.57% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_fracture_star/lw_impact_fracture_star_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "734029d6a6196ada6ed840b689dcab9b72c5316a495b5dd8a9bc7d3ea605992a",
+      "reason": "low coverage mean=1.15% peak_tile=2.95% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_gauss_jet/lw_impact_gauss_jet_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "2bd0bf5f0a34dd15f55520edd688efbf5690b521c73614fc2ce627666e0edad8",
+      "reason": "low coverage mean=2.25% peak_tile=4.79% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_glints/lw_impact_glints_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "bd1cb45a131aa39e57b3304eec9f7f8f40df5302ef27e8cbf76863d4afc2e623",
+      "reason": "low coverage mean=0.90% peak_tile=2.08% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_shards/lw_impact_shards_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "f9d2a6b7326f22350ece64019d62391f6a09245cbf26c9de75a83b81c047d077",
+      "reason": "low coverage mean=0.74% peak_tile=0.97% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_threads_gauss/lw_impact_threads_gauss_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "44707f10769d3a6d95e753b5d5e4fe7fe867a9cdf58ef74662d9221d7350410d",
+      "reason": "low coverage mean=0.70% peak_tile=2.68% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_threads_lance/lw_impact_threads_lance_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "aa70e8848511eaa6cc11510d501506f6ff9fb8523a3d8d73f8fa3018a1409b94",
+      "reason": "low coverage mean=0.86% peak_tile=1.64% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_threads_macro/lw_impact_threads_macro_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "05de348dc07b09da7c25b49d507fb6d66b8c5dfc7106c4d697b38e9c783b9cfa",
+      "reason": "low coverage mean=0.82% peak_tile=3.03% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_threads_rockets/lw_impact_threads_rockets_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "ab3edc781df1a28fe08aa04a939bd5f855a39bf90445aa297095f980b3034f54",
+      "reason": "low coverage mean=0.77% peak_tile=2.42% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_impact_threads_torp/lw_impact_threads_torp_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "cee8d7f95cb4b8552fc6de486096b615395f5af2aae69735988e571b3a58269c",
+      "reason": "low coverage mean=1.86% peak_tile=4.93% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_muzzle_embers_macro/lw_muzzle_embers_macro_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "81e2997e4d7a5a1171645f930ae101d85598cb024eaa364c08dcb4c317ea75cb",
+      "reason": "low coverage mean=1.77% peak_tile=2.70% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_muzzle_release_star/lw_muzzle_release_star_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "eaa2a288febb1948d31a8c215b6391fd5c09b7697c5d66dbcb09a3139f5f5c16",
+      "reason": "low coverage mean=0.66% peak_tile=1.68% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_shield_arc_gauss/lw_shield_arc_gauss_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "8232ce5f804e31d0ce345b076d90a644b492a94457f241da7cecb2d1fb927710",
+      "reason": "low coverage mean=0.57% peak_tile=1.94% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_shield_arc_shell/lw_shield_arc_shell_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "6fd03abb1a36ba04fd019e95ce788f58baff0d9ce065c58f03896ada4ff096cb",
+      "reason": "low coverage mean=2.18% peak_tile=4.35% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_shield_arc_star/lw_shield_arc_star_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "26114c92a223f387458ee3d8a96ea84215a6af3b0ca03fa9353ac1cf4158e1c3",
+      "reason": "low coverage mean=1.80% peak_tile=3.77% (alpha) < 5.0% min"
+    },
+    {
+      "id": "godot/fx/atlases/weapons/lw_trail_wake_star/lw_trail_wake_star_color.png",
+      "kind": "png",
+      "issue": 3563,
+      "sha256": "def664408aaad3cb9798b0e92e4028239d59fe22346c285fac3f97659c469640",
+      "reason": "low coverage mean=1.99% peak_tile=3.62% (alpha) < 5.0% min"
+    }
+  ]
+}

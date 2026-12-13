@@ -4,10 +4,8 @@ signal battle_accent(kind: String)
 const GSRes := preload("res://ui/theme/glass_shell.gd")   # issue 1518: _imported_ok from the light kit, not the battle HUD
 const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
-# The game's sound (sfx.js) in Godot: the same cue table (cues.json, rendered from sfx.js by build/render_synth.js), the
-# same recorded clips (clips/, converted from sfx_data.js) and the same synth takes (synth/, rendered offline from the
-# game's own synth code). A cue plays its recorded layers (round robin, pitch jitter, rate and delay per layer) plus its
-# synth take when listed, exactly as SFX._layers and SFX.play do, with the voice caps, gaps, salvo thinning and buses.
+# The game plays the recordings in clips/ through cues.json. Keep legacy synth lists empty, including
+# on variants: otherwise a sound requested during prefetch can play a retired take.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
 const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
@@ -18,12 +16,12 @@ const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "a
 # compressor and the ladder are unchanged) and leaves the Tactical cues and the music alone. Measure before moving it:
 # tools/pc/mix_capture.bat, target effects about 3 to 6 LU over the music in combat.
 const EFFECTS_LIFT_DB := 6.0
-const DIST_REF := 230.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
+const DIST_REF := 150.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
 const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long follows the camera while it plays
 const FOLLOW_STEP := 0.1        # seconds between distance updates of a sustained voice
-const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (gentle: a full swing takes 1.7 s)
+const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (a full swing takes 2 s)
 const SENDS := {"weapons": 0.22, "impacts": 0.2, "explosions": 0.3, "ui": 0.06}
 const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
 const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
@@ -49,6 +47,7 @@ var tactical_vol := 1.0
 var max_voices := 34
 var _amb: AudioStreamPlayer
 var _terrain_beds := {}
+var _late_beds := {}   # one opening request per bed while its clip is still being prefetched
 var cam: Camera3D
 var focus_fn := Callable()     # issue 2034: returns the selected ship's world position (Vector3) or null; the battle sets it
 var _follow_t := 0.0
@@ -107,6 +106,8 @@ func _ready() -> void:
 		set_process(false)
 		return
 	_buses()
+	if only.is_empty():
+		add_to_group("battle_mixers")
 	# issue 1995: the cue table and the streams load once per run and are shared (read-only) by every sound node with the
 	# same prefix. Issue 1518: a clip still being read on a worker is never waited for; it joins this node's own copy of
 	# its set once read (_collect_late), and a catalog with late takes is not shared.
@@ -260,7 +261,15 @@ func _collect_late() -> void:
 		if not d.has(e[2]):
 			d[e[2]] = []
 		(d[e[2]] as Array).append(s)
+	var changed := keep.size() != _late.size()
 	_late = keep
+	if changed and not _late_beds.is_empty():
+		# Battle requests these loops just once. Retry on read completion, never after stop_all.
+		var requests := _late_beds
+		_late_beds = {}
+		for request in requests.values():
+			if request.generation == _pending_generation:
+				request.start.call()
 
 
 # the game is closing: whatever finished is collected, the rest is left to the loader (main.gd quit_clean)
@@ -348,9 +357,6 @@ func set_volume(v: float) -> void:
 		return
 	var g := 0.62 * pow(vol, 1.6) if on else 0.0
 	_base_sfx_db = linear_to_db(maxf(g, 1e-5)) + 2.0
-	var i := AudioServer.get_bus_index("sfx")
-	if i >= 0:
-		AudioServer.set_bus_mute(i, not on or vol <= 0.001)
 	_apply_mix()
 
 
@@ -384,6 +390,12 @@ func set_tactical_volume(v: float) -> void:
 func _apply_mix() -> void:
 	if silent:
 		return
+	# A menu can apply settings on its own. During battle the full bank applies
+	# those settings together with its current dips, regardless of tree order.
+	if not only.is_empty() and is_inside_tree():
+		for mixer in get_tree().get_nodes_in_group("battle_mixers"):
+			if mixer.can_process():
+				return
 	var now := _now()
 	if now >= _duck_until:
 		_duck_db = 0.0
@@ -413,6 +425,7 @@ func _apply_mix() -> void:
 		AudioServer.set_bus_mute(ui, tactical_vol <= 0.001)
 	var si := AudioServer.get_bus_index("sfx")
 	if si >= 0:
+		AudioServer.set_bus_mute(si, not on or vol <= 0.001)
 		AudioServer.set_bus_volume_db(si, _base_sfx_db + _quiet_db)
 
 
@@ -579,11 +592,11 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
-# Issue 2034. How far the camera is from a positional sound sets its level (never below half, never above full).
+# Issue 2034. Distant sounds keep at least 40 percent of their full level.
 func _near_factor(pos: Vector3) -> float:
 	if cam == null:
 		return 1.0
-	return clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.5, 1.0)
+	return clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.4, 1.0)
 
 
 func _focus_pos():
@@ -905,6 +918,8 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	if o.has("anchor"):
 		v["anchor"] = o["anchor"]
 		v.end = INF  # the move, not a wall-clock estimate, stops its loop
+	if is_instance_valid(sting_owner):
+		v["transferred"] = true
 	list.append(v)
 	by_cue[name] = list
 	if not engine:
@@ -938,6 +953,8 @@ func _process(delta: float) -> void:
 				p.global_position = v.pos
 	var now := _now()
 	_reap(now)
+	if not only.is_empty():
+		return
 	_apply_mix()
 	_follow_t += delta
 	if _follow_t >= FOLLOW_STEP:
@@ -991,7 +1008,7 @@ func _steal(v: Dictionary) -> void:
 	_drop(v)
 	for p in v.players:
 		if is_instance_valid(p):
-			var tw := create_tween()
+			var tw: Tween = p.create_tween()
 			tw.tween_property(p, "volume_db", -60.0, 0.06)
 			tw.tween_callback(p.queue_free)
 
@@ -1011,7 +1028,7 @@ func _reap_voices(voices: Array, now: float) -> void:
 					p.queue_free()
 
 
-func stop_all() -> void:
+func stop_all(parking := false) -> void:
 	_pending_generation += 1
 	last.clear()
 	_pend.clear()
@@ -1022,12 +1039,38 @@ func stop_all() -> void:
 	_duck_until = 0.0
 	_quiet_db = 0.0
 	_quiet_until = 0.0
+	_ambient_duck = 0.0
+	_ambient_duck_until = 0.0
+	if not silent and only.is_empty():
+		var amb := AudioServer.get_bus_index("ambient")
+		if amb >= 0:
+			AudioServer.set_bus_volume_db(amb, linear_to_db(BUSES["ambient"]))
 	death_beat(false)
 	_cancelled_tags.clear()   # issue 1237 (Neon F7.5): the battle's cancelled death tags no longer pile up
 	for v in active + by_cue.get("engine", []):
-		_steal(v)
-	for player in _terrain_beds.values():
-		player.queue_free()
+		if parking and v.get("transferred", false):
+			# Continue leaves playback and cleanup to the next screen. Exit already called stop_sting.
+			_drop(v)
+		elif parking:
+			_stop_voice(v)
+		else:
+			_steal(v)
+	if parking:
+		# A disabled stage cannot finish a fade. Include players already fading out of the voice lists.
+		ambient_stop()
+		for player in get_children():
+			if not player.is_queued_for_deletion() and (player is AudioStreamPlayer or player is AudioStreamPlayer3D):
+				player.stop()
+				player.queue_free()
+		by_cue.clear()
+		salvo.clear()
+		tail_t = -9.0
+		rr.clear()
+		_follow_t = 0.0
+		_gun_frame = -1
+	else:
+		for player in _terrain_beds.values():
+			player.queue_free()
 	_terrain_beds.clear()
 
 
@@ -1293,7 +1336,15 @@ func ambient_start() -> void:
 	if silent:
 		return
 	terrain_bed("ambient_bed", true)
-	if _amb != null or not clips.has("ambient"):
+	_start_bridge()
+
+
+func _start_bridge() -> void:
+	if _amb != null:
+		return
+	if not clips.has("ambient"):
+		if not _late.is_empty():
+			_late_beds["ambient"] = {"generation": _pending_generation, "start": _start_bridge}
 		return
 	_amb = AudioStreamPlayer.new()
 	var st: AudioStream = clips["ambient"][0]
@@ -1309,13 +1360,26 @@ func ambient_start() -> void:
 	create_tween().tween_property(_amb, "volume_db", linear_to_db(0.113), 5.0)
 
 
+# Issue 3055: a battle stage parks between battles. The room tone goes with the battle, so the next one fades it in fresh.
+func ambient_stop() -> void:
+	_late_beds.clear()
+	if is_instance_valid(_amb):
+		_amb.stop()
+		_amb.queue_free()
+	_amb = null
+
+
 # Terrain is fixed for a battle. The beds sit under the bridge on the same ducked, muted bus.
 func terrain_bed(name: String, random_offset := false) -> void:
 	if silent or _terrain_beds.has(name) or not cues.has(name):
 		return
 	var c: Dictionary = cues[name]
 	var layers := _layers(name, c)
-	if layers.is_empty() or not layers[0].st is AudioStreamOggVorbis:
+	if layers.is_empty():
+		if not _late.is_empty():
+			_late_beds[name] = {"generation": _pending_generation, "start": terrain_bed.bind(name, random_offset)}
+		return
+	if not layers[0].st is AudioStreamOggVorbis:
 		return
 	var stream := (layers[0].st as AudioStreamOggVorbis).duplicate() as AudioStreamOggVorbis
 	stream.loop = true

@@ -1,0 +1,89 @@
+{
+ "about": "Issue 3018 run 8 (FINAL3018R8): Chorus B21_11 and B22_11 final bakes of the PR 3036 head, at rest at cams 26 and 170, plus the B22_11 split death (break + 0.6 s) with the effect layers on. Final bake, not installed. layer_split: look_bench refuses this file unless VS_LAYER_SPLIT turns every layer on.",
+ "cameras": [
+  26,
+  170
+ ],
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "26": [
+   1920,
+   1080
+  ],
+  "170": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "final_B21_11",
+   "group": "final r8",
+   "label": "Chorus B21_11 (cruiser), issue 3018 run 8 bake | final bake, not installed",
+   "tgt": [
+    "chorus",
+    "Cruiser"
+   ],
+   "expect_code": "B21_11",
+   "strict": true,
+   "do": "hold",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "final_B22_11",
+   "group": "final r8",
+   "label": "Chorus B22_11 (carrier), issue 3018 run 8 bake | final bake, not installed",
+   "tgt": [
+    "chorus",
+    "Carrier"
+   ],
+   "expect_code": "B22_11",
+   "strict": true,
+   "do": "hold",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "death_B22_11",
+   "group": "final r8",
+   "label": "Chorus B22_11 (carrier), split death (big), break + 0.6 s, issue 3018 run 8 bake (B-2 moved off the forward launch bays, layers on) | final bake, not installed",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "chorus",
+    "Carrier"
+   ],
+   "expect_code": "B22_11",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     0.6,
+     1
+    ]
+   ]
+  }
+ ],
+ "layer_split": "all"
+}

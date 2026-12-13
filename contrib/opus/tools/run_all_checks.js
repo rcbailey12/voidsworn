@@ -122,6 +122,11 @@ const WINDOWS_ONLY_SKIPS = new Map([
   ['contrib/opus/tools/pc_jobs_1194_tests.js', /^SKIP Windows job_wrap, preflight, hand-off and doctor runs \(/],
   ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
   ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
+  ['contrib/opus/tools/pilotd2_tests.js', /^SKIP Windows PILOTD2 stub runs \(cmd\.exe only\)$/],
+  ['contrib/opus/tools/pilot3122_overlay_tests.js', /^SKIP PILOT3122 overlay fixture requires Windows$/],
+  ['contrib/opus/tools/pilot3124_tests.js', /^SKIP PILOT3124 stand-ins require Windows cmd\.exe and PowerShell 5\.1$/],
+  ['contrib/opus/tools/pilot2916_overlay_tests.js', /^SKIP OPUS2916 overlay fixture requires Windows cmd\.exe$/],
+  ['contrib/opus/tools/bench3374_restore_3532_tests.js', /^SKIP Windows bench3374r1 restore fixtures \(Windows PowerShell 5\.1 and cmd\.exe only\)$/],
 ]);
 
 function windowsSkipAllowed(file, output, platform = process.platform) {
@@ -136,7 +141,7 @@ function exitCodeFor(report) {
 
 // ---------- the checks ----------
 
-function buildChecks() {
+function buildChecks(files = fs.readdirSync(__dirname)) {
   const OPUS = 'contrib/opus/tools/';
   const MUSE = 'contrib/muse/tools/';
   const checks = [];
@@ -150,17 +155,17 @@ function buildChecks() {
   // Issue 975 timed fx_death_spawn_tests under 5 s with the real hull.
   // Re-time when a row's cost changes. Gate rows always run.
   const FAST_AUTO = new Set([
-    'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'build_manifest_tests',
+    'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'board_events_review_tests', 'build_manifest_tests',
     'campaign_saves_1556_tests', 'campaign_start_test', 'capstone_mastery_tests', 'checks_truth_tests',
-    'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
-    'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
+    'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'combat_vfx_3563_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
+    'death_pick_a_3562_tests', 'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
     'fx_late_shader_tests', 'gpu_slots_tests',
-    'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests',
+    'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'job_bat_lint_tests',
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
     'look_template_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
-    'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
+    'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
     'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
-    'ui_spec_tests', 'weapon_match_tests', 'workflow_config_tests',
+    'ui_spec_tests', 'vfx_bake_quality_lint_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
   // Every *_tests.js here runs as a row, among them build_manifest_tests.js (#550, R214: each build sheet manifest's routes,
   // library entries and break-piece interiors held against its sheet; docs/ship_pipeline/build_sheets/manifest_schema.md)
@@ -170,6 +175,8 @@ function buildChecks() {
   // needs about 307 s for setup under load plus up to six 240 s scans. The job fixture allows 750 s for its probes
   // plus a separate claim race.
   const windowsRunnerTimeouts = {
+    'janitor_ephemeral_tests.js': 600,
+    'janitor_r505_tests.js': 900,
     'pc_jobs_1194_tests.js': 600,
     'relay_push_tests.js': 600,
     'run_all_checks_live_tests.js': 600,
@@ -179,17 +186,28 @@ function buildChecks() {
   // Hosted Linux rows that run within 100 s of the 300 s limit on a quiet day and time out under load (Dec 4 2026:
   // opus_job_head_tests hit 300 s, opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls,
   // r1_tests 253 s then a 300 s timeout on
-  // codex/issue-2914). Give only these headroom so a busy runner stops failing green work.
+  // codex/issue-2914; Dec 9 2026: janitor_r505_tests 207 s on a quiet run and 300 s timeouts on PRs 3386, 3412 and 3433,
+  // with the #3431 lease fixtures adding more PowerShell starts; 336 to 359 s on the PC; janitor_r455_tests 142 to 240 s
+  // on quiet runs, then a 300 s timeout on PR 3412; opus_job_slots_tests 587 s on PR 3085 and a 600 s timeout on PR 3381,
+  // janitor_r505_tests 565 s on PR 3085, after the #3423 and #3431 fixtures; Dec 11 2026: relay_push_tests hit two
+  // consecutive 300 s timeouts on PR 3645 under hosted full-suite pwsh load, and waiter_loop_tests hit 300 s
+  // alongside three other heavy fixtures on PR 3695). Give only these headroom on busy runners.
   const hostedRunnerTimeouts = {
+    'janitor_r455_tests.js': 600,
+    'janitor_r505_tests.js': 900,
     'opus_job_head_tests.js': 600,
-    'opus_job_slots_tests.js': 600,
+    'opus_job_slots_tests.js': 900,
     'r1_tests.js': 600,
+    'relay_push_tests.js': 600,
     'runner_cleanup_tests.js': 600,
+    'waiter_loop_tests.js': 600,
   };
-  fs.readdirSync(__dirname).filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
+  files.filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : hostedRunnerTimeouts[f] ?? 300;
     add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });
+  // Declare each explicit add() below in tools/ci/standing_seconds.json too
+  // (1 second until measured). The trusted workflow reads only data from a PR.
   add(OPUS + 'progression_telemetry_test.js', [], 'normal', 300, false, true); // #27 step 11: per run XP by line and the F1 play log report
   add(OPUS + 'tree_effects_test.js'); // #305 jobs 1 to 4: every Glasswrights, Sunward, Eclipse and Chorus parity fixture actually fires its pick
   add(OPUS + 'tree_handoff_test.js', [], 'normal', 300, false, true); // #335: a tree pick made through the real campaign reaches the battle in both twins
@@ -205,18 +223,24 @@ function buildChecks() {
   add('tools/pc/g2_export_selftest.js', [], 'normal', process.platform === 'win32' ? 600 : 300); // #1100: eleven Windows export cases, up to 45 s each
   add('tools/pc/pause_all_selftest.js'); // #944: pause waits for runners and verifies each saved commit on GitHub
   add('tools/pc/lane_tools_refresh_selftest.js'); // #1018: lane tools refresh safety checks
+  add('tools/pc/jobs/exe3055_ships_snapshot_selftest.js', [], 'normal', 300, false, true); // #3055: matched ship snapshot, full non-glb verify and paired control export
+  add('tools/pc/jobs/stage_soak_report_selftest.js', [], 'normal', 300, false, true); // #3055: repeat-speed and memory verdicts in the packaged soak report
   add('tools/recipe/stage5_fail_selftest.js', [], 'normal', 600); // #873: stage 5 and bench 207 stop on a failed step; fake executables, static contract on other hosts
   add(OPUS + 'nem_direct_reads_report.js', [], 'normal', 300, false, true); // #364: report only, the count of direct save reads outside godot/campaign/
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);
-  add(OPUS + 'naming_lint_game.js', [], 'naming');
+  add(OPUS + 'naming_lint_game.js', [], 'naming', 600); // #3759: 134 s baseline, but two 300 s timeouts on PR 3761 beside the PC tool tests (88 s alone)
   add(OPUS + 'retired_names_lint.js', [], 'normal', 300, false, true); // #2339: live docs use current rules, seats and layouts
   add(OPUS + 'authored_fx_lint.js', [], 'normal', 300, true); // RULEBOOK 6.9a and 8.5a, authored effects and sound
   add(OPUS + 'look_template_check.js', [], 'normal', 300, true); // #3308: Ryan's bar on new or changed Neon reviews
+  add(OPUS + 'repo_media_warn.js', [], 'normal', 300, true); // #3396: warning-only media growth outside allowed roots
   add(OPUS + 'shader_pow_2092.js', [], 'normal', 300, false, true); // #2092: no shader pow(x, 2.0) on a base that can be negative (Vulkan undefined); write d * d
   add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
   add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
   add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
+  add(OPUS + 'pc_ephemeral_lint.js', ['--self-test'], 'normal', 300, false, true); // #3399: self-test row; warning-only lint prints below the table and never fails
+  add(OPUS + 'job_bat_lint.js', [], 'normal', 300, false, true); // #3513: pre-queue static and PS 5.1 lint over tracked PC job bats and sibling .ps1 helpers
+  add(OPUS + 'vfx_bake_quality_lint.js', [], 'normal', 300, true, true); // #3563: anti-stub VFX atlas and manifest lint with SHA-256 burn-down allowlist
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
   // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
   // Their coverage ledger is in docs/ci/checks_trust_2341.md. The hunter assertion moved to the Godot check list.
@@ -251,6 +275,36 @@ function selectionSkips(checks, list, planRows) {
   return skips;
 }
 
+// GitHub job 150448754301 (PR #3689), final table in seconds. Use one second for
+// new or previously skipped rows until they have a measured time.
+// Assign the longest remaining row to the lighter runner. Equal times keep table
+// order, equal loads favor shard 1, and waived rows stay in the log at zero cost.
+function standingShards(checks, skips, seconds = require('../../../tools/ci/standing_seconds.json')) {
+  if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw Error('Invalid standing timings');
+  for (const [id, time] of Object.entries(seconds)) {
+    if (id === 'prototype' || Object.hasOwn(Object.prototype, id) ||
+        !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id) || !Number.isFinite(time) || time <= 0) {
+      throw Error('Invalid standing declaration: ' + JSON.stringify(id));
+    }
+  }
+  const ids = new Set();
+  const weighted = checks.map(check => {
+    const id = check.name;
+    if (ids.has(id)) throw new Error('Duplicate standing row: ' + id);
+    ids.add(id);
+    const time = Object.hasOwn(seconds, id) ? seconds[id] : 1;
+    return { check, cost: skips.has(id) ? 0 : Math.round(time * 100) };
+  });
+  const shardLoads = [0, 0];
+  const shards = [[], []];
+  for (const { check, cost } of weighted.sort((a, b) => b.cost - a.cost)) {
+    const shard = shardLoads[0] <= shardLoads[1] ? 0 : 1;
+    shards[shard].push(check);
+    shardLoads[shard] += cost;
+  }
+  return shards;
+}
+
 // ---------- running ----------
 
 // Issue 1739: a PC lane runs these checks inside its own runner, whose job variables (the issue it holds, its model,
@@ -266,7 +320,7 @@ function rowEnv(env = process.env) {
 }
 
 function usesPcFixtures(c) {
-  return /^(?:runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
+  return /^(?:board_events_review_tests|runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests|waiter_loop_tests)$/.test(c.name);
 }
 
 function fixtureParent(env, currentTemp) {
@@ -294,6 +348,23 @@ function fixtureEnv(env, root) {
 function printRow(row) {
   console.log(row.result + ': ' + row.check + ' (' + row.seconds.toFixed(2) + ' s) | ' + row.detail);
   if (row.result === 'FAIL') console.log('\nFAIL ' + row.check + ' output:\n' + failOutput(row.output));
+}
+
+// #3515: hosted pwsh 7.6.10 aborted in several unrelated fixtures within five seconds
+// (job 150351782405). Match the corrupt .NET 10 assembly name after ascii() conversion.
+function traceSourceCrash(row) {
+  if (row.result !== 'FAIL' || row.exitCode !== 1) return false;
+  // Consume the entire diagnostic. Never discard unrelated errors or assertion stacks.
+  const lines = row.output.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines[0] === 'pwsh exited (SIGABRT):' || lines[0] === 'pwsh version probe failed (SIGABRT):') lines.shift();
+  const banner = 'An error has occurred that was not properly handled. Additional information is shown below. The PowerShell process will exit.';
+  if (lines[0] === banner) lines.shift();
+  else if (lines[lines.length - 1] === banner) lines.pop();
+  return lines[0] === 'Unhandled exception. System.IO.FileLoadException: The given assembly name was invalid.' &&
+    lines[1] === "File name: 'System.Diagnostics.TraceSource, Version=10.0.0.0, Culture=neutral, PublicKeyToke??'" &&
+    lines[2] === 'at System.Reflection.AssemblyNameParser.Parse(ReadOnlySpan`1 name)' &&
+    (lines.length === 3 || (lines.length === 4 &&
+      lines[3] === 'at System.Reflection.AssemblyName.ParseAsAssemblySpec(Char* pAssemblyName, Void* pAssemblySpec)'));
 }
 
 // Issue 1739: a FAIL row keeps its whole output in the log (the first 15 lines hid every Windows-only cause). Only a
@@ -397,19 +468,24 @@ async function execute(c, baseline) {
 // so a PC run reads its log live row by row as before (issue 962).
 async function main() {
   const args = process.argv.slice(2);
-  let only, jobs = 1, skipList = '';
+  let only, shard, jobs = 1, skipList = '';
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--only' && args[i + 1] && !args[i + 1].startsWith('--')) only = args[++i];
     else if (args[i] === '--jobs' && /^[1-9][0-9]?$/.test(args[i + 1] || '')) jobs = Number(args[++i]);
+    else if (args[i] === '--standing-shard' && !shard && /^[12]$/.test(args[i + 1])) shard = Number(args[++i]);
     else if (args[i] === '--skip-rows' && i + 1 < args.length && !args[i + 1].startsWith('--')) skipList = args[++i];
-    else if (!['--json', '--fast', '--dry-run'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>]'); process.exit(1); }
+    else if (!['--json', '--fast', '--dry-run'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>] [--standing-shard <1|2>]'); process.exit(1); }
   }
+  if (shard && (only || args.includes('--fast') || jobs !== 4)) throw new Error('Standing shards need --jobs 4 without --fast or --only');
   const checks = buildChecks();
   const planRows = process.env.GITHUB_ACTIONS === 'true' ? process.env.SKIP_ROWS : undefined;
   let skips;
   try { skips = selectionSkips(checks, skipList, planRows); } catch (e) { console.error('FAIL: ' + e.message); process.exit(1); }
-  if (only && !checks.some(c => c.name === only || c.file === only)) { console.error('Unknown check: ' + only + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
-  const selected = checks.filter(c => !only || c.name === only || c.file === only);
+  const onlyList = only ? only.split(',').map(n => n.trim()).filter(Boolean) : [];
+  const unknownOnly = onlyList.filter(o => !checks.some(c => c.name === o || c.file === o));
+  if (only && (!onlyList.length || unknownOnly.length)) { console.error('Unknown check: ' + (unknownOnly.length ? unknownOnly.join(', ') : only) + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
+  const selected = shard ? standingShards(checks, skips)[shard - 1]
+    : onlyList.length ? checks.filter(c => onlyList.some(o => c.name === o || c.file === o)) : checks;
   const skipFor = c => skips.get(c.name) || (args.includes('--fast') && !c.fast && !c.gate ? 'SKIP: fast' : '');
   if (args.includes('--dry-run')) {
     for (const c of selected) {
@@ -420,11 +496,14 @@ async function main() {
   }
   const baseline = readBaseline();
   const report = new Array(selected.length);
-  const runOne = async (c, i) => {
+  const waived = new Set();
+  const interrupted = [];
+  const runOne = async (c, i, previous) => {
     // A gating row is never downgraded to SKIP: --fast still runs it, and a SKIP that still happens is a FAIL.
     // Issue 946: --fast selects by the fast mark from the timed run, not by the limit.
     const reason = skipFor(c);
     if (reason) {
+      waived.add(c.name);
       const row = { check: c.name, result: 'SKIP', seconds: 0, detail: reason, output: '' };
       report[i] = row;
       console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
@@ -433,6 +512,21 @@ async function main() {
     }
     console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
     const row = await execute(c, baseline);
+    // Run the entire interrupted fixture once in a fresh process after the parallel batch.
+    // Never retry a missing shell, timeout, or ordinary test failure.
+    if (!previous && process.env.CI && c.kind === 'normal' && traceSourceCrash(row)) {
+      console.log('WARN: pwsh TraceSource crash in ' + c.name + ', deferring one full rerun\n' + failOutput(row.output));
+      interrupted.push({ i, row });
+      return;
+    }
+    if (previous) {
+      row.previousAttempt = previous;
+      row.seconds = Math.round((previous.seconds + row.seconds) * 100) / 100;
+      if (row.result === 'SKIP') {
+        row.result = 'FAIL';
+        row.detail = 'FAIL: interrupted fixture skipped on rerun: ' + row.detail;
+      }
+    }
     if (row.result === 'SKIP' && (c.gate || (process.env.CI && !windowsSkipAllowed(c.file, row.output)))) {
       row.result = 'FAIL';
       row.detail = 'FAIL: ' + (c.gate ? 'gating row would skip' : 'check could not run in CI') + ': ' + row.detail;
@@ -440,14 +534,15 @@ async function main() {
     report[i] = row;
     printRow(row);
   };
-  // With more than one job, the slow rows start first (600 s limit, then rows without the fast mark), so one long row
-  // does not start last and hold the run; the table order does not change.
+  // Shards already run longest first. Other parallel runs prioritize extended
+  // timeouts, then rows without the fast mark, while retaining table order.
   const rank = c => (c.timeout > 300 ? 0 : c.fast ? 2 : 1);
   const order = selected.map((c, i) => i);
-  if (jobs > 1) order.sort((a, b) => rank(selected[a]) - rank(selected[b]) || a - b);
+  if (jobs > 1 && !shard) order.sort((a, b) => rank(selected[a]) - rank(selected[b]) || a - b);
   let next = 0;
   const worker = async () => { while (next < order.length) { const i = order[next++]; await runOne(selected[i], i); } };
   await Promise.all(Array.from({ length: Math.min(jobs, selected.length || 1) }, worker));
+  for (const { i, row } of interrupted) await runOne(selected[i], i, row);
   console.log('\ncheck | result | seconds | detail');
   console.log('--- | --- | --- | ---');
   for (const r of report) console.log(`${r.check} | ${r.result} | ${r.seconds.toFixed(2)} | ${r.detail}`);
@@ -460,7 +555,29 @@ async function main() {
     console.log('\nbig files (warning only):' + (lines.length ? '' : ' none over 2 MB outside godot/ and assets/'));
     for (const l of lines) console.log(l);
   }
+  // Issue 3396: media added or grown outside allowed roots warns without failing the run.
+  const mediaRow = report.find(r => r.check === 'repo_media_warn' && r.result === 'PASS');
+  if (mediaRow) {
+    const warnLines = ascii(mediaRow.output || '').split(/\r?\n/).filter(l => /^WARN /.test(l));
+    if (warnLines.length) {
+      console.log('\nrepo media (warning only):');
+      for (const l of warnLines) console.log(l);
+    }
+  }
+  // Issue 3399: new or changed PC job scripts creating top-level voidsworn_test folders warn, never fail.
+  if (report.some(r => r.check === 'pc_ephemeral_lint' && r.result === 'PASS')) {
+    const eph = spawnSync(process.execPath, [path.join(ROOT, 'contrib/opus/tools/pc_ephemeral_lint.js')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+    const lines = ascii(eph.stdout || '').split(/\r?\n/).filter(l => /^(WARN|SKIP) /.test(l));
+    console.log('\npc ephemeral lint (warning only):' + (lines.length ? '' : ' no new top-level voidsworn_test scratch paths'));
+    for (const l of lines) console.log(l);
+  }
   if (args.includes('--json')) fs.writeFileSync(path.join(ROOT, 'checks_report.json'), JSON.stringify(report, null, 2) + '\n');
+  if (shard && process.env.GITHUB_OUTPUT) {
+    // Windows-only probes still run on Linux and may legitimately report SKIP.
+    // Only the planner's waivers count as rows that were not launched.
+    const rows = report.map(r => [r.check, waived.has(r.check)]);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, 'suite' + shard + '=' + JSON.stringify(rows) + '\n');
+  }
   process.exitCode = exitCodeFor(report);
 }
 
@@ -468,4 +585,4 @@ if (require.main === module) {
   main().catch(e => { console.error(ascii(e.stack)); process.exitCode = 1; });
 }
 
-module.exports = { selectionSkips, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };
+module.exports = { selectionSkips, standingShards, rowEnv, fixtureEnv, fixtureParent, usesPcFixtures, classifyFindings, classifyPack, classifyNaming, classifyGeneric, verdictLine, parseFindings, exitCodeFor, ROOT, buildChecks, fastSelected, windowsSkipAllowed };

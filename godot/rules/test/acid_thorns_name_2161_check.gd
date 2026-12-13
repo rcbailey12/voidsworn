@@ -1,5 +1,5 @@
 extends SceneTree
-# Issue 2161 (R437, issue 1877): the Chorus close-in weapon shows as "Acid thorns" everywhere a weapon name is read, and
+# Issues 2161 and 3746: the Chorus close-in weapon shows as "Caustic filaments" everywhere a weapon name is read, and
 # its rules id stays `tendril` (names only: no number moves). Both table files carry the display name (the battle rules
 # read tables.json, the campaign screens read campaign_tables.json through wName).
 #   godot --headless --path godot --script res://rules/test/acid_thorns_name_2161_check.gd
@@ -29,31 +29,31 @@ func _run() -> void:
 		var j = JSON.parse_string(FileAccess.get_file_as_string(path))
 		var t: Dictionary = j["tables"]
 		_check(t["W"].has("tendril"), "%s keeps the weapon id tendril" % path)
-		_check(t["W"]["tendril"]["n"] == "Acid thorns", "%s: W.tendril is named Acid thorns (got '%s')" % [path, t["W"]["tendril"]["n"]])
-		_check(t["FAC_WNAMES"]["chorus"]["tendril"] == "Acid thorns", "%s: the Chorus name for tendril is Acid thorns (got '%s')" % [path, t["FAC_WNAMES"]["chorus"]["tendril"]])
+		_check(t["W"]["tendril"]["n"] == "Caustic filaments", "%s: W.tendril is named Caustic filaments (got '%s')" % [path, t["W"]["tendril"]["n"]])
+		_check(t["FAC_WNAMES"]["chorus"]["tendril"] == "Caustic filaments", "%s: the Chorus name for tendril is Caustic filaments (got '%s')" % [path, t["FAC_WNAMES"]["chorus"]["tendril"]])
 		_check(not FileAccess.get_file_as_string(path).contains("\"Boarding tendrils\""), "%s has no weapon named Boarding tendrils left" % path)
 		var stinger: String = t["HULL_VARIANTS"]["b_spitter_s"]["d"]
-		_check(stinger.contains("Acid thorns") and not stinger.contains("boarding tendrils"),
-			"%s: the Spitter stinger description names Acid thorns" % path)
+		_check(stinger.contains("Caustic filaments") and not stinger.contains("boarding tendrils"),
+			"%s: the Spitter stinger description names Caustic filaments" % path)
 	# the numbers did not move
 	var w: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))["tables"]["W"]["tendril"]
 	_check(w["shots"] == 2 and w["dmg"] == 11 and w["r"] == 1 and w["opt"] == 1 and w["acc"] == 85 and w["crit"] == 12 and w["k"] == "bio",
-		"the Acid thorns numbers are the tendril numbers (shots 2, dmg 11, range 1, acc 85, crit 12)")
+		"the Caustic filaments numbers are the tendril numbers (shots 2, dmg 11, range 1, acc 85, crit 12)")
 	# the readers
 	var api := API.new()
 	var error: String = api.load_rules()
 	_check(error == "", "the rules load with the resealed table (%s)" % error)
 	if error == "":
-		_check(str(api.R.WPN["tendril"]["n"]) == "Acid thorns" and str(api.R.FAC_WNAMES["chorus"]["tendril"]) == "Acid thorns",
-			"the battle rules read Acid thorns")
+		_check(str(api.R.WPN["tendril"]["n"]) == "Caustic filaments" and str(api.R.FAC_WNAMES["chorus"]["tendril"]) == "Caustic filaments",
+			"the battle rules read Caustic filaments")
 	var C = CampaignScript.new()
 	error = C.load_tables()
 	_check(error == "", "the campaign tables load with the resealed table (%s)" % error)
 	if error == "":
-		_check(str(C.wName("chorus", "tendril")) == "Acid thorns", "the campaign screens (wName) read Acid thorns for the Chorus (got '%s')" % str(C.wName("chorus", "tendril")))
-		_check(str(C.wName(null, "tendril")) == "Acid thorns", "the campaign's plain weapon name is Acid thorns too (got '%s')" % str(C.wName(null, "tendril")))
+		_check(str(C.wName("chorus", "tendril")) == "Caustic filaments", "the campaign screens (wName) read Caustic filaments for the Chorus (got '%s')" % str(C.wName("chorus", "tendril")))
+		_check(str(C.wName(null, "tendril")) == "Caustic filaments", "the campaign's plain weapon name is Caustic filaments too (got '%s')" % str(C.wName(null, "tendril")))
 	if failures == 0:
-		print("PASS: acid_thorns_name_2161_check (Acid thorns in both table files, id tendril, numbers unchanged)")
+		print("PASS: acid_thorns_name_2161_check (Caustic filaments in both table files, id tendril, numbers unchanged)")
 	else:
 		printerr("FAIL: acid_thorns_name_2161_check: %d failed" % failures)
 	quit(0 if failures == 0 else 1)

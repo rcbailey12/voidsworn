@@ -19,7 +19,7 @@ var C = null                    # the campaign
 var career = Career.new()
 var V: Dictionary = {}          # voices.json
 var SIT: Dictionary = {}        # situations.json
-var prompt_rename := true       # offer "name your flagship" once at the start of each run
+var prompt_rename := false      # do not auto-stack Name your flagship over Sector I Intro (issue 3616; Fleet Manifest keeps Rename flagship)
 var _last_B = null              # the last battle B already recorded
 var _held_B = null              # the battle B being played
 var _awaiting := false          # a campaign battle is being played
@@ -75,6 +75,8 @@ func attach(campaign, persist := true) -> void:
 	career.persist = persist
 	if persist:
 		career.load_profile()
+		# Player Continue runs before the campaign UI exists. Bots only observe the run.
+		C.bind_story_arcs(self)
 	if not C.changed.is_connected(_on_changed):
 		C.changed.connect(_on_changed)
 	if not C.battle_requested.is_connected(_on_battle):
@@ -113,7 +115,9 @@ func _on_changed() -> void:
 		var key := Career.run_key(run)
 		if key != _run_ended_key:
 			_run_ended_key = key
-			var row: Dictionary = career.record_run_end(run, bool(C.page["data"].get("victory", false)), admiral_name(str(run.get("admiral", ""))))
+			var outcome: Dictionary = C.page.data
+			var row: Dictionary = career.record_run_end(run, bool(outcome.get("victory", false)),
+				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)))
 			if not row.is_empty():
 				title_earned.emit(row)
 	for id in career.take_new_medals():
@@ -153,7 +157,8 @@ func _fill(t: String, run) -> String:
 
 # The admiral's raw line for a moment (pick, sector, start, boss, nemesis, kill_flag, lost, flag_hurt, command, win, loss).
 func line(admiral_id: String, moment: String, run = null, seed := 0) -> String:
-	var t = V.get("admirals", {}).get(admiral_id, {}).get(moment)
+	var lines: Dictionary = V.get("admirals", {}).get(admiral_id, {})
+	var t = Voice.player_pool(lines, run.get("flags") if run is Dictionary else null, moment)
 	if t is Array:
 		t = t[absi(seed) % t.size()] if t.size() > 0 else null
 	return _fill(str(t), run) if t != null else ""
@@ -242,6 +247,20 @@ func medal_name(id: String) -> String:
 	return id
 
 
+func distinctions(run: Dictionary) -> Array:
+	var live: Dictionary = career.P["live"]
+	var lines := []
+	if live.get("key") != Career.run_key(run): return lines
+	if live.has("new_title"):
+		lines.append("Title: %s. %s" % [live.new_title.n, live.new_title.d])
+	if live.get("arc_title", "") != "":
+		lines.append("Title: %s. Completed the faction story." % live.arc_title)
+	for medal in career.all_medals():
+		if live.get("new_medals", []).has(medal["id"]):
+			lines.append("Medal: %s. %s" % [medal.n, medal.d])
+	return lines
+
+
 # ---------------------------------------------------------------- arc rewards (cosmetic; the unlock's rules are stream B's)
 
 # The flagship paint scheme to draw for a faction (default: the current run's), or {} for the faction's normal colours.
@@ -311,7 +330,10 @@ func arc_beat(beat_no: int) -> Dictionary:
 	var a = ArcScript.new()
 	if not a.load_arc(str(C.RUN.get("fac", ""))):
 		return {}
-	return a.render(beat_no, arc_context())
+	var ctx := arc_context()
+	var pending = C.RUN.get("pendingArc")
+	if pending is Dictionary and pending.get("beat") == beat_no: ctx["variant"] = pending.get("variant", "")
+	return a.render(beat_no, ctx)
 
 
 # Record a choice on an arc card (after the campaign applied its outcome): the variant counts as seen and the choice
@@ -333,7 +355,8 @@ func arc_end(won: bool, choices: Dictionary = {}) -> Dictionary:
 	if choices.is_empty() and str(career.P.get("live", {}).get("key", "")) == career.run_key(run):
 		choices = career.P["live"].get("arc_choices", {}).duplicate()
 	var rfac := str(FAC.get(str(nem.get("fac", "")), {}).get("n", "")) if nem is Dictionary else ""
-	var row: Dictionary = career.record_arc_end(str(run.get("fac", "")), str(run.get("admiral", "")), rival, choices, won, rfac)
+	var run_id: String = C._run_identity(run) if C != null and C.has_method("_run_identity") else Career.run_key(run)
+	var row: Dictionary = career.record_arc_end(str(run.get("fac", "")), str(run.get("admiral", "")), rival, choices, won, rfac, run_id)
 	for id in career.take_new_medals():
 		medal_earned.emit(id, medal_name(id))
 	return row

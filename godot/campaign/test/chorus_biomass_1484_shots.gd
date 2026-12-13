@@ -51,8 +51,8 @@ func _run() -> void:
 	for i in range(4): await process_frame
 	var words := []
 	for b in ui.find_children("*", "Button", true, false):
-		if b.text.begins_with("Buy for ") or b.text.contains(" for "): words.append(b.text)
-	for want in ["Buy for", "○"]:
+		if b.text.begins_with("Grow for ") or b.text.begins_with("Graft for ") or b.text.begins_with("Buy for ") or b.text.contains(" for "): words.append(b.text)
+	for want in ["Grow for", "Graft for", "○"]:
 		if not words.any(func(t): return t.contains(want) and t.ends_with(" biomass")): _fail("no \"" + want + "\" button names biomass: " + str(words)); return
 	if headless:
 		print("PASS: built CHO-1, biomass prices on refits, tracks and the late market")

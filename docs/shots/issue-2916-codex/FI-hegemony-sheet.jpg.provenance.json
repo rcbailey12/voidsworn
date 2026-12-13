@@ -1,0 +1,95 @@
+{
+  "source_commit": "7e948c783fb54e90813fb3ca068efef598d039e9",
+  "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FI-hegemony-sheet.jpg",
+  "date": "2026-12-04T12:24:50Z",
+  "sources": [
+    {
+      "source_commit": "7e948c783fb54e90813fb3ca068efef598d039e9",
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "03_H10_23__c26.png",
+      "source_commit": "7e948c783fb54e90813fb3ca068efef598d039e9",
+      "source_dirty": true,
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T08:07:24Z",
+      "image_sha256": "05109765bafc4090bc521ab522748c1b4e4c00a8017347951d2d5bcb4c1ef728",
+      "sources": [
+        {
+          "source_commit": "7e948c783fb54e90813fb3ca068efef598d039e9",
+          "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "03_H10_23.png",
+      "source_commit": "7e948c783fb54e90813fb3ca068efef598d039e9",
+      "source_dirty": true,
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T08:07:24Z",
+      "image_sha256": "3ab6a98d7b8293811e36e76df9c08a9cb633e0a11176c11c24b1a2febf81a256",
+      "sources": [
+        {
+          "source_commit": "7e948c783fb54e90813fb3ca068efef598d039e9",
+          "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    610,
+    636,
+    708
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "2861bdd4b3b587869901c3c6a774b3a463fd45a373fc45e8c84af8e5e6bfcd01"
+  ],
+  "stamp_template_sha256": "bfe7053991e3f64b74fe6c4597f962a5d03fe99042c4991ea999782b5b4e2eda",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMcAAEzP+XaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMB+h0BB8Uk95EAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "8a7605dd19add2bac5a25828c26a6f647cc0a27217e9eb51d1a3300335263be1",
+  "issue": 2916,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "hegemony",
+  "ship": "H10_23",
+  "code": "sheet",
+  "generation_method": "OpenAI built-in imagegen using the real cam 26 and cam 170 views as edit targets",
+  "reference_detail": "R540 flush-panel pilot",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "concept_thumbnails": true
+}

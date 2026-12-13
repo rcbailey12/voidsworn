@@ -40,5 +40,6 @@ browser-era Pyre-Barge procedure is archived at docs/archive/skills/ship-kit_SKI
    changes made to the sheet), or the outside check returns it as BLOCKING (RULEBOOK 5.14).
 
 ## PC runs
-Heavy work runs on Ryan's PC through the job queue, one GPU job at a time (RULEBOOK 3.2 to 3.5): see the playtest-and-balance
-skill's "PC runner" section. Keep the job's PC folder lean. Never delete anything on the PC.
+Follow "Heavy jobs on Ryan's PC" in playtest-and-balance and "GPU queue" in `docs/playbooks/pc.md`.
+Queue captures as staged with declared needs. Admission checks RAM, VRAM and disk. Frame-time tests run solo.
+Respect gpu_go.txt clearance (RULEBOOK 3.4). Keep job folders lean and limit cleanup to 3.3.

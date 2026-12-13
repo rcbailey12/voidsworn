@@ -56,6 +56,13 @@ INVENTORY = [
          what='long louvres on the decks and the rails\' upper tiers', count=16, cells=ALL_TOP + ['mid/side', 'stern/side'], reads='a machined frame, straight slats over a dark recess', src='picture'),
     dict(id='windows', job='blue-white windows of the crew decks (lore 3.3)', type='slit', what='window slits on the flank band and the rails\' lower tier', count=10,
          cells=['bow/side', 'mid/side', 'stern/side'], reads='a trim frame round a recessed pane', src='picture'),
+    # FS-hegemony (issue 2916 run 3; Ryan Dec 5 2026 01:52 UTC "Build those three"): the identity supplement, designed
+    dict(id='fs_windows', job='FS-hegemony: the crew decks\' windows, at most one cluster a panel module (wedge) or a rail module (rails), so the hull reads inhabited and gives scale at camera 170 (Ryan Dec 5 2026)', type='slit',
+         what='blue-white window clusters on the flank band\'s upper tier and the rails\' lower tier, at most one a module, broken at bands and fittings', count=8,
+         cells=['bow/side', 'mid/side', 'stern/side'], reads='a trim frame, thin mullions, recessed blue-white panes', src='designed'),
+    dict(id='fs_inlay', job='FS-hegemony: thin polished blue-steel inlay in the existing seams, the fine trim layer of the Directorate (Ryan Dec 5 2026)', type='band',
+         what='inlay strips along the flank band\'s edges, the deck-edge chamfer and the rails\' top chamfer, broken at the module bands', count=1,
+         cells=ALL_SIDE, reads='a raised strip in a seam', src='designed'),
     dict(id='hatches', job='crew and stores access: deck, belly and flank hatches', type='hatch', what='flush rectangular armoured hatches', count=16,
          cells=['bow/top', 'mid/top', 'mid/below', 'stern/below', 'mid/side', 'stern/side'], reads='a trim rim, a flush door, a seam, a recessed grip', src='picture'),
     dict(id='lift_heads', job='the bow lift head: stores up to the forward decks', type='hatchbox', what='a low module housing on the deck', count=1, cells=['bow/top'],

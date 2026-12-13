@@ -35,7 +35,41 @@ func _fresh() -> void:
 	s.focus_fn = Callable()
 	seed(2034)
 
+func _mixer_owners(ui_first: bool) -> void:
+	var ui := Sfx.new()
+	ui.only = "ui_"
+	var battle := Sfx.new()
+	root.add_child(ui if ui_first else battle)
+	root.add_child(battle if ui_first else ui)
+	battle.set_volume(0.6)
+	var base := _db("sfx")
+	var effects := _db("battle_sfx")
+	battle.death_beat(true)
+	ui.set_volume(0.3)
+	for i in 3:
+		await process_frame
+		_ok(is_equal_approx(_db("battle_sfx"), effects - 6.0) and is_equal_approx(_db("music_duck"), -6.0),
+			"beat dip survives both controllers, UI first = %s" % ui_first)
+	battle.play("boom_l")
+	battle.mix_duck(-9.0, 1.0)
+	battle.quiet(-26.0, 1.0)
+	for i in 4:
+		await process_frame
+		_ok(is_equal_approx(_db("battle_sfx"), effects - 9.0) and is_equal_approx(_db("music_duck"), -26.0)
+			and is_equal_approx(_db("sfx"), base - 26.0) and _db("ambient") < linear_to_db(Sfx.BUSES.ambient) - 10.0,
+			"core, quiet and terrain dips survive both controllers, UI first = %s" % ui_first)
+	battle.stop_all(true)
+	battle.process_mode = Node.PROCESS_MODE_DISABLED
+	ui.set_volume(0.3)
+	ui.play("ui_confirm")
+	_ok(_db("sfx") < base and not ui.active.is_empty(), "menu applies volume and plays while battle is parked")
+	ui.free()
+	battle.free()
+
+
 func _run() -> void:
+	await _mixer_owners(true)
+	await _mixer_owners(false)
 	cam = Camera3D.new()
 	root.add_child(cam)
 	cam.position = Vector3(0, 120, 0)
@@ -291,6 +325,11 @@ func _refused_salvo() -> void:
 # ---- item 3: sustained sounds follow the camera ----
 func _follow() -> void:
 	_fresh()
+	cam.global_position = Vector3.ZERO
+	_ok(is_equal_approx(s._near_factor(Vector3(150, 0, 0)), 1.0)
+		and is_equal_approx(s._near_factor(Vector3(300, 0, 0)), sqrt(0.5))
+		and is_equal_approx(s._near_factor(Vector3(1200, 0, 0)), 0.4),
+		"full level through 150 units, inverse square root falloff and a 40 percent floor")
 	cam.global_position = Vector3(0, 120, 0)
 	var pos := Vector3(0, 0, 0)
 	s.play("death_bed", {"pos": pos, "duration": 4.0, "death": true})
@@ -309,8 +348,8 @@ func _follow() -> void:
 	_ok(lin0 - lin1 <= lin0 * (Sfx.FOLLOW_RATE * 0.62 + 0.05), "3: it moves gently, not in one jump (%.3f to %.3f)" % [lin0, lin1])
 	await create_timer(2.2).timeout
 	var db2 := p.volume_db
-	var floor_lin := db_to_linear(db0) * (_near_start(900.0) / _near_start(120.0))
-	_ok(db2 < db1 and absf(db_to_linear(db2) - floor_lin) < floor_lin * 0.1 + 0.002, "3: it settles at the far level, never below half (%.2f dB, wanted %.4f got %.4f)" % [db2, floor_lin, db_to_linear(db2)])
+	var far_lin := db_to_linear(db0) * sqrt(150.0 / 900.0)
+	_ok(db2 < db1 and absf(db_to_linear(db2) - far_lin) < far_lin * 0.1 + 0.002, "3: it settles at the far level (%.2f dB, wanted %.4f got %.4f)" % [db2, far_lin, db_to_linear(db2)])
 	# a short shot does not follow
 	_fresh()
 	s.play("hit", {"pos": pos})
@@ -325,9 +364,6 @@ func _follow() -> void:
 	_ok(float(v2.fade_at) < float(v2.end) and float(v2.fade_at) > float(v2.start), "3: a timed voice records where its own fade-out begins")
 	_fresh()
 	cam.global_position = Vector3(0, 120, 0)
-
-func _near_start(dist: float) -> float:
-	return clampf(sqrt(Sfx.DIST_REF / maxf(1.0, dist)), 0.5, 1.0)
 
 # ---- item 4 and the soak: a 20-ship salvo, node counts, and the churn trace ----
 var _adds := 0

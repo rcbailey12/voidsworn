@@ -372,6 +372,13 @@ Built (issue 1399, round 2), at the same punch level:
 - Hegemony Navy (arc): blue-white fire, smoke kept at a quarter; as the pieces part, blue-white lightning (the shared
   lightning ribbon) jumps the gap for a third of a second, each bolt from a point on one piece's torn face to a point on the other's (four,
   ten or fourteen by class); steel-blue rims.
+  Issue 3139 run 1 (Neon 3116 sec 3.2, the Meridian pilot; godot/fx/layers/meridian.gd) replaces its fire: no core card
+  and never the round GUTTER glow ball. The exact cut seams light ice blue with a white-cyan tip (the Sunward seam tell);
+  each chain blast and wreck pop is a small capacitor pop (a tight cyan-white bar along the hull, two hairline arcs
+  across the seam, crisp sparks, no gas clump); the split is a tight bar inside the parting gap, its half length at most
+  0.45 of the beam, with a shorter fork across it and a cold blue-white light held 0.6 s on both torn faces; the gap
+  arcs fork; slate coolant mist (the shared vent gas) leaves the gap from +0.5 s; three late capacitor ticks snap between
+  the drifting halves to about +1.8 s. A Directorate station's fall (no ship) still uses the shared core.
 - Ashfall Hullbreakers (patch): dirty red fire, smoke kept at about half (soot is theirs); during the tell patch plates tear
   loose from scattered spots and spin off (two, four or six by class); red rims.
 Built (issue 1586, fx/fx_death_beats.gd; beats from the shared pools, no new nodes or materials): Sunward ember ticks on
@@ -536,14 +543,16 @@ follows the reflected shot; beam vapour follows the contact sweep. Bio fume uses
 own colour. Las and prism still leave no smoke; ion still throws no molten metal. Existing hull scars and faint
 neighbour light stay in place. The change and its measured cost are in contrib/opus/reviews/hits2_report.md.
 
-Until issue 710's scale table lands, the sizes used are the displayed class lengths in render/hull_table.gd
-(the size law, HT.drawn_length; RULEBOOK 7.10a), the hex width 17.32, and the gun and target bands above. Matter also follows the square
-root of the firing gun's band and the existing target geometry scale; rockets retain their smaller recipe. Do not
-invent a separate metres-per-hex value in an effects job. Reconcile these tuning values with the shared table when
-710 lands, using the before and after pictures.
+Use `docs/playbooks/scale.md` (issue 710) and the shared size law in `godot/render/hull_table.gd`
+(`HT.drawn_length`, RULEBOOK 7.10a). A hex is 17.32 across the flats. Keep the gun and target bands above.
+Matter also follows the square root of the firing gun's band and the existing target geometry scale. Rockets
+retain their smaller recipe. Do not invent a separate metres-per-hex value. The four KNOWN exceptions in
+`godot/render/test/scale_check.gd` are the station of five or more hexes, map station node, largest asteroid
+and Carrier death core flash.
 
-For the pass 2 proof, run look_bench.tscn twice with `--part moments --moments res://bench/look_moments_hits2.json`
-and keep the second run. Its single-shot rows include guns, plasma, prism, gauss, rockets, torpedoes, star torpedoes,
+For the pass 2 proof use `look_bench.bat` with `LB_ARGS=--part moments --moments res://bench/look_moments_hits2.json`.
+Follow RULEBOOK 12.5. Run twice with distinct unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`) and identical pins, rows and fleet. Keep
+both render logs and judge the second result. Single-shot rows include guns, plasma, prism, gauss, rockets, torpedoes, star torpedoes,
 beams, ion, doom arcs and bio, through 8 s at camera 170 and true source pixels. For the 20-ship film use
 `scene_gate.tscn -- --still --film 2 --follow_hits`: the camera follows arriving hits and holds through deaths,
 and film_camera.json records its position and radius. For timing use `--modes base,deaths --settle_ms 11000`

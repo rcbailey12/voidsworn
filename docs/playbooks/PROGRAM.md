@@ -43,40 +43,42 @@ His scope answers:
 - **Screen**: the ember orders-sheet look (R191) in the KEEL battle layout (issue 1021, RULEBOOK 9.5). Shield readouts
   use Glacier #92b8e8 (R210).
 - **Sound**: scoped (R171: weapons, hits and deaths, buttons and menus, ambience, music; "Clean and tactical"). Routing is in
-  (issue 506); sound weight is next (R193 (4)); the redo follows the listening page.
+  (issue 506). See docs/playbooks/sound.md for sound weight, listening and redo checks.
 - **Done**: a capture of the whole fight and its look bench sheet, and Ryan says yes.
 
 ## How every item flows
 
-1. **Options.** Fable makes two or three options: a bench sheet of real captures where the thing exists, a flat mockup where
+1. **Options.** The Board prepares two or three options: a bench sheet of real captures where the thing exists, a flat mockup where
    it does not. Cheap, fast, and never more than one sheet per decision.
 2. **Pick.** Ryan picks, with one image and two lines in front of him. The pick is recorded in FINDINGS with his words.
-3. **Build.** The seat the table below names builds it. One worked example first, never the whole set.
-4. **Proof.** The look bench before and after, at camera 170 first (bench a commit twice, keep the second run), plus the
-   area's own check. Fable looks at the pictures, not the claim.
+3. **Build.** Use the dated routing in contrib/opus/LOOP.md "The seats". Build one worked example first.
+4. **Proof.** Follow RULEBOOK 12.5 for the before and after. Run the same pins, rows and fleet twice with distinct
+   unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`), keep both render logs and use the second result. The Board checks camera 170 first
+   and applies the area's own check.
 5. **Recipe.** What worked is written into the area's playbook the same day: target, steps, check, traps, job template.
-6. **Roll out.** The rest of that kind (the other 34 hulls, the other weapons, the other hexes) becomes jobs written from the
-   playbook's template, for Opus workers, DeepSeek (small exact fixes, until API credit runs out, R557), and Codex on the PC-lane steps (R557). Fable only reviews their pictures.
+6. **Roll out.** Write jobs for the remaining items from the playbook template. Select the owner from LOOP.md's
+   dated routing line and match the branch to the owner. The Board reviews the pictures.
 
 Standing rules for every flow (Nov 16 2026, issue 880): the run brief lives in the issue body, one current instruction
 (R281); an open issue is not proof of undone work, and a merge closes its issue in the same step when its scope is done
 (R288); every picture carries its revision and stage; and visual work is compared with its concept and ruling, with the
 misses stated plainly, before it merges (RULEBOOK 2.3 and 2.4).
 
-## Who does what (the live list is contrib/opus/LOOP.md "The seats")
+## Baseline duties (RULEBOOK 2.6)
 
 "Fable" in the original track tables below means the Board for direction, reviews and picks (R180, R202). For builds,
-follow the Board's current seat assignments (RULEBOOK 2.6).
+use the newest dated line in contrib/opus/LOOP.md "The seats" for new assignments. Keep work in flight and the
+Blender specialization. See HANDOFF.md section 0 for the current Board and shift limits.
 
 | Work | Seat |
 |---|---|
-| Options sheets, art direction, faction sheets, picture reviews, the playbooks, picks put to Ryan, merges | The Board (one Claude thread, Opus 5.5 since Nov 11, R194) |
+| Options sheets, art direction, faction sheets, picture reviews, the playbooks, picks put to Ryan, merges | The Board (R194) |
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026). See RULEBOOK 2.6. |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse for small, exact fixes until API credit runs out (R557); Opus worker threads otherwise (R557) |
 | Jobs that need the PC lanes: captures, benches, look-bench runs, PC GPU and Blender runs, scripted pipeline steps that shape no ship, image-tool jobs (code and Godot UI builds go to Opus workers, RULEBOOK 2.6, R557) | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
 | Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
-| Research, design ideas and recommendations, design text, outside checks | Muse (R451) |
+| Research, design ideas and recommendations, design text, optional feedback on finished work | Muse (R451) |
 | Picks, looks, money | Ryan |
 
 No Fable helpers (R180). The Board starts agreed work on its own and asks Ryan only for design, key decisions, reviews of what
@@ -91,15 +93,16 @@ runs stop the chain (issue 2098, PR 2113, `tools/pc/runner_common.ps1`). GitHub'
 (RULEBOOK 12.3).
 The one-page Board note, deployment files and free Windows proof are in tools/pc/work/README.md, "Reliable starts and restarts".
 
-## The tracks, in order
+## November 2026 planning history by track
 
-The live order of every open job, placed once under its plan, is contrib/opus/plans/backlog_path.md (Nov 30 2026).
+These tables record the original plan. Check live GitHub issues and PRs for work and assignments. See
+contrib/opus/plans/backlog_path.md for the Nov 30 roadmap.
 
 ### 1. Battle effects (first)
 
 | Step | Job | Seat | Waits on |
 |---|---|---|---|
-| Explosion route A or B on one sheet | 353 | Fable helper (running) | nothing |
+| Explosion route A or B on one sheet | 353 | Fable helper | nothing |
 | Ryan's pick of the route | decision 1 | Ryan | 353 |
 | Effects start on the ship: attach point service | DONE: 370 closed | DeepSeek | nothing |
 | Rebake every explosion by the picked route | 365 | Codex (GPU) | decision 1 |
@@ -118,7 +121,7 @@ bake route, the bench rows for each moment, and the job template for "one more w
 |---|---|---|---|
 | Three-view concept standard, tried on C15s | 398 | Muse | nothing |
 | Hard point contract: counts by hull class, break lines by faction theme | DONE: 363 closed | DeepSeek, to a Fable spec | nothing |
-| Faction theme sheets: one page per faction (shape language, where guns sit, where it breaks, what it never has) | new | Fable (Board) | nothing |
+| Faction theme sheets: one page per faction (shape language, where guns sit, where it breaks, what it never has) | proposed | Fable (Board) | nothing |
 | Ryan's pick of the second fleet for the finished battle | decision 2 | Ryan | the theme sheets |
 | Concepts in three views for the finished battle's hulls | 276 | Codex image generation (R451); Board art direction | 398, decision 2 |
 | Build sheets, then hulls through the recipe | tools/recipe, docs/playbooks/ships.md | Board-assigned Blender builder (RULEBOOK 2.6); Codex for captures | an accepted concept (R203) |
@@ -126,14 +129,14 @@ bake route, the bench rows for each moment, and the job template for "one more w
 | The station as a built set piece | 373 | Board-assigned Blender builder (RULEBOOK 2.6) | its build sheet from concept T2 (R206) |
 
 Playbook: docs/playbooks/ships.md. It starts from tools/recipe and PR 401, adds the concept standard, the hard point
-contract and the theme sheets, and ends with the job template for "the next hull". The ship queue (36 hulls) is rolled out
-from it by the assigned Blender builders, with Codex on captures and the Board reviewing sweeps.
+contract and the theme sheets, and ends with the job template for "the next hull". Use docs/ship_pipeline/FLEET.md
+for the AI_HULLS roster, concept picks, manifest stages and separate look records.
 
 ### 3. Space and the board
 
 | Step | Job | Seat | Waits on |
 |---|---|---|---|
-| Sky and backdrop strength: one sheet at half, as now, and near black, with ships and effects in frame | new | Fable (Board), from bench captures | nothing |
+| Sky and backdrop strength: one sheet at half, as now, and near black, with ships and effects in frame | proposed | Fable (Board), from bench captures | nothing |
 | Nebula and ion storm hexes with depth: two routes measured against the frame gate | 368 | Fable helper, PC | the sheet |
 | Planet and rocks from real data, remixed: three options | 369 | Fable options, Codex build | nothing |
 | Environment reconciliation and nebula motion | DONE: 230 closed | DeepSeek, to the picked look | 368 |
@@ -150,7 +153,7 @@ RULEBOOK 9.5). Build the debrief and the other screens from screens.md's templat
 ### 5. Sound (lighter)
 
 Ryan: "The sounds that I've heard from the game so far are bad" (R163). Scoped (R171) and written up in
-docs/playbooks/sound.md; routing done (issue 506); sound weight, the listening page and the redo follow.
+docs/playbooks/sound.md. The original plan put sound weight, listening and the redo after routing (issue 506).
 
 ## The playbook format (every playbook, same headings)
 
@@ -197,13 +200,13 @@ Answer like: 1=B, 2=Yes
 
 ## Budget and pacing
 
-- No Fable helpers (R180). Builds and fixes go to Opus worker threads; Codex takes only jobs that need the PC lanes (R557,
-  Ryan Dec 6 2026). Read LOOP.md "The seats" for the live assignments and limits.
+- No Fable helpers (R180). For new builds and fixes follow the dated line in contrib/opus/LOOP.md "The seats".
+  Retain existing assignments and the RULEBOOK 2.6 Blender specialization.
 - Codex gives about 100 minutes of work per five-hour window; one Codex job per lane; GPU work sized to the job (RULEBOOK 3.4, R293).
 - If a limit is hit, nothing stops: Opus workers, DeepSeek (until API credit runs out, R557), Muse and Codex keep running the rows that are theirs, and the Board's picks wait
   in LOOP.md.
 
-## Decisions: made, and still owed (Nov 11 2026 evening)
+## November 2026 decision history
 
 Made (his words are in FINDINGS):
 1. Explosions: route B with flash plus hot core (R170). "Explosions are looking much better" (R180).
@@ -228,7 +231,7 @@ Made (his words are in FINDINGS):
 9. Builds: build sheet first (R203), the concept guides (R207, R213), Blender seats follow RULEBOOK 2.6, insides comprehensive
    (R209, R215), the method binding in the working documents (R214).
 
-Owed, in the order they will arrive:
+Picks still owed in the original plan (see the live board for current decisions)
 1. Hullbreaker build sheets round 2 (A16, A17; issue 532), then the other accepted ships' sheets and Sunward, Hegemony and
    Glasswright sheets by the shape-locked route.
 2. Hits pass 2 (issue 538); small-ship deaths (463); sound weight (507).

@@ -1,0 +1,110 @@
+{
+  "source_commit": "7462d9d08b060b883108bc343425931c74ec11b3",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "INT-ECL3.png",
+  "date": "2026-12-05T00:17:59Z",
+  "sources": [
+    {
+      "source_commit": "7462d9d08b060b883108bc343425931c74ec11b3",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "d3a90c0b6eb351f4c49037dd243656dee3baea4fac4ef1648394dbd7e506438c"
+  ],
+  "stamp_template_sha256": "d3a90c0b6eb351f4c49037dd243656dee3baea4fac4ef1648394dbd7e506438c",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFNLT4l4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdorQEHIqUUkAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "e6ac7f7d9cae99ed74576aa42808d3f5e3cc7867699c5e2e059e1d05e83ed639",
+  "concept": {
+    "label": "concept only, not in game",
+    "issue": 2966,
+    "run": 3,
+    "generator": "Codex built-in image generation",
+    "faction": "Eclipse",
+    "ship": "Zenith",
+    "hull": "D21_23",
+    "reference": {
+      "path": "job2851pilots/work_20261204_204200/bench/before_bench/fleet/world/28_D21_23__c26.png",
+      "view": "Camera 26, intact before-bench game exterior",
+      "sha256": "1b7eb56b19948aa2c96f32b69506f96083b89ccde2eacee40648353ead4b3aa2",
+      "receipt": {
+        "picture_name": "28_D21_23__c26.png",
+        "source_commit": "8a2b5cf636aa05960eb88f5c2a3df6cbe8df9fd3",
+        "source_dirty": true,
+        "source_diff_sha256": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+        "stage": "pre-merge capture",
+        "date": "2026-12-04T22:01:14Z",
+        "image_sha256": "1b7eb56b19948aa2c96f32b69506f96083b89ccde2eacee40648353ead4b3aa2",
+        "sources": [
+          {
+            "source_commit": "8a2b5cf636aa05960eb88f5c2a3df6cbe8df9fd3",
+            "source_diff_sha256": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+            "source_dirty": true,
+            "source_dirty_files": {
+              "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+            },
+            "stage": "pre-merge capture"
+          }
+        ]
+      }
+    },
+    "layout_reference": {
+      "path": "contrib/codex/concepts/issue-2966/INT-ECL.png",
+      "sha256": "5a5a19414137866a9ebe0aa4e59b1d9178a8458317483f8ccffd7cb07f06964c"
+    },
+    "generator_output_sha256": "13478749e4c6ab1dbf3e852552d14b5526e3e69b51d97e74ab8af12c2d72bac5",
+    "prompt": "Create a photoreal production concept triptych for Embers of the Hollow Sun. One very wide landscape art plate at roughly 3.33:1, EXACTLY three equal-width camera panels side by side at the exact thirds, no gaps, no frame, NOT a single panoramic scene. No labels, letters or captions, since the review layout supplies them. The three views show the same wreck and consistent materials at three distinct distances. Keep the most important subject in each panel safely clear of its top and bottom edges for a minor crop. Late wreck after the hit, not a live explosion. Hard cool-white battle key from space grazes the exposed materials, dark negative space and subdued fill, dim but independently legible details. Realistic photographed-object VFX, sharp fine geometry, believable layer thickness and snapped material, no flat slabs, no painted grid. No people, no human-scale visual cues. Ignore planets, overlays and typography in the references. The second input is strictly a camera framing and triptych reference, its old interior is rejected and must be entirely replaced.\n\nInput 1 is the real D21_23 Zenith Eclipse cruiser from the game and sets the hull geometry and finish. It has a central machine spine with a small caged spherical light core, dark violet-black modules, thin radial supports and a very broad, flat, segmented oval shade ring with precise regular recessed machined bands and thin cold violet-white rim highlights. Preserve that recognizable topology, particularly in view A. Show two physically separate pieces split through the spine and shade ring, both belonging to that specific ship.\n\nThe interior is the body of an uploaded Starwright, essentially a computer and power machine packed to the skin. Give over nearly ALL the cross-section to dense, ordered electrical construction. Braided insulated wiring looms and dozens of physically separate black cable bundles pass in parallel routes through fitted combs, then turn and branch into termination nodes, stacked processor and memory wafers, capacitor banks, thick machined power buses, conduits and paired coolant lines. Repeat each module with precise alignment but stagger families concentrically around the inner spine. Show cables and cables' cut ends large enough to identify at every scale. Enough machine-to-machine negative space to read the routes, absolutely no empty people-sized volume or architectural deck lines. Dark violet-black metal, just a few fine violet-white traces along cable runs, one small caged white-violet core of trapped light, a few pin-hot white-gold electrical arcs only at fresh exposed conductors. No green. No hall, hallway, doorway, walkable floor, rails, stairs, railings, lockers, chairs, benches, room lighting, ribs resembling bones, fire or explosion.\n\nA LEFT / CUT FACE: close three-quarter exterior showing the near jagged cross-section of the machine spine filling most of the panel, with dense curved banks of circuitry, cable bundles and severed bus plates replacing every deck. In the same shot show the distant complementary half across a dark fracture gap, and enough segmented shade ring on both halves to read unambiguously as Zenith.\nB CENTER / ROOM BREACH: at the outer edge looking right through a local jagged hole, it is immediately plugged by densely packed connector spines, folded processor stacks, capacitor banks and tightly routed branching looms. No corridor or hollow-looking space at all, no human scale. Show the looms connecting physically into those components, with light strips only along the cable runs.\nC RIGHT / TORN EDGE: grazing macro of torn stacked violet-black armour and its wiring layer, a distinctive bundle of severed cables spills out and floats away with loose copper conductors producing a couple of small sharply defined white-gold arcs. Scorched lips and peeled metal layers make the break look real. Put actual thick electrical wires and sorted fine wires up front, not an abstract glowing or tangled web.",
+    "views": [
+      {
+        "code": "INT-ECL-a",
+        "view": "cut face",
+        "native_crop": [
+          0,
+          62,
+          724,
+          638
+        ]
+      },
+      {
+        "code": "INT-ECL-b",
+        "view": "room breach",
+        "native_crop": [
+          724,
+          68,
+          1448,
+          644
+        ]
+      },
+      {
+        "code": "INT-ECL-c",
+        "view": "torn edge",
+        "native_crop": [
+          1448,
+          73,
+          2172,
+          649
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "about": "Issue 2966 r6 cloud check: the V16_37 Vigil split at camera 26, FOV 20, split +2.0 s and +0.8 s, on the unbaked geometry export (no paint) under lavapipe. Proves the new torn plate, lip and rim shaders compile and shows the split shapes; the painted look is the PC pilot.",
+  "cameras": [26],
+  "cell": [960, 540],
+  "crop": {"26": [960, 540]},
+  "rows": [
+    {"id": "r6_V16_37_split", "group": "2966 r6", "label": "V16_37 Vigil split, unbaked geometry", "att": ["hegemony", "Cruiser"],
+     "tgt": ["voidsworn", "Cruiser"], "expect_code": "V16_37", "do": "death", "cause": "blast", "focus": "target",
+     "fov_by_camera": {"26": 20}, "windows": [["split", 0.8, 1], ["split", 2.0, 1]]}
+  ]
+}

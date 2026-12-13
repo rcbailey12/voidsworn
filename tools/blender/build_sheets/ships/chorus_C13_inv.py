@@ -5,6 +5,9 @@
 KIT = 'chorus'
 INVENTORY = [
     # ---------------- bow ----------------
+    dict(id='seed_pocket', job='seed pod (torp F)', type='bow_launcher', count=1,
+         what='forward pocket grown below the spine gland', cells=['bow/side', 'bow/below'],
+         reads='raked folds, puckered lip and dark recessed bore', src='designed', note='Godot #1988'),
     dict(id='glands_f', job='the forward Spine volley (bioplasma F): the prow gland spits spine-laden bile ahead', type='throat',
          what='the prow spine gland: a puckered vent in the rounded nose bulb, short spines round it', count=1, cells=['bow/top', 'bow/side'],
          reads='a knoll, pucker folds and a lip round the vent, a sphincter, a ring of chitin teeth, a dark bore, the bile gland glowing at '

@@ -1,0 +1,52 @@
+{
+  "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+  "source_dirty": true,
+  "source_diff_sha256": "9b127a04359d19ee254a5899750ee28c2f7505a0a32bb250949e13df11743a24",
+  "source_dirty_files": {
+    "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+    "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+    "tools/blender/kits/ithar/ark_ridge_selftest.py": "66097d417d5630631af42d65dc70c67a548492e4",
+    "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+    "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "6563ff6bfd6cb2e31de3e59f7763bf1197e333ee",
+    "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "I8_37_diagnosis_normals.png",
+  "date": "2026-12-05T04:39:29Z",
+  "sources": [
+    {
+      "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+      "source_dirty": true,
+      "source_diff_sha256": "9b127a04359d19ee254a5899750ee28c2f7505a0a32bb250949e13df11743a24",
+      "source_dirty_files": {
+        "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+        "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+        "tools/blender/kits/ithar/ark_ridge_selftest.py": "66097d417d5630631af42d65dc70c67a548492e4",
+        "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+        "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "6563ff6bfd6cb2e31de3e59f7763bf1197e333ee",
+        "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    496,
+    342,
+    545
+  ],
+  "strip_size": [
+    342,
+    49
+  ],
+  "strip_sha256": [
+    "732cf30e827e088e08683a0436ce2f674a3c625620331cf5e4d4e9388b450158"
+  ],
+  "stamp_template_sha256": "732cf30e827e088e08683a0436ce2f674a3c625620331cf5e4d4e9388b450158",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAVYAAAAxCAIAAAAOSxaCAAAAs0lEQVR4nO3UIQEAIADAMCABBkn/msRAfEtw9bnPHUDV+h0A/GQBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBkGYBMMoeF0IApL0g6vcAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "007bc86603260bad735a203fceb9a4e3f2aca0c81c3eb99658de08b591d4e1ee"
+}

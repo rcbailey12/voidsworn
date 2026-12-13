@@ -1,0 +1,399 @@
+{
+ "about": "Issue 2964 run 13 (drawn cane, Ryan Dec 6 pick B). Prism I15_11 only (I8_37 and I16_11 follow after this pilot passes). Capture the run 12 pilot cache beside it at the same rows (r12 vs r13 pairs): whole ship at cams 26, 60 and 170, the O1 swan neck at rest and at full aim (astern and across the beam), the lance roots from the side and the four three-quarter front Iris stills. The Prism carries no R2B bud (slots: two lances and the O1), so the bud close-up waits for I8_37 or I16_11.",
+ "cameras": [
+  26,
+  60,
+  170
+ ],
+ "cell": [
+  1024,
+  576
+ ],
+ "crop": {
+  "26": [
+   1920,
+   1080
+  ],
+  "60": [
+   1920,
+   1080
+  ],
+  "170": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "group": "I15_11",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -10,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    -12,
+    40
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "turret",
+   "slot": 2,
+   "shots": 1,
+   "strict": true,
+   "id": "I15_11_whole_rest",
+   "windows": [
+    [
+     "fire",
+     0.1,
+     1
+    ]
+   ],
+   "label": "Prism I15_11 whole ship at rest, default framing (run 13 drawn cane; compare run 12)"
+  },
+  {
+   "group": "I15_11",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -10,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    -12,
+    40
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "turret",
+   "slot": 2,
+   "shots": 1,
+   "shot_focus": "muzzle",
+   "fov_by_camera": {
+    "60": 8
+   },
+   "strict": true,
+   "id": "I15_11_O1_rest",
+   "windows": [
+    [
+     "fire",
+     0.1,
+     1
+    ]
+   ],
+   "label": "Prism I15_11 O1 swan neck at rest (fire +0.10 s), cam 60 fov 8 (same frame as runs 8 to 12)"
+  },
+  {
+   "group": "I15_11",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -10,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    -40,
+    2
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "turret",
+   "slot": 2,
+   "shots": 1,
+   "shot_focus": "muzzle",
+   "fov_by_camera": {
+    "60": 8
+   },
+   "strict": true,
+   "id": "I15_11_O1_full_aim",
+   "windows": [
+    [
+     "release",
+     0.0,
+     1
+    ]
+   ],
+   "label": "Prism I15_11 O1 swan neck at full aim, target astern (release +0.00 s): the drawn neck flexes, no gap at the waist"
+  },
+  {
+   "group": "I15_11",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -10,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    -10,
+    -40
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "turret",
+   "slot": 2,
+   "shots": 1,
+   "shot_focus": "muzzle",
+   "fov_by_camera": {
+    "60": 8
+   },
+   "strict": true,
+   "id": "I15_11_O1_full_aim_beam",
+   "windows": [
+    [
+     "release",
+     0.0,
+     1
+    ]
+   ],
+   "label": "Prism I15_11 O1 at full aim across the beam, target to starboard (release +0.00 s)"
+  },
+  {
+   "id": "I15_11_lance0_root_side",
+   "group": "I15_11",
+   "label": "Prism I15_11 lance 0 root from the side: the canes flow into the fluted Iris lance, no nose plug",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -30,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    40,
+    0
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "lance",
+   "weapon": "pulsar",
+   "slot": 0,
+   "shots": 1,
+   "shot_focus": "muzzle",
+   "fov_by_camera": {
+    "26": 10,
+    "60": 14,
+    "170": 14
+   },
+   "strict": true,
+   "windows": [
+    [
+     "fire",
+     0.1,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "I15_11_lance0_iris_closed_front",
+   "group": "I15_11",
+   "label": "I15_11 slot 0 closed, three-quarter front",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -30,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    40,
+    0
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "lance",
+   "weapon": "pulsar",
+   "slot": 0,
+   "shots": 1,
+   "shot_focus": "aperture_front",
+   "fov_by_camera": {
+    "60": 3.0
+   },
+   "strict": true,
+   "windows": [
+    [
+     "fire",
+     0.1,
+     1
+    ]
+   ],
+   "aperture_state": "closed"
+  },
+  {
+   "id": "I15_11_lance0_iris_open_front",
+   "group": "I15_11",
+   "label": "I15_11 slot 0 open, three-quarter front",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -30,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    40,
+    0
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "lance",
+   "weapon": "pulsar",
+   "slot": 0,
+   "shots": 1,
+   "shot_focus": "aperture_front",
+   "fov_by_camera": {
+    "60": 3.0
+   },
+   "strict": true,
+   "windows": [
+    [
+     "release",
+     0.0,
+     1
+    ]
+   ],
+   "aperture_state": "open"
+  },
+  {
+   "id": "I15_11_lance1_iris_closed_front",
+   "group": "I15_11",
+   "label": "I15_11 slot 1 closed, three-quarter front",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -30,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    40,
+    0
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "lance",
+   "weapon": "pulsar",
+   "slot": 1,
+   "shots": 1,
+   "shot_focus": "aperture_front",
+   "fov_by_camera": {
+    "60": 3.0
+   },
+   "strict": true,
+   "windows": [
+    [
+     "fire",
+     0.1,
+     1
+    ]
+   ],
+   "aperture_state": "closed"
+  },
+  {
+   "id": "I15_11_lance1_iris_open_front",
+   "group": "I15_11",
+   "label": "I15_11 slot 1 open, three-quarter front",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_code": "I15_11",
+   "expect_att_code": "I15_11",
+   "att_at": [
+    -30,
+    0
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt_at": [
+    40,
+    0
+   ],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "lance",
+   "weapon": "pulsar",
+   "slot": 1,
+   "shots": 1,
+   "shot_focus": "aperture_front",
+   "fov_by_camera": {
+    "60": 3.0
+   },
+   "strict": true,
+   "windows": [
+    [
+     "release",
+     0.0,
+     1
+    ]
+   ],
+   "aperture_state": "open"
+  }
+ ]
+}

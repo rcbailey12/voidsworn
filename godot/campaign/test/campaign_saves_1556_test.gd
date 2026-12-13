@@ -89,6 +89,23 @@ func _case_yard() -> void:
 	var E = _cold(path)
 	_check(E.page.get("kind") == "map" and E.findNode(target)["done"] == true and _fleet_sig(E) == want, "(1) after Leave, Continue opens the map with the yard done and the fleet kept")
 
+func _case_yard_promotion() -> void:
+	var path := DIR.path_join("promotion.json")
+	var r := _map_save(path, 1556, "shipyard")
+	var c = r[0]
+	c.act("enterNode", r[1])
+	var ship = c.RUN.fleet[0]
+	ship.cap.pending = 2
+	c.act("promote", ship.uid)
+	for perk in 2:
+		c.act("takePerk", ship.uid + ":" + ship.cap.offer[0])
+	_check(c.page.kind == "shipyard" and c.saved_in_yard and c.RUN.curNode == r[1] and ship.cap.pending == 0,
+		"the last direct promotion returns to the same unfinished yard")
+	c = _cold(path)
+	_check(c.page.kind == "shipyard" and c.RUN.fleet[0].cap.pending == 0, "the promotion and return survive Continue")
+	c.act("leaveYard")
+	_check(c.page.kind == "map" and c.findNode(r[1]).done, "leaving after a promotion completes the yard")
+
 func _case_map_refit() -> void:
 	var path := DIR.path_join("refit.json")
 	var r := _map_save(path, 1557, "shipyard"); var C = r[0]
@@ -169,6 +186,7 @@ func _case_guards() -> void:
 func _init() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case_yard(); _case_map_refit(); _case_hull(); _case_event(); _case_guards()
+	_case_yard_promotion()
 	_rmdir(DIR)
 	print("Issue 1556 campaign save tests: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails > 0 else 0)

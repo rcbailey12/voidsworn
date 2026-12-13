@@ -233,7 +233,10 @@ def install_export(export, project, code, godot, job, ship, *options):
         ('check_export_selftest.py', 'log_export_selftest.txt', 'SELFTEST FAILED'),
     ):
         try:
-            run_check([sys.executable, '-B', str(HERE / script), str(ship), str(snapshot), *options], job / log)
+            # Issue 3018 run 3 (Artoo on PR 3036): the install checks read the stage 5 job too, as the plain stage 7
+            # check does, and refuse a named Chorus look preview.
+            run_check([sys.executable, '-B', str(HERE / script), str(ship), str(snapshot), *options,
+                       f'src={job}', 'install=1'], job / log)
         except RuntimeError:
             (export / 'export_status.txt').write_text(failed + '\n', encoding='utf-8')
             raise

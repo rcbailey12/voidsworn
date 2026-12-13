@@ -66,23 +66,40 @@ func all_medals() -> Array:
 # A faction arc's ending (beat 3 fought). won: the Nemesis's last fight was won, which finishes the arc and pays its
 # rewards: the arc medal, the arc title, the flagship paint (switched on), and the unlock id stream B's rules read.
 # choices: {beat: option key}, kept for the Chronicle. Returns the Chronicle row.
-func record_arc_end(fac: String, admiral: String, rival: String, choices: Dictionary, won: bool, rival_fac: String = "") -> Dictionary:
+func record_arc_end(fac: String, admiral: String, rival: String, choices: Dictionary, won: bool, rival_fac: String = "", run_id: String = "") -> Dictionary:
+	var L: Dictionary = P.get("live", {}) if P.get("live") is Dictionary else {}
+	if run_id != "":
+		var settled_runs = P.get("arc_runs")
+		if settled_runs is Dictionary and settled_runs.has(run_id):
+			for existing in P.get("chronicle", []):
+				if existing is Dictionary and str(existing.get("run_key", "")) == run_id:
+					return existing
+			return {}
+		for existing in P.get("chronicle", []):
+			if existing is Dictionary and str(existing.get("run_key", "")) == run_id:
+				return existing
 	var A: Dictionary = arcs().get(fac, {})
 	var row := {"t": int(Time.get_unix_time_from_system()), "fac": fac, "arc": str(A.get("arc", fac)), "admiral": admiral, "rival": rival, "choices": choices, "won": won}
+	if run_id != "":
+		row["run_key"] = run_id
 	# the run facts the Chronicle shows (outlines.md, "What a Chronicle entry records")
-	var L: Dictionary = P.get("live", {})
 	row["said"] = L.get("arc_labels", {}).duplicate() if L.get("arc_labels") is Dictionary else {}
 	row["first_lost"] = str(L.get("first_lost", ""))
 	row["rival_fac"] = rival_fac
 	P["chronicle"].append(row)
 	if P["chronicle"].size() > 60:
 		P["chronicle"] = P["chronicle"].slice(P["chronicle"].size() - 60)
+	if run_id != "":
+		if not (P.get("arc_runs") is Dictionary):
+			P["arc_runs"] = {}
+		P["arc_runs"][run_id] = true
 	if won and not A.is_empty():
 		award(str(A["medal"]["id"]))
 		var first: bool = not P["arc_rewards"].has(fac)
 		var who: Array = P["arc_rewards"].get(fac, {}).get("admirals", []).duplicate()
 		if admiral != "" and not who.has(admiral):
 			who.append(admiral)
+			if L.get("admiral") == admiral: L["arc_title"] = A.get("title", "")
 		P["arc_rewards"][fac] = {"title": str(A.get("title", "")), "paint": str(A.get("paint", {}).get("id", "")), "unlock": str(A.get("unlock_variant", "")),
 			"first": P["arc_rewards"].get(fac, {}).get("first", row["t"]), "count": int(P["arc_rewards"].get(fac, {}).get("count", 0)) + 1, "admirals": who}
 		if first:
@@ -145,8 +162,9 @@ func arcs_finished(fac: String) -> int:
 # The last finished run with this faction: {} or its history row.
 func last_run_of(fac: String) -> Dictionary:
 	for i in range(P["history"].size() - 1, -1, -1):
-		if str(P["history"][i].get("fac", "")) == fac:
-			return P["history"][i]
+		var row = P["history"][i]
+		if row is Dictionary and str(row.get("fac", "")) == fac and not bool(row.get("abandoned", false)):
+			return row
 	return {}
 
 
@@ -169,7 +187,26 @@ static func _read_profile(text: String) -> Dictionary:
 	var base := default_profile()
 	for k in base:
 		if k != "v" and d.has(k) and typeof(d[k]) != typeof(base[k]): return {}
+	for row in d.get("history", []):
+		if not valid_history_row(row):
+			return {}
 	return d
+
+
+# Older saves can omit later fields. Check every present value before the History tab converts it.
+static func valid_history_row(row: Variant) -> bool:
+	if not row is Dictionary or not row.get("fac") is String or row["fac"].is_empty():
+		return false
+	for key in ["admiral", "admiral_name", "fac", "title", "title_name", "flagship"]:
+		if row.has(key) and not row[key] is String:
+			return false
+	for key in ["t", "sector", "battles", "kills", "lost", "captures", "mins"]:
+		var n: Variant = row.get(key, 0)
+		# Keep timestamps within calendar years 1970 through 9999 and counts within signed 32 bits.
+		var limit := 253402300799 if key == "t" else 2147483647
+		if not (n is int or n is float) or not is_finite(n) or n < 0 or n != floor(n) or n > limit:
+			return false
+	return not row.has("victory") or row["victory"] is bool
 
 
 func _migrate(d: Dictionary) -> Dictionary:
@@ -249,6 +286,11 @@ func award(id: String, note: String = "") -> void:
 	var m: Dictionary = P["medals"].get(id, {})
 	if m.is_empty():
 		new_medals.append(id)
+		# The signal queue drains each screen. Keep this run's first awards across Continue.
+		var live: Dictionary = P["live"]
+		if live.has("key"):
+			if not live.has("new_medals"): live["new_medals"] = []
+			live["new_medals"].append(id)
 		m = {"count": 0, "first": int(Time.get_unix_time_from_system()), "note": note}
 	m["count"] = int(m.get("count", 0)) + 1
 	P["medals"][id] = m
@@ -286,6 +328,7 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 			continue
 		var dead := _t(u.get("dead")) and not _t(u.get("fled"))
 		if str(u.get("side", "")) == "player":
+			if _t(u.get("reinf")): continue
 			if dead and not _t(u.get("captured")):
 				lost += 1
 				if str(L.get("first_lost", "")) == "" and str(u.get("name", "")) != "":
@@ -427,7 +470,7 @@ static func flagship_name(run: Dictionary) -> String:
 
 
 # Called once per run, at its end screen. Returns the summary row it added to the history.
-func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -> Dictionary:
+func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", abandoned := false) -> Dictionary:
 	var L := _live(run)
 	if bool(L.get("ended", false)):
 		return P["history"][P["history"].size() - 1] if P["history"].size() > 0 else {}
@@ -439,7 +482,9 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -
 			award("unbroken", "sector %d" % int(L["sector"]))
 	var title := title_for(L, fac)
 	var A := _adm(adm_id)
-	_add(A, "runs", 1)
+	if not A["titles"].has(title["id"]):
+		L["new_title"] = {"n": title["name"], "d": title["rule"]}
+	if not abandoned: _add(A, "runs", 1)
 	A["best"] = maxi(int(A.get("best", 0)), int(run.get("sector", 1)))
 	A["titles"][title["id"]] = int(A["titles"].get(title["id"], 0)) + 1
 	A["last_title"] = title["id"]
@@ -449,7 +494,7 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -
 		if A["flagships"].size() > 12:
 			A["flagships"] = A["flagships"].slice(A["flagships"].size() - 12)
 	var T: Dictionary = P["totals"]
-	_add(T, "runs", 1)
+	if not abandoned: _add(T, "runs", 1)
 	if victory:
 		_add(A, "wins", 1)
 		_add(T, "wins", 1)
@@ -461,13 +506,13 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "") -
 			P["won_facs"].append(fac)
 		if P["won_facs"].size() >= 6 and not P["medals"].has("six_banners"):
 			award("six_banners")
-	if float(T["runs"]) >= 10 and not P["medals"].has("long_service"):
+	if not abandoned and float(T["runs"]) >= 10 and not P["medals"].has("long_service"):
 		award("long_service")
 	var mins := 0
 	if float(run.get("t0", 0)) > 0:
 		mins = maxi(1, int(round((Time.get_unix_time_from_system() * 1000.0 - float(run["t0"])) / 60000.0)))
 	var row := {"t": int(Time.get_unix_time_from_system()), "admiral": adm_id, "admiral_name": admiral_name, "fac": fac, "victory": victory,
-		"sector": int(run.get("sector", 1)), "battles": int(L["battles"]), "kills": int(L["kills"]), "lost": int(L["lost"]),
+		"abandoned": abandoned, "sector": int(run.get("sector", 1)), "battles": int(L["battles"]), "kills": int(L["kills"]), "lost": int(L["lost"]),
 		"captures": int(L["captures"]), "title": title["id"], "title_name": title["name"], "flagship": fname, "mins": mins}
 	P["history"].append(row)
 	if P["history"].size() > HISTORY_MAX:

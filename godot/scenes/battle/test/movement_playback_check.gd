@@ -19,6 +19,9 @@ var world: Node3D
 
 
 func _init() -> void:
+	# Issue 3157: idle motion defaults on now; its clearance and dive heights assume a still hull, so this check runs with it off
+	# (idle_motion_check covers the motion and its jets).
+	OS.set_environment("VS_IDLE_MOTION", "0")
 	GUARD.arm(self, "movement_playback_check")
 	_run.call_deferred()
 

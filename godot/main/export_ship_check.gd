@@ -17,67 +17,26 @@ extends RefCounted
 # Static functions only; nothing here changes an asset. check() returns {"fails": [...], "notes": [...]}.
 
 const GEN_MANIFEST := "res://gen/manifest.json"
-const SHIP_SOURCES := "res://assets/ships"
+const GRAPH := preload("res://main/ship_export_graph.gd")
+const SHIP_SOURCES := GRAPH.SHIP_SOURCES
 const WING := preload("res://render/squadron_wing.gd")
-const PICTURES := ["png", "jpg", "jpeg", "webp"]
-const RESOURCES := ["scn", "tscn", "res", "tres"]
 
 
 static func _read(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
 		return null
-	return JSON.parse_string(FileAccess.get_file_as_string(path))
-
-
-# The path part of a ResourceLoader.get_dependencies entry ("uid://...::Type::res://path", or a plain path).
-static func dep_path(dep: String) -> String:
-	if not dep.contains("::"):
-		return dep
-	var p := dep.get_slice("::", 2)
-	if p == "":
-		p = ResourceUID.ensure_path(dep.get_slice("::", 0))
-	return p
+	var j := JSON.new()
+	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK else null
 
 
 # Every dependency of `path` that the package cannot provide.
 static func missing_deps(path: String) -> Array:
 	var out: Array = []
 	for d in ResourceLoader.get_dependencies(path):
-		var p := dep_path(str(d))
+		var p := GRAPH.dep_path(str(d))
 		if p == "" or not ResourceLoader.exists(p):
 			out.append(p if p != "" else str(d))
 	return out
-
-
-static func resource_roots(dir: String) -> Array:
-	var files: Array = []
-	files_under(dir, files)
-	return files.filter(func(p: String) -> bool: return p.get_extension() in RESOURCES)
-
-
-# Walk each resource once, but retain the edges to missing files so a stale cache cannot hide them.
-static func collect_dependencies(roots: Array, graph: Dictionary) -> void:
-	var pending := roots.duplicate()
-	while not pending.is_empty():
-		var p: String = pending.pop_back()
-		if graph.has(p) or not ResourceLoader.exists(p):
-			continue
-		var deps := PackedStringArray()
-		for entry in ResourceLoader.get_dependencies(p):
-			var dep := dep_path(entry)
-			deps.append(dep if dep != "" else entry)
-			if not dep.is_empty():
-				pending.append(dep)
-		graph[p] = deps
-
-
-static func referenced_ship_pictures(graph: Dictionary, sources := SHIP_SOURCES) -> Dictionary:
-	var pictures := {}
-	for p in graph:
-		for dep in graph[p]:
-			if ship_picture(dep, sources):
-				pictures[dep] = true
-	return pictures
 
 
 static func _painted(root: Node) -> bool:
@@ -90,33 +49,6 @@ static func _painted(root: Node) -> bool:
 			if m != null and m.albedo_texture != null:
 				return true
 	return false
-
-
-# A raw ship picture: a map or preview under the ship sources, never the micro-detail maps the game loads (issue 3081).
-static func ship_picture(path: String, sources := SHIP_SOURCES) -> bool:
-	if not path.begins_with(sources + "/"):
-		return false
-	var rel := path.trim_prefix(sources + "/")
-	if rel.begins_with("detail/") or rel.begins_with("test/"):
-		return false
-	return path.get_extension().to_lower() in PICTURES
-
-
-# Every file under `dir` as the game sees it: an exported package lists an imported picture as "<name>.import" and a
-# converted scene as "<name>.remap", so both are read back as the source name.
-static func files_under(dir: String, out: Array) -> void:
-	var da := DirAccess.open(dir)
-	if da == null or FileAccess.file_exists(dir.path_join(".gdignore")):
-		return
-	da.include_hidden = false
-	var names := {}
-	for f in da.get_files():
-		names[f.trim_suffix(".remap").trim_suffix(".import")] = true
-	for name in names:
-		out.append(dir.path_join(name))
-	for d in da.get_directories():
-		if not d.begins_with("."):
-			files_under(dir.path_join(d), out)
 
 
 # Loads one manifest file reference. kind: "scene", "mesh" or "texture". Returns "" or the reason it fails.
@@ -158,9 +90,14 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	if not (m is Dictionary):
 		fails.append("missing or unreadable: " + gen_manifest)
 		return {"fails": fails, "notes": notes}
+	if m.get("complete") != true or m.get("version") != 3 or m.has("next_ship"):
+		fails.append("incomplete generation (version, complete or next_ship): " + gen_manifest)
+	if not m.get("ships") is Dictionary or m["ships"].is_empty():
+		fails.append("missing or empty ships: " + gen_manifest)
+		return {"fails": fails, "notes": notes}
 	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "rocks": 0, "gen": 0}
 	var checked := {}   # gen files the manifest rows already checked
-	var ships: Dictionary = m.get("ships", {}) if m.get("ships") is Dictionary else {}
+	var ships: Dictionary = m["ships"]
 	for code in ships:
 		var row = ships[code]
 		if not (row is Dictionary):
@@ -199,9 +136,9 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	if str(m.get("field", "")) != "" and not FileAccess.file_exists(str(m["field"])):
 		fails.append("field %s: not in the package" % m["field"])
 	# Validate every generated resource, including damage and wrecks not listed in the manifest.
-	var gen_roots := resource_roots(gen_dir if gen_dir != "" else gen_manifest.get_base_dir())
+	var gen_roots := GRAPH.resource_roots(gen_dir if gen_dir != "" else gen_manifest.get_base_dir())
 	var graph := {}
-	collect_dependencies(gen_roots + checked.keys(), graph)
+	GRAPH.collect_dependencies(gen_roots + checked.keys(), graph)
 	for p in gen_roots:
 		if not graph.has(p):
 			fails.append("gen %s: not in the package" % p)
@@ -217,11 +154,13 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 		if not gone.is_empty():
 			fails.append("gen %s: missing dependencies %s" % [p, JSON.stringify(gone)])
 
-	var gen_pictures := referenced_ship_pictures(graph, sources)
+	var gen_pictures := GRAPH.referenced_ship_pictures(graph, sources)
 	# A picture may also be needed by a packed resource outside gen.
 	if sources == SHIP_SOURCES:
-		collect_dependencies(resource_roots("res://"), graph)
-	var needed := referenced_ship_pictures(graph, sources)
+		var packed: Array = []
+		GRAPH.files_under("res://", packed)
+		GRAPH.collect_dependencies(packed.filter(func(p: String) -> bool: return not GRAPH.ship_picture(p)), graph)
+	var needed := GRAPH.referenced_ship_pictures(graph, sources)
 	var resolved := 0
 	for p in needed:
 		if ResourceLoader.exists(p):
@@ -232,22 +171,34 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 		elif not gen_pictures.has(p):
 			fails.append("referenced ship picture not in the package: " + p)
 	var src_files: Array = []
-	files_under(sources, src_files)
+	GRAPH.files_under(sources, src_files)
 	for p in src_files:
-		if ship_picture(p, sources) and not needed.has(p):
+		if GRAPH.ship_picture(p, sources) and not needed.has(p):
 			fails.append("source ship picture shipped: " + p)
 	notes.append("referenced ship picture imports loaded: %d" % resolved)
 	# the squadron wing selector reads the tracked ship manifest, then loads gen/ships/<code>.scn for each wing it picks
 	var ship_manifest := WING.ship_manifest_path
 	var sm = _read(ship_manifest)
-	if not (sm is Dictionary) or not (sm.get("ships") is Dictionary):
+	if not (sm is Dictionary) or not (sm.get("ships") is Dictionary) or sm["ships"].is_empty():
 		fails.append("missing or unreadable: " + ship_manifest + " (the wing selector reads it)")
 	else:
+		for code in ships:
+			if not sm["ships"].has(code):
+				fails.append("unexpected generated ship: " + code)
 		var wings := 0
 		var seen := {}
 		for code in sm["ships"]:
 			var row = sm["ships"][code]
-			if not (row is Dictionary) or row.get("cls") != "Squadron" or not row.has("wing_role"):
+			if not row is Dictionary or not row.get("files") is Dictionary or not row["files"].has(code + ".glb"):
+				fails.append("invalid installed ship: " + code)
+				continue
+			if not ships.has(code):
+				fails.append("missing installed ship: " + code)
+			elif ships[code] is Dictionary:
+				for part in ["damage", "wreck"]:
+					if row["files"].has(code + "_" + part + ".glb") and not ships[code].has(part):
+						fails.append("ships/%s missing required %s" % [code, part])
+			if row.get("cls") != "Squadron" or not row.has("wing_role"):
 				continue
 			var key := "%s|%s" % [row.get("faction", ""), row["wing_role"]]
 			if seen.has(key):
@@ -258,7 +209,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 				continue   # an ambiguous pair: the wing draws the code-built craft on purpose
 			var p := WING.ship_cache_dir.path_join(pick + ".scn")
 			if not ships.has(pick):
-				notes.append("note: wing %s picks %s, which this build has not generated (code-built craft)" % [key, pick])
+				fails.append("wing %s missing generated model %s" % [key, pick])
 				continue
 			var why := _load_one(p, "scene")
 			if why != "":

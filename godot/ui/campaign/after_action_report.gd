@@ -3,6 +3,7 @@ extends RefCounted
 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
 const KILL_POINTS := 150
 const TAKEN_WEIGHT := 0.25
@@ -86,13 +87,8 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 	var k: float = ui.k
 	var best := mvp(rows)
 	var strip := PanelContainer.new()
-	var ink := StyleBoxFlat.new()
-	ink.bg_color = Color(GS.MAP_EMBER, 0.10)
-	ink.border_color = GS.MAP_EMBER
-	ink.border_width_left = maxi(1, UiScale.px(3, k))
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		ink.set_content_margin(side, UiScale.px(10, k))
-	strip.add_theme_stylebox_override("panel", ink)
+	strip.theme_type_variation = UiF2.VAR_PANEL
+	strip.add_theme_stylebox_override("panel", UiF2.make_stylebox("tab_active_normal.png", k, 12.0, 10.0))
 	var spotlight := ui.vbox(2) as VBoxContainer
 	strip.add_child(spotlight)
 	var captain: Dictionary = best["captain"]
@@ -130,7 +126,7 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 		identity.add_child(Kit.label(str(row["ship_name"]) + ("  (Lost)" if row["lost"] else ""), 19, k, col, GS.sheet_medium()))
 		identity.add_child(Kit.label(str(row["captain"]["full_name"]), 17, k, GS.TEXT2))
 		if row["lost"] and losses.has(row["ship_uid"]):
-			var link := Kit.button("View killmail", k, "quiet", open_loss.bind(losses[row["ship_uid"]]), 17)
+			var link := Kit.button("View loss record", k, "quiet", open_loss.bind(losses[row["ship_uid"]]), 17)
 			link.name = "ViewKillmail"
 			link.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			identity.add_child(link)

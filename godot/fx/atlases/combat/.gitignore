@@ -1,0 +1,2 @@
+# Keep lossless import settings for combat VFX flow, thickness, and normal channels.
+!**/*.png.import

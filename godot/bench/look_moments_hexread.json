@@ -1,0 +1,167 @@
+{
+ "about": "Issue 3317 (hex grid readability review, Round 1): rows runnable by look_bench.gd --part moments on main e2816c3c (frontier and dead-star skies, V16_37 Sunward Vigil and I15_11 Glasswright Prism, rest and tgt_selected ember ring via MARK_SHADER, 1:1 1280x720 crops at cam 170 and cam 26). NOTE: look_bench.gd --part moments on main draws no render/board.gd hex grid, move rings, target rings, hover rim, planning ghost, tactical Z grid, or altitude drop-lines (see look_bench.gd line 46); use PR 3084 godot/bench/drop_lines_3067.gd against battle.tscn to capture those live-board states across main, PR 3084, and neon/wip-hexread-a/b/c.",
+ "cameras": [
+  170,
+  26
+ ],
+ "cell": [
+  1280,
+  720
+ ],
+ "crop": {
+  "170": [
+   1280,
+   720
+  ],
+  "26": [
+   1280,
+   720
+  ]
+ },
+ "rows": [
+  {
+   "id": "hexread_frontier_rest",
+   "label": "Frontier sky: V16_37 and I15_11 at rest (1:1 crop)",
+   "group": "3317 hex readability",
+   "deadstar": false,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_at": [
+    -26,
+    0
+   ],
+   "tgt_at": [
+    26,
+    0
+   ],
+   "expect_att_code": "V16_37",
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "pair",
+   "do": "hold",
+   "tgt_selected": false,
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "hexread_frontier_select",
+   "label": "Frontier sky: I15_11 selected (MARK_SHADER ember ring, 1:1 crop)",
+   "group": "3317 hex readability",
+   "deadstar": false,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_at": [
+    -26,
+    0
+   ],
+   "tgt_at": [
+    26,
+    0
+   ],
+   "expect_att_code": "V16_37",
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "do": "hold",
+   "tgt_selected": true,
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "hexread_deadstar_rest",
+   "label": "Dead-star Hollow Sun sky: V16_37 and I15_11 at rest (1:1 crop)",
+   "group": "3317 hex readability",
+   "deadstar": true,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_at": [
+    -26,
+    0
+   ],
+   "tgt_at": [
+    26,
+    0
+   ],
+   "expect_att_code": "V16_37",
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "pair",
+   "do": "hold",
+   "tgt_selected": false,
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "hexread_deadstar_select",
+   "label": "Dead-star Hollow Sun sky: I15_11 selected (MARK_SHADER ember ring, 1:1 crop)",
+   "group": "3317 hex readability",
+   "deadstar": true,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "att_at": [
+    -26,
+    0
+   ],
+   "tgt_at": [
+    26,
+    0
+   ],
+   "expect_att_code": "V16_37",
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "do": "hold",
+   "tgt_selected": true,
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  }
+ ]
+}

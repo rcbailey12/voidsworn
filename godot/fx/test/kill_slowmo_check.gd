@@ -100,16 +100,21 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0, flagship := fals
 			var mat := _core_material(fx)
 			if mat != null:
 				checked_core = true
+				var core_mod = load("res://fx/layers/core.gd")
+				var cap_px: float = float(core_mod.death_pixels("capital")) * 0.82
+				var cr_px: float = float(core_mod.death_pixels("cruiser")) * 0.82
 				if capital:
-					_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), 423.0 * 0.42)
-						and is_equal_approx(float(mat.get_shader_parameter("read_pixels")), 330.0 * 0.42), "reactor card and its pixel floor both shrink")
-					_check(is_equal_approx(float(mat.get_shader_parameter("intensity")), 1.8 if on else 0.9)
-						and bool(mat.get_shader_parameter("fade_soft_opacity")), "capital reactor peaks at 1.8, with a dim transparent soft path")
+					_check(bool(mat.get_shader_parameter("baked_palette"))
+						and is_equal_approx(float(mat.get_shader_parameter("min_pixels")), cap_px),
+						"capital plays Stage 2 death_sunward_core at capital tier scale")
+					_check((float(mat.get_shader_parameter("intensity")) > 1.0 and float(mat.get_shader_parameter("soft_flash")) == 0.0) if on
+						else (float(mat.get_shader_parameter("intensity")) <= 1.0 and float(mat.get_shader_parameter("soft_flash")) == 1.0),
+						"capital Stage 2 core uses bright path normally and dampened soft path under Reduce Flashing")
 				else:
-					_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), float(DEATH.CORE_FLASH_PX["cruiser"]))
-						and is_equal_approx(float(mat.get_shader_parameter("read_pixels")), float(DEATH.CORE_READ_PX["cruiser"]))
-						and is_equal_approx(float(mat.get_shader_parameter("intensity")), 6.0),
-						"a cruiser-class flagship still uses its cruiser core card, not the capital reactor")
+					_check(bool(mat.get_shader_parameter("baked_palette"))
+						and is_equal_approx(float(mat.get_shader_parameter("min_pixels")), cr_px)
+						and float(mat.get_shader_parameter("intensity")) > 1.0,
+						"a cruiser-class flagship still uses its cruiser tier Stage 2 core scale, not capital")
 		if skip_at >= 0.0 and absf(real_t - skip_at) < 0.5 / 60.0:
 			fx.skip_death_slowmo()
 		if fx._death_slow_left > 0.0:
@@ -146,7 +151,10 @@ func _check_jolt(fx, s, calm: bool) -> void:
 
 
 func _core_material(fx) -> ShaderMaterial:
-	for node in fx.get_children():
+	for node in fx.find_children("*", "MeshInstance3D", true, false):
+		if str(node.get_meta("death_vfx_asset", "")) == "death_sunward_core" \
+				and is_equal_approx(float(node.get_meta("death_core_beat", 0.0)), 1.0):
+			return (node as MeshInstance3D).material_override as ShaderMaterial
 		if node.get_meta("fx_picture_kind", "") == "flash" and str(node.get_meta("pic_key", "")).begins_with("fbs|"):
 			return (node as MeshInstance3D).material_override as ShaderMaterial
 	return null

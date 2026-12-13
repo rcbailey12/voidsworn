@@ -13,5 +13,7 @@ assets/ships/*/
 # Issue 2001: keep the trial tiles' normal compression and packed data settings.
 !assets/ships/detail/mm_trial/*.png.import
 !world/detail/mm_trial/*.png.import
+# Issue 3531: UI-F2 9-patch chrome PNGs require lossless compression and mipmaps disabled for crisp borders.
+!ui/theme/ui_f2/*.png.import
 # Godot 4 regenerates .uid files; the repo does not track new ones.
 *.uid

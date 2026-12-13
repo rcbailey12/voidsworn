@@ -1,0 +1,84 @@
+{
+ "about": "Issue 3018 rollout (Ryan Dec 6 'Roll it out'; Board Dec 9): B16_23, B19_11, B20_11 review bakes with the satin shell and 3019 wound, at rest at cams 26 and 170. Review bake, not installed. layer_split: look_bench refuses this file unless VS_LAYER_SPLIT turns every layer on.",
+ "cameras": [
+  26,
+  170
+ ],
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "26": [
+   1920,
+   1080
+  ],
+  "170": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "roll_B16_23",
+   "group": "chorus rollout",
+   "label": "Chorus B16_23 (Ninefold Maw flagship), satin shell rollout review bake | review bake, not installed",
+   "tgt": [
+    "chorus",
+    "Bio-titan"
+   ],
+   "expect_code": "B16_23",
+   "strict": true,
+   "do": "hold",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "roll_B19_11",
+   "group": "chorus rollout",
+   "label": "Chorus B19_11 (drone frigate), satin shell rollout review bake | review bake, not installed",
+   "tgt": [
+    "chorus",
+    "Frigate"
+   ],
+   "expect_code": "B19_11",
+   "strict": true,
+   "do": "hold",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "roll_B20_11",
+   "group": "chorus rollout",
+   "label": "Chorus B20_11 (spitter destroyer), satin shell rollout review bake | review bake, not installed",
+   "tgt": [
+    "chorus",
+    "Destroyer"
+   ],
+   "expect_code": "B20_11",
+   "strict": true,
+   "do": "hold",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  }
+ ],
+ "layer_split": "all"
+}

@@ -69,28 +69,38 @@ static func shape_tag(cage := true) -> String:
 		TAUBIN_MU, FLOOR, int(FOLD_DEG), UNFOLD_ROUNDS]
 
 
-static func surface_texture(style: int) -> Texture2D:
+static func _tex(fx, path: String) -> Texture2D:
+	var cache = fx.get("_shield_textures") if fx != null else null
+	if cache is Dictionary and (cache as Dictionary).has(path):
+		return cache[path] as Texture2D
+	var t := load(path) as Texture2D
+	if cache is Dictionary:
+		cache[path] = t
+	return t
+
+
+static func surface_texture(style: int, fx = null) -> Texture2D:
 	match style:
-		1: return load(PATH_MERIDIAN) as Texture2D
-		2: return load(PATH_HULLBREAKER) as Texture2D
-		3: return load(PATH_GLASSWRIGHT) as Texture2D
-		_: return load(PATH_SUNWARD) as Texture2D
+		1: return _tex(fx, PATH_MERIDIAN)
+		2: return _tex(fx, PATH_HULLBREAKER)
+		3: return _tex(fx, PATH_GLASSWRIGHT)
+		_: return _tex(fx, PATH_SUNWARD)
 
 
 static func material(fx, style := 0) -> ShaderMaterial:
 	var low := low_quality(fx)
 	var mat: ShaderMaterial = fx.mat(SHADER, 2, "#define CAGE_LOW\n" if low else "", "mat shield cage" + (" low" if low else ""))
-	mat.set_shader_parameter("shield_surface", surface_texture(style))
-	mat.set_shader_parameter("shield_ripple", load(PATH_RIPPLE) as Texture2D)
-	mat.set_shader_parameter("shield_events", load(PATH_EVENTS) as Texture2D)
+	mat.set_shader_parameter("shield_surface", surface_texture(style, fx))
+	mat.set_shader_parameter("shield_ripple", _tex(fx, PATH_RIPPLE))
+	mat.set_shader_parameter("shield_events", _tex(fx, PATH_EVENTS))
 	return mat
 
 
 static func fitted_material(fx, style := 0) -> ShaderMaterial:
 	var mat: ShaderMaterial = fx.mat(SH.SHIELD, 2)
-	mat.set_shader_parameter("shield_surface", surface_texture(style))
-	mat.set_shader_parameter("shield_ripple", load(PATH_RIPPLE) as Texture2D)
-	mat.set_shader_parameter("shield_events", load(PATH_EVENTS) as Texture2D)
+	mat.set_shader_parameter("shield_surface", surface_texture(style, fx))
+	mat.set_shader_parameter("shield_ripple", _tex(fx, PATH_RIPPLE))
+	mat.set_shader_parameter("shield_events", _tex(fx, PATH_EVENTS))
 	return mat
 
 

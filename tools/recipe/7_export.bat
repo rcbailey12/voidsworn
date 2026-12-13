@@ -34,7 +34,9 @@ set "PC_GPU_MODE=none"
 set "TMO_STEP=recipe 7 game export"
 set "EXPORT_MAPS_ARG="
 if defined EXPORT_MAPS set "EXPORT_MAPS_ARG=maps=%EXPORT_MAPS%"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_EXPORT_CAP% "%B%" -b "%JOB%\%CELL%.blend" --python-exit-code 1 -P "%RC%\export7.py" -- "%R209_SHIP%" "%EX%" %EXPORT_MAPS_ARG% %UNB% > "%JOB%\log_export.txt" 2>&1
+set "EXPORT_CONTACT_ARG="
+if "%EXPORT_CONTACT%"=="1" set "EXPORT_CONTACT_ARG=contact=1"
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_EXPORT_CAP% "%B%" -b "%JOB%\%CELL%.blend" --python-exit-code 1 -P "%RC%\export7.py" -- "%R209_SHIP%" "%EX%" %EXPORT_MAPS_ARG% %EXPORT_CONTACT_ARG% %UNB% > "%JOB%\log_export.txt" 2>&1
 if errorlevel 1 (echo Stage 7 FAILED: the game export exited %ERRORLEVEL%. See %JOB%\log_export.txt & goto bad)
 endlocal
 findstr /c:"[export7]" "%JOB%\log_export.txt"

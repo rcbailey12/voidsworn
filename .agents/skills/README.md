@@ -27,17 +27,21 @@ Ryan's word: Claude-Code-Game-Studios, gd-agentic-skills --all, the full obra/su
 
 ## House notes (these win over the skill text)
 
-- **Tracker and domain docs**: `docs/agents/issue-tracker.md` and `docs/agents/domain.md` stand in for
-  `/setup-matt-pocock-skills`. No triage labels, no `docs/adr/`: rules go in RULEBOOK with a FINDINGS row.
+- **to-spec and to-tickets** use `docs/agents/issue-tracker.md`. Before publishing, put the fixed job block first,
+  including one Tier and a branch matching the owner. Use the owner label and skip upstream triage labels.
+- **domain-modeling** uses `GLOSSARY.md` and `docs/agents/domain.md`. Propose decisions in RULEBOOK or the relevant
+  playbook with a FINDINGS row (R214). These guides replace `/setup-matt-pocock-skills`. Skip glossary maps and ADRs.
 - **Only Ryan rules.** A skill that says "decide", "record a decision" or "apply" means: propose it. The Board merges.
 - **Ryan is not a coder.** Anything he runs is a double-click .bat (RULEBOOK 1.4). The wizard skill is a disabled stub:
   its upstream bash template (reads .env, sets GitHub secrets) is not installed; a wizard for Ryan is a .bat. Questions to him follow RULEBOOK 1.5 and 1.8.
 - **Reports**: improve-codebase-architecture writes its HTML report outside the repo; in a project thread publish it as
   an artifact instead of opening a browser.
-- **Reviews**: the built-in `/code-review` stays the default code review seat (R406); pocock-code-review adds the
-  spec axis when an issue brief exists.
-- **independent-audit** runs in every Opus, Codex and Muse review of a Godot FX, rendering, ship import, audio or
-  battle-feel PR, before merge and before its GPU capture (RULEBOOK 3.13).
+- **pocock-code-review** checks standards and spec within the assigned review. Follow RULEBOOK 2.10 for reviewer
+  eligibility and exceptions, and HANDOFF.md section 0 for dispatch. Keep R406's ban on duplicate paid OpenAI review
+  where Artoo or Claude code review covers the PR.
+- **independent-audit** is mandatory at review for Godot FX, rendering, ship import, audio and battle-feel PRs
+  (RULEBOOK 3.13). Quick look_bench captures may run on green at that head. Heavy captures also require a passed
+  review at that head. Repeat after a push (3.12).
 - **godot-verify** is the habit behind the CI rule that a Godot check greps for `SCRIPT ERROR` instead of trusting exit
   code 0. Run Godot as `godot --headless --path godot ...` from the repo root.
 - No em dashes in anything written for this repo (the vendored skill files are copied unchanged).

@@ -59,6 +59,7 @@ assert(/if "%OJ_KEEP_CHECKOUTS%"=="1"/.test(tail), 'OJ_KEEP_CHECKOUTS=1 keeps th
 // Issue 1396 (Board, Nov 22): the tail starts the relay waiter hidden, after the result, only with the drop step on.
 assert(/if not defined OJ_SENT if defined OJ_DROP if not "%OJ_NO_DROPWAIT%"=="1" set "OJ_WAIT=1"\nset "OJ_DROPWAIT_ATTEMPT=%OJ_OUT%"\n[\s\S]*if defined OJ_WAIT powershell [^\n]*\$ErrorActionPreference = 'Stop'; Start-Process -WindowStyle Hidden [^\n]*dropwait' -f \$env:OJ_PS\)"/.test(tail) && tail.indexOf('dropwait') > tail.indexOf('dropcheckouts "%OJ_OUT%"'), 'only an unrelayed drop candidate still starts the relay waiter');
 assert(/if defined OJ_WAIT if errorlevel 1 \([^\n]*could not be started[^\n]*\) else \([^\n]*hidden waiter clears them/.test(tail) && !/-RedirectStandard/.test(tail), 'a failed launch is logged as one, and the start is never redirected (review of PR 1644)');
+assert(/set "JW_KEEP_ATTEMPT_LEASE=1"[\s\S]*call "%JW%" end[\s\S]*slotrelease "%OJ_OUT%" relay[\s\S]*if not "%OJ_RC%"=="0" if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease[\s\S]*relay_push\.ps1" "%OJ_JOB%" "%OJ_OUT%" results[\s\S]*dropcheckouts "%OJ_OUT%"[\s\S]*if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease\nset "JW_KEEP_ATTEMPT_LEASE="\nexit \/b %OJ_RC%/.test(tail), 'issue 3431: tail keeps the attempt lease through cache save, slot release, relay and checkout trim and releases it last');
 console.log('PASS head: tools_live only, new attempt folder, job_wrap init, watchdog hashes, throwaway profile, options hash, safe ships copy, honest tail');
 
 // ---------------------------------------------------------------- static contract: the template
@@ -100,6 +101,9 @@ assert(/\$state -ne 'PASS'[\s\S]*Assert-Relayed \$attempt[\s\S]*HEAD is no longe
 assert(/\$code\[0\] -ne ' '[^\n]*staged: /.test(psCode), 'a staged change is listed as staged, which Save-Leftovers refuses');
 assert(/Assert-Relayed \(Join-Path \$jobDir 'out'\)[\s\S]*Get-KeptWork \$repo \$null/.test(psCode.slice(psCode.indexOf("'droprepo' {"))), 'the publish removes the clone only after the relay');
 assert(/\[IO\.File\]::AppendAllText\(\(Join-Path \$attempt 'checkouts\.txt'\)/.test(psCode), 'the checkout step lists what it made');
+assert(/function New-SlotRelayProbe\(\$use\)[\s\S]*Looked = \$false[\s\S]*Blobs = \$null[\s\S]*Tip = \$null[\s\S]*Ref = \$null[\s\S]*Checked = \$false[\s\S]*Confirmed = \$false/.test(psCode), 'New-SlotRelayProbe initializes every relay probe key (issue 3657)');
+assert(/\$relayProbe = New-SlotRelayProbe \(Get-SlotLastUse \$dir\)/.test(psCode), 'Get-SlotUnexplained initializes its relay probe via New-SlotRelayProbe (issue 3657)');
+assert(/Test-SlotRecoveryCopy \$file \$rel '' \$null/.test(psCode), 'Get-QuarantineWork passes explicit $null relay probe to Test-SlotRecoveryCopy (issue 3657)');
 console.log('PASS ps1: shared mirror lock, full pins, deletes only through the link-safe walk of its own checkouts');
 
 const windows = process.platform === 'win32';

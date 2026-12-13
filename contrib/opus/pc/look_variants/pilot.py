@@ -274,8 +274,8 @@ def bake_one(out, variant, pin):
     env = pc_env()
     env.update(SHIP=recipe, RECIPE_NOPAUSE='1',
                R209_PAINT_ROOT=str(paint.parent), R209_CONTRAST_PREVIEW_ROOT=str(out))
-    if variant != 'C0':
-        env['R209_LOOK_VARIANT'] = variant
+    # Issue 3018 run 3: an unset switch now builds C1+A3b on every Chorus hull, so the C0 control names itself.
+    env['R209_LOOK_VARIANT'] = variant
     run(leg / 'stage5.txt', RECIPE / '5_paint_bake.bat', env=env)
     log = (paint / 'log_bake.txt').read_text(encoding='utf-8', errors='replace')
     coverage = None

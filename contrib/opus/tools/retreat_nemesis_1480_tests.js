@@ -49,7 +49,7 @@ for (const cs of FX.cases) {
   } else if (cs.kind === 'eclipse_boss') {
     T.RUN.sector = 3; const N = T.ensureNemesis(); N.fac = 'deathless'; N.revived = cs.revived; N.dead = false; N.met = cs.revived ? 2 : 3;
     const boss = [].concat(...T.RUN.map.cols).find(x => x.type === 'boss');
-    check(cs.name, () => T.nemNodeIs(boss) === cs.expect.boss && T.nemNodeTag(boss) === cs.expect.tag);
+    check(cs.name, () => T.nemNodeIs(boss) === cs.expect.boss && T.nemNodeTag(boss) === (cs.expect.browserTag || cs.expect.tag));
   } else if (cs.kind === 'eclipse_wait') {
     // the revive put met back a sector: no late fight, strike or full clock may take the meeting before the boss
     T.RUN.sector = 3; const N = T.ensureNemesis(); N.fac = 'deathless'; N.revived = true; N.dead = false; N.met = 2; T.RUN.nemStrike = false; T.RUN.nemClock = 0;

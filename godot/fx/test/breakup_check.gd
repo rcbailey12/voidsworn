@@ -173,47 +173,26 @@ func _opening_blast(quality: String, cold := false) -> void:
 			birth_gap.y = 0.0
 			axis = birth_gap.normalized()
 			initial = birth_gap.length()
+			var legacy_lobes := 0
+			var seam_cards := 0
 			for node: Node3D in w.nodes:
-				var card := node.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
-				if card == null: continue
-				var mat := card.material_override as ShaderMaterial
-				var fire_born := float(mat.get_shader_parameter("born"))
-				check(is_equal_approx(fire_born, ignition) and float(mat.get_shader_parameter("lifetime")) <= 0.70,
-					tag + " split fire starts on ignition and ends within 0.70 FX seconds")
-				var old_px := 185.0 * (60.0 / 170.0) / 0.32 * 0.96  # Cruiser peak at bc098360.
-				var gain_px := float(mat.get_shader_parameter("min_pixels")) / old_px
-				var gain_world := float(mat.get_shader_parameter("extent")) / (old_px * DEATH.STAGING_UNITS_PER_PIXEL)
-				# Run 5: no lobe card past 1.3x. Run 6: every side lobe's centre stays on the cut, inside the hull's cross
-				# section there and within SPLIT_LOBE_REACH of the centre lobe's visible flame radius, so all three overlap.
-				var lobes := 0
-				var on_cut := true
-				var worst := 0.0
-				var reach := float(mat.get_shader_parameter("extent")) * PILOT.SPLIT_FLAME_RADIUS * PILOT.SPLIT_LOBE_REACH
-				var hull_xf: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
-				var box: AABB = s.hull.box
-				# Signed distance to the break plane (the tell's split axis in this piece's frame), not equal hull X.
-				var grow: Array = s.get_meta("death_grow", [])
-				var cut_n: Vector3 = (hull_xf.basis * (grow[3] as Vector3)).normalized() if grow.size() >= 4 else hull_xf.basis.x.normalized()
-				for lobe: Node in node.get_children():
-					if not (lobe is MeshInstance3D and lobe.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit"): continue
-					var lm := (lobe as MeshInstance3D).material_override as ShaderMaterial
-					var scale := float(lm.get_shader_parameter("min_pixels")) / old_px
-					check(scale <= PILOT.SPLIT_LOBE_MAX + 0.001, "%s no Sunward split fire lobe is magnified past %.2fx (%.2fx)" % [tag, PILOT.SPLIT_LOBE_MAX, scale])
-					lobes += 1
-					if lobe == card: continue
-					var at := hull_xf.affine_inverse() * (lobe as Node3D).global_position
-					var dist := (lobe as Node3D).global_position.distance_to(card.global_position)
-					worst = maxf(worst, dist / maxf(reach, 0.0001))
-					on_cut = on_cut and dist <= reach + 0.001 and absf(((lobe as Node3D).global_position - card.global_position).dot(cut_n)) <= 0.001 \
-						and at.y >= box.position.y - 0.001 and at.y <= box.end.y + 0.001 \
-						and at.z >= box.position.z - 0.001 and at.z <= box.end.z + 0.001
-				check(is_equal_approx(gain_px, PILOT.SPLIT_LOBE_MAX) and is_equal_approx(gain_px, gain_world)
-					and is_equal_approx(float(mat.get_shader_parameter("split_fire_growth")), gain_px) and lobes == 3,
-					"%s Sunward split fireball draws %d lobes, centre lobe %.2fx in world space and at the pixel floor" % [tag, lobes, gain_px])
-				check(on_cut and worst > 0.3,
-					"%s every Sunward side lobe sits on the cut seam inside the hull's cross section (largest offset %.2f of the reach)" % [tag, worst])
-				peak = fire_born - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
-				break
+				for child: Node in node.get_children():
+					if not (child is MeshInstance3D): continue
+					if str(child.get_meta("pilot_kind", "")) == "lw_core_sunward_heavy_hit":
+						legacy_lobes += 1
+					if str(child.get_meta("death_vfx_asset", "")) != "death_sunward_core": continue
+					if str(child.get_meta("death_vfx_role", "")) != "seam_break_blast": continue
+					var mat := (child as MeshInstance3D).material_override as ShaderMaterial
+					if mat == null: continue
+					seam_cards += 1
+					var fire_born := float(mat.get_shader_parameter("born"))
+					check(is_equal_approx(fire_born, ignition) and float(mat.get_shader_parameter("lifetime")) <= 0.70
+						and bool(mat.get_shader_parameter("baked_palette")),
+						tag + " Stage 2 seam blast starts on ignition, uses baked_palette, and ends within 0.70 FX seconds")
+					if peak < 0.0:
+						peak = fire_born - ignition + float(mat.get_shader_parameter("heat_hold"))
+			check(seam_cards >= 1 and legacy_lobes == 0,
+				"%s Sunward split draws Stage 2 death_sunward_core (%d) with zero legacy heavy_hit overlays (%d)" % [tag, seam_cards, legacy_lobes])
 			continue
 		var frames := frame - born_frame
 		var gap := ((b.global_position - a.global_position).dot(axis) - initial) / float(s.hull.L)
@@ -232,20 +211,14 @@ func _opening_blast(quality: String, cold := false) -> void:
 		print("SUNWARD_COLD_CUT ignition=%.3f s from kill, first_gap=+%.3f s FX (%d ticks at 60 Hz), fire_peak=+%.3f s FX" %
 			[ignition - float(s.get_meta("death_start")), first_part, part_frame, peak])
 	else:
-		var flashes: Array = tell.get("flash", {}).values()
 		var cores: Array = tell.get("core", {}).values()
-		# The soft magazine pops also use the shared fire. Unlike the chain flashes they have no flash card.
-		var short_cores := cores.filter(func(card: Vector3) -> bool: return card.z <= 0.20)
-		check(flashes.size() == 3 and short_cores.size() == 3,
-			"%s draws three seam flashes and short hot cores (%d flashes, %d short cores)" % [tag, flashes.size(), short_cores.size()])
-		var main_px := float(DEATH.CORE_FLASH_PX["cruiser"]) * (60.0 / 170.0) / 0.32
-		check(flashes.all(func(card: Vector3) -> bool: return card.x <= main_px * 0.33 and card.y <= float(s.hull.L) * 0.19),
-			tag + " keeps each seam flash within a third of the split card and local to the hull")
-		check(cores.all(func(card: Vector3) -> bool: return card.x <= main_px * 0.25 and card.y <= float(s.hull.L) * 0.14),
-			tag + " keeps all pre-break fire below a quarter of the split card and local to the hull")
+		check(cores.size() == 3,
+			"%s draws three Stage 2 seam tell blasts (%d)" % [tag, cores.size()])
+		check(cores.all(func(card: Vector3) -> bool: return card.y <= float(s.hull.L) * 0.25 and card.z <= 0.30),
+			tag + " keeps all pre-break seam tell blasts compact and local to the hull")
 		if quality == "high":
-			check(tell.get("smoke", {}).size() >= 3 and tell.get("sparks", {}).size() == 3,
-				tag + " keeps short vapour and authored sparks at each seam flash")
+			check(tell.get("sparks", {}).size() == 3,
+				tag + " keeps authored sparks at each seam tell blast")
 	fx.release()
 	world.queue_free()
 	await process_frame
@@ -254,14 +227,19 @@ func _opening_blast(quality: String, cold := false) -> void:
 func _sample_tell_cards(fx, tell: Dictionary) -> void:
 	for child in fx.get_children():
 		if not child is MeshInstance3D or not child.visible: continue
-		var kind: String = child.get_meta("pilot_kind", "")
-		if not kind.ends_with("_sunward_heavy_hit"): continue
-		var layer: String = child.get_meta("fx_picture_kind", "")
 		var m := child.material_override as ShaderMaterial
-		var cards: Dictionary = tell.get_or_add(layer, {})
+		if m == null: continue
 		var birth := Vector2i(child.get_instance_id(), child.get_meta("pic_gen", 0))
-		cards[birth] = Vector3(float(m.get_shader_parameter("min_pixels")),
-			float(m.get_shader_parameter("extent")), float(m.get_shader_parameter("lifetime")))
+		if str(child.get_meta("death_vfx_asset", "")) == "death_sunward_core" and str(child.get_meta("death_vfx_role", "")) == "tell_seam_pop":
+			var cards: Dictionary = tell.get_or_add("core", {})
+			cards[birth] = Vector3(float(m.get_shader_parameter("min_pixels")),
+				float(m.get_shader_parameter("extent")), float(m.get_shader_parameter("lifetime")))
+			continue
+		var kind: String = child.get_meta("pilot_kind", "")
+		if kind == "lw_sparks_sunward_heavy_hit":
+			var scards: Dictionary = tell.get_or_add("sparks", {})
+			scards[birth] = Vector3(float(m.get_shader_parameter("min_pixels")),
+				float(m.get_shader_parameter("extent")), float(m.get_shader_parameter("lifetime")))
 
 
 func _crack_near_hit() -> void:

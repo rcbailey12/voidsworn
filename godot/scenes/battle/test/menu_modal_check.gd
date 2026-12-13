@@ -116,7 +116,8 @@ func _run() -> void:
 		if u["side"] == "enemy" and not u["dead"] and foe == "":
 			foe = str(u["id"])
 	b.select(ship, "roster")
-	await _wait_idle(5000)
+	await _wait_idle(120000)
+	await _retreat_and_board(ship, foe)
 	if shots != "":
 		var cover := CanvasLayer.new()
 		cover.layer = 9   # under the HUD (10), over the board
@@ -214,6 +215,7 @@ func _run() -> void:
 	await _frames(3)
 	_check(_state() != before, "with the menu closed, B acts again")
 	await _grid_shortcut()
+	await _wait_idle(120000)  # The previous Brace hands play to the enemy.
 	await _overlay_escape()
 	# item 13: the end card keeps the keyboard after Esc, Esc (a menu over it opens and closes)
 	for early in [false, true]:
@@ -254,6 +256,37 @@ func _run() -> void:
 	b.hud.hide_end()
 	await _hold_end_cards()
 	b.hud.hide_end()
+	b._on_action("restart", null)
+	await _wait_idle(120000)
+	b.can_retreat = true
+	b.in_campaign = true
+	await _wait_for_orders()
+	var outcomes := []
+	var worker_at_finish := []
+	b.finished.connect(func(result):
+		outcomes.append(result.result)
+		worker_at_finish.append(b._threat_busy or b._threat_tid >= 0))
+	b._on_action("retreat", null)
+	await _frames(4)
+	# Scale-changing HUD rebuild with the Retreat prompt open must preserve confirmation identity.
+	UiScale.set_player(1.15)
+	b.hud._rebuild()
+	await _frames(4)
+	UiScale.set_player(1.0)
+	b.hud._rebuild()
+	await _frames(4)
+	_check(b.hud.menu != null and b.hud.menu_tag == "retreat_prompt", "HUD rebuild preserves the Retreat confirmation prompt")
+	# Select Retreat first, then start the threat worker immediately before Enter so confirmation runs while it is active.
+	await _key(KEY_DOWN)
+	b._threat_version = -1
+	b._threat_request()
+	var worker_started: bool = b._threat_busy or b._threat_tid >= 0
+	await _key(KEY_ENTER)
+	var deadline := Time.get_ticks_msec() + 20000
+	while outcomes.is_empty() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(worker_started and outcomes == ["retreat"] and worker_at_finish == [false] and b.ended and b.hud.menu == null,
+		"Retreat after resize waits for an active threat worker before settling once (started=%s outcomes=%s busy_at_finish=%s)" % [worker_started, outcomes, worker_at_finish])
 	b.queue_free()
 	await _frames(3)
 	print("MENU_MODAL fails=%d" % fails)
@@ -372,3 +405,47 @@ func _hold_end_cards() -> void:
 		_check(b.inspect == "" and b.hud.ledger.ship.is_empty() and b._panel_info().is_empty(), "C2: the end card clears the inspected enemy from the shelf")
 		b.hud.hide_end()
 		await _frames(2)
+
+
+func _wait_for_orders() -> void:
+	# Selecting a ship can start a threat calculation after the opening beat.
+	var deadline := Time.get_ticks_msec() + 120000
+	while (b.opening or not b._can_act()) and Time.get_ticks_msec() < deadline:
+		await process_frame
+
+
+func _retreat_and_board(ship: String, foe: String) -> void:
+	await _wait_for_orders()
+	var unchanged := _state()
+	_check(b._can_act(), "Retreat test starts on an actionable player turn")
+	b._on_action("retreat", null)
+	_check(b.hud.menu == null and not b.ended, "A battle without Retreat cannot open a prompt")
+	b.can_retreat = true
+	for campaign in [false, true]:
+		await _wait_for_orders()
+		b.in_campaign = campaign
+		b._on_action("retreat", null)
+		await _frames(4)
+		var focus := root.gui_get_focus_owner() as Button
+		_check(_focus_inside() and focus != null and focus.text == "Stay" and not b.ended, "Retreat opens on Stay (focus %s, menu %s, actionable %s)" % [focus.text if focus else "none", b.hud.menu != null, b._can_act()])
+		var message: String = b.hud._last.get("show_menu", ["", [], ""])[2]
+		_check(message.contains("10%") == campaign and message.contains("previous stop") == campaign,
+			"Retreat explains only the applicable cost and destination")
+		await _key(KEY_ESCAPE if campaign else KEY_ENTER)
+		await _frames(3)
+		_check(b.hud.menu == null and not b.ended and unchanged == _state(), "Escape and Stay preserve the battle")
+	b.in_campaign = false
+	b.can_retreat = false
+	await _wait_for_orders()
+	var enemy: Dictionary = b.api.unit(foe)
+	var move: Dictionary = b.api.reach(ship).filter(func(st): return st.cost > 0)[0]
+	b.plan = move
+	b.mode = "board"
+	b.hover = Vector2i(enemy.q, enemy.r)
+	b._on_click()
+	_check(b.sel == ship and is_same(b.plan, move) and b.mode == "board" and b.api.R.B.get("activeUnit") == null,
+		"An out-of-reach boarding click keeps the selected ship and plan")
+	b._plan_clear()
+	b.mode = ""
+	b.hover = Vector2i(99999, 99999)
+	b._refresh_ui()

@@ -8,7 +8,7 @@ extends RefCounted
 # length on one line; the window title follows TITLE.
 
 const TITLE := "Embers of the Hollow Sun"   # lore round 8, approved by Ryan Oct 27 (FINDINGS R59)
-const TAGLINE := "Command a fleet through three contested sectors to the Hollow Sun. Every hull you lose stays lost, and so does its captain."
+const TAGLINE := "Four thousand years after a dead star left six ancient cores adrift, six fleets race to the Hollow Sun. Every ship and captain you lose stays lost."
 
 const WORDMARK_PATH := "res://ui/campaign/fonts/Michroma-Regular.ttf"   # R436 C28: Michroma is the wordmark only
 const BODY_DIR := "res://ui/theme/fonts/"

@@ -40,9 +40,20 @@ sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath
 from geom import Part, P, D, frame, revolve, prism, octa, block, moved, ring_band, rod  # noqa: E402,F401
 import geom  # noqa: E402
 
+
+def load_identity():
+    """Load trim beside this kit, independent of the recipe's module search path."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'identity.py')
+    spec = importlib.util.spec_from_file_location('hegemony_identity', path)
+    identity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(identity)
+    return identity
+
+
 # R226: the part kinds that are machines (a machine never crosses a seam; it rides whole with one piece). The sensor fin is a
 # machine (pack.md section 6: "turrets, launchers and the sensor fin are machines and ride whole with their module").
-MACHINES = ('gun', 'engine', 'thruster', 'antenna', 'spinal',
+MACHINES = ('gun', 'engine', 'thruster', 'antenna', 'spinal', 'bow_launcher',
             'capbank', 'exchanger')   # issue 768: the Iron Mandate's canyon machinery rides whole with its module too
 
 # The Hegemony colour zones (factions.md: pale grey, steel-blue trim, implant-blue light strips; paint direction hegemony.md
@@ -60,12 +71,15 @@ MATS = {
     'hnozzle': ((0.62, 0.86, 1.0), 6.0),     # nozzle throat glow, blue-white
     'hlining': ((0.18, 0.40, 0.85), 1.2),    # nozzle inner walls, a dimmer blue so the dark lip reads
     'hwin': ((0.72, 0.88, 1.0), 1.4),        # blue-white windows
+    'hinlay': ((0.22, 0.39, 0.62), 0),       # FS-hegemony (issue 2916): crisp anodized naval steel-blue trim inlay
+    'hbevel': ((0.52, 0.58, 0.67), 0),       # FS-hegemony (issue 2916 R2): machined brushed-titanium bevel alloy
+    'hgunmetal': ((0.055, 0.070, 0.095), 0), # FS-hegemony (issue 2916 R2): dark machined gunmetal-titanium structural base
     # insides (cutaway only; factions.md "Inside: white corridors, blue emergency light, racks of identical equipment")
     'hcorr': ((0.70, 0.73, 0.76), 0),        # white corridors and crew decks
     'hrack': ((0.30, 0.38, 0.48), 0),        # racks of identical equipment
     'hemerg': ((0.15, 0.40, 0.95), 0.6),     # blue emergency light strips
 }
-METALLIC = ('hmetal', 'htrim')
+METALLIC = ('hmetal', 'htrim', 'hinlay', 'hbevel', 'hgunmetal')
 
 SUBPARTS = {
     'engine': ['housing', 'lip', 'lining', 'throat', 'vane', 'band'],
@@ -94,6 +108,7 @@ SUBPARTS = {
     # issue 1413 (hegemony_O3, the Relay beacon): the oversized recessed relay lens
     'relay_lens': ['face', 'ring', 'lens', 'glow'],
     'bomb_tube': ['housing', 'frame', 'collar', 'bore', 'ring', 'back', 'warhead'],
+    'bow_launcher': ['housing', 'frame', 'collar', 'liner', 'rail', 'ring', 'back', 'warhead'],
 }
 
 
@@ -404,7 +419,9 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
     # R540: the straight seams are cut into the housing's hgrey2 finish.
     # The sleeve and its structural bands stay, but not the surface appliques.
     p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((t * 1.2 + body_len, 0, 0)),
-                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True)
+                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True,
+                 shape='rect', width=w, height=h, aspect=w / max(h, 1e-6),
+                 recess=depth * 0.62, inner_r=min(hw, hh) * throat)
     return p
 
 
@@ -448,6 +465,13 @@ WEAPONS = {
                 'the ion trench: a lined recess with a trim frame round its mouth, an armoured mantlet on its back wall, two short '
                 'thick containment barrels side by side (the lance barrel: breech sleeve, coil rings, vented shroud, blue-lit bore) '
                 'that barely clear the face. Fixed forward (slot F).')),
+    'torp': dict(
+        name='Module torpedo', rules='data.js torp: 1 shot, 42 damage, range 6 (k torp); FAC_WNAMES hegemony torp = Module torpedo',
+        lore='Issue 1988 / 1943 (HT-C): Meridian destroyers carry cold-launched modular torpedoes in recessed armored bow silos.',
+        design=('Twin chamfered-octagonal modular bow silos recessed into the blunt bow face cheeks flanking the ion trench: '
+                'gunmetal embedded armored sleeve, proud brushed-titanium chamfered muzzle crown, anodized steel-blue collar band, '
+                'four machined face locking clamps and interior diagonal launch guide rails, recessed implant-blue arming ring, '
+                'and the next pyramidal HT-C warhead nose seated deep behind the launch-tail clearance. Fixed forward (slot F).')),
 }
 
 
@@ -916,6 +940,63 @@ def slit(w, h, depth=0.06, fr=0.035, back=0.02, pane=0.006, panes=None):
     return p
 
 
+
+def _clean_box(x0, x1, y0, y1, z0, z1):
+    """Closed 8-vertex, 6-quad manifold rectangular box with zero degenerate faces."""
+    verts = [
+        (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+        (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),
+    ]
+    faces = [
+        (0, 3, 2, 1), (4, 5, 6, 7),
+        (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+    ]
+    return verts, faces
+
+
+def pocket_slit(w, h, fr, depth, back, pane, recess):
+    """Three-pane viewport for a cut pocket. Frame and mullions are one closed piece of machined alloy."""
+    # Local X is up, local Y is along the hull, local Z points out.
+    mw = max(w * .026, .009)
+    xs = [-h / 2 - fr, -h / 2, h / 2, h / 2 + fr]
+    ys = [-w / 2 - fr, -w / 2, -w / 6 - mw / 2, -w / 6 + mw / 2,
+          w / 6 - mw / 2, w / 6 + mw / 2, w / 2, w / 2 + fr]
+    metal = {(i, j) for i in range(3) for j in range(7) if i != 1 or j % 2 == 0}
+    verts, faces, indices = [], [], {}
+
+    def point(i, j, front):
+        key = i, j, front
+        if key not in indices:
+            x, y = xs[i], ys[j]
+            if front:  # a crisp machined bevel on the outside shoulder, keeping aperture walls clean
+                x = x + .009 if i == 0 else x - .009 if i == 3 else x
+                y = y + .009 if j == 0 else y - .009 if j == 7 else y
+            indices[key] = len(verts)
+            verts.append(Vector((x, y, depth if front else -back)))
+        return indices[key]
+
+    for i, j in sorted(metal):
+        corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+        front = [point(*p, True) for p in corners]
+        rear = [point(*p, False) for p in corners]
+        faces.extend((tuple(front), tuple(reversed(rear))))
+        neighbours = ((i, j - 1), (i + 1, j), (i, j + 1), (i - 1, j))
+        for k, neighbour in enumerate(neighbours):
+            if neighbour not in metal:
+                n = (k + 1) % 4
+                faces.append((rear[k], rear[n], front[n], front[k]))
+
+    p = Part('slit')
+    p.add('frame', 'mount', 'hgunmetal', (verts, faces))
+    # Seat the glazing cleanly inside the cut blind pocket (strictly within the pocket cavity with zero
+    # degenerate faces and zero intersection with the hull skin walls behind the alloy frame).
+    z_back = max(pane, -0.0265)
+    z_front = max(z_back + 0.005, -recess)
+    p.add('glass', 'body', 'hwin', _clean_box(-h / 2 + .0012, h / 2 - .0012,
+                                              -w / 2 + .0012, w / 2 - .0012, z_back, z_front))
+    return p
+
+
 def thruster(r=0.3, nozzles=2):
     """an attitude or retro thruster (local +Z out; lore 3.4: retro thrusters make backing off cheap): a machined block with
     rectangular nozzle throats that have depth (R244: an opening is never a flat disc), a lip and a dark bore with a blue glow"""
@@ -931,7 +1012,8 @@ def thruster(r=0.3, nozzles=2):
         p.add('nozzleglow%d' % i, 'body', 'hlining', moved(_zblock(-r * 0.2, r * 0.2, -r * 0.12, r * 0.12, r * 0.44, r * 0.445), q))
     for c in p.comps:
         c['verts'] = [Vector((v.y, v.x, v.z)) for v in c['verts']]
-    p.fit = dict(out=D((0, 0, 1)))
+    mouths = [P(((i - (nozzles - 1) / 2) * r * 0.78, 0.0, r * 0.60)) for i in range(nozzles)]
+    p.fit = dict(out=D((0, 0, 1)), mouths=mouths, bore_radius=r * 0.26)
     return p
 
 
@@ -1116,6 +1198,115 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
     return p
 
 
+def _octa_ring(secs, yo=0.0, zo=0.0):
+    """Closed watertight hollow chamfered-octagonal sleeve along local +X.
+
+    secs: list of (x, (outer_hw, outer_hh, outer_ch), (inner_hw, inner_hh, inner_ch)) with strictly ascending x.
+    """
+    m = len(secs)
+    n = 8
+    V, F = [], []
+    for x, outer, _ in secs:
+        for (y, z) in octa(*outer, yo=yo, zo=zo):
+            V.append((x, y, z))
+    for x, _, inner in secs:
+        for (y, z) in octa(*inner, yo=yo, zo=zo):
+            V.append((x, y, z))
+    for j in range(m - 1):
+        for i in range(n):
+            i1 = (i + 1) % n
+            F.append((j * n + i, j * n + i1, (j + 1) * n + i1, (j + 1) * n + i))
+            F.append(((m + j) * n + i1, (m + j) * n + i, (m + j + 1) * n + i, (m + j + 1) * n + i1))
+    o_end = (m - 1) * n
+    i_end = (2 * m - 1) * n
+    for i in range(n):
+        i1 = (i + 1) % n
+        F.append((i1, i, m * n + i, m * n + i1))
+        F.append((o_end + i, o_end + i1, i_end + i1, i_end + i))
+    return V, F
+
+
+def bow_launcher(gap=1.98, bore_r=0.096, depth=0.56, reach=0.056, tail=0.32):
+    """Meridian Directorate modular forward torpedo launcher (Issue #1988, Module torpedo HT-C, slot F).
+
+    Built as ONE launcher part (type 'bow_launcher') with symmetric port and starboard recessed bow silos
+    (or a single centerline silo when gap == 0.0) so a 1-shot salvo alternates port/starboard cleanly and
+    passes weapon_match SPLIT. Local +X firing direction, +Y port, +Z up, x=0 at the bow face plane.
+    Every sub-mesh is closed, watertight, manifold, and positive-volume; all inner bore walls and the seated
+    next HT-C warhead sit clear of the battle-scale torpedo launch envelope.
+    """
+    p = Part('bow_launcher')
+    p.type = 'bow_launcher'
+    sides = ((gap * 0.5, 'p'), (-gap * 0.5, 's')) if gap > 0.0 else ((0.0, 'c'),)
+    wtip = min(reach - tail - 0.044, -0.312)
+    for cy, tag in sides:
+        # Embedded armored silo housing (role='mount': seats into the bow armor cheeks around the cut pocket).
+        p.add('housing_' + tag, 'mount', 'hgunmetal', _octa_ring([
+            (-depth, (0.170, 0.170, 0.044), (0.106, 0.106, 0.026)),
+            (-0.025, (0.170, 0.170, 0.044), (0.106, 0.106, 0.026)),
+            (-0.020, (0.174, 0.174, 0.046), (0.106, 0.106, 0.026)),
+            (0.018, (0.174, 0.174, 0.046), (0.106, 0.106, 0.026)),
+        ], yo=cy))
+        # Sealed dark rear breech bulkhead closing the silo back.
+        p.add('back_' + tag, 'mount', 'dark', block(-depth, -depth + 0.040, 0.114, 0.114, 0.028, yo=cy))
+        # Proud machined brushed-titanium chamfered muzzle crown (x >= +0.014, clear of bow face, seated on housing).
+        p.add('frame_' + tag, 'body', 'hbevel', _octa_ring([
+            (0.014, (0.166, 0.166, 0.044), (0.104, 0.104, 0.026)),
+            (0.038, (0.162, 0.162, 0.042), (0.104, 0.104, 0.026)),
+            (reach, (0.146, 0.146, 0.038), (0.112, 0.112, 0.028)),
+        ], yo=cy))
+        # Anodized naval steel-blue stepped collar band around the proud muzzle bezel.
+        p.add('collar_' + tag, 'body', 'hinlay', _octa_ring([
+            (0.020, (0.172, 0.172, 0.045), (0.156, 0.156, 0.041)),
+            (0.040, (0.169, 0.169, 0.044), (0.156, 0.156, 0.041)),
+        ], yo=cy))
+        # Dark milled silo inner liner running from the rear breech to the muzzle crown (strictly inside pocket).
+        p.add('liner_' + tag, 'body', 'hgrey2', _octa_ring([
+            (-depth + 0.035, (0.110, 0.110, 0.028), (0.098, 0.098, 0.024)),
+            (0.016, (0.110, 0.110, 0.028), (0.098, 0.098, 0.024)),
+        ], yo=cy))
+        # Four proud machined muzzle locking clamps + four recessed diagonal internal launch guide rails.
+        for k_, (yo_, zo_, hw_, hh_) in enumerate((
+            (0.0, 0.160, 0.034, 0.014),
+            (0.0, -0.160, 0.034, 0.014),
+            (0.160, 0.0, 0.014, 0.034),
+            (-0.160, 0.0, 0.014, 0.034),
+        )):
+            p.add('rail_clamp%d_%s' % (k_, tag), 'body', 'hmetal',
+                  block(0.014, 0.048, hw_, hh_, 0.004, yo=cy + yo_, zo=zo_))
+        for k_, (sy_, sz_) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
+            ang = math.atan2(sz_, sy_)
+            r_c = 0.114
+            M_r = (Matrix.Translation((0.0, cy + r_c * math.cos(ang), r_c * math.sin(ang)))
+                   @ Matrix.Rotation(ang, 4, 'X'))
+            p.add('rail_guide%d_%s' % (k_, tag), 'body', 'hmetal',
+                  moved(block(-depth + 0.035, 0.014, 0.010, 0.012, 0.003), M_r))
+        # Recessed implant-blue arming ring deep inside the silo throat (clear of launch bore).
+        p.add('ring_' + tag, 'body', 'hblue', _octa_ring([
+            (-0.140, (0.102, 0.102, 0.025), (0.094, 0.094, 0.023)),
+            (-0.100, (0.102, 0.102, 0.025), (0.094, 0.094, 0.023)),
+        ], yo=cy))
+        # Seated next ready HT-C Module Torpedo on a breech cradle, clear behind launch-tail clearance.
+        p.add('warhead_cradle_' + tag, 'body', 'hgunmetal',
+              block(-depth + 0.030, -depth + 0.075, 0.052, 0.052, 0.012, yo=cy))
+        p.add('warhead_body_' + tag, 'body', 'hgrey',
+              block(-depth + 0.065, wtip - 0.085, 0.064, 0.064, 0.016, yo=cy))
+        p.add('warhead_collar_' + tag, 'body', 'htrim',
+              block(wtip - 0.090, wtip - 0.070, 0.068, 0.068, 0.017, yo=cy))
+        p.add('warhead_nose_' + tag, 'body', 'hgrey', prism([
+            (wtip - 0.075, octa(0.062, 0.062, 0.016, yo=cy)),
+            (wtip - 0.008, octa(0.024, 0.024, 0.006, yo=cy)),
+        ]))
+        p.add('warhead_lens_' + tag, 'body', 'hlens',
+              block(wtip - 0.010, wtip, 0.018, 0.018, 0.005, yo=cy))
+    p.fit = dict(
+        exits=[dict(pos=P((reach, cy, 0.0)), axis=D((1, 0, 0)), radius=bore_r) for cy, _ in sides],
+        reach=reach,
+        radius=abs(gap) * 0.5 + 0.175,
+    )
+    return p
+
+
 def craft_drive(w, h, body_len, depth=None, cells=3):
     """a craft's drive (factions.md: a flat row of rectangular blue-white nozzles; the owner's rule for craft: nozzle clusters inside
     armoured blocks): one wide rectangular mouth w by h split by upright guide vanes into a row of cells, a thick machined lip,
@@ -1173,5 +1364,8 @@ def craft_drive(w, h, body_len, depth=None, cells=3):
     xb = xs + t * 0.4
     for (y0, y1, z0, z1) in ((-ow, ow, bz - t * 0.1, oz), (-ow, ow, -oz, -bz + t * 0.1), (bh - t * 0.1, ow, -bz, bz), (-ow, -bh + t * 0.1, -bz, bz)):
         p.add('band', 'mount', 'htrim', _zblock(xb, xb + t * 1.1, y0, y1, z0, z1))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((body_len, 0, 0)), body_r=max(bh, bz), w=w, h=h)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((body_len, 0, 0)),
+                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True,
+                 shape='rect', width=w, height=h, aspect=w / max(h, 1e-6),
+                 recess=dp * 0.62, inner_r=min(hw * 0.9, hh * th))
     return p

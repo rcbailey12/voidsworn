@@ -6,11 +6,13 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const PLANET := preload("res://world/world_planet.gd")
+const WORLD := preload("res://world/world.gd")
 const SMALL := Vector2i(16, 8)
 const PARITY_SIZE := Vector2i(256, 128)
 
 class GateBake extends BAKE:
 	var gate_key := ""
+	var fail_key := ""
 	var mock_board_key := ""
 	var mock_bc7_support := false
 	var gate := Semaphore.new()
@@ -18,22 +20,25 @@ class GateBake extends BAKE:
 	var interrupt_strip := false
 	var strips := 0
 
-	func _work(work: Dictionary) -> Dictionary:
+	func _work(work: Dictionary, worker: Worker) -> Dictionary:
+		if work.key == fail_key: return {}
 		if work.key == gate_key:
 			entered.post()
 			while not _should_stop() and not gate.try_wait(): OS.delay_msec(1)
 			if _should_stop(): return {}
 		if work.key == mock_board_key:
 			return _mip_result(bake_fixture(work.size), "baked", {}, false, work.get("bc7", false))
-		return super._work(work)
+		return super._work(work, worker)
 
 	func _supports_bc7() -> bool:
 		return mock_bc7_support
 
-	func _dispatch_strip(pipeline: RID, uniforms: RID, y: int, size: Vector2i) -> int:
-		var elapsed := super._dispatch_strip(pipeline, uniforms, y, size)
-		strips += 1
+	func _dispatch_strip(worker: Worker, pipeline: RID, uniforms: RID, y: int, size: Vector2i) -> int:
+		var elapsed := super._dispatch_strip(worker, pipeline, uniforms, y, size)
 		if interrupt_strip:
+			_mutex.lock()
+			strips += 1
+			_mutex.unlock()
 			entered.post()
 			while not _should_stop(): OS.delay_msec(1)
 		return elapsed
@@ -46,6 +51,47 @@ class GateBake extends BAKE:
 			img.generate_mipmaps()
 			maps.append(img)
 		return maps
+
+# Headless substitutes pixels only at the compute and canvas boundaries.
+# Both workers must enter compute before either can leave.
+class ParallelBake extends BAKE:
+	var entered := Semaphore.new()
+	var release := Semaphore.new()
+	var raster := false
+	var reject_second := false
+	var fail_device := Semaphore.new()
+	var drawing := 0
+
+	func _init() -> void:
+		worker_count = 2
+
+	func _display_renderer() -> String:
+		return "gl_compatibility" if raster else "forward_plus"
+
+	func _create_local_device() -> RenderingDevice:
+		return null
+
+	func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
+		entered.post()
+		if reject_second and worker.id == 1:
+			while not _should_stop() and not fail_device.try_wait(): OS.delay_msec(1)
+			if _should_stop(): return {}
+			return super._compute(worker, code, params, size, board, half_float)
+		while not _should_stop() and not release.try_wait(): OS.delay_msec(1)
+		if _should_stop(): return {}
+		return {"maps": _pixels(params, size), "stages": {}}
+
+	func _canvas(_code: String, params: Dictionary, size: Vector2i, _job: Dictionary = {}) -> Image:
+		drawing += 1
+		await get_tree().process_frame
+		drawing -= 1
+		return _pixels(params, size)
+
+	static func _pixels(params: Dictionary, size: Vector2i) -> Image:
+		var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+		image.fill(Color.RED if params.pass_id == 0 else Color.BLUE)
+		return image
+
 
 var failures := 0
 var folder := OS.get_temp_dir().path_join("bake_service_check_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
@@ -95,9 +141,10 @@ func _start_board(svc: Node, spec: Dictionary, size: Vector2i, got: Array) -> vo
 
 func _early() -> void:
 	var svc := BAKE.service(self)
+	svc.worker_count = 1
 	_check(not svc.is_inside_tree(), "service is pending on the first enqueue")
 	var a: String = svc.request_bake("a", "", {}, SMALL, 32)
-	var worker: Thread = svc._thread
+	var worker: Thread = svc._workers[0].thread
 	var b: String = svc.request_bake("b", "", {}, SMALL, 32)
 	var replies := _finished(svc, 2)
 	_check(replies.size() == 2 and not svc.is_inside_tree(), "both jobs finish before the first frame tick")
@@ -107,7 +154,7 @@ func _early() -> void:
 			"both jobs ran on the same worker thread")
 	_check(await svc.result(a) != null and await svc.result(b) != null, "main-thread callers get both results after attach")
 	BAKE._stop_worker()
-	_check(worker != null and not worker.is_started() and svc._thread == null, "stop joined the idle worker")
+	_check(worker != null and not worker.is_started() and svc._workers.is_empty(), "stop joined the idle worker")
 	svc.queue_free()
 	await process_frame
 	await process_frame
@@ -115,16 +162,18 @@ func _early() -> void:
 
 func _queue_and_close() -> void:
 	var pending := BAKE.service(self)
+	pending.worker_count = 2
 	pending.request_bake("a", "", {}, SMALL, 32)
-	var pending_worker: Thread = pending._thread
+	var pending_workers: Array = pending._workers.duplicate()
 	BAKE.clear_static()
 	await process_frame
-	_check(not pending_worker.is_started() and not is_instance_valid(pending) and root.get_node_or_null("WorldBakes") == null,
+	_check(pending_workers.size() == 2 and pending_workers.all(func(w): return not w.thread.is_started()) and not is_instance_valid(pending) and root.get_node_or_null("WorldBakes") == null,
 		"close joins and frees a worker whose service has not attached")
 
 	var svc := GateBake.new()
 	svc.name = "WorldBakes"
 	root.add_child(svc)
+	svc.worker_count = 1 # Keep the only worker occupied to inspect queue ordering.
 	svc.gate_key = BAKE.cache_key("a", "", {}, SMALL)
 	var active := svc.request_bake("a", "", {}, SMALL, 32)
 	_check(_entered(svc), "first job is active")
@@ -147,11 +196,11 @@ func _queue_and_close() -> void:
 	_check(cancelled == [null] and BAKE._pins.has(far), "a dropped waiter cannot unpin a fresh request for the same key")
 	var interrupted: Array = []
 	_collect(svc, active, interrupted)
-	var worker: Thread = svc._thread
+	var worker: Thread = svc._workers[0].thread
 	BAKE.clear_static()
 	await process_frame
 	await process_frame
-	_check(not worker.is_started() and svc._thread == null and interrupted == [null], "clear_static joins an active worker and releases its waiter")
+	_check(not worker.is_started() and svc._workers.is_empty() and interrupted == [null], "clear_static joins an active worker and releases its waiter")
 	svc.queue_free()
 	await process_frame
 	await process_frame
@@ -159,6 +208,279 @@ func _queue_and_close() -> void:
 
 func _collect(svc: Node, key: String, got: Array) -> void:
 	got.append(await svc.result(key))
+
+
+func _fallback(m: ShaderMaterial) -> bool:
+	return m.get_shader_parameter("tex_a") == null and m.get_shader_parameter("tex_b") == null \
+		and m.get_shader_parameter("has_tex") != 1.0
+
+
+func _planet_pair() -> void:
+	var svc := GateBake.new()
+	svc.worker_count = 2
+	svc.name = "WorldBakes"
+	root.add_child(svc)
+	var world := WORLD.new()
+	world._baker = svc
+	root.add_child(world)
+	var palette := {"kind": 3, "a": Vector3.RIGHT, "b": Vector3.UP, "c": Vector3.BACK}
+	var key := "planet|3|1011|16"
+	# The original two cache keys, derived independently of the new request path.
+	var params := {"seed": 14.0 * 0.71, "kind": 3, "ca": Vector3.RIGHT, "cb": Vector3.UP, "cc": Vector3.BACK, "pass_id": 0}
+	var a := BAKE.cache_key(key + "|a", PLANET.bake_code(), params, SMALL)
+	params.pass_id = 1
+	var b := BAKE.cache_key(key + "|b", PLANET.bake_code(), params, SMALL)
+	var img := Image.create_empty(SMALL.x, SMALL.y, false, Image.FORMAT_RGBA8)
+	img.fill(Color.RED)
+	_check(BAKE._save(a, img, {}, {}, folder), "seed legacy planet A")
+	img.fill(Color.BLUE)
+	_check(BAKE._save(b, img, {}, {}, folder), "seed legacy planet B")
+	var m := ShaderMaterial.new()
+	m.shader = Shader.new()
+	m.shader.code = PLANET.SPHERE
+	svc.gate_key = b
+	world._bake_planet(m, key, palette, 1011, SMALL)
+	_check(BAKE._pins.get(a) == 1 and BAKE._pins.get(b) == 1 and _entered(svc),
+		"both legacy keys requested and B started before A hand-back")
+	_check(_finished(svc, 1).size() == 1, "A completed while B was held")
+	await process_frame
+	await process_frame
+	_check(BAKE.has_cached(a) and not BAKE.has_cached(b) and world.pending_bakes == 1 and _fallback(m),
+		"one completed pass leaves the planet entirely on its fallback")
+	svc.gate.post()
+	await world.wait_ready()
+	_check(m.get_shader_parameter("has_tex") == 1.0 and m.get_shader_parameter("tex_a") == BAKE.texture(BAKE.cached(a)) \
+		and m.get_shader_parameter("tex_b") == BAKE.texture(BAKE.cached(b)) and BAKE._pins.is_empty(),
+		"both legacy maps bind together and release both pins")
+	_check(BAKE.cached(a).get_pixel(0, 0) == Color.RED and BAKE.cached(b).get_pixel(0, 0) == Color.BLUE,
+		"legacy albedo and packed pixels stay in their original passes")
+	world.title_backdrop = true
+	var warm := ShaderMaterial.new()
+	warm.shader = m.shader
+	world._bake_planet(warm, key, palette, 1011, SMALL)
+	_check(world.pending_bakes == 0 and warm.get_shader_parameter("has_tex") == 1.0 and BAKE._pins.is_empty() \
+		and BAKE.cached_image_count() == 2, "two title cache hits bind immediately and preserve battle maps")
+	BAKE.evict_memory(a)
+	svc.gate_key = ""
+	var mixed := ShaderMaterial.new()
+	mixed.shader = m.shader
+	await world._bake_planet(mixed, key, palette, 1011, SMALL)
+	_check(mixed.get_shader_parameter("has_tex") == 1.0 and not BAKE.has_cached(a) and BAKE.has_cached(b) \
+		and BAKE.cached_texture_count() == 1 and BAKE._pins.is_empty(), "title evicts only its new pass on a mixed hit")
+	BAKE.clear_static()
+
+	for failed in [a, b]:
+		svc.fail_key = failed
+		var missing := ShaderMaterial.new()
+		missing.shader = m.shader
+		await world._bake_planet(missing, key, palette, 1011, SMALL)
+		_check(_fallback(missing) and BAKE._pins.is_empty() and BAKE.cached_image_count() == 0 \
+			and BAKE._evict_on_unpin.is_empty(), "a failed pass drains its partner without a partial reveal")
+	svc.fail_key = ""
+	BAKE.clear_static()
+	svc.worker_count = 1 # Exercise cancellation of the queued companion.
+	svc.gate_key = a
+	var retired := ShaderMaterial.new()
+	retired.shader = m.shader
+	world._bake_planet(retired, key, palette, 1011, SMALL)
+	_check(_entered(svc) and BAKE.drop_waiting(self) == 1, "drop queued B while A is active")
+	var fresh := svc.request_bake(key + "|b", PLANET.bake_code(), params, SMALL, 16)
+	svc.gate.post()
+	await world.wait_ready()
+	_check(_fallback(retired) and BAKE._pins.size() == 1 and BAKE._pins.get(fresh) == 1,
+		"cancelled B cannot bind or unpin a new battle's request for B")
+	_check(await svc.result(fresh) != null, "the fresh B is still collectable")
+	BAKE.clear_static()
+
+	# A reset can land between service hand-back and the waiters' next frame.
+	svc.gate_key = ""
+	world._bake_planet(retired, key, palette, 1011, SMALL)
+	_check(_finished(svc, 2).size() == 2, "both passes ready for hand-back before reset")
+	svc._process(0.0)
+	BAKE.clear_static()
+	fresh = svc.request_bake(key + "|b", PLANET.bake_code(), params, SMALL, 16)
+	await process_frame
+	await process_frame
+	_check(_fallback(retired) and world.pending_bakes == 0 and BAKE._pins.get(fresh) == 1,
+		"reset invalidates completed but uncollected maps without releasing a fresh pin")
+	await svc.result(fresh)
+	BAKE.clear_static()
+
+	svc.gate_key = a
+	for reset in [false, true]:
+		world._bake_planet(retired, key, palette, 1011, SMALL)
+		_check(_entered(svc), "retire with A active and B queued")
+		if reset:
+			world.free()
+		else:
+			root.remove_child(world)
+			root.add_child(world)
+		svc.gate.post()
+		_check(_finished(svc, 2).size() == 2, "both passes finish after title retirement")
+		await process_frame
+		await process_frame
+		_check(_fallback(retired) and BAKE._pins.is_empty() and BAKE._evict_on_unpin.is_empty() \
+			and BAKE.cached_texture_count() == 0 and BAKE.cached_image_count() == 0 and BAKE.unsaved_count(self) == 0,
+			"retired world leaves no stale binding, pins, textures, images or writes (freed=%s)" % reset)
+	var closing := WORLD.new()
+	closing._baker = svc
+	closing.title_backdrop = true
+	root.add_child(closing)
+	closing._bake_planet(retired, key, palette, 1011, SMALL)
+	_check(_entered(svc), "close with A active and B queued")
+	BAKE.begin_shutdown(self)
+	await process_frame
+	await process_frame
+	_check(_fallback(retired) and closing.pending_bakes == 0 and BAKE._pins.is_empty() and BAKE._evict_on_unpin.is_empty(),
+		"shutdown drains the active and queued title requests before the worker joins")
+	closing.free()
+	BAKE.clear_static()
+	svc.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _both_entered(svc: ParallelBake) -> bool:
+	var until := Time.get_ticks_msec() + 5000
+	var count := 0
+	while count < 2 and Time.get_ticks_msec() < until:
+		if svc.entered.try_wait(): count += 1
+		else: OS.delay_msec(1)
+	return count == 2
+
+
+func _pair_keys(svc: ParallelBake, prefix: String) -> Array[String]:
+	var keys: Array[String] = []
+	for i in 2:
+		keys.append(svc.request_bake(prefix + str(i), "", {"pass_id": i}, SMALL, 1))
+	return keys
+
+
+func _parallel() -> void:
+	var svc := ParallelBake.new()
+	svc.name = "WorldBakes"
+	root.add_child(svc)
+	svc.add_to_group("battle_loading")
+	var keys := _pair_keys(svc, "parallel")
+	_check(_both_entered(svc), "both compute calls entered before release")
+	var duplicate := _pair_keys(svc, "parallel")
+	var state := svc.busy_status()
+	_check(state.active_keys.size() == 2 and state.queued == 0 and duplicate == keys
+		and BAKE._pins.get(keys[0]) == 2 and BAKE._pins.get(keys[1]) == 2, "two active keys coalesce duplicate requests")
+	var waiting := svc.request_bake("drop", "", {}, SMALL, 1)
+	var cancelled: Array = []
+	_collect(svc, waiting, cancelled)
+	_check(BAKE.drop_waiting(self) == 1 and not BAKE._pins.has(waiting), "drop only the third, waiting request")
+	OS.delay_msec(2) # ensure overlapping windows are visible even on a millisecond clock
+	svc.release.post(2)
+	var replies := _finished(svc, 2)
+	_check(replies.size() == 2, "exactly one completion per key")
+	if replies.size() == 2:
+		var a: Dictionary = replies[0].work
+		var b: Dictionary = replies[1].work
+		_check(a.key != b.key and a.worker_id != b.worker_id and replies[0].thread_id != replies[1].thread_id
+			and maxi(a.worker_from, b.worker_from) < mini(a.worker_until, b.worker_until),
+			"distinct threads overlap: %d [%d,%d] and %d [%d,%d] ms" % [replies[0].thread_id, a.worker_from,
+				a.worker_until, replies[1].thread_id, b.worker_from, b.worker_until])
+		_check(replies.all(func(r): return r.value.stages.save == "deferred"), "both saves deferred")
+	for key in keys:
+		var img := await svc.result(key)
+		_check(img != null and await svc.result(key) == img, "both callers receive the same image")
+	_check(cancelled == [null] and BAKE._pins.is_empty() and BAKE.unsaved_count(self) == 2, "all waiters drain under loading")
+	svc.remove_from_group("battle_loading")
+	var until := Time.get_ticks_msec() + 5000
+	while svc.written < 2 and Time.get_ticks_msec() < until: await process_frame
+	_check(svc.written == 2 and svc.write_failed == 0, "two deferred writes finish")
+	BAKE.clear_static()
+	for key in keys: BAKE.touch(folder, key, 1.0)
+	_pair_keys(svc, "parallel")
+	for key in keys:
+		_check(await svc.result(key) != null and BAKE.last_source(key) == "loaded", "parallel disk hit")
+	var used := BAKE._read_used(folder)
+	_check(used.get(keys[0], 0) > 1 and used.get(keys[1], 0) > 1, "neither hit stamp overwrites the other")
+	BAKE.clear_static()
+
+	# Simulate a working slot 0. Slot 1 takes the real device creation
+	# failure path, then its ticket must finish on slot 0 without raster.
+	svc.reject_second = true
+	svc._has_device = true
+	keys = _pair_keys(svc, "retry")
+	_check(_both_entered(svc), "both slots entered before second device failure")
+	svc.fail_device.post()
+	until = Time.get_ticks_msec() + 5000
+	while svc._workers[1].thread.is_alive() and Time.get_ticks_msec() < until: OS.delay_msec(1)
+	_check(not svc._workers[1].thread.is_alive() and BAKE.drop_waiting(self) == 0 and svc.busy_status().active_keys.size() == 2,
+		"an active ticket stays protected while transferring to the surviving worker")
+	svc.release.post(2)
+	replies = _finished(svc, 2)
+	_check(replies.size() == 2 and replies.all(func(r): return r.work.worker_id == 0 and r.value.has("maps")),
+		"one healthy worker completes both tickets")
+	for key in keys: await svc.result(key)
+	_check(not svc._device_unavailable and BAKE._pins.is_empty(), "second device failure preserves compute and pins drain")
+	BAKE.clear_static()
+
+	svc.raster = true
+	for reset in [false, true]:
+		keys = _pair_keys(svc, "canvas" + str(reset))
+		_check(_finished(svc, 2).size() == 2, "both workers request raster together")
+		svc._process(0.0)
+		_check(svc.drawing == 2 and BAKE.drop_waiting(self) == 0, "two independent main-thread canvases are active")
+		if reset:
+			BAKE.clear_static()
+			await process_frame
+			await process_frame
+			_check(svc.drawing == 0 and svc._workers.is_empty() and not svc.busy_status().busy and BAKE._pins.is_empty(),
+				"stale raster callbacks cannot resume a stopped worker")
+		else:
+			var red := await svc.result(keys[0])
+			var blue := await svc.result(keys[1])
+			_check(red != null and blue != null and red.get_pixel(0, 0) == Color.RED and blue.get_pixel(0, 0) == Color.BLUE,
+				"both canvas replies return to the correct ticket")
+			BAKE.clear_static()
+	svc.free()
+
+
+func _parallel_retirement() -> void:
+	var palette := {"kind": 3, "a": Vector3.RIGHT, "b": Vector3.UP, "c": Vector3.BACK}
+	var before := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
+	for i in 12:
+		var svc := ParallelBake.new()
+		svc.name = "WorldBakes"
+		root.add_child(svc)
+		var world := WORLD.new()
+		world._baker = svc
+		world.title_backdrop = true
+		root.add_child(world)
+		var material := ShaderMaterial.new()
+		material.shader = Shader.new()
+		material.shader.code = PLANET.SPHERE
+		world._bake_planet(material, "planet|parallel|16", palette, 1011, SMALL)
+		_check(_both_entered(svc) and BAKE._pins.size() == 2, "both title passes in flight")
+		var slots := svc._workers.duplicate()
+		match i % 4:
+			0:
+				root.remove_child(world)
+				root.add_child(world)
+				svc.release.post(2)
+				await world.wait_ready()
+			1:
+				world.free()
+				svc.release.post(2)
+				_check(_finished(svc, 2).size() == 2, "retired title completes on both workers")
+			2: BAKE.clear_static()
+			3: BAKE.begin_shutdown(self)
+		await process_frame
+		await process_frame
+		_check(_fallback(material) and BAKE._pins.is_empty() and BAKE._evict_on_unpin.is_empty()
+			and BAKE.cached_image_count() == 0 and BAKE.cached_texture_count() == 0 and BAKE.unsaved_count(self) == 0,
+			"retirement or reset leaves no binding, pins, maps or writes")
+		if is_instance_valid(world): world.free()
+		svc.queue_free()
+		await process_frame
+		_check(not is_instance_valid(svc) and slots.size() == 2 and slots.all(func(w): return not w.thread.is_started() and w.rd == null and w.pipelines.is_empty()),
+			"both threads joined and both device caches empty")
+	await process_frame
+	_check(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT) == before, "repeated teardown leaves no orphan nodes")
 
 
 func _disk() -> void:
@@ -315,6 +637,7 @@ func _compression() -> void:
 
 func _gpu() -> void:
 	var svc := GateBake.new()
+	svc.worker_count = 1 # Check reuse of one device and both shader variants.
 	svc.name = "WorldBakes"
 	root.add_child(svc)
 	svc.add_to_group("battle_loading")
@@ -367,23 +690,25 @@ func _gpu() -> void:
 		_check(h.get_format() == Image.FORMAT_RF and now.size() == was.size() and worst <= 1.0 / 65535.0,
 			"float relief matches within 1/65535 (max %g)" % worst)
 	BAKE.clear_static()
+	svc.worker_count = 2
 	svc.strips = 0
 	svc.interrupt_strip = true
 	var spec := PLANET.board_job(4, 8)
 	var interrupted: Array = []
 	_start_board(svc, spec, Vector2i(512, 512), interrupted)
+	_start_board(svc, PLANET.board_job(1, 6), Vector2i(512, 512), interrupted)
 	until = Time.get_ticks_msec() + 5000
-	var began := svc.entered.try_wait()
-	while not began and Time.get_ticks_msec() < until:
-		await process_frame
-		began = svc.entered.try_wait()
-	_check(began, "the active compute bake reached the end of its first strip")
-	var worker: Thread = svc._thread
+	var began := 0
+	while began < 2 and Time.get_ticks_msec() < until:
+		if svc.entered.try_wait(): began += 1
+		else: await process_frame
+	_check(began == 2, "two compute workers each reached the end of their first strip")
+	var slots := svc._workers.duplicate()
 	BAKE.clear_static()
 	await process_frame
 	await process_frame
-	_check(not worker.is_started() and svc._rd == null and svc._pipelines.is_empty() and svc.strips == 1 and interrupted == [[]],
-		"shutdown stops at the next strip and frees the worker device and pipelines")
+	_check(slots.size() == 2 and slots.all(func(w): return not w.thread.is_started() and w.rd == null and w.pipelines.is_empty())
+		and svc.strips == 2 and interrupted == [[], []], "shutdown stops both at the next strip and frees both devices and pipelines")
 	svc.queue_free()
 	await process_frame
 	await process_frame
@@ -409,6 +734,9 @@ func _run() -> void:
 	_save_png("b")
 	await _early()
 	await _queue_and_close()
+	await _parallel()
+	await _parallel_retirement()
+	await _planet_pair()
 	await _disk()
 	await _compression()
 	if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "gl_compatibility":

@@ -88,6 +88,12 @@ func _run() -> void:
 		_check(burn_gate > idle_gate * 3.0 and burn_lenk > idle_lenk + 0.4 and burn_tk > idle_tk * 2.5,
 			"%s keeps stage-2 throttle response across gate, lenk and throttle_k (idle %.2f/%.2f/%.2f -> burn %.2f/%.2f/%.2f)"
 			% [fac, idle_gate, idle_lenk, idle_tk, burn_gate, burn_lenk, burn_tk])
+		if fac == "voidsworn":
+			# Issue 3140: parked Sunward hulls hold a recessed coal-bed throat glow with zero external tail ribbon.
+			_check(is_zero_approx(idle_gate) and is_zero_approx(idle_lenk) and is_zero_approx(idle_tk),
+				"Sunward parked state suppresses external plume ribbon completely (%.2f/%.2f/%.2f)" % [idle_gate, idle_lenk, idle_tk])
+			_check(pw.x > pw.y and pw.y > pw.z,
+				"Sunward plume wash stays warm ember-orange/red with zero frost-white washout (%s)" % str(pw))
 		if fac == "deathless":
 			_check_sick_drive(fx, s)
 

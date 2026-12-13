@@ -40,7 +40,7 @@ var in_battle := false
 var story = null            # story hook: res://story/story.gd (null when the story folder is missing)
 var t0 := 0.0
 var _launch_failed := false
-var _first_api: API
+var _rules_cache := API.TableCache.new()
 var _bot_capture := 0
 var _bot_checkpoint: String
 
@@ -49,6 +49,7 @@ var _bot_checkpoint: String
 # hidden map keeps its fleets' hulls with their own rim override copies (map3d.gd _map_ship_rim), and freeing the host
 # let those copies go before their instances (Godot #85817). Unbind them first, as the battle does with its own tree.
 func _exit_tree() -> void:
+	if C is Campaign: C.flush_async_saves()
 	MESH_RETIRE.detach_tree(self)
 
 
@@ -64,8 +65,9 @@ func start(m: Node, o: Dictionary) -> void:
 		_stop_launch("Campaign data could not load", err)
 		return
 	# Refuse a broken installation before Continue or the first screen can touch the profile.
-	_first_api = API.new()
-	var rules_error := _load_battle_rules(_first_api)
+	# Warm the verified tables only. Even the first encounter checks for a file
+	# change since launch and starts with a fresh API, just like a restored round.
+	var rules_error := _load_battle_rules(API.new())
 	if rules_error != "":
 		_stop_launch("Battle rules could not load", rules_error)
 		return
@@ -130,7 +132,7 @@ func _load_campaign_tables() -> String:
 
 
 func _load_battle_rules(a: API) -> String:
-	return a.load_rules()
+	return a.load_rules(API.TABLES_PATH, _rules_cache)
 
 
 func _stop_launch(message: String, detail: String) -> void:
@@ -251,10 +253,8 @@ func _setup_battle(run: Dictionary, cfg: Dictionary) -> Dictionary:
 			int(opts.get("seed", 1)), _bot_capture, int(cfg.get("seed", 0)), str(cfg.get("fac"))])
 		run_over.emit.call_deferred({"result": "checkpoint", "battles": battles, "errors": errors, "log": log_b})
 		return {}
-	var loaded := _first_api != null
-	api_now = _first_api if loaded else API.new()
-	_first_api = null
-	var e := "" if loaded else _load_battle_rules(api_now)
+	api_now = API.new()
+	var e := _load_battle_rules(api_now)
 	if e != "":
 		_stop_launch("Battle rules could not load", e)
 		api_now = null
@@ -329,10 +329,8 @@ func round_saves_on() -> bool:
 
 # Issue 1451: the battle saved at a round start, rebuilt on a fresh rules API (the campaign's Continue)
 func _restore_battle(sb: Dictionary) -> Dictionary:
-	var loaded := _first_api != null
-	var a = _first_api if loaded else API.new()
-	_first_api = null
-	var e := "" if loaded else _load_battle_rules(a)
+	var a := API.new()
+	var e := _load_battle_rules(a)
 	if e != "":
 		_stop_launch("Battle rules could not load", e)
 		return {"launch_error": "rules: " + e}
@@ -348,7 +346,7 @@ func _restore_battle(sb: Dictionary) -> Dictionary:
 
 
 # Issue 1451: the battle scene's round start has settled (no animation playing, the player to act): write that round's save.
-# True only when it reached the disk (the battle menu offers Save and quit on that alone, Artoo on PR 1486).
+# This reports acceptance. The menu reads durable_round separately.
 func _save_round() -> bool:
 	if api_now == null or C == null:
 		return false
@@ -379,11 +377,26 @@ func _play_battle() -> void:
 	var po := {"bot": bot, "can_retreat": C.can_retreat()}
 	if a.round_saves:
 		po["on_round"] = _save_round
+		po["durable_round"] = C.durable_round
+	var map3d = ui.get("map3d") if ui != null else null
+	if map3d != null and is_instance_valid(map3d) and map3d.has_method("release_for_battle"):
+		map3d.release_for_battle()   # issue 3055: the hidden map's full-screen buffers go for the battle
 	var r: Dictionary = await main.play_api(a, po)
+	if a.round_saves: C.flush_async_saves()
+	if map3d != null and is_instance_valid(map3d) and map3d.has_method("restore_after_battle"):
+		map3d.restore_after_battle()
 	if str(r.get("result", "")) == "recovery_quit":
 		# Do not settle the fight, save the live state or rewrite the last on-disk checkpoint.
 		in_battle = false
-		run_over.emit({"result": "title"})
+		if bot:
+			var errs: Array = errors.duplicate()
+			for x in r.get("errors", []):
+				errs.append(str(x))
+			if errs.is_empty():
+				errs.append("battle aborted with recovery_quit")
+			run_over.emit({"result": "recovery_quit", "battles": battles, "errors": errs})
+		else:
+			run_over.emit({"result": "title"})
 		return
 	if str(r.get("result", "")) == "closing":
 		# issue 1518 (Artoo on PR 1445): the game closed while the battle was still waiting to begin. No battle was
@@ -395,8 +408,7 @@ func _play_battle() -> void:
 			ui.visible = true
 		in_battle = false
 		_music_page = ""   # issue 1482
-		if a.phase != "halted":
-			_save_round()   # keep the last safe checkpoint if the rules stopped with an error
+		# Leave the advertised checkpoint intact, including after a rejected round.
 		C.leave_battle_saved()
 		return
 	battles += 1

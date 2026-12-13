@@ -150,16 +150,16 @@ def build(K):
     panel_jobs.append(('E13_dart', rings_of(hd), list(range(8)), 'body_plates', ('shade2', 'violet')))
     K.mark('body', 'hull', ['bevel', 'step', 'overhang'])
     bd = dense(BLOCK, 0.2)
-    blk = K.loft('E13_block', bd, 'violet')
-    K.mass('Stern block', blk, 'violet plate', note='a chamfered block from the core\'s aft hub to the engine, the gun on its roof')
-    panel_jobs.append(('E13_block', rings_of(bd), [0, 2, 3, 4, 5, 6, 7], 'body_plates', ('violet', 'shade2')))
+    blk = K.loft('E13_block', bd, 'shade2')
+    K.mass('Stern block', blk, 'deep violet plate', note='a chamfered block from the core\'s aft hub to the engine, the gun on its roof')
+    panel_jobs.append(('E13_block', rings_of(bd), [0, 2, 3, 4, 5, 6, 7], 'body_plates', ('shade2', 'violet')))
     # the root collar: a stepped band round the block's front where the five plates gather
     col = K.loft('E13_rootcollar', [(-1.45, 0.33, 0.33, -0.29, 0.33, 0.11, 0.09), (-1.55, 0.45, 0.45, -0.37, 0.39, 0.14, 0.12),
-                                    (-1.98, 0.47, 0.47, -0.38, 0.4, 0.15, 0.12), (-2.06, 0.44, 0.44, -0.36, 0.37, 0.13, 0.11)], 'mauve')
-    K.mass('Root collar', col, 'mauve plate', note='the stepped band where the plates\' roots gather on the block')
+                                    (-1.98, 0.47, 0.47, -0.38, 0.4, 0.15, 0.12), (-2.06, 0.44, 0.44, -0.36, 0.37, 0.13, 0.11)], 'shade2')
+    K.mass('Root collar', col, 'deep violet plate', note='the stepped band where the plates\' roots gather on the block')
     K.mark('root_collar', 'pylon', ['web', 'plate'])
     K.loft('E13_roofstep', [(-1.72, 0.26, 0.26, 0.36, 0.44, 0.05, 0.0), (-1.8, 0.3, 0.3, 0.36, 0.47, 0.07, 0.0), (-2.2, 0.3, 0.3, 0.36, 0.47, 0.07, 0.0),
-                            (-2.28, 0.26, 0.26, 0.36, 0.44, 0.05, 0.0)], 'mauve')
+                            (-2.28, 0.26, 0.26, 0.36, 0.44, 0.05, 0.0)], 'shade2')
     K.mark('stern_block', 'tier', ['face', 'roof', 'opening'])
 
     # ---------------- the fan: five shade plates gathered at the stern, fanning forward ----------------
@@ -171,39 +171,72 @@ def build(K):
         for side in ((1,) if nm == 'crest' else (1, -1)):
             sn = '' if nm == 'crest' else ('_p' if side > 0 else '_s')
             rings, rims, irims = blade_rings(nm, side)
-            ob = K.loft_rings('E13_blade_%s%s' % (nm, sn), rings, 'shade')
-            K.mass('Shade plate, %s%s' % (nm, {'': '', '_p': ' port', '_s': ' starboard'}[sn]), ob, 'violet-black shade',
+            ob = K.loft_rings('E13_blade_%s%s' % (nm, sn), rings, 'shade2')
+            ob['eclipse_band_sweep'] = True
+            # Keep the underside heat-shield near-black while the upper blade matches E15's satin indigo-violet.
+            ob.data.materials.append(_k.mat('shade'))
+            n_sec = len(rings[0])
+            for fi, poly in enumerate(ob.data.polygons):
+                if fi < N_BLADE * n_sec and fi % n_sec == 0:
+                    poly.material_index = 1
+            if nm != 'crest':
+                # One mirrored smoked-glass inspection bezel in the broad forward half of each side blade.
+                ob['eclipse_band_bezel'] = (int(N_BLADE * 0.72) * n_sec + 2, .69 if side > 0 else .31)
+            K.mass('Shade plate, %s%s' % (nm, {'': '', '_p': ' port', '_s': ' starboard'}[sn]), ob, 'deep violet shade',
                    note='a layered slab gathered at the root collar, its tip forward')
-            # one panel row every `step` ring pairs, read off the plate's inner edge stations (the same numbers on both sides,
-            # issue 783: reading ring point 0 took the inner edge on port and the outer edge on starboard, so the inner twins got
-            # rows of 0.48 and 0.32; ceil, never round, so a pitch that lands on a half never flips with float noise)
             step = max(1, math.ceil(PANEL[1] / ((ie[-1][0] - ie[0][0]) / N_BLADE) - 1e-6))
             pr = rings[::step] + ([rings[-1]] if (len(rings) - 1) % step else [])
-            panel_jobs.append(('E13_blade_%s%s' % (nm, sn), pr, [2, 3, 4] if nm == 'crest' else [2], 'fan_plates', ('shade', 'shade2')))
-            # the stepped second layer on the root half: a narrower slab on the plate's top, set in from both edges
+            panel_jobs.append(('E13_blade_%s%s' % (nm, sn), pr, [2, 3, 4] if nm == 'crest' else [2], 'fan_plates', ('shade2', 'violet')))
+            # Tapered chamfered feather layer rooted at the collar and fairing flush into the blade (Rules B and C).
             lay = []
-            for r in rings[:int(N_BLADE * 0.55)]:
+            n_lay = int(N_BLADE * 0.68)
+            for k, r in enumerate(rings[:n_lay]):
+                u = k / max(1, n_lay - 1)
                 if nm == 'crest':
-                    lo, hi = Vector(r[5]), Vector(r[2])
+                    lo, hi = Vector(r[2]), Vector(r[5])
+                    z_base = 0.035
                 else:
                     lo, hi = (Vector(r[3]), Vector(r[2])) if side > 0 else (Vector(r[2]), Vector(r[3]))
-                mid = (lo + hi) / 2; half = (hi - lo) * 0.28
-                up = Vector((0, 0, 0.03 if nm == 'crest' else 0.0))
-                lay.append([tuple(mid - half + up), tuple(mid + half + up), tuple(mid + half + up + Vector((0, 0, 0.04))), tuple(mid - half + up + Vector((0, 0, 0.04)))])
-            K.tie(K.loft_rings('E13_layer_%s%s' % (nm, sn), lay, 'shade2'), 'E13_blade_%s%s' % (nm, sn))
-            # the layer's corona on its outer top edge (ring point 2: lo to hi runs inner to outer on both sides, so the same
-            # point on port and starboard; issue 783: starboard took point 1, the bottom edge, and its line sat low and outboard);
-            # the crest's layer, on the spine, carries the line on both top edges (points 2 and 3), as the crest carries both rims
-            for k, tag in ((2, ''), (3, '_b')) if nm == 'crest' else ((2, ''),):
-                K.strip('E13_corona_layer_%s%s%s' % (nm, sn, tag), [tuple(Vector(r[k]) + Vector((0, 0, 0.003))) for r in lay[1:]], w=0.016, t=0.012)
+                    z_base = 0.0
+                sw = max(0.0, (u - 0.45) / 0.55)
+                sh = max(0.0, (u - 0.50) / 0.50)
+                w_fac = 1.0 - 0.88 * (sw * sw * (3.0 - 2.0 * sw))
+                z_bot = z_base - 0.012
+                h_top = z_base + 0.034 - 0.031 * (sh * sh * (3.0 - 2.0 * sh))
+                mid = (lo + hi) / 2
+                half = (hi - lo) * (0.30 * w_fac)
+                top_half = half * 0.84
+                bot_a = mid - half + Vector((0, 0, z_bot))
+                bot_b = mid + half + Vector((0, 0, z_bot))
+                top_b = mid + top_half + Vector((0, 0, h_top))
+                top_a = mid - top_half + Vector((0, 0, h_top))
+                ring_lay = [tuple(bot_a), tuple(bot_b), tuple(top_b), tuple(top_a)]
+                if nm != 'crest' and side < 0:
+                    ring_lay = [tuple(bot_b), tuple(bot_a), tuple(top_a), tuple(top_b)]
+                lay.append(ring_lay)
+            lay_name = 'E13_layer_%s%s' % (nm, sn)
+            lay_ob = K.loft_rings(lay_name, lay, 'violet')
+            lay_ob['eclipse_band_sweep'] = True
+            K.tie(lay_ob, 'E13_blade_%s%s' % (nm, sn))
+            panel_jobs.append((lay_name, lay, [2], 'fan_plates', ('violet', 'shade2')))
+            # Dimmed thin violet corona strips matching E15's restrained rim glow.
+            layer_edges = ((2, ''), (3, '_b')) if nm == 'crest' else ((2 if side > 0 else 3, ''),)
+            for k, tag in layer_edges:
+                K.strip('E13_corona_layer_%s%s%s' % (nm, sn, tag),
+                        [tuple(Vector(r[k]) + Vector((0, 0, 0.002))) for r in lay[1:-1]], w=0.010, t=0.007)['corona_gain'] = 0.50
             # the corona line along the outer rim (on the crest, both rims)
-            K.strip('E13_corona_%s%s' % (nm, sn), rims[1:-1], w=0.02, t=0.014)
+            K.strip('E13_corona_%s%s' % (nm, sn), rims[1:-1], w=0.013, t=0.009)['corona_gain'] = 0.58
             if nm == 'crest':
-                K.strip('E13_corona_%s_b' % nm, irims[1:-1], w=0.02, t=0.014)
+                K.strip('E13_corona_%s_b' % nm, irims[1:-1], w=0.013, t=0.009)['corona_gain'] = 0.58
             K.built.append(dict(id='plate_%s%s' % (nm, sn), kind='shade', inv=['fan'], shaped=True, detailed=True, subs=['band', 'corona', 'layer', 'plate']))
 
-    # ---------------- the core, in the gap under the crest plate ----------------
-    K.core('C1', (XCORE, 0.0, ZCORE), RCORE, inv='core', note='the trapped light core between the dart and the stern block, under the crest plate, seen through the gaps beside it')
+    # ---------------- the core, armoured in the gap under the crest plate ----------------
+    K.core('C1', (XCORE, 0.0, ZCORE), RCORE, inv='core', part=_k.HP.reactor_core(RCORE),
+           note='faceted reactor behind ordered shade armour petals between the dart and stern block, under the crest plate')
+    if 'C1_reactor_ecore' in K.coll.objects:
+        K.coll.objects['C1_reactor_ecore']['core_gain'] = 0.55
+    if 'C1_body_corona' in K.coll.objects:
+        K.coll.objects['C1_body_corona']['corona_gain'] = 0.55
 
     # ---------------- the gun, by data.js slot ----------------
     K.gun('T1', (-1.98, 0.0, 0.47), 0, 4, barrels=2, cal=0.042, blen=0.74, size=0.4, slot='T', weapon='gauss', inv='main_gun',
@@ -240,6 +273,149 @@ def build(K):
     # ---------------- the even panels, after every mount has claimed its keep-out ----------------
     for name, rings, faces, inv_id, mats in panel_jobs:
         EP.lay_panels(K, name, rings, faces, inv_id, size=PANEL, thick=0.022, gap=0.022, mats=mats, band=3)
+
+    # ---------------- sculptural 3D Eclipse trim (Issue #2916 R2 fleet rollout, R372 violet-only) ----------------
+    from eclipse import identity as FS
+    FS.ensure_materials()
+
+    def _hull_sec(x):
+        s = _k.sec_at(HULL, x)
+        return (s[1], s[2], s[3], s[4], s[5], s[6])
+
+    def _crest_z(x):
+        return lerp_tab(BLADES['crest'][2], x) + 0.035
+
+    def _crest_hw(x):
+        return max(0.014, abs(lerp_tab(BLADES['crest'][0], x)))
+
+    # 1) Sculpted obsidian-violet dorsal crown spines along the crest blade + signature split-diamond monolith crest.
+    # Stays cleanly below T1's forward firing plane while giving D9_23 real silhouette-breaking sculptural depth.
+    arch_xs = [-1.42 + 1.66 * i / 10 for i in range(11)]
+    FS.surface_crown_ridge(
+        K, 'E13_trim_crown_arch',
+        [(x, 0.0, _crest_z(x) + 0.026) for x in arch_xs],
+        [(0.0, 0.0, 1.0)] * len(arch_xs),
+        [(0.0, 1.0, 0.0)] * len(arch_xs),
+        [min(0.068, _crest_hw(x) * 0.42) for x in arch_xs],
+        h=0.044, sink=0.024, segments=3,
+    )
+    FS.stern_crest_monolith(
+        K, 'E13_trim_crest_dorsal',
+        x_fore=0.98, x_aft=0.42, z_sink=0.225, z_deck=0.335, z_peak=0.555,
+        scale_y=0.46, corona_gain=0.62,
+    )
+    bow_xs = [1.14 + 1.32 * i / 8 for i in range(9)]
+    FS.surface_crown_ridge(
+        K, 'E13_trim_crown_bow',
+        [(x, 0.0, _crest_z(x)) for x in bow_xs],
+        [(0.0, 0.0, 1.0)] * len(bow_xs),
+        [(0.0, 1.0, 0.0)] * len(bow_xs),
+        [max(0.018, min(0.062, _crest_hw(x) * 0.44)) for x in bow_xs],
+        h=0.044, sink=0.020, segments=3,
+    )
+
+    # 2) Fan blade armored outer rim curbs, feather-step bevel rails, and faceted prow collar cuffs (strictly inside tips).
+    c_rings, _, _ = blade_rings('crest', 1)
+    FS.prow_collar_cuff(K, 'E13_trim_cuff_crest', c_rings[24], c_rings[25], c_rings[26], lift=0.015, sink=0.012)
+    for nm in ('inner', 'outer'):
+        for side in (1, -1):
+            sn = 'p' if side > 0 else 's'
+            rings, _, _ = blade_rings(nm, side)
+            # Outer rim armored curb just inboard of the outer corona line (clear of sglass bezel & breach anchors)
+            curb_pts, curb_nrm, curb_acr, curb_hw = [], [], [], []
+            for idx in range(4, 24):
+                r = rings[idx]
+                it, ot = (Vector(r[3]), Vector(r[2])) if side > 0 else (Vector(r[2]), Vector(r[3]))
+                across = ot - it
+                span_w = across.length
+                if span_w < 0.08:
+                    continue
+                a_dir = across.normalized()
+                # Normal upward perpendicular to blade span
+                next_r = rings[min(len(rings) - 1, idx + 1)]
+                nt = (Vector(next_r[2]) + Vector(next_r[3])) * 0.5
+                prev_r = rings[max(0, idx - 1)]
+                pt_ = (Vector(prev_r[2]) + Vector(prev_r[3])) * 0.5
+                tang = (nt - pt_).normalized()
+                nrm = tang.cross(a_dir)
+                if nrm.z < 0:
+                    nrm = -nrm
+                nrm.normalize()
+                curb_pts.append(it.lerp(ot, 0.88))
+                curb_nrm.append(nrm)
+                curb_acr.append(a_dir)
+                curb_hw.append(min(0.032, span_w * 0.11))
+            FS.bevel_curb_rail(K, 'E13_trim_rim_%s_%s' % (nm, sn), curb_pts, curb_nrm, curb_acr, curb_hw, h=0.026, sink=0.016)
+            # Burnished etrim bevel rail along the tapered feather layer's outer shoulder
+            n_lay = int(N_BLADE * 0.68)
+            rail_pts, rail_nrm, rail_up = [], [], []
+            for k in range(2, n_lay - 3):
+                u = k / max(1, n_lay - 1)
+                r = rings[k]
+                lo, hi = (Vector(r[3]), Vector(r[2])) if side > 0 else (Vector(r[2]), Vector(r[3]))
+                sw = max(0.0, (u - 0.45) / 0.55)
+                sh = max(0.0, (u - 0.50) / 0.50)
+                w_fac = 1.0 - 0.88 * (sw * sw * (3.0 - 2.0 * sw))
+                h_top = 0.034 - 0.031 * (sh * sh * (3.0 - 2.0 * sh))
+                mid = (lo + hi) * 0.5
+                half = (hi - lo) * (0.28 * w_fac)
+                p_edge = mid + half + Vector((0.0, 0.0, h_top * 0.65))
+                out_dir = (hi - lo).normalized()
+                rail_pts.append(p_edge)
+                rail_nrm.append((out_dir * 0.65 + Vector((0.0, 0.0, 0.76))).normalized())
+                rail_up.append((-out_dir * 0.76 + Vector((0.0, 0.0, 0.65))).normalized())
+            FS.seam_bevel_rail(K, 'E13_trim_layrail_%s_%s' % (nm, sn), rail_pts, rail_nrm, rail_up,
+                               w=0.018, t=0.014, sink=0.014, taper=0.035)
+            # Faceted obsidian + satin metallic prow collar cuff inboard of blade tip (clear of hp_breach_0 at i=22)
+            FS.prow_collar_cuff(K, 'E13_trim_cuff_%s_%s' % (nm, sn), rings[24], rings[25], rings[26], lift=0.015, sink=0.012)
+
+    # 3) 3-tier faceted obsidian + satin metallic transition collars on dart prow & dart aft neck.
+    FS.step_collar(K, 'E13_trim_collar_prow', 2.66, 0.068, _hull_sec, proud=0.024, sink=0.020)
+    FS.step_collar(K, 'E13_trim_collar_aft', -0.34, 0.068, _hull_sec, proud=0.026, sink=0.022)
+
+    # 4) Beveled smoked-glass flank viewbands with angled mullions, hairline violet corona, and recessed ports
+    # on exposed aft-dart flanks (clear of Q1/L0/L1/hp_board and breach anchors) + dart & roofstep bevel rails.
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # Aft-dart exposed flank architectural viewband (x = 0.32..-0.22, above hp_board at z=-0.10, aft of L1 at 0.55)
+        v_xs = [0.32 - 0.54 * i / 3 for i in range(4)]
+        v_pts = [(x, side * _k.sec_at(HULL, x)[1], 0.015) for x in v_xs]
+        v_nrm = [(0.0, float(side), 0.0)] * len(v_xs)
+        v_up = [(0.0, 0.0, 1.0)] * len(v_xs)
+        FS.glass_band(K, 'E13_fs_dart_%s' % sn, v_pts, v_nrm, v_up, scale=0.45)
+        FS.edge_light(K, 'E13_fs_dart_%s_edge' % sn, v_pts, v_nrm, v_up, scale=0.45, corona_gain=0.60)
+        p_xs = [0.5 * (v_xs[i] + v_xs[i + 1]) for i in range(len(v_xs) - 1)]
+        FS.ports(K, 'E13_fs_dart_%s_port' % sn,
+                 [(x, side * _k.sec_at(HULL, x)[1], 0.015) for x in p_xs],
+                 [(0.0, float(side), 0.0)] * len(p_xs),
+                 [(-1.0, 0.0, 0.0)] * len(p_xs), [(0.0, 0.0, 1.0)] * len(p_xs), scale=0.45)
+        # Dart upper chamfer bevel rail (runs forward ahead of core, framing the dart nose)
+        du_xs = [2.52, 2.00, 1.20, 0.45]
+        du_pts, du_nrm, du_up = [], [], []
+        for x in du_xs:
+            p_c, n_c = chamfer_pt(HULL, x, side, lower=False)
+            du_pts.append(p_c)
+            du_nrm.append(n_c)
+            du_up.append((0.0, -side * n_c[2], abs(n_c[1])))
+        FS.seam_bevel_rail(K, 'E13_trim_bevel_dartu_%s' % sn, du_pts, du_nrm, du_up, w=0.020, t=0.015, sink=0.016, taper=0.04)
+        # Stern roofstep flank bevel rails (framing T1 turret deck cleanly below z=0.47)
+        rs_pts = [(-1.78, side * 0.295, 0.415), (-2.00, side * 0.295, 0.415), (-2.22, side * 0.295, 0.415)]
+        FS.seam_bevel_rail(K, 'E13_trim_bevel_roof_%s' % sn, rs_pts,
+                           [(0.0, float(side), 0.0)] * 3, [(0.0, 0.0, 1.0)] * 3, w=0.018, t=0.014, sink=0.016, taper=0.03)
+        # Stern block upper chamfer bevel rails (clear of V1 at z=0.10 and Q2 lower chamfer)
+        bu_pts, bu_nrm, bu_up = [], [], []
+        for x in (-1.62, -1.96, -2.32):
+            p_c, n_c = chamfer_pt(BLOCK, x, side, lower=False)
+            bu_pts.append(p_c)
+            bu_nrm.append(n_c)
+            bu_up.append((0.0, -side * n_c[2], abs(n_c[1])))
+        FS.seam_bevel_rail(K, 'E13_trim_bevel_blku_%s' % sn, bu_pts, bu_nrm, bu_up, w=0.020, t=0.015, sink=0.016, taper=0.035)
+    # Dart ventral keel bevel rail
+    keel_xs = [2.46, 1.80, 1.00, 0.25, -0.22]
+    FS.seam_bevel_rail(K, 'E13_trim_bevel_keel',
+                       [(x, 0.0, _k.sec_at(HULL, x)[3]) for x in keel_xs],
+                       [(0.0, 0.0, -1.0)] * len(keel_xs), [(0.0, 1.0, 0.0)] * len(keel_xs),
+                       w=0.024, t=0.016, sink=0.016, taper=0.04)
 
     # ---------------- colour zones ----------------
     K.colour('violet-black shade plates, deep violet dart and block (paint stage)', 3.25, -3.25, 'whole ship')
@@ -285,9 +461,7 @@ def build(K):
         return (c.x, c.y, c.z + 0.002)
     K.point('breach', 'hp_breach_0', blade_top('inner', 1, 0.78), side='port', section='prow', note='on the inner shade plate')
     K.point('breach', 'hp_breach_1', blade_top('outer', -1, 0.16), side='stbd', section='eng', note='on the outer shade plate near its root')
-    for i, side in enumerate((1, -1)):
-        p_, n_ = chamfer_pt(HULL, 2.0, side)
-        K.point('rcs', 'hp_rcs_%d' % i, p_, side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     for i, side in enumerate((1, -1)):
         K.point('board', 'hp_board_%d' % i, (0.0, side * _k.sec_at(HULL, 0.0)[1], -0.1), side='port' if side > 0 else 'stbd')
 

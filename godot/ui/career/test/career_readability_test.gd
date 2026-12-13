@@ -9,6 +9,7 @@ extends SceneTree
 const Screen = preload("res://ui/career/career_screen.gd")
 const StoryScript = preload("res://story/story.gd")
 const Career = preload("res://story/career.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
 
 var fails := 0
 
@@ -52,6 +53,8 @@ func card_bg(l: Control, bg: Color) -> Color:
 			var sb := (p as PanelContainer).get_theme_stylebox("panel")
 			if sb is StyleBoxFlat:
 				layers.push_front((sb as StyleBoxFlat).bg_color)
+			elif sb is StyleBoxTexture:
+				layers.push_front(Color("#12151a"))
 		p = p.get_parent()
 	for layer in layers:
 		bg = bg.blend(layer)
@@ -65,7 +68,112 @@ func screen_bg(scr: Node) -> Color:
 	return Color(0, 0, 0)
 
 
+func _service_record() -> void:
+	var story := StoryScript.new()
+	root.add_child(story)
+	story.career.P = Career.default_profile()
+	var profile: Dictionary = story.career.P
+	profile.admirals = {"vex": {"battles": 2}, "kassar": {"battles": 17}}
+	profile.medals[story.career.all_medals()[0].id] = {"count": 3}
+	var before := var_to_bytes(profile)
+	var screen = story.open_career()
+	for i in 5: await process_frame
+	var record: PanelContainer = screen.service_record
+	var lifetime := screen.find_child("Lifetime", true, false) as Control
+	var view_rect := Rect2(Vector2.ZERO, Vector2(root.size))
+	check(view_rect.encloses(record.get_global_rect()), "service record fits inside the viewport at %dx%d scale %.2f" % [root.size.x, root.size.y, UiScale.player])
+	check(record.get_global_rect().end.y <= lifetime.global_position.y and lifetime.get_global_rect().end.y <= screen.scroll.global_position.y,
+		"service record above the lifetime figures")
+	var words := []
+	for l in record.find_children("*", "Label", true, false):
+		words.append(l.text)
+		check(record.get_global_rect().encloses(l.get_global_rect()) and l.size.y >= l.get_minimum_size().y
+			and l.get_theme_font_size("font_size") >= screen.px(17), "record text fits: " + l.text)
+	check("SERVICE RECORD" in words and story.admiral_name("kassar").to_upper() in words and "17" in words
+		and "1" in words and "MEDALS EARNED" in words, "most battles and distinct medals")
+	screen.set_tab("medals")
+	check(not record.visible, "record belongs to Records alone")
+	screen.set_tab("records")
+	for i in 5: await process_frame
+	check(record.visible and screen.tab_row.get_node("records").has_focus() and before == var_to_bytes(profile),
+		"returning preserves keyboard focus and profile")
+	screen._close()
+	for i in 5: await process_frame
+	story.free()
+
+
+func _malformed_profile() -> void:
+	var story := StoryScript.new()
+	root.add_child(story)
+	story.career.P = Career.default_profile()
+	var profile: Dictionary = story.career.P
+	var medals: Array = story.career.all_medals()
+	var m0 := str(medals[0]["id"])
+	var m1 := str(medals[1]["id"])
+	var m2 := str(medals[2]["id"])
+	profile["admirals"] = {"vex": null, "kassar": {"battles": null, "runs": "bad"}, "grax": {"battles": 4}}
+	profile["medals"] = {m0: null, m1: {"count": 2}, m2: {}}
+	var screen = story.open_career()
+	for i in 5: await process_frame
+	var record: PanelContainer = screen.service_record
+	var words := []
+	for l in record.find_children("*", "Label", true, false):
+		words.append(l.text)
+	check(story.admiral_name("grax").to_upper() in words and "4" in words and "1" in words,
+		"malformed admiral and medal entries are skipped cleanly in Service Record")
+	var heroes := screen.find_child("Heroes", true, false)
+	check(heroes != null and heroes.get_child_count() == 1 and heroes.get_child(0).name == "Hero_grax",
+		"malformed admiral entries do not crash Records tab")
+	screen.set_tab("medals")
+	for i in 3: await process_frame
+	var medal_words := []
+	for l in screen.body.find_children("*", "Label", true, false):
+		medal_words.append(l.text)
+	check(("1 of %d medals earned." % medals.size()) in medal_words,
+		"Medals tab skips null and empty medal entries consistently with Service Record")
+	screen._close()
+	for i in 5: await process_frame
+	profile["medals"] = null
+	var screen_null = story.open_career()
+	for i in 5: await process_frame
+	var null_record_words := []
+	for l in screen_null.service_record.find_children("*", "Label", true, false):
+		null_record_words.append(l.text)
+	check("0" in null_record_words and "MEDALS EARNED" in null_record_words,
+		"Service Record reports zero medals when medals container is null")
+	screen_null.set_tab("medals")
+	for i in 3: await process_frame
+	medal_words.clear()
+	for l in screen_null.body.find_children("*", "Label", true, false):
+		medal_words.append(l.text)
+	check(("0 of %d medals earned." % medals.size()) in medal_words,
+		"Medals tab survives a null medals container cleanly")
+	screen_null._close()
+	for i in 5: await process_frame
+	story.free()
+	var blank := Screen.new()
+	root.add_child(blank)
+	blank.open(null)
+	for i in 3: await process_frame
+	check(blank.service_record != null and blank._medal_count() == 0 and blank.body.get_child_count() == 0,
+		"Career screen builds Records safely when story is null")
+	blank.set_tab("medals")
+	for i in 2: await process_frame
+	check(blank.body.get_child_count() == 0, "Medals tab returns safely when story is null")
+	blank._close()
+	for i in 3: await process_frame
+
+
 func _run() -> void:
+	for sz in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = sz
+		root.content_scale_size = Vector2i.ZERO
+		for scale in [0.9, 1.0, 1.15, 1.3]:
+			UiScale.set_player(scale)
+			await _service_record()
+	UiScale.set_player(1.0)
+	root.size = Vector2i(1920, 1080)
+	await _malformed_profile()
 	for sz in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
 		root.size = sz
 		root.content_scale_size = Vector2i.ZERO

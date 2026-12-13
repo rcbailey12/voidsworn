@@ -7,6 +7,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const DEBRIS := preload("res://fx/layers/debris.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const BOOK := preload("res://fx/layers/book.gd")
 
 var failures := 0
 
@@ -108,15 +109,30 @@ func _check_damage_warmup(fx, world: Node3D) -> void:
 	check(before.shader != fogless.shader and fogless.shader.code.contains("fog_disabled"),
 		"changing the source's fog mode selects a different damage shader")
 	fogless = null
-	# Start from a fresh FX so the explicit warm list must supply the fogless
-	# variants, even when no ship has been added yet.
+	# Start from a fresh FX so the explicit warm list must supply the fogless variants.
 	var warm := FX.new()
 	world.add_child(warm)
 	warm.manual = true
 	warm.setup({"camera": cam, "quality": "low"})
 	fx.release()
+	# Exercise the authored-hull pass with a single vertex format. The generic
+	# damage variants above must still be warmed without a fogless hull.
+	var body := Node3D.new()
+	world.add_child(body)
+	var part := MeshInstance3D.new()
+	var hull := ArrayMesh.new()
+	hull.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+	part.mesh = hull
+	body.add_child(part)
+	warm.add_ship("room", body, {"faction": "hegemony", "cls": "Cruiser", "meshes": [part], "cut_on_arrival": false, "shielded": false})
+	warm.ship("room").hull.authored = true
 	await warm.warmup(cam, 0)
 	check(HULL.late_watch, "the warm-up enables the late watch")
+	var wanted := BOOK.warm_paths()
+	var cache: Dictionary = warm.dstate.get("weapon_atlases", {})
+	var cold := wanted.filter(func(p): return not (cache.get(p) is Texture2D))
+	check((wanted.size() >= 60 or not BOOK.FX_LAYERS.on("impact")) and cold.is_empty(),
+		"the warm-up loads every weapon layer atlas (%d wanted, cold: %s)" % [wanted.size(), str(cold.slice(0, 3))])
 	for alpha in [false, true]:
 		var source := StandardMaterial3D.new()
 		source.disable_fog = true
@@ -126,6 +142,16 @@ func _check_damage_warmup(fx, world: Node3D) -> void:
 		check(power.shader.code.contains("fog_disabled"), "the power-down variant keeps the source fog mode")
 	check(HULL.late_shader_count() == 0, "opaque and alpha fogless damage and power shaders are still warm")
 	_check_pilot_warmup(warm)
+	await process_frame # the temporary draw meshes must no longer be holding the shaders
+	if FX.BREACH.v2_on():
+		check(warm.stats.get("interior_warm_draws", 0) == 2, "one live and one wreck draw per hull format")
+		for count in [1, -1]:
+			var room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": count}, {}, 10.0, 0.0)
+			check(room.shader.code == HULL.interior_code(count < 0) and warm._damage_templates.values().any(
+				func(m): return m.shader == room.shader), "interior variant retained for mouth count %d" % count)
+		check(HULL.late_shader_count() == 0, "first live breach and wreck use warm interior shaders")
+	warm.release()
+	check(warm._damage_templates.is_empty(), "release drops the interior templates")
 
 
 func _stage_material(stage: Node, name: String, surface := -1) -> Material:

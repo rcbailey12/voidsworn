@@ -107,8 +107,11 @@ func watch_battle(b: Node, api, host: Node) -> void:
 	danger_seen = false
 	first_preview = false
 	last_cut = ""
-	b.recording_cue.connect(_battle_cue)
-	b.arrival.connect(_arrival)
+	# issue 3055 (Duet on PR 3079): the kept battle stage is the same node battle after battle
+	if not b.recording_cue.is_connected(_battle_cue):
+		b.recording_cue.connect(_battle_cue)
+	if not b.arrival.is_connected(_arrival):
+		b.arrival.connect(_arrival)
 	var cfg: Dictionary = host.cfg_now
 	_event("battle_start", {"node": cfg.get("node"), "enemy": cfg.get("fac"), "objective": cfg.get("obj"), "seed": int(cfg.get("seed", 0)), "teaching_battle": cfg.get("teachingBattle", 0)})
 	if battle_number == 2 and (cfg.get("obj") != "hold" or not api.teaching_info().get("event") is Dictionary):

@@ -297,20 +297,32 @@ static func sky_sun_direction() -> Vector3:
 	return -KEY_DIR.normalized()
 
 
-# Fog ignores light cull masks. Keep the accepted sky scattering at its original angle and energy,
-# independently of the grazing hull key. This source neither lights meshes nor spends a shadow map.
-static func apply_fog_key(parent: Node, enabled: bool) -> void:
+# Fog ignores light cull masks. Keep the fog-only light aligned to the board's live landmark
+# direction and colour (issue 3129 N2), independently of the grazing hull key. This source neither
+# lights meshes nor spends a shadow map.
+static func align_fog_key(parent: Node, sun_dir := Vector3.ZERO, sun_col := KEY_COL) -> void:
+	if parent == null:
+		return
+	var fog_key := parent.get_node_or_null("LookFogKey") as DirectionalLight3D
+	if fog_key == null:
+		return
+	var ray := sun_dir.normalized() if sun_dir.length() > 0.001 else sky_sun_direction()
+	var up := Vector3.RIGHT if absf(ray.y) > 0.999 else Vector3.UP
+	fog_key.basis = Basis.looking_at(-ray, up)
+	fog_key.light_color = sun_col
+
+
+static func apply_fog_key(parent: Node, enabled: bool, sun_dir := Vector3.ZERO, sun_col := KEY_COL) -> void:
 	var fog_key := parent.get_node_or_null("LookFogKey") as DirectionalLight3D
 	if enabled and ship_look_v2_enabled() and RenderingServer.get_current_rendering_method() == "forward_plus":
 		if fog_key == null:
 			fog_key = DirectionalLight3D.new()
 			fog_key.name = "LookFogKey"
-			fog_key.transform.basis = Basis.looking_at(-sky_sun_direction(), Vector3.UP)
-			fog_key.light_color = KEY_COL
 			fog_key.light_energy = KEY_ENERGY
 			fog_key.light_cull_mask = 0
 			fog_key.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 			parent.add_child(fog_key)
+		align_fog_key(parent, sun_dir, sun_col)
 		fog_key.show()
 	elif fog_key != null:
 		fog_key.hide()
@@ -573,6 +585,14 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 	if rim != null:
 		out["rim_col"] = (rim as Light3D).light_color
 		out["rim_turn"] = float(L.get("rim_turn", 0.0))
+	var sun_col: Color = KEY_COL
+	if kind == "deadstar":
+		sun_col = L.get("col", KEY_COL)
+	elif kind == "planet":
+		sun_col = KEY_COL.lerp(ctx.get("planet_col", out.get("fill_col", FILL_COL)), 0.35)
+	out["sun_col"] = sun_col
+	if key != null and key.get_parent() != null:
+		align_fog_key(key.get_parent(), out.get("key_dir", sky_sun_direction()), sun_col)
 	return out
 
 
@@ -580,6 +600,15 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
 	var coat := float(p.get("authored_coat", p.get("coat", 0.0))) if authored else float(p.get("coat", 0.0))
+	var coat_rough := float(p.get("coat_rough", 0.3))
+	# issue 1423 run 16: an authored surface may carry its own clearcoat in its glTF extras (coat, coat_rough), baked by its
+	# paint stack with the roughness it was tuned against (E15: none, so the faction coat stops drawing a grey crown cap and
+	# white bevel dashes over its baked roughness). Surfaces without it keep the faction values.
+	var extras = m.get_meta("extras", {})
+	var own_coat: bool = authored and extras is Dictionary and (extras as Dictionary).has("coat")
+	if own_coat:
+		coat = float(extras["coat"])
+		coat_rough = float((extras as Dictionary).get("coat_rough", coat_rough))
 	m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true
@@ -587,7 +616,10 @@ static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false)
 	if coat > 0.0:
 		m.clearcoat_enabled = true
 		m.clearcoat = coat
-		m.clearcoat_roughness = float(p.get("coat_rough", 0.3))
+		m.clearcoat_roughness = coat_rough
+	elif own_coat:
+		# an explicit baked zero also clears a coat the imported or copied material already carries (Artoo on PR 3104)
+		m.clearcoat_enabled = false
 	if float(p.get("sss", 0.0)) > 0.0:
 		m.subsurf_scatter_enabled = true
 		m.subsurf_scatter_strength = float(p["sss"])
@@ -686,16 +718,17 @@ static func _detail_layer(m: BaseMaterial3D, faction: String) -> void:
 # each fitted scale gets its own copy (cached, so ships of one size still share). A material with no detail layer is
 # returned as it is. The Board audit of PR 1786 found the clash.
 static var _fit_cache := {}   # "material id|k" -> material (cleared in clear_static)
-static func fitted(m: Material, k: float) -> Material:
+static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Material:
 	var b := m as BaseMaterial3D
 	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
 		return m
 	var key := "%d|%.3f" % [m.get_instance_id(), absf(k)]
-	if not _fit_cache.has(key):
+	var cache: Dictionary = _fit_cache if stage_paint == null else stage_paint
+	if not cache.has(key):
 		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)
 		detail_fit(c, k)
-		_fit_cache[key] = c
-	return _fit_cache[key]
+		cache[key] = c
+	return cache[key]
 
 
 # Issue 1777: after ShipView fits a hull (scale k from object space to game units), keep the grain the same size in game
@@ -974,6 +1007,26 @@ static func _v2_read(m: BaseMaterial3D, response: Array) -> void:
 	m.metallic_specular *= float(response[2])
 
 
+# Issue 2910 (Sunward Run 3B): Sunward armored hull windows and Hearth approach lamps export on p3_glow_hull
+# (or p3_sun_window) with hull_surface = 1 and ps_glow = 1, baked to final brightness (< 0.80 bloom threshold)
+# and smoked glass finish. Preserve that authored finish untouched while leaving p3_glow (engines/spires/bores),
+# non-glow hull materials, and all other five factions unchanged.
+static func _is_sunward_window(m: BaseMaterial3D, faction: String, ex: Dictionary) -> bool:
+	if faction != "voidsworn":
+		return false
+	var nm := m.resource_name
+	if nm == "p3_glow_hull" or nm.begins_with("p3_glow_hull.") or nm == "p3_sun_window" or nm.begins_with("p3_sun_window."):
+		return true
+	return ex.get("hull_surface", 0) == 1 and ex.get("ps_glow", 0) == 1
+
+
+# Issue 2966 polish: Sunward open-bay interior surfaces export at their authored forged-iron linear role albedos
+# (baseColorFactor = 2x role albedo against a 0.5-mean detail map). Without this guard, LOOK.hull applied both
+# READ.lift (1.45) and V2.read[0] (1.43) = 2.07x and left them on the full exterior rim light, reading pale light-gray.
+static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) -> bool:
+	return faction == "voidsworn" and bool(m.get_meta("fx_open_bay_trim", false))
+
+
 static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if mat != null and mat.has_meta("extras") and load("res://render/trim_mask_material.gd").usable(mat): return load("res://render/trim_mask_material.gd").material(mat, faction, read_of(faction))   # issue 3065: the trim + mask pilot surfaces (only V16_37 and I15_11 pilot exports carry the mark)
 	var m := mat as BaseMaterial3D
@@ -1000,6 +1053,16 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	var r := read_of(faction)
 	if float(r.get("rim_light", 1.0)) <= 0.0:
 		m.set_meta("look_rim_none", true)
+	if _is_sunward_window(m, faction, ex):
+		return m
+	if _is_sunward_open_bay_interior(m, faction):
+		m.set_meta("look_rim_soft", true)
+		m.rim_enabled = false
+		m.rim = 0.0
+		m.metallic_specular = minf(m.metallic_specular, 0.35)
+		if fleet_lighting_enabled():
+			m.ao_light_affect = maxf(m.ao_light_affect, 0.72)
+		return m
 	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():
 		var ao_light: float = r.get("ao_light", m.ao_light_affect)

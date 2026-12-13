@@ -56,6 +56,12 @@ assert(codexReceipt > receipt && codexReceipt < fetchShip && fetchShip < stageCo
 assert(code.some(l => l.s === 'set "EXPORT_SRC=%J%\\%CODE%"'), 'Codex export comes from RUNDIR\\CODE');
 assert(code.some(l => l.s === 'if not defined CODEX_EXPORT goto backup_live'), 'legacy receipts skip only the Codex copy check');
 assert(raw.includes('.gdignore'), 'the _replaced folder carries a .gdignore');
+// PR 3419 (Artoo): the install check's stage 5 proof comes from the job's out\\recipe only, staged before the install;
+// the exporter's _gltf_source copies are stage 7 output and must never stand in for stage 5 source maps.
+const stage5 = code.filter(l => /\\out\\recipe\\(log_bake\.txt|\*_%%R\.png)/.test(l.s));
+assert(stage5.length === 2 && stage5.every(l => l.n < main[install].n), 'the bake log and the four stage 5 maps are staged from out\\recipe before the install');
+assert(!code.some(l => /_gltf_source/i.test(l.s)), 'no stage 5 proof is taken from the exporter\'s _gltf_source');
+pass('stage 5 proof from out\\recipe only, before the install');
 const seals = main.filter(l => /"%PUB%" seal "%GAME%" %CODE% "%B%"/.test(l.s)).map(l => main.indexOf(l));
 assert(seals.length === 2 && seals[0] > install && seals[0] < at(/build_assets\.gd -- --ships-only/), 'sealed right after the install and again later');
 assert(main.some(l => /^findstr \/x \/c:"exit \/b 1" "%B%\\UNDO_%CODE%\.bat"/.test(l.s)), 'the job checks UNDO_CODE.bat was written');

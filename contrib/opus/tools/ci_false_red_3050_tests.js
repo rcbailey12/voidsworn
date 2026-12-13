@@ -185,6 +185,7 @@ async function replays() {
   assert.match(checks, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}base:/m);
   const start = workflow('claude_pr_checks.yml');
   assert.match(start, /^ {2}pull_request:\n {4}types: \[opened, reopened, synchronize\]/m);
+  assert.doesNotMatch(start, /^ {4}branches:/m, 'issue 3215: stacked claude/ PRs (base not main) get checks too');
   assert.doesNotMatch(start, /^ {2}pull_request_target:/m, 'GitHub blocks pull_request_target on public repos (PR 3071 startup failure)');
   assert.match(start, /startsWith\(github\.event\.pull_request\.head\.ref, 'claude\/'\) && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
   assert.doesNotMatch(start, /actions\/checkout/, 'never checks out PR code');

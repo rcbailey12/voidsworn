@@ -10,6 +10,12 @@ const HT = preload("res://render/hull_table.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const Picture = preload("res://tools/picture_provenance.gd")
 
+class Ear extends Node:
+	var heard := []
+	func play(cue: String) -> void:
+		heard.append(cue)
+
+
 class RewardUI extends CampaignUI:
 	func _map() -> Control: return Control.new()
 
@@ -123,6 +129,14 @@ func run() -> void:
 	if l == null: quit(1); return
 	var list: Node = l.find_child("WreckList", true, false)
 	check(list != null and list.get_child_count() == 4, "one ledger row per wreck")
+	var ear := Ear.new()
+	var old_sound = Kit.sound
+	Kit.sound = ear
+	list.get_child(0).pressed.emit()
+	l.find_child("Pick_mod", true, false).pressed.emit()
+	Kit.sound = old_sound
+	check(ear.heard == ["ui_click", "ui_click"], "wreck and salvage presses each click once without hover")
+	ear.free()
 	var words := texts(list)
 	for name in ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]:
 		check(words.contains(name), "the ledger lists the " + name)
@@ -134,7 +148,7 @@ func run() -> void:
 	var card := texts(ui.modal_box)
 	check(card.contains("Battle pay +") and card.contains("Spoils: +"), "battle pay and the node's spoils are labelled apart")
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
-	check(texts(l).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
+	check(texts(l.footer).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
 	var credits: float = C.RUN["credits"]
 	key(KEY_4)
 	await frames()
@@ -148,12 +162,14 @@ func run() -> void:
 	await frames()
 	check(ledger().pick == "cred" and C.RUN["credits"] == credits, "C picks credits and still takes nothing")
 	var paid: float = C.W["wrecks"][0]["yield"]["cred"] if C.W.get("wrecks") is Array else 0.0
-	var conf: Button = ledger().find_child("ConfirmSalvage", true, false)
+	var conf: Button = ledger().footer.find_child("ConfirmSalvage", true, false)
 	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred", "Confirm salvage takes exactly the shown pick")
 	key(KEY_ENTER)
 	await frames()
 	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")
 	check(ledger() == null, "the ledger closes after the salvage is taken")
+	await pinned_check()
+	await missing_row_check()
 	await real_input_check()
 	await blocked_tow_check()
 	print("Wreck ledger 1402: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
@@ -189,6 +205,54 @@ func push_key(code: Key) -> void:
 	var up := e.duplicate(); up.pressed = false
 	root.push_input(up)
 	await frames()
+
+func pinned_check() -> void:
+	var scale_api = preload("res://ui/ui_scale.gd")
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
+			scale_api.set_player(scale)
+			if not setup(): return
+			victory(4)
+			await frames()
+			var l := ledger()
+			var sc: ScrollContainer = ui._modal_scroll
+			var rect: Rect2 = l.confirm.get_global_rect()
+			check(root.get_visible_rect().encloses(rect) and rect.position.y >= sc.get_global_rect().end.y and not l.confirm.disabled, "salvage above fold %s at %s" % [size, scale])
+			sc.scroll_vertical = 100000
+			await frames()
+			check(l.confirm.get_global_rect() == rect, "confirmation stays fixed when scrolling")
+	scale_api.set_player(1.0)
+
+func missing_row_check() -> void:
+	if not setup(): failures += 1; return
+	victory(1)
+	C.W["wrecks"][0]["yield"]["mod"] = "cogitator"
+	C.victoryCard()
+	await frames()
+	var before := JSON.stringify(C.RUN)
+	var l := ledger()
+	check(l != null and l.pick == "mod" and l.options(0) == ["mod", "cred"]
+		and l.detail.find_children("*", "Button", true, false).any(func(b): return b.get_meta("press_act", "") == "fitWreckRefit"),
+		"the single wreck has both choices and a compatible ship")
+	if l == null: return
+	for code in [KEY_2, KEY_KP_2]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		check(l.handle_key(e), "the ledger consumes missing row " + OS.get_keycode_string(code))
+		await push_key(code)
+		check(JSON.stringify(C.RUN) == before and ledger() == l and l.pick == "mod",
+			"missing wreck numbers cannot spend the choice")
+		if ledger() != l: return
+	for i in 2:
+		await push_key(KEY_R)
+		await push_key(KEY_C)
+	check(l.pick == "cred" and ui._modal_acts == C.modal_d["acts"] and ui._number_actions(ui._modal_acts).is_empty(),
+		"credits preview keeps no stale fit actions or generic number shortcuts")
+	await push_key(KEY_3)
+	await push_key(KEY_KP_3)
+	check(JSON.stringify(C.RUN) == before and ledger() == l and l.pick == "cred",
+		"a digit after C cannot fit the previous refit or claim credits")
 
 func real_input_check() -> void:
 	# Artoo on e78dc68c: rows are previews (pickable again), and Enter after a click still confirms.
