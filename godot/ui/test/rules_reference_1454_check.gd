@@ -6,6 +6,9 @@
 # 2c. Issue 1454 run 2 (Astra finding 3): the move-through row names an enemy ship (rules.gd reach charges MOVE_BASE.over only
 #    for an enemy ship, rock or wreck) and the To hit section carries R560's near-range cost from RANGE_STEP, with a worked
 #    example recomputed here and by the rules' nearRangeCost; both follow a changed table.
+# 2d. Issue 1454 run 2 item 4: the Terrain and Movement rows agree. The kinds the movement rule lets a ship cross (rules.gd
+#    reach: rock and hulk) say so with MOVE_BASE.over in their words and never "Blocks movement"; the other blockers still
+#    say they block movement; every blocker blocks line of fire.
 # 3. The page builds as Controls (each faction group folded behind a disclosure) with every text inside the Help caps.
 extends SceneTree
 
@@ -14,6 +17,7 @@ const Rules := preload("res://rules/rules.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 
 var fails := 0
+const CROSSABLE := ["rock", "hulk"]   # rules.gd reach: blocks(tt) and tt is rock or hulk -> cross for MOVE_BASE.over
 
 
 func _check(ok: bool, what: String) -> void:
@@ -103,6 +107,27 @@ func _init() -> void:
 	_check(_near_ok(r, secs), "the near-range row reads RANGE_STEP and its worked example matches nearRangeCost")
 	var ex: Dictionary = RR.near_range_example(r)
 	print("      worked example: %s aim %d, best %d, %d at %d hexes" % [ex["name"], int(ex["acc"]), int(ex["best"]), int(ex["aim"]), int(ex["best"])])
+	# 2d. Terrain and Movement agree
+	var rsrc := FileAccess.get_file_as_string("res://rules/rules.gd")
+	_check(rsrc.contains('if tt != "rock" and tt != "hulk": continue'), "rules.gd reach still lets a ship cross only rock and hulk (update CROSSABLE here if not)")
+	var terr_bad: Array = []
+	var over_words := "%s extra movement point" % RR._n(r.MOVE_BASE["over"])
+	for k in r.TB.TERRAIN_INFO:
+		if not r.TB.BLOCKING.has(k): continue
+		var fx := str(r.TB.TERRAIN_INFO[k]["fx"])
+		var name := str(r.TB.TERRAIN_INFO[k]["n"])
+		var row_fx := ""
+		for row in _section(secs, "Terrain")["rows"]:
+			if (", " + str(row[0]) + ",").contains(", " + name + ","): row_fx = str(row[2])
+		var crossable: bool = k in CROSSABLE
+		var ok := row_fx == fx and fx.contains("line of fire") and (fx.contains(over_words) and not fx.contains("Blocks movement") if crossable else fx.contains("Blocks movement"))
+		if not ok: terr_bad.append("%s: %s" % [k, fx])
+	var move_row := ""
+	for row in _section(secs, "Movement")["rows"]:
+		if str(row[0]).begins_with("Move through"): move_row = str(row[0])
+	for k in CROSSABLE:
+		if not move_row.contains(str(r.TB.TERRAIN_INFO[k].get("one", k)).replace("asteroid", "rock")): terr_bad.append("Movement row misses " + k)
+	_check(terr_bad.is_empty(), "the Terrain rows say what the movement rule does: cross asteroids and wrecks for %s, stations and planets block (%s)" % [over_words, terr_bad])
 	# 2. a changed table changes the page
 	var r2: RefCounted = Rules.new()
 	r2.load_tables(Rules.TABLES_PATH)
