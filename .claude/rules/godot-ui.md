@@ -9,22 +9,18 @@ Read the [screens playbook](../../docs/playbooks/screens.md) for layouts and pic
 
 ## 9. Screens and interface
 
-9.1 **One interface for the whole game: the ember orders sheet; lime is retired.** Words on a smooth darkening of the scene, no
-panels, square corners, one accent (ember #ff8a3a) for the next action, NEM red for the Hunter only (internal constant `NEM`, R575). Why: "The whole thing
-clearly reads as a Claude based UI." (R137); "the faction specific views went wayyyy too hard. We still need one specific UI
-for the game that is consistent." (R141); "Retire lime" (R191). Set: Ryan (R137, R141, R176, R191). Ids: R137b, R141, R149,
-R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md.
-**Battle screen exception (R570, Ryan Dec 7 to 8 2026):** the battle HUD is rebuilt as the H5 deck with H6-B target info
-(issue 3350): real depth (bevelled frames, recessed wells, authored icons), "never flat" (Dec 7 22:09 UTC). That replaces "no
-panels" for the battle screen only; the one accent, Glacier for shields, the faces and 9.2 to 9.4 still hold.
-**Every screen now (R585, Ryan Dec 13 2026 20:38 UTC):** "Make sure that style of UI carries through across all UI, not just
-those screens." Every screen (title and menus, Settings, admiral desk, campaign map, shipyard, debrief, between-fight cards,
-modals, help, the rules page and key bindings, as well as the battle HUD) uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`):
-real depth, 60-degree chamfered frames, recessed wells, and one button and control language. That language is the ST-3
-formatting Ryan liked, built as ST-4 (#3892): recessed slide switches, ticked sliders, chamfered value boxes with thin chevrons,
-keycap pills for key hints, and one ember-edged primary action. "No panels, square corners" no longer holds on any screen. The
-one accent, Glacier for shields, the faces, 9.2 to 9.4 and the utility-versus-identity split (screens.md, Tier 3 check 5)
-still hold. Detail: docs/playbooks/screens.md "Tier 3 UI checks".
+9.1 **One interface for the whole game: the Tier 3 kit on every screen; lime is retired.** Every screen (title and menus,
+Settings, admiral desk, campaign map, shipyard, debrief, between-fight cards, modals, help, the rules page, key bindings and the
+battle HUD) uses `godot/ui/theme/t3_kit.gd`: real depth, 60-degree chamfered frames, recessed wells and one button and control
+language. That language is the ST-3 formatting Ryan liked, built as ST-4 (#3892): recessed slide switches, ticked sliders,
+chamfered value boxes with thin chevrons, keycap pills for key hints, and one ember-edged primary action. One accent (ember
+#ff8a3a) marks the next action, and NEM red is for the Hunter only (internal constant `NEM`, R575). Utility screens stay quick
+and familiar, and bespoke craft goes to the identity screens (screens.md, Tier 3 check 5). Why: "Make sure that style of UI
+carries through across all UI, not just those screens." (R585, Dec 13 2026); built UI needs "real depth" and is "never flat"
+(R570, Dec 7 22:09 UTC); "We still need one specific UI for the game that is consistent." (R141); "Retire lime" (R191).
+History: the November orders sheet (words on a smooth darkening of the scene, no panels, square corners; R137, R149, R176)
+was lifted for the battle HUD by R570 and for every screen by R585. Set: Ryan (R137, R141, R176, R191, R570, R585). Ids: R137b,
+R141, R149, R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md "Tier 3 UI checks".
 
 9.2 **Avoid the AI-made look**: neon accent on dark slate, glass or frosted panels, pill buttons, identical cards, indigo to
 purple gradients, glowing blurs. Why: "I really like the concept but it's getting pretty busy and it also reads as AI generated
