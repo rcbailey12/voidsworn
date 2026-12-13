@@ -344,19 +344,22 @@ func layout() -> void:
 	var after_odds := _target_block(target_x, y, target_w, compact)
 	_status(gun_x, maxf(after_guns, after_odds) + px(3), gun_w + gap + target_w, foot)
 	var primary := _action()
-	# Issue 3540: keep the action text below the 17 px top veil feather while keeping the plan key hint clear of the orders grid.
+	# Issue 3540: keep the action text below the 17 px top veil feather and the plan key hint clear of the orders grid,
+	# without shrinking the 56 px action (docs/playbooks/screens.md "One box per screen") or the plan's dedicated key row.
 	var action_y := shelf_y + px(11)
 	if not primary.is_empty():
-		_action_box(Rect2(action_x, action_y, action_w, px(46)), primary)
+		_action_box(Rect2(action_x, action_y, action_w, px(56)), primary)
 		# issue 1589 (Ryan, Nov 22; Artoo on PR 1643): an open plan's keys get their own row under the action, so no
 		# odds or status height can push them off the sheet
 		var keys := plain(str(card.get("keys", "")))
 		if keys != "" and str(primary.get("act", "")) == "confirm":
 			# issue 3001 (UX07): at the 17 px floor like every other word on the sheet (it was 16)
 			var kl: String = keys if _width(keys, f_body, 17) <= action_w else "Enter go · Backspace undo · Esc clear"
-			_text(roundf(action_x + (action_w - _width(kl, f_body, 17)) * 0.5), action_y + px(47), kl, f_body, 17, TEXT2, "keys")
+			_text(roundf(action_x + (action_w - _width(kl, f_body, 17)) * 0.5), action_y + px(57), kl, f_body, 17, TEXT2, "keys")
 	if mine_turn() and ask.is_empty():
-		_orders(action_x, action_y + px(71), action_w, foot, primary)
+		# The orders always start under the plan key row (reserved even when no plan is open, so they never jump),
+		# 2 px clear of it at every scale.
+		_orders(action_x, roundf(action_y + px(57) + _text_h(f_body, 17) + px(2)), action_w, foot, primary)
 	_fleet(pad, foot, usable)
 	_log(vs.x - pad, shelf_y - px(12), minf(px(540), usable * 0.58))
 	_captain_card(pad, shelf_y, ship_w)
