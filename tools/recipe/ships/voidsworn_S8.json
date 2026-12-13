@@ -8,7 +8,7 @@
  "concept": "contrib/codex/design/concept_round5_2026_11/voidsworn_S8_beauty.jpg",
  "shape_ref_yaw": null,
  "shape_ref_yaw_note": "null until measured: stage 3 measures the long axis (common.shape_ref_yaw, ai_align); read the overlay, then write the value here (plus 180 if the bow came out aft)",
- "concept_camera": "",
+ "concept_camera": "docs/ship_pipeline/build_sheets/voidsworn_S8/concept_camera.json",
  "hull": "sheet_hull",
  "tune": "",
  "bake": "stack",
