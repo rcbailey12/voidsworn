@@ -1,8 +1,8 @@
 extends SceneTree
 # Issue 3808: headless check of the Tier 3 UI kit (godot/ui/theme/t3_kit.gd).
 #   1. The ten baked frame and well PNGs load at 3x their design size; art boxes scale exactly with k (1080 and 4K).
-#   2. Every motion call reaches its end state: enter (detent drop, settle, ember scan, never faded), leave (shutter to
-#      hidden, scale restored), readout (discrete ticks to the exact text), scar bar (scar holds then drops), press hold
+#   2. Every motion call reaches its end state: enter (detent drop, settle, ember scan kept on the frame face, never
+#      faded), leave (clip aperture closes at full scale, then hidden with the clip restored), readout (discrete ticks to the exact text), scar bar (scar holds then drops), press hold
 #      (the deeper well holds, then returns) and calibrate (ticks step to full).
 #   3. Reduce Motion makes each call instant, both when passed and when read from main.settings["reduce_motion"].
 #   4. Identity and utility frames build at 1080 (k 1) and 4K (k 2) with nothing clipped and text at or over the floor.
@@ -12,6 +12,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 
 var fails := 0
 var stage: Control
@@ -102,6 +103,14 @@ func _check_enter() -> void:
 	await _wait(0.07)
 	var scan = p.get_meta("t3_scan") if p.has_meta("t3_scan") else null
 	check(scan != null and scan.position.y > 0.0 and scan.position.y < p.size.y, "the scan rule is crossing the node mid-enter")
+	# the scan never leaves the frame's face: inside the groove, clear of the 60-degree chamfers
+	var top := Kit.face_span(p, 2.0, 1.0)
+	var near_top := Kit.face_span(p, 10.0, 1.0)
+	var mid := Kit.face_span(p, p.size.y * 0.5, 1.0)
+	check(top.y <= top.x, "no scan face on the outer bevel (y 2)")
+	check(near_top.x > mid.x and mid.x >= 7.0 and mid.y <= p.size.x - 7.0, "the scan span narrows at the chamfer (%s at y 10, %s mid)" % [str(near_top), str(mid)])
+	var cut_x := 18.0 - 10.0 / Kit.CHAMFER_SLOPE
+	check(near_top.x > cut_x + 6.0, "at y 10 the scan starts inside the cut (x %.1f past the outline at %.1f)" % [near_top.x, cut_x])
 	await _wait(Kit.SCAN_TIME + 0.15)
 	check(p.position == home, "enter settles exactly home")
 	check(p.get_meta("t3_state", &"") == &"entered", "enter reaches its end state")
@@ -118,9 +127,12 @@ func _check_leave() -> void:
 	var tw := Kit.leave(p, 1.0, false)
 	check(tw != null and p.visible, "leave starts a shutter")
 	await _wait(Kit.LEAVE_TIME * 0.6)
-	check(p.scale.y < 1.0 and p.scale.y > 0.0 and p.modulate.a == 1.0, "mid-leave the shutter is closing, never fading")
+	var ap: float = p.get_meta("t3_aperture", -1.0)
+	check(ap > 0.0 and ap < 1.0 and p.scale == Vector2.ONE and p.modulate.a == 1.0,
+		"mid-leave the shutter aperture is closing (%.2f) at full scale, never squashing or fading" % ap)
 	await _wait(Kit.LEAVE_TIME + 0.1)
-	check(not p.visible and p.scale == Vector2.ONE and p.get_meta("t3_state", &"") == &"left", "leave ends hidden with scale restored")
+	check(not p.visible and p.scale == Vector2.ONE and not p.has_meta("t3_aperture") and p.get_meta("t3_state", &"") == &"left",
+		"leave ends hidden with its clip restored")
 	Kit.enter(p, 1.0, false)
 	await _wait(0.4)
 	check(p.visible and p.get_meta("t3_state", &"") == &"entered", "a left node enters again whole")
@@ -167,6 +179,12 @@ func _check_scar() -> void:
 		check(tw != null and is_equal_approx(b.value, 0.4) and is_equal_approx(b.scar, 1.0), "%s bar: the fill drops at once, the scar stays" % meaning)
 		await _wait(Kit.SCAR_HOLD * 0.6)
 		check(is_equal_approx(b.scar, 1.0), "%s bar: the scar holds" % meaning)
+		if meaning == &"shield":
+			var live: Color = b.fill_colour()
+			var lost: Color = b.scar_colour()
+			var lr := UiF2.relative_luminance(lost) / maxf(0.0001, UiF2.relative_luminance(live))
+			check(lost.v < live.v * 0.5 and lr < 0.5 and absf(lost.h - live.h) < 0.02,
+				"shield bar: the lost scar is a dimmer Glacier than the live shield (value %.2f vs %.2f, luminance ratio %.2f)" % [lost.v, live.v, lr])
 		await _wait(Kit.SCAR_HOLD + Kit.SCAR_DROP + 0.1)
 		check(is_equal_approx(b.scar, 0.4) and not b.get_meta("t3_scar", true), "%s bar: the scar drops to the value" % meaning)
 		b.set_value(0.1, true)
