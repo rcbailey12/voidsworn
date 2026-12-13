@@ -36,7 +36,7 @@ Only the review Markdown (`contrib/neon/reviews/look_*.md` or `ear_*.md`, matchi
 
 Before pushing, run `node contrib/opus/tools/look_template_check.js` in the worktree and fix every FAIL it prints; CI runs the same check and a failing record cannot merge. The template rules it checks:
 - The `## Ryan's bar` heading is exactly that, with no suffix.
-- Every bar line reads `N. PASS: ...` or `N. FAIL: ...`; an item that does not show in the evidence pictures is `PASS` with that note.
+- Every bar line reads `N. PASS: ...` or `N. FAIL: ...`. An item this kind of work cannot touch (no hulls in a UI kit still, no explosions in an intact ship look) is `PASS` with that note. An item the job should prove but the pictures do not show is `FAIL: required evidence missing`, never `PASS`. The check only proves the record is formatted, not that the work passed.
 - A group that does not apply is one `n/a` line in place of all its numbered lines.
 - A later round (r2, r3) is its own file, `look_<id>_r<N>.md`, with its own Verdict line and full bar; never append it under an earlier record's bar.
 
