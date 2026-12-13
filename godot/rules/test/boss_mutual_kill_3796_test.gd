@@ -18,6 +18,8 @@ func _init() -> void:
 		r.killUnit(me, null, true); r.killUnit(boss, null, true)
 		r.flush_deferred()
 		return "")
+	check("boss volley into the braced last capital, counter-fire kills the boss", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+		return counter_fire(r, me, boss))
 	check("control: last capital dies, boss alive", func(r: Rules, me: Dictionary, _boss: Dictionary) -> String:
 		me["hp"] = 0; r.killUnit(me, null)
 		return "", "loss", "fleet_lost")
@@ -25,7 +27,7 @@ func _init() -> void:
 		printerr("Boss mutual kill: FAIL (", failures, " case(s))")
 		quit(1)
 		return
-	print("Boss mutual kill: PASS (4 cases)")
+	print("Boss mutual kill: PASS (5 cases)")
 	quit()
 
 func check(label: String, stage: Callable, want_over := "win", want_cause := "boss") -> void:
@@ -88,6 +90,37 @@ func ram(r: Rules, u: Dictionary, t: Dictionary) -> String:
 		if not r.ramUnit(u): return "ram did not resolve"
 		return ""
 	return "could not line up a ram"
+
+# The braced last capital (Brace counter-fire boon, i_brace riposte) takes a lethal boss volley and its counter-fire
+# finishes the boss in the same volley (rules.gd _landVolley_raw: the attacker's death lands before the defender's).
+func counter_fire(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+	for other: Dictionary in r.B["units"]:
+		if not is_same(other, me) and not is_same(other, boss) and not other["dead"]:
+			other["q"] = -50; other["r"] = -50
+	me["braced"] = true; me["fx"]["riposte"] = 999
+	for side_unit: Dictionary in [me, boss]:
+		side_unit["hp"] = 1; side_unit["shp"] = 0
+		if side_unit.get("sh") != null:
+			for i in side_unit["sh"].size(): side_unit["sh"][i] = 0
+	for dist in [1, 2, 3]:
+		for f in 6:
+			var d: Array = r.DIRS[f]
+			var q: int = int(me["q"]) + d[0] * dist; var rr: int = int(me["r"]) + d[1] * dist
+			if not r.onBoard(q, rr) or r.blocks(r.terr(q, rr)): continue
+			for face in 6:
+				boss["q"] = q; boss["r"] = rr; boss["facing"] = face
+				if r._fp2(boss) and not r.footFits(boss, q, rr, face): continue
+				for wi in boss["weapons"].size():
+					var w: Dictionary = boss["weapons"][wi]
+					if w["k"] == "torp" or w["k"] == "flak": continue
+					for attempt in 40:
+						w["fired"] = false; w["cdLeft"] = 0; boss["postFire"] = false
+						if not r.canFire(boss, w, me): break
+						r.fireWeapon(boss, wi, me)
+						if boss["dead"] or me["dead"] or r.jt(r.B["over"]):
+							if not (boss["dead"] and me["dead"]): return "only one died (boss %s, me %s)" % [boss["dead"], me["dead"]]
+							return ""
+	return "could not land a boss volley on the braced capital"
 
 func fail(label: String, message: String) -> void:
 	failures += 1
