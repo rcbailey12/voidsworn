@@ -25,6 +25,10 @@ extends RefCounted
 ##
 ## Colours are the UI-F2 palette (ui_f2_theme.gd); this file adds only the motion table, the corner grammar and the
 ## meaning table. Art is baked by t3/bake_t3_art.gd; hairlines, ticks and wedges are drawn as UI geometry.
+##
+## Materials (issue 3352 run 4): frames and wells come in GUNMETAL (the default) and IRON (the shipyard's approved warm
+## iron). Both bake from one profile, so the corner, border and bevel grammar and the colour meanings stay shared; only
+## the metal differs. Pass the material last: frame(panel, IDENTITY, k, Kit.IRON).
 
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
@@ -40,6 +44,10 @@ const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
 # ---------------------------------------------------------------- styles (check 5)
 const UTILITY := &"utility"
 const IDENTITY := &"identity"
+# ---------------------------------------------------------------- materials (same grammar, another metal)
+const GUNMETAL := &"gunmetal"
+const IRON := &"iron"
+const MATERIALS := [GUNMETAL, IRON]
 
 # ---------------------------------------------------------------- the motion table (check 1), seconds at 1x speed
 const ENTER_DROP := 6.0          # design px the node starts above its place
@@ -160,6 +168,22 @@ static func _image(name: String) -> Image:
 	return img
 
 
+# The baked file for a piece in a material: gunmetal is <name>.png, any other material <name>_<material>.png.
+static func art_name(base: String, material: StringName = GUNMETAL) -> String:
+	return base if material == GUNMETAL or material == &"" else base + "_" + String(material)
+
+
+# The ART_SPECS entry of a piece, whatever its material suffix.
+static func spec_of(name: String) -> Dictionary:
+	if ART_SPECS.has(name):
+		return ART_SPECS[name]
+	for m in MATERIALS:
+		var suffix := "_" + String(m)
+		if name.ends_with(suffix) and ART_SPECS.has(name.trim_suffix(suffix)):
+			return ART_SPECS[name.trim_suffix(suffix)]
+	return {}
+
+
 static func art_texture(name: String, k: float) -> Texture2D:
 	var kq := snappedf(maxf(k, 0.1), 0.01)
 	var key := "%s@%.2f" % [name, kq]
@@ -168,7 +192,7 @@ static func art_texture(name: String, k: float) -> Texture2D:
 	var img := _image(name)
 	if img == null:
 		return null
-	var spec: Dictionary = ART_SPECS[name]
+	var spec: Dictionary = spec_of(name)
 	var tex := ImageTexture.create_from_image(img)
 	var sz: Vector2 = spec["size"]
 	tex.set_size_override(Vector2i(maxi(1, int(round(sz.x * kq))), maxi(1, int(round(sz.y * kq)))))
@@ -177,7 +201,7 @@ static func art_texture(name: String, k: float) -> Texture2D:
 
 
 static func art_box(name: String, k: float) -> StyleBoxTexture:
-	var spec: Dictionary = ART_SPECS[name]
+	var spec: Dictionary = spec_of(name)
 	var kq := snappedf(maxf(k, 0.1), 0.01)
 	var sb := StyleBoxTexture.new()
 	sb.texture = art_texture(name, k)
@@ -197,36 +221,38 @@ static func art_box(name: String, k: float) -> StyleBoxTexture:
 
 
 # ---------------------------------------------------------------- frames and wells (check 2, check 5)
-static func frame_box(style: StringName, k: float) -> StyleBoxTexture:
-	return art_box("t3_frame_identity" if style == IDENTITY else "t3_frame_utility", k)
+static func frame_box(style: StringName, k: float, material: StringName = GUNMETAL) -> StyleBoxTexture:
+	return art_box(art_name("t3_frame_identity" if style == IDENTITY else "t3_frame_utility", material), k)
 
 
-static func frame(panel: PanelContainer, style: StringName = IDENTITY, k := 1.0) -> PanelContainer:
-	panel.add_theme_stylebox_override("panel", frame_box(style, k))
+static func frame(panel: PanelContainer, style: StringName = IDENTITY, k := 1.0, material: StringName = GUNMETAL) -> PanelContainer:
+	panel.add_theme_stylebox_override("panel", frame_box(style, k, material))
 	panel.set_meta("t3_style", style)
+	panel.set_meta("t3_material", material)
 	return panel
 
 
-static func well_boxes(style: StringName, k: float) -> Dictionary:
+static func well_boxes(style: StringName, k: float, material: StringName = GUNMETAL) -> Dictionary:
 	var stem := "t3_well_" if style == IDENTITY else "t3_key_"
 	var boxes := {
-		"normal": art_box(stem + "normal", k),
-		"hover": art_box(stem + "hover", k),
-		"pressed": art_box(stem + "pressed", k),
-		"disabled": art_box(stem + "disabled", k),
-		"hover_pressed": art_box(stem + "pressed", k),
+		"normal": art_box(art_name(stem + "normal", material), k),
+		"hover": art_box(art_name(stem + "hover", material), k),
+		"pressed": art_box(art_name(stem + "pressed", material), k),
+		"disabled": art_box(art_name(stem + "disabled", material), k),
+		"hover_pressed": art_box(art_name(stem + "pressed", material), k),
 	}
 	boxes["focus"] = UiF2.focus_box(k)
 	return boxes
 
 
 # An order well (identity) or a plain key (utility) with the recessed press. Sound and hover cues stay the orders kit's.
-static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_px := 18.0) -> Button:
-	var boxes := well_boxes(style, k)
+static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_px := 18.0, material: StringName = GUNMETAL) -> Button:
+	var boxes := well_boxes(style, k, material)
 	for st in ["normal", "hover", "pressed", "disabled", "hover_pressed", "focus"]:
 		b.add_theme_stylebox_override(st, boxes[st])
 	b.set_meta("t3_boxes", boxes)
 	b.set_meta("t3_style", style)
+	b.set_meta("t3_material", material)
 	b.focus_mode = Control.FOCUS_ALL
 	b.add_theme_font_override("font", GS.sheet_medium() if style == UTILITY else GS.sheet_name())
 	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))

@@ -29,6 +29,9 @@ const EMBER := Color("#ffb23e")
 const SHIELD := Color("#4fc4ff")
 const HULL := Color("#ffad3b")
 const HULL_LOW := Color("#ff5530")
+# Issue 3352 run 4: hull turns the warning colour only below this share of full, the battle HUD's own line
+# (ship_plate.gd _hull_bar_color). Every campaign hull readout uses hull_tint, so 99% hull never reads as danger.
+const HULL_WARN_FRACTION := 0.35
 const BAR_TRACK := Color("#2b2a20")
 # the friend and foe channel (ui_spec.md 5.4). FRIEND moved from the mockup's spring green #5ff0a0 to mint (R149): next to
 # the lime they both read "green" at a glance, and under deuteranopia the gap shrinks further; mint keeps them apart
@@ -83,6 +86,11 @@ const FAC_CORSAIR := Color("#d9583c")
 const FAC_CHORUS := Color("#b8b044")
 const FAC_ITHAR := Color("#d7c88a")
 const FAC_DEATHLESS := Color("#9f68f0")
+
+# The colour of a hull readout: HULL_LOW below HULL_WARN_FRACTION of full, else the caller's normal colour.
+static func hull_tint(hp: float, full: float, normal: Color) -> Color:
+	return HULL_LOW if full > 0.0 and hp / full < HULL_WARN_FRACTION else normal
+
 
 static func sheet_name() -> Font:
 	return _variant("sheet800", _font_file("BigShouldersDisplay-VF.ttf"), 0, 800)

@@ -300,17 +300,19 @@ func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
 		var summary: Dictionary = rows[i].get_meta("weapon_summary")
 		var line: String = str(summary["summary_line"])
 		var expected_volley: String = C.numstr(snappedf(float(w["shots"]) * float(w["dmg"]) * float(derived["dmg"]), 0.1))
-		var expected_hit: int = clampi(int(round(float(w["acc"]) + float(derived["aim"]))), 5, 99)
+		# issue 3352 run 4: the row prints the hit at best range, held to the battle's HIT_FLOOR..HIT_CAP (Astra: 99% was allowed)
+		var expected_hit: int = int(summary["best_hit"])
+		check(expected_hit >= int(rules.HIT_FLOOR) and expected_hit <= int(rules.HIT_CAP), "%s row %d hit %d%% inside the battle limits" % [tpl, i, expected_hit])
 		check(line.contains(expected_volley + " dmg"), "%s row %d labels volley damage (%s)" % [tpl, i, line])
 		check(line.contains("Range %d" % int(round(float(w["r"])))), "%s row %d labels range (%s)" % [tpl, i, line])
-		check(line.contains("%d%% hit" % expected_hit), "%s row %d labels base hit %% (%s)" % [tpl, i, line])
+		check(line.contains("%d%% hit at %d" % [expected_hit, int(summary["opt_range"])]), "%s row %d labels hit %% at best range (%s)" % [tpl, i, line])
 		if tpl == "cathedral" and w["id"] == "lance":
 			check(line.contains("60% shield pierce"), "cathedral Oath lance labels 60% shield pierce (not armor pierce): " + line)
 		if tpl == "cathedral" and w["id"] == "flak":
 			check(line.contains("3x vs wings") and not line.contains("wings/torp"),
 				"cathedral Spark flak labels 3x vs wings (never wings/torp): " + line)
 			var tip_s: String = str(summary["tooltip"])
-			check(tip_s.contains("Vs wings: 3x damage") and tip_s.contains("Point defence: 2 intercepts/round") and not tip_s.contains("fighters and torpedoes"),
+			check(tip_s.contains("Vs wings: 3x damage") and tip_s.contains("Point defence: %d intercepts a round" % int(rules.PD_INTERCEPTS)) and not tip_s.contains("fighters and torpedoes"),
 				"cathedral Spark flak tooltip separates wings damage multiplier from torpedo/rocket interception: " + tip_s.replace("\n", " | "))
 	if bool(spec.get("expect_two_hex", false)):
 		check(bool(geom.get("nominal_two_hex", false)), "%s marks diagram as nominal range for two-hex hull" % tpl)
@@ -338,7 +340,7 @@ func _arc_degree_mismatch(dw: Dictionary, arc: String, chaser: bool) -> String:
 
 func _stat_tiles(yard: Yard) -> Dictionary:
 	var out := {}
-	for p in yard.find_children("*", "PanelContainer", true, false):
+	for p in yard.find_children("*", "Control", true, false):
 		if not p.has_meta("yard_stat_tile"):
 			continue
 		var labels := p.find_children("*", "Label", true, false)

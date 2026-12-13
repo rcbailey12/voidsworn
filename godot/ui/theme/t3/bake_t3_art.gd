@@ -8,6 +8,10 @@ extends SceneTree
 ##
 ## Corners are 60-degree hex chamfers: the cut runs at 30 degrees off horizontal, the slant of a pointy-top hex side on
 ## the board, so every cut meets the vertical edge at the hex's own 120-degree corner.
+##
+## Materials (issue 3352 run 4): every piece bakes once per material on the same profile, so a screen with its own
+## approved material (the shipyard's warm iron) keeps one corner, border and bevel grammar with every other screen.
+## Gunmetal writes <name>.png; any other material writes <name>_<material>.png. Only the material colours differ.
 
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const OUT_DIR := "res://ui/theme/t3/"
@@ -30,17 +34,45 @@ const PIECES := {
 	"t3_key_disabled": {"size": Vector2(64, 40), "chamfer": 5.0, "kind": "key", "state": "disabled"},
 }
 
+# The colours one material lights a piece with. Gunmetal is the UI-F2 palette; iron is sampled from the shipyard R6
+# art Ryan approved (godot/ui/theme/shipyard_art/panel_console.png, btn_iron_normal.png). Ember stays the action colour.
+const MATERIALS := {
+	"gunmetal": {
+		"edge": Color("#06080b"), "edge_utility": Color("#07090c"), "groove": Color("#090b0f"), "slot": Color("#050608"),
+		"bevel_muted": UiF2.STEEL_MUTED, "bevel_light": UiF2.STEEL_LIGHT, "border": UiF2.STEEL_BORDER,
+		"face_top": UiF2.OBSIDIAN_TOP, "face": UiF2.OBSIDIAN_BG, "rail": UiF2.OBSIDIAN_RAIL, "trough": UiF2.TROUGH_BG,
+		"ember": UiF2.EMBER, "blue_grain": 1.1,
+	},
+	"iron": {
+		"edge": Color("#070605"), "edge_utility": Color("#070605"), "groove": Color("#0b0908"), "slot": Color("#060504"),
+		"bevel_muted": Color("#3a3229"), "bevel_light": Color("#8c7c66"), "border": Color("#4e4539"),
+		"face_top": Color("#241f19"), "face": Color("#1a1613"), "rail": Color("#211c17"), "trough": Color("#0d0b09"),
+		"ember": UiF2.EMBER, "blue_grain": 0.9,
+	},
+}
+
+var _m: Dictionary = MATERIALS["gunmetal"]
 var _noise_rows := PackedFloat32Array()
 var _rng := RandomNumberGenerator.new()
 
 
 func _initialize() -> void:
-	for name in PIECES:
-		var p: Dictionary = PIECES[name]
-		var img := _bake(p)
-		var path := ProjectSettings.globalize_path(OUT_DIR + name + ".png")
-		var err := img.save_png(path)
-		print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
+	# --material <name> bakes one material only (the default bakes all of them).
+	var only := ""
+	var args := OS.get_cmdline_user_args()
+	var mi := args.find("--material")
+	if mi >= 0 and mi + 1 < args.size():
+		only = args[mi + 1]
+	for mat in MATERIALS:
+		if not only.is_empty() and mat != only:
+			continue
+		_m = MATERIALS[mat]
+		for name in PIECES:
+			var p: Dictionary = PIECES[name]
+			var img := _bake(p, "" if mat == "gunmetal" else mat)
+			var path := ProjectSettings.globalize_path(OUT_DIR + name + ("" if mat == "gunmetal" else "_" + mat) + ".png")
+			var err := img.save_png(path)
+			print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
 	quit(0)
 
 
@@ -74,7 +106,8 @@ func _face(p: Vector2, sz: Vector2, top: Color, bottom: Color, grain: float) -> 
 	var row := int(p.y * SCALE) % _noise_rows.size()
 	var brushed := _noise_rows[row] * grain
 	var fine := (_rng.randf() - 0.5) * grain * 0.5
-	return Color(c.r + brushed + fine, c.g + brushed + fine, c.b + brushed * 1.1 + fine, c.a)
+	var bg: float = _m["blue_grain"]
+	return Color(c.r + brushed + fine, c.g + brushed + fine, c.b + brushed * bg + fine, c.a)
 
 
 func _shade(c: Color, f: float) -> Color:
@@ -89,38 +122,38 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 	match p["kind"]:
 		"identity":
 			if t < 1.0:
-				return Color("#06080b")
+				return _m["edge"]
 			if t < 4.5:   # raised bevel band with a crown highlight
 				var crown := 1.0 - absf((t - 2.4) / 2.1)
-				var base := UiF2.STEEL_MUTED.lerp(UiF2.STEEL_LIGHT, clampf(0.40 + 0.45 * lit, 0.0, 1.0))
-				var c := base.lerp(UiF2.STEEL_LIGHT.lightened(0.15), clampf(crown * (0.35 + 0.4 * lit), 0.0, 0.7))
+				var base: Color = (_m["bevel_muted"] as Color).lerp(_m["bevel_light"], clampf(0.40 + 0.45 * lit, 0.0, 1.0))
+				var c := base.lerp((_m["bevel_light"] as Color).lightened(0.15), clampf(crown * (0.35 + 0.4 * lit), 0.0, 0.7))
 				# the identity mark: an ember hairline on the top-left chamfer's crown
 				if n.x < -0.2 and n.y < -0.2 and absf(t - 2.4) < 0.7:
-					c = c.lerp(UiF2.EMBER, 0.85)
+					c = c.lerp(_m["ember"], 0.85)
 				return c
 			if t < 5.6:
-				return Color("#090b0f")
+				return _m["groove"]
 			if t < 6.5:
-				return _shade(UiF2.STEEL_BORDER, 0.85 + 0.25 * lit)
-			var face := _face(q, sz, UiF2.OBSIDIAN_TOP, UiF2.OBSIDIAN_BG, 0.018)
+				return _shade(_m["border"], 0.85 + 0.25 * lit)
+			var face := _face(q, sz, _m["face_top"], _m["face"], 0.018)
 			if t < 11.0:   # recessed inset: the inner wall facing the light is lit, the other in shadow
 				var w := 1.0 - (t - 6.5) / 4.5
 				face = _shade(face, (1.0 - 0.45 * w * lit) if lit > 0.0 else (1.0 + 0.18 * w * -lit))
 			return face
 		"utility":
 			if t < 1.0:
-				return Color("#07090c")
+				return _m["edge_utility"]
 			if t < 2.0:
-				return _shade(UiF2.STEEL_BORDER, 0.9 + 0.2 * lit)
-			var face := _face(q, sz, UiF2.OBSIDIAN_RAIL, UiF2.OBSIDIAN_BG, 0.008)
+				return _shade(_m["border"], 0.9 + 0.2 * lit)
+			var face := _face(q, sz, _m["rail"], _m["face"], 0.008)
 			if t < 3.0 and n.y < -0.5:
 				face = face.lightened(0.07)
 			return face
 		"well", "key":
 			var wall := 5.0 if p["kind"] == "well" else 3.0
-			var face_top := UiF2.TROUGH_BG.lightened(0.05)
-			var face_bot := UiF2.TROUGH_BG
-			var lip := _shade(UiF2.STEEL_BORDER, 0.95 + 0.35 * lit)
+			var face_top: Color = (_m["trough"] as Color).lightened(0.05)
+			var face_bot: Color = _m["trough"]
+			var lip := _shade(_m["border"], 0.95 + 0.35 * lit)
 			var shadow := 0.55
 			var ember_lip := 0.0
 			match state:
@@ -131,17 +164,17 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 					wall += 2.0
 					shadow = 0.85
 					ember_lip = 1.0
-					face_top = UiF2.TROUGH_BG.darkened(0.05)
-					face_bot = UiF2.TROUGH_BG.darkened(0.15)
+					face_top = (_m["trough"] as Color).darkened(0.05)
+					face_bot = (_m["trough"] as Color).darkened(0.15)
 				"disabled":
-					lip = _shade(UiF2.STEEL_MUTED, 0.9)
+					lip = _shade(_m["bevel_muted"], 0.9)
 					shadow = 0.25
 			if p["kind"] == "key" and state != "pressed":
 				ember_lip *= 0.6
 			if t < 1.0:
-				return lip.lerp(UiF2.EMBER, ember_lip)
+				return lip.lerp(_m["ember"], ember_lip)
 			if t < 1.8:
-				return Color("#050608")
+				return _m["slot"]
 			var face := _face(q, sz, face_top, face_bot, 0.010 if state != "disabled" else 0.004)
 			if t < 1.8 + wall:
 				var w := 1.0 - (t - 1.8) / wall
@@ -151,10 +184,10 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 	return Color.MAGENTA
 
 
-func _bake(p: Dictionary) -> Image:
+func _bake(p: Dictionary, salt := "") -> Image:
 	var sz: Vector2 = p["size"]
 	var c: float = p["chamfer"]
-	_rng.seed = hash(str(p))
+	_rng.seed = hash(str(p) + salt)   # gunmetal keeps its original seed, so its PNGs bake unchanged
 	_noise_rows.resize(int(sz.y * SCALE) + 1)
 	var acc := 0.0
 	for i in _noise_rows.size():

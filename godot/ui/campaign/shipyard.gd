@@ -491,7 +491,6 @@ func _roster_row(ship: Dictionary) -> Control:
 	var active: bool = id == selected["uid"]
 	var d: Dictionary = C.derive(ship)
 	var full: float = float(d["maxHp"])
-	var hurt := float(ship["hp"]) < full
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
 
 	# Place ACTIVE tag cleanly above the selected card (matching Shipyard R6) so long ship names never truncate.
@@ -564,7 +563,7 @@ func _roster_row(ship: Dictionary) -> Control:
 	art_well.add_child(tr)
 
 	# Compact Hull (bone / damaged) and Shield (Glacier) authored bars
-	col.add_child(_card_bar("Carapace" if C._is_chorus() else "Hull", float(ship["hp"]), full, SYTheme.HULL_LOW if hurt else SYTheme.HULL_BONE))
+	col.add_child(_card_bar("Carapace" if C._is_chorus() else "Hull", float(ship["hp"]), full, GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE)))
 	col.add_child(_card_bar("Shield", float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER))
 
 	_ignore_input(inset)
@@ -694,7 +693,7 @@ func _build_inspector() -> void:
 	arm_sp.size_flags_horizontal = SIZE_EXPAND_FILL
 	arm_sp.mouse_filter = MOUSE_FILTER_IGNORE
 	arm_head.add_child(arm_sp)
-	var arm_legend := Kit.label("VOLLEY · RANGE · BASE HIT", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
+	var arm_legend := Kit.label("VOLLEY · RANGE · HIT AT BEST", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
 	arm_legend.size_flags_horizontal = SIZE_SHRINK_END
 	arm_legend.size_flags_vertical = SIZE_SHRINK_CENTER
 	arm_head.add_child(arm_legend)
@@ -807,18 +806,24 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 	if C.jt(cap["pending"]):
 		right.add_child(_campaign_button("Choose promotion perk", "promote", selected["uid"]))
 
-	# 4 Machined Stat Tiles: ARMOR, SPEED, TURNS, COMMAND (100% from C.derive and tables.json)
-	var tiles := _row(6)
+	# The four ship stats: ARMOR, SPEED, TURNS, COMMAND (values from C.derive and tables.json, hover words from rules.gd).
+	# Issue 3352 run 4 (Audit #4 check 4, "remove every card"): passive numbers get no frame; type and spacing carry them.
+	var tiles := _row(18)
 	tiles.size_flags_horizontal = SIZE_EXPAND_FILL
 	right.add_child(tiles)
-	tiles.add_child(_stat_tile("ARMOR", C.pct(d["armor"]), "Armor reduces incoming hull damage."))
-	tiles.add_child(_stat_tile("SPEED", C.numstr(d["speed"]), "Movement points per battle turn."))
-	tiles.add_child(_stat_tile("TURNS", C.numstr(d["turns"]), "Free 60-degree turns per activation."))
-	tiles.add_child(_stat_tile("COMMAND", C.numstr(t["cp"]), "Command points used in your fleet."))
+	var tips := SYTheme.stat_tips(C, sy_theme.rules(), selected, d)
+	tiles.add_child(_stat_tile("ARMOR", C.pct(d["armor"]), tips["ARMOR"]))
+	tiles.add_child(_stat_tile("SPEED", C.numstr(d["speed"]), tips["SPEED"]))
+	tiles.add_child(_stat_tile("TURNS", C.numstr(d["turns"]), tips["TURNS"]))
+	tiles.add_child(_stat_tile("COMMAND", C.numstr(t["cp"]), tips["COMMAND"]))
 
 
-func _stat_tile(caption: String, value: String, tip: String) -> PanelContainer:
-	var p := _panel(sy_theme.tile_box(k, 6.0, 5.0))
+func _stat_tile(caption: String, value: String, tip: String) -> Control:
+	var p := MarginContainer.new()
+	for side in ["margin_left", "margin_right"]:
+		p.add_theme_constant_override(side, 0)
+	p.add_theme_constant_override("margin_top", px(4))
+	p.add_theme_constant_override("margin_bottom", px(4))
 	p.size_flags_horizontal = SIZE_EXPAND_FILL
 	p.mouse_filter = MOUSE_FILTER_PASS
 	p.tooltip_text = "%s: %s\n%s" % [caption, value, tip]
@@ -836,7 +841,7 @@ func _stat_tile(caption: String, value: String, tip: String) -> PanelContainer:
 
 
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
-	var well := _panel(sy_theme.well_box(k, 8.0, 8.0))
+	var well := _panel(sy_theme.bench_box(k, 8.0, 8.0))   # the arc bench: the yard's one IDENTITY frame (R578 check 5)
 	well.size_flags_horizontal = SIZE_EXPAND_FILL
 	well.custom_minimum_size.y = px(280)
 	parent.add_child(well)
@@ -869,8 +874,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	side.size_flags_vertical = SIZE_SHRINK_BEGIN
 	hbox.add_child(side)
 
-	var hurt := float(selected["hp"]) < float(d["maxHp"])
-	var hull_tint := SYTheme.HULL_LOW if hurt else SYTheme.HULL_BONE
+	var hull_tint := GS.hull_tint(float(selected["hp"]), float(d["maxHp"]), SYTheme.HULL_BONE)   # issue 3352 run 4: the battle HUD's 35% line
 	var hl := Kit.label("CARAPACE" if C._is_chorus() else "HULL", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
 	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	side.add_child(hl)
@@ -908,7 +912,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		return
 	for i in weapons.size():
 		var w: Dictionary = weapons[i]
-		var info := SYTheme.weapon_summary(C, d, w)
+		var info := SYTheme.weapon_summary(C, d, w, sy_theme.rules())
 		var row_wrap := _column(4)
 		row_wrap.mouse_filter = MOUSE_FILTER_PASS
 		row_wrap.set_meta("yard_weapon_row", i)
@@ -1592,6 +1596,9 @@ func _face(cap: Dictionary, side: float) -> Control:
 func _panel(sb: StyleBox) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", sb)
+	if sb.has_meta("t3_style"):   # the kit's role label (Utility or Identity) travels with its frame (R578 check 5)
+		p.set_meta("t3_style", sb.get_meta("t3_style"))
+		p.set_meta("t3_material", SYTheme.T3.IRON)
 	return p
 
 
