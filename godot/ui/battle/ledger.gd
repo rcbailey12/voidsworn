@@ -849,15 +849,7 @@ func _ship_card(r: Rect2) -> void:
 	var strip_y := r.end.y - pad_y - strip_h
 	var mv_used := _draw_move_strip(x + w, strip_y, strip_h)
 	var bar_w := maxf(px(64), w - mv_used - px(10))
-	# issue 1446 (R246): the routed side, in the shield colour at the 17 px floor, right after the shield bar
-	var tag := _routed_tag(ship.get("routed", [])) if sh_max > 0.0 else ""
-	if tag != "":
-		var shown := _trim(tag, f_med, 17, bar_w - px(64) - px(8))
-		if shown != "":
-			var tw := _width(shown, f_med, 17)
-			_text(x + bar_w - tw, roundf(strip_y + (strip_h - _text_h(f_med, 17)) * 0.5), shown, f_med, 17, GLACIER, "shield")
-			bar_w -= tw + px(8)
-	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max)
+	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max, _routed_tag(ship.get("routed", [])))
 
 	# Recessed paper-doll well between header and bottom strip (zero circular shield halos).
 	var well_y := y + head_h + px(4)
@@ -888,9 +880,16 @@ func _integrity_header(right_x: float, y: float, shp: float, sh_max: float) -> f
 	return w
 
 
-func _integrity(bar_area: Rect2, shp: float, sh_max: float) -> void:
+func _integrity(bar_area: Rect2, shp: float, sh_max: float, tag := "") -> void:
 	if sh_max <= 0.0:
 		return
+	# issue 1446 (R246): the routed side, in the shield colour at the 17 px floor, right after the shield bar
+	if tag != "":
+		var shown := _trim(tag, f_med, 17, bar_area.size.x - px(64) - px(8))
+		if shown != "":
+			var tw := _width(shown, f_med, 17)
+			_text(bar_area.end.x - tw, roundf(bar_area.position.y + (bar_area.size.y - _text_h(f_med, 17)) * 0.5), shown, f_med, 17, GLACIER, "shield")
+			bar_area.size.x -= tw + px(8)
 	var bar_h := px(10)
 	var bar_y := roundf(bar_area.get_center().y - bar_h * 0.5)
 	var frac := _ratio(shp, sh_max)
