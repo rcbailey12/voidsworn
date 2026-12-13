@@ -11,6 +11,8 @@ rem     GLB_SHA  the full sha256 of CODE.glb, from the job's export\CODE\CODE_ex
 rem   publish_ship.bat RUNDIR CODE COMMIT GLB_SHA --codex-export
 rem     RUNDIR   relative to voidsworn_test (for example board_b\issue-2483\exports\run10)
 rem     COMMIT   the full merged commit on main, not the Codex branch tip
+rem   publish_ship.bat "RUNDIR" "FACTION_OR_RECIPE_LIST" COMMIT --colab-run
+rem     Use the extracted run's full path. Quote comma lists. Only after the Board records Ryan's OK.
 rem
 rem What it does, in order. Any failure stops it; result.txt ends "all done PASS" or "all done FAILED: <step>".
 rem   1. publish_ship.py receipt: refuses unless JOB_DIR\out\result.txt is a passed ship_job receipt for CODE at exactly
@@ -39,12 +41,30 @@ set "JOB_DIR=%~1"
 set "CODE=%~2"
 set "COMMIT=%~3"
 set "GLB_SHA=%~4"
+set "COLAB="
+set "PROOF_COPY="
+if "%~4"=="--colab-run" (
+  set "COLAB=%~2"
+  if "%~1"=="" exit /b 2
+  if "%~2"=="" exit /b 2
+  if "%~3"=="" exit /b 2
+  if "%~5"=="" if not "%~6"=="" exit /b 2
+  if not "%~5"=="" if not "%~5"=="--proof-copy" exit /b 2
+  if "%~5"=="--proof-copy" if "%~6"=="" exit /b 2
+  if "%~5"=="--proof-copy" set "PROOF_COPY=%~f6"
+  if not "%~7"=="" exit /b 2
+  set "CODE=colab"
+  set "JOB_DIR=Colab"
+  set "COLAB_RUN=%~f1"
+  goto stamp
+)
 set "CODEX_EXPORT="
 if "%~5"=="--codex-export" set "CODEX_EXPORT=1"
 if not "%~5"=="" if not defined CODEX_EXPORT exit /b 2
 if "%GLB_SHA%"=="" (
   echo usage: publish_ship.bat JOB_DIR CODE COMMIT GLB_SHA
   echo    or: publish_ship.bat RUNDIR CODE COMMIT GLB_SHA --codex-export
+  echo    or: publish_ship.bat "RUNDIR" "SELECTION" COMMIT --colab-run
   exit /b 2
 )
 echo %CODE%| findstr /r /x "[A-Za-z0-9_][A-Za-z0-9_]*" > nul
@@ -52,10 +72,12 @@ if errorlevel 1 (
   echo publish_ship.bat: %CODE% is not a hull code
   exit /b 2
 )
+:stamp
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do set "STAMP=%%T"
 if not defined STAMP exit /b 1
 set "P=%V%\publish\%CODE%_%STAMP%"
+if defined PROOF_COPY set "P=%TEMP%\colab_%STAMP%"
 if exist "%P%" exit /b 1
 mkdir "%P%" || exit /b 1
 set "RES=%P%\result.txt"
@@ -75,6 +97,7 @@ set "LOCALAPPDATA=%P%\profile\Local"
 echo profile guard APPDATA=%APPDATA% >> "%RES%"
 set "J=%V%\%JOB_DIR%"
 set "GAME=%V%\build\godot"
+if defined PROOF_COPY set "GAME=%PROOF_COPY%"
 set "GD=%V%\godot\Godot_v4.7.2-stable_win64_console.exe"
 set "BPY=%V%\blender\blender-4.5.14-windows-x64\4.5\python\bin\python.exe"
 set "B=%GAME%\_replaced\%CODE%_%STAMP%"
@@ -96,6 +119,7 @@ echo watchdog %TMO% >> "%RES%"
 echo publish tool %PUB% >> "%RES%"
 set RECIPE_NOPAUSE=1
 set "TMO_STEP_OUT=%P%"
+if defined COLAB goto colab_publish
 
 rem 1. the receipt, the exact commit, the exact glb, what the job checked
 set "TMO_STEP=publish receipt %CODE%"
@@ -241,6 +265,24 @@ set EL=%ERRORLEVEL%
 type "%P%\log_restore.txt" >> "%RES%"
 if "%EL%"=="0" set "FAILED=install (log_install.txt); %CODE% is back exactly as before the publish (log_restore.txt)"
 if not "%EL%"=="0" set "FAILED=install (log_install.txt) AND the restore (log_restore.txt names what still differs; the kept files are in %B%)"
+goto finish
+
+:colab_publish
+set "COLAB_PC=%V%\tools_live\%TLV%\pc"
+if defined PROOF_COPY set "COLAB_PC=%~dp0.."
+rem Use the same embedded library and undo writer as the review bench and single-ship publisher.
+powershell -NoProfile -ExecutionPolicy Bypass -Command ". (Join-Path $env:COLAB_PC 'jobs\colab_review_bench.ps1'); [IO.File]::WriteAllText((Join-Path $env:P 'review.py'), $reviewPython)" || set "FAILED=loading the Colab review bench"
+if defined FAILED goto finish
+set "CODE=__COLAB_CODE__"
+set "B=%GAME%\_replaced\%CODE%_%STAMP%"
+call :undo > "%P%\undo_template.bat"
+set "CODE=colab"
+set "TMO_STEP=publish Colab selection"
+call "%TMO%" 21600 "%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe" -I -B -u "%COLAB_PC%\publish_colab.py" "%COLAB_RUN%" "%COLAB%" "%COMMIT%" "%GAME%" "%P%" "%STAMP%" "%V%\repo-mirror.git" "%GD%" "%TMO%" > "%P%\log_colab.txt" 2>&1
+set EL=%ERRORLEVEL%
+type "%P%\log_colab.txt" >> "%RES%"
+if not "%EL%"=="0" set "FAILED=Colab publish (log_colab.txt)"
+goto finish
 
 :finish
 rem Ryan's real options again, compared with the start (REALU was read before APPDATA was redirected)
@@ -258,9 +300,10 @@ if defined OPTSBAD if not defined FAILED set "FAILED=%OPTSBAD%"
 :ending
 rem Issue 3056: whatever the outcome, compare build\godot's ship manifest with main's and relay a patch per drifting row
 rem (manifest_drift.bat; a report that never fails the publish)
-if defined TLV if exist "%V%\tools_live\%TLV%\pc\manifest_drift.bat" call "%V%\tools_live\%TLV%\pc\manifest_drift.bat" publish-%CODE% >> "%RES%" 2>&1
+if not defined PROOF_COPY if defined TLV if exist "%V%\tools_live\%TLV%\pc\manifest_drift.bat" call "%V%\tools_live\%TLV%\pc\manifest_drift.bat" publish-%CODE% >> "%RES%" 2>&1
 if defined PUBLISH_SLOT if exist "%P%\slot.txt" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotrelease "%P%" >> "%RES%" 2>&1
 if defined FAILED goto failed
+if defined COLAB goto published
 if defined PUBLISH_SLOT goto published
 rem (1497) The ship is live, sealed and pictured, so the job's own clone (14 to 16 GB) has done its work: tools_live's head
 rem removes JOB_DIR\repo only when HEAD is COMMIT, every file in JOB_DIR\out is relayed, every local commit is in the

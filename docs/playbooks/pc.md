@@ -644,6 +644,13 @@ hashes from before and after the run. Dated `fleet_review_MMDD` downloads keep t
 For a green branch before merge, set `LB_TOOL_REF` to its checked head so
 the bench loads the version that supports Colab review exports.
 
+After Ryan's faction OK is recorded in #3245, the Board clears overlapping build copies and queues
+`publish_ship.bat "FULL_RUN_PATH" "SELECTION" COMMIT --colab-run` with the full bake SHA on main.
+Use a faction ID or a comma list of recipe IDs quoted in `cmd.exe`. Every selected ship must verify, even in a stopped run.
+The job backs up each hull, checks the install and refreshes the selected ships together. A failed import,
+an incomplete cache or a failed readback rolls back the whole selection before any ship is sealed.
+Find each undo in `build\godot\_replaced\CODE_<stamp>\UNDO_CODE.bat`. Station and Outpost need their separate production install.
+
 ### Tracked waiter daemon (issue 3517)
 
 `tools/pc/waiter_loop.ps1` replaces separate per-job PowerShell waiter scripts with one tracked Windows PowerShell 5.1 daemon reading `board\waiters.json` under `Downloads\voidsworn_test`. Each registered waiter follows one state machine inside the shared process:
