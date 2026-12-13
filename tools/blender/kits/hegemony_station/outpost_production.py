@@ -41,6 +41,8 @@ def main():
     ap.add_argument('--reuse-tiles', action='store_true')
     ap.add_argument('--t2-glb')
     a = ap.parse_args(sys.argv[sys.argv.index('--') + 1:])
+    stencil = P.stencil_font()[1]
+    print('OUTPOST STENCIL FONT', stencil, flush=True)
     out, project = Path(a.out), Path(a.project)
     out.mkdir(parents=True, exist_ok=True)
     textures = out / 'textures'
@@ -88,6 +90,7 @@ def main():
         inside_triangles=sum(v['triangles'] for v in after.values() if v['inside']),
         lit_window_faces=sum(r['lit_faces'] for r in window_counts), paint_direction=paint_direction,
         maps=dict(resolution=P.RES, tile_world=P.TILE_WORLD),
+        stencil_font=stencil,
         source_hashes=P.source_hashes('outpost.py', 'outpost_production.py')))
     bpy.ops.wm.save_as_mainfile(filepath=str(out / 'station_outpost_painted.blend'))
     export(root, move, objs, out)
