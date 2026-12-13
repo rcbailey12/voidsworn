@@ -6,7 +6,8 @@
 #   - the dossier is the kit's identity frame with the picked admiral's painted portrait at 1:1 and uncropped, its
 #     doctrine, passive, Command in a recess (when the admiral has one), Mastery with one cell per level and the bench
 #     line, and the starting fleet in a recess over the hex floor with one real silhouette per ship;
-#   - keyboard focus rests on the picked tab (a ring on another tab would read as a second pick);
+#   - keyboard focus rests on the picked tab (a ring on another tab would read as a second pick), its ring hidden until a
+#     key is pressed;
 #   - the desk fits the window with no scroll, the dossier and the fleet strip stay inside the content width;
 #   - Back and Run options are kit command buttons; Launch is the one filled go button.
 # Then the dossier's enter: instant under Reduce Motion, a lock-in once per new pick otherwise, never replayed by a redraw.
@@ -48,6 +49,7 @@ func _desk_state(tag: String) -> void:
 		and lit_tabs[0].get_meta("press_arg", "") == str(C.picked_faction), tag + " six kit tabs, only the picked faction lit")
 	var fo := root.gui_get_focus_owner()
 	check(fo != null and fo in lit_tabs, tag + " keyboard focus sits on the picked tab, so no second tab looks picked (%s)" % (str(fo.get_meta("press_arg", fo.name)) if fo != null else "none"))
+	check(fo != null and not fo.has_focus(true), tag + " with no key pressed the focus ring stays hidden (the pick shows only its ember edge)")
 	var tiles: Array = page.find_children("AdmiralPortrait", "Button", true, false)
 	var lit := tiles.filter(func(t): return _picked_well(t))
 	check(tiles.size() == 4 and ui._desk_cards.size() == 4 and lit.size() == 1 and lit[0].get_meta("press_arg", "") == str(C.picked_admiral),

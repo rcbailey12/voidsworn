@@ -497,6 +497,7 @@ func render() -> void:
 		"admiral": page_key.append(desk_opts_open)
 	var modal_kind := str(C.modal_d["kind"]) if C.modal_d != null else ""
 	var focus := get_viewport().gui_get_focus_owner()
+	_focus_hidden = focus == null or not focus.has_focus(true)   # a mouse pick keeps its ring hidden through the redraw
 	var page_scroll := 0
 	if page_key != _page_key:
 		_page_focus_key = ""
@@ -622,15 +623,19 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 			var ro = _live_child("RunOptionsButton")
 			if ro != null: ro.grab_focus(); return
 		# with nothing else keeping focus, or focus left on a tab that is no longer the pick, the picked faction's tab takes
-		# it, so the focus ring never makes a second tab look picked (issue 3891)
+		# it, so the focus ring never makes a second tab look picked (issue 3891). Focus that came from the mouse (or from
+		# nothing) stays hidden through the redraw, so a pick never wears the keyboard ring over its ember edge; the first
+		# key press shows it.
 		var strip = _live_child("FactionTabs")
 		if strip != null:
 			var kept = ModalFocus.find_focus_key(page_box, keep_key)
 			if kept == null or (kept.get_parent() == strip and not kept.get_meta("t3_picked", false)):
 				for t in strip.get_children():
 					if t is Button and t.get_meta("t3_picked", false) and not t.disabled:
-						t.grab_focus()
+						t.grab_focus(_focus_hidden)
 						return
+			kept.grab_focus(_focus_hidden)
+			return
 	# How to play: after a topic switch, and when nothing else keeps focus, the active topic's tab takes it, so only one tab
 	# looks picked (issue 1454 run 1b)
 	if C.page.get("kind") == "help":
@@ -667,6 +672,7 @@ func _live_child(nm: String) -> Control:
 		if f != null: return f
 	return null
 var _focus_opener := false  # set when the drawer closes: focus goes back to Run options
+var _focus_hidden := true    # the focus before a redraw had its ring hidden (it came from the mouse, or there was none)
 # every focusable control under root but outside keep stops taking focus, so Tab, the arrows and a controller stay in keep
 # (the page is rebuilt when keep closes, which brings the focus modes back)
 func _trap_focus(root_n: Node, keep: Node) -> void:
