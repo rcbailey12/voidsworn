@@ -7,7 +7,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
-const { fixtureEnv } = require('./gpu_test_fixture');
+const { fixtureEnv, seedWarmSlot } = require('./gpu_test_fixture');
 const { runNext } = require('../../../tools/pc/gpu_queue');
 const { Slots, reserveSetupDisk, releaseSetupDisk, setupPlan, stageDemand } = require('../../../tools/pc/gpu_slots');
 const pc = path.resolve(__dirname, '../../../tools/pc');
@@ -26,6 +26,7 @@ const request = (job, plan = 'warm') => ({
 const reserve = (req, options) => reserveSetupDisk(root, req, { ...probe, ...options });
 
 async function queueRace() {
+  seedWarmSlot(root);
   const slots = {
     identify, cleared: () => true, ramFloorGiB: 8, requeueReceipt: () => null,
     measure: () => ({ ram: 64, diskFloor: 30, readVolumes: probe.readVolumes })
@@ -40,9 +41,9 @@ async function queueRace() {
     if (action === 'queue-start') fs.renameSync(path.join(dir, name), target);
     else fs.renameSync(target, path.join(dir, action === 'queue-finish' ? 'done' : '', name));
   };
-  const enqueue = name => {
-    fs.writeFileSync(path.join(q, name), 'rem PC_GPU_QUEUE=staged\r\nset "OJ_SLOTS=1"\r\nset "PC_GPU_DISK_BYTES=0"\r\n');
-    return runNext(root, name, { slots, operate, launch, started: () => started.push(name) });
+  const enqueue = (name, body = 'set "OJ_SLOTS=1"\r\nset "PC_GPU_DISK_BYTES=0"', onStart = () => started.push(name)) => {
+    fs.writeFileSync(path.join(q, name), 'rem PC_GPU_QUEUE=staged\r\n' + body + '\r\n');
+    return runNext(root, name, { slots, operate, launch, started: onStart });
   };
   free.set('C:', 66 * GiB); // 42 + 12 + 12: exact equality cannot admit the second worker.
   const jobs = [enqueue('first.bat'), enqueue('second.bat')];
@@ -74,9 +75,43 @@ async function queueRace() {
   assert.equal(loss, 3);
   assert.deepEqual(actions.slice(-2), ['queue-start', 'queue-defer']);
   assert.deepEqual(read(), []);
+
+  free.set('T:', 500 * GiB);
+  const bench = request('fresh.bat', 'cold');
+  assert((await reserve(bench)).ok);
+  const declaration = 'set "PC_SETUP_GIB=1"';
+  free.set('C:', 95 * GiB);
+  assert.equal(await enqueue('plume.bat', declaration), 3, '42 + 52 + 1 must leave positive headroom');
+  free.set('C:', 96 * GiB);
+  const plume = await enqueue('plume.bat', declaration, () => {
+    assert.deepEqual(read().map(l => l.volumes[0].remainingBytes / GiB), [52, 1]);
+    child.emit('close', 0);
+  });
+  assert.equal(plume, 0, 'a declared Blender setup fits beside a cold bench');
+  await releaseSetupDisk(root, bench.token);
+  assert.deepEqual(read(), []);
+  console.log('PASS declared 1 GiB Blender setup beside a 52 GiB bench');
+}
+
+async function refusedDeclarations() {
+  const declaration = 'set "PC_SETUP_GIB=1"\r\n';
+  for (const command of ['call "%HEAD%" checkout new abc', 'call "%HEAD%" slot new abc',
+    'set "OJ_SLOTS=1"', 'set "LB_FRESH=1"', 'call g2_export.bat', declaration]) {
+    const plan = setupPlan('conflict.bat', declaration + command);
+    assert.equal((await reserve(request('conflict.bat', plan))).ok, false, command);
+  }
+  for (const invalid of ['0', '-1', 'NaN', '1e99', '%SIZE%']) {
+    const plan = setupPlan('bad.bat', 'set "PC_SETUP_GIB=' + invalid + '"');
+    assert.equal((await reserve(request('bad.bat', plan))).ok, false, invalid);
+  }
+  assert.equal(setupPlan('job.bat', 'echo hello'), 'cold');
+  assert.equal(setupPlan('job.bat', 'set "OJ_SLOTS=1"'), 'warm');
+  console.log('PASS refused setup declarations with checkout, slot, export or invalid sizes');
 }
 
 async function guards() {
+  free.set('C:', 500 * GiB);
+  free.set('T:', 42 * GiB);
   const plan = setupPlan('job.bat', 'call "%VT%\\board\\OPUS3055_EXE.bat"');
   const req = request('job.bat', plan);
   assert.equal(plan, 'exe-pair');
@@ -257,6 +292,32 @@ async function progressReports() {
   const chorus = queued('opus3752_readback.bat', 'cold', 11, 1);
   const ui = queued('opus3755_ui.bat', 'warm', 12, 2);
   const ship = queued('ship_b20_11.bat', 'cold', 13, 3);
+  const bench = queued('colab_review_bench.bat', 'cold', 14, 4);
+  assert((await at(bench, 'setup', { queuedStage: false })).ok);
+  disk = 81;
+  const render = step(bench, 25);
+  render.needs.diskBytes = Math.ceil(0.13 * GiB);
+  assert.equal(await slots.step(render), null);
+  assert.equal((await at(bench, 'after_bench_import', { job: ship.job })).ok, false);
+  assert.equal(left(bench.job), 52, 'refused progress leaves the full setup lease');
+  const progress = await at(bench, 'after_bench_import', { renderBytes: render.needs.diskBytes });
+  assert(progress.ok && progress.lowered, JSON.stringify(progress));
+  assert.equal(left(bench.job) * GiB, render.needs.diskBytes);
+  assert(!(await at(bench, 'after_bench_import')).lowered, 'fallback cannot raise a measured lease');
+  disk = 42 + left(bench.job);
+  assert.equal(await slots.step(render), null, 'the 42 GiB floor stays strict');
+  disk = 81;
+  assert(await slots.step(render), 'the fresh bench renders at 81 GiB free');
+  const plume = queued('plume.bat', setupPlan('plume.bat', 'set "PC_SETUP_GIB=1"'), 15, 5);
+  assert((await at(plume, 'setup', { queuedStage: false })).ok);
+  assert.equal(left(plume.job), 1);
+  assert(await slots.step(step(plume, 26)), 'the Blender step also fits while the bench renders');
+  await slots.release('step-26');
+  await releaseSetupDisk(home, plume.token);
+  await slots.release(render.token);
+  await releaseSetupDisk(home, bench.token);
+  disk = 500;
+  console.log('PASS fresh bench at 81 GiB free after measured import progress');
   for (const req of [chorus, ui]) assert((await at(req, 'setup', { queuedStage: false })).ok);
   assert.deepEqual([left(chorus.job), left(ui.job)], [52, 12]);
   disk = 94.86;
@@ -318,6 +379,7 @@ async function progressReports() {
 
 async function main() {
   for (const d of ['queue/running', 'queue/logs', 'queue/done', 'build']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  await refusedDeclarations();
   await progressReports();
   await queueRace();
   await guards();

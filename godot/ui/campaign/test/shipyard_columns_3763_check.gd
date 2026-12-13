@@ -100,9 +100,10 @@ func _name(cn: Control) -> String:
 
 
 func _specs_whole(yard: Yard, tag: String) -> void:
-	var sc := yard.inspector_scroll
+	# Shipyard R6 (issue 3352): FULL SPECS sits in the inspector console's action column, beside the armament scroll.
+	var sc: Control = yard._inspector_panel
 	if sc == null or not is_instance_valid(sc):
-		check(false, "%s: the inspector scroll exists for the Full specs check" % tag)
+		check(false, "%s: the inspector console exists for the Full specs check" % tag)
 		return
 	var specs: Button = null
 	for n in sc.find_children("*", "Button", true, false):
@@ -113,7 +114,6 @@ func _specs_whole(yard: Yard, tag: String) -> void:
 	check(specs != null, "%s: the Full specs row is in the inspector" % tag)
 	if specs == null:
 		return
-	sc.scroll_vertical = 0
 	var r := specs.get_global_rect()
 	check(sc.get_global_rect().grow(0.5).encloses(r),
 		"%s: Full specs row is whole without scrolling (row %s, column %s)" % [tag, str(r), str(sc.get_global_rect())])

@@ -8,6 +8,7 @@
 // The push writes one commit with no parent and moves pc-status to it (force), so the branch stays one small commit;
 // the relay-2 retention prune only touches pc-out-* branches. It goes through the PC's relay2-mirror.git with the
 // signed-in Git credentials relay_push.ps1 uses. pc_status_task.bat runs it every 10 minutes from tools_live.
+// On those runs, also request a waiting-work sweep if GitHub's hourly schedule fell behind.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -618,6 +619,22 @@ function push(status, { mirror, remote = RELAY2, git = 'git' }) {
   return commit;
 }
 
+function refreshWaiting(now = Date.now(), run = execFileSync) {
+  const api = (endpoint, ...args) => run('gh', ['api', 'repos/rcbailey12/voidsworn/' + endpoint, ...args], {
+    timeout: 10000, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+  });
+  const updated = Date.parse(api('issues/3222', '--jq', '.updated_at').trim());
+  if (!Number.isFinite(updated)) throw new Error('No update time for #3222');
+  if (now - updated <= 65 * MIN) return 'current';
+  // Dispatch cancels the previous sweep. Let a late cron run or a queued retry finish.
+  const workflow = 'actions/workflows/stale_work.yml';
+  const runs = JSON.parse(api(workflow + '/runs?branch=main&per_page=10'));
+  if (runs.workflow_runs.some(r => r.status !== 'completed')) return 'pending';
+  api(workflow + '/dispatches', '-X', 'POST', '-f', 'ref=main', '--silent');
+  return 'dispatched';
+}
+
 function main(argv) {
   const opt = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : null; };
   const root = path.resolve(opt('--root') || process.env.PC_STATUS_ROOT || path.join(os.homedir(), 'Downloads', 'voidsworn_test'));
@@ -628,6 +645,8 @@ function main(argv) {
   fs.writeFileSync(path.join(root, 'pc_status.json'), JSON.stringify(status, null, 2) + '\n');
   if (argv.includes('--print')) console.log(JSON.stringify(status, null, 2));
   if (argv.includes('--push')) {
+    try { console.log('Waiting work #3222: ' + refreshWaiting()); }
+    catch (e) { console.error('Waiting work check failed: ' + e.message); }
     const mirror = process.env.PC_STATUS_MIRROR || path.join(root, 'relay2-mirror.git');
     const commit = push(status, { mirror, remote: process.env.PC_STATUS_REMOTE || RELAY2 });
     console.log(`pc-status ${commit} ${status.generated_at}`);
@@ -637,4 +656,4 @@ function main(argv) {
 if (require.main === module) {
   try { main(process.argv.slice(2)); } catch (e) { console.error('pc_status: ' + e.message); process.exit(1); }
 }
-module.exports = { collect, push, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, gateFor, claimEvidence, BRANCH, SCHEMA };
+module.exports = { collect, push, refreshWaiting, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, gateFor, claimEvidence, BRANCH, SCHEMA };

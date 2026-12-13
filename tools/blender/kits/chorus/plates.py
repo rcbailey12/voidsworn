@@ -10,6 +10,9 @@ from mathutils import Vector
 MATERIALS = {
     'carapace': ((0.100, 0.068, 0.038), 0),
     'carapace_joint': ((0.041, 0.026, 0.012), 0),
+    # issue 3828: parts (veil ribs, the craft's gill valleys) use the wet sinew zone before identity.after_armour registers
+    # its trim set; same values as identity.TRIM_MATERIALS['sinew']
+    'sinew': ((0.042, 0.013, 0.009), 0),
 }
 
 

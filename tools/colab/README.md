@@ -4,6 +4,8 @@ Start with one review ship. The notebook opens on Vigil (`voidsworn_S10`) with b
 
 **Keep [issue #3245](https://github.com/rcbailey12/voidsworn/issues/3245) on hold until the Board clears each faction.** A successful file check does not approve a final bake or publish. For a final batch, use the Board's exact list and approved main commit. Run one session per output folder.
 
+Leave **PURPOSE** in cell 3 at **review** for pictures. Review bakes need no approval. Choose **final** only for a final batch. The runner saves `--purpose review` or `--purpose final` in `run_manifest.json` before the first ship. Older runs with no `purpose` count as review. Keep the same purpose on resume. To change it, use a new **RUN_ID**.
+
 ## Once on the PC
 
 1. Double-click **PREPARE_DRIVE_INPUTS.bat** in this folder. It makes a new `Downloads\voidsworn_inputs` folder. If it exists already, keep it or rename it before preparing another copy.
@@ -24,6 +26,8 @@ The helper prefers each saved `SHIP_trellis.glb` from `Downloads\voidsworn_test\
    - If a receipt disagrees with an existing manifest entry, the runner stops. Keep the files for the Board to check. A verified receipt can fill a missing entry after a disconnect.
 7. Run **cell 6**. Look for the final **PASS** and check the count and commit. Download the whole run folder from `My Drive/voidsworn_bakes/<run name>`. Keep all files, including the dot files. If Drive splits the download into several ZIPs, extract them into the same folder.
 
+For a one-off map size comparison, turn off **STRICT** in cell 3, name the ships in **SHIPS** and set **BAKE_RES** (`--bake-res`) to 1024, 2048, 4096, 8192 or 16384. Leave it blank for the recipe size. To compare Dominion, choose **hegemony** and `hegemony_H10`, use the same main **PIN** for both runs and give 4096 and 8192 separate **RUN_ID** values. Set **BAKE_RES** explicitly for both so both runs are marked in `run_manifest.json` as resolution tests. They are for pictures only. Verification still checks the files, and the publisher refuses them.
+
 ## Check the download on Windows
 
 For R547 game views of a checked download, use [the PC Colab review bench](../../docs/playbooks/pc.md#colab-review-bench-issue-3797).
@@ -31,6 +35,18 @@ For R547 game views of a checked download, use [the PC Colab review bench](../..
 Double-click **SYNC_FROM_DRIVE_CHECK.bat**. Paste the path to the extracted folder containing `run_manifest.json` and press Enter. The helper only reads files. It checks each receipt against the complete batch and rechecks the SHA-256 fingerprints, exported map list and reports. The offline check compares input fingerprints with receipts. Cell 6 also checks the live Drive files. Compare the printed commit and count with cell 6. On **FAIL**, stop and redownload the full folder or rerun the Drive check. On **PASS**, give the Board the folder, commit and count for the separate game checks.
 
 A batch that stopped early (a strict **FAIL** or a stopped session) keeps its saved ships. Check them with `SYNC_FROM_DRIVE_CHECK.bat --partial` (or `--verify --partial` in Colab). Every saved ship is still checked in full, and the check ends with **PARTIAL k of N** and a **NOT BAKED** list. A ship whose run row was lost in a disconnect still passes if its receipt, files and pinned inputs match, and is marked **receipt only**. Bake the listed ships in a new run folder; the stopped folder only resumes at its own pin and selection.
+
+## Publishing an approved selection
+
+`tools/pc/publish_colab.py` takes the full main commit for the **publish** pin. A final run must match it exactly. Resolution tests are always refused, even with approval.
+
+Under R584 the Board can reuse a verified review bake after Ryan approves the views at cameras 26 and 170. Pass `--approval-ref https://github.com/rcbailey12/voidsworn/issues/3245#issuecomment-<id>` to the Python publisher. The current `publish_ship.bat` does not forward this option. The publisher reads the comment with `gh api` and checks that the repo owner recorded the OK for the **bake** pin and the selected ships. Put the following on its own line in that comment, replacing the placeholders.
+
+```text
+Ryan R547 OK <full bake SHA> <faction ID or comma-separated recipe IDs>
+```
+
+The bake pin must be the publish pin or an earlier commit in its history. Each selected ship must be **CURRENT**, **CHECKS** or **PICTURES** at the publish pin. A missing OK, an unreadable comment or a single **REBAKE** stops the whole selection before any backup. The publish plan keeps both pins and the approval link.
 
 ## Which saved bakes a later fix makes stale
 

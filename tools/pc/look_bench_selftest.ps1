@@ -57,7 +57,13 @@ if "%TMO_STEP%"=="sheets" (
   exit /b 0
 )
 if "%TMO_STEP:~0,7%"=="import " if not "%PC_GPU_MODE%"=="none" exit /b 99
-if "%TMO_STEP:~0,7%"=="render " if defined PC_GPU_MODE exit /b 99
+if defined TMO_SHARED_RENDER_OUT if defined PC_GPU_MODE exit /b 99
+if defined TMO_SHARED_RENDER_OUT if "%LB_FRESH%"=="1" (
+  if not defined LB_IMPORT_OWNER_PID exit /b 98
+  if "%LB_TEST_RELAY%"=="hold" exit /b 126
+  echo DISK_OK fixture after_bench_import
+  echo GPU admit fixture
+)
 if "%TMO_STEP:~0,7%"=="import " if "%LB_TEST_SKIP_IMPORT%"=="1" exit /b 0
 set "LB_TEST_ARGS=%*"
 set "LB_TEST_ARGS=%LB_TEST_ARGS:* =%"
@@ -237,11 +243,21 @@ if ($env:LB_TEST_RELAY -eq 'missing' -and $Job -eq 'look-bench-runs') { exit 1 }
 'relayed: 2 file(s); 0 over 10 MB listed as skipped'
 '@
 $env:LB_FRESH = '1'
-foreach ($verdict in 'missing','confirmed') {
+foreach ($verdict in 'hold','missing','confirmed') {
   $env:LB_HOME = Join-Path $fixture "fresh-$verdict"
   $env:LB_TEST_RELAY = $verdict
   $output = & (Join-Path $PSScriptRoot 'jobs\look_bench.bat') $good 'none'
   $code = $LASTEXITCODE
+  $status = [IO.File]::ReadAllText((Join-Path $env:LB_HOME 'status.txt'))
+  if ($verdict -eq 'hold') {
+    if ($code -ne 126 -or $status -notmatch 'done FAILED: GPU or disk admission hold' -or $status -match 'FAILED: render') {
+      throw "Expected a fresh bench admission hold, got $code. See $fixture"
+    }
+    continue
+  }
+  if ($status -notmatch '(?s)import end gpu=none exit=0.*DISK_OK fixture after_bench_import.*GPU admit fixture') {
+    throw "Fresh bench status lacks import progress or admission. See $fixture"
+  }
   $scratch = [IO.File]::ReadAllText((Join-Path $env:LB_HOME 'scratch_path.txt')).Trim()
   $run = Join-Path $env:LB_HOME "runs\$afterShort\bench.json"
   $sheets = Join-Path $env:LB_HOME "sheets\$afterShort\DONE.txt"

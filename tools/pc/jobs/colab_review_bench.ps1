@@ -1,6 +1,7 @@
 param(
   [string]$RunFolder,
   [string]$Selection,
+  [string]$Resume,
   [string]$BenchCheckout
 )
 $ErrorActionPreference = 'Stop'
@@ -9,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 # point lives in this helper so the job ships as one bat and one ps1.
 $reviewPython = @'
 from collections import defaultdict
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -26,10 +28,12 @@ def require(ok, message):
         raise ValueError(message)
 
 
+FACTIONS = ("voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony")
+
+
 def selection(run, selector):
     targets = run["targets"]
-    factions = ("voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony")
-    if selector in factions:
+    if selector in FACTIONS:
         wanted = [name for name in targets if name.startswith(selector + "_")]
     else:
         wanted = list(dict.fromkeys(name.strip() for name in selector.split(",")))
@@ -99,11 +103,39 @@ def label(plan, ship):
     return f"{plan['run']} @ {plan['pin'][:12]}, {ship['name']} ({ship['code']}), review stage"
 
 
+def saved_plan(home, receipt):
+    require(receipt["LB_RUN_NAME"] == "colab-review-" + home.name.removeprefix("bench-"),
+            "Receipt names another bench run")
+    data = (home / "plan.json").read_bytes()
+    require(hashlib.sha256(data).hexdigest() == receipt["plan_sha256"], "Saved plan changed")
+    plan = json.loads(data)
+    require(plan["pin"] == receipt["pin"] and re.fullmatch("[0-9a-f]{40}", plan["pin"]),
+            "Receipt and plan pins differ")
+    source = Path(receipt["run_folder"])
+    require(source.is_absolute() and source.name == plan["run"], "Receipt names another download")
+    ships = plan["ships"]
+    wanted = selection({"targets": [ship["id"] for ship in ships]}, receipt["selection"])
+    require(ships and sorted({s["faction"] for s in ships}) == receipt["factions"], "Wrong receipt factions")
+    for ship in ships:
+        faction, code = ship["faction"], ship["code"]
+        require(faction in FACTIONS and ship["id"].startswith(faction + "_") and ship["id"] in wanted
+                and re.fullmatch("[A-Za-z0-9_]+", code) and re.fullmatch("[0-9a-f]{64}", ship["sha256"][code + ".glb"]),
+                "Invalid ship in saved plan")
+    return plan
+
+
+def capture_file(capture, name):
+    path = capture / name
+    require(path.is_relative_to(capture) and path.resolve(strict=True) == path and path.is_file(),
+            f"Expected a plain file in the saved capture: {name}")
+    return path
+
+
 def pack(pictures, plan, capture, output):
     from PIL import Image, ImageDraw, ImageFont
     import textwrap
 
-    report = read(capture / "bench.json")
+    report = read(capture_file(capture, "bench.json"))
     require(report["commit"] == plan["pin"][:8], "Bench ran a different game pin")
     stills = {}
     for row in report["stills"]:
@@ -123,7 +155,8 @@ def pack(pictures, plan, capture, output):
             row = stills[code, cam]
             require(row.get("glb_sha256") == ship["sha256"][code + ".glb"],
                     f"Bench did not prove the downloaded GLB for {code}")
-            path = capture / row["file"]
+            path = capture_file(capture, row["file"])
+            capture_file(capture, row["file"] + ".provenance.json")
             stamp = pictures.verify(path)
             require(stamp["source_commit"] == plan["pin"], f"Wrong capture pin in {path}")
             require(stamp["stage"] == pictures.PRE_MERGE_STAGE, f"Wrong capture stage in {path}")
@@ -197,7 +230,12 @@ def main():
         sys.path.insert(0, str(tools))
         import picture_provenance as pictures
 
-        pack(pictures, read(plan_file), *(Path(path) for path in args))
+        receipt = read(work / "review_receipt.json")
+        plan = saved_plan(work, receipt)
+        capture = work / "runs" / receipt["LB_RUN_NAME"]
+        require(capture_file(capture, "DONE.txt").read_text().strip() == plan["pin"][:8],
+                "Missing completed look bench run at the saved pin")
+        pack(pictures, plan, capture, Path(args[0]))
 
 
 if __name__ == "__main__":
@@ -259,28 +297,43 @@ function Assert-InsideVt([string]$Path, [string]$Vt) {
   return $full
 }
 
-function Invoke-ColabReview {
+function Save-ReviewReceipt($BenchHome, $PlanPath, $Source, $Selector, $Version, $RunName) {
+  $saved = Join-Path $BenchHome 'plan.json'
+  Copy-Item -LiteralPath $PlanPath -Destination $saved
+  $plan = Read-JsonFile $saved
+  $date = Get-Date -Format 'MMdd'
+  if ($plan.run -match '\Afleet_review_(?<date>\d{4})(?:_|\z)') { $date = $Matches['date'] }
+  $receipt = [ordered]@{
+    run_folder = $Source
+    selection = $Selector.Trim()
+    pin = $plan.pin
+    LB_RUN_NAME = $RunName
+    tools_version = $Version
+    factions = @($plan.ships.faction | Sort-Object -Unique)
+    relay_date = $date
+    plan_sha256 = (Get-FileHash -LiteralPath $saved -Algorithm SHA256).Hash.ToLowerInvariant()
+  }
+  [IO.File]::WriteAllText((Join-Path $BenchHome 'review_receipt.json'), ($receipt | ConvertTo-Json))
+  Write-Host "Review bench home: $BenchHome"
+}
+
+function Close-FailedReview($Path) {
+  try { $null = Complete-EphemeralDir -Path $Path -ExitCode 1 }
+  catch { Write-Warning "could not close $Path as failed: $_" }
+}
+
+function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
   if (-not $RunFolder -or -not $Selection) { throw 'Supply the extracted run folder and a faction or recipe IDs' }
   $benchDir = $null
-  $output = $null
   trap {
-    # Any stop after an ephemeral folder opened closes it as failed, then the error ends the run (gemini on PR 3840).
-    foreach ($open in @($output, $(if ($benchDir) { $benchDir.Path }))) {
-      if ($open) { try { Complete-EphemeralDir -Path $open -ExitCode 1 } catch { Write-Warning "could not close $open as failed: $_" } }
-    }
+    if ($benchDir) { Close-FailedReview $benchDir.Path }
     break
   }
-  $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-  $version = [IO.File]::ReadAllText((Join-Path $pc 'tools_live\current.txt')).Trim()
-  if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'tools_live/current.txt does not name a main tools version' }
-  $tools = Join-Path $pc "tools_live\$version"
   $runner = Join-Path $tools 'colab\colab_bake_runner.py'
   if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw "Missing main's verifier at $runner" }
   $source = (Get-Item -LiteralPath $RunFolder).FullName
   $pin = (Read-JsonFile (Join-Path $source 'run_manifest.json')).git_sha
   if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'The run manifest needs a full git pin' }
-  $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
-  if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Python 3.12 is missing. Use the Windows Colab checker setup.' }
   $id = [guid]::NewGuid().ToString('N')
   $parent = (Get-Item -LiteralPath $env:TEMP).FullName
   $work = Join-Path $parent "voidsworn-run-$id"
@@ -303,7 +356,6 @@ function Invoke-ColabReview {
     Invoke-Checked $python @('-I', '-B', $helper, 'verify', $work, $tools, $source, $Selection.Trim(), $pin)
     $planPath = Join-Path $work 'plan.json'
     $plan = Read-JsonFile $planPath
-    $factions = @($plan.ships.faction | Sort-Object -Unique)
     $codes = $plan.ships.code -join ','
     $godot = [IO.File]::ReadAllLines((Join-Path $pc 'godot_path.txt'))[0].Trim()
     $watchdog = Join-Path $tools 'pc\tmo.bat'
@@ -338,12 +390,12 @@ function Invoke-ColabReview {
     $env:LB_QUIET = '1'
     # look_bench relays its runs and sheets from LB_HOME (LB_FRESH), and relay_push only accepts folders inside
     # voidsworn_test, so the bench home cannot live in the private TEMP work folder (issue 3797 live run, Dec 13).
-    . (Join-Path $tools 'pc\ephemeral.ps1')
     $benchDir = New-EphemeralDir -Kind colab_review -RunId "bench-$id" -CeilingSeconds 3600 -Issue '3797'
     $env:LB_HOME = Assert-InsideVt $benchDir.Path $pc
     $env:LB_SHIPS = $fleet
     $env:LB_SHEETS = Join-Path $env:LB_HOME 'sheets'
     $env:LB_RUN_NAME = "colab-review-$id"
+    Save-ReviewReceipt $env:LB_HOME $planPath $source $Selection $version $env:LB_RUN_NAME
     $env:LB_ARGS = "--part fleet --fleet-cams 26,170 --fleet-skies world --fleet-codes $codes --build-ships res://assets/ships"
     $env:LB_MOMENTS = ''
     $env:LB_PRE_RUN = Join-Path $PSScriptRoot 'colab_review_bench.bat'
@@ -361,14 +413,6 @@ function Invoke-ColabReview {
       if (Test-Path -LiteralPath $status -PathType Leaf) { Get-Content -LiteralPath $status -Tail 40 }
       throw
     }
-    $capture = Join-Path $env:LB_HOME "runs\$env:LB_RUN_NAME"
-
-    $date = Get-Date -Format 'MMdd'
-    if ($plan.run -match '\Afleet_review_(?<date>\d{4})(?:_|\z)') { $date = $Matches['date'] }
-    $result = New-EphemeralDir -Kind colab_review -RunId "r547-$date-$id" -CeilingSeconds 1800 -Issue '3797'
-    $output = $result.Path
-    Write-Host "Review pictures in $output"
-    Invoke-Checked $python @('-I', '-B', $helper, 'pack', $work, $tools, $capture, $output)
   } finally {
     try {
       if ($before.Count) {
@@ -377,7 +421,8 @@ function Invoke-ColabReview {
         [IO.File]::WriteAllLines((Join-Path $work 'build-sha256.txt'), @(
           "gen/manifest.json BEFORE $($before[0]) AFTER $($after[0])",
           "assets/ships/manifest.json BEFORE $($before[1]) AFTER $($after[1])"))
-        if ($output) { Copy-Item -LiteralPath (Join-Path $work 'build-sha256.txt') -Destination $output }
+        # The bench can fail its own relay after rendering. Keep the original proof even then.
+        if ($benchDir) { Copy-Item -LiteralPath (Join-Path $work 'build-sha256.txt') -Destination $benchDir.Path }
       }
     } finally {
       # Only remove the unique directory created above, under the resolved TEMP parent.
@@ -389,16 +434,108 @@ function Invoke-ColabReview {
       }
     }
   }
-  foreach ($faction in $factions) {
-    $job = "r547-$faction-$date"
-    $folder = Join-Path $output $faction
-    Copy-Item -LiteralPath (Join-Path $output 'build-sha256.txt') -Destination $folder
-    Invoke-Checked powershell.exe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-      (Join-Path $tools 'pc\relay_push.ps1'), $job, $folder, 'staged')
+}
+
+function Open-ReviewBench($Bench, $Pc, $Retry) {
+  $root = Join-Path (Get-EphemeralRoot -PcRoot $Pc) 'colab_review'
+  $leaf = Split-Path -Leaf $bench
+  if ((Split-Path -Parent $bench) -ine $root -or $leaf -cnotmatch '\Abench-[a-f0-9]{32}\z') {
+    throw "Expected a colab_review bench home under $root"
   }
-  Complete-EphemeralDir -Path $output -ExitCode 0
-  Complete-EphemeralDir -Path $benchDir.Path -ExitCode 0
-  Write-Host 'PASS Colab review bench'
+  Assert-EphemeralPlainAncestors $bench
+  $files = @('.ephemeral.json', '.voidsworn-run-active', 'review_receipt.json', 'plan.json', 'build-sha256.txt')
+  if ($Retry) { $files += '.voidsworn-run-failed' }
+  foreach ($name in $files) {
+    $item = Get-Item -LiteralPath (Join-Path $bench $name) -Force
+    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Expected a plain bench file: $name"
+    }
+  }
+  # Use look_bench's existing lock so two retries cannot both publish the failed attempt.
+  $claim = [IO.File]::Open((Join-Path $bench '.voidsworn-run-active'), 'Open', 'Read', 'None')
+  try {
+    $meta = Read-JsonFile (Join-Path $bench '.ephemeral.json')
+    $expected = if ($Retry) { 'failed' } else { 'active' }
+    if ($meta.kind -cne 'colab_review' -or $meta.runId -cne $leaf -or $meta.status -cne $expected -or
+        ($Retry -and -not $meta.exitCode)) {
+      throw "Expected a $expected colab_review bench home"
+    }
+    return $claim
+  } catch {
+    $claim.Dispose()
+    throw
+  }
+}
+
+function Publish-Review($BenchHome, $Pc, $Tools, $Python, [switch]$Retry) {
+  $bench = Assert-InsideVt $BenchHome $Pc
+  $claim = $null
+  $output = $null
+  try {
+    $claim = Open-ReviewBench $bench $Pc $Retry
+    $receipt = Read-JsonFile (Join-Path $bench 'review_receipt.json')
+    $date = $receipt.relay_date
+    if ($receipt.tools_version -cnotmatch '\A[0-9a-f]{12}\z' -or $date -cnotmatch '\A[0-9]{4}\z' -or
+        $receipt.LB_RUN_NAME -cnotmatch '\Acolab-review-([0-9a-f]{12})[0-9a-f]{20}\z') {
+      throw 'Invalid review receipt for this bench home'
+    }
+    $attempt = $Matches[1]
+    $proof = Join-Path $bench 'build-sha256.txt'
+    $hashes = [IO.File]::ReadAllLines($proof)
+    if ($hashes.Count -ne 2 -or $hashes[0] -notmatch '^gen/manifest\.json BEFORE ([0-9a-f]{64}) AFTER \1$' -or
+        $hashes[1] -notmatch '^assets/ships/manifest\.json BEFORE ([0-9a-f]{64}) AFTER \1$') {
+      throw 'Missing proof that both build manifests were unchanged during capture'
+    }
+    $id = [guid]::NewGuid().ToString('N')
+    $result = New-EphemeralDir -Kind colab_review -RunId "r547-$date-$id" -CeilingSeconds 1800 -Issue '3797'
+    $output = $result.Path
+    Write-Host "Review pictures in $output"
+    # Run the helper from this job, never executable code from a saved bench home.
+    $reviewPython | & $Python -I -B - pack $bench $Tools $output
+    if ($LASTEXITCODE -ne 0) { throw "Packing the saved review failed with exit $LASTEXITCODE" }
+    Copy-Item -LiteralPath $proof -Destination $output
+    foreach ($faction in $receipt.factions) {
+      $job = "r547-$faction-$date"
+      # Staged relay replaces this entire leaf. Keep it stable across retries of the same bench.
+      $leaf = "$faction-$attempt"
+      Rename-Item -LiteralPath (Join-Path $output $faction) -NewName $leaf
+      $folder = Join-Path $output $leaf
+      Copy-Item -LiteralPath $proof -Destination $folder
+      Invoke-Checked powershell.exe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        (Join-Path $Tools 'pc\relay_push.ps1'), $job, $folder, 'staged') | Tee-Object -Variable log
+      if (($log -join "`n") -cnotmatch "(?m)^RELAY2 OK pc-out-$job ([0-9a-f]{40}) [1-9][0-9]*$") {
+        throw "No verified staged relay for $job"
+      }
+      $line = "R547 RELAY $faction $($Matches[1]) $leaf"
+      [IO.File]::AppendAllText((Join-Path $output 'relays.txt'), $line + [Environment]::NewLine)
+      Write-Host $line
+    }
+    $null = Complete-EphemeralDir -Path $output -ExitCode 0
+    $null = Complete-EphemeralDir -Path $bench -ExitCode 0
+    Write-Host 'PASS Colab review bench'
+  } catch {
+    if ($output) { Close-FailedReview $output }
+    if ($claim -or -not $Retry) { Close-FailedReview $bench }
+    throw
+  } finally {
+    if ($claim) { $claim.Dispose() }
+  }
+}
+
+function Invoke-ColabReview {
+  $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+  $version = [IO.File]::ReadAllText((Join-Path $pc 'tools_live\current.txt')).Trim()
+  if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'tools_live/current.txt does not name a main tools version' }
+  $tools = Join-Path $pc "tools_live\$version"
+  $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
+  if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Python 3.12 is missing. Use the Windows Colab checker setup.' }
+  . (Join-Path $tools 'pc\ephemeral.ps1')
+  if ($Resume) {
+    Publish-Review $Resume $pc $tools $python -Retry
+  } else {
+    Invoke-ReviewCapture $pc $tools $version $python
+    Publish-Review $env:LB_HOME $pc $tools $python
+  }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
