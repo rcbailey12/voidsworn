@@ -291,13 +291,72 @@ function Test-KeptElsewhere([string]$Relative, [string]$Hash, $Copies, $Snapshot
   }
 }
 
-# PS 5.1 native pipelines transcode binary data. Drain stdout while writing the request so neither pipe can fill.
-function Invoke-BackupGit([string]$Directory, [string]$Arguments, [string[]]$Lines) {
+# Windows PowerShell has no Process.Kill(entireProcessTree). Use the watchdog's Job Object, which contains
+# even the Git for Windows launcher from creation. Files drain binary output without blocking on a full pipe.
+function Invoke-WindowsBackupGit($exe, $Directory, $Arguments, $request, $TimeoutSeconds) {
+  if (!('RunnerStep' -as [type])) {
+    . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+    Initialize-RunTree
+  }
+  $stdin = [IO.Path]::GetTempFileName()
+  $jobName = 'backup-git-' + [guid]::NewGuid().ToString('N')
+  $stdout = Join-Path ([IO.Path]::GetTempPath()) "$jobName.out"
+  $stderr = Join-Path ([IO.Path]::GetTempPath()) "$jobName.err"
+  $tree = $null
+  $proc = $null
+  try {
+    [IO.File]::WriteAllBytes($stdin, $request)
+    # Only fixed Git switches go on the command line. All paths and blob ids from the backup go through stdin.
+    if ($exe -match '[%"]' -or $stdin -match '[%"]') { throw 'unsafe Git or temp path for input redirection' }
+    $cmd = '"{0}" /d /v:off /s /c "set "GIT_NO_LAZY_FETCH=1" && <"{1}" "{2}" --no-replace-objects -c protocol.allow=never {3}"' -f $env:ComSpec, $stdin, $exe, $Arguments
+    $tree = [RunnerStep]::new($cmd, $Directory, $stdout, $stderr, $jobName)
+    $proc = [Diagnostics.Process]::GetProcessById($tree.Pid)
+    $null = $proc.Handle
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $tree.Resume()
+    $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
+    while ($exited -and $tree.ReadUsage().Active -and $timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) { Start-Sleep -Milliseconds 20 }
+    if (!$exited -or $tree.ReadUsage().Active) {
+      $tree.Kill()
+      $stop = [Diagnostics.Stopwatch]::StartNew()
+      $null = $proc.WaitForExit(5000)
+      while ($tree.ReadUsage().Active -and $stop.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }
+      if ($tree.ReadUsage().Active) { throw "could not stop timed-out git ($Arguments)" }
+      throw "git timed out after $TimeoutSeconds s ($Arguments)"
+    }
+    if ($proc.ExitCode -ne 0) { throw "backup Git failed: $Arguments $([IO.File]::ReadAllText($stderr))" }
+    return ,([IO.File]::ReadAllBytes($stdout))
+  } finally {
+    if ($tree) { $tree.Dispose() }
+    if ($proc) { $proc.Dispose() }
+    # Windows can still be closing inherited handles after the job reports zero active processes.
+    # Retry sharing violations without masking the Git timeout or skipping the remaining files.
+    $cleanup = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($tempFile in @($stdin, $stdout, $stderr)) {
+      while ($true) {
+        try { [IO.File]::Delete($tempFile); break }
+        catch [IO.IOException] {
+          if ($cleanup.Elapsed.TotalSeconds -ge 5) { Write-Warning "kept Git temp file $tempFile ($_)"; break }
+          Start-Sleep -Milliseconds 25
+        }
+      }
+    }
+  }
+}
+
+function Invoke-BackupGit([string]$Directory, [string]$Arguments, [string[]]$Lines, [int]$TimeoutSeconds = 120) {
+  $exe = (Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
+  $request = [byte[]]::new(0)
+  if ($Lines.Count) { $request = [Text.Encoding]::UTF8.GetBytes(($Lines -join "`n") + "`n") }
+  if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+    return Invoke-WindowsBackupGit $exe $Directory $Arguments $request $TimeoutSeconds
+  }
+  # Hosted pwsh supports tree kill. Give stdin, process exit and both drains one shared deadline.
   $proc = [Diagnostics.Process]::new()
   $output = [IO.MemoryStream]::new()
   try {
     $start = $proc.StartInfo
-    $start.FileName = (Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
+    $start.FileName = $exe
     $start.WorkingDirectory = $Directory
     $start.Arguments = "--no-replace-objects -c protocol.allow=never $Arguments"
     $start.UseShellExecute = $false
@@ -306,24 +365,32 @@ function Invoke-BackupGit([string]$Directory, [string]$Arguments, [string[]]$Lin
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     $null = $proc.Start()
     $errors = $proc.StandardError.ReadToEndAsync()
     $drain = $proc.StandardOutput.BaseStream.CopyToAsync($output)
-    if ($Lines.Count) {
-      $request = [Text.Encoding]::UTF8.GetBytes(($Lines -join "`n") + "`n")
-      $proc.StandardInput.BaseStream.Write($request, 0, $request.Length)
+    $tasks = [Threading.Tasks.Task[]]@($drain, $errors)
+    try {
+      $write = $proc.StandardInput.BaseStream.WriteAsync($request, 0, $request.Length)
+      $timeout = "git timed out after $TimeoutSeconds s ($Arguments)"
+      if (!$write.Wait($TimeoutSeconds * 1000)) { throw $timeout }
+      $proc.StandardInput.Close()
+      $left = [int][Math]::Max(0L, $TimeoutSeconds * 1000 - $timer.ElapsedMilliseconds)
+      if (!$proc.WaitForExit($left)) { throw $timeout }
+      $left = [int][Math]::Max(0L, $TimeoutSeconds * 1000 - $timer.ElapsedMilliseconds)
+      if (![Threading.Tasks.Task]::WaitAll($tasks, $left)) { throw $timeout }
+      if ($proc.ExitCode -ne 0) { throw "backup Git failed: $Arguments $($errors.Result)" }
+      return ,$output.ToArray()
+    } finally {
+      if (!$proc.HasExited) { $proc.Kill($true); $null = $proc.WaitForExit(5000) }
+      $null = [Threading.Tasks.Task]::WaitAll($tasks, 5000)
     }
-    $proc.StandardInput.Close()
-    $proc.WaitForExit()
-    $null = $drain.GetAwaiter().GetResult()
-    if ($proc.ExitCode -ne 0) { throw "backup Git failed: $Arguments $($errors.Result)" }
-    return ,$output.ToArray()
   } finally { $proc.Dispose(); $output.Dispose() }
 }
 
 function Get-BackupHistory($mirror) {
   # Include merge resolutions and root additions. NUL framing preserves exact UTF-8 paths, including spaces.
-  $raw = Invoke-BackupGit $mirror '--git-dir=. log --full-history -m --root --no-renames --format=%H --raw --no-abbrev -z refs/heads/main -- tools'
+  $raw = Invoke-BackupGit $mirror '--git-dir=. log --full-history -m --root --no-renames --format=%H --raw --no-abbrev -z refs/heads/main -- tools' -TimeoutSeconds 600
   $parts = [Text.UTF8Encoding]::new($false, $true).GetString($raw).Split([char]0)
   $index = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
   $revision = $null
@@ -426,6 +493,22 @@ function Write-BackupReceipt($name, $files) {
   } finally { $stream.Dispose() }
 }
 
+function Open-BackupMirrorLock($path, $preview) {
+  $wait = [Diagnostics.Stopwatch]::StartNew()
+  while ($wait.ElapsedMilliseconds -lt 30000) {
+    if ((Test-Path -LiteralPath $path)) { Assert-PlainPath (Get-Item -LiteralPath $path -Force) }
+    elseif ($preview) { return } # A preview must not create the lock file.
+    try {
+      if ($preview) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
+      return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch [IO.IOException] {
+      $left = 30000 - $wait.ElapsedMilliseconds
+      if ($left -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(250L, $left)) }
+    }
+  }
+  throw "mirror lock busy after 30 s ($path)"
+}
+
 function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $preview = $false, $guard = $null, $history = @{}) {
   # Both callers hold lane_tools_refresh.lock. Protect the newest three in each lane, then prove every file,
   # including any loose files beside tools. Only a backup that stays can serve as a newer copy.
@@ -451,10 +534,13 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
   }
   for ($i = $keepBackups; $i -lt $all.Count; $i++) {
     $old = $all[$i]
-    $mirrorLock = $null
+    $hashTime = [Diagnostics.Stopwatch]::new()
+    $readTime = [Diagnostics.Stopwatch]::new()
+    $deleteTime = $null
     try {
       if ($guard -and -not (& $guard $old)) { return }
       Assert-PlainPath $old
+      $hashTime.Start()
       $oldKeys = Get-BackupFileKeys $old.FullName
       $files = [Collections.Generic.List[object]]::new()
       $pending = [Collections.Generic.List[object]]::new()
@@ -472,23 +558,31 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
       }
       if ($pending.Count -and (Test-Path -LiteralPath $mirror -PathType Container)) {
         Set-BackupBlobIds $old.FullName $pending
+        $hashTime.Stop()
         Assert-PlainPath (Get-Item -LiteralPath $mirror -Force)
-        if (-not $preview) {
-          if ((Test-Path -LiteralPath "$mirror.lock")) { Assert-PlainPath (Get-Item -LiteralPath "$mirror.lock" -Force) }
-          $mirrorLock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None')
-        }
-        # main only advances (R75). Reuse its path index, but read and restore the blobs for each deletion.
+        # Main only advances (R75). Its reachable blobs stay reachable while we build and reuse this index.
         if ($history.failure) { throw $history.failure }
         if (!$history.ContainsKey('index')) {
+          $indexTime = [Diagnostics.Stopwatch]::StartNew()
           try { $history.index = Get-BackupHistory $mirror }
           catch { $history.failure = $_.Exception.Message; throw }
+          finally { Write-Step ('backup history index {0:F3} s' -f $indexTime.Elapsed.TotalSeconds) }
         }
         foreach ($file in $pending) {
           $file.commit = $history.index[$file.blob + ':' + $file.repoPath]
           if (!$file.commit) { $unique++ }
         }
-        if (!$unique) { Assert-BackupRestore $mirror $pending }
-      } else { $unique += $pending.Count }
+        if (!$unique) {
+          $mirrorLock = Open-BackupMirrorLock "$mirror.lock" $preview
+          try {
+            $readTime.Start()
+            Assert-BackupRestore $mirror $pending
+          } finally {
+            $readTime.Stop()
+            if ($mirrorLock) { $mirrorLock.Dispose() }
+          }
+        }
+      } else { $hashTime.Stop(); $unique += $pending.Count }
       if ($unique) {
         Write-Step "kept backup $($old.Name): it holds $unique files found nowhere else"
         $null = $copies.Add($oldKeys)
@@ -496,13 +590,17 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
       }
       $proof = "$($oldKeys.Count) files proved, $($pending.Count) by mirror blob"
       if ($preview) { Write-Step "would rotate backup $($old.Name) ($proof)"; continue }
+      $hashTime.Start()
       $again = Get-BackupFileKeys $old.FullName
+      $hashTime.Stop()
       if ($again.Count -ne $oldKeys.Count) { throw 'backup changed during proof' }
       foreach ($key in $again.Keys) { if ($again[$key] -ne $oldKeys[$key]) { throw 'backup changed during proof' } }
       if ($guard -and -not (& $guard $old)) { return }
       Write-BackupReceipt $old.Name $files
       if ($BackupLibrary) { $before = Read-PcFreeBytes $drive }
-      Remove-Item -LiteralPath $old.FullName -Recurse -Force
+      $deleteTime = [Diagnostics.Stopwatch]::StartNew()
+      try { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+      finally { $deleteTime.Stop() }
       if ($BackupLibrary) {
         $after = Read-PcFreeBytes $drive
         Add-WouldFree @{ FreeBytes = [Math]::Max(0L, ($after - $before)) }
@@ -510,7 +608,11 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
       }
       Write-Step "rotated out backup $($old.Name) ($proof)"
     } catch { Write-Step "kept backup $($old.Name): $($_.Exception.Message)" }
-    finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
+    finally {
+      $timing = 'hashing {0:F3} s, read-back {1:F3} s' -f $hashTime.Elapsed.TotalSeconds, $readTime.Elapsed.TotalSeconds
+      if ($deleteTime) { $timing += ', delete {0:F3} s' -f $deleteTime.Elapsed.TotalSeconds }
+      Write-Step "backup timing $($old.Name): $timing"
+    }
   }
 }
 if ($BackupLibrary) { return }

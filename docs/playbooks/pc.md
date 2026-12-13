@@ -531,9 +531,14 @@ can make the listed folder sizes much larger than the space recovered.
   `-NoRotate` installs leave all backups alone.
 - A mirror restore needs that blob at that path in a commit reachable from `refs/heads/main`. Lane `tools/<rel>`
   maps to repo `tools/<rel>`, except for `work217`, which installs `tools/pc/<rel>`. Rotation hashes the candidates
-  in a batch before locking the mirror. Under the mirror lock it indexes main history once per run and reads the
-  blobs back in one batch per backup. Only `.bat` and `.cmd` with no lone CR or LF use LF for lookup and restore
+  in a batch and indexes main history once per run outside the mirror lock. Main only advances (R75).
+  The lock covers just the batched restore check for one backup. It is free again before the second hash,
+  receipt and removal. Only `.bat` and `.cmd` with no lone CR or LF use LF for lookup and restore
   LF as CRLF. All other bytes stay unchanged. Every restored SHA-256 must match.
+- Rotation waits up to 30 seconds for the mirror lock. Git has 600 seconds to read main history and 120 seconds
+  per hash or restore batch. A timeout keeps the backup and logs the reason. The Windows watchdog stops the
+  whole timed-out Git process tree. The log gives seconds for the history index and each backup's hashing
+  and read-back. Live runs also time each removal.
 - Before removal, rotation appends and reads back one line in `runner_backups\rotated_backups.jsonl`. A write or
   readback failure keeps the backup. Each line gives the backup name, UTC time and each file's relative path,
   SHA-256 and proof (`copy`, `snapshot` or `mirror`). For a mirror proof, read the recorded blob with

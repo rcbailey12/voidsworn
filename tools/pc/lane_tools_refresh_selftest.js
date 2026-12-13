@@ -17,7 +17,18 @@ const script = fs.readFileSync(path.join(__dirname, 'lane_tools_refresh.ps1'), '
 
 assert.doesNotMatch(script, /\/(?:mir|purge|mov|move)\b/i, 'robocopy must keep destination files');
 assert.doesNotMatch(script, /\bStop-Process\b/i, 'refresh leaves processes alone');
-assert.deepEqual(script.match(/^.*\[IO\.File\]::Delete.*$/gmi), ['    foreach ($tempFile in $temps) { [IO.File]::Delete($tempFile) }']);
+assert.deepEqual(script.match(/^.*\[IO\.File\]::Delete.*$/gmi), [
+  '        try { [IO.File]::Delete($tempFile); break }',
+  '    foreach ($tempFile in $temps) { [IO.File]::Delete($tempFile) }'
+]);
+assert.match(script, /\$stdin = \[IO\.Path\]::GetTempFileName\(\)/);
+assert.match(script, /foreach \(\$tempFile in @\(\$stdin, \$stdout, \$stderr\)\) \{\n +while \(\$true\) \{\n +try \{ \[IO\.File\]::Delete\(\$tempFile\)/);
+assert.match(script, /\$jobName = 'backup-git-' \+ \[guid\]::NewGuid\(\)/);
+for (const ext of ['out', 'err']) {
+  assert(script.includes('$std' + ext + ' = Join-Path ([IO.Path]::GetTempPath()) "$jobName.' + ext + '"'));
+}
+assert.match(script, /function Invoke-BackupGit\([^\n]*\[int\]\$TimeoutSeconds = 120\)/);
+assert.match(script, /--full-history [^\n]* -TimeoutSeconds 600/);
 assert.match(script, /\$path = \[IO\.Path\]::GetTempFileName\(\)\n +\$temps\.Add\(\$path\)/, 'only private LF temp files enter cleanup');
 // Issue 1194 rotations stay guarded. Issue 2340 adds only the exact failed stage and an empty backup.
 const removes = [...script.matchAll(/Remove-Item\b[^\n]*/g)];
@@ -321,6 +332,7 @@ function Move-LaneTools([string]$From, [string]$To) {
         PC_GPU_MODE: 'none', FIX_CASE: scenario, FIX_COMMIT: sha, FIX_TREE: tree } });
     try {
       assert.match(script, /^\$lock = \$null$/m, 'fixture overrides functions before the refresh body');
+      fs.copyFileSync(path.join(__dirname, 'run_timeout.ps1'), path.join(dir, 'run_timeout.ps1'));
       write(fixture, script.replace(/^\$lock = \$null$/m, () => stubs + '\n$lock = $null'));
       for (const scenario of ['busy', 'no-table', 'backup', 'activate', 'restore', 'install']) {
         const profile = path.join(dir, scenario);
@@ -496,6 +508,7 @@ function Move-LaneTools([string]$From, [string]$To) {
         const second = run('install', profile, nextCommit, 'build', true);
         assert.equal(second.status, 0, second.stdout + second.stderr);
         assert.match(second.stdout, /rotated out backup build_20000101_000000 .*1 by mirror blob/, second.stdout);
+        assert.match(second.stdout, /backup timing build_20000101_000000: hashing [\d.,]+ s, read-back [\d.,]+ s, delete [\d.,]+ s/);
         assert.match(second.stdout, /kept backup build_20000102_000000.*2 files found nowhere else/);
         for (const n of [1, 3, 4]) assert(!fs.existsSync(backup(n)), second.stdout);
         assert(fs.existsSync(backup(5)), 'the newest three include both swaps and backup 5');

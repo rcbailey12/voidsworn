@@ -161,6 +161,9 @@ try {
   assert.match(dry, /kept .*collision.*existing ship save/, dry);
   assert.match(dry, /would rotate backup build_d_20261201/, dry);
   assert.match(dry, /would rotate backup build_e_20261201/, dry);
+  assert.equal((dry.match(/backup history index [\d.,]+ s/g) || []).length, 1, dry);
+  assert.match(dry, /backup timing build_e_20261201_123456: hashing [\d.,]+ s, read-back [\d.,]+ s\r?$/m);
+  assert.doesNotMatch(dry, /backup timing .*delete/);
   assert(!fs.existsSync(receipts) && fs.existsSync(candidate(1)));
   assert(!fs.existsSync(saved) && fs.existsSync(path.join(good, 'godot', replaced)) && fs.existsSync(backup('build', 1)));
   const trace = path.join(temp, 'git-trace.jsonl');
@@ -196,6 +199,7 @@ try {
     }
   }
   assert.match(log, /rotated out backup build_20261201_123456 .*1 by mirror blob/);
+  assert.match(log, /backup timing build_20261201_123456: hashing [\d.,]+ s, read-back [\d.,]+ s, delete [\d.,]+ s/);
   assert.match(log, /rotated out backup build_d_20261201_123456 .*disk free before \d+ bytes, after \d+ bytes/);
   assert.match(log, /kept backup build_d_20261202_123456.*2 files found nowhere else/);
   for (let n = 1; n <= 9; n++) assert.equal(fs.existsSync(candidate(n)), n !== 1, log);
@@ -243,5 +247,90 @@ throw 'accepted the wrong restore bytes'
     REFRESH: path.join(path.dirname(janitor), 'lane_tools_refresh.ps1'),
     RECORDED_FILE: JSON.stringify(receipt.files.find(f => f.rel.endsWith('.bat')))
   });
-  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, batched rotation, receipt replay, mismatch hold and disk report');
+  // Probe the lock inside each step of the real rotation. Only the timed-out cat-file uses a fake Git.
+  const probe = backup('build_f', 1);
+  put(path.join(probe, 'tools/old.bin'), historic);
+  for (const n of [2, 3, 4]) put(path.join(backup('build_f', n), 'tools/new'), 'keep');
+  const bin = path.join(fixture, 'fake');
+  const fake = put(path.join(bin, 'git.js'), `#!/usr/bin/env node
+const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit' });
+require('node:fs').writeFileSync(process.env.FIX_PIDS, process.pid + ' ' + child.pid);
+process.stdout.write(Buffer.alloc(100000));
+process.stderr.write(Buffer.alloc(100000));
+setTimeout(() => {}, 20000);
+`);
+  if (process.platform === 'win32') put(path.join(bin, 'git.cmd'), '@"' + process.execPath + '" "%~dp0git.js"\r\n');
+  else { fs.renameSync(fake, path.join(bin, 'git')); fs.chmodSync(path.join(bin, 'git'), 0o755); }
+  const lockProbe = put(path.join(fixture, 'lock.ps1'), `
+. $env:REFRESH -Build build_f -BackupLibrary
+function Log($line) { Write-Host $line }
+function Read-PcFreeBytes { return 0L }
+function Add-WouldFree {}
+$mirror = $env:PC_TEST_MIRROR
+$lockPath = "$mirror.lock"
+function Assert-Free($stage) {
+  [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
+  Write-Host "unlocked $stage"
+}
+$realGit = (Get-Command Invoke-BackupGit).ScriptBlock
+$realKeys = (Get-Command Get-BackupFileKeys).ScriptBlock
+function Get-BackupFileKeys($Directory) {
+  if ($scenario -eq 'success' -and $Directory -eq $env:FIX_BACKUP) { Assert-Free hash }
+  return & $realKeys $Directory
+}
+function Invoke-BackupGit($Directory, $Arguments, $Lines, $TimeoutSeconds = 120) {
+  if ($Arguments -like '*--full-history*') { Assert-Free history }
+  if ($Arguments -like '*cat-file*') {
+    try { Assert-Free restore; throw 'read-back did not own the lock' }
+    catch [IO.IOException] { Write-Host 'locked restore' }
+    if ($scenario -eq 'timeout') {
+      $savedPath = $env:PATH
+      try {
+        $env:PATH = $env:FIX_BIN + [IO.Path]::PathSeparator + $savedPath
+        return & $realGit $Directory $Arguments $Lines 2
+      } finally { $env:PATH = $savedPath }
+    }
+  }
+  return & $realGit $Directory $Arguments $Lines $TimeoutSeconds
+}
+function Write-BackupReceipt { Assert-Free receipt }
+function Remove-Item($LiteralPath, [switch]$Recurse, [switch]$Force) {
+  if ($LiteralPath -ne $env:FIX_BACKUP) { throw 'unexpected delete target' }
+  Assert-Free delete
+}
+$scenario = 'timeout'
+$cache = @{}
+Remove-OldBackups -mirror $mirror -history $cache
+Assert-Free timeout
+foreach ($id in ([IO.File]::ReadAllText($env:FIX_PIDS) -split ' ')) {
+  $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+  if ($p -and !$p.WaitForExit(1000)) {
+    if ($IsLinux -and (Get-Content -LiteralPath "/proc/$id/stat") -match '\\) Z ') { continue }
+    throw "fake Git process $id survived timeout"
+  }
+}
+$scenario = 'busy'
+$held = [IO.File]::Open($lockPath, 'Open', 'ReadWrite', 'None')
+try {
+  $elapsed = [Diagnostics.Stopwatch]::StartNew()
+  Remove-OldBackups -mirror $mirror -history $cache
+  if ($elapsed.Elapsed.TotalSeconds -lt 30 -or $elapsed.Elapsed.TotalSeconds -gt 40) { throw 'wrong lock deadline' }
+} finally { $held.Dispose() }
+$scenario = 'success'
+Remove-OldBackups -mirror $mirror
+`);
+  const scratch = fs.readdirSync(temp).sort();
+  const checks = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', lockProbe], {
+    REFRESH: path.join(path.dirname(janitor), 'lane_tools_refresh.ps1'),
+    FIX_PIDS: path.join(temp, 'pids'), FIX_BIN: bin, FIX_BACKUP: probe
+  });
+  assert.match(checks, /kept backup build_f_20261201_123456: git timed out after 2 s \(--git-dir=\. cat-file --batch\)/);
+  assert.match(checks, /kept backup build_f_20261201_123456: mirror lock busy after 30 s/);
+  assert.equal((checks.match(/unlocked history/g) || []).length, 2, checks);
+  assert.equal((checks.match(/unlocked hash/g) || []).length, 2, checks);
+  assert.equal((checks.match(/locked restore/g) || []).length, 2, checks);
+  for (const stage of ['receipt', 'delete']) assert.equal(checks.split('unlocked ' + stage).length, 2, checks);
+  assert.deepEqual(fs.readFileSync(path.join(probe, 'tools/old.bin')), historic);
+  assert.deepEqual(fs.readdirSync(temp).filter(name => name !== 'pids').sort(), scratch, checks);
+  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, batched rotation, receipt replay, mismatch hold, disk report, Git tree timeout, lock scope, busy lock and timings');
 } finally { removeTestDir(fixture); }
