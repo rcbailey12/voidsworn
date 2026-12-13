@@ -24,6 +24,8 @@ The helper prefers each saved `SHIP_trellis.glb` from `Downloads\voidsworn_test\
    - If a receipt disagrees with an existing manifest entry, the runner stops. Keep the files for the Board to check. A verified receipt can fill a missing entry after a disconnect.
 7. Run **cell 6**. Look for the final **PASS** and check the count and commit. Download the whole run folder from `My Drive/voidsworn_bakes/<run name>`. Keep all files, including the dot files. If Drive splits the download into several ZIPs, extract them into the same folder.
 
+For a one-off map size comparison, turn off **STRICT** in cell 3, name the ships in **SHIPS** and set **BAKE_RES** (`--bake-res`) to 1024, 2048, 4096, 8192 or 16384. Leave it blank for the recipe size. To compare Dominion, choose **hegemony** and `hegemony_H10`, use the same main **PIN** for both runs and give 4096 and 8192 separate **RUN_ID** values. Set **BAKE_RES** explicitly for both so both runs are marked in `run_manifest.json` as resolution tests. They are for pictures only. Verification still checks the files, and the publisher refuses them.
+
 ## Check the download on Windows
 
 For R547 game views of a checked download, use [the PC Colab review bench](../../docs/playbooks/pc.md#colab-review-bench-issue-3797).
