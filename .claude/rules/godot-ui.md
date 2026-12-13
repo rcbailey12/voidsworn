@@ -17,6 +17,14 @@ R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md.
 **Battle screen exception (R570, Ryan Dec 7 to 8 2026):** the battle HUD is rebuilt as the H5 deck with H6-B target info
 (issue 3350): real depth (bevelled frames, recessed wells, authored icons), "never flat" (Dec 7 22:09 UTC). That replaces "no
 panels" for the battle screen only; the one accent, Glacier for shields, the faces and 9.2 to 9.4 still hold.
+**Every screen now (R585, Ryan Dec 13 2026 20:38 UTC):** "Make sure that style of UI carries through across all UI, not just
+those screens." Every screen (title and menus, Settings, admiral desk, campaign map, shipyard, debrief, between-fight cards,
+modals, help, the rules page and key bindings, as well as the battle HUD) uses the Tier 3 kit (`godot/ui/theme/t3_kit.gd`):
+real depth, 60-degree chamfered frames, recessed wells, and one button and control language. That language is the ST-3
+formatting Ryan liked, built as ST-4 (#3892): recessed slide switches, ticked sliders, chamfered value boxes with thin chevrons,
+keycap pills for key hints, and one ember-edged primary action. "No panels, square corners" no longer holds on any screen. The
+one accent, Glacier for shields, the faces, 9.2 to 9.4 and the utility-versus-identity split (screens.md, Tier 3 check 5)
+still hold. Detail: docs/playbooks/screens.md "Tier 3 UI checks".
 
 9.2 **Avoid the AI-made look**: neon accent on dark slate, glass or frosted panels, pill buttons, identical cards, indigo to
 purple gradients, glowing blurs. Why: "I really like the concept but it's getting pretty busy and it also reads as AI generated
@@ -39,7 +47,7 @@ ship for a small readout, click to pin the full target card with called-shot pic
 close button, Esc, an empty-space click or a second click on the ship (Ryan, Dec 8 09:05 UTC: "H6b for enemy ship info but
 there should also be a way to click to close"). No circle or ring around the target (09:15 UTC). The bottom deck (your active
 ship only) defaults to H8-1 and can collapse to H8-5. Remember the player's choice (issue 3282 run 5, build 3370).
-Both the H6-B target behavior (3350) and the deck (3370) stay on hold until after playtest. KEEL remains in game.
+The playtest hold on both is lifted (Ryan, Dec 13 13:57 UTC, R580); nothing merges without his OK on the pictures. KEEL stays in the game until PR 3379 merges.
 
 9.6 **In battle, faction colour never touches names, plates, bars or panels; the enemy faction is its crest and plain name.**
 Why: one UI with faction colour only as a small accent (R141). Set: Board (R125). Ids: R125b, uistyle-06.
