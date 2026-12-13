@@ -28,7 +28,38 @@ const PIECES := {
 	"t3_key_hover": {"size": Vector2(64, 40), "chamfer": 5.0, "kind": "key", "state": "hover"},
 	"t3_key_pressed": {"size": Vector2(64, 40), "chamfer": 5.0, "kind": "key", "state": "pressed"},
 	"t3_key_disabled": {"size": Vector2(64, 40), "chamfer": 5.0, "kind": "key", "state": "disabled"},
+	# Issue 3370 run 5: the ST-3 command button (Ryan Dec 13: "I like st-3's formatting of buttons"): a raised steel face
+	# with a thin lit rim, a soft top light and a 2 px drop shadow; hover warms the rim, pressed sinks 1 px with an inner
+	# shadow, disabled goes flat and dim. The primary carries the ST-3 "Done" ember bar on its left edge; the ember
+	# button is the one filled go action (Confirm plan); the keycap is the small separate key pill ("Esc Back").
+	"t3_cmd_normal": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "normal"},
+	"t3_cmd_hover": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "hover"},
+	"t3_cmd_pressed": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "pressed"},
+	"t3_cmd_disabled": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "disabled"},
+	"t3_cmd_active": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "active"},
+	"t3_cmd_primary_normal": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "normal", "bar": true},
+	"t3_cmd_primary_hover": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "hover", "bar": true},
+	"t3_cmd_primary_pressed": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "pressed", "bar": true},
+	"t3_cmd_ember_normal": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "normal", "ember": true},
+	"t3_cmd_ember_hover": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "hover", "ember": true},
+	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "pressed", "ember": true},
+	"t3_keycap": {"size": Vector2(32, 26), "chamfer": 2.5, "kind": "keycap", "state": "normal"},
+	"t3_keycap_dim": {"size": Vector2(32, 26), "chamfer": 2.5, "kind": "keycap", "state": "disabled"},
 }
+
+# The command button's steel, sampled from Ryan's liked ST-3 mock (board/1213ev/ST-3_sheet.png) and Neon's ST-4 crop:
+# face top about (46, 55, 64) to bottom (33, 40, 47), a lit top rim about (80, 90, 98), dark outline under the panel.
+const CMD := {
+	"outline": Color("#0b0d11"),
+	"rim_lit": Color("#5c6772"),
+	"rim_dark": Color("#262c33"),
+	"face_top": Color("#303942"),
+	"face_bot": Color("#20262d"),
+	"cap_top": Color("#3c4652"),
+	"cap_bot": Color("#2b333c"),
+	"cap_front": Color("#171b21"),
+}
+const SHADOW := 2.0      # design px of drop shadow under a raised command button (inside its rect, bottom margin)
 
 var _noise_rows := PackedFloat32Array()
 var _rng := RandomNumberGenerator.new()
@@ -148,7 +179,120 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 				# the far wall (outward normal toward the light) is in shadow; the near wall catches light
 				face = _shade(face, 1.0 - shadow * w * clampf(0.5 + 0.5 * lit, 0.0, 1.0)) if lit > -0.2 else face.lightened(0.10 * w * -lit)
 			return face
+		"cmd":
+			return _cmd_layer(p, q, t, n, lit)
+		"keycap":
+			return _keycap_layer(p, q, t, n, lit)
 	return Color.MAGENTA
+
+
+# The command button (ST-3). q is in the shape's own space (its top at y 0), sz the shape (rect minus the shadow band).
+func _cmd_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float) -> Color:
+	var sz: Vector2 = _shape_size(p)
+	var state: String = p.get("state", "normal")
+	var ember: bool = p.get("ember", false)
+	var outline: Color = CMD["outline"]
+	var rim_lit: Color = CMD["rim_lit"]
+	var rim_dark: Color = CMD["rim_dark"]
+	var top: Color = CMD["face_top"]
+	var bot: Color = CMD["face_bot"]
+	var ember_rim := 0.0
+	var highlight := 0.10
+	var grain := 0.008
+	if ember:
+		outline = Color("#1c0d05")
+		rim_lit = Color("#ffd2a2")
+		rim_dark = Color("#8a3a0c")
+		top = Color("#ff9a4c")
+		bot = Color("#cf5f1c")
+		highlight = 0.14
+		grain = 0.006
+	match state:
+		"hover":
+			ember_rim = 0.0 if ember else 0.55
+			top = top.lightened(0.06)
+			bot = bot.lightened(0.05)
+		"pressed":
+			ember_rim = 0.0 if ember else 0.85
+			var t0 := top
+			top = bot.darkened(0.12)
+			bot = t0.darkened(0.08)
+			highlight = 0.0
+		"active":
+			ember_rim = 1.0
+		"disabled":
+			rim_lit = UiF2.STEEL_MUTED.darkened(0.05)
+			rim_dark = UiF2.STEEL_MUTED.darkened(0.30)
+			top = Color("#181b20")
+			bot = Color("#15181c")
+			highlight = 0.0
+			grain = 0.003
+	if t < 1.0:
+		return outline
+	if t < 2.2:
+		var rim := rim_dark.lerp(rim_lit, clampf(0.5 + 0.6 * lit, 0.0, 1.0))
+		return rim.lerp(UiF2.EMBER, ember_rim)
+	var face := _face(q, sz, top, bot, grain)
+	if highlight > 0.0 and t < 3.4 and n.y < -0.5:   # the soft top light just inside the lit rim
+		face = face.lightened(highlight * (1.0 - (t - 2.2) / 1.2))
+	if state == "pressed" and t < 5.5 and n.y < -0.5:   # pressed: an inner shadow under the top rim
+		face = _shade(face, 0.62 + 0.38 * (t - 2.2) / 3.3)
+	if state in ["normal", "hover", "active"] and not ember and t < 3.0 and n.y > 0.5:   # the faint lower lip catch
+		face = face.lightened(0.05)
+	if state == "active" and t < 4.6 and n.y < -0.5:   # an engaged order: a warm glow under the ember rim
+		face = face.lerp(UiF2.EMBER, 0.20 * (1.0 - (t - 2.2) / 2.4))
+	if p.get("bar", false):
+		# the ST-3 "Done" mark: an ember bar on the left edge with a short glow into the face
+		var bx := q.x - 2.2
+		if bx < 3.0:
+			var bar := UiF2.EMBER_CORE.lerp(UiF2.EMBER_DEEP, clampf(q.y / sz.y, 0.0, 1.0))
+			if state == "pressed":
+				bar = bar.darkened(0.18)
+			elif state == "hover":
+				bar = bar.lightened(0.10)
+			return bar.lerp(Color.WHITE, 0.18) if bx < 0.8 else bar
+		if bx < 12.0:
+			face = face.lerp(UiF2.EMBER, (0.20 if state == "hover" else 0.15) * exp(-(bx - 3.0) / 2.4))
+	return face
+
+
+# The keycap: a small raised key with a lit rim and a dark front lip along its bottom (the key's front face).
+func _keycap_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float) -> Color:
+	var sz: Vector2 = _shape_size(p)
+	var dim: bool = p.get("state", "normal") == "disabled"
+	var rim_lit: Color = CMD["rim_lit"].lightened(0.10) if not dim else UiF2.STEEL_MUTED
+	var rim_dark: Color = CMD["rim_dark"] if not dim else UiF2.STEEL_MUTED.darkened(0.3)
+	var top: Color = CMD["cap_top"] if not dim else Color("#20252b")
+	var bot: Color = CMD["cap_bot"] if not dim else Color("#1b1f24")
+	if t < 1.0:
+		return CMD["outline"]
+	if n.y > 0.5 and t < 3.6:   # the front lip: the key stands proud of the button face
+		return (CMD["cap_front"] as Color).lerp(rim_dark, 0.35 if t < 1.8 else 0.0)
+	if t < 2.0:
+		return rim_dark.lerp(rim_lit, clampf(0.5 + 0.6 * lit, 0.0, 1.0))
+	var face := _face(q, sz, top, bot, 0.006)
+	if not dim and t < 3.0 and n.y < -0.5:
+		face = face.lightened(0.10 * (1.0 - (t - 2.0)))
+	return face
+
+
+# A raised command button keeps SHADOW design px at its bottom for the drop shadow; pressed and disabled sit flush
+# (pressed drops 1 px into the space instead), and keycaps carry their depth in the front lip.
+func _shape_size(p: Dictionary) -> Vector2:
+	var sz: Vector2 = p["size"]
+	if p["kind"] == "cmd":
+		return Vector2(sz.x, sz.y - SHADOW)
+	return sz
+
+
+func _shape_offset(p: Dictionary) -> float:
+	if p["kind"] == "cmd" and p.get("state", "normal") == "pressed":
+		return 1.0
+	return 0.0
+
+
+func _casts_shadow(p: Dictionary) -> bool:
+	return p["kind"] == "cmd" and p.get("state", "normal") in ["normal", "hover", "active"]
 
 
 func _bake(p: Dictionary) -> Image:
@@ -163,20 +307,32 @@ func _bake(p: Dictionary) -> Image:
 	var w := int(sz.x * SCALE)
 	var h := int(sz.y * SCALE)
 	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var shape := _shape_size(p)
+	var off := _shape_offset(p)
+	var shadow := _casts_shadow(p)
 	for y in h:
 		for x in w:
-			var r := 0.0; var g := 0.0; var b := 0.0; var a := 0.0
+			var r := 0.0; var g := 0.0; var b := 0.0; var a := 0.0; var lit_n := 0.0
 			for sy in SS:
 				for sx in SS:
 					var q := Vector2((x + (sx + 0.5) / SS) / SCALE, (y + (sy + 0.5) / SS) / SCALE)
-					var sd: Array = _sdf(q, sz, c)
+					q.y -= off
+					var sd: Array = _sdf(q, shape, c)
 					if sd[0] > 0.0:
+						# outside the shape: a raised command button's soft drop shadow just under its bottom edge
+						if shadow and q.y > shape.y * 0.5:
+							var sd2: Array = _sdf(q - Vector2(0.0, 1.6), shape, c)
+							if sd2[0] <= 0.0:
+								a += 0.42
 						continue
 					var col := _layer(p, q, -sd[0], sd[1])
 					r += col.r; g += col.g; b += col.b; a += 1.0
+					lit_n += 1.0
 			var n := float(SS * SS)
-			if a > 0.0:
+			if lit_n > 0.0:   # colour from the shape's own samples; shadow samples only add black coverage
 				img.set_pixel(x, y, Color(r / a, g / a, b / a, a / n))
+			elif a > 0.0:
+				img.set_pixel(x, y, Color(0, 0, 0, a / n))
 			else:
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
 	return img

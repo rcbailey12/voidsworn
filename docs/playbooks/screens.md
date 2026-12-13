@@ -268,7 +268,12 @@ and `Kit.calibrate(ring)`. Motifs: `Kit.frame(panel, style, k)` (60-degree hex c
 `Kit.calibration_ring(k, r)`. Colour by meaning with `Kit.colour(&"act")` and the rest of `Kit.MEANING`; icons use
 `Kit.ICON_STROKE`. Style is decided up front (check 5): `Kit.UTILITY` for Settings, key hints, save and load,
 accessibility and raw hit % tables; `Kit.IDENTITY` for the active ship deck, the pinned target card, the shipyard arc
-bench and the sector jump map. Timings live in the kit's motion table, never in a screen. Check:
+bench and the sector jump map. Buttons use the ST-3 command button Ryan picked (Dec 13, issue 3370 run 5): on a `Button`,
+`Kit.button(b, k)` for any order or command, `Kit.primary(b, k)` for the one main action on a screen (the ember bar on its
+left edge, ST-3 "Done"), `Kit.go(b, k)` only for a filled go action (Confirm plan), and `Kit.keycap("Esc", k)` for a key as
+its own small pill beside its label, never letters jammed against a button edge; a custom-drawn control (the battle deck)
+draws the same art with `Kit.cmd_box(kind, state, k)` and `Kit.keycap_box(k)`. Give every label real inner padding (the
+boxes carry it) so no word or icon touches an edge. Timings live in the kit's motion table, never in a screen. Check:
 `godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
 `ui/theme/t3/t3_kit_demo.gd`.
 
