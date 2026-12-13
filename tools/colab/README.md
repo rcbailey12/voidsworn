@@ -28,6 +28,8 @@ The helper prefers each saved `SHIP_trellis.glb` from `Downloads\voidsworn_test\
 
 Double-click **SYNC_FROM_DRIVE_CHECK.bat**. Paste the path to the extracted folder containing `run_manifest.json` and press Enter. The helper only reads files. It checks each receipt against the complete batch and rechecks the SHA-256 fingerprints, exported map list and reports. The offline check compares input fingerprints with receipts. Cell 6 also checks the live Drive files. Compare the printed commit and count with cell 6. On **FAIL**, stop and redownload the full folder or rerun the Drive check. On **PASS**, give the Board the folder, commit and count for the separate game checks.
 
+A batch that stopped early (a strict **FAIL** or a stopped session) keeps its saved ships. Check them with `SYNC_FROM_DRIVE_CHECK.bat --partial` (or `--verify --partial` in Colab). Every saved ship is still checked in full, and the check ends with **PARTIAL k of N** and a **NOT BAKED** list. Bake the listed ships in a new run folder; the stopped folder only resumes at its own pin and selection.
+
 ## What runs
 
 - [FLEET.md](../../docs/ship_pipeline/FLEET.md) identifies the current hulls. The [recipe JSON files](../recipe/ships/) supply wings and variants too. Each recipe must have its actual Python design sheet, concept and paint stack. The retired S9 and traced C15s_23 are superseded by S9O and A17. The old shared strike craft have no sheet recipes.

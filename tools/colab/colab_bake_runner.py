@@ -579,7 +579,8 @@ def write_run(out, pin, targets, done, pins, blocked=None):
                                                gpu=sorted({r["gpu"] for r in done.values()}), completed=done))
 
 
-def verify(out, pin=None, targets=None, inputs=None):
+def verify(out, pin=None, targets=None, inputs=None, partial=False):
+    """Check a run folder. partial=True checks only the saved ships of a stopped batch and names the rest."""
     run = read(safe_file(out, "run_manifest.json"))
     require(run["schema"] == 1 and run["blender"] == VERSION and re.fullmatch("[0-9a-f]{40}", run["git_sha"]),
             "Invalid run manifest")
@@ -589,16 +590,31 @@ def verify(out, pin=None, targets=None, inputs=None):
     if inputs is not None:
         for name, expected in pins.items():
             fingerprint(name, inputs, expected)
-    require(not run.get("blocked") and run.get("status", "complete") == "complete"
-            and run["targets"] and run["targets"].keys() == run["completed"].keys(), "Incomplete bake")
+    missing = [name for name in run["targets"] if name not in run["completed"]]
+    if partial:
+        # A stopped or failed batch keeps its saved ships; each one still has to pass in full.
+        require(run["targets"] and run["completed"], "Nothing saved to verify")
+        require(run["completed"].keys() <= run["targets"].keys(), "Unknown completed target in run manifest")
+        require(not (run["completed"].keys() & run.get("blocked", {}).keys())
+                and (run.get("status") != "complete" or not missing),
+                "Contradictory completion status in run manifest")
+    else:
+        require(not run.get("blocked") and run.get("status", "complete") == "complete"
+                and run["targets"] and not missing, "Incomplete bake")
     require({p.name for p in out.iterdir() if not p.name.endswith(".tmp")} ==
-            set(run["targets"]) | {"run_manifest.json"}, "Unexpected or missing run files")
+            set(run["completed"]) | {"run_manifest.json"}, "Unexpected or missing run files")
     require(run["gpu"] == sorted({r["gpu"] for r in run["completed"].values()}), "Wrong GPU list")
     for name, code in run["targets"].items():
+        if name in missing:
+            continue
         row = checkpoint(out, name, code, run["git_sha"])
         require(row == run["completed"][name], f"Run and checkpoint disagree for {name}")
         print("PASS", name, code, len(row["sha256"]), "files", row["gpu"])
-    print("PASS", len(run["targets"]), "verified at", run["git_sha"], VERSION, out)
+    if missing:
+        print("PARTIAL", len(run["completed"]), "of", len(run["targets"]), "verified at", run["git_sha"], VERSION, out)
+        print("NOT BAKED", ", ".join(missing))
+    else:
+        print("PASS", len(run["targets"]), "verified at", run["git_sha"], VERSION, out)
 
 
 def check_inputs(name, inputs):
@@ -722,7 +738,10 @@ def main():
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--verify", action="store_true")
     mode.add_argument("--prepare-inputs", action="store_true")
+    parser.add_argument("--partial", action="store_true",
+                        help="With --verify: check every saved ship of a stopped batch and list the ones not baked")
     args = parser.parse_args()
+    require(args.verify or not args.partial, "--partial only goes with --verify")
     faction = args.faction or "all"
     if args.prepare_inputs:
         prepare_inputs(Path.home() / "Downloads/voidsworn_inputs", args.strict)
@@ -738,7 +757,7 @@ def main():
         check_targets = args.pin or args.ships or args.faction
         verify(args.out_dir.resolve(), args.pin,
                select(faction, args.ships) if check_targets else None,
-               inputs if args.inputs or DRIVE.exists() else None)
+               inputs if args.inputs or DRIVE.exists() else None, args.partial)
         return
     head = git("rev-parse", "HEAD")
     pin = args.pin or (head if args.dry_run else "")
