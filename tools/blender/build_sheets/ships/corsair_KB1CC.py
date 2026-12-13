@@ -446,7 +446,7 @@ def build(K):
             M = Matrix.Translation(a) @ (b-a).to_track_quat('X', 'Z').to_matrix().to_4x4()
             K._obj('in_bomb_feed_%s%d' % (nm, j),
                    *moved(revolve([(0, U(.009)), ((b-a).length, U(.014))], 12), M),
-                   'iron', inside=True)
+                   'magazine', inside=True)    # an inside zone: an outside one ('iron') has no interior role (issue 3783)
         feed_notes.append(dict(kind='note', name='bomb_feed_'+nm,
                              barrel_start=(U(.43), U(side*.495), U(z)),
                              barrel_end=(U(-.11), U(side*.495), U(z)),
