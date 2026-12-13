@@ -1,0 +1,44 @@
+{
+  "source_commit": "cdac4eca37355b42c12dee152ff3aeabed07d041",
+  "source_dirty": true,
+  "source_diff_sha256": "873fff958cac35564fa60853ee93ac73220547c8751a7f8ecfd35c442ad510f4",
+  "source_dirty_files": {
+    "contrib/opus/tools/issue3807/bow_shot.gd": "612d6ad4007bf689249cb88903a2012bb8412453",
+    "contrib/opus/tools/issue3807/sheet.py": "5e161c778d1227c83064c3938daa55b84ec8b8e2"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "3807r1_before_bow_full.jpg",
+  "date": "2026-12-13T14:45:18Z",
+  "sources": [
+    {
+      "source_commit": "cdac4eca37355b42c12dee152ff3aeabed07d041",
+      "source_dirty": true,
+      "source_diff_sha256": "873fff958cac35564fa60853ee93ac73220547c8751a7f8ecfd35c442ad510f4",
+      "source_dirty_files": {
+        "contrib/opus/tools/issue3807/bow_shot.gd": "612d6ad4007bf689249cb88903a2012bb8412453",
+        "contrib/opus/tools/issue3807/sheet.py": "5e161c778d1227c83064c3938daa55b84ec8b8e2"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    982,
+    564,
+    1080
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "b410ace4c43050d0d9c0a22a8ebdd4158d843088b2037fa77c4c331a2faacc32"
+  ],
+  "stamp_template_sha256": "a86bf2cb6428508cf3043650342f99489550f5325bb72aed8e5f4cf5777c62e2",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAIAAADIod6XAAABj0lEQVR4nO3VoQHAIADAsDELhv+fxfMAFckFdR1z7Q8ASv7XAQBwMycAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIOfpZAOwa8j0OAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "f53cccb0e650afde6f516c2fefd6db0f2d2ed545c6b7634dfa9ba1eab13a51ca"
+}

@@ -249,8 +249,27 @@ function Copy-BenchManifest([string]$Checkout) {
   }
 }
 
+function Assert-InsideVt([string]$Path, [string]$Vt) {
+  # relay_push.ps1 refuses any attempt folder outside voidsworn_test; fail before the GPU run, not at the relay.
+  $root = [IO.Path]::GetFullPath($Vt).TrimEnd('\', '/')
+  $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+  if (-not $full.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "The look bench home must be inside $root so its relay is accepted: $full"
+  }
+  return $full
+}
+
 function Invoke-ColabReview {
   if (-not $RunFolder -or -not $Selection) { throw 'Supply the extracted run folder and a faction or recipe IDs' }
+  $benchDir = $null
+  $output = $null
+  trap {
+    # Any stop after an ephemeral folder opened closes it as failed, then the error ends the run (gemini on PR 3840).
+    foreach ($open in @($output, $(if ($benchDir) { $benchDir.Path }))) {
+      if ($open) { try { Complete-EphemeralDir -Path $open -ExitCode 1 } catch { Write-Warning "could not close $open as failed: $_" } }
+    }
+    break
+  }
   $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
   $version = [IO.File]::ReadAllText((Join-Path $pc 'tools_live\current.txt')).Trim()
   if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'tools_live/current.txt does not name a main tools version' }
@@ -317,9 +336,13 @@ function Invoke-ColabReview {
 
     $env:LB_FRESH = '1'
     $env:LB_QUIET = '1'
-    $env:LB_HOME = Join-Path $work 'bench'
+    # look_bench relays its runs and sheets from LB_HOME (LB_FRESH), and relay_push only accepts folders inside
+    # voidsworn_test, so the bench home cannot live in the private TEMP work folder (issue 3797 live run, Dec 13).
+    . (Join-Path $tools 'pc\ephemeral.ps1')
+    $benchDir = New-EphemeralDir -Kind colab_review -RunId "bench-$id" -CeilingSeconds 3600 -Issue '3797'
+    $env:LB_HOME = Assert-InsideVt $benchDir.Path $pc
     $env:LB_SHIPS = $fleet
-    $env:LB_SHEETS = Join-Path $work 'sheets'
+    $env:LB_SHEETS = Join-Path $env:LB_HOME 'sheets'
     $env:LB_RUN_NAME = "colab-review-$id"
     $env:LB_ARGS = "--part fleet --fleet-cams 26,170 --fleet-skies world --fleet-codes $codes --build-ships res://assets/ships"
     $env:LB_MOMENTS = ''
@@ -342,7 +365,6 @@ function Invoke-ColabReview {
 
     $date = Get-Date -Format 'MMdd'
     if ($plan.run -match '\Afleet_review_(?<date>\d{4})(?:_|\z)') { $date = $Matches['date'] }
-    . (Join-Path $tools 'pc\ephemeral.ps1')
     $result = New-EphemeralDir -Kind colab_review -RunId "r547-$date-$id" -CeilingSeconds 1800 -Issue '3797'
     $output = $result.Path
     Write-Host "Review pictures in $output"
@@ -375,6 +397,7 @@ function Invoke-ColabReview {
       (Join-Path $tools 'pc\relay_push.ps1'), $job, $folder, 'staged')
   }
   Complete-EphemeralDir -Path $output -ExitCode 0
+  Complete-EphemeralDir -Path $benchDir.Path -ExitCode 0
   Write-Host 'PASS Colab review bench'
 }
 

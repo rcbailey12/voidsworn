@@ -1,7 +1,7 @@
 # First-time player leg: DeepSeek
 
 Model gate: DeepThink on, Search off, verified at both ends. Chat:
-https://chat.deepseek.com/a/chat/s/e2a5f9d7-dd99-4f2b-9cd8-a75bdc21ea78
+(private chat link removed)
 Evidence note: 14 of the 15 pack pictures reached the model;
 11_firing.jpg would not attach (file grant rejected), and the model
 was told it was missing. Its one item that leans on the gap (an

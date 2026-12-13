@@ -1,6 +1,6 @@
 # Qwen blind leg: skill tree and leveling proposal validation (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; no Access Verification puzzle this run). Em dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://chat.qwen.ai/c/4c8cfb29-a927-41de-a72d-027b5ad44553. Evidence pack: the Oct 28 battle program tree validation pack (the chair's tree_proposal_v1.md under review, plus ruled premises and as-built systems). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; no Access Verification puzzle this run). Em dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program tree validation pack (the chair's tree_proposal_v1.md under review, plus ruled premises and as-built systems). Method notes and screening live outside this file.
 
 # BLIND REVIEW REPORT
 

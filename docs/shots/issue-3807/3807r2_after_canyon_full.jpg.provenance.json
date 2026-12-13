@@ -1,0 +1,38 @@
+{
+  "source_commit": "0e36f3b335a7dd3f252b3acceba5ef9b2aabf8e8",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "3807r2_after_canyon_full.jpg",
+  "date": "2026-12-13T15:23:57Z",
+  "sources": [
+    {
+      "source_commit": "0e36f3b335a7dd3f252b3acceba5ef9b2aabf8e8",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    982,
+    432,
+    1080
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "9a5a310a6b0e189db98c5af866a09bc5a5f183aa19613e38be7b1f9172e4fd16"
+  ],
+  "stamp_template_sha256": "ca6d0c9cf0eee3d17efcbf8f25c5db92a88c2640a446d8465dc97a774b5e7a7c",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABPElEQVR4nO3UoQHAIBDAwC8WTPdfFpMdWnE3QVSefd4BYGZ9HQDwF4YIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIBemAwDsn4oIVAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "e436c450ff9b07e1c5815139c210de381eb4967110923c58d267cdff558e5327"
+}

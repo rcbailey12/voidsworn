@@ -1,6 +1,6 @@
 # Leg: Gemini on Hydrogen (the Flash seat), issue 2061
 
-Gate record: signed in with the saved Google login, no phone tap needed. Model picker verified on "Everyday help - 4 Hydrogen" before pasting and still on Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "Nebula Visuals and Biome Ambience Plan", https://gemini.google.com/app/6ada3b6e82484978
+Gate record: signed in with the saved Google login, no phone tap needed. Model picker verified on "Everyday help - 4 Hydrogen" before pasting and still on Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "Nebula Visuals and Biome Ambience Plan", (private chat link removed)
 Chair note: the model's raw response used em dashes; they are normalized to commas or colons in this copy to meet the repo's no-dash rule. Wording is otherwise verbatim.
 
 Response verbatim (dash-normalized):

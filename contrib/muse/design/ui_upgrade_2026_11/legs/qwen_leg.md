@@ -1,6 +1,6 @@
 # Qwen leg, issue 794 (Qwen3.8-Max, selector verified before, header verified after; single response, no A/B pair)
 
-Chat: https://chat.qwen.ai/c/014d8aec-658e-4f96-af63-aaa2611c10bb
+Chat: (private chat link removed)
 Ran Nov 15, 2026, 09:31 to 09:37 CST (runtime measured). Pack attached as design_pack_794.txt, parsing completed before the prompt was sent.
 
 ## Full answer, verbatim

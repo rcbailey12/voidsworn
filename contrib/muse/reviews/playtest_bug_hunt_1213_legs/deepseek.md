@@ -1,4 +1,4 @@
-# DeepSeek leg, issue 3769 (DeepThink ON and Search OFF verified before and after; signed in via persisted session; pack.md read as document upload; chat https://chat.deepseek.com/a/chat/s/cf4e5af8-6a4b-45e0-ba81-6ad25119bcc2)
+# DeepSeek leg, issue 3769 (DeepThink ON and Search OFF verified before and after; signed in via persisted session; pack.md read as document upload; chat (private chat link removed))
 
 Ranked candidate list:
 

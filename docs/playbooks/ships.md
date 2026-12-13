@@ -953,7 +953,8 @@ Fit each course to its own face and split the space between frames evenly. Check
    5080 spot-checks, `tools/colab/colab_bake_runner.py` runs headless Blender stages in Linux Colab with pre-flight
    input/bundle guards and build-sheet fallbacks for missing reference sheets; launch in regular Windows Chrome (not T3's
    embedded browser) and verify synced outputs locally with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat` `--strict` before
-   publishing into `build\godot`.
+   publishing into `build\godot`. Before publishing or pinning a rebake, list saved bakes that a later shared fix makes
+   stale with `python tools/colab/stale_bakes.py --pin <main sha> <run folders>` (#3839; tools/colab/README.md).
 
 Priorities Ryan set: P1 engine and lighting first, no rebakes (1678 import fixes and LODs, 1679 AO light and reflection
 gradient, sharing its sheet with 1463 SG); P2 folds into active bakes (1680 map bands and re-exports, 1422 Eclipse relief,

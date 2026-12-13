@@ -255,6 +255,23 @@ playtest, and it never holds it. Every Tier 3 screen passes these five checks al
    stays familiar and quick. Bespoke craft goes to the active ship deck (H8-1 and H8-5), the pinned target card (H6-B), the
    shipyard arc bench (R6) and the sector jump map.
 
+#### The Tier 3 kit (issue 3808)
+
+Every Tier 3 screen takes its motion, corners and colour meanings from `godot/ui/theme/t3_kit.gd` (preload it as `Kit`)
+and never makes its own. Motion, each one call and each instant under Reduce Motion (read from `main.settings`, or pass
+`rm`): `Kit.enter(node, k)` (detent drop, 1 px settle and one hairline ember scan; never a slide or fade; call it after the
+node's container placed it), `Kit.wire_press(button, style, k)` (authored order well or key with a held recessed press),
+`Kit.readout(label, value, k)` (monospace number ticking in six steps), `Kit.scar_bar(k, &"hull" or &"shield", v)` then
+`bar.set_value(v)` (the lost part holds as a scar, then drops), `Kit.leave(node, k)` (shutter to a hairline, then hidden)
+and `Kit.calibrate(ring)`. Motifs: `Kit.frame(panel, style, k)` (60-degree hex chamfer frames baked by
+`ui/theme/t3/bake_t3_art.gd`, exact at every k), `Kit.tick_divider(k, style)`, `Kit.arc_wedge(k, r, from, to, lit)` and
+`Kit.calibration_ring(k, r)`. Colour by meaning with `Kit.colour(&"act")` and the rest of `Kit.MEANING`; icons use
+`Kit.ICON_STROKE`. Style is decided up front (check 5): `Kit.UTILITY` for Settings, key hints, save and load,
+accessibility and raw hit % tables; `Kit.IDENTITY` for the active ship deck, the pinned target card, the shipyard arc
+bench and the sector jump map. Timings live in the kit's motion table, never in a screen. Check:
+`godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
+`ui/theme/t3/t3_kit_demo.gd`.
+
 ### Late market and faction purses (issue 1178, R335)
 
 Sector 3 shipyards add a Late market: two relics (picked from the run's useful, unowned relics without touching the random

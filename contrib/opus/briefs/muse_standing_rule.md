@@ -28,6 +28,8 @@ Blind leg (Ryan, Nov 3 18:43, FINDINGS R89): on every research, design or option
 
 Pictures (Ryan, Nov 24, R451): you write research, design ideas and recommendations only. Never make concept or mock pictures; describe what each picture should show, and Codex image generation makes it from your write-up.
 
+Provenance lines (RULEBOOK 2.12, issue 3831): record the model, settings and dates, never the account name, email or sign-in button, and never a private chat link; write "the owner's account" and "(private chat link removed)". The standing private_details_check fails a record that carries one.
+
 Questions for Ryan go to him here in this chat (multiple choice with your pick), never as GitHub tags or comments. Plain words, no em dashes.
 ```
 

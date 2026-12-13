@@ -1,6 +1,6 @@
 # DeepSeek blind leg: battlefield and terrain audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink ON + Search ON, verified by toggling). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://chat.deepseek.com/a/chat/s/d0c45f85-316e-4440-bdff-8771bef4b069. Evidence pack: the Oct 28 battle program battlefield pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink ON + Search ON, verified by toggling). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program battlefield pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 ## 1. Proof of reading
 

@@ -1,6 +1,6 @@
 # DeepSeek leg, Career round (issue 794)
 
-Run Nov 15, 2026, about 10:33 to 10:36 CST. DeepThink on, Search on, verified before sending and after the answer finished. Chat: https://chat.deepseek.com/a/chat/s/deefd8a2-22f2-4208-a46a-d920c95975d8
+Run Nov 15, 2026, about 10:33 to 10:36 CST. DeepThink on, Search on, verified before sending and after the answer finished. Chat: (private chat link removed)
 Pack: design_pack_career.txt. Answer below is verbatim.
 
 ---

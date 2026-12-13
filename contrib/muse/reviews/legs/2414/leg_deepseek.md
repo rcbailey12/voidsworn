@@ -1,5 +1,5 @@
-> Chair note: DeepSeek leg for issue 2414, filed by Rey. Chat: https://chat.deepseek.com/a/chat/s/31e335a6-d058-41e0-8cb4-dea85490fee0
-> Gate: DeepThink ON and Search OFF verified before submitting (blue pill / grey-white pill) and after generation. Signed in as Ryan Bailey.
+> Chair note: DeepSeek leg for issue 2414, filed by Rey. Chat: (private chat link removed)
+> Gate: DeepThink ON and Search OFF verified before submitting (blue pill / grey-white pill) and after generation. Signed in to the owner's account.
 > Files: all 15 pack files attached to the first message and shown as uploaded; brief pasted as the message text verbatim (a duplicate paste was undone, the auto-created brief .txt attachment was removed, leaving exactly the 15 pack files and one copy of the brief).
 > LIMITATION (weight lowest at the chair): DeepSeek displayed "Length limit reached. DeepSeek can only read the first 29%." and its leg states it only had the first four files in usable form. Its Q3 is ASK RYAN / not verified, and it lists the destruct v2, plan 11.6, damage research, synthesis, faction_looks and tables_excerpt files as not read. Its claims that those files were "not in the provided text" are wrong: all 15 were attached and shown as uploaded; the cut was DeepSeek's read limit, not a missing file. Its Q1/Q2 findings stand on the files it did read (death_table.json, death_table_check.js, deaths_and_hits.md, factions.md).
 > Wording below is the model's reply verbatim.

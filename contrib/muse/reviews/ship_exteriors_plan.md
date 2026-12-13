@@ -15,10 +15,10 @@ GO WITH CONDITIONS. Fix findings 1 to 10 in the plan before Wave 0 is briefed. N
 | Leg | Model verified | Chat | Notes |
 |---|---|---|---|
 | Rey (blind) | Read pinned `1e9b4a49`, checked against main `2856227f` | n/a | Pack plan copy is the first draft and does not match the pin; leg uses the pin throughout |
-| DeepSeek | DeepThink ON, Search OFF, both ends | https://chat.deepseek.com/a/chat/s/f855bbaf-2834-4a6a-b6f4-7f73378c389f | No capture gap |
-| Qwen | Qwen4-Max, selector before, header after | https://chat.qwen.ai/c/42b44565-ad6c-4079-b156-6be00aac43d0 | Single response, no comparison mode |
-| Gemini | Hydrogen, UI-verified both ends | https://gemini.google.com/app/f1c22569b70c36cd | Picker offered Auto, Hydrogen, Neon, Carbon, plus a Thinking submenu; no Flash anywhere. Per your Nov 29 ruling Hydrogen substitutes for the Flash seat. The model wrote "Gemini Flash" in its own gate text; the UI evidence governs, Hydrogen ran. Answered only three of the four section 8 taste calls (item 4 missing) |
-| Grok | Grok free, Fast mode, both ends | https://grok.com/c/bf4860e4-0380-4105-8533-fdf1f7840c61 | Signed in, no bot block, both files attached |
+| DeepSeek | DeepThink ON, Search OFF, both ends | (private chat link removed) | No capture gap |
+| Qwen | Qwen4-Max, selector before, header after | (private chat link removed) | Single response, no comparison mode |
+| Gemini | Hydrogen, UI-verified both ends | (private chat link removed) | Picker offered Auto, Hydrogen, Neon, Carbon, plus a Thinking submenu; no Flash anywhere. Per your Nov 29 ruling Hydrogen substitutes for the Flash seat. The model wrote "Gemini Flash" in its own gate text; the UI evidence governs, Hydrogen ran. Answered only three of the four section 8 taste calls (item 4 missing) |
+| Grok | Grok free, Fast mode, both ends | (private chat link removed) | Signed in, no bot block, both files attached |
 
 ## Findings
 

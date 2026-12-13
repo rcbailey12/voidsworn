@@ -1,6 +1,6 @@
 # #500 DeepSeek WRITER leg: concepts round 7
 
-Chair header: run Nov 11, 2026, 11:43 to 11:47 CST, chat.deepseek.com, signed in as Ryan Bailey. Gates: DeepThink ON and Search OFF verified before sending (Search toggled off, both re-checked) and re-verified after the reply. All four files attached (PACK.md, C19_51.jpg, ithar_G13_beauty.jpg, hegemony_H9_beauty.jpg). Reply complete in one response. Filed verbatim below.
+Chair header: run Nov 11, 2026, 11:43 to 11:47 CST, chat.deepseek.com, signed in to the owner's account. Gates: DeepThink ON and Search OFF verified before sending (Search toggled off, both re-checked) and re-verified after the reply. All four files attached (PACK.md, C19_51.jpg, ithar_G13_beauty.jpg, hegemony_H9_beauty.jpg). Reply complete in one response. Filed verbatim below.
 
 Chair note: the leg is disciplined: every prompt is an edit instruction against its named reference, keeps are stated before changes, and the drift guards match the ideation legs' warnings. Two small chair amendments are expected at prompt time, not leg faults: the G13 stern is drawn as engine cylinders, not rings, so prompts will say "the stern engine group as drawn"; and A14 keeps the original's hull lettering per the issue's "change only three things", while the sheets follow the no-text standard.
 

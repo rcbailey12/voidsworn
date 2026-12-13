@@ -1,6 +1,6 @@
 # Argon (Gemini) blind validation leg: learning-frame approaches and six faction cycles (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Gemini 4 Argon, Thinking High, picker and prompt bar both verified "Argon High" before and after sending). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged, inline citation chips omitted (UI markers). Run completed after the Gemini usage reset at 3:10 PM PT the same day; no model substitution, no upgrade. Chat: https://gemini.google.com/app/828ecca8955cc139
+Chair note: filed verbatim from the model's reply (Gemini 4 Argon, Thinking High, picker and prompt bar both verified "Argon High" before and after sending). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged, inline citation chips omitted (UI markers). Run completed after the Gemini usage reset at 3:10 PM PT the same day; no model substitution, no upgrade. Chat: (private chat link removed)
 
 1. Proof of Reading
 

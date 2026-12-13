@@ -1,8 +1,8 @@
 # Qwen leg, Career round (issue 794)
 
-Run Nov 15, 2026. First attempt 10:33 to 10:55 CST: the pack was attached as design_pack_career.txt, the upload showed "Parsing failed", a retry appeared to succeed, but Qwen replied it could see only the filename and asked for the pack text pasted directly. No answer was given in that run and nothing in this round rests on it. Chat: https://chat.qwen.ai/c/c70048f8-c701-4273-876e-d99ed611f08e
+Run Nov 15, 2026. First attempt 10:33 to 10:55 CST: the pack was attached as design_pack_career.txt, the upload showed "Parsing failed", a retry appeared to succeed, but Qwen replied it could see only the filename and asked for the pack text pasted directly. No answer was given in that run and nothing in this round rests on it. Chat: (private chat link removed)
 
-Resend 10:58 to 11:03 CST (runtime measured): new chat on the cloud browser, pack pasted into the message body, no attachment. Qwen3.8-Max gate verified at both ends: the new chat defaulted to Qwen3.7-Plus, the selector was switched to Qwen3.8-Max and verified before sending, and the chat header still showed Qwen3.8-Max after the answer finished. No CAPTCHA appeared on the resend. Single response, no A/B choice presented. Chat: https://chat.qwen.ai/c/8ba50f05-bf05-454c-b14f-b77c6f8ebdfa
+Resend 10:58 to 11:03 CST (runtime measured): new chat on the cloud browser, pack pasted into the message body, no attachment. Qwen3.8-Max gate verified at both ends: the new chat defaulted to Qwen3.7-Plus, the selector was switched to Qwen3.8-Max and verified before sending, and the chat header still showed Qwen3.8-Max after the answer finished. No CAPTCHA appeared on the resend. Single response, no A/B choice presented. Chat: (private chat link removed)
 Pack: design_pack_career.txt (pasted verbatim). Answer below is verbatim.
 
 ---

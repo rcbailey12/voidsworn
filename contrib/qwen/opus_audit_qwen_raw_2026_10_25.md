@@ -1,6 +1,6 @@
 # Raw return: Opus audit, Qwen, Oct 25, 2026
 
-Source: fresh Qwen chat (chat.qwen.ai/c/73794deb-c5ba-4f22-88e5-92fed79142e9, titled "Voidsworn Opus Audit"), Qwen3.8-Max with two-gate verification (selector before submit, header after generation), Thinking ON, Web search ON. Ran Oct 25, 2026, 1:10-1:39 PM CDT (runtime-measured). Round 1 failed as originally designed (web search returned zero results for the repo), so the run agent ferried verbatim evidence packs in Rounds 2 and 3; Qwen judged the excerpts and wrote the verdicts. Filed verbatim below; the working copy is reviews/opus_audit_qwen_2026_10_25.md.
+Source: fresh Qwen chat ((private chat link removed), titled "Voidsworn Opus Audit"), Qwen3.8-Max with two-gate verification (selector before submit, header after generation), Thinking ON, Web search ON. Ran Oct 25, 2026, 1:10-1:39 PM CDT (runtime-measured). Round 1 failed as originally designed (web search returned zero results for the repo), so the run agent ferried verbatim evidence packs in Rounds 2 and 3; Qwen judged the excerpts and wrote the verdicts. Filed verbatim below; the working copy is reviews/opus_audit_qwen_2026_10_25.md.
 
 ## Scope and method
 

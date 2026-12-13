@@ -1,4 +1,4 @@
-# Issue 935 leg: Gemini Flash (Quick answers 3.5 Flash-Lite, picker verified before and after; signed in as Ryan Bailey)
+# Issue 935 leg: Gemini Flash (Quick answers 3.5 Flash-Lite, picker verified before and after; signed in to the owner's account)
 
 Design Spec: Glasswright (ithar) Ship Paint System
 

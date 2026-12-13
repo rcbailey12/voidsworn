@@ -1,6 +1,6 @@
 # #422 leg: DeepSeek (writer seat)
 
-Run: Nov 10, 2026 20:00-20:04 CST, chat.deepseek.com, DeepThink ON and Search OFF both verified visually before sending (Search had to be toggled off, DeepThink stayed on, re-verified). Signed in as Ryan Bailey. Chat: https://chat.deepseek.com/a/chat/s/cfe4bf58-88e1-4df2-bbca-8415507fda70
+Run: Nov 10, 2026 20:00-20:04 CST, chat.deepseek.com, DeepThink ON and Search OFF both verified visually before sending (Search had to be toggled off, DeepThink stayed on, re-verified). Signed in to the owner's account. Chat: (private chat link removed)
 
 Chair screening: complete across all three parts, closely tracked to the pack, careful licence discipline (marked ZapSplat UNSOURCED until checked; told the reader to verify each Sonniss bundle's own licence.txt). One catch: the Crusade palette words include "hymn". Song and choir words are banned game-wide (the #296 lore rule: no song, choir, hymn, psalm or chant anywhere), so that word does not carry into the synthesis; the palette itself is otherwise on brief. New sourced candidates it added beyond the chair's list: FreePD (CC0 music), Incompetech (CC-BY), Musopen (public domain recordings). All licence claims get a chair check at source before the synthesis asserts them.
 

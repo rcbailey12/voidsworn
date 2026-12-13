@@ -39,6 +39,7 @@ const SCRIPTS := [
 	"res://ui/theme/glass_shell.gd",
 	"res://ui/theme/orders_kit.gd",
 	"res://ui/theme/modal_focus.gd",
+	"res://ui/theme/t3_kit.gd",   # issue 3808: the Tier 3 kit's scaled frame textures
 ]
 
 static var trace := false

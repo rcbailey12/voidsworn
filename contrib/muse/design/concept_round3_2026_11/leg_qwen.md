@@ -1,6 +1,6 @@
 # #445 leg: Qwen (writer), DERAILED, rejected as a drafting source
 
-Run: Nov 10, 2026 22:30-22:37 CST, chat.qwen.ai, single response (no parallel pair, no preference question). Both gates passed: selector showed Qwen3.8-Max before sending, header still showed it after generation. No CAPTCHA. Chat: https://chat.qwen.ai/c/08cadb34-2eec-4942-8864-070278945fff
+Run: Nov 10, 2026 22:30-22:37 CST, chat.qwen.ai, single response (no parallel pair, no preference question). Both gates passed: selector showed Qwen3.8-Max before sending, header still showed it after generation. No CAPTCHA. Chat: (private chat link removed)
 
 Chair screening: this leg is the Qwen derailment pattern again (compare the #311 remainder leg). The counts it states are often the table's, but the designs are not the brief's:
 

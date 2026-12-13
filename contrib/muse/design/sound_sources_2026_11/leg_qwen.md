@@ -1,6 +1,6 @@
 # #422 leg: Qwen (writer seat)
 
-Run: Nov 10, 2026 20:00-20:05 CST, chat.qwen.ai. Both model gates passed: selector showed Qwen3.8-Max before sending and the chat header still showed Qwen3.8-Max after generation. Single reply, no parallel-response choice offered. Chat: https://chat.qwen.ai/c/a7db0d32-5879-43ab-981d-2b6aaae612a0
+Run: Nov 10, 2026 20:00-20:05 CST, chat.qwen.ai. Both model gates passed: selector showed Qwen3.8-Max before sending and the chat header still showed Qwen3.8-Max after generation. Single reply, no parallel-response choice offered. Chat: (private chat link removed)
 
 Chair screening: complete across all three parts, the most detailed recipes of the two writer legs, and it beat-matches the death recipe to the deaths playbook (tell, break, wreck; frigate under 1 s, cruiser about 3.5 s, capital about 4.5 s). Points of disagreement or caution for the chair:
 1. OpenGameArt CC-BY-SA: Qwen says SA is safe in-game because only the asset stays SA. DeepSeek and Grok say avoid. Chair ruling for the synthesis: an unmodified SA sound used as-is is defensible, but any edited or layered derivative must itself be shared alike, and game audio is almost always edited, so SA stays on the avoid list in practice.

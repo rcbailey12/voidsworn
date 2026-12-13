@@ -547,7 +547,7 @@ Anything else I decide, then report.
 - Anything Rey or the outside models file is unverified until checked here and logged in FINDINGS.md.
 
 **Commits:**
-- Straight to main, the repo's convention. Identity `-c user.name="Ryan Bailey" -c user.email="rcbailey12@gmail.com"`, ending with the Co-Authored-By and Claude-Session lines.
+- Straight to main, the repo's convention. Identity `-c user.name="Ryan Bailey" -c user.email="<owner email>"`, ending with the Co-Authored-By and Claude-Session lines.
 - No em dashes anywhere (`grep -c` must be 0).
 
 **Ryan's way of working:**

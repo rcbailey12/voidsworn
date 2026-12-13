@@ -126,11 +126,11 @@ which was Qwen's catch.
 - Blind Rey: pick B (full leg chaired from above; written before
   the model legs ran).
 - DeepSeek (DeepThink on, Search off, verified both ends):
-  pick B. Chat https://chat.deepseek.com/a/chat/s/d3090586-267e-430b-9cac-7908f3e9c025
+  pick B. Chat (private chat link removed)
 - Qwen (Qwen3.8-Max, verified both ends): pick B. Chat
-  https://chat.qwen.ai/c/b4faf1cc-b08f-4e98-b14c-0d351ab10350
+  (private chat link removed)
 - Flash seat on Gemini Hydrogen: pick B. Chat
-  https://gemini.google.com/app/e9ebba59f3eba016
+  (private chat link removed)
 - Grok: seat empty (bot wall, Nov 21, 2026, 18:38 CST).
 
 Findings only: PR 1549 and all game files untouched. The

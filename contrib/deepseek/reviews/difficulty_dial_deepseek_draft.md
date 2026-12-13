@@ -1,6 +1,6 @@
 # Difficulty dial draft: DeepSeek leg
 
-Provenance: generated in DeepSeek chat on Oct 24, 2026, DeepThink ON, Search OFF, signed in as rcbailey12@gmail.com. Unlike the torpedo run, the brief file uploaded and attached successfully here (TXT 1.74KB); the model printed the brief verbatim to read it, then posted the draft below in the chat. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the Qwen leg follow separately; nothing here is verified.
+Provenance: generated in DeepSeek chat on Oct 24, 2026, DeepThink ON, Search OFF, signed in to the owner's account. Unlike the torpedo run, the brief file uploaded and attached successfully here (TXT 1.74KB); the model printed the brief verbatim to read it, then posted the draft below in the chat. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the Qwen leg follow separately; nothing here is verified.
 
 Here is my difficulty dial draft for Voidsworn, written to the brief. Please keep it on file; no response needed beyond confirming receipt.
 

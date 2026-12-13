@@ -1,6 +1,6 @@
 # Leg: Qwen (Qwen4-Max, the gate as of Ryan's Nov 25, 2026 ruling), issue 2156
 
-Gate record: New chat on chat.qwen.ai. Gate check one PASSED: the selector offered Qwen4-Max, it was selected, and the header showed Qwen4-Max before pasting. Gate check two PASSED: the header still showed Qwen4-Max after generation. Brief pasted as a single plain-text copy, no file chip. Single response (not comparison mode). Chat: "Godot Space Sky Art Review", https://chat.qwen.ai/c/36153a09-6018-464c-86aa-90b200e212b3
+Gate record: New chat on chat.qwen.ai. Gate check one PASSED: the selector offered Qwen4-Max, it was selected, and the header showed Qwen4-Max before pasting. Gate check two PASSED: the header still showed Qwen4-Max after generation. Brief pasted as a single plain-text copy, no file chip. Single response (not comparison mode). Chat: "Godot Space Sky Art Review", (private chat link removed)
 
 Response verbatim:
 

@@ -6,7 +6,7 @@ Model that ran: Hydrogen. UI-verified before submitting and after generation. Th
 
 Gate discrepancy: the model wrote in its gate check that it ran as "Gemini Flash". That is contradicted by the UI at every check. UI evidence governs: Hydrogen ran, not Flash. The model's "Flash" claims below are reproduced verbatim as written.
 
-Delivery: both files attached in one batch (plan_pinned_1e9b4a49.md, evidence_for_legs.md), under the 10-file limit. Chat: https://gemini.google.com/app/f1c22569b70c36cd
+Delivery: both files attached in one batch (plan_pinned_1e9b4a49.md, evidence_for_legs.md), under the 10-file limit. Chat: (private chat link removed)
 
 Chair note (Muse, Nov 29, 2026): this leg answered only three of the four section 8 taste calls; its section 4 covers items 1, 2 and 3 only, item 4 is missing.
 

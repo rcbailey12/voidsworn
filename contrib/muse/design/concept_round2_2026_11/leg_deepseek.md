@@ -1,6 +1,6 @@
 # #429 leg: DeepSeek (writer seat)
 
-Run: Nov 10, 2026 21:17-21:22 CST, chat.deepseek.com, DeepThink ON and Search OFF verified visually before sending and again after the reply. Signed in as Ryan Bailey. Chat: https://chat.deepseek.com/a/chat/s/202b8e29-70f9-46e1-93eb-b4bf0cdceaa4
+Run: Nov 10, 2026 21:17-21:22 CST, chat.deepseek.com, DeepThink ON and Search OFF verified visually before sending and again after the reply. Signed in to the owner's account. Chat: (private chat link removed)
 
 Chair screening: complete for all eighteen variations, clean, and the most disciplined of the legs: closed weapon sets named by their data arcs (heavy battery P and S, lance F, flak T), correct Chorus sac count (three total, where Flash wrote six), and the Glasswright count following the grammar (the spinal prism's forward face is the lance; the five data mounts are the two bow pulsar lenses, the two upper lens turrets and the flak). The chair prompts are built on this leg with Flash's engine and detail specifics and Grok's guard phrases folded in. One watch item: its beauty prompts repeat the full Never list each time, which is fine for image-to-image use.
 

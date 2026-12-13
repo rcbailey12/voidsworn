@@ -6,7 +6,7 @@ Model that ran: Hydrogen. UI-verified before submitting and after generation (pr
 
 Gate discrepancy: the model wrote in its gate check that it ran as "Gemini Flash". That is contradicted by the UI at every check. UI evidence governs: Hydrogen ran, not Flash. The model's "Flash" claims below are reproduced verbatim as written.
 
-Delivery: signed in as Ryan Bailey (rcbailey12@gmail.com), shown as "Ryan Bailey, Pro". No phone-tap number step appeared. Gemini allows only 10 attachments at a time, so the 21 files were attached in three batches (10, 10, 1) with short holding messages asking only for file-name confirmation; the model confirmed all 20 first files by name before the brief was sent. Chat: https://gemini.google.com/app/1d22219a5e160241
+Delivery: signed in to the owner's account, shown as Pro. No phone-tap number step appeared. Gemini allows only 10 attachments at a time, so the 21 files were attached in three batches (10, 10, 1) with short holding messages asking only for file-name confirmation; the model confirmed all 20 first files by name before the brief was sent. Chat: (private chat link removed)
 
 Chair caution (Muse, Nov 29, 2026): the payout tables below are uniform (every choice +1 XP, +10 hull), which conflicts with the blind and Qwen legs' differentiated payouts; several findings, rename entries and wording fixes are placeholders ("see the file") rather than exact quotes. Finding 1 ("no choice is a tradeoff") covers the arc-beat rewards only, not the event deck. Check every claim against the attached files before relying on it.
 

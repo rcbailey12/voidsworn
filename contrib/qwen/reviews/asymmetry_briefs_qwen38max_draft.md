@@ -1,6 +1,6 @@
 # Faction asymmetry decision briefs: Qwen3.8-Max leg
 
-Provenance: generated in Qwen chat on Oct 24, 2026, model Qwen3.8-Max, Thinking ON, Web search OFF, signed in as rcbailey12@gmail.com. All three granted files attached successfully (asymmetry_briefs_brief.txt 2.2 KB, asymmetry_decision.md 7.9 KB, faction_asymmetry.md 10.6 KB). OBSERVED quotes kept under 20 words; defaults recommended only, not decided. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the DeepSeek leg follow separately; nothing here is verified.
+Provenance: generated in Qwen chat on Oct 24, 2026, model Qwen3.8-Max, Thinking ON, Web search OFF, signed in to the owner's account. All three granted files attached successfully (asymmetry_briefs_brief.txt 2.2 KB, asymmetry_decision.md 7.9 KB, faction_asymmetry.md 10.6 KB). OBSERVED quotes kept under 20 words; defaults recommended only, not decided. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the DeepSeek leg follow separately; nothing here is verified.
 
 # VOIDSWORN FACTION ASYMMETRY: FIVE DECISION BRIEFS FOR THE OWNER
 

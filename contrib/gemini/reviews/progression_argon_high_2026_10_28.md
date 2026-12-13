@@ -1,4 +1,4 @@
-Gemini (Argon High) blind leg, Oct 28 program item 1 (progression audit). Filed as a single reviews copy per house rule, with this chair header. Em dashes in the original normalized to hyphens; wording otherwise verbatim. Method note from the run: fresh Gemini chat signed in as rcbailey12@gmail.com (Pro), 4 Argon selected with Thinking level High, prompt bar verified "Argon High" before sending; both files uploaded together with no error tiles; first chat completed with no retry, no rate limit and no traffic check.
+Gemini (Argon High) blind leg, Oct 28 program item 1 (progression audit). Filed as a single reviews copy per house rule, with this chair header. Em dashes in the original normalized to hyphens; wording otherwise verbatim. Method note from the run: fresh Gemini chat signed in to the owner's account (Pro), 4 Argon selected with Thinking level High, prompt bar verified "Argon High" before sending; both files uploaded together with no error tiles; first chat completed with no retry, no rate limit and no traffic check.
 
 1. Proof of Reading & Overall Verdict
 
