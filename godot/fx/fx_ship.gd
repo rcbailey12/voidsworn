@@ -595,7 +595,7 @@ func scale_k() -> float:
 
 # Issue 2042 item 3: per-faction main plume palette (bright core + soft outer wash + style) derived from faction_looks.json.
 # style: 0 Sunward ember/frost, 1 Meridian ion spear, 2 Hullbreaker rough overburn, 3 Chorus organic pulse,
-#        4 Glasswright crystal violet (no white cold gas), 5 Eclipse violet/white-gold (no green, no orange).
+#        4 Glasswright pearl silver with a rainbow edge (issue 3904; was violet), 5 Eclipse violet/white-gold (no green, no orange).
 static func plume_palette(fac_id: String, fac_info: Dictionary) -> Dictionary:
 	var fid := fac_id.to_lower()
 	var eng: Color = fac_info.get("engine", Color(1.0, 0.55, 0.18))

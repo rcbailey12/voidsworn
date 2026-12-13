@@ -2664,6 +2664,25 @@
    "cameras": [26],
    "windows": [["event", 0.25, 3]],
    "key": 1
+  },
+  {
+   "id": "t3904_V16_37_late_clock_throttle",
+   "group": "thrusters stern and all factions (issue 3904)",
+   "label": "Sunward V16_37 Cruiser at a late effect clock (fx now 600 s): throttle up into cruise and back down on the brake, every frame; the burn and the throat must never skip or strobe while the throttle moves (Artoo on PR 3913)",
+   "att": ["voidsworn", "Cruiser"],
+   "att_code": "V16_37",
+   "tgt": ["voidsworn", "Frigate"],
+   "tgt_at": [140, 0],
+   "do": "move",
+   "engine": 1.6,
+   "move_speed": 20.0,
+   "move_dur": 0.85,
+   "brake_at": 0.9,
+   "focus": "attacker_engines",
+   "fx": {"now": 600.0},
+   "cameras": [26],
+   "windows": [["event", 0.0, 36]],
+   "key": 2
   }
  ]
 }

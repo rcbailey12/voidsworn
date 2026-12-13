@@ -21,6 +21,42 @@ func _init() -> void:
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 
+# GLSL mix() for the Expression evaluator in _throttle_phase_jump.
+func mix(a: float, b: float, t: float) -> float:
+	return a + (b - a) * t
+
+
+# Every `scene_t * <rate>` in a shader fragment, its rate resolved one level through `float name = ...;` and
+# GLSL ternaries collapsed to their first branch, evaluated at throttle 0.50 and 0.51: the worst phase move in loops at
+# the given scene_t. A fixed rate moves nothing; a rate that follows the throttle moves scene_t times its change.
+func _throttle_phase_jump(src: String, scene_t: float) -> Dictionary:
+	var names := ["burn", "tk", "throttle_k", "throat_burn", "pstyle"]
+	var rx := RegEx.create_from_string("scene_t \\* (mix\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_]*|[0-9.]+)")
+	var paren_num := RegEx.create_from_string("\\(\\s*([-0-9.]+)\\s*\\)")
+	var tern := RegEx.create_from_string("\\(([^()?]*)\\?([^():?]*):([^():?]*)\\)")
+	var worst := 0.0
+	var count := 0
+	for m in rx.search_all(src):
+		var e := m.get_string(1)
+		var def := RegEx.create_from_string("float " + e + " = ([^;]*);").search(src) if e.is_valid_identifier() else null
+		if def != null:
+			e = def.get_string(1)
+		for _i in 8:
+			e = tern.sub(paren_num.sub(e, "$1", true), "($2)", true)
+		var ex := Expression.new()
+		if ex.parse(e, PackedStringArray(names)) != OK:
+			worst = INF   # a rate this check cannot read is a failure, not a pass
+			continue
+		var r0 = ex.execute([0.50, 0.50, 0.50, 0.50, 0.0], self)
+		var r1 = ex.execute([0.51, 0.51, 0.51, 0.51, 0.0], self)
+		if ex.has_execute_failed() or not (r0 is float or r0 is int):
+			worst = INF
+			continue
+		worst = maxf(worst, absf(float(r1) - float(r0)) * scene_t)
+		count += 1
+	return {"jump": worst, "rates": count}
+
+
 func _check(ok: bool, msg: String) -> void:
 	checks += 1
 	if not ok:
@@ -567,6 +603,15 @@ func _check_drive_burn_3904(world: Node3D, fx: FX) -> void:
 	_check(plume_src.contains("float vis_px = max(vInfo2.y, 9.0);") and plume_src.contains("1.0 - smoothstep(12.0, 30.0, vInfo2.y)")
 		and plume_src.contains("* sputter * far_lift;"),
 		"a far drive (camera 170) keeps at least 9 px of burn and gets its mip-averaged core light back; close cameras unchanged")
+	# Artoo on PR 3913: a loop rate that follows the throttle moves the phase by scene_t times the rate change, so at a
+	# late effect clock a small throttle step scrubs many loops at once (a new strobe). Evaluate every flipbook rate in
+	# the plume and throat code at a 0.01 throttle step with scene_t = 600 s; the phase may move by at most 0.01 loop.
+	var throat_src := SH.SPRITE.get_slice("void fragment()", 1).get_slice("float bio_breath", 1).get_slice("add *= f_gain", 0)
+	var plume_jump := _throttle_phase_jump(plume_src, 600.0)
+	var throat_jump := _throttle_phase_jump(throat_src, 600.0)
+	_check(plume_jump["rates"] > 0 and throat_jump["rates"] > 0 and plume_jump["jump"] <= 0.01 and throat_jump["jump"] <= 0.01,
+		"a throttle step at a late effect clock never jumps the drive loops (scene_t 600 s, step 0.01: plume %.3f, throat %.3f loops over %d + %d rates)"
+		% [plume_jump["jump"], throat_jump["jump"], plume_jump["rates"], throat_jump["rates"]])
 	var fx_src := FileAccess.get_file_as_string("res://fx/fx.gd")
 	_check(not fx_src.contains("\"plume_atlas\"") and fx_src.contains("\"plume_fields\""),
 		"fx.gd binds the drive burn atlas, not lw_trail_exhaust_torp, to the main plume")

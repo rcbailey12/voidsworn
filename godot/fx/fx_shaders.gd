@@ -692,7 +692,9 @@ void fragment() {
 			// Issue 3904: lw_muzzle_heat is a one-shot heat bloom that fades frame by frame (mean heat 0.54 at frame 0 to
 			// 0.16 at frame 15). Wrapping 15 -> 0 snapped the throat from dim to 3x brighter once a loop; it now runs
 			// there and back over the brighter frames 0..7, and f_gain (measured from the atlas) holds its energy level.
-			float f_tri = fract(scene_t * mix(0.07, 0.27, throat_burn) + seed);
+			// The loop rate is fixed: a rate that followed throat_burn moved the phase by scene_t times the rate change,
+			// so late in a battle every throttle step scrubbed many loops at once (Artoo on PR 3913).
+			float f_tri = fract(scene_t * 0.16 + seed);
 			float f_phase = (1.0 - abs(f_tri * 2.0 - 1.0)) * 7.0;
 			float fi0 = floor(f_phase);
 			float fi1 = min(fi0 + 1.0, 7.0);
@@ -1701,7 +1703,10 @@ void fragment() {
 			float far_lift = mix(1.0, 2.2, 1.0 - smoothstep(12.0, 30.0, vInfo2.y));
 			float inside = 1.0 - step(1.0, abs(across));
 			vec2 puv = clamp(vec2(0.5 + across * 0.5, s), vec2(0.004), vec2(0.996));
-			float loop_hz = mix(1.15, 2.35, burn) * (pstyle == 1 ? 1.25 : (pstyle == 3 ? 0.8 : 1.0));
+			// The loop rate is fixed per faction style. Throttle only sets reach and brightness: a rate that followed it
+			// moved the phase by scene_t times the rate change, so late in a battle every throttle step scrubbed many
+			// loops at once, a new strobe (Artoo on PR 3913).
+			float loop_hz = 1.9 * (pstyle == 1 ? 1.25 : (pstyle == 3 ? 0.8 : 1.0));
 			float pf = fract(scene_t * loop_hz + seed * 7.13) * 16.0;
 			float p0 = floor(pf);
 			float p1 = mod(p0 + 1.0, 16.0);
@@ -1749,9 +1754,10 @@ void fragment() {
 				float breath = 0.82 + 0.18 * sin(scene_t * 3.4 + seed * 6.2831853);
 				g_core = 0.90 * breath; g_body = 0.58 * breath; g_wash = 0.32;
 			} else if (pstyle == 4) {
-				// Glasswright crystal violet: the outer wash refracts into a faint prism at its edges.
+				// Glasswright pearl silver (Ryan, Dec 13; their lore palette: clear crystal, silver, rainbow edge): the outer
+				// wash refracts into a faint rainbow at its edges, which keeps it apart from Meridian's blue spear.
 				vec3 prism = clamp(abs(fract(across * 0.35 + s * 0.5 - scene_t * 0.4 + seed + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-				c_wash = mix(wash_col, prism, smoothstep(0.25, 0.85, abs(across)) * 0.28);
+				c_wash = mix(wash_col, prism, smoothstep(0.25, 0.85, abs(across)) * 0.36);
 				g_core = 1.0; g_body = 0.48; g_wash = 0.30;
 			} else if (pstyle == 5) {
 				// Eclipse: violet only (R372), a clean core and a dim violet body.

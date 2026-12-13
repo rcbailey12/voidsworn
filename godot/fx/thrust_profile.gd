@@ -60,7 +60,7 @@ static func palette(faction: String) -> Dictionary:
 	var acc = info.get("accent")
 	match style:
 		"glint":
-			# Glasswrights: pale crystal core + stored violet edge, no white cold gas.
+			# Glasswrights: pale crystal core + pearl-silver stored-light edge (issue 3904), no white cold gas.
 			return {"core": FLOOK.weapon(fid), "wash": eng, "kind": 1, "style": style}
 		"pulse":
 			# Chorus: organic bioluminescent vent pulse from faction_looks.json.
@@ -125,15 +125,16 @@ static func throat_palette(faction: String) -> Dictionary:
 				"burn_col": Color(0.90, 0.98, 0.48, 0.94),
 			}
 		"ithar":
+			# Issue 3904 (Ryan, Dec 13: "glasswrights should be white or silver"): a pearl-silver optic throat, not violet.
 			return {
 				"style": 4, "shape": "optic",
-				"deep": Color(0.30, 0.58, 0.78),
-				"mid": Color(0.56, 0.86, 0.98),
-				"hot": Color(1.0, 0.90, 0.64),
-				"burn": Color(0.96, 0.98, 1.0),
-				"base": Color(0.04, 0.06, 0.08),
-				"parked_col": Color(0.92, 0.86, 0.68, 0.72),
-				"burn_col": Color(0.88, 0.96, 1.0, 0.96),
+				"deep": Color(0.34, 0.38, 0.44),
+				"mid": Color(0.72, 0.78, 0.86),
+				"hot": Color(0.98, 0.97, 0.94),
+				"burn": Color(0.97, 0.98, 1.0),
+				"base": Color(0.04, 0.05, 0.06),
+				"parked_col": Color(0.84, 0.88, 0.94, 0.72),
+				"burn_col": Color(0.94, 0.97, 1.0, 0.96),
 			}
 		"deathless":
 			return {
