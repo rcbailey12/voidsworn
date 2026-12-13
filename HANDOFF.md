@@ -29,7 +29,7 @@ Read only the relevant sections of `docs/RULEBOOK.md`, `.claude/rules/pc-harness
 - PR `#3800` (`#3794`, Opus worker): SB4 forged scale at craft size, SF3 strakes + hammered tone. Board: MERGE on green.
 
 **Ryan's sign-offs (Dec 12; nothing installed to `build\godot` yet)**
-- H9E Spineguard Vanguard (`H9_23`, `#3122`/`#3219`): `3ea08265` 4096 renders + 1:1 hardpoints. Bow ion trench is post-playtest (`#3751`).
+- H9E Spineguard Vanguard (`H9_23`, `#3122`/`#3219`): `3ea08265` 4096 renders + 1:1 hardpoints. Bow ion trench now goes in before the playtest with one more H9E bake (`#3807`, R580).
 - Orbital Station V2 (`#3684`): T2 806,172 tris and neutral Outpost 197,988 tris, 0 faults.
 - H4_11 The Iron Mandate 4096 rebake (`#1681`): 545,067 tris, 0 problems.
 
@@ -41,6 +41,7 @@ Also owed: the combined-build quiet-PC frame-time receipt for W2 layered weapons
 
 **Hard holds (do not build, merge, install or delete before playtest)**
 - Never install/publish ships into `build\godot` until `#3245` finishes and Ryan signs off. Keep `C.playtest_default = true`.
-- Post-playtest holds: `#1941`, `#3065`, `#3077`, `#1454`, `#1508`, `#1940`, `#3350`, `#3352`, `#3370` (Tier 3 checks in `docs/playbooks/screens.md`, R578), PR `#3381`, `tools_live` `#3517`, PR `#2934` (`#2924` battle shipyard), `#3525` Lyria music, Tier 3 UI redesign, Eclipse `D22_23` bow polish, cross-faction mount backlog `#3751`, balance follow-ups `#3765`. Keep `#1988`, `#3156`, `#3122`, `#3219`, `#3124`, `#3245`, `#1681`, `#2486`, `#2916`, `#3540`, `#3549` open until final publish and playtest.
-- These held issues carry the `blocked` label so the hourly sweep (`#3222`) lists only movable work: `#3065`, `#3077`, `#1454`, `#3350`, `#3352`, `#3370`, `#3517`, `#2924`, `#3525`, `#3427`, `#3224`, `#3275`, `#3278`, `#3122`, `#3124`, `#3156`, `#2916`, `#1681`, `#2486`, `#3549`. Remove the label when a hold lifts.
-- PC: keep at least 42 GB free on C: and 8 GB RAM after each start. Deletes, downloads, paid runs and OAuth clicks need Ryan's own typed "@PC ..." words (Board relays are refused).
+- Running now, not a playtest gate (R580, Dec 13): all Tier 3 UI (`#3350`/`#3370` battle HUD, `#3352` shipyard R6, `#3808` shared kit, `#3809` campaign map D2; checks in `docs/playbooks/screens.md`, R578). A screen joins the playtest build only after Ryan OKs its pictures.
+- Post-playtest holds: `#1941`, `#3065`, `#3077`, `#1454`, `#1508`, `#1940`, PR `#3381`, `tools_live` `#3517`, PR `#2934` (`#2924` battle shipyard), `#3525` Lyria music, Eclipse `D22_23` bow polish, cross-faction mount backlog `#3751` (its H9E bow item moved to `#3807`), balance follow-ups `#3765`. Keep `#1988`, `#3156`, `#3122`, `#3219`, `#3124`, `#3245`, `#1681`, `#2486`, `#2916`, `#3540`, `#3549` open until final publish and playtest.
+- These held issues carry the `blocked` label so the hourly sweep (`#3222`) lists only movable work: `#3065`, `#3077`, `#1454`, `#3517`, `#2924`, `#3525`, `#3427`, `#3224`, `#3275`, `#3278`, `#3122`, `#3124`, `#3156`, `#2916`, `#1681`, `#2486`, `#3549`. Remove the label when a hold lifts.
+- PC: keep at least 42 GB free on C: and 8 GB RAM after each start. Downloading his Colab bake folders is a standing OK (Ryan, Dec 13 13:27 UTC: stop asking on simple tasks). Deleting things neither the Board nor the PC made, paid runs and OAuth clicks still need Ryan's own typed "@PC ..." words (Board relays are refused).
