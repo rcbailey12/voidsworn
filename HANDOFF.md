@@ -18,11 +18,11 @@ Read only the relevant sections of `docs/RULEBOOK.md`, `.claude/rules/pc-harness
 - H9E Spineguard Vanguard (`H9_23`, `#3122`/`#3219`): `3ea08265` 4096 renders + 1:1 hardpoints. Bow ion trench alignment is post-playtest (`#3751`).
 - Orbital Station V2 (`#3684`): T2 806,172 tris and neutral Outpost 197,988 tris, 0 faults (PC `spot_station_v2\out_20261212_154624_26629\`).
 - H4_11 The Iron Mandate 4096 rebake (`#1681`): 545,067 tris, 96,776 interior tris, 0 problems (PC `spot_H4_11\out\`).
-- Tier 1/2 UI and `#3747` space-first names: 1080p front-end sheets at `51117ca7` verified clean (PC `ui_tier12_shots\out_20261212_172517_13239\front_end\sheets\`); only the old synthetic `voidsworn|Battle-barge` request in `r1_ui_shots.gd` failed.
+- Tier 1/2 UI and `#3747` space-first names: front-end sheets F2 to F5 at `51117ca7` verified clean (PC `ui_tier12_shots\out_20261212_172517_13239\front_end\sheets\`). The R1 campaign step exited on a real map bug (captured hulls drawn with the run faction's model, `#3755`), so R1, Salvage and Battle HUD are unverified until rerun. This is not an integrated UI pass and does not pull Tier 3 forward.
 
 **Remaining pre-playtest path**
-1. Land `#3748`. 2. Land `#3752`, rerun `B20_11` stage 7 and shots, get Ryan's `B20_11` look.
-3. `#3245` final bake: its tracker still needs each faction's Ryan R547 OK (cam 26/170) and a final pin before any bulk bake (Artoo, Dec 12 23:57 UTC); Colab so far proves a strict dry run only. Plan route: Colab Pro A100 in regular Windows Chrome (inputs at `Downloads\voidsworn_inputs`), verify with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat --strict`.
+1. Land `#3748`. 2. Land `#3752` (PR `#3754`), rerun `B20_11` stage 7 and shots, get Ryan's `B20_11` look. Land `#3755`, rerun R1, Salvage and Battle HUD shots.
+3. `#3245` final bake, in this order: (a) one Vigil (`voidsworn_S10`) Colab bake on included compute plus a Windows reference bake at the same pin and a parity comparison (`#3526`; Ryan's go for the plan, Dec 13 01:27 UTC); (b) the fleet, on Colab if parity holds, otherwise on the local PC route; (c) Ryan's R547 OK per faction on the bake's cam 26/170 views before anything is published. A strict dry run proves neither (a) nor (b). Colab route: regular Windows Chrome, inputs already in Drive `voidsworn_inputs`, verify with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat --strict`.
 4. Publish signed-off fleet + Station V2 into `build\godot` and the `#3219` H9E swap (only after `#3245` passes and Ryan signs off).
 5. `#3540` six-faction Battles 1 to 3 readability pass, fresh Windows export (`tools/pc/jobs/g2_export.bat`), then Ryan's `#3549` audio/feel playtest.
 Also owed: the combined-build quiet-PC frame-time receipt (1080p and 4K) for W2 layered weapons, on by default since PR `#3663`; Ryan's W2 look and the FT5 comparison (5.00 ms 4K GPU) are recorded on that PR (Artoo on `#3123`).
