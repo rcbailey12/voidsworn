@@ -1,4 +1,4 @@
-# Qwen leg, issue 3760 (Qwen4-Max; selector verified Qwen4-Max before submit, chat header verified after generation; signed in with the owner's Google account, Ryan completed the Google step himself by takeover; single response, no comparison)
+# Qwen leg, issue 3760 (Qwen4-Max; selector verified Qwen4-Max before submit, chat header verified after generation; single response, no comparison)
 
 Overall verdict: the re-slope worked. The run curve is now the right shape; the climax isn't finished yet. Ship the curve, keep working on the boss.
 
