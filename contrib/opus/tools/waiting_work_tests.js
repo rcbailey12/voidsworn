@@ -175,10 +175,93 @@ assert.deepEqual(jobs.held.map(x => x.issue), [106, 109]);
 assert.deepEqual(jobs.conflict.map(x => x.pr), [54, 55]);
 assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
 
+// Issue 3927 fix 1: a blocked job is inspected, not skipped. Its prerequisites are split into merged, closed unmerged
+// and open, with a suggested action. Nothing is released: the analysis only returns text.
+{
+  const held = (n, body, labels = ['opus', 'blocked']) => job(n, labels, body, 3);
+  const b = analyzeWaiting({
+    openIssues: [
+      held(901, '**Hold (Board):** touches gpu_slots.js like PR 3863. Start after PR 3863 merges.\n## THIS IS THE JOB NOW (run 1)\n'),
+      held(902, '## THIS IS THE JOB NOW (run 2)\nHOLD until PR 3093 (Bet D stand-in) lands.\n'),
+      held(903, '**Hold:** waits for Ryan\'s per-faction OK (#3245).\n## THIS IS THE JOB NOW: run 2\n'),
+      held(904, '## Deferred to after the playtest (Board Dec 13 2026)\nThe safeguard stays.\n## Older\nHOLD until PR 3093 merges.\n'),
+      held(905, '**Hold:** queue after issue 3700 is done and issue 3701 is done.\n## THIS IS THE JOB NOW (run 1)\n'),
+      job(906, ['codex'], '## THIS IS THE JOB NOW (run 3)\nHOLD: start only when PR 3093 merges.\n'), // text hold, no blocked label
+      job(3245, ['opus'], 'tracker', 1),
+      held(907, '**Hold:** run 2 waits on the publish (#3804).\n## THIS IS THE JOB NOW (run 1)\n'),
+      job(3804, ['codex', 'blocked'], '## THIS IS THE JOB NOW: run 2 (Board Dec 7 2026 10:00 UTC)\n', 1),
+      job(3805, ['codex', 'running'], '## THIS IS THE JOB NOW: run 2 (Board Dec 7 2026 10:00 UTC)\n', 1),
+      held(910, '**Hold:** waits on #3805 run 2.\n## THIS IS THE JOB NOW (run 1)\n'),
+      { ...held(908, '**Hold:** start after PR 3863 merges.\n## THIS IS THE JOB NOW (run 1)\n'), title: 'Balance (post-playtest)' },
+      held(909, '**Hold (after the playtest):** PR 3093 was the path.\n## THIS IS THE JOB NOW (run 1)\n'),
+    ],
+    issues: [
+      { number: 3700, state: 'closed', state_reason: 'completed', closed_at: t(30) },
+      { number: 3701, state: 'closed', state_reason: 'not_planned', closed_at: t(4) },
+    ],
+    pulls: [
+      { number: 3863, state: 'closed', merged_at: t(5), head: 'codex/issue-3854', title: 'Issue 3854: janitor', body: '' },
+      { number: 3093, state: 'closed', merged_at: null, updated_at: t(30), head: 'claude/project-thread-x', title: 'Bet D', body: 'Refs #3080' },
+      { number: 3813, state: 'closed', merged_at: t(3), head: 'codex/issue-3804', title: 'Issue 3804: Colab publish', body: '' },
+      { number: 3814, state: 'closed', merged_at: t(9), head: 'codex/issue-3805', title: 'Issue 3805: run 1', body: '' },
+    ],
+  }, now);
+  const by = n => b.holds.find(x => x.issue === n);
+  assert.deepEqual(b.holds.map(x => x.issue).sort(), [3804, 901, 902, 903, 904, 905, 906, 907, 908, 909, 910], 'every held job is listed');
+  assert.deepEqual([by(907).action, by(907).open], ['retain', [3804]], 'a prerequisite that is itself held has not landed');
+  assert.deepEqual([by(910).action, by(910).open], ['retain', [3805]], 'run 1 of #3805 merged, but its current run 2 has not landed');
+  assert.deepEqual([by(908).action, by(908).merged], ['retain', [3863]], 'a post-playtest hold is retained even when its PR landed');
+  assert.match(by(908).why, /already landed/);
+  assert.deepEqual([by(909).action, by(909).closedUnmerged], ['retain', [3093]]);
+  assert.match(by(909).why, /#3093 closed without merging, so name a replacement/);
+  assert.deepEqual([by(901).action, by(901).merged], ['release', [3863]]);
+  assert.deepEqual([by(902).action, by(902).closedUnmerged], ['replace', [3093]]);
+  assert.deepEqual([by(903).action, by(903).open], ['retain', [3245]]);
+  assert.equal(by(904).action, 'retain');
+  assert.deepEqual(by(904).merged.concat(by(904).closedUnmerged, by(904).open), [], 'older sections are history, not prerequisites');
+  assert.match(by(904).why, /post-playtest, shelved or deferred/);
+  assert.deepEqual([by(905).action, by(905).merged, by(905).closedUnmerged], ['replace', [3700], [3701]]);
+  assert.deepEqual([by(906).action, by(906).blocked], ['replace', false], 'a closed-unmerged PR never lifts a text hold silently');
+  assert.deepEqual(b.idle, [], 'a held job never shows as idle');
+  const md = reportWaiting(b);
+  assert.match(md, /## Held jobs, inspected \(suggested action for the Board; nothing is released automatically\) \(11\)/);
+  assert.match(md, /- #901 job 901 \[blocked\]: RELEASE \(every named prerequisite landed; check the hold text, then lift it by hand, 5 h ago\); prerequisites: merged #3863 \*\*OVER 2 H\*\*/);
+  assert.match(md, /- #902 job 902 \[blocked\]: REPLACE \(#3093 closed without merging; .*\); prerequisites: closed unmerged #3093/);
+  assert.match(md, /- #903 job 903 \[blocked\]: RETAIN \(waits on #3245\); prerequisites: open #3245$/m);
+  assert.match(md, /- #905 .*prerequisites: merged #3700; closed unmerged #3701/);
+  assert.match(md, /Waiting with nobody moving it: 4 items, 4 over 2 hours/, 'release and replace count; retain does not');
+  assert.match(md, /Held and still waiting \(not counted\): none\./, 'a counted hold is not also listed as not counted');
+}
+
+// Issue 3927 fix 2: delivery counts against the current run only. The #3864 shape: run 2's heading has a date and no
+// time, and run 1's PR 3871 merged at 22:02 that same day. Before the fix the heading parsed as 00:00 and PR 3871 hid
+// the reopened job. It must stay visible until run 2's own work lands.
+{
+  const at = Date.parse('2026-12-14T00:05:00Z');
+  const o3 = { number: 3864, title: 'Meridian O3 flat albedo', labels: ['opus'], created_at: '2026-12-13T18:12:30Z', updated_at: '2026-12-13T23:40:30Z',
+    body: 'Owner: opus\n## THIS IS THE JOB NOW: run 2 (Board Dec 13 2026: Colab strict fail after PR 3871)\nProve it at x64.\n## Done: run 1\nold\n' };
+  const run1 = { number: 3871, state: 'closed', created_at: '2026-12-13T18:56:37Z', merged_at: '2026-12-13T22:02:28Z',
+    head: 'claude/project-thread-x97n1z', title: 'Fix Meridian O3 flat albedo: lens keep-out stripped the module panels (#3864)', body: 'Refs #3864' };
+  const idle = (pulls, now2 = at, issue = o3) => analyzeWaiting({ openIssues: [issue], pulls }, now2).idle.map(x => x.issue);
+  assert.deepEqual(idle([run1]), [3864], 'run 1 merged earlier the same day does not deliver run 2');
+  assert.deepEqual(idle([{ ...run1, title: 'Issue 3864 run 1: lens keep-out' }]), [3864], 'a PR naming run 1 never delivers run 2');
+  const look = { number: 3880, state: 'closed', merged_at: '2026-12-13T23:55:00Z', head: 'neon/issue-3864-look', title: 'Issue 3864 run 2: look', body: 'Refs #3864' };
+  assert.deepEqual(idle([run1, look]), [3864], 'a review-only change does not deliver the run');
+  const run2 = { number: 3930, state: 'closed', created_at: '2026-12-13T23:30:00Z', merged_at: '2026-12-13T23:58:00Z',
+    head: 'claude/project-thread-abc', title: 'O3 albedo at x64 (#3864 run 2)', body: 'Refs #3864' };
+  assert.deepEqual(idle([run1, run2]), [], 'run 2 named and merged that day delivers it');
+  const later = { ...run2, title: 'O3 albedo at x64', merged_at: '2026-12-14T09:00:00Z' };
+  assert.deepEqual(idle([run1, later], Date.parse('2026-12-14T10:00:00Z')), [], 'merged after the heading date delivers it');
+  // A timed heading keeps its time; a run-1 PR merged after a later timed run 2 still does not count.
+  const timed = { ...o3, body: o3.body.replace('Dec 13 2026:', 'Dec 13 2026 23:12 UTC:') };
+  assert.deepEqual(idle([{ ...run1, title: 'Issue 3864 run 1', merged_at: '2026-12-13T23:20:00Z' }], at, timed), [3864]);
+  assert.deepEqual(idle([{ ...run1, merged_at: '2026-12-13T23:20:00Z' }], at, timed), [], 'an unnamed PR merged after a timed start delivers');
+}
+
 // An empty board says so.
 const quiet = reportWaiting(analyzeWaiting({ openIssues: [], issues: [], pulls: [], reviews: [] }, now));
 assert.match(quiet, /0 items, 0 over 2 hours/);
-console.log('waiting_work_tests: PASS (idle job, lifted holds, Neon verdicts, unreviewed green, no checks, conflict)');
+console.log('waiting_work_tests: PASS (idle job, lifted holds, held jobs inspected, current-run delivery, Neon verdicts, unreviewed green, no checks, conflict)');
 
 // Optional: node contrib/opus/tools/waiting_work_tests.js --snapshot <unpacked snap directory>
 // The audit saved REST issues, not pulls. Join branch names from the PR bodies and pinned comments to
