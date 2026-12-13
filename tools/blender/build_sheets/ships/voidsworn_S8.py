@@ -187,6 +187,9 @@ def lower_pt(x, side, f):
 
 
 def build(K):
+    # issue 3829 (Neon's r3 look): the deck has no clean panel for the half-sun plaque (the search found a narrow strip over a
+    # seam, and the plate Neon's r2 look passed covers three window slits), so the sculpted crest carries the insignia alone
+    K.sun_plaque = False
     import bpy
     import kit as _k
     from mathutils import Vector
@@ -602,7 +605,7 @@ def build(K):
     K.change('The ember is in the fin slats, not a whole lit tower (R331, issue 1158)', 'The shared Sunward spire option radiator(..., glow=\'slats\'): first three to five glowing fins over a dark core (Nov 19), then from R347 (PR 1164, Nov 20) the core lit the full height between dark iron ribs 0.15 apart, as on the Warden. Warden, Vigil and the later Sunward builds use the same option (R333)')
     K.change('Modelled plates: sleek triangles on the spearhead\'s facets and cheek plates, ordered rows of forged plates elsewhere', 'paint direction sunward.md (R243, "more triangle sleek panels") asks for triangles on the flat fields; modelled on the deck in the first render they read as rows of letters at a distance, so the deck keeps forged rows and the Sunward paint stack lays its triangles there')
     K.open_item('The belly is designed here; S8 shows no underside')
-    K.open_item('Frost-white markings are paint (the Sunward stack, a later job), not modelled; the half-sun insignia is modelled bronze on its own deck plate (kit warm_shell, issue 3829)')
+    K.open_item('Frost-white markings are paint (the Sunward stack, a later job), not modelled; the half-sun is the sculpted crest alone here: no clean deck panel for the modelled plaque (kit warm_shell, issue 3829)')
 
 
 INV_NOTES = {}

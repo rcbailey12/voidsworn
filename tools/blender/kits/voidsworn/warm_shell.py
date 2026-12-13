@@ -571,6 +571,20 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, every):
         return surface.ray_cast(Vector((x, y, height)), down)[0]
 
     why = {}
+    if kit.__dict__.get('sun_plaque', True) is False:   # a sheet that has no clean panel for it says so (issue 3829: SF3)
+        print('[warm_shell] half-sun plaque', kit.code, 'left off by the sheet: the crest alone', flush=True)
+        kit.open_item('The half-sun insignia is the sculpted crest alone on this hull: no single clean deck panel takes the plaque')
+        return None
+    # every turning weapon's sweep: its parts' plan-view box, the circle round it (Neon's r3 look: V17's flak jacket and cheek
+    # over the frame), so the plaque never sits where a barrel turns
+    guns = {}
+    for o in kit.coll.objects:
+        if o.type == 'MESH' and o.get('part_kind') in ('gun', 'turret', 'flak', 'sear', 'spark') and o.get('grp'):
+            for v in o.bound_box:
+                w = o.matrix_world @ Vector(v)
+                b = guns.setdefault(o['grp'], [w.x, w.x, w.y, w.y])
+                b[:] = [min(b[0], w.x), max(b[1], w.x), min(b[2], w.y), max(b[3], w.y)]
+    sweeps = [(((b[0] + b[1]) / 2, (b[2] + b[3]) / 2), .5 * ((b[1] - b[0]) ** 2 + (b[3] - b[2]) ** 2) ** .5) for b in guns.values()]
 
     def seat():
         for k in (1., .86, .74, .64, .56):
@@ -592,6 +606,9 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, every):
                         continue
                     # the keep-outs are padded for plates and decals (a rib's are 0.45); the plaque's own test below finds
                     # anything actually standing in its footprint, so half of each keep-out is enough here
+                    if any(((centre.x - c_[0]) ** 2 + (centre.y - c_[1]) ** 2) ** .5 < r_ + reach * .6 for c_, r_ in sweeps):
+                        why['sweep'] = why.get('sweep', 0) + 1
+                        continue
                     if any((centre - p_).length < d_ * .5 + reach for p_, d_ in kit.keepouts):
                         why['keepout'] = why.get('keepout', 0) + 1
                         continue
@@ -606,7 +623,7 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, every):
                     # one clean panel (Neon's r1 and r2 looks: rails, ribs, tile channels and strakes under or through
                     # it on S8, S11, V17, S10, SF3): every surface but rivets, sampled densely over the footprint and a
                     # margin, lies within one lame's rise and lip (0.042, the kit's LAME/SCALE_LAP heights; less on a small hull)
-                    grid = [i / 4 for i in range(-4, 5)]
+                    grid = [i / 6 for i in range(-6, 7)]
                     tops = [hit(every, x + a * hu * 1.15, y + b * hv * 1.15) for a in grid for b in grid]
                     if any(p_ is None for p_ in tops):
                         continue
@@ -631,7 +648,7 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, every):
         return None
 
     found = seat()
-    print('[warm_shell] half-sun plaque', kit.code, 'seated' if found else 'no clear panel', 'rejected:', why, flush=True)
+    print('[warm_shell] half-sun plaque', kit.code, 'seated' if found else 'no clear panel', 'rejected:', why, 'at', tuple(round(v, 3) for v in found[0]) if found else None, flush=True)
     if found is None:
         kit.open_item('The half-sun insignia found no clear deck panel on this hull; the sculpted crest carries the identity alone')
         return None
