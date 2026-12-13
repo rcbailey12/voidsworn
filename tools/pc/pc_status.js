@@ -312,15 +312,15 @@ function readGpuGo(root) {
 function diskHold(why) {
   const m = /^\s*DISK_HOLD\b\s*(.*)$/.exec(String(why || ''));
   if (!m) return null;
-  let rec = null;
-  try { rec = JSON.parse(m[1]); } catch { /* Older free-text DISK_HOLD lines carry no record. */ }
+  let r = null;
+  try { r = JSON.parse(m[1]); } catch { /* Older free-text DISK_HOLD lines carry no record. */ }
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
   const gib = v => Number.isSafeInteger(v) && v >= 0 ? Math.round(v / GiB * 10) / 10 : null;
-  const r = rec && typeof rec === 'object' && !Array.isArray(rec) ? rec : {};
   return { ask_gib: gib(r.need), required_gib: gib(r.required), free_gib: gib(r.free) };
 }
 
 function gateFor(why) {
-  if (diskHold(why)) return 'disk';
+  if (/^\s*DISK_HOLD\b/.test(why)) return 'disk';
   if (/\bgpu_go\.txt\b|board pause|not cleared/i.test(why)) return 'pause';
   if (/\b(?:open pick|pending pick|waiting (?:on|for) (?:Ryan|a pick))\b|\bheld_/i.test(why)) return 'hold';
   if (/\b(?:checks?|pin)\b[^;]*\b(?:stale|not green|not run|pending|failed|red|mismatch)\b|waiting (?:on|for) [^;]*checks|\bstale (?:code|head|pin)\b/i.test(why)) return 'checks';

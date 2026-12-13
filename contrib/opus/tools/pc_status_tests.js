@@ -237,7 +237,7 @@ assert.strictEqual(pcs.pinChecks(() => { throw Error('offline'); })(pin), null);
   at('queue/NOHOLD3768.bat', `rem PC_GPU_QUEUE=solo\r\ncall run.bat ${red}\r\n`);
   at('queue/OLDDISK3768.bat', `rem PC_GPU_QUEUE=solo\r\ncall run.bat ${red}\r\n`);
   at('queue/logs/gpu_admission.log', `[${new Date(NOW - 30e3).toISOString()}] GPU hold DISK3768.bat: ${hold}\n` +
-    `[${new Date(NOW - 30e3).toISOString()}] GPU hold OLDDISK3768.bat: C: free 40 GB is under the disk floor\n`);
+    `[${new Date(NOW - 30e3).toISOString()}] GPU hold OLDDISK3768.bat: DISK_HOLD phase=setup disk guard refused\n`);
   const st = pcs.collect(disk, NOW, { load: LOAD, lookup: sha => sha === red ? 'checks' : null });
   const w = name => st.gpu.waiting.find(j => j.name === name + '.bat');
   // (a) structured hold + non-green pin: disk stays the reason, pin state reported on its own.
@@ -253,8 +253,10 @@ assert.strictEqual(pcs.pinChecks(() => { throw Error('offline'); })(pin), null);
   // (c) an older free-text disk hold still maps to disk.
   assert.strictEqual(w('OLDDISK3768').gate, 'disk');
   assert.strictEqual(w('OLDDISK3768').pin_checks, 'not_green');
+  assert.strictEqual(w('OLDDISK3768').disk, undefined, 'no empty disk record for an old text line');
   assert.strictEqual(pcs.gateFor('DISK_HOLD phase=setup disk guard refused'), 'disk', 'older DISK_HOLD text without a record');
   assert.strictEqual(pcs.gateFor(hold), 'disk');
+  assert.strictEqual(pcs.gateFor('C: free 40 GB is under the disk floor'), 'disk', 'older free-text disk line');
   const greenPin = pcs.collect(disk, NOW, { load: LOAD, lookup: () => 'green' });
   assert.strictEqual(greenPin.gpu.waiting.find(j => j.name === 'DISK3768.bat').pin_checks, 'green');
   assert.strictEqual(greenPin.gpu.waiting.find(j => j.name === 'NOHOLD3768.bat').gate, null);
