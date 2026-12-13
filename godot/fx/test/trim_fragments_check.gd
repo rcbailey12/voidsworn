@@ -209,10 +209,10 @@ func _run() -> void:
 	var tc := TM.tilt_scale(piece_node, cut_mat)
 	_ok(cut_mat != null and cut_mat.get_shader_parameter("wreck_part_space") == true and absf(tc - th) < 1e-3 * th,
 		"a death piece built through _piece_materials keeps wreck_part_space and intact tilt scale (%.3f vs %.3f)" % [tc, th])
-	# run 5: _trace_tell stores pure CPU tell_edges on the worker (no ArrayMesh RID allocation off the main thread)
+	# run 5, kept by main's issue 3212 fix: _trace_tell stores pure CPU tell_edges (and tell_arrays) on the worker, no ArrayMesh off the main thread
 	var tell_pcs := [
-		{"L": 14.5, "surfs": [{"interior": false}], "_seal": {"edges": {0: Vector3i(0, 0, 1)}, "ends": {0: AABB(Vector3.ZERO, Vector3(1000, 0, 0))}}},
-		{"L": 14.5, "surfs": [{"interior": false}], "_seal": {"edges": {0: Vector3i(0, 0, 1)}, "ends": {0: AABB(Vector3.ZERO, Vector3(1000, 0, 0))}}},
+		{"L": 14.5, "surfs": [{"interior": false}], "_seal": {"edges": {Vector2i(0, 1): Vector3i(0, 0, 1)}, "ends": {Vector2i(0, 1): AABB(Vector3.ZERO, Vector3(1000, 0, 0))}}},
+		{"L": 14.5, "surfs": [{"interior": false}], "_seal": {"edges": {Vector2i(0, 1): Vector3i(0, 0, 1)}, "ends": {Vector2i(0, 1): AABB(Vector3.ZERO, Vector3(1000, 0, 0))}}},
 	]
 	DEATH._trace_tell(tell_pcs)
 	_ok(not tell_pcs[0].has("tell_mesh") and tell_pcs[0].get("tell_edges", PackedVector3Array()).size() == 2,
