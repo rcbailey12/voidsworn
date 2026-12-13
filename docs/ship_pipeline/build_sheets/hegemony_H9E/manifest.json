@@ -2,7 +2,7 @@
  "code": "hegemony_H9E",
  "sheet_version": 2,
  "kit": "tools/blender/kits/hegemony/parts.py",
- "routes_note": "Kit parts use the shared Directorate builders. The saddle, jacket, bow block (issue 3807), hoops, module rings, viewport sashes and flank channels are authored for H9E. The crew panes and mullions use the Directorate slit builder.",
+ "routes_note": "Kit parts use the shared Directorate builders. The saddle with its canyon, the stern module, the bridge decks, the bow block (issue 3807), module rings, viewport sashes and flank channels are authored for H9E. The crew panes and mullions use the Directorate slit builder.",
  "turret_marking": "T1 and T2 pivot at their kit rings with parented turning meshes. I1 is a fixed accelerator.",
  "parts": [
   {
@@ -48,14 +48,58 @@
    "arc_hi": 180.0
   },
   {
-   "id": "C",
-   "what": "Capacitor hoops",
-   "count": 4,
+   "id": "B",
+   "what": "Low bridge decks",
+   "count": 3,
    "route": "hand-built",
    "kind": "band",
-   "source": "picture",
+   "source": "designed",
    "inventory": [
-    "hoops"
+    "bridges"
+   ]
+  },
+  {
+   "id": "CB",
+   "what": "Capacitor banks",
+   "count": 2,
+   "route": "kit",
+   "kind": "capbank",
+   "source": "designed",
+   "inventory": [
+    "capbanks"
+   ]
+  },
+  {
+   "id": "HX",
+   "what": "Heat exchanger",
+   "count": 1,
+   "route": "kit",
+   "kind": "exchanger",
+   "source": "designed",
+   "inventory": [
+    "exchangers"
+   ]
+  },
+  {
+   "id": "PT",
+   "what": "Power trunks",
+   "count": 4,
+   "route": "kit",
+   "kind": "pipe",
+   "source": "designed",
+   "inventory": [
+    "trunks"
+   ]
+  },
+  {
+   "id": "CL",
+   "what": "Ledge coolant lines",
+   "count": 6,
+   "route": "kit",
+   "kind": "pipe",
+   "source": "designed",
+   "inventory": [
+    "coolant_lines"
    ]
   },
   {
@@ -188,7 +232,11 @@
    "route": "hand-built"
   },
   {
-   "name": "Spinal jacket",
+   "name": "Stern module",
+   "route": "hand-built"
+  },
+  {
+   "name": "Bridge decks",
    "route": "hand-built"
   },
   {
