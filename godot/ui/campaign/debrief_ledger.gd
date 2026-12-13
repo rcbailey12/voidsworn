@@ -403,8 +403,8 @@ func _loss_link(chart: Control, x: float, records: Array) -> void:
 	link.anchor_right = x
 	link.offset_left = -px(11)
 	link.offset_right = px(11)
-	link.offset_top = px(19)
-	link.offset_bottom = px(41)
+	link.offset_top = px(27)
+	link.offset_bottom = px(49)
 	link.tooltip_text = "View loss record: " + str(records[0].captain.full_name) if records.size() == 1 else "Choose a captain from this battle"
 	link.gui_input.connect(func(event: InputEvent):
 		if event is InputEventKey and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
@@ -432,7 +432,8 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	var chart := Control.new()
 	chart.mouse_filter = MOUSE_FILTER_PASS
 	chart.name = "RunTimeline"
-	chart.custom_minimum_size = Vector2(px(120), px(40))
+	# #3005: the boss ring (radius 15) must stay inside the chart, not over the sector labels.
+	chart.custom_minimum_size = Vector2(px(120), px(56))
 	chart.size_flags_horizontal = SIZE_EXPAND_FILL
 	var tips := []
 	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + (" bio-ships lost." if R.get("fac") == "chorus" else " ships lost."))
@@ -449,17 +450,19 @@ func _build_timeline(parent: VBoxContainer) -> void:
 			if records.all(func(r): return int(r.get("sector", sector)) == sector):
 				_loss_link(chart, x, records)
 	chart.set_meta("events", nodes)
+	var cy := 17.0
+	chart.set_meta("mark_span", Vector2((cy - 16.0) * k, (cy + 26.0) * k))
 	chart.draw.connect(func():
-		chart.draw_line(Vector2(0, 9 * k), Vector2(chart.size.x, 9 * k), GS.SHEET_HAIR, maxf(1, k))
+		chart.draw_line(Vector2(0, cy * k), Vector2(chart.size.x, cy * k), GS.SHEET_HAIR, maxf(1, k))
 		for sector in mini(3, int(R["sector"])):
-			chart.draw_circle(Vector2(chart.size.x * sector / 3.0, 9 * k), 7 * k, GS.TEXT2, false, maxf(1, k), true)
+			chart.draw_circle(Vector2(chart.size.x * sector / 3.0, cy * k), 7 * k, GS.TEXT2, false, maxf(1, k), true)
 		for node in nodes:
 			var x: float = chart.size.x * float(node["x"]); var e: Dictionary = node["event"]
-			chart.draw_line(Vector2(x, 2 * k), Vector2(x, 16 * k), GS.TEXT2, maxf(1, k))
-			if e.get("kind") == "boss" and e.get("result") == "win": chart.draw_circle(Vector2(x, 9 * k), 15 * k, GS.TEXT, false, maxf(1, k), true)
+			chart.draw_line(Vector2(x, (cy - 7) * k), Vector2(x, (cy + 7) * k), GS.TEXT2, maxf(1, k))
+			if e.get("kind") == "boss" and e.get("result") == "win": chart.draw_circle(Vector2(x, cy * k), 15 * k, GS.TEXT, false, maxf(1, k), true)
 			if int(e.get("lost", 0)) > 0:
-				chart.draw_line(Vector2(x - 5 * k, 25 * k), Vector2(x + 5 * k, 35 * k), GS.HULL_LOW, maxf(1, k))
-				chart.draw_line(Vector2(x - 5 * k, 35 * k), Vector2(x + 5 * k, 25 * k), GS.HULL_LOW, maxf(1, k)))
+				chart.draw_line(Vector2(x - 5 * k, (cy + 16) * k), Vector2(x + 5 * k, (cy + 26) * k), GS.HULL_LOW, maxf(1, k))
+				chart.draw_line(Vector2(x - 5 * k, (cy + 26) * k), Vector2(x + 5 * k, (cy + 16) * k), GS.HULL_LOW, maxf(1, k)))
 	chart.resized.connect(func(): chart.queue_redraw())
 	block.add_child(chart)
 	var footer_row := _hbox(16.0)
