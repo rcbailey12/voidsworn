@@ -1085,18 +1085,22 @@ func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[D
 	var pad_y := px(8 if deck_collapsed else 10)
 	var primary_h := px(40 if deck_collapsed else 44)
 	var total := pad_y * 2.0 + primary_h
-	var keys_line := plain(str(card.get("keys", ""))) if str(primary.get("act", "")) == "confirm" else ""
-	if keys_line != "":
+	if _keys_line(primary, panel_w - px(8 if deck_collapsed else 10) * 2.0) != "":
 		total += px(4) + ceilf(_text_h(f_body, 17))
 	var gap := px(5)
 	if not orders.is_empty():
 		var rows_n := _order_row_count(panel_w - pad_y * 2.0, orders.size())
 		var cell_h := px(40 if deck_collapsed else 36)
 		total += px(6) + rows_n * cell_h + maxi(0, rows_n - 1) * gap
-	var show_foot := not primary.is_empty() and str(primary.get("act", "")) == "confirm"
-	if show_foot:
+	if _ship_footer(primary):
 		total += px(6) + px(34)
 	return ceilf(total)
+
+
+# Issue 3737 (Tier 1A) in the H8 deck: on H8-1 End ship and Next ship always sit in one fixed footer row with their
+# quiet Space and Tab keys, so a plan never moves them; H8-5 keeps them in the icon row unless a plan is open.
+func _ship_footer(primary: Dictionary) -> bool:
+	return not deck_collapsed or str(primary.get("act", "")) == "confirm"
 
 
 func _order_row_count(inner_w: float, count: int) -> int:
@@ -1131,13 +1135,24 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		tog_ic, TEXT)
 
 	var act_w := maxf(px(80), iw - tog_w - px(6))
-	if not primary.is_empty():
-		_action_box(Rect2(ix, iy, act_w, primary_h), primary)
+	var act_r := Rect2(ix, iy, act_w, primary_h)
+	var footer := _ship_footer(primary)
+	var p_act := str(primary.get("act", ""))
+	# Classic End turn (and any order the footer does not carry) stays the big action
+	var in_footer := footer and p_act in ["end", "next"] and bool(_button_data(p_act).get("on", false))
+	if not primary.is_empty() and not in_footer:
+		_action_box(act_r, primary)
 	else:
-		_panel(Rect2(ix, iy, act_w, primary_h), "btn_disabled")
+		# Nothing to confirm yet: a recessed well says how to start a plan (End ship waits in its fixed footer slot).
+		_panel(act_r, "well")
+		var say := "Click a hex to move or an enemy to aim" if mine_turn() and ask.is_empty() else ""
+		if say != "":
+			var sl := _trim(say, f_body, 17, act_w - px(16))
+			_text(roundf(act_r.get_center().x - _width(sl, f_body, 17) * 0.5), roundf(act_r.get_center().y - _text_h(f_body, 17) * 0.5),
+				sl, f_body, 17, TEXT2, "action_hint")
 
 	var cur_y := iy + primary_h + px(4)
-	var keys_line := plain(str(card.get("keys", ""))) if str(primary.get("act", "")) == "confirm" else ""
+	var keys_line := _keys_line(primary, iw)
 	if keys_line != "":
 		var kw := _width(keys_line, f_body, 17)
 		var kx := roundf(ix + maxf(0.0, (iw - kw) * 0.5))
@@ -1146,7 +1161,8 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 	else:
 		cur_y += px(2)
 
-	var show_foot := not primary.is_empty() and str(primary.get("act", "")) == "confirm"
+	var show_foot := footer
+	var confirming := str(primary.get("act", "")) == "confirm"
 	var foot_h := px(34)
 	var foot_y := r.end.y - pad_y - foot_h
 	var grid_h := maxf(px(36), (foot_y - px(6) if show_foot else r.end.y - pad_y) - cur_y)
@@ -1167,8 +1183,18 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 				_order_button(fr, {
 					"act": fid, "label": _without_key(raw_txt), "on": true, "glyph": fid,
 					"tip": tip_head + ("\n" + tip_body if tip_body != "" else ""),
-					"active": false, "cooldown": 0,
+					"active": false, "cooldown": 0, "key": "Space" if fid == "end" else "Tab", "quiet": confirming,
 				}, false)
+
+
+# The plan's key row (issue 1589 / 3001 UX07): at the 17 px floor; a short form when the full one does not fit.
+func _keys_line(primary: Dictionary, room: float) -> String:
+	if str(primary.get("act", "")) != "confirm":
+		return ""
+	var keys := plain(str(card.get("keys", "")))
+	if keys == "" or _width(keys, f_body, 17) <= room:
+		return keys
+	return "Enter go · Backspace undo · Esc clear"
 
 
 ## Kept as a public helper for truth_pass_test.gd (which exercises the Command hover region directly).
@@ -1210,14 +1236,19 @@ func _paint_orders_grid(r: Rect2, orders: Array[Dictionary]) -> void:
 
 func _action_box(r: Rect2, a: Dictionary) -> void:
 	var hi := _hit(r, a.act, null, str(a.tip), true)
-	_panel(r, "ember", false, hi)
+	# Issue 3737: an executable plan is the one filled ember button; any other confirm (or the H8-5 End ship) is a
+	# raised button in ember ink, so Confirm plan always outranks it.
+	var planned: bool = bool(a.get("planned", false))
+	if str(a.act) == "confirm":
+		marks.append({"k": "action", "r": r, "planned": planned})
+	_panel(r, "ember" if planned else "btn", false, hi)
 	var fs := 28.0 if deck_collapsed else 30.0
 	var lab := str(a.label).to_upper()
 	while fs > 28.0 and _width(lab, f_name, fs) > r.size.x - px(16):
 		fs -= 1.0
 	lab = _trim(lab, f_name, fs, r.size.x - px(16))
 	var lw := _width(lab, f_name, fs)
-	_text(roundf(r.get_center().x - lw * 0.5), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, GS.ON_EMBER, "action")
+	_text(roundf(r.get_center().x - lw * 0.5), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
 func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
@@ -1235,10 +1266,10 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			elif key == "reload":
 				label = "Reload"
 			elif id == "rotl":
-				label = "Turn L"
+				label = "Turn"
 				key = "turn_left"
 			elif id == "rotr":
-				label = "Turn R"
+				label = "Turn"
 				key = "turn_right"
 			var tip_head := original
 			if id == "brace" and not ("(" in tip_head):
@@ -1254,6 +1285,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				"tip": tip_head + ("\n" + body if body != "" else ""),
 				"glyph": key if id in ["rotl", "rotr"] else Icons.order(key),
 				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0)),
+				"key": "Q" if id == "rotl" else ("E" if id == "rotr" else ""),
 			}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var cmd_name := str(cmd.get("label", "Command"))
@@ -1280,7 +1312,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				"tip": head + ("\n" + body if body != "" else ""), "active": false, "cooldown": 0,
 			}
 	var p_act := str(primary.get("act", ""))
-	if p_act != "confirm":
+	if not _ship_footer(primary):
 		for id in ["end", "next"]:
 			if id == p_act:
 				continue
@@ -1322,12 +1354,22 @@ func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
 		_glyph(str(o.glyph), Vector2(gx, gy), ic_sz, col)
 		return
 
+	if bool(o.get("quiet", false)) and enabled and not active:
+		col = TEXT2   # issue 3737: with a plan open, End ship and Next ship step down a weight
 	var pad := px(5)
 	var gy := roundf(r.get_center().y - px(ic_sz) * 0.5)
 	_glyph(str(o.glyph), Vector2(r.position.x + pad, gy), ic_sz, col)
 	var tx := r.position.x + pad + px(ic_sz) + px(4)
 	var room := maxf(px(16), r.end.x - tx - px(4))
 	var ty := roundf(r.get_center().y - _text_h(f_med, 17) * 0.5)
+	# Issue 3737: the quiet Azeret Mono shortcut sits at the right of its own command on the label's baseline.
+	var key := str(o.get("key", "")) if cooldown <= 0 else ""
+	if key != "":
+		var kw := _width(key, f_num, 17)
+		if _width(label, f_med, 17) + px(8) + kw <= room:
+			var baseline: float = ty + f_med.get_ascent(int(px(17)))
+			_text(r.end.x - px(7) - kw, baseline - f_num.get_ascent(int(px(17))), key, f_num, 17, TEXT2, "key")
+			room -= kw + px(8)
 	_text(tx, ty, _trim(label, f_med, 17, room), f_med, 17, col, "join" if col == TEXT3 else "")
 
 

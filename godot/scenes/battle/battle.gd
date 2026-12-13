@@ -11066,7 +11066,14 @@ func _target_info(tid_override := "") -> Dictionary:
 	var weapon_odds: Array = []
 	var lo := 101   # issue 3111 run 2 (Dec 5 verified list item 10): the lowest gun too, and each gun's own chance
 	var per_gun: Array = []
-	var idx: Array = [armed] if armed >= 0 else range(su["weapons"].size())
+	# every gun in the shown volley gets its row (the committed aim can hold more guns than the one armed now), plus
+	# the armed gun; with nothing armed, every gun shows its odds or its reason
+	var idx: Array = range(su["weapons"].size())
+	if armed >= 0:
+		idx = set.duplicate()
+		if not armed in idx:
+			idx.append(armed)
+		idx.sort()
 	var any_los_block := false
 	for i in idx:
 		var vw: Dictionary = su["weapons"][i]

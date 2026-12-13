@@ -644,7 +644,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	var fleet_wheel := InputEventMouseButton.new()
 	fleet_wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	fleet_wheel.pressed = true
-	fleet_wheel.position = Vector2(h.ledger.sheet_r.position.x + h.s(60), h.ledger.sheet_r.end.y - h.s(12))
+	fleet_wheel.position = h.ledger.rail_r.get_center()   # the H8 fleet rail on the left is the paged fleet list
 	root.push_input(fleet_wheel)
 	await process_frame
 	check(int(h.ledger.fleet_fit.get("pages", 1)) > 1 and h.tip.visible and h.tip_text.scroll_active
@@ -822,8 +822,10 @@ func _fixed_orders(h, tag: String) -> void:
 	card["buttons"] = card["buttons"].filter(func(button): return button.act != "confirm")
 	h.set_card(card)
 	L.ensure_layout()
-	check(L.items.any(func(it): return str(it.role) == "action" and str(it.t) == "END SHIP"),
-		"%s: H8 resting deck promotes End ship to the primary ember button" % tag)
+	var resting := _order_cells(L)
+	check(resting.get("end") == first.get("end") and not L.marks.any(func(m): return m.k == "action")
+		and L.items.any(func(it): return str(it.t) == "End ship") and L.items.any(func(it): return str(it.role) == "key" and str(it.t) == "Space"),
+		"%s: H8-1 resting deck keeps End ship in its fixed footer slot with its Space key, and no ember action box" % tag)
 	feed(h, {})
 	L.ensure_layout()
 

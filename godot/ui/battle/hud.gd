@@ -155,9 +155,12 @@ func reset_encounter() -> void:
 	_log_lines.clear()
 	log_text.clear()
 	log_panel.hide()
-	root.move_child(log_panel, ledger.get_index() + 1)
+	root.move_child(log_panel, maxi(ledger.get_index(), target_card.get_index()) + 1)
 	_log_bar()
-	ledger.reset_encounter()
+	ledger.reset_encounter()   # keeps ledger.deck_collapsed: the H8-1 / H8-5 choice is the player's setting, not the battle's
+	# PR 3386 merge-order note (issues 3350 / 3370): the next battle starts with no H6-B pin, hover or called-shot pick
+	if target_card != null:
+		target_card.unpin()
 	ledger.log_follow_folded = false
 	ledger.log_collapsed = log_collapsed
 	legend_open = false
@@ -1097,7 +1100,7 @@ func _input(e: InputEvent) -> void:
 		return
 	if ledger != null and not ledger.playing \
 		and int(ledger.fleet_fit.get("pages", 1)) > 1 \
-		and mb.position.y >= ledger.sheet_r.end.y - ledger.px(Ledger.FLEET_H):
+		and ledger.rail_r.has_point(mb.position):   # the H8 fleet rail pages with the wheel, so the tip does not scroll
 		return
 	var dir := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 	if dtip != null and dtip.visible and dtip_text != null and dtip_text.scroll_active:
@@ -1124,8 +1127,12 @@ func _scroll_tip(label: RichTextLabel, dir: int) -> bool:
 # Let long forecasts and the ship's controls use more width before they reach the shelf.
 func _fit_hover(panel: PanelContainer, label: RichTextLabel, bb: String, preferred: int) -> void:
 	var padding: Vector2 = panel.get_theme_stylebox("panel").get_minimum_size()
-	var available: Vector2 = root.get_viewport_rect().size - padding - Vector2.ONE * s(20)
-	available.y -= s(Ledger.SHELF_H)
+	var vs := root.get_viewport_rect().size
+	var available: Vector2 = vs - padding - Vector2.ONE * s(20)
+	# H8 deck: a tip opens above the ship card's top edge (the corner decks are the bottom blockers), with its margins
+	ledger.ensure_layout()
+	var deck_top: float = ledger.sheet_r.position.y if ledger.sheet_r.has_area() else vs.y - s(Ledger.SHELF_H + Ledger.DECK_BOTTOM_PAD)
+	available.y = minf(available.y, deck_top - padding.y - s(20))
 	label.fit_content = true
 	label.scroll_active = false
 	label.custom_minimum_size.y = 0
