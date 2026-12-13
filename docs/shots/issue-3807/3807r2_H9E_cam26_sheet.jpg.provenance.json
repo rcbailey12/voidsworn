@@ -1,0 +1,38 @@
+{
+  "source_commit": "0e36f3b335a7dd3f252b3acceba5ef9b2aabf8e8",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "3807r2_H9E_cam26_sheet.jpg",
+  "date": "2026-12-13T15:23:57Z",
+  "sources": [
+    {
+      "source_commit": "0e36f3b335a7dd3f252b3acceba5ef9b2aabf8e8",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "de01411f54381fc7aec481c205c6001413649d0f7e603b0d2637aa5c7fc52495"
+  ],
+  "stamp_template_sha256": "e2ea93e03173095ee01a3d54fe96bef708f60b2512231c43bfbf9712d67b4934",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABPElEQVR4nO3UoQHAIBDAwC8WTPdfFpMdWnE3QVSefd4BYGZ9HQDwF4YIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIBemAwDsn4oIVAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "d954eb075f9d77b5c9ec36d65fc1c151d4401437f1ba9ced29ac91c0dd4da9c6"
+}
