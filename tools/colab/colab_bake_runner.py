@@ -600,7 +600,7 @@ def verify(out, pin=None, targets=None, inputs=None, partial=False):
                 "Contradictory completion status in run manifest")
     else:
         require(not run.get("blocked") and run.get("status", "complete") == "complete"
-                and run["targets"] and not missing, "Incomplete bake")
+                and run["targets"] and run["targets"].keys() == run["completed"].keys(), "Incomplete bake")
     require({p.name for p in out.iterdir() if not p.name.endswith(".tmp")} ==
             set(run["completed"]) | {"run_manifest.json"}, "Unexpected or missing run files")
     require(run["gpu"] == sorted({r["gpu"] for r in run["completed"].values()}), "Wrong GPU list")
