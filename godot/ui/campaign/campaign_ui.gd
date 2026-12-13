@@ -1524,16 +1524,23 @@ func _briefing_column() -> Control:
 			fleet_tip += "\nFleet hull at %d%%. " % int(round(fc["avg"] * 100)) + ("Plan a repair stop before the flagship." if repairs else "No repair stop remains before the flagship.")
 	var refit = tbtn("Promote" if pend else "Refits", 17, 30, func(): C.act("fleetScreen", ""), _wrap_words(("Promote captains and refit. " if pend else "Fleet and refits. ") + fleet_tip))
 	refit.name = "FleetRefits"; refit.size_flags_vertical = Control.SIZE_SHRINK_CENTER; fh.add_child(refit)
+	var fleet_scroll_ref := [null]
 	var hide_b = Button.new(); hide_b.name = "HideFleet"; hide_b.text = "Show fleet" if hidden else "Hide fleet"
 	Frames.small_button(hide_b, k, GS.sheet_body(), 17); hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hide_b.tooltip_text = "Show your ships here." if hidden else "Fold the fleet away for more map. The game remembers your choice."
-	hide_b.pressed.connect(func(): set_fleet_hidden(not fleet_hidden)); Kit.wire_sound(hide_b, "quiet")
+	hide_b.pressed.connect(func():   # leave: the kit's shutter on the rows, then the column rebuilds folded
+		if not fleet_hidden and is_instance_valid(fleet_scroll_ref[0]):
+			var tw = Frames.leave(fleet_scroll_ref[0], k)
+			if tw != null:
+				tw.finished.connect(func(): set_fleet_hidden(true)); return
+		set_fleet_hidden(not fleet_hidden)); Kit.wire_sound(hide_b, "quiet")
 	fh.add_child(hide_b); fv.add_child(fh)
 	var list = vbox(0); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL; list.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for ship in fleet: list.add_child(_fleet_line(ship, FLEET_RH))
 	var fleet_scroll = ScrollContainer.new(); fleet_scroll.name = "FleetScroll"; fleet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	fleet_scroll.custom_minimum_size.y = px(FLEET_RH * mini(7, fleet.size())); fleet_scroll.add_child(list)
 	fleet_scroll.visible = not hidden
+	fleet_scroll_ref[0] = fleet_scroll
 	fv.add_child(fleet_scroll)
 	v.add_child(fw)
 	# open map between the fleet and the routes
@@ -1595,8 +1602,8 @@ func _briefing_column() -> Control:
 		var blocks := [head, fw, rb]
 		v.ready.connect(func():
 			await get_tree().process_frame
-			for i in blocks.size():
-				if is_instance_valid(blocks[i]): Frames.enter(blocks[i], k, 0.05 * i), CONNECT_ONE_SHOT)
+			for blk_n in blocks:
+				if is_instance_valid(blk_n): Frames.enter(blk_n, k), CONNECT_ONE_SHOT)
 	else: _col_entered_key = ek
 	return host
 
@@ -1629,8 +1636,7 @@ func route_reward_line(r: Dictionary) -> String:
 func _route_row(r: Dictionary) -> Control:
 	var on = r["id"] == picked
 	var b = Button.new(); b.name = "Route" + str(r["num"]); b.focus_mode = Control.FOCUS_ALL; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	var boxes := Frames.row_boxes(k, on)
-	for st in boxes: b.add_theme_stylebox_override(st, boxes[st])
+	Frames.wire_row(b, k)
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
 	Frames.bevel(b, k)
 	if on: Frames.picked_bar(b, k)

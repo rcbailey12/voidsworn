@@ -105,6 +105,7 @@ func _run() -> void:
 	var hide_b: Button = ui._rail_host.find_child("HideFleet", true, false)
 	_check(hide_b != null and hide_b.text == "Hide fleet", "D3 the fleet block has its Hide fleet control")
 	if hide_b != null: hide_b.pressed.emit()
+	await create_timer(0.4).timeout   # the kit's shutter closes, then the column rebuilds folded
 	await _frames(4)
 	var fs: Control = ui._rail_host.find_child("FleetScroll", true, false)
 	_check(fs != null and not fs.visible, "D3 Hide fleet folds the fleet rows away")

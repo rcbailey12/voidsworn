@@ -335,9 +335,10 @@ matters. Concepts: `docs/shots/issue-3275-codex/campaign_map_D2*.png`. The build
 - The Hunter: a red diamond over his stop on the map and on his route row; pointing at his stop (or the diamond) shows a
   small callout (HUNTER, his name, what the stop is) that never changes the picked jump. The column's Hunter strip (name,
   hunt clock, Dossier) shows only when a next jump meets him or his strike is coming; the Dossier is always in the Map key.
-- Frames and motion live in `godot/ui/campaign/map_frames.gd` so they swap to the Tier 3 kit (issue 3808) in one step.
-  Enter is a detent settle with one ember scan rule; a row press recesses; Hide fleet is an instant shutter; Reduce
-  Motion turns the enter motion off.
+- Frames and motion come from the Tier 3 kit (`t3_kit.gd`, IDENTITY for the jump map) through one adapter,
+  `godot/ui/campaign/map_frames.gd`: kit frames on the fleet and route blocks, kit order wells with the held press on the
+  route rows, a kit key for Hide fleet, `enter` once per arrival and the kit's shutter (`leave`) when the fleet folds.
+  Reduce Motion makes both instant. Only the ivory pick bar, ivory markers, Hunter callout and header scrim are the map's.
 - Check: `godot --headless --path godot --script res://ui/campaign/test/campaign_map_d2_3809_check.gd`.
 
 ### Council picks: title, fonts, flagship pick, rival lines (R436, issues 1401 to 1407)
