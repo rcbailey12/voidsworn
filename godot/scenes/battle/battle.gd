@@ -10219,7 +10219,7 @@ func _step_battle_framing() -> void:
 
 
 func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
-	var blockers: Array = hud.hud_blockers()
+	var blockers: Array = hud.label_blockers()
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
 	var screen := Rect2(Vector2.ZERO, vs)

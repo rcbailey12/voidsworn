@@ -55,11 +55,11 @@ func _run() -> void:
 		var routed_items: Array = h.ledger.items.filter(func(it): return str(it.t).contains("routed"))
 		_check(routed_items.size() == 1 and float(routed_items[0].size) >= 17.0,
 			"%dx%d: routed shield tag respects 17 px floor" % [sz.x, sz.y])
-		# 3. hud_blockers() covers top-corner veil margin up to y=0.
-		var blockers := h.hud_blockers()
+		# 3. label_blockers() covers top-corner veil margin up to y=0 (labels only; hud_blockers() stays the real panels).
+		var blockers := h.label_blockers()
 		var covers_top_right: bool = blockers.any(func(r: Rect2): return r.position.y <= 0.5 and r.end.x > float(sz.x) * 0.85)
 		var covers_top_left: bool = blockers.any(func(r: Rect2): return r.position.y <= 0.5 and r.position.x < float(sz.x) * 0.15)
-		_check(covers_top_left and covers_top_right, "%dx%d: hud_blockers shields top-left and top-right corners to y=0" % [sz.x, sz.y])
+		_check(covers_top_left and covers_top_right, "%dx%d: label_blockers shields top-left and top-right corners to y=0" % [sz.x, sz.y])
 		h.queue_free()
 		await process_frame
 

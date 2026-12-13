@@ -1182,20 +1182,27 @@ func hud_blockers() -> Array:
 	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
 		ledger.ensure_layout()
 		out.append_array(ledger.blockers)
-		# Issue 3540: keep ship pip markers out of the dark top-corner veils (above Menu / Round 1 and under Objective).
-		var corner_pad := float(s(14))
-		for r: Rect2 in ledger.blockers:
-			if r != ledger.sheet_r and r != ledger.log_r and r.position.y < float(s(90)):
-				var padded := Rect2(maxf(0.0, r.position.x - corner_pad), 0.0, r.size.x + corner_pad * 2.0, r.end.y + corner_pad)
-				out.append(padded)
 	for p in [log_panel, tipcard, legend] + bars:
 		if p != null and is_instance_valid(p) and (p as Control).is_visible_in_tree():
 			out.append((p as Control).get_global_rect())
 	# Ship labels can move out of the way, but the banner is never included in over_ui().
 	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
+		out.append(comms.get_global_rect())
+	return out
+
+
+# Issue 3540: hud_blockers() plus label-only pads, so ship plates and pip markers stay out of the dark top-corner
+# veils (above Menu / Round 1, under Objective) and the seam beside the comms banner. Labels only: camera framing
+# (battle_frame) and the sky clearance check keep the real panel rects from hud_blockers().
+func label_blockers() -> Array:
+	var out := hud_blockers()
+	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
+		var corner_pad := float(s(14))
+		for r: Rect2 in ledger.blockers:
+			if r != ledger.sheet_r and r != ledger.log_r and r.position.y < float(s(90)):
+				out.append(Rect2(maxf(0.0, r.position.x - corner_pad), 0.0, r.size.x + corner_pad * 2.0, r.end.y + corner_pad))
+	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
 		var cr := comms.get_global_rect()
-		out.append(cr)
-		# Bridge the narrow dark seam between the top-left turn block and the comms banner so pip markers never wedge into it.
 		out.append(Rect2(0.0, 0.0, cr.end.x + float(s(8)), cr.end.y + float(s(6))))
 	return out
 
