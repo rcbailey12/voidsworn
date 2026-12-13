@@ -868,12 +868,17 @@ def relay_lens(half, r, depth, steps=5, ch=0.2, n=32):
     # surface on the Relay): the face block carries the Navy's flush plates. Each side face gets two plates split along the depth
     # and a trim strip at the front edge; the front face a trim collar round the mouth and a plate in the middle of each edge
     e = half - ch - 0.04
+    # issue 3864 (Colab review bake, albedo contrast 0.093): each depth row is cut in three across the face, so a side face reads
+    # as six flush plates with engraved joints, not two long 1.6 strips (the face block was 11 percent of the skin at 0.067)
+    acr = [(-e + 2 * e * j / 3 + (0.012 if j else 0), -e + 2 * e * (j + 1) / 3 - (0.012 if j < 2 else 0)) for j in range(3)]
     for sgn in (1, -1):
         for k, (xa, xb) in enumerate(((0.03, depth * 0.48), (depth * 0.52, depth - 0.07))):
-            p.add('side_plate_y%d%d' % (sgn > 0, k), 'mount', 'hgrey2', _zblock(xa, xb, sgn * half - 0.006, sgn * half + 0.012, -e, e) if sgn > 0 else
-                  _zblock(xa, xb, sgn * half - 0.012, sgn * half + 0.006, -e, e))
-            p.add('side_plate_z%d%d' % (sgn > 0, k), 'mount', 'hgrey2', _zblock(xa, xb, -e, e, sgn * half - 0.006, sgn * half + 0.012) if sgn > 0 else
-                  _zblock(xa, xb, -e, e, sgn * half - 0.012, sgn * half + 0.006))
+            for j, (ea, eb) in enumerate(acr):
+                sfx = '%d%d%s' % (sgn > 0, k, 'abc'[j] if j else '')
+                p.add('side_plate_y' + sfx, 'mount', 'hgrey2', _zblock(xa, xb, sgn * half - 0.006, sgn * half + 0.012, ea, eb) if sgn > 0 else
+                      _zblock(xa, xb, sgn * half - 0.012, sgn * half + 0.006, ea, eb))
+                p.add('side_plate_z' + sfx, 'mount', 'hgrey2', _zblock(xa, xb, ea, eb, sgn * half - 0.006, sgn * half + 0.012) if sgn > 0 else
+                      _zblock(xa, xb, ea, eb, sgn * half - 0.012, sgn * half + 0.006))
         p.add('side_trim_y%d' % (sgn > 0), 'mount', 'htrim', _zblock(depth - 0.05, depth - 0.01, sgn * half - 0.006, sgn * half + 0.008, -e, e) if sgn > 0 else
               _zblock(depth - 0.05, depth - 0.01, sgn * half - 0.008, sgn * half + 0.006, -e, e))
         p.add('side_trim_z%d' % (sgn > 0), 'mount', 'htrim', _zblock(depth - 0.05, depth - 0.01, -e, e, sgn * half - 0.006, sgn * half + 0.008) if sgn > 0 else
