@@ -373,18 +373,31 @@ def for_ship(code):
 # plates, as shares of the hull's own box (x from the bow, z up the side) and y in ship lengths, the way place_decals reads
 # them. Measured on the run 22 build: hull box x 6.312 to -6.454, z -1.150 to 1.159, ship 14.485 long.
 VIGIL_DECAL_AT = {
-    # run 23 (Neon's r22 note): the half-sun crest sat on the lance trunk where the bow collar and a trunk band cross it (x 3.25).
-    # It moves aft onto the flat trunk bay between the trunk bands at x 1.98 and 1.36 (centre x 1.67, clear of the 1.09 clean
-    # band); same rule, size, look and paint, only the station changes.
-    'half-sun crest': dict(x=(.3636, .3675, .3597), y=(0.0,)),
+    # (run 23's half-sun crest station is gone: issue 3829 models the insignia, warm_shell._sun_plaque)
     'hull number': dict(x=(.112, .104, .120, .098, .126), z=(.478, .500)),
     'heat-shed marks port': dict(x=(.651, .648, .654), y=(.0435, .0430, .0440)),
     'heat-shed marks starboard': dict(x=(.651, .648, .654), y=(-.0435, -.0430, -.0440)),
 }
 
 
+# Issue 3829: the Vigil's two bow blades run past the old hull face to the point, so its hull box now reaches x 7.257 (it was
+# 6.312; the stern stays -6.454). place_decals reads x as a share of that box, so every Vigil station is carried over to the
+# new box unchanged in the world: x_new = (7.257 - (6.312 - x_old * 12.766)) / 13.711.
+VIGIL_BOX_OLD = (6.312, -6.454)
+VIGIL_BOX = (7.257, -6.454)
+
+
+def _vigil_x(x):
+    (a0, b0), (a1, b1) = VIGIL_BOX_OLD, VIGIL_BOX
+    return round((a1 - (a0 - x * (a0 - b0))) / (a1 - b1), 4)
+
+
 def vigil_decals():
-    return [dict(r, **VIGIL_DECAL_AT.get(r['name'], {})) for r in DECALS]
+    out = []
+    for r in DECALS:
+        r = dict(r, **VIGIL_DECAL_AT.get(r['name'], {}))
+        out.append(dict(r, x=tuple(_vigil_x(x) for x in r['x'])))
+    return out
 
 
 def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.28, seat=.86, lip_gain=.22):
@@ -910,7 +923,7 @@ RUNNING_LIGHTS = None
 
 # ------------------------------------------------------------------------------------------------------------ decals
 # sunward.md 4: frost-white markings are decals only, never a plate family: a spine line, broadside deck row numbers, heat-shed
-# marks at the spire roots, plus the half-sun crest (the sheet's "Designed here": the crest is paint). Cap: at most 6 percent of
+# marks at the spire roots (the half-sun crest was paint here until issue 3829 modelled it in bronze). Cap: at most 6 percent of
 # any visible face (the stack's frost coverage audit measures it on the flat views). Edge wear runs last, over the decals (the
 # shared stack's order). Placed by rule on each ship's own surfaces (shared/paint_stack.place_decals): x the station from the bow
 # (0) to the stern (1), z the height band on the side, a top decal searches the deck at y. On a top decal the cell's up (its
@@ -918,8 +931,9 @@ RUNNING_LIGHTS = None
 DECAL_CELLS = 3      # 3 x 3: 0 the half-sun crest, 1 the spine line, 2 deck row numbers, 3 heat-shed marks, 4 the hull number,
 #                      5 the hatch and lift stencils, 6 the deck-edge frost ticks (cells 7 and 8 are empty)
 DECALS = [
-    dict(name='half-sun crest', cell=0, face='top', x=(.30, .27, .33, .24, .36, .40), y=(0.0, .012, -.012, .03, -.03), w=.040, h=.026,
-         alpha=.85, min_facing=.85, min_room=.6),
+    # issue 3829 (Neon's Dec 13 look, the Board's pick): the half-sun crest is no longer paint. It sat as a flat white decal across
+    # deck seams beside the sculpted bronze crest (R523, R558); it is now raised bronze on its own deck plate, modelled by the
+    # kit (warm_shell._sun_plaque) on every Sunward hull. Atlas cell 0 stays drawn but no rule places it.
     dict(name='spine line', cell=1, face='top', x=(.10, .13, .16, .19, .22, .25, .08, .82, .86), y=(0.0, .004, -.004, .010, -.010), w=.005,
          h=.060, alpha=.80, min_facing=.85, min_room=.5),
     dict(name='deck row numbers', cell=2, face='side', x=(.44, .40, .48, .36, .52, .56), z=(.30, .75), w=.030, h=.011, alpha=.85,
@@ -1108,7 +1122,7 @@ def write_textures(folder, rows, decals):
     png(os.path.join(folder, 'sunward_decals.png'), decals)
     src = 'own work, drawn by tools/blender/kits/voidsworn/stack.py and dedicated CC0 (no downloaded asset)'
     lines = [dict(file='sunward_trim.png', source=src, licence='CC0', used='trim sheet: forged rivets, scuffs (rows: ' + ', '.join(rows) + ')'),
-             dict(file='sunward_decals.png', source=src, licence='CC0', used='decal atlas: half-sun crest, spine line, deck row numbers, heat-shed marks, hull number, hatch stencils, deck-edge ticks')]
+             dict(file='sunward_decals.png', source=src, licence='CC0', used='decal atlas: spine line, deck row numbers, heat-shed marks, hull number, hatch stencils, deck-edge ticks')]
     lp = os.path.join(os.path.dirname(folder.rstrip('/\\')), 'licences.json')
     old = json.load(open(lp, encoding='utf-8')).get('textures', []) if os.path.exists(lp) else []
     keep = [r for r in old if r.get('file') not in {l['file'] for l in lines}]

@@ -181,6 +181,67 @@ def hw_at(x, z, inset=0.0):
     return best
 
 
+def deck_surface(x, y, top=True):
+    """the hull's outer surface height at (x, y) on the port half's deck or belly polyline (y taken as |y|)"""
+    h = half_ring(min(x, ST[0][0]))
+    pts = h[:4] if top else h[4:][::-1]
+    y = abs(y)
+    for (ya, za), (yb, zb) in zip(pts, pts[1:]):
+        if min(ya, yb) <= y <= max(ya, yb) and abs(yb - ya) > 1e-6:
+            return za + (zb - za) * (y - ya) / (yb - ya)
+    return pts[-1][1]
+
+
+# issue 3829: the two bow blades (the concept's mandibles over and under the maw), as (x, half width, thickness, base z)
+# from their roots on the deck and the belly to their points. Forward of the hull's face (x 6.3) they stand free with flat
+# inner faces (the upper's underside at 0.31, the lower's top at -0.36), clear of the lance's bronze throat (top 0.25,
+# bottom -0.29) and of its firing lane; aft of it they rest on the hull, their keels sunk into the plating.
+UPPER_BLADE = [(5.45, 0.17, 0.15, None), (5.9, 0.21, 0.17, None), (6.3, 0.22, 0.16, 0.31), (6.6, 0.18, 0.13, 0.315),
+               (6.9, 0.12, 0.09, 0.322), (7.12, 0.06, 0.05, 0.33), (7.25, 0.008, 0.012, 0.335)]
+LOWER_BLADE = [(5.55, 0.16, 0.13, None), (5.95, 0.19, 0.14, None), (6.3, 0.19, 0.13, -0.36), (6.6, 0.15, 0.11, -0.37),
+               (6.85, 0.09, 0.07, -0.385), (7.0, 0.04, 0.035, -0.395), (7.08, 0.006, 0.01, -0.40)]
+
+
+def bow_blades(K, LZ, plate_jobs):
+    """issue 3829: the upper and lower forged blades of the Vigil's hooded bow maw: diamond-backed wedges in the hull's black
+    iron, clad in the spearhead's chevron lames, edged in gold-bronze rails with seated rivets; one solid each with the hull
+    (rooted in its plating), never a bolt-on"""
+    import kit as _k
+    from mathutils import Vector
+    HP = _k.HP
+    for tag, rows, up in (('upper', UPPER_BLADE, 1), ('lower', LOWER_BLADE, -1)):
+        rings = []
+        for x, w, t, zb in rows[::-1]:   # bow first, as scale_lames reads its rings
+            if zb is None:   # on the hull: the base follows the deck (or belly) centre, the edges rest on the facets
+                zc = deck_surface(x, 0.0, up > 0) - 0.01 * up
+                ze = deck_surface(x, w, up > 0) - 0.012 * up
+                keel = 0.10
+            else:
+                zc = ze = zb
+                keel = 0.10 if x < 6.25 else 0.0   # flat inner faces wherever the lance's throat runs under them
+            # ring order: port edge, port shoulder, ridge, starboard shoulder, starboard edge, starboard keel, port keel
+            pts = [(w, ze), (w * 0.55, zc + up * t * 0.72), (0.0, zc + up * t), (-w * 0.55, zc + up * t * 0.72), (-w, ze),
+                   (-w * 0.45, zc - up * keel), (w * 0.45, zc - up * keel)]
+            if up < 0:
+                pts = pts[::-1]
+            rings.append([(x, y, z) for y, z in pts])
+        ob = K.loft_rings('S10_mandible_%s' % tag, rings, 'siron')
+        K.mass('Bow blade, %s' % tag, ob, 'black iron plate',
+               note='the hooded maw\'s %s blade: a forged wedge rooted in the hull, running past the lance\'s throat to the point' % tag)
+        # the spearhead's chevron lames on its outer faces (the four faces from edge to edge over the ridge)
+        plate_jobs.append(('mandible%s' % tag[0], 'lames', rings, dict(faces=[0, 1, 2, 3] if up > 0 else [3, 4, 5, 6], pitch=0.22,
+                                                                    mats=('siron',), seed=70 + (up > 0), angle=24,
+                                                                    inv='bow_plates', closed=False, cheek=True)))
+        # gold-bronze edge rails along both blade edges, from the hull to the point
+        for side in (1, -1):
+            pts = [(x, side * w * 1.0, (deck_surface(x, w, up > 0) - 0.012 * up) if zb is None else zb) for x, w, t, zb in rows]
+            V, F = [], []   # K.rib's bars without its 0.45 keep-outs (they would strip the spearhead's own lames)
+            for a_, b_ in zip(pts, pts[1:]):
+                vv, ff = HP.rod(Vector(a_), Vector(b_), 0.0175, 4)
+                o = len(V); V += vv; F += [tuple(i + o for i in f) for f in ff]
+            K._obj('S10_mandible_%s_trim_%s' % (tag, 'p' if side > 0 else 's'), V, F, 'sun_gold', grp='hull')
+
+
 def deck_z(x, y):
     _, hw, zt, zb, kt, kb, dwf = st_at(x)
     dw = hw * dwf
@@ -305,9 +366,16 @@ def build(K):
 
     # ---------------- the bow: the spearhead runs into the Oath lance's muzzle collar (one emitter in the point) ----------------
     LZ = -0.02   # the point's height (mid height: a blade, never a stem)
-    K.spinal('L1', (5.75, 0.0, LZ), TIP - 5.75, r=0.3, point=(0.5, 0.47, 0.72), depth=0.26, slot='F', weapon='lance', inv='lance',
-             note='the Oath lance (lance F, 1 shot): one emitter set in the spearhead\'s point: a heavy forged collar, a dark bore about 0.45 across (a third of the concept\'s opening), an ember lens set shallow in it')
-    K.features[-1].update(what='oath lance, one emitter in the point (fixed)', route='hand-built')
+    # issue 3829 (Neon's Dec 13 look; Ryan: "add those blades over the front cannon too so it matches concept and hides the
+    # cannon a bit"): the lance no longer runs out to the point as a banded pipe. Its bronze throat sits just ahead of the
+    # hull's face (MAW_X) and two forged blades, the concept's upper and lower mandibles, run on past it to the point, so the
+    # emitter glows from a hooded maw between them. The blades stay above and below the lance's firing lane and keep its
+    # whole slot F arc open to the sides (the fit check's ARC and LANE).
+    MAW_X = 6.72   # the bore (1.7 x depth deep) must open ahead of the hull's front face at 6.3, or that face caps the ember
+    K.spinal('L1', (5.75, 0.0, LZ), MAW_X - 5.75, r=0.25, point=(0.5, 0.47, 0.72), depth=0.2, maw=True, slot='F', weapon='lance',
+             inv='lance', note='the Oath lance (lance F, 1 shot): one emitter in a hooded maw at the point: a forged bronze throat set back between the two bow blades, a deep bore with bronze focusing rings and a wide ember glow at its back')
+    K.features[-1].update(what='oath lance, one emitter in the hooded bow maw (fixed)', route='hand-built')
+    bow_blades(K, LZ, plate_jobs)
     # the dorsal ridge (the Board, rev 2: the concept's strongest line): a raised, plated armoured spine from the lance housing to
     # the spire block, so the top view reads as a blade with a keel. Its forward run to station 30 percent is the lance's power
     # trunk (designs.md); aft of it the ridge carries the reactor's feeds on to the spine block.
@@ -975,7 +1043,7 @@ def build(K):
     K.change('The battery ports are S8\'s heavy broadside mount (forged surround, ball mantlet, a real barrel) scaled to the hull (14.5 / 27, then 1.2 times on Ryan\'s "slightly bigger")',
              'Ryan, Nov 20 2026: the concept\'s open tube ports read as torpedo tubes in game; he picked S8\'s gun mounts "sized appropriately for the ship size", which also ties the Vigil to S8\'s family')
     K.open_item('The belly is designed here; the concept shows no underside')
-    K.open_item('Frost-white markings and the half-sun crest are paint (the Sunward stack), not modelled')
+    K.open_item('Frost-white markings are paint (the Sunward stack), not modelled; the half-sun insignia is modelled bronze on its own deck plate (kit warm_shell, issue 3829)')
 
 
 INV_NOTES = {}
