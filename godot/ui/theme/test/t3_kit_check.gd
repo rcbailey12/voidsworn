@@ -109,6 +109,11 @@ func _check_enter() -> void:
 	var mid := Kit.face_span(p, p.size.y * 0.5, 1.0)
 	check(top.y <= top.x, "no scan face on the outer bevel (y 2)")
 	check(near_top.x > mid.x and mid.x >= 7.0 and mid.y <= p.size.x - 7.0, "the scan span narrows at the chamfer (%s at y 10, %s mid)" % [str(near_top), str(mid)])
+	# a node without a kit frame (no t3_style meta) gives its full width, with no engine error (map D2, issue 3809)
+	var plain := Control.new(); plain.size = Vector2(200, 80)
+	check(Kit.face_span(plain, 40.0, 1.0) == Vector2(0.0, 200.0) and Kit.face_span(plain, 90.0, 1.0) == Vector2.ZERO,
+		"a plain node's face is its full width inside its height")
+	plain.free()
 	var cut_x := 18.0 - 10.0 / Kit.CHAMFER_SLOPE
 	check(near_top.x > cut_x + 6.0, "at y 10 the scan starts inside the cut (x %.1f past the outline at %.1f)" % [near_top.x, cut_x])
 	await _wait(Kit.SCAN_TIME + 0.15)

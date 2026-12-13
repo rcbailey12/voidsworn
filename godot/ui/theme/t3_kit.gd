@@ -338,7 +338,8 @@ static func _make_scan(node: Control, k: float) -> Node2D:
 static func face_span(node: Control, y: float, k: float) -> Vector2:
 	var w := node.size.x
 	var h := node.size.y
-	var style = node.get_meta("t3_style", null)
+	# A null default counts as no default in get_meta, so a plain node would log an error: ask has_meta first.
+	var style = node.get_meta("t3_style") if node.has_meta("t3_style") else null
 	if style == null:
 		return Vector2(0.0, w) if y >= 0.0 and y <= h else Vector2(0.0, 0.0)
 	var spec: Dictionary = ART_SPECS["t3_frame_identity" if style == IDENTITY else "t3_frame_utility"]
