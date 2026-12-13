@@ -19,8 +19,15 @@ foreach ($outside in @((Join-Path $parent "voidsworn-run-$id\bench"), ($vtFixtur
   if (-not $refused) { throw "a bench home outside voidsworn_test was accepted: $outside" }
 }
 if ((Get-Content -LiteralPath $helper -Raw) -match 'LB_HOME = Join-Path \$work') { throw 'the bench home is back in the TEMP work folder' }
-$scratch = Join-Path $parent "colab-review-selftest-$id"
-$null = [IO.Directory]::CreateDirectory($scratch)
+# Keep the nested run and provenance paths below Windows PowerShell's path limit.
+$scratchName = 'cr' + $id.Substring(0, 8)
+$scratch = Join-Path $parent $scratchName
+$priorEnv = @{}
+foreach ($name in @('USERPROFILE', 'LOCALAPPDATA', 'PC_RUNNER_TEST', 'PC_TEST_PROCESS_TREE',
+                    'PC_TEST_EPHEMERAL_FACTS', 'TEST_RELAY_DATE', 'TEST_RELAY')) {
+  $priorEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+}
+$null = New-Item -ItemType Directory -Path $scratch
 try {
   [IO.File]::WriteAllText((Join-Path $scratch 'review.py'), $reviewPython)
   [IO.File]::WriteAllText((Join-Path $scratch 'check_review.py'), @'
@@ -169,14 +176,17 @@ assert [ship["id"] for ship in selected["ships"]] == [other]
 capture = root / "bench"
 output = root / "output"
 origin = dict(source_commit=pin, source_dirty=False, source_diff_sha256="", stage=pictures.PRE_MERGE_STAGE)
-rows = []
-for cam, size in ((26, (1920, 1080)), (170, (400, 240))):
-    name = f"cam{cam}.png"
+
+
+def still(ship, name, cam, size):
     image = Image.new("RGB", size, "#4a3450")
     pictures.save_picture(image, capture / name, pictures.PRE_MERGE_STAGE, [{"sources": [origin], **origin,
                           "picture_name": name, "date": "2026-12-13T00:00:00Z", "image_sha256": "0" * 64}])
-    rows.append(dict(sky="world", cam=cam, code=code, file=name,
-                     glb_sha256=plan["ships"][0]["sha256"][code + ".glb"]))
+    return dict(sky="world", cam=cam, code=ship["code"], file=name,
+                glb_sha256=ship["sha256"][ship["code"] + ".glb"])
+
+
+rows = [still(plan["ships"][0], "a.png", 26, (1920, 1080)), still(plan["ships"][0], "b.png", 170, (400, 240))]
 put(capture / "bench.json", dict(commit=pin[:8], stills=rows))
 review.pack(pictures, plan, capture, output)
 for row in rows:
@@ -197,13 +207,113 @@ except ValueError as exc:
     assert "downloaded GLB" in str(exc)
 else:
     raise AssertionError("A capture from a different GLB passed")
+rows[0]["glb_sha256"] = plan["ships"][0]["sha256"][code + ".glb"]
+second = selected["ships"][0]
+plan["ships"].append(second)
+rows.extend([still(second, "c.png", 26, (400, 240)), still(second, "d.png", 170, (400, 240))])
+put(capture / "bench.json", dict(commit=pin[:8], stills=rows))
+(capture / "DONE.txt").write_text(pin[:8] + " \n")
+put(root / "plan.json", plan)
 print("PASS verified download gate, partial selection, private install, manifest and byte identity, labels and crops")
 '@)
   Invoke-Checked python.exe @('-B', (Join-Path $scratch 'check_review.py'), $scratch, $repo)
+
+  # Give the real bat a TEMP-only tools_live with no verifier, installer, look bench or network relay.
+  $python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
+  $env:LOCALAPPDATA = [IO.FileInfo]::new($python).Directory.Parent.Parent.Parent.FullName
+  $env:USERPROFILE = $scratch
+  $env:PC_RUNNER_TEST = '1'
+  $env:PC_TEST_PROCESS_TREE = '[]'
+  $env:PC_TEST_EPHEMERAL_FACTS = ''
+  $pc = Join-Path $scratch 'Downloads\voidsworn_test'
+  $version = '123456789abc'
+  $tools = Join-Path $pc "tools_live\$version"
+  $fakePc = Join-Path $tools 'pc'
+  $null = [IO.Directory]::CreateDirectory($fakePc)
+  [IO.File]::WriteAllText((Join-Path $pc 'tools_live\current.txt'), $version)
+  foreach ($file in @('picture_provenance.py', 'picture_font.json')) {
+    Copy-Item -LiteralPath (Join-Path $repo "tools\$file") -Destination $tools
+  }
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ephemeral.ps1') -Destination $fakePc
+  [IO.File]::WriteAllText((Join-Path $fakePc 'facts.json'), '{}')
+  [IO.File]::WriteAllText((Join-Path $fakePc 'relay_push.ps1'), @'
+param($Job, $Folder, $Mode)
+$ErrorActionPreference = 'Stop'
+$faction = Split-Path -Leaf $Folder
+$code = @{deathless = 'D9_23'; voidsworn = 'V16_37'}[$faction]
+if (-not $code -or $Mode -cne 'staged' -or $Job -cne "r547-$faction-$env:TEST_RELAY_DATE") { throw 'wrong relay' }
+foreach ($file in @('build-sha256.txt', "$($code)_cam26.png", "$($code)_cam170.png", 'contact.jpg', 'review.json')) {
+  if (-not (Test-Path -LiteralPath (Join-Path $Folder $file) -PathType Leaf)) { throw "missing $file" }
+}
+$log = Join-Path $env:USERPROFILE 'attempts.txt'
+[IO.File]::AppendAllText($log, "$Folder`n")
+if ($env:TEST_RELAY -eq 'fail') { exit 23 }
+if ($env:TEST_RELAY -eq 'unverified' -and $faction -eq 'voidsworn') { exit 0 }
+Write-Output "RELAY2 OK pc-out-$Job $('a' * 40) 8"
+'@)
+  . (Join-Path $fakePc 'ephemeral.ps1')
+  $bench = New-EphemeralDir -Kind colab_review -RunId "bench-$id" -CeilingSeconds 3600 -Issue '3797'
+  $runName = "colab-review-$id"
+  $capture = Join-Path $bench.Path "runs\$runName"
+  $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $capture))
+  Copy-Item -LiteralPath (Join-Path $scratch 'bench') -Destination $capture -Recurse
+  [IO.File]::WriteAllText((Join-Path $bench.Path '.voidsworn-run-active'), '')
+  $hash = 'A' * 64
+  [IO.File]::WriteAllLines((Join-Path $bench.Path 'build-sha256.txt'), @(
+    "gen/manifest.json BEFORE $hash AFTER $hash", "assets/ships/manifest.json BEFORE $hash AFTER $hash"))
+  $selector = 'deathless_E13,voidsworn_S10'
+  Save-ReviewReceipt $bench.Path (Join-Path $scratch 'plan.json') (Join-Path $pc 'fleet_review_fixture') $selector $version $runName
+  $receipt = Read-JsonFile (Join-Path $bench.Path 'review_receipt.json')
+  $env:TEST_RELAY_DATE = $receipt.relay_date
+  $env:TEST_RELAY = 'fail'
+  $logPath = Join-Path $scratch 'attempts.txt'
+  try {
+    Publish-Review $bench.Path $pc $tools $python
+    throw 'The planted relay failure passed'
+  } catch {
+    if ($_.Exception.Data['ExitCode'] -ne 23) { throw }
+  }
+  $first = Split-Path -Parent ([IO.File]::ReadAllText($logPath).Trim())
+  if ((Read-JsonFile $bench.ManifestPath).status -ne 'failed' -or
+      (Read-JsonFile (Join-Path $first '.ephemeral.json')).status -ne 'failed' -or
+      -not (Test-Path -LiteralPath (Join-Path $bench.Path '.voidsworn-run-failed')) -or
+      -not (Test-Path -LiteralPath (Join-Path $capture 'a.png'))) { throw 'Lost failed bench or pictures' }
+  Write-Host 'PASS staged relay exit 23 kept the captures and marked the bench and output failed'
+
+  $env:TEST_RELAY = 'unverified'
+  try {
+    Publish-Review $bench.Path $pc $tools $python -Retry
+    throw 'An unverified second faction completed the bench'
+  } catch {
+    if ($_.Exception.Message -notlike 'No verified staged relay for r547-voidsworn-*') { throw }
+  }
+  if ((Read-JsonFile $bench.ManifestPath).status -ne 'failed') { throw 'Missing relay proof cleared the failure' }
+  Write-Host 'PASS exit 0 without confirmation for the second faction kept the bench failed'
+
+  $env:TEST_RELAY = 'pass'
+  $bat = Join-Path $PSScriptRoot 'jobs\colab_review_bench.bat'
+  Invoke-Checked $bat @('--resume', $bench.Path)
+  $attempts = [IO.File]::ReadAllLines($logPath)
+  $published = Split-Path -Parent $attempts[3]
+  $meta = Read-JsonFile $bench.ManifestPath
+  if ($attempts.Count -ne 5 -or $published -eq $first -or $published -eq (Split-Path -Parent $attempts[1]) -or
+      $attempts[3] -ne (Join-Path $published 'deathless') -or $attempts[4] -ne (Join-Path $published 'voidsworn') -or
+      $meta.status -ne 'passed' -or $meta.exitCode -ne 0 -or
+      (Read-JsonFile (Join-Path $published '.ephemeral.json')).status -ne 'passed' -or
+      (Read-JsonFile (Join-Path $attempts[3] 'review.json')).pin -cne $receipt.pin) { throw 'Resume failed' }
+  Write-Host 'PASS --resume repacked the same pin into a new output, verified both staged relays and completed the bench'
+  try {
+    Publish-Review $bench.Path $pc $tools $python -Retry
+    throw 'Resume accepted an already completed bench'
+  } catch {
+    if ($_.Exception.Message -notlike 'Expected a failed colab_review*') { throw }
+  }
+  Write-Host 'PASS --resume refused a completed bench'
   Write-Host "PASS PowerShell $($PSVersionTable.PSVersion) ParseFile, zero errors"
 } finally {
+  foreach ($name in $priorEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $priorEnv[$name]) }
   $resolved = Get-Item -LiteralPath $scratch -Force
-  if ($resolved.FullName -ieq (Join-Path $parent "colab-review-selftest-$id") -and
+  if ($resolved.FullName -ieq (Join-Path $parent $scratchName) -and
       -not ($resolved.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     Remove-Item -LiteralPath $resolved.FullName -Recurse -Force
   }
