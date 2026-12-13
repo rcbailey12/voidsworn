@@ -220,6 +220,42 @@ def paint_station(objs, maps, textures):
     return windows
 
 
+STENCIL_SIZE = 30
+_STENCIL = None      # (font, record), resolved once by stencil_font() at the start of a production run
+
+
+def stencil_font(size=STENCIL_SIZE):
+    """the stencil text font, resolved once per run before any tile bake (a font problem fails in seconds, not after the
+    GPU tiles): the game's own UI mono from the repo, so the PC and Colab bake the same stencil; Consolas or a Linux mono
+    only if it is missing (issue 3783: the Colab station bake died on a Windows-only font path). Returns (font, record);
+    the record (file, sha256, weight) goes into the manifest so a bundled and a fallback render can be told apart."""
+    global _STENCIL
+    if _STENCIL is not None:
+        return _STENCIL
+    from PIL import ImageFont
+    for path in (str(REPO / 'godot/ui/theme/fonts/AzeretMono-VF.ttf'), 'C:/Windows/Fonts/consola.ttf',
+                 '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+                 '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf'):
+        try:
+            font = ImageFont.truetype(path, size)
+        except OSError:
+            continue
+        if path.endswith('-VF.ttf'):
+            try:
+                font.set_variation_by_name('Regular')      # a variable font opens at its first named weight (Thin)
+            except (AttributeError, OSError):
+                pass                                       # an older Pillow keeps the default weight
+        _STENCIL = font, dict(file=os.path.basename(path), sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+                              weight=' '.join(font.getname()[1:]), size=size)
+        return _STENCIL
+    try:
+        font = ImageFont.load_default(size)
+    except TypeError:                                      # Pillow before 10.1 has no sized default
+        font = ImageFont.load_default()
+    _STENCIL = font, dict(file='pillow default', sha256=None, weight='', size=size)
+    return _STENCIL
+
+
 def fine_details(maps, out):
     """Ordered service covers, vents and flush fasteners in PBR, not geometry.
 
@@ -249,7 +285,7 @@ def fine_details(maps, out):
                     hd.line((x-8, y, x+8, y), fill=-.007, width=5)
             for y in range(1100, 1390, 37):
                 hd.rounded_rectangle((190, y, 650, y+21), radius=7, fill=-.007)
-            font = ImageFont.truetype('C:/Windows/Fonts/consola.ttf', 30)
+            font = stencil_font()[0]
             md.text((210, 835), 'EVA  /  04', font=font, fill=95)
             md.text((210, 1420), 'RETURN', font=font, fill=75)
             for x,y in ((80,80),(1900,80),(80,1900),(1900,1900)):
@@ -529,6 +565,8 @@ def main():
     ap.add_argument('--reuse-tiles', action='store_true')
     ap.add_argument('--t2-glb', type=Path, help='Reuse installed detail and relief tiles with neutral albedos')
     a = ap.parse_args(sys.argv[sys.argv.index('--')+1:])
+    stencil = stencil_font()[1]
+    print('T2 STENCIL FONT', stencil, flush=True)
     out, project = Path(a.out), Path(a.project)
     out.mkdir(parents=True, exist_ok=True)
     textures = out / 'textures'
@@ -618,6 +656,7 @@ def main():
           windows=window_counts, paint_direction=paint_direction,
           paint_stack='tools/blender/kits/hegemony/stack.py',
           maps=dict(resolution=RES, tile_world=TILE_WORLD, texels_per_unit=RES/TILE_WORLD),
+          stencil_font=stencil,
           source_hashes=source_hashes()))
     bpy.ops.wm.save_as_mainfile(filepath=str(out/'station_T2_painted.blend'))
     # Blender's material-inferred export can insert a white COLOR_0 and put
