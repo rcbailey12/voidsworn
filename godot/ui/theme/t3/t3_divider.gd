@@ -22,7 +22,7 @@ func setup(k_: float, style_: StringName, fine_ := false) -> void:
 	k = maxf(0.1, k_)   # never zero: the tick and segment loops step by k
 	style = style_
 	fine = fine_
-	custom_minimum_size = Vector2(0, maxi(3, roundi((10.0 if style == &"identity" or fine else 3.0) * k)))
+	custom_minimum_size = Vector2(0, maxi(3, roundi((10.0 if style == &"identity" else (8.0 if fine else 3.0)) * k)))
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 

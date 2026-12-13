@@ -829,7 +829,7 @@ static func section_head(text: String, k: float) -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.name = "SectionHead"
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_theme_constant_override("separation", px(6, k))
+	v.add_theme_constant_override("separation", px(3, k))
 	var l := Label.new()
 	l.text = text.to_upper()
 	l.add_theme_font_override("font", GS.sheet_medium())
