@@ -25,7 +25,7 @@ Read only the relevant sections of `docs/RULEBOOK.md`, `.claude/rules/pc-harness
 3. `#3245` final bake: its tracker still needs each faction's Ryan R547 OK (cam 26/170) and a final pin before any bulk bake (Artoo, Dec 12 23:57 UTC); Colab so far proves a strict dry run only. Plan route: Colab Pro A100 in regular Windows Chrome (inputs at `Downloads\voidsworn_inputs`), verify with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat --strict`.
 4. Publish signed-off fleet + Station V2 into `build\godot` and the `#3219` H9E swap (only after `#3245` passes and Ryan signs off).
 5. `#3540` six-faction Battles 1 to 3 readability pass, fresh Windows export (`tools/pc/jobs/g2_export.bat`), then Ryan's `#3549` audio/feel playtest.
-Also owed: `#3130` layered weapons PC frame-time rerun and Ryan's before/after look (PR `#3663` merged, on by default).
+Also owed: the combined-build quiet-PC frame-time receipt (1080p and 4K) for W2 layered weapons, on by default since PR `#3663`; Ryan's W2 look and the FT5 comparison (5.00 ms 4K GPU) are recorded on that PR (Artoo on `#3123`).
 
 **Hard holds (do not build, merge, install or delete before playtest)**
 - Never install/publish ships into `build\godot` until `#3245` finishes and Ryan signs off. Keep `C.playtest_default = true`.
