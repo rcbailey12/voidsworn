@@ -250,12 +250,23 @@ def room_boxes():
     return sorted(out, key=lambda r: r['name'])
 ROOMS = room_boxes() if DESTRUCT_V2 else []
 
-def world_bvh(objs):
+def world_bvh(objs, keep=None):
+    """one BVH of the objects in world space; keep(material) picks the faces of an object it is given for (default every face)"""
     bm = bmesh.new(); dg = bpy.context.evaluated_depsgraph_get()
     for o in objs:
         oe = o.evaluated_get(dg); me = oe.to_mesh(); t = bmesh.new(); t.from_mesh(me); t.transform(o.matrix_world)
+        if keep and o in keep:
+            mats = list(me.materials)
+            drop = [f for f in t.faces if not keep[o](mats[f.material_index] if f.material_index < len(mats) else None)]
+            if drop: bmesh.ops.delete(t, geom=drop, context='FACES')
         tm = bpy.data.meshes.new('_t'); t.to_mesh(tm); t.free(); bm.from_mesh(tm); bpy.data.meshes.remove(tm); oe.to_mesh_clear()
     T = BVHTree.FromBMesh(bm); return T, bm
+
+def own_surface_on_hull(m):
+    """a hull-role face the baked export writes as its own surface: neither the hull atlas nor hull trim marked hull_surface
+    (issue 3783: an Ashfall work-lamp lens, p3_slit_b, on a hull-role trim piece). check_export measures breach clearance from
+    every such surface as a part, so the anchor search must too. An unbaked test export writes every hull face as <CODE>_hull."""
+    return not UNBAKED and m is not None and not m.get('p3_textured') and not m.get('hull_surface')
 
 skin_states = []
 for o in hull_src:      # Surface anchors use the outside only. Restore thickness before copying the ship.
@@ -263,7 +274,12 @@ for o in hull_src:      # Surface anchors use the outside only. Restore thicknes
     if sk:
         skin_states.append((sk, sk.show_viewport, sk.show_render))
         sk.show_viewport = False; sk.show_render = False
-HT, hbm = world_bvh(hull_src); PT, pbm = world_bvh(part_src) if part_src else (None, None)
+HT, hbm = world_bvh(hull_src)
+# The breach clearance obstacles are what check_export counts as part surfaces: the parts plus any hull-role face the export
+# writes as its own surface. Before issue 3783 only the parts counted here, so C19_51 hp_breach_0 passed the search at 0.0313
+# from the parts and failed the baked check at 0.0289 from a lamp lens on a hull trim piece (Colab batch A).
+lens_src = [o for o in hull_src if any(own_surface_on_hull(m) for m in o.data.materials)]
+PT, pbm = world_bvh(part_src + lens_src, {o: own_surface_on_hull for o in lens_src}) if part_src or lens_src else (None, None)
 
 def core_point(bm):
     """centre of mass of the hull blocks (signed-volume weighted), on the centreline"""
