@@ -496,7 +496,7 @@ func _save_shot(img: Image, filename: String, ship: Dictionary, code: String, in
 	var full_path := out.path_join(filename)
 	var stage: String = Provenance.capture_stage()
 	# Run 5: the provenance strip goes in a footer under the picture, so it never covers screen content.
-	if Provenance.save_png(img, full_path, stage, true) != OK:
+	if preload("res://tools/picture_provenance.gd").save_png(img, full_path, stage, true) != OK:
 		printerr("shipyard_r6_shots: FAIL picture_provenance.save_png failed for ", filename)
 		return false
 	if not FileAccess.file_exists(full_path) or not FileAccess.file_exists(full_path + ".provenance.json"):
