@@ -1,6 +1,7 @@
 'use strict';
 // Refs #3773. Real Git, isolated local origins and the production PowerShell entry point.
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -60,10 +61,23 @@ try {
   put(path.join(seed, '.gitignore'), '.godot/\n*.ignored\n');
   const historic = Buffer.from([0, 255, 42, 13, 10]);
   put(path.join(seed, 'previous.bin'), historic);
+  const bat = 'echo one\necho two\n';
+  const tree = {
+    'tools/pc/old.bat': Buffer.from(bat.replace(/\n/g, '\r\n')),
+    'tools/pc/older.CMD': Buffer.from('echo cmd\r\n'),
+    'tools/pc/old data.bin': Buffer.concat([Buffer.alloc(80000, 255), historic]),
+    'tools/empty': Buffer.alloc(0)
+  };
+  for (const [rel, bytes] of Object.entries(tree)) {
+    put(path.join(seed, rel), /\.(bat|cmd)$/i.test(rel) ? bytes.toString().replace(/\r\n/g, '\n') : bytes);
+  }
+  put(path.join(seed, 'tools/old.bin'), historic);
+  put(path.join(seed, 'tools/pc/work_issue.bat'), 'echo work\n');
   git('-C', seed, 'add', '.');
   git('-C', seed, 'commit', '-qm', 'first');
   const first = git('-C', seed, 'rev-parse', 'HEAD');
-  git('-C', seed, 'commit', '-q', '--allow-empty', '-m', 'tip');
+  git('-C', seed, 'rm', '-qr', 'tools');
+  git('-C', seed, 'commit', '-qm', 'tip without the old tools');
   git('clone', '-q', '--bare', seed, origin);
   git('clone', '-q', '--mirror', origin, mirror);
   const good = job('pilot_alpha');
@@ -114,6 +128,23 @@ try {
   put(path.join(collision, 'godot', replaced), historic);
   const kept = job('listed', /keep list/);
   const backup = (lane, n) => path.join(root, 'runner_backups', lane + '_2026120' + n + '_123456');
+  const receipts = path.join(root, 'runner_backups/rotated_backups.jsonl');
+  const candidate = n => backup('build_e', n);
+  for (const [rel, bytes] of Object.entries(tree)) put(path.join(candidate(1), rel), bytes);
+  put(path.join(candidate(2), 'old.bin'), historic); // Outside tools, even though the bytes are on main.
+  put(path.join(candidate(3), 'tools/pc/old.bat'), 'echo one\r\necho two\n');
+  put(path.join(candidate(4), 'tools/Old.bin'), historic); // Git paths are case sensitive.
+  const loose = put(path.join(candidate(5), 'tools/loose'), 'only a loose object');
+  git('--git-dir=' + mirror, 'hash-object', '-w', '--no-filters', loose);
+  put(path.join(candidate(6), 'tools/old.bin'), historic);
+  put(path.join(candidate(6), 'tools/unknown'), 'unpublished');
+  put(path.join(backup('work217', 1), 'tools/work_issue.bat'), 'echo work\r\n');
+  for (const n of [7, 8, 9]) {
+    put(path.join(candidate(n), 'tools/retained'), 'keep');
+    put(path.join(backup('work217', n), 'tools/retained'), 'keep');
+  }
+  put(path.join(root, 'lane_tools_source', 'a'.repeat(40), 'historic'), 'saved');
+  put(path.join(backup('build_d', 4), 'tools/historic'), 'saved');
   for (const lane of ['build', 'build_d']) {
     put(path.join(root, lane, 'tools/current'), 'live');
     for (let i = 1; i <= 7; i++) put(path.join(backup(lane, i), 'tools/current'), 'live');
@@ -129,8 +160,16 @@ try {
   assert.match(dry, /would remove .*pilot_alpha.*ship checkout/, dry);
   assert.match(dry, /kept .*collision.*existing ship save/, dry);
   assert.match(dry, /would rotate backup build_d_20261201/, dry);
+  assert.match(dry, /would rotate backup build_e_20261201/, dry);
+  assert(!fs.existsSync(receipts) && fs.existsSync(candidate(1)));
   assert(!fs.existsSync(saved) && fs.existsSync(path.join(good, 'godot', replaced)) && fs.existsSync(backup('build', 1)));
-  const log = clean('--low-space');
+  const trace = path.join(temp, 'git-trace.jsonl');
+  const log = clean('--low-space', { GIT_TRACE2_EVENT: trace });
+  const commands = read(trace).trim().split('\n').map(line => JSON.parse(line)).filter(e => e.event === 'start');
+  const count = arg => commands.filter(e => e.argv.includes(arg)).length;
+  assert.equal(count('--full-history'), 1, 'one main path index across all lanes');
+  assert.equal(count('--stdin-paths'), 10, 'one hash batch per backup needing the mirror');
+  assert.equal(count('--batch'), 4, 'one restore batch per mirror-backed rotation');
   for (const { home, repo, hold, receipt, result } of jobs.values()) {
     const decision = log.split(/\r?\n/).find(line => line.includes(repo + ' (ship checkout'));
     assert(decision, log);
@@ -159,7 +198,50 @@ try {
   assert.match(log, /rotated out backup build_20261201_123456 .*1 by mirror blob/);
   assert.match(log, /rotated out backup build_d_20261201_123456 .*disk free before \d+ bytes, after \d+ bytes/);
   assert.match(log, /kept backup build_d_20261202_123456.*2 files found nowhere else/);
+  for (let n = 1; n <= 9; n++) assert.equal(fs.existsSync(candidate(n)), n !== 1, log);
+  assert.deepEqual(fs.readFileSync(path.join(candidate(6), 'tools/old.bin')), historic);
+  assert.match(log, /kept backup build_e_20261206.*1 files found nowhere else/);
+  const rows = read(receipts).trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(rows.length, 7, log);
+  const receiptFor = dir => rows.find(r => r.backup === path.basename(dir));
+  assert.equal(receiptFor(backup('build', 4)).files[0].proof, 'copy');
+  assert.equal(receiptFor(backup('build_d', 4)).files.find(f => f.rel === 'tools/historic').proof, 'snapshot');
+  assert.equal(receiptFor(backup('work217', 1)).files[0].repoPath, 'tools/pc/work_issue.bat');
+  const receipt = receiptFor(candidate(1));
+  assert(Number.isFinite(Date.parse(receipt.time)));
+  assert.deepEqual(receipt.files.map(f => f.rel).sort(), Object.keys(tree).sort());
+  const sha256 = bytes => createHash('sha256').update(bytes).digest('hex').toUpperCase();
+  for (const file of receipt.files) {
+    assert.equal(file.proof, 'mirror');
+    assert.equal(file.commit, first);
+    assert.equal(file.repoPath, file.rel);
+    assert.equal(git('--git-dir=' + mirror, 'rev-parse', file.commit + ':' + file.repoPath), file.blob);
+    const blob = spawnSync('git', ['--git-dir=' + mirror, 'cat-file', 'blob', file.blob], { env, cwd: fixture, windowsHide: true });
+    assert.equal(blob.status, 0);
+    assert.equal(file.transform, /\.(bat|cmd)$/i.test(file.rel) ? 'lf_to_crlf' : 'none');
+    const bytes = file.transform === 'none' ? blob.stdout : Buffer.from(blob.stdout.toString('latin1').replace(/\n/g, '\r\n'), 'latin1');
+    const restored = put(path.join(fixture, 'restored', file.rel), bytes);
+    assert.equal(sha256(fs.readFileSync(restored)), file.sha256);
+    assert.equal(file.sha256, sha256(tree[file.rel]));
+  }
   assert.match(log, /free space before: \d+ bytes/);
   assert.match(log, /free space after: \d+ bytes/);
-  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, per-lane backup rotation and disk report');
+  // Simulate a bad restore by replaying a real CRLF receipt without its transform.
+  const replay = put(path.join(fixture, 'replay.ps1'), `
+. $env:REFRESH -Build build_e -BackupLibrary
+$file = ConvertFrom-Json -InputObject $env:RECORDED_FILE
+Assert-BackupRestore $env:PC_TEST_MIRROR @($file)
+$file.transform = 'none'
+try { Assert-BackupRestore $env:PC_TEST_MIRROR @($file) }
+catch {
+  if ($_.Exception.Message -like 'restore mismatch for *') { exit 0 }
+  throw
+}
+throw 'accepted the wrong restore bytes'
+`);
+  run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', replay], {
+    REFRESH: path.join(path.dirname(janitor), 'lane_tools_refresh.ps1'),
+    RECORDED_FILE: JSON.stringify(receipt.files.find(f => f.rel.endsWith('.bat')))
+  });
+  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, batched rotation, receipt replay, mismatch hold and disk report');
 } finally { removeTestDir(fixture); }

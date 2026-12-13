@@ -1810,6 +1810,8 @@ function Clear-LaneBackups($dryRun, $mirror, $limit) {
     $lanes = @(Get-ChildItem -LiteralPath $backups -Directory -Force | ForEach-Object {
       if ($_.Name -match '\A(build(?:_[b-m])?|work217)_\d{8}_\d{6}\z') { $Matches[1] }
     } | Sort-Object -Unique)
+    # All lanes use the same main history, even though each imports its own refresh settings.
+    $backupHistory = @{}
     foreach ($laneName in $lanes) {
       if ((Test-DeepTarget) -or (Cleanup-Paused)) { return }
       if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: lane backups remain to be checked'; return }
@@ -1818,7 +1820,7 @@ function Clear-LaneBackups($dryRun, $mirror, $limit) {
         # Never start a refresh. Import only the proof used by a rotating install, under its own lock.
         . (Join-Path $PSScriptRoot 'lane_tools_refresh.ps1') -Build $laneName -BackupLibrary
         $refreshLock = Open-CleanupLock (Join-Path $root 'lane_tools_refresh.lock') $dryRun
-        Remove-OldBackups $mirror $dryRun {
+        Remove-OldBackups -mirror $mirror -preview $dryRun -history $backupHistory -guard {
           param($candidate)
           if ((Test-DeepTarget) -or (Cleanup-Paused)) { return $false }
           if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: lane backups remain to be checked'; return $false }

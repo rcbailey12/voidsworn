@@ -16,7 +16,9 @@ function installQueueHelper(dir) {
 const script = fs.readFileSync(path.join(__dirname, 'lane_tools_refresh.ps1'), 'utf8').replace(/\r\n/g, '\n');
 
 assert.doesNotMatch(script, /\/(?:mir|purge|mov|move)\b/i, 'robocopy must keep destination files');
-assert.doesNotMatch(script, /\bStop-Process\b|\[IO\.File\]::Delete\b/i, 'refresh leaves processes alone');
+assert.doesNotMatch(script, /\bStop-Process\b/i, 'refresh leaves processes alone');
+assert.deepEqual(script.match(/^.*\[IO\.File\]::Delete.*$/gmi), ['    foreach ($tempFile in $temps) { [IO.File]::Delete($tempFile) }']);
+assert.match(script, /\$path = \[IO\.Path\]::GetTempFileName\(\)\n +\$temps\.Add\(\$path\)/, 'only private LF temp files enter cleanup');
 // Issue 1194 rotations stay guarded. Issue 2340 adds only the exact failed stage and an empty backup.
 const removes = [...script.matchAll(/Remove-Item\b[^\n]*/g)];
 const fnOf = index => (script.slice(0, index).match(/^function ([\w-]+)/gm) || []).pop();
@@ -459,18 +461,28 @@ function Move-LaneTools([string]$From, [string]$To) {
         const mirror = path.join(root, 'repo-mirror.git');
         const backup = n => path.join(root, 'runner_backups', 'build_2000010' + n + '_000000');
         const active = path.join(root, 'build/tools/pc/tmo.bat');
-        const historic = Buffer.from([0, 10, 13, 255]);
+        const historic = Buffer.from('echo historic\r\n');
         write(active, 'old');
         write(path.join(source, 'main.git/sentinel'), 'fixture');
         write(path.join(source, tree + '-crlf2/pc/tmo.bat'), 'new');
         const oldFile = path.join(backup(1), 'tools/pc/tmo.bat');
         write(oldFile, historic);
-        write(path.join(backup(2), 'tools/unknown'), 'unique');
+        const unknown = path.join(backup(2), 'tools/unknown');
+        write(unknown, 'unique');
+        write(path.join(backup(2), 'tools/wrong-path'), 'echo historic\n');
         for (const n of [3, 4, 5]) write(path.join(backup(n), 'tools/pc/tmo.bat'), 'new');
-        for (const args of [['init', '--bare', mirror], ['--git-dir=' + mirror, 'hash-object', '-w', '--no-filters', oldFile]]) {
-          const git = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
-          assert.equal(git.status, 0, git.stderr);
-        }
+        const seed = path.join(profile, 'seed');
+        const git = (...args) => {
+          const result = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=Fixture',
+            '-c', 'user.email=fixture@example.invalid', ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
+          assert.equal(result.status, 0, result.stderr);
+        };
+        git('init', '-q', '-b', 'main', seed);
+        write(path.join(seed, 'tools/pc/tmo.bat'), 'echo historic\n');
+        git('-C', seed, 'add', '.');
+        git('-C', seed, 'commit', '-qm', 'main tools');
+        git('clone', '--mirror', seed, mirror);
+        git('--git-dir=' + mirror, 'hash-object', '-w', '--no-filters', unknown);
         const first = run('install', profile);
         assert.equal(first.status, 0, first.stdout + first.stderr);
         assert.match(first.stdout, /kept old backups: -NoRotate/);
@@ -484,11 +496,29 @@ function Move-LaneTools([string]$From, [string]$To) {
         const second = run('install', profile, nextCommit, 'build', true);
         assert.equal(second.status, 0, second.stdout + second.stderr);
         assert.match(second.stdout, /rotated out backup build_20000101_000000 .*1 by mirror blob/, second.stdout);
-        assert.match(second.stdout, /kept backup build_20000102_000000.*1 files found nowhere else/);
+        assert.match(second.stdout, /kept backup build_20000102_000000.*2 files found nowhere else/);
         for (const n of [1, 3, 4]) assert(!fs.existsSync(backup(n)), second.stdout);
         assert(fs.existsSync(backup(5)), 'the newest three include both swaps and backup 5');
-        assert.equal(read(path.join(backup(2), 'tools/unknown')), 'unique');
-        console.log('PASS #3773: -NoRotate preserves eligible backups and a rotating refresh checks the local mirror');
+        assert.equal(read(unknown), 'unique');
+        const journal = path.join(backups, 'rotated_backups.jsonl');
+        const records = read(journal).trim().split('\n').map(line => JSON.parse(line));
+        assert.equal(records.length, 3);
+        const file = records.find(r => r.backup === path.basename(backup(1))).files[0];
+        assert.equal(file.proof, 'mirror');
+        assert.equal(file.repoPath, 'tools/pc/tmo.bat');
+        assert.equal(file.transform, 'lf_to_crlf');
+        // The next eligible backup must survive if the journal cannot be opened for append.
+        fs.renameSync(journal, journal + '.saved');
+        fs.mkdirSync(journal);
+        write(oldFile, historic);
+        const secondSwap = fs.readdirSync(backups).find(name => /^build_\d{8}_\d{6}$/.test(name) && !name.startsWith('build_200001'));
+        fs.renameSync(path.join(backups, secondSwap), backup(7));
+        write(active, 'third version');
+        const third = run('install', profile, nextCommit, 'build', true);
+        assert.equal(third.status, 0, third.stdout + third.stderr);
+        assert.match(third.stdout, /kept backup build_20000101_000000.*rotated_backups\.jsonl/, third.stdout);
+        assert.deepEqual(fs.readFileSync(oldFile), historic);
+        console.log('PASS #3773: -NoRotate, same-path mirror proof, CRLF receipt and failed receipt hold');
       }
 
       // Refs #2832. Exercise both production entry points in an isolated lane. The fixture's only helper modes

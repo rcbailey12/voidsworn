@@ -524,11 +524,21 @@ can make the listed folder sizes much larger than the space recovered.
   under `board\saved_YYYYMMDD\<job>\`. It moves untracked `godot\.stage7-replaced-*` folders intact into
   `stage7_replaced\` there. Other edits and untracked files, including ignored files outside known Godot import
   caches, keep the checkout. The job root, `out\`, `out_before_*\`, receipts and stills stay in place.
-- In `runner_backups\`, the newest three `<build>_YYYYMMDD_HHMMSS` folders per lane always stay. Under the
-  refresh lock, each older backup needs a byte match for every file in live tools, a retained newer copy, a saved
-  main snapshot or the local Git mirror. The mirror check uses the raw file bytes without Git filters. A failed
-  proof keeps the entire folder and the log counts unmatched files. A rotating refresh uses the same proof.
+- In `runner_backups\`, the newest three `<build>_YYYYMMDD_HHMMSS` folders per lane always stay. The janitor and
+  rotating refresh share the refresh lock and the same checks. Each older file needs identical bytes in live tools,
+  a retained newer backup or a saved main snapshot, or a verified restore from `repo-mirror.git`. Files outside
+  `tools/` need a retained copy. One unproved file keeps the entire backup. The log counts unmatched files.
   `-NoRotate` installs leave all backups alone.
+- A mirror restore needs that blob at that path in a commit reachable from `refs/heads/main`. Lane `tools/<rel>`
+  maps to repo `tools/<rel>`, except for `work217`, which installs `tools/pc/<rel>`. Rotation hashes the candidates
+  in a batch before locking the mirror. Under the mirror lock it indexes main history once per run and reads the
+  blobs back in one batch per backup. Only `.bat` and `.cmd` with no lone CR or LF use LF for lookup and restore
+  LF as CRLF. All other bytes stay unchanged. Every restored SHA-256 must match.
+- Before removal, rotation appends and reads back one line in `runner_backups\rotated_backups.jsonl`. A write or
+  readback failure keeps the backup. Each line gives the backup name, UTC time and each file's relative path,
+  SHA-256 and proof (`copy`, `snapshot` or `mirror`). For a mirror proof, read the recorded blob with
+  `git cat-file blob` in the mirror, preserve binary output, apply the recorded transform (`none` or `lf_to_crlf`)
+  and check the hash. The receipt also gives the commit and repo path. Dry runs write no receipt.
 
 Issue 3363 adds an oldest-first pass for four finished outputs. It removes only the named output, not its job folder.
 

@@ -257,7 +257,7 @@ function Get-FileKeys([string]$Directory) {
 }
 
 function Get-BackupFileKeys([string]$Directory) {
-  $keys = @{}
+  $keys = [hashtable]::new([StringComparer]::Ordinal)
   if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $keys }
   $sha = [Security.Cryptography.SHA256]::Create()
   try {
@@ -276,35 +276,157 @@ function Get-BackupFileKeys([string]$Directory) {
 }
 
 function Test-KeptElsewhere([string]$Relative, [string]$Hash, $Copies, $Snapshots) {
-  foreach ($copy in $Copies) { if ($copy[$Relative] -eq $Hash) { return $true } }
+  foreach ($copy in $Copies) { if ($copy[$Relative] -eq $Hash) { return 'copy' } }
+  if ($Relative -cnotmatch '^tools/(.+)$') { return }
+  $tool = $Matches[1]
   foreach ($snap in $Snapshots) {
-    $file = Join-Path $snap.FullName $Relative
+    $file = Join-Path $snap.FullName $tool
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
     $item = Get-Item -LiteralPath $file -Force
     Assert-PlainPath $item
     for ($parent = $item.Directory; $parent -and $parent.FullName -ne $snap.FullName; $parent = $parent.Parent) {
       Assert-PlainPath $parent
     }
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Hash) { return $true }
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Hash) { return 'snapshot' }
   }
-  return $false
 }
 
-function Test-BackupBlob($file, $hash, $mirror, $blobIds) {
-  # No autocrlf, attributes or lazy fetch. Cache content IDs only. A GC between backups can remove a blob.
-  $ErrorActionPreference = 'Continue'
-  $PSNativeCommandUseErrorActionPreference = $false
-  $exe = (Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
-  if (-not $blobIds.ContainsKey($hash)) {
-    $blob = & $exe hash-object --no-filters -- $file 2>$null
-    if ($LASTEXITCODE -ne 0 -or $blob -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
-    $blobIds[$hash] = $blob
-  }
-  $null = & $exe --no-replace-objects -c protocol.allow=never "--git-dir=$mirror" cat-file -e $blobIds[$hash] 2>$null
-  return $LASTEXITCODE -eq 0
+# PS 5.1 native pipelines transcode binary data. Drain stdout while writing the request so neither pipe can fill.
+function Invoke-BackupGit([string]$Directory, [string]$Arguments, [string[]]$Lines) {
+  $proc = [Diagnostics.Process]::new()
+  $output = [IO.MemoryStream]::new()
+  try {
+    $start = $proc.StartInfo
+    $start.FileName = (Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
+    $start.WorkingDirectory = $Directory
+    $start.Arguments = "--no-replace-objects -c protocol.allow=never $Arguments"
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.EnvironmentVariables['GIT_NO_LAZY_FETCH'] = '1'
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $null = $proc.Start()
+    $errors = $proc.StandardError.ReadToEndAsync()
+    $drain = $proc.StandardOutput.BaseStream.CopyToAsync($output)
+    if ($Lines.Count) {
+      $request = [Text.Encoding]::UTF8.GetBytes(($Lines -join "`n") + "`n")
+      $proc.StandardInput.BaseStream.Write($request, 0, $request.Length)
+    }
+    $proc.StandardInput.Close()
+    $proc.WaitForExit()
+    $null = $drain.GetAwaiter().GetResult()
+    if ($proc.ExitCode -ne 0) { throw "backup Git failed: $Arguments $($errors.Result)" }
+    return ,$output.ToArray()
+  } finally { $proc.Dispose(); $output.Dispose() }
 }
 
-function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $preview = $false, $guard = $null) {
+function Get-BackupHistory($mirror) {
+  # Include merge resolutions and root additions. NUL framing preserves exact UTF-8 paths, including spaces.
+  $raw = Invoke-BackupGit $mirror '--git-dir=. log --full-history -m --root --no-renames --format=%H --raw --no-abbrev -z refs/heads/main -- tools'
+  $parts = [Text.UTF8Encoding]::new($false, $true).GetString($raw).Split([char]0)
+  $index = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  $revision = $null
+  for ($i = 0; $i -lt $parts.Length; $i++) {
+    $field = $parts[$i].TrimStart([char]10)
+    if (!$field) { continue }
+    if ($field -cmatch '\A[0-9a-f]{40}\z') { $revision = $field; continue }
+    if (!$revision -or $field -cnotmatch '\A:[0-7]{6} ([0-7]{6}) [0-9a-f]{40} ([0-9a-f]{40}) [A-Z]\z') {
+      throw 'invalid main history record'
+    }
+    $i++
+    if (!$parts[$i]) { throw 'missing main history path' }
+    if ($Matches[1] -notin '100644','100755') { continue }
+    $key = $Matches[2] + ':' + $parts[$i]
+    if (!$index.ContainsKey($key)) { $index.Add($key, $revision) }
+  }
+  return $index
+}
+
+function Set-BackupBlobIds($directory, $files) {
+  # Hash before taking the mirror lock. Latin-1 maps each byte to one character without interpreting its encoding.
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $temps = [Collections.Generic.List[string]]::new()
+  try {
+    $paths = foreach ($file in $files) {
+      $path = Join-Path $directory $file.rel
+      $file.transform = 'none'
+      if ([IO.Path]::GetExtension($path) -in '.bat','.cmd') {
+        $text = $latin.GetString([IO.File]::ReadAllBytes($path))
+        if ($text -notmatch '(?<!\r)\n|\r(?!\n)') {
+          $file.transform = 'lf_to_crlf'
+          $path = [IO.Path]::GetTempFileName()
+          $temps.Add($path)
+          [IO.File]::WriteAllBytes($path, $latin.GetBytes($text.Replace("`r`n", "`n")))
+        }
+      }
+      if ($path -match '[\r\n]') { throw 'invalid path in backup' }
+      $path.Replace('\','/')
+    }
+    $raw = Invoke-BackupGit ([IO.Path]::GetTempPath()) 'hash-object --no-filters --stdin-paths' $paths
+    $ids = [Text.Encoding]::ASCII.GetString($raw).TrimEnd([char]10).Split([char]10)
+    if ($ids.Length -ne $files.Count) { throw 'incomplete backup hash list' }
+    for ($i = 0; $i -lt $ids.Length; $i++) {
+      if ($ids[$i] -cnotmatch '\A[0-9a-f]{40}\z') { throw 'invalid backup blob id' }
+      $files[$i].blob = $ids[$i]
+    }
+  } finally {
+    foreach ($tempFile in $temps) { [IO.File]::Delete($tempFile) }
+  }
+}
+
+function Assert-BackupRestore($mirror, $files) {
+  $bytes = Invoke-BackupGit $mirror '--git-dir=. cat-file --batch' $files.blob
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $offset = 0
+  try {
+    foreach ($file in $files) {
+      $end = [Array]::IndexOf($bytes, [byte]10, $offset)
+      if ($end -lt 0) { throw 'truncated mirror batch' }
+      $header = [Text.Encoding]::ASCII.GetString($bytes, $offset, $end - $offset)
+      if ($header -cnotmatch '\A([0-9a-f]{40}) blob (\d+)\z' -or $Matches[1] -cne $file.blob) {
+        throw "missing mirror blob for $($file.rel)"
+      }
+      $size = [int]$Matches[2]
+      $offset = $end + 1
+      if ($offset + $size -ge $bytes.Length -or $bytes[$offset + $size] -ne 10) { throw 'bad mirror batch size' }
+      if ($file.transform -eq 'lf_to_crlf') {
+        $text = $latin.GetString($bytes, $offset, $size).Replace("`n", "`r`n")
+        $digest = $sha.ComputeHash($latin.GetBytes($text))
+      } else {
+        $digest = $sha.ComputeHash($bytes, $offset, $size)
+      }
+      if ([BitConverter]::ToString($digest).Replace('-','') -cne $file.sha256) { throw "restore mismatch for $($file.rel)" }
+      $offset += $size + 1
+    }
+    if ($offset -ne $bytes.Length) { throw 'extra mirror batch data' }
+  } finally { $sha.Dispose() }
+}
+
+function Write-BackupReceipt($name, $files) {
+  $path = Join-Path $backupRoot 'rotated_backups.jsonl'
+  if ((Test-Path -LiteralPath $path)) { Assert-PlainPath (Get-Item -LiteralPath $path -Force) }
+  $receipt = @{ backup = $name; time = [DateTime]::UtcNow.ToString('o'); files = $files }
+  $line = (ConvertTo-Json -InputObject $receipt -Depth 5 -Compress) + "`n"
+  $bytes = [Text.Encoding]::UTF8.GetBytes($line)
+  $stream = [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
+  try {
+    $start = $stream.Length
+    if ($start) {
+      $stream.Position = $start - 1
+      if ($stream.ReadByte() -ne 10) { throw 'incomplete previous rotation receipt' }
+    }
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush($true)
+    $stream.Position = $start
+    $check = [byte[]]::new($bytes.Length)
+    if ($stream.Read($check, 0, $check.Length) -ne $bytes.Length -or
+        ![Linq.Enumerable]::SequenceEqual($bytes, $check)) { throw 'rotation receipt readback failed' }
+  } finally { $stream.Dispose() }
+}
+
+function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $preview = $false, $guard = $null, $history = @{}) {
   # Both callers hold lane_tools_refresh.lock. Protect the newest three in each lane, then prove every file,
   # including any loose files beside tools. Only a backup that stays can serve as a newer copy.
   Assert-PlainPath (Get-Item -LiteralPath $backupRoot -Force)
@@ -314,10 +436,12 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
   $copies = New-Object System.Collections.ArrayList
   $lane = Join-Path $root $Build
   if ((Test-Path -LiteralPath $lane)) { Assert-PlainPath (Get-Item -LiteralPath $lane -Force) }
-  $null = $copies.Add((Get-BackupFileKeys $liveTools))
+  $live = [hashtable]::new([StringComparer]::Ordinal)
+  foreach ($entry in (Get-BackupFileKeys $liveTools).GetEnumerator()) { $live['tools/' + $entry.Key] = $entry.Value }
+  $null = $copies.Add($live)
   foreach ($newer in $all[0..($keepBackups - 1)]) {
     Assert-PlainPath $newer
-    $null = $copies.Add((Get-BackupFileKeys (Join-Path $newer.FullName 'tools')))
+    $null = $copies.Add((Get-BackupFileKeys $newer.FullName))
   }
   $snapshots = @()
   if ((Test-Path -LiteralPath $sourceRoot)) {
@@ -325,7 +449,6 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
     $snapshots = @(Get-ChildItem -LiteralPath $sourceRoot -Directory -Force | Where-Object Name -Match '^[0-9a-f]{40}$')
     foreach ($snap in $snapshots) { Assert-PlainPath $snap }
   }
-  $blobIds = @{}
   for ($i = $keepBackups; $i -lt $all.Count; $i++) {
     $old = $all[$i]
     $mirrorLock = $null
@@ -333,36 +456,51 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
       if ($guard -and -not (& $guard $old)) { return }
       Assert-PlainPath $old
       $oldKeys = Get-BackupFileKeys $old.FullName
-      $toolKeys = @{}
+      $files = [Collections.Generic.List[object]]::new()
+      $pending = [Collections.Generic.List[object]]::new()
       $unique = 0
-      $inMirror = 0
       foreach ($relative in $oldKeys.Keys) {
         $hash = $oldKeys[$relative]
-        if ($relative -match '^tools/(.+)$') {
-          $toolKeys[$Matches[1]] = $hash
-          if (Test-KeptElsewhere $Matches[1] $hash $copies $snapshots) { continue }
-        }
-        if ((Test-Path -LiteralPath $mirror -PathType Container)) {
-          Assert-PlainPath (Get-Item -LiteralPath $mirror -Force)
-          if (-not $preview -and -not $mirrorLock) {
-            if ((Test-Path -LiteralPath "$mirror.lock")) { Assert-PlainPath (Get-Item -LiteralPath "$mirror.lock" -Force) }
-            $mirrorLock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None')
-          }
-          if (Test-BackupBlob (Join-Path $old.FullName $relative) $hash $mirror $blobIds) { $inMirror++; continue }
-        }
-        $unique++
+        $file = @{ rel = $relative; sha256 = $hash; proof = (Test-KeptElsewhere $relative $hash $copies $snapshots) }
+        $files.Add($file)
+        if ($file.proof) { continue }
+        if ($relative -cnotmatch '^tools/(.+)$') { $unique++; continue }
+        # work217 archives tools/pc directly. All other lanes archive tools.
+        $file.repoPath = if ($Build -eq 'work217') { 'tools/pc/' + $Matches[1] } else { $relative }
+        $file.proof = 'mirror'
+        $pending.Add($file)
       }
+      if ($pending.Count -and (Test-Path -LiteralPath $mirror -PathType Container)) {
+        Set-BackupBlobIds $old.FullName $pending
+        Assert-PlainPath (Get-Item -LiteralPath $mirror -Force)
+        if (-not $preview) {
+          if ((Test-Path -LiteralPath "$mirror.lock")) { Assert-PlainPath (Get-Item -LiteralPath "$mirror.lock" -Force) }
+          $mirrorLock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+        }
+        # main only advances (R75). Reuse its path index, but read and restore the blobs for each deletion.
+        if ($history.failure) { throw $history.failure }
+        if (!$history.ContainsKey('index')) {
+          try { $history.index = Get-BackupHistory $mirror }
+          catch { $history.failure = $_.Exception.Message; throw }
+        }
+        foreach ($file in $pending) {
+          $file.commit = $history.index[$file.blob + ':' + $file.repoPath]
+          if (!$file.commit) { $unique++ }
+        }
+        if (!$unique) { Assert-BackupRestore $mirror $pending }
+      } else { $unique += $pending.Count }
       if ($unique) {
         Write-Step "kept backup $($old.Name): it holds $unique files found nowhere else"
-        $null = $copies.Add($toolKeys)
+        $null = $copies.Add($oldKeys)
         continue
       }
-      $proof = "$($oldKeys.Count) files proved, $inMirror by mirror blob"
+      $proof = "$($oldKeys.Count) files proved, $($pending.Count) by mirror blob"
       if ($preview) { Write-Step "would rotate backup $($old.Name) ($proof)"; continue }
       $again = Get-BackupFileKeys $old.FullName
       if ($again.Count -ne $oldKeys.Count) { throw 'backup changed during proof' }
       foreach ($key in $again.Keys) { if ($again[$key] -ne $oldKeys[$key]) { throw 'backup changed during proof' } }
       if ($guard -and -not (& $guard $old)) { return }
+      Write-BackupReceipt $old.Name $files
       if ($BackupLibrary) { $before = Read-PcFreeBytes $drive }
       Remove-Item -LiteralPath $old.FullName -Recurse -Force
       if ($BackupLibrary) {
