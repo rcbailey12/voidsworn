@@ -119,11 +119,17 @@ exit /b 0
 rem ---- the main arm: <name> <sha>. Today's game at PIN_OLD, switch unset, timing and flash fixture only; its results go
 rem beside the others in out_new (gate_main, flash_main). O stays out_new; G moves to the old checkout.
 :main_arm
+rem Same pin as the new arms (combined build, issue 3832): time it on the checkout already imported, no second checkout or import.
+if /i "%PIN_OLD%"=="%PIN_NEW%" goto main_arm_same
 call "%HEAD%" checkout %1 %2 || exit /b 1
 call "%HEAD%" ships || exit /b 1
 set "G=%OJ_REPO%\godot"
 set "LB_IMPORT_KEY=%~2"
 call "%LB_IMPORT%" "%G%" "%O%\import_main.txt" || exit /b 1
+call :gate %1 main
+exit /b 0
+:main_arm_same
+call "%JW%" note "main arm: PIN_OLD equals PIN_NEW, timed on the new checkout"
 call :gate %1 main
 exit /b 0
 
