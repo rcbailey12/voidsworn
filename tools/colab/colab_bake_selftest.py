@@ -81,6 +81,8 @@ class Tests(unittest.TestCase):
         self.assertNotIn("@github.com", checkout)
 
         self.assertIn("STRICT = True", checkout)
+        self.assertIn('PURPOSE = "review" #@param ["review","final"]', checkout)
+        self.assertIn('cmd += ["--purpose", PURPOSE]', checkout)
         self.assertIn('cmd.append("--strict")', checkout)
         self.assertIn('BAKE_RES = "" #@param', checkout)
         self.assertIn('if BAKE_RES.strip() and STRICT:', checkout)
@@ -272,6 +274,49 @@ class Tests(unittest.TestCase):
                 patch.object(bake, "hardware", return_value="A100") as probe, \
                 patch.object(bake, "build", side_effect=self.fake_build) as build:
             yield probe, build
+
+    def test_review_without_approval_and_legacy_resume(self):
+        path = self.out / "run_manifest.json"
+        with self.simulated_run("--ships", NAME) as (_, build):
+            bake.main()
+            build.assert_called_once()
+        run = bake.read(path)
+        self.assertEqual(run.pop("purpose"), "review")
+        for legacy in (False, True):
+            if legacy:
+                bake.atomic_json(path, run)
+                bake.verify(self.out, purpose="review")
+            before = path.read_bytes()
+            with self.simulated_run("--ships", NAME, "--purpose", "final") as (probe, build):
+                with self.assertRaisesRegex(ValueError, "purpose changed"):
+                    bake.main()
+                probe.assert_not_called()
+                build.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+        with self.simulated_run("--ships", NAME, "--purpose", "review") as (_, build):
+            bake.main()
+            build.assert_not_called()
+        self.assertEqual(bake.read(path)["purpose"], "review")
+
+    def test_final_purpose_survives_interruption(self):
+        path = self.out / "run_manifest.json"
+        args = ("--ships", NAME, "--purpose", "final")
+        with self.simulated_run(*args) as (probe, _):
+            probe.side_effect = InterruptedError
+            with self.assertRaises(InterruptedError):
+                bake.main()
+        self.assertEqual(bake.read(path)["purpose"], "final")
+        with self.simulated_run("--ships", NAME) as (probe, _):
+            with self.assertRaisesRegex(ValueError, "purpose changed"):
+                bake.main()
+            probe.assert_not_called()
+        with self.simulated_run(*args):
+            bake.main()
+        self.assertEqual(bake.read(path)["purpose"], "final")
+        bake.verify(self.out)
+        with self.assertRaisesRegex(ValueError, "Wrong run purpose"):
+            bake.verify(self.out, purpose="review")
+        self.assertNotEqual(self.cli("--dry-run", "--purpose", "other").returncode, 0)
 
     def test_resolution_test_changes_only_bake_size(self):
         name = "hegemony_H10"
@@ -633,16 +678,23 @@ class Tests(unittest.TestCase):
             self.assertIn("Changed inputs for " + second, result.stderr)
         self.assertEqual(snapshot(), before)
 
-    def test_shared_reference_filename_is_pinned(self):
+    def test_sheet_reference_ignores_stale_cache(self):
+        # Issue 3910: HB1 is its own shape now; the old HF1D-wedge reference must never reach either craft.
         fighter, bomber = "hegemony_HF1D", "hegemony_HB1"
-        shared = self.inputs / (bomber + "_b0.npz")
-        shared.write_bytes(b"shared")
+        self.assertTrue(bake.sheet_reference_only(bomber))
+        self.assertFalse(bake.sheet_reference_only(fighter))
+        stale = self.inputs / (bomber + "_b0.npz")
+        stale.write_bytes(b"old HF1D-wedge bomber")
+        self.assertIsNone(bake.reference(self.inputs, bomber))
+        self.assertIsNone(bake.reference(self.inputs, fighter))
+        self.assertEqual(bake.cached_reference_names(fighter), {fighter + "_trellis.glb", fighter + "_b0.npz"})
         selection = ("--ships", fighter + "," + bomber)
         with self.simulated_run(*selection):
             bake.main()
         pins = bake.read(self.out / "run_manifest.json")["inputs"]
-        self.assertEqual(pins, {name: {shared.name: bake.digest(shared)} for name in (fighter, bomber)})
-        (self.inputs / (fighter + "_b0.npz")).write_bytes(shared.read_bytes())
+        self.assertEqual(pins, {name: bake.sheet_fingerprint(name) for name in (fighter, bomber)})
+        # the fighter's own cache still wins for the fighter, and changes its pin
+        (self.inputs / (fighter + "_b0.npz")).write_bytes(b"fighter")
         with self.simulated_run(*selection) as (probe, build):
             with self.assertRaisesRegex(ValueError, "Changed inputs for " + fighter):
                 bake.main()
@@ -793,8 +845,11 @@ class Tests(unittest.TestCase):
             (cruiser / item).write_bytes(b"map")
         result = prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 43)
-        for name in missing:
+        # 43 staged; issue 3910: a sheet-only recipe (hegemony_HB1) stages no reference and dumps its own sheet
+        sheet_only = {name for name in bake.discover() if bake.sheet_reference_only(name)}
+        self.assertEqual(sheet_only, {"hegemony_HB1"})
+        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 43 - len(sheet_only))
+        for name in missing | sheet_only:
             self.assertIn(f"INFO {name}: using build sheet hull", result.stdout)
             self.assertIsNone(bake.reference(dest, name))
         self.assertTrue((dest / bake.CRUISER / "detail.jpg").is_file())
@@ -816,7 +871,10 @@ class Tests(unittest.TestCase):
             bake.prepare_inputs(dest)
             self.assertRaises(FileExistsError, bake.prepare_inputs, dest)
         self.assertEqual(bake.reference(dest, NAME).suffix, ".glb")
-        self.assertEqual(bake.reference(dest, "hegemony_HF1D").name, "hegemony_HB1_b0.npz")
+        # issue 3910: the PC's old HB1 reference is not staged; HB1 and HF1D both dump their own sheets
+        self.assertFalse((dest / "hegemony_HB1_b0.npz").exists())
+        self.assertIsNone(bake.reference(dest, "hegemony_HB1"))
+        self.assertIsNone(bake.reference(dest, "hegemony_HF1D"))
         self.assertEqual({p.name for p in (dest / "C15s_23").iterdir()}, {"base.jpg", "C15s_23.glb"})
         self.assertTrue((cruiser / "other.jpg").exists())
 
