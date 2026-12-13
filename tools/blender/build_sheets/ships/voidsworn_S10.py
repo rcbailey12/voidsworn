@@ -196,10 +196,16 @@ def deck_surface(x, y, top=True):
 # from their roots on the deck and the belly to their points. Forward of the hull's face (x 6.3) they stand free with flat
 # inner faces (the upper's underside at 0.31, the lower's top at -0.36), clear of the lance's bronze throat (top 0.25,
 # bottom -0.29) and of its firing lane; aft of it they rest on the hull, their keels sunk into the plating.
-UPPER_BLADE = [(5.45, 0.17, 0.15, None), (5.9, 0.21, 0.17, None), (6.3, 0.22, 0.16, 0.31), (6.6, 0.18, 0.13, 0.315),
-               (6.9, 0.12, 0.09, 0.322), (7.12, 0.06, 0.05, 0.33), (7.25, 0.008, 0.012, 0.335)]
-LOWER_BLADE = [(5.55, 0.16, 0.13, None), (5.95, 0.19, 0.14, None), (6.3, 0.19, 0.13, -0.36), (6.6, 0.15, 0.11, -0.37),
-               (6.85, 0.09, 0.07, -0.385), (7.0, 0.04, 0.035, -0.395), (7.08, 0.006, 0.01, -0.40)]
+UPPER_BLADE = [(5.45, 0.17, 0.15, None), (5.9, 0.24, 0.17, None), (6.3, 0.30, 0.17, 0.31), (6.66, 0.27, 0.15, 0.315),
+               (6.98, 0.19, 0.10, 0.325), (7.27, 0.11, 0.06, 0.335), (7.55, 0.008, 0.012, 0.35)]
+LOWER_BLADE = [(5.55, 0.16, 0.13, None), (5.95, 0.22, 0.14, None), (6.3, 0.27, 0.15, -0.36), (6.66, 0.24, 0.13, -0.37),
+               (6.94, 0.17, 0.09, -0.385), (7.2, 0.09, 0.05, -0.40), (7.45, 0.006, 0.01, -0.41)]
+# Neon's r1 look (Ryan's ask: "matches concept and hides the cannon"): the blades run on well past the maw, as in the
+# concept, so the bow's point is now the upper blade's tip at 7.55 (the hull box grew from 7.257; stack.VIGIL_BOX follows)
+# issue 3829 (Neon's r1 look: the throat stood ahead of the nose with open gaps above and below): the maw's socket, an
+# armoured frame between the two blades from inside the hull's face to just behind the bronze lip, so the throat sits flush
+# inside the prow and only the lip's bead stands proud (x back, x front, half width back, half width front, z low, z high)
+MAW_SOCKET = (6.22, 6.62, 0.40, 0.35, -0.365, 0.315)
 
 
 def bow_blades(K, LZ, plate_jobs):
@@ -240,6 +246,64 @@ def bow_blades(K, LZ, plate_jobs):
                 vv, ff = HP.rod(Vector(a_), Vector(b_), 0.0175, 4)
                 o = len(V); V += vv; F += [tuple(i + o for i in f) for f in ff]
             K._obj('S10_mandible_%s_trim_%s' % (tag, 'p' if side > 0 else 's'), V, F, 'sun_gold', grp='hull')
+
+
+def maw_socket(K, LZ, r, plate_jobs):
+    """issue 3829: the maw's armoured socket (MAW_SOCKET): a tapered, chamfered black iron frame round the lance's throat, one
+    solid with the hull's face and the two blades it joins, clad on its flanks and chamfers in the spearhead's chevron lames
+    and bronze-studded round its front face"""
+    import kit as _k
+    xb, xf, wb, wf, zl, zh = MAW_SOCKET
+    ri, n, c = r * 1.10, 32, 0.13   # bore just outside the throat's bronze bands (ro + 0.05 r) and the lip's bead (1.08 ro)
+
+    def octagon(w):   # port wall, port-top chamfer, top, stbd-top chamfer, stbd wall, stbd-bottom chamfer, bottom, port-bottom
+        return [(w, zl + c), (w, zh - c), (w - c, zh), (-w + c, zh), (-w, zh - c), (-w, zl + c), (-w + c, zl), (w - c, zl)]
+
+    def outer(w, a):   # the ray from the bore's centre at angle a out to the octagon
+        cy, cz = math.cos(a), math.sin(a)
+        best = 9.0
+        pts = octagon(w)
+        for (y0, z0), (y1, z1) in zip(pts, pts[1:] + pts[:1]):
+            ey, ez = y1 - y0, z1 - z0
+            den = cy * ez - cz * ey
+            if abs(den) < 1e-9:
+                continue
+            t = ((y0) * ez - (z0 - LZ) * ey) / den
+            u = ((y0) * cz - (z0 - LZ) * cy) / den
+            if t > 0 and -1e-6 <= u <= 1 + 1e-6:
+                best = min(best, t)
+        return best * cy, LZ + best * cz
+
+    V, F = [], []
+    for x, w in ((xb, wb), (xf, wf)):
+        for i in range(n):
+            y, z = outer(w, math.tau * (i + 0.5) / n)
+            V.append((x, y, z))
+        for i in range(n):
+            a = math.tau * (i + 0.5) / n
+            V.append((x, ri * math.cos(a), LZ + ri * math.sin(a)))
+    ob_, ib_, of_, if_ = 0, n, 2 * n, 3 * n
+    for i in range(n):
+        j = (i + 1) % n
+        F.append((of_ + i, of_ + j, if_ + j, if_ + i))      # front face
+        F.append((ob_ + j, ob_ + i, ib_ + i, ib_ + j))      # back face
+        F.append((ob_ + i, ob_ + j, of_ + j, of_ + i))      # outer walls
+        F.append((ib_ + j, ib_ + i, if_ + i, if_ + j))      # bore wall
+    ob = K._obj('S10_maw_socket', V, F, 'siron2', grp='hull')
+    K.mass('Maw socket', ob, 'black iron plate', note='the hooded maw\'s socket: the throat sits flush inside the prow between the blades')
+    # the spearhead's chevron lames on its flanks and chamfers (the top and bottom sit under the blades)
+    rings = [[(x, y, z) for y, z in octagon(w)] for x, w in ((xf, wf), (xb, wb))]
+    plate_jobs.append(('mawsocket', 'lames', rings, dict(faces=[0, 1, 3, 4, 5, 7], pitch=0.16, mats=('siron',), seed=73, angle=24,
+                                                        inv='bow_plates', closed=True, cheek=True)))
+    studs = []
+    rr = (ri + min(wf, zh - LZ, LZ - zl)) * 0.5
+    for i in range(12):
+        a = math.tau * (i + 0.5) / 12
+        studs.append(_k.HP._stud((xf + 0.004, rr * math.cos(a), LZ + rr * math.sin(a)), (1, 0, 0), 0.016))
+    V, F = [], []
+    for v_, f_ in studs:
+        o = len(V); V += v_; F += [tuple(q + o for q in f) for f in f_]
+    K._obj('S10_maw_socket_studs', V, F, 'sbronze', grp='hull')
 
 
 def deck_z(x, y):
@@ -371,11 +435,12 @@ def build(K):
     # hull's face (MAW_X) and two forged blades, the concept's upper and lower mandibles, run on past it to the point, so the
     # emitter glows from a hooded maw between them. The blades stay above and below the lance's firing lane and keep its
     # whole slot F arc open to the sides (the fit check's ARC and LANE).
-    MAW_X = 6.72   # the bore (1.7 x depth deep) must open ahead of the hull's front face at 6.3, or that face caps the ember
+    MAW_X = 6.66   # the bore (1.7 x depth deep) must open ahead of the hull's front face at 6.3, or that face caps the ember
     K.spinal('L1', (5.75, 0.0, LZ), MAW_X - 5.75, r=0.25, point=(0.5, 0.47, 0.72), depth=0.2, maw=True, slot='F', weapon='lance',
              inv='lance', note='the Oath lance (lance F, 1 shot): one emitter in a hooded maw at the point: a forged bronze throat set back between the two bow blades, a deep bore with bronze focusing rings and a wide ember glow at its back')
     K.features[-1].update(what='oath lance, one emitter in the hooded bow maw (fixed)', route='hand-built')
     bow_blades(K, LZ, plate_jobs)
+    maw_socket(K, LZ, 0.25, plate_jobs)
     # the dorsal ridge (the Board, rev 2: the concept's strongest line): a raised, plated armoured spine from the lance housing to
     # the spire block, so the top view reads as a blade with a keel. Its forward run to station 30 percent is the lance's power
     # trunk (designs.md); aft of it the ridge carries the reactor's feeds on to the spine block.

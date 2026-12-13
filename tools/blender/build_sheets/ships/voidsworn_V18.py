@@ -90,7 +90,7 @@ def build(K):
     belly = ship.body('flattened_belly_step', [(19, 0, 0.82, -0.72, -0.61), (28, 0, 1.45, -0.97, -0.80),
                                                (49, 0, 2.19, -1.20, -1.04), (67, 0, 2.23, -1.24, -1.06),
                                                (86, 0, 1.26, -1.04, -0.88)])
-    plating.append(('flattened_belly_step', belly, (1, 2, 3, 4, 5), dict(unit=0.58, accent_mat=None)))
+    plating.append(('flattened_belly_step', belly, (1, 2, 3, 4, 5), dict(unit=0.78, accent_mat=None)))
     ship.engine_bank(1.26, 1.20, 1.02, -0.13)
     ship.fittings(18, 76, (13, 22, 30, 34, 66, 78, 89), (34, 66),
                   ((23, 1.03), (42, 0.68), (88, 0.70)), ((74, 1.41), (84, 1.41)),
@@ -125,7 +125,7 @@ def build(K):
     K.point('core', 'hp_core', (ship.x(51), 0, -0.12))
     ship.skin_courses(((4, 34, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17)),
                        (34, 66, (0, 2, 6, 8, 9, 11, 15, 17)),
-                       (66, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))), unit=0.60)
+                       (66, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))), unit=0.90, rivet_density=2.0)
     # Clad the recessed open hangar back walls, flight floors, and overhead ceilings in dark forged iron
     # (no gold trim inside the bay so the outer bronze lintel and amber approach lamps own the bay read).
     bay_st = (37.6, 50, 62.4)

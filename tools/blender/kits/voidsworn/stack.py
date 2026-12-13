@@ -384,7 +384,7 @@ VIGIL_DECAL_AT = {
 # 6.312; the stern stays -6.454). place_decals reads x as a share of that box, so every Vigil station is carried over to the
 # new box unchanged in the world: x_new = (7.257 - (6.312 - x_old * 12.766)) / 13.711.
 VIGIL_BOX_OLD = (6.312, -6.454)
-VIGIL_BOX = (7.257, -6.454)
+VIGIL_BOX = (7.557, -6.454)
 
 
 def _vigil_x(x):

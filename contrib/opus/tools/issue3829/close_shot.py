@@ -1,5 +1,6 @@
 # Issue 3829: close camera stills of a baked stage 5 blend under render.py's studio rig (the ship normalised to length 1).
 # usage: blender -b CELL.blend -P close_shot.py -- OUT_DIR TAG name:lx,ly,lz:tx,ty,tz:lens [more shots] [--samples=N] [--clay]
+#   (or name:dx,dy,dz:obj=OBJECT:lens to aim at an object's box centre from that offset)
 import bpy, math, os, sys
 from mathutils import Vector
 a = sys.argv[sys.argv.index('--') + 1:]
@@ -25,7 +26,13 @@ if CLAY and bpy.data.materials.get('clay'):
 sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 1280, 720, 100
 for spec in [x for x in a[2:] if not x.startswith('--')]:
     name, loc, look, lens = spec.split(':')
-    loc = Vector([float(v) for v in loc.split(',')]); look = Vector([float(v) for v in look.split(',')])
+    if look.startswith('obj='):   # aim at a named object's box centre; loc is then an offset from it
+        ob_ = bpy.data.objects[look[4:]]
+        bb = [ob_.matrix_world @ Vector(v) for v in ob_.bound_box]
+        look = sum(bb, Vector()) / 8
+        loc = look + Vector([float(v) for v in loc.split(',')])
+    else:
+        loc = Vector([float(v) for v in loc.split(',')]); look = Vector([float(v) for v in look.split(',')])
     c = bpy.data.cameras.new(name); c.lens = float(lens); c.clip_start = .005; c.clip_end = 50
     o = bpy.data.objects.new(name, c); sc.collection.objects.link(o)
     o.location = loc; o.rotation_euler = (look - loc).to_track_quat('-Z', 'Y').to_euler()

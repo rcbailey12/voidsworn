@@ -573,7 +573,7 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, others=None):
     why = {}
 
     def seat():
-        for k in (1., .86, .74):
+        for k in (1., .86, .74, .64):
             hu, hv = hu0 * k, hv0 * k
             reach = (hu * hu + hv * hv) ** .5
             # nearest the crest first: aft of it, then forward, out to a third of the ship either way
@@ -600,17 +600,23 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, others=None):
                         return centre.z - ((u - x) * normal.x + (v - y) * normal.y) / normal.z
                     corners = [(x + a * hu, y + b * hv) for a in (-1, -.33, .33, 1) for b in (-1, 0, 1)]
                     seats = [hit(solids, u, v) for u, v in corners]
-                    if any(p_ is None or abs(p_.z - plane(p_.x, p_.y)) > .35 * hu for p_ in seats):
+                    if any(p_ is None or abs(p_.z - plane(p_.x, p_.y)) > min(.35 * hu, .06) for p_ in seats):
                         why['flat'] = why.get('flat', 0) + 1
                         continue
-                    tops = [hit(skin, u, v) for u, v in [(x, y)] + corners]
+                    tops = [hit(skin, x + a * hu * 1.1, y + b * hv * 1.1) for a in (-1, -.5, 0, .5, 1) for b in (-1, -.5, 0, .5, 1)]
                     if any(p_ is None for p_ in tops):
                         continue
                     lift_ = max(p_.z - plane(p_.x, p_.y) for p_ in tops)
+                    # one panel: the plating under the whole footprint (and a margin) lies within one lame's rise, so the
+                    # plaque never straddles a spine rail, a strake or a bevelled seam (Neon's r1 look: S8, S11, S9O)
+                    # (0.042: one lame's rise and lip, the kit's LAME/SCALE_LAP heights; a rail or strake stands taller)
+                    if lift_ - min(p_.z - plane(p_.x, p_.y) for p_ in tops) > .042:
+                        why['panel'] = why.get('panel', 0) + 1
+                        continue
                     # nothing standing in the footprint: no gold strake or rail, fitting, rib or crest piece above the
                     # plates' own top (rivets sit lower), so the plaque takes a clear panel of its own
                     if others is not None and any(
-                            (q_ := hit(others, x + a * hu * 1.08, y + b * hv * 1.08)) is not None
+                            (q_ := hit(others, x + a * hu * 1.25, y + b * hv * 1.25)) is not None
                             and q_.z > plane(q_.x, q_.y) + lift_ - .3 * hu and q_.z > plane(q_.x, q_.y) - 1.5 * hu
                             for a in (-1, -.5, 0, .5, 1) for b in (-1, -.5, 0, .5, 1)):
                         why['standing'] = why.get('standing', 0) + 1
@@ -634,10 +640,12 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, others=None):
     plate = [(-hu, -hv), (hu, -hv), (hu, hv), (-hu, hv)]
     plate_c = [(u * .98, v * .98) for u, v in plate]
     parts_iron = [_prism(plate_c, frame, low - .004 * length, z_top, chamfer=.0012 * length)]
-    # its frame: four bronze edge bars with seated bolts at the corners
+    # its frame: four bronze edge bars with seated bolts at the corners; the end bars butt between the side bars, so no two
+    # bars overlap at a corner (Neon's r1 look: coplanar overlaps rendered as black corner caps)
     t, rim = .0016 * length, .0016 * length
     parts_bronze = []
-    for (u0, v0, u1, v1) in ((-hu, -hv, hu, -hv + rim), (-hu, hv - rim, hu, hv), (-hu, -hv, -hu + rim, hv), (hu - rim, -hv, hu, hv)):
+    for (u0, v0, u1, v1) in ((-hu, -hv, hu, -hv + rim), (-hu, hv - rim, hu, hv), (-hu, -hv + rim, -hu + rim, hv - rim),
+                             (hu - rim, -hv + rim, hu, hv - rim)):
         parts_bronze.append(_prism([(u0, v0), (u1, v0), (u1, v1), (u0, v1)], frame, z_top - .001 * length, z_top + t * .8,
                                    chamfer=t * .3))
     bolts = [_hex_bolt(tuple(frame[0] + eu * (a * (hu - rim / 2)) + ev * (b * (hv - rim / 2)) + n * (z_top + t * .8)), n,
