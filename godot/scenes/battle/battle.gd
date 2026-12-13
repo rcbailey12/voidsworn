@@ -7730,7 +7730,7 @@ func _on_key(k: int) -> void:
 			elif plan != null or target != "" or not aims.is_empty():
 				_confirm()
 			elif _can_act():
-				hud.toast("Nothing planned. Click a blue hex to plan a move, or an enemy to target it. Space ends the ship.")
+				hud.toast("Nothing planned. Click a blue hex to plan a move, or an enemy to target it. Space ends the %s." % ("turn" if _classic() else "ship"))
 		KEY_SPACE:
 			_end_ship("space")
 		KEY_T:

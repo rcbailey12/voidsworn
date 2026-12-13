@@ -57,7 +57,7 @@ func _parts() -> Array:
 		if h.target_card.hover_pill != null and h.target_card.hover_pill.visible:
 			out.append(["H6-B hover readout", h.target_card.hover_rect()])
 	var named := [["battle log", h.log_panel], ["legend", h.legend], ["hover tip", h.tip], ["tip card", h.tipcard],
-		["enemy chip", h.aichip]]
+		["enemy chip", h.aichip], ["deck tip", h.dtip]]
 	for n in named:
 		var c = n[1]
 		if c != null and is_instance_valid(c) and (c as Control).is_visible_in_tree() and (c as Control).modulate.a > 0.05:
@@ -334,6 +334,29 @@ func run(battle) -> void:
 	b.hud.ledger.ensure_layout()
 	_note(b.hud.deck_collapsed and b.hud.ledger.deck_collapsed, "1b_deck_collapsed: H8-5 compact deck active")
 	await _shot("1b_deck_collapsed")
+	# 1c. issue 3370 run 4 (Neon r3): an H8-5 icon-only order hovered shows its name and hotkey in the deck tip
+	var lg = b.hud.ledger
+	var icon_hit := {}
+	for h in lg.hits:
+		if str(h.get("act", "")) in ["brace", "stance", "ability", "rotl", "rotr"] and lg.orders_r.encloses(Rect2(h.r)):
+			icon_hit = h
+			break
+	if icon_hit.is_empty():
+		_note(false, "1c_deck_icon_hover: no icon-only order found in the H8-5 orders row")
+	else:
+		var mv := InputEventMouseMotion.new()
+		mv.position = Rect2(icon_hit.r).get_center()
+		lg._gui_input(mv)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var tip_txt: String = b.hud.dtip_text.get_parsed_text()
+		_note(b.hud.dtip.visible and tip_txt.contains("(") and tip_txt.strip_edges() != "",
+			"1c_deck_icon_hover: H8-5 %s icon shows its name and key (%s)" % [str(icon_hit.act), tip_txt.get_slice("\n", 0)])
+		await _shot("1c_deck_icon_hover")
+		var away := InputEventMouseMotion.new()
+		away.position = Vector2(lg.size.x * 0.5, 4.0)
+		lg._gui_input(away)
+		await get_tree().process_frame
 	b.hud.set_deck_collapsed(false)
 	b.hud.ledger.ensure_layout()
 	# 2. a move hex hovered: the farthest reachable hex, with its tip

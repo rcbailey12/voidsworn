@@ -215,6 +215,23 @@ func _run() -> void:
 	var led_src := FileAccess.get_file_as_string("res://ui/battle/ledger.gd")
 	check(not led_src.contains("shield_ring") and not led_src.contains("draw_circle") and not led_src.contains("draw_arc"),
 		"H8 bottom deck draws zero circles or shield rings")
+	# Issue 3370 run 4 (Neon r3): no code-drawn box behind section labels, labels inside the hull, no mipmaps on 9-patch
+	# frames, and the H8-5 section tile is light authored metal (intact must not read near-black).
+	check(not led_src.contains("WELL_BASE, 0.86"), "H8 ship card draws no flat code box behind its section labels")
+	var sec_out := 0
+	var sec_n := 0
+	for it in h.ledger.items:
+		if str(it.role) == "section":
+			sec_n += 1
+			if not h.ledger.ship_doll_hull_rect.grow(1.0).encloses(h.ledger.item_rect(it)):
+				sec_out += 1
+	check(sec_n == 0 or (h.ledger.ship_doll_hull_rect.has_area() and sec_out == 0),
+		"H8-1 PROW/MID/ENG labels sit inside the hull outline (%d labels, %d outside)" % [sec_n, sec_out])
+	var frame_tex: Texture2D = H5.card_box().texture
+	check(frame_tex != null and not frame_tex.get_image().has_mipmaps(), "9-patch frames load without mipmaps (crisp bevels)")
+	var tile_img: Image = H5.theme_tex("section_tile").get_image()
+	var c := tile_img.get_pixel(tile_img.get_width() / 2, tile_img.get_height() / 5)
+	check(c.get_luminance() > 0.7, "H8-5 section tile's state plate is light metal, so the intact tint reads as intact (luminance %.2f)" % c.get_luminance())
 	check(H5.deck_box().texture != null and H5.ember_box("normal").texture != null and H5.theme_tex("pip_move_lit") != null
 		and H5.theme_tex("pip_move_crippled") != null and Icons.glyph("deck_collapse") != null and Icons.glyph("deck_expand") != null
 		and Icons.glyph("brace") != null and Icons.glyph("surge") != null and Icons.glyph("turn_left") != null

@@ -49,6 +49,7 @@ var info := {}
 var nem := {}
 var rows: Array = []
 var ship := {}
+var ship_doll_hull_rect := Rect2()   # issue 3370 run 4: the H8-1 ship card's hull outline (section labels sit inside it)
 var playing := false   # issue 1708: an event is playing; the bottom deck steps aside until it ends
 var target := {}       # kept for target_tip() and weapon odds / confirm verb context
 var card := {}
@@ -877,7 +878,7 @@ func _integrity_header(right_x: float, y: float, shp: float, sh_max: float) -> f
 
 # Authored hull or shield mark just left of a header number, on both deck states, so the numbers never stand bare.
 func _header_icon(num_left: float, y: float, id: String, col: Color) -> float:
-	var ic_sz := 16.0 if deck_collapsed else 20.0
+	var ic_sz := 20.0   # the readability floor for glyphs (ledger_readability_test)
 	var ic_x := num_left - px(ic_sz) - px(4)
 	var ic_y := roundf(y + (_text_h(f_num, 17) - px(ic_sz)) * 0.5)
 	_glyph(id, Vector2(ic_x, ic_y), ic_sz, col)
@@ -952,6 +953,7 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 	var img_r := _doll_image_rect(doll_r, doll)
 	var hf: Rect2 = doll.get("hull_frac", Rect2(0.05, 0.1, 0.9, 0.8))
 	var hull_r := Rect2(img_r.position + img_r.size * hf.position, img_r.size * hf.size)
+	ship_doll_hull_rect = hull_r
 	var zrects: Dictionary = doll.get("zone_rects", {})
 	var zcenters: Dictionary = doll.get("zone_centers", {})
 	var zsolid: Dictionary = doll.get("zone_solid", {})
@@ -1017,9 +1019,12 @@ func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
 		marks.append({"k": "section_tile", "r": cr, "col": tint, "lost": lost})
 		var lw := _width(labels[i], f_med, 17)
 		var lx := roundf(cr.get_center().x - lw * 0.5)
-		var ly := roundf(cr.get_center().y - _text_h(f_med, 17) * 0.5)
-		# The tile is light authored metal tinted by state, so intact and damaged take dark ink; broken is hatched dark.
-		_text(lx, ly, labels[i], f_med, 17, TEXT if lost else H5.SEC_INK, "section", lost)
+		# section_tile.svg: the top 21/48 is the tinted state plate, the rest a dark label band (light text on dark).
+		var band_y := cr.position.y + cr.size.y * (22.0 / 48.0)
+		var ly := roundf(band_y + (cr.end.y - band_y - _text_h(f_med, 17)) * 0.5)
+		if lost:
+			ly = roundf(cr.get_center().y - _text_h(f_med, 17) * 0.5)
+		_text(lx, ly, labels[i], f_med, 17, TEXT2 if lost else TEXT, "section", lost)
 
 	var doll_x := ix + blocks_w + px(8)
 	var doll_r := Rect2(doll_x, iy, maxf(px(40), well_r.end.x - pad - doll_x), ih)
@@ -1303,15 +1308,6 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	_text(roundf(r.get_center().x - lw * 0.5), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
-# The single-letter hotkey an order names in its "(B)" tip head, for its keycap; "" when it has none.
-static func _order_key(tip_head: String) -> String:
-	var open := tip_head.rfind("(")
-	var close := tip_head.rfind(")")
-	if open < 0 or close != open + 2:
-		return ""
-	return tip_head.substr(open + 1, 1).to_upper()
-
-
 func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 	var by_slot := {}
 	if not card.is_empty():
@@ -1346,7 +1342,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				"tip": tip_head + ("\n" + body if body != "" else ""),
 				"glyph": key if id in ["rotl", "rotr"] else Icons.order(key),
 				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0)),
-				"key": "Q" if id == "rotl" else ("E" if id == "rotr" else _order_key(tip_head)),
+				"key": "Q" if id == "rotl" else ("E" if id == "rotr" else ""),
 			}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var cmd_name := str(cmd.get("label", "Command"))
