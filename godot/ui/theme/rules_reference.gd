@@ -150,6 +150,37 @@ static func shared_traits(r: RefCounted, guns: Array) -> Dictionary:
 	return out
 
 
+# R560 near-range cost as To hit rows (issue 1454 run 2, Astra finding 3; Artoo on PR 3875): RANGE_STEP aim a hex from the
+# 2nd hex up to the gun's best range; past best range that cost stays at its cap and the gun's own falloff comes on top.
+# Worked examples on the Sunward lance at its best range and one hex past it, computed by the rules' own nearRangeCost
+# and the falloff term of _hitChance_raw (over x fall).
+const NEAR_EXAMPLE := ["voidsworn", "lance"]
+
+
+static func near_range_example(r: RefCounted, past := 0) -> Dictionary:
+	var w := weapon(r, NEAR_EXAMPLE[0], NEAR_EXAMPLE[1])
+	var best := int(w["opt"])
+	var d := best + past
+	var cost: float = r.nearRangeCost({"fx": {}}, w, d)
+	var fall: float = maxf(0.0, float(d) - float(w["opt"])) * float(w["fall"])
+	return {"name": str(w["n"]), "acc": float(w["acc"]), "best": best, "d": d, "range": int(w["r"]), "cost": cost,
+		"fall": fall, "aim": float(w["acc"]) - cost - fall}
+
+
+static func near_range_rows(r: RefCounted) -> Array:
+	var step := float(r.TB.RANGE_STEP)
+	var ex := near_range_example(r)
+	var rows: Array = [["From 2 hexes to best range", "-%s aim a hex" % _n(step),
+		"Example: %s, aim %s, best %s: %s - %s x %s = %s at %s hexes, before other changes." % [
+		ex["name"], _n(ex["acc"]), _n(ex["best"]), _n(ex["acc"]), _n(int(ex["best"]) - 1), _n(step), _n(ex["aim"]), _n(ex["best"])]]]
+	var far := near_range_example(r, 1)
+	var detail := "The cost above stops growing and each gun's own falloff comes on top (listed under Weapons)."
+	if int(far["d"]) <= int(far["range"]) and float(far["fall"]) > 0.0:
+		detail += " %s at %s hexes: %s - %s = %s." % [far["name"], _n(far["d"]), _n(ex["aim"]), _n(far["fall"]), _n(far["aim"])]
+	rows.append(["Past best range", "plus falloff", detail])
+	return rows
+
+
 # The page as data, so a check can read it without building any Control:
 # [{"title", "lead", "rows": [[label, value, detail]], "groups": [{"title", "rows", "lead" (optional)}]}]
 static func sections(r: RefCounted = null) -> Array:
@@ -159,13 +190,17 @@ static func sections(r: RefCounted = null) -> Array:
 	var out: Array = []
 	var mb: Dictionary = r.MOVE_BASE
 	var cs: Dictionary = tb.CALLED_SHOT
-	out.append({"title": "To hit", "lead": "Each gun starts from its aim number, then these change it.", "rows": [
+	var to_hit: Array = [
 		["Target's evasion", "minus its evasion", "Each ship's evasion is listed under Ships."],
 		["Ship did not move", "%s aim against it" % _signed(mb["still"]), ""],
 		["Ship moved %s+ hexes" % _n(mb["evadeAt"]), "%s to hit it" % _signed(-float(mb["evade"])), ""],
+	]
+	to_hit.append_array(near_range_rows(r))
+	to_hit.append_array([
 		["Called shot (pick a section)", "%s aim, %s crit" % [_signed(-float(cs["aim"])), _signed(cs["crit"])], ""],
 		["Flank guns after moving 2+ hexes", "+%s damage" % _pct(mb["rake"]), "Port and starboard mounts only. Some factions change this: see Faction rules."],
-	], "groups": []})
+	])
+	out.append({"title": "To hit", "lead": "Each gun starts from its aim number, then these change it.", "rows": to_hit, "groups": []})
 	# terrain with the same effect shares one row ("Asteroids, Wreck, Station, Planet: blocks movement and line of fire")
 	var terrain_rows: Array = []
 	var fx_row := {}
@@ -182,7 +217,9 @@ static func sections(r: RefCounted = null) -> Array:
 	out.append({"title": "Movement", "lead": "Moving one hex forward costs 1. Turning 60 degrees costs 1 and uses a turn.", "rows": [
 		["Sideslip one hex", "%s movement" % _n(mb["slip"]), ""],
 		["Back off one hex", "%s movement" % _n(mb["rev"]), ""],
-		["Pass over or under a ship, rock or wreck", "+%s movement" % _n(mb["over"]), ""],
+		# rules.gd reach: the extra point is charged for an enemy ship, an asteroid or a wreck; a friendly ship is free
+		# (issue 1454 run 2, Astra finding 3)
+		["Move through an enemy ship, rock or wreck", "+%s movement" % _n(mb["over"]), ""],
 	], "groups": []})
 	var fac_groups: Array = []
 	var weapon_groups: Array = []

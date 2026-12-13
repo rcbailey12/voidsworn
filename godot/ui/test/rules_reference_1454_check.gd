@@ -3,6 +3,12 @@
 # 1. Built from the live tables: every gun in every live faction's weapon pool and every ship on its roster has a row, and
 #    each row's numbers are the ones the rules port computes (Rules.derive, Rules.nameWeapons) for Mark I with no modules.
 # 2. Never typed: change one table number in a rules instance and the page says the new number.
+# 2c. Issue 1454 run 2 (Astra finding 3): the move-through row names an enemy ship (rules.gd reach charges MOVE_BASE.over only
+#    for an enemy ship, rock or wreck) and the To hit section carries R560's near-range cost from RANGE_STEP, with a worked
+#    example recomputed here and by the rules' nearRangeCost; both follow a changed table.
+# 2d. Issue 1454 run 2 item 4: the Terrain and Movement rows agree. The kinds the movement rule lets a ship cross (rules.gd
+#    reach: rock and hulk) say so with MOVE_BASE.over in their words and never "Blocks movement"; the other blockers still
+#    say they block movement; every blocker blocks line of fire.
 # 3. The page builds as Controls (each faction group folded behind a disclosure) with every text inside the Help caps.
 extends SceneTree
 
@@ -11,6 +17,7 @@ const Rules := preload("res://rules/rules.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 
 var fails := 0
+const CROSSABLE := ["rock", "hulk"]   # rules.gd reach: blocks(tt) and tt is rock or hulk -> cross for MOVE_BASE.over
 
 
 func _check(ok: bool, what: String) -> void:
@@ -29,6 +36,34 @@ static func _rows(sec: Dictionary, group: String) -> Array:
 	for g in sec.get("groups", []):
 		if str(g["title"]) == group: return g["rows"]
 	return []
+
+
+# The To hit near-range rows: the first from RANGE_STEP with its example at best range recomputed by hand
+# (aim - (best - 1) x step) and by the rules' nearRangeCost; the second one hex past best range, where the near cost stays
+# capped and the falloff is added (Artoo on PR 3875): by hand aim - (best - 1) x step - fall, by the rules nearRangeCost
+# plus the over x fall term of _hitChance_raw.
+static func _near_ok(r: RefCounted, secs: Array) -> bool:
+	var step := float(r.TB.RANGE_STEP)
+	var w: Dictionary = RR.weapon(r, RR.NEAR_EXAMPLE[0], RR.NEAR_EXAMPLE[1])
+	var best := int(w["opt"])
+	var by_hand := float(w["acc"]) - float(best - 1) * step
+	var by_rules := float(w["acc"]) - float(r.nearRangeCost({"fx": {}}, w, best))
+	if not is_equal_approx(by_hand, by_rules) or best < 2 or best + 1 > int(w["r"]) or float(w["fall"]) <= 0.0: return false
+	var far_hand := by_hand - float(w["fall"])
+	var far_rules := float(w["acc"]) - float(r.nearRangeCost({"fx": {}}, w, best + 1)) - maxf(0.0, best + 1 - float(w["opt"])) * float(w["fall"])
+	if not is_equal_approx(far_hand, far_rules) or not is_equal_approx(r.nearRangeCost({"fx": {}}, w, best + 1), r.nearRangeCost({"fx": {}}, w, best)):
+		return false
+	var near_row := false
+	var far_row := false
+	for row in _section(secs, "To hit")["rows"]:
+		if str(row[0]) == "From 2 hexes to best range" and str(row[1]) == "-%s aim a hex" % RR._n(step) \
+				and str(row[2]).contains("%s, aim %d, best %d" % [w["n"], int(w["acc"]), best]) \
+				and str(row[2]).contains("= %s at %d hexes" % [RR._n(by_hand), best]):
+			near_row = true
+		if str(row[0]) == "Past best range" and str(row[2]).contains("falloff comes on top") \
+				and str(row[2]).contains("%s at %d hexes: %s - %s = %s." % [w["n"], best + 1, RR._n(by_hand), RR._n(w["fall"]), RR._n(far_hand)]):
+			far_row = true
+	return near_row and far_row
 
 
 func _init() -> void:
@@ -75,12 +110,45 @@ func _init() -> void:
 	for row in _section(secs, "To hit")["rows"]:
 		if str(row[1]) == "-%d aim, +%d crit" % [int(r.TB.CALLED_SHOT["aim"]), int(r.TB.CALLED_SHOT["crit"])]: called = true
 	_check(called, "the called shot row reads CALLED_SHOT")
+	# 2c. pass-over wording and the R560 near-range line
+	var over_row: Array = []
+	for row in _section(secs, "Movement")["rows"]:
+		if str(row[0]).begins_with("Move through"): over_row = row
+	_check(not over_row.is_empty() and str(over_row[0]).contains("an enemy ship") and str(over_row[1]) == "+%d movement" % int(r.MOVE_BASE["over"]),
+		"the move-through row says an enemy ship and reads MOVE_BASE.over (%s)" % [over_row])
+	_check(_near_ok(r, secs), "the near-range row reads RANGE_STEP and its worked examples at and past best range match the rules")
+	var ex: Dictionary = RR.near_range_example(r)
+	var ex1: Dictionary = RR.near_range_example(r, 1)
+	print("      worked examples: %s aim %d, best %d: %d at %d hexes, %d at %d hexes" % [ex["name"], int(ex["acc"]), int(ex["best"]), int(ex["aim"]), int(ex["best"]), int(ex1["aim"]), int(ex1["d"])])
+	# 2d. Terrain and Movement agree
+	var rsrc := FileAccess.get_file_as_string("res://rules/rules.gd")
+	_check(rsrc.contains('if tt != "rock" and tt != "hulk": continue'), "rules.gd reach still lets a ship cross only rock and hulk (update CROSSABLE here if not)")
+	var terr_bad: Array = []
+	var over_words := "%s extra movement point" % RR._n(r.MOVE_BASE["over"])
+	for k in r.TB.TERRAIN_INFO:
+		if not r.TB.BLOCKING.has(k): continue
+		var fx := str(r.TB.TERRAIN_INFO[k]["fx"])
+		var name := str(r.TB.TERRAIN_INFO[k]["n"])
+		var row_fx := ""
+		for row in _section(secs, "Terrain")["rows"]:
+			if (", " + str(row[0]) + ",").contains(", " + name + ","): row_fx = str(row[2])
+		var crossable: bool = k in CROSSABLE
+		var ok := row_fx == fx and fx.contains("line of fire") and (fx.contains(over_words) and not fx.contains("Blocks movement") if crossable else fx.contains("Blocks movement"))
+		if not ok: terr_bad.append("%s: %s" % [k, fx])
+	var move_row := ""
+	for row in _section(secs, "Movement")["rows"]:
+		if str(row[0]).begins_with("Move through"): move_row = str(row[0])
+	for k in CROSSABLE:
+		if not move_row.contains(str(r.TB.TERRAIN_INFO[k].get("one", k)).replace("asteroid", "rock")): terr_bad.append("Movement row misses " + k)
+	_check(terr_bad.is_empty(), "the Terrain rows say what the movement rule does: cross asteroids and wrecks for %s, stations and planets block (%s)" % [over_words, terr_bad])
 	# 2. a changed table changes the page
 	var r2: RefCounted = Rules.new()
 	r2.load_tables(Rules.TABLES_PATH)
 	r2.WPN["lance"]["dmg"] = 77.0
 	r2.HULLS["penitent"]["hp"] = 999.0
 	r2.TB.CALLED_SHOT["crit"] = 33.0
+	r2.TB.RANGE_STEP = 3.0
+	r2.MOVE_BASE["over"] = 4.0
 	var s2: Array = RR.sections(r2)
 	var lance_row: Array = []
 	for x in _rows(_section(s2, "Weapons"), str(r2.FACTIONS["voidsworn"]["n"])):
@@ -93,6 +161,11 @@ func _init() -> void:
 		if str(row[1]).ends_with("+33 crit"): crit_row = true
 	_check(not lance_row.is_empty() and str(lance_row[1]).ends_with("x 77") and not vigil_row.is_empty()
 		and str(vigil_row[2]).begins_with("Hull 999,") and crit_row, "a changed table number shows on the page (gun, ship, called shot)")
+	var over2 := false
+	for row in _section(s2, "Movement")["rows"]:
+		if str(row[0]).begins_with("Move through") and str(row[1]) == "+4 movement": over2 = true
+	_check(over2 and _near_ok(r2, s2) and RR.near_range_example(r2)["cost"] == 3.0 * (RR.near_range_example(r2)["best"] - 1),
+		"a changed RANGE_STEP and MOVE_BASE.over show on the page")
 	# 2b. no sentence repeats row after row (issue 1454 run 1b, Neon): within a section or a faction group each detail is
 	# said once; a trait several guns share sits once in the group's lead
 	var repeats: Array = []
