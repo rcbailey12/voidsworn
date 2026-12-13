@@ -326,6 +326,18 @@ static func panel_box(k := 1.0, pad_x := -1.0, pad_y := -1.0, cache: Dictionary 
 	return make_stylebox("panel_obsidian.png", k, pad_x, pad_y, cache)
 
 
+# The scroll bar's track (issue 3763 run 2): 8 px wide at k 1, rounded, existing palette colour only.
+static func scroll_bar_box(color: Color, k := 1.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(px(4.0, k))
+	sb.content_margin_left = px(4.0, k)
+	sb.content_margin_right = px(4.0, k)
+	sb.content_margin_top = px(6.0, k)
+	sb.content_margin_bottom = px(6.0, k)
+	return sb
+
+
 static func trough_box(k := 1.0, pad_x := -1.0, pad_y := -1.0, cache: Dictionary = {}) -> StyleBoxTexture:
 	return make_stylebox("trough_obsidian.png", k, pad_x, pad_y, cache)
 
@@ -437,9 +449,14 @@ static func build_theme(k := 1.0) -> Theme:
 	sep.thickness = maxi(1, px(1.0, k))
 	th.set_stylebox("separator", &"HSeparator", sep)
 
-	var scroll_track := StyleBoxEmpty.new()
+	# issue 3763 run 2: a dark track with real width, so a scroll column that truly overflows shows its textured thumb.
+	# The empty track it replaces took 0 px and drew nothing: a clipped row read as broken UI.
+	var scroll_track := scroll_bar_box(BAR_TRACK, k)
 	var scroll_grab := make_stylebox("btn_secondary_normal.png", k, 3.0, 6.0, cache)
 	var scroll_grab_hl := make_stylebox("btn_secondary_hover.png", k, 3.0, 6.0, cache)
+	# a warm bone overbright tint so the textured thumb reads about 2.5x the track's brightness (Board, PR 3784)
+	scroll_grab.modulate_color = Color(2.4, 2.2, 1.9)
+	scroll_grab_hl.modulate_color = Color(2.9, 2.65, 2.3)
 	th.set_stylebox("scroll", &"VScrollBar", scroll_track)
 	th.set_stylebox("grabber", &"VScrollBar", scroll_grab)
 	th.set_stylebox("grabber_highlight", &"VScrollBar", scroll_grab_hl)
