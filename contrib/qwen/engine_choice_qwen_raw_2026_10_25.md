@@ -1,9 +1,9 @@
 # Raw return: engine choice, Qwen, Oct 25, 2026
 
-Source: fresh Qwen chat 'Godot Versus Babylon Engine Comparison' (https://chat.qwen.ai/c/040fe869-94cf-4a76-9f9c-e4d6d28f2392), run report: Qwen3.8-Max, Thinking ON, Web search ON, session already signed in, no fallback needed, no other chat opened or reused. Filed verbatim below; the working copy is reviews/engine_choice_qwen_2026_10_25.md.
+Source: fresh Qwen chat 'Godot Versus Babylon Engine Comparison' (private chat link removed), run report: Qwen3.8-Max, Thinking ON, Web search ON, session already signed in, no fallback needed, no other chat opened or reused. Filed verbatim below; the working copy is reviews/engine_choice_qwen_2026_10_25.md.
 
 Run report: Qwen3.8-Max, Thinking ON, Web search ON, session already signed in
-(Ryan Bailey, Free plan), Qwen3.8-Max available so no fallback needed, no other chat
+(owner's account, Free plan), Qwen3.8-Max available so no fallback needed, no other chat
 opened or reused. No em dashes in the original; none added.
 
 Voidsworn: Godot 4.7 vs Babylon.js 8.20 for a PC-only 3D turn-based fleet tactics roguelite

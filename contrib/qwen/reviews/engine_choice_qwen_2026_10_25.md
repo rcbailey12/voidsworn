@@ -2,7 +2,7 @@
 
 Filed verbatim from a fresh Qwen chat ("Godot Versus Babylon Engine Comparison").
 Run report: Qwen3.8-Max, Thinking ON, Web search ON, session already signed in
-(Ryan Bailey, Free plan), Qwen3.8-Max available so no fallback needed, no other chat
+(owner's account, Free plan), Qwen3.8-Max available so no fallback needed, no other chat
 opened or reused. No em dashes in the original; none added.
 
 Voidsworn: Godot 4.7 vs Babylon.js 8.20 for a PC-only 3D turn-based fleet tactics roguelite

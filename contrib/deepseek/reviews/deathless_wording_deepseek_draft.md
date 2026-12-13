@@ -1,6 +1,6 @@
 # DRAFT - Deathless bone/face wording options for Voidsworn (PC-only)
 
-Model: DeepSeek, DeepThink ON, Search OFF. Filed verbatim from the DeepSeek chat report (chat titled "Deathless bone face wording"); em dashes normalized to hyphens if any, wording otherwise unchanged. The brief and the verbatim Deathless grounding passages were pasted into the prompt (chat file upload failed: DeepSeek's attach button triggers a native file picker with no observable file-input element). Process note from the run: DeepThink ran 57 seconds; existing session signed in as Ryan Bailey, no phone approval prompt appeared. This draft is a proposal for the owner (Ryan) and for Opus, not a ruling.
+Model: DeepSeek, DeepThink ON, Search OFF. Filed verbatim from the DeepSeek chat report (chat titled "Deathless bone face wording"); em dashes normalized to hyphens if any, wording otherwise unchanged. The brief and the verbatim Deathless grounding passages were pasted into the prompt (chat file upload failed: DeepSeek's attach button triggers a native file picker with no observable file-input element). Process note from the run: DeepThink ran 57 seconds; existing session signed in to the owner's account, no phone approval prompt appeared. This draft is a proposal for the owner (Ryan) and for Opus, not a ruling.
 
 **STATUS (from brief):** DRAFT for Ryan and for Opus. Nothing here is decided until Ryan rules.
 

@@ -1,6 +1,6 @@
 # Pack J adversarial audit: Qwen 3.8-Max report (raw return, unverified archive)
 
-Source: Qwen chat, model Qwen3.8-Max, Thinking mode ON, Web Search OFF. Pack J uploaded as .txt (473.9 KB) on the first attempt (no rename needed, no PDF used). No re-authentication needed; existing session signed in as Ryan Bailey / rcbailey12@gmail.com. No phone approval or CAPTCHA encountered. Report received Oct 24, 2026 via browser task. Filed verbatim below. Rey's screening and the three-way reconciliation are separate documents; nothing in this file is a verdict. This run supersedes the Qwen3.7-Plus run (packJ_qwen_audit.md) as the Qwen leg of the reconciliation.
+Source: Qwen chat, model Qwen3.8-Max, Thinking mode ON, Web Search OFF. Pack J uploaded as .txt (473.9 KB) on the first attempt (no rename needed, no PDF used). No re-authentication needed; existing session signed in to the owner's account. No phone approval or CAPTCHA encountered. Report received Oct 24, 2026 via browser task. Filed verbatim below. Rey's screening and the three-way reconciliation are separate documents; nothing in this file is a verdict. This run supersedes the Qwen3.7-Plus run (packJ_qwen_audit.md) as the Qwen leg of the reconciliation.
 
 ## PACK J: ADVERSARIAL AUDIT VERDICT
 

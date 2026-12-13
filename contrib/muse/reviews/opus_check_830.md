@@ -34,4 +34,4 @@ One leg deviation, recorded: the DeepSeek session expired while its completed re
 
 ## Leg chats
 
-DeepSeek https://chat.deepseek.com/a/chat/s/071b5420-a2b2-41c4-b5a8-83af817e78cd ; Qwen https://chat.qwen.ai/c/fc4a3079-9059-4367-a5a7-88d381a73815 ; Grok https://grok.com/c/3b2967ac-6d32-46e0-917b-ed70e7467c6a ; Flash https://gemini.google.com/app/f217712d8bf82366 ; ChatGPT https://chatgpt.com/c/6afa55f0-3480-83e9-91cf-64a2c17856cd
+DeepSeek (private chat link removed) ; Qwen (private chat link removed) ; Grok (private chat link removed) ; Flash (private chat link removed) ; ChatGPT (private chat link removed)

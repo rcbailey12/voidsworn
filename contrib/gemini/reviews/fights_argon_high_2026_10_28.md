@@ -1,6 +1,6 @@
 # Argon blind leg: encounter and boss fight audit (Oct 28, 2026)
 
-Chair note: filed from the model's reply (Gemini, 4 Argon, Thinking level High; picker verified "Argon High" before sending and still Argon High after; inline citation chips omitted per instruction). Em dashes, en dashes, and unicode minus signs normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://gemini.google.com/app/3b26fd299c7e2e7d. Evidence pack: the Oct 28 battle program fights pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed from the model's reply (Gemini, 4 Argon, Thinking level High; picker verified "Argon High" before sending and still Argon High after; inline citation chips omitted per instruction). Em dashes, en dashes, and unicode minus signs normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program fights pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 ## 1. Proof of reading
 

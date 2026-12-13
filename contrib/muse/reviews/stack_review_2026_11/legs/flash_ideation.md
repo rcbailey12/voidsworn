@@ -1,7 +1,7 @@
 # Flash ideation leg - AI stack review, Nov 7, 2026
 
 - Chair header: this leg ran in the IDEATION seat (Gemini 3.8 Flash; Argon is blocked since the Google AI Pro lapse on Nov 5, 2026). Per the seat rules, its claims are leads and challenges, NOT evidence; nothing in it is adopted unless the chair verifies it against the pack or a primary source.
-- Chat: https://gemini.google.com/app/514f91bbe0dfbc8a
+- Chat: (private chat link removed)
 - Gates (confirmed by the runner): prompt bar read "Flash" before sending and after generation; picker entry "3.8 Flash"; no Pro or Argon entry selected.
 - Filed verbatim below (dash-normalized by the chair).
 

@@ -1,6 +1,6 @@
 # Leg: Qwen (Qwen4-Max TRIAL leg), issue 2061
 
-Gate record (trial protocol, Ryan ruled Nov 24, 2026): New Chat on chat.qwen.ai, already signed in on the Free account. The model selector listed Qwen4-Max; selecting it required no paid plan or upgrade. The selector showed Qwen4-Max BEFORE the brief was pasted or sent, and the chat header still showed Qwen4-Max after generation. Brief pasted as plain text, no file attached. Single response (not comparison mode). Chat: "Nebula Clouds and Biome Ambience", https://chat.qwen.ai/c/361d91b3-ad49-445a-bbbc-161d13011cfa
+Gate record (trial protocol, Ryan ruled Nov 24, 2026): New Chat on chat.qwen.ai, already signed in on the Free account. The model selector listed Qwen4-Max; selecting it required no paid plan or upgrade. The selector showed Qwen4-Max BEFORE the brief was pasted or sent, and the chat header still showed Qwen4-Max after generation. Brief pasted as plain text, no file attached. Single response (not comparison mode). Chat: "Nebula Clouds and Biome Ambience", (private chat link removed)
 Chair note: em and en dashes in the model's response are normalized to commas or hyphens in this copy to meet the repo's no-dash rule. Wording is otherwise verbatim. This leg is the one-leg Qwen4-Max trial; the standing gate for other jobs remains Qwen3.8-Max unless Ryan rules otherwise.
 
 Response verbatim (dash-normalized):

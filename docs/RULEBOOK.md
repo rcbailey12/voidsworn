@@ -388,6 +388,9 @@ review-01, review-02, review-03. PR reviews open with one verdict line naming th
 2.12 **Outside agents work in contrib/<agent>/; Muse may deliver low-code fixes (text, data, tests, tools, docs) as pull
 requests; a rules or data change is made in Godot only (3.1).** Why: "keep muse cooking" (R81); Godot is the only rules
 source since R405 (the browser twin is retired). Set: Ryan, Nov 2 (R81); Ryan, Nov 22 (R405). Ids: R81, agents-15, muse-06.
+Review records keep the model, settings and dates but never an account name or email, a sign-in line or a private web-chat
+link (write "the owner's account" and "(private chat link removed)"); `contrib/opus/tools/private_details_check.js` fails them
+under contrib/ and docs/. Why: the repo is public (Neon board audit Dec 13, issue 3831). Set: Board, Dec 13 2026.
 
 2.13 **A job's scope lists every folder its earlier runs touched, and every baked picture keeps its bake script in the repo.**
 Why: PR 327 merged without its bake scripts (R157). Set: Board.

@@ -56,6 +56,6 @@ raycasts or flash bookings; Glasswrights (ithar) never get orange fire or soot, 
 Eclipse (deathless) keeps its own violet (see the NO_FLAME and NO_SMOKE lists already in the layer files).
 Commit on wlayer/LAYER with messages ending "Refs #2436" plus these two lines:
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TX7Q23poVADsy5264hHiZr
+Claude-Session: (private chat link removed)
 Do not push. Report: the kinds (custom or gas), what you removed, the contact sheet paths, the check results per
 switch value, and anything the lead must change in shared files.

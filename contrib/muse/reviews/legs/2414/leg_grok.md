@@ -1,4 +1,4 @@
-> Chair note: Grok leg for issue 2414, filed by Rey. Chat: https://grok.com/c/1f504fda-038c-47b7-a669-ca5115582269
+> Chair note: Grok leg for issue 2414, filed by Rey. Chat: (private chat link removed)
 > Gate: Fast verified before submitting (composer "Model: Fast", menu Fast checked, Expert unchecked) and after generation (composer still Fast, menu Fast checked). Free Fast mode throughout.
 > Route: cloud browser bot-walled on grok.com (blank "Your request was blocked"); leg ran on Ryan's mobile browser per the Nov 29 route ruling. No sign-in was needed there; no Google prompt, no password card.
 > Files: all 15 pack files attached in three messages of the same chat (1-5 with the brief pasted verbatim, 6-10, 11-15). Grok confirmed files 1-5 by name in its first reply and 6-10 by name in its second, and said it would wait for 11-15 before writing the leg. Its final reply does not re-list all 15 by name.

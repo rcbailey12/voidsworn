@@ -1,6 +1,6 @@
 # Battle UI and selection process audit - Qwen leg (Oct 29 program)
 
-Chair filing note: Qwen leg for the Oct 29 program battle UI item, run Oct 29, 2026, 4:32-5:38 PM PDT (chat.qwen.ai/c/807d4c91-e06b-4cc8-a99d-54d53e74d729). Both model gates passed (selector set to Qwen3.8-Max before sending; header verified after generation). The send-time Access Verification slider was cleared by the challenge specialist under Ryan's explicit permission after several fresh puzzles. The first send lost its attachments; both files were re-attached in the same chat and the report below was produced from them. Verbatim model text follows; em dashes, en dashes, and arrows in the original are normalized to hyphens and -> in this filed copy, wording otherwise unchanged.
+Chair filing note: Qwen leg for the Oct 29 program battle UI item, run Oct 29, 2026, 4:32-5:38 PM PDT (private chat link removed). Both model gates passed (selector set to Qwen3.8-Max before sending; header verified after generation). The send-time Access Verification slider was cleared by the challenge specialist under Ryan's explicit permission after several fresh puzzles. The first send lost its attachments; both files were re-attached in the same chat and the report below was produced from them. Verbatim model text follows; em dashes, en dashes, and arrows in the original are normalized to hyphens and -> in this filed copy, wording otherwise unchanged.
 
 Battle UI & Selection Process Audit - Voidsworn
 

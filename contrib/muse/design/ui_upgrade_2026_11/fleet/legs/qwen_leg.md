@@ -1,6 +1,6 @@
 # Qwen leg, issue 794 stage 3 Fleet (Qwen3.8-Max, verified in the selector before and in the chat header after)
 
-Chat: https://chat.qwen.ai/c/2ca34f81-f480-42b5-ba36-330b8042152e
+Chat: (private chat link removed)
 Ran Nov 15, 2026, 09:46 to 09:53 CST (runtime measured). Pack attached as design_pack_fleet.txt; the first send was blocked while the file parsed, the runner waited and sent the same prompt once. Single response, no A/B choice offered, nothing selected.
 
 ## Full answer, verbatim

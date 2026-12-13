@@ -1,6 +1,6 @@
 # DeepSeek leg, issue 794 (DeepThink on, Search on, both verified before and after)
 
-Chat: https://chat.deepseek.com/a/chat/s/927bfd77-9b73-4af6-97f6-718873929260
+Chat: (private chat link removed)
 Ran Nov 15, 2026, 09:31 to 09:35 CST (runtime measured). Pack attached as design_pack_794.txt (file chip confirmed). Thought for 79 seconds. No model name is shown in the DeepSeek UI; the mode labels DeepThink and Search were both blue at the start and at the end.
 
 ## Full answer, verbatim

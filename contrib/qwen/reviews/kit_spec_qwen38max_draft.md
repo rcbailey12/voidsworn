@@ -1,6 +1,6 @@
 # Kit specification draft: Qwen3.8-Max leg
 
-Provenance: generated in Qwen chat (chat.qwen.ai/c/a1623971-6a96-4eda-88fa-e0b797f7b980, sidebar title "Voidsworn Kit Specification Draft") on Oct 24, 2026, model Qwen3.8-Max, Thinking ON, Search OFF, signed in as rcbailey12@gmail.com. File upload was unavailable (hidden file input), so the brief and the kit proposal were pasted as verbatim text into the chat prompt. The model generated two candidate responses; Response 1 (below, verbatim) was the complete draft and Response 2 was still generating fragments. One em dash in the model's text was normalized to a hyphen (line 191) for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the DeepSeek leg follow separately; nothing here is verified.
+Provenance: generated in Qwen chat ((private chat link removed), sidebar title "Voidsworn Kit Specification Draft") on Oct 24, 2026, model Qwen3.8-Max, Thinking ON, Search OFF, signed in to the owner's account. File upload was unavailable (hidden file input), so the brief and the kit proposal were pasted as verbatim text into the chat prompt. The model generated two candidate responses; Response 1 (below, verbatim) was the complete draft and Response 2 was still generating fragments. One em dash in the model's text was normalized to a hyphen (line 191) for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the DeepSeek leg follow separately; nothing here is verified.
 
 ===== FULL SPECIFICATION TEXT (Qwen3.8-Max, Thinking on, Search off) =====
 

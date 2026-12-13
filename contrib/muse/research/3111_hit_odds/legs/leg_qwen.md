@@ -1,6 +1,6 @@
 # Qwen leg, issue 3426
 # Model: Qwen4-Max, selector verified before sending and header after.
-# Chat: https://chat.qwen.ai/c/60fd450b-e147-44e5-826e-84786712e43e
+# Chat: (private chat link removed)
 # Brief sent in two parts. Comparison mode produced TWO responses; NEITHER was
 # selected, per protocol. Both are recorded in full below.
 # Delivery note: the runner stopped the model's thinking phase after part 1 so

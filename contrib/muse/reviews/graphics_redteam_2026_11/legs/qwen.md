@@ -1,6 +1,6 @@
 # Qwen leg, graphics standards red team
 
-Gates: Gate 1 passed (selector set to Qwen3.8-Max from the Qwen3.7-Plus default and verified in header and selector before sending; attachment parsing completed before send; model re-verified before clicking Send). Gate 2 passed (header still Qwen3.8-Max after generation). This run produced ONE complete response (no parallel second response, no preference prompt). Chat: https://chat.qwen.ai/c/e78fb161-e81a-4d02-9515-7641c5e6c976
+Gates: Gate 1 passed (selector set to Qwen3.8-Max from the Qwen3.7-Plus default and verified in header and selector before sending; attachment parsing completed before send; model re-verified before clicking Send). Gate 2 passed (header still Qwen3.8-Max after generation). This run produced ONE complete response (no parallel second response, no preference prompt). Chat: (private chat link removed)
 
 CHAIR NOTE: verdict converges with the blind Rey leg (THE STACK HOLDS ONLY WITH REPLACEMENTS). The hinge constraints differ in a complementary way: the blind leg hinged on C3, C54, C60; Qwen hinges on C3, C18, C45. Filed raw below.
 

@@ -1,6 +1,6 @@
 # DeepSeek blind leg: Nemesis mechanics audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink ON + Search ON, verified by toggling; first chat hung with no output for about 14 minutes, one fresh chat used per protocol). Em dashes normalized to hyphens per house rule; wording otherwise unchanged. The model's thinking trace is not model reply text and is excluded. Chat: https://chat.deepseek.com/a/chat/s/e64dfc32-ee38-4ab2-b199-1181c69ce0b5. Evidence pack: the Oct 28 battle program Nemesis pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink ON + Search ON, verified by toggling; first chat hung with no output for about 14 minutes, one fresh chat used per protocol). Em dashes normalized to hyphens per house rule; wording otherwise unchanged. The model's thinking trace is not model reply text and is excluded. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program Nemesis pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 ## 1. Proof of reading
 

@@ -1,6 +1,6 @@
 # Leg: DeepSeek (DeepThink on, Search off), issue 2152
 
-Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified before sending (by button state) and again after generation. The first paste became a file chip; the browser removed it and re-pasted in chunks, verifying a single plain-text copy before sending. Chat: "PR 2140 review findings", https://chat.deepseek.com/a/chat/s/f17589ea-3000-4c18-8b18-29a8622eafea
+Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified before sending (by button state) and again after generation. The first paste became a file chip; the browser removed it and re-pasted in chunks, verifying a single plain-text copy before sending. Chat: "PR 2140 review findings", (private chat link removed)
 
 Response verbatim:
 

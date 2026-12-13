@@ -1,6 +1,6 @@
 # Argon blind leg: Nemesis mechanics audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Gemini Argon High; chat https://gemini.google.com/app/6b11c450635ce208). Em dashes and en dashes normalized to hyphens per house rule; inline citation chips omitted as UI markers. In the rendered view, two citation artifacts in Findings 2 and 4 were garbled and obscured intervening words; those artifacts were removed and only the surrounding coherent sentences retained, so those two passages are not a character-perfect transcription. Evidence pack: the Oct 28 battle program Nemesis pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (Gemini Argon High; chat (private chat link removed)). Em dashes and en dashes normalized to hyphens per house rule; inline citation chips omitted as UI markers. In the rendered view, two citation artifacts in Findings 2 and 4 were garbled and obscured intervening words; those artifacts were removed and only the surrounding coherent sentences retained, so those two passages are not a character-perfect transcription. Evidence pack: the Oct 28 battle program Nemesis pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 ## 1. Proof of reading
 

@@ -3,7 +3,7 @@
 # Qwen3.7-Plus) and header verified after. Sign-in completed by Ryan.
 # The site presented TWO comparison responses to Part 2. Both are recorded
 # in full below; NEITHER was selected.
-# Chat: https://chat.qwen.ai/c/9ad31953-1675-4601-be1b-d5c835eb2dfd
+# Chat: (private chat link removed)
 
 === RESPONSE 1 ===
 

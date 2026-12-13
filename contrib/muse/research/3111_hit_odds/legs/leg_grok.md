@@ -1,7 +1,7 @@
 # Grok leg, issue 3426 (ideation seat)
 # Model: Grok Fast, verified Fast before and after. Device browser (Ryan's Pixel),
 # no sign-in requested, no password used.
-# Chat: https://grok.com/c/c62c8e46-b823-46a5-9c66-d77f52c308d2
+# Chat: (private chat link removed)
 # Received the pack brief (same text as all legs).
 
 1. Station blocks a shot that looks clear

@@ -1,6 +1,6 @@
 # ChatGPT leg, issue 794 stage 3 Fleet (ChatGPT chat, GPT-5.6 Sol at High thinking, verified in the picker before and after)
 
-Chat: https://chatgpt.com/c/6af9d439-6dfc-83ea-b8ed-980d5aeb5671
+Chat: (private chat link removed)
 Ran Nov 15, 2026, 09:46 to 09:50 CST (runtime measured). First council leg under Ryan's Nov 15, 2026 ruling (chat, not Work). Pack attached as design_pack_fleet.txt. The picker showed "5.6 High" before sending and GPT-5.6 Sol was still checked with High shown after the answer completed.
 
 ## Full answer, verbatim

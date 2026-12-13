@@ -1,6 +1,6 @@
 # Leg: DeepSeek (DeepThink on, Search off), issue 2030
 
-Gate record: New chat. DeepThink ON and Search OFF verified visually before submitting (DeepThink blue, Search grey) and still so after generation. Brief pasted as plain text (the first paste became a .txt chip; the browser used DeepSeek's "Paste original" to replace it with plain text and verified no attachment before sending). Thinking took 102 seconds; the collapsed thinking trace is not part of the answer and is not reproduced. Chat: "AAA design pack", https://chat.deepseek.com/a/chat/s/4851abdc-1ac4-4010-8a7b-88ed08dda79e
+Gate record: New chat. DeepThink ON and Search OFF verified visually before submitting (DeepThink blue, Search grey) and still so after generation. Brief pasted as plain text (the first paste became a .txt chip; the browser used DeepSeek's "Paste original" to replace it with plain text and verified no attachment before sending). Thinking took 102 seconds; the collapsed thinking trace is not part of the answer and is not reproduced. Chat: "AAA design pack", (private chat link removed)
 
 Response verbatim:
 
