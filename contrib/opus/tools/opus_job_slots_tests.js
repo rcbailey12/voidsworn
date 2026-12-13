@@ -372,11 +372,13 @@ async function stage7({ tmp, attempt, attempts, run }, { one }) {
   write(path.join(shipRoot, 'queue', 'running', queueJob), 'fixture');
   write(path.join(shipRoot, 'queue', 'logs', queueJob + '.status.json'),
     JSON.stringify({ status: 'running', attempt: 1, worker: { pid: lease.pid, start: lease.startTime } }));
-  const ended = run({ ...opts, PC_GPU_QUEUE_TOKEN: queueToken, PC_GPU_QUEUE_JOB: queueJob }, 'slotwrite', a, 'end', 'stage7');
+  const queueEnv = { ...opts, PC_GPU_QUEUE_TOKEN: queueToken, PC_GPU_QUEUE_JOB: queueJob };
+  // Artoo on PR 3761: the head's re-reserve marker is written first. If it cannot be written, the lease stays whole.
+  const noMarker = path.join(job, 'no_such_attempt');
+  const ended = run({ ...queueEnv, OJ_OUT: noMarker }, 'slotwrite', a, 'end', 'stage7');
   assert.equal(ended.status, 0, ended.out);
-  assert.match(ended.out, /disk lease after_export: DISK_OK .*"lowered":true/);
-  assert.equal(JSON.parse(read(diskLedger))[0].volumes[0].remainingBytes, 12 * GiB);
-  await releaseSetupDisk(shipRoot, queueToken);
+  assert.match(ended.out, /disk lease after_export: kept/);
+  assert.equal(JSON.parse(read(diskLedger))[0].volumes[0].remainingBytes, 52 * GiB, 'no marker, no lowering');
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + glb).size, large);
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + damage).hash, 'deleted');
   assert(!ledger().entries.some(entry => entry.path === 'godot/' + glb + '.import'), 'live ignored sidecars are covered by rule');
@@ -413,7 +415,13 @@ async function stage7({ tmp, attempt, attempts, run }, { one }) {
   const next = path.join(job, 'out_slot_' + stamp);
   fs.mkdirSync(next);
   attempts.push([next, shipRoot]);
-  assert.match(stage('slot', next, 'ship', one), /slot repo reused/);
+  const reused = run({ ...queueEnv, OJ_OUT: next }, 'slot', next, 'ship', one);
+  assert.equal(reused.status, 0, reused.out);
+  assert.match(reused.out, /slot repo reused/);
+  assert.match(reused.out, /disk lease after_checkout: DISK_OK .*"lowered":true/);
+  assert.equal(JSON.parse(read(diskLedger))[0].volumes[0].remainingBytes, 28 * GiB, 'checkout done: import and export left');
+  assert.match(read(path.join(next, 'disk_lowered.txt')), /^after_checkout /, 'the head will re-reserve before another checkout');
+  await releaseSetupDisk(shipRoot, queueToken);
   assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
   for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
   assert.equal(fs.statSync(at(glb)).mtimeMs, mtime);

@@ -1578,21 +1578,28 @@ function Invoke-DiskProgress($phase) {
   # (gpu_slots.js after_checkout, after_import, after_export). Lower only, never a new lease, never a GPU claim.
   # Best effort: any refusal keeps the larger lease and never fails the step. The lease and the marker belong to the
   # head's attempt (OJ_OUT, or the queue token); a slot or ship_job folder passed to the caller is not that attempt.
+  # The head re-reserves the full checkout envelope before a later checkout when <OJ_OUT>\disk_lowered.txt exists, so the
+  # marker is written BEFORE the lease is lowered (Artoo on PR 3761): a marker that cannot be written keeps the lease.
   $savedExit = $global:LASTEXITCODE
-  $savedOut = $env:OJ_OUT
+  $marker = $null; $created = $false; $unchanged = $false
   try {
-    if (-not $env:PC_GPU_QUEUE_TOKEN -and -not $env:OJ_OUT) { return }
+    if ($env:OJ_OUT) {
+      $marker = Join-Path $env:OJ_OUT 'disk_lowered.txt'
+      $created = -not [IO.File]::Exists($marker)
+      [IO.File]::WriteAllText($marker, "$phase $([DateTime]::UtcNow.ToString('o'))`r`n")
+    } elseif (-not $env:PC_GPU_QUEUE_TOKEN) { return }
     $helper = Join-Path (Split-Path -Parent $PSScriptRoot) 'gpu_slots.js'
     $lines = @(& node $helper disk-guard $vt $phase (Get-OwnerProcess) '' 2>&1 | ForEach-Object { [string]$_ })
     $text = $lines -join ' '
+    $unchanged = $LASTEXITCODE -eq 0 -and $text -match '\ADISK_OK .*"lowered":false'
     Write-Output "disk lease ${phase}: $text"
-    if ($LASTEXITCODE -eq 0 -and $text -match '"lowered":true' -and $savedOut -and
-        (Test-Path -LiteralPath $savedOut -PathType Container)) {
-      # The head re-reserves the full checkout envelope before any later checkout in this attempt.
-      [IO.File]::WriteAllText((Join-Path $savedOut 'disk_lowered.txt'), "$phase $([DateTime]::UtcNow.ToString('o'))`r`n")
-    }
   } catch { Write-Output "disk lease ${phase}: kept, $($_.Exception.Message)" }
-  finally { $global:LASTEXITCODE = $savedExit }
+  finally {
+    # Drop a marker this call armed only when the helper said plainly that nothing was lowered. Any doubt keeps it:
+    # the cost is one needless recheck before a later checkout.
+    if ($created -and $unchanged) { try { [IO.File]::Delete($marker) } catch { } }
+    $global:LASTEXITCODE = $savedExit
+  }
 }
 function Get-ProcStart($id) {
   # tests (Linux): a killed process nobody has reaped yet still lists; it has ended all the same
