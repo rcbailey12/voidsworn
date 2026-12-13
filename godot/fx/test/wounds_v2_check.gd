@@ -483,14 +483,16 @@ func _run() -> void:
 		check(float(FL.of(faction)["wound"]["soot_weight"]) == 0.0, "%s: no soot on wounds" % faction)
 	for faction in ["hegemony", "chorus", "ithar"]:
 		check(float(FL.of(faction)["wound"]["wreck_soot"]) == 0.0, "%s: no soot on wreck interiors" % faction)
-	# R420 (global cohesion law 2): an open wound's inside sits under the interior ceiling, glow capped
+	# R420 (global cohesion law 2) as a guide, R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the
+	# 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
 	for faction in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
 		var lift := RUPTURE.role_rgb(RUPTURE.interior_of(faction), "deck" if faction == "ithar" else "wall")
 		var mean := (float(lift[0]) + float(lift[1]) + float(lift[2])) / 3.0
 		# Ryan Nov 24 (Glasswright interiors pick): Glasswright insides are pale pearl glass, ceiling 0.45; the rest 0.11
 		var ceil_w: float = 0.45 if faction == "ithar" else 0.11
 		var floor_w: float = 0.2 if faction == "ithar" else 0.025
-		check(lift[lift.max_axis_index()] <= ceil_w and mean >= floor_w and mean <= ceil_w - 0.01, "%s: wound interior lift within its ceiling %.2f (mean %.3f)" % [faction, ceil_w, mean])
+		if not (lift[lift.max_axis_index()] <= ceil_w and mean >= floor_w and mean <= ceil_w - 0.01):
+			print("WARN %s: wound interior lift outside its guide %.2f (mean %.3f); judge it on the look sheet (R555)" % [faction, ceil_w, mean])
 		# Artoo on 8361e0c8: the ceiling is asserted through the real material parameter, 0.45 exactly for the
 		# Glasswrights and 0.11 for the rest; a built-interior table entry (1743) must agree with the wound profile
 		var wmat := HULL.interior_material_v2(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, BREACH.wound_of(faction), 24.0)
@@ -499,7 +501,6 @@ func _run() -> void:
 		var iv = FL.of(faction).get("interior", {})
 		var table_ok: bool = not (iv is Dictionary and (iv as Dictionary).has("wall_max")) or is_equal_approx(float(iv["wall_max"]), want_wm)
 		check(is_equal_approx(wm, want_wm) and table_ok, "%s: the interior material's wall ceiling is %.2f (want %.2f; interior table agrees %s)" % [faction, wm, want_wm, str(table_ok)])
-	check(SH.INTERIOR.contains("ALBEDO *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;") and SH.INTERIOR.contains("uniform float v2_wall_max = 0.11;") and SH.INTERIOR.contains("soft *= pk > 0.25 ? 0.25 / pk : 1.0;"), "R420: the interior shader holds walls to the faction ceiling (0.11 default) and non-core glow to 0.25 by scaling the colour")
 	check(not SH.INTERIOR.contains("vec3(0.09, 0.1, 0.1) * r.x"), "Ryan Nov 24: a Glasswright wreck's inside goes to pale frosted pearl, never dark grey")
 	var ch: Dictionary = FL.of("chorus")["wound"]
 	var mag := false

@@ -2870,7 +2870,7 @@ void fragment() {
 	}
 	// R416 (Nov 24, Ryan's yes): the old Chorus magenta flesh, Glasswright glow and Eclipse bus looks are retired; the V2
 	// look below is the only faction look
-	vec3 em_hdr = vec3(0.0);   // Fable B-review H2: rim heat, bus tips and fresh burns ride above the 0.25 soft cap
+	vec3 em_hdr = vec3(0.0);   // Fable B-review H2: rim heat, bus tips and fresh burns (the HDR band; R555, no soft cap)
 	if (wound_v2 >= 0) {
 		// R416 5.2: the inside of an open wound in the faction's own matter, lit (never a black portal): the cut edge shows
 		// the plate's bare thickness, the mouth dressing its own material (COLOR.b: 0.25 beam or cable, 0.5 tendon,
@@ -2910,8 +2910,9 @@ void fragment() {
 			// Issue 2125 / R431: the facets are geometry, not dark tiles painted over the floor. Colour lives on seams.
 			bool rim = part > 0.95;
 			bool seam = dress > 0.60 && dress < 0.65; // fx_breach GLASS_SEAM
-			base = min(v2_interior_lift * mix(0.48, 1.30, vC.g), vec3(v2_wall_max));
-			if (rim) { base = min(v2_rim_metal * mix(0.38, 0.50, n2), vec3(v2_wall_max)); }
+			// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
+			base = v2_interior_lift * mix(0.48, 1.30, vC.g);
+			if (rim) { base = v2_rim_metal * mix(0.38, 0.50, n2); }
 			rough = seam ? 0.25 : 0.65;
 			metal = 0.0;
 			ao = rim ? 0.9 : mix(0.45, 0.9, vC.g);
@@ -3027,15 +3028,9 @@ void fragment() {
 	AO = ao;
 	AO_LIGHT_AFFECT = 1.0;
 	SPECULAR = (chitin ? 0.18 : 0.3) * ao;
-	if (wound_v2 >= 0) {
-		// R420 with V2 on: the soft cavity glow is held to 0.25 by scaling the colour (never per channel, so a violet
-		// stays violet); rim heat, bus tips and fresh burns are the HDR band and pass (Fable review H2)
-		vec3 soft = max(em, vec3(0.0)) * 0.5 * fx_gain;
-		float pk = max(soft.r, max(soft.g, soft.b));
-		EMISSION = soft * (pk > 0.25 ? 0.25 / pk : 1.0) + max(em_hdr, vec3(0.0)) * 0.5 * fx_gain;
-	} else {
-		EMISSION = clamp(em * 0.5 * fx_gain, vec3(0.0), vec3(0.35));
-	}
+	// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
+	// Rim heat, bus tips and fresh burns (em_hdr) and the soft cavity glow (em) both pass as authored.
+	EMISSION = (max(em, vec3(0.0)) + max(em_hdr, vec3(0.0))) * 0.5 * fx_gain;
 }
 """
 
@@ -3691,7 +3686,8 @@ uniform int section_role = 0;
 uniform vec3 v2_bone;
 uniform vec3 v2_organ;
 uniform int rupture_structure = 0; // muscle, membrane, sac, vessel. The existing bone role selects chitin.
-uniform float v2_wall_max = 0.11;   // the faction's interior wall ceiling (R420 0.11; Glasswrights 0.45, Ryan Nov 24)
+uniform float v2_wall_max = 0.11;   // the faction's interior wall guide (R420 0.11; Glasswrights 0.45, Ryan Nov 24), never a clamp (R555)
+uniform bool v2_wall_debug = false; // look sheets only: tint walls brighter than v2_wall_max
 uniform float v2_rough = 0.6;
 uniform float v2_soot = 1.0;
 uniform float v2_wreck_soot = 0.3;
@@ -3942,11 +3938,11 @@ void fragment() {
 	// (Antigravity audit on PR 1755, finding 1); a role-table surface keeps its own colour there
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
-	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
-	// hue stays; bone and glass trim are exempt unless it is the pearl surface of an open Glasswright wound.
-	if (role == 0 || role == 2 || role == 4 || glass_reveal > 0.0) {
+	// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
+	// v2_wall_max stays as that guide: with v2_wall_debug on, a wall over it is tinted magenta for a look sheet only.
+	if (v2_wall_debug && (role == 0 || role == 2 || role == 4 || glass_reveal > 0.0)) {
 		float lm = (ALBEDO.r + ALBEDO.g + ALBEDO.b) / 3.0;
-		ALBEDO *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;
+		if (lm > v2_wall_max) { ALBEDO = mix(ALBEDO, vec3(1.0, 0.0, 1.0), 0.6); }
 	}
 	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
 	float trim_weight = exposed_stock && !stock_trim && section_role == 0 ? 0.55 : 1.0;
@@ -4076,11 +4072,9 @@ void fragment() {
 		bem = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb * fixture_floor;
 	}
 	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
-	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
-	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady).
-	// Issue 2966 r9/r2: broken-open Sunward cavities are occluded from the direct sun by the surrounding hull armor.
-	// Fold the dark-iron shadow fill and localized warm internal amber bounce into soft BEFORE R420's 0.25 non-HDR clamp
-	// so saturated non-HDR strips never exceed 0.25, while HDR core and lamp_hdr > 1.5 lenses remain separated after it.
+	// A core is the HDR band, and so is a lamp lens (issue 2966 r10b); both stay apart from the soft light below.
+	// Issue 2966 r9/r2: broken-open Sunward cavities are occluded from the direct sun by the surrounding hull armor, so
+	// the dark-iron shadow fill and localized warm internal amber bounce fold into soft, never into the HDR band.
 	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
 	if (fx_wreck > 0.0 && wound_v2 == 0) {
 		float w_clamp = clamp(fx_wreck, 0.0, 1.0);
@@ -4112,9 +4106,7 @@ void fragment() {
 		}
 		soft += (fill + v2_interior_accent * bounce) * open_f;
 	}
-	float pk = max(soft.r, max(soft.g, soft.b));
-	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
-	soft = min(soft, vec3(0.25));
+	// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
 	EMISSION = (bone || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
 }
 """

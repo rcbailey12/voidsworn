@@ -58,8 +58,7 @@ vec3 section_colour(vec3 p, float depth, int role, mat3 roles, mat3 cut, float l
 	vec3 pigment = edge ? mix(cut[2], cut[1], 0.33 + mottle * 0.24)
 		: mix(roles[min(role, 2)], cut[2], tint);
 	pigment *= (0.88 + 0.20 * mottle) * (role == 0 ? 0.34 : 1.0) * mix(0.45, 1.0, occlusion);
-	float mean_rgb = dot(pigment, vec3(0.333333));
-	pigment *= mean_rgb > wall_max ? wall_max / mean_rgb : 1.0;
+	// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked. wall_max is kept in the signature as that guide.
 	float light_depth = mix(1.0, light_bias < 0.0 ? 1.0 - depth : depth, abs(light_bias));
 	finish = vec4(occlusion, mottle, light_depth, 1.0 - occlusion);
 	return pigment;
