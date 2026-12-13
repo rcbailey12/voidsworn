@@ -2430,9 +2430,11 @@ func ACT_buyVariant(id: String) -> void:
 func helpScreen() -> void:
 	var acts = []; A(acts, "title"); show_page("help", {}, acts)
 func runRenown() -> float:
-	if RUN == null: return 0.0
-	var s = RUN["stats"]
-	return float(s["battles"]) * 2 + float(s["elites"]) * 4 + float(s["bosses"]) * 15 + floor(float(s["kills"]) / 4.0) + (float(RUN["sector"]) - 1) * 5
+	return runRenownOf(RUN)
+func runRenownOf(run) -> float:   # issue 3786: the debrief reads a finished run's base the same way
+	if run == null: return 0.0
+	var s = run["stats"]
+	return float(s["battles"]) * 2 + float(s["elites"]) * 4 + float(s["bosses"]) * 15 + floor(float(s["kills"]) / 4.0) + (float(run["sector"]) - 1) * 5
 func facProgress(fac: String) -> float:
 	var total = 0.0
 	for id in ADMIRALS.keys():

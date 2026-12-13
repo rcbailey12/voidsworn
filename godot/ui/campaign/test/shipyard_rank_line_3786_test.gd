@@ -89,6 +89,6 @@ func _run() -> void:
 			while sc != null and not (sc is ScrollContainer): sc = sc.get_parent()
 			if sc is ScrollContainer: sc.ensure_control_visible(l)
 		await _frames(12); await RenderingServer.frame_post_draw
-		check(root.get_texture().get_image().save_png(dir.path_join("SY3786_details.png")) == OK, "capture details")
+		check(preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), dir.path_join("SY3786_details.png"), preload("res://tools/picture_provenance.gd").capture_stage()) == OK, "capture details")
 	print("Issue 3786 shipyard rank line check: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails > 0 else 0)
