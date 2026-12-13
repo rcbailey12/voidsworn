@@ -24,6 +24,7 @@ extends Node
 #   fleet    all 36 hulls of render/hull_table.gd AI_HULLS at the battle camera (170) at true pixel size over every
 #            region's sky and a storm map (the sheet maker names the darkest and brightest by measurement):
 #            DIR/fleet/<sky>/<nn>_<code>.png (400x240, 1 to 1).
+#            --fleet-codes CODE[,CODE] --build-ships DIR checks and draws the named exports, including variants.
 #   build    the shared ship job's front/rear hero frames, using the same world and lights as moments.
 #            --build-codes CODE[,CODE] --build-ships DIR checks gen against DIR/CODE/CODE.glb before drawing.
 #            DIR from --out holds hero/<code>_hero_<front|rear>.jpg and their provenance sidecars.
@@ -222,6 +223,13 @@ func _run() -> void:
 	var part := str(args.get("part", "all"))
 	var only := str(args.get("only", "")).split(",", false)
 	var build_inputs: Array[Dictionary] = []
+	var fleet_inputs: Array[Dictionary] = []
+	if part == "fleet" and args.has("build-ships"):
+		fleet_inputs = _build_inputs("fleet-codes")
+		if fleet_inputs.is_empty():
+			_log("LOOK_BENCH_FAILED " + failed)
+			get_tree().quit(4)
+			return
 	if part == "build":
 		build_inputs = _build_inputs()
 		if build_inputs.is_empty() or headless or PICTURE.capture_is_direction_check():
@@ -231,6 +239,8 @@ func _run() -> void:
 		W = HERO_SIZE.x
 		H = HERO_SIZE.y
 	var needed: Array = [] if part in ["build", "sky_hdr"] else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
+	if not fleet_inputs.is_empty():
+		needed = fleet_inputs.map(func(item: Dictionary): return item["code"])
 	if part == "anchors":
 		needed = cfg.get("rows", []).map(func(row: Dictionary): return str(row.get("code", "")))
 	for code in needed:
@@ -246,7 +256,7 @@ func _run() -> void:
 		_sound_setup()
 	HULL.reset_late()   # issue 376: count only the shaders first built after a warm-up in this run
 	if part == "all" or part == "fleet":
-		await _fleet_part()
+		await _fleet_part(fleet_inputs)
 	if not MM_TRIAL.has_missing and (part == "all" or part == "moments"):
 		await _moments_part()
 	if part == "props":   # issue 1767 only (not in "all", so the standing sets do not change)
@@ -537,7 +547,7 @@ func _clear() -> void:
 
 # One ship as the battle draws it (G2's ShipView, added to G4's effects as the battle does), or null when it is a block.
 func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code := "", cut_on_arrival := false,
-		squad_tpl := "", flagship := false, preview := ""):
+		squad_tpl := "", flagship := false, preview := "", length := 0.0):
 	var sv = SV.new()
 	sv.name = "ship_" + id
 	sv.calm = fx.reduce_motion
@@ -549,6 +559,8 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 		u["code"] = code
 		var obj_len := HT.object_length(code)
 		u["L"] = obj_len if obj_len > 0.0 else HT.drawn_length(code, cls)
+	if length > 0.0:
+		u["L"] = length
 	if not preview.is_empty():
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
@@ -667,11 +679,11 @@ func _rupture_pixels(visible: Image, crop: Vector2i, cell: Vector2i) -> Dictiona
 
 # ---------------------------------------------------------------- fleet: all 36 hulls at the battle camera
 
-func _build_inputs() -> Array[Dictionary]:
-	var codes := str(args.get("build-codes", "")).split(",", false)
+func _build_inputs(code_arg := "build-codes") -> Array[Dictionary]:
+	var codes := str(args.get(code_arg, "")).split(",", false)
 	var source := str(args.get("build-ships", ""))
 	if codes.is_empty() or source.is_empty():
-		failed = "build needs --build-codes CODE[,CODE] and --build-ships DIR"
+		failed = "checked exports need --%s CODE[,CODE] and --build-ships DIR" % code_arg
 		return []
 	var manifest := SV.manifest()
 	var asset_rows: Dictionary = CAPTURE_HULLS.read_manifest("res://assets/ships/manifest.json").get("ships", {})
@@ -739,7 +751,7 @@ func _build_part(inputs: Array[Dictionary]) -> void:
 	_clear()
 
 
-func _fleet_part() -> void:
+func _fleet_part(inputs: Array[Dictionary]) -> void:
 	var fleet_cams: Array = [170]
 	if args.has("fleet-cams"):
 		fleet_cams = []
@@ -749,8 +761,14 @@ func _fleet_part() -> void:
 		if fleet_cams.is_empty():
 			fleet_cams = [170]
 	var codes: Array = []
-	for key in HT.AI_HULLS:
-		codes.append([str(key), str(HT.AI_HULLS[key])])
+	var checked := {}
+	if inputs.is_empty():
+		for key in HT.AI_HULLS:
+			codes.append([str(key), str(HT.AI_HULLS[key])])
+	else:
+		for item in inputs:
+			codes.append(["%s|%s" % [item["faction"], item["cls"]], item["code"]])
+			checked[item["code"]] = item
 	# Issue 3062: --fleet-skies world and --fleet-codes C14s_23,O1_37 draw only those skies and hulls. The file numbers
 	# stay those of the whole sheet, so a frame box measured on a full run (12_C14s_23__c26.png) names the same frame.
 	var only_skies: Array = Array(str(args.get("fleet-skies", "")).split(",", false))
@@ -776,7 +794,15 @@ func _fleet_part() -> void:
 			fx.rng.seed = 11
 			var parts := String(fc[0]).split("|")
 			var sv
-			if parts[0] in ["craft", "obj"]:
+			if checked.has(fc[1]):
+				var item: Dictionary = checked[fc[1]]
+				var craft := parts[1] == "Squadron"
+				sv = _ship("A", parts[0], "Frigate" if craft else parts[1], Vector3.ZERO, 0, fc[1],
+					false, "", false, "", HT.craft_length() if craft else 0.0)
+				if sv == null or not sv.a4 or sv.hull_res != item["resource"]:
+					_placeholder("fleet did not draw the checked export for " + str(fc[1]))
+					return
+			elif parts[0] in ["craft", "obj"]:
 				sv = _ship("A", "hegemony", "Frigate", Vector3.ZERO, 0, String(fc[1]))
 			else:
 				sv = _ship("A", parts[0], parts[1], Vector3.ZERO, 0)
@@ -796,8 +822,11 @@ func _fleet_part() -> void:
 				var name := "%02d_%s.png" % [n, fc[1]] if cr == 170 else "%02d_%s__c%d.png" % [n, fc[1], cr]
 				var cs := FLEET_CELL if cr == 170 else Vector2i(mini(W, roundi(FLEET_CELL.x * 170.0 / cr)), mini(H, roundi(FLEET_CELL.y * 170.0 / cr)))
 				preload("res://tools/picture_provenance.gd").save_png(_crop(img, cs, cs), d.path_join(name), preload("res://tools/picture_provenance.gd").capture_stage())
-				report["stills"].append({"part": "fleet" if cr == 170 else "fleet_cam", "cam": cr, "sky": sky[0], "file": "fleet/%s/%s" % [sky[0], name],
-					"code": fc[1], "what": fc[0], "length": float(sv.L), "step": steps})
+				var still := {"part": "fleet" if cr == 170 else "fleet_cam", "cam": cr, "sky": sky[0], "file": "fleet/%s/%s" % [sky[0], name],
+					"code": fc[1], "what": fc[0], "length": float(sv.L), "step": steps}
+				if checked.has(fc[1]):
+					still["glb_sha256"] = checked[fc[1]]["glb_sha256"]
+				report["stills"].append(still)
 			n += 1
 		_log("fleet %s: %d hulls" % [sky[0], n])
 	_clear()

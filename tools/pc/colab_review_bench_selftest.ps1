@@ -1,0 +1,174 @@
+$ErrorActionPreference = 'Stop'
+$repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..\..')).FullName
+$helper = Join-Path $PSScriptRoot 'jobs\colab_review_bench.ps1'
+foreach ($script in @($helper, $PSCommandPath)) {
+  $parseErrors = $null
+  [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$parseErrors)
+  if ($parseErrors.Count) { throw ($parseErrors -join [Environment]::NewLine) }
+}
+. $helper
+$parent = (Get-Item -LiteralPath $env:TEMP).FullName
+$id = [guid]::NewGuid().ToString('N')
+$scratch = Join-Path $parent "colab-review-selftest-$id"
+$null = [IO.Directory]::CreateDirectory($scratch)
+try {
+  [IO.File]::WriteAllText((Join-Path $scratch 'review.py'), $reviewPython)
+  [IO.File]::WriteAllText((Join-Path $scratch 'check_review.py'), @'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from PIL import Image, ImageChops
+import review
+
+root = Path(sys.argv[1])
+tools = Path(sys.argv[2]) / "tools"
+sys.path[:0] = [str(tools), str(tools / "colab"), str(tools / "recipe")]
+import colab_bake_runner as bake
+from colab_bake_selftest import fixture_glb
+import manifest_merge as merge
+import picture_provenance as pictures
+
+
+def put(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def tree(folder):
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+pin = "f185d7ff8d59367e70228766f6d87f72e0750a83"
+first, other, missing = "deathless_E13", "voidsworn_S10", "deathless_E15"
+targets = {first: "D9_23", other: "V16_37", missing: "E15"}
+run = root / "fleet_review_fixture"
+recipes = root / "tools/recipe/ships"
+inputs = {name: {name + "_b0.npz": "a" * 64} for name in targets}
+saved = {}
+for name, code in list(targets.items())[:2]:
+    put(recipes / (name + ".json"), {"name": "Eclipse Mote" if name == first else "Sunward Vigil", "game_code": code})
+    ship = run / name
+    ship.mkdir(parents=True)
+    glb = ship / (code + ".glb")
+    tex = ship / (code + "_base.jpg")
+    fixture_glb(glb, [tex.name])
+    tex.write_bytes(b"review paint")
+    manifest = dict(hardpoints={}, faction=name.split("_")[0], cls="Frigate", pc_path=f"godot/assets/ships/{code}/",
+                    files={p.name: dict(bytes=p.stat().st_size, sha256=bake.digest(p)) for p in (glb, tex)})
+    put(ship / "manifest_entry.json", manifest)
+    put(ship / (code + "_check.json"), dict(ok=True, problems=[], hardpoints={}))
+    put(ship / (code + "_export.json"), dict(ship=name, code=code, unbaked=False, manifest=manifest))
+    (ship / "contact.png").write_bytes(b"fixture")
+    (ship / "log_export_check.txt").write_text("PASS")
+    (ship / "log_reference.txt").write_text("Cached shape reference from " + name + "_b0.npz")
+    put(ship / "timings.json", {"reference": 1})
+    row = dict(ship=name, code=code, git_sha=pin, blender=bake.VERSION, gpu="fixture",
+               inputs=inputs[name], sha256=bake.inventory(ship))
+    put(ship / ".done.json", row)
+    saved[name] = row
+# The second ship was saved just before a disconnect.
+bake.write_run(run, pin, targets, {first: saved[first]}, inputs)
+shared = root / "build/godot"
+code = targets[first]
+put(shared / "assets/ships/manifest.json", {"ships": {code: {"old": True}, "Other": {"keep": True}}})
+put(shared / "gen/manifest.json", {"ships": {code: {"old": True}, "Other": {"keep": True}}})
+put(shared / "gen/ships" / (code + ".scn"), "old scene")
+put(shared / f"assets/ships/{code}/{code}_damage.glb", "old breach")
+put(shared / "assets/ships/Other/Other.glb", "installed neighbour")
+original_shared = tree(shared)
+original_run = tree(run)
+fleet = root / "private"
+os.environ["VOIDSWORN_REPO"] = str(root)
+runner = tools / "colab/colab_bake_runner.py"
+
+
+def refresh(incoming):
+    glb = incoming / code / (code + ".glb")
+    assert glb.read_bytes() == (run / first / glb.name).read_bytes()
+    put(fleet / "gen/ships" / (code + ".scn"), "review scene")
+    data = review.read(fleet / "gen/manifest.json")
+    data["ships"][code] = {"review": bake.digest(glb)}
+    put(fleet / "gen/manifest.json", data)
+
+
+def readback(selected):
+    assert selected == code
+    assert review.read(fleet / "gen/ships" / (code + ".scn")) == "review scene"
+    assert review.read(fleet / "assets/ships/manifest.json")["ships"][code] == review.read(run / first / "manifest_entry.json")
+
+
+def stage():
+    plan = review.verified_plan(runner, run, "deathless", recipes, pin)
+    review.copy_fleet(shared, fleet)
+    review.install_ships(merge, run, fleet, root, plan, refresh, readback)
+    return plan
+
+
+# A bad saved ship outside the selection also blocks staging.
+bad = run / other / (targets[other] + "_base.jpg")
+bad.write_bytes(b"corrupt")
+try:
+    stage()
+except subprocess.CalledProcessError:
+    pass
+else:
+    raise AssertionError("A corrupt download passed verification")
+assert not fleet.exists()
+assert tree(shared) == original_shared
+bad.write_bytes(original_run[str(bad.relative_to(run))])
+
+plan = stage()
+assert [ship["id"] for ship in plan["ships"]] == [first]
+assert review.label(plan, plan["ships"][0]) == "fleet_review_fixture @ f185d7ff8d59, Eclipse Mote (D9_23), review stage"
+assert not (fleet / f"assets/ships/{code}/{code}_damage.glb").exists()
+assert (fleet / "assets/ships/Other/Other.glb").read_bytes() == original_shared[str(Path("assets/ships/Other/Other.glb"))]
+assert tree(shared) == original_shared and tree(run) == original_run
+selected = review.verified_plan(runner, run, f"{other}, {missing}", recipes, pin)
+assert [ship["id"] for ship in selected["ships"]] == [other]
+
+# Stills preserve the dimensions and pixels of the source crop under the label.
+capture = root / "bench"
+output = root / "output"
+origin = dict(source_commit=pin, source_dirty=False, source_diff_sha256="", stage=pictures.PRE_MERGE_STAGE)
+rows = []
+for cam, size in ((26, (1920, 1080)), (170, (400, 240))):
+    name = f"cam{cam}.png"
+    image = Image.new("RGB", size, "#4a3450")
+    pictures.save_picture(image, capture / name, pictures.PRE_MERGE_STAGE, [{"sources": [origin], **origin,
+                          "picture_name": name, "date": "2026-12-13T00:00:00Z", "image_sha256": "0" * 64}])
+    rows.append(dict(sky="world", cam=cam, code=code, file=name,
+                     glb_sha256=plan["ships"][0]["sha256"][code + ".glb"]))
+put(capture / "bench.json", dict(commit=pin[:8], stills=rows))
+review.pack(pictures, plan, capture, output)
+for row in rows:
+    source = pictures.open_picture(capture / row["file"], required=True)
+    path = output / "deathless" / f"{code}_cam{row['cam']}.png"
+    stamp = pictures.verify(path)
+    assert stamp["stamp_box"][1] >= source.height
+    actual = pictures.open_picture(path, required=True)
+    assert actual.width == source.width
+    assert ImageChops.difference(source, actual.crop((0, 0, *source.size))).getbbox() is None
+pictures.verify(output / "deathless" / "contact.jpg")
+assert Image.open(output / "deathless" / "contact.jpg").height <= 720
+rows[0]["glb_sha256"] = "0" * 64
+put(capture / "bench.json", dict(commit=pin[:8], stills=rows))
+try:
+    review.pack(pictures, plan, capture, root / "bad-output")
+except ValueError as exc:
+    assert "downloaded GLB" in str(exc)
+else:
+    raise AssertionError("A capture from a different GLB passed")
+print("PASS verified download gate, partial selection, private install, manifest and byte identity, labels and crops")
+'@)
+  Invoke-Checked python.exe @('-B', (Join-Path $scratch 'check_review.py'), $scratch, $repo)
+  Write-Host "PASS PowerShell $($PSVersionTable.PSVersion) ParseFile, zero errors"
+} finally {
+  $resolved = Get-Item -LiteralPath $scratch -Force
+  if ($resolved.FullName -ieq (Join-Path $parent "colab-review-selftest-$id") -and
+      -not ($resolved.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Remove-Item -LiteralPath $resolved.FullName -Recurse -Force
+  }
+}
