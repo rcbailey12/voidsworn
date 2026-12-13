@@ -821,12 +821,33 @@ async function twoWorkerTimingFixture(root) {
     "const { spawn } = require('child_process');",
     "const [queuePath, slotsPath, cfgJson] = process.argv.slice(2);",
     "const cfg = JSON.parse(cfgJson);",
-    "const { runNext, PeakRamSampler } = require(queuePath);",
+    "const { runNext, PeakRamSampler, timingActive } = require(queuePath);",
     "const { Slots } = require(slotsPath);",
     "const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));",
     "const waitFile = async f => { while (!fs.existsSync(f)) await sleep(10); };",
-    "const sampler = new PeakRamSampler({ intervalMs: cfg.interval, spawnSampler: () =>",
-    "  spawn(process.execPath, [cfg.mockSampler, cfg.callLog, cfg.label], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) });",
+    "// Issue 3766: record, in the product process, when each tick's gate check started and when its request was sent.",
+    "// The mock child logs when it runs the query, which can lag the send under CPU load; the verdict uses the check.",
+    "let lastCheck = null;",
+    "const timingGate = () => {",
+    "  const startedAt = Date.now();",
+    "  const reason = timingActive(cfg.root);",
+    "  lastCheck = { startedAt, endedAt: Date.now(), reason };",
+    "  return reason;",
+    "};",
+    "const sampler = new PeakRamSampler({ intervalMs: cfg.interval, spawnSampler: () => {",
+    "  const child = spawn(process.execPath, [cfg.mockSampler, cfg.callLog, cfg.label], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });",
+    "  const write = child.stdin.write.bind(child.stdin);",
+    "  child.stdin.write = (chunk, ...rest) => {",
+    "    for (const line of String(chunk).split('\\n').map(l => l.trim()).filter(l => l && l !== 'QUIT')) {",
+    "      const req = JSON.parse(line);",
+    "      fs.appendFileSync(cfg.sendLog, JSON.stringify({ label: cfg.label, tick: req.tick, sentAt: Date.now(),",
+    "        checkStartedAt: lastCheck ? lastCheck.startedAt : null, checkEndedAt: lastCheck ? lastCheck.endedAt : null,",
+    "        checkReason: lastCheck ? lastCheck.reason : null }) + '\\n');",
+    "    }",
+    "    return write(chunk, ...rest);",
+    "  };",
+    "  return child;",
+    "} });",
     "const slots = { ramFloorGiB: 8, cleared: () => true, measure: async () => ({ ram: 64, disk: 500, diskFloor: 60 }),",
     "  requeueReceipt: () => null };",
     "const operate = (action, dir, name, code) => {",
@@ -856,13 +877,14 @@ async function twoWorkerTimingFixture(root) {
     "  })();",
     "  return child;",
     "};",
-    "runNext(cfg.root, cfg.bat, { slots, operate, launch, sampler, sampleIntervalMs: cfg.interval, tx: fn => fn(), warn: () => {} })",
+    "runNext(cfg.root, cfg.bat, { slots, operate, launch, sampler, sampleIntervalMs: cfg.interval, tx: fn => fn(), warn: () => {}, timingGate })",
     "  .then(code => fs.writeFileSync(cfg.result, JSON.stringify({ code, spawnCount: sampler.spawnCount, skipped: sampler.skippedTicks,",
     "    reason: sampler.lastSkipReason, workerPid: process.pid })))",
     "  .catch(e => fs.writeFileSync(cfg.result, JSON.stringify({ error: String(e && e.stack || e) })));"
   ].join('\n') + '\n');
   const callLog = file('cim_calls.jsonl');
-  const common = { root: home, interval, mockSampler, callLog, finish: file('finish.flag'), claimGo: file('claim-go.flag'),
+  const sendLog = file('cim_sends.jsonl');
+  const common = { root: home, interval, mockSampler, callLog, sendLog, finish: file('finish.flag'), claimGo: file('claim-go.flag'),
     claimStart: file('claim-start.txt'), claimEnd: file('claim-end.txt'), holdMs: 700 };
   const workers = [
     { label: 'pictures', bat: 'pictures-a.bat', fakePid: 8101, claim: false },
@@ -876,10 +898,11 @@ async function twoWorkerTimingFixture(root) {
     proc.stderr.on('data', chunk => { errText += chunk; });
     return { ...cfg, proc, exit: once(proc, 'close'), err: () => errText };
   });
-  const calls = () => {
-    try { return fs.readFileSync(callLog, 'utf8').trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)); }
+  const readJsonl = f => {
+    try { return fs.readFileSync(f, 'utf8').trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)); }
     catch { return []; }
   };
+  const calls = () => readJsonl(callLog);
   const waitFor = async (predicate, label, timeoutMs = 15000) => {
     const deadline = Date.now() + timeoutMs;
     while (!predicate()) {
@@ -899,11 +922,27 @@ async function twoWorkerTimingFixture(root) {
     const results = workers.map(w => JSON.parse(fs.readFileSync(w.result, 'utf8')));
     for (const r of results) assert(!r.error, r.error);
     assert.notEqual(results[0].workerPid, results[1].workerPid, 'two separate worker processes');
-    // One tick may already be on its way when the claim file lands; allow one interval, then the window must be silent.
-    const windowStart = claimStart + interval;
-    const during = calls().filter(c => c.at >= windowStart && c.at <= claimEnd);
-    assert.equal(during.length, 0, `CIM requests during another worker's timing claim: ${JSON.stringify(during)}`);
-    assert(claimEnd - windowStart >= 500, 'the checked window is long enough to hold many ticks');
+    // Issue 3766: judge each request by when the product decided to send it, not by when the child ran it. The claim
+    // files are written before claimStart is read from the clock and cleared after claimEnd is read. A gate check reads
+    // the files somewhere between its start and end stamps (a loaded CPU can pause it anywhere in between), so a check
+    // whose whole span lies strictly inside (claimStart, claimEnd) must have seen the claim; a check touching either
+    // edge, even in the same 1 ms clock step, may have read just before the write or just after the clear.
+    // No request may be sent from a check inside the claim, and every send must follow a passing check.
+    const sends = readJsonl(sendLog);
+    for (const w of workers) assert(sends.some(s => s.label === w.label), `${w.label}: send log written`);
+    const lateChecks = sends.filter(s => s.checkStartedAt === null || s.checkReason !== '' || (s.checkStartedAt > claimStart && s.checkEndedAt < claimEnd));
+    assert.equal(lateChecks.length, 0, `CIM requests sent from a gate check made during a timing claim (claim ${claimStart} to ${claimEnd}): ${JSON.stringify(lateChecks)}`);
+    // A query the child runs inside the claim must be a tick sent before the claim landed (already in flight), and each
+    // sampler has at most one tick in flight, so at most one such query per worker.
+    const sentBefore = new Set(sends.filter(s => s.checkStartedAt <= claimStart).map(s => `${s.label}:${s.tick}`));
+    const during = calls().filter(c => c.at >= claimStart && c.at < claimEnd);
+    const unexplained = during.filter(c => !sentBefore.has(`${c.label}:${c.tick}`));
+    assert.equal(unexplained.length, 0, `CIM requests during another worker's timing claim: ${JSON.stringify(unexplained)}`);
+    for (const w of workers) {
+      const inFlight = during.filter(c => c.label === w.label);
+      assert(inFlight.length <= 1, `${w.label}: more than one in-flight query ran during the claim: ${JSON.stringify(inFlight)}`);
+    }
+    assert(claimEnd - claimStart >= 500, 'the checked window is long enough to hold many ticks');
     for (const [i, r] of results.entries()) {
       assert.equal(r.code, 0);
       assert.equal(r.spawnCount, 1, `${workers[i].label}: one sampler process, idle through the claim`);
@@ -917,7 +956,7 @@ async function twoWorkerTimingFixture(root) {
     }
     const pictures = calls().filter(c => c.label === 'pictures');
     assert.equal(new Set(pictures.map(c => c.pid)).size, 1, 'the pictures worker kept the same sampler child before and after the claim');
-    console.log(`PASS two real worker processes: 0 CIM requests from either sampler during the other's ${claimEnd - claimStart} ms timing claim; ticks skipped (${results.map(r => r.skipped).join(', ')}), sampler children kept`);
+    console.log(`PASS two real worker processes: 0 CIM requests sent from a gate check during the other's ${claimEnd - claimStart} ms timing claim (${during.length} already in flight); ticks skipped (${results.map(r => r.skipped).join(', ')}), sampler children kept`);
   } finally {
     if (!fs.existsSync(common.finish)) fs.writeFileSync(common.finish, 'done');
     for (const w of workers) if (w.proc.exitCode === null) { try { w.proc.kill(); } catch { /* fixture child only */ } }
