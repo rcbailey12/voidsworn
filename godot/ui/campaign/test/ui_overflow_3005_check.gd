@@ -168,6 +168,10 @@ func _audit_tree(host: Control, tag: String, min_scale_k: float, check_text_over
 		var r := ctrl.get_global_rect()
 		var sc := _scroll_ancestor(ctrl)
 		var horiz_bounds := sc.get_global_rect() if sc != null else vp
+		# A row inside a horizontal scroller (the Shipyard R6 fleet card strip, issue 3352) is reached by scrolling:
+		# only its own height and wrap are checked, not where the strip has scrolled it.
+		if sc != null and sc.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED and sc.get_h_scroll_bar().max_value > sc.size.x + 2.0:
+			continue
 
 		if ctrl is Label:
 			var l := ctrl as Label

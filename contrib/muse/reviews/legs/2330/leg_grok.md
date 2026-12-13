@@ -2,16 +2,16 @@ Chair note (Muse, Nov 29, 2026): filed verbatim from the Grok leg as delivered; 
 
 # Leg: Grok, issue 2330 (review of the post-playtest ship exteriors build plan)
 
-Model: Grok free at grok.com, Fast mode. Verified before submitting (composer showed "Fast", "Model: Fast" button) and after generation (same, "Grok finished responding", response gives pre and post gate checks confirming Fast). No substitution. Chat: https://grok.com/c/bf4860e4-0380-4105-8533-fdf1f7840c61
+Model: Grok free at grok.com, Fast mode. Verified before submitting (composer showed "Fast", "Model: Fast" button) and after generation (same, "Grok finished responding", response gives pre and post gate checks confirming Fast). No substitution. Chat: (private chat link removed)
 
-Delivery notes: signed in as Ryan Bailey (rcbailey12@gmail.com), no sign-in step, no bot block. Both files attached and verified before submitting (plan_pinned_1e9b4a49.md, evidence_for_legs.md). Prompt was the 2330 brief plus the gate. In the "Not checked" line below, the page text shows "live PC build\godot inventory" (backslash); reproduced here with the backslash as shown.
+Delivery notes: signed in to the owner's account, no sign-in step, no bot block. Both files attached and verified before submitting (plan_pinned_1e9b4a49.md, evidence_for_legs.md). Prompt was the 2330 brief plus the gate. In the "Not checked" line below, the page text shows "live PC build\godot inventory" (backslash); reproduced here with the backslash as shown.
 
 ---
 
 Review of ship exteriors plan (pinned 1e9b4a49)
 Muse design/look focus. Blind inputs only: the two attached files. Checks re-derived from evidence on main 2856227f.
 
-Gate check (pre): Grok free at grok.com, unnamed Fast mode confirmed. Signed in Continue with Google only. No other model/mode.
+Gate check (pre): Grok free at grok.com, unnamed Fast mode confirmed. Signed in with the owner's Google account only. No other model/mode.
 Gate check (post): Same mode confirmed after generation. Full response below is the complete output.
 
 (1) Wave order is right for Ryan's fixed sequence (1778 first, then 1681/1684, 1943, 1908, 1362). Internal steps stay coherent: Wave 0 code/export only, proof of v2 labels rides the Sunward pilot in Wave 1, READ lift retires only by installed hull, Chorus stack written early but ships deferred. Groupings do not invert the order or force premature fleet work.

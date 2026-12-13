@@ -1,6 +1,6 @@
 # Leg: Qwen (Qwen3.8-Max), issue 2060
 
-Gate record: New Chat, selector set to Qwen3.8-Max and verified showing Qwen3.8-Max before pasting (it had opened on Qwen3.7-Plus) and the header still showed Qwen3.8-Max after generation. Brief pasted as plain text, no file attached. Single response (not comparison mode). No limit notice. Chat: "Faction Command Sets Design", https://chat.qwen.ai/c/c8797da4-8e08-4465-a545-efbb0e5442e9
+Gate record: New Chat, selector set to Qwen3.8-Max and verified showing Qwen3.8-Max before pasting (it had opened on Qwen3.7-Plus) and the header still showed Qwen3.8-Max after generation. Brief pasted as plain text, no file attached. Single response (not comparison mode). No limit notice. Chat: "Faction Command Sets Design", (private chat link removed)
 Chair note on the pack: the copy of the brief pasted into this leg's chat carried a garbled Ashfall admiral line with an inline correction (the correct four names, Grax, Sable, Mott, Vesh, were stated in the same sentence). The leg's Ashfall set uses the correct admirals, so the chair treats the leg as valid and records the deviation here.
 
 Response verbatim:

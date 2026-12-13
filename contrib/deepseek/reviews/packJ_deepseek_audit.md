@@ -1,6 +1,6 @@
 # Pack J adversarial audit: DeepSeek report (raw return, unverified archive)
 
-Source: DeepSeek chat, DeepThink ON, Search OFF. Pack J uploaded as .txt (473.87 KB) on the first attempt (no rename needed, never PDF). Sign-in completed as Ryan Bailey (rcbailey12@gmail.com) via Google OAuth with no phone verification prompt on the fresh attempt; two hCaptcha challenges cleared during sign-in. The response initially truncated mid-Engineer and needed one "Continue" click, then finished in full. Report received Oct 24, 2026 via browser task. Filed below with DeepSeek's em dashes normalized to hyphens per house style; wording otherwise verbatim. Rey's screening and the three-way reconciliation are separate documents; nothing in this file is a verdict.
+Source: DeepSeek chat, DeepThink ON, Search OFF. Pack J uploaded as .txt (473.87 KB) on the first attempt (no rename needed, never PDF). Sign-in completed on the owner's account via Google OAuth with no phone verification prompt on the fresh attempt; two hCaptcha challenges cleared during sign-in. The response initially truncated mid-Engineer and needed one "Continue" click, then finished in full. Report received Oct 24, 2026 via browser task. Filed below with DeepSeek's em dashes normalized to hyphens per house style; wording otherwise verbatim. Rey's screening and the three-way reconciliation are separate documents; nothing in this file is a verdict.
 
 ## Pack J: Adversarial Audit of the Voidsworn Design Document Set
 

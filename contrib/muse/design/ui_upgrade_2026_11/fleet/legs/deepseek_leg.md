@@ -1,6 +1,6 @@
 # DeepSeek leg, issue 794 stage 3 Fleet (DeepThink on, Search on, both verified visibly before and after)
 
-Chat: https://chat.deepseek.com/a/chat/s/1ac5b10b-9ee5-4a08-b7e3-e882d10297d2
+Chat: (private chat link removed)
 Ran Nov 15, 2026, 09:46 to 09:50 CST (runtime measured). Pack attached as design_pack_fleet.txt and shown in the sent message. Thought for 80 seconds. The runner noted the toggles' accessibility state read unchecked while both buttons were visibly blue-filled on; the visual check is the gate used throughout, and it passed at both ends.
 
 ## Full answer, verbatim

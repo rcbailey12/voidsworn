@@ -117,19 +117,19 @@ key or raise a clear error before a second faction's rule trips it.
 - DeepSeek: NO-GO, two BLOCKING (lamp brightness; C19 atlas) plus the NOTEs
   folded into Findings 4, 5, 6 and 7. The brightness BLOCKING is adopted in
   full; the C19 grade is the chair's one disagreement (NOTE 2). Chat:
-  https://chat.deepseek.com/a/chat/s/7e3f4dc7-cc10-40bc-89dc-d3a886f11ace
+  (private chat link removed)
   (DeepThink on, Search off, both verified before and after.)
 - Qwen: seat empty. Qwen3.8-Max hit its daily cap; selector and header both
   verified Qwen3.8-Max around the attempt. The prompt and five attached
   files (pack, pr610.txt, stack.py, surface_check.py, density.py) wait in
-  https://chat.qwen.ai/c/a68a2fcc-92bd-4e2e-ad37-fbfc877ecbc5 for a retry
+  (private chat link removed) for a retry
   after the reset. Sixth empty Qwen seat on Nov 12.
 - Grok: GO WITH CONDITIONS (the PC run), notes matching Findings 2 and 4
   (ideation seat; verdict recorded, not adopted as reviewer evidence). The
   leg ran on pasted text without the 162 KB diff; a few pasted lines were
   reworded by the paste, none of them load-bearing, and Grok scoped its
   judgement to the supplied files. Chat:
-  https://grok.com/c/919cd6bb-e267-49b0-9e01-fc97d2140796?rid=36a83528-aaee-460a-b730-d6d4601cd127
+  (private chat link removed)?rid=36a83528-aaee-460a-b730-d6d4601cd127
 - Flash: GO WITH CONDITIONS, its condition being a BLOCKING the chair
   refutes: Flash claimed corsair_A16.json sets "faction": "corsair", so
   bake_sheet would look for kits/corsair/stack.py and fail. Chair-verified
@@ -139,7 +139,7 @@ key or raise a clear error before a second faction's rule trips it.
   evidence (ran end to end, 7 decals placed) cannot happen on the unpainted
   route. Flash appears to have promoted the game-side word "corsair" in the
   json's notes into the faction field. Its four answers were otherwise
-  accurate but shallow. Chat: https://gemini.google.com/app/4693716f88b6b2a6
+  accurate but shallow. Chat: (private chat link removed)
 - Rey (chair): all four questions verified against the head files as above;
   Findings 3 and 4 are the chair's, Finding 1 adopted from DeepSeek after
   recomputation, Finding 5 owned jointly (the pack repeated the body's

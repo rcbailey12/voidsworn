@@ -73,8 +73,8 @@ one place panels are allowed: bevelled frames and recessed wells with real depth
 MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
 one row per weapon (arc glyph, big hit %, short bar and range on hover) and icon orders. KEEL remains in game.
 Ryan chose H8-1 with a button to collapse it to H8-5. Remember that choice (issue 3282 run 5, build 3370).
-Both 3350 and 3370 stay
-on hold until after playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
+3350 and 3370 run now (R580, Dec 13): they reach the playtest build once Ryan OKs the pictures, else they follow it; the UI
+never holds the playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
 shows a small readout next to it (hull, shield, your best hit %). Clicking pins
 the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
 by clicking a section on the silhouette; no circle or ring round the target). The pinned card closes with its own close button, Esc, a click on empty space or a
@@ -233,10 +233,11 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 - **Title, Loading and Career (`#3738`, PR `#3742`):** Continue suppresses broken or empty-fleet previews while keeping recovery reachable; Title ember accent tracks one active hovered or focused row; Career guards malformed or null profile and story fields across both Service Record and Medals at 90% to 130% scale.
 - **Core loop and Campaign screens (`#3733`, `#3739`, PRs `#3743`, `#3745`):** Sector 3 victory awards persistent meta progression (40 Renown, 12 Admiral Mastery XP, or 18 Shadow XP) instead of dead-end captain promotions; Debrief spotlights earned distinctions, unlock effects and targets; genuine combat defeats grant a participation floor (8 Renown / 2 XP, zero on Abandon); Admiral selection uses a dossier desk, and Fleet/Manifest/Event screens guard exhausted intel outcomes and 130% scale wrapping.
 
-### Post-playtest Tier 3 UI checks (Ryan, Dec 12 2026, R578)
+### Tier 3 UI checks (Ryan, Dec 12 2026, R578; hold lifted Dec 13, R580)
 
-On hold until after the playtest (issues 3350, 3352, 3370). When Tier 3 starts, every Tier 3 screen passes these five checks
-alongside R570 and the rest of this playbook:
+Tier 3 runs now (R580): battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2 (3809), the shared Tier 3 kit (3808),
+debrief, admiral desk and Settings. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
+playtest, and it never holds it. Every Tier 3 screen passes these five checks alongside R570 and the rest of this playbook:
 
 1. **Three game-specific motion rules, all off under Reduce Motion.** Enter: a crisp mechanical lock-in or detent settle with a
    hairline ember scan rule, never a soft slide-and-fade. Respond: a recessed press on order wells, monospace fire-control
@@ -253,6 +254,23 @@ alongside R570 and the rest of this playbook:
 5. **Utility versus identity, decided up front.** Utility (Settings, key hints, save and load, accessibility, raw hit % tables)
    stays familiar and quick. Bespoke craft goes to the active ship deck (H8-1 and H8-5), the pinned target card (H6-B), the
    shipyard arc bench (R6) and the sector jump map.
+
+#### The Tier 3 kit (issue 3808)
+
+Every Tier 3 screen takes its motion, corners and colour meanings from `godot/ui/theme/t3_kit.gd` (preload it as `Kit`)
+and never makes its own. Motion, each one call and each instant under Reduce Motion (read from `main.settings`, or pass
+`rm`): `Kit.enter(node, k)` (detent drop, 1 px settle and one hairline ember scan; never a slide or fade; call it after the
+node's container placed it), `Kit.wire_press(button, style, k)` (authored order well or key with a held recessed press),
+`Kit.readout(label, value, k)` (monospace number ticking in six steps), `Kit.scar_bar(k, &"hull" or &"shield", v)` then
+`bar.set_value(v)` (the lost part holds as a scar, then drops), `Kit.leave(node, k)` (shutter to a hairline, then hidden)
+and `Kit.calibrate(ring)`. Motifs: `Kit.frame(panel, style, k)` (60-degree hex chamfer frames baked by
+`ui/theme/t3/bake_t3_art.gd`, exact at every k), `Kit.tick_divider(k, style)`, `Kit.arc_wedge(k, r, from, to, lit)` and
+`Kit.calibration_ring(k, r)`. Colour by meaning with `Kit.colour(&"act")` and the rest of `Kit.MEANING`; icons use
+`Kit.ICON_STROKE`. Style is decided up front (check 5): `Kit.UTILITY` for Settings, key hints, save and load,
+accessibility and raw hit % tables; `Kit.IDENTITY` for the active ship deck, the pinned target card, the shipyard arc
+bench and the sector jump map. Timings live in the kit's motion table, never in a screen. Check:
+`godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
+`ui/theme/t3/t3_kit_demo.gd`.
 
 ### Late market and faction purses (issue 1178, R335)
 

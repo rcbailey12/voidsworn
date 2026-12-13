@@ -4,7 +4,7 @@ Refs #256. Brief: issue 256 comment 6865838018 (the Board, Nov 13, 2026). PR 665
 
 ## Verdict: GO WITH CONDITIONS, no BLOCKING
 
-Full council (R231): blind Rey, DeepSeek, Qwen, Flash, Grok, every gate verified (DeepSeek DeepThink on and Search off at both ends; Qwen3.8-Max in the selector before sending and in the header after; Gemini picker "Quick answers 3.5 Flash-Lite" before and after; Grok signed in with Continue with Google after the owner's phone approval). Four legs say GO WITH CONDITIONS, Grok says GO clean. Nobody found a defect in the merged code. The conditions are governance and completion items, set out below.
+Full council (R231): blind Rey, DeepSeek, Qwen, Flash, Grok, every gate verified (DeepSeek DeepThink on and Search off at both ends; Qwen3.8-Max in the selector before sending and in the header after; Gemini picker "Quick answers 3.5 Flash-Lite" before and after; Grok signed in with the owner's Google account after the owner's phone approval). Four legs say GO WITH CONDITIONS, Grok says GO clean. Nobody found a defect in the merged code. The conditions are governance and completion items, set out below.
 
 ## Chair-verified facts (recomputed or read at the merged head)
 

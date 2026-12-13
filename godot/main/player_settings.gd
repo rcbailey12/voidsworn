@@ -8,7 +8,7 @@ const NEBULA_WAKE_DEFAULT := true
 # Use the same choices as the title and battle menus. JSON numbers parse as floats.
 const CHOICES := preload("res://main/title.gd").SETTINGS_CHOICES
 const SWITCHES := ["sound", "reduce_flashing", "tips", "fullscreen", "follow", "music", "brisk_camera",
-	"taa", "reduce_motion", "nebula_wake_on", "vsync", "battle_log_enabled", "battle_log_collapsed"]
+	"taa", "reduce_motion", "nebula_wake_on", "vsync", "battle_log_enabled", "battle_log_collapsed", "colorblind"]
 const VOLUMES := ["volume", "music_volume", "effects_volume", "tactical_volume"]
 
 

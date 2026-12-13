@@ -1,6 +1,6 @@
 # Leg: Grok (ideation), issue #486 cinematic audit
 
-Landed Nov 11, 2026, 10:35 to 10:37 CST via grok.com (already signed in as Ryan Bailey; PACK.md attached by grant; no moderation refusal, no rewording needed). Raw leg text below, unedited except this header.
+Landed Nov 11, 2026, 10:35 to 10:37 CST via grok.com (already signed in to the owner's account; PACK.md attached by grant; no moderation refusal, no rewording needed). Raw leg text below, unedited except this header.
 
 ---
 

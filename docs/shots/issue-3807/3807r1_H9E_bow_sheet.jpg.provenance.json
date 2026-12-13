@@ -1,0 +1,44 @@
+{
+  "source_commit": "cdac4eca37355b42c12dee152ff3aeabed07d041",
+  "source_dirty": true,
+  "source_diff_sha256": "873fff958cac35564fa60853ee93ac73220547c8751a7f8ecfd35c442ad510f4",
+  "source_dirty_files": {
+    "contrib/opus/tools/issue3807/bow_shot.gd": "612d6ad4007bf689249cb88903a2012bb8412453",
+    "contrib/opus/tools/issue3807/sheet.py": "5e161c778d1227c83064c3938daa55b84ec8b8e2"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "3807r1_H9E_bow_sheet.jpg",
+  "date": "2026-12-13T14:45:17Z",
+  "sources": [
+    {
+      "source_commit": "cdac4eca37355b42c12dee152ff3aeabed07d041",
+      "source_dirty": true,
+      "source_diff_sha256": "873fff958cac35564fa60853ee93ac73220547c8751a7f8ecfd35c442ad510f4",
+      "source_dirty_files": {
+        "contrib/opus/tools/issue3807/bow_shot.gd": "612d6ad4007bf689249cb88903a2012bb8412453",
+        "contrib/opus/tools/issue3807/sheet.py": "5e161c778d1227c83064c3938daa55b84ec8b8e2"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    564,
+    720
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "45416d01a07def1bf2c1b4daf106934dbb2d9f37b114b5a308d0910c0a4f1035"
+  ],
+  "stamp_template_sha256": "55c6105b1abc7889d3070537acadce251a00472091efec00afb3c250c31c0027",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAIAAADIod6XAAABj0lEQVR4nO3VoQHAIADAsDELhv+fxfMAFckFdR1z7Q8ASv7XAQBwMycAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIOfpZAOwa8j0OAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "2efd91f168b823eeecaa97c5837ce8cc3a5da649c0ddf44d8c5ea5e73057d396"
+}

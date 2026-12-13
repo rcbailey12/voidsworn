@@ -1,4 +1,4 @@
-# Hydrogen leg, issue 3769 (Gemini, Hydrogen picker verified before and after; signed in as Ryan Bailey, Ultra; pack.md read as document upload; chat https://gemini.google.com/app/fad4a46cdb0b8ccb)
+# Hydrogen leg, issue 3769 (Gemini, Hydrogen picker verified before and after; signed in to the owner's account, Ultra; pack.md read as document upload; chat (private chat link removed))
 
 RANKED CANDIDATE BUGS
 

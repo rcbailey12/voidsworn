@@ -1,6 +1,6 @@
 # Panel leg: Hydrogen (Gemini), issue 3613 audit round
 
-Run Dec 10, 2026, 21:53-21:54 UTC on the cloud browser, gemini.google.com, signed in as Ryan Bailey. Model picker verified Hydrogen before sending and after the answer. Brief: pack/brief_audit.md, sent exactly as written. Answer verbatim below.
+Run Dec 10, 2026, 21:53-21:54 UTC on the cloud browser, gemini.google.com, signed in to the owner's account. Model picker verified Hydrogen before sending and after the answer. Brief: pack/brief_audit.md, sent exactly as written. Answer verbatim below.
 
 ---
 

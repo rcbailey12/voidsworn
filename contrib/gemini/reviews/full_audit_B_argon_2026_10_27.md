@@ -1,6 +1,6 @@
 # Blind audit leg: full catch-up audit, Audit B (Godot port and travel sprint), Argon leg
 
-Filed by the chair from the model's verbatim answer. Model: Gemini 4 Argon, thinking level High, verified in two places by the running agent (prompt bar picker and menu both read Argon High). Fresh chat, signed in as rcbailey12@gmail.com. Run Oct 27, 2026; message sent about 09:48 PDT, answer complete by 09:59 PDT. Pinned main HEAD at leg start: 172f019e7f8b9eba60e8c3947ffbac5e82885c43.
+Filed by the chair from the model's verbatim answer. Model: Gemini 4 Argon, thinking level High, verified in two places by the running agent (prompt bar picker and menu both read Argon High). Fresh chat, signed in to the owner's account. Run Oct 27, 2026; message sent about 09:48 PDT, answer complete by 09:59 PDT. Pinned main HEAD at leg start: 172f019e7f8b9eba60e8c3947ffbac5e82885c43.
 
 Attachments (all 9 granted files attached, none dropped): leg_prompt_B.md, evidence_pack_B.md, corsair_lineup.webp, C13s_23_sweep_painted.webp, after_m1_map.webp, after_m3_zoom.webp, 03_dead_star_board_r10.jpg, 05_frigate_marks_at_battle_camera.jpg, s9_dreadnought_strip.jpg. Note: voidsworn_lineup.webp and the V-series sweeps were not part of this leg's attachments; the model marks them NOT CHECKED itself.
 

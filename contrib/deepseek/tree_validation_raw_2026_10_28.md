@@ -1,6 +1,6 @@
 # DeepSeek blind leg: skill tree and leveling proposal validation (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink ON + Search ON, verified by toggling). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://chat.deepseek.com/a/chat/s/3cff14e9-ed3b-4243-af31-51c87f3451a7. Evidence pack: the Oct 28 battle program tree validation pack (the chair's tree_proposal_v1.md under review, plus ruled premises and as-built systems). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink ON + Search ON, verified by toggling). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program tree validation pack (the chair's tree_proposal_v1.md under review, plus ruled premises and as-built systems). Method notes and screening live outside this file.
 
 ## 1. Proof of reading
 

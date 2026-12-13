@@ -3,7 +3,7 @@ Chair note (Muse, Nov 29, 2026): filed verbatim from the Qwen leg as delivered; 
 # Leg: Qwen (Qwen4-Max) - issue 2330
 
 - Model: Qwen4-Max, verified at both ends (selector showed Qwen4-Max before submitting; chat header still showed Qwen4-Max after generation). No substitution.
-- Chat: "Ship Exteriors Build Review", https://chat.qwen.ai/c/42b44565-ad6c-4079-b156-6be00aac43d0
+- Chat: "Ship Exteriors Build Review", (private chat link removed)
 - Inputs: only the two granted files attached, plan_pinned_1e9b4a49.md (52.3 KB) and evidence_for_legs.md (45.0 KB); brief pasted verbatim. No browsing or searching.
 - Capture gap: none. A single response was produced; comparison mode did not appear, so there is no second response to save.
 - Dash check: the response as received contains no em or en dashes, so no normalization was needed. Wording otherwise verbatim.

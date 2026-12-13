@@ -1,6 +1,6 @@
 # #422 leg: Flash (ideation seat), screened summary
 
-Run: Nov 10, 2026 20:00-20:07 CST, Gemini, picker "All-around help 3.8 Flash". No sign-in verification appeared. Chat: https://gemini.google.com/app/78a846b7bcea5f78
+Run: Nov 10, 2026 20:00-20:07 CST, Gemini, picker "All-around help 3.8 Flash". No sign-in verification appeared. Chat: (private chat link removed)
 
 Chair screening. This file is a summary; the full text lives in the chat above.
 

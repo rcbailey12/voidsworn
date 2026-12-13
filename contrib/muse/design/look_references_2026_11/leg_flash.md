@@ -1,6 +1,6 @@
 # #407 leg: Flash (ideation)
 
-Run record: Nov 10, 2026 09:36-09:39 CST, cloud browser, Gemini 3.8 Flash per the picker, already signed in, no phone prompt. Chat: https://gemini.google.com/app/b2d84ef24c95cf73. PACK.md attached via the grant only. Ideation seat: leads, not evidence.
+Run record: Nov 10, 2026 09:36-09:39 CST, cloud browser, Gemini 3.8 Flash per the picker, already signed in, no phone prompt. Chat: (private chat link removed). PACK.md attached via the grant only. Ideation seat: leads, not evidence.
 
 Screening: the leg is fluent and its directions are usable, but several per-game specifics are over-specified inventions and are NOT carried into the synthesis as fact: the Sins 2 "segmented bubble mesh across the impacted quadrant", Rogue Trader's "planar flash over the defending quadrant", BFG's "collapse as an omnidirectional burst", and Elite's "energy lattice distortion" are the leg's phrasings, not sourced behaviour (compare the chair's research notes). Two claims it marked UNSOURCED itself (Star Citizen trails and sky). Its structural reads are sound and agree with the other legs: mesh and hex detail dies at 60 to 200 px; rim arcs and flat flashes survive; a down side reads only when hits start landing on the hull while other arcs still answer.
 

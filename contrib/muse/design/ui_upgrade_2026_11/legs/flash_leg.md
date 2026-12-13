@@ -1,6 +1,6 @@
 # Flash leg, issue 794 (Gemini, Quick answers 3.5 Flash-Lite, verified in the picker before and after)
 
-Chat: https://gemini.google.com/app/193ac5a141b0edc1
+Chat: (private chat link removed)
 Ran Nov 15, 2026, 09:31 to 09:34 CST (runtime measured). Pack attached as design_pack_794.txt and confirmed in the composer before the prompt was sent. Account showed as Pro in the browser report; the seat run was Flash-Lite as gated.
 
 ## Full answer, verbatim

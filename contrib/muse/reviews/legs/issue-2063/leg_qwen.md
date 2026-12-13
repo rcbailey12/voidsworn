@@ -1,6 +1,6 @@
 # Leg: Qwen (Qwen3.8-Max, standing gate), issue 2063
 
-Gate record: New Chat on chat.qwen.ai, already signed in. Model selector showed Qwen3.8-Max before the brief was pasted or sent, and the chat header still showed Qwen3.8-Max after generation. Brief pasted as plain text, no file attached. Single response (not comparison mode). Chat: "Godot Space Tactics Merge Review", https://chat.qwen.ai/c/70fc38eb-8572-4c78-99b6-1bb135819fae
+Gate record: New Chat on chat.qwen.ai, already signed in. Model selector showed Qwen3.8-Max before the brief was pasted or sent, and the chat header still showed Qwen3.8-Max after generation. Brief pasted as plain text, no file attached. Single response (not comparison mode). Chat: "Godot Space Tactics Merge Review", (private chat link removed)
 
 Response verbatim:
 

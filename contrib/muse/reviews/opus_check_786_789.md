@@ -50,7 +50,7 @@ DeepSeek's blockers were its findings 2, 3, 5 and 6. Findings 2 and 3 are carrie
 
 ## Route note (Grok)
 
-The Grok seat filled for the first time in 47 rounds. grok.com/ still returns the block, but grok.com/chat loads; sending before sign-in raises the sign-up wall; Continue with Google plus the owner's phone approval completed sign-in on the cloud profile, and the leg then ran in Fast mode. If the profile keeps the sign-in, future Grok legs should start at grok.com/chat already signed in.
+The Grok seat filled for the first time in 47 rounds. grok.com/ still returns the block, but grok.com/chat loads; sending before sign-in raises the sign-up wall; A Google sign-in plus the owner's phone approval completed sign-in on the cloud profile, and the leg then ran in Fast mode. If the profile keeps the sign-in, future Grok legs should start at grok.com/chat already signed in.
 
 ## Not checked
 

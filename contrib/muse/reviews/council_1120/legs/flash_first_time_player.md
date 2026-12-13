@@ -3,7 +3,7 @@
 Seat disclosure: the brief names the Flash seat; the Gemini model
 picker no longer offers a Flash label, and this leg ran on Hydrogen,
 the everyday-help model, selected in the picker. Chat:
-https://gemini.google.com/app/1a554bfcce50a85b
+(private chat link removed)
 Evidence note: 14 of the 15 pack pictures reached the model;
 10_pause_menu.jpg would not attach (file grant rejected twice), and
 the model stated plainly that nothing from that screen is included

@@ -1,6 +1,6 @@
 # #495 Flash IDEATION leg: the eight playbooks
 
-Chair header: run Nov 11, 2026, 11:09 to 11:11 CST, gemini.google.com, Flash model confirmed in the picker ("All-around help, 3.8, Flash"), session already signed in as Ryan Bailey, no verification step demanded. All nine files attached (PACK_FLASH.md plus the eight playbooks). Reply completed in full, no continuation needed. Filed verbatim below.
+Chair header: run Nov 11, 2026, 11:09 to 11:11 CST, gemini.google.com, Flash model confirmed in the picker ("All-around help, 3.8, Flash"), session already signed in to the owner's account, no verification step demanded. All nine files attached (PACK_FLASH.md plus the eight playbooks). Reply completed in full, no continuation needed. Filed verbatim below.
 
 Chair screening notes (not part of the leg): (1) The frigate "ribbon of fire 0.0 to 0.72 s" against the 0.70 s flame cap is a marginal catch: the 0.72 s figure is the whole death window, not a flame life; weighed as weak in the synthesis. (2) The "authored split-hull death beat" tell describes the playbook text as written; R186 and issue 484 already attack the same tidiness from the build side, so the leg is evidence the playbook text still teaches the clean split. (3) The 90 percent outline gate framing matches ships.md's own numbers; checked at chair against src_ships.md.
 

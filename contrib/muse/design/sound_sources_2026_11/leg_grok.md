@@ -1,6 +1,6 @@
 # #422 leg: Grok (ideation seat)
 
-Run: Nov 10, 2026 20:00-20:04 CST, grok.com, already signed in, no refusal. Chat: https://grok.com/c/3958c1fd-3a3b-4d0a-8bb9-5828941e67b7
+Run: Nov 10, 2026 20:00-20:04 CST, grok.com, already signed in, no refusal. Chat: (private chat link removed)
 
 Chair screening: the trap list matches the chair's priors on every licence point (BBC RemArc not commercial, freesound NC exclusion, ZapSplat attribution, OpenGameArt SA caution, Pixabay no standalone redistribution, Sonniss commercial with no raw resale). Each claim still gets a chair licence check at its source before the synthesis asserts it. The palette stress test tracks the deaths design closely; its Crusade guard ("magazine drumbeats") and Eclipse guard ("single hard flash then out") agree with the playbook. No invented sources.
 

@@ -589,7 +589,7 @@ Re-run from any working directory: node contrib/opus/tools/coverage_index.js (us
 | contrib/muse/design/map_mechanics_2026_11/legs/mechanics/leg_blind_rey.md | Blind Rey leg (written before any council leg was seen) |  |  | UNCITED |
 | contrib/muse/design/map_mechanics_2026_11/legs/mechanics/leg_chatgpt.md | ChatGPT leg (GPT-6 at High, picker verified before and after; chat only; dashes  |  |  | UNCITED |
 | contrib/muse/design/map_mechanics_2026_11/legs/mechanics/leg_deepseek.md | DeepSeek leg (DeepThink ON, Search OFF, verified before and after; chat "Movemen |  |  | UNCITED |
-| contrib/muse/design/map_mechanics_2026_11/legs/mechanics/leg_flash.md | Flash leg (Gemini, "Quick answers 3.5 Flash-Lite", signed in as Ryan Bailey; pic |  |  | UNCITED |
+| contrib/muse/design/map_mechanics_2026_11/legs/mechanics/leg_flash.md | Flash leg (Gemini, "Quick answers 3.5 Flash-Lite", signed in to the owner's account; pic |  |  | UNCITED |
 | contrib/muse/design/map_mechanics_2026_11/legs/mechanics/leg_qwen.md | Qwen leg (Qwen3.8-Max, selector verified before submit and header after; pasted  |  |  | UNCITED |
 | contrib/muse/design/map_mechanics_2026_11/mechanics_results.md | Mechanics test results, Nov 17, 2026 |  |  | UNCITED |
 | contrib/muse/design/map_mechanics_2026_11/mechanics_synthesis.md | Chair synthesis: making movement matter in Voidsworn |  |  | UNCITED |
@@ -629,7 +629,7 @@ Re-run from any working directory: node contrib/opus/tools/coverage_index.js (us
 | contrib/muse/design/station_pack_2026_11/council_pack.md | Design pack: the Vesper Reach station, T2 (Voidsworn issue 654) |  |  | UNCITED |
 | contrib/muse/design/station_pack_2026_11/leg_deepseek.md | Leg: DeepSeek (DeepThink ON, Search OFF, verified before and after; pictures att |  |  | UNCITED |
 | contrib/muse/design/station_pack_2026_11/leg_flash.md | Leg: Flash (Gemini, picker "Quick answers 3.5 Flash-Lite" verified before and af |  |  | UNCITED |
-| contrib/muse/design/station_pack_2026_11/leg_grok.md | Leg: Grok (grok.com, default mode; signed in via Continue with Google by Ryan in |  |  | UNCITED |
+| contrib/muse/design/station_pack_2026_11/leg_grok.md | Leg: Grok (grok.com, default mode; signed in with the owner's Google account by Ryan in |  |  | UNCITED |
 | contrib/muse/design/station_pack_2026_11/leg_qwen.md | Leg: Qwen (selector Qwen3.8-Max: the chat defaulted to Qwen3.7-Plus, switched an |  |  | UNCITED |
 | contrib/muse/design/station_pack_2026_11/leg_rey.md | Leg: blind Rey (written first, before any other leg was seen) |  |  | UNCITED |
 | contrib/muse/design/story_beat3_2026_11/ashfall_hullbreakers.md | Ashfall Hullbreakers |  |  | UNCITED |

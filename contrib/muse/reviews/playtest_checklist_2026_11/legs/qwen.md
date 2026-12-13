@@ -1,6 +1,6 @@
 # Qwen leg, issue 202
 
-Gates: PASSED both ends. Gate 1: fresh chat defaulted to Qwen3.7-Plus; the runner selected Qwen3.8-Max and verified the header showed it before attaching and sending. No slider appeared. Gate 2: header still Qwen3.8-Max after generation. Chat: https://chat.qwen.ai/c/1fc4300d-92a9-42e6-9cc0-4687c4a70375. Filed raw below. Chair notes: the checklist adds one screenshot the other legs do not have (a full death moment), which the synthesis adopts; two Good-line phrases ("panels, struts, hull fragments"; "like torn metal with depth") elaborate slightly beyond the pack and are trimmed in the synthesis checklist; the leg flags its own "closest camera view" phrasing as a generalization in its fidelity note, which is the honest handling.
+Gates: PASSED both ends. Gate 1: fresh chat defaulted to Qwen3.7-Plus; the runner selected Qwen3.8-Max and verified the header showed it before attaching and sending. No slider appeared. Gate 2: header still Qwen3.8-Max after generation. Chat: (private chat link removed). Filed raw below. Chair notes: the checklist adds one screenshot the other legs do not have (a full death moment), which the synthesis adopts; two Good-line phrases ("panels, struts, hull fragments"; "like torn metal with depth") elaborate slightly beyond the pack and are trimmed in the synthesis checklist; the leg flags its own "closest camera view" phrasing as a generalization in its fidelity note, which is the honest handling.
 
 ---
 

@@ -1,6 +1,6 @@
 # Leg: Gemini on Hydrogen (Flash seat), issue 2030
 
-Gate record: signed in to Gemini as Ryan Bailey with the saved Google login, no phone tap needed. New chat, model picker set to "Everyday help - 4 Hydrogen" and verified showing Hydrogen before the brief was pasted as plain text. After generation the picker still showed Hydrogen. Chat: "Voidsworn Fleet UI Redesign Brief", https://gemini.google.com/app/4c168b961382b894
+Gate record: signed in to Gemini on the owner's account with the saved Google login, no phone tap needed. New chat, model picker set to "Everyday help - 4 Hydrogen" and verified showing Hydrogen before the brief was pasted as plain text. After generation the picker still showed Hydrogen. Chat: "Voidsworn Fleet UI Redesign Brief", (private chat link removed)
 
 Response verbatim:
 

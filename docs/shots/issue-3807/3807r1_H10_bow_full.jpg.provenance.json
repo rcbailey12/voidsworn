@@ -1,0 +1,44 @@
+{
+  "source_commit": "cdac4eca37355b42c12dee152ff3aeabed07d041",
+  "source_dirty": true,
+  "source_diff_sha256": "873fff958cac35564fa60853ee93ac73220547c8751a7f8ecfd35c442ad510f4",
+  "source_dirty_files": {
+    "contrib/opus/tools/issue3807/bow_shot.gd": "612d6ad4007bf689249cb88903a2012bb8412453",
+    "contrib/opus/tools/issue3807/sheet.py": "5e161c778d1227c83064c3938daa55b84ec8b8e2"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "3807r1_H10_bow_full.jpg",
+  "date": "2026-12-13T14:45:16Z",
+  "sources": [
+    {
+      "source_commit": "cdac4eca37355b42c12dee152ff3aeabed07d041",
+      "source_dirty": true,
+      "source_diff_sha256": "873fff958cac35564fa60853ee93ac73220547c8751a7f8ecfd35c442ad510f4",
+      "source_dirty_files": {
+        "contrib/opus/tools/issue3807/bow_shot.gd": "612d6ad4007bf689249cb88903a2012bb8412453",
+        "contrib/opus/tools/issue3807/sheet.py": "5e161c778d1227c83064c3938daa55b84ec8b8e2"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    982,
+    564,
+    1080
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "4dc99f0a3f1842ac528e148dcc6bbaf54f8381350a2fbf3c5dfe0612847b908d"
+  ],
+  "stamp_template_sha256": "ad206a5e22628fe78cdb4f1b9120d8a59bf4bb239b9e1277ec1bad0def7430b6",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAIAAADIod6XAAABj0lEQVR4nO3VoQHAIADAsDELhv+fxfMAFckFdR1z7Q8ASv7XAQBwMycAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIMScAcswJgBxzAiDHnADIOfpZAOwa8j0OAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "d161af84efe2d25639c4e4037ffcc1e4d15149ee34e0bb79c49e3406862bc479"
+}
