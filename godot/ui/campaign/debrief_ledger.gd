@@ -588,7 +588,10 @@ func _build_renown(parent: VBoxContainer) -> void:
 	var vault_cap := _words_in(right_pair, "in the vault", 20, GS.TEXT2, null, false)
 	vault_cap.size_flags_vertical = SIZE_SHRINK_CENTER
 	_words_in(right_pair, C.numstr(balance), 48, GS.TEXT, GS.num(), false)
-	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\nFull receipt B."
+	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
+	# issue 3786: a settled combat loss is floored at 8 (campaign.gd endRun); name the top-up so the hover sums to the headline.
+	if float(C.z0(cy.get("participation"))) > 0: breakdown += "+%s Renown for combat participation.\n" % C.numstr(cy["participation"])
+	breakdown += "Full receipt B."
 	hover(earned, breakdown)
 	var aff: Array = ui._end_afford(R); var target: Dictionary = aff[0]; var next: Dictionary = aff[3]; var affordable_now: Array = aff[4]
 	var bar := _unlock_progress(block, aff)

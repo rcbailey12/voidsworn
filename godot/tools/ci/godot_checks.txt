@@ -41,6 +41,8 @@ headless|render/test/big_moments_check.gd|-|-|issue 2032: cut-in framing, eased 
 headless|fx/test/effects_2191_check.gd|-|-|issue 2191: bomb bolt in the smoke pool, projected streak axis, reach outline overlay fade, and a headless look bench clip and strict row that pass and link no picture files
 headless|campaign/test/aaa_ui_data_test.gd|-|-|issue 2078: CaptainData migration, indexed faces, applied hits, killmail by value and shipyard preview equals commit
 headless|ui/campaign/test/shipyard_gantry_test.gd|-|-|issue 2080: live yard selection, single shield pool, read-only PreviewOp rows, refit and repair commits, disabled reasons and responsive bay
+headless|ui/campaign/test/shipyard_rank_line_3786_test.gd|-|-|issue 3786 finding 4: the Shipyard details rank line names the rank 0 of the hulls on sale, or no title when factions are mixed
+headless|ui/campaign/test/debrief_renown_floor_3786_test.gd|-|-|issue 3786 finding 3: the debrief earned hover names the combat participation top-up so it adds up to the headline
 headless|fx/test/terrain_polish_2048_check.gd|-|-|issue 2048: terrain polish for Dead Star INFALL_SHADER stretched tidal embers, terrain_scorch.gd 256px crater albedo/normal/ORM/light-blue plasma decals, and layered glinting DUST_SHADERs
 headless|render/test/mm_trial_check.gd|-|-|issue 2001: the game loaders select stock ship maps and no trial planet tiles by default, and load all six trial ship pairs and both planet tiles when opted in
 headless|campaign/test/arc_hook_test.gd|-|-|story arc hook: arcs off or empty change nothing, test cards pay, flag and end; whole seeded runs, no window
@@ -63,6 +65,7 @@ headless|campaign/test/core_sync_test.gd|-|res://campaign/test/core_sync_cases.j
 headless|campaign/test/event_distribution_test.gd|-|-|issue 1149: all faction event cards, choices, saved keys and the quiet fallback
 headless|campaign/test/free_exit_test.gd|-|res://campaign/test/free_exit_cases.json.gz|free exits match the saved cases at entry, result and map
 headless|campaign/test/heat_test.gd|-|-|Heat after the first loss and the XP payout; campaign data only
+headless|campaign/test/perk_offer_empty_3786_test.gd|-|-|issue 3786 finding 5: an empty perk offer skips the promotion (rank kept, nothing pending) instead of opening a card with no action
 headless|campaign/test/inheritance_test.gd|-|res://campaign/test/inheritance_cases.json|inheritance receipts match the saved payouts and profiles
 headless|campaign/test/lineage_test.gd|-|-|lineage XP, tiers, locks, capstones, saves and resets for every faction
 headless|campaign/test/map_load_cancel_test.gd|-|-|issue 1045: ending a run during map loading clears the cover and permits a retry
@@ -132,6 +135,7 @@ headless|rules/test/rules_2033_test.gd|-|-|issue 2033: called shots; the aim cos
 headless|rules/test/acid_thorns_name_2161_check.gd|-|-|issue 2161: the Chorus close weapon is named Acid thorns in both table files (W.tendril and the Chorus faction name), id tendril and numbers unchanged
 headless|scenes/battle/test/boss_objective_2161_check.gd|-|-|issue 2161: a boss fight tells the player to destroy the boss, not to break their fleet
 headless|rules/test/rules_1479_test.gd|-|-|issue 1479: overrunning the Nemesis flagship, a hunt target or a convoy transport destroys it (R383), a captured carrier's wings lose their carrier, and an Eclipse wreck rising next round keeps the fight open (browser twin contrib/opus/tools/rules_1479_tests.js)
+headless|scenes/battle/test/end_tally_capture_3786_check.gd|-|-|issue 3786 finding 1: real boarding rules never put your own hull on the enemy side (overrun holds the bridge); end card counts a retaken prize as an enemy kill and a lost prize as yours
 headless|rules/test/rules_1653_test.gd|-|-|issue 1653: the twelve salvage relics and four refits each do what their card says, checked on rules.gd directly
 headless|rules/test/swivel_flanks_2170_check.gd|-|-|issue 2170: Swivel Arc Mounts widen both flanks toward the bow without adding an aft band, on all six headings
 headless|rules/test/rules_1651_test.gd|-|-|issue 1651: the 24 Command riders each do what their line says, key coverage, and a swapped Command brings its own rider
