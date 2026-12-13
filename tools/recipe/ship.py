@@ -9,6 +9,7 @@
 #                                   score is reported against). A picture without its own alpha (an accepted beauty JPEG) is
 #                                   cut out by the build sheets' rule: luminance over 28, closed, holes filled, the largest
 #                                   shape only; a picture that is not square is padded square (transparent; black for raw), never stretched
+#                                   ("concept_alpha" in the json: a checked alpha cutout of the same picture, used instead of the rule)
 #   ship.py SHIP concept OUT.png raw  the same picture squared, with no cut-out: stage 2's input when the concept has no alpha
 #                                   of its own, so TRELLIS.2 removes the background with its own model (the luminance rule
 #                                   loses a dark hull's belly against a dark sky)
@@ -63,7 +64,12 @@ elif cmd == 'concept':
     except ImportError:
         print('Pillow missing: run 3_trace_hull.bat once (it installs scipy and Pillow into Blender\'s python)'); sys.exit(1)
     settings = json.load(open(P))
-    im = Image.open(os.path.join(REPO, settings['concept']))
+    # issue 3830: a dark hull on a dark sky defeats the luminance rule (E14's cut kept the lit sky, so the blink's first frame
+    # was sky). concept_alpha names a checked alpha cutout of the same picture, same canvas; it replaces the rule, never raw.
+    alpha = settings.get('concept_alpha') if 'raw' not in sys.argv[4:] else ''
+    im = Image.open(os.path.join(REPO, alpha or settings['concept']))
+    if alpha and im.size != Image.open(os.path.join(REPO, settings['concept'])).size:
+        raise SystemExit('concept_alpha must be the concept picture on the same canvas')
     if 'concept_crop' in settings:
         # One unstretched view of an approved sheet, for both silhouette and shape reference.
         left, top, right, bottom = settings['concept_crop']

@@ -1,6 +1,6 @@
 # DRAFT - Battle-size density statement for Voidsworn (PC-only)
 
-Model: DeepSeek, DeepThink ON, Search OFF. Filed verbatim from the DeepSeek chat report (chat titled "Density statement draft"); em dashes normalized to hyphens, wording otherwise unchanged. Both granted files (density_statement_brief.txt and CONVERSATION_CONTEXT.md) were attached to the chat; no fallback paste was needed. Process note from the run: existing session signed in as Ryan Bailey, no phone prompt. This draft is a proposal for the owner (Ryan) and for Opus, not a ruling.
+Model: DeepSeek, DeepThink ON, Search OFF. Filed verbatim from the DeepSeek chat report (chat titled "Density statement draft"); em dashes normalized to hyphens, wording otherwise unchanged. Both granted files (density_statement_brief.txt and CONVERSATION_CONTEXT.md) were attached to the chat; no fallback paste was needed. Process note from the run: existing session signed in to the owner's account, no phone prompt. This draft is a proposal for the owner (Ryan) and for Opus, not a ruling.
 
 DRAFT - not a ruling. PC-only. Nothing here is adopted until Ryan rules. OBSERVED (brief): a prior external draft's heavy-ship number is not Ryan's ruling and is excluded from this draft.
 

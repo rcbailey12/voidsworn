@@ -561,6 +561,11 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     if L.get('coat_roughness'):
         coat = ramp(nt, mottle, .34, .66)
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', coat, L['coat_roughness']))
+    if L.get('rough_streak'):
+        # issue 3825: a brushed finish in the roughness, streaks drawn along the ship (+X) and fine across it, so a broad
+        # flat face never reads one even sheen. 0 (the default) leaves a faction's paint exactly as it was.
+        streak = c.noise(L.get('rough_streak_scale', 12.0), 3, .6, stretch=(1.0, 14.0, 14.0))
+        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', ramp(nt, streak, .35, .65), .5), 2 * L['rough_streak']))
     metal = z.get('metal', L['metal'])
     if base_image is None:
         rough, metal = contrast_surface(c, S, zone, group, rough, metal)

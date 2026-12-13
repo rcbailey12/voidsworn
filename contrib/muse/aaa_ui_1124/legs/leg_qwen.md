@@ -1,6 +1,6 @@
 # Leg: Qwen (Qwen3.8-Max), issue 2030
 
-Gate record: New Chat started, model selector set to Qwen3.8-Max and verified showing Qwen3.8-Max before the brief was pasted as plain text. After generation the chat header still showed Qwen3.8-Max. Single response (not comparison mode). No limit notice. Chat: "Voidsworn UI Design Brief", https://chat.qwen.ai/c/eb913411-af3e-415b-aa33-fe81007701d1
+Gate record: New Chat started, model selector set to Qwen3.8-Max and verified showing Qwen3.8-Max before the brief was pasted as plain text. After generation the chat header still showed Qwen3.8-Max. Single response (not comparison mode). No limit notice. Chat: "Voidsworn UI Design Brief", (private chat link removed)
 
 Response verbatim:
 

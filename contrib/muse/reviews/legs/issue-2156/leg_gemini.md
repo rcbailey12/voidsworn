@@ -1,6 +1,6 @@
 # Leg: Gemini on Hydrogen (the Flash seat), issue 2156
 
-Gate record: New chat on gemini.google.com. The model picker showed Hydrogen selected before pasting and still showed Hydrogen selected after generation. The brief was pasted as plain text, no file attached. Chat: "Art Direction Review of Space Sky", https://gemini.google.com/app/ac6dc7e537ff5d84
+Gate record: New chat on gemini.google.com. The model picker showed Hydrogen selected before pasting and still showed Hydrogen selected after generation. The brief was pasted as plain text, no file attached. Chat: "Art Direction Review of Space Sky", (private chat link removed)
 
 Response verbatim:
 

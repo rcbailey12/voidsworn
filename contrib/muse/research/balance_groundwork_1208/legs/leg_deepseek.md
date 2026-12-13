@@ -1,6 +1,6 @@
 # DeepSeek leg, issue 3428
 # Model: DeepSeek, DeepThink ON / Search OFF verified before and after.
-# Chat: https://chat.deepseek.com/a/chat/s/871a5740-9fb0-4c53-9223-38f7f1259637
+# Chat: (private chat link removed)
 
 # Big Balance Pass - Groundwork Report
 

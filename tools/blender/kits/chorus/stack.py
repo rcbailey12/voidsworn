@@ -491,6 +491,8 @@ SEAM_ROUGH_WET = .32               # damp recessed sinew (floor >= 0.30 prevents
 # 4. Controlled dim murky olive-amber bioluminescence (R542: NEVER bright neon green/lime; G/R <= 0.90, B/R <= 0.20).
 BIO_NODE_COLOR = (.34, .29, .042)
 BIO_NODE_STRENGTH = .42
+HULL_BIO_GLOW = 0.0   # issue 3828: no lit nodes or seam grooves in the hull skin's creases (they read as yellow flecks and
+                      # slivers); see _satin_scutes. The light stays in the glow parts (vents, glands, sac crowns).
 BIO_MAW_COLOR = (.46, .24, .044)
 BIO_MAW_STRENGTH = .64
 # Issue 2916 R2 V3: subtle flush recessed bio-luminous carapace seam grooves (murky olive-amber, R542 compliant, metal=0.0).
@@ -576,10 +578,12 @@ def _satin_scutes(c, zone, layers):
         depth_mask = ramp(nt, depth_raw, .12, .92)
         organic_pulse = math_(nt, 'ADD', .72, math_(nt, 'MULTIPLY', ramp(nt, c.noise(42, 2, .52, w=1.7), .30, .72), .28))
         col = mixc(nt, (.038, .025, .010), (.014, .007, .004), math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', cavity, .65), math_(nt, 'MULTIPLY', folds, .55)))
-        col = mixc(nt, col, (.074, .052, .015), math_(nt, 'MULTIPLY', depth_mask, .50))
+        # issue 3828 (Neon, Dec 13 review bakes): the lit seam grooves read as thin bright yellow slivers in the dorsal and
+        # flank creases (Ryan, Dec 3: avoid the bright green-yellow ichor). The deepest suture is wet crimson-umber, unlit.
+        col = mixc(nt, col, SEAM_CRIMSON, math_(nt, 'MULTIPLY', depth_mask, .55))
         height = math_(nt, 'MULTIPLY', folds, -.22)
         rough = _satin_roughness(nt, .52, math_(nt, 'MAXIMUM', cavity, depth_mask), .32)
-        emit_fac = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', depth_mask, organic_pulse), BIO_SEAM_STRENGTH)
+        emit_fac = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', depth_mask, organic_pulse), BIO_SEAM_STRENGTH * HULL_BIO_GLOW)
         bio_emit = mixc(nt, (0.0, 0.0, 0.0), BIO_SEAM_COLOR, emit_fac)
         return col, height, rough, 0.0, bio_emit
     if zone == 'carapace':
@@ -673,9 +677,14 @@ def _satin_scutes(c, zone, layers):
         rough = _satin_roughness(nt, dry, seam_wet, SEAM_ROUGH_WET)
         rough = _satin_roughness(nt, rough, ramp(nt, mouth, .78, .98), .36)
 
-        # Controlled dim murky olive-amber bioluminescent nodes & sac seams (EMISSIVE_ATLAS, R542).
+        # Issue 3828 (Neon, Dec 13 Colab review bakes): the lit bio nodes in the sac-root and fold creases read as bright
+        # yellow flecks leaking out of the flank creases on C10 to C13 (Ryan, Dec 3: avoid the bright green-yellow ichor).
+        # The crease roots are deep wet crimson-umber tissue now, with no light on the hull skin (HULL_BIO_GLOW 0); the
+        # Chorus light stays deep in the vents, glands and sac crowns (the glow parts).
         bio_mask = ramp(nt, bio_raw, .34, .95)
-        bio_emit = mixc(nt, (0.0, 0.0, 0.0), BIO_NODE_COLOR, math_(nt, 'MULTIPLY', bio_mask, BIO_NODE_STRENGTH))
+        col = mixc(nt, col, SEAM_DEEP, math_(nt, 'MULTIPLY', bio_mask, .70))
+        rough = _satin_roughness(nt, rough, bio_mask, SEAM_ROUGH_WET)
+        bio_emit = mixc(nt, (0.0, 0.0, 0.0), BIO_NODE_COLOR, math_(nt, 'MULTIPLY', bio_mask, HULL_BIO_GLOW))
         return col, height, rough, metal, bio_emit
     elif zone in HARD_ZONES:
         # Calcified dark smoked-ochre horn & spines (never bleached white bone per R542),

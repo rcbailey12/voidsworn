@@ -1,7 +1,7 @@
 # Grok leg, issue 3428
 # Model: Grok, Fast verified before and after. Ran on cloud (grok.com/chat)
 # because the device browser was unavailable this session; recorded deviation.
-# Chat: https://grok.com/c/79764345-138f-4cc4-b796-f94e665506c5
+# Chat: (private chat link removed)
 
 Groundwork brief: one big balance pass (no numbers changed)
 

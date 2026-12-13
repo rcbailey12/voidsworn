@@ -1,6 +1,6 @@
 # #445 leg: Flash (ideation seat)
 
-Run: Nov 10, 2026 22:30-22:32 CST, gemini.google.com, "All-around help 3.8 Flash" (picker button "Flash"), no sign-in prompt. Chat: https://gemini.google.com/app/3f50613848667244
+Run: Nov 10, 2026 22:30-22:32 CST, gemini.google.com, "All-around help 3.8 Flash" (picker button "Flash"), no sign-in prompt. Chat: (private chat link removed)
 
 Chair screening: risk lines for all eighteen, consistent with the blind leg on every faction's most-at-risk variation (S6 scatter, H5 turret multiplication, G6 optical bench, E6 stargate disc, C6 skeleton). Full prompts supplied for exactly the two variations it flagged as guaranteed failures, G6 and C4, as the ideation instruction allowed. Screening catches:
 - Its H5 guard puts the two turrets ON the rails (one per rail). The brief's H5 geometry is the opposite: the wedge keeps the turrets and the spine divides into rails AFT of them. Chair follows the brief; the guard's count discipline (exactly two turret objects in total) is adopted, its placement is not.

@@ -186,7 +186,10 @@ def build(K):
                    note='a layered slab gathered at the root collar, its tip forward')
             step = max(1, math.ceil(PANEL[1] / ((ie[-1][0] - ie[0][0]) / N_BLADE) - 1e-6))
             pr = rings[::step] + ([rings[-1]] if (len(rings) - 1) % step else [])
-            panel_jobs.append(('E13_blade_%s%s' % (nm, sn), pr, [2, 3, 4] if nm == 'crest' else [2], 'fan_plates', ('shade2', 'violet')))
+            # issue 3830 (Neon look_3245_colab_1213 crop eclipse_02: the wing undersides were flat near-black with a faint repeating
+            # tile and no relief): the underside face (0) is registered for the same machined Gatehouse courses as the top, so
+            # it carries real cut bands like the tops; it keeps its near-black heat-shield coat.
+            panel_jobs.append(('E13_blade_%s%s' % (nm, sn), pr, [0, 2, 3, 4] if nm == 'crest' else [0, 2], 'fan_plates', ('shade2', 'violet')))
             # Tapered chamfered feather layer rooted at the collar and fairing flush into the blade (Rules B and C).
             lay = []
             n_lay = int(N_BLADE * 0.68)

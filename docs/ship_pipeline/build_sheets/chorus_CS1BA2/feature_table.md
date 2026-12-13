@@ -1,6 +1,8 @@
-# chorus_CS1BA2: Sealed Gills spore swarm (the Chorus spore swarm craft), build sheet
+# chorus_CS1BA2: Sealed Vents spore swarm (the Chorus spore swarm craft), build sheet
 
 The Chorus (chorus) | class Squadron | version 1 (first sheet), 2026-11-15 | blockout: rendered in the issue 793 sandbox (Blender 5.3, Cycles CPU); not on the PC: `build.py chorus_CS1BA2 <out> render` rebuilds it from this file
+
+Wording updated by hand on Dec 13 2026 (issue 3751) to R575 space-first Chorus naming: Sealed Vents replaces Sealed Gills, vent bladders and vent ridges replace gill bladders and gill bands. Internal keys (`gill_bladders`) stay fixed. The generator text in `tools/blender/build_sheets/ships/chorus_CS1BA2.py` and `_inv.py` still says gill and needs the same change before the next sheet build.
 
 **Length 1.6 world units** (data.js spore (cls 'Squadron', the Chorus wing: chorus sq 'spore'); length from godot/render/hull_table.gd CLS_LEN['Squadron'] = 1.6 (drawn x SHIP_K 1.6 x SQUADRON_K 1.5 = 3.84 on the board, docs/playbooks/scale.md)). Frame: +X bow, +Y port, +Z up; station % from the prow tip; offset + port / - starboard; height from the hull datum (the hull centreline is z 0). Counts in this table outrank the pictures.
 
@@ -38,8 +40,8 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 
 | ID | Fitting | Count | Station % | Offset | Height | Points | Game slot | Source | Note |
 |---|---|---:|---:|---:|---:|---|---|---|---|
-| S1 | sealed gill bladder, 0.93 long, a closed sphincter at its front | 1 tubes | 24.8 | 0.16 | 0.07 | forward | T sporeb | picture | the port acid sac (data.js sporeb T, 2 shots): a sealed gill bladder swelling the upper flank, gill bands across it, a closed sphincter at its front; each sac bursts every volley |
-| S2 | sealed gill bladder, 0.93 long, a closed sphincter at its front | 1 tubes | 24.8 | -0.16 | 0.07 | forward | T sporeb | picture | the starboard acid sac (data.js sporeb T, 2 shots): a sealed gill bladder swelling the upper flank, gill bands across it, a closed sphincter at its front; each sac bursts every volley |
+| S1 | sealed vent bladder, 0.93 long, a closed sphincter at its front | 1 tubes | 24.8 | 0.16 | 0.07 | forward | T sporeb | picture | the port acid sac (data.js sporeb T, 2 shots): a sealed vent bladder swelling the upper flank, vent ridges across it, a closed sphincter at its front; each sac bursts every volley |
+| S2 | sealed vent bladder, 0.93 long, a closed sphincter at its front | 1 tubes | 24.8 | -0.16 | 0.07 | forward | T sporeb | picture | the starboard acid sac (data.js sporeb T, 2 shots): a sealed vent bladder swelling the upper flank, vent ridges across it, a closed sphincter at its front; each sac bursts every volley |
 | E1 | orifice, mouth 0.043 across | 1 | 99.8 | 0.04 | 0.03 | exhaust aft | - | picture | upper port orifice of the cluster: a muscle ring squeezing pulses of bile gas aft (no nozzle) |
 | E2 | orifice, mouth 0.042 across | 1 | 99.8 | -0.04 | 0.03 | exhaust aft | - | picture | upper starboard orifice of the cluster: a muscle ring squeezing pulses of bile gas aft (no nozzle) |
 | E3 | orifice, mouth 0.041 across | 1 | 99.8 | 0.03 | -0.03 | exhaust aft | - | picture | lower port orifice of the cluster: a muscle ring squeezing pulses of bile gas aft (no nozzle) |
@@ -54,7 +56,7 @@ No gun rests facing aft: every gun row above points forward or out to the side (
 |---|---:|---:|---|---|
 | dark olive-brown flesh and callused hide (factions.md; R204: colour fixed in the build, not by the concept's plum) | 0.0 | 100.0 | whole body |  |
 | ochre bone: the spine line and its fork; chitin growth knuckles | 0.0 | 90.0 | the back |  |
-| muted matte amber in the gill valleys (no glow); bile yellow-green only deep in the orifices | 33.0 | 100.0 | the bladders, the orifices |  |
+| muted matte amber in the vent valleys (no glow); bile yellow-green only deep in the orifices | 33.0 | 100.0 | the bladders, the orifices |  |
 
 ## Major masses
 
@@ -108,7 +110,7 @@ Written from the concept before modelling; ticked per blob-sweep cell (present, 
 - **The concept's eye-spots along the bow ridge are sense pores: raised rims round sunk pits.** factions.md: the Chorus never has eyes; the kit's pores are its senses ("it tastes the dark").
 - **The bow fork is the bone line parting round the last tenth of the bow and running down to the tip, low and blunt.** the round 4 notes: the render draws two long prongs; the sheet keeps the fork short, blunt and low (DeepSeek: never forward prongs).
 - **The stern tapers to a blunt end that carries the full-size orifice cluster (four muscle-ringed orifices facing aft), short creases where it draws in (never full rings: no grub segments).** the round 4 notes: the render runs the stern to a spike; the sheet tapers only the hull behind the cluster and ends blunt. The orifices are the drive, so they face aft.
-- **Each gill bladder is one sac part: a long low swell of the flank, six raised gill bands, a matte amber blush in the five valleys, a closed puckered sphincter at its front.** data.js sporeb (2 shots) is the swarm's only weapon, one sac per flank, both bursting every volley; the burst needs a mouth, kept shut at rest (nothing open, no exposed fluid, R259).
+- **Each vent bladder is one sac part: a long low swell of the flank, six raised vent ridges, a matte amber blush in the five valleys, a closed puckered sphincter at its front.** data.js sporeb (2 shots) is the swarm's only weapon, one sac per flank, both bursting every volley; the burst needs a mouth, kept shut at rest (nothing open, no exposed fluid, R259).
 - **The sacs are fixed, aimed three degrees out from the bow.** a craft turns onto its prey on a strafing run (the bomber's reading, weapon_match.py FITS sporeb: an acid sac on a launcher, issue 793).
 - **No membranes trailing from the orifices.** the capital ships' trailing veils would hang far behind a 3.84 unit craft and read as a tail; the pulse shows in the bile glow deep in each orifice.
 - **A small inside: two acid glands, the ganglion, the gut, the pulse muscle; one seam (B-1).** the game shows a craft's death as a spark and hides it (fx_death.gd _wing_death), so nothing breaks open; the build contract needs an inside and a seam.

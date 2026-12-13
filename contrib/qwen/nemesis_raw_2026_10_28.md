@@ -1,6 +1,6 @@
 # Qwen blind leg: Nemesis mechanics audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; no slider challenge appeared). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://chat.qwen.ai/c/4dfcff7c-2a56-4912-8693-43aa61bd72ff. Evidence pack: the Oct 28 battle program Nemesis pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; no slider challenge appeared). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program Nemesis pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 # NEMESIS MECHANICS AUDIT - COMMISSIONER'S REPORT
 

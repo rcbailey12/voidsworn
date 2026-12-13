@@ -1,6 +1,6 @@
 # #417 leg: Flash (ideation)
 
-Run record: Nov 10, 2026 19:32-19:40 CST, cloud browser. Sign-in completed after Ryan approved the Google phone prompt (Yes, then the matching number 73). Model shown in the picker: Flash. Chat: https://gemini.google.com/app/802ad5af263c5730. PACK.md attached via the grant only. Ideation seat: this leg was asked for risk lines on all 18 directions and full prompts only where the obvious prompt would fail; it returned full prompts for all 18 anyway, which the chair treats as ideation input, not as a prompt source.
+Run record: Nov 10, 2026 19:32-19:40 CST, cloud browser. Sign-in completed after Ryan approved the Google phone prompt (Yes, then the matching number 73). Model shown in the picker: Flash. Chat: (private chat link removed). PACK.md attached via the grant only. Ideation seat: this leg was asked for risk lines on all 18 directions and full prompts only where the obvious prompt would fail; it returned full prompts for all 18 anyway, which the chair treats as ideation input, not as a prompt source.
 
 Screening: risk lines agree with the blind leg on the main failure modes (gothic church on Crusade A, ironclad barge on Crusade B, bridge tower on Hegemony A, aircraft carrier on Hegemony C, literal animal on Hullbreakers B, solar sail or petal on Glasswrights A, spinning top on Eclipse A and C, grub segments and cybernetics on Chorus A, exposed metal on Chorus C).
 

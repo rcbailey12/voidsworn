@@ -1,6 +1,6 @@
 # #407 leg: DeepSeek (writer)
 
-Run record: Nov 10, 2026 09:36-09:39 CST, cloud browser, signed out, DeepThink ON and Search OFF verified before and after sending. Chat: https://chat.deepseek.com/a/chat/s/674384f6-566d-4383-9483-f30cbc05cdfc. PACK.md attached via the grant only.
+Run record: Nov 10, 2026 09:36-09:39 CST, cloud browser, signed out, DeepThink ON and Search OFF verified before and after sending. Chat: (private chat link removed). PACK.md attached via the grant only.
 
 Chair screening notes: a clean leg, closely tracked to the pack, and it marked its own uncertain claims UNSOURCED as instructed. Its per-game visual specifics are still model knowledge, not sources; the synthesis carries only what the chair's research notes source, and the rest stays marked. Adopted into the chair's pool: "Bloom Ladder" (beam bloom sized to the hit staging ladder) and the "Data Band" sky direction.
 

@@ -1,0 +1,38 @@
+{
+	"covered_pixels": [
+		"iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAAAAXNSR0IArs4c6QAABG5JREFUeJzt3F9rG0cUxuH3zJ9d7dqOHTcNaQqFQqHf/1OVUlI7iWNJuzNzeqEoOGlDlAtJtfV7LhaBYOfcvZyZsyMBAAAAAAAAAAAAAAAAeIJ+f3V57BIAAKfkWXfsCgAAAAAAAAAAAAAAAAAAAAAAAAAA/0eDyY5dAwDgJCTp5xdXZS7x2JUAAJ64KG3u2ajzNPSLcORyAABPXZL6aFFqzd1bOnY9AIAnLpkun12UWr25hcBWGwBgv0zqc5TLgrVGxwMA2DOThkUvaZ5mlzjjAQDs3bSemntttbbGVhsAYI9MMqlMc5/T/XIVzAgeAMB+jaa1K0cbh6HLmeABAOzXJEVpOdfzvmvNubkAAHAIWepNMdLwAAAOwqRnMSSm2gAAh+GSu4vgAQAcxuWim5pL3E4NADiUTjI6HgDAwcxSHwPBAwA4EJeenZ8duwoAwCmJbLUBAA6JyQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8VnbsAgAAj0OUXl2epZgsWIrJzJar1Xq9/ms5fe97AAD4qiT1UpZe/3AZY/TmkmRq3uR+No59Cnfr78geggcA8N+SNJiCJOli7GJM7t5aM1kppdaacooxXpyPdx/u500g7YDgAQB8KUq9FKRNmCRTjKHrulrrNM9Nzd3cVWuxYCGEH6+v/rx9t/vLAQD4KEqLz7MhSCmFLqcQQqklBJP7crVa9P3188thGGOMrdahz28/LHdZIuypdADAo7OQOsm3jY4kl4I0l1bmmnLqu77MZZrmLuXr68uUslzzPIcYr87OdxxXS/sqHwDwqCwkbSPHtvHTpHHsxnHscrdarVprtbXm/vrlC7PQWrUQc87BLIRdOxmCBwBO3eY4p0hBMsmkJrkUpd9++Sml3Gq9u78PZm6WcwohpZy9uVkMFlxNZu66HPvb+/U3lyN4AOCk9VKU5m2XY9tGJ0hNyqkbh8Xft7fRrMYQg11058NisV5PklI0VwoW3N29abe5NoIHAE7X+CBmNppk29anSaXO797Py+VK0vnZWGqrdS615hTNYvPaWnVrwYK73HdKHoYLAOBEDdsTnfqvvzZjAr++fllre//+bpMoc6lyr7VJmqYiUy2tzDWG2Lw1r2Y7jRcQPABw0sr2h22fvt1zW/QLufTxXMdaa2aWUq61DsNiWn88zjELkuS6XX77gEcEDwCcpmG7yaYHt3ba58/WSqm1y7mU2uWulFLKbJJky+Wq1Pbh/r62VmuVNJfy5RpfQfAAwClq2x+fJtn04GnS2Of1NE/T9ObmRpK7d103DItNM5S7NA59StHd1+u1pD/e3Oy4NMEDACft0+eiD78brVJIoZTy5uZtzinn3HX5+vmVhdh3Oabo7rW2Wts8z23nW9o2/gF/LoCgoc0ppAAAAABJRU5ErkJggg=="
+	],
+	"date": "2026-12-13T14:51:19Z",
+	"image_sha256": "9e55d292b7f8f9ed6bb91591779f88fab4d685d04af05cf75e4bf4e34b4a3066",
+	"inputs": [],
+	"picture_name": "open_iron_cb1_41929307_on_c140.jpg",
+	"schema": 1,
+	"source_commit": "419293071a341599ddde784ee57b66cefa23bcd0",
+	"source_diff_sha256": "",
+	"source_dirty": false,
+	"source_dirty_files": {},
+	"sources": [
+		{
+			"source_commit": "419293071a341599ddde784ee57b66cefa23bcd0",
+			"source_diff_sha256": "",
+			"source_dirty": false,
+			"source_dirty_files": {},
+			"stage": "cloud direction check"
+		}
+	],
+	"stage": "cloud direction check",
+	"stamp_box": [
+		0,
+		982,
+		552,
+		1080
+	],
+	"stamp_template_sha256": "db789661570ae683b564830b54174012b6d3ef72b2fbadfd1361a77d321ff064",
+	"strip_sha256": [
+		"4358ee626a112a218ae0f233925c0db95195bb12f0c9b2ea440c0dc8725d46f9"
+	],
+	"strip_size": [
+		552,
+		98
+	]
+}

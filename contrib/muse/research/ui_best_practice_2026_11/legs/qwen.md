@@ -1,6 +1,6 @@
 # #292 stress-test leg: Qwen (Qwen3.8-Max, gate verified before and after)
 
-Run Nov 8, 2026, 21:42-22:22 CST (browser-measured, includes a long sign-in recovery). Gate: selector showed Qwen3.8-Max before sending, header still showed Qwen3.8-Max after generation. Single response; no parallel-response prompt. Chat: https://chat.qwen.ai/c/8d9afb07-c6e6-4d07-b110-7a8a763ca4a6
+Run Nov 8, 2026, 21:42-22:22 CST (browser-measured, includes a long sign-in recovery). Gate: selector showed Qwen3.8-Max before sending, header still showed Qwen3.8-Max after generation. Single response; no parallel-response prompt. Chat: (private chat link removed)
 
 CHAIR NOTE: a clean leg, the opposite of the #274 voice-leg derailment: every claim stays inside the pack, NOT IN PACK marks are used correctly, and the contradiction screen (C1-C6) is the best structural work in this job; C5 (reserve the counted line's space so the End Ship button never moves) is adopted into the synthesis as a condition. Two chair flags: (1) its P4 row arithmetic repeats the width-for-height slip (20 rows in 250 px is the width; the binding dimension is height, about 49 px per row, and the #271 stress image already demonstrates the fit); (2) its S4 ruling answers the pack's arrow-drawn version of the next-three option and does not engage the unordered-set variant, which the chair rules on in the synthesis. Leg text verbatim below (typographic dashes normalized).
 

@@ -1,6 +1,6 @@
 # #292 search leg: Flash (Gemini 3.8 Flash, ideation/research seat)
 
-Run Nov 8, 2026, 21:36-21:40 CST (browser-measured). Model gate verified by the runner before and after: picker showed "Selected 3.8 Flash" checked, prompt bar read "Flash", both times. Chat: https://gemini.google.com/app/de51028923eeb291
+Run Nov 8, 2026, 21:36-21:40 CST (browser-measured). Model gate verified by the runner before and after: picker showed "Selected 3.8 Flash" checked, prompt bar read "Flash", both times. Chat: (private chat link removed)
 
 Chair note on coverage: 17 games (6 tactics, 6 strategy/fleet, 5 roguelikes). Stellaris and Sins of a Solar Empire 2, both named by Ryan in R142, are NOT covered by this leg; the chair must make sure the pool covers them (Grok leg pending; otherwise a chair supplement). Leg text below is verbatim, including its em dashes; the delivery copy will be scrubbed of em dashes per repo CI.
 

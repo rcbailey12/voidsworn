@@ -1,0 +1,38 @@
+{
+  "source_commit": "ea510f49858a14c2c935a71ef4c9b7cdbef0b4d1",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "3807r2b_r2b_aft_full.jpg",
+  "date": "2026-12-13T16:08:41Z",
+  "sources": [
+    {
+      "source_commit": "ea510f49858a14c2c935a71ef4c9b7cdbef0b4d1",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    982,
+    432,
+    1080
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "3e0d1b94fce97521cf805234ba7432e3e261390f1b8fd6db4e0c4eac26e196cb"
+  ],
+  "stamp_template_sha256": "132cc71ddb583488772e9e384ab90fdbfc735a45f56b9127fba60015e0881088",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABPUlEQVR4nO3UMQHAIBDAwC8eYKl/nyzx0A53CjLl2ecdAGbW1wEAf2GIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAXIB2GkBCuLT8cwAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "be257dfeab242d6df3b935603021b32b4e123611fd22036e224c79fdb4801243"
+}

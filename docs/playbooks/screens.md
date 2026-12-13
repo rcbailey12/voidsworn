@@ -27,14 +27,14 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 - **Three faces, one job each**: Big Shoulders Display for names in capitals (never under 28 px at 1080, never a sentence),
   Barlow for every sentence and joining word, Azeret Mono for figures and keys.
 - **No panels.** Words sit on a smooth darkening of the scene (about 94% black, full strength under the words, fading to
-  nothing), never on a filled rectangle with an edge. Square corners. No pills, key badges, glows or shadows.
+  nothing), never on a filled rectangle with an edge. Square corners. No pills, key badges, glows or shadows (superseded by R585: every screen now takes the Tier 3 kit's keycap pills and baked bevel art, see "Tier 3 UI checks" below).
 - **One box per screen**: the action, a 2 px square ember outline 56 px tall with its key on the right, filled ember under the
   pointer. Dialogs (the menu, the end card) and hover tips are near-black squares with a hairline edge.
 - **Width follows the decision (R218).** Sheet and panel widths are set by the decision the screen holds, not by how much
   data exists, and the scene keeps most of the screen. When Ryan rules a width on one screen, it is written here as the rule
   for every sheet. Ryan, Nov 11 2026: "the side left panel takes up a ton of the screen. It's like 30-40% of the screen and
   blocking a lot that's going on."
-- **Keys after words**, in the figure face and the second strength: "Brace B", "End ship Space". No key caps.
+- **Keys after words**, in the figure face and the second strength: "Brace B", "End ship Space". No key caps (superseded by R585: keys are keycap pills from the Tier 3 kit, see "Tier 3 UI checks" below).
 - **Say less (R177).** Only what the screen's decision needs is on it; the rest is one hover or one key away, and the pull
   request lists every moved item and how it is reached. Nothing is deleted from the game.
 - **Readability, checked by a test**: nothing under 17 px at 1080, three strengths, 4.5 to 1 over the brightest and darkest
@@ -236,7 +236,12 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 ### Tier 3 UI checks (Ryan, Dec 12 2026, R578; hold lifted Dec 13, R580)
 
 Tier 3 runs now (R580): battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2 (3809), the shared Tier 3 kit (3808),
-debrief, admiral desk and Settings. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
+debrief, admiral desk (AD-4, 3891) and Settings (ST-4, 3892). **It covers every screen, not only these (R585, Ryan Dec 13 20:38
+UTC: "Make sure that style of UI carries through across all UI, not just those screens"):** title and menus, between-fight
+cards, event modals, help, the rules page, key bindings, career and the market all move to the kit's frames, wells and one
+button and control language. That language is ST-3's formatting as built in ST-4: recessed slide switches, ticked sliders,
+chamfered value boxes with thin chevrons, keycap pills for key hints, and one ember-edged primary action per screen. A screen
+keeps no one-off buttons of its own. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
 playtest, and it never holds it. Every Tier 3 screen passes these five checks alongside R570 and the rest of this playbook:
 
 1. **Three game-specific motion rules, all off under Reduce Motion.** Enter: a crisp mechanical lock-in or detent settle with a
@@ -254,6 +259,35 @@ playtest, and it never holds it. Every Tier 3 screen passes these five checks al
 5. **Utility versus identity, decided up front.** Utility (Settings, key hints, save and load, accessibility, raw hit % tables)
    stays familiar and quick. Bespoke craft goes to the active ship deck (H8-1 and H8-5), the pinned target card (H6-B), the
    shipyard arc bench (R6) and the sector jump map.
+
+#### The Tier 3 kit (issue 3808)
+
+Every Tier 3 screen takes its motion, corners and colour meanings from `godot/ui/theme/t3_kit.gd` (preload it as `Kit`)
+and never makes its own. Motion, each one call and each instant under Reduce Motion (read from `main.settings`, or pass
+`rm`): `Kit.enter(node, k)` (detent drop, 1 px settle and one hairline ember scan; never a slide or fade; call it after the
+node's container placed it), `Kit.wire_press(button, style, k)` (authored order well or key with a held recessed press),
+`Kit.readout(label, value, k)` (monospace number ticking in six steps), `Kit.scar_bar(k, &"hull" or &"shield", v)` then
+`bar.set_value(v)` (the lost part holds as a scar, then drops), `Kit.leave(node, k)` (shutter to a hairline, then hidden)
+and `Kit.calibrate(ring)`. Motifs: `Kit.frame(panel, style, k)` (60-degree hex chamfer frames baked by
+`ui/theme/t3/bake_t3_art.gd`, exact at every k), `Kit.tick_divider(k, style)`, `Kit.arc_wedge(k, r, from, to, lit)` and
+`Kit.calibration_ring(k, r)`. Colour by meaning with `Kit.colour(&"act")` and the rest of `Kit.MEANING`; icons use
+`Kit.ICON_STROKE`. Style is decided up front (check 5): `Kit.UTILITY` for Settings, key hints, save and load,
+accessibility and raw hit % tables; `Kit.IDENTITY` for the active ship deck, the pinned target card, the shipyard arc
+bench and the sector jump map. Buttons use the ST-3 command button Ryan picked (Dec 13, issue 3370 run 5): on a `Button`,
+`Kit.button(b, k)` for any order or command, `Kit.primary(b, k)` for the one main action on a screen (the ember bar on its
+left edge, ST-3 "Done"), `Kit.go(b, k)` only for a filled go action (Confirm plan), and `Kit.keycap("Esc", k)` for a key as
+its own small pill beside its label, never letters jammed against a button edge; a custom-drawn control (the battle deck)
+draws the same art with `Kit.cmd_box(kind, state, k)` and `Kit.keycap_box(k)`. Give every label real inner padding (the
+boxes carry it) so no word or icon touches an edge. Settings controls (issue 3892, ST-4, R585) come from the same kit, on
+every screen that offers them: `Kit.value(b, k)` for a choice that steps on each press (the command button face, value
+centred, a thin right chevron, hidden when disabled), `Kit.toggle_switch(on, k)` and `Kit.set_switch(b, on)` for On/Off
+(a recessed slot with an ember or steel knob, the word beside it), `Kit.slider(k)` for a level (recessed track, ember fill
+with engraved ticks, machined steel thumb; all theme art), `Kit.key_hint("Esc", "Back", k, cb)` for a key and its words as
+one button, `Kit.setting_row(text, control, k, w, readout)` for a row with its hairline (words dim when the control is
+disabled) and `Kit.section_head(text, k)` for a heading over a fine engraved tick rule (`Kit.tick_divider(k, style, true)`).
+Timings live in the kit's motion table, never in a screen. Check:
+`godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
+`ui/theme/t3/t3_kit_demo.gd`.
 
 ### Late market and faction purses (issue 1178, R335)
 

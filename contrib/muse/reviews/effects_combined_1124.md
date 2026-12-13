@@ -59,9 +59,9 @@ Where the chair departs from the blind Rey leg: the blind leg put 2021 first on 
 ## Council record
 
 - Rey blind leg: legs/issue-2063/leg_rey.md (written before the external legs were run).
-- DeepSeek: legs/issue-2063/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/e7185dd9-3648-4807-9777-2cfbbdbfbfa8
-- Qwen (Qwen3.8-Max): legs/issue-2063/leg_qwen.md. Chat: https://chat.qwen.ai/c/70fc38eb-8572-4c78-99b6-1bb135819fae
-- Gemini on Hydrogen (Flash seat): legs/issue-2063/leg_gemini.md. Chat: https://gemini.google.com/app/82088fc54504195c
+- DeepSeek: legs/issue-2063/leg_deepseek.md. Chat: (private chat link removed)
+- Qwen (Qwen3.8-Max): legs/issue-2063/leg_qwen.md. Chat: (private chat link removed)
+- Gemini on Hydrogen (Flash seat): legs/issue-2063/leg_gemini.md. Chat: (private chat link removed)
 - Grok: legs/issue-2063/leg_grok.md (seat empty, bot wall).
 
 Not checked:

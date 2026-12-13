@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { isDeepStrictEqual, promisify } = require('util');
 const factsPath = path.join(__dirname, 'facts.json');
 const facts = readFacts();
@@ -184,13 +184,81 @@ const sideGiB = 24 + warmGiB + exportGiB; // checkout with fleet, cold import, e
 const pairGiB = 8 + 2 * sideGiB;
 const diskJob = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
 
-function setupPlan(name, source = '', env = process.env) {
-  if (/3055[_-]?exe|exe[_-]?3055|g2_export/i.test(name + '\n' + source)) return 'exe-pair';
+function verifiedWarmSlot({ root, token, resume }) {
+  // Enter-Slot uses the first free slot in facts order. A resume can reorder
+  // candidates and a competing reservation can change which one we get.
+  const pool = path.join(root, 'slots');
+  try {
+    if (resume || fs.realpathSync(pool) !== path.resolve(pool) ||
+        fs.readdirSync(pool).some(n => n.startsWith('.gpu-reserve-') && n !== '.gpu-reserve-' + token)) return false;
+    for (const name of policy.warmSlots) {
+      const dir = path.join(pool, name);
+      if (fs.realpathSync(dir) !== dir) return false;
+      const entries = fs.readdirSync(dir);
+      if (entries.some(n => /^hold\.txt(?:\..*\.clearing)?$/i.test(n))) continue;
+      const read = leaf => {
+        const file = path.join(dir, leaf);
+        const info = fs.lstatSync(file);
+        if (!info.isFile() || info.size > MiB) throw new Error('invalid slot record');
+        return fs.readFileSync(file);
+      };
+      // Lease files persist after release. An active Windows holder denies opens.
+      for (const lock of ['.slot-lease', '.slot-reset']) {
+        if (entries.includes(lock)) fs.closeSync(fs.openSync(path.join(dir, lock), 'r+'));
+      }
+      if (entries.includes('owner.txt') && !/^released /m.test(read('owner.txt').toString())) return false;
+      const repo = path.join(dir, 'repo');
+      if (fs.realpathSync(repo) !== repo || !fs.lstatSync(path.join(repo, '.git')).isDirectory() ||
+          !fs.lstatSync(path.join(repo, 'godot')).isDirectory() ||
+          !fs.lstatSync(path.join(repo, 'godot', 'project.godot')).isFile()) return false;
+      // Reset-SlotInner records the pin and the hash of last_use.txt after checking a clean reset.
+      const ledger = JSON.parse(read('write_ledger.json'));
+      const last = read('last_use.txt');
+      if (!/^[0-9a-f]{32}$/.test(ledger.token) || !/^[0-9a-f]{40}$/.test(ledger.head) ||
+          ledger.pending || ledger.clean !== crypto.createHash('sha256').update(last).digest('hex') ||
+          !last.toString().split(/\r?\n/).includes('pin ' + ledger.head)) return false;
+      const status = execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo,
+        'status', '--porcelain=v2', '--branch', '--untracked-files=normal', '--ignore-submodules=none'],
+      { windowsHide: true, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+      const lines = status.trimEnd().split(/\r?\n/);
+      return lines.includes('# branch.oid ' + ledger.head) && lines.every(line => line.startsWith('# '));
+    }
+  } catch { /* Missing, busy, unreadable or unverifiable means cold. */ }
+  return false;
+}
+
+function setupPlan(name, source = '', env = process.env, queue = null) {
+  const pair = /3055[_-]?exe|exe[_-]?3055|g2_export/i.test([name, source, queue?.body].join('\n'));
+  // Read the literal job as well as its wrapper. An inherited value cannot shrink an unmarked queued job.
+  const batch = queue && queue.body !== source ? source + '\n' + queue.body : source;
+  const commands = batch.split(/\r?\n/).filter(line => !/^\s*(?:@?rem\b|::)/i.test(line));
+  const declarations = commands.filter(line => /\bset\s+"?PC_SETUP_GIB\s*=/i.test(line));
+  if (declarations.length || (!source && !queue && env.PC_SETUP_GIB)) {
+    const value = declarations.length ? /^\s*@?set\s+("?)PC_SETUP_GIB=([\d.]+)\1\s*$/i.exec(declarations[0])?.[2]
+      : env.PC_SETUP_GIB;
+    const asksForSlot = /\b(?:OJ_SLOTS=(?!0\b)|OJ_(?:LEAN_SLOT|SLOT_KIND|SLOT_AVOID)=|LB_FRESH=1|(?:colab_review_|look_)bench\.bat)/i;
+    const asksForCheckout = /(?:^|\s)"?(?:checkout|slot|before_checkout)"?(?=[\s&|)]|$)/i;
+    // A conflicting or ambiguous declaration is a hold, even when a cold checkout would fit.
+    if (pair || declarations.length > 1 || !/^\d+(?:\.\d+)?$/.test(value) || !(Number(value) > 0) ||
+        env.OJ_SLOTS === '1' || env.LB_FRESH === '1' || env.OJ_SLOT_KIND || env.OJ_LEAN_SLOT ||
+        commands.some(line => asksForSlot.test(line) || asksForCheckout.test(line))) return null;
+    return { setupBytes: Math.ceil(Number(value) * GiB) };
+  }
+  if (pair) return 'exe-pair';
+  if (queue && queue.body !== source) {
+    const { body } = queue;
+    if (!/^\s*@?set\s+"?OJ_LEAN_SLOT=1"?\s*$/im.test(body) ||
+        !/^\s*@?set\s+"?OJ_SLOTS=1"?\s*$/im.test(body) ||
+        /\bOJ_LEAN_SLOT=0\b/i.test(body)) return 'cold';
+    source += '\n' + body;
+  }
   // Only an explicit warm checkout qualifies. A solo wrapper can hide a second batch.
   const settings = [...source.matchAll(/^\s*@?set\s+"?OJ_SLOTS=([^"\r\n]*)"?\s*$/gim)];
   const warm = settings.length ? settings.every(m => m[1] === '1') : env.OJ_SLOTS === '1';
-  return !warm || env.LB_FRESH === '1' || /\b(?:LB_FRESH=1|OJ_SLOTS=0|PC_GPU_QUEUE=solo)\b/i.test(source)
-    ? 'cold' : 'warm';
+  if (!warm || env.LB_FRESH === '1' || /\b(?:LB_FRESH=1|OJ_SLOTS=0|PC_GPU_QUEUE=solo)\b/i.test(source)) return 'cold';
+  if (queue && (env.OJ_SLOT_AVOID || env.OJ_SLOT_KIND === 'cpu' ||
+      /\b(?:OJ_SLOT_KIND=cpu|OJ_SLOT_AVOID=)/i.test(source) || !verifiedWarmSlot(queue))) return 'cold';
+  return 'warm';
 }
 
 function directDiskToken(attempt) {
@@ -198,7 +266,12 @@ function directDiskToken(attempt) {
     .replace(/^(........)(....)(....)(....)/, '$1-$2-$3-$4-');
 }
 
-function stageDemand(plan, phase, size = '', control = false) {
+function validSetupPlan(plan) {
+  return ['warm', 'cold', 'exe-pair'].includes(plan) ||
+    (Number.isSafeInteger(plan?.setupBytes) && plan.setupBytes > 0);
+}
+
+function stageDemand(plan, phase, size = '', control = false, renderBytes) {
   if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(phase)) throw new Error('invalid phase');
   const pin = /^[0-9a-f]{40}$/i.test(size) ? size : '';
   const explicit = size && !pin ? Number(size) : 0;
@@ -206,7 +279,9 @@ function stageDemand(plan, phase, size = '', control = false) {
   const next = plan === 'exe-pair' && !control ? sideGiB : 0;
   let estimate;
   switch (phase) {
-    case 'setup': estimate = plan === 'exe-pair' ? pairGiB : plan === 'cold' ? sideGiB : warmGiB; break;
+    case 'setup':
+      estimate = plan === 'exe-pair' ? pairGiB : plan === 'cold' ? sideGiB : plan === 'warm' ? warmGiB : plan.setupBytes / GiB;
+      break;
     case 'before_snapshot': estimate = pairGiB; break;
     case 'before_control': estimate = sideGiB; break;
     case 'before_checkout': estimate = sideGiB + next; break;
@@ -216,6 +291,13 @@ function stageDemand(plan, phase, size = '', control = false) {
     case 'after_checkout': estimate = warmGiB + exportGiB + next; break;
     case 'after_import': estimate = exportGiB + next; break;
     case 'after_export': estimate = warmGiB + next; break;
+    case 'after_bench_import':
+      if (plan === 'exe-pair') throw new Error('bench progress cannot lower an export pair');
+      if (renderBytes !== undefined && (!Number.isSafeInteger(renderBytes) || renderBytes < 0))
+        throw new Error('invalid render growth');
+      // A zero-growth receipt still needs a positive ledger entry to retain the 42 GiB floor.
+      estimate = renderBytes === undefined ? warmGiB : Math.max(1, renderBytes) / GiB;
+      break;
     default: estimate = pin ? sideGiB + next : 0;
   }
   const need = Math.ceil(Math.max(estimate, explicit) * GiB);
@@ -225,8 +307,8 @@ function stageDemand(plan, phase, size = '', control = false) {
 
 // Issue 3759: the setup lease is a whole-job envelope. Once a step's bytes are on disk they are already gone from
 // free space, so keeping them in the ledger counted them twice (Dec 13: 42 + 52 + 12 = 106 GiB with 95 free).
-// These phases are reported by the head after the step finished; a GPU claim never implies them.
-const progressPhases = new Set(['after_checkout', 'after_import', 'after_export']);
+// The head or fresh bench reports a finished step explicitly. A GPU claim alone never implies progress.
+const progressPhases = new Set(['after_checkout', 'after_import', 'after_export', 'after_bench_import']);
 
 function setupVolumes(root) {
   // Resolve junctions before grouping. Charge the complete envelope on each distinct
@@ -250,7 +332,7 @@ function readSetupLeases(raw) {
   if (raw === null) return [];
   const leases = JSON.parse(raw);
   if (!Array.isArray(leases) || !leases.every(l => validIdentity(l) && queueTokenValid(l.token) &&
-      (l.job === null || diskJob.test(l.job)) && ['cold', 'warm', 'exe-pair'].includes(l.plan) &&
+      (l.job === null || diskJob.test(l.job)) && validSetupPlan(l.plan) &&
       typeof l.phase === 'string' && Array.isArray(l.volumes) && l.volumes.length &&
       l.volumes.every(v => typeof v.volume === 'string' && v.volume &&
         Number.isSafeInteger(v.remainingBytes) && v.remainingBytes > 0))) throw new Error('invalid setup disk ledger');
@@ -329,7 +411,8 @@ async function reserveSetupDisk(root, request, { identify = processIdentities, r
   const files = new Slots(root, identify);
   const details = { phase, job, token, volume: null, free: null, need: null, blockers: [], unit: 'bytes' };
   try {
-    if (!queueTokenValid(token) || (job !== null && !diskJob.test(job)) || !['warm', 'cold', 'exe-pair'].includes(plan))
+    if (!validSetupPlan(plan)) throw new Error('invalid setup plan or conflicting PC_SETUP_GIB declaration');
+    if (!queueTokenValid(token) || (job !== null && !diskJob.test(job)))
       throw new Error('invalid disk reservation');
     // As with GPU claims, do slow process queries outside the lock. Commit only
     // against the same ledger, and read live free space inside the transaction.
@@ -354,9 +437,9 @@ async function reserveSetupDisk(root, request, { identify = processIdentities, r
             prior.attempt !== attempt || prior.pid !== ownerPid || !matches(prior, ids))))) throw new Error('unverified disk owner');
         if (live.length !== snapshot.leases.length) files.write(setupLedger, live);
         const effective = [prior?.plan, plan].includes('exe-pair') ? 'exe-pair'
-          : [prior?.plan, plan].includes('cold') ? 'cold' : 'warm';
+          : [prior?.plan, plan].includes('cold') ? 'cold' : plan;
         const control = !!prior?.control || phase === 'before_control';
-        const { need, pin } = stageDemand(effective, phase, size, control);
+        const { need, pin } = stageDemand(effective, phase, size, control, request.renderBytes);
         const minimum = Math.max(42, floor ?? diskFloor(root)) * GiB;
         Object.assign(details, { need, pin, minimum });
         if (progress) {
@@ -366,6 +449,9 @@ async function reserveSetupDisk(root, request, { identify = processIdentities, r
           const lowered = prior.volumes.map(v => ({ ...v, remainingBytes: Math.min(v.remainingBytes, need) }));
           if (lowered.every((v, i) => v.remainingBytes === prior.volumes[i].remainingBytes))
             return { ok: true, job, token, phase, lowered: false, remaining: prior.volumes };
+          // As in Invoke-DiskProgress, arm the head's recheck before any subsequent checkout.
+          if (phase === 'after_bench_import' && typeof attempt === 'string' && attempt)
+            fs.writeFileSync(path.join(attempt, 'disk_lowered.txt'), phase + ' ' + new Date().toISOString() + '\r\n');
           files.write(setupLedger, [...live.filter(l => l !== prior), { ...prior, phase, volumes: lowered }]);
           return { ok: true, job, token, phase, lowered: true, remaining: lowered };
         }
@@ -435,6 +521,17 @@ function measuredDiskBytes(value) {
 function normalizeBatKey(name) {
   const base = path.win32.basename(String(name || '').trim()).toLowerCase();
   return /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(base) ? base : '';
+}
+
+// Board copies append a run, pin and date. Keep the issue and workload in the stem.
+function batStem(name) {
+  return normalizeBatKey(name).replace(/\.bat$/, '').replace(/_[0-9a-f]{7,40}(?:_\d{4}[a-z]?)?$/, '')
+    .replace(/_r\d+[a-z]?$/, '').replace(/^(q_gpu\d+)r\d+[a-z]?(?=_|$)/, '$1');
+}
+
+function measuredRamAsk(peakMb, declared) {
+  if (!Number.isFinite(peakMb) || peakMb <= 0) return declared;
+  return Math.min(declared, Math.max(2, peakMb * 1.15 / 1024));
 }
 
 function normalizePeakEntry(item) {
@@ -1098,24 +1195,31 @@ function laneForBuild(build) {
   return { lane, board, codeOnly: codeOnlyLane(lane, board) };
 }
 
+function diskGuard(root, phase, ownerPid, size) {
+  const queued = !!process.env.PC_GPU_QUEUE_TOKEN;
+  const attempt = process.env.OJ_OUT;
+  if (!validPid(ownerPid) || (!attempt && !queued)) throw new Error('DISK_HOLD missing attempt owner');
+  return reserveSetupDisk(root, {
+    token: queued ? process.env.PC_GPU_QUEUE_TOKEN : directDiskToken(attempt), queuedStage: queued,
+    job: queued ? process.env.PC_GPU_QUEUE_JOB : null, ownerPid, attempt, phase, size,
+    renderBytes: phase === 'after_bench_import' ? measuredDiskBytes(process.env.PC_GPU_DISK_BYTES) : undefined,
+    plan: setupPlan(process.env.OJ_JOB || '')
+  });
+}
+
 async function main() {
   const [action, root, issue, pid, mode, weight = '1'] = process.argv.slice(2);
-  if (action === 'disk-guard' || action === 'disk-release') {
+  if (action === 'disk-release') {
     const ownerPid = Number(pid);
     const queued = !!process.env.PC_GPU_QUEUE_TOKEN;
     const attempt = process.env.OJ_OUT;
     // A queued stage is named by its queue token; only a direct job needs its attempt folder (issue 3759: ship_job).
     if (!validPid(ownerPid) || (!attempt && !queued)) throw new Error('DISK_HOLD missing attempt owner');
-    const directId = attempt ? directDiskToken(attempt) : null;
-    if (action === 'disk-release') {
-      if (!queued) await releaseSetupDisk(root, directId, ownerPid);
-      return;
-    }
-    const result = await reserveSetupDisk(root, {
-      token: queued ? process.env.PC_GPU_QUEUE_TOKEN : directId, queuedStage: queued,
-      job: queued ? process.env.PC_GPU_QUEUE_JOB : null, ownerPid, attempt, phase: issue, size: mode,
-      plan: setupPlan(process.env.OJ_JOB || '')
-    });
+    if (!queued) await releaseSetupDisk(root, directDiskToken(attempt), ownerPid);
+    return;
+  }
+  if (action === 'disk-guard') {
+    const result = await diskGuard(root, issue, Number(pid), mode);
     console.log(diskEvidence(result));
     if (!result.ok) process.exitCode = 3;
     return;
@@ -1175,6 +1279,15 @@ async function main() {
       diskBytes: measuredDiskBytes(process.env.PC_GPU_DISK_BYTES) } };
   const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   const sharedWhy = mode === 'shared' && sharedOverride(process.env.PC_GPU_MODE, process.env.PC_GPU_SHARED_WHY);
+  // Only the fresh bench signals a completed import. At this point the watchdog has read the receipt
+  // for this exact pin, engine and render arguments, and admission has not started.
+  if (process.env.LB_FRESH === '1' && process.env.TMO_SHARED_RENDER_OUT && process.env.LB_IMPORT_OWNER_PID &&
+      (holder.queueToken || holder.diskToken)) {
+    try {
+      const progress = await diskGuard(root, 'after_bench_import', Number(process.env.LB_IMPORT_OWNER_PID));
+      console.error(diskEvidence(progress));
+    } catch (e) { console.error('DISK_HOLD after_bench_import kept setup lease: ' + e.message); }
+  }
   if (sharedWhy) {
     const logDir = path.join(root, 'queue', 'logs');
     fs.mkdirSync(logDir, { recursive: true });
@@ -1266,4 +1379,4 @@ module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyL
   setupPlan, stageDemand, reserveSetupDisk, releaseSetupDisk, diskEvidence,
   processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
   PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
-  lastPeakForBat, checkStagedRamAsk, timingClaimPresent };
+  lastPeakForBat, checkStagedRamAsk, timingClaimPresent, batStem, measuredRamAsk };

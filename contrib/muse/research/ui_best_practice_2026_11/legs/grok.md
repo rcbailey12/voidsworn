@@ -1,6 +1,6 @@
 # #292 search leg: Grok (free Fast mode, ideation seat, ungated)
 
-Run Nov 8, 2026, 21:36-21:41 CST (browser-measured). No sign-in needed. Chat: https://grok.com/c/44593ecf-2126-4a31-b55a-874833ba3860
+Run Nov 8, 2026, 21:36-21:41 CST (browser-measured). No sign-in needed. Chat: (private chat link removed)
 
 CHAIR SCREENING NOTE (read before using this leg as evidence):
 - Grok claims "16+ games" and "roguelikes at least 5". The delivered text gives full entries for: tactics 6 (Into the Breach, XCOM 2, Battletech, Phoenix Point, Rogue Trader, Gears Tactics); strategy/fleet 6 (Starsector, Battlefleet Gothic: Armada 2, Homeworld 3, Nebulous, Endless Space 2, FTL, with FTL filed under strategy); roguelikes only 4 (Slay the Spire, Cobalt Core, Darkest Dungeon II, Hades as a supporting note). Monster Train has NO entry in this leg (Flash's leg covers it). Battlestar Galactica Deadlock, Sins of a Solar Empire 2, and Total War: Warhammer III appear only in one unexpanded supporting sentence. Stellaris has NO entry (its name appears only inside a mismatched link).

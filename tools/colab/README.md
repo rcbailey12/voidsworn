@@ -4,6 +4,8 @@ Start with one review ship. The notebook opens on Vigil (`voidsworn_S10`) with b
 
 **Keep [issue #3245](https://github.com/rcbailey12/voidsworn/issues/3245) on hold until the Board clears each faction.** A successful file check does not approve a final bake or publish. For a final batch, use the Board's exact list and approved main commit. Run one session per output folder.
 
+Leave **PURPOSE** in cell 3 at **review** for pictures. Review bakes need no approval. Choose **final** only for a final batch. The runner saves `--purpose review` or `--purpose final` in `run_manifest.json` before the first ship. Older runs with no `purpose` count as review. Keep the same purpose on resume. To change it, use a new **RUN_ID**.
+
 ## Once on the PC
 
 1. Double-click **PREPARE_DRIVE_INPUTS.bat** in this folder. It makes a new `Downloads\voidsworn_inputs` folder. If it exists already, keep it or rename it before preparing another copy.
@@ -24,6 +26,8 @@ The helper prefers each saved `SHIP_trellis.glb` from `Downloads\voidsworn_test\
    - If a receipt disagrees with an existing manifest entry, the runner stops. Keep the files for the Board to check. A verified receipt can fill a missing entry after a disconnect.
 7. Run **cell 6**. Look for the final **PASS** and check the count and commit. Download the whole run folder from `My Drive/voidsworn_bakes/<run name>`. Keep all files, including the dot files. If Drive splits the download into several ZIPs, extract them into the same folder.
 
+For a one-off map size comparison, turn off **STRICT** in cell 3, name the ships in **SHIPS** and set **BAKE_RES** (`--bake-res`) to 1024, 2048, 4096, 8192 or 16384. Leave it blank for the recipe size. To compare Dominion, choose **hegemony** and `hegemony_H10`, use the same main **PIN** for both runs and give 4096 and 8192 separate **RUN_ID** values. Set **BAKE_RES** explicitly for both so both runs are marked in `run_manifest.json` as resolution tests. They are for pictures only. Verification still checks the files, and the publisher refuses them.
+
 ## Check the download on Windows
 
 For R547 game views of a checked download, use [the PC Colab review bench](../../docs/playbooks/pc.md#colab-review-bench-issue-3797).
@@ -32,10 +36,26 @@ Double-click **SYNC_FROM_DRIVE_CHECK.bat**. Paste the path to the extracted fold
 
 A batch that stopped early (a strict **FAIL** or a stopped session) keeps its saved ships. Check them with `SYNC_FROM_DRIVE_CHECK.bat --partial` (or `--verify --partial` in Colab). Every saved ship is still checked in full, and the check ends with **PARTIAL k of N** and a **NOT BAKED** list. A ship whose run row was lost in a disconnect still passes if its receipt, files and pinned inputs match, and is marked **receipt only**. Bake the listed ships in a new run folder; the stopped folder only resumes at its own pin and selection.
 
+## Publishing an approved selection
+
+`tools/pc/publish_colab.py` takes the full main commit for the **publish** pin. A final run must match it exactly. Resolution tests are always refused, even with approval.
+
+Under R584 the Board can reuse a verified review bake after Ryan approves the views at cameras 26 and 170. Pass `--approval-ref https://github.com/rcbailey12/voidsworn/issues/3245#issuecomment-<id>` to the Python publisher. The current `publish_ship.bat` does not forward this option. The publisher reads the comment with `gh api` and checks that the repo owner recorded the OK for the **bake** pin and the selected ships. Put the following on its own line in that comment, replacing the placeholders.
+
+```text
+Ryan R547 OK <full bake SHA> <faction ID or comma-separated recipe IDs>
+```
+
+The bake pin must be the publish pin or an earlier commit in its history. Each selected ship must be **CURRENT**, **CHECKS** or **PICTURES** at the publish pin. A missing OK, an unreadable comment or a single **REBAKE** stops the whole selection before any backup. The publish plan keeps both pins and the approval link.
+
+## Which saved bakes a later fix makes stale
+
+The runner's resume fingerprint covers only a ship's recipe, build sheet and inventory, so a bake saved before a shared kit or pipeline fix still looks current. Before publishing or rebaking, run `python tools/colab/stale_bakes.py --pin <main sha> <run folders...>` (folders with `run_manifest.json`; without one, `label@<sha>=ship,ship`). It traces what feeds each saved ship from the runner's own steps at both pins (the step scripts and their imports, the ship's own files, its faction kit and the shared kit; selftests and docs never count) and prints **CURRENT**, **REBAKE** with the changed files, or **CHECKS** when only a check script changed. The last line lists the ships to rebake, ready for one fixed-ships folder. `--prove ship,ship` rebuilds those ships at both pins with the cloud proxy (512 px, 4 samples, export7; needs `BLENDER`) and calls an identical export **CURRENT (proved)**. `--why SHIP FILE` shows how a file reaches a ship. Self-test: `python tools/colab/stale_bakes_selftest.py`.
+
 ## What runs
 
 - [FLEET.md](../../docs/ship_pipeline/FLEET.md) identifies the current hulls. The [recipe JSON files](../recipe/ships/) supply wings and variants too. Each recipe must have its actual Python design sheet, concept and paint stack. The retired S9 and traced C15s_23 are superseded by S9O and A17. The old shared strike craft have no sheet recipes.
 - The runner follows the [seven recipe stages](../../docs/ship_pipeline/RECIPE.md). It uses the saved stage 2 reference or dumps the build sheet's triangles in stage 3, fits and checks the outline, builds and audits the sheet, bakes the faction stack on OptiX or CUDA, renders the views, exports the stage 6 LOD model and runs the stage 7 checks including `check_export.py` and its failure tests. It uses the recipe's skip-benchmark route. Godot timing, installed readback, interiors, seam checks, approval and publication stay on the PC.
 - Each ship folder includes the GLB, all external maps, `manifest_entry.json`, the export and check reports, a labelled contact sheet, a concept comparison, logs and timings. The run manifest records the pin, Blender version, GPU for each target and SHA-256 fingerprints. Review bundles are separate from the PC installer.
 - **station** requires main with [PR #3684](https://github.com/rcbailey12/voidsworn/pull/3684). Older pins can preview the plan but cannot certify neutral materials. T2 starts in empty scratch with five fresh 2048px GPU coupons. Only the outpost takes `--t2-glb` from that new T2. The pair gets one receipt after `production_check.py --outpost` and its self-tests pass, all 18 decoded albedos match pixel for pixel, both reported GLB hashes match the files and the T2 source hash matches.
-- For maintainers, `python tools/colab/colab_bake_selftest.py` exercises the notebook, command plans, input selection and download checks without a GPU or Blender. `python tools/colab/colab_bake_runner.py --dry-run --faction all` lists every ship. Use `--faction station` for the pair. A real run also needs `--pin`, a clean checkout and a mounted Colab Drive. The notebook sets `BLENDER` and passes `--out-dir` automatically.
+- For maintainers, `python tools/colab/colab_bake_selftest.py` (and `stale_bakes_selftest.py` for the stale-bake list) exercises the notebook, command plans, input selection and download checks without a GPU or Blender. `python tools/colab/colab_bake_runner.py --dry-run --faction all` lists every ship. Use `--faction station` for the pair. A real run also needs `--pin`, a clean checkout and a mounted Colab Drive. The notebook sets `BLENDER` and passes `--out-dir` automatically.

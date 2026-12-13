@@ -1,6 +1,6 @@
 # Qwen blind leg: battlefield and terrain audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; Access Verification slider cleared in one round). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://chat.qwen.ai/c/bc405242-44be-4365-ab06-09ff83b9bd5b. Evidence pack: the Oct 28 battle program battlefield pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; Access Verification slider cleared in one round). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program battlefield pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 # BATTLEFIELD AND TERRAIN AUDIT - VOIDSWORN
 

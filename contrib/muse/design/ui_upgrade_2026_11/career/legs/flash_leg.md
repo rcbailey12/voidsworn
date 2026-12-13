@@ -1,6 +1,6 @@
 # Flash leg, Career round (issue 794)
 
-Run Nov 15, 2026, about 10:33 to 10:35 CST. Gemini, "Quick answers 3.5 Flash-Lite", picker verified before sending and after the answer finished. Chat: https://gemini.google.com/app/fe86a8c1ecc44a6c
+Run Nov 15, 2026, about 10:33 to 10:35 CST. Gemini, "Quick answers 3.5 Flash-Lite", picker verified before sending and after the answer finished. Chat: (private chat link removed)
 Pack: design_pack_career.txt. Answer below is verbatim.
 
 ---

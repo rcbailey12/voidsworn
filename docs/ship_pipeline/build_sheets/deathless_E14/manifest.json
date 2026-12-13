@@ -116,6 +116,17 @@
    "turret": false
   },
   {
+   "id": "TP1",
+   "kind": "launcher",
+   "what": "twin Shade torpedo bow launcher in a hull-fused carapace (one launcher, fixed forward)",
+   "count": 2,
+   "route": "kit",
+   "source": "designed",
+   "inventory": [
+    "gun_heart"
+   ]
+  },
+  {
    "id": "E1",
    "kind": "engine",
    "what": "engine, bell 1.3 across",

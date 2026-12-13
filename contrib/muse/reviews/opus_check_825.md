@@ -26,4 +26,4 @@ ChatGPT's unexplained triangle reduction is answered from the diff: the only geo
 
 ## Leg chats
 
-DeepSeek https://chat.deepseek.com/a/chat/s/c3568391-a76b-4a2a-9646-66932ac99846 ; Qwen https://chat.qwen.ai/c/9d245b47-8907-479f-aa99-4955c8526353 ; Grok https://grok.com/c/f3775a9c-d536-4978-b682-312a87656f5a ; Flash https://gemini.google.com/app/12c05c2a41a7fb19 ; ChatGPT https://chatgpt.com/c/6afa5920-3600-83ea-b77f-70c2ca7f3972
+DeepSeek (private chat link removed) ; Qwen (private chat link removed) ; Grok (private chat link removed) ; Flash (private chat link removed) ; ChatGPT (private chat link removed)

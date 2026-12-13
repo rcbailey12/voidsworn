@@ -1,6 +1,6 @@
 # #429 leg: Qwen (writer seat), screened summary
 
-Run: Nov 10, 2026 21:17-21:26 CST, chat.qwen.ai. Both model gates passed: the selector showed Qwen3.8-Max before the prompt was submitted and the chat header still showed Qwen3.8-Max after generation. No CAPTCHA appeared. Chat: https://chat.qwen.ai/c/37ff7e01-70cc-4ad4-80fb-88731ee77287
+Run: Nov 10, 2026 21:17-21:26 CST, chat.qwen.ai. Both model gates passed: the selector showed Qwen3.8-Max before the prompt was submitted and the chat header still showed Qwen3.8-Max after generation. No CAPTCHA appeared. Chat: (private chat link removed)
 
 Chair screening. Qwen returned TWO parallel responses and asked which was preferred; the runner did not choose, per the standing rule. This file is a summary of both; the full texts live in the chat above. Both responses are complete for all eighteen variations, neither derailed, and both keep the hero mount counts exact (Crusade 4, Hegemony 4, Hullbreakers 4, Glasswrights 5, Eclipse 4, Chorus 4) and the Chorus sac count at three total, agreeing with DeepSeek and against Flash's six.
 

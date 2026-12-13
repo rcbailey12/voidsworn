@@ -375,4 +375,4 @@ No direct shipped-game "refinery station" variant. EVE engineering complexes and
 
 Stellaris asymmetry note: the Stellaris dev diary says the Salvagers station was deliberately not very symmetrical. This leg keeps the house rule of matched symmetric bolt-ons, and allows asymmetry only at the whole-station composition level (e.g. refinery intake at one end). That tension is deliberate, not an oversight. [164]
 
-DeepSeek chat retained for verification: https://chat.deepseek.com/a/chat/s/02beefe0-ffed-4b04-97e8-9d38bde87769
+DeepSeek chat retained for verification: (private chat link removed)

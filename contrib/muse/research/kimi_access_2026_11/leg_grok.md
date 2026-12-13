@@ -1,4 +1,4 @@
-# Leg: Grok (grok.com, default mode; signed in via Continue with Google completed by Ryan in-browser; this leg read the official Kimi Code docs pages; Nov 13, 2026, 10:53-10:59 CST)
+# Leg: Grok (grok.com, default mode; signed in with the owner's Google account completed by Ryan in-browser; this leg read the official Kimi Code docs pages; Nov 13, 2026, 10:53-10:59 CST)
 
 Question 6 first (owned Kimi Code plan access, $19/mo Plus tier).
 

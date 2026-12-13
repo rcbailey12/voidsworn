@@ -1,6 +1,6 @@
 # Leg: Gemini on Hydrogen (the Flash seat), issue 2152
 
-Gate record: New chat on gemini.google.com. Model picker showed Hydrogen selected before pasting and the composer still showed Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "PR 2140 Review Council Evaluation", https://gemini.google.com/app/f2754748708688ee
+Gate record: New chat on gemini.google.com. Model picker showed Hydrogen selected before pasting and the composer still showed Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "PR 2140 Review Council Evaluation", (private chat link removed)
 
 Response verbatim:
 

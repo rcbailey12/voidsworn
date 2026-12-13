@@ -1,8 +1,8 @@
 # Tactical UI readability shelf (Gemini, Argon High, Oct 25, 2026)
 
-Filed verbatim from a fresh Gemini chat at https://gemini.google.com/app/56dee9e616ef7658. Ran Oct 25, 2026, 3:40-3:50 PM CDT (runtime-measured).
+Filed verbatim from a fresh Gemini chat at (private chat link removed). Ran Oct 25, 2026, 3:40-3:50 PM CDT (runtime-measured).
 
-Model verification: session already signed in as rcbailey12@gmail.com (Ryan Bailey, Pro); no sign-in flow needed. In the fresh chat, the mode picker showed "4 Argon - Complex tasks" already selected (checkmark in the picker menu). Thinking level was initially "Low - Quick and efficient"; changed to "High - Extra thorough". Verified before submitting: the picker button read "Open mode picker, currently Argon High" and the composer chip read "Argon High". Both Argon model and High thinking level confirmed. No usage-cap or payment prompt appeared at any point; no upgrade, no payment, no fallback. No other chat was opened, referenced, or reused (older Voidsworn and effects-shelf chats visible in the sidebar were not touched).
+Model verification: session already signed in to the owner's account (Pro); no sign-in flow needed. In the fresh chat, the mode picker showed "4 Argon - Complex tasks" already selected (checkmark in the picker menu). Thinking level was initially "Low - Quick and efficient"; changed to "High - Extra thorough". Verified before submitting: the picker button read "Open mode picker, currently Argon High" and the composer chip read "Argon High". Both Argon model and High thinking level confirmed. No usage-cap or payment prompt appeared at any point; no upgrade, no payment, no fallback. No other chat was opened, referenced, or reused (older Voidsworn and effects-shelf chats visible in the sidebar were not touched).
 
 Reply status: complete, not truncated. All 8 requested sections plus the ending Sources section are present; response controls appeared and the "Stop response" control disappeared. Research only; nothing filed, bought, or posted by the run itself.
 

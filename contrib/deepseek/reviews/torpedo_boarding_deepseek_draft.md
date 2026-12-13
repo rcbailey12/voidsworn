@@ -1,6 +1,6 @@
 # Torpedo and boarding rules proposals: DeepSeek leg
 
-Provenance: generated in DeepSeek chat on Oct 24, 2026, DeepThink ON, Search OFF, signed in as rcbailey12@gmail.com. File upload was unavailable (no file chooser, no file-input element), so the brief and CONVERSATION_CONTEXT.md were pasted as verbatim text into the chat prompt, brief first. Thinking trace excluded; tables reconstructed from the response text. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the Qwen leg follow separately; nothing here is verified.
+Provenance: generated in DeepSeek chat on Oct 24, 2026, DeepThink ON, Search OFF, signed in to the owner's account. File upload was unavailable (no file chooser, no file-input element), so the brief and CONVERSATION_CONTEXT.md were pasted as verbatim text into the chat prompt, brief first. Thinking trace excluded; tables reconstructed from the response text. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the Qwen leg follow separately; nothing here is verified.
 
 Grounding ledger for both proposals
 

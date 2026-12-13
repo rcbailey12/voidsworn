@@ -39,9 +39,9 @@ The relay: half. A new player can now find the relay (label, opening glide, key 
 ## Council record
 
 - Rey blind leg: legs/issue-2152/leg_rey.md (written before the external legs were run; its menu-label note is superseded by the chair's checked-and-cleared section above).
-- DeepSeek: legs/issue-2152/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/f17589ea-3000-4c18-8b18-29a8622eafea
-- Qwen (Qwen4-Max): legs/issue-2152/leg_qwen.md. Chat: https://chat.qwen.ai/c/08d571ec-cc69-4b3e-86f1-0f64c391da1b
-- Gemini on Hydrogen (Flash seat): legs/issue-2152/leg_gemini.md. Chat: https://gemini.google.com/app/f2754748708688ee
+- DeepSeek: legs/issue-2152/leg_deepseek.md. Chat: (private chat link removed)
+- Qwen (Qwen4-Max): legs/issue-2152/leg_qwen.md. Chat: (private chat link removed)
+- Gemini on Hydrogen (Flash seat): legs/issue-2152/leg_gemini.md. Chat: (private chat link removed)
 - Grok: legs/issue-2152/leg_grok.md (seat empty, bot wall).
 
 Not checked:

@@ -8,11 +8,15 @@ const prefix = `repos/${repo}`;
 const sha = 'a'.repeat(40);
 const next = 'b'.repeat(40);
 const input = { pr: '42', sha, reviewer: 'neon', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'Read the pinned diff.\nChecked smoke.' };
+const crop = '[GL1 crop](https://github.com/rcbailey12/voidsworn-relay-2/blob/' + 'c'.repeat(40) + '/neon/GL1.png)';
+const look = { ...input, verdict: 'pass', notes: crop + '\n\n## Ryan\'s bar\n- 1. PASS: clear silhouette' };
+const fix = { ...look, verdict: 'FIX FIRST', notes: look.notes + '\n- 4. FAIL: surface blotches' };
 const greenRun = { id: 7, head_sha: sha, run_attempt: 2, status: 'completed', conclusion: 'success' };
 const greenJob = { name: 'All checks', head_sha: sha, status: 'completed', conclusion: 'success' };
 
 function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha, sha, sha], reviews = [],
-  approval = { state: 'APPROVED', commit_id: sha }, mergeError, draft = false } = {}) {
+  approval = { state: 'APPROVED', commit_id: sha }, mergeError, draft = false, base = 'main', source = repo,
+  state = 'open', auto_merge = null } = {}) {
   const calls = [];
   let read = 0;
   return {
@@ -25,9 +29,9 @@ function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha, sha, sha]
       }
       assert.deepEqual(args.slice(0, 3), ['api', '--hostname', 'github.com']);
       const route = args[3] === '-X' ? args[5] : args[3];
-      if (route === `${prefix}/pulls/42`) return JSON.stringify({ state: 'open', draft, head: {
-        sha: heads[read++], ref: 'codex/issue-42', repo: { full_name: repo },
-      }, base: { ref: 'main' } });
+      if (route === `${prefix}/pulls/42`) return JSON.stringify({ state, draft, auto_merge, head: {
+        sha: heads[read++], ref: 'codex/issue-42', repo: { full_name: source },
+      }, base: { ref: base } });
       if (route === `${prefix}/pulls/42/reviews`) return JSON.stringify(payload ? approval : [reviews]);
       if (route === `${prefix}/issues/42/comments`) return '{}';
       if (route === `${prefix}/actions/workflows/checks.yml/runs?head_sha=${sha}&branch=codex%2Fissue-42&per_page=1`) return JSON.stringify({ workflow_runs: runs });
@@ -37,26 +41,62 @@ function fixture({ runs = [greenRun], jobs = [greenJob], heads = [sha, sha, sha]
   };
 }
 
-function assertApproval(f, verdict = 'MERGE') {
+function assertApproval(f, verdict = 'MERGE', notes = input.notes) {
   const writes = f.calls.filter(c => c.payload);
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0], {
     args: ['api', '--hostname', 'github.com', '-X', 'POST', `${prefix}/pulls/42/reviews`, '--input', '-'],
-    payload: { event: 'APPROVE', commit_id: sha, body: `Neon (review): ${verdict} at ${sha}\n\n${input.notes}` },
+    payload: { event: 'APPROVE', commit_id: sha, body: `Neon (review): ${verdict} at ${sha}\n\n${notes}` },
   });
   assert.deepEqual(f.calls.at(-1).args, ['pr', 'merge', '42', '--repo', `github.com/${repo}`, '--auto', '--squash', '--match-head-commit', sha]);
   const checkRead = f.calls.findIndex(c => c.args[3]?.includes('/actions/workflows/'));
   assert.ok(checkRead >= 0 && checkRead < f.calls.indexOf(writes[0]));
 }
 
-function assertCommentOnly(f) {
+function assertCommentOnly(f, body) {
   const writes = f.calls.filter(c => c.payload);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].args[5], `${prefix}/issues/42/comments`);
   assert.equal(writes[0].payload.event, undefined);
+  if (body) assert.deepEqual(writes[0].payload, { body });
   assert.ok(!f.calls.some(c => c.args[0] === 'pr'));
 }
 
+{
+  const f = fixture();
+  assert.match(postVerdict(fix, f.run), /without approval/);
+  assertCommentOnly(f, `Neon (review): FIX FIRST at ${sha}\n\n${fix.notes}`);
+}
+{
+  const f = fixture({ auto_merge: { merge_method: 'squash' } });
+  assert.throws(() => postVerdict(fix, f.run), /FIX FIRST posted.*already enabled/);
+  assertCommentOnly(f, `Neon (review): FIX FIRST at ${sha}\n\n${fix.notes}`);
+}
+{
+  const f = fixture();
+  assert.match(postVerdict(look, f.run), /All checks green/);
+  assertApproval(f, 'PASS', look.notes);
+}
+for (const [options, signoff = look.signoff] of [
+  [{}, 'hold-for-ryan'], [{ draft: true }], [{ base: 'other' }], [{ source: 'fork/voidsworn' }],
+  [{ reviews: [{ user: { login: 'rcbailey12' }, state: 'CHANGES_REQUESTED' }] }],
+]) {
+  const f = fixture(options);
+  assert.match(postVerdict({ ...look, signoff }, f.run), /without approval/);
+  assertCommentOnly(f, `Neon (review): PASS at ${sha}\n\n${look.notes}`);
+}
+for (const reviewer of ['board', 'codex']) {
+  const f = fixture();
+  postVerdict({ ...look, reviewer }, f.run);
+  assertCommentOnly(f);
+}
+for (const review of [look, fix]) {
+  for (const options of [{ heads: [next] }, { state: 'closed' }]) {
+    const f = fixture(options);
+    assert.throws(() => postVerdict(review, f.run), /closed or head changed/);
+    assert.equal(f.calls.length, 1);
+  }
+}
 {
   const f = fixture();
   assert.match(postVerdict(input, f.run), /All checks green/);
@@ -114,4 +154,4 @@ for (const heads of [[next], [sha, next], [sha, sha, next]]) {
   assert.deepEqual(f.calls, []);
 }
 
-console.log('PASS review verdict smoke (approved, waiting for checks, no approval, sign-off hold, Board hold, stale head and API errors)');
+console.log('PASS review verdict smoke (Neon PASS and FIX FIRST, approvals, pending checks, holds, stale head and API errors)');

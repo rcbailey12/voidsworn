@@ -1,4 +1,4 @@
-# Leg: DeepSeek (DeepThink ON, Search OFF, verified before and after; pictures attached; chat https://chat.deepseek.com/a/chat/s/4dd9f32d-180a-4ab8-8102-11986a963ffa; Nov 13, 2026, 11:09-11:14 CST)
+# Leg: DeepSeek (DeepThink ON, Search OFF, verified before and after; pictures attached; chat (private chat link removed); Nov 13, 2026, 11:09-11:14 CST)
 
 Design pack: the Vesper Reach station, T2 (Voidsworn issue 654)
 

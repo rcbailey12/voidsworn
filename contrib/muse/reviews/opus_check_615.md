@@ -81,11 +81,11 @@ Windows (case-insensitive), untidy in a message meant to be followed exactly.
 ## Council record
 
 - DeepSeek: GO, notes only. Raised NOTEs 2, 5 and 6. Chat:
-  https://chat.deepseek.com/a/chat/s/a8dcb4e9-ce4b-49a9-a45b-d8b562dc88cb
+  (private chat link removed)
   (DeepThink on, Search off, both verified in the run.)
 - Qwen: seat empty. Qwen3.8-Max hit its daily cap before this leg; the selector
   showed Qwen3.8-Max before the attempt and the header after. The prompt, pack
-  and pasted diff wait in https://chat.qwen.ai/c/3cbc549a-30d7-4e41-a4d9-f3a1ca3b3b0d
+  and pasted diff wait in (private chat link removed)
   for a retry after the reset. Fifth empty Qwen seat on Nov 12 (533, 593, 598,
   608, 615).
 - Grok: GO, all five asks confirmed, notes only (ideation seat; verdict
@@ -96,11 +96,11 @@ Windows (case-insensitive), untidy in a message meant to be followed exactly.
   the bat is imprecise as written: the string occurs there in a comment saying
   never to use it; zero occurrences as a set, export or read is the true point
   and it holds. Grok missed NOTE 2. Chat:
-  https://grok.com/c/afbac2a0-dbc0-483b-a0c7-15dab509b7c1?rid=67bdf444-2d6d-4a37-8df3-36735361479a
+  (private chat link removed)?rid=67bdf444-2d6d-4a37-8df3-36735361479a
 - Flash: GO, all five answers graded NOTE, shallow (ideation seat). Its claim
   of zero occurrences of ANTHROPIC_API_KEY in the diff is wrong as written for
   the same reason as Grok's: the string occurs in comments; zero as a set or
-  export is correct. Chat: https://gemini.google.com/app/d6034b9818b3e678
+  export is correct. Chat: (private chat link removed)
 - Rey (chair): all five asks verified against the head files as above; NOTEs 1,
   3, 4 and 7 are the chair's.
 

@@ -1,0 +1,840 @@
+extends RefCounted
+## The Tier 3 UI kit (issue 3808, docs/playbooks/screens.md "Tier 3 kit"): one shared base every Tier 3 screen uses,
+## so no screen invents its own motion, corners or colour meanings (R578 checks 1, 2, 3 and 5).
+##
+## Motion (check 1), each one call, each instant under the player's Reduce Motion setting:
+##   enter(node)              crisp mechanical lock-in: a short detent drop and settle plus one hairline ember scan rule.
+##                            No slide, no fade: the node is fully opaque from its first frame.
+##   wire_press(button)       recessed press on an order well: the pressed (deeper) well holds for one detent after a click.
+##   readout(label, value)    monospace fire-control readout: the number ticks over in discrete steps, never a smooth roll.
+##   scar_bar(...)            a hull or shield bar whose lost part stays as a bright scar for a moment, then drops.
+#
+##   calibrate(ring)          Hollow Sun calibration ticks light in mechanical steps (targeting lock, map jump, loading).
+##
+## Motifs (check 2), all on one grammar (check 3): 60-degree hex chamfers (the slant of a board hex), one bevel profile,
+## one colour meaning table, two icon weights.
+##   frame(panel, style)      authored hex-chamfer frame: IDENTITY (raised bevel, groove, recessed brushed face, an ember
+##                            hairline on the top-left chamfer) or UTILITY (one quiet steel edge, same corner angle).
+##   wire_press(b, style)     authored order well (identity) or plain key (utility), five button states.
+##   tick_divider(k)          an engraved groove with hex-spaced ticks (fine: six engraved ticks to a hex step).
+##   arc_wedge(k, ...)        an engraved annular wedge on 60-degree steps (arcs, sectors, facings).
+##   calibration_ring(k, ...) restrained Hollow Sun calibration ticks round a dark core.
+##   button(b, k) / primary(b, k) / go(b, k) / keycap(text, k)   the ST-3 command button (issue 3370 run 5): a raised
+##                            steel face with a thin lit rim, the ember-barred primary, the filled ember go button and the
+##                            separate keycap pill; cmd_box() and keycap_box() serve the same art to custom-drawn controls.
+##   value(b, k) / key_hint(key, words, k) / toggle_switch(on, k) / slider(k, ...) / setting_row(...) / section_head(text, k)
+##                            the ST-3/ST-4 settings controls (issue 3892, R585): the chamfered value box with a thin right
+##                            chevron, a keycap plus its words as one button ("Esc  Back"), the recessed slide switch with
+##                            On or Off beside it, the recessed slider with ticks along its ember fill and a steel thumb, a
+##                            settings row with its hairline (dimmed words when the control is disabled) and a section
+##                            head over a fine engraved tick rule.
+##
+## Utility versus identity (check 5): UTILITY for Settings, key hints, save and load, accessibility and raw hit % tables;
+## IDENTITY for the active ship deck, the pinned target card, the shipyard arc bench and the sector jump map.
+##
+## Colours are the UI-F2 palette (ui_f2_theme.gd); this file adds only the motion table, the corner grammar and the
+## meaning table. Art is baked by t3/bake_t3_art.gd; hairlines, ticks and wedges are drawn as UI geometry.
+
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
+const ScarBar := preload("res://ui/theme/t3/t3_scar_bar.gd")
+const Divider := preload("res://ui/theme/t3/t3_divider.gd")
+const ArcWedge := preload("res://ui/theme/t3/t3_arc_wedge.gd")
+const CalibRing := preload("res://ui/theme/t3/t3_calibration_ring.gd")
+
+const ART_DIR := "res://ui/theme/t3/"
+const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
+
+# ---------------------------------------------------------------- styles (check 5)
+const UTILITY := &"utility"
+const IDENTITY := &"identity"
+
+# ---------------------------------------------------------------- the motion table (check 1), seconds at 1x speed
+const ENTER_DROP := 6.0          # design px the node starts above its place
+const ENTER_LOCK := 0.075        # drop into the detent (ease in: it accelerates into the stop)
+const ENTER_SETTLE := 0.05       # the detent's 1 px rebound and settle
+const ENTER_OVERSHOOT := 1.0     # design px past its place at the lock
+const SCAN_TIME := 0.18          # the hairline ember scan rule crossing the node once, top to bottom
+const SCAN_LINE := 1.0           # its core, design px (a 3 px soft halo sits round it)
+const PRESS_HOLD := 0.07         # the pressed well holds this long after a click, so a quick tap still reads as a press
+const READOUT_STEPS := 6         # a readout reaches its value in this many discrete ticks...
+const READOUT_TICK := 0.035      # ...one every this many seconds
+const READOUT_SIZE := 20.0       # a readout's size when the screen set none (over the 17 px floor)
+const SCAR_HOLD := 0.22          # a hull or shield scar holds this long...
+const SCAR_DROP := 0.12          # ...then drops in this long
+const LEAVE_TIME := 0.09         # the shutter closes in this long (ease in: it snaps shut)
+const CALIB_TIME := 0.36         # calibration ticks reach full in this long, one tick at a time
+
+# ---------------------------------------------------------------- the corner, border and bevel grammar (check 3)
+const CHAMFER_SLOPE := 0.57735   # tan(30 deg): every cut rises this per unit of run, a pointy-top board hex's side
+const HEX_STEP := 24.0           # tick spacing on dividers, design px; every third tick is major
+const HAIRLINE := 1.0            # every rule and scan line
+const ICON_STROKE := {UTILITY: 1.5, IDENTITY: 2.0}   # the two icon weights, design px
+# Authored 9-patch specs, all in design px (the PNG holds 3x): margins = [l, t, r, b], pad = content padding.
+const ART_SPECS := {
+	"t3_frame_identity": {"size": Vector2(160, 160), "chamfer": 18.0, "face_inset": 10.0, "margins": [64.0, 48.0, 24.0, 24.0], "pad": [22.0, 18.0, 22.0, 18.0]},
+	"t3_frame_utility": {"size": Vector2(64, 64), "chamfer": 7.0, "face_inset": 2.0, "margins": [10.0, 10.0, 10.0, 10.0], "pad": [14.0, 10.0, 14.0, 10.0]},
+	"t3_well_normal": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
+	"t3_well_hover": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
+	"t3_well_pressed": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 11.0, 18.0, 7.0]},
+	"t3_well_disabled": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
+	"t3_key_normal": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+	"t3_key_hover": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+	"t3_key_pressed": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 5.0]},
+	"t3_key_disabled": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+	# Issue 3370 run 5: the ST-3 command button, its ember-barred primary, the filled ember go button and the keycap.
+	# A raised command button keeps a 2 px drop shadow inside its bottom margin.
+	"t3_cmd_normal": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_hover": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_pressed": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 7.0, 12.0, 7.0]},
+	"t3_cmd_disabled": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_active": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_normal": {"size": Vector2(96, 40), "margins": [18.0, 11.0, 12.0, 13.0], "pad": [18.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_hover": {"size": Vector2(96, 40), "margins": [18.0, 11.0, 12.0, 13.0], "pad": [18.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_pressed": {"size": Vector2(96, 40), "margins": [18.0, 11.0, 12.0, 13.0], "pad": [18.0, 7.0, 12.0, 7.0]},
+	"t3_cmd_ember_normal": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_ember_hover": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 7.0, 12.0, 7.0]},
+	"t3_keycap": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
+	"t3_keycap_dim": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
+	# Issue 3892 (ST-4 Settings, R585): the settings controls. The slider track and fill pad to the track's height (Godot
+	# draws a slider's track as tall as its box's minimum size); the thumb is served as the slider's grabber icon.
+	"t3_switch_track": {"size": Vector2(44, 22), "margins": [6.0, 6.0, 6.0, 6.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_switch_knob_on": {"size": Vector2(18, 14), "margins": [4.0, 4.0, 4.0, 4.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_switch_knob_off": {"size": Vector2(18, 14), "margins": [4.0, 4.0, 4.0, 4.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_slider_track": {"size": Vector2(48, 12), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 6.0, 0.0, 6.0]},
+	"t3_slider_fill": {"size": Vector2(48, 12), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 6.0, 0.0, 6.0]},
+	"t3_slider_thumb": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+}
+# Thin marks with no solid face (issue 3892), served only as icons through art_texture(): the slider's engraved tick and
+# the value box's step chevron (baked white; tint by meaning).
+const ICON_SPECS := {
+	"t3_slider_tick": {"size": Vector2(2, 5)},
+	"t3_chevron": {"size": Vector2(10, 16)},
+}
+
+# ---------------------------------------------------------------- one set of colour meanings (check 3)
+# Every Tier 3 screen colours by meaning through this table, never by its own hex.
+const MEANING := {
+	&"act": UiF2.EMBER,             # the next action, the picked thing, the scan rule
+	&"act_core": UiF2.EMBER_CORE,   # the hot centre of an ember line
+	&"shield": UiF2.SHIELD_GLACIER, # shields and nothing else (RULEBOOK 9.5)
+	&"hull": UiF2.HULL_FILL,        # hull
+	&"danger": UiF2.HULL_LOW,       # low hull, losses, the scar on a hull bar
+	&"nemesis": UiF2.ALERT_NEM,     # the Nemesis and nothing else
+	&"text": UiF2.TEXT_PRIMARY,
+	&"text_quiet": UiF2.TEXT_SECONDARY,
+	&"text_dim": UiF2.TEXT_MUTED,
+	&"disabled": UiF2.TEXT_DISABLED,
+	&"edge": UiF2.STEEL_BORDER,     # engraved rules, ticks at rest
+	&"edge_lit": UiF2.STEEL_LIGHT,  # the lit lip of a groove
+	&"groove": UiF2.TROUGH_BG,      # the dark of a groove or a recess
+	&"face": UiF2.OBSIDIAN_BG,
+	&"track": UiF2.BAR_TRACK,
+}
+
+static func colour(meaning: StringName) -> Color:
+	return MEANING.get(meaning, UiF2.TEXT_PRIMARY)
+
+
+static func px(v: float, k: float) -> int:
+	return UiScale.px(v, k)
+
+
+# ---------------------------------------------------------------- Reduce Motion
+# The player's setting (Settings > Reduce motion, main.settings["reduce_motion"]). Every motion call takes rm: true or
+# false forces it (tests, previews); null reads the setting through the node's tree.
+static var force_reduce_motion = null   # tests and the demo set this; null in the game
+
+static func reduce_motion_for(node: Node, rm = null) -> bool:
+	if rm != null:
+		return bool(rm)
+	if force_reduce_motion != null:
+		return bool(force_reduce_motion)
+	if node == null or not node.is_inside_tree():
+		return false
+	var main := node.get_node_or_null("/root/Main")
+	return main != null and "settings" in main and bool(main.settings.get("reduce_motion", false))
+
+
+static func _kill(node: Node, key: String) -> void:
+	if node.has_meta(key):
+		var tw = node.get_meta(key)
+		if tw is Tween and tw.is_valid():
+			tw.kill()
+		node.remove_meta(key)
+
+
+# ---------------------------------------------------------------- art loading (exact at every UI scale)
+# A 9-patch draws its corners at texture-pixel size, so one PNG cannot be right at both 1080 and 4K. The kit keeps the
+# 3x master image and serves it through an ImageTexture whose reported size is the design size times k: corners,
+# bevels and grooves scale exactly with the UI, sampled down from the master (never up past 1.4x at k 2.2).
+static var _images := {}
+static var _scaled := {}
+static var _shared := {}
+
+static func clear_static() -> void:
+	_images.clear()
+	_scaled.clear()
+	_shared.clear()
+	force_reduce_motion = null
+
+
+static func _image(name: String) -> Image:
+	if _images.has(name):
+		return _images[name]
+	var path := ART_DIR + name + ".png"
+	var img: Image = null
+	if FileAccess.file_exists(path):   # a checkout: read the PNG itself
+		img = Image.load_from_file(ProjectSettings.globalize_path(path))
+	if (img == null or img.is_empty()) and ResourceLoader.exists(path):   # an export: the imported lossless texture
+		var tex = ResourceLoader.load(path)
+		if tex is Texture2D:
+			img = tex.get_image()
+	if img != null and img.is_empty():
+		img = null
+	if img != null and img.is_compressed():
+		img.decompress()
+	_images[name] = img
+	return img
+
+
+static func art_texture(name: String, k: float) -> Texture2D:
+	var kq := snappedf(maxf(k, 0.1), 0.01)
+	var key := "%s@%.2f" % [name, kq]
+	if _scaled.has(key):
+		return _scaled[key]
+	var img := _image(name)
+	if img == null:
+		return null
+	var spec: Dictionary = ART_SPECS[name] if ART_SPECS.has(name) else ICON_SPECS[name]
+	var tex := ImageTexture.create_from_image(img)
+	var sz: Vector2 = spec["size"]
+	tex.set_size_override(Vector2i(maxi(1, int(round(sz.x * kq))), maxi(1, int(round(sz.y * kq)))))
+	_scaled[key] = tex
+	return tex
+
+
+static func art_box(name: String, k: float) -> StyleBoxTexture:
+	var spec: Dictionary = ART_SPECS[name]
+	var kq := snappedf(maxf(k, 0.1), 0.01)
+	var sb := StyleBoxTexture.new()
+	sb.texture = art_texture(name, k)
+	var m: Array = spec["margins"]
+	sb.texture_margin_left = round(float(m[0]) * kq)
+	sb.texture_margin_top = round(float(m[1]) * kq)
+	sb.texture_margin_right = round(float(m[2]) * kq)
+	sb.texture_margin_bottom = round(float(m[3]) * kq)
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	var pad: Array = spec["pad"]
+	sb.content_margin_left = px(float(pad[0]), k)
+	sb.content_margin_top = px(float(pad[1]), k)
+	sb.content_margin_right = px(float(pad[2]), k)
+	sb.content_margin_bottom = px(float(pad[3]), k)
+	return sb
+
+
+# ---------------------------------------------------------------- frames and wells (check 2, check 5)
+static func frame_box(style: StringName, k: float) -> StyleBoxTexture:
+	return art_box("t3_frame_identity" if style == IDENTITY else "t3_frame_utility", k)
+
+
+static func frame(panel: PanelContainer, style: StringName = IDENTITY, k := 1.0) -> PanelContainer:
+	panel.add_theme_stylebox_override("panel", frame_box(style, k))
+	panel.set_meta("t3_style", style)
+	return panel
+
+
+static func well_boxes(style: StringName, k: float) -> Dictionary:
+	var stem := "t3_well_" if style == IDENTITY else "t3_key_"
+	var boxes := {
+		"normal": art_box(stem + "normal", k),
+		"hover": art_box(stem + "hover", k),
+		"pressed": art_box(stem + "pressed", k),
+		"disabled": art_box(stem + "disabled", k),
+		"hover_pressed": art_box(stem + "pressed", k),
+	}
+	boxes["focus"] = UiF2.focus_box(k)
+	return boxes
+
+
+# ---------------------------------------------------------------- command buttons and keycaps (issue 3370 run 5)
+# The ST-3 button language Ryan picked (Dec 13): one command button for every order, the ember-barred primary for the
+# one main action (End ship), the filled ember button only for the go action (Confirm plan), and keys as small
+# separate keycap pills. kind: "cmd", "primary" or "ember"; state: normal, hover, pressed, disabled or active.
+# For Button controls (Settings, Admiral Desk and any Tier 3 screen): button() puts the ST-3 command button on b with
+# all five states, primary() the ember-barred main action (one per screen), go() the filled ember go action, and
+# keycap() makes a separate key pill for a hint such as "Esc  Back". Text sizes never go under the 17 px floor.
+static func button(b: Button, k := 1.0, kind := "cmd", size_px := 18.0) -> Button:
+	var boxes := {
+		"normal": art_box(_cmd_name(kind, "normal"), k),
+		"hover": art_box(_cmd_name(kind, "hover"), k),
+		"pressed": art_box(_cmd_name(kind, "pressed"), k),
+		"hover_pressed": art_box(_cmd_name(kind, "pressed"), k),
+		"disabled": art_box(_cmd_name(kind, "disabled"), k),
+		"focus": UiF2.focus_box(k),
+	}
+	for st in boxes:
+		b.add_theme_stylebox_override(st, boxes[st])
+	b.set_meta("t3_boxes", boxes)
+	b.set_meta("t3_style", &"command")
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_override("font", GS.sheet_medium())
+	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	var ink := UiF2.TEXT_BRIGHT if kind != "ember" else Color("#100c08")
+	b.add_theme_color_override("font_color", colour(&"text") if kind != "ember" else ink)
+	for c in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, ink)
+	b.add_theme_color_override("font_disabled_color", colour(&"disabled"))
+	GS.button_pointer(b)
+	if not b.has_meta("t3_press_wired"):
+		b.set_meta("t3_press_wired", true)
+		b.pressed.connect(func() -> void: press_hold(b))
+	return b
+
+
+static func primary(b: Button, k := 1.0, size_px := 18.0) -> Button:
+	return button(b, k, "primary", size_px)
+
+
+static func go(b: Button, k := 1.0, size_px := 18.0) -> Button:
+	return button(b, k, "ember", size_px)
+
+
+static func keycap(text: String, k := 1.0, dim := false) -> PanelContainer:
+	var cap := PanelContainer.new()
+	cap.name = "T3Keycap"
+	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap.add_theme_stylebox_override("panel", art_box("t3_keycap_dim" if dim else "t3_keycap", k))
+	var l := Label.new()
+	l.text = KEYCAP_TEXT.get(text, text)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", GS.num())
+	l.add_theme_font_size_override("font_size", px(UiScale.MIN_TEXT, k))
+	l.add_theme_color_override("font_color", colour(&"text_quiet") if not dim else colour(&"disabled"))
+	cap.add_child(l)
+	return cap
+
+
+# The short form a keycap prints (a long key name would crowd its label).
+const KEYCAP_TEXT := {"Backspace": "Bksp", "Escape": "Esc", "Return": "Enter"}
+
+
+static func _cmd_name(kind: String, state: String) -> String:
+	match kind:
+		"primary":
+			if state == "disabled":
+				return "t3_cmd_disabled"
+			return "t3_cmd_primary_" + (state if state in ["hover", "pressed"] else "normal")
+		"ember":
+			if state == "disabled":
+				return "t3_cmd_disabled"
+			return "t3_cmd_ember_" + (state if state in ["hover", "pressed"] else "normal")
+	return "t3_cmd_" + (state if state in ["hover", "pressed", "disabled", "active"] else "normal")
+
+
+# Shared read-only boxes for custom-drawn controls (the battle deck draws every frame): never edit a returned box.
+static func cmd_box(kind: String, state: String, k: float) -> StyleBoxTexture:
+	return shared_box(_cmd_name(kind, state), k)
+
+
+static func keycap_box(k: float, dim := false) -> StyleBoxTexture:
+	return shared_box("t3_keycap_dim" if dim else "t3_keycap", k)
+
+
+static func shared_box(name: String, k: float) -> StyleBoxTexture:
+	var key := "%s@%.2f" % [name, snappedf(maxf(k, 0.1), 0.01)]
+	if not _shared.has(key):
+		_shared[key] = art_box(name, k)
+	return _shared[key]
+
+
+# An order well (identity) or a plain key (utility) with the recessed press. Sound and hover cues stay the orders kit's.
+static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_px := 18.0) -> Button:
+	var boxes := well_boxes(style, k)
+	for st in ["normal", "hover", "pressed", "disabled", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(st, boxes[st])
+	b.set_meta("t3_boxes", boxes)
+	b.set_meta("t3_style", style)
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_override("font", GS.sheet_medium() if style == UTILITY else GS.sheet_name())
+	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	b.add_theme_color_override("font_color", colour(&"text"))
+	b.add_theme_color_override("font_hover_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_pressed_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_hover_pressed_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_focus_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_disabled_color", colour(&"disabled"))
+	GS.button_pointer(b)
+	if not b.has_meta("t3_press_wired"):
+		b.set_meta("t3_press_wired", true)
+		b.pressed.connect(func() -> void: press_hold(b))
+	return b
+
+
+# The press detent: after a click the deeper pressed well stays for PRESS_HOLD, then the button returns to its state.
+static func press_hold(b: Button, rm = null) -> void:
+	if reduce_motion_for(b, rm) or not b.has_meta("t3_boxes") or not b.is_inside_tree():
+		b.set_meta("t3_press_hold", false)
+		return
+	var boxes: Dictionary = b.get_meta("t3_boxes")
+	_kill(b, "t3_press_tween")
+	b.add_theme_stylebox_override("normal", boxes["pressed"])
+	b.add_theme_stylebox_override("hover", boxes["pressed"])
+	b.set_meta("t3_press_hold", true)
+	var tw := b.create_tween()
+	b.set_meta("t3_press_tween", tw)
+	tw.tween_interval(PRESS_HOLD)
+	tw.tween_callback(func() -> void:
+		b.add_theme_stylebox_override("normal", boxes["normal"])
+		b.add_theme_stylebox_override("hover", boxes["hover"])
+		b.set_meta("t3_press_hold", false)
+		b.remove_meta("t3_press_tween"))
+
+
+# ---------------------------------------------------------------- Enter: crisp mechanical lock-in (check 1)
+# Call once the node has its place (after its container sorted it). The node drops ENTER_DROP into a detent, overshoots
+# by 1 px and settles; one ember hairline scans it top to bottom. Returns the tween, or null when instant.
+static func enter(node: Control, k := 1.0, rm = null) -> Tween:
+	_halt(node)
+	node.visible = true
+	node.modulate.a = 1.0
+	if reduce_motion_for(node, rm) or not node.is_inside_tree():
+		node.set_meta("t3_state", &"entered")
+		return null
+	var home := node.position
+	node.set_meta("t3_home", home)
+	node.set_meta("t3_state", &"entering")
+	node.position = home - Vector2(0, px(ENTER_DROP, k))
+	var scan := _make_scan(node, k)
+	var tw := node.create_tween()
+	node.set_meta("t3_motion", tw)
+	tw.tween_property(node, "position", home + Vector2(0, px(ENTER_OVERSHOOT, k)), ENTER_LOCK) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(node, "position", home, ENTER_SETTLE).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(maxf(0.0, SCAN_TIME - ENTER_LOCK - ENTER_SETTLE))
+	tw.tween_callback(func() -> void:
+		node.position = home
+		node.remove_meta("t3_home")
+		_clear_scan(node)
+		node.set_meta("t3_state", &"entered")
+		node.remove_meta("t3_motion"))
+	# the scan starts with the drop: a separate tween so it crosses the node in one sweep
+	var stw := node.create_tween()
+	scan.set_meta("t3_scan_tween", stw)
+	scan.position.y = 0.0
+	stw.tween_method(func(y: float) -> void:
+		scan.position.y = y
+		scan.queue_redraw(), 0.0, node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
+	stw.tween_callback(func() -> void: _clear_scan(node))
+	return tw
+
+
+# Stops any kit motion on the node and puts it back where it belongs.
+static func _halt(node: Control) -> void:
+	_kill(node, "t3_motion")
+	_clear_scan(node)
+	if node.has_meta("t3_home"):
+		node.position = node.get_meta("t3_home")
+		node.remove_meta("t3_home")
+	_close_aperture(node)
+
+
+# The scan rule is a Node2D, not a Control, so a container parent never re-fits it; it draws over the node's children.
+# It spans only the frame's face at its current height: inside the groove and clear of the 60-degree chamfers.
+static func _make_scan(node: Control, k: float) -> Node2D:
+	var scan := Node2D.new()
+	scan.name = "T3Scan"
+	var core := float(maxi(1, px(SCAN_LINE, k)))
+	var halo := float(maxi(2, px(3, k)))
+	scan.draw.connect(func() -> void:
+		var y := scan.position.y
+		var span := face_span(node, y - halo, k)
+		var span2 := face_span(node, y + halo + core, k)
+		var x0 := maxf(span.x, span2.x)
+		var x1 := minf(span.y, span2.y)
+		if x1 <= x0:
+			return
+		scan.draw_rect(Rect2(x0, -halo, x1 - x0, halo * 2.0 + core), Color(colour(&"act"), 0.18))
+		scan.draw_rect(Rect2(x0, 0, x1 - x0, core), Color(colour(&"act_core"), 0.95)))
+	node.add_child(scan, false, Node.INTERNAL_MODE_BACK)
+	node.set_meta("t3_scan", scan)
+	return scan
+
+
+# The x span (from, to) of a kit frame's face at height y, in the node's pixels: the hex-chamfered outline moved in by
+# the frame's face inset. A node without a kit frame gives its full width. An empty span (to <= from) means no face there.
+static func face_span(node: Control, y: float, k: float) -> Vector2:
+	var w := node.size.x
+	var h := node.size.y
+	# A null default counts as no default in get_meta, so a plain node would log an error: ask has_meta first.
+	var style = node.get_meta("t3_style") if node.has_meta("t3_style") else null
+	if style == null:
+		return Vector2(0.0, w) if y >= 0.0 and y <= h else Vector2(0.0, 0.0)
+	var spec: Dictionary = ART_SPECS["t3_frame_identity" if style == IDENTITY else "t3_frame_utility"]
+	var c := float(spec["chamfer"]) * k
+	var d := float(spec["face_inset"]) * k
+	if y < d or y > h - d:
+		return Vector2(0.0, 0.0)
+	# a cut through (c, 0) and (0, c * SLOPE), moved in by d along its normal: x >= c + (d - b * yy) / a
+	var n := Vector2(CHAMFER_SLOPE, 1.0).normalized()
+	var yy := minf(y, h - y)   # the nearer of the top and bottom cuts
+	var x := maxf(d, c + (d - n.y * yy) / n.x)
+	return Vector2(x, w - x)
+
+
+static func _clear_scan(node: Node) -> void:
+	if node.has_meta("t3_scan"):
+		var s = node.get_meta("t3_scan")
+		if is_instance_valid(s):
+			s.queue_free()
+		node.remove_meta("t3_scan")
+
+
+# ---------------------------------------------------------------- Leave: sharp shutter retract (check 1)
+# A clip aperture closes on the node from top and bottom toward its middle (ease in, so it snaps shut), at full scale,
+# then the node hides and its clip comes back so a later enter() finds it whole. free_after frees it. Returns the tween,
+# or null when instant.
+static func leave(node: Control, k := 1.0, rm = null, free_after := false) -> Tween:
+	_halt(node)
+	var done := func() -> void:
+		_close_aperture(node)
+		node.visible = false
+		node.set_meta("t3_state", &"left")
+		if node.has_meta("t3_motion"):
+			node.remove_meta("t3_motion")
+		if free_after:
+			node.queue_free()
+	if reduce_motion_for(node, rm) or not node.is_inside_tree() or not node.visible:
+		done.call()
+		return null
+	node.set_meta("t3_state", &"leaving")
+	var tw := node.create_tween()
+	node.set_meta("t3_motion", tw)
+	tw.tween_method(func(f: float) -> void: _set_aperture(node, f), 1.0, 0.0, LEAVE_TIME) \
+		.set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+	tw.tween_callback(done)
+	return tw
+
+
+# The shutter's aperture: the node (frame, bevels, words and all) is clipped to a band of `open` times its height,
+# centred, so it closes from top and bottom at full scale. Nothing is squashed; nothing fades.
+static func _set_aperture(node: Control, open: float) -> void:
+	var ci := node.get_canvas_item()
+	var h := node.size.y * clampf(open, 0.0, 1.0)
+	node.set_meta("t3_aperture", open)
+	RenderingServer.canvas_item_set_custom_rect(ci, true, Rect2(0, (node.size.y - h) * 0.5, node.size.x, h))
+	RenderingServer.canvas_item_set_clip(ci, true)
+
+
+static func _close_aperture(node: Control) -> void:
+	if not node.has_meta("t3_aperture"):
+		return
+	node.remove_meta("t3_aperture")
+	var ci := node.get_canvas_item()
+	RenderingServer.canvas_item_set_clip(ci, node.clip_contents)
+	RenderingServer.canvas_item_set_custom_rect(ci, true, Rect2(Vector2.ZERO, node.size))   # what Control itself sets
+
+
+# ---------------------------------------------------------------- Respond: fire-control readout ticks (check 1)
+# The label switches to the monospace number face and reaches `value` in READOUT_STEPS discrete ticks.
+static func readout(label: Label, value: float, k := 1.0, rm = null, fmt := "%d", from = null) -> Tween:
+	_kill(label, "t3_readout")
+	label.add_theme_font_override("font", GS.num())
+	if not label.has_theme_font_size_override("font_size"):
+		label.add_theme_font_size_override("font_size", px(READOUT_SIZE, k))
+	var target := fmt % value
+	var start := float(from) if from != null else float(label.get_meta("t3_value", value))
+	label.set_meta("t3_value", value)
+	if reduce_motion_for(label, rm) or not label.is_inside_tree() or is_equal_approx(start, value):
+		label.text = target
+		return null
+	var tw := label.create_tween()
+	label.set_meta("t3_readout", tw)
+	for i in range(1, READOUT_STEPS + 1):
+		var v := lerpf(start, value, float(i) / READOUT_STEPS)
+		var txt := target if i == READOUT_STEPS else fmt % v
+		tw.tween_callback(func() -> void: label.text = txt).set_delay(READOUT_TICK)
+	tw.tween_callback(func() -> void: label.remove_meta("t3_readout"))
+	label.text = fmt % start
+	return tw
+
+
+# ---------------------------------------------------------------- Respond: hull or shield scar lag (check 1)
+# A segmented bar on the kit's grammar. bar.set_value(v) drops the fill at once; the lost part stays as a scar (danger
+# for hull, a pale glacier for shields) for SCAR_HOLD, then drops in SCAR_DROP. Under Reduce Motion there is no scar.
+static func scar_bar(k: float, meaning: StringName = &"hull", value := 1.0, cells := 10, h := 8.0) -> Control:
+	var bar := ScarBar.new()
+	bar.setup(k, meaning, value, cells, h)
+	return bar
+
+
+# ---------------------------------------------------------------- motifs (check 2)
+# fine: the ST-4 rule under headings, a groove with dense engraved ticks (six to a hex step, the sixth lit).
+static func tick_divider(k: float, style: StringName = IDENTITY, fine := false) -> Control:
+	var d := Divider.new()
+	d.setup(k, style, fine)
+	return d
+
+
+# An engraved annular wedge, angles in degrees clockwise from up, snapped to 60-degree hex steps unless snap is false.
+static func arc_wedge(k: float, radius: float, from_deg: float, to_deg: float, lit := false, depth := 18.0, snap := true) -> Control:
+	var w := ArcWedge.new()
+	w.setup(k, radius, from_deg, to_deg, lit, depth, snap)
+	return w
+
+
+# Restrained Hollow Sun calibration ticks for targeting, map jumps and loading: a dark core with a hairline corona and
+# a ring of ticks (six majors on the hex angles). progress 0..1 lights ticks ember.
+static func calibration_ring(k: float, radius := 40.0, progress := 0.0) -> Control:
+	var r := CalibRing.new()
+	r.setup(k, radius, progress)
+	return r
+
+
+static func calibrate(ring: Control, to := 1.0, rm = null) -> Tween:
+	_kill(ring, "t3_calib")
+	if reduce_motion_for(ring, rm) or not ring.is_inside_tree():
+		ring.set_progress(to)
+		return null
+	var from: float = ring.progress
+	var steps: int = maxi(1, int(round(absf(to - from) * ring.TICKS)))
+	var tw := ring.create_tween()
+	ring.set_meta("t3_calib", tw)
+	for i in range(1, steps + 1):
+		var v := lerpf(from, to, float(i) / steps)
+		tw.tween_callback(func() -> void: ring.set_progress(v)).set_delay(CALIB_TIME / steps)
+	tw.tween_callback(func() -> void:
+		ring.set_progress(to)
+		ring.remove_meta("t3_calib"))
+	return tw
+
+
+# ---------------------------------------------------------------- settings controls (issue 3892, ST-4, R585)
+# The ST-3 control formatting Ryan picked for Settings (Dec 13, "ST-1's clean layout with ST-3's buttons and settings
+# formatting"), made shared so every screen that offers a choice, a switch or a level uses the same pieces (R585: "Make
+# sure that style of UI carries through across all UI"). All art is baked (t3/bake_t3_art.gd) and served as theme
+# styleboxes and icons; only the row hairline is a theme line.
+const CONTROL_H := 34.0          # design px: a value box, a switch row and a key hint all stand this tall
+const SWITCH_SIZE := Vector2(44, 22)
+const KNOB_SIZE := Vector2(18, 14)
+const KNOB_INSET := 3.0          # design px between the knob and the slot's end
+const SWITCH_GAP := 14.0         # design px from the slot to its On or Off
+const CHEVRON_ROOM := 28.0       # design px kept clear at each side of a value box's text (the chevron sits in the right one)
+const SLIDER_TICKS := 11         # a level in tenths: nine ticks between the ends
+const ROW_PITCH := 47.0          # the mock's even row spacing at 1080 (a screen may pass less to fit a short window)
+const ROW_GAP := 16.0
+
+
+static func _kit_text() -> GDScript:
+	return load("res://ui/theme/orders_kit.gd")
+
+
+# The chamfered value box: the command button's face, its value centred, a thin step chevron at the right. A press steps
+# the value (the caller connects pressed). Disabled hides the chevron: nothing to step to.
+static func value(b: Button, k := 1.0, size_px := 18.0) -> Button:
+	button(b, k, "cmd", size_px)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.clip_text = true
+	var room := float(px(CHEVRON_ROOM, k))
+	var boxes: Dictionary = b.get_meta("t3_boxes")
+	for st in boxes:
+		var sb: StyleBox = boxes[st]
+		if st != "focus":
+			sb.content_margin_left = room
+			sb.content_margin_right = room
+	var chev := b.get_node_or_null("NextChoice") as TextureRect
+	if chev == null:
+		chev = TextureRect.new()
+		chev.name = "NextChoice"
+		b.add_child(chev)
+	chev.texture = art_texture("t3_chevron", k)
+	chev.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chev.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	chev.self_modulate = colour(&"text_quiet")
+	var cs: Vector2 = ICON_SPECS["t3_chevron"]["size"]
+	chev.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	chev.offset_right = -px(10, k)
+	chev.offset_left = chev.offset_right - px(cs.x, k)
+	chev.offset_top = -px(cs.y * 0.5 + 1.0, k)   # the face's centre sits 1 px over the box's (the drop shadow below)
+	chev.offset_bottom = chev.offset_top + px(cs.y, k)
+	b.set_meta("t3_role", &"value")
+	b.draw.connect(func() -> void: chev.visible = not b.disabled)
+	_kit_text().wire_sound(b, "quiet")
+	return b
+
+
+# A keycap and its words as one flat button ("Esc  Back"): the key pill teaches the key, the words say what it does, and
+# a click does the same. role is the press cue ("back" plays the back sound).
+static func key_hint(key: String, words: String, k := 1.0, cb := Callable(), role := "back") -> Button:
+	var b := Button.new()
+	b.name = "KeyHint_" + key
+	b.text = ""
+	b.tooltip_text = ""
+	var empty := StyleBoxEmpty.new()
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		b.add_theme_stylebox_override(st, empty)
+	b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+	b.focus_mode = Control.FOCUS_ALL
+	var row := HBoxContainer.new()
+	row.name = "Hint"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", px(10, k))
+	row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	var cap := keycap(key, k)
+	cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(cap)
+	var l := Label.new()
+	l.name = "Words"
+	l.text = words
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", GS.sheet_medium())
+	l.add_theme_font_size_override("font_size", px(18, k))
+	l.add_theme_color_override("font_color", colour(&"text_quiet"))
+	row.add_child(l)
+	b.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	b.custom_minimum_size = Vector2(row.get_combined_minimum_size().x, maxf(row.get_combined_minimum_size().y, px(CONTROL_H, k)))
+	var lit := func(on: bool) -> void:
+		l.add_theme_color_override("font_color", UiF2.TEXT_BRIGHT if on else colour(&"text_quiet"))
+	b.mouse_entered.connect(lit.bind(true))
+	b.mouse_exited.connect(func() -> void: lit.call(b.has_focus()))
+	b.focus_entered.connect(lit.bind(true))
+	b.focus_exited.connect(lit.bind(false))
+	GS.button_pointer(b)
+	_kit_text().wire_sound(b, role)
+	if cb.is_valid():
+		b.pressed.connect(cb)
+	return b
+
+
+# The recessed slide switch: a flat button (the whole row control clicks) whose slot sits at its left with On or Off
+# beside it; the knob lies at the right in ember when on, at the left in steel when off. set_switch() moves it at once
+# (a mechanical detent, so nothing to soften under Reduce Motion).
+static func toggle_switch(on: bool, k := 1.0, size_px := 18.0) -> Button:
+	var b := Button.new()
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var empty := StyleBoxEmpty.new()
+	empty.content_margin_left = px(SWITCH_SIZE.x + SWITCH_GAP, k)
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		b.add_theme_stylebox_override(st, empty)
+	b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_override("font", GS.sheet_medium())
+	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	b.add_theme_color_override("font_color", colour(&"text"))
+	for c in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_disabled_color", colour(&"disabled"))
+	b.custom_minimum_size.y = px(CONTROL_H, k)
+	var slot := Panel.new()
+	slot.name = "Switch"
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.add_theme_stylebox_override("panel", art_box("t3_switch_track", k))
+	slot.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	slot.offset_left = 0
+	slot.offset_right = px(SWITCH_SIZE.x, k)
+	slot.offset_top = -px(SWITCH_SIZE.y * 0.5, k)
+	slot.offset_bottom = slot.offset_top + px(SWITCH_SIZE.y, k)
+	b.add_child(slot)
+	var knob := Panel.new()
+	knob.name = "Knob"
+	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	knob.size = Vector2(px(KNOB_SIZE.x, k), px(KNOB_SIZE.y, k))
+	slot.add_child(knob)
+	b.set_meta("t3_k", k)
+	set_switch(b, on)
+	b.draw.connect(func() -> void: slot.modulate.a = 0.45 if b.disabled else 1.0)
+	GS.button_pointer(b)
+	_kit_text().wire_sound(b, "quiet")
+	return b
+
+
+static func set_switch(b: Button, on: bool) -> void:
+	var k: float = b.get_meta("t3_k", 1.0)
+	b.text = "On" if on else "Off"
+	b.set_meta("t3_on", on)
+	var knob := b.get_node("Switch/Knob") as Panel
+	knob.add_theme_stylebox_override("panel", art_box("t3_switch_knob_on" if on else "t3_switch_knob_off", k))
+	var kw := float(px(KNOB_SIZE.x, k))
+	var x := float(px(SWITCH_SIZE.x - KNOB_INSET, k)) - kw if on else float(px(KNOB_INSET, k))
+	knob.position = Vector2(x, roundf((px(SWITCH_SIZE.y, k) - px(KNOB_SIZE.y, k)) * 0.5))
+
+
+# The recessed slider: a dark track, the ember fill up to a machined steel thumb, engraved ticks along both. Everything
+# is the slider's own theme (track, fill and highlight boxes; grabber and tick icons), so Godot draws it.
+static func slider(k := 1.0, lo := 0.0, hi := 1.0, step := 0.05, ticks := SLIDER_TICKS) -> HSlider:
+	var sl := HSlider.new()
+	sl.min_value = lo
+	sl.max_value = hi
+	sl.step = step
+	sl.tick_count = ticks
+	sl.ticks_on_borders = false
+	sl.ticks_position = Slider.TICK_POSITION_CENTER
+	sl.focus_mode = Control.FOCUS_ALL
+	sl.add_theme_stylebox_override("slider", art_box("t3_slider_track", k))
+	sl.add_theme_stylebox_override("grabber_area", art_box("t3_slider_fill", k))
+	sl.add_theme_stylebox_override("grabber_area_highlight", art_box("t3_slider_fill", k))
+	sl.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+	sl.add_theme_icon_override("grabber", art_texture("t3_slider_thumb", k))
+	sl.add_theme_icon_override("grabber_highlight", art_texture("t3_slider_thumb_hover", k))
+	sl.add_theme_icon_override("grabber_disabled", art_texture("t3_slider_thumb_disabled", k))
+	sl.add_theme_icon_override("tick", art_texture("t3_slider_tick", k))
+	sl.custom_minimum_size.y = px(26, k)
+	sl.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	return sl
+
+
+# One settings row: the words at the left (wrapping, never pushing the row wider), an optional readout (a slider's
+# percentage), then the control at a fixed width so a column of controls lines up; a hairline under it unless it ends
+# its section. Disabled controls dim their words too. Returns the row's frame; its HBoxContainer carries meta row_label.
+static func setting_row(text: String, control: Control, k: float, control_w: float, readout: Control = null,
+		pitch := ROW_PITCH, hairline := true) -> PanelContainer:
+	var frame := PanelContainer.new()
+	frame.name = "SettingRow"
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.draw_center = false
+	sb.border_width_bottom = maxi(1, px(HAIRLINE, k)) if hairline else 0
+	sb.border_color = Color(colour(&"edge"), 0.55)
+	frame.add_theme_stylebox_override("panel", sb)
+	frame.custom_minimum_size.y = px(pitch, k)
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", px(ROW_GAP, k))
+	var l: Label = _kit_text().label(text, 18, k, colour(&"text"), GS.sheet_body(), true, 200.0)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	r.add_child(l)
+	if readout != null:
+		readout.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		r.add_child(readout)
+	control.custom_minimum_size.x = control_w
+	control.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	r.add_child(control)
+	r.set_meta("row_label", text)
+	frame.add_child(r)
+	frame.set_meta("row", r)
+	if control is BaseButton and (control as BaseButton).disabled:
+		l.add_theme_color_override("font_color", colour(&"disabled"))
+	return frame
+
+
+# A section head: small capitals in the quiet text colour over a fine engraved tick rule the width of the column.
+static func section_head(text: String, k: float) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.name = "SectionHead"
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", px(3, k))
+	var l := Label.new()
+	l.text = text.to_upper()
+	l.add_theme_font_override("font", GS.sheet_medium())
+	l.add_theme_font_size_override("font_size", px(UiScale.MIN_TEXT, k))
+	l.add_theme_color_override("font_color", colour(&"text_quiet"))
+	v.add_child(l)
+	v.add_child(tick_divider(k, UTILITY, true))
+	return v

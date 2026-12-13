@@ -1,6 +1,6 @@
 # Grok leg, issue #467 (ideation)
 
-Landed Nov 11, 2026 about 07:12 CST (chat https://grok.com, already signed in as Ryan Bailey, no refusal). Risk lines for all nine variations plus full prompts for G7, G8, G9 and C8, which is exactly the ideation scope the pack set. No derailment; its risk calls agree with the blind leg on every faction's most-at-risk variation (line 1 for the Glasswrights and C7/C9, the skeleton read for C8, outline and sea-part creep for A7).
+Landed Nov 11, 2026 about 07:12 CST (chat https://grok.com, already signed in to the owner's account, no refusal). Risk lines for all nine variations plus full prompts for G7, G8, G9 and C8, which is exactly the ideation scope the pack set. No derailment; its risk calls agree with the blind leg on every faction's most-at-risk variation (line 1 for the Glasswrights and C7/C9, the skeleton read for C8, outline and sea-part creep for A7).
 
 Chair screening: (1) Its C8 sheet prompt gives the stern thrust a "yellow-green glow"; the Chorus accent is amber and round 3's C4/C6 sheets used amber buds, so amber stands and the yellow-green wording does not carry into the chair prompts. (2) Its C8 prompt puts the three brood sacs "of different sizes"; varied sac sizes are C9's variation, C8 keeps three sacs of the family's normal read. Both are wording-level, noted here, nothing else withheld.
 
