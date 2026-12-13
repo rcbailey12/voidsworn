@@ -531,11 +531,16 @@ func _run() -> void:
 	SKEEP.watch = true
 	SKEEP.made.clear()
 	drop_sv.set_band(ALT_BAND.CAPITAL_STEP)   # simulates clearance lift in battle._set_rest_band
+	# issue 3067 (R554): built hidden at rest; hovering shows them, with no new shader either
+	_check(drop_sv.drop != null and not drop_sv.drop.visible and drop_sv.drop_dot != null and not drop_sv.drop_dot.visible,
+		"lifted capital builds its drop-line and dot after attach, hidden at rest")
+	drop_sv.set_hot(true)
+	drop_sv._drop_step(1.0)
 	var lift_shaders := SKEEP.made.duplicate()
 	SKEEP.made.clear()
 	SKEEP.watch = watch_was
 	_check(drop_sv.drop != null and drop_sv.drop.visible and drop_sv.drop_dot != null and drop_sv.drop_dot.visible,
-		"lifted capital creates visible drop-line and dot after attach")
+		"hovering the lifted capital shows its drop-line and dot")
 	_check(lift_shaders.is_empty(), "lifted capital creates zero new shaders after warm-up (got %s)" % str(lift_shaders))
 	if drop_sv.drop != null and drop_sv.drop_dot != null:
 		_check(STAGE_IN._warm_material_key(drop_sv.drop.material_override) == warmed_drop_key

@@ -257,9 +257,17 @@ func _packets(fx: FX, contact: Vector3, at: float, label: String) -> int:
 
 
 func _has_pop(fx: FX, contact: Vector3, at: float) -> bool:
-	var pool: POOLS.Pool = fx.pools["spr"]
-	for j in range(0, pool.pending.size(), pool.vpp * POOLS.STRIDE):
-		var p := Vector3(pool.pending[j + 4], pool.pending[j + 5], pool.pending[j + 6])
-		if pool.pending[j + 18] == 0.0 and absf(pool.pending[j + 7] - at) < EPS and p.distance_to(contact) < EPS:
+	for child in fx.get_children():
+		if not (child is MeshInstance3D):
+			continue
+		if str(child.get_meta("pic_key", "")) != "wgas|lw_muzzle_pop" or not bool(child.get_meta("pic_live", false)):
+			continue
+		var mat := (child as MeshInstance3D).material_override as ShaderMaterial
+		if mat == null:
+			continue
+		var born: Variant = mat.get_shader_parameter("born")
+		if born == null:
+			continue
+		if absf(float(born) - at) < EPS and (child as MeshInstance3D).global_position.distance_to(contact) < EPS:
 			return true
 	return false

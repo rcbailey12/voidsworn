@@ -29,6 +29,108 @@ ENV = 1.12          # the rooms' envelope, of hull.insides()'s half beam and hei
 CLEAR = 0.003       # of ship length: gap from the inner glass for the box and everything inside it
 
 
+def _facets(outline, courses, hollow=True):
+    """Sweep a counterclockwise YZ outline along X. Each course gives X and
+    radial scale. A closed profile makes a bezel, an open one a solid lens.
+    """
+    n = len(outline)
+    verts = [(x, y*r, z*r) for x, r in courses for y, z in outline]
+    faces = []
+    for k in range(len(courses) if hollow else len(courses) - 1):
+        a, b = k*n, ((k+1) % len(courses))*n
+        for i in range(n):
+            j = (i+1) % n
+            faces.append((a+i, a+j, b+j, b+i))
+    if not hollow:
+        faces.extend((tuple(reversed(range(n))), tuple(range(len(verts)-n, len(verts)))))
+    return verts, faces
+
+
+def optical_gallery(c, d, bays, tube, path_tube, fixture, sockets, lamps):
+    """A lancet vault around each pair of optical guides. Dimensions are
+    fractions of a fitted bay so even the tapering end galleries stay clear.
+    """
+    # Bezier shoulders meet at a pointed ridge. A narrow shadow channel
+    # separates the two chamfered beads of the porcelain moulding.
+    quarter = [(.466*(1-t**2), .48*t*(1.24-.24*t)) for t in (j/12 for j in range(13))]
+    upper = quarter + [(-y, z) for y, z in reversed(quarter[:-1])]
+    vault = upper + [(y, -z) for y, z in reversed(upper[1:-1])]
+    flutes = _facets(vault, ((-.055, .98), (-.043, 1), (.043, 1), (.055, .98),
+                             (.055, .943), (.041, .925), (.057, .902), (.057, .874),
+                             (.043, .85), (-.043, .85), (-.057, .874), (-.057, .902),
+                             (-.041, .925), (-.055, .943)))
+    inlay = _facets(vault, ((.042, .925), (.053, .938), (.053, .910)))
+    # Polished facets stay planar. The dark collet and two raised amber
+    # retaining wires sit just proud of the cut shoulders of the prism.
+    lens = [(.064*math.cos(a), .139*math.sin(a)) for a in (math.tau*j/16 for j in range(16))]
+    collet = _facets(lens, ((-.048, 1.02), (-.034, 1.16), (.034, 1.16), (.048, 1.02),
+                            (.048, .86), (-.048, .86)))
+    wire = _facets(lens, ((-.007, 1.14), (0, 1.21), (.007, 1.14)))
+    prism = _facets(lens, ((-.495, .29), (-.45, .53), (-.33, 1), (-.27, 1), (-.16, .84),
+                           (.16, .84), (.27, 1), (.33, 1), (.45, .53), (.495, .29)), hollow=False)
+    dx = d.x / bays
+    t = min(dx, d.y, d.z)
+    for i in range(bays):
+        x = c.x + (i + .5 - bays/2)*dx
+
+        def point(u, v, w):
+            return x + u*dx, c.y + v*d.y, c.z + w*d.z
+
+        def seat(part, u=0, v=0):
+            verts, faces = part
+            return [point(u+a, v+b, z) for a, b, z in verts], faces
+
+        yield 'frame', seat(flutes)
+        yield 'hardware', seat(inlay)
+        for sign in (-1, 1):
+            yield 'hardware', tube(point(-.5, 0, sign*.445), point(.5, 0, sign*.445), .012*t, 10)
+        for side in (-1, 1):
+            y = side*.331
+            yield 'crystal', seat(prism, v=y)
+            for u in (-.30, .30):
+                yield 'socket', seat(collet, u, y)
+                for offset in (-.026, .026):
+                    yield 'hardware', seat(wire, u+offset, y)
+                for sign in (-1, 1):
+                    # A sweeping flying buttress springs from each retaining
+                    # collar to the next rib, with a gold thread on its intrados.
+                    for zone, radius, inset in (('frame', .022, 0), ('hardware', .008, .027)):
+                        arc = [point(u*(1-h*h), side*(.331-.21*h*h),
+                                     sign*(.15+.48*h-.22*h*h-inset)) for h in (j/8 for j in range(9))]
+                        yield zone, path_tube(arc, radius*t, 8, (1, 0, 0))
+            # Recessed inspection lights look down the gallery from both
+            # faces of each jamb. Twin buses skirt the diffuser and terminate
+            # in the outermost seats instead of crossing the emitting surface.
+            for sign in (-1, 1):
+                if bays > 1:
+                    a = -.058 if i == 0 else -.5
+                    b = .058 if i == bays-1 else .5
+                    yield 'hardware', tube(point(a, side*.432, sign*.118),
+                                           point(b, side*.432, sign*.118), .010*t, 10)
+                fixture(sockets, lamps, point(sign*.054, side*.431, 0), (0, 0, 1),
+                        (sign, 0, 0), .138*d.z, .031*d.y, .025*t)
+                for zone, h, r in (('frame', .19, .024), ('hardware', .224, .011)):
+                    yield zone, tube(point(-.5, y, sign*h), point(.5, y, sign*h), r*t, 10)
+
+
+def end_lining(K, skin, x, inset, n, name, depth=0.14, zone='gw_smoke'):
+    """Seat a smoked-glass backing inside the open end of a mosaic sleeve.
+    This is fixed inner hull lining. It must still block the view down the
+    sleeve while the game hides all the room meshes on an intact ship.
+    """
+    rim = []
+    for i in range(n):
+        _, y, z = skin(x, math.tau * i / n)
+        k = 1 - inset / math.hypot(y, z)
+        rim.append((x, y*k, z*k))
+    backing = rim + [(x - depth, 0, 0), (x + depth * 9/14, 0, 0)]
+    facets = []
+    for i in range(n):
+        j = (i + 1) % n
+        facets.extend([(n, j, i), (n + 1, i, j)])
+    K._obj(name, backing, facets, zone, smooth=True)
+
+
 def register_skin(K, core, skin):
     """Share the sheet's skin and its modeled back layer with room placement and the build gate."""
     from room_skin_check import InnerSkin

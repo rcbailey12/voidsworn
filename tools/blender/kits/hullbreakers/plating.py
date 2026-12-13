@@ -122,6 +122,46 @@ def place_slits(K):
     print('[2409] salvaged slits', K.slit_report, flush=True)
 
 
+def _weld_bead(va, vb, mid, nrm, t, rr, steps):
+    """Continuous 3-sided rippled weld ridge along one lap edge (no hidden internal segment caps).
+
+    Issue 1684: replaces per-segment capped 5-sided HP.rod() cylinders (120k+ hidden cap and
+    sub-pixel triangles per escort) with one watertight triangular ridge bedded into the
+    bevelled lap edge so normal/AO bakes keep crisp welded seams at ~1/6th the triangles.
+    """
+    tang = vb - va
+    if tang.length < 1e-9 or rr <= 0:
+        return [], []
+    tang = tang.normalized()
+    side = nrm.cross(tang)
+    if side.length < 1e-9:
+        side = tang.orthogonal()
+    side = side.normalized()
+    # Pull the bead inward along the bevelled lap edge so it beds cleanly into the slab's 0.42 bevel.
+    edge_mid = (va + vb) * 0.5
+    inward = mid - edge_mid
+    inward = inward - nrm * inward.dot(nrm)
+    if inward.length > 1e-9:
+        inward = inward.normalized() * min(t * 0.30, inward.length * 0.28)
+    else:
+        inward = Vector((0, 0, 0))
+    V, F = [], []
+    for j_ in range(steps + 1):
+        p = va.lerp(vb, .05 + .9 * j_ / steps) + inward + nrm * (t * .88 + rr * .40 * math.sin(j_ * 2.4))
+        V.append(tuple(p + nrm * (rr * 1.15)))
+        V.append(tuple(p + side * rr - nrm * (rr * 1.10)))
+        V.append(tuple(p - side * rr - nrm * (rr * 1.10)))
+    for j_ in range(steps):
+        o0, o1 = j_ * 3, (j_ + 1) * 3
+        for k in range(3):
+            k2 = (k + 1) % 3
+            F.append((o0 + k, o0 + k2, o1 + k2, o1 + k))
+    F.append((0, 2, 1))
+    last = steps * 3
+    F.append((last, last + 1, last + 2))
+    return V, F
+
+
 def patchwork(K, HP, name, rings, spec):
     """Lay mixed-size, skewed, overlapping slabs across each face, with welded laps.
 
@@ -248,23 +288,23 @@ def patchwork(K, HP, name, rings, spec):
                                        + (bot[2] - bot[0]).cross(bot[3] - bot[0]).length))
             stats['angles'].append(math.degrees(ang))
             # Rippling metal along the lap joins the slab to the skin below.
-            # These are geometry, so the normal/occlusion bake sees the weld.
+            # Continuous 3-sided weld ridge (no internal end caps): real geometry
+            # so the normal/occlusion bake sees the weld without sub-pixel cap waste.
             for edge in range(4):
                 if rnd.random() > .55:
                     continue
                 va, vb = bot[edge], bot[(edge + 1) % 4]
                 edge_len = (vb - va).length
-                rr = min(t * .17, edge_len * .035)
+                rr = min(t * .20, edge_len * .038)
                 if rr <= 0:
                     continue
-                steps = max(3, min(12, int(edge_len / max(t * 2, 1e-6))))
-                bead = [va.lerp(vb, .05 + .9 * j_ / steps)
-                        + nrm * (t * .9 + rr * .35 * math.sin(j_ * 2.4)) for j_ in range(steps + 1)]
-                for qa, qb in zip(bead, bead[1:]):
-                    vv_, ff_ = HP.rod(qa, qb, rr, 5)
+                steps = max(2, min(5, int(edge_len / max(t * 4, 1e-6))))
+                plate_mid = sum(bot, Vector()) / 4
+                vv_, ff_ = _weld_bead(va, vb, plate_mid, nrm, t, rr, steps)
+                if vv_:
                     bv_, bf_ = buckets.get('iron', buckets[k]); off_ = len(bv_)
                     bv_.extend(vv_); bf_.extend(tuple(v + off_ for v in f) for f in ff_)
-                stats['welded_edges'] += 1
+                    stats['welded_edges'] += 1
             # Wave 1 scale cue (issue 2409, R472): now and then a flank plate carries a salvaged slit. Its own random stream, so
             # the plates themselves come out exactly as before.
             SR = slit_rule()

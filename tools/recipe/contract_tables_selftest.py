@@ -2,10 +2,10 @@
 # one breach count table, the smallest required set per class, the section and side layout, and every standing gate fixture.
 # The glb half (check_export.py on the round 7 ship) is tools/recipe/contract_selftest.py; stage 7 runs it on the PC.
 # usage: python contract_tables_selftest.py      (exit 0 when every case behaves)
-import os, sys, io, contextlib
+import os, sys, io, contextlib, unittest
 HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(REPO, 'tools', 'blender', 'kits', 'shared'))
-import hardpoints as H, standing
+import hardpoints as H, standing, test_check_export_slots
 
 bad = 0
 
@@ -78,6 +78,9 @@ def main():
     ok(not H.name_problem('hp_w0_autocannon_F_0'), 'a weapon name is one the contract defines')
     ok(not H.name_problem('hp_rcs_1') and not H.name_problem('hp_board_0'), 'the new braking and boarding names are defined')
     ok(H.name_problem('hp_gun_0') is not None, 'an unknown point name is refused')
+
+    slots = unittest.defaultTestLoader.loadTestsFromModule(test_check_export_slots)
+    ok(unittest.TextTestRunner().run(slots).wasSuccessful(), 'export slots, turret ownership and hangar mouths')
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):

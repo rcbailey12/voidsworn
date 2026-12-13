@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
-const { selectionSkips } = require('./run_all_checks');
+const { buildChecks, standingShards, selectionSkips } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
 
@@ -183,6 +183,74 @@ function standingPlan(skipRows, { planRows = skipRows, status = 0 } = {}) {
   assert.match(r.stdout, /^fast_selection_test \| RUN\r?$/m);
 }
 
+function standingCoverage() {
+  const workflow = prepareTexts().get('checks.yml');
+  const checks = buildChecks();
+  const seconds = require('../../../tools/ci/standing_seconds.json');
+  // Auto-discovered tests can land before their first timing. Explicit rows
+  // need a declaration, and every declaration must correspond to a real row.
+  const names = new Set(checks.map(c => c.name));
+  for (const { name } of buildChecks([])) assert.ok(Object.hasOwn(seconds, name), 'Undeclared standing row: ' + name);
+  for (const name of Object.keys(seconds)) assert.ok(names.has(name), 'Unregistered standing row: ' + name);
+  // A balanced final total can hide a skewed start. With the first two nearly
+  // tied, the second runner should take the third row and the first the fourth.
+  const sample = { first: 336, second: 335, third: 318, fourth: 213 };
+  const split = standingShards(Object.keys(sample).reverse().map(name => ({ name })), new Map(), sample);
+  assert.deepEqual(split.map(rows => rows.map(c => c.name)), [['first', 'fourth'], ['second', 'third']]);
+  const tree = 'c'.repeat(40);
+  const script = runBlock(workflow, 'Verify prepared trees and exact standing coverage', 10);
+  const verifyCoverage = (results, pass) => {
+    const r = spawnSync(bash, ['-e', '-c', script], { cwd: tmp, encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, RESULTS: JSON.stringify(results) } });
+    assert.ifError(r.error);
+    assert.equal(r.status, pass ? 0 : 1, r.stdout + r.stderr);
+    if (pass) assert.match(r.stdout, /standing rows exactly once/);
+    else assert.match(r.stderr, /AssertionError|SyntaxError/);
+  };
+  for (const file of ['.github/ISSUE_TEMPLATE/job.md', 'docs/notes.md', 'core.js']) {
+    const plan = makePlan({ paths: [file], pin: 'a'.repeat(40), prHead: 'b'.repeat(40), prepare: true, tree }).outputs;
+    const skips = selectionSkips(checks, plan.skip_rows, plan.skip_rows);
+    const shards = standingShards(checks, skips);
+    assert.deepEqual(standingShards(checks, skips), shards);
+    const proof = rows => JSON.stringify(rows.map(c => [c.name, skips.has(c.name)]));
+    const [a, b] = shards;
+    const results = {
+      changes: { outputs: { merged_tree: tree, run_godot_prepare: String(plan.run_godot_prepare) } },
+      prepare: { outputs: { tree, rows: proof(checks) } },
+      'godot-prepare': { outputs: plan.run_godot_prepare ? { tree } : {} },
+      'standing-checks': { outputs: { suite1: proof(a), suite2: proof(b) } },
+    };
+    verifyCoverage(results, true);
+    const cost = rows => rows.reduce((sum, c) => sum + (skips.has(c.name) ? 0 : seconds[c.name] || 1), 0);
+    assert.ok(Math.abs(cost(a) - cost(b)) <= 1, 'standing loads differ by over one second for ' + file);
+    if (file !== '.github/ISSUE_TEMPLATE/job.md') continue;
+    const heavy = new Set(['opus_job_slots_tests', 'janitor_r505_tests', 'janitor_r455_tests',
+      'relay_push_tests', 'opus_job_head_tests', 'waiter_loop_tests']);
+    for (const rows of shards) {
+      assert.ok(rows.slice(0, 4).filter(c => heavy.has(c.name)).length <= 3, 'four heavy fixtures start together');
+    }
+    const badSuite = suite2 => verifyCoverage({ ...results, 'standing-checks': { outputs: { suite1: proof(a), suite2 } } }, false);
+    badSuite(undefined);
+    badSuite(proof([]));
+    badSuite(proof(b.slice(1)));
+    badSuite(proof([...b, a[0]]));
+    badSuite(proof([{ name: 'unplanned' }, ...b.slice(1)]));
+    badSuite(JSON.stringify([[b[0].name, true], ...JSON.parse(proof(b.slice(1)))]));
+    verifyCoverage({ ...results, 'standing-checks': { outputs: { ...results['standing-checks'].outputs, suite3: proof(a) } } }, false);
+    for (const job of ['prepare', 'godot-prepare']) {
+      verifyCoverage({ ...results, [job]: { outputs: { ...results[job].outputs, tree: 'd'.repeat(40) } } }, false);
+    }
+  }
+  assert.throws(() => standingShards([...checks, checks[0]], new Map()), /Duplicate standing row/);
+  for (const name of ['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']) {
+    assert.throws(() => standingShards([{ name }], new Map(), { [name]: 1 }), /Invalid standing declaration/);
+  }
+  for (const time of [0, -1, Infinity, NaN, '1', null]) {
+    assert.throws(() => standingShards([{ name: 'row' }], new Map(), { row: time }), /Invalid standing declaration/);
+  }
+  console.log('PASS standing coverage: balanced replay, docs and browser plans, missing, extra, duplicate, waived and wrong-tree results');
+}
+
 async function realGit() {
   const cwd = path.join(tmp, 'candidate');
   const trusted = path.join(tmp, 'trusted-main');
@@ -318,7 +386,7 @@ async function realGit() {
     ]);
     assert.equal(verify(resultsFor(exact.outputs), branchEnv, pin).at(-1), 'PASS');
     assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main jobs');
-    const a16OnlyJobs = { ...resultsFor(a16Only), prepare: { result: 'success' } };
+    const a16OnlyJobs = { ...resultsFor(a16Only), prepare: { result: 'success' }, 'godot-prepare': { result: 'success' } };
     assert.equal(verify(a16OnlyJobs, a16OnlyEnv, mainDocs).at(-1), 'PASS', 'prepared A16-only main jobs');
     const missingImport = { ...a16Only, run_godot_prepare: 'false' };
     assert.throws(() => verify({ ...a16OnlyJobs, ...resultsFor(missingImport) }, a16OnlyEnv, mainDocs), /invalid check plan/);
@@ -401,6 +469,9 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     const starting = commit('shared.txt', shared);
     const prepPin = commit('shared.txt', shared.replace('last', 'on main'));
     git('checkout', '-q', '-b', 'prep-fixture', starting);
+    // An untimed test added by the PR must be discovered without loading its code.
+    commit('contrib/opus/tools/untimed_tests.js', 'throw Error("candidate test loaded");');
+    commit('tools/ci/standing_seconds.json', '{}');
     const prepHead = commit('shared.txt', shared.replace('first', 'on branch'));
     git('config', 'uploadpack.allowFilter', 'true');
     git('config', 'uploadpack.allowAnySHA1InWant', 'true');
@@ -418,10 +489,19 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     const prepEnv = { ...branchEnv, CI_PREPARE: '1', RUNNER_TEMP: tmp, GITHUB_SHA: prepHead };
     const planned = (await checkCandidate(prepEnv, { pulls: () => [{ ...pr, head: { ...pr.head, sha: prepHead } }] })).outputs;
     assert.equal(planned.run_prepare, true);
-    const preparedJobs = { ...resultsFor(planned), prepare: { result: 'success' } };
+    const preparedJobs = { ...resultsFor(planned), prepare: { result: 'success' }, 'godot-prepare': { result: 'success' } };
     assert.equal(verify(preparedJobs, prepEnv, prepPin).at(-1), 'PASS');
     assert.throws(() => verify(resultsFor(planned), prepEnv, prepPin), /unexpectedly skipped: prepare/);
-    assert.throws(() => verify({ ...preparedJobs, prepare: { result: 'skipped' } }, prepEnv, prepPin), /unexpectedly skipped: prepare/);
+    for (const job of ['prepare', 'godot-prepare', 'standing-checks']) {
+      for (const result of ['skipped', 'failure', 'cancelled', undefined]) {
+        assert.throws(() => verify({ ...preparedJobs, [job]: { result } }, prepEnv, prepPin), new RegExp(job));
+      }
+    }
+    const docs = makePlan({ paths: ['docs/notes.md'], pin: prepPin, prHead: prepHead, prepare: true, tree: planned.merged_tree }).outputs;
+    const docsJobs = { ...resultsFor(docs), prepare: { result: 'success' }, 'godot-prepare': { result: 'skipped' } };
+    assert.equal(verify(docsJobs, prepEnv, prepPin).at(-1), 'PASS');
+    assert.throws(() => verify({ ...docsJobs, prepare: { result: 'skipped' } }, prepEnv, prepPin), /unexpectedly skipped: prepare/);
+    assert.throws(() => verify({ ...docsJobs, 'godot-prepare': { result: 'failure' } }, prepEnv, prepPin), /godot-prepare/);
 
     const shell = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'sh';
     const prepareScript = path.join(root, 'tools/ci/prepare_tree.sh').replace(/\\/g, '/');
@@ -435,6 +515,22 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     assert.equal(git('-C', worker, 'rev-parse', 'origin/main'), prepPin);
     assert.equal(git('-C', worker, 'show', '-s', '--format=%P'), prepHead + ' ' + prepPin);
     assert.equal(git('-C', worker, 'show', 'HEAD:shared.txt'), shared.replace('first', 'on branch').replace('last', 'on main').trim());
+    // The worker omits candidate tests. Only the trusted checkout has the
+    // baseline files, so the new test name has to come from the merged tree.
+    git('clone', '-q', trusted, path.join(worker, 'trusted-main'));
+    write('partial-prepare/trusted-main/contrib/opus/tools/run_all_checks.js', fs.readFileSync(path.join(__dirname, 'run_all_checks.js')));
+    fs.writeFileSync(output, '');
+    const inventory = spawnSync(bash, ['-e', '-c', runBlock(checks, 'Record the trusted standing inventory', 10)], {
+      cwd: worker, encoding: 'utf8', timeout: 15000, env: { ...process.env, PINNED_MAIN: prepPin,
+        GITHUB_OUTPUT: output.replace(/\\/g, '/'), SKIP_ROWS: 'seat_facts_tests' },
+    });
+    assert.ifError(inventory.error);
+    assert.equal(inventory.status, 0, inventory.stdout + inventory.stderr);
+    const published = values(fs.readFileSync(output, 'utf8'));
+    assert.equal(published.tree, planned.merged_tree);
+    const expected = buildChecks(policyFiles.map(f => path.basename(f))).map(c => [c.name, c.name === 'seat_facts_tests']);
+    expected.push(['untimed_tests', false]);
+    assert.deepEqual(JSON.parse(published.rows), expected);
     const consumer = path.join(tmp, 'prepared-consumer');
     fs.cpSync(path.join(worker, '.git'), path.join(consumer, '.git'), { recursive: true });
     git('-C', consumer, 'checkout-index', '--all', '--index');
@@ -536,6 +632,7 @@ function godotWiring() {
 (async () => {
   try {
     samples();
+    standingCoverage();
     a16Inputs();
     replayA16();
     await realGit();

@@ -1,0 +1,96 @@
+{
+  "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+  "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FI-corsair-A.jpg",
+  "date": "2026-12-04T12:24:51Z",
+  "sources": [
+    {
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "12_C14s_23__c26.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "912941f04247ba705205310f794e1400a23080bc925323d2e904a0b80dda156a",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "12_C14s_23.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "8e6cb64849a2a76cfcb27dbf963915a0d55a3921bc7c51d240239a55a4e19e7b",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    1094,
+    636,
+    1192
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "50b0c7099cf983c881b9a7d595d70ae4a2b9b29b163161a5558bde20e8d1994f"
+  ],
+  "stamp_template_sha256": "77b199a167ba1c9cd91370d06a808e8a815cc6930d18b92299d33e5f06ecac86",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMcAAEzP+XaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMB+h0BB8Uk95EAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "a4fdfa8d9a343a1425b87f124b38ffbc8044ae88e5b143748b0d83caf68a5ffe",
+  "issue": 2916,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "corsair",
+  "ship": "C14s_23",
+  "code": "A",
+  "generation_method": "OpenAI built-in imagegen using the real cam 26 and cam 170 views as edit targets",
+  "reference_detail": "Frontier installed-hull baseline",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "concept_thumbnails": true,
+  "raw_output_sha256": "1a8d2900ca2e0547dceb9d0296052d6335edc95b8dc4c4f640c07023023c001a"
+}

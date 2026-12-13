@@ -75,8 +75,13 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   them together at cameras 170 and 26 in a crowded battle. Each layer follows the faction's own rules in
   deaths_and_hits.md ("How each faction dies", "The hits, upgraded"): skip a layer only where those rules forbid it (for
   example no smoke on Glasswright), and keep each faction's own cue in its layer (Eclipse's violet-white fire, Chorus
-  acid fume). The layers live in `godot/fx/layers/` behind `VS_LAYER_SPLIT`; they become the runtime default only in the
-  switch-on PR, and only after a PC frame-time check with every layer on passes. Method and costs:
+  acid fume). The layers live in `godot/fx/layers/`, picked by `VS_LAYER_SPLIT` (godot/fx/fx_layers.gd). A set becomes the
+  runtime default only in its switch-on PR, after a PC frame-time check with every layer on passes. Issue 3123 switched on
+  the weapon layers (muzzle, body, trail, impact, shield: waves 2436 and 2822), so unset now means those; `off` is the
+  old flat look and is the only valid control arm for a before/after run (never empty); `all` adds the 2419 death and
+  hit layers except scorch, which stay opt-in until their own switch-on; scorch is never in `all` (it undoes PR 3051's
+  fix) and a run names it only on purpose (`all,scorch`, the Chorus rupture recipe). Receipts log the resolved list (`fx_layers.gd resolved()`).
+  Frame-time job: contrib/opus/pc/3123/OPUS3123_FRAMETIME4.bat (off, default and all arms). Method and costs:
   contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types
   runs on the PC queue so each layer agent gets GPU clips.
   Layers are shared across events (R546, Ryan Dec 3 2026): one core, one smoke, one debris and one interior per
@@ -88,24 +93,30 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   projectile or beam body, trail, impact, and the shield response, each with its own layer agent and close clip, then a
   combined pass in a crowded fight. Lasers, macro shells, missiles, torpedoes, lances and gauss all follow it, inside the
   flash counter and the flame cap.
+- **A miss carries past the target (issue 3123, Ryan's Dec 6 playtest: a miss "just stops a little off the ship").**
+  Beams and lasers run on past the hull and fade; shells and bolts fly on and fade (2.4 to 3.6 hull lengths past the pass
+  point); torpedoes, rockets and the star fly about 1.5 hull lengths on and self-destruct in the air with the weapon kits
+  already in game. A Spread Pattern burst (issue 3111 "Near miss") draws on the target, never a second burst past it.
+  Code: godot/fx/layers/miss.gd; check fx/test/miss_carry_3123_check.gd.
 
 ## 2. Inputs
 
 - The look bench (godot/bench/, tools/pc/jobs/look_bench.bat, baseline docs/shots/look_bench/). For a death or a deep wound:
   the hull's insides (R209), so a break shows decks and frames, never a hollow shell. Its moments are listed in
   godot/bench/look_moments.json; add a moment there when an effect has none.
-- The picked route's bake scripts and pack step (tools/blender/vfx/ on branch opus/issue-353 until issue 419 lands them).
+- Route B on main (issue 419) uses `tools/blender/vfx/bake_route_b.bat` and `tools/blender/vfx/pack_routes.py`.
 - For anything new in look (not a resize or retime): Ryan's pick from an options sheet. Options first, then build.
 
 ## 3. Steps
 
 1. Find the row. Which line of the staging table is this event? If it has none, propose the row (size, time, flash step) in
    the job and get the Board's yes before building.
-2. Bench main first: `look_bench.bat` for the moment at cameras 170, 60 and 26. Keep the strip. This is "before".
+2. Bench main first at cameras 170, 60 and 26. Use the two runs in RULEBOOK 12.5 and keep the second strip as "before".
 3. Author and place each layer for the row. The flash reaches its size inside two frames, the body and aftermath follow
    the table, and the hot core obeys the flame cap. Start the effect at a hard point or surface hit on the ship, never on
    a guessed box point (issue 370).
-4. Bench the change twice and keep the second run (the first run of a commit pays for shader warm-up).
+4. Follow RULEBOOK 12.5 for the change too. Use two distinct unused `LB_HOME` folders under the job's relayed attempt directory (`%OJ_OUT%`) for identical pins, rows
+   and fleet. Keep both render logs and use the second result. A cached run does not count.
 5. Measure on the strip at camera 170: the flash's widest lit extent in pixels and how many frames it lasts. Put the
    numbers beside the table's in the report.
 6. Make the before and after strip, camera 170 first. That strip is the one image for Ryan.
@@ -162,6 +173,26 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   fixed job count (RULEBOOK 3.4). Declare demand with `PC_GPU_RAM_GB` and `PC_GPU_VRAM_GB`. Frame-time runs claim the GPU
   solo. Set `PC_GPU_MODE=solo` for a new timing script. `gpu_go.txt` must say `GPU cleared`. Lanes C to L are code only.
 - Editor .import files beside baked pictures are churn: commit them only when the game needs them to load.
+- The effects director (issue 3063, R554 item 3, godot/fx/fx_director.gd) thins the background, never the key shot (the
+  latest volley's pair, its line of fire, every dying ship). Away from it, past about 140 units from the camera, more than
+  6 volleys in flight or over the 12.5 ms frame gate, sparks (fx.spark), plain gas flipbooks (fx_weapons._weapon_gas)
+  and gas puffs keep about 40 percent, cavity lights fade out and heat distortion (fx.dst) stops. A new effect that must
+  read off the key shot (a flash that says who fired, a kill) goes through a path the director does not thin, or keeps its
+  ship key. Background gas puffs are one MultiMesh (godot/fx/fx_gas_batch.gd, made from DAMAGE_PLUME): a new per-puff
+  uniform in DAMAGE_PLUME needs a per-instance slot there, or the batch turns itself off and fx_director_check fails.
+  Plain background weapon gas flipbooks (fx_weapons._weapon_gas) are one MultiMesh per kind (fx_flipbook_batch.gd,
+  hidden while idle); booked flash pieces and the key shot stay pictures. Both batch shaders are made by
+  fx_instance_shader.gd from exact declaration lines: a changed line turns that batch off with an error naming it.
+  The one or two biggest opted-in blast lights on screen (cruiser/capital death cores and novas, never ordinary weapon
+  or torpedo hits) cast shadows when frame work time is inside the 12.5 ms gate (R555, fx.gd _claim_blast_shadow,
+  fx_director._measure: unpaced runs use wall-clock frame intervals; paced VSync or fps-cap runs use max(process +
+  physics if run + render CPU, GPU) and flag missed pacing slots): each frame's new blasts claim slots biggest first
+  and keep them for life;
+  the warm-up light casts one so the shadow pass compiles before the fight. VS_FX_DIRECTOR=off turns the director off,
+  VS_FX_BLAST_SHADOWS=off only the shadows (scene_gate's shadow_frames and gpu_shadowed_median rows give their cost). A
+  kept stage calls fx.reset_director() inside fx.reset_encounter().
+  Cube-shadow omnis share one cap of 2 (fx_director.CUBE_SHADOW_MAX): any board light that casts a SHADOW_CUBE (the
+  dead-star Hollow Sun) joins group fx_director.CUBE_GROUP ("vs_cube_shadow") and goes first; blasts get what is left.
 
 ## 6. Worked example
 
@@ -175,19 +206,22 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 ## 7. Job template (one effect to its row)
 
 RULEBOOK 6.9a (R492) applies to every visible layer. Start from a Blender mesh, texture, baked sim or flipbook.
+Use the dated routing in contrib/opus/LOOP.md "The seats". Match Owner and Branch and choose one Tier
+(light, normal or heavy). Include Effort (Codex) for Codex or Models (Muse) for Muse. Add Base only for a dependency.
 
 ```
 Owner: neon
 Brief: docs/playbooks/effects.md; contrib/muse/design/hit_staging_2026_11/synthesis.md (the row: EVENT); FINDINGS R170
 Deliver to: godot/fx/ (the effect), godot/bench/look_moments.json (if a moment is added), docs/shots/look_bench/EFFECT/ (before and after strips)
 Branch: neon/issue-<number>
+Tier: normal
 Ryan's bar: All visuals, Effects
 Done when: every visible layer is an authored asset (Blender mesh, texture, baked sim or flipbook; RULEBOOK 6.9a, R492); code only moves, times and places it. The before and after strip at cameras 170, 60 and 26 is committed; the report gives the measured flash size and life beside the table's row; check_destruction and the standing checks pass. What Ryan will see: one strip, before above after, at the battle camera.
 ```
 
 One effect is one or two agent runs (a rebake is the long step) plus one Ryan look when the look is new.
 
-## 8. The order of the effects work (PROGRAM.md, track 1)
+## 8. Original November effects plan (PROGRAM.md, track 1, see the live board for assignments)
 
 1. Issue 419: the up-to-date routes sheet, committed. 2. Issue 365: rebake every explosion by route B with the hot core, to
 the table. 3. Issue 370: the attach point service (after the hard point contract, issue 363). 4. Issue 366: deaths in three
@@ -199,4 +233,4 @@ beams and flares: issue 367, then rounds 2 and 3 (800, 815). 7. Issue 362: every
 Follow the newest dated routing line in [LOOP, The seats](../../contrib/opus/LOOP.md#the-seats-who-does-what-and-how-each-is-started-rewritten-nov-15-2026-from-the-nov-14-update-r250-older-seat-text-is-in-docsarchiveloop_history_2026-11-14md).
 The Dec 7 23:21 UTC line through Dec 13 sends new visual, audio and effects work to Neon to build and review, and small
 or pure code fixes to Codex only where needed. Start an Opus worker only if Neon cannot do the job. Muse researches and
-checks from outside. The Board makes the options sheets, looks at every strip and brings Ryan one image.
+may add optional feedback on completed work (R541). The Board makes the options sheets, looks at every strip and brings Ryan one image.

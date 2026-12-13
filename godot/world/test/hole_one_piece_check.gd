@@ -173,8 +173,7 @@ func _one_hex() -> void:
 	h.free()
 
 
-# RC6 (contrib/opus/plans/playtest_1130_root_causes.md): hole scatter and the board's hulk-hex bits draw only from the one
-# wreck piece source (world_living.gd wreck_pieces), never the rock library
+# RC6 + 1362: an unclaimed hole uses the default wreck kit. A board hulk owns the kit in its hex.
 func _one_source() -> void:
 	var kit := {}
 	for m in LIVING.wreck_pieces():
@@ -203,8 +202,14 @@ func _one_source() -> void:
 	for mi in board.props.get_children():
 		if mi is MeshInstance3D and board.rock_meshes.has((mi as MeshInstance3D).mesh):
 			rocks += 1
-	var off_kit := bits.filter(func(n): return not kit.has((n as MeshInstance3D).mesh))
-	_report(bits.size() == 4 and rocks == 0 and off_kit.is_empty(), "two hulk hexes on the board get 4 wreck bits from wreck_pieces() and no rocks (bits %d, rocks %d, off kit %d)" % [bits.size(), rocks, off_kit.size()])
+	var kits := {}
+	for hulk: Node3D in _named(board, "hulk_faction"):
+		kits[board.world_hex(hulk.position)] = LIVING.faction_wreck_pieces(hulk.get_meta("hulk_faction"))
+	var off_kit := bits.filter(func(n: MeshInstance3D):
+		var local: Array = kits.get(board.world_hex(n.position), [])
+		return not local.any(func(entry): return entry.mesh == n.mesh))
+	_report(kits.size() == 2 and bits.size() == 4 and rocks == 0 and off_kit.is_empty(),
+		"two hulk hexes get 4 pieces from their own wreck kits and no rocks (bits %d, rocks %d, off kit %d)" % [bits.size(), rocks, off_kit.size()])
 	board.free()
 
 

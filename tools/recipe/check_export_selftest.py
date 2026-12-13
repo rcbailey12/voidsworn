@@ -98,12 +98,24 @@ def qmul(a, b):         # glTF quaternions (x, y, z, w): a then b in the node's 
 def no_slot(g):
     for n in g['nodes']:
         if str(n.get('name', '')).startswith(f'hp_w{last}_'): n['name'] = 'x' + n['name']
-def top(g):             # the y top of the ship mesh, from the same accessors
-    root = next(n for n in g['nodes'] if n.get('name') == code)
-    return max(g['accessors'][pr['attributes']['POSITION']]['max'][1] for pr in g['meshes'][root['mesh']]['primitives'])
+def top(g):
+    """Upper bound in ship space, including turning crowns above the static hull."""
+    world, _ = CE.world_matrices(g)
+    ymax = -float('inf')
+    for i, node in enumerate(g['nodes']):
+        if 'mesh' not in node:
+            continue
+        y = world[i][1]
+        for pr in g['meshes'][node['mesh']]['primitives']:
+            bounds = g['accessors'][pr['attributes']['POSITION']]
+            ymax = max(ymax, y[3] + sum(y[k] * bounds['max' if y[k] >= 0 else 'min'][k] for k in range(3)))
+    return ymax
 def off_mesh(g):
     n = first(g, 'hp_w'); d = .05 * length(g)
-    if in_turret(g, n):     # issue 661: a turret's muzzle is in its turret's frame, so displace it in the ship (world) frame
+    if 'iris_exit' in n.get('extras', {}):
+        x, y, z = n['extras']['iris_exit']
+        n['extras']['iris_exit'] = [x, max(y, top(g)) + d, z]
+    elif in_turret(g, n):     # issue 661: a turret's muzzle is in its turret's frame, so displace it in the ship (world) frame
         # first, then re-express the target in the node's parent frame; the numbers the comment names then hold for any turn
         import numpy as np
         W, par = CE.world_matrices(g); i = g['nodes'].index(n); p = W[i][:3, 3]
@@ -154,7 +166,9 @@ def breach_count(g):
     n = [n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_breach_')][-1]; n['name'] = 'x' + n['name']
 def breach_near(g):
     m = first(g, 'hp_w'); b = first(g, 'hp_breach_'); b['translation'] = list(m['translation'])
-    if in_turret(g, m):     # a turret's muzzle: its place in the ship node's frame
+    if 'iris_exit' in m.get('extras', {}):
+        b['translation'] = list(m['extras']['iris_exit'])
+    elif in_turret(g, m):     # a turret's muzzle: its place in the ship node's frame
         import numpy as np
         W, par = CE.world_matrices(g); root = next(i for i, n in enumerate(g['nodes']) if n.get('name') == code)
         b['translation'] = [float(v) for v in (np.linalg.inv(W[root]) @ W[g['nodes'].index(m)])[:3, 3]]
@@ -223,13 +237,41 @@ def _room(g, test):   # the first painted V2 room material that test accepts
 def _role(m): return (m.get('extras') or {}).get('interior_role')
 def interior_no_role(g):  # R420: a room material that names no role (a kit.py zone colour)
     _room(g, lambda m: _role(m))['extras'].pop('interior_role')
+def _bright_ok(m): return _role(m) not in ('bone', 'glass', 'glass_strut', None)
+def _room_albedo(g, m):  # a room's albedo mean as the check measures it: base colour factor x the base map's mean
+    import numpy as np
+    pbr = m.get('pbrMetallicRoughness', {}); base = CE._map_mean(g, src, {}, pbr.get('baseColorTexture'))
+    return float(np.mean(np.array(pbr.get('baseColorFactor', [1, 1, 1, 1])[:3], float) * (base if base is not None else 1.0)))
+def _brightest_wall(g):  # the brightest room the wall ceiling binds (issue 3783: the first one can be a dark Glasswright frame)
+    root, mats = _room_mats(g)
+    return max((m for m in g['materials'] if m.get('name') in mats and _bright_ok(m)), key=lambda m: _room_albedo(g, m))
 def interior_bright(g):  # R420: a wall over the shared value ceiling (the chalk-white corridor)
-    m = _room(g, lambda m: _role(m) not in ('bone', 'glass', 'glass_strut', None))
-    m['pbrMetallicRoughness']['baseColorFactor'] = [min(1.0, 4 * c) for c in m['pbrMetallicRoughness']['baseColorFactor'][:3]] + [1]
+    # The planted albedo is 1.5x the faction's wall guide on the brightest such room, measured the way the check measures it.
+    # x4 capped at 1.0 left a dark Glasswright frame (0.167) under the 0.45 guide, so no WARNING came (issue 3783).
+    import interior_trim as IT
+    m = _brightest_wall(g); pbr = m['pbrMetallicRoughness']
+    wall = IT.faction_interior(FAC).get('wall_max', IT.WALL_MAX)
+    k = max(1.5 * wall / max(_room_albedo(g, m), 1e-6), 4.0)
+    pbr['baseColorFactor'] = [k * c for c in pbr.get('baseColorFactor', [1, 1, 1, 1])[:3]] + [1]
 def _lit_room(m): return _role(m) not in ('core', None) and bool(m.get('emissiveTexture')) and max(m.get('emissiveFactor', [0])) > 0
+def _room_light(g, m):  # a room's light per unit of strength, as the check measures it: factor x the emission map's mean
+    import numpy as np
+    em = CE._map_mean(g, src, {}, m.get('emissiveTexture'))
+    return float(np.mean(np.array(m.get('emissiveFactor', [0, 0, 0])[:3], float) * em)) if em is not None else 0.0
+def _brightest_lit(g):  # the lit room with the highest measured light, or None when no room's light measures above zero
+    root, mats = _room_mats(g)
+    lit = [(_room_light(g, m), m) for m in g['materials'] if m.get('name') in mats and _lit_room(m)]
+    lit = [(v, m) for v, m in lit if v > 0]
+    return max(lit, key=lambda vm: vm[0])[1] if lit else None
 def interior_lit(g):  # R555: a lit room's trim light far over the emission guide is a warning, never a fail
-    m = _room(g, _lit_room)
-    m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(emissiveStrength=400.0)
+    # The planted light is four times the shared guide (every faction's guide is at most that), on the brightest lit room,
+    # measured the way the check measures it (factor x strength x the emission map's mean). A flat 400 on the first lit room
+    # was not enough for a nearly black trim map: the Glasswright CD5 frame map (mean about 0.0006) stayed at 0.153 and raised
+    # no warning (issue 3783, Colab ithar batch). The expected WARNING names this room (WARN_EXPECT below).
+    import interior_trim as IT
+    m = _brightest_lit(g)
+    m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(
+        emissiveStrength=max(400.0, 4 * IT.EMISSION_AREA_MAX / _room_light(g, m)))
 def interior_glow(g):  # R420: a non-core room with a constant full-surface light (the neon vat)
     m = _room(g, lambda m: _role(m) not in ('core', None))
     m.pop('emissiveTexture', None); m['emissiveFactor'] = [0.55, 0.85, 0.1]
@@ -256,13 +298,42 @@ def turret_merged(g):   # issue 560: the turrets folded back into the ship mesh 
 def turret_no_mesh(g):
     for n in g['nodes']:
         if re.fullmatch(r'turret_\d+_turn', str(n.get('name', ''))): n['name'] += 'x'
-def flank_no_skin(g):
-    next(n for n in g['nodes'] if 'skin' in n).pop('skin')
-def flank_no_mouth(g):
-    pivot = next(n for n in g['nodes'] if n.get('extras', {}).get('skin_bone'))
-    mouth = next(i for i in pivot['children'] if g['nodes'][i]['name'].startswith('hp_w'))
-    pivot['children'].remove(mouth)
-    g['nodes'][mouth]['name'] = 'x_missing_mouth'
+
+def skin_pivot(n, fitted):
+    ex = n.get('extras') or {}
+    return ex.get('skin_bone') and (ex.get('skin_role') == 'weapon') == fitted
+
+
+def flex_no_skin(g, fitted):
+    pivot = next(n for n in g['nodes'] if skin_pivot(n, fitted))
+    children = list(pivot['children'])
+    while children:
+        node = g['nodes'][children.pop()]
+        if 'skin' in node:
+            node.pop('skin')
+            return
+        children.extend(node.get('children', []))
+    raise ValueError(f'{pivot["name"]}: cannot remove a skin that was not written')
+
+
+def flex_no_muzzle(g, fitted):
+    pivot = next(n for n in g['nodes'] if skin_pivot(n, fitted))
+    muzzle = next(i for i in pivot['children'] if g['nodes'][i]['name'].startswith('hp_w'))
+    pivot['children'].remove(muzzle)
+    g['nodes'][muzzle]['name'] = 'x_missing_muzzle'
+
+
+def ribbon_bad_style(g):
+    pivot = next(n for n in g['nodes'] if skin_pivot(n, True))
+    pivot['extras']['weapon_skin'] = 'unsupported'
+
+
+def iris_no_morph(g):
+    name = first(g, 'hp_w')['extras']['iris']
+    mesh = next(n['mesh'] for n in g['nodes'] if n.get('name') == name)
+    g['meshes'][mesh]['extras'].pop('targetNames')
+
+
 _g0, _blob0 = CE.read_glb(os.path.join(src, code + '.glb'))
 def has(pre): return any(str(n.get('name', '')).startswith(pre) for n in _g0['nodes'])
 SKIPPED = []
@@ -275,6 +346,8 @@ GUNS, BREACH = has('hp_w'), has('hp_breach_')
 want(['no_slot', 'off_mesh', 'backward', 'no_socket'], GUNS,
      (('no_slot', no_slot, 1, f'weapon slot {last} '), ('off_mesh', off_mesh, 1, 'off the mesh'),
       ('backward', backward, 1, 'aimed backward'), ('no_socket', no_socket, 1, 'no extras.socket')))
+if GUNS and first(_g0, 'hp_w').get('extras', {}).get('iris'):
+    CASES += (('iris_no_morph', iris_no_morph, 1, 'no matching IrisOpen blade mesh'),)
 want(['no_core'], has('hp_core'), (('no_core', no_core, 1, 'hp_core'),))
 want(['no_engine'], has('hp_eng_'), (('no_engine', no_engine, 1, 'hp_eng'),))
 if not wing:
@@ -305,8 +378,13 @@ if not wing:
     # the Glasswrights' rooms are all glass, which the wall ceiling does not bind
     want(['interior_bright'], PAINTED and bool(_roles0 - {'bone', 'glass', 'glass_strut', None}),
          (('interior_bright', interior_bright, 1, 'off the faction table'),))
-    want(['interior_lit'], PAINTED and any(_lit_room(m) and m.get('name') in _room_mats(_g0)[1] for m in _g0.get('materials', [])),
-         (('interior_lit', interior_lit, 0, ''),))
+    _lit0 = _brightest_lit(_g0) if PAINTED else None
+    if PAINTED and _lit0 is None and any(_lit_room(m) and m.get('name') in _room_mats(_g0)[1] for m in _g0.get('materials', [])):
+        print('skip interior_lit: no lit room has a measurable light (emissive factor x emission map mean is 0); the pass case still checks the export')
+    elif _lit0 is not None:
+        CASES += (('interior_lit', interior_lit, 0, ''),)
+    else:
+        SKIPPED.append('interior_lit')
     if PAINTED and FAC in ('chorus', 'eclipse'):
         CASES += (('interior_guard', interior_guard, 1, 'Chorus bone' if FAC == 'chorus' else 'is green'),)
 
@@ -323,6 +401,9 @@ def same_side(g, kind):
 for kind in ('rcs', 'board'):
     if sided_points(_g0, kind, 'P') and sided_points(_g0, kind, 'S'):
         CASES += ((f'same_side_{kind}', lambda g, kind=kind: same_side(g, kind), 1, f'hp_{kind} on each side'),)
+if first(_g0, 'hp_eng_') is not None:
+    def engine_bad_shape(g): first(g, 'hp_eng_').setdefault('extras', {})['shape'] = 'hex_prism'
+    CASES += (('engine_bad_shape', engine_bad_shape, 1, 'extras.shape'),)
 if not wing and BREACH and any((m.get('extras') or {}).get('hull_surface') for m in _g0.get('materials', [])):
     CASES += (('no_trim_marker', no_trim_marker, 1, 'from a part (at least'),)
 _turrets = [n for n in _g0['nodes'] if re.fullmatch(r'turret_\d+', str(n.get('name', '')))]
@@ -330,9 +411,13 @@ if _turrets:     # issue 560: only an export that has turrets
     CASES += (('turret_merged', turret_merged, 1, 'merged it into the ship mesh'),)
 if any(not n.get('extras', {}).get('skin_bone') for n in _turrets):
     CASES += (('turret_no_mesh', turret_no_mesh, 1, 'no turning mesh'),)
-if any(n.get('extras', {}).get('skin_bone') for n in _turrets):
-    CASES += (('flank_no_skin', flank_no_skin, 1, 'expected one flank skin'),
-              ('flank_no_mouth', flank_no_mouth, 1, 'one fitted mouth'))
+if any(skin_pivot(n, False) for n in _turrets):
+    CASES += (('flank_no_skin', lambda g: flex_no_skin(g, False), 1, 'expected one flank skin'),
+              ('flank_no_mouth', lambda g: flex_no_muzzle(g, False), 1, 'one fitted mouth'))
+if any(skin_pivot(n, True) for n in _turrets):
+    CASES += (('ribbon_no_skin', lambda g: flex_no_skin(g, True), 1, 'no turning mesh'),
+              ('ribbon_no_muzzle', lambda g: flex_no_muzzle(g, True), 1, 'carries no hp_w muzzle'),
+              ('ribbon_bad_style', ribbon_bad_style, 1, 'invalid tracking ribbon rig'))
 # issue 2404: a destruct v2 export (voidsworn_destruct.v2, the ship json's destruct_v2 switch on) must fail when one surface
 # loses its segment labels and when a joint face loses its partner; a v1-only export is the pass case above, unchanged
 def v2_no_label(g): g['meshes'][next(n for n in g['nodes'] if n.get('name') == code)['mesh']]['primitives'][0]['attributes'].pop('TEXCOORD_2', None)
@@ -448,6 +533,8 @@ if SKIPPED: print('skip', ', '.join(SKIPPED) + ': the export carries none of the
 WARN_EXPECT = dict(interior_bright='WARNING: interior palette', interior_lit='WARNING: interior palette',
                    maps_oversized='floor (allowed, R555')
 if code in CE.TRIM_MASK_PILOTS: WARN_EXPECT['trim_mask'] = 'trim+mask pilot (issue 3065)'
+if 'interior_bright' in [c[0] for c in CASES]: WARN_EXPECT['interior_bright'] = f'WARNING: interior palette: {_brightest_wall(_g0)["name"]} ('
+if globals().get('_lit0') is not None: WARN_EXPECT['interior_lit'] = f'WARNING: interior palette: {_lit0["name"]} ('
 bad = 0; base = os.path.join(src, '_selftest')
 for name, fn, want, why_must in CASES:
     d = os.path.join(base, name); os.makedirs(d, exist_ok=True)

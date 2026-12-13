@@ -307,7 +307,20 @@ function readGpuGo(root) {
     text: first, since: iso(stat(p)?.mtimeMs) };
 }
 
+// gpu_slots.js diskEvidence writes 'DISK_HOLD ' + JSON.stringify(result). '\bdisk\b' never matches
+// inside DISK_HOLD (the underscore is a word character), so read the structured form first (issue 3768).
+function diskHold(why) {
+  const m = /^\s*DISK_HOLD\b\s*(.*)$/.exec(String(why || ''));
+  if (!m) return null;
+  let r = null;
+  try { r = JSON.parse(m[1]); } catch { /* Older free-text DISK_HOLD lines carry no record. */ }
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const gib = v => Number.isSafeInteger(v) && v >= 0 ? Math.round(v / GiB * 10) / 10 : null;
+  return { ask_gib: gib(r.need), required_gib: gib(r.required), free_gib: gib(r.free) };
+}
+
 function gateFor(why) {
+  if (/^\s*DISK_HOLD\b/.test(why)) return 'disk';
   if (/\bgpu_go\.txt\b|board pause|not cleared/i.test(why)) return 'pause';
   if (/\b(?:open pick|pending pick|waiting (?:on|for) (?:Ryan|a pick))\b|\bheld_/i.test(why)) return 'hold';
   if (/\b(?:checks?|pin)\b[^;]*\b(?:stale|not green|not run|pending|failed|red|mismatch)\b|waiting (?:on|for) [^;]*checks|\bstale (?:code|head|pin)\b/i.test(why)) return 'checks';
@@ -400,7 +413,11 @@ function waitingJobs(root, q, go, queued, running, events, previous, now, lookup
     const checksGreen = pin && seen.findLast(r => /\bchecks?\b.*(?:green|success|pending|fail|red)/i.test(r.why) &&
       r.why.toLowerCase().includes(pin));
     const checked = gate === 'hold' || gate === 'pause' ? null : lookup?.(pin);
-    if (checked === 'checks') gate = 'checks';
+    // A live gate stays the current reason; the pin's checks only fill an empty gate and are
+    // reported on their own either way (issue 3768).
+    if (checked === 'checks' && !gate) gate = 'checks';
+    const pin_checks = checked === 'green' ? 'green' : checked === 'checks' ? 'not_green' : 'unknown';
+    const disk = gate === 'disk' && current ? diskHold(current.why) : null;
     const waits_on = gate === 'solo' || gate === 'checks' || gate === 'hold' ? gate : gate ? 'gpu' : null;
     // A queued bat's mtime survives copies, moves and requeues. The first watcher event after
     // the last admission (or our first observation) is only a lower bound on enqueue age.
@@ -424,7 +441,8 @@ function waitingJobs(root, q, go, queued, running, events, previous, now, lookup
     const gpuReady = /^\s*rem PC_GPU_QUEUE=(?:shared|solo|staged)\b/im.test(source) && !/^\s*set\s+"?OJ_SLOT_KIND=cpu\b/im.test(source)
       && (checked === 'green' || (checked == null && !!checksGreen && now - checksGreen.at <= POLL_GAP &&
         /\b(?:green|success)\b/i.test(checksGreen.why) && gateFor(checksGreen.why) !== 'checks'));
-    waits.push({ name, since, attempt, fingerprint, gate, waits_on, wait_since: gate ? changes.at(-1).at : null, running: !!live,
+    waits.push({ name, since, attempt, fingerprint, gate, waits_on, pin_checks, ...(disk ? { disk } : {}),
+      wait_since: gate ? changes.at(-1).at : null, running: !!live,
       gate_changes: changes, idle_eligible: !!(current && gpuReady && ['solo', 'warm_slots', 'lock', 'dead_slot_lease', 'gpu_slot'].includes(gate)) });
   }
   return waits.sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
@@ -619,4 +637,4 @@ function main(argv) {
 if (require.main === module) {
   try { main(process.argv.slice(2)); } catch (e) { console.error('pc_status: ' + e.message); process.exit(1); }
 }
-module.exports = { collect, push, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, claimEvidence, BRANCH, SCHEMA };
+module.exports = { collect, push, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, gateFor, claimEvidence, BRANCH, SCHEMA };

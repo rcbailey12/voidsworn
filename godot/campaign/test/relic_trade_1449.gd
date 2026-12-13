@@ -86,6 +86,14 @@ func _run() -> void:
 		if not await _page(gave, "", ""): return
 		print("PASS: " + name)
 
+	campaign.newRun("vex", "voidsworn")
+	campaign.RUN.relics = ["ledger2"]
+	var funds = campaign.hullFunds()
+	_open("auction")
+	campaign.act("eventChoice", "1")
+	if campaign.RUN.relics.size() != 1 or campaign.RUN.relics.has("ledger2") or campaign.hullFunds() != funds + 40:
+		_fail("the single-piece auction must keep the new lot and the 40 credit rebate"); return
+
 	# 2. The shipyard's Full specs drawer: same lines as the fleet sheet, closed until asked, on shop, captured and regrown hulls
 	campaign.seed_rng(1450)
 	campaign.META["admirals"]["vex"] = true

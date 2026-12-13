@@ -19,9 +19,14 @@ func _init(campaign) -> void: C = campaign
 func fleet_power() -> float:
 	return BattleAPI.RulesScript.fleet_power_for(C.RUN, C.HULLS, C.RARITY, C.derive)
 
+func _meeting(n: Dictionary) -> bool:
+	return not C.jt(n.get("done")) and View.nem_node_is(C, n)
+
 func danger(n: Dictionary) -> Dictionary:
+	return _danger(n, _meeting(n))
+
+func _danger(n: Dictionary, nem: bool) -> Dictionary:
 	var t = n["type"]
-	var nem = not C.jt(n.get("done")) and View.nem_node_is(C, n)   # B4: the Nemesis fight is an elite fight, stronger for each scar and adaptation
 	if not (t in ["battle", "elite", "boss"]) and not nem: return {}   # issue 1175: he can hold a rest or event stop in column 4
 	var R = C.TB["RAMP"]; var s = int(C.RUN["sector"]); var kind = C.battle_node_kind(n, nem)
 	var P = fleet_power()
@@ -102,13 +107,36 @@ func _walk(p: Array, out: Array) -> void:
 func is_repair(n: Dictionary) -> bool: return n["type"] in ["shipyard", "drydock", "field"] or (n.get("rw") is Dictionary and n["rw"].get("k") == "repair")
 func path_stats(p: Array) -> Dictionary:
 	var by = _by_id()
+	var N = View.nem(C)
+	var sector := float(C.RUN["sector"])
+	var hunter_live: bool = bool(C.jt(N)) and not bool(C.jt(N.get("dead"))) and float(N["met"]) < sector and not bool(C.nemBossOnly(N))
+	var hunter_met: bool = not hunter_live
+	var clock: float = float(C.nemClockGet())
+	var strike: bool = bool(C.jt(C.RUN.get("nemStrike")))
+	var clock_mult := float(C.or_(View.nem_beh(C, N).get("clock"), 1)) if hunter_live else 1.0
+	var c4 := float(C.RUN["map"]["cols"].size() - 3)
 	var st = {"fights": 0, "elites": 0, "repairs": 0, "shops": 0, "events": 0, "boons": 0, "refits": 0, "credits": 0, "relics": 0, "danger": 0.0, "worst": 0, "worst_name": "None", "running": [], "repair_before_boss": false}
 	for id in p:
 		var n = by[id]; var t = n["type"]
-		if t in ["battle", "elite", "boss"]:
-			if t != "boss": st["fights"] += 1
-			if t == "elite": st["elites"] += 1; st["relics"] += 1
-			var d = danger(n) if t != "boss" else {}   # the flagship ends every route, so it is left out of the comparison
+		# Project the hunter clock and pending strike along this route (campaign.gd nemNodeIs / nemClockProjection).
+		var meeting := false
+		if not hunter_met and not C.jt(n.get("done")) and t != "boss":
+			var col := float(n["col"])
+			if t != "battle" and t != "elite":
+				meeting = col == c4
+			else:
+				meeting = strike or col >= c4
+		if t != "boss" and (meeting or t in ["battle", "elite"]):
+			if meeting:
+				hunter_met = true
+				strike = false
+			elif not hunter_met and not C.jt(n.get("done")):
+				clock = float(C.clampv(C.jsround((clock + clock_mult) * 2.0) / 2.0, 0, C.NEM_CLOCK))
+				if clock >= float(C.NEM_CLOCK):
+					strike = true
+			st["fights"] += 1
+			if t == "elite" or meeting: st["elites"] += 1; st["relics"] += 1
+			var d := _danger(n, meeting)
 			if not d.is_empty():
 				st["danger"] += d["ratio"]; var bi = band_index(d["band"])
 				if bi > st["worst"] or st["worst_name"] == "None":

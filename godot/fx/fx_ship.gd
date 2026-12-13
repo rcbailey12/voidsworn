@@ -12,6 +12,8 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const CAGE := preload("res://fx/fx_shield_cage.gd")   # issue 3061 (R554): the shield cage
+const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
+const BOOK := preload("res://fx/layers/book.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
@@ -58,10 +60,20 @@ var _eng_mat: ShaderMaterial
 var _eng_rib_mat: ShaderMaterial
 var _eng_gate_written := -1.0
 var _sick_gate_written := -1.0
+var _eng_rib_gate_written := -1.0
+var _sick_rib_gate_written := -1.0
+var _eng_throat_burn_written := -1.0
+var _sick_throat_burn_written := -1.0
 var _eng_length_written := -1.0
 var _sick_length_written := -1.0
 var _eng_throttle_written := -1.0
 var _sick_throttle_written := -1.0
+var _nozzle_layout: Array = []           # issue 3140: built 6-faction throat/plume offsets, shapes, and widths for verification
+var _sunward_nozzle_layout: Array = []   # issue 3140: compatibility alias populated for Sunward builds
+var _recoil_jets: Array = []             # issue 3140: unified authored-mouth recoil RCS jets stepped on the effect clock
+var recoil_rcs_count := 0
+var recoil_rcs_fallback_count := 0
+var last_recoil_rcs: Dictionary = {}
 # Issue 1587: with the engine section at stage 3+, one nozzle (sick_nozzle) is built into its own batches so it can gutter
 # on its own: a shorter plume with gaps, and a cough of smoke as the ship starts to move.
 var sick_nozzle := -1
@@ -70,6 +82,7 @@ var _sick_spark_mat: ShaderMaterial
 var _sick_mat: ShaderMaterial
 var _sick_rib_mat: ShaderMaterial
 var _cough_next := 0.0
+var _cough_sound_next := 0.0
 var _was_moving := false
 var _jammed := {}            # section -> {"k": turret, "next": the next spark pop} (issue 1587)
 var _power_shown := 1.0
@@ -108,6 +121,8 @@ var _shield_mi: MeshInstance3D = null
 var _shield_mat: ShaderMaterial = null
 var _shield_tm: TriangleMesh = null
 var _shield_contacts: Array = []
+var _shield_contact_offset := Vector3.ZERO
+var stage_asset_key := ""
 var _shield_pose := Transform3D.IDENTITY
 # Keep enough recent hulls for a fleet without retaining every asset or pose used in a run.
 const SHIELD_SKIN_CACHE_LIMIT := 48
@@ -207,10 +222,14 @@ var _dip_start := 0.0
 var _dip_duration := 0.0
 var _ref_mi: MeshInstance3D = null
 var _ref0 := Transform3D.IDENTITY
+var _cover_visual: Node3D
+var _cover_pose := Transform3D.IDENTITY
 # Issue 1685 (R411): the faction's one idle motion (fx_idle.gd), behind VS_IDLE_MOTION or rendering/effects/idle_motion,
-# default off. Read once per ship, like wounds_v2. _idle is {} while off, or {node, mat, rows, motion} once built.
+# on by default (Ryan Dec 7 2026). Read once per ship, like wounds_v2. _idle is {} while off, or {node, mat, rows, motion} once built.
 var idle_on := IDLE.enabled()
 var _idle: Dictionary = {}
+var _idle_lamps: Array = []      # issue 3157: the hull's lamp fixtures, {p, n} in the hull frame (IDLE.lamp_points)
+var _idle_lamps_read := false
 var _idle_key := -1      # Reduce flashing (1) and Reduce motion (2) as the batch was built; a change rebuilds it
 
 
@@ -219,6 +238,25 @@ func hull_motion() -> Transform3D:
 	if _ref_mi == null or not is_instance_valid(_ref_mi) or not _ref_mi.is_inside_tree():
 		return Transform3D.IDENTITY
 	return (root.global_transform.affine_inverse() * _ref_mi.global_transform) * _ref0.affine_inverse()
+
+
+# The covered build runs across many frames. By the time it reaches shields and cuts, ShipView
+# has added random idle yaw, pitch, roll, scale and translation. Those already follow the hull
+# through _attach and hull_motion. Use the registered fit once, still reading each part's own pose.
+func cover_frame(node: Node3D, fallback: Transform3D, shield := false) -> Transform3D:
+	var view := root as SHIP_VIEW
+	if not shield and not is_instance_valid(_cover_visual):
+		return fallback
+	var frame := Transform3D.IDENTITY
+	while node != null and node != root and not node.top_level:
+		if node == _cover_visual:
+			return _cover_pose * frame
+		var local := node.transform
+		if shield and view != null and node == view.hull:
+			local.origin = view.hull_base
+		frame = local * frame
+		node = node.get_parent_node_3d()
+	return frame if shield and node == root else fallback
 
 
 # Hang a node at its pose in the hull's add_ship frame (r18; see setup).
@@ -264,6 +302,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	if "fx_clock" in root:
 		root.set("fx_clock", fx)
 	_arr_cache = fx.hull_arrays
+	if fx.stage_hull_stock and r is SHIP_VIEW and not r.hull_res.is_empty():
+		stage_asset_key = SHIP_VIEW.hull_asset_key(r.code, r.hull_res)
+		_surface_stock = fx.stage_surface_stock
 	faction = String(info.get("faction", "voidsworn")).to_lower()
 	fac = fx.faction_info(faction)
 	var cls := String(info.get("cls", ""))
@@ -325,6 +366,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			break
 	if _ref_mi != null:
 		_ref0 = root.global_transform.affine_inverse() * _ref_mi.global_transform
+		if fx.stage_hull_stock and r is SHIP_VIEW and is_instance_valid(r.hull_pivot) and is_instance_valid(r.hull) and r.hull.is_ancestor_of(_ref_mi):
+			_cover_visual = r.hull
+			_cover_pose = r.hull_pivot.transform * r.hull.transform
 	_dmg_root = Node3D.new()
 	_dmg_root.name = "fx_damage"
 	_attach(_dmg_root)
@@ -391,11 +435,14 @@ func _idle_refresh(fx) -> void:
 	_idle_key = (1 if fx.reduce_flashing else 0) + (2 if _reduce_motion() else 0)
 	if squadron or hull == null or not is_instance_valid(_dmg_root):
 		return
-	_idle = IDLE.build(fx, _dmg_root, hull, faction, fac, _seed, fx.reduce_flashing, _reduce_motion())
+	if _idle_lamps.is_empty() and not _idle_lamps_read:
+		_idle_lamps = IDLE.lamp_points(root, meshes, hull.L, faction)   # issue 3157: the hull's own lamp fixtures, read once
+		_idle_lamps_read = true
+	_idle = IDLE.build(fx, _dmg_root, hull, faction, fac, _seed, fx.reduce_flashing, _reduce_motion(), _idle_lamps)
 
 
 func _reduce_motion() -> bool:
-	return is_instance_valid(root) and bool(root.get("calm"))   # ShipView.calm, set per view from the Reduce motion setting
+	return is_instance_valid(root) and root.get("calm") == true   # ShipView.calm (null on a bare stand-in root), set per view from the Reduce motion setting
 
 
 func _idle_step(fx) -> void:
@@ -412,11 +459,16 @@ func _idle_step(fx) -> void:
 # real nozzles; fx draws the engines, so they stay hidden while fx runs the ship (API.md 2; Ryan r12: glows and trails
 # did not line up with the engines). Checked every frame because ShipView shows them again on revive.
 func _hide_placeholder_engines() -> void:
-	var es = root.get("engines")
-	if es is Array:
-		for e in es:
-			if e is Node3D and (e as Node3D).visible:
-				(e as Node3D).visible = false
+	if not is_instance_valid(root):
+		return
+	for key in ["engines", "nozzle_glows"]:
+		var es = root.get(key)
+		if es is Array:
+			for raw_e in es:
+				if is_instance_valid(raw_e):
+					var e := raw_e as Node3D
+					if e != null and e.visible:
+						e.visible = false
 
 
 func remove_collider() -> void:
@@ -462,15 +514,29 @@ func hide_live_hull() -> void:
 			_shield_mi.reparent(parent)
 	_hide_meshes()
 	_hide_attachments()
-	var view := root as SHIP_VIEW
-	if is_instance_valid(view):
-		view.clear_rcs_puffs()
+	_clear_recoil_jets()
+	if is_instance_valid(root):
+		var view := root as SHIP_VIEW
+		if view != null:
+			view.clear_rcs_puffs()
+
+
+func _clear_recoil_jets() -> void:
+	for entry in _recoil_jets:
+		var raw_n: Variant = entry.get("n")
+		if is_instance_valid(raw_n):
+			var node := raw_n as Node3D
+			if node != null:
+				node.hide()
+				node.queue_free()
+	_recoil_jets.clear()
 
 
 func teardown(fx) -> void:
 	clear_rift_pose()
 	gone = true
 	end_brownout()
+	_clear_recoil_jets()
 	if is_instance_valid(root) and root.get("fx_clock") == fx:
 		root.set("fx_clock", null)
 	_hide_attachments()
@@ -547,12 +613,36 @@ static func plume_palette(fac_id: String, fac_info: Dictionary) -> Dictionary:
 		"ithar":
 			return {"core": eng.lerp(weap, 0.58), "wash": eng, "style": 4}
 		"deathless":
+			# R372: Eclipse accents are strictly violet only (never orange or green).
 			var wcore: Color = fac_info.get("weapon_core", eng) if fac_info.get("weapon_core") is Color else eng
-			var ew: Color = wcore.lerp(acc as Color, 0.22) if acc is Color else wcore
+			var ew: Color = wcore.lerp(eng, 0.35)
 			return {"core": eng.lerp(Color(0.94, 0.88, 1.0), 0.45), "wash": ew, "style": 5}
 		_:
-			var vw: Color = (acc as Color).lerp(eng, 0.58) if acc is Color else eng
-			return {"core": Color(1.0, 0.96, 0.86).lerp(eng, 0.18), "wash": vw, "style": 0}
+			# Issue 3140: Sunward forged-iron combustion palette (hot white-gold inner core + deep ember-red outer wash,
+			# zero frost-white washout across the riveted bell rim).
+			var vw: Color = Color(eng.r * 0.86, eng.g * 0.34, eng.b * 0.10)
+			return {"core": Color(1.0, 0.95, 0.78).lerp(eng, 0.12), "wash": vw, "style": 0}
+
+
+static func throat_palette(fac_id: String, _fac_info: Dictionary = {}) -> Dictionary:
+	return SHIP_VIEW.THRUST.throat_palette(fac_id)
+
+
+static func _apply_throat_palette(mat: ShaderMaterial, fac_id: String, mean_aspect := 1.0) -> void:
+	var tpal := throat_palette(fac_id)
+	var deep: Color = tpal["deep"]
+	var mid: Color = tpal["mid"]
+	var hot: Color = tpal["hot"]
+	var burn_c: Color = tpal["burn"]
+	var base_c: Color = tpal["base"]
+	mat.set_shader_parameter("throat_mode", 1.0)
+	mat.set_shader_parameter("throat_style", float(int(tpal["style"])))
+	mat.set_shader_parameter("throat_aspect", clampf(mean_aspect, 0.45, 3.0))
+	mat.set_shader_parameter("throat_deep", Vector3(deep.r, deep.g, deep.b))
+	mat.set_shader_parameter("throat_mid", Vector3(mid.r, mid.g, mid.b))
+	mat.set_shader_parameter("throat_hot", Vector3(hot.r, hot.g, hot.b))
+	mat.set_shader_parameter("throat_burn_col", Vector3(burn_c.r, burn_c.g, burn_c.b))
+	mat.set_shader_parameter("throat_base", Vector3(base_c.r, base_c.g, base_c.b))
 
 
 static func _apply_plume_palette(mat: ShaderMaterial, fac_id: String, fac_info: Dictionary) -> void:
@@ -577,7 +667,14 @@ func _build_engines(fx) -> void:
 	var qs := POOLS.streak_shape() if extra == "embers" else []
 	# Issue 1991: the legacy wound switch must not change the drive's faction exhaust either.
 	var corsair := extra == "soot"
+	var sunward: bool = faction == "voidsworn"
+	var tpal := throat_palette(faction)
+	var default_shape := str(tpal.get("shape", "circle"))
 	eng_soot = corsair
+	_nozzle_layout = []
+	_sunward_nozzle_layout = []
+	var aspect_sum := 0.0
+	var aspect_cnt := 0
 	var q = POOLS.quad_shape()
 	var rs = POOLS.ribbon_shape(14)
 	var b_main = b
@@ -598,20 +695,50 @@ func _build_engines(fx) -> void:
 		var np: Vector3 = nz["p"]
 		var r: float = nz["r"]
 		var nd: Vector3 = nz.get("d", Vector3(-1, 0, 0))
+		var shape: String = str(nz.get("shape", default_shape))
+		if not hull.nozzles_from_kit:
+			shape = default_shape
+		var recess: float = float(nz.get("recess", r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)))
+		var inner_r: float = float(nz.get("inner_r", r * 0.50))
+		var nz_w: float = float(nz.get("width", r * 2.0))
+		var nz_h: float = float(nz.get("height", r * 2.0))
+		var aspect: float = float(nz.get("aspect", nz_w / maxf(nz_h, 1e-4)))
+		aspect_sum += clampf(aspect, 0.45, 3.0)
+		aspect_cnt += 1
 		# velocities below are written for a plume along -X; turned onto this nozzle's own direction
 		var rot := Basis(Quaternion(Vector3(-1, 0, 0), nd)) if nd.dot(Vector3(-1, 0, 0)) > -0.999 else Basis(Vector3.UP, PI)
-		var plume = clampf(1.5 * hull.W, 2.0, 32.0)
-		b.add(q, POOLS.pack(Vector4(np.x, np.y, np.z, -20.0), Vector4(0, 0, 0, 1.0), Vector4(eng.r, eng.g, eng.b, 2.0),
-			Vector4(r * 2.8, r * 2.8, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
-		var acc = fac.get("accent")
-		if acc is Color:
-			# a corona round the core in the faction's second colour (faction look data, accent; three factions set one)
-			b.add(q, POOLS.pack(Vector4(np.x, np.y, np.z, -20.0), Vector4(0, 0, 0, 1.0), Vector4(acc.r, acc.g, acc.b, 0.9),
-				Vector4(r * 5.0, r * 5.0, 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
-		# Issue 2042 item 3: tuck root slightly into the nozzle bell and widen quad for soft outer wash around the bright core.
-		var rp: Vector3 = np - nd * (r * 0.12)
-		rb.add(rs, POOLS.pack(Vector4(rp.x, rp.y, rp.z, 3 if corsair else 0), Vector4(nd.x, nd.y, nd.z, plume), Vector4(eng.r, eng.g, eng.b, 0.92),
-			Vector4(r * 2.15, r * 0.82, fx.rng.randf(), 0), Vector4(-20.0, 1.0, 1.0, 0)))
+		# Issue 3140: 6-faction recessed engine interior seated inside the physical nozzle bell/aperture (zero detached
+		# r * 5.0 corona billboard) and bounded main plume sized to each faction's physical exit geometry.
+		var throat_inset := recess * (0.40 if sunward else (0.35 if (shape == "optic" or shape == "vent") else 0.38))
+		var throat_p: Vector3 = np - nd * throat_inset
+		var throat_d := clampf(inner_r * 2.85, r * 1.10, r * 1.54)
+		if not sunward:
+			match shape:
+				"rect":
+					throat_d = clampf(maxf(nz_w, nz_h) * 0.94, r * 1.15, r * 1.85)
+				"ring":
+					throat_d = clampf(r * 1.58, inner_r * 2.10, r * 1.72)
+				"optic":
+					throat_d = clampf(maxf(nz_w, nz_h) * 0.90, r * 1.15, r * 1.65)
+				"vent":
+					throat_d = clampf(inner_r * 2.65, r * 1.05, r * 1.50)
+				_:
+					throat_d = clampf(inner_r * 2.80, r * 1.12, r * 1.56)
+		b.add(q, POOLS.pack(Vector4(throat_p.x, throat_p.y, throat_p.z, -20.0), Vector4(0, 0, 0, 1.0),
+			Vector4(eng.r, eng.g, eng.b, 1.35), Vector4(throat_d, throat_d, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
+		var plume_inset := recess * (0.45 if sunward else (0.28 if (shape == "optic" or shape == "vent") else 0.38))
+		var rp: Vector3 = np - nd * plume_inset
+		var plume_len := clampf(maxf(1.22 * hull.W, r * 7.5), 2.2, 26.0) if sunward else clampf(maxf(1.35 * hull.W, r * 7.2), 2.2, 30.0)
+		var w0 := minf(nz_w * 0.88, r * 1.66) if sunward else (minf(nz_w * 0.92, r * 1.88) if shape == "rect" else minf(nz_w * 0.86, r * 1.68))
+		var w1 := clampf(inner_r * 0.82, r * 0.34, r * 0.54) if sunward else clampf(inner_r * 0.88, r * 0.36, r * 0.72)
+		rb.add(rs, POOLS.pack(Vector4(rp.x, rp.y, rp.z, 3 if corsair else 0), Vector4(nd.x, nd.y, nd.z, plume_len),
+			Vector4(eng.r, eng.g, eng.b, 0.95 if sunward else 0.92), Vector4(w0, w1, fx.rng.randf(), 0), Vector4(-20.0, 1.0, 1.0, 0)))
+		var layout_row := {"p": np, "d": nd, "r": r, "shape": shape, "width": nz_w, "height": nz_h, "aspect": aspect,
+			"recess": recess, "inner_r": inner_r, "throat_p": throat_p, "throat_d": throat_d,
+			"plume_p": rp, "w0": w0, "w1": w1, "has_corona": false}
+		_nozzle_layout.append(layout_row)
+		if sunward:
+			_sunward_nozzle_layout.append(layout_row)
 		if corsair:
 			# soot coughs (the Corsair exception: haphazard, junky)
 			for k in 9:
@@ -626,17 +753,28 @@ func _build_engines(fx) -> void:
 					Vector4(eng.r * 0.4, eng.g * 0.4, eng.b * 0.3, 0.35), Vector4(r * 0.8, r * 3.0, 20, fx.rng.randf()), Vector4(2.4, 0, 0.6, 0)))
 		elif extra == "embers":
 			# A looping local batch shares the same spark as burst and hit effects.
+			# R372: Eclipse drive embers stay strictly violet (never gold accent from faction_looks.json).
 			var sparks := sick_sparks if ni == sick_nozzle else drive_sparks
+			var ember_tint: Color = eng if faction == "deathless" else Color.TRANSPARENT
 			for k in 3:
 				var v2 := rot * Vector3(-6, fx.rng.randf() - 0.5, fx.rng.randf() - 0.5)
 				var shutter := lerpf(0.035, 0.065, fx.rng.randf())
 				sparks.add(qs, fx.spark_particle(np, -20.0 + k * 1.3, 0.9, faction, 2.2, shutter,
-					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9))
-	_eng_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
-	_eng_rib_mat = fx.mat(SH.RIBBON, 1)
+					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9, ember_tint))
+	var mean_aspect := (aspect_sum / float(aspect_cnt)) if aspect_cnt > 0 else 1.0
+	# Losing a nozzle changes the batch, not this ship's private shaders
+	# or atlas bindings. Refresh the palette and all gate writes below.
+	if _eng_mat == null:
+		_eng_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
+		_eng_rib_mat = fx.mat(SH.RIBBON, 1)
+	_apply_throat_palette(_eng_mat, faction, mean_aspect)
 	_apply_plume_palette(_eng_rib_mat, faction, fac)
 	_eng_gate_written = -1.0
 	_sick_gate_written = -1.0
+	_eng_rib_gate_written = -1.0
+	_sick_rib_gate_written = -1.0
+	_eng_throat_burn_written = -1.0
+	_sick_throat_burn_written = -1.0
 	_eng_length_written = -1.0
 	_sick_length_written = -1.0
 	_eng_throttle_written = -1.0
@@ -649,14 +787,17 @@ func _build_engines(fx) -> void:
 	rb_main.build(_eng_rib_mat, holder, "fx_eng_plumes")
 	_eng_spark_mat = _build_drive_sparks(fx, holder, drive_sparks)
 	_sick_spark_mat = _build_drive_sparks(fx, holder, sick_sparks)
-	_sick_mat = null
-	_sick_rib_mat = null
 	if sick_nozzle >= 0:
-		_sick_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
-		_sick_rib_mat = fx.mat(SH.RIBBON, 1)
+		if _sick_mat == null:
+			_sick_mat = _eng_mat.duplicate()
+			_sick_rib_mat = _eng_rib_mat.duplicate()
+		_apply_throat_palette(_sick_mat, faction, mean_aspect)
 		_apply_plume_palette(_sick_rib_mat, faction, fac)
 		sb.build(_sick_mat, holder, "fx_eng_sick_core")
 		srb.build(_sick_rib_mat, holder, "fx_eng_sick_plume")
+	else:
+		_sick_mat = null
+		_sick_rib_mat = null
 
 
 func _build_drive_sparks(fx, holder: Node3D, batch: POOLS.Batch) -> ShaderMaterial:
@@ -738,6 +879,7 @@ func update(fx, dt: float) -> void:
 		_idle_step(fx)
 	_list_step(dt)
 	_react_step(fx, dt)
+	_step_recoil_jets(dt)
 	_power_step(fx)
 	_status_step(fx)
 	_hide_placeholder_engines()
@@ -799,9 +941,9 @@ func _rest_edge_step() -> bool:
 	return hot > 0.004
 
 
-# Issue 3061: the material the battle warm-up builds for shields (fx.warmup), the one this setting draws.
+# Issue 3061 / 3323: the authored shield material the battle warm-up builds (fx.warmup), the one this setting draws.
 static func shield_warm_material(fx) -> ShaderMaterial:
-	return CAGE.material(fx) if CAGE.on() else fx.mat(SH.SHIELD, 2)
+	return CAGE.material(fx, 0) if CAGE.on() else CAGE.fitted_material(fx, 0)
 
 
 func stop_dead_drive(clock) -> void:
@@ -815,29 +957,68 @@ func stop_dead_drive(clock) -> void:
 func _write_engine_gate(fx, gate: float) -> void:
 	if _eng_mat == null:
 		return
-	if gate != _eng_gate_written:
-		_eng_gate_written = gate
-		_eng_mat.set_shader_parameter("gate", gate)
+	var sunward: bool = faction == "voidsworn"
+	var throat_gate := gate
+	var rib_gate := gate
+	var throat_burn := 0.0
+	var length := 0.0
+	var throttle := 0.0
+	# Issue 3140: parked hulls across all 6 factions keep a recessed interior throat glow with ZERO external plume tail
+	# and ZERO trailing embers; cruise smoothly ramps throat_burn to 1.0 and extends the main plume.
+	# Issue 462 / death_retirement_check: preserve the two-frame death tell flare before cutting both gates dark.
+	var death_flaring: bool = dead and fx.now < float(get_meta("death_flare_until", -1.0)) and gate > 0.001
+	if dead and not death_flaring:
+		throat_burn = 0.0
+		throat_gate = 0.0
+		rib_gate = 0.0
+		length = 0.0
+		throttle = 0.0
+	elif sunward:
+		var burn_u := clampf((_eng_cur - 0.30) / 0.90, 0.0, 1.0)
+		throat_burn = burn_u
+		throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
+		rib_gate = gate * burn_u
+		length = clampf((0.45 + 0.55 * _eng_cur) * burn_u, 0.0, 1.8)
+		throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
+	else:
+		var burn_u := clampf((_eng_cur - 0.30) / 0.70, 0.0, 1.0)
+		throat_burn = burn_u
+		throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
+		rib_gate = gate * burn_u
+		length = clampf((0.5 + 0.5 * _eng_cur) * burn_u, 0.0, 1.8)
+		throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
+	if throat_gate != _eng_gate_written:
+		_eng_gate_written = throat_gate
+		_eng_mat.set_shader_parameter("gate", throat_gate)
+	if rib_gate != _eng_rib_gate_written:
+		_eng_rib_gate_written = rib_gate
 		if _eng_spark_mat != null:
-			_eng_spark_mat.set_shader_parameter("gate", gate)
-		_eng_rib_mat.set_shader_parameter("gate", gate)
-	var length := clampf(0.5 + 0.5 * _eng_cur, 0.0, 1.8)
+			_eng_spark_mat.set_shader_parameter("gate", rib_gate)
+		_eng_rib_mat.set_shader_parameter("gate", rib_gate)
+	if throat_burn != _eng_throat_burn_written:
+		_eng_throat_burn_written = throat_burn
+		_eng_mat.set_shader_parameter("throat_burn", throat_burn)
 	if length != _eng_length_written:
 		_eng_length_written = length
 		_eng_rib_mat.set_shader_parameter("lenk", length)
-	var throttle := clampf(_eng_cur / 1.4, 0.15, 1.4)
 	if throttle != _eng_throttle_written:
 		_eng_throttle_written = throttle
 		_eng_rib_mat.set_shader_parameter("throttle_k", throttle)
 	if _sick_mat != null:
 		var sick_factor := sick_gate(fx.now, fx.reduce_flashing)
-		var sick_drive_gate := gate * sick_factor
-		if sick_drive_gate != _sick_gate_written:
-			_sick_gate_written = sick_drive_gate
-			_sick_mat.set_shader_parameter("gate", sick_drive_gate)
+		var sick_throat_gate := throat_gate * sick_factor
+		var sick_rib_gate := rib_gate * sick_factor
+		if sick_throat_gate != _sick_gate_written:
+			_sick_gate_written = sick_throat_gate
+			_sick_mat.set_shader_parameter("gate", sick_throat_gate)
+		if sick_rib_gate != _sick_rib_gate_written:
+			_sick_rib_gate_written = sick_rib_gate
 			if _sick_spark_mat != null:
-				_sick_spark_mat.set_shader_parameter("gate", sick_drive_gate)
-			_sick_rib_mat.set_shader_parameter("gate", sick_drive_gate)
+				_sick_spark_mat.set_shader_parameter("gate", sick_rib_gate)
+			_sick_rib_mat.set_shader_parameter("gate", sick_rib_gate)
+		if throat_burn != _sick_throat_burn_written:
+			_sick_throat_burn_written = throat_burn
+			_sick_mat.set_shader_parameter("throat_burn", throat_burn)
 		var sick_length := length * _sick_len
 		if sick_length != _sick_length_written:
 			_sick_length_written = sick_length
@@ -878,6 +1059,13 @@ func _update_trails(fx, _moved: bool) -> bool:
 	# Let old exhaust cool in place, without sampling or anchoring to the pinched or hidden hull.
 	var rift_pose: bool = _rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)
 	var active_burn: bool = not rift_pose and (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
+	var parked_hold := false
+	if faction == "voidsworn" and not flaring and _moving <= 0.0 and engine_level <= 1.05:
+		active_burn = false
+	elif not flaring and not _moved and _moving <= 0.0 and engine_level <= 1.05 and lvl <= 0.35:
+		# Issue 3140 / build_d_check: parked non-Sunward hulls seed at most 1 invisible destination anchor sample
+		# (so Blink/warp restart works without a bridge) and never grow a visible 2-point parked trail.
+		parked_hold = true
 	var xfm := Transform3D.IDENTITY
 	if active_burn:
 		xfm = xf()
@@ -891,12 +1079,13 @@ func _update_trails(fx, _moved: bool) -> bool:
 		# or throttling down never drags old exhaust along with the nozzle.
 		# (issue 1581, OpenAI review F4: no fresh exhaust while the battle has the drive cold, even as the plume eases down)
 		var start := Vector3.ZERO
-		var anchored := active_burn and not dead_nozzles.has(ti)
+		var anchored := active_burn and not parked_hold and not dead_nozzles.has(ti)
 		if active_burn:
 			# Issue 2042 item 2: anchor the trail root directly to the live nozzle (no stern gap).
 			start = xfm * (t["p"] as Vector3)
 			var move := 0.0 if hist.is_empty() else (hist[0][0] as Vector3).distance_to(start)
-			if hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)):
+			var can_sample: bool = hist.is_empty() if parked_hold else (hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)))
+			if can_sample:
 				# A sick or dead nozzle still lays dim samples so the old ribbon fades through the gap.
 				var lvl_t := 0.0
 				if anchored:
@@ -966,29 +1155,31 @@ func _build_shield(fx) -> void:
 		shielded = false
 		return
 	var sc: Color = colour
-	var sph = SphereMesh.new()
-	sph.radius = 1.0
-	sph.height = 2.0
-	sph.radial_segments = 64
-	sph.rings = 32
 	# Ryan, Nov 18 (issue 1045): the fitted skin replaces the R297 egg default.
 	# Select the egg with rendering/effects/shield_shape="egg" or VS_SHIELD_SHAPE=egg.
 	var shape := OS.get_environment("VS_SHIELD_SHAPE")
 	if shape.is_empty():
 		shape = str(ProjectSettings.get_setting("rendering/effects/shield_shape", "fitted"))
-	# Issue 3061 (R554): the cage replaces the tight fitted shell and its shader; VS_SHIELD_LOOK=fitted is the control.
+	# Issue 3061 (R554) / 3323 (6.9a): authored Blender shield atlases on both the cage and the fitted control.
 	_cage = CAGE.on()
 	_rest_edge = _cage and CAGE.rest_edge()
-	var skin: Mesh = _shield_skin(fx) if shape == "fitted" else sph
+	var st: int = int(fac["shield_style"])
+	_shield_mat = CAGE.material(fx, st) if _cage else CAGE.fitted_material(fx, st)
+	var skin: Mesh = _shield_skin(fx) if shape == "fitted" else null
 	if skin == null:
+		var sph := SphereMesh.new()
+		sph.radius = 1.0
+		sph.height = 2.0
+		sph.radial_segments = 64
+		sph.rings = 32
+		sph.material = _shield_mat
 		skin = sph
-	_shield_mat = CAGE.material(fx) if _cage else fx.mat(SH.SHIELD, 2)
 	_shield_mat.set_shader_parameter("fitted_shape", _shield_tm != null)
 	_shield_mat.set_shader_parameter("col", Vector3(sc.r, sc.g, sc.b) * 2.2)
 	var contact := SH.shield_contact_color(faction, sc)
 	_shield_mat.set_shader_parameter("contact_col", Vector3(contact.r, contact.g, contact.b) * 2.2)
 	_shield_mat.set_shader_parameter("rad", hull.shield_radii())
-	_shield_mat.set_shader_parameter("style", int(fac["shield_style"]))
+	_shield_mat.set_shader_parameter("style", st)
 	_fail_look = fail_look_setting()
 	_fail_low = fail_low_setting()
 	_shield_mat.set_shader_parameter("brk_look", _fail_look)
@@ -1029,23 +1220,15 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	var box := AABB()
 	var view := root as SHIP_VIEW
 	var visual: Node3D = view.hull if view != null else null
-	var bob := visual.position - view.hull_base if visual != null else Vector3.ZERO
+	var registered := is_instance_valid(_cover_visual)
+	var bob := visual.position - view.hull_base if visual != null and not registered else Vector3.ZERO
 	for m in meshes:
 		if not is_instance_valid(m): continue
 		var mi := m as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
 		# Compose local transforms to avoid roundoff from world position and facing.
-		var frame := Transform3D.IDENTITY
-		var part: Node3D = mi
-		while part != root and part != null and not part.top_level:
-			var local := part.transform
-			if part == visual:
-				local.origin = view.hull_base
-			frame = local * frame
-			part = part.get_parent_node_3d()
-		if part != root:
-			frame = root.global_transform.affine_inverse() * mi.global_transform
+		var frame := cover_frame(mi, root.global_transform.affine_inverse() * mi.global_transform, true)
 		var bounds: AABB = frame * mi.mesh.get_aabb()
 		box = bounds if frames.is_empty() else box.merge(bounds)
 		frames[mi] = frame
@@ -1072,21 +1255,22 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		key = SHIELD_CACHE.key_for(box, faces, CAGE.shape_tag(_cage))
 		if fx != null: fx.pend("shield_key", t_f)
 		if fkey != "":
-			keys[fkey] = key
 			if _session_shield_keys.size() >= SESSION_KEY_LIMIT:
 				_session_shield_keys.erase(_session_shield_keys.keys()[0])
 			_session_shield_keys[fkey] = key
+	if fkey != "":
+		keys[fkey] = key   # Include session hits when parking this fleet's colliders.
 	var arrays: Array = _shield_skin_arrays.get(key, [])
-	if arrays.is_empty() and faces.is_empty():
-		faces = HULL.faces_of(root, meshes, null, frames)
 	if arrays.is_empty():
 		arrays = SHIELD_CACHE.read_skin(key)
 		if not arrays.is_empty():
 			_remember_shield_skin(key, arrays)
-		elif fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
-			fx.queue_shield_skin(self, key, box, faces, bob)
-			return null
 		else:
+			if faces.is_empty():
+				faces = HULL.faces_of(root, meshes, null, frames)
+			if fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
+				fx.queue_shield_skin(self, key, box, faces, bob)
+				return null
 			arrays = _bake_shield_skin(box, faces, _cage)
 			if arrays.is_empty():
 				return null
@@ -1094,24 +1278,50 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	return _posed_skin(fx, key, arrays, bob)
 
 
-# Issue 1289: posing a fitted skin (copy, offset, upload, hit collider) cost every arriving ship 100 ms or more in its
-# arrival frame, cache hit or not. A pose depends only on the cached skin and its offset from the core, so the battle's
-# effects keep each pose they built (fx.shield_poses, freed with the battle) and a second ship of the same hull shares it.
-# Both are read only after this: the shield draws the mesh with its own material and hit tests read the collider.
+# Issue 1289: the per-encounter pose cache avoids rebuilding the collider on arrival.
+# Issue 3055: the stage instead keeps the collider in hull space so a different idle pose is still a hit.
 func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
-	var off := bob - hull.shield_centre()
-	var pk := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, off.x, off.y, off.z]
 	var poses = fx.get("shield_poses") if fx != null else null
-	if poses is Dictionary and (poses as Dictionary).has(pk):
-		var e: Array = poses[pk]
-		_shield_tm = e[1]
-		_shield_contacts = e[2]
-		return e[0]
+	if not poses is Dictionary:
+		return _pose_shield_skin(arrays, bob)
+	var offset := bob - hull.shield_centre()
+	if not fx.stage_hull_stock:
+		var pose_key := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, offset.x, offset.y, offset.z]
+		if poses.has(pose_key):
+			var pose: Array = poses[pose_key]
+			_shield_tm = pose[1]
+			_shield_contacts = pose[2]
+			_shield_contact_offset = Vector3.ZERO
+			return pose[0]
+		var pose_start := Time.get_ticks_usec()
+		var posed := _pose_shield_skin(arrays, bob)
+		if poses.size() >= 32:
+			poses.erase(poses.keys()[0])
+		poses[pose_key] = [posed, _shield_tm, _shield_contacts]
+		fx.pend("shield_pose", pose_start)
+		return posed
+	var pk := [hull.code, key]
 	var t0 := Time.get_ticks_usec()
-	var skin := _pose_shield_skin(arrays, bob)
-	if poses is Dictionary:
-		poses[pk] = [skin, _shield_tm, _shield_contacts]
-		fx.pend("shield_pose", t0)
+	# Keep exactly the old render vertices, including their offset from the core for the shield shader.
+	var skin := _translated_shield_skin(arrays, offset)
+	if poses.has(pk):
+		var e: Array = poses[pk]
+		poses.erase(pk)
+		poses[pk] = e
+		_shield_tm = e[0]
+		_shield_contacts = e[1]
+	else:
+		# The triangle collider and its ray samples only translate with bob. Cache them in hull space.
+		_shield_tm = TriangleMesh.new()
+		_shield_tm.create_from_faces(Transform3D(Basis.IDENTITY, -offset) * skin.get_faces())
+		var bounds := skin.get_aabb()
+		bounds.position -= offset
+		_cache_shield_contacts(bounds, arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_NORMAL])
+		if poses.size() >= 32:
+			poses.erase(poses.keys()[0])
+		poses[pk] = [_shield_tm, _shield_contacts]
+	_shield_contact_offset = offset
+	fx.pend("shield_pose", t0)
 	return skin
 
 
@@ -1139,13 +1349,20 @@ func install_shield_skin(arrays: Array, bob: Vector3, fx = null, key := "") -> v
 func _pose_shield_skin(arrays: Array, bob: Vector3) -> ArrayMesh:
 	# The cache is in the unbobbed frame. Hits and the shader use coordinates
 	# relative to the active core, just as they do for the egg.
-	var posed := arrays.duplicate()
-	posed[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, bob - hull.shield_centre()) * (posed[Mesh.ARRAY_VERTEX] as PackedVector3Array)
-	var skin := ArrayMesh.new()
-	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
+	var skin := _translated_shield_skin(arrays, bob - hull.shield_centre())
+	_shield_contact_offset = Vector3.ZERO
 	_shield_tm = TriangleMesh.new()
 	_shield_tm.create_from_faces(skin.get_faces())
-	_cache_shield_contacts(skin.get_aabb(), posed[Mesh.ARRAY_VERTEX], posed[Mesh.ARRAY_NORMAL])
+	var offset := Transform3D(Basis.IDENTITY, bob - hull.shield_centre())
+	_cache_shield_contacts(skin.get_aabb(), offset * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array), arrays[Mesh.ARRAY_NORMAL])
+	return skin
+
+
+static func _translated_shield_skin(arrays: Array, offset: Vector3) -> ArrayMesh:
+	var posed := arrays.duplicate()
+	posed[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, offset) * (posed[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	var skin := ArrayMesh.new()
+	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
 	return skin
 
 
@@ -1447,7 +1664,7 @@ func sampled_shield_point(from_world: Vector3, hp: Dictionary) -> Dictionary:
 		var points: PackedVector3Array = entry[0]
 		var normals: PackedVector3Array = entry[1]
 		for i in points.size():
-			var p := points[i]
+			var p := points[i] + _shield_contact_offset
 			var pn := normals[i]
 			var delta := p - aim
 			var depth := delta.dot(toward)
@@ -1487,7 +1704,8 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 	var tgt = (aim_local - hull.shield_centre()) if aim_local != Vector3.INF else Vector3.ZERO
 	var d = (tgt - o).normalized()
 	if exact and _shield_tm != null:
-		var hit := _shield_tm.intersect_ray(o, d)
+		var local_o: Vector3 = o - _shield_contact_offset
+		var hit := _shield_tm.intersect_ray(local_o, d)
 		if hit.is_empty():
 			# A ray at the centre can pass through a ring hole. Aim at real hull
 			# instead; never return an invisible egg contact for a fitted skin.
@@ -1499,7 +1717,7 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 					best = q.distance_squared_to(o)
 					nearest = q
 			d = (nearest - o).normalized()
-			hit = _shield_tm.intersect_ray(o, d)
+			hit = _shield_tm.intersect_ray(local_o, d)
 		if hit.is_empty():
 			# Degenerate aim or an origin inside the skin: a mesh corner is still
 			# on the visible surface. Keep its actual face normal.
@@ -1508,11 +1726,11 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 			for i in range(0, faces.size(), 3):
 				for corner in 3:
 					var p := faces[i + corner]
-					if p.distance_squared_to(o) < best:
-						best = p.distance_squared_to(o)
+					if p.distance_squared_to(local_o) < best:
+						best = p.distance_squared_to(local_o)
 						hit = {"position": p, "normal": (faces[i+2] - faces[i]).cross(faces[i+1] - faces[i]).normalized()}
 		if not hit.is_empty():
-			var hp: Vector3 = hit["position"]
+			var hp: Vector3 = hit["position"] + _shield_contact_offset
 			var hn: Vector3 = hit["normal"]
 			if hn.dot(d) > 0.0: hn = -hn
 			return _book_shield_contact(hp, hn)
@@ -1619,6 +1837,17 @@ func _break_aim(quad: int, hit_lp: Vector3) -> Vector3:
 	return hull.quad_dir(quad)
 
 
+# A fitted shield need not be convex. Keep the shot's contact when one is
+# available, since the radial ray can hit another part of the same skin.
+func _break_contact(qd: Vector3, reach: float, hit_lp: Vector3) -> Dictionary:
+	var contact := shield_point(to_world(hull.shield_centre() + qd * reach))
+	if hit_lp.is_finite() and hit_lp.length() > 1e-4:
+		contact["local"] = hit_lp
+		contact["lp"] = hit_lp + hull.shield_centre()
+		WEAP._refresh_surface_contact(self, contact)
+	return contact
+
+
 func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	if _shield_mat == null:
 		return
@@ -1638,7 +1867,7 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_shield_until = maxf(_shield_until, T + 1.45)
 	_shield_mat.set_shader_parameter("brk_win", 1.6)
 	var rad = hull.shield_radii()
-	var contact := shield_point(to_world(hull.shield_centre() + qd * rad.length() * 2.0))
+	var contact := _break_contact(qd, rad.length() * 2.0, hit_lp)
 	var lp: Vector3 = contact["local"]
 	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
@@ -1651,21 +1880,14 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	fx.shake(T, 0.18, wp)
 	match st:
 		0:
-			# The gold veil cracks at the contact, then sparks move away from the live shield.
-			for i in 64:
-				var fine := i >= 40
-				var offset: Vector3 = fx.rdir() * (4.0 if fine else 3.0) * k
-				var at: float = T + fx.rng.randf() * (0.5 if fine else 0.4)
-				var life: float = (0.9 if fine else 0.3) + fx.rng.randf() * (0.6 if fine else 0.4)
+			# Authored Blender veil-break threads and shatter ring (RULEBOOK 6.9a, issue 3323).
+			for i in 6:
+				var at: float = T + i * 0.08
 				fx.later(at, func l_veil_break() -> void:
 					WEAP._refresh_surface_contact(self, contact)
-					var speed: float = 3.0 if fine else 8.0 + fx.rng.randf() * 16.0
-					var v: Vector3 = fx.rcone(contact["n"], 1.0 if fine else 1.4) * speed * k
-					fx.spark((contact["p"] as Vector3) + offset, at, life, faction, 2.0 if fine else 6.0,
-						0.06 if fine else 0.08, 0.05 * k if fine else 0.14, v, 0.5 if fine else 1.8,
-						0.0, 0.0, fx.SparkRole.SHIELD))
+					SHIELD_LAYER.break_sparks(fx, contact["p"], contact["n"], at, k, faction, 10, false, sc))
 		2:
-			# Corsair: it sputters, flickers and dies in patches, with sparks only (R297).
+			# Corsair: sputtering patch breaks with authored Blender arcs and thread bursts.
 			for j in 5:
 				var at: float = T + j * 0.12 + fx.rng.randf() * 0.05
 				var outward: Vector3 = (qd + fx.rdir() * 0.3).normalized()
@@ -1675,24 +1897,18 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 					var p: Vector3 = patch["p"]
 					var n: Vector3 = patch["n"]
 					_shield_flash(fx, p, at, sc.lerp(Color(1, 0.6, 0.3), 0.4), 3.0 * k, 4.0, 0.1)
-					for i in 8:
-						fx.spark(p, at, 0.3 + fx.rng.randf() * 0.3, faction, 6.0, 0.05, 0.12,
-							fx.rcone(n, 1.0) * (8 + fx.rng.randf() * 12) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD))
+					SHIELD_LAYER.break_sparks(fx, p, n, at, k * 0.8, faction, 8, false, sc))
+		1:
+			SHIELD_LAYER.lattice_break(fx, wp, wn, T, k, sc)
 		_:
-			# Meridian lattice cells and Glasswright glints travel freely only once shed.
-			var lattice := st == 1
-			for i in (36 if lattice else 30):
-				var offset: Vector3 = fx.rdir() * 5.0 * k
-				var at: float = T + fx.rng.randf() * (0.15 if lattice else 0.5)
-				var life: float = (0.6 if lattice else 1.2) + fx.rng.randf() * (0.5 if lattice else 0.8)
+			for i in 6:
+				var at: float = T + i * 0.08
 				fx.later(at, func l_shield_shard() -> void:
 					WEAP._refresh_surface_contact(self, contact)
-					var speed: float = 6.0 + fx.rng.randf() * 10.0 if lattice else 2.0 + fx.rng.randf() * 4.0
-					var v: Vector3 = fx.rcone(contact["n"], 0.9 if lattice else 1.2) * speed * k
-					fx.spr((contact["p"] as Vector3) + offset, at, life, sc, 3.0 if lattice else 2.2,
-						(0.5 if lattice else 0.7) * k, (0.3 if lattice else 0.2) * k, 16, v,
-						0.8 if lattice else 0.4, 0.0 if lattice else 1.5))
-			if not lattice: fx.spr(wp, T, 1.0, sc, 1.6, 6.0 * k, 14.0 * k, 18)
+					var p: Vector3 = (contact["p"] as Vector3) + fx.rdir() * 2.5 * k
+					var n: Vector3 = contact["n"]
+					BOOK.draw(fx, "lw_impact_glints", p, n, at, 3.0 * k, 0.95, sc, 2.0, n * 2.0 * k, 1.0, 1.0, 5.0, self))
+			SHIELD_LAYER.break_shock(fx, wp, wn, T, k, sc, 7.5 * k, 0.65, true, self)
 
 # Issue 1078, shear: one crack network runs from the struck side over the whole field (the shader draws it, timed by
 # how far each point is from the struck facing); sparks race along the surface with the front, so the failure reads as
@@ -1711,7 +1927,7 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_brk_until = maxf(_brk_until, T + SHEAR_FRONT + 0.4)
 	var rad = hull.shield_radii()
 	var reach: float = rad.length() * 2.0
-	var contact := shield_point(to_world(hull.shield_centre() + qd * reach))
+	var contact := _break_contact(qd, reach, hit_lp)
 	var lp: Vector3 = contact["local"]
 	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
@@ -1722,6 +1938,8 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.4), 8.0 * k, 8.0, 0.18, true)
 	fx.light(wp + wn * 2.0, T, 0.7, 6.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.16, wp)
+	if st == 1:
+		SHIELD_LAYER.lattice_break(fx, wp, wn, T, k, sc)
 	# the front: points spread from the contact to the far side, each lit when the front reaches it
 	var n := 16 if st != 1 else 12
 	for i in n:
@@ -1730,30 +1948,22 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		var ti: float = T + (1.0 - d.dot(qd)) * 0.5 * SHEAR_FRONT
 		var pi := shield_point(to_world(hull.shield_centre() + d * reach))
 		var stut := 1.0 if st != 2 else (0.5 + 0.5 * float(i % 2))
-		for j in 3:
-			var at: float = ti + j * 0.03
-			fx.later(at, func l_shear_spark() -> void:
-				WEAP._refresh_surface_contact(self, contact)
-				WEAP._refresh_surface_contact(self, pi)
-				var pw: Vector3 = pi["p"]
-				var nw: Vector3 = pi["n"]
-				var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
-				if run.is_zero_approx(): run = fx.rcone(nw, 1.5).slide(nw).normalized()
-				fx.spark(pw, at, 0.22 + fx.rng.randf() * 0.12, faction, 6.0 * stut, 0.1, 0.12,
-					(run + fx.rdir() * 0.25) * (14 + fx.rng.randf() * 10) * k, 2.2, 0.0, 0.0, fx.SparkRole.SHIELD))
-		if st in [1, 3]:
+		fx.later(ti, func l_shear_spark() -> void:
+			WEAP._refresh_surface_contact(self, contact)
+			WEAP._refresh_surface_contact(self, pi)
+			var pw: Vector3 = pi["p"]
+			var nw: Vector3 = pi["n"]
+			var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
+			if run.is_zero_approx(): run = fx.rcone(nw, 1.5).slide(nw).normalized()
+			var kind := "lw_impact_glints" if st == 3 else ("lw_impact_threads_rockets" if st == 2 else "lw_impact_threads_macro")
+			BOOK.draw(fx, kind, pw, (run + nw * 0.25).normalized(), ti, 2.0 * k, 0.36, sc, 1.7 * stut, Vector3.ZERO, 1.0, 1.0, 4.0, self))
+		if st == 3:
 			fx.later(ti, func l_shear_shard() -> void:
 				WEAP._refresh_surface_contact(self, contact)
 				WEAP._refresh_surface_contact(self, pi)
 				var pw: Vector3 = pi["p"]
 				var nw: Vector3 = pi["n"]
-				if st == 1:
-					var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
-					fx.spr(pw, ti, 0.6 + fx.rng.randf() * 0.4, sc, 2.6, 0.45 * k, 0.25 * k, 16,
-						(nw + run * 0.5) * (4 + fx.rng.randf() * 4) * k, 0.8)
-				else:
-					fx.spr(pw, ti, 0.9 + fx.rng.randf() * 0.5, sc, 2.0, 0.6 * k, 0.2 * k, 16,
-						nw * (1.5 + fx.rng.randf() * 2) * k, 0.4, 1.5))
+				BOOK.draw(fx, "lw_impact_glints", pw, nw, ti, 2.2 * k, 0.85, sc, 1.8, nw * 1.5 * k, 1.0, 1.0, 4.0, self))
 
 # Issue 1078, collapse: the cleaner failure. The field flashes once, evenly, then one bright band closes over it from the
 # far side into the breach and the field pinches out there in a small knot and a flat ring of sparks. No crackle, no
@@ -1786,20 +1996,25 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_shield_until = maxf(_shield_until, T + (close + 0.4 if _cage else maxf(1.45, close + 0.75)))
 	_brk_until = maxf(_brk_until, T + close + COLLAPSE_TAIL)
 	var rad = hull.shield_radii()
-	var contact := shield_point(to_world(hull.shield_centre() + qd * rad.length() * 2.0))
+	var contact := _break_contact(qd, rad.length() * 2.0, hit_lp)
 	var lp: Vector3 = contact["local"]
 	if hit_lp.is_finite() and hit_lp.length() > 1e-4:
 		# the knot and its sparks sit where the shot struck, not where the radial ray met the skin (a fitted skin is not
-		# convex, so the two can differ)
-		lp = hit_lp
-		contact["lp"] = hit_lp + hull.shield_centre()
+		# convex, so the two can differ); keep contact["ln"] aligned to the actual outward shield normal at hit_lp.
+		var hit_n: Vector3 = (hit_lp / (rad * rad)).normalized()
+		if _shield_tm != null:
+			var rh := _shield_tm.intersect_ray(hit_lp + hit_n * rad.length() * 0.5, -hit_n)
+			if not rh.is_empty():
+				var hn: Vector3 = rh["normal"]
+				hit_n = -hn if hn.dot(hit_n) < 0.0 else hn
+		contact["ln"] = hit_n
 	WEAP._refresh_surface_contact(self, contact)
 	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
 	shield_hit(fx, lp, T, 0.7, rad.length() * 0.3 / fx.unit, 0.5, 0.0)
 	var sc: Color = fac["shield"]
 	var k = scale_k()
-	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.3), 6.0 * k, 6.0, 0.15, true)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.12), 2.4 * k, 3.2, 0.14, true)
 	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.12, wp)
 	# the knot where the field closes, and its ring of sparks flat along the hull
@@ -1810,24 +2025,23 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		WEAP._refresh_surface_contact(self, contact)
 		var p: Vector3 = contact["p"]
 		var n: Vector3 = contact["n"]
-		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.5), 5.0 * k * gk, 7.0, 0.14)
+		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.18), 2.2 * k * gk, 3.4, 0.12)
 		fx.light(p + n * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
-		var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-		var t2 := n.cross(t1)
-		for i in 18:
-			var a: float = TAU * (float(i) + fx.rng.randf() * 0.4) / 18.0
-			var v: Vector3 = (t1 * cos(a) + t2 * sin(a) + n * 0.15) * (10 + fx.rng.randf() * 6) * k
-			fx.spark(p, Tk, 0.25 + fx.rng.randf() * 0.1, faction, 5.0, 0.08, 0.12, v, 2.5, 0.0, 0.0, fx.SparkRole.SHIELD))
+		# Compact additive faction-tinted shatter ring and sparks at the closing knot (RULEBOOK 6.9a, issue 3323 r2).
+		SHIELD_LAYER.break_shock(fx, p, n, Tk, k * gk, sc, 2.8 * k * gk, 0.20, true, self)
+		SHIELD_LAYER.break_sparks(fx, p, n, Tk, k * gk, faction, 12, false, sc))
 	if _cage:
 		_cage_break_bits(fx, qd, T, close)
 
 
-# Issue 3061 (R554): each faction's break throws its own pieces as the closing band reaches them (the shader times the
-# same band: it reaches a point at facing f, dist (1 - f) / 2, at 0.08 + (1 - dist) * (close - 0.08) seconds).
-# Meridian hex cells pop off the lattice, Glasswright prism glints shed, Sunward gold veil sheets spark, Hullbreaker
-# patches sputter red. The ray to each point is cast once here, as the old breaks did.
+# Issue 3061 (R554) / 3323 (6.9a): each faction's break throws its own authored Blender pieces as the closing band
+# reaches them (the shader times the same band: 0.08 + (1 - dist) * (close - 0.08) seconds).
+# Meridian shatters only at the knot. Glasswright prism glints shed, Sunward veil threads flare, Hullbreaker
+# patches sputter red arcs.
 func _cage_break_bits(fx, qd: Vector3, T: float, close: float) -> void:
 	var st: int = int(fac["shield_style"])
+	if st == 1:
+		return  # The collapse knot owns the single Meridian shatter.
 	var sc: Color = fac["shield"]
 	var k = scale_k()
 	var reach: float = hull.shield_radii().length() * 2.0
@@ -1848,35 +2062,36 @@ func _cage_bit(fx, st: int, sc: Color, k: float, pi: Dictionary, at: float) -> v
 	WEAP._refresh_surface_contact(self, pi)
 	var p: Vector3 = pi["p"]
 	var n: Vector3 = pi["n"]
+	var calm := 0.65 if fx.reduce_flashing else 1.0
 	match st:
-		1:
-			for j in 3:
-				fx.spr(p + fx.rdir() * 1.2 * k, at, 0.35 + fx.rng.randf() * 0.2, sc.lerp(Color.WHITE, 0.35), 2.6,
-					0.45 * k, 0.25 * k, 16, fx.rcone(n, 0.8) * (5.0 + fx.rng.randf() * 6.0) * k, 0.8)
 		3:
-			# prism slivers: short needles in the cascade's three hues, flicked along the glass (Neon r1: no white dots)
+			# Prism slivers: authored Blender glints in the cascade's three hues (no white dots, no straight-line sparks)
 			for j in 3:
 				var tint: Color = [Color(1.0, 0.22, 0.3), Color(0.25, 1.0, 0.5), Color(0.3, 0.45, 1.0)][j]
-				fx.spark(p + fx.rdir() * 0.6 * k, at + j * 0.03, 0.22 + fx.rng.randf() * 0.12, faction, 2.4, 0.05, 0.06,
-					(fx.rcone(n, 1.2).slide(n) + n * 0.35) * (5.0 + fx.rng.randf() * 5.0) * k, 2.5, 0.0, 0.0,
-					fx.SparkRole.SHIELD, tint)
+				var axis: Vector3 = (fx.rcone(n, 1.1).slide(n) + n * 0.35).normalized()
+				SHIELD_LAYER.draw_emissive(fx, "lw_impact_glints", p + fx.rdir() * 0.5 * k, axis, at + j * 0.03,
+					1.8 * k, 0.34, tint, 1.5 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
 		0:
-			for j in 4:
-				fx.spark(p, at, 0.25 + fx.rng.randf() * 0.15, faction, 4.0, 0.06, 0.1,
-					(fx.rcone(n, 1.4).slide(n) + n * 0.2) * (8.0 + fx.rng.randf() * 8.0) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
+			var axis: Vector3 = (fx.rcone(n, 1.2).slide(n) + n * 0.25).normalized()
+			SHIELD_LAYER.draw_emissive(fx, "lw_impact_threads_macro", p, axis, at, 2.0 * k, 0.36, sc.lerp(Color.WHITE, 0.18),
+				1.5 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
 		_:
-			for j in 3:
-				fx.spark(p, at + j * 0.05, 0.2 + fx.rng.randf() * 0.15, faction, 4.0, 0.05, 0.1,
-					fx.rcone(n, 1.0) * (6.0 + fx.rng.randf() * 8.0) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
+			var axis: Vector3 = (fx.rcone(n, 1.0) + n * 0.2).normalized()
+			SHIELD_LAYER.draw_emissive(fx, "lw_impact_threads_rockets", p, axis, at, 2.0 * k, 0.34, sc,
+				1.6 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
+			SHIELD_LAYER.draw_emissive(fx, "lw_shield_arc_gauss", p - n * 0.4 * k, n, at + 0.04, 1.5 * k, 0.26,
+				sc.lerp(Color(1.0, 0.55, 0.2), 0.30), 1.3 * calm, Vector3.ZERO, 0.9, 1.0, 4.0, self)
 
 
-# Match pop's comfort booking and soft fallback, without its free-standing disc.
+# Match pop's comfort booking and soft fallback using additive authored Blender flipbook (RULEBOOK 6.9a, issue 3323 r2).
 func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float, hero := false) -> bool:
 	var booked: bool = fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life, false, hero)
 	if booked:
-		fx._emit_spr(p, T, life, col, intensity, size * 0.6, size, 0)
+		SHIELD_LAYER.draw_emissive(fx, "lw_muzzle_pop", p, Vector3.UP, T, size, life, col, intensity * 0.65,
+			Vector3.ZERO, 1.0, 0.0, SH.flash_sprite_floor(0, 0.0), self, 0.0 if not fx.reduce_flashing else 1.0)
 	else:
-		fx.spr(p, T, maxf(life * 3.0, 0.4), col, minf(intensity, 3.0) * 0.4, size * 0.5, size * 1.2, 18)
+		SHIELD_LAYER.draw_emissive(fx, "lw_muzzle_pop", p, Vector3.UP, T, size, maxf(life * 2.5, 0.4), col,
+			minf(intensity, 3.0) * 0.35, Vector3.ZERO, 0.85, 0.0, 0.0, self, 1.0)
 	return booked
 
 
@@ -2079,7 +2294,11 @@ func _rcs(fx) -> void:
 		# the attach point service starts it at the authored hp_rcs nearest that corner, else on the plating a ray
 		# finds on the line from the corner to the hull centre (the run 7 ray), else nowhere (skipped and counted).
 		var outward: Vector3 = rp - hull.c
-		var h: Dictionary = hull.jet(rp, hull.c, outward)
+		var out_n: Vector3 = outward.normalized() if outward.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
+		var want_gd: Vector3 = -t
+		if want_gd.dot(out_n) < 0.15:
+			want_gd = out_n
+		var h: Dictionary = hull.jet(rp, hull.c, outward, want_gd)
 		if h.is_empty():
 			continue
 		var wp: Vector3 = to_world(h["p"])
@@ -2089,6 +2308,12 @@ func _rcs(fx) -> void:
 		if gd.dot(n) < 0.15:
 			gd = n
 		var axis := dir_world(gd)
+		var use_unified_rcs: bool = faction == "voidsworn" or bool(hull.rcs_mouths_authored)
+		if use_unified_rcs:
+			# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's authored-mouth SH.RCS_JET emitter.
+			if _emit_recoil_rcs(fx, faction, h, gd, wp, axis, 0.85 if braking else 0.55) and wp.is_finite():
+				fx.record_spawn(self, wp)
+			continue
 		fx.record_spawn(self, wp)
 		match faction:
 			"ithar":
@@ -2103,6 +2328,121 @@ func _rcs(fx) -> void:
 				var gv: Vector3 = axis * (5.0 + fx.rng.randf() * 3.0) * k
 				fx.spr(wp, fx.now, 0.35, gas, 0.6, 0.12 * k, 0.9 * k, 7, gv, 2.5)
 				fx.spr(wp, fx.now, 0.06, core, 1.5, 0.08 * k, 0.15 * k, 18)
+
+
+func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
+	return _emit_recoil_rcs(fx, "voidsworn", hit, local_d, world_p, world_d, strength)
+
+
+func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
+	var local_p: Vector3 = hit["p"] as Vector3
+	if not local_p.is_finite():
+		return false
+	var allow_fallback: bool = not bool(hull.rcs_mouths_authored)
+	var emit_local_d: Vector3 = SHIP_VIEW.rcs_emit_dir(hit, local_d, allow_fallback)
+	if emit_local_d == Vector3.ZERO:
+		return false
+	var in_tree: bool = is_instance_valid(root) and root.is_inside_tree()
+	var ship_xf: Transform3D = xf() if in_tree else Transform3D.IDENTITY
+	if in_tree and not ship_xf.is_finite():
+		return false
+	var emit_world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * emit_local_d) if in_tree else SHIP_VIEW.finite_unit_dir(world_d)
+	if emit_world_d == Vector3.ZERO:
+		return false
+	var bore_samples: Array[Dictionary] = SHIP_VIEW.rcs_bore_samples(fac_id, hit, emit_local_d, hull.L, allow_fallback)
+	if bore_samples.is_empty():
+		return false
+	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec(fac_id, hull.L, strength, true, 0.0, 0.0, false, 1.0, 0.55, bore_samples.size())
+	var bore_origins: Array[Vector3] = []
+	var bore_offsets: Array[Vector3] = []
+	var bore_worlds: Array[Vector3] = []
+	var bore_dirs: Array[Vector3] = []
+	var bore_world_dirs: Array[Vector3] = []
+	for bs in bore_samples:
+		var origin: Vector3 = bs["p"]
+		var bore_local_d: Vector3 = bs["d"]
+		if not origin.is_finite():
+			return false
+		var off: Vector3 = origin - local_p
+		var bw: Vector3 = (ship_xf * origin) if in_tree else world_p
+		if not off.is_finite() or not bw.is_finite():
+			return false
+		var b_world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * bore_local_d) if in_tree else SHIP_VIEW.finite_unit_dir(bore_local_d)
+		if b_world_d == Vector3.ZERO:
+			bore_local_d = emit_local_d
+			b_world_d = emit_world_d
+		bore_origins.append(origin)
+		bore_offsets.append(off)
+		bore_worlds.append(bw)
+		bore_dirs.append(bore_local_d)
+		bore_world_dirs.append(b_world_d)
+	var seed_val: float = fx.rng.randf()
+	recoil_rcs_count += 1
+	if not hit.has("mouths"):
+		recoil_rcs_fallback_count += 1
+	last_recoil_rcs = {
+		"p": local_p, "d": emit_local_d, "mouth_dir": hit.get("mouth_dir", Vector3.ZERO),
+		"world_d": emit_world_d, "bore_worlds": bore_worlds,
+		"bore_dirs": bore_dirs, "bore_world_dirs": bore_world_dirs,
+		"len": float(spec["len"]), "w_root": float(spec["w_root"]),
+		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
+		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
+		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")),
+		"authored_gas": float(spec["authored_gas"]), "shader": "SH.RCS_JET",
+	}
+	if dead or gone or not is_instance_valid(root):
+		return true
+	for bi in bore_origins.size():
+		var bore_local: Vector3 = bore_origins[bi]
+		var bore_world: Vector3 = bore_worlds[bi]
+		var bore_local_d: Vector3 = bore_dirs[bi]
+		var bore_world_d: Vector3 = bore_world_dirs[bi]
+		var mi: MeshInstance3D = SHIP_VIEW.build_rcs_jet(fac_id, bore_world_d, float(spec["len"]),
+			float(spec["w_root"]), float(spec["w_tip"]), float(spec["alpha"]), fposmod(seed_val + float(bi) * 0.37, 1.0))
+		mi.name = "fx_rcs_recoil_%d" % bi
+		mi.top_level = true
+		root.add_child(mi)
+		mi.global_position = bore_world
+		_recoil_jets.append({"n": mi, "p": bore_local, "d": bore_local_d, "t": 0.0, "life": float(spec["life"])})
+	return true
+
+
+func _step_recoil_jets(dt: float) -> void:
+	if _recoil_jets.is_empty():
+		return
+	var in_tree: bool = is_instance_valid(root) and root.is_inside_tree()
+	var ship_xf: Transform3D = xf() if in_tree else Transform3D.IDENTITY
+	var xf_ok: bool = (not in_tree) or ship_xf.is_finite()
+	for i in range(_recoil_jets.size() - 1, -1, -1):
+		var entry: Dictionary = _recoil_jets[i]
+		var next_t: float = float(entry["t"]) + dt
+		entry["t"] = next_t
+		var life: float = maxf(float(entry["life"]), 1e-4)
+		var raw_n: Variant = entry.get("n")
+		var valid_n: bool = is_instance_valid(raw_n)
+		if dead or gone or next_t >= life or not valid_n or not is_instance_valid(root):
+			if valid_n:
+				var dead_mi := raw_n as GeometryInstance3D
+				if dead_mi != null:
+					dead_mi.hide()
+					dead_mi.queue_free()
+			_recoil_jets.remove_at(i)
+			continue
+		var mi := raw_n as GeometryInstance3D
+		if mi == null:
+			_recoil_jets.remove_at(i)
+			continue
+		if in_tree:
+			var world_p: Vector3 = (ship_xf * (entry["p"] as Vector3)) if xf_ok else Vector3.INF
+			var world_d: Vector3 = SHIP_VIEW.finite_unit_dir(ship_xf.basis * (entry["d"] as Vector3)) if xf_ok else Vector3.ZERO
+			if not world_p.is_finite() or world_d == Vector3.ZERO:
+				mi.hide()
+				mi.queue_free()
+				_recoil_jets.remove_at(i)
+				continue
+			mi.global_position = world_p
+			mi.set_instance_shader_parameter("jet_dir", world_d)
+		mi.set_instance_shader_parameter("age_u", clampf(next_t / life, 0.0, 1.0))
 
 
 # Stutter is about the hit outcome. Recoil and fully absorbed impacts can still move the hull.
@@ -2560,15 +2900,13 @@ func _anchor(i: int, kind: String) -> Dictionary:
 			h = hull.breach_point(i, 0)
 		elif kind == "b":
 			h = hull.breach_point(i, 1, Vector2(0.15, 0.75))
+		if h.is_empty() and kind == "b":
+			# Issue 2966 r11 (Neon look r10: the breach row's hole jumped onto the dorsal spine): the second hole was a
+			# draw from the weapon aim stream, so any change in the shots fired before it moved it. It has its own
+			# stream now, the same spot on the same hull every time.
+			h = hull.site_sample(i, 1, Vector2(0.15, 0.75), 0.0)
 		if h.is_empty():
 			h = hull.surface_sample(i, 2.5, "breach" if kind in ["a", "b"] else "scorch")
-			if kind == "b" and not h.is_empty():
-				for t in 32:
-					var c: Dictionary = hull.random_sample(i, 0.0)
-					var ny = (c["n"] as Vector3).y
-					if ny > 0.15 and ny < 0.75:
-						h = {"p": c["p"], "n": c["n"]}
-						break
 		if h.is_empty():
 			return {}
 		if kind in ["a", "b"]:
@@ -2791,11 +3129,14 @@ func _plan(fx, i: int, st: int) -> Array:
 	return out
 
 
-# The weapon marks drawn now: per section at most [2, 2, 3, 4, 4][stage] (all of them on a repaired, scarred section).
+# Max shows the entire bounded hit history. Other tiers and scaled-down
+# benchmarks keep the stage budget, except on a repaired, scarred section.
 # Issue 1235 (Neon audit F1.3): the cap kept the OLDEST marks, so after two early grazes a later torpedo was stored,
 # rebuilt for, and never drawn. Heavy marks (blast, ion, ram, a weight 3+ weapon) come first, then the newest; the
 # kept marks are returned in their stored order, so the rebuilt geometry does not reshuffle.
 func visible_marks(fx) -> Array:
+	if fx.quality == "max" and fx.cap_k >= 1.0:
+		return _marks.duplicate()
 	var pick := {}
 	for sec in 3:
 		var cap: int = int(round(float([2, 2, 3, 4, 4][stage[sec]]) * fx.cap_k))
@@ -2854,6 +3195,9 @@ func _dmg_request(fx) -> void:
 		if _orig.is_empty():
 			return
 	var work := BREACH.RebuildWork.new()
+	# Replacing _dmg_job used to free every lip, skin and inside array on the
+	# next hit. Release those references on the rebuild worker instead.
+	work.retire(_dmg_job.get("out", {}))
 	work.surface_cache = _dmg_surface_cache
 	_dmg_surface_cache = {}
 	# Keep the result holder with the inputs so FX can retire both safely when a battle ends mid-rebuild.
@@ -3087,13 +3431,42 @@ func _repair_marks(fx, i: int) -> void:
 # Read a hull surface once per battle. Fragments keep sampling these original
 # UVs even when the damage rebuild and death cut need the changed surface.
 var _arr_cache := {}
+const STAGE_SURFACE_LIMIT := 128
+var _surface_stock := {}
 
 
-func arrays_of(am: ArrayMesh, si: int) -> Array:
+func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
 	var key := [am.get_instance_id(), si]
 	if not _arr_cache.has(key):
-		_arr_cache[key] = am.surface_get_arrays(si)
+		var stock_key := [stage_asset_key, am.get_instance_id(), si] if not stage_asset_key.is_empty() else []
+		if not stock_key.is_empty() and _surface_stock.has(stock_key):
+			var entry: Variant = _surface_stock[stock_key]
+			_surface_stock.erase(stock_key)
+			var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() == 2 and entry[0] is WeakRef else null
+			if ref != null and ref.get_ref() == am:
+				_surface_stock[stock_key] = entry
+				_arr_cache[key] = entry[1]
+				return _arr_cache[key]
+		var arrays := am.surface_get_arrays(si)
+		_arr_cache[key] = arrays
+		if warm and not stock_key.is_empty():
+			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				prune_surface_stock(_surface_stock)
+			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				_surface_stock.erase(_surface_stock.keys()[0])
+			_surface_stock[stock_key] = [weakref(am), arrays]
 	return _arr_cache[key]
+
+
+static func prune_surface_stock(stock: Dictionary) -> int:
+	var dropped := 0
+	for key in stock.keys():
+		var entry: Variant = stock[key]
+		var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() >= 2 and entry[0] is WeakRef else null
+		if ref == null or ref.get_ref() == null:
+			stock.erase(key)
+			dropped += 1
+	return dropped
 
 
 func damage_surface(fx, mi: MeshInstance3D, si: int, src: Material) -> ShaderMaterial:
@@ -3410,6 +3783,7 @@ func _clear_wing_smoke() -> void:
 #   - a hit that pushes a section into stage 3 or 4: a one-shot blowout jet of vapour and a few tumbling bits
 #   - a felt hull hit (crit, ion, lance, heavy shot): hit_power browns the hull's lights out (fx_flick) for about half a second
 const SICK_LEN := 0.6          # the sick nozzle's plume length against the others (the brief: about 40% shorter)
+const COUGH_SOUND_GAP := 3.0
 const COUGH_GAP := 0.7         # seconds between two coughs of the sick nozzle
 const BLOWOUT_LIFE := 1.2
 
@@ -3449,9 +3823,14 @@ func _cough(fx) -> void:
 		for j in 4:
 			fx.spr(p + d * r * 0.5, fx.now + j * 0.06, 0.9 + 0.2 * fx.rng.randf(), col, 0.55, r * 1.1, r * 4.2, kind,
 				fx.rcone(d, 0.35) * r * (5.0 + 3.0 * fx.rng.randf()), 2.0)
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
 	for j in (0 if faction == "chorus" else 5):   # issue 1741: a Chorus drive coughs spores, no sparks
 		fx.spark(p + d * r * 0.4, fx.now + fx.rng.randf() * 0.12, 0.18 + 0.12 * fx.rng.randf(), faction, 3.0,
-			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE)
+			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
+	# Keep the smoke responsive on short moves without repeating the recording.
+	if fx.now >= _cough_sound_next:
+		_cue(fx, "cough", p)
+		_cough_sound_next = fx.now + COUGH_SOUND_GAP
 	_wlog(["cough", sick_nozzle, fx.now])
 
 
@@ -3647,13 +4026,14 @@ func _stern_sparks(fx) -> void:
 	_wlog(["stern_spark", dead_nozzles.size(), fx.now])
 	if faction == "chorus":
 		return   # a dead Chorus drive only coughs its spores (_cough)
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
 	for ni in dead_nozzles:
 		var nz: Dictionary = hull.nozzles[ni]
 		var p := to_world(nz["p"])
 		var d := dir_world(nz.get("d", Vector3(-1, 0, 0))).normalized()
 		for j in 3:
 			fx.spark(p, fx.now + fx.rng.randf() * 0.1, 0.16 + 0.1 * fx.rng.randf(), faction, 3.0, 0.05, 0.07,
-				fx.rcone(d, 0.7) * float(nz["r"]) * (6.0 + 4.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE)
+				fx.rcone(d, 0.7) * float(nz["r"]) * (6.0 + 4.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
 
 
 # The knocked-out slots as shown, the turrets jammed for them and the slots whose fixed mount smokes (for the checks).

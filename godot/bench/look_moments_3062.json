@@ -1,0 +1,137 @@
+{
+ "about": "Issue 3062 (R554 items 2 and 8): the landmark light. The slice ships V16_37 and I15_11 held intact on the dead-star board (the Hollow Sun disc is the key: amber, grazing, long shadows) and on the open board (fill from the backdrop planet), cameras 170 and 26. Run control (main) and the PR head from the same rows file.",
+ "cameras": [
+  170,
+  26
+ ],
+ "cell": [
+  960,
+  540
+ ],
+ "crop": {
+  "170": [
+   960,
+   540
+  ],
+  "26": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "l3062_ds_V16_37",
+   "group": "3062 landmark light (dead-star board)",
+   "label": "V16_37 Sunward Vigil intact, held: dead-star board, lit by the Hollow Sun disc",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "do": "hold",
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ],
+   "deadstar": true
+  },
+  {
+   "id": "l3062_ds_I15_11",
+   "group": "3062 landmark light (dead-star board)",
+   "label": "I15_11 Glasswright Prism intact, held: dead-star board, lit by the Hollow Sun disc",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "do": "hold",
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ],
+   "deadstar": true
+  },
+  {
+   "id": "l3062_pl_V16_37",
+   "group": "3062 landmark light (planet board)",
+   "label": "V16_37 Sunward Vigil intact, held: planet board, fill from the backdrop planet",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "do": "hold",
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "l3062_pl_I15_11",
+   "group": "3062 landmark light (planet board)",
+   "label": "I15_11 Glasswright Prism intact, held: planet board, fill from the backdrop planet",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "do": "hold",
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  }
+ ]
+}

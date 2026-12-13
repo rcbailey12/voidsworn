@@ -1,0 +1,38 @@
+{
+  "source_commit": "176e293a507008e5ba08637897f1fde479a0dcbb",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "campaign_map_D1.png",
+  "date": "2026-12-07T22:12:23Z",
+  "sources": [
+    {
+      "source_commit": "176e293a507008e5ba08637897f1fde479a0dcbb",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    982,
+    552,
+    1080
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "3fb72fcd940a8d59d1d18912fe64d77dc3403fed8e01ae2d94126561742df585"
+  ],
+  "stamp_template_sha256": "3fb72fcd940a8d59d1d18912fe64d77dc3403fed8e01ae2d94126561742df585",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABkklEQVR4nO3XsQ2AQBAEsX9EAtRCRED/ndHFgITdwF42unns2wCAypotfdx9nW+fAPAL08cDQGlJ1wD4PeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA8AoPdNXAZileGwcAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "d6a8fab671afc9b2e0f6a47269b2c50a8207b03eb8bec3daafcd4e90086ff421"
+}

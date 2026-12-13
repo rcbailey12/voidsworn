@@ -176,6 +176,10 @@ func opening(nem, sector: int, seed := 0, ctx: Dictionary = {}, spoken = null) -
 		return ""
 	var F := _fac(nem)
 	if sector >= 3:
+		var memory = ctx.get("story_memory", spoken)
+		if ctx.get("flags") is Dictionary and (not (memory is Dictionary) or not memory.has("final_hail")):
+			if memory is Dictionary: memory["final_hail"] = true
+			return final_hail(nem, ctx["flags"], seed, ctx)
 		return fill(_pick(F.get("final"), nem, "final", seed, spoken), nem, ctx)
 	var met := int(nem.get("beaten", 0)) > 0 or int(nem.get("scars", 0)) > 0
 	if met:

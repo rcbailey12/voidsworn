@@ -130,6 +130,7 @@ func _run() -> void:
 		fx.volley(a.id, kind, b.id, {"shots": [true], "hits": [hit]})
 		_check(b.hull.calls > 0, "%s keeps first-surface rays" % kind)
 	_guided(a, b)
+	_bow_launch(a)
 	for weapon in ["torp", "htorp", "startorp"]:
 		_hero_flash(weapon)
 	_projectiles()
@@ -216,6 +217,32 @@ func _guided(a, b) -> void:
 	a.hull.test_muzzles = []
 
 
+func _bow_launch(a) -> void:
+	# C13 exports an orthogonal frame: up is still up, the barrel points forward.
+	var seat := Vector3(7, -1, 0)
+	var origin: Vector3 = a.to_world(seat)
+	var guns: Array = a.hull.points["gun"]
+	var extra := {}
+	guns.append({"p": seat, "n": Vector3.UP, "f": Vector3.RIGHT, "weapon": "torp", "ex": extra})
+	for bore in [false, true]:
+		if bore:
+			extra["launch_along_bore"] = true
+		for side in [-1, 0, 1]:
+			var to: Vector3 = origin + a.dir_world(Vector3(1, 0, side)) * 40.0
+			WEAP._launch(fx, "torp", origin, a.dir_world(Vector3.UP), to, 1.0, 3.0, Color.WHITE,
+				{"engine": Color.WHITE}, 0.75, 0, false, a, null, 1.0, "chorus")
+			var p: Dictionary = fx.dstate["proj"].pop_back()
+			var expected: Vector3 = a.dir_world(Vector3.RIGHT if bore else Vector3.UP)
+			_check(p["mouth"]["n"].is_equal_approx(expected) and p["ed"].is_equal_approx(
+				WEAP._launch_dir(expected, origin, to)), "booked slide and live hatch use the same tube axis")
+			if bore:
+				_check(p["ed"].is_equal_approx(expected), "C13 clears the bore before steering")
+			else:
+				_check(is_equal_approx(p["ed"].y, WEAP.LAUNCH_MAX_RISE), "deck launch keeps its rise")
+			p["mesh"].queue_free()
+	guns.pop_back()
+
+
 func _hero_flash(weapon: String) -> void:
 	var effects := FX.new()
 	effects.manual = true
@@ -238,10 +265,21 @@ func _hero_flash(weapon: String) -> void:
 		"%s %s the hero flash slot through the combined shot path" % [weapon, "takes" if hero else "leaves"])
 	effects.now = at + 0.02
 	effects.step(0.0)
+	var cards := effects.find_children("*", "MeshInstance3D", true, false)
+	if preload("res://fx/fx_layers.gd").on("impact"):
+		var flash_key := "impact|weapons/impact/flash_" if weapon == "startorp" else "lw_flash_sunward_heavy_hit"
+		for key in [flash_key, "core_body"]:
+			var n_live := cards.filter(func(n: Node) -> bool:
+				return n.get_meta("pic_key", "") == key and n.get_meta("pic_live", false)).size()
+			_check(n_live == 1, "%s layered hit schedules one %s, not %d" % [weapon, key, n_live])
+		var tight := effects.find_child("fx_staged_body", true, false) as MeshInstance3D
+		_check(tight != null and (tight.material_override as ShaderMaterial).get_shader_parameter("impact_tight") == (weapon != "startorp"),
+			"%s layered body is the tight ordnance fire (the star keeps its own)" % weapon)
+		effects.free()
+		return
 	var flash := effects.find_child("fx_staged_flash", true, false) as MeshInstance3D
 	var body := effects.find_child("fx_staged_body", true, false) as MeshInstance3D
 	_check(flash != null and body != null, "%s schedules both flash and smoke body" % weapon)
-	var cards := effects.find_children("*", "MeshInstance3D", true, false)
 	for key in ["impact|weapons/impact/flash_", "core_body"]:
 		var count := cards.filter(func(n: Node) -> bool:
 			return n.get_meta("pic_key", "") == key and n.get_meta("pic_live", false)).size()
@@ -282,7 +320,8 @@ func _projectiles() -> void:
 		and motor.get_shader_parameter("throttle") == 1.0
 		and is_equal_approx(float(c.get_meta("exhaust").get_shader_parameter("born")), fx.now)
 		and c.get_meta("exhaust").get_shader_parameter("tear_normal") == Vector3.UP
-		and c.get_node("corona").visible, "reused body resets pose, tint, exhaust time and layers")
+		and (c.get_node("corona").visible if not c.has_meta("baked_body") else (c.get_meta("baked_body")[1] as Node3D).visible),
+		"reused body resets pose, tint, exhaust time and layers")
 	WEAP._projectile_free(fx, {"mesh": b})
 	WEAP._projectile_free(fx, {"mesh": c})
 	WEAP._projectile_free(fx, {"mesh": d})

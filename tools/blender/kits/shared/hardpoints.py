@@ -7,6 +7,8 @@
 # Node axes for every type: local -Z is the effect's forward (the barrel, plume, launch, breach tangent or party direction),
 # local +Y is the effect's up (the mount normal, ship up or outward surface normal), local +X completes the right-handed frame.
 
+import math
+
 # Point types the game needs. The name pattern is a Python regular expression; <n> is the 0-based counter per type and slot.
 TYPES = (
     dict(kind='gun', pattern=r'hp_w(\d+)_([A-Za-z0-9_]+)_([FTPS])_(\d+)',
@@ -15,7 +17,8 @@ TYPES = (
          required='at least one per weapon slot of data.js (slot order), as many as the hull has barrels'),
     dict(kind='engine', pattern=r'hp_eng_(\d+)',
          what='engine exit', axes='-Z out of the bell along the plume (aft), +Y ship up',
-         extras=('kind', 'radius', 'engine'), required='at least one on every ship that has an engine'),
+         extras=('kind', 'radius', 'engine', 'shape', 'width', 'height', 'aspect', 'recess', 'inner_r', 'aperture'),
+         required='at least one on every ship that has an engine'),
     dict(kind='bay', pattern=r'hp_bay_(\d+)',
          what='hangar mouth and launch point', axes='-Z out of the mouth along the launch direction, +Y ship up',
          extras=('kind', 'hangar'), required='at least one when data.js gives the ship a hangar'),
@@ -29,7 +32,7 @@ TYPES = (
          extras=('kind',), required='exactly one on every ship'),
     dict(kind='rcs', pattern=r'hp_rcs_(\d+)',
          what='braking puff origin (attitude thruster)', axes='-Z along the braking thrust (forward for a braking burn), +Y ship up',
-         extras=('kind', 'side'), required='two, one port and one starboard, on the forward half'),
+         extras=('kind', 'side', 'radius', 'mouths', 'mouth_dir', 'mouth_dirs'), required='two, one port and one starboard, on the forward half'),
     dict(kind='board', pattern=r'hp_board_(\d+)',
          what='boarding origin', axes='-Z out of the hull toward the target (the side normal at rest), +Y ship up',
          extras=('kind', 'side'), required='two, one port and one starboard, on the mid hull'),
@@ -55,8 +58,229 @@ FACTION_ALIAS = {
     'ithar': 'ithar', 'glasswrights': 'ithar', 'the glasswrights': 'ithar',
     'deathless': 'deathless', 'eclipse': 'deathless', 'the eclipse': 'deathless',
     'chorus': 'chorus', 'the chorus': 'chorus',
-    'hegemony': 'hegemony', 'hegemony navy': 'hegemony',
+    'hegemony': 'hegemony', 'hegemony navy': 'hegemony', 'meridian': 'hegemony', 'meridian directorate': 'hegemony',
 }
+
+# Issue 3140: physical engine nozzle shapes carried on hp_eng_* extras so Godot fits throat glows and plumes
+# to each faction's real geometry instead of circular billboard approximations.
+ENGINE_SHAPES = {
+    'voidsworn': 'circle',
+    'corsair': 'circle',
+    'hegemony': 'rect',
+    'deathless': 'ring',
+    'ithar': 'optic',
+    'chorus': 'vent',
+}
+VALID_ENGINE_SHAPES = tuple(sorted(set(ENGINE_SHAPES.values())))
+ENGINE_META_KEYS = ('shape', 'width', 'height', 'aspect', 'recess', 'inner_r')
+
+
+def engine_shape(faction):
+    """Canonical physical engine nozzle shape for a faction: circle, rect, ring, optic, or vent."""
+    return ENGINE_SHAPES.get(faction_key(faction), 'circle')
+
+
+def engine_nozzle_extras(entry, faction):
+    """Build hp_eng_* node extras from a recipe engine record, keeping full compatibility with aperture/radius."""
+    radius = float(entry['radius'])
+    ex = dict(kind='engine', radius=radius, engine=entry['name'])
+    aperture = entry.get('aperture')
+    if aperture is not None:
+        ex['aperture'] = [float(v) for v in aperture]
+    raw_shape = entry.get('shape')
+    shape = str(raw_shape).strip().lower() if raw_shape else ('rect' if aperture is not None else engine_shape(faction))
+    if shape not in VALID_ENGINE_SHAPES:
+        raise ValueError(f'engine {entry.get("name", "?")}: unknown nozzle shape {shape!r} (valid: {", ".join(VALID_ENGINE_SHAPES)})')
+    ex['shape'] = shape
+    if 'width' in entry and entry['width'] is not None:
+        width = float(entry['width'])
+    elif aperture is not None and len(aperture) >= 2:
+        width = float(aperture[0])
+    else:
+        width = 2.0 * radius
+    if 'height' in entry and entry['height'] is not None:
+        height = float(entry['height'])
+    elif aperture is not None and len(aperture) >= 2:
+        height = float(aperture[1])
+    else:
+        height = 2.0 * radius
+    if 'aspect' in entry and entry['aspect'] is not None:
+        aspect = float(entry['aspect'])
+    else:
+        aspect = width / max(height, 1e-6)
+    if 'recess' in entry and entry['recess'] is not None:
+        recess = float(entry['recess'])
+    else:
+        recess = radius * (0.25 if shape in ('optic', 'vent') else 0.44)
+    if 'inner_r' in entry and entry['inner_r'] is not None:
+        inner_r = float(entry['inner_r'])
+    else:
+        inner_r = min(width, height) * 0.45 if shape == 'rect' else radius * 0.50
+    ex['width'] = round(width, 6)
+    ex['height'] = round(height, 6)
+    ex['aspect'] = round(aspect, 6)
+    ex['recess'] = round(recess, 6)
+    ex['inner_r'] = round(inner_r, 6)
+    return ex
+
+
+MAX_FINITE_FLOAT32 = 1e30
+
+
+def _is_real_number(v):
+    """True only for finite real numbers (int/float) within safe float32 range, never booleans or numeric strings."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        fv = float(v)
+    except (OverflowError, TypeError, ValueError):
+        return False
+    return math.isfinite(fv) and abs(fv) <= MAX_FINITE_FLOAT32
+
+
+def engine_metadata_problems(name, extras):
+    """Validate optional issue 3140 nozzle geometry extras when present on an hp_eng_* node (legacy exports pass)."""
+    probs = []
+    if 'shape' in extras:
+        raw_shape = extras.get('shape')
+        shape = raw_shape.strip().lower() if isinstance(raw_shape, str) else ''
+        if shape not in VALID_ENGINE_SHAPES:
+            probs.append(f'{name}: extras.shape is {raw_shape!r}, not one of {", ".join(VALID_ENGINE_SHAPES)}')
+    for key in ('width', 'height', 'aspect', 'inner_r'):
+        if key in extras:
+            raw_v = extras[key]
+            if not _is_real_number(raw_v):
+                probs.append(f'{name}: extras.{key} must be a finite number ({raw_v!r})')
+                continue
+            val = float(raw_v)
+            if not (val > 0.0):
+                probs.append(f'{name}: extras.{key} must be positive ({val})')
+    if 'recess' in extras:
+        raw_rec = extras['recess']
+        if not _is_real_number(raw_rec):
+            probs.append(f'{name}: extras.recess must be a finite number ({raw_rec!r})')
+        elif float(raw_rec) < 0.0:
+            probs.append(f'{name}: extras.recess must be non-negative ({float(raw_rec)})')
+    return probs
+
+
+def _vec_dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _vec_cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _vec_norm(v):
+    x, y, z = float(v[0]), float(v[1]), float(v[2])
+    n = (x * x + y * y + z * z) ** 0.5
+    return (x / n, y / n, z / n) if n > 1e-12 else (0.0, 0.0, 0.0)
+
+
+def rcs_node_extras(side, p_node, fwd, up, mouths=None, mouth_dir=None, mouth_dirs=None, bore_radius=0.0):
+    """Build hp_rcs_* node extras in the empty's glTF local frame (matching export7.py empty())."""
+    rad = float(bore_radius or 0.0)
+    ex = dict(kind='rcs', side=side, radius=round(rad, 6) if rad > 0.0 else 0.0)
+    if not mouths and not mouth_dir and not mouth_dirs:
+        return ex
+    f = _vec_norm(fwd)
+    u = _vec_norm(up)
+    if abs(_vec_dot(u, f)) > 0.85:
+        u = (0.0, 0.0, 1.0)
+    d = _vec_dot(u, f)
+    u = (u[0] - f[0] * d, u[1] - f[1] * d, u[2] - f[2] * d)
+    if _vec_dot(u, u) < 1e-8:
+        u = (-f[0] * f[2], -f[1] * f[2], 1.0 - f[2] * f[2])
+    if _vec_dot(u, u) < 1e-8:
+        u = (0.0, 1.0, 0.0)
+    u = _vec_norm(u)
+    x = _vec_norm(_vec_cross(f, u))
+    px, py, pz = float(p_node[0]), float(p_node[1]), float(p_node[2])
+    if mouths:
+        loc_mouths = []
+        for m in mouths:
+            delta = (float(m[0]) - px, float(m[1]) - py, float(m[2]) - pz)
+            qx, qy, qz = _vec_dot(delta, x), _vec_dot(delta, f), _vec_dot(delta, u)
+            # Blender node-local (qx, qy, qz) maps to glTF node-local (qx, qz, -qy).
+            loc_mouths.append([round(qx, 6), round(qz, 6), round(-qy, 6)])
+        ex['mouths'] = loc_mouths
+    if mouth_dir:
+        md = _vec_norm(mouth_dir)
+        if _vec_dot(md, md) > 1e-8:
+            nx, ny, nz = _vec_dot(md, x), _vec_dot(md, f), _vec_dot(md, u)
+            gn = _vec_norm((nx, nz, -ny))
+            ex['mouth_dir'] = [round(gn[0], 6), round(gn[1], 6), round(gn[2], 6)]
+    if mouth_dirs:
+        loc_dirs = []
+        for raw_d in mouth_dirs:
+            md = _vec_norm(raw_d)
+            if _vec_dot(md, md) > 1e-8:
+                nx, ny, nz = _vec_dot(md, x), _vec_dot(md, f), _vec_dot(md, u)
+                gn = _vec_norm((nx, nz, -ny))
+                loc_dirs.append([round(gn[0], 6), round(gn[1], 6), round(gn[2], 6)])
+        if loc_dirs:
+            ex['mouth_dirs'] = loc_dirs
+    return ex
+
+
+def rcs_metadata_problems(name, extras):
+    """Validate optional issue 3140 modeled RCS bore mouth extras when present on an hp_rcs_* node."""
+    probs = []
+    if 'mouths' in extras:
+        raw_m = extras['mouths']
+        if not isinstance(raw_m, (list, tuple)) or len(raw_m) == 0:
+            probs.append(f'{name}: extras.mouths must be a non-empty list of [x, y, z] offsets')
+        else:
+            for idx, m in enumerate(raw_m):
+                if not isinstance(m, (list, tuple)) or len(m) != 3:
+                    probs.append(f'{name}: extras.mouths[{idx}] must be a 3-number [x, y, z] offset')
+                    continue
+                if not all(_is_real_number(c) for c in m):
+                    probs.append(f'{name}: extras.mouths[{idx}] must contain finite real numbers ({m!r})')
+                    continue
+        if 'mouth_dir' not in extras:
+            probs.append(f'{name}: extras.mouths requires a finite non-zero extras.mouth_dir [x, y, z] direction')
+    if 'mouth_dir' in extras:
+        raw_d = extras['mouth_dir']
+        if not isinstance(raw_d, (list, tuple)) or len(raw_d) != 3:
+            probs.append(f'{name}: extras.mouth_dir must be a 3-number [x, y, z] direction')
+        elif not all(_is_real_number(c) for c in raw_d):
+            probs.append(f'{name}: extras.mouth_dir must contain finite real numbers ({raw_d!r})')
+        else:
+            vals = [float(c) for c in raw_d]
+            dot2 = _vec_dot(vals, vals)
+            if not math.isfinite(dot2) or dot2 <= 1e-8 or dot2 > 1e36:
+                probs.append(f'{name}: extras.mouth_dir must be a finite non-zero direction ({raw_d!r})')
+        if 'mouths' not in extras:
+            probs.append(f'{name}: extras.mouth_dir requires a non-empty extras.mouths list')
+    if 'mouth_dirs' in extras:
+        raw_dirs = extras['mouth_dirs']
+        if not isinstance(raw_dirs, (list, tuple)) or len(raw_dirs) == 0:
+            probs.append(f'{name}: extras.mouth_dirs must be a non-empty list of [x, y, z] directions')
+        else:
+            raw_m = extras.get('mouths')
+            if not isinstance(raw_m, (list, tuple)) or len(raw_dirs) != len(raw_m):
+                probs.append(f'{name}: extras.mouth_dirs length ({len(raw_dirs)}) must match extras.mouths')
+            for idx, item in enumerate(raw_dirs):
+                if not isinstance(item, (list, tuple)) or len(item) != 3:
+                    probs.append(f'{name}: extras.mouth_dirs[{idx}] must be a 3-number [x, y, z] direction')
+                    continue
+                if not all(_is_real_number(c) for c in item):
+                    probs.append(f'{name}: extras.mouth_dirs[{idx}] must contain finite real numbers ({item!r})')
+                    continue
+                vals = [float(c) for c in item]
+                dot2 = _vec_dot(vals, vals)
+                if not math.isfinite(dot2) or dot2 <= 1e-8 or dot2 > 1e36:
+                    probs.append(f'{name}: extras.mouth_dirs[{idx}] must be a finite non-zero direction ({item!r})')
+        if 'mouth_dir' not in extras:
+            probs.append(f'{name}: extras.mouth_dirs requires a finite non-zero extras.mouth_dir pod fallback')
+    for key in ('radius', 'bore_radius'):
+        if key in extras:
+            raw_r = extras[key]
+            if not _is_real_number(raw_r) or float(raw_r) < 0.0:
+                probs.append(f'{name}: extras.{key} must be a finite non-negative number ({raw_r!r})')
+    return probs
 
 # The faction theme on top of the class base (factions.md, each faction sheet's "How it breaks"). These are the only
 # adjustments; everything else is the base count.

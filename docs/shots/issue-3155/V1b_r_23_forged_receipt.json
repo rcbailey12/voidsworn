@@ -1,0 +1,71 @@
+{
+ "code": "V1b_r_23",
+ "game_ship": "ascendant",
+ "ship_json": "tools/recipe/ships/voidsworn_S8.json",
+ "variant": null,
+ "env_flags": [],
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no variant, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/voidsworn_S8.py": "73519efb55bc6948",
+  "tools/blender/build_sheets/kit.py": "b0f471a5a4498039",
+  "tools/blender/build_sheets/voidsworn_capital.py": "bde6974e9ca30e3a",
+  "tools/blender/kits/voidsworn/parts.py": "2f5f7d55159f0776",
+  "tools/blender/kits/voidsworn/stack.py": "8bbd7cdbb9081595"
+ },
+ "counts": {
+  "forged_scale_calls": 12,
+  "chevron_lames": 169,
+  "lapped_courses": 253,
+  "clean_band_tiers": 28,
+  "rivet_heads": 2060,
+  "straight_strake_calls": 0,
+  "straight_strakes": 0,
+  "exterior_triangles_stage4": 111948,
+  "all_triangles_stage4": 137528
+ },
+ "turrets": {
+  "pivots": 4,
+  "names": [
+   "F1_turret",
+   "F2_turret",
+   "T1_turret",
+   "T2_turret"
+  ],
+  "turning_meshes": 18,
+  "game_turret_slots": [
+   "turret",
+   "flak"
+  ],
+  "game_slots": [
+   [
+    "hbattery",
+    "P"
+   ],
+   [
+    "hbattery",
+    "S"
+   ],
+   [
+    "turret",
+    "T"
+   ],
+   [
+    "flak",
+    "T"
+   ]
+  ],
+  "fixed_guns": [
+   "P1",
+   "P2",
+   "P3",
+   "P4",
+   "P5",
+   "S1",
+   "S2",
+   "S3",
+   "S4",
+   "S5"
+  ],
+  "note": "4 turning turret(s) for 2 T slot(s)"
+ }
+}

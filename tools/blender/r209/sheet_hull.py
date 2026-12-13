@@ -38,6 +38,13 @@ def build_geometry(hero=(), G=None):
         hm.mosaic_gate(K, code)
     rec = contract.to_recipe(K, ship); RECORD.clear(); RECORD.update(rec)
     sc = bpy.context.scene
+    if code.startswith('ithar_'):
+        # The picked weapon skins keep the sheet's exact socket and scale
+        # frames. Replace the visible hardware before audit, paint and export.
+        kit_path = os.path.join(SHEETS, '..', 'kits', 'ithar', 'weapons.py')
+        spec = importlib.util.spec_from_file_location('ithar_weapons', kit_path)
+        weapons = importlib.util.module_from_spec(spec); spec.loader.exec_module(weapons)
+        weapons.fit(K, sc)
     GUNS[:] = [tuple(g) for g in json.loads(sc['r209_guns'])]
     BREAK.clear(); BREAK.update(t_lines=list(sc['r209_t_lines']), l_line=list(sc['r209_l_line']))
     meshes = [o for o in sc.objects if o.type == 'MESH']

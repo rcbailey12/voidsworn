@@ -7,6 +7,7 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const WL := preload("res://world/world_living.gd")
+const API := preload("res://rules/battle_api.gd")
 const HIN := 8.660254
 const FAINT := 0.0001    # the edge: one side of a texel pair is zero
 const MAX_STEP := 0.01   # a soft fade arrives at zero flat; the old cut dropped 0.1 (one hex) to 0.27 (a hex row) to zero
@@ -70,7 +71,89 @@ func _at(img: Image, x: int, z: int, channel: int) -> float:
 	return c.r if channel == 0 else c.g
 
 
+# Issue 3714: check the generated footprint before testing how its edges fade.
+func _bank(rules, terrain: Dictionary, kind: String, expected: bool, inset: int, label: String) -> void:
+	var cells := {}
+	for key in terrain:
+		if terrain[key] != kind: continue
+		var qr := str(key).split(",")
+		var h := Vector2i(int(qr[0]), int(qr[1]))
+		var col := h.x + floori(h.y / 2.0)
+		_check(rules.onBoard(h.x, h.y) and col >= inset and col < rules.BW - inset
+			and h.y >= 1 and h.y < rules.BH - 1, label + " outside bank bounds")
+		cells[h] = true
+	if not expected:
+		_check(cells.is_empty(), label + " unexpected " + kind)
+		return
+	var minimum := 14 if kind == "neb" else 16
+	_check(cells.size() >= minimum and cells.size() <= minimum + 8, "%s %s size %d" % [label, kind, cells.size()])
+	if cells.is_empty(): return
+	var diameter := 0
+	var degree_sum := 0
+	var tips := 0
+	var thin := 0
+	for a: Vector2i in cells:
+		var degree := 0
+		for d in rules.DIRS:
+			if cells.has(a + Vector2i(d[0], d[1])): degree += 1
+		degree_sum += degree
+		if degree == 1: tips += 1
+		if degree <= 2: thin += 1
+		for b: Vector2i in cells:
+			var delta := a - b
+			diameter = maxi(diameter, (absi(delta.x) + absi(delta.y) + absi(delta.x + delta.y)) / 2)
+	var mean := float(degree_sum) / cells.size()
+	var stats := "%s %s: %d hexes, diameter %d, mean degree %.2f, %d tips, %d thin" % [
+		label, kind, cells.size(), diameter, mean, tips, thin]
+	_check(diameter <= 6 and mean >= 2.8 and tips <= 2 and thin <= 0.35 * cells.size(), stats)
+	var pending := [cells.keys()[0]]
+	while not pending.is_empty():
+		var h: Vector2i = pending.pop_back()
+		if not cells.erase(h): continue
+		for d in rules.DIRS:
+			var next := h + Vector2i(d[0], d[1])
+			if cells.has(next): pending.append(next)
+	_check(cells.is_empty(), label + " disconnected " + kind)
+
+
+func _generated_banks() -> void:
+	var api := API.new()
+	_check(api.load_rules() == "", "load terrain rules")
+	api.new_battle_scenario("s1")
+	var rules = api.R
+	_check(not rules.blocks("storm") and not rules.blocks("neb"), "both banks allow movement")
+	# Five open hexes on one row, split into pockets of two and three by a rock.
+	# Even an oversized request must leave the smaller pocket and the rock alone.
+	var split := {"8,8": "rock"}
+	rules._cloud_blob(split, "neb", 14, 10, 15, 8, 8)
+	_check(split == {"8,8": "rock", "9,8": "neb", "10,8": "neb", "11,8": "neb"}, "use one open pocket")
+	# The first full bank here used to trail through a one-hex corridor for 14 cells.
+	rules.ARENA = rules.ARENAS.strip.duplicate()
+	rules.ARENA.kind = "strip"
+	rules.rng.rnd_seed(180457)
+	_bank(rules, rules.genTerrain("belt", "dense", {}), "neb", true, 5, "strip belt/dense seed 180457")
+	var cases := []
+	for map in ["station", "planet", "graveyard", "belt", "storm"]:
+		for shape in ["open", "dense"]:
+			cases.append([map, shape, ""])
+	cases.append_array([["storm", "open", "neb"], ["belt", "lanes", "storm"],
+		["station", "ring", "storm"], ["storm", "archipelago", "storm"], ["belt", "open", "neb"]])
+	for seed in [7, 1001, 1268, 4103]:
+		for row in cases:
+			var label := "%s/%s/%s seed %d" % [row[0], row[1], row[2], seed]
+			var opt := {} if row[2] == "" else {"cond": {"terr": row[2]}}
+			rules.rng.rnd_seed(seed)
+			var terrain: Dictionary = rules.genTerrain(row[0], row[1], opt)
+			var state: int = rules.rng.rng_u32()
+			_bank(rules, terrain, "neb", row[0] == "belt" or row[2] == "neb", 7 if row[2] == "neb" else 5, label)
+			_bank(rules, terrain, "storm", row[0] == "storm" or row[2] == "storm", 7 if row[2] == "storm" else 5, label)
+			_check(rules.terrainConnected(terrain), label + " no crossing")
+			rules.rng.rnd_seed(seed)
+			_check(terrain == rules.genTerrain(row[0], row[1], opt) and state == rules.rng.rng_u32(), label + " changed on repeat")
+
+
 func _run() -> void:
+	_generated_banks()
 	_check(WL.GAS_FIELD_REACH >= WL.GAS_FEATHER_REACH + WL.GAS_WARP * sqrt(2.0),
 		"the round field must outreach the feather plus the shader warp")
 	_check(WL.GAS_CLOUD_MARGIN >= WL.GAS_FIELD_REACH + 1.0, "the texture margin must hold the field plus a filter texel")
@@ -87,7 +170,8 @@ func _run() -> void:
 			_scan("%s %s" % [kind[0], key], mk[2])
 	var span: float = gas.cloud_span()
 	print("one hex cloud span %.1f units" % span)
-	_check(span > 80.0 and span < 86.0, "the one hex cloud changed size (%.1f, was about 83)" % span)
+	# Issue 3129 N2 tightened GAS_FEATHER_END from 1.6 to 1.35 (~70 u one-hex span) so cover hex footprints read cleanly.
+	_check(span > 66.0 and span < 74.0, "the one hex cloud changed size (%.1f, expected ~70 at GAS_FEATHER_END=1.35)" % span)
 	gas.free()
 	print("cloud_edge_check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	quit(1 if failures > 0 else 0)

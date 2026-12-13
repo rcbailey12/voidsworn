@@ -7,6 +7,7 @@ extends Control
 signal closed
 
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Portraits := preload("res://portraits/portraits.gd")
 const INK := GS.CAREER_INK
 const IRON := INK
@@ -32,6 +33,7 @@ var goth: Font
 var figures: Font
 var body: VBoxContainer
 var tab_row: Container
+var service_record: PanelContainer
 var scroll: ScrollContainer
 var _layout_size := Vector2.ZERO
 
@@ -54,22 +56,9 @@ func lbl(t: String, size := 17.0, col := BONE, f: Font = null, wrap := true) -> 
 func _btn(txt: String, cb: Callable, sel := false, action := false) -> Button:
 	var b := Button.new()
 	b.text = txt
-	b.focus_mode = Control.FOCUS_ALL
-	b.add_theme_font_override("font", semi)
-	b.add_theme_font_size_override("font_size", px(18))
-	b.add_theme_color_override("font_color", BONE if sel or action else BONE2)
-	b.add_theme_color_override("font_hover_color", GS.ON_EMBER if action else BONE)
-	b.add_theme_color_override("font_pressed_color", GS.ON_EMBER if action else BONE)
-	b.add_theme_color_override("font_hover_pressed_color", GS.ON_EMBER if action else BONE)
-	b.add_theme_color_override("font_focus_color", BONE)
-	var boxes := GS.sheet_jump_boxes(k) if action else GS.row_boxes(k, false, 0, 8)
-	for state in boxes:
-		if sel and not action:
-			boxes[state].border_color = BONE
-			boxes[state].border_width_bottom = maxi(1, px(1))
-		b.add_theme_stylebox_override(state, boxes[state])
-	b.add_theme_stylebox_override("focus", GS.ledger_focus(k))
-	GS.button_pointer(b)
+	var ui_role := "cta" if action else ("tab_active" if sel else "tab_inactive")
+	var sound_role := "back" if action else "tab"
+	UiF2.style_button(b, ui_role, k, 18.0, sound_role)
 	b.pressed.connect(cb)
 	return b
 
@@ -170,9 +159,13 @@ func _build() -> Button:
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(close)
 	v.add_child(head)
-	tab_row = HFlowContainer.new() if _layout_size.x / k < 700 else HBoxContainer.new()
+	tab_row = HFlowContainer.new() if _layout_size.x / k < 860 else HBoxContainer.new()
 	tab_row.add_theme_constant_override("h_separation" if tab_row is HFlowContainer else "separation", px(18))
+	if tab_row is HFlowContainer:
+		tab_row.add_theme_constant_override("v_separation", px(8))
 	v.add_child(tab_row)
+	service_record = _service_record()
+	v.add_child(service_record)
 	v.add_child(_lifetime())
 	v.add_child(_rule())
 	var sc := ScrollContainer.new()
@@ -199,6 +192,7 @@ func set_tab(t: String) -> void:
 
 
 func render() -> void:
+	service_record.visible = tab == "records"
 	for c in tab_row.get_children():
 		tab_row.remove_child(c)
 		c.queue_free()
@@ -224,13 +218,13 @@ func render() -> void:
 # ---------------------------------------------------------------- tabs
 
 func _P() -> Dictionary:
-	return story.career.P if story != null else {}
+	return story.career.P if story != null and story.career != null and story.career.P is Dictionary else {}
 
 
 func _tile(label: String, value: String, col := BONE) -> Control:
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.custom_minimum_size.x = px(124)
+	v.custom_minimum_size.x = px(144)
 	v.add_theme_constant_override("separation", px(4))
 	var number := Kit.role_label(value, "Career", "value", k, col, figures)
 	number.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -239,15 +233,62 @@ func _tile(label: String, value: String, col := BONE) -> Control:
 	return v
 
 
+func _safe_int(x) -> int:
+	return int(x) if (x is int or x is float) else 0
+
+
 func _n(x) -> String:
-	return str(int(float(x if x != null else 0)))
+	return str(_safe_int(x))
+
+
+func _service_record() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "ServiceRecord"
+	UiF2.style_panel(panel, UiF2.VAR_PANEL, k, 24, 12)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", px(28))
+	panel.add_child(row)
+	var heading := lbl("SERVICE RECORD", 34, BONE, goth, false)
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(heading)
+	var raw_admirals = _P().get("admirals")
+	var admirals: Dictionary = raw_admirals if raw_admirals is Dictionary else {}
+	var leader := ""
+	var battles := 0
+	if story != null:
+		for id in story.ADM:
+			var entry = admirals.get(id)
+			var count := _safe_int(entry.get("battles")) if entry is Dictionary else 0
+			if count > battles:
+				leader = id
+				battles = count
+	var detail := VBoxContainer.new()
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.size_flags_stretch_ratio = 2.0
+	detail.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	detail.add_theme_constant_override("separation", 0)
+	row.add_child(detail)
+	if leader.is_empty() or story == null:
+		detail.add_child(lbl("Your first service record will appear here after battle.", 19, BONE2))
+	else:
+		var fac: String = story.admiral_fac(leader)
+		var fac_entry = story.FAC.get(fac)
+		var fac_name: String = str(fac_entry.get("n", fac)) if fac_entry is Dictionary else fac
+		detail.add_child(lbl("MOST BATTLES   /   " + fac_name.to_upper(), 19, BONE2))
+		detail.add_child(lbl(story.admiral_name(leader).to_upper(), 28, BONE, goth))
+		row.add_child(_tile("Battles led", str(battles)))
+	row.add_child(_tile("Medals earned", str(_medal_count())))
+	return panel
 
 
 func _lifetime() -> Control:
-	var T: Dictionary = _P().get("totals", {})
-	var f: Container = HFlowContainer.new() if _layout_size.x / k < 1220 else HBoxContainer.new()
+	var raw_t = _P().get("totals")
+	var T: Dictionary = raw_t if raw_t is Dictionary else {}
+	var f: Container = HFlowContainer.new() if _layout_size.x / k < 1300 else HBoxContainer.new()
 	f.name = "Lifetime"
 	f.add_theme_constant_override("h_separation" if f is HFlowContainer else "separation", px(24))
+	if f is HFlowContainer:
+		f.add_theme_constant_override("v_separation", px(10))
 	f.add_child(_tile("Runs", _n(T.get("runs"))))
 	f.add_child(_tile("Victories", _n(T.get("wins")), GILT))
 	f.add_child(_tile("Battles", _n(T.get("battles"))))
@@ -266,14 +307,14 @@ func _rule() -> Control:
 	return r
 
 
-func _served(a: Dictionary) -> bool:
-	return int(a.get("runs", 0)) > 0 or int(a.get("battles", 0)) > 0
+func _served(a) -> bool:
+	return a is Dictionary and (_safe_int(a.get("runs")) > 0 or _safe_int(a.get("battles")) > 0)
 
 
-func _grid(columns: int, gap := 40.0) -> GridContainer:
+func _grid(columns: int, gap := 40.0, min_col_w := 355.0) -> GridContainer:
 	var g := GridContainer.new()
 	var available := _layout_size.x / k - 144.0
-	g.columns = mini(columns, maxi(1, int(available / 315.0)))
+	g.columns = mini(columns, maxi(1, int(available / min_col_w)))
 	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	g.add_theme_constant_override("h_separation", px(gap))
 	g.add_theme_constant_override("v_separation", px(24))
@@ -281,14 +322,17 @@ func _grid(columns: int, gap := 40.0) -> GridContainer:
 
 
 func _records() -> void:
-	var adm: Dictionary = _P().get("admirals", {})
+	if story == null:
+		return
+	var raw_adm = _P().get("admirals")
+	var adm: Dictionary = raw_adm if raw_adm is Dictionary else {}
 	var served: Array = []
 	var unserved: Array = []
 	for fac in story.FACS:
 		for id in story.ADM:
 			if story.admiral_fac(id) != fac:
 				continue
-			if _served(adm.get(id, {})):
+			if _served(adm.get(id)):
 				served.append(id)
 			else:
 				unserved.append(id)
@@ -298,8 +342,6 @@ func _records() -> void:
 	for id in served:
 		heroes.add_child(_admiral_card(id, adm[id]))
 	body.add_child(heroes)
-	if served.is_empty():
-		body.add_child(lbl("Your first service record will appear here after battle.", 18, BONE2))
 	if unserved.is_empty():
 		return
 	body.add_child(_rule())
@@ -388,12 +430,19 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	var fac: String = story.admiral_fac(id)
 	v.add_child(lbl((str(parts[1]) + " · " if parts[1] != "" else "") + str(story.FAC.get(fac, {}).get("n", fac)), 17, BONE2))
 	var best := int(a.get("best", 0))
-	var stats := _grid(3, 16)
+	var available := _layout_size.x / k - 144.0
+	var hero_cols := mini(3, maxi(1, int(available / 355.0)))
+	var card_w := (available - 40.0 * float(hero_cols - 1)) / float(hero_cols)
+	var stats := GridContainer.new()
 	stats.name = "Figures"
+	stats.columns = 3 if card_w >= 390.0 else 2
+	stats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats.add_theme_constant_override("h_separation", px(16))
 	stats.add_theme_constant_override("v_separation", px(12))
 	for stat in [["RUNS", _n(a.get("runs"))], ["WON", _n(a.get("wins"))], ["BEST SECTOR", ROMAN[clampi(best, 0, 5)]], ["BATTLES", _n(a.get("battles"))], ["KILLS", _n(a.get("kills"))], ["SHIPS LOST", _n(a.get("lost"))]]:
 		var group := VBoxContainer.new()
 		group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		group.custom_minimum_size.x = px(82)
 		group.add_theme_constant_override("separation", 0)
 		group.add_child(lbl(stat[1], 34, BONE, figures, false))
 		group.add_child(lbl(stat[0], 17, BONE3))
@@ -411,18 +460,45 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	return v
 
 
-func _medals() -> void:
-	var have: Dictionary = _P().get("medals", {})
+func _medals_map() -> Dictionary:
+	var raw_have = _P().get("medals")
+	return raw_have if raw_have is Dictionary else {}
+
+
+func _medal_entry(have: Dictionary, id: String) -> Dictionary:
+	var raw = have.get(id)
+	if not (raw is Dictionary):
+		return {}
+	var entry: Dictionary = raw
+	if entry.is_empty():
+		return {}
+	if entry.has("count") and _safe_int(entry.get("count")) <= 0:
+		return {}
+	return entry
+
+
+func _medal_count() -> int:
+	if story == null or story.career == null:
+		return 0
+	var have := _medals_map()
 	var n := 0
 	for m in story.career.all_medals():
-		if have.has(str(m["id"])):
+		if not _medal_entry(have, str(m["id"])).is_empty():
 			n += 1
-	body.add_child(lbl("%d of %d medals earned." % [n, story.career.all_medals().size()], 17, BONE2))
+	return n
+
+
+func _medals() -> void:
+	if story == null or story.career == null:
+		return
+	var have := _medals_map()
+	body.add_child(lbl("%d of %d medals earned." % [_medal_count(), story.career.all_medals().size()], 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))
 	for m in story.career.all_medals():
-		var got: Dictionary = have.get(str(m["id"]), {})
+		var got := _medal_entry(have, str(m["id"]))
+		var count := _safe_int(got.get("count"))
 		var p := _panel(IRON if not got.is_empty() else INK, GILT2 if not got.is_empty() else IRON3, 10)
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var h := HBoxContainer.new()
@@ -436,7 +512,7 @@ func _medals() -> void:
 		h.add_child(cr)
 		var v := VBoxContainer.new()
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		v.add_child(lbl(str(m["n"]) + ("" if got.is_empty() or int(got.get("count", 1)) <= 1 else "  x%d" % int(got["count"])), 18, BONE if not got.is_empty() else BONE3, semi))
+		v.add_child(lbl(str(m["n"]) + ("" if got.is_empty() or count <= 1 else "  x%d" % count), 18, BONE if not got.is_empty() else BONE3, semi))
 		v.add_child(lbl(str(m["d"]), 17, BONE2 if not got.is_empty() else BONE3))
 		h.add_child(v)
 		p.add_child(h)
@@ -477,7 +553,8 @@ func _titles() -> void:
 
 
 func _history() -> void:
-	var h: Array = _P().get("history", [])
+	var raw: Variant = _P().get("history")
+	var h: Array = raw.filter(preload("res://story/career.gd").valid_history_row) if raw is Array else []
 	if h.is_empty():
 		body.add_child(lbl("No runs recorded yet. Every run you finish, won or lost, is written here.", 17, BONE3))
 		return
@@ -492,13 +569,19 @@ func _history() -> void:
 		row.add_child(cr)
 		var v := VBoxContainer.new()
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var res: String = "Victory" if bool(r.get("victory", false)) else "Fell in sector " + ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]
+		var sector: String = ROMAN[clampi(int(r.get("sector", 1)), 0, 5)]
+		var res: String = "Victory" if bool(r.get("victory", false)) else "Fell in sector " + sector
+		if r.get("abandoned", false): res = "Stood down in sector " + sector
 		var who: String = str(r.get("admiral_name", "")) if str(r.get("admiral_name", "")) != "" else story.admiral_name(str(r.get("admiral", "")))
 		v.add_child(lbl("%s %s: %s" % [who, str(r.get("title_name", "")), res], 18, GILT if bool(r.get("victory", false)) else BONE, semi))
 		var flag := str(r.get("flagship", ""))
 		var date := Time.get_date_string_from_unix_time(int(r.get("t", 0)))
+		var flag_label := ""
+		if flag != "":
+			var flag_text := flag if (flag.begins_with("The ") or flag.begins_with("MDV ") or flag.begins_with("HNS ")) else ("the " + flag)
+			flag_label = ". Flagship: " + flag_text
 		v.add_child(lbl("%s. %d battles, %d kills, %d ships lost, %d prizes%s%s." % [date, int(r.get("battles", 0)), int(r.get("kills", 0)), int(r.get("lost", 0)), int(r.get("captures", 0)),
-			(". Flagship: the " + flag) if flag != "" else "", (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2))
+			flag_label, (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2))
 		row.add_child(v)
 		p.add_child(row)
 		body.add_child(p)
@@ -506,7 +589,7 @@ func _history() -> void:
 
 func _chronicle() -> void:
 	var ch: Array = _P().get("chronicle", [])
-	body.add_child(lbl("Each faction has its own story, told across the three sectors of a run and settled against your Nemesis. Finished stories are recorded here with the choices you made.", 17, BONE2))
+	body.add_child(lbl("Each faction has its own story, told across the three sectors of a run and settled against your Hunter. Finished stories are recorded here with the choices you made.", 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))

@@ -1,22 +1,656 @@
-Saved manifest before: 070c1f5831ab160cb1a5f1a6fcf1c251cd1069623e57713a026264a1e4ccecbe
-Saved manifest after: f6b7ae456bbeca2f7565e1e67f542379ddbacd9f65935460dc9c08b76695f286
+Saved manifest before: 4537fa4aba7c6ca69ad56b1faa24d8979fc556f7fa9ba71a623e91c98741cbe3
+Saved manifest after: 673a97dfe16c8c834169f08c98a1fd590d4d8f97cf76c6e863b62b2618fedc95
 
-Issue 1423: unreleased Totality no longer changes generated fleets.
+Saved Godot results: changed battles
+Later differences count changed records after the first, aligned by turn index.
+FAIL battle t_glasscorrected
+  turn 0, round 1, after tick player; unit x03 (player i_wisp)
+  state.units[0].name: "Pale Current" -> "Moonsorrow"
+  later changed records: 114; total records: 115 -> 113
+FAIL battle t_manymouths
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[0].name: "Cloud of Teeth" -> "Heathunger"
+  later changed records: 153; total records: 154 -> 142
+FAIL battle t_heg_formation
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].name: "MDV Azimuth" -> "MDV Allocation"
+  later changed records: 53; total records: 54 -> 48
+FAIL: saved Godot results; 380 battles checked, 3 changed, 0 other files changed, 3 failures; 20.621 s
 
-Restored battle s9
-  turn 0, round 1, after tick player; unit x07 (player harrow)
-  state.units[2].facing: 1 -> 0
-  later changed records: 398; total records: 399 -> 370
 
-Restored battle s39
+--- Earlier report on this branch (issue 3748 balance tables, Astra b0826cda), kept for review ---
+
+Saved manifest before: dd5162a1859d57bdc0fabe0c5885587863c0546cdcdcb07fc8e2edaaefd010fd
+Saved manifest after: 4537fa4aba7c6ca69ad56b1faa24d8979fc556f7fa9ba71a623e91c98741cbe3
+
+Saved Godot results: changed battles
+Later differences count changed records after the first, aligned by turn index.
+FAIL battle s2
+  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
+  state.units[4].hp: 210 -> 231
+  later changed records: 221; total records: 222 -> 222
+FAIL battle s7
+  turn 0, round 1, after tick player; unit x09 (enemy h_vanguard)
+  state.units[4].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 398; total records: 399 -> 345
+FAIL battle s8
+  turn 0, round 1, after tick player; unit x012 (enemy i_wisp)
+  state.units[7].hp: 40 -> 54
+  later changed records: 118; total records: 72 -> 119
+FAIL battle s9
+  turn 0, round 1, after tick player; unit x06 (player penitent)
+  state.units[1].q: 5 -> 4
+  later changed records: 390; total records: 391 -> 307
+FAIL battle s10
+  turn 0, round 1, after tick player; unit x09 (enemy b_drone)
+  state.units[4].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 363; total records: 364 -> 347
+FAIL battle s14
+  turn 0, round 1, after tick player; unit x012 (enemy i_wisp)
+  state.units[7].hp: 40 -> 54
+  later changed records: 150; total records: 141 -> 151
+FAIL battle s15
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].hp: 112 -> 92
+  later changed records: 211; total records: 212 -> 196
+FAIL battle s19
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].hp: 124 -> 102
+  later changed records: 252; total records: 253 -> 250
+FAIL battle s20
+  turn 0, round 1, after tick player; unit x07 (enemy h_picket)
+  state.units[3].dmg: 0.73 [d:3fe75c28f5c28f5c] -> 0.7 [d:3fe6666666666666]
+  later changed records: 209; total records: 210 -> 201
+FAIL battle s24
+  turn 0, round 1, after tick player; unit x08 (player reliquary)
+  state.units[1].q: 2 -> 0
+  later changed records: 596; total records: 597 -> 340
+FAIL battle s25
+  turn 0, round 1, after tick player; unit x06 (player c_hulk)
+  state.units[0].fx.sqPct: 0.55 [d:3fe199999999999a] -> 0.7 [d:3fe6666666666666]
+  later changed records: 379; total records: 380 -> 292
+FAIL battle s26
+  turn 0, round 1, after tick player; unit x06 (player h_vanguard)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 154; total records: 149 -> 155
+FAIL battle s27
+  turn 0, round 1, after tick player; unit x09 (player i_wisp)
+  state.units[3].hp: 36 -> 48
+  later changed records: 234; total records: 235 -> 235
+FAIL battle s28
+  turn 0, round 1, after tick player; unit x08 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 261; total records: 235 -> 262
+FAIL battle s33
+  turn 0, round 1, after tick player; unit x09 (enemy i_carrier)
+  state.units[4].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 255; total records: 191 -> 256
+FAIL battle s34
+  turn 0, round 1, after tick player; unit x09 (enemy b_spitter)
+  state.units[4].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 224; total records: 225 -> 192
+FAIL battle s35
+  turn 0, round 1, after tick player; unit x011 (enemy c_raider)
+  state.units[5].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 315; total records: 316 -> 284
+FAIL battle s36
   turn 0, round 1, after tick player; unit x08 (player penitent)
-  state.units[1].q: 6 -> 10
-  later changed records: 451; total records: 452 -> 427
-
-Restored battle s1480
-  turn 0, round 1, after tick player; unit x020 (enemy d_harvester)
-  state.units[14].armor: 0.44999999999999996 [d:3fdccccccccccccc] -> 0.4 [d:3fd999999999999a]
-  later changed records: 215; total records: 214 -> 216
-
-The explicit Totality escort scenario keeps its saved result.
-The map-trial fixtures and fleet pin are unchanged.
+  state.units[1].q: 0 -> 3
+  later changed records: 424; total records: 417 -> 425
+FAIL battle s37
+  turn 0, round 1, after tick player; unit x09 (enemy penitent)
+  state.units[4].dmg: 0.8036000000000001 [d:3fe9b71758e21966] -> 0.836 [d:3feac083126e978d]
+  later changed records: 263; total records: 252 -> 264
+FAIL battle s38
+  turn 0, round 1, after tick player; unit x011 (enemy h_interdictor)
+  state.units[5].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 290; total records: 291 -> 272
+FAIL battle s39
+  turn 0, round 1, after tick player; unit x013 (enemy d_scythe)
+  state.units[6].dmg: 0.7192 [d:3fe703afb7e90ff9] -> 1.044 [d:3ff0b4395810624e]
+  later changed records: 376; total records: 377 -> 312
+FAIL battle s40
+  turn 0, round 1, after tick player; unit x09 (enemy b_drone)
+  state.units[4].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 323; total records: 310 -> 324
+FAIL battle s41
+  turn 0, round 1, after tick player; unit x09 (enemy h_interdictor)
+  state.units[4].dmg: 0.7236000000000001 [d:3fe727bb2fec56d7] -> 0.756 [d:3fe83126e978d4fe]
+  later changed records: 231; total records: 201 -> 232
+FAIL battle s42
+  turn 0, round 1, after tick player; unit x06 (player h_picket)
+  state.units[1].q: 17 -> 18
+  later changed records: 156; total records: 157 -> 109
+FAIL battle s43
+  turn 0, round 1, after tick player; unit x07 (enemy i_carrier)
+  state.units[3].dmg: 0.73 [d:3fe75c28f5c28f5c] -> 0.7 [d:3fe6666666666666]
+  later changed records: 126; total records: 127 -> 122
+FAIL battle s44
+  turn 0, round 1, after tick player; unit x08 (enemy d_jackal)
+  state.units[4].hp: 112 -> 92
+  later changed records: 108; total records: 109 -> 109
+FAIL battle s45
+  turn 0, round 1, after tick player; unit x09 (enemy i_wisp)
+  state.units[5].hp: 40 -> 54
+  later changed records: 124; total records: 119 -> 125
+FAIL battle s47
+  turn 0, round 1, after tick player; unit x05 (enemy h_interdictor)
+  state.units[2].dmg: 0.73 [d:3fe75c28f5c28f5c] -> 0.7 [d:3fe6666666666666]
+  later changed records: 92; total records: 93 -> 93
+FAIL battle s49
+  turn 0, round 1, after tick player; unit x05 (enemy h_picket)
+  state.units[2].dmg: 0.73 [d:3fe75c28f5c28f5c] -> 0.7 [d:3fe6666666666666]
+  later changed records: 114; total records: 115 -> 50
+FAIL battle s50
+  turn 0, round 1, after tick player; unit x05 (enemy c_reaver)
+  state.units[2].dmg: 0.73 [d:3fe75c28f5c28f5c] -> 0.7 [d:3fe6666666666666]
+  later changed records: 53; total records: 43 -> 54
+FAIL battle s52
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 114; total records: 78 -> 115
+FAIL battle t_casttwice
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 101; total records: 88 -> 102
+FAIL battle t_flakskip
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 92; total records: 90 -> 93
+FAIL battle t_lensaloft
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 50; total records: 51 -> 50
+FAIL battle t_twoimages
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 68; total records: 69 -> 68
+FAIL battle t_angles
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[0].hp: 36 -> 48
+  later changed records: 76; total records: 77 -> 77
+FAIL battle t_refraction
+  turn 0, round 1, after tick player; unit x03 (player i_wisp)
+  state.units[0].hp: 36 -> 48
+  later changed records: 60; total records: 61 -> 56
+FAIL battle t_mirrorturns
+  turn 0, round 1, after tick player; unit x03 (player i_wisp)
+  state.units[0].hp: 36 -> 48
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t_falsehulls
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 69; total records: 70 -> 70
+FAIL battle t_rechargelit
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 38; total records: 39 -> 39
+FAIL battle t_glasscorrected
+  turn 0, round 1, after tick player; unit x03 (player i_wisp)
+  state.units[0].hp: 36 -> 48
+  later changed records: 114; total records: 97 -> 115
+FAIL battle t_hardlight
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 67; total records: 68 -> 68
+FAIL battle t_wardglass
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 59; total records: 60 -> 60
+FAIL battle t_deployread
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 22; total records: 23 -> 23
+FAIL battle t_castcorrected
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 23; total records: 24 -> 24
+FAIL battle t_firstlight
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 61; total records: 62 -> 40
+FAIL battle t_ecl_restoreninth
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 76; total records: 77 -> 77
+FAIL battle t_ecl_restoredbeyond
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 114; total records: 115 -> 115
+FAIL battle t_ecl_copiescontribute
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 75; total records: 74 -> 76
+FAIL battle t_ecl_tenthframe
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 104; total records: 105 -> 105
+FAIL battle t_ecl_earliercopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 83; total records: 84 -> 83
+FAIL battle t_ecl_arcswarm
+  turn 0, round 1, after tick player; unit x07 (player d_jackal)
+  state.units[2].hp: 100 -> 82
+  later changed records: 56; total records: 57 -> 57
+FAIL battle t_ecl_noonchoice
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 65; total records: 66 -> 66
+FAIL battle t_ecl_copyfires
+  turn 0, round 1, after tick player; unit x07 (player d_jackal)
+  state.units[2].hp: 100 -> 82
+  later changed records: 85; total records: 86 -> 72
+FAIL battle t_ecl_coronashadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t_ecl_everyframe
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 53; total records: 54 -> 54
+FAIL battle t_ecl_noonrepeat
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 63; total records: 64 -> 64
+FAIL battle t_ecl_onesuncopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 64; total records: 65 -> 65
+FAIL battle t_ecl_copiedbehind
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 73; total records: 74 -> 74
+FAIL battle t_ecl_unseenarchive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 43; total records: 44 -> 44
+FAIL battle t_ecl_uncopiedtarget
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 54; total records: 55 -> 55
+FAIL battle t_ecl_iterationkill
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 78; total records: 79 -> 79
+FAIL battle t_ecl_silentarchive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 74; total records: 75 -> 75
+FAIL battle t_ecl_outshadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 49; total records: 50 -> 50
+FAIL battle t_ecl_longcopy
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 61; total records: 62 -> 62
+FAIL battle t_ecl_platesshadow
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 90; total records: 91 -> 91
+FAIL battle t_ecl_twicerestored
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 94; total records: 95 -> 93
+FAIL battle t_ecl_layersshift
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 75; total records: 76 -> 76
+FAIL battle t_ecl_nolayer
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 113; total records: 114 -> 113
+FAIL battle t_ecl_stillness
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 100; total records: 101 -> 101
+FAIL battle t_ecl_tenthousand
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 156; total records: 156 -> 157
+FAIL battle t_ecl_restoredfleet
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 99; total records: 100 -> 100
+FAIL battle t_ecl_iterationswap
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 51; total records: 52 -> 52
+FAIL battle t_ecl_flagshipindex
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 51; total records: 52 -> 52
+FAIL battle t_ecl_framezero
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 50; total records: 51 -> 51
+FAIL battle t_manymouths
+  turn 0, round 1, after tick player; unit x09 (enemy c_boss)
+  state.units[4].dmg: 1.1019999999999999 [d:3ff1a1cac083126e] -> 1.4151999999999998 [d:3ff6a4a8c154c985]
+  later changed records: 153; total records: 105 -> 154
+FAIL battle t_hb_patchedwing
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 49; total records: 50 -> 50
+FAIL battle t_hb_hulkmore
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 35; total records: 36 -> 36
+FAIL battle t_hb_retasked
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 80; total records: 81 -> 81
+FAIL battle t_hb_wreckline
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t_hb_wholeyard
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 63; total records: 64 -> 64
+FAIL battle t_hb_screaming
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 133; total records: 131 -> 134
+FAIL battle t_hb_swarmscrap
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 53; total records: 54 -> 54
+FAIL battle t_hb_privatewing
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 47; total records: 48 -> 48
+FAIL battle t_heg_widenet
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 69; total records: 70 -> 70
+FAIL battle t_heg_secondvolley
+  turn 0, round 1, after tick player; unit x04 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 122; total records: 122 -> 123
+FAIL battle t_heg_sharedsolution
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 40; total records: 41 -> 41
+FAIL battle t_heg_colddrill
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 55; total records: 56 -> 53
+FAIL battle t_heg_rollingfire
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 75; total records: 76 -> 75
+FAIL battle t_heg_irontempo
+  turn 0, round 1, after tick player; unit x04 (player h_picket)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 171; total records: 153 -> 172
+FAIL battle t_heg_livingrelay
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 74; total records: 75 -> 68
+FAIL battle t_heg_onevoice
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 74; total records: 75 -> 65
+FAIL battle t_heg_formation
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 57; total records: 58 -> 54
+FAIL battle t_heg_drill
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 56; total records: 57 -> 57
+FAIL battle t_heg_beacon
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 47; total records: 46 -> 48
+FAIL battle t_heg_stdforward
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 45; total records: 45 -> 46
+FAIL battle t_heg_totalinterdiction
+  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
+  state.units[4].hp: 406 -> 447
+  later changed records: 101; total records: 92 -> 102
+FAIL battle t_heg_sevenbreach
+  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
+  state.units[4].hp: 406 -> 447
+  later changed records: 81; total records: 80 -> 82
+FAIL battle t_heg_fullgroup
+  turn 0, round 1, after tick player; unit x03 (enemy h_boss)
+  state.units[1].hp: 332 -> 365
+  later changed records: 131; total records: 132 -> 132
+FAIL battle t_heg_columnstraight
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 108; total records: 109 -> 109
+FAIL battle t_heg_overflow
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 89; total records: 90 -> 90
+FAIL battle t_heg_bell
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 85; total records: 86 -> 86
+FAIL battle t_heg_rotation
+  turn 0, round 1, after tick player; unit x06 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 100; total records: 101 -> 101
+FAIL battle t_heg_columnendures
+  turn 0, round 1, after tick player; unit x05 (player h_picket)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 106; total records: 107 -> 107
+FAIL battle t_heg_filedarmor
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 129; total records: 130 -> 130
+FAIL battle t_heg_standardcovers
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 99; total records: 100 -> 100
+FAIL battle t_heg_flagshipstandard
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 99; total records: 100 -> 100
+FAIL battle t7a_flightpaths
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 104; total records: 95 -> 105
+FAIL battle t7a_replay
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 88; total records: 87 -> 89
+FAIL battle t7a_starlings
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 98; total records: 95 -> 99
+FAIL battle t7a_flightcast
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 96; total records: 94 -> 97
+FAIL battle t7a_forgeahead
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 127; total records: 127 -> 128
+FAIL battle t7a_mirroraside
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 70; total records: 70 -> 71
+FAIL battle t7a_splitthree
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 77; total records: 78 -> 78
+FAIL battle t7a_fleetelsewhere
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 73; total records: 74 -> 68
+FAIL battle t7a_weakside
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t7a_prismsface
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t7a_lensrotates
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 37; total records: 38 -> 38
+FAIL battle t7a_facetlit
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t7b_ecl_formation_a
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 89; total records: 90 -> 90
+FAIL battle t7b_ecl_formation_b
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 90; total records: 91 -> 87
+FAIL battle t7b_ecl_formation_c
+  turn 0, round 1, after tick player; unit x06 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 66; total records: 67 -> 67
+FAIL battle t7b_ecl_formation_d
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 68; total records: 69 -> 69
+FAIL battle t7b_ecl_shadow
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 51; total records: 52 -> 52
+FAIL battle t7b_ecl_wall
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 93; total records: 92 -> 94
+FAIL battle t7b_ecl_archive
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 99; total records: 100 -> 100
+FAIL battle t7b_ecl_iterfire
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 111; total records: 112 -> 112
+FAIL battle r1423_totality_escort
+  turn 0, round 1, after tick player; unit x011 (enemy d_boss)
+  state.units[5].dmg: 1.1019999999999999 [d:3ff1a1cac083126e] -> 1.4151999999999998 [d:3ff6a4a8c154c985]
+  later changed records: 312; total records: 313 -> 290
+FAIL battle t7b_ecl_triage
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 113; total records: 114 -> 114
+FAIL battle t7b_ecl_targetarchived
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 71; total records: 72 -> 72
+FAIL battle s1480
+  turn 0, round 1, after tick player; unit x011 (enemy h_boss)
+  state.units[5].dmg: 1.1019999999999999 [d:3ff1a1cac083126e] -> 1.4151999999999998 [d:3ff6a4a8c154c985]
+  later changed records: 191; total records: 192 -> 147
+FAIL battle r1653_mirror
+  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
+  state.units[4].hp: 210 -> 231
+  later changed records: 136; total records: 127 -> 137
+FAIL battle r1653_spill
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 94; total records: 95 -> 95
+FAIL battle s1649_fold
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[0].hp: 100 -> 82
+  later changed records: 106; total records: 107 -> 98
+FAIL battle t7a_flightcast_m3
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 97; total records: 96 -> 98
+FAIL battle t7a_forgeahead_m3
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 112; total records: 111 -> 113
+FAIL battle t_ecl_outshadow_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 32; total records: 33 -> 33
+FAIL battle t_ecl_longcopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 61; total records: 62 -> 62
+FAIL battle t_ecl_restoredfleet_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 125 -> 103
+  later changed records: 99; total records: 100 -> 100
+FAIL battle t529_nostop_m3
+  turn 0, round 1, after tick player; unit x07 (enemy i_wisp)
+  state.units[3].hp: 36 -> 48
+  later changed records: 100; total records: 74 -> 101
+FAIL battle t_wardglass_m3
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 59; total records: 60 -> 60
+FAIL battle t7a_facetlit_m3
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t_ecl_tenthframe_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 104; total records: 105 -> 105
+FAIL battle t_ecl_earliercopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 84; total records: 84 -> 85
+FAIL battle t_ecl_noonrepeat_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 64; total records: 65 -> 64
+FAIL battle t_ecl_onesuncopy_m3
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 52; total records: 53 -> 53
+FAIL battle t7a_fleetelsewhere_m3
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 70; total records: 70 -> 71
+FAIL battle t_falsehulls_m3
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 121; total records: 122 -> 122
+FAIL battle r1651_kassar
+  turn 0, round 1, after tick player; unit x03 (player h_vanguard)
+  state.units[0].dmg: 0.95 [d:3fee666666666666] -> 1
+  later changed records: 103; total records: 104 -> 99
+FAIL battle r1651_maren
+  turn 0, round 1, after tick player; unit x03 (player h_dominion)
+  state.units[0].fx.hpPct: 0.15 [d:3fc3333333333333] -> 0.2 [d:3fc999999999999a]
+  later changed records: 138; total records: 139 -> 139
+FAIL battle r1651_mott
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqPct: 0.25 [d:3fd0000000000000] -> 0.4 [d:3fd999999999999a]
+  later changed records: 116; total records: 117 -> 115
+FAIL battle r1651_aelith
+  turn 0, round 1, after tick player; unit x04 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 138; total records: 139 -> 122
+FAIL battle r1651_thorne
+  turn 0, round 1, after tick player; unit x07 (player i_wisp)
+  state.units[2].hp: 36 -> 48
+  later changed records: 205; total records: 206 -> 191
+FAIL battle r1651_mirelle
+  turn 0, round 1, after tick player; unit x05 (player i_wisp)
+  state.units[1].hp: 36 -> 48
+  later changed records: 114; total records: 110 -> 115
+FAIL battle r1651_nekhet
+  turn 0, round 1, after tick player; unit x04 (player d_jackal)
+  state.units[1].hp: 100 -> 82
+  later changed records: 76; total records: 76 -> 77
+FAIL battle r1651_anuket
+  turn 0, round 1, after tick player; unit x05 (player d_jackal)
+  state.units[0].hp: 100 -> 82
+  later changed records: 90; total records: 91 -> 90
+FAIL battle r1651_khepra
+  turn 0, round 1, after tick player; unit x04 (player d_jackal)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 78; total records: 73 -> 79
+FAIL: saved Godot results; 380 battles checked, 157 changed, 0 other files changed, 157 failures; 38.801 s

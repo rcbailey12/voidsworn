@@ -12,6 +12,8 @@ param(
   # R417 (Ryan, Nov 22 2026): -NoRotate installs or refreshes and deletes nothing (no old tools_live version, no old
   # backup), so a relayed install needs no new yes from him. The rotation then waits for a run without it.
   [switch]$NoRotate,
+  # Load only the shared rotation functions into the janitor's local scope.
+  [switch]$BackupLibrary,
   [switch]$WithToolsLive,
   # The GPU watcher can request this receipt with -Build tools_live alone while build is busy.
   [string]$PreparedToolsFile
@@ -34,6 +36,7 @@ $origin = 'https://github.com/rcbailey12/voidsworn.git'
 $ref = 'refs/remotes/origin/main'
 
 function Write-Step([string]$Message) {
+  if ($BackupLibrary) { Log $Message; return }
   $line = '{0:yyyy-MM-ddTHH:mm:ssZ} {1} {2}' -f [DateTime]::UtcNow, $Build, $Message
   [IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine)
   Write-Host $line
@@ -253,44 +256,454 @@ function Get-FileKeys([string]$Directory) {
   return $keys
 }
 
-function Test-KeptElsewhere([string]$Relative, [string]$Hash, $Copies, $Snapshots) {
-  foreach ($copy in $Copies) { if ($copy[$Relative] -eq $Hash) { return $true } }
-  foreach ($snap in $Snapshots) {
-    $file = Join-Path $snap.FullName $Relative
-    if ((Test-Path -LiteralPath $file -PathType Leaf) -and
-      (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Hash) { return $true }
-  }
-  return $false
+function Get-BackupFileKeys([string]$Directory) {
+  $keys = [hashtable]::new([StringComparer]::Ordinal)
+  if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $keys }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    foreach ($file in Get-ToolFiles $Directory) {
+      $relative = $file.FullName.Substring($Directory.Length + 1).Replace('\','/')
+      if ($relative -match '(^|/)\.git(/|$)') { throw "unexpected Git checkout in $Directory" }
+      if ($file.Name -eq 'receipts.jsonl' -and (Test-Path -LiteralPath (Join-Path $file.DirectoryName 'manifest.jsonl'))) {
+        throw "paid take folder in $Directory"
+      }
+      $stream = $file.OpenRead()
+      try { $keys.Add($relative, [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')) }
+      finally { $stream.Dispose() }
+    }
+  } finally { $sha.Dispose() }
+  return $keys
 }
 
-function Remove-OldBackups {
-  # Keep the newest few backups. An older one goes only when every file in it, byte for byte at the same path, is also
-  # in the live tools, a newer backup or a saved main snapshot, so nothing that exists only there is lost.
-  $all = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object Name -Match "^${Build}_\d{8}_\d{6}$" |
-    Sort-Object Name -Descending)
-  if ($all.Count -le $keepBackups) { return }
-  $copies = New-Object System.Collections.ArrayList
-  $null = $copies.Add((Get-FileKeys $liveTools))
-  foreach ($newer in $all[0..($keepBackups - 1)]) { $null = $copies.Add((Get-FileKeys (Join-Path $newer.FullName 'tools'))) }
-  $snapshots = @(Get-ChildItem -LiteralPath $sourceRoot -Directory -Force | Where-Object Name -Match '^[0-9a-f]{40}$')
-  for ($i = $keepBackups; $i -lt $all.Count; $i++) {
-    $old = $all[$i]
-    Assert-PlainPath $old
-    $oldKeys = Get-FileKeys (Join-Path $old.FullName 'tools')
-    $unique = 0
-    foreach ($relative in $oldKeys.Keys) {
-      if (-not (Test-KeptElsewhere $relative $oldKeys[$relative] $copies $snapshots)) { $unique++ }
+function Test-KeptElsewhere([string]$Relative, [string]$Hash, $Copies, $Snapshots) {
+  foreach ($copy in $Copies) { if ($copy[$Relative] -eq $Hash) { return 'copy' } }
+  if ($Relative -cnotmatch '^tools/(.+)$') { return }
+  $tool = $Matches[1]
+  foreach ($snap in $Snapshots) {
+    $file = Join-Path $snap.FullName $tool
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    $item = Get-Item -LiteralPath $file -Force
+    Assert-PlainPath $item
+    for ($parent = $item.Directory; $parent -and $parent.FullName -ne $snap.FullName; $parent = $parent.Parent) {
+      Assert-PlainPath $parent
     }
-    $unique += @(Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object Name -ne 'tools').Count
-    if ($unique) {
-      Write-Step "kept backup $($old.Name): it holds $unique files found nowhere else"
-      $null = $copies.Add($oldKeys)
-      continue
-    }
-    Remove-Item -LiteralPath $old.FullName -Recurse -Force
-    Write-Step "rotated out backup $($old.Name) (every file is kept in a newer copy)"
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Hash) { return 'snapshot' }
   }
 }
+
+function Get-LaneStampProof($directory, $relative, $keys) {
+  # Match the shape and path comparison in Assert-CodexToolsVersion. A backup has no live runner_hashes.txt to check.
+  $stamp = [IO.File]::OpenRead((Join-Path $directory $relative))
+  try {
+    if ((Get-FileHash -InputStream $stamp -Algorithm SHA256).Hash -ne $keys[$relative]) { throw 'lane stamp changed during proof' }
+    $stamp.Position = 0
+    $reader = [IO.StreamReader]::new($stamp)
+    try { $record = $reader.ReadToEnd() | ConvertFrom-Json }
+    catch { throw "invalid lane stamp: $($_.Exception.Message)" }
+    finally { $reader.Dispose() }
+  } finally { $stamp.Dispose() }
+  if ($record.version -isnot [string] -or $record.version -cnotmatch '\A[0-9a-f]{12}\z' -or
+      $record.files -isnot [pscustomobject] -or -not $record.runnerHashes) {
+    throw 'invalid lane stamp (expected a tools_live version and file hashes)'
+  }
+  $expected = @{}
+  foreach ($entry in $record.files.PSObject.Properties) {
+    if ($entry.Value -isnot [string] -or $entry.Value -notmatch '\A[0-9a-f]{64}\z') {
+      throw "invalid lane stamp hash for $($entry.Name)"
+    }
+    $expected.Add($entry.Name, $entry.Value)
+  }
+  $fileCount = $expected.Count
+  if (-not $fileCount) { throw 'invalid lane stamp (no file hashes)' }
+
+  $bad = @(foreach ($path in $keys.Keys) {
+    if ($path -ceq $relative -or $path -notlike 'tools/*') { continue }
+    $name = $path.Substring('tools/'.Length).Replace('/','\')
+    if (-not $expected.ContainsKey($name)) { "$name (unexpected)"; continue }
+    if ($keys[$path] -ne $expected[$name]) { "$name (changed)" }
+    $expected.Remove($name)
+  })
+  $bad += @(foreach ($name in $expected.Keys) { "$name (missing)" })
+  if ($bad.Count) { throw "lane stamp does not match its files ($(($bad | Select-Object -First 5) -join ', '))" }
+  return @{ rel = $relative; sha256 = $keys[$relative]; proof = 'lane stamp'; version = $record.version; fileCount = $fileCount }
+}
+
+# Windows PowerShell has no Process.Kill(entireProcessTree). Use the watchdog's Job Object, which contains
+# even the Git for Windows launcher from creation. Files drain binary output without blocking on a full pipe.
+function Invoke-WindowsBackupGit($exe, $Directory, $Arguments, $request, $TimeoutSeconds) {
+  if (!('RunnerStep' -as [type])) {
+    . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+    Initialize-RunTree
+  }
+  $stdin = [IO.Path]::GetTempFileName()
+  $jobName = 'backup-git-' + [guid]::NewGuid().ToString('N')
+  $stdout = Join-Path ([IO.Path]::GetTempPath()) "$jobName.out"
+  $stderr = Join-Path ([IO.Path]::GetTempPath()) "$jobName.err"
+  $tree = $null
+  $proc = $null
+  try {
+    [IO.File]::WriteAllBytes($stdin, $request)
+    # Only fixed Git switches go on the command line. All paths and blob ids from the backup go through stdin.
+    if ($exe -match '[%"]' -or $stdin -match '[%"]') { throw 'unsafe Git or temp path for input redirection' }
+    $cmd = '"{0}" /d /v:off /s /c "set "GIT_NO_LAZY_FETCH=1" && <"{1}" "{2}" --no-replace-objects -c protocol.allow=never {3}"' -f $env:ComSpec, $stdin, $exe, $Arguments
+    $tree = [RunnerStep]::new($cmd, $Directory, $stdout, $stderr, $jobName)
+    $proc = [Diagnostics.Process]::GetProcessById($tree.Pid)
+    $null = $proc.Handle
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $tree.Resume()
+    $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
+    while ($exited -and $tree.ReadUsage().Active -and $timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) { Start-Sleep -Milliseconds 20 }
+    if (!$exited -or $tree.ReadUsage().Active) {
+      $tree.Kill()
+      $stop = [Diagnostics.Stopwatch]::StartNew()
+      $null = $proc.WaitForExit(5000)
+      while ($tree.ReadUsage().Active -and $stop.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }
+      if ($tree.ReadUsage().Active) { throw "could not stop timed-out git ($Arguments)" }
+      throw "git timed out after $TimeoutSeconds s ($Arguments)"
+    }
+    if ($proc.ExitCode -ne 0) { throw "backup Git failed: $Arguments $([IO.File]::ReadAllText($stderr))" }
+    return ,([IO.File]::ReadAllBytes($stdout))
+  } finally {
+    if ($tree) { $tree.Dispose() }
+    if ($proc) { $proc.Dispose() }
+    # Windows can still be closing inherited handles after the job reports zero active processes.
+    # Retry sharing violations without masking the Git timeout or skipping the remaining files.
+    $cleanup = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($tempFile in @($stdin, $stdout, $stderr)) {
+      while ($true) {
+        try { [IO.File]::Delete($tempFile); break }
+        catch [IO.IOException] {
+          if ($cleanup.Elapsed.TotalSeconds -ge 5) { Write-Warning "kept Git temp file $tempFile ($_)"; break }
+          Start-Sleep -Milliseconds 25
+        }
+      }
+    }
+  }
+}
+
+function Invoke-BackupGit([string]$Directory, [string]$Arguments, [string[]]$Lines, [int]$TimeoutSeconds = 120) {
+  $exe = (Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
+  $request = [byte[]]::new(0)
+  if ($Lines.Count) { $request = [Text.Encoding]::UTF8.GetBytes(($Lines -join "`n") + "`n") }
+  if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+    return Invoke-WindowsBackupGit $exe $Directory $Arguments $request $TimeoutSeconds
+  }
+  # Hosted pwsh supports tree kill. Give stdin, process exit and both drains one shared deadline.
+  $proc = [Diagnostics.Process]::new()
+  $output = [IO.MemoryStream]::new()
+  try {
+    $start = $proc.StartInfo
+    $start.FileName = $exe
+    $start.WorkingDirectory = $Directory
+    $start.Arguments = "--no-replace-objects -c protocol.allow=never $Arguments"
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.EnvironmentVariables['GIT_NO_LAZY_FETCH'] = '1'
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $null = $proc.Start()
+    $errors = $proc.StandardError.ReadToEndAsync()
+    $drain = $proc.StandardOutput.BaseStream.CopyToAsync($output)
+    $tasks = [Threading.Tasks.Task[]]@($drain, $errors)
+    try {
+      $write = $proc.StandardInput.BaseStream.WriteAsync($request, 0, $request.Length)
+      $timeout = "git timed out after $TimeoutSeconds s ($Arguments)"
+      if (!$write.Wait($TimeoutSeconds * 1000)) { throw $timeout }
+      $proc.StandardInput.Close()
+      $left = [int][Math]::Max(0L, $TimeoutSeconds * 1000 - $timer.ElapsedMilliseconds)
+      if (!$proc.WaitForExit($left)) { throw $timeout }
+      $left = [int][Math]::Max(0L, $TimeoutSeconds * 1000 - $timer.ElapsedMilliseconds)
+      if (![Threading.Tasks.Task]::WaitAll($tasks, $left)) { throw $timeout }
+      if ($proc.ExitCode -ne 0) { throw "backup Git failed: $Arguments $($errors.Result)" }
+      return ,$output.ToArray()
+    } finally {
+      if (!$proc.HasExited) { $proc.Kill($true); $null = $proc.WaitForExit(5000) }
+      $null = [Threading.Tasks.Task]::WaitAll($tasks, 5000)
+    }
+  } finally { $proc.Dispose(); $output.Dispose() }
+}
+
+function Get-BackupHistory($mirror) {
+  # Include merge resolutions and root additions. NUL framing preserves exact UTF-8 paths, including spaces.
+  $raw = Invoke-BackupGit $mirror '--git-dir=. log --full-history -m --root --no-renames --format=%H --raw --no-abbrev -z refs/heads/main -- tools' -TimeoutSeconds 600
+  $parts = [Text.UTF8Encoding]::new($false, $true).GetString($raw).Split([char]0)
+  $index = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  $revision = $null
+  for ($i = 0; $i -lt $parts.Length; $i++) {
+    $field = $parts[$i].TrimStart([char]10)
+    if (!$field) { continue }
+    if ($field -cmatch '\A[0-9a-f]{40}\z') { $revision = $field; continue }
+    if (!$revision -or $field -cnotmatch '\A:[0-7]{6} ([0-7]{6}) [0-9a-f]{40} ([0-9a-f]{40}) [A-Z]\z') {
+      throw 'invalid main history record'
+    }
+    $i++
+    if (!$parts[$i]) { throw 'missing main history path' }
+    if ($Matches[1] -notin '100644','100755') { continue }
+    $key = $Matches[2] + ':' + $parts[$i]
+    if (!$index.ContainsKey($key)) { $index.Add($key, $revision) }
+  }
+  return $index
+}
+
+function Set-BackupBlobIds($directory, $files) {
+  # Hash before taking the mirror lock. Latin-1 maps each byte to one character without interpreting its encoding.
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $temps = [Collections.Generic.List[string]]::new()
+  try {
+    $paths = foreach ($file in $files) {
+      $path = Join-Path $directory $file.rel
+      $file.transform = 'none'
+      if ([IO.Path]::GetExtension($path) -in '.bat','.cmd') {
+        $text = $latin.GetString([IO.File]::ReadAllBytes($path))
+        if ($text -notmatch '(?<!\r)\n|\r(?!\n)') {
+          $file.transform = 'lf_to_crlf'
+          $path = [IO.Path]::GetTempFileName()
+          $temps.Add($path)
+          [IO.File]::WriteAllBytes($path, $latin.GetBytes($text.Replace("`r`n", "`n")))
+        }
+      }
+      if ($path -match '[\r\n]') { throw 'invalid path in backup' }
+      $path.Replace('\','/')
+    }
+    $raw = Invoke-BackupGit ([IO.Path]::GetTempPath()) 'hash-object --no-filters --stdin-paths' $paths
+    $ids = [Text.Encoding]::ASCII.GetString($raw).TrimEnd([char]10).Split([char]10)
+    if ($ids.Length -ne $files.Count) { throw 'incomplete backup hash list' }
+    for ($i = 0; $i -lt $ids.Length; $i++) {
+      if ($ids[$i] -cnotmatch '\A[0-9a-f]{40}\z') { throw 'invalid backup blob id' }
+      $files[$i].blob = $ids[$i]
+    }
+  } finally {
+    foreach ($tempFile in $temps) { [IO.File]::Delete($tempFile) }
+  }
+}
+
+function Assert-BackupRestore($mirror, $files) {
+  $bytes = Invoke-BackupGit $mirror '--git-dir=. cat-file --batch' $files.blob
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $offset = 0
+  try {
+    foreach ($file in $files) {
+      $end = [Array]::IndexOf($bytes, [byte]10, $offset)
+      if ($end -lt 0) { throw 'truncated mirror batch' }
+      $header = [Text.Encoding]::ASCII.GetString($bytes, $offset, $end - $offset)
+      if ($header -cnotmatch '\A([0-9a-f]{40}) blob (\d+)\z' -or $Matches[1] -cne $file.blob) {
+        throw "missing mirror blob for $($file.rel)"
+      }
+      $size = [int]$Matches[2]
+      $offset = $end + 1
+      if ($offset + $size -ge $bytes.Length -or $bytes[$offset + $size] -ne 10) { throw 'bad mirror batch size' }
+      if ($file.transform -eq 'lf_to_crlf') {
+        $text = $latin.GetString($bytes, $offset, $size).Replace("`n", "`r`n")
+        $digest = $sha.ComputeHash($latin.GetBytes($text))
+      } else {
+        $digest = $sha.ComputeHash($bytes, $offset, $size)
+      }
+      if ([BitConverter]::ToString($digest).Replace('-','') -cne $file.sha256) { throw "restore mismatch for $($file.rel)" }
+      $offset += $size + 1
+    }
+    if ($offset -ne $bytes.Length) { throw 'extra mirror batch data' }
+  } finally { $sha.Dispose() }
+}
+
+function Save-LaneStamp($source, $path, $hash) {
+  $directory = Split-Path -Parent $path
+  if (-not (Test-Path -LiteralPath $directory)) { $null = [IO.Directory]::CreateDirectory($directory) }
+  $store = Get-Item -LiteralPath $directory -Force
+  Assert-PlainPath $store
+  if (-not $store.PSIsContainer) { throw 'stamp store is not a directory' }
+
+  $temp = $null
+  try {
+    $copy = $path
+    if ((Test-Path -LiteralPath $path)) {
+      $item = Get-Item -LiteralPath $path -Force
+      Assert-PlainPath $item
+      if ($item -isnot [IO.FileInfo]) { throw 'saved path is not a file' }
+    } else {
+      # Stage beside the store so an interrupted copy cannot occupy the recovery path.
+      $temp = Join-Path $backupRoot "rotating_stamp_$([guid]::NewGuid().ToString('N')).tmp"
+      [IO.File]::Copy($source, $temp)
+      $copy = $temp
+    }
+    if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $hash) { throw 'SHA-256 mismatch' }
+    if ($temp) { [IO.File]::Move($temp, $path) }
+  } finally {
+    if ($temp) { [IO.File]::Delete($temp) }
+  }
+}
+
+function Write-BackupReceipt($name, $files) {
+  $path = Join-Path $backupRoot 'rotated_backups.jsonl'
+  if ((Test-Path -LiteralPath $path)) { Assert-PlainPath (Get-Item -LiteralPath $path -Force) }
+  $receipt = @{ backup = $name; time = [DateTime]::UtcNow.ToString('o'); files = $files }
+  $line = (ConvertTo-Json -InputObject $receipt -Depth 5 -Compress) + "`n"
+  $bytes = [Text.Encoding]::UTF8.GetBytes($line)
+  $stream = [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
+  try {
+    $start = $stream.Length
+    if ($start) {
+      $stream.Position = $start - 1
+      if ($stream.ReadByte() -ne 10) { throw 'incomplete previous rotation receipt' }
+    }
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush($true)
+    $stream.Position = $start
+    $check = [byte[]]::new($bytes.Length)
+    if ($stream.Read($check, 0, $check.Length) -ne $bytes.Length -or
+        ![Linq.Enumerable]::SequenceEqual($bytes, $check)) { throw 'rotation receipt readback failed' }
+  } finally { $stream.Dispose() }
+}
+
+function Open-BackupMirrorLock($path, $preview) {
+  $wait = [Diagnostics.Stopwatch]::StartNew()
+  while ($wait.ElapsedMilliseconds -lt 30000) {
+    if ((Test-Path -LiteralPath $path)) { Assert-PlainPath (Get-Item -LiteralPath $path -Force) }
+    elseif ($preview) { return } # A preview must not create the lock file.
+    try {
+      if ($preview) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
+      return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch [IO.IOException] {
+      $left = 30000 - $wait.ElapsedMilliseconds
+      if ($left -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(250L, $left)) }
+    }
+  }
+  throw "mirror lock busy after 30 s ($path)"
+}
+
+function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $preview = $false, $guard = $null, $history = @{},
+    $stop = $null, [string]$from = '', [string]$before = '') {
+  # Both callers hold lane_tools_refresh.lock. Protect the newest three in each lane, then prove every file,
+  # including any loose files beside tools. Only a backup that stays can serve as a newer copy.
+  Assert-PlainPath (Get-Item -LiteralPath $backupRoot -Force)
+  $all = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object Name -Match "^$($Build)_\d{8}_\d{6}$" |
+    Sort-Object Name -Descending)
+  if ($all.Count -le $keepBackups) { return }
+  # Janitor may resume partway through this lane or wrap back to the backups before that point.
+  $candidates = @($all[$keepBackups..($all.Count - 1)] | Where-Object {
+    (!$from -or $_.Name -ile $from) -and (!$before -or $_.Name -igt $before)
+  })
+  if (!$candidates.Count -or ($stop -and (& $stop $candidates[0]))) { return }
+  $copies = New-Object System.Collections.ArrayList
+  $lane = Join-Path $root $Build
+  if ((Test-Path -LiteralPath $lane)) { Assert-PlainPath (Get-Item -LiteralPath $lane -Force) }
+  $live = [hashtable]::new([StringComparer]::Ordinal)
+  foreach ($entry in (Get-BackupFileKeys $liveTools).GetEnumerator()) { $live['tools/' + $entry.Key] = $entry.Value }
+  $null = $copies.Add($live)
+  foreach ($newer in $all[0..($keepBackups - 1)]) {
+    Assert-PlainPath $newer
+    $null = $copies.Add((Get-BackupFileKeys $newer.FullName))
+  }
+  $snapshots = @()
+  if ((Test-Path -LiteralPath $sourceRoot)) {
+    Assert-PlainPath (Get-Item -LiteralPath $sourceRoot -Force)
+    $snapshots = @(Get-ChildItem -LiteralPath $sourceRoot -Directory -Force | Where-Object Name -Match '^[0-9a-f]{40}$')
+    foreach ($snap in $snapshots) { Assert-PlainPath $snap }
+  }
+  for ($i = 0; $i -lt $candidates.Count; $i++) {
+    $old = $candidates[$i]
+    if ($i -gt 0 -and $stop -and (& $stop $old)) { return }
+    $hashTime = [Diagnostics.Stopwatch]::new()
+    $readTime = [Diagnostics.Stopwatch]::new()
+    $deleteTime = $null
+    try {
+      if ($guard -and -not (& $guard $old)) { return }
+      Assert-PlainPath $old
+      $hashTime.Start()
+      $oldKeys = Get-BackupFileKeys $old.FullName
+      $files = [Collections.Generic.List[object]]::new()
+      $pending = [Collections.Generic.List[object]]::new()
+      $unique = 0
+      $stamps = @($oldKeys.Keys -eq 'tools/tools_version.json')
+      if ($stamps.Count -gt 1) { throw 'lane stamp does not match its files (duplicate tools_version.json)' }
+      $laneStamp = $null
+      if ($stamps.Count) {
+        $laneStamp = Get-LaneStampProof $old.FullName $stamps[0] $oldKeys
+        $laneStamp.savedPath = Join-Path $backupRoot "rotated_stamps/$($old.Name).tools_version.json"
+        $files.Add($laneStamp)
+      }
+      foreach ($relative in $oldKeys.Keys) {
+        if ($relative -eq 'tools/tools_version.json') { continue }
+        $hash = $oldKeys[$relative]
+        $file = @{ rel = $relative; sha256 = $hash; proof = (Test-KeptElsewhere $relative $hash $copies $snapshots) }
+        $files.Add($file)
+        if ($file.proof) { continue }
+        if ($relative -cnotmatch '^tools/(.+)$') { $unique++; continue }
+        # work217 archives tools/pc directly. All other lanes archive tools.
+        $file.repoPath = if ($Build -eq 'work217') { 'tools/pc/' + $Matches[1] } else { $relative }
+        $file.proof = 'mirror'
+        $pending.Add($file)
+      }
+      if ($pending.Count -and (Test-Path -LiteralPath $mirror -PathType Container)) {
+        Set-BackupBlobIds $old.FullName $pending
+        $hashTime.Stop()
+        Assert-PlainPath (Get-Item -LiteralPath $mirror -Force)
+        # Main only advances (R75). Its reachable blobs stay reachable while we build and reuse this index.
+        if ($history.failure) { throw $history.failure }
+        if (!$history.ContainsKey('index')) {
+          $indexTime = [Diagnostics.Stopwatch]::StartNew()
+          try { $history.index = Get-BackupHistory $mirror }
+          catch { $history.failure = $_.Exception.Message; throw }
+          finally { Write-Step ('backup history index {0:F3} s' -f $indexTime.Elapsed.TotalSeconds) }
+        }
+        foreach ($file in $pending) {
+          $file.commit = $history.index[$file.blob + ':' + $file.repoPath]
+          if (!$file.commit) { $unique++ }
+        }
+        if (!$unique) {
+          $mirrorLock = Open-BackupMirrorLock "$mirror.lock" $preview
+          try {
+            $readTime.Start()
+            Assert-BackupRestore $mirror $pending
+          } finally {
+            $readTime.Stop()
+            if ($mirrorLock) { $mirrorLock.Dispose() }
+          }
+        }
+      } else { $hashTime.Stop(); $unique += $pending.Count }
+      if ($unique) {
+        Write-Step "kept backup $($old.Name): it holds $unique files found nowhere else"
+        $null = $copies.Add($oldKeys)
+        continue
+      }
+      $proof = "$($oldKeys.Count) files proved, $($pending.Count) by mirror blob"
+      if ($preview) {
+        if ($laneStamp) { Write-Step "would save lane stamp $($laneStamp.savedPath)" }
+        Write-Step "would rotate backup $($old.Name) ($proof)"
+        continue
+      }
+      $hashTime.Start()
+      $again = Get-BackupFileKeys $old.FullName
+      $hashTime.Stop()
+      if ($again.Count -ne $oldKeys.Count) { throw 'backup changed during proof' }
+      foreach ($key in $again.Keys) { if ($again[$key] -ne $oldKeys[$key]) { throw 'backup changed during proof' } }
+      if ($guard -and -not (& $guard $old)) { return }
+      if ($laneStamp) {
+        try { Save-LaneStamp (Join-Path $old.FullName $laneStamp.rel) $laneStamp.savedPath $laneStamp.sha256 }
+        catch { throw "could not save its lane stamp ($($_.Exception.Message))" }
+      }
+      Write-BackupReceipt $old.Name $files
+      if ($BackupLibrary) { $before = Read-PcFreeBytes $drive }
+      $deleteTime = [Diagnostics.Stopwatch]::StartNew()
+      try { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+      finally { $deleteTime.Stop() }
+      if ($BackupLibrary) {
+        $after = Read-PcFreeBytes $drive
+        Add-WouldFree @{ FreeBytes = [Math]::Max(0L, ($after - $before)) }
+        $proof += ", disk free before $before bytes, after $after bytes"
+      }
+      Write-Step "rotated out backup $($old.Name) ($proof)"
+    } catch { Write-Step "kept backup $($old.Name): $($_.Exception.Message)" }
+    finally {
+      $timing = 'hashing {0:F3} s, read-back {1:F3} s' -f $hashTime.Elapsed.TotalSeconds, $readTime.Elapsed.TotalSeconds
+      if ($deleteTime) { $timing += ', delete {0:F3} s' -f $deleteTime.Elapsed.TotalSeconds }
+      Write-Step "backup timing $($old.Name): $timing"
+    }
+  }
+}
+if ($BackupLibrary) { return }
 
 function Switch-LivePointer([string]$Pointer, [string]$Version, [switch]$Rewrite) {
   # current.txt flips in one rename, so a reader sees the old version or the new one, never half of either. Returns the

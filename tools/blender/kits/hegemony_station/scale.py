@@ -22,11 +22,16 @@ def contract():
         raise ValueError('Expected one board station row (the big cluster)')
     live = {}
     source = board.read_text(encoding='utf-8')
+    hull_table_path = REPO/'godot/render/hull_table.gd'
+    hull_table = hull_table_path.read_text(encoding='utf-8') if hull_table_path.is_file() else ''
     props = (REPO/'godot/assets/ships/a4_props.gd').read_text(encoding='utf-8')
     for key in ('STATION_BASE_LEN', 'STATION_PER_HEX', 'STATION_BIG_LEN', 'STATION_BIG_HEXES'):
-        match = re.search(r'^const '+key+r'\s*:=\s*([\d.]+|A4P\.\w+)', source, re.M)
+        match = re.search(r'^const '+key+r'\s*:=\s*([\d.]+|(?:A4P|HT)\.\w+)', source, re.M)
+        if not match or match[1].startswith('HT.'):
+            ref_key = match[1][3:] if (match and match[1].startswith('HT.')) else key
+            match = re.search(r'^const '+ref_key+r'\s*:=\s*([\d.]+|A4P\.\w+)', hull_table, re.M)
         if match and match[1].startswith('A4P.'):
-            # board.gd names some station sizes from a4_props.gd (STATION_BIG_LEN := A4P.LARGE_STATION_SIZE)
+            # board.gd / hull_table.gd names some station sizes from a4_props.gd (STATION_BIG_LEN := A4P.LARGE_STATION_SIZE)
             match = re.search(r'^const '+match[1][4:]+r'\s*:=\s*([\d.]+)', props, re.M)
         if not match:
             raise ValueError('Missing live station constant '+key)

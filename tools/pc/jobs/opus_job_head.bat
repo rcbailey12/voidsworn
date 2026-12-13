@@ -12,6 +12,10 @@ rem                                   path and sha256 of tools_live tmo.bat and 
 rem                                   missing); keeps the watchdog's throwaway Godot profile on (PC_REAL_PROFILE and
 rem                                   PC_KEEP_GODOT_PROFILE cleared, issue 1228); hashes Ryan's real battle_opts.json and
 rem                                   board_look.cfg. Sets OJ_OUT (the attempt folder), OJ_ST (its status.txt), JW, JW_GODOT.
+rem   disk_guard <phase> [GiB or pin] recheck before_snapshot, before_checkout, before_import, before_export or
+rem                                   before_control. DISK_HOLD fails the attempt. Go to tail on nonzero.
+rem                                   (issue 3759: checkout, slot import and Stage 7 slotwrite end lower the lease to
+rem                                   what is still to be written: after_checkout, after_import, after_export.)
 rem   checkout <name> <40-hex sha>    a fresh checkout of that exact commit in OJ_OUT\<name> from the shared mirror; HEAD
 rem                                   must equal the pin. Sets OJ_REPO.
 rem   (OJ_SLOTS=1, issue 1659: checkout resets a warm slot under voidsworn_test\slots to the pin instead of a fresh
@@ -33,6 +37,8 @@ rem                                   dropcheckouts: the checkouts of this job's
 rem                                   relayed go, small leftovers saved first into out_<name>\checkout_leftovers (issue
 rem                                   1497); the Board runs the same step right after each relay; the GB freed and C:
 rem                                   free go to status.txt (out_* and logs stay; OJ_KEEP_CHECKOUTS=1 skips it).
+rem                                   OJ_DEFER_RELAY=1 defers tail relay_push.ps1 when a waiter owns publishing
+rem                                   (issue 3517); receipts, slotrelease, lease release, and logs still run.
 rem Every Godot start in the job goes through: set "JW_STEP=<name>" & call "%JW%" run <seconds> "%JW_GODOT%" ...
 rem The tail removes only the job's own pinned checkouts (RULEBOOK 3.3, R326); nothing else is deleted. The after-job janitor runs only when OPUS_JOB_JANITOR=1 (off by default; Ryan approves turning it on).
 rem Older wrappers may still choose the head via current.txt. Forward every action to the dispatch pin.
@@ -45,6 +51,7 @@ call "%OJ_PIN_HEAD%" %*
 exit /b %ERRORLEVEL%
 :oj_command
 if /i "%~1"=="init" goto oj_init
+if /i "%~1"=="disk_guard" goto oj_disk_guard
 if /i "%~1"=="checkout" goto oj_checkout
 if /i "%~1"=="ships" goto oj_ships
 if /i "%~1"=="tail" goto oj_tail
@@ -85,6 +92,7 @@ set "JW_HASHES="
 set "JW_NO_REFRESH=1"
 set "JW_NO_JANITOR="
 if not "%OPUS_JOB_JANITOR%"=="1" set "JW_NO_JANITOR=1"
+set "JW_KEEP_ATTEMPT_LEASE="
 set "OJ_PRE=0"
 if not defined OJ_LIVE set "OJ_PRE=1"
 set "JW=%~dp0..\job_wrap.bat"
@@ -98,6 +106,9 @@ rem <attempt folder name>/ (git ls-remote, then the tree).
 for %%L in ("%OJ_OUT%") do set "OJ_LEAF=%%~nxL"
 rem Issue 1657: results go to the private relay repo (voidsworn-relay-2 since Dec 7 2026, branch pc-out-<job>) by tools\pc\relay_push.bat.
 > "%OJ_OUT%\relay_branch.txt" echo relay2/pc-out-%OJ_JOB% %OJ_LEAF%
+rem Issue 3517: bind this attempt to its waiter when launched by tools/pc/waiter_loop.ps1.
+if defined PC_WAITER_ATTEMPT_RECEIPT > "%PC_WAITER_ATTEMPT_RECEIPT%" echo %OJ_OUT%
+if defined PC_WAITER_ID > "%OJ_OUT%\waiter_id.txt" echo %PC_WAITER_ID%
 >> "%OJ_ST%" echo relay to: tools\pc\relay_push.bat %OJ_JOB% "%OJ_OUT%" (voidsworn-relay-2 branch pc-out-%OJ_JOB%, folder %OJ_LEAF%/), then dropcheckouts "%OJ_OUT%"
 >> "%OJ_ST%" echo head %~f0
 if "%OJ_PRE%"=="1" >> "%OJ_ST%" echo head: OPUS_JOB_HEAD_PREMERGE=1, running a pre-merge copy (smoke only); job_wrap from tools_live
@@ -111,17 +122,36 @@ set "TMO_SAY_WATCHDOG=1"
 >> "%OJ_ST%" echo watchdog pinned for this job: %JW_TOOLS%\run_timeout.ps1 (tools_live version %OJ_TLV%)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" watchdog "%JW_TOOLS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "watchdog files missing in %JW_TOOLS%" & call "%JW%" end & exit /b 1)
+call :oj_disk_guard disk_guard setup
+if errorlevel 1 (call "%JW%" end & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" hashes "%OJ_OUT%\real_options_before.txt" >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options" & call "%JW%" end & exit /b 1)
+if errorlevel 1 (call :oj_disk_release & call "%JW%" fail "could not hash Ryan's real options" & call "%JW%" end & exit /b 1)
 >> "%OJ_ST%" echo profile: every Godot start gets a throwaway profile from the watchdog
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" set "VS_WORLD_CACHE="
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" set "VS_WORLD_CACHE="
+exit /b 0
+
+:oj_disk_guard
+if not defined OJ_ST (echo DISK_HOLD disk_guard before init & exit /b 2)
+if defined JW_STOP exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" disk_guard "%~2" "%~3" >> "%OJ_ST%" 2>&1
+if not errorlevel 1 exit /b 0
+call "%JW%" fail "DISK_HOLD %~2, evidence retained"
+set "JW_STOP=1"
+exit /b 1
+
+:oj_disk_release
+rem Queue workers own their reservations through queue-finish. A direct cmd may outlive its job.
+if not defined PC_GPU_QUEUE_MODE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" disk_release >> "%OJ_ST%" 2>&1
 exit /b 0
 
 rem ------------------------------------------------------------------ checkout <name> <sha>
 :oj_checkout
 if not defined OJ_OUT (echo opus_job_head: checkout before init & exit /b 2)
 if defined JW_STOP (>> "%OJ_ST%" echo skipped checkout %~2: an earlier step failed & exit /b 1)
+rem Issue 3759: the ps1 lowers the setup disk lease after each checkout, import and Stage 7 export (disk_lowered.txt).
+rem A later checkout in the same attempt first takes the full checkout envelope back, with the usual free-space check.
+if exist "%OJ_OUT%\disk_lowered.txt" (call :oj_disk_guard disk_guard before_checkout || exit /b 1)
 set "OJ_REPO="
 set "OJ_SIDE="
 if "%OJ_SLOTS%"=="1" goto oj_checkout_slot
@@ -129,6 +159,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" checkout "%OJ_OUT%
 if errorlevel 1 (call "%JW%" fail "checkout %~2 %~3" & exit /b 1)
 set "OJ_REPO=%OJ_OUT%\%~2"
 set "OJ_SIDE=%OJ_REPO%"
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="head" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="candidate" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="new" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="bench" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
 exit /b 0
 rem Issue 1659: OJ_SLOTS=1 resets a warm slot (voidsworn_test\slots, OJ_SLOT_KIND gpu or cpu) to the pin instead. The
 rem ships step's side files go to the attempt as <name>_ships_*.txt, since the slot is shared between jobs.
@@ -138,6 +174,12 @@ if errorlevel 1 (call "%JW%" fail "slot checkout %~2 %~3" & exit /b 1)
 if not exist "%OJ_OUT%\slot_repo.txt" (call "%JW%" fail "slot checkout %~2 wrote no slot_repo.txt" & exit /b 1)
 set /p OJ_REPO=<"%OJ_OUT%\slot_repo.txt"
 set "OJ_SIDE=%OJ_OUT%\%~2"
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="head" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="candidate" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="new" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="bench" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
 if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" tracked >> "%OJ_ST%" 2>&1
 if not "%OJ_SHARED_WORLD%"=="1" exit /b 0
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" open >> "%OJ_ST%" 2>&1
@@ -212,6 +254,8 @@ rem once the attempt passed and its results are relayed (issue 1497, Artoo on PR
 rem existing checkout proof. Logs for this tail sit outside the attempt so the relayed files stop changing.
 rem OJ_KEEP_CHECKOUTS=1 skips the drop. Failed attempts stay local.
 rem It runs after job_wrap end has written the done line, so a slow or stuck step can never delay or lose the result.
+rem Issue 3431: keep the attempt lease across post-end cache save, slot release, relay and checkout trim; release it last.
+set "JW_KEEP_ATTEMPT_LEASE=1"
 set "OJ_DROP=1"
 if "%OJ_KEEP_CHECKOUTS%"=="1" (>> "%OJ_ST%" echo checkouts kept: OJ_KEEP_CHECKOUTS=1& set "OJ_DROP=")
 rem Issue 1659: a slot job has no checkout of its own to remove; its slot is let go after the result is written.
@@ -220,9 +264,13 @@ call "%JW%" end
 set "OJ_RC=%ERRORLEVEL%"
 if "%OJ_RC%"=="0" if "%OJ_SLOTS%"=="1" if "%OJ_SHARED_WORLD%"=="1" if defined VS_WORLD_CACHE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" save >> "%OJ_ST%" 2>&1
 if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" relay >> "%OJ_ST%" 2>&1
+call :oj_disk_release
+if not "%OJ_RC%"=="0" if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease
+if not "%OJ_RC%"=="0" set "JW_KEEP_ATTEMPT_LEASE="
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%
 set "OJ_RELAY_LOG=%OJ_VT%\%OJ_JOB%\relay_%OJ_LEAF%.txt"
 set "OJ_SENT="
+if "%OJ_DEFER_RELAY%"=="1" goto oj_relay_deferred
 if "%OJ_PRE%"=="1" goto oj_relay_done
 if defined PC_TEST_HELPER goto oj_relay_done
 if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay start gpu=none
@@ -230,6 +278,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HERE%..\relay_push.ps1"
 set "OJ_RELAY_RC=%ERRORLEVEL%"
 if not errorlevel 1 set "OJ_SENT=1"
 if "%OJ_SLOTS%"=="1" >> "%OJ_RELAY_LOG%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
+goto oj_relay_done
+:oj_relay_deferred
+>> "%OJ_ST%" echo [%date% %time%] relay deferred: waiter owns publishing (OJ_DEFER_RELAY=1)
+> "%OJ_RELAY_LOG%" echo [%date% %time%] relay deferred: waiter owns publishing (OJ_DEFER_RELAY=1)
 :oj_relay_done
 if defined OJ_DROP powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" dropcheckouts "%OJ_OUT%" >> "%OJ_RELAY_LOG%" 2>&1
 rem Issue 1396: if the automatic relay fails, a hidden waiter (dropwait) asks
@@ -244,4 +296,6 @@ set "OJ_DROPWAIT_ATTEMPT=%OJ_OUT%"
 set "OJ_DROPWAIT_LOG=1"
 if defined OJ_WAIT powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; Start-Process -WindowStyle Hidden -FilePath powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\" dropwait' -f $env:OJ_PS)" > nul 2>&1
 if defined OJ_WAIT if errorlevel 1 (>> "%OJ_RELAY_LOG%" echo checkouts: the relay waiter could not be started; the janitor's relay sweep clears them later) else (>> "%OJ_RELAY_LOG%" echo checkouts: a hidden waiter clears them once the relay is on origin; log in the job folder, dropwait_*.txt)
+if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease
+set "JW_KEEP_ATTEMPT_LEASE="
 exit /b %OJ_RC%

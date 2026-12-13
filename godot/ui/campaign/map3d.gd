@@ -14,6 +14,7 @@ extends Control
 
 const Intel := preload("res://ui/campaign/map_intel.gd")
 const System := preload("res://ui/campaign/map3d_system.gd")
+const ShaderKeep := preload("res://render/shader_keep.gd")
 const Props := preload("res://ui/campaign/map3d_props.gd")
 const World := preload("res://world/world.gd")
 const Loading := preload("res://main/load_screen.gd")
@@ -32,6 +33,9 @@ const DRYDOCK_LEN := 5.2
 const FIELD_TENDER_LEN := 3.6
 const REGION_NEBULA_SPREAD := 10.0        # a nebula region's cloud bank
 const REGION_NEBULA_LANDMARK_SPREAD := 5.0
+const WORLD_PLANET_RADIUS := 5.8          # Issue 3114 Run 2: recessed background world (~51% Run 1 screen diameter)
+const WORLD_PLANET_DEPTH_PUSH := 28.0     # pushed deeper behind the chart plane along -CAM_DIR
+const WORLD_PLANET_OFFSET := Vector3(36.0, 0.0, 11.0)   # tucked into the outer lower-right chart framing margin
 const CAM_DIR := Vector3(0.0, 0.79, 0.62)
 const TOKEN_OFF := Vector3(0.0, 1.8, 3.0)   # where the fleet holds over a stop (above it, toward the camera)
 
@@ -51,7 +55,9 @@ var ui                        # campaign_ui.gd
 var intel
 var sys                       # map3d_system.gd
 var props                     # map3d_props.gd (stations, gantries, dock frames, drones, asteroids at full finish)
-var _spinners: Array = []     # [node, axis, rate] parts that turn (station rings, the station itself)
+var _wreck_assets := {}       # code, manifest section and path -> validated resource or null
+var _lane_samples := {}       # one current world-space curve per destination
+var _text_widths := {}
 var _drones: Array = []       # [node, center, radius, speed, phase, height]
 var vpc: SubViewportContainer
 var vp: SubViewport
@@ -80,6 +86,7 @@ var _danger := {}             # id -> danger dict (cached per refresh)
 var _focus := 0
 var _kb := -1                 # the stop the arrow keys are on (an index into _kb_order)
 var _t := 0.0
+var _sun_t := 0.0             # map-local shader clock for the 3D Hollow Sun body (isolated from global FX clock; sky stays fixed)
 var _flying := false
 const FLIGHT_SECONDS := 2.4
 var _reachable := {}          # all descendants of the choices allowed by the campaign
@@ -119,6 +126,21 @@ var _queued_jump := false   # a Jump pressed during loading; it jumps to the con
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
+var reduce_motion := false
+var reduce_flashing := false
+var _sun_body := {}
+var _dead_hull_shaders := {}
+var _jump_gate: Node3D = null
+var _jump_gate_inner: Node3D = null
+var _exit_gate_boss_id := ""
+var _exit_gate_marker_pos := Vector2.ZERO
+var _exit_gate_marker_drawn := false
+
+func _exit_tree() -> void:
+	_dead_hull_shaders.clear()
+	_wreck_assets.clear()
+	_lane_samples.clear()
+	_text_widths.clear()
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -149,16 +171,68 @@ func _ready() -> void:
 	card = PanelContainer.new(); card.visible = false; card.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(card)
 	card_box = VBoxContainer.new(); card_box.add_theme_constant_override("separation", 0); card_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(card_box)
+	card.minimum_size_changed.connect(func(): _card_layout_dirty = true)
 	mouse_exited.connect(func():   # the pointer left the chart (onto the briefing column, say): no stop is pointed at
 		if not _hot_by_key and not _flying and intel != null: _set_hot(""))
 
 func _C(): return ui.C if is_instance_valid(ui) else null
 func _apply_quality() -> void:
-	var hi = quality != "low"
+	var hi = quality != "low" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_2X
 	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High: the Hollow Sun's light casts soft shadows
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	env.set_glow_level(4, hi)
+func _reduce_motion() -> bool:
+	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+	if shell != null and "settings" in shell and shell.settings is Dictionary:
+		return bool(shell.settings.get("reduce_motion", false))
+	return reduce_motion
+func _reduce_flashing() -> bool:
+	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+	if shell != null and "settings" in shell and shell.settings is Dictionary:
+		return bool(shell.settings.get("reduce_flashing", false))
+	return reduce_flashing
+func set_accessibility(motion: bool, flashing: bool) -> void:
+	reduce_motion = motion
+	reduce_flashing = flashing
+	_sync_accessibility()
+func _sync_accessibility() -> void:
+	var rm := _reduce_motion()
+	var rf := _reduce_flashing()
+	if rm and _arrival_tween != null: _settle_arrival()
+	if props != null: props.update_blinkers(_t, rf)
+	if sys != null: sys.set_cloud_accessibility(rf)
+	if sector_world != null and is_instance_valid(sector_world) and sector_world.has_method("set_sky_accessibility"):
+		sector_world.set_sky_accessibility(rm, rf, 0.0)
+	if not _sun_body.is_empty():
+		World.set_hollow_sun_accessibility(_sun_body, rm, rf)
+# Update only the 3D Hollow Sun body per frame; writing the sky ShaderMaterial dirties the 256px incremental radiance cubemap.
+func _sync_map_shader_time() -> void:
+	if not _sun_body.is_empty():
+		World.set_hollow_sun_time(_sun_body, _sun_t)
+# Issue 3055 item 2 (Neon's moonshot): the host hides this map for a battle, but its full-screen SubViewport kept its 4X
+# MSAA buffers and the 4096 shadow atlas in video memory all battle. They go for the battle (a 2 x 2 target, no MSAA, no
+# atlas, no updates) and come back as they were when the campaign screens return.
+var _battle_released := {}
+func release_for_battle() -> void:
+	if not _battle_released.is_empty() or vp == null or vpc == null:
+		return
+	_battle_released = {"stretch": vpc.stretch, "update": vp.render_target_update_mode}
+	vpc.stretch = false
+	vp.size = Vector2i(2, 2)
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.positional_shadow_atlas_size = 0
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+func restore_after_battle() -> void:
+	if _battle_released.is_empty() or vp == null or vpc == null:
+		return
+	var was := _battle_released
+	_battle_released = {}
+	vp.render_target_update_mode = was["update"]
+	_apply_quality()
+	vpc.stretch = bool(was["stretch"])   # stretch back on sizes the target to the container again
+func released_for_battle() -> bool:
+	return not _battle_released.is_empty()
 func set_quality(qv: String) -> void:
 	if qv == quality: return
 	quality = qv; _sig = ""   # rebuild with the new detail
@@ -193,6 +267,7 @@ func sync() -> void:
 		return
 	elif token != null and C.RUN.get("pos") != _last_pos and not _flying:
 		_last_pos = C.RUN.get("pos"); _arrive(false)
+	_sync_accessibility()
 	_refresh()
 
 func _load_sector(sig: String) -> void:
@@ -235,20 +310,21 @@ func _mat(col: Color, emit: float, metal: float = 0.3, rough: float = 0.5) -> St
 	mt.set_meta("e0", emit); mt.set_meta("c0", col)
 	return mt
 # a hull from G2's ship view (the game's mesh for the faction and class), at map scale; null when the renderer is not in the build
-func _hull(fac: String, cls: String, length: float, code: String = "") -> Node3D:
+func _hull(fac: String, cls: String, length: float, code: String = "", asset: Resource = null) -> Node3D:
 	if not ResourceLoader.exists(SHIP_VIEW): return null
 	var SV = load(SHIP_VIEW)
 	var sv = SV.new()
 	var u = {"fac": fac, "cls": cls, "facing": 0, "tpl": "", "id": "map"}
 	if code != "": u["code"] = code
 	sv.campaign_map = true
+	if asset is PackedScene: sv.pre_inst = asset.instantiate()
 	sv.setup(u, Vector3.ZERO, false)
 	var wrap = Node3D.new(); wrap.add_child(sv)
 	if sv.ring != null: sv.ring.visible = false
 	var k = length / max(0.1, float(sv.L)); wrap.scale = Vector3.ONE * k
 	return wrap
 # A wreck from A4's real death pieces (gen/wreck/<CODE>_wreck.scn, G2's asset build): the chunks of the ship drifted
-# apart and turned, smouldering at the torn edges. null when the build has no wreck pieces (the cloud sandbox).
+# asymmetrically apart and tumbled with scorched paint and subtle torn-edge embers. null when the build has no wreck pieces.
 func _wreck(fac: String, cls: String, length: float) -> Node3D:
 	var code = _code_for(fac, cls)
 	if code == "": return null
@@ -258,18 +334,34 @@ func _wreck(fac: String, cls: String, length: float) -> Node3D:
 	if not (ps is PackedScene): return null
 	var inst: Node3D = ps.instantiate()
 	var root = Node3D.new(); root.add_child(inst); root.scale = Vector3.ONE * length
+	var scorch := _wreck_scorch_tint(fac)
+	var blast := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-0.3, 0.3), _rng.randf_range(-1.0, 1.0)).normalized()
 	var chunks = inst.find_children("*", "MeshInstance3D", true, false)
-	for ch in chunks:
-		var c: MeshInstance3D = ch
+	for idx in chunks.size():
+		var c: MeshInstance3D = chunks[idx]
 		var ctr = c.get_aabb().get_center()
 		var out = Vector3(ctr.x, ctr.y * 0.5, ctr.z).normalized() if ctr.length() > 0.001 else Vector3(_rng.randf_range(-1, 1), 0, _rng.randf_range(-1, 1)).normalized()
-		c.position += out * _rng.randf_range(0.05, 0.16) + Vector3(0, _rng.randf_range(-0.04, 0.04), 0)
-		c.rotate_object_local(Vector3(_rng.randf(), _rng.randf(), _rng.randf()).normalized(), _rng.randf_range(0.1, 0.45))
+		var asym := (out + blast * _rng.randf_range(-0.4, 0.7)).normalized()
+		c.position += asym * _rng.randf_range(0.08, 0.26) + Vector3(0, _rng.randf_range(-0.06, 0.07), 0)
+		var axis := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0))
+		if axis.length_squared() < 1e-4: axis = Vector3.UP
+		c.rotate_object_local(axis.normalized(), _rng.randf_range(0.2, 0.72))
 		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# the torn edge still burns: a hot glow and a little light at the break
-		var gp = c.position + ctr * 0.6
-		var g = sys.glow(inst, Color(1.0, 0.45, 0.12, 1.0), 0.28, gp, 2.2, 1.2, 1.0); g.scale = Vector3.ONE * 0.28
-	var lt = OmniLight3D.new(); lt.light_color = Color(1.0, 0.42, 0.15); lt.light_energy = 1.4; lt.omni_range = 0.9; inst.add_child(lt)
+		if c.mesh != null:
+			for s in c.mesh.get_surface_count():
+				var src := c.get_active_material(s)
+				if src is BaseMaterial3D:
+					var dm := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
+					dm.albedo_color = dm.albedo_color.darkened(0.48).lerp(scorch, 0.26)
+					dm.roughness = maxf(dm.roughness, 0.78)
+					dm.metallic *= 0.58
+					dm.emission_enabled = false
+					dm.emission_energy_multiplier = 0.0
+					c.set_surface_override_material(s, dm)
+		if idx % 2 == 0:
+			var gp = c.position + ctr * 0.55
+			var g = sys.glow(inst, Color(0.95, 0.36, 0.09, 1.0), 0.18, gp, 2.4, 0.65, 0.6); g.scale = Vector3.ONE * 0.22
+	var lt = OmniLight3D.new(); lt.light_color = Color(0.95, 0.36, 0.12); lt.light_energy = 0.7; lt.omni_range = 0.75; inst.add_child(lt)
 	return root
 # a soft cool fill from the camera's side onto a real hull whose far side the Hollow Sun leaves black
 func _hull_fill(parent: Node3D, at: Vector3, rng: float) -> void:
@@ -287,23 +379,53 @@ func _build(sig: String) -> void:
 	if root3 != null: root3.queue_free()
 	root3 = Node3D.new(); vp.add_child(root3)
 	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
+	_wreck_assets.clear(); _lane_samples.clear(); _text_widths.clear()
+	_jump_gate = null; _jump_gate_inner = null
+	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
 	var base_sig = str(C.RUN["sector"]) + "|" + str(fac) + "|" + str(m["edges"].hash())   # preserve each stop's existing seed
 	_base_sig = base_sig; _rng.seed = hash(base_sig)
 	sys = System.new(); sys.rng = _rng; sys.q = 1.0 if quality != "low" else 0.0; sys.backdrop_k = BACKDROP_K
 	sys.set_sector(int(C.RUN["sector"]))
 	sys.region = str(m.get("region", ""))
 	env.ambient_light_energy = sys.approach["ambient"]; _fill.light_energy = sys.approach["fill"]
-	props = Props.new(sys); _spinners.clear(); _drones.clear()
+	props = Props.new(sys); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
-	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null else "max"
-	sector_world.prepare_sector(env, C.RUN, bake_quality)
-	env.background_energy_multiplier = BACKDROP_K   # the sky (nebula, stars, its sun) at about half: it stops fighting the routes and the words
-	# The baked nebula's broad red haze still competed with the routes in the first capture. Quiet just the gas again.
-	sys.approach_sky(env)
+	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
+	var r_motion := _reduce_motion()
+	var r_flashing := _reduce_flashing()
+	sys.set_cloud_accessibility(r_flashing)
+	_sun_t = 0.0
+	# Issue 3114: share the live SKY-C battle sky (RGBA16F/RGBA8 shared sector bake, P1 galaxy, ST-B stars,
+	# stage 1/2/3), scaled to the map lens and dimmed by BACKDROP_K so routes, stops and words stay crisp.
+	sector_world.build_campaign_map_sky(env, C.RUN, {
+		"bake_quality": bake_quality,
+		"quality": quality,
+		"region": sys.region,
+		"layout_seed": hash(base_sig),
+		"fov": cam.fov,
+		"cam_dir": CAM_DIR,
+		"sun_dir": (sys.sun_pos - CAM_DIR.normalized() * 190.0).normalized(),
+		"backdrop_k": BACKDROP_K,
+		"reduce_motion": r_motion,
+		"reduce_flashing": r_flashing,
+		"use_local_t": true,
+		"local_t": 0.0,
+	})
+	# Match flagship_podium.gd: scale star angular size to the 36-degree map lens at the map caller so world.gd keeps battle px untouched.
+	if env.sky != null and env.sky.sky_material is ShaderMaterial and is_instance_valid(cam) and cam.fov > 0.0:
+		(env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(cam.fov) / 1080.0)
+	env.background_energy_multiplier = BACKDROP_K
 	sys.sector_world = sector_world
-	sys.backdrop(root3, fac, max(1.0, ui.k))
-	var hs = sys.hollow_sun(root3, SUN_R); _debris = hs["debris"]
+	var hs = sys.hollow_sun(root3, SUN_R, {
+		"quality": quality,
+		"stage": int(C.RUN["sector"]),
+		"reduce_motion": r_motion,
+		"reduce_flashing": r_flashing,
+		"local_t": _sun_t,
+	})
+	_debris = hs["debris"]
+	_sun_body = hs.get("body", {})
 	_tier_lights(hs.get("light"))
 	_rng.seed = hash(base_sig) + 7
 	for col in m["cols"]:
@@ -313,6 +435,8 @@ func _build(sig: String) -> void:
 	root3.add_child(sys.mi(sys.flat(44, 44), sys.mat("TERR", {"col": Color(L["main"], 0.18 * BACKDROP_K)}), bpos + Vector3(0, -0.3, 0)))
 	for e in m["edges"]: _add_lane(e[0], e[1])
 	_add_entry_lanes()
+	if int(C.RUN.get("sector", 1)) < 3:
+		_add_jump_gate(m)
 	_add_patrols()
 	_build_region()
 	token = _make_token(); root3.add_child(token); _token_sig = _fleet_sig()
@@ -320,6 +444,10 @@ func _build(sig: String) -> void:
 	_make_wake()
 	_focus = 0; _kb = -1
 	_fit_key = ""
+	# Fit the initial framing camera and lock map_sun_dir once per sector build so live motion never dirties the sky cubemap.
+	if is_instance_valid(cam) and cam.is_inside_tree() and vp != null and vp.size.x > 2 and vp.size.y > 2 and size.x > 0.0 and size.y > 0.0:
+		_fit(_free_rect())
+		_sync_sky_direction()
 
 # The Hollow Sun lights the stops in three tiers. A light cannot be dimmer for one model than for the next, so each tier has
 # its own render layer and its own copy of the sun's light: the full one (with the shadows) for your stop and the next jumps,
@@ -342,37 +470,400 @@ func _region_point(t: float, side: float = 1.0, gap: float = 12.0) -> Vector3:
 	var columns = _C().RUN["map"]["cols"].size()
 	return System.stop_position({"col": t * (columns - 1), "y": 1.0 if side > 0 else 0.0}, columns, int(_C().RUN["sector"])) + Vector3(0, -5, side * gap)
 
-func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String = "hegemony", cls: String = "Battleship") -> Node3D:
+func _wreck_scorch_tint(fac: String) -> Color:
+	match fac:
+		"hegemony": return Color(0.24, 0.25, 0.27)
+		"corsair": return Color(0.26, 0.20, 0.16)
+		"voidsworn": return Color(0.25, 0.21, 0.17)
+		"deathless": return Color(0.20, 0.19, 0.24)
+		"ithar": return Color(0.22, 0.24, 0.27)
+		_: return Color(0.23, 0.21, 0.19)
+
+func _dead_hull_shader(split: bool) -> Shader:
+	if not _dead_hull_shaders.has(split):
+		# Exposed back faces inside a tear must respect glass and grown armour too.
+		var code := System.SH.dead_hull(split).replace("METALLIC = 0.08;", "METALLIC = min(metal, 0.08);")
+		_dead_hull_shaders[split] = ShaderKeep.of(code)
+	return _dead_hull_shaders[split]
+
+const WRECK_TIER_CLASSES := [
+	["Battleship", "Carrier", "Battle-barge", "Tomb-ark", "Ark", "Bio-titan", "Dreadnought", "Super-dreadnought", "Cruiser", "Destroyer", "Frigate"],
+	["Cruiser", "Carrier", "Battleship", "Destroyer", "Frigate"],
+	["Destroyer", "Cruiser", "Frigate"],
+	["Frigate", "Destroyer", "Cruiser"],
+]
+
+func _wreck_hull_authored(fac: String, cls: String) -> bool:
+	return _wreck_asset(fac, cls) != null
+
+func _wreck_asset(fac: String, cls: String) -> Resource:
+	var code := _code_for(fac, cls)
+	if code == "" or not ResourceLoader.exists(SHIP_VIEW): return null
+	var SV = load(SHIP_VIEW)
+	var man: Dictionary = SV.manifest()
+	# Match ShipView's priority. An invalid ships entry must still reject this class.
+	for kind in ["ships", "hulls"]:
+		if not (man.get(kind) is Dictionary and man[kind].get(code) is Dictionary): continue
+		var path := str(man[kind][code].get("res", ""))
+		var key := [code, kind, path]
+		if _wreck_assets.has(key): return _wreck_assets[key]
+		var hint := "PackedScene" if kind == "ships" else "Mesh"
+		var asset: Resource
+		if not path.is_empty() and ResourceLoader.exists(path, hint):
+			asset = ResourceLoader.load(path, hint)
+			if kind == "ships":
+				if not (asset is PackedScene and asset.can_instantiate()): asset = null
+			elif not (asset is Mesh and not asset is PrimitiveMesh and asset.get_surface_count() > 0):
+				asset = null
+		_wreck_assets[key] = asset
+		return asset
+	return null
+
+func _is_authored_hull_node(hull: Node3D) -> bool:
+	if hull == null or hull.get_child_count() == 0:
+		return false
+	var sv = hull.get_child(0)
+	if sv == null or not ("hull_source" in sv) or not ("hull_res" in sv):
+		return false
+	if str(sv.hull_source) == "" or str(sv.hull_res) == "":
+		return false
+	var has_mesh := false
+	for mi in hull.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if not m.visible or m.mesh == null:
+			continue
+		if m.mesh is PrimitiveMesh:
+			return false
+		has_mesh = true
+	return has_mesh
+
+func _resolve_wreck_class(fac: String, tier: int) -> String:
+	var ladder: Array = WRECK_TIER_CLASSES[posmod(tier, WRECK_TIER_CLASSES.size())]
+	for cand in ladder:
+		var cls_name := str(cand)
+		if _wreck_hull_authored(fac, cls_name):
+			return cls_name
+	return ""
+
+func _cam_perp_dist(a: Vector3, b: Vector3) -> float:
+	var view_dir := CAM_DIR.normalized()
+	var d := b - a
+	return (d - view_dir * d.dot(view_dir)).length()
+
+func _boneyard_wreck_specs(sector_fac: String) -> Array:
+	var fac_pool: Array[String] = []
+	for cand in [sector_fac, "corsair", "hegemony", "voidsworn", "deathless", "ithar", "chorus"]:
+		var f := str(cand)
+		if f != "" and not fac_pool.has(f) and _resolve_wreck_class(f, 0) != "":
+			fac_pool.append(f)
+			if fac_pool.size() >= 4:
+				break
+	if fac_pool.is_empty():
+		return []
+	var lengths := [9.4, 8.6, 7.6, 5.8, 7.2, 8.2, 6.2, 5.2, 6.8]
+	# Staggered slots along the lower scenic belt plus two upper-flank hulks, well clear of stops and the Hollow Sun.
+	var slots := [
+		{"t": 0.22, "side": 1.0, "gap": 12.5, "y": -5.0},
+		{"t": 0.45, "side": 1.0, "gap": 13.5, "y": -5.6},
+		{"t": 0.68, "side": 1.0, "gap": 13.0, "y": -5.2},
+		{"t": 0.90, "side": 1.0, "gap": 14.5, "y": -6.0},
+		{"t": 0.34, "side": 1.0, "gap": 27.0, "y": -8.2},
+		{"t": 0.58, "side": 1.0, "gap": 28.5, "y": -8.8},
+		{"t": 0.81, "side": 1.0, "gap": 27.5, "y": -8.0},
+		{"t": 0.26, "side": -1.0, "gap": 14.5, "y": -5.8},
+		{"t": 0.54, "side": -1.0, "gap": 16.5, "y": -6.8},
+	]
+	var out: Array = []
+	for i in lengths.size():
+		var is_split: bool = i in [0, 2, 5, 7]
+		var arch := "hulk"
+		if is_split:
+			arch = "sheared_drift" if i in [0, 5] else "shattered_end"
+		var len_v: float = lengths[i]
+		var wfac: String = fac_pool[i % fac_pool.size()]
+		var wcls: String = _resolve_wreck_class(wfac, i % 4)
+		if wcls == "":
+			for alt_fac in fac_pool:
+				wcls = _resolve_wreck_class(alt_fac, i % 4)
+				if wcls != "":
+					wfac = alt_fac
+					break
+		if wcls == "":
+			continue
+		out.append({
+			"idx": i,
+			"fac": wfac,
+			"cls": wcls,
+			"length": len_v,
+			"split": is_split,
+			"archetype": arch,
+			"major_sign": 1.0 if i in [0, 7] else -1.0,
+			"radius": len_v * (0.85 if is_split else 0.58),
+			"slot": slots[i],
+		})
+	return out
+
+func _boneyard_pos_clear(pos: Vector3, radius: float, placed: Array, sun_r: float) -> bool:
+	for prev in placed:
+		var pp: Vector3 = prev["pos"]
+		var pr: float = float(prev["radius"])
+		if pos.distance_to(pp) < radius + pr + 5.5:
+			return false
+		if _cam_perp_dist(pos, pp) < radius + pr + 4.2:
+			return false
+		if maxf(absf(pos.x - pp.x), absf(pos.z - pp.z)) < (radius + pr) * 0.92 + 1.5:
+			return false
+	for id in _nodes:
+		var nd: Dictionary = _nodes[id]
+		var np: Vector3 = nd["pos"]
+		var rr: float = float(nd.get("ring_r", RING_R))
+		var xz := Vector2(pos.x - np.x, pos.z - np.z).length()
+		if xz < radius + rr + 6.0:
+			return false
+		if _cam_perp_dist(pos, np) < radius + rr + 3.5:
+			return false
+	if pos.distance_to(sys.sun_pos) < radius + sun_r + 8.0:
+		return false
+	if _cam_perp_dist(pos, sys.sun_pos) < radius + sun_r + 5.0:
+		return false
+	return true
+
+# Returns {"ok": true, "pos": Vector3} when a non-overlapping spot is found, or {} when exhausted so the caller skips cleanly.
+func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Dictionary:
+	var slot: Dictionary = spec["slot"]
+	var r: float = float(spec["radius"])
+	var base_t: float = float(slot["t"])
+	var base_side: float = float(slot["side"])
+	var base_gap: float = float(slot["gap"])
+	var base_y: float = float(slot["y"])
+	for attempt in 6:
+		var jt: float = _rng.randf_range(-0.025, 0.025) * float(attempt + 1)
+		var jg: float = _rng.randf_range(-1.8, 2.2) + float(attempt) * 1.4
+		var p := _region_point(clampf(base_t + jt, 0.12, 1.02), base_side, base_gap + jg)
+		p.y = base_y + _rng.randf_range(-0.9, 0.9)
+		if _boneyard_pos_clear(p, r, placed, sun_r):
+			return {"ok": true, "pos": p}
+	for side_val in [base_side, -base_side]:
+		for ring in range(0, 12):
+			var gap_v := 11.0 + float(ring) * 5.0
+			for step in range(0, 13):
+				var t_v := 0.08 + float(step) * 0.082
+				var p := _region_point(t_v, side_val, gap_v)
+				p.y = base_y - float(ring) * 0.5
+				if _boneyard_pos_clear(p, r, placed, sun_r):
+					return {"ok": true, "pos": p}
+	return {}
+
+func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String = "hegemony", cls: String = "Battleship", opts: Dictionary = {}) -> Node3D:
+	var asset := _wreck_asset(fac, cls)
+	if asset == null:
+		var resolved := _resolve_wreck_class(fac, 0)
+		if resolved == "":
+			return null
+		cls = resolved
+		asset = _wreck_asset(fac, cls)
 	var body = Node3D.new(); parent.add_child(body)
-	body.set_meta("wreck", {"fac": fac, "cls": cls, "length": length, "split": split})
-	var gap = length * 0.045
-	for half in ([-1.0, 1.0] if split else [0.0]):
-		var hull = _hull(fac, cls, length)
-		if hull == null: continue
-		body.add_child(hull); hull.position.x = half * gap
-		var shader = Shader.new(); shader.code = System.SH.dead_hull(split)
-		var material = ShaderMaterial.new(); material.shader = shader
-		var graveyard = sys.region == "boneyard"
-		var base = Color(0.4, 0.39, 0.37) if fac == "hegemony" else Color(0.36, 0.3, 0.25)
-		var accent = Color(0.42, 0.44, 0.45) if fac == "hegemony" else Color(0.4, 0.32, 0.24)
-		material.set_shader_parameter("base", base if graveyard else Color(0.24, 0.25, 0.27))
-		material.set_shader_parameter("accent", accent if graveyard else Color(0.28, 0.29, 0.3))
-		material.set_shader_parameter("windows", 0.0); material.set_shader_parameter("gain", 0.3 if graveyard else 0.18)
-		material.set_shader_parameter("metal", 0.25 if graveyard else 0.6)
-		if split:
-			material.set_shader_parameter("cut_side", half)
-			material.set_shader_parameter("cut_origin", body.to_global(Vector3(half * gap, 0, 0)))
-			material.set_shader_parameter("cut_normal", body.global_basis.x.normalized())
-		var stack = [hull]
+	var graveyard: bool = sys.region == "boneyard"
+	var scorch := _wreck_scorch_tint(fac)
+	var base := scorch.lightened(0.08) if graveyard else Color(0.20, 0.21, 0.23)
+	var accent := scorch.lerp(System.look(fac)["main"], 0.25) if graveyard else Color(0.24, 0.25, 0.27)
+	var arch: String = str(opts.get("archetype", "sheared_drift" if split else "hulk"))
+	var usable_wreck := System.wreck_meshes(fac, opts.get("wreck_kit"))
+	var rim_col := Color(1.0, 0.70, 0.34)
+	var rim_k := 0.85 if graveyard else 0.28
+	var mat_tpl: ShaderMaterial = sys.mat(_dead_hull_shader(split))
+	mat_tpl.set_shader_parameter("base", base)
+	mat_tpl.set_shader_parameter("accent", accent)
+	mat_tpl.set_shader_parameter("windows", 0.0)
+	mat_tpl.set_shader_parameter("gain", 0.22 if graveyard else 0.14)
+	mat_tpl.set_shader_parameter("metal", System.wreck_metal(fac, 0.30 if graveyard else 0.45))
+	mat_tpl.set_shader_parameter("sun_pos", sys.sun_pos)
+	mat_tpl.set_shader_parameter("rim_col", rim_col)
+	mat_tpl.set_shader_parameter("rim_strength", rim_k)
+
+	var piece_offsets: Array = []
+	var piece_rotations: Array = []
+	var cut_offset := 0.0
+	var cut_dir := Vector3(1.0, 0.0, 0.0)
+
+	if not split:
+		var anchor := Node3D.new(); anchor.name = "Hulk"; body.add_child(anchor)
+		var hull = _hull(fac, cls, length, "", asset)
+		if not _is_authored_hull_node(hull):
+			if hull != null:
+				hull.free()
+			parent.remove_child(body)
+			body.queue_free()
+			return null
+		anchor.add_child(hull)
+		var intact_cache := {}
+		var stack := [hull]
 		while not stack.is_empty():
 			var node = stack.pop_back(); stack.append_array(node.get_children())
-			if node is MeshInstance3D: node.material_override = material
-			elif node is Sprite3D or node is Light3D: node.visible = false
-		# A solid torn bulkhead seals each half. Decks and ribs read through the break.
-		if split:
-			props.part(body, props.box(0.12, length * 0.11, length * 0.23), props.hull_mat(Color(0.13, 0.12, 0.11), Color(0.22, 0.19, 0.16), 5, 0), Vector3(half * gap, 0, 0))
-			for deck in 3:
-				props.beam(body, Vector3(half * (gap + 0.08), (deck - 1) * length * 0.035, -length * 0.11), Vector3(half * (gap + 0.08), (deck - 1) * length * 0.035, length * 0.11), 0.1, props.hull_mat(Color(0.2, 0.17, 0.14), Color(0.28, 0.23, 0.18), 5, 0))
+			if node is MeshInstance3D:
+				var mi := node as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if mi.mesh == null: continue
+				for s in mi.mesh.get_surface_count():
+					var src := mi.get_active_material(s)
+					var tex: Texture2D = (src as BaseMaterial3D).albedo_texture if src is BaseMaterial3D else null
+					var key := tex.get_instance_id() if tex != null else 0
+					if not intact_cache.has(key):
+						var sm := mat_tpl.duplicate() as ShaderMaterial
+						if tex != null:
+							sm.set_shader_parameter("hull_albedo", tex)
+							sm.set_shader_parameter("has_tex", 1.0)
+						else:
+							sm.set_shader_parameter("has_tex", 0.0)
+						intact_cache[key] = sm
+					mi.set_surface_override_material(s, intact_cache[key])
+			elif node is Sprite3D or node is Light3D:
+				node.visible = false
+		piece_offsets.append(anchor.position)
+		piece_rotations.append(anchor.rotation)
+		# Battle-scarred flank fragments so intact hulks still read as crippled derelicts.
+		if graveyard and not usable_wreck.is_empty():
+			var scar_mat: ShaderMaterial = sys.mat("ROCK", {
+				"tint": scorch.darkened(0.12), "metal": System.wreck_metal(fac, 0.72), "ember": 0.0,
+				"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65,
+			})
+			var flank_z := -1.0 if _rng.randf() < 0.5 else 1.0
+			var scar_x := _rng.randf_range(-0.22, 0.22) * length
+			for k in (3 if quality != "low" else 2):
+				var wm: Mesh = usable_wreck[(k + int(absf(scar_x) * 3.0)) % usable_wreck.size()]
+				var cpos := Vector3(
+					scar_x + _rng.randf_range(-0.14, 0.14) * length,
+					_rng.randf_range(-0.07, 0.10) * length,
+					flank_z * _rng.randf_range(0.14, 0.26) * length
+				)
+				var ch: MeshInstance3D = props.part(body, wm, scar_mat, cpos, Vector3(_rng.randf_range(-85, 85), _rng.randf_range(-180, 180), _rng.randf_range(-85, 85)))
+				ch.scale = Vector3.ONE * length * _rng.randf_range(0.045, 0.085)
+		body.set_meta("wreck", {
+			"fac": fac, "cls": cls, "code": _code_for(fac, cls), "length": length, "split": false, "archetype": "hulk",
+			"cut_offset": 0.0, "cut_dir": cut_dir,
+			"piece_offsets": piece_offsets, "piece_rotations": piece_rotations,
+			"radius": length * 0.58,
+		})
+		return body
+
+	# Split wreck: asymmetric oblique jagged tear (never cut evenly at 0.0, never parallel mirrored halves).
+	var major_sign: float = float(opts["major_sign"]) if opts.has("major_sign") else (-1.0 if _rng.randf() < 0.5 else 1.0)
+	cut_offset = -major_sign * _rng.randf_range(0.12, 0.21)
+	cut_dir = Vector3(1.0, _rng.randf_range(-0.32, 0.32), _rng.randf_range(-0.44, 0.44)).normalized()
+	var cut_jag := _rng.randf_range(0.14, 0.22)
+	var cut_seed := _rng.randf_range(1.5, 94.0)
+	var blast_dir := (cut_dir * (-major_sign)).normalized()
+	var lat_dir := Vector3(-blast_dir.z, 0.0, blast_dir.x)
+	lat_dir = lat_dir.normalized() if lat_dir.length_squared() > 1e-4 else Vector3(0, 0, 1)
+	var lat_sign := -1.0 if _rng.randf() < 0.5 else 1.0
+
+	var section_defs: Array = [{
+		"name": "MajorSection",
+		"side": major_sign,
+		"cm": Vector3(major_sign * (0.5 - absf(cut_offset)) * 0.5 * length, 0.0, 0.0),
+		"drift": -blast_dir * length * _rng.randf_range(0.02, 0.05),
+		"rot": Vector3(_rng.randf_range(-0.10, 0.10), _rng.randf_range(-0.08, 0.08), _rng.randf_range(-0.10, 0.10)),
+	}]
+	if arch != "shattered_end":
+		var roll_s := -1.0 if _rng.randf() < 0.5 else 1.0
+		var yaw_s := -1.0 if _rng.randf() < 0.5 else 1.0
+		var pitch_s := -1.0 if _rng.randf() < 0.5 else 1.0
+		section_defs.append({
+			"name": "ShearedSection",
+			"side": -major_sign,
+			"cm": Vector3(-major_sign * (0.5 + absf(cut_offset)) * 0.5 * length, 0.0, 0.0),
+			"drift": blast_dir * length * _rng.randf_range(0.20, 0.30)
+				+ lat_dir * (lat_sign * length * _rng.randf_range(0.14, 0.22))
+				+ Vector3(0.0, _rng.randf_range(-0.08, 0.10) * length, 0.0),
+			"rot": Vector3(
+				roll_s * _rng.randf_range(0.28, 0.65),
+				yaw_s * _rng.randf_range(0.34, 0.82),
+				pitch_s * _rng.randf_range(0.22, 0.52)
+			),
+		})
+
+	for sdef in section_defs:
+		var pivot := Node3D.new(); pivot.name = str(sdef["name"]); body.add_child(pivot)
+		var cm: Vector3 = sdef["cm"]
+		var drift: Vector3 = sdef["drift"]
+		var rot: Vector3 = sdef["rot"]
+		pivot.position = cm + drift
+		pivot.rotation = rot
+		var anchor := Node3D.new(); anchor.position = -cm; pivot.add_child(anchor)
+		var hull = _hull(fac, cls, length, "", asset)
+		if not _is_authored_hull_node(hull):
+			if hull != null:
+				hull.free()
+			parent.remove_child(body)
+			body.queue_free()
+			return null
+		anchor.add_child(hull)
+		var norm_inv := Transform3D(Basis.from_scale(Vector3.ONE / maxf(length, 0.1)), Vector3.ZERO) * anchor.global_transform.affine_inverse()
+		var mat_cache := {}
+		var stack := [hull]
+		while not stack.is_empty():
+			var node = stack.pop_back(); stack.append_array(node.get_children())
+			if node is MeshInstance3D:
+				var mi := node as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if mi.mesh == null: continue
+				for s in mi.mesh.get_surface_count():
+					var src := mi.get_active_material(s)
+					var tex: Texture2D = (src as BaseMaterial3D).albedo_texture if src is BaseMaterial3D else null
+					var key := tex.get_instance_id() if tex != null else 0
+					if not mat_cache.has(key):
+						var sm := mat_tpl.duplicate() as ShaderMaterial
+						sm.set_shader_parameter("cut_side", float(sdef["side"]))
+						sm.set_shader_parameter("hull_inv", Projection(norm_inv))
+						sm.set_shader_parameter("cut_offset", cut_offset)
+						sm.set_shader_parameter("cut_dir", cut_dir)
+						sm.set_shader_parameter("cut_jag", cut_jag)
+						sm.set_shader_parameter("cut_seed", cut_seed)
+						if tex != null:
+							sm.set_shader_parameter("hull_albedo", tex)
+							sm.set_shader_parameter("has_tex", 1.0)
+						else:
+							sm.set_shader_parameter("has_tex", 0.0)
+						mat_cache[key] = sm
+					mi.set_surface_override_material(s, mat_cache[key])
+			elif node is Sprite3D or node is Light3D:
+				node.visible = false
+		piece_offsets.append(pivot.position)
+		piece_rotations.append(pivot.rotation)
+
+	# Authored Blender wreckage kit chunks at the jagged tear and trailing plume (RULEBOOK 6.9a: zero BoxMesh girders or glow quads).
+	if not usable_wreck.is_empty():
+		var tear_center := Vector3(cut_offset * length, 0.0, 0.0) + (section_defs[0]["drift"] as Vector3)
+		var chunk_count := 8 if arch == "shattered_end" else 7
+		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {
+			"tint": scorch.darkened(0.14), "metal": System.wreck_metal(fac, 0.74), "ember": 0.0,
+			"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65 if graveyard else 0.22,
+		})
+		for k in chunk_count:
+			var lip_piece := k < 3
+			var t_plume := float(k - 2) / float(maxi(1, chunk_count - 2)) if not lip_piece else float(k) / 3.0
+			var along: float
+			var spread_lat: float
+			var cscale: float
+			if lip_piece:
+				along = length * _rng.randf_range(0.015, 0.11)
+				spread_lat = length * 0.11
+				cscale = length * _rng.randf_range(0.065, 0.115)
+			else:
+				along = length * (lerpf(0.10, 0.44, t_plume) if arch == "shattered_end" else lerpf(0.07, 0.25, t_plume))
+				spread_lat = length * (0.18 if arch == "shattered_end" else 0.14)
+				cscale = length * _rng.randf_range(0.055, 0.115) * (1.0 - t_plume * 0.30)
+			var cpos := tear_center + blast_dir * along + lat_dir * _rng.randf_range(-spread_lat, spread_lat) + Vector3(0.0, _rng.randf_range(-0.08, 0.09) * length, 0.0)
+			var cmesh: Mesh = usable_wreck[k % usable_wreck.size()]
+			var ch: MeshInstance3D = props.part(body, cmesh, chunk_mat, cpos, Vector3(_rng.randf_range(-180, 180), _rng.randf_range(-180, 180), _rng.randf_range(-180, 180)))
+			ch.scale = Vector3(cscale * _rng.randf_range(0.85, 1.3), cscale * _rng.randf_range(0.75, 1.15), cscale * _rng.randf_range(0.8, 1.25))
+
+	body.set_meta("wreck", {
+		"fac": fac, "cls": cls, "code": _code_for(fac, cls), "length": length, "split": true, "archetype": arch,
+		"cut_offset": cut_offset, "cut_dir": cut_dir,
+		"piece_offsets": piece_offsets, "piece_rotations": piece_rotations,
+		"radius": length * 0.85,
+	})
 	return body
 
 func _build_region() -> void:
@@ -386,17 +877,45 @@ func _build_region() -> void:
 	var grey = Color(0.28, 0.3, 0.33); var lamp = Color(0.55, 0.65, 0.72)
 	match sys.region:
 		"boneyard":
-			# Ten distinct dead ships, two fleets and four classes. No dominant centrepiece.
-			for i in 10:
+			# Nine distinct, well-separated battle wrecks across opposing fleets and authored classes.
+			# Every wreck enforces strict 3D and screen-plane clearance from other wrecks, stops and the Hollow Sun.
+			var sector_fac := str(_C().RUN["map"].get("fac", "hegemony"))
+			var sun_r: float = float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
+			var specs := _boneyard_wreck_specs(sector_fac)
+			var placed: Array = []
+			for spec in specs:
+				var i: int = int(spec["idx"])
+				var placement := _place_boneyard_wreck(spec, placed, sun_r)
+				if placement.is_empty():
+					continue
+				var at: Vector3 = placement["pos"]
 				var field = Node3D.new(); field.name = "Grave%d" % i; landmark.add_child(field)
-				var at = _region_point(0.38 + (i % 5) * 0.085 + _rng.randf_range(-0.015, 0.015), 1, 8 + (i / 5) * 10 + _rng.randf_range(-2, 2))
 				field.global_position = at
-				field.rotation = Vector3(_rng.randf_range(-0.28, 0.28), _rng.randf_range(-PI, PI), _rng.randf_range(-0.3, 0.3))
-				var classes = ["Battleship", "Cruiser", "Destroyer", "Frigate"]
-				var lengths = [12.0, 10.5, 8.0, 5.5, 7.0, 11.0, 9.0, 6.0, 5.0, 7.5]
-				_dead_hull(field, lengths[i], i % 3 == 0, "hegemony" if i % 2 == 0 else "corsair", classes[i % 4])
-				sys.wreck_scraps(field, 14 if quality != "low" else 6, 4.5)
-				if i in [0, 3, 6]: sys.glow(field, Color(0.8, 0.24, 0.05), 0.8, Vector3(0, 0.4, 0), 3.0, 0.28, 0.25)
+				field.rotation = Vector3(_rng.randf_range(-0.48, 0.48), _rng.randf_range(-PI, PI), _rng.randf_range(-0.52, 0.52))
+				var length_v: float = float(spec["length"])
+				var wfac: String = str(spec["fac"])
+				var body := _dead_hull(field, length_v, bool(spec["split"]), wfac, str(spec["cls"]), {
+					"archetype": str(spec["archetype"]),
+					"major_sign": float(spec["major_sign"]),
+				})
+				if body == null:
+					landmark.remove_child(field)
+					field.queue_free()
+					continue
+				placed.append({"pos": at, "radius": float(spec["radius"])})
+				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac), null, wfac)
+			if not placed.is_empty():
+				var sun_rim_light := DirectionalLight3D.new()
+				sun_rim_light.name = "BoneyardSunRim"
+				sun_rim_light.light_color = Color(1.0, 0.74, 0.40)
+				sun_rim_light.light_energy = 2.8
+				sun_rim_light.shadow_enabled = false
+				sun_rim_light.light_cull_mask = LAYER_SCENERY
+				var rim_dir: Vector3 = landmark.global_position - (sys.sun_pos as Vector3)
+				if rim_dir.length_squared() < 1e-4:
+					rim_dir = Vector3(-1.0, -0.35, 0.4)
+				sun_rim_light.basis = Basis.looking_at(rim_dir.normalized(), Vector3.UP)
+				landmark.add_child(sun_rim_light)
 		"nebula":
 			for i in 11:
 				var bank = sys.clouds(region_scenery, Color(0.32, 0.16, 0.65), Color(0.08, 0.32, 0.65), 3 if quality != "low" else 2, REGION_NEBULA_SPREAD, _region_point(float(i) / 10.0, 1, 4), 0.55, 0.12)
@@ -406,25 +925,154 @@ func _build_region() -> void:
 			sys.glow(landmark, Color(0.28, 0.45, 0.85), 13, Vector3.ZERO, 3.5, 0.38, 0.1)
 			props.storm_core(landmark)
 		"world":
-			landmark.position.x += 22; landmark.position.z -= 2
-			var planet = sys.planet(landmark, System.PLANETS[1], 10.5, Vector3.ZERO)
-			# The contested planet uses the shared procedural surface with visible night settlements.
-			planet.get_node("spin").material_override = sys.mat("PLANET", {"a": Color(0.25, 0.3, 0.23), "b": Color(0.045, 0.09, 0.16), "atmo": Color(0.25, 0.38, 0.52), "kind": 1.0, "seed": 17.0, "sun_pos": sys.sun_pos, "night": 0.12})
-			var surface = planet.get_node("spin").material_override
-			var shader = Shader.new(); shader.code = System.SH.briefing_world()
-			surface.shader = shader
-			for cloud in planet.get_node("spin").get_children():
-				var cloud_shader = Shader.new(); cloud_shader.code = System.SH.CLOUDS.replace("vec3(0.95)", "vec3(0.22, 0.25, 0.28)")
-				cloud.material_override.shader = cloud_shader
+			# Issue 3114 Run 2: smaller, deeper contested planet tucked into the outer lower-right margin,
+			# lit directly by the 3D Hollow Sun with a shadowed night side melting into the sector nebula.
+			landmark.position += WORLD_PLANET_OFFSET - CAM_DIR.normalized() * WORLD_PLANET_DEPTH_PUSH
+			var surface: ShaderMaterial = sys.mat("BRIEFING_WORLD")
+			var planet = sys.planet(landmark, System.PLANETS[1], WORLD_PLANET_RADIUS, Vector3.ZERO, true, surface)
+			var sun_col: Color = (sys.approach["sun_color"] as Color).lerp(Color(1.0, 0.78, 0.56), 0.65)
+			var neb_amb := Color(0.06, 0.09, 0.15)
+			if sector_world != null and sector_world.setting is Dictionary and sector_world.setting.has("c1") and sector_world.setting.has("c2"):
+				var c1: Vector3 = sector_world.setting["c1"]
+				var c2: Vector3 = sector_world.setting["c2"]
+				var avg := c1.lerp(c2, 0.5)
+				neb_amb = Color(clampf(avg.x, 0.02, 0.65), clampf(avg.y, 0.02, 0.65), clampf(avg.z, 0.03, 0.75))
+			var atmo_col := Color(0.34, 0.54, 0.76).lerp(neb_amb.lightened(0.28), 0.28)
+			var spin_mi: MeshInstance3D = planet.get_node("spin")
+			var cloud_seed := 11.0
+			for cloud in spin_mi.get_children():
+				var existing_cm: ShaderMaterial = cloud.material_override as ShaderMaterial
+				if existing_cm != null and existing_cm.get_shader_parameter("seed") != null:
+					cloud_seed = float(existing_cm.get_shader_parameter("seed"))
+					break
+			var surface_params := {
+				"a": Color(0.42, 0.48, 0.36),
+				"b": Color(0.09, 0.18, 0.30),
+				"atmo": atmo_col,
+				"kind": 1.0,
+				"seed": 17.0,
+				"q": sys.q,
+				"sun_pos": sys.sun_pos,
+				"sun_col": sun_col,
+				"neb_amb": neb_amb,
+				"cloud_seed": cloud_seed,
+				"cloud_cover": 0.48,
+				"night": 0.26,
+				"light": 1.65,
+			}
+			for pk in surface_params:
+				surface.set_shader_parameter(pk, surface_params[pk])
+			var cloud_shader := ShaderKeep.of(System.SH.briefing_clouds())
+			for cloud in spin_mi.get_children():
+				var cloud_mat: ShaderMaterial = cloud.material_override as ShaderMaterial
+				if cloud_mat == null:
+					cloud_mat = sys.mat("CLOUDS")
+					cloud.material_override = cloud_mat
+				cloud_mat.shader = cloud_shader
+				cloud_mat.set_shader_parameter("cover", 0.48)
+				cloud_mat.set_shader_parameter("seed", cloud_seed)
+				cloud_mat.set_shader_parameter("q", sys.q)
+				cloud_mat.set_shader_parameter("sun_pos", sys.sun_pos)
+				cloud_mat.set_shader_parameter("sun_col", sun_col)
+				cloud_mat.set_shader_parameter("neb_amb", neb_amb)
+				cloud_mat.set_shader_parameter("light", 1.15)
+			var atmo_mi = planet.get_node_or_null("atmo")
+			if atmo_mi is MeshInstance3D:
+				var atmo_mat: ShaderMaterial = atmo_mi.material_override as ShaderMaterial
+				if atmo_mat == null:
+					atmo_mat = sys.mat("ATMO")
+					atmo_mi.material_override = atmo_mat
+				atmo_mat.set_shader_parameter("atmo", atmo_col)
+				atmo_mat.set_shader_parameter("sun_pos", sys.sun_pos)
+				atmo_mat.set_shader_parameter("sun_col", sun_col)
+				atmo_mat.set_shader_parameter("gain", 1.25)
+				atmo_mat.set_shader_parameter("sun_ground", 1.0)
 			for i in 3:
-				var station = props.station(landmark, grey, lamp); station.scale = Vector3.ONE * 0.36
-				station.position = Vector3(-15 + i * 13, -1, 9 if i == 1 else -9)
+				var station = props.station(landmark, grey, lamp); station.scale = Vector3.ONE * 0.22
+				station.position = Vector3(-9.0 + i * 8.0, -0.6, 5.4 if i == 1 else -5.4)
 		"frontier":
+			# Issue 3633: break up the old evenly-spaced fence row and repeating mining rigs into an organic,
+			# asymmetric deep-space belt with hero monolith anchors, irregular elongated rock pockets, sweeping
+			# small-pebble drift, and at most one weathered derelict tucked naturally beside an outer monolith.
+			var sun_r_fr: float = float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
+			var hero_placed: Array = []
+			var drift_anchors: Array = []
+			# Hero Monolith 1: hollowed excavation asteroid offset asymmetrically to lower-mid-left foreground.
+			var lm_pos := _frontier_clear_pos(0.35, 1.0, 19.0, -7.8, 8.5, hero_placed, sun_r_fr)
+			landmark.position = lm_pos
+			landmark.rotation = Vector3(0.22, 0.72, -0.18)
 			props.hollow_asteroid(landmark)
-			for i in 14:
-				var field = Node3D.new(); region_scenery.add_child(field); field.position = _region_point(float(i) / 13.0, 1.0 if i % 3 != 0 else -1.0, 14)
-				props.region_rocks(field, 22 if quality != "low" else 8, 3.5 if i % 3 == 0 else 2.0, i)
-				if i in [2, 6, 10]: props.mining_rig(field, 1.1)
+			hero_placed.append({"pos": lm_pos, "radius": 8.5})
+			drift_anchors.append(lm_pos)
+			# Hero Monolith 2: massive dark scanned rock monolith on the upper-left opposite flank.
+			var m2_pos := _frontier_clear_pos(0.20, -1.0, 21.5, -9.8, 7.0, hero_placed, sun_r_fr)
+			var m2 := Node3D.new(); m2.name = "HeroMonolithA"; region_scenery.add_child(m2); m2.position = m2_pos
+			props.frontier_monolith(m2, 3, Vector3(9.4, 6.0, 7.6), 1, Vector3(-24.0, 48.0, 31.0))
+			props.frontier_cluster(m2, {
+				"seed": 11, "boulders": 2, "mediums": 5 if quality != "low" else 3, "pebbles": 10 if quality != "low" else 4,
+				"spread_x": 9.5, "spread_z": 6.0, "spread_y": 3.0, "yaw": -0.55, "boulder_min": 2.2, "boulder_max": 3.6,
+			})
+			hero_placed.append({"pos": m2_pos, "radius": 7.0})
+			drift_anchors.append(m2_pos)
+			# Hero Monolith 3: deep lower-right fractured slab monolith balancing the asymmetric triangle.
+			var m3_pos := _frontier_clear_pos(0.77, 1.0, 28.0, -11.6, 6.8, hero_placed, sun_r_fr)
+			var m3 := Node3D.new(); m3.name = "HeroMonolithB"; region_scenery.add_child(m3); m3.position = m3_pos
+			props.frontier_monolith(m3, 11, Vector3(8.6, 5.2, 9.8), 0, Vector3(19.0, -64.0, -28.0))
+			props.frontier_cluster(m3, {
+				"seed": 23, "boulders": 2, "mediums": 6 if quality != "low" else 3, "pebbles": 12 if quality != "low" else 5,
+				"spread_x": 10.5, "spread_z": 5.8, "spread_y": 3.2, "yaw": 0.42, "boulder_min": 1.9, "boulder_max": 3.4,
+			})
+			hero_placed.append({"pos": m3_pos, "radius": 6.8})
+			drift_anchors.append(m3_pos)
+			# Irregular asymmetric mid-size rock pockets sweeping organically across depth, side and angle.
+			var pocket_specs := [
+				{"t": 0.09, "side": 1.0, "gap": 13.5, "y": -5.2, "sx": 8.4, "sz": 4.2, "sy": 2.4, "yaw": 0.48, "b": 2, "m": 6, "p": 14, "bmin": 1.8, "bmax": 3.1},
+				{"t": 0.48, "side": -1.0, "gap": 15.5, "y": -6.8, "sx": 9.2, "sz": 5.0, "sy": 2.8, "yaw": -0.68, "b": 2, "m": 7, "p": 15, "bmin": 1.9, "bmax": 3.5},
+				{"t": 0.56, "side": 1.0, "gap": 31.5, "y": -13.2, "sx": 11.4, "sz": 6.2, "sy": 3.4, "yaw": 0.28, "b": 3, "m": 7, "p": 16, "bmin": 2.0, "bmax": 3.7},
+				{"t": 0.89, "side": 1.0, "gap": 16.5, "y": -7.0, "sx": 7.8, "sz": 4.8, "sy": 2.6, "yaw": -0.35, "b": 1, "m": 5, "p": 12, "bmin": 1.7, "bmax": 2.9},
+				{"t": 0.67, "side": -1.0, "gap": 24.0, "y": -10.8, "sx": 8.8, "sz": 4.4, "sy": 3.0, "yaw": 0.82, "b": 2, "m": 5, "p": 12, "bmin": 1.8, "bmax": 3.2},
+				{"t": 0.27, "side": 1.0, "gap": 29.0, "y": -12.4, "sx": 10.0, "sz": 5.6, "sy": 3.2, "yaw": -0.22, "b": 2, "m": 6, "p": 14, "bmin": 2.1, "bmax": 3.5},
+			]
+			for pi in pocket_specs.size():
+				var ps: Dictionary = pocket_specs[pi]
+				var ppos := _frontier_clear_pos(
+					clampf(float(ps["t"]) + _rng.randf_range(-0.04, 0.04), 0.04, 0.96),
+					float(ps["side"]),
+					float(ps["gap"]) + _rng.randf_range(-2.5, 3.0),
+					float(ps["y"]) + _rng.randf_range(-1.4, 1.4),
+					5.0, hero_placed, sun_r_fr
+				)
+				var pocket := Node3D.new(); pocket.name = "FrontierCluster%d" % pi; region_scenery.add_child(pocket)
+				pocket.position = ppos
+				props.frontier_cluster(pocket, {
+					"seed": 41 + pi * 13,
+					"boulders": int(ps["b"]),
+					"mediums": int(ps["m"]) if quality != "low" else maxi(2, int(ps["m"]) / 2),
+					"pebbles": int(ps["p"]) if quality != "low" else maxi(4, int(ps["p"]) / 3),
+					"spread_x": float(ps["sx"]),
+					"spread_z": float(ps["sz"]),
+					"spread_y": float(ps["sy"]),
+					"yaw": float(ps["yaw"]) + _rng.randf_range(-0.22, 0.22),
+					"boulder_min": float(ps["bmin"]),
+					"boulder_max": float(ps["bmax"]),
+				})
+				drift_anchors.append(ppos)
+			# Organic tumbling pebble drift sweeping across the cluster pockets for dramatic scale contrast.
+			var drift := Node3D.new(); drift.name = "FrontierDrift"; region_scenery.add_child(drift)
+			props.frontier_drift(drift, drift_anchors, 96 if quality != "low" else 36, 3633)
+			# At most one weathered derelict anchor tucked asymmetrically in the lee of Hero Monolith B (never a row).
+			var fr_fac := str(_C().RUN["map"].get("fac", "corsair"))
+			var fr_cls := _resolve_wreck_class(fr_fac, 2)
+			if fr_cls != "":
+				var derelict_anchor := Node3D.new(); derelict_anchor.name = "FrontierDerelict"; region_scenery.add_child(derelict_anchor)
+				derelict_anchor.position = m3_pos + Vector3(-5.2, 1.3, 3.8)
+				derelict_anchor.rotation = Vector3(0.38, -2.15, -0.44)
+				var dbody := _dead_hull(derelict_anchor, 5.4, true, fr_fac, fr_cls, {"archetype": "shattered_end", "major_sign": 1.0})
+				if dbody != null:
+					sys.wreck_scraps(derelict_anchor, 5 if quality != "low" else 3, 2.4, _wreck_scorch_tint(fr_fac), null, fr_fac)
+				else:
+					region_scenery.remove_child(derelict_anchor)
+					derelict_anchor.queue_free()
 		"deep":
 			landmark.visible = false
 			for i in 3:
@@ -440,6 +1088,86 @@ func _build_region() -> void:
 	for light in parts["lights"]: light[0].light_energy *= 0.4; light[0].light_cull_mask = LAYER_SCENERY
 	for gain in parts["gains"]: gain[0].set_shader_parameter(gain[1], gain[2] * 0.4); gain[0].set_meta("dimk", 0.4)
 	for material in parts["std"]: material[0].emission_energy_multiplier *= 0.4
+
+func _frontier_pos_clear(pos: Vector3, radius: float, placed: Array, sun_r: float) -> bool:
+	for prev in placed:
+		var pp: Vector3 = prev["pos"]
+		var pr: float = float(prev["radius"])
+		if pos.distance_to(pp) < radius + pr + 3.0:
+			return false
+	for id in _nodes:
+		var nd: Dictionary = _nodes[id]
+		var np: Vector3 = nd["pos"]
+		var rr: float = float(nd.get("ring_r", RING_R))
+		if Vector2(pos.x - np.x, pos.z - np.z).length() < radius + rr + 4.5:
+			return false
+	if pos.distance_to(sys.sun_pos) < radius + sun_r + 6.5:
+		return false
+	return true
+
+func _frontier_clear_pos(t: float, side: float, gap: float, y_val: float, radius: float, placed: Array, sun_r: float) -> Vector3:
+	var best := _region_point(t, side, gap)
+	best.y = y_val
+	if _frontier_pos_clear(best, radius, placed, sun_r):
+		return best
+	for attempt in range(1, 10):
+		var g_try := gap + float(attempt) * 3.2
+		for dt in [0.0, -0.05, 0.05, -0.10, 0.10]:
+			var cand := _region_point(clampf(t + dt, 0.04, 0.96), side, g_try)
+			cand.y = y_val - float(attempt) * 0.4
+			if _frontier_pos_clear(cand, radius, placed, sun_r):
+				return cand
+	return best
+
+func _add_jump_gate(m: Dictionary) -> void:
+	if not m.has("cols") or (m["cols"] as Array).is_empty():
+		return
+	var last_col: Array = m["cols"].back()
+	if last_col.is_empty():
+		return
+	var boss_n: Dictionary = last_col[0]
+	for cand in last_col:
+		if str(cand.get("type", "")) == "boss":
+			boss_n = cand
+			break
+	var boss_id := str(boss_n["id"])
+	_exit_gate_boss_id = boss_id
+	var bpos := _pos(boss_n)
+	var prev_col := maxi(0, (m["cols"] as Array).size() - 2)
+	var before := _pos({"col": prev_col, "y": 0.5})
+	var away := bpos - before
+	away.y = 0.0
+	away = away.normalized() if away.length_squared() > 1e-4 else Vector3.RIGHT
+	var sector_num := int(_C().RUN.get("sector", 1))
+	var back_bias := -2.2 if sector_num == 2 else -0.8
+	var gate_pos := bpos + away * 8.0 + Vector3(0.0, 2.4, back_bias)
+	var sun_disc_r := float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
+	var min_sun_dist := sun_disc_r + 5.6
+	if gate_pos.distance_to(sys.sun_pos) < min_sun_dist:
+		var out_sun: Vector3 = gate_pos - (sys.sun_pos as Vector3)
+		out_sun.y = 0.0
+		out_sun = out_sun.normalized() if out_sun.length_squared() > 1e-4 else Vector3(0.0, 0.0, -1.0)
+		gate_pos = Vector3(sys.sun_pos.x, gate_pos.y, sys.sun_pos.z) + out_sun * min_sun_dist
+	var built: Dictionary = props.jump_gate(root3)
+	_jump_gate = built["root"]
+	_jump_gate_inner = built["inner"]
+	var approach_in := -away
+	var face_dir := (approach_in * 0.68 + Vector3(0.0, 0.36, 0.64)).normalized()
+	_jump_gate.position = gate_pos
+	_jump_gate.basis = Basis.looking_at(-face_dir, Vector3.UP)
+	_jump_gate.scale = Vector3.ONE * 0.92
+	_jump_gate.set_meta("sector", sector_num)
+	_jump_gate.set_meta("boss_id", boss_id)
+	_jump_gate.set_meta("boss_pos", bpos)
+	var gate_ground := Vector3(gate_pos.x, 0.0, gate_pos.z)
+	var spur_curve: Curve3D = sys.lane_curve(bpos, gate_ground)
+	var boss_ring_r := float(_nodes[boss_id]["ring_r"]) if _nodes.has(boss_id) else RING_R * 1.55
+	var spur_k: float = float(ui.k) if ui != null and ui.get("k") != null else 1.0
+	var spur_mat: ShaderMaterial = sys.mat("LANE_FLAT", {"col": for_screen(Color(GS.MAP_EMBER, 0.72)), "px": 0.9 * spur_k})
+	var spur_mi: MeshInstance3D = sys.mi(sys.route_ribbon(spur_curve, 1.4, boss_ring_r * 1.05, 1.8), spur_mat, Vector3(0.0, 0.12, 0.0))
+	spur_mi.name = "GateExitSpur"
+	spur_mi.extra_cull_margin = spur_curve.get_baked_length()
+	root3.add_child(spur_mi)
 
 # ---------------- stop scenes ----------------
 # Bows point toward the preceding leg, where the player approaches from. ShipView's bow is local +X.
@@ -477,12 +1205,25 @@ func _map_ship_rim(hull: Node3D) -> void:
 				mesh.set_surface_override_material(surface, material)
 
 var _base_sig := ""
+func _shipyard(obj: Node3D, fac: String) -> Node3D:
+	# ShipView substitutes a placeholder on a missing asset. Leave that berth open.
+	var asset := _wreck_asset(fac, "Cruiser")
+	var hull := _hull(fac, "Cruiser", 5.2, "", asset) if asset != null else null
+	var yard: Node3D = props.shipyard(obj, fac, SHIPYARD_LEN, hull != null)
+	yard.position = Vector3(0, 0.6, 0)
+	yard.rotation_degrees = Vector3(0, -25, 0)
+	if hull != null:
+		hull.position = Vector3(0, 1.8, 0)
+		yard.add_child(hull)
+	return yard
+
 func _add_node(n: Dictionary) -> void:
 	_rng.seed = hash(_base_sig + "|" + str(n["id"]))
 	var C = _C(); var pp = _polar(n); var p = _pos(n); var obj = Node3D.new(); obj.position = p; root3.add_child(obj)
 	var t = n["type"]; var mats = []; var top = 2.0
 	var gold = Color("#d0a64b"); var teal = Color("#5fb3a6"); var cyan = Color("#62ccff")
 	var fight = t in ["battle", "elite", "boss"]
+	var needs_fill: bool = t in ["drydock", "field"]
 	var nfac = C.nodeFaction(n) if fight else ""
 	var d = {"n": n, "pos": p, "theta": pp.x, "r": pp.y, "fac": nfac if nfac != "" else str(C.RUN["map"]["fac"])}
 	if fight:
@@ -490,13 +1231,9 @@ func _add_node(n: Dictionary) -> void:
 	else:
 		match t:
 			"shipyard":
-				# a construction gantry round a hull being built, floodlit, welding sparks on the work
-				var PL = System.look(C.RUN["fac"])   # the gantry alone (no planet jammed in behind it)
-				var gy = props.gantry(obj, SHIPYARD_LEN, 2.8, 3.0, Color(0.46, 0.47, 0.5), PL["main"]); gy.position = Vector3(0, 0.6, 0); gy.rotation_degrees = Vector3(0, -25, 0)
-				var hb = _hull(C.RUN["fac"], "Cruiser", 5.2)
-				if hb != null: hb.position = Vector3(0, 1.8, 0); gy.add_child(hb)
-				else: props.part(gy, props.box(4.6, 0.8, 1.2), props.hull_mat(Color(0.4, 0.4, 0.42), PL["main"]), Vector3(0, 1.2, 0))
-				props.sparks(gy, Vector3(0, 1.5, 0), 1.8, 6 if quality != "low" else 3)
+				var yard := _shipyard(obj, C.RUN["fac"])
+				# The organic, monolith and kiln kits supply their own key and rim.
+				needs_fill = yard != null and yard.get_meta("bay_kit_id", "") == "industrial"
 				top = 3.8
 			"drydock":
 				# a dock frame round a docked hull, work lights on it, drones at the plates
@@ -531,7 +1268,7 @@ func _add_node(n: Dictionary) -> void:
 				sys.glow(obj, cyan, 3.4, Vector3(0, 1.8, 0), 2.2, 0.8, 1.0)
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
-	if t in ["shipyard", "drydock", "field"]:
+	if needs_fill:
 		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 2.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
 		fl.position = Vector3(3.0, 5.0, 4.5); fl.shadow_enabled = false; obj.add_child(fl)
 		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 1.1; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a faint key from the camera's side
@@ -544,6 +1281,12 @@ func _add_node(n: Dictionary) -> void:
 		var f = C.nodeFaction(n)
 		if f != C.RUN["map"]["fac"] and C.FACTIONS.has(f): rival = f
 	d.merge({"obj": obj, "mats": mats, "top": top, "rival": rival, "ring_r": big, "tier": -1, "sc": 1.0, "nem": false})
+	# Refresh can replace a single stop. Keep its rotating parts with that stop.
+	var spinners := []
+	for part in [["body/spin", 0.08], ["moon", 0.22], ["spin", 0.3], ["spin2", 0.8]]:
+		var spinner := obj.get_node_or_null(part[0]) as Node3D
+		if spinner != null: spinners.append([spinner, part[1]])
+	d["spinners"] = spinners
 	_nodes[n["id"]] = d
 func _torus(r0: float, r1: float) -> TorusMesh:
 	var t = TorusMesh.new(); t.inner_radius = r0; t.outer_radius = r1; t.rings = 48; t.ring_segments = 8; return t
@@ -659,7 +1402,9 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	_token_ships.clear()
 	var fs = C.flagshipOf()
 	var h = null
-	if fs != null: h = _hull(C.RUN["fac"], str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
+	# Issue 3755: each ship draws its own faction's model (a captured Meridian hull in a Sunward fleet is a Meridian
+	# hull); the run faction only drives the marker's glow and light below.
+	if fs != null: h = _hull(C.factionOfTpl(fs["tpl"]), str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
 	if h != null:
 		t.add_child(h)
 		_add_engine_mounts(h)
@@ -673,7 +1418,7 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	var esc = C.RUN["fleet"].filter(func(x): return fs == null or x["uid"] != fs["uid"])
 	esc = C.ssort(esc, func(a, b): return float(C.or_(C.HULLS[b["tpl"]].get("cp"), 1)) - float(C.or_(C.HULLS[a["tpl"]].get("cp"), 1)))
 	for i in range(min(2, esc.size())):
-		var e = _hull(C.RUN["fac"], str(C.HULLS[esc[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
+		var e = _hull(C.factionOfTpl(esc[i]["tpl"]), str(C.HULLS[esc[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
 		if e != null:
 			e.position = Vector3(-3.8, -0.4, 3.0 if i == 0 else -3.0); t.add_child(e)
 			_add_engine_mounts(e)
@@ -754,6 +1499,8 @@ func _refresh() -> void:
 	if token != null and fsig != _token_sig and not _flying:   # the fleet changed (a hull bought, sold or lost): redraw the token
 		_token_sig = fsig; var p0 = token.position; token.queue_free(); token = _make_token(); root3.add_child(token); token.position = p0
 	if not _flying and token != null: token.position = _token_home()
+	# Tier changes write the base gain. Restore steady lighting before the first visible frame.
+	if props != null and _reduce_flashing(): props.update_blinkers(_t, true)
 	overlay.queue_redraw()
 var _kb_order: Array = []     # the stops the arrow keys walk, by column then height
 # One stop's tier: its render layer (which copy of the sun's light reaches it), its own lights, glows and lit windows, and the
@@ -782,7 +1529,9 @@ func _set_tier(d: Dictionary, tier: int) -> void:
 		g[0].set_shader_parameter(g[1], g[2] * f); g[0].set_meta("dimk", f)
 	for sp in P["sprites"]:
 		if is_instance_valid(sp[0]): sp[0].modulate = Color(sp[1].r * f, sp[1].g * f, sp[1].b * f, sp[1].a)
-	for m in P["std"]: m[0].emission_energy_multiplier = m[1] * f
+	for m in P["std"]:
+		m[0].emission_energy_multiplier = m[1] * f
+		if m[0].has_meta("growth_gain"): m[0].set_meta("growth_gain", m[1] * f)
 	if first:   # the map opens with every stop already at its size
 		d["sc"] = TIER_SCALE[tier]; d["obj"].scale = Vector3.ONE * float(d["sc"])
 func _parts(root: Node) -> Dictionary:
@@ -791,6 +1540,13 @@ func _parts(root: Node) -> Dictionary:
 	while not stack.is_empty():
 		var nd = stack.pop_back()
 		for ch in nd.get_children(): stack.append(ch)
+		if nd.has_meta("yard_emissions"):
+			# Batched bay pieces have no individual MeshInstance3D pick boxes.
+			# Keep the original frame and merge the actual docked hull as usual.
+			var frame := Props.gantry_bounds(nd.transform, SHIPYARD_LEN)
+			out["aabb"] = frame if out["aabb"].size == Vector3.ZERO else out["aabb"].merge(frame)
+			for emission in nd.get_meta("yard_emissions"):
+				out["std"].append([emission, emission.emission_energy_multiplier])
 		if nd is Light3D: out["lights"].append([nd, nd.light_energy]); continue
 		if nd is Sprite3D: out["sprites"].append([nd, nd.modulate])
 		if nd is VisualInstance3D: out["vis"].append(nd)
@@ -848,17 +1604,24 @@ func _paint_lanes() -> void:
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart
 	var C = _C()
 	if C == null or C.RUN == null: return
-	var pos = C.RUN.get("pos")
-	var at = _nodes[pos]["pos"] if pos != null and _nodes.has(pos) else _token_home()
+	_arrive_t = 0.0
+	_uz_t = 1.0; _pan_t = Vector3.ZERO
+	if _reduce_motion():
+		_settle_arrival()
+		return
 	if new_sector:
 		_fit(_free_rect())
 		_cam_focus = _fit_target.lerp(sys.sun_pos, float(sys.approach["arrival_lean"]))
 		_cam_zoom = sys.approach["arrival_zoom"]
-	_arrive_t = 0.0
-	_uz_t = 1.0; _pan_t = Vector3.ZERO
 	var tw := _new_arrival_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_property(self, "_cam_zoom", 1.0, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
 	tw.parallel().tween_property(self, "_cam_focus", Vector3.ZERO, float(sys.approach["arrival_seconds"]) if new_sector else 1.1)
+
+
+func _settle_arrival() -> void:
+	_cancel_arrival_tween()
+	_cam_zoom = 1.0
+	_cam_focus = Vector3.ZERO
 
 
 func _new_arrival_tween() -> Tween:
@@ -894,6 +1657,11 @@ func _process(delta: float) -> void:
 
 func _live_frame(delta: float) -> void:   # everything the map animates, only while it shows
 	_t += delta
+	var rm := _reduce_motion()
+	if rm and _arrival_tween != null: _settle_arrival()
+	if not rm:
+		_sun_t += delta
+		_sync_map_shader_time()
 	# the frame is fitted again when the fleet leaves the sector's edge (the waiting fleet no longer has to be in it)
 	var fr = _free_rect(); var fk0 = str(size) + "|" + _sig + "|" + str(fr.position.round()) + str(fr.size.round()); var fk = fk0 + "|" + str(_C().RUN.get("pos") == null)
 	if fk != _fit_key:
@@ -908,37 +1676,27 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	var ke = 1.0 - exp(-delta * 7.0)
 	_uz = lerp(_uz, _uz_t, ke); _pan = _pan.lerp(_pan_t, ke)
 	var dist = _fit_dist_now * _cam_zoom * _uz
-	var drift = Vector3(sin(_t * 0.05) * 1.0, sin(_t * 0.037) * 0.4, cos(_t * 0.043) * 0.7)   # small: the fitted frame must hold
+	var drift := Vector3.ZERO if rm else Vector3(sin(_t * 0.05), sin(_t * 0.037) * 0.4, cos(_t * 0.043) * 0.7)
 	var base_t = _fit_target_now + _pan
 	var target = base_t.lerp(_cam_focus, clamp((1.0 - _cam_zoom) / 0.4, 0.0, 1.0)) if _cam_focus != Vector3.ZERO else base_t
 	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
 	cam.look_at(target, Vector3.UP)
-	if _debris != null: _debris.rotate_y(delta * 0.012)
-	for sp in _spinners:
-		if is_instance_valid(sp[0]): sp[0].rotate_object_local(sp[1], delta * sp[2])
+	if _debris != null and not rm: _debris.rotate_y(delta * 0.012)
+	if _jump_gate_inner != null and is_instance_valid(_jump_gate_inner) and not rm:
+		_jump_gate_inner.rotate_object_local(Vector3.FORWARD, delta * 0.07)
 	for dr in _drones:   # repair drones working round the hull
 		var a = dr[4] + _t * dr[3]
 		dr[0].position = dr[1] + Vector3(cos(a) * dr[2], dr[5] + sin(_t * 1.3 + dr[4]) * 0.15, sin(a) * dr[2] * 0.7)
 		dr[0].rotation.y = -a + (PI if dr[3] < 0 else 0.0)
 	if props != null:
-		for b in props.blinkers:   # running lights and welding sparks
-			if is_instance_valid(b[0]):
-				var ph = fmod(_t + b[1], b[2]) / b[2]
-				b[0].material_override.set_shader_parameter("gain", (0.25 + 1.6 * exp(-ph * 9.0)) * float(b[0].material_override.get_meta("dimk", 1.0)))
+		props.update_blinkers(_t, _reduce_flashing())
 	var sync_k = 0.7 + 0.5 * sin(_t * 2.4)   # the Hegemony lights keep one beat
 	for sl in _sync_lights:
 		if is_instance_valid(sl[0]): sl[0].light_energy = sl[1] * sync_k
 	for id in _nodes:
 		var o = _nodes[id]["obj"]
-		for ch in o.get_children():
-			if ch.name == "body":
-				var s = ch.get_node_or_null("spin")
-				if s != null: s.rotate_y(delta * 0.08)
-			elif ch.name == "moon": ch.rotate_y(delta * 0.22)
-		var sp = o.get_node_or_null("spin")
-		if sp != null: sp.rotate_y(delta * 0.3)
-		var sp2 = o.get_node_or_null("spin2")
-		if sp2 != null: sp2.rotate_y(delta * 0.8)
+		for sp in _nodes[id]["spinners"]:
+			sp[0].rotate_y(delta * sp[1])
 		var ts: float = TIER_SCALE[clampi(int(_nodes[id]["tier"]), 0, 2)]   # a stop eases to its tier's size when you jump
 		if absf(float(_nodes[id]["sc"]) - ts) > 0.001:
 			_nodes[id]["sc"] = lerpf(float(_nodes[id]["sc"]), ts, 1.0 - exp(-delta * 6.0)); o.scale = Vector3.ONE * float(_nodes[id]["sc"])
@@ -958,6 +1716,26 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 
 # ---------------- labels, intel chips, route totals and the hover card ----------------
 func _screen(p: Vector3) -> Vector2: return cam.unproject_position(p)
+
+func _route_samples(id: String, start: Vector3, end: Vector3) -> PackedVector3Array:
+	# Rebuilds clear the table. During travel only the latest endpoints for each stop matter.
+	var cached: Dictionary = _lane_samples.get(id, {})
+	var bend: float = sys.approach["bend"]
+	if not cached.is_empty() and cached.start == start and cached.end == end and cached.sun == sys.sun_pos and cached.bend == bend:
+		return cached.points
+	var curve: Curve3D = sys.lane_curve(start, end)
+	var length := curve.get_baked_length()
+	var points := PackedVector3Array()
+	for j in 25: points.append(curve.sample_baked(length * float(j) / 24.0))
+	_lane_samples[id] = {"start": start, "end": end, "sun": sys.sun_pos, "bend": bend, "points": points}
+	return points
+
+func _text_width(font: Font, px: int, text: String) -> float:
+	var key := [font, px, text]
+	if not _text_widths.has(key):
+		_text_widths[key] = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	return _text_widths[key]
+
 # ---------------- framing: every node, its scene and its labels inside the part of the screen the map really has ----------------
 var _fit_key := ""
 var _fit_target := Vector3(0, 0, 0.5)
@@ -995,7 +1773,11 @@ func _fit(fr: Rect2) -> void:
 		tgt += Vector3(off.x, 0, off.z); dist *= clamp(lerp(1.0, k, 0.8), 0.6, 1.6)
 	_fit_target = tgt; _fit_dist = dist
 	cam.position = tgt + CAM_DIR * dist; cam.look_at(tgt, Vector3.UP)
-	sys.sky_direction(cam, env)
+
+# Called once per sector build from the initial framing camera; live motion never dirties the sky radiance cubemap.
+func _sync_sky_direction() -> void:
+	if sys != null and is_instance_valid(cam) and env != null:
+		sys.sky_direction(cam, env)
 # The words on the map (the Briefing build). Plain text with a dark halo, no strip or tag behind it (GS.halo_text; the
 # campaign map exception to ui_style.md 3). Current and next stops keep their captions. Every other stop has a type glyph;
 # a Nemesis meeting adds its red diamond above it. The tip card shows on hover or keyboard focus (_update_card).
@@ -1003,6 +1785,8 @@ func _draw_overlay() -> void:
 	_caption_hits.clear()
 	_icon_hits.clear()
 	_body_hits.clear()
+	_exit_gate_marker_drawn = false
+	_exit_gate_marker_pos = Vector2.ZERO
 	var C = _C()
 	if C == null or C.RUN == null or root3 == null or cam.position.length_squared() < 1.0: return
 	var av = _avail(); var s: float = ui.k; var pos = C.RUN.get("pos")
@@ -1018,10 +1802,30 @@ func _draw_overlay() -> void:
 		tp.y -= (GS.STOP_ICON_PX * 0.5 + GS.STOP_ICON_GAP) * s
 		var faded = int(d["tier"]) == 2
 		var icon_scale = s * (GS.STOP_ICON_FADED if faded else 1.0)
+		var is_exit_gate: bool = int(C.RUN.get("sector", 1)) < 3 and str(d["n"]["type"]) == "boss" and str(id) == _exit_gate_boss_id
 		if tp.x > left:
 			if id != pos:
+				if is_exit_gate:
+					var g_op: float = GS.STOP_ICON_FADED if faded else 1.0
+					var r_outer: float = 13.5 * float(icon_scale)
+					var r_inner: float = 10.6 * float(icon_scale)
+					var halo_c := Color(GS.HALO, 0.92 * g_op)
+					var ember_c := Color(GS.MAP_EMBER, 0.95 * g_op)
+					for seg_i in 4:
+						var a0 := deg_to_rad(float(seg_i) * 90.0 + 14.0)
+						var a1 := deg_to_rad(float(seg_i) * 90.0 + 76.0)
+						overlay.draw_arc(tp, r_outer, a0, a1, 14, halo_c, maxf(3.0, 4.2 * float(icon_scale)), false)
+						overlay.draw_arc(tp, r_outer, a0, a1, 14, ember_c, maxf(1.5, 1.8 * float(icon_scale)), false)
+					overlay.draw_arc(tp, r_inner, 0.0, TAU, 32, Color(GS.MAP_EMBER, 0.48 * g_op), maxf(1.0, 1.1 * float(icon_scale)), false)
+					for deg in [45.0, 135.0, 225.0, 315.0]:
+						var dir2 := Vector2(cos(deg_to_rad(float(deg))), sin(deg_to_rad(float(deg))))
+						overlay.draw_line(tp + dir2 * (r_inner + 0.8 * float(icon_scale)), tp + dir2 * (r_outer + 3.2 * float(icon_scale)), halo_c, maxf(3.0, 4.0 * float(icon_scale)), false)
+						overlay.draw_line(tp + dir2 * (r_inner + 0.8 * float(icon_scale)), tp + dir2 * (r_outer + 3.2 * float(icon_scale)), ember_c, maxf(1.5, 1.8 * float(icon_scale)), false)
+					_exit_gate_marker_pos = tp
+					_exit_gate_marker_drawn = true
 				GS.stop_icon(overlay, tp, str(d["n"]["type"]), icon_scale, GS.STOP_ICON_FADED if faded else 1.0)
-				var icon_box = Rect2(tp - Vector2.ONE * 12.0 * icon_scale, Vector2.ONE * 24.0 * icon_scale)
+				var icon_half: float = (15.5 if is_exit_gate else 12.0) * float(icon_scale)
+				var icon_box = Rect2(tp - Vector2.ONE * icon_half, Vector2.ONE * icon_half * 2.0)
 				taken.append(icon_box); _words.append(icon_box)
 				_icon_hits[id] = icon_box
 			if d["nem"]: GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
@@ -1042,11 +1846,11 @@ func _draw_overlay() -> void:
 				here.x = lerp(here.x, _screen(token.position).x, 0.5)
 				taken.append(Rect2(_screen(token.position) - Vector2(60.0, 40.0) * s, Vector2(120.0, 80.0) * s))
 			if nm != "":
-				var w = f18.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, int(21 * s)).x
+				var w = _text_width(f18, int(21 * s), nm)
 				if Rect2(here.x - w * 0.5, y - 18.0 * s, w, 46.0 * s).intersects(sun_rect): y = sun_rect.end.y + 24.0 * s
 				GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
 				taken.append(Rect2(here.x - w * 0.5, y - 18.0 * s, w, 24.0 * s)); _words.append(taken.back()); y += 22.0 * s
-			var sub = "Your fleet is here"; var w2 = f14.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, int(17 * s)).x
+			var sub = "Your fleet is here"; var w2 = _text_width(f14, int(17 * s), sub)
 			GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
 			taken.append(Rect2(here.x - w2 * 0.5, y - 14.0 * s, w2, 18.0 * s))
 	# the next jumps: marker and name as one caption, under the model unless something is in the way
@@ -1055,15 +1859,14 @@ func _draw_overlay() -> void:
 	var from = _nodes[pos]["pos"] if (pos != null and _nodes.has(pos)) else (Vector3(token.position.x, 0.0, token.position.z) if token != null else Vector3.ZERO)
 	for id in av:
 		if not _nodes.has(id): continue
-		var cv: Curve3D = sys.lane_curve(from, _nodes[id]["pos"]); var cl = cv.get_baked_length()
-		for j in 25: lane_pts.append(_screen(cv.sample_baked(cl * float(j) / 24.0)))
+		for point in _route_samples(id, from, _nodes[id]["pos"]): lane_pts.append(_screen(point))
 	for i in av.size():
 		var id = av[i]
 		if not _nodes.has(id) or cam.is_position_behind(_nodes[id]["pos"]): continue
 		var base = _screen(_nodes[id]["pos"])
 		if base.x < left: continue   # panned under the briefing column: its row still names it
 		var nm = View.stop_name(C, _nodes[id]["n"])
-		var tw = f20.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var tw = _text_width(f20, fs, nm)
 		var cw = m + gp + tw
 		var body: Rect2 = _body_hits[id]
 		var cy = body.get_center().y - m * 0.5
@@ -1098,7 +1901,7 @@ func _draw_overlay() -> void:
 		GS.halo_text(overlay, f20, Vector2(at.x + m + gp, at.y + m * 0.5 + (f20.get_ascent(fs) - f20.get_descent(fs)) * 0.5), nm, fs, GS.TEXT, s)
 	if _flying:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
-		var w3 = f14.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, int(17 * s)).x
+		var w3 = _text_width(f14, int(17 * s), t2)
 		GS.halo_text(overlay, f14, Vector2(fr.get_center().x - w3 * 0.5, fr.end.y + 40.0 * s), t2, int(17 * s), GS.TEXT2, s)
 	if not _flying and not _controls_covered() and _body_hits.has(_hot):
 		var body: Rect2 = _body_hits[_hot]
@@ -1155,6 +1958,7 @@ func _node_at(sp: Vector2) -> String:
 			bd = dd; best = id
 	return best
 var _card_key := ""
+var _card_layout_dirty := true
 var _hot_by_key := false
 var _words: Array = []        # where the map's words were drawn last frame: the tip card keeps off them when it can
 var _caption_hits := {}
@@ -1173,7 +1977,11 @@ func _update_card() -> void:
 	var ck = _hot + "|" + str(_routes.size()) + "|" + str(_danger.get(_hot, {}).get("ratio", 0)) + "|" + str(ui.k)
 	if ck != _card_key:   # the words only change with the stop, its routes or its danger
 		_card_key = ck; _fill_card(_nodes[_hot]["n"])
-	card.visible = true; card.reset_size()
+		_card_layout_dirty = true
+	card.visible = true
+	if _card_layout_dirty:
+		card.reset_size()
+		_card_layout_dirty = false
 	# beside the stop: right and below it first (as the mockup's), else whichever corner covers the least of the map's words
 	var base = _screen(_nodes[_hot]["pos"]); var dx = float(ui.px(24)); var dy = float(ui.px(20)); var cs = card.size
 	var at = base + Vector2(dx, dy); var best = 1e12
@@ -1207,7 +2015,7 @@ func _fill_card(n: Dictionary) -> void:
 	if S["place"] != "": extra.append(S["place"])
 	if not extra.is_empty() and not done: add.call(", ".join(PackedStringArray(extra)), GS.TEXT2)
 	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
-	if S["nemesis"]: add.call("The Nemesis meets you here", GS.NEM)
+	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:
 		var fc = intel.fleet_condition()

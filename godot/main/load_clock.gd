@@ -18,6 +18,9 @@ static var notes := {}   # not GPU: numbers and text copied from the battle (see
 # Set only by main/load_clock_drive.gd (VS_LOAD_CLOCK_QUICK_SEED): every timed Quick battle plays the same fleets and map,
 # so a first and a repeat battle differ only by what the game has warm. 0 (the player's game): a fresh roll as always.
 static var quick_seed := 0
+# Issue 3055: set only by the drive's combat proof: more battle arguments for its Quick battles (enemy faction, map,
+# encounter, sky). Empty in the player's game.
+static var quick_extra := {}   # not GPU: plain strings and numbers
 
 # Each stage's group for the summary. Phase names are battle.gd load_phase values; the rest are stamps below.
 const GROUPS := {
@@ -27,7 +30,7 @@ const GROUPS := {
 	"ships": "ship import", "ship_warm": "ship import", "after_ships": "ship import",
 	"world": "world finish", "planet": "world finish", "pull_back": "world finish", "hull_debris": "world finish",
 	"stage_in": "effects", "arrival_warm": "effects", "prepare_hulls": "effects", "fx_warmup": "effects", "wreck_hulk_warm": "effects",
-	"camera_back": "UI", "settle": "UI", "cover_drop": "UI",
+	"camera_back": "UI", "settle": "UI", "cover_drop": "opening",
 	"picker_shown": "player choosing (not load)",
 }
 
@@ -78,7 +81,7 @@ static func first_order() -> void:
 			cover = int(m[1])
 	var groups := {}
 	for s in order:
-		var g: String = GROUPS.get(s, "other")
+		var g: String = "opening" if s.begins_with("opening_") else GROUPS.get(s, "other")
 		groups[g] = int(groups.get(g, 0)) + int(stages[s])
 	var top: Array = order.filter(func(s): return s != "picker_shown")
 	top.sort_custom(func(a, b): return int(stages[a]) > int(stages[b]))

@@ -12,7 +12,7 @@ func _init():
 
 func _run():
 	var out: String = OS.get_cmdline_user_args()[0]
-	OS.set_environment("VS_LAYER_SPLIT", "all")
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	preload("res://fx/fx_layers.gd").reset()
 	root.size = Vector2i(1280, 720)
 	var world := Node3D.new(); root.add_child(world)

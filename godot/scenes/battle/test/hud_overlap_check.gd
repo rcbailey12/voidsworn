@@ -115,7 +115,7 @@ func _run() -> void:
 	var swatches: Array = hud.legend.find_children("*", "ColorRect", true, false)
 	var rose := Color(Board.EDGE_C["neb"], 1.0)
 	var rose_matches: bool = swatches.any(func(swatch): return swatch.color.is_equal_approx(Color.html(rose.to_html(false))))
-	_check("Terrain key" in key_labels and "Nebula" in key_labels and hud.legend.get_theme_stylebox("panel") is StyleBoxFlat,
+	_check("Terrain key" in key_labels and "Nebula" in key_labels and hud.legend.get_theme_stylebox("panel") is StyleBoxTexture,
 		"Council 24: closed terrain key names the swatches on a dark panel")
 	_check(rose.r > rose.b and rose.b > rose.g and rose_matches and Board.ZONE_TINT["neb"].is_equal_approx(Color(rose, 0.075)),
 		"Council 24: key, edge and fill agree on the rose nebula")

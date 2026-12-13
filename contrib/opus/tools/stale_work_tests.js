@@ -33,6 +33,15 @@ const data = {
     { name: 'codex/issue-503', sha: 'p6', date: t(72) },
     { name: 'codex/issue-504-partial', sha: 'p7', date: t(48) },
     { name: 'codex/issue-504', sha: 'p7', date: t(48) },          // exact same tip is enough
+    // Issue 3512: branches whose issue already has an open non-look build PR are covered, not orphans.
+    { name: 'neon/issue-3204', sha: 'd1', date: t(2) },           // covered by open codex/issue-3204 PR #3505
+    { name: 'neon/issue-3204-r2', sha: 'd2', date: t(2) },        // covered by open codex/issue-3204 PR #3505
+    { name: 'neon/issue-3204-look', sha: 'd3', date: t(2) },      // look arm opens its own PR: still orphan in noPr
+    { name: 'neon/issue-3204-clips-1', sha: 'd4', date: t(2) },   // clips arm opens its own PR: still orphan in noPr
+    { name: 'neon/issue-3139', sha: 'd5', date: t(2) },           // covered by open claude/* PR #3204 (Issue 3139 run 1:)
+    { name: 'neon/issue-3503', sha: 'd6', date: t(2) },           // distinct child issue: not covered by #3139 PR
+    { name: 'neon/issue-3600', sha: 'd7', date: t(2) },           // only a look PR is open for 3600: still orphan in noPr
+    { name: 'neon/issue-3601', sha: 'd8', date: t(2) },           // only a fork PR is open for 3601: still orphan in noPr
   ],
   pulls: [
     { number: 2166, state: 'open', merged_at: null, updated_at: t(1), head: 'codex/issue-2142', head_sha: 'a2', title: 'Issue 2142: x', checks: 'success' },
@@ -44,6 +53,10 @@ const data = {
     { number: 501, state: 'closed', merged_at: t(28), updated_at: t(28), head: 'codex/issue-501', head_sha: 'p3', title: 'Issue 501: done' },
     { number: 503, state: 'open', updated_at: t(1), head: 'codex/issue-503', head_sha: 'p6', title: 'Issue 503: edited' },
     { number: 504, state: 'open', updated_at: t(48), head: 'codex/issue-504', head_sha: 'p7', title: 'Issue 504: same tip' },
+    { number: 3505, state: 'open', merged_at: null, updated_at: t(1), head: 'codex/issue-3204', head_sha: 'c1', title: 'Issue 3204: build PR' },
+    { number: 3204, state: 'open', merged_at: null, updated_at: t(1), head: 'claude/project-thread-91x2ho', head_sha: 'c2', title: 'Issue 3139 run 1: Meridian death' },
+    { number: 3610, state: 'open', merged_at: null, updated_at: t(1), head: 'neon/issue-3600-look', head_sha: 'c3', title: 'Issue 3600: look record [look arm]' },
+    { number: 3611, state: 'open', merged_at: null, updated_at: t(1), head: 'codex/issue-3601', head_sha: 'c4', title: 'Issue 3601: fork PR', local_head: false },
   ],
   issues: [
     { number: 810, title: 'merged one', state_reason: 'completed', closed_at: t(39), labels: ['codex'] },
@@ -59,7 +72,15 @@ const data = {
 };
 
 const { out } = analyze(data, patterns, now);
-assert.deepEqual(out.noPr.map(x => x.branch), ['codex/issue-2148', 'opus/issue-777']);
+assert.deepEqual(out.noPr.map(x => x.branch), [
+  'codex/issue-2148',
+  'neon/issue-3204-look',
+  'neon/issue-3204-clips-1',
+  'neon/issue-3503',
+  'neon/issue-3600',
+  'neon/issue-3601',
+  'opus/issue-777',
+]);
 assert.deepEqual(out.unseen.map(x => x.branch), ['neon/holistic-and-looks-1123']);
 assert.deepEqual(out.partial.map(x => x.branch), ['codex/issue-500-partial', 'codex/issue-501-partial', 'codex/issue-503-partial']);
 assert.deepEqual(out.green.map(x => x.pr), [801]);
@@ -80,17 +101,23 @@ const fake = args => {
   if (endpoint.includes('/branches?')) return [
     { name: 'codex/issue-2148', sha: 'a1' },
     { name: 'codex/issue-2149', sha: 'a0' },
+    { name: 'neon/issue-3204', sha: 'd1' },
     { name: 'codex/issue-505-partial', sha: 'q1' },
     { name: 'codex/issue-505', sha: 'q2' },
     { name: 'codex/issue-506-partial', sha: 'q3' },
     { name: 'codex/issue-506', sha: 'q4' },
   ].map(x => JSON.stringify(x)).join('\n');
   if (endpoint.includes('/pulls?')) return [
-    { state: 'closed', head: 'codex/issue-2000', head_sha: 'a1', local_head: true },
-    { state: 'closed', head: 'codex/issue-2148', head_sha: 'a1', local_head: false },
-    { state: 'closed', head: 'codex/issue-505', head_sha: 'q2', local_head: true },
-    { state: 'closed', head: 'codex/issue-506', head_sha: 'q4', local_head: true },
+    { number: 2000, state: 'closed', head: 'codex/issue-2000', head_sha: 'a1', title: 'Issue 2000: closed', local_head: true },
+    { number: 2148, state: 'closed', head: 'codex/issue-2148', head_sha: 'a1', title: 'Issue 2148: fork', local_head: false },
+    { number: 3505, state: 'open', updated_at: t(1), head: 'codex/issue-3204', head_sha: 'c1', title: 'Issue 3204: open build', local_head: true },
+    { number: 505, state: 'closed', head: 'codex/issue-505', head_sha: 'q2', title: 'Issue 505: done', local_head: true },
+    { number: 506, state: 'closed', head: 'codex/issue-506', head_sha: 'q4', title: 'Issue 506: done', local_head: true },
   ].map(x => JSON.stringify(x)).join('\n');
+  if (endpoint.endsWith('/commits/c1/check-runs?check_name=All%20checks&filter=latest')) return 'success';
+  if (endpoint === 'repos/acme/game/pulls/3505') return JSON.stringify({ mergeable_state: 'clean', draft: false, created_at: t(2) });
+  if (endpoint === 'repos/acme/game/pulls/3505/reviews?per_page=100') return '';
+  if (endpoint.endsWith('/commits/c1')) return t(1);
   if (endpoint.endsWith('/commits/a1') || endpoint.endsWith('/commits/a0')) return t(2);
   if (/\/commits\/q[13]$/.test(endpoint)) return t(48);
   if (/\/commits\/q[24]$/.test(endpoint)) return t(30); // Both full tips are newer, but only one contains its partial.
@@ -112,4 +139,4 @@ const queued = dispatch('acme/game', live.defaultBranch, live.out.noPr, args => 
 assert.deepEqual(queued, { sent: ['codex/issue-2148'], failed: [] });
 const rejected = dispatch('acme/game', live.defaultBranch, live.out.noPr, () => { throw new Error('planted 422'); });
 assert.deepEqual(rejected, { sent: [], failed: ['codex/issue-2148: planted 422'] });
-console.log('stale_work_tests: PASS (7 report sections, orphan comparison, default-branch dispatch and failed dispatch)');
+console.log('stale_work_tests: PASS (7 report sections, issue-dedup coverage, orphan comparison, default-branch dispatch and failed dispatch)');

@@ -62,6 +62,9 @@ var rock_meshes: Array = []
 var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the rules laid down during this battle
 var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
 var _warm_hulks: Dictionary[String, Node3D] = {}  # one drawn, unplaced fallback per eligible hull code
+var stage_hulk_stock := false
+const STAGE_HULK_LIMIT := 12
+var _hulk_stock := {}   # Asset fingerprint -> imported scene, immutable burnt materials and first-draw status.
 var built := 0               # how many times build() ran (a late wreck check knows its battle is gone)
 var props_world := false     # G4 world draws the rocks, debris and nebula; the board keeps hulks, stations and the planet
 var title_backdrop := false   # issue 1434: set by the battle for the title menu's backdrop (see _planet)
@@ -162,54 +165,67 @@ varying vec4 vcol;
 varying float style;
 varying vec3 wp;
 varying vec2 vuv;
-varying float thin;
+varying vec2 vpos;
 void vertex() {
 	vcol = COLOR;
 	style = INSTANCE_CUSTOM.r;
 	vuv = UV;
-	// step 2: a line never thinner than the shared pixel floor (render/line_style.gd, issue 1374), so the tactical grid
-	// stays whole and crisp when zoomed out (it broke up into dashes); the inner edge (UV.y 1) moves in toward the hex
-	// centre, and the line dims to match (the shared fade law)
-	thin = 1.0;
 	if (UV.y > 0.5) {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
-		float px = 2.0 * dist / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
-		float w = ls_core_w(px);   // issue 2464: the shared width carries the pixel ceiling up close
+		// Issue 3317 Option B: Vulkan Forward+ PROJECTION_MATRIX[1][1] is negative; abs() keeps the quad inward
+		float px_v = 2.0 * dist / (max(abs(PROJECTION_MATRIX[1][1]), 0.0001) * VIEWPORT_SIZE.y);
+		float room = clamp(max(ls_core_w(px_v), LS_CORE_PX * px_v) * 3.5 + 0.6, 1.4, 5.5);
 		vec2 dir = normalize(VERTEX.xz);
-		VERTEX.xz -= dir * (w - LS_CORE_W) * 1.1547;
-		thin = ls_dim(w);
+		VERTEX.xz -= dir * (room * 1.1547 - LS_CORE_W);
 	}
+	vpos = VERTEX.xz;
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (well.w > 0.0 && style < 0.5) {
-		float d = distance(wp.xz, well.xz);
-		float f = 1.0 - smoothstep(10.0, 105.0, d);
+		float dw = distance(wp.xz, well.xz);
+		float f = 1.0 - smoothstep(10.0, 105.0, dw);
 		float dy = -well.w * f * f;
 		VERTEX.y += dy;
 		wp.y += dy;
 	}
 }
 void fragment() {
+	vec2 q = abs(vpos);
+	float d = 8.660254 - max(q.x, 0.5 * q.x + 0.8660254 * q.y);
+	float px = ls_px(d);
 	float k = 1.0;
 	if (style < 0.5) {
 		if (mode == 0) {
 			k = 1.0 - smoothstep(near_r, far_r, distance(wp.xz, focus.xz));
 		} else if (mode == 1) {
-			// Look C lights the action, not the whole camera view. Panning or
-			// zooming out should not make distant hexes light up again.
-			float kf = 1.0 - smoothstep(28.0, 118.0, distance(wp.xz, focus.xz));
-			float kc = 1.0 - smoothstep(12.0, 52.0, distance(wp.xz, cursor.xz));
+			// Look C lights the action cleanly with a tighter 10.1 pool and crisp continuous edges.
+			float kf = 1.0 - smoothstep(26.0, 86.0, distance(wp.xz, focus.xz));
+			float kc = 1.0 - smoothstep(14.0, 46.0, distance(wp.xz, cursor.xz));
 			float e = min(vuv.x, 1.0 - vuv.x);
 			float tick = 1.0 - smoothstep(0.07, 0.2, e);
-			k = max(kf, 0.85 * kc) * mix(0.3, 1.0, tick);
-			k *= 1.0 + 0.9 * smoothstep(0.95, 1.0, sin(dot(wp.xz, vec2(0.018, 0.03)) - TIME * 0.9));
+			k = max(kf, 0.95 * kc) * mix(0.72, 1.0, tick);
 		} else if (mode == 2) {
 			k = (1.0 - smoothstep(9.0, 30.0, distance(wp.xz, cursor.xz))) * 0.9;
 		}
 		if (k <= 0.0) { discard; }
 	}
 	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
-	ALBEDO = vcol.rgb * vcol.a * k * thin * cut_overlay_alpha;
+	float w = ls_core_w(px);
+	float thin = ls_dim(w);
+	float aa = LS_AA_K * px;
+	float cov = 0.0;
+	if (style < 0.5) {
+		if (mode != 3) {
+			w = ls_grid_w(px);
+			thin = ls_grid_dim(w);
+		}
+		float hw = 0.5 * w;
+		cov = 1.0 - smoothstep(max(hw - 0.5 * aa, 0.0), hw + 0.5 * aa, d);
+	} else {
+		cov = smoothstep(0.0, aa, d) * (1.0 - smoothstep(w, w + aa, d));
+	}
+	if (cov <= 0.001) { discard; }
+	ALBEDO = vcol.rgb * vcol.a * k * thin * cov * cut_overlay_alpha;
 	ALPHA = 1.0; // Draw after opaque hulls, with depth testing, just like the fill.
 }
 """
@@ -312,13 +328,16 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	props.name = "Terrain"
 	add_child(props)
 	t = _step("grid", t)
-	if slice:
+	if slice and DisplayServer.get_name() != "headless":
 		# issue 1434 (LOAD14: terrain 0.9 s in one frame): the rock, hulk and station files load on worker threads first.
 		# Every request is collected once or handed on (_drop_terrain_loads), also when the board leaves the tree mid-wait
 		_drop_terrain_loads(false)
 		for p in _terrain_files():
 			if _terrain_keep.has(p):
-				continue   # loaded by an earlier battle or the title this session: load() is a cache hit
+				var kept = _terrain_keep[p]
+				_terrain_keep.erase(p)
+				_terrain_keep[p] = kept
+				continue   # loaded by an earlier battle this session: load() is a cache hit
 			if ResourceLoader.load_threaded_request(p) == OK:
 				_terrain_loads.append(p)
 		t = _step("terrain_request", t)
@@ -346,7 +365,13 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 			else:
 				var res = ResourceLoader.load_threaded_get(p)
 				if res != null:
-					_terrain_keep[p] = res   # kept for the session, so load() finds it cached in this battle and the next
+					if title_backdrop:
+						_terrain_local.append(res)   # title backdrop stays local so station/hulk scenes leave VRAM on exit
+					else:
+						_terrain_keep.erase(p)
+						if _terrain_keep.size() >= TERRAIN_KEEP_LIMIT:
+							_terrain_keep.erase(_terrain_keep.keys()[0])
+						_terrain_keep[p] = res   # kept for the session (bounded LRU), so load() finds it cached next battle
 		_terrain_loads.clear()
 		if not running.is_empty():
 			printerr("[board] %d terrain file(s) still loading after %d ms; the terrain loads them itself: %s" % [running.size(), TERRAIN_WAIT_MS, ", ".join(running)])
@@ -407,9 +432,15 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	_step("look", t)
 
 
-# issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): every terrain file loaded once for the
-# session. GPU-holding static: render/static_caches.gd clears it before the engine exits.
+# issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): recent battle terrain files kept
+# across repeats (bounded LRU; title backdrops keep their own local list). GPU-holding static: static_caches clears it.
+const TERRAIN_KEEP_LIMIT := 16
 static var _terrain_keep := {}
+var _terrain_local: Array = []
+
+
+static func terrain_keep_count() -> int:
+	return _terrain_keep.size()
 
 
 static func clear_static() -> void:
@@ -432,7 +463,30 @@ func _drop_terrain_loads(wait := true) -> void:
 		SV.retire_build(running, [])
 
 
+# Issue 3055: the battle stage keeps this board between battles. Its meshes go in main's slices (battle.gd
+# stage_encounter_nodes); this drops what the last build still held, as a leave did. The next build makes the rest.
+func _evict_ephemeral_planet() -> void:
+	if is_instance_valid(planet_node) and planet_node.has_meta("ephemeral_bake_key"):
+		preload("res://world/world_bake.gd").evict_ephemeral(String(planet_node.get_meta("ephemeral_bake_key")))
+
+
+func reset_encounter() -> void:
+	_evict_ephemeral_planet()
+	_terrain_local.clear()
+	for station in _station_pending:
+		if is_instance_valid(station):
+			station.free()
+	_station_pending.clear()
+	_drop_terrain_loads(false)
+	wrecks.clear()
+	wreck_hulls.clear()
+	_warm_hulks.clear()
+	planet_pending = false
+
+
 func _exit_tree() -> void:
+	_evict_ephemeral_planet()
+	_terrain_local.clear()
 	for station in _station_pending:
 		station.free()
 	_station_pending.clear()
@@ -560,6 +614,7 @@ const REACH_RING: Color = LS.ROLE["move"]
 const REACH_EDGE: Color = LS.ROLE["move_edge"]
 # the hovered hex's outline: the battle screen's ember (#ff8a3a; issue 271 step 2, lime retired by R191)
 const HOVER_RING: Color = LS.ROLE["hover"]
+const TARGET_RING: Color = LS.ROLE["target"]
 # the threat map (R) and the reach hatching: bone, the sheet's TEXT (#f0eade) as a wash on the board. Red is the Nemesis
 # alarm's alone, lavender and purple are on Ryan's AI-tell list (R174), blue is the reach, ember the next action.
 const THREAT: Color = LS.ROLE["threat"]
@@ -585,6 +640,20 @@ func _zones() -> void:
 		base_fill[key(o["hex"]["q"], o["hex"]["r"])] = Color(0.82, 0.65, 0.29, 0.3)
 
 
+# Issue 3317 section 3: computed ring colour and shader style (1.0 overlay/hover, 0.0 plain grid) for one hex.
+# Move hexes (style_over 1/2) draw one crisp rim in FILL_SHADER, never a second REACH_RING or plain grid seam;
+# hovering an in-range enemy keeps its red TARGET_RING instead of overwriting with ember HOVER_RING.
+func ring_state(k: String, base_ring := Color(-1, 0, 0, 0)) -> Dictionary:
+	var br: Color = base_ring if base_ring.r >= 0.0 else LOOK_RING.get(str(BL.spec()["grid"]), BASE_RING)
+	var is_move := float(style_over.get(k, 0)) > 0.5
+	var has_over := ring_over.has(k) and not (is_move and (ring_over[k] as Color).is_equal_approx(REACH_RING))
+	var rc: Color = ring_over[k] if has_over else (Color(0, 0, 0, 0) if is_move else br)
+	var keep_target := has_over and rc.is_equal_approx(TARGET_RING)
+	if k == hover_key and not keep_target:
+		rc = HOVER_RING   # the hovered hex: the ember, the next action (issue 271; lime retired, R191)
+	return {"color": rc, "style": 1.0 if (has_over or k == hover_key) else 0.0}
+
+
 func refresh() -> void:
 	var fm := fills.multimesh
 	var rm := rings.multimesh
@@ -602,14 +671,9 @@ func refresh() -> void:
 		fm.set_instance_color(i, c)
 		var stl := float(style_over.get(k, 0))
 		fm.set_instance_custom_data(i, Color(stl, float(danger_over.get(k, 0)), 0, 0))
-		var rc: Color = ring_over.get(k, base_ring)
-		# the holo and living looks: the reach hexes' own outlines quieter (the footprint and its one outline carry them)
-		if ring_over.has(k) and style_over.has(k):
-			rc.a *= 0.5
-		if k == hover_key:
-			rc = HOVER_RING   # the hovered hex: the ember, the next action (issue 271; lime retired, R191)
-		rm.set_instance_color(i, rc)
-		rm.set_instance_custom_data(i, Color(1.0 if (ring_over.has(k) or k == hover_key) else 0.0, 0, 0, 0))
+		var rs := ring_state(k, base_ring)
+		rm.set_instance_color(i, rs["color"])
+		rm.set_instance_custom_data(i, Color(rs["style"], 0, 0, 0))
 
 
 # fills and rings per hex ("q,r" -> Color); styles "q,r" -> 1 (a move hex) or 2 (the hovered or planned move hex)
@@ -1077,8 +1141,8 @@ func _terrain(warm_station := false, wreck_cells := {}) -> void:
 				if not props_world:
 					_rocks(c, rng, 3 + rng.randi() % 3, 2.5, 6.5)
 			"hulk":
-				_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6): torn pieces, never asteroids, round a hulk
-				_hulk(c, rng)
+				var faction := _hulk(c, rng)
+				_hulk_bits(c, rng, faction)
 			"debris":
 				if not props_world:
 					_wreck_bits(c, rng, 5, 0.5, 1.4)
@@ -1189,22 +1253,49 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 		props.add_child(mi)
 
 
-# Issue 2459 (RC6): the loose pieces round a hulk hex and on a debris hex come from the one wreck piece source
-# (world_living.gd wreck_pieces), with the same random draws as _rocks so the board's other props do not shift.
-func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float) -> void:
-	var pieces: Array = BV.LIVING.wreck_pieces()
+func _hulk_bits(c: Vector3, rng: RandomNumberGenerator, faction: String) -> void:
+	_wreck_bits(c, rng, 2, 1.25, 1.8, faction, true)
+
+
+# Issue 2459 (RC6) + 1362: loose pieces round a hulk hex and on a debris hex draw faction-matched ship-kit scraps
+# via the shared resolver (BV.LIVING.resolve_debris_factions) so populated and empty/unknown rosters use the same
+# authored scraps as world_living.gd and blocker_visuals.gd, with the same random draws as _rocks.
+func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "", around_hulk := false) -> void:
+	var raw_facs: Variant = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
+	var facs := BV.LIVING.resolve_debris_factions(raw_facs)
+	var faction_entries: Array = BV.LIVING.faction_wreck_entries(facs)
+	var pieces: Array = BV.LIVING.wreck_pieces() if faction_entries.is_empty() else []
+	var phase := 0.0
 	for i in n:
 		var mi := MeshInstance3D.new()
-		mi.mesh = pieces[rng.randi() % pieces.size()]
-		mi.material_override = BV.wreck_material()
+		if not faction_entries.is_empty():
+			var entry: Dictionary = faction_entries[rng.randi() % faction_entries.size()]
+			mi.mesh = entry["mesh"] as Mesh
+			mi.material_override = null
+			mi.set_meta("wreck_faction", String(entry["faction"]))
+		else:
+			mi.mesh = pieces[rng.randi() % pieces.size()]
+			mi.material_override = BV.wreck_material()
 		mi.set_meta("wreck_bit", true)
 		var s := rng.randf_range(s0, s1)
-		var off := Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
+		var off: Vector3
+		if around_hulk:
+			# Opposite flanks, below the raised hull. Keep the whole scrap inside the hex.
+			phase += rng.randf() * TAU if i == 0 else PI + rng.randf_range(-0.55, 0.55)
+			var radius := HT.hulk_fit_radius() - s - rng.randf_range(0.0, 0.45)
+			off = Vector3(cos(phase) * radius, rng.randf_range(-1.6, 0.4), sin(phase) * radius)
+		else:
+			off = Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
+			# The square scatter can overshoot the hex at its corners. Reserve the
+			# same unit mesh radius as the hulk flank without changing random draws.
+			var horizontal := Vector2(off.x, off.z).limit_length(HT.hulk_fit_radius() - s)
+			off.x = horizontal.x
+			off.z = horizontal.y
 		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)
 		props.add_child(mi)
 
 
-func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
+func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> String:
 	# issue 1767 (R419): all six factions' derelicts, mostly the factions in this battle, so a Chorus or Glasswright
 	# graveyard shows their own dead. One draw, as before, so the rest of the board's props do not shift.
 	var code := A4P.pick_hulk(rng.randi(), _battle_factions(), own)
@@ -1213,10 +1304,10 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	var warmed := is_instance_valid(node)
 	if not warmed:
 		node = _make_hulk(code, own)
+	var faction := own if not own.is_empty() else A4P.hulk_faction(code)
 	if node == null:
-		var faction := own if not own.is_empty() else A4P.hulk_faction(code)
 		BV.hulk_fallback(props, c, rng, faction)
-		return
+		return faction
 	# Same rotation draws and scale as the cold path. Move the parked hulk before making it visible.
 	var turn := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
 	node.transform = Transform3D(turn.scaled(_hulk_scale(node)), c)
@@ -1225,6 +1316,7 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	BV.fit_hulk(node, c)
 	if warmed:
 		node.show()
+	return str(node.get_meta("hulk_faction", node.get_meta("wreck_fallback_faction", faction)))
 
 
 func _make_hulk(code: String, faction := "") -> Node3D:
@@ -1279,12 +1371,28 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 	for code: String in _wreck_hulk_codes():
 		if _warm_hulks.has(code):
 			continue
-		var node := _make_hulk(code)
+		var stock: Dictionary = {}
+		var key := SV.hull_asset_key(code) if stage_hulk_stock else ""
+		if not key.is_empty():
+			if _hulk_stock.has(key):
+				stock = _hulk_stock[key]
+				_hulk_stock.erase(key)
+			else:
+				stock = A4P.hulk_stock(code)
+			if not stock.is_empty():
+				if _hulk_stock.size() >= STAGE_HULK_LIMIT:
+					_hulk_stock.erase(_hulk_stock.keys()[0])
+				_hulk_stock[key] = stock
+		var node := _make_hulk(code) if stock.is_empty() else A4P.hulk(code, stock)
 		if node == null:
+			continue
+		_warm_hulks[code] = node
+		if stock.get("drawn", false):
+			node.hide()
+			props.add_child(node)
 			continue
 		var at := cam.global_transform * Vector3(0, 0, -30)
 		node.transform = Transform3D(Basis.from_scale(_hulk_scale(node)), props.to_local(at))
-		_warm_hulks[code] = node
 		props.add_child(node)
 		BV.fit_hulk(node, at - Vector3.UP * 2.0)
 		for i in 2:
@@ -1297,12 +1405,15 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 					node.hide()
 				return
 		node.hide()
+		if not stock.is_empty():
+			stock["drawn"] = true
 
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk
 func _unit_faction(id: String) -> String:
+	var base_id := id.trim_suffix(":bow")
 	for u in VW.get("units", []):
-		if u is Dictionary and str(u.get("id", "")) == id and u.get("fac") != null:
+		if u is Dictionary and str(u.get("id", "")) == base_id and u.get("fac") != null:
 			return str(u["fac"])
 	return ""
 
@@ -1561,7 +1672,7 @@ func _planet() -> void:
 	planet_ready_ms = -1
 	mi.set_meta("planet_look", look_kind)
 	var gen := built
-	await PL.install_board(mi, shell, look_kind, seed_v, sun)
+	await PL.install_board(mi, shell, look_kind, seed_v, sun, title_backdrop)
 	if built == gen:
 		planet_pending = false   # an older build's install never clears a newer build's wait
 		planet_ready_ms = Time.get_ticks_msec() - planet_t0   # Neon item 7: when the planet itself finished
@@ -1614,11 +1725,12 @@ func _put_wreck(id: String, q: int, r: int, hull: bool, fac: String) -> bool:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("wreck|%s|%s" % [id, k])
 	var c := hex_world(q, r)
-	if fresh:
-		_wreck_bits(c, rng, 2, 1.5, 3.0)   # issue 2459 (RC6, Neon on PR 2462): a kill's hulk gets torn pieces, not asteroids
+	var faction := fac if fac != "" else _unit_faction(id)
 	if hull and not wreck_hulls.has(id):
 		wreck_hulls[id] = true
-		_hulk(c, rng, fac if fac != "" else _unit_faction(id))   # the caller's live faction first (a late reinforcement: Artoo)
+		faction = _hulk(c, rng, faction)
+	if fresh:
+		_hulk_bits(c, rng, faction)
 	return fresh
 
 
@@ -1672,10 +1784,20 @@ func set_reach(keys: Dictionary) -> void:
 	reach_edge = _edge_mesh(self, "ReachEdge", LS.material(true), keys, LS.ROLE["edge_reach_enemy"])
 
 
-func show_blockers(hexes: Array) -> void:
+# area (issue 3111 run 2, Ryan Dec 11 polish): every cell of a map hole the blocked line crosses, a subtle perimeter rim
+# around the stronger on-line blockers, so a station's whole blocking area shows without overpowering the 3D scene
+func show_blockers(hexes: Array, area: Array = []) -> void:
 	if not is_instance_valid(blocker_highlights): return
 	for child in blocker_highlights.get_children():
 		blocker_highlights.remove_child(child)
 		child.queue_free()
+	var on_line := {}
+	for h in hexes: on_line[key(h["q"], h["r"])] = true
+	var faint: Color = LS.ROLE["blocker"]
+	faint.a = 0.26
+	var line_col: Color = LS.ROLE["blocker"]
+	line_col.a = 0.78
+	for h in area:
+		if not on_line.has(key(h["q"], h["r"])): BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), faint, 0.34, true, 0)
 	for h in hexes:
-		BV.outline(blocker_highlights, hex_world(h.q, h.r), LS.ROLE["blocker"], 0.9)
+		BV.outline(blocker_highlights, hex_world(h["q"], h["r"]), line_col, 0.56, true, 1)

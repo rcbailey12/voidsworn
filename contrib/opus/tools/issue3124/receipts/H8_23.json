@@ -1,0 +1,143 @@
+{
+ "code": "H8_23",
+ "game_ship": "h_interdictor",
+ "faction": "hegemony",
+ "ship_json": "tools/recipe/ships/hegemony_H8.json",
+ "env_flags": [],
+ "pass_r540_default": true,
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/hegemony_H8.py": "e846a73a2339a2d1",
+  "tools/blender/kits/hegemony/parts.py": "f1266382b2c2e35e",
+  "tools/blender/kits/hegemony/stack.py": "1cc6bf70c2924f40"
+ },
+ "counts": {
+  "exterior_objects": 223,
+  "exterior_triangles_stage4": 54323,
+  "panel_jobs": 10,
+  "panel_jobs_skin_clipped": 10,
+  "panel_cells_laid": 1035,
+  "panel_triangles": 33994
+ },
+ "detail": {
+  "job_0": {
+   "faces": [
+    0,
+    1,
+    2,
+    15,
+    16,
+    17
+   ],
+   "skin_clipped": true,
+   "laid": 182,
+   "tris": 4026
+  },
+  "job_1": {
+   "faces": [
+    3,
+    4,
+    6,
+    7,
+    10,
+    11,
+    13,
+    14
+   ],
+   "skin_clipped": true,
+   "laid": 152,
+   "tris": 5457
+  },
+  "job_2": {
+   "faces": [
+    8,
+    9
+   ],
+   "skin_clipped": true,
+   "laid": 62,
+   "tris": 1950
+  },
+  "job_3": {
+   "faces": [
+    0,
+    1,
+    2,
+    15,
+    16,
+    17
+   ],
+   "skin_clipped": true,
+   "laid": 148,
+   "tris": 4274
+  },
+  "job_4": {
+   "faces": [
+    3,
+    4,
+    6,
+    7,
+    10,
+    11,
+    13,
+    14
+   ],
+   "skin_clipped": true,
+   "laid": 156,
+   "tris": 6322
+  },
+  "job_5": {
+   "faces": [
+    8,
+    9
+   ],
+   "skin_clipped": true,
+   "laid": 106,
+   "tris": 5188
+  },
+  "job_6": {
+   "faces": [
+    0,
+    1,
+    2,
+    15,
+    16,
+    17
+   ],
+   "skin_clipped": true,
+   "laid": 64,
+   "tris": 1125
+  },
+  "job_7": {
+   "faces": [
+    3,
+    4,
+    6,
+    7,
+    10,
+    11,
+    13,
+    14
+   ],
+   "skin_clipped": true,
+   "laid": 48,
+   "tris": 2088
+  },
+  "job_8": {
+   "faces": [
+    8,
+    9
+   ],
+   "skin_clipped": true,
+   "laid": 66,
+   "tris": 1092
+  },
+  "job_9": {
+   "faces": [
+    1
+   ],
+   "skin_clipped": true,
+   "laid": 51,
+   "tris": 2472
+  }
+ }
+}

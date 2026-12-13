@@ -70,7 +70,7 @@ func _run() -> void:
 	campaign.RUN["cores"] = [core_tpl]; campaign.RUN["credits"] = 240.0
 	_yard(1)
 	if not campaign.screen_acts().any(func(a): return a[0] == "restoreCore"): _fail("no core regrow button"); return
-	if not await _page("shipyard", "E1178_eclipse_cores", "Recovered cores"): return
+	if not await _page("shipyard", "E1178_eclipse_cores", "Recovered mind-stamps"): return
 
 	# 4. Glasswright victory with cullet from a lost ship
 	_start("aelith", "ithar", 1181)

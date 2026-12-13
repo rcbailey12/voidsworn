@@ -1,0 +1,69 @@
+{
+ "code": "V17_37",
+ "game_ship": "cathedral",
+ "ship_json": "tools/recipe/ships/voidsworn_V17.json",
+ "variant": null,
+ "env_flags": [],
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no variant, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/voidsworn_V17.py": "3ba107db14ddd87e",
+  "tools/blender/build_sheets/kit.py": "b0f471a5a4498039",
+  "tools/blender/build_sheets/voidsworn_capital.py": "bde6974e9ca30e3a",
+  "tools/blender/kits/voidsworn/parts.py": "2f5f7d55159f0776",
+  "tools/blender/kits/voidsworn/stack.py": "8bbd7cdbb9081595"
+ },
+ "counts": {
+  "forged_scale_calls": 11,
+  "chevron_lames": 371,
+  "lapped_courses": 271,
+  "clean_band_tiers": 16,
+  "rivet_heads": 2346,
+  "straight_strake_calls": 0,
+  "straight_strakes": 0,
+  "exterior_triangles_stage4": 119802,
+  "all_triangles_stage4": 129862
+ },
+ "turrets": {
+  "pivots": 2,
+  "names": [
+   "FLP_turret",
+   "FLS_turret"
+  ],
+  "turning_meshes": 8,
+  "game_turret_slots": [
+   "flak"
+  ],
+  "game_slots": [
+   [
+    "hbattery",
+    "P"
+   ],
+   [
+    "hbattery",
+    "S"
+   ],
+   [
+    "lance",
+    "F"
+   ],
+   [
+    "flak",
+    "T"
+   ]
+  ],
+  "fixed_guns": [
+   "BP1",
+   "BP2",
+   "BP3",
+   "BP4",
+   "BP5",
+   "BS1",
+   "BS2",
+   "BS3",
+   "BS4",
+   "BS5",
+   "LA"
+  ],
+  "note": "2 turning turret(s) for 1 T slot(s)"
+ }
+}

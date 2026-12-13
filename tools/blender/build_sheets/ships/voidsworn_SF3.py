@@ -104,7 +104,7 @@ def top_z(n, y=0.0):
 
 
 def radiator_fin(HP, station):
-    """SF3's R302 profile, using the Sunward socket and materials; no shared kit change."""
+    """SF3's R302 profile, using the Sunward socket and materials."""
     old = HP.craft_spire(U(0.115), U(0.075), U(0.012), U(0.04), fins=4)
     # Preserve the original plate keep-out exactly, so the surrounding armour does not change.
     keep_r = max(v.length for c in old.comps if c['role'] == 'mount' for v in c['verts']) * 1.05
@@ -139,7 +139,9 @@ def radiator_fin(HP, station):
             rib = [(x - 0.0006, zbase), (x + 0.0006, zbase), (x - 0.0084, ztop), (x - 0.0096, ztop)]
             part.add('column', 'body', 'siron', slab(rib, 0.0004, side * 0.0041))
     cap = [(-0.211, 0.1185), (-0.285, 0.1205), (-0.285, 0.122), (-0.211, 0.120)]
-    part.add('cap', 'body', 'sworn', slab(cap, 0.0048))
+    part.add('cap', 'body', 'sun_gold', slab(cap, 0.0048))
+    marker = [(-0.219, 0.1194), (-0.277, 0.1210), (-0.277, 0.1231), (-0.219, 0.1215)]
+    part.add('capmarker', 'body', 'sun_tip', slab(marker, 0.0026))
     return part, keep_r
 
 
@@ -273,8 +275,22 @@ def build(K):
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
 
     # ---------- the forged plating, laid last so every mount has claimed its ground (keep-outs) ----------
+    # issue 3794: the low radiator fin (R302 run 2) kept the old spire tower's round keep-out, so the cladding left a bare
+    # disc about 0.17 of the length across on the stern roof round a fin 0.012 wide (the flattest skin in the cloud detail
+    # check). The fin's own footprint (its shoe, n -0.183 to -0.282, 0.006 either side) is what the plates are cut round.
+    r1 = Vector((U(SX), 0.0, U(top_z(SX) / LENGTH)))
+
+    def fin_hit(pc, hd):
+        return U(-0.282) - hd * 0.6 < pc.x < U(-0.183) + hd * 0.6 and abs(pc.y) < U(0.006) + hd * 0.6
+
+    # issue 3794: the two drives' keep-outs are centred aft of the stern face (their cowls stand out of it), yet their spheres
+    # reached forward over the stern roof and dropped its plates; the cladding on the hull (all of it forward of the stern
+    # face) is cut only round fittings on the hull itself.
+    x_stern = U(ST[-1][0])
+
     def keep(pc, hd):
-        return any((pc - c_).length < r_ + hd * 0.6 for c_, r_ in K.keepouts)
+        return any(fin_hit(pc, hd) if (c_ - r1).xy.length < 1e-6 else (pc - c_).length < r_ + hd * 0.6
+                   for c_, r_ in K.keepouts if c_.x > x_stern)
     for nm_, rs_, spec in plate_jobs:
         acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
                                                tri=spec.get('tri', False), rr=spec['rr'], unit=spec['unit'])

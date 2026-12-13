@@ -63,6 +63,26 @@ class QuietBattle extends "res://scenes/battle/battle.gd":
 		if gfx != null:
 			await super._play_fire(e, grp)
 
+class RestartBattle extends QuietBattle:
+	var restarted := false
+	func start_default() -> void:
+		restarted = true
+
+class LaterFxStub extends Node:
+	var now := 0.0
+	var queue: Array = []
+	func later(at: float, fn: Callable) -> void:
+		queue.append({"at": at, "fn": fn})
+	func advance(to_t: float) -> void:
+		now = to_t
+		var due := queue.duplicate()
+		queue.clear()
+		for item in due:
+			if float(item["at"]) <= now:
+				(item["fn"] as Callable).call()
+			else:
+				queue.append(item)
+
 class AudioBattle extends QuietBattle:
 	func _enemy_phase(_id: String) -> void:
 		pass
@@ -89,6 +109,13 @@ class MusicEar extends Node:
 
 class HudEar extends CanvasLayer:
 	signal end_shown
+	var menu: Node
+	var log_open := false
+	var legend_open := false
+	func toggle_log() -> void:
+		log_open = not log_open
+	func toggle_legend() -> void:
+		legend_open = not legend_open
 	func set_phase(_a, _b) -> void:
 		pass
 	func banner(_t, _c = null, _d = 0.0) -> void:
@@ -102,7 +129,7 @@ class HudEar extends CanvasLayer:
 	func hide_end() -> void:
 		pass
 	func hide_menu() -> void:
-		pass
+		menu = null
 
 class ResultApi extends RefCounted:
 	var outcome := "win"
@@ -494,7 +521,100 @@ func _weapon_mix_2465(s: Sfx) -> void:
 	print("2465 runtime weapon mix checked %d routes" % routes)
 
 
+func _audio_exits(restart: bool) -> void:
+	var battle := RestartBattle.new()
+	var sound := Sfx.new()
+	var fx_stub := LaterFxStub.new()
+	var sting_owner := Node.new()
+	battle.sfx = sound
+	battle.gfx = fx_stub
+	battle.hud = HudEar.new()
+	battle.add_child(sound)
+	battle.add_child(fx_stub)
+	battle.add_child(battle.hud)
+	root.add_child(sting_owner)
+	root.add_child(battle)
+	var events := []
+	sound.cue_started.connect(func(n, _o): events.append(n))
+	sound.ambient_start()
+	sound.terrain_bed("evt_gravity_well")
+	sound.terrain_bed("evt_nebula_bed")
+	sound.move_engine("drive", func(): return Vector3.ZERO, "hegemony", 0.8, false)
+	sound.play("boom_m", {"delay": 0.1})
+	sound.sting(false, sting_owner)
+	var fx_fired := [false]
+	battle._at_fx(0.05, func():
+		fx_fired[0] = true
+		sound.play("gun_shell", {"pos": Vector3.ZERO}))
+	await process_frame
+	var sting_players := sting_owner.get_children()
+	_ok(not sting_players.is_empty() and sting_players.all(func(p): return p.playing), "transferred result sting starts on external owner")
+	_ok(sound._terrain_beds.size() == 3 and sound.by_cue.has("engine") and sound.explosion_pending(), "terrain, drive and delayed death armed")
+	var players := sound.get_children()
+	if restart:
+		battle._on_action("restart", "")
+	else:
+		battle.park_for_recovery()
+	fx_stub.advance(1.0)
+	_ok(players.all(func(p): return not p.playing) and battle.restarted == restart, "exit stops playback before restart or park")
+	_ok(sting_players.all(func(p): return not is_instance_valid(p) or not p.playing), "exceptional exit stops externally owned result sting, restart = %s" % restart)
+	_ok(not fx_fired[0] and not events.has("gun_shell"), "exceptional exit invalidates scheduled GFx audio callbacks, restart = %s" % restart)
+	await create_timer(0.2).timeout
+	_ok(sound._terrain_beds.is_empty() and sound.get_child_count() == 0 and sound.active.is_empty()
+		and sound.by_cue.is_empty() and not events.has("boom_m"), "no loops or deferred deaths after exit, restart = %s" % restart)
+	battle.free()
+	sting_owner.free()
+
+
+func _surge_and_null_sfx_checks(s: Sfx) -> void:
+	var b := RestartBattle.new()
+	b.sfx = s
+	b.hud = HudEar.new()
+	b.board = Board.new()
+	b.add_child(b.board)
+	b.add_child(b.hud)
+	root.add_child(b)
+	var sv := ShipView.new()
+	sv.set_process(false)
+	sv.hull = Node3D.new()
+	sv.add_child(sv.hull)
+	sv.ring = MeshInstance3D.new()
+	sv.add_child(sv.ring)
+	b.board.add_child(sv)
+	b.views["p"] = sv
+	b.VU["p"] = {"id": "p", "fac": "hegemony", "side": "player", "name": "player", "hp": 30, "maxHp": 30, "sh": [0, 0, 0, 0], "shp": 0, "q": 0, "r": 0, "facing": 0}
+	# Zero-to-full Shield Surge: batch recovery plays shd_raise once, without stacking charge.
+	b.disp["p"] = {"hp": 30.0, "sh": [0, 0, 0, 0], "shp": 0.0}
+	s.stop_all()
+	heard.clear()
+	await b._play_batch({
+		"events": [{"t": "ability", "unit": "p", "ab": "surge"}],
+		"view": {"units": [{"id": "p", "dead": false, "fled": false, "shieldOff": false, "shp": 15.0}]},
+	})
+	_ok(heard == ["shd_raise"], "zero-to-full Shield Surge plays only shd_raise (%s)" % str(heard))
+	# Partial-refill Shield Surge: shield already online, so surge plays charge once.
+	b.disp["p"] = {"hp": 30.0, "sh": [1, 1, 1, 1], "shp": 6.0}
+	s.stop_all()
+	heard.clear()
+	await b._play_batch({
+		"events": [{"t": "ability", "unit": "p", "ab": "surge"}],
+		"view": {"units": [{"id": "p", "dead": false, "fled": false, "shieldOff": false, "shp": 15.0}]},
+	})
+	_ok(heard == ["charge"], "partial Shield Surge plays only charge (%s)" % str(heard))
+	# Null-SFX safety across ability, Eclipse reassembly, and Fight Again restart.
+	b.sfx = null
+	b.TBL = {"LEGION_HP": 0.5}
+	await b._play_event({"t": "ability", "unit": "p", "ab": "overburn"})
+	await b._play_event({"t": "ability", "unit": "p", "ab": "surge"})
+	b._reassemble({"unit": "p", "q": 0, "r": 0}, {"units": [{"id": "p", "fac": "deathless", "hp": 15, "maxHp": 30, "sh": [0, 0, 0, 0], "q": 0, "r": 0, "facing": 0}]})
+	b._on_action("restart", "")
+	_ok(b.restarted, "null-SFX fixture survives ability, Eclipse reassembly and Fight Again restart")
+	b.free()
+
+
 func _run() -> void:
+	await _audio_exits(true)
+	await _audio_exits(false)
 	# Parsing battle.gd also checks the semantic dispatch integration.
 	_ok(load("res://scenes/battle/battle.gd") != null, "battle script compiles")
 	var m := Music.new()
@@ -517,7 +637,34 @@ func _run() -> void:
 	_ok(heard.count("brace_lock") == 2, "brace dispatches for both sides")
 	_ok(heard.count("board_grapple") == 2, "boarding dispatches for both sides")
 	_ok(heard.count("adapt_shift") == 1, "adaptation dispatches once per battle")
+	for group in [["shd_raise", "regrow", "reclaim"], ["brace_lock", "reload"], ["charge", "overburn", "focus", "frenzy", "surge", "ionpulse", "evasive"]]:
+		for ab in group.slice(1):
+			s.stop_all()
+			heard.clear()
+			await battle._play_event({"t": "ability", "unit": "p", "ab": ab})
+			_ok(heard == [group[0]], ab + " plays one role cue")
+	heard.clear()
+	battle._on_torpedo_shot_down(Vector3.ZERO)
+	_ok(heard == ["evt_torp_intercept"], "torpedo shot down plays only evt_torp_intercept")
+	heard.clear()
+	for i in 10:
+		s.play("pop", {"pos": Vector3.ZERO})
+	await create_timer(0.2).timeout
+	_ok(heard.count("pop") == 1, "one pop for a cascade of rapid wing pops")
+	var hud := HudEar.new()
+	battle.hud = hud
+	hud.menu = hud
+	hud.log_open = true
+	hud.legend_open = true
+	for i in 3:
+		s.stop_all()
+		heard.clear()
+		battle._on_key(KEY_ESCAPE)
+		_ok(heard == ["ui_cancel"], "Escape closes one overlay with a single cancel")
+	_ok(hud.menu == null and not hud.log_open and not hud.legend_open, "Escape dismissed menu, log and legend")
+	hud.free()
 	battle.free()
+	await _surge_and_null_sfx_checks(s)
 	await _shield_recovery_2366(s)
 	var api := API.new()
 	_ok(api.load_rules() == "", "rules data loads")
@@ -582,9 +729,9 @@ func _run() -> void:
 			if l.has("s"):
 				_ok(s.clips.has(l.s), name + " clip exists: " + l.s)
 	# issue 1238 (F5.4): Chorus and Glasswright deaths have their own sound at every step, with no steel layer
-	var steel := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge"]
+	var steel := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge", "boom_medium_metal", "boom_pop_metal"]
 	for fac in ["chorus", "ithar"]:
-		for cue in ["death_powerdown", "death_vent", "death_run", "death_crack", "hulk_vent", "boom_l", "boom_s", "chunk_cool", "death_tail", "wreck", "hit_heavy"]:
+		for cue in ["death_powerdown", "death_vent", "death_run", "death_crack", "hulk_vent", "boom_l", "boom_m", "boom_s", "pop", "chunk_cool", "death_tail", "wreck", "hit_heavy"]:
 			var v: Dictionary = s.cues[cue].get("variants", {}).get(fac, {})
 			_ok(bool(v.get("replace", false)), cue + " has a " + fac + " sound of its own")
 			for l in v.get("layers", []):
@@ -806,11 +953,18 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue", w
 	s.cue_started.connect(func(cue: String, _options: Dictionary) -> void:
 		if cue.begins_with("sting_"): fallback.append(cue))
 	var at_finish: Array = []
+	var park := not music_on and not wait_out
+	var battle_players := []
 	var music_players := m.get_child_count()
 	b.finished.connect(func(_result: Dictionary) -> void:
 		at_finish.append(m.starts + fallback.size())
 		m.play_title()
-		b.queue_free(), CONNECT_ONE_SHOT)
+		if park:
+			s.play("hit")
+			battle_players.append_array(s.get_children())
+			b.park_stage()
+		else:
+			b.queue_free(), CONNECT_ONE_SHOT)
 	b._end_flow()
 	await card.end_shown
 	_ok(b._final_explosion_pending() == long_death and m.starts + fallback.size() == (0 if long_death else 1),
@@ -822,6 +976,10 @@ func _result_exit_2659(music_on: bool, long_death: bool, action := "continue", w
 			"2734: a stuck explosion cannot block the automatic result sound (music=%s)" % music_on)
 	b._on_action(action, null)
 	await _frames(3)
+	if park:
+		_ok(b.stage_parked and not battle_players.is_empty() and battle_players.all(func(p): return not is_instance_valid(p))
+			and s.active.is_empty(), "3055: parking stops battle voices and forgets transferred players")
+		b.free()
 	_ok(at_finish == [1] and not is_instance_valid(b) and m.starts == (1 if music_on else 0)
 		and fallback == ([] if music_on else ["sting_loss"]),
 		"2659: %s finishes with one result start (long death=%s, music=%s, at finish=%s)" % [action, long_death, music_on, at_finish])

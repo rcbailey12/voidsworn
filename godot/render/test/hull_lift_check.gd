@@ -13,6 +13,9 @@ var checks := 0
 
 
 func _init() -> void:
+	# Issue 3157: idle motion is on by default now and adds its own heave; this check measures ShipView's base bob
+	# against the fitted lift, so it runs with idle motion off (idle_motion_check covers the motion itself).
+	OS.set_environment("VS_IDLE_MOTION", "0")
 	GUARD.arm(self, "hull_lift_check")
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 

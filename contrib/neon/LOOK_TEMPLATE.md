@@ -10,6 +10,8 @@ Verdict: <PASS or FIX FIRST>
 
 Use `look_*.md` for looks or `ear_*.md` for listens under `reviews/`. Check each applicable group against [the card](../../docs/RYANS_BAR.md). Replace each placeholder with `PASS` or `FAIL` and add what you saw or heard. For a group that does not apply, replace all its numbered lines with one `n/a` line.
 
+Stage relay downloads, scratch scripts and working crops in a `%TEMP%` folder outside the worktree and remove it when the look ends (never `.relay/` or `.relay_pics/` inside the worktree; keep only the review file and committed crops in the worktree). See [LOOK_STANDING_BRIEF.md](LOOK_STANDING_BRIEF.md).
+
 ## Ryan's bar
 
 ### All visuals

@@ -17,7 +17,7 @@ rem issue 592: a ship built from a build sheet proves its contract first (the sh
 rem and length reach the recipe unchanged but for units)
 if "%SHEET%"=="" goto audit
 set "TMO_STEP=recipe 4 sheet contract"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b -P "%RC%\sheet_contract_selftest.py" -- "%R209_SHIP%" "%JOB%\build" > "%JOB%\log_sheet_contract.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CONTRACT_CAP% "%B%" -b -P "%RC%\sheet_contract_selftest.py" -- "%R209_SHIP%" "%JOB%\build" > "%JOB%\log_sheet_contract.txt" 2>&1
 if errorlevel 1 (type "%JOB%\log_sheet_contract.txt" & echo Stage 4 FAILED: the build sheet contract lost or changed a datum. See %JOB%\log_sheet_contract.txt & goto bad)
 :audit
 set "TMO_STEP=recipe 4 parts audit"

@@ -7,6 +7,7 @@ extends VBoxContainer
 const HT = preload("res://render/hull_table.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Rules = preload("res://rules/rules.gd")
 const PICK_WORDS := {"mod": "Strip for refit", "cred": "Strip for credits", "tow": "Tow it home"}
@@ -20,6 +21,7 @@ var pick := ""
 var rows: Array = []
 var detail: VBoxContainer
 var confirm: Button
+var footer := HBoxContainer.new()
 
 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
@@ -27,6 +29,8 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	name = "WreckLedger"
 	add_theme_constant_override("separation", ui.px(6))
 	var head := ui.hbox(8) as HBoxContainer
+	footer.set_meta("modal_actions", true)
+	footer.add_theme_constant_override("separation", ui.px(12))
 	head.add_child(ui.lbl("SALVAGE ONE WRECK", 24, ui.BONE, ui.font_goth, false))
 	head.add_child(ui.spacer())
 	head.add_child(ui.lbl("%d wreck%s" % [wrecks.size(), "" if wrecks.size() == 1 else "s"], 17, ui.BONE2, null, false))
@@ -58,9 +62,10 @@ func options(i: int) -> Array:
 
 func availability(i: int) -> String:
 	var kinds: Array = options(i)
+	if kinds.is_empty(): return "Unavailable"
 	var words := []
 	if "mod" in kinds: words.append("Refit")
-	if "cred" in kinds: words.append("credits")
+	if "cred" in kinds: words.append(C.hullWord())
 	if "tow" in kinds: words.append("tow")
 	if words.size() == 1: return words[0].capitalize() + " only"
 	var text: String = ", ".join(PackedStringArray(words.slice(0, words.size() - 1))) + " or " + words.back()
@@ -94,8 +99,9 @@ func handle_key(e: InputEventKey) -> bool:
 	var n := e.keycode - KEY_1
 	if n < 0 or n >= 9: n = e.keycode - KEY_KP_1
 	if n >= 0 and n < 9:
-		if n >= wrecks.size(): return false
-		select(n); return true
+		# Digits only preview wrecks. Even a missing row owns its key.
+		select(n)
+		return true
 	match e.keycode:
 		KEY_R: return choose("mod")
 		KEY_C: return choose("cred")
@@ -108,7 +114,7 @@ func summary() -> String:
 	var w: Dictionary = wrecks[selected]; var y: Dictionary = w["yield"]
 	match pick:
 		"mod": return C.modName(y["mod"]) + " goes to the hold."
-		"cred": return "+" + C.numstr(y["cred"]) + " credits go to your fleet."
+		"cred": return ("+" + C.numstr(y["cred"]) + " biomass goes to your bio-fleet.") if C._is_chorus() else ("+" + C.numstr(y["cred"]) + " credits go to your fleet.")
 		"tow": return C.ship_with_article(str(w["name"]), true) + " joins your fleet at 35% hull."
 	return "Nothing to salvage."
 
@@ -151,20 +157,20 @@ func _row(i: int) -> Control:
 	row.add_child(can)
 	if i < 9: row.add_child(ui.keycap(str(i + 1)))
 	b.add_child(row)
-	b.pressed.connect(func(): Kit.play(Kit.HOVER_CUE); select(i))
+	b.pressed.connect(select.bind(i))
 	return b
 
 
 func _style_row(b, on: bool) -> void:
-	var n := GS.well(ui.k, ui.BONE2 if on else Color.TRANSPARENT, 10, 6)
-	var h := GS.well(ui.k, ui.BONE2 if on else ui.BONE3, 10, 6)
-	h.bg_color = n.bg_color.lerp(ui.BONE, 0.07)
-	if on: n.bg_color = h.bg_color
-	if b.sb_normal == null: b.setup(n, h, GS.pressed_box(h), false)
+	var boxes := UiF2.button_boxes("tab_active" if on else "secondary", ui.k, 10.0, 6.0)
+	var n: StyleBox = boxes["normal"]
+	var h: StyleBox = boxes["hover"]
+	var p: StyleBox = boxes["pressed"]
+	if b.sb_normal == null: b.setup(n, h, p, false)
 	else:
 		# A row is a preview control, never a one-shot action: undo the press lock so it can be picked again.
 		b.disabled = false; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = GS.pressed_box(h); b._style()
+		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = p; b._style()
 	b.set_meta("selected", on)
 	var mark: Label = b.find_child("Mark", true, false)
 	if mark != null: mark.text = "■" if on else "□"
@@ -178,7 +184,7 @@ func _cause(w: Dictionary) -> String:
 	cause = cause.substr(0, 1).to_upper() + cause.substr(1)
 	var bonus: int = C.wreck_credit_bonus(w.get("cause"))
 	if bonus > 0:
-		return "%s: no module or hull recovered, +%d%% credits." % [cause, bonus]
+		return "%s: no module or hull recovered, +%d%% %s." % [cause, bonus, C.hullWord()]
 	var by: String = " by " + C.ship_with_article(str(w["by"])) if C.jt(w.get("by")) else ""
 	return cause + by + "." + (" No refit recoverable." if y.get("mod") == null else "")
 
@@ -202,36 +208,36 @@ func _draw_detail() -> void:
 	for kind in options(selected):
 		choices.add_child(_option(kind, w, y))
 	if pick == "mod" and C.jt(y.get("mod")):
-		ui._refit_fit_choices(detail, y["mod"], "fitWreckRefit", str(selected) + ":", acts)
-	var foot := ui.hbox(12) as HBoxContainer
+		# Fit buttons belong only to this preview. Never append them to the modal shortcuts.
+		ui._refit_fit_choices(detail, y["mod"], "fitWreckRefit", str(selected) + ":", acts.duplicate())
+	for child in footer.get_children():
+		footer.remove_child(child)
+		child.queue_free()
 	var said := ui.lbl(summary(), 17, ui.BONE, null) as Label
 	said.name = "WreckSummary"
 	said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foot.add_child(said)
+	footer.add_child(said)
 	confirm = Button.new()
 	confirm.name = "ConfirmSalvage"
 	confirm.text = "Confirm salvage"
 	confirm.disabled = pick == ""
-	confirm.focus_mode = Control.FOCUS_ALL
-	GS.button_pointer(confirm)
-	var lb = GS.lit_boxes(ui.k, GS.MAP_EMBER)
-	for st in ["normal", "hover", "pressed", "disabled"]: confirm.add_theme_stylebox_override(st, lb[st])
-	for fc in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-		confirm.add_theme_color_override(fc, GS.MAP_EMBER)
+	UiF2.style_button(confirm, "cta", ui.k, UiF2.CTA_SIZE, ui.cue_role("takeSalvage", "primary"))
 	var enter := ui.keycap("Enter") as Label
 	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var row := ui.hbox(10) as HBoxContainer
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(44))
 	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
 	confirm.pressed.connect(confirm_pick)
-	Kit.wire_sound(confirm, ui.cue_role("takeSalvage", "quiet"))
-	foot.add_child(confirm)
+	footer.add_child(confirm)
 	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	foot.add_child(enter)
-	detail.add_child(foot)
+	footer.add_child(enter)
 	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
-	if not confirm.disabled: confirm.call_deferred("grab_focus")
+	if not confirm.disabled: _focus_confirm.call_deferred()
+
+
+func _focus_confirm() -> void:
+	# Two picks in one frame can detach the first button before deferred focus runs.
+	if is_instance_valid(confirm) and confirm.is_visible_in_tree() and not confirm.disabled:
+		confirm.grab_focus()
 
 
 func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
@@ -240,21 +246,20 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	b.name = "Pick_" + kind
 	b.set_meta("salvage_pick", kind)
 	b.set_meta("selected", on)
-	var n := GS.well(ui.k, ui.BONE2 if on else Color.TRANSPARENT, 12, 8)
-	var h := GS.well(ui.k, ui.BONE2 if on else ui.BONE3, 12, 8)
-	h.bg_color = n.bg_color.lerp(ui.BONE, 0.07)
-	b.setup(n, h, GS.pressed_box(h), false)
-	b.ring = GS.focus_ring(ui.k)
+	var opt_boxes := UiF2.button_boxes("tab_active" if on else "secondary", ui.k, 12.0, 8.0)
+	b.setup(opt_boxes["normal"], opt_boxes["hover"], opt_boxes["pressed"], false)
+	b.ring = UiF2.focus_box(ui.k)
 	var row := ui.hbox(8) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(ui.lbl("■" if on else "□", 17, ui.BONE, null, false))
 	var words := ui.vbox(1) as VBoxContainer
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	words.add_child(ui.lbl(PICK_WORDS[kind], 18, ui.BONE, ui.font_semi, false))
+	var pick_title: String = "Digest for biomass" if (kind == "cred" and C._is_chorus()) else PICK_WORDS[kind]
+	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))
 	var value := ""
 	match kind:
 		"mod": value = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"])
-		"cred": value = "+" + C.numstr(y["cred"]) + " credits"
+		"cred": value = "+" + C.numstr(y["cred"]) + " " + C.hullWord()
 		"tow": value = "Joins your fleet at 35% hull"
 	var small := ui.lbl(value, 17, ui.BONE2, null) as Label
 	small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -263,5 +268,5 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	row.add_child(words)
 	row.add_child(ui.keycap({"mod": "R", "cred": "C", "tow": "T"}[kind]))
 	b.add_child(row)
-	b.pressed.connect(func(): Kit.play(Kit.HOVER_CUE); choose(kind))
+	b.pressed.connect(choose.bind(kind))
 	return b

@@ -1,0 +1,96 @@
+{
+  "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+  "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FI-corsair-B.jpg",
+  "date": "2026-12-04T12:24:51Z",
+  "sources": [
+    {
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "12_C14s_23__c26.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "912941f04247ba705205310f794e1400a23080bc925323d2e904a0b80dda156a",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "12_C14s_23.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "8e6cb64849a2a76cfcb27dbf963915a0d55a3921bc7c51d240239a55a4e19e7b",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    1094,
+    636,
+    1192
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "fd8ea387c2ac94c96b299e61f20bb5390bb825f29a5349c7e668a1947f5cf6a2"
+  ],
+  "stamp_template_sha256": "d884bc112309d39adce2e1860736b7f7ff011473212a2888c83d77ba6adbde33",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMcAAEzP+XaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMB+h0BB8Uk95EAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "b4c5fd33933066bdd19a234bc29e81372bb9ed44411943c6658f434c5b278859",
+  "issue": 2916,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "corsair",
+  "ship": "C14s_23",
+  "code": "B",
+  "generation_method": "OpenAI built-in imagegen using the real cam 26 and cam 170 views as edit targets",
+  "reference_detail": "Frontier installed-hull baseline",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "concept_thumbnails": true,
+  "raw_output_sha256": "cd539bcfff247f4b15ea5765f2f9eab31f0ef8918e6d28dd229ad3cfbd623210"
+}

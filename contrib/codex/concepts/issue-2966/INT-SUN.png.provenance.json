@@ -1,0 +1,103 @@
+{
+  "source_commit": "8f227f69cce98de99e7b48930d0d504b3b30971e",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "INT-SUN.png",
+  "date": "2026-12-04T23:50:01Z",
+  "sources": [
+    {
+      "source_commit": "8f227f69cce98de99e7b48930d0d504b3b30971e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "cbd0c6b3e6d688a8c73d0fd6494f42fad352e5092476378ef93b204d16bddcea"
+  ],
+  "stamp_template_sha256": "cbd0c6b3e6d688a8c73d0fd6494f42fad352e5092476378ef93b204d16bddcea",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFNLT4l4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdorQEHIqUUkAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "04b6ca4931d9d9bc58148b1264cefabd2447d3ae620bc0431e65b63e0549fad3",
+  "concept": {
+    "label": "concept only, not in game",
+    "issue": 2966,
+    "run": 1,
+    "generator": "Codex built-in image generation",
+    "faction": "Sunward Crusade",
+    "ship": "Hammer",
+    "hull": "V17_37",
+    "reference": {
+      "path": "docs/shots/issue-2910-codex/V17_37_Hammer_before.jpg",
+      "view": "Camera 26, installed Hammer detail in the 'Today' panel",
+      "sha256": "25b3d899aec106526095a200f040d9f565b76258252917635c61f4308de4d2c0",
+      "receipt": {
+        "picture_name": "V17_37_Hammer_before.jpg",
+        "source_commit": "ba405ce23b8e7ef5943610062a370dec2fd00d17",
+        "source_dirty": false,
+        "source_diff_sha256": "",
+        "stage": "cloud direction check",
+        "date": "2026-12-04T11:55:29Z",
+        "image_sha256": "25b3d899aec106526095a200f040d9f565b76258252917635c61f4308de4d2c0",
+        "sources": [
+          {
+            "source_commit": "ba405ce23b8e7ef5943610062a370dec2fd00d17",
+            "source_dirty": false,
+            "source_diff_sha256": "",
+            "stage": "installed in game"
+          }
+        ]
+      }
+    },
+    "generator_output_sha256": "2affc7ba26d5b595ec8829dd1106677c6ac4d26974fe1fe763071dbcd3513a35",
+    "prompt": "Use case: stylized-concept. Generate ONE landscape triptych of shipwreck closeups for Embers of the Hollow Sun. The supplied camera-26 game image is the exact intact exterior reference, not a layout reference. Do not reproduce its labels, borders, planet, or backdrop. Same recognizable hull and finishes in all three frames. Match the major massing, existing outer plates and running-light color, even as the camera moves. Treat it as the same physical wreck, already broken into two large halves and gently separated after combat. Near-black open space, quiet hard battle key and thin rim with enough reflected light to read every important shape. Photoreal VFX miniature / physically plausible materials, sharp detail, sober engineering, no illustration or toy styling. One wide single image, approximately 3:1, strictly three equally sized full-bleed shots placed side by side along exactly one row, straight vertical seams at exact thirds, no padding, no borders, no typography, no panels inside panels. Each shot fills its cell closely with a different camera and shows the same break a moment later. LEFT shot: three-quarter view into a large cross-section where one half ends, with exposed, regular horizontal deck plates at believable crew scale, real thickness, frames, bulkheads perpendicular to decks, door openings and corridor voids; show second matching half a short distance back behind the gap. CENTER shot: tighter outside view through a localized hull breach into an identifiable working room, floors and ceiling visibly going back into real depth, door and deeper passage, attached machinery, conduits and hanging cable bundles. RIGHT shot: macro along the torn hull edge, an oblique view of skin thickness, bent panels, sheared bolts, a supporting frame, insulation and severed conduits, with at least one deck and room behind it. Specific deck and bulkhead systems continue from shot to shot. Show visible negative space between layers. Scorch and local heat discoloration at fracture edges only. Ship interior dimmer than exterior, no emissive walls or broad flares, no explosion or haze hiding the structure. No checker, printed grid, grey slab, flat cap, solid backing, or arbitrary greeble pretending to be rooms. Do not use orange fires as generic lighting. No people, no text.\nSunward Crusade Hammer V17_37 battleship. Preserve the charcoal forged iron tapered blade-hull, long riveted strakes tapering into triangular bow plates, flank casemate row, silver-white marks and stepped stern radiators. Midbody fracture starts at the casemate belt and runs a short distance along it. Charcoal iron armored gunnery galleries behind the casemates, stout vertical frames, heavy iron deck lips, boxy inter-deck ammunition lifts and exposed trays, small dim ember-orange emergency practicals. Use thermal discoloration, never rust; no blue interior glow.",
+    "views": [
+      {
+        "code": "INT-SUN-a",
+        "view": "cut face",
+        "native_crop": [
+          0,
+          50,
+          724,
+          626
+        ]
+      },
+      {
+        "code": "INT-SUN-b",
+        "view": "room breach",
+        "native_crop": [
+          724,
+          50,
+          1448,
+          626
+        ]
+      },
+      {
+        "code": "INT-SUN-c",
+        "view": "torn edge",
+        "native_crop": [
+          1448,
+          50,
+          2172,
+          626
+        ]
+      }
+    ]
+  }
+}

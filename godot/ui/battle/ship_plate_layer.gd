@@ -43,6 +43,14 @@ func remove_ship(id: String) -> void:
 		plates.erase(id)
 
 
+func reset_encounter() -> void:
+	for id in plates.keys():
+		remove_ship(id)
+	hidden_count = 0
+	_target = Rect2()
+	queue_redraw()
+
+
 func hovered_ship(at: Vector2) -> String:
 	for id in plates:
 		var p: Plate = plates[id]

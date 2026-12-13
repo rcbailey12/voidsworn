@@ -104,7 +104,7 @@ func _init() -> void:
 	# the intel reward that reveals a weakness
 	C = old_save(1186)
 	var iout = C.applyOutcome({"nemIntel": 1})
-	check(JSON.stringify(iout).contains("Nemesis weakness revealed: old_hidden."), "intel: the intel reward names the unknown weakness by its key")
+	check(JSON.stringify(iout).contains("Hunter weakness revealed: old_hidden."), "intel: the intel reward names the unknown weakness by its key")
 
 	print(("PASS" if fails == 0 else "FAIL") + " nem_unknown_key_test: %d failure(s)" % fails)
 	quit(1 if fails > 0 else 0)

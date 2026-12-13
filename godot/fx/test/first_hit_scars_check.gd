@@ -146,6 +146,19 @@ func _run() -> void:
 		if e.look != "" and e.sec == torp.sec:
 			job_marks += 1
 	check(job_marks == 2 and (c._dmg_job["ents"] as Array).has(torp), "the hull rebuild carries only the drawn marks of the capped section")
+	for tier in ["low", "med", "high"]:
+		fx.quality = tier
+		vis = c.visible_marks(fx).filter(func(mark): return mark.sec == torp.sec)
+		check(vis.size() == 2 and vis.has(torp) and vis.has(c._marks.back()), "%s keeps the heavy and newest marks" % tier)
+	fx.quality = "max"
+	fx.cap_k = 0.5
+	check(c.visible_marks(fx).filter(func(mark): return mark.sec == torp.sec) == [torp], "a scaled benchmark still keeps the heavy mark first")
+	fx.cap_k = 1.0
+	check(c._marks.filter(func(mark): return mark.sec == torp.sec).size() > 2 and c.visible_marks(fx) == c._marks, "Max shows the full stored history in hit order")
+	c._dmg_request(fx)
+	flush(c)
+	check(c._marks.all(func(mark): return c._dmg_job["ents"].has(mark)), "Max sends every stored hit to the rebuild")
+	fx.quality = "high"
 
 	# 3. bombs
 	var bm: Array = BREACH.marks_for(c.hull, "bombs", 2, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 2.0, "hegemony", 1.0, 0.0)

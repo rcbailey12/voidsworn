@@ -7,7 +7,7 @@ Owner: Opus. Started Oct 24 2026 at main d5d0227 (game code unchanged since Oct 
 Look up a ruling by filename in [findings/](findings/), for example [R214.md](findings/R214.md).
 For the full table, run `node contrib/opus/tools/board_logs.js FINDINGS.md` from the repo root.
 
-This is the single list of what is true, wrong or open about the game and the design record. Rules:
+Historical verification statuses at the recorded commit
 - Every new claim from Rey (Muse), DeepSeek, Qwen or Gemini enters as UNVERIFIED and is checked before anything is built on it.
 - A fix updates its row in the same commit.
 - Detail and quotes: `verification-report-2026-10-24.md` and `evidence/`.

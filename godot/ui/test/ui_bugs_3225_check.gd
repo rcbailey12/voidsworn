@@ -10,6 +10,7 @@ extends SceneTree
 # Run: godot --headless --path godot --script res://ui/test/ui_bugs_3225_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
+const DeployGrid := preload("res://ui/battle/deploy_grid.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const C := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
@@ -77,12 +78,89 @@ func _run() -> void:
 			await _prompts(h, tag)
 			await _captain(h, tag)
 			await _tip_off_plates(h, tag)
+		else:
+			await _resize_overlays(h)
 		h.queue_free()
 		await process_frame
 	_ship_tip()
 	_reasons_once()
 	print("%s: issue 3225 UI bugs: %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
+
+
+# Issue 3706: a scale change replaces the HUD root, while Battle keeps its grid.
+func _resize_overlays(h: HUD) -> void:
+	var sizes := [Vector2i(1280, 720), Vector2i(1920, 1080)]
+	var grid := DeployGrid.new()
+	h.add_child(grid)
+	var cells := [{"q": 0, "r": 0, "open": true}, {"q": 1, "r": 0, "open": false}]
+	grid.show_zone({"picked": {"id": "p0"}, "hexes": cells}, {"hexes": cells, "units": []})
+	h.show_ask({"kind": "skill_target", "key": "deploy", "id": "p0", "n": "Deploy", "q": "Choose a hex.",
+		"opts": [{"id": "skip_skill_target", "n": "Skip"}]})
+	for sz in sizes:
+		var previous := h.root.get_instance_id()
+		root.size = sz
+		h._process(0.2)
+		await process_frame
+		await process_frame
+		var tag := str(sz)
+		check(h.root.get_instance_id() != previous and h.root.get_index() < grid.get_index() \
+			and grid.is_visible_in_tree() and grid.size == Vector2(sz), tag + " grid stays above the replacement root")
+		check(h.ask_panel == h.ledger and h.ledger.items.any(func(it): return it.t == "DEPLOY"),
+			tag + " deployment prompt survives")
+		var point := grid.centre(Vector2i.ZERO)
+		grid.point_at(point)
+		check(not h.ledger._has_point(point) and grid.hover == Vector2i.ZERO and grid.open_at(point) == Vector2i.ZERO \
+			and grid.open_at(grid.centre(Vector2i.RIGHT)) == null, tag + " highlight and pick only the open hex")
+	grid.free()
+	h.hide_ask()
+
+	var rows := []
+	for i in 18:
+		rows.append(["Debris %d" % i, "#887766", "Cover"])
+	h.set_legend("Terrain", "", rows)
+	h.toggle_legend()
+	for i in 60:
+		h.add_log("Turn %d" % i, "p")
+	h.toggle_log()
+	var actions := []
+	h.action.connect(func(act: String, _arg: Variant): actions.append(act))
+	for sz in sizes:
+		h.show_menu("Menu", [["Resume", "back"]])
+		var previous := h.root.get_instance_id()
+		root.size = sz
+		h._process(0.2)
+		await process_frame
+		await process_frame
+		var tag := str(sz)
+		check(h.root.get_instance_id() != previous and h.legend_open and h.legend.visible and h.log_panel.visible \
+			and h.legend.get_index() < h.log_panel.get_index() and h.log_panel.get_index() < h.menu_block.get_index() \
+			and h.menu_block.get_index() < h.menu.get_index(), tag + " history above terrain and below menu and blocker")
+		h.hide_menu()
+		await process_frame
+		var overlap := h.log_text.get_global_rect().intersection(h.legend.get_global_rect())
+		var bar := h.log_text.get_v_scroll_bar()
+		bar.value = bar.max_value
+		var before := bar.value
+		await _mouse_button(overlap.get_center(), MOUSE_BUTTON_WHEEL_UP)
+		check(overlap.has_area() and bar.value < before, tag + " history scrolls over the expanded terrain key")
+		var close := h.log_panel.find_children("*", "Button", true, false).front() as Button
+		var point := close.get_global_rect().get_center()
+		actions.clear()
+		await _mouse_button(point, MOUSE_BUTTON_LEFT)
+		check(h.legend.get_global_rect().has_point(point) and h.legend_open and actions == ["log"],
+			tag + " Close receives the click over the expanded terrain key")
+
+
+func _mouse_button(point: Vector2, button: MouseButton) -> void:
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = button
+		click.pressed = down
+		click.position = point
+		click.global_position = point
+		root.push_input(click)
+		await process_frame
 
 
 # 7. weapon names whole: the six longest names in the game on one ship

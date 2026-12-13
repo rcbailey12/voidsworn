@@ -28,7 +28,6 @@ class BattleFixture extends "res://scenes/battle/battle.gd":
 		hud = HUD.new()
 		add_child(hud)
 		sfx = Sfx.new()
-		sfx.silent = true
 		add_child(sfx)
 		death_audio = DeathAudio.new()
 		death_audio.sfx = sfx
@@ -142,7 +141,11 @@ func _run() -> void:
 	var retired_part := MeshInstance3D.new()
 	eclipse.meshes.push_front(retired_part)
 	retired_part.free()
+	var return_cues := []
+	battle.sfx.cue_started.connect(func(n, _o): return_cues.append(n))
 	battle._reassemble({"unit": "eclipse", "q": 0, "r": 0}, {"units": [prior]})
+	await create_timer(0.25).timeout
+	_check(return_cues.has("phase") and return_cues.has("arrive_jump"), "Eclipse folds back in with a layered arrival")
 	battle._process(0.016)
 	var fresh_fx = fx.ship("eclipse")
 	_check(eclipse.is_processing() and not eclipse.dead and not eclipse.has_meta("plate_off") and battle.hud.plates.has("eclipse"),

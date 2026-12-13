@@ -43,6 +43,22 @@ class TestMain extends Main:
 		if battle != null and is_instance_valid(battle) and battle.has_method("stop_build"):
 			battle.stop_build()
 
+class LoadProbe extends Main:
+	var missing := false
+	var launches := 0
+
+	func _ready() -> void:
+		args["no-showcase"] = true
+
+	func _battle_packed() -> PackedScene:
+		return null if missing else super._battle_packed()
+
+	func quick_battle() -> void:
+		launches += 1
+		if missing:
+			super.quick_battle()
+
+
 var failures := 0
 
 
@@ -59,11 +75,92 @@ func check(ok: bool, why: String) -> void:
 		print("  ok: ", why)
 
 
+func _load_recovery() -> void:
+	root.size = Vector2i(1920, 1080)
+	var m := LoadProbe.new()
+	root.add_child(m)
+	m._host_reading = true
+	m.hold_host_read = true
+	m.prefetch_limit_ms = 0
+	await m.show_title()
+	var original := m.title
+	check(is_instance_valid(original) and not m.has_campaign(), "a stalled campaign host leaves a usable title")
+	m._host_reading = false
+	m.hold_host_read = false
+	m._fx_reading = true
+	m.hold_fx_read = true
+	await m.quick_battle_from_title()
+	check(m.title == original and m.launches == 0 and original.toast_lbl.text == Main.BATTLE_LOAD_NOTICE,
+		"the battle deadline retains the title with a notice")
+	var abort := await m.play_api(null)
+	check(abort.result == "recovery_quit" and m.battle == null, "a timed out campaign fight returns without settlement")
+	# Bot smoke runs must preserve battle load failures as errors rather than silently exiting as title.
+	var bot_host := HOST.new()
+	bot_host.main = m
+	bot_host.bot = true
+	bot_host.C = Camp.new()
+	bot_host.api_now = Api.new()
+	var bot_summary := [{}]
+	bot_host.run_over.connect(func(s: Dictionary) -> void: bot_summary[0] = s, CONNECT_ONE_SHOT)
+	await bot_host._play_battle()
+	check(str(bot_summary[0].get("result", "")) == "recovery_quit"
+		and not (bot_summary[0].get("errors", []) as Array).is_empty(),
+		"bot smoke run preserves battle load abort errors instead of reporting clean title (%s)" % str(bot_summary[0]))
+	bot_host.free()
+	m._fx_reading = false
+	m._scene_reading = true   # no request exists, so the status is INVALID_RESOURCE
+	check(not await m.battle_parts_ready(), "an invalid threaded request fails without a blocking get")
+	check(not m._scene_reading, "a terminal threaded failure resets _scene_reading for retry")
+	check(await m.battle_parts_ready(), "subsequent retry after terminal scene failure succeeds cleanly")
+	# Late host completion clears _host_unavailable and refreshes the title.
+	m._host_unavailable = true
+	m._host_reading = true
+	m.hold_host_read = true
+	check(ResourceLoader.load_threaded_request(Main.HOST_SCRIPT) == OK, "requested late host read")
+	await m.show_title()
+	var stale_title := m.title
+	check(is_instance_valid(stale_title) and not m.has_campaign(), "timed-out host initially marks campaign unavailable")
+	m.hold_host_read = false
+	for _i in 60:
+		if not m._host_reading and not m._host_unavailable and m.title != stale_title:
+			break
+		await process_frame
+	check(not m._host_reading and m.has_campaign() and is_instance_valid(m.title) and m.title != stale_title,
+		"late host completion clears _host_unavailable and refreshes title")
+	original = m.title
+	m.missing = true
+	check(not await m.battle_parts_ready(), "a null PackedScene is never ready")
+	m.quick_battle()
+	check(m.title == original and m.battle == null and not original.is_queued_for_deletion(),
+		"a null scene at instantiation keeps the previous screen")
+	m.missing = false
+	m._battle_scene = PackedScene.new()
+	check(not await m.battle_parts_ready(), "an empty PackedScene cannot launch")
+	m._battle_scene = null
+	m.prefetch_limit_ms = 5000
+	m._fx_reading = true
+	m.hold_fx_read = true
+	check(ResourceLoader.load_threaded_request(Main.FX_SCRIPT) == OK, "requested a held read for a pending launch")
+	m.quick_battle_from_title()
+	await process_frame
+	original._settings()
+	original._close_settings()
+	m.hold_fx_read = false
+	check(await m.battle_parts_ready(), "the shared read finishes after the drawer closes")
+	await process_frame
+	check(m.launches == 1 and m.title == original, "opening and closing Settings cancels the earlier launch")
+	await m.quick_battle_from_title()
+	check(m.launches == 2, "a fresh click after cancellation still works")
+	m.queue_free()
+	await process_frame
+
+
 func _run() -> void:
 	if not ProjectSettings.globalize_path("user://").replace("\\", "/").contains("/godot_checks/xdg/"):
 		printerr("FAIL: refusing to write settings outside the game check sandbox")
 		quit(1)
 		return
+	await _load_recovery()
 	# 0. issue 1518: sfx.gd keeps its own copy of the critical-hit beat (it no longer preloads the effects script)
 	check(is_equal_approx(Sfx.CRIT_BEAT, load("res://fx/fx_weapons.gd").CRIT_BEAT), "the sound's critical beat equals the effects' (%.2f s)" % Sfx.CRIT_BEAT)
 	# 1. Hold one actual imported request as pending. A fast loader can finish every clip before _ready otherwise.

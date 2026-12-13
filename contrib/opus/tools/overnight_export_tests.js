@@ -27,7 +27,7 @@ assert(job.indexOf('set "G2_PROMOTE_ONLY_IDLE=1"') < job.indexOf('g2_export.bat"
 assert(!/build\\godot\\[^\n]*(?:robocopy|del |rmdir|move )/i.test(job), 'build\\godot itself is never changed');
 const promote = g2.slice(g2.indexOf('G2_PROMOTE_ONLY_IDLE'));
 assert(/tasklist [^\n]*findstr [^\n]*Voidsworn\.exe[^\n]*Voidsworn\.console\.exe/.test(promote) && promote.indexOf('tasklist') < promote.indexOf('[IO.Directory]::Move($live, $backup)'), 'the live export is not replaced while the game runs');
-assert(/-File "%G2_PROMOTE_CHECK%" -Check promote/.test(promote) && promote.indexOf('-Check promote') < promote.indexOf('[IO.Directory]::Move($live, $backup)') && /if errorlevel 3 \([^\n]*exit \/b 3\)/.test(promote), 'the gates are checked again just before promotion');
+assert(/-File "%G2_PROMOTE_CHECK%" -Check promote/.test(promote) && promote.indexOf('-Check promote') < promote.indexOf('[IO.Directory]::Move($live, $backup)') && /if "%PROMOTE_RC%"=="3" \([^\n]*exit \/b 3\)/.test(promote), 'the gates are checked again just before promotion');
 assert(/^if "%G2_ARG:~1,1%"==":" set "PROJ=%~f1"\r?$/m.test(g2), 'g2_export takes a full project path');
 // Issue 1739: cmd cannot parse a substring of an undefined variable, so a line holding %G2_ARG:~ is reached only after
 // a goto has proved G2_ARG is set; on one shared line the whole job died at parse time when called with no argument.
@@ -54,6 +54,7 @@ const night = '2026-11-23T08:00:00Z';   // 2:00 AM Central
 const base = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, PC_TEST_NOW: night, PC_TEST_PROCS: 'explorer', PC_TEST_FREE_GB: '200', POWERSHELL_TELEMETRY_OPTOUT: '1' };
 function run(extra = {}, ...args) {
   const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'tools/pc/overnight_export.ps1'), ...args], { env: { ...base, ...extra }, encoding: 'utf8', timeout: 60000 });
+  if (r.status === null) throw new Error(`${shell} stopped (${r.signal}): ${r.error || r.stderr || r.stdout}`);
   return { status: r.status, out: `${r.stdout}\n${r.stderr}`.replace(/\s+/g, ' ') };
 }
 const queued = () => fs.existsSync(path.join(vt, 'queue')) ? fs.readdirSync(path.join(vt, 'queue')).filter(f => /^OVERNIGHT_EXPORT_[0-9a-f]{12}\.bat$/.test(f)) : [];
@@ -85,7 +86,7 @@ try {
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(queued(), [`OVERNIGHT_EXPORT_${c1.slice(0, 12)}.bat`], 'all gates hold: one job for main: ' + r.out);
   const bat = fs.readFileSync(path.join(vt, 'queue', queued()[0]), 'utf8');
-  assert(bat.includes(`set "ON_PIN=${c1}"\r\n`) && /set "ON_DATE=\d{4}-\d\d-\d\dT[^"]+"\r\n/.test(bat) && bat.includes('pc\\jobs\\overnight_export_job.bat"'), bat);
+  assert(bat.includes('rem PC_GPU_QUEUE=staged\r\n') && bat.includes(`set "ON_PIN=${c1}"\r\n`) && /set "ON_DATE=\d{4}-\d\d-\d\dT[^"]+"\r\n/.test(bat) && bat.includes('pc\\jobs\\overnight_export_job.bat"'), bat);
   fs.rmSync(path.join(vt, 'queue', queued()[0]));
   assert.equal(run().status, 0); assert.equal(queued().length, 0, 'one try a night');
 

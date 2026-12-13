@@ -71,6 +71,8 @@ global uniform float scene_t;
 uniform float r_in = 1.0;
 uniform float r_out = 3.0;
 uniform float spin = 0.25;
+uniform float use_local_t = 0.0;
+uniform float local_t = 0.0;
 uniform float gain = 1.0;
 uniform vec3 hot = vec3(1.0, 0.92, 0.8);
 uniform vec3 warm = vec3(1.0, 0.55, 0.2);
@@ -87,7 +89,8 @@ vec3 disc_col(vec2 q, out float dens) {
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
 	float ang = atan(q.y, q.x);
 	float w = spin / pow(max(r / r_in, 1.0), 1.5);
-	float a2 = ang + scene_t * w;
+	float t = use_local_t > 0.5 ? local_t : scene_t;
+	float a2 = ang + t * w;
 	float sp = ring_fbm(a2 + log(r) * 2.0, 3.0, r * 1.5);
 	float sp2 = ring_fbm(a2 - log(r) * (4.0 / 7.0), 7.0, r * 4.0 + 3.0);
 	dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
@@ -114,7 +117,8 @@ void fragment() {
 	// r18 (Muse audit B4.5, flat in close-up): fine filaments wound along the flow and dark dust lanes break the disc
 	// up, and the gas looks thicker where it is seen edge-on (a slab of glowing gas, not a painted plate)
 	float rr = length(q);
-	float aa = atan(q.y, q.x) + scene_t * spin / pow(max(rr / r_in, 1.0), 1.5);
+	float t = use_local_t > 0.5 ? local_t : scene_t;
+	float aa = atan(q.y, q.x) + t * spin / pow(max(rr / r_in, 1.0), 1.5);
 	float fil = ring_fbm(aa + log(rr) * (30.0 / 22.0), 22.0, rr * 9.0);
 	float lane = smoothstep(0.62, 0.8, ring_fbm(aa - log(rr) * 2.25, 4.0, rr * 2.2 + 7.0));
 	c *= (0.85 + 0.3 * fil) * (1.0 - 0.5 * lane);
@@ -154,6 +158,8 @@ global uniform float scene_t;
 uniform float r_in = 1.0;
 uniform float r_out = 3.0;
 uniform float spin = 0.25;
+uniform float use_local_t = 0.0;
+uniform float local_t = 0.0;
 uniform float gain = 0.35;
 uniform float seed = 0.0;
 uniform vec3 hot = vec3(1.0, 0.85, 0.65);
@@ -166,7 +172,8 @@ void fragment() {
 	vec2 q = vL.xz;
 	float r = length(q);
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
-	float a = atan(q.y, q.x) + scene_t * spin * 0.8 / pow(max(r / r_in, 1.0), 1.5);
+	float t = use_local_t > 0.5 ? local_t : scene_t;
+	float a = atan(q.y, q.x) + t * spin * 0.8 / pow(max(r / r_in, 1.0), 1.5);
 	float n = ring_fbm(a + (log(r) * 5.0 + seed) / 2.5, 2.5, r * 1.2 + seed);
 	float puff = smoothstep(0.35, 0.8, n);
 	float dens = smoothstep(0.0, 0.15, u) * (1.0 - smoothstep(0.5, 1.0, u)) * puff;
@@ -201,6 +208,8 @@ uniform float disc_r_mid = 3.0;
 uniform float disc_reach = 5.0;
 uniform float arc_gain = 0.8;
 uniform float spin = 0.35;
+uniform float use_local_t = 0.0;
+uniform float local_t = 0.0;
 // issue 3217: the world size of the disc's opaque part (DISC with inner = 1 stops at u = 0.64 of r_in..r_out)
 uniform float disc_r_solid = 2.9;
 """ + RING_NOISE + """
@@ -302,7 +311,8 @@ void fragment() {
 	float band = smoothstep(1.035, 1.07, ts) * (1.0 - smoothstep(w_out - 0.12, w_out, ts));
 	float u = clamp((ts - 1.05) / (w_out - 1.05), 0.0, 1.0);
 	float ang = atan(pd.y, pd.x);
-	float sp = ring_fbm(ang + (scene_t * spin * 8.0 + log(max(ts, 1.0)) * 8.0) / 12.0, 12.0, ts * 7.0);
+	float t = use_local_t > 0.5 ? local_t : scene_t;
+	float sp = ring_fbm(ang + (t * spin * 8.0 + log(max(ts, 1.0)) * 8.0) / 12.0, 12.0, ts * 7.0);
 	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));
 	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);
 	float arc = band * pow(across, 0.7) * (0.55 + 0.7 * sp) * mix(0.8, 1.0, up);
@@ -320,7 +330,7 @@ void fragment() {
 	float r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()
 	float r2 = (ts - 1.06) / 0.05;
 	float ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;
-	vec3 lensed = mix(col, vec3(0.0), sh) + (c * arc * arc_gain + ring_col * ring) * (0.95 + 0.05 * sin(scene_t * 0.7));
+	vec3 lensed = mix(col, vec3(0.0), sh) + (c * arc * arc_gain + ring_col * ring) * (0.95 + 0.05 * sin(t * 0.7));
 	col = mix(lensed, col, front);
 	ALBEDO = col;
 	// issue 3217: fade out well inside the quad (r = 1 is its inscribed circle) so no edge of it can show

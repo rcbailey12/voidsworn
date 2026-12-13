@@ -44,19 +44,21 @@ def cell_images(folder, blur_px):
     return images
 
 
-def make_atlases(folder, blur_px=2.0, levels=6, cell_size=None, use_detail=False):
+def make_atlases(folder, blur_px=2.0, levels=6, cell_size=None, use_detail=False, compute_flow=True):
     """One fixed-camera sequence in the death layout. The pilot can keep hard edges and fine colour."""
     imgs = cell_images(folder, blur_px)
     tile = imgs[0].width
     cell = cell_size or tile
     atlases = [Image.new('RGBA', (cell * 4, cell * 4)) for _ in range(3)]
     alphas = [np.array(im.getchannel('A')) for im in imgs]
-    # On solid panes, the lit face and its edges move even when the silhouette overlaps itself.
-    # The original gas pass still measures the alpha silhouette alone.
-    signal = [np.uint8(a * (.68 + .32 * np.array(im.convert('L'), dtype=np.float32) / 255))
-              for im, a in zip(imgs, alphas)] if use_detail else alphas
-    forwards = [flow(signal[i], signal[min(i + 1, 15)]) for i in range(16)]
-    backwards = [flow(signal[i], signal[max(i - 1, 0)]) for i in range(16)]
+    if compute_flow:
+        # On solid panes, the lit face and its edges move even when the silhouette overlaps itself.
+        # The original gas pass still measures the alpha silhouette alone.
+        signal = [np.uint8(a * (.68 + .32 * np.array(im.convert('L'), dtype=np.float32) / 255))
+                  for im, a in zip(imgs, alphas)] if use_detail else alphas
+        forwards = [flow(signal[i], signal[min(i + 1, 15)]) for i in range(16)]
+        backwards = [flow(signal[i], signal[max(i - 1, 0)]) for i in range(16)]
+    neutral_motion = Image.new('RGBA', (cell, cell), (127, 127, 127, 127))
     for i, im in enumerate(imgs):
         raw = np.array(im, dtype=np.float32) / 255
         alpha = raw[:, :, 3]
@@ -65,9 +67,12 @@ def make_atlases(folder, blur_px=2.0, levels=6, cell_size=None, use_detail=False
             # Reduced frequency and a gentle six-level grade, no fine flame detail.
             raw[:, :, :3] = np.floor(raw[:, :, :3] * levels + .5) / levels
         color = Image.fromarray(np.uint8(np.clip(raw, 0, 1) * 255))
-        components = [np.array(Image.fromarray(field[:, :, j]).resize((cell, cell)))
-                      for field in (forwards[i], backwards[i]) for j in range(2)]
-        motion = Image.fromarray(np.uint8(np.clip(np.stack(components, -1) / .25 + .5, 0, 1) * 255))
+        if compute_flow:
+            components = [np.array(Image.fromarray(field[:, :, j]).resize((cell, cell)))
+                          for field in (forwards[i], backwards[i]) for j in range(2)]
+            motion = Image.fromarray(np.uint8(np.clip(np.stack(components, -1) / .25 + .5, 0, 1) * 255))
+        else:
+            motion = neutral_motion
         tau = -np.log(np.maximum(1 - alpha, .005)) / 5.3
         thick = Image.fromarray(np.uint8(np.clip(np.stack([tau, lum, alpha, alpha], -1), 0, 1) * 255))
         if cell != tile:
@@ -77,7 +82,7 @@ def make_atlases(folder, blur_px=2.0, levels=6, cell_size=None, use_detail=False
         xy = ((i % 4) * cell, (i // 4) * cell)
         for atlas, image in zip(atlases, (color, motion, thick)):
             atlas.paste(image, xy)
-    info = dict(frames=16, grid=4, tile=tile, flow_range_uv=.125,
+    info = dict(frames=16, grid=4, tile=tile, flow_range_uv=.125 if compute_flow else 0.0,
                 max_alpha=int(max(x.max() for x in alphas)), nonempty_frames=int(sum(x.max() > 0 for x in alphas)))
     return atlases, info
 

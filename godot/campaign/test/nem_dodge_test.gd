@@ -29,16 +29,86 @@ func _init() -> void:
 			for ch in (str(boss.get("enc")) + "/" + str(boss.get("shape")) + ";").to_utf8_buffer(): h = (h * 31 + ch) % 2147483647
 			if not (C.jt(boss.get("enc")) and C.jt(boss.get("shape")) and C.TB.BOSS_ENC.has(boss["enc"])): boss_bad += 1
 			for n in cols[cols.size() - 3]:
-				if C.nemNodeIs(n, N) != (C.nemNodeTag(n, N) == "Nemesis meeting") or not C.nemNodeIs(n, N): tag_bad += 1
+				if C.nemNodeIs(n, N) != (C.nemNodeTag(n, N) == "Hunter meeting") or not C.nemNodeIs(n, N): tag_bad += 1
 	C.RUN = null
 	var play_bad := 0 if report else _play_rest_meetings() + _reload_meetings()
-	print("nem_dodge: %d of %d sectors let an unmet Nemesis be dodged (%.1f%%)" % [dodge, total, 100.0 * dodge / total])
+	if not report: play_bad += _route_intel(C) + _raid_recovery(C)
+	print("nem_dodge: %d of %d sectors let an unmet Hunter be dodged (%.1f%%)" % [dodge, total, 100.0 * dodge / total])
 	print("nem_dodge: %d boss stops without an objective and board shape on the map; %d column 4 stops not marked and tagged as the meeting" % [boss_bad, tag_bad])
 	print("nem_dodge: boss roll digest %d" % h)   # node/nem_dodge.js prints the same digest from the browser game
 	if report: quit(0); return
 	var ok := dodge == 0 and boss_bad == 0 and tag_bad == 0 and play_bad == 0
 	print("PASS" if ok else "FAIL")
 	quit(0 if ok else 1)
+
+func _route_intel(c) -> int:
+	c.seed_rng(3730)
+	c.newRun("vex", "voidsworn")
+	var intel = preload("res://ui/campaign/map_intel.gd").new(c)
+	var cols = c.RUN.map.cols
+	var stop = cols[4][0]
+	var start = cols[0][0]
+	var boss = cols.back()[0]
+	for kind in ["shipyard", "event", "field", "drydock"]:
+		stop.type = kind
+		var path = [stop.id, boss.id]
+		var stats = intel.path_stats(path)
+		var warning = intel.danger(stop)
+		if stats.fights != 1 or stats.elites != 1 or warning.is_empty() or stats.danger != warning.ratio or stats.worst_name != warning.band:
+			printerr("FAIL: missing forced meeting at " + kind); return 1
+		c.RUN.nemStrike = true
+		var early = intel.path_stats([start.id, stop.id, boss.id])
+		if early.fights != 1 or early.danger != intel.danger(start).ratio:
+			printerr("FAIL: counted a hunter twice"); return 1
+		c.RUN.nemStrike = false
+	c.nemActive().met = 1
+	if intel.path_stats([stop.id, boss.id]).fights != 0:
+		printerr("FAIL: met hunter still counted"); return 1
+	# Projecting the hunter clock along the route arms strike early so a column-4 rest stop is not counted as an extra fight.
+	c.seed_rng(14)
+	c.newRun("vex", "voidsworn")
+	c.RUN["nemAssign"] = ["hegemony", "corsair", "ithar"]
+	c.RUN["nems"] = {}
+	c.nemActive()
+	var cols2 = c.RUN["map"]["cols"]
+	var b1: Dictionary = cols2[1][0]; b1["type"] = "battle"
+	var b2: Dictionary = cols2[2][0]; b2["type"] = "battle"
+	var rest4: Dictionary = cols2[4][0]; rest4["type"] = "field"
+	var boss2: Dictionary = cols2.back()[0]
+	c.RUN["nemClock"] = float(c.NEM_CLOCK) - 1.0
+	c.RUN["nemStrike"] = false
+	var proj = intel.path_stats([b1["id"], b2["id"], rest4["id"], boss2["id"]])
+	if proj["fights"] != 2 or proj["elites"] != 1 or proj["repairs"] != 1:
+		printerr("FAIL: projected hunter clock miscounted route fights (got fights=%s elites=%s repairs=%s)" % [proj["fights"], proj["elites"], proj["repairs"]]); return 1
+	c.RUN["nemClock"] = 0.0
+	var late = intel.path_stats([b1["id"], b2["id"], rest4["id"], boss2["id"]])
+	if late["fights"] != 3 or late["elites"] != 1:
+		printerr("FAIL: unclocked route missed column-4 forced meeting (got fights=%s elites=%s)" % [late["fights"], late["elites"]]); return 1
+	return 0
+
+func _raid_recovery(c) -> int:
+	for later in ["ithar", "corsair"]:
+		c.newRun("vex", "voidsworn")
+		c.nemActive()
+		c.RUN.nemAssign = ["ithar", "corsair", later]
+		c.RUN.sector = 2
+		var raider = c.nemActive()
+		var credits = c.RUN.credits
+		c.nemStrike()
+		var ship = c.RUN.fleet.pop_back()
+		raider.held = ship
+		c.nemAfterBattle("retreat", false)
+		if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
+			printerr("FAIL: retreat returned raid spoils"); return 1
+		c.nemAfterBattle("win", true)
+		if later == "corsair":
+			if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
+				printerr("FAIL: raid settled before final encounter"); return 1
+			c.RUN.sector = 3
+			c.nemAfterBattle("win", true)
+		if c.RUN.credits != credits or c.RUN.fleet.count(ship) != 1 or raider.loot != 0 or raider.held != null:
+			printerr("FAIL: final raider defeat did not return both spoils"); return 1
+	return 0
 
 # true when a route from column 0 reaches the boss without entering a meeting stop
 func _reach_boss_unmet(C, m, N) -> bool:
@@ -77,7 +147,7 @@ func _play_rest_meetings() -> int:
 			bad += 1; printerr("FAIL: the %s route does not say what follows the fight" % kind)
 		C.act("enterNode", n["id"])
 		var ok1: bool = C.page.get("kind") == "battle" and C.B != null and C.B.get("cfg") is Dictionary and C.jt(C.B["cfg"].get("nemesis"))
-		if not ok1: bad += 1; printerr("FAIL: a %s in column 4 did not open the Nemesis fight (page %s)" % [kind, C.page.get("kind")]); continue
+		if not ok1: bad += 1; printerr("FAIL: a %s in column 4 did not open the Hunter fight (page %s)" % [kind, C.page.get("kind")]); continue
 		C.act("battle", "win")
 		var stop_id: String = n["id"]
 		var D = _fresh()
@@ -170,6 +240,6 @@ func _reload_meetings() -> int:
 				if Bc.page.get("kind") == "map" and Bc.availableNodes().has(n["id"]): Bc.act("enterNode", n["id"])   # closed mid-fight: Continue, then the same stop
 				prints.append(_fight_print(Bc))
 		if prints[0] == "no battle" or prints.any(func(x): return x != prints[0]):
-			bad += 1; printerr("FAIL: %s: the Nemesis fight at a rest stop changed on reload: %s" % [tag, str(prints)])
+			bad += 1; printerr("FAIL: %s: the Hunter fight at a rest stop changed on reload: %s" % [tag, str(prints)])
 		else: print("nem_dodge: %s, rest-stop meeting replays the same fight on reopen and mid-fight reload (%s)" % [tag, prints[0]])
 	return bad

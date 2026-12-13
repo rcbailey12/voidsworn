@@ -2,7 +2,7 @@
 # issue 631 (Ryan accepted it Nov 13 2026). Accepted pictures: contrib/muse/design/class_family_chorus_2026_11/
 # chorus_C13_spitter_v7.jpg (beauty) and chorus_C13_spitter_sheet_v1.jpg (top, side and bow-on views, bow LEFT); designs.md
 # governs where a picture differs.
-# data.js b_spitter (Chorus spitter): bioplasma T, bioplasma F; ability regrow; regen 4; no shields; size 0.6.
+# data.js b_spitter (Chorus spitter): bioplasma T, bioplasma F, torp F; ability regrow; regen 4; no shields; size 0.6.
 # Designer of record: Opus (R205, R207). The concept guides; it is not traced. Built and judged from the WHOLE pictures first (R229).
 # Read off the sheet (bow LEFT; about 125 px a unit on the top and side views): the body is 7.6 nose to vents, broad in the
 # middle (widest at 55 percent), short at the tail, the trailing membranes on to the full 9.5; a rounded nose bulb with the
@@ -87,6 +87,8 @@ def build(K):
     if _k._KITS not in sys.path:
         sys.path.append(_k._KITS)
     from chorus import plates, body
+    from chorus.armour_variants import active_variant
+    grown = active_variant() == 'C1+A3b'
     HP = _k.HP
     rnd = random.Random(1154)
     plates.register(_k)   # the armour shell's materials (R341)
@@ -114,23 +116,53 @@ def build(K):
                 'a dorsal spine gland: a puckered vent at the crown of a knoll on the back, short spines out of the knoll round it; it faces up and spits every way')
         K.spinal(fid, tuple(root), L_, r=r, slot=slot, weapon='bioplasma', inv='glands_f' if slot == 'F' else 'glands_t', style='gland', aim=tuple(a),
                  band=(-10, 0, 10, 20) if slot == 'F' else (20, 35, 50, 70), knoll=rk, spines=ns, seed=40 + int(fid[1:]), gland_at=0.5, note=what)
+        if grown:
+            for suf in ('%s_mount_flesh' % fid, '%s_mount_flesh2' % fid):
+                ob_ = _bpy.data.objects.get(suf)
+                if ob_ is not None:
+                    ob_.data.materials[0] = _k.mat('carapace')
         K.mass('Spine gland %s' % fid, _bpy.data.objects['%s_mount_flesh' % fid], 'flesh knoll', note=what.split(':')[0])
         # R341 (Ryan, Nov 19: close the gaps round the open skin): a ring of scutes round the gland knoll's lower slopes, under
         # its spines; the vent and the spines stay open
+
+    # Seed pod (#1988). The root grows up into the chin. Its cavity stays
+    # below the nose skin, clear of the spine sac, W1 teeth and both siphons.
+    chin = (4.64, 0, -1.02)
+    organ = K.emit('L1', HP.bow_launcher(), HP.frame(chin, (1, 0, 0), (0, 0, 1)), 'seed_pocket', keep=False)
+    mouth = organ.fit['exits'][0]
+    tip, axis, radius = tuple(mouth['pos'][1]), tuple(mouth['axis'][1]), mouth['radius']
+    lane = dict(apex=tip, dir=axis, u=(0, 1, 0), w=(0, 0, 1), hu=radius + .04, hw=radius + .04,
+                half=3., length=K.length * .8, what='firing lane')
+    aperture = dict(pos=tip, dir=axis, r=radius, length=K.length * .8, cone=4., what='seed pocket',
+                    launch_along_bore=True)
+    K.fitdata.append(dict(id='L1', kind='launcher', slot='F', lanes=[lane], apertures=[aperture]))
+    K.features.append(dict(id='L1', kind='launcher', what='muscular seed pocket below the spine gland',
+                           count=1, pos=chin, aim=(0., 0.), slot='F', weapon='torp', src='designed',
+                           note='Single seed pod, straight ahead', muzzle=[tip], normal=axis, fixed=True,
+                           inv=['seed_pocket']))
+    K.change('A recessed seed pocket grows from the chin', 'Godot added a forward torp slot in #1988.')
 
     # ---------------- the spine bed (regrowth of spent spines) ----------------
     pos, nrm = K.hpt(-1.55, math.pi / 2 + 0.18, out=-0.12)
     K.organ('SB1', HP.spine_bed(0.58, spines=15, seed=7), pos, nrm, fwd=(1, 0, 0), inv='spine_bed', what='spine bed, 1.2 across',
             note='a knoll aft of the glands studded with growing spines: the spent spines regrow here (regrow, regen 4)')
+    if grown:
+        ob_ = _bpy.data.objects.get('SB1_mount_flesh')
+        if ob_ is not None:
+            ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Spine bed', _bpy.data.objects['SB1_mount_flesh'], 'flesh knoll', note='the knoll aft of the dorsal glands')
     # the lumps of the back and shoulders: knolls of grown flesh between the glands (the picture's lumpy mass)
     items = []
-    # issue 1291: the lumps now grow in the skin (body.field); a few low knolls of bare pored flesh stay on the shoulders, under
-    # the shell's lower edge, where the concept's flesh bulges between the plates
+    # issue 1291: the lumps now grow in the skin (body.field); a few low knolls stay on the shoulders, blended into the carapace under C1+A3b
     for k, (x, th, rr) in enumerate(((2.6, 0.25, 0.42), (0.6, 0.15, 0.5), (-1.0, 0.3, 0.45), (2.3, 2.95, 0.4), (0.1, 2.9, 0.5), (-1.3, 2.8, 0.42))):
-        pos, nrm = K.hpt(x, th, out=-rr * 0.45)
+        pos, nrm = K.hpt(x, th, out=-rr * (0.55 if grown else 0.45))
         items.append((HP.knoll(rr, seed=70 + k, armour=False), HP.frame(pos, (1, 0, 0), nrm)))
     K.grown_hull('knolls', items, inv='knolls', kind='knoll')
+    if grown:
+        for suf in ('knolls_flesh', 'knolls_flesh2'):
+            ob_ = _bpy.data.objects.get(suf)
+            if ob_ is not None:
+                ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Back and shoulder knolls', _bpy.data.objects['knolls_flesh'], 'flesh', note='lumps of grown flesh over the back and shoulders')
 
     # ---------------- the bile sacs (round, along the lower flanks) and the hanging sacs ----------------
@@ -150,11 +182,22 @@ def build(K):
         s = _k.sec_at(HULL, x); zb = s[3]
         th = -math.pi / 2 + (0.2 if y > 0 else -0.2)
         pos, nrm = K.hpt(x, th, out=-0.06)
-        hang = (Vector(nrm) * 0.4 + Vector((0, 0, -1))).normalized()
         fid = 'H%d' % (i + 1)
-        K.organ(fid, HP.sac(rr * 1.1, h=rr * 1.4, seed=80 + i, kind='sac', glow=1, rim=0.45, hang=1.35, creases=5, veins=5, window='slit'), pos, hang, fwd=(1, 0, 0), inv='hanging_sacs',
-                what='hanging sac, %.1f across' % (2 * rr), note='a bile sac hanging under the belly: the spitter\'s deep reserve')
-        K.mass('Hanging sac %d' % (i + 1), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac')
+        if grown:
+            # Issue 3551 r2: reshape dangling belly globes into swept-aft hull-hugging armored ventral reserve pods.
+            pod_ax = (Vector(nrm) * 0.90 + Vector((-0.16, 0, -0.35))).normalized()
+            part = HP.armoured_pod(rr * 1.05, length=rr * 2.35, height=rr * 0.78, width=rr * 0.82,
+                                   seed=80 + i, kind='sac', dorsal_sign=0, glow=1, window='slit')
+            K.organ(fid, part, pos, pod_ax, fwd=(1, 0, 0), inv='hanging_sacs',
+                    what='armored ventral reserve pod, %.1f long' % (2.35 * rr),
+                    note='swept-aft hull-hugging armored chitin bile-reserve pod tucked along the ventral keel')
+            K.mass('Ventral reserve pod %d' % (i + 1), _bpy.data.objects['%s_mount_flesh' % fid], 'armored chitin pod')
+            caps.append(((fid + '_',), tuple(pos), tuple(pod_ax), rr * 1.05, 1.50, 0.30))
+        else:
+            hang = (Vector(nrm) * 0.4 + Vector((0, 0, -1))).normalized()
+            K.organ(fid, HP.sac(rr * 1.1, h=rr * 1.4, seed=80 + i, kind='sac', glow=1, rim=0.45, hang=1.35, creases=5, veins=5, window='slit'), pos, hang, fwd=(1, 0, 0), inv='hanging_sacs',
+                    what='hanging sac, %.1f across' % (2 * rr), note='a bile sac hanging under the belly: the spitter\'s deep reserve')
+            K.mass('Hanging sac %d' % (i + 1), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac')
 
     # ---------------- siphons ----------------
     for side in (1, -1):
@@ -168,7 +211,7 @@ def build(K):
     for k, (y, z, r) in enumerate(VENTS):
         od = (0, 0.2, 1) if k == 0 else (0, 0.6 if y > 0 else -0.6, -0.8)
         K.engine('E%d' % (k + 1), (-3.25, y, z), r, 0.6, bell=1.0, body_r=r * 1.35, inv='vents', src='picture',
-                 kw=dict(trail='veil', trails=2, trail_len=1.45, out_dir=od, seed=k + 3, veil=3.0, fan=0.785, splay=26.0),
+                 kw=dict(trail='veil', trails=2, trail_len=1.45, out_dir=od, seed=k + 3, veil=3.0, fan=0.785, splay=26.0, clean_veil=grown),
                  note='pulse vent with two wide trailing veils, fanned away from the stern\'s centre')
     K.mass('Vents', _bpy.data.objects['E1_mount_flesh'], 'flesh', note='three pulse vents at the short stern')
 
@@ -234,15 +277,23 @@ def build(K):
     for i, (x, th, sec, side) in enumerate(((3.6, 0.2, 'prow', 1), (0.5, -0.1, 'mid', -1), (-2.72, 0.62, 'eng', 1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide between the sacs')
-    for i, (x, th, side) in enumerate(((3.55, -0.15, 1), (3.55, -0.15, -1), (-2.45, 0.35, 1), (-2.45, 0.35, -1))):
-        pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
-        K.point('rcs', 'hp_rcs_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
+    K.rcs_from_thrusters()
     # boarding origins (export7: one port, one starboard on the mid hull): where a boarding party leaves the body
     for i, side in enumerate((1, -1)):
         pos, nrm = K.hpt(1.3, side_th(0.45, side), out=0.02)
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    if grown:
+        from chorus import identity
+        identity.after_armour(K, _k, .66,
+            # The narrow eyebrow over W1 and the high strip between the two dorsal glands.
+            stations=((3.84, .31, 1.04, .52), (2.58, .46, 1.00, .68),
+                      (2.04, .50, .96, .48), (1.51, .48, .99, .45),
+                      (1.00, .37, 1.03, .59), (-1.96, .32, .79, .56)),
+            crowns=((3.81, .28, 1.38, .94), (1.07, .32, 1.15, .87),
+                    (-2.18, .32, 1.27, .89)))
+
     K.change('Colour: bile yellow-green light over dark olive flesh, pale ochre bone', 'R204 and the lore: the colour is fixed in the build; the picture\'s hide is grey-brown with amber light')
     K.change('Three spine glands: one in the nose bulb (bioplasma F) and two on the dorsal knolls (both mounts of bioplasma T)',
              'data.js b_spitter has two bioplasma slots; the picture shows three vents (nose, fore knoll, great knoll). The two dorsal vents share the all-round slot, '

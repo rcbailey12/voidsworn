@@ -69,11 +69,19 @@ func _boon_footer_layout(ui: CampaignUI) -> void:
 		accept.pressed = true
 		root.push_input(accept)
 		await process_frame
-		var pressed := button.get_theme_stylebox("pressed") as StyleBoxFlat
+		var pressed := button.get_theme_stylebox("pressed")
 		var ink := hint.get_theme_color("font_color").srgb_to_linear().get_luminance()
-		var fill := pressed.bg_color.srgb_to_linear().get_luminance()
-		_ok(button.get_draw_mode() == BaseButton.DRAW_PRESSED and (ink + 0.05) / (fill + 0.05) >= 4.5,
-			"B1 %s keeps the shortcut legible during a keyboard press" % act)
+		var fill_col := Color("#12151a")
+		if pressed is StyleBoxFlat:
+			fill_col = (pressed as StyleBoxFlat).bg_color
+		elif pressed is StyleBoxTexture and (pressed as StyleBoxTexture).texture != null:
+			var img := (pressed as StyleBoxTexture).texture.get_image()
+			if img != null and not img.is_empty():
+				fill_col = img.get_pixel(img.get_width() / 2, img.get_height() / 2)
+		var fill := fill_col.srgb_to_linear().get_luminance()
+		var ratio := (maxf(ink, fill) + 0.05) / (minf(ink, fill) + 0.05)
+		_ok(button.get_draw_mode() == BaseButton.DRAW_PRESSED and ratio >= 4.5,
+			"B1 %s keeps the shortcut legible during a keyboard press (%.2f:1)" % [act, ratio])
 		_ok(hint.get_theme_color("font_color") == button.get_theme_color("font_pressed_color"),
 			"B1 %s shortcut follows the button's pressed text colour" % act)
 		root.gui_release_focus()
@@ -130,6 +138,12 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		var shot_err: int = preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), args[args.find("--shots") + 1].path_join("I1559_boon_keycaps.png"), "cloud direction check")
 		_ok(shot_err == OK, "shot I1559_boon_keycaps saved with its stamp (error %d; the stage arrives with #1606)" % shot_err)
+	var protocols: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
+	_ok(protocols.size() >= 2, "protocol siblings are available")
+	for option in protocols:
+		option.grab_focus()
+		_ok(option.get_theme_stylebox("panel") == option.sb_selected and option.sb_selected != null, "focused protocol uses selected art")
+		_ok(protocols.all(func(p): return p == option or p.get_theme_stylebox("panel") == p.sb_normal), "other protocols are neutral")
 	var on: Array = c.modal_d["acts"].filter(func(a): return a[2] == 1)
 	await _boon_footer_layout(ui)
 	var reroll_key := -1
@@ -166,5 +180,36 @@ func _run() -> void:
 	ui._jump()
 	await _frames()
 	_ok(ui._overlay == "" and str(c.RUN.get("pos", "")) == picked, "item 25: Jump with the Dossier open shuts it and goes to the pick (pos %s)" % str(c.RUN.get("pos", "")))
+	# Mixed fleet Protocol benefit counts: a ship whose captain already has Last Stand does not gain L_iron again.
+	if c.RUN["fleet"].size() < 2:
+		c.RUN["fleet"].append(c.newShip(c.cheapHull("voidsworn")))
+	var f0: Dictionary = c.RUN["fleet"][0]
+	var f1: Dictionary = c.RUN["fleet"][1]
+	f0["cap"]["perks"] = ["laststand"]
+	f1["cap"]["perks"] = []
+	var mixed_n: int = c.RUN["fleet"].size()
+	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}, {"id": "i_plate", "r": 0}], "rerollCost": 40, "declineCred": 30},
+		[["takeBoon", "0", 1], ["takeBoon", "1", 1], ["boonReroll", "", 1], ["boonDecline", "", 1]])
+	await _frames()
+	var mixed_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
+	var l_iron_txt := ""
+	var i_plate_txt := ""
+	for card in mixed_cards:
+		var card_txt := " ".join(PackedStringArray(card.find_children("*", "Label", true, false).map(func(l): return l.text)))
+		if str(card.get_meta("press_arg", "")) == "0": l_iron_txt = card_txt
+		elif str(card.get_meta("press_arg", "")) == "1": i_plate_txt = card_txt
+	_ok(l_iron_txt.contains("Affects %d of %d ships" % [mixed_n - 1, mixed_n]) and not l_iron_txt.to_upper().contains("FLEET-WIDE (%d)" % mixed_n),
+		"L_iron counts only ships without Last Stand on a mixed fleet (%s)" % l_iron_txt)
+	_ok(i_plate_txt.contains("FLEET-WIDE (%d)" % mixed_n),
+		"uncapped fleet-wide protocol still shows FLEET-WIDE (%d) (%s)" % [mixed_n, i_plate_txt])
+	for sh in c.RUN["fleet"]:
+		sh["cap"]["perks"] = ["laststand"]
+	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}], "rerollCost": 40, "declineCred": 30},
+		[["takeBoon", "0", 1], ["boonReroll", "", 1], ["boonDecline", "", 1]])
+	await _frames()
+	var full_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
+	var full_txt := " ".join(PackedStringArray(full_cards[0].find_children("*", "Label", true, false).map(func(l): return l.text))) if not full_cards.is_empty() else ""
+	_ok(full_txt.contains("0 ELIGIBLE SHIPS") and full_txt.contains("already at the limit"),
+		"L_iron shows 0 ELIGIBLE SHIPS when every captain already has Last Stand (%s)" % full_txt)
 	print("DIALOG_KEYCAPS fails=%d" % fails)
 	quit(1 if fails else 0)

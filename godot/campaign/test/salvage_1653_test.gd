@@ -75,7 +75,24 @@ func _initialize() -> void:
 	# ledger2 raises the Command cap by one
 	start("voidsworn")
 	var cap0 = float(C.RUN["cpCap"]); C.addRelic("ledger2")
-	check(float(C.RUN["cpCap"]) == cap0 + 1 and C.RUN["relics"].has("ledger2"), "ledger2 gives +1 Command cap")
+	check(C.commandCap() == cap0 + 1 and C.RUN.cpCap == cap0, "Ledger gives one temporary command point")
+	var old = C.RUN.duplicate(true)
+	old.erase("ledgerBaseCap"); old.cpCap += 1
+	C.RUN = C.migrateRun(C.migrateRun(old))
+	check(C.commandCap() == cap0 + 1 and C.RUN.cpCap == cap0, "an old Ledger save migrates exactly once")
+	C.RUN.cpCap = C.fleetCP() - 1
+	var used = C.fleetCP()
+	var lines = C.applyOutcome({"payRelic": 1})
+	var purse = preload("res://campaign/campaign_view.gd").purse(C)
+	check(purse.cp == used and purse.cp_cap == used - 1 and lines.back().contains("over its command limit"),
+		"trading at capacity keeps the fleet and explains the lower cap")
+	C.RUN.credits = 9999
+	C.RUN.cpCap = used + C.HULLS.warden.cp - 1
+	C.yard_node = {"stock": {"hulls": ["warden"], "sold": [], "mods": []}}
+	check(not C.preview_op("buyHull", "warden")[0].disabled_reason.is_empty(), "the traded Ledger cannot pay for another hull")
+	C.addRelic("ledger2")
+	check(C.commandCap() == used + C.HULLS.warden.cp and C.preview_op("buyHull", "warden")[0].disabled_reason.is_empty(),
+		"reacquiring the Ledger restores exactly one point and the hull fits")
 	check(C.TB["LATE_SHOP"]["skip"].has("ledger2"), "ledger2 stays out of the late shop")
 
 	# the Ledger's cut also reaches the Chorus kill biomass (Artoo on PR 1744)

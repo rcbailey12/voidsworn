@@ -123,7 +123,9 @@ def craft_drive(r, body_len, bell_len=None, seed=0):
         d_ = a1 - a0; L = d_.length
         M = Matrix.Translation(a0) @ d_.to_track_quat('X', 'Z').to_matrix().to_4x4()
         p.add('strut%d' % i, 'mount', 'steel', moved(revolve([(0, r * 0.06), (L, r * 0.06)], 6, cap0=True, cap1=True), M))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t, front=P((bl + body_len, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t, front=P((bl + body_len, 0, 0)), body_r=br,
+                 shape='circle', width=2.0 * r, height=2.0 * r, aspect=1.0,
+                 recess=bl * 0.46, inner_r=rt)
     return p
 
 

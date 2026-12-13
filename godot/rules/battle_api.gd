@@ -10,6 +10,8 @@ extends RefCounted
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unused_variable", "unused_parameter", "confusable_local_declaration", "confusable_local_usage", "return_value_discarded", "incompatible_ternary")
 const JSM = preload("res://rules/jsm.gd")
 const RulesScript = preload("res://rules/rules.gd")
+const TableCache = RulesScript.TableCache
+const TABLES_PATH := RulesScript.TABLES_PATH
 const Snap = preload("res://rules/battle_snapshot.gd")
 const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): the one terrain words lookup
 
@@ -111,13 +113,13 @@ func _halt(why: String) -> void:
 	if R != null: R.emit({"t": "halt", "why": why})
 	printerr("BATTLE HALTED (hard stop): ", why)
 
-func load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
+func load_rules(tables_path: String = TABLES_PATH, cache: TableCache = null) -> String:
 	_enter(); halted = ""
 	if R != null: R.not_ported = ""   # a new battle starts clean
-	var r = _i_load_rules(tables_path); load_error = r; _leave(true); return r
-func _i_load_rules(tables_path: String = "res://rules/data/tables.json") -> String:
+	var r = _i_load_rules(tables_path, cache); load_error = r; _leave(true); return r
+func _i_load_rules(tables_path: String = TABLES_PATH, cache: TableCache = null) -> String:
 	R = RulesScript.new()
-	return R.load_tables(tables_path)
+	return R.load_tables(tables_path, cache)
 
 # A battle from a test scenario (rules/test/scenarios.json) or a scenario dictionary with the same fields.
 func new_battle_scenario(sc, seed_override: int = -1) -> void:
@@ -172,7 +174,7 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 # The config is the one input the rules take from outside (G3's campaign, G2's scenes, saves). The rules compare these fields with
 # string literals, and GDScript stops the call on a cross-type ==, so a wrong type is reported here and dropped (treated as unset,
 # as JS would treat an unknown value) instead of stopping a battle halfway through its setup. StringName becomes String.
-const CFG_STRINGS := ["kind", "fac", "obj", "shape", "map", "dep", "arch", "mod", "verb", "event_force", "biome", "approach", "arena"]
+const CFG_STRINGS := ["kind", "fac", "obj", "shape", "map", "dep", "arch", "mod", "verb", "event_force", "biome", "approach", "arena", "fightGrade"]
 var cfg_errors: Array = []   # what _clean_cfg dropped in the last new_battle (also pushed as engine errors)
 func _clean_cfg(cfg: Dictionary) -> Dictionary:
 	cfg_errors = []
@@ -183,7 +185,7 @@ func _clean_cfg(cfg: Dictionary) -> Dictionary:
 		elif not (c[k] is String):
 			cfg_errors.append("battle config %s must be a String or null, got %s (%s): dropped" % [k, type_string(typeof(c[k])), str(c[k]).left(60)])
 			c.erase(k)
-	for k in ["seed", "col"]:
+	for k in ["seed", "col", "budgetMult"]:
 		if c.has(k) and c[k] != null and not (c[k] is int or c[k] is float):
 			cfg_errors.append("battle config %s must be a number, got %s: dropped" % [k, type_string(typeof(c[k]))]); c.erase(k)
 	for k in ["enemies"]:
@@ -273,9 +275,8 @@ func _prep() -> void: # ui3d.js prepBattle
 	if _alt:
 		R.startSideTurn("enemy"); R.flush_deferred()
 	B["busy"] = true; R.swarmPhase("player"); R.flush_deferred(); B["busy"] = false
-	phase = "over" if R.jt(B.get("over")) else "player"
-	R.emit({"t": "round", "round": int(B["round"])}); R.emit({"t": "side", "side": "player"})
-	_round_capture()
+	R.emit({"t": "round", "round": int(B["round"])})
+	_player_handoff()
 
 # ---------------- reading state ----------------
 func unit(id: String) -> Variant:
@@ -384,7 +385,10 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 	if R.jt(B.get("over")):
 		_finish(); return
 	var a = B.get("activeUnit")
-	if not R.jt(B.get("alt")) or a == null: return
+	if not R.jt(B.get("alt")): return
+	if a == null:
+		if _pendingP().is_empty(): _ai_step_begin()
+		return
 	if R.jt(a.get("dead")): end_activation(); return
 	# Issue 2463 (Astra on PR 2470): a ship a person plays is never ended under them by the rules' old test. The battle
 	# scene hands it over from the shared verdict (rules.gd canStillAct through ui_info "can_act"), with its "nothing left"
@@ -523,10 +527,10 @@ func _i_ram(id: String) -> bool:
 func board(id: String, target_id: String) -> bool:
 	_enter()
 	if halted != "": var h = false; _leave(false); return h
-	var r = _i_board(id, target_id); _leave(true); return r
+	var r = _i_board(id, target_id); _leave(r); return r
 func _i_board(id: String, target_id: String) -> bool:
 	var u = unit(id); var t = unit(target_id)
-	if t == null or not _guard(u): return false
+	if t == null or not JSM.has_same(R.boardTargets(u), t) or not _guard(u): return false
 	R.B["busy"] = true; var ok = R.boardUnit(u, t); _after_act(); return ok
 # Issue 1450 (Ryan, Nov 21 2026): take back the ship's last move or turn, while nothing else has happened since (no shot, ram,
 # boarding, ability, order, Command, dice or other change: rules.gd canUndo). view().units[i].undo says when it is allowed.
@@ -774,13 +778,24 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 	for e in list:
 		var ws = []
 		for w in e["weapons"]:
-			if R.le(w.get("off"), 1) and R.le(w.get("cdLeft"), 1): ws.append(w)   # JS: undefined <= 1 is false (B-20 refits never count)
+			if w["k"] != "flak" and R.le(w.get("off"), 1) and R.le(w.get("cdLeft"), 1): ws.append(w)   # JS: undefined <= 1 is false (B-20 refits never count)
 		if ws.size() == 0: continue
 		var seen := {}; var states = []
 		var all = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
-		if not R.jt(e.get("isSq")): all += R.computeReach(e, true).states
+		var mover = e
+		var turret_wing := false
+		var leash := Callable()
+		if R.jt(e.get("isSq")):
+			# Wings can already have spent this round's movement in swarmPhase.
+			mover = e.duplicate()
+			mover["mp"] = max(1, e["speed"] - e["st"]["engine"])
+			mover["postFire"] = false
+			leash = R.sqLeash(mover, R.sqOrder(mover)).allows
+			turret_wing = ws.all(func(gun): return gun["arc"] == "T")
+		all += R.computeReach(mover, true).states
 		for st in all:
-			var k = str(int(st.q)) + "," + str(int(st.r)) + "," + str(int(st.f))
+			if leash.is_valid() and not leash.call(st): continue
+			var k = Vector3i(int(st.q), int(st.r), 0 if turret_wing else int(st.f))
 			if seen.has(k): continue
 			seen[k] = true; states.append(st)
 		var per := {}; var maxR = 0.0; var mul = e["dmg"] if R.jt(e.get("dmg")) else 1
@@ -797,7 +812,7 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 			for n in lc["near"]:
 				var val = 0.0
 				for w in ws:
-					if n.d > w["r"] or not R.inArc(v, n.h, w["arc"]): continue
+					if n.d < 1 or n.d > w["r"] or not R.inArc(v, n.h, w["arc"]): continue
 					val += w["shots"] * w["dmg"] * mul
 				if val == 0.0: continue
 				var l = lc["los"].get(n.k)
@@ -1118,8 +1133,7 @@ func _c_end() -> void:
 	B["busy"] = false; R.hook("round")
 	if R.jt(B.get("over")):
 		_finish(); return
-	phase = "player"; R.emit({"t": "side", "side": "player"})
-	_round_capture()
+	_player_handoff()
 
 func _pendingP() -> Array:
 	var o := []
@@ -1173,9 +1187,41 @@ func _next_round() -> void: # ui3d.js nextRound
 	R.hook("round")
 	if R.jt(B.get("over")):
 		_finish(); return
+	_player_handoff()
+
+# A wreck can burn out after the round's reassembly tick. Let the normal enemy
+# queue play out, even across step() calls. A permanently blocked reserve must
+# eventually concede, including when neither side can field an activation.
+const MAX_EMPTY_ROUNDS := 8
+
+func _player_handoff(restored := false) -> void:
+	var B = R.B
+	if R.jt(B.get("over")):
+		_finish()
+		return
 	phase = "player"
-	R.emit({"t": "side", "side": "player"})
-	_round_capture()
+	if not _pendingP().is_empty():
+		B.erase("emptyRounds")
+		R.emit({"t": "side", "side": "player"})
+		if not restored: _round_capture()
+		return
+	R.checkEnd()
+	if not R.jt(B.get("over")) and B.get("emptyRounds", 0) >= MAX_EMPTY_ROUNDS:
+		# Boss battles cannot settle as a retreat.
+		if B["cfg"].get("kind") == "boss":
+			R.logm("No ships can return to the field. The battle is lost.", "e")
+		else:
+			B["withdraw"] = true
+			R.logm("No ships can return to the field. Your remaining ships withdraw.", "e")
+		R._set_battle_end("loss", "fleet_lost")
+	if R.jt(B.get("over")):
+		_finish()
+		return
+	if not restored: _round_capture()
+	B["emptyRounds"] = B.get("emptyRounds", 0) + 1
+	if _alt: _ai_step_begin()
+	else: _i_end_turn()
+
 func _finish() -> void:
 	phase = "over"; _queue.clear(); R.emit({"t": "end", "result": R.B["over"]})
 
@@ -1265,7 +1311,8 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]; _alt = bool(S["alt"])
 	_c_order = S["c"][0]; _c_i = int(S["c"][1]); _c_g = int(S["c"][2]); _c_done = S["c"][3]
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""
-	R.emit({"t": "round", "round": int(R.B["round"])}); R.emit({"t": "side", "side": "player"})
+	R.emit({"t": "round", "round": int(R.B["round"])})
+	_player_handoff(true)
 	return ""
 
 func _round_snapshot_has_shape(s: Variant) -> bool:
@@ -1316,6 +1363,38 @@ func line_blockers(a: Dictionary, b: Dictionary) -> Array:
 		var h = line[i]
 		if R.sightBlocked(h.q, h.r):
 			out.append({"q": int(h.q), "r": int(h.r), "kind": _blocker_kind(h.q, h.r)})
+	_leave(false)
+	return out
+
+# Issue 3111 run 2 (Ryan, Dec 6 playtest: "couldnt shoot the pyre barge... blocked by station"): a map hole (station,
+# asteroid, moon, hulk, comet) blocks every one of its cells, though it draws as one piece plus loose rocks (2459). The
+# whole area of each hole a blocked line crosses, so the board can show what actually blocks. The station map's big station
+# (R314, 19 hexes of station terrain) counts as one area too; other single terrain cells: none.
+func blocker_area(blockers: Array) -> Array:
+	_enter()
+	var out: Array = []; var seen := {}
+	var terrain: Dictionary = R.B.get("terrain", {})
+	var holes: Array = R.B.get("map", {}).get("holes", [])
+	for h in blockers:
+		var hq := int(h["q"]); var hr := int(h["r"])
+		# the station map's big station (R314) is terrain, not a hole: it blocks every hex within 2 of its centre
+		if str(R.terr(hq, hr)) == "station" and not seen.has("station"):
+			seen["station"] = true
+			for k in terrain:
+				if str(terrain[k]) != "station": continue
+				var qr := String(k).split(",")
+				out.append({"q": int(qr[0]), "r": int(qr[1]), "kind": "station"})
+			continue
+		for hole_idx in holes.size():
+			if seen.has(hole_idx): continue
+			var hole: Dictionary = holes[hole_idx]
+			var cells: Array = hole.get("cells", [])
+			var inside := false
+			for cell in cells:
+				if int(cell[0]) == hq and int(cell[1]) == hr: inside = true; break
+			if not inside: continue
+			seen[hole_idx] = true
+			for cell in cells: out.append({"q": int(cell[0]), "r": int(cell[1]), "kind": str(hole.get("kind", "asteroid"))})
 	_leave(false)
 	return out
 

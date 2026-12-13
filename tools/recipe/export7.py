@@ -169,6 +169,16 @@ if SAC_SEATS:
     if CODE != 'B21_11' or [o['flank_sac'] for o in SAC_SEATS] != list(range(1, 7)):
         die('B21_11 flank skin needs all six authored seats')
 SAC_SKINS = []
+SAC_WELLS = []   # the hollow under each sac skin (flank_rig.clip_wells)
+GW_FLEX = any(pv.get('gw_flex_mount') for pv, _ in PIVOTS)
+ARK_BREACH_FRAMES = {}
+if GW_FLEX and CODE == 'I8_37':
+    # Removing the projecting optics changes the nearest-clear-point search.
+    # Keep the Ark's fitted breach marks, but still prove their real clearance.
+    path = os.path.join(os.path.dirname(SHARED), 'ithar', 'weapon_hardpoints_2964.json')
+    with open(path, encoding='utf-8') as f:
+        ARK_BREACH_FRAMES = {name: xf for name, xf in json.load(f)['node_frames'][CODE].items()
+                             if name.startswith('hp_breach_')}
 SAC_SLOT = WEAPONS.index(('tendril', 'T')) if SAC_SEATS else -1
 
 # ---------------------------------------------------------------------------------------------------------------- the ship mesh
@@ -222,23 +232,41 @@ def room_boxes():
     """each room the build placed (an interior object in_<name>, not the kit's dressing, decks or bulkheads), its kind from its
     zone material, its box in the GLB ship frame"""
     dg = bpy.context.evaluated_depsgraph_get(); out = []
+    def add_room(name, kind, pts):
+        # Both the mesh and the saved box are in scaled Blender world space.
+        # Taking min/max after the axis flip also swaps the two Z bounds.
+        q = np.array([(p.x, p.z, -p.y) for p in pts])
+        out.append(dict(name=name, kind=re.sub(r'\.\d+$', '', kind), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+
+    for r in json.loads(sc.get('r209_room_boxes', '[]')):
+        add_room(r['name'], r['kind'], (Vector(r['lo']), Vector(r['hi'])))
     for o in src:
         if o.get('role') != 'interior' or not o.name.startswith('in_') or o.name.startswith(ROOM_SKIP) or not o.data.materials: continue
         m = o.data.materials[0]
         if m is None: continue
         oe = o.evaluated_get(dg); me = oe.to_mesh(); pts = [o.matrix_world @ v.co for v in me.vertices]; oe.to_mesh_clear()
         if not pts: continue
-        q = np.array([(p.x, p.z, -p.y) for p in pts])
-        out.append(dict(name=o.name[3:], kind=re.sub(r'\.\d+$', '', m.name), lo=q.min(0).tolist(), hi=q.max(0).tolist()))
+        add_room(o.name[3:], m.name, pts)
     return sorted(out, key=lambda r: r['name'])
 ROOMS = room_boxes() if DESTRUCT_V2 else []
 
-def world_bvh(objs):
+def world_bvh(objs, keep=None):
+    """one BVH of the objects in world space; keep(material) picks the faces of an object it is given for (default every face)"""
     bm = bmesh.new(); dg = bpy.context.evaluated_depsgraph_get()
     for o in objs:
         oe = o.evaluated_get(dg); me = oe.to_mesh(); t = bmesh.new(); t.from_mesh(me); t.transform(o.matrix_world)
+        if keep and o in keep:
+            mats = list(me.materials)
+            drop = [f for f in t.faces if not keep[o](mats[f.material_index] if f.material_index < len(mats) else None)]
+            if drop: bmesh.ops.delete(t, geom=drop, context='FACES')
         tm = bpy.data.meshes.new('_t'); t.to_mesh(tm); t.free(); bm.from_mesh(tm); bpy.data.meshes.remove(tm); oe.to_mesh_clear()
     T = BVHTree.FromBMesh(bm); return T, bm
+
+def own_surface_on_hull(m):
+    """a hull-role face the baked export writes as its own surface: neither the hull atlas nor hull trim marked hull_surface
+    (issue 3783: an Ashfall work-lamp lens, p3_slit_b, on a hull-role trim piece). check_export measures breach clearance from
+    every such surface as a part, so the anchor search must too. An unbaked test export writes every hull face as <CODE>_hull."""
+    return not UNBAKED and m is not None and not m.get('p3_textured') and not m.get('hull_surface')
 
 skin_states = []
 for o in hull_src:      # Surface anchors use the outside only. Restore thickness before copying the ship.
@@ -246,7 +274,12 @@ for o in hull_src:      # Surface anchors use the outside only. Restore thicknes
     if sk:
         skin_states.append((sk, sk.show_viewport, sk.show_render))
         sk.show_viewport = False; sk.show_render = False
-HT, hbm = world_bvh(hull_src); PT, pbm = world_bvh(part_src) if part_src else (None, None)
+HT, hbm = world_bvh(hull_src)
+# The breach clearance obstacles are what check_export counts as part surfaces: the parts plus any hull-role face the export
+# writes as its own surface. Before issue 3783 only the parts counted here, so C19_51 hp_breach_0 passed the search at 0.0313
+# from the parts and failed the baked check at 0.0289 from a lamp lens on a hull trim piece (Colab batch A).
+lens_src = [o for o in hull_src if any(own_surface_on_hull(m) for m in o.data.materials)]
+PT, pbm = world_bvh(part_src + lens_src, {o: own_surface_on_hull for o in lens_src}) if part_src or lens_src else (None, None)
 
 def core_point(bm):
     """centre of mass of the hull blocks (signed-volume weighted), on the centreline"""
@@ -263,7 +296,7 @@ def hull_side_point(x0, x1, s, z0, avoid=(), clear=BREACH_CLEAR, zs=None):
     Returns (loc, outward normal, clearance) or None. z0 is the section's preferred side height (the faction's placement); the
     heights searched are zs, else the middle 80 percent of the hull's own height."""
     best = None; xm = (x0 + x1) / 2; h = HULL_Z[1] - HULL_Z[0]
-    for x in np.linspace(x0, x1, 25):
+    for x in ((x0,) if x0 == x1 else np.linspace(x0, x1, 25)):
         for z in (np.linspace(HULL_Z[0] + .1 * h, HULL_Z[1] - .1 * h, 17) if zs is None else zs):
             loc, nrm, _, _ = HT.ray_cast(Vector((x, s * .6, z)), Vector((0, -s, 0)), 1.2)
             if loc is None or nrm.y * s < .55: continue             # a side face, facing out
@@ -323,14 +356,33 @@ def authored(kind):
         x, y, z = p['pos']
         if kind == 'core': out.append(dict(p=Vector((x, y, z)))); continue
         s = 1 if p.get('side') == 'P' else -1 if p.get('side') == 'S' else (1 if y > 0 else -1)
-        got = hull_side_point(x - AUTHORED_REACH, x + AUTHORED_REACH, s, z, avoid, clear=BREACH_CLEAR if kind == 'breach' else 0.0,
-                              zs=np.linspace(z - AUTHORED_REACH, z + AUTHORED_REACH, 17))
+        x0, x1 = x - AUTHORED_REACH, x + AUTHORED_REACH
+        zs = np.linspace(z - AUTHORED_REACH, z + AUTHORED_REACH, 17)
+        # A refit can expose a closer spot. A sheet may reserve its previous sample
+        # on the same grid, still requiring a real outward hull hit and clear parts.
+        sample = sc.get('r209_breach_samples', {}).get(p['name']) if kind == 'breach' else None
+        if sample is not None:
+            dx, dz = sample
+            if not (-12 <= dx <= 12 and -8 <= dz <= 8):
+                die(f'{p["name"]}: breach sample outside the authored search')
+            x0 = x1 = np.linspace(x0, x1, 25)[12 + dx]
+            zs = [zs[8 + dz]]
+        got = hull_side_point(x0, x1, s, z, avoid, clear=BREACH_CLEAR if kind == 'breach' else 0.0, zs=zs)
         if got is None or abs(got[0].z - z) > AUTHORED_REACH:
             die(f'the build\'s {p["name"]} at x {x:.3f}, z {z:.3f} ({"port" if s > 0 else "starboard"}) has no open hull side within {AUTHORED_REACH}'
                 + (f' and {BREACH_CLEAR} clear of every part' if kind == 'breach' else '') + ': move it on the build sheet')
         loc, nrm, cl = got
         if kind == 'breach': avoid.append(loc)
-        out.append(dict(name=p['name'], section=p.get('section') or '', side=s, p=loc, n=nrm, clear=cl, moved=round((loc - Vector((x, y, z))).length, 4)))
+        row = dict(name=p['name'], section=p.get('section') or '', side=s, p=loc, n=nrm, clear=cl, moved=round((loc - Vector((x, y, z))).length, 4))
+        if p.get('mouths'):
+            row['mouths'] = [Vector(m) for m in p['mouths']]
+        if p.get('mouth_dir'):
+            row['mouth_dir'] = Vector(p['mouth_dir']).normalized()
+        if p.get('mouth_dirs'):
+            row['mouth_dirs'] = [Vector(md).normalized() for md in p['mouth_dirs'] if Vector(md).length > 1e-6]
+        if p.get('bore_radius') is not None:
+            row['bore_radius'] = float(p['bore_radius'])
+        out.append(row)
     return out
 
 AUTHORED_REACH = .04      # how far (ship lengths) an authored side point may move to reach open hull
@@ -347,6 +399,16 @@ else:
     REQUIRED = HP_CONTRACT.required_points(WEAPONS, CLS, FAC, HANGAR)
     RCS = origin_points('rcs', .16, .36, .000) if REQUIRED['rcs'] else []
     BOARD = origin_points('board', -.12, .14, -.030) if REQUIRED['board'] else []
+for i, anchor in enumerate(BREACH):
+    if f'hp_breach_{i}' not in ARK_BREACH_FRAMES:
+        continue
+    x, y, z = ARK_BREACH_FRAMES[f'hp_breach_{i}']['translation']
+    p = Vector((x, -z, y))
+    _, normal, _, off = HT.find_nearest(p)
+    clear = PT.find_nearest(p)[3] if PT else 9.0
+    if off is None or off > 1e-5 or clear < BREACH_CLEAR - 1e-5:
+        die(f'locked Ark breach {i} no longer fits the side skin')
+    anchor.update(p=p, n=normal, clear=round(clear, 4))
 hbm.free()
 if pbm: pbm.free()
 
@@ -359,6 +421,13 @@ def inside_material(srcmat, liner=False):
         m = srcmat.copy() if srcmat else bpy.data.materials.new('inside_skin')
         m.name = CODE + '_inside_' + ('skin' if liner else str(len(inside_mats)))
         m.use_nodes = True
+        if srcmat and FAC == 'chorus' and not m.get('interior_zone'):
+            # The unpainted sheet can share a material with the outer skin.
+            # Only this interior copy should acquire a tissue classification.
+            from interior_trim import FACTION_ZONES, role_of
+            zone = re.sub(r'\.\d+$', '', srcmat.name)
+            m['interior_zone'] = zone
+            m['interior_role'] = role_of(zone, FACTION_ZONES['chorus'])
         if not srcmat:
             from interior_trim import faction_interior
             interior = faction_interior(FAC)
@@ -378,7 +447,7 @@ def prep(o):
     if SAC_SEATS and c.data.attributes.get(flank_rig.REGION):
         if SAC_SKINS:
             die('more than one flank rig source mesh')
-        try: SAC_SKINS.extend(flank_rig.separate(c, SAC_SEATS))
+        try: SAC_SKINS.extend(flank_rig.separate(c, SAC_SEATS, SAC_WELLS))
         except ValueError as e: die(str(e))
     if o.get('role') == 'interior':
         for i, m in enumerate(c.data.materials): c.data.materials[i] = inside_material(m)
@@ -430,13 +499,30 @@ if CONTACT:
     for o, row in zip(src, contact_parts):
         if o.get('contact_closed'):
             row['closed'] = True
-keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES]   # the ship mesh: not the turrets' turning parts, not the door lobes
+IRIS_SRC = {str(o['gw_iris']): o for o in src if o.get('gw_iris')}
+keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES and not o.get('gw_iris')]
 if SAC_SEATS and not SAC_SKINS:
     die('missing flank rig source mesh')
+if SAC_WELLS:
+    # issue 3018 run 4: no liner or room corner may stand in the hollow under a sac skin, outside the rigid hull
+    _liner = lambda ob, f: not ob.data.materials[f.material_index].name.endswith('_inside_skin') if ob.get('role') != 'interior' else False
+    SAC_CLIPPED = flank_rig.clip_wells([c for c in keep if c.get('role') in ('hull', 'interior')], SAC_WELLS, _liner)
+    print('[export7] flank sac wells: %d liner and room faces removed' % SAC_CLIPPED, flush=True)
 J = join(keep, CODE)
 TURN_OBJS = [join([prep(o) for o in ms], f'turret_{k}_turn') for k, (pv, ms) in enumerate(PIVOTS)]
 DOOR_OBJS = [[join([prep(o)], f'door_{n}_lobe_{k}_mesh') for k, o in enumerate(obs)] for n, (fid, obs) in enumerate(DOORS)]
-used_materials = {slot.material.name for o in [J] + TURN_OBJS + [d for ds in DOOR_OBJS for d in ds] for slot in o.material_slots if slot.material}
+IRIS_OBJS = {}
+for fid, source in IRIS_SRC.items():
+    obj = prep(source)
+    obj.name = 'iris_' + fid
+    delta = [v.vector.copy() for v in obj.data.attributes['gw_iris_open'].data]
+    obj.shape_key_add(name='Basis')
+    key = obj.shape_key_add(name='IrisOpen')
+    for v, d in zip(key.data, delta):
+        v.co += d
+    obj.parent = J
+    IRIS_OBJS[fid] = obj
+used_materials = {slot.material.name for o in [J] + TURN_OBJS + list(IRIS_OBJS.values()) + [d for ds in DOOR_OBJS for d in ds] for slot in o.material_slots if slot.material}
 destruction['interior_materials'] = [m for m in destruction['interior_materials'] if m in used_materials]
 # Interior Kit V2 (issue 1743, R416 Layer 3): insides built by the kit carry its mark; check_export.py then holds a painted export
 # to the shared interior trim maps (albedo, ORM, normal) and its interior UVs
@@ -444,8 +530,36 @@ destruction['interior_materials'] = [m for m in destruction['interior_materials'
 _roles = {m.name: str(m['interior_role']) for m in inside_mats.values() if m.get('interior_role') and m.name in destruction['interior_materials']}
 if _roles:
     destruction['interior_roles'] = _roles
-destruction['interior_kit'] = 2 if any(o.get('role') == 'interior' and o.get('interior_kit', 0) >= 2 for o in src) else 0
+_zones = {m.name: str(m['interior_zone']) for m in inside_mats.values()
+          if m.get('interior_zone') and m.name in destruction['interior_materials']}
+if _zones:
+    destruction['interior_zones'] = _zones
+
+
+def _wreck_skin_ratio_for(src_objs, interior_kit):
+    """Export an explicit positive wreck_skin_ratio for interior_kit >= 2 (preserving strict kit-3 requirement)."""
+    if interior_kit < 2:
+        return None
+    for obj in src_objs:
+        raw = obj.get('wreck_skin_ratio')
+        if raw is None:
+            continue
+        val = float(raw)
+        if math.isfinite(val) and val > 0.0:
+            return val
+    if interior_kit == 3:
+        raise ValueError('interior_kit 3 export is missing a positive wreck_skin_ratio')
+    return None
+
+
+destruction['interior_kit'] = max((int(o.get('interior_kit', 0)) for o in src if o.get('role') == 'interior'), default=0)
+_wreck_skin_ratio = _wreck_skin_ratio_for(src, destruction['interior_kit'])
+if _wreck_skin_ratio is not None:
+    destruction['wreck_skin_ratio'] = _wreck_skin_ratio
 J.data.calc_loop_triangles(); TRIS = len(J.data.loop_triangles)
+for iris in IRIS_OBJS.values():
+    iris.data.calc_loop_triangles()
+    TRIS += len(iris.data.loop_triangles)
 TURRET_TRIS = 0
 for t in TURN_OBJS:
     t.data.calc_loop_triangles(); TURRET_TRIS += len(t.data.loop_triangles)
@@ -551,11 +665,19 @@ for m in HP['muzzles']:
               radius=float(m.get('radius') or 0), socket=m['socket'])
     tk = turret_of(m)
     if tk is not None: ex['turret'] = tk
+    if m.get('launch_along_bore'):
+        if tk is not None or (wk, arc) != ('torp', 'F'):
+            die(f'{m["socket"]}: bore launch needs a fixed forward torpedo tube')
+        ex['launch_along_bore'] = True
+    if m['socket'] in IRIS_SRC:
+        if tk is not None or (wk, arc) != ('pulsar', 'F'):
+            die(f'{m["socket"]}: an Iris needs a fixed forward pulsar socket')
+        ex['iris'] = IRIS_OBJS[m['socket']].name
+        x, y, z = IRIS_SRC[m['socket']]['gw_iris_exit']
+        ex['iris_exit'] = [x, z, -y]
     HPS.append(dict(name=f'{key}_{k}', p=m['tip'], fwd=m['aim'], up=m['normal'], extras=ex, turret=tk)); by_slot.setdefault(slot, []).append(f'{key}_{k}')
 for k, e in enumerate(sorted(HP['engines'], key=lambda e: (-e['radius'], -e['pos'][1]))):
-    ex = dict(kind='engine', radius=float(e['radius']), engine=e['name'])
-    if 'aperture' in e:
-        ex['aperture'] = e['aperture']
+    ex = HP_CONTRACT.engine_nozzle_extras(e, FAC)
     HPS.append(dict(name=f'hp_eng_{k}', p=e['pos'], fwd=e['dir'], up=(0, 0, 1), extras=ex))
 for k, b in enumerate(HP.get('bays', [])):
     HPS.append(dict(name=f'hp_bay_{k}', p=b['pos'], fwd=b['dir'], up=(0, 0, 1), extras=dict(kind='bay', hangar=int(b.get('hangar') or 0))))
@@ -565,8 +687,10 @@ for k, b in enumerate(BREACH):
                     extras=dict(kind='breach', radius=0.0, section=b['section'], side='P' if b['side'] > 0 else 'S', clear=b['clear'])))
 HPS.append(dict(name='hp_core', p=list(CORE), fwd=(0, 1, 0), up=(0, 0, 1), extras=dict(kind='core')))   # identity in the game frame
 for k, b in enumerate(RCS):
-    HPS.append(dict(name=f'hp_rcs_{k}', p=list(b['p']), fwd=(1, 0, 0), up=(0, 0, 1),
-                    extras=dict(kind='rcs', side='P' if b['side'] > 0 else 'S', radius=0.0)))
+    ex = HP_CONTRACT.rcs_node_extras('P' if b['side'] > 0 else 'S', b['p'], (1, 0, 0), (0, 0, 1),
+                                     mouths=b.get('mouths'), mouth_dir=b.get('mouth_dir'),
+                                     mouth_dirs=b.get('mouth_dirs'), bore_radius=b.get('bore_radius', 0.0))
+    HPS.append(dict(name=f'hp_rcs_{k}', p=list(b['p']), fwd=(1, 0, 0), up=(0, 0, 1), extras=ex))
 for k, b in enumerate(BOARD):
     HPS.append(dict(name=f'hp_board_{k}', p=list(b['p']), fwd=(0, b['side'], 0), up=(0, 0, 1),
                     extras=dict(kind='board', side='P' if b['side'] > 0 else 'S', radius=0.0)))
@@ -578,9 +702,26 @@ for k, (pv, ms) in enumerate(PIVOTS):
     ex = dict(kind='turret', id=TURRETS_MARKED[k], socket=str(pv.get('socket') or TURRETS_MARKED[k]), slot=slot, weapon=str(pv.get('weapon') or wk),
               arc_lo=float(lo), arc_hi=float(hi), rest_yaw=float(pv.get('rest_yaw', math.degrees(math.atan2(fw.y, fw.x)))),
               rest_pitch=float(pv.get('rest_pitch', 0.0)), turns_about='local +Y (the mount normal)', arc_frame='bearing from the bow, + to port')
+    if pv.get('gw_flex_mount'):
+        ex.update(skin_bone='RibbonAim', skin_anchor='RibbonSkinAnchor', skin_yaw=180., skin_role='weapon',
+                  weapon_skin=str(pv['gw_flex_mount']))
     E = empty(f'turret_{k}', list(W.translation), list(fw), list(ax), ex)
     t = TURN_OBJS[k]                                  # the turning mesh, written in the turret's own frame
-    t.data.transform(E.matrix_world.inverted() @ t.matrix_world); t.parent = E; t.matrix_parent_inverse = Matrix.Identity(4); t.matrix_basis = Matrix.Identity(4)
+    if pv.get('gw_flex_mount'):
+        from flex_root import bind
+        bpy.context.view_layer.update()
+        inv = E.matrix_world.inverted()
+        q, n = inv @ Vector(pv['gw_skin_contact']), inv.to_3x3() @ ax
+        E['skin_contact'], E['skin_normal'] = [q.x, q.z, -q.y], [n.x, n.z, -n.y]
+        data = t.data
+        weights = [v.value for v in data.attributes['gw_flex'].data]
+        if min(weights) != 0. or max(weights) != 1.:
+            die(f'{pv.name}: flexing root needs a fixed rim and a rigid crown')
+        data.transform(t.matrix_world)
+        bpy.data.objects.remove(t, do_unlink=True)
+        t = bind(sc, E, data, weights, ex['skin_anchor'], ex['skin_bone'])
+    else:
+        t.data.transform(E.matrix_world.inverted() @ t.matrix_world); t.parent = E; t.matrix_parent_inverse = Matrix.Identity(4); t.matrix_basis = Matrix.Identity(4)
     TURRET_NODES.append(dict(name=f'turret_{k}', p=[round(v, 5) for v in W.translation], up=[round(v, 4) for v in ax], fwd=[round(v, 4) for v in fw],
                              triangles=len(t.data.loop_triangles), muzzles=[h['name'] for h in HPS if h.get('turret') == k], **ex))
     if not TURRET_NODES[-1]['muzzles']: die(f'turret {pv.name} has no registered muzzle on its barrels: its flash could not follow the turn')
@@ -650,6 +791,8 @@ if req_probs: die('; '.join(req_probs))
 missing = [f'slot {i} ({wk} {arc})' for i, (wk, arc) in enumerate(WEAPONS) if i not in by_slot]
 J['length_world'] = LENGTH_WORLD; J['recipe_cell'] = ship.get('cell', ''); J['faction'] = ship.get('faction', '')
 J['cls'] = CLS; J['band'] = HP_CONTRACT.band(CLS)
+if IRIS_OBJS:
+    J['weapon_fit_bounds'] = sc['gw_fit_bounds']
 if not WING:
     J['voidsworn_destruct'] = destruction
 
@@ -657,13 +800,19 @@ if not WING:
 tmp = os.path.join(OUT, '_gltf_source'); os.makedirs(tmp, exist_ok=True)      # the exporter's own files; kept (nothing is deleted)
 bpy.ops.object.select_all(action='DESELECT'); J.select_set(True)
 for c in J.children_recursive: c.select_set(True)      # turret meshes and turret muzzles sit one level down
-bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True, export_apply=not SAC_SKINS,
+bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True,
+                          export_apply=not (SAC_SKINS or GW_FLEX or IRIS_OBJS),
                           export_yup=True, export_extras=True, export_image_format='NONE' if UNBAKED else 'AUTO', export_jpeg_quality=92, export_image_quality=92,
                           export_image_add_webp=False, export_image_webp_fallback=False,
                           export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)
 # AUTO lets Blender gather the packed channels without JPEG compression. The
 # ship material roles below decide which of the gathered images become JPEG.
 g = json.load(open(os.path.join(tmp, CODE + '.gltf')))
+for node in g['nodes']:
+    if node.get('name') in ARK_BREACH_FRAMES:
+        frame = ARK_BREACH_FRAMES[node['name']]
+        for key in ('translation', 'rotation'):
+            node[key] = frame[key]
 # AUTO can emit EXT_texture_webp for source WebP images. The final maps here
 # use core glTF formats, so promote those image references to core sources.
 for tex in g.get('textures', []):

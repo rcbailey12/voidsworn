@@ -65,6 +65,30 @@ var f_med: Font
 var f_num: Font
 
 
+func reset_encounter() -> void:
+	top = {}
+	info = {}
+	nem = {}
+	rows = []
+	ship = {}
+	playing = false
+	target = {}
+	card = {}
+	cmd = {}
+	ask = {}
+	log_lines = []
+	phase = {}
+	retreat = {}
+	detail_bb = ""
+	fleet_fit = {}
+	fleet_page = 0
+	_fleet_id = ""
+	_hover = -1
+	_pressed = {}
+	_clear_layout()
+	mark()
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -225,7 +249,11 @@ func _action() -> Dictionary:
 		if label.begins_with("Fire") and int(target.get("bearing", 0)) == 1 and gun != "":
 			label = "Fire the " + gun
 			glyph = Icons.weapon(str(target.get("kind", "")))
-		return {"label": label, "act": "confirm", "glyph": glyph, "tip": str(card.get("hint", "")) + "\nEsc cancels."}
+		# Only an executable plan has both a live confirm and a plan shortcut row.
+		var planned: bool = not str(card.get("keys", "")).is_empty()
+		var hint: String = str(card.get("hint", ""))
+		return {"label": "Confirm plan" if planned else label, "act": "confirm", "glyph": glyph,
+			"planned": planned, "tip": label + "\n" + hint if planned else hint + "\nEsc cancels."}
 	if card.is_empty() and bool(top.get("end_on", false)) and top.get("end_text", "") == "End turn":
 		return {"label": "End turn", "act": "end", "glyph": "end", "tip": "End your turn; the enemy moves."}
 	return {}
@@ -236,15 +264,21 @@ func ensure_layout() -> void:
 		layout()
 
 
-func layout() -> void:
-	if f_name == null:
-		var faces := Brand.keel_faces()
-		f_name = faces[0]; f_body = faces[1]; f_med = faces[2]; f_num = faces[3]
+func _clear_layout() -> void:
 	items.clear()
 	marks.clear()
 	hits.clear()
 	blockers.clear()
 	comms_slot = Rect2()
+	sheet_r = Rect2()
+	log_r = Rect2()
+
+
+func layout() -> void:
+	if f_name == null:
+		var faces := Brand.keel_faces()
+		f_name = faces[0]; f_body = faces[1]; f_med = faces[2]; f_num = faces[3]
+	_clear_layout()
 	# A startup or headless control can be too small even for the compact shelf.
 	var vs := size
 	var min_width := 2 * px(COMPACT_MARGIN) + px(FLEET_SLOT_W) + px(FLEET_PAGING_W)
@@ -310,8 +344,9 @@ func layout() -> void:
 	var after_odds := _target_block(target_x, y, target_w, compact)
 	_status(gun_x, maxf(after_guns, after_odds) + px(3), gun_w + gap + target_w, foot)
 	var primary := _action()
-	# Give the fixed cells room without shrinking the 56 px action or the plan's dedicated key row.
-	var action_y := shelf_y + px(10)
+	# Issue 3540: keep the action text below the 17 px top veil feather and the plan key hint clear of the orders grid,
+	# without shrinking the 56 px action (docs/playbooks/screens.md "One box per screen") or the plan's dedicated key row.
+	var action_y := shelf_y + px(11)
 	if not primary.is_empty():
 		_action_box(Rect2(action_x, action_y, action_w, px(56)), primary)
 		# issue 1589 (Ryan, Nov 22; Artoo on PR 1643): an open plan's keys get their own row under the action, so no
@@ -319,10 +354,12 @@ func layout() -> void:
 		var keys := plain(str(card.get("keys", "")))
 		if keys != "" and str(primary.get("act", "")) == "confirm":
 			# issue 3001 (UX07): at the 17 px floor like every other word on the sheet (it was 16)
-			var kl := _trim(keys, f_body, 17, action_w)
+			var kl: String = keys if _width(keys, f_body, 17) <= action_w else "Enter go · Backspace undo · Esc clear"
 			_text(roundf(action_x + (action_w - _width(kl, f_body, 17)) * 0.5), action_y + px(57), kl, f_body, 17, TEXT2, "keys")
 	if mine_turn() and ask.is_empty():
-		_orders(action_x, action_y + px(77), action_w, foot, primary)
+		# The orders always start under the plan key row (reserved even when no plan is open, so they never jump),
+		# 2 px clear of it at every scale.
+		_orders(action_x, roundf(action_y + px(57) + _text_h(f_body, 17) + px(2)), action_w, foot, primary)
 	_fleet(pad, foot, usable)
 	_log(vs.x - pad, shelf_y - px(12), minf(px(540), usable * 0.58))
 	_captain_card(pad, shelf_y, ship_w)
@@ -483,7 +520,7 @@ func _top_right(r: Rect2) -> void:
 		var rx := xr - mw - px(24)
 		var disabled := bool(retreat.get("off", false))
 		var rw := _right(rx, y, "Retreat", f_med, 19, TEXT3 if disabled else TEXT, "join" if disabled else "")
-		_hit(Rect2(rx - rw - px(4), y - px(5), rw + px(8), px(30)), "" if disabled else "retreat", null, "Pull the fleet out of this battle.")
+		_hit(Rect2(rx - rw - px(4), y - px(5), rw + px(8), px(30)), "" if disabled else "retreat", null, "Review the cost before you retreat. Esc cancels.")
 	y += px(36)
 	var hw := 0.0
 	if int(info.get("heat", -1)) >= 0:
@@ -498,12 +535,12 @@ func _top_right(r: Rect2) -> void:
 		y += px(30)
 	if not nem.is_empty():
 		var dw := _right(xr, y, "Hover for details", f_body, 17, TEXT3, "join") + px(13)
-		var nw := _width("Nemesis", f_med, 19) + px(11)
+		var nw := _width("Hunter", f_med, 19) + px(11)
 		var nm := str(nem.get("name", ""))
 		if str(nem.get("state", "")) != "":
 			nm += " (%s)" % str(nem.state)
 		var used := _right(xr - dw, y, _trim(nm, f_med, 19, r.size.x - dw - nw), f_med, 19, TEXT)
-		_right(xr - dw - used - px(11), y, "Nemesis", f_med, 19, NEM)
+		_right(xr - dw - used - px(11), y, "Hunter", f_med, 19, NEM)
 		_hit(Rect2(xr - dw - used - nw, y - px(3), dw + used + nw + px(4), px(28)), "", null, _nem_tip())
 		y += px(24)
 	var bounds := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)
@@ -656,10 +693,10 @@ func _integrity(x: float, y: float, w: float, label: String, value: float, cap: 
 	if tag != "":
 		# issue 1446 (R246): the routed side, in the shield colour, between the label and the numbers
 		var room := w - px(27) - lw - px(8) - _width(numbers, f_num, 17) - px(8)
-		var shown := _trim(tag, f_med, 15, room)
+		var shown := _trim(tag, f_med, 17, room)
 		if room > px(24) and shown != "":
 			var tx := x + px(27) + lw + px(8)
-			_text(tx, y + px(2), shown, f_med, 15, GLACIER, "shield")
+			_text(tx, y, shown, f_med, 17, GLACIER, "shield")
 	_bar(Rect2(x, y + px(24), w, px(9)), _ratio(value, cap), GLACIER if shield else TEXT, GS.SHIELD_TRACK if shield else Color(DMG, 0.25))
 
 
@@ -832,7 +869,7 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 	if bearing <= 0:
 		return _paragraph(x, y + px(61), plain(str(target.get("line", ""))), w, 3)
 	var yy := y + px(58)
-	var ow := _text(x, yy, "%d%%" % int(target.get("hit", 0)), f_num, 34, EMBER, "focus")
+	var ow := _text(x, yy, odds_text(target), f_num, 34, EMBER, "focus")
 	var shield := int(target.get("exp_shields", 0))
 	var hull := int(target.get("exp_hull", 0))
 	var summary := "About %d damage" % (shield + hull)
@@ -871,10 +908,7 @@ func _target_block(x: float, y: float, w: float, compact: bool) -> float:
 			by += px(23)
 		else:
 			by = yy + px(68 if not inline else 40)
-	var gun := str(target.get("gun", ""))
-	var tip := "%d%% to hit%s." % [int(target.get("hit", 0)), " with " + gun if gun != "" else ""]
-	if bearing > 1:
-		tip += " Damage is for all %d bearing guns." % bearing
+	var tip := odds_tip(target)
 	_hit(Rect2(x, yy, w, by - yy), "", null, tip + "\n" + _target_tip() + ("\n" + _called_tip(called) if cost_inline else ""))
 	if not opts.is_empty() and not cost_inline:
 		var picked := str(called.get("sec", ""))
@@ -955,15 +989,17 @@ func _target_tip() -> String:
 
 
 func _action_box(r: Rect2, a: Dictionary) -> void:
-	marks.append({"k": "action", "r": r})
+	var planned: bool = a.get("planned", false)
+	var ink: Color = GS.ON_EMBER if planned else EMBER
+	marks.append({"k": "action", "r": r, "planned": planned})
 	var fs := 32.0
 	var lab := str(a.label).to_upper()
 	while fs > 28 and _width(lab, f_name, fs) > r.size.x - px(64):
 		fs -= 1
 	lab = _trim(lab, f_name, fs, r.size.x - px(64))
 	var start := roundf(r.get_center().x - (_width(lab, f_name, fs) + px(35)) * 0.5)
-	_glyph(str(a.glyph), Vector2(start, r.get_center().y - px(12)), 24, EMBER, true)
-	_text(start + px(35), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, EMBER, "action")
+	_glyph(str(a.glyph), Vector2(start, r.get_center().y - px(12)), 24, ink, true)
+	_text(start + px(35), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, ink, "action")
 	_hit(r, a.act, null, str(a.tip), true)
 
 
@@ -1020,9 +1056,24 @@ func _orders(x: float, y: float, w: float, foot: float, primary: Dictionary) -> 
 		var id := "end" if i == 0 else "next"
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
-			_order(Rect2(x + i * w * 0.5, footer_y, w * 0.5, px(26)), {
-				"act": id, "label": _without_key(str(b.text)), "on": true, "glyph": id, "tip": b.get("tip", ""),
-				"active": primary.is_empty() and (id == "end" or not bool(_button_data("end").get("on", false)))}, 20)
+			_ship_order(Rect2(x + i * w * 0.5, footer_y, w * 0.5, px(26)), b, not primary.is_empty())
+
+
+func _ship_order(r: Rect2, button: Dictionary, confirming: bool) -> void:
+	var label: String = _without_key(str(button.text))
+	var key: String = "Space" if button.act == "end" else "Tab"
+	var ink: Color = TEXT2 if confirming else TEXT
+	var x: float = r.position.x
+	var y: float = roundf(r.get_center().y - _text_h(f_med, 17) * 0.5)
+	var baseline: float = y + f_med.get_ascent(int(px(17)))
+	var words: float = _width(label, f_med, 17) + px(8) + _width(key, f_num, 17)
+	# In narrow windows give the words priority over the redundant icon.
+	if words + px(30) <= r.size.x:
+		_glyph(button.act, Vector2(x, roundf(r.get_center().y - px(10))), 20, ink)
+		x += px(26)
+	x += _text(x, y, label, f_med, 17, ink) + px(8)
+	_text(x, baseline - f_num.get_ascent(int(px(17))), key, f_num, 17, TEXT2, "key")
+	_hit(r, button.act, null, str(button.get("tip", "")))
 
 
 func _turn_order(r: Rect2, order: Dictionary) -> void:
@@ -1031,8 +1082,14 @@ func _turn_order(r: Rect2, order: Dictionary) -> void:
 	var mid := roundf(r.get_center().x)
 	_glyph("turn_left", Vector2(x, y), 20, TEXT if order.left else TEXT3)
 	_glyph("turn", Vector2(r.end.x - px(26), y), 20, TEXT if order.right else TEXT3)
-	if r.size.x >= px(83):
-		_text(mid - _width("Turn", f_med, 17) * 0.5 - px(3), y, "Turn", f_med, 17, TEXT2)
+	var key_y: float = roundf(r.get_center().y - _text_h(f_num, 17) * 0.5)
+	var left: float = x + px(24)
+	var right: float = r.end.x - px(30) - _width("E", f_num, 17)
+	left += _text(left, key_y, "Q", f_num, 17, TEXT2, "key")
+	_text(right, key_y, "E", f_num, 17, TEXT2, "key")
+	var turn_w: float = _width("Turn", f_med, 17)
+	if right - left >= turn_w + px(8):
+		_text((left + right - turn_w) * 0.5, key_y, "Turn", f_med, 17, TEXT2)
 	_hit(Rect2(x, r.position.y, mid - x, r.size.y), "rotl" if order.left else "", null, "Turn left. The odds update for the new facing.")
 	_hit(Rect2(mid, r.position.y, r.end.x - mid, r.size.y), "rotr" if order.right else "", null, "Turn right. The odds update for the new facing.")
 
@@ -1198,7 +1255,7 @@ func _hit_fill(hit: Dictionary) -> Color:
 		return Color.TRANSPARENT
 	var pressed: bool = _pressed.get("act") == hit.act and _pressed.get("arg") == hit.arg
 	if hit.primary:
-		return EMBER.lerp(TEXT, 0.18) if pressed else EMBER
+		return EMBER.lerp(TEXT, 0.24) if pressed else EMBER.lerp(TEXT, 0.10)
 	return Color(TEXT, 0.20 if pressed else 0.10)
 
 
@@ -1228,6 +1285,8 @@ func _draw() -> void:
 			"action":
 				if primary and hr == m.r:
 					draw_rect(m.r, fill)
+				elif m.planned:
+					draw_rect(m.r, EMBER)
 				else:
 					draw_rect(Rect2(m.r).grow(-maxf(2.0, px(2)) * 0.5), EMBER, false, maxf(2.0, px(2)))
 	if not primary and fill.a > 0.0:
@@ -1344,3 +1403,22 @@ func _gui_input(e: InputEvent) -> void:
 				mark()
 			else:
 				act.emit(h.act, h.arg)
+
+
+# Issue 3111 run 2 (Dec 5 verified list item 10): the big number beside the volley's total damage covers every bearing gun,
+# so with guns at different odds it shows their range ("53-82%"), and the tip lists each gun's own chance.
+static func odds_text(target: Dictionary) -> String:
+	var hi := int(target.get("hit", 0))
+	var lo := int(target.get("hit_lo", hi))
+	return "%d%%" % hi if lo >= hi or int(target.get("bearing", 0)) <= 1 else "%d-%d%%" % [lo, hi]
+
+
+static func odds_tip(target: Dictionary) -> String:
+	var bearing := int(target.get("bearing", 0))
+	var gun := str(target.get("gun", ""))
+	if bearing <= 1:
+		return "%d%% to hit%s." % [int(target.get("hit", 0)), " with " + gun if gun != "" else ""]
+	var bits: Array = []
+	for g in target.get("per_gun", []):
+		bits.append("%s %d%%" % [str(g[0]), int(g[1])])
+	return "To hit: %s. Damage is the expected total of all %d bearing guns." % [", ".join(bits), bearing]

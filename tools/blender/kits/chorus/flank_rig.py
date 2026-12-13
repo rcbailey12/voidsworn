@@ -7,6 +7,9 @@ from mathutils import Matrix, Vector, kdtree
 from mathutils.bvhtree import BVHTree
 
 
+from flex_root import bind as bind_root
+
+
 REGION = 'flank_sac_region'
 YAW = 32.0
 ANCHOR = 'SacSkinAnchor'
@@ -73,11 +76,13 @@ def fit_mouth(data, weights, opening, pivot, outward, radius):
     raise ValueError(f'{data.name}: no clear muzzle in the sculpted mouth through its yaw sweep')
 
 
-def separate(hull, markers):
+def separate(hull, markers, wells=None):
     """Keep a recessed, closed rigid hull under six flexible exterior patches.
 
     Shared edges are original loft edges, with identical UVs, normals and zero
     moving weight. Keep one stationary row inside the rim before the blend.
+    wells: a list that gets one closed volume per sac, the hollow between the
+    stock loft and the recessed hull under it (see clip_wells).
     """
     mesh = hull.data
     region = mesh.attributes.get(REGION)
@@ -141,9 +146,95 @@ def separate(hull, markers):
                 n = normals[i].lerp(outward, smooth(u / .75)).normalized()
                 mesh.vertices[i].co = original[i] - n * (reach * 1.25 * smooth(u ** .65 / .85))
         pieces.append((marker, data, weights, mouth_tip, mouth_forward, radius))
+        if wells is not None:
+            wells.append((fs, ids, rim, outward))
     mesh.update()
+    if wells is not None:
+        wells[:] = [_well(hull, original, fs, ids, rim, outward) for fs, ids, rim, outward in wells]
     mesh.normals_split_custom_set(original_normals)
     return pieces
+
+
+def _well(hull, original, faces, ids, rim, outward):
+    """The hollow a recessed patch leaves under its stock loft, as a closed volume in world space: the loft faces on the
+    outside, the same faces recessed on the inside, joined at the fixed rim."""
+    mw = hull.matrix_world
+    mesh = hull.data
+    index = {}
+    verts = []
+    for i in ids:
+        index[i] = len(verts)
+        verts.append(mw @ original[i])
+    inner = {}
+    for i in ids:
+        if i in rim:
+            inner[i] = index[i]
+        else:
+            inner[i] = len(verts)
+            verts.append(mw @ mesh.vertices[i].co)
+    polys = [[index[v] for v in f.vertices] for f in faces]
+    polys += [[inner[v] for v in reversed(f.vertices)] for f in faces]
+    lo = Vector([min(v[k] for v in verts) for k in range(3)])
+    hi = Vector([max(v[k] for v in verts) for k in range(3)])
+    out = (mw.to_3x3() @ outward).normalized()
+    side = out.cross(Vector((0, 0, 1)))
+    side = side.normalized() if side.length > 1e-6 else Vector((1, 0, 0))
+    dirs = [out, (out + side * .6).normalized(), (out - side * .6 + Vector((0, 0, .4))).normalized()]
+    return BVHTree.FromPolygons(verts, polys), lo, hi, dirs
+
+
+def _in_well(well, p):
+    """p inside the well: a ray crosses its closed surface an odd number of times, in at least two of three directions."""
+    tree, lo, hi, dirs = well
+    if not all(lo[k] - 1e-6 <= p[k] <= hi[k] + 1e-6 for k in range(3)):
+        return False
+    odd = 0
+    for d in dirs:
+        o = p.copy()
+        n = 0
+        for _ in range(64):
+            hit = tree.ray_cast(o, d)
+            if hit[0] is None:
+                break
+            n += 1
+            o = hit[0] + d * 1e-7
+        odd += n % 2
+    return odd >= 2
+
+
+def clip_wells(objs, wells, keep=lambda ob, f: False):
+    """Issue 3018 run 4: the recess under each sac skin swallows the hull's dark liner where it folds at the rim, and the
+    corners of rooms laid out against the stock loft. Inside the sac's hollow they stand outside the rigid hull (the death
+    seam check: B21_11 had 6 liner triangles outside their piece and 954 inside triangles outside the whole ship). Remove
+    every face of objs with a corner in a well, except faces keep(ob, face) holds (the hull's own outer skin). Returns
+    the number of faces removed."""
+    import bmesh
+    if not wells:
+        return 0
+    n = 0
+    for ob in objs:
+        mw = ob.matrix_world
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        inside = {}
+        kill = []
+        for f in bm.faces:
+            if keep(ob, f):
+                continue
+            for v in f.verts:
+                if v.index not in inside:
+                    p = mw @ v.co
+                    inside[v.index] = any(_in_well(w, p) for w in wells)
+                if inside[v.index]:
+                    kill.append(f)
+                    break
+        if kill:
+            bmesh.ops.delete(bm, geom=kill, context='FACES')
+            bm.to_mesh(ob.data)
+            ob.data.update()
+            n += len(kill)
+        bm.free()
+    return n
 
 
 def smooth(t):
@@ -152,35 +243,4 @@ def smooth(t):
 
 
 def bind(scene, pivot, data, weights):
-    """The sac has one moving bone. A static bind joint carries the outer rim."""
-    skin = bpy.data.objects.new(pivot.name + '_turn', data)
-    scene.collection.objects.link(skin)
-    rig = bpy.data.objects.new(pivot.name + '_rig', bpy.data.armatures.new(pivot.name + '_rig'))
-    scene.collection.objects.link(rig)
-    # Blender writes skinned POSITION in scene space. Keep the mesh and its
-    # skeleton at scene identity so CPU hull readers see the same bind mesh.
-    rig.parent = pivot
-    rig.matrix_world = Matrix.Identity(4)
-    skin.parent = rig
-    skin.matrix_basis = Matrix.Identity(4)
-    bpy.context.view_layer.objects.active = rig
-    rig.select_set(True)
-    bpy.ops.object.mode_set(mode='EDIT')
-    for name in (ANCHOR, BONE):
-        bone = rig.data.edit_bones.new(name)
-        bone.head = pivot.matrix_world.translation
-        # The rest frame is identity. Blender +Y is its bone axis.
-        bone.tail = bone.head + Vector((0, .04, 0))
-    bpy.ops.object.mode_set(mode='OBJECT')
-    fixed = skin.vertex_groups.new(name=ANCHOR)
-    aim = skin.vertex_groups.new(name=BONE)
-    for i, w in enumerate(weights):
-        if w < 1.:
-            fixed.add([i], 1. - w, 'REPLACE')
-        if w > 0.:
-            aim.add([i], w, 'REPLACE')
-    mod = skin.modifiers.new('Flank skin', 'ARMATURE')
-    mod.object = rig
-    bpy.context.view_layer.objects.active = skin
-    bpy.ops.object.material_slot_remove_unused()
-    return skin
+    return bind_root(scene, pivot, data, weights, ANCHOR, BONE)

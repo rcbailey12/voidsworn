@@ -46,7 +46,7 @@ def file_record(path, directory):
     return dict(name=path.relative_to(directory).as_posix(), bytes=path.stat().st_size, sha256=digest(path))
 
 
-def verify_atlases(paths, pixels, layer):
+def verify_atlases(paths, pixels, layer, require_flow=None):
     data = {}
     for suffix, target in paths.items():
         with Image.open(target) as im:
@@ -77,13 +77,17 @@ def verify_atlases(paths, pixels, layer):
             raise ValueError(f'{layer} artwork reaches cell edge at {i:02d} (alpha {np.max(border)})')
     # A short flash legitimately leaves blank end cells, unlike a smoke pass or
     # a cooling scar. Fail on an empty layer without forcing a perpetual flash.
-    min_cells = {'flash': 2, 'core': 3, 'smoke': 5, 'sparks': 4, 'scorch': 8}
+    min_cells = {'flash': 2, 'core': 3, 'smoke': 5, 'sparks': 4, 'scorch': 8, 'arc': 3, 'pop': 3}   # arc, pop: issue 3139
     if sum(m >= 9 for m in frames) < min_cells[layer] or max(frames) < (15 if layer == 'smoke' else 45):
         raise ValueError(f'{layer} missing visible frames: {frames}')
-    if layer in ('smoke', 'sparks'):
+    need_flow = (layer in ('smoke', 'sparks')) if require_flow is None else bool(require_flow)
+    if need_flow:
         vectors = np.abs(motion[alpha >= 9].astype(np.int16) - 127)
         if not np.all(np.max(vectors, axis=0) > 3):
             raise ValueError(f'{layer} missing measured bidirectional displacement')
+    elif require_flow is False:
+        if not np.all(motion == 127):
+            raise ValueError(f'{layer} sparse layer must keep neutral zero optical flow (127)')
     return frames
 
 

@@ -125,7 +125,8 @@ func _run() -> void:
 	me["weapons"].append(w); me["aim"] = 300; me["dead"] = false   # appended: the scene's view keeps its own weapon list
 	R.events_on = true; R.events.clear()
 	R.fireWeapon(me, me["weapons"].size() - 1, foe)
-	var evs: Array = R.events.duplicate()
+	# This test plays the volley itself. Drain it so a scene refresh cannot play it again.
+	var evs: Array = api.take_events()
 	var fi := -1
 	for i in evs.size():
 		if evs[i]["t"] == "fire": fi = i; break

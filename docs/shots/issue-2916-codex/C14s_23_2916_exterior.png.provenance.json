@@ -1,0 +1,52 @@
+{
+  "source_commit": "146b1c25954be64b1e4fe9d337a09cbc0285a762",
+  "source_dirty": true,
+  "source_diff_sha256": "27d72a5a3a1d1313d6e056674afaac0e2026f25edbf61a28e34f1b0ce21cb396",
+  "source_dirty_files": {
+    "contrib/opus/tools/pilot2916_overlay_tests.js": "b28a14552957c69d92a2c97e4cbccb7963c50a5c",
+    "contrib/opus/tools/run_all_checks.js": "0934b97ab0df9fad50c47b1c280218acdb4d28fd",
+    "tools/blender/kits/hullbreakers/identity.py": "5ad68cfdd10975a95220f6bcb6aef5cdd2c6c1c7",
+    "tools/pc/jobs/OPUS2916_PILOT.bat": "2128efb944ad9c3d3280c30eba1b92651cacb356",
+    "tools/pc/jobs/OPUS2916_PILOT_overlay.bat": "26cbd444eda36d3a1e113a78cd6c307a70de3026",
+    "tools/recipe/export7.py": "8758c8c6e87344dbd95078a91b521db018b0b57d"
+  },
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "C14s_23_2916_exterior.png",
+  "date": "2026-12-10T16:36:46Z",
+  "sources": [
+    {
+      "source_commit": "146b1c25954be64b1e4fe9d337a09cbc0285a762",
+      "source_dirty": true,
+      "source_diff_sha256": "27d72a5a3a1d1313d6e056674afaac0e2026f25edbf61a28e34f1b0ce21cb396",
+      "source_dirty_files": {
+        "contrib/opus/tools/pilot2916_overlay_tests.js": "b28a14552957c69d92a2c97e4cbccb7963c50a5c",
+        "contrib/opus/tools/run_all_checks.js": "0934b97ab0df9fad50c47b1c280218acdb4d28fd",
+        "tools/blender/kits/hullbreakers/identity.py": "5ad68cfdd10975a95220f6bcb6aef5cdd2c6c1c7",
+        "tools/pc/jobs/OPUS2916_PILOT.bat": "2128efb944ad9c3d3280c30eba1b92651cacb356",
+        "tools/pc/jobs/OPUS2916_PILOT_overlay.bat": "26cbd444eda36d3a1e113a78cd6c307a70de3026",
+        "tools/recipe/export7.py": "8758c8c6e87344dbd95078a91b521db018b0b57d"
+      },
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    564,
+    720
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "f9c403f423ab25a69baf97ed964ccab86f5356ecb78fc474beb5ed157f314f96"
+  ],
+  "stamp_template_sha256": "f9c403f423ab25a69baf97ed964ccab86f5356ecb78fc474beb5ed157f314f96",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAYAAABHw0nAAAAB0UlEQVR4nO3WsQ3AIADAMMoFTF37/5VwBEMVyb4gY571fnsAAITNvwMAAG4ZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAIy6A/JWAgievScdAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "8e5dd908b68663c3e8d3c71db437d8bd66eb402fd7de76de26f3e62378f1a417"
+}

@@ -1,7 +1,6 @@
-# Playbook: sound (first cut: the target and the first two jobs)
+# Playbook: sound
 
-Issue 405. Written by the Board (Fable 5.2), Nov 11 2026, from Ryan's scope answers. The steps and checks get filled in when
-the first sounds are remade.
+Issue 405. Written by the Board (Fable 5.2), Nov 11 2026, from Ryan's scope answers.
 
 ## 1. Target
 
@@ -46,12 +45,8 @@ What that means for every sound:
   under a Chorus or Glasswright hit does the same. Built from clips already in the game; Ryan's ear decides whether they
   stay. Check: godot/audio/test/faction_death_check.gd (prints the cue timing trace) and audio_check.gd.
 
-## 2. Where it stands (Nov 11 evening)
+## 2. Wiring and recorded sounds
 
-- Done: the sourcing and palette study (contrib/muse/design/sound_sources_2026_11/synthesis.md); sound routing (issue 506);
-  sound weight (tails, sub-bass, the death bed, ducking, the lance and torpedo charge; issue 771) with its listening page at
-  docs/shots/sound_weight/LISTEN.md.
-- Next, in Ryan's order (R193 (4)): the sound redo.
 - Wiring rules (issue 1448, Neon player audit Nov 21; no new sounds): a screen gets its ui cues from one hook,
   `OrdersKit.watch_sound(root)` in godot/ui/theme/orders_kit.gd (campaign_ui.gd and career_screen.gd call it), never its own
   per-button code; a confirm that takes a reward, relic, perk or bought hull plays `ui_reward` instead of `ui_confirm`
@@ -103,15 +98,18 @@ check a new list against this before a paid run. Source: Neon's J1 ear reviews (
 - What works: a named range in Hz for the body, "muffled", "warm dark top", and the closing line "No static, no crackle, no
   sputter, no shrill or harsh high end."
 
-## 2a. The first two jobs (as first planned)
-
-1. Muse: a sourcing and palette study. Where each family of sound can come from at no cost and with a licence that allows
-   use in a game (named recording libraries and generated takes, each with its licence), and a one-page palette per faction.
-2. Board: a listening page for Ryan on his PC: for ten key sounds (the five ladder steps, a cruiser death, a button, the jump,
-   a map bed, a battle bed), the present sound beside two candidates. He picks by ear; that pick sets the standard the rest
-   is made to.
-
 ## 3. Seat
 
-Muse researches and sources. An Opus worker (or DeepSeek for small exact fixes, until its API credit runs out, R557) wires sounds into the game and builds the listening page. The Board writes the
+Muse researches and sources. Use the dated line in contrib/opus/LOOP.md "The seats" for new audio work,
+wiring and listening pages. Match the owner and branch, and keep existing assignments. The Board writes the
 ladder and judges with Ryan's picks. Ryan's ear decides.
+
+## November 2026 planning history
+
+See the live GitHub board for assignments. The first two jobs were a Muse sourcing and palette study (licences
+and a palette per faction) and a Board listening page. Ryan would compare each current sound with two candidates
+for the five ladder steps, a cruiser death, button, jump, map bed and battle bed.
+
+The study is in contrib/muse/design/sound_sources_2026_11/synthesis.md. Routing (issue 506) and sound weight
+(tails, sub-bass, death bed, ducking, lance and torpedo charge, issue 771) preceded the redo in Ryan's order
+(R193 item 4). See docs/shots/sound_weight/LISTEN.md.

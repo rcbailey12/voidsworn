@@ -1,0 +1,13 @@
+# Blind Rey leg, issue 3769 (written from my own full-tree read at 52db0375 before the external legs were seen)
+
+My hunt concentrated on the seams the brief named first: the capture chain end to end, rewards and salvage against their receipts, save and resume, and run-start carry-in.
+
+Checked and clean, from my own reading:
+- Capture chain: rules.gd boardUnit flips the target's side and sets captured (line 5028); the campaign prize record keeps the unit's own fac and hull fraction; ACT_prizeConfirm "add" builds the ship with newShip(tpl), and _newShip derives the name pool and captain from factionOfTpl(tpl), never the run faction; map3d.gd line 1405 carries the issue 3755 fix (each ship draws its own faction's model); battle ship views key model and paint off the unit's own tpl/fac. No sibling of the 3755 bug found in this chain.
+- Rewards vs receipts: rewardFlow computes the win credits once and grants that figure through factionWinEcon; prizePlan is recomputed identically at display, on every toggle and at confirm, so shown ransom/strip/module equals granted; salvage yields are computed once and stored on the reward; the wreck ledger is a pick-one-wreck design (campaign_ui.gd line 3229, wreck_ledger.gd), so ACT_takeSalvage clearing the list after one confirmed pick matches the UI.
+- Currency routing: hullKey/shopKey route Chorus to bio everywhere I traced; the two direct RUN["credits"] writes (ransom, Corsair bonus) are unreachable for a bio faction (Chorus cannot ransom; Corsair is a credits faction).
+- Save and resume: saneRun validates map shape, reachability and boss resumability; resumeReward rehydrates every W transient from RUN.reward and recomputes the victory/salvage stage; player_settings validates types, drops unknown keys and falls back to the .bak and salvage reads.
+- Boarding odds display: the unclamped "loss" in boardOdds is clamped at the display layer (battle.gd _board_odds_text), so the preview cannot promise an impossible crew loss.
+
+My one candidate from my own read:
+- Promotion offer guard gap (campaign.gd _offer_perks, lines 2980-2983): if a captain's eligible perk pool were empty, the offer becomes an empty array and the promotion modals (promoteModal, promotionsStep) build actions only from the offer, with no close action and no Esc path (campaign_ui.gd Esc only answers acts named closeModal and kin). At the current tables this is unreachable: PERKS holds 14 perks, perk_pool erases at most 6 for any hull, so at least 8 are always eligible, and a captain can earn at most 4 promotions in a run (RANKS has 5 ranks). It is a missing guard, not a live bug; it becomes a hard softlock the day perks are cut or ranks are added. INFERRED, confidence high on the code facts, low on present-day reachability.

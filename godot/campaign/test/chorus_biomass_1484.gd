@@ -1,6 +1,5 @@
-# Issue 1484 (R382, RULEBOOK 11.9): Chorus biomass pays for refits, class refit tracks, protocol rerolls and the Sector 3 late
-# market. The Godot twin of contrib/opus/tools/chorus_biomass_1484_tests.js: a Chorus run pays biomass when it covers the price,
-# otherwise credits, one purse per purchase; a Crusade run pays credits.
+# Issues 1484 (R382, RULEBOOK 11.9) and 3627: Chorus biomass pays for refits, class refit tracks, protocol rerolls and the
+# Sector 3 late market in biomass only (never falling back to credits); a Crusade run pays credits.
 # Headless:
 #   godot --headless --path godot --script res://campaign/test/chorus_biomass_1484.gd
 extends SceneTree
@@ -69,16 +68,16 @@ func _run() -> void:
 	check(float(R["credits"]) == 0.0, "Chorus credits are untouched")
 
 	R = _start("matriarch", "chorus", 0.0, 5000.0); g = _buy_all()
-	for k in KINDS: check(g.has(k) and g[k]["ok"], "Chorus with credits only still buys the " + k)
-	check(float(R["credits"]) == 5000.0 - _sum(g) and float(R["bio"]) == 0.0, "Chorus credits pay when biomass is short (" + str(R["credits"]) + ")")
+	for k in KINDS: check(g.has(k) and not g[k]["ok"], "Chorus with 0 biomass and 5000 credits rejects the " + k)
+	check(float(R["credits"]) == 5000.0 and float(R["bio"]) == 0.0, "Chorus never falls back to credits (" + str(R["credits"]) + ")")
 
 	R = _start("matriarch", "chorus", 20.0, 20.0); g = _buy_all()
-	for k in KINDS: check(g.has(k) and not g[k]["ok"], "Chorus with neither purse covering the price cannot buy the " + k)
-	check(float(R["credits"]) == 20.0 and float(R["bio"]) == 20.0, "a short Chorus purse is never split")
+	for k in KINDS: check(g.has(k) and not g[k]["ok"], "Chorus with short biomass cannot buy the " + k)
+	check(float(R["credits"]) == 20.0 and float(R["bio"]) == 20.0, "a short Chorus purse is untouched")
 
 	R = _start("vex", "voidsworn", 0.0, 5000.0); g = _buy_all()
 	for k in KINDS: check(g.has(k) and g[k]["ok"], "Crusade with credits buys the " + k)
 	check(float(R["credits"]) == 5000.0 - _sum(g), "Crusade credits pay the whole bill (" + str(R["credits"]) + ")")
 
-	if fails == 0: print("PASS: Chorus biomass pays for refits, tracks, rerolls and the late market (issue 1484)")
+	if fails == 0: print("PASS: Chorus biomass only pays for refits, tracks, rerolls and the late market (issues 1484 and 3627)")
 	quit(1 if fails else 0)

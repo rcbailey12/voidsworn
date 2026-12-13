@@ -175,11 +175,11 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 	# refit to exercise the forward-compatible hold path without changing shipped tables.
 	c.MODULES["test_deck"] = {"n": "Auxiliary flight deck", "fx": {"hive": 1}}
 	var cases := [
-		["RE-NONE", [["warden", "Oath"]], "a_lance", 0, "No ship with lances now; could use later on a fitting hull."],
+		["RE-NONE", [["warden", "Oath"]], "a_lance", 0, "No ship with lances now. Could use later on a fitting hull."],
 		["RE-ONE", [["penitent", "Oath"], ["harrow", "Spark"]], "a_lance", 1, "Affects 1 ship with lances: Oath"],
 		["RE-MANY", [["penitent", "Oath"], ["cathedral", "Sear"], ["penitent", "Vow"], ["penitent", "Brand"], ["penitent", "Flame"]], "a_lance", 2, "Affects 5 ships with lances: Oath, Sear, Vow and 2 more"],
 		["RE-CAPPED", [["harrow", "Spark"]], "e_reload", 0, "No added benefit: ships with torpedoes are already at the limit."],
-		["RE-HOLD", [["warden", "Oath"]], "h_wings", 0, "No ship with squadrons now; could use later with the Auxiliary flight deck refit in your hold."],
+		["RE-HOLD", [["warden", "Oath"]], "h_wings", 0, "No ship with squadrons now. Could use later with the Auxiliary flight deck refit in your hold."],
 	]
 	for s in [Vector2i(1920, 1080), Vector2i(3840, 2160)]:
 		viewport.size = s

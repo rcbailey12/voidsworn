@@ -260,9 +260,9 @@ func _impact_tiers() -> void:
 						glints += 1
 				if int(sprites.pending[j + 18]) == 13:
 					contrast = Vector3(sprites.pending[j + 12], sprites.pending[j + 13], sprites.pending[j + 14]).is_equal_approx(Vector3(sh.r, sh.g, sh.b))
-			if LAYERS.on("shield"):
-				# issue 2436: the shield layer draws the contact as a baked arc (lw_shield_arc_*) in place of the kind 13
-				# flare, tinted with the same near-white contact colour; play the clock until it shows and read its tint
+			# issue 2436 / issue 3323 (RULEBOOK 6.9a): shield contact draws as a baked Blender arc (lw_shield_arc_*)
+			# tinted with the same near-white contact colour; play the clock until it shows and read its tint.
+			if not contrast:
 				for _s in 60:
 					var arc: MeshInstance3D = null
 					for pic in fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false):
@@ -352,6 +352,10 @@ func _status_afterbeats() -> void:
 		await process_frame
 
 
+func response_debris(target) -> String:
+	return str(WEAP._impact_response(target).get("debris", ""))
+
+
 # Run each contact recipe on the same box with four different hull materials.
 func _substance_hits() -> void:
 	for look in ["macro", "torp", "rockets", "gauss", "lance", "plasma", "crit"]:
@@ -428,15 +432,18 @@ func _substance_hits() -> void:
 				var maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
 				var flash_pic := target._dmg_root.get_node_or_null(NodePath(maps["flash"]["kind"])) as MeshInstance3D
 				var flash_mat := flash_pic.material_override as ShaderMaterial if flash_pic != null else null
-				var fire_mat := body.material_override as ShaderMaterial if body != null else null
-				var glow: Color = target.fac.damage_glow
 				_check(flash_mat != null and flash_mat.get_shader_parameter("ordnance_contact") == true
 					and (flash_mat.get_shader_parameter("metal_mote_tint") as Color).is_equal_approx(lamp),
 					label + ": capped shared flash takes the hull contact tint")
-				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_tight") == true
-					and fire_mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b)
-					and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
-					label + ": layered ordnance ignites the shared fire briefly")
+				if response_debris(target) == "drop":
+					_check(body == null, label + ": layered ordnance lights no fire on Chorus hide")
+				else:
+					var fire_mat := body.material_override as ShaderMaterial if body != null else null
+					var glow: Color = target.fac.damage_glow
+					_check(fire_mat != null and fire_mat.get_shader_parameter("impact_tight") == true
+						and fire_mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b)
+						and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
+						label + ": layered ordnance ignites the shared fire briefly")
 			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
 				var flash_look := first_flash_look if not first_flash_look.is_empty() else _flash_look(flash)
 				var tint := Vector3(lamp.r, lamp.g, lamp.b)
@@ -579,9 +586,8 @@ func _class_ladder() -> void:
 		_check(is_equal_approx(single, float(WEAP.TARGET_K[band])), id + " standalone hit takes the target band")
 		if band == "capital" or cls == "Cruiser":
 			DEATH._core_flash(fx, at, length * 0.16, 70.0, Color.WHITE, null, Vector3.ZERO, fx.ship(id))
-			var key := "fbs|" + band
-			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == key and n.global_position == at),
-				id + " death core selects the " + band + " atlas")
+			_check(fx.get_children().any(func(n): return str(n.get_meta("death_vfx_asset", "")) == "death_sunward_core" and str(n.get_meta("death_core_tier", "")) == band and n.global_position == at),
+				id + " death core selects Stage 2 death_sunward_core at the " + band + " tier")
 		if id == "Cruiser":
 			DEATH._core_gas_veil(fx, fx.ship(id), weakref(fx.ship(id).root), Vector3.ZERO, Vector3.ZERO)
 			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == "shared_gas" and n.global_position == at),

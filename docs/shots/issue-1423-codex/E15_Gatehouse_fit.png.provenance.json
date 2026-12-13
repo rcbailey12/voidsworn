@@ -1,0 +1,157 @@
+{
+  "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+  "source_dirty": true,
+  "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+  "source_dirty_files": {
+    "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "f337471a78ed1bf18e5d5e984b6fc3a5070fb74c",
+    "tools/blender/build_sheets/ships/deathless_E15.py": "19507519a39fd1d634538e8749d3cbed7c9b2c14",
+    "tools/recipe/ship.py": "4fee840ab15e76b0ad32147692bacd2bd7c1eec1"
+  },
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "E15_Gatehouse_fit.png",
+  "date": "2026-12-05T04:53:30Z",
+  "sources": [
+    {
+      "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+      "source_dirty": true,
+      "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+      "source_dirty_files": {
+        "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "f337471a78ed1bf18e5d5e984b6fc3a5070fb74c",
+        "tools/blender/build_sheets/ships/deathless_E15.py": "19507519a39fd1d634538e8749d3cbed7c9b2c14",
+        "tools/recipe/ship.py": "4fee840ab15e76b0ad32147692bacd2bd7c1eec1"
+      },
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "underside.png",
+      "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+      "source_dirty": true,
+      "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+      "stage": "sheet built",
+      "date": "2026-12-05T04:52:05Z",
+      "image_sha256": "a3bb8f70112894d3c7bbb69125fda1164256818897b4479d23acb8573074d43a",
+      "sources": [
+        {
+          "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+          "source_dirty": true,
+          "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "f337471a78ed1bf18e5d5e984b6fc3a5070fb74c",
+            "tools/blender/build_sheets/ships/deathless_E15.py": "19507519a39fd1d634538e8749d3cbed7c9b2c14",
+            "tools/recipe/ship.py": "4fee840ab15e76b0ad32147692bacd2bd7c1eec1"
+          },
+          "stage": "sheet built"
+        }
+      ]
+    },
+    {
+      "picture_name": "bow.png",
+      "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+      "source_dirty": true,
+      "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+      "stage": "sheet built",
+      "date": "2026-12-05T04:52:06Z",
+      "image_sha256": "66c76b108f0209e930d5d011267643e3ed0ac4cb6300292f9562d1d911f66b87",
+      "sources": [
+        {
+          "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+          "source_dirty": true,
+          "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "f337471a78ed1bf18e5d5e984b6fc3a5070fb74c",
+            "tools/blender/build_sheets/ships/deathless_E15.py": "19507519a39fd1d634538e8749d3cbed7c9b2c14",
+            "tools/recipe/ship.py": "4fee840ab15e76b0ad32147692bacd2bd7c1eec1"
+          },
+          "stage": "sheet built"
+        }
+      ]
+    },
+    {
+      "picture_name": "side.png",
+      "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+      "source_dirty": true,
+      "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+      "stage": "sheet built",
+      "date": "2026-12-05T04:51:58Z",
+      "image_sha256": "2d99c81fed3b58272f196cd034adb1c439f9787cd33e591ccfc6803ec70eb0b3",
+      "sources": [
+        {
+          "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+          "source_dirty": true,
+          "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "f337471a78ed1bf18e5d5e984b6fc3a5070fb74c",
+            "tools/blender/build_sheets/ships/deathless_E15.py": "19507519a39fd1d634538e8749d3cbed7c9b2c14",
+            "tools/recipe/ship.py": "4fee840ab15e76b0ad32147692bacd2bd7c1eec1"
+          },
+          "stage": "sheet built"
+        }
+      ]
+    },
+    {
+      "picture_name": "stern.png",
+      "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+      "source_dirty": true,
+      "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+      "stage": "sheet built",
+      "date": "2026-12-05T04:52:07Z",
+      "image_sha256": "15f099b48ef06e74af0a9cb6c36b0aad4047c70685ac85952a132874a3ec1a2a",
+      "sources": [
+        {
+          "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+          "source_dirty": true,
+          "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "f337471a78ed1bf18e5d5e984b6fc3a5070fb74c",
+            "tools/blender/build_sheets/ships/deathless_E15.py": "19507519a39fd1d634538e8749d3cbed7c9b2c14",
+            "tools/recipe/ship.py": "4fee840ab15e76b0ad32147692bacd2bd7c1eec1"
+          },
+          "stage": "sheet built"
+        }
+      ]
+    },
+    {
+      "picture_name": "cutaway.png",
+      "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+      "source_dirty": true,
+      "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+      "stage": "sheet built",
+      "date": "2026-12-05T04:52:01Z",
+      "image_sha256": "674b3eac1b8a0d23550a5dac7a9f65a020848bf6d1205e353600c310f07f589b",
+      "sources": [
+        {
+          "source_commit": "8d7e096d69e3eb21cb77388623d9ee911fd9b59c",
+          "source_dirty": true,
+          "source_diff_sha256": "9769378e89e98a01748db92358bc961e7feccd64d82739f17c6ec87573b5e0a8",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "f337471a78ed1bf18e5d5e984b6fc3a5070fb74c",
+            "tools/blender/build_sheets/ships/deathless_E15.py": "19507519a39fd1d634538e8749d3cbed7c9b2c14",
+            "tools/recipe/ship.py": "4fee840ab15e76b0ad32147692bacd2bd7c1eec1"
+          },
+          "stage": "sheet built"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    564,
+    720
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "60c7c6a7933074790b596a5863cff7844976cc10cba56b02b1d8b0bbfcc9621e"
+  ],
+  "stamp_template_sha256": "60c7c6a7933074790b596a5863cff7844976cc10cba56b02b1d8b0bbfcc9621e",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAYAAABHw0nAAAAB0ElEQVR4nO3WsQ3AIADAMMqMuvX/U+EIhiqSfUHGPO/69gAACJt/BwAA3DI0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAyDM0AECeoQEA8gwNAJBnaACAPEMDAOQZGgAgz9AAAHmGBgDIMzQAQJ6hAQDyDA0AkGdoAIA8QwMA5BkaACDP0AAAeYYGAMgzNABAnqEBAPIMDQCQZ2gAgDxDAwDkGRoAIM/QAAB5hgYAGHUHrggB8hXHmNIAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "482e3687de2278ee83d4c7b4ad8395bd16dbc4f050a8b3c6e9bb8fc505df9f33"
+}
