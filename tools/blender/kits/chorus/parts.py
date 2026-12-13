@@ -438,7 +438,16 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
             c = [KV[i] for i in f]
             cx = sum(v[0] for v in c) / len(c); cr = sum(math.hypot(v[1], v[2]) for v in c) / len(c)
             return not (cx > kc and cr < r * 0.98)
-        p.add('knoll', 'mount', 'flesh', (KV, [f for f in KF if _open(f)]))
+        # issue 3828 (Neon r3, C13 W3): the knoll's big crown faces that stay round the hole reached in past the crater wall as
+        # flat tan wedges; their inner corners are pulled out to the lip, under the lip ring
+        KF = [f for f in KF if _open(f)]
+        used = {i for f in KF for i in f}
+        for i in used:
+            x, y, z = KV[i]
+            rr_ = math.hypot(y, z)
+            if x > kc and 1e-9 < rr_ < r * 1.04:
+                KV[i] = (x, y * r * 1.04 / rr_, z * r * 1.04 / rr_)
+        p.add('knoll', 'mount', 'flesh', (KV, KF))
         # the puckered lip: a thick lumpy ring sunk a little into the crown, pucker folds gathered into the hole
         m = 60; pts = []; rad = []
         for k in range(m):
@@ -510,16 +519,16 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         # that crosses the cup low down. The lining is now a shallow folded bowl that fills the cup from just under the rim:
         # its floor sits high enough to catch the light and to cover anything that crosses the cup below it, and it draws
         # into one small dark throat.
-        xt, xf_, xp = L - r * 0.22, L - r * 0.52, L - r * 0.57
-        lin_in = [(xt, cup_in(xt) * 0.99), (L - r * 0.36, cup_in(L - r * 0.36) * 0.94), (L - r * 0.46, r * 0.55),
-                  (xf_, r * 0.32), (L - r * 0.55, r * 0.16), (xp, r * 0.09), (L - r * 0.70, r * 0.06)]
-        lin_out = [(L - r * 0.74, r * 0.05), (L - r * 1.22, r * 0.17), (L - r * 1.0, cup_in(L - r * 1.0) * 1.03),
+        xt, xf_, xp = L - r * 0.15, L - r * 0.36, L - r * 0.41
+        lin_in = [(xt, cup_in(xt) * 0.99), (L - r * 0.24, cup_in(L - r * 0.24) * 0.95), (L - r * 0.31, r * 0.55),
+                  (xf_, r * 0.32), (L - r * 0.39, r * 0.16), (xp, r * 0.09), (L - r * 0.54, r * 0.06)]
+        lin_out = [(L - r * 0.58, r * 0.05), (L - r * 1.22, r * 0.17), (L - r * 1.0, cup_in(L - r * 1.0) * 1.03),
                    (L - r * 0.64, cup_in(L - r * 0.64) * 1.03), (xt - r * 0.02, cup_in(xt - r * 0.02) * 1.03)]
         LV, LF = revolve(lin_in + lin_out, 48, closed=True)
         p.add('craterf', 'mount', 'tissue', (shaped(LV, xt, xp, n_in=len(lin_in) * 48), LF))
         # the throat: a small dark wet pore just inside the lining's throat
-        fu_in = [(L - r * 0.565, r * 0.080), (L - r * 0.62, r * 0.052), (L - r * 0.69, r * 0.035), (L - r * 0.74, r * 0.012)]
-        fu_out = [(L - r * 0.73, r * 0.03), (L - r * 0.62, r * 0.062), (L - r * 0.57, r * 0.088)]
+        fu_in = [(L - r * 0.405, r * 0.080), (L - r * 0.46, r * 0.052), (L - r * 0.53, r * 0.035), (L - r * 0.58, r * 0.012)]
+        fu_out = [(L - r * 0.57, r * 0.03), (L - r * 0.46, r * 0.062), (L - r * 0.41, r * 0.088)]
         UV_, UF_ = revolve(fu_in + fu_out, 36, closed=True)
         p.add('craterp', 'mount', 'maw', (shaped(UV_, xt, xp, fold=0.6, n_in=len(fu_in) * 36), UF_))
         for k in range(22):
@@ -531,7 +540,8 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         p.add('lipt', 'mount', 'tissue', tube([Vector((L * 0.985 - r * 0.08, r * 0.84 * math.cos(2 * math.pi * k / 40), r * 0.84 * math.sin(2 * math.pi * k / 40)))
                                                 for k in range(41)], [r * 0.08] * 41, n=6, cap0=False, cap1=False))
         # the spines: short bone quills growing out of the knoll round the vent (the shot it spits), none across the mouth
-        _spine_field(p, Vector((kc, 0, 0)), RK, nsp, r, rp, (26, 72), seed, seat=seat_on(KV, [f for f in KF if _open(f)]))
+        _spine_field(p, Vector((kc, 0, 0)), RK, nsp, r, rp, (26, 72), seed, seat=seat_on(KV, KF),
+                     clear=math.asin(min(1.0, r * 1.45 / RK)))
     elif style == 'knoll':
         # a puckered knoll of raw flesh standing out of the prow, a dark vent in its centre and a crown of short thick bone
         # spines round the vent, angled forward (C12, the drone-spawn's spine volley; issue 1153): the spines are the shot
@@ -709,7 +719,7 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
     return p
 
 
-def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None, seat=None):
+def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None, seat=None, clear=0.0):
     """short bone spines out of a knoll of radius RK centred at c (issue 1154): each a tapering shaft with a knuckle knob at
     its tip and a collar of raw tissue at its root, uneven lengths and leans, between th_deg degrees off the knoll's axis
     (local +X unless axis), plus sense pores between them. Every piece is grown into the knoll (mount). seat: seat_on() of the
@@ -731,6 +741,8 @@ def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None, seat=None):
             n2 = ax * math.cos(th2) + (u0 * math.cos(a2) + v0 * math.sin(a2)) * math.sin(th2)
             q = c + n2 * RK
             vv, ff = pore(seat(q, n2, RK * 0.3) if seat else q, n2, r * rp.uniform(0.04, 0.08), n=6)
+            if th2 < clear:
+                continue   # issue 3828 (Neon r2/r3): a pore this near the crown sat on the lip or in the vent (drawn, not kept)
             o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
     p.add('knollp', 'mount', 'pore', (PV, PF))
 

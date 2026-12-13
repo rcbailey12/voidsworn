@@ -154,18 +154,23 @@ def build(K):
             pts.append(q); nrm.append(nn)
         env = [math.sin(math.pi * min(1.0, (i / nk) ** 0.8 * 1.06)) ** 0.7 for i in range(nk + 1)]
         env = [max(e, 0.5 * smooth(0.55, 0.80, i / nk)) for i, e in enumerate(env)]
+        # Neon r3: at half width out to its end the keel left a blunt stub in the fork's crotch; it now tapers away over its
+        # last stretch while the fork roots, which start inside it, take over
+        env = [e * (1.0 - smooth(0.86, 0.95, i / nk)) for i, e in enumerate(env)]
+        knob = [1.0 - 0.85 * smooth(0.86, 0.95, i / nk) for i in range(nk + 1)]
         knuckle = [min(1.0, sum(a_ * math.exp(-((i / nk - c_) / s_) ** 2) for c_, a_, s_ in verts_t)) for i in range(nk + 1)]
-        wd = [U(0.008 + 0.028 * e) * (0.75 + 0.45 * kn) for e, kn in zip(env, knuckle)]
+        wd = [U(0.008 + 0.028 * e) * (0.75 + 0.45 * kn) * kb for e, kn, kb in zip(env, knuckle, knob)]
         ht = [w_ * (0.20 + 0.18 * kn) for w_, kn in zip(wd, knuckle)]
-        K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, ht, n=8), 'bone', inv='spine', kind='welt', subs=['welt'])
+        ke = int(nk * 0.96) + 1   # the keel ends where its taper has run out, inside the fork roots (no thin tail into the crotch)
+        K.hull_detail('CS_spine', HP.welt(pts[:ke], nrm[:ke], wd[:ke], ht[:ke], n=8), 'bone', inv='spine', kind='welt', subs=['welt'])
         # cut-in bone grain: thin dark seams that run along the keel's shoulders and break at the vertebrae, so the bone reads as
         # grown in layers, never one smooth cast rod
         GV, GF = [], []
         for side in (1, -1):
             for lane in (0.30, 0.62):
                 i = kr.randint(2, 8)
-                while i < nk - 6:
-                    j = min(nk - 2, i + kr.randint(7, 16))
+                while i < int(nk * 0.84):
+                    j = min(int(nk * 0.86), i + kr.randint(7, 16))
                     seg = range(i, j + 1)
                     gp, gn = [], []
                     for k in seg:
@@ -188,8 +193,8 @@ def build(K):
             # Neon r1: the fork butted onto the keel's end; it now rises out of the keel's thinning tip on the centre line and
             # swells before it tapers to the bow, so keel and fork are one bone
             # Neon r2: each fork root starts inside the keel's raised bow end, as wide and as tall as it, so the bone runs on
-            pts, nrm = ridge_pts(0.36, 0.496, lambda n, s=side: math.pi / 2 - s * 0.612 * ((n - 0.36) / 0.136) ** 1.3, k=16)
-            wf = [U(0.012 - 0.005 * max(0.0, (i - 5) / 11)) for i in range(17)]
+            pts, nrm = ridge_pts(0.33, 0.496, lambda n, s=side: math.pi / 2 - s * 0.612 * ((n - 0.33) / 0.166) ** 1.3, k=18)
+            wf = [U(min(0.012, 0.007 + 0.00125 * i) - 0.005 * max(0.0, (i - 6) / 12)) for i in range(19)]
             hf = [w_ * (0.30 + 0.17 * min(1.0, i / 5)) for i, w_ in enumerate(wf)]
         else:
             pts, nrm = ridge_pts(0.4, 0.496, lambda n, s=side: math.pi / 2 - s * (0.18 + 4.5 * (n - 0.4)), k=10)
@@ -227,7 +232,7 @@ def build(K):
         for i, n in enumerate((0.36, 0.32, 0.285, 0.25, 0.215, 0.18)):
             th = math.pi / 2 - side * (0.32 + 0.06 * (i % 2))
             q, nn = K.hpt(U(n), th, -U(0.0005))
-            vv, ff = HP.pore(q, nn, U(0.0045 + 0.0012 * (i % 3)), n=7)
+            vv, ff = HP.pore(q, nn, U(0.0045 + 0.0012 * (i % 3)), n=11)   # Neon r3: round rims
             o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
     if grown:
         # issue 3828 (Board, Dec 13: albedo contrast 0.043 on a 0.040 floor): a sparse field of small breathing pores over the
