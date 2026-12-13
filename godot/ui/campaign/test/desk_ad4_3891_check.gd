@@ -1,13 +1,13 @@
 # Issue 3891, the Admiral Desk built to Ryan's AD-4 pick on the Tier 3 kit (headless):
 #   godot --headless --path godot --script res://ui/campaign/test/desk_ad4_3891_check.gd
 # For every faction and every one of its admirals, at 1920x1080 Normal and at 130% UI scale:
-#   - six faction tabs and four admiral tiles are kit order wells; only the picked tab and the picked tile wear the
-#     selected (ember rim) well;
+#   - six faction tabs and four admiral tiles are kit command buttons; only the picked tab and the picked tile rest on
+#     the active (ember rim) art;
 #   - the dossier is the kit's identity frame with the picked admiral's painted portrait at 1:1 and uncropped, its
 #     doctrine, passive, Command in a recess (when the admiral has one), Mastery with one cell per level and the bench
 #     line, and the starting fleet in a recess over the hex floor with one real silhouette per ship;
 #   - the desk fits the window with no scroll, the dossier and the fleet strip stay inside the content width;
-#   - Back and Run options are kit order wells; Launch is the one ember action.
+#   - Back and Run options are kit command buttons; Launch is the one filled go button.
 # Then the dossier's enter: instant under Reduce Motion, a lock-in once per new pick otherwise, never replayed by a redraw.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
@@ -35,7 +35,9 @@ func frames(n := 5) -> void:
 	for i in n: await process_frame
 
 func _picked_well(b: Button) -> bool:
-	return b.has_meta("t3_picked") and bool(b.get_meta("t3_picked"))
+	var box = b.get_theme_stylebox("normal")
+	var lit: bool = box is StyleBoxTexture and box.texture == T3.art_texture("t3_cmd_active", ui.k)
+	return b.has_meta("t3_picked") and bool(b.get_meta("t3_picked")) and lit
 
 func _desk_state(tag: String) -> void:
 	var page: Control = ui.page_box
@@ -83,8 +85,12 @@ func _desk_state(tag: String) -> void:
 	var ro: Button = page.find_child("RunOptionsButton", true, false)
 	var back = page.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "title")
 	var go = page.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("finish"))
-	check(ro != null and ro.has_meta("t3_boxes") and back.size() == 1 and back[0].has_meta("t3_boxes") and go.size() == 1,
-		tag + " Back and Run options are kit wells; Launch is the one finishing action")
+	var art := func(b: Button, name: String) -> bool:
+		var box = b.get_theme_stylebox("normal") if b != null else null
+		return box is StyleBoxTexture and box.texture == T3.art_texture(name, ui.k)
+	check(ro != null and back.size() == 1 and go.size() == 1 and art.call(ro, "t3_cmd_normal") and art.call(back[0], "t3_cmd_normal")
+		and art.call(go[0], "t3_cmd_ember_normal") and go[0].name == "LaunchButton" and go[0].get_meta("t3_style", &"") == &"command",
+		tag + " Back and Run options are kit command buttons; Launch is the one filled go button")
 
 func run() -> void:
 	root.size = Vector2i(1920, 1080)

@@ -57,8 +57,7 @@ const PIECES := {
 	"t3_slider_thumb": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "normal"},
 	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "hover"},
 	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "disabled"},
-	# issue 3891 (Admiral Desk AD-4): the picked tab or tile, a non-button recess, and the fleet well's hex floor
-	"t3_well_selected": {"size": Vector2(96, 48), "chamfer": 9.0, "kind": "well", "state": "selected"},
+	# issue 3891 (Admiral Desk AD-4): a non-button recess and the fleet well's hex floor
 	"t3_recess": {"size": Vector2(120, 80), "chamfer": 12.0, "kind": "well", "state": "recess"},
 	"t3_hex_floor": {"size": Vector2(24, 42), "kind": "hex_floor"},
 }
@@ -190,7 +189,6 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 			var lip := _shade(UiF2.STEEL_BORDER, 0.95 + 0.35 * lit)
 			var shadow := 0.55
 			var ember_lip := 0.0
-			var lip_w := 1.0
 			match state:
 				"hover":
 					ember_lip = 0.55
@@ -204,10 +202,6 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 				"disabled":
 					lip = _shade(UiF2.STEEL_MUTED, 0.9)
 					shadow = 0.25
-				"selected":   # picked, not pressed: normal depth under a 2 px ember rim with a hot crown
-					ember_lip = 1.0
-					lip_w = 2.2
-					face_top = face_top.lightened(0.03)
 				"recess":     # a trough that holds read-outs, not a button: a deeper wall and a darker floor
 					wall += 2.0
 					shadow = 0.75
@@ -215,17 +209,13 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 					face_bot = UiF2.TROUGH_BG.darkened(0.10)
 			if p["kind"] == "key" and state != "pressed":
 				ember_lip *= 0.6
-			if t < lip_w:
-				var rim := lip.lerp(UiF2.EMBER, ember_lip)
-				if lip_w > 1.0:   # the crown of a wide rim runs hot
-					rim = rim.lerp(UiF2.EMBER_CORE, 0.45 * (1.0 - absf(t - lip_w * 0.5) / (lip_w * 0.5)))
-				return rim
-			var gap0 := lip_w + 0.8
-			if t < gap0:
+			if t < 1.0:
+				return lip.lerp(UiF2.EMBER, ember_lip)
+			if t < 1.8:
 				return Color("#050608")
 			var face := _face(q, sz, face_top, face_bot, 0.010 if state != "disabled" else 0.004)
-			if t < gap0 + wall:
-				var w := 1.0 - (t - gap0) / wall
+			if t < 1.8 + wall:
+				var w := 1.0 - (t - 1.8) / wall
 				# the far wall (outward normal toward the light) is in shadow; the near wall catches light
 				face = _shade(face, 1.0 - shadow * w * clampf(0.5 + 0.5 * lit, 0.0, 1.0)) if lit > -0.2 else face.lightened(0.10 * w * -lit)
 			return face

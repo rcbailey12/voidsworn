@@ -28,7 +28,7 @@ extends RefCounted
 ##                            On or Off beside it, the recessed slider with ticks along its ember fill and a steel thumb, a
 ##                            settings row with its hairline (dimmed words when the control is disabled) and a section
 ##                            head over a fine engraved tick rule.
-##   wire_pick(b, picked, k)  an order well that stays lit with a 2 px ember rim while it is the picked one (a tab, a tile).
+##   wire_pick(b, picked, k)  a command button resting on the ember-rimmed active art while picked (a tab, a tile).
 ##   recess(panel, k)         a non-button recessed trough that holds read-outs (a Command line, a fleet strip).
 ##   hex_floor(k)             a dark floor of engraved board hexes, repeating, to lay inside a recess.
 ##   calibration_edge(k, h)   a short vertical ladder of calibration ticks for the inner edge of a recess.
@@ -113,16 +113,15 @@ const ART_SPECS := {
 	"t3_slider_thumb": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
 	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
 	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	# issue 3891 (Admiral Desk): a non-button recess and a repeating hex floor (a tile, not a 9-patch)
+	"t3_recess": {"size": Vector2(120, 80), "margins": [18.0, 14.0, 18.0, 14.0], "pad": [16.0, 12.0, 16.0, 12.0]},
+	"t3_hex_floor": {"size": Vector2(24, 42), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0], "tile": true},
 }
 # Thin marks with no solid face (issue 3892), served only as icons through art_texture(): the slider's engraved tick and
 # the value box's step chevron (baked white; tint by meaning).
 const ICON_SPECS := {
 	"t3_slider_tick": {"size": Vector2(2, 5)},
 	"t3_chevron": {"size": Vector2(10, 16)},
-	# issue 3891 (Admiral Desk): a picked well, a non-button recess, and a repeating hex floor (a tile, not a 9-patch)
-	"t3_well_selected": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
-	"t3_recess": {"size": Vector2(120, 80), "margins": [18.0, 14.0, 18.0, 14.0], "pad": [16.0, 12.0, 16.0, 12.0]},
-	"t3_hex_floor": {"size": Vector2(24, 42), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0], "tile": true},
 }
 
 # ---------------------------------------------------------------- one set of colour meanings (check 3)
@@ -847,19 +846,21 @@ static func section_head(text: String, k: float) -> VBoxContainer:
 	v.add_child(l)
 	v.add_child(tick_divider(k, UTILITY, true))
 	return v
+
+
 # ---------------------------------------------------------------- picks, recesses and floors (issue 3891, the Admiral Desk)
-# An order well that is also a pick (a faction tab, an admiral tile): wire_press, and while picked its resting and hover
-# art is the selected well, a 2 px ember rim at normal depth. A press still sinks into the pressed well for the detent.
+# A command button that is also a pick (a faction tab, an admiral tile): button(), and while picked its resting and hover
+# art is the kit's active command button (the ember rim). A press still sinks into the pressed art for the detent.
 static func wire_pick(b: Button, picked: bool, k := 1.0, size_px := 18.0) -> Button:
-	wire_press(b, IDENTITY, k, size_px)
+	button(b, k, "cmd", size_px)
 	b.set_meta("t3_picked", picked)
 	if picked:
 		var boxes: Dictionary = b.get_meta("t3_boxes")
-		var sel := art_box("t3_well_selected", k)
-		boxes["normal"] = sel
-		boxes["hover"] = sel
-		b.add_theme_stylebox_override("normal", sel)
-		b.add_theme_stylebox_override("hover", sel)
+		var lit := art_box(_cmd_name("cmd", "active"), k)
+		boxes["normal"] = lit
+		boxes["hover"] = lit
+		b.add_theme_stylebox_override("normal", lit)
+		b.add_theme_stylebox_override("hover", lit)
 	return b
 
 

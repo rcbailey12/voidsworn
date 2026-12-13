@@ -60,17 +60,19 @@ func _run() -> void:
 	quit(1 if fails > 0 else 0)
 
 
-# issue 3891: the Admiral Desk's pieces. A picked well rests and hovers on the selected art and still sinks into the
-# pressed well; a recess and a hex floor are the kit's art at the design size times k; a calibration edge has its size.
+# issue 3891: the Admiral Desk's pieces. A pick is the command button; while picked it rests and hovers on the active
+# art and still sinks into the pressed art; a recess and a hex floor are the kit's art at the design size times k; a calibration edge has its size.
 func _check_desk_pieces() -> void:
 	for k in [1.0, 2.0]:
 		var on := Kit.wire_pick(Button.new(), true, k)
 		var off := Kit.wire_pick(Button.new(), false, k)
-		var sel: Texture2D = Kit.art_texture("t3_well_selected", k)
-		check((on.get_theme_stylebox("normal") as StyleBoxTexture).texture == sel and (on.get_theme_stylebox("hover") as StyleBoxTexture).texture == sel
-			and (on.get_theme_stylebox("pressed") as StyleBoxTexture).texture == Kit.art_texture("t3_well_pressed", k)
-			and (off.get_theme_stylebox("normal") as StyleBoxTexture).texture == Kit.art_texture("t3_well_normal", k),
-			"a picked well rests on the selected art, a plain one on the normal well, both press into the pressed well (k %.0f)" % k)
+		var lit: Texture2D = Kit.art_texture("t3_cmd_active", k)
+		check((on.get_theme_stylebox("normal") as StyleBoxTexture).texture == lit and (on.get_theme_stylebox("hover") as StyleBoxTexture).texture == lit
+			and (on.get_theme_stylebox("pressed") as StyleBoxTexture).texture == Kit.art_texture("t3_cmd_pressed", k)
+			and (off.get_theme_stylebox("normal") as StyleBoxTexture).texture == Kit.art_texture("t3_cmd_normal", k)
+			and (off.get_theme_stylebox("hover") as StyleBoxTexture).texture == Kit.art_texture("t3_cmd_hover", k)
+			and on.get_meta("t3_style") == &"command" and on.get_meta("t3_picked") and not off.get_meta("t3_picked"),
+			"a picked command button rests on the active art, a plain one on the normal art, both press into the pressed art (k %.0f)" % k)
 		var p := Kit.recess(PanelContainer.new(), k)
 		check((p.get_theme_stylebox("panel") as StyleBoxTexture).texture == Kit.art_texture("t3_recess", k) and p.get_meta("t3_style") == &"recess",
 			"a recess wears the recess art (k %.0f)" % k)

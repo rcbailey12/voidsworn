@@ -838,14 +838,32 @@ func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: flo
 func _music():
 	var m = get_node_or_null("/root/Main")
 	return m.music if m != null and "music" in m and m.music != null else null
-# A Tier 3 order well for the desk's bar (Back, Run options): the kit's recessed well with its held press.
-func _desk_well(text: String, cb: Callable, cue: String) -> Button:
+# A command button for the desk's bar (Back, Run options): the kit's ST-3 button with its held press (R585).
+func _desk_button(text: String, cb: Callable, cue: String) -> Button:
 	var b := Button.new()
 	b.text = text
-	T3.wire_press(b, T3.IDENTITY, k, 18)
+	T3.button(b, k)
 	b.custom_minimum_size = Vector2(px(168), px(52))
 	b.pressed.connect(cb)
 	Kit.wire_sound(b, cue)
+	return b
+# The desk's one go action: the kit's filled ember button (the AD-4 mock's LAUNCH). It is the page's finishing action,
+# so Enter presses it like any other screen's.
+func _desk_launch() -> Button:
+	var found = _find(_acts, "startRun", "")
+	if found.is_empty(): return null
+	var b := Button.new()
+	b.name = "LaunchButton"
+	b.text = ("Launch the " + C.runWord(C.picked_faction)).to_upper()
+	T3.go(b, k, 20)
+	b.disabled = found[2] == 0
+	b.set_meta("finish", true)
+	var tw := b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
+	b.custom_minimum_size = Vector2(maxf(px(278), ceilf(tw) + px(64)), px(52))
+	var aa = found[1]
+	press_tag(b, "startRun", aa)
+	b.pressed.connect(func(): _campaign_action("startRun", aa))
+	Kit.wire_sound(b, cue_role("startRun", "primary"))
 	return b
 func _desk() -> Control:
 	var vs = get_viewport().get_visible_rect().size
@@ -922,13 +940,13 @@ func _desk() -> Control:
 	var found_back = _find(_acts, "title", "")
 	if not found_back.is_empty():
 		var aa = found_back[1]
-		back = _desk_well("Back", func(): _campaign_action("title", aa), cue_role("title", "back"))
+		back = _desk_button("Back", func(): _campaign_action("title", aa), cue_role("title", "back"))
 		back.disabled = found_back[2] == 0
 		press_tag(back, "title", aa)
-	var ro = _desk_well("Run options" + _run_opts_summary(), func(): desk_opts_open = true; _dirty = true, "quiet")
+	var ro = _desk_button("Run options" + _run_opts_summary(), func(): desk_opts_open = true; _dirty = true, "quiet")
 	ro.name = "RunOptionsButton"
 	ro.custom_minimum_size.x = maxf(ro.custom_minimum_size.x, ro.get_minimum_size().x)
-	var go = fin("Launch the " + C.runWord(C.picked_faction), "startRun")   # the kit's primary replaces this when it lands (#3892)
+	var go = _desk_launch()
 	var bar = Kit.action_bar(k, [back, ro], go)
 	bar.anchor_top = 1.0; bar.anchor_bottom = 1.0; bar.anchor_right = 1.0
 	bar.offset_left = left; bar.offset_right = -left; bar.offset_top = -px(78); bar.offset_bottom = -px(24)
