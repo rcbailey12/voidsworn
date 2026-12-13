@@ -46,6 +46,8 @@ rem ---- the captures (windowed override in this clone only; the project opens m
 for %%S in (1920x1080 2560x1377) do (
   set "JW_STEP=capture %%S" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\shots" & call "%JW%" run 1500 "%GD%" --path "%R%\godot" --rendering-method forward_plus --windowed --resolution %%S --script res://ui/campaign/test/map_d2_shots.gd -- "%O%\shots" %%S > "%O%\log_%%S.txt" 2>&1
   echo %%S done !date! !time! >> "%O%\status.txt"
+  rem all three fresh pictures for this size, or the job fails (the script also exits 1 on a missing or wrong-size one)
+  for %%P in (normal fleet_hidden nemesis) do if not exist "%O%\shots\map_d2_r1_%%S_%%P.png" (echo MISSING map_d2_r1_%%S_%%P.png >> "%O%\status.txt" & call "%JW%" fail "missing %%S %%P")
 )
 :finish
 call "%JW%" end

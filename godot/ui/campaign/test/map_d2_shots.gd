@@ -14,6 +14,7 @@ var c
 var ui
 var dir := ""
 var res := Vector2i(1920, 1080)
+var fails: Array = []   # any missing, unsaved or wrong-size picture: the script exits 1 and names it
 
 
 func _initialize() -> void:
@@ -61,14 +62,18 @@ func _run() -> void:
 	var chart = ui.map3d; var nem_id := ""
 	for id in chart._nodes:
 		if chart._nodes[id]["nem"] and not chart.cam.is_position_behind(chart._nodes[id]["pos"]): nem_id = id; break
-	if nem_id != "":
+	if nem_id == "": fails.append("nemesis: no Hunter stop in view on the seeded run")
+	else:
 		chart.set_process_input(false)
 		chart._set_hot(nem_id)
+		chart.overlay.queue_redraw()
 		await _frames(20)
-		await _shot("nemesis")
-	else: print("no Hunter stop in view")
+		if not chart.nem_callout_rect.has_area(): fails.append("nemesis: the Hunter callout did not draw")
+		else: await _shot("nemesis")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(UI.prefs_path))
-	quit(0)
+	for msg in fails: print("FAIL ", msg)
+	print("MAP_D2_SHOTS %s %dx%d" % ["FAILED" if fails.size() else "PASS", res.x, res.y])
+	quit(1 if fails.size() else 0)
 
 
 var _tag: Label
@@ -85,5 +90,11 @@ func _shot(state: String) -> void:
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
 	var name := "map_d2_r1_%dx%d_%s.png" % [res.x, res.y, state]
-	preload("res://tools/picture_provenance.gd").save_png(img, dir.path_join(name), PP.capture_stage(), true)
+	var path := dir.path_join(name)
+	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))   # only fresh pictures count
+	if img.get_size() != res:
+		fails.append("%s: frame is %s, not %s" % [name, str(img.get_size()), str(res)]); return
+	var err: Error = preload("res://tools/picture_provenance.gd").save_png(img, path, PP.capture_stage(), true)
+	if err != OK or not FileAccess.file_exists(path):
+		fails.append("%s: save failed (%s)" % [name, error_string(err)]); return
 	print("shot ", name, " ", img.get_size())

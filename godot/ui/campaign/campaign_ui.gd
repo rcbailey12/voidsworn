@@ -596,7 +596,8 @@ func _teaching_screen() -> void:
 			"shipyard": ids = ["c_shipyard"]
 			"end": ids = [] # First-loss teaching is on The record R, beside the receipt.
 	# The map tip waits while a drawer is open. The shipyard tip docks at the top of the gantry column.
-	if teaching != null: teaching.set_context(_overlay != "", _yard_tip_dock if modal == "" else null)
+	if teaching == null: return   # a picture script can take the tip card away
+	teaching.set_context(_overlay != "", _yard_tip_dock if modal == "" else null)
 	teaching.open_screen(kind + "|" + sector + "|" + pos + "|" + modal, ids)
 
 func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.INF) -> void:
