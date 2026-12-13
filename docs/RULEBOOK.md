@@ -155,7 +155,7 @@ A tools-only pull request that other jobs wait on may merge on the Board's diff 
 outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
 Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first.
 
-**The reviewer's approval starts auto-merge (R533, narrowed by R537).** An eligible MERGE or APPROVE verdict (2.10) reads "All checks" at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval, and pictures and sounds that need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
+**The reviewer's approval starts auto-merge (R533, narrowed by R537).** An eligible MERGE or APPROVE verdict (2.10), or a Neon PASS (R586, issue 3896), reads "All checks" at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval (a Neon FIX FIRST is one head-pinned comment on the work PR), and pictures and sounds that need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
 
 The cloud call is `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/ccr/auto_merge -f merge_method=squash`. On the PC, `tools/pc/review_verdict.js` uses the exception because `/ccr/` is unavailable.
 `gh pr merge N --auto --squash --match-head-commit SHA` is the one allowed GraphQL merge command (an exception to 2.5, R536). Ids: agents-13, claude-04, R132c, R162b, R452, R533, R537.
@@ -181,7 +181,7 @@ optional Base, Effort or Models, Tier, Done when). Ship builds add Route per par
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
 `claude/project-thread-*`; auto_pr.yml does not open their pull request, so the thread opens it, and checks.yml runs on them
 only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050; when a pushed
-`*/issue-N` or `*/issue-N-<arm>` branch is not an explicit `-look` or `-clips` review-record arm and an open same-repo non-look
+`*/issue-N` or `*/issue-N-<arm>` branch is not an explicit `-clips` review-record arm (a `-look` arm never opens a PR: Neon posts its verdict on the work PR, R586, issue 3896) and an open same-repo non-look
 pull request already tracks issue N by `*/issue-N` branch name or accepted title prefix (`Issue N:`, `Issue N run K:`,
 `Issue N follow-up:`, `Issue N part K:`, or `Issue N (...):`, with optional `#` before N and a required colon), auto_pr.yml
 skips opening a duplicate PR, posts one notice comment per branch and head SHA on the existing canonical PR, and logs the
@@ -216,6 +216,15 @@ One current instruction. A job's current run brief sits at the top of its issue 
 job now; older runs are marked done in the body. A brief in a comment is not an instruction: the PC runner builds the task
 from the body only, so a comment brief silently reruns the old job. Why: 373 run 3 was briefed in a comment and came back
 as a rerun of run 2. Set: Board (R281).
+
+One home per decision or hold. When Ryan or a reviewer makes a pick, sets a hold, rules something out or a job is only
+partly delivered, it goes into the job's issue body the same day, in the current section: a `Hold: <what> until <what>`
+line, or a rewritten current run naming the remaining work, the ruling, the proof commit and the next owner. A hold or pick
+that lives only in a PR comment, a chat or a memory note does not count. When the Board finds one, it moves it into the body.
+Before dispatching anything the waiting-work list calls idle, the Board reads the issue's current section and runs the
+merged-PR search below. Why: on Dec 13 the Board re-dispatched #3376 (its hold lived only in a PR 3381 comment) and #3140
+(already delivered by merged PRs 3625 and 3661), and filed #3888 as a duplicate of done #3837. All three workflow-audit legs
+(#3877) ranked this fix near the top. Set: Ryan, Dec 13 2026 20:38 UTC, approving the audit's five fixes (R586).
 
 An open issue is not proof the work is undone. Issues here stay open after their pull requests merge (2.5), so before
 queueing or relabelling an issue, search for a merged pull request that names it; on every merge, close the issue in the

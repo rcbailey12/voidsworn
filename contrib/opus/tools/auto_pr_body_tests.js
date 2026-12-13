@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { planTexts } = require('./workflow_patch_fixture');
 const { routes } = require('../../../tools/ci/plan');
+const { shouldCheckBranch, findOpenBuildPrForBranch } = require('../../../tools/ci/pr_dedup');
 
 const workflow = planTexts().get('auto_pr.yml');
 const duet = /^  workflow_dispatch:/m.test(workflow);
@@ -314,6 +315,7 @@ if (duet) {
     makePr(3002, 'claude/project-thread-xyz', 'Issue 35120: Prefix collision on claude'),
     makePr(3003, 'neon/issue-3512', 'Issue 3512: Fork spoof', { head: { ref: 'neon/issue-3512', repo: { full_name: 'outsider/voidsworn' } } }),
     makePr(3501, 'neon/issue-3512-look-r1', 'Issue 3512: Prevent duplicate auto_pr PRs [look-r1 arm]'),
+    makePr(3502, 'claude/project-thread-old', 'Issue 3512: Review [look arm]'),
   ]];
   const brandNew = runCase('neon/issue-3512', unrelatedPages);
   assert.equal(brandNew.result.status, 0, brandNew.result.stdout + brandNew.result.stderr);
@@ -409,7 +411,7 @@ if (duet) {
   assert.notEqual(postFail.result.status, 0, 'comment POST failure must fail closed');
   assert.doesNotMatch(postFail.result.stdout + postFail.result.stderr, /sent create/);
 
-  // (c) Explicit -look and -clips review-record arm branches still open their own PR while the build PR is open.
+  // (c) Routing rejects look records before the write step, even without an open work PR.
   const buildOpenPages = [[
     makePr(3378, 'codex/issue-3374', 'Issue 3374: Eclipse plating'),
   ]];
@@ -418,19 +420,28 @@ if (duet) {
     'neon/issue-3374-look-r4',
     'neon/issue-3374-r4-look',
     'neon/issue-3374-death-look-r5',
-    'neon/issue-3374-clips-1',
     'neon/issue-3374-clips-look',
+    'work/issue-3374-r4_LOOK2',
   ]) {
-    const lookRes = runCase(lookBranch, buildOpenPages);
-    assert.equal(lookRes.result.status, 0, lookBranch + '\n' + lookRes.result.stdout + lookRes.result.stderr);
-    assert.match(lookRes.result.stderr, /^sent create$/m, lookBranch + ': look/clips arm still opens its own PR');
-    assert.match(lookRes.out, /^opened=42$/m, lookBranch + ': hands look PR to late-pr');
-    assert.deepEqual(lookRes.commentedPrs, [], lookBranch + ': look/clips arm posts no skip comment');
+    assert.equal(routes(lookBranch).auto_pr, false, lookBranch);
+    assert.equal(shouldCheckBranch(lookBranch), true, lookBranch + ' has no dedup exemption');
+    assert.equal(findOpenBuildPrForBranch(lookBranch, buildOpenPages.flat()).number, 3378);
+  }
+  for (const branch of ['neon/issue-3374', 'neon/issue-3374-audit', 'neon/issue-3374-lookout']) {
+    assert.equal(routes(branch).auto_pr, true, branch);
+  }
+  for (const clips of ['neon/issue-3374-clips', 'neon/issue-3374-clips-1']) {
+    assert.equal(routes(clips).auto_pr, true, clips);
+    const result = runCase(clips, buildOpenPages);
+    assert.equal(result.result.status, 0, clips + '\n' + result.result.stdout + result.result.stderr);
+    assert.match(result.result.stderr, /^sent create$/m);
+    assert.match(result.out, /^opened=42$/m);
+    assert.deepEqual(result.commentedPrs, []);
   }
 
   // (d) muse/wip-* opt-out remains intact.
   assert.equal(routes('muse/wip-experiment').auto_pr, false, 'muse/wip-* keeps opt-out');
-  console.log('PASS auto_pr duplicate guard: brand-new and child issues open, open build PR skips with deduped notice comment, look/clips arms still open, API errors fail closed');
+  console.log('PASS auto_pr duplicate guard: new and child issues open, duplicates get one notice, looks retired, clips open, API errors fail closed');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
