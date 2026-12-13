@@ -21,9 +21,15 @@ TRANSOM = STERN + 0.41
 JOINTS = (0.55, -3.35)
 HOOPS = (4.65, 1.27, -0.42, -2.32)  # The second clamp sits aft of the lance sweep envelope.
 SHELL = 0.15
-BORE_ROOT = 6.40
+BORE_ROOT = 6.30  # the trench's back wall (issue 3807)
 BORE_Z = 0.74
-BORE_HALF = (0.78, 0.66)
+TRENCH = dict(w=1.30, h=0.74)  # the emitter trench mouth in the bow face, Cordon's 1.1 by 0.6 at cruiser scale
+BOW_FACE = BOW - 0.065  # the bow face; the mouth's trim frame stands proud to the bow
+BLOCK_FLARE = (6.00, 6.30)  # the spinal jacket flares into the bow block between these stations
+BLOCK_SHOULDER = 6.86  # the block's full section runs to here, then its corners chamfer to the face
+BLOCK_HALF = 1.10
+BLOCK_UP = 0.74  # the block's deck stands a little above the jacket
+BLOCK_BELLY = -0.55  # its flat belly continues the saddle's at the nose
 JACKET_Z = 0.73
 JACKET_SECTION = (0.85, 0.70, 0.32)
 HOOP_HALF_LENGTH = 0.30
@@ -80,68 +86,109 @@ def annulus(HP, profiles, z=0, lower_scale=1):
     return verts, faces
 
 
-def collar(K, HP):
-    from mathutils import Vector
+def block_ring(HP, x):
+    """The bow block's octagonal section at x (R183 (1)): the spinal jacket flares into a blunt
+    armoured block, then the corners chamfer in plan and profile to the bow face."""
+    stations = ((BLOCK_FLARE[0], (0.83, 0.68, 0.31, JACKET_Z, SADDLE_SEAT)),
+                (BLOCK_FLARE[1], (BLOCK_HALF, BLOCK_UP, 0.30, BORE_Z, (BORE_Z - BLOCK_BELLY) / BLOCK_UP)),
+                (BLOCK_SHOULDER, (BLOCK_HALF, BLOCK_UP, 0.30, BORE_Z, (BORE_Z - BLOCK_BELLY) / BLOCK_UP)),
+                (BOW_FACE, (BLOCK_HALF - 0.10, BLOCK_UP - 0.04, 0.36, BORE_Z,
+                            (BORE_Z - BLOCK_BELLY) / (BLOCK_UP - 0.04))))
+    for (xa, a), (xb, b) in zip(stations, stations[1:]):
+        if xa <= x <= xb:
+            t = (x - xa) / (xb - xa)
+            return octagon(HP, x, *(p + (q - p) * t for p, q in zip(a, b)))
+    return octagon(HP, x, *(stations[0][1] if x < stations[0][0] else stations[-1][1]))
 
-    hw, hh = BORE_HALF
-    shell = ((6.18, 0.84, 0.69, 0.32), (6.29, 1.02, 0.87, 0.43),
-             (6.49, 1.17, 0.98, 0.46), (7.06, 1.17, 0.98, 0.46),
-             (BOW, 1.04, 0.85, 0.40), (BOW, hw, hh, 0.34),
-             (7.13, 0.72, 0.60, 0.31), (6.48, 0.67, 0.54, 0.26), (6.18, 0.65, 0.52, 0.26))
-    v, f = annulus(HP, shell, BORE_Z)
-    ob = K._obj('H9E_bow_collar', v, f, 'hgrey', grp='hull')
-    K.mass('Bow collar', ob, 'pale plate', note='heavy chamfered octagon around a deep concentric bore')
-    # The collar carries the same milled register as the saddle, so the bow is not one bare casting.
+
+def in_block(p, pad=0.02):
+    """True where a point sits under the bow block, so hull plates there are not laid (hidden waste)."""
+    if p.x < BLOCK_FLARE[0] - 0.05:
+        return False
+    if p.x > BLOCK_FLARE[1]:
+        return abs(p.y) < BLOCK_HALF + pad and p.z > BLOCK_BELLY - pad
+    t = max(0.0, (p.x - BLOCK_FLARE[0]) / (BLOCK_FLARE[1] - BLOCK_FLARE[0]))
+    return abs(p.y) < 0.83 + (BLOCK_HALF - 0.83) * t + pad and p.z > 0.30 + (BLOCK_BELLY - 0.30) * t - pad
+
+
+def bow(K, HP):
+    """Issue 3807: the blunt armoured bow face round a recessed emitter trench, the Cordon (H8),
+    Dominion (H10) and Iron Mandate (H4) family bow (R183 (1), factions.md). The spinal jacket
+    flares into the bow block, so the Spineguard keeps its spine-gun line."""
+    import bpy
+    import bmesh
     import kit
-    rings = [octagon(HP, x, 1.17, 0.98, 0.46, BORE_Z) for x in (7.04, 6.86, 6.68, 6.51)]
+    from ships.hegemony_H10 import ion_trench
+
+    xs = (BLOCK_FLARE[0], BLOCK_FLARE[1], BLOCK_SHOULDER, BOW_FACE)
+    rings = [block_ring(HP, x) for x in xs]
+    ob = K.loft_rings('H9E_bow_block', rings, 'hgrey', grp='hull')
+    tw, th, tz = TRENCH['w'] / 2, TRENCH['h'] / 2, BORE_Z
+    cutters = [K.box('ion_trench_cutter', BORE_ROOT, BOW + 0.2, -tw, tw, tz - th, tz + th, 'hgrey', grp='hull'),
+               # The roof window (R287 run 2, as Cordon and Dominion): the lens reads from above.
+               K.box('ion_roof_cutter', BORE_ROOT + 0.20, BOW_FACE - 0.08, -tw + 0.06, tw - 0.06,
+                     tz + th - 0.02, 2.2, 'hgrey', grp='hull')]
+    for cutter in cutters:
+        cut = ob.modifiers.new(cutter.name, 'BOOLEAN')
+        cut.operation, cut.solver, cut.object = 'DIFFERENCE', 'EXACT', cutter
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.modifier_apply(modifier=cut.name)
+        bpy.data.objects.remove(cutter, do_unlink=True)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    ngons = [f for f in bm.faces if len(f.verts) > 4]
+    if ngons:
+        bmesh.ops.triangulate(bm, faces=ngons)
+    bm.to_mesh(ob.data)
+    ob.data.update()
+    bm.free()
+    K.mass('Bow face round the ion trench', ob, 'pale plate',
+           note='the jacket flares into a blunt armoured block; the trench is recessed in its face (never a protruding barrel)')
+    K.mark('bow_face', 'hull', ['facet', 'step', 'chamfer'])
+
+    # R540/R551: flush machined plates with engraved seams on the block's facets, clear of the
+    # roof window and of the saddle the block seats into.
+    def keep(p, radius):
+        window = abs(p.y) < tw + 0.05 and p.z > tz + th - 0.05 and p.x > BORE_ROOT
+        buried = p.x < 6.63 and abs(p.y) < section(p.x)[0] - 0.05 and p.z < section(p.x)[1] + 0.03
+        return window or buried
+
     floors = {}
-    acc, _ = HP.module_panels(rings, range(8), pv=0.36, gap=0.022, floor_faces=floors, line_returns=True,
-                              unit=0.75, service_half_width=.062)
+    plate_rings = [block_ring(HP, BLOCK_FLARE[1] + (BOW_FACE - 0.03 - BLOCK_FLARE[1]) * j / 4) for j in range(5)]
+    acc, _ = HP.module_panels(plate_rings, range(8), pv=0.36, gap=0.022, keep=keep, floor_faces=floors,
+                              line_returns=True, unit=0.75, service_half_width=.062)
     for material, (v, f) in acc.items():
         if v:
-            ob = K._obj(f'H9E_collar_panels_{material}', v, f, material, grp='hull', recalc_normals=False)
-            HP.finish_wells(ob, floors[material], kit.mat('dark'))
+            pob = K._obj(f'H9E_bow_panels_{material}', v, f, material, grp='hull', recalc_normals=False)
+            HP.finish_wells(pob, floors[material], kit.mat('dark'))
 
-    # Retain the kit's emitter, lens, and I1 attachment and aim contract. The kit's
-    # rectangular trench walls and coils give way to closed octagonal liner rings.
-    root = (BORE_ROOT, 0, BORE_Z)
-    depth = BOW - BORE_ROOT
-    part = HP.spinal(depth, 0.29, w=2 * hw, h=2 * hh, coils=0)
-    part.comps = [c for c in part.comps if c['name'].startswith(('emitter', 'lens'))]
+    # The shoulder band where the jacket meets the block: a trim ring with a dark seam.
+    loop = [(y, z) for _, y, z in block_ring(HP, BLOCK_FLARE[1])]
+    tube(K, 'H9E_bow_band', BLOCK_FLARE[1] - 0.05, BLOCK_FLARE[1] + 0.05,
+         offset_loop(loop, 0.045), offset_loop(loop, -0.04), 'htrim')
+    tube(K, 'H9E_bow_bandseam', BLOCK_FLARE[1] - 0.015, BLOCK_FLARE[1] + 0.015,
+         offset_loop(loop, 0.058), offset_loop(loop, -0.04), 'hgrey2')
 
-    def liner(name, role, material, profiles):
-        part.add(name, role, material, annulus(HP, [(x - BORE_ROOT, w, h, ch) for x, w, h, ch in profiles]))
+    # The bow face's armour: machined plates round the trench mouth, a lower belt, a trim frame
+    # on the mouth (the Cordon pattern at cruiser scale). The frame's face is the ship's bow.
+    face = BOW - 0.065
+    for k, (y0, y1, z0, z1) in enumerate((
+            (-tw - 0.08, tw + 0.08, tz + th + 0.045, tz + th + 0.16),
+            (-tw - 0.08, tw + 0.08, tz - th - 0.30, tz - th - 0.045),
+            (tw + 0.045, tw + 0.25, tz - th + 0.02, tz + th - 0.02),
+            (-tw - 0.25, -tw - 0.045, tz - th + 0.02, tz + th - 0.02),
+            (0.04, 0.62, BLOCK_BELLY + 0.14, tz - th - 0.36),
+            (-0.62, -0.04, BLOCK_BELLY + 0.14, tz - th - 0.36))):
+        K.box(f'H9E_bowplate_{k}', face - 0.02, face + 0.05, y0, y1, z0, z1, 'hpanel', ch=0.015, grp='hull')
+    K.box('H9E_bowtrim_t', face, BOW, -tw - 0.04, tw + 0.04, tz + th, tz + th + 0.04, 'htrim', grp='hull')
+    K.box('H9E_bowtrim_b', face, BOW, -tw - 0.04, tw + 0.04, tz - th - 0.04, tz - th, 'htrim', grp='hull')
+    for side in (1, -1):
+        y0, y1 = (tw, tw + 0.04) if side > 0 else (-tw - 0.04, -tw)
+        K.box('H9E_bowtrim_' + ('p' if side > 0 else 's'), face, BOW, y0, y1, tz - th, tz + th, 'htrim', grp='hull')
 
-    liner('liner', 'mount', 'hgrey2', (
-        (6.57, 0.70, 0.57, 0.27), (7.17, 0.75, 0.63, 0.32),
-        (7.17, 0.69, 0.57, 0.30), (7.09, 0.65, 0.53, 0.29),
-        (6.57, 0.50, 0.40, 0.21)))
-    for i, (x, w, h) in enumerate(((6.72, 0.57, 0.46), (6.84, 0.60, 0.49),
-                                   (6.96, 0.63, 0.52), (7.06, 0.66, 0.55))):
-        liner(f'coil{i}', 'body', 'htrim', (
-            (x - 0.04, w + 0.03, h + 0.03, 0.29), (x + 0.03, w + 0.03, h + 0.03, 0.29),
-            (x + 0.038, w - 0.035, h - 0.035, 0.25), (x - 0.04, w - 0.055, h - 0.055, 0.23)))
-        if i < 3:
-            liner(f'coilglow{i}', 'body', 'hblue' if i == 1 else 'hlining', (
-                (x - 0.025, w - 0.048, h - 0.048, 0.24), (x - 0.01, w - 0.039, h - 0.039, 0.24),
-                (x - 0.01, w - 0.057, h - 0.057, 0.23), (x - 0.025, w - 0.062, h - 0.062, 0.23)))
-
-    part = K.emit('I1', part, HP.frame(Vector(root), (1, 0, 0), (0, 0, 1)), 'ion_trench', keep=False)
-    fd = part.fit
-    for ob in K.coll.objects:
-        if ob.get('grp') == 'I1' and ob.get('role') != 'mount':
-            ob['gun_fixed'] = 1
-            ob['turret'] = 0
-    muzzles = [tuple(m[1]) for m in fd['muzzles']]
-    lane = dict(apex=tuple(fd['lane_from'][1]), dir=(1, 0, 0), u=(0, 1, 0), w=(0, 0, 1),
-                hu=hw, hw=hh, half=4.0, length=K.length * 0.8, what='firing lane')
-    K.fitdata.append(dict(id='I1', kind='gun', slot='F', pivot=tuple(fd['pivot'][1]), up=(0, 0, 1), mount='spinal',
-                         ring=root, rest_yaw=0.0, reach=fd['reach'], band=(-10, 0, 10, 20), muzzles=muzzles,
-                         cal=0.29, hous_r=fd['radius'], rest_pitch=0.0, lanes=[lane], aim=tuple(fd['aim'][1]), bore=fd['bore']))
-    K.features.append(dict(id='I1', kind='gun', what='ion cannon, concentric recessed accelerator', count=1,
-                           pos=root, aim=(0.0, 0.0), slot='F', weapon='ion', src='picture',
-                           note='shared emitter and lens behind a stepped octagonal liner', muzzle=muzzles,
-                           normal=(1, 0, 0), fixed=True, inv=['ion_trench']))
+    # The family accelerator (R287, R289): lined walls, nested capacitor rings, the broad blue
+    # emitter lens at the back, an inner glow and a muzzle lip, with I1 on the one F slot.
+    ion_trench(K, (BORE_ROOT, 0.0, tz), BOW_FACE - BORE_ROOT, TRENCH['w'], TRENCH['h'], coils=4, r=0.29, open_roof=True)
 
 
 def spine(K, HP):
@@ -153,12 +200,12 @@ def spine(K, HP):
 
     aft = [octagon(HP, -3.38, 0.77, 0.49, 0.25, 0.65),
            octagon(HP, -3.95, 0.66, 0.14, 0.12, 0.65)]
-    ob = K.loft_rings('H9E_spinal_jacket', [profile(6.44), profile(-2.84), *aft], 'hgrey2', grp='hull')
+    ob = K.loft_rings('H9E_spinal_jacket', [profile(6.20), profile(-2.84), *aft], 'hgrey2', grp='hull')
     K.mass('Spinal jacket', ob, 'pale plate', note='faceted panelled jacket that tapers down into the saddle')
 
     # The jacket uses the same two-size machined plate relief as the saddle, on five
     # exposed facets. The structural hoop seats interrupt the plate rows.
-    ends = [(6.28, HOOPS[0] + HOOP_HALF_LENGTH)]
+    ends = [(BLOCK_FLARE[0] - 0.04, HOOPS[0] + HOOP_HALF_LENGTH)]
     ends += [(hi - HOOP_HALF_LENGTH, lo + HOOP_HALF_LENGTH) for hi, lo in zip(HOOPS, HOOPS[1:])]
     ends += [(HOOPS[-1] - HOOP_HALF_LENGTH, -2.84)]
     for i, (hi, lo) in enumerate(ends):
@@ -321,7 +368,7 @@ def finish_shell(K, HP):
 
         def keep(p, radius):
             # Reserve the spine's saddle and every kit mount before laying plate courses.
-            return (abs(p.y) < 0.90 and -4.00 < p.x and p.z > 0.12
+            return (abs(p.y) < 0.90 and -4.00 < p.x and p.z > 0.12 or in_block(p)
                     or any((p - c).length < r + radius * 0.6 for c, r in K.keepouts))
 
         for tag, faces in (('deck', (0, 9)), ('flank', (1, 3, 6, 8)), ('belly', (4, 5))):
@@ -386,7 +433,7 @@ def meridian_trim(K, HP):
         sn = 'p' if side > 0 else 's'
         # Saddle deck-edge chine rails (broken at JOINTS and clear of T1/T2 turrets & H3 hatches).
         ID.chamfer_rail(
-            K, 'H9E_fs_rail_deck_%s' % sn, TRANSOM + 0.36, 6.18, list(JOINTS),
+            K, 'H9E_fs_rail_deck_%s' % sn, TRANSOM + 0.36, BLOCK_FLARE[0] - 0.02, list(JOINTS),
             [(2.43, 0.96), (5.30, 0.32)],
             lambda x, s=side: surf_deck(x, s * (section(x)[0] - 0.32 - 0.075)),
             step=0.22, w=0.115, h=0.042, sink=0.026, inlay=True, saddles=True,
@@ -397,7 +444,7 @@ def meridian_trim(K, HP):
         jy, jz_off = j_oct[1] if side > 0 else j_oct[2]
         jnrm = Vector((0.0, jy, jz_off)).normalized()
         ID.chamfer_rail(
-            K, 'H9E_fs_rail_spine_%s' % sn, -2.80, 6.16, list(HOOPS), [(j, 0.16) for j in JOINTS],
+            K, 'H9E_fs_rail_spine_%s' % sn, -2.80, BLOCK_FLARE[0] - 0.04, list(HOOPS), [(j, 0.16) for j in JOINTS],
             lambda x, y_=jy, z_=JACKET_Z + jz_off, n_=jnrm: (Vector((x, y_, z_)), n_),
             step=0.22, w=0.104, h=0.038, sink=0.024, inlay=True, saddles=True,
             saddle_pitch=0.96, band_clear=0.36, min_run=0.34,
@@ -456,12 +503,7 @@ def meridian_trim(K, HP):
             stud_r=0.015, stud_h=0.013,
         )
 
-    # 3b. Machined bow-collar, transom, and capacitor-hoop shoulder collars (strictly inside hull x extents).
-    bow_lp = [(y, z) for _, y, z in octagon(HP, 6.80, 1.17, 0.98, 0.46, BORE_Z)]
-    ID.shoulder_collar(
-        K, 'H9E_fs_shoulder_bow', 6.86, 7.04, bow_lp, bow_lp,
-        base_out=0.034, crown_out=0.056, sink=-0.024,
-    )
+    # 3b. Machined transom and capacitor-hoop shoulder collars (strictly inside hull x extents).
     ID.shoulder_collar(
         K, 'H9E_fs_shoulder_stern', TRANSOM + 0.04, TRANSOM + 0.16,
         [(y, z) for _, y, z in ring(TRANSOM + 0.04)], [(y, z) for _, y, z in ring(TRANSOM + 0.16)],
@@ -546,7 +588,7 @@ def meridian_trim(K, HP):
 def interior(K):
     for name, lo, hi in zip(('stern', 'midships', 'bow'),
                             (TRANSOM + 0.18, JOINTS[1] + 0.09, JOINTS[0] + 0.09),
-                            (JOINTS[1] - 0.09, JOINTS[0] - 0.09, BORE_ROOT - 0.12)):
+                            (JOINTS[1] - 0.09, JOINTS[0] - 0.09, 6.28)):
         K.deck(name + '_main', -0.23, lo, hi, inset=0.50)
         K.deck(name + '_service', -0.43, lo, hi, inset=0.59)
         for i, t in enumerate((0.08, 0.50, 0.92)):
@@ -584,7 +626,7 @@ def build(K):
     K.mass('Armoured saddle', shell, 'pale module plate',
            note='wide shoulders, pinched waist, solid transom and an armoured flat belly')
     spine(K, HP)
-    collar(K, HP)
+    bow(K, HP)
     fittings(K, HP)
     finish_shell(K, HP)
     meridian_trim(K, HP)
@@ -595,6 +637,8 @@ def build(K):
     K.colour('Steel-blue trim', BOW, STERN, 'joint rings, capacitor hoops and drive lips')
     K.colour('Implant-blue', BOW, STERN, 'interrupted flank line, recessed contacts and drive throats')
     K.change('Seat the octagonal cannon in the solid saddle.', 'Keep a clear muzzle and four distinct hoops in the Directorate trim.')
+    K.change('3807 run 1: the protruding octagonal bow collar and round bore become a blunt armoured bow block with the ion cannon in a recessed emitter trench',
+             'R183 (1) and Neon\'s #3751 audit: Cordon, Dominion and Iron Mandate all carry the trench in a blunt bow face; the jacket flares into the block so the spine-gun line stays')
     K.change('Flatten the deep keel and segment the light line.', 'Picket and Cordon set the faceted belly and panel language.')
     K.change('Add launch origins to the two flush flank doors.', 'Both serve the one hangar already in the Vanguard rules.')
     K.fix('2094 run 6: the saddle and jacket plates were bare raised tiles with no milled detail, unlike Picket H7 and Cordon H8',

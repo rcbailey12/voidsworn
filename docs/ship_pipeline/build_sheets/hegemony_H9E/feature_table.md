@@ -1,6 +1,6 @@
 # H9E Spineguard feature table
 
-Length 14.5 u. Stations below run from the bow tip. The saddle is 5.04 u wide at the shoulders (31% to 38% from the bow), or 5.09 u over the fitted model. The collar reaches 0.62 u forward of the saddle's deck edge. The muzzle stays inside the collar. The build source holds the exact positions.
+Length 14.5 u. Stations below run from the bow tip. The saddle is 5.04 u wide at the shoulders (31% to 38% from the bow), or 5.09 u over the fitted model. The bow block reaches 0.62 u forward of the saddle's deck edge. The ion trench is recessed 0.89 u into its blunt face (issue 3807). The build source holds the exact positions.
 
 ## Major masses
 
@@ -8,13 +8,13 @@ Length 14.5 u. Stations below run from the bow tip. The saddle is 5.04 u wide at
 |---|---|---|
 | Armoured saddle | hand-built | Continuous faceted shell, pinched waist, worked belly, solid stern |
 | Spinal jacket | hand-built | Raised octagonal casing, machined plates and longitudinal rails, tapered into the saddle |
-| Bow collar | hand-built | Heavy chamfered octagon with stepped concentric bore and a deeply recessed lens |
+| Bow block | hand-built | The jacket flares into a blunt armoured block, 2.2 u wide, with the ion trench recessed in its face and a roof window over the lens, the Cordon and Dominion bow (R183 (1), issue 3807) |
 
 ## Feature table
 
 | ID | Fitting | Count | Route | Station and aim |
 |---|---|---|---|---|
-| I1 | Recessed ion accelerator | 1 | kit | Mount at 6%, centreline, forward, rules slot 3, hand-built liner |
+| I1 | Recessed ion accelerator | 1 | kit | Mount at 7%, centreline, forward, rules slot 3; the shared Navy trench (1.30 by 0.74 mouth, four capacitor rings, broad blue lens, muzzle lip, trim frame) |
 | T1 | Port twin Plasma lance | 1 | kit | 33%, 1.92 u port, rests forward, rules slot 1 |
 | T2 | Starboard twin Plasma lance | 1 | kit | 33%, 1.92 u starboard, rests forward, rules slot 2 |
 | C | Capacitor hoops | 4 | hand-built | 18%, 41%, 53%, 66%, centreline, raised over the jacket with recessed contacts |
@@ -28,7 +28,7 @@ Length 14.5 u. Stations below run from the bow tip. The saddle is 5.04 u wide at
 | L | Module latch rows | 4 | kit | Mirrored pairs at the two bulkhead joints |
 | M | Bulkhead seam bands | 2 | hand-built | 46% and 73%, double steel-blue rings with a dark joint, using the Cordon section method |
 | S | Flank light runs | 6 | hand-built | One recessed channel per side per module, keyed to the hull stations and clear of the joints |
-| P | Flush panel courses | 3 | kit | Deck, flank, belly, jacket and bow collar, in two module sizes, with milled service slots and dark well floors (3122, the H7/H8 register) |
+| P | Flush panel courses | 3 | kit | Deck, flank, belly, jacket and bow block, in two module sizes, with milled service slots and dark well floors (3122, the H7/H8 register) |
 
 ## INSIDE
 
@@ -39,4 +39,4 @@ The bow contains the ion feed and capacitors beneath the armoured jacket, a crew
 | B-1 | 46.2% | Bow module joint, kinks around the jacket fittings |
 | B-2 | 73.1% | Stern module joint, ahead of the drone doors and transom equipment |
 
-Four breach anchors flank the two joints. Paired forward braking and mid-flank boarding points sit in clear skin. The collar and aft engine lips set the full model length.
+Four breach anchors flank the two joints. Paired forward braking and mid-flank boarding points sit in clear skin. The trench mouth's trim frame and aft engine lips set the full model length.
