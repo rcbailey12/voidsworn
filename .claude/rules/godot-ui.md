@@ -17,6 +17,10 @@ R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md.
 **Battle screen exception (R570, Ryan Dec 7 to 8 2026):** the battle HUD is rebuilt as the H5 deck with H6-B target info
 (issue 3350): real depth (bevelled frames, recessed wells, authored icons), "never flat" (Dec 7 22:09 UTC). That replaces "no
 panels" for the battle screen only; the one accent, Glacier for shields, the faces and 9.2 to 9.4 still hold.
+**Campaign map exception (Ryan's D2 pick, Dec 7 2026 22:30 UTC, issue 3224; built in issue 3809):** the map's left column
+uses the same real depth: a raised YOUR FLEET block with Hide fleet, raised route rows with an ivory left bar on the pick,
+and the Hunter strip only when he matters. The sector header stays unboxed words on a scrim (R578 "remove every card").
+Detail: docs/playbooks/screens.md, "The campaign map: D2 left column".
 
 9.2 **Avoid the AI-made look**: neon accent on dark slate, glass or frosted panels, pill buttons, identical cards, indigo to
 purple gradients, glowing blurs. Why: "I really like the concept but it's getting pretty busy and it also reads as AI generated

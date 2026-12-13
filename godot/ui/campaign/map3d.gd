@@ -42,6 +42,7 @@ const TOKEN_OFF := Vector3(0.0, 1.8, 3.0)   # where the fleet holds over a stop 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1448: the map's clicks use the same ui cues as the buttons   # Lime Tactical pieces for the map words (issue #344)
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")
+const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter callout
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Nemesis, read only
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
 const BACKDROP_K := 0.5       # the backdrop's strength in the Briefing build ("dimmed about half")
@@ -1785,6 +1786,8 @@ func _draw_overlay() -> void:
 	_caption_hits.clear()
 	_icon_hits.clear()
 	_body_hits.clear()
+	_nem_marks.clear()
+	nem_callout_rect = Rect2()
 	_exit_gate_marker_drawn = false
 	_exit_gate_marker_pos = Vector2.ZERO
 	var C = _C()
@@ -1828,7 +1831,12 @@ func _draw_overlay() -> void:
 				var icon_box = Rect2(tp - Vector2.ONE * icon_half, Vector2.ONE * icon_half * 2.0)
 				taken.append(icon_box); _words.append(icon_box)
 				_icon_hits[id] = icon_box
-			if d["nem"]: GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
+			if d["nem"]:
+				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
+				_nem_marks[id] = tp + Vector2(0, -20.0 * s)
+				if not _icon_hits.has(id) or not _icon_hits[id].has_point(tp + Vector2(0, -20.0 * s)):   # the diamond itself opens the callout too
+					var dbox = Rect2(tp + Vector2(-9.0, -29.0) * s, Vector2(18.0, 18.0) * s)
+					_icon_hits[id] = _icon_hits[id].merge(dbox) if _icon_hits.has(id) else dbox
 	for id in _nodes:   # larger enemy groups also keep captions off models farther on
 		if cam.is_position_behind(_nodes[id]["pos"]): continue
 		_body_hits[id] = _body_rect(id, s)
@@ -1897,17 +1905,44 @@ func _draw_overlay() -> void:
 		taken.append(Rect2(at, Vector2(cw, m))); _words.append(taken.back())
 		_caption_hits[id] = taken.back()
 		var num = int(ui.route_num(id)) if ui.has_method("route_num") else i + 1   # the same number as its row
-		GS.marker(overlay, at + Vector2(m, m) * 0.5, s, str(num if num > 0 else i + 1), ui.font_num_b, id == str(ui.picked))
+		Frames.marker(overlay, at + Vector2(m, m) * 0.5, s, str(num if num > 0 else i + 1), ui.font_num_b, id == str(ui.picked))
 		GS.halo_text(overlay, f20, Vector2(at.x + m + gp, at.y + m * 0.5 + (f20.get_ascent(fs) - f20.get_descent(fs)) * 0.5), nm, fs, GS.TEXT, s)
 	if _flying:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)
 		GS.halo_text(overlay, f14, Vector2(fr.get_center().x - w3 * 0.5, fr.end.y + 40.0 * s), t2, int(17 * s), GS.TEXT2, s)
+	_draw_nem_callout(s, left, sun_rect)
 	if not _flying and not _controls_covered() and _body_hits.has(_hot):
 		var body: Rect2 = _body_hits[_hot]
 		var color := GS.TEXT if _hot_by_key else GS.MAP_EMBER
 		if body.position.x >= left and (has_focus() if _hot_by_key else av.has(_hot)):
 			overlay.draw_rect(body.grow(3.0 * s), color, false, max(2.0, 2.0 * s))
+
+# Issue 3809 (D2 nem): the Hunter's callout. It shows only while the pointer (or the arrow keys) rests on a stop he holds,
+# never changes the picked jump, and keeps off the column, the sun and the words already drawn. nem_callout_rect is where
+# it was drawn last frame (empty when hidden), for the tip card and the headless check.
+var _nem_marks := {}
+var nem_callout_rect := Rect2()
+func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
+	if _flying or _hot == "" or not _nem_marks.has(_hot) or _controls_covered(): return
+	var C = _C(); var N = View.nemesis(C)
+	if N.is_empty() or N["dead"]: return
+	var S = View.stop(C, _nodes[_hot]["n"])
+	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "field", "event"] else "Elite fight here"
+	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.NEM], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
+	var anchor: Vector2 = _nem_marks[_hot]
+	var sz = Frames.callout_size(lines, s); var off = 28.0 * s
+	var cands = [anchor + Vector2(off, -off - sz.y), anchor + Vector2(-off - sz.x, -off - sz.y), anchor + Vector2(off, off), anchor + Vector2(-off - sz.x, off)]
+	var at: Vector2 = cands[0]; var best = INF
+	for ci in cands.size():
+		var r = Rect2(cands[ci], sz); var cost = float(ci)
+		if r.position.x < left + 8.0 * s or r.end.x > size.x - 8.0 * s or r.position.y < 8.0 * s or r.end.y > size.y - 8.0 * s: cost += 1e6
+		if r.intersects(sun_rect): cost += 1e4
+		for w in _words:
+			var ov = r.intersection(w); cost += ov.size.x * ov.size.y * 0.01
+		if cost < best: best = cost; at = cands[ci]
+	nem_callout_rect = Frames.draw_callout(overlay, anchor, at.round(), lines, s)
+	_words.append(nem_callout_rect)
 
 func _sun_rect() -> Rect2:
 	var r = sys.sun_core_radius(SUN_R) * float(sys.approach["disc_outer"])
