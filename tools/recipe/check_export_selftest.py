@@ -237,9 +237,22 @@ def _room(g, test):   # the first painted V2 room material that test accepts
 def _role(m): return (m.get('extras') or {}).get('interior_role')
 def interior_no_role(g):  # R420: a room material that names no role (a kit.py zone colour)
     _room(g, lambda m: _role(m))['extras'].pop('interior_role')
+def _bright_ok(m): return _role(m) not in ('bone', 'glass', 'glass_strut', None)
+def _room_albedo(g, m):  # a room's albedo mean as the check measures it: base colour factor x the base map's mean
+    import numpy as np
+    pbr = m.get('pbrMetallicRoughness', {}); base = CE._map_mean(g, src, {}, pbr.get('baseColorTexture'))
+    return float(np.mean(np.array(pbr.get('baseColorFactor', [1, 1, 1, 1])[:3], float) * (base if base is not None else 1.0)))
+def _brightest_wall(g):  # the brightest room the wall ceiling binds (issue 3783: the first one can be a dark Glasswright frame)
+    root, mats = _room_mats(g)
+    return max((m for m in g['materials'] if m.get('name') in mats and _bright_ok(m)), key=lambda m: _room_albedo(g, m))
 def interior_bright(g):  # R420: a wall over the shared value ceiling (the chalk-white corridor)
-    m = _room(g, lambda m: _role(m) not in ('bone', 'glass', 'glass_strut', None))
-    m['pbrMetallicRoughness']['baseColorFactor'] = [min(1.0, 4 * c) for c in m['pbrMetallicRoughness']['baseColorFactor'][:3]] + [1]
+    # The planted albedo is 1.5x the faction's wall guide on the brightest such room, measured the way the check measures it.
+    # x4 capped at 1.0 left a dark Glasswright frame (0.167) under the 0.45 guide, so no WARNING came (issue 3783).
+    import interior_trim as IT
+    m = _brightest_wall(g); pbr = m['pbrMetallicRoughness']
+    wall = IT.faction_interior(FAC).get('wall_max', IT.WALL_MAX)
+    k = max(1.5 * wall / max(_room_albedo(g, m), 1e-6), 4.0)
+    pbr['baseColorFactor'] = [k * c for c in pbr.get('baseColorFactor', [1, 1, 1, 1])[:3]] + [1]
 def _lit_room(m): return _role(m) not in ('core', None) and bool(m.get('emissiveTexture')) and max(m.get('emissiveFactor', [0])) > 0
 def _room_light(g, m):  # a room's light per unit of strength, as the check measures it: factor x the emission map's mean
     import numpy as np
@@ -520,6 +533,7 @@ if SKIPPED: print('skip', ', '.join(SKIPPED) + ': the export carries none of the
 WARN_EXPECT = dict(interior_bright='WARNING: interior palette', interior_lit='WARNING: interior palette',
                    maps_oversized='floor (allowed, R555')
 if code in CE.TRIM_MASK_PILOTS: WARN_EXPECT['trim_mask'] = 'trim+mask pilot (issue 3065)'
+if 'interior_bright' in [c[0] for c in CASES]: WARN_EXPECT['interior_bright'] = f'WARNING: interior palette: {_brightest_wall(_g0)["name"]} ('
 if globals().get('_lit0') is not None: WARN_EXPECT['interior_lit'] = f'WARNING: interior palette: {_lit0["name"]} ('
 bad = 0; base = os.path.join(src, '_selftest')
 for name, fn, want, why_must in CASES:
