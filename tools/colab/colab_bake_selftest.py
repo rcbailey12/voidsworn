@@ -82,6 +82,9 @@ class Tests(unittest.TestCase):
 
         self.assertIn("STRICT = True", checkout)
         self.assertIn('cmd.append("--strict")', checkout)
+        self.assertIn('BAKE_RES = "" #@param', checkout)
+        self.assertIn('if BAKE_RES.strip() and STRICT:', checkout)
+        self.assertIn('cmd += ["--bake-res", BAKE_RES.strip()]', checkout)
 
     def cli(self, *args):
         return subprocess.run([sys.executable, "-B", str(HERE / "colab_bake_runner.py"),
@@ -226,7 +229,7 @@ class Tests(unittest.TestCase):
             bake.plan(self.out, PIN, targets, self.inputs)
         self.assertNotEqual(self.cli("--verify", "--inputs", str(self.inputs)).returncode, 0)
 
-    def fake_build(self, name, code, inputs, job, expected=None):
+    def fake_build(self, name, code, inputs, job, expected=None, bake_res=None):
         _, refs = bake.fingerprint(name, inputs)
         texture = code + "_base.png"
         (job / texture).write_bytes(b"test map")
@@ -269,6 +272,77 @@ class Tests(unittest.TestCase):
                 patch.object(bake, "hardware", return_value="A100") as probe, \
                 patch.object(bake, "build", side_effect=self.fake_build) as build:
             yield probe, build
+
+    def test_resolution_test_changes_only_bake_size(self):
+        name = "hegemony_H10"
+        recipe = bake.read(bake.RC / "ships" / (name + ".json"))
+        steps = list(bake.ship_steps(name, self.src, None))
+        command = next(step.argv for step in steps if step.label == "bake")
+        self.assertEqual(command[-2:], [str(recipe.get("bake_res", 4096)), "64"])
+        command[-2] = "8192"
+        with patch.object(bake, "run_steps", side_effect=InterruptedError) as run:
+            with self.assertRaises(InterruptedError):
+                bake.build(name, recipe["game_code"], self.inputs, self.src, bake.sheet_fingerprint(name),
+                           bake_res=8192)
+        self.assertEqual(list(run.call_args.args[0]), steps)
+
+    def test_resolution_test_preflight(self):
+        for args, error in ((("--ships", NAME, "--strict"), "--strict"), ((), "--ships")):
+            result = self.cli("--dry-run", "--bake-res", "8192", *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        for size in ("512", "3072", "32768"):
+            result = self.cli("--dry-run", "--ships", NAME, "--bake-res", size)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--bake-res", result.stderr)
+        for size in ("1024", "8192", "16384"):
+            result = self.cli("--dry-run", "--ships", "hegemony_H10", "--bake-res", size,
+                              "--inputs", str(self.inputs))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("bake_res_override " + size, result.stdout)
+        self.assertFalse(self.out.exists())
+
+    def test_resolution_test_manifest_resume_and_verify(self):
+        name = "hegemony_H10"
+        selection = ("--ships", name)
+        override = ("--bake-res", "8192")
+        path = self.out / "run_manifest.json"
+        with self.simulated_run(*selection, *override) as (probe, _):
+            probe.side_effect = InterruptedError("disconnect before first ship")
+            with self.assertRaises(InterruptedError):
+                bake.main()
+        self.assertEqual(bake.read(path)["bake_res_override"], 8192)
+        with self.simulated_run(*selection, *override) as (_, build):
+            bake.main()
+            self.assertEqual(build.call_args.args[-1], 8192)
+        self.assertEqual(bake.read(path)["bake_res_override"], 8192)
+        for flags in ((), ("--partial",), (*selection, *override)):
+            result = self.cli("--verify", *flags)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            notice = "resolution test (bake_res_override 8192): pictures only, never publish"
+            self.assertEqual(result.stdout.splitlines().count(notice), 1)
+            self.assertIn("PASS " + name, result.stdout)
+        with self.simulated_run(*selection, *override) as (probe, build):
+            bake.main()
+            probe.assert_not_called()
+            build.assert_not_called()
+        before = path.read_bytes()
+        for flags in ((), ("--bake-res", "4096")):
+            with self.simulated_run(*selection, *flags) as (probe, build):
+                with self.assertRaisesRegex(ValueError, "use a new run name"):
+                    bake.main()
+                probe.assert_not_called()
+                build.assert_not_called()
+                self.assertEqual(path.read_bytes(), before)
+        (self.out / name / "contact.png").write_bytes(b"changed")
+        self.assertNotEqual(self.cli("--verify").returncode, 0)
+
+    def test_recipe_run_cannot_resume_as_resolution_test(self):
+        self.fixture()
+        self.assertNotIn("bake_res_override", bake.read(self.out / "run_manifest.json"))
+        with self.simulated_run("--ships", NAME, "--bake-res", "4096"):
+            with self.assertRaisesRegex(ValueError, "use a new run name"):
+                bake.main()
 
     def test_strict_preflight_stops_before_output_or_gpu(self):
         (self.inputs / (NAME + "_b0.npz")).write_bytes(b"ready")

@@ -42,6 +42,8 @@ def pin_tools(mirror, commit, work):
 
 def plan_publish(review, source, selection, recipes, commit):
     run = review.read(source / "run_manifest.json")
+    if "bake_res_override" in run:
+        raise ValueError(f"resolution test (bake_res_override {run['bake_res_override']}): pictures only, never publish")
     if "station" in selection.split(","):
         raise ValueError("Station and Outpost need the station production install")
     wanted = review.selection(run, selection)

@@ -241,7 +241,7 @@ def blender(script, *args, scene=None):
     return cmd + ["-P", str(script), "--", *map(str, args)]
 
 
-def ship_steps(name, job, ref):
+def ship_steps(name, job, ref, bake_res=None):
     """Linux equivalents of tools/recipe/1_*.bat through 7_*.bat for sheet builds."""
     recipe = RC / "ships" / (name + ".json")
     s = read(recipe)
@@ -287,8 +287,9 @@ def ship_steps(name, job, ref):
     yield Step(4, "standing_battle", standing("battle"))
     yield Step(5, "stack_cover", blender(RC / "stack_cover_selftest.py", s["faction"]))
     # bake_sheet keeps the positional B0 argument but derives masks from its own geometry.
+    resolution = s.get("bake_res", 4096) if bake_res is None else bake_res
     yield Step(5, "bake", blender(R / "bake_sheet.py", job, bake_ref,
-                                 "none", cell, s.get("bake_res", 4096), 64), f"[209] {cell} {{", True)
+                                 "none", cell, resolution, 64), f"[209] {cell} {{", True)
     yield Step(5, "surface", blender(RC / "surface_check.py", job / "surface", scene=blend), "PASS surface check")
     yield Step(5, "detail", blender(RC / "detail_check.py", job, cell, recipe, scene=blend))
     for label, flags in (("render", [f"--cam={camera}", "--views=concept,hero,side,top,below,battle"]),
@@ -407,7 +408,7 @@ def validate_ship(folder, name, code):
                 f"Bad export size or SHA-256 for {path}")
 
 
-def build(name, code, inputs, job, expected):
+def build(name, code, inputs, job, expected, bake_res=None):
     if name == "station":
         project = job / "project"
         cruiser = project / "assets/ships" / CRUISER
@@ -428,7 +429,7 @@ def build(name, code, inputs, job, expected):
             check_match(name, expected, sheet_fingerprint(name))
         for d in ("sil", "build", "glb", "export/" + code):
             (job / d).mkdir(parents=True)
-        run_steps(ship_steps(name, job, ref), job, name, expected)
+        run_steps(ship_steps(name, job, ref, bake_res), job, name, expected)
         if ref is None:
             refs = sheet_fingerprint(name)
         else:
@@ -572,20 +573,30 @@ def pinned_inputs(run):
     return pins
 
 
-def write_run(out, pin, targets, done, pins, blocked=None):
+def write_run(out, pin, targets, done, pins, blocked=None, bake_res=None):
     status = "complete" if not blocked and targets.keys() == done.keys() else "incomplete"
-    atomic_json(out / "run_manifest.json", dict(schema=1, git_sha=pin, blender=VERSION, targets=targets,
-                                               status=status, blocked=blocked or {}, inputs=pins,
-                                               gpu=sorted({r["gpu"] for r in done.values()}), completed=done))
+    run = dict(schema=1, git_sha=pin, blender=VERSION, targets=targets,
+               status=status, blocked=blocked or {}, inputs=pins,
+               gpu=sorted({r["gpu"] for r in done.values()}), completed=done)
+    if bake_res is not None:
+        run["bake_res_override"] = bake_res
+    atomic_json(out / "run_manifest.json", run)
 
 
-def verify(out, pin=None, targets=None, inputs=None, partial=False):
+def resolution_notice(size):
+    print(f"resolution test (bake_res_override {size}): pictures only, never publish")
+
+
+def verify(out, pin=None, targets=None, inputs=None, partial=False, bake_res=None):
     """Check a run folder. partial=True checks only the saved ships of a stopped batch and names the rest."""
     run = read(safe_file(out, "run_manifest.json"))
     require(run["schema"] == 1 and run["blender"] == VERSION and re.fullmatch("[0-9a-f]{40}", run["git_sha"]),
             "Invalid run manifest")
     require(pin is None or pin == run["git_sha"], "Wrong git pin")
     require(targets is None or targets == run["targets"], "Wrong target list")
+    if "bake_res_override" in run:
+        resolution_notice(run["bake_res_override"])
+    require(bake_res is None or bake_res == run.get("bake_res_override"), "Wrong bake resolution override")
     pins = pinned_inputs(run)
     if inputs is not None:
         for name, expected in pins.items():
@@ -664,7 +675,7 @@ def fingerprint(name, inputs, expected=None):
     return status, current
 
 
-def plan(out, pin, targets, inputs):
+def plan(out, pin, targets, inputs, bake_res=None):
     manifest = safe_file(out, "run_manifest.json")
     completed, pins = {}, {}
     if manifest.exists():
@@ -672,6 +683,8 @@ def plan(out, pin, targets, inputs):
         require(old["git_sha"] == pin and old["targets"] == targets and old["schema"] == 1
                 and old["blender"] == VERSION,
                 "Use a new run folder for a different pin or selection")
+        require(("bake_res_override" in old) == (bake_res is not None) and old.get("bake_res_override") == bake_res,
+                "Bake resolution override changed, use a new run name")
         completed = old["completed"]
         pins = pinned_inputs(old)
         require(completed.keys() <= targets.keys(), "Unknown completed target in run manifest")
@@ -745,6 +758,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--faction", choices=("all", *FACTIONS, "station"), help="Defaults to all ships")
     parser.add_argument("--ships", help="Comma-separated recipe IDs or game codes")
+    parser.add_argument("--bake-res", type=int, choices=(1024, 2048, 4096, 8192, 16384),
+                        help="One-off map size for named ships. Pictures only, never publish.")
     parser.add_argument("--pin", type=str.lower)
     parser.add_argument("--strict", action="store_true",
                         help="Require every selected input. Verification requires --pin and exact targets.")
@@ -758,6 +773,10 @@ def main():
                         help="With --verify: check every saved ship of a stopped batch and list the ones not baked")
     args = parser.parse_args()
     require(args.verify or not args.partial, "--partial only goes with --verify")
+    if args.bake_res is not None:
+        require(not args.strict, "--bake-res cannot be used with --strict")
+        require(args.ships and args.ships.strip(), "--bake-res requires named ships in --ships")
+        require(not args.prepare_inputs, "--bake-res cannot be used with --prepare-inputs")
     faction = args.faction or "all"
     if args.prepare_inputs:
         prepare_inputs(Path.home() / "Downloads/voidsworn_inputs", args.strict)
@@ -773,7 +792,7 @@ def main():
         check_targets = args.pin or args.ships or args.faction
         verify(args.out_dir.resolve(), args.pin,
                select(faction, args.ships) if check_targets else None,
-               inputs if args.inputs or DRIVE.exists() else None, args.partial)
+               inputs if args.inputs or DRIVE.exists() else None, args.partial, args.bake_res)
         return
     head = git("rev-parse", "HEAD")
     pin = args.pin or (head if args.dry_run else "")
@@ -785,7 +804,9 @@ def main():
     inputs = inputs.resolve()
     if faction == "station":
         print("Fresh station_T2 at 2048px, then station_outpost --t2-glb, production_check.py --outpost")
-    done, blocked, pins = plan(out, pin, targets, inputs)
+    if args.dry_run and args.bake_res is not None:
+        resolution_notice(args.bake_res)
+    done, blocked, pins = plan(out, pin, targets, inputs, args.bake_res)
     if args.strict and blocked:
         raise ValueError(f"Blocked targets: {', '.join(blocked)}. Restore inputs before baking.")
     if args.dry_run:
@@ -793,20 +814,20 @@ def main():
     require(out.parent == (DRIVE / "voidsworn_bakes").resolve(),
             "Use a run folder under MyDrive/voidsworn_bakes")
     require(not git("status", "--porcelain"), "Use a clean pinned checkout")
-    write_run(out, pin, targets, done, pins, blocked)
+    write_run(out, pin, targets, done, pins, blocked, args.bake_res)
     gpu = hardware() if targets.keys() - done.keys() - blocked.keys() else None
     for name, code in targets.items():
         if name in done or name in blocked:
             continue
         print(f"[{len(done)+1}/{len(targets)}] {name} ({code}) on {gpu}", flush=True)
         with tempfile.TemporaryDirectory(prefix="voidsworn-", dir=SCRATCH) as scratch:
-            files, refs = build(name, code, inputs, Path(scratch), pins[name])
+            files, refs = build(name, code, inputs, Path(scratch), pins[name], args.bake_res)
             check_match(name, pins[name], refs)
             done[name] = save_result(out, name, code, pin, gpu, files, refs)
-            write_run(out, pin, targets, done, pins, blocked)
+            write_run(out, pin, targets, done, pins, blocked, args.bake_res)
         print("Saved and verified", name, flush=True)
     require(not blocked, f"Incomplete bake: {len(done)}/{len(targets)} complete, blocked: {', '.join(blocked)}")
-    verify(out, pin, targets, inputs)
+    verify(out, pin, targets, inputs, bake_res=args.bake_res)
 
 
 if __name__ == "__main__":
