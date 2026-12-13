@@ -81,6 +81,8 @@ class Tests(unittest.TestCase):
         self.assertNotIn("@github.com", checkout)
 
         self.assertIn("STRICT = True", checkout)
+        self.assertIn('PURPOSE = "review" #@param ["review","final"]', checkout)
+        self.assertIn('cmd += ["--purpose", PURPOSE]', checkout)
         self.assertIn('cmd.append("--strict")', checkout)
         self.assertIn('BAKE_RES = "" #@param', checkout)
         self.assertIn('if BAKE_RES.strip() and STRICT:', checkout)
@@ -272,6 +274,49 @@ class Tests(unittest.TestCase):
                 patch.object(bake, "hardware", return_value="A100") as probe, \
                 patch.object(bake, "build", side_effect=self.fake_build) as build:
             yield probe, build
+
+    def test_review_without_approval_and_legacy_resume(self):
+        path = self.out / "run_manifest.json"
+        with self.simulated_run("--ships", NAME) as (_, build):
+            bake.main()
+            build.assert_called_once()
+        run = bake.read(path)
+        self.assertEqual(run.pop("purpose"), "review")
+        for legacy in (False, True):
+            if legacy:
+                bake.atomic_json(path, run)
+                bake.verify(self.out, purpose="review")
+            before = path.read_bytes()
+            with self.simulated_run("--ships", NAME, "--purpose", "final") as (probe, build):
+                with self.assertRaisesRegex(ValueError, "purpose changed"):
+                    bake.main()
+                probe.assert_not_called()
+                build.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+        with self.simulated_run("--ships", NAME, "--purpose", "review") as (_, build):
+            bake.main()
+            build.assert_not_called()
+        self.assertEqual(bake.read(path)["purpose"], "review")
+
+    def test_final_purpose_survives_interruption(self):
+        path = self.out / "run_manifest.json"
+        args = ("--ships", NAME, "--purpose", "final")
+        with self.simulated_run(*args) as (probe, _):
+            probe.side_effect = InterruptedError
+            with self.assertRaises(InterruptedError):
+                bake.main()
+        self.assertEqual(bake.read(path)["purpose"], "final")
+        with self.simulated_run("--ships", NAME) as (probe, _):
+            with self.assertRaisesRegex(ValueError, "purpose changed"):
+                bake.main()
+            probe.assert_not_called()
+        with self.simulated_run(*args):
+            bake.main()
+        self.assertEqual(bake.read(path)["purpose"], "final")
+        bake.verify(self.out)
+        with self.assertRaisesRegex(ValueError, "Wrong run purpose"):
+            bake.verify(self.out, purpose="review")
+        self.assertNotEqual(self.cli("--dry-run", "--purpose", "other").returncode, 0)
 
     def test_resolution_test_changes_only_bake_size(self):
         name = "hegemony_H10"
