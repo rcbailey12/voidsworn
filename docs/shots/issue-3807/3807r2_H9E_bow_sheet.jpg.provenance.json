@@ -1,0 +1,38 @@
+{
+  "source_commit": "0e36f3b335a7dd3f252b3acceba5ef9b2aabf8e8",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "3807r2_H9E_bow_sheet.jpg",
+  "date": "2026-12-13T15:23:57Z",
+  "sources": [
+    {
+      "source_commit": "0e36f3b335a7dd3f252b3acceba5ef9b2aabf8e8",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "c4953835805365c3e8e1435e4a82dcc7eed61693374f0933b2d49fa8dde251a6"
+  ],
+  "stamp_template_sha256": "1ef842692faf0222003618bd2156e6957633926c4ae3b09cc94594f8da866daf",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABPElEQVR4nO3UoQHAIBDAwC8WTPdfFpMdWnE3QVSefd4BYGZ9HQDwF4YIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIBemAwDsn4oIVAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "841d678b1f9ce1db4312e91f70be9dda6bb9afdd93d6ed93714dc1aaf3974b98"
+}

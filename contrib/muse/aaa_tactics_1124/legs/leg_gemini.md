@@ -1,6 +1,6 @@
 # Leg: Gemini on Hydrogen (the Flash seat), issue 2060
 
-Gate record: signed in with the saved Google login, no phone tap or code needed. Model picker verified on "Everyday help - 4 Hydrogen" before pasting and still on Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "Faction Command Sets and Deployment Design", https://gemini.google.com/app/98fa99e2e6b6ded8
+Gate record: signed in with the saved Google login, no phone tap or code needed. Model picker verified on "Everyday help - 4 Hydrogen" before pasting and still on Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "Faction Command Sets and Deployment Design", (private chat link removed)
 
 Response verbatim:
 

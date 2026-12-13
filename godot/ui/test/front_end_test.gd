@@ -341,7 +341,7 @@ func title_checks(snd: FakeSound) -> void:
 	check(screen.encloses(pr), "Settings fits the 1920x1080 window at Larger (bottom %d)" % int(pr.end.y))
 	check(t.settings_dim.color.a <= 0.5, "the dim behind a drawer is light (%.2f), so the battle stays in view" % t.settings_dim.color.a)
 	var sc: ScrollContainer = t.settings_panel.find_children("*", "ScrollContainer", true, false)[0]
-	check(sc.get_v_scroll_bar().max_value <= sc.size.y + 1.0, "Settings needs no scrolling at Larger")
+	check(sc.get_v_scroll_bar().max_value <= sc.size.y + 1.0, "Settings needs no scrolling at Larger (%d over %d)" % [int(sc.get_v_scroll_bar().max_value), int(sc.size.y)])
 	var unwrapped := 0; var rows := 0
 	for r in t.settings_panel.find_children("*", "HBoxContainer", true, false):
 		if r.has_meta("row_label"):
@@ -840,8 +840,11 @@ func row_hover_checks(C, ui) -> void:
 func shipyard_and_prize_checks(C, ui) -> void:
 	C.RUN["credits"] = 10000
 	for i in 12: C.RUN["fleet"].append(C.newShip(C.RUN["fleet"][0]["tpl"]))
-	C.shipyardScreen({"id": "input_yard", "stock": {"hulls": [], "mods": ["prow", "spill"], "sold": [], "cap": []}})
+	C.shipyardScreen({"id": "input_yard", "stock": {"hulls": [], "mods": ["prow", "spill", "cogitator", "prow", "spill", "cogitator", "prow"], "sold": [], "cap": []}})
 	await frames()
+	for tb in ui.page_box.find_children("*", "Button", true, false):
+		if tb.get_meta("yard_tab", "") == "market":
+			tb.pressed.emit(); await frames(); break
 	var yard := ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
 	var saved := set_scroll(yard)
 	var buy := action(ui.page_box, "buyMod", "0") as Button

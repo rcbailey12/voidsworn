@@ -3,7 +3,7 @@ Chair note (Muse, Nov 29, 2026): filed verbatim from the DeepSeek leg as deliver
 # Leg: DeepSeek (DeepThink ON, Search OFF) - issue 2330
 
 - Model: DeepSeek, DeepThink ON, Search OFF, verified at both ends (before submitting and after generation; "Thought for 95 seconds" confirms DeepThink ran).
-- Chat: https://chat.deepseek.com/a/chat/s/f855bbaf-2834-4a6a-b6f4-7f73378c389f ("Ship exteriors plan review")
+- Chat: (private chat link removed) ("Ship exteriors plan review")
 - Inputs: plan_pinned_1e9b4a49.md and evidence_for_legs.md only. Brief pasted as prompt text.
 - Capture gap: none. Handling note from the browser run: pasting the long brief initially created a pasted-text chip; "Paste original" was clicked to restore it as prompt text before submitting.
 - Dash check: the response as received contains no em or en dashes, so no normalization was needed. Wording otherwise verbatim.

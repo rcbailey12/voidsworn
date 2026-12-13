@@ -61,10 +61,10 @@ Recorded plainly: if the condition 4 proof fails, Hydrogen's ranking becomes the
 ## Legs and gates
 
 - Blind Rey: written before Neon 3037 was read, from Ryan's words and the run 12 review text; the stills were then in the relay repo the scoped token cannot read and are marked Not checked in that leg. The chair has since viewed them directly (see Evidence).
-- DeepSeek: DeepThink ON, Search OFF, verified before and after. Chat: https://chat.deepseek.com/a/chat/s/21afc5c1-c382-4a58-bcc2-69e227c0e3aa
-- Qwen: Qwen4-Max verified in the selector before sending and in the header after. Two-part send (5-file-per-message cap). Single answer, no comparison pair. Chat: https://chat.qwen.ai/c/a604e89a-d063-4e67-8f4d-85e6be266e66
-- Grok: Fast verified before and after. Chat: https://grok.com/c/ef06a651-febb-4995-9f02-93d82d2fe648. Deviation: run on the cloud browser because no device browser was available this session; Ryan's standing default is his phone browser for Grok.
-- Hydrogen (Flash seat, per Ryan's ruling): picker showed Hydrogen before and after. Chat: https://gemini.google.com/app/3bc460cb643d880c
+- DeepSeek: DeepThink ON, Search OFF, verified before and after. Chat: (private chat link removed)
+- Qwen: Qwen4-Max verified in the selector before sending and in the header after. Two-part send (5-file-per-message cap). Single answer, no comparison pair. Chat: (private chat link removed)
+- Grok: Fast verified before and after. Chat: (private chat link removed). Deviation: run on the cloud browser because no device browser was available this session; Ryan's standing default is his phone browser for Grok.
+- Hydrogen (Flash seat, per Ryan's ruling): picker showed Hydrogen before and after. Chat: (private chat link removed)
 - Paste deviation (standing): the legs received a condensed faithful form of Neon 3037 (diagnosis, non-negotiables, directions A, B and C, the pick, the risks) inside the brief rather than the full file, plus the eight pictures including the concept cards.
 
 ## Not checked

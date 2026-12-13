@@ -1,4 +1,4 @@
-# Hydrogen leg, issue 3760 (Flash seat, run on Gemini 4 Hydrogen per Ryan's Nov 29 substitution ruling and Dec 7 Hydrogen-only ruling; picker verified "Hydrogen" before submit and after generation; signed in as Ryan Bailey, no number-match step)
+# Hydrogen leg, issue 3760 (Flash seat, run on Gemini 4 Hydrogen per Ryan's Nov 29 substitution ruling and Dec 7 Hydrogen-only ruling; picker verified "Hydrogen" before submit and after generation)
 
 Verdict: Ship to playtest. Both difficulty win rates landed inside the target bands (56.7% Standard, 30.0% Veteran), the Sector 1 death trap is fixed (S2+S3 now hold ~70% of losses), and the sample sizes on sub-slices are too noisy to tune further without human hands on the build.
 

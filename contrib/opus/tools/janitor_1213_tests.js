@@ -59,6 +59,34 @@ function job(name, hold, verdict = 'done PASS Tue 12/09/2026 09:45\nall done\nsc
 }
 try {
   fs.mkdirSync(temp);
+  // Dec 13: refresh had already rotated every older backup. The ship jobs had no repo left.
+  const quietProfile = path.join(fixture, 'quiet');
+  const quietRoot = path.join(quietProfile, 'Downloads', 'voidsworn_test');
+  const quiet = { USERPROFILE: quietProfile };
+  const quietBackups = path.join(quietRoot, 'runner_backups');
+  fs.mkdirSync(path.join(quietRoot, 'board'), { recursive: true });
+  const quietReceipts = put(path.join(quietBackups, 'rotated_backups.jsonl'), '{"backup":"earlier"}\n');
+  put(path.join(quietBackups, 'rotated_stamps/earlier.tools_version.json'), 'saved');
+  put(path.join(quietRoot, 'old_pilot/ship_job_running.bat'), 'finished');
+  const quietFile = n => path.join(quietBackups, `build_b_2026120${n}_123456`, 'tools/current');
+  for (const n of [1, 2, 3]) put(quietFile(n), 'same');
+  put(path.join(quietBackups, 'build_20261201_123456/tools/only'), 'only');
+  const empty = clean('--low-space', quiet);
+  assert.match(empty, /ship checkouts: candidates 0.*no repo 1/, empty);
+  assert.match(empty, /lane backup rotation skipped: candidates 0.*backups 4.*lanes 2.*newest 3/, empty);
+  assert.equal(read(quietReceipts), '{"backup":"earlier"}\n');
+  put(quietFile(4), 'same');
+  const quietDry = clean('--dry-run', quiet);
+  assert.match(quietDry, /ship checkout skipped: .*old_pilot.*no repo/, quietDry);
+  assert.match(quietDry, /lane backup rotation for build_b: candidates in this pass 1/, quietDry);
+  assert.match(quietDry, /lane backup rotation skipped for build: candidates 0.*newest 3/, quietDry);
+  assert.match(quietDry, /would rotate backup build_b_20261201/, quietDry);
+  assert.equal(read(quietReceipts), '{"backup":"earlier"}\n');
+  const rotated = clean('--low-space', { ...quiet, PC_TEST_NOW: '2026-12-13T14:00:00Z' });
+  assert.match(rotated, /rotated out backup build_b_20261201.*disk free before \d+ bytes, after \d+ bytes/, rotated);
+  assert.equal(read(quietReceipts).trim().split('\n').length, 2);
+  assert(!fs.existsSync(quietFile(1)));
+  for (const n of [2, 3, 4]) assert.equal(read(quietFile(n)), 'same');
   git('init', '-q', '-b', 'main', seed);
   const manifest = 'godot/assets/ships/manifest.json';
   put(path.join(seed, manifest), 'original\n');
@@ -379,6 +407,7 @@ throw 'accepted the wrong restore bytes'
   const i1 = timedName('build_i', 1), i2 = timedName('build_i', 2), i3 = timedName('build_i', 3);
   const backupDecisions = output => [...output.matchAll(/^kept backup (build_[hi]_\d{8}_\d{6}):/gm)].map(match => match[1]);
   const firstPass = timed('--low-space', '12', h3);
+  assert.match(firstPass, /lane backup rotation stopped: time cap of 300 s.*candidates 6/, firstPass);
   const slowAt = firstPass.indexOf('fixture: slow backup hash');
   assert(slowAt >= 0, firstPass);
   for (const [stage, cap] of [
@@ -403,6 +432,62 @@ throw 'accepted the wrong restore bytes'
   const wrap = timed('--low-space', '14', '');
   assert.deepEqual(backupDecisions(wrap), [h1, i3, i2, i1, h3, h2]);
   assert(!fs.existsSync(resumeFile), wrap);
+
+  // A stop after the older passes still gives each checkout a reason and counts the backups.
+  for (const name of ['pilot_one', 'pilot_two']) {
+    put(path.join(timedRoot, name, 'ship_job_running.bat'), 'finished');
+    put(path.join(timedRoot, name, 'repo/keep'), 'untouched');
+  }
+  instrument(timedJanitor, 'Clear-AbandonedShipCheckouts $dryRun $mirror $capSeconds', `
+  if ($env:FIX_HOLD -eq 'target') { $env:PC_TEST_SPACE_FREE_MB = '500000' }
+  if ($env:FIX_HOLD -eq 'lock') {
+    $held = [IO.File]::Open((Join-Path $root 'lane_tools_refresh.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+  }
+  Clear-AbandonedShipCheckouts $dryRun $mirror $capSeconds`);
+  const heldRun = (hold, hour, cap = '300') => run(shell,
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', timedJanitor, '--low-space'], {
+      USERPROFILE: timedProfile, PC_TEST_NOW: `2026-12-13T${hour}:00:00Z`, PC_JANITOR_CAP_SECONDS: cap, FIX_HOLD: hold
+    });
+  const target = heldRun('target', '15');
+  const capped = heldRun('cap', '16', '1');
+  const locked = heldRun('lock', '17');
+  assert.match(locked, /lane backup rotation stopped: lane_tools_refresh\.lock unavailable.*candidates 6/, locked);
+  assert.deepEqual(backupDecisions(locked), []);
+  put(path.join(timedRoot, 'gpu_go.txt'), 'GPU not cleared: paused by the Board');
+  const paused = timed('--dry-run', '18', '');
+  for (const [report, reason] of [[target, 'free space meets target'], [capped, 'time cap'], [paused, 'PC pause']]) {
+    assert.match(report, new RegExp(`lane backup rotation stopped: ${reason}.*candidates 6`), report);
+    for (const name of ['pilot_one', 'pilot_two']) {
+      assert.match(report, new RegExp(`kept .*${name}.*ship checkout: ${reason}`), report);
+      assert.equal(read(path.join(timedRoot, name, 'repo/keep')), 'untouched');
+    }
+    assert.deepEqual(backupDecisions(report), []);
+  }
+  put(path.join(timedRoot, 'gpu_go.txt'), 'GPU cleared');
+
+  // Stand in for two sandbox accounts without changing any ownership or ACLs.
+  const blocked = path.join(temp, 'voidsworn_report');
+  put(path.join(blocked, 'small/data'), 'abc');
+  put(path.join(blocked, 'large/nested/data'), 'a'.repeat(321));
+  put(path.join(blocked, 'middle/data'), 'b'.repeat(70));
+  fs.symlinkSync(seed, path.join(blocked, 'small/link'), process.platform === 'win32' ? 'junction' : 'dir');
+  instrument(timedJanitor, '$trigger = $args[0]', `
+function Get-FolderOwner($directory) {
+  if ($directory.Name -in @('small','large')) { return 'sandbox-a' }
+  if ($directory.Name -eq 'middle') { return 'sandbox-b' }
+  return ''
+}
+function Test-FolderCleanupAccess { return $false }
+$trigger = $args[0]`);
+  const owners = process.platform === 'win32'
+    ? run(process.env.ComSpec, ['/d', '/c', 'timed-tools\\janitor.bat', '--dry-run'], { USERPROFILE: timedProfile })
+    : timed('--dry-run', '19', '');
+  assert.match(owners, /owner sandbox-a \(folders 2, listed bytes 324, incomplete sizes 0\)/, owners);
+  assert.match(owners, /owner sandbox-b \(folders 1, listed bytes 70/, owners);
+  const ranked = owners.split(/\r?\n/).filter(line => /bytes, owner sandbox-/.test(line));
+  assert.deepEqual(ranked.map(line => Number(/\((\d+) bytes/.exec(line)[1])), [321, 70, 3], owners);
+  assert.match(owners, /space would be freed: 0 bytes.*3 folders another account owns/, owners);
+  assert.equal(read(path.join(blocked, 'large/nested/data')), 'a'.repeat(321));
 
   // Probe the lock inside each step of the real rotation. Only the timed-out cat-file uses a fake Git.
   const probe = backup('build_f', 1);

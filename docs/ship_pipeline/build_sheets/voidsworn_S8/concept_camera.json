@@ -1,0 +1,20 @@
+{
+ "camera": {
+  "az": 205.65026149240234,
+  "el": 35.62735559400008,
+  "roll": 36.7058305776132,
+  "dist": 2.12982917912714,
+  "focal": 2795.9078785782854,
+  "cx": 580.7278888088714,
+  "cy": 397.86221399518035,
+  "target": [
+   0.0,
+   0.0,
+   0.0
+  ]
+ },
+ "image": 1024,
+ "source": "tools/blender/build_sheets/ships/voidsworn_S8_camera.json",
+ "r209_scale": 0.0370408102564204,
+ "note": "Converted from the sheet camera of record by contrib/opus/tools/issue3830/sheet_camera_to_recipe.py (issue 3830): the automatic stage 3 fit matched the concept sky, not the ship."
+}

@@ -18,7 +18,10 @@ CONCEPT_VIEWS = dict(top=dict(box=(235, 87, 1300, 445), flip=True),
 SHEET = dict(version=8, round='Gatehouse pilot r20', date='2026-12-08', blend='recipe stage 4')
 
 TAU = 2 * math.pi
-CANT = math.radians(24)
+# Issue 3830 (Ryan Dec 13 2026 15:06/15:07 UTC: "isn't gatehouse supposed to have the cowl centered? Right now it's offset";
+# "It looks like it's shifted to the left when you look top down"): the approved concept's guard is symmetric about the
+# centreline from above and canted only fore and aft (guard()'s s term). The old 24 degree roll about the ship's long axis
+# (CANT) threw the whole hoop to port in plan; it is gone, so the hoop, its barbettes and its roots mirror port to starboard.
 HOOP_DROP = .30     # run 10: 1.62 pressed the aft crown onto the spine
 
 
@@ -175,14 +178,16 @@ def guard(theta, across, inset=0):
     aft = max(0, (h-.44)/.56)
     drop = HOOP_DROP * aft * aft * (3-2*aft)
     crown = .30 * math.exp(-((h-.47)/.32)**2)
-    return x(s), y * math.cos(CANT) + z * math.sin(CANT), (
-        .36 - y * math.sin(CANT) + z * math.cos(CANT) + crown - drop)
+    return x(s), y, .36 + z + crown - drop
 
 
 def drive(theta, across, inset=0):
+    # Issue 3830 (Neon look_3245_colab_1213: "a separate slanted hoop wraps the stern"): the collar's height came down from 1.25
+    # to 0.90 so its inner face lies on the twin bells and the aft spine instead of standing 0.3 to 0.5 off them; the slant
+    # term is scaled to keep the approved fore and aft lean.
     y = (2.16 - inset) * math.cos(theta)
-    z = (1.25 - inset) * math.sin(theta)
-    return x(18.35 + .50*z + .325*across), y, z
+    z = (.90 - inset) * math.sin(theta)
+    return x(18.35 + .69*z + .325*across), y, z
 
 
 def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120, bevel=0.0, across_scale=1.32, shear=0.0,
@@ -322,6 +327,12 @@ def blade_tier(u, t):
 
 
 def sole_tier(u, t):
+    """Issue 3830 (Neon look_3245_colab_1213: the cones read as smooth featureless clay from below): the lower blade carries
+    the same three transverse breaks, keel cap ledges and covers as the upper one; its keel cap alternates deep satin violet
+    and the near-black heat shield plate by plate, the rest stays heat shield."""
+    if .12 < t < .38:
+        k = sum(1 for c in (1.6, 3.8, 5.6) if c / 7.0 < u)
+        return 1 if k % 2 == 0 else 2
     return 2
 
 
@@ -372,7 +383,10 @@ ARCHIVE_SLITS = tuple(Pocket((spine_u(13.64), t), (2.24 / SPINE_LENGTH, .014), .
                       for t in (.122, .378))
 ARCHIVE_BAFFLES = tuple(Pocket((spine_u(12.9), t), (.28 / SPINE_LENGTH, .028), .108, False)
                         for t in (.926, .574))
-TURRETS = (('P', 1.60, .125), ('S', 2.57, .067))
+# Issue 3830: with the hoop centred, the two null cannons sit as a mirrored pair on the hoop's upper flanks, as in the concept's
+# plan view (port at 43 degrees round the hoop, starboard its mirror), each on the same teardrop barbette.
+TURRET_THETA = .75
+TURRETS = (('P', TURRET_THETA, .10), ('S', math.pi - TURRET_THETA, .10))
 BARBETTES = tuple((theta / TAU - HOOP_SHEAR * (.355 - .5), .355, height) for _, theta, height in TURRETS)
 
 
@@ -582,35 +596,86 @@ def bow_skin(side, upper):
     return place
 
 
-def mount_strut(K, fid, a, b, *, w, r, inv):
-    from kit import HP
-    from mathutils import Matrix, Vector
+# Issue 3830 (Neon look_3245_colab_1213 crop eclipse_01, R558 one model): the old roots were round tubes about 0.3 thick (a peg
+# strut propping the ribbon on the spine) and the fore guard roots and drive yokes were truss struts. Every root is now one
+# grown web: a machined lens section, broad fore and aft and thin across, that flares out into a wide C1 fillet where it
+# leaves the spine and again where it meets the hoop, both ends sunk into their host, so the hoop and the collar read as
+# grown out of the hull. A real etched groove runs down the web's crest on both faces.
+ROOT_PROFILE = ((-.07, 1.32, .36), (0, 1.20, .31), (.07, .86, .24), (.18, .62, .185), (.34, .52, .16), (.5, .50, .155),
+                (.66, .52, .16), (.82, .58, .17), (.93, .62, .14), (1.0, .62, .11))      # ends at b, inside the band
 
-    K.emit(fid, HP.strut(a, b, w, r, machined=True), Matrix.Identity(4), inv, keep=False)
-    K.features.append(dict(id=fid, kind='strut', what='truss strut, %.1f long' % (Vector(b) - Vector(a)).length,
-                           count=1, pos=tuple(a), end=tuple(b), aim=None, src='designed',
-                           note='Machined rail and web seats', inv=[inv]))
+
+def bury_in_host(ob, host_ob, root):
+    """Issue 3830 (Neon look_3830_eclipse_r1: the fore web tips came out through the hoop's belly): a straight lens web meeting
+    a curved band leaves its broad tips beyond the band's far skin. Any web vertex whose line from the web's own root crosses
+    the host twice (in and out again) moves back to the middle of the host's wall on that line, so the end stays sunk."""
+    import bpy
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = host_ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    M = host_ob.matrix_world
+    tree = BVHTree.FromPolygons([M @ v.co for v in me.vertices], [tuple(f.vertices) for f in me.polygons])
+    ev.to_mesh_clear()
+    Mi, Mo = ob.matrix_world.inverted(), ob.matrix_world
+    moved = 0
+    for v in ob.data.vertices:
+        p = Mo @ v.co
+        d = p - root
+        length = d.length
+        if length < 1e-6:
+            continue
+        d.normalize()
+        hits, o, gone = [], root.copy(), 0.0
+        while len(hits) < 2:
+            hit = tree.ray_cast(o, d, length - gone)[0]
+            if hit is None:
+                break
+            hits.append(hit)
+            gone = (hit - root).length + 1e-4
+            o = hit + d * 1e-4
+        if len(hits) == 2:
+            v.co = Mi @ ((hits[0] + hits[1]) * .5)
+            moved += 1
+    ob.data.update()
+    return moved
 
 
-def root_shoe(K, name, a, b):
-    """A swept armour root, widest where it grows into the spine and the inner hoop face."""
+def root_shoe(K, name, a, b, scale=1.0, wide_axis=(1, 0, 0), host=None):
+    """A grown armour web from a (in the spine) to b (in the hoop or collar), widest at both roots."""
     from mathutils import Vector
 
     a, b = Vector(a), Vector(b)
     run = b - a
-    wide = Vector((1, 0, 0)) - run.normalized() * run.normalized().x
+    ax = Vector(wide_axis)
+    wide = ax - run.normalized() * run.normalized().dot(ax)
     wide.normalize()
     thin = run.cross(wide).normalized()
-    rings, along = [], []
-    for q, w, h in ((0, .37, .22), (.15, .41, .22), (.32, .34, .18), (.57, .28, .16),
-                    (.75, .28, .165), (.9, .33, .19), (1, .26, .12)):
-        c = a + q * run + .10 * math.sin(math.pi * q) * thin
-        rings.append([c + w * math.cos(TAU*j/24) * wide + h * math.sin(TAU*j/24) * thin for j in range(24)])
+    rings, along, relief = [], [], []
+    n = 32
+    for q, w, h in ROOT_PROFILE:
+        c = a + q * run + .06 * math.sin(math.pi * min(1, max(0, q))) * thin
+        ring = []
+        for j in range(n):
+            ang = TAU * j / n
+            cw, sh = math.cos(ang), math.sin(ang)
+            # lens section: crisp fore and aft edges, a crowned face either side; an etched groove on each crown
+            groove = ETCH * .9 if abs(abs(cw) - 0.0) < .08 and .1 < q < .9 else 0.0
+            fw = w * scale * math.copysign(abs(cw) ** .85, cw)
+            fh = (h * scale - groove) * math.copysign(abs(sh) ** .55, sh)
+            ring.append(c + fw * wide + fh * thin)
+            relief.append(groove)
+        rings.append(ring)
         along.append(q * run.length)
     ob = K.loft_rings(name, rings, 'shade2')
+    if host is not None:
+        print('%s: %d vertices sunk back inside %s' % (name, bury_in_host(ob, host, a), host.name))
+    cut_relief(ob, relief)
     frame(ob, *ring_frame(rings, along))
-    crisp(ob)
-    K.mass(name, ob, 'sculpted armoured hoop root shoe')
+    crisp(ob, angle=30)
+    K.mass(name, ob, 'grown armour web: lens section flaring into C1 fillets at the spine and the hoop')
+    return ob
 
 
 def archive_baffles(K):
@@ -643,13 +708,17 @@ def build(K):
     # Run 17 (Neon #3162: the spine used two near-identical dark tones, a blank purple pipe): the waterlines are real recessed
     # courses too, so the spine reads in three tiers, a lighter dusk violet deck between the deck-edge courses, deep satin
     # violet flanks and a near-black heat-shield belly, each change of tier at a real cut.
+    # issue 3830 (Neon: the central belly read as smooth featureless clay from below): two etched keel lines either side of
+    # the keel course and four inset belly covers, the same machined language as the deck.
     spine_around = [(.16, .020, B), (.34, .020, B), (.75, .018, B),
-                    (.25, .005, E), (0, .010, B), (.5, .010, B)]
+                    (.25, .005, E), (0, .010, B), (.5, .010, B), (.66, .005, E), (.84, .005, E)]
     spine_along = [(.36, .0028, E), (.55, .0045, B), (.74, .0028, E)]
     hu, ht = .03 / 17.2, .03 / 6.0
     spine_covers = [(u0, u1, t0, t1, hu, ht) for u0, u1, t0, t1 in (
         (.40, .50, .44, .48), (.40, .50, .02, .06),            # archive access, port and starboard flanks
-        (.60, .70, .19, .23), (.60, .70, .27, .31))]           # drive feed covers either side of the crest etch
+        (.60, .70, .19, .23), (.60, .70, .27, .31),            # drive feed covers either side of the crest etch
+        (.20, .30, .69, .73), (.20, .30, .77, .81),            # issue 3830: forward belly covers either side of the keel
+        (.63, .72, .69, .73), (.63, .72, .77, .81))]           # issue 3830: aft belly covers under the Archive
     spine = skin(K, 'Hull pressure spine', SPINE, archive_spine, (spine_along, spine_around), .18,
                  ('shade2', 'shade', 'violet'), base=(34, 40), covers=spine_covers, mirror=.25, band_of=spine_tier,
                  pockets=BRIDGE_PORTS + ARCHIVE_SLITS + ARCHIVE_BAFFLES,
@@ -667,10 +736,11 @@ def build(K):
     blade_covers = [(.585, .655, .18, .32, .03 / 7.0, ht_b), (.68, .76, .18, .32, .03 / 7.0, ht_b)]
     for side, letter in ((1, 'P'), (-1, 'S')):
         for upper, label in ((1, 'shade'), (-1, 'sole')):
+            # issue 3830: the sole (lower) blade takes the upper blade's seams and covers too, not a bare skin
             skin(K, letter + ' bow ' + label, BOW, bow_skin(side, upper),
-                 (blade_along, blade_around if upper > 0 else ()), .22,
+                 (blade_along, blade_around), .22,
                  ('shade2', 'violet', 'shade'), cheek=True, base=(30, 36),
-                 covers=blade_covers if upper > 0 else (), band_of=blade_tier if upper > 0 else sole_tier)
+                 covers=blade_covers, band_of=blade_tier if upper > 0 else sole_tier)
     # The guard: dark gunmetal, one value step off the spine, standing free of it. Thin corona lines run in its two
     # recessed edge courses, as on the concept and the installed Eclipse rims.
     # Run 17 (Neon #3162: one flat matte coat round the whole hoop, its 2.64 wide band unarticulated): eight canted armour
@@ -693,14 +763,23 @@ def build(K):
     forward_spine_collar(K)
     archive_baffles(K)
 
+    def across_axis(f, theta, across, inset):
+        a_, b_ = Vector(f(theta, across + .05, inset)), Vector(f(theta, across - .05, inset))
+        return tuple((a_ - b_).normalized())
+
+    # Issue 3830: every root is a grown web (root_shoe), mirrored port to starboard now the hoop is centred; the fore roots and
+    # the drive yokes were truss struts.
     for side, letter in ((1, 'P'), (-1, 'S')):
-        mount_strut(K, 'fore' + letter, (x(7.9), side*.94, -.18),
-                    guard(-1.10 if side > 0 else -2.13, -.33, .23), w=.34, r=.055, inv='guard_roots')
-        root_shoe(K, 'Aft root shoe ' + letter, (x(14.92), side*.86, .21),
-                  guard(1.06 if side > 0 else 2.08, .32, .22))
-        mount_strut(K, 'Yoke' + letter, (x(17.9), side*.46, -.62),
-                    drive(-1.20 if side > 0 else -math.pi+1.20, 0, .13), w=.28,
-                    r=.05, inv='drive_yoke')
+        # the web's broad side lies along the band's own across direction where it lands, so its end stays inside the band
+        th = -1.10 if side > 0 else math.pi + 1.10
+        root_shoe(K, 'Fore root web ' + letter, (x(7.9), side*.80, -.30), guard(th, -.33, .14), scale=.85,
+                  wide_axis=across_axis(guard, th, -.33, .14), host=hoop_ob)
+        th = 1.06 if side > 0 else math.pi - 1.06
+        root_shoe(K, 'Aft root shoe ' + letter, (x(14.92), side*.78, .18), guard(th, .32, .14),
+                  wide_axis=across_axis(guard, th, .32, .14), host=hoop_ob)
+        th = -1.20 if side > 0 else -math.pi + 1.20
+        root_shoe(K, 'Drive yoke web ' + letter, (x(17.9), side*.40, -.52), drive(th, 0, .08), scale=.62,
+                  wide_axis=across_axis(drive, th, 0, .08))
 
     def _teardrop_fairing(name, p_root, p_top, rx_f, rx_a, ry_f, r_top, mat_name='violet',
                           tail_taper=0.38, host_ob=None, n=44):
@@ -768,7 +847,7 @@ def build(K):
         p = Vector(guard(theta, -.29, .027))
         # EW-1 run 5: sculpted wide concave-flared violet teardrop hoop-blister fairing conforming directly to the canted
         # guard hoop skin (mid-wall buried root: zero underside poke-through, zero gap) and sweeping generously aft.
-        base = p + Vector((0, 0, .215 if letter == 'P' else .09))
+        base = p + Vector((0, 0, .15))
         _teardrop_fairing('Faired bearing ' + letter, p - Vector((0, 0, .06)), base,
                           rx_f=.56, rx_a=1.08, ry_f=.50, r_top=.33, mat_name='violet',
                           tail_taper=0.42, host_ob=hoop_ob, n=44)
@@ -891,9 +970,11 @@ def build(K):
         acr = (acr - n * acr.dot(n)).normalized()
         return p, n, acr
 
+    # Issue 3830: the barbettes now sit mirrored at t 0.126 and 0.388 (footprint +-0.026), so the sectors mirror too
     hoop_sectors = [
-        ('up_p',  0.070, 0.185, 0.74, 2),   # upper port hero flank (between HOOP_PORTS and TP)
-        ('crown', 0.295, 0.370, 0.78, 2),   # aft dorsal crown between TP and TS barbettes
+        ('up_p',  0.045, 0.098, 0.74, 1),   # upper port flank (between HOOP_PORTS and TP)
+        ('crown', 0.168, 0.346, 0.78, 3),   # dorsal crown between the TP and TS barbettes
+        ('up_s',  0.402, 0.455, 0.74, 1),   # upper starboard flank (between TS and HOOP_PORTS), mirror of up_p
         ('lo_s',  0.580, 0.720, 0.74, 3),   # lower starboard arc
         ('lo_p',  0.780, 0.920, 0.74, 3),   # lower port arc
     ]
@@ -909,7 +990,7 @@ def build(K):
         FS.surface_crown_ridge(K, 'E15_trim_hoop_crown_%s' % tag, h_pts, h_nrm, h_acr, h_hw,
                                h=0.115, sink=0.042, segments=segs)
     # Matching fore-edge armored curb rails on the upper-port and lower-arc hoop sectors (inboard of fore corona course)
-    for tag, t0, t1 in (('up_p', 0.070, 0.185), ('lo_s', 0.580, 0.720), ('lo_p', 0.780, 0.920)):
+    for tag, t0, t1 in (('up_p', 0.045, 0.098), ('up_s', 0.402, 0.455), ('lo_s', 0.580, 0.720), ('lo_p', 0.780, 0.920)):
         ts_c = [t0 + (t1 - t0) * i / 10 for i in range(11)]
         c_pts, c_nrm, c_acr = [], [], []
         for t_ in ts_c:
@@ -920,7 +1001,7 @@ def build(K):
         FS.bevel_curb_rail(K, 'E15_trim_hoop_curb_%s' % tag, c_pts, c_nrm, c_acr, [0.090] * len(ts_c),
                            h=0.056, sink=0.036)
     # Canted satin metallic bevel trim ribs accenting the Guard hoop's signature diagonal armor breaks (clear of TP/TS/ports)
-    for bi, t_brk in enumerate((0.17, 0.67, 0.83)):
+    for bi, t_brk in enumerate((0.17, 0.308, 0.67, 0.83)):     # 0.308 (issue 3830): the mirror of the 0.17 rib (on the 0.33 break)
         us_b = [0.15 + 0.70 * i / 6 for i in range(7)]
         b_pts, b_nrm, b_up = [], [], []
         for u_ in us_b:

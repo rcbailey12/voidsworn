@@ -1,4 +1,4 @@
-# Leg: Qwen (selector Qwen3.8-Max: the chat defaulted to Qwen3.7-Plus, switched and verified before sending, header confirmed after; pictures attached; chat https://chat.qwen.ai/c/8359c9af-0e99-40fb-8f69-caf809870ef7; Nov 13, 2026, 11:09-11:20 CST)
+# Leg: Qwen (selector Qwen3.8-Max: the chat defaulted to Qwen3.7-Plus, switched and verified before sending, header confirmed after; pictures attached; chat (private chat link removed); Nov 13, 2026, 11:09-11:20 CST)
 
 DESIGN PACK: VESPER REACH STATION T2, HEGEMONY FLEET STATION, WRITE-OFF STATE
 Voidsworn issue 654. Build reference: R206 (Ryan, Nov 11, 2026, "T2 damaged"). Build path: issue 373 via the ship recipe once this sheet passes (R203). Audience: Opus build-sheet designer. Everything needed to start is here; items marked [CALL] are this leg's design calls; items in section 9 belong to the Board.

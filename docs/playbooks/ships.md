@@ -344,7 +344,10 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    rebuild or install (the Wave 4 one-rebake-per-faction pass, a replacement build, or any publish into build\godot), the Board
    shows Ryan that ship's final views: full-size close-camera crops at cams 26 and 170 of the exact build that will be baked,
    labelled with revision and stage. The rebake runs only after his OK in chat, and the Board records that OK in the job's
-   issue body. Review and pilot bakes that make those views are not gated. Why: "For the final rebake and everything, I
+   issue body. Review and pilot bakes that make those views are not gated. A ship whose OK'd review bake was verified at a
+   main pin and is still current at the install pin (`tools/colab/stale_bakes.py`: anything but REBAKE) is installed from
+   that bake with no rebake (R584, Ryan Dec 13 2026: "I don't know why we would rebake something that hasn't changed at
+   all"). Why: "For the final rebake and everything, I
    definitely want final views on any ship before the rebake/build so any other feedback I have can get addressed then".
 18. **Surfaces are built, laid out with intent and detailed everywhere (R549, Ryan, Dec 4 2026).** For every hard-plate hull,
    part and solid prop (station, shipyard, wreck):
@@ -720,7 +723,7 @@ we don't run into the issues of before with just empty looking husks". What he w
 
 | Step | What | Where | Seat |
 |---|---|---|---|
-| A | Direction pictures, three per faction | Concept job from the factions.md directions; Muse supplies written ideas and research | Codex image generation (R451) |
+| A | Direction pictures, three per faction | Concept job from the factions.md directions; Muse supplies written ideas and research | Neon on Nano Banana 3 (R581) |
 | B | Ryan picks one direction per faction | one sheet per faction, the Board's pick stated | Ryan |
 | C | Fleet brief: feature table per ship | docs/ship_pipeline/fleets/FACTION.md | Board or an Opus helper (high effort) |
 | D | The build sheet per ship (R203, R209, R213): one Blender blockout designed from the accepted concept, true views, feature table, INSIDE section, changes from the picture | docs/ship_pipeline/build_sheets/SHIP/ | Board-assigned Blender builder (RULEBOOK 2.6); Board checks beside the concept, Ryan looks |
@@ -759,7 +762,8 @@ battle shots, before and after, at cameras 170 and 26, on ships and effects toge
 fixes such as issue 2460's struts, the damage foundation, the contrast pick and the per-detail kit) are not rebaked one by
 one. Each faction is rebaked once, when its per-detail kit lands, with every pending fix for its ships folded in; a
 separate partial rebake (such as the 21-ship 2460 list) is not run. Why: Ryan: "I'd rather be comprehensive at once with the
-fixes so we don't lose anything or cause conflicts" (Dec 1 15:46 UTC).
+fixes so we don't lose anything or cause conflicts" (Dec 1 15:46 UTC). A ship with no pending fix whose OK'd review bake is
+still current is not rebaked at all (R584).
 
 Captures and benches use the new builds (R368, Ryan, Nov 20 2026: "we need to start using the actual new ships for references rather than the old builds"): `godot/render/hull_age.gd` labels each ship NEW or OLD from the tracked manifest, `HullAge.guard` refuses old hulls in a reference run unless ALLOW_OLD_HULLS=1, and O1_37 is the named teaching exception (issues 1767, 1791). NEW means the layout only, not the approved model (issue 1291).
 
@@ -849,7 +853,7 @@ results, and every change made to the sheet. A build pull request without it com
 The Board assigns the Blender build and recipe run under RULEBOOK 2.6. Keep the Blender specialization and
 existing assignments. Follow the dated routing in contrib/opus/LOOP.md "The seats" for new tasks, including
 tool repairs and captures. Codex makes concept pictures. Muse supplies written design, research and optional
-feedback on finished work (R451, R541). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
+feedback on finished work (R451, drawing half superseded by R581; R541). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
 puts one image in front of Ryan. Hand a picture back to the Board whenever a gate passes but the ship looks wrong:
 a pass on the numbers is not a pass on the look.
 
@@ -953,7 +957,8 @@ Fit each course to its own face and split the space between frames evenly. Check
    5080 spot-checks, `tools/colab/colab_bake_runner.py` runs headless Blender stages in Linux Colab with pre-flight
    input/bundle guards and build-sheet fallbacks for missing reference sheets; launch in regular Windows Chrome (not T3's
    embedded browser) and verify synced outputs locally with `tools/colab/SYNC_FROM_DRIVE_CHECK.bat` `--strict` before
-   publishing into `build\godot`.
+   publishing into `build\godot`. Before publishing or pinning a rebake, list saved bakes that a later shared fix makes
+   stale with `python tools/colab/stale_bakes.py --pin <main sha> <run folders>` (#3839; tools/colab/README.md).
 
 Priorities Ryan set: P1 engine and lighting first, no rebakes (1678 import fixes and LODs, 1679 AO light and reflection
 gradient, sharing its sheet with 1463 SG); P2 folds into active bakes (1680 map bands and re-exports, 1422 Eclipse relief,

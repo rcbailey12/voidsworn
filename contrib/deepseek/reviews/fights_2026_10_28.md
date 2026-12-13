@@ -1,6 +1,6 @@
 # DeepSeek blind leg: encounter and boss fight audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink and Search on; chat https://chat.deepseek.com/a/chat/s/449e2f2a-c4cc-4623-b2ee-57d1e0215077). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Evidence pack: the Oct 28 battle program fights pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (DeepSeek, DeepThink and Search on; chat (private chat link removed)). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Evidence pack: the Oct 28 battle program fights pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 1. Proof of reading
 

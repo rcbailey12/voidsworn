@@ -903,6 +903,123 @@ function checkFinishedOutputs() {
   assert.match(watcherBat, /:disk_janitor\r?\n[\s\S]+?watcher-low-space/);
   console.log('PASS #3363: four finished-output proofs, protected inputs, patch restoration, reports and 250 GiB watcher trigger');
 }
+function checkClosedJobs() {
+  const pc = path.join(fixture, 'closed/Downloads/voidsworn_test');
+  const board = path.join(pc, 'board');
+  const saved = path.join(board, 'kept_saves_20261201');
+  const api = path.join(fixture, 'closed-api');
+  const github = require(path.join(tools, 'janitor_neon_tests.js')).fixtureGitHub(api, put);
+  const source = path.join(fixture, 'closed-source');
+  const opts = { USERPROFILE: path.join(fixture, 'closed'), PC_TEST_GH: github.exe,
+    PC_TEST_SOURCE: source, PC_TEST_MIRROR: path.join(pc, 'repo-mirror.git') };
+  git('init', '-q', '-b', 'main', source);
+  put(path.join(source, 'note.md'), 'clone evidence');
+  git('-C', source, 'add', '.');
+  git('-C', source, 'commit', '-qm', 'closed job base');
+  const merged = git('-C', source, 'rev-parse', 'HEAD');
+  git('-C', source, 'checkout', '-qb', 'unmerged');
+  git('-C', source, 'commit', '-q', '--allow-empty', '-m', 'unmerged');
+  const unmerged = git('-C', source, 'rev-parse', 'HEAD');
+  git('-C', source, 'checkout', '-qb', 'board/pc-out-2964');
+  put(path.join(source, 'result/big.blend'), 'rebuildable');
+  git('-C', source, 'add', '.');
+  git('-C', source, 'commit', '-qm', 'Board relay');
+  git('-C', source, 'checkout', '-q', 'main');
+  git('clone', '-q', '--mirror', source, opts.PC_TEST_MIRROR);
+  const states = {};
+  const receipt = (name, commit, bytes = 'rebuildable') => put(path.join(pc, name, 'rebuild_receipt.json'),
+    JSON.stringify({ commit, outputs: [{ path: 'big.blend', rebuildable: true,
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex') }] }));
+  const job = (name, issue, state = 'closed') => {
+    states[issue] = state;
+    if (issue === 2964) put(path.join(pc, name, 'relay_found.txt'), 'board/pc-out-2964 result\n');
+    else if (issue !== 3551) receipt(name, merged);
+    return put(path.join(pc, name, 'big.blend'), 'rebuildable');
+  };
+  const removed = [job('job3551_chorus', 3551), job('board/issue-2964', 2964)];
+  const receiptOnly = job('opus2910', 2910);
+  const receiptReport = `would remove (receipt only, not proven): ${receiptOnly} (${fs.statSync(receiptOnly).size} bytes, rebuild from ${merged})`;
+  const evidence = ['proof.png', 'nested/proof.jpg', 'two/note.txt', 'one/note.txt', 'm.json', 'README.md', 'job.log'];
+  for (const file of evidence) put(path.join(pc, 'job3551_chorus', file), file);
+  const relay = path.join(fixture, 'closed-relay');
+  opts.PC_TEST_RELAY2_SOURCE = relay;
+  git('init', '-q', '-b', 'pc-out-3551', relay);
+  put(path.join(pc, 'job3551_chorus/relay_receipt.txt'), 'relay2/pc-out-3551 result\n');
+  put(path.join(relay, 'result/big.blend'), 'rebuildable');
+  for (const suffix of ['.blend.gz', '.GLB', '.exr']) {
+    const bytes = Buffer.from([0, 255, 13, 10, suffix.length]);
+    removed.push(put(path.join(pc, 'job3551_chorus/sub/model' + suffix), bytes));
+    put(path.join(relay, 'result/sub/model' + suffix), bytes);
+  }
+  put(path.join(relay, 'result/sub/edited.glb'), 'old');
+  git('-C', relay, 'add', '.');
+  git('-C', relay, 'commit', '-qm', 'published bytes');
+  git('-C', relay, 'branch', 'pc-out-stale');
+  git('clone', '-q', '--mirror', relay, path.join(pc, 'relay2-mirror.git'));
+  git('-C', relay, 'branch', '-d', 'pc-out-stale');
+  states[3568] = 'closed';
+  put(path.join(pc, 'job3568_stale/relay_receipt.txt'), 'relay2/pc-out-stale result\n');
+  const unproved = [
+    put(path.join(pc, 'job3568_stale/big.blend'), 'rebuildable'),
+    put(path.join(pc, 'job3551_chorus/sub/loose.blend'), 'unique'),
+    put(path.join(pc, 'job3551_chorus/sub/edited.glb'), 'new'),
+    job('job3566_unmerged', 3566), job('job3567_changed', 3567),
+    put(path.join(pc, 'opus2910/other.glb'), 'rebuildable')
+  ];
+  receipt('job3566_unmerged', unmerged);
+  receipt('job3567_changed', merged, 'earlier version');
+  const kept = [
+    job('job3552_open', 3552, 'open'), job('job3553_unknown', 3553, null), job('job3554_list', 3554),
+    job('job3555_wip', 3555), job('job3556_recent', 3556), job('job3557_busy', 3557),
+    job('job3558_paid', 3558), job('job3559_mismatch', 3559), job('board_b/issue-3560', 3560),
+    job('job3561_count', 3561), job('job3562_work', 3562), job('board/issue-3563', 3563),
+    put(path.join(pc, 'job3551_chorus/runs/unproven.glb'), 'private'),
+    put(path.join(pc, 'job3551_chorus/own.blend1'), 'private'),
+  ];
+  put(path.join(pc, 'job3562_work/WIP.txt'), 'still editing');
+  put(path.join(board, 'issue-3563/status.json'), JSON.stringify({ status: 'running', finished: false }));
+  put(path.join(pc, 'janitor_keep.txt'), path.join(pc, 'job3554_list'));
+  put(path.join(pc, 'queue/busy.bat'), 'set "JOB=job3557_busy"');
+  for (const file of ['receipts.jsonl', 'manifest.jsonl']) put(path.join(pc, 'job3558_paid', file), '{}');
+  put(path.join(pc, 'job3559_mismatch/log.txt'), 'new');
+  put(path.join(saved, 'job3559_mismatch/log.txt'), 'old');
+  put(path.join(saved, 'job3561_count/extra.txt'), 'old');
+  const clean = path.join(pc, 'job3564_clean/src');
+  const recentJob = path.join(pc, 'opus3565');
+  const recentClone = path.join(recentJob, 'src');
+  for (const dir of [clean, recentClone]) git('clone', '-q', '--no-hardlinks', source, dir);
+  states[3564] = states[3565] = 'closed';
+  put(path.join(api, 'issue-states.json'), JSON.stringify(states));
+  dateTree(pc, old);
+  fs.utimesSync(kept[4], recent, recent);
+  const twelveHours = new Date('2026-12-01T01:00:00Z');
+  fs.utimesSync(recentJob, twelveHours, twelveHours);
+  const preview = ps(janitor, ['--dry-run'], opts);
+  assert.match(preview, /would save 8 evidence files/);
+  assert(removed.every(exists) && exists(receiptOnly) && !exists(path.join(saved, 'job3551_chorus')));
+  const log = ps(janitor, ['--low-space'], opts);
+  assert.match(log, /saved and verified 8 of 8 evidence files/);
+  assert(exists(receiptOnly), receiptOnly + '\n' + log);
+  assert(preview.includes(receiptReport), preview);
+  assert(log.includes(receiptReport), log);
+  for (const file of unproved) {
+    assert(exists(file), file + '\n' + log);
+    assert(log.includes(`kept: no recovery proof ${file} (${fs.statSync(file).size} bytes)`), log);
+  }
+  assert(!exists(clean) && exists(recentClone), log);
+  assert.equal(fs.readFileSync(path.join(saved, 'job3564_clean/src/note.md'), 'utf8'), 'clone evidence');
+  for (const file of removed) {
+    assert(!exists(file), file + '\n' + log);
+    assert(log.includes('removed ' + file + ' (') && log.includes('bytes, closed issue #'));
+  }
+  for (const file of kept) assert(exists(file), file + '\n' + log);
+  for (const file of evidence)
+    assert.equal(fs.readFileSync(path.join(saved, 'job3551_chorus', file), 'utf8'), file);
+  assert.equal(fs.readFileSync(path.join(saved, 'job3559_mismatch/log.txt'), 'utf8'), 'old');
+  assert.match(log, /evidence count mismatch/);
+  assert.match(log, /evidence copy mismatch/);
+  console.log('PASS #3854: closed jobs, verified evidence, age, WIP, protected paths, queue and failed proofs');
+}
 function checkBoardRelayClones() {
   const testProfile = path.join(fixture, 'relay-pc');
   const pc = path.join(testProfile, 'Downloads', 'voidsworn_test');
@@ -923,51 +1040,51 @@ function checkBoardRelayClones() {
   git('-C', code, 'add', '.');
   git('-C', code, 'commit', '-qm', 'relay base');
   git('clone', '-q', '--mirror', code, source);
-  const open = 'issue-3380';
+  const mixed = 'issue-3380';
   const closed = 'issue-3381';
   const unknown = 'issue-3382';
-  const ancestor = relayClone(open, 'neon-r1');
+  const ancestor = relayClone(mixed, 'neon-r1');
   const pin = git('-C', ancestor, 'rev-parse', 'HEAD');
   git('-C', code, 'commit', '--allow-empty', '-qm', 'advance main');
   git('--git-dir', source, 'fetch', '-q', code, 'main:main');
   assert(!git('ls-remote', '--heads', source).includes(pin), 'the old pin is not advertised');
   git('clone', '-q', '--mirror', source, pcMirror);
-  const tip = relayClone(open, 'neon-spec');
+  const tip = relayClone(mixed, 'neon-spec');
   // Artoo on PR 3383: an ignored, unrelayed model or bake keeps the clone; only Godot's import cache may go.
   put(path.join(tip, '.godot', 'imported', 'hull.ctex'), 'rebuildable import cache');
-  const ignoredArt = relayClone(open, 'ignored-ship');
+  const ignoredArt = relayClone(mixed, 'ignored-ship');
   put(path.join(ignoredArt, 'cache', 'generated.glb'), 'ignored unrelayed ship model');
   // Artoo on PR 3385: an ignored .godot/ folder is checked file by file, so an unknown file inside it keeps the clone.
-  const ignoredGodot = relayClone(open, 'ignored-godot-keep');
+  const ignoredGodot = relayClone(mixed, 'ignored-godot-keep');
   put(path.join(ignoredGodot, '.godot', 'imported', 'hull.ctex'), 'rebuildable import cache');
   put(path.join(ignoredGodot, '.godot', 'keep', 'one-off.glb'), 'unknown file in the ignored cache folder');
-  const tracked = relayClone(open, 'tracked-change');
+  const tracked = relayClone(mixed, 'tracked-change');
   put(path.join(tracked, 'tracked.txt'), 'edited');
-  const untracked = relayClone(open, 'untracked-file');
+  const untracked = relayClone(mixed, 'untracked-file');
   git('-C', untracked, 'config', 'status.showUntrackedFiles', 'no');
   put(path.join(untracked, 'new.txt'), 'not committed');
-  const unpublished = relayClone(open, 'private-head');
+  const unpublished = relayClone(mixed, 'private-head');
   git('-C', unpublished, 'commit', '--allow-empty', '-qm', 'unpublished HEAD');
   git('--git-dir', pcMirror, 'fetch', '-q', unpublished, 'HEAD:refs/heads/private-head');
-  const localHistory = relayClone(open, 'private-history');
+  const localHistory = relayClone(mixed, 'private-history');
   git('-C', localHistory, 'commit', '--allow-empty', '-qm', 'reflog-only work');
   git('-C', localHistory, 'reset', '-q', '--hard', 'origin/main');
-  const newest = relayClone(open, 'codex-r2');
-  const processPath = relayClone(open, 'in-use');
-  const kept = relayClone(open, 'listed');
+  const newest = relayClone('issue-3383', 'codex-r2');
+  const processPath = relayClone('issue-3384', 'in-use');
+  const kept = relayClone('issue-3385', 'listed');
   put(path.join(pc, 'janitor_keep.txt'), path.join(kept, 'tracked.txt') + '\n');
-  const stash = relayClone(open, 'stashed');
+  const stash = relayClone(mixed, 'stashed');
   put(path.join(stash, 'tracked.txt'), 'stash this');
   git('-C', stash, 'stash', 'push', '-qm', 'unpublished stash');
-  const linked = relayClone(open, 'has-worktree');
+  const linked = relayClone(mixed, 'has-worktree');
   const worktree = path.join(fixture, 'linked-board-worktree');
   git('-C', linked, 'worktree', 'add', '-q', '--detach', worktree);
-  const linkedCheckout = checkout(open, 'linked-checkout');
+  const linkedCheckout = checkout('issue-3386', 'linked-checkout');
   git('-C', linked, 'worktree', 'add', '-q', '--detach', linkedCheckout);
   const closedNewest = relayClone(closed, 'only-clone');
   const unknownNewest = relayClone(unknown, 'unknown-issue');
-  const result = put(checkout(open, 'shots/proof.png'), 'result outside the clone');
-  const notDirect = relayClone(open, 'outer/inner-clone');
+  const result = put(checkout(mixed, 'shots/proof.png'), 'result outside the clone');
+  const notDirect = relayClone(mixed, 'outer/inner-clone');
 
   // Issue 3403: joined cloud pilot relay clones (pc-in-* on voidsworn-relay-2) whose only untracked files are
   // JOIN*.bat outputs matching a tracked whole-file sha256 list and unchanged tracked split parts count as clean.
@@ -1010,7 +1127,7 @@ function checkBoardRelayClones() {
     }
     git('-C', work, 'add', '.');
     git('-C', work, 'commit', '-qm', `seed ${branchName}`);
-    git('-C', work, 'push', '-q', relay2Origin, `HEAD:refs/heads/${branchName}`);
+    git('--git-dir', relay2Origin, 'fetch', '-q', work, `HEAD:refs/heads/${branchName}`);
   }
   seedRelayInputBranch('pc-in-2964r13');
   seedRelayInputBranch('pc-in-2964-nolist', { includeShaList: false });
@@ -1049,8 +1166,8 @@ function checkBoardRelayClones() {
   git('-C', joinedUnpubCheap, 'commit', '--allow-empty', '-qm', 'local unpublished relay commit');
   writeJoinedOutputs(joinedUnpubCheap);
   put(path.join(joinedUnpubCheap, 'pilots-r13/I15_11/export/I15_11.glb'), flipped);
-  const joinedNewest = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-newest');
-  writeJoinedOutputs(joinedNewest);
+  const joinedNewest = relayClone('issue-3383', 'other-open');
+
 
   const removed = [ancestor, tip, closedNewest, joinedClean];
   const untouched = [result, notDirect, worktree];
@@ -1061,7 +1178,7 @@ function checkBoardRelayClones() {
     [untracked, /uncommitted or untracked files/],
     [unpublished, /HEAD .* not confirmed on GitHub/],
     [localHistory, /local commit .* not confirmed on GitHub/],
-    [newest, /newest clone of open issue #3380/],
+    [newest, /open issue #3383/],
     [processPath, /running process names this folder/],
     [kept, /on the Board keep list/],
     [stash, /has a stash/],
@@ -1074,27 +1191,22 @@ function checkBoardRelayClones() {
     [joinedDirtyPart, /uncommitted or untracked files/],
     [joinedMissingPart, /joined file size differs from tracked split parts: pilots-r13\/I15_11\/export\/I15_11\.glb/],
     [joinedUnpubCheap, /HEAD .* not confirmed on GitHub/],
-    [joinedNewest, /newest clone of open issue #2964/],
+    [joinedNewest, /open issue #3383/],
   ];
-  const newestClones = [newest, joinedNewest];
-  const olderClones = [...removed, ...holds.map(([dir]) => dir)].filter(dir => !newestClones.includes(dir));
-  for (const dir of olderClones) fs.utimesSync(dir, old, old);
-  for (const dir of newestClones) fs.utimesSync(dir, recent, recent);
-  if (process.platform === 'win32') {
-    run(shell, ['-NoProfile', '-Command', 'foreach ($p in ($env:OLD_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:OLD_STAMP).UtcDateTime) }; foreach ($p in ($env:NEW_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:NEW_STAMP).UtcDateTime) }'],
-      { OLD_CLONES: olderClones.join('\n'), OLD_STAMP: old.toISOString(), NEW_CLONES: newestClones.join('\n'), NEW_STAMP: recent.toISOString() });
-  }
+  dateTree(board, old);
   const { fixtureGitHub } = require(path.join(tools, 'janitor_neon_tests.js'));
   const apiDir = path.join(fixture, 'board-api');
   const github = fixtureGitHub(apiDir, put);
-  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({ 3380: 'open', 3381: 'closed', 2964: 'open' }));
+  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({
+    3380: 'closed', 3381: 'closed', 3383: 'open', 3384: 'closed', 3385: 'closed', 3386: 'closed', 2964: 'closed'
+  }));
   const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: source,
     PC_TEST_RELAY2_SOURCE: relay2Origin, PC_TEST_GH: github.exe, PC_TEST_COMMAND_LINES: 'godot --path "' + processPath + '"' };
   const decision = (log, dir) => log.split(/\r?\n/).find(line => line.includes(dir + ' (')) || '';
   const preview = ps(janitor, ['--dry-run'], opts);
   for (const dir of removed) {
     assert(exists(dir), 'preview must not remove ' + dir);
-    assert.match(decision(preview, dir), /^would remove .*relay clone: HEAD .* confirmed on GitHub/);
+    assert.match(decision(preview, dir), /^would remove .*relay clone: HEAD .* confirmed on GitHub/, dir + '\n' + preview);
   }
   assert.match(decision(preview, joinedClean), /3 joined outputs match tracked sha256 list/);
   const log = ps(janitor, ['--low-space'], opts);
@@ -1105,12 +1217,13 @@ function checkBoardRelayClones() {
   assert.match(decision(log, joinedClean), /3 joined outputs match tracked sha256 list/);
   for (const [dir, why] of holds) {
     assert(exists(dir), dir + ' should be kept\n' + log);
-    assert.match(decision(log, dir), why, log);
+    assert.match(decision(log, dir) || decision(log, path.dirname(dir)), why, log);
   }
   for (const dir of untouched) {
     assert(exists(dir), dir + ' is out of scope');
     assert.equal(decision(log, dir), '');
   }
+  assert.equal(fs.readFileSync(path.join(board, 'kept_saves_20261201', closed, 'only-clone', 'tracked.txt'), 'utf8'), 'original');
   assert.match(log, /cleanup freed - finished relay clone -/);
   console.log('PASS #3380: finished Board relay clones (including #3403 joined outputs) removed and reported, with GitHub, Git state, sha256, rerun and process holds');
 }
@@ -1171,7 +1284,7 @@ function checkIssue3395() {
   runWatch(99);
   waitWatch('99 GB must launch when janitor_watch_gb=100');
 
-  // 2. --nightly and --after-job run Clear-BoardRelayClones and Invoke-FinishedOutputCleanup when below target.
+  // 2. --nightly and --after-job run Clear-ClosedJobOutputs and Invoke-FinishedOutputCleanup when below target.
   const passProfile = path.join(fixture, 'p3395');
   const passPc = path.join(passProfile, 'Downloads', 'voidsworn_test');
   const passCode = path.join(fixture, 'code3395');
@@ -1205,7 +1318,7 @@ function checkIssue3395() {
     const dir = path.join(passPc, 'board/issue-3396', name);
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     git('clone', '-q', '--no-hardlinks', passSource, dir);
-    dateTree(dir, old);
+    dateTree(path.dirname(dir), old);
     return dir;
   };
   const seedEndedCache = job => {
@@ -1228,19 +1341,22 @@ function checkIssue3395() {
   });
   assert.match(nightAtTarget, /janitor skipped disk scans: free space already meets target/);
   assert(exists(nightClone) && exists(nightCache), nightAtTarget);
-  // Below target (249 GB), --nightly runs both Clear-BoardRelayClones and Invoke-FinishedOutputCleanup.
+  // Below target (249 GB), --nightly runs both Clear-ClosedJobOutputs and Invoke-FinishedOutputCleanup.
   const nightBelow = ps(janitor, ['--nightly'], {
     ...passEnv, PC_TEST_JANITOR_NOW: '2026-12-09T09:30:00Z', PC_TEST_SPACE_FREE_MB: String(249 * 1024),
   });
   assert(!exists(nightClone), `nightly below target must clear relay clone\n${nightBelow}`);
   assert(!exists(nightCache), `nightly below target must clear finished import cache\n${nightBelow}`);
-  // --after-job also runs both Clear-BoardRelayClones and Invoke-FinishedOutputCleanup.
+  // --after-job also runs both Clear-ClosedJobOutputs and Invoke-FinishedOutputCleanup.
   const afterClone = seedRelayClone('after-job-clone');
   const afterCache = seedEndedCache('opus3395a');
+  // A second closed-job cleanup in the same folder needs a fresh day of idle time and its own dated save.
   const afterJob = ps(janitor, ['--after-job'], {
-    ...passEnv, PC_TEST_JANITOR_NOW: '2026-12-09T14:00:00Z', PC_TEST_SPACE_FREE_MB: String(249 * 1024),
+    ...passEnv, PC_TEST_JANITOR_NOW: '2026-12-10T14:00:00Z', PC_TEST_SPACE_FREE_MB: String(249 * 1024),
   });
   assert(!exists(afterClone), `after-job must clear relay clone\n${afterJob}`);
+  for (const [day, name] of [['20261209', 'nightly-clone'], ['20261210', 'after-job-clone']])
+    assert(exists(path.join(passPc, 'board', 'kept_saves_' + day, 'issue-3396', name, 'step.txt')));
   assert(!exists(afterCache), `after-job must clear finished import cache\n${afterJob}`);
 
   // 3. Clear-ExportFolders: proven build\export-<issue>-<hex> older than 3 h, keeping newest proven per issue and unproven/protected exports.
@@ -1780,7 +1896,9 @@ function checkIssue3431() {
   console.log(`PASS #3431: live job bat and held parent lease release ended current-tools attempts via attempt lease, keep held/live/failed-under-24h/donor/late-donor/other-held-donor/legacy-fallback/non-attempt cases, and writers hold .voidsworn-attempt-active through tail (low-space fixture pass ${elapsedMs} ms)`);
 }
 try {
-  if (process.argv.includes('--issue-3431')) {
+  if (process.argv.includes('--issue-3854')) {
+    checkClosedJobs();
+  } else if (process.argv.includes('--issue-3431')) {
     checkIssue3431();
   } else if (process.argv.includes('--issue-3395')) {
     checkIssue3395();
@@ -1793,7 +1911,7 @@ try {
     if (!process.argv.includes('--issue-2777')) {
       checkInterruptedPacks('fetch');
       checkStalePacks();
-      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkBoardRelayClones(); checkIssue3395(); checkIssue3431(); }
+      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkClosedJobs(); checkBoardRelayClones(); checkIssue3395(); checkIssue3431(); }
     }
   }
 } finally {

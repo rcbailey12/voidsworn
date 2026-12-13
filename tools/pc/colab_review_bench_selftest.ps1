@@ -9,6 +9,16 @@ foreach ($script in @($helper, $PSCommandPath)) {
 . $helper
 $parent = (Get-Item -LiteralPath $env:TEMP).FullName
 $id = [guid]::NewGuid().ToString('N')
+# The look bench relays from its home, and relay_push only accepts folders inside voidsworn_test (3797 live run).
+$vtFixture = Join-Path $parent "vt-$id"
+$inside = Assert-InsideVt (Join-Path $vtFixture '_ephemeral\colab_review\bench-x') $vtFixture
+if (-not $inside.StartsWith($vtFixture)) { throw 'a bench home inside voidsworn_test was refused' }
+foreach ($outside in @((Join-Path $parent "voidsworn-run-$id\bench"), ($vtFixture + '2\bench'), $vtFixture)) {
+  $refused = $false
+  try { $null = Assert-InsideVt $outside $vtFixture } catch { $refused = $true }
+  if (-not $refused) { throw "a bench home outside voidsworn_test was accepted: $outside" }
+}
+if ((Get-Content -LiteralPath $helper -Raw) -match 'LB_HOME = Join-Path \$work') { throw 'the bench home is back in the TEMP work folder' }
 $scratch = Join-Path $parent "colab-review-selftest-$id"
 $null = [IO.Directory]::CreateDirectory($scratch)
 try {

@@ -1,6 +1,6 @@
 # Leg: DeepSeek (DeepThink on, Search off), issue 2060
 
-Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified by toggle state before sending and again after generation. The first paste became a file chip; the browser used "Paste original" to restore plain text and verified no attachment before sending. Chat: "Faction command sets and deployment", https://chat.deepseek.com/a/chat/s/018add0e-a8b9-4420-ac1e-f6c06e8c3add
+Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified by toggle state before sending and again after generation. The first paste became a file chip; the browser used "Paste original" to restore plain text and verified no attachment before sending. Chat: "Faction command sets and deployment", (private chat link removed)
 
 Response verbatim:
 

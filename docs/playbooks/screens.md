@@ -236,7 +236,12 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 ### Tier 3 UI checks (Ryan, Dec 12 2026, R578; hold lifted Dec 13, R580)
 
 Tier 3 runs now (R580): battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2 (3809), the shared Tier 3 kit (3808),
-debrief, admiral desk and Settings. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
+debrief, admiral desk (AD-4, 3891) and Settings (ST-4, 3892). **It covers every screen, not only these (R585, Ryan Dec 13 20:38
+UTC: "Make sure that style of UI carries through across all UI, not just those screens"):** title and menus, between-fight
+cards, event modals, help, the rules page, key bindings, career and the market all move to the kit's frames, wells and one
+button and control language. That language is ST-3's formatting as built in ST-4: recessed slide switches, ticked sliders,
+chamfered value boxes with thin chevrons, keycap pills for key hints, and one ember-edged primary action per screen. A screen
+keeps no one-off buttons of its own. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
 playtest, and it never holds it. Every Tier 3 screen passes these five checks alongside R570 and the rest of this playbook:
 
 1. **Three game-specific motion rules, all off under Reduce Motion.** Enter: a crisp mechanical lock-in or detent settle with a

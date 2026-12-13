@@ -13,7 +13,7 @@ const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
 
 const root = path.resolve(__dirname, '../../..');
 const planFile = path.join(root, 'tools/ci/plan.js');
-const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js'].map(name => 'tools/ci/' + name);
+const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js', 'pr_dedup.js'].map(name => 'tools/ci/' + name);
 const policyFiles = [...planFiles, 'tools/pc/facts.json',
   ...['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']
     .map(name => 'contrib/opus/tools/' + name + '.js')];
@@ -84,6 +84,8 @@ function samples() {
   assert.equal(docs.run_godot_prepare, 'false', 'docs-only branch does not need a Godot import');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12']).values.open_pr, 'true');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12-partial']).values.open_pr, 'false');
+  assert.equal(runPlan(['--auto-pr', 'neon/issue-12-look-r2']).values.open_pr, 'false');
+  assert.equal(runPlan(['--auto-pr', 'neon/issue-12-clips']).values.open_pr, 'true');
 }
 
 function a16Inputs() {

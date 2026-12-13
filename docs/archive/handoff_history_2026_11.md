@@ -40,7 +40,7 @@ Archive copy moved from HANDOFF.md on Nov 8 2026 (issue #265, NR1), with the iss
 
 **Rulings this week:** FINDINGS R98 (breakable by design), R99 (no human-hour estimates), R102 to R109. Check FINDINGS before trusting any older doc.
 
-**Ryan's rules that bite:** plain words, lead with the answer, no em dashes, picks not lists, screenshots of results, double-click .bat files, ask 3 to 5 plain questions before anything big unless he says "just build it", never delete anything on his PC, never put |, &, < or > in job arguments, git identity Ryan Bailey <rcbailey12@gmail.com>.
+**Ryan's rules that bite:** plain words, lead with the answer, no em dashes, picks not lists, screenshots of results, double-click .bat files, ask 3 to 5 plain questions before anything big unless he says "just build it", never delete anything on his PC, never put |, &, < or > in job arguments, git identity Ryan Bailey <owner email>.
 
 ## Older status (Nov 1, 2026, 19:15 CDT)
 
@@ -258,7 +258,7 @@ None blocking. He weighs in next at:
 
 **Writing and committing:**
 - Older Muse docs carry retired rules (cyan-only shield tests, phone framing, glTF recipes). FINDINGS.md section "The record" lists them.
-- Git commits: `-c user.name="Ryan Bailey" -c user.email="rcbailey12@gmail.com"`, with the Co-Authored-By and Claude-Session lines.
+- Git commits: `-c user.name="Ryan Bailey" -c user.email="<owner email>"`, with the Co-Authored-By and Claude-Session lines.
 - No em dashes anywhere (grep count must be 0).
 - WebFetch needs URLs that came from a search or the user, and Reddit is blocked.
 

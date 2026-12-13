@@ -1,6 +1,6 @@
 # ChatGPT leg, Fleet calm round (issue 794)
 
-Run Nov 15, 2026, about 10:10 to 10:21 CST. ChatGPT chat (not Work), GPT-6 at High thinking, picker verified before sending and after the answer finished. Chat: https://chatgpt.com/c/6af9d9c4-56d4-83ea-bf2a-fef2105309f5
+Run Nov 15, 2026, about 10:10 to 10:21 CST. ChatGPT chat (not Work), GPT-6 at High thinking, picker verified before sending and after the answer finished. Chat: (private chat link removed)
 Pack: design_pack_fleet_calm.txt (this folder's parent calm pack), asking for reference patterns from comparable games, one calmer screen with an explicit element budget, and risks.
 Answer below is verbatim. Interface citation chips in the page are not part of the prose and are not reproduced.
 

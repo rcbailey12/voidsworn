@@ -1,4 +1,4 @@
-# Flash leg (Gemini, "Quick answers 3.5 Flash-Lite", signed in as Ryan Bailey; picker verified before and after; chat "Fixing Static Fleet Combat AI")
+# Flash leg (Gemini, "Quick answers 3.5 Flash-Lite", signed in to the owner's account; picker verified before and after; chat "Fixing Static Fleet Combat AI")
 
 Voidsworn's static slugfest stems from a single design trap: the bot's utility scorer treats position as a derivative of immediate damage. Because expected offense dominates the math, any move away from a firing position looks like a net loss of utility. To break the blob, movement must buy something that raw firepower cannot duplicate, and the bot's evaluation function must be restructured to value space as much as damage.
 

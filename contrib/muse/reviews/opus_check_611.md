@@ -131,14 +131,14 @@ own_seams and fail the check for the wrong reason.
 
 - DeepSeek: GO WITH CONDITIONS, one BLOCKING (Finding 1, adopted in full)
   plus the NOTEs folded into Findings 2, 3, 4, 5, 7 and 8. Chat:
-  https://chat.deepseek.com/a/chat/s/6144bc9c-25de-4b5a-98cd-c6598eec8419
+  (private chat link removed)
   (DeepThink on, Search off, both verified before and after; generation
   stopped once mid-thinking and was continued.)
 - Qwen: seat empty. Qwen3.8-Max hit its daily cap again; selector and
   header both verified Qwen3.8-Max before and after the attempt. The
   prompt and all five files (pack, pr611.txt, pr_body.md,
   sheet_fixture_hash.py, corsair_A17.json) wait in
-  https://chat.qwen.ai/c/6a8b5432-ffb8-470c-a309-2225571b6114 for a retry
+  (private chat link removed) for a retry
   after the reset. Eighth empty Qwen seat on Nov 12.
 - Grok: GO WITH CONDITIONS (ideation seat; verdict recorded, not adopted
   as reviewer evidence). All findings NOTE. The leg ran on pasted text
@@ -147,12 +147,12 @@ own_seams and fail the check for the wrong reason.
   are discharged by the chair's own diff read, and its condition 3 is
   NOTE 6. One slip: it wrote that death_seam_check asserts the three zero
   counts; the check prints them and asserts none. Chat:
-  https://grok.com/c/e8029e6d-34a2-4c94-85ff-ab7a8d3615d4
+  (private chat link removed)
 - Flash: GO WITH CONDITIONS (ideation seat). All four Board answers
   verified against the files, and its line citations checked out. Its one
   condition (clarify the sheet_fixture_hash.py header's relation to
   sheet_hull.py) is Finding 1 seen from the documentation side. Chat:
-  https://gemini.google.com/app/421ed8aade9e0123
+  (private chat link removed)
 - Rey (chair): all four questions verified against the head files as
   above. Finding 1 is DeepSeek's upgrade of the chair's own note (the
   chair had sheet_hull.py only); Finding 6 is the chair's standing note;

@@ -531,7 +531,9 @@ func board(id: String, target_id: String) -> bool:
 func _i_board(id: String, target_id: String) -> bool:
 	var u = unit(id); var t = unit(target_id)
 	if t == null or not JSM.has_same(R.boardTargets(u), t) or not _guard(u): return false
-	R.B["busy"] = true; var ok = R.boardUnit(u, t); _after_act(); return ok
+	# issue 3837: once the boarders commit the attempt is spent (boardUnit), even when the board hook kills the target or
+	# the boarder before they cross; that is an accepted command (a "lost" board event), never a rejected click
+	R.B["busy"] = true; R.boardUnit(u, t); _after_act(); return true
 # Issue 1450 (Ryan, Nov 21 2026): take back the ship's last move or turn, while nothing else has happened since (no shot, ram,
 # boarding, ability, order, Command, dice or other change: rules.gd canUndo). view().units[i].undo says when it is allowed.
 # Each call takes back one move or turn; undoing the first one also lets another ship go first. Emits {t: "undo", unit, q, r, f}.

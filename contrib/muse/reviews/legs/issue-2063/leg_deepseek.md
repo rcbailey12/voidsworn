@@ -1,6 +1,6 @@
 # Leg: DeepSeek (DeepThink on, Search off), issue 2063
 
-Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified before sending and again after generation. The first paste became a file chip; the browser converted it back to plain text and verified a single copy with no attachment before sending. Chat: "Combined PR review", https://chat.deepseek.com/a/chat/s/e7185dd9-3648-4807-9777-2cfbbdbfbfa8
+Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified before sending and again after generation. The first paste became a file chip; the browser converted it back to plain text and verified a single copy with no attachment before sending. Chat: "Combined PR review", (private chat link removed)
 
 Response verbatim:
 

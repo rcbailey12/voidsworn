@@ -1,6 +1,6 @@
 # Qwen blind leg: encounter and boss fight audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; no slider challenge appeared). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://chat.qwen.ai/c/dd34c910-a33f-46f7-af22-f1dc57d54a10. Evidence pack: the Oct 28 battle program fights pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed; no slider challenge appeared). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed). Evidence pack: the Oct 28 battle program fights pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 # Encounter & Boss Fight Audit - Voidsworn
 

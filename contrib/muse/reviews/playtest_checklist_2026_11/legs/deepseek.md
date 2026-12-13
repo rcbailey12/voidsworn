@@ -1,6 +1,6 @@
 # DeepSeek leg, issue 202
 
-Toggles verified visually before sending: DeepThink ON (button highlighted, pale blue); Search OFF (initially on, toggled off and re-verified grey). Chat: https://chat.deepseek.com/a/chat/s/9bf758be-7514-4170-bc27-2fe7d49ea137. Filed raw below. Chair note: the check list merges the deaths item's two aspects (solid insides; louder, bigger deaths) into one check; the synthesis keeps them as one check with both aspects named. Everything else traces to the pack.
+Toggles verified visually before sending: DeepThink ON (button highlighted, pale blue); Search OFF (initially on, toggled off and re-verified grey). Chat: (private chat link removed). Filed raw below. Chair note: the check list merges the deaths item's two aspects (solid insides; louder, bigger deaths) into one check; the synthesis keeps them as one check with both aspects named. Everything else traces to the pack.
 
 ---
 

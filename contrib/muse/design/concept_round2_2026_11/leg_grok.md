@@ -1,6 +1,6 @@
 # #429 leg: Grok (ideation seat)
 
-Run: Nov 10, 2026 21:17-21:20 CST, grok.com, already signed in, no refusal. Chat: https://grok.com/c/faf3b95d-b202-48c1-b176-a4e0bca7bbe5
+Run: Nov 10, 2026 21:17-21:20 CST, grok.com, already signed in, no refusal. Chat: (private chat link removed)
 
 Chair screening: risk lines for all eighteen, and they agree with the blind leg on every faction's most-at-risk variation (S1 scattered guns, H3 rails and drones, A2 mandibles as animal jaws, G1 crystal swallowing the ship, E1 ring flattened into a disc or top, C3 nine openings forming a face). It wrote full prompts for exactly the three the blind leg flagged hardest (E1, C1, C3); those prompts are comma-free run-on style, usable as guard-phrase sources rather than paste-ready text. Its guard phrases are adopted into the chair prompts: "ring faces forward and never lies flat", "drones as faceted blocks in a grid", "thick petal-jaws folded shut", "crystal about one third of what is seen, armour two thirds".
 

@@ -580,12 +580,20 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
   Assert-PlainPath (Get-Item -LiteralPath $backupRoot -Force)
   $all = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object Name -Match "^$($Build)_\d{8}_\d{6}$" |
     Sort-Object Name -Descending)
+  if ($BackupLibrary -and $all.Count -le $keepBackups) {
+    Write-Step "lane backup rotation skipped for ${Build}: candidates 0, backups $($all.Count), newest $keepBackups protected"
+  }
   if ($all.Count -le $keepBackups) { return }
   # Janitor may resume partway through this lane or wrap back to the backups before that point.
   $candidates = @($all[$keepBackups..($all.Count - 1)] | Where-Object {
     (!$from -or $_.Name -ile $from) -and (!$before -or $_.Name -igt $before)
   })
-  if (!$candidates.Count -or ($stop -and (& $stop $candidates[0]))) { return }
+  if (!$candidates.Count) {
+    Write-Step "lane backup rotation skipped for ${Build}: 0 candidates in this resume range"
+    return
+  }
+  if ($BackupLibrary) { Write-Step "lane backup rotation for ${Build}: candidates in this pass $($candidates.Count)" }
+  if ($stop -and (& $stop $candidates[0])) { return }
   $copies = New-Object System.Collections.ArrayList
   $lane = Join-Path $root $Build
   if ((Test-Path -LiteralPath $lane)) { Assert-PlainPath (Get-Item -LiteralPath $lane -Force) }

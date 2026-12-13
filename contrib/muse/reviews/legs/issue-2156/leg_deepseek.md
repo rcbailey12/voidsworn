@@ -1,6 +1,6 @@
 # Leg: DeepSeek (DeepThink on, Search off), issue 2156
 
-Gate record: New chat, signed in as Ryan Bailey. DeepThink ON and Search OFF verified before sending and again after generation. The first paste became a file attachment; the browser removed it and re-entered the brief as plain text in chunks, verifying a single plain-text message before sending. Chat: "Sky art direction review", https://chat.deepseek.com/a/chat/s/6d87ebb8-dd67-41af-a0fa-dde72e0fc33f
+Gate record: New chat, signed in to the owner's account. DeepThink ON and Search OFF verified before sending and again after generation. The first paste became a file attachment; the browser removed it and re-entered the brief as plain text in chunks, verifying a single plain-text message before sending. Chat: "Sky art direction review", (private chat link removed)
 
 Response verbatim:
 

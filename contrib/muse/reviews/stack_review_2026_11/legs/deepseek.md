@@ -1,6 +1,6 @@
 # DeepSeek leg (writer) - AI stack review, Nov 7, 2026
 
-- Chat: https://chat.deepseek.com/a/chat/s/2867b82b-3603-4db3-89ba-94c055daf4ab
+- Chat: (private chat link removed)
 - Gates (confirmed from final screen state by the runner): DeepThink ON, Search OFF.
 - Filed raw below (dash-normalized by the chair).
 

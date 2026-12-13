@@ -1,6 +1,6 @@
 # #495 Grok IDEATION leg: the thirty briefs
 
-Chair header: run Nov 11, 2026, 11:09 to 11:11 CST, grok.com, free unnamed Fast mode, already signed in as Ryan Bailey, no sign-in and no moderation refusal, no retry needed. Both files attached (PACK_GROK.md, BRIEFS_ALL.md at 206 KB, all thirty briefs including ui_style.md). Reply complete, not cut off. Filed verbatim below.
+Chair header: run Nov 11, 2026, 11:09 to 11:11 CST, grok.com, free unnamed Fast mode, already signed in to the owner's account, no sign-in and no moderation refusal, no retry needed. Both files attached (PACK_GROK.md, BRIEFS_ALL.md at 206 KB, all thirty briefs including ui_style.md). Reply complete, not cut off. Filed verbatim below.
 
 Chair screening notes (not part of the leg): the leg's claims are internal to the briefs set and were spot-checked at chair against BRIEFS_ALL.md. The R111 / R113 / R121 references in item 8 are the brief's own citations, not Grok inventions. The debrief_spec.md live-rule flag is the leg's most valuable catch: it is the one brief in the set carrying a live rule found nowhere else, so it must be exempted from any blanket archive of the folder.
 

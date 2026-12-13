@@ -1,6 +1,6 @@
 # Blind audit leg: rollout audit, Audits C and D, Argon leg
 
-Filed by the chair from the model's verbatim answer. Model: Gemini 4 Argon, thinking level High, verified in two places by the running agent (prompt bar button read Argon High; the open picker showed Selected 4 Argon and Selected High). Fresh chat, signed in as rcbailey12@gmail.com. Run Oct 27, 2026; prompt sent 4:21 PM PDT, generation complete 4:31 PM PDT, first chat, no retry. Chat: https://gemini.google.com/app/fb99dac1f9e769bf. Pinned main HEAD: 806233f766bfdfd98c61fbe5bebb834cc11bbe6c.
+Filed by the chair from the model's verbatim answer. Model: Gemini 4 Argon, thinking level High, verified in two places by the running agent (prompt bar button read Argon High; the open picker showed Selected 4 Argon and Selected High). Fresh chat, signed in to the owner's account. Run Oct 27, 2026; prompt sent 4:21 PM PDT, generation complete 4:31 PM PDT, first chat, no retry. Chat: (private chat link removed). Pinned main HEAD: 806233f766bfdfd98c61fbe5bebb834cc11bbe6c.
 
 Attachments (all 9 granted files attached): leg_prompt_CD.md, brief.md, context_CD_full.md, lore_rollout_brief.md, rename_map_final.md, lore_bible_r8.md, port_notes_steps_CD.md, parity_records.md, chair_grep_CD.md.
 

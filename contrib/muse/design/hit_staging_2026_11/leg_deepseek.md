@@ -1,6 +1,6 @@
 # DeepSeek leg, issue #352 (2026-11-10 06:49-06:53 CST, DeepThink ON, Search OFF verified, signed out)
 
-Chat: https://chat.deepseek.com/a/chat/s/5c4bf86d-60d0-47ec-92e9-86a3ee1132e4
+Chat: (private chat link removed)
 
 Chair screening notes (written at save time): the table is complete and internally consistent. Divergences for the chair: flash lives are near-strobe (0.05 to 0.20 s) and body/aftermath are compressed against the API death timeline (its cruiser aftermath 5.0 s and capital 10.0 s sit oddly beside its own note that the API stagger and 10 s coals match; it drops the split-at-1.38 skeleton from its body numbers). Its API.md:116 gap list paraphrases the contract text instead of quoting it (several phrases are invented: "formation lights", "glowing endcaps", "after the roar"); the substance matches the chair's verified list on lights, tear, core flash, secondaries, coals. Adopt: the size-measure refinement (rings by outer diameter, wounds by longest glowing extent, debris excluded from the ladder), the secondary-flash floor argument (24 px is under a sixth of a cruiser; raise to about 90 px), shield-above-hull as a live alternative ordering. Its extra links are YouTube search URLs and one unverified video ID, not carried into the synthesis; the Kenney Particle Pack is finding 1's own CC0 asset pointer, not a staging reference.
 
