@@ -633,6 +633,17 @@ Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run
 Dry runs also print `legacy job repo (inventory only)` for the older `<job>\repo` and `<job>\out\run_*\repo` layouts in helper and playtest jobs. Any new removal for these layouts needs Ryan's yes (RULEBOOK 3.3).
 Nothing else is deleted (RULEBOOK 3.3, R326).
 
+### Colab review bench (issue 3797)
+
+After green checks, run `colab_review_bench.bat "<extracted run folder>" deathless` in a GPU capture lane.
+Use a faction ID for that batch's targets or a comma-separated list of recipe IDs. The verifier checks every
+saved export and the job prints which selected ships are missing. It rebuilds the selected exports in a private
+copy of the installed fleet, then takes one true-pixel crop per hull at cameras 26 and 170. Each faction's
+labelled crops and contact sheet go to relay-2 on `pc-out-r547-<faction>-<MMDD>`, with both shared build manifest
+hashes from before and after the run. Dated `fleet_review_MMDD` downloads keep their date on retries.
+For a green branch before merge, set `LB_TOOL_REF` to its checked head so
+the bench loads the version that supports Colab review exports.
+
 ### Tracked waiter daemon (issue 3517)
 
 `tools/pc/waiter_loop.ps1` replaces separate per-job PowerShell waiter scripts with one tracked Windows PowerShell 5.1 daemon reading `board\waiters.json` under `Downloads\voidsworn_test`. Each registered waiter follows one state machine inside the shared process:
