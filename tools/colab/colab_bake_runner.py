@@ -590,30 +590,46 @@ def verify(out, pin=None, targets=None, inputs=None, partial=False):
     if inputs is not None:
         for name, expected in pins.items():
             fingerprint(name, inputs, expected)
-    missing = [name for name in run["targets"] if name not in run["completed"]]
+    orphans = {}
     if partial:
         # A stopped or failed batch keeps its saved ships; each one still has to pass in full.
-        require(run["targets"] and run["completed"], "Nothing saved to verify")
+        require(run["targets"], "Nothing saved to verify")
         require(run["completed"].keys() <= run["targets"].keys(), "Unknown completed target in run manifest")
         require(not (run["completed"].keys() & run.get("blocked", {}).keys())
-                and (run.get("status") != "complete" or not missing),
+                and (run.get("status") != "complete" or run["completed"].keys() == run["targets"].keys()),
                 "Contradictory completion status in run manifest")
+        for entry in sorted(out.iterdir()):
+            name = entry.name
+            if name.endswith(".tmp") or name == "run_manifest.json" or name in run["completed"]:
+                continue
+            # A disconnect between save_result() and write_run() leaves a checked receipt with no run row.
+            require(name in pins and (entry / ".done.json").is_file(), "Unexpected or missing run files")
+            row = checkpoint(out, name, run["targets"][name], run["git_sha"])
+            check_match(name, pins[name], row["inputs"])
+            orphans[name] = row
     else:
         require(not run.get("blocked") and run.get("status", "complete") == "complete"
                 and run["targets"] and run["targets"].keys() == run["completed"].keys(), "Incomplete bake")
+    saved = run["completed"].keys() | orphans.keys()
+    require(saved, "Nothing saved to verify")
+    missing = [name for name in run["targets"] if name not in saved]
     require({p.name for p in out.iterdir() if not p.name.endswith(".tmp")} ==
-            set(run["completed"]) | {"run_manifest.json"}, "Unexpected or missing run files")
+            saved | {"run_manifest.json"}, "Unexpected or missing run files")
     require(run["gpu"] == sorted({r["gpu"] for r in run["completed"].values()}), "Wrong GPU list")
     for name, code in run["targets"].items():
-        if name in missing:
-            continue
-        row = checkpoint(out, name, code, run["git_sha"])
-        require(row == run["completed"][name], f"Run and checkpoint disagree for {name}")
-        print("PASS", name, code, len(row["sha256"]), "files", row["gpu"])
+        if name in orphans:
+            row = orphans[name]
+            print("PASS", name, code, len(row["sha256"]), "files", row["gpu"],
+                  "(receipt only: run row lost in a disconnect; a same-pin resume records it)")
+        elif name not in missing:
+            row = checkpoint(out, name, code, run["git_sha"])
+            require(row == run["completed"][name], f"Run and checkpoint disagree for {name}")
+            print("PASS", name, code, len(row["sha256"]), "files", row["gpu"])
+    if missing or orphans:
+        print("PARTIAL", len(saved), "of", len(run["targets"]), "verified at", run["git_sha"], VERSION, out)
     if missing:
-        print("PARTIAL", len(run["completed"]), "of", len(run["targets"]), "verified at", run["git_sha"], VERSION, out)
         print("NOT BAKED", ", ".join(missing))
-    else:
+    if not missing and not orphans:
         print("PASS", len(run["targets"]), "verified at", run["git_sha"], VERSION, out)
 
 
