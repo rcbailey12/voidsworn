@@ -8,7 +8,7 @@ const { createHash, randomUUID } = require('crypto');
 const { once } = require('events');
 const { promisify } = require('util');
 const { Slots, needsFor, transaction, validPid, recordPeakHistory, checkStagedRamAsk, MIN_PEAK_SAMPLES,
-  timingClaimPresent, setupPlan, reserveSetupDisk, releaseSetupDisk, diskEvidence } = require('./gpu_slots');
+  timingClaimPresent, setupPlan, reserveSetupDisk, releaseSetupDisk, diskEvidence, batStem, measuredRamAsk } = require('./gpu_slots');
 const warmSlots = [...require('./facts.json').gpu.warmSlots, 'slot_cpu'];
 const exec = promisify(execFile);
 const batchName = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
@@ -860,6 +860,81 @@ function isTimingJob(spec) {
   return !!(spec && (spec.mode === 'solo' || spec.timingAfter || spec.timing));
 }
 
+function headShape(stem, body) {
+  // The older UI and Opus single-head stills copies share a naming convention.
+  if (/^(?:ui|opus)\d+_shots$/.test(stem)) return 'ui-shots';
+  if (!/opus_job_head\.bat/i.test(body)) return '';
+  const steps = [...body.matchAll(/call\s+"%HEAD%"\s+(checkout|ships|export)\b|--script\s+"?res:\/\/([\w./-]+\.gd)/gi)];
+  return steps.some(m => m[2]) ? steps.map(m => m[1] || m[2]).join(',').toLowerCase() : '';
+}
+
+// Board queue entries often just call a pinned copy. Read only a single literal,
+// local call. Never run a batch or expand shell expressions to discover its settings.
+function queueWorkload(root, name, source) {
+  const commands = source.split(/\r?\n/).map(s => s.trim()).filter(s =>
+    s && !/^@?(?:echo off|rem(?:\s.*)?|exit \/b %errorlevel%)$/i.test(s));
+  const call = commands.length === 1 && /^@?call\s+"([^"%!]+\.bat)"(?:\s+[0-9a-f]{40})?$/i.exec(commands[0]);
+  let body = source, stem = batStem(name);
+  if (call && path.isAbsolute(call[1]) && insideDir(root, call[1])) {
+    const file = call[1];
+    stem = batStem(file);
+    try {
+      const info = fs.lstatSync(file);
+      if (info.isFile() && info.size <= MiB && fs.realpathSync(file) === path.resolve(file))
+        body = fs.readFileSync(file, 'utf8');
+    } catch { /* An archived wrapper can outlive its pinned copy. */ }
+  }
+  return { stem, shape: headShape(stem, body), body };
+}
+
+// The admission log grows with every retry. Bound memory and skip the hold
+// lines without decoding them. Ignore an incomplete final record.
+function* peakEvents(log) {
+  const marker = Buffer.from('GPU peak_ram job=');
+  const data = Buffer.allocUnsafe(256 * 1024);
+  const fd = fs.openSync(log, 'r');
+  try {
+    let offset = 0;
+    for (;;) {
+      const count = fs.readSync(fd, data, 0, data.length, offset);
+      if (!count) break;
+      const end = data.lastIndexOf(10, count - 1) + 1;
+      if (!end && count < data.length) break;
+      offset += end || count;
+      const block = data.subarray(0, end);
+      for (let at = block.indexOf(marker); at !== -1; at = block.indexOf(marker, at + marker.length)) {
+        yield block.toString('utf8', at + marker.length, block.indexOf(10, at)).trim();
+      }
+    }
+  } finally { fs.closeSync(fd); }
+}
+
+function familyPeak(q, log, name, work) {
+  let peak = 0;
+  const key = batStem(name);
+  for (const line of peakEvents(log)) {
+    const m = /^(.+?\.bat) (?:peak_ws_mb=[\d.]+ )?peak_private_mb=(\d+(?:\.\d+)?)(?: |$)/i.exec(line);
+    if (!m || !batchName.test(m[1]) || !(Number(m[2]) > peak)) continue;
+    const samples = /\bsamples=(\d+)\b/.exec(line);
+    if ((samples && Number(samples[1]) < MIN_PEAK_SAMPLES) || /\bresult=(?!ok\b)/.test(line)) continue;
+    const prior = batStem(m[1]);
+    let stem = prior, shape = headShape(prior, '');
+    const family = /\bfamily=(\S+)/.exec(line);
+    if (family) [stem, shape] = decodeURIComponent(family[1]).split('|');
+    else if (stem !== key && stem !== work.stem && !(shape && shape === work.shape)) {
+      // Old records predate the family field. Recover the called stem from
+      // queue/done even if the pinned copy itself has since been cleaned up.
+      const done = path.join(q, 'done', m[1]);
+      const info = fs.lstatSync(done, { throwIfNoEntry: false });
+      if (!info?.isFile() || info.size > MiB) continue;
+      ({ stem, shape } = queueWorkload(path.dirname(q), m[1], fs.readFileSync(done, 'utf8')));
+    }
+    if (prior === key || (work.stem && stem === work.stem) || (shape && shape === work.shape))
+      peak = Number(m[2]);
+  }
+  return peak;
+}
+
 function append(file, line) {
   fs.appendFileSync(file, `[${new Date().toISOString()}] ${line}\r\n`);
 }
@@ -966,6 +1041,13 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     report('tools_live changed before dispatch'); return 3;
   }
   const holder = { ...spec, token: randomUUID(), toolsVersion, resume: requeued(priorRecord) };
+  const work = queueWorkload(root, name, batchSource);
+  let peakMb = 0;
+  if (!isTimingJob(spec) && spec.needs.ram > 2) {
+    try { peakMb = familyPeak(q, admissionLog, name, work); }
+    catch { /* Missing or unreadable evidence leaves the declaration in force. */ }
+  }
+  holder.needs = { ...spec.needs, ram: measuredRamAsk(peakMb, spec.needs.ram) };
   let ramAskWarning = null;
   if (spec.mode === 'staged') {
     try { ramAskWarning = checkStagedRamAsk(root, name, spec.needs.ram, { mode: spec.mode }); }
@@ -977,7 +1059,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   }
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
   const { ram, disk, diskFloor, readVolumes } = await slots.measure(root, { gpu: false });
-  const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM' : '';
+  const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + holder.needs.ram) ? 'RAM' : '';
   if (why) { report(`setup; ${why}`); return 3; }
   let fd, reserved;
   try {
@@ -991,7 +1073,8 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     }
     if (!slots.cleared()) { report('gpu_go.txt changed before launch'); return 3; }
     const reserve = () => reserveSetupDisk(root, {
-      token: holder.token, job: name, ownerPid: process.pid, phase: 'setup', plan: setupPlan(name, batchSource),
+      token: holder.token, job: name, ownerPid: process.pid, phase: 'setup',
+      plan: setupPlan(name, batchSource, process.env, work.body === batchSource ? null : { root, body: work.body }),
       attempt: priorRecord?.status === 'queued' ? Number(priorRecord.attempt || 0) + 1 : 1
     }, { identify: slots.identify, floor: diskFloor,
       // Injected single-volume resource probes in the queue fixtures report GiB.
@@ -1010,7 +1093,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     // Warm-slot negotiation can take time. Recheck before the first writer, and
     // never launch a different wrapper on the previous wrapper's budget.
     const launchDisk = await reserve();
-    if (!launchDisk.ok || claimed.toString('utf8') !== batchSource) {
+    if (!launchDisk.ok || claimed.toString('utf8') !== batchSource || queueWorkload(root, name, batchSource).body !== work.body) {
       report(!launchDisk.ok ? diskEvidence(launchDisk) : 'wrapper changed while claiming the batch');
       await operate('queue-defer', q, name);
       return 3;
@@ -1020,6 +1103,12 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     // keeps startup recovery from moving a batch that outlives its worker.
     fd = fs.openSync(log, 'a');
     append(log, diskEvidence(launchDisk));
+    if (holder.needs.ram < spec.needs.ram) {
+      const note = 'GPU ' + name + ': admitted on measured peak ' + peakMb + ' MiB (declared ' +
+        spec.needs.ram + ' GiB), RAM ask ' + holder.needs.ram.toFixed(3) + ' GiB';
+      append(admissionLog, note);
+      append(log, note);
+    }
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolsVersion}`);
     if (process.env.PC_QUEUE_TOOLS_PREPARED === '1') {
       fs.appendFileSync(log, `prepare tools refresh: build and tools_live; verified version=${toolsVersion}\r\n`);
@@ -1067,7 +1156,9 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     const willRequeue = receipt?.jobKey === name.toLowerCase();
     if (peak) {
       const recordedAt = new Date().toISOString();
-      const eventLine = formatPeakRamEvent(name, peak, durationSec);
+      const eventLine = formatPeakRamEvent(name, peak, durationSec) + (peak.measured ?
+        ' result=' + (!willRequeue && code === 0 ? 'ok' : 'failed') +
+        ' family=' + encodeURIComponent(work.stem + '|' + work.shape) : '');
       append(admissionLog, eventLine);
       append(log, eventLine);
       try {

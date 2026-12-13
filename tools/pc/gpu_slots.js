@@ -184,8 +184,24 @@ const sideGiB = 24 + warmGiB + exportGiB; // checkout with fleet, cold import, e
 const pairGiB = 8 + 2 * sideGiB;
 const diskJob = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
 
-function setupPlan(name, source = '', env = process.env) {
-  if (/3055[_-]?exe|exe[_-]?3055|g2_export/i.test(name + '\n' + source)) return 'exe-pair';
+function seededGpuSlot(root) {
+  // The worker reserves pool capacity before the job head picks a specific slot.
+  return policy.warmSlots.some(slot => {
+    const project = path.join(root, 'slots', slot, 'repo', 'godot');
+    try { return fs.lstatSync(project).isDirectory() && fs.realpathSync(project) === path.resolve(project); }
+    catch { return false; }
+  });
+}
+
+function setupPlan(name, source = '', env = process.env, wrapped = null) {
+  if (/3055[_-]?exe|exe[_-]?3055|g2_export/i.test([name, source, wrapped?.body].join('\n'))) return 'exe-pair';
+  if (wrapped) {
+    const { root, body } = wrapped;
+    if (!/^\s*@?set\s+"?OJ_LEAN_SLOT=1"?\s*$/im.test(body) ||
+        !/^\s*@?set\s+"?OJ_SLOTS=1"?\s*$/im.test(body) ||
+        /\b(?:OJ_SLOT_KIND=cpu|OJ_LEAN_SLOT=0)\b/i.test(body) || !seededGpuSlot(root)) return 'cold';
+    source += '\n' + body;
+  }
   // Only an explicit warm checkout qualifies. A solo wrapper can hide a second batch.
   const settings = [...source.matchAll(/^\s*@?set\s+"?OJ_SLOTS=([^"\r\n]*)"?\s*$/gim)];
   const warm = settings.length ? settings.every(m => m[1] === '1') : env.OJ_SLOTS === '1';
@@ -435,6 +451,17 @@ function measuredDiskBytes(value) {
 function normalizeBatKey(name) {
   const base = path.win32.basename(String(name || '').trim()).toLowerCase();
   return /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(base) ? base : '';
+}
+
+// Board copies append a run, pin and date. Keep the issue and workload in the stem.
+function batStem(name) {
+  return normalizeBatKey(name).replace(/\.bat$/, '').replace(/_[0-9a-f]{7,40}(?:_\d{4}[a-z]?)?$/, '')
+    .replace(/_r\d+[a-z]?$/, '').replace(/^(q_gpu\d+)r\d+[a-z]?(?=_|$)/, '$1');
+}
+
+function measuredRamAsk(peakMb, declared) {
+  if (!Number.isFinite(peakMb) || peakMb <= 0) return declared;
+  return Math.min(declared, Math.max(2, peakMb * 1.15 / 1024));
 }
 
 function normalizePeakEntry(item) {
@@ -1266,4 +1293,4 @@ module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyL
   setupPlan, stageDemand, reserveSetupDisk, releaseSetupDisk, diskEvidence,
   processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
   PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
-  lastPeakForBat, checkStagedRamAsk, timingClaimPresent };
+  lastPeakForBat, checkStagedRamAsk, timingClaimPresent, batStem, measuredRamAsk };

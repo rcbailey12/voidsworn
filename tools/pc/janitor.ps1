@@ -894,8 +894,8 @@ function Get-JobScratchPins($scope) {
   if (-not $pins.Count) { throw 'no recorded job pin' }
   $pins | Sort-Object -Unique
 }
-function Get-CleanupPublishedTips($step) {
-  $source = Get-OriginRelayUrl -Legacy
+function Get-CleanupPublishedTips($step, [switch]$Relay2) {
+  $source = Get-OriginRelayUrl -Legacy:(-not $Relay2) -Second:$Relay2
   $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source) 30 $step -NativeGit
   if ($refs.Code -ne 0) { throw "$step could not be checked on GitHub" }
   $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -1416,20 +1416,124 @@ function Get-DeepChildren($path, $pattern) {
   try { @($dir.EnumerateDirectories()) | Where-Object { $_.Name -match $pattern } }
   catch { if (-not (Skip-VanishedFolder $_ $dir)) { throw } }
 }
-# Issue 3380: Board picture relays leave standalone checkouts beside their results.
-function Get-BoardRelayClones($issueDir) {
-  Assert-PlainDirectory (Get-Item -LiteralPath $issueDir.FullName -Force)
-  foreach ($dir in $issueDir.EnumerateDirectories()) {
-    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-      Log "kept $($dir.FullName) (relay clone scan never enters links)"
-      continue
+# Issue 3854. A checkout is one unit. Never treat files inside it as loose outputs.
+function Read-ClosedJobInventory($jobHome, [switch]$Locked) {
+  $files = [Collections.Generic.List[object]]::new()
+  $evidence = [Collections.Generic.List[object]]::new()
+  $clones = [Collections.Generic.List[object]]::new()
+  $entries = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  $pending = [Collections.Generic.Stack[object]]::new()
+  $pending.Push(@{ Dir = $jobHome; Clone = $false })
+  while ($pending.Count) {
+    $node = $pending.Pop()
+    $dir = $node.Dir
+    Assert-PlainDirectory $dir
+    Assert-NotPaidTakes $dir
+    $items = @($dir.EnumerateFileSystemInfos())
+    $git = $items | Where-Object Name -eq '.git'
+    if ($git) {
+      if ($node.Clone -or $dir.FullName -eq $jobHome.FullName -or $git -isnot [IO.DirectoryInfo]) {
+        throw "nested checkout, linked worktree or external Git directory in $dir"
+      }
+      Assert-PlainDirectory $git
+      # Only standalone job checkouts. Never claim a repo buried in a run or another tool's output.
+      if ($dir.Parent.FullName -eq $jobHome.FullName -and -not (Get-ShipCloneReason $jobHome $dir)) {
+        $clones.Add([pscustomobject]@{ Dir = $dir; GitDir = $git })
+      }
     }
-    try { $gitDir = Get-Item -LiteralPath (Join-Path $dir.FullName '.git') -Force }
-    catch [System.Management.Automation.ItemNotFoundException] { continue }
-    # Use creation time on the PC: a later edit to an old checkout does not make it the rerun copy.
-    $stamp = if ($IsLinux) { $dir.LastWriteTimeUtc } else { $dir.CreationTimeUtc }
-    [pscustomobject]@{ Dir = $dir; GitDir = $gitDir; Stamp = $stamp }
+    $inside = $node.Clone -or $git
+    foreach ($entry in $items) {
+      $name = $entry.Name
+      if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked path: $entry" }
+      if ($name -match '(?:^|[._ -])wip(?:[._ -]|$)' -or
+          (-not $inside -and $name -match '^\.?(?:hold|keep)(?:[._-]|$)') -or
+          $name -in @('models','trellis2','repo-mirror.git')) { throw "protected or WIP path: $entry" }
+      if ($name -eq '.ship-job-lock.json' -and (Read-DeepFile $entry.FullName)) { throw 'ship job lock is active' }
+      if ($name -eq 'status.json' -and $dir.FullName -eq $jobHome.FullName) {
+        $state = (Read-DeepFile $entry.FullName) | ConvertFrom-Json
+        if ($state.finished -eq $false -or $state.status -in @('running','queued','pending','wip','parked')) {
+          throw 'unfinished lane job'
+        }
+      }
+      $jobLease = $name -eq '.voidsworn-run-active' -and $dir.FullName -eq $jobHome.FullName
+      if ($jobLease -and $Locked) { continue }
+      if ($entry.LastWriteTimeUtc -ge $now.AddHours(-24)) { throw "changed within 24 hours: $entry" }
+      if ($jobLease) { continue }
+      if ($name -in @('.voidsworn-attempt-active','.voidsworn-run-active')) {
+        $probe = Open-ExistingCleanupLock $entry.FullName $true
+        $probe.Dispose()
+      }
+      $path = $entry.FullName
+      $rel = $path.Substring($jobHome.FullName.Length + 1)
+      if ($entry -is [IO.DirectoryInfo]) {
+        $entries.Add($rel, "dir $($entry.LastWriteTimeUtc.Ticks)")
+        if ($name -eq '.git') {
+          $metadata = Measure-CleanupDirectory $entry
+          if ($metadata.Latest -ge $now.AddHours(-24)) { throw "Git activity within 24 hours: $path" }
+        } else { $pending.Push(@{ Dir = $entry; Clone = $inside }) }
+        continue
+      }
+      $entries.Add($rel, "$($entry.Length) $($entry.LastWriteTimeUtc.Ticks)")
+      if ($name -match '\.(?:png|jpe?g|json|txt|md|log)$') { $evidence.Add($entry) }
+      # Runs and scratch have stricter per-file relay rules under RULEBOOK 3.3.
+      if (-not $inside -and $rel -notmatch '(^|[\\/])(?:runs|scratch(?:_old_\d+)?|\.godot)[\\/]' -and
+          $name -match '\.(?:blend(?:\.gz)?|glb|exr)$') { $files.Add($entry) }
+    }
   }
+  return @{ Entries = $entries; Files = $files; Evidence = $evidence; Clones = $clones }
+}
+function Assert-ClosedJobIdle($jobHome, $issue) {
+  $script:boardKeep = Read-JanitorKeepList
+  if (Get-BoardKeepReason $jobHome.FullName) { throw 'on the Board keep list' }
+  if ($activeLegacy -contains $issue) { throw 'an older runner still holds the issue' }
+  $processes = Get-CommandLines
+  Assert-NoProcessUses $jobHome $processes
+  Assert-NoCleanupScriptReference $root @($jobHome) @($jobHome.FullName) $processes
+  if (Cleanup-Paused) { throw 'PC pause is active' }
+}
+function Save-ClosedJobEvidence($jobHome, $inventory, $dryRun) {
+  $board = Join-Path $root 'board'
+  $day = Join-Path $board "kept_saves_$($now.ToString('yyyyMMdd'))"
+  $dest = Join-Path $day $jobHome.Name
+  $count = $inventory.Evidence.Count
+  if ($dryRun) { Log "would save $count evidence files to $dest"; return }
+  foreach ($folder in @($board,$day,$dest)) {
+    Assert-PlainDirectory ([IO.Directory]::CreateDirectory($folder))
+  }
+  foreach ($file in $inventory.Evidence) {
+    $rel = $file.FullName.Substring($jobHome.FullName.Length + 1)
+    $copy = Join-Path $dest $rel
+    $parent = $dest
+    $parts = $rel -split '[\\/]'
+    for ($i = 0; $i -lt $parts.Count - 1; $i++) {
+      $part = $parts[$i]
+      $parent = Join-Path $parent $part
+      Assert-PlainDirectory ([IO.Directory]::CreateDirectory($parent))
+    }
+    Assert-PlainDirectory $file.Directory
+    if (-not [IO.File]::Exists($copy)) { [IO.File]::Copy($file.FullName, $copy, $false) }
+    $saved = Get-Item -LiteralPath $copy -Force
+    if ($saved -isnot [IO.FileInfo] -or ($saved.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $saved.Length -ne $file.Length -or
+        (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash -cne (Get-FileHash -LiteralPath $file.FullName -ErrorAction Stop).Hash) {
+      throw "evidence copy mismatch: $rel"
+    }
+  }
+  $copies = @(Read-OutputInventory (Get-Item -LiteralPath $dest -Force))
+  if ($copies.Count -ne $count) { throw "evidence count mismatch at $dest" }
+  Log "saved and verified $count of $count evidence files to $dest"
+}
+function Remove-ClosedJobOutput($file, $issue, $dryRun) {
+  $item = Get-Item -LiteralPath $file.FullName -Force
+  Assert-PlainDirectory $item.Directory
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $item.Length -ne $file.Length -or $item.LastWriteTimeUtc -ne $file.LastWriteTimeUtc) { throw "output changed: $file" }
+  $tally = New-FreeTally
+  Add-FreeTally $tally $item
+  $stats = @{ FreeTally = $tally; FreeBytes = (Complete-FreeTally $tally).Free }
+  if (-not $dryRun) { [IO.File]::Delete($item.FullName) }
+  Add-WouldFree $stats
+  Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $($item.FullName) ($($file.Length) bytes, closed issue #$issue)"
 }
 function Get-BoardRelayIssueState($issue) {
   try { $record = Require-Gh 'GET' "issues/$issue" }
@@ -1437,6 +1541,7 @@ function Get-BoardRelayIssueState($issue) {
   if ($record.number -ne $issue -or $record.pull_request -or $record.state -cnotin @('open','closed')) {
     throw "GitHub could not confirm the state of issue #$issue"
   }
+  if ($record.labels.name -contains 'running') { throw "issue #$issue is running" }
   return $record.state
 }
 function Get-JoinedFilesSha256([string[]]$paths) {
@@ -1614,22 +1719,6 @@ function Get-BoardRelayJoinedStamp($joined) {
     "$($_.Rel)|$($_.ExpectedSha256)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)|$parts"
   }) -join "`n")
 }
-function Get-RelayInputPublishedTips($step) {
-  $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-  foreach ($second in @($true, $false)) {
-    if ($test) {
-      $configured = if ($second) { $env:PC_TEST_RELAY2_SOURCE } else { $env:PC_TEST_RELAY_SOURCE }
-      if (-not $configured) { continue }
-    }
-    $source = Get-OriginRelayUrl -Second:$second
-    $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source,'refs/heads/pc-in-*') 30 $step -NativeGit
-    if ($refs.Code -ne 0) { throw "$step could not be checked on GitHub" }
-    foreach ($line in (($refs.Lines -join "`n") -split "`r?`n")) {
-      if ($line -cmatch '\A([0-9a-f]{40})\trefs/heads/pc-in-\S+\z') { $null = $tips.Add($Matches[1]) }
-    }
-  }
-  return ,$tips
-}
 function Read-PlainCloneHistory($dir) {
   Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
   $path = $dir.FullName
@@ -1659,6 +1748,19 @@ function Read-BoardRelayCloneState($dir) {
   $history = Read-PlainCloneHistory $dir
   $path = $dir.FullName
   $argsGit = $history.Git
+  $origin = @(Read-CleanupGit ($argsGit + @('remote','get-url','origin')))
+  if ($gitExit -ne 0 -or $origin.Count -ne 1) { throw 'missing Git origin' }
+  $url = $origin[0].Replace('\','/') -replace '(?:\.git)?/?$','' -replace '^git@github\.com:', 'https://github.com/'
+  $relay = $false
+  if ($url -ine ((Get-OriginRelayUrl -Legacy).Replace('\','/') -replace '(?:\.git)?/?$','')) {
+    if ($url -ine ((Get-OriginRelayUrl -Second).Replace('\','/') -replace '(?:\.git)?/?$','')) { throw 'unknown Git origin' }
+    $relay = $true
+  }
+  $refs = @(Read-CleanupGit ($argsGit + @('for-each-ref','--format=%(refname)')))
+  if ($gitExit -ne 0 -or @($refs -cnotmatch '^refs/(heads|remotes/origin)/').Count -or
+      @($refs -match '(^|[./_-])wip([./_-]|$)').Count) { throw 'unverified or WIP refs' }
+  $flags = @(Read-CleanupGit ($argsGit + @('ls-files','-v','--stage')))
+  if ($gitExit -ne 0 -or @($flags -cnotmatch '^H ').Count) { throw 'hidden, sparse or unmerged tracked files' }
   $status = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','status','--porcelain','--ignored=no','--untracked-files=all','--ignore-submodules=none')))
   if ($gitExit -ne 0) { throw 'Git status could not be checked' }
   $untracked = [Collections.Generic.List[string]]::new()
@@ -1689,6 +1791,7 @@ function Read-BoardRelayCloneState($dir) {
   $joined = if ($untracked.Count) { @(Resolve-BoardRelayJoinedFiles $path $argsGit @($untracked)) } else { @() }
   [pscustomobject]@{
     Pins = $history.Pins
+    Relay = $relay
     Joined = @($joined)
   }
 }
@@ -1940,24 +2043,50 @@ function Clear-LaneBackups($dryRun, $mirror, $limit, $start) {
     }
   } catch { Log "kept lane backups ($seen, $($_.Exception.Message))" }
 }
-function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
-  $tips = $null; $tipFailure = ''
-  $relayInTips = $null; $relayInFailure = ''
-  $script:cleanupKind = 'finished relay clone'
-  foreach ($issueDir in (Get-DeepChildren (Join-Path $root 'board') '\Aissue-[1-9][0-9]*\z' | Sort-Object Name)) {
+function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
+  $published = @{}
+  $homes = @(Get-DeepChildren (Join-Path $root 'board') '\Aissue-[1-9][0-9]*\z')
+  $homes += @(Get-DeepChildren $root '\A(?:job[1-9][0-9]*_[a-z0-9_-]+|opus[1-9][0-9]*)\z')
+  foreach ($issueDir in ($homes | Sort-Object LastWriteTimeUtc)) {
     if (Test-DeepTarget) { return }
-    if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: Board relay clones remain to be checked'; return }
-    try { $clones = @(Get-BoardRelayClones $issueDir | Sort-Object Stamp, @{Expression={$_.Dir.Name}}) }
-    catch { Log "kept $($issueDir.FullName) (relay clone scan: $($_.Exception.Message))"; continue }
-    if (-not $clones.Count) { continue }
-    $issue = $issueDir.Name.Substring(6)
-    $newest = $clones[-1].Stamp
-    $issueLock = $null
+    if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: closed jobs remain to be checked'; return }
+    Step-JanitorGpu
+    $issue = [regex]::Match($issueDir.Name, '\d+').Value
+    $issueLock = $null; $lease = $null
     try {
-      if ($activeLegacy -contains $issue) { throw 'an older runner still holds the issue' }
+      Assert-PlainDirectory $issueDir
+      if ($issueDir.Name -match '[_-]wip(?:_|-|$)' -or $issueDir.LastWriteTimeUtc -ge $now.AddHours(-24)) {
+        # A recent opus<N> checkout must not fall through to the old six-hour rule.
+        $null = $script:finishedOutputHolds.Add($issueDir.FullName)
+        continue
+      }
+      if (Test-Path -LiteralPath (Join-Path $issueDir.FullName 'ship_job_running.bat')) { continue }
+      if (Get-BoardKeepReason $issueDir.FullName) { throw 'on the Board keep list' }
+      $inventory = Read-ClosedJobInventory $issueDir
+      if (-not ($inventory.Files.Count + $inventory.Clones.Count)) { continue }
+      # The older whole-helper rule must not bypass this save or a failed proof.
+      $null = $script:finishedOutputHolds.Add($issueDir.FullName)
+      if ((Get-BoardRelayIssueState $issue) -cne 'closed') { throw "open issue #$issue" }
+      Assert-ClosedJobIdle $issueDir $issue
       $issueLock = Open-CleanupLock (Issue-LockPath $issue $temp) $dryRun
-      $state = Get-BoardRelayIssueState $issue
-      foreach ($row in $clones) {
+      $lease = Open-CleanupLock (Join-Path $issueDir.FullName '.voidsworn-run-active') $dryRun
+      Save-ClosedJobEvidence $issueDir $inventory $dryRun
+      if (-not $dryRun) {
+        $again = Read-ClosedJobInventory $issueDir -Locked
+        if ($again.Entries.Count -ne $inventory.Entries.Count) { throw 'inventory changed during save' }
+        foreach ($key in $inventory.Entries.Keys) {
+          if ($inventory.Entries[$key] -cne $again.Entries[$key]) { throw "changed during save: $key" }
+        }
+        if ((Get-BoardRelayIssueState $issue) -cne 'closed') { throw "reopened issue #$issue" }
+        Assert-ClosedJobIdle $issueDir $issue
+      }
+      $script:cleanupKind = 'finished job files'
+      foreach ($file in $inventory.Files) {
+        if (Cleanup-Paused) { throw 'PC pause is active' }
+        Remove-ClosedJobOutput $file $issue $dryRun
+      }
+      $script:cleanupKind = 'finished relay clone'
+      foreach ($row in $inventory.Clones) {
         if (Test-DeepTarget) { return }
         if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: Board relay clones remain to be checked'; return }
         Step-JanitorGpu
@@ -1965,26 +2094,25 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
         $path = $dir.FullName
         $mirrorLock = $null
         try {
-          if ($dir.Parent.FullName -ne $issueDir.FullName) { throw 'not a direct child of the Board issue folder' }
           if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
-          if ($state -ceq 'open' -and $row.Stamp -eq $newest) { throw "newest clone of open issue #$issue" }
           if ($row.GitDir -isnot [IO.DirectoryInfo]) { throw 'linked worktree or external Git directory' }
           $processes = Get-CommandLines
           Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName) $processes
           Assert-NoProcessUses $dir $processes
           if (Cleanup-Paused) { throw 'PC pause is active' }
           $stats = Measure-CleanupDirectory $dir
+          if ($stats.Latest -ge $now.AddHours(-24)) { throw 'checkout changed within 24 hours' }
           $cloneState = Read-BoardRelayCloneState $dir
           $pins = @($cloneState.Pins)
-          if ($null -eq $tips -and -not $tipFailure) {
-            try { $tips = Get-CleanupPublishedTips 'relay clone commits' }
-            catch { $tipFailure = $_.Exception.Message }
+          $relay = $cloneState.Relay
+          if (-not $published.ContainsKey($relay)) {
+            $published[$relay] = Get-CleanupPublishedTips 'relay clone commits' -Relay2:$relay
           }
-          if ($tipFailure) { throw $tipFailure }
+          $tips = $published[$relay]
           foreach ($pin in $pins) {
             if (Test-CleanupPublishedCommit $pin $tips @($row.GitDir.FullName)) { continue }
             $inMirror = $false
-            if (Test-Path -LiteralPath $mirror -PathType Container) {
+            if (-not $relay -and (Test-Path -LiteralPath $mirror -PathType Container)) {
               Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
               try {
                 if (-not $dryRun) { $mirrorLock = Open-CleanupLock "$mirror.lock" }
@@ -1993,29 +2121,18 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
               } finally { if ($mirrorLock) { $mirrorLock.Dispose(); $mirrorLock = $null } }
             }
             if ($inMirror) { continue }
-            if ($null -eq $relayInTips -and -not $relayInFailure) {
-              try { $relayInTips = Get-RelayInputPublishedTips 'relay clone commits' }
-              catch { $relayInFailure = $_.Exception.Message }
-            }
-            if ($relayInFailure) { throw $relayInFailure }
-            if (Test-CleanupPublishedCommit $pin $relayInTips @($row.GitDir.FullName)) { continue }
             $what = if ($pin -ceq $pins[0]) { 'HEAD' } else { 'local commit' }
             throw "$what $pin is not confirmed on GitHub"
           }
           if ($cloneState.Joined.Count) { Assert-BoardRelayJoinedFiles $cloneState.Joined }
           $size = Format-CleanupSize $stats
           if (-not $dryRun) {
-            # Recheck the rerun copy, Git state and live guards after the potentially slow size, publication and hash proof.
-            $current = @(Get-BoardRelayClones $issueDir | Sort-Object Stamp -Descending)
-            $same = $current | Where-Object { $_.Dir.FullName -eq $path } | Select-Object -First 1
-            if (-not $same -or $same.Stamp -ne $row.Stamp) { throw 'checkout changed during proof' }
-            if ($same.Stamp -eq $current[0].Stamp -and (Get-BoardRelayIssueState $issue) -ceq 'open') {
-              throw "newest clone of open issue #$issue"
-            }
+            if ((Get-BoardRelayIssueState $issue) -cne 'closed') { throw "reopened issue #$issue" }
+            Assert-ClosedJobIdle $issueDir $issue
             Assert-PlainDirectory (Get-Item -LiteralPath $path -Force)
             Assert-NoLinkedChildren $path
             $recheck = Read-BoardRelayCloneState $dir
-            if ((@($recheck.Pins) -join ',') -cne ($pins -join ',')) { throw 'Git history changed during proof' }
+            if ($recheck.Relay -ne $relay -or (@($recheck.Pins) -join ',') -cne ($pins -join ',')) { throw 'Git history changed during proof' }
             if ((Get-BoardRelayJoinedStamp $recheck.Joined) -cne (Get-BoardRelayJoinedStamp $cloneState.Joined)) {
               throw 'joined files changed during proof'
             }
@@ -2035,8 +2152,12 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
         finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
       }
     } catch {
-      foreach ($row in $clones) { Log "kept $($row.Dir.FullName) (relay clone: $($_.Exception.Message))" }
-    } finally { if ($issueLock) { $issueLock.Dispose() } }
+      $null = $script:finishedOutputHolds.Add($issueDir.FullName)
+      Log "kept $($issueDir.FullName) (closed job: $($_.Exception.Message))"
+    } finally {
+      if ($lease) { $lease.Dispose() }
+      if ($issueLock) { $issueLock.Dispose() }
+    }
   }
 }
 function Read-DeepFile($path) {
@@ -2952,7 +3073,7 @@ try {
   $script:finishedOutputHolds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $script:dryRemovedOutputPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   if (-not (Test-DeepTarget)) {
-    Clear-BoardRelayClones $dryRun $mirror $capSeconds
+    Clear-ClosedJobOutputs $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
     Invoke-RelayStageCleanup $dryRun $capSeconds
     Invoke-EphemeralCleanup $dryRun $mirror $capSeconds

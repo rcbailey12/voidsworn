@@ -370,13 +370,13 @@ async function peakRamParsingAndHistory(root) {
   assert.equal(lastPeakForBat(home, batName).peak_ws_mb, 1500, 'failed run must not overwrite measured history');
   assert.equal(readPeakHistory(home).bats[batName].length, 1);
 
-  // Next staged dispatch with 10.6 GiB free RAM (floor 8 + ask 6 = 14 GiB): still held for RAM, but warns >2x last peak.
+  // The measured ask bottoms out at 2 GiB, still above 9.9 free less the 8 GiB floor.
   fs.writeFileSync(path.join(q, batName), batText);
-  ramFree = 10.6;
+  ramFree = 9.9;
   const holdWarnings = [];
   assert.equal(await runNext(home, batName, {
     slots, launch, operate, tx, warn: line => holdWarnings.push(line)
-  }), 3, 'admission still holds at 8 GiB floor + 6 GiB ask when only 10.6 GiB is free');
+  }), 3, 'admission still holds below 8 GiB floor + 2 GiB minimum ask');
   assert.equal(holdWarnings.length, 1);
   assert.match(holdWarnings[0], /GPU RAM ask warning bake-peak\.bat:.*staged ask 6 GiB.*1500 MB/);
   assert.match(fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8'),
@@ -1075,16 +1075,86 @@ async function windowsPeakRamFixture(root) {
   assert.match(fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8'),
     /GPU peak_ram job=short-timing-win\.bat peak not measured: timing run duration=\d+(?:\.\d+)?s samples=0/);
 
-  // Re-check staged 6 GiB ask against the real measured peak at 10.6 GiB free RAM: still held, warning logged.
+  // At 10.6 GiB free the measured ask fits above the floor. Still warn on the original declaration.
   fs.writeFileSync(path.join(q, batName), batBody);
   ramFree = 10.6;
   const warnings = [];
   assert.equal(await runNext(home, batName, {
     slots, launch: launchBatch, operate, sampler: winSampler, tx, warn: line => warnings.push(line)
-  }), 3);
+  }), 0);
   assert.equal(warnings.length, 1);
   assert(warnings[0].includes('short-peak.bat') && warnings[0].includes(`${peakWsMb} MB`), warnings[0]);
   console.log(`PASS Windows real jobs fixture: 1 PowerShell sampler for 2 overlapping attempts of one JOB, each peak in its own folder (peak_ws_mb=${peakWsMb} peak_private_mb=${peakPrivateMb} samples=${samples}), timing skipped, >2x warned`);
+}
+
+async function measuredAdmission(root) {
+  const home = path.join(root, 'lean job');
+  const q = path.join(home, 'queue');
+  for (const dir of ['running', 'done', 'logs']) fs.mkdirSync(path.join(q, dir), { recursive: true });
+  const name = 'q_gpu3352r3_shots_c1524415_1213.bat';
+  const prior = 'q_gpu3370r2_ui_f05a2f19_1209.bat';
+  const wrapper = (bat, ram = 6) => 'rem PC_GPU_QUEUE=staged ' + ram + ' 8\r\ncall "' +
+    path.join(home, bat) + '" ' + 'a'.repeat(40) + '\r\nexit /b %ERRORLEVEL%\r\n';
+  const body = 'OPUS3352_SHOTS_r3_c1524415.bat';
+  const lean = 'set "OJ_SLOTS=1"\r\nset "OJ_LEAN_SLOT=1"\r\n';
+  fs.writeFileSync(path.join(q, 'done', prior), wrapper('UI3370_SHOTS_r2_f05a2f19.bat'));
+  const log = path.join(q, 'logs/gpu_admission.log');
+  const event = 'GPU peak_ram job=' + prior + ' peak_ws_mb=3370.1 peak_private_mb=3564.9 duration=1927.9s samples=18 skipped=174';
+  fs.writeFileSync(log, ['x'.repeat(256 * 1024 - 20), event, event.replace(prior, 'other.bat').replace('3564.9', '9000'),
+    event.replace('3564.9', '8000') + ' result=failed', ''].join('\r\n'));
+  const pending = path.join(q, name), running = path.join(q, 'running', name);
+  fs.writeFileSync(pending, wrapper(body));
+  let ram = 12.8, change = false, launched;
+  const slots = { ramFloorGiB: 8, cleared: () => true, requeueReceipt: () => null,
+    measure: () => ({ ram, disk: 78, diskFloor: 30 }) };
+  const run = () => runNext(home, name, { slots, operate(action) {
+    if (action === 'queue-start') {
+      fs.renameSync(pending, running);
+      if (change) fs.writeFileSync(path.join(home, body), 'set "OJ_SLOTS=0"');
+    } else fs.renameSync(running, pending);
+  }, launch(file, holder) {
+    launched = holder.needs;
+    const child = new EventEmitter();
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  } });
+  assert.equal(await run(), 3, 'missing pinned copy retains the cold disk ask');
+  assert.match(fs.readFileSync(log, 'utf8'), /DISK_HOLD .*"need":55834574848.*"minimum":45097156608/);
+  fs.writeFileSync(path.join(home, body), lean);
+  assert.equal(await run(), 3, 'no seeded slot retains the cold disk ask');
+  fs.mkdirSync(path.join(home, 'slots/slot_gpu_1/repo/godot'), { recursive: true });
+  change = true;
+  assert.equal(await run(), 3, 'changed pinned copy defers before launch');
+  assert(!launched);
+  change = false;
+  fs.writeFileSync(path.join(home, body), lean);
+  ram = 12;
+  assert.equal(await run(), 3, 'do not round 4.003 GiB down to 4');
+  ram = 12.8;
+  assert.equal(await run(), 0);
+  assert.deepEqual(launched, { ram: 3564.9 * 1.15 / 1024, vram: 8 });
+  assert.match(fs.readFileSync(log, 'utf8'), /admitted on measured peak 3564.9 MiB \(declared 6 GiB\)/);
+  assert.match(fs.readFileSync(path.join(q, 'logs', name + '.log'), 'utf8'), /DISK_OK .*"need":12884901888/);
+  fs.writeFileSync(pending, wrapper(body, 3));
+  assert.equal(await run(), 0);
+  assert.equal(launched.ram, 3);
+  fs.writeFileSync(pending, wrapper(body));
+  fs.writeFileSync(log, event.replace(prior, 'q_gpu3352r1_shots_abcdef12_1208.bat').replace('3564.9', '500') + '\n');
+  assert.equal(await run(), 0);
+  assert.equal(launched.ram, 2);
+  const head = 'rem PC_GPU_QUEUE=staged 6 8\r\n' + lean + 'set "HEAD=opus_job_head.bat"\r\n' +
+    'call "%HEAD%" checkout new %PIN%\r\ncall "%JW%" run --script res://ui/proof.gd\r\n';
+  fs.writeFileSync(pending, head);
+  fs.writeFileSync(path.join(q, 'done', prior), head.replace('new', 'old'));
+  fs.writeFileSync(log, event + '\n');
+  assert.equal(await run(), 0, 'same job head steps and script with a different wrapper name');
+  assert.equal(launched.ram, 3564.9 * 1.15 / 1024);
+  fs.writeFileSync(pending, head.replace('proof.gd', 'bake.gd'));
+  assert.equal(await run(), 3, 'different head workload keeps its own ask');
+  fs.writeFileSync(running, 'already running');
+  assert.equal(await run(), 3);
+  assert.equal(fs.readFileSync(running, 'utf8'), 'already running');
+  console.log('PASS #3854: measured family RAM, limits and wrapped lean slot disk recheck');
 }
 
 async function main() {
@@ -1355,6 +1425,7 @@ async function main() {
     for (const wait of [...waits, liveSolo]) await coolSlots.release(wait.token);
     console.log('PASS queue dispatches during blocked repair, bypasses a blocked solo, requeues old tools, and lints booking gates');
     await peakRamParsingAndHistory(root);
+    await measuredAdmission(root);
     await longLivedSamplerAndTimingSkip(root);
     await overlappingAttemptsOutFolder(root);
     await timingGateUnit(root);
