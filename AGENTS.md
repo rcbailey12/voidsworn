@@ -41,7 +41,7 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   Where automation is absent, open the PR or run `gh workflow run checks.yml --ref <branch>` as needed.
 - For duplicate issue branches and accepted title forms see RULEBOOK 2.4 and `tools/ci/pr_dedup.js` (issue 3512).
   A skipped arm gets a notice on the existing PR and fails "Require exact PR head" because it has no PR of its own.
-  The workflow exempts `-look` and `-clips` arms from deduplication. Post reviews on the original PR (2.10).
+  The workflow exempts `-clips` arms from deduplication. A `-look` arm no longer opens a PR: Neon posts its verdict on the work PR (R586, issue 3896). Post reviews on the original PR (2.10).
 - Read "All checks" for the PR head. Pushes classified as docs-only by `tools/ci/docs_only.js` skip Godot jobs. A conflict with main fails (12.3, R386).
   The Board reviews and merges. Only the Board may merge its own PRs (R452, RULEBOOK 2.2).
 - Codex runs locally on the PC only, in up to twelve lanes, with C to L code only (RULEBOOK 2.7, R514). Cloud tasks cannot
