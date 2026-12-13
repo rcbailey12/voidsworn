@@ -391,6 +391,91 @@ class Tests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("PASS 45 verified", result.stdout)
 
+    def test_partial_verify_keeps_saved_ships_of_failed_batch(self):
+        # A strict batch stops at its first failed ship; the ships saved before it stay usable.
+        for name in bake.discover():
+            (self.inputs / (name + "_b0.npz")).write_bytes(b"reference")
+        order = list(bake.discover())
+        failed = order[5]
+
+        def build(name, *args):
+            if name == failed:
+                raise ValueError("FAIL detail floor")
+            return self.fake_build(name, *args)
+
+        with self.simulated_run("--strict") as (_, mock):
+            mock.side_effect = build
+            with self.assertRaisesRegex(ValueError, "detail floor"):
+                bake.main()
+        run = bake.read(self.out / "run_manifest.json")
+        self.assertEqual(run["status"], "incomplete")
+        self.assertEqual(list(run["completed"]), order[:5])
+        self.assertNotEqual(self.cli("--verify").returncode, 0)
+        self.assertNotEqual(self.cli("--partial").returncode, 0)
+        result = self.cli("--verify", "--partial")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"PARTIAL 5 of {len(order)} verified at {PIN}", result.stdout)
+        self.assertIn("NOT BAKED " + ", ".join(order[5:]), result.stdout)
+        self.assertEqual(sum(line.startswith("PASS ") for line in result.stdout.splitlines()), 5)
+        result = self.cli("--verify", "--partial", "--strict", "--pin", PIN)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Every saved ship is still checked in full.
+        saved = self.out / order[0]
+        good = next(saved.glob("*_base.png"))
+        data = good.read_bytes()
+        good.write_bytes(b"bad data")
+        self.assertNotEqual(self.cli("--verify", "--partial").returncode, 0)
+        good.write_bytes(data)
+        self.assertEqual(self.cli("--verify", "--partial").returncode, 0)
+        # A folder for a ship the manifest never saved is refused.
+        (self.out / failed).mkdir()
+        result = self.cli("--verify", "--partial")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unexpected or missing run files", result.stderr)
+        (self.out / failed).rmdir()
+        # A disconnect between the ship's save and the run manifest update leaves a receipt with no row.
+        run = bake.read(self.out / "run_manifest.json")
+        lost = order[4]
+        done = {k: v for k, v in run["completed"].items() if k != lost}
+        bake.write_run(self.out, PIN, run["targets"], done, run["inputs"])
+        self.assertNotEqual(self.cli("--verify").returncode, 0)
+        result = self.cli("--verify", "--partial")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"PARTIAL 5 of {len(order)}", result.stdout)
+        self.assertIn(f"PASS {lost} ", result.stdout)
+        self.assertIn("receipt only", result.stdout)
+        self.assertIn("NOT BAKED " + ", ".join(order[5:]), result.stdout)
+        # That receipt must still match its pinned inputs and its files.
+        marker = self.out / lost / ".done.json"
+        original = marker.read_text()
+        receipt = json.loads(original)
+        ref = next(iter(receipt["inputs"]))
+        receipt["inputs"][ref] = "f" * 64
+        marker.write_text(json.dumps(receipt))
+        result = self.cli("--verify", "--partial")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Changed inputs", result.stderr)
+        marker.write_text(original)
+        lost_map = next((self.out / lost).glob("*_base.png"))
+        lost_data = lost_map.read_bytes()
+        lost_map.write_bytes(b"bad data")
+        self.assertNotEqual(self.cli("--verify", "--partial").returncode, 0)
+        lost_map.write_bytes(lost_data)
+        self.assertEqual(self.cli("--verify", "--partial").returncode, 0)
+        # A same-pin resume records the lost row and finishes the batch.
+        bake.write_run(self.out, PIN, run["targets"], run["completed"], run["inputs"])
+        (self.out / "not_a_target").mkdir()
+        result = self.cli("--verify", "--partial")
+        self.assertIn("Unexpected or missing run files", result.stderr)
+        (self.out / "not_a_target").rmdir()
+        # A finished batch reads as a normal PASS under --partial.
+        with self.simulated_run("--strict"):
+            bake.main()
+        result = self.cli("--verify", "--partial")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"PASS {len(order)} verified", result.stdout)
+        self.assertNotIn("PARTIAL", result.stdout)
+
     def test_partial_fleet_then_resume(self):
         targets = bake.discover()
         missing = {"voidsworn_SF3", "voidsworn_SB4"}
