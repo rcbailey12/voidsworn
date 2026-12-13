@@ -109,19 +109,28 @@ func _ready() -> void:
 	Kit.watch_sound(self)   # issue 1448: every button and choice on every campaign screen and dialog plays the ui cues
 
 const MAP_PREFS := "user://campaign_map.json"
-func _load_map_quality() -> String:   # the map's own toggle wins; otherwise the game's Graphics setting (Low -> low)
-	if FileAccess.file_exists(MAP_PREFS):
+static var prefs_path := MAP_PREFS   # checks point this at a scratch file before they build a UI
+# One read and one merge-write for the map's remembered choices (detail, fleet folded), so saving one never drops another.
+static func read_map_prefs() -> Dictionary:
+	if FileAccess.file_exists(prefs_path):
 		var j := JSON.new()
-		if j.parse(FileAccess.get_file_as_string(MAP_PREFS)) == OK and j.data is Dictionary and j.data.get("quality") in ["high", "low"]:
-			return j.data["quality"]
+		if j.parse(FileAccess.get_file_as_string(prefs_path)) == OK and j.data is Dictionary: return j.data
+	return {}
+static func write_map_prefs(patch: Dictionary) -> void:
+	var data := read_map_prefs()
+	data.merge(patch, true)
+	var f = FileAccess.open(prefs_path, FileAccess.WRITE)
+	if f != null: f.store_string(JSON.stringify(data))
+func _load_map_quality() -> String:   # the map's own toggle wins; otherwise the game's Graphics setting (Low -> low)
+	var pq = read_map_prefs().get("quality")
+	if pq in ["high", "low"]: return pq
 	var saved := preload("res://main/player_settings.gd").read_saved()
 	return "low" if saved.get("quality") == "low" else "high"
 
 
 func set_map_quality(qv: String) -> void:
 	map_quality = qv
-	var f = FileAccess.open(MAP_PREFS, FileAccess.WRITE)
-	if f != null: f.store_string(JSON.stringify({"quality": qv}))
+	write_map_prefs({"quality": qv})
 	if map3d != null: map3d.set_quality(qv)
 	_dirty = true
 func _font(p: String) -> Font:
@@ -1453,20 +1462,13 @@ var _col_entered_key := ""
 func _fleet_hidden_pref() -> bool:
 	if not _fleet_pref_read:
 		_fleet_pref_read = true
-		if FileAccess.file_exists(MAP_PREFS):
-			var j := JSON.new()
-			if j.parse(FileAccess.get_file_as_string(MAP_PREFS)) == OK and j.data is Dictionary: fleet_hidden = bool(j.data.get("fleet_hidden", false))
+		fleet_hidden = bool(read_map_prefs().get("fleet_hidden", false))
 	return fleet_hidden
-func set_fleet_hidden(on: bool) -> void:
+func _store_fleet_hidden(on: bool) -> void:   # the choice itself: saved at once, whatever the column does next
 	fleet_hidden = on; _fleet_pref_read = true
-	var data := {}
-	if FileAccess.file_exists(MAP_PREFS):
-		var j := JSON.new()
-		if j.parse(FileAccess.get_file_as_string(MAP_PREFS)) == OK and j.data is Dictionary: data = j.data
-	data["fleet_hidden"] = on
-	if not data.has("quality"): data["quality"] = map_quality
-	var f = FileAccess.open(MAP_PREFS, FileAccess.WRITE)
-	if f != null: f.store_string(JSON.stringify(data))
+	write_map_prefs({"fleet_hidden": on, "quality": map_quality})
+func set_fleet_hidden(on: bool) -> void:
+	_store_fleet_hidden(on)
 	_show_pick_now()
 func _show_pick_now() -> void:   # rebuild the column at once (Hide fleet is a shutter, not a fade)
 	if is_instance_valid(_rail_host): _rebuild_rail()
@@ -1527,12 +1529,15 @@ func _briefing_column() -> Control:
 	var hide_b = Button.new(); hide_b.name = "HideFleet"; hide_b.text = "Show fleet" if hidden else "Hide fleet"
 	Frames.small_button(hide_b, k, GS.sheet_body(), 17); hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hide_b.tooltip_text = "Show your ships here." if hidden else "Fold the fleet away for more map. The game remembers your choice."
-	hide_b.pressed.connect(func():   # leave: the kit's shutter on the rows, then the column rebuilds folded
-		if not fleet_hidden and is_instance_valid(fleet_scroll_ref[0]):
+	var on_hide := func():   # the choice saves on the click; the kit's shutter on the rows is presentation only
+		var fold := not fleet_hidden
+		_store_fleet_hidden(fold)
+		if fold and is_instance_valid(fleet_scroll_ref[0]):
 			var tw = Frames.leave(fleet_scroll_ref[0], k)
 			if tw != null:
-				tw.finished.connect(func(): set_fleet_hidden(true)); return
-		set_fleet_hidden(not fleet_hidden)); Kit.wire_sound(hide_b, "quiet")
+				tw.finished.connect(_show_pick_now); return   # a rebuild meanwhile already draws it folded
+		_show_pick_now()
+	hide_b.pressed.connect(on_hide); Kit.wire_sound(hide_b, "quiet")
 	fh.add_child(hide_b); fv.add_child(fh)
 	var list = vbox(0); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL; list.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for ship in fleet: list.add_child(_fleet_line(ship, FLEET_RH))
@@ -1604,10 +1609,11 @@ func _briefing_column() -> Control:
 	if ek != _col_entered_key and not _reduce_motion():
 		_col_entered_key = ek
 		var blocks := [head, fw, rb]
-		v.ready.connect(func():
+		var play_enter := func():
 			await get_tree().process_frame
 			for blk_n in blocks:
-				if is_instance_valid(blk_n): Frames.enter(blk_n, k), CONNECT_ONE_SHOT)
+				if is_instance_valid(blk_n): Frames.enter(blk_n, k)
+		v.ready.connect(play_enter, CONNECT_ONE_SHOT)
 	else: _col_entered_key = ek
 	return host
 

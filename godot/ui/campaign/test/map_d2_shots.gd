@@ -34,9 +34,8 @@ func _run() -> void:
 	win.mode = Window.MODE_WINDOWED; win.size = res; win.position = Vector2i.ZERO
 	root.size = res
 	UiScale.set_player(1.0)
-	var had := FileAccess.file_exists(UI.MAP_PREFS)
-	var before := FileAccess.get_file_as_string(UI.MAP_PREFS) if had else ""
-	var f = FileAccess.open(UI.MAP_PREFS, FileAccess.WRITE); f.store_string(JSON.stringify({"quality": "high", "fleet_hidden": false})); f.close()
+	UI.prefs_path = "user://campaign_map_d2_shots.json"   # never the player's own map prefs
+	var f = FileAccess.open(UI.prefs_path, FileAccess.WRITE); f.store_string(JSON.stringify({"quality": "high", "fleet_hidden": false})); f.close()
 	c = Campaign.new(); c.load_tables(); c.persist_on = false; c.fixed_clock = true; c.teaching_tips = false
 	for seed_value in range(1, 40):
 		c.rng.rnd_seed(seed_value)
@@ -67,9 +66,7 @@ func _run() -> void:
 		await _frames(20)
 		await _shot("nemesis")
 	else: print("no Hunter stop in view")
-	if had:
-		var g = FileAccess.open(UI.MAP_PREFS, FileAccess.WRITE); g.store_string(before); g.close()
-	else: DirAccess.remove_absolute(ProjectSettings.globalize_path(UI.MAP_PREFS))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(UI.prefs_path))
 	quit(0)
 
 

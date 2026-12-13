@@ -18,11 +18,11 @@ const Frames = preload("res://ui/campaign/map_frames.gd")
 var fails := 0
 var c
 var ui
-var _prefs_before := ""
-var _prefs_had := false
+const SCRATCH := "user://campaign_map_3809_check.json"   # never the player's own map prefs
 
 
 func _initialize() -> void:
+	UI.prefs_path = SCRATCH
 	GUARD.arm(self, "campaign_map_d2_3809_check", 240.0)
 	_run.call_deferred()
 
@@ -80,8 +80,6 @@ func _covered(tag: String) -> void:
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	UiScale.set_player(1.0)
-	_prefs_had = FileAccess.file_exists(UI.MAP_PREFS)
-	if _prefs_had: _prefs_before = FileAccess.get_file_as_string(UI.MAP_PREFS)
 	c = Campaign.new()
 	var err: String = c.load_tables()
 	if err != "":
@@ -111,18 +109,41 @@ func _run() -> void:
 	_check(fs != null and not fs.visible, "D3 Hide fleet folds the fleet rows away")
 	var shown_b: Button = ui._rail_host.find_child("HideFleet", true, false)
 	_check(shown_b != null and shown_b.text == "Show fleet", "D3 the control then reads Show fleet")
-	var j = JSON.parse_string(FileAccess.get_file_as_string(UI.MAP_PREFS))
-	_check(j is Dictionary and j.get("fleet_hidden") == true and j.has("quality"), "D3 the choice is written to the map prefs and keeps the map detail")
+	var j = UI.read_map_prefs()
+	_check(j.get("fleet_hidden") == true and j.has("quality"), "D3 the choice is written to the map prefs and keeps the map detail")
+	# order 1: fold, then change the map detail; the fold must survive the detail save
+	ui.set_map_quality("high")
+	j = UI.read_map_prefs()
+	_check(j.get("fleet_hidden") == true and j.get("quality") == "high", "D3 changing the map detail after folding keeps the fold")
 	await _covered("fleet hidden")
 	ui.queue_free()
 	await _frames()
 	await _new_ui()
 	fs = ui._rail_host.find_child("FleetScroll", true, false)
-	_check(fs != null and not fs.visible and ui.fleet_hidden, "D3 a fresh map opens with the fleet still folded")
+	_check(fs != null and not fs.visible and ui.fleet_hidden and ui.map_quality == "high", "D3 a fresh map opens with the fleet still folded and the detail kept")
 	ui.set_fleet_hidden(false)
 	await _frames(4)
 	fs = ui._rail_host.find_child("FleetScroll", true, false)
 	_check(fs != null and fs.visible, "D3 Show fleet brings the rows back")
+	# order 2: change the detail, then fold; both choices survive a fresh UI
+	ui.set_map_quality("low")
+	ui.set_fleet_hidden(true)
+	ui.queue_free()
+	await _frames()
+	await _new_ui()
+	_check(ui.fleet_hidden and ui.map_quality == "low", "D3 detail then fold: a fresh map keeps both choices")
+	ui.set_fleet_hidden(false)
+	await _frames(4)
+	# press Hide, then rebuild the column at once (a new pick does this): the click still counts
+	hide_b = ui._rail_host.find_child("HideFleet", true, false)
+	if hide_b != null: hide_b.pressed.emit()
+	ui._rebuild_rail()
+	await create_timer(0.4).timeout
+	await _frames(4)
+	fs = ui._rail_host.find_child("FleetScroll", true, false)
+	_check(ui.fleet_hidden and UI.read_map_prefs().get("fleet_hidden") == true and fs != null and not fs.visible, "D3 a rebuild right after Hide keeps the fleet folded and saved")
+	ui.set_fleet_hidden(false)
+	await _frames(4)
 	# a big fleet: the rows scroll, the routes stay whole, nothing on the map goes under the column
 	for i in 7: c.RUN["fleet"].append(c.newShip("penitent"))
 	ui._rebuild_rail()
@@ -195,15 +216,12 @@ func _nemesis() -> void:
 
 
 func _write_pref(hidden: bool) -> void:
-	var f = FileAccess.open(UI.MAP_PREFS, FileAccess.WRITE)
+	var f = FileAccess.open(SCRATCH, FileAccess.WRITE)
 	f.store_string(JSON.stringify({"quality": "low", "fleet_hidden": hidden}))
 	f.close()
 
 
 func _finish() -> void:
-	if _prefs_had:
-		var f = FileAccess.open(UI.MAP_PREFS, FileAccess.WRITE); f.store_string(_prefs_before); f.close()
-	else:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(UI.MAP_PREFS))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SCRATCH))
 	print("MAP_D2 fails=%d" % fails)
 	quit(1 if fails else 0)
