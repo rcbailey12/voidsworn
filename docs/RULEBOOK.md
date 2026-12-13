@@ -671,7 +671,7 @@ GPU time is the playtest bottleneck, so the Board spends it on real work only (R
 failures (hangs, stale tools, wrong pins, minimized windows, deadlocks) and show the lost minutes in the hourly sweep (issue
 3241); (2) no rebake of a ship that has not changed: a ship Ryan has OK'd at cams 26 and 170 (R547) is installed from its verified
 main-pinned review bake while `tools/colab/stale_bakes.py` at the install pin calls it anything but REBAKE; only ships whose
-model, paint or export inputs changed since are rebaked, once per faction after every look for that faction is approved, and
+model, paint or export inputs changed since their review bake are rebaked, once per faction after every look for that faction is approved, and
 shown to Ryan again first; a higher-quality rebake runs only on his word (R584); (3) when the queue is backed up,
 CPU-only steps (geometry, exports, plain bakes, checks) run in cloud threads instead; (4) a low-resolution pilot before a
 full-quality bake where it saves a run. Low resolution is for Neon's early look rounds only, never for Ryan's views, an R547 sign-off or a final bake, and Neon's detail floors read as warnings on a low-res pilot, and its sheets and receipts are labelled "low-res pilot, Neon only" so they are never taken for an R547 view or a final (R567, a pilot-only exception beside R555's "sizes are minimums"). No rented cloud GPU.
