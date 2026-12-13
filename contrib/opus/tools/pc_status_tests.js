@@ -221,6 +221,51 @@ assert.strictEqual(fakeChecks('a'.repeat(40)).check(pin), 'checks', 'green check
 assert.strictEqual(fakeChecks(pin, 'failure').check(pin), 'checks');
 assert.strictEqual(pcs.pinChecks(() => { throw Error('offline'); })(pin), null);
 
+// ---- Issue 3768: a structured DISK_HOLD from the launcher is the live gate, even when the pin's checks are not green.
+{
+  const { diskEvidence } = require(path.join(repo, 'tools/pc/gpu_slots.js'));
+  const GB = 2 ** 30;
+  const disk = fs.mkdtempSync(path.join(os.tmpdir(), 'pc_status_disk_'));
+  const at = (rel, text) => { const p = path.join(disk, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+  const red = 'e'.repeat(40);
+  // The exact text gpu_queue.js reports: 'GPU hold NAME: ' + diskEvidence(reserved), with a 154 GiB ask at 49.8 GiB free.
+  const hold = diskEvidence({ phase: 'setup', job: 'DISK3768.bat', token: 'q'.repeat(32), volume: 'C:', free: Math.round(49.8 * GB),
+    need: 154 * GB, blockers: [], unit: 'bytes', minimum: 42 * GB, required: 196 * GB, pin: red, ok: false });
+  assert.match(hold, /^DISK_HOLD \{/);
+  at('gpu_go.txt', 'GPU cleared\r\n');
+  at('queue/DISK3768.bat', `rem PC_GPU_QUEUE=solo\r\ncall run.bat ${red}\r\n`);
+  at('queue/NOHOLD3768.bat', `rem PC_GPU_QUEUE=solo\r\ncall run.bat ${red}\r\n`);
+  at('queue/OLDDISK3768.bat', `rem PC_GPU_QUEUE=solo\r\ncall run.bat ${red}\r\n`);
+  at('queue/logs/gpu_admission.log', `[${new Date(NOW - 30e3).toISOString()}] GPU hold DISK3768.bat: ${hold}\n` +
+    `[${new Date(NOW - 30e3).toISOString()}] GPU hold OLDDISK3768.bat: DISK_HOLD phase=setup disk guard refused\n`);
+  const st = pcs.collect(disk, NOW, { load: LOAD, lookup: sha => sha === red ? 'checks' : null });
+  const w = name => st.gpu.waiting.find(j => j.name === name + '.bat');
+  // (a) structured hold + non-green pin: disk stays the reason, pin state reported on its own.
+  assert.strictEqual(w('DISK3768').gate, 'disk', 'a structured DISK_HOLD is the disk gate');
+  assert.strictEqual(w('DISK3768').waits_on, 'gpu');
+  assert.strictEqual(w('DISK3768').pin_checks, 'not_green');
+  assert.deepStrictEqual(w('DISK3768').disk, { ask_gib: 154, required_gib: 196, free_gib: 49.8 });
+  // (b) no live hold + non-green pin: checks fills the empty gate (unchanged behaviour).
+  assert.strictEqual(w('NOHOLD3768').gate, 'checks');
+  assert.strictEqual(w('NOHOLD3768').waits_on, 'checks');
+  assert.strictEqual(w('NOHOLD3768').pin_checks, 'not_green');
+  assert.strictEqual(w('NOHOLD3768').disk, undefined);
+  // (c) an older free-text disk hold still maps to disk.
+  assert.strictEqual(w('OLDDISK3768').gate, 'disk');
+  assert.strictEqual(w('OLDDISK3768').pin_checks, 'not_green');
+  assert.strictEqual(w('OLDDISK3768').disk, undefined, 'no empty disk record for an old text line');
+  assert.strictEqual(pcs.gateFor('DISK_HOLD phase=setup disk guard refused'), 'disk', 'older DISK_HOLD text without a record');
+  assert.strictEqual(pcs.gateFor(hold), 'disk');
+  assert.strictEqual(pcs.gateFor('C: free 40 GB is under the disk floor'), 'disk', 'older free-text disk line');
+  const greenPin = pcs.collect(disk, NOW, { load: LOAD, lookup: () => 'green' });
+  assert.strictEqual(greenPin.gpu.waiting.find(j => j.name === 'DISK3768.bat').pin_checks, 'green');
+  assert.strictEqual(greenPin.gpu.waiting.find(j => j.name === 'NOHOLD3768.bat').gate, null);
+  assert.strictEqual(pcs.collect(disk, NOW, { load: LOAD }).gpu.waiting.find(j => j.name === 'DISK3768.bat').pin_checks, 'unknown');
+  const report = reportPc(analyzePc(st, NOW));
+  assert.match(report, /waiting on GPU slot \(disk floor\)/, 'the sweep names the disk floor, not checks');
+  fs.rmSync(disk, { recursive: true, force: true });
+}
+
 // ---- PC side: the push is one parentless commit on pc-status, replaced each time.
 const bare = path.join(root, 'remote.git'); const mirror = path.join(root, 'mirror.git');
 execFileSync('git', ['init', '-q', '--bare', bare]); execFileSync('git', ['init', '-q', '--bare', mirror]);
