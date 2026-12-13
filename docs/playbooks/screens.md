@@ -235,8 +235,8 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 
 ### Tier 3 UI checks (Ryan, Dec 12 2026, R578; hold lifted Dec 13, R580)
 
-Tier 3 runs now (R580): battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2, the shared Tier 3 kit, debrief, admiral
-desk and Settings. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
+Tier 3 runs now (R580): battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2 (3809), the shared Tier 3 kit (3808),
+debrief, admiral desk and Settings. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
 playtest, and it never holds it. Every Tier 3 screen passes these five checks alongside R570 and the rest of this playbook:
 
 1. **Three game-specific motion rules, all off under Reduce Motion.** Enter: a crisp mechanical lock-in or detent settle with a
