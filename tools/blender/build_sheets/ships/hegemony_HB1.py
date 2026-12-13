@@ -43,18 +43,19 @@ def U(v):
 
 # ---------------------------------------------------------------------------------------------------- the rails
 # Two armoured rails, split, a channel between them. Each rail's section (port rail, shares of LENGTH): a flat inner wall to the
-# channel at y = G with small chamfers, a flat deck, a deck chamfer, the outer flank in three stepped layers (the HF1D family's
-# stepped edging, flush and shallow, never a ledge or a wing), a belly chamfer and a flat belly. In plan each rail is a blunt prong:
-# a narrow bevelled bow face, the outer edge running out to the stern third, the stern corners cut. The starboard rail mirrors it.
+# channel at y = G with small chamfers, a flat deck, a deck chamfer, the outer flank in three layers (the HF1D family's stepped
+# edging, flush and shallow, never a ledge or a wing): the upper plate, a recessed dark machinery band (the concept's dark strip
+# along each rail's flank), the lower plate standing furthest out; a belly chamfer and a flat belly. In plan each rail is a blunt
+# prong: a deep bevelled bow face, the outer edge running out to the stern third, the stern corners cut. The starboard rail mirrors it.
 G = 0.105          # the channel's half-width: each rail's inner wall
 # (n, w: the rail's width from its inner wall to the lowest flank layer, zt: deck, zb: belly)
 RAIL = [
-    (0.500, 0.058, 0.017, -0.015),
-    (0.488, 0.070, 0.023, -0.020),
-    (0.440, 0.086, 0.028, -0.025),
-    (0.350, 0.112, 0.034, -0.030),
-    (0.250, 0.140, 0.039, -0.034),
-    (0.100, 0.176, 0.044, -0.038),
+    (0.500, 0.058, 0.025, -0.022),
+    (0.488, 0.070, 0.031, -0.027),
+    (0.440, 0.086, 0.035, -0.030),
+    (0.350, 0.112, 0.039, -0.033),
+    (0.250, 0.140, 0.042, -0.036),
+    (0.100, 0.176, 0.045, -0.039),
     (-0.050, 0.206, 0.047, -0.040),
     (-0.120, 0.218, 0.048, -0.041),
     (-0.390, 0.218, 0.048, -0.041),
@@ -98,15 +99,15 @@ def deck(n):
 
 def rail_half(n, inset=0.0):
     """the port rail's section at n (shares of LENGTH): twelve (y, z) points round the section, inset inward by about inset.
-    Edges: 0 inner top chamfer, 1 deck, 2 deck chamfer, 3 upper flank, 4 step, 5 middle flank, 6 step, 7 lower flank,
-    8 belly chamfer, 9 belly, 10 inner bottom chamfer, 11 the inner wall."""
+    Edges: 0 inner top chamfer, 1 deck, 2 deck chamfer, 3 upper flank, 4 step in, 5 the recessed machinery band, 6 the ledge
+    (faces up), 7 lower flank, 8 belly chamfer, 9 belly, 10 inner bottom chamfer, 11 the inner wall."""
     _, w, zt, zb = rail_at(n)
     gi = G + inset; hw = G + w - inset; zt -= inset; zb += inset
     s = min(STEP, w * 0.08)
     z1 = zt - (zt - zb) * 0.34; z2 = zt - (zt - zb) * 0.66
     c = min(0.006, w * 0.06, (zt - z1) * 0.45); cb = min(0.008, w * 0.07, (z2 - zb) * 0.45)
     ci = min(CIN, (zt - zb) * 0.15)
-    return [(gi, zt - ci), (gi + ci, zt), (hw - 2 * s - c, zt), (hw - 2 * s, zt - c), (hw - 2 * s, z1), (hw - s, z1), (hw - s, z2), (hw, z2),
+    return [(gi, zt - ci), (gi + ci, zt), (hw - s - c, zt), (hw - s, zt - c), (hw - s, z1), (hw - 2 * s, z1), (hw - 2 * s, z2), (hw, z2),
             (hw, zb + cb), (hw - cb, zb), (gi + ci, zb), (gi, zb + ci)]
 
 
@@ -147,7 +148,8 @@ def build(K):
                     'a blunt bevelled bow face, widest in the stern third, the stern corners cut')
         rails[sg] = ob
         grid = [r for n, r in zip(ns, rings) if n <= 0.44]
-        plate_jobs.append(('rail%s' % sg, grid, dict(faces=[1, 3, 5, 7, 11], inv='rail_panels')))
+        plate_jobs.append(('rail%s' % sg, grid, dict(faces=[1, 3, 7, 11], inv='rail_panels')))
+        plate_jobs.append(('band%s' % sg, grid, dict(faces=[5], inv='rail_panels', mats=('hgrey2', 'hgunmetal'))))
         plate_jobs.append(('belly%s' % sg, grid, dict(faces=[9], inv='belly_panels')))
     K.mark('rails', 'hull', ['facet', 'step', 'chamfer'])
     K.mark('edging', 'rail', ['facet', 'step', 'strip'])
@@ -277,7 +279,7 @@ def build(K):
     for side in (1, -1):
         sg = 'p' if side > 0 else 's'
         xs_ = [0.40 - 0.02 * i for i in range(43) if 0.40 - 0.02 * i > -0.43]
-        blue_run('edge' + sg, [(n, side * (rail_half(n)[5][0] - 0.0015), rail_half(n)[5][1] + 0.0002) for n in xs_], (0, 0, 1))
+        blue_run('edge' + sg, [(n, side * (rail_half(n)[7][0] - 0.0035), rail_half(n)[7][1] + 0.0002) for n in xs_], (0, 0, 1))
         blue_run('ridge' + sg, [(n, side * (G + ry + rw + 0.0012), rail_at(n)[2] + 0.0035) for n in [f1 - 0.02 * i for i in range(30) if f1 - 0.02 * i > a0 + 0.02]],
                  (0, side, 0))
         # two short strips on the brace's sloped front face, outboard of the pilot module
@@ -297,12 +299,14 @@ def build(K):
                 o_.data.materials[0] = _k.mat('dark')
     _, w0, zt0, zb0 = rail_at(0.5)
     for side, fid in ((1, 'W2'), (-1, 'W3')):
-        pos = (U(0.5) + U(0.0003), U(side * (G + w0 * 0.42)), U((zt0 + zb0) / 2 + 0.002))
-        K._surface_part(fid, HP.slit(U(0.030), U(0.0055), depth=U(0.004), fr=U(0.0022), back=U(0.001), pane=U(0.0004)), pos, (1, 0, 0), (0, 0, 1),
-                        'aim_slits', 'bomb-aiming slit %.3f x %.3f' % (U(0.030), U(0.0055)), 'slit', 'picture',
+        pos = (U(0.5) + U(0.0003), U(side * (G + w0 * 0.44)), U(zb0 + (zt0 - zb0) * 0.58))
+        K._surface_part(fid, HP.slit(U(0.032), U(0.010), depth=U(0.004), fr=U(0.0024), back=U(0.001), pane=U(0.0004)), pos, (1, 0, 0), (0, 0, 1),
+                        'aim_slits', 'bomb-aiming slit %.3f x %.3f' % (U(0.032), U(0.010)), 'slit', 'picture',
                         'the bomb-aiming optics in the %s rail\'s bow face: dark glass in a machined frame (the concept\'s dark bow slot)' % ('port' if side > 0 else 'starboard'),
                         aperture=U(0.2))
         darken(fid)
+        zl = zb0 + (zt0 - zb0) * 0.2
+        blue_run('bow' + ('p' if side > 0 else 's'), [(0.5 + 0.0004, side * (G + w0 * 0.30), zl), (0.5 + 0.0004, side * (G + w0 * 0.62), zl)], (1, 0, 0))
     a = Vector((U(p0), 0, U(ztop + ph * 0.1))); b = Vector((U(p1), 0, U(ztop + ph)))
     p = a.lerp(b, 0.55); nrm = Vector((-(b - a).z, 0, (b - a).x)).normalized()
     if nrm.x < 0:
@@ -334,7 +338,7 @@ def build(K):
 
     def rail_room(name, kind, n0_, n1_, side, note=''):
         y0 = G + IN + 0.002
-        y1 = min(rail_half(n_, IN)[4][0] for n_ in (n0_, n1_, (n0_ + n1_) / 2)) - 0.003
+        y1 = min(rail_half(n_, IN)[5][0] for n_ in (n0_, n1_, (n0_ + n1_) / 2)) - 0.003
         z0 = max(rail_at(n_)[3] for n_ in (n0_, n1_)) + IN + 0.002
         z1 = min(rail_at(n_)[2] for n_ in (n0_, n1_)) - IN - 0.002
         lo, hi = sorted((side * y0, side * y1))
@@ -404,7 +408,7 @@ def build(K):
         return any((pc - c_).length < r_ + hd * 0.6 for i_, (c_, r_) in enumerate(K.keepouts) if i_ != k_bt)
     for nm_, rs_, spec in plate_jobs:
         acc, laid = HP.module_panels(rs_, spec['faces'], pv=U(0.045), t_big=U(0.0019), t_small=U(0.0013), keep=keep, closed=spec.get('closed', True),
-                                     gap=U(0.0016), unit=U(0.05))
+                                     gap=U(0.0016), unit=U(0.05), mats=spec.get('mats', ('hgrey', 'hpanel')))
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('HB1_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')

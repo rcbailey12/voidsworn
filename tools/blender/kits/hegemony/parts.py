@@ -1220,16 +1220,20 @@ def _bomb_cassette(rows, cols, cell, depth):
         p.add('bore%d' % k_, 'mount', 'hgrey2', _octa_ring([
             (-depth * 0.96, (ri * 1.06, ri * 1.06, chi), (ri, ri, chi)),
             (-cell * 0.04, (ri * 1.06, ri * 1.06, chi), (ri, ri, chi))], yo=cy, zo=cz))
-        p.add('frame%d' % k_, 'mount', 'hbevel', _octa_ring([
+        p.add('frame%d' % k_, 'mount', 'hgunmetal', _octa_ring([
             (-cell * 0.08, (ro * 1.07, ro * 1.07, cho * 1.07), (ri * 1.04, ri * 1.04, chi)),
             (cell * 0.07, (ro * 1.05, ro * 1.05, cho * 1.05), (ri * 1.04, ri * 1.04, chi)),
             (cell * 0.12, (ro * 0.94, ro * 0.94, cho * 0.94), (ri * 1.10, ri * 1.10, chi * 1.1))], yo=cy, zo=cz))
         p.add('collar%d' % k_, 'mount', 'htrim', _octa_ring([
             (-cell * 0.42, (ro * 1.05, ro * 1.05, cho * 1.05), (ro * 0.97, ro * 0.97, cho * 0.97)),
             (-cell * 0.22, (ro * 1.05, ro * 1.05, cho * 1.05), (ro * 0.97, ro * 0.97, cho * 0.97))], yo=cy, zo=cz))
+        # the arming ring just inside the mouth, so the muzzle reads lit from the battle camera; a lip of machined titanium round the crown
         p.add('ring%d' % k_, 'mount', 'hblue', _octa_ring([
-            (-cell * 1.4, (ri * 0.995, ri * 0.995, chi), (ri * 0.86, ri * 0.86, chi * 0.86)),
-            (-cell * 1.2, (ri * 0.995, ri * 0.995, chi), (ri * 0.86, ri * 0.86, chi * 0.86))], yo=cy, zo=cz))
+            (-cell * 0.34, (ri * 0.995, ri * 0.995, chi), (ri * 0.84, ri * 0.84, chi * 0.84)),
+            (-cell * 0.16, (ri * 0.995, ri * 0.995, chi), (ri * 0.84, ri * 0.84, chi * 0.84))], yo=cy, zo=cz))
+        p.add('framelip%d' % k_, 'mount', 'hbevel', _octa_ring([
+            (cell * 0.115, (ri * 1.24, ri * 1.24, chi * 1.2), (ri * 1.10, ri * 1.10, chi * 1.1)),
+            (cell * 0.125, (ri * 1.24, ri * 1.24, chi * 1.2), (ri * 1.10, ri * 1.10, chi * 1.1))], yo=cy, zo=cz))
         p.add('back%d' % k_, 'mount', 'dark', block(-depth * 0.97, -depth * 0.94, ri * 0.99, ri * 0.99, chi, yo=cy, zo=cz))
         # the next bomb, seated: an octagonal body, a steel-blue arming band and a blunt machined nose with a lens tip
         wn = -cell * 2.2
