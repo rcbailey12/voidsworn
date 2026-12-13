@@ -446,6 +446,55 @@ function Assert-HelperScratchInactive($dir) {
   catch { throw 'helper scratch lock is held or could not be verified' }
   if ($lease) { $lease.Dispose() }
 }
+# Report only. These folders are excluded from the cleanup inventory and the free-space tally.
+function Get-BlockedFolderReport($path, $limit) {
+  $row = [pscustomobject]@{ Path = $path; Owner = 'unknown'; Bytes = 0L; Partial = $false }
+  try {
+    $top = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    Assert-PlainDirectory $top
+    $owner = Get-FolderOwner $top
+    if ($owner) { $row.Owner = $owner }
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push($top)
+    while ($pending.Count) {
+      if ($script:clock.Elapsed.TotalSeconds -ge $limit) { $row.Partial = $true; break }
+      $next = $pending.Pop()
+      try {
+        $next.Refresh()
+        Assert-PlainDirectory $next
+        foreach ($item in $next.EnumerateFileSystemInfos()) {
+          if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+          if ($item -is [IO.DirectoryInfo]) { $pending.Push($item) }
+          else { $row.Bytes += $item.Length }
+        }
+      } catch { $row.Partial = $true }
+    }
+  } catch { $row.Partial = $true }
+  return $row
+}
+function Write-BlockedFolderReport($limit) {
+  if (-not $script:blockedFolders.Count) { return }
+  $rows = @(foreach ($path in $script:blockedFolders) { Get-BlockedFolderReport $path $limit })
+  Log 'Blocked folders left in place. Sizes skip junctions and symbolic links and do not count as space freed.'
+  foreach ($group in ($rows | Group-Object Owner | Sort-Object Count -Descending | Select-Object -First 5)) {
+    $owner = $group.Name
+    if ($owner -like 'S-1-*') {
+      try {
+        $account = [Security.Principal.SecurityIdentifier]::new($owner).Translate([Security.Principal.NTAccount]).Value
+        $owner = "$account [$owner]"
+      }
+      catch {} # A deleted sandbox account may have only a SID.
+    }
+    $listed = ($group.Group | Measure-Object Bytes -Sum).Sum
+    $partial = @($group.Group | Where-Object Partial).Count
+    Log "cannot remove: owner $owner (folders $($group.Count), listed bytes $listed, incomplete sizes $partial)"
+  }
+  foreach ($row in ($rows | Sort-Object Bytes -Descending | Select-Object -First 10)) {
+    $size = if (-not $row.Partial) { "$($row.Bytes) bytes" }
+            elseif ($row.Bytes) { "at least $($row.Bytes) bytes" } else { 'size unavailable' }
+    Log "cannot remove: $($row.Path) ($size, owner $($row.Owner))"
+  }
+}
 function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $activeLegacy, [switch]$tempScratch, $records, $hasOwner, [switch]$legacy, [switch]$helper, $mirror) {
   $size = 'size unavailable'; $issueLock = $null; $helperLease = $null; $leaseBusy = $false; $mirrorLock = $null; $relayLock = $null; $relay2Lock = $null
   try {
@@ -477,12 +526,14 @@ function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $
     }
     $size = Format-CleanupSize $stats
     if ($stats.Links.Count) { $size += ", $($stats.Links.Count) links not followed" }
-    if ($stats.Unreadable.Count) { $size += ", $($stats.Unreadable.Count) folders another account owns cannot be removed and are not counted" }
+    if ($stats.Unreadable.Count) {
+      $size += ", $($stats.Unreadable.Count) folders another account owns cannot be removed and are not counted"
+      foreach ($u in $stats.Unreadable) { $null = $script:blockedFolders.Add($u.FullName) }
+    }
     $listed = Get-BoardKeepReason $dir.FullName
     if ($listed) { throw $listed }
     foreach ($link in ($stats.Links | Select-Object -First 5)) { Log "link not followed: $($link.FullName) -> $(Get-LinkTarget $link)" }
     foreach ($u in ($stats.Unreadable | Select-Object -First 5)) { Log "cannot remove: $($u.FullName) (another account owns it or it cannot be read; left in place)" }
-    $script:cannotRemoveCount += $stats.Unreadable.Count
     if ($leaseBusy) { throw 'a helper run holds this folder''s lease' }
     if ($dir.FullName -eq $env:PC_RUN_SCRATCH) { throw 'current runner scratch' }
     if ($busy) { throw $busy }
@@ -551,6 +602,7 @@ function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $
     Log "$action $($dir.FullName) ($size; $why, $ageProof)"
     if ($helper) { $script:helperGone = $true }
   } catch {
+    if ($_.Exception.Message -eq "owned by another account: $($dir.FullName)") { $null = $script:blockedFolders.Add($dir.FullName) }
     $action = if ($dryRun) { 'would keep' } else { 'kept' }
     Log "$action $($dir.FullName) ($size; $($_.Exception.Message))"
   }
@@ -1751,15 +1803,25 @@ function Save-ShipCheckout($job, $state, $dryRun) {
 function Clear-AbandonedShipCheckouts($dryRun, $mirror, $limit) {
   $script:cleanupKind = 'finished ship checkout'
   $tips = $null
+  $candidates = 0; $missing = 0; $stopReason = ''
   foreach ($job in (Get-Item -LiteralPath $root -Force).EnumerateDirectories()) {
-    if (Test-DeepTarget) { return }
     if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
     if ($job.Name -match '^(?:board(?:_[b-l])?|build.*|work217|recipe|tools_live|runner_backups|trellis2|models|.*\.git)$') { continue }
     $path = Join-Path $job.FullName 'repo'
     $lease = $null; $mirrorLock = $null
     try {
-      if (-not (Test-Path -LiteralPath (Join-Path $job.FullName 'ship_job_running.bat')) -or -not (Test-Path -LiteralPath $path)) { continue }
-      if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: ship checkouts remain to be checked'; return }
+      if (-not (Test-Path -LiteralPath (Join-Path $job.FullName 'ship_job_running.bat'))) { continue }
+      if (-not (Test-Path -LiteralPath $path)) {
+        $missing++
+        if ($dryRun) { Log "ship checkout skipped: $($job.FullName) has a ship job marker but no repo" }
+        continue
+      }
+      $candidates++
+      if (-not $stopReason) {
+        $stopReason = Get-RotationHold
+        if (-not $stopReason -and $script:clock.Elapsed.TotalSeconds -ge $limit) { $stopReason = "time cap of $limit s" }
+      }
+      if ($stopReason) { Log "kept $path (ship checkout: $stopReason)"; continue }
       Step-JanitorGpu
       $lease = Open-CleanupLock (Join-Path $job.FullName '.voidsworn-run-active') $true
       Assert-ShipJobIdle $job
@@ -1800,17 +1862,37 @@ function Clear-AbandonedShipCheckouts($dryRun, $mirror, $limit) {
       if ($lease) { $lease.Dispose() }
     }
   }
+  Log "ship checkouts: candidates $candidates, jobs with a marker but no repo $missing"
+}
+function Get-RotationHold {
+  if (Test-DeepTarget) { return 'free space meets target' }
+  if (Cleanup-Paused) { return 'PC pause is active' }
 }
 function Clear-LaneBackups($dryRun, $mirror, $limit, $start) {
   $script:cleanupKind = 'finished lane backups'
   $backups = Join-Path $root 'runner_backups'
-  if (-not (Test-Path -LiteralPath $backups -PathType Container)) { return }
+  $seen = '0 candidates seen'
   try {
+    if (-not (Test-Path -LiteralPath $backups -PathType Container)) {
+      Log "lane backup rotation skipped: $seen, no runner_backups directory"
+      return
+    }
     Assert-PlainDirectory (Get-Item -LiteralPath $backups -Force)
     $backupName = '\A(build(?:_[b-m])?|work217)_\d{8}_\d{6}\z'
-    $lanes = @(Get-ChildItem -LiteralPath $backups -Directory -Force | ForEach-Object {
-      if ($_.Name -match $backupName) { $Matches[1] }
-    } | Sort-Object -Unique)
+    # This inventory is for reporting only. Rotation always lists the lane again under the refresh lock.
+    $counts = @{}; $total = 0
+    foreach ($dir in (Get-ChildItem -LiteralPath $backups -Directory -Force)) {
+      if ($dir.Name -match $backupName) { $counts[$Matches[1]]++; $total++ }
+    }
+    if (-not $total) { Log "lane backup rotation skipped: $seen, no matching backup folders"; return }
+    $lanes = @($counts.Keys)
+    $seen = "$total matching backup folders, eligibility unknown"
+    . (Join-Path $PSScriptRoot 'lane_tools_refresh.ps1') -Build $lanes[0] -BackupLibrary
+    $eligible = 0
+    foreach ($n in $counts.Values) { $eligible += [Math]::Max(0, ($n - $keepBackups)) }
+    $seen = "candidates $eligible, backups $total, lanes $($lanes.Count), newest $keepBackups per lane protected"
+    if (-not $eligible) { Log "lane backup rotation skipped: $seen"; return }
+    Log "lane backup rotation: $seen"
     $startLane = if ($start -match $backupName) { $Matches[1] }
     $passes = @(
       foreach ($laneName in (Get-Rotated $lanes $lanes $startLane)) {
@@ -1821,31 +1903,42 @@ function Clear-LaneBackups($dryRun, $mirror, $limit, $start) {
     )
     # All lanes use the same main history, even though each imports its own refresh settings.
     $backupHistory = @{}
+    $scan = @{ Hold = '' }
     foreach ($pass in $passes) {
-      if ((Test-DeepTarget) -or (Cleanup-Paused)) { return }
+      $scan.Hold = Get-RotationHold
+      if ($scan.Hold) { break }
       $laneName = $pass.Lane
       $refreshLock = $null
       try {
         # Never start a refresh. Import only the proof used by a rotating install, under its own lock.
-        . (Join-Path $PSScriptRoot 'lane_tools_refresh.ps1') -Build $laneName -BackupLibrary
-        $refreshLock = Open-CleanupLock (Join-Path $root 'lane_tools_refresh.lock') $dryRun
+        if ($Build -ne $laneName) { . (Join-Path $PSScriptRoot 'lane_tools_refresh.ps1') -Build $laneName -BackupLibrary }
+        try { $refreshLock = Open-CleanupLock (Join-Path $root 'lane_tools_refresh.lock') $dryRun }
+        catch { $scan.Hold = "lane_tools_refresh.lock unavailable ($($_.Exception.Message))"; break }
         Remove-OldBackups -mirror $mirror -preview $dryRun -history $backupHistory -from $pass.From -before $pass.Before -stop {
           param($candidate)
-          return (Test-JanitorCap 'backup' $candidate.Name $limit) -or (Cleanup-Paused)
+          if (Test-JanitorCap 'backup' $candidate.Name $limit) {
+            $scan.Hold = if ($script:resume.backup) { "time cap of $limit s at $($candidate.Name)" } else { 'free space meets target' }
+          } elseif (Cleanup-Paused) { $scan.Hold = 'PC pause is active' }
+          return [bool]$scan.Hold
         } -guard {
           param($candidate)
-          if ((Test-DeepTarget) -or (Cleanup-Paused)) { return $false }
+          $scan.Hold = Get-RotationHold
+          if ($scan.Hold) { return $false }
           Step-JanitorGpu
           $script:boardKeep = Read-JanitorKeepList
           if (Get-BoardKeepReason $candidate.FullName) { throw 'on the Board keep list' }
           Assert-NoProcessUses $candidate $script:commandLines
           return $true
         }
-      } catch { Log "kept lane backups $laneName ($($_.Exception.Message))" }
+      } catch { Log "kept lane backups $laneName ($seen at discovery, $($_.Exception.Message))" }
       finally { if ($refreshLock) { $refreshLock.Dispose() } }
-      if ($script:resume.backup) { return }
+      if ($scan.Hold) { break }
     }
-  } catch { Log "kept lane backups ($($_.Exception.Message))" }
+    if ($scan.Hold) {
+      if (-not $script:resume.backup) { $script:resume.backup = $start }
+      Log "lane backup rotation stopped: $($scan.Hold) ($seen at discovery)"
+    }
+  } catch { Log "kept lane backups ($seen, $($_.Exception.Message))" }
 }
 function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
   $tips = $null; $tipFailure = ''
@@ -2769,6 +2862,7 @@ $lock = $null; $drive = $null; $script:log = $null
 $freeBefore = $null; $after = $null; $exitCode = 0
 $script:diskReasons = [Collections.Generic.List[string]]::new()
 $reportDisk = $false; $startedScan = $false
+$unscanned = 'ship checkouts and lane backup rotation skipped before scan (0 candidates seen)'
 try {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   if (-not $dryRun) { $script:log = Open-JanitorLog $root }
@@ -2784,7 +2878,7 @@ try {
   $night = ''
   if ($trigger -eq '--nightly') {
     $central = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($now, 'Central Standard Time')
-    if ($central.Hour -lt 3 -or $central.Hour -ge 6) { Log 'janitor skipped: outside the nightly window'; exit 0 }
+    if ($central.Hour -lt 3 -or $central.Hour -ge 6) { Log "janitor skipped: outside the nightly window, $unscanned"; exit 0 }
     $night = $central.ToString('yyyyMMdd')
   }
   Assert-PlainDirectory (Get-Item -LiteralPath $temp -Force)
@@ -2793,31 +2887,32 @@ try {
   $reportDisk = $trigger -eq '--low-space' -and (-not $test -or $env:PC_TEST_SPACE_FREE_MB)
   $script:emergencyDisk = $reportDisk -and $freeBefore -lt (Get-PcJanitorWatchGate $disk)
   if ($trigger -eq '--low-space' -and (Test-DeepTarget)) {
-    Log 'janitor skipped: free space already meets target'
+    Log "janitor skipped: free space already meets target, $unscanned"
     Update-PcDiskAlert $root $freeBefore $disk.Floor
     exit 0
   }
   if (-not $dryRun) {
     if (Cleanup-Paused) {
-      Log 'janitor skipped during the PC pause'
+      Log "janitor skipped during the PC pause, $unscanned"
       exit 0
     }
     try { $lock = Open-JanitorLock (Join-Path $root 'janitor.lock') ($trigger -eq '--low-space') }
     catch {
-      Log "janitor lock in use or unavailable: $($_.Exception.Message)"
+      Log "janitor lock in use or unavailable: $($_.Exception.Message), $unscanned"
       exit 0
     }
     # Issue 3192: a GPU claim no longer defers the run (Test-JanitorSolo); every admitted run spends its allowance.
     if ($automatic -and -not (Reserve-AutomaticRun $lock $trigger $now $night)) {
       $allowance = if ($trigger -eq '--nightly') { 'nightly' } elseif ($script:emergencyDisk) { '10-minute emergency' } else { 'hourly' }
-      Log "janitor skipped: $allowance allowance already used"
+      Log "janitor skipped: $allowance allowance already used, $unscanned"
       exit 0
     }
   }
   if ((Test-JanitorSolo) -and $trigger -eq '--nightly') { Log 'manifest drift deferred until next night: a GPU solo claim is active' }
   elseif ($trigger -eq '--nightly' -and -not $test) { Invoke-ManifestDrift }
   $startedScan = $true
-  $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0; $script:cannotRemoveCount = 0
+  $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0
+  $script:blockedFolders = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $script:freedByKind = @{}
   $script:plannedFreeTally = if ($dryRun) { New-FreeTally }
   $script:clock = [Diagnostics.Stopwatch]::StartNew()
@@ -2834,7 +2929,7 @@ try {
   Log "Board keep list: $($script:boardKeep.Count) paths"
   if ($trigger -ne '--after-job') { Clear-StaleGitPacks $root $now $dryRun }
   if ($trigger -eq '--nightly' -and (Test-DeepTarget)) {
-    Log 'janitor skipped disk scans: free space already meets target'
+    Log "janitor skipped disk scans: free space already meets target, $unscanned"
     Invoke-StorageUpkeep $root $now $false
     exit 0
   }
@@ -2973,12 +3068,10 @@ try {
   }
   Log "time: job folders done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   # These scans use the time left after every older cleanup step has had its turn.
-  if (-not (Test-DeepTarget)) {
-    Clear-AbandonedShipCheckouts $dryRun $mirror $capSeconds
-    Log "time: abandoned ship checkouts done at $([int]$script:clock.Elapsed.TotalSeconds) s"
-    Clear-LaneBackups $dryRun $mirror $capSeconds $resumeAt.backup
-    Log "time: lane backups done at $([int]$script:clock.Elapsed.TotalSeconds) s"
-  } else { $script:resume.backup = $resumeAt.backup }
+  Clear-AbandonedShipCheckouts $dryRun $mirror $capSeconds
+  Log "time: abandoned ship checkouts done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  Clear-LaneBackups $dryRun $mirror $capSeconds $resumeAt.backup
+  Log "time: lane backups done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   if (-not $dryRun) {
     if (-not $deepRun) { $script:resume.deep = $resumeAt.deep }
     $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep','backup')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
@@ -3008,7 +3101,9 @@ try {
       if ($script:plannedFreeTally) { $script:wouldFreeBytes += (Complete-FreeTally $script:plannedFreeTally).Free }
       $verb = if ($dryRun) { 'would be freed' } else { 'freed' }
       Write-CleanupKinds $verb
-      Log ("space ${verb}: $($script:wouldFreeBytes) bytes ({0:N1} GB) by $($script:wouldFreeCount) removals; hard links shared outside the removal set are not counted; $($script:cannotRemoveCount) folders another account owns cannot be removed and are not counted" -f ($script:wouldFreeBytes / 1GB))
+      try { Write-BlockedFolderReport $capSeconds }
+      catch { Log "cannot remove: folder report incomplete ($($_.Exception.Message))" }
+      Log ("space ${verb}: $($script:wouldFreeBytes) bytes ({0:N1} GB) by $($script:wouldFreeCount) removals; hard links shared outside the removal set are not counted; $($script:blockedFolders.Count) folders another account owns cannot be removed and are not counted" -f ($script:wouldFreeBytes / 1GB))
     }
     if ($script:log) {
       if ($null -eq $freeBefore) { Log 'free space before: unavailable' }
