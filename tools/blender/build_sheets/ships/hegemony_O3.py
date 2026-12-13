@@ -37,6 +37,7 @@ H, CH = 1.1, 0.25
 XF, XA = 0.95, -1.55           # the module's front (the lens face's back) and its rear
 LD = 0.55                      # the lens face block's depth (its front at XF + LD)
 BANDS = (0.45, -0.5)           # module bands (the relay-ring module joints)
+BAND_CLEAR = 0.125               # a band ring's half width (0.11) plus the panel gap: the panel stations either side of it
 RY, RZ, RW, RT = 1.9, 0.42, 0.3, 0.3   # the rails: centre y and z, width (y) and height (z)
 RX = 3.75                      # the rails' ends
 HULL = [(x, H, H, -H, H, 0.0, 0.0) for x in (XF + LD, XF, 0.0, XA + 0.08, XA)]
@@ -118,8 +119,9 @@ def build(K):
     K.mass('Relay module', hull, 'pale grey module plate',
            note='the relay module: a square section with chamfered edges, the relay core inside, the lens in its forward face')
     K.mark('module', 'hull', ['facet', 'step', 'chamfer'])
-    grid = [XF - 0.05 - 0.4 * i for i in range(7)]
-    grid = [x for x in grid if x >= XA + 0.1 and not any(abs(x - b) < 0.14 for b in BANDS)] + [XA + 0.1]
+    # Issue 3864 r2 (Neon): the panel stations stop at each band's edges, so no panel runs under a band; the cell between a
+    # band's two stations is the band's own and keep() below leaves it bare
+    grid = [XF - 0.05, BANDS[0] + BAND_CLEAR, BANDS[0] - BAND_CLEAR, BANDS[1] + BAND_CLEAR, BANDS[1] - BAND_CLEAR, XA + 0.1]
     plate_jobs.append(('module', [ring(x) for x in grid], dict(faces=[1, 3, 5, 7], inv='module_panels')))
 
     # ---------------- the lens: ONE oversized recessed blue lens in the forward face ----------------
@@ -287,14 +289,18 @@ def build(K):
     clear = K.plate_clear()
 
     def keep(pc, hd):
-        if abs(pc.y) > H - 0.05 and cx0 - 0.05 < pc.x < cx1 + 0.05:
-            return True   # the cradle saddles
-        m = hd * 0.6
+        m = hd * 0.6   # the cell's half diagonal; along the ship a near-square cell reaches m / 1.41
+        if hd < 0.2:
+            return True   # never a quarter cell (Neon r1, R540): a fitting's margin is a half plate or flush bare skin, not ~0.1 tiles
+        if any(abs(pc.x - b) < BAND_CLEAR for b in BANDS):
+            return True   # the band's own cell: the band ring covers it
+        if abs(pc.y) > H - 0.05 and cx0 - 0.05 - m < pc.x < cx1 + 0.05 + m and abs(pc.z) < 0.72 + 0.05 + m:
+            return True   # the cradle saddles, by the cell's reach (Neon r1: a centre-only test let a cell run into the saddle)
         for k in clear:
             if len(k) == 2:
                 if (pc - k[0]).length < k[1] + m:
                     return True
-            elif abs(pc.x - k[0].x) < k[2] + m and math.hypot(pc.y - k[0].y, pc.z - k[0].z) < k[3] + m:
+            elif abs(pc.x - k[0].x) < k[2] + m / 1.41 and math.hypot(pc.y - k[0].y, pc.z - k[0].z) < k[3] + m:
                 return True
         return False
     for nm_, rs_, spec in plate_jobs:
