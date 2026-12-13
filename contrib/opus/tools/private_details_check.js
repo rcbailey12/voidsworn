@@ -19,8 +19,8 @@ const RULES = [
   { rule: 'account-line', re: /\bsign-in completed as\b/i },
   { rule: 'account-line', re: /\bcontinue with google\b/i },
   // Private chat pages: DeepSeek /a/chat/s/, Gemini /app/, Grok /c/, ChatGPT /c/, Claude /chat/ and session links,
-  // Qwen /c/. Public share links use other paths and are allowed.
-  { rule: 'private-chat-url', re: /\b(?:chat\.deepseek\.com\/a\/chat\/s|gemini\.google\.com\/app|grok\.com\/c|chatgpt\.com\/c|chat\.openai\.com\/c|claude\.ai\/chat|chat\.qwen\.ai\/c)\/[A-Za-z0-9]|\bclaude\.ai\/code\/session_[A-Za-z0-9]/i },
+  // Qwen /c/, Claude project thread links (a bare project link is fine). Public share links use other paths and are allowed.
+  { rule: 'private-chat-url', re: /\b(?:chat\.deepseek\.com\/a\/chat\/s|gemini\.google\.com\/app|grok\.com\/c|chatgpt\.com\/c|chat\.openai\.com\/c|claude\.ai\/chat|chat\.qwen\.ai\/c)\/[A-Za-z0-9]|\bclaude\.ai\/code\/session_[A-Za-z0-9]|\bclaude\.ai\/code\/project\/[^\s)?]*\?(?:[^\s)]*&)?thread=[A-Za-z0-9]/i },
 ];
 
 function scanText(text) {

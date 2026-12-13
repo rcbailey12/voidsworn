@@ -24,7 +24,8 @@ assert.deepEqual(rules('mail ' + 'a.b' + at + 'outlook' + '.com.br'), ['1:person
 assert.deepEqual(rules('mail ' + 'a.b' + at + 'yahoo' + '.net'), ['1:personal-email']);
 for (const url of ['https://chat.deepseek.com/a/chat/s/' + 'abc123', 'https://gemini.google.com/app/' + '9f00aa',
   'https://grok.com/c/' + 'b1c2', 'https://chatgpt.com/c/' + '6a7b', 'https://claude.ai/chat/' + 'd4e5',
-  'chat.qwen.ai/c/' + 'a1623971', 'https://claude.ai/code/session_' + '01ABC']) {
+  'chat.qwen.ai/c/' + 'a1623971', 'https://claude.ai/code/session_' + '01ABC',
+  'https://claude.ai/code/project/' + 'chan_01X?thread=' + 'cmsg_01Y', 'https://claude.ai/code/project/' + 'chan_01X?a=1&thread=' + 'cmsg_01Y']) {
   assert.deepEqual(rules(`Chat: ${url}.`), ['1:private-chat-url'], url);
 }
 // One line with two rules reports both, each once.
