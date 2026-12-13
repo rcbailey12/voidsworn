@@ -5,7 +5,10 @@
 #   - a hard point lies farther from the ship's mesh than TOL (tol, default 0.012, times the ship's length: the x extent of its
 #     mesh box); hp_core must lie inside the hull's box. An engine point farther than TOL passes only as the centre of an
 #     open bell (open_bell: the rim on its exit plane at extras.radius all round, a throat upstream, a clear exhaust path).
-#     check_engine_openings requires that proof even when the glow point happens to be near metal.
+#     check_engine_openings requires that proof even when the glow point happens to be near metal. A fixed forward torpedo
+#     point marked launch_along_bore farther than TOL passes only as the centre of an open bore (open_bore, issue 3752: by
+#     faces, the mouth wall at the recorded radius all round, its lip on the exit plane, a closed back, and the faction's drawn
+#     torpedo seated on the point and slid out along the bore meeting no face).
 #   - a weapon rests aimed backward, a port mount sits on the starboard side or the other way round, a forward weapon does not
 #     point forward, an engine exit does not point aft;
 #   - a weapon hard point lacks one of the extras RECIPE.md lists (kind, size, arc, arc_deg, slot, weapon, radius, socket), or its
@@ -206,6 +209,167 @@ def open_rectangular_exhaust(p, fwd, up, aperture, vertices, tol):
         why.append(f'{plug} mesh points in the exhaust path')
     return dict(ok=not why, why='; '.join(why), aperture=list(aperture), rim_corners=quadrants,
                 plane_tolerance=round(plane, 6), throat_vertices=throat, exhaust_vertices=plug, mouth_vertices=mouth)
+
+# Issue 3752: an open torpedo bore. A fixed forward torpedo point that launches along its bore (extras.launch_along_bore,
+# written by export7.py from the sheet's launcher aperture; the game slides the round out along the bore: fx_weapons.gd _launch)
+# sits at the centre of the bore's open mouth, off the mesh by design, as an engine point sits in an open bell. It passes the
+# off-mesh limit only when open_bore proves, by faces (never vertices alone: a triangle with its corners on the rim can cover the
+# opening, Artoo on #1988), that the bore is there at the recorded radius and that the faction's drawn torpedo clears it.
+REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
+FXW_GD = 'godot/fx/fx_weapons.gd'
+BORE_SECTORS = 12
+BORE_MOUTH_MAX = 1.25    # the narrowest wall of the mouth lies at R to 1.25 R: the recorded radius is the modelled opening
+BORE_LIP_MAX = 1.6       # the lip reaches the exit plane within 1.6 R all round (a rolled lip's crest stands outside its throat)
+
+
+def _gd_num(path, pat):
+    with open(os.path.join(REPO, path), encoding='utf-8') as fh: m = re.search(pat, fh.read())
+    if not m: raise ValueError(f'cannot read {pat} from {path}')
+    return float(m.group(1))
+
+
+def drawn_length(cls):
+    """the length the game draws a class at (godot/render/hull_table.gd drawn_length: two-hex classes, else SIZE_CURVE), as
+    contrib/opus/experiments/detail_agents/tools/torpsweep.py reads it"""
+    with open(os.path.join(REPO, 'godot/render/hull_table.gd'), encoding='utf-8') as fh: txt = fh.read()
+    rp = os.path.join(REPO, 'godot/rules/rules.gd'); rules = ''
+    if os.path.exists(rp):
+        with open(rp, encoding='utf-8') as fh: rules = fh.read()
+    two = re.search(r'const TWO_HEX_CLS := \{([^}]*)\}', rules)
+    if two and f'"{cls}"' in two.group(1) and 'TWO_HEX_LEN' in txt:
+        return float(re.search(r'const HEX_ACROSS := ([\d.]+)', txt).group(1)) * 2.0
+    m = re.search(r'"%s": ([\d.]+)' % re.escape(cls), txt[txt.index('const CLS_LEN'):]); length = float(m.group(1)) if m else 10.0
+    pts = json.loads(re.search(r'const SIZE_CURVE := (\[\[.*?\]\])', txt).group(1))
+    for i in range(1, len(pts)):
+        a, b = pts[i - 1], pts[i]
+        if length <= b[0] or i == len(pts) - 1: return a[1] + (b[1] - a[1]) * (length - a[0]) / (b[0] - a[0])
+
+
+def torpedo_body(fac, cls, ship_length):
+    """the faction's drawn torpedo (godot/fx/munition_bodies/<fac>_torp.glb, PR 3681) at battle scale in the ship frame: its
+    solid of revolution about its nose axis (+X), in bins along the axis, and the slide the game pushes it out along the bore.
+    Scale as torpsweep.py and the Chorus identity selftest: ka = the class's scale clamped to at least VIS_K_FIRE, the drawn
+    round ka x the torpedo pulse cap (uncapped: the accent squared) x ROUND_SIZE, the slide ka x the raw accent squared x
+    LAUNCH_PUSH; one ship-frame unit is drawn_length / ship_length world units."""
+    path = os.path.join(REPO, 'godot/fx/munition_bodies', f'{fac}_torp.glb')
+    if not os.path.exists(path): return None
+    g, blob = read_glb(path); WM, _ = world_matrices(g); V = []
+    for i, n in enumerate(g['nodes']):
+        if 'mesh' in n:
+            for pr in g['meshes'][n['mesh']]['primitives']:
+                pos = accessor(g, blob, pr['attributes']['POSITION']).astype(np.float64); V.append(pos @ WM[i][:3, :3].T + WM[i][:3, 3])
+    V = np.concatenate(V); r = np.hypot(V[:, 1], V[:, 2])
+    accent = _gd_num(FXW_GD, r'if j != accent else ([\d.]+),\s*\n'); travel = accent * accent
+    try: cap = _gd_num(FXW_GD, r'\nconst TORP_PULSE_CAP := ([\d.]+)')
+    except ValueError: cap = travel
+    L = drawn_length(cls)
+    ka = max(_gd_num(FXW_GD, r'const VIS_K_FIRE := ([\d.]+)'), min(_gd_num('godot/fx/fx_ship.gd', r'const SCALE_K_MAX := ([\d.]+)'),
+             max(_gd_num('godot/fx/fx_ship.gd', r'const SCALE_K_MIN := ([\d.]+)'), L / _gd_num('godot/fx/fx_ship.gd', r'const SCALE_K_DIV := ([\d.]+)'))))
+    S = L / ship_length
+    rk = ka * min(cap, travel) * _gd_num(FXW_GD, r'const ROUND_SIZE := \{"torp": ([\d.]+)') / S
+    slide = ka * travel * _gd_num(FXW_GD, r'const LAUNCH_PUSH := \{"torp": ([\d.]+)') / S
+    tail, nose, step = -V[:, 0].min(), V[:, 0].max(), .01
+    nb = int((tail + nose) / step) + 1; env = np.zeros(nb)
+    np.maximum.at(env, np.minimum(((V[:, 0] + tail) / step).astype(int), nb - 1), r)
+    env = np.array([env[max(i - 1, 0):i + 2].max() for i in range(nb)])
+    return dict(x0=-tail * rk, step=step * rk, env=env * rk, slide=slide, radius=float(r.max() * rk), scale=rk, cap=cap,
+                glb=os.path.relpath(path, REPO).replace(os.sep, '/'))
+
+
+def _clip(poly, n, d):
+    """the part of a convex polygon (rows of points) where n . x >= d (Sutherland-Hodgman)"""
+    if not len(poly): return poly
+    s = poly @ n - d; out = []
+    for i in range(len(poly)):
+        j = (i + 1) % len(poly)
+        if s[i] >= 0: out.append(poly[i])
+        if (s[i] >= 0) != (s[j] >= 0): out.append(poly[i] + (poly[j] - poly[i]) * (s[i] / (s[i] - s[j])))
+    return np.array(out)
+
+
+def _origin_dist(q):
+    """the distance from the origin to a convex polygon in the plane (rows u, w): 0 when the origin is inside it"""
+    if len(q) == 1: return float(np.hypot(*q[0]))
+    e = np.roll(q, -1, axis=0) - q
+    t = np.clip(-np.einsum('ij,ij->i', q, e) / np.maximum(np.einsum('ij,ij->i', e, e), 1e-30), 0, 1)
+    best = float(np.hypot(*(q + e * t[:, None]).T).min())
+    cr = e[:, 0] * -q[:, 1] - e[:, 1] * -q[:, 0]
+    area = abs(float(np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1])))
+    # a polygon seen edge-on has no inside: only its edges count (else a clipped sliver's zero crossings read as 0)
+    if len(q) >= 3 and area > 1e-9 * max(float(np.abs(q).max()) ** 2, 1e-30) and (np.all(cr >= 0) or np.all(cr <= 0)): return 0.0
+    return best
+
+
+def wall_radius(L, a0, a1, sector=None, sectors=BORE_SECTORS):
+    """the nearest approach to the axis of any face (L: triangles as (axial, u, w)) between axial a0 and a1, within one
+    angular sector round the axis when sector is given; inf when no face reaches that piece"""
+    planes = [(np.array([1., 0, 0]), a0), (np.array([-1., 0, 0]), -a1)]
+    if sector is not None:
+        t0 = -np.pi + 2 * np.pi * sector / sectors; t1 = t0 + 2 * np.pi / sectors
+        planes += [(np.array([0, -np.sin(t0), np.cos(t0)]), 0.), (np.array([0, np.sin(t1), -np.cos(t1)]), 0.)]
+    best = np.inf
+    for tri in L[(L[:, :, 0].max(1) >= a0) & (L[:, :, 0].min(1) <= a1)]:
+        poly = tri
+        for n, d in planes: poly = _clip(poly, n, d)
+        if len(poly): best = min(best, _origin_dist(poly[:, 1:]))
+    return best
+
+
+def open_bore(p, fwd, R, T, tol, body, reach):
+    """Check the centre of an open torpedo bore of radius R along fwd, by faces (T: triangles of the whole mesh):
+    mouth:  the narrowest wall of the mouth (axial -2 R to the exit plane) lies at R to BORE_MOUTH_MAX R in at least 10 of 12
+            sectors and nowhere inside R: the recorded radius is the modelled opening, not a guess;
+    lip:    the wall reaches the exit plane (within min(tol, R / 4) along the axis) within BORE_LIP_MAX R in at least 10 of 12
+            sectors, and no face lies within BORE_LIP_MAX R just downstream (to 2 R): the point is at the bore's exit;
+    throat: a face inside 0.9 R of the axis upstream (within 8 R): the bore has a closed back behind its mouth;
+    clear:  the faction's drawn torpedo (body: torpedo_body), seated with its origin on the point and slid out along the bore,
+            then held at its full radius to `reach` (the far side of the ship's box), meets no face: nothing plugs or covers
+            the bore, and the round's tail fits the bore it sits in."""
+    if R <= 0: return dict(ok=False, why='no extras.radius')
+    if body is None: return dict(ok=False, why="no drawn torpedo body for the ship's faction")
+    f = np.asarray(fwd, float); f = f / np.linalg.norm(f)
+    u = np.cross(f, [0, 1, 0] if abs(f[1]) < .9 else [1, 0, 0]); u /= np.linalg.norm(u); w = np.cross(f, u)
+    plane = min(tol, .25 * R); env = body['env']; x0, step, slide = body['x0'], body['step'], body['slide']
+    far = max(reach, slide + x0 + len(env) * step); near = max(BORE_LIP_MAX * R, body['radius'], .9 * R)
+    lo_a = min(x0, -8 * R) - plane
+    Q = T - p; A = Q @ f; L = np.stack([A, Q @ u, Q @ w], axis=-1)
+    c = L[:, :, 1:].mean(1); rc = np.hypot(c[:, 0], c[:, 1]) - np.hypot(*(L[:, :, 1:] - c[:, None]).transpose(2, 0, 1)).max(1)
+    L = L[(rc <= near) & (A.max(1) >= lo_a) & (A.min(1) <= far)]
+    mouth = [wall_radius(L, -2 * R, plane, s) for s in range(BORE_SECTORS)]
+    lip = [wall_radius(L, -plane, plane, s) for s in range(BORE_SECTORS)]
+    ahead = wall_radius(L, plane, 2 * R)
+    throat = wall_radius(L, -8 * R, -.25 * tol)
+    # the swept round: at axial a the round reaches its envelope over every x it passes, x in [a - slide, a]
+    edges = np.arange(x0, x0 + slide + len(env) * step + step, step); hits = []; clear = np.inf
+    for a0 in edges[:-1]:
+        k0 = int(np.floor((a0 - slide - x0) / step)); k1 = int(np.ceil((a0 + step - x0) / step))
+        rr = env[max(k0, 0):min(k1, len(env))].max(initial=0.)
+        if rr <= 0: continue
+        gap = wall_radius(L, a0, a0 + step) - rr; clear = min(clear, gap)
+        if gap < 0: hits.append(round(float(a0), 4))
+    if far > edges[-1]:
+        gap = wall_radius(L, edges[-1], far) - body['radius']; clear = min(clear, gap)
+        if gap < 0: hits.append(round(float(edges[-1]), 4))
+    ns = lambda rs, lo, hi: sum(1 for r in rs if lo <= r <= hi)
+    out = dict(radius=round(R, 5), plane_tolerance=round(plane, 6), mouth_sectors=ns(mouth, R, BORE_MOUTH_MAX * R),
+               mouth_min=round(min(mouth) / R, 3), lip_sectors=ns(lip, 0, BORE_LIP_MAX * R), throat=round(throat / R, 3) if np.isfinite(throat) else None,
+               body=body['glb'], body_radius=round(body['radius'], 5), slide=round(slide, 4), reach=round(far, 4),
+               clearance=round(float(clear), 5), blocked_at=hits[:5])
+    why = []
+    if min(mouth) < R: why.append(f'a face comes {min(mouth) / R:.2f} R from the axis in the mouth, inside the recorded radius {R:.4f}')
+    if out['mouth_sectors'] < 10: why.append(f'its mouth wall at R to {BORE_MOUTH_MAX} R covers {out["mouth_sectors"]} of {BORE_SECTORS} sectors')
+    if out['lip_sectors'] < 10: why.append(f'its lip reaches the exit plane in {out["lip_sectors"]} of {BORE_SECTORS} sectors')
+    if ahead <= BORE_LIP_MAX * R: why.append(f'a face {ahead / R:.2f} R from the axis just downstream of the exit plane')
+    if not throat < .9 * R: why.append('no throat upstream of the exit')
+    if hits: why.append(f'the drawn torpedo ({body["glb"]}, radius {body["radius"]:.4f}) meets faces at {len(hits)} places along its launch, from axial {hits[0]:+.4f}')
+    out.update(ok=not why, why='; '.join(why)); return out
+
+
+def bore_launch(name, extras, under):
+    """a weapon point that launches along an open bore: a fixed forward torpedo marked launch_along_bore (export7.py)"""
+    m = re.fullmatch(HP_CONTRACT.NAME_PATTERNS['gun'], name)
+    return bool((extras or {}).get('launch_along_bore')) and m is not None and m.group(2, 3) == ('torp', 'F') and under is None
+
 
 def image_size(path):
     """(width, height) read from a PNG or JPEG header, without decoding; None when the header cannot be read
@@ -499,7 +663,7 @@ def main():
     kids = set(nodes[root].get('children', [])); hps = [(i, n) for i, n in enumerate(nodes) if str(n.get('name', '')).startswith('hp_')]
     slot_problems, by_slot = export_slots.check(g, root, ship['game_ship'], weapons, req)
     probs.extend(slot_problems)
-    count = {}; rows = []
+    count = {}; rows = []; TORP_BODY = {}
     origin_sides = {'rcs': set(), 'board': set()}
     for i, n in hps:
         before = len(probs)
@@ -539,6 +703,21 @@ def main():
             row['bomb_tube'] = tube
             if not tube['ok']:
                 probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}) and is not the centre of an open bomb tube: {tube["why"]}')
+        elif d > TOL and extras.get('launch_along_bore'):
+            # Issue 3752: a torpedo launches from the open centre of its authored bore. Prove the mouth, lip, throat and the
+            # drawn round's clear launch by faces; the 0.012 limit is not loosened for any other point
+            if not bore_launch(nm, extras, under):
+                probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}); launch_along_bore is only for a fixed forward torpedo')
+            else:
+                if TORP_BODY.get(fac, 0) == 0: TORP_BODY[fac] = torpedo_body(fac, cls, LEN)
+                box_t = [(hi[k] - p[k]) / fwd[k] if fwd[k] > 1e-9 else (lo[k] - p[k]) / fwd[k] for k in range(3) if abs(fwd[k]) > 1e-9]
+                bore = open_bore(p, fwd, float(extras.get('radius') or 0), T, TOL, TORP_BODY[fac], min(box_t) if box_t else 0.)
+                row['bore'] = bore
+                if not bore['ok']:
+                    probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}) and is not the centre of an open torpedo bore: {bore["why"]}')
+                else:
+                    notes.append(f'{nm}: open torpedo bore, {d:.4f} off the mesh: mouth {bore["mouth_min"]} R ({bore["mouth_sectors"]}/12), lip {bore["lip_sectors"]}/12, '
+                                 f'throat {bore["throat"]} R, {bore["body"]} radius {bore["body_radius"]} clears by {bore["clearance"]} over {bore["reach"]}')
         elif 'iris' in extras or 'iris_exit' in extras:
             # The fixed socket frame stays fitted to the legacy lance. The
             # visual muzzle must meet its own inset, animated blade mesh.
