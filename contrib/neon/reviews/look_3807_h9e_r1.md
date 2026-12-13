@@ -71,3 +71,23 @@ Applicable groups: **All visuals** and **Ships** (`#5` damage/explosion, **Effec
 ![H9E r1 shoulder corner clipping flank panels](look_3807_h9e_r1/crop_1_shoulder_clip.png)
 
 ![H9E r1 blank raised chin slabs beside H8 Cordon and H10 Dominion](look_3807_h9e_r1/crop_2_chin_blocks_vs_family.png)
+
+## r2 (b24ac941)
+
+FIX FIRST
+
+Provenance: all 13 `3807r2_*.provenance.json` files record clean captures (`source_dirty: false`, `2026-12-13T15:23:57Z`) from `0e36f3b3`, whose only diff over model commit `43e01ace` is the two shot scripts (`contrib/opus/tools/issue3807/bow_shot.gd`, `sheet.py`), so the baked model is `43e01ace` (`2048` review bake, not installed).
+
+1. **Spine as IM5's smaller sibling (cam 26 and cam 170): PASS.** Comparing `3807r2_H9E_top_sheet.jpg` (`H9E AFTER r2` beside `H4_11 Iron Mandate IM5`), `3807r2_H9E_canyon_sheet.jpg`, `3807r2_H9E_cam26_sheet.jpg`, and `3807r2_H9E_cam170_sheet.jpg`, dropping the raised spinal jacket and four proud hoops into an open stepped canyon between two flush-panelled ridges (`RIDGE = 1.15`, `CANYON_FLOOR = 0.40`, ledge `0.78`), crossed by three low flush bridges with chamfered undersides and blue face strips, carries real plant (`CB1`, `CB2`, `HX1`, coupled floor power trunks and ledge coolant lines, plus aft engine-room windows) and reads immediately as IM5's cruiser sibling at both cam 26 and cam 170 (R183, IM5 items 1 to 5 and 10).
+
+2. **R540 Meridian flush panels: PASS.** Across `3807r2_H9E_bow_sheet.jpg`, `3807r2_H9E_canyon_sheet.jpg`, `3807r2_H9E_top_sheet.jpg`, and `3807r2_after_bow_full.jpg`, the ridge decks, bow-block flanks, bow-face chin surrounds, bridge tops, and canyon floor/ledges all sit in the crisp two-size Meridian flush-panel language with straight engraved seams, dark milled slots, and no raised bumps or rivets.
+
+3. **One model (reads as one ship, nothing stuck on): FAIL (1 blocker).** The canyon mouth, flush bridges, module rings wrapping through the canyon, and coupled pipe runs all seat cleanly as one hull, except on the aft canyon floor right in front of the engine-room windows (`3807r2_H9E_top_sheet.jpg`, `3807r2_after_top_full.jpg`, `3807r2_after_canyon_full.jpg`, and visible even at cam 26 in `3807r2_H9E_cam26_sheet.jpg`): interior bulkhead `in_bh_stern_2` (`x = -3.70`, `t = 0.10`, top `z = 0.423` from `KEYS` deck `0.773 - 0.35`) pokes `0.023 u` straight up through `CANYON_FLOOR = 0.40`. It creates a speckled dark z-fighting bar across the full canyon width and slices across the aft floor light strips (`H9E_canyonblue_2p/2s`), burying them so only two clipped nubs poke out beside the aft module ring (fails Ryan's bar #7 R558, #1 R523, and #14 R509). Fix in `tools/blender/build_sheets/ships/hegemony_H9E.py` (`interior()`): pass `zmax=CANYON_FLOOR - SHELL - 0.04` (`0.21`) for every bulkhead where `in_canyon(x)` is true (this also pulls `midships_0..bow_1`, currently `z = 0.253..0.360`, cleanly below the `0.15` floor shell). Evidence: [r2_bulkhead_canyon_clip.png](look_3807_h9e_r1/r2_bulkhead_canyon_clip.png)
+
+4. **r1 points (`6.86` shoulder station and `H9E_bowplate_4/5` chin slabs): PASS for both.** In `3807r2_H9E_bow_sheet.jpg`, `3807r2_after_bow_full.jpg`, and `3807r2_H9E_cam26_sheet.jpg`, the `6.86` shoulder plate station now breaks cleanly on the real hull edge with zero pale hull band slicing through the flank panels (PASS), and the two blank proud chin slabs (`H9E_bowplate_4/5`) are gone, replaced by two dark recessed 6-slat louver grilles (`H9E_bow_grille_p/s`) set in flush seamed chin plates matching H8 Cordon and H10 Dominion (PASS).
+
+5. **Known soft spot (blue canyon floor strips faint at cam 26): FINE (does not block).** In `3807r2_H9E_top_sheet.jpg` the floor strips read crisply from above along the canyon walls, and at cam 26 (`3807r2_H9E_cam26_sheet.jpg`) their partial occlusion behind the raised ridge walls and floor power trunks looks physically grounded rather than missing; the glowing blue bow trench, bridge-face strips, engine-room windows, and capacitor contacts already carry the canyon's Meridian light read (and fixing `in_bh_stern_2` will uncover the buried aft floor-strip segment).
+
+Ryan's bar (`docs/RYANS_BAR.md`, All visuals + Ships): #1 FAIL (z-fighting bulkhead bar in aft canyon), #4 PASS, #7 FAIL (`in_bh_stern_2` pokes out of the hull into the canyon), #8 PASS, #9 PASS, #10 PASS, #11 PASS, #12 PASS, #14 FAIL (bulkhead bar stands out immediately in close canyon and top shots).
+
+![H9E r2 interior bulkhead in_bh_stern_2 poking through aft canyon floor](look_3807_h9e_r1/r2_bulkhead_canyon_clip.png)
