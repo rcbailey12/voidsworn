@@ -273,7 +273,14 @@ bench and the sector jump map. Buttons use the ST-3 command button Ryan picked (
 left edge, ST-3 "Done"), `Kit.go(b, k)` only for a filled go action (Confirm plan), and `Kit.keycap("Esc", k)` for a key as
 its own small pill beside its label, never letters jammed against a button edge; a custom-drawn control (the battle deck)
 draws the same art with `Kit.cmd_box(kind, state, k)` and `Kit.keycap_box(k)`. Give every label real inner padding (the
-boxes carry it) so no word or icon touches an edge. Timings live in the kit's motion table, never in a screen. Check:
+boxes carry it) so no word or icon touches an edge. Settings controls (issue 3892, ST-4, R585) come from the same kit, on
+every screen that offers them: `Kit.value(b, k)` for a choice that steps on each press (the command button face, value
+centred, a thin right chevron, hidden when disabled), `Kit.toggle_switch(on, k)` and `Kit.set_switch(b, on)` for On/Off
+(a recessed slot with an ember or steel knob, the word beside it), `Kit.slider(k)` for a level (recessed track, ember fill
+with engraved ticks, machined steel thumb; all theme art), `Kit.key_hint("Esc", "Back", k, cb)` for a key and its words as
+one button, `Kit.setting_row(text, control, k, w, readout)` for a row with its hairline (words dim when the control is
+disabled) and `Kit.section_head(text, k)` for a heading over a fine engraved tick rule (`Kit.tick_divider(k, style, true)`).
+Timings live in the kit's motion table, never in a screen. Check:
 `godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
 `ui/theme/t3/t3_kit_demo.gd`.
 

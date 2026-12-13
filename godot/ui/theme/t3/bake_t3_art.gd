@@ -45,6 +45,27 @@ const PIECES := {
 	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "pressed", "ember": true},
 	"t3_keycap": {"size": Vector2(32, 26), "chamfer": 2.5, "kind": "keycap", "state": "normal"},
 	"t3_keycap_dim": {"size": Vector2(32, 26), "chamfer": 2.5, "kind": "keycap", "state": "disabled"},
+	# Issue 3892 (ST-4 Settings, R585): the ST-3 settings controls. A recessed slide-switch slot with an ember (on) or steel
+	# (off) knob; a recessed slider track, its ember fill (inset 2 px so the track's lip shows round it) and a machined
+	# steel thumb with a centre grip groove. The slider's ticks and the value box chevron are ICONS below (thin marks,
+	# no solid face).
+	"t3_switch_track": {"size": Vector2(44, 22), "chamfer": 3.0, "kind": "slot", "state": "normal"},
+	"t3_switch_knob_on": {"size": Vector2(18, 14), "chamfer": 2.0, "kind": "knob", "state": "on"},
+	"t3_switch_knob_off": {"size": Vector2(18, 14), "chamfer": 2.0, "kind": "knob", "state": "off"},
+	"t3_slider_track": {"size": Vector2(48, 12), "chamfer": 2.5, "kind": "slot", "state": "normal"},
+	"t3_slider_fill": {"size": Vector2(48, 12), "chamfer": 1.5, "kind": "fill", "state": "normal", "inset": 2.0},
+	"t3_slider_thumb": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "normal"},
+	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "hover"},
+	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "disabled"},
+}
+
+# Thin marks with no solid face (issue 3892), baked from their strokes at the same 3x with the same supersampling.
+# The tick is an engraved notch (a dark cut beside a lit edge) that reads on the ember fill and on the dark track alike;
+# the chevron is the value box's thin right-pointing step mark at the utility icon weight (1.5 px), baked white so a
+# screen tints it by meaning.
+const ICONS := {
+	"t3_slider_tick": {"size": Vector2(2, 5), "kind": "tick"},
+	"t3_chevron": {"size": Vector2(10, 16), "kind": "chevron", "stroke": 1.5, "points": [Vector2(3.4, 3.0), Vector2(7.4, 8.0), Vector2(3.4, 13.0)]},
 }
 
 # The command button's steel, sampled from Ryan's liked ST-3 mock (board/1213ev/ST-3_sheet.png) and Neon's ST-4 crop:
@@ -69,6 +90,11 @@ func _initialize() -> void:
 	for name in PIECES:
 		var p: Dictionary = PIECES[name]
 		var img := _bake(p)
+		var path := ProjectSettings.globalize_path(OUT_DIR + name + ".png")
+		var err := img.save_png(path)
+		print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
+	for name in ICONS:
+		var img := _bake_icon(ICONS[name])
 		var path := ProjectSettings.globalize_path(OUT_DIR + name + ".png")
 		var err := img.save_png(path)
 		print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
@@ -183,6 +209,8 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 			return _cmd_layer(p, q, t, n, lit)
 		"keycap":
 			return _keycap_layer(p, q, t, n, lit)
+		"slot", "knob", "fill", "thumb":
+			return _control_layer(p, q, t, n, lit)
 	return Color.MAGENTA
 
 
@@ -276,6 +304,115 @@ func _keycap_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float) 
 	return face
 
 
+# The settings controls (issue 3892). q is in the shape's own space; t is design px inside the edge, n its outward normal.
+func _control_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float) -> Color:
+	var sz: Vector2 = _shape_size(p) - Vector2(1, 1) * 2.0 * float(p.get("inset", 0.0))
+	var state: String = p.get("state", "normal")
+	var f := clampf(q.y / sz.y, 0.0, 1.0)
+	match p["kind"]:
+		"slot":
+			# a recess cut into the panel: the lower lip catches the upper-left light, the upper lip falls into shadow,
+			# then a dark cut and the inner walls (the wall under the top edge in shadow, the one over the bottom lit)
+			if t < 1.0:
+				return _shade(UiF2.STEEL_BORDER, 0.80 - 0.45 * lit)
+			if t < 1.6:
+				return Color("#040507")
+			var face := _face(q, sz, Color("#0a0c10"), Color("#12151a"), 0.006)
+			var wall := 2.6
+			if t < 1.6 + wall:
+				var w := 1.0 - (t - 1.6) / wall
+				face = _shade(face, 1.0 - 0.65 * w * lit) if lit > 0.0 else face.lightened(0.10 * w * -lit)
+			return face
+		"knob":
+			# the switch knob stands in the slot: lit top edge, darker foot; ember when on, cool steel when off
+			var top := UiF2.EMBER_CORE if state == "on" else UiF2.STEEL_LIGHT.darkened(0.08)
+			var mid := UiF2.EMBER if state == "on" else UiF2.STEEL_LIGHT.darkened(0.30)
+			var bot := UiF2.EMBER_DEEP if state == "on" else UiF2.STEEL_BORDER
+			var edge := UiF2.EMBER_DEEP.darkened(0.55) if state == "on" else Color("#0b0d11")
+			if t < 0.8:
+				return edge
+			var face := top.lerp(mid, f / 0.45) if f < 0.45 else mid.lerp(bot, (f - 0.45) / 0.55)
+			if t < 1.9 and n.y < -0.5:
+				face = face.lightened(0.28 * (1.0 - (t - 0.8) / 1.1))
+			elif t < 1.9 and n.y > 0.5:
+				face = face.darkened(0.25)
+			return face
+		"fill":
+			# the ember fill: a hot core along its top, deep ember at the foot, a lit top edge
+			if t < 0.6:
+				return UiF2.EMBER_DEEP.darkened(0.35)
+			var face := UiF2.EMBER_CORE.lerp(UiF2.EMBER, f / 0.4) if f < 0.4 else UiF2.EMBER.lerp(UiF2.EMBER_DEEP, (f - 0.4) / 0.6)
+			if t < 1.4 and n.y < -0.5:
+				face = face.lightened(0.22)
+			return face
+		"thumb":
+			# a machined steel thumb: dark outline, lit rim toward the light, brushed face, a centre grip groove
+			var rim_lit := UiF2.STEEL_LIGHT.lightened(0.25)
+			var rim_dark := UiF2.STEEL_MUTED
+			var top := Color("#c3ccd4")
+			var bot := Color("#6f7a85")
+			var ember_rim := 0.0
+			match state:
+				"hover":
+					top = top.lightened(0.10)
+					bot = bot.lightened(0.10)
+					ember_rim = 0.45
+				"disabled":
+					rim_lit = UiF2.STEEL_BORDER
+					top = Color("#4a525c")
+					bot = Color("#353b43")
+			if t < 1.0:
+				return Color("#0a0c0f")
+			if t < 1.9:
+				return rim_dark.lerp(rim_lit, clampf(0.5 + 0.6 * lit, 0.0, 1.0)).lerp(UiF2.EMBER, ember_rim)
+			var face := _face(q, sz, top, bot, 0.012)
+			face = face.lightened(0.06 * clampf(1.0 - q.x / sz.x * 2.0, 0.0, 1.0))   # the left flank faces the light
+			var gx := q.x - sz.x * 0.5
+			if q.y > 5.0 and q.y < sz.y - 5.0:
+				if absf(gx + 0.25) < 0.5:
+					face = face.darkened(0.45)   # the grip groove's cut
+				elif gx > 0.25 and gx < 1.1:
+					face = face.lightened(0.18)  # its lit far wall
+			return face
+	return Color.MAGENTA
+
+
+# Thin marks (issue 3892): coverage from the stroke, supersampled like the shaped pieces.
+func _bake_icon(p: Dictionary) -> Image:
+	var sz: Vector2 = p["size"]
+	var w := int(sz.x * SCALE)
+	var h := int(sz.y * SCALE)
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	for y in h:
+		for x in w:
+			var col := Color(0, 0, 0, 0)
+			match p["kind"]:
+				"tick":
+					# an engraved notch: the left half a dark cut, the right half its lit edge
+					col = Color(0, 0, 0, 0.50) if x < w / 2 else Color(1, 1, 1, 0.16)
+				"chevron":
+					var cov := 0
+					var pts: Array = p["points"]
+					var half: float = float(p["stroke"]) * 0.5
+					for sy in SS:
+						for sx in SS:
+							var q := Vector2((x + (sx + 0.5) / SS) / SCALE, (y + (sy + 0.5) / SS) / SCALE)
+							var d := INF
+							for i in pts.size() - 1:
+								d = minf(d, _seg_dist(q, pts[i], pts[i + 1]))
+							if d <= half:
+								cov += 1
+					col = Color(1, 1, 1, float(cov) / float(SS * SS))
+			img.set_pixel(x, y, col)
+	return img
+
+
+func _seg_dist(q: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var t := clampf((q - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+	return q.distance_to(a + ab * t)
+
+
 # A raised command button keeps SHADOW design px at its bottom for the drop shadow; pressed and disabled sit flush
 # (pressed drops 1 px into the space instead), and keycaps carry their depth in the front lip.
 func _shape_size(p: Dictionary) -> Vector2:
@@ -307,7 +444,8 @@ func _bake(p: Dictionary) -> Image:
 	var w := int(sz.x * SCALE)
 	var h := int(sz.y * SCALE)
 	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
-	var shape := _shape_size(p)
+	var ins := float(p.get("inset", 0.0))   # a shape drawn inside its rect (the slider fill sits in the track's lip)
+	var shape := _shape_size(p) - Vector2(ins, ins) * 2.0
 	var off := _shape_offset(p)
 	var shadow := _casts_shadow(p)
 	for y in h:
@@ -317,6 +455,7 @@ func _bake(p: Dictionary) -> Image:
 				for sx in SS:
 					var q := Vector2((x + (sx + 0.5) / SS) / SCALE, (y + (sy + 0.5) / SS) / SCALE)
 					q.y -= off
+					q -= Vector2(ins, ins)
 					var sd: Array = _sdf(q, shape, c)
 					if sd[0] > 0.0:
 						# outside the shape: a raised command button's soft drop shadow just under its bottom edge
