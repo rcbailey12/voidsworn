@@ -6,6 +6,7 @@ import os
 import importlib.util
 from types import MethodType
 from mathutils import Vector
+from mathutils.geometry import closest_point_on_tri
 
 _SLITS = None
 
@@ -164,7 +165,6 @@ def _weld_bead(va, vb, mid, nrm, t, rr, steps):
 
 def _quad_dist(c, q):
     """the distance from point c to the plate quad q (two triangles), issue 3825"""
-    from mathutils.geometry import closest_point_on_tri
     return min((closest_point_on_tri(c, q[0], q[1], q[2]) - c).length, (closest_point_on_tri(c, q[0], q[2], q[3]) - c).length)
 
 

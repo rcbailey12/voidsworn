@@ -1,6 +1,6 @@
 # Issue 3794: the detail check numbers per part group (plates, bare hull, each part) over a painted stage 5 blend.
 # usage: blender -b JOB/CELL.blend -P detail_by_part.py -- CELL
-import os, sys, re, bpy, numpy as np
+import os, sys, re, bpy
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'tools', 'recipe')))
 import detail_check as D
 cell = sys.argv[-1]
@@ -14,7 +14,6 @@ def grp(o):
     if m: return m.group(1)[:2] + '_' + m.group(2)
     return 'x_' + n[:14]
 groups = sorted({grp(o) for o in bpy.data.objects if o.type=='MESH' and orig(o, cell)})
-tot = {}
 for g in groups:
     D._atlas = lambda o, c, g=g: orig(o, c) if grp(o)==g else None
     t = D.skin_texels(cell, D.REF)
