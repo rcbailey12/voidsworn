@@ -1,10 +1,11 @@
 """Local Colab publisher tests with real verifier, installer, backups and undo. No Godot needed."""
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 PC = Path(__file__).resolve().parent
 sys.path[:0] = [str(PC), str(PC.parent / "colab")]
@@ -15,7 +16,12 @@ import manifest_merge as merge
 
 
 PIN = "a" * 40
+APPROVAL = "https://github.com/rcbailey12/voidsworn/issues/3245#issuecomment-12345"
 TARGETS = {"deathless_E12": "D21_23", "deathless_E12_turreted": "d_harvester_t"}
+
+
+def comment(body=f"Ryan R547 OK {PIN} deathless", user="rcbailey12", url=APPROVAL):
+    return json.dumps(dict(html_url=url, user=dict(login=user), body=body))
 
 
 class PublishTests(unittest.TestCase):
@@ -65,7 +71,7 @@ class PublishTests(unittest.TestCase):
             bake.atomic_json(self.game / f"assets/ships/{code}/{code}.glb", "old")
             for scene in publish.SCENES:
                 bake.atomic_json(self.game / scene.format(c=code), "old scene")
-        bake.write_run(self.run, PIN, targets, saved, inputs)
+        bake.write_run(self.run, PIN, targets, saved, inputs, purpose="final")
         for rel in (publish.ASSET, publish.CACHE):
             bake.atomic_json(self.game / rel, dict(ships={c: {"old": True} for c in TARGETS.values()}))
         self.before = self.state()
@@ -74,8 +80,8 @@ class PublishTests(unittest.TestCase):
         return {str(p.relative_to(self.game)): p.read_bytes() for base in ("assets", "gen")
                 for p in (self.game / base).rglob("*") if p.is_file()}
 
-    def plan(self, selection="deathless", commit=PIN):
-        return colab.plan_publish(self.review, self.run, selection, self.recipes, commit)
+    def plan(self, selection="deathless", commit=PIN, approval_ref=None):
+        return colab.plan_publish(self.review, self.run, selection, self.recipes, commit, approval_ref)
 
     def run_batch(self, plan, fail=None, cache_result=None, diagnostic=""):
         lock = merge.project_lock
@@ -128,15 +134,86 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(publish.state(self.game, "d_harvester_t"), bake.read(kept / "before.json"))
         self.assertEqual(publish.state(self.game, "D21_23"), base)
 
+    def test_final_at_matching_pin_without_approval(self):
+        with patch.object(subprocess, "check_output") as github:
+            self.assertEqual(self.plan()["purpose"], "final")
+            github.assert_not_called()
+
+    def test_review_and_legacy_need_the_approval_before_backup(self):
+        path = self.run / "run_manifest.json"
+        run = bake.read(path)
+        for legacy in (False, True):
+            if legacy:
+                del run["purpose"]
+            else:
+                run["purpose"] = "review"
+            bake.atomic_json(path, run)
+            with patch.object(subprocess, "check_output") as github:
+                for ref in (None, "#3245", APPROVAL.split("#")[0], APPROVAL.replace("3245", "3804"),
+                            APPROVAL.replace("voidsworn", "other"), APPROVAL + "extra"):
+                    with self.assertRaisesRegex(ValueError, "--approval-ref"):
+                        self.run_batch(self.plan(approval_ref=ref))
+                github.assert_not_called()
+                github.return_value = comment()
+                plan = self.plan(approval_ref=APPROVAL)
+                self.assertEqual(plan["purpose"], "review")
+                self.assertEqual(plan["approval_ref"], APPROVAL)
+                github.assert_called_once_with(["gh", "api", "repos/rcbailey12/voidsworn/issues/comments/12345"],
+                                               timeout=30)
+        run["purpose"] = "other"
+        bake.atomic_json(path, run)
+        with self.assertRaisesRegex(ValueError, "Invalid run purpose"):
+            self.run_batch(self.plan(approval_ref=APPROVAL))
+        self.assertFalse((self.game / "_replaced").exists())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.state(), self.before)
+
+    def test_comment_must_cover_the_selected_ships_and_bake(self):
+        path = self.run / "run_manifest.json"
+        bake.atomic_json(path, dict(bake.read(path), purpose="review"))
+        one_ship = comment(f"Ryan R547 OK {PIN} deathless_E12")
+        with patch.object(subprocess, "check_output") as github:
+            for reply in (comment(user="outside"), comment(url=APPROVAL.replace("3245", "3804")),
+                          comment("Still waiting for Ryan's OK"), comment("Ryan R547 OK " + "b" * 40 + " deathless"),
+                          one_ship):
+                github.return_value = reply
+                with self.assertRaises(ValueError):
+                    self.run_batch(self.plan(approval_ref=APPROVAL))
+            github.return_value = one_ship
+            self.assertEqual(len(self.plan("deathless_E12", approval_ref=APPROVAL)["ships"]), 1)
+        self.assertFalse((self.game / "_replaced").exists())
+
+    def test_review_checks_every_ship_at_the_publish_pin(self):
+        path = self.run / "run_manifest.json"
+        bake.atomic_json(path, dict(bake.read(path), purpose="review"))
+        later = "b" * 40
+        with patch.object(subprocess, "check_output", return_value=comment()), patch.object(colab, "load_module") as load:
+            stale = load.return_value
+            stale.git.return_value = PIN
+            stale.judge.side_effect = [("CHECKS", {}), ("PICTURES", {})]
+            plan = self.plan(commit=later, approval_ref=APPROVAL)
+            self.assertEqual((plan["pin"], plan["publish_pin"]), (PIN, later))
+            self.assertEqual(stale.judge.call_args_list, [call(name, PIN, later) for name in TARGETS])
+            stale.judge.side_effect = [("CURRENT", {}), ("REBAKE", {})]
+            with self.assertRaisesRegex(ValueError, "deathless_E12_turreted.*REBAKE"):
+                self.run_batch(self.plan(commit=later, approval_ref=APPROVAL))
+            stale.git.return_value = "c" * 40
+            with self.assertRaisesRegex(ValueError, "ancestor"):
+                self.plan(commit=later, approval_ref=APPROVAL)
+        self.assertFalse((self.game / "_replaced").exists())
+        self.assertEqual(self.state(), self.before)
+
     def test_resolution_test_refused_before_backup_or_install(self):
         path = self.run / "run_manifest.json"
         run = bake.read(path)
-        for size in (8192, None):
-            with self.subTest(size=size):
+        for purpose, size in (("final", 8192), ("final", None), ("review", 8192)):
+            with self.subTest(purpose=purpose, size=size):
+                run["purpose"] = purpose
                 run["bake_res_override"] = size
                 bake.atomic_json(path, run)
-                with self.assertRaises(ValueError) as error:
-                    self.run_batch(self.plan())
+                with patch.object(subprocess, "check_output") as github, self.assertRaises(ValueError) as error:
+                    self.run_batch(self.plan(approval_ref=APPROVAL))
+                github.assert_not_called()
                 self.assertEqual(str(error.exception),
                                  f"resolution test (bake_res_override {size}): pictures only, never publish")
                 self.assertFalse((self.game / "_replaced").exists())

@@ -37,6 +37,7 @@ H, CH = 1.1, 0.25
 XF, XA = 0.95, -1.55           # the module's front (the lens face's back) and its rear
 LD = 0.55                      # the lens face block's depth (its front at XF + LD)
 BANDS = (0.45, -0.5)           # module bands (the relay-ring module joints)
+BAND_CLEAR = 0.125               # a band ring's half width (0.11) plus the panel gap: the panel stations either side of it
 RY, RZ, RW, RT = 1.9, 0.42, 0.3, 0.3   # the rails: centre y and z, width (y) and height (z)
 RX = 3.75                      # the rails' ends
 HULL = [(x, H, H, -H, H, 0.0, 0.0) for x in (XF + LD, XF, 0.0, XA + 0.08, XA)]
@@ -118,8 +119,9 @@ def build(K):
     K.mass('Relay module', hull, 'pale grey module plate',
            note='the relay module: a square section with chamfered edges, the relay core inside, the lens in its forward face')
     K.mark('module', 'hull', ['facet', 'step', 'chamfer'])
-    grid = [XF - 0.05 - 0.4 * i for i in range(7)]
-    grid = [x for x in grid if x >= XA + 0.1 and not any(abs(x - b) < 0.14 for b in BANDS)] + [XA + 0.1]
+    # Issue 3864 r2 (Neon): the panel stations stop at each band's edges, so no panel runs under a band; the cell between a
+    # band's two stations is the band's own and keep() below leaves it bare
+    grid = [XF - 0.05, BANDS[0] + BAND_CLEAR, BANDS[0] - BAND_CLEAR, BANDS[1] + BAND_CLEAR, BANDS[1] - BAND_CLEAR, XA + 0.1]
     plate_jobs.append(('module', [ring(x) for x in grid], dict(faces=[1, 3, 5, 7], inv='module_panels')))
 
     # ---------------- the lens: ONE oversized recessed blue lens in the forward face ----------------
@@ -148,11 +150,16 @@ def build(K):
                       y0 - 0.025, y1 + 0.025, z - RT / 2 - 0.025, z + RT / 2 + 0.025, 'hgrey2', ch=0.03, grp='hull')
                 K.box('O3_railcapband_%s%s%d' % (sn, lev, e > 0), (RX - 0.2) if e > 0 else -(RX - 0.14), (RX - 0.14) if e > 0 else -(RX - 0.2),
                       y0 - 0.012, y1 + 0.012, z - RT / 2 - 0.012, z + RT / 2 + 0.012, 'htrim', grp='hull')
-            # flush panels along the rail's outer face and its top (two module sizes), the joints dark
+            # flush panels on all four faces of the rail (two module sizes), the joints dark. Issue 3864: the rails are 29 percent of
+            # the relay's skin; with panels only on the outer face and top, and none either side of the cradle, their inner faces,
+            # bellies and middles were bare beam (albedo contrast 0.090, the panelled faces 0.12 to 0.14)
             yo = side * (RY + RW / 2)
-            for k, (xa, xb) in enumerate(((3.45, 2.2), (2.1, 1.25), (-1.25, -2.1), (-2.2, -3.45))):
+            yi = side * (RY - RW / 2)
+            for k, (xa, xb) in enumerate(((3.45, 2.2), (2.1, 1.25), (1.15, 0.3), (-0.4, -1.15), (-1.25, -2.1), (-2.2, -3.45))):
                 K.box('O3_railpanel_%s%s%d' % (sn, lev, k), xb, xa, min(yo, yo + side * 0.012), max(yo, yo + side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
                 K.box('O3_railtop_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z + RT / 2, z + RT / 2 + 0.01, 'hpanel', grp='hull')
+                K.box('O3_railin_%s%s%d' % (sn, lev, k), xb, xa, min(yi, yi - side * 0.012), max(yi, yi - side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
+                K.box('O3_railbelly_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z - RT / 2 - 0.01, z - RT / 2, 'hpanel', grp='hull')
             # the blue line: short implant-blue strips on the outer face, broken at the panels
             for k, x in enumerate((2.9, 1.6, -1.6, -2.9)):
                 K.strip('O3_blue_%s%s%d' % (sn, lev, k), [(x + 0.14, yo + side * 0.012, z), (x - 0.14, yo + side * 0.012, z)], w=0.04, t=0.014,
@@ -217,7 +224,7 @@ def build(K):
         K.vent('V3' + sn, (-1.05, side * 0.62, -H), (0, 0, -1), 0.3, 0.5, slats=4, inv='vents', note='belly heat louvre: the cooling plant\'s lower intake')
         K.hatch('H3' + sn, (0.72, side * 0.55, -H), (0, 0, -1), 0.24, 0.2, inv='hatches', note='belly access plate under the emitter')
         K.hatch('H4' + sn, (0.15, side * 0.6, H), (0, 0, 1), 0.2, 0.16, inv='hatches', note='small deck access plate over the relay core')
-        for i, x in enumerate((0.72, -1.05)):
+        for i, x in enumerate((0.72, -1.24)):   # r6 (Neon r2): the aft plate sits in the middle of its panel bay, not on a 4-panel corner
             K.hatch('H5%d%s' % (i, sn), (x, side * (H + 0.004), 0.0), (0, side, 0), 0.26, 0.16, inv='hatches', up=(0, 0, 1),
                     note='side access plate on the module face, between the rails')
 
@@ -275,15 +282,42 @@ def build(K):
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.35
 
     # ---------- the flush panel grid, laid last so every mount has claimed its ground (keep-outs) ----------
+    # Issue 3864 (Colab review bake: albedo contrast 0.093 against the 0.130 floor): each mount keeps the panels off its own
+    # fitted footprint (the kit's plate_clear: half length along the ship, reach across it), not a sphere round its centre. The
+    # lens mount fills the whole forward face, so its sphere (r 1.57 round the face centre) reached back over the module's
+    # sides, deck and belly and took 758 of the 1,608 panel cells: half the module was bare clay skin with no seam.
+    clear = K.plate_clear()
+
     def keep(pc, hd):
-        if abs(pc.y) > H - 0.05 and cx0 - 0.05 < pc.x < cx1 + 0.05:
-            return True   # the cradle saddles
-        return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
+        m = hd * 0.6   # the cell's half diagonal; a near-square cell reaches m / 1.41 along each axis (r6: a box test per axis, so a
+        # small fitting no longer refuses a whole plate it does not touch)
+        if hd < 0.2:
+            return True   # never a quarter cell (Neon r1, R540): a fitting's margin is a half plate or flush bare skin, not ~0.1 tiles
+        if any(abs(pc.x - b) < BAND_CLEAR for b in BANDS):
+            return True   # the band's own cell: the band ring covers it
+        if abs(pc.y) > H - 0.05 and cx0 - 0.05 - m < pc.x < cx1 + 0.05 + m and abs(pc.z) < 0.72 + 0.05 + m:
+            return True   # the cradle saddles, by the cell's reach (Neon r1: a centre-only test let a cell run into the saddle)
+        for k in clear:
+            if len(k) == 2:
+                if (pc - k[0]).length < k[1] + m:
+                    return True
+            elif abs(pc.x - k[0].x) < k[2] + m / 1.41 and abs(pc.y - k[0].y) < k[3] + m / 1.41 and abs(pc.z - k[0].z) < k[3] + m / 1.41:
+                return True
+        return False
+    # Issue 3864 r5: the Destroyer's machined panel finish (hegemony_H8.py): each plate's milled service slot and bolt seats are
+    # real wells with their own floor, and the finer 0.75 tooling unit keeps the plates flush (R540)
     for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True))
+        floors = {}
+        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True), floor_faces=floors,
+                                    service_half_width=.062, unit=0.75)
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                obj = K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
+                # r8 (Neon r2: pitch-black patches under the slots): the plates keep the kit's authored normals (recalc_normals off, as
+                # hegemony_O2.py and H8 do); a recalculation round the open slot wells flipped plate-top pieces inward, which baked black.
+                # r7 (Neon r2: pitch-black patches in the slots): the slot floors take the recessed grey, the Navy's recessed field
+                # tone (hgrey2), not the near-black liner; on a half plate the slot is most of the plate and read as a black hole
+                HP.finish_wells(obj, floors.get(m_, []), _k.mat('hgrey2'))
         K.built.append(dict(id='O3_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 
