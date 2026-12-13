@@ -104,7 +104,7 @@ func _crop(name: String, panel: Control, caption: String) -> void:
 		_failed += 1; printerr("[front-end-shots] FAIL ", name, " has no panel to crop"); return
 	var crop := img.get_region(r)
 	var p := out.path_join(name + ".png")
-	var err: Error = PictureProvenance.save_png(crop, p, PictureProvenance.capture_stage(), true)
+	var err: Error = preload("res://tools/picture_provenance.gd").save_png(crop, p, PictureProvenance.capture_stage(), true)
 	if err != OK: _failed += 1; printerr("[front-end-shots] FAIL could not save ", p, " (", error_string(err), ")")
 	else: print("[front-end-shots] saved ", p, "  ", name, "   ", caption, ("   " + tag if tag != "" else ""))
 
