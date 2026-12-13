@@ -261,6 +261,15 @@ function Assert-InsideVt([string]$Path, [string]$Vt) {
 
 function Invoke-ColabReview {
   if (-not $RunFolder -or -not $Selection) { throw 'Supply the extracted run folder and a faction or recipe IDs' }
+  $benchDir = $null
+  $output = $null
+  trap {
+    # Any stop after an ephemeral folder opened closes it as failed, then the error ends the run (gemini on PR 3840).
+    foreach ($open in @($output, $(if ($benchDir) { $benchDir.Path }))) {
+      if ($open) { try { Complete-EphemeralDir -Path $open -ExitCode 1 } catch { Write-Warning "could not close $open as failed: $_" } }
+    }
+    break
+  }
   $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
   $version = [IO.File]::ReadAllText((Join-Path $pc 'tools_live\current.txt')).Trim()
   if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'tools_live/current.txt does not name a main tools version' }
@@ -350,7 +359,6 @@ function Invoke-ColabReview {
     } catch {
       $status = Join-Path $env:LB_HOME 'status.txt'
       if (Test-Path -LiteralPath $status -PathType Leaf) { Get-Content -LiteralPath $status -Tail 40 }
-      Complete-EphemeralDir -Path $benchDir.Path -ExitCode 1
       throw
     }
     $capture = Join-Path $env:LB_HOME "runs\$env:LB_RUN_NAME"
