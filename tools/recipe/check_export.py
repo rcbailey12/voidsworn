@@ -258,6 +258,7 @@ def torpedo_body(fac, cls, ship_length):
         if 'mesh' in n:
             for pr in g['meshes'][n['mesh']]['primitives']:
                 pos = accessor(g, blob, pr['attributes']['POSITION']).astype(np.float64); V.append(pos @ WM[i][:3, :3].T + WM[i][:3, 3])
+    if not V: return None
     V = np.concatenate(V); r = np.hypot(V[:, 1], V[:, 2])
     accent = _gd_num(FXW_GD, r'if j != accent else ([\d.]+),\s*\n'); travel = accent * accent
     try: cap = _gd_num(FXW_GD, r'\nconst TORP_PULSE_CAP := ([\d.]+)')
@@ -350,11 +351,12 @@ def open_bore(p, fwd, R, T, tol, body, reach):
     if far > edges[-1]:
         gap = wall_radius(L, edges[-1], far) - body['radius']; clear = min(clear, gap)
         if gap < 0: hits.append(round(float(edges[-1]), 4))
+    fin = lambda v, k=3: round(float(v), k) if np.isfinite(v) else None   # the row goes into <code>_check.json: no Infinity
     ns = lambda rs, lo, hi: sum(1 for r in rs if lo <= r <= hi)
     out = dict(radius=round(R, 5), plane_tolerance=round(plane, 6), mouth_sectors=ns(mouth, R, BORE_MOUTH_MAX * R),
-               mouth_min=round(min(mouth) / R, 3), lip_sectors=ns(lip, 0, BORE_LIP_MAX * R), throat=round(throat / R, 3) if np.isfinite(throat) else None,
-               body=body['glb'], body_radius=round(body['radius'], 5), slide=round(slide, 4), reach=round(far, 4),
-               clearance=round(float(clear), 5), blocked_at=hits[:5])
+               mouth_min=fin(min(mouth) / R), lip_sectors=ns(lip, 0, BORE_LIP_MAX * R), throat=fin(throat / R),
+               body=body['glb'], body_radius=round(body['radius'], 5), slide=fin(slide, 4), reach=fin(far, 4),
+               clearance=fin(clear, 5), blocked_at=hits[:5])
     why = []
     if min(mouth) < R: why.append(f'a face comes {min(mouth) / R:.2f} R from the axis in the mouth, inside the recorded radius {R:.4f}')
     if out['mouth_sectors'] < 10: why.append(f'its mouth wall at R to {BORE_MOUTH_MAX} R covers {out["mouth_sectors"]} of {BORE_SECTORS} sectors')
