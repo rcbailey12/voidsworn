@@ -1,0 +1,32 @@
+{
+ "length_from_game": 1.6,
+ "model_length": 1.604,
+ "length_side": 1.608,
+ "length_top": 1.608,
+ "length_disagreement_percent": 0.0,
+ "model_vs_game_percent": 0.25,
+ "beam_top": 1.045,
+ "beam_bow": 1.045,
+ "beam_disagreement_percent": 0.0,
+ "height_side": 0.203,
+ "height_bow": 0.203,
+ "height_disagreement_percent": 0.0,
+ "widest_at_station_percent": 86.9,
+ "hull_beam": 0.35,
+ "hull_depth": 0.15,
+ "L_to_B_hull": 4.57,
+ "L_to_H_hull": 10.67,
+ "PASS": true,
+ "outline_iou_percent": 88.4,
+ "mass_outline_iou_percent": 88.5,
+ "concept_camera": {
+  "az": 30.725599596561178,
+  "el": 28.62559646459685,
+  "roll": 3.914562745488492,
+  "dist": 60.710181447179885,
+  "mm": 1057.1868985252984,
+  "sx": -0.005381108008451215,
+  "sy": 0.02009660395997269
+ },
+ "prow_overhang": 0.01
+}

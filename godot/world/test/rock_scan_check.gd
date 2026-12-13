@@ -7,10 +7,13 @@ extends SceneTree
 #   - every kind drawing on the same scan list, or the warm tan cast back on iron and carbon;
 #   - any crystal cluster back in the game (Ryan scrapped them, Nov 22);
 #   (Fable M5, H1 on PR 1782) a facet distribution the shader thresholds were not tuned on; a kind's squeeze drawing a
-#   rock flatter than DRAWN_ASPECT; a kind's base albedo outside R420 band 3 (0.04 to 0.30 linear luminance).
+#   rock flatter than DRAWN_ASPECT; a kind's base albedo outside R420 band 3 (0.04 to 0.30 linear luminance);
+#   - (issue 3890) a rock material whose diffuse albedo does not follow the battle key back to the key it was judged under,
+#     or whose fresh colour is not the V2 trim (V2 on) or exactly the Nov 23 colour (V2 off).
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const WR := preload("res://world/world_rocks.gd")
+const LOOK := preload("res://render/look.gd")
 const DIR := "res://world/rocks/"
 const MIN_FACET_RANGE := 0.45    # p98 minus p2 of COLOR_0.b
 const MIN_TRIS := 50000          # a full scan
@@ -98,6 +101,7 @@ func _run() -> void:
 			_check(names.has(nm), "%s draws on %s, which is not in scans.json" % [kind, nm])
 		pools[str(pool)] = true
 	_check(pools.size() >= 4, "only %d different scan pools across the five kinds" % pools.size())
+	_key_light()
 	var src := FileAccess.get_file_as_string("res://world/world_rocks.gd")
 	_check(src.count("vec3(1.12, 1.0, 0.84)") == 1 and src.contains("if (kind == 0) { a *= vec3(1.12, 1.0, 0.84); }"), "the warm tan cast must stay on stone only (kind == 0)")
 	_check(src.contains("sq = min(max(sq, vec3(%.2f * max(d.x, max(d.y, d.z))) / e), vec3(1.0));" % WR.DRAWN_ASPECT), "ROCK_SHADER lost its drawn-aspect floor (%.2f)" % WR.DRAWN_ASPECT)
@@ -123,6 +127,39 @@ func _run() -> void:
 		_check(not (f.begins_with("crystal_") and f.ends_with(".glb")), "%s is back in %s (Ryan scrapped the crystal clusters, Nov 22)" % [f, DIR])
 	print("rock_scan_check: %d failures" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+# Issue 3890 (Ryan, Dec 13: "the white asteroids/comets are really really bright and reflective"): the rock colours were
+# judged under the legacy key (LOOK.KEY_ENERGY); R545's V2 key is 3.45 times that. A sunlit rock face must get the light
+# it was judged under whatever the battle key is, on every material the game makes (fields, blockers, board, comets share
+# WR.material), with metal reflectance left alone, and the legacy look must stay exactly as it was.
+func _key_light() -> void:
+	var k := WR.key_k()
+	_check(absf(k * LOOK.key_energy() - LOOK.KEY_ENERGY) < 1e-4,
+		"rock key_k %.4f times the battle key %.2f is not the judged key %.2f" % [k, LOOK.key_energy(), LOOK.KEY_ENERGY])
+	if LOOK.key_energy() > LOOK.KEY_ENERGY:
+		_check(k < 1.0, "the battle key is above the judged key but rocks keep their full albedo (key_k %.3f)" % k)
+	for kind in WR.KINDS:
+		var m: ShaderMaterial = WR.material(kind, {"haze_max": 0.0})
+		var mk = m.get_shader_parameter("key_k")
+		_check(mk != null and absf(float(mk) - k) < 1e-4, "%s material key_k %s, want %.4f" % [kind, str(mk), k])
+	_check(WR.ROCK_SHADER.contains("ALBEDO = a * mix(key_k, 1.0, metal);"), "ROCK_SHADER no longer scales the diffuse albedo by key_k (metal reflectance kept)")
+	# the pale kinds' V2 trim (WR.V2_FRESH) reaches every material; with V2 off the Nov 23 colours come back exactly
+	var was := LOOK.v2_force
+	for v2 in [1, 0]:
+		LOOK.v2_force = v2
+		for kind in WR.KINDS:
+			var nov: Vector3 = WR.KINDS[kind]["fresh"]
+			var want: Vector3 = nov * float(WR.V2_FRESH.get(kind, 1.0)) if v2 == 1 else nov
+			var mf = WR.material(kind, {"haze_max": 0.0}).get_shader_parameter("fresh")
+			_check(mf is Vector3 and (mf as Vector3).is_equal_approx(want),
+				"%s fresh %s with V2 %s, want %s" % [kind, str(mf), "on" if v2 == 1 else "off", str(want)])
+		if v2 == 1:
+			_check(WR.fresh_of("ice").length() < (WR.KINDS["ice"]["fresh"] as Vector3).length() and WR.fresh_of("crystal").length() < (WR.KINDS["crystal"]["fresh"] as Vector3).length(),
+				"under V2 the ice belt and comet ice must sit below their Nov 23 colours (issue 3890)")
+	LOOK.v2_force = 0
+	_check(absf(WR.key_k() - 1.0) < 1e-6, "with Ship Look V2 off rocks must keep their judged albedo (key_k %.4f)" % WR.key_k())
+	LOOK.v2_force = was
 
 
 # ROCK_SHADER's squeeze on a mesh box e with shape k (vertex(): pow, clamp 0.55 to 1, then the drawn-aspect floor)

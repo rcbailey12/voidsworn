@@ -104,7 +104,16 @@ check('CLI: a skip outside the selection fails before any row runs', badProbe.st
 const branch = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/codex/issue-2788' };
 const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
   'janitor_r455_tests', 'runner_job_tests', 'janitor_r505_tests', 'helper_clone_tests', 'relay_push_tests', 'mirror_lock_tests',
-  'lane_tools_refresh_selftest'];
+  'waiter_loop_tests', 'janitor_relay_stage_tests', 'janitor_1213_tests',
+  'repack_relay_mirror_tests', 'prune_relay_branches_tests', 'mirror_cache_1396_tests', 'storage_upkeep_2181_tests',
+  'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
+  'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
+  'lane_tools_refresh_selftest', 'exe3055_ships_snapshot_selftest', 'janitor_ephemeral_tests', 'gpu_slots_tests'];
+const ciRows = ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests', 'run_all_checks_live_tests'];
+const exportRows = ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'];
+const shipRows = ['ship_job_tests', 'publish_ship_tests'];
+const vfxRows = ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'];
+const tools = [...pcRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows, ...vfxRows, 'guard.test.cjs'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
 // This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
 const browserRows = [
@@ -121,12 +130,15 @@ const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skip-row-plan-'));
 const changedFile = path.join(fixtureDir, 'changed.txt');
 try {
   for (const [label, changed, expected] of [
-    ['docs only', 'docs/fixture.md', [...pcRows, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
-    ['live plan', 'docs/plans/pc/guard.md', [...pcRows, 'r1_tests', 'naming_lint_game', ...browserRows]],
-    ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, 'r1_tests', ...bookkeepingRows, ...browserRows]],
-    ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
-    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
-    ['browser rules', 'battle.js', [...pcRows, ...bookkeepingRows]],
+    ['docs only', 'docs/fixture.md', [...tools, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
+    ['live plan', 'docs/plans/pc/guard.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
+    ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows.filter(row => row !== 'gpu_slots_tests'), ...ciRows, 'build_manifest_tests', ...shipRows,
+      ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+    ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, ...ciRows, 'build_manifest_tests',
+      ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows,
+      'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['browser rules', 'battle.js', [...tools, ...bookkeepingRows]],
   ]) {
     fs.writeFileSync(changedFile, changed + '\n');
     const plan = cliRun([changedFile], branch, path.join(ROOT, 'tools/ci/select_checks.js'));

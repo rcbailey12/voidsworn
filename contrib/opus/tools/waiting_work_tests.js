@@ -13,8 +13,10 @@ assert.deepEqual(holdDeps('## THIS IS THE JOB NOW (run 13)\nBuild it.\nHOLD: sta
 assert.equal(holdDeps('## THIS IS THE JOB NOW (run 13)\nHOLD: start only when issue 3043 lands.\nHold lifted Dec 7.\n'), null);
 assert.equal(holdDeps('## THIS IS THE JOB NOW (run 2)\nMerge after PR 3000 merges, then test.\n'), null); // an instruction, not a hold
 assert.match(currentSection('Owner: opus\n## Done: run 1\nold\n## THIS IS THE JOB NOW (run 2)\nnew\n## Old\n'), /^## THIS IS THE JOB NOW \(run 2\)\nnew\n$/);
-assert.equal(verdictOf('# r3\n**4 of 4 clips PASS.**'), 'PASS');
-assert.equal(verdictOf('# r1\n**1 of 5 PASS, 4 of 5 are FIX FIRST.**'), 'mixed');
+assert.equal(verdictOf('# r3\n**4 of 4 clips PASS.**'), 'see file');
+assert.equal(verdictOf('# r1\n**1 of 5 PASS, 4 of 5 are FIX FIRST.**'), 'see file');
+assert.equal(verdictOf('Verdict: FIX FIRST (head 4189a310)\n## Ryan\'s bar\n- Readability: PASS'), 'FIX FIRST');
+assert.equal(verdictOf('**Verdict:** PASS after a previous FIX FIRST'), 'PASS');
 assert.equal(verdictOf('**Verdict: Fix first.**'), 'FIX FIRST');
 
 const job = (n, labels, body, updated = 5) => ({ number: n, title: 'job ' + n, labels, body: 'Owner: x\n' + body, created_at: t(30), updated_at: t(updated) });
@@ -75,12 +77,13 @@ assert.deepEqual(w.lifted.map(x => x.issue).sort(), [2916, 2964]);
 assert.deepEqual(w.held.map(x => x.issue).sort(), [2925, 3221]); // a Neon audit or a Refs line does not lift a hold
 assert.deepEqual(w.neon.map(x => x.target).sort(), [3120, 3125]);
 assert.deepEqual(w.neon.find(x => x.target === 3125).prs, [3131]);
-assert.deepEqual(w.unreviewed.map(x => x.pr), [3105]);       // 3131 is a draft, 3126 reviewed since, 3092 pushed 30 min ago
+assert.deepEqual(w.unreviewed.map(x => x.pr), [3105, 3131]);
 assert.deepEqual(w.noChecks.map(x => x.pr), [3087]);        // 3500 is under an hour old
 assert.deepEqual(w.conflict.map(x => x.pr), [3087]);
 
 const md = reportWaiting(w);
-assert.match(md, /Waiting with nobody moving it: 8 items, 7 over 2 hours/);
+assert.match(md, /Waiting with nobody moving it: 9 items, 8 over 2 hours/);
+assert.match(md, /#3131 Wire pilots \(draft, green for 12 h\)/);
 assert.match(md, /#3137 job 3137 \(quiet 19 h\) \*\*OVER 2 H\*\*/);
 assert.match(md, /#2964 job 2964 \(waited on #3043, done 16 h ago\) \*\*OVER 2 H\*\*/);
 assert.match(md, /#3125 PASS: ear_3125_r3\.md \(review PR #3177, 4 h ago, work PR #3131\)/);
@@ -92,16 +95,153 @@ const sha = 'abcdef1234567890';
 assert.equal(headReviewed(sha, [], [{ user: 'board', body: 'GPU queued for this PR' }]), false);
 assert.equal(headReviewed(sha, [{ commit_id: 'old0000000000000', user: 'board' }], []), false);
 assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'github-actions[bot]' }], []), false);
-assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'board' }], []), true);
-assert.equal(headReviewed(sha, [], [{ user: 'artoo', body: 'Artoo (technical review) at abcdef12: no blockers' }]), true);
+assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'board', state: 'APPROVED' }], []), true);
+assert.equal(headReviewed(sha, [], [{ user: 'artoo', body: 'Artoo (technical review) at abcdef12: no blockers' }]), false);
 // A worker's status reply that names the new head (the real #3126 reply shape) is not a review.
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Reply to Artoo (https://github.com/x), fixed in abcdef12 (capture script only):\nlauncher pin abcdef12' }]), false);
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: '**Issue 3120 run 2, pinned to abcdef12** (branch x)' }]), false);
-assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: "Artoo\u2019s review (`abcdef1234567890`): two findings" }]), true);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: "Artoo\u2019s review (`abcdef1234567890`): two findings" }]), false);
 assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Board review at abcdef12: MERGE' }]), true);
-assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'FIX FIRST on abcdef12: the picture is stale' }]), true);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'FIX FIRST on abcdef12: the picture is stale' }]), false);
+assert.equal(headReviewed(sha, [], [{ body: 'Neon review\nHead: abcdef12\nVerdict: PASS' }]), true);
+assert.equal(headReviewed(sha, [], [{ body: 'Board review at 12345678: MERGE\nPrevious: abcdef12' }]), false);
+
+const pr = (number, extra = {}) => ({ number, state: 'open', head_sha: sha, head_date: t(6), checks: 'success', ...extra });
+const note = (issue, h, body) => ({ issue, created_at: t(h), body, user: 'rcbailey12' });
+const approval = { commit_id: sha, state: 'APPROVED', submitted_at: t(2) };
+const reviews = analyzeWaiting({
+  pulls: [
+    pr(41), pr(42), pr(43, { checks: 'failure' }), pr(44, { head_reviews: [approval] }),
+    pr(45, { head_reviews: [{ ...approval, state: 'CHANGES_REQUESTED' }] }),
+    pr(46, { head_reviews: [approval] }), pr(47, { head_sha: '0022446688' }),
+    pr(48, { draft: true, green_at: t(1) }), pr(49, { draft: true, green_at: t(1.1), head_reviews: [approval] }),
+    pr(50, { head_reviews: [{ ...approval, state: 'COMMENTED' }] }),
+  ],
+  comments: [
+    note(41, 3, 'Artoo’s review (abcdef12): findings'), note(41, 1, 'Board review at 12345678: MERGE'),
+    note(42, 1, 'Board (review): FIX FIRST at abcdef12'), note(42, 3, 'Board review at abcdef12: MERGE'),
+    note(43, 2, 'REQUEST CHANGES at abcdef12'), note(43, 1, 'Review abcdef12: waiting on pictures'),
+    note(44, 3, 'Artoo (technical review): abcdef12'), note(45, 1, 'Board review: MERGE'),
+    note(46, 1, 'Artoo review at abcdef12'), note(47, 2, 'FIX FIRST at abcdef12'),
+    note(50, 1, 'Board verdict at abcdef12: MERGE'), note(50, 3, 'Artoo review at abcdef12'),
+  ],
+}, now);
+assert.deepEqual(reviews.needsFix.map(x => x.pr), [41, 43, 45, 42, 46]);
+assert.deepEqual(reviews.unreviewed.map(x => x.pr), [47, 49]);
+assert.match(reportWaiting(reviews), /## Needs fix \(5\)/);
+// Artoo on PR 3905: Neon's delta-look opener at the head is a blocker; a plain look status note is not a review.
+const lookOpener = analyzeWaiting({ pulls: [pr(51), pr(52)], comments: [
+  note(51, 1, 'Neon look r3 (delta): **FIX FIRST** (head `abcdef12`, code `e652805d`)'),
+  note(52, 1, 'Neon look started on abcdef12, pictures next'),
+] }, now);
+assert.deepEqual(lookOpener.needsFix.map(x => x.pr), [51]);
+assert.deepEqual(lookOpener.unreviewed.map(x => x.pr), [52]);
+const look = { target: 101, pin: 'abcdef12', pr: 71, file: 'look.md', verdict: 'FIX FIRST', at: t(4) };
+const withLook = { openIssues: [job(101, ['opus'], '## THIS IS THE JOB NOW')], reviews: [look],
+  pulls: [pr(61, { body: 'Refs #101', draft: true })] };
+assert.match(reportWaiting(analyzeWaiting(withLook, now)), /#101 FIX FIRST: look.md .*work PR #61/);
+assert.equal(analyzeWaiting({ ...withLook, pulls: [pr(61, { body: 'Refs #101', head_date: t(110) })],
+  reviews: [{ ...look, at: t(100) }] }, now).needsFix.length, 1);
+const settled = analyzeWaiting({ ...withLook, comments: [note(61, 2, 'Board review at abcdef12: MERGE')] }, now);
+assert.deepEqual(settled.needsFix, []);
+assert.deepEqual(settled.neon, []);
+assert.deepEqual(settled.unreviewed.map(x => x.pr), [61]); // still a green draft
+assert.deepEqual(analyzeWaiting({ ...withLook, reviews: [{ ...look, pin: 'deadbeef' }] }, now).needsFix, []);
+
+const run = '## THIS IS THE JOB NOW (Board Dec 7 2026 10:30 UTC)\n';
+const merged = fields => ({ state: 'closed', merged_at: t(5), ...fields });
+const jobs = analyzeWaiting({
+  openIssues: [
+    ...[101, 102, 103, 104].map(n => job(n, ['opus'], run, 1)),
+    job(105, ['opus'], 'Branch: none (desk)\n' + run),
+    job(106, ['opus'], run + 'Hold: after playtest\n## Done\nHold lifted'),
+    job(107, ['opus'], run + '## Done\nHold: wait for Ryan'),
+    job(108, ['blocked'], run), job(109, ['codex'], run + '**Hold:** later'),
+    job(110, ['opus'], run + 'Hold: waiting\nHold lifted'),
+    job(111, ['opus'], '## THIS IS THE JOB NOW (run 2)\n', 1),
+  ],
+  pulls: [
+    merged({ head: 'codex/issue-101-arm' }), merged({ title: 'Issue 102: delivered' }), merged({ body: 'Refs #103' }),
+    merged({ body: 'Refs #104', merged_at: t(6) }), merged({ body: 'Refs #111' }),
+    pr(51, { head: 'opus/issue-108', mergeable_state: 'dirty' }),
+    pr(52, { body: 'Refs #109', mergeable_state: 'dirty' }),
+    pr(53, { mergeable_state: 'dirty' }), pr(54, { mergeable_state: 'dirty' }), pr(55, { mergeable_state: 'dirty' }),
+  ],
+  comments: [note(53, 3, 'Board HOLD (Ryan)'), note(54, 2, 'Board HOLD'), note(54, 1, 'Board HOLD lifted'),
+    { ...note(55, 3, 'Board HOLD'), user: 'outsider' }],
+}, now);
+assert.deepEqual(jobs.idle.map(x => x.issue).sort(), [104, 107, 110, 111]);
+assert.deepEqual(jobs.held.map(x => x.issue), [106, 109]);
+assert.deepEqual(jobs.conflict.map(x => x.pr), [54, 55]);
+assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
 
 // An empty board says so.
 const quiet = reportWaiting(analyzeWaiting({ openIssues: [], issues: [], pulls: [], reviews: [] }, now));
 assert.match(quiet, /0 items, 0 over 2 hours/);
 console.log('waiting_work_tests: PASS (idle job, lifted holds, Neon verdicts, unreviewed green, no checks, conflict)');
+
+// Optional: node contrib/opus/tools/waiting_work_tests.js --snapshot <unpacked snap directory>
+// The audit saved REST issues, not pulls. Join branch names from the PR bodies and pinned comments to
+// checks_runs. For older PRs use the recorded green/conflict states in #3222. Leave unknown pins unknown.
+function replay(dir) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const { fetchWaiting } = require('./waiting_work.js');
+  const read = file => JSON.parse(fs.readFileSync(path.join(dir, file + '.json'), 'utf8'));
+  const meta = read('meta');
+  assert.equal(meta.taken_at, '2026-12-13T19:25Z');
+  assert.equal(meta.main, 'f745f93196d6937da7c7dab9e3f4fb7d107a308d');
+  const at = Date.parse(meta.taken_at);
+  const open = read('items_open'), closed = read('items_closed_since_1208');
+  const checks = read('ci/checks_runs');
+  const prior = open.find(i => i.number === 3222).body;
+  const section = title => prior.split('## ' + title)[1].split('\n## ')[0];
+  const looks = new Map([...prior.matchAll(/: (\w+\.md) \(review PR #(\d+)/g)].map(m => [Number(m[2]), 'contrib/neon/reviews/' + m[1]]));
+  const comments = [];
+  const pulls = [...open, ...closed].filter(i => i.pull_request).map(p => {
+    const cm = p.state === 'open' && p.comments ? read('comments/' + p.number) : [];
+    for (const c of cm) comments.push({ issue: p.number, user: c.user.login, body: c.body, created_at: c.created_at });
+    const evidence = [p.body, ...cm.map(c => c.body)].join('\n');
+    const branch = /(?:from|to) branch ([\w/-]+)\./.exec(p.body)?.[1] ||
+      (p.state === 'open' && checks.find(r => evidence.includes(r.head_branch) || evidence.includes(r.head_sha.slice(0, 8)))?.head_branch);
+    const run = p.state === 'open' ? checks.find(r => r.head_branch === branch) : null;
+    const listed = title => section(title).includes('- #' + p.number + ' ');
+    return { ...p, merged_at: p.pull_request.merged_at, head: branch || run?.head_branch || '',
+      head_sha: run?.head_sha, head_date: run?.created_at || p.created_at, green_at: run?.updated_at,
+      mergeable_state: listed('Pull requests that conflict') ? 'dirty' : 'unknown',
+      checks: run ? run.conclusion || 'pending' : listed('Green pull requests waiting') ? 'success' : 'unknown' };
+  });
+  const issues = items => items.filter(i => !i.pull_request).map(i => ({ ...i, labels: i.labels.map(l => l.name) }));
+  const base = { pulls, comments, issues: issues(closed) };
+  const input = fetchWaiting(meta.repo, at, base, ([, url]) => {
+    if (url.includes('/issues?')) return issues(open).map(i => JSON.stringify(i)).join('\n');
+    if (url.includes('/commits/')) return checks.find(r => url.endsWith('/' + r.head_sha))?.created_at || '';
+    if (url.includes('/reviews?')) return ''; // formal reviews were not archived
+    if (url.includes('/contents/')) {
+      const file = url.split('/contents/')[1].split('?')[0];
+      return execFileSync('git', ['show', meta.main + ':' + file], { encoding: 'utf8' });
+    }
+    const number = Number(/\/pulls\/(\d+)/.exec(url)[1]);
+    if (url.includes('/files?')) return looks.has(number) ? JSON.stringify({ filename: looks.get(number) }) : '';
+    return '{}';
+  });
+  const result = analyzeWaiting(input, at);
+  const report = reportWaiting(result);
+  console.log(report);
+  assert.match(report, /#3836 FIX FIRST: look_3836_pearl_r1.md .*work PR #3845/);
+  assert.match(report, /#3848 Artoo:/);
+  assert.match(report, /#3816 .*\(draft, green for/);
+  assert.ok(result.heldPrs.includes(2934) && result.heldPrs.includes(3381));
+  assert.ok(input.pulls.find(p => p.number === 3863).head_sha.startsWith('51b5837f'));
+  assert.ok(!result.needsFix.some(x => x.pr === 3863), '51b5837f superseded the c9d9165b finding');
+  assert.doesNotMatch(report, /#(?:3140|3376|3810|3773|3832|2934|3381|3865)\b.*OVER 2 H/);
+  assert.ok(!result.idle.some(x => [3140, 3376, 3810, 3773, 3832, 3865].includes(x.issue)));
+  const stale = require('./stale_work.js');
+  const sweep = stale.analyze({ ...input, branches: [] }, [], at);
+  assert.ok(sweep.out.green.some(x => x.pr === 3381));
+  const full = stale.report({ ...sweep, waiting: result }, at, []);
+  assert.doesNotMatch(full, /^- #(?:2934|3381) .*\(untouched/m);
+  console.log('waiting_work_tests: Dec 13 19:25Z replay PASS');
+}
+if (process.argv[2] === '--snapshot') replay(process.argv[3]);

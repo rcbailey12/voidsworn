@@ -105,8 +105,57 @@ async function sharedDiskBudget() {
   await releaseSetupDisk(home, token);
   pass('setup and GPU steps share disk in either order, once per attempt');
 }
+async function freshBenchProgress() {
+  const home = path.join(root, 'fresh-bench');
+  const out = path.join(home, 'job', 'out_1');
+  const ledger = path.join(home, 'queue', 'logs', 'setup_disk.json');
+  const left = () => JSON.parse(fs.readFileSync(ledger))[0].volumes[0].remainingBytes;
+  const GiB = 2 ** 30;
+  for (const dir of [out, path.join(home, 'build')]) fs.mkdirSync(dir, { recursive: true });
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  const env = { OJ_OUT: out, OJ_JOB: 'bench', PC_GPU_QUEUE_TOKEN: '', PC_GPU_QUEUE_MODE: '',
+    LB_FRESH: '1', TMO_SHARED_RENDER_OUT: out, TEMP: home, TMP: home, PC_GPU_WAIT_SECONDS: '10' };
+  const setup = await client(['disk-guard', home, 'setup', process.pid], env).result;
+  assert.equal(setup.code, 0, setup.text + setup.error);
+  assert.equal(left(), 52 * GiB);
+  const render = async (owner, bytes) => {
+    const claim = await client(['acquire', home, 'bench', process.pid, 'shared'], {
+      ...env, LB_IMPORT_OWNER_PID: String(owner), PC_GPU_DISK_BYTES: bytes
+    }).result;
+    assert.equal(claim.code, 0, claim.text + claim.error);
+    assert.match(claim.error, /GPU admit/);
+    assert.equal((await client(['release', home, claim.text], env).result).code, 0);
+    return claim.error;
+  };
+  assert.match(await render(1, ''), /DISK_HOLD/, 'a refused report still lets the watchdog run');
+  assert.equal(left(), 52 * GiB);
+  put(path.join(home, 'gpu_test_resources.json'), JSON.stringify({ disk: 81 }));
+  assert.match(await render(process.pid, ''), /DISK_OK.*after_bench_import.*"lowered":true/);
+  assert.equal(left(), 12 * GiB, 'missing receipt uses warmSlotGiB');
+  assert(fs.existsSync(path.join(out, 'disk_lowered.txt')), 'a later head checkout must recheck');
+  assert.equal((await client(['disk-release', home, 'direct', process.pid], env).result).code, 0);
+
+  // Colab has a queue token and no OJ_OUT. The watchdog reports the exact receipt it just read.
+  const job = 'review.bat', token = '00000000-0000-0000-0000-000000003921';
+  const queued = await reserveSetupDisk(home, { job, token, phase: 'setup', plan: 'cold', attempt: 1, ownerPid: process.pid },
+    { readVolumes: () => new Map([['C:\\', 500 * GiB]]) });
+  assert(queued.ok, JSON.stringify(queued));
+  const [lease] = JSON.parse(fs.readFileSync(ledger));
+  put(path.join(home, 'queue', 'running', job), 'fixture');
+  put(path.join(home, 'queue', 'logs', job + '.status.json'), JSON.stringify({
+    status: 'running', attempt: 1, worker: { pid: lease.pid, start: lease.startTime }
+  }));
+  Object.assign(env, { OJ_OUT: '', PC_GPU_QUEUE_JOB: job, PC_GPU_QUEUE_TOKEN: token, PC_GPU_QUEUE_MODE: 'staged' });
+  assert.equal(left(), 52 * GiB);
+  const bytes = Math.ceil(0.13 * GiB);
+  assert.match(await render(process.pid, String(bytes)), /DISK_OK.*"lowered":true.*GPU admit/s);
+  assert.equal(left(), bytes, 'use the exact receipt read by the watchdog');
+  await releaseSetupDisk(home, token);
+  pass('direct and queued fresh bench progress precedes admission, with measurement, fallback and refusal');
+}
 async function main() {
   if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
+  await freshBenchProgress();
   await sharedDiskBudget();
   await oldToolsAfterProgress();
   await peakRamHistory3471();
