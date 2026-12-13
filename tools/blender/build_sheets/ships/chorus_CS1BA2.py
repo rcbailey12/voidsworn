@@ -141,8 +141,19 @@ def build(K):
         def th_keel(n):
             u = (n + 0.4) / 0.8
             return math.pi / 2 + 0.012 * sum(w_ * math.sin(math.pi * (j + 1) * u + j) for j, w_ in enumerate(wob)) / 3
-        pts, nrm = ridge_pts(-0.4, 0.4, th_keel, out=-U(0.003), k=nk)
+        # Neon r2: the keel's bow end used to taper to nothing while sunk, so it dived under the skin and left bare shell before
+        # the fork. Toward the bow the keel now rises to sit on the skin and keeps half its width, running on into the fork roots.
+        def smooth(a, b, x):
+            x = min(1.0, max(0.0, (x - a) / (b - a)))
+            return x * x * (3 - 2 * x)
+        outs = [-U(0.003) * (1.0 - smooth(0.78, 0.97, i / nk)) for i in range(nk + 1)]
+        pts, nrm = [], []
+        for i in range(nk + 1):
+            n = -0.4 + 0.8 * i / nk
+            q, nn = K.hpt(U(n), th_keel(n), outs[i])
+            pts.append(q); nrm.append(nn)
         env = [math.sin(math.pi * min(1.0, (i / nk) ** 0.8 * 1.06)) ** 0.7 for i in range(nk + 1)]
+        env = [max(e, 0.5 * smooth(0.55, 0.80, i / nk)) for i, e in enumerate(env)]
         knuckle = [min(1.0, sum(a_ * math.exp(-((i / nk - c_) / s_) ** 2) for c_, a_, s_ in verts_t)) for i in range(nk + 1)]
         wd = [U(0.008 + 0.028 * e) * (0.75 + 0.45 * kn) for e, kn in zip(env, knuckle)]
         ht = [w_ * (0.20 + 0.18 * kn) for w_, kn in zip(wd, knuckle)]
@@ -160,7 +171,7 @@ def build(K):
                     for k in seg:
                         n = -0.4 + 0.8 * k / nk
                         off = side * (wd[k] / U(0.13)) * lane * 0.5
-                        q, nn = K.hpt(U(n), th_keel(n) + off, ht[k] * (1.0 - lane * lane) * 0.95 - U(0.003))
+                        q, nn = K.hpt(U(n), th_keel(n) + off, ht[k] * (1.0 - lane * lane) * 0.95 + outs[k])
                         gp.append(q); gn.append(nn)
                     gw = [U(0.0016) * math.sin(math.pi * (m + 0.5) / len(gp)) + U(0.0004) for m in range(len(gp))]
                     vv, ff = HP.welt(gp, gn, gw, [w_ * 0.35 for w_ in gw], n=4)
@@ -176,9 +187,10 @@ def build(K):
         if grown:
             # Neon r1: the fork butted onto the keel's end; it now rises out of the keel's thinning tip on the centre line and
             # swells before it tapers to the bow, so keel and fork are one bone
-            pts, nrm = ridge_pts(0.37, 0.496, lambda n, s=side: math.pi / 2 - s * 0.612 * ((n - 0.37) / 0.126) ** 1.3, k=14)
-            wf = [U(0.012 * min(1.0, 0.45 + i / 5) - 0.005 * max(0.0, (i - 4) / 10)) for i in range(15)]
-            hf = [w_ * (0.22 + 0.25 * min(1.0, i / 5)) for i, w_ in enumerate(wf)]
+            # Neon r2: each fork root starts inside the keel's raised bow end, as wide and as tall as it, so the bone runs on
+            pts, nrm = ridge_pts(0.36, 0.496, lambda n, s=side: math.pi / 2 - s * 0.612 * ((n - 0.36) / 0.136) ** 1.3, k=16)
+            wf = [U(0.012 - 0.005 * max(0.0, (i - 5) / 11)) for i in range(17)]
+            hf = [w_ * (0.30 + 0.17 * min(1.0, i / 5)) for i, w_ in enumerate(wf)]
         else:
             pts, nrm = ridge_pts(0.4, 0.496, lambda n, s=side: math.pi / 2 - s * (0.18 + 4.5 * (n - 0.4)), k=10)
             wf = [U(0.012 - 0.005 * i / 10) for i in range(11)]
@@ -232,7 +244,7 @@ def build(K):
                 if th > 1.25:
                     continue   # the keel
                 q, nn = K.hpt(U(n), th if side > 0 else math.pi - th, -U(0.0004))
-                vv, ff = HP.pore(q, nn, U(rpo.uniform(0.0026, 0.0042)), n=6)
+                vv, ff = HP.pore(q, nn, U(rpo.uniform(0.0026, 0.0042)), n=11)   # Neon r2: round soft rims, never hex nuts
                 o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
                 placed += 1
     K.hull_detail('CS_sense_pores', (PV, PF), 'pore', inv='sense_pores', kind='pore', subs=['rim', 'pit'])

@@ -494,27 +494,34 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         sk = (seed * 0.731) % (2 * math.pi)
         off = (r * 0.11 * math.cos(sk), r * 0.11 * math.sin(sk))     # the funnel sits off the vent axis
         def shaped(V, top, bot, fold=1.0, n_in=None):
-            # folds only pull the visible face inward (never through the crater wall); the buried outer face stays round
+            # folds only pull the visible face inward (never through the crater wall); the buried outer face stays round, and
+            # only the throat (near the axis) moves off-centre
             out = []
             for k, (x, y, z) in enumerate(V):
                 f = min(1.0, max(0.0, (top - x) / (top - bot)))          # 0 at the lining's lip, 1 at the throat
-                a_ = math.atan2(z, y)
+                rr_ = math.hypot(y, z); a_ = math.atan2(z, y)
                 w_ = 0.5 + 0.5 * (0.6 * math.sin(5 * a_ + seed) + 0.4 * math.sin(8 * a_ - 2 * seed))
-                m_ = 1.0 - fold * f * 0.22 * w_ if (n_in is None or k < n_in) else 1.0
-                out.append((x, y * m_ + off[0] * f ** 1.5, z * m_ + off[1] * f ** 1.5))
+                inner = n_in is None or k < n_in
+                m_ = 1.0 - fold * f * 0.22 * w_ if inner else 1.0
+                g = max(0.0, 1.0 - rr_ / (r * 0.30)) if not inner else f ** 1.5 * max(0.0, 1.0 - rr_ / (r * 0.60))
+                out.append((x, y * m_ + off[0] * g, z * m_ + off[1] * g))
             return out
-        xt, xb = L * 1.0 - r * 0.30, L * 1.0 - r * 1.00
-        lin_in = [(xt, cup_in(xt) * 0.99), (L - r * 0.50, cup_in(L - r * 0.50) * 0.95), (L - r * 0.70, cup_in(L - r * 0.70) * 0.86),
-                  (L - r * 0.86, r * 0.40), (L - r * 0.95, r * 0.28), (xb, r * 0.21)]
-        lin_out = [(xb - r * 0.06, r * 0.24), (L - r * 1.0, cup_in(L - r * 1.0) * 1.03), (L - r * 0.64, cup_in(L - r * 0.64) * 1.03),
-                   (xt - r * 0.02, cup_in(xt) * 1.03)]
+        # Neon r2: a deep lining still sat in shadow (a black crescent under the review light) and, on W1, under the nose skin
+        # that crosses the cup low down. The lining is now a shallow folded bowl that fills the cup from just under the rim:
+        # its floor sits high enough to catch the light and to cover anything that crosses the cup below it, and it draws
+        # into one small dark throat.
+        xt, xf_, xp = L - r * 0.22, L - r * 0.52, L - r * 0.57
+        lin_in = [(xt, cup_in(xt) * 0.99), (L - r * 0.36, cup_in(L - r * 0.36) * 0.94), (L - r * 0.46, r * 0.55),
+                  (xf_, r * 0.32), (L - r * 0.55, r * 0.16), (xp, r * 0.09), (L - r * 0.70, r * 0.06)]
+        lin_out = [(L - r * 0.74, r * 0.05), (L - r * 1.22, r * 0.17), (L - r * 1.0, cup_in(L - r * 1.0) * 1.03),
+                   (L - r * 0.64, cup_in(L - r * 0.64) * 1.03), (xt - r * 0.02, cup_in(xt - r * 0.02) * 1.03)]
         LV, LF = revolve(lin_in + lin_out, 48, closed=True)
-        p.add('craterf', 'mount', 'tissue', (shaped(LV, xt, xb - r * 0.12, n_in=len(lin_in) * 48), LF))
-        # the throat: a dark wet funnel that sinks out of the lining's folds (its rim tucked under them) to a small deep pore
-        fu_in = [(xb + r * 0.03, r * 0.23), (L - r * 1.05, r * 0.13), (L - r * 1.11, r * 0.075), (L - r * 1.20, r * 0.035), (L - r * 1.26, r * 0.012)]
-        fu_out = [(L - r * 1.24, r * 0.05), (L - r * 1.10, r * 0.12), (xb - r * 0.02, r * 0.27)]
+        p.add('craterf', 'mount', 'tissue', (shaped(LV, xt, xp, n_in=len(lin_in) * 48), LF))
+        # the throat: a small dark wet pore just inside the lining's throat
+        fu_in = [(L - r * 0.565, r * 0.080), (L - r * 0.62, r * 0.052), (L - r * 0.69, r * 0.035), (L - r * 0.74, r * 0.012)]
+        fu_out = [(L - r * 0.73, r * 0.03), (L - r * 0.62, r * 0.062), (L - r * 0.57, r * 0.088)]
         UV_, UF_ = revolve(fu_in + fu_out, 36, closed=True)
-        p.add('craterp', 'mount', 'maw', (shaped(UV_, xt, xb - r * 0.12, fold=0.6, n_in=len(fu_in) * 36), UF_))
+        p.add('craterp', 'mount', 'maw', (shaped(UV_, xt, xp, fold=0.6, n_in=len(fu_in) * 36), UF_))
         for k in range(22):
             a = 2 * math.pi * (k + rp.uniform(-0.25, 0.25)) / 22
             ca, sa = math.cos(a), math.sin(a)
@@ -596,8 +603,10 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
             a = a0 + 2 * math.pi * (k + rp.uniform(-0.18, 0.18)) / nl
             ca, sa = math.cos(a), math.sin(a)
             ry = r * rp.uniform(0.22, 0.36) * (1.15 if abs(sa) > 0.7 else 1.0)   # the upper and lower lobes fuller: a wide, low mouth
-            rz = r * rp.uniform(0.34, 0.46); rx = r * rp.uniform(0.13, 0.17)
-            rc = r * rp.uniform(0.86, 0.92); cx = L - r * rp.uniform(0.19, 0.24)
+            rz = r * rp.uniform(0.34, 0.46)
+            rx = r * rp.uniform(0.13, 0.17)
+            rc = r * rp.uniform(0.86, 0.92)
+            cx = L - r * rp.uniform(0.19, 0.24)
             LV, LF = blob(rx, ry, rz, nu=16, nv=10, seed=seed + 300 + k, amp=0.14)
             LV = [(x + cx, (rc + y) * ca - z * sa, (rc + y) * sa + z * ca) for (x, y, z) in LV]
             p.add('mawlobe%d' % k, 'mount', 'tissue' if k % 2 else 'flesh2', (LV, LF))
@@ -2287,14 +2296,15 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
     # issue 3828 (Board, Dec 13: CS1BA2 albedo contrast 0.043 sat on the 0.040 floor; the bladders were the flattest skin at 0.031):
     # breathing pores across the bladder's outer skin between the gill bands, small dark pits with soft lips (real geometry,
     # never paint), in the craft's own scale
-    rpp = __import__('random').Random(57 + (side > 0))
+    import random
+    rpp = random.Random(57 + (side > 0))
     PVb, PFb = [], []
     for k in range(240):
         a = rpp.uniform(0.08, 0.92); th = rpp.uniform(-math.pi * 0.62, math.pi * 0.62)
         q = S(a, th); nq = (q - Vector((q.x, 0, 0)))
         if nq.length < 1e-9:
             continue
-        vv, ff = pore(q, nq.normalized(), w_ * rpp.uniform(0.045, 0.075), n=6)
+        vv, ff = pore(q, nq.normalized(), w_ * rpp.uniform(0.045, 0.075), n=11)   # Neon r2: round soft rims, never hex nuts
         o = len(PVb); PVb += vv; PFb += [tuple(x + o for x in f) for f in ff]
     p.add('pores', 'mount', 'pore', (PVb, PFb))
     # the sphincter: the bladder's front closes in a puckered muscle knot (nothing open, no exposed fluid). Issue 3828 (Neon, Dec
@@ -2302,9 +2312,10 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
     # wagon wheel. Now a soft lumpy knot of the bladder's own tissue grown over its nose, shallow pucker creases lying on the
     # knot's face and drawing in to a small dark closed pore: grown, never a wheel.
     rs = min(w_, bulge) * 0.55
-    kc = Vector((-rs * 0.30, 0, 0)); krx, kry, krz = rs * 0.52, rs * 0.78, rs * 0.72
+    kc = Vector((-rs * 0.30, 0, 0))
+    krx, kry, krz = rs * 0.52, rs * 0.78, rs * 0.72
     p.add('sphincter', 'mount', 'tissue', blob(krx, kry, krz, centre=tuple(kc), nu=18, nv=12, seed=11 + (side > 0), amp=0.12))
-    rp_ = __import__('random').Random(31 + (side > 0))
+    rp_ = random.Random(31 + (side > 0))
     for k in range(9):
         a = 2 * math.pi * (k + rp_.uniform(-0.2, 0.2)) / 9
         pts = []
