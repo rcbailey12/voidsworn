@@ -4998,9 +4998,13 @@ func boardUnit(u, t) -> bool:
 		u["mp"] = 0
 	u["boarded"] = true; u["repel"] = true
 	for w in u["weapons"]: w["fired"] = true
-	var live = liveFrom(u)
+	var live = liveFrom(u); var same = liveFrom(null)
 	hook("board", u)
-	if not live.call() or jt(t.get("dead")): return false
+	if not live.call() or jt(t.get("dead")):
+		# issue 3837: an on-board effect killed the target or the boarder after the boarders committed. The attempt
+		# stays spent (action, weapons, warlordBoard); say why there was no boarding instead of going quiet.
+		if same.call(): boardLost(u, t)
+		return false
 	if jt(t.get("nem")) and u["side"] == "player": nemTrip("board")   # R42: his thin crews show once you board
 	if treeRailBonus(u) > 0.0: treeFx(u, "railBoarding", "through the airlock")   # Grax T1b
 	var a = u["crew"] * (BOARD_MULT[u["fac"]] if jt(BOARD_MULT.get(u["fac"])) else 1.0) * (1.0 + z0(g(u.get("fx"), "boardPct")) + treeRailBonus(u)) * (0.75 + rnd() * 0.5)
@@ -5039,6 +5043,11 @@ func boardUnit(u, t) -> bool:
 		if jt(sy): extra = " Saboteurs: " + String(sy).to_lower() + "."
 	logm(String(u["name"]) + " boards " + String(t["name"]) + ": " + ns(kill) + " defenders killed, " + ns(loss) + " boarders lost." + extra, pp(u))
 	return true
+func boardLost(u, t) -> void:
+	var why = "boarder" if jt(u.get("dead")) else "target"
+	emit({"t": "board", "unit": u["id"], "target": t["id"], "result": "lost", "why": why, "kill": 0, "loss": 0})
+	if why == "target": logm(String(t["name"]) + " is destroyed before " + String(u["name"]) + "'s boarders can cross.", pp(u))
+	else: logm(String(u["name"]) + " is destroyed before its boarders can cross to " + String(t["name"]) + ".", pp(u))
 func tacticRam(u) -> bool:
 	var info = ramInfo(u)
 	if info == null or info.path.size() < 2: return false

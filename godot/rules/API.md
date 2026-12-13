@@ -93,7 +93,7 @@ All return `true` when the action happened. They do nothing (return `false`) whe
 | `ability(id, arg = null)` | The ship's ability. `arg = {hex: {q, r}}` for nova, blink and launch (launch also takes `kind`). |
 | `order(id, kind)` | `"brace"`, `"full"` (full ahead), `"lock"` (lock on) or `"helm"` (an extra turn). |
 | `ram(id)` | Ram the enemy ship dead ahead (needs a run-up). |
-| `board(id, target_id)` | Board an adjacent enemy. |
+| `board(id, target_id)` | Board an adjacent enemy. True once the attempt is made, even when the target or the boarder dies before the boarders cross (a board event with result `lost`, issue 3837); false only for a rejected target. |
 | `end_activation(id = null)` | End the active ship's activation, or pass ship `id`. Starts the enemy phase. (Alternating mode only.) |
 | `end_turn()` | Classic mode only: end your whole turn. |
 | `rotate(id, dir)` | Turn in place one step (`dir` = +1 or -1), costing one movement point and one turn (free for ships that pivot). As in the game, the ship becomes the active one even when it cannot turn; returns whether it turned. |
@@ -173,7 +173,7 @@ Events come in order. Every event has a `t` (type) and plain fields; ids are shi
 | `blink` | `unit, from, to` | An Ithar phase jump: the ship vanishes at `from` and appears at `to` (no path). |
 | `order` | `unit, order` | brace, full, lock or helm. |
 | `ram` | `unit, target, path, dmg, recoil, soak, section` | The ram run-up and impact. |
-| `board` | `unit, target, result, kill, loss` | `result`: `"capture"` (the ship changes side), `"overrun"` (flagships and your ships hold the bridge), or `"raid"`. |
+| `board` | `unit, target, result, kill, loss` | `result`: `"capture"` (the ship changes side), `"overrun"` (flagships and your ships hold the bridge), `"scuttle"`, `"raid"`, or `"lost"` with `why` (`"target"` or `"boarder"`): an on-board effect killed that ship before the boarders crossed; the attempt stays spent and `kill`, `loss` are 0 (issue 3837). |
 | `command_warning` | `side, id, round, unit` | The enemy flagship announces its Command for next round. |
 | `command` | `side, id, tier, unit` | A Command fires (barrage, hunt, iron, restore, surge, scramble). |
 | `death` | `unit, cause, by` | Play the death; `cause` picks the look: `cut` (lance), `big` (torpedo, ram), `flay` (gauss), `melt` (acid, spines), `dark` (burn-out, lucky battery hit), `tidal`, `blast`. |
