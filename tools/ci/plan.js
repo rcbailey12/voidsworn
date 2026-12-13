@@ -90,7 +90,7 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
   const docs = classify(paths);
   const trusted = main || Boolean(prHead);
   const canRun = eligible && trusted && ahead;
-  const game = canRun && (forceFull || !docs.docsOnly);
+  const game = canRun && (forceFull || (main ? !docs.docsOnly : selection.runGame));
   const a16 = canRun && (main || forceFull || a16InputChanged(paths));
   const rules = game && selection.rules;
   const outputs = {
@@ -114,6 +114,7 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
       !ahead ? 'Nothing ahead of pinned main. All Godot jobs skipped.' :
         forceFull ? 'Full checks requested, or the comparison could not be proved.' :
           docs.docsOnly ? 'Docs-only change: game and rules jobs are skipped. ' + docs.reason :
+          !game ? 'Only tools and optional docs changed. Standing checks run without Godot.' :
             'Code changed: the Godot game checks run. ' + docs.reason,
     ...(game ? selection.why : []),
     ...(outputs.skip_rows ? ['Standing rows skipped: ' + outputs.skip_rows] : []),
