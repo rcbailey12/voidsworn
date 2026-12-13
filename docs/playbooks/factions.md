@@ -373,7 +373,7 @@ docs/ship_pipeline/concepts/C19_51.webp; Ryan meant round 1 Scrap Brick).
 11. The Board reviews every sheet against the gate before Ryan sees it, and says plainly which fail.
 
 Neon on Nano Banana 3 makes the concept rounds, including edits to accepted references (R581). Muse supplies written design,
-research and recommendations (R451). For Blender assignments, follow RULEBOOK 2.6.
+research and recommendations (R451; its drawing half superseded by R581). For Blender assignments, follow RULEBOOK 2.6.
 
 **Next.** The finished battle is Sunward against Eclipse (R180). Eclipse's flagship and cruiser are accepted; Sunward's
 flagship sheet is accepted (R254) and painted (R258). Then a fleet brief per faction (every hull class in the Godot rules table, each derived from the flagship's

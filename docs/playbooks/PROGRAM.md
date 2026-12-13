@@ -78,7 +78,7 @@ Blender specialization. See HANDOFF.md section 0 for the current Board and shift
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse for small, exact fixes until API credit runs out (R557); Opus worker threads otherwise (R557) |
 | Jobs that need the PC lanes: captures, benches, look-bench runs, PC GPU and Blender runs, scripted pipeline steps that shape no ship, image-tool jobs (code and Godot UI builds go to Opus workers, RULEBOOK 2.6, R557) | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
 | Concept and mock pictures, including edits to accepted references | Neon on Nano Banana 3 (R581) |
-| Research, design ideas and recommendations, design text, optional feedback on finished work | Muse (R451) |
+| Research, design ideas and recommendations, design text, optional feedback on finished work | Muse (R451; its drawing half superseded by R581) |
 | Picks, looks, money | Ryan |
 
 No Fable helpers (R180). The Board starts agreed work on its own and asks Ryan only for design, key decisions, reviews of what
