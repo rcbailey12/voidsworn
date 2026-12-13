@@ -4,7 +4,8 @@
 const fs = require('node:fs');
 
 const ISSUE_BRANCH_RE = /^[^/]+\/issue-([0-9]+)(?:-([A-Za-z][^/]*))?$/;
-const REVIEW_ARM_RE = /(^|[-_])(look|clips)($|[-_0-9])/i;
+const REVIEW_ARM_RE = /(^|[-_])clips($|[-_0-9])/i;
+const LOOK_ARM_RE = /(^|[-_])look($|[-_0-9])/i;
 const TITLE_ARM_RE = /\[([^\]]+)\s+arm\]\s*$/i;
 
 function parseIssueBranch(branch) {
@@ -14,7 +15,16 @@ function parseIssueBranch(branch) {
 }
 
 function isReviewRecordArm(arm) {
-  return Boolean(arm) && REVIEW_ARM_RE.test(String(arm));
+  return Boolean(arm) && REVIEW_ARM_RE.test(arm) && !LOOK_ARM_RE.test(arm);
+}
+
+function isLookBranch(branch) {
+  return LOOK_ARM_RE.test(parseIssueBranch(branch)?.arm || '');
+}
+
+// Until the Board closes old look PRs, they must never stand in for a work PR.
+function isExistingRecord(arm) {
+  return LOOK_ARM_RE.test(arm) || REVIEW_ARM_RE.test(arm);
 }
 
 function shouldCheckBranch(branch) {
@@ -55,10 +65,10 @@ function openBuildPrMatchesIssue(pr, issue, repo) {
   const title = String(pr.title || '').trim();
   const parsedHead = parseIssueBranch(head);
   if (parsedHead) {
-    return parsedHead.issue === issueNum && !isReviewRecordArm(parsedHead.arm);
+    return parsedHead.issue === issueNum && !isExistingRecord(parsedHead.arm);
   }
   const tm = TITLE_ARM_RE.exec(title);
-  if (tm && isReviewRecordArm(tm[1])) return false;
+  if (tm && isExistingRecord(tm[1])) return false;
   return issueTitleRegex(issueNum).test(title);
 }
 
@@ -153,6 +163,7 @@ module.exports = {
   REVIEW_ARM_RE,
   TITLE_ARM_RE,
   parseIssueBranch,
+  isLookBranch,
   isReviewRecordArm,
   shouldCheckBranch,
   prHeadRef,

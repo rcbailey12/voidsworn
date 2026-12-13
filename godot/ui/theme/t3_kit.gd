@@ -16,12 +16,18 @@ extends RefCounted
 ##   frame(panel, style)      authored hex-chamfer frame: IDENTITY (raised bevel, groove, recessed brushed face, an ember
 ##                            hairline on the top-left chamfer) or UTILITY (one quiet steel edge, same corner angle).
 ##   wire_press(b, style)     authored order well (identity) or plain key (utility), five button states.
-##   tick_divider(k)          an engraved groove with hex-spaced ticks.
+##   tick_divider(k)          an engraved groove with hex-spaced ticks (fine: six engraved ticks to a hex step).
 ##   arc_wedge(k, ...)        an engraved annular wedge on 60-degree steps (arcs, sectors, facings).
 ##   calibration_ring(k, ...) restrained Hollow Sun calibration ticks round a dark core.
 ##   button(b, k) / primary(b, k) / go(b, k) / keycap(text, k)   the ST-3 command button (issue 3370 run 5): a raised
 ##                            steel face with a thin lit rim, the ember-barred primary, the filled ember go button and the
 ##                            separate keycap pill; cmd_box() and keycap_box() serve the same art to custom-drawn controls.
+##   value(b, k) / key_hint(key, words, k) / toggle_switch(on, k) / slider(k, ...) / setting_row(...) / section_head(text, k)
+##                            the ST-3/ST-4 settings controls (issue 3892, R585): the chamfered value box with a thin right
+##                            chevron, a keycap plus its words as one button ("Esc  Back"), the recessed slide switch with
+##                            On or Off beside it, the recessed slider with ticks along its ember fill and a steel thumb, a
+##                            settings row with its hairline (dimmed words when the control is disabled) and a section
+##                            head over a fine engraved tick rule.
 ##
 ## Utility versus identity (check 5): UTILITY for Settings, key hints, save and load, accessibility and raw hit % tables;
 ## IDENTITY for the active ship deck, the pinned target card, the shipyard arc bench and the sector jump map.
@@ -92,6 +98,22 @@ const ART_SPECS := {
 	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 7.0]},
 	"t3_keycap": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
 	"t3_keycap_dim": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
+	# Issue 3892 (ST-4 Settings, R585): the settings controls. The slider track and fill pad to the track's height (Godot
+	# draws a slider's track as tall as its box's minimum size); the thumb is served as the slider's grabber icon.
+	"t3_switch_track": {"size": Vector2(44, 22), "margins": [6.0, 6.0, 6.0, 6.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_switch_knob_on": {"size": Vector2(18, 14), "margins": [4.0, 4.0, 4.0, 4.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_switch_knob_off": {"size": Vector2(18, 14), "margins": [4.0, 4.0, 4.0, 4.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_slider_track": {"size": Vector2(48, 12), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 6.0, 0.0, 6.0]},
+	"t3_slider_fill": {"size": Vector2(48, 12), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 6.0, 0.0, 6.0]},
+	"t3_slider_thumb": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+}
+# Thin marks with no solid face (issue 3892), served only as icons through art_texture(): the slider's engraved tick and
+# the value box's step chevron (baked white; tint by meaning).
+const ICON_SPECS := {
+	"t3_slider_tick": {"size": Vector2(2, 5)},
+	"t3_chevron": {"size": Vector2(10, 16)},
 }
 
 # ---------------------------------------------------------------- one set of colour meanings (check 3)
@@ -188,7 +210,7 @@ static func art_texture(name: String, k: float) -> Texture2D:
 	var img := _image(name)
 	if img == null:
 		return null
-	var spec: Dictionary = ART_SPECS[name]
+	var spec: Dictionary = ART_SPECS[name] if ART_SPECS.has(name) else ICON_SPECS[name]
 	var tex := ImageTexture.create_from_image(img)
 	var sz: Vector2 = spec["size"]
 	tex.set_size_override(Vector2i(maxi(1, int(round(sz.x * kq))), maxi(1, int(round(sz.y * kq)))))
@@ -553,9 +575,10 @@ static func scar_bar(k: float, meaning: StringName = &"hull", value := 1.0, cell
 
 
 # ---------------------------------------------------------------- motifs (check 2)
-static func tick_divider(k: float, style: StringName = IDENTITY) -> Control:
+# fine: the ST-4 rule under headings, a groove with dense engraved ticks (six to a hex step, the sixth lit).
+static func tick_divider(k: float, style: StringName = IDENTITY, fine := false) -> Control:
 	var d := Divider.new()
-	d.setup(k, style)
+	d.setup(k, style, fine)
 	return d
 
 
@@ -590,3 +613,228 @@ static func calibrate(ring: Control, to := 1.0, rm = null) -> Tween:
 		ring.set_progress(to)
 		ring.remove_meta("t3_calib"))
 	return tw
+
+
+# ---------------------------------------------------------------- settings controls (issue 3892, ST-4, R585)
+# The ST-3 control formatting Ryan picked for Settings (Dec 13, "ST-1's clean layout with ST-3's buttons and settings
+# formatting"), made shared so every screen that offers a choice, a switch or a level uses the same pieces (R585: "Make
+# sure that style of UI carries through across all UI"). All art is baked (t3/bake_t3_art.gd) and served as theme
+# styleboxes and icons; only the row hairline is a theme line.
+const CONTROL_H := 34.0          # design px: a value box, a switch row and a key hint all stand this tall
+const SWITCH_SIZE := Vector2(44, 22)
+const KNOB_SIZE := Vector2(18, 14)
+const KNOB_INSET := 3.0          # design px between the knob and the slot's end
+const SWITCH_GAP := 14.0         # design px from the slot to its On or Off
+const CHEVRON_ROOM := 28.0       # design px kept clear at each side of a value box's text (the chevron sits in the right one)
+const SLIDER_TICKS := 11         # a level in tenths: nine ticks between the ends
+const ROW_PITCH := 47.0          # the mock's even row spacing at 1080 (a screen may pass less to fit a short window)
+const ROW_GAP := 16.0
+
+
+static func _kit_text() -> GDScript:
+	return load("res://ui/theme/orders_kit.gd")
+
+
+# The chamfered value box: the command button's face, its value centred, a thin step chevron at the right. A press steps
+# the value (the caller connects pressed). Disabled hides the chevron: nothing to step to.
+static func value(b: Button, k := 1.0, size_px := 18.0) -> Button:
+	button(b, k, "cmd", size_px)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.clip_text = true
+	var room := float(px(CHEVRON_ROOM, k))
+	var boxes: Dictionary = b.get_meta("t3_boxes")
+	for st in boxes:
+		var sb: StyleBox = boxes[st]
+		if st != "focus":
+			sb.content_margin_left = room
+			sb.content_margin_right = room
+	var chev := b.get_node_or_null("NextChoice") as TextureRect
+	if chev == null:
+		chev = TextureRect.new()
+		chev.name = "NextChoice"
+		b.add_child(chev)
+	chev.texture = art_texture("t3_chevron", k)
+	chev.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chev.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	chev.self_modulate = colour(&"text_quiet")
+	var cs: Vector2 = ICON_SPECS["t3_chevron"]["size"]
+	chev.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	chev.offset_right = -px(10, k)
+	chev.offset_left = chev.offset_right - px(cs.x, k)
+	chev.offset_top = -px(cs.y * 0.5 + 1.0, k)   # the face's centre sits 1 px over the box's (the drop shadow below)
+	chev.offset_bottom = chev.offset_top + px(cs.y, k)
+	b.set_meta("t3_role", &"value")
+	b.draw.connect(func() -> void: chev.visible = not b.disabled)
+	_kit_text().wire_sound(b, "quiet")
+	return b
+
+
+# A keycap and its words as one flat button ("Esc  Back"): the key pill teaches the key, the words say what it does, and
+# a click does the same. role is the press cue ("back" plays the back sound).
+static func key_hint(key: String, words: String, k := 1.0, cb := Callable(), role := "back") -> Button:
+	var b := Button.new()
+	b.name = "KeyHint_" + key
+	b.text = ""
+	b.tooltip_text = ""
+	var empty := StyleBoxEmpty.new()
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		b.add_theme_stylebox_override(st, empty)
+	b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+	b.focus_mode = Control.FOCUS_ALL
+	var row := HBoxContainer.new()
+	row.name = "Hint"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", px(10, k))
+	row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	var cap := keycap(key, k)
+	cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(cap)
+	var l := Label.new()
+	l.name = "Words"
+	l.text = words
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", GS.sheet_medium())
+	l.add_theme_font_size_override("font_size", px(18, k))
+	l.add_theme_color_override("font_color", colour(&"text_quiet"))
+	row.add_child(l)
+	b.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	b.custom_minimum_size = Vector2(row.get_combined_minimum_size().x, maxf(row.get_combined_minimum_size().y, px(CONTROL_H, k)))
+	var lit := func(on: bool) -> void:
+		l.add_theme_color_override("font_color", UiF2.TEXT_BRIGHT if on else colour(&"text_quiet"))
+	b.mouse_entered.connect(lit.bind(true))
+	b.mouse_exited.connect(func() -> void: lit.call(b.has_focus()))
+	b.focus_entered.connect(lit.bind(true))
+	b.focus_exited.connect(lit.bind(false))
+	GS.button_pointer(b)
+	_kit_text().wire_sound(b, role)
+	if cb.is_valid():
+		b.pressed.connect(cb)
+	return b
+
+
+# The recessed slide switch: a flat button (the whole row control clicks) whose slot sits at its left with On or Off
+# beside it; the knob lies at the right in ember when on, at the left in steel when off. set_switch() moves it at once
+# (a mechanical detent, so nothing to soften under Reduce Motion).
+static func toggle_switch(on: bool, k := 1.0, size_px := 18.0) -> Button:
+	var b := Button.new()
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var empty := StyleBoxEmpty.new()
+	empty.content_margin_left = px(SWITCH_SIZE.x + SWITCH_GAP, k)
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		b.add_theme_stylebox_override(st, empty)
+	b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_override("font", GS.sheet_medium())
+	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	b.add_theme_color_override("font_color", colour(&"text"))
+	for c in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_disabled_color", colour(&"disabled"))
+	b.custom_minimum_size.y = px(CONTROL_H, k)
+	var slot := Panel.new()
+	slot.name = "Switch"
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.add_theme_stylebox_override("panel", art_box("t3_switch_track", k))
+	slot.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	slot.offset_left = 0
+	slot.offset_right = px(SWITCH_SIZE.x, k)
+	slot.offset_top = -px(SWITCH_SIZE.y * 0.5, k)
+	slot.offset_bottom = slot.offset_top + px(SWITCH_SIZE.y, k)
+	b.add_child(slot)
+	var knob := Panel.new()
+	knob.name = "Knob"
+	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	knob.size = Vector2(px(KNOB_SIZE.x, k), px(KNOB_SIZE.y, k))
+	slot.add_child(knob)
+	b.set_meta("t3_k", k)
+	set_switch(b, on)
+	b.draw.connect(func() -> void: slot.modulate.a = 0.45 if b.disabled else 1.0)
+	GS.button_pointer(b)
+	_kit_text().wire_sound(b, "quiet")
+	return b
+
+
+static func set_switch(b: Button, on: bool) -> void:
+	var k: float = b.get_meta("t3_k", 1.0)
+	b.text = "On" if on else "Off"
+	b.set_meta("t3_on", on)
+	var knob := b.get_node("Switch/Knob") as Panel
+	knob.add_theme_stylebox_override("panel", art_box("t3_switch_knob_on" if on else "t3_switch_knob_off", k))
+	var kw := float(px(KNOB_SIZE.x, k))
+	var x := float(px(SWITCH_SIZE.x - KNOB_INSET, k)) - kw if on else float(px(KNOB_INSET, k))
+	knob.position = Vector2(x, roundf((px(SWITCH_SIZE.y, k) - px(KNOB_SIZE.y, k)) * 0.5))
+
+
+# The recessed slider: a dark track, the ember fill up to a machined steel thumb, engraved ticks along both. Everything
+# is the slider's own theme (track, fill and highlight boxes; grabber and tick icons), so Godot draws it.
+static func slider(k := 1.0, lo := 0.0, hi := 1.0, step := 0.05, ticks := SLIDER_TICKS) -> HSlider:
+	var sl := HSlider.new()
+	sl.min_value = lo
+	sl.max_value = hi
+	sl.step = step
+	sl.tick_count = ticks
+	sl.ticks_on_borders = false
+	sl.ticks_position = Slider.TICK_POSITION_CENTER
+	sl.focus_mode = Control.FOCUS_ALL
+	sl.add_theme_stylebox_override("slider", art_box("t3_slider_track", k))
+	sl.add_theme_stylebox_override("grabber_area", art_box("t3_slider_fill", k))
+	sl.add_theme_stylebox_override("grabber_area_highlight", art_box("t3_slider_fill", k))
+	sl.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+	sl.add_theme_icon_override("grabber", art_texture("t3_slider_thumb", k))
+	sl.add_theme_icon_override("grabber_highlight", art_texture("t3_slider_thumb_hover", k))
+	sl.add_theme_icon_override("grabber_disabled", art_texture("t3_slider_thumb_disabled", k))
+	sl.add_theme_icon_override("tick", art_texture("t3_slider_tick", k))
+	sl.custom_minimum_size.y = px(26, k)
+	sl.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	return sl
+
+
+# One settings row: the words at the left (wrapping, never pushing the row wider), an optional readout (a slider's
+# percentage), then the control at a fixed width so a column of controls lines up; a hairline under it unless it ends
+# its section. Disabled controls dim their words too. Returns the row's frame; its HBoxContainer carries meta row_label.
+static func setting_row(text: String, control: Control, k: float, control_w: float, readout: Control = null,
+		pitch := ROW_PITCH, hairline := true) -> PanelContainer:
+	var frame := PanelContainer.new()
+	frame.name = "SettingRow"
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.draw_center = false
+	sb.border_width_bottom = maxi(1, px(HAIRLINE, k)) if hairline else 0
+	sb.border_color = Color(colour(&"edge"), 0.55)
+	frame.add_theme_stylebox_override("panel", sb)
+	frame.custom_minimum_size.y = px(pitch, k)
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", px(ROW_GAP, k))
+	var l: Label = _kit_text().label(text, 18, k, colour(&"text"), GS.sheet_body(), true, 200.0)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	r.add_child(l)
+	if readout != null:
+		readout.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		r.add_child(readout)
+	control.custom_minimum_size.x = control_w
+	control.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	r.add_child(control)
+	r.set_meta("row_label", text)
+	frame.add_child(r)
+	frame.set_meta("row", r)
+	if control is BaseButton and (control as BaseButton).disabled:
+		l.add_theme_color_override("font_color", colour(&"disabled"))
+	return frame
+
+
+# A section head: small capitals in the quiet text colour over a fine engraved tick rule the width of the column.
+static func section_head(text: String, k: float) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.name = "SectionHead"
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", px(3, k))
+	var l := Label.new()
+	l.text = text.to_upper()
+	l.add_theme_font_override("font", GS.sheet_medium())
+	l.add_theme_font_size_override("font_size", px(UiScale.MIN_TEXT, k))
+	l.add_theme_color_override("font_color", colour(&"text_quiet"))
+	v.add_child(l)
+	v.add_child(tick_divider(k, UTILITY, true))
+	return v

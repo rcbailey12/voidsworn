@@ -7,7 +7,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
-const { fixtureEnv } = require('./gpu_test_fixture');
+const { fixtureEnv, seedWarmSlot } = require('./gpu_test_fixture');
 const { runNext } = require('../../../tools/pc/gpu_queue');
 const { Slots, reserveSetupDisk, releaseSetupDisk, setupPlan, stageDemand } = require('../../../tools/pc/gpu_slots');
 const pc = path.resolve(__dirname, '../../../tools/pc');
@@ -26,6 +26,7 @@ const request = (job, plan = 'warm') => ({
 const reserve = (req, options) => reserveSetupDisk(root, req, { ...probe, ...options });
 
 async function queueRace() {
+  seedWarmSlot(root);
   const slots = {
     identify, cleared: () => true, ramFloorGiB: 8, requeueReceipt: () => null,
     measure: () => ({ ram: 64, diskFloor: 30, readVolumes: probe.readVolumes })

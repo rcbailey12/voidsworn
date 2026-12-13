@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { isDeepStrictEqual, promisify } = require('util');
 const factsPath = path.join(__dirname, 'facts.json');
 const facts = readFacts();
@@ -184,13 +184,65 @@ const sideGiB = 24 + warmGiB + exportGiB; // checkout with fleet, cold import, e
 const pairGiB = 8 + 2 * sideGiB;
 const diskJob = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
 
-function setupPlan(name, source = '', env = process.env) {
-  if (/3055[_-]?exe|exe[_-]?3055|g2_export/i.test(name + '\n' + source)) return 'exe-pair';
+function verifiedWarmSlot({ root, token, resume }) {
+  // Enter-Slot uses the first free slot in facts order. A resume can reorder
+  // candidates and a competing reservation can change which one we get.
+  const pool = path.join(root, 'slots');
+  try {
+    if (resume || fs.realpathSync(pool) !== path.resolve(pool) ||
+        fs.readdirSync(pool).some(n => n.startsWith('.gpu-reserve-') && n !== '.gpu-reserve-' + token)) return false;
+    for (const name of policy.warmSlots) {
+      const dir = path.join(pool, name);
+      if (fs.realpathSync(dir) !== dir) return false;
+      const entries = fs.readdirSync(dir);
+      if (entries.some(n => /^hold\.txt(?:\..*\.clearing)?$/i.test(n))) continue;
+      const read = leaf => {
+        const file = path.join(dir, leaf);
+        const info = fs.lstatSync(file);
+        if (!info.isFile() || info.size > MiB) throw new Error('invalid slot record');
+        return fs.readFileSync(file);
+      };
+      // Lease files persist after release. An active Windows holder denies opens.
+      for (const lock of ['.slot-lease', '.slot-reset']) {
+        if (entries.includes(lock)) fs.closeSync(fs.openSync(path.join(dir, lock), 'r+'));
+      }
+      if (entries.includes('owner.txt') && !/^released /m.test(read('owner.txt').toString())) return false;
+      const repo = path.join(dir, 'repo');
+      if (fs.realpathSync(repo) !== repo || !fs.lstatSync(path.join(repo, '.git')).isDirectory() ||
+          !fs.lstatSync(path.join(repo, 'godot')).isDirectory() ||
+          !fs.lstatSync(path.join(repo, 'godot', 'project.godot')).isFile()) return false;
+      // Reset-SlotInner records the pin and the hash of last_use.txt after checking a clean reset.
+      const ledger = JSON.parse(read('write_ledger.json'));
+      const last = read('last_use.txt');
+      if (!/^[0-9a-f]{32}$/.test(ledger.token) || !/^[0-9a-f]{40}$/.test(ledger.head) ||
+          ledger.pending || ledger.clean !== crypto.createHash('sha256').update(last).digest('hex') ||
+          !last.toString().split(/\r?\n/).includes('pin ' + ledger.head)) return false;
+      const status = execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo,
+        'status', '--porcelain=v2', '--branch', '--untracked-files=normal', '--ignore-submodules=none'],
+      { windowsHide: true, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+      const lines = status.trimEnd().split(/\r?\n/);
+      return lines.includes('# branch.oid ' + ledger.head) && lines.every(line => line.startsWith('# '));
+    }
+  } catch { /* Missing, busy, unreadable or unverifiable means cold. */ }
+  return false;
+}
+
+function setupPlan(name, source = '', env = process.env, queue = null) {
+  if (/3055[_-]?exe|exe[_-]?3055|g2_export/i.test([name, source, queue?.body].join('\n'))) return 'exe-pair';
+  if (queue && queue.body !== source) {
+    const { body } = queue;
+    if (!/^\s*@?set\s+"?OJ_LEAN_SLOT=1"?\s*$/im.test(body) ||
+        !/^\s*@?set\s+"?OJ_SLOTS=1"?\s*$/im.test(body) ||
+        /\bOJ_LEAN_SLOT=0\b/i.test(body)) return 'cold';
+    source += '\n' + body;
+  }
   // Only an explicit warm checkout qualifies. A solo wrapper can hide a second batch.
   const settings = [...source.matchAll(/^\s*@?set\s+"?OJ_SLOTS=([^"\r\n]*)"?\s*$/gim)];
   const warm = settings.length ? settings.every(m => m[1] === '1') : env.OJ_SLOTS === '1';
-  return !warm || env.LB_FRESH === '1' || /\b(?:LB_FRESH=1|OJ_SLOTS=0|PC_GPU_QUEUE=solo)\b/i.test(source)
-    ? 'cold' : 'warm';
+  if (!warm || env.LB_FRESH === '1' || /\b(?:LB_FRESH=1|OJ_SLOTS=0|PC_GPU_QUEUE=solo)\b/i.test(source)) return 'cold';
+  if (queue && (env.OJ_SLOT_AVOID || env.OJ_SLOT_KIND === 'cpu' ||
+      /\b(?:OJ_SLOT_KIND=cpu|OJ_SLOT_AVOID=)/i.test(source) || !verifiedWarmSlot(queue))) return 'cold';
+  return 'warm';
 }
 
 function directDiskToken(attempt) {
@@ -435,6 +487,17 @@ function measuredDiskBytes(value) {
 function normalizeBatKey(name) {
   const base = path.win32.basename(String(name || '').trim()).toLowerCase();
   return /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(base) ? base : '';
+}
+
+// Board copies append a run, pin and date. Keep the issue and workload in the stem.
+function batStem(name) {
+  return normalizeBatKey(name).replace(/\.bat$/, '').replace(/_[0-9a-f]{7,40}(?:_\d{4}[a-z]?)?$/, '')
+    .replace(/_r\d+[a-z]?$/, '').replace(/^(q_gpu\d+)r\d+[a-z]?(?=_|$)/, '$1');
+}
+
+function measuredRamAsk(peakMb, declared) {
+  if (!Number.isFinite(peakMb) || peakMb <= 0) return declared;
+  return Math.min(declared, Math.max(2, peakMb * 1.15 / 1024));
 }
 
 function normalizePeakEntry(item) {
@@ -1266,4 +1329,4 @@ module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyL
   setupPlan, stageDemand, reserveSetupDisk, releaseSetupDisk, diskEvidence,
   processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
   PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
-  lastPeakForBat, checkStagedRamAsk, timingClaimPresent };
+  lastPeakForBat, checkStagedRamAsk, timingClaimPresent, batStem, measuredRamAsk };

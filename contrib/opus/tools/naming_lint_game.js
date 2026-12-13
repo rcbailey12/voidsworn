@@ -112,18 +112,25 @@ function patterns(root = ROOT) {
       if ((/\S+\s+\S+/.test(text) || /^[A-Z]\S{5,}$/.test(text)) && !next.includes(text)) hard.add(text);
     }
   });
-  const bible = fs.readFileSync(path.join(root, 'contrib/opus/compute/lore_bible_r8.md'), 'utf8');
-  const section = bible.match(/^### 1\.2\b[^\n]*\n([\s\S]*?)(?=^### |$(?![\s\S]))/m);
+  const bible = fs.readFileSync(path.join(root, 'contrib/opus/compute/lore_bible_r9.md'), 'utf8');
+  const section = bible.match(/^### [\d.]+ Shared Vocabulary\b[^\n]*\n([\s\S]*?)(?=^#{1,3} |$(?![\s\S]))/mi);
   if (!section) throw new Error('Missing shared vocabulary section');
   let column = -1, sayColumn = -1;
   for (const line of section[1].split(/\r?\n/)) {
     if (!line.startsWith('|')) continue;
     const row = cells(line);
-    if (row.includes('Never say')) { column = row.indexOf('Never say'); sayColumn = row.indexOf('Say'); continue; }
+    if (row.includes('Never Use This')) { column = row.indexOf('Never Use This'); sayColumn = row.indexOf('Use This'); continue; }
     if (column < 0 || !row[column] || /^[- :]+$/.test(row[column])) continue;
     if (sayColumn >= 0 && row[sayColumn]) current.push(unwrap(row[sayColumn]));
-    for (const text of row[column].split(',')) word.add(unwrap(text.trim()));
+    // R9 mixes literal terms with parenthetical notes and prose about context.
+    if (['Eclipse naming', 'Punctuation'].includes(row[0])) continue;
+    const terms = row[column].replace(/\s*\([^)]*\)/g, '').replace(/^sea words:\s*/, '');
+    for (const text of terms.split(',')) {
+      const term = unwrap(text.trim());
+      if (term && !term.startsWith('and never ') && !term.startsWith('any oceanic/')) word.add(term);
+    }
   }
+  if (sayColumn < 0 || !word.size) throw new Error('Missing shared vocabulary table');
   return { hard: [...hard].filter(text => !current.some(cell => cell.includes(text))), word: [...word], unparsed };
 }
 function filesOf(file) {
