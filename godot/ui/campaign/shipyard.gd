@@ -70,10 +70,6 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	var available: float = ui.get_viewport().get_visible_rect().size.x / k - 48.0
 	_compact = available < 970.0
 	_build_head(page)
-	tip_dock = HBoxContainer.new()
-	tip_dock.alignment = BoxContainer.ALIGNMENT_END
-	tip_dock.hide()
-	page.add_child(tip_dock)
 	var layout: BoxContainer
 	if _compact:
 		_narrow_scroll = _scroll()
@@ -208,6 +204,13 @@ func _build_bay() -> Control:
 	_bay_code.visible = dev_codes()   # issue 3225 item 6: the raw hull code is developer surface (RULEBOOK 9.8)
 	log.add_child(_bay_code)
 	bay.add_child(log)
+	# issue 3763 run 2: the repair tip docks at the top of the gantry column. Its old full-width row above all three
+	# columns left ~1900x280 px empty and squeezed the market and inspector scroll columns until rows were cut to slivers.
+	tip_dock = HBoxContainer.new()
+	tip_dock.name = "TipDock"
+	tip_dock.alignment = BoxContainer.ALIGNMENT_END
+	tip_dock.hide()
+	bay.add_child(tip_dock)
 	_stage = Control.new()
 	_stage.name = "GantryBay"
 	_stage.size_flags_vertical = SIZE_EXPAND_FILL
@@ -395,9 +398,7 @@ func _build_actions(actions: VBoxContainer, hull: Dictionary) -> void:
 func _build_decommission() -> void:
 	var uid: String = selected["uid"]
 	var is_ch: bool = C._is_chorus()
-	var gap := Control.new()
-	gap.custom_minimum_size.y = px(14)
-	_inspector.add_child(gap)
+	# issue 3763 run 2: no spacer above the rule; the column's own gap is enough and the inspector keeps the room
 	_inspector.add_child(HSeparator.new())
 	var cash := _price({"cost": C.sellValue(selected), "currency": C.hullKey()})
 	var b := _campaign_button(("Reabsorb · +" if is_ch else "Decommission · +") + cash, "sellShip", uid)

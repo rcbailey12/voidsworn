@@ -585,7 +585,7 @@ func _teaching_screen() -> void:
 			"map": ids = ["c_map", "c_clock"]
 			"shipyard": ids = ["c_shipyard"]
 			"end": ids = [] # First-loss teaching is on The record R, beside the receipt.
-	# The map tip waits while a drawer is open. The shipyard tip has a row above the cards.
+	# The map tip waits while a drawer is open. The shipyard tip docks at the top of the gantry column.
 	teaching.set_context(_overlay != "", _yard_tip_dock if modal == "" else null)
 	teaching.open_screen(kind + "|" + sector + "|" + pos + "|" + modal, ids)
 
