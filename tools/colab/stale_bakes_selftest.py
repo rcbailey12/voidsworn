@@ -1,0 +1,178 @@
+"""stale_bakes.py on a small fixture repo: which changes make a saved bake stale. CPU only, no Blender."""
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+
+FILES = {
+    "tools/recipe/ships/voidsworn_S1.json": json.dumps(dict(
+        ship="voidsworn_S1", faction="voidsworn", game_code="V1_23", sheet="voidsworn_S1", cell="S1",
+        concept="contrib/c/voidsworn_S1.jpg", concept_camera="", hull="sheet_hull", bake="stack")),
+    "tools/blender/build_sheets/ships/voidsworn_S1.py": "KIT = 'voidsworn'\nLENGTH = 10\n",
+    "tools/blender/build_sheets/ships/voidsworn_S1_inv.py": "ROOMS = []\n",
+    "tools/blender/build_sheets/kit.py": (
+        "import importlib.util, os\n"
+        "def _load_kit(name):\n    return os.path.join('kits', name, 'parts.py')\n"
+        "HP = _load_kit('voidsworn')\n"
+        "def plates(kit_name):\n    if kit_name == 'chorus':\n        return 1\n"),
+    "contrib/c/voidsworn_S1.jpg": "jpg",
+    "tools/blender/kits/voidsworn/stack.py": "import paint_stack\n",
+    "tools/blender/kits/voidsworn/parts.py": "A = 1\n",
+    "tools/blender/kits/voidsworn/identity_selftest.py": "import check_only\n",
+    "tools/blender/kits/chorus/parts.py": "A = 1\n",
+    "tools/blender/kits/shared/paint_stack.py": "import json\nX = 1\n",
+    "tools/blender/kits/shared/helper_for_tests.py": "import check_export\n",
+    "tools/blender/r209/sheet_hull.py": "import kit, board_size\n",
+    "tools/blender/build_sheets/board_size.py": (
+        "def two_hex(c):\n    return _const('godot/rules/rules.gd', 'TWO_HEX_CLS')\n"
+        "def _const(path, name):\n    return path, name\n"),
+    "tools/blender/r209/bake_sheet.py": "import sheet_hull, paint_stack\n",
+    "tools/recipe/export7.py": "import gamedata\n",
+    "tools/recipe/gamedata.py": "T = 1\n",
+    "tools/recipe/check_export.py": "import check_only\n",
+    "tools/recipe/check_only.py": "LIMIT = 1\n",
+    "tools/recipe/README.md": "notes\n",
+    "godot/rules/rules.gd": "const TWO_HEX_CLS = [\"Dreadnought\"]\nconst SPEED = 3\n",
+}
+
+
+def glb(path, payload, generator="Blender 4.5.4"):
+    doc = json.dumps({"asset": {"version": "2.0", "generator": generator}, "meshes": [{"name": "m"}]}).encode()
+    doc += b" " * (-len(doc) % 4)
+    binary = struct.pack("<I4s", len(payload), b"BIN\0") + payload
+    path.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 20 + len(doc) + len(binary), len(doc), b"JSON") + doc + binary)
+
+
+class StaleBakes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.repo = Path(cls.tmp.name) / "repo"
+        cls.repo.mkdir()
+        cls.git("init", "-q")
+        cls.git("config", "user.email", "t@example.invalid")
+        cls.git("config", "user.name", "t")
+        for rel, text in FILES.items():
+            p = cls.repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        cls.base = cls.commit("base")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    @classmethod
+    def git(cls, *args):
+        return subprocess.run(["git", "-C", str(cls.repo), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    @classmethod
+    def commit(cls, message):
+        cls.git("add", "-A")
+        cls.git("commit", "-q", "--allow-empty", "-m", message)
+        return cls.git("rev-parse", "HEAD")
+
+    def change(self, edits):
+        """Commit edits on a branch from base, return the new sha, and reset to base afterwards."""
+        self.git("checkout", "-q", "--detach", self.base)
+        for rel, text in edits.items():
+            p = self.repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        sha = self.commit("change")
+        self.git("checkout", "-q", "--detach", self.base)
+        return sha
+
+    def run_tool(self, *args):
+        env = {**os.environ, "VOIDSWORN_REPO": str(self.repo)}
+        done = subprocess.run([sys.executable, "-B", str(HERE / "stale_bakes.py"), *args], env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def status(self, edits):
+        target = self.change(edits)
+        out = self.run_tool("--pin", target, f"run@{self.base}=voidsworn_S1")
+        row = next(line for line in out.splitlines() if line.startswith("| run | voidsworn_S1 |"))
+        return row.split(" | ")[3], row
+
+    def test_shared_kit_change_needs_rebake(self):
+        status, row = self.status({"tools/blender/kits/shared/paint_stack.py": "X = 2\n"})
+        self.assertEqual(status, "REBAKE")
+        self.assertIn("tools/blender/kits/shared/paint_stack.py", row)
+
+    def test_faction_kit_and_pipeline_changes_need_rebake(self):
+        for rel in ("tools/blender/kits/voidsworn/parts.py", "tools/recipe/gamedata.py",
+                    "tools/blender/build_sheets/ships/voidsworn_S1_inv.py"):
+            self.assertEqual(self.status({rel: "B = 2\n"})[0], "REBAKE", rel)
+
+    def test_selftests_docs_and_other_kits_never_count(self):
+        status, _ = self.status({"tools/blender/kits/voidsworn/identity_selftest.py": "x = 2\n",
+                                 "tools/recipe/README.md": "more\n",
+                                 "tools/blender/kits/chorus/parts.py": "A = 2\n"})
+        self.assertEqual(status, "CURRENT")
+
+    def test_check_only_module_reads_checks(self):
+        status, row = self.status({"tools/recipe/check_only.py": "LIMIT = 2\n"})
+        self.assertEqual(status, "CHECKS")
+        self.assertIn("checks only: tools/recipe/check_only.py", row)
+
+    def test_game_script_counts_only_when_a_read_constant_changes(self):
+        rules = "godot/rules/rules.gd"
+        self.assertEqual(self.status({rules: "const TWO_HEX_CLS = [\"Dreadnought\"]\nconst SPEED = 4\n"})[0], "CURRENT")
+        self.assertEqual(self.status({rules: "const TWO_HEX_CLS = [\"Carrier\"]\nconst SPEED = 3\n"})[0], "REBAKE")
+
+    def test_run_folder_counts_completed_and_receipt_only_ships(self):
+        target = self.change({"tools/blender/kits/shared/paint_stack.py": "X = 3\n"})
+        folder = Path(self.tmp.name) / "fleet_run"
+        (folder / "voidsworn_S1").mkdir(parents=True)
+        (folder / "voidsworn_S2").mkdir()
+        (folder / "voidsworn_S2" / ".done.json").write_text(json.dumps({"git_sha": self.base}))
+        (folder / "run_manifest.json").write_text(json.dumps(dict(
+            schema=1, git_sha=self.base, targets={"voidsworn_S1": "V1_23", "voidsworn_S2": "V2_23", "x_X1": "X"},
+            completed={"voidsworn_S1": {}})))
+        out = self.run_tool("--pin", target, str(folder))
+        self.assertIn("| fleet_run | voidsworn_S1 |", out)
+        self.assertIn("| fleet_run | voidsworn_S2 |", out)  # receipt only: saved, run row lost
+        self.assertNotIn("x_X1", out.split("REBAKE (")[0])
+        # S2 has no recipe at either pin, so nothing can be traced: never called current
+        self.assertIn("voidsworn_S2.json missing at", out)
+        self.assertIn("REBAKE (2): voidsworn_S1,voidsworn_S2", out)
+
+    def test_same_pin_is_current(self):
+        out = self.run_tool("--pin", self.base, f"run@{self.base}=voidsworn_S1")
+        self.assertIn("| CURRENT |", out)
+        self.assertIn("REBAKE (0): none", out)
+
+    def test_why_names_the_chain(self):
+        out = self.run_tool("--pin", self.base, "x", "--why", "voidsworn_S1", "godot/rules/rules.gd")
+        self.assertIn("godot/rules/rules.gd <- tools/blender/build_sheets/board_size.py <- "
+                      "tools/blender/r209/sheet_hull.py", out)
+
+    def test_export_compare_ignores_generator_and_run_fields(self):
+        sys.path.insert(0, str(HERE))
+        os.environ["VOIDSWORN_REPO"] = str(self.repo)
+        import stale_bakes
+        root = Path(self.tmp.name) / "cmp"
+        a, b = root / "a" / "export", root / "b" / "export"
+        for d, gen in ((a, "Blender 4.5.4"), (b, "Blender 4.5.14")):
+            d.mkdir(parents=True)
+            glb(d / "V1.glb", b"\0" * 8, gen)
+            (d / "V1.json").write_text(json.dumps({"tris": 10, "git_sha": str(d), "seconds": len(gen)}))
+            (d / "V1_albedo.png").write_bytes(b"png")
+        self.assertEqual(stale_bakes.export_diff(a, b), [])
+        glb(b / "V1.glb", b"\1" * 8)
+        (b / "V1_albedo.png").write_bytes(b"png2")
+        self.assertEqual(stale_bakes.export_diff(a, b), ["V1.glb", "V1_albedo.png"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
