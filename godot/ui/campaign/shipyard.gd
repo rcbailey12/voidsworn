@@ -147,7 +147,7 @@ func _build_head(page: VBoxContainer) -> void:
 	var pm: float = C.priceMult()
 	var rate: String = C.numstr(snappedf(pm, 0.0001))
 	var unit: String = "biomass" if biomass else ("credit" if pm == 1.0 else "credits")
-	var rank: String = str(C.CAPTAINS[C.RUN["fac"]]["ranks"][0]).to_lower()
+	var rank: String = _fresh_rank_words()
 	var hull_word: String = "bio-ships" if is_ch else "hulls"
 	var service := "Regrowth costs" if is_ch else "Repairs cost"
 	var plating := "carapace" if is_ch else "hull"
@@ -507,6 +507,17 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	var b := _campaign_button(("Grow for " if bool(C._is_chorus()) else "Buy for ") + _price(quote), "buyHull", tpl)
 	var item := _with_reason(_market, b, str(quote["disabled_reason"]))
 	_wire_preview(b, "buyHull", tpl, -1, name, item)
+
+
+# issue 3786: a bought hull's captain belongs to the hull's own faction (campaign.gd incoming_ship), not the run's.
+# Name that rank 0 title when every hull on sale shares it; otherwise say it without a title.
+func _fresh_rank_words() -> String:
+	var titles := {}
+	for h in stock.get("hulls", []) + _captured() + C.or_(C.RUN.get("cores"), []):
+		titles[str(C.CAPTAINS[C.factionOfTpl(h)]["ranks"][0]).to_lower()] = true
+	if titles.is_empty(): return str(C.CAPTAINS[C.RUN["fac"]]["ranks"][0]).to_lower()
+	if titles.size() == 1: return str(titles.keys()[0])
+	return "captain at their own faction's first rank"
 
 
 func _captured() -> Array:

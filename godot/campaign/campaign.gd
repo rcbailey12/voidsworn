@@ -2430,9 +2430,11 @@ func ACT_buyVariant(id: String) -> void:
 func helpScreen() -> void:
 	var acts = []; A(acts, "title"); show_page("help", {}, acts)
 func runRenown() -> float:
-	if RUN == null: return 0.0
-	var s = RUN["stats"]
-	return float(s["battles"]) * 2 + float(s["elites"]) * 4 + float(s["bosses"]) * 15 + floor(float(s["kills"]) / 4.0) + (float(RUN["sector"]) - 1) * 5
+	return runRenownOf(RUN)
+func runRenownOf(run) -> float:   # issue 3786: the debrief reads a finished run's base the same way
+	if run == null: return 0.0
+	var s = run["stats"]
+	return float(s["battles"]) * 2 + float(s["elites"]) * 4 + float(s["bosses"]) * 15 + floor(float(s["kills"]) / 4.0) + (float(run["sector"]) - 1) * 5
 func facProgress(fac: String) -> float:
 	var total = 0.0
 	for id in ADMIRALS.keys():
@@ -2959,6 +2961,8 @@ func promoteModal(uid: String, after: Callable) -> void:
 	if s == null or not jt(s["cap"].get("pending")):
 		after.call(); return
 	_offer_perks(s)
+	if or_(s["cap"].get("offer"), []).is_empty():
+		after.call(); return
 	promote_after = after
 	var acts = []
 	for p in s["cap"]["offer"]: A(acts, "takePerk", uid + ":" + p)
@@ -2977,8 +2981,13 @@ func _roll_captain_perk(ship: Dictionary) -> void:
 	var pool := _captain_perk_pool(ship)
 	if not pool.is_empty(): ship["cap"]["perks"].append(pick(pool))
 
+# issue 3786: an empty pool would leave the promotion modal with no action and no Esc. Like _roll_captain_perk, skip it:
+# the captain keeps the rank, the promotion step is dropped and the offer stays empty, so callers move on.
 func _offer_perks(s: Dictionary) -> void:
 	var pool := _captain_perk_pool(s)
+	if pool.is_empty():
+		s["cap"]["offer"] = []; s["cap"]["pending"] = 0.0
+		return
 	var offer: Array = or_(s["cap"].get("offer"), [])
 	if offer.is_empty() or offer.any(func(perk): return not pool.has(perk)):
 		s["cap"]["offer"] = shuffle(pool).slice(0, 2)
@@ -5199,6 +5208,7 @@ func promotionsStep() -> void:
 	for s in RUN["fleet"]:
 		if float(z0(s["cap"].get("pending"))) <= 0: continue
 		_offer_perks(s)
+		if or_(s["cap"].get("offer"), []).is_empty(): continue
 		ships.append(s)
 		for p in s["cap"]["offer"]: A(acts, "takePerk", s["uid"] + ":" + p)
 	if ships.is_empty():
