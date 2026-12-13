@@ -455,13 +455,13 @@ func campaign_checks(snd: FakeSound) -> void:
 	for button in ui.page_box.find_children("*", "Button", true, false):
 		var labels: Array[Node] = button.find_children("*", "Label", true, false)
 		var crests: Array[Node] = button.find_children("*", "TextureRect", true, false)
-		if labels.size() != 1 or crests.size() != 1: continue
+		if labels.size() != 1 or crests.size() > 1: continue   # at Larger the six tabs drop their crests together (issue 3891)
 		if labels[0].text != C.FACTIONS["voidsworn"]["n"]: continue
-		crest_tab = button; crest_label = labels[0]; crest = crests[0]
+		crest_tab = button; crest_label = labels[0]; crest = crests[0] if crests.size() == 1 else null
 		break
 	if crest_tab != null: crest_tab.grab_focus()
 	await frames()
-	check(crest_tab != null and crest_label.get_theme_color("font_color") == GS.TEXT and crest.modulate.a == 1.0,
+	check(crest_tab != null and crest_label.get_theme_color("font_color") == GS.TEXT and (crest == null or crest.modulate.a == 1.0),
 		"focusing a faction tab lights its crest and name")
 	root.size = Vector2i(1280, 1024); ui._dirty = true; await frames(4)   # a 5:4 window at Larger is the tightest 831-tall case
 	var sc5: ScrollContainer = null

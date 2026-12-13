@@ -621,6 +621,16 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 			_focus_opener = false
 			var ro = _live_child("RunOptionsButton")
 			if ro != null: ro.grab_focus(); return
+		# with nothing else keeping focus, or focus left on a tab that is no longer the pick, the picked faction's tab takes
+		# it, so the focus ring never makes a second tab look picked (issue 3891)
+		var strip = _live_child("FactionTabs")
+		if strip != null:
+			var kept = ModalFocus.find_focus_key(page_box, keep_key)
+			if kept == null or (kept.get_parent() == strip and not kept.get_meta("t3_picked", false)):
+				for t in strip.get_children():
+					if t is Button and t.get_meta("t3_picked", false) and not t.disabled:
+						t.grab_focus()
+						return
 	# How to play: after a topic switch, and when nothing else keeps focus, the active topic's tab takes it, so only one tab
 	# looks picked (issue 1454 run 1b)
 	if C.page.get("kind") == "help":
@@ -892,8 +902,9 @@ func _desk() -> Control:
 	var tab_gap := 10 if cmp else 16
 	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap)); v.add_child(strip)
 	var tab_w = (cw - px(tab_gap) * 5) / 6.0
+	var crests: bool = C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), tab_w))   # all six keep a crest, or none do
 	for f in C.RUN_FACTIONS:
-		var b = _crest_tab(str(f), tab_w)
+		var b = _crest_tab(str(f), tab_w, crests)
 		if b != null: strip.add_child(b)
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
 	# the faction, unboxed: who they are on the left, the rule they fight by on the right
@@ -962,7 +973,12 @@ func _desk_enter(node: Control) -> void:
 	if not is_inside_tree(): return
 	get_tree().process_frame.connect(func():
 		if is_instance_valid(node) and node.is_inside_tree(): T3.enter(node, k), CONNECT_ONE_SHOT)
-func _crest_tab(f: String, w: float) -> Button:
+# A tab keeps its crest only where the name still fits beside it on one line, words whole.
+func _tab_crest_fits(f: String, w: float) -> bool:
+	if w / k < 170.0: return false
+	var nm_w := Kit.medium_font().get_string_size(str(C.FACTIONS[f]["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x
+	return nm_w + px(32 + 10 + 24) <= w
+func _crest_tab(f: String, w: float, crest_on := true) -> Button:
 	var found = _find(_acts, "pickFaction", f)
 	if found.is_empty(): return null
 	var picked = C.picked_faction == f
@@ -972,11 +988,7 @@ func _crest_tab(f: String, w: float) -> Button:
 	b.tooltip_text = str(C.FACTIONS[f]["n"])
 	var h = HBoxContainer.new(); h.set_anchors_preset(Control.PRESET_FULL_RECT); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", px(10)); h.alignment = BoxContainer.ALIGNMENT_CENTER
-	# a narrow tab drops its crest so the name keeps its words whole, and on one line where the crest would push it to two
-	var crest_on = w / k >= 170.0
-	if crest_on:
-		var nm_w := Kit.medium_font().get_string_size(str(C.FACTIONS[f]["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x
-		crest_on = nm_w + px(32 + 10 + 24) <= w
+	# narrow tabs drop their crests (all six together) so every name keeps its words whole on one line
 	var cr: TextureRect = null
 	if crest_on:
 		cr = TextureRect.new()
