@@ -19,10 +19,13 @@ import os
 import sys
 import unittest
 
-import numpy as np
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import check_export as C  # noqa: E402
+try:
+    import numpy as np
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_export as C
+except ImportError as e:     # CI installs numpy and Pillow (tools/ci/requirements.txt); a bare Python skips, as destruct_v2_selftest.py
+    print('SKIP open_bore_selftest: %s' % e)
+    sys.exit(0)
 
 R = 0.01                 # the recorded bore radius (ship frame)
 WALL = 1.12 * R          # the bore's inner wall

@@ -563,7 +563,7 @@ its bell's exit, and an open bell has no mesh there: an engine point over the li
 (`open_bell`, issues 592, 967): mesh on its exit plane (within the smaller of the mesh limit and 0.25 of `extras.radius`
 along the axis) at 0.7 to 1.15 of `extras.radius` from the axis in at least 10 of 12 sectors round it, a throat upstream
 (mesh inside 0.9 of the radius within two radii forward), and
-nothing in the exhaust path (no mesh inside 0.6 of the radius within two radii aft). The limit is not loosened for any point; a weapon rests aimed backward, a port
+nothing in the exhaust path (no mesh inside 0.6 of the radius within two radii aft). A fixed forward torpedo point marked `launch_along_bore` sits in its open bore's mouth the same way: over the limit it passes only as the centre of an open bore (`open_bore`, issue 3752), proven by faces, never vertices alone: the mouth's narrowest wall at 1 to 1.25 of `extras.radius` all round, the lip on the exit plane, a closed back, and the faction's drawn torpedo (`godot/fx/munition_bodies/<faction>_torp.glb` at battle scale) seated on the point and slid out along the bore past the ship's box meeting no face (`open_bore_selftest.py`). The limit is not loosened for any point; a weapon rests aimed backward, a port
 mount sits to starboard or the other way round, a forward weapon does not point forward, an engine does not point aft; a weapon
 point lacks one of the eight extras in the table above or its extras slot, weapon or arc disagree with its name; a breach anchor
 is closer than 0.03 (ship frame, `export7.BREACH_CLEAR`) to a part surface, or +Y is not its outward normal; the manifest entry is
