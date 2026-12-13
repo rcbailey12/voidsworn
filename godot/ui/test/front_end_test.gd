@@ -8,6 +8,7 @@ extends SceneTree
 #     a campaign Back button plays the back cue; at Larger every admiral card keeps its width (no name widens it);
 #   - the faction music preview picks each faction's own track.
 const Kit := preload("res://ui/theme/orders_kit.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Title := preload("res://main/title.gd")
 const Campaign := preload("res://campaign/campaign.gd")
@@ -53,7 +54,8 @@ class FakeMain extends Node:
 	func save_settings() -> void:
 		saves += 1
 		UiScale.set_player(settings["ui_scale"])
-	func new_run(_o := {}) -> void: pass
+	var runs := []
+	func new_run(o := {}) -> void: runs.append(o)
 	func quick_battle() -> void: pass
 	func quit_clean(_c := 0) -> void: pass
 
@@ -383,6 +385,48 @@ func title_checks(snd: FakeSound) -> void:
 		if b.get_meta("kit_sound", "") == "primary": primaries += 1
 	check(kids.size() >= 6 and kids[0].get_meta("kit_sound", "") == "primary" and primaries == 1, "the title has exactly one ember action, first (%d entries)" % kids.size())
 	check(t.menu.get_global_rect().end.x < vs.x * 0.45, "the title menu stays in the left column")
+	# ST-4 (issue 3892): the Tier 3 utility frame, even hairline rows, Esc Back and Key bindings at the foot of Battle
+	t._settings(); await frames(6)
+	check(t.settings_panel.get_meta("t3_style", &"") == T3.UTILITY and t.settings_panel.get_theme_stylebox("panel") is StyleBoxTexture,
+		"Settings sits in the Tier 3 utility frame (60-degree chamfers)")
+	var frames_by_section := {}
+	var heights := {}
+	var battle_last := ""
+	for sec in Title.SETTINGS_LAYOUT:
+		if sec[0] == "Battle": battle_last = str(sec[2][-1][1])
+	var hair_ok := true
+	for fr in t.settings_panel.find_children("*", "PanelContainer", true, false):
+		if not fr.has_meta("row"): continue
+		var r: HBoxContainer = fr.get_meta("row")
+		var lb: Label = r.get_child(0)
+		var last := false
+		for sec in Title.SETTINGS_LAYOUT:
+			if str(sec[2][-1][1]) == str(r.get_meta("row_label")): last = true
+		var bw: int = (fr.get_theme_stylebox("panel") as StyleBoxFlat).border_width_bottom
+		hair_ok = hair_ok and (bw == 0 if last else bw >= 1)
+		if lb.get_line_count() == 1: heights[int(round(fr.size.y))] = true
+	check(hair_ok, "every settings row has its hairline except the last row of a section")
+	check(heights.size() == 1, "one-line settings rows are evenly spaced (%s)" % str(heights.keys()))
+	check(battle_last == "Key bindings", "Key bindings is the last Battle row")
+	var keys_btn: Button = null
+	var esc_back: Button = null
+	for c in t.settings_panel.find_children("*", "Button", true, false):
+		if c.get_meta("setting_key", "") == "key_bindings": keys_btn = c
+		if c.name == "KeyHint_Esc": esc_back = c
+	check(keys_btn != null and keys_btn.text == "Configure" and keys_btn.get_node_or_null("NextChoice") != null, "Key bindings reads Configure with its chevron")
+	check(esc_back != null and esc_back.find_child("T3Keycap", true, false) != null, "the footer has the Esc keycap beside Back")
+	if esc_back != null:
+		var s0 := m.saves
+		esc_back.pressed.emit(); await frames()
+		check(t.settings_panel == null and m.saves == s0 + 1, "Esc Back closes Settings and saves, like the Esc key")
+	t._settings(); await frames(4)
+	for c in t.settings_panel.find_children("*", "Button", true, false):
+		if c.get_meta("setting_key", "") == "key_bindings": keys_btn = c
+	if keys_btn != null:
+		m.runs.clear()
+		keys_btn.pressed.emit(); await frames()
+		check(t.settings_panel == null and m.runs.size() == 1 and m.runs[0].get("screen") == "help",
+			"Configure closes Settings and opens the key list (How to play) until KEY-1's rebinding screen lands")
 	# a click on the dim closes a drawer like Esc
 	t._settings(); await frames()
 	var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT; click.pressed = true

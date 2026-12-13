@@ -44,7 +44,9 @@ func _wait(sec: float) -> void:
 	await RenderingServer.frame_post_draw
 
 
-func _shot(name: String, caption: String) -> void:
+# footer: the provenance stamp goes in a strip under the picture instead of over its bottom-left corner (issue 3892: the
+# Settings footer keeps its Esc Back in view)
+func _shot(name: String, caption: String, footer := false) -> void:
 	if _only != "" and not name.begins_with(_only): return   # --only=F5 keeps just one phase's pictures
 	var cap := CanvasLayer.new()
 	cap.layer = 120
@@ -64,13 +66,47 @@ func _shot(name: String, caption: String) -> void:
 	var want := _expect
 	if want != Vector2i.ZERO and Vector2i(img.get_width(), img.get_height()) != want:
 		_failed += 1; printerr("[front-end-shots] FAIL ", name, " is ", img.get_width(), "x", img.get_height(), ", not the asked ", want.x, "x", want.y)
-	if img.get_height() > 720:
-		img.resize(int(round(img.get_width() * 720.0 / img.get_height())), 720, Image.INTERPOLATE_LANCZOS)
+	var tall := 620 if footer else 720   # with the stamp strip (98 px) under it the picture stays within 720 (R556)
+	if img.get_height() > tall:
+		img.resize(int(round(img.get_width() * float(tall) / img.get_height())), tall, Image.INTERPOLATE_LANCZOS)
 	var p := out.path_join(name + ".png")
-	var err: Error = preload("res://tools/picture_provenance.gd").save_png(img, p, PictureProvenance.capture_stage())
+	var err: Error = preload("res://tools/picture_provenance.gd").save_png(img, p, PictureProvenance.capture_stage(), footer)
 	if err != OK: _failed += 1; printerr("[front-end-shots] FAIL could not save ", p, " (", error_string(err), ")")
 	else: print("[front-end-shots] saved ", p)
 	cap.queue_free()
+
+
+# Issue 3892 (R556 close crops): a full-size crop of a panel's top-left corner, never shrunk, the same 1086x672 design
+# area as Neon's ST-4_crop.png (scaled with the window), with its code name on it.
+func _crop(name: String, panel: Control, caption: String) -> void:
+	if _only != "" and not name.begins_with(_only): return
+	var vs := root.get_viewport().get_visible_rect().size
+	var k := vs.y / 1080.0
+	var r := Rect2i(Vector2i(panel.get_global_rect().position), Vector2i(roundi(1086 * k), roundi(672 * k)))
+	r = r.intersection(Rect2i(Vector2i.ZERO, Vector2i(vs)))
+	# the code name sits at the crop's top right, beside the heading (the empty part of the drawer's top row)
+	var cap := CanvasLayer.new()
+	cap.layer = 120
+	var l := Label.new()
+	l.text = name + "   " + caption + ("   " + tag if tag != "" else "")
+	l.add_theme_font_size_override("font_size", roundi(18 * k))
+	l.add_theme_color_override("font_color", Color(1, 1, 1))
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	l.add_theme_constant_override("outline_size", 5)
+	cap.add_child(l)
+	root.add_child(cap)
+	await process_frame
+	l.position = Vector2(r.end.x - l.size.x - 14 * k, r.position.y + 10 * k)
+	await _wait(0.2)
+	var img := root.get_viewport().get_texture().get_image()
+	cap.queue_free()
+	if r.size.x < 64 or r.size.y < 64:
+		_failed += 1; printerr("[front-end-shots] FAIL ", name, " has no panel to crop"); return
+	var crop := img.get_region(r)
+	var p := out.path_join(name + ".png")
+	var err: Error = PictureProvenance.save_png(crop, p, PictureProvenance.capture_stage(), true)
+	if err != OK: _failed += 1; printerr("[front-end-shots] FAIL could not save ", p, " (", error_string(err), ")")
+	else: print("[front-end-shots] saved ", p, "  ", name, "   ", caption, ("   " + tag if tag != "" else ""))
 
 
 # Issue 1369 PC run: main starts a fresh profile full screen (settings "fullscreen" defaults to true), so every frame
@@ -167,7 +203,9 @@ func _run() -> void:
 		if t.has_method("_settings"):
 			t._settings()
 		await _wait(0.6)
-		await _shot("F2_settings_%s" % pair[1], "%s, UI scale %s" % [res, "Normal" if pair[0] == 1.0 else "Larger"])
+		await _shot("F2_settings_%s" % pair[1], "%s, UI scale %s" % [res, "Normal" if pair[0] == 1.0 else "Larger"], true)
+		if pair[1] == "normal" and t.settings_panel != null:   # issue 3892: a 1:1 close crop to set beside ST-4_crop.png
+			await _crop("F2_settings_crop", t.settings_panel, "%s, UI scale Normal, 1:1 close crop" % res)
 		if t.settings_panel != null:   # closed without saving: the player's own settings file is never written
 			t.settings_panel.queue_free(); t.settings_panel = null
 			if t.settings_dim != null: t.settings_dim.queue_free(); t.settings_dim = null
