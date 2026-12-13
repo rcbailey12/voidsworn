@@ -88,10 +88,6 @@ n/a
 - 13. PASS: Silent unwired UI kit stills; no audio loudness regression (R493).
 - 15. FAIL: While the layout stays clean and avoids over-explaining, the `SHIELD` scar bar (`t3kit_r1_4k_crop_target_card.png`, `t3kit_r1_demo_1080_not_wired.png`) miscommunicates combat state at a glance by drawing the lost `45%` scar brighter (`#c3d8f3`) than the surviving `15%` shield (`#92b8e8`), reading as 60% full (R177).
 
-## r2 delta (0f8b615b)
+## Run 2
 
-Verdict: PASS (provenance verified: `t3_demo_4k_render.provenance.json`, `t3_demo_1080_render.provenance.json`, and `README.md` name clean code commit `1b08257d5570`).
-
-1. **FIXED** (`t3kit_r1_4k_crop_motion_strip.png`, `LEAVE t 0.05` and `LEAVE t 0.08`): `Kit.leave()` now closes a centered clip aperture (`382 px` open at `t 0.05`, `215 px` open at `t 0.08`, vs `396 px` at `ENTER done`) with zero pixel differences inside the visible band; `SUNWARD VIGIL` stays `275x42 px` (`aspect 6.55`), bevel weight stays constant, and the visible 60-degree hex corners stay undistorted.
-2. **FIXED** (`t3kit_r1_4k_crop_motion_strip.png`, `ENTER t 0.00`, `ENTER t 0.05`, `ENTER t 0.10`): `Kit.enter()` ember scan line and halo stay strictly inside the chamfered face, with zero overhang past the top 60-degree chamfers at `t 0.00` and the scan core and halo (`x = 638..1169` at `t 0.05`, `x = 1246..1777` at `t 0.10`) inset `12 px` inside the outer steel bevel and dark groove on both sides.
-3. **FIXED** (`t3kit_r1_4k_crop_target_card.png`, `VX-31 LANCER` `SHIELD` bar): the lost `45%` shield scar now renders as dimmed desaturated Glacier (`#4c5561`, `L = 0.089`), clearly dimmer than the surviving `15%` live Glacier shield (`#92b8e8`, `L = 0.462`, `3.68:1` luminance separation) with a `2 px` pale Glacier receding cap (`#b8d1f0`) at the `60%` mark, so the bar reads at a glance as 15% remaining rather than 60% full.
+Run 2 delta look (`0f8b615b`): see [look_3808_t3kit_r2.md](look_3808_t3kit_r2.md).
