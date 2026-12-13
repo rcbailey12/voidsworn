@@ -42,6 +42,23 @@ roguelite pacing across the three sectors:
   `mirelle`) and under-CP Sector 1 admirals (`mending`, `thale`, `kassar`, `maren`, `mott`), and sync stale
   `campaign_tables.json` torpedo `evMult` to `1.5` (matching `tables.json` and R560).
 
+**Target bands (issue 3748) and where PR 3758 landed (merged `59d1c5f7`, Dec 13 2026).** Fresh zero-meta profile,
+`balance_sim.gd`. Judge a balance change against these bands, not against the Nov 24 table below.
+
+| Measure | Target band | PR 3758 sample (PAIRSEED 0) | Pooled with Board's PAIRSEED 1000 set |
+| --- | --- | --- | --- |
+| Standard overall win rate | 48 to 58% | 56.7% | 48.8% |
+| Veteran overall win rate | 22 to 32% | 30.0% | 29.2% |
+| Share of losses in Sector 1 | 45% or less | about 30% | about 30% |
+| Sector 3 boss carry win rate (Veteran) | 65 to 85% | 68.3% | not rerun |
+| Winning fleets' hull left after the boss | about 40 to 60% | 71.9% (not met) | not rerun |
+| Faction spread (best minus worst) | narrower than 62.5 to 85% | 25 points | 15 Standard, 12.5 Veteran |
+
+- The `d_jackal` hull cut from 100 to 82 is intentional (issue 3748 named 82 to 86), replacing the value #3665 kept.
+- n=20 per faction cell is 5 points per campaign; under about 20 points nothing is a result without a mechanism
+  (Muse #3760). Report rates with and without concessions and timeouts, and split Sector 3 deaths into pre-boss and boss.
+- The boss-hull gap and the measurement fixes are post-playtest work in #3765; no boss number changes before the playtest.
+
 ## Full-run faction balance (Nov 24 2026 historical baseline, superseded by R576)
 
 Ryan's Nov 24 pick (issue 1992) gives all six factions the same full-run win-rate target at each difficulty.
