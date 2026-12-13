@@ -556,7 +556,7 @@ def _prism(poly, frame, z0, z1, chamfer=0.0):
     return _loft(rings)
 
 
-def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, others=None):
+def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, every):
     """Issue 3829 (Neon's Dec 13 look, the Board's pick): the half-sun insignia, once a flat frost-white decal painted across
     deck seams beside the crest, is now part of the model: a raised forged-bronze half sun (a half disc rising to the bow,
     seven rays, a horizon bar) on its own dark-iron plate, seated on one clear deck panel aft of the crest like the crest's
@@ -573,7 +573,7 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, others=None):
     why = {}
 
     def seat():
-        for k in (1., .86, .74, .64):
+        for k in (1., .86, .74, .64, .56):
             hu, hv = hu0 * k, hv0 * k
             reach = (hu * hu + hv * hv) ** .5
             # nearest the crest first: aft of it, then forward, out to a third of the ship either way
@@ -603,25 +603,29 @@ def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, others=None):
                     if any(p_ is None or abs(p_.z - plane(p_.x, p_.y)) > min(.35 * hu, .06) for p_ in seats):
                         why['flat'] = why.get('flat', 0) + 1
                         continue
-                    tops = [hit(skin, x + a * hu * 1.1, y + b * hv * 1.1) for a in (-1, -.5, 0, .5, 1) for b in (-1, -.5, 0, .5, 1)]
+                    # one clean panel (Neon's r1 and r2 looks: rails, ribs, tile channels and strakes under or through
+                    # it on S8, S11, V17, S10, SF3): every surface but rivets, sampled densely over the footprint and a
+                    # margin, lies within one lame's rise and lip (0.042, the kit's LAME/SCALE_LAP heights; less on a small hull)
+                    grid = [i / 4 for i in range(-4, 5)]
+                    tops = [hit(every, x + a * hu * 1.15, y + b * hv * 1.15) for a in grid for b in grid]
                     if any(p_ is None for p_ in tops):
                         continue
-                    lift_ = max(p_.z - plane(p_.x, p_.y) for p_ in tops)
-                    # one panel: the plating under the whole footprint (and a margin) lies within one lame's rise, so the
-                    # plaque never straddles a spine rail, a strake or a bevelled seam (Neon's r1 look: S8, S11, S9O)
-                    # (0.042: one lame's rise and lip, the kit's LAME/SCALE_LAP heights; a rail or strake stands taller)
-                    if lift_ - min(p_.z - plane(p_.x, p_.y) for p_ in tops) > .042:
+                    rel = [p_.z - plane(p_.x, p_.y) for p_ in tops]
+                    lift_ = max(rel)
+                    if lift_ - min(rel) > min(.042, .15 * hu):
                         why['panel'] = why.get('panel', 0) + 1
                         continue
-                    # nothing standing in the footprint: no gold strake or rail, fitting, rib or crest piece above the
-                    # plates' own top (rivets sit lower), so the plaque takes a clear panel of its own
-                    if others is not None and any(
-                            (q_ := hit(others, x + a * hu * 1.25, y + b * hv * 1.25)) is not None
-                            and q_.z > plane(q_.x, q_.y) + lift_ - .3 * hu and q_.z > plane(q_.x, q_.y) - 1.5 * hu
-                            for a in (-1, -.5, 0, .5, 1) for b in (-1, -.5, 0, .5, 1)):
-                        why['standing'] = why.get('standing', 0) + 1
+                    # open round it: nothing within twice its reach stands more than 0.8 of its half length above it, so no
+                    # fin, housing or superstructure crowds or hides it from the camera (S10's louvres, S9's flange)
+                    ring = [hit(every, x + reach * f * cos(t_), y + reach * f * sin(t_))
+                            for f in (1.4, 2.0) for t_ in [tau * i / 16 for i in range(16)]]
+                    if any(q_ is not None and q_.z - plane(q_.x, q_.y) > lift_ + .8 * hu for q_ in ring):
+                        why['crowded'] = why.get('crowded', 0) + 1
                         continue
-                    lift = max(p_.z - plane(p_.x, p_.y) for p_ in tops)
+                    tops = [hit(skin, x + a * hu, y + b * hv) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+                    if any(p_ is None for p_ in tops):
+                        continue
+                    lift = max(lift_, max(p_.z - plane(p_.x, p_.y) for p_ in tops))
                     low = min(p_.z - plane(p_.x, p_.y) for p_ in seats)
                     return centre, normal.normalized(), hu, hv, lift, low
         return None
@@ -2362,8 +2366,8 @@ def dress(kit):
     trans_bands = _transverse_band_stations(kit)
 
     crest_centre, crest_r = _crest(kit, solids, iron_skin, length)
-    others = _surface([o for o in kit.coll.objects if o.type == 'MESH' and o.get('role') != 'interior' and o not in iron_objs])
-    _sun_plaque(kit, solids, iron_skin, length, crest_centre, crest_r, others)
+    every = _surface([o for o in kit.coll.objects if o.type == 'MESH' and o.get('role') != 'interior' and 'rivet' not in o.name])
+    _sun_plaque(kit, solids, iron_skin, length, crest_centre, crest_r, every)
 
     # Spaced symmetric armored warm-amber viewport galleries along both hull flanks.
     # Snap symmetrically onto nearby transverse structural bands so bands lock into the viewport as a keystone,
