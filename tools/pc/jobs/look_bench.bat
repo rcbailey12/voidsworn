@@ -498,17 +498,38 @@ set "LB_IMPORT_KEY=%REF% %LB_TOOL_PIN%"
 if /i "%REF%"=="%LB_TOOL_PIN%" set "LB_IMPORT_KEY=%REF%"
 call "%~dp0look_bench_import.bat" "%R%\godot" "%RUNDIR%\import.txt"
 if errorlevel 1 exit /b %ERRORLEVEL%
+rem Signal disk-guard after_bench_import only after the last fresh import. The watchdog reads the
+rem exact render receipt before admission. A direct lease belongs to this cmd, not the watchdog.
+set "LB_IMPORT_OWNER_PID="
+if "%LB_FRESH%"=="1" if /i "%COMPAT_BEFORE%"=="none" call :bench_progress
+if "%LB_FRESH%"=="1" if /i "%REF%"=="%COMPAT_BEFORE%" call :bench_progress
 rem R276: tmo claims a shared slot for these stills; timing scripts claim solo automatically.
 set "PC_GPU_MODE="
 set "TMO_SHARED_RENDER_OUT=%RUNDIR%"
 echo [%date% %time%] render %SHA% start gpu=watchdog >> "%ST%"
-set "JW_STEP=render %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
+rem The fresh step includes admission. job_wrap logs its name on failure even if Godot never starts.
+set "JW_STEP=render %SHA%"
+if "%LB_FRESH%"=="1" set "JW_STEP=GPU step %SHA%"
+set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
 set "LB_RC=%ERRORLEVEL%"
+set "LB_IMPORT_OWNER_PID="
 set "TMO_SHARED_RENDER_OUT="
-findstr /b /c:"GPU: acquired " /c:"GPU: released " /c:"GPU: release failed" "%RUNDIR%\bench_log.txt" >> "%ST%"
+findstr /b /c:"DISK_OK " /c:"DISK_HOLD " /c:"GPU admit " /c:"GPU: acquired " /c:"GPU: released " /c:"GPU: release failed" "%RUNDIR%\bench_log.txt" >> "%ST%"
 set "PC_GPU_MODE=none"
+rem colab_review_bench prints the tail of this status, including the job_wrap summary.
+if "%LB_FRESH%"=="1" if "%LB_RC%"=="126" (
+  set "JW_FAILED=GPU or disk admission hold, exit 126"
+  echo GPU or disk admission hold, exit 126. Render %SHA% did not start. >> "%ST%"
+  exit /b 126
+)
 echo [%date% %time%] render %SHA% end gpu=watchdog exit=%LB_RC% >> "%ST%"
 exit /b %LB_RC%
+
+:bench_progress
+"%JW_FACTS_NODE%" -p process.ppid > "%TEMP%\bench_owner.txt" 2>> "%ST%"
+if not errorlevel 1 set /p LB_IMPORT_OWNER_PID=<"%TEMP%\bench_owner.txt"
+if not defined LB_IMPORT_OWNER_PID echo DISK_HOLD after_bench_import kept setup lease, missing owner >> "%ST%"
+exit /b 0
 
 :checkout_pin
 if /i "%LB_ACTIVE_PIN%"=="%~1" exit /b 0
