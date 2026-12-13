@@ -849,6 +849,14 @@ func _ship_card(r: Rect2) -> void:
 	var strip_y := r.end.y - pad_y - strip_h
 	var mv_used := _draw_move_strip(x + w, strip_y, strip_h)
 	var bar_w := maxf(px(64), w - mv_used - px(10))
+	# issue 1446 (R246): the routed side, in the shield colour at the 17 px floor, right after the shield bar
+	var tag := _routed_tag(ship.get("routed", [])) if sh_max > 0.0 else ""
+	if tag != "":
+		var shown := _trim(tag, f_med, 17, bar_w - px(64) - px(8))
+		if shown != "":
+			var tw := _width(shown, f_med, 17)
+			_text(x + bar_w - tw, roundf(strip_y + (strip_h - _text_h(f_med, 17)) * 0.5), shown, f_med, 17, GLACIER, "shield")
+			bar_w -= tw + px(8)
 	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max)
 
 	# Recessed paper-doll well between header and bottom strip (zero circular shield halos).

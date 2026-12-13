@@ -555,6 +555,20 @@ func _run() -> void:
 	h._rebuild()
 	await process_frame
 
+	# PR 3386 merge-order note (issues 3350 / 3370): leaving a battle on the kept stage clears the H6-B pin, hover and
+	# called-shot pick, while the player's H8-5 choice stays.
+	h.set_deck_collapsed(true)
+	h.click_ship(e0_card, Vector2(1630, 520), Rect2(1570, 470, 140.0 * h.k, 84.0 * h.k))
+	h.set_hover_ship(e0_card, Vector2(1630, 520), Rect2(1570, 470, 140.0 * h.k, 84.0 * h.k))
+	await process_frame
+	var pinned_before: bool = h.is_target_pinned()
+	h.reset_encounter()
+	await process_frame
+	check(pinned_before and not h.is_target_pinned() and h.pinned_target_id() == "" and h.target_card.hover_data.is_empty()
+		and h.target_card.pinned_data.is_empty() and h.deck_collapsed and h.ledger.deck_collapsed,
+		"reset_encounter: no stale H6-B pin, hover or called shot; the H8-5 choice is kept")
+	h.set_deck_collapsed(false)
+
 	h.queue_free()
 	await process_frame
 
