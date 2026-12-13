@@ -312,7 +312,9 @@ def build(K):
                                     service_half_width=.062, unit=0.75)
         for m_, (V_, F_) in acc.items():
             if V_:
-                obj = K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                obj = K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
+                # r8 (Neon r2: pitch-black patches under the slots): the plates keep the kit's authored normals (recalc_normals off, as
+                # hegemony_O2.py and H8 do); a recalculation round the open slot wells flipped plate-top pieces inward, which baked black.
                 # r7 (Neon r2: pitch-black patches in the slots): the slot floors take the recessed grey, the Navy's recessed field
                 # tone (hgrey2), not the near-black liner; on a half plate the slot is most of the plate and read as a black hole
                 HP.finish_wells(obj, floors.get(m_, []), _k.mat('hgrey2'))
