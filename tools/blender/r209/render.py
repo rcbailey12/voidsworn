@@ -59,6 +59,43 @@ def clay(on):
 def ups(v, up):  # camera with an explicit up vector (top and below views keep the bow on the left)
     pass
 
+def ship_points():  # world positions of every rendered mesh vertex (modifiers applied), for the framing check below
+    import numpy as np
+    dg = bpy.context.evaluated_depsgraph_get(); pts = []
+    for ob in sc.objects:
+        if ob.type != 'MESH' or ob.hide_render: continue
+        me = ob.evaluated_get(dg).to_mesh()
+        if me and len(me.vertices):
+            co = np.empty(len(me.vertices) * 3, dtype=np.float32); me.vertices.foreach_get('co', co)
+            co = co.reshape(-1, 3) @ np.array(ob.matrix_world.to_3x3()).T + np.array(ob.matrix_world.translation)
+            pts.append(co)
+        ob.evaluated_get(dg).to_mesh_clear()
+    return np.concatenate(pts) if pts else np.zeros((0, 3))
+
+def fit_frame(o, pts, margin=1.04):
+    # Issue 3830: the fixed cameras were sized for a ship of length 1 that is about 0.5 tall and wide, so tall or wide ships
+    # (E14's bow wheel, S8, C13) ran off the frame. Frame from the ship's full bounds: widen an orthographic camera, or pull a
+    # perspective one back along its own line of sight, only as far as the whole ship needs (plus a 4 % border). A ship that
+    # already fits keeps the old camera exactly, so pictures of every other ship do not change.
+    import numpy as np
+    if not len(pts): return
+    bpy.context.view_layer.update()
+    m = np.array(o.matrix_world.inverted()); p = pts @ m[:3, :3].T + m[:3, 3]
+    rx, ry = sc.render.resolution_x, sc.render.resolution_y; aspect = rx / ry
+    if o.data.type == 'ORTHO':
+        need = max(2 * np.abs(p[:, 0]).max(), 2 * np.abs(p[:, 1]).max() * aspect) * margin
+        if need > o.data.ortho_scale:
+            print('[209] frame %s: ortho %.3f -> %.3f to hold the whole ship' % (o.name, o.data.ortho_scale, need), flush=True)
+            o.data.ortho_scale = float(need)
+        return
+    tw = o.data.sensor_width / 2 / o.data.lens / margin; th = tw / aspect
+    depth = -p[:, 2]
+    back = max(0.0, float((np.abs(p[:, 0]) / tw - depth).max()), float((np.abs(p[:, 1]) / th - depth).max()))
+    if back > 1e-4:
+        ax = o.matrix_world.to_3x3() @ Vector((0, 0, 1))      # the camera looks down its own -Z: move along +Z (away)
+        o.location = o.location + ax * back
+        print('[209] frame %s: pulled back %.3f to hold the whole ship' % (o.name, back), flush=True)
+
 setup()
 target = Vector((0, 0, -.01))
 views = [('hero', dict(loc=(1.22, 1.62, .80), look=target, lens=50, res=(1600, 900))),
@@ -82,11 +119,13 @@ if os.path.exists(CAMJ): views = [('concept', None)] + views
 # keep their file set. Bow on the right in side_s (the camera is not mirrored).
 if ONLY and 'side_s' in ONLY: views.append(('side_s', dict(loc=(0, -3, -.01), look=(0, 0, -.01), ortho=1.2, res=(2400, 1200))))
 if ONLY and 'hero_s' in ONLY: views.append(('hero_s', dict(loc=(1.22, -1.62, .80), look=target, lens=50, res=(1600, 900))))
+PTS = ship_points()
 for nm, kw in views:
     if ONLY and nm not in ONLY: continue
     o = concept_cam() if nm == 'concept' else cam(nm, **kw)
     if nm == 'top': o.rotation_euler = (0, 0, math.radians(180))       # looking down, bow (+x) on the left
     if nm == 'below': o.rotation_euler = (math.radians(180), 0, 0)    # looking up, bow on the left
+    if nm != 'concept': fit_frame(o, PTS)                               # issue 3830: whole ship in frame (the concept camera stays fitted)
     for cl in (False, True):
         clay(cl); shot(nm + ('_clay' if cl else ''))
 clay(False)
