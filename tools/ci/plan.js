@@ -7,6 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
 const { assess, carriesOnPurpose } = require('./pr_checks');
+const { isLookBranch } = require('./pr_dedup');
 const { select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
 
 const PLAN_ROOT = path.resolve(__dirname, '../..');
@@ -35,7 +36,7 @@ function routes(branch = '') {
   if (!branch.includes('/') || branch.endsWith('/')) return { checks: false, auto_pr: false };
   const { checks, autoPr } = branchFacts();
   const eligible = accepts(checks, branch);
-  return { checks: eligible, auto_pr: eligible && accepts(autoPr, branch) };
+  return { checks: eligible, auto_pr: eligible && accepts(autoPr, branch) && !isLookBranch(branch) };
 }
 // Issue 3050: a branch push runs the branch's own copy of these workflows. ci_plan_tests checks the list against the files.
 const BRANCH_WORKFLOWS = ['.github/workflows/checks.yml', '.github/workflows/auto_pr.yml'];
