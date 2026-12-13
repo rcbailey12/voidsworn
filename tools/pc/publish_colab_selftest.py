@@ -81,8 +81,8 @@ class PublishTests(unittest.TestCase):
         return {str(p.relative_to(self.game)): p.read_bytes() for base in ("assets", "gen")
                 for p in (self.game / base).rglob("*") if p.is_file()}
 
-    def plan(self, selection="deathless", commit=PIN, approval_ref=None, proof=None):
-        return colab.plan_publish(self.review, self.run, selection, self.recipes, commit, approval_ref, proof=proof)
+    def plan(self, selection="deathless", commit=PIN, approval_ref=None):
+        return colab.plan_publish(self.review, self.run, selection, self.recipes, commit, approval_ref)
 
     def run_batch(self, plan, fail=None, cache_result=None, diagnostic=""):
         lock = merge.project_lock
@@ -204,7 +204,7 @@ class PublishTests(unittest.TestCase):
         self.assertFalse((self.game / "_replaced").exists())
         self.assertEqual(self.state(), self.before)
 
-    def test_rebake_needs_owner_ok_and_matching_production_proof(self):
+    def test_current_summary_cannot_clear_rebake(self):
         path = self.run / "run_manifest.json"
         bake.atomic_json(path, dict(bake.read(path), purpose="review"))
         proof = self.work / "production proof.json"
@@ -215,39 +215,54 @@ class PublishTests(unittest.TestCase):
         proxy_status, proxy_why = stale_bakes.prove_verdict([], (512, 4), prod)
         row = dict(ship=name, pin=PIN, status=status, why=why)
         report = dict(pin=later, rows=[row])
+
+        # Both pins and the production success sentence match, but the report has no export hashes.
+        self.assertEqual(status, "CURRENT")
+        bake.atomic_json(proof, report)
+        result = subprocess.run(
+            [sys.executable, "-B", colab.__file__, self.run, name, later, self.game, self.work,
+             "20261213_120000", "mirror", "godot", "watchdog", "--approval-ref", APPROVAL, "--proof", proof],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unrecognized arguments: --proof", result.stderr)
+
+        def refuse_summary(summary, selection=name):
+            bake.atomic_json(proof, summary)
+            with self.assertRaisesRegex(TypeError, "unexpected keyword argument 'proof'"):
+                colab.plan_publish(self.review, self.run, selection, self.recipes, later, APPROVAL, proof=proof)
+
         with (
             patch.object(subprocess, "check_output", return_value=comment()) as github,
             patch.object(colab, "load_module", return_value=stale_bakes),
             patch.object(stale_bakes, "git", return_value=PIN),
-            patch.object(stale_bakes, "judge", return_value=("REBAKE", {})),
+            patch.object(stale_bakes, "judge", return_value=("REBAKE", {})) as judge,
             patch.object(stale_bakes, "production", return_value=prod) as production,
         ):
             for wrong in (dict(ship="deathless_E12_turreted"), dict(pin=later), dict(status="REBAKE"),
                           dict(why=""), dict(status=proxy_status, why=proxy_why), dict(why=proxy_why),
                           dict(why=why.replace("8192 px x64", "512 px x4")),
                           dict(why=why.replace("8192", "4096")), dict(why=why.replace("x64", "x4"))):
-                bake.atomic_json(proof, dict(report, rows=[dict(row, **wrong)]))
-                with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "REBAKE"):
-                    self.run_batch(self.plan(name, later, APPROVAL, proof))
+                with self.subTest(wrong=wrong):
+                    refuse_summary(dict(report, rows=[dict(row, **wrong)]))
             for bad_report in (dict(report, pin=PIN), dict(report, rows=[None]), dict(report, rows=[row, row])):
-                bake.atomic_json(proof, bad_report)
-                with self.subTest(report=bad_report), self.assertRaises(ValueError):
-                    self.run_batch(self.plan(name, later, APPROVAL, proof))
-            bake.atomic_json(proof, report)
-            with self.assertRaisesRegex(ValueError, "deathless_E12_turreted"):
-                self.run_batch(self.plan("deathless", later, APPROVAL, proof))
+                with self.subTest(report=bad_report):
+                    refuse_summary(bad_report)
+            refuse_summary(report, "deathless")
             production.side_effect = lambda ship, rev: prod if rev == PIN else (4096, 64)
-            with self.assertRaises(ValueError):
-                self.run_batch(self.plan(name, later, APPROVAL, proof))
+            refuse_summary(report)
             production.side_effect = None
             github.return_value = comment("Still waiting for Ryan's OK")
             with self.assertRaisesRegex(ValueError, "No Ryan R547 OK"):
-                self.run_batch(self.plan(name, later, APPROVAL, proof))
-            self.assertFalse((self.game / "_replaced").exists())
-            self.assertEqual(self.state(), self.before)
+                self.run_batch(self.plan(name, later, APPROVAL))
+            judge.assert_not_called()
             github.return_value = comment(f"Ryan R547 OK {PIN} {name}")
-            self.run_batch(self.plan(name, later, APPROVAL, proof))
-            self.assertEqual(self.refreshed, {TARGETS[name]})
+            refuse_summary(report)
+            with self.assertRaisesRegex(ValueError, "deathless_E12.*REBAKE"):
+                self.run_batch(self.plan(name, later, APPROVAL))
+            judge.assert_called_once_with(name, PIN, later)
+        self.assertFalse((self.game / "_replaced").exists())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.state(), self.before)
 
     def test_resolution_test_refused_before_backup_or_install(self):
         path = self.run / "run_manifest.json"

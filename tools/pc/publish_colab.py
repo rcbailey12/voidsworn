@@ -62,18 +62,7 @@ def require_approval(ref, pin, wanted):
             raise ValueError(f"No Ryan R547 OK for {name} at {pin} in {ref}")
 
 
-def proved_current(stale, rows, name, pin, commit):
-    matches = [row for row in rows if row.get("ship") == name and row.get("pin") == pin]
-    if len(matches) != 1 or matches[0].get("status") != "CURRENT":
-        return False
-    # Recreate the exact success verdict. A proxy match or a change in production
-    # settings between pins cannot establish identical production exports.
-    settings = stale.production(name, pin)
-    status, why = stale.prove_verdict([], settings, stale.production(name, commit))
-    return status == "CURRENT" and matches[0].get("why") == why
-
-
-def check_current(wanted, pin, commit, mirror, proof=None):
+def check_current(wanted, pin, commit, mirror):
     # The verifier reads an extracted archive. stale_bakes needs the Git history
     # and loads each pin's runner, so check ancestry before running either one.
     original = os.environ.get("VOIDSWORN_REPO")
@@ -82,21 +71,10 @@ def check_current(wanted, pin, commit, mirror, proof=None):
         stale = load_module("stale_bakes", TOOLS / "colab/stale_bakes.py")
         if pin != commit and stale.git("merge-base", pin, commit).strip() != pin:
             raise ValueError("Review bake pin is not an ancestor of the publish pin")
-        rows = []
-        if proof is not None:
-            report = json.loads(Path(proof).read_bytes())
-            if not isinstance(report, dict) or report.get("pin") != commit:
-                raise ValueError("--proof must contain a stale_bakes report for the publish pin")
-            rows = report.get("rows")
-            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-                raise ValueError("Expected stale_bakes --json rows in --proof")
         for name in wanted:
             status, _ = stale.judge(name, pin, commit)
-            if status in ("CURRENT", "CHECKS", "PICTURES"):
-                continue
-            if status == "REBAKE" and proved_current(stale, rows, name, pin, commit):
-                continue
-            raise ValueError(f"{name} at {commit}: stale_bakes returned {status} without matching production proof")
+            if status not in ("CURRENT", "CHECKS", "PICTURES"):
+                raise ValueError(f"{name} at {commit}: stale_bakes returned {status}")
     finally:
         if original is None:
             del os.environ["VOIDSWORN_REPO"]
@@ -104,7 +82,7 @@ def check_current(wanted, pin, commit, mirror, proof=None):
             os.environ["VOIDSWORN_REPO"] = original
 
 
-def plan_publish(review, source, selection, recipes, commit, approval_ref=None, mirror=TOOLS.parent, proof=None):
+def plan_publish(review, source, selection, recipes, commit, approval_ref=None, mirror=TOOLS.parent):
     run = review.read(source / "run_manifest.json")
     if "bake_res_override" in run:
         raise ValueError(f"resolution test (bake_res_override {run['bake_res_override']}): pictures only, never publish")
@@ -117,7 +95,7 @@ def plan_publish(review, source, selection, recipes, commit, approval_ref=None, 
         if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (pin, commit)):
             raise ValueError("Expected full bake and publish pins")
         require_approval(approval_ref, pin, wanted)
-        check_current(wanted, pin, commit, mirror, proof)
+        check_current(wanted, pin, commit, mirror)
     elif purpose != "final":
         raise ValueError(f"Invalid run purpose: {purpose}")
     elif pin != commit:
@@ -263,7 +241,7 @@ def publish_batch(review, merge, source, game, work, stamp, plan, check):
             raise
 
 
-def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog, approval_ref=None, proof=None):
+def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog, approval_ref=None):
     source, game, work = (Path(p).resolve(strict=True) for p in (source, game, work))
     if os.environ.get("PROOF_COPY"):
         if not game.is_relative_to(Path(os.environ["TEMP"]).resolve()) or game.name != "godot":
@@ -272,7 +250,7 @@ def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog, 
         raise ValueError("Expected a Godot project and a publish timestamp")
     recipe = pin_tools(mirror, commit, work)
     review = load_module("review", work / "review.py")
-    plan = plan_publish(review, source, selection, recipe / "ships", commit, approval_ref, mirror, proof)
+    plan = plan_publish(review, source, selection, recipe / "ships", commit, approval_ref, mirror)
     publish.write_json(work / "plan.json", plan)
     sys.path[:0] = [str(recipe), str(TOOLS / "pc/pysite")]
     import sitecustomize  # Inherit the job scratch ACL for stage 7 backups.
@@ -297,5 +275,4 @@ if __name__ == "__main__":
     for arg in ("source", "selection", "commit", "game", "work", "stamp", "mirror", "godot", "watchdog"):
         parser.add_argument(arg)
     parser.add_argument("--approval-ref", help="Link to Ryan's #3245 OK for a review bake")
-    parser.add_argument("--proof", type=Path, help="stale_bakes --json report with production export matches")
     main(**vars(parser.parse_args()))
