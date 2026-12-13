@@ -223,6 +223,9 @@ static func text_issue(value: String, screen: String, role: String, font: Font, 
 
 # Quiet in-page disclosure. Focus stays on the link; added content enters
 # reading and keyboard order directly after it and does not change the save.
+# Issue 1454 run 1b (Neon look on PR 3824): the link carries a marker that points right while closed and down while open
+# (ember when open), and the opened block sits indented behind a hairline rail, so a reader sees what folds, what is open
+# and where it ends. The box stays the link's next sibling, so callers and checks find it as before.
 static func disclosure(parent: Control, title: String, screen: String, k: float) -> VBoxContainer:
 	var b := link(title, k)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -230,14 +233,53 @@ static func disclosure(parent: Control, title: String, screen: String, k: float)
 	b.set_meta("disclosure", title)
 	set_text_role(b, screen, "disclosure" if screen == "Help" else "action", k, "action")
 	b.toggle_mode = true
+	var gutter := px(DISCLOSURE_INDENT, k)
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+		if not b.has_theme_stylebox_override(st): continue
+		var sb: StyleBox = b.get_theme_stylebox(st).duplicate()
+		sb.content_margin_left = maxf(sb.content_margin_left, 0.0) + gutter
+		b.add_theme_stylebox_override(st, sb)
 	parent.add_child(b)
-	var box := VBoxContainer.new()
+	var box := DisclosureBox.new()
+	box.indent = gutter
+	box.rail = maxi(1, px(1, k))
 	box.add_theme_constant_override("separation", px(4, k))
 	box.hide()
 	parent.add_child(box)
+	b.draw.connect(func(): _draw_disclosure_marker(b, box.visible, k))
+	box.visibility_changed.connect(b.queue_redraw)
 	# The text stays stable when the button gets toggled by a mouse or by a key.
 	b.pressed.connect(func(): box.visible = not box.visible)
 	return box
+
+
+const DISCLOSURE_INDENT := 18.0
+
+
+static func _draw_disclosure_marker(b: Button, open: bool, k: float) -> void:
+	var r := float(px(4.5, k))
+	var c := Vector2(float(px(DISCLOSURE_INDENT, k)) * 0.5, b.size.y * 0.5)
+	var pts: PackedVector2Array
+	if open:
+		pts = PackedVector2Array([c + Vector2(-r, -r * 0.6), c + Vector2(r, -r * 0.6), c + Vector2(0, r * 0.75)])
+	else:
+		pts = PackedVector2Array([c + Vector2(-r * 0.6, -r), c + Vector2(r * 0.75, 0), c + Vector2(-r * 0.6, r)])
+	b.draw_colored_polygon(pts, GS.MAP_EMBER if open else GS.TEXT3)
+
+
+# The opened block of a disclosure: a VBox whose rows start one gutter in, with a hairline rail down the gutter.
+class DisclosureBox extends VBoxContainer:
+	var indent := 18
+	var rail := 1
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_SORT_CHILDREN:
+			for c in get_children():
+				if c is Control and not (c as Control).top_level and (c as Control).visible:
+					var cc := c as Control
+					fit_child_in_rect(cc, Rect2(cc.position.x + indent, cc.position.y, maxf(0.0, size.x - indent), cc.size.y))
+		elif what == NOTIFICATION_DRAW:
+			draw_rect(Rect2(floorf(indent * 0.5) - floorf(rail * 0.5), 0, rail, size.y), Color(GS.MAP_EMBER, 0.45))
 
 
 static func preview(value: String, max_chars: int) -> String:

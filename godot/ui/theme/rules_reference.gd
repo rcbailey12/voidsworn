@@ -52,7 +52,9 @@ static func weapon_value(w: Dictionary) -> String:
 	return "%s x %s" % [_n(w["shots"]), _n(w["dmg"])]
 
 
-static func weapon_detail(r: RefCounted, w: Dictionary) -> String:
+# with_trait false leaves the trait out: the faction group's lead states a trait that several guns share once (issue 1454
+# run 1b, Neon: no sentence repeated row after row).
+static func weapon_detail(r: RefCounted, w: Dictionary, with_trait := true) -> String:
 	var tb: Dictionary = r.TB
 	var parts: Array[String] = []
 	parts.append(str(tb.KIND_NAME.get(str(w["k"]), str(w["k"]))))
@@ -80,7 +82,7 @@ static func weapon_detail(r: RefCounted, w: Dictionary) -> String:
 		parts.append("target evasion counts x%s" % _n(w["evMult"]))
 	var text := str(parts[0]) + ": " + ", ".join(parts.slice(1)) + "."
 	var tk := str(w.get("trait", ""))
-	if tk != "" and tb.WTRAITS.has(tk):
+	if with_trait and tk != "" and tb.WTRAITS.has(tk):
 		text += " Trait, already counted: " + str(tb.WTRAITS[tk]["d"]) + "."
 	return text
 
@@ -108,16 +110,48 @@ static func ship_detail(r: RefCounted, id: String) -> String:
 	var guns: Array[String] = []
 	for w in s["weapons"]:
 		guns.append("%s (%s)" % [str(w["n"]), _arc_word(r, str(w["arc"]))])
+	# stats, guns and ability as three sentences, so a long line breaks between them, never mid-name
+	var text := ", ".join(parts) + "."
 	if not guns.is_empty():
-		parts.append("guns: " + ", ".join(guns))
+		text += " Guns: " + ", ".join(guns) + "."
 	var ab := str(t.get("ab", ""))
 	if ab != "" and r.ABILITIES.has(ab):
-		parts.append("ability: " + str(r.ABILITIES[ab]["n"]))
-	return ", ".join(parts)
+		text += " Ability: " + str(r.ABILITIES[ab]["n"]) + "."
+	return text
+
+
+# Traits that two or more of a faction's guns carry, each as one lead sentence: {trait: sentence}. "Every battery: ..." when
+# the trait is on every gun of that kind in the pool, else the guns by name.
+static func shared_traits(r: RefCounted, guns: Array) -> Dictionary:
+	var tb: Dictionary = r.TB
+	var by_trait := {}
+	for w in guns:
+		var tk := str(w.get("trait", ""))
+		if tk == "" or not tb.WTRAITS.has(tk): continue
+		if not by_trait.has(tk): by_trait[tk] = []
+		by_trait[tk].append(w)
+	var out := {}
+	for tk in by_trait:
+		var ws: Array = by_trait[tk]
+		if ws.size() < 2: continue
+		var kind := str(ws[0]["k"])
+		var whole_kind := ws.all(func(w): return str(w["k"]) == kind)
+		if whole_kind:
+			for w in guns:
+				if str(w["k"]) == kind and str(w.get("trait", "")) != tk: whole_kind = false
+		var who := ""
+		if whole_kind:
+			who = "Every " + str(tb.KIND_NAME.get(kind, kind)).to_lower()
+		else:
+			var names: Array[String] = []
+			for w in ws: names.append(str(w["n"]))
+			who = ", ".join(names.slice(0, names.size() - 1)) + " and " + names[-1]
+		out[tk] = "%s: %s (already counted)." % [who, str(tb.WTRAITS[tk]["d"])]
+	return out
 
 
 # The page as data, so a check can read it without building any Control:
-# [{"title", "lead", "rows": [[label, value, detail]], "groups": [{"title", "rows"}]}]
+# [{"title", "lead", "rows": [[label, value, detail]], "groups": [{"title", "rows", "lead" (optional)}]}]
 static func sections(r: RefCounted = null) -> Array:
 	if r == null: r = rules()
 	if r == null: return []
@@ -132,10 +166,18 @@ static func sections(r: RefCounted = null) -> Array:
 		["Called shot (pick a section)", "%s aim, %s crit" % [_signed(-float(cs["aim"])), _signed(cs["crit"])], ""],
 		["Flank guns after moving 2+ hexes", "+%s damage" % _pct(mb["rake"]), "Port and starboard mounts only. Some factions change this: see Faction rules."],
 	], "groups": []})
+	# terrain with the same effect shares one row ("Asteroids, Wreck, Station, Planet: blocks movement and line of fire")
 	var terrain_rows: Array = []
+	var fx_row := {}
 	for key in tb.TERRAIN_INFO:
 		var ti: Dictionary = tb.TERRAIN_INFO[key]
-		terrain_rows.append([str(ti["n"]), "", str(ti.get("fx", ""))])
+		var fx := str(ti.get("fx", ""))
+		if fx != "" and fx_row.has(fx):
+			var row: Array = terrain_rows[int(fx_row[fx])]
+			row[0] = str(row[0]) + ", " + str(ti["n"])
+			continue
+		fx_row[fx] = terrain_rows.size()
+		terrain_rows.append([str(ti["n"]), "", fx])
 	out.append({"title": "Terrain", "lead": "", "rows": terrain_rows, "groups": []})
 	out.append({"title": "Movement", "lead": "Moving one hex forward costs 1. Turning 60 degrees costs 1 and uses a turn.", "rows": [
 		["Sideslip one hex", "%s movement" % _n(mb["slip"]), ""],
@@ -154,12 +196,15 @@ static func sections(r: RefCounted = null) -> Array:
 		if r.MOVE_RULES.has(fac):
 			rules_rows.append([str(r.MOVE_RULES[fac]["n"]), "", str(r.MOVE_RULES[fac]["d"])])
 		fac_groups.append({"title": name, "rows": rules_rows})
-		var wrows: Array = []
+		var guns: Array = []
 		for id in tb.FAC_WPOOL.get(fac, []):
 			if not r.WPN.has(id): continue
-			var w := weapon(r, fac, str(id))
-			wrows.append([str(w["n"]), weapon_value(w), weapon_detail(r, w)])
-		weapon_groups.append({"title": name, "rows": wrows})
+			guns.append(weapon(r, fac, str(id)))
+		var shared := shared_traits(r, guns)
+		var wrows: Array = []
+		for w in guns:
+			wrows.append([str(w["n"]), weapon_value(w), weapon_detail(r, w, not shared.has(str(w.get("trait", ""))))])
+		weapon_groups.append({"title": name, "lead": " ".join(shared.values()), "rows": wrows})
 		var srows: Array = []
 		for id in f.get("roster", []):
 			if not r.HULLS.has(id): continue
@@ -187,6 +232,22 @@ static func _row(parent: Control, row: Array, k: float) -> void:
 		Kit.append_text(parent, str(row[2]), "Help", "detail", k)
 
 
+# A faint hairline between two rows, so a name tracks across to its value (issue 1454 run 1b, Neon).
+static func _divider(parent: Control, k: float) -> void:
+	var d := ColorRect.new()
+	d.color = Color(GS.SHEET_HAIR, 0.6)
+	d.custom_minimum_size = Vector2(0, maxi(1, Kit.px(1, k)))
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	d.set_meta("rules_divider", true)
+	parent.add_child(d)
+
+
+static func _rows(parent: Control, rows: Array, k: float) -> void:
+	for i in rows.size():
+		if i > 0: _divider(parent, k)
+		_row(parent, rows[i], k)
+
+
 # Builds the page into parent (the How to play text column). Faction groups fold behind a disclosure each so the page
 # stays short; open_all unfolds them (the picture job and the check).
 static func build(parent: VBoxContainer, k: float, open_all := false) -> void:
@@ -199,12 +260,12 @@ static func build(parent: VBoxContainer, k: float, open_all := false) -> void:
 		parent.add_child(Kit.section(str(sec["title"]), k))
 		if str(sec["lead"]) != "":
 			Kit.append_text(parent, str(sec["lead"]), "Help", "detail", k)
-		for row in sec["rows"]:
-			_row(parent, row, k)
+		_rows(parent, sec["rows"], k)
 		for g in sec["groups"]:
 			var box := Kit.disclosure(parent, str(g["title"]), "Help", k)
 			box.set_meta("rules_group", str(sec["title"]) + "/" + str(g["title"]))
-			for row in g["rows"]:
-				_row(box, row, k)
+			if str(g.get("lead", "")) != "":
+				Kit.append_text(box, str(g["lead"]), "Help", "detail", k)
+			_rows(box, g["rows"], k)
 			if open_all:
 				box.show()

@@ -255,9 +255,19 @@ func _run() -> void:
 		await _wait(0.5)
 		if first != null and is_instance_valid(host.ui._page_scroll):
 			var sc: ScrollContainer = host.ui._page_scroll
-			sc.scroll_vertical = int(first.get_global_rect().position.y - sc.get_global_rect().position.y) - 40
+			sc.scroll_vertical += int(first.get_global_rect().position.y - sc.get_global_rect().position.y) - 40
 		await _wait(0.5)
 		await _shot("REF1_rules_sunward", "%s, UI scale Normal, Rules reference: Sunward rules and guns opened" % res)
+		# issue 1454 run 1b: the Ships group opened (Sunward's line), scrolled to its disclosure
+		var ships_link: Control = null
+		for bx in host.ui.page_box.find_children("*", "VBoxContainer", true, false):
+			if str(bx.get_meta("rules_group", "")) == "Ships/" + sun:
+				ships_link = bx.get_parent().get_child(bx.get_index() - 1)
+		if ships_link != null and is_instance_valid(host.ui._page_scroll):
+			var sc2: ScrollContainer = host.ui._page_scroll
+			sc2.scroll_vertical += int(ships_link.get_global_rect().position.y - sc2.get_global_rect().position.y) - 40
+		await _wait(0.5)
+		await _shot("REF1_rules_ships", "%s, UI scale Normal, Rules reference: Sunward ships opened" % res)
 		main.settings["ui_scale"] = 1.3
 		UiScale.set_player(1.3)
 		root.get_viewport().size_changed.emit()

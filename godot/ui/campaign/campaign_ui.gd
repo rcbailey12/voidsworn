@@ -549,7 +549,7 @@ func render() -> void:
 			body = _battle_stub(pg["data"]) if (C.modal_d == null or C.modal_d["kind"] == "retreat") else Control.new()
 		"legacy": body = _kit_page(_legacy(), 1440, [kbtn("Back", "title", "", "back")])
 		"lineage": body = _kit_page(_lineage(pg["data"]["id"]), 1440, [kbtn("Back", "progTab", "mastery", "back"), kbtn("Reset line: " + C.numstr(C.lineageRespecCost(pg["data"]["id"])) + " renown", "offerRespec", pg["data"]["id"], "quiet")])
-		"help": body = _kit_page(_help(), 1120, [kbtn("Back", "title", "", "back")])
+		"help": body = _kit_page(_help(), 1120, [kbtn("Back", "title", "", "back")], false)
 		"end": body = _end(pg["data"])
 		_: body = lbl("")
 	page_box.add_child(body)
@@ -621,6 +621,14 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 			_focus_opener = false
 			var ro = _live_child("RunOptionsButton")
 			if ro != null: ro.grab_focus(); return
+	# How to play: after a topic switch, and when nothing else keeps focus, the active topic's tab takes it, so only one tab
+	# looks picked (issue 1454 run 1b)
+	if C.page.get("kind") == "help":
+		var tab = _live_child(_help_tab_name(_help_topic))
+		if tab != null and (_help_focus_tab or ModalFocus.find_focus_key(page_box, keep_key) == null):
+			_help_focus_tab = false
+			tab.grab_focus()
+			return
 	if _restore_focus(page_box, sc, keep_key, point): return
 	if C.page.get("kind") == "end":
 		var exit = _end_primary(page_box)
@@ -679,7 +687,9 @@ func _first_button(n: Node) -> Control:
 # The desk's frame: the ledger veil, one centred column that scrolls, and a fixed bar below it that never moves (Back on the
 # left, the page's other quiet actions beside it). Card rows become kit grids (Kit.card_grid): one width, one height per
 # row, actions pinned to the card's foot.
-func _kit_page(inner: Control, maxw: float, left_btns: Array) -> Control:
+# scroll false (How to play, issue 1454 run 1b): the page does not scroll as a whole; inner fills the space above the bar and
+# scrolls its own content column (it sets _page_scroll itself), so its header and topic rail stay put.
+func _kit_page(inner: Control, maxw: float, left_btns: Array, scroll := true) -> Control:
 	var vs = get_viewport().get_visible_rect().size
 	var host = Control.new(); host.set_anchors_preset(Control.PRESET_FULL_RECT); host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	host.theme = Kit.theme(k)
@@ -687,12 +697,17 @@ func _kit_page(inner: Control, maxw: float, left_btns: Array) -> Control:
 	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
 	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(maxw)))
 	var left = (vs.x - cw) * 0.5
-	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.follow_focus = true
-	sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(28); sc.offset_bottom = -px(96)
-	host.add_child(sc); _page_scroll = sc
-	var row = HBoxContainer.new(); row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(row)
-	var lm = Control.new(); lm.custom_minimum_size.x = left; row.add_child(lm)
-	inner.custom_minimum_size.x = cw; row.add_child(inner)
+	if scroll:
+		var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.follow_focus = true
+		sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(28); sc.offset_bottom = -px(96)
+		host.add_child(sc); _page_scroll = sc
+		var row = HBoxContainer.new(); row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(row)
+		var lm = Control.new(); lm.custom_minimum_size.x = left; row.add_child(lm)
+		inner.custom_minimum_size.x = cw; row.add_child(inner)
+	else:
+		inner.anchor_right = 1.0; inner.anchor_bottom = 1.0
+		inner.offset_left = left; inner.offset_right = -left; inner.offset_top = px(28); inner.offset_bottom = -px(96)
+		host.add_child(inner)
 	_regrid(inner, cw)
 	var bar = Kit.action_bar(k, left_btns)
 	bar.anchor_top = 1.0; bar.anchor_bottom = 1.0; bar.anchor_right = 1.0
@@ -2302,18 +2317,39 @@ var _help_topic := "The run"
 
 
 func _help() -> Control:
+	# Issue 1454 run 1b (Neon look on PR 3824): the title and the topic rail stay fixed; the topic's text sits in one UI-F2
+	# bevelled panel with one recessed well, and only that well scrolls (the theme's textured thumb).
 	var page := vbox(14)
 	page.add_child(_plain("HOW TO PLAY", "Help", "title", BONE, Kit.head_font()))
 	page.add_child(GS.rule(k))
 	var compact := get_viewport().get_visible_rect().size.x / k < 880.0
 	var outer: BoxContainer = vbox(14) if compact else hbox(28)
+	outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	page.add_child(outer)
 	var idx: Container = flow(6) if compact else vbox(4)
 	idx.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	outer.add_child(idx)
+	var frame := PanelContainer.new()
+	UiF2.style_panel(frame, UiF2.VAR_PANEL, k, 22.0, 18.0)
+	frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(frame)
+	var col := vbox(10)
+	frame.add_child(col)
+	col.add_child(_plain(_help_topic.to_upper(), "Help", "heading", BONE, Kit.head_font()))
+	var well := PanelContainer.new()
+	UiF2.recess(well, k, 18.0, 12.0)
+	well.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(well)
+	var sc := ScrollContainer.new()
+	sc.name = "HelpScroll"
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.follow_focus = true
+	well.add_child(sc)
+	_page_scroll = sc
 	var v := vbox(10)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	outer.add_child(v)
+	sc.add_child(v)
 	var topics := {"The run": []}
 	var topic := "The run"
 	for entry in HELP:
@@ -2324,11 +2360,10 @@ func _help() -> Control:
 	topics[RulesRef.TOPIC] = []   # issue 1454 REF-1: built from the live rules tables, after Keys
 	for name in topics:
 		var b := Kit.tab_button(name, k, name == _help_topic, GS.MAP_EMBER, _select_help.bind(str(name)))
-		b.name = "Help_" + str(name).replace(" ", "_").validate_node_name()
+		b.name = _help_tab_name(str(name))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		Kit.set_text_role(b, "Help", "heading", k, "action")
 		idx.add_child(b)
-	v.add_child(_plain(_help_topic.to_upper(), "Help", "heading", BONE, Kit.head_font()))
 	if _help_topic == "Keys": _help_keys(v)
 	elif _help_topic == RulesRef.TOPIC: RulesRef.build(v, k)
 	else:
@@ -2336,8 +2371,16 @@ func _help() -> Control:
 	return page
 
 
+static func _help_tab_name(topic: String) -> String:
+	return "Help_" + topic.replace(" ", "_").validate_node_name()
+
+
+var _help_focus_tab := false   # set by a topic switch: the next render focuses the active topic's tab (issue 1454 run 1b)
+
+
 func _select_help(topic: String) -> void:
 	_help_topic = topic
+	_help_focus_tab = true
 	if is_instance_valid(_page_scroll): _page_scroll.scroll_vertical = 0
 	_dirty = true
 

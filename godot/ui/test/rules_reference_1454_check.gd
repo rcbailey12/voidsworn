@@ -93,6 +93,26 @@ func _init() -> void:
 		if str(row[1]).ends_with("+33 crit"): crit_row = true
 	_check(not lance_row.is_empty() and str(lance_row[1]).ends_with("x 77") and not vigil_row.is_empty()
 		and str(vigil_row[2]).begins_with("Hull 999,") and crit_row, "a changed table number shows on the page (gun, ship, called shot)")
+	# 2b. no sentence repeats row after row (issue 1454 run 1b, Neon): within a section or a faction group each detail is
+	# said once; a trait several guns share sits once in the group's lead
+	var repeats: Array = []
+	for sec in secs:
+		if str(sec["title"]) == "Ships": continue   # each row is its own ship; two ships may share an ability by design
+		var lists: Array = [sec["rows"]]
+		for g in sec["groups"]: lists.append(g["rows"])
+		for rows in lists:
+			var seen := {}
+			for row in rows:
+				for sentence in str(row[2]).split(". ", false):
+					var key := sentence.strip_edges().trim_suffix(".")
+					if key == "" or key.begins_with("Point defense"): continue
+					if seen.has(key): repeats.append("%s: %s" % [sec["title"], key.left(50)])
+					seen[key] = true
+	_check(repeats.is_empty(), "no detail sentence repeats inside a section or group (%s)" % [repeats])
+	var sun_lead := ""
+	for g in weapons["groups"]:
+		if str(g["title"]) == str(r.FACTIONS["voidsworn"]["n"]): sun_lead = str(g.get("lead", ""))
+	_check(sun_lead.contains(str(r.TB.WTRAITS["las"]["d"])), "a shared gun trait is stated once in the faction lead (%s)" % sun_lead)
 	# 3. the Controls, inside the Help caps
 	var box := VBoxContainer.new()
 	RR.build(box, 1.0, true)
@@ -101,6 +121,13 @@ func _init() -> void:
 	for n in box.find_children("*", "VBoxContainer", true, false):
 		if n.has_meta("rules_group"): groups += 1
 	_check(labels.size() > 100 and groups == r.FACTIONS.size() * 3, "the page builds: %d labels, %d folded faction groups" % [labels.size(), groups])
+	# each group's disclosure link sits right before it and the group indents its rows behind a rail
+	var linked := 0
+	for n in box.find_children("*", "VBoxContainer", true, false):
+		if not n.has_meta("rules_group"): continue
+		var link: Node = n.get_parent().get_child(n.get_index() - 1)
+		if link is Button and link.has_meta("disclosure") and n is Kit.DisclosureBox and (n as Kit.DisclosureBox).indent > 0: linked += 1
+	_check(linked == groups, "every faction group follows its disclosure link and is indented (%d of %d)" % [linked, groups])
 	var over: Array = []
 	for l in labels:
 		var role := str((l as Label).get_meta("text_role", ""))
