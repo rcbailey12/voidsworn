@@ -17,8 +17,9 @@ Start here: [HB1 beside HF1D at true scale and battle-camera size](hb1_vs_hf1d.j
 
 Files: design `tools/blender/build_sheets/ships/hegemony_HB1.py`, inventory `hegemony_HB1_inv.py`, beauty camera
 `hegemony_HB1_camera.json`, recipe entry `tools/recipe/ships/hegemony_HB1.json` (`"reference": "sheet"`: Colab dumps this
-sheet's own outline, never a cached one), the Meridian kit's bomb cassette (`tools/blender/kits/hegemony/parts.py`
-`rocket_rack(..., variant=1)`, `_bomb_cassette`), the comparison tool `contrib/opus/tools/issue3910/compare.py`.
+sheet's own outline, never a cached one), the bomb cassette `_bomb_cassette` in the design file itself (built from the
+Meridian kit's helpers; the kit file is unchanged, so no other Meridian bake goes stale, R584), the comparison tool
+`contrib/opus/tools/issue3910/compare.py`.
 
 ## Size (scale.md wins)
 
