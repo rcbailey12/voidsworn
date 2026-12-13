@@ -39,7 +39,8 @@ func _parts() -> Array:
 	var lg = h.ledger
 	if lg != null and lg.is_visible_in_tree() and lg.modulate.a > 0.05:
 		var off: Vector2 = lg.get_global_position()
-		if not lg.playing:
+		# The enemy turn keeps the deck on screen (ship card, paused orders, acting ship), so it is checked too.
+		if not lg.playing or lg.enemy_turn():
 			if lg.ship_r.has_area():
 				out.append(["H8 ship card", Rect2(off + lg.ship_r.position, lg.ship_r.size)])
 			if lg.weapons_r.has_area():
@@ -216,14 +217,20 @@ func _stage_in_range_damaged_enemy() -> String:
 			if placed:
 				break
 	# Apply real rules section damage (MID damaged, ENG broken) and partial shields so H6-B damage visuals show.
+	var hull_lost := 0
 	if foe.get("sec") is Dictionary:
 		var mid_sec: Dictionary = foe["sec"].get("mid", {})
 		var eng_sec: Dictionary = foe["sec"].get("eng", {})
 		if not mid_sec.is_empty() and int(mid_sec.get("hp", 0)) == int(mid_sec.get("max", 0)):
 			var mid_dmg := maxi(1, int(round(float(mid_sec["max"]) * 0.45)))
 			rules.damageSection(foe, "mid", mid_dmg, null)
+			hull_lost += mid_dmg
 		if not eng_sec.is_empty() and not bool(eng_sec.get("broken", false)):
+			hull_lost += int(eng_sec.get("hp", 0))
 			rules.damageSection(foe, "eng", int(eng_sec.get("hp", 0)), null)
+	# The same hits come off the hull, as they would in a real exchange, so the card's HULL line agrees.
+	if hull_lost > 0:
+		foe["hp"] = maxi(1, int(foe["hp"]) - hull_lost)
 	if float(foe.get("shMax", 0)) > 0.0:
 		foe["shp"] = maxi(1, int(round(float(foe["shMax"]) * 0.6)))
 		rules.syncShields(foe)
@@ -268,9 +275,43 @@ func _check_fire_tips(moment: String) -> void:
 	_note(before == after, "%s: checking tips leaves battle state and RNG unchanged" % moment)
 
 
+# Issue 3370 run 4: project.godot opens the game maximized (window/size/mode=2), which turned a requested
+# --resolution 1920x1080 capture into the desktop's 2560x1377. The shot run alone forces a plain window at the
+# requested size (-- --ui-size WxH, else the engine's --resolution); the players' default stays maximized.
+func _requested_size() -> Vector2i:
+	var want := str(b.args.get("ui-size", b.args.get("window", "")))
+	if want == "":
+		var cl := OS.get_cmdline_args()
+		var i := cl.find("--resolution")
+		if i >= 0 and i + 1 < cl.size():
+			want = str(cl[i + 1])
+	var p := want.to_lower().split("x")
+	if p.size() != 2 or not p[0].is_valid_int() or not p[1].is_valid_int():
+		return Vector2i.ZERO
+	return Vector2i(int(p[0]), int(p[1]))
+
+
+func _force_window() -> void:
+	var want := _requested_size()
+	if want == Vector2i.ZERO:
+		return
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_size(want)
+	else:
+		get_window().size = want
+	for i in 60:
+		await get_tree().process_frame
+		if Vector2i(b.get_viewport().get_visible_rect().size) == want:
+			break
+	var got := Vector2i(b.get_viewport().get_visible_rect().size)
+	_note(got == want, "window forced to the requested %dx%d (got %dx%d)" % [want.x, want.y, got.x, got.y])
+
+
 func run(battle) -> void:
 	b = battle
 	dir = str(b.args.get("ui-shots", "user://ui_shots"))
+	await _force_window()
 	while b.api == null or b.warming:
 		await get_tree().process_frame
 	while b.opening:

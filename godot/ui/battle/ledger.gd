@@ -838,6 +838,7 @@ func _ship_card(r: Rect2) -> void:
 		right_cursor -= sh_used + px(8)
 	var hp_txt := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
 	var hp_w := _right(right_cursor, num_y, hp_txt, f_num, 17, hull_col, "figure")
+	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col)
 	right_cursor -= hp_w + px(8)
 
 	var nm := str(ship.get("name", ""))
@@ -871,13 +872,16 @@ func _integrity_header(right_x: float, y: float, shp: float, sh_max: float) -> f
 		return 0.0
 	var sh_txt := "%d / %d" % [roundi(shp), roundi(sh_max)]
 	var w := _right(right_x, y, sh_txt, f_num, 17, GLACIER, "shield")
-	if not deck_collapsed:
-		var ic_sz := 20.0
-		var ic_x := right_x - w - px(ic_sz) - px(4)
-		var ic_y := roundf(y + (_text_h(f_num, 17) - px(ic_sz)) * 0.5)
-		_glyph("shield_mark", Vector2(ic_x, ic_y), ic_sz, GLACIER)
-		w += px(ic_sz) + px(4)
-	return w
+	return w + _header_icon(right_x - w, y, "shield_mark", GLACIER)
+
+
+# Authored hull or shield mark just left of a header number, on both deck states, so the numbers never stand bare.
+func _header_icon(num_left: float, y: float, id: String, col: Color) -> float:
+	var ic_sz := 16.0 if deck_collapsed else 20.0
+	var ic_x := num_left - px(ic_sz) - px(4)
+	var ic_y := roundf(y + (_text_h(f_num, 17) - px(ic_sz)) * 0.5)
+	_glyph(id, Vector2(ic_x, ic_y), ic_sz, col)
+	return px(ic_sz) + px(4)
 
 
 func _integrity(bar_area: Rect2, shp: float, sh_max: float, tag := "") -> void:
@@ -939,17 +943,57 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 		"sections": secs,
 		"flip": false,
 	})
-	if not secs.is_empty():
-		var zone_w := doll_r.size.x / 3.0
-		var labels := ["ENG", "MID", "PROW"]
-		var sec_idx := [2, 1, 0]
-		for i in 3:
-			var si: Dictionary = secs[sec_idx[i]] if sec_idx[i] < secs.size() else {}
-			var lost := bool(si.get("lost", false))
-			var lw := _width(labels[i], f_med, 17)
-			var lx := roundf(doll_r.position.x + zone_w * (i + 0.5) - lw * 0.5)
-			var ly := roundf(doll_r.get_center().y - _text_h(f_med, 17) * 0.5)
-			_text(lx, ly, labels[i], f_med, 17, TEXT2 if lost else TEXT, "", false, true)
+	if secs.is_empty():
+		return
+	# Labels sit inside the hull silhouette, at each zone's own centre (same placement as the H6-B card).
+	var doll := H5.paper_doll(str(ship.get("code", "")), false)
+	if doll.is_empty():
+		return
+	var img_r := _doll_image_rect(doll_r, doll)
+	var hf: Rect2 = doll.get("hull_frac", Rect2(0.05, 0.1, 0.9, 0.8))
+	var hull_r := Rect2(img_r.position + img_r.size * hf.position, img_r.size * hf.size)
+	var zrects: Dictionary = doll.get("zone_rects", {})
+	var zcenters: Dictionary = doll.get("zone_centers", {})
+	var zsolid: Dictionary = doll.get("zone_solid", {})
+	var keys := ["eng", "mid", "prow"]
+	var sec_idx := [2, 1, 0]
+	var lh := _text_h(f_med, 17)
+	for i in 3:
+		var zk: String = keys[i]
+		var si: Dictionary = secs[sec_idx[i]] if sec_idx[i] < secs.size() else {}
+		var lost := bool(si.get("lost", false))
+		var zr: Rect2
+		if zrects.has(zk):
+			var zf: Rect2 = zrects[zk]
+			zr = Rect2(img_r.position + img_r.size * zf.position, img_r.size * zf.size)
+		else:
+			var zw := hull_r.size.x / 3.0
+			zr = Rect2(hull_r.position.x + zw * i, hull_r.position.y, zw, hull_r.size.y)
+		var c := zr.get_center()
+		if zcenters.has(zk):
+			c = img_r.position + img_r.size * (zcenters[zk] as Vector2)
+		var lab: String = ["ENG", "MID", "PROW"][i]
+		var lw := _width(lab, f_med, 17)
+		var min_lx := maxf(hull_r.position.x + px(3), zr.position.x + px(2))
+		var max_lx := minf(hull_r.end.x - lw - px(3), zr.end.x - lw - px(2))
+		var lx := roundf(clampf(c.x - lw * 0.5, min_lx, maxf(min_lx, max_lx)))
+		var min_ly := hull_r.position.y + px(1)
+		var max_ly := hull_r.end.y - lh - px(1)
+		var ly := roundf(clampf(c.y - lh * 0.5, min_ly, maxf(min_ly, max_ly)))
+		# Solid intact or damaged hull: dark ink straight on the tinted silhouette.
+		# Broken or too-thin hull: light text on the authored section_plate inset (never a code-drawn box).
+		var plate := lost or not bool(zsolid.get(zk, false))
+		_text(lx, ly, lab, f_med, 17, TEXT if plate else H5.SEC_INK, "section", false, plate)
+
+
+func _doll_image_rect(bounds: Rect2, doll: Dictionary) -> Rect2:
+	var aspect := float(doll.get("aspect", 3.0))
+	var draw_w := bounds.size.x
+	var draw_h := draw_w / maxf(0.5, aspect)
+	if draw_h > bounds.size.y:
+		draw_h = bounds.size.y
+		draw_w = draw_h * aspect
+	return Rect2(bounds.get_center() - Vector2(draw_w, draw_h) * 0.5, Vector2(draw_w, draw_h))
 
 
 func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
@@ -974,7 +1018,8 @@ func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
 		var lw := _width(labels[i], f_med, 17)
 		var lx := roundf(cr.get_center().x - lw * 0.5)
 		var ly := roundf(cr.get_center().y - _text_h(f_med, 17) * 0.5)
-		_text(lx, ly, labels[i], f_med, 17, TEXT2 if lost else TEXT, "", false, true)
+		# The tile is light authored metal tinted by state, so intact and damaged take dark ink; broken is hatched dark.
+		_text(lx, ly, labels[i], f_med, 17, TEXT if lost else H5.SEC_INK, "section", lost)
 
 	var doll_x := ix + blocks_w + px(8)
 	var doll_r := Rect2(doll_x, iy, maxf(px(40), well_r.end.x - pad - doll_x), ih)
@@ -1258,6 +1303,15 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	_text(roundf(r.get_center().x - lw * 0.5), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
+# The single-letter hotkey an order names in its "(B)" tip head, for its keycap; "" when it has none.
+static func _order_key(tip_head: String) -> String:
+	var open := tip_head.rfind("(")
+	var close := tip_head.rfind(")")
+	if open < 0 or close != open + 2:
+		return ""
+	return tip_head.substr(open + 1, 1).to_upper()
+
+
 func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 	var by_slot := {}
 	if not card.is_empty():
@@ -1292,7 +1346,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				"tip": tip_head + ("\n" + body if body != "" else ""),
 				"glyph": key if id in ["rotl", "rotr"] else Icons.order(key),
 				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0)),
-				"key": "Q" if id == "rotl" else ("E" if id == "rotr" else ""),
+				"key": "Q" if id == "rotl" else ("E" if id == "rotr" else _order_key(tip_head)),
 			}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var cmd_name := str(cmd.get("label", "Command"))
@@ -1418,16 +1472,19 @@ func _enemy_paused_orders(r: Rect2) -> void:
 	var labels := PackedStringArray(["End ship", "Next ship"])
 	for o in ship.get("orders", []):
 		var id := str(o.get("act", ""))
-		if id == "rotr" or id in ["ram", "board"]:
+		if id in ["ram", "board"]:
 			continue
 		var label := _without_key(str(o.get("text", "")))
 		var ability := str(o.get("ability", ""))
+		# Same words as the H8 orders panel (_collect_orders), not the old KEEL ones.
 		if id == "rotl":
-			label = "Turn"
+			label = "Turn L"
+		elif id == "rotr":
+			label = "Turn R"
 		elif ability == "reload":
 			label = "Reload"
 		elif ability == "focus":
-			label = "Focus fire"
+			label = "Focus"
 		labels.append(label)
 	var order_y := y + px(28 + gun_rows * 24)
 	var cols := 2 if w < px(280) else 3
@@ -1725,7 +1782,7 @@ func _draw() -> void:
 		var p := Vector2(it.x, it.y + it.asc)
 		if bool(it.get("backing", false)):
 			var bg_r := Rect2(it.x - px(4), it.y - px(1), it.w + px(8), it.h + px(2))
-			draw_rect(bg_r, Color(H5.WELL_BASE, 0.86))
+			draw_style_box(H5.section_plate_box(), bg_r)
 		if bool(it.edge):
 			draw_string_outline(it.f, p, it.t, HORIZONTAL_ALIGNMENT_LEFT, -1, int(px(it.size)), int(maxf(2.0, px(3))), Brand.KEEL_TEXT_EDGE)
 		draw_string(it.f, p, it.t, HORIZONTAL_ALIGNMENT_LEFT, -1, int(px(it.size)), it.col)
@@ -1787,7 +1844,7 @@ func _paint_section_tile(m: Dictionary) -> void:
 			draw_rect(r, Color("#260e0d"))
 		draw_rect(r, H5.SEC_BROKEN_EDGE, false, maxf(1.5, px(1.5)))
 	else:
-		var plate := H5.theme_tex("section_plate")
+		var plate := H5.theme_tex("section_tile")
 		if plate != null:
 			draw_texture_rect(plate, r, false, m.col)
 		else:
@@ -1799,13 +1856,7 @@ func _paint_paper_doll(m: Dictionary) -> void:
 	var doll := H5.paper_doll(str(m.code), bool(m.flip))
 	if doll.is_empty():
 		return
-	var aspect := float(doll.get("aspect", 3.0))
-	var draw_w := bounds.size.x
-	var draw_h := draw_w / maxf(0.5, aspect)
-	if draw_h > bounds.size.y:
-		draw_h = bounds.size.y
-		draw_w = draw_h * aspect
-	var hull_r := Rect2(bounds.get_center() - Vector2(draw_w, draw_h) * 0.5, Vector2(draw_w, draw_h))
+	var hull_r := _doll_image_rect(bounds, doll)
 
 	# Zero circular shield halos: shields read via the horizontal Glacier bar below the well.
 	var secs: Array = m.sections

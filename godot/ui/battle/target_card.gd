@@ -724,6 +724,10 @@ func _layout_pinned_card() -> void:
 		_add_item(chip_x, mod_y, "-%d%% AIM" % aim_cost, f_num, 17.0, mod_col, "called_mod")
 		if picked_sec != "":
 			_add_right(chip_x + chip_col_w, mod_y, picked_sec.to_upper(), f_med, 17.0, EMBER, "called_mod")
+		else:
+			# Issue 3370 run 4 (Neon r3): before a section is picked the cost needs its name, not bare numbers.
+			_add_right(chip_x + chip_col_w, mod_y, "CALLED", f_med, 17.0, TEXT2, "called_mod")
+			_add_right(chip_x + chip_col_w, mod_y + mod_step, "SHOT", f_med, 17.0, TEXT2, "called_mod")
 		_add_item(chip_x, mod_y + mod_step, "+%d%% CRIT" % crit_bonus, f_num, 17.0, mod_col, "called_mod")
 		hits.append({"r": Rect2(chip_x, mod_y, chip_col_w, mod_step * 2.0), "act": "", "arg": null,
 			"tip": "Called shot: hull hits target the chosen section (-%d%% aim, +%d%% crit). Click PROW, MID, or ENG on the hull; click again to clear." % [aim_cost, crit_bonus]})

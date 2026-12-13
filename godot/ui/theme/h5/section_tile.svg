@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <!-- H8-5 section status tile: light raised metal plate, tinted by section state in code (white = no change). -->
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#f1efea"/>
+      <stop offset="1" stop-color="#d9d5cc"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="48" height="48" rx="2" fill="#2a2520"/>
+  <rect x="1" y="1" width="46" height="46" rx="1.5" fill="url(#face)"/>
+  <rect x="1" y="1" width="46" height="2" fill="#ffffff"/>
+  <rect x="1" y="1" width="2" height="46" fill="#ffffff" fill-opacity="0.7"/>
+  <rect x="1" y="44" width="46" height="3" fill="#8f8a80"/>
+  <rect x="45" y="1" width="2" height="46" fill="#a39e94"/>
+  <path d="M1 7 L7 1" stroke="#b9b4aa" stroke-width="1"/>
+  <path d="M41 47 L47 41" stroke="#6f6a62" stroke-width="1"/>
+</svg>

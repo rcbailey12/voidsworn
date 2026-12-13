@@ -10986,7 +10986,7 @@ func _hover_ship_info(uid: String) -> Dictionary:
 static func _section_damage_summary(parts: Array[Dictionary]) -> String:
 	var dmg_items := PackedStringArray()
 	for part in parts:
-		var lbl := str(part.get("label", "")).to_upper()
+		var lbl := str(part.get("label", part.get("cell", ""))).to_upper()
 		if bool(part.get("lost", false)):
 			dmg_items.append("%s BROKEN" % lbl)
 		elif float(part.get("fraction", 1.0)) < 0.999:
@@ -11417,7 +11417,9 @@ func _snap(name: String) -> void:
 	DirAccess.make_dir_recursive_absolute(shots_dir)
 	shot_n += 1
 	var p := shots_dir.path_join("%02d_%s.png" % [shot_n, name])
-	preload("res://tools/picture_provenance.gd").save_png(img, p, preload("res://tools/picture_provenance.gd").capture_stage())
+	# Issue 3370 run 4 (Neon r3): UI stills put the provenance strip in a footer under the frame, so it never
+	# covers the bottom deck (ship card shield bar, MOVE strip) the look has to read.
+	preload("res://tools/picture_provenance.gd").save_png(img, p, preload("res://tools/picture_provenance.gd").capture_stage(), args.has("ui-shots"))
 	print("[shots] ", p)
 
 

@@ -31,8 +31,8 @@ static func clear_static() -> void:
 	_hatch_img = null
 
 
-static func theme_tex(name: String, svg_scale := 2.0) -> Texture2D:
-	return _load_svg(THEME_DIR + name + ".svg", svg_scale)
+static func theme_tex(name: String, svg_scale := 2.0, mipmaps := true) -> Texture2D:
+	return _load_svg(THEME_DIR + name + ".svg", svg_scale, mipmaps)
 
 
 static func icon_tex(name: String, svg_scale := 2.0) -> Texture2D:
@@ -53,15 +53,17 @@ static func arc_icon(arc: String) -> Texture2D:
 			return icon_tex("arc_turret")
 
 
-static func _load_svg(path: String, svg_scale := 2.0) -> Texture2D:
-	var key := "%s@%.1f" % [path, svg_scale]
+# 9-patch frames load with mipmaps off: a stretched frame samples a smaller mip and its thin bevel edges wash out.
+static func _load_svg(path: String, svg_scale := 2.0, mipmaps := true) -> Texture2D:
+	var key := "%s@%.1f%s" % [path, svg_scale, "" if mipmaps else ":nomip"]
 	if _tex.has(key):
 		return _tex[key]
 	var tex: Texture2D = null
 	if FileAccess.file_exists(path):
 		var im := Image.new()
 		if im.load_svg_from_string(FileAccess.get_file_as_string(path), svg_scale) == OK:
-			im.generate_mipmaps()
+			if mipmaps:
+				im.generate_mipmaps()
 			tex = ImageTexture.create_from_image(im)
 	if tex == null and ResourceLoader.exists(path, "Texture2D"):
 		var loaded = load(path)
@@ -76,7 +78,7 @@ static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_sc
 	if _boxes.has(key):
 		return _boxes[key]
 	var sb := StyleBoxTexture.new()
-	sb.texture = theme_tex(name, svg_scale)
+	sb.texture = theme_tex(name, svg_scale, false)
 	sb.draw_center = draw_center
 	sb.texture_margin_left = margin
 	sb.texture_margin_right = margin
