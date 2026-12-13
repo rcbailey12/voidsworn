@@ -714,7 +714,7 @@ def _project(sc):
         return source[i:source.index(end, i)]
 
     scope = dict(sc=sc, bpy=bpy, bmesh=bmesh, BVHTree=BVHTree, Vector=Vector,
-                 np=np, json=json, die=die, WING=False)
+                 np=np, json=json, die=die, WING=False, UNBAKED=True)  # a stage 4 blend: no baked atlas yet
     exec(block('BREACH_CLEAR =', '\n') + '\n' +
          block('src = [o for o in sc.objects', 'if not hull_src:') +
          block('def world_bvh(', 'def core_point(') +

@@ -50,7 +50,7 @@ def projected(sc, spec):
     game = spec['game_ship']
     cls = gamedata.ship_attr(game, 'cls', default='Cruiser')
     env = dict(sc=sc, bpy=bpy, bmesh=bmesh, Vector=Vector, BVHTree=BVHTree, np=np, json=json,
-               os=os, WING=False, die=fail, HP_CONTRACT=hardpoints, FAC='ithar', CLS=cls,
+               os=os, WING=False, UNBAKED=True, die=fail, HP_CONTRACT=hardpoints, FAC='ithar', CLS=cls,
                GAME=game, CODE=spec['game_code'], TURRETS=turrets, SHARED=str(BLENDER / 'kits/shared'),
                HP=json.loads(sc['r209_hp']), WEAPONS=gamedata.weapons(game),
                HANGAR=int(gamedata.ship_attr(game, 'hangar', default=0) or 0),
