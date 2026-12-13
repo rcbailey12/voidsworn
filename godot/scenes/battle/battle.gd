@@ -244,7 +244,7 @@ var softlock_s := 60.0
 # ---- F1 activation layer (UI only; the rules are untouched): the ship that is up, a rehearsed move, a target
 var plan = null               # a rehearsed move: the reach state the ghost shows; nothing goes to the rules until it is confirmed
 var plan_k := ""              # its hex
-var target := ""              # the enemy the ship that is up has targeted: the odds show; a second click, Enter or Fire commits
+var target := ""              # the enemy the ship that is up has targeted: the odds show; Enter or Fire commits; a second click closes its card (H6-B)
 var _pinned_uid := ""         # H6-B (R570): the one ship whose floating target card is pinned beside it
 var atk = null                # a rehearsed attack-move on that target: {st, n, of} (the target is out of reach from here)
 # Issue 1589 (Ryan, Nov 22 2026): the whole turn is planned on the ghost, then one commit plays it as one event. aims are the
@@ -5259,8 +5259,10 @@ func _aim_on(a_id, t_id, land: Dictionary) -> void:
 	if not aim.is_empty():
 		_aim_off(aim["land"])   # the last volley's tail is still landing: it lets go now
 	aim = {"a": str(a_id), "t": str(t_id), "land": land}
-	if views.has(t_id):
-		views[t_id].set_selected(true, AIM_RING)
+	# Issue 3370 run 4 (Astra on PR 3866): incoming fire marks its victim the same way as player fire, with the hex
+	# highlight and the angular brackets (_overlay, _ship_plates); no ring on the ship.
+	if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
+		_overlay()
 
 
 # Only the volley that set the marker clears it (an earlier volley's late hit on the same ship leaves it alone).
@@ -6728,13 +6730,15 @@ func _overlay() -> void:
 	if not _can_act():
 		_clear_overlay()
 		var fire_rings := {}
-		if not _fire_aim.is_empty() and not showcase:
-			var ft := str(_fire_aim.get("t", ""))
+		# Player fire, else an enemy volley (issue 3370 run 4): same hex highlight on target and shooter.
+		var shown_aim: Dictionary = _fire_aim if not _fire_aim.is_empty() else aim
+		if not shown_aim.is_empty() and not showcase:
+			var ft := str(shown_aim.get("t", ""))
 			var fu: Dictionary = VU.get(ft, {})
 			if not fu.is_empty() and not bool(fu.get("dead", false)) and (fu.has("foot") or (fu.has("q") and fu.has("r"))):
 				for h in fu.get("foot", [fu]):
 					fire_rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_ON
-			var fa := str(_fire_aim.get("a", ""))
+			var fa := str(shown_aim.get("a", ""))
 			var au: Dictionary = VU.get(fa, {})
 			if not au.is_empty() and not bool(au.get("dead", false)) and (au.has("foot") or (au.has("q") and au.has("r"))):
 				for h in au.get("foot", [au]):
@@ -9701,10 +9705,9 @@ func _refresh_ui() -> void:
 			("  ·  [color=#e8eee0]%s[/color] is up" % _name(up)) if up != "" else "", maxi(0, pend - (1 if up != "" and not VU.get(up, {}).get("active", false) else 0))])
 	for id in views:
 		var sv = views[id]
-		# the ship that is up: the Hollow Sun's ember (issue 271, R191 retires lime); an enemy volley's target keeps its
-		# danger ring through a refresh (issue 1211)
-		var aimed := not aim.is_empty() and str(id) == str(aim["t"])
-		sv.set_selected(id == sel or aimed, AIM_RING if aimed else EMBER_3D)
+		# the ship that is up: the Hollow Sun's ember (issue 271, R191 retires lime). An enemy volley's target is marked
+		# by its hex highlight and brackets, never a ring (issue 3370 run 4; issue 1211 kept only the record).
+		sv.set_selected(id == sel, EMBER_3D)
 	_overlay()
 	_tutorial()
 	# F1: a click changes what the hovered thing means (targeted, planned): refresh its tip without waiting for the mouse
@@ -9857,19 +9860,19 @@ func _card_info() -> Dictionary:
 		btns.append({"text": "Clear plan (Esc)", "act": "cancel", "on": true})
 		keys = "Enter plays · Backspace undoes · Esc clears"
 	elif fired and bear > 0:
-		hint = "%d gun%s still ready. Click an enemy with a red ring to target it, or end the ship (Space)." % [bear, "" if bear == 1 else "s"]
+		hint = "%d gun%s still ready. Click an enemy on a red hex to target it, or end the ship (Space)." % [bear, "" if bear == 1 else "s"]
 		say = "%d gun%s still ready: pick another target, or end the ship." % [bear, "" if bear == 1 else "s"]
 	elif fired:
 		hint = "Fired. %s or end the ship (Space)." % ("It can still slip %d hex%s: click a blue hex," % [mleft, "" if mleft == 1 else "es"] if mleft > 0 else "Use its ability, board, ram")
 		say = ("Fired. It can still slip %d hex%s." % [mleft, "" if mleft == 1 else "es"]) if mleft > 0 else "Fired."
 	elif bear > 0 and mleft > 0:
-		hint = "Click a blue hex to plan a move, or an enemy with a red ring to target it (ships move, then fire)." + (" B braces instead." if can_brace else "")
-		say = "Click a blue hex to move, or an enemy with a red ring to target it."
+		hint = "Click a blue hex to plan a move, or an enemy on a red hex to target it (ships move, then fire)." + (" B braces instead." if can_brace else "")
+		say = "Click a blue hex to move, or an enemy on a red hex to target it."
 	elif bear > 0:
-		hint = "No movement left. Click an enemy with a red ring to target it, " + ("brace (B), " if can_brace else "") + "or end the ship (Space)."
-		say = "No movement left. Click an enemy with a red ring to target it."
+		hint = "No movement left. Click an enemy on a red hex to target it, " + ("brace (B), " if can_brace else "") + "or end the ship (Space)."
+		say = "No movement left. Click an enemy on a red hex to target it."
 	elif mleft > 0:
-		hint = "Click a blue hex to plan a move. The aim rings update for the marked hex." + (" B braces instead." if can_brace else "")
+		hint = "Click a blue hex to plan a move. The red aim hexes update for the marked hex." + (" B braces instead." if can_brace else "")
 		say = "Click a blue hex to move. No gun bears from here yet."
 	else:
 		hint = "No movement left and no gun bears. Turn with Q/E" + (", brace (B)" if can_brace else "") + " or end the ship (Space)."
@@ -10520,6 +10523,9 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	if not kill_cut:
 		if not _fire_aim.is_empty():
 			bracket_id = str(_fire_aim.get("t", ""))
+			bracket_firing = true
+		elif not aim.is_empty():
+			bracket_id = str(aim.get("t", ""))
 			bracket_firing = true
 		elif target != "":
 			bracket_id = target

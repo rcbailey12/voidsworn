@@ -607,7 +607,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 		"Close the card with X, [b]Esc[/b], empty space, or that ship again.",
 		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
 		"[b]B[/b] brace    [b]X[/b] ram    [b]G[/b] board",
-		"[b]Enter[/b] confirm plan, or click the hex or target again.",
+		"[b]Enter[/b] confirm plan, or click the planned hex again.",
 		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
 		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
 		"",
