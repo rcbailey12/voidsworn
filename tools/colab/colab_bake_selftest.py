@@ -73,6 +73,10 @@ class Tests(unittest.TestCase):
         self.assertIn("blender-4.5.14-linux-x64.tar.xz", setup)
         checkout = "".join(nb["cells"][2]["source"])
         self.assertIn('userdata.get("GITHUB_TOKEN")', checkout)
+        # The repository is public: a missing or blocked secret clones anonymously instead of stopping the run.
+        self.assertIn("except Exception", checkout)
+        self.assertNotIn("raise RuntimeError(\"Allow this notebook", checkout)
+        self.assertIn("headers=headers", checkout)
         self.assertIn("--detach", checkout)
         self.assertNotIn("@github.com", checkout)
 
