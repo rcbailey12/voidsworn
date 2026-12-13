@@ -361,8 +361,9 @@ func _audit_debrief() -> void:
 			var timeline_node: Control = L.find_child("RunTimeline", true, false) as Control
 			check(timeline_node != null and timeline_node.is_visible_in_tree() and timeline_node.size.x > 100.0 and timeline_node.size.y >= 20.0,
 				tag + ": battle timeline present with non-zero size")
-			if timeline_node != null and timeline_node.has_meta("mark_span"):
-				var span: Vector2 = timeline_node.get_meta("mark_span")
+			if timeline_node != null:
+				check(timeline_node.has_meta("mark_span"), tag + ": timeline records its mark span")
+				var span: Vector2 = timeline_node.get_meta("mark_span", Vector2(-1, INF))
 				check(span.x >= 0.0 and span.y <= timeline_node.size.y + 1.0,
 					tag + ": timeline rings and marks stay inside the chart, off the sector labels (%s vs h=%.1f)" % [str(span), timeline_node.size.y])
 			var tex_rects: Array = L.find_children("*", "TextureRect", true, false).filter(func(t):
