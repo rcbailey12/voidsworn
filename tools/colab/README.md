@@ -52,7 +52,7 @@ The bake pin must be the publish pin or an earlier commit in its history. Each s
 
 The runner's resume fingerprint covers only a ship's recipe, build sheet and inventory, so a bake saved before a shared kit or pipeline fix still looks current. Before publishing or rebaking, run `python tools/colab/stale_bakes.py --pin <main sha> <run folders...>` (folders with `run_manifest.json`; without one, `label@<sha>=ship,ship`). It traces what feeds each saved ship from the runner's own steps at both pins (the step scripts and their imports, the ship's own files, its faction kit and the shared kit; selftests and docs never count) and prints **CURRENT**, **REBAKE** with the changed files, or **CHECKS** when only a check script changed. The summary lists ships to rebake. `--why SHIP FILE` shows how a file reaches a ship. Self-test: `python tools/colab/stale_bakes_selftest.py`.
 
-The reviewed list in `stale_bakes.py` exempts only exact before and after source hashes for changes that preserve default bakes (PR #3883, `build` and `ship_steps`). The step lists are still compared.
+The reviewed list in `stale_bakes.py` exempts only exact before and after source hashes for changes that preserve default bakes (PR #3883, `build` and `ship_steps`; PR #3911, `reference`, for every ship but `hegemony_HB1` and `hegemony_HF1D`). Each entry names the ships it leaves out, and those stay **REBAKE**. The step lists are still compared.
 
 ## What runs
 
