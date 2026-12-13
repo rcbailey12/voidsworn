@@ -20,9 +20,10 @@ func _init() -> void:
 		return "")
 	check("boss volley into the braced last capital, counter-fire kills the boss", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
 		return counter_fire(r, me, boss))
-	check("control: last capital dies, boss alive", func(r: Rules, me: Dictionary, _boss: Dictionary) -> String:
+	var control_stage := func(r: Rules, me: Dictionary, _boss: Dictionary) -> String:
 		me["hp"] = 0; r.killUnit(me, null)
-		return "", "loss", "fleet_lost")
+		return ""
+	check("control: last capital dies, boss alive", control_stage, "loss", "fleet_lost")
 	if failures > 0:
 		printerr("Boss mutual kill: FAIL (", failures, " case(s))")
 		quit(1)
