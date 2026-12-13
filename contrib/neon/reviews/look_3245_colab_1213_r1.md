@@ -124,12 +124,10 @@ Note on lighting vs geometry: Blender paint-proof studio lighting renders all si
 11. FAIL: While automated hardpoint checks pass (`0` problems) and all 3 Eclipse variants match their base hulls, weapon assemblies fail visual integration on `S10` (mismatched pale bow pipe), `S11` (smooth clay bow torpedo housing), `E11` (stalk-perched dorsal turrets), `C12` (broken yellow wireframe inside front maw), `C13` (black hole in `W2` dorsal gland), and `C14` (clay-plugged donut ports) (R241).
 
 ### Effects
-n/a (static Blender paint-proof pre-look; effects checked in Godot battle captures).
+n/a
 
 ### Sound and screens
-n/a (static Blender paint-proof pre-look; no audio or UI captured).
-
----
+n/a
 
 ## Provenance
 
