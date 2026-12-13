@@ -1512,7 +1512,7 @@ func _briefing_column() -> Control:
 	# YOUR FLEET: a recessed well; hidden it keeps only its header (and the count)
 	var hidden := _fleet_hidden_pref()
 	var fw = PanelContainer.new(); fw.name = "FleetBlock"; fw.mouse_filter = Control.MOUSE_FILTER_STOP
-	fw.add_theme_stylebox_override("panel", Frames.panel(k, 14, 10)); Frames.bevel(fw, k)
+	fw.add_theme_stylebox_override("panel", Frames.panel(k, 14, 10)); Frames.bevel(fw, k); Frames.framed(fw)
 	var fv = vbox(6); fv.mouse_filter = Control.MOUSE_FILTER_IGNORE; fw.add_child(fv)
 	var fh = row0(10)
 	var ft = _plain("YOUR FLEET" + (" (%d)" % fleet.size() if hidden else ""), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
@@ -1564,7 +1564,7 @@ func _briefing_column() -> Control:
 	_rows.clear()
 	for r in _routes: routes_v.add_child(_route_row(r))
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
-	rb.add_theme_stylebox_override("panel", Frames.panel(k, 10, 10)); Frames.bevel(rb, k)
+	rb.add_theme_stylebox_override("panel", Frames.panel(k, 10, 10)); Frames.bevel(rb, k); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
 	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(gap(2)); rv.add_child(_jump_button())
 	v.add_child(rb)
@@ -1609,7 +1609,7 @@ func _briefing_column() -> Control:
 	var ek := str(H["sector"]) + "|" + str(H["jump"]) + "|" + View.here_name(C)
 	if ek != _col_entered_key and not _reduce_motion():
 		_col_entered_key = ek
-		var blocks := [head, fw, rb]
+		var blocks := [fw, rb]   # the header is unframed (no card) and simply appears
 		var play_enter := func():
 			await get_tree().process_frame
 			for blk_n in blocks:

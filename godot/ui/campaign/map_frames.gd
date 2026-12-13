@@ -126,7 +126,13 @@ static func draw_callout(ci: CanvasItem, anchor: Vector2, at: Vector2, lines: Ar
 
 # Enter and leave: the kit's detent lock-in with its ember scan, and its shutter. Both instant under Reduce Motion.
 static func enter(c: Control, k: float) -> void:
+	if not c.has_meta("t3_style"): return   # only kit-framed blocks take the kit's settle (its scan reads the frame)
 	T3.enter(c, k)
+
+
+# Mark a block whose panel is panel() or well() as a kit frame, so enter's scan follows its chamfer.
+static func framed(c: Control, style: StringName = T3.IDENTITY) -> void:
+	c.set_meta("t3_style", style)
 
 
 static func leave(c: Control, k: float) -> Tween:
