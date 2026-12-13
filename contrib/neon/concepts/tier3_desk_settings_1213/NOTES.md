@@ -15,8 +15,12 @@ Issue #3857. All six mocks drawn on Nano Banana 3 (R581) at 1920x1080 mock size 
 
 ## Before screenshots used
 
-- **Admiral Desk before:** `docs/shots/issue-2228-codex/F3_desk_voidsworn.png` (1280x720, commit `04c951d89`, Nov 26 2026; newest Admiral Desk picture under `docs/shots/`). Note: `godot/ui/campaign/campaign_ui.gd` moved to a 2x2 portrait selector plus shared dossier in PR #3745 without adding a newer `docs/shots/` capture, so these mocks preserve every live field from both `F3_desk_voidsworn.png` and current `campaign_ui.gd` / `campaign_tables.json` (plus all four approved Nano Banana 3 Sunward portraits from `godot/portraits/painted/`).
+- **Admiral Desk before:** Live PC capture of main `F3_desk_voidsworn.png` (`C:\Users\rcbai\Downloads\voidsworn_test\ui_tier12_shots\out_20261212_204948_20536\front_end\F3_desk_voidsworn.png`, 1920x1080 Normal scale, captured `2026-12-13T04:06:35Z` on `d7110691` + working `bc2fca83`), which shows today's live 2x2 portrait + dossier layout (PR #3745) and all four installed Ryan-approved Nano Banana 3 Sunward portraits from `godot/portraits/painted/` (commit `d31f92f2`, Dec 9). Note: the newest committed Admiral Desk file under `docs/shots/` (`docs/shots/issue-2228-codex/F3_desk_voidsworn.png`, Nov 26) predates both PR #3559 and PR #3745, so the Dec 13 PC capture of main is used on `AD-1_sheet.png` to `AD-3_sheet.png`.
 - **Settings before:** `docs/shots/issue-1454/F2_settings_normal.png` (1280x720 capture of 1920x1080 Normal scale, commit `ebafa7d96`, Dec 13 2026, PR #3824; newest Settings picture under `docs/shots/`).
+
+## Real portrait verification (Board follow-up, Dec 13 18:15 UTC)
+
+In the first pass, Nano Banana 3 redrew approximations of the four Sunward portraits inside `AD-1` to `AD-3`. All three Admiral Desk mocks (`AD-1`, `AD-2`, `AD-3`) were redone so that Nano Banana 3 draws only the Tier 3 frames and layout around exact 1:1 square apertures, and the literal, unaltered, uncropped Ryan-approved portrait files from `godot/portraits/painted/` (`vex.webp`, `malek.webp`, `ashgrove.webp`, `thale.webp`, installed Dec 9 in #3559 / `d31f92f2`) are composited verbatim into every portrait aperture with zero redrawing, restyling, or cropping. `ST-1` to `ST-3` contain no portraits and are unchanged.
 
 ## Deliverables in this folder
 
@@ -27,7 +31,7 @@ For each of the six codes (`AD-1`, `AD-2`, `AD-3`, `ST-1`, `ST-2`, `ST-3`):
 
 ## Admiral Desk options (Identity screen, Tier 3 check 5)
 
-Every Admiral Desk option keeps all real fields on screen today and invents zero stats: six faction crest tabs, faction name and blurb, Battle Rule, four admirals with their real portraits and doctrines, Lineage link, passive bonus, Command ability, Mastery 0/8 bar (`0/6: next alternate fleet`), Starting Fleet count and ship silhouettes, admiral quote line, and fixed bottom bar (`Back`, `Run options`, `LAUNCH THE CRUSADE`). Every option uses matte obsidian bevels and recesses (no frosted blur, no neon glow, no faction UI chaos).
+Every Admiral Desk option keeps all real fields on screen today and invents zero stats: six faction crest tabs, faction name and blurb, Battle Rule, four admirals with their verbatim installed portraits from `godot/portraits/painted/` and doctrines, Lineage link, passive bonus, Command ability, Mastery 0/8 bar (`0/6: next alternate fleet`) and Shadow XP note (`Shadow: 25% XP while benched` shown on AD-2 and AD-3; preserved under Mastery in live Godot build for AD-1 as well), Starting Fleet count and ship silhouettes, admiral quote line, and fixed bottom bar (`Back`, `Run options`, `LAUNCH THE CRUSADE`). Every option uses matte obsidian bevels and recesses (no frosted blur, no neon glow, no faction UI chaos).
 
 ### AD-1: Command Dossier (Split Roster Rail + Hero Identity Dossier)
 
@@ -39,19 +43,19 @@ Every Admiral Desk option keeps all real fields on screen today and invents zero
   - **Check 4 (Remove every card):** Strips four repetitive boxed admiral columns down to one focal dossier and open header typography.
   - **Check 5 (Identity craft):** Puts bespoke bevel depth, recessed portrait well, and calibration detail on the hero Admiral dossier while keeping switching effortless.
 
-### AD-2: Fleet Command Table (2x2 Portrait Matrix + Drydock Fleet Bay)
+### AD-2: Fleet Command Table (2x2 Square-Portrait Matrix + Drydock Fleet Bay)
 
 - **Files:** `AD-2_sheet.png`, `AD-2_1920x1080.png`, `AD-2_crop.png`
-- **What changes:** Evolves the live PR #3745 2x2 portrait grid + dossier layout directly into Tier 3 hardware. The left 38% holds four square bevelled portrait tiles with 60-degree hex chamfers (ember top-left and bottom accent on the selected admiral). The right 62% holds a wide Identity dossier whose lower bay frames the three Starting Fleet silhouettes in individual ticked drydock bays echoing Shipyard R6.
+- **What changes:** Evolves the live PR #3745 2x2 portrait grid + dossier layout directly into Tier 3 hardware, keeping exact 1:1 square portrait bays on every tile so the verbatim `godot/portraits/painted/*.webp` files fit uncropped. The left 44% holds four bevelled commander tiles with 60-degree hex chamfers (ember top-left and full rim highlight on the selected admiral) and `Lineage` directly beneath each tile. The right 56% holds a wide Identity dossier with a large 1:1 hero portrait well, recessed Command trough, Mastery bar with `Shadow: 25% XP while benched`, and a lower drydock bay framing the three Starting Fleet silhouettes in individual bracketed slots echoing Shipyard R6.
 - **Tier 3 rules served:**
   - **Check 2 (Shared world motifs):** 60-degree hex chamfers on every selectable tile and the dossier, engraved hex-tick divider above Mastery, and ticked drydock silhouette slots matching Shipyard R6.
   - **Check 3 (5-screen grammar):** Closest structural sibling to Shipyard R6's ship-slot strip and Battle HUD H8-1's recessed bays, so all five Tier 3 screens read as one unified system with logos removed.
   - **Check 5 (Identity craft):** Tactile bevelled depth on every portrait tile, Command well, and primary CTA button.
 
-### AD-3: Unboxed Orders Sheet (Horizontal Portraits + Recessed Wells Only)
+### AD-3: Unboxed Orders Sheet (Horizontal 1:1 Portraits + Recessed Wells Only)
 
 - **Files:** `AD-3_sheet.png`, `AD-3_1920x1080.png`, `AD-3_crop.png`
-- **What changes:** Pushes the "Remove Every Card" pass the furthest. Strips outer card boxes from the faction header, the four admirals, and the selected admiral's bio/mastery column. Places the four admirals in a single clean horizontal portrait strip with chamfered steel bezels, separated by a full-width engraved tick rule from an open lower briefing stage. Only the two discrete tactical blocks on the right (Command ability and Starting Fleet silhouettes with subtle hex floor and vertical calibration ticks) sit in machined recessed wells.
+- **What changes:** Pushes the "Remove Every Card" pass the furthest. Strips outer card boxes from the faction header, the four admirals, and the selected admiral's bio/mastery column. Places the four admirals in a single clean horizontal strip of exact 1:1 square 60-degree chamfered steel portrait bezels holding the verbatim `godot/portraits/painted/*.webp` files uncropped, separated by a full-width engraved tick rule from an open lower briefing stage (including `Shadow: 25% XP while benched`). Only the two discrete tactical blocks on the right (Command ability and Starting Fleet silhouettes with subtle hex floor and vertical calibration ticks) sit in machined recessed wells.
 - **Tier 3 rules served:**
   - **Check 4 (Remove every card):** Strictly follows the rule to strip bordered boxes first and bring frames back only where a discrete control or tactical bay needs one.
   - **Check 2 (Shared world motifs):** 60-degree hex chamfers on portrait bezels and recessed wells, full-width engraved hex-tick divider, ship silhouettes over faint hex texture, and restrained Hollow Sun calibration ticks on the fleet bay edge.
