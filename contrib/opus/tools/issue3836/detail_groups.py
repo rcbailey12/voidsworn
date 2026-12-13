@@ -14,11 +14,20 @@ def grp(o):
     m = re.match(r'([A-Z]+\d*)_(mount|grown|silver)', n)
     if m: return 'part_' + m.group(1) + '_' + m.group(2)
     return 'other_' + re.sub(r'_\d+.*$', '', n)[:20]
+_skin = D.skin_texels
+_last = {}
+def _cached(*a, **k):          # measure() calls skin_texels itself; keep its result for the weight line
+    _last['t'] = _skin(*a, **k)
+    return _last['t']
+D.skin_texels = _cached
 objs = [o for o in bpy.data.objects if o.type == 'MESH' and orig(o, cell)]
 for g in sorted({grp(o) for o in objs}):
     D._atlas = lambda o, c, g=g: orig(o, c) if grp(o) == g else None
     try:
-        t = D.skin_texels(cell, D.REF); w = sum(float(a.sum()) for a in t.values()); r = D.measure(None, cell)
+        _last.clear(); r = D.measure(None, cell)
+        if r is None:
+            raise ValueError('under the measure\'s texel minimum')
+        w = sum(float(a.sum()) for a in _last['t'].values())
         print('GRP %-26s w=%.4f alb=%.3f lum=%s nrm=%.2f rough=%.3f' % (g, w, r['albedo'], r.get('lum', '-'), r['normal'], r['rough']))
     except Exception as e:
         print('GRP %-26s error %s' % (g, e))
