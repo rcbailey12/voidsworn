@@ -451,30 +451,46 @@ PAIRS = dict(chorus_C11=7, chorus_C12=7, chorus_C13=6, chorus_C14=9, chorus_C10=
 
 def check_material_scope():
     import kit
+    import paint_stack
+    import interior_trim
     from chorus import identity
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ship = kit.Kit('scope_test', 1.)
     panel = ship.box('skin', 0, 1, 0, 1, 0, 1, 'flesh')
-    kit.MATS.setdefault('carapace', ((.056, .044, .026), 0.0))
+    for zone, rgb in (('carapace', (.056, .044, .026)), ('gland', (.05, .03, .02))):
+        kit.MATS.setdefault(zone, (rgb, 0.0))
     shell = ship.box('shell', 0, 1, 0, 1, 1, 2, 'carapace')
+    sealed = ship.box('sealed', 0, 1, 2, 3, 0, 1, 'bone')
+    gland = ship.box('gland', .2, .8, .2, .8, .2, .8, 'gland', inside=True)
     other = bpy.data.meshes.new('other_build')
-    for mat in (panel.active_material, bpy.data.materials.new('unrelated')):
+    for mat in (panel.active_material, shell.active_material, gland.active_material, bpy.data.materials.new('unrelated')):
         mat.use_nodes = True
         mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = .75
         other.materials.append(mat)
     other_ob = bpy.data.objects.new('other_build', other)
     bpy.context.scene.collection.objects.link(other_ob)
     # Issue 3779: an orphan mesh (the armour pass leaves the stock shell's) still counts as a material user; it must not
-    # make a copy, because the copy's name ('carapace.001') is no paint zone and bakes as plain 'flesh'.
+    # make a copy, because a copy's name ('bone.001') is no paint zone.
     orphan = bpy.data.meshes.new('orphan_shell')
-    orphan.materials.append(shell.active_material)
+    orphan.materials.append(sealed.active_material)
     identity._finish_materials(ship)
-    check(panel.active_material.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value == 0
+    check(all(o.active_material.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value == 0
+              for o in (panel, shell, gland))
           and all(m.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value == .75 for m in other.materials),
           'Chorus zero metal leaves shared and unrelated materials untouched')
-    check(shell.active_material.name == 'carapace',
-          f'Chorus finish keeps the zone name with an orphan user (got {shell.active_material.name!r}, issue 3779)')
-
+    check(sealed.active_material.name == 'bone',
+          f'Chorus finish keeps the zone name with an orphan user (got {sealed.active_material.name!r}, issue 3779)')
+    # A live sharer still forces a copy ('carapace.001', 'gland.001'): the copy must bake and room-match as its zone.
+    hull_zone = paint_stack.zone_of(shell.active_material, 'soot')
+    check(shell.active_material is not other.materials[1] and hull_zone == 'carapace' and hull_zone in S.ZONES,
+          f'Chorus copied shell resolves to its paint zone (name {shell.active_material.name!r}, zone {hull_zone!r})')
+    room_zone = paint_stack.zone_of(gland.active_material, 'room')
+    try:
+        role = interior_trim.role_of(room_zone, interior_trim.FACTION_ZONES.get('chorus'))
+    except KeyError:
+        role = None
+    check(gland.active_material is not other.materials[2] and room_zone == 'gland' and bool(role),
+          f'Chorus copied interior resolves to its room role (name {gland.active_material.name!r}, zone {room_zone!r}, role {role!r})')
 
 def main():
     if BASE:

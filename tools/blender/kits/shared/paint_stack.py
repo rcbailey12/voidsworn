@@ -57,6 +57,12 @@ def split(scene=None):
 GLOW_ZONES = set()      # filled by use(stack): the zones the faction stack keeps as glowing surfaces
 
 
+def zone_of(mat, fallback):
+    """A material's paint zone: its authored paint_zone when a kit copied it (a copy is named 'carapace.001', issue 3779),
+    else its name. Materials without the property, every faction but a copied Chorus one, read exactly as before."""
+    return mat.get('paint_zone', mat.name) if mat else fallback
+
+
 def glow_zone(o, fallback='glow'):
     """The sheet's explicit zone wins over a private or copied material name."""
     return o.get('emissive_zone') or (o.data.materials[0].name if o.data.materials else fallback)
@@ -1306,7 +1312,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         for o in objs: o.hide_render = True
         for o in I: o.hide_render = True
         mm = mask_material(f'ps_mask_{group}', S)
-        zones = [s.material.name if s.material else 'soot' for s in J.material_slots]
+        zones = [zone_of(s.material, 'soot') for s in J.material_slots]
         for i in range(len(J.material_slots)): J.material_slots[i].material = mm
         masks = new_image(f'{cell}_{group}_masks', R, colour=False, fill=(1, 0, 1, 1))
         _target([mm], masks); INFO[f'bake_{group}_masks_s'] = bake(J, 'EMIT', margin, bool(pad)); save(masks, out, f'{cell}_{"hull" if group == "H" else "parts"}_masks')
@@ -1401,7 +1407,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         for o in I:
             stock = v2 and o.get('interior_kit') == 3 and open_bay is not None
             for i, sl in enumerate(o.material_slots):
-                z = sl.material.name if sl.material else 'room'
+                z = zone_of(sl.material, 'room')
                 key = (z, stock)
                 if key not in inside:
                     if stock:
