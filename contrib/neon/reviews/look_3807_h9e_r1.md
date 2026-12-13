@@ -43,22 +43,29 @@ The core family bow change works well: the old protruding octagonal collar is go
 - **Never a protruding barrel: PASS.**
   - `3807r1_before_bow_full.jpg` vs `3807r1_after_bow_full.jpg`, `3807r1_H9E_cam26_sheet.jpg`, and `3807r1_H9E_cam170_sheet.jpg`: the old protruding octagonal collar and deep round bore are completely gone, and nothing protrudes past the blunt bow face beyond the thin `0.065 u` mouth trim frame (matching H8 and H10).
 
-## Ryan's Bar (`docs/RYANS_BAR.md`)
-
-Applicable groups: **All visuals** and **Ships** (`#5` damage/explosion, **Effects**, and **Sound and screens** do not apply to static intact ship look sheets).
+## Ryan's bar
 
 ### All visuals
-- **1. Realistic and cinematic (R523): FAIL.** Strong silhouette and glowing trench read at cam 26 and cam 170 (`3807r1_H9E_cam26_sheet.jpg`, `3807r1_H9E_cam170_sheet.jpg`), but the `x = 6.86` hull-corner clipping crease and blank stuck-on chin blocks break realism up close (`3807r1_after_bow_full.jpg`).
-- **4. No empty-looking husks (R209): PASS.** Solid armoured prow with recessed capacitor coils, emitter housing, and glowing blue lens visible through both mouth and roof window (`3807r1_after_bow_full.jpg`, `3807r1_H9E_cam26_sheet.jpg`).
-- **7. Everything part of one cohesive model, not faked with paint (R558): FAIL.** The `H9E_bow_block` hull shoulder at `x = 6.86` clips out through its own `H9E_bow_panels` cladding in `3807r1_after_bow_full.jpg`, `3807r1_H9E_bow_sheet.jpg`, and `3807r1_H9E_cam26_sheet.jpg`.
-- **12. Scale of model and hex (R247): PASS.** Cruiser length, beam, saddle, turrets, and 4-coil trench (`1.30 x 0.74 u`, sitting cleanly between H8 Cordon's 3-coil destroyer trench and H10 Dominion's 6-coil battleship trench) keep consistent fleet scale (`3807r1_H9E_bow_sheet.jpg`, `3807r1_H9E_cam26_sheet.jpg`, `3807r1_H9E_cam170_sheet.jpg`).
-- **14. Zoom-in quality, not just battle camera (R509): FAIL.** Both the flank panel clipping seam and the two blank raised chin slabs stand out immediately in `3807r1_after_bow_full.jpg` and `3807r1_H9E_bow_sheet.jpg`.
+- 1. FAIL: Realistic and cinematic (R523). Strong silhouette and glowing trench read at cam 26 and cam 170 (`3807r1_H9E_cam26_sheet.jpg`, `3807r1_H9E_cam170_sheet.jpg`), but the `x = 6.86` hull-corner clipping crease and blank stuck-on chin blocks break realism up close (`3807r1_after_bow_full.jpg`).
+- 4. PASS: No empty-looking husks (R209). Solid armoured prow with recessed capacitor coils, emitter housing, and glowing blue lens visible through both mouth and roof window (`3807r1_after_bow_full.jpg`, `3807r1_H9E_cam26_sheet.jpg`).
+- 5. PASS: Not in these captures; static intact ship looks show no hits or explosions (R186).
+- 7. FAIL: Everything part of one cohesive model, not faked with paint (R558). The `H9E_bow_block` hull shoulder at `x = 6.86` clips out through its own `H9E_bow_panels` cladding in `3807r1_after_bow_full.jpg`, `3807r1_H9E_bow_sheet.jpg`, and `3807r1_H9E_cam26_sheet.jpg`.
+- 12. PASS: Scale of model and hex (R247). Cruiser length, beam, saddle, turrets, and 4-coil trench (`1.30 x 0.74 u`, sitting cleanly between H8 Cordon's 3-coil destroyer trench and H10 Dominion's 6-coil battleship trench) keep consistent fleet scale (`3807r1_H9E_bow_sheet.jpg`, `3807r1_H9E_cam26_sheet.jpg`, `3807r1_H9E_cam170_sheet.jpg`).
+- 14. FAIL: Zoom-in quality, not just battle camera (R509). Both the flank panel clipping seam and the two blank raised chin slabs stand out immediately in `3807r1_after_bow_full.jpg` and `3807r1_H9E_bow_sheet.jpg`.
 
 ### Ships
-- **8. Cut-in seams, fine detail on every part (R549): FAIL.** The lower bow chin slabs (`H9E_bowplate_4`, `H9E_bowplate_5`) are smooth blank raised boxes with zero cut-in seams, fasteners, or recessed hardware (`3807r1_after_bow_full.jpg`).
-- **9. Factions unique and distinct (R151): PASS.** Reads cleanly as Meridian Directorate Navy alongside Cordon and Dominion (`3807r1_H9E_bow_sheet.jpg`).
-- **10. Warship, not naval (R185): PASS.** Heavy armoured space-warship prow with recessed spinal ion emitter (`3807r1_H9E_cam26_sheet.jpg`, `3807r1_after_bow_full.jpg`).
-- **11. Weapons match actual in-game weapons (R241): PASS.** Single recessed forward ion emitter trench (`I1`, slot `F`) plus existing twin turbo turrets (`T1`, `T2`), aligned with the firing lane (`3807r1_H9E_cam26_sheet.jpg`, `3807r1_after_bow_full.jpg`).
+- 8. FAIL: Cut-in seams, fine detail on every part (R549). The lower bow chin slabs (`H9E_bowplate_4`, `H9E_bowplate_5`) are smooth blank raised boxes with zero cut-in seams, fasteners, or recessed hardware (`3807r1_after_bow_full.jpg`).
+- 9. PASS: Factions unique and distinct (R151). Reads cleanly as Meridian Directorate Navy alongside Cordon and Dominion (`3807r1_H9E_bow_sheet.jpg`).
+- 10. PASS: Warship, not naval (R185). Heavy armoured space-warship prow with recessed spinal ion emitter (`3807r1_H9E_cam26_sheet.jpg`, `3807r1_after_bow_full.jpg`).
+- 11. PASS: Weapons match actual in-game weapons (R241). Single recessed forward ion emitter trench (`I1`, slot `F`) plus existing twin turbo turrets (`T1`, `T2`), aligned with the firing lane (`3807r1_H9E_cam26_sheet.jpg`, `3807r1_after_bow_full.jpg`).
+
+### Effects
+
+n/a
+
+### Sound and screens
+
+n/a
 
 ## Keep in Run 2 (do not regress)
 
