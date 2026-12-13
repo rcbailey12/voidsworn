@@ -9,3 +9,10 @@
   UI scale Normal (from `ui/test/front_end_shots.gd --no-showcase`), top of the page and the Sunward groups opened.
 - `F2_settings_normal.png`: Settings with the Colorblind mode switch at the end of the Battle column.
 The cce6dd9f fix (refresh every live board) changes no pixel in these captures.
+
+## Run 1b (REF-1 fixes from Neon's look, captured at c1f7cf94; stage: built in game, not yet Neon-looked)
+
+- `REF1_rules_top.png`, `REF1_rules_sunward.png`, `REF1_rules_ships.png` replace the run 1 REF-1 shots (same names plus
+  the Ships shot): title and topic rail fixed, the text in one UI-F2 panel and recessed well that scrolls on its own,
+  disclosure markers (right closed, ember down open) with an indented ember rail, faint row dividers, shared terrain and
+  gun-trait copy said once, only "Rules reference" picked. CB-1 pictures above are unchanged from run 1.
