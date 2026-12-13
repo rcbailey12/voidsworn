@@ -293,8 +293,8 @@ def check_run2_geometry_and_roughness():
                   and any(abs(v - S.FLANK_ROUGH_BASE) < 1e-4 for v in add_vals)
                   and any(abs(v - S.SEAM_ROUGH_WET) < 1e-4 for v in sub_vals),
                   f'chorus.stack carapace: plate ({S.PLATE_ROUGH_BASE}), dry flank ({S.FLANK_ROUGH_BASE}), seam ({S.SEAM_ROUGH_WET}) roughness nodes wired')
-            check(len(layers) == 5 and layers[4] is not None,
-                  'chorus.stack carapace: emits controlled murky olive-amber EMISSIVE_ATLAS layer')
+            check(len(layers) == 5 and layers[4] is not None and S.HULL_BIO_GLOW == 0.0,
+                  'chorus.stack carapace: EMISSIVE_ATLAS layer wired, no lit bio nodes in the hull creases (issue 3828)')
             # Height blending uses clean unclamped math nodes (never clamped via roughness helper).
             height_sock = layers[1]
             h_clamped = [n.name for n in _ancestors(height_sock) if n.type == 'MATH' and n.use_clamp]
@@ -1404,10 +1404,12 @@ def check_ship(ship_name):
                   and ob.data.attributes.get('scute_damp') is not None
                   and ob.data.attributes.get('scute_ridge') is not None,
                   f'chorus_CS1BA2: {nm} joined into carapace with authored scute_damp/scute_ridge')
-        for nm in ('S1_mount_amber', 'S2_mount_amber'):
+        for nm in ('S1_mount_sinew', 'S2_mount_sinew'):
             ob = bpy.data.objects.get(nm)
-            check(ob is not None and 'amber' in _mat_names(ob) and ob in P,
-                  f'chorus_CS1BA2: {nm} keeps matte amber zone in parts atlas (not glow)')
+            check(ob is not None and 'sinew' in _mat_names(ob) and ob in P,
+                  f'chorus_CS1BA2: {nm} gill valleys are wet sinew in the parts atlas, never flat amber stripes (issue 3828)')
+        check(bpy.data.objects.get('S1_mount_amber') is None and bpy.data.objects.get('S2_mount_amber') is None,
+              'chorus_CS1BA2: no amber paint stripes on the gill bladders (issue 3828, R523)')
         check(abs(float(bpy.context.scene.get('r209_length_world', 0.0)) - 1.6) < 1e-4,
               f'chorus_CS1BA2: preserves LENGTH 1.6 (r209_length_world={bpy.context.scene.get("r209_length_world")})')
         dg = bpy.context.evaluated_depsgraph_get()

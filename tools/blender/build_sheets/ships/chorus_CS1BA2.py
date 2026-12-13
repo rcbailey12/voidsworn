@@ -125,9 +125,21 @@ def build(K):
             q, nn = K.hpt(U(n), th_fn(n), out)
             pts.append(q); nrm.append(nn)
         return pts, nrm
-    pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2)
-    wd = [U(0.012 + 0.012 * math.sin(math.pi * (i / 20) ** 0.8)) for i in range(21)]
-    K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, [w_ * 0.45 for w_ in wd], n=6), 'bone', inv='spine', kind='welt', subs=['welt'])
+    if grown:
+        # issue 3828 (Neon, Dec 13 review bake): the even, straight bone welt stood proud of the scutes like a glued-on dowel. The
+        # bone line is now a low knuckled keel grown out of the shell: sunk into the skin, swelling and pinching at each vertebra
+        # (eleven knuckles), wandering a little side to side, so it reads as the spine's own bone, never a stick laid on top.
+        nk = 64
+        pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2 + 0.035 * math.sin(n * 17.0 + 0.6), out=-U(0.0035), k=nk)
+        env = [math.sin(math.pi * (i / nk) ** 0.8) for i in range(nk + 1)]
+        knuckle = [0.5 + 0.5 * math.cos(2 * math.pi * 11 * i / nk) for i in range(nk + 1)]
+        wd = [U(0.008 + 0.010 * e) * (0.78 + 0.42 * kn) for e, kn in zip(env, knuckle)]
+        ht = [w_ * (0.30 + 0.22 * kn) for w_, kn in zip(wd, knuckle)]
+        K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, ht, n=7), 'bone', inv='spine', kind='welt', subs=['welt'])
+    else:
+        pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2)
+        wd = [U(0.012 + 0.012 * math.sin(math.pi * (i / 20) ** 0.8)) for i in range(21)]
+        K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, [w_ * 0.45 for w_ in wd], n=6), 'bone', inv='spine', kind='welt', subs=['welt'])
     for side in (1, -1):
         # the fork: the bone line parts round the bow's last tenth and runs down to the tip, low and blunt, never a prong
         pts, nrm = ridge_pts(0.4, 0.496, lambda n, s=side: math.pi / 2 - s * (0.18 + 4.5 * (n - 0.4)), k=10)
