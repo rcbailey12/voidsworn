@@ -589,6 +589,24 @@ func _card_bar(label_text: String, val: float, full: float, tint: Color) -> HBox
 	return row
 
 
+# The fallback side silhouette carries empty margins, so centred on the diagram it sat off the hull's middle and over
+# the range labels. Crop it to its drawn pixels first (only when the installed top-down render is missing).
+func _trimmed(tex: Texture2D) -> Texture2D:
+	if tex == null:
+		return null
+	var img := tex.get_image()
+	if img == null or img.is_empty():
+		return tex
+	if img.is_compressed():
+		img = img.duplicate()
+		if img.decompress() != OK:
+			return tex
+	var used := img.get_used_rect()
+	if not used.has_area() or used.size == img.get_size():
+		return tex
+	return ImageTexture.create_from_image(img.get_region(used))
+
+
 func _get_card_portrait(ship: Dictionary) -> Dictionary:
 	var tpl := str(ship["tpl"])
 	if not _card_portraits.has(tpl):
@@ -839,7 +857,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	var flip_sil := false
 	if td_tex == null:
 		var code := HT.code_for(C.factionOfTpl(selected["tpl"]), str(t["cls"]))
-		td_tex = Kit.silhouette(code)
+		td_tex = _trimmed(Kit.silhouette(code))
 		flip_sil = true
 	diagram.configure(C, selected, d, k, td_tex, flip_sil, sy_theme.shield_ring_texture())
 	hbox.add_child(diagram)

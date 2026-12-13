@@ -352,7 +352,11 @@ func _draw_ship_center(center: Vector2, max_w: float, max_h: float) -> void:
 			var tint := Color.WHITE if not _ship_tex_flip_h else SYTheme.HULL_BONE
 			if _ship_tex_flip_h:
 				# Flip horizontally so bow points left (Keel side silhouettes face right)
-				draw_texture_rect(_ship_tex, Rect2(rect.position + Vector2(rect.size.x, 0.0), Vector2(-rect.size.x, rect.size.y)), false, tint)
+				# A negative rect width is not honoured by every renderer (OpenGL drew it shifted a full width right,
+				# over the range labels); mirror through the canvas transform instead.
+				draw_set_transform(Vector2(center.x * 2.0, 0.0), 0.0, Vector2(-1.0, 1.0))
+				draw_texture_rect(_ship_tex, rect, false, tint)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			else:
 				draw_texture_rect(_ship_tex, rect, false, tint)
 			return
