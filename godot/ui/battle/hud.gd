@@ -1012,13 +1012,22 @@ static func tip_spot(at: Vector2, size: Vector2, col: Vector2, t: float, low: fl
 		xs.append(left_x)
 	# issue 3763: with the ship on the right both sides fall on the same x, and a blocker in that span (the Terrain key)
 	# can leave no clear top there; so also try just left and just right of every blocker the tip's span overlaps
-	var base := xs.duplicate()
+	var n_base := xs.size()
 	for cr: Rect2 in avoid:
-		if base.any(func(x0: float) -> bool: return cr.position.x < x0 + w and cr.end.x > x0):
-			for ex: float in [cr.position.x - w - gap, cr.end.x + gap]:
-				var cx := clampf(ex, col.x, maxf(col.x, col.y - w))
-				if xs.all(func(o: float) -> bool: return absf(o - cx) > 1.0):
-					xs.append(cx)
+		var spans := false
+		for i in n_base:
+			if cr.position.x < float(xs[i]) + w and cr.end.x > float(xs[i]):
+				spans = true
+		if not spans:
+			continue
+		for ex: float in [cr.position.x - w - gap, cr.end.x + gap]:
+			var cx := clampf(ex, col.x, maxf(col.x, col.y - w))
+			var fresh := true
+			for o: float in xs:
+				if absf(o - cx) <= 1.0:
+					fresh = false
+			if fresh:
+				xs.append(cx)
 	var hi := maxf(t, low)
 	var best := p
 	var best_cost := INF
