@@ -150,19 +150,26 @@ def build(K):
                       y0 - 0.025, y1 + 0.025, z - RT / 2 - 0.025, z + RT / 2 + 0.025, 'hgrey2', ch=0.03, grp='hull')
                 K.box('O3_railcapband_%s%s%d' % (sn, lev, e > 0), (RX - 0.2) if e > 0 else -(RX - 0.14), (RX - 0.14) if e > 0 else -(RX - 0.2),
                       y0 - 0.012, y1 + 0.012, z - RT / 2 - 0.012, z + RT / 2 + 0.012, 'htrim', grp='hull')
-            # flush panels on all four faces of the rail (two module sizes), the joints dark. Issue 3864: the rails are 29 percent of
-            # the relay's skin; with panels only on the outer face and top, and none either side of the cradle, their inner faces,
-            # bellies and middles were bare beam (albedo contrast 0.090, the panelled faces 0.12 to 0.14)
+            # Issue 3864 r3: the rails carry the module's own machined flush panel grid (kit module_panels, laid with the module's
+            # below) on all four flats, in segments clear of the cradle clamp, the mooring collar and the end caps. The plain slabs
+            # they had read flat (albedo contrast 0.10 to 0.13 on 26 percent of the skin)
+            sec = [(side * RY + y_, z + z_) for (y_, z_) in oct_yz(h=RW / 2, ch=0.04)]
+            segs = [(RX - 0.25, 0.3), (-0.4, -(RX - 0.25))]
+            cx = 3.0 if lev == 'u' else -3.0
+            segs = [(a_, b_) for (a_, b_) in segs]
+            cut = []
+            for a_, b_ in segs:
+                if b_ < cx < a_:
+                    cut += [(a_, cx + 0.22), (cx - 0.22, b_)]
+                else:
+                    cut.append((a_, b_))
+            for a_, b_ in cut:
+                plate_jobs.append(('rail_%s%s%d' % (sn, lev, len(plate_jobs)), [[(x_, y_, z_) for (y_, z_) in sec] for x_ in (a_, b_)],
+                                   dict(faces=[1, 3, 5, 7], inv='rails')))
             yo = side * (RY + RW / 2)
-            yi = side * (RY - RW / 2)
-            for k, (xa, xb) in enumerate(((3.45, 2.2), (2.1, 1.25), (1.15, 0.3), (-0.4, -1.15), (-1.25, -2.1), (-2.2, -3.45))):
-                K.box('O3_railpanel_%s%s%d' % (sn, lev, k), xb, xa, min(yo, yo + side * 0.012), max(yo, yo + side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
-                K.box('O3_railtop_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z + RT / 2, z + RT / 2 + 0.01, 'hpanel', grp='hull')
-                K.box('O3_railin_%s%s%d' % (sn, lev, k), xb, xa, min(yi, yi - side * 0.012), max(yi, yi - side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
-                K.box('O3_railbelly_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z - RT / 2 - 0.01, z - RT / 2, 'hpanel', grp='hull')
             # the blue line: short implant-blue strips on the outer face, broken at the panels
             for k, x in enumerate((2.9, 1.6, -1.6, -2.9)):
-                K.strip('O3_blue_%s%s%d' % (sn, lev, k), [(x + 0.14, yo + side * 0.012, z), (x - 0.14, yo + side * 0.012, z)], w=0.04, t=0.014,
+                K.strip('O3_blue_%s%s%d' % (sn, lev, k), [(x + 0.14, yo + side * 0.024, z), (x - 0.14, yo + side * 0.024, z)], w=0.04, t=0.014,
                         normals=[(0, side, 0)] * 2, m='hblue', grp='hull')
     K.mark('rails', 'rail', ['facet', 'step', 'strip'])
     K.mark('blue_line', 'band', ['band', 'seam', 'strip'], fid='blue_line')
