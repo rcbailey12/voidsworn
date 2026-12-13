@@ -233,6 +233,27 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 - **Title, Loading and Career (`#3738`, PR `#3742`):** Continue suppresses broken or empty-fleet previews while keeping recovery reachable; Title ember accent tracks one active hovered or focused row; Career guards malformed or null profile and story fields across both Service Record and Medals at 90% to 130% scale.
 - **Core loop and Campaign screens (`#3733`, `#3739`, PRs `#3743`, `#3745`):** Sector 3 victory awards persistent meta progression (40 Renown, 12 Admiral Mastery XP, or 18 Shadow XP) instead of dead-end captain promotions; Debrief spotlights earned distinctions, unlock effects and targets; genuine combat defeats grant a participation floor (8 Renown / 2 XP, zero on Abandon); Admiral selection uses a dossier desk, and Fleet/Manifest/Event screens guard exhausted intel outcomes and 130% scale wrapping.
 
+### Post-playtest Tier 3 UI checks (Ryan, Dec 12 2026, R578)
+
+On hold until after the playtest (issues 3350, 3352, 3370). When Tier 3 starts, every Tier 3 screen passes these five checks
+alongside R570 and the rest of this playbook:
+
+1. **Three game-specific motion rules, all off under Reduce Motion.** Enter: a crisp mechanical lock-in or detent settle with a
+   hairline ember scan rule, never a soft slide-and-fade. Respond: a recessed press on order wells, monospace fire-control
+   readout ticks, and a brief hull or shield scar lag. Leave: a sharp shutter retract, never a lingering fade-out.
+2. **Three shared world motifs across all six factions, never per-faction UI chaos:** 60-degree hex corner chamfers, tick
+   dividers and arc wedges that echo the hex grid; the same GLB ship silhouettes with PROW, MID and ENG section cutaways on the
+   battle HUD (H5 with H6-B), the shipyard (R6) and the debrief; restrained Hollow Sun calibration ticks on targeting, map jumps
+   and loading.
+3. **Five-screen side-by-side sign-off, logos and titles removed:** battle HUD, campaign map, shipyard R6, admiral desk and
+   Settings. They share one border, corner and bevel grammar, the same colour meanings and icon weights, and no one-off
+   decorative tricks.
+4. **"Remove every card" mockup pass** on the campaign, shipyard and debrief screens: strip bordered card boxes first and bring a
+   frame back only where a discrete control needs one; type, monospace tables and spacing carry the rest.
+5. **Utility versus identity, decided up front.** Utility (Settings, key hints, save and load, accessibility, raw hit % tables)
+   stays familiar and quick. Bespoke craft goes to the active ship deck (H8-1 and H8-5), the pinned target card (H6-B), the
+   shipyard arc bench (R6) and the sector jump map.
+
 ### Late market and faction purses (issue 1178, R335)
 
 Sector 3 shipyards add a Late market: two relics (picked from the run's useful, unowned relics without touching the random
