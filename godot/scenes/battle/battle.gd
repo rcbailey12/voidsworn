@@ -3002,11 +3002,16 @@ func _play_batch(bt: Dictionary) -> void:
 	var base_speed := speed
 	var i := 0
 	var pre := {}   # F1: event indexes already played (your wings' moves, flown together)
+	var echo_skip := {}   # issue 3775: event indexes of rules summary floats a volley already drew (volley_echoes)
 	var death_group: Array[Dictionary] = []
 	_live_cpu_end(live_us, "batch.setup")
 	while i < evs.size():
 		var e: Dictionary = evs[i]
 		if pre.has(i):
+			i += 1
+			continue
+		if echo_skip.has(i):   # issue 3775: a volley's own rules summary float after its group: heard, never drawn twice
+			_voice_event(e)
 			i += 1
 			continue
 		if e["t"] == "activation" and str(e.get("side", "")) == "player" and _is_wing(e["unit"]) and not args.has("wings-apart"):
@@ -3015,7 +3020,16 @@ func _play_batch(bt: Dictionary) -> void:
 				return
 		if e["t"] == "fire":
 			var j := volley_end(evs, i)
-			var grp: Array = evs.slice(i + 1, j)
+			# issue 3775: the rules' own summary floats for this volley repeat numbers its hits already drew; drop
+			# exactly those (in the group or trailing it), never another volley's label with the same text
+			var echoes := volley_echoes(evs, i, j)
+			var grp: Array = []
+			for k in range(i + 1, j):
+				if not echoes.has(k):
+					grp.append(evs[k])
+			for k in echoes:
+				if int(k) >= j:
+					echo_skip[int(k)] = true
 			var tf := game_t
 			# issue 1448 (Artoo): a volley's hits are grouped here and never reach _play_event, so they are counted for the
 			# music now, in batch order, before any delayed impact can land after the next round's reset
@@ -3023,7 +3037,7 @@ func _play_batch(bt: Dictionary) -> void:
 				if g["t"] == "hit" and not g.get("shield_short", false):
 					music_hits += 1
 			_voice_event(e)
-			for g in grp:
+			for g in evs.slice(i + 1, j):   # the voice still hears every event, the dropped summary floats included
 				_voice_event(g)
 			await _play_fire(e, grp)
 			if _stale(gen):
@@ -3055,6 +3069,10 @@ func _play_batch(bt: Dictionary) -> void:
 						"wid": str(e2.get("weapon_id", "")), "n": maxi((e2.get("shots", []) as Array).size(), 1)}
 					break
 		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
+		if e["t"] == "hit":
+			var hk := hit_echo(evs, i)
+			if hk >= 0:
+				echo_skip[hk] = true
 		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
@@ -4947,6 +4965,121 @@ static func volley_end(evs: Array, i: int) -> int:
 			continue
 		break
 	return j
+
+
+# Issue 3775: the rules close every volley with its own summary floats (rules.gd landVolley: "−N shield", "Shields down",
+# "−N hull", "Miss" or "Near miss", "Critical"). The scene already drew each of them as the hits landed (_land_hit's
+# running totals, _shield_downs, the Miss in _play_fire), so they would show twice. This returns the indexes of that
+# volley's own summary floats: over its target, in the rules' colour and lane, after its fire event and before the next
+# foreground action or a later hit, at most one of each kind, and a number only when it is this volley's own total.
+# A float from another volley, or a real second hit of the same size, is never touched.
+const VOLLEY_ECHO := {
+	"shield": {"col": ["#62ccff"], "dy": -18.0},
+	"down": {"col": ["#9fe2ff"], "dy": -40.0},
+	"hull": {"col": ["#ffd27a", "#ffae42"], "dy": 0.0},
+	"miss": {"col": ["#9a9384"], "dy": 0.0},
+	"crit": {"col": ["#f0b35a"], "dy": 18.0},
+}
+
+
+static func volley_echoes(evs: Array, i: int, j: int) -> Dictionary:
+	var tgt := str(evs[i].get("target"))
+	var sh := 0.0
+	var hull := 0.0
+	var short_hull := 0.0
+	var n := 0
+	var crit := false
+	var down := false
+	for k in range(i + 1, mini(j, evs.size())):
+		var g: Dictionary = evs[k]
+		if g["t"] == "hit" and str(g.get("target")) == tgt:
+			if g.get("shield_short", false):
+				short_hull += float(g.get("hull", 0.0))
+			else:
+				n += 1
+				sh += float(g.get("shield", 0.0))
+				hull += float(g.get("hull", 0.0))
+				crit = crit or bool(g.get("crit", false))
+		elif g["t"] == "shield_down" and str(g.get("unit")) == tgt:
+			down = true
+	var want := {}
+	if n == 0:
+		want["miss"] = []
+	if sh > 0.0:
+		want["shield"] = [sh]
+	if down:
+		want["down"] = []
+	if hull + short_hull > 0.0:
+		want["hull"] = [hull, hull + short_hull]   # the rules' total also counts an arc short's hull contact
+	if crit:
+		want["crit"] = []
+	var out := {}
+	var k := i + 1
+	while k < evs.size() and not want.is_empty():
+		var g: Dictionary = evs[k]
+		if g["t"] in DEATH_GROUP_BOUNDARIES:
+			break
+		if k >= j and g["t"] == "hit" and not g.get("shield_short", false) and str(g.get("target")) == tgt:
+			break   # a later hit on this ship carries its own numbers (a splash on a neighbour does not end the search:
+			        # Artoo at f0b7f954, Arcs Warm sends the neighbour's hit before the target's summary)
+		if g["t"] == "float" and str(g.get("unit")) == tgt:
+			var kind := _echo_kind(g)
+			if want.has(kind):
+				var totals: Array = want[kind]
+				var ok := totals.is_empty()
+				for v in totals:
+					ok = ok or absf(_echo_value(str(g.get("text", ""))) - float(v)) < 0.01
+				if ok:
+					out[k] = kind
+					want.erase(kind)
+		k += 1
+	return out
+
+
+# Issue 3775 (Artoo at f0b7f954): a hit played on its own (a splash on a neighbour, Arcs Warm) draws its number in
+# _float_hit, and the rules float the same "−N hull" over that ship right after it. Returns that float's index, or -1:
+# the first hull float over the hit's target with the rules' colour and lane and exactly this hit's hull, before the next
+# hit or foreground action. A quiet hit ("float": false) draws nothing, so its boon float stays.
+static func hit_echo(evs: Array, i: int) -> int:
+	var h: Dictionary = evs[i]
+	if not h.get("float", true) or h.get("target") == null or float(h.get("hull", 0.0)) <= 0.0:
+		return -1
+	var tgt := str(h["target"])
+	for k in range(i + 1, evs.size()):
+		var g: Dictionary = evs[k]
+		if g["t"] == "hit" or g["t"] in DEATH_GROUP_BOUNDARIES:
+			break
+		if g["t"] == "float" and str(g.get("unit")) == tgt and _echo_kind(g) == "hull" \
+				and absf(_echo_value(str(g.get("text", ""))) - float(h["hull"])) < 0.01:
+			return k
+	return -1
+
+
+static func _echo_kind(g: Dictionary) -> String:
+	var text := str(g.get("text", ""))
+	var kind := ""
+	if text == "Miss" or text == "Near miss":
+		kind = "miss"
+	elif text == "Shields down":
+		kind = "down"
+	elif text == "Critical":
+		kind = "crit"
+	elif text.begins_with("−") and text.ends_with(" shield"):
+		kind = "shield"
+	elif text.begins_with("−") and text.ends_with(" hull"):
+		kind = "hull"
+	if kind == "":
+		return ""
+	var sig: Dictionary = VOLLEY_ECHO[kind]
+	var dy = g.get("dy")
+	if not (str(g.get("color", "")).to_lower() in sig["col"]) or dy == null or absf(float(dy) - float(sig["dy"])) > 0.01:
+		return ""
+	return kind
+
+
+static func _echo_value(text: String) -> float:
+	var num := text.trim_prefix("−").get_slice(" ", 0)
+	return num.to_float() if num.is_valid_float() else -1.0
 
 
 static func _volley_own(g: Dictionary, tgt: String) -> bool:
