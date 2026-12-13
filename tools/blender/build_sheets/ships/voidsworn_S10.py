@@ -1108,7 +1108,7 @@ def build(K):
     K.change('The battery ports are S8\'s heavy broadside mount (forged surround, ball mantlet, a real barrel) scaled to the hull (14.5 / 27, then 1.2 times on Ryan\'s "slightly bigger")',
              'Ryan, Nov 20 2026: the concept\'s open tube ports read as torpedo tubes in game; he picked S8\'s gun mounts "sized appropriately for the ship size", which also ties the Vigil to S8\'s family')
     K.open_item('The belly is designed here; the concept shows no underside')
-    K.open_item('Frost-white markings are paint (the Sunward stack), not modelled; the half-sun insignia is modelled bronze on its own deck plate (kit warm_shell, issue 3829)')
+    K.open_item('Frost-white markings are paint (the Sunward stack), not modelled; the half-sun is the sculpted crest alone here: the deck has no clear panel for the modelled plaque (kit warm_shell, issue 3829)')
 
 
 INV_NOTES = {}
