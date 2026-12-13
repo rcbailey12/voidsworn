@@ -1211,6 +1211,7 @@ def _bomb_cassette(rows, cols, cell, depth):
     p.type = 'bomb_tube'
     ro, ri = cell * 0.45, cell * 0.30          # tube outer and bore half-sizes (octagon half-width)
     cho, chi = ro * 0.42, ri * 0.40
+    rm = ri * 1.12                             # the round muzzle mouth on the exit plane: the bomb exit's radius
     ctr = [((i - (cols - 1) / 2) * cell, (j - (rows - 1) / 2) * cell) for j in range(rows) for i in range(cols)]
     hw, hh = cols * cell / 2 - cell / 2 + ro, rows * cell / 2 - cell / 2 + ro   # the cassette's outer envelope
     for k_, (cy, cz) in enumerate(ctr):
@@ -1227,13 +1228,15 @@ def _bomb_cassette(rows, cols, cell, depth):
         p.add('collar%d' % k_, 'mount', 'htrim', _octa_ring([
             (-cell * 0.42, (ro * 1.05, ro * 1.05, cho * 1.05), (ro * 0.97, ro * 0.97, cho * 0.97)),
             (-cell * 0.22, (ro * 1.05, ro * 1.05, cho * 1.05), (ro * 0.97, ro * 0.97, cho * 0.97))], yo=cy, zo=cz))
-        # the arming ring just inside the mouth, so the muzzle reads lit from the battle camera; a lip of machined titanium round the crown
+        # the arming ring just inside the mouth, so the muzzle reads lit from the battle camera
         p.add('ring%d' % k_, 'mount', 'hblue', _octa_ring([
             (-cell * 0.34, (ri * 0.995, ri * 0.995, chi), (ri * 0.84, ri * 0.84, chi * 0.84)),
             (-cell * 0.16, (ri * 0.995, ri * 0.995, chi), (ri * 0.84, ri * 0.84, chi * 0.84))], yo=cy, zo=cz))
-        p.add('framelip%d' % k_, 'mount', 'hbevel', _octa_ring([
-            (cell * 0.115, (ri * 1.24, ri * 1.24, chi * 1.2), (ri * 1.10, ri * 1.10, chi * 1.1)),
-            (cell * 0.125, (ri * 1.24, ri * 1.24, chi * 1.2), (ri * 1.10, ri * 1.10, chi * 1.1))], yo=cy, zo=cz))
+        # the muzzle crown: a round machined titanium ring seated in the octagonal frame, its mouth (radius rm) on the exit plane
+        # and a choke behind it, so the bomb leaves through a true open tube (check_export open_bell: rim, throat, clear exit)
+        p.add('framecrown%d' % k_, 'mount', 'hbevel', moved(revolve([
+            (0.0, ri * 0.96), (0.0, ri * 1.28), (cell * 0.105, ri * 1.28), (cell * 0.12, ri * 1.22), (cell * 0.12, rm)],
+            24, closed=True), Matrix.Translation((0, cy, cz))))
         p.add('back%d' % k_, 'mount', 'dark', block(-depth * 0.97, -depth * 0.94, ri * 0.99, ri * 0.99, chi, yo=cy, zo=cz))
         # the next bomb, seated: an octagonal body, a steel-blue arming band and a blunt machined nose with a lens tip
         wn = -cell * 2.2
@@ -1248,7 +1251,7 @@ def _bomb_cassette(rows, cols, cell, depth):
         # the spine: a gunmetal web between the tubes, top and bottom, so the pair reads as one machined module
         p.add('housingspine', 'mount', 'hgunmetal', block(-depth, -cell * 0.6, cell / 2 * (cols - 1), ro * 0.72, ro * 0.12))
     p.add('housingback', 'mount', 'hgunmetal', block(-depth * 1.03, -depth * 0.99, hw * 1.02, hh * 1.02, ro * 0.3))
-    p.fit = dict(exits=[dict(pos=P((cell * 0.12, cy, cz)), axis=D((1, 0, 0)), radius=ri) for (cy, cz) in ctr],
+    p.fit = dict(exits=[dict(pos=P((cell * 0.12, cy, cz)), axis=D((1, 0, 0)), radius=rm) for (cy, cz) in ctr],
                  radius=max(hw, hh) * 1.1, depth=depth)
     return p
 

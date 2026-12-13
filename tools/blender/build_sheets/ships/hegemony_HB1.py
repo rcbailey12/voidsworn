@@ -62,6 +62,8 @@ RAIL = [
     (-0.420, 0.208, 0.048, -0.041),
     (-0.455, 0.188, 0.047, -0.040),
 ]
+# the hull table layout.py reads (x, half-beam port, half-beam starboard, belly, deck, 0, 0): both rails as one envelope
+HULL = [(r[0] * LENGTH, (G + r[1]) * LENGTH, (G + r[1]) * LENGTH, r[3] * LENGTH, r[2] * LENGTH, 0.0, 0.0) for r in RAIL]
 X_END = -0.455     # the rails' stern faces (the drive pods stand proud of them to -0.5)
 STEP = 0.0095      # one edging step
 CIN = 0.004        # the inner wall's chamfers
@@ -151,8 +153,9 @@ def build(K):
         plate_jobs.append(('rail%s' % sg, grid, dict(faces=[1, 3, 7, 11], inv='rail_panels')))
         plate_jobs.append(('band%s' % sg, grid, dict(faces=[5], inv='rail_panels', mats=('hgrey2', 'hgunmetal'))))
         plate_jobs.append(('belly%s' % sg, grid, dict(faces=[9], inv='belly_panels')))
-    K.mark('rails', 'hull', ['facet', 'step', 'chamfer'])
-    K.mark('edging', 'rail', ['facet', 'step', 'strip'])
+    for sg in ('p', 's'):
+        K.mark('rails', 'hull', ['facet', 'step', 'chamfer'], fid='rail_' + sg)
+        K.mark('edging', 'rail', ['facet', 'step', 'strip'], fid='edging_' + sg)
 
     # ---------------- the rail ridges: a low flat-topped ridge along each rail's deck, into the brace ----------------
     ry, rw, rh, f0, f1, a0 = RIDGE
@@ -169,7 +172,7 @@ def build(K):
         K.mass('The %s rail ridge' % ('port' if side > 0 else 'starboard'), ob, 'pale grey module plate',
                note='the low flat-topped ridge along the rail\'s deck, a sloped front face, running aft into the cross brace')
         plate_jobs.append(('ridge%s' % sg, rr[1:], dict(faces=[0, 2, 4], inv='rail_panels', closed=False)))
-    K.mark('rail_ridges', 'spine', ['facet', 'step', 'strip'])
+        K.mark('rail_ridges', 'spine', ['facet', 'step', 'strip'], fid='ridge_' + sg)
 
     # ---------------- the cross brace: the armoured bridge over both rails and the channel ----------------
     bw, bz0, bh, b0, b1, b2 = BRACE
@@ -271,7 +274,7 @@ def build(K):
             K._obj('HB1_clamp%d_arm%s' % (k, 'p' if side > 0 else 's'), V2, F2, 'htrim', grp='hull')
     for k, n in enumerate(CLAMPS):
         clamp(k, n)
-    K.mark('clamps', 'band', ['band', 'seam', 'strip'])
+        K.mark('clamps', 'band', ['band', 'seam', 'strip'], fid='clamp%d' % k)
 
     # ---------------- the blue line: implant-blue strips along each rail's upper edging step and its ridge's outer foot ----------------
     def blue_run(tag, pts, nrm):
