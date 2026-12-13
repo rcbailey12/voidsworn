@@ -50,6 +50,7 @@ big_moments_check 4
 board_terrain_load_check 1
 boon_fleet_test 5
 boss_1885_test 1
+boss_mutual_kill_3796_test 2
 boss_objective_2161_check 3
 bot_round_boundary_check 25
 breakup_check 74

@@ -231,3 +231,12 @@ picks from Muse's decision pack (R37). Set: Ryan (R37, R40). Ids: R37b, R40a, so
 (ElevenLabs generations, licensed or free recordings) with its takes (8.4), scaled by the weight table (6.9b); oscillator
 or noise cues built in code are replaced and removed. Why: Ryan, Nov 30 2026: "we need to remove most of the code-generated
 visuals and sounds. it's so distinct compared to blender and elevenlabs sound." Set: Ryan (R492).
+
+## How a battle ends (rules)
+
+E.1 **In a boss battle, the boss's death wins, even in the same blow that takes your last capital.** A ram that wrecks both
+ships, a turn tick that kills both, or braced counter-fire that finishes the boss as your last ship falls all end in a win
+(cause "boss"), with escorts still on the board. Escorts fleeing never win a boss battle; only the boss's death does (issue
+1885). If the win leaves no player ship, the campaign's pyrrhic path grants one cheap hull before the reward. Code:
+`checkEndRules` and `ramUnit` in `godot/rules/rules.gd`; check: `godot/rules/test/boss_mutual_kill_3796_test.gd`. Set: Ryan,
+Dec 13 2026 (R579, decision card "Boss kill wins").
