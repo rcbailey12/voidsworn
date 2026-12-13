@@ -10,11 +10,16 @@ import unittest
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 
 FILES = {
     "tools/recipe/ships/voidsworn_S1.json": json.dumps(dict(
         ship="voidsworn_S1", faction="voidsworn", game_code="V1_23", sheet="voidsworn_S1", cell="S1",
-        concept="contrib/c/voidsworn_S1.jpg", concept_camera="", hull="sheet_hull", bake="stack")),
+        concept="contrib/c/voidsworn_S1.jpg", concept_camera="docs/ships/voidsworn_S1_camera.json",
+        hull="sheet_hull", bake="stack")),
+    "docs/ships/voidsworn_S1_camera.json": "{\"yaw\": 10}\n",
+    "tools/blender/r209/render.py": "import battle_view\n",
+    "tools/blender/build_sheets/battle_view.py": "LIFT = 1\n",
     "tools/blender/build_sheets/ships/voidsworn_S1.py": "KIT = 'voidsworn'\nLENGTH = 10\n",
     "tools/blender/build_sheets/ships/voidsworn_S1_inv.py": "ROOMS = []\n",
     "tools/blender/build_sheets/kit.py": (
@@ -56,6 +61,7 @@ class StaleBakes(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.repo = Path(cls.tmp.name) / "repo"
         cls.repo.mkdir()
+        os.environ["VOIDSWORN_REPO"] = str(cls.repo)
         cls.git("init", "-q")
         cls.git("config", "user.email", "t@example.invalid")
         cls.git("config", "user.name", "t")
@@ -63,6 +69,10 @@ class StaleBakes(unittest.TestCase):
             p = cls.repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
+        # each pin is judged with its own runner, so the fixture carries the real one
+        runner = cls.repo / "tools/colab/colab_bake_runner.py"
+        runner.parent.mkdir(parents=True)
+        runner.write_text((HERE / "colab_bake_runner.py").read_text(encoding="utf-8"), encoding="utf-8")
         cls.base = cls.commit("base")
 
     @classmethod
@@ -123,7 +133,43 @@ class StaleBakes(unittest.TestCase):
     def test_check_only_module_reads_checks(self):
         status, row = self.status({"tools/recipe/check_only.py": "LIMIT = 2\n"})
         self.assertEqual(status, "CHECKS")
-        self.assertIn("checks only: tools/recipe/check_only.py", row)
+        self.assertIn("tools/recipe/check_only.py", row)
+
+    def test_runner_bake_argument_change_needs_rebake(self):
+        text = (self.repo / "tools/colab/colab_bake_runner.py").read_text(encoding="utf-8")
+        old = 'cell, s.get("bake_res", 4096), 64)'
+        self.assertIn(old, text)
+        status, row = self.status({"tools/colab/colab_bake_runner.py": text.replace(old, old.replace("64", "32"))})
+        self.assertEqual(status, "REBAKE")
+        self.assertIn("model steps changed", row)
+
+    def test_runner_verify_only_change_leaves_bakes_current(self):
+        text = (self.repo / "tools/colab/colab_bake_runner.py").read_text(encoding="utf-8")
+        old = '        print("NOT BAKED", ", ".join(missing))'
+        self.assertIn(old, text)
+        edited = text.replace(old, old.replace("NOT BAKED", "NOT BAKED YET"))
+        self.assertEqual(self.status({"tools/colab/colab_bake_runner.py": edited})[0], "CURRENT")
+
+    def test_runner_contact_sheet_change_is_pictures(self):
+        text = (self.repo / "tools/colab/colab_bake_runner.py").read_text(encoding="utf-8")
+        old = "def contact_sheet(job, name, code):"
+        self.assertIn(old, text)
+        edited = text.replace(old, old + "\n    # framing note")
+        self.assertEqual(self.status({"tools/colab/colab_bake_runner.py": edited})[0], "PICTURES")
+
+    def test_camera_under_docs_and_render_changes_are_pictures(self):
+        status, row = self.status({"docs/ships/voidsworn_S1_camera.json": "{\"yaw\": 12}\n"})
+        self.assertEqual(status, "PICTURES")
+        self.assertIn("docs/ships/voidsworn_S1_camera.json", row)
+        self.assertEqual(self.status({"tools/blender/build_sheets/battle_view.py": "LIFT = 2\n"})[0], "PICTURES")
+
+    def test_proxy_match_is_not_proof_below_production(self):
+        import stale_bakes
+        self.assertEqual(stale_bakes.prove_verdict(["V1.glb"], (512, 4), (4096, 64))[0], "REBAKE")
+        status, why = stale_bakes.prove_verdict([], (512, 4), (4096, 64))
+        self.assertEqual(status, "REBAKE")
+        self.assertIn("not proved below production 4096", why)
+        self.assertEqual(stale_bakes.prove_verdict([], (4096, 64), (4096, 64))[0], "CURRENT")
 
     def test_game_script_counts_only_when_a_read_constant_changes(self):
         rules = "godot/rules/rules.gd"
@@ -151,6 +197,7 @@ class StaleBakes(unittest.TestCase):
         out = self.run_tool("--pin", self.base, f"run@{self.base}=voidsworn_S1")
         self.assertIn("| CURRENT |", out)
         self.assertIn("REBAKE (0): none", out)
+        self.assertIn("PICTURES (0): none", out)
 
     def test_why_names_the_chain(self):
         out = self.run_tool("--pin", self.base, "x", "--why", "voidsworn_S1", "godot/rules/rules.gd")
@@ -158,8 +205,6 @@ class StaleBakes(unittest.TestCase):
                       "tools/blender/r209/sheet_hull.py", out)
 
     def test_export_compare_ignores_generator_and_run_fields(self):
-        sys.path.insert(0, str(HERE))
-        os.environ["VOIDSWORN_REPO"] = str(self.repo)
         import stale_bakes
         root = Path(self.tmp.name) / "cmp"
         a, b = root / "a" / "export", root / "b" / "export"
@@ -168,6 +213,8 @@ class StaleBakes(unittest.TestCase):
             glb(d / "V1.glb", b"\0" * 8, gen)
             (d / "V1.json").write_text(json.dumps({"tris": 10, "git_sha": str(d), "seconds": len(gen)}))
             (d / "V1_albedo.png").write_bytes(b"png")
+        (b / "V1.json").write_text(json.dumps({"tris": 10, "git_sha": "x", "src": str(b.parent).replace("/", "\\")}))
+        (a / "V1.json").write_text(json.dumps({"tris": 10, "git_sha": "y", "src": str(a.parent)}))
         self.assertEqual(stale_bakes.export_diff(a, b), [])
         glb(b / "V1.glb", b"\1" * 8)
         (b / "V1_albedo.png").write_bytes(b"png2")

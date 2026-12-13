@@ -9,16 +9,20 @@ files changed between its bake pin and --pin that feed that ship.
 A run folder holds run_manifest.json (its git_sha is the bake pin; saved ships are "completed" plus receipt-only
 folders, as verify(partial=True) finds them). Without the folder, give label@<sha>=<ships> from the Board's notes.
 
-Feeds are traced from the runner's own step list at both pins: each step's script, then its Python imports and the
-file names it spells out, plus the ship's recipe, build sheet, inventory, concept and camera, its whole faction kit
+Feeds are traced at each pin from that pin's own runner step list: each step's script, then its Python imports and
+the file names it spells out, plus the ship's recipe, build sheet, inventory, concept and camera, its whole faction kit
 folder and the whole shared kit folder. When unsure a file counts (over-listing is safe; missing a ship is not).
-Selftests, tests and docs never count. Status per ship:
-  CURRENT  nothing that feeds it changed
-  REBAKE   a file that builds its model, paint, export or pictures changed (listed)
-  CHECKS   only a file used by a check step changed: the saved bake is the same model; re-run the checks if wanted
---prove rebuilds a REBAKE ship at both pins with the cloud proxy (bake_sheet 512 px / 4 samples, then export7) and
-compares the exports. Identical: CURRENT (proved). Needs BLENDER (a Blender, or the pip-bpy shim of
-contrib/opus/tools/issue3794/blender_shim_run.py) and makes git worktrees under --scratch.
+Selftests, tests and docs never count, except a file the recipe names (a concept camera under docs/ does).
+Status per ship, most work first:
+  REBAKE    a file that builds its model, paint or export changed (listed)
+  PICTURES  only review pictures are stale (render, framing, concept camera, contact sheet): GLB and maps unchanged
+  CHECKS    only a check step's file changed: the saved bake is the same model; re-run the checks if wanted
+  CURRENT   nothing that feeds it changed
+--prove rebuilds a REBAKE ship at both pins (bake_sheet, then export7) and compares the exports. A difference proves
+the rebake. A match flips it to CURRENT only at the production bake size and samples (--prove-res, --prove-samples);
+the default 512 px / 4 sample proxy can hide map changes, so a proxy match only narrows the follow-up. Needs BLENDER
+(a Blender, or the pip-bpy shim of contrib/opus/tools/issue3794/blender_shim_run.py) and makes git worktrees under
+--scratch.
 """
 import argparse
 import ast
@@ -31,6 +35,7 @@ import re
 import struct
 import subprocess
 import sys
+import types
 
 ROOT = Path(os.environ["VOIDSWORN_REPO"]) if "VOIDSWORN_REPO" in os.environ else Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,10 +44,24 @@ import colab_bake_runner as runner  # noqa: E402
 KITS = "tools/blender/kits"
 SHARED = KITS + "/shared"
 SEARCH = ("tools/blender/r209", "tools/recipe", "tools/blender/build_sheets", SHARED, KITS)
-# Runner steps that only judge a bake. Every other step builds the model, its paint, export or pictures.
+# Runner steps that only judge a bake, and ones that only make review pictures. Every other step builds the model,
+# its paint or its export.
 CHECK_STEPS = re.compile(r"^(fit|score\d|thirds\d|outline\d|gate\d|contract|audit|audit_selftest|battle|"
-                         r"standing_\w+|stack_cover|surface|detail|blink|paint|licences|lights|guard|export_check|"
+                         r"standing_\w+|stack_cover|surface|detail|paint|licences|lights|guard|export_check|"
                          r"export_selftest|production_check)$")
+PICTURE_STEPS = re.compile(r"^(concept|render|render_concept|render_far|blink)$")
+RUNNER = "tools/colab/colab_bake_runner.py"
+# Runner functions whose change alters what a bake builds, or only its review pictures. A change anywhere else in the
+# runner (verify, receipts, planning, Drive staging) leaves saved bakes as they are. Module-level lines (VERSION,
+# paths) count as model inputs.
+RUNNER_MODEL = {"python", "blender", "ship_steps", "station_steps", "run_steps", "build", "reference",
+                "sheet_sources", "Step"}
+RUNNER_PICTURES = {"contact_sheet"}
+RANK = ("CURRENT", "CHECKS", "PICTURES", "REBAKE")
+
+
+def kind_of(label):
+    return "check" if CHECK_STEPS.match(label) else "pictures" if PICTURE_STEPS.match(label) else "model"
 FILE_WORD = re.compile(r"^[\w.\-/]+\.(py|json|npz|gd|png|jpg|glb|txt|csv|blend)$")
 
 
@@ -77,7 +96,8 @@ def show(rev, path):
 
 
 def changed(old, new):
-    return [p for p in git("diff", "--name-only", "--no-renames", old, new).splitlines() if not excluded(p)]
+    """Every changed path; feeds() decides which ones count (a recipe-named docs file can)."""
+    return git("diff", "--name-only", "--no-renames", old, new).splitlines()
 
 
 def norm(path):
@@ -151,9 +171,48 @@ def references(rev, path, own_kits):
     return out
 
 
+@lru_cache(maxsize=None)
+def runner_at(rev):
+    """That pin's own colab_bake_runner.py as a module (its ROOT is this repo), so each pin's plan is its own."""
+    text = show(rev, RUNNER)
+    runner.require(text is not None, f"{RUNNER} is not in {rev[:8]}")
+    mod = types.ModuleType(f"colab_bake_runner_{rev[:12]}")
+    mod.__file__ = str(ROOT / RUNNER)
+    sys.modules[mod.__name__] = mod  # dataclasses look their module up while the class is made
+    os.environ.setdefault("VOIDSWORN_REPO", str(ROOT))
+    exec(compile(text, mod.__file__, "exec"), mod.__dict__)
+    return mod
+
+
+def runner_parts(rev):
+    """{top-level function or class name: source} plus '<module>' for every other top-level line of that runner."""
+    text = show(rev, RUNNER) or ""
+    parts = {"<module>": []}
+    for node in ast.parse(text).body:
+        seg = ast.get_source_segment(text, node) or ""
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            parts[node.name] = seg
+        elif not (isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant)):
+            parts["<module>"].append(seg)
+    parts["<module>"] = "\n".join(parts["<module>"])
+    return parts
+
+
+def runner_change(pin, target):
+    """('model' | 'pictures' | None, names): what a runner edit between the pins can change in a saved bake."""
+    a, b = runner_parts(pin), runner_parts(target)
+    names = sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))
+    model = [n for n in names if n in RUNNER_MODEL or n == "<module>"]
+    if model:
+        return "model", model
+    pictures = [n for n in names if n in RUNNER_PICTURES]
+    return ("pictures", pictures) if pictures else (None, [])
+
+
+@lru_cache(maxsize=None)
 def plan(name, rev, job=Path("/stale_bakes_job")):
-    """The runner's step list for this ship, read with the recipe at rev: [(label, argv with repo paths relative)]."""
-    original = runner.read
+    """That pin's runner step list for this ship, read with the recipe at rev: [(label, argv, repo paths relative)]."""
+    mod = runner_at(rev)
 
     def read_at(p):
         p = Path(p)
@@ -162,14 +221,15 @@ def plan(name, rev, job=Path("/stale_bakes_job")):
         runner.require(text is not None, f"{rel} is not in {rev[:8]}")
         return json.loads(text)
 
-    runner.read = read_at
+    original = mod.read
+    mod.read = read_at
     try:
-        listed = list(runner.station_steps(job) if name == "station" else runner.ship_steps(name, job, None))
+        listed = list(mod.station_steps(job) if name == "station" else mod.ship_steps(name, job, None))
     finally:
-        runner.read = original
+        mod.read = original
     root = str(ROOT) + os.sep
-    return [(s.label, tuple("@" + Path(a).relative_to(ROOT).as_posix() if a.startswith(root) else
-                            "<python>" if a == sys.executable else a for a in map(str, s.argv))) for s in listed]
+    return tuple((s.label, tuple("@" + Path(a).relative_to(ROOT).as_posix() if a.startswith(root) else
+                            "<python>" if a == sys.executable else a for a in map(str, s.argv))) for s in listed)
 
 
 def steps(name, rev):
@@ -178,8 +238,9 @@ def steps(name, rev):
 
 
 def seeds(name, rev):
-    """Files that feed this ship directly, besides the step scripts, and the ship's own kit folders."""
-    files = set()
+    """{path: kind} of files that feed this ship directly besides the step scripts, and its own kit folders.
+    The recipe, sheet and inventory build the model; the concept and its camera only frame review pictures."""
+    files = {}
     if name == "station":
         return files, {"hegemony_station"}
     recipe = f"tools/recipe/ships/{name}.json"
@@ -187,53 +248,57 @@ def seeds(name, rev):
     if text is None:
         return files, set()
     s = json.loads(text)
-    files.add(recipe)
+    files[recipe] = "model"
     kits = {s.get("faction")} - {"", None}
     sheet = f"tools/blender/build_sheets/ships/{s.get('sheet')}"
-    for c in (sheet + ".py", sheet + "_inv.py", s.get("concept") or "", s.get("concept_camera") or ""):
+    for c, kind in ((sheet + ".py", "model"), (sheet + "_inv.py", "model"), (s.get("concept") or "", "pictures"),
+                    (s.get("concept_camera") or "", "pictures")):
         if c and c in tree(rev):
-            files.add(c)
+            files[c] = kind
     body = show(rev, sheet + ".py") or ""
     kits |= set(re.findall(r"^KIT\s*=\s*['\"](\w+)['\"]", body, re.M))
     # other build sheets or cameras the sheet names (variants built on a base sheet, extra camera files)
     for word in set(re.findall(r"['\"]([A-Za-z]+_[A-Za-z0-9]+(?:_\w+)?)['\"]", body)):
-        for c in (f"tools/blender/build_sheets/ships/{word}.py", f"tools/blender/build_sheets/ships/{word}.json"):
+        for c, kind in ((f"tools/blender/build_sheets/ships/{word}.py", "model"),
+                        (f"tools/blender/build_sheets/ships/{word}.json", "pictures")):
             if c in tree(rev):
-                files.add(c)
+                files.setdefault(c, kind)
     return files, kits
 
 
 def feeds(name, rev, explain=None):
-    """{path: 'build' | 'check'} for one ship at rev.
+    """{path: 'model' | 'pictures' | 'check'} for one ship at rev (a file on several paths takes the first).
 
-    Traced from: the step scripts, the ship's own files and its faction kit's scripts (loaded by path at run time).
-    The whole faction kit and shared kit folders also count, but a shared file is traced only once something on
-    the ship's path imports it, so a shared helper that only a selftest uses cannot pull in that selftest's checks.
+    Traced from: that pin's step scripts, the ship's own files and its faction kit's scripts (loaded by path at run
+    time). The whole faction kit and shared kit folders also count, but a shared file is traced only once something
+    on the ship's path imports it, so a shared helper that only a selftest uses cannot pull in that selftest's checks.
     """
     start, kits = seeds(name, rev)
     have = tree(rev)
     folder = {p for p in have for kit in kits | {"shared"} if p.startswith(f"{KITS}/{kit}/")}
-    build = set(start) | {p for p in folder if p.endswith(".py") and not p.startswith(SHARED + "/")}
-    check = set()
+    todo = {"model": {p for p, k in start.items() if k == "model"} |
+                     {p for p in folder if p.endswith(".py") and not p.startswith(SHARED + "/")},
+            "pictures": {p for p, k in start.items() if k == "pictures"}, "check": set()}
     for label, scripts in steps(name, rev):
-        (check if CHECK_STEPS.match(label) else build).update(scripts)
+        todo[kind_of(label)].update(scripts)
     kind = {}
     via = {}
-    for tag, todo in (("build", sorted(build)), ("check", sorted(check))):
-        seen = set(todo)
-        while todo:
-            path = todo.pop(0)
+    for tag in ("model", "pictures", "check"):
+        queue = sorted(todo[tag])
+        seen = set(queue)
+        while queue:
+            path = queue.pop(0)
             kind.setdefault(path, tag)
             if path.endswith(".py") and not excluded(path):
                 for ref in sorted(references(rev, path, kits) - seen):
                     seen.add(ref)
                     via.setdefault(ref, path)
-                    todo.append(ref)
-    for p in folder:  # every kit file counts; a kit script that only a check step runs counts as a check
-        kind.setdefault(p, "build")
+                    queue.append(ref)
+    for p in folder:  # every kit file counts; a kit script only a check or picture step runs keeps that kind
+        kind.setdefault(p, "model")
     if explain is not None:
         explain.update(via)
-    return {p: k for p, k in kind.items() if not excluded(p)}
+    return {p: k for p, k in kind.items() if p in start or not excluded(p)}
 
 
 def why_chain(name, rev, path):
@@ -262,35 +327,42 @@ def constants_touched(name, pin, target, path, rev_feeds):
                     return True
                 wanted |= caps
     lines = [ln for ln in git("diff", "-U0", pin, target, "--", path).splitlines()
-             if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+             if ln[:1] in ("+", "-") and not ln.startswith(("+++", "---"))]
     return any(w in ln for ln in lines for w in wanted)
 
 
 def judge(name, pin, target):
-    """(status, build files changed, check-only files changed) for one saved ship."""
+    """(status, {kind: changed files}) for one saved ship; kinds are model, pictures and check."""
+    hits = {"model": [], "pictures": [], "check": []}
     if pin == target:
-        return "CURRENT", [], []
+        return "CURRENT", hits
     if name != "station":
         recipe = f"tools/recipe/ships/{name}.json"
         gone = [rev[:8] for rev in (pin, target) if recipe not in tree(rev)]
         if gone:  # renamed or retired: nothing to trace, so it cannot be called current
-            return "REBAKE", [f"{recipe} missing at {' and '.join(gone)}"], []
+            hits["model"].append(f"{recipe} missing at {' and '.join(gone)}")
+            return "REBAKE", hits
     a, b = feeds(name, pin), feeds(name, target)
-    build = {p for p, k in [*a.items(), *b.items()] if k == "build"}
-    check = (set(a) | set(b)) - build
-    diff = changed(pin, target)
     fed = {pin: a, target: b}
-    hits = [p for p in diff if p in build or p in check]
-    hits = [p for p in hits if not p.startswith("godot/") or constants_touched(name, pin, target, p, fed)]
-    hb = sorted(p for p in hits if p in build)
-    hc = sorted(p for p in hits if p in check and p not in build)
-    # The runner itself feeds a bake only through its step list (scripts, sizes, samples).
+    for path in changed(pin, target):
+        kinds = {a.get(path), b.get(path)} - {None}
+        if not kinds or path == RUNNER:
+            continue
+        if path.startswith("godot/") and not constants_touched(name, pin, target, path, fed):
+            continue
+        hits[next(k for k in ("model", "pictures", "check") if k in kinds)].append(path)
+    # The runner: each pin's own step list, then the functions behind it (run_steps env, contact sheet, VERSION).
     old, new = plan(name, pin), plan(name, target)
-    if [s for s in old if not CHECK_STEPS.match(s[0])] != [s for s in new if not CHECK_STEPS.match(s[0])]:
-        hb.append("tools/colab/colab_bake_runner.py (build steps changed)")
-    elif old != new:
-        hc.append("tools/colab/colab_bake_runner.py (check steps changed)")
-    return ("REBAKE" if hb else "CHECKS" if hc else "CURRENT"), hb, hc
+    for tag in ("model", "pictures", "check"):
+        if [st for st in old if kind_of(st[0]) == tag] != [st for st in new if kind_of(st[0]) == tag]:
+            hits[tag].append(f"{RUNNER} ({tag} steps changed)")
+    tag, names = runner_change(pin, target)
+    if tag:
+        hits[tag].append(f"{RUNNER} ({', '.join(names)})")
+    for v in hits.values():
+        v.sort()
+    status = "REBAKE" if hits["model"] else "PICTURES" if hits["pictures"] else "CHECKS" if hits["check"] else "CURRENT"
+    return status, hits
 
 
 def saved_ships(folder):
@@ -345,7 +417,7 @@ def steady(value, base):
     if isinstance(value, list):
         return [steady(v, base) for v in value]
     if isinstance(value, str):
-        return value.replace(base, "<OUT>")
+        return value.replace("\\", "/").replace(base.replace("\\", "/"), "<OUT>")
     return value
 
 
@@ -374,14 +446,15 @@ def export_diff(a, b):
 def worktree(scratch, sha):
     wt = scratch / ("wt_" + sha[:12])
     if not (wt / ".git").exists():
+        git("worktree", "prune")  # a scratch folder removed by hand leaves a stale registration
         git("worktree", "add", "--detach", str(wt), sha)
     return wt
 
 
-def proxy_export(name, sha, scratch, blender):
+def proxy_export(name, sha, scratch, blender, res, samples):
     wt = worktree(scratch, sha)
     s = json.loads((wt / "tools/recipe/ships" / (name + ".json")).read_text(encoding="utf-8"))
-    out = scratch / f"{name}_{sha[:12]}"
+    out = scratch / f"{name}_{sha[:12]}_{res}x{samples}"
     ex = out / "export" / s["game_code"]
     if ex.is_dir() and any(ex.iterdir()):
         return ex
@@ -389,18 +462,40 @@ def proxy_export(name, sha, scratch, blender):
     env = {**os.environ, "R209_SHIP": str(wt / "tools/recipe/ships" / (name + ".json")), "R209_HULL": "sheet_hull",
            "PYTHONHASHSEED": "0", "RECIPE_SKIP_LOD_BENCH": "1"}
     for log, argv in (("bake.log", [blender, "-b", "-P", str(wt / "tools/blender/r209/bake_sheet.py"), "--",
-                                    str(out), "none", "none", s["cell"], "512", "4"]),
+                                    str(out), "none", "none", s["cell"], str(res), str(samples)]),
                       ("export7.log", [blender, "-b", str(out / (s["cell"] + ".blend")), "-P",
                                        str(wt / "tools/recipe/export7.py"), "--", env["R209_SHIP"], str(ex)])):
-        with (out / log).open("w") as f:
+        with (out / log).open("w", encoding="utf-8") as f:
             done = subprocess.run(argv, cwd=wt, env=env, stdout=f, stderr=subprocess.STDOUT)
         runner.require(done.returncode == 0, f"{name} at {sha[:8]}: {log} failed (see {out / log})")
     return ex
 
 
-def prove(name, pin, target, scratch, blender):
-    differ = export_diff(proxy_export(name, pin, scratch, blender), proxy_export(name, target, scratch, blender))
-    return ("REBAKE", "proved: " + short(differ)) if differ else ("CURRENT", "proved: proxy exports identical")
+def production(name, rev):
+    """(bake size, samples) the runner's bake step uses for this ship at rev."""
+    argv = next(argv for label, argv in plan(name, rev) if label == "bake")
+    return int(argv[-2]), int(argv[-1])
+
+
+def prove_verdict(differ, settings, prod):
+    """A difference proves the rebake. A match proves CURRENT only at production size and samples."""
+    if differ:
+        return "REBAKE", "proved: " + short(differ)
+    if tuple(settings) == tuple(prod):
+        return "CURRENT", f"proved at production {settings[0]} px x{settings[1]}: exports identical"
+    return "REBAKE", (f"proxy {settings[0]} px x{settings[1]} exports identical (geometry and export data match; maps "
+                      f"not proved below production {prod[0]} px x{prod[1]}): rebake, or prove at production size")
+
+
+def prove(name, pin, target, scratch, blender, res, samples):
+    differ = export_diff(proxy_export(name, pin, scratch, blender, res, samples),
+                         proxy_export(name, target, scratch, blender, res, samples))
+    prod = production(name, pin)
+    return prove_verdict(differ, (res, samples), prod if prod == production(name, target) else (None, None))
+
+
+def status_kind(status):
+    return {"REBAKE": "model", "PICTURES": "pictures", "CHECKS": "check"}.get(status, "model")
 
 
 def main(argv=None):
@@ -408,6 +503,8 @@ def main(argv=None):
     ap.add_argument("--pin", default="origin/main", help="the commit the saved bakes are judged against")
     ap.add_argument("runs", nargs="+", help="run folders, or label@sha=ship,ship")
     ap.add_argument("--prove", default="", help="comma list of ships to rebuild at both pins and compare")
+    ap.add_argument("--prove-res", type=int, default=512, help="bake size for --prove (production is the recipe's)")
+    ap.add_argument("--prove-samples", type=int, default=4, help="bake samples for --prove (production 64)")
     ap.add_argument("--scratch", default="/tmp/stale_bakes", help="worktrees and proxy bakes for --prove")
     ap.add_argument("--json", help="also write the rows here")
     ap.add_argument("--why", nargs=2, metavar=("SHIP", "FILE"), help="print how FILE feeds SHIP at --pin, then stop")
@@ -422,18 +519,19 @@ def main(argv=None):
     for arg in args.runs:
         label, pin, ships = parse_run(arg)
         for name in ships:
-            status, hb, hc = judge(name, pin, target)
-            why = short(hb) if hb else ("checks only: " + short(hc) if hc else "")
+            status, hits = judge(name, pin, target)
+            why = short(hits[status_kind(status)]) if status != "CURRENT" else ""
             if status == "REBAKE" and name in proving and name != "station":
-                status, why = prove(name, pin, target, Path(args.scratch), blender)
-            rows.append(dict(run=label, ship=name, pin=pin, status=status, why=why, build=hb, check=hc))
+                status, why = prove(name, pin, target, Path(args.scratch), blender, args.prove_res, args.prove_samples)
+            rows.append(dict(run=label, ship=name, pin=pin, status=status, why=why, **hits))
     print(f"Judged against {target[:8]} ({args.pin})")
     print("| run | ship | baked at | status | why |")
     print("|---|---|---|---|---|")
     for r in rows:
         print(f"| {r['run']} | {r['ship']} | {r['pin'][:8]} | {r['status']} | {r['why'] or '-'} |")
-    stale = sorted({r["ship"] for r in rows if r["status"] == "REBAKE"})
-    print("REBAKE (" + str(len(stale)) + "): " + (",".join(stale) if stale else "none"))
+    for status in ("REBAKE", "PICTURES"):
+        ships = sorted({r["ship"] for r in rows if r["status"] == status})
+        print(f"{status} ({len(ships)}): " + (",".join(ships) if ships else "none"))
     if args.json:
         Path(args.json).write_text(json.dumps(dict(pin=target, rows=rows), indent=1) + "\n", encoding="utf-8")
     return 0
