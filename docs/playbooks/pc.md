@@ -1,6 +1,8 @@
 # PC proof jobs from helper threads
 
-Helper threads (Opus workers) never touch Ryan's PC themselves. They write a proof bat and the Board queues it (R334).
+Helper threads (Opus workers) never touch Ryan's PC themselves. They write a proof bat and the Board queues it (R334; its scope superseded by R582 for the Colab desk only).
+One exception (R582, Ryan Dec 13 2026): the Colab desk thread (issue 3865) runs its own PC session for Colab only: start bakes, watch saves,
+download, verify, relay manifests. It never touches the GPU queue, Codex lanes, Neon, the janitor or job folders; the Board's PC session keeps those.
 This page is how to write that bat so the Board accepts it first time (issue 1303).
 
 ## Start from the template
