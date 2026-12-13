@@ -31,6 +31,7 @@ CANYON_CM = 0.74  # half width at the ledge's outer edge (the upper wall); the l
 CANYON_FWD = 6.20  # the hull loft's forward end, inside the bow block
 CANYON_AFT = -3.95  # the stern deck's fore face closes the canyon
 SHELL = 0.15
+BH_CANYON_TOP = CANYON_FLOOR - SHELL - 0.04  # interior bulkheads stop under the canyon floor's inner face
 BORE_ROOT = 6.30  # the trench's back wall (issue 3807)
 BORE_Z = 0.72
 TRENCH = dict(w=1.30, h=0.70)  # the emitter trench mouth in the bow face, Cordon's 1.1 by 0.6 at cruiser scale
@@ -691,7 +692,10 @@ def interior(K):
         K.deck(name + '_main', -0.23, lo, hi, inset=0.50)
         K.deck(name + '_service', -0.43, lo, hi, inset=0.59)
         for i, t in enumerate((0.08, 0.50, 0.92)):
-            K.bulkhead(f'{name}_{i}', lo + (hi - lo) * t, inset=0.35, t=0.10)
+            x = lo + (hi - lo) * t
+            # under the canyon the frame stops below the floor's inner face, never up through the plant (Neon r2)
+            top = BH_CANYON_TOP if CANYON_AFT - 0.10 <= x <= CANYON_FWD + 0.10 else None
+            K.bulkhead(f'{name}_{i}', x, inset=0.35, t=0.10, zmax=top)
         K.room(name + '_corridor', 'hcorr', lo + 0.13, hi - 0.13, -0.25, 0.25, -0.17, 0.14,
                note='pale crew corridor along the main deck')
         K.room(name + '_emergency', 'hemerg', lo + 0.15, hi - 0.15, -0.055, 0.055, 0.15, 0.18)
