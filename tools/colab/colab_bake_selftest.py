@@ -678,16 +678,23 @@ class Tests(unittest.TestCase):
             self.assertIn("Changed inputs for " + second, result.stderr)
         self.assertEqual(snapshot(), before)
 
-    def test_shared_reference_filename_is_pinned(self):
+    def test_sheet_reference_ignores_stale_cache(self):
+        # Issue 3910: HB1 is its own shape now; the old HF1D-wedge reference must never reach either craft.
         fighter, bomber = "hegemony_HF1D", "hegemony_HB1"
-        shared = self.inputs / (bomber + "_b0.npz")
-        shared.write_bytes(b"shared")
+        self.assertTrue(bake.sheet_reference_only(bomber))
+        self.assertFalse(bake.sheet_reference_only(fighter))
+        stale = self.inputs / (bomber + "_b0.npz")
+        stale.write_bytes(b"old HF1D-wedge bomber")
+        self.assertIsNone(bake.reference(self.inputs, bomber))
+        self.assertIsNone(bake.reference(self.inputs, fighter))
+        self.assertEqual(bake.cached_reference_names(fighter), {fighter + "_trellis.glb", fighter + "_b0.npz"})
         selection = ("--ships", fighter + "," + bomber)
         with self.simulated_run(*selection):
             bake.main()
         pins = bake.read(self.out / "run_manifest.json")["inputs"]
-        self.assertEqual(pins, {name: {shared.name: bake.digest(shared)} for name in (fighter, bomber)})
-        (self.inputs / (fighter + "_b0.npz")).write_bytes(shared.read_bytes())
+        self.assertEqual(pins, {name: bake.sheet_fingerprint(name) for name in (fighter, bomber)})
+        # the fighter's own cache still wins for the fighter, and changes its pin
+        (self.inputs / (fighter + "_b0.npz")).write_bytes(b"fighter")
         with self.simulated_run(*selection) as (probe, build):
             with self.assertRaisesRegex(ValueError, "Changed inputs for " + fighter):
                 bake.main()
@@ -838,8 +845,11 @@ class Tests(unittest.TestCase):
             (cruiser / item).write_bytes(b"map")
         result = prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 43)
-        for name in missing:
+        # 43 staged; issue 3910: a sheet-only recipe (hegemony_HB1) stages no reference and dumps its own sheet
+        sheet_only = {name for name in bake.discover() if bake.sheet_reference_only(name)}
+        self.assertEqual(sheet_only, {"hegemony_HB1"})
+        self.assertEqual(len(list(dest.glob("*_trellis.glb"))), 43 - len(sheet_only))
+        for name in missing | sheet_only:
             self.assertIn(f"INFO {name}: using build sheet hull", result.stdout)
             self.assertIsNone(bake.reference(dest, name))
         self.assertTrue((dest / bake.CRUISER / "detail.jpg").is_file())
@@ -861,7 +871,10 @@ class Tests(unittest.TestCase):
             bake.prepare_inputs(dest)
             self.assertRaises(FileExistsError, bake.prepare_inputs, dest)
         self.assertEqual(bake.reference(dest, NAME).suffix, ".glb")
-        self.assertEqual(bake.reference(dest, "hegemony_HF1D").name, "hegemony_HB1_b0.npz")
+        # issue 3910: the PC's old HB1 reference is not staged; HB1 and HF1D both dump their own sheets
+        self.assertFalse((dest / "hegemony_HB1_b0.npz").exists())
+        self.assertIsNone(bake.reference(dest, "hegemony_HB1"))
+        self.assertIsNone(bake.reference(dest, "hegemony_HF1D"))
         self.assertEqual({p.name for p in (dest / "C15s_23").iterdir()}, {"base.jpg", "C15s_23.glb"})
         self.assertTrue((cruiser / "other.jpg").exists())
 

@@ -32,17 +32,17 @@ const PIECES := {
 	# with a thin lit rim, a soft top light and a 2 px drop shadow; hover warms the rim, pressed sinks 1 px with an inner
 	# shadow, disabled goes flat and dim. The primary carries the ST-3 "Done" ember bar on its left edge; the ember
 	# button is the one filled go action (Confirm plan); the keycap is the small separate key pill ("Esc Back").
-	"t3_cmd_normal": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "normal"},
-	"t3_cmd_hover": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "hover"},
-	"t3_cmd_pressed": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "pressed"},
-	"t3_cmd_disabled": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "disabled"},
-	"t3_cmd_active": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "active"},
-	"t3_cmd_primary_normal": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "normal", "bar": true},
-	"t3_cmd_primary_hover": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "hover", "bar": true},
-	"t3_cmd_primary_pressed": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "pressed", "bar": true},
-	"t3_cmd_ember_normal": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "normal", "ember": true},
-	"t3_cmd_ember_hover": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "hover", "ember": true},
-	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "chamfer": 3.5, "kind": "cmd", "state": "pressed", "ember": true},
+	"t3_cmd_normal": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "normal"},
+	"t3_cmd_hover": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "hover"},
+	"t3_cmd_pressed": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "pressed"},
+	"t3_cmd_disabled": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "disabled"},
+	"t3_cmd_active": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "active"},
+	"t3_cmd_primary_normal": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "normal", "bar": true},
+	"t3_cmd_primary_hover": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "hover", "bar": true},
+	"t3_cmd_primary_pressed": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "pressed", "bar": true},
+	"t3_cmd_ember_normal": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "normal", "ember": true},
+	"t3_cmd_ember_hover": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "hover", "ember": true},
+	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "chamfer": 9.0, "kind": "cmd", "state": "pressed", "ember": true},
 	"t3_keycap": {"size": Vector2(32, 26), "chamfer": 2.5, "kind": "keycap", "state": "normal"},
 	"t3_keycap_dim": {"size": Vector2(32, 26), "chamfer": 2.5, "kind": "keycap", "state": "disabled"},
 	# Issue 3892 (ST-4 Settings, R585): the ST-3 settings controls. A recessed slide-switch slot with an ember (on) or steel
@@ -68,18 +68,26 @@ const ICONS := {
 	"t3_chevron": {"size": Vector2(10, 16), "kind": "chevron", "stroke": 1.5, "points": [Vector2(3.4, 3.0), Vector2(7.4, 8.0), Vector2(3.4, 13.0)]},
 }
 
-# The command button's steel, sampled from Ryan's liked ST-3 mock (board/1213ev/ST-3_sheet.png) and Neon's ST-4 crop:
-# face top about (46, 55, 64) to bottom (33, 40, 47), a lit top rim about (80, 90, 98), dark outline under the panel.
+# The command button's steel, sampled from Ryan's liked ST-3 mock (board/1213ev/ST-3_sheet.png) and Neon's ST-4 crop, and
+# for the layered pass (issue 3918) from the AD-4 Back button: face top about (63, 73, 82) to bottom (41, 49, 59), a raised
+# ring about (82, 90, 99) with a crown near (110, 124, 132), a dark groove, a lit bevel line about (100, 109, 119).
 const CMD := {
 	"outline": Color("#0b0d11"),
 	"rim_lit": Color("#5c6772"),
 	"rim_dark": Color("#262c33"),
-	"face_top": Color("#303942"),
-	"face_bot": Color("#20262d"),
+	"face_top": Color("#3c4752"),
+	"face_bot": Color("#29313b"),
 	"cap_top": Color("#3c4652"),
 	"cap_bot": Color("#2b333c"),
 	"cap_front": Color("#171b21"),
+	"go_ring_lit": Color("#6c635c"),   # the ember go button's dark steel ring (the AD-4 LAUNCH)
+	"go_ring_dark": Color("#2a231e"),
 }
+const CMD_RING := 4.6    # design px: outline plus the command button's raised bezel ring (issue 3918)
+const CMD_FACE := 6.5    # design px: where the face starts (the ring, a 0.9 groove, a 1.0 lit inner bevel line)
+const FRAME_RING := 7.0  # design px: outline plus the identity frame's raised ring; groove and bezel line end at 9.8
+const FRAME_FACE_TOP := Color("#2f3943")   # the identity frame's slate face (sampled from the AD-4 dossier)
+const FRAME_FACE_BOT := Color("#1e252c")
 const SHADOW := 2.0      # design px of drop shadow under a raised command button (inside its rect, bottom margin)
 
 var _noise_rows := PackedFloat32Array()
@@ -145,24 +153,32 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 	var state: String = p.get("state", "normal")
 	match p["kind"]:
 		"identity":
+			# Layered like the AD-4 and ST-3 mocks (issue 3918): dark outline, a raised steel ring (lit outer slope with a
+			# crown hairline, flat top, inner slope falling into shadow), a groove, the lit inner bezel line, then the
+			# slate face. The identity mark is an ember wedge on the ring at the top-left chamfer, running a short way
+			# along the top and left edges inside the corner patch.
 			if t < 1.0:
 				return Color("#06080b")
-			if t < 4.5:   # raised bevel band with a crown highlight
-				var crown := 1.0 - absf((t - 2.4) / 2.1)
-				var base := UiF2.STEEL_MUTED.lerp(UiF2.STEEL_LIGHT, clampf(0.40 + 0.45 * lit, 0.0, 1.0))
-				var c := base.lerp(UiF2.STEEL_LIGHT.lightened(0.15), clampf(crown * (0.35 + 0.4 * lit), 0.0, 0.7))
-				# the identity mark: an ember hairline on the top-left chamfer's crown
-				if n.x < -0.2 and n.y < -0.2 and absf(t - 2.4) < 0.7:
-					c = c.lerp(UiF2.EMBER, 0.85)
+			if t < FRAME_RING:
+				var u := (t - 1.0) / (FRAME_RING - 1.0)
+				var c := UiF2.STEEL_MUTED.lerp(UiF2.STEEL_LIGHT, clampf(0.36 + 0.46 * lit, 0.0, 1.0))
+				c = _shade(c, 1.0 - 0.34 * smoothstep(0.6, 1.0, u))
+				var cr := clampf(1.0 - absf(u - 0.2) / 0.2, 0.0, 1.0)
+				c = c.lerp(UiF2.STEEL_LIGHT.lightened(0.25), cr * clampf(0.25 + 0.5 * lit, 0.0, 0.75))
+				var wedge := _wedge(q, n)
+				if wedge > 0.0 and u < 0.78:
+					var hot := clampf(1.0 - absf(u - 0.3) / 0.45, 0.0, 1.0)
+					c = c.lerp(UiF2.EMBER_DEEP.lerp(UiF2.EMBER_CORE, hot), wedge * 0.92)
 				return c
-			if t < 5.6:
-				return Color("#090b0f")
-			if t < 6.5:
-				return _shade(UiF2.STEEL_BORDER, 0.85 + 0.25 * lit)
-			var face := _face(q, sz, UiF2.OBSIDIAN_TOP, UiF2.OBSIDIAN_BG, 0.018)
-			if t < 11.0:   # recessed inset: the inner wall facing the light is lit, the other in shadow
-				var w := 1.0 - (t - 6.5) / 4.5
-				face = _shade(face, (1.0 - 0.45 * w * lit) if lit > 0.0 else (1.0 + 0.18 * w * -lit))
+			if t < FRAME_RING + 1.2:
+				return Color("#0b1119")
+			if t < FRAME_RING + 2.8:   # the lit inner bezel line
+				return _shade(UiF2.STEEL_BORDER, 0.78 + 0.55 * lit)
+			var face := _face(q, sz, FRAME_FACE_TOP, FRAME_FACE_BOT, 0.014)
+			var fi := t - (FRAME_RING + 2.8)
+			if fi < 4.0:   # the face rises out of the bezel: a soft light on its lit edges, a soft shade on the others
+				var w := 1.0 - fi / 4.0
+				face = face.lightened(0.07 * w * lit) if lit > 0.0 else _shade(face, 1.0 + 0.22 * w * lit)
 			return face
 		"utility":
 			if t < 1.0:
@@ -195,13 +211,27 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 					shadow = 0.25
 			if p["kind"] == "key" and state != "pressed":
 				ember_lip *= 0.6
-			if t < 1.0:
+			# an order well (issue 3918) stands a raised steel lip ring round its drop; a key keeps its thin lip
+			var edge := 0.0
+			if p["kind"] == "well":
+				if t < 0.8:
+					return Color("#07090c")
+				if t < 2.6:
+					var u := (t - 0.8) / 1.8
+					var ring := UiF2.STEEL_BORDER.lerp(UiF2.STEEL_LIGHT, clampf(0.22 + 0.42 * lit, 0.0, 1.0))
+					if state == "disabled":
+						ring = _shade(UiF2.STEEL_MUTED, 0.95 + 0.2 * lit)
+					ring = ring.lerp(ring.lightened(0.3), clampf(1.0 - absf(u - 0.3) / 0.3, 0.0, 1.0) * clampf(0.3 + 0.5 * lit, 0.0, 0.8))
+					return ring.lerp(UiF2.EMBER, ember_lip * 0.9)
+				edge = 1.6
+				shadow += 0.1
+			elif t < 1.0:
 				return lip.lerp(UiF2.EMBER, ember_lip)
-			if t < 1.8:
+			if t < 1.8 + edge:
 				return Color("#050608")
 			var face := _face(q, sz, face_top, face_bot, 0.010 if state != "disabled" else 0.004)
-			if t < 1.8 + wall:
-				var w := 1.0 - (t - 1.8) / wall
+			if t < 1.8 + edge + wall:
+				var w := 1.0 - (t - 1.8 - edge) / wall
 				# the far wall (outward normal toward the light) is in shadow; the near wall catches light
 				face = _shade(face, 1.0 - shadow * w * clampf(0.5 + 0.5 * lit, 0.0, 1.0)) if lit > -0.2 else face.lightened(0.10 * w * -lit)
 			return face
@@ -214,64 +244,90 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 	return Color.MAGENTA
 
 
-# The command button (ST-3). q is in the shape's own space (its top at y 0), sz the shape (rect minus the shadow band).
+# The command button (ST-3, layered by issue 3918). q is in the shape's own space (its top at y 0), sz the shape (rect
+# minus the shadow band). From the edge in: a dark outline, a raised steel bezel ring (lit outer slope with a crown
+# hairline, inner slope falling into shadow), a dark groove, the face's lit inner bevel line, then the raised face with
+# a soft sheen along its top. The ember go button keeps the dark steel ring round an ember face; the picked order
+# (active) turns the ring to copper with a hot crown.
 func _cmd_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float) -> Color:
 	var sz: Vector2 = _shape_size(p)
 	var state: String = p.get("state", "normal")
 	var ember: bool = p.get("ember", false)
 	var outline: Color = CMD["outline"]
-	var rim_lit: Color = CMD["rim_lit"]
-	var rim_dark: Color = CMD["rim_dark"]
+	var ring_lit: Color = CMD["rim_lit"]
+	var ring_dark: Color = CMD["rim_dark"]
 	var top: Color = CMD["face_top"]
 	var bot: Color = CMD["face_bot"]
-	var ember_rim := 0.0
-	var highlight := 0.10
+	var copper := 0.0     # how far the ring turns to ember copper (hover, pressed, the picked order)
+	var crown := 0.30     # the ring's lit crown hairline
+	var sheen := 0.10     # soft light across the face's top
+	var bevel := 1.0      # the face's inner bevel line (+1 lit from the upper left, -1 pressed in)
 	var grain := 0.008
 	if ember:
-		outline = Color("#1c0d05")
-		rim_lit = Color("#ffd2a2")
-		rim_dark = Color("#8a3a0c")
-		top = Color("#ff9a4c")
-		bot = Color("#cf5f1c")
-		highlight = 0.14
+		outline = Color("#150a04")
+		ring_lit = CMD["go_ring_lit"]
+		ring_dark = CMD["go_ring_dark"]
+		top = Color("#ff9e52")
+		bot = Color("#cc5c1a")
+		sheen = 0.16
 		grain = 0.006
 	match state:
 		"hover":
-			ember_rim = 0.0 if ember else 0.55
+			copper = 0.0 if ember else 0.38
+			crown = 0.40
 			top = top.lightened(0.06)
 			bot = bot.lightened(0.05)
 		"pressed":
-			ember_rim = 0.0 if ember else 0.85
+			copper = 0.0 if ember else 0.62
 			var t0 := top
 			top = bot.darkened(0.12)
 			bot = t0.darkened(0.08)
-			highlight = 0.0
-		"active":
-			ember_rim = 1.0
+			sheen = 0.0
+			bevel = -1.0
+		"active":   # the picked order: a lit ember edge, a warm ring with a hot crown, a warm face
+			copper = 0.35
+			crown = 0.55
+			top = top.lerp(UiF2.EMBER_DEEP, 0.22)
+			bot = bot.lerp(UiF2.EMBER_DEEP, 0.10)
 		"disabled":
-			rim_lit = UiF2.STEEL_MUTED.darkened(0.05)
-			rim_dark = UiF2.STEEL_MUTED.darkened(0.30)
-			top = Color("#181b20")
+			ring_lit = UiF2.STEEL_MUTED.lightened(0.06)
+			ring_dark = UiF2.STEEL_MUTED.darkened(0.35)
+			top = Color("#1a1d22")
 			bot = Color("#15181c")
-			highlight = 0.0
+			crown = 0.05
+			sheen = 0.0
+			bevel = 0.3
 			grain = 0.003
 	if t < 1.0:
-		return outline
-	if t < 2.2:
-		var rim := rim_dark.lerp(rim_lit, clampf(0.5 + 0.6 * lit, 0.0, 1.0))
-		return rim.lerp(UiF2.EMBER, ember_rim)
+		return outline if state != "active" else UiF2.EMBER.lerp(UiF2.EMBER_CORE, clampf(0.5 * lit, 0.0, 0.5))
+	if t < CMD_RING:
+		var u := (t - 1.0) / (CMD_RING - 1.0)   # 0 at the outline, 1 at the groove
+		var light := clampf(0.5 + 0.6 * lit, 0.0, 1.0)
+		var c := ring_dark.lerp(ring_lit, light)
+		if copper > 0.0:
+			c = c.lerp(UiF2.EMBER_DEEP.lerp(UiF2.EMBER, light), copper)
+		c = _shade(c, 1.0 - 0.30 * smoothstep(0.55, 1.0, u))
+		var cr := clampf(1.0 - absf(u - 0.22) / 0.22, 0.0, 1.0)
+		var hot := UiF2.EMBER_CORE if state == "active" else c.lightened(0.28)
+		return c.lerp(hot, cr * crown * clampf(0.35 + 0.65 * lit, 0.0, 1.0))
+	if t < CMD_RING + 0.9:   # the groove between the ring and the face
+		return Color("#0a1018") if not ember else Color("#3a1404")
 	var face := _face(q, sz, top, bot, grain)
-	if highlight > 0.0 and t < 3.4 and n.y < -0.5:   # the soft top light just inside the lit rim
-		face = face.lightened(highlight * (1.0 - (t - 2.2) / 1.2))
-	if state == "pressed" and t < 5.5 and n.y < -0.5:   # pressed: an inner shadow under the top rim
-		face = _shade(face, 0.62 + 0.38 * (t - 2.2) / 3.3)
-	if state in ["normal", "hover", "active"] and not ember and t < 3.0 and n.y > 0.5:   # the faint lower lip catch
-		face = face.lightened(0.05)
-	if state == "active" and t < 4.6 and n.y < -0.5:   # an engaged order: a warm glow under the ember rim
-		face = face.lerp(UiF2.EMBER, 0.20 * (1.0 - (t - 2.2) / 2.4))
+	if t < CMD_FACE:   # the face's inner bevel line
+		var l := lit * bevel
+		return face.lightened(0.26 * l) if l > 0.0 else _shade(face, 1.0 + 0.42 * l)
+	var fi := t - CMD_FACE
+	if sheen > 0.0 and fi < 3.0 and n.y < -0.5:   # the soft top light just inside the bevel
+		face = face.lightened(sheen * (1.0 - fi / 3.0))
+	if state == "pressed" and fi < 4.0 and n.y < -0.5:   # pressed: an inner shadow under the top bevel
+		face = _shade(face, 0.62 + 0.38 * fi / 4.0)
+	if state in ["normal", "hover", "active"] and not ember and fi < 1.2 and n.y > 0.5:   # the faint lower lip catch
+		face = face.lightened(0.04)
+	if state == "active" and fi < 4.0 and n.y < -0.5:   # an engaged order: a warm glow under the copper ring
+		face = face.lerp(UiF2.EMBER, 0.18 * (1.0 - fi / 4.0))
 	if p.get("bar", false):
-		# the ST-3 "Done" mark: an ember bar on the left edge with a short glow into the face
-		var bx := q.x - 2.2
+		# the ST-3 "Done" mark: an ember bar along the face's left edge with a short glow into the face
+		var bx := q.x - CMD_FACE
 		if bx < 3.0:
 			var bar := UiF2.EMBER_CORE.lerp(UiF2.EMBER_DEEP, clampf(q.y / sz.y, 0.0, 1.0))
 			if state == "pressed":
@@ -282,6 +338,19 @@ func _cmd_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float) -> 
 		if bx < 12.0:
 			face = face.lerp(UiF2.EMBER, (0.20 if state == "hover" else 0.15) * exp(-(bx - 3.0) / 2.4))
 	return face
+
+
+# How much of the identity mark (the ember wedge, the AD-4 dossier's corner bracket) falls at q: the whole top-left
+# chamfer, running along the top edge and down the left edge, ending inside the 64 x 48 corner patch so the 9-patch
+# never stretches it.
+func _wedge(q: Vector2, n: Vector2) -> float:
+	if n.x > 0.2 or n.y > 0.2:
+		return 0.0
+	if n.x < -0.2 and n.y < -0.2:
+		return 1.0
+	if n.y < -0.9:   # the top edge
+		return 1.0 - smoothstep(54.0, 60.0, q.x)
+	return 1.0 - smoothstep(36.0, 44.0, q.y)   # the left edge
 
 
 # The keycap: a small raised key with a lit rim and a dark front lip along its bottom (the key's front face).
@@ -470,8 +539,9 @@ func _bake(p: Dictionary) -> Image:
 			var n := float(SS * SS)
 			if lit_n > 0.0:   # colour from the shape's own samples; shadow samples only add black coverage
 				img.set_pixel(x, y, Color(r / a, g / a, b / a, a / n))
-			elif a > 0.0:
-				img.set_pixel(x, y, Color(0, 0, 0, a / n))
+			elif a > 0.0:   # a drop shadow; under the picked order it glows ember (the AD-4 tab's underglow)
+				var sc := UiF2.EMBER_DEEP if p.get("state", "") == "active" else Color(0, 0, 0)
+				img.set_pixel(x, y, Color(sc.r, sc.g, sc.b, a / n))
 			else:
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
 	return img

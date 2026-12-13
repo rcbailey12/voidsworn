@@ -1,0 +1,123 @@
+{
+ "code": "hegemony_HB1",
+ "sheet_version": 2,
+ "routes_note": "kit = the Hegemony parts kit (tools/blender/kits/hegemony/parts.py, the same builders the build uses); hand-built = modelled for this hull; generated = from a reviewed part-library entry",
+ "turret_marking": "R219: a turret is an empty <id>_turret at the ring centre (local +Z = mount normal) with custom properties turret=1, slot, weapon, arc_lo, arc_hi, arc_deg (bearings from the bow, + to port, core.js inArc), rest_yaw, rest_pitch; its turning meshes <id>_turn_<material> are its children; the ring <id>_mount_<material> stays on the hull. Casemates are single fixed parts (turret=0, gun_fixed=1).",
+ "parts": [
+  {
+   "id": "BT",
+   "kind": "launcher",
+   "what": "rocket rack, 1 by 2 cells",
+   "count": 2,
+   "route": "kit",
+   "source": "picture",
+   "inventory": [
+    "bomb_cassette"
+   ]
+  },
+  {
+   "id": "W2",
+   "kind": "slit",
+   "what": "bomb-aiming slit 0.051 x 0.016",
+   "count": 1,
+   "route": "kit",
+   "source": "picture",
+   "inventory": [
+    "aim_slits"
+   ]
+  },
+  {
+   "id": "W3",
+   "kind": "slit",
+   "what": "bomb-aiming slit 0.051 x 0.016",
+   "count": 1,
+   "route": "kit",
+   "source": "picture",
+   "inventory": [
+    "aim_slits"
+   ]
+  },
+  {
+   "id": "W1",
+   "kind": "slit",
+   "what": "sensor slit 0.064 x 0.009",
+   "count": 1,
+   "route": "kit",
+   "source": "picture",
+   "inventory": [
+    "sensor_slit"
+   ]
+  },
+  {
+   "id": "E1",
+   "kind": "engine",
+   "what": "drive, rectangular slit 0.18 x 0.04, two cells",
+   "count": 1,
+   "route": "kit",
+   "source": "picture",
+   "inventory": [
+    "drives"
+   ]
+  },
+  {
+   "id": "E2",
+   "kind": "engine",
+   "what": "drive, rectangular slit 0.18 x 0.04, two cells",
+   "count": 1,
+   "route": "kit",
+   "source": "picture",
+   "inventory": [
+    "drives"
+   ]
+  }
+ ],
+ "masses": [
+  {
+   "name": "Hull: the port rail",
+   "route": "hand-built"
+  },
+  {
+   "name": "Hull: the starboard rail",
+   "route": "hand-built"
+  },
+  {
+   "name": "The port rail ridge",
+   "route": "hand-built"
+  },
+  {
+   "name": "The starboard rail ridge",
+   "route": "hand-built"
+  },
+  {
+   "name": "The cross brace",
+   "route": "hand-built"
+  },
+  {
+   "name": "The pilot module",
+   "route": "hand-built"
+  },
+  {
+   "name": "The keel tray",
+   "route": "hand-built"
+  }
+ ],
+ "break_pieces": [
+  {
+   "name": "bow piece",
+   "stations": "0.0 to 55.3 percent",
+   "bounded_by": [
+    "B-1"
+   ],
+   "full_interior": true
+  },
+  {
+   "name": "stern piece",
+   "stations": "55.3 to 100.0 percent",
+   "bounded_by": [
+    "B-1"
+   ],
+   "full_interior": true
+  }
+ ],
+ "insides": "full interiors throughout the hull, hidden until a piece breaks (R215); every break piece carries its share"
+}

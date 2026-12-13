@@ -22,6 +22,31 @@ concurrency:
   cancel-in-progress: true
 env:
   CI_PREPARE: '1'
+  # Issue 3914: the prepared source archive (about 1.2 GB) arrived truncated three times on Dec 13 after
+  # download-artifact reported success, and the job died in tar. Every job checks it against the size and sha256
+  # written at pack time before unpacking: CI_SOURCE_MODE=soft reports ok=true/false so one re-download by name can
+  # follow; the strict check before tar fails with one clear line instead of a tar error.
+  CI_SOURCE_CHECK: |
+    f="$RUNNER_TEMP/ci-source.tar"; d="$RUNNER_TEMP/ci-source.tar.sha256"
+    want_sum=""; want_size=""
+    if [ -f "$d" ]; then read -r want_sum want_size < "$d" || true; fi
+    have_size=$(stat -c %s "$f" 2>/dev/null || echo 0)
+    have_sum=none
+    ok=false
+    if [ -z "$want_sum" ] || [ -z "$want_size" ]; then
+      why="ci-prepared-source has no readable ci-source.tar.sha256 digest"
+    else
+      if [ "$have_size" = "$want_size" ]; then have_sum=$(sha256sum "$f" | cut -d' ' -f1); fi
+      if [ "$have_sum" = "$want_sum" ]; then ok=true; echo "ci-source.tar verified: $have_size bytes, sha256 ${want_sum:0:12}"; fi
+      why="artifact truncated: ci-prepared-source ci-source.tar is $have_size bytes, expected $want_size (or its sha256 differs)"
+    fi
+    if [ "${CI_SOURCE_MODE:-strict}" = soft ]; then
+      # Artoo on PR 3919: a missing or unreadable digest is a soft failure too, so the one re-download still runs.
+      echo "ok=$ok" >> "$GITHUB_OUTPUT"
+      if [ "$ok" != true ]; then echo "::warning::$why; downloading ci-prepared-source again"; fi
+      exit 0
+    fi
+    if [ "$ok" != true ]; then echo "::error::$why (after one re-download)"; exit 1; fi
 jobs:
   changes:
     name: What changed (picks the checks this push needs)
@@ -164,10 +189,14 @@ jobs:
             exit 1
           fi
           tar -cf "$RUNNER_TEMP/ci-source.tar" .git
+          echo "$(sha256sum "$RUNNER_TEMP/ci-source.tar" | cut -d' ' -f1) $(stat -c %s "$RUNNER_TEMP/ci-source.tar")" > "$RUNNER_TEMP/ci-source.tar.sha256"
+          echo "ci-source.tar packed: $(cat "$RUNNER_TEMP/ci-source.tar.sha256")"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-prepared-source
-          path: ${{ runner.temp }}/ci-source.tar
+          path: |
+            ${{ runner.temp }}/ci-source.tar
+            ${{ runner.temp }}/ci-source.tar.sha256
           if-no-files-found: error
           compression-level: 1
           overwrite: true
@@ -187,8 +216,20 @@ jobs:
         with:
           name: ci-prepared-source
           path: ${{ runner.temp }}
+      - name: Check the source archive
+        id: source_archive
+        env:
+          CI_SOURCE_MODE: soft
+        run: |
+          eval "$CI_SOURCE_CHECK"
+      - if: steps.source_archive.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
       - name: Use the merged tree
         run: |
+          eval "$CI_SOURCE_CHECK"
           tar -xf "$RUNNER_TEMP/ci-source.tar"
           git checkout-index --all --index
           test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
@@ -253,11 +294,23 @@ jobs:
         with:
           name: ci-prepared-source
           path: ${{ runner.temp }}
+      - name: Check the source archive
+        id: source_archive
+        env:
+          CI_SOURCE_MODE: soft
+        run: |
+          eval "$CI_SOURCE_CHECK"
+      - if: steps.source_archive.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
       - name: Use the merged tree
         id: prepared
         env:
           MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
         run: |
+          eval "$CI_SOURCE_CHECK"
           tar -xf "$RUNNER_TEMP/ci-source.tar"
           git checkout-index --all --index
           test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
@@ -301,11 +354,23 @@ jobs:
           pattern: ci-prepared-*
           merge-multiple: true
           path: ${{ runner.temp }}
+      - name: Check the source archive
+        id: source_archive
+        env:
+          CI_SOURCE_MODE: soft
+        run: |
+          eval "$CI_SOURCE_CHECK"
+      - if: steps.source_archive.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
       - name: Use the merged tree, Godot and its import
         id: prepared
         env:
           MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
         run: |
+          eval "$CI_SOURCE_CHECK"
           tar -xf "$RUNNER_TEMP/ci-source.tar"
           git checkout-index --all --index
           test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
@@ -362,11 +427,23 @@ jobs:
           pattern: ci-prepared-*
           merge-multiple: true
           path: ${{ runner.temp }}
+      - name: Check the source archive
+        id: source_archive
+        env:
+          CI_SOURCE_MODE: soft
+        run: |
+          eval "$CI_SOURCE_CHECK"
+      - if: steps.source_archive.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
       - name: Use the merged tree, Godot and its import
         id: prepared
         env:
           MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
         run: |
+          eval "$CI_SOURCE_CHECK"
           tar -xf "$RUNNER_TEMP/ci-source.tar"
           git checkout-index --all --index
           test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
@@ -407,11 +484,23 @@ jobs:
           pattern: ci-prepared-*
           merge-multiple: true
           path: ${{ runner.temp }}
+      - name: Check the source archive
+        id: source_archive
+        env:
+          CI_SOURCE_MODE: soft
+        run: |
+          eval "$CI_SOURCE_CHECK"
+      - if: steps.source_archive.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
       - name: Use the merged tree, Godot and its import
         id: prepared
         env:
           MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
         run: |
+          eval "$CI_SOURCE_CHECK"
           tar -xf "$RUNNER_TEMP/ci-source.tar"
           git checkout-index --all --index
           test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
@@ -480,11 +569,23 @@ jobs:
           pattern: ci-prepared-*
           merge-multiple: true
           path: ${{ runner.temp }}
+      - name: Check the source archive
+        id: source_archive
+        env:
+          CI_SOURCE_MODE: soft
+        run: |
+          eval "$CI_SOURCE_CHECK"
+      - if: steps.source_archive.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
       - name: Use the merged tree, Godot and its import
         id: prepared
         env:
           MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
         run: |
+          eval "$CI_SOURCE_CHECK"
           tar -xf "$RUNNER_TEMP/ci-source.tar"
           git checkout-index --all --index
           test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
