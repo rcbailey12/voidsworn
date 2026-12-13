@@ -217,6 +217,15 @@ job now; older runs are marked done in the body. A brief in a comment is not an 
 from the body only, so a comment brief silently reruns the old job. Why: 373 run 3 was briefed in a comment and came back
 as a rerun of run 2. Set: Board (R281).
 
+One home per decision or hold. When Ryan or a reviewer makes a pick, sets a hold, rules something out or a job is only
+partly delivered, it goes into the job's issue body the same day, in the current section: a `Hold: <what> until <what>`
+line, or a rewritten current run naming the remaining work, the ruling, the proof commit and the next owner. A hold or pick
+that lives only in a PR comment, a chat or a memory note does not count. When the Board finds one, it moves it into the body.
+Before dispatching anything the waiting-work list calls idle, the Board reads the issue's current section and runs the
+merged-PR search below. Why: on Dec 13 the Board re-dispatched #3376 (its hold lived only in a PR 3381 comment) and #3140
+(already delivered by merged PRs 3625 and 3661), and filed #3888 as a duplicate of done #3837. All three workflow-audit legs
+(#3877) ranked this fix near the top. Set: Ryan, Dec 13 2026 20:38 UTC, approving the audit's five fixes (R586).
+
 An open issue is not proof the work is undone. Issues here stay open after their pull requests merge (2.5), so before
 queueing or relabelling an issue, search for a merged pull request that names it; on every merge, close the issue in the
 same step when its scope is done, and where a merge is partial, say what scope remains. Artoo's dispatch sweep (2.7)
