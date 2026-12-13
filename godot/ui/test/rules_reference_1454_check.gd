@@ -38,20 +38,32 @@ static func _rows(sec: Dictionary, group: String) -> Array:
 	return []
 
 
-# The To hit near-range row: value from RANGE_STEP, and the example's numbers recomputed by hand (aim - (best - 1) x step)
-# and by the rules' own nearRangeCost at the gun's best range.
+# The To hit near-range rows: the first from RANGE_STEP with its example at best range recomputed by hand
+# (aim - (best - 1) x step) and by the rules' nearRangeCost; the second one hex past best range, where the near cost stays
+# capped and the falloff is added (Artoo on PR 3875): by hand aim - (best - 1) x step - fall, by the rules nearRangeCost
+# plus the over x fall term of _hitChance_raw.
 static func _near_ok(r: RefCounted, secs: Array) -> bool:
 	var step := float(r.TB.RANGE_STEP)
 	var w: Dictionary = RR.weapon(r, RR.NEAR_EXAMPLE[0], RR.NEAR_EXAMPLE[1])
 	var best := int(w["opt"])
 	var by_hand := float(w["acc"]) - float(best - 1) * step
 	var by_rules := float(w["acc"]) - float(r.nearRangeCost({"fx": {}}, w, best))
-	if not is_equal_approx(by_hand, by_rules) or best < 2: return false
+	if not is_equal_approx(by_hand, by_rules) or best < 2 or best + 1 > int(w["r"]) or float(w["fall"]) <= 0.0: return false
+	var far_hand := by_hand - float(w["fall"])
+	var far_rules := float(w["acc"]) - float(r.nearRangeCost({"fx": {}}, w, best + 1)) - maxf(0.0, best + 1 - float(w["opt"])) * float(w["fall"])
+	if not is_equal_approx(far_hand, far_rules) or not is_equal_approx(r.nearRangeCost({"fx": {}}, w, best + 1), r.nearRangeCost({"fx": {}}, w, best)):
+		return false
+	var near_row := false
+	var far_row := false
 	for row in _section(secs, "To hit")["rows"]:
-		if str(row[1]) == "-%s aim a hex" % RR._n(step) and str(row[2]).contains("%s, aim %d, best %d" % [w["n"], int(w["acc"]), best]) \
+		if str(row[0]) == "From 2 hexes to best range" and str(row[1]) == "-%s aim a hex" % RR._n(step) \
+				and str(row[2]).contains("%s, aim %d, best %d" % [w["n"], int(w["acc"]), best]) \
 				and str(row[2]).contains("= %s at %d hexes" % [RR._n(by_hand), best]):
-			return true
-	return false
+			near_row = true
+		if str(row[0]) == "Past best range" and str(row[2]).contains("falloff comes on top") \
+				and str(row[2]).contains("%s at %d hexes: %s - %s = %s." % [w["n"], best + 1, RR._n(by_hand), RR._n(w["fall"]), RR._n(far_hand)]):
+			far_row = true
+	return near_row and far_row
 
 
 func _init() -> void:
@@ -104,9 +116,10 @@ func _init() -> void:
 		if str(row[0]).begins_with("Move through"): over_row = row
 	_check(not over_row.is_empty() and str(over_row[0]).contains("an enemy ship") and str(over_row[1]) == "+%d movement" % int(r.MOVE_BASE["over"]),
 		"the move-through row says an enemy ship and reads MOVE_BASE.over (%s)" % [over_row])
-	_check(_near_ok(r, secs), "the near-range row reads RANGE_STEP and its worked example matches nearRangeCost")
+	_check(_near_ok(r, secs), "the near-range row reads RANGE_STEP and its worked examples at and past best range match the rules")
 	var ex: Dictionary = RR.near_range_example(r)
-	print("      worked example: %s aim %d, best %d, %d at %d hexes" % [ex["name"], int(ex["acc"]), int(ex["best"]), int(ex["aim"]), int(ex["best"])])
+	var ex1: Dictionary = RR.near_range_example(r, 1)
+	print("      worked examples: %s aim %d, best %d: %d at %d hexes, %d at %d hexes" % [ex["name"], int(ex["acc"]), int(ex["best"]), int(ex["aim"]), int(ex["best"]), int(ex1["aim"]), int(ex1["d"])])
 	# 2d. Terrain and Movement agree
 	var rsrc := FileAccess.get_file_as_string("res://rules/rules.gd")
 	_check(rsrc.contains('if tt != "rock" and tt != "hulk": continue'), "rules.gd reach still lets a ship cross only rock and hulk (update CROSSABLE here if not)")
