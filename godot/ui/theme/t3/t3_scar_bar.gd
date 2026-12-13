@@ -13,12 +13,17 @@ var cells := 10
 var _tween: Tween = null
 
 
+var _kit_script = null
+
+
 func _kit():
-	return load("res://ui/theme/t3_kit.gd")
+	if _kit_script == null:
+		_kit_script = load("res://ui/theme/t3_kit.gd")
+	return _kit_script
 
 
 func setup(k_: float, meaning_: StringName, value_: float, cells_: int, h: float) -> void:
-	k = k_
+	k = maxf(0.1, k_)   # never zero: the tick and segment loops step by k
 	meaning = meaning_
 	value = clampf(value_, 0.0, 1.0)
 	scar = value

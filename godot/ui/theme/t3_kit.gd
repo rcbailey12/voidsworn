@@ -138,6 +138,7 @@ static var _scaled := {}
 static func clear_static() -> void:
 	_images.clear()
 	_scaled.clear()
+	force_reduce_motion = null
 
 
 static func _image(name: String) -> Image:

@@ -10,12 +10,17 @@ var radius := 40.0
 var progress := 0.0
 
 
+var _kit_script = null
+
+
 func _kit():
-	return load("res://ui/theme/t3_kit.gd")
+	if _kit_script == null:
+		_kit_script = load("res://ui/theme/t3_kit.gd")
+	return _kit_script
 
 
 func setup(k_: float, radius_: float, progress_: float) -> void:
-	k = k_
+	k = maxf(0.1, k_)   # never zero: the tick and segment loops step by k
 	radius = radius_
 	progress = clampf(progress_, 0.0, 1.0)
 	var d := roundi(radius * 2.0 * k) + 4

@@ -7,12 +7,17 @@ var k := 1.0
 var style: StringName = &"identity"
 
 
+var _kit_script = null
+
+
 func _kit():
-	return load("res://ui/theme/t3_kit.gd")
+	if _kit_script == null:
+		_kit_script = load("res://ui/theme/t3_kit.gd")
+	return _kit_script
 
 
 func setup(k_: float, style_: StringName) -> void:
-	k = k_
+	k = maxf(0.1, k_)   # never zero: the tick and segment loops step by k
 	style = style_
 	custom_minimum_size = Vector2(0, maxi(3, roundi((10.0 if style == &"identity" else 3.0) * k)))
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL

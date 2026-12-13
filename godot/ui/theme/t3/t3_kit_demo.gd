@@ -228,6 +228,6 @@ func _build(vs: Vector2) -> void:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
-	var err := img.save_png(out)
+	var err: Error = preload("res://tools/picture_provenance.gd").save_png(img, out, preload("res://tools/picture_provenance.gd").capture_stage())   # stage: cloud direction check under xvfb, installed in game never (not wired)
 	print("t3_kit_demo: %s %s %dx%d" % ["saved" if err == OK else "FAILED", out, img.get_width(), img.get_height()])
 	quit(0 if err == OK else 1)

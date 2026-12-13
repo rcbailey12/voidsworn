@@ -13,12 +13,17 @@ var lit := false
 var depth := 18.0
 
 
+var _kit_script = null
+
+
 func _kit():
-	return load("res://ui/theme/t3_kit.gd")
+	if _kit_script == null:
+		_kit_script = load("res://ui/theme/t3_kit.gd")
+	return _kit_script
 
 
 func setup(k_: float, radius_: float, a0: float, a1: float, lit_: bool, depth_: float, snap: bool) -> void:
-	k = k_
+	k = maxf(0.1, k_)   # never zero: the tick and segment loops step by k
 	radius = radius_
 	from_deg = snappedf(a0, 60.0) if snap else a0
 	to_deg = snappedf(a1, 60.0) if snap else a1

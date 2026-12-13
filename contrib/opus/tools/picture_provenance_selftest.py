@@ -564,6 +564,8 @@ def checks(folder):
                     continue  # The in-game alpha mask. The labelled review sheet is stamped below it.
                 if path.relative_to(ROOT).as_posix() == 'godot/world/test/planet_v2_check.gd' and '.save_png(fdir.path_join(fk + ".png"))' in line:
                     continue  # Flat dummy maps seeded into a test bake cache (issue 1765), never a review picture.
+                if path.relative_to(ROOT).as_posix() == 'godot/ui/theme/t3/bake_t3_art.gd' and 'img.save_png(path)' in line:
+                    continue  # The Tier 3 kit's frame and well art (issue 3808), baked game textures, never a review picture.
                 if path.relative_to(ROOT).as_posix() == 'godot/tools/ci/test/ship_pictures_export_check.gd' and 'jpg.save_jpg(project.path_join(FIXTURE_SHIP' in line:
                     continue  # 4x4 dummy hull textures seeded into the export fixture project (issue 3081), never a review picture.
                 unstamped_saves.append(str(path.relative_to(ROOT)) + ':' + str(number))
