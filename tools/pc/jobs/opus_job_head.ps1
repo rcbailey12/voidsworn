@@ -1573,6 +1573,34 @@ function Get-OwnerProcess {
   if ($unix) { return (Get-Process -Id $PID).Parent.Id }
   return [int](Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
 }
+function Invoke-DiskProgress($phase) {
+  # Issue 3759: after a write-heavy step finished, lower this job's setup disk lease to what it still has to write
+  # (gpu_slots.js after_checkout, after_import, after_export). Lower only, never a new lease, never a GPU claim.
+  # Best effort: any refusal keeps the larger lease and never fails the step. The lease and the marker belong to the
+  # head's attempt (OJ_OUT, or the queue token); a slot or ship_job folder passed to the caller is not that attempt.
+  # The head re-reserves the full checkout envelope before a later checkout when <OJ_OUT>\disk_lowered.txt exists, so the
+  # marker is written BEFORE the lease is lowered (Artoo on PR 3761): a marker that cannot be written keeps the lease.
+  $savedExit = $global:LASTEXITCODE
+  $marker = $null; $created = $false; $unchanged = $false
+  try {
+    if ($env:OJ_OUT) {
+      $marker = Join-Path $env:OJ_OUT 'disk_lowered.txt'
+      $created = -not [IO.File]::Exists($marker)
+      [IO.File]::WriteAllText($marker, "$phase $([DateTime]::UtcNow.ToString('o'))`r`n")
+    } elseif (-not $env:PC_GPU_QUEUE_TOKEN) { return }
+    $helper = Join-Path (Split-Path -Parent $PSScriptRoot) 'gpu_slots.js'
+    $lines = @(& node $helper disk-guard $vt $phase (Get-OwnerProcess) '' 2>&1 | ForEach-Object { [string]$_ })
+    $text = $lines -join ' '
+    $unchanged = $LASTEXITCODE -eq 0 -and $text -match '\ADISK_OK .*"lowered":false'
+    Write-Output "disk lease ${phase}: $text"
+  } catch { Write-Output "disk lease ${phase}: kept, $($_.Exception.Message)" }
+  finally {
+    # Drop a marker this call armed only when the helper said plainly that nothing was lowered. Any doubt keeps it:
+    # the cost is one needless recheck before a later checkout.
+    if ($created -and $unchanged) { try { [IO.File]::Delete($marker) } catch { } }
+    $global:LASTEXITCODE = $savedExit
+  }
+}
 function Get-ProcStart($id) {
   # tests (Linux): a killed process nobody has reaped yet still lists; it has ended all the same
   if ($unix -and (Test-Path -LiteralPath "/proc/$id/status") -and ([IO.File]::ReadAllText("/proc/$id/status") -match '(?m)^State:\s+Z')) { return [long]0 }
@@ -3618,6 +3646,7 @@ switch ($Action) {
     if ($head -ne $C) { throw "checkout $repo is at $head, not the pin $C" }
     [IO.File]::AppendAllText((Join-Path $attempt 'checkouts.txt'), "$B $C`r`n")
     Write-Output "checkout $B $C $repo"
+    Invoke-DiskProgress after_checkout
   }
   'slot' {
     # Issue 1659: the warm-slot form of checkout (OJ_SLOTS=1 in the job bat). The first call of an attempt takes a slot;
@@ -3656,6 +3685,7 @@ switch ($Action) {
       Write-Output "slot checkout $B $C $repo"
       $checkoutRc = 0
     } finally { Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B end gpu=none exit=$checkoutRc" }
+    Invoke-DiskProgress after_checkout
   }
   'slotcompare' {
     # Preflight both sky legs before the first render. Reuse a slot for code-only changes, but do not flip
@@ -3760,6 +3790,8 @@ switch ($Action) {
   }
   'slotwrite' {
     Update-SlotWrites ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $B $C $D
+    # ship_job's Stage 7 export and slot install are on disk once their write ledger closes.
+    if ($B -ceq 'end' -and $C -ceq 'stage7') { Invoke-DiskProgress after_export }
   }
   'slotimport' {
     if ($B -notin 'begin', 'complete', 'resume', 'checkpoint') { throw 'unknown slot import phase' }
@@ -3779,6 +3811,7 @@ switch ($Action) {
       if ($last.attempt -cne $attempt -or -not $ledger -or $ledger.token -cne $held.Token) { throw 'slot import ledger does not match this lease' }
       Update-SlotImport $dir $repo $D $B $ledger
     } finally { $lock.Dispose() }
+    if ($B -in 'complete', 'checkpoint') { Invoke-DiskProgress after_import }
   }
   'attemptimport' {
     if ($B -notin 'begin', 'complete', 'resume', 'checkpoint') { throw 'unknown attempt import phase' }
@@ -3815,6 +3848,7 @@ switch ($Action) {
     $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
     if ($repoGitDir -cne '.git' -or $head -cne $uniquePins[0]) { return }
     Update-AttemptImport $jobHome $attempt $checkoutName $repo $D $B
+    if ($B -in 'complete', 'checkpoint') { Invoke-DiskProgress after_import }
   }
   'slotdropcache' {
     $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))
