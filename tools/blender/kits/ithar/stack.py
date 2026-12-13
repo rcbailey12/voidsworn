@@ -222,6 +222,15 @@ NACRE = dict(streaks=46.0, along=2.2, deep=lin((188, 172, 174), PEARL_LIFT), bri
              streak_gain=1.0, strand_gain=0.40, silver=(0.80, 0.82, 0.86), silver_gain=0.55)
 
 
+# Issue 3836 (GL1 at 0.016 against the 0.020 albedo floor on Colab's 4096 bake): the strands and NACRE streaks are sized
+# across each ribbon (gw_across), so on a narrow-ribboned ship like the GL1 lancet they fall under one texel of the 1024
+# measure and average out, and kit parts (torpedo cradle, shard mount) carry no gw_across at all, so their pearl baked one
+# flat tone (0.001). The satin shell gets two tone cues sized by the ship, not the ribbon: the poured ripple's thickness
+# (the same noise as its relief, cells_per_length() * .32) shades the nacre between NACRE deep and bright, and the etched
+# frost bands (ETCH pitch, a ship-station cue) take a deeper pearl tone. Cloud 2048 x4 on GL1: 0.019 to 0.035.
+SATIN_GRAIN = dict(ripple_tone=1.0, etch_tone=0.60)
+
+
 def nacre(nt, col, across, along, line):
     """satin pearl colour with nacre streaks along each strand and a cool silver edge line (NACRE)"""
     from paint3 import node
@@ -720,6 +729,10 @@ def surface_layers(c, zone, tiles):
                _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', rip.outputs['Fac'], keep), .065 if satin_shell else RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), .075 if satin_shell else RELIEF['pearl_rough']))
+        if satin_shell:             # issue 3836: the nacre's thickness follows the poured ripple, in the ship's own scale
+            v = _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), SATIN_GRAIN['ripple_tone'])
+            col = _mix(nt, col, NACRE['deep'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, -2.0), 0.0))
+            col = _mix(nt, col, NACRE['bright'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, 2.0), 0.0))
         if contrast:
             # Clean optical depth where ribbons overlap (cool pearl crevice shadow, no wear or grime) plus strand sheen contrast.
             overlap = math_(nt, 'SUBTRACT', 1.0, ramp(nt, c.ao, 0.40, 0.96))
@@ -734,6 +747,8 @@ def surface_layers(c, zone, tiles):
             etch_tint = 0.08 if contrast or variant == 'G3' else ETCH['tint']
             etch_rough = 0.14 if contrast or variant == 'G3' else ETCH['rough']
             col = _mix(nt, col, L['iris'][3], _m(nt, 'MULTIPLY', emask, etch_tint))
+            if satin_shell:         # issue 3836: the frosted bands take a deeper pearl tone (SATIN_GRAIN)
+                col = _mix(nt, col, NACRE['deep'], _m(nt, 'MULTIPLY', emask, SATIN_GRAIN['etch_tone']))
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough))
             if variant == 'G3':
                 h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', line, .055 if satin_shell else .16))
