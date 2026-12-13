@@ -303,11 +303,16 @@ def build(K):
             elif abs(pc.x - k[0].x) < k[2] + m / 1.41 and math.hypot(pc.y - k[0].y, pc.z - k[0].z) < k[3] + m:
                 return True
         return False
+    # Issue 3864 r5: the Destroyer's machined panel finish (hegemony_H8.py): each plate's milled service slot and bolt seats are
+    # real wells with the dark liner as their floor, and the finer 0.75 tooling unit keeps the plates flush (R540)
     for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True))
+        floors = {}
+        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True), floor_faces=floors,
+                                    service_half_width=.062, line_returns=True, unit=0.75)
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                obj = K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                HP.finish_wells(obj, floors.get(m_, []), _k.mat('dark'))
         K.built.append(dict(id='O3_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 
