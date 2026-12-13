@@ -6,6 +6,7 @@ import os
 import importlib.util
 from types import MethodType
 from mathutils import Vector
+from mathutils.geometry import closest_point_on_tri
 
 _SLITS = None
 
@@ -162,6 +163,11 @@ def _weld_bead(va, vb, mid, nrm, t, rr, steps):
     return V, F
 
 
+def _quad_dist(c, q):
+    """the distance from point c to the plate quad q (two triangles), issue 3825"""
+    return min((closest_point_on_tri(c, q[0], q[1], q[2]) - c).length, (closest_point_on_tri(c, q[0], q[2], q[3]) - c).length)
+
+
 def patchwork(K, HP, name, rings, spec):
     """Lay mixed-size, skewed, overlapping slabs across each face, with welded laps.
 
@@ -175,6 +181,7 @@ def patchwork(K, HP, name, rings, spec):
     lo, hi = lo * 0.6, hi * 1.6
     g = min(spec.get('gap', lo * .03), lo * .035, tlo * .25)
     mats = spec['mats']; names = list(mats); wts = [mats[k] for k in names]
+    fit = spec.get('fit_keepouts', False)   # issue 3825: test each plate's footprint, not its centre plus a reach
     n = len(rings[0]); R = [[Vector(v) for v in r] for r in rings]
     cen = [sum(r, Vector()) / n for r in R]
     buckets = {k: ([], []) for k in names}
@@ -255,26 +262,40 @@ def patchwork(K, HP, name, rings, spec):
                 continue
             pc = P(sc, vc)
             # a plate near a mount shrinks off it before it is dropped (big plates would otherwise clear wide rings round every mount)
+            ang = math.radians(spec.get('turn', 12) * r_turn * (2.6 if r_hard < spec.get('hard', 0.35) else 1.0))
+            ca, sa = math.cos(ang), math.sin(ang)
+
+            def corners(hs, hw):
+                # the turned, jittered plate's four corners on the face
+                out = []
+                for (qs, qw), (js, jw) in zip(((-hs, -hw), (hs, -hw), (hs, hw), (-hs, hw)), jit):
+                    qs += js * hs * 0.18; qw += jw * hw * 0.18
+                    rs_, rw_ = qs * ca - qw * sa, qs * sa + qw * ca
+                    ss = min(L - g, max(g, sc + rs_)); vv = min(1.0 - g / w_, max(g / w_, vc + rw_ / w_))
+                    out.append(P(ss, vv))
+                return out
             for _ in range(3):
-                # Bound the whole turned slab and its second layer. The old
-                # craft plater tested only the short half-width, letting a long
-                # corner reach under a locker or dish after rotation.
-                reach = 1.25 * math.hypot(hs, hw) + 2 * thi
-                if not any((pc - c).length < r + reach for c, r in K.keepouts):
-                    break
+                if fit:
+                    # issue 3825: the plate's own footprint against each keep-out sphere, so a plate on a face the mount
+                    # never reaches (the shoulder's belly under a bomb barrel or a hoist bay) stays, and none still lies under
+                    # a mount. A slab and its second layer rise off the face along its normal: a sphere in front of the face
+                    # keeps that height clear too; one behind it (the mount on the far side of the skin) only the gap.
+                    q = corners(hs, hw); nq = normal(sc)
+                    if not any(_quad_dist(c, q) < r + g + (2 * thi if (c - pc).dot(nq) > 0 else 0.0) for c, r in K.keepouts):
+                        break
+                else:
+                    # Bound the whole turned slab and its second layer. The old
+                    # craft plater tested only the short half-width, letting a long
+                    # corner reach under a locker or dish after rotation.
+                    reach = 1.25 * math.hypot(hs, hw) + 2 * thi
+                    if not any((pc - c).length < r + reach for c, r in K.keepouts):
+                        break
                 hs, hw = hs * 0.6, hw * 0.6
             else:
                 tally['keepout'] += 1; continue
             if hs < g or hw < g or hs * hw < lo * lo * .15:
                 tally['keepout'] += 1; continue
-            ang = math.radians(spec.get('turn', 12) * r_turn * (2.6 if r_hard < spec.get('hard', 0.35) else 1.0))
-            ca, sa = math.cos(ang), math.sin(ang)
-            bot = []
-            for (qs, qw), (js, jw) in zip(((-hs, -hw), (hs, -hw), (hs, hw), (-hs, hw)), jit):
-                qs += js * hs * 0.18; qw += jw * hw * 0.18
-                rs_, rw_ = qs * ca - qw * sa, qs * sa + qw * ca
-                ss = min(L - g, max(g, sc + rs_)); vv = min(1.0 - g / w_, max(g / w_, vc + rw_ / w_))
-                bot.append(P(ss, vv))
+            bot = corners(hs, hw)
             nrm = normal(sc)
             t = tlo + rank[c_i] * dt
             riv = r_riv < spec.get('rivets_share', 0.15)

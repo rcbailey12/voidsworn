@@ -609,4 +609,80 @@ assert.deepEqual(after, before, 'the doctor changed nothing but its report');
 assert(fs.existsSync(path.join(vt, 'pc_doctor.txt')));
 pass('Windows: the doctor shows owner, age and health, flags a damaged slot and changes nothing');
 
+// Issue 3376 (Artoo on PR 3381): clips_3303_stitch.ps1 fails cleanly if the target MP4 is held open/locked on Windows,
+// removes the temp encode, preserves the existing MP4 bytes, and never reports CLIP OK or STITCH OK.
+{
+  const stitchRoot = path.join(temp, 'stitch3303');
+  const stitchSha = '1111111111111111111111111111111111111111';
+  const s8 = stitchSha.slice(0, 8);
+  const runDir = path.join(stitchRoot, 'runs', 'clips3303_' + s8);
+  const clipDir = path.join(runDir, 'moments', 'c3303_chorus_death_clip__c170');
+  const outDir = path.join(stitchRoot, 'clips_' + s8);
+  const binDir = path.join(stitchRoot, 'bin');
+  fs.mkdirSync(clipDir, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+  for (let i = 0; i < 3; i++) put(path.join(clipDir, `f00${i}.png`), 'png');
+  put(path.join(runDir, 'DONE.txt'), s8 + ' \r\n');
+  put(path.join(runDir, 'commit.txt'), stitchSha + '\r\n');
+  const momentsPath = path.join(stitchRoot, 'moments.json');
+  put(momentsPath, JSON.stringify({ cameras: [170], rows: [{ id: 'c3303_chorus_death_clip', windows: [['impact', 0, 3]] }] }));
+  const fakeFfmpeg = path.join(binDir, 'ffmpeg.cmd');
+  put(fakeFfmpeg, [
+    '@echo off',
+    'set "LAST="',
+    'set "ISNULL=0"',
+    ':loop',
+    'if "%~1"=="" goto done',
+    'if "%~1"=="null" set "ISNULL=1"',
+    'set "LAST=%~1"',
+    'shift',
+    'goto loop',
+    ':done',
+    'if "%ISNULL%"=="1" (echo frame=    3 fps=30 1>&2 & exit /b 0)',
+    'powershell.exe -NoProfile -Command "[IO.File]::WriteAllText($env:LAST, (\'N\' * 2048), [Text.Encoding]::ASCII)"',
+    'exit /b 0',
+  ].join('\r\n') + '\r\n');
+  const targetMp4 = path.join(outDir, `3303_chorus_death_cam170_${s8}.mp4`);
+  const sentinel = 'OLD-LOCKED-MP4-' + 'X'.repeat(1200);
+  put(targetMp4, sentinel);
+  const stitchPs = path.join(PC, 'jobs', 'clips_3303_stitch.ps1');
+  const driverPs = path.join(stitchRoot, 'lock_driver.ps1');
+  put(driverPs, [
+    '$fs = [IO.File]::Open($env:LOCK_MP4, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)',
+    'try {',
+    '  & $env:STITCH_PS -Home3303 $env:STITCH_HOME -RunDir $env:STITCH_RUN -MomentsFile $env:STITCH_MOMENTS -Sha $env:STITCH_SHA -Ffmpeg $env:STITCH_FFMPEG',
+    '  $code = $LASTEXITCODE',
+    '} finally {',
+    '  $fs.Dispose()',
+    '}',
+    'exit $code',
+  ].join('\r\n') + '\r\n');
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const locked = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', driverPs], {
+    env: {
+      ...process.env,
+      PATH: `${sysRoot}\\System32;${sysRoot}\\System32\\WindowsPowerShell\\v1.0`,
+      LOCK_MP4: targetMp4,
+      STITCH_PS: stitchPs,
+      STITCH_HOME: stitchRoot,
+      STITCH_RUN: runDir,
+      STITCH_MOMENTS: momentsPath,
+      STITCH_SHA: stitchSha,
+      STITCH_FFMPEG: fakeFfmpeg,
+    },
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 60000,
+  });
+  const outTxt = (locked.stdout || '') + (locked.stderr || '');
+  assert.equal(locked.status, 5, outTxt);
+  assert(/CLIP FAILED c3303_chorus_death_clip__c170 : could not replace/.test(outTxt), outTxt);
+  assert(!/CLIP OK/.test(outTxt) && !/STITCH OK/.test(outTxt), outTxt);
+  assert.equal(read(targetMp4), sentinel, 'locked target MP4 must be preserved unchanged');
+  const leftovers = fs.readdirSync(outDir).filter(f => f.startsWith('.tmp_'));
+  assert.deepEqual(leftovers, [], 'failed move must clean up temp mp4');
+  pass('Windows: clips_3303_stitch.ps1 fails cleanly on a locked target MP4, cleans temp files, and preserves the old file');
+}
+
 console.log(`PASS PC jobs 1194 checks (${groups} groups)`);

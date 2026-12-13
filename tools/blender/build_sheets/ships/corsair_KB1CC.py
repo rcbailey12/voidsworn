@@ -208,9 +208,11 @@ def build(K):
     # bare iron between; the colours as the sheet had them before R275
     # R292: keep the irregular cuts and overlaps, but bed them close to the
     # skin. The old 0.5 to 1.4 percent relief made these small plates look loose.
+    # Issue 3825: fit_keepouts tests each plate's own footprint against the keep-outs (plating.py), so the shoulders' belly
+    # and the body's chamfers keep their plates; the round test stripped 126 of the shoulders' 144 cells to bare red shell.
     PL = dict(size=(U(0.095), U(0.23)), thick=(U(0.002), U(0.005)), gap=U(0.0016), skip=0.06, turn=12.0, hard=0.35, stack=0.45,
               rivets_share=0.07, rivet_r=U(0.0018),
-              mats={'rust': 12, 'blood': 7, 'soot': 1.3, 'iron': 1, 'soot2': .7, 'steel': .3})
+              mats={'rust': 12, 'blood': 7, 'soot': 1.3, 'iron': 1, 'soot2': .7, 'steel': .3}, fit_keepouts=True)
     PATCH = []   # (name, rings, spec): plated last, once every mount has claimed its keep-out
     ns = sorted({r[0] for r in BODY} | {round(0.46 - 0.04 * i, 3) for i in range(24) if 0.46 - 0.04 * i > X_END}, reverse=True)
     bsecs = [(U(r[0]), U(r[1]), U(r[1]), U(r[2]), U(r[3]), U(r[4]), U(r[5])) for r in [sec(BODY, n) for n in ns]]

@@ -1,6 +1,8 @@
 # PC proof jobs from helper threads
 
-Helper threads (Opus workers) never touch Ryan's PC themselves. They write a proof bat and the Board queues it (R334).
+Helper threads (Opus workers) never touch Ryan's PC themselves. They write a proof bat and the Board queues it (R334; its scope superseded by R582 for the Colab desk only).
+One exception (R582, Ryan Dec 13 2026): the Colab desk thread (issue 3865) runs its own PC session for Colab only: start bakes, watch saves,
+download, verify, relay manifests. It never touches the GPU queue, Codex lanes, Neon, the janitor or job folders; the Board's PC session keeps those.
 This page is how to write that bat so the Board accepts it first time (issue 1303).
 
 ## Start from the template
@@ -377,17 +379,20 @@ cold-export `DISK_HOLD`. Generated overnight export batches must declare `rem PC
 enforced by `contrib/opus/tools/overnight_export_tests.js`), and `tools/pc/jobs/g2_export.bat` unconditionally sets
 `G2_REBUILD=1` whenever `assets\ships\manifest.json` exists, checks pre-promotion gates before swapping `build\export`,
 and runs `janitor.ps1 --after-export` to clear stale candidate folders (PR #3734, issue 3727). The floor defaults
-to 30 GiB (`min_free_gb` in `work217/runner_settings.txt` overrides it). Unmeasured jobs use the 12 GiB warm-slot
-allowance. The waiter's `waiting_deps` default of 42 GB and the shift reserve in HANDOFF section 0 are separate
+to 30 GiB (`min_free_gb` in `work217/runner_settings.txt` overrides it). The waiter's `waiting_deps` default of 42 GB and the shift reserve in HANDOFF section 0 are separate
 checks (RULEBOOK 3.4).
-The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
-A job preparing to use the GPU reserves its declared
+The RAM floor is 8 GiB after the admitted need, set by `ramFloorGb` for all PC launchers (R539).
+A job preparing to use the GPU reserves its admitted
 memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
 There is no job-count ceiling (issue 3095, R556): declared RAM and VRAM, the RAM floor, live free VRAM on the 16 GB card
 and disk decide. Six warm slots are listed in `tools/pc/facts.json`; a queue job needs its own, so they bound queue jobs.
 The old `gpu_slots.json` count is no longer read. Slots 3 and up are seeded only when first needed and disk clears the
 same threshold. The janitor follows the same list and hold rules for all of them. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
 `queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
+
+**Measured RAM (issue 3854).** Before starting a non-timing batch, the watcher needs three measured runs in `gpu_admission.log`, each with skipped reads below 10% of its sample count. Runs must share the batch stem or match both the `opus_job_head` steps and scripts and the screen or job ID. HUD runs cannot qualify Shipyard. The watcher takes the highest qualifying private RAM peak plus 15%, with a 2 GiB minimum, only if that lowers the declaration. Both logs say `admitted on measured peak`. The 8 GiB floor, VRAM and running jobs stay unchanged.
+
+**Lean slots (issue 3854).** The Shipyard wrapper hid the slot settings, so setup charged 52 GiB (55.8 GB) above the 42 GiB minimum (45.1 GB). That covered 24 GiB for checkout and fleet, 12 for import and 16 for export. The watcher reads the single local batch called by the wrapper for `OJ_SLOTS=1` and `OJ_LEAN_SLOT=1`. To reserve 12 GiB it checks the first available GPU slot in job head order, then checks again before launch. Its `write_ledger.json` must match `last_use.txt` and the clean Git checkout's HEAD. Uncertain selection, missing proof or a dirty tree keeps the cold estimate. Paired exports keep their full budget.
 
 New capture bats from `tools/pc/jobs/opus_job_template.bat` use a warm checkout and a shared world bake cache.
 Each slot has its own bake writer folder and usage index. The head links only completed maps to the shared cache,
@@ -566,6 +571,8 @@ nothing to the space freed.
   `git cat-file blob` in the mirror, preserve binary output, apply the recorded transform (`none` or `lf_to_crlf`)
   and check the hash. The receipt also gives the commit and repo path. Dry runs write no receipt.
 
+**Closed jobs (issue 3854).** After 24 hours idle, the janitor checks GitHub for a closed issue matching `job<N>_*`, `board/issue-<N>` or `opus<N>`. An unknown state skips this pass and leaves existing cleanup rules in force. Open issues, active lanes, WIP and the keep list protect jobs. The janitor copies PNG, JPG, JSON, TXT, MD and LOG evidence to `board/kept_saves_YYYYMMDD/<folder>` and verifies counts and hashes. Clean clones need confirmed GitHub or relay-2 history. Each loose `.blend`, `.blend.gz`, `.glb` or `.exr` needs a SHA-256 match at its path on the live relay-2 or GitHub branch named in `relay_receipt.txt` or `relay_found.txt`. Until an actual rebuild from recoverable inputs is proven, the janitor reports a matching `rebuild_receipt.json` and keeps the file. The log includes each file's size and flags missing proof as `kept: no recovery proof`. Runs and scratch keep their own rules.
+
 Issue 3363 adds an oldest-first pass for four finished outputs. It removes only the named output, not its job folder.
 
 - `job<N>...` and `opus<N>...` scratch (`scratch` or `scratch_old_<time>`) goes only after the job ends and its recorded input pins are confirmed on GitHub. Every scratch file must match the confirmed relay byte for byte unless the job `FAILED` more than 24 hours ago. A `PASS` never ages out on its own because publish or install can still need it. Known bake maps, GLBs, backup blend files, export binaries and import caches can go. Source, unknown files and nested checkouts stay.
@@ -575,7 +582,7 @@ Issue 3363 adds an oldest-first pass for four finished outputs. It removes only 
 - Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
 - A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
 
-Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs the finished-output pass, the `board/issue-<N>/` relay-clone pass, and the `_ephemeral\` pass whenever C: is below target, keeping the newest clone of each open issue (issues 3380, 3395 and 3399). In `board/issue-<N>/` relay clones, untracked outputs rebuilt by the clone's tracked `JOIN*.bat` count as clean only when every untracked file is named in the clone's tracked whole-file sha256 list, its tracked split parts are present and unchanged, and both the joined file and its concatenated parts match that sha256; any other untracked file, sha mismatch, missing list or modified tracked file keeps the clone (issue 3403). Export cleanup only reports `build\export-<issue>-<hex>` test exports (older than 3 hours, a receipt or log naming a GitHub-confirmed commit); it deletes none of them until an exact folder plus a successful EXE/PCK receipt proves a spare copy (issue 3395, Artoo on PR 3402).
+Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs the finished-output pass, the closed-job pass, and the `_ephemeral\` pass whenever C: is below target (issues 3380, 3395 and 3399). In `board/issue-<N>/` relay clones, untracked outputs rebuilt by the clone's tracked `JOIN*.bat` count as clean only when every untracked file is named in the clone's tracked whole-file sha256 list, its tracked split parts are present and unchanged, and both the joined file and its concatenated parts match that sha256; any other untracked file, sha mismatch, missing list or modified tracked file keeps the clone (issue 3403). Export cleanup only reports `build\export-<issue>-<hex>` test exports (older than 3 hours, a receipt or log naming a GitHub-confirmed commit); it deletes none of them until an exact folder plus a successful EXE/PCK receipt proves a spare copy (issue 3395, Artoo on PR 3402).
 
 **Disposable `_ephemeral\` zone (issue 3399).** New job scripts create per-run scratch with `tools/pc/ephemeral.ps1` (`New-EphemeralDir`, dot-sourced in PowerShell or called via `-File tools\pc\ephemeral.ps1 new ...` from `.bat`), which creates `voidsworn_test\_ephemeral\<kind>\<run-id>\` (or `facts.json` `disk.ephemeralRoot` for a future second SSD) and writes `.ephemeral.json`. Pass the job's own `-CeilingSeconds` (never a flat 4-hour expiry); the margin defaults to `ephemeral.expiryMarginMinutes` in `facts.json` (60 minutes). `-Rebuildable` defaults to `false` and is accepted only for named `Test-RebuildableOutputFile` kinds (`job_import_cache`, `export_staging`, `job_scratch`). When a job ends, `Complete-EphemeralDir -Path <dir> -ExitCode <code>` records pass or failure (a non-zero exit writes `.voidsworn-run-failed` and triggers the 24-hour failed-run hold). `tools/pc/janitor_ephemeral.ps1` checks live queue entries and the full job process tree (never only a short-lived PowerShell launcher that exits while a `.bat` runs), respects the ceiling plus margin and failed-run hold, verifies rebuildable files with `Test-RebuildableOutputFile`, keeps unique outputs until confirmed byte-for-byte on an origin relay branch, uses ONE inventory for proof, final validation and removal (any unlisted or modified file keeps the whole folder), holds the writer-shared claim (`<run-id>.ephemeral-lock`, shared with `Open-EphemeralLock` / `New-EphemeralDir` / `Complete-EphemeralDir`) through detaching to a sibling quarantine name and deleting only the inventoried paths, never touches links, nested `.git`, `janitor_keep.txt` entries or ElevenLabs takes (`receipts.jsonl` plus `manifest.jsonl`), reports every ephemeral folder on `--dry-run`, and stays report-only on live runs until the Board writes `voidsworn_test\ephemeral_cleanup_on.txt`. `contrib/opus/tools/pc_ephemeral_lint.js` runs as a warning-only check in `run_all_checks.js` to flag new or changed job scripts that create literal `%VT%`/`voidsworn_test` top-level paths or `Join-Path` top-level folders outside `_ephemeral\`.
 

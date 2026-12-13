@@ -2,6 +2,8 @@
 
 Every Neon look or ear review in a `t3_neon` worktree follows these rules (issue 3441, RULEBOOK 3.3 and 6.9a, [Neon on the PC](../../docs/playbooks/pc.md#neon-on-the-pc), [Review protocol](../../docs/REVIEW_PROTOCOL.md)).
 
+Post one verdict on the **work PR** at the full head SHA you reviewed (R499, issue 3896). Record the PR number and SHA before starting. Check that the evidence belongs to that revision. Never open a review-record PR, push a `-look` branch or commit PR review notes or crops to the game repo. Leave existing look PRs for the Board to close.
+
 ## 1. Download relays and working scratch into `%TEMP%` outside the worktree
 
 Never create `.relay/`, `.relay_pics/`, `.relay_*/`, or local scratch folders inside your Git worktree, and never append `.relay*` lines to `.git/info/exclude` (that file is shared across all `t3_neon` worktrees).
@@ -12,7 +14,7 @@ Use a dedicated folder under `$env:TEMP` outside the worktree for all relay clon
 
 ```powershell
 # Example (Windows PowerShell 5.1): stage relay branch and working crops in %TEMP%
-$lookTmp = Join-Path $env:TEMP ("neon-look-<issue>-<run>-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$lookTmp = Join-Path $env:TEMP ("neon-look-" + [guid]::NewGuid().ToString('N'))
 $relayDir = Join-Path $lookTmp 'relay'
 $workDir = Join-Path $lookTmp 'work'
 $null = New-Item -ItemType Directory -Path $workDir -Force
@@ -20,37 +22,34 @@ $null = New-Item -ItemType Directory -Path $workDir -Force
 git clone --depth 1 --single-branch --branch pc-out-<job> https://github.com/rcbailey12/voidsworn-relay-2.git $relayDir
 
 # Inspect stills/clips/audio from $relayDir and write any scratch scripts or intermediate crops in $workDir.
-# Copy ONLY the final committed crops/sheets into contrib/neon/reviews/ (or the brief's Deliver to folder).
-
-# Remove the %TEMP% scratch folder before finishing the look:
-if ((Test-Path -LiteralPath $lookTmp)) {
-  Remove-Item -LiteralPath $lookTmp -Recurse -Force
-}
+$notes = Join-Path $workDir 'notes.md'
 ```
 
 For older pre-Dec 7 2026 relay branches, clone from `https://github.com/rcbailey12/voidsworn-relay.git` into `$relayDir` the same way. If a look needs two relay branches (for example before and after, or bake and pilot), give each its own subfolder inside `$lookTmp` (`relay-a`, `relay-b`), never inside the worktree.
 
-## 2. Keep only tracked review deliverables in the worktree
+## 2. Link the evidence and post once
 
-Only the review Markdown (`contrib/neon/reviews/look_*.md` or `ear_*.md`, matching [LOOK_TEMPLATE.md](LOOK_TEMPLATE.md) and [RYANS_BAR.md](../../docs/RYANS_BAR.md)) and its committed crop or sheet evidence files belong in the worktree.
+Relay only the final crops, sheets or clips and their provenance files to `rcbailey12/voidsworn-relay-2`. For new evidence, copy those files to the assigned results folder under `voidsworn_test` outside the worktree. Run `tools\pc\relay_push.bat <job> <results-folder> results`. Verify every file at the receipt commit on `pc-out-<job>`. Use the printed picture links or `https://github.com/rcbailey12/voidsworn-relay-2/blob/<relay-sha>/<folder>/<file>`. Keep missing or skipped files until verified. Reuse pinned links for evidence already there.
 
-Before pushing, run `node contrib/opus/tools/look_template_check.js` in the worktree and fix every FAIL it prints; CI runs the same check and a failing record cannot merge. The template rules it checks:
-- The `## Ryan's bar` heading is exactly that, with no suffix.
-- Every bar line reads `N. PASS: ...` or `N. FAIL: ...`. An item this kind of work cannot touch (no hulls in a UI kit still, no explosions in an intact ship look) is `PASS` with that note. An item the job should prove but the pictures do not show is `FAIL: required evidence missing`, never `PASS`. The check only proves the record is formatted, not that the work passed.
-- A group that does not apply is one `n/a` line in place of all its numbered lines.
-- A later round (r2, r3) is its own file, `look_<id>_r<N>.md`, with its own Verdict line and full bar; never append it under an earlier record's bar.
+Write UTF-8 notes in `$notes` with a short summary, blockers and fixes, evidence links and camera or listening setup. The helper supplies the verdict and SHA. Omit a second header. Use the `## Ryan's bar` section of [LOOK_TEMPLATE.md](LOOK_TEMPLATE.md) and [Ryan's card](../../docs/RYANS_BAR.md). Ignore the template's file and commit instructions for PRs.
 
-Before pushing, also verify the worktree has no leftover untracked or ignored relay scratch:
+- Keep the heading and groups. Give each numbered item `N. PASS: ...` or `N. FAIL: ...`. Explain a PASS for an item the work cannot affect. Use one `n/a` line for a whole group that does not apply.
+- Missing required evidence counts as `FAIL: required evidence missing`. Any FAIL means `FIX FIRST`.
 
-```powershell
-git status --porcelain=v1 --ignored
-```
+Run the helper **once** from the game checkout. Use the work PR number and its reviewed 40-character SHA. The relay SHA belongs only in the links.
 
-The output must contain no `.relay*`, no local crop scripts, and no temporary pictures or audio files inside the worktree.
+- For a blocker, run `node tools/pc/review_verdict.js <pr> <sha> neon "FIX FIRST" hold-for-ryan "$notes"`. The single comment opens with `Neon (review): FIX FIRST at <sha>` for the waiting-work list's **Needs fix** section. It grants no approval and never starts auto-merge. If auto-merge was already enabled, alert the Board immediately to turn it off.
+- For a pass, run `node tools/pc/review_verdict.js <pr> <sha> neon PASS hold-for-ryan "$notes"` when Ryan's sign-off is needed or unclear. Replace `hold-for-ryan` with `no-ryan-signoff` only when his sign-off is unnecessary. An eligible PASS posts a pinned approval and requests squash auto-merge. Drafts, forks, other bases and Board holds get one comment.
+
+Stop on a closed PR or a changed head. Review the new head and its evidence before posting a fresh verdict. If the helper reports a posted verdict or a call times out, check the work PR before any retry. Never duplicate a verdict.
+
+Only a **standalone audit** goes in `contrib/neon/reviews/<topic>.md` on its assigned issue branch. For standalone `look_*.md` or `ear_*.md` files, run `node contrib/opus/tools/look_template_check.js` before pushing.
+
+After verifying delivery, remove only this run's scratch folder under `%TEMP%`. Check `git status --porcelain=v1 --ignored` for leftover relay folders, scripts and media.
 
 ## 3. Janitor policy and clearing older `.relay*` worktrees
 
-`tools/pc/janitor_neon.ps1` intentionally has no blanket exemption for `.relay/` or `.relay_pics/` (unverified local scripts and crops stay protected). Once new looks keep relay scratch in `%TEMP%`, finished look worktrees are clean and remove themselves automatically after the 2-hour idle cutoff once pushed.
+`tools/pc/janitor_neon.ps1` intentionally has no blanket exemption for `.relay/` or `.relay_pics/` (unverified local scripts and crops stay protected). Leave the clean worktree for the janitor.
 
 Older finished look worktrees that still hold `.relay*` folders are NOT cleared by a shortcut. A pushed review does not prove every ignored crop, log or script inside `.relay*` was saved (RULEBOOK 3.3: anything not proven on the relay stays). For each one:
 

@@ -169,14 +169,64 @@ def build(K):
         # the dorsal tier's rounded top at (x, y): its section is (hw, deck - 0.45 .. deck + 0.26), deck exponent 3.2
         hw = 1.45 + (1.25 - 1.45) * (-0.2 - x) / 5.3; zt_ = K.deck_z(x, 0.0); zb_, zt2 = zt_ - 0.45, zt_ + 0.26
         return (zb_ + zt2) / 2 + (zt2 - zb_) / 2 * max(0.0, 1 - (abs(y) / hw) ** 3.2) ** (1 / 3.2)
-    K.mass('Barbette, fore battery', K.loft('E11_barb1', [(3.1, 0.62, 0.62, 1.5, 2.12, 0, 0), (2.98, 0.7, 0.7, 1.5, 2.1, 0, 0), (1.82, 0.7, 0.7, 1.5, 2.1, 0, 0),
-                                                          (1.7, 0.62, 0.62, 1.5, 2.12, 0, 0)], 'violet', rounded=True, pexp=(2.0, 2.0),
-                                           plates=dict(PL, seed=35, faces=list(range(0, 12)), size=(0.25, 0.45))),
-           'violet plate', note='a low round drum, slimmed to the turret\'s foot (R221 pass 2): the fore battery fires aft over the tier and the aft battery\'s muzzles')
-    K.mass('Barbette, aft battery', K.loft('E11_barb2', [(-1.52, 0.64, 0.64, 1.9, 2.87, 0, 0), (-1.64, 0.72, 0.72, 1.9, 2.83, 0, 0), (-2.76, 0.72, 0.72, 1.9, 2.83, 0, 0),
-                                                         (-2.88, 0.64, 0.64, 1.9, 2.87, 0, 0)], 'violet', rounded=True, pexp=(2.0, 2.0),
-                                           plates=dict(PL, seed=34, faces=list(range(0, 12)), size=(0.25, 0.45))),
-           'violet plate', note='a low round drum that superfires the aft battery over the fore one')
+    # Issue 3830 (Neon look_3245_colab_1213 crop eclipse_02: "two dorsal twin turrets perched on narrow stalks"; issue 3820 item 1):
+    # the round drums under T1 and T2 read as stalks under the wide hoods. Each is now an EW-1 hull-fused teardrop barbette, as on
+    # E15: a wide C1 concave-flared blister grown out of the deck (T1) or tier 1 (T2), longer aft, rising to a round lip the
+    # turret's own foot sits on, at the drum's old top height, so T1 still fires aft over T2's muzzles.
+    def host_z(x_, y_):
+        z_ = K.deck_z(x_, y_)
+        if -5.5 <= x_ <= -0.2 and abs(y_) < 1.2:
+            z_ = max(z_, tier_z(x_, y_))
+        return z_
+
+    # Issue 3830 (Neon look_3830_eclipse_r1: "smooth featureless clay cones on a ribbed deck"): the barbette's skin is cut, not
+    # painted. Three machined course grooves ring it at even heights and eight etched seams run up it (paired edge samples so
+    # each cut has crisp walls), the same cut-in language as the deck's ribs and E15's Gatehouse courses; the lip stays clean
+    # for the turret's foot. Kit band registers do not help here: the loft quads are smaller than one Gatehouse course.
+    BARB_GROOVES = (.27, .49, .71)          # course grooves, as a share of the barbette's height
+    BARB_SEAMS = 8                          # etched seams up the flanks
+    BARB_CUT, BARB_HALF = .034, .011        # groove depth and half width (sheet units, share of height for the courses)
+
+    def teardrop_barbette(name, cx, z_top, r_top, rx_f, rx_a, ry, tail_taper=.40, n=48):
+        prof = [(0.00, 1.00, True, 0.), (0.02, 1.00, False, 0.), (0.16, 0.76, False, 0.), (0.34, 0.50, False, 0.),
+                (0.56, 0.27, False, 0.), (0.78, 0.10, False, 0.), (1.00, 0.00, False, 0.)]
+        fl_of = lambda sh: next(f0 + (f1 - f0) * (sh - s0) / (s1 - s0) for (s0, f0, _, _), (s1, f1, _, _) in zip(prof, prof[1:])
+                                if s0 <= sh <= s1)
+        for g in BARB_GROOVES:
+            prof += [(g - BARB_HALF, fl_of(g - BARB_HALF), False, 0.), (g, fl_of(g), False, BARB_CUT),
+                     (g + BARB_HALF, fl_of(g + BARB_HALF), False, 0.)]
+        prof.sort(key=lambda r: r[0])
+        seam_at = [math.pi / BARB_SEAMS + 2 * math.pi * k / BARB_SEAMS for k in range(BARB_SEAMS)]
+        # a seam centre that lands on a ring sample replaces it (Artoo: a second vertex there made zero-area quads)
+        angs = sorted([(2 * math.pi * j / n, 0) for j in range(n)
+                       if all(abs(math.remainder(2 * math.pi * j / n - a, 2 * math.pi)) > 1e-6 for a in seam_at)] +
+                      [(a + e * .016, 1 if e == 0 else 0) for a in seam_at for e in (-1, 0, 1)])
+        rings = []
+        for s_h, fl, buried, cut in prof:
+            rxf, rxa, ryt = (r_top + (r - r_top) * fl for r in (rx_f, rx_a, ry))
+            ring = []
+            for ang, seam in angs:
+                c, sn = math.cos(ang), math.sin(ang)
+                d = cut + (BARB_CUT * .8 if seam and .04 < s_h < .9 else 0.)
+                if c >= 0:
+                    ex, ey = rxf * c, ryt * sn
+                else:
+                    ex, ey = rxa * c, ryt * (1 - tail_taper * fl * (-c) ** 1.32) * sn
+                k = max(0., 1 - d / max(math.hypot(ex, ey), 1e-6))       # cut straight in toward the barbette's axis
+                px, dy = cx + ex * k, ey * k
+                zs = host_z(px, dy)
+                zt_ = zs - .14 if buried else min(z_top - .012, zs - .008) + (z_top - min(z_top - .012, zs - .008)) * s_h ** .85
+                ring.append((px, dy, zt_))
+            rings.append(ring)
+        ob = K.loft_rings(name, rings, 'violet')
+        for f_ in ob.data.polygons:
+            f_.use_smooth = True
+        ob.data.set_sharp_from_angle(angle=math.radians(38))
+        return ob
+    K.mass('Barbette, fore battery', teardrop_barbette('E11_barb1', 2.4, 2.10, .66, 1.25, 2.05, 1.12),
+           'violet plate', note='EW-1 hull-fused teardrop barbette grown out of the deck (issue 3830), lip at the old drum top: the fore battery fires aft over the tier and the aft battery\'s muzzles')
+    K.mass('Barbette, aft battery', teardrop_barbette('E11_barb2', -2.2, 2.85, .68, 1.30, 1.15, 1.10, tail_taper=.25),
+           'violet plate', note='EW-1 hull-fused teardrop barbette grown out of tier 1 (issue 3830) that superfires the aft battery over the fore one')
     K.mark('dorsal_tiers', 'tier', ['face', 'roof', 'opening'])
     K.mass('Flank belt', K.band('E11_belt', [2.8, 2.0, -2.0, -5.6, -6.7], -0.05, 0.4, 0.12, 'gunv',
                                 plates=dict(PL, seed=41, size=(0.5, 1.1), thick=(0.07, 0.16), skip=0.12, stack=0.5, mats={'lilac': 4, 'mauve': 3, 'violet': 1}, inv='belts'), k=3),
@@ -283,7 +333,7 @@ def build(K):
 
     # ---------------- batteries, by data.js slot ----------------
     K.gun('T1', (2.4, 0.0, 2.1), 0, 5, barrels=2, cal=0.13, blen=2.0, size=1.35, slot='T', weapon='gauss', inv='main_guns',
-          note='fore null cannon: twin rail pairs through a crescent shade, on a low drum behind the crescent')
+          note='fore null cannon: EW-1 shrouded twin rail pair on a hull-fused teardrop barbette behind the crescent')
     K.gun('T2', (-2.2, 0.0, 2.85), 0, 3, barrels=2, cal=0.13, blen=2.0, size=1.35, slot='T', weapon='gauss', inv='main_guns', variant=1,
           note='aft null cannon, superfiring over T1; far enough aft that T1 fires aft over its muzzles')
     K.gun('F1', (-6.4, 0.0, K.deck_z(-6.4, 0.0)), 0, 12, barrels=2, cal=0.075, blen=1.1, size=0.85, slot='T', weapon='flak', inv='flak',
@@ -499,8 +549,9 @@ def build(K):
         FS.seam_bevel_rail(K, 'E11_trim_bevel_skirt_%s' % sn, sk_pts, sk_nrm,
                            [(0.0, 0.0, 1.0)] * len(sk_xs), w=0.062, t=0.042, sink=0.045, taper=0.12)
 
-    # Machined satin metallic base collar bands wrapping E11_barb1 and E11_barb2 drums (strictly below turret mounts)
-    for b_tag, bx, b_rad, bz in (('barb1', 2.40, 0.70, 1.81), ('barb2', -2.20, 0.72, 2.50)):
+    # Machined satin metallic lip collars round the top of the E11_barb1 and E11_barb2 teardrop barbettes, just under the
+    # turret feet (issue 3830: the barbettes' round lips; the drums they used to wrap are gone)
+    for b_tag, bx, b_rad, bz in (('barb1', 2.40, 0.69, 2.02), ('barb2', -2.20, 0.71, 2.77)):
         def _barb_ring(z_, out, _bx=bx, _br=b_rad):
             rr = _br + out
             return [(_bx + rr * math.cos(2.0 * math.pi * k / 24), rr * math.sin(2.0 * math.pi * k / 24), z_) for k in range(24)]

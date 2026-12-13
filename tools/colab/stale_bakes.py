@@ -239,7 +239,9 @@ def steps(name, rev):
 
 def seeds(name, rev):
     """{path: kind} of files that feed this ship directly besides the step scripts, and its own kit folders.
-    The recipe, sheet and inventory build the model; the concept and its camera only frame review pictures."""
+    The recipe, sheet and inventory build the model; the concept, its alpha cutout and its camera only frame review
+    pictures (issue 3868: a PNG-only edit to concept_alpha was missed; an edit to the recipe json's concept_alpha line
+    still counts as REBAKE through the recipe)."""
     files = {}
     if name == "station":
         return files, {"hegemony_station"}
@@ -252,7 +254,7 @@ def seeds(name, rev):
     kits = {s.get("faction")} - {"", None}
     sheet = f"tools/blender/build_sheets/ships/{s.get('sheet')}"
     for c, kind in ((sheet + ".py", "model"), (sheet + "_inv.py", "model"), (s.get("concept") or "", "pictures"),
-                    (s.get("concept_camera") or "", "pictures")):
+                    (s.get("concept_alpha") or "", "pictures"), (s.get("concept_camera") or "", "pictures")):
         if c and c in tree(rev):
             files[c] = kind
     body = show(rev, sheet + ".py") or ""

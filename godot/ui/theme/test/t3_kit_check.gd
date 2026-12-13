@@ -6,6 +6,10 @@ extends SceneTree
 #      (the deeper well holds, then returns) and calibrate (ticks step to full).
 #   3. Reduce Motion makes each call instant, both when passed and when read from main.settings["reduce_motion"].
 #   4. Identity and utility frames build at 1080 (k 1) and 4K (k 2) with nothing clipped and text at or over the floor.
+#   5. The settings controls (issue 3892, R585) at k 1 and 2: the thin icons load at 3x; the value box keeps its chevron
+#      inside its face and clear of the longest value, and hides it when disabled; the slide switch's knob sits in its
+#      slot at the right (on) or left (off); the slider takes its track, fill, thumb and tick art from the kit; a settings
+#      row has its hairline and dims its words when the control is disabled; the key hint's keycap fits and a click runs it.
 # Run: godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -49,6 +53,8 @@ func _run() -> void:
 	await _check_setting()
 	await _check_frames(1.0, Vector2(1920, 1080))
 	await _check_frames(2.0, Vector2(3840, 2160))
+	await _check_controls(1.0)
+	await _check_controls(2.0)
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
 
@@ -326,5 +332,80 @@ func _check_frames(k: float, vs: Vector2) -> void:
 		var w1: float = get_meta("w1", 0.0)
 		var w2: float = (built[0][0] as Control).size.x
 		check(w1 > 0.0 and absf(w2 / w1 - 2.0) < 0.12, "the identity frame at 4K is twice its 1080 size (%.0f vs %.0f)" % [w2, w1])
+	screen.queue_free()
+	await process_frame
+
+
+# 5. The settings controls (issue 3892).
+func _check_controls(k: float) -> void:
+	if k == 1.0:
+		for name in Kit.ICON_SPECS:
+			var img: Image = Kit._image(name)
+			var sz: Vector2 = Kit.ICON_SPECS[name]["size"]
+			check(img != null and img.get_size() == Vector2i(sz * Kit.ART_SCALE), "%s icon is baked at 3x" % name)
+			var tex := Kit.art_texture(name, 2.0)
+			check(tex != null and tex.get_size() == (sz * 2.0).round(), "%s icon reports its design size times k" % name)
+	var screen := VBoxContainer.new()
+	screen.position = Vector2(UiScale.px(40, k), UiScale.px(40, k))
+	screen.custom_minimum_size.x = UiScale.px(520, k)
+	screen.add_theme_constant_override("separation", UiScale.px(8, k))
+	stage.add_child(screen)
+	var w := float(UiScale.px(220, k))
+	var head := Kit.section_head("Sound and music", k)
+	screen.add_child(head)
+	var box := Button.new(); box.text = "FSR 2.2 Native AA"
+	Kit.value(box, k)
+	screen.add_child(Kit.setting_row("Battle AA", box, k, w))
+	var off_box := Button.new(); off_box.text = "Off"
+	Kit.value(off_box, k)
+	off_box.disabled = true
+	var dim_row := Kit.setting_row("World texture compression", off_box, k, w, null, Kit.ROW_PITCH, false)
+	screen.add_child(dim_row)
+	var sw := Kit.toggle_switch(true, k)
+	screen.add_child(Kit.setting_row("Sound", sw, k, w))
+	var sl := Kit.slider(k)
+	sl.value = 0.8
+	var pct := Label.new(); pct.text = "80%"
+	screen.add_child(Kit.setting_row("Volume", sl, k, w, pct))
+	var ran := [0]
+	var hint := Kit.key_hint("Esc", "Back", k, func() -> void: ran[0] += 1)
+	screen.add_child(hint)
+	await process_frame
+	await process_frame
+	await process_frame
+	# the value box: its chevron inside the face, clear of the longest value text, hidden when disabled
+	var chev := box.get_node("NextChoice") as TextureRect
+	var tw := box.get_theme_font("font").get_string_size(box.text, HORIZONTAL_ALIGNMENT_LEFT, -1, box.get_theme_font_size("font_size")).x
+	_inside(chev, box.get_global_rect(), "value chevron at k %.0f" % k)
+	check(chev.position.x >= (box.size.x + tw) * 0.5, "the chevron clears the centred value at k %.0f" % k)
+	check(chev.texture != null and box.get_theme_font_size("font_size") >= UiScale.px(UiScale.MIN_TEXT, k), "value box text over the floor at k %.0f" % k)
+	check(not (off_box.get_node("NextChoice") as Control).visible, "a disabled value box hides its chevron at k %.0f" % k)
+	var dim_label: Label = (dim_row.get_meta("row") as HBoxContainer).get_child(0)
+	check(dim_label.get_theme_color("font_color").is_equal_approx(Kit.colour(&"disabled")), "a disabled row dims its words at k %.0f" % k)
+	check((dim_row.get_theme_stylebox("panel") as StyleBoxFlat).border_width_bottom == 0
+		and (screen.get_child(1).get_theme_stylebox("panel") as StyleBoxFlat).border_width_bottom >= 1, "rows carry a hairline unless they end a section at k %.0f" % k)
+	# the switch: knob in its slot, ember at the right when on, steel at the left when off; the words follow
+	var slot := sw.get_node("Switch") as Control
+	var knob := sw.get_node("Switch/Knob") as Control
+	_inside(knob, slot.get_global_rect(), "switch knob (on) at k %.0f" % k)
+	var on_x := knob.position.x
+	check(sw.text == "On" and on_x > slot.size.x * 0.5 - knob.size.x * 0.5, "an on switch shows On with the knob at the right at k %.0f" % k)
+	Kit.set_switch(sw, false)
+	_inside(knob, slot.get_global_rect(), "switch knob (off) at k %.0f" % k)
+	check(sw.text == "Off" and knob.position.x < on_x and (knob.get_theme_stylebox("panel") as StyleBoxTexture).texture != null, "an off switch shows Off with the knob at the left at k %.0f" % k)
+	check(sw.get_theme_stylebox("normal").content_margin_left >= slot.size.x, "On and Off sit beside the slot, not over it at k %.0f" % k)
+	# the slider: all kit art, track as tall as its box, nine ticks between the ends
+	check(sl.get_theme_icon("tick") != null and sl.get_theme_icon("grabber") != null and sl.tick_count == Kit.SLIDER_TICKS and not sl.ticks_on_borders,
+		"the slider draws the kit's ticks and thumb at k %.0f" % k)
+	check(is_equal_approx(sl.get_theme_stylebox("slider").get_minimum_size().y, UiScale.px(12, k)), "the slider track is 12 design px tall at k %.0f" % k)
+	check(pct.get_global_rect().end.x <= sl.global_position.x, "a slider's readout sits before its track at k %.0f" % k)
+	# the key hint: keycap inside, a press runs it
+	var cap := hint.find_child("T3Keycap", true, false) as Control
+	check(cap != null, "the key hint has its keycap pill")
+	if cap != null:
+		_inside(cap, hint.get_global_rect(), "key hint keycap at k %.0f" % k)
+	hint.pressed.emit()
+	check(ran[0] == 1, "a key hint press runs its action at k %.0f" % k)
+	check((head.get_child(1) as Control).custom_minimum_size.y >= UiScale.px(8, k) - 1, "the section head carries its fine tick rule at k %.0f" % k)
 	screen.queue_free()
 	await process_frame

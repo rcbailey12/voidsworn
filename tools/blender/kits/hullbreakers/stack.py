@@ -257,8 +257,13 @@ TROPHY = dict(cell=(.130, .085, .060), share=.32, cluster=(.45, 1.55), warp=.55,
 # Issue 853: the capital pattern made tiny tiles on KB1CC and its edge wear washed
 # the grey trophy plates pale. The build contract supplies the sheet's LENGTH.
 # Larger ships keep their pattern sizes; R306's colour register applies at every length.
+# Issue 3825 (KB1CC detail fail, albedo 0.122 against the 0.160 floor): R299's all rust and dried-blood craft has almost no
+# brightness change at plate scale (rust, blood and iron sit at nearly one luminance), so the craft paint reads as flat clay.
+# colour_grain lays a hammered tone in the paint (the shared stack's issue 1413 layer, at 150 per length) and pits
+# (scale, ramp low, ramp high, amount) sinks small soot-filled corrosion pits into it: dark, never pale specks (R274, R294).
 CRAFT_SIZE = dict(max_length=1.6, patches=3.0, trophies=1.5, marks=2.0,
-                  trophy_gain=1.0, wear=.18, grey_wear=.18, bump_distance=.004, bump_strength=.95)
+                  trophy_gain=1.0, wear=.18, grey_wear=.18, bump_distance=.004, bump_strength=.95,
+                  colour_grain=.36, colour_grain_scale=150., pits=(70.0, .52, .66, .95))
 _SHIP_LAYERS = deepcopy(LAYERS)
 _SHIP_TROPHY = deepcopy(TROPHY)
 _SHIP_ZONES = deepcopy(ZONES)
@@ -376,7 +381,8 @@ def configure_size(length=None):
                       edge_radius=.0020, wear_lo=.26, wear_hi=.50,
                       # issue 1517 (Nov 21): the capital bump read flat at craft size (KF1 normal relief 1.05 deg against
                       # the 3.5 floor; Ryan: "it looks unfinished"), so the craft's pitting, scuffs and rivets press deeper
-                      bump_distance=CRAFT_SIZE['bump_distance'], bump_strength=CRAFT_SIZE['bump_strength'])
+                      bump_distance=CRAFT_SIZE['bump_distance'], bump_strength=CRAFT_SIZE['bump_strength'],
+                      colour_grain=CRAFT_SIZE['colour_grain'], colour_grain_scale=CRAFT_SIZE['colour_grain_scale'])
         for name, zone in ZONES.items():
             if name == 'dark':
                 continue
@@ -422,6 +428,10 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         loss = math_(nt, 'MULTIPLY', ramp(nt, c.noise(24, 3, .65), .46, .66), .60)
         iron = mixc(nt, *pair('iron'), ramp(nt, c.noise(12, 2), .3, .7))
         col = mixc(nt, col, iron, loss)
+        # issue 3825: soot-filled corrosion pits (CRAFT_SIZE pits), the craft's texel-scale brightness change
+        p_scale, p_lo, p_hi, p_amount = CRAFT_SIZE['pits']
+        pits = math_(nt, 'MULTIPLY', ramp(nt, c.noise(p_scale, 4, .7), p_lo, p_hi), p_amount)
+        col = mixc(nt, col, GRIME, pits)
         edge = c.bevel_edge(.0045, 24.0)
         chips = math_(nt, 'MULTIPLY', edge, ramp(nt, c.noise(115, 2, .7), .43, .60), clamp=True)
         chips = math_(nt, 'MULTIPLY', chips, ramp(nt, c.noise(11, 2), .32, .64), clamp=True)

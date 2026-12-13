@@ -101,6 +101,11 @@ check('122-4 sector 2: the card names the SP2 commander (clock, a known and an u
   const html = T.nemPanel(), card = cardOf(html), prior = priorOf(html);
   return has(card, T.nemFull(B)) && !has(card, A.name) && card.includes('●○○○') && has(card, T.NEM_WEAK[B.weak[0]].n) && card.includes('unknown')
     && card.includes('Adapted:') && has(prior, T.nemFull(A)) && T.nemPanelData().fac === 'corsair'; });
+check('the Crusade Nemesis can have an eye scar but no implant scar', () => {
+  const { kinds } = JSON.parse(fs.readFileSync(path.join(ROOT, 'godot/portraits/nemesis/scars/scars.json'), 'utf8'));
+  return !kinds.cyber.includes('voidsworn') && kinds.cyber.includes('hegemony') && kinds.eye.includes('voidsworn');
+});
+
 // 122-5: a return shows his scars and lessons, and the earlier commander stays readable
 check('122-5 the SP1 commander back at SP3: his scars and the return line on the card; the SP2 commander, his outcome and his lesson still readable', () => {
   const R = forced(['ithar', 'corsair', 'ithar']); const A = R.nems.ithar; T.nemAfterBattle('win', false, { fled: true });

@@ -128,6 +128,21 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(publish.state(self.game, "d_harvester_t"), bake.read(kept / "before.json"))
         self.assertEqual(publish.state(self.game, "D21_23"), base)
 
+    def test_resolution_test_refused_before_backup_or_install(self):
+        path = self.run / "run_manifest.json"
+        run = bake.read(path)
+        for size in (8192, None):
+            with self.subTest(size=size):
+                run["bake_res_override"] = size
+                bake.atomic_json(path, run)
+                with self.assertRaises(ValueError) as error:
+                    self.run_batch(self.plan())
+                self.assertEqual(str(error.exception),
+                                 f"resolution test (bake_res_override {size}): pictures only, never publish")
+                self.assertFalse((self.game / "_replaced").exists())
+                self.assertEqual(self.calls, [])
+                self.assertEqual(self.state(), self.before)
+
     def test_refusals_before_install(self):
         with self.assertRaisesRegex(ValueError, "station production"):
             self.plan("station")

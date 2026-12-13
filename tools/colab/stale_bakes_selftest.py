@@ -15,7 +15,8 @@ sys.path.insert(0, str(HERE))
 FILES = {
     "tools/recipe/ships/voidsworn_S1.json": json.dumps(dict(
         ship="voidsworn_S1", faction="voidsworn", game_code="V1_23", sheet="voidsworn_S1", cell="S1",
-        concept="contrib/c/voidsworn_S1.jpg", concept_camera="docs/ships/voidsworn_S1_camera.json",
+        concept="contrib/c/voidsworn_S1.jpg", concept_alpha="contrib/c/voidsworn_S1_alpha.png",
+        concept_camera="docs/ships/voidsworn_S1_camera.json",
         hull="sheet_hull", bake="stack")),
     "docs/ships/voidsworn_S1_camera.json": "{\"yaw\": 10}\n",
     "tools/blender/r209/render.py": "import battle_view\n",
@@ -28,6 +29,7 @@ FILES = {
         "HP = _load_kit('voidsworn')\n"
         "def plates(kit_name):\n    if kit_name == 'chorus':\n        return 1\n"),
     "contrib/c/voidsworn_S1.jpg": "jpg",
+    "contrib/c/voidsworn_S1_alpha.png": "png",
     "tools/blender/kits/voidsworn/stack.py": "import paint_stack\n",
     "tools/blender/kits/voidsworn/parts.py": "A = 1\n",
     "tools/blender/kits/voidsworn/identity_selftest.py": "import check_only\n",
@@ -162,6 +164,16 @@ class StaleBakes(unittest.TestCase):
         self.assertEqual(status, "PICTURES")
         self.assertIn("docs/ships/voidsworn_S1_camera.json", row)
         self.assertEqual(self.status({"tools/blender/build_sheets/battle_view.py": "LIFT = 2\n"})[0], "PICTURES")
+
+    def test_concept_alpha_png_edit_is_pictures_and_recipe_edit_is_rebake(self):
+        # Issue 3868: the alpha cutout only frames review pictures, like the concept; the recipe line still builds.
+        status, row = self.status({"contrib/c/voidsworn_S1_alpha.png": "png2"})
+        self.assertEqual(status, "PICTURES")
+        self.assertIn("contrib/c/voidsworn_S1_alpha.png", row)
+        recipe = "tools/recipe/ships/voidsworn_S1.json"
+        s = json.loads(FILES[recipe])
+        s["concept_alpha"] = "contrib/c/voidsworn_S1_alpha2.png"
+        self.assertEqual(self.status({recipe: json.dumps(s)})[0], "REBAKE")
 
     def test_proxy_match_is_not_proof_below_production(self):
         import stale_bakes
