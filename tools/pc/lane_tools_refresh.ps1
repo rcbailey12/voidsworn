@@ -12,6 +12,8 @@ param(
   # R417 (Ryan, Nov 22 2026): -NoRotate installs or refreshes and deletes nothing (no old tools_live version, no old
   # backup), so a relayed install needs no new yes from him. The rotation then waits for a run without it.
   [switch]$NoRotate,
+  # Load only the shared rotation functions into the janitor's local scope.
+  [switch]$BackupLibrary,
   [switch]$WithToolsLive,
   # The GPU watcher can request this receipt with -Build tools_live alone while build is busy.
   [string]$PreparedToolsFile
@@ -34,6 +36,7 @@ $origin = 'https://github.com/rcbailey12/voidsworn.git'
 $ref = 'refs/remotes/origin/main'
 
 function Write-Step([string]$Message) {
+  if ($BackupLibrary) { Log $Message; return }
   $line = '{0:yyyy-MM-ddTHH:mm:ssZ} {1} {2}' -f [DateTime]::UtcNow, $Build, $Message
   [IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine)
   Write-Host $line
@@ -253,44 +256,126 @@ function Get-FileKeys([string]$Directory) {
   return $keys
 }
 
+function Get-BackupFileKeys([string]$Directory) {
+  $keys = @{}
+  if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $keys }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    foreach ($file in Get-ToolFiles $Directory) {
+      $relative = $file.FullName.Substring($Directory.Length + 1).Replace('\','/')
+      if ($relative -match '(^|/)\.git(/|$)') { throw "unexpected Git checkout in $Directory" }
+      if ($file.Name -eq 'receipts.jsonl' -and (Test-Path -LiteralPath (Join-Path $file.DirectoryName 'manifest.jsonl'))) {
+        throw "paid take folder in $Directory"
+      }
+      $stream = $file.OpenRead()
+      try { $keys.Add($relative, [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')) }
+      finally { $stream.Dispose() }
+    }
+  } finally { $sha.Dispose() }
+  return $keys
+}
+
 function Test-KeptElsewhere([string]$Relative, [string]$Hash, $Copies, $Snapshots) {
   foreach ($copy in $Copies) { if ($copy[$Relative] -eq $Hash) { return $true } }
   foreach ($snap in $Snapshots) {
     $file = Join-Path $snap.FullName $Relative
-    if ((Test-Path -LiteralPath $file -PathType Leaf) -and
-      (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Hash) { return $true }
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    $item = Get-Item -LiteralPath $file -Force
+    Assert-PlainPath $item
+    for ($parent = $item.Directory; $parent -and $parent.FullName -ne $snap.FullName; $parent = $parent.Parent) {
+      Assert-PlainPath $parent
+    }
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $Hash) { return $true }
   }
   return $false
 }
 
-function Remove-OldBackups {
-  # Keep the newest few backups. An older one goes only when every file in it, byte for byte at the same path, is also
-  # in the live tools, a newer backup or a saved main snapshot, so nothing that exists only there is lost.
-  $all = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object Name -Match "^${Build}_\d{8}_\d{6}$" |
+function Test-BackupBlob($file, $hash, $mirror, $blobIds) {
+  # No autocrlf, attributes or lazy fetch. Cache content IDs only. A GC between backups can remove a blob.
+  $ErrorActionPreference = 'Continue'
+  $PSNativeCommandUseErrorActionPreference = $false
+  $exe = (Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
+  if (-not $blobIds.ContainsKey($hash)) {
+    $blob = & $exe hash-object --no-filters -- $file 2>$null
+    if ($LASTEXITCODE -ne 0 -or $blob -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
+    $blobIds[$hash] = $blob
+  }
+  $null = & $exe --no-replace-objects -c protocol.allow=never "--git-dir=$mirror" cat-file -e $blobIds[$hash] 2>$null
+  return $LASTEXITCODE -eq 0
+}
+
+function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $preview = $false, $guard = $null) {
+  # Both callers hold lane_tools_refresh.lock. Protect the newest three in each lane, then prove every file,
+  # including any loose files beside tools. Only a backup that stays can serve as a newer copy.
+  Assert-PlainPath (Get-Item -LiteralPath $backupRoot -Force)
+  $all = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object Name -Match "^$($Build)_\d{8}_\d{6}$" |
     Sort-Object Name -Descending)
   if ($all.Count -le $keepBackups) { return }
   $copies = New-Object System.Collections.ArrayList
-  $null = $copies.Add((Get-FileKeys $liveTools))
-  foreach ($newer in $all[0..($keepBackups - 1)]) { $null = $copies.Add((Get-FileKeys (Join-Path $newer.FullName 'tools'))) }
-  $snapshots = @(Get-ChildItem -LiteralPath $sourceRoot -Directory -Force | Where-Object Name -Match '^[0-9a-f]{40}$')
+  $lane = Join-Path $root $Build
+  if ((Test-Path -LiteralPath $lane)) { Assert-PlainPath (Get-Item -LiteralPath $lane -Force) }
+  $null = $copies.Add((Get-BackupFileKeys $liveTools))
+  foreach ($newer in $all[0..($keepBackups - 1)]) {
+    Assert-PlainPath $newer
+    $null = $copies.Add((Get-BackupFileKeys (Join-Path $newer.FullName 'tools')))
+  }
+  $snapshots = @()
+  if ((Test-Path -LiteralPath $sourceRoot)) {
+    Assert-PlainPath (Get-Item -LiteralPath $sourceRoot -Force)
+    $snapshots = @(Get-ChildItem -LiteralPath $sourceRoot -Directory -Force | Where-Object Name -Match '^[0-9a-f]{40}$')
+    foreach ($snap in $snapshots) { Assert-PlainPath $snap }
+  }
+  $blobIds = @{}
   for ($i = $keepBackups; $i -lt $all.Count; $i++) {
     $old = $all[$i]
-    Assert-PlainPath $old
-    $oldKeys = Get-FileKeys (Join-Path $old.FullName 'tools')
-    $unique = 0
-    foreach ($relative in $oldKeys.Keys) {
-      if (-not (Test-KeptElsewhere $relative $oldKeys[$relative] $copies $snapshots)) { $unique++ }
-    }
-    $unique += @(Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object Name -ne 'tools').Count
-    if ($unique) {
-      Write-Step "kept backup $($old.Name): it holds $unique files found nowhere else"
-      $null = $copies.Add($oldKeys)
-      continue
-    }
-    Remove-Item -LiteralPath $old.FullName -Recurse -Force
-    Write-Step "rotated out backup $($old.Name) (every file is kept in a newer copy)"
+    $mirrorLock = $null
+    try {
+      if ($guard -and -not (& $guard $old)) { return }
+      Assert-PlainPath $old
+      $oldKeys = Get-BackupFileKeys $old.FullName
+      $toolKeys = @{}
+      $unique = 0
+      $inMirror = 0
+      foreach ($relative in $oldKeys.Keys) {
+        $hash = $oldKeys[$relative]
+        if ($relative -match '^tools/(.+)$') {
+          $toolKeys[$Matches[1]] = $hash
+          if (Test-KeptElsewhere $Matches[1] $hash $copies $snapshots) { continue }
+        }
+        if ((Test-Path -LiteralPath $mirror -PathType Container)) {
+          Assert-PlainPath (Get-Item -LiteralPath $mirror -Force)
+          if (-not $preview -and -not $mirrorLock) {
+            if ((Test-Path -LiteralPath "$mirror.lock")) { Assert-PlainPath (Get-Item -LiteralPath "$mirror.lock" -Force) }
+            $mirrorLock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+          }
+          if (Test-BackupBlob (Join-Path $old.FullName $relative) $hash $mirror $blobIds) { $inMirror++; continue }
+        }
+        $unique++
+      }
+      if ($unique) {
+        Write-Step "kept backup $($old.Name): it holds $unique files found nowhere else"
+        $null = $copies.Add($toolKeys)
+        continue
+      }
+      $proof = "$($oldKeys.Count) files proved, $inMirror by mirror blob"
+      if ($preview) { Write-Step "would rotate backup $($old.Name) ($proof)"; continue }
+      $again = Get-BackupFileKeys $old.FullName
+      if ($again.Count -ne $oldKeys.Count) { throw 'backup changed during proof' }
+      foreach ($key in $again.Keys) { if ($again[$key] -ne $oldKeys[$key]) { throw 'backup changed during proof' } }
+      if ($guard -and -not (& $guard $old)) { return }
+      if ($BackupLibrary) { $before = Read-PcFreeBytes $drive }
+      Remove-Item -LiteralPath $old.FullName -Recurse -Force
+      if ($BackupLibrary) {
+        $after = Read-PcFreeBytes $drive
+        Add-WouldFree @{ FreeBytes = [Math]::Max(0L, ($after - $before)) }
+        $proof += ", disk free before $before bytes, after $after bytes"
+      }
+      Write-Step "rotated out backup $($old.Name) ($proof)"
+    } catch { Write-Step "kept backup $($old.Name): $($_.Exception.Message)" }
+    finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
   }
 }
+if ($BackupLibrary) { return }
 
 function Switch-LivePointer([string]$Pointer, [string]$Version, [switch]$Rewrite) {
   # current.txt flips in one rename, so a reader sees the old version or the new one, never half of either. Returns the

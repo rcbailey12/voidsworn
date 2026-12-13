@@ -313,9 +313,10 @@ function Move-LaneTools([string]$From, [string]$To) {
 `;
     const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); };
     const read = file => fs.readFileSync(file, 'utf8');
-    const run = (scenario, profile, sha = commit, build = 'build') => spawnSync(shell,
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fixture, '-Build', build, '-NoRotate'],
-      { encoding: 'utf8', timeout: 60000, env: { ...process.env, USERPROFILE: profile, FIX_CASE: scenario, FIX_COMMIT: sha, FIX_TREE: tree } });
+    const run = (scenario, profile, sha = commit, build = 'build', rotate = false) => spawnSync(shell,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fixture, '-Build', build, ...(rotate ? [] : ['-NoRotate'])],
+      { encoding: 'utf8', timeout: 60000, env: { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1',
+        PC_GPU_MODE: 'none', FIX_CASE: scenario, FIX_COMMIT: sha, FIX_TREE: tree } });
     try {
       assert.match(script, /^\$lock = \$null$/m, 'fixture overrides functions before the refresh body');
       write(fixture, script.replace(/^\$lock = \$null$/m, () => stubs + '\n$lock = $null'));
@@ -448,6 +449,46 @@ function Move-LaneTools([string]$From, [string]$To) {
           assert.equal(read(path.join(backups, newBackups[0], 'tools', tool)), 'old tool');
           assert.equal(read(oldStage), 'old stage');
         }
+      }
+
+      // Refs #3773. Two actual swaps with old backups already eligible, first with rotation disabled.
+      {
+        const profile = path.join(dir, 'rotation');
+        const root = path.join(profile, 'Downloads', 'voidsworn_test');
+        const source = path.join(root, 'lane_tools_source');
+        const mirror = path.join(root, 'repo-mirror.git');
+        const backup = n => path.join(root, 'runner_backups', 'build_2000010' + n + '_000000');
+        const active = path.join(root, 'build/tools/pc/tmo.bat');
+        const historic = Buffer.from([0, 10, 13, 255]);
+        write(active, 'old');
+        write(path.join(source, 'main.git/sentinel'), 'fixture');
+        write(path.join(source, tree + '-crlf2/pc/tmo.bat'), 'new');
+        const oldFile = path.join(backup(1), 'tools/pc/tmo.bat');
+        write(oldFile, historic);
+        write(path.join(backup(2), 'tools/unknown'), 'unique');
+        for (const n of [3, 4, 5]) write(path.join(backup(n), 'tools/pc/tmo.bat'), 'new');
+        for (const args of [['init', '--bare', mirror], ['--git-dir=' + mirror, 'hash-object', '-w', '--no-filters', oldFile]]) {
+          const git = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+          assert.equal(git.status, 0, git.stderr);
+        }
+        const first = run('install', profile);
+        assert.equal(first.status, 0, first.stdout + first.stderr);
+        assert.match(first.stdout, /kept old backups: -NoRotate/);
+        for (const n of [1, 2, 3, 4, 5]) assert(fs.existsSync(backup(n)), first.stdout);
+        assert.deepEqual(fs.readFileSync(oldFile), historic);
+        // Give the first swap a distinct timestamp even when both fixture installs run in the same second.
+        const backups = path.dirname(backup(1));
+        const firstSwap = fs.readdirSync(backups).find(name => !name.startsWith('build_200001'));
+        fs.renameSync(path.join(backups, firstSwap), backup(6));
+        write(active, 'another version');
+        const second = run('install', profile, nextCommit, 'build', true);
+        assert.equal(second.status, 0, second.stdout + second.stderr);
+        assert.match(second.stdout, /rotated out backup build_20000101_000000 .*1 by mirror blob/, second.stdout);
+        assert.match(second.stdout, /kept backup build_20000102_000000.*1 files found nowhere else/);
+        for (const n of [1, 3, 4]) assert(!fs.existsSync(backup(n)), second.stdout);
+        assert(fs.existsSync(backup(5)), 'the newest three include both swaps and backup 5');
+        assert.equal(read(path.join(backup(2), 'tools/unknown')), 'unique');
+        console.log('PASS #3773: -NoRotate preserves eligible backups and a rotating refresh checks the local mirror');
       }
 
       // Refs #2832. Exercise both production entry points in an isolated lane. The fixture's only helper modes
@@ -672,7 +713,9 @@ try {
           const result = launch(profile, root, 'watcher.bat');
           assert.equal(result.status, 0, result.stdout + result.stderr + (result.error || ''));
           assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the root watcher ran the job');
-          const log = fs.readFileSync(path.join(root, 'queue', 'logs', 'proof.bat.log'), 'utf8').trim().split(/\r?\n/);
+          // The queue also logs disk admission and peak RAM around the refresh and job lines.
+          const log = fs.readFileSync(path.join(root, 'queue', 'logs', 'proof.bat.log'), 'utf8').trim().split(/\r?\n/)
+            .filter(line => !/^\[[^\]]+\] (?:DISK_OK |GPU peak_ram |peak_ram\.txt )/.test(line));
           assert.equal(log.length, hasVersions ? 5 : 4, log.join('\n'));
           assert.ok(log[0].endsWith('started, build tools=' + (hasVersions ? commit : 'unknown') +
             ' tools_live=' + (hasVersions ? current : 'unknown')), log[0]);
