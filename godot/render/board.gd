@@ -713,9 +713,9 @@ static func cb_color(c: Color) -> Color:
 	return CB_COLOR[role] if role != "" else c
 
 
+# colorblind is one static for every board, so each live board refreshes on its own call (the battle and the title showcase
+# can both be up; an early return on "already set" would leave the second one drawn in the old mode)
 func set_colorblind(on: bool) -> void:
-	if colorblind == on:
-		return
 	colorblind = on
 	if rings != null:
 		refresh()
