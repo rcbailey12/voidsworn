@@ -241,16 +241,24 @@ def interior_bright(g):  # R420: a wall over the shared value ceiling (the chalk
     m = _room(g, lambda m: _role(m) not in ('bone', 'glass', 'glass_strut', None))
     m['pbrMetallicRoughness']['baseColorFactor'] = [min(1.0, 4 * c) for c in m['pbrMetallicRoughness']['baseColorFactor'][:3]] + [1]
 def _lit_room(m): return _role(m) not in ('core', None) and bool(m.get('emissiveTexture')) and max(m.get('emissiveFactor', [0])) > 0
-def interior_lit(g):  # R555: a lit room's trim light far over the emission guide is a warning, never a fail
-    # The planted light is four times the shared guide (every faction's guide is at most that), measured the way the check
-    # measures it (factor x strength x the emission map's mean). A flat 400 was not enough for a nearly black trim map: the
-    # Glasswright CD5 frame map (mean about 0.0006) stayed at 0.153 and raised no warning (issue 3783, Colab ithar batch).
-    import numpy as np, interior_trim as IT
-    m = _room(g, _lit_room)
+def _room_light(g, m):  # a room's light per unit of strength, as the check measures it: factor x the emission map's mean
+    import numpy as np
     em = CE._map_mean(g, src, {}, m.get('emissiveTexture'))
-    per_unit = float(np.mean(np.array(m.get('emissiveFactor', [0, 0, 0])[:3], float) * em)) if em is not None else 0.0
-    strength = max(400.0, 4 * IT.EMISSION_AREA_MAX / per_unit) if per_unit > 0 else 400.0
-    m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(emissiveStrength=strength)
+    return float(np.mean(np.array(m.get('emissiveFactor', [0, 0, 0])[:3], float) * em)) if em is not None else 0.0
+def _brightest_lit(g):  # the lit room with the highest measured light, or None when no room's light measures above zero
+    root, mats = _room_mats(g)
+    lit = [(_room_light(g, m), m) for m in g['materials'] if m.get('name') in mats and _lit_room(m)]
+    lit = [(v, m) for v, m in lit if v > 0]
+    return max(lit, key=lambda vm: vm[0])[1] if lit else None
+def interior_lit(g):  # R555: a lit room's trim light far over the emission guide is a warning, never a fail
+    # The planted light is four times the shared guide (every faction's guide is at most that), on the brightest lit room,
+    # measured the way the check measures it (factor x strength x the emission map's mean). A flat 400 on the first lit room
+    # was not enough for a nearly black trim map: the Glasswright CD5 frame map (mean about 0.0006) stayed at 0.153 and raised
+    # no warning (issue 3783, Colab ithar batch). The expected WARNING names this room (WARN_EXPECT below).
+    import interior_trim as IT
+    m = _brightest_lit(g)
+    m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(
+        emissiveStrength=max(400.0, 4 * IT.EMISSION_AREA_MAX / _room_light(g, m)))
 def interior_glow(g):  # R420: a non-core room with a constant full-surface light (the neon vat)
     m = _room(g, lambda m: _role(m) not in ('core', None))
     m.pop('emissiveTexture', None); m['emissiveFactor'] = [0.55, 0.85, 0.1]
@@ -357,8 +365,13 @@ if not wing:
     # the Glasswrights' rooms are all glass, which the wall ceiling does not bind
     want(['interior_bright'], PAINTED and bool(_roles0 - {'bone', 'glass', 'glass_strut', None}),
          (('interior_bright', interior_bright, 1, 'off the faction table'),))
-    want(['interior_lit'], PAINTED and any(_lit_room(m) and m.get('name') in _room_mats(_g0)[1] for m in _g0.get('materials', [])),
-         (('interior_lit', interior_lit, 0, ''),))
+    _lit0 = _brightest_lit(_g0) if PAINTED else None
+    if PAINTED and _lit0 is None and any(_lit_room(m) and m.get('name') in _room_mats(_g0)[1] for m in _g0.get('materials', [])):
+        print('skip interior_lit: no lit room has a measurable light (emissive factor x emission map mean is 0); the pass case still checks the export')
+    elif _lit0 is not None:
+        CASES += (('interior_lit', interior_lit, 0, ''),)
+    else:
+        SKIPPED.append('interior_lit')
     if PAINTED and FAC in ('chorus', 'eclipse'):
         CASES += (('interior_guard', interior_guard, 1, 'Chorus bone' if FAC == 'chorus' else 'is green'),)
 
@@ -507,6 +520,7 @@ if SKIPPED: print('skip', ', '.join(SKIPPED) + ': the export carries none of the
 WARN_EXPECT = dict(interior_bright='WARNING: interior palette', interior_lit='WARNING: interior palette',
                    maps_oversized='floor (allowed, R555')
 if code in CE.TRIM_MASK_PILOTS: WARN_EXPECT['trim_mask'] = 'trim+mask pilot (issue 3065)'
+if globals().get('_lit0') is not None: WARN_EXPECT['interior_lit'] = f'WARNING: interior palette: {_lit0["name"]} ('
 bad = 0; base = os.path.join(src, '_selftest')
 for name, fn, want, why_must in CASES:
     d = os.path.join(base, name); os.makedirs(d, exist_ok=True)
