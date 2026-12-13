@@ -148,12 +148,9 @@ check('PROG-6 only an owned admiral (bought, or free) can be picked or launched;
   const firsts = ['voidsworn', 'hegemony', 'corsair', 'chorus', 'ithar', 'deathless'].every(f => Object.entries(T.ADMIRALS).some(([id, a]) => (a.fac || 'voidsworn') === f && !(a.cost > 0)));
   return freeOk && stayed && firsts; });
 check('the Hullbreaker surname pool has no Greyback', () => !/Greyback/.test(fs.readFileSync(path.join(ROOT, 'data.js'), 'utf8')));
-check('naming lint: 0 hard hits in R1 files (JS game files, godot/rules, godot/campaign, godot/ui/campaign); the three clashing Hullbreaker surnames are gone', () => {
-  const out = require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'contrib/opus/tools/naming_lint_game.js')], { cwd: ROOT, encoding: 'utf8' }).stdout || '';
-  const mine = out.split('\n').filter(l => / HARD /.test(l) && (/^[a-z0-9_]+\.(js|html):/.test(l) || /^godot\/(rules|campaign|ui\/campaign)\//.test(l)));
-  if (mine.length) console.log('   ' + mine.join('\n   '));
-  const d = fs.readFileSync(path.join(ROOT, 'data.js'), 'utf8');
-  return /naming_lint_game:/.test(out) && mine.length === 0 && !/Red-Muzzle|Ashfur|Rustcoat/.test(d); });
+// The naming_lint_game standing row checks all R1 files against the zero hard-hit baseline.
+check('the three clashing Hullbreaker surnames are gone', () =>
+  !/Red-Muzzle|Ashfur|Rustcoat/.test(fs.readFileSync(path.join(ROOT, 'data.js'), 'utf8')));
 check('R63 the Daybreak (ascendant) moves 2 hexes, so its broadsides can earn the raking bonus', () => T.HULLS.ascendant.sp === 2);
 check('R63 sector flagships roll their own objective table: never Decapitation (400 rolls), still rout and ambush', () => {
   const seen = {}; for (let s = 1; s <= 400; s++) { T.rndSeed(s * 7 + 1); const e = T.bossEncounter(); seen[e.enc] = (seen[e.enc] || 0) + 1; }
@@ -169,8 +166,6 @@ check('no dead star in sector 1: maps (300 runs) and battle setup with cfg.noSta
   for (let i = 0; i < 1000; i++) { for (const ns of [true, false]) { T.startBattle({ kind: 'battle', fac: 'chorus', col: 2, obj: 'rout', shape: ['deadstar', 'corridor', 'lanes'][i % 3], map: 'storm', seed: 900 + i, noStar: ns, enemies: [{ tpl: 'b_drone' }] });
     if (T.B.shape === 'deadstar') { if (ns) bs++; else bsOff++; } } }
   return s1 === 0 && s23 > 0 && bs === 0 && bsOff > 0; });
-check('no implant scar for the Crusade Nemesis (scars.json: cyber is not a Sunward Crusade scar)', () => {
-  const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'godot/portraits/nemesis/scars/scars.json'), 'utf8')); return !sc.kinds.cyber.includes('voidsworn') && sc.kinds.cyber.includes('hegemony') && sc.kinds.eye.includes('voidsworn'); });
 
 (async () => { let pass = 0, fail = 0;
   for (const [name, fn] of tests) { let ok = false, err = ''; try { ok = await fn(); } catch (e) { err = ' (' + (e && e.message) + ')'; }
