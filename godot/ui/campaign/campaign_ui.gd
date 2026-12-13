@@ -21,7 +21,6 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (wrap-safe labels, sound)
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
-const HullTable = preload("res://render/hull_table.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: the map column's frames and motion, one place
 const View = preload("res://campaign/campaign_view.gd")   # read-only views of the run for the screens (audit pass 1, finding 12)
 # The colours come from glass_shell.gd. Keep the existing campaign text roles and use the orders-sheet strengths.
@@ -588,7 +587,7 @@ func _teaching_screen() -> void:
 			"shipyard": ids = ["c_shipyard"]
 			"end": ids = [] # First-loss teaching is on The record R, beside the receipt.
 	# The map tip waits while a drawer is open. The shipyard tip docks at the top of the gantry column.
-	teaching.set_context(_overlay != "", _yard_tip_dock if modal == "" else null)
+	if teaching != null: teaching.set_context(_overlay != "", _yard_tip_dock if modal == "" else null)
 	teaching.open_screen(kind + "|" + sector + "|" + pos + "|" + modal, ids)
 
 func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.INF) -> void:
@@ -1565,24 +1564,29 @@ func _briefing_column() -> Control:
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
+	# The fit reads its nodes through one Dictionary: a deferred fit that lands after the column was rebuilt finds them
+	# freed and returns, instead of calling a lambda whose captured nodes are gone.
+	var n := {"v": v, "host": host, "routes_v": routes_v, "rb": rb, "fw": fw, "open": open, "sc": sc, "fleet_scroll": fleet_scroll}
 	var fit = func():
+		for key in n:
+			if not is_instance_valid(n[key]): return
 		# The room comes from the screen (the host), never from the column's own size, so a column that outgrows the
 		# screen cannot feed its growth back into the next fit (a deferred loop that never settles).
-		if not is_instance_valid(v) or not is_instance_valid(host) or host.size.y <= 0: return
-		var avail_h = host.size.y - px(64)
-		var want_routes = routes_v.get_combined_minimum_size().y
+		if n.host.size.y <= 0: return
+		var avail_h = n.host.size.y - px(64)
+		var want_routes = n.routes_v.get_combined_minimum_size().y
 		var fixed = 0.0
-		for child in v.get_children():
-			if child != rb and child != fw and child != open: fixed += child.get_combined_minimum_size().y
-		var rb_rest = rb.get_combined_minimum_size().y - sc.custom_minimum_size.y
-		var fw_rest = fw.get_combined_minimum_size().y - (fleet_scroll.custom_minimum_size.y if fleet_scroll.visible else 0.0)
+		for child in n.v.get_children():
+			if child != n.rb and child != n.fw and child != n.open: fixed += child.get_combined_minimum_size().y
+		var rb_rest = n.rb.get_combined_minimum_size().y - n.sc.custom_minimum_size.y
+		var fw_rest = n.fw.get_combined_minimum_size().y - (n.fleet_scroll.custom_minimum_size.y if n.fleet_scroll.visible else 0.0)
 		var room = avail_h - fixed - rb_rest - fw_rest - px(12)
 		var lines = 0
 		if not hidden and fleet.size() > 0:
 			lines = clampi(int(floor((room - want_routes) / px(FLEET_RH))), mini(3, fleet.size()), mini(7, fleet.size()))
-			if absf(fleet_scroll.custom_minimum_size.y - px(FLEET_RH * lines)) > 0.5: fleet_scroll.custom_minimum_size.y = px(FLEET_RH * lines)
+			if absf(n.fleet_scroll.custom_minimum_size.y - px(FLEET_RH * lines)) > 0.5: n.fleet_scroll.custom_minimum_size.y = px(FLEET_RH * lines)
 		var want_sc = minf(want_routes, maxf(px(96), room - px(FLEET_RH * lines)))
-		if absf(sc.custom_minimum_size.y - want_sc) > 0.5: sc.custom_minimum_size.y = want_sc
+		if absf(n.sc.custom_minimum_size.y - want_sc) > 0.5: n.sc.custom_minimum_size.y = want_sc
 	routes_v.minimum_size_changed.connect(func(): fit.call_deferred())
 	host.resized.connect(func(): fit.call_deferred())
 	fit.call_deferred()
@@ -1596,7 +1600,7 @@ func _briefing_column() -> Control:
 		hover.watch(row["btn"])
 	host.add_child(hover)
 	# Enter motion once per map page arrival (a new pick rebuilds the column without it); none under Reduce Motion.
-	var ek := str(C.RUN.get("pos")) + "|" + str(C.RUN.get("sector"))
+	var ek := str(H["sector"]) + "|" + str(H["jump"]) + "|" + View.here_name(C)
 	if ek != _col_entered_key and not _reduce_motion():
 		_col_entered_key = ek
 		var blocks := [head, fw, rb]
@@ -1857,12 +1861,7 @@ func _nemesis_block(N: Dictionary, cw: float) -> Array:
 func _fleet_line(s: Dictionary, rh: float) -> Control:
 	var h = hbox(12); h.mouse_filter = Control.MOUSE_FILTER_STOP; h.custom_minimum_size.y = px(rh)
 	var sil_w := 44.0
-	var tex: Texture2D = null
-	if C.RUN != null:
-		for ship in C.RUN["fleet"]:
-			if str(ship["uid"]) == s["uid"] and C.HULLS.has(ship["tpl"]):
-				var T = C.HULLS[ship["tpl"]]
-				tex = Kit.silhouette(HullTable.code_for(str(T.get("fac", C.RUN.get("fac", ""))), str(T.get("cls", ""))))
+	var tex: Texture2D = Kit.silhouette(str(s.get("hull_code", "")))
 	var sil = TextureRect.new(); sil.custom_minimum_size = Vector2(px(sil_w), px(rh - 12)); sil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; sil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; sil.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sil.texture = tex; sil.modulate = Color(GS.TEXT, 0.85)
