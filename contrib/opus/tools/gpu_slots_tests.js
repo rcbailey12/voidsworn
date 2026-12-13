@@ -583,6 +583,10 @@ async function main() {
   }
   const lb = fs.readFileSync(path.join(pc, 'jobs/look_bench.bat'), 'utf8');
   assert(!lb.includes('GEQ 60 goto gpufree'));
+  // Issue 3921: a fresh bench's admission hold (126) must reach the queue as 126, which it records as gpu_wait_timeout.
+  const review = fs.readFileSync(path.join(pc, 'jobs/colab_review_bench.ps1'), 'utf8');
+  assert(/ExitCode'\] -in @\(126, 128, 129\)\) \{ exit /.test(review), 'colab_review_bench forwards exit 126');
+  assert(lb.includes('exit /b 126') && /126 \{ 'gpu_wait_timeout' \}/.test(fs.readFileSync(path.join(pc, 'runner_common.ps1'), 'utf8')));
   assert(fs.readFileSync(path.resolve(pc, '../recipe/2_shape_ref.bat'), 'utf8').includes('PC_GPU_WEIGHT=2'));
   pass('runner context, generated task guidance, watchdog release and look bench wiring');
 
