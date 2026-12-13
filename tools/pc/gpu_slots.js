@@ -212,12 +212,21 @@ function stageDemand(plan, phase, size = '', control = false) {
     case 'before_checkout': estimate = sideGiB + next; break;
     case 'before_import': estimate = warmGiB + exportGiB + next; break;
     case 'before_export': estimate = exportGiB + next; break;
+    // Issue 3759: progress reports after a write-heavy step. They only ever lower the lease (reserveSetupDisk).
+    case 'after_checkout': estimate = warmGiB + exportGiB + next; break;
+    case 'after_import': estimate = exportGiB + next; break;
+    case 'after_export': estimate = warmGiB + next; break;
     default: estimate = pin ? sideGiB + next : 0;
   }
   const need = Math.ceil(Math.max(estimate, explicit) * GiB);
   if (!Number.isSafeInteger(need) || need <= 0) throw new Error('missing or unsafe disk estimate');
   return { need, pin };
 }
+
+// Issue 3759: the setup lease is a whole-job envelope. Once a step's bytes are on disk they are already gone from
+// free space, so keeping them in the ledger counted them twice (Dec 13: 42 + 52 + 12 = 106 GiB with 95 free).
+// These phases are reported by the head after the step finished; a GPU claim never implies them.
+const progressPhases = new Set(['after_checkout', 'after_import', 'after_export']);
 
 function setupVolumes(root) {
   // Resolve junctions before grouping. Charge the complete envelope on each distinct
@@ -324,6 +333,7 @@ async function reserveSetupDisk(root, request, { identify = processIdentities, r
       throw new Error('invalid disk reservation');
     // As with GPU claims, do slow process queries outside the lock. Commit only
     // against the same ledger, and read live free space inside the transaction.
+    const progress = progressPhases.has(phase);
     for (let retry = 0; retry < 5; retry++) {
       const snapshot = files.admissionSnapshot();
       const ids = await files.admissionIdentities(snapshot, [ownerPid]);
@@ -334,6 +344,8 @@ async function reserveSetupDisk(root, request, { identify = processIdentities, r
         const steps = files.activeSteps(files.liveClaims(snapshot.claims, ids));
         const prior = snapshot.leases.find(l => l.token === token);
         const owner = ids.get(ownerPid);
+        // A progress report never creates a lease: a job that had none keeps having none.
+        if (progress && !prior) return { ok: true, job, token, phase, lowered: false, why: 'no setup lease' };
         if (request.queuedStage && (!prior || prior.job?.toLowerCase() !== job.toLowerCase() ||
             !matches(prior, ids) || !runningBatch(files, prior) ||
             !matchesVerifiedRunningAttempt(verifiedRunningAttempt(files, prior), prior)))
@@ -347,6 +359,16 @@ async function reserveSetupDisk(root, request, { identify = processIdentities, r
         const { need, pin } = stageDemand(effective, phase, size, control);
         const minimum = Math.max(42, floor ?? diskFloor(root)) * GiB;
         Object.assign(details, { need, pin, minimum });
+        if (progress) {
+          // Lower only, per volume, and only the verified owner's own lease. Lowering frees headroom, so it
+          // needs no free-space check and cannot fail the job for lack of disk.
+          if (prior.job && !request.queuedStage) throw new Error('unverified queue lease change');
+          const lowered = prior.volumes.map(v => ({ ...v, remainingBytes: Math.min(v.remainingBytes, need) }));
+          if (lowered.every((v, i) => v.remainingBytes === prior.volumes[i].remainingBytes))
+            return { ok: true, job, token, phase, lowered: false, remaining: prior.volumes };
+          files.write(setupLedger, [...live.filter(l => l !== prior), { ...prior, phase, volumes: lowered }]);
+          return { ok: true, job, token, phase, lowered: true, remaining: lowered };
+        }
         const others = live.filter(l => l !== prior);
         const volumes = [];
         const readings = [];
@@ -1082,8 +1104,9 @@ async function main() {
     const ownerPid = Number(pid);
     const queued = !!process.env.PC_GPU_QUEUE_TOKEN;
     const attempt = process.env.OJ_OUT;
-    if (!validPid(ownerPid) || !attempt) throw new Error('DISK_HOLD missing attempt owner');
-    const directId = directDiskToken(attempt);
+    // A queued stage is named by its queue token; only a direct job needs its attempt folder (issue 3759: ship_job).
+    if (!validPid(ownerPid) || (!attempt && !queued)) throw new Error('DISK_HOLD missing attempt owner');
+    const directId = attempt ? directDiskToken(attempt) : null;
     if (action === 'disk-release') {
       if (!queued) await releaseSetupDisk(root, directId, ownerPid);
       return;

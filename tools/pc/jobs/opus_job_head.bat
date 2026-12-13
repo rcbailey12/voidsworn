@@ -14,6 +14,8 @@ rem                                   PC_KEEP_GODOT_PROFILE cleared, issue 1228)
 rem                                   board_look.cfg. Sets OJ_OUT (the attempt folder), OJ_ST (its status.txt), JW, JW_GODOT.
 rem   disk_guard <phase> [GiB or pin] recheck before_snapshot, before_checkout, before_import, before_export or
 rem                                   before_control. DISK_HOLD fails the attempt. Go to tail on nonzero.
+rem                                   (issue 3759: checkout, slot import and Stage 7 slotwrite end lower the lease to
+rem                                   what is still to be written: after_checkout, after_import, after_export.)
 rem   checkout <name> <40-hex sha>    a fresh checkout of that exact commit in OJ_OUT\<name> from the shared mirror; HEAD
 rem                                   must equal the pin. Sets OJ_REPO.
 rem   (OJ_SLOTS=1, issue 1659: checkout resets a warm slot under voidsworn_test\slots to the pin instead of a fresh
@@ -147,6 +149,9 @@ rem ------------------------------------------------------------------ checkout 
 :oj_checkout
 if not defined OJ_OUT (echo opus_job_head: checkout before init & exit /b 2)
 if defined JW_STOP (>> "%OJ_ST%" echo skipped checkout %~2: an earlier step failed & exit /b 1)
+rem Issue 3759: the ps1 lowers the setup disk lease after each checkout, import and Stage 7 export (disk_lowered.txt).
+rem A later checkout in the same attempt first takes the full checkout envelope back, with the usual free-space check.
+if exist "%OJ_OUT%\disk_lowered.txt" (call :oj_disk_guard disk_guard before_checkout || exit /b 1)
 set "OJ_REPO="
 set "OJ_SIDE="
 if "%OJ_SLOTS%"=="1" goto oj_checkout_slot
