@@ -270,7 +270,11 @@ and `Kit.calibrate(ring)`. Motifs: `Kit.frame(panel, style, k)` (60-degree hex c
 accessibility and raw hit % tables; `Kit.IDENTITY` for the active ship deck, the pinned target card, the shipyard arc
 bench and the sector jump map. Timings live in the kit's motion table, never in a screen. Check:
 `godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
-`ui/theme/t3/t3_kit_demo.gd`.
+`ui/theme/t3/t3_kit_demo.gd`. Materials (issue 3352 run 4): frames and wells bake in GUNMETAL (default) and IRON from one profile
+(`bake_t3_art.gd -- --material iron`); pass the material last, e.g. `Kit.frame(panel, Kit.UTILITY, k, Kit.IRON)`. The
+shipyard wears IRON to keep Ryan's warm R6 look on the shared grammar: its arc bench is the one IDENTITY frame, consoles,
+headers and the hover card are UTILITY, order buttons and tabs are kit wells. Hull readouts on every campaign screen turn
+the warning colour only below `GS.HULL_WARN_FRACTION` (35%, the battle ship plate's line) through `GS.hull_tint`.
 
 ### Late market and faction purses (issue 1178, R335)
 
