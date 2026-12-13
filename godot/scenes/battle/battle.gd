@@ -11161,7 +11161,7 @@ func _target_info(tid_override := "") -> Dictionary:
 	var los_text := ""
 	if set.is_empty():
 		var blockers := _shot_blockers(tu)
-		var raw_reason := "No ready gun bears on it from the planned hex." if plan != null else _forecast_blocker(tid, blockers)
+		var raw_reason := _forecast_blocker(tid, blockers)   # main's wording (issue 3111): blockers read from the planned hex too
 		line = "[color=#a7b09d]0 damage. %s[/color]" % raw_reason
 		los_blocked = any_los_block or not blockers.is_empty()
 		los_text = _blocker_text(tu, blockers) if los_blocked else raw_reason
