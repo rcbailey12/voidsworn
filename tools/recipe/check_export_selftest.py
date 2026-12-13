@@ -242,8 +242,15 @@ def interior_bright(g):  # R420: a wall over the shared value ceiling (the chalk
     m['pbrMetallicRoughness']['baseColorFactor'] = [min(1.0, 4 * c) for c in m['pbrMetallicRoughness']['baseColorFactor'][:3]] + [1]
 def _lit_room(m): return _role(m) not in ('core', None) and bool(m.get('emissiveTexture')) and max(m.get('emissiveFactor', [0])) > 0
 def interior_lit(g):  # R555: a lit room's trim light far over the emission guide is a warning, never a fail
+    # The planted light is four times the shared guide (every faction's guide is at most that), measured the way the check
+    # measures it (factor x strength x the emission map's mean). A flat 400 was not enough for a nearly black trim map: the
+    # Glasswright CD5 frame map (mean about 0.0006) stayed at 0.153 and raised no warning (issue 3783, Colab ithar batch).
+    import numpy as np, interior_trim as IT
     m = _room(g, _lit_room)
-    m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(emissiveStrength=400.0)
+    em = CE._map_mean(g, src, {}, m.get('emissiveTexture'))
+    per_unit = float(np.mean(np.array(m.get('emissiveFactor', [0, 0, 0])[:3], float) * em)) if em is not None else 0.0
+    strength = max(400.0, 4 * IT.EMISSION_AREA_MAX / per_unit) if per_unit > 0 else 400.0
+    m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(emissiveStrength=strength)
 def interior_glow(g):  # R420: a non-core room with a constant full-surface light (the neon vat)
     m = _room(g, lambda m: _role(m) not in ('core', None))
     m.pop('emissiveTexture', None); m['emissiveFactor'] = [0.55, 0.85, 0.1]
