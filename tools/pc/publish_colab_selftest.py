@@ -33,6 +33,7 @@ class PublishTests(unittest.TestCase):
         self.review = colab.load_module("review", helper)
         self.recipes = PC.parent / "recipe/ships"
         self.calls = []
+        self.refreshed = set()
         targets = dict(TARGETS, voidsworn_S10="V16_37")
         inputs = {name: {name + "_b0.npz": "a" * 64} for name in targets}
         saved = {}
@@ -76,7 +77,7 @@ class PublishTests(unittest.TestCase):
     def plan(self, selection="deathless", commit=PIN):
         return colab.plan_publish(self.review, self.run, selection, self.recipes, commit)
 
-    def run_batch(self, plan, fail=None):
+    def run_batch(self, plan, fail=None, cache_result=None, diagnostic=""):
         lock = merge.project_lock
 
         def check(script, args, label, marker):
@@ -84,13 +85,28 @@ class PublishTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "another ship install"):
                 with lock(self.game):
                     self.fail("Install lock was free during " + label)
-            if "--ships" in args:
-                code = next(Path(args[-1]).iterdir()).name
-                for scene in publish.SCENES:
-                    bake.atomic_json(self.game / scene.format(c=code), "new scene")
-                bake.atomic_json(self.game / publish.CACHE, dict(ships={"new": True}))
+            if script == "build_assets.gd":
+                root = Path(args[-1]) if "--ships" in args else self.game / "assets/ships"
+                cache = bake.read(self.game / publish.CACHE)
+                for folder in root.iterdir():
+                    code = folder.name
+                    if not (folder / (code + ".glb")).is_file():
+                        continue
+                    if label == "ships_cache":
+                        self.refreshed.add(code)
+                    cache["ships"][code] = {"new": True}
+                    for scene in publish.SCENES:
+                        path = self.game / scene.format(c=code)
+                        if code == "STALE" and "wreck" in scene:
+                            path.unlink(missing_ok=True)
+                        else:
+                            bake.atomic_json(path, "new scene")
+                if label == "ships_cache":
+                    cache.update(cache_result or {})
+                bake.atomic_json(self.game / publish.CACHE, cache)
             if label == fail:
                 raise RuntimeError("forced failure")
+            return (diagnostic if label == "ships_cache" else "") + marker
 
         colab.publish_batch(self.review, merge, self.run, self.game, self.work, "stamp", plan, check)
 
@@ -98,6 +114,7 @@ class PublishTests(unittest.TestCase):
         plan = self.plan()
         self.assertEqual(plan, self.plan(",".join(TARGETS)))
         self.run_batch(plan)
+        self.assertEqual(self.refreshed, set(TARGETS.values()))
         self.assertEqual(self.calls, ["D21_23_install_cache", "D21_23_install", "d_harvester_t_install_cache",
                                      "d_harvester_t_install", "ships_cache", "D21_23_published",
                                      "d_harvester_t_published"])
@@ -157,9 +174,48 @@ class PublishTests(unittest.TestCase):
             self.run_batch(self.plan(), "ships_cache")
         self.assertEqual(self.state(), self.before)
 
-    def test_late_readback_failure(self):
+    def test_late_readback_failure_preserves_unselected_ship(self):
+        bake.atomic_json(self.game / "assets/ships/STALE/STALE.glb", "changed source")
+        for scene in publish.SCENES:
+            bake.atomic_json(self.game / scene.format(c="STALE"), "stale scene")
+        for rel in (publish.ASSET, publish.CACHE):
+            manifest = bake.read(self.game / rel)
+            manifest["ships"]["STALE"] = {"src": "old stamp"}
+            bake.atomic_json(self.game / rel, manifest)
+        before = self.state()
         with self.assertRaisesRegex(RuntimeError, "forced failure"):
             self.run_batch(self.plan(), "d_harvester_t_published")
+        self.assertIn("ships_cache", self.calls)
+        after = self.state()
+        for path, data in before.items():
+            self.assertEqual(after.get(path), data, path)
+        self.assertEqual(after.keys(), before.keys())
+        self.assertFalse(list((self.game / "_replaced").glob("*/after.json")))
+
+    def test_unselected_empty_source_stamp_stops_before_pruning(self):
+        cache = bake.read(self.game / publish.CACHE)
+        cache["ships"]["STALE"] = {"src": "{}"}
+        bake.atomic_json(self.game / publish.CACHE, cache)
+        before = self.state()
+        with self.assertRaisesRegex(ValueError, "Empty source stamp"):
+            self.run_batch(self.plan())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.state(), before)
+
+    def test_exit_zero_incomplete_cache(self):
+        self.assert_cache_rejected({"complete": False})
+
+    def test_exit_zero_import_failures(self):
+        self.assert_cache_rejected({"complete": True, "import_failures": ["D21_23_damage"]})
+
+    def test_exit_zero_import_diagnostic(self):
+        self.assert_cache_rejected({}, "[assets] stale part prune skipped: imports failed this run: D21_23\n")
+
+    def assert_cache_rejected(self, result, diagnostic=""):
+        with self.assertRaisesRegex(RuntimeError, "ships_cache"):
+            self.run_batch(self.plan(), cache_result=result, diagnostic=diagnostic)
+        self.assertEqual(self.calls[-1], "ships_cache")
+        self.assertFalse(list((self.game / "_replaced").glob("*/after.json")))
         self.assertEqual(self.state(), self.before)
 
 

@@ -114,13 +114,18 @@ def keep_undo(work, dest, code):
 
 
 def publish_batch(review, merge, source, game, work, stamp, plan, check):
-    def refresh(incoming=None):
-        args = ["--ships-only"]
-        log = "ships_cache"
-        if incoming is not None:
-            args += ["--ships", incoming.as_posix()]
+    def refresh(incoming, log=None):
+        if log is None:
             log = next(incoming.iterdir()).name + "_install_cache"
-        check("build_assets.gd", args, log, "[assets] ships refreshed:")
+        report = check("build_assets.gd", ["--ships-only", "--ships", incoming.as_posix()],
+                       log, "[assets] ships refreshed:")
+        # Godot can print the success marker and exit zero after a failed import.
+        # Older installed caches have no complete field, even on success.
+        cache = publish.read_json(game / publish.CACHE)
+        if cache.get("import_failures") or "imports failed this run:" in (report or ""):
+            raise RuntimeError(f"{log}: ship imports failed, see {log}.txt")
+        if cache.get("complete", True) is not True:
+            raise RuntimeError(f"{log}: incomplete cache in {publish.CACHE}")
 
     def readback(code, phase="install"):
         check("test/installed_ship_check.gd", [code], f"{code}_{phase}", f"INSTALL READBACK PASS code={code} ")
@@ -132,6 +137,13 @@ def publish_batch(review, merge, source, game, work, stamp, plan, check):
         (replaced / ".gdignore").touch()
         # Preserve exact formatting as well as rows on a failed batch.
         manifests = {game / rel: (game / rel).read_bytes() for rel in (publish.ASSET, publish.CACHE)}
+        # The part pruner scans every code, but requires a matching source
+        # stamp. An absent source stamps as "{}". Refuse that ambiguous row
+        # before even the first single-ship refresh can prune an unrelated part.
+        codes = {ship["code"] for ship in plan["ships"]}
+        for code, row in publish.read_json(game / publish.CACHE)["ships"].items():
+            if code not in codes and row.get("src") == "{}":
+                raise ValueError(f"Empty source stamp for unselected ship {code}")
         for ship in plan["ships"]:
             code = ship["code"]
             dest = replaced / f"{code}_{stamp}"
@@ -139,13 +151,16 @@ def publish_batch(review, merge, source, game, work, stamp, plan, check):
             kept[code] = dest
             keep_undo(work, dest, code)
         try:
-            # Same verified snapshot and transaction as the bench, using the
-            # run's manifest_merge.install (the install core of --install).
-            review.install_ships(merge, source, game, work, plan, refresh, readback)
-            refresh()
-            for code, dest in kept.items():
+            # The bench stages one verified folder per code. Reuse those exact
+            # sources (including timestamps) so only backed-up hulls can rebuild.
+            selected = work / "selected"
+            selected.mkdir()
+            review.install_ships(merge, source, game, selected, plan, refresh, readback)
+            refresh(selected, "ships_cache")
+            for code in kept:
                 readback(code, "published")
                 publish.manifest_patch(game, code, work / f"manifest_patch_{code}.json")
+            for code, dest in kept.items():
                 publish.seal(game, code, dest)
         except BaseException as failure:
             errors = []
@@ -187,8 +202,9 @@ def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog):
         command = [watchdog, "2400", godot, "--headless", "--path", str(game),
                    "--script", "res://render/" + script, "--", *args]
         merge.run_check(command, log, marker)
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-        print(label, next(line for line in lines if line.startswith(marker)))
+        report = log.read_text(encoding="utf-8", errors="replace")
+        print(label, next(line for line in report.splitlines() if line.startswith(marker)))
+        return report
 
     publish_batch(review, merge, source, game, work, stamp, plan, check)
     print(f"Published {len(plan['ships'])} ships from {source} at {commit}")
