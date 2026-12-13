@@ -1,6 +1,6 @@
 # Raw return: A5 effects sheets, Qwen, Oct 25, 2026
 
-Source: fresh Qwen chat (chat.qwen.ai/c/3ecd5563-75dc-42f5-b4c3-8ef2624493f0, titled "Voidsworn Weapon Effects Sheets"), Qwen3.8-Max with two-gate verification (selector before submit, header after generation), Thinking ON, Web search ON. Ran Oct 25, 2026, 2:50-3:00 PM CDT (runtime-measured). The evidence pack could not be attached to the chat (no file input element exposed), so repo-specific values are tagged UNSURE in the sheet. Filed verbatim below; the working copy is reviews/a5_effects_sheets_qwen_2026_10_25.md.
+Source: fresh Qwen chat ((private chat link removed), titled "Voidsworn Weapon Effects Sheets"), Qwen3.8-Max with two-gate verification (selector before submit, header after generation), Thinking ON, Web search ON. Ran Oct 25, 2026, 2:50-3:00 PM CDT (runtime-measured). The evidence pack could not be attached to the chat (no file input element exposed), so repo-specific values are tagged UNSURE in the sheet. Filed verbatim below; the working copy is reviews/a5_effects_sheets_qwen_2026_10_25.md.
 
 ## Voidsworn A5 Effects Pass: Per-Weapon Effects Sheets (Job A)
 

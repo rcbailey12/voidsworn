@@ -1,6 +1,6 @@
 # Blind audit leg: full catch-up audit, Audit A (lore round 6), Argon leg
 
-Filed by the chair from the model's verbatim answer. Model: Gemini 4 Argon, thinking level High, verified in two places by the running agent (prompt bar picker read "Argon High"; picker menu showed "Selected 4 Argon" and thinking level "Selected High"). Fresh chat, signed in as rcbailey12@gmail.com. Run Oct 27, 2026; message sent 9:48 AM PDT, answer observed complete at 10:00 AM PDT (runtime-measured task window 9:44 to 10:01 AM PDT). Pinned main HEAD at leg start: 172f019e7f8b9eba60e8c3947ffbac5e82885c43.
+Filed by the chair from the model's verbatim answer. Model: Gemini 4 Argon, thinking level High, verified in two places by the running agent (prompt bar picker read "Argon High"; picker menu showed "Selected 4 Argon" and thinking level "Selected High"). Fresh chat, signed in to the owner's account. Run Oct 27, 2026; message sent 9:48 AM PDT, answer observed complete at 10:00 AM PDT (runtime-measured task window 9:44 to 10:01 AM PDT). Pinned main HEAD at leg start: 172f019e7f8b9eba60e8c3947ffbac5e82885c43.
 
 Attachments (all 4 granted files attached, none dropped): leg_prompt_A.md, evidence_pack_A.md, lore_bible_r6_numbered.md, datajs_excerpts.txt.
 

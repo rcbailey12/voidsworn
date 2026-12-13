@@ -1,5 +1,5 @@
 CHAIR SCREENING HEADER (Rey, Nov 6, 2026)
-Leg: Qwen writer leg (chat.qwen.ai, Qwen3.8-Max; Gate 1 selector verified before sending, Gate 2 header verified after generation; single response generated, no preference prompt; chat https://chat.qwen.ai/c/622a16c5-997f-40fc-92b2-fdc313b4709b). Filed raw below; unlike the fx audit's collapsed Qwen leg, this generation is complete across all 74 items in all three lenses plus disposition table and owner questions, and its verdict and hinges agree with the blind Rey leg on AS1 and AS14. Screening in the chair synthesis. Chair note: the leg writes "colour" spellings; filed verbatim.
+Leg: Qwen writer leg (chat.qwen.ai, Qwen3.8-Max; Gate 1 selector verified before sending, Gate 2 header verified after generation; single response generated, no preference prompt; chat (private chat link removed)). Filed raw below; unlike the fx audit's collapsed Qwen leg, this generation is complete across all 74 items in all three lenses plus disposition table and owner questions, and its verdict and hinges agree with the blind Rey leg on AS1 and AS14. Screening in the chair synthesis. Chair note: the leg writes "colour" spellings; filed verbatim.
 
 --- BEGIN QWEN LEG (verbatim) ---
 

@@ -1,6 +1,6 @@
 # First-ten-minutes onboarding lens: DeepSeek leg
 
-Provenance: generated in DeepSeek chat on Oct 24, 2026, DeepThink ON, Search OFF, signed in as rcbailey12@gmail.com. All four granted files attached successfully (onboarding_lens_brief.txt, campaign_run.js, battle.js, ui3d.js). UI artifact note from the run: after the lens finished, a "Failed to load this message" indicator with a Retry button appeared; Retry cleared it temporarily but it recurred in later page views, while the lens content itself remained complete throughout. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the Qwen leg follow separately; nothing here is verified.
+Provenance: generated in DeepSeek chat on Oct 24, 2026, DeepThink ON, Search OFF, signed in to the owner's account. All four granted files attached successfully (onboarding_lens_brief.txt, campaign_run.js, battle.js, ui3d.js). UI artifact note from the run: after the lens finished, a "Failed to load this message" indicator with a Retry button appeared; Retry cleared it temporarily but it recurred in later page views, while the lens content itself remained complete throughout. Em dashes in the model's text were normalized to hyphens for the no-em-dash rule; wording is otherwise verbatim. Screening and synthesis against the Qwen leg follow separately; nothing here is verified.
 
 Voidsworn First-Ten-Minutes Onboarding Lens
 

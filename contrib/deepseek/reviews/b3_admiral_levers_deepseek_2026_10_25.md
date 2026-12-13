@@ -1,8 +1,8 @@
 # Job B admiral balance levers (DeepSeek leg, Oct 25, 2026)
 
-Filed verbatim from a fresh DeepSeek chat at https://chat.deepseek.com/a/chat/s/a2f8ffa9-be3e-4ee7-a425-37cb0b3f498e. Ran Oct 25, 2026, 3:30-3:38 PM CDT (runtime-measured).
+Filed verbatim from a fresh DeepSeek chat at (private chat link removed). Ran Oct 25, 2026, 3:30-3:38 PM CDT (runtime-measured).
 
-Model verification: the session was already signed in (sidebar showed Ryan Bailey; no sign-in prompt appeared, so no saved-login flow was needed). DeepThink ON and Search ON, both verified by toggling each one off and back on and confirming the ON state, and both left ON before submitting. Evidence pack upload applied: job_b_evidence.md (18.25 KB) was shown attached above the message box before sending. The prompt was pasted verbatim and submitted. Reply complete, not truncated, ending with the requested "Not checked" section and no streaming indicator remaining.
+Model verification: the session was already signed in (sidebar showed the owner's account; no sign-in prompt appeared, so no saved-login flow was needed). DeepThink ON and Search ON, both verified by toggling each one off and back on and confirming the ON state, and both left ON before submitting. Evidence pack upload applied: job_b_evidence.md (18.25 KB) was shown attached above the message box before sending. The prompt was pasted verbatim and submitted. Reply complete, not truncated, ending with the requested "Not checked" section and no streaming indicator remaining.
 
 Chair note (not part of DeepSeek's leg): the leg opens with the line "Deliverable content for contrib/muse/reviews/b3_admiral_levers_synthesis.md" and the heading "Job B admiral levers synthesis, Voidsworn leg". That framing is the model's own; this file is the DeepSeek LEG, not the synthesis. The synthesis is a separate chair file that reconciles this leg with the Qwen leg. The "Voidsworn leg" label is a harmless labeling quirk (the leg covers Corsair and Chorus admirals, not the Voidsworn faction). See the screening note for the chair's flags. This leg is one blind input to the Job B synthesis, not a verdict.
 

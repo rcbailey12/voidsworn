@@ -45,10 +45,10 @@ Nothing is deleted. Every line of the current screen is on the surface, on hover
 
 Five external legs plus the blind Rey leg (legs/rey_blind.md). Legs ran Nov 15, 2026, on the cloud browser, each on its model gate.
 
-- DeepSeek (DeepThink on, Search on, verified at both ends; chat https://chat.deepseek.com/a/chat/s/1ac5b10b-9ee5-4a08-b7e3-e882d10297d2): a twelve row roster with a one fifth side sheet for the selected ship, and the most complete relocation list of the round. Verdict: Keep names and hull figures.
-- Qwen (Qwen3.8-Max, verified in the selector before and the header after; chat https://chat.qwen.ai/c/2ca34f81-f480-42b5-ba36-330b8042152e): a six by two grid of minimal cells with a hover layer and the same side sheet on click. Verdict: one card per ship.
-- ChatGPT (chat, GPT-5.6 Sol at High, verified at both ends; its first council leg under Ryan's Nov 15, 2026 ruling; chat https://chatgpt.com/c/6af9d439-6dfc-83ea-b8ed-980d5aeb5671): a 4 by 3 berth field with the one fifth side sheet, DONE kept as exactly what DONE does today, and an explicit refusal to invent the four ships below the fold. Verdict: Keep the fleet decisions.
-- Flash (Quick answers 3.5 Flash-Lite, verified at both ends; chat https://gemini.google.com/app/d143d526bc58a9a2): a two column list with a detail inspector. Verdict: Clear visual ship cards.
+- DeepSeek (DeepThink on, Search on, verified at both ends; chat (private chat link removed)): a twelve row roster with a one fifth side sheet for the selected ship, and the most complete relocation list of the round. Verdict: Keep names and hull figures.
+- Qwen (Qwen3.8-Max, verified in the selector before and the header after; chat (private chat link removed)): a six by two grid of minimal cells with a hover layer and the same side sheet on click. Verdict: one card per ship.
+- ChatGPT (chat, GPT-5.6 Sol at High, verified at both ends; its first council leg under Ryan's Nov 15, 2026 ruling; chat (private chat link removed)): a 4 by 3 berth field with the one fifth side sheet, DONE kept as exactly what DONE does today, and an explicit refusal to invent the four ships below the fold. Verdict: Keep the fleet decisions.
+- Flash (Quick answers 3.5 Flash-Lite, verified at both ends; chat (private chat link removed)): a two column list with a detail inspector. Verdict: Clear visual ship cards.
 - Grok: empty seat, the 44th in a row. grok.com returned its bot wall on load and on one reload; the pack was never submitted. Recorded in legs/grok_leg.md; nothing in this round rests on it.
 
 Where the council agreed: all twelve ships on one screen with no scroll (four of five legs and the blind leg); a selected ship sheet at about a fifth of the screen width (four legs); DONE stays the one box (ChatGPT and Qwen outright, the chair with them).

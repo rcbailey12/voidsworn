@@ -1,6 +1,6 @@
 # Panel leg: Grok (Fast), issue 3613 audit round
 
-Run Dec 10, 2026, 21:53-21:55 UTC on the cloud browser, grok.com/chat, already signed in as Ryan Bailey, no sign-in needed. Fast mode verified before sending and after the answer. Brief: pack/brief_audit.md, sent exactly as written. Answer verbatim below. (Grok legs default to Ryan's Pixel browser per his Nov 29, 2026 ruling; this leg ran on the cloud browser, the standing recorded deviation for the recent batches.)
+Run Dec 10, 2026, 21:53-21:55 UTC on the cloud browser, grok.com/chat, already signed in to the owner's account, no sign-in needed. Fast mode verified before sending and after the answer. Brief: pack/brief_audit.md, sent exactly as written. Answer verbatim below. (Grok legs default to Ryan's Pixel browser per his Nov 29, 2026 ruling; this leg ran on the cloud browser, the standing recorded deviation for the recent batches.)
 
 ---
 

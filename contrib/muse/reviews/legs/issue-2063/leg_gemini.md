@@ -1,6 +1,6 @@
 # Leg: Gemini on Hydrogen (the Flash seat), issue 2063
 
-Gate record: New chat on gemini.google.com, signed in with the saved Google login. Model picker showed "Selected Everyday help 4 Hydrogen" before pasting and the composer still showed Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "Godot Space Tactics FX PR Review", https://gemini.google.com/app/82088fc54504195c
+Gate record: New chat on gemini.google.com, signed in with the saved Google login. Model picker showed "Selected Everyday help 4 Hydrogen" before pasting and the composer still showed Hydrogen after generation. Brief pasted as plain text, no file attached. Chat: "Godot Space Tactics FX PR Review", (private chat link removed)
 
 Response verbatim:
 

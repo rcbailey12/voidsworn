@@ -1,6 +1,6 @@
 # DeepSeek leg, issue 3426
 # Model: DeepSeek, DeepThink ON / Search OFF verified before and after.
-# Chat: https://chat.deepseek.com/a/chat/s/3f66cd9b-57e2-4361-a2a4-823bb37f70f5
+# Chat: (private chat link removed)
 # Brief sent in two parts via "Paste original" (paste converted to .txt);
 # the recovery duplicated the text in the composer; the model acknowledged
 # the duplication and answered the full brief.

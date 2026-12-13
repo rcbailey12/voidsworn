@@ -1,4 +1,4 @@
-# Leg: DeepSeek (DeepThink ON, Search OFF, verified before and after; chat https://chat.deepseek.com/a/chat/s/68e84b25-3904-44fb-b44c-ee45c299e066; Nov 13, 2026, 10:53-10:59 CST)
+# Leg: DeepSeek (DeepThink ON, Search OFF, verified before and after; chat (private chat link removed); Nov 13, 2026, 10:53-10:59 CST)
 
 Verification note (read first)
 

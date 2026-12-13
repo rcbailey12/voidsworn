@@ -1,7 +1,7 @@
 # Argon leg: Job 6 (campaign map)
 Model: Gemini 4 Argon, Thinking level High
 Date: 2026-11-02
-Chat: https://gemini.google.com/app/0f31b24a33e904ec
+Chat: (private chat link removed)
 Gates verified: picker read Argon High before submit, prompt bar read Argon High before submit, and prompt bar read Argon High after submit. Both gates passed.
 
 1. Headline

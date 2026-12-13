@@ -1,6 +1,6 @@
 # Hydrogen leg, issue 3428 (Flash seat)
 # Model: Google Gemini Hydrogen, picker verified before and after.
-# Chat: https://gemini.google.com/app/7819a39266724423
+# Chat: (private chat link removed)
 
 1. Ranked Balance Outliers
 

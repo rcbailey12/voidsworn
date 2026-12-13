@@ -2,7 +2,7 @@
 
 Model gate: selector Qwen3.8-Max verified before each of the three
 sends, header after. All 15 pack pictures received (three turns of
-five). Chat: https://chat.qwen.ai/c/1307b12d-e6ac-4255-a222-e7acbb8a865d
+five). Chat: (private chat link removed)
 Chair notes: two items rest on pack artifacts, not the game, and are
 flagged where they appear: the "build-stamp overlay" is the capture
 stamp the Board burns into pack pictures, and the "two runs

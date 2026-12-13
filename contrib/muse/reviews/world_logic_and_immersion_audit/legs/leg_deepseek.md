@@ -1,6 +1,6 @@
 # Panel leg: DeepSeek (DeepThink ON, Search OFF), issue 3613 audit round
 
-Run Dec 10, 2026, 21:53-21:56 UTC on the cloud browser, chat.deepseek.com, signed in as Ryan Bailey. DeepThink ON and Search OFF verified before sending and after the answer; the first paste became a .txt attachment, was removed, and the brief was resent as plain text. Brief: pack/brief_audit.md. Answer verbatim below (the leg's own em dashes in "Q1: Claim 2" headings are reproduced as written).
+Run Dec 10, 2026, 21:53-21:56 UTC on the cloud browser, chat.deepseek.com, signed in to the owner's account. DeepThink ON and Search OFF verified before sending and after the answer; the first paste became a .txt attachment, was removed, and the brief was resent as plain text. Brief: pack/brief_audit.md. Answer verbatim below (the leg's own em dashes in "Q1: Claim 2" headings are reproduced as written).
 
 ---
 

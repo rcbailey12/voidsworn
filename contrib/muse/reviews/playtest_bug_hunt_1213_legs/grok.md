@@ -1,4 +1,4 @@
-# Grok leg, issue 3769 (Fast mode verified before and after; signed in via persisted session; pack.md read as document upload; chat https://grok.com/c/900e530b-53cc-4e7c-86b5-7178b46e6c1f)
+# Grok leg, issue 3769 (Fast mode verified before and after; signed in via persisted session; pack.md read as document upload; chat (private chat link removed))
 
 1. godot/campaign/campaign.gd:4994
 Exact: RUN["credits"] = float(RUN["credits"]) + float(o["ransom"]); RUN["ransoms"] = float(z0(RUN.get("ransoms"))) + 1; got.append("the " + str(p["name"]) + " is ransomed (+" + numstr(o["ransom"]) + ")")

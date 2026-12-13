@@ -1,6 +1,6 @@
 # DeepSeek leg, graphics standards red team
 
-Gates: DeepThink ON verified by appearance (pale blue). Search was initially ON (pale blue); clicked once and re-verified OFF (grey/white) in an enlarged crop before sending. Chat: https://chat.deepseek.com/a/chat/s/7792e98d-89d5-4b01-ab3d-08e8b5d52dfa
+Gates: DeepThink ON verified by appearance (pale blue). Search was initially ON (pale blue); clicked once and re-verified OFF (grey/white) in an enlarged crop before sending. Chat: (private chat link removed)
 
 CHAIR NOTE: this leg is unusually clean for DeepSeek (contrast: ceiling vet derailment, engine vet option-list fabrications). Verdict converges with both other writer legs. Its hinge set (C3, C45, C54) overlaps Qwen's (C3, C18, C45) and the blind leg's (C3, C54, C60). Filed raw; Argon review screens it like the others.
 
