@@ -339,4 +339,9 @@ func _finish() -> void:
 		f.store_string("\n".join(PackedStringArray(lines)) + "\n")
 		f.close()
 	print("[ui-check] %d checks, %d failed" % [lines.size() - 1, fails])
+	# issue 3763 (Artoo on 3755): a failed check fails the run; it used to print "1 failed" and still exit 0
+	if fails > 0:
+		print("[ui-check] exit 1: %d check(s) failed" % fails)
+		b._quit(1)
+		return
 	b._quit_report()
