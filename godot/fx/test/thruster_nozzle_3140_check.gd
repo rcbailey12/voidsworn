@@ -564,6 +564,9 @@ func _check_drive_burn_3904(world: Node3D, fx: FX) -> void:
 		and not plume_src.contains("plume_atlas") and not plume_src.contains("pt.r * 3.8")
 		and not plume_src.contains("float inner_core") and not plume_src.contains("exp(-xc"),
 		"every faction's main plume samples the looping authored burn (16 frames, seamless wrap), no torpedo puff, no code-drawn layers")
+	_check(plume_src.contains("float vis_px = max(vInfo2.y, 9.0);") and plume_src.contains("1.0 - smoothstep(12.0, 30.0, vInfo2.y)")
+		and plume_src.contains("* sputter * far_lift;"),
+		"a far drive (camera 170) keeps at least 9 px of burn and gets its mip-averaged core light back; close cameras unchanged")
 	var fx_src := FileAccess.get_file_as_string("res://fx/fx.gd")
 	_check(not fx_src.contains("\"plume_atlas\"") and fx_src.contains("\"plume_fields\""),
 		"fx.gd binds the drive burn atlas, not lw_trail_exhaust_torp, to the main plume")

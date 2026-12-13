@@ -1693,8 +1693,12 @@ void fragment() {
 			int pstyle = int(plume_style + 0.5);
 			float tk = clamp(throttle_k, 0.15, 1.5);
 			float burn = clamp(tk / 1.15, 0.0, 1.0);
-			// The texture spans the ribbon's true width; a far plume padded to its pixel floor keeps its true size.
-			float across = vSide * vPixels / max(vInfo2.y, 0.0001);
+			// The texture spans the ribbon's true width, but never under 9 pixels inside its padded 12 pixel quad.
+			// Once the burn is under about 30 pixels across (camera 170), mip averaging takes the light out of its
+			// small hot core; far_lift gives it back so a distant drive reads as a flame, not a thin dim line.
+			float vis_px = max(vInfo2.y, 9.0);
+			float across = vSide * vPixels / vis_px;
+			float far_lift = mix(1.0, 2.2, 1.0 - smoothstep(12.0, 30.0, vInfo2.y));
 			float inside = 1.0 - step(1.0, abs(across));
 			vec2 puv = clamp(vec2(0.5 + across * 0.5, s), vec2(0.004), vec2(0.996));
 			float loop_hz = mix(1.15, 2.35, burn) * (pstyle == 1 ? 1.25 : (pstyle == 3 ? 0.8 : 1.0));
@@ -1753,7 +1757,7 @@ void fragment() {
 				// Eclipse: violet only (R372), a clean core and a dim violet body.
 				g_core = 1.0; g_body = 0.50; g_wash = 0.26;
 			}
-			colour = (c_core * core_f * g_core * kc + c_body * body_f * g_body * kb + c_wash * wash_f * g_wash) * tail * sputter;
+			colour = (c_core * core_f * g_core * kc + c_body * body_f * g_body * kb + c_wash * wash_f * g_wash) * tail * sputter * far_lift;
 		} else if (k == 0 || k == 3) {
 			// One-shot light shafts and tethers keep the original ribbon profile and lifetime envelope.
 			float turbulence = fbm(vec2(s * 9.0 - age * 8.0, vSide * 3.0 + seed));
