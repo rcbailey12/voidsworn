@@ -77,8 +77,7 @@ class Capital:
         return ob
 
     def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1, bands=None,
-               quarters='auto', max_courses=None, force_clinker=False, unit=None, accent_mat='sun_gold',
-               **scale):
+               quarters='auto', max_courses=None, force_clinker=False, unit=None, accent_mat='sun_gold'):
         K = self.K
 
         # issue 3155: the Vigil's approved forged scale (2851 r22) is the Sunward kit default; the capitals lay it from
@@ -96,7 +95,7 @@ class Capital:
             rings, faces, pitch, (0.018, 0.040), {'siron': 4, 'siron2': 3},
             seed=seed, closed=closed, unit=unit, clear=K.plate_clear() + [self.covered(skip=label)], bands=bands,
             seats=K.plate_seats(), quarters=quarters, max_courses=max_courses, force_clinker=force_clinker,
-            accent_mat=accent_mat, **scale,
+            accent_mat=accent_mat,
         )
         for mat, (v, f) in acc.items():
             if v:

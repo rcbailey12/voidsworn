@@ -2805,7 +2805,7 @@ def _ring_section(rings):
 def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, keep=None, tri=False, offset=True,
                  step_every=5, rr=.026, closed=True, unit=SCALE_UNIT, *, clear=(), bands=None, audit=None, frames=None,
                  openings=(), seats=(), quarters='auto', max_courses=None, force_clinker=False, accent_mat='sun_gold',
-                 min_scale=.35, rivet_density=1.0, **_old):
+                 min_scale=.35, **_old):
     """Sunward forged scale over a loft's facets (see the note above). Same arguments and return as forged_plates:
     ({mat: (V, F)}, rivets (V, F), laid). clear: fittings (centre, radius[, half length]) the cladding is cut round (pass the
     sheet kit's keepouts); keep is the old strake test and is not used. bands: x stations for clean bands, None to place
@@ -2816,8 +2816,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     pure clinker courses end to end. max_courses: optional cap on courses per facet. force_clinker: lay longitudinal courses
     even on narrow level facets (for gallery brows and narrow prongs). min_scale: the smallest lame scale (a share of the
     Vigil's); 0.35 keeps every hull's lames as they were, a strike craft passes less so its lames follow its own unit
-    (issue 3794: SB4 at 0.15). rivet_density: rivets per lap seam as a share of the kit's pitch; 1.0 keeps every hull as it was
-    (issue 3829: the Hearth carrier's long runs carry a denser rivet row on every lap so its plating holds the relief floor)."""
+    (issue 3794: SB4 at 0.15)."""
     rings = [list(r) for r in rings]
     if len(rings) < 2:
         return {m: ([], []) for m in tuple(mats)}, ([], []), 0
@@ -2827,8 +2826,6 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     spec = {k: v * s for k, v in LAME.items()}
     lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in SCALE_LAP.items()})
     deck_lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in DECK_LAP.items()})
-    for sp in (lap, deck_lap):
-        sp['rivet_pitch'] /= rivet_density
     n = len(rings[0])
     faces = [j for j in faces if closed or j != n - 1]
     names = tuple(mats)
