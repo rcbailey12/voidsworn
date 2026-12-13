@@ -475,9 +475,11 @@ function Publish-Review($BenchHome, $Pc, $Tools, $Python, [switch]$Retry) {
     $claim = Open-ReviewBench $bench $Pc $Retry
     $receipt = Read-JsonFile (Join-Path $bench 'review_receipt.json')
     $date = $receipt.relay_date
-    if ($receipt.tools_version -cnotmatch '\A[0-9a-f]{12}\z' -or $date -cnotmatch '\A[0-9]{4}\z') {
+    if ($receipt.tools_version -cnotmatch '\A[0-9a-f]{12}\z' -or $date -cnotmatch '\A[0-9]{4}\z' -or
+        $receipt.LB_RUN_NAME -cnotmatch '\Acolab-review-([0-9a-f]{12})[0-9a-f]{20}\z') {
       throw 'Invalid review receipt for this bench home'
     }
+    $attempt = $Matches[1]
     $proof = Join-Path $bench 'build-sha256.txt'
     $hashes = [IO.File]::ReadAllLines($proof)
     if ($hashes.Count -ne 2 -or $hashes[0] -notmatch '^gen/manifest\.json BEFORE ([0-9a-f]{64}) AFTER \1$' -or
@@ -494,13 +496,19 @@ function Publish-Review($BenchHome, $Pc, $Tools, $Python, [switch]$Retry) {
     Copy-Item -LiteralPath $proof -Destination $output
     foreach ($faction in $receipt.factions) {
       $job = "r547-$faction-$date"
-      $folder = Join-Path $output $faction
+      # Staged relay replaces this entire leaf. Keep it stable across retries of the same bench.
+      $leaf = "$faction-$attempt"
+      Rename-Item -LiteralPath (Join-Path $output $faction) -NewName $leaf
+      $folder = Join-Path $output $leaf
       Copy-Item -LiteralPath $proof -Destination $folder
       Invoke-Checked powershell.exe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         (Join-Path $Tools 'pc\relay_push.ps1'), $job, $folder, 'staged') | Tee-Object -Variable log
-      if (-not ($log -cmatch "^RELAY2 OK pc-out-$job [0-9a-f]{40} [1-9][0-9]*$")) {
+      if (($log -join "`n") -cnotmatch "(?m)^RELAY2 OK pc-out-$job ([0-9a-f]{40}) [1-9][0-9]*$") {
         throw "No verified staged relay for $job"
       }
+      $line = "R547 RELAY $faction $($Matches[1]) $leaf"
+      [IO.File]::AppendAllText((Join-Path $output 'relays.txt'), $line + [Environment]::NewLine)
+      Write-Host $line
     }
     $null = Complete-EphemeralDir -Path $output -ExitCode 0
     $null = Complete-EphemeralDir -Path $bench -ExitCode 0
