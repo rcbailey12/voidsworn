@@ -720,7 +720,7 @@ we don't run into the issues of before with just empty looking husks". What he w
 
 | Step | What | Where | Seat |
 |---|---|---|---|
-| A | Direction pictures, three per faction | Concept job from the factions.md directions; Muse supplies written ideas and research | Codex image generation (R451) |
+| A | Direction pictures, three per faction | Concept job from the factions.md directions; Muse supplies written ideas and research | Neon on Nano Banana 3 (R581) |
 | B | Ryan picks one direction per faction | one sheet per faction, the Board's pick stated | Ryan |
 | C | Fleet brief: feature table per ship | docs/ship_pipeline/fleets/FACTION.md | Board or an Opus helper (high effort) |
 | D | The build sheet per ship (R203, R209, R213): one Blender blockout designed from the accepted concept, true views, feature table, INSIDE section, changes from the picture | docs/ship_pipeline/build_sheets/SHIP/ | Board-assigned Blender builder (RULEBOOK 2.6); Board checks beside the concept, Ryan looks |

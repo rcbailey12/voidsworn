@@ -77,7 +77,7 @@ Blender specialization. See HANDOFF.md section 0 for the current Board and shift
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse for small, exact fixes until API credit runs out (R557); Opus worker threads otherwise (R557) |
 | Jobs that need the PC lanes: captures, benches, look-bench runs, PC GPU and Blender runs, scripted pipeline steps that shape no ship, image-tool jobs (code and Godot UI builds go to Opus workers, RULEBOOK 2.6, R557) | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
-| Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
+| Concept and mock pictures, including edits to accepted references | Neon on Nano Banana 3 (R581) |
 | Research, design ideas and recommendations, design text, optional feedback on finished work | Muse (R451) |
 | Picks, looks, money | Ryan |
 
@@ -123,7 +123,7 @@ bake route, the bench rows for each moment, and the job template for "one more w
 | Hard point contract: counts by hull class, break lines by faction theme | DONE: 363 closed | DeepSeek, to a Fable spec | nothing |
 | Faction theme sheets: one page per faction (shape language, where guns sit, where it breaks, what it never has) | proposed | Fable (Board) | nothing |
 | Ryan's pick of the second fleet for the finished battle | decision 2 | Ryan | the theme sheets |
-| Concepts in three views for the finished battle's hulls | 276 | Codex image generation (R451); Board art direction | 398, decision 2 |
+| Concepts in three views for the finished battle's hulls | 276 | Neon on Nano Banana 3 (R581); Board art direction | 398, decision 2 |
 | Build sheets, then hulls through the recipe | tools/recipe, docs/playbooks/ships.md | Board-assigned Blender builder (RULEBOOK 2.6); Codex for captures | an accepted concept (R203) |
 | Blob sweep of each hull, as pictures | docs/ship_pipeline/BLOB_SWEEP.md | Fable reviews, Ryan's eye | each hull |
 | The station as a built set piece | 373 | Board-assigned Blender builder (RULEBOOK 2.6) | its build sheet from concept T2 (R206) |
