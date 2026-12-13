@@ -42,6 +42,10 @@ def main():
     ap.add_argument('--t2-glb')
     a = ap.parse_args(sys.argv[sys.argv.index('--') + 1:])
     stencil = P.stencil_font()[1]
+    if a.t2_glb:      # T2's painted tiles are reused as they are, so the stencil is whatever T2 drew
+        glb = Path(a.t2_glb); source = glb.parent / 'production_manifest.json'
+        found = json.loads(source.read_text(encoding='utf-8')).get('stencil_font') if source.is_file() else None
+        stencil = found or dict(inherited=True, t2_glb_sha256=hashlib.sha256(glb.read_bytes()).hexdigest())
     print('OUTPOST STENCIL FONT', stencil, flush=True)
     out, project = Path(a.out), Path(a.project)
     out.mkdir(parents=True, exist_ok=True)
