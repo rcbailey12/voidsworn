@@ -1,8 +1,28 @@
-# Tier 3 UI Concepts: Admiral Desk (AD-1 to AD-3) and Settings (ST-1 to ST-3)
+# Tier 3 UI Concepts: Admiral Desk (AD-1 to AD-4) and Settings (ST-1 to ST-4)
 
-Issue #3857. All six mocks drawn on Nano Banana 3 (R581) at 1920x1080 mock size over the shared Tier 3 kit grammar (`godot/ui/theme/t3_kit.gd`, PR #3815) and matte obsidian bevel palette (`godot/ui/theme/ui_f2_theme.gd`). No game or tool code touched.
+Issue #3857. All eight mocks drawn on Nano Banana 3 (R581) at 1920x1080 mock size over the shared Tier 3 kit grammar (`godot/ui/theme/t3_kit.gd`, PR #3815) and matte obsidian bevel palette (`godot/ui/theme/ui_f2_theme.gd`). No game or tool code touched.
 
-## Recommended picks
+## Run 2 combined picks (AD-4 and ST-4, from Ryan's Dec 13 19:18 UTC notes)
+
+Ryan combined parts of the run 1 options: top of AD-1, admiral layout of AD-2, Command and Starting Fleet presentation of AD-3; overall clean layout of ST-1 with ST-3's control formatting.
+
+### AD-4: Combined Admiral Desk (AD-1 Top + AD-2 Admiral Area + AD-3 Command & Starting Fleet Wells)
+
+- **Files:** `AD-4_sheet.png` (1920x656), `AD-4_1920x1080.png`, `AD-4_crop.png` (1760x576, 1:1 native pixels)
+- **What came from where:**
+  - **From AD-1 (top section):** `FACTION` label, the six standalone 60-degree chamfered steel faction tabs floating directly over the dark backdrop (no outer tray bar behind them), the clean unboxed `SUNWARD CRUSADE` title and two-line faction blurb on the left, `BATTLE RULE: LINE OF BATTLE` on the right, and the full-width engraved hex-tick divider underneath.
+  - **From AD-2 (admiral area):** `ADMIRAL` header, the left 2x2 grid of four 60-degree chamfered square-portrait commander tiles (selected admiral lit with ember rim and top-left accent, `Lineage` link directly under each tile), and the wide right-hand Identity dossier panel with its large 1:1 square hero portrait well, passive bonus, Mastery 0/8 bar (`0/6: next alternate fleet`), and `Shadow: 25% XP while benched`.
+  - **From AD-3 (Command and Starting Fleet presentation):** Inside the dossier, `COMMAND: FIRE FOR EFFECT` sits in its own chamfered dark recessed well with a warm ember heading, and `STARTING FLEET 3 SHIPS` sits in a single continuous chamfered recessed well (no three-box drydock divider) showing the three shaded warship silhouettes over a subtle dark hex floor with fine vertical Hollow Sun calibration ticks on the inner edges.
+  - **Unchanged from today / run 1:** The admiral quote line and the fixed bottom bar (`Back`, `Run options`, `LAUNCH THE CRUSADE`). All five portrait apertures (all four tiles plus the hero dossier) are exact 1:1 squares with the literal, unaltered, uncropped Ryan-approved portraits from `godot/portraits/painted/` (`vex.webp`, `malek.webp`, `ashgrove.webp`, `thale.webp`) composited verbatim.
+
+### ST-4: Combined Settings Drawer (ST-1 Clean Layout + ST-3 Control Formatting)
+
+- **Files:** `ST-4_sheet.png` (1920x656), `ST-4_1920x1080.png`, `ST-4_crop.png` (1086x672, 1:1 native pixels)
+- **What came from where:**
+  - **From ST-1 (overall layout and cleanness):** The dimmed Title screen on the left and the clean right-edge two-column `t3_frame_utility` drawer with 60-degree hex corner chamfers and minimal framing (no left navigation rail, no inner boxed tray around the columns), keeping the exact four groups (`SOUND AND MUSIC`, `BATTLE`, `DISPLAY`, `COMFORT`) in today's order with `Key bindings` (`Configure >`) at the bottom of `BATTLE`.
+  - **From ST-3 (controls, sliders, spacing, and headers):** Compact recessed slide-switch toggles (`On` / `Off` beside the switch with no boxy outer toggle button shell, replacing ST-1's wide boxed toggle buttons), recessed volume sliders with vertical calibration tick marks along the ember fill and machined steel thumbs, sleek chamfered choice value boxes with thin right-aligned `>` chevrons, dimmed disabled `World texture compression` row, subtle horizontal row hairlines and even row spacing, engraved vertical-tick dividers under `SETTINGS` and every section header, and the `Esc Back` keycap + ember-edged `Done` button in the footer.
+
+## Run 1 recommended picks (historical reference)
 
 - **Admiral Desk: AD-1 (Command Dossier)** or **AD-3 (Unboxed Orders Sheet)**.
   - Pick **AD-1** if you want the Admiral Desk to feel immediately anchored to Battle HUD (H8-1) and Shipyard (R6): one clear chamfered dossier on the right and a clean four-row commander list on the left, zero wall-of-text columns.
@@ -24,7 +44,7 @@ In the first pass, Nano Banana 3 redrew approximations of the four Sunward portr
 
 ## Deliverables in this folder
 
-For each of the six codes (`AD-1`, `AD-2`, `AD-3`, `ST-1`, `ST-2`, `ST-3`):
+For each of the eight codes (`AD-1` to `AD-4`, `ST-1` to `ST-4`):
 - `<CODE>_sheet.png`: side-by-side Before vs Option comparison sheet with the code name stamped in the header, sized `1920x656` (under 720 px tall per R556).
 - `<CODE>_1920x1080.png`: full-size 1920x1080 mock.
 - `<CODE>_crop.png`: 1:1 native-pixel close crop straight from the 1920x1080 mock showing bevel lips, 60-degree hex chamfers, tick dividers, typography, and controls up close.
