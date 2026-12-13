@@ -3343,18 +3343,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if e.get("comms_hail", false):
 				_comms_hail(str(e["text"]))
 		"float":
-			# rules.gd flt(): the boon and lineage callout over a ship (issue #305). Skip trailing damage floats
-			# already shown by _land_hit for the same volley (issue 3540).
-			var fid := str(e.get("unit", ""))
-			var ftxt := str(e.get("text", ""))
-			var dup := false
-			for existing: Dictionary in floats:
-				if str(existing.get("id", "")) == fid and is_instance_valid(existing.get("lbl")) and (existing["lbl"] as Label).text == ftxt and float(existing.get("t", 9.0)) < 0.8:
-					dup = true
-					break
-			if not dup:
-				var dyv = e.get("dy")
-				_float(e.get("unit"), ftxt, Color(str(e.get("color", "#d0a64b"))), float(dyv) if dyv != null else 0.0)
+			# rules.gd flt(): the boon and lineage callout over a ship (issue #305)
+			var dyv = e.get("dy")
+			_float(e.get("unit"), str(e.get("text", "")), Color(str(e.get("color", "#d0a64b"))), float(dyv) if dyv != null else 0.0)
 		"wing":
 			# a squadron appears beside its carrier: draw it now (the view after the batch fills in the rest)
 			if not views.has(e["unit"]):
