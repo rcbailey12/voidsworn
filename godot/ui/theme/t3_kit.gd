@@ -1,0 +1,430 @@
+extends RefCounted
+## The Tier 3 UI kit (issue 3808, docs/playbooks/screens.md "Tier 3 kit"): one shared base every Tier 3 screen uses,
+## so no screen invents its own motion, corners or colour meanings (R578 checks 1, 2, 3 and 5).
+##
+## Motion (check 1), each one call, each instant under the player's Reduce Motion setting:
+##   enter(node)              crisp mechanical lock-in: a short detent drop and settle plus one hairline ember scan rule.
+##                            No slide, no fade: the node is fully opaque from its first frame.
+##   wire_press(button)       recessed press on an order well: the pressed (deeper) well holds for one detent after a click.
+##   readout(label, value)    monospace fire-control readout: the number ticks over in discrete steps, never a smooth roll.
+##   scar_bar(...)            a hull or shield bar whose lost part stays as a bright scar for a moment, then drops.
+##   leave(node)              sharp shutter retract: the node closes to a hairline toward its middle and hides. No fade.
+##   calibrate(ring)          Hollow Sun calibration ticks light in mechanical steps (targeting lock, map jump, loading).
+##
+## Motifs (check 2), all on one grammar (check 3): 60-degree hex chamfers (the slant of a board hex), one bevel profile,
+## one colour meaning table, two icon weights.
+##   frame(panel, style)      authored hex-chamfer frame: IDENTITY (raised bevel, groove, recessed brushed face, an ember
+##                            hairline on the top-left chamfer) or UTILITY (one quiet steel edge, same corner angle).
+##   wire_press(b, style)     authored order well (identity) or plain key (utility), five button states.
+##   tick_divider(k)          an engraved groove with hex-spaced ticks.
+##   arc_wedge(k, ...)        an engraved annular wedge on 60-degree steps (arcs, sectors, facings).
+##   calibration_ring(k, ...) restrained Hollow Sun calibration ticks round a dark core.
+##
+## Utility versus identity (check 5): UTILITY for Settings, key hints, save and load, accessibility and raw hit % tables;
+## IDENTITY for the active ship deck, the pinned target card, the shipyard arc bench and the sector jump map.
+##
+## Colours are the UI-F2 palette (ui_f2_theme.gd); this file adds only the motion table, the corner grammar and the
+## meaning table. Art is baked by t3/bake_t3_art.gd; hairlines, ticks and wedges are drawn as UI geometry.
+
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
+const ScarBar := preload("res://ui/theme/t3/t3_scar_bar.gd")
+const Divider := preload("res://ui/theme/t3/t3_divider.gd")
+const ArcWedge := preload("res://ui/theme/t3/t3_arc_wedge.gd")
+const CalibRing := preload("res://ui/theme/t3/t3_calibration_ring.gd")
+
+const ART_DIR := "res://ui/theme/t3/"
+const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
+
+# ---------------------------------------------------------------- styles (check 5)
+const UTILITY := &"utility"
+const IDENTITY := &"identity"
+
+# ---------------------------------------------------------------- the motion table (check 1), seconds at 1x speed
+const ENTER_DROP := 6.0          # design px the node starts above its place
+const ENTER_LOCK := 0.075        # drop into the detent (ease in: it accelerates into the stop)
+const ENTER_SETTLE := 0.05       # the detent's 1 px rebound and settle
+const ENTER_OVERSHOOT := 1.0     # design px past its place at the lock
+const SCAN_TIME := 0.18          # the hairline ember scan rule crossing the node once, top to bottom
+const SCAN_LINE := 1.0           # its core, design px (a 3 px soft halo sits round it)
+const PRESS_HOLD := 0.07         # the pressed well holds this long after a click, so a quick tap still reads as a press
+const READOUT_STEPS := 6         # a readout reaches its value in this many discrete ticks...
+const READOUT_TICK := 0.035      # ...one every this many seconds
+const READOUT_SIZE := 20.0       # a readout's size when the screen set none (over the 17 px floor)
+const SCAR_HOLD := 0.22          # a hull or shield scar holds this long...
+const SCAR_DROP := 0.12          # ...then drops in this long
+const LEAVE_TIME := 0.09         # the shutter closes in this long (ease in: it snaps shut)
+const CALIB_TIME := 0.36         # calibration ticks reach full in this long, one tick at a time
+
+# ---------------------------------------------------------------- the corner, border and bevel grammar (check 3)
+const CHAMFER_SLOPE := 0.57735   # tan(30 deg): every cut rises this per unit of run, a pointy-top board hex's side
+const HEX_STEP := 24.0           # tick spacing on dividers, design px; every third tick is major
+const HAIRLINE := 1.0            # every rule and scan line
+const ICON_STROKE := {UTILITY: 1.5, IDENTITY: 2.0}   # the two icon weights, design px
+# Authored 9-patch specs, all in design px (the PNG holds 3x): margins = [l, t, r, b], pad = content padding.
+const ART_SPECS := {
+	"t3_frame_identity": {"size": Vector2(160, 160), "margins": [24.0, 24.0, 24.0, 24.0], "pad": [22.0, 18.0, 22.0, 18.0]},
+	"t3_frame_utility": {"size": Vector2(64, 64), "margins": [10.0, 10.0, 10.0, 10.0], "pad": [14.0, 10.0, 14.0, 10.0]},
+	"t3_well_normal": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
+	"t3_well_hover": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
+	"t3_well_pressed": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 11.0, 18.0, 7.0]},
+	"t3_well_disabled": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
+	"t3_key_normal": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+	"t3_key_hover": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+	"t3_key_pressed": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 5.0]},
+	"t3_key_disabled": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+}
+
+# ---------------------------------------------------------------- one set of colour meanings (check 3)
+# Every Tier 3 screen colours by meaning through this table, never by its own hex.
+const MEANING := {
+	&"act": UiF2.EMBER,             # the next action, the picked thing, the scan rule
+	&"act_core": UiF2.EMBER_CORE,   # the hot centre of an ember line
+	&"shield": UiF2.SHIELD_GLACIER, # shields and nothing else (RULEBOOK 9.5)
+	&"hull": UiF2.HULL_FILL,        # hull
+	&"danger": UiF2.HULL_LOW,       # low hull, losses, the scar on a hull bar
+	&"nemesis": UiF2.ALERT_NEM,     # the Nemesis and nothing else
+	&"text": UiF2.TEXT_PRIMARY,
+	&"text_quiet": UiF2.TEXT_SECONDARY,
+	&"text_dim": UiF2.TEXT_MUTED,
+	&"disabled": UiF2.TEXT_DISABLED,
+	&"edge": UiF2.STEEL_BORDER,     # engraved rules, ticks at rest
+	&"edge_lit": UiF2.STEEL_LIGHT,  # the lit lip of a groove
+	&"groove": UiF2.TROUGH_BG,      # the dark of a groove or a recess
+	&"face": UiF2.OBSIDIAN_BG,
+	&"track": UiF2.BAR_TRACK,
+}
+
+static func colour(meaning: StringName) -> Color:
+	return MEANING.get(meaning, UiF2.TEXT_PRIMARY)
+
+
+static func px(v: float, k: float) -> int:
+	return UiScale.px(v, k)
+
+
+# ---------------------------------------------------------------- Reduce Motion
+# The player's setting (Settings > Reduce motion, main.settings["reduce_motion"]). Every motion call takes rm: true or
+# false forces it (tests, previews); null reads the setting through the node's tree.
+static var force_reduce_motion = null   # tests and the demo set this; null in the game
+
+static func reduce_motion_for(node: Node, rm = null) -> bool:
+	if rm != null:
+		return bool(rm)
+	if force_reduce_motion != null:
+		return bool(force_reduce_motion)
+	if node == null or not node.is_inside_tree():
+		return false
+	var main := node.get_node_or_null("/root/Main")
+	return main != null and "settings" in main and bool(main.settings.get("reduce_motion", false))
+
+
+static func _kill(node: Node, key: String) -> void:
+	if node.has_meta(key):
+		var tw = node.get_meta(key)
+		if tw is Tween and tw.is_valid():
+			tw.kill()
+		node.remove_meta(key)
+
+
+# ---------------------------------------------------------------- art loading (exact at every UI scale)
+# A 9-patch draws its corners at texture-pixel size, so one PNG cannot be right at both 1080 and 4K. The kit keeps the
+# 3x master image and serves it through an ImageTexture whose reported size is the design size times k: corners,
+# bevels and grooves scale exactly with the UI, sampled down from the master (never up past 1.4x at k 2.2).
+static var _images := {}
+static var _scaled := {}
+
+static func clear_static() -> void:
+	_images.clear()
+	_scaled.clear()
+
+
+static func _image(name: String) -> Image:
+	if _images.has(name):
+		return _images[name]
+	var path := ART_DIR + name + ".png"
+	var img: Image = null
+	if FileAccess.file_exists(path):   # a checkout: read the PNG itself
+		img = Image.load_from_file(ProjectSettings.globalize_path(path))
+	if (img == null or img.is_empty()) and ResourceLoader.exists(path):   # an export: the imported lossless texture
+		var tex = ResourceLoader.load(path)
+		if tex is Texture2D:
+			img = tex.get_image()
+	if img != null and img.is_empty():
+		img = null
+	if img != null and img.is_compressed():
+		img.decompress()
+	_images[name] = img
+	return img
+
+
+static func art_texture(name: String, k: float) -> Texture2D:
+	var kq := snappedf(maxf(k, 0.1), 0.01)
+	var key := "%s@%.2f" % [name, kq]
+	if _scaled.has(key):
+		return _scaled[key]
+	var img := _image(name)
+	if img == null:
+		return null
+	var spec: Dictionary = ART_SPECS[name]
+	var tex := ImageTexture.create_from_image(img)
+	var sz: Vector2 = spec["size"]
+	tex.set_size_override(Vector2i(maxi(1, int(round(sz.x * kq))), maxi(1, int(round(sz.y * kq)))))
+	_scaled[key] = tex
+	return tex
+
+
+static func art_box(name: String, k: float) -> StyleBoxTexture:
+	var spec: Dictionary = ART_SPECS[name]
+	var kq := snappedf(maxf(k, 0.1), 0.01)
+	var sb := StyleBoxTexture.new()
+	sb.texture = art_texture(name, k)
+	var m: Array = spec["margins"]
+	sb.texture_margin_left = round(float(m[0]) * kq)
+	sb.texture_margin_top = round(float(m[1]) * kq)
+	sb.texture_margin_right = round(float(m[2]) * kq)
+	sb.texture_margin_bottom = round(float(m[3]) * kq)
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	var pad: Array = spec["pad"]
+	sb.content_margin_left = px(float(pad[0]), k)
+	sb.content_margin_top = px(float(pad[1]), k)
+	sb.content_margin_right = px(float(pad[2]), k)
+	sb.content_margin_bottom = px(float(pad[3]), k)
+	return sb
+
+
+# ---------------------------------------------------------------- frames and wells (check 2, check 5)
+static func frame_box(style: StringName, k: float) -> StyleBoxTexture:
+	return art_box("t3_frame_identity" if style == IDENTITY else "t3_frame_utility", k)
+
+
+static func frame(panel: PanelContainer, style: StringName = IDENTITY, k := 1.0) -> PanelContainer:
+	panel.add_theme_stylebox_override("panel", frame_box(style, k))
+	panel.set_meta("t3_style", style)
+	return panel
+
+
+static func well_boxes(style: StringName, k: float) -> Dictionary:
+	var stem := "t3_well_" if style == IDENTITY else "t3_key_"
+	var boxes := {
+		"normal": art_box(stem + "normal", k),
+		"hover": art_box(stem + "hover", k),
+		"pressed": art_box(stem + "pressed", k),
+		"disabled": art_box(stem + "disabled", k),
+		"hover_pressed": art_box(stem + "pressed", k),
+	}
+	boxes["focus"] = UiF2.focus_box(k)
+	return boxes
+
+
+# An order well (identity) or a plain key (utility) with the recessed press. Sound and hover cues stay the orders kit's.
+static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_px := 18.0) -> Button:
+	var boxes := well_boxes(style, k)
+	for st in ["normal", "hover", "pressed", "disabled", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(st, boxes[st])
+	b.set_meta("t3_boxes", boxes)
+	b.set_meta("t3_style", style)
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_override("font", GS.sheet_medium() if style == UTILITY else GS.sheet_name())
+	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	b.add_theme_color_override("font_color", colour(&"text"))
+	b.add_theme_color_override("font_hover_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_pressed_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_hover_pressed_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_focus_color", UiF2.TEXT_BRIGHT)
+	b.add_theme_color_override("font_disabled_color", colour(&"disabled"))
+	GS.button_pointer(b)
+	if not b.has_meta("t3_press_wired"):
+		b.set_meta("t3_press_wired", true)
+		b.pressed.connect(func() -> void: press_hold(b))
+	return b
+
+
+# The press detent: after a click the deeper pressed well stays for PRESS_HOLD, then the button returns to its state.
+static func press_hold(b: Button, rm = null) -> void:
+	if reduce_motion_for(b, rm) or not b.has_meta("t3_boxes") or not b.is_inside_tree():
+		b.set_meta("t3_press_hold", false)
+		return
+	var boxes: Dictionary = b.get_meta("t3_boxes")
+	_kill(b, "t3_press_tween")
+	b.add_theme_stylebox_override("normal", boxes["pressed"])
+	b.add_theme_stylebox_override("hover", boxes["pressed"])
+	b.set_meta("t3_press_hold", true)
+	var tw := b.create_tween()
+	b.set_meta("t3_press_tween", tw)
+	tw.tween_interval(PRESS_HOLD)
+	tw.tween_callback(func() -> void:
+		b.add_theme_stylebox_override("normal", boxes["normal"])
+		b.add_theme_stylebox_override("hover", boxes["hover"])
+		b.set_meta("t3_press_hold", false)
+		b.remove_meta("t3_press_tween"))
+
+
+# ---------------------------------------------------------------- Enter: crisp mechanical lock-in (check 1)
+# Call once the node has its place (after its container sorted it). The node drops ENTER_DROP into a detent, overshoots
+# by 1 px and settles; one ember hairline scans it top to bottom. Returns the tween, or null when instant.
+static func enter(node: Control, k := 1.0, rm = null) -> Tween:
+	_halt(node)
+	node.visible = true
+	node.modulate.a = 1.0
+	if reduce_motion_for(node, rm) or not node.is_inside_tree():
+		node.set_meta("t3_state", &"entered")
+		return null
+	var home := node.position
+	node.set_meta("t3_home", home)
+	node.set_meta("t3_state", &"entering")
+	node.position = home - Vector2(0, px(ENTER_DROP, k))
+	var scan := _make_scan(node, k)
+	var tw := node.create_tween()
+	node.set_meta("t3_motion", tw)
+	tw.tween_property(node, "position", home + Vector2(0, px(ENTER_OVERSHOOT, k)), ENTER_LOCK) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(node, "position", home, ENTER_SETTLE).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(maxf(0.0, SCAN_TIME - ENTER_LOCK - ENTER_SETTLE))
+	tw.tween_callback(func() -> void:
+		node.position = home
+		node.remove_meta("t3_home")
+		_clear_scan(node)
+		node.set_meta("t3_state", &"entered")
+		node.remove_meta("t3_motion"))
+	# the scan starts with the drop: a separate tween so it crosses the node in one sweep
+	var stw := node.create_tween()
+	scan.set_meta("t3_scan_tween", stw)
+	scan.position.y = 0.0
+	stw.tween_property(scan, "position:y", node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
+	stw.tween_callback(func() -> void: _clear_scan(node))
+	return tw
+
+
+# Stops any kit motion on the node and puts it back where it belongs.
+static func _halt(node: Control) -> void:
+	_kill(node, "t3_motion")
+	_clear_scan(node)
+	if node.has_meta("t3_home"):
+		node.position = node.get_meta("t3_home")
+		node.remove_meta("t3_home")
+	node.scale = Vector2.ONE
+
+
+static func _make_scan(node: Control, k: float) -> Control:
+	var scan := Control.new()
+	scan.name = "T3Scan"
+	scan.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scan.size = Vector2(node.size.x, 1)
+	var core := float(maxi(1, px(SCAN_LINE, k)))
+	var halo := float(maxi(2, px(3, k)))
+	scan.draw.connect(func() -> void:
+		var w := node.size.x
+		scan.draw_rect(Rect2(0, -halo, w, halo * 2.0 + core), Color(colour(&"act"), 0.18))
+		scan.draw_rect(Rect2(0, 0, w, core), Color(colour(&"act_core"), 0.95)))
+	node.add_child(scan, false, Node.INTERNAL_MODE_BACK)
+	node.set_meta("t3_scan", scan)
+	return scan
+
+
+static func _clear_scan(node: Node) -> void:
+	if node.has_meta("t3_scan"):
+		var s = node.get_meta("t3_scan")
+		if is_instance_valid(s):
+			s.queue_free()
+		node.remove_meta("t3_scan")
+
+
+# ---------------------------------------------------------------- Leave: sharp shutter retract (check 1)
+# The node closes to a hairline toward its middle (ease in, so it snaps shut) and hides; its scale comes back so a later
+# enter() finds it whole. free_after frees it. Returns the tween, or null when instant.
+static func leave(node: Control, k := 1.0, rm = null, free_after := false) -> Tween:
+	_halt(node)
+	var done := func() -> void:
+		node.visible = false
+		node.scale = Vector2.ONE
+		node.set_meta("t3_state", &"left")
+		if node.has_meta("t3_motion"):
+			node.remove_meta("t3_motion")
+		if free_after:
+			node.queue_free()
+	if reduce_motion_for(node, rm) or not node.is_inside_tree() or not node.visible:
+		done.call()
+		return null
+	node.set_meta("t3_state", &"leaving")
+	node.pivot_offset = node.size * 0.5
+	var tw := node.create_tween()
+	node.set_meta("t3_motion", tw)
+	tw.tween_property(node, "scale:y", 0.0, LEAVE_TIME).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+	tw.tween_callback(done)
+	return tw
+
+
+# ---------------------------------------------------------------- Respond: fire-control readout ticks (check 1)
+# The label switches to the monospace number face and reaches `value` in READOUT_STEPS discrete ticks.
+static func readout(label: Label, value: float, k := 1.0, rm = null, fmt := "%d", from = null) -> Tween:
+	_kill(label, "t3_readout")
+	label.add_theme_font_override("font", GS.num())
+	if not label.has_theme_font_size_override("font_size"):
+		label.add_theme_font_size_override("font_size", px(READOUT_SIZE, k))
+	var target := fmt % value
+	var start := float(from) if from != null else float(label.get_meta("t3_value", value))
+	label.set_meta("t3_value", value)
+	if reduce_motion_for(label, rm) or not label.is_inside_tree() or is_equal_approx(start, value):
+		label.text = target
+		return null
+	var tw := label.create_tween()
+	label.set_meta("t3_readout", tw)
+	for i in range(1, READOUT_STEPS + 1):
+		var v := lerpf(start, value, float(i) / READOUT_STEPS)
+		var txt := target if i == READOUT_STEPS else fmt % v
+		tw.tween_callback(func() -> void: label.text = txt).set_delay(READOUT_TICK)
+	tw.tween_callback(func() -> void: label.remove_meta("t3_readout"))
+	label.text = fmt % start
+	return tw
+
+
+# ---------------------------------------------------------------- Respond: hull or shield scar lag (check 1)
+# A segmented bar on the kit's grammar. bar.set_value(v) drops the fill at once; the lost part stays as a scar (danger
+# for hull, a pale glacier for shields) for SCAR_HOLD, then drops in SCAR_DROP. Under Reduce Motion there is no scar.
+static func scar_bar(k: float, meaning: StringName = &"hull", value := 1.0, cells := 10, h := 8.0) -> Control:
+	var bar := ScarBar.new()
+	bar.setup(k, meaning, value, cells, h)
+	return bar
+
+
+# ---------------------------------------------------------------- motifs (check 2)
+static func tick_divider(k: float, style: StringName = IDENTITY) -> Control:
+	var d := Divider.new()
+	d.setup(k, style)
+	return d
+
+
+# An engraved annular wedge, angles in degrees clockwise from up, snapped to 60-degree hex steps unless snap is false.
+static func arc_wedge(k: float, radius: float, from_deg: float, to_deg: float, lit := false, depth := 18.0, snap := true) -> Control:
+	var w := ArcWedge.new()
+	w.setup(k, radius, from_deg, to_deg, lit, depth, snap)
+	return w
+
+
+# Restrained Hollow Sun calibration ticks for targeting, map jumps and loading: a dark core with a hairline corona and
+# a ring of ticks (six majors on the hex angles). progress 0..1 lights ticks ember.
+static func calibration_ring(k: float, radius := 40.0, progress := 0.0) -> Control:
+	var r := CalibRing.new()
+	r.setup(k, radius, progress)
+	return r
+
+
+static func calibrate(ring: Control, to := 1.0, rm = null) -> Tween:
+	_kill(ring, "t3_calib")
+	if reduce_motion_for(ring, rm) or not ring.is_inside_tree():
+		ring.set_progress(to)
+		return null
+	var from: float = ring.progress
+	var steps: int = maxi(1, int(round(absf(to - from) * ring.TICKS)))
+	var tw := ring.create_tween()
+	ring.set_meta("t3_calib", tw)
+	for i in range(1, steps + 1):
+		var v := lerpf(from, to, float(i) / steps)
+		tw.tween_callback(func() -> void: ring.set_progress(v)).set_delay(CALIB_TIME / steps)
+	tw.tween_callback(func() -> void:
+		ring.set_progress(to)
+		ring.remove_meta("t3_calib"))
+	return tw
