@@ -9901,7 +9901,8 @@ func _card_info() -> Dictionary:
 		btns.append({"text": "Undo move (Backspace)", "act": "undo", "on": true,
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams, boards or uses an ability."})
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
-		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null}
+		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null,
+		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt and plan key row show only with Teaching tips on
 
 
 # F1: the play log goes three places: the battle result (campaign_host hands results to the campaign), the campaign's
@@ -11324,6 +11325,7 @@ func _set_teaching_off(off: bool) -> void:
 	_sync_teaching_switch()
 	if tips_off: _tip_dismiss("off")
 	option_changed.emit("tips", not off)
+	if hud != null: _refresh_ui()   # issue 3370 run 5: the deck's how-to prompt follows the switch at once
 
 
 func _save_opts() -> void:

@@ -2392,7 +2392,7 @@ func _select_help(topic: String) -> void:
 
 func _help_keys(v: VBoxContainer) -> void:
 	for group in [
-		["Battle", [["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["End the ship", "Space"], ["Take back the last step", "Backspace"]]],
+		["Battle", [["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["End the ship (Classic: end the turn)", "Space"], ["Take back the last step", "Backspace"]]],
 		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
 		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "WASD / right drag"], ["Reset view", "Home"]]],
 		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter"], ["Back", "Esc"]]],

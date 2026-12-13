@@ -374,8 +374,12 @@ func _run() -> void:
 	h.show_tip("", Vector2.ZERO)
 
 	check(h.target_card.close_rect.size.x >= 28.0 and h.target_card.close_rect.size.y >= 28.0, "Pinned card has a visible >= 28x28 close button")
-	check(h.target_card.items.any(func(it): return str(it.get("role", "")) == "close_hint" and str(it.get("t", "")).contains("Esc")),
-		"Pinned card displays a visible close-path cue strip (X, Esc, click ship or space)")
+	# Issue 3370 run 5 (Ryan Dec 13: "the over explaining via text. Esc and x to close"): the X button is the visible close
+	# path; no how-to footer on the card (its tip still names Esc, empty space and a second click).
+	check(not h.target_card.items.any(func(it): return str(it.get("role", "")) == "close_hint" or str(it.get("t", "")).begins_with("Close:")),
+		"Pinned card prints no close how-to footer (the X button shows how to close)")
+	check(h.target_card.hits.any(func(hit): return str(hit.get("act", "")) == "close" and str(hit.get("tip", "")).contains("Esc")),
+		"Pinned card's X button tip names Esc, empty space and a second click")
 	var tc_src := FileAccess.get_file_as_string("res://ui/battle/target_card.gd")
 	check(not tc_src.contains("shield_ring") and not tc_src.contains("draw_circle") and not tc_src.contains("draw_arc"),
 		"H6-B target card draws no circle or ring shield halo around the target")

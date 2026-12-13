@@ -427,14 +427,27 @@ func _run() -> void:
 
 
 func _badges(ledger, tag: String) -> void:
-	var shortcuts: Dictionary = {"Space": "end", "Tab": "next", "Q": "rotl", "E": "rotr"}
+	# Issue 3370 run 5: every order that has a key shows it once, as a keycap pill inside its own button (H8-5's icon-only
+	# orders show theirs on hover); the key text is quiet Azeret Mono on its label's baseline (issue 3737).
+	var want := {"end": "Space", "next": "Tab", "rotl": "Q", "rotr": "E", "brace": "B", "command": "C", "confirm": "Enter",
+		"cancel": "Esc", "undo": "Bksp", "ram": "X", "board": "G"}
 	var keys: Array = ledger.items.filter(func(it): return it.role == "key")
-	var ok: bool = keys.size() == shortcuts.size()
-	for key: String in shortcuts:
-		var matches: Array = keys.filter(func(it): return it.t == key and it.f == GS.num() and it.col == GS.TEXT2)
-		var hits: Array = ledger.hits.filter(func(hit): return hit.act == shortcuts[key] and not hit.primary)
-		ok = ok and matches.size() == 1 and hits.size() == 1 and hits[0].r.grow(1).encloses(ledger.item_rect(matches[0]))
-	check(ok, tag + " each quiet Azeret Mono key sits inside its own command")
+	var ok := true
+	var expected := 0
+	for act: String in want:
+		var hits: Array = ledger.hits.filter(func(hit): return hit.act == act)
+		if hits.is_empty() or (ledger.deck_collapsed and act not in ["end", "next", "confirm"]):
+			continue
+		expected += 1
+		var box: Rect2 = Rect2(hits[0].r).grow(1)
+		var matches: Array = keys.filter(func(it): return it.t == want[act] and it.f == GS.num() and it.col == GS.TEXT2 and box.encloses(ledger.item_rect(it)))
+		if not (matches.size() == 1 and hits.size() == 1):
+			print("  keycap missing or doubled for '%s' (%d matches, %d hits)" % [act, matches.size(), hits.size()])
+			ok = false
+	check(ok and keys.size() == expected and expected >= 4, tag + " every keyed order shows its key once as a keycap inside its own button (%d of %d)" % [keys.size(), expected])
+	var caps: Array = ledger.marks.filter(func(m): return m.k == "panel" and str(m.style) in ["keycap", "keycap_dim"])
+	check(keys.all(func(it): return caps.any(func(m): return Rect2(m.r).grow(1).encloses(ledger.item_rect(it)))),
+		tag + " each key sits on its own keycap pill, never jammed against the button edge")
 	var footer: Array = ledger.items.filter(func(it): return it.t in ["End ship", "Next ship", "Space", "Tab"])
 	check(footer.size() == 4 and footer.all(func(it): return it.y + it.asc == footer[0].y + footer[0].asc),
 		tag + " ship commands share a baseline and print each shortcut once")
@@ -492,8 +505,18 @@ func _battle_scales() -> void:
 				and h.ledger.items.any(func(it): return it.t == "End ship" and it.col == GS.TEXT2)
 				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Confirm Plan outranks fixed End ship")
 			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
-			check(words.count("Enter") == 1 and words.count("Backspace") == 1 and words.count("Esc") == 1,
-				tag + " all plan keys appear once")
+			# Issue 3370 run 5: with Teaching tips off the plan's keys are the keycaps on its buttons, each once, and
+			# no key row; Teaching tips on adds the one-line key row back.
+			check(words.count("Enter") == 1 and words.count("Esc") == 1 and not h.ledger.items.any(func(it): return it.role == "keys"),
+				tag + " plan keys show once each as keycaps, no key row with Teaching tips off")
+			card["teach"] = true
+			h.set_card(card)
+			h.ledger.ensure_layout()
+			check(h.ledger.items.filter(func(it): return it.role == "keys").size() == 1 and _order_cells(h.ledger) == cells,
+				tag + " Teaching tips on adds the plan key row without moving End ship or Next ship")
+			card.erase("teach")
+			h.set_card(card)
+			h.ledger.ensure_layout()
 			var emitted: Array[String] = []
 			var record: Callable = func(id: String, _arg: Variant) -> void: emitted.append(id)
 			h.action.connect(record)
@@ -501,7 +524,7 @@ func _battle_scales() -> void:
 				if hit.act in ["confirm", "rotl", "rotr", "end", "next"]:
 					h.ledger._gui_input(_click(hit.r.get_center()))
 			h.action.disconnect(record)
-			check(emitted == ["confirm", "rotl", "rotr", "end", "next"], tag + " command clicks send the original actions")
+			check(emitted == ["confirm", "rotl", "rotr", "end", "next"], tag + " command clicks send the original actions (%s)" % str(emitted))
 			await _forecast(b, tag)
 			await _dialogs(b, tag)
 		h.queue_free()
@@ -786,6 +809,7 @@ func _fixed_orders(h, tag: String) -> void:
 	var first := _order_cells(L)
 	var card := card_fire()
 	card["keys"] = "Enter plays · Backspace undoes · Esc clears"
+	card["teach"] = true   # issue 3370 run 5: the key row shows only with Teaching tips on
 	var reload := {"text": "Reload torpedoes", "act": "ability", "ability": "reload", "on": true,
 		"tip": "Use after launching torpedoes."}
 	var ws := weapons()

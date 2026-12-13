@@ -13,6 +13,7 @@ const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 
 const EMBER := GS.MAP_EMBER
 const TEXT := GS.TEXT
@@ -652,15 +653,18 @@ func _layout_pinned_card() -> void:
 		if zcenters.has(zk):
 			var zc: Vector2 = zcenters[zk]
 			center_pt = Vector2(img_r.position.x + img_r.size.x * zc.x, img_r.position.y + img_r.size.y * zc.y)
-		# Clamp label strictly inside its hull zone and inside the outer hull outline (never overhanging!).
-		var min_lx := maxf(hull_r.position.x + px(3), zr.position.x + px(2))
-		var max_lx := minf(hull_r.end.x - lw - px(3), zr.end.x - lw - px(2))
+		# Clamp label strictly inside its hull zone and inside the outer hull outline (never overhanging!). Issue 3370
+		# run 5 (Neon r4 note 1): 6 px clear of the outline, so a tapering prow never touches the first letter.
+		var min_lx := maxf(hull_r.position.x + px(6), zr.position.x + px(4))
+		var max_lx := minf(hull_r.end.x - lw - px(6), zr.end.x - lw - px(4))
 		var lx := roundf(clampf(center_pt.x - lw * 0.5, min_lx, maxf(min_lx, max_lx)))
 		var min_ly := hull_r.position.y + px(1)
 		var max_ly := hull_r.end.y - sec_lh - px(1)
 		var ly := roundf(clampf(center_pt.y - sec_lh * 0.5, min_ly, maxf(min_ly, max_ly)))
 
-		var use_plate := lost or picked_sec == zk or not bool(zsolid.get(zk, false))
+		# A word that cannot sit in its zone with that room gets its dark plate, so it never rides a silhouette edge.
+		var roomy := lw + px(12) <= zr.size.x
+		var use_plate := lost or picked_sec == zk or not bool(zsolid.get(zk, false)) or not roomy
 		var lcol: Color
 		var lbg: Color
 		if picked_sec == zk:
@@ -824,12 +828,9 @@ func _layout_pinned_card() -> void:
 		hits.append({"r": _los_bar_rect, "act": "", "arg": null, "tip": warn_msg})
 		y = _los_bar_rect.end.y + px(8)
 
-	# Visible close-path cue strip (R570: X, Esc, empty space, or second click on same ship).
-	var close_hint := "Close: X · Esc · click ship or space"
-	_add_item(pad, y, _trim(close_hint, f_body, 17.0, inner_w), f_body, 17.0, TEXT2, "close_hint")
-	y += ceilf(_text_h(f_body, 17.0)) + px(6)
-
-	pinned_card.size = Vector2(w, ceilf(y + px(2)))
+	# Issue 3370 run 5 (Ryan Dec 13: "the over explaining via text. Esc and x to close"): no close-how-to footer. The X
+	# button shows how to close; its tip names Esc, empty space and a second click.
+	pinned_card.size = Vector2(w, ceilf(y + px(4)))
 
 
 func _draw_pinned_card() -> void:
@@ -849,14 +850,15 @@ func _draw_pinned_card() -> void:
 		var pin_pos := Vector2(close_rect.position.x - pin_sz - px(6), roundf(close_rect.get_center().y - pin_sz * 0.5))
 		pinned_card.draw_texture_rect(pin_tex, Rect2(pin_pos, Vector2(pin_sz, pin_sz)), false, EMBER)
 
-	# Visible Close button (authored raised bevel + X icon).
+	# Visible Close button: the Tier 3 kit's ST-3 command button (issue 3370 run 5) + X icon on its face.
 	var close_hovered := _hover_hit >= 0 and _hover_hit < hits.size() and str(hits[_hover_hit].act) == "close"
 	var close_state := "pressed" if _pressed_act == "close" else ("hover" if close_hovered else "normal")
-	pinned_card.draw_style_box(H5.btn_box(close_state), close_rect)
+	pinned_card.draw_style_box(T3.cmd_box("cmd", close_state, k), close_rect)
 	var close_tex := H5.icon_tex("close")
 	if close_tex != null:
 		var ic := px(16)
-		var ic_r := Rect2(close_rect.get_center() - Vector2(ic, ic) * 0.5, Vector2(ic, ic))
+		var face_c := Vector2(close_rect.get_center().x, close_rect.position.y + (close_rect.size.y - px(2)) * 0.5)
+		var ic_r := Rect2((face_c - Vector2(ic, ic) * 0.5).round(), Vector2(ic, ic))
 		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if close_hovered else TEXT)
 
 	# Middle row well + top-down paper-doll + right stat chips.

@@ -13,6 +13,7 @@ const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const CaptainFace := preload("res://ui/captain_face.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 
 const EMBER := GS.MAP_EMBER
 const TEXT := GS.TEXT
@@ -27,7 +28,7 @@ const DMG := GS.HULL_LOW
 # RULEBOOK 9.4's 17 px text floor and 20 px glyph floor with the entire bottom center unobstructed.
 const H8_1_SHIP_W := 428.0
 const H8_1_SHIP_H := 174.0
-const H8_1_RIGHT_W := 456.0
+const H8_1_RIGHT_W := 488.0   # issue 3370 run 5: room for two columns of padded orders with keycaps
 const H8_5_SHIP_W := 382.0
 const H8_5_SHIP_H := 148.0
 const H8_5_RIGHT_W := 388.0
@@ -39,6 +40,25 @@ const COMPACT_MARGIN := 14.0
 const MARGIN := 18.0
 const RAIL_SLOT_H := 54.0
 const RAIL_GAP := 5.0
+
+# Issue 3370 run 5 (Ryan Dec 13: "the buttons look very odd", "the text in the buttons is really tight"): the ST-3
+# command button grammar from the Tier 3 kit. Design px at 1080p; every button keeps real inner padding and one gap.
+const PANEL_PAD := 12.0       # deck panel edge to its buttons and rows
+const BTN_H := 42.0           # labelled order and footer buttons (the art keeps a 2 px drop shadow inside the bottom)
+const BTN_H_MICRO := 40.0     # H8-5 icon-only orders
+const BTN_GAP := 8.0          # between buttons, both ways
+const SECTION_GAP := 10.0     # between the action row, the order grid and the footer
+const ACTION_H := 46.0        # the action row (Confirm plan, or H8-5's End ship)
+const BTN_PAD := 12.0         # a button's inner left and right padding
+const PRIMARY_PAD := 16.0     # the primary's left padding clears its ember bar
+const ICON_GAP := 10.0        # icon to label
+const KEYCAP_H := 26.0
+const KEYCAP_PAD := 6.0       # keycap text to its sides
+const SHADOW := 2.0           # the raised art's drop shadow at the bottom of its rect
+const CAP_MED := 0.68         # cap height over font size (Barlow Medium), to centre words optically in a face
+const CAP_NAME := 0.78        # Big Shoulders
+const WEAPON_ROW_H := 38.0
+const WEAPON_ROW_H_MICRO := 32.0
 
 const ORDER_SLOTS := ["brace", "ability", "rotl", "rotr", "command", "undo",
 	"cancel", "ram", "board", "strike", "screen", "hunt", "role", "end", "next"]
@@ -594,12 +614,14 @@ func _prompt(x: float, y0: float, w: float) -> void:
 	var i := 0
 	for o in ask.get("opts", []):
 		i += 1
-		var b := Rect2(ix, y, iw, px(32))
+		var b := Rect2(ix, y, iw, px(BTN_H))
 		var hi := _hit(b, "ask", str(o.get("id", "")), str(o.get("d", "")))
 		_panel(b, "btn", false, hi)
-		_text(ix + px(10), y + px(5), str(i), f_num, 17, EMBER)
-		_text(ix + px(34), y + px(5), _trim(str(o.get("n", "")), f_med, 18, iw - px(42)), f_med, 18, TEXT)
-		y += px(36)
+		var bcy := y + (b.size.y - px(SHADOW)) * 0.5
+		var by := _centred_y(bcy, f_med, 18, CAP_MED)
+		_keycap(ix + px(BTN_PAD) + px(KEYCAP_H), by + f_med.get_ascent(int(px(18))), str(i))
+		_text(ix + px(BTN_PAD) + px(KEYCAP_H) + px(ICON_GAP), by, _trim(str(o.get("n", "")), f_med, 18, iw - px(BTN_PAD) * 2.0 - px(KEYCAP_H) - px(ICON_GAP)), f_med, 18, TEXT)
+		y += px(BTN_H) + px(BTN_GAP)
 	var bounds := Rect2(x, y0, w, ceilf(y - y0 + px(8)))
 	marks[box_mark].r = bounds
 	blockers.append(bounds)
@@ -614,21 +636,23 @@ func _top_right(r: Rect2) -> Rect2:
 	_panel(Rect2(), "card")
 
 	var faction := str(info.get("foe_name", ""))
-	var menu_w := _width("Menu", f_med, 18) + px(16)
-	var menu_h := px(28)
+	# Issue 3370 run 5: the corner buttons are kit command buttons with real padding, words centred on the face.
+	var menu_w := _width("Menu", f_med, 18) + px(BTN_PAD) * 2.0
+	var menu_h := px(34)
+	var word_y := _centred_y(y + (menu_h - px(SHADOW)) * 0.5, f_med, 18, CAP_MED)
 	var menu_r := Rect2(xr - menu_w, y, menu_w, menu_h)
 	var menu_hi := _hit(menu_r, "menu", null, "Settings, Controls, view options, retreat and quit.")
 	_panel(menu_r, "btn", false, menu_hi)
-	_text(menu_r.position.x + px(8), menu_r.position.y + roundf((menu_h - _text_h(f_med, 18)) * 0.5), "Menu", f_med, 18, TEXT)
+	_text(menu_r.position.x + px(BTN_PAD), word_y, "Menu", f_med, 18, TEXT)
 
-	var left_edge := menu_r.position.x - px(8)
+	var left_edge := menu_r.position.x - px(BTN_GAP)
 	if bool(retreat.get("on", false)):
 		var disabled := bool(retreat.get("off", false))
-		var ret_w := _width("Retreat", f_med, 18) + px(16)
+		var ret_w := _width("Retreat", f_med, 18) + px(BTN_PAD) * 2.0
 		var ret_r := Rect2(left_edge - ret_w, y, ret_w, menu_h)
 		var ret_hi := _hit(ret_r, "" if disabled else "retreat", null, "Review the cost before you retreat. Esc cancels.")
 		_panel(ret_r, "btn_disabled" if disabled else "btn", false, ret_hi)
-		_text(ret_r.position.x + px(8), ret_r.position.y + roundf((menu_h - _text_h(f_med, 18)) * 0.5), "Retreat", f_med, 18, TEXT3 if disabled else TEXT, "join" if disabled else "")
+		_text(ret_r.position.x + px(BTN_PAD), word_y, "Retreat", f_med, 18, TEXT3 if disabled else TEXT, "join" if disabled else "")
 		left_edge = ret_r.position.x - px(10)
 
 	var has_wide_content := faction != "" or not nem.is_empty()
@@ -1039,15 +1063,20 @@ func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
 
 # ---------------------------------------------------------------- Bottom-Right Upper: Weapons List (H8-1 & H8-5)
 
+func _weapon_row_h() -> float:
+	return maxf(ceilf(_text_h(f_med, 17)) + px(12), px(WEAPON_ROW_H_MICRO if deck_collapsed else WEAPON_ROW_H))
+
+
 func _measure_weapons_height(count: int) -> float:
 	var pad_y := px(6 if deck_collapsed else 8)
-	var row_h := maxf(ceilf(_text_h(f_med, 17)) + px(6 if deck_collapsed else 10), px(28 if deck_collapsed else 33))
-	return ceilf(pad_y * 2.0 + float(maxi(1, count)) * row_h)
+	return ceilf(pad_y * 2.0 + float(maxi(1, count)) * _weapon_row_h())
 
 
+# Issue 3370 run 5: the weapon rows are an ST-3 list (words on the deck face, hairline rules between rows) with real
+# side padding; a row you can fire lifts into a command button on hover, and the armed gun sits in the engaged button.
 func _weapons_panel(r: Rect2, weapons: Array) -> void:
 	_panel(r, "deck")
-	var pad_x := px(8 if deck_collapsed else 10)
+	var pad_x := px(10 if deck_collapsed else 14)
 	var pad_y := px(6 if deck_collapsed else 8)
 	var x := r.position.x + pad_x
 	var y := r.position.y + pad_y
@@ -1056,11 +1085,10 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 	var count := weapons.size()
 	var step := floorf(h / maxf(1.0, float(count)))
 	var mine: bool = ship.get("side") == "player" and mine_turn() and ask.is_empty()
+	var rule_inset := px(4)
 
 	for i in count:
 		var gun: Dictionary = weapons[i]
-		if i > 0:
-			_line(Vector2(x, y), Vector2(x + w, y), Color(GS.SHEET_HAIR, 0.55), 1.0)
 		var hit_v := int(gun.get("hit", -1))
 		var why := str(gun.get("why", ""))
 		var dist := int(gun.get("distance", -1))
@@ -1068,55 +1096,8 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		var active := bool(gun.get("armed", false))
 		var is_flak := str(gun.get("kind", "")) == "flak"
 		var is_best := hit_v >= 0 and int(gun.get("i", -1)) == int(target.get("gun_index", -2))
-
-		var col := TEXT if hit_v >= 0 or (dist < 0 and bool(gun.get("ready", false))) else TEXT2
-		var cy := y + step * 0.5
-		var ty := roundf(cy - _text_h(f_med, 17) * 0.5)
-
-		var arc_id := Icons.arc(str(gun.get("arc", "T")))
-		var ic_sz := 20.0
-		_glyph(arc_id, Vector2(x, roundf(cy - px(ic_sz) * 0.5)), ic_sz, EMBER if active else col)
-
-		var right_used := 0.0
-		if why == "offline":
-			right_used = _right(x + w, ty, "OFFLINE", f_num, 17, TEXT3, "join")
-		elif why.begins_with("reloading "):
-			right_used = _right(x + w, ty, "CD " + why.get_slice(" ", 1), f_num, 17, TEXT2)
-		elif why == "fired":
-			right_used = _right(x + w, ty, "FIRED", f_num, 17, TEXT3, "join")
-		elif is_flak:
-			right_used = _right(x + w, ty, "Defense", f_num, 17, TEXT2)
-		elif hit_v >= 0:
-			var seg_w := px(6 if deck_collapsed else 8)
-			var seg_h := px(10)
-			var seg_gap := px(2)
-			var bar_w := 5.0 * seg_w + 4.0 * seg_gap
-			var bar_x := x + w - bar_w
-			var bar_y := roundf(cy - seg_h * 0.5)
-			var lit := clampi(roundi(float(hit_v) / 20.0), 0, 5)
-			var tex_lit := H5.theme_tex("odds_seg_ember" if (is_best or active) else "odds_seg_lit")
-			var tex_empty := H5.theme_tex("odds_seg_empty")
-			for s_i in 5:
-				_tex(tex_lit if s_i < lit else tex_empty, Rect2(bar_x + s_i * (seg_w + seg_gap), bar_y, seg_w, seg_h))
-			var pct_fs := 17.0 if (deck_collapsed or count > 4) else 18.0
-			var pct_y := roundf(cy - _text_h(f_num, pct_fs) * 0.5)
-			var pct_w := _right(bar_x - px(6), pct_y, "%d%%" % hit_v, f_num, pct_fs, EMBER if (is_best or active) else TEXT)
-			right_used = bar_w + px(6) + pct_w
-		elif dist > max_dist or why == "out of range":
-			right_used = _right(x + w, ty, "OUT OF RANGE", f_num, 17, TEXT2)
-		elif why == "no enemy in arc" or why == "out of arc":
-			right_used = _right(x + w, ty, "OUT OF ARC", f_num, 17, TEXT2)
-		elif why == "line blocked":
-			right_used = _right(x + w, ty, "BLOCKED", f_num, 17, TEXT2)
-		elif dist >= 0 and why not in ["", "ready"]:
-			right_used = _right(x + w, ty, "NO SHOT", f_num, 17, TEXT2)
-		else:
-			right_used = _right(x + w, ty, "READY", f_num, 17, TEXT2)
-
 		var nm := str(gun.get("name", ""))
-		var name_x := x + px(ic_sz) + px(6)
-		var name_room := maxf(px(40), w - (px(ic_sz) + px(6)) - right_used - px(8))
-		_text(name_x, ty, _trim(nm, f_med, 17, name_room), f_med, 17, EMBER if active else col)
+		var wi := int(gun.get("i", 0))
 
 		var tip := nm + ": " + plain(str(gun.get("desc", "")))
 		if dist >= 0 and not is_flak:
@@ -1127,113 +1108,196 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			tip += "\n" + ("Free: it can fire every round." if gun.cost == "free" else "Cooldown: %s rounds before it fires again." % str(gun.cost).trim_prefix("CD "))
 		if str(gun.get("arc_tip", "")) != "":
 			tip += "\n" + str(gun.arc_tip)
-		var wi := int(gun.get("i", 0))
 		if is_flak:
 			tip += "\nPoint defense: it fires on its own at incoming torpedoes and strike craft in range. It never aims at a ship."
 		elif mine:
 			tip += "\nClick or press %d to fire this gun alone%s." % [wi + 1, " (armed now)" if active else ""]
-		_hit(Rect2(x, y, w, step), "arm" if mine and not is_flak else "", wi, tip)
+		# The row's lift sits between the hairline rules, a little wider than the words.
+		var row_r := Rect2(x - px(6), y + px(2), w + px(12), step - px(4))
+		var hi := _hit(row_r, "arm" if mine and not is_flak else "", wi, tip)
+		_panel(row_r, "row_active" if active else "row", active, hi)
+		if i > 0 and not active and not bool(weapons[i - 1].get("armed", false)):
+			_line(Vector2(x + rule_inset, y), Vector2(x + w - rule_inset, y), Color(GS.SHEET_HAIR, 0.55), 1.0)
+
+		var col := TEXT if hit_v >= 0 or (dist < 0 and bool(gun.get("ready", false))) else TEXT2
+		var cy := y + step * 0.5
+		var ty := roundf(cy - _text_h(f_med, 17) * 0.5)
+		var in_x := x + (px(6) if active else 0.0)   # the engaged button's rim never touches the icon
+		var in_w := w - (px(12) if active else 0.0)
+
+		var arc_id := Icons.arc(str(gun.get("arc", "T")))
+		var ic_sz := 20.0
+		_glyph(arc_id, Vector2(in_x, roundf(cy - px(ic_sz) * 0.5)), ic_sz, EMBER if active else col)
+
+		var right_used := 0.0
+		var rx := in_x + in_w
+		if why == "offline":
+			right_used = _right(rx, ty, "OFFLINE", f_num, 17, TEXT3, "join")
+		elif why.begins_with("reloading "):
+			right_used = _right(rx, ty, "CD " + why.get_slice(" ", 1), f_num, 17, TEXT2)
+		elif why == "fired":
+			right_used = _right(rx, ty, "FIRED", f_num, 17, TEXT3, "join")
+		elif is_flak:
+			right_used = _right(rx, ty, "Defense", f_num, 17, TEXT2)
+		elif hit_v >= 0:
+			var seg_w := px(6 if deck_collapsed else 8)
+			var seg_h := px(10)
+			var seg_gap := px(2)
+			var bar_w := 5.0 * seg_w + 4.0 * seg_gap
+			var bar_x := rx - bar_w
+			var bar_y := roundf(cy - seg_h * 0.5)
+			var lit := clampi(roundi(float(hit_v) / 20.0), 0, 5)
+			var tex_lit := H5.theme_tex("odds_seg_ember" if (is_best or active) else "odds_seg_lit")
+			var tex_empty := H5.theme_tex("odds_seg_empty")
+			for s_i in 5:
+				_tex(tex_lit if s_i < lit else tex_empty, Rect2(bar_x + s_i * (seg_w + seg_gap), bar_y, seg_w, seg_h))
+			var pct_fs := 17.0 if (deck_collapsed or count > 4) else 18.0
+			var pct_y := roundf(cy - _text_h(f_num, pct_fs) * 0.5)
+			var pct_w := _right(bar_x - px(8), pct_y, "%d%%" % hit_v, f_num, pct_fs, EMBER if (is_best or active) else TEXT)
+			right_used = bar_w + px(8) + pct_w
+		elif dist > max_dist or why == "out of range":
+			right_used = _right(rx, ty, "OUT OF RANGE", f_num, 17, TEXT2)
+		elif why == "no enemy in arc" or why == "out of arc":
+			right_used = _right(rx, ty, "OUT OF ARC", f_num, 17, TEXT2)
+		elif why == "line blocked":
+			right_used = _right(rx, ty, "BLOCKED", f_num, 17, TEXT2)
+		elif dist >= 0 and why not in ["", "ready"]:
+			right_used = _right(rx, ty, "NO SHOT", f_num, 17, TEXT2)
+		else:
+			right_used = _right(rx, ty, "READY", f_num, 17, TEXT2)
+
+		var name_x := in_x + px(ic_sz) + px(ICON_GAP)
+		var name_room := maxf(px(40), in_w - (px(ic_sz) + px(ICON_GAP)) - right_used - px(12))
+		_text(name_x, ty, _trim(nm, f_med, 17, name_room), f_med, 17, EMBER if active else col)
 		y += step
 
 
 # ---------------------------------------------------------------- Bottom-Right Lower: Orders Panel (H8-1 & H8-5)
+# Issue 3370 run 5, the ST-3 button language (Ryan Dec 13) through the Tier 3 kit:
+#   H8-1:  [ action row, only for a plan's Confirm, Classic End turn or the Teaching tips prompt ]
+#          [ orders in two padded columns: icon, label, keycap pill ]
+#          [ End ship (the ember-barred primary) Space ] [ Next ship Tab ] [ collapse ]
+#   H8-5:  [ END SHIP or CONFIRM PLAN ............ ] [ expand ]
+#          [ icon-only orders in one row ]
+#          [ End ship ] [ Next ship ]   (only while a plan is open)
+# End ship and Next ship never move when a plan opens (issue 3737); the panel grows upward instead.
+
+func _teach() -> bool:
+	return bool(card.get("teach", false))
+
+
+# What the action row holds: "action" (a confirm, Classic End turn, or H8-5's End ship), "prompt" (the how-to line, only
+# with Teaching tips on) or "" (no row on H8-1; H8-5 always keeps the row for its expand button).
+func _action_row(primary: Dictionary) -> String:
+	var p_act := str(primary.get("act", ""))
+	var in_footer := _ship_footer(primary) and p_act in ["end", "next"] and bool(_button_data(p_act).get("on", false))
+	if not primary.is_empty() and not in_footer:
+		return "action"
+	if _teach() and mine_turn() and ask.is_empty():
+		return "prompt"
+	return ""
+
+
+func _has_action_row(primary: Dictionary) -> bool:
+	return deck_collapsed or _action_row(primary) != ""
+
+
+func _cell_h() -> float:
+	return px(BTN_H_MICRO if deck_collapsed else BTN_H)
+
 
 func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[Dictionary]) -> float:
-	var pad_y := px(8 if deck_collapsed else 10)
-	var primary_h := px(40 if deck_collapsed else 44)
-	var total := pad_y * 2.0 + primary_h
-	if _keys_line(primary, panel_w - px(8 if deck_collapsed else 10) * 2.0) != "":
-		total += px(4) + ceilf(_text_h(f_body, 17))
-	var gap := px(5)
+	var pad := px(PANEL_PAD)
+	var iw := panel_w - pad * 2.0
+	var total := pad * 2.0
+	var parts := 0
+	if _has_action_row(primary):
+		total += px(ACTION_H)
+		parts += 1
+		if _keys_line(primary, iw) != "":
+			total += px(4) + ceilf(_text_h(f_body, 17))
 	if not orders.is_empty():
-		var rows_n := _order_row_count(panel_w - pad_y * 2.0, orders.size())
-		var cell_h := px(40 if deck_collapsed else 36)
-		total += px(6) + rows_n * cell_h + maxi(0, rows_n - 1) * gap
+		var rows_n := _order_row_count(iw, orders.size())
+		total += rows_n * _cell_h() + maxi(0, rows_n - 1) * px(BTN_GAP)
+		parts += 1
 	if _ship_footer(primary):
-		total += px(6) + px(34)
+		total += px(BTN_H)
+		parts += 1
+	total += maxi(0, parts - 1) * px(SECTION_GAP)
 	return ceilf(total)
 
 
 # Issue 3737 (Tier 1A) in the H8 deck: on H8-1 End ship and Next ship always sit in one fixed footer row with their
-# quiet Space and Tab keys, so a plan never moves them; H8-5 keeps them in the icon row unless a plan is open.
+# Space and Tab keycaps, so a plan never moves them; H8-5 keeps End ship in its action row unless a plan is open.
 func _ship_footer(primary: Dictionary) -> bool:
 	return not deck_collapsed or str(primary.get("act", "")) == "confirm"
+
+
+func _micro_cols(inner_w: float) -> int:
+	return maxi(4, mini(8, int(floorf((inner_w + px(BTN_GAP)) / px(48)))))
 
 
 func _order_row_count(inner_w: float, count: int) -> int:
 	if count <= 0:
 		return 0
 	if deck_collapsed:
-		var max_cols := maxi(4, mini(8, int(floorf((inner_w + px(4)) / px(44)))))
-		return ceili(float(count) / float(max_cols))
-	var cols := 3 if count <= 9 else 4
-	return maxi(1, ceili(float(count) / float(cols)))
+		return ceili(float(count) / float(_micro_cols(inner_w)))
+	return ceili(float(count) / 2.0)
 
 
 func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> void:
 	_panel(r, "deck")
-	var pad_x := px(8 if deck_collapsed else 10)
-	var pad_y := px(8 if deck_collapsed else 10)
-	var ix := r.position.x + pad_x
-	var iy := r.position.y + pad_y
-	var iw := r.size.x - pad_x * 2.0
-	var primary_h := px(40 if deck_collapsed else 44)
+	var pad := px(PANEL_PAD)
+	var gap := px(BTN_GAP)
+	var ix := r.position.x + pad
+	var iy := r.position.y + pad
+	var iw := r.size.x - pad * 2.0
+	var row := _action_row(primary)
+	var show_foot := _ship_footer(primary)
+	var confirming := str(primary.get("act", "")) == "confirm"
+	var tog_w := px(40)
+	var cur_y := iy
 
-	# Top row: Primary ember action button + compact H8-1/H8-5 collapse toggle on the top-right corner.
-	var tog_w := px(34 if deck_collapsed else 38)
-	toggle_r = Rect2(ix + iw - tog_w, iy, tog_w, primary_h)
-	var tog_tip := "Expand deck (H8-1)\nShow labelled order buttons and the full ship diagram. Saved in settings." if deck_collapsed else \
-		"Compact deck (H8-5)\nSwitch orders to a single icon row with names and hotkeys on hover. Saved in settings."
-	var tog_hi := _hit(toggle_r, "deck_collapse", null, tog_tip)
-	_panel(toggle_r, "btn", false, tog_hi)
-	var tog_ic := 20.0
-	_glyph("deck_expand" if deck_collapsed else "deck_collapse",
-		Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(toggle_r.get_center().y - px(tog_ic) * 0.5)),
-		tog_ic, TEXT)
-
-	var act_w := maxf(px(80), iw - tog_w - px(6))
-	var act_r := Rect2(ix, iy, act_w, primary_h)
-	var footer := _ship_footer(primary)
-	var p_act := str(primary.get("act", ""))
-	# Classic End turn (and any order the footer does not carry) stays the big action
-	var in_footer := footer and p_act in ["end", "next"] and bool(_button_data(p_act).get("on", false))
-	if not primary.is_empty() and not in_footer:
-		_action_box(act_r, primary)
-	else:
-		# Nothing to confirm yet: a recessed well says how to start a plan (End ship waits in its fixed footer slot).
-		_panel(act_r, "well")
-		var say := "Click a hex to move or an enemy to aim" if mine_turn() and ask.is_empty() else ""
-		if say != "":
-			var sl := _trim(say, f_body, 17, act_w - px(16))
+	if _has_action_row(primary):
+		var act_h := px(ACTION_H)
+		var act_w := iw
+		if deck_collapsed:
+			toggle_r = Rect2(ix + iw - tog_w, iy, tog_w, act_h)
+			act_w = iw - tog_w - gap
+		var act_r := Rect2(ix, iy, act_w, act_h)
+		if row == "action":
+			_action_box(act_r, primary)
+		elif row == "prompt":
+			# Teaching tips only (issue 3370 run 5): a recessed well with the one-line how-to; keycaps teach the rest.
+			_panel(act_r, "well")
+			var sl := _trim("Click a hex to move, an enemy to aim", f_body, 17, act_w - px(24))
 			_text(roundf(act_r.get_center().x - _width(sl, f_body, 17) * 0.5), roundf(act_r.get_center().y - _text_h(f_body, 17) * 0.5),
 				sl, f_body, 17, TEXT2, "action_hint")
+		cur_y = iy + act_h
+		var keys_line := _keys_line(primary, iw)
+		if keys_line != "":
+			cur_y += px(4)
+			_text(roundf(ix + maxf(0.0, (iw - _width(keys_line, f_body, 17)) * 0.5)), cur_y, keys_line, f_body, 17, TEXT2, "keys")
+			cur_y += ceilf(_text_h(f_body, 17))
+		cur_y += px(SECTION_GAP)
 
-	var cur_y := iy + primary_h + px(4)
-	var keys_line := _keys_line(primary, iw)
-	if keys_line != "":
-		var kw := _width(keys_line, f_body, 17)
-		var kx := roundf(ix + maxf(0.0, (iw - kw) * 0.5))
-		_text(kx, cur_y, keys_line, f_body, 17, TEXT2, "keys")
-		cur_y += ceilf(_text_h(f_body, 17)) + px(4)
-	else:
-		cur_y += px(2)
-
-	var show_foot := footer
-	var confirming := str(primary.get("act", "")) == "confirm"
-	var foot_h := px(34)
-	var foot_y := r.end.y - pad_y - foot_h
-	var grid_h := maxf(px(36), (foot_y - px(6) if show_foot else r.end.y - pad_y) - cur_y)
-
+	var foot_h := px(BTN_H)
+	var foot_y := r.end.y - pad - foot_h
 	if not orders.is_empty():
-		_paint_orders_grid(Rect2(ix, cur_y, iw, grid_h), orders)
+		var grid_bottom := (foot_y - px(SECTION_GAP)) if show_foot else r.end.y - pad
+		_paint_orders_grid(Rect2(ix, cur_y, iw, maxf(_cell_h(), grid_bottom - cur_y)), orders)
 
 	if show_foot:
-		var half_w := floorf((iw - px(6)) * 0.5)
+		var foot_w := iw
+		if not deck_collapsed:
+			toggle_r = Rect2(ix + iw - tog_w, foot_y, tog_w, foot_h)
+			foot_w = iw - tog_w - gap
+		var half_w := floorf((foot_w - gap) * 0.5)
 		for i in 2:
 			var fid := "end" if i == 0 else "next"
 			var fb := _button_data(fid)
 			if bool(fb.get("on", false)):
-				var fr := Rect2(ix + i * (half_w + px(6)), foot_y, half_w, foot_h)
+				var fr := Rect2(ix + i * (half_w + gap), foot_y, half_w, foot_h)
 				var raw_txt := str(fb.text)
 				var tip_head := raw_txt if "(" in raw_txt else ("%s (%s)" % [raw_txt, "Space" if fid == "end" else "Tab"])
 				var tip_body := str(fb.get("tip", ""))
@@ -1241,12 +1305,24 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 					"act": fid, "label": _without_key(raw_txt), "on": true, "glyph": fid,
 					"tip": tip_head + ("\n" + tip_body if tip_body != "" else ""),
 					"active": false, "cooldown": 0, "key": "Space" if fid == "end" else "Tab", "quiet": confirming,
+					"primary": fid == "end" and not confirming,
 				}, false)
+
+	if toggle_r.has_area():
+		var tog_tip := "Expand deck\nLabelled orders and the full ship diagram. Saved in settings." if deck_collapsed else \
+			"Compact deck\nIcon-only orders: names and keys on hover. Saved in settings."
+		var tog_hi := _hit(toggle_r, "deck_collapse", null, tog_tip)
+		_panel(toggle_r, "btn", false, tog_hi)
+		var tog_ic := 20.0
+		var tcy := toggle_r.position.y + (toggle_r.size.y - px(SHADOW)) * 0.5
+		_glyph("deck_expand" if deck_collapsed else "deck_collapse",
+			Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(tcy - px(tog_ic) * 0.5)), tog_ic, TEXT)
 
 
 # The plan's key row (issue 1589 / 3001 UX07): at the 17 px floor; a short form when the full one does not fit.
+# Issue 3370 run 5: only with Teaching tips on; otherwise the Enter, Bksp and Esc keycaps on the buttons teach the keys.
 func _keys_line(primary: Dictionary, room: float) -> String:
-	if str(primary.get("act", "")) != "confirm":
+	if str(primary.get("act", "")) != "confirm" or not _teach():
 		return ""
 	var keys := plain(str(card.get("keys", "")))
 	if keys == "" or _width(keys, f_body, 17) <= room:
@@ -1262,12 +1338,12 @@ func _orders(x: float, y: float, w: float, h: float, primary: Dictionary) -> voi
 
 
 func _paint_orders_grid(r: Rect2, orders: Array[Dictionary]) -> void:
-	var gap := px(5)
+	var gap := px(BTN_GAP)
 	if deck_collapsed:
-		# H8-5: single horizontal row of icon-only beveled buttons (wraps only if > 8 orders at once).
-		var max_cols := maxi(4, mini(8, int(floorf((r.size.x + gap) / px(44)))))
+		# H8-5: one row of icon-only command buttons (wraps only past what the row holds).
+		var max_cols := _micro_cols(r.size.x)
 		var rows_n := ceili(float(orders.size()) / float(max_cols))
-		var row_h := floorf((r.size.y - gap * float(rows_n - 1)) / float(rows_n))
+		var row_h := minf(_cell_h(), floorf((r.size.y - gap * float(rows_n - 1)) / float(rows_n)))
 		var idx := 0
 		for row_i in rows_n:
 			var remain := orders.size() - idx
@@ -1279,11 +1355,11 @@ func _paint_orders_grid(r: Rect2, orders: Array[Dictionary]) -> void:
 				idx += 1
 		return
 
-	# H8-1: compact 3-column grid (4 columns only when > 9 orders) with inline icon + label.
-	var cols := 3 if orders.size() <= 9 else 4
+	# H8-1: two padded columns, so every label and its keycap have room.
+	var cols := 2
 	var rows_n := maxi(1, ceili(float(orders.size()) / float(cols)))
 	var cell_w := floorf((r.size.x - gap * float(cols - 1)) / float(cols))
-	var cell_h := floorf((r.size.y - gap * float(rows_n - 1)) / float(rows_n))
+	var cell_h := minf(_cell_h(), floorf((r.size.y - gap * float(rows_n - 1)) / float(rows_n)))
 	for i in orders.size():
 		var col_i := i % cols
 		var row_i := floori(float(i) / float(cols))
@@ -1291,21 +1367,54 @@ func _paint_orders_grid(r: Rect2, orders: Array[Dictionary]) -> void:
 		_order_button(br, orders[i], false)
 
 
+# The y of a word's top so its capitals sit optically centred at cy (a face's middle, above the art's drop shadow).
+func _centred_y(cy: float, f: Font, fs: float, cap: float) -> float:
+	return roundf(cy + px(fs) * cap * 0.5 - f.get_ascent(int(px(fs))))
+
+
+# A keycap pill whose right edge is at x_right, its key's baseline on `baseline` (issue 3737: the key shares its label's
+# baseline). Returns the pill's width. A dim cap marks a key whose order is unavailable.
+func _keycap(x_right: float, baseline: float, key: String, dim := false) -> float:
+	var shown: String = T3.KEYCAP_TEXT.get(key, key)
+	var tw := _width(shown, f_num, 17)
+	var cap_h := px(KEYCAP_H)
+	var cap_w := maxf(cap_h, tw + px(KEYCAP_PAD) * 2.0)
+	# the face (above the 3.6 px front lip) centres on the key's capitals
+	var cap_mid := baseline - px(17) * 0.38
+	var face_h := cap_h - px(3)
+	var cap_r := Rect2(roundf(x_right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
+	_panel(cap_r, "keycap_dim" if dim else "keycap")
+	var asc := f_num.get_ascent(int(px(17)))
+	_text(roundf(cap_r.get_center().x - tw * 0.5), baseline - asc, shown, f_num, 17, TEXT3 if dim else TEXT2, "join" if dim else "key")
+	return cap_w
+
+
 func _action_box(r: Rect2, a: Dictionary) -> void:
 	var hi := _hit(r, a.act, null, str(a.tip), true)
-	# Issue 3737: an executable plan is the one filled ember button; any other confirm (or the H8-5 End ship) is a
-	# raised button in ember ink, so Confirm plan always outranks it.
+	# Issue 3737: an executable plan is the one filled ember button; any other confirm (or the H8-5 End ship) is the
+	# ember-barred primary in ember ink, so Confirm plan always outranks it.
 	var planned: bool = bool(a.get("planned", false))
 	if str(a.act) == "confirm":
 		marks.append({"k": "action", "r": r, "planned": planned})
-	_panel(r, "ember" if planned else "btn", false, hi)
-	var fs := 28.0 if deck_collapsed else 30.0
+	_panel(r, "ember" if planned else "primary", false, hi)
+	var key := "Enter" if str(a.act) == "confirm" else ("Space" if str(a.act) == "end" else ("Tab" if str(a.act) == "next" else ""))
+	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
+	var fs := 28.0
 	var lab := str(a.label).to_upper()
-	while fs > 28.0 and _width(lab, f_name, fs) > r.size.x - px(16):
-		fs -= 1.0
-	lab = _trim(lab, f_name, fs, r.size.x - px(16))
+	var baseline := _centred_y(cy, f_name, fs, CAP_NAME) + f_name.get_ascent(int(px(fs)))
+	var cap_w := 0.0
+	var left := r.position.x + px(BTN_PAD if planned else PRIMARY_PAD)
+	if key != "":
+		# the keycap only where the whole label still fits beside it (the tip always names the key)
+		var shown: String = T3.KEYCAP_TEXT.get(key, key)
+		var want_w := maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0)
+		if _width(lab, f_name, fs) + want_w + px(ICON_GAP) <= r.end.x - px(BTN_PAD) - left:
+			cap_w = _keycap(r.end.x - px(BTN_PAD), roundf(baseline - (px(fs) * CAP_NAME - px(17) * 0.76) * 0.5), key)
+	var right := r.end.x - px(BTN_PAD) - (cap_w + px(ICON_GAP) if cap_w > 0.0 else 0.0)
+	lab = _trim(lab, f_name, fs, right - left)
 	var lw := _width(lab, f_name, fs)
-	_text(roundf(r.get_center().x - lw * 0.5), roundf(r.get_center().y - _text_h(f_name, fs) * 0.5), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
+	var lx := roundf(clampf(r.get_center().x - lw * 0.5, left, maxf(left, right - lw)))
+	_text(lx, _centred_y(cy, f_name, fs, CAP_NAME), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
 func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
@@ -1342,7 +1451,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				"tip": tip_head + ("\n" + body if body != "" else ""),
 				"glyph": key if id in ["rotl", "rotr"] else Icons.order(key),
 				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0)),
-				"key": "Q" if id == "rotl" else ("E" if id == "rotr" else ""),
+				"key": ORDER_KEYS.get(id, ""),
 			}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var cmd_name := str(cmd.get("label", "Command"))
@@ -1355,7 +1464,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 		by_slot["command"] = {
 			"act": "command", "label": cmd_name,
 			"on": bool(cmd.get("ready", false)), "glyph": Icons.order(str(cmd.get("id", "command"))),
-			"tip": tip, "active": bool(cmd.get("active", false)), "cooldown": 0,
+			"tip": tip, "active": bool(cmd.get("active", false)), "cooldown": 0, "key": "C",
 		}
 	for id in ["undo", "cancel"]:
 		var b := _button_data(id)
@@ -1366,7 +1475,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			var body := str(b.get("tip", "Take back the last step." if id == "undo" else "Cancel the current plan."))
 			by_slot[id] = {
 				"act": id, "label": "Undo" if id == "undo" else _without_key(raw), "on": true, "glyph": id,
-				"tip": head + ("\n" + body if body != "" else ""), "active": false, "cooldown": 0,
+				"tip": head + ("\n" + body if body != "" else ""), "active": false, "cooldown": 0, "key": hk,
 			}
 	var p_act := str(primary.get("act", ""))
 	if not _ship_footer(primary):
@@ -1381,13 +1490,17 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				var body := str(b.get("tip", ""))
 				by_slot[id] = {
 					"act": id, "label": _without_key(raw), "on": true, "glyph": id,
-					"tip": head + ("\n" + body if body != "" else ""), "active": false, "cooldown": 0,
+					"tip": head + ("\n" + body if body != "" else ""), "active": false, "cooldown": 0, "key": hk,
 				}
 	var out: Array[Dictionary] = []
 	for slot in ORDER_SLOTS:
 		if by_slot.has(slot):
 			out.append(by_slot[slot])
 	return out
+
+
+# Every order that has a key shows it as a keycap (Neon r4 note: Brace had none); the H8-5 icons show it on hover.
+const ORDER_KEYS := {"brace": "B", "rotl": "Q", "rotr": "E", "ram": "X", "board": "G"}
 
 
 func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
@@ -1400,34 +1513,35 @@ func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
 		label = "%d rd" % cooldown
 		tip += "\nCooldown: %d round%s remaining." % [cooldown, "" if cooldown == 1 else "s"]
 	var hi := _hit(r, str(o.act) if enabled else "", o.get("arg"), tip)
-	var style := "btn_active" if active else ("btn" if enabled else "btn_disabled")
+	var quiet := bool(o.get("quiet", false)) and enabled and not active
+	var is_primary := bool(o.get("primary", false)) and enabled and not active
+	var style := "btn_active" if active else ("primary" if is_primary else ("btn" if enabled else "btn_disabled"))
 	_panel(r, style, active, hi)
 
 	var col := EMBER if active else (TEXT if enabled else TEXT3)
+	if quiet:
+		col = TEXT2   # issue 3737: with a plan open, End ship and Next ship step down a weight
 	var ic_sz := 20.0
+	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5   # the face's middle, above the drop shadow
 	if icon_only:
-		var gx := roundf(r.get_center().x - px(ic_sz) * 0.5)
-		var gy := roundf(r.get_center().y - px(ic_sz) * 0.5)
-		_glyph(str(o.glyph), Vector2(gx, gy), ic_sz, col)
+		_glyph(str(o.glyph), Vector2(roundf(r.get_center().x - px(ic_sz) * 0.5), roundf(cy - px(ic_sz) * 0.5)), ic_sz, col)
 		return
 
-	if bool(o.get("quiet", false)) and enabled and not active:
-		col = TEXT2   # issue 3737: with a plan open, End ship and Next ship step down a weight
-	var pad := px(5)
-	var gy := roundf(r.get_center().y - px(ic_sz) * 0.5)
-	_glyph(str(o.glyph), Vector2(r.position.x + pad, gy), ic_sz, col)
-	var tx := r.position.x + pad + px(ic_sz) + px(4)
-	var room := maxf(px(16), r.end.x - tx - px(4))
-	var ty := roundf(r.get_center().y - _text_h(f_med, 17) * 0.5)
-	# Issue 3737: the quiet Azeret Mono shortcut sits at the right of its own command on the label's baseline.
+	var left := r.position.x + px(PRIMARY_PAD if is_primary else BTN_PAD)
+	_glyph(str(o.glyph), Vector2(left, roundf(cy - px(ic_sz) * 0.5)), ic_sz, col)
+	var tx := left + px(ic_sz) + px(ICON_GAP)
+	var ty := _centred_y(cy, f_med, 18, CAP_MED)
+	var baseline := ty + f_med.get_ascent(int(px(18)))
+	var right := r.end.x - px(8)
 	var key := str(o.get("key", "")) if cooldown <= 0 else ""
 	if key != "":
-		var kw := _width(key, f_num, 17)
-		if _width(label, f_med, 17) + px(8) + kw <= room:
-			var baseline: float = ty + f_med.get_ascent(int(px(17)))
-			_text(r.end.x - px(7) - kw, baseline - f_num.get_ascent(int(px(17))), key, f_num, 17, TEXT2, "key")
-			room -= kw + px(8)
-	_text(tx, ty, _trim(label, f_med, 17, room), f_med, 17, col, "join" if col == TEXT3 else "")
+		var shown: String = T3.KEYCAP_TEXT.get(key, key)
+		var cap_w := maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0)
+		# The keycap goes only where the label still reads whole beside it (the tip always names the key).
+		if _width(label, f_med, 18) + px(ICON_GAP) + cap_w <= right - tx:
+			_keycap(right, baseline, key, not enabled)
+			right -= cap_w + px(ICON_GAP)
+	_text(tx, ty, _trim(label, f_med, 18, maxf(px(16), right - tx)), f_med, 18, col, "join" if col == TEXT3 else "")
 
 
 # ---------------------------------------------------------------- Enemy Turn Right Stack
@@ -1809,17 +1923,31 @@ func _paint_panel(m: Dictionary) -> void:
 			draw_style_box(H5.well_box(), r)
 		"card":
 			draw_style_box(H5.card_box(), r)
+		# Issue 3370 run 5: every deck button is the Tier 3 kit's ST-3 command button (authored, baked art).
 		"ember":
 			var st := "pressed" if is_prs else ("hover" if is_hov else "normal")
-			draw_style_box(H5.ember_box(st), r)
+			draw_style_box(T3.cmd_box("ember", st, k), r)
+		"primary":
+			var st := "pressed" if is_prs else ("hover" if is_hov else "normal")
+			draw_style_box(T3.cmd_box("primary", st, k), r)
 		"btn":
 			var st := "pressed" if is_prs else ("hover" if is_hov else "normal")
-			draw_style_box(H5.btn_box(st), r)
+			draw_style_box(T3.cmd_box("cmd", st, k), r)
 		"btn_active":
-			var st := "pressed" if is_prs else ("hover" if is_hov else "active")
-			draw_style_box(H5.btn_box(st), r)
+			draw_style_box(T3.cmd_box("cmd", "pressed" if is_prs else "active", k), r)
 		"btn_disabled":
-			draw_style_box(H5.btn_box("disabled"), r)
+			draw_style_box(T3.cmd_box("cmd", "disabled", k), r)
+		"row", "row_active":
+			# a weapon row: words on the deck face; a row you can fire lifts on hover, the armed gun stays engaged
+			var live := hi >= 0 and hi < hits.size() and str(hits[hi].act) != ""
+			if live and is_prs:
+				draw_style_box(T3.cmd_box("cmd", "pressed", k), r)
+			elif style == "row_active":
+				draw_style_box(T3.cmd_box("cmd", "active", k), r)
+			elif live and is_hov:
+				draw_style_box(T3.cmd_box("cmd", "hover", k), r)
+		"keycap", "keycap_dim":
+			draw_style_box(T3.keycap_box(k, style == "keycap_dim"), r)
 		"shield_track":
 			draw_style_box(H5.shield_bar_track_box(), r)
 		"shield_fill":
