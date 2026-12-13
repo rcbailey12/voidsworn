@@ -254,7 +254,8 @@ func _draw() -> void:
 		var a1 := BOW_SCREEN_RAD + deg_to_rad(float(w["end_deg"]))
 		var fill_col := Color(SYTheme.ARC_FILL, 0.62) if hi else SYTheme.ARC_FILL
 		var edge_col := Color(SYTheme.ARC_OVERLAP_EDGE, 0.98) if hi else SYTheme.ARC_EDGE
-		_draw_sector(center, inner_r, rad, a0, a1, fill_col, edge_col, stroke_hi if hi else stroke)
+		# A short-ranged cone never draws inside out: its inner edge stays within its own reach.
+		_draw_sector(center, minf(inner_r, rad * 0.6), rad, a0, a1, fill_col, edge_col, stroke_hi if hi else stroke)
 		var opt_hex := int(w["opt_range"])
 		if opt_hex < int(w["max_range"]):
 			var opt_r := float(opt_hex) * px_per_hex
@@ -265,7 +266,7 @@ func _draw() -> void:
 		var rad := float(ov["max_range"]) * px_per_hex
 		var a0 := BOW_SCREEN_RAD + deg_to_rad(float(ov["start_deg"]))
 		var a1 := BOW_SCREEN_RAD + deg_to_rad(float(ov["end_deg"]))
-		_draw_sector(center, inner_r, rad, a0, a1, SYTheme.ARC_OVERLAP_FILL, SYTheme.ARC_OVERLAP_EDGE, stroke_hi)
+		_draw_sector(center, minf(inner_r, rad * 0.6), rad, a0, a1, SYTheme.ARC_OVERLAP_FILL, SYTheme.ARC_OVERLAP_EDGE, stroke_hi)
 
 	# 4. All-round / point-defence flak rings (full 360 deg dashed ring clearing the hull)
 	for w: Dictionary in _weapons:
