@@ -320,8 +320,14 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
 
-# Sunward recipe codes whose sheets still call forged_plates (the strike craft): they keep the old finish.
-OLD_STRAKES = frozenset(('voidsworn_SB4', 'voidsworn_SF3'))
+# Sunward recipe codes whose sheets still call forged_plates: they keep the old finish (painted rivets). Issue 3794: the bomber
+# SB4 moved to forged scale (its old strakes could not reach the detail floor, 0.204 albedo and 1.16 deg relief at 4096);
+# the fighter SF3 keeps its strakes, which read better on the thin blade than forged scale did (0.165 in the cloud bake).
+OLD_STRAKES = frozenset(('voidsworn_SF3',))
+# Issue 3794: the old finish carries the forged finish's hammered tone in the iron (colour_grain, issue 3155 run 2), at a
+# finer scale than the capitals' 75 because a strike craft's plates fill far more of its unit length; SF3 0.213 to 0.226 in
+# the cloud 2048 bake. Its painted rivets stay.
+OLD_STRAKES_TONE = dict(colour_grain=.30, colour_grain_scale=150.)
 
 
 def for_ship(code):
@@ -331,11 +337,13 @@ def for_ship(code):
     its calm plates). Unknown or missing codes keep the plain stack, and so do the hulls still built with the old straight
     strakes (OLD_STRAKES: their geometry has no lames, so they keep their painted rivets until they are rebuilt; Artoo on
     PR 3159)."""
-    if not code or code in OLD_STRAKES:
-        return None
-
     from functools import partial
     from types import SimpleNamespace
+
+    if not code:
+        return None
+    if code in OLD_STRAKES:
+        return SimpleNamespace(**{**globals(), 'LAYERS': dict(LAYERS, **OLD_STRAKES_TONE)})
 
     # run 22 (Neon's r21 look: the relief floor passed by 0.004 deg): a deeper, broader hammered and rolled breakup in the
     # Vigil's iron (the grain layer's normal only; no colour, no seams), so grazing light breaks up on the broad plates
@@ -345,6 +353,10 @@ def for_ship(code):
     layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
                   parts_patchwork=1.0, colour_grain=.24, colour_grain_scale=75.)
     panels = vigil_panel_nodes
+    if code == 'voidsworn_SB4':
+        # issue 3794: the bomber's lames are cut at craft size (forged_scale min_scale), so its plates are a large share of
+        # its length; the same hammered tone at a finer scale and a little deeper (0.229 to 0.24 in the cloud 2048 bake)
+        layers = dict(layers, **dict(OLD_STRAKES_TONE, colour_grain=.32))
     if code == 'V16_37':
         # the approved Vigil (2851 r22/r23, R547) keeps its recipe exactly: it passes the floor without the lift (0.246),
         # and the lift showed as a faint mottle in the no-drift crops (Artoo on b99ed299; board/1207/3155r2)

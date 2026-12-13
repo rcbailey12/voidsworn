@@ -275,8 +275,22 @@ def build(K):
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
 
     # ---------- the forged plating, laid last so every mount has claimed its ground (keep-outs) ----------
+    # issue 3794: the low radiator fin (R302 run 2) kept the old spire tower's round keep-out, so the cladding left a bare
+    # disc about 0.17 of the length across on the stern roof round a fin 0.012 wide (the flattest skin in the cloud detail
+    # check). The fin's own footprint (its shoe, n -0.183 to -0.282, 0.006 either side) is what the plates are cut round.
+    r1 = Vector((U(SX), 0.0, U(top_z(SX) / LENGTH)))
+
+    def fin_hit(pc, hd):
+        return U(-0.282) - hd * 0.6 < pc.x < U(-0.183) + hd * 0.6 and abs(pc.y) < U(0.006) + hd * 0.6
+
+    # issue 3794: the two drives' keep-outs are centred aft of the stern face (their cowls stand out of it), yet their spheres
+    # reached forward over the stern roof and dropped its plates; the cladding on the hull (all of it forward of the stern
+    # face) is cut only round fittings on the hull itself.
+    x_stern = U(ST[-1][0])
+
     def keep(pc, hd):
-        return any((pc - c_).length < r_ + hd * 0.6 for c_, r_ in K.keepouts)
+        return any(fin_hit(pc, hd) if (c_ - r1).xy.length < 1e-6 else (pc - c_).length < r_ + hd * 0.6
+                   for c_, r_ in K.keepouts if c_.x > x_stern)
     for nm_, rs_, spec in plate_jobs:
         acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
                                                tri=spec.get('tri', False), rr=spec['rr'], unit=spec['unit'])

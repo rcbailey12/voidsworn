@@ -2744,7 +2744,7 @@ def _ring_section(rings):
 def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, keep=None, tri=False, offset=True,
                  step_every=5, rr=.026, closed=True, unit=SCALE_UNIT, *, clear=(), bands=None, audit=None, frames=None,
                  openings=(), seats=(), quarters='auto', max_courses=None, force_clinker=False, accent_mat='sun_gold',
-                 **_old):
+                 min_scale=.35, **_old):
     """Sunward forged scale over a loft's facets (see the note above). Same arguments and return as forged_plates:
     ({mat: (V, F)}, rivets (V, F), laid). clear: fittings (centre, radius[, half length]) the cladding is cut round (pass the
     sheet kit's keepouts); keep is the old strake test and is not used. bands: x stations for clean bands, None to place
@@ -2753,13 +2753,15 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     lapping over the cut course ends so no run stops short of its fitting with bare hull between (fitting_seat).
     quarters: 'auto' lays chevron lames only on ends that actually taper sharply (< 60 percent of max width), False keeps
     pure clinker courses end to end. max_courses: optional cap on courses per facet. force_clinker: lay longitudinal courses
-    even on narrow level facets (for gallery brows and narrow prongs)."""
+    even on narrow level facets (for gallery brows and narrow prongs). min_scale: the smallest lame scale (a share of the
+    Vigil's); 0.35 keeps every hull's lames as they were, a strike craft passes less so its lames follow its own unit
+    (issue 3794: SB4 at 0.15)."""
     rings = [list(r) for r in rings]
     if len(rings) < 2:
         return {m: ([], []) for m in tuple(mats)}, ([], []), 0
     if rings[0][0][0] < rings[-1][0][0]:
         rings.reverse()
-    s = max(.35, unit / SCALE_UNIT)
+    s = max(min_scale, unit / SCALE_UNIT)
     spec = {k: v * s for k, v in LAME.items()}
     lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in SCALE_LAP.items()})
     deck_lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in DECK_LAP.items()})

@@ -226,11 +226,40 @@ def build(K):
         if m_ in bpy.data.materials:
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
 
-    def keep(pc, hd):
-        return any((pc - c_).length < r__ + hd * 0.6 for c_, r__ in K.keepouts)
+    # issue 3794: the rack housing's aft cap sits inside the closed hull (n 0.315, behind the hull's bow face at 0.40) where
+    # nothing can see it, yet it took bake texels and counted as skin; trim it (hidden faces only, standing order R553)
+    import bmesh
+    for ob_ in [o for o in bpy.data.objects if o.name.startswith('BT_mount_')]:
+        bm = bmesh.new(); bm.from_mesh(ob_.data)
+        mw = ob_.matrix_world; rot = mw.to_3x3()
+        dead = [f for f in bm.faces if (rot @ f.normal).normalized().x < -0.9 and (mw @ f.calc_center_median()).x < U(0.40) - 1e-4]
+        if dead:
+            bmesh.ops.delete(bm, geom=dead, context='FACES'); bm.to_mesh(ob_.data); ob_.data.update()
+        bm.free()
+
+    # issue 3794: the cassette's fitted box runs from its face (n 0.47) back to n 0.31, but aft of the hull's bow face (n 0.40)
+    # it is buried inside the hull, under the shell; cutting the cladding round that buried part left the bow tenth of the
+    # deck, chamfers and belly as bare plate. The cladding is cut round only the part ahead of the bow face.
+    x_bow = U(ST[0][0])
+
+    def ahead_of_bow(c, hl_at):
+        x0 = c[0][0]
+        if x0 + c[hl_at] <= x_bow or x0 - c[hl_at] >= x_bow:
+            return c
+        fore = x0 + c[hl_at]
+        c = list(c)
+        c[0] = ((x_bow + fore) / 2,) + tuple(c[0][1:]); c[hl_at] = (fore - x_bow) / 2
+        return tuple(c)
+    plate_clear = [ahead_of_bow(c, 2) if not callable(c) and len(c) >= 4 else c for c in K.plate_clear()]
+    plate_seats = [ahead_of_bow(c, 1) for c in K.plate_seats()]
+
+    # issue 3794: the bomber is clad in the Sunward kit default, forged scale (issue 3155), not the old straight strakes: the
+    # strakes left its skin under the detail floor (cloud 4096: 0.159 albedo contrast, 1.23 deg relief). min_scale 0.15 lets
+    # the lames follow this craft's own plating unit (U(0.07), about 0.16 of the Vigil's) instead of the kit's 0.35 floor,
+    # which laid capital-sized lames on a 1.6-long craft.
     for nm_, rs_, spec in plate_jobs:
-        acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
-                                               tri=spec.get('tri', False), rr=spec['rr'], unit=spec['unit'], closed=spec.get('closed', True))
+        acc, (RV, RF), laid = HP.forged_scale(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'],
+                                              closed=spec.get('closed', True), unit=spec['unit'], clear=plate_clear, seats=plate_seats, min_scale=0.15)
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('SB4_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')
