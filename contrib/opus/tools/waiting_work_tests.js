@@ -129,6 +129,13 @@ const reviews = analyzeWaiting({
 assert.deepEqual(reviews.needsFix.map(x => x.pr), [41, 43, 45, 42, 46]);
 assert.deepEqual(reviews.unreviewed.map(x => x.pr), [47, 49]);
 assert.match(reportWaiting(reviews), /## Needs fix \(5\)/);
+// Artoo on PR 3905: Neon's delta-look opener at the head is a blocker; a plain look status note is not a review.
+const lookOpener = analyzeWaiting({ pulls: [pr(51), pr(52)], comments: [
+  note(51, 1, 'Neon look r3 (delta): **FIX FIRST** (head `abcdef12`, code `e652805d`)'),
+  note(52, 1, 'Neon look started on abcdef12, pictures next'),
+] }, now);
+assert.deepEqual(lookOpener.needsFix.map(x => x.pr), [51]);
+assert.deepEqual(lookOpener.unreviewed.map(x => x.pr), [52]);
 const look = { target: 101, pin: 'abcdef12', pr: 71, file: 'look.md', verdict: 'FIX FIRST', at: t(4) };
 const withLook = { openIssues: [job(101, ['opus'], '## THIS IS THE JOB NOW')], reviews: [look],
   pulls: [pr(61, { body: 'Refs #101', draft: true })] };

@@ -224,7 +224,8 @@ function reportWaiting(w) {
 }
 
 // A worker reply or a link to a different commit is not a review pin. Use the opener and explicit verdict/head lines.
-const REVIEW_OPENER = /^(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Codex|Astra)\b.{0,30}?\b(?:review|follow-up|verdict|audit)|Review\b|Verdict\b|MERGE\b|APPROVE\b|PASS\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
+// Neon's delta looks open "Neon look r3 (delta): FIX FIRST (head <sha>)" (PR 3841, Dec 13); a look note with no verdict changes nothing.
+const REVIEW_OPENER = /^(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Codex|Astra)\b.{0,30}?\b(?:review|look|follow-up|verdict|audit)|Review\b|Verdict\b|MERGE\b|APPROVE\b|PASS\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
 function reviewHeader(body) {
   const lines = (body || '').trim().replace(/[*`]/g, '').split(/\r?\n/);
   return [lines[0], ...lines.slice(1).filter(l => /^(?:Verdict|Head|Commit|SHA)\s*:/i.test(l))].join(' ');
