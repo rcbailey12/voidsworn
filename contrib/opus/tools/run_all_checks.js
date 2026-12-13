@@ -228,7 +228,7 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
   add('tools/recipe/stage5_fail_selftest.js', [], 'normal', 600); // #873: stage 5 and bench 207 stop on a failed step; fake executables, static contract on other hosts
   add(OPUS + 'nem_direct_reads_report.js', [], 'normal', 300, false, true); // #364: report only, the count of direct save reads outside godot/campaign/
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);
-  add(OPUS + 'naming_lint_game.js', [], 'naming');
+  add(OPUS + 'naming_lint_game.js', [], 'naming', 600); // #3759: 134 s baseline, but two 300 s timeouts on PR 3761 beside the PC tool tests (88 s alone)
   add(OPUS + 'retired_names_lint.js', [], 'normal', 300, false, true); // #2339: live docs use current rules, seats and layouts
   add(OPUS + 'authored_fx_lint.js', [], 'normal', 300, true); // RULEBOOK 6.9a and 8.5a, authored effects and sound
   add(OPUS + 'look_template_check.js', [], 'normal', 300, true); // #3308: Ryan's bar on new or changed Neon reviews

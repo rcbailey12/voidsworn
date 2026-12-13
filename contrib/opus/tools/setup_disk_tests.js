@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { fixtureEnv } = require('./gpu_test_fixture');
 const { runNext } = require('../../../tools/pc/gpu_queue');
-const { reserveSetupDisk, releaseSetupDisk, setupPlan, stageDemand } = require('../../../tools/pc/gpu_slots');
+const { Slots, reserveSetupDisk, releaseSetupDisk, setupPlan, stageDemand } = require('../../../tools/pc/gpu_slots');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'setup disk '));
 const q = path.join(root, 'queue');
@@ -230,8 +230,95 @@ async function jobHead() {
   assert.equal(fs.readFileSync(ledger, 'utf8'), '{');
 }
 
+// Issue 3759 (Dec 13 2026, Artoo on #3222): two queued setup leases (cold 52, warm 12 GiB), C: 94.86 GiB free, each job
+// waiting on one shared GPU step. The bytes a finished checkout, import or export wrote are already gone from free space.
+async function progressReports() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'setup progress '));
+  for (const d of ['queue/running', 'queue/logs', 'queue/done']) fs.mkdirSync(path.join(home, d), { recursive: true });
+  fs.writeFileSync(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  const homeLedger = () => JSON.parse(fs.readFileSync(path.join(home, 'queue', 'logs', 'setup_disk.json')));
+  const ids = pids => new Map(pids.map(pid => [pid, { pid, startTime: 'fake time ' + pid, exe: 'fake.exe' }]));
+  let disk = 500;
+  const volumes = () => new Map([['C:\\', Math.round(disk * GiB)]]);
+  const slots = new Slots(home, ids, { measure: () => ({ ram: 64, vram: 16, disk, diskFloor: 30 }) });
+  const token = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
+  const queued = (job, plan, pid, n) => {
+    fs.writeFileSync(path.join(home, 'queue', 'running', job), 'fixture');
+    fs.writeFileSync(path.join(home, 'queue', 'logs', job + '.status.json'), JSON.stringify(
+      { status: 'running', attempt: 1, worker: { pid, start: 'fake time ' + pid } }));
+    return { token: token(n), job, plan, ownerPid: pid, attempt: 1 };
+  };
+  const at = (req, phase, extra = {}) => reserveSetupDisk(home, { ...req, phase, queuedStage: true, ...extra },
+    { identify: ids, floor: 30, readVolumes: volumes });
+  const left = job => homeLedger().find(l => l.job === job).volumes[0].remainingBytes / GiB;
+  const step = (req, pid) => ({ pid, startTime: 'fake time ' + pid, exe: 'fake.exe', mode: 'shared', weight: 1,
+    token: 'step-' + pid, issue: req.job, started: 'fake start', jobKey: req.job, queueToken: req.token,
+    needs: { ram: 1, vram: 1 } });
+  const chorus = queued('opus3752_readback.bat', 'cold', 11, 1);
+  const ui = queued('opus3755_ui.bat', 'warm', 12, 2);
+  const ship = queued('ship_b20_11.bat', 'cold', 13, 3);
+  for (const req of [chorus, ui]) assert((await at(req, 'setup', { queuedStage: false })).ok);
+  assert.deepEqual([left(chorus.job), left(ui.job)], [52, 12]);
+  disk = 94.86;
+  // Before the fix's reports, exactly the Dec 13 hold: 42 + 52 + 12 = 106.
+  assert.equal(await slots.step(step(chorus, 21)), null, 'the whole-job envelope still holds the cold job');
+  assert.equal(await slots.step(step(ui, 22)), null, 'and the warm job behind it');
+  // A GPU step is never read as setup done: the lease is unchanged after the refusals.
+  assert.deepEqual([left(chorus.job), left(ui.job)], [52, 12]);
+  // The head reports after its slot import and Stage 7 slotwrite end. Lowering needs no free-space check.
+  disk = 43;
+  const imported = await at(chorus, 'after_import');
+  assert(imported.ok && imported.lowered, JSON.stringify(imported));
+  assert.equal(left(chorus.job), 16);
+  disk = 94.86;
+  assert((await at(chorus, 'after_export')).lowered);
+  assert.equal(left(chorus.job), 12);
+  assert.equal(homeLedger().find(l => l.job === chorus.job).phase, 'after_export');
+  const warm = await at(ui, 'after_import');
+  assert(warm.ok && !warm.lowered, 'a report never raises a lease: the warm 12 GiB already covers the rest');
+  assert.equal(left(ui.job), 12);
+  assert(!(await at(chorus, 'after_checkout')).lowered, 'a late or out-of-order report cannot raise it back');
+  assert.equal(left(chorus.job), 12);
+  // Both steps now pass the same 42 GiB floor: 42 + 12 + 12 = 66 < 94.86.
+  const first = await slots.step(step(chorus, 21));
+  assert(first, 'the Chorus readback step starts');
+  const second = await slots.step(step(ui, 22));
+  assert(second, 'the UI capture step starts beside it');
+  await slots.release('step-21');
+  await slots.release('step-22');
+  // Only the verified queue worker can lower its lease; a report without a lease creates none.
+  assert.equal((await at(chorus, 'after_export', { queuedStage: false, token: chorus.token })).ok, false,
+    'a direct caller cannot lower a queue lease');
+  fs.writeFileSync(path.join(home, 'queue', 'logs', ui.job + '.status.json'), JSON.stringify(
+    { status: 'running', attempt: 2, worker: { pid: 12, start: 'fake time 12' } }));
+  assert.equal((await at(ui, 'after_export')).ok, false, 'another attempt of the same batch cannot lower it');
+  const none = await at({ ...ui, token: token(9), job: 'nolease.bat' }, 'after_import');
+  assert(none.ok && !none.lowered);
+  assert(!homeLedger().some(l => l.token === token(9)), 'a report never creates a lease');
+  await releaseSetupDisk(home, ui.token);
+  // ship_job: Stage 1 to 6 are GPU steps before its checkout, import and export, so its envelope stays whole.
+  disk = 500;
+  assert((await at(ship, 'setup', { queuedStage: false })).ok);
+  const stage1 = await slots.step(step(ship, 23));
+  assert(stage1, 'stage 1 runs on ample disk');
+  assert.equal(left(ship.job), 52, 'a GPU claim never lowers the setup lease');
+  await slots.release('step-23');
+  disk = 94.86;
+  // 42 + 52 (ship, before checkout) + 12 (Chorus, lowered) = 106 > 94.86.
+  assert.equal(await slots.step(step(ship, 24)), null, 'the ship_job before its checkout keeps its full 52 GiB');
+  assert.equal(left(ship.job), 52);
+  // A later checkout in a lowered attempt takes the checkout envelope back with the usual check (head bat).
+  disk = 500;
+  const back = await at(chorus, 'before_checkout');
+  assert(back.ok, JSON.stringify(back));
+  assert.equal(left(chorus.job), 52);
+  fs.rmSync(home, { recursive: true, force: true });
+  console.log('PASS issue 3759: finished checkout/import/export lower the lease; Dec 13 shape admits both steps; ship_job keeps its envelope');
+}
+
 async function main() {
   for (const d of ['queue/running', 'queue/logs', 'queue/done', 'build']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  await progressReports();
   await queueRace();
   await guards();
   await jobHead();

@@ -13,6 +13,7 @@ const { once } = require('node:events');
 const { Worker, workerData } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 const { killTestPid, removeTestDir, testPidExists } = require('./test_teardown');
+const { reserveSetupDisk, releaseSetupDisk } = require('../../../tools/pc/gpu_slots');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
@@ -30,6 +31,8 @@ function staticContract() {
   assert(/:oj_checkout_slot\npowershell [^\n]*"%OJ_PS%" slot "%OJ_OUT%" "%~2" "%~3"[^\n]*\nif errorlevel 1 \(call "%JW%" fail/.test(co), 'a failed slot checkout fails the job');
   assert(co.includes('set /p OJ_REPO=<"%OJ_OUT%\\slot_repo.txt"') && co.includes('set "OJ_SIDE=%OJ_OUT%\\%~2"'), 'slot jobs keep their side files in the attempt');
   assert(co.includes('set "OJ_SIDE=%OJ_REPO%"'), 'fresh checkouts keep their side files where they were');
+  assert(co.indexOf('if exist "%OJ_OUT%\\disk_lowered.txt" (call :oj_disk_guard disk_guard before_checkout || exit /b 1)') <
+    co.indexOf('if "%OJ_SLOTS%"=="1" goto oj_checkout_slot'), 'issue 3759: a later checkout takes its envelope back first');
   const ships = head.slice(head.indexOf('\n:oj_ships\n'), head.indexOf('\n:oj_tail\n'));
   assert(!ships.includes('%OJ_REPO%_ships') && (ships.match(/%OJ_SIDE%_ships_/g) || []).length >= 6, 'every ships side file goes through OJ_SIDE');
   const tail = head.slice(head.indexOf('\n:oj_tail\n'));
@@ -298,7 +301,7 @@ function seedSource(tmp) {
   return { source, pins: { one, two, changed, scriptPin, baseTip, benchPin } };
 }
 
-function stage7({ tmp, attempt, attempts, run }, { one }) {
+async function stage7({ tmp, attempt, attempts, run }, { one }) {
   const shipRoot = path.join(tmp, 'stage7-vt');
   const sourceGame = path.join(shipRoot, 'build', 'godot');
   const previous = {
@@ -356,7 +359,26 @@ function stage7({ tmp, attempt, attempts, run }, { one }) {
   write(at(ownDamage), 'generated damage scene\n');
   write(at(changedRollback), 'rollback bytes\n');
   write(at('unrelated.txt'), 'save me\n');
-  stage('slotwrite', a, 'end', 'stage7');
+  // Issue 3759: once Stage 7 closes its write ledger, the queued ship_job's setup lease drops from the cold 52 GiB
+  // envelope to the 12 GiB render allowance (the export and slot install are already on disk).
+  const GiB = 2 ** 30, queueToken = '00000000-0000-0000-0000-000000003759', queueJob = 'ship_v16_37.bat';
+  const diskLedger = path.join(shipRoot, 'queue', 'logs', 'setup_disk.json');
+  fs.mkdirSync(path.join(shipRoot, 'queue', 'running'), { recursive: true });
+  const leased = await reserveSetupDisk(shipRoot, { token: queueToken, job: queueJob, ownerPid: process.pid, phase: 'setup',
+    plan: 'cold', attempt: 1 }, { floor: 1, readVolumes: () => new Map([['C:\\', 1000 * GiB]]) });
+  assert(leased.ok, JSON.stringify(leased));
+  const [lease] = JSON.parse(read(diskLedger));
+  assert.equal(lease.volumes[0].remainingBytes, 52 * GiB);
+  write(path.join(shipRoot, 'queue', 'running', queueJob), 'fixture');
+  write(path.join(shipRoot, 'queue', 'logs', queueJob + '.status.json'),
+    JSON.stringify({ status: 'running', attempt: 1, worker: { pid: lease.pid, start: lease.startTime } }));
+  const queueEnv = { ...opts, PC_GPU_QUEUE_TOKEN: queueToken, PC_GPU_QUEUE_JOB: queueJob };
+  // Artoo on PR 3761: the head's re-reserve marker is written first. If it cannot be written, the lease stays whole.
+  const noMarker = path.join(job, 'no_such_attempt');
+  const ended = run({ ...queueEnv, OJ_OUT: noMarker }, 'slotwrite', a, 'end', 'stage7');
+  assert.equal(ended.status, 0, ended.out);
+  assert.match(ended.out, /disk lease after_export: kept/);
+  assert.equal(JSON.parse(read(diskLedger))[0].volumes[0].remainingBytes, 52 * GiB, 'no marker, no lowering');
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + glb).size, large);
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + damage).hash, 'deleted');
   assert(!ledger().entries.some(entry => entry.path === 'godot/' + glb + '.import'), 'live ignored sidecars are covered by rule');
@@ -393,7 +415,13 @@ function stage7({ tmp, attempt, attempts, run }, { one }) {
   const next = path.join(job, 'out_slot_' + stamp);
   fs.mkdirSync(next);
   attempts.push([next, shipRoot]);
-  assert.match(stage('slot', next, 'ship', one), /slot repo reused/);
+  const reused = run({ ...queueEnv, OJ_OUT: next }, 'slot', next, 'ship', one);
+  assert.equal(reused.status, 0, reused.out);
+  assert.match(reused.out, /slot repo reused/);
+  assert.match(reused.out, /disk lease after_checkout: DISK_OK .*"lowered":true/);
+  assert.equal(JSON.parse(read(diskLedger))[0].volumes[0].remainingBytes, 28 * GiB, 'checkout done: import and export left');
+  assert.match(read(path.join(next, 'disk_lowered.txt')), /^after_checkout /, 'the head will re-reserve before another checkout');
+  await releaseSetupDisk(shipRoot, queueToken);
   assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
   for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
   assert.equal(fs.statSync(at(glb)).mtimeMs, mtime);

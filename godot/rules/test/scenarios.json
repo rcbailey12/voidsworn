@@ -2357,8 +2357,8 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "note": "Tree fixture: Brin Flaw in the Glass Corrected (mirelle:A:2:0) refills the first emptied facing",
-  "seed": 15832,
+  "note": "Tree fixture: Brin Flaw in the Glass Corrected (mirelle:A:2:0) refills the first emptied facing Issue 3748: seed 15832 no longer empties a facing with the 48/18 sliver.",
+  "seed": 15847,
   "admiral": "mirelle",
   "fleet": [
    "i_wisp",
@@ -4881,7 +4881,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31514,
+  "seed": 31515,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -4901,7 +4901,7 @@
    ],
    "capstone": null
   },
-  "note": "Chorus: Voice Many Mouths at Once (voice:A:2:1) costs a target hit by four ships 20 accuracy"
+  "note": "Chorus: Voice Many Mouths at Once (voice:A:2:1) costs a target hit by four ships 20 accuracy Issue 3748: seed 31514 no longer lands four hits on one target against the Sector 3 boss."
  },
  "t_volleygrows": {
   "sector": 1,
@@ -6467,7 +6467,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37204,
+  "seed": 37205,
   "admiral": "kassar",
   "fleet": [
    "h_dominion",
@@ -6490,7 +6490,7 @@
    ],
    "capstone": null
   },
-  "note": "Hegemony shared B1a Formation: ending next to two friends gives +10 aim"
+  "note": "Hegemony shared B1a Formation: ending next to two friends gives +10 aim Issue 3748: seed 37204 now ends before a ship files into formation."
  },
  "t_heg_drill": {
   "sector": 1,

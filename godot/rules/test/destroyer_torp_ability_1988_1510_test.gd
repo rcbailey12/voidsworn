@@ -2,7 +2,7 @@ extends SceneTree
 # Issues 1988 and 1510 (Wave 2 Rules & Balance Pack):
 # 1. Verifies Meridian Directorate (h_interdictor), the Chorus (b_spitter), and Eclipse (d_jackal)
 #    base destroyers and variants carry ["torp", "F"], have plain-word FAC_WNAMES and FAC_WPOOL entries,
-#    preserve R265 d_jackal.hp == 100, and fire torpedoes cleanly in deterministic headless rules battles.
+#    preserve the issue 3748 Eclipse flare hull and fire torpedoes cleanly in deterministic headless rules battles.
 # 2. Verifies FX look_of == "torp", _kit_body fallback, DRIVE core_tint, Eclipse violet-only trail
 #    (zero orange style-3 sparkle and zero orange combustion plume), Chorus organic spore puffs with
 #    zero metal sparks/combustion plume, Directorate cool blue-white trail, and audio cue routing.
@@ -11,6 +11,7 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const RulesScript := preload("res://rules/rules.gd")
+const CampaignScript := preload("res://campaign/campaign.gd")
 const FX := preload("res://fx/fx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
@@ -92,7 +93,14 @@ func _check_tables_and_abilities(R) -> void:
 				has_torp = true
 		_check(has_torp, "%s mounts forward torpedo ['torp','F']" % hid)
 
-	_check(int(R.HULLS["d_jackal"]["hp"]) == 100, "R265 pin: d_jackal.hp remains 100")
+	_check(int(R.HULLS["d_jackal"]["hp"]) == 82, "Issue 3748: d_jackal.hp is 82")
+	var campaign := CampaignScript.new()
+	var error := campaign.load_tables()
+	_check(error.is_empty(), "Campaign loaded tables cleanly: " + error)
+	if error.is_empty():
+		for weapon in ["torp", "htorp", "startorp"]:
+			_check(R.WPN[weapon].evMult == 1.5 and campaign.W_[weapon].evMult == 1.5,
+				"%s uses 1.5 evasion in battle and campaign" % weapon)
 
 	var expected_names := {
 		"hegemony": "Module torpedo",
