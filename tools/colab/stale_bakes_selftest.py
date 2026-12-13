@@ -221,5 +221,20 @@ class StaleBakes(unittest.TestCase):
         self.assertEqual(stale_bakes.export_diff(a, b), ["V1.glb", "V1_albedo.png"])
 
 
+    def test_cached_proxy_needs_its_receipt(self):
+        import stale_bakes
+        out = Path(self.tmp.name) / "proxy" / "x_S1_aaaa_512x4"
+        ex = out / "export" / "V1"
+        ex.mkdir(parents=True)
+        (ex / "V1_export.json").write_text("{}")  # a partial leftover: metadata only
+        self.assertFalse(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 512, 4, "V1"))
+        glb(ex / "V1.glb", b"\0" * 8)
+        (out / "proxy_receipt.json").write_text(json.dumps(stale_bakes.export_receipt(ex, "x_S1", "a" * 40, 512, 4)))
+        self.assertTrue(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 512, 4, "V1"))
+        self.assertFalse(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 4096, 64, "V1"))  # other settings
+        glb(ex / "V1.glb", b"\1" * 8)  # changed after the receipt
+        self.assertFalse(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 512, 4, "V1"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

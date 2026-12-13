@@ -451,14 +451,35 @@ def worktree(scratch, sha):
     return wt
 
 
+def export_receipt(ex, name, sha, res, samples):
+    """What a finished proxy export holds: its pin, settings and every file's hash."""
+    files = {p.relative_to(ex).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in sorted(ex.rglob("*")) if p.is_file()}
+    return dict(ship=name, git_sha=sha, res=res, samples=samples, files=files)
+
+
+def cached_export(out, ex, name, sha, res, samples, code):
+    """A cached export counts only with its receipt: same pin and settings, its GLB present, files unchanged."""
+    marker = out / "proxy_receipt.json"
+    try:
+        record = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return ((code + ".glb") in record.get("files", {}) and record == export_receipt(ex, name, sha, res, samples))
+
+
 def proxy_export(name, sha, scratch, blender, res, samples):
     wt = worktree(scratch, sha)
     s = json.loads((wt / "tools/recipe/ships" / (name + ".json")).read_text(encoding="utf-8"))
-    out = scratch / f"{name}_{sha[:12]}_{res}x{samples}"
+    base = scratch / f"{name}_{sha[:12]}_{res}x{samples}"
+    out, n = base, 1
+    while out.exists():  # reuse only a receipted export; any other leftover folder is skipped, never trusted
+        if cached_export(out, out / "export" / s["game_code"], name, sha, res, samples, s["game_code"]):
+            return out / "export" / s["game_code"]
+        n += 1
+        out = base.with_name(f"{base.name}_{n}")
     ex = out / "export" / s["game_code"]
-    if ex.is_dir() and any(ex.iterdir()):
-        return ex
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True)
     env = {**os.environ, "R209_SHIP": str(wt / "tools/recipe/ships" / (name + ".json")), "R209_HULL": "sheet_hull",
            "PYTHONHASHSEED": "0", "RECIPE_SKIP_LOD_BENCH": "1"}
     for log, argv in (("bake.log", [blender, "-b", "-P", str(wt / "tools/blender/r209/bake_sheet.py"), "--",
@@ -468,6 +489,9 @@ def proxy_export(name, sha, scratch, blender, res, samples):
         with (out / log).open("w", encoding="utf-8") as f:
             done = subprocess.run(argv, cwd=wt, env=env, stdout=f, stderr=subprocess.STDOUT)
         runner.require(done.returncode == 0, f"{name} at {sha[:8]}: {log} failed (see {out / log})")
+    runner.require((ex / (s["game_code"] + ".glb")).is_file(), f"{name} at {sha[:8]}: export7 wrote no GLB in {ex}")
+    (out / "proxy_receipt.json").write_text(json.dumps(export_receipt(ex, name, sha, res, samples), indent=1) + "\n",
+                                            encoding="utf-8")
     return ex
 
 
