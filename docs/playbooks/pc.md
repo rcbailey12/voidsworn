@@ -659,6 +659,8 @@ saved export and the job prints which selected ships are missing. It rebuilds th
 copy of the installed fleet, then takes one true-pixel crop per hull at cameras 26 and 170. Each faction's
 labelled crops and contact sheet go to relay-2 on `pc-out-r547-<faction>-<MMDD>`, with both shared build manifest
 hashes from before and after the run. Dated `fleet_review_MMDD` downloads keep their date on retries.
+Each attempt keeps its own `<faction>-<first 12 hex of bench ID>` folder. Each verified upload prints `R547 RELAY <faction> <40-hex commit> <folder>` and saves the same line in the output's `relays.txt`.
+If upload fails, run `colab_review_bench.bat --resume "<failed bench home>"` within 24 hours to retry from the saved pictures without rendering again.
 For a green branch before merge, set `LB_TOOL_REF` to its checked head so
 the bench loads the version that supports Colab review exports.
 
