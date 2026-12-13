@@ -1,0 +1,21 @@
+{
+ "az": 30.725599596561178,
+ "el": 28.62559646459685,
+ "roll": 3.914562745488492,
+ "dist": 60.710181447179885,
+ "mm": 1057.1868985252984,
+ "target": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "sx": -0.005381108008451215,
+ "sy": 0.02009660395997269,
+ "res": [
+  1280,
+  720
+ ],
+ "iou": 0.8839,
+ "body_iou": 0.8851,
+ "note": "HB2-B concept (one three-quarter picture, no true views; issue 3910): a coarse grid over the view angles (contrib/opus/tools/issue738/grid.py), then fit.py refined all seven camera numbers (never the craft); concept mask: contrib/opus/tools/issue738/mask.py on the picture with its title band blanked"
+}

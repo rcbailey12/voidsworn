@@ -78,7 +78,7 @@ const HAIRLINE := 1.0            # every rule and scan line
 const ICON_STROKE := {UTILITY: 1.5, IDENTITY: 2.0}   # the two icon weights, design px
 # Authored 9-patch specs, all in design px (the PNG holds 3x): margins = [l, t, r, b], pad = content padding.
 const ART_SPECS := {
-	"t3_frame_identity": {"size": Vector2(160, 160), "chamfer": 18.0, "face_inset": 7.0, "margins": [24.0, 24.0, 24.0, 24.0], "pad": [22.0, 18.0, 22.0, 18.0]},
+	"t3_frame_identity": {"size": Vector2(160, 160), "chamfer": 18.0, "face_inset": 10.0, "margins": [64.0, 48.0, 24.0, 24.0], "pad": [22.0, 18.0, 22.0, 18.0]},
 	"t3_frame_utility": {"size": Vector2(64, 64), "chamfer": 7.0, "face_inset": 2.0, "margins": [10.0, 10.0, 10.0, 10.0], "pad": [14.0, 10.0, 14.0, 10.0]},
 	"t3_well_normal": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
 	"t3_well_hover": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
@@ -90,17 +90,17 @@ const ART_SPECS := {
 	"t3_key_disabled": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
 	# Issue 3370 run 5: the ST-3 command button, its ember-barred primary, the filled ember go button and the keycap.
 	# A raised command button keeps a 2 px drop shadow inside its bottom margin.
-	"t3_cmd_normal": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_hover": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_pressed": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 7.0]},
-	"t3_cmd_disabled": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_active": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_primary_normal": {"size": Vector2(96, 40), "margins": [16.0, 8.0, 8.0, 8.0], "pad": [18.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_primary_hover": {"size": Vector2(96, 40), "margins": [16.0, 8.0, 8.0, 8.0], "pad": [18.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_primary_pressed": {"size": Vector2(96, 40), "margins": [16.0, 8.0, 8.0, 8.0], "pad": [18.0, 7.0, 12.0, 7.0]},
-	"t3_cmd_ember_normal": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_ember_hover": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
-	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 7.0]},
+	"t3_cmd_normal": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_hover": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_pressed": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 7.0, 12.0, 7.0]},
+	"t3_cmd_disabled": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_active": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_normal": {"size": Vector2(96, 40), "margins": [18.0, 11.0, 12.0, 13.0], "pad": [18.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_hover": {"size": Vector2(96, 40), "margins": [18.0, 11.0, 12.0, 13.0], "pad": [18.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_pressed": {"size": Vector2(96, 40), "margins": [18.0, 11.0, 12.0, 13.0], "pad": [18.0, 7.0, 12.0, 7.0]},
+	"t3_cmd_ember_normal": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_ember_hover": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "margins": [12.0, 11.0, 12.0, 13.0], "pad": [12.0, 7.0, 12.0, 7.0]},
 	"t3_keycap": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
 	"t3_keycap_dim": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
 	# Issue 3892 (ST-4 Settings, R585): the settings controls. The slider track and fill pad to the track's height (Godot

@@ -1,0 +1,57 @@
+{
+  "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "stern.jpg",
+  "date": "2026-12-13T22:09:15Z",
+  "sources": [
+    {
+      "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "stern.png",
+      "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "sheet built",
+      "date": "2026-12-13T22:09:11Z",
+      "image_sha256": "77a7900fea2c8dcbfac42be8b104dbf2e3f56cbaddc2a3966e94093831c1eb07",
+      "sources": [
+        {
+          "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "sheet built"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    371,
+    432,
+    469
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "cd1e39297ab5bacc50e91038b8557b45c061a4e387aef70aae96ee94f187decb"
+  ],
+  "stamp_template_sha256": "b110140fdcecde28277ee5243e31ebcbf493a87f334890c88729c2e7f1075de7",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABPElEQVR4nO3UMRHAMAzAQLewfOWPq4s4JMM/Ak16dr8BYOY9HQBwC0MEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIkB95fwF0Wpp7TwAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "720f1cc3bedc7103936403d0d2940cf1c53e5e2b1d91ea86c3156cfb64f84511"
+}

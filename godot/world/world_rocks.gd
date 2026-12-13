@@ -1,5 +1,6 @@
 extends RefCounted
 const SKEEP := preload("res://render/shader_keep.gd")
+const LOOK := preload("res://render/look.gd")
 # F4 asteroids: the rock library (world/rocks/*.glb, made by world/tools/rockgen.py), a material per rock kind, and
 # instanced layers. Every rock of a layer that shares a mesh is one MultiMesh (one draw), with a fixed seeded pose in
 # the vertex shader (axis and seed in the instance's custom data). Time and camera movement never turn its geometry.
@@ -111,6 +112,9 @@ varying vec3 vW;
 varying float vSeed;
 varying float vScale;
 uniform float amb = 0.5;       // r8: how much of the scene's flat ambient a rock takes (space rock is dark on its night side)
+// Issue 3890: the share of its diffuse albedo a rock keeps under the battle key (world_rocks.gd key_k(): 1.0 under the key
+// the rocks were judged under). Metal reflectance (iron's nickel ridges) keeps its full value.
+uniform float key_k = 1.0;
 vec3 rot(vec3 v, vec3 ax, float a) { float c = cos(a); float s = sin(a); return v * c + cross(ax, v) * s + ax * dot(ax, v) * (1.0 - c); }
 vec3 h33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
 // r8: impact craters in the rock's own space (they stay on its surface): a bowl, a raised rim and a little ejecta, in
@@ -285,7 +289,9 @@ void fragment() {
 	// pebble and on a mountain
 	float ht = (c_h + (n2 - 0.5) * 0.05 + (n3 - 0.5) * 0.02 - crat * 0.01 - cracks * 0.012) * vScale;
 	NORMAL = bump_normal(NORMAL, VERTEX, ht, q > 0.5 ? 1.0 : 0.6);
-	ALBEDO = a;
+	// Issue 3890: the diffuse part follows the key the rocks were judged under; a metal's reflectance (its albedo as F0) does
+	// not, because the key's specular budget never rose (LOOK V2 key_spec)
+	ALBEDO = a * mix(key_k, 1.0, metal);
 	ROUGHNESS = rough;
 	METALLIC = metal;
 	// r2: a dull dielectric sheen (the default 0.5 caught the cold fill light and turned brown rock grey-blue)
@@ -336,6 +342,7 @@ void fragment() {
 
 # per kind: base albedo (linear), fresh fracture colour, shader kind, shape (shape_k), tone jitter and second tint.
 # Issue 1361: iron is cool gunmetal with nickel ridges, carbon charcoal, each with its own tint range (no shared tan).
+# Issue 3890: the colours here are the Nov 23 ones, the legacy look's; V2_FRESH trims the pale kinds under V2 (fresh_of()).
 const KINDS := {
 	"stone": {"base": Vector3(0.125, 0.098, 0.074), "fresh": Vector3(0.29, 0.245, 0.2), "k": 0, "shape": 0.0, "tone": 0.2, "tint": Vector3(1.08, 0.96, 0.84)},
 	"iron": {"base": Vector3(0.058, 0.061, 0.067), "fresh": Vector3(0.4, 0.395, 0.385), "k": 1, "shape": -0.35, "tone": 0.16, "tint": Vector3(0.94, 0.98, 1.06)},
@@ -473,6 +480,30 @@ static func detail_tex() -> Texture3D:
 static var rock_tumble_k: float = 0.0 if OS.get_environment("VS_ROCK_TUMBLE") == "0" else 1.0
 
 
+# Issue 3890 (Ryan, Dec 13 20:29 UTC: "the white asteroids/comets are really really bright and reflective"). Every rock
+# colour in KINDS was judged by eye under the legacy battle key (LOOK.KEY_ENERGY 2.0: Ryan's Nov 20 surface pick and the
+# Nov 23 ice and comet sheets). R545 (Dec 4, issue 2569) raised the V2 key to 6.9 for the ships and held its specular
+# budget (key_spec 0.28), so a sunlit rock face took 3.45 times the diffuse light it was judged under and the pale kinds went
+# past the 0.8 glow threshold: white rocks with a bloom halo, brighter than the HUD text. The ships got their own V2 gains
+# (LOOK V2 "read"); the rocks never did. key_k scales a rock's diffuse albedo by the key's rise, so its sunlit face gets the
+# light it was judged under whatever the key is (1.0 with VS_SHIP_LOOK_V2=0). The cool shade under V2 is the ships' too.
+static func key_k() -> float:
+	return LOOK.KEY_ENERGY / maxf(LOOK.key_energy(), 0.001)
+
+
+# Issue 3890: under V2 the ice belt's frost and clean ice and the comets' ice patches (both drawn from "fresh") take 0.7 of
+# their Nov 23 colour, the same blue-white hue: with key_k alone their sunlit faces still sat at the dark ships' highlights
+# (cloud bench, rock pixels p99 about 190 of 255 at camera 26), and the done-when is clearly below them and the HUD text.
+# Ice stays the palest belt. A V2 correction (like key_k): VS_SHIP_LOOK_V2=0 keeps the Nov 23 colours exactly (Artoo on PR
+# 3915). Tuning values judged on the bench numbers (RULEBOOK 0.4).
+const V2_FRESH := {"ice": 0.7, "crystal": 0.7}
+
+
+static func fresh_of(kind: String) -> Vector3:
+	var f: Vector3 = (KINDS.get(kind, KINDS["stone"]) as Dictionary)["fresh"]
+	return f * float(V2_FRESH.get(kind, 1.0)) if LOOK.ship_look_v2_enabled() else f
+
+
 # One material per kind and look (the far layers share it, with their haze)
 static func material(kind: String, look: Dictionary) -> ShaderMaterial:
 	var K: Dictionary = KINDS.get(kind, KINDS["stone"])
@@ -481,7 +512,7 @@ static func material(kind: String, look: Dictionary) -> ShaderMaterial:
 	m.shader = sh
 	m.set_shader_parameter("kind", int(K["k"]))
 	m.set_shader_parameter("base", K["base"])
-	m.set_shader_parameter("fresh", K["fresh"])
+	m.set_shader_parameter("fresh", fresh_of(kind))
 	m.set_shader_parameter("shape_k", float(K.get("shape", 0.0)))
 	m.set_shader_parameter("tone_var", float(K.get("tone", 0.18)))
 	m.set_shader_parameter("tint_var", K.get("tint", Vector3.ONE))
@@ -494,6 +525,7 @@ static func material(kind: String, look: Dictionary) -> ShaderMaterial:
 	m.set_shader_parameter("haze_r", look.get("haze_r", Vector2(320, 2200)))
 	m.set_shader_parameter("haze_max", float(look.get("haze_max", 0.85)))
 	m.set_shader_parameter("glow_col", look.get("glow", Vector3(0.25, 0.75, 1.0)))
+	m.set_shader_parameter("key_k", key_k())
 	if look.has("rim_pos"):
 		m.set_shader_parameter("rim_pos", look["rim_pos"])
 		m.set_shader_parameter("rim_k", 1.6)
