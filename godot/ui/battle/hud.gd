@@ -976,14 +976,9 @@ func _place_tip() -> void:
 	var w := tip.size.x
 	var h := tip.size.y
 	var gap := float(s(8))
-	var p := _tip_at + Vector2(s(18), s(18))
-	if p.x + w > col.y:
-		p.x = _tip_at.x - w - s(18)
-	p.x = clampf(p.x, col.x, maxf(col.x, col.y - w))
 	var t := float(s(8))
 	ledger.ensure_layout()
 	var low: float = ledger.sheet_r.position.y - h - gap
-	p.y = clampf(p.y, t, maxf(t, low))
 	var avoid: Array = ledger.blockers.duplicate()
 	var si := avoid.find(ledger.sheet_r)
 	if si >= 0:
@@ -994,15 +989,46 @@ func _place_tip() -> void:
 	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
 	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
 		avoid.append_array(plates_root.visible_rects())
-	# Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots just above and
-	# just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered only when
-	# no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
+	tip.position = tip_spot(_tip_at, Vector2(w, h), _column(), t, low, gap, float(s(18)), avoid)
+
+
+# Where the hover tip goes (issue 3763: pure, so ui/battle/test/tip_place_check.gd can drive it with real rects).
+# at = the cursor, size = the tip, col = the middle column (x from, x to), t..low = the tip's allowed tops, off = the
+# cursor offset. Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots
+# just above and just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered
+# only when no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
+static func tip_spot(at: Vector2, size: Vector2, col: Vector2, t: float, low: float, gap: float, off: float,
+		avoid: Array) -> Vector2:
+	var w := size.x
+	var h := size.y
+	var p := at + Vector2(off, off)
+	if p.x + w > col.y:
+		p.x = at.x - w - off
+	p.x = clampf(p.x, col.x, maxf(col.x, col.y - w))
+	p.y = clampf(p.y, t, maxf(t, low))
 	var xs: Array = [p.x]
-	var left_x := clampf(_tip_at.x - w - s(18), col.x, maxf(col.x, col.y - w))
+	var left_x := clampf(at.x - w - off, col.x, maxf(col.x, col.y - w))
 	if absf(left_x - p.x) > 1.0:
 		xs.append(left_x)
+	# issue 3763: with the ship on the right both sides fall on the same x, and a blocker in that span (the Terrain key)
+	# can leave no clear top there; so also try just left and just right of every blocker the tip's span overlaps
+	var n_base := xs.size()
+	for cr: Rect2 in avoid:
+		var spans := false
+		for i in n_base:
+			if cr.position.x < float(xs[i]) + w and cr.end.x > float(xs[i]):
+				spans = true
+		if not spans:
+			continue
+		for ex: float in [cr.position.x - w - gap, cr.end.x + gap]:
+			var cx := clampf(ex, col.x, maxf(col.x, col.y - w))
+			var fresh := true
+			for o: float in xs:
+				if absf(o - cx) <= 1.0:
+					fresh = false
+			if fresh:
+				xs.append(cx)
 	var hi := maxf(t, low)
-	var size := Vector2(w, h)
 	var best := p
 	var best_cost := INF
 	var least := p
@@ -1024,10 +1050,10 @@ func _place_tip() -> void:
 			elif cover < least_cover:
 				least = q
 				least_cover = cover
-	tip.position = (best if best_cost < INF else least).round()
+	return (best if best_cost < INF else least).round()
 
 
-func _tip_cover(r: Rect2, avoid: Array) -> float:
+static func _tip_cover(r: Rect2, avoid: Array) -> float:
 	var total := 0.0
 	for cr: Rect2 in avoid:
 		total += r.intersection(cr).get_area()
@@ -1401,7 +1427,7 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	for it in items:
 		var bt := _button(str(it[0]), str(it[1]), it[2] if it.size() > 2 else null, it == items[0], true)
 		bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		bt.custom_minimum_size.y = s(44)
+		bt.custom_minimum_size.y = s(42)   # issue 3763: 21 rows at s(44) ran 20 px past the box at 2560x1377
 		v.add_child(bt)
 	if body != "":
 		var bl := _rich(recol(body), 18)

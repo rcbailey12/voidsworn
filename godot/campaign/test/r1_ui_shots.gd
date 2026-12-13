@@ -54,7 +54,34 @@ func _run() -> void:
 	C.act("progTab", "variants"); C.act("title"); C.act("newRunScreen"); C.act("pickFaction", "voidsworn")
 	C.act("startRun"); C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal"); await _frames(4)
 	var yard = {"id": "r1y", "type": "shipyard", "col": 3, "row": 0}
+	# issue 3763: the run start draws the map under the "Preparing the sector" cover (load_screen.gd); shoot the shipyard
+	# only once it is gone, and fail loudly rather than shoot the cover
+	if not await _uncovered():
+		return
 	C.shipyardScreen(yard); await _shot("c1_shipyard")
-	C.RUN["fleet"].append(C.newShip("c_boss")); C.shipyardScreen(yard); await _shot("c2_shipyard_flagship_hull")
+	C.RUN["fleet"].append(C.newShip("c_boss")); C.shipyardScreen(yard)
+	if not await _uncovered():
+		return
+	await _shot("c2_shipyard_flagship_hull")
 	print("r1 ui shots done")
 	PG.finish(0)
+
+# the map's loading cover (main/load_screen.gd), as in nem_panel_shots.gd; a software renderer can take minutes
+func _covered(n: Node) -> bool:
+	if n.get_script() != null and str(n.get_script().resource_path).ends_with("load_screen.gd"): return true
+	for ch in n.get_children():
+		if _covered(ch): return true
+	return false
+
+func _uncovered() -> bool:
+	if DisplayServer.get_name() == "headless":   # cloud smoke run: nothing to capture
+		return true
+	await _frames(8)   # the cover can arrive a few frames after the run start
+	var t0 = Time.get_ticks_msec()
+	while _covered(root) and Time.get_ticks_msec() - t0 < 300000: await process_frame
+	if _covered(root):
+		printerr("FAIL: the Preparing the sector cover was still up after 300 s; no shipyard shot taken")
+		PG.finish(1)
+		return false
+	await _frames(4)
+	return true
