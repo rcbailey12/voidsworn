@@ -1,3 +1,25 @@
+Saved manifest before: 4537fa4aba7c6ca69ad56b1faa24d8979fc556f7fa9ba71a623e91c98741cbe3
+Saved manifest after: 673a97dfe16c8c834169f08c98a1fd590d4d8f97cf76c6e863b62b2618fedc95
+
+Saved Godot results: changed battles
+Later differences count changed records after the first, aligned by turn index.
+FAIL battle t_glasscorrected
+  turn 0, round 1, after tick player; unit x03 (player i_wisp)
+  state.units[0].name: "Pale Current" -> "Moonsorrow"
+  later changed records: 114; total records: 115 -> 113
+FAIL battle t_manymouths
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[0].name: "Cloud of Teeth" -> "Heathunger"
+  later changed records: 153; total records: 154 -> 142
+FAIL battle t_heg_formation
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].name: "MDV Azimuth" -> "MDV Allocation"
+  later changed records: 53; total records: 54 -> 48
+FAIL: saved Godot results; 380 battles checked, 3 changed, 0 other files changed, 3 failures; 20.621 s
+
+
+--- Earlier report on this branch (issue 3748 balance tables, Astra b0826cda), kept for review ---
+
 Saved manifest before: dd5162a1859d57bdc0fabe0c5885587863c0546cdcdcb07fc8e2edaaefd010fd
 Saved manifest after: 4537fa4aba7c6ca69ad56b1faa24d8979fc556f7fa9ba71a623e91c98741cbe3
 
