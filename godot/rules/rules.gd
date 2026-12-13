@@ -4943,10 +4943,13 @@ func ramUnit(u) -> bool:
 			var shock := _combat_hull(x, float(sd), _combat_source(u, {"id": "ram_splash", "n": "Ram shockwave"}))
 			_quietHit(u, x, sd, shock); boonFx(x, "r_shock", "−" + ns(sd), -10)
 			if x["hp"] <= 0: killUnit(x, u, false, shock)
+	# Issue 3796 (R579): a ram that wrecks both the boss and its opponent is one blow; the end check waits for both deaths.
+	_end_hold = t["hp"] <= 0 and u["hp"] <= 0 and (jt(t.get("boss")) or jt(u.get("boss")))
 	if t["hp"] <= 0:
 		t["killCause"] = "big"; killUnit(t, u, false, ram_hit)
 	if u["hp"] <= 0:
 		u["killCause"] = "big"; killUnit(u, t, false, recoil)
+	_end_hold = false
 	if not jt(u.get("dead")): objAfterMove(u)
 	checkEnd(); return true
 func boardTargets(u) -> Array:
@@ -5401,7 +5404,9 @@ func objectiveTick(_dq) -> void:
 		o["escore"] = o["escore"] + 1; logm("The enemy holds the relay (" + ns(o["escore"]) + "/3).", "e")
 	elif p and e: logm("The relay is contested.", "x")
 	checkEnd()
+var _end_hold := false   # issue 3796: set only while one blow lands its deaths (ramUnit); checkEnd runs once after
 func checkEnd() -> void:
+	if _end_hold: return
 	var was = B != null and jt(B.get("over"))
 	checkEndRules()   # scheduleBattleEnd: the end screen is presentation
 	if B != null and not was and jt(B.get("over")) and B["over"] == "win":
@@ -5462,12 +5467,12 @@ func checkEndRules() -> void:
 			_set_battle_end("win", "breakthrough"); logm(ns(out) + " ship" + ("s" if out > 1 else "") + " broke through. The fleet jumps clear.", "s"); return
 		if out > 0 and caps("player").size() + risers("player") + out < o.need:
 			_set_battle_end("loss", "breakthrough_short"); B["withdraw"] = true; logm("Too few ships can still get through. The survivors jump clear.", "e"); return
+	# Issue 3796 (R579, Ryan Dec 13 2026): the boss's death wins a boss battle, even in the blow that takes the last capital.
+	if bossBattle and bossDown:
+		_set_battle_end("win", "boss"); B["routed"] = true; logm("The flagship is gone. Its escorts break and flee.", "s"); return
 	if caps("player").size() == 0 and risers("player") == 0 and not _has_reserve("player"):
 		_set_battle_end("loss", "fleet_lost"); return
-	if bossBattle:
-		if bossDown:
-			_set_battle_end("win", "boss"); B["routed"] = true; logm("The flagship is gone. Its escorts break and flee.", "s")
-		return
+	if bossBattle: return
 	if o != null and o.type == "intercept" and o["kill"] >= o.need:
 		_set_battle_end("win", "convoy_broken"); B["routed"] = true; logm("The convoy is broken. The escorts break off.", "s"); return
 	if o != null and o.type == "defend":
