@@ -10,6 +10,8 @@ var meaning: StringName = &"hull"
 var value := 1.0      # what the bar shows now
 var scar := 1.0       # the top of the scar (>= value while it lags)
 var cells := 10
+const SHIELD_SCAR_VALUE := 0.42   # the lost shield's brightness against the live Glacier
+const SHIELD_SCAR_SAT := 0.6
 var _tween: Tween = null
 
 
@@ -41,8 +43,16 @@ func fill_colour() -> Color:
 
 func scar_colour() -> Color:
 	var K = _kit()
-	# hull scars burn danger red; shield scars are a pale glacier flash (shields keep their one colour, RULEBOOK 9.5)
-	return K.colour(&"danger") if meaning != &"shield" else K.colour(&"shield").lightened(0.45)
+	# hull scars burn danger red. A shield scar is a dimmed, desaturated Glacier (about 40% of its value), so the shield
+	# you still have always reads brighter than the shield you lost; a thin pale cap marks where it stood (RULEBOOK 9.5).
+	if meaning != &"shield":
+		return K.colour(&"danger")
+	var g: Color = K.colour(&"shield")
+	return Color.from_hsv(g.h, g.s * SHIELD_SCAR_SAT, g.v * SHIELD_SCAR_VALUE)
+
+
+func cap_colour() -> Color:
+	return _kit().colour(&"shield").lightened(0.35)
 
 
 func set_value(v: float, rm = null) -> Tween:
@@ -103,3 +113,7 @@ func _draw() -> void:
 		var s1 := clampf((scar - a) / (b - a), 0.0, 1.0)
 		if s1 > s0:
 			draw_rect(Rect2(cell.position.x + cell.size.x * s0, cell.position.y, cell.size.x * (s1 - s0), cell.size.y), sc)
+	# the shield scar's pale cap: one hairline where the shield stood
+	if meaning == &"shield" and scar > value + 0.001:
+		var xs := inner.position.x + inner.size.x * scar
+		draw_rect(Rect2(xs - one, inner.position.y, one, inner.size.y), cap_colour())

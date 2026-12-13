@@ -8,7 +8,7 @@ extends RefCounted
 ##   wire_press(button)       recessed press on an order well: the pressed (deeper) well holds for one detent after a click.
 ##   readout(label, value)    monospace fire-control readout: the number ticks over in discrete steps, never a smooth roll.
 ##   scar_bar(...)            a hull or shield bar whose lost part stays as a bright scar for a moment, then drops.
-##   leave(node)              sharp shutter retract: the node closes to a hairline toward its middle and hides. No fade.
+#
 ##   calibrate(ring)          Hollow Sun calibration ticks light in mechanical steps (targeting lock, map jump, loading).
 ##
 ## Motifs (check 2), all on one grammar (check 3): 60-degree hex chamfers (the slant of a board hex), one bevel profile,
@@ -64,8 +64,8 @@ const HAIRLINE := 1.0            # every rule and scan line
 const ICON_STROKE := {UTILITY: 1.5, IDENTITY: 2.0}   # the two icon weights, design px
 # Authored 9-patch specs, all in design px (the PNG holds 3x): margins = [l, t, r, b], pad = content padding.
 const ART_SPECS := {
-	"t3_frame_identity": {"size": Vector2(160, 160), "margins": [24.0, 24.0, 24.0, 24.0], "pad": [22.0, 18.0, 22.0, 18.0]},
-	"t3_frame_utility": {"size": Vector2(64, 64), "margins": [10.0, 10.0, 10.0, 10.0], "pad": [14.0, 10.0, 14.0, 10.0]},
+	"t3_frame_identity": {"size": Vector2(160, 160), "chamfer": 18.0, "face_inset": 7.0, "margins": [24.0, 24.0, 24.0, 24.0], "pad": [22.0, 18.0, 22.0, 18.0]},
+	"t3_frame_utility": {"size": Vector2(64, 64), "chamfer": 7.0, "face_inset": 2.0, "margins": [10.0, 10.0, 10.0, 10.0], "pad": [14.0, 10.0, 14.0, 10.0]},
 	"t3_well_normal": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
 	"t3_well_hover": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
 	"t3_well_pressed": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 11.0, 18.0, 7.0]},
@@ -294,7 +294,9 @@ static func enter(node: Control, k := 1.0, rm = null) -> Tween:
 	var stw := node.create_tween()
 	scan.set_meta("t3_scan_tween", stw)
 	scan.position.y = 0.0
-	stw.tween_property(scan, "position:y", node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
+	stw.tween_method(func(y: float) -> void:
+		scan.position.y = y
+		scan.queue_redraw(), 0.0, node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
 	stw.tween_callback(func() -> void: _clear_scan(node))
 	return tw
 
@@ -306,22 +308,49 @@ static func _halt(node: Control) -> void:
 	if node.has_meta("t3_home"):
 		node.position = node.get_meta("t3_home")
 		node.remove_meta("t3_home")
-	node.scale = Vector2.ONE
+	_close_aperture(node)
 
 
 # The scan rule is a Node2D, not a Control, so a container parent never re-fits it; it draws over the node's children.
+# It spans only the frame's face at its current height: inside the groove and clear of the 60-degree chamfers.
 static func _make_scan(node: Control, k: float) -> Node2D:
 	var scan := Node2D.new()
 	scan.name = "T3Scan"
 	var core := float(maxi(1, px(SCAN_LINE, k)))
 	var halo := float(maxi(2, px(3, k)))
 	scan.draw.connect(func() -> void:
-		var w := node.size.x
-		scan.draw_rect(Rect2(0, -halo, w, halo * 2.0 + core), Color(colour(&"act"), 0.18))
-		scan.draw_rect(Rect2(0, 0, w, core), Color(colour(&"act_core"), 0.95)))
+		var y := scan.position.y
+		var span := face_span(node, y - halo, k)
+		var span2 := face_span(node, y + halo + core, k)
+		var x0 := maxf(span.x, span2.x)
+		var x1 := minf(span.y, span2.y)
+		if x1 <= x0:
+			return
+		scan.draw_rect(Rect2(x0, -halo, x1 - x0, halo * 2.0 + core), Color(colour(&"act"), 0.18))
+		scan.draw_rect(Rect2(x0, 0, x1 - x0, core), Color(colour(&"act_core"), 0.95)))
 	node.add_child(scan, false, Node.INTERNAL_MODE_BACK)
 	node.set_meta("t3_scan", scan)
 	return scan
+
+
+# The x span (from, to) of a kit frame's face at height y, in the node's pixels: the hex-chamfered outline moved in by
+# the frame's face inset. A node without a kit frame gives its full width. An empty span (to <= from) means no face there.
+static func face_span(node: Control, y: float, k: float) -> Vector2:
+	var w := node.size.x
+	var h := node.size.y
+	var style = node.get_meta("t3_style", null)
+	if style == null:
+		return Vector2(0.0, w) if y >= 0.0 and y <= h else Vector2(0.0, 0.0)
+	var spec: Dictionary = ART_SPECS["t3_frame_identity" if style == IDENTITY else "t3_frame_utility"]
+	var c := float(spec["chamfer"]) * k
+	var d := float(spec["face_inset"]) * k
+	if y < d or y > h - d:
+		return Vector2(0.0, 0.0)
+	# a cut through (c, 0) and (0, c * SLOPE), moved in by d along its normal: x >= c + (d - b * yy) / a
+	var n := Vector2(CHAMFER_SLOPE, 1.0).normalized()
+	var yy := minf(y, h - y)   # the nearer of the top and bottom cuts
+	var x := maxf(d, c + (d - n.y * yy) / n.x)
+	return Vector2(x, w - x)
 
 
 static func _clear_scan(node: Node) -> void:
@@ -333,13 +362,14 @@ static func _clear_scan(node: Node) -> void:
 
 
 # ---------------------------------------------------------------- Leave: sharp shutter retract (check 1)
-# The node closes to a hairline toward its middle (ease in, so it snaps shut) and hides; its scale comes back so a later
-# enter() finds it whole. free_after frees it. Returns the tween, or null when instant.
+# A clip aperture closes on the node from top and bottom toward its middle (ease in, so it snaps shut), at full scale,
+# then the node hides and its clip comes back so a later enter() finds it whole. free_after frees it. Returns the tween,
+# or null when instant.
 static func leave(node: Control, k := 1.0, rm = null, free_after := false) -> Tween:
 	_halt(node)
 	var done := func() -> void:
+		_close_aperture(node)
 		node.visible = false
-		node.scale = Vector2.ONE
 		node.set_meta("t3_state", &"left")
 		if node.has_meta("t3_motion"):
 			node.remove_meta("t3_motion")
@@ -349,12 +379,31 @@ static func leave(node: Control, k := 1.0, rm = null, free_after := false) -> Tw
 		done.call()
 		return null
 	node.set_meta("t3_state", &"leaving")
-	node.pivot_offset = node.size * 0.5
 	var tw := node.create_tween()
 	node.set_meta("t3_motion", tw)
-	tw.tween_property(node, "scale:y", 0.0, LEAVE_TIME).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+	tw.tween_method(func(f: float) -> void: _set_aperture(node, f), 1.0, 0.0, LEAVE_TIME) \
+		.set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
 	tw.tween_callback(done)
 	return tw
+
+
+# The shutter's aperture: the node (frame, bevels, words and all) is clipped to a band of `open` times its height,
+# centred, so it closes from top and bottom at full scale. Nothing is squashed; nothing fades.
+static func _set_aperture(node: Control, open: float) -> void:
+	var ci := node.get_canvas_item()
+	var h := node.size.y * clampf(open, 0.0, 1.0)
+	node.set_meta("t3_aperture", open)
+	RenderingServer.canvas_item_set_custom_rect(ci, true, Rect2(0, (node.size.y - h) * 0.5, node.size.x, h))
+	RenderingServer.canvas_item_set_clip(ci, true)
+
+
+static func _close_aperture(node: Control) -> void:
+	if not node.has_meta("t3_aperture"):
+		return
+	node.remove_meta("t3_aperture")
+	var ci := node.get_canvas_item()
+	RenderingServer.canvas_item_set_clip(ci, node.clip_contents)
+	RenderingServer.canvas_item_set_custom_rect(ci, true, Rect2(Vector2.ZERO, node.size))   # what Control itself sets
 
 
 # ---------------------------------------------------------------- Respond: fire-control readout ticks (check 1)
