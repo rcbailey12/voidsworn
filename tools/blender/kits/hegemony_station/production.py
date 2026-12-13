@@ -220,6 +220,23 @@ def paint_station(objs, maps, textures):
     return windows
 
 
+def stencil_font(size):
+    """the stencil text font: the game's own UI mono from the repo, so the PC and Colab bake the same stencil; Consolas or a
+    Linux mono only if it is missing (issue 3783: the Colab station bake died here on a Windows-only font path)"""
+    from PIL import ImageFont
+    for path in (str(REPO / 'godot/ui/theme/fonts/AzeretMono-VF.ttf'), 'C:/Windows/Fonts/consola.ttf',
+                 '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+                 '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf'):
+        try:
+            font = ImageFont.truetype(path, size)
+        except OSError:
+            continue
+        if path.endswith('-VF.ttf'):
+            font.set_variation_by_name('Regular')      # a variable font opens at its first named weight (Thin)
+        return font
+    return ImageFont.load_default(size)
+
+
 def fine_details(maps, out):
     """Ordered service covers, vents and flush fasteners in PBR, not geometry.
 
@@ -249,7 +266,7 @@ def fine_details(maps, out):
                     hd.line((x-8, y, x+8, y), fill=-.007, width=5)
             for y in range(1100, 1390, 37):
                 hd.rounded_rectangle((190, y, 650, y+21), radius=7, fill=-.007)
-            font = ImageFont.truetype('C:/Windows/Fonts/consola.ttf', 30)
+            font = stencil_font(30)
             md.text((210, 835), 'EVA  /  04', font=font, fill=95)
             md.text((210, 1420), 'RETURN', font=font, fill=75)
             for x,y in ((80,80),(1900,80),(80,1900),(1900,1900)):
