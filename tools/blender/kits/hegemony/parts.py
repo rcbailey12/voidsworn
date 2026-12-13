@@ -1176,6 +1176,8 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
     the next bomb seated in each bore. Local +X the firing direction, +Z up, origin at the centre of the front face; cell the
     tube pitch, depth how far the bores run back. Every piece is mount: the cassette is part of the hull (factions.md: modules,
     rectangular, machined)."""
+    if variant == 1:
+        return _bomb_cassette(rows, cols, cell, depth)
     p = Part('launcher')
     p.type = 'bomb_tube'
     r = cell * 0.3
@@ -1195,6 +1197,55 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
         p.add('warhead%d' % k_, 'mount', 'hmetal', moved(revolve([(-depth * 0.97, r * 0.82), (-depth * 0.7, r * 0.8), (-depth * 0.55, r * 0.42),
                                                                  (-depth * 0.5, 0.0001)], n), T))
     p.fit = dict(exits=[dict(pos=P((r * 0.24, cy, cz)), axis=D((1, 0, 0)), radius=r) for (cy, cz) in ctr], radius=max(hw, hh) * 1.1)
+    return p
+
+
+def _bomb_cassette(rows, cols, cell, depth):
+    """rocket_rack variant 1: the clamped bomb cassette of the twin-rail Navy bomber (issue 3910, HB2-B, Ryan's pick Dec 13 2026).
+    A long dark modular cassette of chamfered octagonal tubes laid side by side, a gunmetal spine between them, a proud machined
+    muzzle crown and a steel-blue collar on each tube, an implant-blue ring deep in each bore, the next bomb seated in it, a breech
+    block across the back. Local +X the firing direction, +Z up, origin at the centre of the muzzle plane; cell the tube pitch,
+    depth how far the tubes run back. The sleeves are mount pieces: the sheet clamps the cassette between its hull rails, so the
+    whole run sits in its clamps (a sheet that places it passes its own small keep-out)."""
+    p = Part('launcher')
+    p.type = 'bomb_tube'
+    ro, ri = cell * 0.45, cell * 0.30          # tube outer and bore half-sizes (octagon half-width)
+    cho, chi = ro * 0.42, ri * 0.40
+    ctr = [((i - (cols - 1) / 2) * cell, (j - (rows - 1) / 2) * cell) for j in range(rows) for i in range(cols)]
+    hw, hh = cols * cell / 2 - cell / 2 + ro, rows * cell / 2 - cell / 2 + ro   # the cassette's outer envelope
+    for k_, (cy, cz) in enumerate(ctr):
+        p.add('housing%d' % k_, 'mount', 'hgunmetal', _octa_ring([
+            (-depth, (ro, ro, cho), (ri * 1.06, ri * 1.06, chi)),
+            (-cell * 0.05, (ro, ro, cho), (ri * 1.06, ri * 1.06, chi))], yo=cy, zo=cz))
+        p.add('bore%d' % k_, 'mount', 'hgrey2', _octa_ring([
+            (-depth * 0.96, (ri * 1.06, ri * 1.06, chi), (ri, ri, chi)),
+            (-cell * 0.04, (ri * 1.06, ri * 1.06, chi), (ri, ri, chi))], yo=cy, zo=cz))
+        p.add('frame%d' % k_, 'mount', 'hbevel', _octa_ring([
+            (-cell * 0.08, (ro * 1.07, ro * 1.07, cho * 1.07), (ri * 1.04, ri * 1.04, chi)),
+            (cell * 0.07, (ro * 1.05, ro * 1.05, cho * 1.05), (ri * 1.04, ri * 1.04, chi)),
+            (cell * 0.12, (ro * 0.94, ro * 0.94, cho * 0.94), (ri * 1.10, ri * 1.10, chi * 1.1))], yo=cy, zo=cz))
+        p.add('collar%d' % k_, 'mount', 'htrim', _octa_ring([
+            (-cell * 0.42, (ro * 1.05, ro * 1.05, cho * 1.05), (ro * 0.97, ro * 0.97, cho * 0.97)),
+            (-cell * 0.22, (ro * 1.05, ro * 1.05, cho * 1.05), (ro * 0.97, ro * 0.97, cho * 0.97))], yo=cy, zo=cz))
+        p.add('ring%d' % k_, 'mount', 'hblue', _octa_ring([
+            (-cell * 1.4, (ri * 0.995, ri * 0.995, chi), (ri * 0.86, ri * 0.86, chi * 0.86)),
+            (-cell * 1.2, (ri * 0.995, ri * 0.995, chi), (ri * 0.86, ri * 0.86, chi * 0.86))], yo=cy, zo=cz))
+        p.add('back%d' % k_, 'mount', 'dark', block(-depth * 0.97, -depth * 0.94, ri * 0.99, ri * 0.99, chi, yo=cy, zo=cz))
+        # the next bomb, seated: an octagonal body, a steel-blue arming band and a blunt machined nose with a lens tip
+        wn = -cell * 2.2
+        p.add('warhead%d' % k_, 'mount', 'hmetal', prism([
+            (-depth * 0.92, octa(ri * 0.82, ri * 0.82, chi * 0.8, cy, cz)),
+            (wn - cell * 0.9, octa(ri * 0.82, ri * 0.82, chi * 0.8, cy, cz)),
+            (wn - cell * 0.35, octa(ri * 0.62, ri * 0.62, chi * 0.6, cy, cz)),
+            (wn, octa(ri * 0.25, ri * 0.25, chi * 0.25, cy, cz))]))
+        p.add('warheadband%d' % k_, 'mount', 'htrim', block(wn - cell * 1.25, wn - cell * 1.05, ri * 0.86, ri * 0.86, chi * 0.85, yo=cy, zo=cz))
+        p.add('warheadlens%d' % k_, 'mount', 'hlens', block(wn - cell * 0.02, wn + cell * 0.02, ri * 0.2, ri * 0.2, chi * 0.2, yo=cy, zo=cz))
+    if cols > 1:
+        # the spine: a gunmetal web between the tubes, top and bottom, so the pair reads as one machined module
+        p.add('housingspine', 'mount', 'hgunmetal', block(-depth, -cell * 0.6, cell / 2 * (cols - 1), ro * 0.72, ro * 0.12))
+    p.add('housingback', 'mount', 'hgunmetal', block(-depth * 1.03, -depth * 0.99, hw * 1.02, hh * 1.02, ro * 0.3))
+    p.fit = dict(exits=[dict(pos=P((cell * 0.12, cy, cz)), axis=D((1, 0, 0)), radius=ri) for (cy, cz) in ctr],
+                 radius=max(hw, hh) * 1.1, depth=depth)
     return p
 
 

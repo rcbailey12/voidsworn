@@ -148,28 +148,25 @@ def sheet_fingerprint(name):
 
 
 def cached_reference_names(name):
-    names = {name + "_trellis.glb", name + "_b0.npz"}
-    if name == "hegemony_HF1D":
-        settings = [read(RC / "ships" / (n + ".json")) for n in (name, "hegemony_HB1")]
-        if all(settings[0].get(k) == settings[1].get(k) for k in ("concept", "concept_crop", "shape_ref_yaw")):
-            names |= {"hegemony_HB1_trellis.glb", "hegemony_HB1_b0.npz"}
-    return names
+    return {name + "_trellis.glb", name + "_b0.npz"}
+
+
+def sheet_reference_only(name):
+    """A recipe with "reference": "sheet" always dumps its own build sheet's outline. Issue 3910: the Navy bomber HB1 was rebuilt
+    as its own shape (HB2-B), so the PC's old recipe/hegemony_HB1/b0.npz (the HF1D-wedge bomber, once shared with the fighter)
+    must never stand in for it."""
+    return read(RC / "ships" / (name + ".json")).get("reference") == "sheet"
 
 
 def reference(inputs, name):
     """Return a cached file, or None to dump this ship's validated sheet."""
-    def cached(ship):
-        return (inputs / (ship + "_trellis.glb"), inputs / (ship + "_b0.npz"))
-
-    paths = cached(name)
+    paths = (inputs / (name + "_trellis.glb"), inputs / (name + "_b0.npz"))
+    if sheet_reference_only(name):
+        sheet_sources(name)
+        return None
     for path in paths:
         if path.is_file() and path.stat().st_size:
             return path
-    # Share only cached data. The fighter must always dump its own sheet.
-    if name == "hegemony_HF1D" and "hegemony_HB1_b0.npz" in cached_reference_names(name):
-        for path in cached("hegemony_HB1"):
-            if path.is_file() and path.stat().st_size:
-                return path
     for path in paths:
         require(not path.exists(), f"Invalid reference {path}")
     sheet_sources(name)
@@ -199,6 +196,8 @@ def stage_inputs(dest):
     for name in ships:
         glb = vt / "bakeoff" / (name + "_trellis.glb")
         npz = vt / "recipe" / name / "b0.npz"
+        if sheet_reference_only(name):
+            continue   # its own sheet's outline only: no stale PC reference is staged
         if glb.is_file() and glb.stat().st_size:
             shutil.copyfile(glb, dest / glb.name)
         elif npz.is_file():
