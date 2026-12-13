@@ -6,7 +6,9 @@ const CheckGuard = preload("res://tools/ci/check_guard.gd")
 # Label, exported table path, quoted value. R246's exact values are Board tuning,
 # implementing Ryan's model, not numbers Ryan personally set (data.js:67).
 const PICKS := [
-	["R265 Eclipse flare hull", "HULLS/d_jackal/hp", 100],
+	["Issue 3748 Eclipse flare hull", "HULLS/d_jackal/hp", 82],
+	["Issue 3748 Glasswright sliver hull", "HULLS/i_wisp/hp", 48],
+	["Issue 3748 Glasswright sliver shields", "HULLS/i_wisp/sh", 18],
 	["R265 null lance damage", "W/nlance/dmg", 15],
 	["R265 null lance shots", "W/nlance/shots", 3],
 	["R265 null lance range", "W/nlance/r", 6],

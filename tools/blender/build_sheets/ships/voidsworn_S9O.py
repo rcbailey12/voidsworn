@@ -347,15 +347,17 @@ def build(K):
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
 
     # ---------- the forged plating, laid last so every mount has claimed its ground (keep-outs) ----------
-    def keep(pc, hd):
+    def zones(pc):
         if abs(pc.y) < 0.12 and pc.z > 0.12 and TX[1] - 0.02 < pc.x < TX[0] + 0.02:
             return True        # the trunk's footing
         if abs(pc.y) < 0.05 and pc.x > B1 and pc.z > PZ:
             return True        # the spike along the ridge
-        return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
+        return False
+    # issue 3155 (Artoo on PR 3159: S9O is the live Warden, Ryan's pick on 1889): the Sunward kit default, forged scale, laid
+    # from this sheet's rings, cut round every fitting and round the trunk footing and ridge spike zones
     for nm_, rs_, spec in plate_jobs:
-        acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
-                                               tri=spec.get('tri', False), closed=spec.get('closed', True), unit=UNIT, rr=0.026 * UNIT)
+        acc, (RV, RF), laid = HP.forged_scale(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'],
+                                              closed=spec.get('closed', True), unit=UNIT, clear=K.plate_clear() + [zones], seats=K.plate_seats())
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S9O_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')

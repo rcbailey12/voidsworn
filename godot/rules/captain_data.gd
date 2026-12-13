@@ -3,7 +3,7 @@ extends RefCounted
 
 const Portraits = preload("res://portraits/portraits.gd")
 const CALLSIGNS := {
-	"voidsworn": ["Cinder", "Vigil", "Vesper", "Flint", "Lantern", "Reliquary", "Penance", "Kindle"],
+	"voidsworn": ["Cinder", "Vigil", "Vesper", "Flint", "Lantern", "Kiln", "Tinder", "Kindle"],
 	"corsair": ["Scrap", "Maw", "Knuckle", "Rust", "Crowbar", "Sparks", "Rivet", "Jackal"],
 	"ithar": ["Facet", "Glint", "Prism", "Mirage", "Halation", "Shard", "Afterlight", "Veil"],
 	"deathless": ["Echo", "Latch", "Null", "Relay", "Cipher", "Wake", "Archive", "Trace"],

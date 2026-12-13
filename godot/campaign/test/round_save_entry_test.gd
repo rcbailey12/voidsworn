@@ -120,7 +120,7 @@ func _case(label: String, seed: int, fac: String, want: String, ambush := false)
 	_play_to(C, 2)
 	_check(api.phase == "player" and api.round_snap_round == 2, "%s: the fight reached round 2" % label)
 	var units := str(api.view()["units"].map(func(u): return [u["id"], u["hp"], u["q"], u["r"]]))
-	_check(C.save_battle_round(api.take_round_snapshot()), "%s: round 2's save is on disk" % label)
+	_check(C.save_battle_round(api.take_round_snapshot()), "%s: round 2 save accepted" % label)
 	C.leave_battle_saved()
 	var D = _cold(path, seed)
 	_check(D.pending_battle != null and api != null and int(api.R.B["round"]) == 2, "%s: a cold Continue resumes round 2 (page %s)" % [label, str(D.page.get("kind"))])
@@ -229,15 +229,20 @@ func _run() -> void:
 	_case("elite", 14, "corsair", "elite")   # seed 12 until R414 (option C): the new enemy fleet changed the opening, so the fight no longer reached round 2
 	_case("ambush", 13, "ithar", "battle", true)
 	var ev := false
-	for s in range(20, 60):   # an event that offers a fight
+	for s in range(20, 60):   # an event that offers a fight reaching round 2
 		var path := DIR.path_join("probe.json")
 		var target := _map_save(path, s, "chorus", "event", false)
 		if target == "": continue
 		var C = _cold(path, s); C.act("enterNode", target)
-		ev = _fight_choice(C) != null
-		if ev:
+		var pick = _fight_choice(C)
+		if pick == null: continue
+		api = null; C.act("eventChoice", pick)
+		if api == null: continue
+		_play_to(C, 2)
+		if api.phase == "player" and api.round_snap_round == 2:
+			ev = true
 			_case("event", s, "chorus", "event"); break
-	if not ev: _check(false, "event: no event with a fight in seeds 20 to 59")
+	if not ev: _check(false, "event: no event with a fight reaching round 2 in seeds 20 to 59")
 	# fallbacks: the map checkpoint stays usable
 	var path := DIR.path_join("other_rules.json")
 	var target := _map_save(path, 14, "deathless", "battle", false)
@@ -255,7 +260,7 @@ func _run() -> void:
 	target = _map_save(path, 15, "hegemony", "battle", false)
 	C = _cold(path); C.act("enterNode", target); _play_to(C, 2)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path + ".tmp"))
-	_check(C.save_battle_round(api.take_round_snapshot()) == false, "failed write: reported")
+	_check(C.save_battle_round(api.take_round_snapshot()) and C.durable_round(true) == 0 and not C.last_save_ok, "failed write: reported on drain")
 	C.leave_battle_saved()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path + ".tmp"))
 	D = _cold(path)

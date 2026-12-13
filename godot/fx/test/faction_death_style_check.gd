@@ -17,6 +17,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const BEATS := preload("res://fx/fx_death_beats.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -64,7 +65,8 @@ func _run() -> void:
 	# Artoo on 1399: a cold cut that finishes well after the nominal split (held 1.5 s here) must still get its arcs
 	var heg_cold := await _kill("hegemony", true)
 	# A pilot fireball whose flash the budget refuses still draws, but stays calm.
-	var busy := await _kill("voidsworn", false, true) if LAYERS.on("core") else {}
+	# Stage 2 caps the Sunward core at max_extent, so view close enough for its disc to cross flash_limit_px2().
+	var busy := await _kill("voidsworn", false, true, "Cruiser", 40.0) if LAYERS.on("core") else {}
 	LOOK.reload()
 	if LAYERS.on("core"):
 		var free_bright: bool = (sun["split_core_seen"] as Array).any(func(c): return c[0] > 1.0 and c[1] == 0.0)
@@ -150,10 +152,40 @@ func _run() -> void:
 	# Sunward Crusade
 	check(int(sun["pilot_pops"]) >= 3, "voidsworn: a row of weapon fireballs marks the magazine pops before the split (%d)" % sun["pilot_pops"])
 	# Hegemony
-	check(int(heg["ribbons"]) >= int(today["ribbons"]) + 6, "hegemony: arcs jump the gap (%d ribbons against plain %d)" % [heg["ribbons"], today["ribbons"]])
+	# Issue 3139 r5 (RULEBOOK 6.9a): every Meridian death picture is a baked meridian_death card (layers/meridian.gd);
+	# arcs are the baked arc flipbook, counted as arc cards.
+	var heg_arcs := int(heg["ribbons"]) + (int(heg.get("arcs", 0)) if int(heg.get("merid_arc", 0)) > 0 else 0)
+	check(heg_arcs >= int(today["ribbons"]) + 6, "hegemony: arcs jump the gap (%d ribbons and arcs against plain %d)" % [heg_arcs, today["ribbons"]])
 	check(int(heg.get("arcs", 0)) >= 6 and int(heg.get("arcs_pinned", 0)) == int(heg.get("arcs", 0)), "hegemony: every arc ran from one piece's torn face to the other's (%d of %d pinned)" % [heg.get("arcs_pinned", 0), heg.get("arcs", 0)])
 	check(bool(heg_cold.get("held", false)) and int(heg_cold.get("arcs", 0)) >= 6 and int(heg_cold.get("arcs_pinned", 0)) == int(heg_cold.get("arcs", 0)), "hegemony, cold cut split 1.5 s late: arcs still jump the gap (%d of %d pinned, held %s)" % [heg_cold.get("arcs_pinned", 0), heg_cold.get("arcs", 0), heg_cold.get("held", false)])
 	check((heg["ember"] as Vector3).z > 0.9 if heg.get("ember") is Vector3 else false, "hegemony: its tear is blue-white")
+	check(int(heg.get("gutter", 0)) == 0, "hegemony: no GUTTER glow ball at the split or on any pop (%d)" % int(heg.get("gutter", 0)))
+	check(int(heg.get("merid_drawn", 0)) == 0, "hegemony: no code-drawn Meridian picture, only authored Stage 2 or meridian_death cards (%d)" % int(heg.get("merid_drawn", 0)))
+	var me := PILOT.event(PILOT.MERIDIAN)
+	check(MERIDIAN.ready() and str(me.get("mode", "")) == "optix-full",
+		"hegemony: meridian_death registry is optix-full with all five Option B layers loadable (mode=%s)" % str(me.get("mode", "")))
+	for layer in ["arc", "sparks"]:
+		var row: Dictionary = me.get("maps", {}).get(layer, {})
+		check(int(row.get("pixels", 0)) == 1536, "hegemony: %s map is 1536 px (%d)" % [layer, int(row.get("pixels", 0))])
+		check(int(heg.get("merid_" + layer, 0)) >= 1, "hegemony: the death draws the baked %s card (%d)" % [layer, int(heg.get("merid_" + layer, 0))])
+	check(int(heg.get("merid_arc_blast", 0)) >= 2, "hegemony: Stage 2 death_meridian_arc_blast drives split and capacitor pops (%d cards)" % int(heg.get("merid_arc_blast", 0)))
+	check(float(heg.get("merid_first_presplit_pop_s", INF)) <= 0.45,
+		"hegemony: beat 0 fires an early pre-split seam capacitor blast (first at %.3f s)" % float(heg.get("merid_first_presplit_pop_s", INF)))
+	check(int(heg.get("merid_arc_peak_simultaneous", 0)) >= 4,
+		"hegemony: split and torn-face beats fire clusters of simultaneous bolts (peak %d concurrent)" % int(heg.get("merid_arc_peak_simultaneous", 0)))
+	check(int(heg.get("merid_late_arc_bolts", 0)) >= 10,
+		"hegemony: late torn-face beats fire multi-bolt clusters (%d bolts across %d beats)" % [int(heg.get("merid_late_arc_bolts", 0)), int(heg.get("ticks", 0))])
+	check(PILOT._shader().contains("meridian_cell_range") and PILOT._shader().contains("step(born, scene_t)"),
+		"hegemony: pilot shader supports multi-variant arc cell ranges and staggered born gating")
+	check(bool(heg.get("merid_flow_ok", false)), "hegemony: sparse layers play frame to frame without optical flow")
+	check((heg.get("pilot_missing", []) as Array).is_empty(), "hegemony: zero missing pilot registry layers during death (%s)" % str(heg.get("pilot_missing", [])))
+	check(float(heg.get("gap_half_len", INF)) <= float(heg["beam"]) * MERIDIAN.GAP_SHARE + 1e-4,
+		"hegemony: the split's discharge stays inside the gap (half length %.2f, beam %.2f)" % [float(heg.get("gap_half_len", INF)), float(heg["beam"])])
+	check(float(heg.get("gap_out", INF)) <= 1e-3, "hegemony: the split discharge's ends stay over the hull across the beam (%.3f out)" % float(heg.get("gap_out", INF)))
+	var tip: Variant = heg.get("tell_tip")
+	check(tip is Vector3 and (tip as Vector3).is_equal_approx(Vector3(MERIDIAN.TIP.r, MERIDIAN.TIP.g, MERIDIAN.TIP.b)), "hegemony: the exact seam tell runs a cyan tip (%s)" % str(tip))
+	check(int(heg.get("ticks", 0)) >= 2, "hegemony: late capacitor ticks snap in the drifting halves (%d)" % int(heg.get("ticks", 0)))
+	_check_pilot_missing_layer_fails_loudly()
 	# Hullbreakers
 	check(int(ash["plates_before_split"]) > int(today["plates_before_split"]), "corsair: patch plates tear loose before the split (%d against plain %d)" % [ash["plates_before_split"], today["plates_before_split"]])
 	_wreck_caps([ecl, sun, heg, ash], glass, flesh)
@@ -259,6 +291,8 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			_cut_hold = false
 			hold_task = -1
 		if fx.get("_dim_t0") != null and float(fx.get("_dim_t0")) >= 0.0: res["dimmed"] = true
+		if res.get("tell_tip") == null and s.has_meta("death_tell_mesh") and is_instance_valid(s.get_meta("death_tell_mesh")):
+			res["tell_tip"] = ((s.get_meta("death_tell_mesh") as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("tip_col")
 		if res.get("ember") == null:
 			if s.has_meta("death_tell_mesh"):
 				var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
@@ -283,12 +317,22 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			for nd in w["nodes"]:
 				if not is_instance_valid(nd): continue
 				for child in nd.get_children():
-					if not (child is MeshInstance3D) or child.get_meta("pilot_kind", "") != "lw_core_sunward_heavy_hit": continue
+					if not (child is MeshInstance3D): continue
+					var is_sunward_s2 := str(child.get_meta("death_vfx_asset", "")) == "death_sunward_core" \
+						and str(child.get_meta("death_vfx_role", "")) == "seam_break_blast"
+					if not is_sunward_s2 and str(child.get_meta("pilot_kind", "")) != "lw_core_sunward_heavy_hit": continue
 					var core_id: int = -child.get_instance_id()
 					if seen.has(core_id): continue
 					seen[core_id] = true
 					var cm := (child as MeshInstance3D).material_override as ShaderMaterial
-					split_core_seen.append([float(cm.get_shader_parameter("intensity")), float(cm.get_shader_parameter("soft_flash"))])
+					if cm == null: continue
+					var pair := [float(cm.get_shader_parameter("intensity")), float(cm.get_shader_parameter("soft_flash"))]
+					split_core_seen.append(pair)
+					core_seen.append(pair)
+					if is_sunward_s2 and is_equal_approx(float(child.get_meta("death_core_beat", 0.0)), 1.0):
+						res["core_flash"] += 1
+						res["pics"] += 1
+						res["styled"] += 1
 				for child in DEATH._split_gas_cards(nd):
 					if not (child is MeshInstance3D) or str(child.get_meta("fx_picture_kind", "")) != "split_gas": continue
 					var gm := (child as MeshInstance3D).material_override as ShaderMaterial
@@ -321,10 +365,22 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 					best = minf(best, (arc[e] as Vector3).distance_to((nd as Node3D).to_global(q)))
 				if best > s.hull.L * 0.05: ok = false
 			if ok: arcs_pinned += 1
+		var live_merid_arcs := 0
+		for n in fx.get_children():
+			if n is MeshInstance3D and n.visible and str(n.get_meta("meridian_layer", "")) == "arc":
+				var am := (n as MeshInstance3D).material_override as ShaderMaterial
+				if am != null:
+					var aborn := float(am.get_shader_parameter("born"))
+					var alife := float(am.get_shader_parameter("lifetime"))
+					if fx.now >= aborn and fx.now < aborn + alife:
+						live_merid_arcs += 1
+		res["merid_arc_peak_simultaneous"] = maxi(int(res.get("merid_arc_peak_simultaneous", 0)), live_merid_arcs)
 		for n in fx.get_children():
 			if not (n is MeshInstance3D) or not n.visible or seen.has(n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))): continue
 			var nm := String(n.name)
-			if not split_seen and n.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit":
+			if not split_seen and (n.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit"
+					or (str(n.get_meta("death_vfx_asset", "")) == "death_sunward_core"
+						and str(n.get_meta("death_vfx_role", "")) == "magazine_pop")):
 				res["pilot_pops"] += 1
 				seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true
 				continue
@@ -332,10 +388,54 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				PILOT.event(PILOT.SUNWARD)["maps"]["flash"]["kind"], PILOT.event(PILOT.GLASS)["maps"]["flash"]["kind"]]
 			var shared := n.has_meta("death_core_tier")
 			var gas: bool = n.get_meta("fx_picture_kind", "") == "gas"
-			if not (pilot_flash or shared or gas or n.get_meta("pic_key", "").begins_with("fbs|")): continue
+			# Issue 3139 r5: a Meridian death draws baked meridian_death cards (layers/meridian.gd), never the shared core card.
+			var merid := n.has_meta("meridian_layer") or nm.begins_with("meridian_")
+			if not (pilot_flash or shared or gas or merid or n.get_meta("pic_key", "").begins_with("fbs|")): continue
 			seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true
 			var m := (n as MeshInstance3D).material_override as ShaderMaterial
 			if m == null: continue
+			if merid:
+				var layer := str(n.get_meta("meridian_layer", ""))
+				if layer == "arc_blast" and str(n.get_meta("death_vfx_asset", "")) == "death_meridian_arc_blast":
+					res["pics"] += 1
+					res["styled"] += 1
+					res["merid_arc_blast"] = int(res.get("merid_arc_blast", 0)) + 1
+					if not split_seen:
+						var pop_at := float(m.get_shader_parameter("born")) - t_kill
+						res["merid_first_presplit_pop_s"] = minf(float(res.get("merid_first_presplit_pop_s", INF)), pop_at)
+					if str(n.get_meta("death_vfx_role", "")) == "meridian_split":
+						res["core_flash"] += 1
+						var hl := float(n.get_meta("meridian_gap_half_len", 0.0))
+						res["gap_half_len"] = maxf(float(res.get("gap_half_len", 0.0)), hl)
+						var fr: Transform3D = n.get_meta("spawn_frame", s.xf())
+						var bar: Vector3 = (n as Node3D).global_position
+						var bar_v: Variant = n.get_meta("meridian_gap_bar", bar)
+						if bar_v is Vector3: bar = bar_v
+						var al := Vector3.FORWARD
+						var al_v: Variant = n.get_meta("meridian_tear_along", al)
+						if al_v is Vector3: al = al_v.normalized()
+						var bx: AABB = s.hull.box
+						for e in [-1.0, 1.0]:
+							var q: Vector3 = fr.affine_inverse() * (bar + al * hl * e)
+							var o := maxf(maxf(bx.position.x - q.x, q.x - bx.end.x), maxf(bx.position.z - q.z, q.z - bx.end.z))
+							res["gap_out"] = maxf(float(res.get("gap_out", 0.0)), maxf(o, 0.0))
+					continue
+				if str(n.get_meta("pilot_kind", "")) != "lw_%s_%s" % [layer, PILOT.MERIDIAN]:
+					res["merid_drawn"] = int(res.get("merid_drawn", 0)) + 1
+					continue
+				res["pics"] += 1
+				res["styled"] += 1
+				res["merid_" + layer] = int(res.get("merid_" + layer, 0)) + 1
+				var want_no_flow := layer != "smoke"
+				var flow_match := bool(m.get_shader_parameter("meridian_no_flow")) == want_no_flow \
+					and bool(m.get_shader_parameter("meridian_smoke")) == (layer == "smoke") \
+					and bool(m.get_shader_parameter("meridian_electric")) == (layer != "smoke")
+				res["merid_flow_ok"] = bool(res.get("merid_flow_ok", true)) and flow_match
+				if layer == "arc" and split_seen and not (s.get_meta("death_ticks", []) as Array).is_empty():
+					res["merid_late_arc_bolts"] = int(res.get("merid_late_arc_bolts", 0)) + 1
+				continue
+			if shared and fac == "hegemony" and m.get_shader_parameter("mode") == SHARED_CORE.GUTTER:
+				res["gutter"] = int(res.get("gutter", 0)) + 1
 			if gas:
 				res["smoke"] += 1
 				if float(m.get_shader_parameter("life_s")) == 1.0:
@@ -356,6 +456,9 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	res["split_core_seen"] = split_core_seen
 	res["core_refused"] = s.get_meta("ls_core_refused") if s.has_meta("ls_core_refused") else null
 	res["ribbons"] = _emitted(fx, "rib") - rib0
+	res["ticks"] = (s.get_meta("death_ticks", []) as Array).size()
+	res["pilot_missing"] = (fx.dstate.get("pilot_missing_layers", []) as Array).duplicate()
+	res["beam"] = float(s.hull.W)
 	var arcs: Array = s.get_meta("death_arcs", [])
 	res["arcs"] = arcs.size()
 	res["arcs_pinned"] = arcs_pinned
@@ -442,6 +545,19 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	check(organ.is_equal_approx(_rgb(LOOK.of("chorus")["interior"]["roles"]["organ"])) and organ.x > organ.y and organ.y > organ.z
 		and slag.contains("flesh = cap_albedo * mix(") and slag.contains(": flesh;"),
 		"chorus: fibres shade crimson-umber organ tissue, with red above green above blue")
+
+
+func _check_pilot_missing_layer_fails_loudly() -> void:
+	var fx = FX.new()
+	root.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high"})
+	var pic := PILOT.draw(fx, PILOT.MERIDIAN, "nonexistent_layer", Vector3.ZERO, Vector3.UP, 0.0, 1.0, 0.3, 1.0,
+		0.0, false, null, null, Vector3.ZERO, null, true)
+	var missed: Array = fx.dstate.get("pilot_missing_layers", [])
+	check(pic == null and missed.has("meridian_death/nonexistent_layer") and not fx.notes.is_empty(),
+		"PILOT.draw fails loudly when a registry layer is missing (%s)" % str(missed))
+	fx.queue_free()
 
 
 func _rgb(v: Variant) -> Vector3:

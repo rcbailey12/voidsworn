@@ -488,6 +488,43 @@ func stop() -> void:
 	active = false
 
 
+# issue 3055 (Artoo on PR 3079): a kept battle stage reuses this stager for every battle of a session, and _seen and
+# _warmed name some materials, shaders and particle nodes by instance id. Between battles, drop every key that names an
+# object no longer alive, so both tables stay bounded by what still exists (a key of a freed object can never match
+# again). Returns how many keys went.
+func prune_freed() -> int:
+	var dropped := 0
+	for pair in [[_seen, true], [_warmed, false]]:
+		var table: Dictionary = pair[0]
+		for key in table.keys():
+			if not _key_alive(String(key), pair[1]):
+				table.erase(key)
+				dropped += 1
+	return dropped
+
+
+func seen_count() -> int:
+	return _seen.size() + _warmed.size()
+
+
+# a key's object ids: material and shader tokens "m<id>" and "s<id>" (_mat_key; a resource's id is negative), split on
+# the key's own separators; in a _seen key, a whole "|" part of digits is a particle node's id (_key). Surface formats
+# always follow a ":".
+static func _key_alive(key: String, node_parts: bool) -> bool:
+	var parts := key.split("|")
+	for i in parts.size():
+		var part := parts[i]
+		if node_parts and i > 0 and part.is_valid_int():
+			if not is_instance_id_valid(int(part)):
+				return false
+			continue
+		for tok in part.replace("+", ":").replace(",", ":").split(":"):
+			if tok.length() > 1 and (tok[0] == "s" or tok[0] == "m") and tok.substr(1).is_valid_int() \
+					and not is_instance_id_valid(int(tok.substr(1))):
+				return false
+	return true
+
+
 # give the waiting meshes back over the next draws; returns once all are back, the load was stopped, or 10 s passed (then
 # the rest keep coming back a step a draw, never all at once, and the load log says INCOMPLETE)
 func drain(tree: SceneTree) -> void:

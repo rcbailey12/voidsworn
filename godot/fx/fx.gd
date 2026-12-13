@@ -9,6 +9,7 @@ extends Node3D
 const BREACH := preload("res://fx/fx_breach.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
+const LW_BOOK := preload("res://fx/layers/book.gd")   # issue 3123 / 3130: weapon layer atlas warm-up
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -19,6 +20,8 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const BOARDING := preload("res://fx/fx_boarding.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
+const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
+const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 
 # Shared effect kind registry (issue 2176). Numbers are unique within each family, not across families.
@@ -262,6 +265,10 @@ var wrecks: Array = []
 var phys_root: Node3D
 var notes: PackedStringArray = []
 var stats = {"volleys": 0, "deaths": 0}
+# Issue 3063: thins background effects by camera distance, load and the frame gate; the key shot stays whole
+var director = DIRECTOR.new()
+var gas_batch = null   # issue 3063: background gas puffs, one MultiMesh (fx_gas_batch.gd)
+var flip_batches := {}   # issue 3063: kind -> background weapon gas flipbooks, one MultiMesh each (fx_flipbook_batch.gd)
 var rng = RandomNumberGenerator.new()
 
 # --- lights
@@ -357,7 +364,10 @@ func _free_warm_parked() -> void:
 
 func _exit_tree() -> void:
 	_free_warm_parked()
-	_set_physics_awake(true)   # the world can outlive this fx (look bench battles share the root world)
+	# The world can outlive this fx (look bench battles share the root world). Issue 3055: a parked stage woke it at the
+	# park; freed later in slices, the space belongs to the battle loading by then, so it is left as that fx set it.
+	if not stage_parked:
+		_set_physics_awake(true)
 	# Issue 1435: leaving a battle no longer waits here for the death cut, shield and damage jobs (5.7 to 6.5 s on the
 	# caller with one A16 cut out). The jobs still running are retired with their inputs held and reaped over the
 	# next frames; quit drains them all before the rendering server goes (clear_static, and the root's exit as a backstop).
@@ -382,12 +392,17 @@ static func worker_ready_before(tid: int, deadline_ms: int) -> bool:
 	return true
 
 
+var released := false   # Unlike a parked encounter, a released stage has no effects pools.
+
+
 func release(wait := true) -> void:
+	released = true
 	var t_rel := Time.get_ticks_usec()
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait else 0
 	closed = true
 	cut_abort.cancel()
 	attach_report(true)
+	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
 	_end_dim()
 	var tids: Array = []
 	var keep: Array = []
@@ -431,10 +446,15 @@ func release(wait := true) -> void:
 	_power_templates.clear()
 	shield_poses.clear()
 	shield_keys.clear()
+	_shield_textures.clear()
+	_pilot_stock.clear()
+	stage_cut_stock.clear()
+	stage_surface_stock.clear()
 	_dark_interiors.clear()
 	_wreck_interiors.clear()
 	_piece_builds.clear()
 	_damage_ready.clear()
+	_surface_warm.clear()
 	_later.clear()
 	event_paths.clear()
 	_core_at.clear()
@@ -447,6 +467,209 @@ func release(wait := true) -> void:
 	_live_ids.erase(get_instance_id())
 	if _live_ids.is_empty():
 		HULL.clear_shader_cache()
+
+
+# ---------------------------------------------------------------- issue 3055: the battle stage keeps this fx
+# The battle stage (scenes/battle/battle.gd, "the battle stage") keeps one fx for the session. Between battles it drops
+# everything one battle made: its ships and their background jobs (retired, never waited on, as release does), wrecks,
+# live projectiles, queued effects, event lights, shakes, punches and the dim. It keeps the pools, the materials and
+# shaders (so their pipelines stay built), the light pool, the physics debris stock, the pooled pictures and projectile
+# stock, and the warm state. Live particles are aged out by moving the effect clock past every life.
+const STAGE_CLOCK_SKIP := 600.0   # effect seconds: past the longest particle, picture or trail life
+const STAGE_TEMPLATE_LIMIT := 128  # parked paint templates only, ample for two fleets without keeping old campaign hulls
+var _stage_kids := {}             # instance id -> true: the nodes setup made (pools, lights, physics root)
+var _dstate_base := {}            # issue 3055: ENCOUNTER_STATE keys as setup made them (not GPU: empty lists, numbers)
+# One roster signature worth of authored warm cards, separate from the live encounter state.
+var _pilot_stock: Array[Resource] = []
+var _pilot_stock_key := ""
+var _shield_textures := {}        # fixed set of 6 authored shield textures reused on the stage
+
+
+# Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
+var stage_parked := false   # issue 3055: the kept battle stage is parked behind the title (park_encounter to reset)
+var stage_hull_stock := false
+const STAGE_CUT_STOCK_LIMIT := 12
+var stage_cut_stock := {}   # Unused, finished cover cuts, taken out before a ship can use them.
+var stage_surface_stock := {}   # Authored mesh and surface -> [weakref(mesh), original immutable arrays].
+
+
+func park_encounter() -> void:
+	_set_physics_awake(true)   # as _exit_tree does for a battle that leaves: the shared space goes back awake
+	stage_parked = true
+	closed = true
+	if stage_hull_stock:
+		for ship in ships.values():
+			DEATH.park_clean_cut(self, ship)
+		# Only the fleet just parked needs its triangle colliders on a repeat.
+		var used := shield_keys.values()
+		for pose in shield_poses.keys():
+			if pose is Array and not used.has(pose[1]):
+				shield_poses.erase(pose)
+	cut_abort.cancel()
+	_drop_encounter(0)
+	SHIP.prune_surface_stock(stage_surface_stock)
+	# Preserve the shaders and unchanged hull paint prepared for first hit and kill. Old fleets age out here, outside load.
+	for cache in [_damage_templates, _power_templates]:
+		if cache.size() > STAGE_TEMPLATE_LIMIT:
+			for key in cache.keys().slice(0, cache.size() - STAGE_TEMPLATE_LIMIT):
+				cache.erase(key)
+
+
+# What one battle left under this fx, for main to free in slices: effect nodes that are not pools, lights or stock, and
+# wreck pieces under the physics root (the debris stock stays). Live pooled pictures go back to their pool in reset.
+func encounter_nodes() -> Array:
+	var out: Array = []
+	var stock := {}
+	for body in dstate.get("debris", []):
+		if is_instance_valid(body):
+			stock[body.get_instance_id()] = true
+	for bodies in dstate.get("projectile_pool", {}).values():
+		for body in bodies:
+			if is_instance_valid(body):
+				stock[body.get_instance_id()] = true
+	for c in get_children():
+		var id := c.get_instance_id()
+		if _stage_kids.has(id) or stock.has(id) or c.has_meta("pic_key") or c == _dim_veil:
+			continue
+		out.append(c)
+	if is_instance_valid(phys_root):
+		for c in phys_root.get_children():
+			if not stock.has(c.get_instance_id()):
+				out.append(c)
+	return out
+
+
+# The next battle on the stage: the effect clock moves past every live particle, pooled pictures still out come back,
+# and the per-battle state is as setup left it. Call after encounter_nodes are freed (battle.gd reset_encounter).
+func reset_encounter() -> void:
+	_drop_encounter(0)
+	cut_abort = DEATH.CutAbort.new()
+	closed = false
+	stage_parked = false
+	if is_instance_valid(camera) and _fov_base > 0.0 and camera is Camera3D:
+		(camera as Camera3D).fov = _fov_base   # a punch cut short by the leave
+	_fov_base = -1.0
+	_fov_set = -1.0
+	now += STAGE_CLOCK_SKIP
+	_speed = 1.0
+	_pause_until = -1.0
+	_pause_left = 0.0
+	_pause_depth = 1.0
+	_death_slow_left = 0.0
+	_death_hurry_until = -1.0
+	kill_slowmo = false
+	_trauma = 0.0
+	_shakes.clear()
+	_pauses.clear()
+	_punches.clear()
+	_kick = 0.0
+	_shake_off = Vector2.ZERO
+	flash_cands.clear()
+	flash_area_log.clear()
+	_flashes = PackedFloat64Array()
+	flash_log = PackedFloat64Array()
+	_refused = PackedFloat64Array()
+	_soft_mem.clear()
+	effect_spawns.clear()
+	surface_origins = null
+	well = Vector3.INF
+	stats = {"volleys": 0, "deaths": 0}
+	installs.clear()
+	prof.clear()
+	_arrival_cuts = 0
+	prep_step = ""
+	prep_clock = {}
+	cut_hold = false
+	prep_running = false
+	_late_watch_after_prep = false
+	_pieces_first = false
+	for key in _warm_seen.keys():
+		if key is int and not is_instance_id_valid(key):
+			_warm_seen.erase(key)
+	for l in _lpool:
+		if is_instance_valid(l):
+			l.light_energy = 0.0
+			l.shadow_enabled = false
+			_cube_group(l)
+			l.visible = false
+	reset_director()
+	var pics = dstate.get("pics")
+	if pics != null:
+		for c in get_children():
+			if c.has_meta("pic_key") and bool(c.get_meta("pic_live", false)):
+				pics.give(c)
+		pics.live = 0
+	# the debris plates stay as stock, but none of the last battle's: hidden and parked off the board, the neutral plate
+	# material back, no hold on the last battle's hull pieces or their textures (combat proof on the kept stage: plates
+	# from battle 1 still floated in battle 2). One parking for every caller: fx_death.gd park_debris (PR 3083).
+	DEATH.park_debris(self)
+	_set_physics_awake(true)
+
+
+# dstate entries one battle fills (the rest are the session's warm resources: atlases, shaders, stock, pictures)
+const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
+	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
+	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
+	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals"]   # plate materials hold the last battle's hull textures
+
+
+# The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
+func _drop_encounter(deadline: int) -> void:
+	var tids: Array = []
+	var keep: Array = []
+	for tid in _death_cut_tasks.keys():
+		if not join_death_cut(tid, deadline):
+			tids.append(tid)
+	_death_cut_tasks.clear()
+	for job in _shield_jobs.values():
+		if worker_ready_before(job["task"], deadline):
+			WorkerThreadPool.wait_for_task_completion(job["task"])
+		else:
+			tids.append(job["task"])
+	_shield_jobs.clear()
+	for id in ships:
+		var sh = ships[id]
+		_clear_thrust_spark_sink(sh.root)
+		sh.cancel_damage()
+		if not sh.wait_damage(self, deadline):
+			tids.append(sh._dmg_task)
+			keep.append(sh._dmg_job)
+			sh._dmg_task = -1
+		for m in ["cut_job", "cut_prev"]:
+			if sh.has_meta(m):
+				keep.append(sh.get_meta(m))
+		for m in ["cut_task", "cut_work", "cut_job", "cut_prev"]:
+			sh.remove_meta(m)
+	if not tids.is_empty():
+		_retire(tids, keep)
+	for w in dstate.get("wrecks", []):
+		for l in w.get("lights", []):
+			l["on"] = false
+	_end_dim()
+	WEAP.release_live_projectiles(self)
+	ships.clear()
+	wrecks.clear()
+	hull_arrays.clear()
+	# Posed shield meshes, colliders and contact arrays are read-only. They are bounded in fx_ship and die with FX.
+	shield_keys.clear()
+	_dark_interiors.clear()
+	_wreck_interiors.clear()
+	_piece_builds.clear()
+	_damage_ready.clear()
+	_surface_warm.clear()
+	_later.clear()
+	event_paths.clear()
+	_core_at.clear()
+	_lev.clear()
+	_lsrc.clear()
+	# back to what setup made: a table setup made stays (empty), one a battle added goes (combat proof on the kept stage:
+	# erasing "wrecks" broke the next battle's first break-up)
+	for k in ENCOUNTER_STATE:
+		if _dstate_base.has(k):
+			var v = _dstate_base[k]
+			dstate[k] = v.duplicate(true) if v is Array or v is Dictionary else v
+		else:
+			dstate.erase(k)
 
 
 static func _retire(tids: Array, keep: Array) -> void:
@@ -541,6 +764,7 @@ static func clear_static() -> void:
 		drain_retired()
 	_live_ids.clear()
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
+	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit
 
 
 func setup(opts := {}) -> void:
@@ -591,10 +815,17 @@ func setup(opts := {}) -> void:
 	pools["plate"] = FRAGMENTS.Pool.new(384 if big else 192, fragment_mat, finish_slots, self, FRAGMENTS.templates()[0], FRAGMENTS.atlas())
 	if big:
 		pools["dst"] = POOLS.Pool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape())
+	director = DIRECTOR.new()
+	director.enabled = bool(opts.get("director", OS.get_environment("VS_FX_DIRECTOR") != "off"))
+	director.blast_shadows = bool(opts.get("blast_shadows", OS.get_environment("VS_FX_BLAST_SHADOWS") != "off"))
+	director.bind(self)
+	gas_batch = GAS_BATCH.new(self, 512 if big else 256)
+	flip_batches = {}
 	for k in (64 if big else (24 if rich else 8)):
 		var l = OmniLight3D.new()
 		l.light_energy = 0.0
 		l.shadow_enabled = false
+		l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE   # issue 3063: a blast's shadow uses the hulls' own depth pass
 		l.visible = false
 		l.omni_range = LIGHT_REACH * unit
 		l.omni_attenuation = LIGHT_ATTEN
@@ -606,6 +837,13 @@ func setup(opts := {}) -> void:
 	_phys_check_ms = 0
 	DEATH.setup_physics(self)
 	notes.append("fx: quality %s, %d lights in the event pool" % [quality, _lpool.size()])
+	for c in get_children():
+		_stage_kids[c.get_instance_id()] = true   # issue 3055: what the battle stage keeps (encounter_nodes)
+	# issue 3055: the encounter tables as setup made them (an empty wrecks list and the like), for reset_encounter
+	_dstate_base = {}
+	for k in ENCOUNTER_STATE:
+		if dstate.has(k):
+			_dstate_base[k] = dstate[k].duplicate(true) if dstate[k] is Array or dstate[k] is Dictionary else dstate[k]
 
 
 # One Shader per distinct source (materials share it): identical shaders compile once, not once per material.
@@ -658,6 +896,27 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 		m.set_shader_parameter("kit_tail", load("res://fx/textures/hot_tail.png"))
 	if code.contains("uniform sampler2D kit_flake"):
 		m.set_shader_parameter("kit_flake", load("res://fx/textures/lit_flake.png"))
+	# Issue 3130: authored pure-CPU Blender 4-channel weapon flow texture (braided cores, sheaths, wakes, shimmer)
+	if code.contains("uniform sampler2D w2_flow"):
+		m.set_shader_parameter("w2_flow", load("res://fx/textures/w2_weapon_flow.png"))
+	# Issue 3140 (RULEBOOK 6.9a): authored RTX 5080 Cycles/Mantaflow atlases for Sunward furnace throat & cruise plume.
+	if code.contains("uniform sampler2D throat_atlas"):
+		m.set_shader_parameter("throat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+	if code.contains("uniform sampler2D throat_thick"):
+		m.set_shader_parameter("throat_thick", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_thickness.png"))
+	if code.contains("uniform sampler2D plume_atlas"):
+		m.set_shader_parameter("plume_atlas", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_color.png"))
+	if code.contains("uniform sampler2D plume_thick"):
+		m.set_shader_parameter("plume_thick", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_thickness.png"))
+	# Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for faction running lights (SH.IDLE_MOTION).
+	if code.contains("uniform sampler2D lamp_atlas"):
+		m.set_shader_parameter("lamp_atlas", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_color.png"))
+	if code.contains("uniform sampler2D lamp_thick"):
+		m.set_shader_parameter("lamp_thick", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_thickness.png"))
+	if code.contains("uniform sampler2D heat_atlas"):
+		m.set_shader_parameter("heat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+	if code.contains("uniform sampler2D ring_atlas"):
+		m.set_shader_parameter("ring_atlas", load("res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_color.png"))
 	return m
 
 
@@ -723,6 +982,7 @@ func step(delta: float) -> void:
 	now += dt
 	RenderingServer.global_shader_parameter_set(&"scene_t", now)
 	var t0 := Time.get_ticks_usec()
+	director.step(self, real)
 	_run_later()
 	_step_mesh_work(t0 + LIVE_MESH_BUDGET)
 	_gate_physics()
@@ -742,6 +1002,11 @@ func step(delta: float) -> void:
 			(pools[k] as FRAGMENTS.Pool).flush(now)
 		else:
 			(pools[k] as POOLS.Pool).flush()
+	if gas_batch != null:
+		gas_batch.flush(now)
+	for k in flip_batches:
+		if flip_batches[k].ok:
+			flip_batches[k].flush(now)
 	pend("lights_pools", t0)
 	if manual:
 		_remember_displayed_contacts()
@@ -769,7 +1034,7 @@ const PHYS_CHECK_MS := 250
 
 
 func _set_physics_awake(on: bool) -> void:
-	if on == _phys_awake or phys_root == null or not phys_root.is_inside_tree():
+	if on == _phys_awake or not is_instance_valid(phys_root) or not phys_root.is_inside_tree():
 		return
 	PhysicsServer3D.space_set_active(phys_root.get_world_3d().space, on)
 	_phys_awake = on
@@ -1061,6 +1326,7 @@ func spark(p: Vector3, t: float, life: float, faction: String, intensity: float,
 	if closed or not p.is_finite() or not vel.is_finite() or life <= 0.0 or intensity <= 0.0:
 		return
 	if role == SparkRole.DEATH and faction == "ithar": return
+	if not director.keep("spark", p): return   # issue 3063: background sparks thin under load
 	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
 	if not data.is_empty():
 		(pools["stk"] as POOLS.Pool).emit(data)
@@ -1122,13 +1388,15 @@ func ring(p: Vector3, n: Vector3, t: float, life: float, col: Color, i: float, s
 		Vector4(col.r, col.g, col.b, i), Vector4(s0 * unit, s1 * unit, kind, seed_value), Vector4(0.0, speed, drag, px)))
 
 
-func rib(p: Vector3, dir: Vector3, length: float, t: float, life: float, col: Color, i: float, w0: float, w1: float, kind: int) -> void:
+func rib(p: Vector3, dir: Vector3, length: float, t: float, life: float, col: Color, i: float, w0: float, w1: float, kind: int, beam := {}) -> void:
 	if rib_log != null:
 		rib_log.append([t, col])
 	var pool_key := "arc" if kind == 10 else ("nlance" if kind == SH.RIB_NULL_LANCE else "rib")
 	var pool: POOLS.Pool = pools[pool_key]
 	pool.emit(POOLS.pack(Vector4(p.x, p.y, p.z, kind), Vector4(dir.x, dir.y, dir.z, length),
 		Vector4(col.r, col.g, col.b, i), Vector4(w0 * unit, w1 * unit, rng.randf(), 0.0), Vector4(t, life, 0.0, 0.0)))
+	if not beam.is_empty():
+		pool.bind_beam(beam, "ribbon")
 
 
 func shd(p: Vector3, t: float, life: float, vel: Vector3, size: float, heat: float, spin := 4.0, drag := 0.3, tint := 0.0) -> void:
@@ -1147,11 +1415,17 @@ func hit_fragment(p: Vector3, t: float, life: float, vel: Vector3, size: float, 
 	(pools["plate"] as FRAGMENTS.Pool).emit(particle, finish)
 
 
-func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, strength: float) -> void:
+func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, strength: float, axis := Vector3.UP,
+		beam := {}, fraction := -1.0, span_floor := 0.0, span_scale := 0.0) -> void:
 	if not pools.has("dst"):
 		return
-	(pools["dst"] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(0, 1, 0, life), Vector4(1, 1, 1, 1),
+	if not director.lens_ok(p):   # issue 3063: no heat distortion away from the key shot once the background thins
+		return
+	var ax := axis.normalized() if axis.length_squared() > 1e-6 else Vector3.UP
+	(pools["dst"] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(ax.x, ax.y, ax.z, life), Vector4(1, 1, 1, 1),
 		Vector4(s0 * unit, s1 * unit, kind, strength), Vector4.ZERO))
+	if not beam.is_empty():
+		pools["dst"].bind_beam(beam, "lens", fraction, span_floor * unit, span_scale * unit)
 
 
 func rdir() -> Vector3:
@@ -1177,17 +1451,21 @@ func rcone(axis: Vector3, spread: float) -> Vector3:
 # Issue 504: flash_ok(T) still counts unconditionally (a flash whose area is unknown always counts: the vent ignition,
 # the death core, a big light). Given where it is (p, its world size, its pixel floor, its life) a counted flash is also
 # remembered for the area sums of flash_at, so a small flash beside it adds up with it.
-func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false) -> bool:
+func flash_ok(T: float, p := Vector3.INF, size := 0.0, px := 0.0, life := FLASH_WINDOW, hero := false,
+		max_extent := 0.0) -> bool:
 	if reduce_flashing:
 		return false
-	var ok := _flash_count(T, hero)
 	var c := PackedFloat64Array([-1.0, -1.0, -1.0])
 	if p != Vector3.INF:
-		var cd := _flash_disc(p, size, px)
+		var has_cam: bool = camera != null and is_instance_valid(camera) and camera.is_inside_tree()
+		var cd := _flash_disc(p, size, px, max_extent)
+		if has_cam and cd.is_empty():
+			return true   # behind the camera: not on screen, spends no flash slot
 		if not cd.is_empty():
 			c = cd
-			if ok:
-				_flash_remember(T, life, c)
+	var ok := _flash_count(T, hero)
+	if ok and c[2] >= 0.0:
+		_flash_remember(T, life, c)
 	_flash_note(T, c, -1.0, 1 if ok else 0, 1 if ok else 0, life)
 	return ok
 
@@ -1252,13 +1530,23 @@ func _flash_count(T: float, hero: bool) -> bool:
 # and a cruiser's core flash were then turned soft. Its log row is marked as yielded (flash_area_log column 9).
 # Hero beats can book the reserved third slot, never a fourth. Small, uncounted flashes keep their area test.
 func flash_at(p: Vector3, T: float, size: float, px := 0.0, life := FLASH_WINDOW, yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, 0.0)
+
+
+func flash_at_capped(p: Vector3, T: float, size: float, px := 0.0, max_extent := 0.0, life := FLASH_WINDOW,
+		yield_last := false, hero := false) -> bool:
+	return _flash_at_impl(p, T, size, px, life, yield_last, hero, max_extent)
+
+
+func _flash_at_impl(p: Vector3, T: float, size: float, px: float, life: float, yield_last: bool, hero: bool,
+		max_extent: float) -> bool:
 	flash_lift = false
 	if reduce_flashing:
 		return false
 	if camera == null or not is_instance_valid(camera):
 		return flash_ok(T, Vector3.INF, 0.0, 0.0, life, hero)   # no camera: every bright flash counts
 	var t0 := Time.get_ticks_usec()
-	var c := _flash_disc(p, size, px)
+	var c := _flash_disc(p, size, px, max_extent)
 	if c.is_empty():
 		pend("flash", t0)
 		return true   # behind the camera: not on screen
@@ -1342,7 +1630,8 @@ func _flash_vh() -> float:
 
 # [Screen x, y, diameter]. Like the billboard shaders, project a camera-facing extent at its view-space Z.
 # Match px_world in fx_shaders.gd for the floor, including orthographic cameras and the near-depth clamp.
-func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
+# When max_extent > 0, mirror layers/core.gd's `size = min(size, max_extent)` cap so capped cards never over-book.
+func _flash_disc(p: Vector3, size: float, px: float, max_extent := 0.0) -> PackedFloat64Array:
 	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree() or camera.is_position_behind(p):
 		return PackedFloat64Array()
 	var projection := camera.get_camera_projection()
@@ -1356,8 +1645,12 @@ func _flash_disc(p: Vector3, size: float, px: float) -> PackedFloat64Array:
 	var vh := _flash_vh()
 	var world_px := size * float(unit) * p11 * vh / (2.0 * clip_w)
 	var floor_px := px * float(min_px) * (vh / 1080.0) * (floor_depth / clip_w) * (p11 / maxf(p11, 0.0001))
+	var diam_px := maxf(world_px, floor_px)
+	if max_extent > 0.0:
+		var cap_px := max_extent * float(unit) * p11 * vh / (2.0 * clip_w)
+		diam_px = minf(diam_px, cap_px)
 	var sp := camera.unproject_position(p)
-	return PackedFloat64Array([sp.x, sp.y, ceilf(maxf(world_px, floor_px))])
+	return PackedFloat64Array([sp.x, sp.y, ceilf(diam_px)])
 
 
 func _flash_remember(T: float, life: float, c: PackedFloat64Array) -> void:
@@ -1456,7 +1749,10 @@ func pop(p: Vector3, T: float, col: Color, size: float, i: float, n := Vector3.U
 # hexes). A torpedo hit and a death's core flash pass two to three hexes, so the hulls round them are lit for the length
 # of the flash. Reach changes only how far the light falls off, never its peak, so the flash counter's rules are the same.
 # A light whose flash already got a permit does not inherit a different event's refusal.
-func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false) -> void:
+# Issue 3063 finish run 2: blast_shadow is explicit opt-in for large explosions (cruiser/capital death cores and novas),
+# never ordinary weapon or torpedo hits.
+func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false,
+		blast_shadow := false) -> Array:
 	if shape == 0 and not reduce_flashing and not booked:
 		var refused := false
 		for f in _refused:
@@ -1473,7 +1769,9 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 		peak *= 0.45
 		life *= 1.8
 		shape = 3
-	_lev.append([p, t, life, peak, col, shape, reach, booked])
+	var event := [p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false]
+	_lev.append(event)
+	return event
 
 
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.
@@ -1489,6 +1787,7 @@ func _update_lights() -> void:
 	var ev: Array = []
 	var keep: Array = []
 	var cp = camera.global_position if camera != null else Vector3.ZERO
+	var fresh: Array = []   # [light, its ev index] of the lights that show for the first time this frame
 	for e in _lev:
 		var a: float = now - float(e[1])
 		if a < 0.0:
@@ -1512,6 +1811,11 @@ func _update_lights() -> void:
 						e[5] = 3
 						break
 		e[7] = true
+		while e.size() < 11:
+			e.append(false)   # [8] shadow_claimed, [9] blast_shadow opt-in, [10] shadow_decided
+		if not bool(e[10]):
+			e[10] = true   # issue 3063 (R555): its shadow is decided once, below, when the light first shows
+			fresh.append([e, ev.size()])
 		keep.append(e)
 		var u = a / float(e[2])
 		var I = 0.0
@@ -1520,8 +1824,15 @@ func _update_lights() -> void:
 			1: I = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.85, 1.0, u)) * (1.0 if reduce_flashing else 0.88 + 0.12 * sin(now * 50.0))
 			2: I = u * u
 			3: I = smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)   # issue 504: soft rise
-		ev.append([e[0], I * float(e[3]), e[4], float(e[6]) if e.size() > 6 else 0.0, false])
+		ev.append([e[0], I * float(e[3]), e[4], float(e[6]) if e.size() > 6 else 0.0, false, bool(e[8])])
 	_lev = keep
+	# Issue 3063 (Artoo on PR 3085): this frame's new blasts claim the free shadow slots biggest first, not in the
+	# order they were queued; a winner keeps its shadow for its whole life.
+	fresh.sort_custom(func(a: Array, b: Array) -> bool: return _blast_score(a[0]) > _blast_score(b[0]))
+	for f in fresh:
+		var won := _claim_blast_shadow(f[0])
+		f[0][8] = won
+		ev[int(f[1])][5] = won
 	var ks: Array = []
 	for s in _lsrc:
 		if not bool(s["on"]) or not is_instance_valid(s["node"]):
@@ -1533,12 +1844,18 @@ func _update_lights() -> void:
 		var fl = 1.0 - float(s["flick"]) * (0.5 + 0.5 * sin(now * 23.0 + float(s["seed"])) * sin(now * 7.1 + float(s["seed"]) * 2.0))
 		if reduce_flashing:
 			fl = 1.0 - float(s["flick"]) * 0.3 * (0.5 + 0.5 * sin(now * 2.0 + float(s["seed"])))
-		ev.append([n.global_transform * (s["off"] as Vector3), float(s["base"]) * fl, s["col"], s["reach"], s["local_only"]])
+		var at: Vector3 = n.global_transform * (s["off"] as Vector3)
+		# Issue 3063: a background cavity or wreck glow fades with the director's thinning (Neon: to nothing at full)
+		ev.append([at, float(s["base"]) * fl * director.light_k(at), s["col"], s["reach"], s["local_only"], false])
 	_lsrc = ks
 	# brightest first, nearer lights count more when the pool is short
+	# Issue 3063: the key shot's lights count four times over, and a blast that holds a shadow always keeps its slot
 	for e in ev:
-		e.append(float(e[1]) / (1.0 + (e[0] as Vector3).distance_to(cp) / (200.0 * unit)))
-	ev.sort_custom(func(a: Array, b: Array) -> bool: return float(a[5]) > float(b[5]))
+		var rank: float = float(e[1]) / (1.0 + (e[0] as Vector3).distance_to(cp) / (200.0 * unit))
+		if not director.idle() and director.is_key(e[0]):
+			rank *= 4.0
+		e.append(rank + (1e6 if e[5] else 0.0))
+	ev.sort_custom(func(a: Array, b: Array) -> bool: return float(a[6]) > float(b[6]))
 	var fog_rank := 0
 	for k in _lpool.size():
 		var scatters := false
@@ -1555,9 +1872,79 @@ func _update_lights() -> void:
 			# Issue 1237 (Neon F7.4): only the two strongest event lights scatter into volumetric fog (all 64 did,
 			# each one a pass over the fog froxels); the rest light hulls only.
 			l.light_volumetric_fog_energy = 1.0 if scatters else 0.0
-			l.visible = true
+			var want_shadow := bool(ev[k][5])
+			if l.shadow_enabled != want_shadow:
+				l.shadow_enabled = want_shadow
+			_cube_group(l)
+			if not l.visible:
+				l.visible = true
 		else:
-			l.visible = false
+			if l.shadow_enabled:
+				l.shadow_enabled = false
+			_cube_group(l)
+			if l.visible:
+				l.visible = false
+
+
+# Issue 3063 (R555, Ryan Dec 6 2026: "the one or two biggest blasts on screen cast shadows, inside the frame gate"): a
+# decaying blast light with its own long reach (a death core, a nova) takes a shadow when it first shows, if it is on
+# screen and the director has a slot free for this frame time and under the shared cube-shadow cap; it keeps it for its
+# whole life, so no shadow flickers.
+func _claim_blast_shadow(e: Array) -> bool:
+	if compat or quality == "low":
+		return false
+	if _blast_score(e) <= 0.0:
+		return false
+	if camera != null and camera.is_inside_tree() and not camera.is_position_in_frustum(e[0]):
+		return false
+	var held := 0
+	for o in _lev:
+		if o.size() > 8 and bool(o[8]) and now - float(o[1]) <= float(o[2]):
+			held += 1
+	# Neon blocker 2: the shared cube-shadow cap; a board light in fx_director.CUBE_GROUP (the Hollow Sun) goes first
+	var room: int = DIRECTOR.CUBE_SHADOW_MAX - DIRECTOR.board_cube_shadows(get_tree() if is_inside_tree() else null, _lpool)
+	if held >= mini(director.shadow_slots(), room):
+		return false
+	director.shadows_cast += 1
+	return true
+
+
+# Issue 3063 (Artoo on PR 3085): the director's per-battle state for a kept stage. The stage reset (issue 3055/3079
+# reset_encounter) calls this, so the next battle starts idle with an empty gas batch.
+func reset_director() -> void:
+	director.reset()
+	if gas_batch != null and gas_batch.ok:
+		gas_batch.clear()
+	for k in flip_batches:
+		if flip_batches[k].ok:
+			flip_batches[k].clear()
+
+
+# Issue 3063 + 3055: persistent MultiMesh batches made after setup() (warmup or first use) stay with the kept stage.
+func keep_stage_child(n: Node) -> void:
+	if is_instance_valid(n):
+		_stage_kids[n.get_instance_id()] = true
+
+
+# A pool light is in the shared cube-shadow group exactly while it casts, so other cube-shadow users count it.
+func _cube_group(l: OmniLight3D) -> void:
+	if l.shadow_enabled != l.is_in_group(DIRECTOR.CUBE_GROUP):
+		if l.shadow_enabled:
+			l.add_to_group(DIRECTOR.CUBE_GROUP)
+		else:
+			l.remove_from_group(DIRECTOR.CUBE_GROUP)
+
+
+func _blast_score(e: Array) -> float:
+	return DIRECTOR.shadow_score(float(e[3]), float(e[6]) if e.size() > 6 else 0.0, int(e[5]), e.size() > 9 and bool(e[9]))
+
+
+func shadowed_lights() -> int:
+	var n := 0
+	for l in _lpool:
+		if (l as OmniLight3D).visible and (l as OmniLight3D).shadow_enabled:
+			n += 1
+	return n
 
 
 func active_lights() -> int:
@@ -1776,11 +2163,20 @@ func hull_damage_template(source: Material, length: float, organic: bool, power 
 		source = source.get_meta("fx_hull_source")
 	# The deferred nebula policy can set disable_fog after this material was first seen.
 	var key := [source, maxf(length * 0.05, 0.001), organic, source is BaseMaterial3D and source.disable_fog]
-	if not _damage_templates.has(key):
+	# Move a reused template to the back so parking trims least recently used paint first.
+	if _damage_templates.has(key):
+		var warmed_template: ShaderMaterial = _damage_templates[key]
+		_damage_templates.erase(key)
+		_damage_templates[key] = warmed_template
+	else:
 		_damage_templates[key] = HULL.damage_material(source, Transform3D.IDENTITY, {}, length, organic)
 	if not power:
 		return _damage_templates[key]
-	if not _power_templates.has(key):
+	if _power_templates.has(key):
+		var warmed_power: ShaderMaterial = _power_templates[key]
+		_power_templates.erase(key)
+		_power_templates[key] = warmed_power
+	else:
 		_power_templates[key] = DEATH.power_material(_damage_templates[key].duplicate(), death_story)
 	return _power_templates[key]
 
@@ -1790,6 +2186,10 @@ func dark_interior(source: Material) -> Material:
 		var dark: Material = source.duplicate()
 		if dark is BaseMaterial3D:
 			dark.emission_enabled = false
+		# Issue 2966 r7: the wreck's v2 interior (HULL.interior_material_v2) reads the lit source through this, so the
+		# modelled lamp lenses and core keep their emission map and fixture_floor glow after the power-down.
+		if source != null:
+			dark.set_meta("fx_lit_source", source)
 		_dark_interiors[source] = dark
 	return _dark_interiors[source]
 
@@ -1902,6 +2302,7 @@ func _finish_shield_skins() -> void:
 # shield breaks and death cues still run on their due step.
 const LIVE_MESH_BUDGET := 1500   # microseconds, soft budget on the main thread
 var _damage_ready: Array = []
+var _surface_warm: Array[Callable] = []
 var _pieces_first := false
 
 
@@ -1920,6 +2321,10 @@ func _apply_one_ready_damage() -> void:
 
 
 func _step_mesh_work(deadline: int) -> void:
+	# Uncovered arrivals have no prepare_battle_hulls pass. Only use idle
+	# slices, with one shared deadline even when a whole fleet arrives.
+	while not _surface_warm.is_empty() and _damage_ready.is_empty() and _piece_builds.is_empty() and Time.get_ticks_usec() < deadline:
+		_surface_warm.pop_front().call()
 	# The ship may have died after its completed wound was queued. Its death
 	# cut needs the new geometry now, even if the live queue is out of budget.
 	for i in range(_damage_ready.size() - 1, -1, -1):
@@ -1971,11 +2376,14 @@ func _build_death_pieces(deadline := -1) -> void:
 		var entry: Array = _piece_builds[0]
 		if calls == 0:
 			return
-		if calls > 0:
+		# A repeat cut on the warmed stage can use the cover's time budget. Cold and live cuts keep their old slices.
+		var cached_cut: bool = defer_initial_cuts and warmed and bool(entry[1].get("session_cut", false))
+		var piece_deadline := deadline
+		if calls > 0 and not cached_cut:
 			calls -= 1
-			deadline = 0
-		if not DEATH.build_pieces(self, entry[0], entry[1], deadline):
-			if calls > 0:
+			piece_deadline = 0
+		if not DEATH.build_pieces(self, entry[0], entry[1], piece_deadline):
+			if calls > 0 and not cached_cut:
 				continue
 			return
 		_piece_builds.pop_front()
@@ -2050,7 +2458,11 @@ func _prepare_battle_hulls() -> bool:
 	prep_step = "pilot cards"
 	_prep_to("pilot_cards")
 	var t_p := Time.get_ticks_usec()
-	dstate["pilot_cards"] = PILOT.prepare_cards(self)
+	var pilot_key := PILOT.card_stock_key(self)
+	if pilot_key != _pilot_stock_key or _pilot_stock.is_empty():
+		_pilot_stock = PILOT.prepare_cards(self)
+		_pilot_stock_key = pilot_key
+	dstate["pilot_cards"] = _pilot_stock
 	pend("prep:pilot_cards", t_p)
 	if Time.get_ticks_usec() >= deadline:
 		_prep_frame()
@@ -2061,6 +2473,7 @@ func _prepare_battle_hulls() -> bool:
 	for value in ships.values():
 		var ship: SHIP = value
 		prep_step = "surfaces " + str(ship.id)
+		_prepare_destruction(ship, true)
 		FRAGMENTS.warm_source(ship)
 		if ship.weight <= 0:
 			continue
@@ -2075,7 +2488,10 @@ func _prepare_battle_hulls() -> bool:
 				if inside:
 					dark_interior(source)
 				if not inside:
-					hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					var power_mat: ShaderMaterial = hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					# Issue 2966 r8: a painted wreck copies this shader with a back-face depth line; make it now, not at death.
+					if DEATH._wreck_depth_copy(ship.faction):
+						HULL.wreck_copy_shader(power_mat.shader)
 				if not inside or original.resource_name.ends_with("_inside_skin"):
 					ship.damage_surface(self, mi, si, source)
 		pending.append(ship)
@@ -2108,7 +2524,8 @@ func _prepare_battle_hulls() -> bool:
 		while active.size() < cut_limit and not pending.is_empty():
 			var ship: SHIP = pending.pop_front()
 			DEATH.precompute(self, ship, "blast", true, shared_cuts)
-			active.append(ship)
+			if not bool(ship.get_meta("cut_job", {}).get("stage_stock_hit", false)):
+				active.append(ship)
 		for i in range(active.size() - 1, -1, -1):
 			if held:
 				if _cut_worker_done(active[i]):
@@ -2123,6 +2540,8 @@ func _prepare_battle_hulls() -> bool:
 				if warmup_batch > 0:
 					break
 		_finish_shield_skins()
+		if stage_hull_stock and warmup_batch > 0 and pending.is_empty() and active.is_empty() and done_held.is_empty():
+			break   # All covers cuts are ready. There is no worker or install to give another frame.
 		_prep_frame()
 		await get_tree().process_frame
 		if _parked():
@@ -2230,6 +2649,7 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	pend("add:collider", t_col)
 	if defer_initial_cuts:
 		return
+	_prepare_destruction(s, false)
 	# Issue 2087: a scripted look bench row knows which ship will die. Battles still prepare every arrival.
 	if bool(info.get("cut_on_arrival", true)):
 		# Issue 1232: stagger only the cuts still waiting to start, so a late arrival is ready sooner.
@@ -2243,6 +2663,81 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 				pend("cut_first", t_c))
 	if warmed and DisplayServer.get_name() != "headless":
 		warm_arrival.call_deferred(s)
+
+
+# Keep imported resources resident for this stage. The task owns its private
+# list and touches no scene or FX state. The normal cut reaper also owns
+# these task IDs, including when an encounter ends during a load.
+static func _load_destruction_stock(paths: Array[String], stock: Array, abort: DEATH.CutAbort) -> void:
+	for path in paths:
+		if abort.cancelled(): return
+		if ResourceLoader.exists(path):
+			stock.append(load(path))
+
+
+func _prepare_destruction(ship: SHIP, covered: bool) -> void:
+	if passive or closed or ship.squadron or not ship.hull.authored or ship.hull.tri_count < BREACH.PROXY.MIN_TRIS:
+		return
+	# Dummy mesh and texture storage must stay on main in headless games.
+	if DisplayServer.get_name() == "headless": return
+	var key := PILOT.death_key(ship)
+	var stock: Dictionary = dstate.get_or_add("destruction_stock", {})
+	if not stock.has(ship.faction):
+		var paths: Array[String] = []
+		var asset := DEATH.DEATH_VFX.asset_for_faction(ship.faction)
+		for channel in DEATH.DEATH_VFX.spec(asset)["channels"]:
+			paths.append(DEATH.DEATH_VFX.tex_path(asset, channel))
+		if not key.is_empty():
+			for spec in PILOT._scrap_specs(key):
+				paths.append(PILOT.DIR + str(spec["path"]))
+		if key == PILOT.SUNWARD:
+			var sparks: Dictionary = PILOT.event(PILOT.HIT).get("maps", {}).get("sparks", {})
+			if sparks.has("kind"):
+				for channel in PILOT.CHANNELS.values():
+					paths.append(PILOT._path(sparks["kind"], channel))
+		if key == PILOT.GLASS: paths.append(DEATH.GLASS_CRACK)
+		stock[ship.faction] = []
+		var tid := submit_death_cut(_load_destruction_stock.bind(paths, stock[ship.faction], cut_abort))
+		collect_death_cut(tid)
+	# Retain the shaders and plume maps before the first mouth, without
+	# changing the hull's overrides, consuming random numbers or making marks.
+	if not dstate.has("destruction_paint"):
+		# The first Sunward magazine fires inline in death(). Its first
+		# dynamic load of core.gd can itself cost hundreds of milliseconds.
+		var core = load("res://fx/layers/core.gd")
+		dstate["destruction_paint"] = [core, mat(core.CORE_FLIPBOOK, 1, "#define COMPAT\n" if compat else "", "mat core flipbook"),
+			PILOT.card_material(self, {}), PILOT.tell_material(self), mat(SH.HOLE), mat(SH.MARK, 1), DAMAGE_PLUME.material(self),
+			HULL.shared_shader(HULL.interior_code(false)),
+			# The first rib also pays for binding the wreck shader's uniforms.
+			# Prime those without starting any real wreck's settling clock.
+			HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, BREACH.wound_of(ship.faction), ship.hull.L, 1.0)]
+	if covered: return
+	for mi: MeshInstance3D in ship.meshes:
+		if not is_instance_valid(mi) or not mi.mesh is ArrayMesh: continue
+		for si in mi.mesh.get_surface_count():
+			_surface_warm.append(_warm_damage_surface.bind(ship, mi, si))
+
+
+func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
+	if ships.get(ship.id) != ship or ship.dead or ship.gone or not ship._orig.is_empty(): return
+	if not is_instance_valid(part): return
+	var mi := part as MeshInstance3D
+	if not mi.mesh is ArrayMesh or si >= mi.mesh.get_surface_count(): return
+	ship.arrays_of(mi.mesh, si, true)
+	var source := mi.get_active_material(si)
+	var original := mi.mesh.surface_get_material(si)
+	var inside := HULL.interior_material(original)
+	if inside:
+		dark_interior(source)
+	if inside and not original.resource_name.ends_with("_inside_skin"):
+		if BREACH.v2_on():
+			BREACH._interior_v2(ship, mi, si, original, Transform3D.IDENTITY, {}, BREACH.wound_of(ship.faction))
+		return
+	if not inside:
+		hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+	hull_damage_template(source, 1.0, ship.faction == "chorus")
+	var surface := ship.damage_surface(self, mi, si, source)
+	if BREACH.v2_on(): HULL.set_v2(surface, BREACH.wound_of(ship.faction))
 
 
 # Issue 1232: a ship that arrives after the battle's warm-up (a reinforcement) draws its hull once with the death
@@ -2415,6 +2910,7 @@ func record_surface_origin(src: SHIP, kind: String, p: Vector3, frame: Transform
 
 func volley(attacker_id: String, kind: String, target_id: String, opts := {}) -> Dictionary:
 	stats["volleys"] += 1
+	director.note_volley(now, attacker_id, target_id)   # issue 3063: the latest volley is the key shot
 	var t0 := Time.get_ticks_usec()
 	var r: Dictionary = WEAP.volley(self, attacker_id, kind, target_id, opts)
 	pend("volley", t0)
@@ -2426,9 +2922,7 @@ func pd_flak(ship_id: String, toward: Vector3) -> void:
 	var defender = ship(ship_id)
 	if defender == null or defender.dead or not is_instance_valid(defender.root):
 		return
-	var muzzle := WEAP._pd_origin(defender, toward)
-	if muzzle.is_finite():
-		WEAP.pd_flak(self, muzzle, toward, now, defender.faction)
+	WEAP.pd_defender_cue(self, defender, toward)
 
 
 func volley_at(from: Vector3, kind: String, to: Vector3, opts := {}) -> Dictionary:
@@ -2463,6 +2957,7 @@ func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	s.clear_rift_pose()
 	s.end_brownout()
 	stats["deaths"] += 1
+	director.note_death(now, id)   # issue 3063: a dying ship stays key for its whole story
 	var t0 := Time.get_ticks_usec()
 	var r: float = DEATH.death(self, s, cause, kill)
 	pend("death", t0)
@@ -2686,6 +3181,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return
 	_warm_hull_adapters()
+	LW_BOOK.warm_request(self)   # issue 3123: load weapon layer atlases in background during warm-up
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2710,6 +3206,15 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	_warm_fragment_finish(at, T, c)
 	dst(at, T, 0.5, 0.5, 1.0, 0, 0.1)
 	dst(at, T, 0.5, 0.5, 1.0, 1, 0.1)
+	# Issue 3063: the background batches (gas puffs, weapon flipbooks; every flipbook kind shares one shader) draw one
+	# faint instance here, so their MultiMesh pipelines are built under the cover, not at the first busy volley
+	if director.enabled:
+		for wk in ["muzzle", "impact"]:
+			var fb = WEAP._flip_batch(self, wk)
+			if fb != null:
+				fb.emit(at, T, 0.5, 0.02 * unit, 0.0, 0.01, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 0.01, 0.0)
+		if gas_batch != null and gas_batch.ok:
+			gas_batch.emit("voidsworn", at, Vector3.UP, T, 1.0, 0.5, 0.02, Vector3.ZERO, 0.01, 0.2, false)
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2766,8 +3271,13 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
 	var shared_core = load("res://fx/layers/core.gd")
 	var shared_debris = load("res://fx/layers/debris.gd")
+	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 	mats.append_array(shared_core.warm_mats(self))
 	mats.append_array(shared_debris.warm_mats(self))
+	LW_BOOK.warm_collect(self)   # issue 3123: every weapon layer atlas is cached before the first shot
+	WEAP.warm_w2_meshes(self, tmp)   # issue 3130: warm 3D beam tube, muzzle petals, and W2 mesh round GLBs
+	if quality != "low":
+		mats.append_array(combat_vfx.warm_mats(self))
 	for lname in FX_LAYERS.LAYERS:
 		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
@@ -2816,7 +3326,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]):
+		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]) or combat_vfx.is_combat_mat(mats[i]):
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
@@ -2890,7 +3400,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# touches it: the first big death light did that mid-fight); and the physics a death first uses, a wreck piece's
 	# convex body and pooled debris bodies (Jolt's first bodies and shapes), far below the board and out of view
 	var wl := OmniLight3D.new()
-	wl.shadow_enabled = false
+	# Issue 3063 (R555): where a blast may cast a shadow, the warm-up light casts one too, so the shadow cube pass of
+	# every material here compiles now and not at the first big death
+	wl.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+	wl.shadow_enabled = not compat and quality != "low" and director.enabled and director.blast_shadows
 	wl.light_energy = 2.0
 	wl.omni_range = 20.0 * unit
 	tmp.add_child(wl)
@@ -3036,16 +3549,19 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 		tmp.add_child(pm)
 		# R416 (Wounds V2): the interior shader in this hull's vertex format, once per format, before the first breach
 		var ikey := "interior_warm_%d" % smi.mesh.surface_get_format(0) if smi.mesh.get_surface_count() > 0 else "interior_warm_none"
-		if BREACH.v2_on() and sh.hull.authored and not _warm_seen.has(ikey):
-			_warm_seen[ikey] = true
-			var im := MeshInstance3D.new()
-			im.mesh = smi.mesh
-			im.material_override = HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": -1}, BREACH.wound_of(sh.faction), sh.hull.L)
-			# kept for the battle (the shader cache is weak): freed with the stand-in, the shader was made again on the
-			# first breach and compiled late (V2B PC run, Nov 22: "late shader: interior v2")
-			_damage_templates["interior_v2_" + ikey] = im.material_override
-			im.scale = dm.scale
-			im.position = dm.position + Vector3.LEFT * unit
-			tmp.add_child(im)
-			stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
+		if BREACH.v2_on() and sh.hull.authored:
+			# Live mouths keep early depth. Wreck rooms write depth, so the two
+			# shaders need separate draws and strong references until release.
+			for count in [1, -1]:
+				var key := ("interior_v2_live_" if count > 0 else "interior_v2_") + ikey
+				if _damage_templates.has(key): continue
+				_warm_seen[ikey] = true
+				var im := MeshInstance3D.new()
+				im.mesh = smi.mesh
+				im.material_override = HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": count}, BREACH.wound_of(sh.faction), sh.hull.L, 0.0)
+				_damage_templates[key] = im.material_override
+				im.scale = dm.scale
+				im.position = dm.position + Vector3.LEFT * unit * (1.0 if count > 0 else 2.0)
+				tmp.add_child(im)
+				stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
 	return hk

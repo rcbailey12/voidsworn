@@ -42,12 +42,11 @@ LANCE_X = XB - 0.75
 
 
 def hk(name):
-    import importlib.util
-    key = 'ithar_' + name
-    if key not in sys.modules:
-        spec = importlib.util.spec_from_file_location(key, ROOT / 'tools/blender/kits/ithar' / (name + '.py'))
-        mod = importlib.util.module_from_spec(spec); sys.modules[key] = mod; spec.loader.exec_module(mod)
-    return sys.modules[key]
+    from importlib import import_module
+    kits = str(ROOT / 'tools/blender/kits')
+    if kits not in sys.path:
+        sys.path.insert(0, kits)
+    return import_module('ithar.' + name)
 
 
 def width(x):
@@ -140,6 +139,8 @@ def build(K):
     K.mass('Mosaic leaf core', core, 'opaque glowing stained-glass mosaic',
            note='The CD5 leaf at carrier size; two shallow hangar wells floored with stored light; never see-through.')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
+    # Close the narrow axial gap ahead of the upper deck.
+    hk('rooms').end_lining(K, skin, XB - 0.55, 0.025, 160, 'bow_inner_glass')
     # R431 round 3: the I8_37 shell from the kit; the leaves follow the field's gather, so they also slide off the hangar lens
     hl.i8_shell(K, skin, f, XS + 0.25, XB - 0.15, 'ga1', scale=S, leaves=10, seed=2, clamp=clamp, width=1.3)
     hl.lance(K, 'L1', (LANCE_X, 0.0, 0.0), 2.05, 0.48,
@@ -179,10 +180,13 @@ def build(K):
     for i, (x, side, sec) in enumerate(((breach_x[0], 1, 'prow'), (breach_x[1], -1, 'prow'), (breach_x[2], 1, 'mid'),
                                         (breach_x[3], -1, 'mid'), (breach_x[4], 1, 'eng'))):
         K.point('breach', 'hp_breach_%d' % i, skin(x, 0.55 if side > 0 else math.pi - 0.55), side='port' if side > 0 else 'stbd', section=sec)
+    for i, (x, side) in enumerate(((-5.0, 1), (-5.0, -1), (4.0, 1), (4.0, -1))):
+        a = 0.0 if side > 0 else math.pi
+        hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, 'port' if side > 0 else 'stbd', radius=0.10)
     for i, (x, side) in enumerate(((-5.0, 1), (4.0, -1))):
         a = 0.0 if side > 0 else math.pi
-        K.point('rcs', 'hp_rcs_%d' % i, skin(x, a), side='port' if side > 0 else 'stbd')
         K.point('board', 'hp_board_%d' % i, skin(x + 0.8, a), side='port' if side > 0 else 'stbd')
+    hk('identity').apply_ribbons(K, core)
     K.colour('opaque pearl ribbons, silver edges', XB, XS, 'thirteen long ribbons and three crest leaves sweep stern to bow')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')
     K.colour('seafoam stored light', BAY['x'] + BAY['len'] / 2, BAY['x'] - BAY['len'] / 2, 'the floor of each hangar lens')

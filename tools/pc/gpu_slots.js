@@ -7,7 +7,7 @@ const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { promisify } = require('util');
+const { isDeepStrictEqual, promisify } = require('util');
 const factsPath = path.join(__dirname, 'facts.json');
 const facts = readFacts();
 const queryProcess = promisify(execFile);
@@ -32,6 +32,11 @@ const REQUEUE_EXIT = 129;
 const OLD_TOOLS_WAIT_MS = 20 * 60 * 1000;
 const queueTokenValid = token => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token || '');
 const requeueName = token => `gpu_requeue_${token}.json`;
+const progressName = ({ jobKey, queueToken }) => queueTokenValid(queueToken) && typeof jobKey === 'string' && /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(jobKey)
+  ? path.join('queue', 'logs', `${jobKey.toLowerCase()}.gpu-started.json`) : null;
+const PEAK_HISTORY_FILE = path.join('queue', 'logs', 'gpu_peak_ram_history.json');
+const PEAK_HISTORY_LIMIT = 5;
+const MIN_PEAK_SAMPLES = 2;
 class RequeueOnCurrentTools extends Error {}
 function currentTools(root) {
   try { return fs.readFileSync(path.join(root, 'tools_live', 'current.txt'), 'utf8').trim(); }
@@ -148,14 +153,18 @@ function diskFloor(root) {
   return floor;
 }
 
-async function measureResources(root, { gpu = true } = {}) {
-  // Sample the RTX 5080 explicitly, not an iGPU or a second NVIDIA card.
-  const result = { ram: os.freemem() / GiB, diskFloor: diskFloor(root), disk: null, vram: null };
+function freeDiskGiB(root) {
   try {
     const disk = fs.statfsSync(process.platform === 'win32' ? 'C:\\' : root);
-    result.disk = disk.bavail * disk.bsize / GiB;
-  } catch { /* unavailable readings hold admission */ }
-  if (!gpu) return result;
+    return disk.bavail * disk.bsize / GiB;
+  } catch { return null; }
+}
+
+async function measureResources(root, { gpu = true } = {}) {
+  // Sample the RTX 5080 explicitly, not an iGPU or a second NVIDIA card.
+  const result = { ram: os.freemem() / GiB, diskFloor: diskFloor(root), disk: freeDiskGiB(root), vram: null,
+    readDisk: () => freeDiskGiB(root) };
+  if (!gpu) return { ...result, readVolumes: () => setupVolumes(root) };
   try {
     const { stdout } = await queryProcess('nvidia-smi', ['--query-gpu=name,memory.free', '--format=csv,noheader,nounits'],
       { windowsHide: true, timeout: 4000 });
@@ -163,6 +172,240 @@ async function measureResources(root, { gpu = true } = {}) {
     if (rows.length === 1) result.vram = Number(rows[0][1]) * MiB / GiB;
   } catch { /* unavailable readings hold admission */ }
   return result;
+}
+
+// Setup and GPU steps share disk headroom. Leave at least 42 GiB while setup is reserved.
+// Use the full cold budget even on a donor hit. The head documents 22 GiB checkouts,
+// the EXE job 7 GiB packages and the Dec 11 audit a 6.55 GiB fleet snapshot.
+const setupLedger = path.join('queue', 'logs', 'setup_disk.json');
+const warmGiB = positiveInteger(policy.warmSlotGiB, 'warm slot disk allowance');
+const exportGiB = 2 * 7 + 2; // package plus export temporary copy and profile/log headroom
+const sideGiB = 24 + warmGiB + exportGiB; // checkout with fleet, cold import, export
+const pairGiB = 8 + 2 * sideGiB;
+const diskJob = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
+
+function setupPlan(name, source = '', env = process.env) {
+  if (/3055[_-]?exe|exe[_-]?3055|g2_export/i.test(name + '\n' + source)) return 'exe-pair';
+  // Only an explicit warm checkout qualifies. A solo wrapper can hide a second batch.
+  const settings = [...source.matchAll(/^\s*@?set\s+"?OJ_SLOTS=([^"\r\n]*)"?\s*$/gim)];
+  const warm = settings.length ? settings.every(m => m[1] === '1') : env.OJ_SLOTS === '1';
+  return !warm || env.LB_FRESH === '1' || /\b(?:LB_FRESH=1|OJ_SLOTS=0|PC_GPU_QUEUE=solo)\b/i.test(source)
+    ? 'cold' : 'warm';
+}
+
+function directDiskToken(attempt) {
+  return crypto.createHash('sha256').update(attempt).digest('hex').slice(0, 32)
+    .replace(/^(........)(....)(....)(....)/, '$1-$2-$3-$4-');
+}
+
+function stageDemand(plan, phase, size = '', control = false) {
+  if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(phase)) throw new Error('invalid phase');
+  const pin = /^[0-9a-f]{40}$/i.test(size) ? size : '';
+  const explicit = size && !pin ? Number(size) : 0;
+  if (size && !pin && (!/^\d+(?:\.\d+)?$/.test(size) || !(explicit > 0))) throw new Error('invalid disk estimate');
+  const next = plan === 'exe-pair' && !control ? sideGiB : 0;
+  let estimate;
+  switch (phase) {
+    case 'setup': estimate = plan === 'exe-pair' ? pairGiB : plan === 'cold' ? sideGiB : warmGiB; break;
+    case 'before_snapshot': estimate = pairGiB; break;
+    case 'before_control': estimate = sideGiB; break;
+    case 'before_checkout': estimate = sideGiB + next; break;
+    case 'before_import': estimate = warmGiB + exportGiB + next; break;
+    case 'before_export': estimate = exportGiB + next; break;
+    // Issue 3759: progress reports after a write-heavy step. They only ever lower the lease (reserveSetupDisk).
+    case 'after_checkout': estimate = warmGiB + exportGiB + next; break;
+    case 'after_import': estimate = exportGiB + next; break;
+    case 'after_export': estimate = warmGiB + next; break;
+    default: estimate = pin ? sideGiB + next : 0;
+  }
+  const need = Math.ceil(Math.max(estimate, explicit) * GiB);
+  if (!Number.isSafeInteger(need) || need <= 0) throw new Error('missing or unsafe disk estimate');
+  return { need, pin };
+}
+
+// Issue 3759: the setup lease is a whole-job envelope. Once a step's bytes are on disk they are already gone from
+// free space, so keeping them in the ledger counted them twice (Dec 13: 42 + 52 + 12 = 106 GiB with 95 free).
+// These phases are reported by the head after the step finished; a GPU claim never implies them.
+const progressPhases = new Set(['after_checkout', 'after_import', 'after_export']);
+
+function setupVolumes(root) {
+  // Resolve junctions before grouping. Charge the complete envelope on each distinct
+  // destination: temporary files and final output may live on different drives.
+  const paths = [root, path.join(root, 'build'), os.tmpdir(), process.env.TEMP, process.env.TMP];
+  if (process.platform === 'win32') paths.unshift('C:\\');
+  const volumes = new Map();
+  for (const dir of paths.filter(Boolean)) {
+    const real = fs.realpathSync.native(dir);
+    const volume = process.platform === 'win32' ? path.parse(real).root.toUpperCase() : 'dev:' + fs.statSync(real).dev;
+    if (volumes.has(volume)) continue;
+    try {
+      const { bavail, bsize } = fs.statfsSync(real);
+      volumes.set(volume, bavail * bsize);
+    } catch { volumes.set(volume, null); }
+  }
+  return volumes;
+}
+
+function readSetupLeases(raw) {
+  if (raw === null) return [];
+  const leases = JSON.parse(raw);
+  if (!Array.isArray(leases) || !leases.every(l => validIdentity(l) && queueTokenValid(l.token) &&
+      (l.job === null || diskJob.test(l.job)) && ['cold', 'warm', 'exe-pair'].includes(l.plan) &&
+      typeof l.phase === 'string' && Array.isArray(l.volumes) && l.volumes.length &&
+      l.volumes.every(v => typeof v.volume === 'string' && v.volume &&
+        Number.isSafeInteger(v.remainingBytes) && v.remainingBytes > 0))) throw new Error('invalid setup disk ledger');
+  return leases;
+}
+
+function diskEvidence(result) {
+  return (result.ok ? 'DISK_OK ' : 'DISK_HOLD ') + JSON.stringify(result);
+}
+
+function runningBatch(files, lease) {
+  return lease.job && fs.lstatSync(path.join(files.root, 'queue', 'running', lease.job), { throwIfNoEntry: false })?.isFile();
+}
+
+function verifiedRunningAttempt(files, lease) {
+  const state = files.read(path.join('queue', 'logs', lease.job + '.status.json'));
+  return state?.status === 'running' && Number.isSafeInteger(state.attempt) && state.attempt > 0 &&
+    validPid(state.worker?.pid) && typeof state.worker.start === 'string' && state.worker.start ? state : null;
+}
+
+function matchesVerifiedRunningAttempt(state, lease) {
+  return state && state.attempt === lease.attempt && state.worker.pid === lease.pid && state.worker.start === lease.startTime;
+}
+
+function liveSetupLeases(files, leases, ids) {
+  // Recovery moves the batch only after checking its inherited log. Keep an uncertain
+  // writer's budget even when there is too little evidence to authorize an update.
+  return leases.filter(lease => {
+    if (matches(lease, ids)) return true;
+    if (!runningBatch(files, lease)) return false;
+    const state = verifiedRunningAttempt(files, lease);
+    return !state || matchesVerifiedRunningAttempt(state, lease);
+  });
+}
+
+function stepOwner(item) {
+  return item.queueToken || item.diskToken || item.token;
+}
+
+function stepBytes(item, limits) {
+  return item.needs?.diskBytes ?? limits.warmSlotGiB * GiB;
+}
+
+// A step spends its attempt's setup allowance. Keep the larger promise per owner,
+// even if the watchdog and the queue worker have different process identities.
+function diskCommitments(leases, steps, onVolume, limits = policy) {
+  const owners = new Map();
+  for (const lease of leases) {
+    const v = lease.volumes.find(v => onVolume(v.volume));
+    if (v) owners.set(lease.token, { job: lease.job, token: lease.token, phase: lease.phase, remainingBytes: v.remainingBytes });
+  }
+  for (const step of steps) {
+    const token = stepOwner(step);
+    const remainingBytes = stepBytes(step, limits);
+    if (remainingBytes > (owners.get(token)?.remainingBytes ?? 0))
+      owners.set(token, { job: step.jobKey || step.issue, token, phase: 'gpu', remainingBytes });
+  }
+  return owners;
+}
+
+function diskTotal(owners, token, need) {
+  let total = need;
+  for (const owner of owners.values()) {
+    total += owner.token === token ? Math.max(0, owner.remainingBytes - need) : owner.remainingBytes;
+  }
+  return total;
+}
+
+function gpuVolume(root, volume) {
+  return /^C:\\?$/i.test(volume) || (process.platform !== 'win32' && volume === 'dev:' + fs.statSync(root).dev);
+}
+
+async function reserveSetupDisk(root, request, { identify = processIdentities, readVolumes = () => setupVolumes(root),
+  floor, tx = transaction } = {}) {
+  const { token, job, phase, ownerPid, size, attempt, plan } = request;
+  const files = new Slots(root, identify);
+  const details = { phase, job, token, volume: null, free: null, need: null, blockers: [], unit: 'bytes' };
+  try {
+    if (!queueTokenValid(token) || (job !== null && !diskJob.test(job)) || !['warm', 'cold', 'exe-pair'].includes(plan))
+      throw new Error('invalid disk reservation');
+    // As with GPU claims, do slow process queries outside the lock. Commit only
+    // against the same ledger, and read live free space inside the transaction.
+    const progress = progressPhases.has(phase);
+    for (let retry = 0; retry < 5; retry++) {
+      const snapshot = files.admissionSnapshot();
+      const ids = await files.admissionIdentities(snapshot, [ownerPid]);
+      if (!ids) throw new Error('disk owner lookup failed');
+      const result = await tx(() => {
+        if (!files.unchanged(snapshot)) return null;
+        const live = liveSetupLeases(files, snapshot.leases, ids);
+        const steps = files.activeSteps(files.liveClaims(snapshot.claims, ids));
+        const prior = snapshot.leases.find(l => l.token === token);
+        const owner = ids.get(ownerPid);
+        // A progress report never creates a lease: a job that had none keeps having none.
+        if (progress && !prior) return { ok: true, job, token, phase, lowered: false, why: 'no setup lease' };
+        if (request.queuedStage && (!prior || prior.job?.toLowerCase() !== job.toLowerCase() ||
+            !matches(prior, ids) || !runningBatch(files, prior) ||
+            !matchesVerifiedRunningAttempt(verifiedRunningAttempt(files, prior), prior)))
+          throw new Error('missing queue attempt');
+        if (!request.queuedStage && (!validIdentity(owner) || (prior && (prior.job !== job ||
+            prior.attempt !== attempt || prior.pid !== ownerPid || !matches(prior, ids))))) throw new Error('unverified disk owner');
+        if (live.length !== snapshot.leases.length) files.write(setupLedger, live);
+        const effective = [prior?.plan, plan].includes('exe-pair') ? 'exe-pair'
+          : [prior?.plan, plan].includes('cold') ? 'cold' : 'warm';
+        const control = !!prior?.control || phase === 'before_control';
+        const { need, pin } = stageDemand(effective, phase, size, control);
+        const minimum = Math.max(42, floor ?? diskFloor(root)) * GiB;
+        Object.assign(details, { need, pin, minimum });
+        if (progress) {
+          // Lower only, per volume, and only the verified owner's own lease. Lowering frees headroom, so it
+          // needs no free-space check and cannot fail the job for lack of disk.
+          if (prior.job && !request.queuedStage) throw new Error('unverified queue lease change');
+          const lowered = prior.volumes.map(v => ({ ...v, remainingBytes: Math.min(v.remainingBytes, need) }));
+          if (lowered.every((v, i) => v.remainingBytes === prior.volumes[i].remainingBytes))
+            return { ok: true, job, token, phase, lowered: false, remaining: prior.volumes };
+          files.write(setupLedger, [...live.filter(l => l !== prior), { ...prior, phase, volumes: lowered }]);
+          return { ok: true, job, token, phase, lowered: true, remaining: lowered };
+        }
+        const others = live.filter(l => l !== prior);
+        const volumes = [];
+        const readings = [];
+        for (const [volume, free] of readVolumes()) {
+          const onGpu = gpuVolume(root, volume);
+          const owners = diskCommitments(others, onGpu ? steps : [], v => onGpu ? gpuVolume(root, v) : v === volume);
+          const blockers = [...owners.values()].filter(b => b.token !== token);
+          const required = minimum + diskTotal(owners, token, need);
+          const reading = { volume, free, need, minimum, required, blockers, pin };
+          if (!Number.isSafeInteger(free) || !Number.isSafeInteger(required) || free <= required)
+            return { ...details, ...reading, ok: false };
+          readings.push(reading);
+          volumes.push({ volume, remainingBytes: need });
+        }
+        if (!volumes.length) throw new Error('no disk readings');
+        const lease = { ...(prior || owner), token, job: prior?.job ?? job, attempt: prior?.attempt ?? attempt,
+          phase, plan: effective, control, pin, volumes };
+        // The dispatcher's pre-launch recheck may repeat its original ask without
+        // changing the lease. Only a verified queued stage can replace that ask.
+        if (prior?.job && !request.queuedStage) {
+          if (!isDeepStrictEqual(prior, lease)) throw new Error('unverified queue lease change');
+        } else files.write(setupLedger, [...others, lease]);
+        return { ok: true, job, token, phase, plan: effective, readings };
+      });
+      if (result) return result;
+    }
+    throw new Error('setup disk ledger changed repeatedly');
+  } catch (e) { return { ...details, ok: false, error: e.message }; }
+}
+
+async function releaseSetupDisk(root, token, directPid) {
+  const files = new Slots(root);
+  await transaction(() => {
+    const leases = readSetupLeases(files.readText(setupLedger));
+    const kept = leases.filter(l => l.token !== token || (directPid && (l.job || l.pid !== directPid)));
+    if (kept.length !== leases.length) files.write(setupLedger, kept);
+  });
 }
 
 function needsFor(label, weight = 1, ram = '', vram = '') {
@@ -189,6 +432,139 @@ function measuredDiskBytes(value) {
   return Number(value);
 }
 
+function normalizeBatKey(name) {
+  const base = path.win32.basename(String(name || '').trim()).toLowerCase();
+  return /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(base) ? base : '';
+}
+
+function normalizePeakEntry(item) {
+  if (!item || typeof item !== 'object') return null;
+  const peakWsMb = Number(item.peak_ws_mb);
+  const peakPrivateMb = Number(item.peak_private_mb);
+  const durationSec = Number(item.duration_s);
+  if (!Number.isFinite(peakWsMb) || peakWsMb < 0 || !Number.isFinite(peakPrivateMb) || peakPrivateMb < 0 ||
+      !Number.isFinite(durationSec) || durationSec < 0) return null;
+  const out = {
+    at: typeof item.at === 'string' && item.at ? item.at : '',
+    peak_ws_mb: Math.round(peakWsMb * 10) / 10,
+    peak_private_mb: Math.round(peakPrivateMb * 10) / 10,
+    duration_s: Math.round(durationSec * 10) / 10
+  };
+  if (item.samples !== undefined) {
+    const samples = Number(item.samples);
+    if (!Number.isSafeInteger(samples) || samples < 0) return null;
+    out.samples = samples;
+  }
+  if (item.ask_ram_gb !== undefined) {
+    const ask = Number(item.ask_ram_gb);
+    if (Number.isFinite(ask) && ask > 0) out.ask_ram_gb = ask;
+  }
+  if (item.skipped_ticks !== undefined) {
+    const skipped = Number(item.skipped_ticks);
+    if (!Number.isSafeInteger(skipped) || skipped < 0) return null;
+    out.skipped_ticks = skipped;
+  }
+  return out;
+}
+
+function parsePeakHistory(raw) {
+  if (!raw || !String(raw).trim()) return { bats: {} };
+  let parsed;
+  try { parsed = JSON.parse(String(raw).replace(/^\uFEFF/, '')); }
+  catch (e) { if (e instanceof SyntaxError) return { bats: {} }; throw e; }
+  const source = parsed && typeof parsed === 'object' && parsed.bats && typeof parsed.bats === 'object' ? parsed.bats : null;
+  if (!source) return { bats: {} };
+  const bats = {};
+  for (const [rawKey, list] of Object.entries(source)) {
+    const key = normalizeBatKey(rawKey);
+    if (!key || !Array.isArray(list)) continue;
+    const valid = list.map(normalizePeakEntry).filter(Boolean).slice(-PEAK_HISTORY_LIMIT);
+    if (valid.length) bats[key] = valid;
+  }
+  return { bats };
+}
+
+function readPeakHistory(root) {
+  try {
+    return parsePeakHistory(fs.readFileSync(path.join(root, PEAK_HISTORY_FILE), 'utf8'));
+  } catch (e) {
+    if (e.code === 'ENOENT') return { bats: {} };
+    throw e;
+  }
+}
+
+async function recordPeakHistory(root, batName, entry, { tx = transaction, minSamples = MIN_PEAK_SAMPLES } = {}) {
+  const key = normalizeBatKey(batName);
+  const normalized = normalizePeakEntry(entry);
+  if (!key || !normalized || !(normalized.peak_ws_mb > 0)) return null;
+  if (normalized.samples !== undefined && normalized.samples < minSamples) return null;
+  return tx(() => {
+    const history = readPeakHistory(root);
+    const list = [...(history.bats[key] || []), normalized].slice(-PEAK_HISTORY_LIMIT);
+    history.bats[key] = list;
+    const target = path.join(root, PEAK_HISTORY_FILE);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const temp = target + '.tmp-' + crypto.randomUUID();
+    try {
+      fs.writeFileSync(temp, JSON.stringify(history, null, 2) + '\n', { flag: 'wx' });
+      fs.renameSync(temp, target);
+    } catch (e) {
+      try { fs.unlinkSync(temp); } catch { /* ignore */ }
+      throw e;
+    }
+    return list;
+  });
+}
+
+function lastPeakForBat(root, batName, history = null, { fullOnly = false } = {}) {
+  const key = normalizeBatKey(batName);
+  if (!key) return null;
+  const data = history || readPeakHistory(root);
+  const list = data?.bats?.[key];
+  if (!Array.isArray(list)) return null;
+  // A run whose sampler skipped ticks for another worker's timing claim (issue 3471 run 3) may have missed its real peak.
+  const usable = fullOnly ? list.filter(entry => !(entry.skipped_ticks > 0)) : list;
+  return usable.length ? usable[usable.length - 1] : null;
+}
+
+// Issue 3471 run 3 (Artoo on PR 3480): no RAM sampling while any worker holds a timing claim. Reads the same claim files
+// admission reads (gpu_slot_N, gpu_solo, gpu_wait_*, gpu_timing_window) with no lock and no process lookup, since a
+// lookup would start PowerShell inside the timed run. Any solo-mode record, any unreadable record or an open timing
+// window counts, live or not: a skipped tick costs one sample, a sampled tick can cost a bench (fail closed).
+// Returns a short reason, or '' when no timing claim is present.
+function timingClaimPresent(root) {
+  const slots = new Slots(root);
+  for (const [name, { item }] of slots.snapshot()) {
+    if (item === undefined) return `unreadable claim ${name}`;
+    if (item?.mode === 'solo') return `timing claim ${name} (${item.issue || item.jobKey || 'unlabelled'})`;
+  }
+  const tokens = slots.windowTokens();
+  if (tokens === null) return 'unreadable gpu_timing_window';
+  if (tokens.length) return 'gpu_timing_window open';
+  return '';
+}
+
+function checkStagedRamAsk(root, batName, askRamGiB, { mode = 'staged', history = null, minSamples = MIN_PEAK_SAMPLES } = {}) {
+  if (mode !== 'staged' || !Number.isFinite(askRamGiB) || askRamGiB <= 0) return null;
+  const last = lastPeakForBat(root, batName, history, { fullOnly: true });
+  if (!last || !(last.peak_ws_mb > 0)) return null;
+  if (last.samples !== undefined && last.samples < minSamples) return null;
+  const askRamMb = askRamGiB * 1024;
+  if (!(askRamMb > 2 * last.peak_ws_mb)) return null;
+  const ratio = askRamMb / last.peak_ws_mb;
+  const peakGiB = (last.peak_ws_mb / 1024).toFixed(2);
+  const label = path.win32.basename(String(batName || '').trim()) || normalizeBatKey(batName);
+  return {
+    bat: normalizeBatKey(batName),
+    askRamGiB,
+    askRamMb: Math.round(askRamMb * 10) / 10,
+    peakWsMb: last.peak_ws_mb,
+    peakPrivateMb: last.peak_private_mb,
+    ratio,
+    warning: `GPU RAM ask warning ${label}: staged ask ${askRamGiB} GiB (${Math.round(askRamMb)} MB) is ${ratio.toFixed(1)}x (>2x) last measured peak ${last.peak_ws_mb} MB (${peakGiB} GiB ws, ${last.peak_private_mb} MB private)`
+  };
+}
+
 function decision(holder, resources, active, pending, reserved, limits = policy) {
   const { ram, vram, disk, diskFloor } = resources;
   const needs = holder.needs;
@@ -196,8 +572,7 @@ function decision(holder, resources, active, pending, reserved, limits = policy)
   const vramNeed = needs.vram + reserved.vram;
   // The measured path already staged its sources and imports. Charge future render growth, not bytes already
   // reflected in current C: free space. Unmeasured jobs keep the established allowance.
-  const ownDisk = needs.diskBytes === undefined ? limits.warmSlotGiB : needs.diskBytes / GiB;
-  const diskNeed = diskFloor + ownDisk + (reserved.diskBytes || 0) / GiB;
+  const diskNeed = diskFloor + diskTotal(reserved.disk, stepOwner(holder), stepBytes(holder, limits)) / GiB;
   const reasons = [];
   if (pending) reasons.push(pending);
   if (!Number.isFinite(ram) || ram < ramNeed) reasons.push('RAM');
@@ -273,6 +648,21 @@ class Slots {
     }
     return entries;
   }
+  admissionSnapshot() {
+    const raw = this.readText(setupLedger);
+    return { raw, leases: readSetupLeases(raw), claims: this.snapshot() };
+  }
+  admissionIdentities(snapshot, extra = []) {
+    return this.claimIdentities(snapshot.claims, [...extra, ...snapshot.leases.map(l => l.pid)]);
+  }
+  unchanged(snapshot) {
+    return snapshot.raw === this.readText(setupLedger) && sameClaims(snapshot.claims, this.snapshot());
+  }
+  diskResources(snapshot, identities, resources) {
+    const leases = liveSetupLeases(this, snapshot.leases, identities);
+    return { ...resources, leases, disk: resources.readDisk ? resources.readDisk() : resources.disk,
+      diskFloor: leases.length ? Math.max(42, resources.diskFloor) : resources.diskFloor };
+  }
   async lookup(pids, legacyPids = []) {
     if (!pids.length && !legacyPids.length) return new Map();
     try { return await this.identify(pids, legacyPids); }
@@ -294,14 +684,16 @@ class Slots {
   }
   async windowOpen({ measuringOnly = false } = {}) {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const snapshot = this.snapshot();
-      const identities = await this.claimIdentities(snapshot);
-      if (!identities || !sameClaims(snapshot, this.snapshot())) continue;
-      const live = this.liveClaims(snapshot, identities);
+      const snapshot = this.admissionSnapshot();
+      const identities = await this.admissionIdentities(snapshot);
+      if (!identities || !this.unchanged(snapshot)) continue;
+      const live = this.liveClaims(snapshot.claims, identities);
       const measuring = [...live].some(([name, item]) => /^gpu_slot_\d+$/.test(name) && item.mode === 'solo');
       if (measuringOnly || measuring) return measuring;
       const tokens = this.windowTokens();
-      const fits = this.drainFit(this.activeSteps(live), await this.measure(this.root));
+      const resources = await this.measure(this.root);
+      if (!this.unchanged(snapshot)) continue;
+      const fits = this.drainFit(this.activeSteps(live), this.diskResources(snapshot, identities, resources));
       return this.timingWaiters(live).some(item => fits(item) && (!tokens || tokens.includes(item.token) ||
         (this.cleared() && this.now() - item.heldAt >= this.timingWaitMs)));
     }
@@ -313,7 +705,8 @@ class Slots {
       const needs = item.needs ?? needsFor(item.issue || '', item.weight || 1);
       drained.ram += needs.ram; drained.vram += needs.vram;
     }
-    return item => decision(item, drained, 0, '', { ram: 0, vram: 0 }, this.limits).ok;
+    const disk = diskCommitments(resources.leases, [], v => gpuVolume(this.root, v), this.limits);
+    return item => decision(item, drained, 0, '', { ram: 0, vram: 0, disk }, this.limits).ok;
   }
   windowTokens() {
     const raw = this.readText('gpu_timing_window');
@@ -370,10 +763,10 @@ class Slots {
     if (solo && !steps.has(solo.token)) steps.set(solo.token, solo);
     return [...steps.values()];
   }
-  reserved(steps, identities) {
-    const demand = { ram: 0, vram: 0 };
+  reserved(steps, identities, resources) {
+    const disk = diskCommitments(resources.leases, steps, v => gpuVolume(this.root, v), this.limits);
+    const demand = { ram: 0, vram: 0, disk };
     for (const item of steps) {
-      if (item.needs?.diskBytes !== undefined) demand.diskBytes = (demand.diskBytes || 0) + item.needs.diskBytes;
       // Live readings account for running children after they have had time to allocate.
       if (item.state === 'orphaned_child' || !matches(item, identities) || !item.child ||
           (item.trackedAt && this.now() - item.trackedAt < START_RESERVE_MS)) {
@@ -385,7 +778,7 @@ class Slots {
   schedule(held, resources, identities, pictureIdle, arrivingShared) {
     const timings = this.timingWaiters(held);
     const steps = this.activeSteps(held);
-    const reserved = this.reserved(steps, identities);
+    const reserved = this.reserved(steps, identities, resources);
     const ownStep = candidate => candidate.jobKey && steps.some(item => item.jobKey === candidate.jobKey);
     const pictureReady = [...held].filter(([name, item]) => name.startsWith('gpu_wait_') && item.mode === 'shared')
       .some(([, item]) => !ownStep(item) && decision(item, resources, steps.length, '', reserved, this.limits).ok) ||
@@ -411,12 +804,13 @@ class Slots {
   async pictureQueueIdle() {
     // The watcher calls this only after a complete scan found no admissible picture batch. A watchdog's waiting
     // render still gets a vote, so setup capacity and ready GPU work are both considered.
-    const snapshot = this.snapshot();
-    if (![...snapshot].some(([name, { item }]) => name.startsWith('gpu_wait_') && item?.mode === 'solo')) return;
-    const [identities, resources] = await Promise.all([this.claimIdentities(snapshot), this.measure(this.root)]);
+    const snapshot = this.admissionSnapshot();
+    if (![...snapshot.claims].some(([name, { item }]) => name.startsWith('gpu_wait_') && item?.mode === 'solo')) return;
+    const [identities, resources] = await Promise.all([this.admissionIdentities(snapshot), this.measure(this.root)]);
     if (!identities) return;
     await transaction(() => {
-      if (sameClaims(snapshot, this.snapshot())) this.schedule(this.liveClaims(snapshot, identities, true), resources, identities, true);
+      if (this.unchanged(snapshot)) this.schedule(this.liveClaims(snapshot.claims, identities, true),
+        this.diskResources(snapshot, identities, resources), identities, true);
     });
   }
   pictureQueueEmpty() {
@@ -430,8 +824,8 @@ class Slots {
     console.error(`GPU claim: moved damaged ${name} to ${archive}`);
   }
   write(name, value) {
-    fs.mkdirSync(this.root, { recursive: true });
     const target = path.join(this.root, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     const temp = target + '.tmp-' + crypto.randomUUID();
     fs.writeFileSync(temp, value ? JSON.stringify(value) + '\n' : '', { flag: 'wx' });
     fs.renameSync(temp, target);
@@ -440,10 +834,27 @@ class Slots {
     try { return /^GPU cleared(?:\s*:.*)?$/i.test(fs.readFileSync(path.join(this.root, 'gpu_go.txt'), 'utf8').split(/\r?\n/)[0].trim()); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
   }
+  checkStagedRamAsk(batName, askRamGiB, mode = 'staged') {
+    try { return checkStagedRamAsk(this.root, batName, askRamGiB, { mode }); }
+    catch { return null; }
+  }
   requeueReceipt(token) {
     if (!queueTokenValid(token)) return null;
     try { return this.read(requeueName(token)); }
     catch (e) { if (e instanceof SyntaxError) return null; throw e; }
+  }
+  writeProgress(holder, meta = {}) {
+    const progress = progressName(holder);
+    if (!progress) return false;
+    this.write(progress, { queueToken: holder.queueToken, ...meta });
+    return true;
+  }
+  async recordProgress(holder, { step = '', kind = 'step', tx = transaction } = {}) {
+    if (!progressName(holder)) return false;
+    return tx(() => {
+      if (this.requeueReceipt(holder.queueToken)?.jobKey === holder.jobKey) return false;
+      return this.writeProgress(holder, { kind, ...(step ? { step: String(step) } : {}) });
+    });
   }
   retireOldWaiter(holder, held, entry) {
     const { queueToken, toolsVersion, jobKey } = holder;
@@ -455,6 +866,12 @@ class Slots {
     const current = currentTools(this.root);
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(current) || current.endsWith('.') ||
         current.toLowerCase() === toolsVersion.toLowerCase()) return;
+    // Requeue starts the whole batch over. Once this attempt has started a GPU command or passed any step, let it finish on its pin.
+    const progress = progressName(holder);
+    if (progress) {
+      try { if (this.read(progress)?.queueToken === queueToken) return; }
+      catch (e) { if (e instanceof SyntaxError) return; throw e; }
+    }
     // Same transaction as admission. No other step of this job can take a GPU
     // claim after this receipt, and the worker will file a deferral, not a failure.
     this.write(requeueName(queueToken), { jobKey, from: toolsVersion, to: current });
@@ -465,9 +882,9 @@ class Slots {
     holder.needs ??= needsFor(holder.issue, positiveInteger(holder.weight ?? 1, 'GPU weight'));
     amount(holder.needs.ram, 'GPU RAM need');
     amount(holder.needs.vram, 'GPU VRAM need');
-    const snapshot = this.snapshot();
+    const snapshot = this.admissionSnapshot();
     if (typeof holder.token !== 'string' || !/^[\w-]+$/.test(holder.token)) throw new Error('invalid GPU claim token');
-    const [identities, resources] = await Promise.all([this.claimIdentities(snapshot, [holder.pid, waiter.pid]),
+    const [identities, resources] = await Promise.all([this.admissionIdentities(snapshot, [holder.pid, waiter.pid]),
       this.measure(this.root)]);
     if (!identities) return null;
     for (const item of [holder, waiter]) {
@@ -479,8 +896,9 @@ class Slots {
     }
     return tx(() => {
       // Track, release or an older helper may have changed a claim during the lookup.
-      if (!sameClaims(snapshot, this.snapshot())) return null;
-      return this.claim(holder, waiter, snapshot, identities, resources, report, waiting);
+      if (!this.unchanged(snapshot)) return null;
+      return this.claim(holder, waiter, snapshot.claims, identities,
+        this.diskResources(snapshot, identities, resources), report, waiting);
     }, check, deadline, clock);
   }
   clear(name) {
@@ -544,6 +962,12 @@ class Slots {
     await tx(() => {
       const entries = this.snapshot(token);
       if (!entries.size) throw new Error('GPU claim to update was not found');
+      if (action === 'track') {
+        const { item } = entries.values().next().value;
+        // Record this before the child resumes. Even a failed command can leave work a replay must not repeat.
+        // One receipt per batch name, scoped to this queue attempt, survives release of the individual GPU claim.
+        this.writeProgress(item, { kind: 'gpu' });
+      }
       const changes = action === 'track' ? { child: identities[0], trackedAt: Date.now() } : { state: 'orphaned_child', survivors: identities };
       for (const [name, { item }] of entries) this.write(name, { ...item, ...changes });
     }, undefined, Infinity);
@@ -676,6 +1100,26 @@ function laneForBuild(build) {
 
 async function main() {
   const [action, root, issue, pid, mode, weight = '1'] = process.argv.slice(2);
+  if (action === 'disk-guard' || action === 'disk-release') {
+    const ownerPid = Number(pid);
+    const queued = !!process.env.PC_GPU_QUEUE_TOKEN;
+    const attempt = process.env.OJ_OUT;
+    // A queued stage is named by its queue token; only a direct job needs its attempt folder (issue 3759: ship_job).
+    if (!validPid(ownerPid) || (!attempt && !queued)) throw new Error('DISK_HOLD missing attempt owner');
+    const directId = attempt ? directDiskToken(attempt) : null;
+    if (action === 'disk-release') {
+      if (!queued) await releaseSetupDisk(root, directId, ownerPid);
+      return;
+    }
+    const result = await reserveSetupDisk(root, {
+      token: queued ? process.env.PC_GPU_QUEUE_TOKEN : directId, queuedStage: queued,
+      job: queued ? process.env.PC_GPU_QUEUE_JOB : null, ownerPid, attempt, phase: issue, size: mode,
+      plan: setupPlan(process.env.OJ_JOB || '')
+    });
+    console.log(diskEvidence(result));
+    if (!result.ok) process.exitCode = 3;
+    return;
+  }
   if (action === 'job-wait') { console.log(JOB_WAIT_SECONDS); return; }
   if (action === 'agent-wait') {
     console.log(positiveInteger(facts.gpu.agentWaitSeconds, 'facts.json agent GPU wait'));
@@ -707,6 +1151,13 @@ async function main() {
     await slots.update(issue, action, identities);
     return;
   }
+  if (action === 'record-progress') {
+    await slots.recordProgress({
+      jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
+      queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    }, { step: issue || '', kind: pid || 'step' });
+    return;
+  }
   if (action !== 'acquire' || !['shared', 'solo'].includes(mode)) throw new Error('Usage: gpu_slots.js acquire ROOT ISSUE PID shared|solo [WEIGHT]');
   const lane = codeOnlyLane(process.env.PC_GPU_LANE, process.cwd());
   if (lane) throw new Error(`Lane ${lane} is code only; GPU work refused`);
@@ -716,7 +1167,9 @@ async function main() {
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
     weight: gpuWeight, started: new Date().toISOString(),
     jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
+    ...(process.env.PC_GPU_QUEUE_MODE ? { queueMode: process.env.PC_GPU_QUEUE_MODE } : {}),
     queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    diskToken: process.env.OJ_OUT ? directDiskToken(process.env.OJ_OUT) : undefined,
     toolsVersion: process.env.PC_PREPARED_TOOLS_VERSION,
     needs: { ...needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || ''),
       diskBytes: measuredDiskBytes(process.env.PC_GPU_DISK_BYTES) } };
@@ -768,6 +1221,11 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   };
   const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline(), clock.now() + 5000), clock);
   let heartbeat = start, lastReport = -Infinity;
+  if (holder.queueMode === 'staged' && holder.jobKey) {
+    const askRam = holder.needs?.ram;
+    const ramAskWarning = slots.checkStagedRamAsk?.(holder.jobKey, askRam, holder.queueMode);
+    if (ramAskWarning) report(ramAskWarning.warning);
+  }
   try {
     for (;;) {
       check();
@@ -805,4 +1263,7 @@ if (require.main === module) main().catch(e => {
   }
 });
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
-  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };
+  setupPlan, stageDemand, reserveSetupDisk, releaseSetupDisk, diskEvidence,
+  processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
+  PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
+  lastPeakForBat, checkStagedRamAsk, timingClaimPresent };

@@ -261,7 +261,9 @@ def body(K):
             if o.get('grp') == fid:
                 o['part_kind'] = 'engine'; o['machine'] = 1
         K.features.append(dict(id=fid, kind='engine', what='cut violet drive stone, %.3f across' % (2 * R), count=1, pos=(ex, y, z), aim=(180, 0),
-                               src='picture', note='a drive stone: light, never a flame or a nozzle', exit=(ex, y, z), radius=R, inv=['stern_stones']))
+                               src='picture', note='a drive stone: light, never a flame or a nozzle', exit=(ex, y, z), radius=R, shape='optic',
+                               width=round(2.0 * R, 6), height=round(2.0 * R, 6), aspect=1.0,
+                               recess=round(0.25 * R, 6), inner_r=round(0.45 * R, 6), inv=['stern_stones']))
         K.fitdata.append(dict(id=fid, kind='engine', cones=[dict(apex=(ex, y, z), dir=(-1, 0, 0), r0=R, half=10, length=U(0.25))]))
         K.built.append(dict(id=fid, kind='engine', inv=['stern_stones'], shaped=True, detailed=True, subs=['pearl seat', 'cut stone', 'bright core']))
 

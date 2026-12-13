@@ -1,5 +1,6 @@
 extends SceneTree
-# Issue 1582 (battle movement stage 2, a look only): class altitude bands with drop-lines, a lifted hull picks its own
+# Issue 1582 (battle movement stage 2, a look only): class altitude bands with drop-lines (issue 3067: only while hovered,
+# selected or planning), a lifted hull picks its own
 # hex, effects follow the drawn hull, strike craft dive onto their target and climb out, torpedoes fly straight between
 # heights (Ryan, Nov 22: kept flat, issue 1713), and six distinct faction thrust personalities.
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -89,27 +90,35 @@ func _drop(world: Node3D) -> void:
 	var mi: MeshInstance3D = sv.meshes[0]
 	var bb: AABB = (sv.global_transform.affine_inverse() * mi.global_transform) * mi.get_aabb()
 	check(absf(bb.get_center().y - 3.0) < 0.3, "the drawn hull sits at its band (%.2f)" % bb.get_center().y)
-	check(sv.drop != null and sv.drop.visible, "an off-plane hull draws its drop-line")
+	# issue 3067 (R554, RULEBOOK 7.10): built, but hidden at rest; it shows while hovered, selected or planning
+	check(sv.drop != null and not sv.drop.visible and not sv.drop_dot.visible, "an off-plane hull at rest draws no drop-line or anchor dot")
+	sv.set_hot(true)
+	sv._drop_step(1.0)
+	check(sv.drop.visible and sv.drop_dot.visible, "hovering an off-plane hull draws its drop-line and anchor dot")
 	var top: float = sv.drop.position.y + sv.drop.transform.basis.y.length() * 0.5
 	var bottom: float = sv.drop.position.y - sv.drop.transform.basis.y.length() * 0.5
 	check(absf(top - sv.hull.position.y) < 0.05 and absf(bottom - 0.05) < 0.05, "the line runs from the plane to the hull's centre (%.2f to %.2f)" % [bottom, top])
 	check(absf(sv.drop_dot.position.y - 0.05) < 1e-3, "its anchor dot sits on the plane under the rules root")
-	var rest_a: float = sv.drop_dot_color().a
-	sv.set_hot(true)
-	sv._drop_step(1.0)
 	var hot_a: float = sv.drop_dot_color().a
-	check(hot_a > rest_a * 2.0, "hover brightens the line (%.2f to %.2f)" % [rest_a, hot_a])
+	check(hot_a > 0.5, "hover shows the line at full strength (%.2f)" % hot_a)
 	sv.set_hot(false)
+	sv._drop_step(0.1)
+	var easing_a: float = sv.drop_dot_color().a
+	check(sv.drop.visible and easing_a > 0.0 and easing_a < hot_a, "letting go eases the line out (%.2f)" % easing_a)
+	sv._drop_step(1.0)
+	check(not sv.drop.visible and not sv.drop_dot.visible, "back at rest the line and dot hide again")
 	sv.set_selected(true)
 	sv._drop_step(1.0)
-	check(sv.drop_dot_color().a > rest_a * 2.0, "selection brightens the line")
-	sv.set_selected(false)
+	check(sv.drop.visible and sv.drop_dot_color().a > 0.5, "selection (the ship that is up, planning its move) shows the line")
 	# the line stretches with the hull during a pass-over or a boarding trim
 	sv.hull.position.y += 4.0
 	sv._drop_step(0.016)
 	check(absf(sv.drop.transform.basis.y.length() - (sv.hull.position.y - 0.05)) < 0.05, "the line stretches with the hull")
 	sv.hull.position.y -= 4.0
+	sv.set_selected(false)
+	sv._drop_step(1.0)
 	var low := _view(world, "Destroyer", -2.4, Vector3(-30, 0, 0))
+	low.set_hot(true)
 	low._drop_step(0.0)
 	check(low.drop.visible and low.drop.position.y < 0.0, "a hull below the plane draws its line up to the plane")
 	var cap := _view(world, "Dreadnought", 0.0, Vector3(0, 0, -40))
@@ -185,6 +194,7 @@ func _guard_orbit(world: Node3D) -> void:
 	var u := {"id": "guard_fixture", "fac": "hegemony", "cls": "Squadron", "squadron": true}
 	wing.setup(u, hex)
 	wing.set_band(ALT.height(u))
+	wing.set_hot(true)   # issue 3067: the drop-line shows only while hovered, so the check below hovers the wing
 	wing.guard_carrier = carrier
 	var fx := FX.new()
 	world.add_child(fx)
@@ -399,15 +409,16 @@ func _fable(world: Node3D) -> void:
 	wing.setup({"id": "w1", "fac": "hegemony", "cls": "Squadron", "squadron": true, "facing": 0}, Vector3(30, 0, 0))
 	wing.set_marker(true)
 	wing.set_band(ALT.height({"id": "w1", "cls": "Squadron", "squadron": true}))
-	check(wing.drop != null and wing.drop.visible, "a wing draws its drop-line to its hex")
+	check(wing.drop != null and not wing.drop.visible, "a wing at rest draws no drop-line (issue 3067)")
 	check(wing.drop != null and wing.drop.material_override is ShaderMaterial, "the drop-line takes the shared line style")
 	if wing.drop != null:
 		var lm := wing.drop.material_override as ShaderMaterial
-		var rest: float = (lm.get_shader_parameter("col") as Color).a
-		check(absf(rest - preload("res://render/line_style.gd").col("drop_ally").a * SV.DROP_A[0]) < 0.01, "its colour and strength are the line style role's")
 		wing.set_hot(true)
 		wing._drop_step(1.0)
-		check(float(lm.get_shader_parameter("wide")) > 1.2 and (lm.get_shader_parameter("col") as Color).a > rest * 2.0, "hover widens and brightens it")
+		var hot: float = (lm.get_shader_parameter("col") as Color).a
+		check(wing.drop.visible, "a hovered wing draws its drop-line to its hex")
+		check(absf(hot - preload("res://render/line_style.gd").col("drop_ally").a * SV.DROP_A[1]) < 0.01, "its colour and strength are the line style role's")
+		check(float(lm.get_shader_parameter("wide")) > 1.2, "hover widens it")
 		var bx: Basis = wing.drop.transform.basis
 		check(absf(bx.x.dot(bx.y)) < 1e-4, "the line never shears with heading")
 		wing.set_hot(false)

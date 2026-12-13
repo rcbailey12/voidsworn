@@ -82,9 +82,14 @@ const based = main.findIndex(l => l.s === ':based');
 const backup = main.findIndex(l => l.s.startsWith('copy /y "%C%\\tools\\pc\\tmo.bat" "%TEMP%\\slot-tmo-original.bat"'));
 const overlay = main.findIndex(l => l.s.startsWith('copy /y "%TMO%" "%C%\\tools\\pc\\tmo.bat"'));
 const record = main.findIndex(l => l.s.startsWith('git -C "%C%" hash-object -- tools/pc/tmo.bat > "%O%\\tmo_handoff.txt"'));
-const stagesAt = main.findIndex(l => /cmd \/c ""%~f0" ship"/.test(l.s));
+const stagesAt = main.findIndex(l => /^call :ship$/.test(l.s));
 assert(based > co && backup > based && overlay > backup && record > overlay && record < stagesAt,
   'the slot watchdog is backed up and hands off to tools_live before any stage runs');
+const lockAt = main.findIndex(l => /"%SHIP_LOCK_TOOL%" acquire$/.test(l.s));
+const stageClock = main.findIndex(l => /::UtcNow.Ticks/.test(l.s));
+assert(lockAt > nestedGuard && lockAt < stageClock && stageClock < co, 'recipe lock precedes the warm slot and output timestamps');
+assert.match(text, /:locked_tools\r?\n[\s\S]*?call :run_tools\r?\nset "SHIP_RUN_EL=%ERRORLEVEL%"\r?\nif defined SHIP_LOCK_HELD .* release\r?\nexit \/b %SHIP_RUN_EL%/);
+assert.match(text, /:ship\r?\nrem [^\r\n]*\r?\nsetlocal\r?\n/);
 pass('the guard: a failed fetch, merge, import, stage, install or check never reaches the shots; all three checks count');
 
 // the wait default
@@ -113,8 +118,11 @@ assert(sealed > install && sealed < cache && sealed < tailLines.findIndex(l => /
   'the saved install is verified after copying and before releasing the slot');
 const start = code.findIndex(l => /^echo start /.test(l.s));
 const subs = code.findIndex(l => l.s === ':ship');
-assert(/call "%J%\\ship_job_running\.bat"\s+if errorlevel 1 \(\s+endlocal & [^\n]*exit \/b 1\s+\)\s+endlocal & [^\n]*exit \/b 0/.test(text),
-  'the launcher returns a failed result from its private script');
+assert.match(text, /cmd \/d \/c ""%~f0" lock-job"\r?\n(?:rem[^\n]*\n)*if errorlevel 1 \(/,
+  'the launcher returns a failed result from the lock-owning cmd');
+assert.match(text, /acquire-job\r?\nif errorlevel 1 exit \/b 1\r?\ncall :copy_job\r?\nset "JOB_RUN_EL=%ERRORLEVEL%"\r?\n[^\r\n]+ release-job\r?\nexit \/b %JOB_RUN_EL%/);
+assert(matchInOrder(code, ' acquire-job', 'call :copy_job', ' release-job', ':copy_job', 'copy /y "%JOB_SOURCE%"',
+  'call "%J%\\ship_job_running.bat" run-job', ':run_job', 'ren "%O%"'), 'take the folder lock before copying the batch or rotating out');
 // Nov 19 chain 1119B: the launcher clears the wrapper's inputs in the caller, so a chain's next ship never inherits STAGES
 for (const v of ['SHIP', 'CODE', 'BRANCH', 'JOB_DIR', 'STAGES', 'SETS', 'FACS', 'PAINT_BASE', 'PC_GPU_ISSUE', 'PIN']) {
   assert(new RegExp(`if errorlevel 1 \\(\\s+endlocal & .*set "${v}=" .*& exit \\/b 1`).test(text), `the failed exit does not clear ${v} in the caller`);
@@ -132,11 +140,11 @@ for (const l of code.slice(start, finish)) {
 }
 pass('the last line: every way out of the job writes done PASS or done FAILED, then all done');
 
-// 2460 (Artoo on PR 2527): an optional PIN is checked after the checkout and before the import, so a moved branch builds nothing
+// 2460 (Artoo on PR 2527) and 3442: an optional PIN is passed to ship-slot-pins (ancestor check) and verified before slot/import
 {
   const pinFail = code.findIndex(l => /if defined PIN if \/i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: /.test(l.s));
   const importAt = code.findIndex(l => /--import > "%O%\\log_import\.txt"/.test(l.s));
-  const pinsAt = code.findIndex(l => /ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%"/.test(l.s));
+  const pinsAt = code.findIndex(l => /ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" "%PIN%"/.test(l.s));
   assert(pinFail > pinsAt && pinsAt >= 0, 'the PIN check follows resolution of the branch to a commit');
   assert(code.indexOf(main[co]) > pinFail && importAt > pinFail, 'the PIN check comes before taking any slot or importing');
   assert(/^if defined FAILED goto collect$/.test(code[pinFail + 1].s), 'a PIN mismatch stops the job before the import');
@@ -146,7 +154,7 @@ pass('the last line: every way out of the job writes done PASS or done FAILED, t
   assert(mergeAt > pinFail && paintSkip > pinFail, 'the PIN check comes before the PAINT_BASE merge');
   const both = code.findIndex(l => /^if defined PIN if defined PAINT_BASE set "FAILED=PIN cannot be combined/.test(l.s));
   assert(both >= 0 && both < pinsAt && code.slice(both + 1, pinsAt).some(l => guard.test(l.s)), 'PIN with PAINT_BASE stops the job');
-  pass('2460: a PIN that does not match the checkout stops the job before the import or any stage');
+  pass('2460/3442: a PIN is validated on the branch before slot checkout, import or any stage');
 }
 
 // no deletes, output only in the job folder
@@ -157,7 +165,7 @@ for (const l of code) {
   for (const m of l.s.matchAll(/(?<!\^)>>?\s*("[^"]*"|\S+)/g)) {
     const target = m[1].replace(/"/g, '');
     if (target === 'nul' || target === '&1') continue;
-    if (l.s.startsWith('call :run_tools 9>') && target === '%TEMP%\\.voidsworn-run-active') continue;
+    if (l.s.includes('call :locked_tools 9>') && target === '%TEMP%\\.voidsworn-run-active') continue;
     assert(/^%(O|RES)%/.test(target), `line ${l.n} writes outside the job's out folder: ${target}`);
   }
 }
@@ -168,7 +176,7 @@ const look = fs.readFileSync(LOOK, 'utf8');
 const common = fs.readFileSync(path.join(ROOT, 'tools/pc/runner_common.ps1'), 'utf8');
 const pins = common.slice(common.indexOf("elseif ($mode -eq 'ship-slot-pins')"), common.indexOf("elseif ($mode -eq 'ship-slot-cache')"));
 assert.match(pins, /\$mirror = Repo-Mirror\b[\s\S]*Update-SharedMirror \$mirror \$source \$args\[2\] 3 -ReportWait -Branches \$branches -Required \$branches/);
-assert.match(pins, /@\('ship_pin\.txt',\$args\[2\]\), @\('paint_pin\.txt',\$args\[3\]\)[\s\S]*\$pin = \$pins\[\$pair\[1\]\]/);
+assert.match(pins, /@\('ship_pin\.txt',\$args\[2\],\$args\[4\]\), @\('paint_pin\.txt',\$args\[3\],\$args\[5\]\)[\s\S]*\$head = \$pins\[\$pair\[1\]\][\s\S]*'merge-base','--is-ancestor',\$wantLower,\$head/);
 assert(!text.includes('refs/heads/*') && !text.includes('refs/tags/*'), 'the ship job does not fetch unrelated refs');
 assert(matchInOrder(main, 'set "OJ_SLOTS=1"', 'set "OJ_SLOT_KIND=gpu"', 'ship-slot-pins ', 'slot "%SHIP_SLOT%" ship ',
   'set /p C=<"%SHIP_SLOT%\\slot_repo.txt"', '"%O%\\slot_checkout.txt"'), 'the ship job reads and receipts the exact GPU slot checkout');
@@ -199,7 +207,7 @@ pass('collect only reports, shots and the requested export');
 // the shared recipe folder into out\recipe, and the relay looked like a build of the new pin. Collect now runs only when a
 // recipe stage ran in this run, and the result names the fetch as the failed step.
 {
-  const stagesCmd = main.findIndex(l => /cmd \/c ""%~f0" ship"/.test(l.s));
+  const stagesCmd = main.findIndex(l => /^call :ship$/.test(l.s));
   const ranSet = code.filter(l => /STAGES_RAN=/.test(l.s));
   assert.deepEqual(ranSet.map(l => l.s), ['set STAGES_RAN=', 'set "STAGES_RAN=1"'], 'STAGES_RAN is cleared once and set once');
   const clear = main.findIndex(l => l.s === 'set STAGES_RAN=');
@@ -215,7 +223,7 @@ pass('collect only reports, shots and the requested export');
   assert.equal(col[skipped + 2], 'if not defined FAILED set "FAILED=collect (no recipe stage ran)"', 'a skipped collect never passes');
   assert.equal(col[skipped - 1], 'goto finish', 'a normal collect does not run into the skip branch');
   assert(!col.slice(skipped, fin).some(s => /robocopy|copy |xcopy/i.test(s)), 'the skip branch copies nothing');
-  const fetchFail = main.find(l => /if errorlevel 1 set "FAILED=mirror fetch: /.test(l.s));
+  const fetchFail = main.find(l => /if not "%PINS_EL%"=="0" if not defined FAILED set "FAILED=mirror fetch: /.test(l.s));
   assert(fetchFail && guard.test(main[main.indexOf(fetchFail) + 1].s), 'a failed fetch says "mirror fetch" and goes straight to collect');
   assert(/Update-SharedMirror \$mirror \$source \$args\[2\] 3\b/.test(pins), 'the shared mirror fetch tries three times, then fails');
   // Artoo on PR 1520 (574445c7): a first-stage failure still copied an older export into out\recipe\export. Only files this
@@ -225,8 +233,8 @@ pass('collect only reports, shots and the requested export');
   assert(collectScript.includes("if ($kind -eq 'report') { $dest = Join-Path (Join-Path $env:O 'recipe_from_earlier_runs') $e.Rel"),
     'an older report goes to out\\recipe_from_earlier_runs, and nothing else older is copied');
   assert(collectScript.includes("[IO.File]::WriteAllLines((Join-Path $env:O 'recipe_from_earlier_runs.txt'), [string[]]$old)"), 'every older file is listed');
-  assert(/\$t = \[long\]\$env:START_TICKS/.test(collectScript) && code.findIndex(l => /START_TICKS=%%T/.test(l.s)) < code.findIndex(l => l.s === ':run_tools'),
-    'the cut is the run start, taken before any step');
+  assert(/\$t = \[long\]\$env:START_TICKS/.test(collectScript) && lockAt < stageClock && stageClock < stagesAt,
+    'the cut is taken after the lock and before any stage');
 }
 if (process.platform === 'win32') {
   // the real collect section under cmd: stale recipe files, a failed fetch, then a run whose stages ran
@@ -350,7 +358,7 @@ const setups = [tempSetup(text), tempSetup(bench)];
 for (const setup of setups) {
   assert.match(setup, /voidsworn-run-.*\.voidsworn-run-owner/);
   assert.match(setup, /set \/p TEMP=.*\r?\nset "TMP=%TEMP%"\r?\nset "TMPDIR=%TEMP%"/);
-  assert.match(setup, /call :run_tools 9>"%TEMP%\\\.voidsworn-run-active"\r?\nset "RUN_EL=%ERRORLEVEL%"/);
+  assert.match(setup, /call :(?:run_tools|locked_tools) 9>"%TEMP%\\\.voidsworn-run-active"\r?\nset "RUN_EL=%ERRORLEVEL%"/);
   // Issue 1180: after the marker is released, TEMP goes back to the base and scratch_done.ps1 ends the scratch with the
   // job's exit code (removed on PASS, newest failure per job kept a day); the job still exits with the tools' code.
   assert.match(setup, /set "BASE_TEMP=%TEMP%"\r?\nset \/p TEMP=/);
@@ -368,7 +376,7 @@ if (process.platform === 'win32') {
       // while the run is live instead of from disk afterwards.
       const lines = ['@echo off', 'setlocal', 'set "V=%PROOF_HOME%"', 'set "O=%PROOF_HOME%"', 'set "LB_HOME=%PROOF_HOME%"',
         'set "RES=%PROOF_HOME%\\setup.log"', 'set "ST=%RES%"', setup,
-        ':run_tools', 'powershell -NoProfile -Command "try { [IO.File]::Open((Join-Path $env:TEMP \'.voidsworn-run-active\'),\'Open\',\'Read\',\'None\').Dispose(); exit 1 } catch [IO.IOException] { exit 0 }"',
+        ':locked_tools', ':run_tools', 'powershell -NoProfile -Command "try { [IO.File]::Open((Join-Path $env:TEMP \'.voidsworn-run-active\'),\'Open\',\'Read\',\'None\').Dispose(); exit 1 } catch [IO.IOException] { exit 0 }"',
         'if errorlevel 1 exit /b 1', 'set "OWNER="', 'set /p OWNER=<"%TEMP%\\.voidsworn-run-owner"',
         'echo TMP=%TMP%', 'echo TEMP=%TEMP%', 'echo TMPDIR=%TMPDIR%', 'echo OWNER=%OWNER%',
         'exit /b 0', ':collect', ':finish', 'exit /b 1'];
@@ -441,3 +449,9 @@ pass(`the wrappers: ${wrappers.length} three-line wrapper(s) set the inputs and 
 }
 pass('1194: a staged clone change stops the job before any reset; only the recorded tmo.bat hand-off copy is restored');
 console.log(`PASS ship job checks (${passed} groups)`);
+
+for (const [name, timeout] of [['ship_recipe_lock_fixture.js', 90000], ['ship_job_folder_lock_fixture.js', 150000], ['ship_job_pin_fixture.js', 120000]]) {
+  const lockFixture = spawnSync(process.execPath, [path.join(__dirname, name)], { encoding: 'utf8', timeout });
+  assert.equal(lockFixture.status, 0, `${lockFixture.error || ''}\n${lockFixture.stdout}\n${lockFixture.stderr}`);
+  process.stdout.write(lockFixture.stdout);
+}

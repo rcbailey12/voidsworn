@@ -1,0 +1,54 @@
+{
+  "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+  "source_dirty": true,
+  "source_diff_sha256": "808b814482d2d98efb71859f62090978387059e1cf496fde74933a7fcc06650d",
+  "source_dirty_files": {
+    "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+    "docs/shots/issue-2964/README.md": "f9e4033f63f5e4a80fcb5e5eef1e47aeb9bff9c9",
+    "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+    "tools/blender/kits/ithar/ark_ridge_selftest.py": "4fee26460ecb8e867557b3f146338dc97d7f6665",
+    "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+    "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "b258a2767ed9ca6b4466c4d862ba811ff4c44c95",
+    "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "I8_37_L2_iris_c26_c60_pair.png",
+  "date": "2026-12-05T04:52:30Z",
+  "sources": [
+    {
+      "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+      "source_dirty": true,
+      "source_diff_sha256": "808b814482d2d98efb71859f62090978387059e1cf496fde74933a7fcc06650d",
+      "source_dirty_files": {
+        "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+        "docs/shots/issue-2964/README.md": "f9e4033f63f5e4a80fcb5e5eef1e47aeb9bff9c9",
+        "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+        "tools/blender/kits/ithar/ark_ridge_selftest.py": "4fee26460ecb8e867557b3f146338dc97d7f6665",
+        "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+        "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "b258a2767ed9ca6b4466c4d862ba811ff4c44c95",
+        "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    461,
+    684,
+    559
+  ],
+  "strip_size": [
+    684,
+    98
+  ],
+  "strip_sha256": [
+    "7d945352f23f43f744ba355ccb5472c6a0f3034b27e2863e5ee1c14c462113a9"
+  ],
+  "stamp_template_sha256": "7d945352f23f43f744ba355ccb5472c6a0f3034b27e2863e5ee1c14c462113a9",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAABiCAIAAAAa3RaKAAAB20lEQVR4nO3YIQ7DMBAAwbSKYlpS2P+/MUHlVUpjKTsDbXLk5JUfr/dnObPvx+k5cI0xNmsIc427r+Fz9gAAwBwiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIha/12MsV07CfDLGsJ049avoZ8AAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAMDS9AWgyQow0E2I8wAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "1d1bebb52d31804596112ae3eed6c4f53c615392cb2d9a5ffc74957530efedc4"
+}

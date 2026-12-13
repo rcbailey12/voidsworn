@@ -199,12 +199,12 @@ func _screens() -> void:
 		var deadline := Time.get_ticks_msec() + 30000
 		while ui.map3d.loading and Time.get_ticks_msec() < deadline: await process_frame
 		check(not ui.map3d.loading, "the sector chart is ready for the picture")
-	await click(ui.modal_box, "Sector details")
+	check(words(ui.modal_box).contains("holding the jump gate"), tag + " sector teaching is open on Sector I Intro")
+	await click(ui.modal_box, "Enemy dossier")
 	inspect(ui.modal_box, tag)
-	check(words(ui.modal_box).contains("flagship of the sector"), tag + " sector teaching is in Sector details")
-	await click(ui.modal_box, "Sector details")
+	await click(ui.modal_box, "Enemy dossier")
 	await shot("02_sector_intro")
-	find_button(ui.modal_box, "Sector details").grab_focus()
+	find_button(ui.modal_box, "Enemy dossier").grab_focus()
 	await key(KEY_TAB)
 	check(ui.modal_box.is_ancestor_of(root.gui_get_focus_owner()), tag + " intro keeps Tab")
 	c.act("closeModal")

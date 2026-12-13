@@ -1,0 +1,57 @@
+{
+  "source_commit": "176e293a507008e5ba08637897f1fde479a0dcbb",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "battle_hud_H3_fleet.png",
+  "date": "2026-12-07T22:12:24Z",
+  "sources": [
+    {
+      "source_commit": "176e293a507008e5ba08637897f1fde479a0dcbb",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "battle_hud_H3.png",
+      "source_commit": "176e293a507008e5ba08637897f1fde479a0dcbb",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-07T22:12:22Z",
+      "image_sha256": "c44d19c92be4bdb11f3b618a1e6a288fa5e906f8e676310ded02f66b2d74b687",
+      "sources": [
+        {
+          "source_commit": "176e293a507008e5ba08637897f1fde479a0dcbb",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    212,
+    228,
+    261
+  ],
+  "strip_size": [
+    228,
+    49
+  ],
+  "strip_sha256": [
+    "b07513b7d401c5eeb0e83fdc75ed1dc702a886fc846f12f476e054684835c390"
+  ],
+  "stamp_template_sha256": "b07513b7d401c5eeb0e83fdc75ed1dc702a886fc846f12f476e054684835c390",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAOQAAAAxCAIAAABFxpJGAAAAo0lEQVR4nO3SwQnAIADAQO0Egrj/ql3BnwTuJsgj8+w1oOB7HQC3zEqGWckwKxlmJcOsZJiVDLOSYVYyzEqGWckwKxlmJcOsZJiVDLOSYVYyzEqGWckwKxlmJcOsZJiVDLOSYVYyzEqGWckwKxlmJcOsZJiVDLOSYVYyzEqGWckwKxlmJcOsZJiVDLOSYVYyzEqGWckwKxlmJcOsZJiVDLMyKn5MwQCabKLKeAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "f412e3724a3e905acf8cfe7186c56d0299e0bba49aa07e22d0cf0c3e6d3addbe"
+}

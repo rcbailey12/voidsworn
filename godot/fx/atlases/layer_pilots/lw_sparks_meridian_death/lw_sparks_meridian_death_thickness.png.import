@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/lw_sparks_meridian_death_thickness.png-7dedce20fe6406437216edb0b4519024.ctex"
+
+[deps]
+source_file="res://fx/atlases/layer_pilots/lw_sparks_meridian_death/lw_sparks_meridian_death_thickness.png"
+dest_files=["res://.godot/imported/lw_sparks_meridian_death_thickness.png-7dedce20fe6406437216edb0b4519024.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0

@@ -30,26 +30,45 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 	C.META["admirals"][admiral] = true
 	C.newRun(admiral, fac)
 	var R = C.RUN
-	R["sector"] = 3 if state == "win" else 2
+	R["sector"] = 3 if state in ["win", "rim_loss"] else 2
 	R["stats"] = {"battles": 6, "elites": 1, "bosses": 1, "kills": 24, "lost": 2}
 	R["t0"] = C.now_ms() - 47 * 60000
 	var flag = C.flagshipOf()
 	for ship in R["fleet"]: ship["car"] = {"dealt": 612, "kills": 7, "battles": 6}
-	if state in ["loss", "first_loss"]:
+	if state in ["loss", "rim_loss", "first_loss"]:
 		# Ordinary play's UI retains the last real flagship before applyBattle removes it.
 		ui._end_live_run = R; ui._end_last_flagship = flag.duplicate(true)
 		R["fleet"] = []
 	if state == "empty": R["fleet"] = []; ui._end_last_flagship = {}
 	R["fallen"] = C._migrate_fallen([{"name": "Ilse Marrow", "ship": "Last Light", "fac": fac, "rank": 1, "sector": 2}], fac, "test")
 	for i in 6:
-		R["sector"] = 1 + i / 2 if state == "win" else 1 + i / 3
+		R["sector"] = 1 + i / 2 if state in ["win", "rim_loss"] else 1 + i / 3
 		C.tel("battle_end", {"kind": "boss" if i == 3 else "battle", "result": "win", "lost": 1 if i in [2, 4] else 0})
-	R["sector"] = 3 if state == "win" else 2
+	R["sector"] = 3 if state in ["win", "rim_loss"] else 2
 	var patrons = C.PATRONS.keys()
 	R["coreSync"] = {patrons[0]: 9.0}; C.META["favour"][patrons[0]] = 13.0
 	if state == "zero":
 		R["stats"] = {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}
 		R["sector"] = 1; R["t0"] = 0; R["coreSync"] = {}; C.tel_log.clear(); C.META["heirs"].erase(fac)
+	if state in ["battle_loss", "first_battle"]:
+		if state == "first_battle":
+			C.META = C.migrateMeta(C.defaultMeta())
+			C.META.opts.playtestAll = false
+			C.tel_log.clear()
+			C.newRun("vex", "voidsworn")
+			R = C.RUN
+		var api := preload("res://rules/battle_api.gd").new()
+		check(api.load_rules() == "", "battle rules loaded")
+		api.new_battle(R, {"campaign": true, "node": R["map"]["cols"][0][0]["id"], "seed": 2082, "kind": "battle",
+			"obj": "rout", "col": 1, "map": "belt", "shape": "open", "arena": "strip",
+			"fac": "hegemony", "enemies": [{"tpl": "h_picket"}]})
+		for ship in api.R.caps("player"):
+			ship["hp"] = 1.0
+			api.R.B["well"] = {"q": ship["q"], "r": ship["r"]}
+			api.R.wellTick(ship, [])
+			api.R.flush_deferred()
+		C.finish_battle("loss", api.R.B)
+		return
 	C.endRun(state == "win", state == "abandoned")
 
 func lum(c: Color) -> float:
@@ -99,13 +118,29 @@ func readability(tag: String) -> void:
 	var boxes_in_ember = 0
 	for b in L.find_children("*", "Button", true, false):
 		var style = b.get_theme_stylebox("normal")
-		if style is StyleBoxFlat and style.border_color == GS.MAP_EMBER and style.border_width_left > 0: boxes_in_ember += 1
+		if b.theme_type_variation == &"UiF2BtnCta" and style is StyleBoxTexture: boxes_in_ember += 1
 	check(boxes_in_ember == 1, tag + ": one ember action box")
 	check(strengths.has(GS.TEXT) and strengths.has(GS.TEXT2) and strengths.has(GS.TEXT3), tag + ": three text strengths")
 	check(worst >= 4.5, tag + ": contrast over black and white: " + str(worst))
 	var screen = Rect2(Vector2.ZERO, root.get_visible_rect().size)
+	var scrolls_v: bool = L.sheet_scroll != null and L.sheet_content != null and L.sheet_content.size.y > screen.size.y + 1.0
+	var content_rect: Rect2 = L.sheet_content.get_global_rect() if scrolls_v else screen
+	if scrolls_v:
+		check(L.sheet_scroll.get_h_scroll_bar().max_value <= L.sheet_scroll.size.x + 1.0, tag + ": no horizontal scroll")
+		check(L.sheet_scroll.scroll_vertical == 0, tag + ": scrolled debrief starts at top headline")
+		for item in L.ink:
+			var n: Control = item["node"]
+			if not n.is_visible_in_tree(): continue
+			check(n.size.x > 0.5 and n.size.y > 0.5, tag + ": non-zero box: " + item["text"])
+			if n is Label:
+				check(n.get_combined_minimum_size().y <= n.size.y + 1.5, tag + ": no vertical clip: " + item["text"])
 	for i in boxes.size():
-		check(screen.grow(1).encloses(boxes[i]["r"]), tag + ": on screen: " + boxes[i]["text"])
+		if scrolls_v:
+			var r: Rect2 = boxes[i]["r"]
+			check(r.position.x >= -1.0 and r.end.x <= screen.size.x + 1.0, tag + ": within horizontal viewport: " + boxes[i]["text"])
+			check(content_rect.grow(1.5).encloses(r), tag + ": inside scrollable sheet: " + boxes[i]["text"])
+		else:
+			check(screen.grow(1).encloses(boxes[i]["r"]), tag + ": on screen: " + boxes[i]["text"])
 		for j in range(i + 1, boxes.size()):
 			check(not boxes[i]["r"].grow(-1).intersects(boxes[j]["r"].grow(-1)), tag + ": overlap: " + boxes[i]["text"] + " / " + boxes[j]["text"])
 	check(contrast(GS.ON_EMBER, GS.MAP_EMBER) >= 4.5, tag + ": action hover contrast")
@@ -127,6 +162,226 @@ func capture(name: String) -> void:
 	check(preload("res://tools/picture_provenance.gd").save_png(root.get_texture().get_image(), shots.path_join("DB1_" + name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage()) == OK, "capture " + name)
 	print("shot DB1_" + name)
 
+func close_failed_defeat_report() -> void:
+	check(C.modal_d != null and C.modal_d["kind"] == "defeat_report"
+		and not C.modal_d["data"]["summary"]["ship_rollups"].is_empty()
+		and C.save_failure_open(), "defeat report covers a pending failed save")
+	ui._campaign_action("title")
+	ui._campaign_action("closeModal")
+	await frames()
+	check(C.page["kind"] == "end" and C.modal_d != null and C.modal_d["kind"] == "saveFailed"
+		and not ui._end_confirmed, "closing defeat report restores mandatory recovery")
+
+func save_failure_checks() -> void:
+	var path := "user://debrief_3697_%d.json" % OS.get_process_id()
+	var blocked := path.path_join("no_such_folder/save.json")
+	C.persist_on = true
+	for state in ["win", "loss", "battle_loss"]:
+		C.save_path = blocked
+		fixture(state)
+		await frames()
+		var result: String = C.save_text()
+		if state == "battle_loss": await close_failed_defeat_report()
+		var run: Dictionary = C.page["data"]["run"]
+		var carry: Dictionary = run["carry"].duplicate(true)
+		check(C.save_failure_open() and not C.last_save_ok and ui.debrief.primary.disabled
+			and ui.debrief.exits.all(func(b): return b.disabled), state + " holds the unsaved result")
+		ui.debrief.advance()
+		ui._end_confirm()
+		C.act("closeModal")
+		for action in ["title", "newRunScreen", "nextFac", "progTab"]:
+			ui._campaign_action(action)
+		ui._campaign_action("retrySave")
+		check(not ui._end_confirmed and C.page["kind"] == "end" and C.save_failure_open()
+			and C.save_text() == result, state + " blocks exits and a failed retry pays nothing twice")
+		C.save_path = path
+		ui._campaign_action("retrySave")
+		await frames()
+		check(C.last_save_ok and C.modal_d == null and FileAccess.get_file_as_string(path) == result
+			and C.META["renown"] == 34 + carry["ren"] and run["carry"] == carry and not Campaign.has_saved_run(path),
+			state + " retry saves the exact profile, log and completed checkpoint once")
+		ui._campaign_action("title")
+		check(C.page["kind"] == "end" and not ui._end_confirmed, "saving alone does not confirm training")
+		if state == "win":
+			var heir = C.shadowAdmirals("voidsworn", "vex").back()
+			ui.debrief.choose_heir(heir)
+			C.save_path = blocked
+			ui._end_confirm()
+			check(C.save_failure_open() and not ui._end_confirmed, "a failed priority change keeps exits locked")
+			C.save_path = path
+			ui._campaign_action("retrySave")
+			check(JSON.parse_string(FileAccess.get_file_as_string(path))["meta"]["heirs"]["voidsworn"] == heir,
+				"retry includes the selected priority admiral")
+		else:
+			ui._end_confirm()
+		ui._campaign_action("title")
+		check(C.page["kind"] == "title", state + " allows exit after save and confirmation")
+	var previous := FileAccess.get_file_as_string(path)
+	C.save_path = blocked
+	for state in ["win", "battle_loss"]:
+		fixture(state)
+		await frames()
+		if state == "battle_loss": await close_failed_defeat_report()
+		C.save_path = path
+		ui._campaign_action("quitWithoutSaving")
+		check(C.page["kind"] == "title" and not C.save_failure_open() and FileAccess.get_file_as_string(path) == previous,
+			state + " explicit discard leaves the prior profile intact")
+		C.save_path = blocked
+	C.persist_on = false
+
+func _progression_guidance() -> void:
+	fixture("loss")
+	await frames()
+	var run_data = C.page.data.run
+	for id in C.LEGACY: C.META.unlocked[id] = true
+	for id in C.HULL_VARIANTS: C.META.variants[id] = true
+	C.META.opts.playtestAll = true
+	check(ui._end_afford(run_data)[0].is_empty(), "no line reset on an untouched line or paid admirals in playtest")
+	ui.debrief.open_detail("admirals"); await frames()
+	check(not all_text(ui.debrief.overlay).contains("Unlock for "), "no paid unlock buttons for owned admirals")
+	ui.debrief.close_detail()
+	C.META.mastery.vex = 75
+	check(C.lineagePick("vex:A:0:0") and ui._end_afford(run_data)[0].get("tab") == "mastery", "a purchased pick allows reset guidance")
+	C.META.opts.playtestAll = false
+	ui.debrief.open_detail("admirals"); await frames()
+	check(all_text(ui.debrief.overlay).contains("Unlock for "), "admiral purchase buttons return with progression enabled")
+	ui.debrief.close_detail()
+	C.META.stats.wins = 0; C.META.stats.losses = 0
+	C.admiralScreen()
+	var opts = ui._run_options()
+	check(all_text(opts).contains("victory or defeat to unlock Threat"), "Threat explains both qualifying outcomes")
+	opts.free()
+
+func _progression_checks() -> void:
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	fixture("first_battle")
+	C.act("closeModal")
+	await frames()
+	var run_data: Dictionary = C.page.data.run
+	check(run_data.stats.battles == 0 and run_data.stats.kills < 4 and C.META.renown == 8 and C.masteryXP("vex") == 2,
+		"an actual Battle 1 loss pays 8 Renown and 2 XP")
+	var progress := all_text(ui.debrief)
+	var goal: Dictionary = ui._end_afford(run_data)[3]
+	check(progress.contains("Next perk: Alternate fleet in 4 XP") and progress.contains("%s Renown to go" % C.numstr(float(goal.cost) - 8)), "exact first loss targets")
+	for entry in [["NextMastery", 2, 6], ["NextUnlock", 8, goal.cost]]:
+		var bar = ui.debrief.find_child(entry[0], true, false)
+		check(bar != null and bar.get_meta("value") == entry[1] and bar.get_meta("total") == entry[2], "first loss progress " + str(entry[0]))
+	C.newRun("vex", "voidsworn")
+	C.RUN.last_battle_report = run_data.last_battle_report
+	C.endRun(false, true)
+	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "abandon cannot claim participation even with a report")
+	C.newRun("vex", "voidsworn")
+	C.endRun(false)
+	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "unplayed loss earns no floor")
+
+	# Attach in production order. A run can earn a medal before the final reward is saved.
+	ui.queue_free()
+	await frames()
+	C = Campaign.new()
+	check(C.load_tables() == "", "load finale tables")
+	C.arcs_on = true
+	C.teaching_tips = false
+	C.META.opts.playtestAll = false
+	C.META.renown = 200
+	var story = preload("res://story/story.gd").new()
+	story.name = "Story"
+	root.add_child(story)
+	story.attach(C, false)
+	C.bind_story_arcs(story)
+	ui = UI.new()
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(C)
+	C.newRun("vex", "voidsworn")
+	C.tel("run_start")
+	C.RUN.sector = 3
+	C.RUN.stats.battles = 4
+	C.RUN.flags.arc_voidsworn_3 = true
+	C.show_page("battle", {}, [])
+	C.arcComplete("voidsworn")
+	C.RUN.fleet[0].cap.pending = 1
+	C.rewardFlow({"cfg": {"kind": "boss"}, "kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": [{}], "prizes": [{}]})
+	for scale_val in [0.9, 1.0, 1.15, 1.3]:
+		UiScale.set_player(scale_val)
+		await frames(8)
+		var text := all_text(ui.modal_box)
+		check(text.contains("PERSISTENT VICTORY REWARD") and not text.contains("Battle pay"), "only permanent spoils")
+		for reward in C.VICTORY_REWARDS.values(): check(text.contains(reward.n), "choice visible " + str(reward.n))
+		var box = ui.modal_box.find_child("CampaignDialog", true, false)
+		check(box != null and root.get_visible_rect().grow(1).encloses(box.get_global_rect()), "reward dialog fits at %s" % scale_val)
+		for label in ui.modal_box.find_children("*", "Label", true, false):
+			check(label.size.y >= label.get_combined_minimum_size().y - 1 and label.size.x > 0, "reward label fits " + label.text)
+	key(KEY_2)
+	await frames()
+	var hull: Dictionary = C.HULL_VARIANTS[C.ARC_VARIANT.voidsworn]
+	var command: Dictionary = C.altCommand("vex")
+	var awards := all_text(ui.debrief)
+	for phrase in ["Victory reward: +12 Admiral Mastery XP", "Medal: Oath Kept", "Burn out the siphon relay", "Title: the Steadfast",
+			"Balanced fleet doctrine", "Breaker of the Siphon", hull.n, hull.d, C.MASTERY_PERKS[1].d, C.MASTERY_PERKS[2].d,
+			command.n, ui._cmd_text(command, "voidsworn")]:
+		check(awards.contains(phrase), "award on the ledger: " + str(phrase))
+	var locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
+	ui._campaign_action("buyAdmiral", locked)
+	await frames()
+	check(all_text(ui.debrief).contains(C.ADMIRALS[locked].d), "purchased admiral effect on return")
+	# Blocker 3: spending Renown updates both main ledger and full receipt guidance from current balance.
+	var second_locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
+	var second_cost := float(C.ADMIRALS[second_locked]["cost"])
+	C.META.renown = second_cost
+	ui._campaign_action("buyAdmiral", second_locked)
+	await frames()
+	var after_spend_aff: Array = ui._end_afford(C.page.data.run)
+	var after_goal: Dictionary = after_spend_aff[3]
+	check(float(C.META.renown) == 0.0 and not after_goal.is_empty(), "post-spend fixture leaves zero renown with next unlock")
+	ui.debrief.open_detail("renown")
+	await frames()
+	var receipt_txt := all_text(ui.debrief.overlay)
+	check(receipt_txt.contains("0 in the vault.") and receipt_txt.contains("%s more renown." % C.numstr(after_goal.cost)) and not receipt_txt.contains("0 more renown."),
+		"renown receipt uses live balance after spending")
+	ui.debrief.close_detail()
+	await frames()
+	C.META.opts.playtestAll = true
+	ui.debrief.open_detail("renown")
+	await frames()
+	var playtest_receipt := all_text(ui.debrief.overlay)
+	check(not playtest_receipt.contains("Playtest: everything unlocked"), "playtest receipt reflects actual unowned doctrines instead of contradicting Next unlock")
+	ui.debrief.close_detail()
+	await frames()
+	# Blocker 4: early capstone selection in playtest still shows the earliest earned mastery threshold (6 XP).
+	C.META.mastery["vex"] = 2
+	C.META["lineage"] = {"vex": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0, "respecs": 0}}
+	var early_line: Dictionary = C.inheritanceLine("vex")
+	check(early_line.hasCap and not C.inheritanceNextIsCap(early_line) and int(early_line.next) == 6 and int(early_line.remaining) == 4,
+		"early capstone in playtest keeps level 1 (6 XP) as next earned mastery threshold")
+	var early_run: Dictionary = C.page.data.run.duplicate(true)
+	early_run["carry"] = early_run["carry"].duplicate(true)
+	early_run["carry"]["inheritance"] = C.inheritanceSummary(early_run)
+	var orig_end_data: Dictionary = C.page.data
+	var early_data: Dictionary = orig_end_data.duplicate(true)
+	early_data["run"] = early_run
+	C.show_page("end", early_data, C.page.acts)
+	await frames()
+	var early_txt := all_text(ui.debrief)
+	check(early_txt.contains("Next perk: Alternate fleet in 4 XP") and not early_txt.contains("320"),
+		"playtest debrief with early capstone shows Alternate fleet in 4 XP, not 320 XP")
+	C.META.opts.playtestAll = false
+	C.META["lineage"].erase("vex")
+	C.show_page("end", orig_end_data, C.page.acts)
+	for scale_val in [0.9, 1.0, 1.15, 1.3]:
+		UiScale.set_player(scale_val)
+		await frames(8)
+		readability("earned rewards %s" % scale_val)
+	C.newRun("vex", "voidsworn")
+	C.tel("run_start")
+	C.endRun(false)
+	await frames()
+	var later := all_text(ui.debrief)
+	for phrase in ["Victory reward:", "Medal:", "Title:", hull.d, C.MASTERY_PERKS[2].d, C.ADMIRALS[locked].d]:
+		check(not later.contains(phrase), "no stale distinction " + str(phrase))
+	story.queue_free()
+	UiScale.set_player(1.0)
+
 func run() -> void:
 	var args = OS.get_cmdline_user_args()
 	if args.size() == 2 and args[0] == "--shots":
@@ -137,6 +392,20 @@ func run() -> void:
 	if error != "": printerr(error); quit(1); return
 	C.persist_on = false; C.fixed_clock = true; C.teaching_tips = false
 	ui = UI.new(); root.add_child(ui); ui.bind(C)
+	await frames()
+	await _progression_guidance()
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = size
+		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
+			UiScale.set_player(scale)
+			ui._rescale()
+			fixture("loss")
+			await frames()
+			var admiral := ui.debrief.find_child("DebriefAdmiral", true, false) as TextureRect
+			check(admiral != null and admiral.size.x > ui.px(84) and admiral.size.y > ui.px(84), "larger debrief portrait %s @ %s" % [size, scale])
+			check(ui.debrief.find_child("LossCross", true, false) == null, "loss without a saved killmail is not clickable")
+	UiScale.set_player(1.0)
+	root.size = Vector2i(1920, 1080)
 	await frames()
 	if shots != "":
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED); DisplayServer.window_set_size(Vector2i(1920, 1080)); await frames()
@@ -157,14 +426,79 @@ func run() -> void:
 				key(entry[0]); await frames(); await capture(entry[1]); key(KEY_ESCAPE); await frames()
 		if shots != "":
 			check(ui.debrief.ship_portrait == null or ui.debrief.ship_portrait.installed, state + ": capture uses installed model")
-	# Issue 1559 item 3: at the player's Large and Larger UI scale, and in a 4:3 window, every line and action of the page
-	# stays on screen and nothing overlaps (it ran off the bottom at Larger and lost width in 4:3)
+	# Issue 1559 item 3 and Issue 3005 (Astra UX07): at Large (1.15) and Larger (1.3) UI scale,
+	# on 1080p, 4:3, and 1280x1024, keep the full debrief sheet intact (portraits, meters, timeline)
+	# while text genuinely grows and reflows cleanly with zero overlaps or clipping.
 	for case in [[1.15, Vector2i(1920, 1080), "large"], [1.3, Vector2i(1920, 1080), "larger"], [1.0, Vector2i(1440, 1080), "four_three"], [1.3, Vector2i(1440, 1080), "four_three_larger"]]:
 		UiScale.set_player(case[0]); root.size = case[1]
 		if shots != "": DisplayServer.window_set_size(case[1])
 		await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
+		check(not ui.debrief._compact, "loss_" + str(case[2]) + ": full debrief sheet kept (never plain list)")
 		readability("loss_" + str(case[2]))
 		await capture("loss_" + str(case[2]))
+	for sz in [Vector2i(1920, 1080), Vector2i(1280, 1024)]:
+		var prev_fs := {}
+		var prev_lh := {}
+		for scale_val in [1.0, 1.15, 1.3]:
+			UiScale.set_player(scale_val); root.size = sz
+			await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
+			var L = ui.debrief
+			var stag := "ux07_%dx%d_%.2f" % [sz.x, sz.y, scale_val]
+			check(not L._compact, stag + ": keeps full debrief sheet")
+			readability(stag)
+			var tl = L.find_child("RunTimeline", true, false)
+			check(tl != null and tl.size.x > 100.0 and tl.size.y > 0.0, stag + ": battle timeline visible")
+			check(L.ship_portrait != null and L.ship_portrait.size.x > 50.0 and L.ship_portrait.size.y > 0.0, stag + ": flagship portrait visible")
+			var portraits := 0
+			for tr in L.find_children("*", "TextureRect", true, false):
+				if tr.visible and tr.texture != null and tr.texture != GS.ledger_veil() and tr.size.x > 20.0 and tr.size.y > 20.0:
+					portraits += 1
+			check(portraits >= 3, stag + ": admiral portrait and heir crests visible (%d)" % portraits)
+			var meters := 0
+			var renown_hover := false
+			for m in L.find_children("*", "Control", true, false):
+				if m.visible and m.has_meta("value") and m.has_meta("total") and m.size.x > 20.0 and m.size.y > 0.0:
+					meters += 1
+					if m.tooltip_text.contains("Spend renown"):
+						renown_hover = m.mouse_filter == Control.MOUSE_FILTER_PASS
+						for child in m.get_children():
+							if child is Control and child.mouse_filter != Control.MOUSE_FILTER_IGNORE: renown_hover = false
+			check(renown_hover, stag + ": the renown track accepts hover through its decoration")
+			check(meters >= 4, stag + ": renown and XP meters visible (%d)" % meters)
+			var samples := {"headline": null, "section": null, "outcome": null, "caption": null}
+			for item in L.ink:
+				var node = item["node"]
+				if not (node is Label): continue
+				var txt: String = node.text
+				if txt == "THE FLEET IS LOST": samples["headline"] = node
+				elif txt == "WHAT IT BOUGHT": samples["section"] = node
+				elif txt.begins_with("The last hull goes dark"): samples["outcome"] = node
+				elif txt == "RUN TIMELINE": samples["caption"] = node
+			for key_name in samples:
+				var lbl_node: Label = samples[key_name]
+				check(lbl_node != null, stag + ": found sample label " + key_name)
+				if lbl_node == null: continue
+				var fs: int = lbl_node.get_theme_font_size("font_size")
+				var rects := glyph_rects(lbl_node)
+				var lh: float = rects[0].size.y if not rects.is_empty() else 0.0
+				check(lh > 0.0, stag + ": rendered line height > 0 for " + key_name)
+				if prev_fs.has(key_name):
+					check(fs > int(prev_fs[key_name]), "%s: %s font_size grew (%d -> %d)" % [stag, key_name, int(prev_fs[key_name]), fs])
+					check(lh > float(prev_lh[key_name]), "%s: %s line height grew (%.1f -> %.1f)" % [stag, key_name, float(prev_lh[key_name]), lh])
+				prev_fs[key_name] = fs
+				prev_lh[key_name] = lh
+			if L.sheet_scroll != null and L.sheet_content.size.y > float(sz.y) + 1.0:
+				L.sheet_scroll.scroll_vertical = int(ceil(L.sheet_content.size.y))
+				await frames(2)
+				check(L.sheet_scroll.scroll_vertical > 0, stag + ": vertical scroll reaches lower sections")
+				var screen_rect := Rect2(Vector2.ZERO, Vector2(sz))
+				check(not L.exits.is_empty() and screen_rect.grow(1.5).encloses(L.exits[0].get_global_rect()), stag + ": bottom exits reachable after scroll")
+				L.sheet_scroll.scroll_vertical = 0
+				await frames(2)
+			key(KEY_R); await frames()
+			var detail_panel: PanelContainer = L.overlay.find_children("*", "PanelContainer", true, false)[0] if is_instance_valid(L.overlay) else null
+			check(detail_panel != null and Rect2(Vector2.ZERO, Vector2(sz)).grow(1.5).encloses(detail_panel.get_global_rect()), stag + ": detail modal fits viewport")
+			key(KEY_ESCAPE); await frames()
 	UiScale.set_player(1.0); root.size = Vector2i(1920, 1080)
 	if shots != "": DisplayServer.window_set_size(Vector2i(1920, 1080))
 	await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
@@ -174,7 +508,7 @@ func run() -> void:
 		check(is_instance_valid(ui.debrief.overlay), "key opens detail " + str(code))
 		check(C.save_text() == before_open, "detail is read only " + str(code))
 		var text = all_text(ui.debrief.overlay)
-		var expected = {KEY_S: "crossed into", KEY_L: "Nemesis", KEY_R: "sector", KEY_B: "from battles", KEY_A: "XP", KEY_F: "No ships"}
+		var expected = {KEY_S: "crossed into", KEY_L: "Hunter", KEY_R: "sector", KEY_B: "from battles", KEY_A: "XP", KEY_F: "No ships"}
 		check(text.contains(expected[code]), "moved receipt reachable " + str(code))
 		var run_data = C.page["data"]["run"]; var paid = run_data["carry"]["inheritance"]
 		if code == KEY_B:
@@ -221,7 +555,7 @@ func run() -> void:
 	ui.debrief.primary.grab_focus()
 	root.push_input(enter); await frames()
 	var action_words: Label = ui.debrief.primary.find_children("*", "Label", true, false)[0]
-	check(action_words.get_theme_color("font_color") == GS.ON_EMBER, "debrief action uses dark text while pressed by keyboard (mode %s, colour %s)" % [
+	check(action_words.get_theme_color("font_color") == ui.debrief.primary.get_theme_color("font_pressed_color"), "debrief action keeps bright text on obsidian while pressed by keyboard (mode %s, colour %s)" % [
 		ui.debrief.primary.get_draw_mode(), action_words.get_theme_color("font_color")])
 	enter.pressed = false
 	root.push_input(enter); await frames()
@@ -252,11 +586,11 @@ func run() -> void:
 			var adm = ""
 			for id in C.ADMIRALS:
 				if C.ADMIRALS[id].get("fac", "voidsworn") == fac and (adm == "" or str(C.ADMIRALS[id]["n"]).length() > str(C.ADMIRALS[adm]["n"]).length()): adm = id
-			for state in ["win", "loss"]:   # 2732: each full faction ending is one action away, in The record.
+			for state in ["win", "loss", "rim_loss"]:   # 2732: each full faction ending is one action away, in The record.
 				fixture(state, fac, adm); await frames(); readability(str(sz) + " " + fac + " " + state)
-				var ending: String = C.runEnding({"fac": fac}, state == "win")
+				var ending: String = C.runEnding({"fac": fac, "sector": 2 if state == "loss" else 3}, state == "win")
 				check(ending.count(". ") + 1 == 2 and ending.ends_with("."), fac + " " + state + " ending is two sentences")
-				check(not all_text(ui).contains(ending), fac + " " + state + " ending stays out of the recap")
+				check(all_text(ui).replace("\n", " ").contains(ending), fac + " " + state + " ending shows directly on the main debrief screen")
 				key(KEY_R); await frames()
 				check(all_text(ui.debrief.overlay).replace("\n", " ").contains(ending), fac + " " + state + " full ending in The record")
 				key(KEY_ESCAPE); await frames()
@@ -275,6 +609,9 @@ func run() -> void:
 	var base_win: String = str(C.TB["RUN_ENDING"]["voidsworn"]["win"])
 	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1}}, true) != base_win, "voidsworn: a sold shard without buyback gets the sale ending")
 	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1, owed: "vs_bought"}}, true) == base_win, "voidsworn: buying back your standing at beat 3 restores the plain win")
+	if shots == "":
+		await save_failure_checks()
+		await _progression_checks()
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)

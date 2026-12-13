@@ -1,7 +1,7 @@
 # Faction theme sheets (ships)
 
 Issue 405, the ships track of docs/playbooks/PROGRAM.md. Written by the Board (Fable 5.2), Nov 10 2026, from the approved lore
-(contrib/opus/compute/lore_bible_r8.md, the Look section of each faction), the 36 concepts in docs/ship_pipeline/concepts/, and
+(contrib/opus/compute/lore_bible_r9.md, the Look section of each faction), the 36 concepts in docs/ship_pipeline/concepts/, and
 the owner's ship rulings in AGENTS.md. One sheet per faction. A concept, a three-view sheet (contrib/muse/design/concept_standard_2026_11/standard.md),
 a hull build and a blob sweep are all judged against the sheet for that faction.
 
@@ -117,7 +117,7 @@ class and faction (issue 363), never from a constant.
 - **Body (the beings, issue 1990):** say "plate-faced and furred" in every text, never only "plate-faced". Huge, hunched
   alien hunters: a face armoured in overlapping horn plates, a coarse fur mane over the hump, neck and shoulders, a row of
   small red-shining eyes, heavy claws. The Sable portrait is the reference. Full description: lore bible section on the
-  Hullbreaker beings (`contrib/opus/compute/lore_bible_r8.md`).
+  Hullbreaker beings (`contrib/opus/compute/lore_bible_r9.md`).
 
 - **Silhouette:** blunt, heavy-bowed, uneven. Bigger on one side than the other. Listening dishes and wake-sniffer scoops at
   the bow, boarding claws under it. The one faction allowed to be junky.
@@ -205,6 +205,10 @@ ships catch, store and release light.
   seams and openings between pearl ribbons, never as a whole-hull mosaic; the kit review reports the bare-glass share from
   above and the battle camera (the old 0.42 cap was removed by R555, Ryan Dec 6 2026, for the blown-glass B pick, so the
   blown-glass hulls may show far more). Each seam carries its one colour per leaf, as above.
+  Cane finish on the drawn-cane hulls (R572, Ryan Dec 8 2026 16:41 UTC, issue 2964 r13e, "Smooth combed canes everywhere"):
+  every cane, bridge and crown takes the lance barrels' smooth combed glass, fine strands running along each cane as in the
+  Dir B concept. No etched pearl dashes, silver lines, ripple or prism etch on the canes (on this hull they read as pits).
+  The cove glass keeps only a light hammering (a quarter of the old strength), so it never glints as white specks.
 - **Guns sit:** on the optical axis. The prism lance is the hull's stored light let out through the bow optic: a white core
   with a rainbow fringe. Smaller lenses along the hull are the secondary guns.
 - **Engines:** no flame. A soft white bloom at the stern optic.
@@ -235,11 +239,12 @@ the deaths and the color file", Ryan answered "yes ... agree with you". Eclipse 
   Engines, weapon bolts, damage glow and deaths come from godot/fx/faction_looks.json `deathless`, the one faction colour
   file (issue 1205 removed the all-green hull_table FAC3D override). The Doom gun's `weapon_core` is deep violet too (Ryan
   Nov 21 2026, "Yes make it a violet core", issue 1503; replaces R263's green core): no green is left in that file. The hull paint lives in
-  tools/blender/kits/eclipse/stack.py: until that stack is repainted and the hulls rebaked (contrib/opus/plans/eclipse_1419.md),
-  the installed E11 to E14 hulls still show the old green corona.
-- **Panels (R243, Ryan Nov 13):** precise, dead even, ordered and aligned across hull and shade, with recessed seams and
-  slight relief. Keep E11's accepted dark violet-black colour. This is machine precision; the Hullbreakers' irregular
-  patchwork is their own. The thin uneven corona must read at camera 170, including E12's ring segments. The core glows
+  `tools/blender/kits/eclipse/stack.py`. See `docs/ship_pipeline/FLEET.md` for the Nov 29 2026 violet install
+  records for E11 to E14. Final acceptance remains separate.
+- **Finish (E15 Gatehouse r20, R571, issue 3374, Ryan Dec 8):** satin violet-obsidian, smoked violet ports and thin pale-violet
+  trim. Cut fine etched lines into broad machined bands that follow the hull and shade, with no rows of box recesses,
+  raised square plates, camo or added peen brush. Keep the ship's shape. The thin corona must read at camera 170,
+  including E12's ring segments. The core glows
   violet-white (Nov 20, all violet), white-hot only at its very centre, and reads at camera 170.
 - **Guns sit (R256, Ryan Nov 15):** clear of the shades: on mounts at the shade's heart or root firing over its plates (E13),
   or at the centre of a ring (E14, being redesigned). This replaces "behind the shade's rim, firing through gaps between plates".

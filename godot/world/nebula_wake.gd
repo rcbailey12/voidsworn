@@ -6,6 +6,12 @@ extends RefCounted
 # On by default in play (Ryan, Nov 20: settings key nebula_wake_on); a battle started without it, as benches and tests
 # do, stays off (battle flag --nebula-wake turns it on). Off, the shaders are byte for byte today's.
 # Shared: every ShipView the battle shows feeds it (every faction and class, squadrons included), sized by hull length.
+# Issue 3063 (R554 item 3, Neon moonshot section 7 item 6): the gas no longer runs the segment loop itself. Once a frame
+# the loop runs once per texel of a small world-space wake texture (FIELD x FIELD texels over the trails' own box, drawn
+# by a canvas shader in a viewport the wake owns), and every gas pixel and fog froxel reads that texture: two fetches,
+# whatever the ship count. The texture holds the push and thinning at the trails' own height, plus that height and the
+# radius, so the gas still feels the wake as a tube round the ships' path (the loop's old 3D falloff, now worked from the
+# texture). The segment ring, its trail rules and the uniforms below are unchanged; only where the maths runs moved.
 
 const HIGH_POINTS := 12     # trail segments at Max and High
 const LOW_POINTS := 6       # Low quality: fewer segments, cards only (Low has no fog volume)
@@ -50,14 +56,21 @@ func _empty() -> Dictionary:
 	return {"a": Vector3.ZERO, "b": Vector3.ZERO, "ta": -100.0, "tb": -100.0, "r": 0.0, "m": 0.0, "from": 0.0, "trail": -1, "ramp": 1.0, "tipend": 1000.0, "ship": -1, "owner": -1}
 
 
-# The GLSL both gas shaders share. wake_at(w) returns xyz: how far the gas at w is pushed (world units),
-# w: how much it is thinned (0 to 1).
-static func glsl(n: int) -> String:
+const FIELD := 128          # wake texels a side (the texture is two FIELD x FIELD halves side by side)
+const PUSH_SCALE := 96.0    # world units of push across the stored 0 to 1 (0.5 is still gas)
+const Y_SCALE := 512.0      # world units of height across the stored 0 to 1 (0.5 is the board plane)
+const R_SCALE := 64.0       # world units of radius across the stored 0 to 1
+
+
+# Issue 3063: the segment loop, run once per wake texel in the field's canvas shader. field_at(w) returns xy: how far
+# the gas at w (on the board, x and z) is pushed (world units), z: how much it is thinned (0 to 1); y0 and r0 are the
+# trails' height and radius there, for the gas shaders' vertical falloff.
+static func field_glsl(n: int) -> String:
 	return """
 // 12 floats a segment: end a xyz, end b xyz, radius, ship group, distance behind the bow at a, age at a, age at b, push (its sign
 // is the swirl side). Segments come sorted by ship. Plain floats: a Color array would be read as sRGB and converted.
 uniform float wake_d[%d];
-vec4 wake_at(vec3 w) {
+vec3 field_at(vec2 w, out float y0, out float r0) {
 	// Ryan, Nov 20 ("sudden and jerky"): each ship's trail acts as one smooth line. A point takes that ship's trail at the
 	// nearest place on it (blended over a few units, so there is no seam), never at the rounded end of an older segment
 	// beside it; different ships' trails add up. Strength eases in and out with age.
@@ -68,30 +81,35 @@ vec4 wake_at(vec3 w) {
 	float thin = 0.0;
 	float ws = 0.0;
 	float dmin = 0.0;
+	float yy = 0.0;
+	float rr = 0.0;
+	float ff = 0.0;
 	for (int i = 0; i < %d; i++) {
 		int k = i * 12;
 		float age_a = wake_d[k + 9];
 		float age_b = wake_d[k + 10];
 		if (min(age_a, age_b) >= %.3f) { continue; }
-		vec3 a = vec3(wake_d[k], wake_d[k + 1], wake_d[k + 2]);
-		vec3 e = vec3(wake_d[k + 3], wake_d[k + 4], wake_d[k + 5]) - a;
+		vec3 a3 = vec3(wake_d[k], wake_d[k + 1], wake_d[k + 2]);
+		vec3 e3 = vec3(wake_d[k + 3], wake_d[k + 4], wake_d[k + 5]) - a3;
+		vec2 a = a3.xz;
+		vec2 e = e3.xz;
 		float t = clamp(dot(w - a, e) / max(dot(e, e), 0.0001), 0.0, 1.0);
-		vec3 d = w - (a + e * t);
+		vec2 d = w - (a + e * t);
 		float r = wake_d[k + 6];
 		float age = mix(age_a, age_b, t);
 		// Already stirred at the bow, full by about mid-hull, then fading with age.
-		float behind = wake_d[k + 8] - t * length(e.xz);
+		float behind = wake_d[k + 8] - t * length(e);
 		float s = mix(%.3f, 1.0, smoothstep(0.0, 0.6 * r, behind)) * (1.0 - smoothstep(0.0, %.3f, age));
-		vec2 along = e.xz / max(length(e.xz), 0.0001);
+		vec2 along = e / max(length(e), 0.0001);
 		// Past either end of the line (ahead of the bow, behind the trail's start) the stir reaches only a short way.
-		float da = dot(d.xz, along);
-		float d2 = dot(d.xz, d.xz) - da * da + da * da / (%.3f * %.3f) + d.y * d.y / 2.25;
+		float da = dot(d, along);
+		float d2 = dot(d, d) - da * da + da * da / (%.3f * %.3f);
 		// Beyond 3 radii a piece's pull is under 1 in 10,000 and it can never be the nearest that matters: skip its maths.
 		if (d2 > 9.0 * r * r) { continue; }
-		// Round across the path, taller than the hull: the gas layers sit from below the board to well above it.
+		// Round across the path; the height falloff is the gas shader's, from y0 and r0.
 		float f = exp(-d2 / (r * r)) * s;
 		float m = wake_d[k + 11];
-		vec2 out_dir = d.xz / (length(d.xz) + 0.75);
+		vec2 out_dir = d / (length(d) + 0.75);
 		vec2 side = vec2(-out_dir.y, out_dir.x) * sign(m);
 		vec2 v = (out_dir * 0.55 + side * 0.3 + along * 0.35) * f * abs(m);
 		float gi = wake_d[k + 7];
@@ -108,11 +126,59 @@ vec4 wake_at(vec3 w) {
 		acc += v * wt;
 		thin += f * wt;
 		ws += wt;
+		yy += (a3.y + e3.y * t) * f;
+		rr += r * f;
+		ff += f;
 	}
 	if (ws > 0.0) { tot += acc / ws; tthin = max(tthin, thin / ws); }
-	return vec4(tot.x, 0.0, tot.y, tthin);
+	y0 = ff > 1e-6 ? yy / ff : 0.0;
+	r0 = ff > 1e-6 ? rr / ff : %.3f;
+	return vec3(tot, tthin);
 }
-""" % [n * FLOATS, n, FADE_S, BOW_MIN, FADE_S, CAP, CAP, NEAR * NEAR, NEAR * NEAR, FADE_S * 0.4, FADE_S]
+""" % [n * FLOATS, n, FADE_S, BOW_MIN, FADE_S, CAP, CAP, NEAR * NEAR, NEAR * NEAR, FADE_S * 0.4, FADE_S, R_MIN]
+
+
+# The field's canvas shader: the left half stores push and thinning, the right half the trails' height and radius.
+static func field_shader(n: int) -> String:
+	return """shader_type canvas_item;
+render_mode unshaded, blend_disabled;
+uniform vec4 wake_rect = vec4(0.0, 0.0, 1.0, 1.0);
+""" + field_glsl(n) + """
+void fragment() {
+	bool right = UV.x >= 0.5;
+	vec2 uv = vec2(right ? UV.x * 2.0 - 1.0 : UV.x * 2.0, UV.y);
+	float y0;
+	float r0;
+	vec3 f = field_at(wake_rect.xy + uv * wake_rect.zw, y0, r0);
+	COLOR = right ? vec4(0.5 + y0 / %.1f, r0 / %.1f, 0.0, 1.0) : vec4(0.5 + f.xy / %.1f, f.z, 1.0);
+}
+""" % [Y_SCALE, R_SCALE, PUSH_SCALE]
+
+
+# The GLSL both gas shaders share: wake_at(w) returns xyz, how far the gas at w is pushed (world units), w: how much it is
+# thinned (0 to 1), read from the field texture (two fetches, no loop).
+static func glsl(_n: int) -> String:
+	return """
+uniform sampler2D wake_tex : filter_linear, repeat_disable;
+// the field's world box on the board: x and z of its corner, its x and z size (size 0: no wake anywhere)
+uniform vec4 wake_rect = vec4(0.0);
+vec4 wake_at(vec3 w) {
+	if (wake_rect.z <= 0.0) { return vec4(0.0); }
+	vec2 uv = (w.xz - wake_rect.xy) / wake_rect.zw;
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { return vec4(0.0); }
+	float half_texel = 0.5 / %.1f;
+	float u = clamp(uv.x * 0.5, half_texel, 0.5 - half_texel);
+	vec4 a = texture(wake_tex, vec2(u, uv.y));
+	vec4 b = texture(wake_tex, vec2(u + 0.5, uv.y));
+	vec2 push = (a.rg - 0.5) * %.1f;
+	float y0 = (b.r - 0.5) * %.1f;
+	float r0 = max(b.g * %.1f, 1.0);
+	// Round across the path, taller than the hull: the gas layers sit from below the board to well above it.
+	float dy = w.y - y0;
+	float vert = exp(-dy * dy / (2.25 * r0 * r0));
+	return vec4(push.x * vert, 0.0, push.y * vert, a.b * vert);
+}
+""" % [float(FIELD * 2), PUSH_SCALE, Y_SCALE, R_SCALE]
 
 
 const SHIFT := "// WAKE_SHIFT"
@@ -331,7 +397,87 @@ func uniforms() -> PackedFloat32Array:
 	return out
 
 
+# Issue 3063: the field's viewport, canvas and material (RenderingServer objects this wake owns; freed with it)
+var _vp := RID()
+var _canvas := RID()
+var _item := RID()
+var _field_mat: ShaderMaterial = null
+var _tex := RID()
+var rect := Vector4.ZERO      # the field's world box this frame (x, z corner; x, z size), zero when no trail is live
+var field_updating := false   # Neon (Dec 6 review): the field viewport draws only while a trail is live
+
+
+func _field() -> bool:
+	if _tex.is_valid():
+		return true
+	if _vp.is_valid() or DisplayServer.get_name() == "headless":
+		return false
+	var rs := RenderingServer
+	_vp = rs.viewport_create()
+	rs.viewport_set_size(_vp, FIELD * 2, FIELD)
+	rs.viewport_set_disable_3d(_vp, true)
+	rs.viewport_set_use_hdr_2d(_vp, true)
+	rs.viewport_set_transparent_background(_vp, true)
+	rs.viewport_set_update_mode(_vp, RenderingServer.VIEWPORT_UPDATE_DISABLED)   # apply() turns it on with a live trail
+	rs.viewport_set_clear_mode(_vp, RenderingServer.VIEWPORT_CLEAR_ALWAYS)
+	_canvas = rs.canvas_create()
+	rs.viewport_attach_canvas(_vp, _canvas)
+	_item = rs.canvas_item_create()
+	rs.canvas_item_set_parent(_item, _canvas)
+	rs.canvas_item_add_rect(_item, Rect2(0, 0, FIELD * 2, FIELD), Color.WHITE)
+	var sh := Shader.new()
+	sh.code = field_shader(points)
+	_field_mat = ShaderMaterial.new()
+	_field_mat.shader = sh
+	rs.canvas_item_set_material(_item, _field_mat.get_rid())
+	rs.viewport_set_active(_vp, true)
+	_tex = rs.viewport_get_texture(_vp)
+	return _tex.is_valid()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for r in [_item, _canvas, _vp]:
+			if (r as RID).is_valid():
+				RenderingServer.free_rid(r)
+
+
+# The trails' own box on the board, grown by the widest reach a segment has (3 radii), or zero when none is live.
+func field_rect(u: PackedFloat32Array) -> Vector4:
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for i in u.size() / FLOATS:
+		var k := i * FLOATS
+		if minf(u[k + 9], u[k + 10]) >= FADE_S:
+			continue
+		var reach := 3.0 * u[k + 6]
+		for e in [Vector2(u[k], u[k + 2]), Vector2(u[k + 3], u[k + 5])]:
+			lo = lo.min(e - Vector2(reach, reach))
+			hi = hi.max(e + Vector2(reach, reach))
+	if not lo.is_finite() or not hi.is_finite():
+		return Vector4.ZERO
+	return Vector4(lo.x, lo.y, maxf(hi.x - lo.x, 1.0), maxf(hi.y - lo.y, 1.0))
+
+
+# The field viewport draws every frame while a trail is live, and not at all when none is (rect zero).
+static func field_update_mode(r: Vector4) -> int:
+	return RenderingServer.VIEWPORT_UPDATE_ALWAYS if r.z > 0.0 else RenderingServer.VIEWPORT_UPDATE_DISABLED
+
+
 func apply(mats: Array) -> void:
 	var u := uniforms()
+	rect = field_rect(u)
+	var live := _field()
+	if live:
+		_field_mat.set_shader_parameter("wake_d", u)
+		_field_mat.set_shader_parameter("wake_rect", rect)
+		# Idle (no live trail, so the gas reads no wake): the field stops drawing; the gas skips it at wake_rect 0
+		var mode := field_update_mode(rect)
+		if (mode == RenderingServer.VIEWPORT_UPDATE_ALWAYS) != field_updating:
+			field_updating = mode == RenderingServer.VIEWPORT_UPDATE_ALWAYS
+			RenderingServer.viewport_set_update_mode(_vp, mode)
 	for m in mats:
-		(m as ShaderMaterial).set_shader_parameter("wake_d", u)
+		var sm := m as ShaderMaterial
+		sm.set_shader_parameter("wake_rect", rect if live else Vector4.ZERO)
+		if live:
+			RenderingServer.material_set_param(sm.get_rid(), "wake_tex", _tex)

@@ -90,6 +90,30 @@ var f_med: Font
 var f_num: Font
 
 
+func reset_encounter() -> void:
+	top = {}
+	info = {}
+	nem = {}
+	rows = []
+	ship = {}
+	playing = false
+	target = {}
+	card = {}
+	cmd = {}
+	ask = {}
+	log_lines = []
+	phase = {}
+	retreat = {}
+	detail_bb = ""
+	fleet_fit = {}
+	fleet_page = 0
+	_fleet_id = ""
+	_hover = -1
+	_pressed = {}
+	_clear_layout()
+	mark()
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -284,7 +308,11 @@ func _action() -> Dictionary:
 		if label.begins_with("Fire") and int(target.get("bearing", 0)) == 1 and gun != "":
 			label = "Fire the " + gun
 			glyph = Icons.weapon(str(target.get("kind", "")))
-		return {"label": label, "act": "confirm", "glyph": glyph, "tip": str(card.get("hint", "")) + "\nEsc cancels."}
+		# Only an executable plan has both a live confirm and a plan shortcut row (issue 3737: Confirm plan reads distinct).
+		var planned: bool = not str(card.get("keys", "")).is_empty()
+		var hint: String = str(card.get("hint", ""))
+		return {"label": "Confirm plan" if planned else label, "act": "confirm", "glyph": glyph,
+			"planned": planned, "tip": label + "\n" + hint if planned else hint + "\nEsc cancels."}
 	var end_b := _button_data("end")
 	if bool(end_b.get("on", false)):
 		return {"label": _without_key(str(end_b.get("text", "End ship"))), "act": "end", "glyph": "end",
@@ -303,18 +331,13 @@ func ensure_layout() -> void:
 		layout()
 
 
-func layout() -> void:
-	if f_name == null:
-		var faces := Brand.keel_faces()
-		f_name = faces[0]
-		f_body = faces[1]
-		f_med = faces[2]
-		f_num = faces[3]
+func _clear_layout() -> void:
 	items.clear()
 	marks.clear()
 	hits.clear()
 	blockers.clear()
 	comms_slot = Rect2()
+	sheet_r = Rect2()
 	ship_r = Rect2()
 	weapons_r = Rect2()
 	orders_r = Rect2()
@@ -324,6 +347,16 @@ func layout() -> void:
 	foe_r = Rect2()
 	log_r = Rect2()
 
+
+func layout() -> void:
+	if f_name == null:
+		var faces := Brand.keel_faces()
+		f_name = faces[0]
+		f_body = faces[1]
+		f_med = faces[2]
+		f_num = faces[3]
+	_clear_layout()
+	# A startup or headless control can be too small even for the compact deck.
 	var vs := size
 	var min_width := px(640)
 	if vs.x < min_width or vs.y < px(H8_1_SHIP_H + 80.0):
@@ -592,7 +625,7 @@ func _top_right(r: Rect2) -> Rect2:
 		var disabled := bool(retreat.get("off", false))
 		var ret_w := _width("Retreat", f_med, 18) + px(16)
 		var ret_r := Rect2(left_edge - ret_w, y, ret_w, menu_h)
-		var ret_hi := _hit(ret_r, "" if disabled else "retreat", null, "Pull the fleet out of this battle.")
+		var ret_hi := _hit(ret_r, "" if disabled else "retreat", null, "Review the cost before you retreat. Esc cancels.")
 		_panel(ret_r, "btn_disabled" if disabled else "btn", false, ret_hi)
 		_text(ret_r.position.x + px(8), ret_r.position.y + roundf((menu_h - _text_h(f_med, 18)) * 0.5), "Retreat", f_med, 18, TEXT3 if disabled else TEXT, "join" if disabled else "")
 		left_edge = ret_r.position.x - px(10)
@@ -630,13 +663,13 @@ func _top_right(r: Rect2) -> Rect2:
 
 	if not nem.is_empty():
 		var dw := _right(xr, y, "Hover for details", f_body, 17, TEXT3, "join") + px(10)
-		var nw := _width("Nemesis", f_med, 18) + px(8)
+		var nw := _width("Hunter", f_med, 18) + px(8)
 		var nm := str(nem.get("name", ""))
 		if str(nem.get("state", "")) != "":
 			nm += " (%s)" % str(nem.state)
 		var avail := maxf(px(60), r.size.x - pad * 2.0 - dw - nw)
 		var used := _right(xr - dw, y, _trim(nm, f_med, 18, avail), f_med, 18, TEXT)
-		_right(xr - dw - used - px(8), y, "Nemesis", f_med, 18, NEM)
+		_right(xr - dw - used - px(8), y, "Hunter", f_med, 18, NEM)
 		_hit(Rect2(xr - dw - used - nw, y - px(2), dw + used + nw + px(4), px(26)), "", null, _nem_tip())
 		y += ceilf(_text_h(f_med, 18)) + px(4)
 
@@ -1602,7 +1635,7 @@ func _hit_fill(hit: Dictionary) -> Color:
 		return Color.TRANSPARENT
 	var pressed: bool = _pressed.get("act") == hit.act and _pressed.get("arg") == hit.arg
 	if hit.primary:
-		return EMBER.lerp(TEXT, 0.18) if pressed else EMBER
+		return EMBER.lerp(TEXT, 0.24) if pressed else EMBER.lerp(TEXT, 0.10)
 	return Color(TEXT, 0.20 if pressed else 0.10)
 
 
@@ -1848,3 +1881,22 @@ func _gui_input(e: InputEvent) -> void:
 				mark()
 			else:
 				act.emit(h.act, h.arg)
+
+
+# Issue 3111 run 2 (Dec 5 verified list item 10): the big number beside the volley's total damage covers every bearing gun,
+# so with guns at different odds it shows their range ("53-82%"), and the tip lists each gun's own chance.
+static func odds_text(target: Dictionary) -> String:
+	var hi := int(target.get("hit", 0))
+	var lo := int(target.get("hit_lo", hi))
+	return "%d%%" % hi if lo >= hi or int(target.get("bearing", 0)) <= 1 else "%d-%d%%" % [lo, hi]
+
+
+static func odds_tip(target: Dictionary) -> String:
+	var bearing := int(target.get("bearing", 0))
+	var gun := str(target.get("gun", ""))
+	if bearing <= 1:
+		return "%d%% to hit%s." % [int(target.get("hit", 0)), " with " + gun if gun != "" else ""]
+	var bits: Array = []
+	for g in target.get("per_gun", []):
+		bits.append("%s %d%%" % [str(g[0]), int(g[1])])
+	return "To hit: %s. Damage is the expected total of all %d bearing guns." % [", ".join(bits), bearing]

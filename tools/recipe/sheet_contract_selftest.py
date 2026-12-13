@@ -71,6 +71,9 @@ check(sorted(p.name[:-7] for p in pivots) == sorted(want) and all(any(c.type == 
 eng = [x for x in feats if x['kind'] == 'engine']
 check(len(eng) == len(hp['engines']) and all((Vector(e['pos']) - Vector(x['exit']) * s).length < 1e-6 and abs(e['radius'] - x['radius'] * s) < 1e-9
                                              for e, x in zip(hp['engines'], eng)), f'{len(eng)} engine exits and bell radii are the sheet\'s')
+meta_ok = all((e.get('shape') == x.get('shape')) and all(abs(e[k] - x[k] * s) < 1e-9 for k in ('width', 'height', 'recess', 'inner_r') if k in x)
+              for e, x in zip(hp['engines'], eng))
+check(meta_ok, 'engine nozzle shape and dimensional metadata survive contract scaling')
 ins = [o for o in sc.objects if o.type == 'MESH' and o.get('role') == 'interior']
 check(len(ins) == n_inside > 0 and not any(o.hide_render for o in ins), f'{len(ins)} inside objects are visible role interior')
 sk = [(o.name, md.thickness) for o in sc.objects for md in o.modifiers if md.type == 'SOLIDIFY']

@@ -1,0 +1,155 @@
+extends RefCounted
+# Issue 3063 (Neon moonshot section 7 item 5, Board Dec 6 after Neon's implementation block review): background weapon
+# gas flipbooks drawn as one MultiMeshInstance3D per flipbook kind.
+#
+# A plain weapon gas flipbook (fx_weapons.gd _weapon_gas, the "wgas|<kind>" pictures) is a pooled MeshInstance3D with
+# its own ShaderMaterial, one draw call each. Away from the key shot (fx_director.gd batch_gas) and with no flash booked,
+# it is instead one instance in a fixed ring of a MultiMesh for its kind, drawn with the same weapon flipbook shader
+# (fx_weapons._weapon_shader: same atlas, flow, thickness and soft edge), so the background's flipbooks of one kind are
+# one draw call. The key shot and every booked flash piece keep their own pictures exactly as before, and so does a
+# bench-only routed bake (fx_death.route_material). Per instance (the node sits at the origin, so MODEL_MATRIX is the
+# instance's own matrix and its columns carry data; the shader writes POSITION itself, never through the basis):
+#   origin   the picture's centre (world)          basis x  velocity     basis y  tear_normal (the axis)
+#   basis z  weapon tint                           COLOR    intensity, directional, opacity, spin
+#   CUSTOM   born, lifetime, extent, min_pixels
+# Constant on the batch material, as every plain weapon gas sets them: plasma 1, hot 1, no soft flash.
+# If the shader ever stops matching (exact lines, fx_instance_shader.gd), an error names the missing line, ok is false
+# and every flipbook of that kind takes the picture path (godot/fx/test/fx_director_check.gd fails on it).
+
+const INST := preload("res://fx/fx_instance_shader.gd")
+const BIG := AABB(Vector3(-4000, -4000, -4000), Vector3(8000, 8000, 8000))
+const DECLS := ["uniform float born = 0.0;", "uniform float lifetime = 0.4;", "uniform float extent = 1.0;",
+	"uniform float intensity = 1.0;", "uniform vec3 velocity = vec3(0.0);", "uniform vec3 tear_normal = vec3(0.0, 1.0, 0.0);",
+	"uniform float directional = 0.0;", "uniform float min_pixels = 0.0;", "uniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);",
+	"uniform float opacity = 1.0;", "uniform float spin = 0.0;"]
+const ANCHOR := "varying float elapsed;"
+
+var ok := false
+var kind := ""
+var cap := 0
+var head := 0
+var mm: MultiMesh
+var node: MultiMeshInstance3D
+var emitted := 0
+var _ends := PackedFloat64Array()   # effect time each slot's flipbook ends (live counts)
+var _held := 0                      # slots not parked; the node hides at 0, so an idle kind costs no draw call
+
+
+# material: the kind's picture material (fx_weapons._weapon_gas_material), whose textures the batch keeps.
+func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMaterial) -> void:
+	kind = flip_kind
+	var code := batched_code(src)
+	if code.is_empty() or material == null:
+		return
+	cap = capacity
+	mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = fx.pictures().quad
+	mm.instance_count = cap
+	mm.custom_aabb = BIG
+	for i in cap:
+		_park(i)
+	_ends.resize(cap)
+	_ends.fill(-1.0)
+	material.shader = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "", "weapon flipbook batch").shader
+	material.set_shader_parameter("plasma", 1.0)
+	material.set_shader_parameter("hot", 1.0)
+	node = MultiMeshInstance3D.new()
+	node.name = "fx_flipbook_batch_" + kind
+	node.multimesh = mm
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	node.extra_cull_margin = 16384.0
+	node.visible = false
+	fx.add_child(node)
+	if fx.has_method("keep_stage_child"):
+		fx.keep_stage_child(node)
+	ok = true
+
+
+# The weapon flipbook shader with its per-picture uniforms read from the instance. Empty if it no longer matches.
+static func batched_code(src: String, loud := true) -> String:
+	var block := """// Issue 3063: one weapon gas flipbook per MultiMesh instance (fx/fx_flipbook_batch.gd)
+varying flat vec4 f_clock;
+varying flat vec4 f_look;
+varying flat vec3 f_vel;
+varying flat vec3 f_axis;
+varying flat vec3 f_tint;
+#define born f_clock.x
+#define lifetime f_clock.y
+#define extent f_clock.z
+#define min_pixels f_clock.w
+#define intensity f_look.x
+#define directional f_look.y
+#define opacity f_look.z
+#define spin f_look.w
+#define velocity f_vel
+#define tear_normal f_axis
+#define weapon_tint f_tint
+"""
+	var prologue := """	f_clock = INSTANCE_CUSTOM;
+	f_look = COLOR;
+	f_vel = MODEL_MATRIX[0].xyz;
+	f_axis = MODEL_MATRIX[1].xyz;
+	f_tint = MODEL_MATRIX[2].xyz;
+	COLOR = vec4(1.0);"""
+	return INST.make(src, "weapon flipbook", DECLS, ANCHOR, block, prologue, loud)
+
+
+# A dead slot: no size, born never, no life.
+func _park(i: int) -> void:
+	mm.set_instance_transform(i, Transform3D(Basis(), Vector3.ZERO))
+	mm.set_instance_color(i, Color(0, 0, 0, 0))
+	mm.set_instance_custom_data(i, Color(1e9, 0.0, 0.0, 0.0))
+
+
+# One plain weapon gas flipbook, with the values _weapon_gas sets on its picture. at: the centre (world).
+func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, intensity: float, directional: float,
+		axis: Vector3, velocity: Vector3, tint: Color, opacity: float, spin: float) -> void:
+	if not is_instance_valid(node):
+		return
+	var i := head
+	head = (head + 1) % cap
+	emitted += 1
+	if _ends[i] < 0.0:
+		_held += 1
+	node.visible = true
+	mm.set_instance_transform(i, Transform3D(Basis(velocity, axis, Vector3(tint.r, tint.g, tint.b)), at))
+	mm.set_instance_color(i, Color(intensity, directional, opacity, spin))
+	mm.set_instance_custom_data(i, Color(born, life, extent, min_px))
+	_ends[i] = born + life
+
+
+# Once a frame: slots whose flipbook has ended are parked (a picture went back to its pool 0.1 s after its life).
+func flush(now: float) -> void:
+	if _held <= 0 or not is_instance_valid(node):
+		return
+	for i in cap:
+		if _ends[i] >= 0.0 and now > _ends[i] + 0.1:
+			_park(i)
+			_ends[i] = -1.0
+			_held -= 1
+	if _held <= 0 and node.visible:
+		node.visible = false
+
+
+# A kept stage's next battle: every slot parked at once.
+func clear() -> void:
+	for i in cap:
+		_park(i)
+		_ends[i] = -1.0
+	head = 0
+	_held = 0
+	if is_instance_valid(node):
+		node.visible = false
+
+
+func live(now: float) -> int:
+	var n := 0
+	for i in cap:
+		if _ends[i] >= 0.0 and now <= _ends[i]:
+			n += 1
+	return n

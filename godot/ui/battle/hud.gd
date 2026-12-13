@@ -8,6 +8,7 @@ signal rescaled   # the HUD was rebuilt at a new size; the battle refreshes what
 const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
@@ -133,6 +134,57 @@ var _resize_t := -1.0               # counts down to a rebuild after the window 
 var _last := {}                     # the last call of each setter, replayed after a rebuild
 
 
+# The stage keeps the layout, fonts and its existing signal wiring. Clear only the contents a fight filled.
+func reset_encounter() -> void:
+	hide_end()
+	hide_menu()
+	hide_tipcard()
+	hide_ask()
+	loading(false)
+	if bool(_last.get("letterbox", false)):
+		letterbox(false)
+	_last.clear()
+	_rows = []
+	_info = {}
+	_card_info = {}
+	_panel_info = {}
+	_phase_kind = ""
+	_round = 1
+	log_open = false
+	_log_follow_folded = false
+	_log_lines.clear()
+	log_text.clear()
+	log_panel.hide()
+	root.move_child(log_panel, ledger.get_index() + 1)
+	_log_bar()
+	ledger.reset_encounter()
+	ledger.log_follow_folded = false
+	ledger.log_collapsed = log_collapsed
+	legend_open = false
+	_legend = {}
+	_draw_legend()
+	tip.hide()
+	dtip.hide()
+	_tip_at = Vector2.ZERO
+	aichip.hide()
+	banner_lbl.text = ""
+	banner_lbl.modulate.a = 0.0
+	_banner_t = 0.0
+	_banner_dur = 0.0
+	toast_lbl.text = ""
+	toast_lbl.modulate.a = 0.0
+	_toast_t = 0.0
+	set_edge_guides([])
+	comms.clear()
+	plates_root.reset_encounter()
+	for f in floats_root.get_children():
+		f.hide()
+		f.queue_free()
+	_resize_t = -1.0
+	if get_viewport().get_visible_rect().size != _built_vs or absf(scale_for(_built_vs) - k) >= 0.004:
+		_rebuild()
+
+
 func _build_all() -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -165,8 +217,11 @@ func _build_all() -> void:
 		# Keep the active line and backlog when a scale change replaces the HUD root.
 		comms.get_parent().remove_child(comms)
 	root.add_child(comms)
-	# the full log (L) sits over the sheet's corner; the banner, toasts, tips and dialogs over everything
-	root.move_child(log_panel, target_card.get_index() + 1)
+	# the full log (L) sits over the sheet's corner and the H6-B card; the banner, toasts, tips and dialogs over everything
+	if log_open:
+		_raise_log()
+	else:
+		root.move_child(log_panel, maxi(ledger.get_index(), target_card.get_index()) + 1)
 
 
 # the orders sheet: every setter hands it its data (ledger.gd lays it out and draws it)
@@ -204,7 +259,10 @@ func _rebuild() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	_built_vs = vs
 	var nk := scale_for(vs)
-	if absf(nk - k) < 0.004 or root == null:
+	if root == null:
+		return
+	if absf(nk - k) < 0.004:
+		_refit_hovers()
 		return
 	var keep := {
 		"banner": banner_lbl.text, "banner_col": banner_lbl.get_theme_color("font_color"), "banner_a": banner_lbl.modulate.a,
@@ -226,10 +284,14 @@ func _rebuild() -> void:
 	plates_root.get_parent().remove_child(plates_root)
 	floats_root.get_parent().remove_child(floats_root)
 	log_text.get_parent().remove_child(log_text)
+	# Battle owns the deployment grid as a sibling above the opaque ledger.
+	# Replace the root in its original slot without detaching any live overlays.
+	var root_index := root.get_index()
 	remove_child(root)
 	root.queue_free()
 	menu = null
 	menu_block = null
+	menu_tag = ""
 	endcard = null
 	end_block = null
 	tipcard = null
@@ -239,6 +301,7 @@ func _rebuild() -> void:
 	k = nk
 	_scaled_fonts()
 	_build_all()
+	move_child(root, root_index)
 	ledger.fleet_page = fleet_page
 	ledger._fleet_id = fleet_id
 	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_nemesis", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
@@ -254,7 +317,7 @@ func _rebuild() -> void:
 		callv("show_end", _last["show_end"])
 	if _last.has("show_menu"):
 		var sm: Array = _last["show_menu"]
-		show_menu(sm[0], sm[1], keep_row, str(sm[2]) if sm.size() > 2 else "")
+		show_menu(sm[0], sm[1], keep_row, str(sm[2]) if sm.size() > 2 else "", str(sm[3]) if sm.size() > 3 else "")
 	if _last.has("show_ask"):
 		var sa: Array = _last["show_ask"]
 		ask_panel = null   # the old sheet went with the old root
@@ -332,13 +395,9 @@ func _theme() -> Theme:
 	return th
 
 
-# the one kind of box besides the action: a hover tip, the menu, the end card, the full log. Near-black, a quiet hairline
-# edge, square, no shadow, no glow (the map's hover tip, glass_shell.gd tip)
-func _tipbox(pad_x := 14.0, pad_y := 10.0) -> StyleBoxFlat:
-	var b := GS.flat(Color(GS.COLUMN, 0.96), pad_x, pad_y, k)
-	b.border_color = S_HAIR
-	b.set_border_width_all(maxi(1, s(1)))
-	return b
+# Authored UI-F2 tooltip plate for hover tips and the full log.
+func _tipbox(pad_x := 14.0, pad_y := 10.0) -> StyleBox:
+	return UiF2.tooltip_box(k, pad_x, pad_y)
 
 
 # the HUD's palette translation: the battle still writes some of its words in the previous build's colours (bbcode and
@@ -392,15 +451,16 @@ func _button(txt: String, act: String, arg: Variant = null, primary := false, ke
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.focus_mode = Control.FOCUS_ALL if keys else Control.FOCUS_NONE
 	if primary:
-		# the dialog's one action: the sheet's action box, a square ember outline that fills ember under the pointer
+		# Primary dialog action on the locked UI-F2 Dual-Cap Obsidian CTA bar with crisp white text.
 		var bx := GS.sheet_jump_boxes(k)
 		for st in ["normal", "hover", "pressed", "disabled"]:
 			b.add_theme_stylebox_override(st, bx[st])
-		b.add_theme_color_override("font_color", S_EMBER)
-		b.add_theme_color_override("font_focus_color", S_EMBER)
-		b.add_theme_color_override("font_hover_color", GS.ON_EMBER)
-		b.add_theme_color_override("font_pressed_color", GS.ON_EMBER)
-		b.add_theme_color_override("font_hover_pressed_color", GS.ON_EMBER)
+		var ink := Color("#ffffff")
+		b.add_theme_color_override("font_color", ink)
+		b.add_theme_color_override("font_focus_color", ink)
+		b.add_theme_color_override("font_hover_color", ink)
+		b.add_theme_color_override("font_pressed_color", ink)
+		b.add_theme_color_override("font_hover_pressed_color", ink)
 		b.add_theme_font_override("font", font_semi)
 	b.pressed.connect(func() -> void: action.emit(act, arg))
 	return b
@@ -516,7 +576,9 @@ func _detail_bb(info: Dictionary) -> String:
 	for ex in info.get("extra", []):
 		bb += "\n[b]%s[/b]\n%s" % [str(ex[0]), str(ex[1])]
 	if info.get("side", "") == "player":
-		bb += "\n\n" + keys_text()
+		# On hover the section headings separate the groups without blank lines.
+		var classic_flag: Variant = info.get("classic") if info.has("classic") else null
+		bb += "\n[font_size=%d]%s[/font_size]" % [s(17), keys_text(classic_flag).replace("\n\n", "\n")]
 	return bb
 
 
@@ -528,8 +590,33 @@ func _show_dtip() -> void:
 	_ledger_tip(recol(_detail_bb(_panel_info)), ledger.sheet_r.position + Vector2(s(Ledger.MARGIN), s(28)))
 
 
-func keys_text() -> String:
-	return "[font_size=%d][color=#a7b09d]Plan the ship's turn on its ghost: click a blue hex to move the ghost, [b]Q[/b]/[b]E[/b] turn it, click an enemy to pin its target card and aim the guns that bear from it (close the card with X, [b]Esc[/b], empty space, or clicking that ship again). Click the planned hex again, click Fire, or press [b]Enter[/b] and it all plays out at once. [b]1[/b]-[b]6[/b] pick one weapon, [b]B[/b] brace, [b]X[/b] ram, [b]G[/b] board, [b]C[/b] Command, [b]Tab[/b] next ship, [b]Space[/b] end ship, [b]Backspace[/b] take back the plan's last step (after a move has played, the last move or turn, until the ship fires), [b]Esc[/b] clear the plan. In the enemy turn [b]Enter[/b] or [b]Space[/b] hurries. [b]K[/b] skips more cut-ins of the current routine shot kind or stops routine enemy camera follow for this battle. Right-drag orbit, left-drag or WASD pan, wheel zoom, [b]T[/b] top-down, [b]R[/b] threat map, [b]V[/b] firing arcs, [b]F[/b] focus, [b]Z[/b] tactical grid, [b]L[/b] full log, [b]Home[/b] reset view.[/color][/font_size]" % s(17)
+func _is_classic() -> bool:
+	return str(ledger.top.get("end_text", "")) == "End turn"
+
+
+func keys_text(classic_mode: Variant = null) -> String:
+	# Inherit the current font size so a Controls page restored after resize scales with the menu.
+	var is_classic: bool = bool(classic_mode) if classic_mode != null else _is_classic()
+	var space_action: String = "end turn" if is_classic else "end ship"
+	return "\n".join([
+		"[b][color=#ff8a3a]Planning[/color][/b]",
+		"Click a blue hex to move the ghost. Click an enemy to pin its card and aim.",
+		"Close the card with X, [b]Esc[/b], empty space, or that ship again.",
+		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
+		"[b]B[/b] brace    [b]X[/b] ram    [b]G[/b] board",
+		"[b]Enter[/b] confirm plan, or click the hex or target again.",
+		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
+		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
+		"",
+		"[b][color=#ff8a3a]Camera[/color][/b]",
+		"[b]WASD[/b] or left-drag pan    Right-drag orbit    Wheel zoom",
+		"[b]T[/b] top-down    [b]F[/b] focus    [b]Home[/b] reset view",
+		"[b]K[/b] skip similar cut-ins or enemy follow for this battle.",
+		"",
+		"[b][color=#ff8a3a]Utility[/color][/b]",
+		"[b]R[/b] threat map    [b]V[/b] firing arcs    [b]Z[/b] tactical grid    [b]L[/b] full log",
+		"[b]Enter[/b] or [b]Space[/b] speed up the enemy turn."
+	])
 
 
 
@@ -710,18 +797,21 @@ func _log_bar() -> void:
 	sb.mouse_filter = Control.MOUSE_FILTER_STOP if log_open else Control.MOUSE_FILTER_IGNORE
 
 
+# History covers the terrain key, including after a resize or follow mode.
+func _raise_log() -> void:
+	log_panel.move_to_front()
+	for c in [end_block, endcard, menu_block, menu]:
+		if is_instance_valid(c):
+			c.move_to_front()
+
+
 func toggle_log() -> void:
 	if _log_follow_folded:
 		return
 	log_open = not log_open
 	log_panel.visible = _full_log_visible()
 	if log_open:
-		# issue 1559 item 10: the open log draws over the terrain key, and _layout puts the tip card beside it, so its Close
-		# button is never under either
-		log_panel.move_to_front()
-		for c in [end_block, endcard, menu_block, menu]:   # the overlays stay on top of it
-			if c != null and is_instance_valid(c):
-				c.move_to_front()
+		_raise_log()
 	_layout_log()
 	_log_bar()
 	log_text.scroll_to_line(maxi(0, log_text.get_line_count() - 1))
@@ -765,10 +855,7 @@ func fold_log_for_follow(on: bool) -> void:
 	if log_panel != null:
 		log_panel.visible = _full_log_visible()
 		if log_panel.visible:
-			log_panel.move_to_front()
-			for c in [end_block, endcard, menu_block, menu]:
-				if is_instance_valid(c):
-					c.move_to_front()
+			_raise_log()
 		_layout()
 
 
@@ -886,6 +973,8 @@ func _build_tip() -> void:
 	dtip_text.add_theme_font_size_override("bold_font_size", s(18))
 	dtip.add_child(dtip_text)
 	root.add_child(dtip)
+	_tip_vp = Vector2.ZERO
+	_dtip_vp = Vector2.ZERO
 
 
 # Keep detail tips off the controls and off any pinned H6-B target card. Shelf tips open upward; corner tips face the board.
@@ -893,9 +982,21 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	if t == "" or bool(_last.get("letterbox", false)):
 		dtip.visible = false
 		return
-	dtip_text.text = recol(t)
+	var vs := root.get_viewport_rect().size
+	var bb: String = recol(t)
+	if dtip_text.text != bb or _dtip_vp != vs:
+		_fit_hover(dtip, dtip_text, bb, 420)
+		_dtip_vp = vs
+	elif not dtip.visible and dtip_text.scroll_active:
+		dtip_text.scroll_to_line(0)
+	_dtip_at = at
 	dtip.visible = true
 	dtip.reset_size()
+	_place_dtip()
+
+
+func _place_dtip() -> void:
+	ledger.ensure_layout()
 	var vs := root.get_viewport_rect().size
 	var pad := float(s(8))
 	var gap := float(s(10))
@@ -903,19 +1004,19 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	var max_y := maxf(pad, vs.y - dtip.size.y - pad)
 	var p: Vector2
 	var right_top: float = ledger.right_deck_top()
-	if at.x >= vs.x * 0.5 and at.y >= right_top:
+	if _dtip_at.x >= vs.x * 0.5 and _dtip_at.y >= right_top:
 		var top_y: float = right_top
-		if ledger.log_r.has_area() and at.x + dtip.size.x > ledger.log_r.position.x:
+		if ledger.log_r.has_area() and _dtip_at.x + dtip.size.x > ledger.log_r.position.x:
 			top_y = minf(top_y, ledger.log_r.position.y)
-		p = Vector2(at.x, top_y - dtip.size.y - gap)
-	elif at.y >= ledger.sheet_r.position.y:
-		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - gap)
+		p = Vector2(_dtip_at.x, top_y - dtip.size.y - gap)
+	elif _dtip_at.y >= ledger.sheet_r.position.y:
+		p = Vector2(_dtip_at.x, ledger.sheet_r.position.y - dtip.size.y - gap)
 		if p.x + dtip.size.x > vs.x * 0.67 and ledger.log_r.has_area():
 			p.y = minf(p.y, ledger.log_r.position.y - dtip.size.y - gap)
-	elif at.x < vs.x * 0.5:
-		p = at + Vector2(s(20), s(28))
+	elif _dtip_at.x < vs.x * 0.5:
+		p = _dtip_at + Vector2(s(20), s(28))
 	else:
-		p = Vector2(at.x - dtip.size.x - s(16), at.y - s(6))
+		p = Vector2(_dtip_at.x - dtip.size.x - s(16), _dtip_at.y - s(6))
 	p = Vector2(clampf(p.x, pad, max_x), clampf(p.y, pad, max_y))
 	var tc_rects: Array[Rect2] = []
 	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
@@ -957,16 +1058,99 @@ func show_tip(bb: String, at: Vector2) -> void:
 	if bb == "" or bool(_last.get("letterbox", false)):
 		tip.visible = false
 		return
+	var vs := root.get_viewport_rect().size
 	var rb := recol(bb)
-	if tip_text.text != rb:
-		tip_text.text = rb
+	if tip_text.text != rb or _tip_vp != vs:
+		_fit_hover(tip, tip_text, rb, 340)
+		_tip_vp = vs
+	elif not tip.visible and tip_text.scroll_active:
+		tip_text.scroll_to_line(0)
 	tip.visible = true
 	tip.reset_size()
 	_tip_at = at
 	_place_tip()
 
 
+func _refit_hovers() -> void:
+	if root == null:
+		return
+	var vs := root.get_viewport_rect().size
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.text != "" and _dtip_vp != vs:
+		_fit_hover(dtip, dtip_text, dtip_text.text, 420)
+		_dtip_vp = vs
+		dtip.reset_size()
+		_place_dtip()
+	if tip != null and tip.visible and tip_text != null and tip_text.text != "" and _tip_vp != vs:
+		_fit_hover(tip, tip_text, tip_text.text, 340)
+		_tip_vp = vs
+		tip.reset_size()
+		_place_tip()
+
+
+func _input(e: InputEvent) -> void:
+	if not (e is InputEventMouseButton):
+		return
+	var mb := e as InputEventMouseButton
+	if not mb.pressed or (mb.button_index != MOUSE_BUTTON_WHEEL_UP and mb.button_index != MOUSE_BUTTON_WHEEL_DOWN):
+		return
+	if is_instance_valid(menu) or is_instance_valid(endcard) or log_open:
+		return
+	if ledger != null and not ledger.playing \
+		and int(ledger.fleet_fit.get("pages", 1)) > 1 \
+		and mb.position.y >= ledger.sheet_r.end.y - ledger.px(Ledger.FLEET_H):
+		return
+	var dir := -1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+	if dtip != null and dtip.visible and dtip_text != null and dtip_text.scroll_active:
+		if _scroll_tip(dtip_text, dir):
+			get_viewport().set_input_as_handled()
+			return
+	if tip != null and tip.visible and tip_text != null and tip_text.scroll_active:
+		if _scroll_tip(tip_text, dir):
+			get_viewport().set_input_as_handled()
+
+
+func _scroll_tip(label: RichTextLabel, dir: int) -> bool:
+	if label == null or not label.scroll_active:
+		return false
+	var bar: VScrollBar = label.get_v_scroll_bar()
+	if bar == null or bar.max_value <= bar.page:
+		return false
+	var step: float = maxf(float(s(48)), bar.page * 0.25)
+	var max_scroll: float = maxf(0.0, bar.max_value - bar.page)
+	bar.value = clampf(bar.value + float(dir) * step, 0.0, max_scroll)
+	return true
+
+
+# Let long forecasts and the ship's controls use more width before they reach the shelf.
+func _fit_hover(panel: PanelContainer, label: RichTextLabel, bb: String, preferred: int) -> void:
+	var padding: Vector2 = panel.get_theme_stylebox("panel").get_minimum_size()
+	var available: Vector2 = root.get_viewport_rect().size - padding - Vector2.ONE * s(20)
+	available.y -= s(Ledger.SHELF_H)
+	label.fit_content = true
+	label.scroll_active = false
+	label.custom_minimum_size.y = 0
+	label.text = bb
+	for width: int in [preferred, 560, 760, 960]:
+		label.custom_minimum_size.x = minf(s(width), available.x)
+		label.size.x = label.custom_minimum_size.x
+		if label.get_content_height() <= available.y or label.size.x >= available.x:
+			break
+	if label.get_content_height() > available.y:
+		label.custom_minimum_size.x = available.x
+		label.size.x = available.x
+	if label.get_content_height() > available.y:
+		var max_h: float = maxf(float(s(120)), available.y)
+		label.fit_content = false
+		label.scroll_active = true
+		label.custom_minimum_size.y = max_h
+		label.size.y = max_h
+		label.scroll_to_line(0)
+
+
 var _tip_at := Vector2.ZERO
+var _tip_vp := Vector2.ZERO
+var _dtip_at := Vector2.ZERO
+var _dtip_vp := Vector2.ZERO
 
 
 # the hover tip beside the cursor, kept inside the middle column (never over the fleet list or the shell) and off the
@@ -977,14 +1161,9 @@ func _place_tip() -> void:
 	var w := tip.size.x
 	var h := tip.size.y
 	var gap := float(s(8))
-	var p := _tip_at + Vector2(s(18), s(18))
-	if p.x + w > col.y:
-		p.x = _tip_at.x - w - s(18)
-	p.x = clampf(p.x, col.x, maxf(col.x, col.y - w))
 	var t := float(s(8))
 	ledger.ensure_layout()
 	var low: float = ledger.sheet_r.position.y - h - gap
-	p.y = clampf(p.y, t, maxf(t, low))
 	var avoid: Array = ledger.blockers.duplicate()
 	var si := avoid.find(ledger.sheet_r)
 	if si >= 0:
@@ -995,29 +1174,59 @@ func _place_tip() -> void:
 	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
 	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
 		avoid.append_array(plates_root.visible_rects())
-	# issue 3350 / 3370 (R570): never draw the KEEL hover tip on top of the H6-B target card or hover readout.
+	# issue 3350 / 3370 (R570): never draw the KEEL hover tip on top of the H6-B target card or hover readout. The card's
+	# rects join the blockers, so tip_spot also tries just left and right of it; if no clear spot avoids it, hide the tip.
 	var tc_rects: Array[Rect2] = []
 	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
 		tc_rects = target_card.visible_rects()
 		avoid.append_array(tc_rects)
-	# Try the cursor's right side, its left side, and positions just clear of any H6-B target card. At each, the
-	# candidate tops are the start and the spots just above and just below every blocker, kept inside the board (t to low).
-	# The nearest clear one wins; least covered only when no clear spot exists (Artoo on PR 3229: a single up-or-down pass
-	# could bounce between two plates). If a card is pinned and no clear position avoids it, hide the tip rather than cover it.
-	var xs: Array = [p.x]
-	var max_tip_x := maxf(col.x, col.y - w)
-	var add_x := func(cx: float) -> void:
-		var clamped := clampf(cx, col.x, max_tip_x)
-		for ex: float in xs:
-			if absf(ex - clamped) <= 1.0:
+	var chosen := tip_spot(_tip_at, Vector2(w, h), _column(), t, low, gap, float(s(18)), avoid)
+	if not tc_rects.is_empty():
+		var chosen_r := Rect2(chosen, Vector2(w, h))
+		for tr: Rect2 in tc_rects:
+			if chosen_r.grow(-1.0).intersects(tr.grow(-1.0)):
+				tip.visible = false
 				return
-		xs.append(clamped)
-	add_x.call(_tip_at.x - w - s(18))
-	for tr: Rect2 in tc_rects:
-		add_x.call(tr.position.x - w - gap)
-		add_x.call(tr.end.x + gap)
+	tip.position = chosen
+
+
+# Where the hover tip goes (issue 3763: pure, so ui/battle/test/tip_place_check.gd can drive it with real rects).
+# at = the cursor, size = the tip, col = the middle column (x from, x to), t..low = the tip's allowed tops, off = the
+# cursor offset. Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots
+# just above and just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered
+# only when no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
+static func tip_spot(at: Vector2, size: Vector2, col: Vector2, t: float, low: float, gap: float, off: float,
+		avoid: Array) -> Vector2:
+	var w := size.x
+	var h := size.y
+	var p := at + Vector2(off, off)
+	if p.x + w > col.y:
+		p.x = at.x - w - off
+	p.x = clampf(p.x, col.x, maxf(col.x, col.y - w))
+	p.y = clampf(p.y, t, maxf(t, low))
+	var xs: Array = [p.x]
+	var left_x := clampf(at.x - w - off, col.x, maxf(col.x, col.y - w))
+	if absf(left_x - p.x) > 1.0:
+		xs.append(left_x)
+	# issue 3763: with the ship on the right both sides fall on the same x, and a blocker in that span (the Terrain key)
+	# can leave no clear top there; so also try just left and just right of every blocker the tip's span overlaps
+	var n_base := xs.size()
+	for cr: Rect2 in avoid:
+		var spans := false
+		for i in n_base:
+			if cr.position.x < float(xs[i]) + w and cr.end.x > float(xs[i]):
+				spans = true
+		if not spans:
+			continue
+		for ex: float in [cr.position.x - w - gap, cr.end.x + gap]:
+			var cx := clampf(ex, col.x, maxf(col.x, col.y - w))
+			var fresh := true
+			for o: float in xs:
+				if absf(o - cx) <= 1.0:
+					fresh = false
+			if fresh:
+				xs.append(cx)
 	var hi := maxf(t, low)
-	var size := Vector2(w, h)
 	var best := p
 	var best_cost := INF
 	var least := p
@@ -1039,17 +1248,10 @@ func _place_tip() -> void:
 			elif cover < least_cover:
 				least = q
 				least_cover = cover
-	var chosen := (best if best_cost < INF else least).round()
-	if not tc_rects.is_empty():
-		var chosen_r := Rect2(chosen, size)
-		for tr: Rect2 in tc_rects:
-			if chosen_r.grow(-1.0).intersects(tr.grow(-1.0)):
-				tip.visible = false
-				return
-	tip.position = chosen
+	return (best if best_cost < INF else least).round()
 
 
-func _tip_cover(r: Rect2, avoid: Array) -> float:
+static func _tip_cover(r: Rect2, avoid: Array) -> float:
 	var total := 0.0
 	for cr: Rect2 in avoid:
 		total += r.intersection(cr).get_area()
@@ -1177,6 +1379,22 @@ func hud_blockers() -> Array:
 	var out: Array = _target_card_blockers()
 	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.5:
 		out.append_array(target_card.visible_rects())
+	return out
+
+
+# Issue 3540: hud_blockers() plus label-only pads, so ship plates and pip markers stay out of the dark top-corner
+# veils (above Menu / Round 1, under Objective) and the seam beside the comms banner. Labels only: camera framing
+# (battle_frame) and the sky clearance check keep the real panel rects from hud_blockers().
+func label_blockers() -> Array:
+	var out := hud_blockers()
+	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
+		var corner_pad := float(s(14))
+		for r: Rect2 in ledger.blockers:
+			if r != ledger.sheet_r and r != ledger.log_r and r.position.y < float(s(90)):
+				out.append(Rect2(maxf(0.0, r.position.x - corner_pad), 0.0, r.size.x + corner_pad * 2.0, r.end.y + corner_pad))
+	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
+		var cr := comms.get_global_rect()
+		out.append(Rect2(0.0, 0.0, cr.end.x + float(s(8)), cr.end.y + float(s(6))))
 	return out
 
 
@@ -1322,15 +1540,16 @@ func _grab_end_focus(first_ref: WeakRef) -> void:
 	ModalFocus.attach(endcard, first)
 
 
-# a centred box (the end card and the menu): the hover tip's near-black square with its hairline edge, in the middle of
-# the clear part of the screen. Its first child is the content (the menu's rows are read by index: row 0 is the title).
+# Keep the menu's indexed rows and the end card inside the same authored frame.
 func _modal(pad_x: float, pad_y: float) -> Array:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _tipbox(pad_x, pad_y))
+	UiF2.style_panel(p, UiF2.VAR_MODAL, k, pad_x, pad_y)
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	# A deployment grid draws above root but ignores GUI input.
+	p.z_index = 1
 	root.add_child(p)
 	return [p, p]
 
@@ -1381,9 +1600,10 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 # is a paragraph under the title (the Keys page).
 var menu: PanelContainer
 var menu_block: Control = null   # issue 1559 item 1: the clear sheet under the menu that keeps clicks off the board
+var menu_tag := ""
 
 
-func show_menu(title: String, items: Array, row := -1, body := "") -> void:
+func show_menu(title: String, items: Array, row := -1, body := "", tag := "") -> void:
 	# a toggle in the menu builds it again: keep the keyboard on the same row
 	var refocus := row if row >= 0 else 0
 	if row < 0 and menu != null and is_instance_valid(menu):
@@ -1391,7 +1611,8 @@ func show_menu(title: String, items: Array, row := -1, body := "") -> void:
 		if fo != null and menu.is_ancestor_of(fo):
 			refocus = maxi(0, fo.get_index() - 1)   # row 0 is the title label
 	hide_menu()
-	_last["show_menu"] = [title, items, body]
+	menu_tag = tag
+	_last["show_menu"] = [title, items, body, tag]
 	# issue 1559 item 1: the menu is modal. A clear sheet under it eats every click (the board, the sheet, the log), the
 	# keyboard stays inside it (ui/theme/modal_focus.gd), and battle.gd lets only Esc through to the battle.
 	menu_block = ModalFocus.blocker(root)
@@ -1412,11 +1633,10 @@ func show_menu(title: String, items: Array, row := -1, body := "") -> void:
 	sc.add_child(v)
 	var t := _label(title.to_upper(), 40, S_TEXT, font_name)
 	v.add_child(t)
-	var row_min_h := s(39) if items.size() >= 18 else s(44)
 	for it in items:
 		var bt := _button(str(it[0]), str(it[1]), it[2] if it.size() > 2 else null, it == items[0], true)
 		bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		bt.custom_minimum_size.y = row_min_h
+		bt.custom_minimum_size.y = s(42)   # issue 3763: 21 rows at s(44) ran 20 px past the box at 2560x1377
 		v.add_child(bt)
 	if body != "":
 		var bl := _rich(recol(body), 18)
@@ -1428,7 +1648,13 @@ func show_menu(title: String, items: Array, row := -1, body := "") -> void:
 	sc.custom_minimum_size = Vector2(want.x + (float(sc.get_v_scroll_bar().get_combined_minimum_size().x) + s(6) if tall else 0.0), minf(want.y, maxf(room, float(s(120)))))
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if tall else ScrollContainer.SCROLL_MODE_DISABLED
 	if items.size() > 0:
-		(v.get_child(1 + mini(refocus, items.size() - 1)) as Button).grab_focus.call_deferred()
+		_focus_menu_button.call_deferred(v.get_child(1 + mini(refocus, items.size() - 1)))
+
+
+func _focus_menu_button(button: Button) -> void:
+	# A scale change can replace this menu before deferred focus runs.
+	if is_instance_valid(button) and button.is_inside_tree() and is_instance_valid(menu) and menu.is_ancestor_of(button):
+		button.grab_focus()
 
 
 # cut-in letterbox bars
@@ -1563,6 +1789,7 @@ func menu_row() -> int:
 
 func hide_menu() -> void:
 	_last.erase("show_menu")
+	menu_tag = ""
 	if menu != null:
 		menu.queue_free()
 		menu = null
@@ -1616,6 +1843,7 @@ func _process(dt: float) -> void:
 
 func _layout() -> void:
 	var vs := root.get_viewport_rect().size
+	_refit_hovers()
 	var col := _column()
 	_layout_log()
 	if not comms.current.is_empty() or not comms.pending.is_empty():

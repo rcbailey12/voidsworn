@@ -1,0 +1,71 @@
+{
+  "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+  "source_commit_date": "2026-12-04T01:36:31Z",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FI-ithar-sheet.jpg",
+  "date": "2026-12-04T12:24:51Z",
+  "sources": [
+    {
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_commit_date": "2026-12-04T01:36:31Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "installed in game"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "I15_11_finalists.png",
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:15:33Z",
+      "image_sha256": "b94790b92b9be7a47547a0c491d5a6807a89fd128c431429b1c08bee70b2b4f1",
+      "sources": [
+        {
+          "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+          "source_commit_date": "2026-12-04T01:36:31Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "installed in game"
+        }
+      ],
+      "source_commit_date": "2026-12-04T01:36:31Z"
+    }
+  ],
+  "stamp_box": [
+    0,
+    610,
+    552,
+    708
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "10c1af60ce8518deef8974660204a756b9290b7e413781daee939c8f6bee5478"
+  ],
+  "stamp_template_sha256": "30537ab4f368222056c833063f4110f106df3af9a695abff9f375629e8b0824e",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcDVNT4d4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdoqwEH/vhlRwAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "b5b975e663bff9883103a0d25287082707d3817d20141266664ca8c76bd75218",
+  "issue": 2916,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "ithar",
+  "ship": "I15_11",
+  "code": "sheet",
+  "generation_method": "OpenAI built-in imagegen using the real cam 26 and cam 170 views as edit targets",
+  "reference_detail": "G3s satin pearl | export 2d0c41e2bdeb",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "concept_thumbnails": true,
+  "recipe_export_commit": "2d0c41e2bdeb78fddc8877b67567023758cd4396"
+}

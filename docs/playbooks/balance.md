@@ -13,7 +13,53 @@ Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell fo
 before printing paired deltas. Report the ability id, the seeds where it fired, and the counts from those `TRIAL`
 rows with the result. Use firing evidence from the arm that received the ability change.
 
-## Full-run faction balance
+## Hit chance (R560)
+
+Ryan's Dec 6 pick (issue 3111 run 2) keeps hit odds readable and makes distance count. `R._hitChance_raw` in
+`godot/rules/rules.gd` builds the chance from these parts, and `R.hitWhy` lists the same parts in the firing tooltip:
+
+- Weapon accuracy plus crew aim, plus or minus the lock or full-ahead modifiers.
+- **Distance.** Each hex past the first costs `RANGE_STEP` points (2, `tables.json`), up to the gun's best range
+  (`opt` plus any long-aim bonus). Past best range the older falloff adds on top. Guns that ignore falloff skip both.
+- **Target evasion** times the weapon's `evMult`. Torpedoes, heavy torpedoes and star torpedoes use 1.5 (it was 2).
+  Big hulls have little or no evasion, so they stay easier to hit than escorts at the same distance.
+- Cover, storms, squadron, still or fast-moving target, sync, marks and tree skills, then the 5 to 95 clamp and Surge.
+- Two-hex ships are measured to their nearest hex.
+
+Balance changes to these numbers apply to every faction at once. Rerun the parity results and a paired `fmatrix` or
+`run` sim after any change, and report the per-faction deltas.
+
+## Modern roguelite curve (R576, Dec 12 2026)
+
+Ryan's Dec 12 pick (R576, issue 3748) supersedes the Nov 24 flat difficulty-target assumptions below in favor of modern
+roguelite pacing across the three sectors:
+
+- **Forward-escalating sector curve:** Sector 1 stays forgiving so runs build momentum instead of dying in early Sector 1
+  fights (in the baseline 480-campaign sim on `150ec728`, 59% of Standard losses [45/76] and 70% of Veteran losses
+  [111/158] happened in Sector 1), while Sectors 2 and 3 ramp steadily into a climactic Sector 3 boss fight (replacing
+  the reverse-funnel `RAMP.thin` and low Sector 3 `BOSS_SCALE` / `BOSS_DMG` curve).
+- **Outlier and parity cleanup:** bring down Eclipse / `khepra` dominance, lift Glasswrights (`i_wisp`, Sector 1 boss,
+  `mirelle`) and under-CP Sector 1 admirals (`mending`, `thale`, `kassar`, `maren`, `mott`), and sync stale
+  `campaign_tables.json` torpedo `evMult` to `1.5` (matching `tables.json` and R560).
+
+**Target bands (issue 3748) and where PR 3758 landed (merged `59d1c5f7`, Dec 13 2026).** Fresh zero-meta profile,
+`balance_sim.gd`. Judge a balance change against these bands, not against the Nov 24 table below.
+
+| Measure | Target band | PR 3758 sample (PAIRSEED 0) | Pooled with Board's PAIRSEED 1000 set |
+| --- | --- | --- | --- |
+| Standard overall win rate | 48 to 58% | 56.7% | 48.8% |
+| Veteran overall win rate | 22 to 32% | 30.0% | 29.2% |
+| Share of losses in Sector 1 | 45% or less | about 30% | about 30% |
+| Sector 3 boss carry win rate (Veteran) | 65 to 85% | 68.3% | not rerun |
+| Winning fleets' hull left after the boss | about 40 to 60% | 71.9% (not met) | not rerun |
+| Faction spread (best minus worst) | under 22.5 percentage points (old Standard range 62.5 to 85%) | 25 percentage points | 15 Standard, 12.5 Veteran |
+
+- The `d_jackal` hull cut from 100 to 82 is intentional (issue 3748 named 82 to 86), replacing the value #3665 kept.
+- n=20 per faction cell is 5 percentage points per campaign; under about 20 percentage points nothing is a result without a mechanism
+  (Muse #3760). Report rates with and without concessions and timeouts, and split Sector 3 deaths into pre-boss and boss.
+- The boss-hull gap and the measurement fixes are post-playtest work in #3765; no boss number changes before the playtest.
+
+## Full-run faction balance (Nov 24 2026 historical baseline, superseded by R576)
 
 Ryan's Nov 24 pick (issue 1992) gives all six factions the same full-run win-rate target at each difficulty.
 On 240 seeds per faction, aim for every faction within 3 percentage points of its difficulty's six-faction mean.
@@ -70,3 +116,20 @@ tools\pc\balance_sim.bat run 240 nopause
 Each cell plays 240 complete campaigns with its own faction's admirals and fleet, including repairs and spending
 through the shipyard. Use `campaign` for battle-level checks of `RAMP` and `run` for full-campaign checks of
 `RAMP` and shop prices.
+
+## Ability spread (R63, issue 1510)
+
+Every active combat ability that defines a faction's battle tempo sits on at least two non-variant, non-squadron hulls
+globally and within each faction that carries it, while `reclaim` (Repair swarm) remains signature to Eclipse capital
+hulls (`d_harvester` and `d_totality`). Three former single-hull abilities were spread in `tables.json` and
+`campaign_tables.json` (clearing `ROS-9`):
+
+- **`focus` (Concentrated fire): `penitent` and `cathedral` (Sunward Crusade).** The Bastion-class battleship moves
+  from `surge` to `focus` so Sunward broadside and lance gunships share a focused-fire line-of-battle identity.
+  `surge` stays on two Glasswright shield-first hulls (`i_song` and `i_boss`).
+- **`ionpulse` (Ion pulse): `h_interdictor` and `h_dominion` (Meridian Directorate).** The Dominion dreadnought moves
+  from single-wing `launch` (dropping its token 1-bay hangar, keeping `h_vanguard` as Directorate's carrier hull) to
+  `ionpulse`, giving Directorate line fleets an anchor shield-stripper alongside the Cordon destroyer.
+- **`frenzy` (Blood frenzy): `b_drone` and `b_razor` (the Chorus).** The Chorus bud-drone frigate moves from `regrow`
+  to `frenzy` to match its close-range Acid thorns and Spine volley loadout, while the ranged Chorus spitter destroyer
+  keeps `regrow` (`b_spitter`) and Chorus players see Blood frenzy from Battle 1.

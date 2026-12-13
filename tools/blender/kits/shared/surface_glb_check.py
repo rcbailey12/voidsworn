@@ -67,6 +67,13 @@ def verify(path, code, planned, scale):
         for name, samples in (('lip', mouth), ('floor', floor)):
             for p in samples:
                 q = game_vector(p) * scale
+                if name == 'floor':
+                    # Closest-point rounding along a thin triangle can push
+                    # a floor sample out of range. Probe along its normal
+                    # within the same tolerance before using the range test.
+                    hit, normal, _, _ = tree.ray_cast(q + n * tolerance, -n, 2 * tolerance)
+                    if hit is not None and normal.dot(n) >= .5:
+                        continue
                 neighbours = tree.find_nearest_range(q, tolerance)
                 if not neighbours or (name == 'floor' and not any(normal.dot(n) >= .5 for _, normal, _, _ in neighbours)):
                     failures.append(f'{label}: missing {kind} {name} at {tuple(round(v, 6) for v in q)}')

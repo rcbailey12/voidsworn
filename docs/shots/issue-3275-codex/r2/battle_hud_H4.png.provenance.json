@@ -1,0 +1,38 @@
+{
+  "source_commit": "8080cee1ccda3f1ca6e55cdfa4d1dcf097f0081b",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "battle_hud_H4.png",
+  "date": "2026-12-07T22:35:42Z",
+  "sources": [
+    {
+      "source_commit": "8080cee1ccda3f1ca6e55cdfa4d1dcf097f0081b",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    982,
+    552,
+    1080
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "7a2c29132310b51f56081622c53400c1ed53e0cf442c27f201a5f75ddb0ab4fc"
+  ],
+  "stamp_template_sha256": "7a2c29132310b51f56081622c53400c1ed53e0cf442c27f201a5f75ddb0ab4fc",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABi0lEQVR4nO3VQQ3AIAAEQeDdNPWDAwzg30ld7GvGwCX32XnPHgBQmd/7ZGMAsFwAQEl4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4ARukHLDgByVZifpAAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "abc1b117d64d685e740f5f9095f9dca352e9f567678f70a3f0edfb486eb67ee6"
+}

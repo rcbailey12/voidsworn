@@ -9,7 +9,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const Sfx := preload("res://audio/sfx.gd")
 const DeathAudio := preload("res://audio/death_audio.gd")
-const STEEL := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge"]
+const STEEL := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge", "boom_medium_metal", "boom_pop_metal"]
 const SUNWARD_DEATH := {"death_powerdown": "death_powerdown_sunward_waveh", "death_vent": "death_vent_sunward_waveh",
 	"death_crack": "death_crack_sunward_waveh", "boom_l": "boom_l_sunward_waveh", "death_tail": "death_tail_sunward_waveh"}
 var fails: Array = []
@@ -45,7 +45,9 @@ func _run() -> void:
 	await process_frame
 	s.cue_started.connect(func(n, o): started.append({"cue": n, "variant": str(o.get("variant", "")), "t": fx.now if fx != null else -1.0}))
 	var specs := [["chorus", "Cruiser", 0.9, 1.38], ["chorus", "Bio-titan", 1.25, 2.0], ["chorus", "Frigate", 0.55, 0.35],
-		["ithar", "Cruiser", 0.9, 1.38], ["voidsworn", "Cruiser", 0.9, 1.38]]
+		["ithar", "Cruiser", 0.9, 1.38], ["voidsworn", "Cruiser", 0.9, 1.38],
+		["hegemony", "Destroyer", 0.75, 0.72], ["hegemony", "Squadron", 0.2, 0.0],
+		["chorus", "Destroyer", 0.75, 0.35], ["ithar", "Squadron", 0.2, 0.0]]
 	for spec in specs:
 		await _one(spec[0], spec[1], float(spec[2]), float(spec[3]))
 	s.stop_all()
@@ -90,6 +92,17 @@ func _one(fac: String, cls: String, size: float, want_split: float) -> void:
 	s.stop_all()
 	s.last.clear()
 	started.clear()
+	if cls == "Destroyer" and fac == "hegemony":
+		fx._sfx = s
+		ship.hull.nozzles.append({"p": Vector3.ZERO, "r": 0.4})
+		ship.sick_nozzle = ship.hull.nozzles.size() - 1
+		for elapsed in [0.0, 0.8, 1.6, 3.2]:
+			fx.now = 0.5 + elapsed
+			s.last.clear()   # isolate the per-ship limit from the global cue gap
+			ship._cough(fx)
+		_ok(started.map(func(e): return e.cue) == ["cough", "cough"], "drive coughs once per three FX seconds")
+		s.stop_all()
+		started.clear()
 	var T0: float = fx.now
 	fx.death("T", "blast")
 	d.watch("T", Vector3.ZERO)
@@ -130,14 +143,18 @@ func _one(fac: String, cls: String, size: float, want_split: float) -> void:
 			if e.cue == "death_crack" and crack_t < 0.0: crack_t = float(e.t) - T0
 			if e.cue == "boom_l" and boom_t < 0.0: boom_t = float(e.t) - T0
 		_ok(crack_t >= 0.0 and crack_t < boom_t, label + " cracks before it breaks (crack %.2f s, break %.2f s)" % [crack_t, boom_t])
+	elif cls == "Squadron":
+		_ok(cues == ["pop"] and started[0].variant == fac, label + " has only one faction craft pop")
 	else:
-		_ok(cues.has("boom_s"), label + " bursts with boom_s")
+		var burst := "boom_m" if cls == "Destroyer" else "boom_s"
+		_ok(cues.count(burst) == 1 and started.any(func(e): return e.cue == burst and e.variant == fac),
+			label + " bursts with its faction and " + burst)
 	if fac == "chorus" or fac == "ithar":
 		for e in started:
 			for c in _clips(e.cue, e.variant):
 				_ok(not STEEL.has(c) and not c in SUNWARD_DEATH.values() and c != "wreck_metal_waveh",
 					"%s %s plays no steel layer (%s)" % [label, e.cue, c])
-	if fac == "ithar":
+	if fac == "ithar" and ship.death_big:
 		var shatter := false
 		for e in started:
 			# Glasswright capital break: Ryan's J1 glass rupture pick (issue 3147).

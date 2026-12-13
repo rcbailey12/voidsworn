@@ -13,6 +13,7 @@ const { once } = require('node:events');
 const { Worker, workerData } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 const { killTestPid, removeTestDir, testPidExists } = require('./test_teardown');
+const { reserveSetupDisk, releaseSetupDisk } = require('../../../tools/pc/gpu_slots');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
@@ -30,6 +31,8 @@ function staticContract() {
   assert(/:oj_checkout_slot\npowershell [^\n]*"%OJ_PS%" slot "%OJ_OUT%" "%~2" "%~3"[^\n]*\nif errorlevel 1 \(call "%JW%" fail/.test(co), 'a failed slot checkout fails the job');
   assert(co.includes('set /p OJ_REPO=<"%OJ_OUT%\\slot_repo.txt"') && co.includes('set "OJ_SIDE=%OJ_OUT%\\%~2"'), 'slot jobs keep their side files in the attempt');
   assert(co.includes('set "OJ_SIDE=%OJ_REPO%"'), 'fresh checkouts keep their side files where they were');
+  assert(co.indexOf('if exist "%OJ_OUT%\\disk_lowered.txt" (call :oj_disk_guard disk_guard before_checkout || exit /b 1)') <
+    co.indexOf('if "%OJ_SLOTS%"=="1" goto oj_checkout_slot'), 'issue 3759: a later checkout takes its envelope back first');
   const ships = head.slice(head.indexOf('\n:oj_ships\n'), head.indexOf('\n:oj_tail\n'));
   assert(!ships.includes('%OJ_REPO%_ships') && (ships.match(/%OJ_SIDE%_ships_/g) || []).length >= 6, 'every ships side file goes through OJ_SIDE');
   const tail = head.slice(head.indexOf('\n:oj_tail\n'));
@@ -298,7 +301,7 @@ function seedSource(tmp) {
   return { source, pins: { one, two, changed, scriptPin, baseTip, benchPin } };
 }
 
-function stage7({ tmp, attempt, attempts, run }, { one }) {
+async function stage7({ tmp, attempt, attempts, run }, { one }) {
   const shipRoot = path.join(tmp, 'stage7-vt');
   const sourceGame = path.join(shipRoot, 'build', 'godot');
   const previous = {
@@ -356,7 +359,26 @@ function stage7({ tmp, attempt, attempts, run }, { one }) {
   write(at(ownDamage), 'generated damage scene\n');
   write(at(changedRollback), 'rollback bytes\n');
   write(at('unrelated.txt'), 'save me\n');
-  stage('slotwrite', a, 'end', 'stage7');
+  // Issue 3759: once Stage 7 closes its write ledger, the queued ship_job's setup lease drops from the cold 52 GiB
+  // envelope to the 12 GiB render allowance (the export and slot install are already on disk).
+  const GiB = 2 ** 30, queueToken = '00000000-0000-0000-0000-000000003759', queueJob = 'ship_v16_37.bat';
+  const diskLedger = path.join(shipRoot, 'queue', 'logs', 'setup_disk.json');
+  fs.mkdirSync(path.join(shipRoot, 'queue', 'running'), { recursive: true });
+  const leased = await reserveSetupDisk(shipRoot, { token: queueToken, job: queueJob, ownerPid: process.pid, phase: 'setup',
+    plan: 'cold', attempt: 1 }, { floor: 1, readVolumes: () => new Map([['C:\\', 1000 * GiB]]) });
+  assert(leased.ok, JSON.stringify(leased));
+  const [lease] = JSON.parse(read(diskLedger));
+  assert.equal(lease.volumes[0].remainingBytes, 52 * GiB);
+  write(path.join(shipRoot, 'queue', 'running', queueJob), 'fixture');
+  write(path.join(shipRoot, 'queue', 'logs', queueJob + '.status.json'),
+    JSON.stringify({ status: 'running', attempt: 1, worker: { pid: lease.pid, start: lease.startTime } }));
+  const queueEnv = { ...opts, PC_GPU_QUEUE_TOKEN: queueToken, PC_GPU_QUEUE_JOB: queueJob };
+  // Artoo on PR 3761: the head's re-reserve marker is written first. If it cannot be written, the lease stays whole.
+  const noMarker = path.join(job, 'no_such_attempt');
+  const ended = run({ ...queueEnv, OJ_OUT: noMarker }, 'slotwrite', a, 'end', 'stage7');
+  assert.equal(ended.status, 0, ended.out);
+  assert.match(ended.out, /disk lease after_export: kept/);
+  assert.equal(JSON.parse(read(diskLedger))[0].volumes[0].remainingBytes, 52 * GiB, 'no marker, no lowering');
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + glb).size, large);
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + damage).hash, 'deleted');
   assert(!ledger().entries.some(entry => entry.path === 'godot/' + glb + '.import'), 'live ignored sidecars are covered by rule');
@@ -393,7 +415,13 @@ function stage7({ tmp, attempt, attempts, run }, { one }) {
   const next = path.join(job, 'out_slot_' + stamp);
   fs.mkdirSync(next);
   attempts.push([next, shipRoot]);
-  assert.match(stage('slot', next, 'ship', one), /slot repo reused/);
+  const reused = run({ ...queueEnv, OJ_OUT: next }, 'slot', next, 'ship', one);
+  assert.equal(reused.status, 0, reused.out);
+  assert.match(reused.out, /slot repo reused/);
+  assert.match(reused.out, /disk lease after_checkout: DISK_OK .*"lowered":true/);
+  assert.equal(JSON.parse(read(diskLedger))[0].volumes[0].remainingBytes, 28 * GiB, 'checkout done: import and export left');
+  assert.match(read(path.join(next, 'disk_lowered.txt')), /^after_checkout /, 'the head will re-reserve before another checkout');
+  await releaseSetupDisk(shipRoot, queueToken);
   assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
   for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
   assert.equal(fs.statSync(at(glb)).mtimeMs, mtime);
@@ -649,6 +677,61 @@ function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) 
   console.log('PASS leased look bench hook: declared inputs reset cleanly and undeclared output is saved');
 }
 
+function benchPinSwitch({ attempt, run }, { one, two }) {
+  const a = attempt('bench3382', 1), b = attempt('bench3382', 2);
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_LEFTOVER_CAP: '', LB_PRE_SCOPE: '' };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  const take = (att, pin) => call('slot', att, 'bench', pin);
+  const receipt = att => read(path.join(att, 'slot.txt')).trim();
+  take(a, one);
+  const originalLease = receipt(a);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
+  const hold = path.join(dir, 'hold.txt'), overflow = path.join(dir, 'saved-leftovers');
+  const rel = 'godot/gen/bench/pilot.bin', file = path.join(repo, rel);
+  const size = 216309813; // PILOTD2's reported bytes, over the actual 200 MiB results cap.
+  const recordHook = () => {
+    call('slotwrite', a, 'begin', 'bench-hook', '.');
+    write(file, 'bench pilot\n');
+    fs.truncateSync(file, size);
+    write(path.join(repo, clashPath), 'temporary project edit\n');
+    write(path.join(repo, 'changed-after-hook.txt'), 'hook bytes\n');
+    call('slotwrite', a, 'end', 'bench-hook');
+  };
+
+  recordHook();
+  write(path.join(repo, 'changed-after-hook.txt'), 'other byte\n'); // Same size, different hash.
+  write(path.join(repo, 'unrecorded.txt'), 'unexplained work\n');
+  const floor = { PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024) };
+  const switched = run({ ...opts, ...floor }, 'slot', a, 'bench', two);
+  assert.equal(switched.status, 0, switched.out);
+  assert.equal(receipt(a), originalLease, 'the bench still owns exactly the same lease');
+  assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+  assert.equal(read(path.join(repo, clashPath)), projectFile('two'));
+  assert(!fs.existsSync(file) && !fs.existsSync(hold) && !fs.existsSync(overflow));
+  const saved = path.join(a, 'out_bench', 'slot_leftovers', 'files');
+  assert(!fs.existsSync(path.join(saved, rel)), 'matching hook bytes did not need a copy');
+  assert.equal(read(path.join(saved, 'changed-after-hook.txt')), 'other byte\n');
+  assert.equal(read(path.join(saved, 'unrecorded.txt')), 'unexplained work\n');
+  console.log('PASS 3382: a live bench switches pins after 216 MB of its own writes without a hold');
+
+  recordHook();
+  const hash = JSON.parse(read(path.join(dir, 'write_ledger.json'))).entries.find(entry => entry.path === rel).hash;
+  call('slotrelease', a);
+  assert.match(take(b, one), /slot overflow saved and verified/);
+  assert.notEqual(receipt(b), originalLease);
+  assert.equal(read(path.join(b, 'slot_repo.txt')).trim(), repo, 'the next attempt uses the same slot');
+  const [archive] = fs.readdirSync(overflow).filter(name => name.startsWith('overflow-'));
+  const copy = path.join(overflow, archive, 'files', rel);
+  assert.equal(fs.statSync(copy).size, size);
+  assert.equal(createHash('sha256').update(fs.readFileSync(copy)).digest('hex'), hash);
+  assert(!fs.existsSync(file) && !fs.existsSync(hold));
+  call('slotrelease', b);
+  console.log('PASS 3382: the next attempt saves the same 216 MB of hook writes as verified overflow');
+}
 
 function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   const originRoot = tmp;
@@ -713,6 +796,644 @@ function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   if (result.status === 0) assert.equal(run(originEnv, 'slotrelease', next).status, 0);
   assert.match(read(path.join(dir, 'owner.txt')), /^released /m, 'the slot lease was released');
   console.log('PASS slot origin check: ' + state);
+}
+
+function pullHeadSlot({ tmp, source, attempt, run }, { one, two }) {
+  const commit = (checkout, message) => {
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', message], checkout);
+    return git(['rev-parse', 'HEAD'], checkout);
+  };
+  const makeWrapper = (dir, name, winBody, unixBody) => {
+    const file = path.join(dir, name + (windows ? '.cmd' : '.sh'));
+    write(file, windows ? `@echo off\r\n${winBody}\r\n` : `#!/bin/sh\n${unixBody}\n`);
+    if (!windows) fs.chmodSync(file, 0o755);
+    return file;
+  };
+  const makeRoot = name => {
+    const rootDir = path.join(tmp, name);
+    const origin = path.join(rootDir, 'origin.git');
+    const mirror = path.join(rootDir, 'repo-mirror.git');
+    fs.mkdirSync(rootDir, { recursive: true });
+    git(['clone', '-q', '--bare', source, origin]);
+    const env = {
+      PC_RUNNER_TEST: '1',
+      PC_TEST_HELPER: '1',
+      PC_TEST_HELPER_VT: rootDir,
+      PC_TEST_SOURCE: origin,
+      PC_TEST_MIRROR: mirror,
+      OJ_SLOT_KIND: 'gpu',
+      PC_TEST_SLOT_OWNER_PID: String(process.pid),
+    };
+    return { rootDir, origin, mirror, env };
+  };
+
+  // 1. Detached slot at a commit only reachable from refs/pull/7/head is staged, verified, and cached as refs/slot-pr-head/<sha>.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-ok');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prAnc = commit(repo, 'pr ancestor');
+    const prTip = commit(repo, 'pr head');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prTip}:refs/pull/7/head`]);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '', 'mirror starts without slot-pr-head ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '', 'mirror starts without slot-pr-stage ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prTip}`]), '', 'mirror starts without slot-published ref');
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'squash-merged PR head slot is reused without a hold');
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), result.out);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+    assert.equal(git(['--git-dir', mirror, 'rev-parse', `refs/slot-pr-head/${prTip}`]), prTip, 'mirror gains refs/slot-pr-head/<sha>');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '', 'staging ref is deleted after promotion');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prTip}`]), '', 'PR head is not stored under refs/slot-published');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+
+    // Later checks pass locally via refs/slot-pr-head/<sha> even when origin is offline.
+    git(['-C', repo, 'checkout', '-q', '--detach', prTip]);
+    const offline = path.join(rootDir, 'offline.git');
+    fs.renameSync(origin, offline);
+    const localReuse = attempt('local-reuse', 3, rootDir);
+    result = run(env, 'slot', localReuse, 'local', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(read(path.join(localReuse, 'slot_repo.txt')).trim(), repo, 'cached refs/slot-pr-head/<sha> passes locally');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+    assert.equal(run(env, 'slotrelease', localReuse).status, 0);
+    fs.renameSync(offline, origin);
+
+    // Parent A of cached tip B still stays kept even though refs/slot-pr-head/<B> is in the same mirror.
+    git(['-C', repo, 'checkout', '-q', '--detach', prAnc]);
+    const afterCached = attempt('after-cached', 4, rootDir);
+    result = run(env, 'slot', afterCached, 'aftercached', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(afterCached, 'slot_repo.txt')).trim(), repo, 'ancestor of cached PR head stays kept');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${prAnc}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prAnc);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prAnc}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prAnc}`]), '');
+    assert.equal(run(env, 'slotrelease', afterCached).status, 0);
+  }
+
+  // 2. Nothing else counts: PR ancestor, refs/voidsworn/published/* local receipt, squashed tree on main, or unpublished commit.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-negative');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    write(path.join(repo, 'squash_same_tree.txt'), 'same tree content\n');
+    git(['add', 'squash_same_tree.txt'], repo);
+    const anc = commit(repo, 'pr ancestor commit');
+    const tip = commit(repo, 'pr head tip');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${tip}:refs/pull/7/head`]);
+    // Put a squashed copy with the exact same tree as anc onto origin's main branch.
+    const squashWork = path.join(rootDir, 'squash-work');
+    git(['clone', '-q', origin, squashWork]);
+    write(path.join(squashWork, 'squash_same_tree.txt'), 'same tree content\n');
+    git(['add', 'squash_same_tree.txt'], squashWork);
+    const squashed = commit(squashWork, 'squashed PR onto main');
+    git(['--git-dir', origin, 'fetch', '-q', squashWork, `${squashed}:refs/heads/main`]);
+    // Also place a local-only receipt under refs/voidsworn/published/* in the mirror.
+    git(['--git-dir', mirror, 'fetch', '-q', repo, `${anc}:refs/voidsworn/published/${anc}`]);
+    git(['-C', repo, 'checkout', '-q', '--detach', anc]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'ancestor / local receipt / squashed tree stays held');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${anc}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), anc);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${anc}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${anc}`]), '');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 3. Unpublished local commit stays kept even when origin has refs/pull/7/head for another commit.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-unpublished');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    git(['--git-dir', origin, 'update-ref', 'refs/pull/7/head', one]);
+    const localOnly = commit(repo, 'unpublished local commit');
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'unpublished commit keeps the slot');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${localOnly}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), localOnly);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${localOnly}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${localOnly}`]), '');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 4. ls-remote failure, timeout, and staging ref delete failure all fail closed, keep the slot, and log why.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-fail');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prTip = commit(repo, 'pr head fail test');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prTip}:refs/pull/7/head`]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const failGit = makeWrapper(rootDir, 'fail-git',
+      'echo fatal: simulated pull ls-remote failure 1>&2\r\nexit /b 128',
+      'echo "fatal: simulated pull ls-remote failure" >&2\nexit 128');
+    const failAttempt = attempt('lsfail', 2, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: failGit }, 'slot', failAttempt, 'next', two);
+    assert.notEqual(result.status, 0, result.out);
+    assert.match(result.out, /could not check origin pull heads/, result.out);
+    assert.match(result.out, /simulated pull ls-remote failure/, result.out);
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'ls-remote failure does not create a hold');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'ls-remote failure keeps the slot');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '');
+
+    const hangGit = makeWrapper(rootDir, 'hang-git',
+      `"${process.execPath}" -e "setTimeout(function(){}, 30000)"`,
+      'sleep 30');
+    const timeoutAttempt = attempt('lstimeout', 3, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: hangGit, PC_TEST_PULL_LS_REMOTE_SECONDS: '1' }, 'slot', timeoutAttempt, 'next', two);
+    assert.notEqual(result.status, 0, result.out);
+    assert.match(result.out, /could not check origin pull heads/, result.out);
+    assert.match(result.out, /ran past 1 s/, result.out);
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'ls-remote timeout does not create a hold');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'ls-remote timeout keeps the slot');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '');
+
+    // Staging ref delete failure is checked, logged, and fails closed without writing a trusted ref.
+    const stageLock = path.join(mirror, 'refs', 'slot-pr-stage', `${prTip}.lock`);
+    write(stageLock, 'locked\n');
+    try {
+      const delFailAttempt = attempt('delfail', 4, rootDir);
+      result = run(env, 'slot', delFailAttempt, 'next', two);
+      assert.notEqual(result.status, 0, result.out);
+      assert.match(result.out, new RegExp(`slot pull-head ref delete failed for refs/slot-pr-stage/${prTip}`), result.out);
+      assert.match(result.out, /could not clear staging ref/, result.out);
+      assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'staging delete failure does not create a hold');
+      assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'staging delete failure keeps the slot');
+      assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    } finally {
+      fs.rmSync(stageLock, { force: true });
+    }
+  }
+
+  // 5. Moved head: remote PR head moves between ls-remote and fetch; no trusted ref is written, staging ref is cleaned, slot stays kept.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-moved');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prOld = commit(repo, 'pr head before move');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prOld}:refs/pull/7/head`]);
+    const otherWork = path.join(rootDir, 'moved-work');
+    git(['clone', '-q', origin, otherWork]);
+    git(['-C', otherWork, 'checkout', '-q', '--detach', one]);
+    const prNew = commit(otherWork, 'pr head after move');
+    git(['--git-dir', origin, 'fetch', '-q', otherWork, `${prNew}:refs/test-moved/new`]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const moveHelper = path.join(rootDir, 'move-head.js');
+    write(moveHelper, [
+      "const { spawnSync } = require('child_process');",
+      "const r = spawnSync('git', process.argv.slice(2), { encoding: 'utf8' });",
+      "if (r.stdout) process.stdout.write(r.stdout);",
+      "if (r.stderr) process.stderr.write(r.stderr);",
+      "if (r.status === 0) {",
+      `  const u = spawnSync('git', ['--git-dir', ${JSON.stringify(origin)}, 'update-ref', 'refs/pull/7/head', ${JSON.stringify(prNew)}], { encoding: 'utf8' });`,
+      "  if (u.status !== 0) { if (u.stderr) process.stderr.write(u.stderr); process.exit(u.status || 1); }",
+      "}",
+      "process.exit(r.status === null ? 1 : r.status);",
+      "",
+    ].join('\n'));
+    const moveGit = makeWrapper(rootDir, 'move-git',
+      `"${process.execPath}" "${moveHelper}" %*`,
+      `exec "${process.execPath}" "${moveHelper}" "$@"`);
+
+    const next = attempt('moved', 2, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: moveGit }, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(git(['--git-dir', origin, 'rev-parse', 'refs/pull/7/head']), prNew, 'remote PR head moved between ls-remote and fetch');
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'moved PR head keeps the slot');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${prOld}, not found after checking origin`), note);
+    assert.match(result.out, new RegExp(`slot pull-head mismatch for refs/pull/7/head: expected ${prOld}, fetched ${prNew}`), result.out);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prOld, 'moved PR head leaves slot commit untouched');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prOld}`]), '', 'moved PR head leaves no trusted ref for old sha');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prNew}`]), '', 'moved PR head leaves no trusted ref for new sha');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prOld}`]), '', 'moved PR head cleans up staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prOld}`]), '', 'moved PR head leaves no slot-published ref');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 6. Quarantine twin (Assert-QuarantinePublished / slotquarantinetrim): dry-run, fail-closed, live, and ancestor refusal.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-quarantine');
+    const qEnv = { ...env, PC_TEST_COMMAND_LINES: '' };
+    const work = path.join(rootDir, 'builder');
+    git(['clone', '-q', origin, work]);
+    const prAnc = commit(work, 'quarantine pr ancestor');
+    const prHead = commit(work, 'quarantine pr head');
+    git(['--git-dir', origin, 'fetch', '-q', work, `${prHead}:refs/pull/7/head`]);
+    git(['clone', '-q', '--bare', origin, mirror]);
+    // Keep refs/pull out of mirror (same as normal mirror fetch of refs/heads and refs/tags only).
+    const mirrorPulls = git(['--git-dir', mirror, 'for-each-ref', '--format=%(refname)', 'refs/pull']);
+    for (const ref of mirrorPulls.split(/\r?\n/).filter(Boolean)) git(['--git-dir', mirror, 'update-ref', '-d', ref]);
+
+    const slotDir = path.join(rootDir, 'slots', 'slot_gpu_1');
+    const makeQuarantine = (id, targetSha) => {
+      const archive = path.join(slotDir, 'saved-leftovers', id);
+      const qRepo = path.join(archive, 'original_repo');
+      fs.mkdirSync(archive, { recursive: true });
+      write(path.join(archive, 'released_hold.txt'), 'released fixture\n');
+      git(['clone', '-q', '--local', mirror, qRepo]);
+      git(['-C', qRepo, 'fetch', '-q', origin, 'refs/pull/7/head']);
+      git(['-C', qRepo, 'checkout', '-q', '--detach', targetSha]);
+      return archive;
+    };
+    const idHead = '1'.repeat(32);
+    const idAnc = '2'.repeat(32);
+    const archiveHead = makeQuarantine(idHead, prHead);
+    const archiveAnc = makeQuarantine(idAnc, prAnc);
+    const futureIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+
+    // Dry-run confirms exact PR head without writing refs/slot-pr-head/<sha> to mirror.
+    let result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'dry', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`would save and verify quarantined slot:.*HEAD ${prHead} confirmed on GitHub`), result.out);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prHead}`]), '', 'dry-run does not mutate mirror');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prHead}`]), '', 'dry-run leaves no staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prHead}`]), '', 'dry-run leaves no slot-published ref');
+    assert(fs.existsSync(archiveHead), 'dry-run keeps quarantine folder');
+
+    // ls-remote failure fails closed and keeps the quarantined slot.
+    const failGit = makeWrapper(rootDir, 'q-fail-git',
+      'echo fatal: quarantine pull check failed 1>&2\r\nexit /b 128',
+      'echo "fatal: quarantine pull check failed" >&2\nexit 128');
+    result = run({ ...qEnv, PC_TEST_PULL_GIT: failGit }, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'live', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, /kept quarantined slot slot_gpu_1\/1{32}.*quarantine pull check failed/, result.out);
+    assert(fs.existsSync(archiveHead), 'failed ls-remote keeps quarantine folder');
+
+    // Live run confirms exact PR head, stages + caches refs/slot-pr-head/<sha>, and trims quarantine.
+    result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'live', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`removed .*HEAD ${prHead} on GitHub`), result.out);
+    assert(!fs.existsSync(archiveHead), 'live trim removed verified quarantine');
+    assert.equal(git(['--git-dir', mirror, 'rev-parse', `refs/slot-pr-head/${prHead}`]), prHead, 'live quarantine trim caches refs/slot-pr-head/<sha>');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prHead}`]), '', 'live quarantine trim cleans up staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prHead}`]), '', 'live quarantine trim does not write refs/slot-published');
+
+    // Ancestor of refs/pull/7/head is NOT confirmed even after refs/slot-pr-head/<prHead> exists in mirror.
+    result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idAnc, 'dry', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`kept quarantined slot slot_gpu_1/2{32}.*checkout commit ${prAnc} is not confirmed on GitHub`), result.out);
+    assert(fs.existsSync(archiveAnc), 'PR ancestor quarantine stays kept');
+  }
+
+  console.log('PASS 3423 pull head slot: refs/pull/7/head staged, verified and cached as refs/slot-pr-head/<sha>; cached-tip ancestor, moved head, local receipt, squashed tree, unpublished commit, and ls-remote or delete failure keep the slot');
+}
+
+function quarantineRecovery({ tmp, source, run, runScript }, { two }) {
+  const rootDir = path.join(tmp, 'quarantine-3657');
+  const origin = path.join(rootDir, 'origin.git');
+  const mirror = path.join(rootDir, 'repo-mirror.git');
+  const relayWork = path.join(rootDir, 'relay-work');
+  const relayRemote = path.join(rootDir, 'relay-source.git');
+  const relayMirror = path.join(rootDir, 'relay2-mirror.git');
+  fs.mkdirSync(rootDir, { recursive: true });
+  git(['clone', '-q', '--bare', source, origin]);
+
+  // Advance origin/main with a tracked ship asset while keeping quarantined original_repo at published ancestor `two`.
+  const mainWork = path.join(rootDir, 'main-work');
+  const mainOnlyRel = 'godot/assets/ships/V16_37/main_only.glb';
+  const mainOnlyBytes = Buffer.from('main tracked ship bytes\n');
+  git(['clone', '-q', origin, mainWork]);
+  write(path.join(mainWork, mainOnlyRel), mainOnlyBytes);
+  git(['add', '-f', mainOnlyRel], mainWork);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '-m', 'add main ship'], mainWork);
+  git(['push', '-q', origin, 'HEAD:refs/heads/main'], mainWork);
+  git(['clone', '-q', '--bare', origin, mirror]);
+
+  const qEnv = {
+    PC_RUNNER_TEST: '1',
+    PC_TEST_HELPER: '1',
+    PC_TEST_HELPER_VT: rootDir,
+    PC_TEST_SOURCE: origin,
+    PC_TEST_MIRROR: mirror,
+    PC_TEST_RELAY2_SOURCE: relayRemote,
+    PC_TEST_COMMAND_LINES: '',
+    OJ_SLOT_KIND: 'gpu',
+    PC_TEST_SLOT_OWNER_PID: String(process.pid),
+  };
+
+  // Seed build/ copies for recovery verification.
+  const installedRel = 'godot/assets/ships/V16_37/installed.glb';
+  const installedBytes = Buffer.from('installed hull v1\n');
+  const sameSizeRel = 'godot/assets/ships/V16_37/same_size_diff.glb';
+  const buildSameSizeBytes = Buffer.from('BUILD_BYTES_1234\n');
+  const localSameSizeBytes = Buffer.from('LOCAL_BYTES_9876\n');
+  write(path.join(rootDir, 'build', installedRel), installedBytes);
+  write(path.join(rootDir, 'build', sameSizeRel), buildSameSizeBytes);
+
+  // 1. Quarantined slot checkout with unmatched ship/gen files plus build/- and main-identical files.
+  const id = 'a'.repeat(32);
+  const archive = path.join(rootDir, 'slots', 'slot_gpu_1', 'saved-leftovers', id);
+  const qRepo = path.join(archive, 'original_repo');
+  fs.mkdirSync(archive, { recursive: true });
+  write(path.join(archive, 'released_hold.txt'), 'released fixture\n');
+  git(['clone', '-q', '--local', mirror, qRepo]);
+  git(['-C', qRepo, 'checkout', '-q', '--detach', two]);
+
+  const unmatchedShipRel = 'godot/assets/ships/V16_37/unmatched_ship.glb';
+  const unmatchedShipBytes = Buffer.from('unmatched ship artifact\n');
+  const unmatchedGenRel = 'godot/gen/ships/unmatched_gen.scn';
+  const unmatchedGenBytes = Buffer.from('unmatched gen scene\n');
+  const manifestBakRel = 'godot/assets/ships/manifest.json.bak_main';
+  write(path.join(qRepo, unmatchedShipRel), unmatchedShipBytes);
+  write(path.join(qRepo, unmatchedGenRel), unmatchedGenBytes);
+  write(path.join(qRepo, sameSizeRel), localSameSizeBytes);
+  write(path.join(qRepo, installedRel), installedBytes);
+  write(path.join(qRepo, mainOnlyRel), mainOnlyBytes);
+  write(path.join(qRepo, manifestBakRel), '{"ships":{}}\n');
+
+  const futureIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+  const savesRoot = path.join(rootDir, 'board', 'saved_slot_leftovers');
+
+  // Dry mode: must NOT throw Looked, must report would save and verify, must keep quarantine and write no save.
+  let result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', id, 'dry', futureIso);
+  assert.equal(result.status, 0, result.out);
+  assert(!/Looked/i.test(result.out), 'dry quarantine trim must not hit Looked error: ' + result.out);
+  assert(!/kept quarantined slot/i.test(result.out), 'dry quarantine trim must not keep valid quarantine: ' + result.out);
+  assert.match(result.out, new RegExp(`would save and verify quarantined slot:.*HEAD ${two} confirmed on GitHub`), result.out);
+  assert(fs.existsSync(archive), 'dry mode keeps quarantine folder');
+  assert(!fs.existsSync(savesRoot), 'dry mode does not create board/saved_slot_leftovers');
+
+  // Live mode: must save and verify unmatched ship/gen files while skipping build/- and main-identical copies.
+  result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', id, 'live', futureIso);
+  assert.equal(result.status, 0, result.out);
+  assert(!/Looked/i.test(result.out), 'live quarantine trim must not hit Looked error: ' + result.out);
+  assert.match(result.out, new RegExp(`removed .*HEAD ${two} on GitHub`), result.out);
+  assert.match(result.out, /slot quarantine freed bytes: [1-9][0-9]*/, result.out);
+  assert(!fs.existsSync(archive), 'live mode removes verified quarantine folder');
+
+  const savedDirs = fs.readdirSync(savesRoot);
+  assert.equal(savedDirs.length, 1, 'exactly one quarantine leftover save directory');
+  const savedDir = path.join(savesRoot, savedDirs[0]);
+  assert.deepEqual(fs.readFileSync(path.join(savedDir, 'files', unmatchedShipRel)), unmatchedShipBytes, 'unmatched ship file saved and verified');
+  assert.deepEqual(fs.readFileSync(path.join(savedDir, 'files', unmatchedGenRel)), unmatchedGenBytes, 'unmatched gen file saved and verified');
+  assert.deepEqual(fs.readFileSync(path.join(savedDir, 'files', sameSizeRel)), localSameSizeBytes, 'same-size differing ship file saved and verified');
+  assert(fs.existsSync(path.join(savedDir, 'quarantine', 'released_hold.txt')), 'quarantine evidence preserved');
+  assert(!fs.existsSync(path.join(savedDir, 'files', installedRel)), 'build-identical ship file recognized as explained');
+  assert(!fs.existsSync(path.join(savedDir, 'files', mainOnlyRel)), 'main-identical ship file recognized as explained');
+  assert(!fs.existsSync(path.join(savedDir, 'files', manifestBakRel)), 'main-identical manifest backup recognized as explained');
+
+  // 2. Direct Set-StrictMode -Version Latest proof for New-SlotRelayProbe, Test-SlotRecoveryRelayCopy, and Test-SlotRecoveryCopy.
+  const attemptDir = path.join(rootDir, 'job3657', 'out_20261211_100001_1');
+  const slotDir = path.join(rootDir, 'slots', 'slot_gpu_2');
+  const relayRef = 'pc-out-job3657';
+  const relayTree = path.basename(attemptDir);
+  const relayedRel1 = 'godot/assets/ships/V16_37/relayed_one.glb';
+  const relayedRel2 = 'godot/assets/ships/V16_37/relayed_two.glb';
+  const relayedWrongRel = 'godot/assets/ships/V16_37/relayed_wrong.glb';
+  const relayedBytes1 = Buffer.from('confirmed relay payload one\n');
+  const relayedBytes2 = Buffer.from('confirmed relay payload two\n');
+  const relayedRemoteWrongBytes = Buffer.from('REMOTE_WRONG_1234\n');
+  const relayedLocalWrongBytes = Buffer.from('LOCAL_WRONG_98765\n');
+  assert.equal(relayedRemoteWrongBytes.length, relayedLocalWrongBytes.length);
+
+  fs.mkdirSync(attemptDir, { recursive: true });
+  write(path.join(attemptDir, 'relay_receipt.txt'), `relay2/${relayRef} ${relayTree}\n`);
+  write(path.join(slotDir, 'last_use.txt'), `attempt ${attemptDir}\nname new\n`);
+
+  git(['init', '-q', '-b', relayRef, relayWork], rootDir);
+  const relayFilesRoot = path.join(relayWork, relayTree, 'out_new', 'slot_leftovers', 'files');
+  write(path.join(relayFilesRoot, relayedRel1), relayedBytes1);
+  write(path.join(relayFilesRoot, relayedRel2), relayedBytes2);
+  write(path.join(relayFilesRoot, relayedWrongRel), relayedRemoteWrongBytes);
+  git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'seed relay leftovers'], relayWork);
+  git(['clone', '-q', '--bare', relayWork, relayRemote], rootDir);
+  git(['clone', '-q', '--mirror', relayRemote, relayMirror], rootDir);
+
+  const probeDir = path.join(rootDir, 'probe_files');
+  const fUnmatched = path.join(probeDir, 'unmatched.glb');
+  const fRelayed1 = path.join(probeDir, 'relayed_one.glb');
+  const fRelayed2 = path.join(probeDir, 'relayed_two.glb');
+  const fWrong = path.join(probeDir, 'relayed_wrong.glb');
+  const fInstalled = path.join(probeDir, 'installed.glb');
+  const fMain = path.join(probeDir, 'main_only.glb');
+  write(fUnmatched, unmatchedShipBytes);
+  write(fRelayed1, relayedBytes1);
+  write(fRelayed2, relayedBytes2);
+  write(fWrong, relayedLocalWrongBytes);
+  write(fInstalled, installedBytes);
+  write(fMain, mainOnlyBytes);
+
+  // Load real functions from opus_job_head.ps1 without running switch ($Action), then enable Set-StrictMode -Version Latest.
+  const headText = fs.readFileSync(headScript, 'utf8');
+  const switchIdx = headText.search(/\r?\nswitch \(\$Action\) \{/);
+  assert(switchIdx > 0, 'found switch ($Action) in opus_job_head.ps1');
+  const headLibPath = path.join(rootDir, 'opus_job_head_lib.ps1');
+  const escapedJobsDir = jobs.replace(/'/g, "''");
+  fs.writeFileSync(headLibPath, headText.slice(0, switchIdx).replace(/\$PSScriptRoot/g, `'${escapedJobsDir}'`) + '\n');
+
+  const strictHarness = path.join(rootDir, 'strict_probe_test.ps1');
+  const psLit = s => `'${s.replace(/'/g, "''")}'`;
+  write(strictHarness, [
+    `$ErrorActionPreference = 'Stop'`,
+    `. ${psLit(headLibPath)} live`,
+    `Set-StrictMode -Version Latest`,
+    `function Assert-Eq($actual, $expected, $label) { if ($actual -ne $expected) { throw "ASSERT FAILED ($label): expected '$expected', got '$actual'" } }`,
+    `# pwsh 7.x ConditionalWeakTable implements IEnumerable: Get-SlotRelayProbeTable must never unroll to $null when empty`,
+    `$tbl0 = Get-SlotRelayProbeTable`,
+    `if (-not ($tbl0 -is [Runtime.CompilerServices.ConditionalWeakTable[object,object]])) { throw 'empty Get-SlotRelayProbeTable returned null or wrong type' }`,
+    `$fUnmatched = Get-Item -LiteralPath ${psLit(fUnmatched)} -Force`,
+    `$fRelayed1 = Get-Item -LiteralPath ${psLit(fRelayed1)} -Force`,
+    `$fRelayed2 = Get-Item -LiteralPath ${psLit(fRelayed2)} -Force`,
+    `$fWrong = Get-Item -LiteralPath ${psLit(fWrong)} -Force`,
+    `$fInstalled = Get-Item -LiteralPath ${psLit(fInstalled)} -Force`,
+    `$fMain = Get-Item -LiteralPath ${psLit(fMain)} -Force`,
+    `# Guard null, non-hashtable, and incomplete probe hashtables under StrictMode`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} $null) $false 'null probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} 'bad') $false 'string probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{}) $false 'empty probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Use = @{} }) $false 'empty use probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Looked = $true }) $false 'looked-only probe'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} @{ Looked = $true; Blobs = 'bad' }) $false 'bad blobs probe'`,
+    `# Blocker 1: incomplete or ungrounded probes with Looked/Checked/Confirmed=$true and matching blob must NEVER short-circuit to $true`,
+    `$relayedSha1 = Get-BlobSha $fRelayed1.FullName`,
+    `$matchDict = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)`,
+    `$matchDict[${psLit(relayedRel1)}] = $relayedSha1`,
+    `$validUse = Get-SlotLastUse ${psLit(slotDir)}`,
+    `$fakeTip = 'a' * 40`,
+    `$validRef = ${psLit(`relay2/${relayRef}`)}`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Looked = $true; Blobs = $matchDict; Checked = $true; Confirmed = $true }) $false 'missing Use/Tip/Ref keys rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $null; Looked = $true; Blobs = $matchDict; Tip = ''; Ref = ''; Checked = $true; Confirmed = $true }) $false 'null Use and empty Tip/Ref rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = @{}; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'empty Use hashtable rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = @{ attempt = 'relative'; name = 'new' }; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'relative Use attempt rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = 'not-a-sha'; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'non-sha Tip rejected'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = 'not-a-relay'; Checked = $true; Confirmed = $true }) $false 'invalid Ref rejected'`,
+    `# Run 2 blocker: complete 7-key spoofed probe with real rooted Use, typed Blobs, syntactically valid unrelated Ref, 40-hex Tip, and Looked/Checked/Confirmed=$true must fail closed without touching origin`,
+    `$origLsRemote = (Get-Item Function:Invoke-LsRemote).ScriptBlock`,
+    `Set-Item Function:Invoke-LsRemote -Value { param($ref, $seconds) throw "unexpected Invoke-LsRemote call for $ref" }`,
+    `try {`,
+    `  $unrelatedRef = 'relay2/pc-out-unrelated'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $matchDict; Tip = $fakeTip; Ref = $unrelatedRef; Checked = $true; Confirmed = $true }) $false 'spoofed 7-key probe with unrelated Ref rejected'`,
+    `  $tamperedPre = New-SlotRelayProbe $validUse`,
+    `  $tamperedPre['Looked'] = $true; $tamperedPre['Blobs'] = $matchDict; $tamperedPre['Tip'] = $fakeTip; $tamperedPre['Ref'] = $unrelatedRef; $tamperedPre['Checked'] = $true; $tamperedPre['Confirmed'] = $true`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $tamperedPre) $false 'pre-lookup tampered genuine probe rejected'`,
+    `} finally { Set-Item Function:Invoke-LsRemote -Value $origLsRemote }`,
+    `# Blocker 2a: OrderedDictionary and plain hashtable Blobs must fail closed without throwing on ContainsKey under PS 5.1 StrictMode`,
+    `$orderedBlobs = [ordered]@{ ${psLit(relayedRel1)} = $relayedSha1 }`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = $orderedBlobs; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'ordered dictionary Blobs rejected without throw'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} @{ Use = $validUse; Looked = $true; Blobs = @{ ${psLit(relayedRel1)} = $relayedSha1 }; Tip = $fakeTip; Ref = $validRef; Checked = $true; Confirmed = $true }) $false 'plain hashtable Blobs rejected without throw'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '') $false '3-arg recovery copy unmatched'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '' $null) $false '4-arg null recovery copy unmatched'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fInstalled ${psLit(installedRel)} '' $null) $true 'build match with null probe'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fMain ${psLit(mainOnlyRel)} '' $null) $true 'main match with null probe'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fInstalled 'godot/.stage7-replaced-test/previous/V16_37/installed.glb' '' $null) $false 'stage7 rollback never recovery-explained'`,
+    `# Verify New-SlotRelayProbe initializes all fields`,
+    `$probe = New-SlotRelayProbe (Get-SlotLastUse ${psLit(slotDir)})`,
+    `$tblN = Get-SlotRelayProbeTable`,
+    `if (-not ($tblN -is [Runtime.CompilerServices.ConditionalWeakTable[object,object]]) -or -not [object]::ReferenceEquals($tbl0, $tblN)) { throw 'populated Get-SlotRelayProbeTable unrolled or changed instance' }`,
+    `foreach ($k in @('Use', 'Looked', 'Blobs', 'Tip', 'Ref', 'Checked', 'Confirmed')) { if (-not $probe.ContainsKey($k)) { throw "missing key $k" } }`,
+    `Assert-Eq $probe['Looked'] $false 'initial Looked'`,
+    `Assert-Eq $probe['Checked'] $false 'initial Checked'`,
+    `Assert-Eq $probe['Confirmed'] $false 'initial Confirmed'`,
+    `# Unmatched and wrong-bytes files return $false without prematurely confirming origin`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fUnmatched ${psLit(unmatchedShipRel)} '' $probe) $false 'unmatched with relay probe'`,
+    `Assert-Eq $probe['Looked'] $true 'Looked set after first check'`,
+    `Assert-Eq $probe['Checked'] $false 'origin not checked on unmatched file'`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fWrong ${psLit(relayedWrongRel)} '' $probe) $false 'same-size wrong bytes rejected'`,
+    `Assert-Eq $probe['Checked'] $false 'origin not checked on wrong-bytes file'`,
+    `# Confirmed relay match returns $true and caches origin confirmation`,
+    `Assert-Eq (Test-SlotRecoveryCopy $fRelayed1 ${psLit(relayedRel1)} '' $probe) $true 'confirmed relay copy 1'`,
+    `Assert-Eq $probe['Checked'] $true 'Checked set after origin confirm'`,
+    `Assert-Eq $probe['Confirmed'] $true 'Confirmed true after origin confirm'`,
+    `Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed2 ${psLit(relayedRel2)} $probe) $true 'confirmed relay copy 2 reuses probe'`,
+    `# Post-confirmation tampering of Ref, Tip, Blobs, or Use must fail closed without calling origin`,
+    `Set-Item Function:Invoke-LsRemote -Value { param($ref, $seconds) throw "unexpected Invoke-LsRemote call on tampered probe for $ref" }`,
+    `try {`,
+    `  $savedRef = $probe['Ref']; $savedTip = $probe['Tip']; $savedBlobs = $probe['Blobs']`,
+    `  $probe['Ref'] = 'relay2/pc-out-unrelated'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'post-confirm swapped Ref rejected'`,
+    `  $probe['Ref'] = $savedRef; $probe['Tip'] = 'b' * 40`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'post-confirm swapped Tip rejected'`,
+    `  $probe['Tip'] = $savedTip; $probe['Blobs'] = $matchDict`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'post-confirm swapped Blobs dict rejected'`,
+    `  $probe['Blobs'] = $savedBlobs; $probe['Blobs'][${psLit(unmatchedShipRel)}] = Get-BlobSha $fUnmatched.FullName`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fUnmatched ${psLit(unmatchedShipRel)} $probe) $false 'in-place injected blob key rejected'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place blob count mismatch rejected'`,
+    `  $null = $probe['Blobs'].Remove(${psLit(unmatchedShipRel)})`,
+    `  $probe['Blobs'][${psLit(relayedRel1)}] = 'c' * 40`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place overwritten blob sha rejected'`,
+    `  $probe['Blobs'][${psLit(relayedRel1)}] = $relayedSha1`,
+    `  $relayedSha2 = Get-BlobSha $fRelayed2.FullName`,
+    `  $probe['Blobs'][${psLit(relayedRel2)}] = 'd' * 40`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place overwritten sibling blob sha rejects untouched row'`,
+    `  $null = $probe['Blobs'].Remove(${psLit(relayedRel2)})`,
+    `  $probe['Blobs'][${psLit(unmatchedShipRel)}] = Get-BlobSha $fUnmatched.FullName`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'same-count swapped sibling blob key rejects untouched row'`,
+    `  $null = $probe['Blobs'].Remove(${psLit(unmatchedShipRel)})`,
+    `  $probe['Blobs'][${psLit(relayedRel2)}] = $relayedSha2`,
+    `  $probe['Use']['name'] = 'other'`,
+    `  Assert-Eq (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $probe) $false 'in-place mutated Use rejected'`,
+    `} finally { Set-Item Function:Invoke-LsRemote -Value $origLsRemote }`,
+    `Write-Output 'STRICT_PROBE_PASS'`,
+  ].join('\n') + '\n');
+
+  result = runScript(strictHarness, qEnv);
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /STRICT_PROBE_PASS/, result.out);
+
+  // Move origin relay tip without updating local relay mirror: fresh probe MUST fail origin ls-remote check!
+  write(path.join(relayWork, 'moved.txt'), 'tip advanced\n');
+  git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'move origin tip'], relayWork);
+  git(['--git-dir', relayRemote, 'fetch', '-q', relayWork, `+${relayRef}:refs/heads/${relayRef}`], rootDir);
+
+  const staleHarness = path.join(rootDir, 'strict_probe_stale.ps1');
+  write(staleHarness, [
+    `$ErrorActionPreference = 'Stop'`,
+    `. ${psLit(headLibPath)} live`,
+    `Set-StrictMode -Version Latest`,
+    `$fRelayed1 = Get-Item -LiteralPath ${psLit(fRelayed1)} -Force`,
+    `$stale = New-SlotRelayProbe (Get-SlotLastUse ${psLit(slotDir)})`,
+    `if (Test-SlotRecoveryCopy $fRelayed1 ${psLit(relayedRel1)} '' $stale) { throw 'stale relay tip must not confirm' }`,
+    `if (-not $stale['Checked'] -or $stale['Confirmed']) { throw 'stale relay probe state wrong' }`,
+    `$stale['Confirmed'] = $true`,
+    `if (Test-SlotRecoveryRelayCopy $fRelayed1 ${psLit(relayedRel1)} $stale) { throw 'tampered Confirmed=$true on failed probe must not confirm' }`,
+    `Write-Output 'STRICT_STALE_PASS'`,
+  ].join('\n') + '\n');
+
+  result = runScript(staleHarness, qEnv);
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /STRICT_STALE_PASS/, result.out);
+
+  // Blocker 2b: Get-SlotUnexplained under Set-StrictMode -Version Latest with missing/partial last_use.txt and legacy ships_copied.txt.
+  const strictSlot = path.join(rootDir, 'slots', 'slot_gpu_3');
+  const strictRepo = path.join(strictSlot, 'repo');
+  const legacyFleetRel = 'godot/assets/ships/V16_37/legacy_fleet.glb';
+  const legacyFleetBytes = Buffer.from('legacy fleet copy bytes\n');
+  const strictUnmatchedRel = 'godot/assets/ships/V16_37/unmatched_strict.glb';
+  const strictUnmatchedBytes = Buffer.from('strict unexplained ship bytes\n');
+  fs.mkdirSync(strictSlot, { recursive: true });
+  git(['clone', '-q', '--local', mirror, strictRepo]);
+  git(['-C', strictRepo, 'checkout', '-q', '--detach', two]);
+  write(path.join(strictRepo, installedRel), installedBytes);
+  write(path.join(strictRepo, legacyFleetRel), legacyFleetBytes);
+  write(path.join(strictRepo, strictUnmatchedRel), strictUnmatchedBytes);
+  const legacyFleetSha = createHash('sha256').update(legacyFleetBytes).digest('hex');
+
+  const unexplainedHarness = path.join(rootDir, 'strict_unexplained_test.ps1');
+  write(unexplainedHarness, [
+    `$ErrorActionPreference = 'Stop'`,
+    `. ${psLit(headLibPath)} live`,
+    `Set-StrictMode -Version Latest`,
+    `$slot = ${psLit(strictSlot)}`,
+    `$repo = ${psLit(strictRepo)}`,
+    `# Case 1: no write_ledger.json and no last_use.txt (Get-SlotLastUse returns empty hashtable)`,
+    `$rows1 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows1 -join '|') -cne ('new: ' + ${psLit(legacyFleetRel)} + '|new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows1: " + ($rows1 -join ',')) }`,
+    `# Case 2: partial last_use.txt with attempt only (missing name key)`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'last_use.txt'), ('attempt ' + ${psLit(attemptDir)} + "\`n"))`,
+    `$rows2 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows2 -join '|') -cne ('new: ' + ${psLit(legacyFleetRel)} + '|new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows2: " + ($rows2 -join ',')) }`,
+    `# Case 3: legacy ships_copied.txt fallback without write_ledger.json explains recorded fleet file without StrictMode error`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'last_use.txt'), ('attempt ' + ${psLit(attemptDir)} + "\`nname new\`n"))`,
+    `$stamp = Get-SlotUseStamp $slot`,
+    `[IO.File]::WriteAllText((Join-Path $slot 'ships_copied.txt'), "last use $stamp\`n${legacyFleetSha} ${legacyFleetBytes.length} ${legacyFleetRel}\`n")`,
+    `$rows3 = @(Get-SlotUnexplained $repo $slot $null $null -CheckRecoveryCopies)`,
+    `if (($rows3 -join '|') -cne ('new: ' + ${psLit(strictUnmatchedRel)})) { throw ("unexpected rows3: " + ($rows3 -join ',')) }`,
+    `Write-Output 'STRICT_UNEXPLAINED_PASS'`,
+  ].join('\n') + '\n');
+
+  result = runScript(unexplainedHarness, qEnv);
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /STRICT_UNEXPLAINED_PASS/, result.out);
+
+  console.log('PASS 3657 quarantine & strict relay probe: unmatched ship/gen files save and verify without Looked error, build/main copies explain, and New-SlotRelayProbe passes under StrictMode');
 }
 
 function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
@@ -1021,12 +1742,14 @@ function importCache({ tmp, vt, attempt, slot, run, runScript }, { one, two, scr
 }
 
 function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
-  const exe = path.join(tmp, 'godot-fixture.exe');
+  const exe = path.join(tmp, 'godot-fixture_console.exe');
+  const engine = path.join(tmp, 'godot-fixture.exe');
   const tools1 = path.join(vt, 'tools_live', 'old', 'hashes.txt');
   const tools2 = path.join(vt, 'tools_live', 'current', 'hashes.txt');
-  write(exe, 'engine bytes');
-  write(tools1, 'verified tool manifest\n');
-  write(tools2, read(tools1));
+  write(exe, 'console wrapper bytes');
+  write(engine, 'engine bytes');
+  write(tools1, 'old gpu_slots.js hash\n');
+  write(tools2, 'new gpu_slots.js hash\n');
   const env = { PC_GPU_QUEUE_JOB: 'checkpoint.bat', PC_GPU_QUEUE_BATCH_SHA: 'a'.repeat(64), PC_PREPARED_TOOLS_VERSION: 'old' };
   const call = (opts, ...args) => {
     const r = run({ ...env, ...opts }, ...args);
@@ -1036,16 +1759,18 @@ function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
   const old = attempt('opus3297-checkpoint', 1), next = attempt('opus3297-checkpoint', 2);
   const repo = path.join(slot('slot_gpu_2'), 'repo');
   const cache = path.join(repo, 'godot/.godot/imported'), artifact = path.join(cache, 'fixture.res');
+  const localInput = path.join(repo, 'godot', 'fixture.png.import');
   call({ OJ_SLOT_AVOID: 'slot_gpu_1' }, 'slot', old, 'new', two);
   write(path.join(cache, 'fixture.md5'), 'asset metadata');
   write(artifact, 'complete result');
+  write(localInput, 'original import settings');
   const phase = (att, verb, opts) => call(opts, 'slotimport', att, verb, path.join(repo, 'godot'), exe);
   phase(old, 'checkpoint');
   call({}, 'slotrelease', old);
   const retry = { PC_GPU_QUEUE_RESUME: '1', PC_PREPARED_TOOLS_VERSION: 'current' };
   call(retry, 'slot', next, 'new', two);
   assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'prefer the previous checkpoint slot over an earlier free slot');
-  assert.equal(phase(next, 'resume', retry), 'verified import checkpoint', 'identical tool bytes can cross a tools_live version change');
+  assert.equal(phase(next, 'resume', retry), 'verified import checkpoint', 'a changed manifest does not matter if the import inputs match');
   if (windows) {
     const result = runScript(path.join(jobs, '..', 'run_timeout.ps1'), { ...env, ...retry, PC_RUNNER_TEST: '1',
       PC_TEST_GPU_ROOT: vt, PC_TEST_TIMEOUT_LOG: path.join(tmp, 'checkpoint-tmo.txt'), OJ_OUT: next,
@@ -1053,13 +1778,140 @@ function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
     assert.equal(result.status, 0, result.out);
     assert.match(result.out, /resumed from a verified import checkpoint/, 'the watchdog did not try to execute the fake engine');
   }
-  write(tools2, 'different tool manifest\n');
-  assert.equal(phase(next, 'resume', retry), 'warm import', 'changed tools require an actual import');
+  write(localInput, 'changed import settings');
+  assert.equal(phase(next, 'resume', retry), 'warm import', 'a changed local project input requires an actual import');
+  phase(next, 'checkpoint', retry);
+  write(engine, 'different engine bytes');
+  assert.equal(phase(next, 'resume', retry), 'warm import', 'the console wrapper alone does not identify the importer');
   phase(next, 'checkpoint', retry);
   write(artifact, 'different cache');
   assert.equal(phase(next, 'resume', retry), 'warm import', 'stale cache bytes require an actual import');
   call({}, 'slotrelease', next);
-  console.log('PASS 3297: verified import checkpoint follows an old-tools retry and refuses changed tools or cache bytes');
+  console.log('PASS 3394: an import checkpoint survives a changed tools manifest and rejects changed settings, engine or cache bytes');
+}
+
+function freshAttemptCheckpoint({ tmp, vt, attempt, run, runScript }, { two }) {
+  const exe = path.join(tmp, 'godot-fresh_console.exe');
+  const engine = path.join(tmp, 'godot-fresh.exe');
+  write(exe, 'fresh console wrapper bytes');
+  write(engine, 'fresh engine bytes');
+  const queueJob = 'q_gpu3065r6_trim_fixture.bat';
+  const queueToken1 = '00000000-0000-0000-0000-000000003394';
+  const queueToken2 = '00000000-0000-0000-0000-000000003395';
+  const env = { PC_GPU_QUEUE_JOB: queueJob, PC_GPU_QUEUE_BATCH_SHA: 'b'.repeat(64), PC_PREPARED_TOOLS_VERSION: 'old' };
+  const call = (opts, ...args) => {
+    const r = run({ ...env, ...opts }, ...args);
+    assert.equal(r.status, 0, r.out);
+    return r.out.trim();
+  };
+  const stageInputs = (repo, glbBytes = 'installed v16 glb bytes') => {
+    write(path.join(repo, 'godot/gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
+    write(path.join(repo, 'godot/assets/ships/V16_37/V16_37.glb'), glbBytes);
+  };
+  const phase = (att, repo, verb, opts = {}) => call(opts, 'attemptimport', att, verb, path.join(repo, 'godot'), exe);
+
+  // Attempt 1: fresh out_<stamp> checkout (OJ_SLOTS=0), runs import and writes checkpoint.
+  const a1 = attempt('opus3065', 1);
+  call({}, 'checkout', a1, 'head', two);
+  const r1 = path.join(a1, 'head');
+  stageInputs(r1);
+  assert.equal(phase(a1, r1, 'begin'), 'cold import, full');
+  const c1 = path.join(r1, 'godot/.godot/imported');
+  write(path.join(c1, 'V16_37.glb-abc.md5'), 'source_md5="0123456789abcdef0123456789abcdef"\n');
+  write(path.join(c1, 'V16_37.glb-abc.scn'), 'imported ship mesh bytes');
+  write(path.join(r1, 'godot/.godot/global_script_class_cache.cfg'), 'list=[]\n');
+  write(path.join(r1, 'godot/assets/ships/V16_37/V16_37.glb.import'), '[remap]\nvalid=true\n');
+  phase(a1, r1, 'checkpoint');
+  const proof1 = JSON.parse(read(path.join(r1, 'godot/.godot/slot_import.json')));
+  assert.equal(proof1.version, 2);
+  assert.equal(proof1.checkout, 'head');
+  assert.deepEqual(proof1.generated_sidecars, ['godot/assets/ships/V16_37/V16_37.glb.import']);
+  assert(!fs.existsSync(path.join(r1, 'godot/.godot/slot_import_inputs.json')), 'temporary inputs file is removed after checkpoint');
+
+  // Pilot swap mutates a1's ship GLB without touching .godot or the generated sidecar.
+  write(path.join(r1, 'godot/assets/ships/V16_37/V16_37.glb'), 'pilot swapped bytes that must stay private');
+
+  // While a1 has no done.txt (still running), a2 must not borrow from it.
+  const retry = { PC_GPU_QUEUE_RESUME: '1', PC_PREPARED_TOOLS_VERSION: 'current' };
+  const a2 = attempt('opus3065', 2);
+  call(retry, 'checkout', a2, 'head', two);
+  const r2 = path.join(a2, 'head');
+  stageInputs(r2);
+  assert.equal(phase(a2, r2, 'resume', retry), 'cold import, full', 'an unended sibling attempt is never used as a donor');
+
+  // Mark a1 requeued and ended with its attempt lease file present and unlocked.
+  write(path.join(a1, '.voidsworn-attempt-active'), 'released\n');
+  write(path.join(a1, 'done.txt'), 'REQUEUED: requeued on current tools\n');
+
+  // Attempt 3: fresh out_<stamp> folder after tools_live move reuses a1's verified import without leaking pilot bytes.
+  const a3 = attempt('opus3065', 3);
+  call(retry, 'checkout', a3, 'head', two);
+  const r3 = path.join(a3, 'head');
+  stageInputs(r3);
+  assert.equal(phase(a3, r3, 'resume', retry), 'verified import checkpoint',
+    'fresh out_<stamp> attempt reuses previous attempt import across a tools_live change');
+  assert.equal(read(path.join(r3, 'godot/.godot/imported/V16_37.glb-abc.scn')), 'imported ship mesh bytes');
+  assert.equal(read(path.join(r3, 'godot/assets/ships/V16_37/V16_37.glb.import')), '[remap]\nvalid=true\n');
+  assert.equal(read(path.join(r3, 'godot/assets/ships/V16_37/V16_37.glb')), 'installed v16 glb bytes',
+    'pilot copy in donor never leaks into the resumed attempt');
+  write(path.join(r3, 'godot/.godot/imported/V16_37.glb-abc.scn'), 'private edit in attempt 3');
+  assert.equal(read(path.join(c1, 'V16_37.glb-abc.scn')), 'imported ship mesh bytes',
+    'copied import cache is private to the new attempt');
+
+  // Attempt 4: Windows watchdog skips fake Godot via verified checkpoint and records CPU progress for the attempt.
+  if (windows) {
+    const a4 = attempt('opus3065', 4);
+    call(retry, 'checkout', a4, 'head', two);
+    const r4 = path.join(a4, 'head');
+    stageInputs(r4);
+    const result = runScript(path.join(jobs, '..', 'run_timeout.ps1'), {
+      ...env, ...retry, PC_RUNNER_TEST: '1', PC_TEST_GPU_ROOT: vt,
+      PC_TEST_TIMEOUT_LOG: path.join(tmp, 'fresh-checkpoint-tmo.txt'),
+      OJ_OUT: a4, PC_GPU_MODE: 'none', PC_GPU_QUEUE_TOKEN: queueToken1, TMO_STEP: 'head import',
+      TMO_ARGS: `120 "${exe}" --headless --path "${path.join(r4, 'godot')}" --import`,
+    });
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, /resumed from a verified import checkpoint/,
+      'the watchdog reused the previous attempt import without running the fake engine');
+    assert.equal(read(path.join(r4, 'godot/.godot/imported/V16_37.glb-abc.scn')), 'imported ship mesh bytes');
+    const prog = JSON.parse(read(path.join(vt, 'queue', 'logs', `${queueJob}.gpu-started.json`)));
+    assert.equal(prog.queueToken, queueToken1, 'verified checkpoint resume also records step progress');
+  }
+
+  // Attempt 5: fail closed when payload, engine, or donor cache changes, or when donor attempt lease is held.
+  const a5 = attempt('opus3065', 5);
+  call(retry, 'checkout', a5, 'head', two);
+  const r5 = path.join(a5, 'head');
+  stageInputs(r5, 'changed installed v16 glb bytes');
+  assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full', 'changed ship payload forces a fresh import');
+  stageInputs(r5, 'installed v16 glb bytes');
+  write(engine, 'different fresh engine bytes');
+  assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full', 'changed Godot engine forces a fresh import');
+  write(engine, 'fresh engine bytes');
+  write(path.join(c1, 'V16_37.glb-abc.scn'), 'tampered donor cache bytes');
+  assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full', 'tampered donor cache bytes are rejected');
+  write(path.join(c1, 'V16_37.glb-abc.scn'), 'imported ship mesh bytes');
+  // Hold a1's attempt lease exclusively in a short-lived PowerShell child to verify donor lock skipping.
+  const leasePath = path.join(a1, '.voidsworn-attempt-active');
+  const lockReady = path.join(tmp, 'donor-lease-ready.txt');
+  const lockStop = path.join(tmp, 'donor-lease-stop.txt');
+  const holder = spawn(shell, ['-NoProfile', '-Command',
+    `$f = [IO.File]::Open('${leasePath.replace(/'/g, "''")}', 'Open', 'ReadWrite', 'None'); ` +
+    `[IO.File]::WriteAllText('${lockReady.replace(/'/g, "''")}', 'locked'); ` +
+    `$end = [DateTime]::UtcNow.AddSeconds(30); while ([DateTime]::UtcNow -lt $end -and -not [IO.File]::Exists('${lockStop.replace(/'/g, "''")}')) { Start-Sleep -Milliseconds 50 }; ` +
+    `$f.Dispose()`], { stdio: 'ignore' });
+  try {
+    assert(waitFor(() => fs.existsSync(lockReady), 10000), 'donor lease holder started');
+    assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full',
+      'a donor whose attempt lease is held is skipped instead of racing cleanup or a live attempt');
+  } finally {
+    write(lockStop, 'stop');
+    waitFor(() => holder.exitCode !== null, 5000);
+    if (holder.exitCode === null && holder.pid) killTestPid(holder.pid, 'SIGKILL');
+  }
+  assert.equal(phase(a5, r5, 'resume', { ...retry, PC_GPU_QUEUE_TOKEN: queueToken2 }), 'verified import checkpoint',
+    'once the donor lease is free again, the fresh attempt reuses the verified checkpoint');
+  console.log('PASS 3394 run 2: fresh out_<stamp> attempt reuses verified donor import across tools_live changes, keeps pilot copies private, and fails closed on payload/engine/cache changes or a held donor lease');
 }
 
 async function heldSlots({ tmp, env, attempts, run, runScript, startReset, sleeper }, { one, two }) {
@@ -1280,6 +2132,34 @@ function healSlotCopies({ vt, attempt, slot, run }, { two }) {
   assert.equal(read(path.join(original, toolsBackup)), '{"ships":{"fixture":1}}\n');
   assert.equal(read(path.join(original, 'godot/.godot/cache')), 'rebuildable');
   console.log('PASS 3297: over-cap copies and caches move aside without a ZIP, but a single unique manifest keeps the hold');
+}
+
+function healAgedFailedHold({ attempt, slot, run }, { two }) {
+  // Audit Dec 8: a failed GPU attempt whose owner no longer matches (here owner.txt is gone) must not hold the slot
+  // forever; past two hours it is released with its evidence kept, like any other unowned hold.
+  const holdEnv = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const entrant = attempt('dec8_failed_aged', 1);
+  let r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
+  const first = slot('slot_gpu_1');
+  write(path.join(first, 'repo', 'failed-output.bin'), Buffer.from([0, 8, 255]));
+  fs.rmSync(path.join(first, 'owner.txt'), { force: true });
+  const hold = path.join(first, 'hold.txt');
+  write(hold, `Failed GPU attempt ${'d'.repeat(32)}.\nlast use: ${entrant} new\n`);
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /failed attempt does not match the slot owner and last use/, r.out);
+  assert(fs.existsSync(hold), 'a young unmatched failed attempt is kept');
+  const overTwoHours = new Date(Date.now() - 7201000);
+  fs.utimesSync(hold, overTwoHours, overTwoHours);
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /released: unowned hold aged at least two hours/, r.out);
+  assert(!fs.existsSync(hold), 'the aged ownerless failed attempt is released: ' + r.out);
+  const saved = path.join(first, 'saved-leftovers');
+  const kept = path.join(saved, fs.readdirSync(saved)[0]);
+  assert.deepEqual(fs.readFileSync(path.join(kept, 'original_repo', 'failed-output.bin')), Buffer.from([0, 8, 255]));
+  assert(fs.existsSync(path.join(kept, 'released_hold.txt')));
+  console.log('PASS audit Dec 8: an aged failed attempt with no matching owner is released with its evidence kept');
 }
 
 function overflowSlot({ tmp, vt, attempt, slot, run }, { two }, kind = 'gpu') {
@@ -1749,15 +2629,20 @@ const cases = {
   stray,
   overlay,
   benchHook,
+  benchPinSwitch,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
+  pullHead: pullHeadSlot,
+  quarantineRecovery,
   publication: codexPublished,
   pins: comparePins,
   base: baseConflict,
   fleet: warmFleet,
   imports: importCache,
   checkpoint: resumeImport,
+  freshCheckpoint: freshAttemptCheckpoint,
   holds: heldSlots,
   heal: healSlotCopies,
+  healFailed: healAgedFailedHold,
   overflow: overflowSlot,
   cpuOverflow: (fixture, pins) => overflowSlot(fixture, pins, 'cpu'),
   life: lifecycle,
@@ -1790,12 +2675,12 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'overflow', 'cpuOverflow'] :
-    process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook']
+  const order = process.argv.includes('--quarantine-only') ? ['quarantineRecovery'] : process.argv.includes('--pull-head-only') ? ['pullHead'] : process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
+    process.argv.includes('--imports-only') ? ['imports', 'checkpoint', 'freshCheckpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
-    ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
+    ? ['stage7', ...origins, 'pullHead', 'quarantineRecovery', 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'freshCheckpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'pullHead', 'quarantineRecovery', 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

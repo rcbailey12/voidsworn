@@ -100,7 +100,126 @@ func _run(write_ok: bool) -> void:
 	else:
 		_check(D.page.get("kind") == "map" and D.pending_battle == null and int(D.RUN["stats"].get("battles", 0)) == 0, "%s: Continue opens the map checkpoint (page %s)" % [tag, str(D.page.get("kind"))])
 
+func _play_to(C, rnd: int) -> void:
+	var g := 0
+	while not (api.phase == "player" and api.round_snap_round >= rnd) and api.phase != "over" and g < 5000:
+		g += 1
+		if api.phase == "player":
+			var me = null
+			for u in api.view()["units"]:
+				if u["side"] == "player" and not u["dead"] and not u["activated"] and not u["squadron"]:
+					me = u; break
+			if me == null: api.end_activation(); continue
+			var r0 = int(api.R.B["round"])
+			api.ai_activate(me["id"])
+			if api.phase == "player" and int(api.R.B["round"]) == r0 and api.unit(me["id"]) != null and not C.jt(api.unit(me["id"]).get("activated")): api.end_activation(me["id"])
+			api.take_events()
+		else: api.step()
+
+func _rmdir(p: String) -> void:
+	var g := ProjectSettings.globalize_path(p)
+	if DirAccess.dir_exists_absolute(g):
+		for f in DirAccess.get_files_at(g): DirAccess.remove_absolute(g.path_join(f))
+		for d in DirAccess.get_directories_at(g): _rmdir(p.path_join(d))
+		DirAccess.remove_absolute(g)
+
+func _run_banner_save_quit() -> void:
+	var dir := "user://save_quit_handoff_banner"
+	_rmdir(dir); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var path := dir.path_join("campaign.json")
+	var C = _fresh(); C.persist_on = true; C.save_path = path
+	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "voidsworn", {})
+	var node = C.RUN["map"]["cols"][0][0]
+	for n in C.RUN["map"]["cols"][0]:
+		if n["type"] == "battle": node = n
+	C.mapScreen(); C.saveRun()
+	C.act("enterNode", node["id"])
+	var b = load("res://scenes/battle/battle.tscn").instantiate()
+	b.set_script(Probe)
+	b.external = true; b.in_campaign = true; b.args["no-tips"] = true
+	b.round_save_cb = func() -> bool: return C.save_battle_round(api.take_round_snapshot())
+	b.round_status_cb = C.durable_round
+	root.add_child(b)
+	b.begin_with(api)
+	var t0 := Time.get_ticks_msec()
+	while (b.round_on_disk < 1 or b.busy or b.warming) and Time.get_ticks_msec() - t0 < 120000:
+		await process_frame
+	_check(b.round_on_disk == 1 and b.round_saved == 1, "banner save_quit: round 1 settled on disk")
+	b.busy = true   # new-round banner playback blocks _can_act()
+	_play_to(C, 2)
+	_check(api.round_snap_round == 2 and not b._can_act(), "banner save_quit: round 2 packed while banner holds _can_act")
+	await process_frame
+	_check(b.round_saved == 1, "banner save_quit: ordinary _process waits while banner plays")
+	var got := {}
+	b.finished.connect(func(r): got.merge(r), CONNECT_ONE_SHOT)
+	b._open_menu()
+	await process_frame
+	var items: Array = b.hud._last.get("show_menu", ["", []])[1]
+	var acts: Array = items.map(func(x): return str(x[1]))
+	_check(b.round_saved == 2 and b.round_on_disk == 2 and acts.has("save_quit"),
+		"banner save_quit: menu submits and drains round 2 before offering Save and quit")
+	b._on_action("save_quit", null)
+	await process_frame
+	_check(str(got.get("result", "")) == "save_quit", "banner save_quit: battle exits with save_quit")
+	C.leave_battle_saved()
+	b.queue_free()
+	await process_frame
+	api = null
+	var D = _fresh(); D.persist_on = true; D.save_path = path
+	D.persist_load(); D.titleScreen(); D.act("continueRun")
+	_check(D.pending_battle != null and api != null and int(api.R.B["round"]) == 2,
+		"banner save_quit: cold Continue resumes round 2 instead of silently dropping back to round 1")
+	_rmdir(dir)
+
+func _run_async_failure_hud_warning() -> void:
+	var dir := "user://save_quit_handoff_fail_hud"
+	_rmdir(dir); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var path := dir.path_join("campaign.json")
+	var C = _fresh(); C.persist_on = true; C.save_path = path
+	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "voidsworn", {})
+	var node = C.RUN["map"]["cols"][0][0]
+	for n in C.RUN["map"]["cols"][0]:
+		if n["type"] == "battle": node = n
+	C.mapScreen(); C.saveRun()
+	C.act("enterNode", node["id"])
+	var b = load("res://scenes/battle/battle.tscn").instantiate()
+	b.set_script(Probe)
+	b.external = true; b.in_campaign = true; b.args["no-tips"] = true
+	b.round_save_cb = func() -> bool: return C.save_battle_round(api.take_round_snapshot())
+	b.round_status_cb = C.durable_round
+	root.add_child(b)
+	b.begin_with(api)
+	var t0 := Time.get_ticks_msec()
+	while (b.round_on_disk < 1 or b.busy or b.warming) and Time.get_ticks_msec() - t0 < 120000:
+		await process_frame
+	_check(b.round_on_disk == 1, "async fail hud: round 1 on disk")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path + ".tmp"))
+	b.hud.toast("")
+	_play_to(C, 2)
+	_check(api.round_snap_round == 2, "async fail hud: reached round 2")
+	var t1 := Time.get_ticks_msec()
+	while (b.round_saved < 2 or b._round_pending) and Time.get_ticks_msec() - t1 < 15000:
+		await process_frame
+	_check(b.round_saved == 2 and b.round_on_disk == 1 and not b._round_pending,
+		"async fail hud: async write failure keeps durable round 1")
+	_check(b.hud.toast_lbl.text.to_lower().contains("could not save") and b.hud.toast_lbl.modulate.a > 0.0,
+		"async fail hud: active battle HUD shows immediate disk-failure toast (%s)" % b.hud.toast_lbl.text)
+	b._open_menu()
+	await process_frame
+	var items: Array = b.hud._last.get("show_menu", ["", []])[1]
+	var acts: Array = items.map(func(x): return str(x[1]))
+	var labels: Array = items.map(func(x): return str(x[0]))
+	_check(not acts.has("save_quit") and acts.has("save_quit_older") and labels.has("Quit to title (Continue starts at round 1)"),
+		"async fail hud: menu names round 1 fallback instead of promising round 2")
+	C.flush_async_saves()
+	b.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path + ".tmp"))
+	_rmdir(dir)
+
 func _go() -> void:
 	await _run(true)
 	await _run(false)
+	await _run_banner_save_quit()
+	await _run_async_failure_hud_warning()
 	quit(1 if fails > 0 else 0)

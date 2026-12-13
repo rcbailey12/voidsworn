@@ -20,7 +20,7 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
-  orange. NEM (#ff6050) is the Nemesis only. **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
+  orange. NEM (#ff6050) is the Hunter only (internal constant `NEM`, R575). **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
   around ships in space keep their faction colours. A damaged hull figure takes the game's damage colour (HULL_LOW).
 - **Three text strengths**: TEXT for what the player must read, TEXT2 for supporting sentences, TEXT3 for joining words only
   ("Hull", "Target", "Heat", "Dossier"), never a sentence.
@@ -46,7 +46,7 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
   A new size goes onto its screen's scale, never between two steps. Where 17 does not fit, the words get shorter or move to a
   hover; they are never squeezed.
 - **Board colours follow**: no lime on the 3D board either (the ring under the ship that is up and the hovered hex are ember);
-  the threat map and the reach hatching are bone (TEXT), because red is the Nemesis alarm's and purple is on Ryan's list.
+  the threat map and the reach hatching are bone (TEXT), because red is the Hunter alarm's and purple is on Ryan's list.
 - **The start screens use the orders kit (godot/ui/theme/orders_kit.gd, issue 1217, RULEBOOK 9.15 and 2.17).** Title,
   Settings, Credits, the faction and admiral desk, the flagship aspect, Progression, Lineage and Help take their fonts,
   buttons (Kit.button: primary, quiet, back; Kit.link), labels (Kit.label, Kit.wrap_safe: a label never widens its
@@ -71,8 +71,11 @@ battle_hud_H6B.png and battle_hud_H6B_hover_pin.png; spec contrib/neon/reviews/u
 one place panels are allowed: bevelled frames and recessed wells with real depth, authored icons, never flat (Ryan, Dec 7
 22:09 UTC). The bottom deck holds your active ship only: a top-down paper-doll from the ship's own silhouette with PROW,
 MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
-one row per weapon (arc glyph, big hit %, short bar; range on hover) and icon orders. How the deck splits into separate
-pieces instead of one long bar waits for Ryan's H7 pick (issue 3282 run 4). The fleet rail stays on the left. Enemy detail is H6-B: hovering a ship shows a small readout next to it (hull, shield, your best hit %); clicking pins
+one row per weapon (arc glyph, big hit %, short bar and range on hover) and icon orders. KEEL remains in game.
+Ryan chose H8-1 with a button to collapse it to H8-5. Remember that choice (issue 3282 run 5, build 3370).
+Both 3350 and 3370 stay
+on hold until after playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
+shows a small readout next to it (hull, shield, your best hit %). Clicking pins
 the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
 by clicking a section on the silhouette; no circle or ring round the target). The pinned card closes with its own close button, Esc, a click on empty space or a
 second click on the same ship; one card at a time. Every number comes from godot/rules.
@@ -80,7 +83,7 @@ second click on the same ship; one card at a time. Every number comes from godot
 ### The battle screen before issue 3350 (KEEL, issue 1021)
 
 Use `contrib/muse/design/battle_hud_split_2026_11/mockups/keel_v5.png` as the layout reference. Turn and objective sit at
-top left, fleet and Heat, Nemesis, and Menu at top right. The board is sharp and centred. The 248 px bottom shelf at 1080p
+top left, fleet and Heat, Hunter, and Menu at top right. The board is sharp and centred. The 248 px bottom shelf at 1080p
 reads left to right: ship, one shield pool and one hull bar, weapon checklist, target and damage in words, then the main
 action and orders. The fleet strip shows names, hull and shield bars, and each ship's own silhouette. It pages in a narrow
 window or when the whole fleet cannot fit. The floating log above the shelf is about half as dark as the shelf. It starts
@@ -95,7 +98,7 @@ What moved behind a hover or a key (all still reachable):
 | captain, armour, evasion, turns, sections, perks, the key list | hover the ship's name |
 | a gun's damage, cost, reload, arc words | hover the gun; click it or press its number to arm it alone |
 | the target's hull, shield pool and side coverage | hover the target's name |
-| the Nemesis block (aboard, flees when, adaptations, weakness) | hover the Nemesis line |
+| the Hunter block (aboard, flees when, adaptations, weakness) | hover the Hunter line |
 | Heat gauge | "Heat 3"; hover for the rules behind it |
 | the unacted set, who the enemy can reach first | the count in the top line; hover it |
 | fleet status, exact health, NEW and danger | hover a fleet slot (click picks the ship) |
@@ -191,7 +194,7 @@ Every moved item and its route:
 | Shadow gains and levels, total XP, next threshold and double-rate status | each heir crest hover; admiral line A |
 | Overflow XP, banked shadow XP and Heat XP | admiral line A |
 | Core protocol counts, next sync tier and every crossed-tier sentence | Core sync S, with meters |
-| Nemesis lessons, adaptations, raids, deaths, and no-meeting/no-weakness cases | Nemesis lesson L |
+| Hunter lessons, adaptations, raids, deaths, and no-meeting/no-weakness cases | Hunter lesson L |
 | Current heir, candidate ranks, standing shadow XP, keep current and confirm | crest cards; current heir preselected; Confirm heir Enter |
 | Exact standout sentence, complete surviving roster, captain ranks and ship figures | flagship-name and picture hovers; full fleet F |
 | Captains lost | foot strip, loss-figure hover, and full fleet F |
@@ -220,9 +223,36 @@ tow. Won and bought refit cards offer Fit onto a ship with a free compatible slo
 keeps that refit in the hold. Continuing a saved run reopens an unfinished fit card with the same refit.
 
 Drydock and field repair cards show the fleet hull and credit gain for both choices before applying either. The full
-service keeps the previous free repair rate. The lighter service adds a credit stipend. If the Nemesis holds a shipyard,
-drydock, field repair or event, the route says “You fight him here, then use the stop.” Winning opens that stop after the
+service keeps the previous free repair rate. The lighter service adds a credit stipend. If the Hunter holds a shipyard,
+drydock, field repair or event, the route says "You fight them here, then use the stop." Winning opens that stop after the
 battle rewards. See [the seeded check and picture list](../shots/after_win_1177/README.md).
+
+### Pre-playtest Tier 1 and 2 UI polish (Dec 12 2026, PRs #3742, #3743, #3744, #3745)
+
+- **Battle HUD on KEEL (`#3737`, PR `#3744`):** committed-volley forecasts total the saved firing set consistently; Controls and ship details state mode-aware `Space` wording (end ship in Alternating, end fleet turn in Classic); hover detail tooltips scroll via wheel while yielding wheel input over a multipage fleet strip and refit cleanly on width-only resizes.
+- **Title, Loading and Career (`#3738`, PR `#3742`):** Continue suppresses broken or empty-fleet previews while keeping recovery reachable; Title ember accent tracks one active hovered or focused row; Career guards malformed or null profile and story fields across both Service Record and Medals at 90% to 130% scale.
+- **Core loop and Campaign screens (`#3733`, `#3739`, PRs `#3743`, `#3745`):** Sector 3 victory awards persistent meta progression (40 Renown, 12 Admiral Mastery XP, or 18 Shadow XP) instead of dead-end captain promotions; Debrief spotlights earned distinctions, unlock effects and targets; genuine combat defeats grant a participation floor (8 Renown / 2 XP, zero on Abandon); Admiral selection uses a dossier desk, and Fleet/Manifest/Event screens guard exhausted intel outcomes and 130% scale wrapping.
+
+### Post-playtest Tier 3 UI checks (Ryan, Dec 12 2026, R578)
+
+On hold until after the playtest (issues 3350, 3352, 3370). When Tier 3 starts, every Tier 3 screen passes these five checks
+alongside R570 and the rest of this playbook:
+
+1. **Three game-specific motion rules, all off under Reduce Motion.** Enter: a crisp mechanical lock-in or detent settle with a
+   hairline ember scan rule, never a soft slide-and-fade. Respond: a recessed press on order wells, monospace fire-control
+   readout ticks, and a brief hull or shield scar lag. Leave: a sharp shutter retract, never a lingering fade-out.
+2. **Three shared world motifs across all six factions, never per-faction UI chaos:** 60-degree hex corner chamfers, tick
+   dividers and arc wedges that echo the hex grid; the same GLB ship silhouettes with PROW, MID and ENG section cutaways on the
+   battle HUD (H5 with H6-B), the shipyard (R6) and the debrief; restrained Hollow Sun calibration ticks on targeting, map jumps
+   and loading.
+3. **Five-screen side-by-side sign-off, logos and titles removed:** battle HUD, campaign map, shipyard R6, admiral desk and
+   Settings. They share one border, corner and bevel grammar, the same colour meanings and icon weights, and no one-off
+   decorative tricks.
+4. **"Remove every card" mockup pass** on the campaign, shipyard and debrief screens: strip bordered card boxes first and bring a
+   frame back only where a discrete control needs one; type, monospace tables and spacing carry the rest.
+5. **Utility versus identity, decided up front.** Utility (Settings, key hints, save and load, accessibility, raw hit % tables)
+   stays familiar and quick. Bespoke craft goes to the active ship deck (H8-1 and H8-5), the pinned target card (H6-B), the
+   shipyard arc bench (R6) and the sector jump map.
 
 ### Late market and faction purses (issue 1178, R335)
 
@@ -342,23 +372,28 @@ three sectors, and stops ahead readable by icon).
 
 ## 7. Job template (one screen from a brief)
 
+For new work use the dated line in contrib/opus/LOOP.md "The seats". Match Owner and Branch, select one Tier
+(light, normal or heavy) and add Base only for a dependency. Include Effort (Codex) or Models (Muse) when applicable.
+Put the screen spec and reference paths below the block.
+
 ```
-Owner: opus (an Opus worker builds; Codex only for the PC captures, R557)
-Brief: contrib/opus/briefs/SCREEN.md; docs/playbooks/screens.md; contrib/opus/briefs/ui_style.md and ui_spec.md
+Owner: neon
+Brief: below
 Deliver to: godot/ui/SCREEN/, godot/ui/theme/ (only what the theme lacks), docs/shots/ui_redesign/SCREEN/
-Branch: claude/project-thread-<id> (Opus worker)
-Effort: high
+Branch: neon/issue-<number>
+Tier: normal
 Done when: the checks pass with a read-only test for the screen; captures at 1080 and 1440 of every state the brief lists are committed from the final commit; the report lists every moved item and where it lives. What Ryan will see: the new screen beside the old one.
 ```
 
 One screen is one or two build runs and one or two capture runs, plus one Ryan look.
 
-## 8. Open question for Ryan
+## 8. Current battle screen
 
 The battle HUD uses the orders sheet in the KEEL layout (issue 1021, RULEBOOK 9.5). The enemy's violet markers, the acting
 enemy's lavender ring and the mint ring under your other ships are board colours this rollout did not change.
 
 ## 9. Seat
 
-The Board designs the options, writes the brief and judges the captures. An Opus worker builds and Codex runs the PC captures (R557). DeepSeek does the
-well-specified follow-ups until its API credit runs out, then an Opus worker (R557) (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.
+The Board designs the options, writes the brief and judges captures. For new builds, captures and fixes use the
+dated routing in contrib/opus/LOOP.md "The seats". Keep existing assignments. Use RULEBOOK 2.10 for independent
+PR review. Muse may add optional design feedback on finished work (R541). No merge waits for it.

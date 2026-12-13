@@ -44,6 +44,7 @@ window/vsync/vsync_mode=1
 
 [rendering]
 
+effects/idle_motion=true
 renderer/rendering_method="forward_plus"
 rendering_device/driver.windows="vulkan"
 rendering_device/fallback_to_d3d12=true

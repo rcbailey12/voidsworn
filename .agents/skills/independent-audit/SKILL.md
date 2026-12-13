@@ -7,7 +7,7 @@ description: Pre-merge adversarial audit for Voidsworn PRs and systems. Catches 
 
 Run this audit on any non-trivial PR diff (especially in `godot/fx/`, `godot/render/`, `godot/audio/`, `godot/rules/`, and `tools/pc/`) **before** merging or queuing expensive GPU comparison runs. Report only concrete, line-numbered findings observed directly in the diff or `origin/main`. Never invent issues; if a check passes cleanly, skip it.
 
-House rules apply: only Ryan rules (propose changes, never self-merge), no em dashes, no human-hour estimates, `gh api` REST only.
+House rules apply: only Ryan rules (propose changes, never self-merge), no em dashes, no human-hour estimates, `gh api` REST except the PC auto-merge path in RULEBOOK 2.2.
 
 ## The 8 Silent-Bug Traps (Check Every PR Against These)
 
@@ -22,7 +22,11 @@ House rules apply: only Ryan rules (propose changes, never self-merge), no em da
 
 ## Output Format
 
-Post reviews as `<Seat> (audit):` naming the commit SHA read. This layers over the outside-review evidence contract (docs/REVIEW_PROTOCOL.md, RULEBOOK 2.11): every finding keeps its file:line, exact quote and OBSERVED or INFERRED label, and the review ends with `Not checked:`. Group the findings into:
+For a PR follow RULEBOOK 2.11 and `docs/REVIEW_PROTOCOL.md` section 5. Send blockers and one line of nits.
+The PC helper supplies the verdict header. Post once and state what you could not check.
+Keep file:line, exact quote and OBSERVED or INFERRED for each finding.
+
+For a standalone audit open with `<Seat> (audit):` and the commit SHA. End with `Not checked:`. Rank findings as follows.
 1. **Blocking** (rule violations, visible regressions, or clashes with merged `main`).
 2. **High / Medium** (unit mismatches, silent fallbacks, missing faction/edge handling).
 3. **Ready / Verified** (1-line summary of what passed cleanly).

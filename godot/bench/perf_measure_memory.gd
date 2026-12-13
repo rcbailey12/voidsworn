@@ -8,6 +8,8 @@ const WORLD := preload("res://world/world.gd")
 const MAPS := ["planet", "storm", "belt"]
 const STAGES := ["map", "battle_1", "leave_1", "battle_2", "leave_2"]
 const CAMPAIGN_SEED := 2691
+const PERF := preload("res://bench/performance_1780.gd")
+const SKY := preload("res://world/world_sky.gd")
 
 
 class Fixture extends GATE:
@@ -53,8 +55,27 @@ func _hold(images: Dictionary, entries: Dictionary, uploaded: Dictionary, textur
 	return bytes
 
 
-func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node) -> Dictionary:
-	var snapshot := {"stage": stage, "video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
+# Issue 3096: wall-clock frame times while the 4K view draws, so bake size changes are checked against the 12.5 ms gate.
+func _frame_times(count: int) -> Dictionary:
+	var times := []
+	for i in count:
+		var t := Time.get_ticks_usec()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		times.append(float(Time.get_ticks_usec() - t) / 1000.0)
+	times.sort()
+	return {"frames": count, "p50_ms": times[count / 2], "p95_ms": times[int(count * 0.95)], "max_ms": times[-1]}
+
+
+func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node, shown: SubViewport = null) -> Dictionary:
+	var timing := await _frame_times(240) if shown != null else {}
+	if shown != null and "--pictures" in OS.get_cmdline_user_args():
+		var shot := argument("--out").get_basename() + "_" + stage + ".png"
+		var stamp := preload("res://tools/picture_provenance.gd")
+		if preload("res://tools/picture_provenance.gd").save_png(shown.get_texture().get_image(), shot, stamp.capture_stage()) != OK:
+			fail("Cannot save " + shot)
+			return {}
+	var snapshot := {"stage": stage, "frame_time": timing, "video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
 		"texture_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED),
 		"buffer_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED),
 		"map_visible": map_ui.visible}
@@ -69,7 +90,8 @@ func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node) -> Dictionary:
 	if battle != null:
 		TEXTURES.add_scene(textures, battle, "battle")
 	snapshot["textures"] = await texture_details(textures)
-	print("PERF2691 memory ", stage, " held image bytes ", snapshot["held_image_bytes"], " renderer texture bytes ", snapshot["texture_bytes"])
+	print("PERF2691 memory ", stage, " held image bytes ", snapshot["held_image_bytes"], " renderer texture bytes ", snapshot["texture_bytes"],
+		" frame ms ", timing)
 	return snapshot
 
 
@@ -86,6 +108,36 @@ func _dry() -> void:
 	finish("memory", {"maps": MAPS, "stages": STAGES, "held_image_bytes": bytes})
 
 
+# Issue 3096 (Neon r2): the P1 galaxy sits 4 to 10 degrees below the horizon, 105 to 145 degrees round from the sky's
+# anchor (world_sky.gd place_landmarks), so the battle camera, which looks down at the board, never frames it; the campaign
+# map draws no galaxy at all. After the timed snapshot, one untimed extra picture per battle aims at it the way
+# stop_sky_shots.gd does, then hands the camera back.
+func _galaxy_picture(b, shown: SubViewport, stage: String) -> bool:
+	var dome: Dictionary = SKY.place_landmarks(b.world._sky_seed, b.world.setting, b.world._yaw, b.world._planet_dir, b.world._planet_ang)
+	var eye := Vector3(0, 600, 0)
+	b.cam.set_process(false)
+	b.cam.h_offset = 0.0
+	b.cam.v_offset = 0.0
+	b.cam.look_at_from_position(eye, eye + (dome["gal_world"] as Vector3) * 100.0, Vector3.UP)
+	var fov: float = b.cam.fov
+	b.cam.fov = 45.0
+	RenderingServer.global_shader_parameter_set(&"cam_eye", b.cam.global_position)
+	RenderingServer.global_shader_parameter_set(&"cam_fwd", -b.cam.global_basis.z)
+	RenderingServer.global_shader_parameter_set(&"cam_near", b.cam.near)
+	await drawn_frames(12)
+	var shot := argument("--out").get_basename() + "_" + stage + "_galaxy.png"
+	var stamp := preload("res://tools/picture_provenance.gd")
+	var ok: bool = preload("res://tools/picture_provenance.gd").save_png(shown.get_texture().get_image(), shot, stamp.capture_stage()) == OK
+	b.cam.fov = fov
+	b.cam.set_process(true)
+	b.cam.reset_view()
+	b.cam.snap()
+	await drawn_frames(12)
+	if not ok:
+		fail("Cannot save " + shot)
+	return ok
+
+
 func _run() -> void:
 	if is_dry():
 		_dry()
@@ -93,8 +145,9 @@ func _run() -> void:
 	if not ready_for_gpu():
 		return
 	var map := argument("--map")
-	if map not in MAPS:
-		fail("Pass --map planet, storm, or belt.")
+	var look := argument("--board-look", "rocky")
+	if map not in MAPS or not PERF.BOARD_LOOK_SEEDS.has(look):
+		fail("Pass --map planet, storm, or belt, and --board-look rocky, terran, ice or volcanic.")
 		return
 	GATE.BL.set_look("cine", false)
 	var view := viewport_4k()
@@ -128,8 +181,8 @@ func _run() -> void:
 		return
 	# Keep the map priming and in-process battle reload used by stop_sky_timing
 	# and load_1434, while leaving the actual campaign map resident between fights.
-	var rows := [await _snapshot("map", ui, null)]
-	var seed_for_map := 4210 if map == "planet" else 4207
+	var rows := [await _snapshot("map", ui, null, map_view)]
+	var seed_for_map: int = PERF.BOARD_LOOK_SEEDS[look][0] if map == "planet" else 4207
 	var scene_checks := []
 	for turn in [1, 2]:
 		# Match the campaign host: the map stays resident but hidden for the battle.
@@ -153,12 +206,14 @@ func _run() -> void:
 		if is_instance_valid(b.board.planet_node):
 			planet = str(b.board.planet_node.get_meta("planet_code", ""))
 		if b.world.pending_bakes > 0 or view.size != SIZE_4K or not is_equal_approx(view.scaling_3d_scale, 1.0) \
-				or (map == "planet" and planet != "R01") or (map == "storm" and fogs.is_empty()) \
+				or (map == "planet" and planet != PERF.BOARD_LOOK_SEEDS[look][1]) or (map == "storm" and fogs.is_empty()) \
 				or (map == "belt" and (not fogs.is_empty() or b.env.volumetric_fog_enabled)):
 			fail("Unexpected world, bake state or resolution for " + map)
 			return
 		scene_checks.append({"battle": turn, "planet_code": planet, "fog_volumes": fogs.size(), "msaa": view.msaa_3d})
-		rows.append(await _snapshot("battle_%d" % turn, ui, b))
+		rows.append(await _snapshot("battle_%d" % turn, ui, b, view))
+		if "--pictures" in OS.get_cmdline_user_args() and not await _galaxy_picture(b, view, "battle_%d" % turn):
+			return
 		fixture.queue_free()
 		ui.show()
 		await drawn_frames(60)
@@ -169,5 +224,5 @@ func _run() -> void:
 	view.queue_free()
 	await process_frame
 	STATIC_CACHES.clear_all()
-	finish("memory", {"map": map, "quality": "max", "resolution": [SIZE_4K.x, SIZE_4K.y],
+	finish("memory", {"map": map, "board_look": look if map == "planet" else "", "quality": "max", "resolution": [SIZE_4K.x, SIZE_4K.y],
 		"campaign_seed": CAMPAIGN_SEED, "battle_seed": seed_for_map, "scene_checks": scene_checks, "snapshots": rows})

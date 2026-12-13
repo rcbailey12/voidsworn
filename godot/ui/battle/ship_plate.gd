@@ -42,7 +42,9 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 	_k = ui_scale
 	if not full:
 		var flags := int(state["disabled"]) + int(state["crippled"]) + int(state["spent"])
-		size = Vector2(ceilf(_px(50.0 + 12.0 * flags)), ceilf(_px(19)))
+		var has_odds := int(state.get("odds", -1)) >= 0
+		var mh := maxf(_px(19), _row_h(_num, 17) + _px(2)) if has_odds else _px(19)
+		size = Vector2(ceilf(_px(50.0 + 12.0 * flags) + _odds_w()), ceilf(mh))
 		queue_redraw()
 		return
 	var parts: Array[Dictionary] = state["sections"]
@@ -145,39 +147,51 @@ func _draw_marker() -> void:
 	var bounds := Rect2(Vector2.ZERO, size)
 	draw_rect(bounds, MARKER_INK)
 	draw_rect(bounds, GS.SHEET_HAIR, false, 1.0)
-	var team := Vector2(8, 9.5) * _k
+	var dy := (size.y - _px(19.0)) * 0.5
+	var team := Vector2(8, 9.5) * _k + Vector2(0, dy)
 	if state["friend"]:
 		draw_circle(team, _px(3.5), GS.FRIEND, true, -1.0, true)
 	else:
 		var a := Vector2(_px(4), 0)
 		draw_colored_polygon(PackedVector2Array([team + a, team + a.orthogonal(), team - a, team - a.orthogonal()]), GS.FOE)
 	var hull: float = state["hull_fraction"]
-	_pips(5.0, hull, _hull_bar_color(hull))
+	_pips(5.0, hull, _hull_bar_color(hull), dy)
 	var cap: float = state["shield_max"]
-	_pips(11.0, float(state["shield"]) / cap if cap > 0.0 else 0.0, GS.GLACIER)
+	_pips(11.0, float(state["shield"]) / cap if cap > 0.0 else 0.0, GS.GLACIER, dy)
 	# Shape, not just colour: offline bolt, crippled cross and spent check. They can all show together.
 	var x := 50.0
 	if state["disabled"]:
-		_mark_glyph(x, [Vector2(5, 4), Vector2(1, 10), Vector2(6, 10), Vector2(2, 15)], GS.TEXT)
+		_mark_glyph(x, [Vector2(5, 4), Vector2(1, 10), Vector2(6, 10), Vector2(2, 15)], GS.TEXT, dy)
 		x += 12.0
 	if state["crippled"]:
-		_mark_glyph(x, [Vector2(1, 6), Vector2(8, 13)], LOST)
-		_mark_glyph(x, [Vector2(8, 6), Vector2(1, 13)], LOST)
+		_mark_glyph(x, [Vector2(1, 6), Vector2(8, 13)], LOST, dy)
+		_mark_glyph(x, [Vector2(8, 6), Vector2(1, 13)], LOST, dy)
 		x += 12.0
 	if state["spent"]:
-		_mark_glyph(x, [Vector2(1, 9), Vector2(4, 12), Vector2(9, 6)], GS.TEXT2)
+		_mark_glyph(x, [Vector2(1, 9), Vector2(4, 12), Vector2(9, 6)], GS.TEXT2, dy)
+		x += 12.0
+	# Issue 3111 run 2 (R560, Ryan: "a way to make that clear in the arcs/UI hit percentages"): while you plan, an enemy your
+	# ready guns can hit carries the best gun's chance on its marker; the hover breaks it down.
+	if int(state.get("odds", -1)) >= 0:
+		var oy := roundf((size.y - _row_h(_num, 17)) * 0.5)
+		_word("%d%%" % int(state["odds"]), _num, 17, Vector2(_px(x + 2.0), oy), _odds_w(), GS.MAP_EMBER)
 
 
-func _pips(y: float, fraction: float, col: Color) -> void:
+func _odds_w() -> float:
+	if int(state.get("odds", -1)) < 0: return 0.0
+	return ceilf(_num.get_string_size("%d%%" % int(state["odds"]), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x) + _px(6)
+
+
+func _pips(y: float, fraction: float, col: Color, dy := 0.0) -> void:
 	for i in PIP_COUNT:
-		var p := Rect2(Vector2(16 + 8 * i, y) * _k, Vector2(6, 3) * _k)
+		var p := Rect2(Vector2(16 + 8 * i, y) * _k + Vector2(0, dy), Vector2(6, 3) * _k)
 		_bar(p, clampf(fraction * PIP_COUNT - i, 0.0, 1.0), col, PIP_TRACK)
 
 
-func _mark_glyph(x: float, vertices: Array[Vector2], col: Color) -> void:
+func _mark_glyph(x: float, vertices: Array[Vector2], col: Color, dy := 0.0) -> void:
 	var line := PackedVector2Array()
 	for v in vertices:
-		line.append((Vector2(x, 0) + v) * _k)
+		line.append((Vector2(x, 0) + v) * _k + Vector2(0, dy))
 	draw_polyline(line, col, maxf(1.0, _px(1.5)), true)
 
 

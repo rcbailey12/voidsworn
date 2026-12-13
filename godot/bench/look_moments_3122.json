@@ -1,0 +1,173 @@
+{
+ "about": "Issue 3122: the H9E Spineguard pilot (H9_23) hit and death rows at the battle camera, before (installed) and after (pilot laid over).",
+ "cameras": [
+  170
+ ],
+ "cell": [
+  640,
+  480
+ ],
+ "crop": {
+  "170": [
+   640,
+   480
+  ]
+ },
+ "rows": [
+  {
+   "id": "h9_hit_hull",
+   "group": "3122 Vanguard hits",
+   "label": "Meridian Vanguard H9_23, hull hit (Sunward battery)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "hull",
+   "hull_damage": 6,
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.033,
+     12
+    ],
+    [
+     "impact",
+     0.5,
+     1
+    ]
+   ],
+   "key": 3
+  },
+  {
+   "id": "h9_hit_shield",
+   "group": "3122 Vanguard hits",
+   "label": "Meridian Vanguard H9_23, shield hit",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "shield",
+   "shield_left": 5,
+   "focus": "target",
+   "windows": [
+    [
+     "impact",
+     -0.033,
+     12
+    ]
+   ],
+   "key": 3
+  },
+  {
+   "id": "h9_death_big",
+   "group": "3122 Vanguard death",
+   "label": "Meridian Vanguard H9_23, death (big)",
+   "att": [
+    "deathless",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.0,
+     1
+    ],
+    [
+     "split",
+     0.3,
+     1
+    ],
+    [
+     "split",
+     1.1,
+     1
+    ],
+    [
+     "split",
+     4.6,
+     1
+    ]
+   ],
+   "key": 8
+  },
+  {
+   "id": "h9_death_cut",
+   "group": "3122 Vanguard death",
+   "label": "Meridian Vanguard H9_23, death (cut)",
+   "att": [
+    "deathless",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "cut",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.0,
+     1
+    ],
+    [
+     "split",
+     0.3,
+     1
+    ],
+    [
+     "split",
+     1.1,
+     1
+    ],
+    [
+     "split",
+     4.6,
+     1
+    ]
+   ],
+   "key": 8
+  }
+ ]
+}

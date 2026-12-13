@@ -1,0 +1,52 @@
+{
+  "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+  "source_dirty": true,
+  "source_diff_sha256": "9b127a04359d19ee254a5899750ee28c2f7505a0a32bb250949e13df11743a24",
+  "source_dirty_files": {
+    "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+    "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+    "tools/blender/kits/ithar/ark_ridge_selftest.py": "66097d417d5630631af42d65dc70c67a548492e4",
+    "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+    "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "6563ff6bfd6cb2e31de3e59f7763bf1197e333ee",
+    "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "I16_11_L1_iris_c26_c60_pair.png",
+  "date": "2026-12-05T04:39:31Z",
+  "sources": [
+    {
+      "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+      "source_dirty": true,
+      "source_diff_sha256": "9b127a04359d19ee254a5899750ee28c2f7505a0a32bb250949e13df11743a24",
+      "source_dirty_files": {
+        "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+        "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+        "tools/blender/kits/ithar/ark_ridge_selftest.py": "66097d417d5630631af42d65dc70c67a548492e4",
+        "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+        "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "6563ff6bfd6cb2e31de3e59f7763bf1197e333ee",
+        "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    461,
+    684,
+    559
+  ],
+  "strip_size": [
+    684,
+    98
+  ],
+  "strip_sha256": [
+    "67fe984b0e545c944626003a2e31974f28370767fd1d229b083481b31fd90ec8"
+  ],
+  "stamp_template_sha256": "67fe984b0e545c944626003a2e31974f28370767fd1d229b083481b31fd90ec8",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAABiCAIAAAAa3RaKAAAD70lEQVR4nO3bT28bRRjA4ZnZtTdpi+CCOHHg2/DR+GhISHBDQDmgSK1oaGjzx05ie3fQJuGC6qoHlI33fZ5DFMlO7LH0an6aXecvvvw6fcg3336XUsk5p1r7flOHbR1qadrcLpvFs5Lb26s/z0++f3/yw+76vFkc52ZZh02/ue43V0O/zbnk0ubSpJzHf1frB18F2KfrlsYQptXNfQzbvY/UmnJN47vNOZfULHNJQ3+7e3/ab1a5LHbX71anL9dvf+9v1213nMoi1aE0y9IeNYtntQ6pDnc/n9aC4ZAYQ5hcnfNuuDcChmE7tk8qKec67FIuOTf9zcXFq59Wp7/UfpdLs7u5LM0iH73Ipb1rnCblUmtfh5pSfZoLhgNiDGFyw6x3w4+fBIzvvd+st1dv+u06p7JZn63++u3qzc/DbtN2z5vF82b5Io9LHcZ13v3VffU85hpgtowhTK7OeTfcGwH9Zp3LoqZ0e/H68tWPN+9OxjXlsl2dlfEwpMm5rXX8WMaDjvHzSSk/rB34XxhDmFw/691wbwSs377MeVHTcHP+enX66/Xff6Q6NN1npV22R5+Pxx3/XuS4v1QyOpA1w6EwhjC59ax3w7zv2wH5+KuUS7o/AFmd9beXKdXcLHOzKKVN420ST/Q2B5iHrlsaQzCG00TA9eri4Rm5yc1ivNlhrJthbJ0Dihw4WF23NIZgDKe5HHC32d/JNY+HHA93RigAeDTGECZXZ70b7o2Advn8/pf6cJdjP4v1wiExhjC5dta7YfmE58ykd+CQGUOYXJ3fbviRywFP/duNMHvGECZXZ70bfspJAAAwQyIAAIISAQAQlAgAgKBEAAAEJQIAICgRAABBiQAACEoEAEBQIgAAghIBABCUCACAoEQAAAQlAgAgKBEAAEGJAAAISgQAQFDtvge6bvm47wT4L2MIk+tmvRs6CQCAoEQAAAQlAgAgKBEAAEGJAAAISgQAQFAiAACCEgEAEJQIAICgRAAABCUCACAoEQAAQYkAAAhKBABAUCIAAIISAQAQlAgAgKBEAAAEJQIAICgRAABBiQAACEoEAEBQIgAAghIBABCUCACAoEQAAAQlAgAgKBEAAEGJAAAISgQAQFAiAACCEgEAEJQIAICgRAAABCUCACAoEQAAQYkAAAhKBABAUCIAAIISAQAQlAgAgKBEAAAEJQIAICgRAABBiQAACEoEAEBQIgAAghIBABCUCACAoEQAAAQlAgAgKBEAAEGJAAAISgQAQFAiAACCEgEAEJQIAICgRAAABCUCACAoEQAAQYkAAAhKBABAUCIAAIISAQAQlAgAgKBEAAAEJQIAICgRAAAppn8A6/nL5V/73/kAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "a044efeaf8a9de617b110fd1b88365c02e469a53fefba4b4502ebb86651b6b12"
+}

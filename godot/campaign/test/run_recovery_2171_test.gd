@@ -5,6 +5,14 @@ const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 var failures := 0
 
 
+class RecoveryUI extends CampaignUI:
+	func _map() -> Control: return Control.new()
+
+
+class EmptyPool extends Campaign:
+	func modulePool() -> Array: return []
+
+
 func check(ok: bool, message: String) -> void:
 	print(("PASS " if ok else "FAIL ") + message)
 	if not ok: failures += 1
@@ -53,7 +61,93 @@ func _check_number_keys(c, screen: String) -> bool:
 	return true
 
 
+func _map_save_failure(c) -> void:
+	var ui := RecoveryUI.new()
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(c)
+	var path: String = c.save_path
+	var blocked := path.path_join("no_such_folder/save.json")
+	c.RUN["credits"] += 17
+	var credits = c.RUN["credits"]
+	c.save_path = blocked
+	c.saveRun()
+	c.act("saveQuit")
+	for i in 3: await process_frame
+	check(not c.last_save_ok and c.page["kind"] == "map" and c.RUN != null and c.save_failure_open(),
+		"Save and quit after a missed autosave keeps the live map and offers recovery")
+	c.act("title")
+	c.save_path = path
+	var previous := FileAccess.get_file_as_string(path)
+	c.persist_save()
+	check(not c.last_save_ok and FileAccess.get_file_as_string(path) == previous,
+		"an incidental autosave cannot bypass the decision")
+	c.save_path = blocked
+	check(_press_button(ui.modal_box, "retrySave") and c.save_failure_open() and c.RUN["credits"] == credits,
+		"Title and another failed retry cannot lose the live run")
+	c.save_path = path
+	check(_press_button(ui.modal_box, "retrySave") and c.last_save_ok and c.page["kind"] == "title",
+		"a successful Retry save finishes Save and quit")
+	var saved := FileAccess.get_file_as_string(path)
+	c.persist_load()
+	c.act("continueRun")
+	check(c.RUN["credits"] == credits, "Continue restores the retried checkpoint")
+	c.RUN["credits"] += 31
+	c.save_path = blocked
+	c.act("saveQuit")
+	for i in 3: await process_frame
+	c.save_path = path
+	check(_press_button(ui.modal_box, "quitWithoutSaving") and c.page["kind"] == "title"
+		and c.SAVED_RUN["credits"] == credits and FileAccess.get_file_as_string(path) == saved,
+		"explicit Quit without saving keeps only the last durable checkpoint")
+	ui.queue_free()
+	await process_frame
+
+
+func _reward_recovery() -> void:
+	var c = Campaign.new()
+	assert(c.load_tables() == "")
+	c.newRun("vex", "voidsworn")
+	c.mapScreen()
+	c.RUN["reward"] = {"kind": "battle", "rw": {"k": "mod"}, "stage": "victory",
+		"wrecks": [null, {"name": "Derelict", "yield": {"cred": 19}}], "relics": [], "prizes": []}
+	c.saveRun()
+	c.load_save_text(c.save_text())
+	c.act("continueRun")
+	check(c.RUN["reward"]["stage"] == "salvage" and c.RUN["reward"]["wrecks"].size() == 1,
+		"Continue derives salvage from the surviving wreck")
+	var credits = c.RUN["credits"]
+	c.act("takeSalvage", "0:cred")
+	check(c.RUN["credits"] == credits + 19 and c.RUN["reward"]["stage"] == "pick",
+		"the recovered wreck pays out and advances")
+	c.RUN["reward"]["modOffer"] = []
+	c.RUN["reward"]["relics"] = [c.RELICS.keys()[0]]
+	c.saveRun()
+	var empty: String = c.save_text()
+	c.load_save_text(empty)
+	c.act("continueRun")
+	var offer: Array = c.modal_d["data"]["opts"].duplicate()
+	check(c.modal_d["kind"] == "mod" and not offer.is_empty() and c.SAVED_RUN["reward"]["modOffer"] == offer,
+		"an empty refit offer regenerates and is checkpointed")
+	c.load_save_text(c.save_text())
+	c.act("continueRun")
+	check(c.modal_d["data"]["opts"] == offer, "Continue keeps the regenerated offer")
+	var exhausted := EmptyPool.new()
+	assert(exhausted.load_tables() == "")
+	exhausted.load_save_text(empty)
+	exhausted.act("continueRun")
+	check(exhausted.modal_d["kind"] == "relic" and exhausted.SAVED_RUN["reward"]["stage"] == "relic",
+		"no eligible refits advances to the saved relic choice")
+	c.load_save_text(empty)
+	c.SAVED_RUN["reward"]["kind"] = "mod"
+	c.SAVED_RUN["reward"].erase("rw")
+	c.act("continueRun")
+	check(c.modal_d["kind"] == "mod" and not c.modal_d["acts"].is_empty(),
+		"a recovered pick identified only by kind still offers refits")
+
+
 func _run() -> void:
+	_reward_recovery()
 	var path := "user://recovery_2171_%d.json" % OS.get_process_id()
 	var c = campaign(path)
 	c.ACT_newRunScreen()
@@ -72,6 +166,7 @@ func _run() -> void:
 		d.act("saveQuit")
 		d.act("continueRun")
 		check(d.page.get("kind") == "map" and not d.modal_d is Dictionary, "a completed pick resumes on the map")
+		await _map_save_failure(d)
 
 	c.act("pickAspect", offer[0])
 	c.RUN["stats"]["battles"] = 2

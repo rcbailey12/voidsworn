@@ -2,6 +2,7 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
+const FX := preload("res://fx/fx.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -20,7 +21,7 @@ func _check(ok: bool, message: String) -> void:
 		print("FAIL: ", message)
 
 
-func _register(mesh: Mesh, facing: float, bob: float) -> Dictionary:
+func _register(mesh: Mesh, facing: float, bob: float, fx = null) -> Dictionary:
 	var view := SV.new()
 	root.add_child(view)
 	view.code = "shield_fixture"
@@ -41,11 +42,12 @@ func _register(mesh: Mesh, facing: float, bob: float) -> Dictionary:
 	ship.hull = HULL.new()
 	ship.hull.code = view.code
 	ship.hull.analyse(view, ship.meshes, 1)
-	var skin := ship._shield_skin()
+	var skin := ship._shield_skin(fx)
 	var hit := ship.shield_point(view.to_global(Vector3(0, 10, 0)))
+	var sample := ship.sampled_shield_point(view.to_global(Vector3(0, 10, 0)), {"p": Vector3.ZERO})
 	var result := {"bounds": ship.hull.box, "triangles": ship.hull.tri_count, "core": ship.hull.core,
 		"skin": skin.get_faces() if skin != null else PackedVector3Array(),
-		"hit": view.to_local(hit.p)}
+		"hit": view.to_local(hit.p), "sample": view.to_local(sample.p), "collider": ship._shield_tm}
 	view.free()
 	return result
 
@@ -92,6 +94,16 @@ func _run() -> void:
 		"facing and idle bob keep the same fitted contour relative to the core")
 	_check((bobbed.hit as Vector3).is_equal_approx((first.hit as Vector3) + Vector3.UP * 0.25),
 		"the ray contact moves with the visible skin at registration")
+	var fx := FX.new()
+	fx.stage_hull_stock = true
+	var stock_first := _register(box, 0.0, 0.0, fx)
+	var stock_bobbed := _register(box, TAU / 3.0, 0.25, fx)
+	_check(fx.shield_poses.size() == 1 and stock_first.collider == stock_bobbed.collider,
+		"the kept stage reuses one collider across idle poses")
+	_check(stock_bobbed.skin == bobbed.skin and (stock_bobbed.hit as Vector3).is_equal_approx(bobbed.hit)
+		and (stock_bobbed.sample as Vector3).is_equal_approx(bobbed.sample),
+		"cached collider keeps the translated vertices, exact ray and sampled contact")
+	fx.free()
 	var arrays := box.surface_get_arrays(0)
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	for i in verts.size():

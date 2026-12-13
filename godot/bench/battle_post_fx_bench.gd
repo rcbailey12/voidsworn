@@ -20,6 +20,7 @@ var _treat: Array = []
 
 
 func _run() -> void:
+	OS.set_environment("VS_IDLE_MOTION", "0")   # Compare post effects on a fixed hull pose.
 	if args.has("dry"):
 		_region = "deadstar"
 		var good := await _prepare_case()

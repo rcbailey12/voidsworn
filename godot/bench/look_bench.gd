@@ -24,6 +24,7 @@ extends Node
 #   fleet    all 36 hulls of render/hull_table.gd AI_HULLS at the battle camera (170) at true pixel size over every
 #            region's sky and a storm map (the sheet maker names the darkest and brightest by measurement):
 #            DIR/fleet/<sky>/<nn>_<code>.png (400x240, 1 to 1).
+#            --fleet-codes CODE[,CODE] --build-ships DIR checks and draws the named exports, including variants.
 #   build    the shared ship job's front/rear hero frames, using the same world and lights as moments.
 #            --build-codes CODE[,CODE] --build-ships DIR checks gen against DIR/CODE/CODE.glb before drawing.
 #            DIR from --out holds hero/<code>_hero_<front|rear>.jpg and their provenance sidecars.
@@ -94,6 +95,8 @@ var out := ""
 var vp: SubViewport
 var world: Node3D
 var env: Environment
+var moment_key: DirectionalLight3D
+var moment_key_bias: Vector2
 var cam
 var fx
 var wld = null
@@ -172,6 +175,17 @@ func _run() -> void:
 		get_tree().quit(2)
 		return
 	cfg = parsed
+	# Issue 3018 run 8: a rows file that judges the layered effects (the Chorus rupture death, issue 3019) says so with
+	# "layer_split": "all" (or a comma list). A run without those layers on draws the retired legacy effects instead and
+	# would be judged as if it were the real look (FINAL3018R7 did), so it stops here before anything is drawn.
+	var need_ls := str(cfg.get("layer_split", "")).strip_edges().to_lower()
+	if not need_ls.is_empty():
+		var want: Array = LSPLIT.LAYERS.duplicate() if need_ls == "all" else Array(need_ls.split(",", false)).map(func(x): return str(x).strip_edges())
+		var missing: Array = want.filter(func(l): return not LSPLIT.on(l))
+		if not missing.is_empty():
+			print("LOOK_BENCH_FAILED the rows file needs layer split %s, but these layers are off: %s (set VS_LAYER_SPLIT=%s)" % [need_ls, ", ".join(missing), need_ls])
+			get_tree().quit(4)
+			return
 	# Issue 426: a capital flash is 423 px, taller than the usual 216 px crop. Keep full source pixels at camera 170.
 	# Single hits and longer windows make the flash/body clocks measurable without the next shell hiding them.
 	if args.has("rebake"):
@@ -209,6 +223,13 @@ func _run() -> void:
 	var part := str(args.get("part", "all"))
 	var only := str(args.get("only", "")).split(",", false)
 	var build_inputs: Array[Dictionary] = []
+	var fleet_inputs: Array[Dictionary] = []
+	if part == "fleet" and args.has("build-ships"):
+		fleet_inputs = _build_inputs("fleet-codes")
+		if fleet_inputs.is_empty():
+			_log("LOOK_BENCH_FAILED " + failed)
+			get_tree().quit(4)
+			return
 	if part == "build":
 		build_inputs = _build_inputs()
 		if build_inputs.is_empty() or headless or PICTURE.capture_is_direction_check():
@@ -217,7 +238,9 @@ func _run() -> void:
 			return
 		W = HERO_SIZE.x
 		H = HERO_SIZE.y
-	var needed: Array = [] if part == "build" else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
+	var needed: Array = [] if part in ["build", "sky_hdr"] else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
+	if not fleet_inputs.is_empty():
+		needed = fleet_inputs.map(func(item: Dictionary): return item["code"])
 	if part == "anchors":
 		needed = cfg.get("rows", []).map(func(row: Dictionary): return str(row.get("code", "")))
 	for code in needed:
@@ -233,7 +256,7 @@ func _run() -> void:
 		_sound_setup()
 	HULL.reset_late()   # issue 376: count only the shaders first built after a warm-up in this run
 	if part == "all" or part == "fleet":
-		await _fleet_part()
+		await _fleet_part(fleet_inputs)
 	if not MM_TRIAL.has_missing and (part == "all" or part == "moments"):
 		await _moments_part()
 	if part == "props":   # issue 1767 only (not in "all", so the standing sets do not change)
@@ -244,6 +267,8 @@ func _run() -> void:
 		# Keep the diagnostic out of standing capture and off the game's export path.
 		var overlay = load("res://bench/anchor_overlay.gd").new()
 		failed = await overlay.capture(self)
+	if part == "sky_hdr":
+		await _sky_hdr_part()
 	report["pipelines_compiled"] = _pipelines()
 	report["late_shaders_after_warmup"] = HULL.late_shader_count()
 	report["late_shader_names"] = HULL.late_shader_names()
@@ -352,6 +377,8 @@ func _setup_view() -> void:
 	# effects keep quality max. The PC never passes it.
 	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
+	moment_key = key
+	moment_key_bias = Vector2(key.shadow_bias, key.shadow_normal_bias)
 	key_light = key
 	cam = CAMRIG.new()
 	world.add_child(cam)
@@ -520,7 +547,7 @@ func _clear() -> void:
 
 # One ship as the battle draws it (G2's ShipView, added to G4's effects as the battle does), or null when it is a block.
 func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code := "", cut_on_arrival := false,
-		squad_tpl := "", flagship := false, preview := ""):
+		squad_tpl := "", flagship := false, preview := "", length := 0.0):
 	var sv = SV.new()
 	sv.name = "ship_" + id
 	sv.calm = fx.reduce_motion
@@ -532,6 +559,8 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 		u["code"] = code
 		var obj_len := HT.object_length(code)
 		u["L"] = obj_len if obj_len > 0.0 else HT.drawn_length(code, cls)
+	if length > 0.0:
+		u["L"] = length
 	if not preview.is_empty():
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
@@ -650,11 +679,11 @@ func _rupture_pixels(visible: Image, crop: Vector2i, cell: Vector2i) -> Dictiona
 
 # ---------------------------------------------------------------- fleet: all 36 hulls at the battle camera
 
-func _build_inputs() -> Array[Dictionary]:
-	var codes := str(args.get("build-codes", "")).split(",", false)
+func _build_inputs(code_arg := "build-codes") -> Array[Dictionary]:
+	var codes := str(args.get(code_arg, "")).split(",", false)
 	var source := str(args.get("build-ships", ""))
 	if codes.is_empty() or source.is_empty():
-		failed = "build needs --build-codes CODE[,CODE] and --build-ships DIR"
+		failed = "checked exports need --%s CODE[,CODE] and --build-ships DIR" % code_arg
 		return []
 	var manifest := SV.manifest()
 	var asset_rows: Dictionary = CAPTURE_HULLS.read_manifest("res://assets/ships/manifest.json").get("ships", {})
@@ -722,7 +751,7 @@ func _build_part(inputs: Array[Dictionary]) -> void:
 	_clear()
 
 
-func _fleet_part() -> void:
+func _fleet_part(inputs: Array[Dictionary]) -> void:
 	var fleet_cams: Array = [170]
 	if args.has("fleet-cams"):
 		fleet_cams = []
@@ -732,8 +761,14 @@ func _fleet_part() -> void:
 		if fleet_cams.is_empty():
 			fleet_cams = [170]
 	var codes: Array = []
-	for key in HT.AI_HULLS:
-		codes.append([str(key), str(HT.AI_HULLS[key])])
+	var checked := {}
+	if inputs.is_empty():
+		for key in HT.AI_HULLS:
+			codes.append([str(key), str(HT.AI_HULLS[key])])
+	else:
+		for item in inputs:
+			codes.append(["%s|%s" % [item["faction"], item["cls"]], item["code"]])
+			checked[item["code"]] = item
 	# Issue 3062: --fleet-skies world and --fleet-codes C14s_23,O1_37 draw only those skies and hulls. The file numbers
 	# stay those of the whole sheet, so a frame box measured on a full run (12_C14s_23__c26.png) names the same frame.
 	var only_skies: Array = Array(str(args.get("fleet-skies", "")).split(",", false))
@@ -759,7 +794,15 @@ func _fleet_part() -> void:
 			fx.rng.seed = 11
 			var parts := String(fc[0]).split("|")
 			var sv
-			if parts[0] in ["craft", "obj"]:
+			if checked.has(fc[1]):
+				var item: Dictionary = checked[fc[1]]
+				var craft := parts[1] == "Squadron"
+				sv = _ship("A", parts[0], "Frigate" if craft else parts[1], Vector3.ZERO, 0, fc[1],
+					false, "", false, "", HT.craft_length() if craft else 0.0)
+				if sv == null or not sv.a4 or sv.hull_res != item["resource"]:
+					_placeholder("fleet did not draw the checked export for " + str(fc[1]))
+					return
+			elif parts[0] in ["craft", "obj"]:
 				sv = _ship("A", "hegemony", "Frigate", Vector3.ZERO, 0, String(fc[1]))
 			else:
 				sv = _ship("A", parts[0], parts[1], Vector3.ZERO, 0)
@@ -779,8 +822,11 @@ func _fleet_part() -> void:
 				var name := "%02d_%s.png" % [n, fc[1]] if cr == 170 else "%02d_%s__c%d.png" % [n, fc[1], cr]
 				var cs := FLEET_CELL if cr == 170 else Vector2i(mini(W, roundi(FLEET_CELL.x * 170.0 / cr)), mini(H, roundi(FLEET_CELL.y * 170.0 / cr)))
 				preload("res://tools/picture_provenance.gd").save_png(_crop(img, cs, cs), d.path_join(name), preload("res://tools/picture_provenance.gd").capture_stage())
-				report["stills"].append({"part": "fleet" if cr == 170 else "fleet_cam", "cam": cr, "sky": sky[0], "file": "fleet/%s/%s" % [sky[0], name],
-					"code": fc[1], "what": fc[0], "length": float(sv.L), "step": steps})
+				var still := {"part": "fleet" if cr == 170 else "fleet_cam", "cam": cr, "sky": sky[0], "file": "fleet/%s/%s" % [sky[0], name],
+					"code": fc[1], "what": fc[0], "length": float(sv.L), "step": steps}
+				if checked.has(fc[1]):
+					still["glb_sha256"] = checked[fc[1]]["glb_sha256"]
+				report["stills"].append(still)
 			n += 1
 		_log("fleet %s: %d hulls" % [sky[0], n])
 	_clear()
@@ -824,7 +870,8 @@ func _moments_part() -> void:
 	for row in cfg.get("rows", []):
 		if not only.is_empty() and not only.has(str(row["id"])):
 			continue
-		for c in cams:
+		var row_cams: Array = row.get("cameras", cams)
+		for c in row_cams:
 			var key := str(int(c))
 			var crop_a: Array = row.get("crop", {}).get(key, cfg["crop"].get(key, cfg["cell"]))
 			var ok: bool = await _moment(row, float(c), Vector2i(int(crop_a[0]), int(crop_a[1])), cell, d)
@@ -832,6 +879,7 @@ func _moments_part() -> void:
 				return
 		_save_report()
 	_clear()
+	_reset_moment_probe()
 
 
 func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
@@ -843,11 +891,11 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 	var shots := []
 	var pd := int(row.get("pd", 0))
 	for i in n:
-		shots.append(i >= pd)
+		shots.append(i >= pd and not bool(row.get("miss", false)))   # issue 3123: a "miss" row fires every shot wide
 	var old_casing := WEAP._old_casing
 	if row.has("fallback_casing"):
 		WEAP._old_casing = bool(row["fallback_casing"])
-	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)),
+	var hits := [] if bool(row.get("miss", false)) else _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)),
 		bool(row.get("crit_all", false)), row.get("sections", []))
 	var fx_a = fx.ship("A")
 	var fx_t = fx.ship("T")
@@ -882,6 +930,19 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	anchors["flight"] = t_ev + lerpf(fire, float(impacts[0]), 0.5)
 	var focus := muzzle
 	var shot_focus := str(row["shot_focus"])
+	if shot_focus == "aperture_front":
+		var points: Array[Node] = A.find_children("hp_w%d_*" % int(row["slot"]), "Node3D", true, false)
+		if points.size() != 1 or int(res["muzzles"][0].get("tur", -1)) != -1:
+			return _fail_moment(id, r, "front aperture framing needs one fixed socket in this slot")
+		var forward := -(points[0] as Node3D).global_basis.z.normalized()
+		var side := forward.cross(Vector3.UP).normalized()
+		var eye := (forward + side * 0.42 + Vector3.UP * 0.30).normalized()
+		cam.a = atan2(-eye.z, eye.x)
+		cam.b = acos(eye.y)
+		cam.r = r
+		cam.t = muzzle
+		cam.snap()
+		return true
 	if shot_focus == "ordnance" or shot_focus == "intercept":
 		var rounds: Array = fx.dstate.get("proj", [])
 		if rounds.is_empty():
@@ -899,6 +960,57 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 		focus = muzzle.lerp(res["points"][0], float(row.get("flight_focus", 0.5)))
 	_cam(focus, r)
 	return true
+
+
+func _reset_moment_probe() -> void:
+	moment_key.shadow_bias = moment_key_bias.x
+	moment_key.shadow_normal_bias = moment_key_bias.y
+	vp.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+
+
+# Scope the diagnostic to this bench row. Keep the original color pass in the
+# front-faces case, and draw a separate caster with the same rig and transform.
+func _moment_shadow_probe(mode: String) -> Array[Array]:
+	var casters: Array[Array] = []
+	if mode == "high_bias":
+		moment_key.shadow_bias = maxf(moment_key_bias.x * 2.5, 0.15)
+		moment_key.shadow_normal_bias = maxf(moment_key_bias.y * 2.0, 2.0)
+	elif mode == "normals":
+		vp.debug_draw = Viewport.DEBUG_DRAW_NORMAL_BUFFER
+	elif mode == "no_ship_shadows" or mode == "front_face_shadows":
+		for candidate in A.meshes:
+			var source := candidate as MeshInstance3D
+			if source == null or source.mesh == null or not source.is_visible_in_tree():
+				continue
+			if source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				continue
+			if mode == "no_ship_shadows":
+				source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
+			var materials: Array[BaseMaterial3D] = []
+			for i in source.mesh.get_surface_count():
+				var original := source.get_active_material(i) as BaseMaterial3D
+				if original == null:
+					break
+				var single := original.duplicate() as BaseMaterial3D
+				single.cull_mode = BaseMaterial3D.CULL_BACK
+				materials.append(single)
+			if materials.size() != source.mesh.get_surface_count():
+				continue
+			var caster := MeshInstance3D.new()
+			caster.mesh = source.mesh
+			caster.skin = source.skin
+			caster.layers = source.layers
+			caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			source.add_child(caster)
+			var rig := source.get_node_or_null(source.skeleton) as Skeleton3D
+			if rig != null:
+				caster.skeleton = caster.get_path_to(rig)
+			for i in materials.size():
+				caster.set_surface_override_material(i, materials[i])
+			source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			casters.append([source, caster])
+	return casters
 
 
 # Issue 3019 run 7: "crit_all" makes every shot of a crit row a heavy hit (run 6's rows left shots 2 and 3 as plain
@@ -1104,10 +1216,24 @@ func _flank_frame_fits(ship_view, offset: Vector3, crop: Vector2i) -> bool:
 	return true
 
 
+func _start_bench_turn(row: Dictionary) -> void:
+	if not is_instance_valid(A):
+		return
+	# Issue 3140: drive a real ShipView.play_glide yaw spin so the hull rotates through the turn while
+	# _glide_thrusters / _emit_glide_jets fire twin-bore RCS puffs anchored to the rotating hp_rcs_* blocks.
+	var turn_deg := float(row.get("turn_deg", 60.0))
+	var turn_dur := float(row.get("turn_dur", 0.90))
+	var turn_yaw: float = A.cur_yaw - deg_to_rad(turn_deg)
+	var mass_k := float(row.get("turn_mass", 0.72 if float(A.L) < 18.0 else 0.95))
+	A.play_glide([{"kind": "turn", "yaw": turn_yaw, "w": 1.0}], 0.65,
+		{"mass": mass_k, "thrusters": true, "duration": turn_dur})
+
+
 func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: String, keep := true) -> bool:
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
 	_clear()
+	_reset_moment_probe()
 	var deadstar := bool(row.get("deadstar", false))
 	if deadstar != moment_deadstar:
 		await _moment_world(deadstar)
@@ -1378,6 +1504,13 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	elif what == "move":
 		# issue 2042: drive A forward along +X so moving nozzle trails build and taper cleanly behind the stern
 		fx.set_engine("A", float(row.get("engine", 1.6)))
+	elif what == "turn":
+		# issue 3140: real ShipView.play_glide yaw turn driving _glide_thrusters and live nozzle-locked RCS puffs.
+		fx.set_engine("A", float(row.get("engine", 0.3)))
+		_start_bench_turn(row)
+	elif what == "thruster_states":
+		# issue 3140: three-state thruster capture row (parked -> cruise -> real play_glide turn) in one timeline.
+		fx.set_engine("A", float(row.get("parked_engine", 0.3)))
 	elif what == "wing":
 		# issue 2042: step a live patrol SquadronWing so its craft weave and draw trails on the shared kit
 		if A.hull != null and A.hull.has_method("step"):
@@ -1464,6 +1597,21 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var also: Array = row.get("also", [])
 	if what == "volley" and row.has("shot_focus") and not _frame_moment_volley(row, res, anchors, r):
 		return false
+	var shadow_probe := str(row.get("shadow_probe", ""))
+	if shadow_probe not in ["", "no_ship_shadows", "high_bias", "front_face_shadows", "normals"]:
+		return _fail_moment(id, r, "unknown shadow probe " + shadow_probe)
+	var casters := _moment_shadow_probe(shadow_probe)
+	if shadow_probe == "front_face_shadows" and casters.is_empty():
+		return _fail_moment(id, r, "no standard ship casters for the shadow face comparison")
+	var iris: MeshInstance3D
+	var iris_state := str(row.get("aperture_state", ""))
+	if not iris_state.is_empty():
+		for point in fx.ship("A").hull.points["gun"]:
+			if point["slot"] == int(row["slot"]) and point.has("iris"):
+				iris = point["iris"]
+				break
+		if iris == null or iris_state not in ["closed", "open"]:
+			return _fail_moment(id, r, "aperture state check needs a fixed Iris and an open or closed row")
 	var wins: Array = []
 	var total := 0
 	for wv in row.get("windows", [["impact", -0.07, 12]]):
@@ -1493,6 +1641,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var wi := 0
 	var step_jets := what == "jets" and bool(row.get("step_jets", false))
 	var jet_burst_t := 0.0
+	var ts_stage := 0
+	var ts_cruise_at := float(row.get("cruise_at", 0.35))
+	var ts_turn_at := float(row.get("turn_at", 1.15))
 	var move_speed := float(row.get("move_speed", 22.0))
 	var move_dur := float(row.get("move_dur", 0.75))
 	var brake_at := float(row.get("brake_at", 0.55))
@@ -1546,6 +1697,30 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 						sum2 += sa2.to_world(nz["p"])
 					track_p = sum2 / float(sa2.hull.nozzles.size())
 			_cam(track_p + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+		elif what == "turn" and is_instance_valid(A):
+			A._step_motion(STEP)
+			_cam(A.global_position + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+		elif what == "thruster_states" and is_instance_valid(A):
+			var elapsed_ts: float = float(fx.now) - t_ev
+			if elapsed_ts >= ts_turn_at:
+				if ts_stage < 2:
+					ts_stage = 2
+					fx.set_engine("A", float(row.get("parked_engine", 0.3)))
+					_start_bench_turn(row)
+				A._step_motion(STEP)
+				_cam(A.global_position + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
+			elif elapsed_ts >= ts_cruise_at:
+				if ts_stage < 1:
+					ts_stage = 1
+					fx.set_engine("A", float(row.get("cruise_engine", 1.6)))
+				A.position.x += move_speed * STEP
+				var track_ts: Vector3 = A.global_position
+				if fx.ship("A") != null and fx.ship("A").hull.nozzles.size() > 0:
+					var sum_ts := Vector3.ZERO
+					for nz in fx.ship("A").hull.nozzles:
+						sum_ts += fx.ship("A").to_world(nz["p"])
+					track_ts = sum_ts / float(fx.ship("A").hull.nozzles.size())
+				_cam(track_ts + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
 		elif what == "wing" and is_instance_valid(A) and A.hull != null and A.hull.has_method("step"):
 			A.hull.step(STEP)
 		if fx.now + 1e-4 >= wound_at:
@@ -1608,8 +1783,22 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 					return _fail_moment(id, r, "no target hulk at %.2f s" % (fx.now - t_ev))
 				_cam(hulk.global_position, r)
 				await _step()
+			var fx_rows := OS.get_environment("VS_LB_FX_TRACE")
+			if fx_rows != "" and int(w["got"]) == 0 and (fx_rows == "1" or id in fx_rows.split(",")):
+				if headless:
+					_cam(event_target if str(focus_by_window[wi] if wi < focus_by_window.size() else "") == "target" else focus, r)
+				preload("res://bench/wreck_pixel_dump.gd").fx_trace(self, vp, "%s__c%d_w%d t %.4f" % [id, int(r), wi, fx.now - t_ev])
+			if OS.get_environment("VS_LB_DUMP") != "" and int(w["got"]) == 0:
+				if headless:
+					_cam(event_target if str(focus_by_window[wi] if wi < focus_by_window.size() else "") == "target" else focus, r)
+				preload("res://bench/wreck_pixel_dump.gd").dump(self, vp, "%s/%s__c%d_w%d" % [OS.get_environment("VS_LB_DUMP"), id, int(r), wi])
 			var img := _grab() if keep and not headless else null
 			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
+			if iris != null:
+				var weight := iris.get_blend_shape_value(iris.find_blend_shape_by_name(&"IrisOpen"))
+				if not iris.is_visible_in_tree() or (weight < 0.99 if iris_state == "open" else weight > 0.01):
+					return _fail_moment(id, r, "Iris %s is not visibly %s (blend %.3f)" % [iris.name, iris_state, weight])
+				sample["aperture"] = {"node": str(iris.name), "open_weight": weight}
 			if track_sacs and flank_verified > 0 and first_shot_still.is_empty() and bool(row.get("flank_first_shot_still", false)) \
 					and int(r) == int(row.get("flank_sac_still_camera", -1)) and keep and not headless:
 				var name := "%s__c%d__first_shot.png" % [id, int(r)]
@@ -1680,6 +1869,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			T.global_position = start_pos + offset
 			_cam(focus + offset, r)
 		await _step()
+		for pair in casters:
+			var source: MeshInstance3D = pair[0]
+			var caster: MeshInstance3D = pair[1]
+			for i in source.get_blend_shape_count():
+				caster.set_blend_shape_value(i, source.get_blend_shape_value(i))
 		if hit_probe != null: hit_probe.sample_hit_origins(cam, fx, hit_ship)
 		guard += 1
 	if hit_probe != null and not hit_probe.finish_hit_origins(cam, hit_ship):
@@ -1946,7 +2140,7 @@ func _props_part() -> void:
 			want += 2
 	report["parts"]["props"]["hulk_factions"] = seen.keys()
 	# issue 2459: a 19 hex hulk hole draws one derelict sized to the hole, wreck pieces on its edge hexes
-	_clear()
+	_clear()   # also removes and queues gy (prop_board)
 	var hh := _prop_board({}, [{"kind": "hulk", "cells": _bench_disk(2)}], {}, [], "")
 	await _prop_still("HH1_hole_19hex_%s" % tag, Vector3.ZERO, [170, 26])
 	want += 2
@@ -1971,6 +2165,9 @@ func _props_part() -> void:
 		_prop_fail("%d props stills saved, want %d" % [got, want])
 	report["parts"]["props"]["failures"] = prop_failures.duplicate()
 	_log("props %s: hulk factions %s" % [tag, str(seen.keys())])
-	world.remove_child(gy)
-	gy.queue_free()
 	_clear()
+
+
+# Issue 3539 / 1502 run 2: opt-in SKY-C HDR probe isolated in sky_hdr_probe.gd so picture look_bench stays shared.
+func _sky_hdr_part() -> void:
+	await load("res://bench/sky_hdr_probe.gd").run(self)

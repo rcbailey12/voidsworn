@@ -52,7 +52,7 @@ static func header(C) -> Dictionary:
 static func purse(C) -> Dictionary:
 	var R = C.RUN
 	if R == null: return {}
-	var out = {"credits": float(R["credits"]), "cp": float(C.fleetCP()), "cp_cap": float(R["cpCap"])}
+	var out = {"credits": float(R["credits"]), "cp": float(C.fleetCP()), "cp_cap": C.commandCap()}
 	if R.get("fac") == "chorus": out["bio"] = float(C.z0(R.get("bio")))   # issue 1178: the Chorus purse shows biomass too
 	return out
 
@@ -177,8 +177,10 @@ static func nem_dossier(C) -> Array:
 		for t in N["traits"]:
 			var entry = C.BattleAPI.nem_entry(C.NEM_TRAITS, t, N["fac"])
 			if entry is Dictionary: ts.append("[b]" + str(entry["n"]) + "[/b] (" + str(entry["d"]).trim_suffix(".") + ")")
-		if not ts.is_empty(): out.append(["text", "Strengths: " + "; ".join(PackedStringArray(ts))])
-	if beh.get("d") != null: out.append(["text", str(C.nemSay(str(beh["d"]), N))])
+		if not ts.is_empty(): out.append(["text", "Strengths: " + ", ".join(PackedStringArray(ts))])
+	if beh.get("strike") == "raid" and C._is_chorus():
+		out.append(["text", "At full clock, raiders steal 25% of our biomass. Below 30 biomass, they can tow a non-flagship bio-ship under 25% carapace if we have at least three. Kill the commander to recover it all. Each escape adds a raider."])
+	elif beh.get("d") != null: out.append(["text", str(C.nemSay(str(beh["d"]), N))])
 	var warn := nem_warn(C, N)
 	if warn != "": out.append(["warn", warn])
 	var ck: float = C.nemClockGet()
@@ -188,20 +190,20 @@ static func nem_dossier(C) -> Array:
 	out.append(["text", str(C.nemMeetingLine(N))])
 	if _jt(beh.get("feeds")):
 		var fd := int(float(C.z0(N.get("fed"))))
-		out.append(["text", "Fed: " + str(fd) + " of 8" + str(C.nemSay(" (his fleet has " + str(mini(32, 4 * fd)) + "% more hull; every ship you lose feeds him)", N))])
+		out.append(["text", "Fed: " + str(fd) + " of 8" + str(C.nemSay(" (his fleet has " + str(mini(32, 4 * fd)) + "% more hull, and every ship you lose feeds him)", N))])
 	if beh.get("strike") == "raid":
 		var rc := int(float(C.z0(N.get("riches"))))
-		out.append(["text", "Riches: " + str(rc) + str(C.nemSay(" (" + ("no extra ships yet" if rc == 0 else str(rc) + " extra ship" + ("s" if rc > 1 else "") + " in his fleet") + "; each escape or ship he tows adds one)", N))])
+		out.append(["text", "Riches: " + str(rc) + str(C.nemSay(" (" + ("no extra ships yet" if rc == 0 else str(rc) + " extra ship" + ("s" if rc > 1 else "") + " in his fleet") + ", each escape or ship he tows adds one)", N))])
 	if _jt(N.get("loot")) or _jt(N.get("held")):
 		var hs: Array = []
-		if _jt(N.get("loot")): hs.append(str(C.numstr(N["loot"])) + " of your credits")
+		if _jt(N.get("loot")): hs.append(str(C.numstr(N["loot"])) + " of your " + C.hullWord())
 		if _jt(N.get("held")): hs.append("the " + str(N["held"]["name"]))
 		out.append(["text", str(C.nemPr(N)["He"]) + " holds " + " and ".join(PackedStringArray(hs)) + ": it all comes back when " + str(C.nemPr(N)["he"]) + " dies."])
 	if beh.get("strike") == "duel" and _jt(N.get("honed")):
 		var hn := mini(3, int(float(N["honed"])))
 		out.append(["text", "Honed: " + str(hn) + " of 3" + str(C.nemSay(" (his few ships aim " + str(3 * hn) + " better and carry " + str(10 * hn) + "% stronger shields)", N))])
 	if _jt(beh.get("revive")):
-		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.nemSay("in sector III his flagship rises once more after it falls; before that he withdraws like any rival", N)))])
+		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.nemSay("in sector III his flagship rises once more after it falls. Before that he withdraws like any rival", N)))])
 	var ws: Array = []; var unknown := 0
 	for w in N["weak"]:
 		if N["revealed"].has(w):
@@ -209,15 +211,15 @@ static func nem_dossier(C) -> Array:
 			ws.append(("[b]" + str(entry["n"]) + "[/b] (" + str(entry["d"]).trim_suffix(".") + ")") if entry is Dictionary else ("[b]" + str(w) + "[/b]"))
 		else: unknown += 1
 	if unknown > 0: ws.append(("%d unknown" % unknown if ws.size() > 0 or unknown > 1 else "unknown") + " (win against %s to learn %s)" % [C.nemPr(N)["him"], "one" if unknown > 1 else "it"])
-	out.append(["text", "Weaknesses: " + "; ".join(PackedStringArray(ws))])
+	out.append(["text", "Weaknesses: " + ", ".join(PackedStringArray(ws))])
 	if N["adapt"].size() > 0:
 		var ad: Array = []
 		for a in N["adapt"]: ad.append("[b]" + str(C.nemAdaptName(a, N["fac"])) + "[/b] (" + str(C.nemAdaptDesc(a, N["fac"])).trim_suffix(".") + ")")
-		out.append(["text", "Adapted: " + "; ".join(PackedStringArray(ad))])
+		out.append(["text", "Adapted: " + ", ".join(PackedStringArray(ad))])
 	if _jt(N.get("last_beat")):
 		out.append(["text", str(C.nemPr(N)["He"]) + " remembers losing to your " + str(C.NEM_BEAT_WORD.get(N["last_beat"], N["last_beat"])) + "."])
 	if str(D.get("back", "")) != "": out.append(["text", str(D["back"])])
-	if D.get("lessons") is Array and D["lessons"].size() > 0: out.append(["text", "Lessons: " + "; ".join(PackedStringArray(D["lessons"]))])
+	if D.get("lessons") is Array and D["lessons"].size() > 0: out.append(["text", "Lessons: " + " ".join(PackedStringArray(D["lessons"]))])
 	_nem_earlier(out, D)
 	return out
 
@@ -228,7 +230,7 @@ static func _nem_earlier(out: Array, D: Dictionary) -> void:
 	for E in D["earlier"]:
 		out.append(["name", "[b]" + str(E["name"]) + "[/b] " + str(E["faction"])])
 		out.append(["text", str(E["line"])])
-		if E.get("lessons") is Array and E["lessons"].size() > 0: out.append(["text", "Lessons: " + "; ".join(PackedStringArray(E["lessons"]))])
+		if E.get("lessons") is Array and E["lessons"].size() > 0: out.append(["text", "Lessons: " + " ".join(PackedStringArray(E["lessons"]))])
 
 
 # his return, his lessons and the commanders of the sectors passed: campaign.gd nemPanelData for a commander already read
@@ -262,6 +264,7 @@ static func stop_name(C, n) -> String:
 	var t := str(n["type"])
 	if t == "boss": return "Sector flagship"
 	if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]) and not _jt(n.get("done")): return str(C.ENCOUNTERS[n["enc"]]["n"])
+	if t == "shipyard" and C.RUN != null and str(C.RUN.get("fac", "")) == "chorus": return "Growth Cradle"
 	return str(C.NODE_INFO[t]["n"]) if C.NODE_INFO.has(t) else t
 
 
@@ -281,12 +284,24 @@ static func stop(C, n) -> Dictionary:
 	var done := _jt(n.get("done"))
 	var nem_here := not done and nem_node_is(C, n)   # issue 1175: an unmet Nemesis holds every column 4 stop, rest stops too
 	var fight := t in ["battle", "elite", "boss"] or nem_here
-	var row := {"id": str(n["id"]), "kind": t, "kind_word": str(KIND_WORD.get(t, t)), "name": stop_name(C, n), "fight": fight, "done": done,
+	var is_ch: bool = C.RUN != null and str(C.RUN.get("fac", "")) == "chorus"
+	var kw: String = "Growth Cradle" if (is_ch and t == "shipyard") else str(KIND_WORD.get(t, t))
+	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
 		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false}
 	if not fight:
-		row["note"] = str(KIND_NOTE.get(t, ""))
-		row["objective"] = str(C.NODE_INFO[t]["d"]) if C.NODE_INFO.has(t) else ""
+		if is_ch and t == "shipyard":
+			row["note"] = "grow, regrow, evolve"
+			row["objective"] = "Grow bio-ships and grafts, regrow carapace, evolve Marks."
+		elif is_ch and t == "drydock":
+			row["note"] = "regrowth or regrowth with biomass"
+			row["objective"] = "Choose bio-fleet regrowth or smaller regrowth with biomass."
+		elif is_ch and t == "field":
+			row["note"] = "a carapace patch or a smaller patch with biomass"
+			row["objective"] = "Choose a free carapace patch or a smaller patch with biomass."
+		else:
+			row["note"] = str(KIND_NOTE.get(t, ""))
+			row["objective"] = str(C.NODE_INFO[t]["d"]) if C.NODE_INFO.has(t) else ""
 		row["what"] = row["kind_word"] + ((": " + row["note"]) if row["note"] != "" else "")
 		return row
 	var fac = C.nodeFaction(n) if t != "boss" else C.RUN["map"]["fac"]
@@ -297,12 +312,12 @@ static func stop(C, n) -> Dictionary:
 		# issue 1175: the flagship fight's objective and board are rolled with the map, so the stop says them before you commit
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 			var d := str(C.ENCOUNTERS[n["enc"]]["d"]); row["boss_enc"] = str(C.ENCOUNTERS[n["enc"]]["n"])
-			row["objective"] = str(C.ENCOUNTERS[n["enc"]]["n"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1) + " Sinking the command ship also ends it."
+			row["objective"] = str(C.ENCOUNTERS[n["enc"]]["n"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1) + " Destroying the command ship also ends it."
 			if _jt(n.get("shape")) and C.SHAPES.has(n["shape"]): row["shape"] = _shape_name(C, n["shape"])
 		else:
 			row["objective"] = "The sector's command ship and its escort. Beat it to end the sector."
 	elif not (t in ["battle", "elite"]):
-		row["objective"] = "You fight him here, then use the stop."
+		row["objective"] = str(C.nemSay("You fight him here, then use the stop.", nem(C)))
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
 		if _jt(n.get("arch")) and C.ARCHETYPES.has(n["arch"]):
@@ -317,7 +332,7 @@ static func stop(C, n) -> Dictionary:
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
 	if row["nemesis"]:
-		row["what"] = "Nemesis meeting: an elite fight with " + str(C.nemPr(nem(C))["his"]) + " fleet"
+		row["what"] = "Hunter meeting: an elite fight with " + str(C.nemPr(nem(C))["his"]) + " fleet"
 		row["what_tip"] = "Elite fight against " + str(C.nemFull(nem(C))) + "'s fleet"   # the tip says "The Nemesis meets you here" on its own red line
 	elif row["arch"] != "":
 		var adj := str(row["fac_name"]).trim_prefix("The ")
@@ -330,7 +345,7 @@ static func stop(C, n) -> Dictionary:
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")
 		row["reward_min"] = _jt(rw.get("min"))
-	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A patron's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random patron's boon, rare or better
+	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
 	return row
 
@@ -375,6 +390,14 @@ static func here_name(C) -> String:
 	return stop_name(C, n)
 
 
+static func condition_detail(C, cond) -> String:
+	if cond == null: return ""
+	if C._is_chorus():
+		if cond == C.SECTOR_CONDS["scarce"]:
+			return "Growth Cradle costs rise 20%. Regrowth restores 25% less. Battles yield 25% more biomass."
+		return str(cond["d"]).replace("credits", "biomass")
+	return str(cond["d"])
+
 # The sector in words: who holds it, the sector condition, the rival raiders, the cores in range and the run's Heat rules.
 # The header carries holder and cond; the rest sits in the Map key under "This sector".
 static func sector_notes(C) -> Dictionary:
@@ -394,7 +417,7 @@ static func sector_notes(C) -> Dictionary:
 		for kk in R["heat"]:
 			if C.HEAT.has(kk): heat.append({"n": str(C.HEAT[kk]["n"]), "d": str(C.HEAT[kk]["d"])})
 	return {"holder": str(F.get("n", "")), "holder_blurb": str(F.get("blurb", "")),
-		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": str(cond["d"]) if cond != null else "",
+		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": condition_detail(C, cond),
 		"rivals": rivals, "cores": cores, "heat": heat, "heat_level": float(C.heatLevel(R["heat"])) if R.get("heat") is Array and R["heat"].size() > 0 else 0.0}
 
 
@@ -417,7 +440,7 @@ static func run_notes(C) -> Dictionary:
 	var boons: Array = []
 	for b in R["boons"]:
 		var B0 = C.BOONS[b["id"]]; var r := int(float(C.z0(b.get("r"))))
-		boons.append({"n": str(B0["n"]), "tier": "Duo" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
+		boons.append({"n": str(B0["n"]), "tier": "Linked" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
 	var relics: Array = []
 	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.RELICS[r]["d"])})
 	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C)}
@@ -429,6 +452,6 @@ static func reward_label(C, rw) -> String:
 	if rw.get("k") == "boon" and C.PATRONS.has(rw.get("p")): return "Signal of " + str(C.PATRONS[rw["p"]]["short"])
 	match rw.get("k"):
 		"mod": return "Refit"
-		"cred": return "Credits"
+		"cred": return "Biomass" if C.RUN != null and C.RUN.get("fac") == "chorus" else "Credits"
 		"repair": return "Repairs"
 	return ""

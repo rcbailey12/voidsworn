@@ -272,7 +272,7 @@ static func warm_source(target) -> void:
 	for row in target.hull.bvh_ranges:
 		var paint: BaseMaterial3D = row["paint"]
 		if paint != null and paint.albedo_texture != null:
-			target.arrays_of(row["mesh"], int(row["surface"]))
+			target.arrays_of(row["mesh"], int(row["surface"]), true)
 
 
 static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corners: Vector3i, at: Vector3,

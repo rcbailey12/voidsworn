@@ -18,10 +18,12 @@ const SCRIPTS := [
 	"res://fx/fx_death.gd",   # issue 3038: the session's kept load-cover cuts (their pieces hold the seam tell mesh)
 	"res://fx/fx_hull.gd",
 	"res://fx/terrain_scorch.gd",
+	"res://fx/fx_destruct_proxy.gd",   # issue 3080: the session's destruct stand-ins
 	"res://fx/fx_layers.gd",   # issue 2419: layer-split switch (its loaded layer scripts)
 	"res://fx/layers/debris.gd",   # issue 2419: the debris layer plate material (loaded only when the layer is on)
 	"res://fx/layers/muzzle.gd",   # issue 2436: the muzzle layer's cached fx_weapons script (loaded only when the layer is on)
 	"res://fx/layers/pilot.gd",   # issue 2533: the pilot layer's cached fire ramp textures
+	"res://fx/layers/book.gd",   # issue 3123: weapon layer atlas loads still out (taken back at quit)
 	"res://portraits/portraits.gd",
 	"res://ui/captain_face.gd",
 	"res://world/world.gd",

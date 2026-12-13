@@ -1,8 +1,7 @@
 """Refs #975 run 3. Built module tones, structural weathering and fitted glazing.
 
-The accepted T2 beauty supplies the pale, warm-grey and dark-band direction.
-These are station overrides on a privately loaded Hegemony stack, not changes
-to the fleet palette. Its ordered seams, PBR machinery and hwin light stay.
+The neutral station palette supplies both the metal values and the light.
+Only the private coupon stack is configured here.
 All drawn maps are own work, dedicated CC0.
 """
 import hashlib
@@ -10,20 +9,15 @@ import math
 
 import bpy
 import numpy as np
+import stack as neutral
 
-PALETTE = {
-    'hgrey': ((184, 181, 171), (184, 181, 171)),
-    'hpanel': ((175, 172, 162), (175, 172, 162)),
-    'hmetal': ((192, 193, 187), (192, 193, 187)),
-    'htrim': ((105, 117, 128), (105, 117, 128)),
-    'dark': ((77, 89, 99), (77, 89, 99)),
-}
+COUPONS = dict(hgrey='plate', hpanel='plate2', hmetal='edge', htrim='trim', dark='deck')
 
 # Accent decisions belong to complete pressure modules, never random plates.
 # Values multiply the neutral station tiles in linear space.
 MODULE_TONES = {
-    'pale': (.96, .96, .92), 'warm': (.90, .82, .67),
-    'steel': (.76, .84, .90), 'blue': (.37, .57, .76),
+    'pale': (.96, .96, .96), 'warm': (.91, .90, .89),
+    'steel': (.84, .84, .84), 'slate': (.76, .76, .76),
 }
 
 
@@ -31,37 +25,32 @@ def module_family(module):
     if module.startswith('core_'):
         return ('pale', 'steel', 'pale', 'warm', 'pale', 'warm', 'steel', 'pale', 'pale')[int(module[-2:])-1]
     if module.startswith('tower_'):
-        return ('pale', 'steel', 'blue', 'pale', 'steel')[int(module[-1])-1]
+        return ('pale', 'steel', 'slate', 'pale', 'steel')[int(module[-1])-1]
     if module.startswith('habitat_'):
         return ('warm', 'pale', 'steel', 'pale', 'warm', 'pale')[int(module.split('_')[1])-1]
     if module in ('arm_2', 'service_finger_3', 'service_finger_6'):
-        return 'blue'
+        return 'slate'
     if module.startswith('cargo_'): return 'warm'
     return 'pale'
 
 
 def configure(stack):
-    # H10's narrow blue-grey tone range was inappropriate for the approved T2
-    # concept. Keep its machinery and ordered grid; replace station tones only.
-    def tone(rgb):
-        return tuple(min(1.0, c / (stack.LIGHT_GAIN * stack.LIFT))
-                     for c in stack.lin_raw(rgb))
-    stack.CAP_LIN = tone((206, 203, 193))
+    stack.CAP_LIN = neutral.ZONES['steel_trim']
     stack.BARE = stack.CAP_LIN
-    stack.GRIME = tone((13, 21, 30))
+    stack.GRIME = neutral.ZONES['trim_recess']
     stack.RUST = stack.RUST_DARK = stack.GRIME
-    for zone, (lo, hi) in PALETTE.items():
-        stack.ZONES[zone] = dict(stack.ZONES[zone], lo=tone(lo), hi=tone(hi))
+    for zone, base in COUPONS.items():
+        stack.ZONES[zone] = dict(stack.ZONES[zone], lo=neutral.ZONES[base], hi=neutral.ZONES[base])
     # The shared patchwork layer was inherited from scavenged Hullbreakers.
     # Disable it on this private stack, including its object-random base tone.
     stack.LAYERS = dict(stack.LAYERS, island_tone=0, plate_var=0, mottle=0, grain=0)
-    for zone in PALETTE:
+    for zone in COUPONS:
         stack.ZONES[zone].update(patchwork=0, patchwork_parts=0)
     stack.PATCH_FAMILIES_PARTS = []
-    return dict(palette_srgb=PALETTE, source='accepted station_T2 beauty; station-only Hegemony overrides',
+    return dict(palette_linear=neutral.ZONES, source='neutral orbital station',
                 module_tones=MODULE_TONES, plate_variation_percent=3,
                 hierarchy='module base > structural zone > +/-1.5 percent plate value',
-                rust=0, window_source='hegemony.stack.glow_material(hwin)')
+                rust=0, window_source=neutral.NEUTRAL_EMIT)
 
 
 def random_value(*values):
@@ -110,12 +99,14 @@ def weather(point, normal, cavity, edge, tone):
     return np.clip(rgb * (1 - worn) + np.array((.94, .96, .97)) * worn, 0, 1)
 
 
-def glass_materials(stack, paint, out, resolution, tile_world):
-    """Framed blue glazing with dim room silhouettes, not a white light card.
+def encode_srgb(pixels):
+    """Byte-backed Blender images take encoded samples in pixels.foreach_set."""
+    rgb = pixels[..., :3]
+    rgb[:] = np.where(rgb <= .0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - .055)
 
-    Uses opaque reflective glass treatment to avoid sorting the nested shells.
-    hwin is the sole emission colour and peak; texture masks only reduce it.
-    """
+
+def glass_materials(paint, out, resolution, tile_world):
+    """Warm room silhouettes and single inset lenses behind the real mullions."""
     y, x = np.mgrid[0:resolution, 0:resolution].astype(np.float32)
     x = x / resolution * tile_world
     y = y / resolution * tile_world
@@ -130,10 +121,10 @@ def glass_materials(stack, paint, out, resolution, tile_world):
     arrays = {}
     albedo = np.zeros((resolution, resolution, 4), np.float32)
     reflection = (.5 + .5*np.cos((cx*.65+cy)*math.tau)) * .012
-    albedo[..., :3] = np.array((.010, .020, .030)) + room[..., None]*np.array((.009, .016, .024))
-    albedo[..., :3] += reflection[...,None]*np.array((.6,.8,1))
+    albedo[..., :3] = neutral.ZONES['glazing'] + room[..., None]*.018
+    albedo[..., :3] += reflection[...,None]
     frame = (room == 0)
-    albedo[frame,:3] = (.055,.068,.077)
+    albedo[frame,:3] = neutral.ZONES['gunmetal']
     albedo[..., 3] = 1
     arrays['albedo'] = albedo
     orm = np.ones_like(albedo)
@@ -148,21 +139,22 @@ def glass_materials(stack, paint, out, resolution, tile_world):
     normal[..., :3] = nv*.5+.5
     arrays['normal'] = normal
     glow = np.zeros_like(albedo)
-    base = stack.GLOW_FLAT['hwin'][1]()
-    # Blue glass filters the hwin light; its original blue-channel peak stays.
-    glow[..., :3] = room[..., None]*np.asarray(base)*np.array((.12, .52, 1))
+    base, strength = neutral.NEUTRAL_EMIT['viewport']
+    glow[..., :3] = room[..., None]*np.asarray(base)
     glow[..., 3] = 1
     arrays['emission'] = glow
     maps = {}
     for channel, pixels in arrays.items():
+        if channel in ('albedo', 'emission'):
+            encode_srgb(pixels)
         im = paint.new_image('T2_glass_' + channel, resolution, channel in ('albedo', 'emission'))
         im.pixels.foreach_set(pixels.ravel())
         paint.save(im, str(out), im.name)
         maps[channel] = im
-    result = []
     def material(name, images, strength):
-        mat = stack.glow_material('hwin')
-        mat.name = name
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        mat['rim_soft'] = True
         nt = mat.node_tree
         bs = nt.nodes.get('Principled BSDF')
         textures = {}
@@ -182,22 +174,19 @@ def glass_materials(stack, paint, out, resolution, tile_world):
         nt.links.new(textures['normal'].outputs['Color'], normal_node.inputs['Color'])
         nt.links.new(normal_node.outputs[0], bs.inputs['Normal'])
         return mat
-    for lit in (False, True):
-        result.append(material('T2_glass_' + ('lit' if lit else 'dark'), maps, 1 if lit else .035))
-    # The 90 old flat blue cards and five flat battery bars get real recessed
-    # lenses and bezels. UVs fit each original face; no geometry or light added.
-    for name, colour in [('marker_lens',(.12,.52,1)), ('battery_strip',(.40,.12,.025))]:
-        bezel = (cx < .12) | (cx > .88) | (cy < .16) | (cy > .84)
+    result = dict(dark=material('T2_glass_dark', maps, .035),
+                  viewport=material('T2_glass_lit', maps, strength))
+    for zone, name in [('blue', 'marker_lens'), ('battery', 'battery_strip')]:
+        colour, strength = neutral.NEUTRAL_EMIT[zone]
         # Draw a single lens in normalized face space, not the repeating rooms.
         u,v = x/tile_world,y/tile_world
         bezel = (u < .14) | (u > .86) | (v < .16) | (v > .84)
-        ribs = (np.mod(u*9,1)<.13) & ~bezel
-        light = np.where(bezel,0,np.where(ribs,.12,.68+.22*np.sin(u*math.pi)))
+        light = np.where(bezel, 0, .68 + .22*np.sin(u*math.pi))
         lens_maps = {}
         for channel in arrays:
             pixels = np.ones_like(albedo)
             if channel == 'albedo':
-                pixels[...,:3] = np.where(bezel[...,None],(.048,.058,.063),(.004,.010,.018))
+                pixels[...,:3] = np.where(bezel[...,None], neutral.ZONES['gunmetal'], neutral.ZONES['glazing'])
                 pixels[...,:3] += light[...,None]*np.array(colour)*.028
             elif channel == 'orm':
                 pixels[...,0] = np.where(bezel,.62,1)
@@ -208,18 +197,24 @@ def glass_materials(stack, paint, out, resolution, tile_world):
                 nv = np.stack((-gx,gy,np.ones_like(gx)),axis=2)
                 pixels[...,:3] = nv/np.linalg.norm(nv,axis=2,keepdims=True)*.5+.5
             else:
-                pixels[...,:3] = light[...,None]*np.array(colour)*.60
+                pixels[...,:3] = light[...,None]*np.array(colour)
+            if channel in ('albedo', 'emission'):
+                encode_srgb(pixels)
             im = paint.new_image('T2_'+name+'_'+channel,resolution,channel in ('albedo','emission'))
             im.pixels.foreach_set(pixels.ravel())
             paint.save(im,str(out),im.name)
             lens_maps[channel] = im
-        result.append(material('T2_'+name,lens_maps,1))
+        result[zone] = material('T2_'+name, lens_maps, strength)
+        if zone == 'blue':
+            result['gallery_lit'] = material('T2_gallery_pane', lens_maps, neutral.NEUTRAL_EMIT['gallery_lit'][1])
+        else:
+            result['dock_lamp'] = material('T2_dock_beacon', lens_maps, neutral.NEUTRAL_EMIT['dock_lamp'][1])
     return result
 
 
 def assign_glazing(ob, materials):
     ob.data.materials.clear()
-    for mat in materials[:2]: ob.data.materials.append(mat)
+    for key in ('dark', 'viewport'): ob.data.materials.append(materials[key])
     lit_count = dark_count = 0
     for polygon in ob.data.polygons:
         p = polygon.center

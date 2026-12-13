@@ -154,9 +154,16 @@ function testRelay1Fallback({ assert, fs, path, vt, tmp, write, git, oldRelay, d
     assert.match(verdict(dryJanitor()), /would keep .*relay 1 GitHub proof unavailable/);
     assert(fs.existsSync(job));
   } finally { fs.renameSync(offline, oldRelay); }
+  // Audit Dec 8: a job's one-branch relay-1 mirror (Update-RelayMirror makes it on first use) must not turn the
+  // GitHub fallback off for every other relay-1 result.
+  git(['init', '-q', '--bare', mirror]);
+  git(['--git-dir', mirror, 'remote', 'add', '--mirror=fetch', 'origin', oldRelay]);
+  try {
+    assert.match(verdict(dryJanitor()), /would remove/, 'a partial relay-1 mirror still uses the GitHub fallback');
+  } finally { fs.rmSync(mirror, { recursive: true, force: true }); }
   // Keep the duplicate out of the other fixture passes.
   fs.renameSync(job, path.join(tmp, 'kept-relay1-fixture'));
-  console.log('PASS janitor_relay1_fallback: no mirror, blobless per-tip cache, and origin failure keeps results');
+  console.log('PASS janitor_relay1_fallback: no mirror or a partial one, blobless per-tip cache, and origin failure keeps results');
 }
 
 module.exports = { testFinishedAttemptProof, testRelay1Fallback };

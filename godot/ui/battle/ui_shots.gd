@@ -487,21 +487,33 @@ func run(battle) -> void:
 	await get_tree().process_frame
 	var fo := get_viewport().gui_get_focus_owner()
 	var ring = fo.get_theme_stylebox("focus") if fo is Button else null
-	_note(fo is Button and b.hud.menu != null and b.hud.menu.is_ancestor_of(fo) and ring is StyleBoxFlat and not (ring as StyleBoxFlat).draw_center and (ring as StyleBoxFlat).get_border_width(SIDE_LEFT) >= 2,
+	var ring_ok := false
+	if ring is StyleBoxTexture:
+		var rt := ring as StyleBoxTexture
+		ring_ok = rt.texture != null and not rt.draw_center and rt.texture_margin_left >= 2.0 and rt.expand_margin_left > 0.0
+	elif ring is StyleBoxFlat:
+		var rf := ring as StyleBoxFlat
+		ring_ok = not rf.draw_center and rf.get_border_width(SIDE_LEFT) >= 2
+	_note(fo is Button and b.hud.menu != null and b.hud.menu.is_ancestor_of(fo) and ring_ok,
 		"7_menu_focus: the menu's first button has keyboard focus and a visible focus ring (%s)" % (str((fo as Button).text) if fo is Button else "no focus"))
 	await _shot("7_menu_focus")
 	var row: Button = null
 	var quit_btn: Button = null
-	var menu_scroll: ScrollContainer = b.hud.menu.get_child(0) as ScrollContainer if b.hud.menu != null and b.hud.menu.get_child_count() > 0 else null
-	var menu_list: Node = menu_scroll.get_child(0) if menu_scroll != null and menu_scroll.get_child_count() > 0 else b.hud.menu.get_child(0)
-	for ch in menu_list.get_children():
-		if ch is Button:
-			if str(ch.text).begins_with("Firing arcs"):
-				row = ch
-			if str(ch.text) == "Quit the game":
-				quit_btn = ch
-	if menu_scroll != null and quit_btn != null:
-		var sc_r := menu_scroll.get_global_rect()
+	var menu_rows: Node = null
+	var sc: Node = b.hud.menu.find_child("menu_scroll", true, false)
+	if sc != null and sc.get_child_count() > 0:
+		menu_rows = sc.get_child(0)
+	elif b.hud.menu.get_child_count() > 0:
+		menu_rows = b.hud.menu.get_child(0)
+	if menu_rows != null:
+		for ch in menu_rows.get_children():
+			if ch is Button:
+				if str(ch.text).begins_with("Firing arcs") and row == null:
+					row = ch
+				if str(ch.text) == "Quit the game":
+					quit_btn = ch
+	if sc is ScrollContainer and quit_btn != null:
+		var sc_r := (sc as ScrollContainer).get_global_rect()
 		var qb_r := quit_btn.get_global_rect()
 		_note(sc_r.grow(1.0).encloses(qb_r), "7_menu_focus: Quit the game row sits unclipped inside the menu (%s in %s)" % [_r(qb_r), _r(sc_r)])
 	if row != null:
@@ -531,4 +543,9 @@ func _finish() -> void:
 		f.store_string("\n".join(PackedStringArray(lines)) + "\n")
 		f.close()
 	print("[ui-check] %d checks, %d failed" % [lines.size() - 1, fails])
+	# issue 3763 (Artoo on 3755): a failed check fails the run; it used to print "1 failed" and still exit 0
+	if fails > 0:
+		print("[ui-check] exit 1: %d check(s) failed" % fails)
+		b._quit(1)
+		return
 	b._quit_report()

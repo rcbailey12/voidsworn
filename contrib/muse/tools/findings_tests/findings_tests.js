@@ -360,15 +360,29 @@ test('ROS-6 warden and picket are not the same ship', () => {
   return diff.length ? '' : 'warden and h_picket agree on cp, shields, range, armour, speed, turns, ability and weapon kinds; only hp, evasion and the battery weapon id differ';
 });
 
+// Issue 1510 (R63, R388, R405): read the exported Godot tables, never frozen data.js.
+// focus, ionpulse, and frenzy must sit on at least 2 non-variant non-squadron hulls globally and within every faction that has them; reclaim stays signature.
 test('ROS-9 orphan combat abilities are spread beyond one hull', () => {
+  const T = godotTables(), HULLS = T.HULLS, VARIANTS = T.HULL_VARIANTS || {};
   const counts = {};
-  for (const id of Object.keys(G.HULLS)) {
-    if (G.HULL_VARIANTS[id]) continue;
-    const h = G.HULLS[id]; if (h.sq || !h.ab) continue;
+  const byFac = {};
+  for (const id of Object.keys(HULLS)) {
+    if (VARIANTS[id]) continue;
+    const h = HULLS[id]; if (h.sq || !h.ab) continue;
     counts[h.ab] = (counts[h.ab] || 0) + 1;
+    if (!byFac[h.ab]) byFac[h.ab] = {};
+    const fac = h.fac || 'neutral';
+    byFac[h.ab][fac] = (byFac[h.ab][fac] || 0) + 1;
   }
-  const bad = ['focus', 'ionpulse', 'frenzy'].filter(ab => (counts[ab] || 0) < 2);
-  return bad.length ? 'abilities still on exactly one hull (ruled: spread these three; reclaim stays signature): ' + bad.map(ab => ab + ' x' + (counts[ab] || 0)).join(', ') : '';
+  const bad = [];
+  for (const ab of ['focus', 'ionpulse', 'frenzy']) {
+    if ((counts[ab] || 0) < 2) bad.push(ab + ' x' + (counts[ab] || 0));
+    const facMap = byFac[ab] || {};
+    for (const fac of Object.keys(facMap)) {
+      if (facMap[fac] < 2) bad.push(ab + ' in ' + fac + ' x' + facMap[fac]);
+    }
+  }
+  return bad.length ? 'abilities still on one hull (ruled: spread these three; reclaim stays signature): ' + bad.join(', ') : '';
 });
 
 // ---------- Oct 29 program: weapons ----------

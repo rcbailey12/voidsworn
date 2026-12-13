@@ -79,7 +79,7 @@ old ban had no reason and is retired). Set: Ryan (R80, retired R216).
 6.16 **Spend death effect cost where the eye is (the tell, the break, the core flash); long cooling stays cheap.** 2 s and 14 s
 are starting values. Why: deaths now run 3.5 to over 10 seconds in three beats (R186, R193). Set: Ryan (R90, R216).
 
-6.17 **Turret guns turn to face their target when they fire; fixed side guns (casemates, broadside batteries) stay fixed.**
+6.17 **Turret guns turn to face their target when they fire; fixed side guns (casemates, flank batteries) stay fixed.**
 A turret traverses smoothly (never snaps, RULEBOOK 7.1), within its arc, and returns to rest; the gun's muzzle and its effects
 start at the turned barrel. Why: today every gun is a fixed mesh (no aim code in godot/render/ship_view.gd or
 godot/fx/fx_weapons.gd); turning turrets make a fight read and suit the detailed guns now being built (R217). Set: Ryan, Nov 11
@@ -231,3 +231,12 @@ picks from Muse's decision pack (R37). Set: Ryan (R37, R40). Ids: R37b, R40a, so
 (ElevenLabs generations, licensed or free recordings) with its takes (8.4), scaled by the weight table (6.9b); oscillator
 or noise cues built in code are replaced and removed. Why: Ryan, Nov 30 2026: "we need to remove most of the code-generated
 visuals and sounds. it's so distinct compared to blender and elevenlabs sound." Set: Ryan (R492).
+
+## How a battle ends (rules)
+
+E.1 **In a boss battle, the boss's death wins, even in the same blow that takes your last capital.** A ram that wrecks both
+ships, a turn tick that kills both, or braced counter-fire that finishes the boss as your last ship falls all end in a win
+(cause "boss"), with escorts still on the board. Escorts fleeing never win a boss battle; only the boss's death does (issue
+1885). If the win leaves no player ship, the campaign's pyrrhic path grants one cheap hull before the reward. Code:
+`checkEndRules` and `ramUnit` in `godot/rules/rules.gd`; check: `godot/rules/test/boss_mutual_kill_3796_test.gd`. Set: Ryan,
+Dec 13 2026 (R579, decision card "Boss kill wins").

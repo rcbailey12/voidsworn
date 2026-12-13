@@ -1,0 +1,93 @@
+{
+  "source_commit": "fd41465fb1a4832873b99ceca17d1ccdf802f84b",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "INT-GLW2.png",
+  "date": "2026-12-05T00:01:14Z",
+  "sources": [
+    {
+      "source_commit": "fd41465fb1a4832873b99ceca17d1ccdf802f84b",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "7d9a1e3fe8fa883a47c8c90919283dddf457b75eee8a05e9c9b466448800130a"
+  ],
+  "stamp_template_sha256": "7d9a1e3fe8fa883a47c8c90919283dddf457b75eee8a05e9c9b466448800130a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFNLT4l4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdorQEHIqUUkAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "ad31eb145faae2f62ee1d038f945ba227d0161841a8babe0d3b86c4c49b9398a",
+  "concept": {
+    "label": "concept only, not in game",
+    "issue": 2966,
+    "run": 2,
+    "generator": "Codex built-in image generation",
+    "faction": "The Glasswrights",
+    "ship": "Prism",
+    "hull": "I15_11",
+    "reference": {
+      "path": "relay_stage_2914/out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "view": "Camera 26, installed lattice game capture, G3s pearl and 2914 r4 solid pearl crossbar",
+      "sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea",
+      "receipt": null,
+      "corroboration": {
+        "path": "docs/shots/issue-2959-codex/GW-I15_11-camera26-mount-check-r4.png.provenance.json",
+        "key": "concept_source.approved_frame.sha256",
+        "relay": "pc-out-2914r4",
+        "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503"
+      }
+    },
+    "generator_output_sha256": "0064435123adf7a17e818016f679fd4469addff4f24b54628432d5e2a100feb6",
+    "prompt": "Use case: stylized-concept. Produce one photoreal space-battle wreck concept triptych showing three different close cameras on the same Glasswrights Prism I15_11 cruiser from Embers of the Hollow Sun. Input image 1 is the actual intact game capture, the mandatory reference for the ship's geometry, finish, and palette only. Do not copy the planet, stamp, or framing. This ship is TWO long parallel enclosed spindle-like hull bodies, open space between them, linked by real SOLID warm-white curved pearl lattice crossbars with one small violet optic inset. Over each spindle the opaque satin ivory pearl forms the broad continuous woven ribbons, with narrower single-color leaf-shaped panes inset BETWEEN ribbons. Preserve this distinctive topology and the violet optic on the nearest intact solid crossbar, most clearly in view A. Ribbons are warm ivory nacre ceramic, with finely etched winding detail, shallow brushed satin microtexture, soft broad highlights and no mirror reflections. Keep the rich sapphire, violet, fern green and golden amber of the reference in the exterior leaf-shaped insets, NOT spread across the hull.\n\nAll panels depict a quiet late wreck, broken in two across a lens bay. Shoot as realistic VFX footage of a large built object, sharp fine manufactured detail and credible crew-scale interior architecture. Dark space, a hard white battle key striking the exposed edges and parts of the decks, quiet rim, dark backgrounds and subdued bounced fill. Interior is dim but legible. The inside is made of the same pearl and glass as the exterior. Make structural nacre decks, dense opaque warm-ivory pearl bulkheads, and formed annealed smoked-glass frames clear and unmistakable. Translucent tobacco-charcoal glass partitions divide usable enclosed rooms, with thick polished edges and credible joinery. Dark doorways and walkable passage voids visibly recede. Light channels are real narrow recessed optical conduits, mostly unlit. Machinery is compact precision optical equipment: several small faceted crystals seated individually in pearl and annealed glass cradles, a few physically severed fiber bundles. The only colored emission INSIDE the wreck is isolated on the individual lit crystal cores, sapphire, violet, fern green and modest golden amber, with tiny spill immediately near each. Pearl decks and bulkheads stay neutral warm ivory even in shade. Keep overall dim, no purple room lighting, no jewel-crystal growth, no shiny chrome, no grey industrial steel skeleton, no brushed-metal substitute for pearl, no gold railings, no human figures, no fire or smoke. Chipped pearl shows opaque ivory fracture laminations and grained stressed breaks, actually broken thick smoked glass has chisel-like shards and shear lines. A thin heat tint or tiny dull hot flecks are restricted to fracture lips. Do not cover breaks with broad glowing outlines or featureless slabs.\n\nExactly one wide landscape image, roughly 3.4 to 1, three equal-width pictures edge-to-edge at exact thirds, one row, no gutters, no titles, no margins, no lettering at all. Each camera uses its full third, with key features kept away from the very top and bottom so an editorial crop can fit. A LEFT / CUT FACE: close three-quarter exterior angle down into the near broken spindle's transverse cut with at least three evenly spaced, real warm-pearl decks, upright bulkheads and annealed glass ribs, sealed spaces and open corridors that look like real rooms. Include enough of the intact twin hull and solid curved pearl crossbar to read as Prism, with the separated aft half farther across a narrow black gap. B CENTER / ROOM BREACH: looking from outside through a jagged local break in one of the leaf bays into a single recognizable optical service room, with a distinct pearl floor and overhead frame, a smoked-glass dividing wall, a proper doorway into a deeper corridor, and one equipment bench of individually seated colored lit crystals, all attached to the same deck. C RIGHT / TORN EDGE: tight grazing macro along the wound, with a satin etched pearl ribbon filling the near diagonal, thick layered pearl and fractured smoked glass visibly separate at the torn edge beside an annealed frame, heat solely on the fracture lips. Behind the fracture show the out-of-focus silhouette of one deck, a corridor and optical conduits to retain scale. Make the three cameras and their subject scale strongly distinct, but physically part of the same ship.",
+    "views": [
+      {
+        "code": "INT-GLW-a",
+        "view": "cut face",
+        "native_crop": [
+          0,
+          45,
+          724,
+          621
+        ]
+      },
+      {
+        "code": "INT-GLW-b",
+        "view": "room breach",
+        "native_crop": [
+          724,
+          69,
+          1448,
+          645
+        ]
+      },
+      {
+        "code": "INT-GLW-c",
+        "view": "torn edge",
+        "native_crop": [
+          1448,
+          74,
+          2172,
+          650
+        ]
+      }
+    ]
+  }
+}

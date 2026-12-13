@@ -8,6 +8,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   godot --headless --path godot --script res://main/test/export_ship_check_test.gd
 # Prints EXPORT_SHIP_CHECK PASS or FAIL; exit 0 only on PASS.
 
+const Main := preload("res://main/main.gd")
 const CHECK := preload("res://main/export_ship_check.gd")
 const GRAPH := preload("res://main/ship_export_graph.gd")
 
@@ -87,7 +88,11 @@ func _run() -> void:
 	var gen := dir + "/gen_ok"
 
 	# 1. a complete package: painted ship and wreck, a hull mesh, no source GLB
-	var good := {"ships": {"ZZA": {"res": dir + "/zza.scn", "wreck": dir + "/zza_wreck.scn"}}, "hulls": {"ZZA": {"res": mesh}}}
+	CHECK.WING.ship_manifest_path = dir + "/installed.json"
+	CHECK.WING.ship_cache_dir = gen + "/ships"
+	var installed := {"ships": {"ZZA": {"files": {"ZZA.glb": {}, "ZZA_wreck.glb": {}}}}}
+	_write(CHECK.WING.ship_manifest_path, JSON.stringify(installed))
+	var good := {"version": 3, "complete": true, "ships": {"ZZA": {"res": dir + "/zza.scn", "wreck": dir + "/zza_wreck.scn"}}, "hulls": {"ZZA": {"res": mesh}}}
 	_write(dir + "/good.json", JSON.stringify(good))
 	# the micro-detail maps the game loads (render/look.gd) are not source pictures
 	DirAccess.make_dir_recursive_absolute(dir + "/ships/detail/mm_trial")
@@ -98,6 +103,31 @@ func _run() -> void:
 	check(_has(r["notes"], "ships 1 (each painted), damage 0, wreck 1") and _has(r["notes"], "hulls 1"),
 		"the counts note names what loaded: " + str(r["notes"]))
 	check(_has(r["notes"], "other gen resources with every dependency packed: 1"), "the station scene in gen is checked: " + str(r["notes"]))
+
+	for key in ["ships", "complete", "next_ship", "empty"]:
+		var partial := good.duplicate(true)
+		match key:
+			"next_ship": partial[key] = "ZZB"
+			"empty": partial.ships = {}
+			_: partial.erase(key)
+		_write(dir + "/partial.json", JSON.stringify(partial))
+		r = CHECK.check(dir + "/partial.json", dir + "/ships", gen)
+		check(not r.fails.is_empty(), "reject invalid generation: " + key)
+	installed.ships.ZZA.files["ZZA_damage.glb"] = {}
+	installed.ships.ZZB = {"files": {"ZZB.glb": {}}, "cls": "Squadron", "faction": "test", "wing_role": "fighter"}
+	_write(CHECK.WING.ship_manifest_path, JSON.stringify(installed))
+	r = CHECK.check(dir + "/good.json", dir + "/ships", gen)
+	check(_has(r.fails, "missing installed ship: ZZB") and _has(r.fails, "wing test|fighter missing generated model"),
+		"a partial fleet and missing wing model both fail")
+	check(_has(r.fails, "missing required damage"), "a dropped damage row fails")
+	var wing := good.duplicate(true)
+	wing.ships.ZZB = {"res": dir + "/zza.scn"}
+	_write(dir + "/wing.json", JSON.stringify(wing))
+	r = CHECK.check(dir + "/wing.json", dir + "/ships", gen)
+	check(_has(r.fails, "wing test|fighter model") and _has(r.fails, "ZZB.scn"), "a missing selector scene fails even with its row")
+	installed.ships.ZZA.files.erase("ZZA_damage.glb")
+	installed.ships.erase("ZZB")
+	_write(CHECK.WING.ship_manifest_path, JSON.stringify(installed))
 
 	# 2. the same package with a source GLB left in it
 	_write(dir + "/ships/ZZA/ZZA_wreck.glb", "glTF")
@@ -150,7 +180,12 @@ func _run() -> void:
 		"a gen scene with a lost texture fails: " + str(r["fails"]))
 
 	# 3. each way a row can break
+	installed.ships.ZZA.files.erase("ZZA_wreck.glb")
+	for code in ["ZZB", "ZZC"]:
+		installed.ships[code] = {"files": {code + ".glb": {}}}
+	_write(CHECK.WING.ship_manifest_path, JSON.stringify(installed))
 	var bad := {
+		"version": 3, "complete": true,
 		"ships": {
 			"ZZA": {"res": dir + "/zza.scn", "damage": dir + "/no_such_damage.scn"},
 			"ZZB": {"res": dir + "/plain.scn"},
@@ -173,6 +208,30 @@ func _run() -> void:
 	# 4. no manifest at all
 	r = CHECK.check(dir + "/none.json", dir + "/ships", gen)
 	check(_has(r["fails"], "missing or unreadable"), "a missing gen manifest fails")
+
+	# CI has the runtime catalogs and imports but no generated fleet. Test those gates separately.
+	var runtime := Main.check_runtime_assets()
+	check(runtime.is_empty(), "all runtime assets load: " + str(runtime))
+	# Keep both color maps and all but one other channel. A color-only check would pass.
+	var standins := []
+	for kind in ["impact", "muzzle"]:
+		DirAccess.make_dir_recursive_absolute(dir.path_join(kind))
+		for channel in ["color", "flow", "thickness"]:
+			if kind == "muzzle" and channel == "flow":
+				continue
+			var standin := ImageTexture.create_from_image(img)
+			standin.take_over_path(dir.path_join("%s/%s_%s.png" % [kind, kind, channel]))
+			standins.append(standin)
+	for suffix in ["", "_lw_impact", "_lw_muzzle", "_lw_shield", "_lw_trail"]:
+		_write(dir + "/bake_manifest" + suffix + ".json", '{"source":"fixture"}')
+	var missing := []
+	Main._check_weapons(dir, missing)
+	check(missing.size() == 1 and _has(missing, "muzzle_flow.png"), "a single missing flow channel fails: " + str(missing))
+	standins.clear()
+	Main._check_weapons(dir, missing)
+	Main._check_audio(dir, missing)
+	for file in ["muzzle_flow.png", "impact_thickness.png", "music/music.json", "stem_pairs.json", "cues.json", "clips/index.json"]:
+		check(_has(missing, file), "missing runtime asset fails: " + file)
 
 	print("EXPORT_SHIP_CHECK " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)

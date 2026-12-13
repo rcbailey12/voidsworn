@@ -212,7 +212,7 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 			continue
 		var cell_rng := RandomNumberGenerator.new()
 		cell_rng.seed = hash("%s|%s|%s" % [str(info.get("seed", 1763)), kind, key])
-		visuals[key] = debris_scatter(self, hw.call(int(cell[0]), int(cell[1])), cell_rng)
+		visuals[key] = debris_scatter(self, hw.call(int(cell[0]), int(cell[1])), cell_rng, battle_factions(board))
 	return piece
 
 
@@ -267,10 +267,13 @@ static func _bounds(node: Node3D) -> AABB:
 	return bounds
 
 
-# issue 2459: the loose wreck scatter round a hole's one station or hulk: five torn pieces from the debris field's kit,
-# smaller and sparser than a full derelict cluster, so the hex reads as debris and never as another copy of the piece.
-static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator) -> Node3D:
-	var wreck_meshes := LIVING.wreck_pieces()
+# issue 2459 + 1362: the loose wreck scatter round a hole's one station or hulk: five torn pieces matched to the
+# battle's participating factions through the shared resolver (LIVING.resolve_debris_factions), using deterministic
+# authored kit scraps for both populated and empty/unknown rosters.
+static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, factions: Array = []) -> Node3D:
+	var resolved := LIVING.resolve_debris_factions(factions)
+	var faction_entries: Array = LIVING.faction_wreck_entries(resolved)
+	var wreck_meshes := LIVING.wreck_pieces() if faction_entries.is_empty() else []
 	var n := Node3D.new()
 	n.name = "HoleDebris"
 	n.set_meta("hole_debris", true)
@@ -281,7 +284,12 @@ static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerato
 		var angle := phase + i * TAU / 4.0 + rng.randf_range(-0.4, 0.4)
 		var off := Vector3(rng.randf_range(-1.2, 1.2), rng.randf_range(0.0, 2.0), rng.randf_range(-1.2, 1.2)) if i == 0 else Vector3(cos(angle) * rng.randf_range(3.6, 5.2), rng.randf_range(-0.5, 2.0), sin(angle) * rng.randf_range(3.6, 5.2))
 		var radius := rng.randf_range(3.0, 3.6) if i == 0 else rng.randf_range(1.6, 2.6)
-		cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], wreck_material(), off, radius, rng)
+		if not faction_entries.is_empty():
+			var entry: Dictionary = faction_entries[rng.randi() % faction_entries.size()]
+			var mi := cluster_piece(n, entry["mesh"] as Mesh, null, off, radius, rng)
+			mi.set_meta("wreck_faction", String(entry["faction"]))
+		else:
+			cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], wreck_material(), off, radius, rng)
 	return n
 
 
@@ -319,7 +327,7 @@ static func station_fallback(parent: Node3D, p: Vector3) -> Node3D:
 		cluster_piece(node, pieces[rng.randi() % pieces.size()], wreck_material(), off, 4.2 if i == 0 else rng.randf_range(2.4, 3.0), rng)
 	return node
 
-static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_top := true) -> Node3D:
+static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_top := true, priority := 0) -> Node3D:
 	var node := Node3D.new()
 	node.name = "BlockedFootprint"
 	parent.add_child(node)
@@ -327,7 +335,16 @@ static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_to
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = col
 	mat.emission_enabled = true
-	mat.emission = col * 0.65
+	# Issue 3111 run 2 (Artoo + Neon look review on PR 3161; Ryan Dec 11 polish): rims with alpha < 1 use real alpha
+	# transparency with depth writes disabled and explicit render_priority so semi-transparent on-line rims layer
+	# cleanly over perimeter area rims without depth-write or sorting artifacts; opaque terrain outlines stay unchanged.
+	if col.a < 0.999:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.render_priority = priority
+		mat.emission = col * (0.65 * col.a)
+	else:
+		mat.emission = col * 0.65
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	# Issue 1991: every rim lies on the grid, behind ships, stations and the Dead Star.
 	# Keep the old on_top argument so both call forms still work.
@@ -383,18 +400,24 @@ static func cluster_piece(parent: Node3D, mesh: Mesh, mat: Material, off: Vector
 	return mi
 
 
+static func _generic_wreck_material(faction: String) -> ShaderMaterial:
+	if faction.is_empty():
+		return wreck_material()
+	if not _faction_wreck_mats.has(faction):
+		var painted := wreck_material().duplicate() as ShaderMaterial
+		painted.set_shader_parameter("use_faction_paint", true)
+		painted.set_shader_parameter("faction_paint", FRAGMENTS.fallback_paint(faction))
+		if faction in ["chorus", "ithar"]:
+			painted.set_shader_parameter("fallback_metallic", 0.0)
+		_faction_wreck_mats[faction] = painted
+	return _faction_wreck_mats[faction]
+
+
 static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, faction := "") -> Node3D:
-	# Also called by the board when its painted derelict is missing. Use the
-	# surrounding debris field's torn plates, ribs, trusses and deck sections.
-	var wreck_meshes := LIVING.wreck_pieces()
-	var mat := wreck_material()
-	if not faction.is_empty():
-		if not _faction_wreck_mats.has(faction):
-			var painted := mat.duplicate() as ShaderMaterial
-			painted.set_shader_parameter("use_faction_paint", true)
-			painted.set_shader_parameter("faction_paint", FRAGMENTS.fallback_paint(faction))
-			_faction_wreck_mats[faction] = painted
-		mat = _faction_wreck_mats[faction]
+	# Keep the kit's own surfaces. Only repaint generic pieces if no kit is available.
+	var entries := LIVING.faction_wreck_entries([faction])
+	var wreck_meshes := LIVING.wreck_pieces() if entries.is_empty() else entries.map(func(e): return e.mesh)
+	var mat := _generic_wreck_material(faction) if entries.is_empty() else null
 	var n := Node3D.new()
 	n.name = "SolidDerelict"
 	n.set_meta("solid_derelict", true)
@@ -406,7 +429,9 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 		var angle := phase + (i - 3) * TAU / 6.0
 		var off := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.5, 3.0), rng.randf_range(-1, 1)) if i < 3 else Vector3(cos(angle) * 4.7, rng.randf_range(0.0, 2.5), sin(angle) * 4.7)
 		var radius := rng.randf_range(5.8, 6.6) if i < 3 else rng.randf_range(3.5, 3.8)
-		cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], mat, off, radius, rng)
+		var part := cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], mat, off, radius, rng)
+		if not entries.is_empty():
+			part.set_meta("wreck_faction", entries[0].faction)
 	return n
 
 

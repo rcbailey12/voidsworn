@@ -9,6 +9,12 @@ const API := preload("res://rules/battle_api.gd")
 const Hud := preload("res://ui/battle/hud.gd")
 const Sfx := preload("res://audio/sfx.gd")
 
+class CueRecorder extends Sfx:
+	var heard := []
+	func play(cue: String, _options := {}) -> void:
+		heard.append(cue)
+
+
 class TestBattle extends Battle:
 	var enemy_steps := 0
 
@@ -65,7 +71,7 @@ func _battle() -> TestBattle:
 	b._index_view()
 	b.handed_t = -1.0
 	b.hud = Hud.new()
-	b.sfx = Sfx.new()
+	b.sfx = CueRecorder.new()
 	b.board = Battle.Board.new()
 	b.cam = Battle.CamRig.new()
 	b.add_child(b.hud)
@@ -122,7 +128,15 @@ func _run() -> void:
 			quit(1)
 			return
 		var first := b.sel
-		await _space(b)
+		b.sfx.heard.clear()
+		if how == "no ship on the card":
+			b._on_action("end", "")
+		else:
+			b.handed_t = -1.0
+			b._on_key(KEY_SPACE)
+		_check(b.sfx.heard == ["ui_confirm"], "End Ship and Space each play one confirm: %s" % [b.sfx.heard])
+		await process_frame
+		await _settle(b)
 		var up := b.sel
 		_check(up != "" and up != first, how + ": the next ship is handed over")
 		var steps := b.enemy_steps

@@ -1,0 +1,388 @@
+param(
+  [string]$RunFolder,
+  [string]$Selection,
+  [string]$BenchCheckout
+)
+$ErrorActionPreference = 'Stop'
+
+# Use the same Python libraries as Colab, stage 7 and the look bench. The entry
+# point lives in this helper so the job ships as one bat and one ps1.
+$reviewPython = @'
+from collections import defaultdict
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def selection(run, selector):
+    targets = run["targets"]
+    factions = ("voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony")
+    if selector in factions:
+        wanted = [name for name in targets if name.startswith(selector + "_")]
+    else:
+        wanted = list(dict.fromkeys(name.strip() for name in selector.split(",")))
+        require(all(re.fullmatch(r"[A-Za-z0-9]+_[A-Za-z0-9_]+", name) for name in wanted),
+                "Choose a faction ID or comma-separated recipe IDs")
+    require(wanted, f"No {selector} targets in this download")
+    return wanted
+
+
+def verified_plan(runner, source, selector, recipes, pin):
+    manifest = source / "run_manifest.json"
+    before = manifest.read_bytes()
+    run = json.loads(before)
+    require(run["git_sha"] == pin, "Run manifest changed while loading the bake pin")
+    for name, code in run["targets"].items():
+        require(re.fullmatch(r"[A-Za-z0-9_]+", name) and re.fullmatch(r"[A-Za-z0-9_]+", code),
+                "Invalid recipe ID or code in run manifest")
+    wanted = selection(run, selector)
+    # Retain the receipt bytes from the files the verifier is about to check.
+    markers = {name: source / name / ".done.json" for name in wanted if name in run["targets"]}
+    receipts = {name: path.read_bytes() for name, path in markers.items() if path.is_file()}
+    subprocess.run([sys.executable, "-I", "-B", str(runner), "--verify", "--partial",
+                    "--out-dir", str(source)], check=True)
+    require(manifest.read_bytes() == before, "Run manifest changed during verification")
+    for name in wanted:
+        if name not in receipts:
+            print(f"NOT SAVED {name}", flush=True)
+    ships = []
+    for name, receipt in receipts.items():
+        require((source / name / ".done.json").read_bytes() == receipt,
+                f"Receipt changed during verification: {name}")
+        recipe = read(recipes / (name + ".json"))
+        code = run["targets"][name]
+        require(recipe["game_code"] == code, f"{name} maps to a different code at {pin}: {code}")
+        ships.append(dict(id=name, name=recipe["name"], code=code, faction=name.split("_", 1)[0],
+                          sha256=json.loads(receipt)["sha256"]))
+    require(ships, "No selected ships were saved")
+    require(len({ship["code"].casefold() for ship in ships}) == len(ships), "Duplicate selected hull code")
+    return dict(run=source.name, pin=pin, ships=ships)
+
+
+def copy_fleet(shared, fleet):
+    import os
+
+    for relative in ("gen", "assets/ships"):
+        source = shared / relative
+        require(source.is_dir() and source.resolve() == source, f"Expected a plain fleet folder: {source}")
+        for directory, dirs, files in os.walk(source, followlinks=False):
+            for name in (dirs + files):
+                item = Path(directory) / name
+                require(not (item.is_symlink() or item.is_junction()), f"Linked fleet input: {item}")
+        shutil.copytree(source, fleet / relative, dirs_exist_ok=True)
+
+
+def install_ships(merge, source, fleet, work, plan, refresh, readback):
+    for ship in plan["ships"]:
+        code = ship["code"]
+        snapshot = work / code
+        snapshot.mkdir()
+        hashes = merge.export_snapshot(source / ship["id"], snapshot, code)
+        require(all(ship["sha256"].get(name) == sha for name, sha in hashes.items()),
+                f"Export changed after verification: {ship['id']}")
+        merge.install(fleet, code, snapshot, hashes, refresh, lambda: readback(code))
+
+
+def label(plan, ship):
+    return f"{plan['run']} @ {plan['pin'][:12]}, {ship['name']} ({ship['code']}), review stage"
+
+
+def pack(pictures, plan, capture, output):
+    from PIL import Image, ImageDraw, ImageFont
+    import textwrap
+
+    report = read(capture / "bench.json")
+    require(report["commit"] == plan["pin"][:8], "Bench ran a different game pin")
+    stills = {}
+    for row in report["stills"]:
+        if row["sky"] != "world":
+            continue
+        key = (row["code"], row["cam"])
+        require(key not in stills, f"Duplicate capture: {key}")
+        stills[key] = row
+    expected = {(ship["code"], cam) for ship in plan["ships"] for cam in (26, 170)}
+    require(stills.keys() == expected, f"Unexpected or missing captures: {stills.keys() ^ expected}")
+    font = ImageFont.truetype("arial.ttf", 16)
+    groups = defaultdict(list)
+    for ship in plan["ships"]:
+        code = ship["code"]
+        tiles = []
+        for cam in (26, 170):
+            row = stills[code, cam]
+            require(row.get("glb_sha256") == ship["sha256"][code + ".glb"],
+                    f"Bench did not prove the downloaded GLB for {code}")
+            path = capture / row["file"]
+            stamp = pictures.verify(path)
+            require(stamp["source_commit"] == plan["pin"], f"Wrong capture pin in {path}")
+            require(stamp["stage"] == pictures.PRE_MERGE_STAGE, f"Wrong capture stage in {path}")
+            image = pictures.open_picture(path, required=True).convert("RGB")
+            caption = label(plan, ship)
+            lines = textwrap.fill(caption, width=max(20, (image.width - 16) // 9))
+            canvas = Image.new("RGB", (image.width, image.height + 104 + 20 * (lines.count("\n") + 2)), "#10151e")
+            canvas.paste(image, (0, 0))
+            ImageDraw.Draw(canvas).multiline_text((8, image.height + 4), f"{lines}\ncam {cam}", font=font, fill="white")
+            # The stamp sits below the caption and original pixels.
+            path = output / ship["faction"] / f"{code}_cam{cam}.png"
+            pictures.save_picture(canvas, path, pictures.PRE_MERGE_STAGE, [stamp])
+            thumb = image.copy()
+            thumb.thumbnail((580, 340), Image.Resampling.LANCZOS)
+            tiles.append((thumb, stamp))
+        groups[ship["faction"]].append((ship, tiles))
+    for faction, ships in groups.items():
+        row_height = 385
+        sheet = Image.new("RGB", (1200, row_height * len(ships) + 110), "#10151e")
+        draw = ImageDraw.Draw(sheet)
+        sources = []
+        for i, (ship, tiles) in enumerate(ships):
+            y = i * row_height
+            draw.text((12, y + 6), label(plan, ship), font=font, fill="white")
+            for j, (tile, stamp) in enumerate(tiles):
+                x = 12 + 590 * j
+                sheet.paste(tile, (x, y + 48))
+                draw.text((x, y + 26), f"cam {(26, 170)[j]}", font=font, fill="white")
+                sources.append(stamp)
+        pictures.save_picture(sheet, output / faction / "contact.jpg", pictures.PRE_MERGE_STAGE, sources, quality=90)
+        receipt = dict(run=plan["run"], pin=plan["pin"], ships=[
+            dict(code=ship["code"], label=label(plan, ship), glb_sha256=ship["sha256"][ship["code"] + ".glb"])
+            for ship, _ in ships])
+        (output / faction / "review.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+
+
+def main():
+    step, folder, tools, *args = sys.argv[1:]
+    work = Path(folder)
+    tools = Path(tools)
+    plan_file = work / "plan.json"
+    if step == "verify":
+        source, selector, pin = args
+        plan = verified_plan(tools / "colab/colab_bake_runner.py", Path(source), selector,
+                             work / "pin/tools/recipe/ships", pin)
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    elif step == "install":
+        source, shared, godot, watchdog = args
+        sys.path.insert(0, str(tools / "recipe"))
+        sys.path.insert(0, str(tools / "pc/pysite"))
+        import sitecustomize  # Inherit ACLs on stage 7 backup directories inside our TEMP.
+        import manifest_merge as merge
+
+        fleet = work / "pin/godot"
+        copy_fleet(Path(shared), fleet)
+
+        def check(script, args, log, marker):
+            command = [watchdog, "1800", godot, "--headless", "--path", str(fleet), "--script", script, "--", *args]
+            merge.run_check(command, work / log, marker)
+
+        def refresh(ships):
+            check("res://render/build_assets.gd", ["--ships-only", "--ships", ships.as_posix()],
+                  "cache.txt", "[assets] ships refreshed:")
+
+        def readback(code):
+            check("res://render/test/installed_ship_check.gd", [code],
+                  code + "_readback.txt", f"INSTALL READBACK PASS code={code} ")
+
+        install_ships(merge, Path(source), fleet, work, read(plan_file), refresh, readback)
+    elif step == "pack":
+        sys.path.insert(0, str(tools))
+        import picture_provenance as pictures
+
+        pack(pictures, read(plan_file), *(Path(path) for path in args))
+
+
+if __name__ == "__main__":
+    main()
+'@
+
+function Invoke-Checked([string]$File, [string[]]$Words) {
+  & $File @Words
+  if ($LASTEXITCODE -ne 0) {
+    $failure = [System.InvalidOperationException]::new("$([IO.Path]::GetFileName($File)) exited $LASTEXITCODE")
+    $failure.Data['ExitCode'] = $LASTEXITCODE
+    throw $failure
+  }
+}
+
+function Read-JsonFile([string]$Path) {
+  ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))
+}
+
+function Get-SharedHashes([string]$Shared, [string]$When) {
+  foreach ($name in @('gen\manifest.json', 'assets\ships\manifest.json')) {
+    $hash = (Get-FileHash -LiteralPath (Join-Path $Shared $name) -Algorithm SHA256).Hash
+    Write-Host "$When SHA-256 build\godot\$name $hash"
+    $hash
+  }
+}
+
+function Copy-BenchManifest([string]$Checkout) {
+  # The bench's copy keeps tracked files. Overwrite the tracked sample manifest
+  # in its off-slot checkout and confirm that the generated cache got there.
+  $expected = Join-Path $env:TEMP 'repo'
+  if ($env:LB_FRESH -cne '1' -or [IO.Path]::GetFullPath($Checkout) -ine $expected -or
+      -not (Test-Path -LiteralPath (Join-Path $env:TEMP '.voidsworn-run-owner') -PathType Leaf)) {
+    throw 'The manifest hook needs a fresh look bench checkout'
+  }
+  $owner = [IO.File]::ReadAllText((Join-Path $env:TEMP '.voidsworn-run-owner'))
+  if ($owner -cnotmatch '\A[0-9a-f]{32}\z' -or (Split-Path -Leaf $env:TEMP) -cne "voidsworn-run-$owner") {
+    throw 'The manifest hook needs the look bench scratch owner marker'
+  }
+  $project = Join-Path $Checkout 'godot'
+  $cache = 'gen\manifest.json'
+  $actual = (Get-FileHash -LiteralPath (Join-Path $project $cache)).Hash
+  if ($actual -ne (Get-FileHash -LiteralPath (Join-Path $env:LB_SHIPS $cache)).Hash) {
+    throw 'The private fleet cache did not reach the look bench'
+  }
+  $manifest = 'assets\ships\manifest.json'
+  Copy-Item -LiteralPath (Join-Path $env:LB_SHIPS $manifest) -Destination (Join-Path $project $manifest) -Force
+}
+
+function Invoke-ColabReview {
+  if (-not $RunFolder -or -not $Selection) { throw 'Supply the extracted run folder and a faction or recipe IDs' }
+  $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+  $version = [IO.File]::ReadAllText((Join-Path $pc 'tools_live\current.txt')).Trim()
+  if ($version -cnotmatch '\A[0-9a-f]{12}\z') { throw 'tools_live/current.txt does not name a main tools version' }
+  $tools = Join-Path $pc "tools_live\$version"
+  $runner = Join-Path $tools 'colab\colab_bake_runner.py'
+  if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw "Missing main's verifier at $runner" }
+  $source = (Get-Item -LiteralPath $RunFolder).FullName
+  $pin = (Read-JsonFile (Join-Path $source 'run_manifest.json')).git_sha
+  if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'The run manifest needs a full git pin' }
+  $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
+  if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Python 3.12 is missing. Use the Windows Colab checker setup.' }
+  $id = [guid]::NewGuid().ToString('N')
+  $parent = (Get-Item -LiteralPath $env:TEMP).FullName
+  $work = Join-Path $parent "voidsworn-run-$id"
+  $null = [IO.Directory]::CreateDirectory($work)
+  [IO.File]::WriteAllText((Join-Path $work '.voidsworn-run-owner'), $id)
+  $active = [IO.File]::Open((Join-Path $work '.voidsworn-run-active'), 'CreateNew', 'ReadWrite', 'None')
+  $shared = Join-Path $pc 'build\godot'
+  $before = @()
+  try {
+    $helper = Join-Path $work 'review.py'
+    [IO.File]::WriteAllText($helper, $reviewPython)
+    $pinned = Join-Path $work 'pin'
+    $null = [IO.Directory]::CreateDirectory($pinned)
+    $archive = Join-Path $work 'pin.tar'
+    $mirror = Join-Path $pc 'repo-mirror.git'
+    $env:VOIDSWORN_REPO = $pinned
+    Invoke-Checked git.exe @("--git-dir=$mirror", 'archive', '--output', $archive, $pin,
+      'tools/recipe/ships', 'tools/blender/build_sheets/ships')
+    Invoke-Checked tar.exe @('-xf', $archive, '-C', $pinned)
+    Invoke-Checked $python @('-I', '-B', $helper, 'verify', $work, $tools, $source, $Selection.Trim(), $pin)
+    $planPath = Join-Path $work 'plan.json'
+    $plan = Read-JsonFile $planPath
+    $factions = @($plan.ships.faction | Sort-Object -Unique)
+    $codes = $plan.ships.code -join ','
+    $godot = [IO.File]::ReadAllLines((Join-Path $pc 'godot_path.txt'))[0].Trim()
+    $watchdog = Join-Path $tools 'pc\tmo.bat'
+    Invoke-Checked $python @('-I', '-B', '-c', 'import PIL')
+    $before = @(Get-SharedHashes $shared 'BEFORE')
+    Invoke-Checked git.exe @("--git-dir=$mirror", 'archive', '--output', $archive, $pin, 'godot')
+    Invoke-Checked tar.exe @('-xf', $archive, '-C', $pinned)
+    Remove-Item -LiteralPath $archive
+    $fleet = Join-Path $pinned 'godot'
+    $env:PC_GPU_MODE = 'none'
+    $env:PC_REAL_PROFILE = ''
+    $env:TMO_OWN_COPY = '1'
+    $env:TMO_GODOT_PROOF = '1'
+    $env:PC_GPU_ISSUE = '3797'
+    $priorTemp = $env:TEMP
+    $priorTmp = $env:TMP
+    $env:TEMP = $work
+    $env:TMP = $work
+    $priorTmpDir = $env:TMPDIR
+    $env:TMPDIR = $work
+    try {
+      Invoke-Checked $watchdog @('1800', $godot, '--headless', '--path', $fleet, '--import')
+      Invoke-Checked $python @('-I', '-B', $helper, 'install', $work, $tools, $source, $shared, $godot, $watchdog)
+    } finally {
+      $env:TEMP = $priorTemp
+      $env:TMP = $priorTmp
+      $env:TMPDIR = $priorTmpDir
+      $env:TMO_GODOT_PROOF = ''
+    }
+
+    $env:LB_FRESH = '1'
+    $env:LB_QUIET = '1'
+    $env:LB_HOME = Join-Path $work 'bench'
+    $env:LB_SHIPS = $fleet
+    $env:LB_SHEETS = Join-Path $work 'sheets'
+    $env:LB_RUN_NAME = "colab-review-$id"
+    $env:LB_ARGS = "--part fleet --fleet-cams 26,170 --fleet-skies world --fleet-codes $codes --build-ships res://assets/ships"
+    $env:LB_MOMENTS = ''
+    $env:LB_PRE_RUN = Join-Path $PSScriptRoot 'colab_review_bench.bat'
+    $env:CRB_BENCH_HOOK = '1'
+    $env:PICTURE_PREVIEW_ASSET = '1'
+    $env:JW_NO_REFRESH = '1'
+    $env:JW_TOOLS = Join-Path $tools 'pc'
+    $env:JW_HASHES = Join-Path $tools 'hashes.txt'
+    if (-not $env:PC_GPU_RAM_GB) { $env:PC_GPU_RAM_GB = '4' }
+    if (-not $env:PC_GPU_VRAM_GB) { $env:PC_GPU_VRAM_GB = '8' }
+    try {
+      Invoke-Checked (Join-Path $tools 'pc\jobs\look_bench.bat') @($pin, 'none')
+    } catch {
+      $status = Join-Path $env:LB_HOME 'status.txt'
+      if (Test-Path -LiteralPath $status -PathType Leaf) { Get-Content -LiteralPath $status -Tail 40 }
+      throw
+    }
+    $capture = Join-Path $env:LB_HOME "runs\$env:LB_RUN_NAME"
+
+    $date = Get-Date -Format 'MMdd'
+    if ($plan.run -match '\Afleet_review_(?<date>\d{4})(?:_|\z)') { $date = $Matches['date'] }
+    . (Join-Path $tools 'pc\ephemeral.ps1')
+    $result = New-EphemeralDir -Kind colab_review -RunId "r547-$date-$id" -CeilingSeconds 1800 -Issue '3797'
+    $output = $result.Path
+    Write-Host "Review pictures in $output"
+    Invoke-Checked $python @('-I', '-B', $helper, 'pack', $work, $tools, $capture, $output)
+  } finally {
+    try {
+      if ($before.Count) {
+        $after = @(Get-SharedHashes $shared 'AFTER')
+        if ($before[0] -ne $after[0] -or $before[1] -ne $after[1]) { throw 'A shared build manifest changed during the review' }
+        [IO.File]::WriteAllLines((Join-Path $work 'build-sha256.txt'), @(
+          "gen/manifest.json BEFORE $($before[0]) AFTER $($after[0])",
+          "assets/ships/manifest.json BEFORE $($before[1]) AFTER $($after[1])"))
+        if ($output) { Copy-Item -LiteralPath (Join-Path $work 'build-sha256.txt') -Destination $output }
+      }
+    } finally {
+      # Only remove the unique directory created above, under the resolved TEMP parent.
+      $active.Dispose()
+      $resolved = Get-Item -LiteralPath $work -Force
+      if ($resolved.FullName -ieq (Join-Path $parent "voidsworn-run-$id") -and
+          -not ($resolved.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $resolved.FullName -Recurse -Force
+      }
+    }
+  }
+  foreach ($faction in $factions) {
+    $job = "r547-$faction-$date"
+    $folder = Join-Path $output $faction
+    Copy-Item -LiteralPath (Join-Path $output 'build-sha256.txt') -Destination $folder
+    Invoke-Checked powershell.exe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      (Join-Path $tools 'pc\relay_push.ps1'), $job, $folder, 'staged')
+  }
+  Complete-EphemeralDir -Path $output -ExitCode 0
+  Write-Host 'PASS Colab review bench'
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+  try {
+    if ($BenchCheckout) { Copy-BenchManifest $BenchCheckout } else { Invoke-ColabReview }
+    exit 0
+  } catch {
+    [Console]::Error.WriteLine("Colab review bench failed: $($_.Exception.Message)")
+    if ($_.Exception.Data['ExitCode'] -in @(128, 129)) { exit $_.Exception.Data['ExitCode'] }
+    exit 1
+  }
+}

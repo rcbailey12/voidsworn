@@ -68,15 +68,18 @@ func dialogs() -> Array:
 			out.append(n)
 	return out
 
-# A fresh run up to the sector I intro, where story.gd opens the dialog itself.
+# A fresh run up to the sector I intro. Issue 3616 stopped auto-stacking Name your flagship over the intro;
+# verify it stays clear on launch, then open it explicitly via story.open_rename() to test overlay focus rules.
 func _to_intro() -> Control:
 	_bind()
 	await frames()
 	C.act("newRunScreen"); await frames()
 	C.act("startRun"); await frames()
 	C.act("pickAspect", C.W["aspOffer"][0]); await frames(8)
-	var d := dialogs()
 	check(C.modal_d is Dictionary and C.modal_d.get("kind") == "intro", "the sector I intro is up")
+	check(dialogs().is_empty(), "sector I intro does not auto-stack Name your flagship over itself")
+	story.open_rename(); await frames(4)
+	var d := dialogs()
 	check(d.size() == 1, "exactly one Name your flagship dialog opens (%d)" % d.size())
 	return d[0] if d.size() > 0 else null
 
@@ -333,7 +336,7 @@ func _rename_over(what: String, opener: Callable, still_up: Callable, holder: Ca
 func _walk_rename_over_screens() -> void:
 	var d := await _to_intro()
 	d._close(); await frames(2)
-	C.modal_d = null
+	await _finish_intro()
 	C.fleetScreen("map"); C.changed.emit(); await frames(6)
 	check(str(C.page.get("kind", "")) == "fleet", "F: the fleet manifest is up")
 	var open_from_fleet := func() -> void:
@@ -372,6 +375,20 @@ func _walk_rename_over_screens() -> void:
 		check(ui._overlay == "", "F: one Esc then closes the %s slide-over" % which)
 
 
+func _finish_intro() -> void:
+	C.act("closeModal"); await frames()
+	if C.modal_d is Dictionary and C.modal_d.get("kind") == "event":
+		for action in C.modal_d["acts"]:
+			if action[0] == "eventChoice" and action[2] == 1:
+				C.act("eventChoice", action[1]); await frames()
+				break
+	if not (C.modal_d is Dictionary and C.modal_d.get("kind") == "event_result"):
+		check(false, "an enabled intro choice opens its result")
+		return
+	C.act("closeModal"); await frames(6)
+	check(C.modal_d == null and not C.RUN.has("pendingArc") and C.page.get("kind") == "map", "the answered intro leaves the bare map")
+
+
 # H. the sector map's loading cover owns the keyboard (Astra on PR 2470)
 func _walk_cover() -> void:
 	var d := await _to_intro()
@@ -398,8 +415,7 @@ func _walk_cover() -> void:
 	check(_gone(d) and dialogs().is_empty(), "H: one Esc then closes it")
 	# over the bare map (no overlay open): Enter queues the real Jump for the pick (issue 1448: map3d.fly_to remembers the
 	# stop, the Jump label reads JUMPING WHEN READY), and Esc does nothing under the cover
-	C.modal_d = null
-	C.mapScreen(); C.changed.emit(); await frames(6)
+	await _finish_intro()
 	check(ui._routes.size() > 0, "H: the map offers a route")
 	if ui._routes.is_empty(): return
 	var want := str(ui._routes[ui._routes.size() - 1]["id"])

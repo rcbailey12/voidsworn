@@ -100,12 +100,11 @@ def skin(x, a, inset=0.0):
 
 def gw_kit(name):
     """load a Glasswright kit module under its own name (another kit's parts.py may already be imported as `parts`)"""
-    import importlib.util
-    key = 'ithar_' + name
-    if key not in sys.modules:
-        spec = importlib.util.spec_from_file_location(key, ROOT / 'tools/blender/kits/ithar' / (name + '.py'))
-        mod = importlib.util.module_from_spec(spec); sys.modules[key] = mod; spec.loader.exec_module(mod)
-    return sys.modules[key]
+    from importlib import import_module
+    kits = str(ROOT / 'tools/blender/kits')
+    if kits not in sys.path:
+        sys.path.insert(0, kits)
+    return import_module('ithar.' + name)
 
 
 RIB_A = 12           # full-length ribbons, stern lenses to bow, twisting together (round 5: more and finer, was 7)
@@ -308,6 +307,8 @@ def build(K):
     K.mass('Mosaic core', hull, 'opaque glowing stained-glass mosaic',
            note='Run 2 oval core, unchanged optic roots; leaf panels of amber, violet and green cells; never see-through.')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
+    # Close the sightline between the three stern lenses into the lower hall.
+    gw_kit('rooms').end_lining(K, skin, -11.82, 0.032, BODY_NV, 'stern_inner_glass')
     ribbons = []
     step = 2 * math.pi / RIB_A
     for k in range(RIB_A):
@@ -328,22 +329,7 @@ def build(K):
             # Upper leaves curl their trailing edge up off the hull, like the concept's crests along the spine.
             lambda t, v, top=top: 0.22 + 0.14 * (1 - v * v) ** 0.5 + 0.75 * top * ((v + 1) / 2) ** 2 * math.sin(math.pi * t) ** 1.5,
             name='leaf_ribbon_%d' % k, clamp=optic_clamp))
-    for r in ribbons:
-        vv, ff, attrs = r.mesh(skin, 180, 8)
-        ob = K._obj(r.name, vv, ff, 'gw_pearl', smooth=True)
-        for an in attrs:
-            ob.data.attributes.new(an, 'FLOAT', 'POINT')
-        for an, vals in attrs.items():
-            ob.data.attributes[an].data.foreach_set('value', vals)
-        # r5c: the ribbon's thickness is real geometry, not a solidify modifier. A modifier would be the contract's 'skin',
-        # and the export lines a skin's back with an inside material: a ribbon's underside is outside plating over the
-        # mosaic, not an inside lining (death seam check, r5b).
-        gw_hull.thick_shell(ob, 0.035, centre=True)
-        ob['zone'] = 'pearl ribbon'
-        for side in (-1, 1):
-            pts = r.edge(skin, side, 180)
-            radii = [0.024 * (0.35 + 0.65 * math.sin(math.pi * i / 180) ** 0.4) for i in range(181)]
-            K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6), 'gw_silver', smooth=True)
+    gw_hull.ark_ribbon_shell(K, skin, ribbons[:RIB_A], ribbons[RIB_A:], hull.name)
     lance(K, 1, 'L1')
     lance(K, -1, 'L2')
     for x, fid, wk, col in OPTICS:
@@ -381,7 +367,9 @@ def build(K):
             if o.get('grp') == fid:
                 o['part_kind'] = 'engine'; o['machine'] = 1
         K.features.append(dict(id=fid, kind='engine', what='grown stern drive optic, white bloom', count=1,
-                               pos=(EX, y, -0.02), exit=(EX, y, -0.02), radius=0.86 * SR,
+                               pos=(EX, y, -0.02), exit=(EX, y, -0.02), radius=0.86 * SR, shape='optic',
+                               width=round(2.0 * 0.86 * SR, 6), height=round(2.0 * 0.88 * SR, 6),
+                               aspect=round(0.86 / 0.88, 6), recess=round(0.31 * SR, 6), inner_r=round(0.45 * SR, 6),
                                aim=(180, 0), src='picture', note='Drive lens only; no flame, exhaust mesh or weapon.', inv=['stern_cluster']))
         K.fitdata.append(dict(id=fid, kind='engine', cones=[dict(apex=(EX, y, -0.02), dir=(-1, 0, 0), r0=0.86 * SR, half=10, length=5)]))
         K.built.append(dict(id=fid, kind='engine', inv=['stern_cluster'], shaped=True, detailed=True,
@@ -459,9 +447,10 @@ def build(K):
     # Issue 1282 (Fable on PR 1184): one RCS point per side at each end, so the game's braking, side and turning jets each
     # find an authored point on their own side and end (two points left half the requests on the surface ray).
     for i, (x, a) in enumerate(((-9, 0), (-9, math.pi), (6, 0), (6, math.pi))):
-        K.point('rcs', 'hp_rcs_%d' % i, skin(x, a))
+        gw_hull.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, 'port' if a == 0 else 'stbd', radius=0.14)
     for i, (x, a) in enumerate(((-9, 0), (6, math.pi))):
         K.point('board', 'hp_board_%d' % i, skin(x, a))
+    gw_kit('identity').apply_ribbons(K, hull)
     K.colour('opaque champagne pearl ribbons, silver lines', 10.25, -13, 'ribbons over the core and the drawn forward lances')
     K.colour('amber, violet, green stained-glass mosaic', 10.0, -12.6, 'the opaque core seen between the ribbons, lit from behind')
     K.colour('violet cut stones', -12.7, -13, 'three stern drive optics, no flame')

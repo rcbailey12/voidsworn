@@ -193,7 +193,22 @@ func _kit_trail() -> void:
 	var m := mi.material_override as ShaderMaterial
 	var n := int(m.get_shader_parameter("count"))
 	_check(same and mi.visible, "8: a flying kit trail keeps the one shared strip mesh")
-	_check(n >= 2 and n <= WEAP.KIT_TRAIL_PTS, "8: its samples go to the material (%d of %d)" % [n, WEAP.KIT_TRAIL_PTS])
+	_check(n == 64 and WEAP.KIT_TRAIL_PTS == 64, "8: the strip receives 64 samples at 60 Hz")
+	for hz in [144, 240]:
+		var start: float = fx.now
+		for i in hz / 2:
+			var t := float(i + 1) / float(hz)
+			fx.now = start + t
+			body.global_position = Vector3(40.0 * t, 12.0 * t * t, 0.0)
+			WEAP._kit_trail_push(fx, p)
+			WEAP._kit_trails_update(fx)
+		var pts: PackedVector4Array = m.get_shader_parameter("pts")
+		var follows := pts.size() == 64 and int(m.get_shader_parameter("count")) == 64
+		for i in pts.size():
+			var age := 0.38 * float(i) / 63.0
+			var t := 0.5 - age
+			follows = follows and absf(pts[i].w - (fx.now - age)) < 0.0001 and absf(pts[i].x - (40.0 * t - 1.3)) < 0.001 and absf(pts[i].y - 12.0 * t * t) < 0.001
+		_check(follows, "8: 64 samples follow the curved nozzle over 0.38 s at %d Hz" % hz)
 	var shader: String = m.shader.code
 	_check(shader.contains("uniform vec4 pts[%d]" % WEAP.KIT_TRAIL_PTS) and shader.contains("fog_disabled"), "8: the kit trail shader reads its samples and ignores fog")
 	# the round hits: its trail fades out on the same strip, then frees
@@ -244,7 +259,21 @@ func _per_hit() -> void:
 	for c in s._dmg_root.get_children():
 		if String(c.name).begins_with("fx_hit_heat"):
 			spots += 1
-	_check(spots == 1, "10: six metal hits share one heat ring on the hull (%d nodes)" % spots)
+	if not preload("res://fx/fx_layers.gd").on("impact"):
+		_check(spots == 1, "10: six metal hits share one heat ring on the hull (%d nodes)" % spots)
+	else:
+		# issue 3123: the impact layer (on by default) draws each hit's heat as its baked wound from a ring per hull
+		for i in 24:
+			WEAP._heat_spot(fx, target.global_position + Vector3(i * 0.2, 0, 0), fx.now, 1.0, 1.0, "shell", 6.0, 2.0, s)
+			fx.step(1.0 / 60.0)
+		for i in 3:
+			fx.step(1.0 / 60.0)
+		var wounds := 0
+		for c in s._dmg_root.get_children():
+			if c.get_meta("lw_kind", "") == "lw_impact_wound":
+				wounds += 1
+		var ring: int = preload("res://fx/layers/book.gd").ATTACHED_RING
+		_check(wounds > 0 and wounds <= ring, "10: thirty metal hits reuse one ring of %d wound nodes on the hull (%d nodes)" % [ring, wounds])
 	var a: Node3D = WEAP._projectile_body(fx, "torp", 1.0, Color(1, 0.6, 0.3), "")
 	var b: Node3D = WEAP._projectile_body(fx, "torp", 1.0, Color(0.3, 0.6, 1.0), "")
 	var qa: Array = []

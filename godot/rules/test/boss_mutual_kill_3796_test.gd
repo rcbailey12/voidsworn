@@ -1,0 +1,128 @@
+# Issue 3796 (R579, Ryan Dec 13 2026): in a boss battle, the boss dying in the same blow that takes the player's last
+# capital is a win ("boss"), even with escorts still alive. A lone loss with the boss alive stays "fleet_lost".
+# Run: godot --headless --path godot --script res://rules/test/boss_mutual_kill_3796_test.gd
+extends SceneTree
+
+const API = preload("res://rules/battle_api.gd")
+const Rules = preload("res://rules/rules.gd")
+
+var failures := 0
+
+func _init() -> void:
+	check("player rams the boss, recoil kills the rammer", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+		return ram(r, me, boss))
+	check("boss rams the player's last capital, recoil kills the boss", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+		return ram(r, boss, me))
+	check("boss and last capital die in the same turn tick", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+		me["hp"] = 0; boss["hp"] = 0
+		r.killUnit(me, null, true); r.killUnit(boss, null, true)
+		r.flush_deferred()
+		return "")
+	check("boss volley into the braced last capital, counter-fire kills the boss", func(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+		return counter_fire(r, me, boss))
+	var control_stage := func(r: Rules, me: Dictionary, _boss: Dictionary) -> String:
+		me["hp"] = 0; r.killUnit(me, null)
+		return ""
+	check("control: last capital dies, boss alive", control_stage, "loss", "fleet_lost")
+	if failures > 0:
+		printerr("Boss mutual kill: FAIL (", failures, " case(s))")
+		quit(1)
+		return
+	print("Boss mutual kill: PASS (5 cases)")
+	quit()
+
+func check(label: String, stage: Callable, want_over := "win", want_cause := "boss") -> void:
+	var api := API.new()
+	var error := api.load_rules()
+	if error != "":
+		fail(label, error); return
+	api.new_battle_scenario({
+		"seed": 7, "sector": 1, "kind": "boss", "fac": "hegemony",
+		"admiral": "vex", "fleet": ["penitent"],
+		"enemies": ["h_boss", "h_dominion", "h_dominion"],
+		"obj": "rout", "shape": "open", "map": "station", "dep": "line",
+	})
+	var r := api.R as Rules
+	var me: Dictionary = r.caps("player")[0]
+	var boss: Dictionary = {}
+	var escorts := 0
+	for ship: Dictionary in r.caps("enemy"):
+		if ship["boss"]: boss = ship
+		else: escorts += 1
+	if boss.is_empty() or escorts != 2 or r.caps("player").size() != 1 or r.jt(r.B["over"]):
+		fail(label, "expected one player capital against a boss and two escorts"); return
+	var why: String = stage.call(r, me, boss)
+	if why != "":
+		fail(label, why); return
+	var escorts_alive := 0
+	for ship: Dictionary in r.caps("enemy"):
+		if not ship["boss"]: escorts_alive += 1
+	if want_cause == "boss" and (not boss["dead"] or not me["dead"] or escorts_alive != 2):
+		fail(label, "expected boss and last capital dead with both escorts alive (boss %s, me %s, escorts %d)" % [boss["dead"], me["dead"], escorts_alive]); return
+	if str(r.B["over"]) != want_over or r.end_cause != want_cause:
+		fail(label, "ended %s/%s, expected %s/%s" % [str(r.B["over"]), r.end_cause, want_over, want_cause]); return
+	print("  PASS: ", label, " -> ", want_over, "/", want_cause)
+
+# Line the rammer up two hexes from the target with nothing between, both at 1 hull and no shields, then ram.
+func ram(r: Rules, u: Dictionary, t: Dictionary) -> String:
+	for other: Dictionary in r.B["units"]:
+		if not is_same(other, u) and not is_same(other, t) and not other["dead"]:
+			other["q"] = -50; other["r"] = -50   # off the line so nothing blocks the run
+	var back := 3 if r._fp2(u) else 2   # R497: a two-hex ship rams with its bow, one hex ahead of its pivot
+	for f in 6:
+		var d: Array = r.DIRS[f]
+		var q: int = int(t["q"]) - d[0] * back; var rr: int = int(t["r"]) - d[1] * back
+		var clear := true
+		for k in back:
+			if not r.onBoard(q + d[0] * k, rr + d[1] * k) or r.blocks(r.terr(q + d[0] * k, rr + d[1] * k)): clear = false
+		if not clear: continue
+		u["q"] = q; u["r"] = rr; u["facing"] = f
+		u["mp"] = u["speed"]; u["rammed"] = false; u["braced"] = false; u["postFire"] = false
+		for w in u["weapons"]: w["fired"] = false
+		var info = r.ramInfo(u)
+		if info == null or not is_same(info.t, t): continue
+		u["hp"] = 1; t["hp"] = 1
+		for side_unit: Dictionary in [u, t]:
+			side_unit["shp"] = 0
+			if side_unit.get("sh") != null:
+				for i in side_unit["sh"].size(): side_unit["sh"][i] = 0
+		var e: Dictionary = r.ramEstimate(u, t, info.path.size())
+		if e.recoil <= 0 or e.dmg <= 0: return "ram would not hurt both ships (dmg %s, recoil %s)" % [e.dmg, e.recoil]
+		if not r.ramUnit(u): return "ram did not resolve"
+		return ""
+	return "could not line up a ram"
+
+# The braced last capital (Brace counter-fire boon, i_brace riposte) takes a lethal boss volley and its counter-fire
+# finishes the boss in the same volley (rules.gd _landVolley_raw: the attacker's death lands before the defender's).
+func counter_fire(r: Rules, me: Dictionary, boss: Dictionary) -> String:
+	for other: Dictionary in r.B["units"]:
+		if not is_same(other, me) and not is_same(other, boss) and not other["dead"]:
+			other["q"] = -50; other["r"] = -50
+	me["braced"] = true; me["fx"]["riposte"] = 999
+	for side_unit: Dictionary in [me, boss]:
+		side_unit["hp"] = 1; side_unit["shp"] = 0
+		if side_unit.get("sh") != null:
+			for i in side_unit["sh"].size(): side_unit["sh"][i] = 0
+	for dist in [1, 2, 3]:
+		for f in 6:
+			var d: Array = r.DIRS[f]
+			var q: int = int(me["q"]) + d[0] * dist; var rr: int = int(me["r"]) + d[1] * dist
+			if not r.onBoard(q, rr) or r.blocks(r.terr(q, rr)): continue
+			for face in 6:
+				boss["q"] = q; boss["r"] = rr; boss["facing"] = face
+				if r._fp2(boss) and not r.footFits(boss, q, rr, face): continue
+				for wi in boss["weapons"].size():
+					var w: Dictionary = boss["weapons"][wi]
+					if w["k"] == "torp" or w["k"] == "flak": continue
+					for attempt in 40:
+						w["fired"] = false; w["cdLeft"] = 0; boss["postFire"] = false
+						if not r.canFire(boss, w, me): break
+						r.fireWeapon(boss, wi, me)
+						if boss["dead"] or me["dead"] or r.jt(r.B["over"]):
+							if not (boss["dead"] and me["dead"]): return "only one died (boss %s, me %s)" % [boss["dead"], me["dead"]]
+							return ""
+	return "could not land a boss volley on the braced capital"
+
+func fail(label: String, message: String) -> void:
+	failures += 1
+	printerr("  FAIL: ", label, ": ", message)

@@ -1,0 +1,38 @@
+{
+  "source_commit": "eb24694655500c1af6d94f29efc63777a60da7df",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "E15_Gatehouse_r12_paint_proof.png",
+  "date": "2026-12-06T05:17:56Z",
+  "sources": [
+    {
+      "source_commit": "eb24694655500c1af6d94f29efc63777a60da7df",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "1673f4682fb776cbb2549f63ce24f2bbb67ba25754973c671b9004ad9f409229"
+  ],
+  "stamp_template_sha256": "1673f4682fb776cbb2549f63ce24f2bbb67ba25754973c671b9004ad9f409229",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAYAAAAxz4a6AAABkklEQVR4nO3VMQ0AIQDAwOcVMOHfKXhgIU3uFHTrmHPtDwBi/tcBAHDDwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDpABmTAflMQ5jFAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "54346f5bba06a08cf802b97a1cf4c28dcbecef72db66a04d58ad05c70e566473"
+}

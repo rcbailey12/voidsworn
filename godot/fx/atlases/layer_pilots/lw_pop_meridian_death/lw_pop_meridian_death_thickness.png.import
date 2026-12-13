@@ -1,0 +1,17 @@
+[remap]
+importer="texture"
+type="CompressedTexture2D"
+path="res://.godot/imported/lw_pop_meridian_death_thickness.png-22e4ef40b91e1af537120e5881e4c812.ctex"
+
+[deps]
+source_file="res://fx/atlases/layer_pilots/lw_pop_meridian_death/lw_pop_meridian_death_thickness.png"
+dest_files=["res://.godot/imported/lw_pop_meridian_death_thickness.png-22e4ef40b91e1af537120e5881e4c812.ctex"]
+
+[params]
+compress/mode=0
+compress/normal_map=0
+mipmaps/generate=false
+process/fix_alpha_border=false
+process/premult_alpha=false
+process/hdr_as_srgb=false
+detect_3d/compress_to=0

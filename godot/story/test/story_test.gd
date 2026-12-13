@@ -34,6 +34,7 @@ func _initialize() -> void:
 	t_data()
 	t_titles()
 	t_career()
+	t_allies()
 	t_voice()
 	t_campaign(runs)
 	t_arc()
@@ -126,7 +127,7 @@ func t_data() -> void:
 				if str(pp[p].get(k, "")) == "":
 					rl_missing.append("%s.%s.%s" % [f, p, k])
 				n_lines += 1
-	ok(rl_missing.is_empty(), "data: Nemesis pools complete for all six factions (%d lines) %s" % [n_lines, str(rl_missing.slice(0, 6))])
+	ok(rl_missing.is_empty(), "data: Hunter pools complete for all six factions (%d lines) %s" % [n_lines, str(rl_missing.slice(0, 6))])
 	ok(not _read("res://story/data/rival_lines.json").contains("\u2014"), "data: rival_lines.json has no em dashes")
 	var SIT = JSON.parse_string(_read("res://story/data/situations.json"))
 	var sit_ok: bool = SIT is Dictionary
@@ -181,13 +182,17 @@ func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) ->
 			"lore: %s describes Glasswright hulls as pearl and glass" % path.get_file())
 		var names: Dictionary = tables["NEM_FAC"]["hegemony"]
 		var retired_name: bool = (names["pre"] + names["post"] + names["fem"]).has("Maren")
-		ok(not retired_name, "lore: %s leaves Maren out of the Directorate Nemesis pool" % path.get_file())
+		ok(not retired_name, "lore: %s leaves Maren out of the Directorate Hunter pool" % path.get_file())
+		for part in ["pre", "post"]:
+			var pool: Array = tables["NEM_FAC"]["chorus"][part]
+			ok(pool.size() == 10 and pool.all(func(word): return pool.count(word) == 1),
+				"lore: %s has ten unique Chorus hunter names in %s" % [path.get_file(), part])
 
 
 # ---------------------------------------------------------------- 2. titles
 
 func _L(over: Dictionary) -> Dictionary:
-	var L := {"battles": 6, "kills": 12, "lost": 3, "unscarred": 2, "captures": 0, "kind": {"battery": 30, "lance": 10, "torp": 5, "sq": 5}, "fire": {"Prow": 25, "Port broadside": 10, "Starboard broadside": 10},
+	var L := {"battles": 6, "kills": 12, "lost": 3, "unscarred": 2, "captures": 0, "kind": {"battery": 30, "lance": 10, "torp": 5, "sq": 5}, "fire": {"Prow": 25, "Port flank": 10, "Starboard flank": 10},
 		"aim": 0, "ram": 0, "board": 0, "ord": {}, "ab": {}, "cmd": 2}
 	for k in over:
 		L[k] = over[k]
@@ -203,7 +208,8 @@ func t_titles() -> void:
 		[_L({"kind": {"lance": 30, "gauss": 5, "battery": 20}}), "lancer"],
 		[_L({"kind": {"torp": 20, "battery": 30, "lance": 10}}), "torpedoer"],
 		[_L({"kind": {"sq": 40, "battery": 30, "lance": 20}}), "carrier"],
-		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "fire": {"Prow": 5, "Port broadside": 20, "Starboard broadside": 20}}), "broadside"],
+		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "fire": {"Prow": 5, "Port flank": 20, "Starboard flank": 20}}), "broadside"],
+		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "fire": {"Prow": 5, "Port broadside": 20, "Starboard flank": 20}}), "broadside"],
 		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "aim": 12}), "marksman"],
 		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "ord": {"brace": 9}}), "anvil"],
 		[_L({"kind": {"battery": 20, "lance": 10, "torp": 6, "sq": 6, "flak": 8}, "unscarred": 7, "battles": 7}), "unscarred"],
@@ -233,6 +239,22 @@ func _B(kind: String, win: bool, player_dead: int, enemy_dead: int, usage: Dicti
 	return {"cfg": {"kind": kind}, "units": units, "usage": usage, "round": rounds, "over": "win" if win else "loss", "finished": true}
 
 
+func t_allies() -> void:
+	var c = Career.new()
+	c.persist = false
+	var run := {"t0": 3730, "admiral": "vex", "fac": "voidsworn", "sector": 1}
+	var battle := {"units": [
+		{"side": "player", "name": "Survivor"},
+		{"side": "player", "name": "Garrison", "reinf": true},
+		{"side": "player", "name": "Lost ally", "reinf": true, "dead": true}]}
+	var summary = c.record_battle(run, battle, "win")
+	ok(summary.alive == 1 and c.P.medals.has("last_stand"), "allied survivors do not block Last Stand")
+	run.sector = 2
+	c.note_sector(run)
+	ok(summary.lost == 0 and c.P.totals.lost == 0 and c.P.admirals.vex.lost == 0 and c.P.medals.has("unbroken")
+		and c.P.live.get("first_lost", "") == "", "Garrison losses leave fleet records, Chronicle and Unbroken intact")
+
+
 func t_career() -> void:
 	var c = Career.new()
 	c.save_path = "user://story_test_career.json"
@@ -252,7 +274,7 @@ func t_career() -> void:
 	run["sector"] = 3
 	c.record_battle(run, _B("battle", true, 0, 2, us), "win")
 	ok(c.P["medals"].has("unbroken"), "career: Unbroken for sector II cleared without a loss")
-	var row: Dictionary = c.record_run_end(run, true, "Warlord Grax Ironmaw")
+	var row: Dictionary = c.record_run_end(run, true, "First Claw Dorrin Nine-Weld")
 	ok(str(row.get("title", "")) == "brawler" and str(row.get("title_name", "")) == "the Hull-Ripper", "career: run title (got %s %s)" % [row.get("title"), row.get("title_name")])
 	ok(c.P["medals"].has("victor") and c.P["medals"].has("heat_victor"), "career: victor and threat medals")
 	ok(int(c.P["admirals"]["grax"]["runs"]) == 1 and int(c.P["admirals"]["grax"]["wins"]) == 1 and c.P["admirals"]["grax"]["flagships"] == ["Rust Bucket"], "career: admiral record")
@@ -263,6 +285,19 @@ func t_career() -> void:
 	c2.save_path = c.save_path
 	c2.load_profile()
 	ok(JSON.stringify(JSON.parse_string(JSON.stringify(c2.P))) == JSON.stringify(JSON.parse_string(JSON.stringify(c.P))), "career: save and load round trip")
+	c.take_new_medals()
+	c2.persist = false
+	var story = StoryScript.new()
+	story.career = c2
+	var earned := " ".join(story.distinctions(run))
+	ok(earned.contains("First Blood. Win a battle.") and earned.contains("the Hull-Ripper") and earned.count("First Blood") == 1,
+		"career: first awards survive reload after the signal queue drains")
+	var later := run.duplicate(true)
+	later.t0 = 2000
+	c2.record_battle(later, _B("battle", true, 0, 5, us, 3), "win")
+	ok(not " ".join(story.distinctions(later)).contains("First Blood") and story.distinctions(run).is_empty(),
+		"career: a repeat medal and a prior run's title stay off the next ledger")
+	story.free()
 	var f := FileAccess.open(c.save_path, FileAccess.WRITE)
 	f.store_string("{broken")
 	f = null
@@ -270,6 +305,19 @@ func t_career() -> void:
 	c3.save_path = c.save_path
 	c3.load_profile()
 	ok(int(c3.P["totals"]["battles"]) == 4, "career: a damaged file falls back to the backup (one save behind)")
+	# A syntactically valid bad row must not displace the last readable profile on the next save.
+	var backup := FileAccess.get_file_as_string(c.save_path + ".bak")
+	for broken in [null, [], {}, {"fac": "chorus", "kills": []}, {"fac": "chorus", "victory": 1},
+			{"fac": "chorus", "t": -1}, {"fac": "chorus", "admiral_name": {}}]:
+		f = FileAccess.open(c.save_path, FileAccess.WRITE)
+		f.store_string(JSON.stringify({"v": 1, "history": [broken]}))
+		f.close()
+		c3.load_profile()
+		ok(int(c3.P.totals.battles) == 4, "career: backup recovered for bad history row " + str(broken))
+		c3.persist = true
+		c3.save_profile()
+		ok(FileAccess.get_file_as_string(c.save_path + ".bak") == backup, "career: bad row never rotates into backup")
+		c3.persist = false
 	# arc rewards (cosmetic side)
 	c3.record_arc_end("chorus", "matriarch", "Rear admiral Petra Lindqvist", {"1": "ate"}, false)
 	ok(not c3.P["medals"].has("arc_chorus") and c3.flagship_paint("chorus").is_empty(), "arcs: a lost arc pays nothing but is in the Chronicle")
@@ -326,8 +374,8 @@ func t_voice() -> void:
 	var said_final := false
 	for l in RL["deathless"]["final"]:
 		said_final = said_final or str(op2[0]["text"]).contains(str(l))
-	ok(op2.size() == 2 and said_final and str(op2[1]["text"]).contains("High Nadir Halvane of the Late Copy"), "voice: Nemesis opening in sector III uses his final line and his full name with epithet")
-	ok(vn.closing(false).begins_with("High Nadir Halvane of the Late Copy:"), "voice: Nemesis gloats on a loss")
+	ok(op2.size() == 2 and said_final and str(op2[1]["text"]).contains("High Nadir Halvane of the Late Copy"), "voice: Hunter opening in sector III uses his final line and his full name with epithet")
+	ok(vn.closing(false).begins_with("High Nadir Halvane of the Late Copy:"), "voice: Hunter gloats on a loss")
 	# variety: the same moment across many generated Nemeses and seeds
 	var R = load("res://story/rival.gd").new()
 	var seen := {}
@@ -348,7 +396,7 @@ func t_voice() -> void:
 	ok(kinds.size() == 3, "rival: a later meeting mixes memory (rammed him last time), scar ({scars} filled: twice) and rematch lines %s" % str(kinds.keys()))
 	ok(R.memory_key({"seen": {"torp": 3, "lance": 9}}) == "lance" and R.memory_key({"beat": "board"}) == "board" and R.memory_key({"beat": "broad"}) == "battery" and R.memory_key({"beat": "evaded"}) == "evasive", "rival: memory key from stream B's nem.beat (broad to battery, evaded to evasive) or from seen counts")
 	var vs = Voice.new()
-	vs.setup(view, {"admiral": "grax", "admiral_name": "Warlord Grax Ironmaw", "kind": "elite", "enemy_fac": "ithar", "sector": 2, "seed": 4, "nem": {"name": "Korek", "title": "Lens-keeper", "fac": "ithar"}})
+	vs.setup(view, {"admiral": "grax", "admiral_name": "First Claw Dorrin Nine-Weld", "kind": "elite", "enemy_fac": "ithar", "sector": 2, "seed": 4, "nem": {"name": "Korek", "title": "Lens-keeper", "fac": "ithar"}})
 	var sl: Array = vs.on_event({"t": "nem_signature"})
 	sl += vs.on_event({"t": "nem_signature"})
 	ok(sl.size() == 1 and str(sl[0]["text"]).begins_with("Lens-keeper Korek:"), "voice: his faction signature speaks once")
@@ -495,12 +543,39 @@ func t_ui() -> void:
 	S.career.record_battle(run, _B("boss", true, 0, 5, {"kind": {"sq": 9, "lance": 2}}), "win")
 	S.career.record_run_end(run, true, "Tamsa of the Clear Aperture")
 	S.career.record_arc_end("ithar", "aelith", "Apex Krag Tooth", {}, true)
+	var campaign = CampaignScript.new()
+	assert(campaign.load_tables() == "")
+	S.attach(campaign, false)
+	S.career.P.totals.runs = 9
+	campaign.newRun("vex", "voidsworn")
+	campaign.endRun(false, true)
+	var profile = S.career.P
+	ok(profile.history.back().get("abandoned", false) and profile.totals.runs == 9 and profile.admirals.vex.runs == 0
+		and not profile.medals.has("long_service"), "standing down is recorded without a completion or Long Service")
+	var ctx_after_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	ok(S.career.last_run_of("voidsworn").is_empty() and not bool(ctx_after_standdown["prior_loss"]) and not bool(ctx_after_standdown["prior_win"]),
+		"standing down with no finished faction run does not set prior_loss")
+	S.career.record_run_end({"t0": 6, "admiral": "vex", "fac": "voidsworn", "sector": 2, "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Ash Lance"}]}, false)
+	ok(profile.totals.runs == 10 and profile.medals.has("long_service"), "a real defeat counts for Long Service")
+	S.career.record_run_end({"t0": 7, "admiral": "vex", "fac": "voidsworn", "sector": 1}, false, "", true)
+	var ctx_after_defeat_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	ok(bool(ctx_after_defeat_standdown["prior_loss"]) and str(ctx_after_defeat_standdown["prior_flagship"]) == "Ash Lance",
+		"standing down after a real defeat preserves that defeat for arc memory")
+	S.career.record_run_end({"t0": 8, "admiral": "vex", "fac": "voidsworn", "sector": 3}, true)
+	S.career.record_run_end({"t0": 9, "admiral": "vex", "fac": "voidsworn", "sector": 1}, false, "", true)
+	var ctx_after_win_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	ok(bool(ctx_after_win_standdown["prior_win"]) and not bool(ctx_after_win_standdown["prior_loss"]),
+		"standing down after a victory preserves prior_win instead of triggering defeat dialogue")
 	var scr = S.open_career()
 	ok(scr != null, "ui: career screen opens")
 	if scr != null:
 		var n0 := 0
 		for t in ["records", "medals", "titles", "history", "chronicle"]:
 			scr.set_tab(t)
+			if t == "history":
+				var labels = scr.body.find_children("*", "Label", true, false)
+				ok(labels.any(func(label): return label.text.contains("Stood down in sector I"))
+					and labels.any(func(label): return label.text.contains("Fell in sector II")), "Career distinguishes stand-downs from defeats")
 			n0 += scr.body.get_child_count()
 		ok(n0 > 10, "ui: every career tab builds (%d blocks)" % n0)
 	for f in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless", ""]:

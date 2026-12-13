@@ -1,0 +1,98 @@
+{
+  "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+  "source_commit_date": "2026-12-04T01:36:31Z",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FS-chorus-after-full.jpg",
+  "date": "2026-12-04T12:59:57Z",
+  "sources": [
+    {
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_commit_date": "2026-12-04T01:36:31Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "B21_11_finalists.png",
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:15:38Z",
+      "image_sha256": "0cf9b4b1971b1fdb14233167d2b7650f7aa1d2fdd6d5fc57dc9bafcd1d25d72e",
+      "sources": [
+        {
+          "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+          "source_commit_date": "2026-12-04T01:36:31Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "pre-merge capture"
+        }
+      ],
+      "source_commit_date": "2026-12-04T01:36:31Z"
+    }
+  ],
+  "stamp_box": [
+    0,
+    853,
+    276,
+    902
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "bef9a7d70b0b00b71a61a225e13e0ac518da772ab814c5fa41c58e5f65907670"
+  ],
+  "stamp_template_sha256": "ae913aabc233f9c889be6221541edf51669c957d17b32a567c4dc59624a4d9b0",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMWADJJr9d2QGXie+8q9znzuAfytsAPFA53kgEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxQCQeiMQDkXggEg9E4oFIPBCJByLxwGgeu7kAr8bTqfYAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "3c32837096ffc9812c4bc2309947bd90b66cc1e65e1f9db8d7f1541546a95d89",
+  "issue": 2916,
+  "run": 2,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "chorus",
+  "ship": "B21_11",
+  "code": "FS-chorus",
+  "baseline": "2878 r3 C1+A3b shell fallback",
+  "generator": "OpenAI built-in imagegen input-image paint-over",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "native_base_sizes": [
+    [
+      730,
+      540
+    ],
+    [
+      140,
+      126
+    ]
+  ],
+  "generated_image_sha256": "63cd988db23a95178e975ef556380f11694b9ed7c7969e4ba6553e94636d70ce",
+  "recipe_export_commit": "2d0c41e2bdeb78fddc8877b67567023758cd4396",
+  "fallback": "No issue 2894 r4 frames in relay at review time. Latest verified clean native camera pair used.",
+  "review_view": "after",
+  "camera_boxes": [
+    [
+      24,
+      86,
+      730,
+      540
+    ],
+    [
+      24,
+      671,
+      140,
+      126
+    ]
+  ]
+}

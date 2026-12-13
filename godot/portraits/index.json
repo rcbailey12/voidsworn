@@ -7,11 +7,12 @@
     "alts/matriarch_pre68.webp",
     "alts/matriarch_r8alt1.webp",
     "alts/matriarch_r7.webp",
-    "alts/matriarch_pre1897.webp"
+    "alts/matriarch_pre1897.webp",
+    "alts/matriarch_pre_nb3.webp"
    ],
-   "source": "contrib/codex/portraits_v1/matriarch.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/chorus/matriarch_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "mending": {
    "faction": "chorus",
@@ -20,11 +21,12 @@
     "alts/mending_pre68.webp",
     "alts/mending_r8alt1.webp",
     "alts/mending_r7.webp",
-    "alts/mending_pre1897.webp"
+    "alts/mending_pre1897.webp",
+    "alts/mending_pre_nb3.webp"
    ],
-   "source": "contrib/codex/portraits_v1/mending.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/chorus/mending_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "vex": {
    "faction": "voidsworn",
@@ -33,11 +35,12 @@
     "alts/vex_pre68.webp",
     "alts/vex_r8alt1.webp",
     "alts/vex_r7.webp",
-    "alts/vex_pre1897.webp"
+    "alts/vex_pre1897.webp",
+    "alts/vex_pre_nb3.webp"
    ],
-   "source": "contrib/codex/portraits_v1/vex.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/voidsworn/vex_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "kassar": {
    "faction": "hegemony",
@@ -46,11 +49,12 @@
     "alts/kassar_pre68.webp",
     "alts/kassar_r8alt1.webp",
     "alts/kassar_r7.webp",
-    "alts/kassar_pre1897.webp"
+    "alts/kassar_pre1897.webp",
+    "alts/kassar_pre_nb3.webp"
    ],
-   "source": "contrib/codex/portraits_v1/kassar.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/hegemony/kassar_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "grax": {
    "faction": "corsair",
@@ -59,11 +63,12 @@
     "alts/grax_pre68.webp",
     "alts/grax_p64alt1.webp",
     "alts/grax_r8.webp",
-    "alts/grax_pre1897.webp"
+    "alts/grax_pre1897.webp",
+    "alts/grax_pre_nb3.webp"
    ],
-   "source": "contrib/codex/portraits_v1/grax.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/corsair/grax_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "aelith": {
    "faction": "ithar",
@@ -74,11 +79,12 @@
     "alts/aelith_r8alt1.webp",
     "alts/aelith_r7.webp",
     "alts/aelith_pre1897.webp",
-    "alts/aelith_pre2621.webp"
+    "alts/aelith_pre2621.webp",
+    "alts/aelith_pre_nb3.webp"
    ],
-   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-d4e52045-e0aa-4dbb-8d5c-42115d48b520.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/ithar/aelith_nb3.jpg)",
    "crop": null,
-   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "nekhet": {
    "faction": "deathless",
@@ -87,11 +93,12 @@
     "alts/nekhet_pre68.webp",
     "alts/nekhet_r8alt1.webp",
     "alts/nekhet_r7.webp",
-    "alts/nekhet_pre1897.webp"
+    "alts/nekhet_pre1897.webp",
+    "alts/nekhet_pre_nb3.webp"
    ],
-   "source": "contrib/codex/portraits_v1/nekhet.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/deathless/nekhet_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "sable": {
    "faction": "corsair",
@@ -99,11 +106,12 @@
    "alts": [
     "alts/sable_pre68.webp",
     "alts/sable_p64alt1.webp",
-    "alts/sable_pre1897.webp"
+    "alts/sable_pre1897.webp",
+    "alts/sable_pre_nb3.webp"
    ],
-   "source": "contrib/codex/portraits_v1/sable.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/corsair/sable_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "mott": {
    "faction": "corsair",
@@ -111,11 +119,12 @@
    "alts": [
     "alts/mott_pre68.webp",
     "alts/mott_p64alt1.webp",
-    "alts/mott_pre2484.webp"
+    "alts/mott_pre2484.webp",
+    "alts/mott_pre_nb3.webp"
    ],
-   "source": "Codex ImageGen (issue 2484)",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/corsair/mott_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Old Mott in the salvage hangar from the R68 identity; the R68 pick is kept as an alternate."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "vesh": {
    "faction": "corsair",
@@ -123,11 +132,12 @@
    "alts": [
     "alts/vesh_pre68.webp",
     "alts/vesh_p64alt1.webp",
-    "alts/vesh_pre2484.webp"
+    "alts/vesh_pre2484.webp",
+    "alts/vesh_pre_nb3.webp"
    ],
-   "source": "Codex ImageGen (issue 2484)",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/corsair/vesh_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). Redraws Vesh the Collector at the forge from the R68 identity; the R68 pick is kept as an alternate."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "thorne": {
    "faction": "ithar",
@@ -135,11 +145,12 @@
    "alts": [
     "alts/thorne_r68.webp",
     "alts/thorne_pre2484.webp",
-    "alts/thorne_pre2621.webp"
+    "alts/thorne_pre2621.webp",
+    "alts/thorne_pre_nb3.webp"
    ],
-   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-57c3d7f2-560a-48aa-8723-c8624dc95a75.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/ithar/thorne_nb3.jpg)",
    "crop": null,
-   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "mirelle": {
    "faction": "ithar",
@@ -147,11 +158,12 @@
    "alts": [
     "alts/mirelle_r68.webp",
     "alts/mirelle_pre2484.webp",
-    "alts/mirelle_pre2621.webp"
+    "alts/mirelle_pre2621.webp",
+    "alts/mirelle_pre_nb3.webp"
    ],
-   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-277b8309-4c33-4efb-b6b0-4693db823cd0.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/ithar/mirelle_nb3.jpg)",
    "crop": null,
-   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "vaelen": {
    "faction": "ithar",
@@ -159,99 +171,122 @@
    "alts": [
     "alts/vaelen_r68.webp",
     "alts/vaelen_pre1897.webp",
-    "alts/vaelen_pre2621.webp"
+    "alts/vaelen_pre2621.webp",
+    "alts/vaelen_pre_nb3.webp"
    ],
-   "source": "Codex ImageGen (issue 2621, run 7), from voidsworn-relay 6ff41058b70d19c3513209311ee6b02c95f047f1:2621_masters_1203/exec-9d73b5a9-0007-4ae0-8764-d00f17651817.png",
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/ithar/vaelen_nb3.jpg)",
    "crop": null,
-   "note": "Glasswright ribbon visor portrait, approved in run 8 and installed in run 10. Previous portraits are kept as alternates."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "ashgrove": {
    "faction": "voidsworn",
    "pick": "painted/ashgrove.webp",
-   "alts": [],
-   "source": "contrib/codex/portraits_v1/ashgrove.png",
+   "alts": [
+    "alts/ashgrove_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/voidsworn/ashgrove_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "maren": {
    "faction": "hegemony",
    "pick": "painted/maren.webp",
-   "alts": [],
-   "source": "contrib/codex/portraits_v1/maren.png",
+   "alts": [
+    "alts/maren_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/hegemony/maren_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "anuket": {
    "faction": "deathless",
    "pick": "painted/anuket.webp",
-   "alts": [],
-   "source": "contrib/codex/portraits_v1/anuket.png",
+   "alts": [
+    "alts/anuket_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/deathless/anuket_nb3.jpg)",
    "crop": null,
-   "note": "1897 run 4 (Codex image gen), Ryan approved Nov 26"
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "thale": {
    "faction": "voidsworn",
    "pick": "painted/thale.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/thale_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/voidsworn/thale_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of High Admiral Oryn Thale at the shield regulator."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "vorn": {
    "faction": "hegemony",
    "pick": "painted/vorn.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/vorn_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/hegemony/vorn_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Commodore Dace Vorn at the fire-control rangefinder."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "reyes": {
    "faction": "hegemony",
    "pick": "painted/reyes.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/reyes_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/hegemony/reyes_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Fleet Marshal Corin Reyes in carrier approach control."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "razormaw": {
    "faction": "chorus",
    "pick": "painted/razormaw.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/razormaw_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/chorus/razormaw_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Red Undertow as a hunting node in the living propulsion vault."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "voice": {
    "faction": "chorus",
    "pick": "painted/voice.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/voice_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/chorus/voice_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Voice of the Deep as a Chorus relay node with sealed resonance sacs."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "sekhmar": {
    "faction": "deathless",
    "pick": "painted/sekhmar.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/sekhmar_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/deathless/sekhmar_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Umbra Vessane, Third-Housed, as a three-casing detachable Eclipse mind."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "khepra": {
    "faction": "deathless",
    "pick": "painted/khepra.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/khepra_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/deathless/khepra_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Seveth, Twice-Restored, as a detachable Eclipse mind in twice-rebuilt armor."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   },
   "malek": {
    "faction": "voidsworn",
    "pick": "painted/malek.webp",
-   "alts": [],
-   "source": "Codex ImageGen (issue 2484)",
+   "alts": [
+    "alts/malek_pre_nb3.webp"
+   ],
+   "source": "Nano Banana 3 (issue 3529, portraits_nb3_approved/voidsworn/malek_nb3.jpg)",
    "crop": null,
-   "note": "Issue 2484 (Codex ImageGen, matching the Nov 26 approved style). First painting of Oath-Captain Torben Hark at his torpedo fire-control station."
+   "note": "3529 NB3 upgrade across all 24 admirals, Ryan approved Dec 9-10 2026"
   }
  },
  "nemesis": {

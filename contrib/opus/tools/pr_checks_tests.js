@@ -19,7 +19,9 @@ assert.deepEqual(assess([], repo, branch, sha, []), { prHeadSha: '', error: '' }
 assert.match(assess([], repo, branch, sha, paths).error, /not yet the head/);
 assert.match(assess([pull], repo, branch, sha, paths).error, /Add a nonempty/);
 assert.deepEqual(assess([{ ...pull, body: 'Rules change: explain the new results' }], repo, branch, sha, paths), { prHeadSha: sha, error: '' });
-for (const p of [{ ...pull, state: 'closed' }, { ...pull, head: { ...pull.head, sha: '2'.repeat(40) } }, { ...pull, head: { ...pull.head, repo: { full_name: 'other/fork' } } }]) {
+// Issue 3215: a stacked PR into another same-repo branch is verified by its exact head too; a base in another repo is not.
+assert.equal(assess([{ ...pull, base: { ref: 'claude/project-thread-x', repo: { full_name: repo } } }], repo, branch, sha, []).prHeadSha, sha);
+for (const p of [{ ...pull, base: { ref: 'main', repo: { full_name: 'other/fork' } } }, { ...pull, state: 'closed' }, { ...pull, head: { ...pull.head, sha: '2'.repeat(40) } }, { ...pull, head: { ...pull.head, repo: { full_name: 'other/fork' } } }]) {
   assert.equal(assess([p], repo, branch, sha, []).prHeadSha, '');
 }
 assert.throws(() => assess({ message: 'API unavailable' }, repo, branch, sha, []), /did not return/);

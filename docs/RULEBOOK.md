@@ -69,7 +69,7 @@ only when one real item has gone end to end through it into the game on Ryan's P
 keeping its own copy. A mirror refreshed from that home under a check is not a second home. (c) A check tests what its
 rule says and reads the item's own numbers (length, seams, part shapes),
 never the shape of the first item it was written for. (d) Anything Ryan's PC runs (.bat launchers, installs, caches) gets
-one real run there before it counts as done, within 3.3 (nothing deleted on the PC without Ryan's yes). No new test or gate is added for this rule; it shapes how routes are built
+one real run there before it counts as done, within 3.3 (PC deletes follow 3.3: the janitor and job housekeeping under R455 and R569, anything else only on Ryan's yes). No new test or gate is added for this rule; it shapes how routes are built
 and briefed. Why: Codex's A16 dry run (issue 587) found eight gaps from these four habits: the build sheet and the recipe
 kept separate copies of the same facts, three checks assumed the old C15s cruiser (its 14.5 length, an extra seam,
 closed engine bells), a launcher quoting bug and a stale game cache only show on Windows in a real install, and no ship
@@ -124,7 +124,7 @@ lands or needs him: two lines and one image.** Why: his own instruction on where
 Set: Ryan. Ids: agents-11, loop-05.
 
 1.7 **Picks, looks and money are Ryan's.** Payments, top-ups and sign-ups stay his. Why: his game and his accounts. Set: Ryan
-(AGENTS.md seat table; R126b).
+(seat duties in 2.6, R126b).
 
 1.8 **Ryan's non-urgent picks come to him as decision cards in chat, batched, each with the Board's pick and one current
 labelled picture.** He taps or answers in a line. Outside a batch the Board interrupts him only for an emergency: PC disk
@@ -134,8 +134,8 @@ SUPERSEDED, kept so nobody follows it: two numbered Pick Sheets a day, answered 
 
 ## 2. The Board and the agents
 
-2.1 **The Board owns the whole board.** One Claude thread in the Project (Opus 5.5 since Nov 11) holds design calls, the final
-technical call and every merge; it starts agreed work on its own, picks the seat, keeps the open GitHub issues moving, and
+2.1 **The Board owns the whole board.** HANDOFF.md section 0 names the current Board. The role holds design calls, the final
+technical call and every merge. It starts agreed work on its own, picks the seat, keeps the open GitHub issues moving, and
 asks Ryan only for design, key decisions, reviews of what he will see, and conflicts. Why: agreed items were left behind
 whenever new work arrived ("The station is a good example of something we already aligned on but is still sitting there",
 R194); and "you own the codebase and github. you are my orchestrator and control the building" (R202). Set: Ryan, Nov 8 to 11
@@ -145,13 +145,20 @@ and the admiral portraits in game (2484, Glasswrights 2621). Standing reviews, r
 A separate bug-only smoke build may follow phase 0 (R515, `contrib/opus/plans/backlog_path.md` section 0).
 The UI rebuild from the Dec 7 direction pick (issues 3137, 3224) is not a playtest gate: it goes in if it is ready alongside
 the other work, otherwise it follows the playtest (R564; Ryan, Dec 7 2026 18:03 UTC, "fine if that waits").
-R484 allowed post-playtest work into the Nov 30 build window through about 16:00 UTC. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, only finished features go into the exe, a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
+The Board reviews and merges or returns each delivery PR in its own round. Keep about six waiting at most.
+Only finished features go into the exe. Look changes still need Ryan's pick before merge. A V2 paint stack must
+pass its pilot before rollout (R484, see the dated ruling for the Nov 30 build window).
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
-independent outside check by another seat before or straight after merge (effects and exteriors PRs follow the narrower
-rotation in 3.13, R477); a tools-only pull request that other jobs wait on may merge on the Board's diff review while no
+independent outside check by another seat before or straight after merge (see 2.10 and 3.13).
+A tools-only pull request that other jobs wait on may merge on the Board's diff review while no
 outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
-Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first. **The reviewer's approval starts auto-merge (R533, narrowed by R537).** A MERGE or APPROVE verdict (2.10) reads "All checks" at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval, and pictures and sounds that need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes. The cloud call is `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/ccr/auto_merge -f merge_method=squash`. On the PC, where the `/ccr/` route does not exist, `gh pr merge N --auto --squash --match-head-commit SHA` is the one allowed GraphQL merge command (an exception to 2.5, R536). Ids: agents-13, claude-04, R132c, R162b, R452, R533, R537.
+Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first.
+
+**The reviewer's approval starts auto-merge (R533, narrowed by R537).** An eligible MERGE or APPROVE verdict (2.10) reads "All checks" at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval, and pictures and sounds that need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
+
+The cloud call is `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/ccr/auto_merge -f merge_method=squash`. On the PC, `tools/pc/review_verdict.js` uses the exception because `/ccr/` is unavailable.
+`gh pr merge N --auto --squash --match-head-commit SHA` is the one allowed GraphQL merge command (an exception to 2.5, R536). Ids: agents-13, claude-04, R132c, R162b, R452, R533, R537.
 
 2.3 **Review every pull request by its diff, never its title, then sweep its impact** (every caller, saves and old profiles,
 the Godot rules and their saved results, every UI path, which tests really ran), then the pictures. Merge only on green, and only after every check
@@ -170,10 +177,17 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 (R289). Set: Board, Nov 16 2026 (issue 880).
 
 2.4 **The job board is GitHub issues with owner labels, each opening with the fixed block** (Owner, Brief, Deliver to, Branch,
-Effort or Models, Done when; optional `Base: <branch>`; ship builds add Route per part, Inside, Paint stack, Budget, R214). Agents deliver on
+optional Base, Effort or Models, Tier, Done when). Ship builds add Route per part, Inside, Paint stack and Budget (R214). Agents deliver on
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
 `claude/project-thread-*`; auto_pr.yml does not open their pull request, so the thread opens it, and checks.yml runs on them
-only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050);
+only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050; when a pushed
+`*/issue-N` or `*/issue-N-<arm>` branch is not an explicit `-look` or `-clips` review-record arm and an open same-repo non-look
+pull request already tracks issue N by `*/issue-N` branch name or accepted title prefix (`Issue N:`, `Issue N run K:`,
+`Issue N follow-up:`, `Issue N part K:`, or `Issue N (...):`, with optional `#` before N and a required colon), auto_pr.yml
+skips opening a duplicate PR, posts one notice comment per branch and head SHA on the existing canonical PR, and logs the
+existing PR URL in the workflow summary using the shared helper `tools/ci/pr_dedup.js` that `contrib/opus/tools/stale_work.js`
+also uses so skipped branches are treated as covered rather than re-dispatched as orphans; a red X on "All checks" ("Require
+exact PR head") is expected on a skipped branch because it has no open PR of its own, issue 3512);
 nobody pushes to main except the Board's bookkeeping commits, limited to `contrib/opus/findings/` ruling files,
 `contrib/opus/loop/` LATEST files and the `contrib/opus/LOOP.md` standing state. Why: any agent can
 pick up a job without asking, and main stays reviewed. Set: Ryan, Nov 2 and 4 (R75, R102). Ids: agents-04, agents-05,
@@ -210,32 +224,33 @@ lists open issues with merged pull requests before each queueing round; the swee
 780, 781, 783 and 824 were queued again after pull requests 796, 787, 825 and 832 had merged (Ryan: "Why did you miss all
 those old jobs were already merged? That's a big miss."). Set: Board (R288).
 
-2.5 **Never write a GitHub closing word before an issue number in a commit; use `gh api` REST, never GraphQL.** Why: commit
-1429ca3 closed PR 320 by accident; GraphQL is blocked here (ends when it is unblocked). Set: Board. Ids: loop-15, loop-20.
+2.5 **Never write a GitHub closing word before an issue number in a commit. Use `gh api` REST except for the PC
+auto-merge command in 2.2.** Why: commit
+1429ca3 closed PR 320 by accident; other GraphQL calls are blocked here (ends when it is unblocked). Set: Board. Ids: loop-15, loop-20.
 
-2.6 **The seats.** Ends when a seat's plan or model changes; the live state is LOOP.md "The seats".
+2.6 **The seats.** These are baseline duties. For new assignments use the newest dated routing line under "The seats" in
+`contrib/opus/LOOP.md`. Keep existing assignments and the Blender specialization. Recheck when plans or models change.
 
 | Work | Seat | Why |
 |---|---|---|
-| Board: reviews, merges, specs, visual calls, picks put to Ryan | One Claude thread, Opus 5.5 | judgement is the bottleneck (R128, R194) |
+| Board: reviews, merges, specs, visual calls, picks put to Ryan | Board role (current occupant in HANDOFF.md section 0) | judgement is the bottleneck (R128, R194) |
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026); the Blender runs that need the PC go to Codex lanes | Ryan picked Opus for Blender (R205); "yes opus for builds" (R557) |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus worker threads (R557) | Reserve Opus for the work that needs its judgement (R206, R242); Opus usage reset Dec 6 (R557) |
 | Well-specified code: rules, tests, scripts, screens to a spec | Small, exact, cheap fixes: DeepSeek V4.1 Flash workhorse on the PC until its API credit runs out (R519, R557); other well-specified code: Opus worker threads (R557) | "If not finish it out" (R557, Ryan Dec 6 2026 20:14 UTC); "yes opus for builds" (R557) |
 | Jobs that need the PC lanes: captures, benches, PC GPU and Blender runs | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), normal speed (2.7a) | Which builds and fixes go to Codex, Neon or Opus workers: the dated live routing line in contrib/opus/LOOP.md "The seats" (R569; R557 is history) |
-| Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
-| Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
-| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), builds new visual, audio and effects work as well as reviewing while the live routing line in LOOP "The seats" says so (R563, to Dec 13 2026; R569), otherwise review only (R527); when Neon is out, the Board (Opus) reviews (R528). On big finished work Muse may add an optional outside review, above all for design: never primary or final, never on PR reviews, nothing waits for it (R541, replaces R528's no-review line). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
+| Independent checks of a seat's work | Assign PR reviewers under 2.10. Muse may offer optional feedback on big finished work only (R541). | "It feels like that makes sense to be checked by a different model" (R219) |
+| Research, design ideas and recommendations, design text, optional feedback on completed work (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
+| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out). Under R577 (Dec 12 2026, superseding R563), Neon reviews and supports on top of the Claude Board for visuals, audio, feel and second-opinion audits (or builds only when the live routing line in LOOP "The seats" says so, R569); when Neon is out, the Board (Opus) reviews (R528). On big finished work Muse may add an optional outside review, above all for design: never primary or final, never on PR reviews, nothing waits for it (R541, replaces R528's no-review line). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation. Keep admiral portraits in the approved Codex style across factions (issues 2484 and 2621). Neon reviews the sheet before Ryan sees it (2653). | better image gen (R451, R444) |
 | Ideation and legs | Grok and Google Flash, through Muse: a leg in every Muse action, beside DeepSeek and Qwen (R231) | free and broad; Qwen's daily cap emptied three seats on Nov 12 |
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
-- R563 (Ryan, Dec 7 2026 17:46 UTC, Opus weekly usage at 66 percent): new work goes to Neon and Codex where possible, and Opus
-  keeps only what needs it. Visual and audio work (looks, sound picks, re-roll staging, mastering, sheets) goes to Neon; pure
-  code and image generation go to Codex on the PC lanes. Running Opus workers and threads finish their jobs; this applies to
-  new dispatches only. Ends when Ryan says Opus usage has reset or changed. Under it:
-- Codex takes only jobs that need the PC lanes (captures, benches, PC GPU and Blender runs); builds and fixes go to Opus worker
-  threads (R557, Ryan Dec 6 2026; for new jobs R563 sends pure code to Codex and visual or audio work to Neon). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
+- R577 (Ryan, Dec 12 2026, superseding R563 and R574 once Claude resets at Sat Dec 12 6:00 PM CT): Claude (Fable or Opus)
+  resumes Board ownership, Opus and Codex Astra (`gpt-6.3-astra`) handle worker builds, Neon (Gemini 4) reviews and supports
+  on top for visuals, audio, feel and second-opinion audits, and full cross-family PR review resumes (R501, R532).
+- SUPERSEDED by R577 (Dec 12 2026): R563 (Dec 7 Opus conservation routing to Neon/Codex through Dec 12 6 PM CT).
+- Baseline duties under R557 (subject to R577 and the dated routing line in LOOP "The seats"). Codex (`gpt-6.3-astra`, R573) takes PC lane jobs and worker builds; Opus workers take hard builds, Blender ship models and code builds; small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
   (R519, kept by R557: Ryan Dec 6 2026 20:14 UTC, "If DeepSeek is done with API credits, sure. If not finish it out"); then Opus workers take them. R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
   usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
@@ -251,9 +266,10 @@ the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and
 (Nov 14, superseded by R253).
 Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
-2.7 **Codex runs the model Ryan picked: GPT 6.2 Sol today, pinned by name in tools/pc/codex_issue.bat.** Never a weaker
-model by accident (Luna) and never switched to another one without his yes (Codex code review jobs run gpt-6.2-sol and plan or roadmap reviews run gpt-6.2-astra, R502: Ryan, Nov 30 2026 22:38 UTC, "Astra review was for big plans and roadmap work ... For code review work, would sol be fine?"; earlier R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
-because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
+2.7 **Codex defaults to `gpt-6.3-astra` for builds, audits, code reviews and plan or roadmap reviews.**
+Ryan chose this model on Dec 11 2026 at 20:04 CT (R573). This supersedes the R502 review split. `tools/pc/codex_issue.bat`
+keeps an explicit `CODEX_MODEL` override. Never switch models without Ryan's approval or silently substitute another model.
+No Codex cloud tasks or cloud reviews because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
 runs up to twelve local lanes on the PC, one job per lane. Lanes C to L are code only, with no GPU work (R268, R301, R514, issues 2057, 2389 and 2604).
 Before starting a job, each Codex lane waits for at least 8 GB of free RAM (R539). G to L also wait while a solo GPU bench holds
 or reserves the GPU, so new jobs do not add load during frame-time measurements (issue 2389, R293).
@@ -305,13 +321,49 @@ status lines in HANDOFF and LOOP were hand-fixed again and again until GitHub it
 work (0.10, issue 890). Set: Ryan (R291).
 Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
 sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
-(2.17). The issue body carries that trace before any build run. A reviewer from a different model family checks the fix against the trace (R501).
-**One reviewer per pull request, two rounds at most (R532).** The reviewer is from a different family than the builder: the
-Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex sol for Board-built code. Artoo's notes
+(2.17). The issue body carries that trace before any build run. The independent reviewer checks the fix against the trace (R501).
+**One reviewer per pull request, two rounds at most (R532).** By default, choose a different family from the builder.
+Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code. Artoo's notes
 come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
 the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR, no second
 opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse
-gives big finished work only an optional outside review, above all for design, never on PR reviews (R541). Use the independent-audit checks for the work listed in 3.13. **Small fixes are made, not re-run (R534):** a review note the reviewer or the Board can fix in a few lines is fixed on the branch by them; only real rework goes back as a new agent run. **One picture sheet per job (R534):** a visual job gets one GPU capture and sheet when its fixes are done, not a fresh capture after every small fix. **Look fix loops end at round 2 (R566):** after a look job's second Neon FIX FIRST, only blockers get a new GPU capture; small notes are fixed on the branch with no GPU run and are checked in the next capture that runs anyway (the next blocker round or Ryan's cam 26/170 views), and before a third capture the Board and Neon agree in one diagnose step what is wrong and the direction (a direction pick goes to Ryan) instead of another blind capture (Ryan, Dec 7 2026 18:31 UTC: "if we're able to fix the small notes without GPU time and then just confirm later, sure"). **Three job tiers (R535):** every issue's fixed block carries `Tier: light | normal | heavy`, and the runner and CI run that tier's path. Light (portraits, sounds, docs, research, mockups): agent, smoke check, push, quick file checks on GitHub, auto-merge on green; no code review job, and visuals and sound get only Neon's look or ear check before Ryan sees them (Ryan, Dec 2 01:51 UTC). Normal (game code, effects, UI): GitHub checks for the areas touched, one reviewer, two rounds at most, auto-merge. Heavy (combat rules, save format, the runner itself): full suite and a second reviewer. No tier line means normal. **Tier floor (R536):** the tier is set from the files changed, and the Tier line can only raise it: any .gd or .tscn change is at least normal; combat rules, saves and the runner are heavy. Until the runner and CI read the tier (issues 2731, 2755, 2756), every job runs the normal path. For pictures and sounds Ryan sees, his sign-off is what lets them merge; Neon looks or listens first when it is free, and once Ryan signs off no Neon pass is needed (Ryan, Dec 2 2026 18:23 UTC). A red main check is the Board's first duty: revert or fix it before other merges. **Game work first (R535):** lanes go to roadmap game work; runner and tooling jobs run only when something is actually broken (Ryan, Dec 2 2026 17:48 UTC).
+gives big finished work only optional feedback, above all for design, never on PR reviews (R541). Use the independent-audit
+checks for the work listed in 3.13.
+
+**Opus quota exception (SUPERSEDED by R577 on Dec 12 2026; formerly R574).** The Dec 11 to Dec 12 Opus-pause exception
+for same-family `gpt-6.3-astra` audits ended with the Dec 12 6:00 PM CT reset. Full cross-family PR review applies under
+R501 and R532: nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon, never by Astra alone.
+
+**Small fixes (R534).** The Board handles small fixes on the branch. A reviewer may do this only when assigned write access to that branch.
+Read-only reviewers and Artoo send notes to the Board. Only real rework goes back for a new agent run.
+Independently recheck the resulting head under 2.11.
+
+**One picture sheet per job (R534).** Prepare one sheet when the fixes are done. For bench comparisons use both runs in 12.5. After the second Neon FIX FIRST, only
+blockers get a new GPU capture (R566). Fix small notes on the branch and check them in the next scheduled capture
+(the next blocker round or Ryan's cam 26/170 views). Before a third capture the Board and Neon diagnose the cause
+together and agree on a direction. Take a direction pick to Ryan (Dec 7 2026 18:31 UTC, "if we're able to fix the small notes without GPU time and then just confirm later, sure").
+Ryan's sign-off gates pictures and sounds he sees or hears. Neon checks first when free. Once Ryan signs off no Neon
+pass is needed (Dec 2 2026 18:23 UTC). Technical checks still apply.
+
+**Local tier (R535, R536).** Write one value in the opening block, `Tier: light`, `Tier: normal` or `Tier: heavy`.
+Missing means normal. The issue can only raise the diff floor. `tools/ci/tier_floor.js` treats rules, designated save
+files and runner paths as heavy, other .gd, .tscn and .gdshader changes as at least normal, and remaining paths as
+light. See `docs/playbooks/pc.md` for the runner's local brief and `effective_tier.txt`.
+
+**Current CI.** Checks follow the changed areas. Until the runner and CI both use tier routing (issues 2731, 2755,
+2756), every job runs the normal review path. A runner-only diff can be heavy locally. The second-review exception
+still covers only rules or save-format changes.
+
+**Proposed routing (R535).** Light work (portraits, sounds, docs, research, mockups) would get an agent smoke check,
+quick GitHub file checks and auto-merge on green without a code review job, with Neon's look or listen before Ryan
+(Dec 2 01:51 UTC). Normal work (game code, effects, UI) keeps area checks, one reviewer, two rounds at most and
+auto-merge. Heavy work would get the full suite and a second reviewer. Resolve the runner-only review count before
+enabling that route.
+
+**Red main comes first.** The Board reverts or fixes a failed main check before other merges.
+
+**Game work first (R535).** Lanes go to roadmap game work. Runner and tooling jobs run only when something is
+actually broken (Ryan, Dec 2 2026 17:48 UTC).
 Why: "the
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
@@ -322,8 +374,10 @@ applied to everything it reaches. Why: "the effects and issues look wrong and si
 and baked simulations are significantly stronger -> use those globally for all effects and detail -> we know the multi-agent
 layer approach gives us much more detail and higher fidelity/consistency -> we use that approach within blender, etc." (Ryan,
 Nov 30 2026 19:54 UTC). Set: Ryan (R492).
-Outside reviews of a pull request (Astra, Muse and the rest) are posted on that pull request as comments, in the 2.11 form; no
-seat opens a review-record pull request for them. Why: review PRs doubled the board and were merged only to be read once
+Post one verdict on the PR in the 2.11 form. Assigned PC reviewers use `tools/pc/review_verdict.js` for a pinned
+approval under 2.2 or a comment only for holds, non-approval and ineligible cases (docs/REVIEW_PROTOCOL.md section 5).
+Artoo comments only.
+No seat opens a review-record pull request for them. Why: review PRs doubled the board and were merged only to be read once
 (Duet work check, Nov 30). Set: Ryan, Nov 30 2026 22:00 UTC, "all yes" (R499).
 
 2.11 **Outside audits follow docs/REVIEW_PROTOCOL.md**: a fresh session, symptoms not theories, file, line and a short exact
@@ -388,12 +442,14 @@ touches and the game never reads. A rules or campaign change edits the Godot fil
 `godot --headless --path godot --script res://rules/tools/reseal_tables.gd`). Keep each table and each of its top-level entries
 on separate lines in authored order. If you merge independent table edits with plain Git, reseal once after the merge
 (issue 2380). CI compares every battle, the 30 seeded campaign
-runs and the Nemesis scenarios byte for byte with the reviewed saved Godot results in the repo, beside the cache on/off safety
+runs and the Hunter scenarios (code prefix `nem_`, R575) byte for byte with the reviewed saved Godot results in the repo, beside the cache on/off safety
 net; a pull request that changes them updates the saved results in the same pull request (`godot/rules/test/saved/README.md`,
 `node godot/campaign/test/node/saved_campaign.js update`) and says why each changed battle or run moved. The ship pipeline reads
 weapon lists and hull entries from the Godot rules table (`tools/recipe/gamedata.py`, issue 1667, R422).
-The balance simulator (`node sim3d.js`) plays the frozen browser rules, so it measures
-nothing new until its Godot port (issue 1656) lands. Why: "RETIRE THE BROWSER JS TWIN (RULEBOOK 3.1): Approved. Land a clean
+Run the Godot balance simulator (`godot/rules/sim/balance_sim.gd`, issue 1656) with `tools\pc\balance_sim.bat`
+in `campaign`, `campaignrewards`, `fmatrix` or `run` mode. Follow `docs/playbooks/balance.md` for matched seeds,
+distinct arms and trial comparison. Browser modes and baselines are historical. If saved results move, explain
+each change and include the required `Rules change:` line (12.4). Why: "RETIRE THE BROWSER JS TWIN (RULEBOOK 3.1): Approved. Land a clean
 retirement PR BEFORE coding starts on #1453 Build Variety parts (including #1652). Godot (`godot/`) is now the sole rules source
 of truth, backed by headless Godot tests." (Ryan, Nov 22 2026, 12:09 UTC, R405). It replaces Path D's keep-both rule (R312),
 which required matching browser and Godot changes. At retirement the implementations matched on all 289 battles and 30 campaign
@@ -408,17 +464,22 @@ Why: the PC disk filled on Nov 11 (C: 0.0 GB free, 550 GB in voidsworn_test, mos
 watcher stopped and every PC job waited until Ryan freed space himself (LOOP.md, Nov 12 02:15 and 02:20 UTC). On Nov 18 the drive fell under the job floor of that time (sixty gigabytes) from about 45 kept workspace copies and 390 GB of job scratch in the temp folder; Ryan chose (Nov 18 20:46 UTC) to let jobs clean up after themselves (R326).
 On Nov 19, about 350 GB disappeared overnight (392 GB free after the Nov 18 cleanup, 41 GB the next morning). The hand cleanup removed 173 folders and raised free space to 199 GB. It kept 42 checkout copies, 26 because generated campaign outputs, audio UIDs or onboarding output were outside the safe list.
 Set: Ryan, Nov 18 (R326) and Nov 19, 16:30 UTC (R336); lean folders and the disk check Board, Nov 11. Ids: ships-10, loop-17.
-Standing OK for storage cleanup (R455): without asking Ryan, the janitor, the runners and the Board remove (a) finished job folders and old job pictures once every picture in them passes the relay-proof check, at any age; (b) Neon T3 thread data for threads that finished and have been idle more than a day, and t3_neon worktrees of finished threads even while T3 is open: after 2 hours idle once the branch is on GitHub and the tree is clean (named regenerable Godot caches and ship copies byte-verified against main or the current tools_live do not count; an unverified ship folder is unproven work and stays; an open pull request is fine), otherwise after a day idle with every unpushed commit and both the staged and working versions of changed files first saved in `board/saved_neon_patches/`, proven to restore the same bytes and checked unchanged just before removal (a worktree with an unpublished merge commit is never removed); never a running thread, a locked worktree or one a running process names, and never T3 settings or sign-in (issue 3076: 71 worktrees held 199 GB on Dec 6 because the old rule waited for T3 to close); (b2) old export folders under `build/`: every `export-candidate-*` but the newest (right after a promote, all but the one just built) and every `export-previous-*` but the newest, keeping any with a `KEEP_*.txt` that names an open issue (or no issue; an export run with `G2_KEEP_ISSUE=<n>` writes one) and anything written in the last 3 hours (issue 3076); (c) Codex sandbox leftovers (kept lane checkouts and TEMP run scratch) for finished, non-running jobs, under the safe rules below. They still keep the keep list, live claims, running lanes, ElevenLabs take folders, models, trellis2, repo-mirror.git, and anything not proven on the relay. There is no fresh OK for each new kind of delete. Cleanup aims big: every cleanup, by the janitor, a runner or the Board, goes for about 400 GB free on C: (the janitor's low-space trigger is janitor_free_gb=400), not just back over the 30 GB job floor (R569), and reports the before and after; it removes every rebuildable kind above before it stops short. Why: on Dec 1 the lanes sat held for 4 hours at 49 GB, and the cleanup planned only 80 GB; Ryan: "Again, be ambitious with clean up and go for like 400gb. We have this conversation every time" (R505). A kind outside this list that is rebuildable is the Board's call; only unique files wait on Ryan. Why: on Nov 25 C: fell to 111 GB of a 2 TB drive, the janitor freed 0.6 GB, and every further cleanup waited on Ryan typing go phrases. Set: Ryan, Nov 25, 14:06 UTC, "That is not my rule? I think it's one you assumed. I want you cleaning these up" and "But yes standing okay" (R455).
+Standing OK for storage cleanup (R455): without asking Ryan, the janitor, the runners and the Board remove (a) finished job folders and old job pictures once every picture in them passes the relay-proof check, at any age; (b) Neon T3 thread data for threads that finished and have been idle more than a day, and t3_neon worktrees of finished threads even while T3 is open: after 2 hours idle once the branch is on GitHub and the tree is clean (named regenerable Godot caches and ship copies byte-verified against main or the current tools_live do not count; an unverified ship folder is unproven work and stays; an open pull request is fine), otherwise after a day idle with every unpushed commit and both the staged and working versions of changed files first saved in `board/saved_neon_patches/`, proven to restore the same bytes and checked unchanged just before removal (a worktree with an unpublished merge commit is never removed); never a running thread, a locked worktree or one a running process names, and never T3 settings or sign-in (issue 3076: 71 worktrees held 199 GB on Dec 6 because the old rule waited for T3 to close); (b2) old export folders under `build/`: every `export-candidate-*` but the newest (right after a promote, all but the one just built) and every `export-previous-*` but the newest, keeping any with a `KEEP_*.txt` that names an open issue (or no issue; an export run with `G2_KEEP_ISSUE=<n>` writes one) and anything written in the last 3 hours (issue 3076); (c) Codex sandbox leftovers (kept lane checkouts and TEMP run scratch) for finished, non-running jobs, under the safe rules below. They still keep the keep list, live claims, running lanes, ElevenLabs take folders, models, trellis2, repo-mirror.git, and anything not proven on the relay. There is no fresh OK for each new kind of delete. Cleanup aims big: every cleanup, by the janitor, a runner or the Board, goes for about 400 GB free on C: (the janitor's low-space trigger is janitor_free_gb=400), not just back over the default 30 GiB job floor (R569), and reports the before and after; it removes every rebuildable kind above before it stops short. Why: on Dec 1 the lanes sat held for 4 hours at 49 GB, and the cleanup planned only 80 GB; Ryan: "Again, be ambitious with clean up and go for like 400gb. We have this conversation every time" (R505). A kind outside this list that is rebuildable is the Board's call; only unique files wait on Ryan. Why: on Nov 25 C: fell to 111 GB of a 2 TB drive, the janitor freed 0.6 GB, and every further cleanup waited on Ryan typing go phrases. Set: Ryan, Nov 25, 14:06 UTC, "That is not my rule? I think it's one you assumed. I want you cleaning these up" and "But yes standing okay" (R455).
 
-Aim for about 400 GB free (R505). At low space the janitor works through the largest safe leftovers first, within its time budget. An idle lane's kept copies can go after 30 minutes untouched, including the newest, after verified patches, untracked-file zip and any needed Git bundle are saved in `board/kept_saves_<date>/`. It also clears day-old look bench homes after the sheets are relayed or copied and verified in `board/kept_sheets_<date>/`, capture folders of finished, delivered lane jobs, checkouts and dedicated mirrors of retired lanes, and seven-day-old relayed shots and idle Workhorse slot checkouts. Sheets and pushed pictures do not prove the files under `runs/`. Every file in a run must match its path and hash in a confirmed relay commit. Unproven runs stay in place, but independently verified sibling runs can go (R455). The keep list, current lane list, active jobs and the shared mirror still win. If the live lane list cannot be confirmed, no lane is treated as retired. Below the 30 GB job floor (R569; it was 60 GB until Dec 8), runners block for cleanup and then check every ten minutes until they can start the same job. The janitor writes the free space and reasons it could not remove more to `board/ALERT_disk.txt` and prints an alert in the queue log. The Board reads the file at each lane check, and the janitor clears it when the floor is met again. Set: Ryan, Dec 1 2026 (R505).
+Aim for about 400 GB free (R505). At low space the janitor works through the largest safe leftovers first, within its time budget. An idle lane's kept copies can go after 30 minutes untouched, including the newest, after verified patches, untracked-file zip and any needed Git bundle are saved in `board/kept_saves_<date>/`. It also clears day-old look bench homes after the sheets are relayed or copied and verified in `board/kept_sheets_<date>/`, capture folders of finished, delivered lane jobs, checkouts and dedicated mirrors of retired lanes, and seven-day-old relayed shots and idle Workhorse slot checkouts. Sheets and pushed pictures do not prove the files under `runs/`. Every file in a run must match its path and hash in a confirmed relay commit. Unproven runs stay in place, but independently verified sibling runs can go (R455). The keep list, current lane list, active jobs and the shared mirror still win. If the live lane list cannot be confirmed, no lane is treated as retired. Below the default 30 GiB job floor (R569; it was 60 GB until Dec 8), runners block for cleanup and then check every ten minutes until they can start the same job. The janitor writes the free space and reasons it could not remove more to `board/ALERT_disk.txt` and prints an alert in the queue log. The Board reads the file at each lane check, and the janitor clears it when the floor is met again. Set: Ryan, Dec 1 2026 (R505).
 
-Standing OK for paid sound runs (R457): any ElevenLabs sound or music run Ryan has agreed to, in his own words anywhere (the Board thread, the project chat, or a decision card), runs without a typed go phrase and with no credit cap. The PC session starts it when the Board passes on his message id and quote; it does not wait for him to retype. Every run still keeps its own hard stop in the wave file and reports the credits used. The PC's auto-mode allow note covers re-runs of an agreed sound job under this rule, so Ryan never retypes "@PC" for them; Deletes follow the PC housekeeping rule below (R569 replaced R568's typed-"@PC" clause). Why: on Nov 25 the PC refused his project-chat go twice and he had to retype "go wave test 6", which he had asked not to do. Set: Ryan, Nov 25 2026, 19:49 UTC, decision card "Let paid sound retakes run without a typed go each time?": "Standing OK, any amount" (R457).
+Standing OK for paid sound runs (R457): any ElevenLabs sound or music run Ryan has agreed to, in his own words anywhere (the Board thread, the project chat, or a decision card), runs without a typed go phrase and with no credit cap. The PC session starts it when the Board passes on his message id and quote; it does not wait for him to retype. Every run still keeps its own hard stop in the wave file and reports the credits used. The PC's auto-mode allow note covers re-runs of an agreed sound job under this rule, so Ryan never retypes "@PC" for them. Deletes follow the PC housekeeping rule below (R569 superseded R568's typed-"@PC" clause). Why: on Nov 25 the PC refused his project-chat go twice and he had to retype "go wave test 6", which he had asked not to do. Set: Ryan, Nov 25 2026, 19:49 UTC, decision card "Let paid sound retakes run without a typed go each time?": "Standing OK, any amount" (R457).
 
 Standing OK for pushing approved work branches (R461): when Ryan has approved a piece of work in his own words anywhere (the Board thread, the project chat, or a decision card), the PC session pushes the job branch that carries it (art, portraits, job saves, partial work) without asking him to retype a go phrase, and it counts his approval inside a longer message, as long as it is an affirmative yes to that job and that push (a quoted, negated or unrelated mention does not count). It pushes only job branches (codex/, neon/, opus/, work/, muse/ shapes), fast-forward only, never to main and never with force. Why: on Nov 25 he had to retype go phrases three times ("go wave test 6", "push portraits" twice), which he had asked not to do. Set: Ryan, Nov 25 2026, 23:22 UTC, decision card "Give the PC a standing OK to push work branches you've approved?": "Standing OK" (R461).
 
 Small review fixes go straight onto the branch (R475): when a review finds a small, exact fix on a job branch (a doc line, a test case, a wording fix, a one-function bug with a clear answer, or a main merge that clashes), the Board, or a Claude review thread the Board has given that branch to fix, pushes the fix onto that job branch itself (non-force, never to main), names the finding it fixes in the commit, and lets the checks rerun. Only a finding that needs new design, a picture, or more than one small change goes back to the worker as a new run. Only the Board merges. Artoo stays comments only (R295) and never pushes under this rule. Why: on Nov 29 fix jobs took two or three full Codex runs each for small notes, and reruns stalled when main moved (workflow audit, Nov 29). Set: Board, Nov 29 2026, from the workflow audit; extends Ryan's Nov 29 20:08 UTC standing OK to push main merges onto job branches.
 Ryan's yes counts wherever he types it in his own words: the Board thread, or the project chat, where the coordinator's relay carries his message id. The Board passes it to the PC session with his message id as the receipt. Nobody sends him to another thread to repeat it.
-PC housekeeping (R569): stopping stale queue windows, freeing GPU slots held by dead jobs and clearing job leftovers already saved or relayed is housekeeping: the PC tools (the watcher, the janitor, the slot sweep) do it on their own and nobody asks Ryan, in the Board thread, the project chat or at the PC. Only his own files, unproven work and paid runs wait for him. Why: four typed "@PC" lines in 30 minutes on Dec 8 for the same jams, and "we were supposed to fix all of these pc queue and delete issues". Set: Ryan, Dec 8 2026 02:52 UTC, "yes to all", approving the audit line "Stopping stale queue windows, freeing slots held by dead jobs and clearing job leftovers already saved or relayed is housekeeping: the PC tools do it on their own and nobody asks me. Only my own files, unproven work and paid runs wait for me." It settles R400 against R568: for what still waits on him, his yes in his own words counts wherever he gives it (R400); no typed "@PC" retype is required.
+PC housekeeping (R569): stopping stale queue windows, freeing GPU slots held by dead jobs and clearing job leftovers already saved or relayed is housekeeping: the PC tools (the watcher, the janitor, the slot sweep) do it on their own and nobody asks Ryan, in the Board thread, the project chat or at the PC. Only his own files, unproven work and paid runs wait for him. Why: four typed "@PC" lines in 30 minutes on Dec 8 for the same jams, and "we were supposed to fix all of these pc queue and delete issues". Set: Ryan, Dec 8 2026 02:52 UTC, "yes to all", approving the audit line "Stopping stale queue windows, freeing slots held by dead jobs and clearing job leftovers already saved or relayed is housekeeping: the PC tools do it on their own and nobody asks me. Only my own files, unproven work and paid runs wait for me." It settles R400 against the superseded deletion clause of R568: for what still waits on him, his yes in his own words counts wherever he gives it (R400); no typed "@PC" retype is required.
+
+Issue 3363 adds four kinds to the standing cleanup list. The low-space janitor checks them oldest first. It clears ended job scratch only when it holds known rebuildable outputs and the job's recorded input pins are confirmed on GitHub. Every scratch file must match the confirmed relay byte for byte unless the job `FAILED` more than 24 hours ago. A `PASS` does not age out. It clears ended export staging copies once the export receipt and logs match the confirmed relay, and ended job import caches when no tracked files or unique files are in the cache. A released slot quarantine can go after 24 hours only when its checkout and local history are on GitHub and the slot's save code has saved and verified its patches and unique files outside the quarantine. Active jobs, holds, pending or running queue entries, live waiters, unreadable process lists, links, the Board keep list and failed proofs keep the folder. The watcher starts low-space cleanup by itself below the watcher threshold (42 GiB with the default 30 GiB floor and 12 GiB warm-slot budget, see 3.4 for actual GPU admission). Cleanup still aims for 400 GB and logs what it removed and why it could not go further.
+The Board keeps the failed-job exception because picks come from `PASS` relays and a failed attempt can be rerun from its pinned commit (R569 housekeeping, as with the failed `job2924r7` bake maps Ryan named on Dec 8).
+
+Issue 3399 adds the disposable `_ephemeral\` zone to the standing cleanup list. New PC job scripts create per-run scratch with `tools/pc/ephemeral.ps1` (`New-EphemeralDir`), which writes under `voidsworn_test\_ephemeral\<kind>\<run-id>\` (or `facts.json` `disk.ephemeralRoot` for a future second SSD) and records a `.ephemeral.json` manifest. `Rebuildable` defaults to `false`: only the named `Test-RebuildableOutputFile` kinds (`job_import_cache`, `export_staging`, `job_scratch`) may set it `true`, and `tools/pc/janitor_ephemeral.ps1` still checks every file inside with `Test-RebuildableOutputFile`. Ownership follows the live queue entry (`queue/`, `queue_b/` pending or running entries and status files) and the job's process tree (not only a short-lived PowerShell launcher that exits while a `.bat` runs). Expiry uses the job's own ceiling plus a margin (`ephemeral.expiryMarginMinutes` in `facts.json`, default 60 minutes; never a flat 4-hour timer), and failed runs follow the 24-hour failed-run hold above (`ephemeral.failedHoldHours`). Unique outputs (every file when `Rebuildable` is `false`, and any file failing `Test-RebuildableOutputFile`) stay until confirmed byte-for-byte on an origin relay branch. Proof, final validation and removal share ONE inventory: any unlisted or modified file keeps the whole folder and reports `"unlisted file"` or changed, and live cleanup holds the writer-shared folder claim (`<run-id>.ephemeral-lock`) through final validation, detaching the folder to a sibling quarantine name, re-verifying against that inventory, and deleting only the inventoried paths. Links, nested `.git` metadata, the Board keep list (`janitor_keep.txt`), live waiters, unreadable process lists, PC pause and ElevenLabs take folders (`receipts.jsonl` plus `manifest.jsonl`) are never touched. Every janitor pass runs the ephemeral cleaner; `--dry-run` reports every ephemeral folder without deleting anything, and live runs stay report-only until the Board writes `voidsworn_test\ephemeral_cleanup_on.txt`. `contrib/opus/tools/pc_ephemeral_lint.js` warns (without failing CI) on new or changed job scripts that use literal `%VT%` or `voidsworn_test` top-level paths or `Join-Path` top-level folder creation outside `_ephemeral\`. Existing jobs are not moved yet.
 
 Ryan's yes to a delete outside the standing OK counts when he gives it in his own words (see above). The Board passes it to the PC session with his message id as the receipt and the PC acts on it; nobody asks him to repeat it or to go to the PC just to say yes. A note from the coordinator, a helper or another agent is still not his yes. Why: on Nov 21 he typed "Yes remove saved runs" three times from his phone and the PC refused each as a relay, so the cleanup nearly waited a night with C: under the job floor. Set: Ryan, Nov 22, 04:35 UTC, "Yes fix that" (R400).
 An install or refresh that deletes nothing is already approved: a tools_live install, a lane runner refresh, a watcher swap or a playtest promotion that keeps the old copy runs without asking Ryan again (`lane_tools_refresh.ps1 -NoRotate`; on the PC, `ALLOW_NODELETE_INSTALLS.bat` lets Claude run exactly that command without a prompt). Anything that deletes or rotates away a file still needs his own yes, as above. Why: on Nov 22 the PC refused two tools_live installs until he typed an OK himself, holding the Codex lane fix and the relay re-proof. Set: Ryan, Nov 22, 20:13 UTC, "alos yes any install that deletes nothing is approved" (R417).
@@ -476,7 +537,7 @@ Set: Board, Nov 21, under R326; playbook detail in docs/playbooks/pc.md.
 Parity removes its own default temp folder when it finishes, pass or fail. After writing the result, the runner cleans up
 its own recorded scratch at every ending. It keeps the newest failed, timed-out or cancelled run's scratch for one day for
 a retry. The janitor runs from the queue watcher between 3:00 and 6:00 AM Central and at runner start when C: is under `janitor_free_gb`
-(default 400 GB, R505). At or above the 30 GB job floor (R569) it runs in the background, at most once an hour across all lanes. Below the floor it blocks and can retry at the next ten-minute check. The low-space pass stops at its target, when nothing safe remains, or at its time budget. Its dry run previews the eligible removals without writing saves or an alert.
+(default 400 GB, R505). At or above the default 30 GiB job floor (R569) it runs in the background, at most once an hour across all lanes. Below the floor it blocks and can retry at the next ten-minute check. The low-space pass stops at its target, when nothing safe remains, or at its time budget. Its dry run previews the eligible removals without writing saves or an alert.
 Outside the low-space pass, the janitor keeps the newest `repo-kept-*` copy in each of `board` and `board_b` through `board_l`. Older copies and
 finished `work217/issue-<N>-<arm>/<stamp>/repo` folders must be untouched for at least three hours and pass the same
 rebuildable-file, Git history and lock checks. Workhorse `out/` folders and runner settings and hashes stay in place.
@@ -515,11 +576,11 @@ in the repo mirror (a loose blob is not a receipt), and everything else in it is
 all local commits in the mirror; files the relay skipped and other files are listed and keep the folder. helper_clone's
 own top-level files (`.voidsworn-run-active`, `attempt.txt`, `repo_commit.txt`, `ships_copied.txt`) do not count as
 other files. The janitor takes the helper folder's lease before deciding and holds it through the deletion, removing the
-lease file and the then-empty folder last, so a held lease keeps the folder (PR 1275). When such a folder is kept, its Git checkouts (at any depth, links never followed) can still go on their own after the whole folder is 6 hours untouched, under the same lease, issue lock and process checks, when Git shows nothing in them beyond rebuildable install outputs and every local commit is in the mirror; their HEAD and status are logged first, and the out folders, pictures, logs and every file outside a checkout stay (issue 1396, Ryan's typed OK in the Board thread, Nov 20). Each janitor run also runs the job head's relay proof (`opus_job_head.ps1 dropjobs`) over every passed job attempt that still lists checkouts, so a relay that lands after the job's tail still frees them; it runs per job folder only after the same keep list, lease, issue lock, process and pause checks, removes only what that proof clears and logs the rest (Board, Nov 22; Artoo on PR 1592). A ship job's clone `<job>\repo` (its `out\result.txt` starts with ship_job's `start` line) is never removed by the janitor, whole folder or checkout-only: `publish_ship.bat` installs with it and removes it after a published PASS, and an abandoned one goes to the Board as a one-off (review of PR 1592). A checkout whose HEAD or local-branch reflog holds a commit no mirror ref reaches, or that has a second worktree, is kept (review of PR 1592). A ship file with no twin in the shared build
+lease file and the then-empty folder last, so a held lease keeps the folder (PR 1275). When such a folder is kept, its Git checkouts (at any depth, links never followed) can still go on their own after the whole folder is 6 hours untouched, under the same lease, issue lock and process checks, when Git shows nothing in them beyond rebuildable install outputs and every local commit is in the mirror; their HEAD and status are logged first, and the out folders, pictures, logs and every file outside a checkout stay (issue 1396, Ryan's typed OK in the Board thread, Nov 20). Each janitor run also runs the job head's relay proof (`opus_job_head.ps1 dropjobs`) over every passed job attempt that still lists checkouts, so a relay that lands after the job's tail still frees them; it runs per job folder only after the same keep list, lease, issue lock, process and pause checks, removes only what that proof clears and logs the rest (Board, Nov 22; Artoo on PR 1592). For an abandoned ship job with a final PASS or FAIL older than 72 hours, the janitor may remove only its plain `shipjob` checkout `<job>\repo` under the idle, GitHub history and file checks in `docs/playbooks/pc.md` (issue 3773). Save generated changes and move stage 7 replacements first. Keep the job, receipts and all outputs. A checkout whose HEAD or local-branch reflog holds a commit no mirror ref reaches, or that has a second worktree, is kept (review of PR 1592). A ship file with no twin in the shared build
 is a superseded candidate when the build holds that ship code installed later, and a generated file under `godot/gen` with
 no build twin is one when the build's `gen/manifest.json` was written later (the newer gen no longer makes it); both are archived like any other
 (issue 1180 run 8, Board Nov 20). A held issue lock or a held helper lock protects scratch. The Board's keep list, `voidsworn_test\janitor_keep.txt` (one exact folder path per line, `#` for notes), keeps any candidate that is a listed path, holds one or sits inside one, logged as "kept: on the Board keep list"; a keep list that cannot be read stops the janitor (issue 1180, Board Nov 20). Active board `repo` folders, `build*`,
-live lane mirrors, the shared mirror, `recipe`, `runner_backups` and other locations stay out of the scan.
+live lane mirrors, the shared mirror, `recipe` and other locations stay out of the scan. In `runner_backups`, keep the newest three dated backups per lane and rotate an older one only after writing and reading back its restore receipt. A Codex lane stamp proves itself when its hashes match the complete `tools/` file list it describes. Every other file needs an identical retained copy or a verified byte-for-byte restore from the matching path in a commit reachable from the local mirror's `refs/heads/main` (issue 3773). Installs with `-NoRotate` still rotate nothing.
 Jobs also stop refilling TEMP themselves (issue 1180, Board Nov 20). The runner self-test removes its evidence folder
 after a PASS (RUNNER_SELFTEST_KEEP=1 keeps it). The watchdog removes the Godot profile folder it made for one launch once
 every process of that launch has exited, links as links, never a job's own profile (PC_KEEP_GODOT_PROFILE=1 keeps it).
@@ -577,6 +638,9 @@ graphics memory. The queue and watchdog take and release claims through `tools/p
 RAM, VRAM and C: space against each job's declared RAM and VRAM; there is no job-count ceiling (issue 3095, R556), and queue
 jobs are bound only by the warm slots listed in `tools/pc/facts.json`, each seeded when disk allows (issue 2812).
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
+GPU disk admission adds the job's projected growth (warm-slot allowance if unmeasured) and existing reservations
+to the configured floor (default 30 GiB). The waiter's 42 GB default dependency and HANDOFF section 0 checkpoint
+reserve are separate constraints. See [waiter dependencies](playbooks/pc.md#tracked-waiter-daemon-issue-3517).
 A solo claim waits until every GPU step live now ends (a shared queue job's booking between its stages does not count; a
 solo queue job still waits for every booking) and blocks new GPU work, new queue dispatch included, from the moment it
 waits until it releases. Time a waiter spends behind a live solo claim does not count toward its admission wait; that
@@ -662,12 +726,15 @@ a PR until `checks` is green and Artoo (or the code review seat) has passed the 
 when idle (`gpu_go.txt` clear) and `main` changed game files." (Ryan, Nov 22 2026, 12:09 UTC, owner decisions of the studio ops upgrade plan, thread "Upgrade studio ops and PC harness"). Set: Ryan, Nov 22 (R407, R408).
 
 3.13 **Every review of a Godot FX, rendering, ship import, audio or battle-feel pull request applies the independent-audit
-skill** (`.agents/skills/independent-audit/SKILL.md`) before merge and before its GPU capture: Opus, Codex and Muse review runs
-alike, findings grouped Blocking, High / Medium, Ready, naming the commit read. Why: Neon's wrap-up pass found silent
+skill** (`.agents/skills/independent-audit/SKILL.md`) before merge and before heavy GPU capture. Quick captures may run
+on green at the same head before review (3.12). Recheck gates after each push. Use 2.11 for PR verdicts. Standalone
+audits group findings as Blocking, High / Medium, Ready and name the commit read. Why: Neon's wrap-up pass found silent
 regressions on PR 1699 (shield-blocked brownouts, a miss streak divided by speed, two competing light-dim paths) that green
 checks missed; Ryan: "Instruct Opus, Codex, and Muse review runs to apply `independent-audit` before merging any Godot FX,
 rendering, ship import, audio, or battle-feel PR." (Ryan, Nov 22 2026, 16:48 UTC, Board thread). Set: Ryan, Nov 22 (R413).
-One reviewer per pull request (R532, 2.10): the outside-seats route for first pull requests of each kind (R469, R477) is dropped (R569, Ryan Dec 8 2026). Neon still looks at every visual and sound relay before Ryan, and Artoo reviews technical problems on its own.
+Assign independent review under 2.10 (R532). R569 superseded the outside-seat rotation (R469, R477) on Dec 8 2026.
+Muse feedback on big finished work is optional (R541). For visual and sound relays use Neon or the fallback in 2.6
+before Ryan, subject to the sign-off exception in 2.10. Keep all technical checks. Artoo reviews technical problems independently.
 
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
@@ -784,7 +851,7 @@ Set: Ryan, Oct 24 (R216).
 pinpoints in a 45-degree battle frame (about 96% fewer than the Nov 22 sky; Ryan picked 400 over 1,200, R421), faint stars gathered along a tilted galactic band,
 a steep brightness curve so only a few hero stars gleam, and opaque dark dust lanes (`star_floor = 0.0`; the `VS_STAR_FLOOR`
 override stays for tuning sheets) that black out the stars behind them. No mustard fog and no purple Eclipse nebula (10.9).
-Every battle sky shows the distant Hollow Sun changing across campaign stages 1 to 3, paired with the P1 spiral galaxy and ST-B stars (R512, R517).
+Every battle sky shows the distant Hollow Sun changing across campaign stages 1 to 3, paired with ST-B stars (R512, R517) and a seeded 5-plate galaxy choice (`p1_galaxy`, `p2_sombrero`, `p3_barred`, `p4_elliptical`, `p5_dwarf`; Ryan, Dec 10 2026, issue #3635). Battle skies (`world.gd` via `SKY.galaxy_plate_for_seed`) and campaign map skies (`SKY.campaign_map_sky_composition`) select deterministically per battle/map seed across quality tiers (`512` on Low, `1024` on Medium, `2048` on High/Ultra/Max, lossless mipmapped imports with zero outer-ring leakage, issue #3120), while fixed `P1` preview callers, the Shipyard Bay (`build_bay_sky`), and Sector II `"world"` campaign maps (omitted galaxy so the planet remains the landmark) remain unchanged.
 Keep nebula and storm layers on the board. Build the Sun from the live core, disc and lens look and the galaxy from a high-resolution master.
 Before stage wiring, Neon and Muse review a Forward+ sheet at camera 170, camera 26 and in a 4K close crop. Ryan signs off on both hero assets (`contrib/codex/plans/sky_r512_design_1201.md`, Quality bar).
 Planets, rocks, comets, stations and hulks are lifted to one bar across every region: the 8K rocky planet maps (godot/world/rocks/r01) and all
@@ -798,7 +865,7 @@ as white static behind ships, hexes and arcs; Ryan approved Option A on all four
 
 ## 11. Story, names and the campaign
 
-11.1 **The lore is lore_bible_r8.md; display names follow it and rename_map_final.md; ids never change.** Why: saves, sims and
+11.1 **The lore is lore_bible_r9.md (superseding lore_bible_r8.md, issue 3616), display names follow it and rename_map_final.md, and ids never change.** Why: saves, sims and
 parity hashes stay untouched (lore_roles brief). Set: Ryan, Oct 27 (R59). Ids: R59a, R59b, R44b, agents-22, lore-01.
 
 11.2 **Science fiction, not fantasy: nothing that echoes Warhammer 40k in names, motifs or look.** Why: he rejected two lore
@@ -828,10 +895,8 @@ retreat never completes the node or clears a Nemesis meeting. Why: an independen
 retreat skipped any non-boss fight for 10% hull and could lock out Nemesis-held service stops. This is a Godot rule (3.1).
 Set: Ryan (R381, issue 1480).
 
-11.9 **Chorus biomass pays for refits, upgrade tracks, rerolls and the late market, as credits do for other fleets.** Why:
-Chorus turns its whole purse and payouts into biomass, so credit-only shops starved it (audit F-13). Set: Ryan (R382,
-issue 1484). How: biomass pays when it covers the price, otherwise credits, one purse per purchase; a Chorus run still earns
-credits (repair stipends, ransoms, scrap, declined protocols), so biomass only would strand them (Board reading, Nov 22, PR 1627).
+11.9 **Chorus uses biomass only across the whole campaign (hull work, refits, upgrade tracks, protocol rerolls, events, prizes, and the late market), as credits do for other fleets.** Why:
+Chorus turns its whole purse and payouts into biomass, so credit-only shops starved it (audit F-13, R382, issue 1484) and mixed credit leaks broke Chorus fiction (Ryan, Dec 10, issue 3627). How: Chorus shop and event checks always read and spend `bio` (never falling back to `credits`), all Chorus payouts route to `bio`, non-Chorus steel prize captures and crew ransoms are blocked, and legacy Chorus saves fold any stray `credits` into `bio` once on load.
 
 11.10 **Overrunning the Nemesis flagship, a hunt target or a convoy transport by boarding counts as destroying it** for
 kills, loot and objectives. The hull does not join your fleet. Why: a capture broke Nemesis outcomes and hunt and intercept wins (audit F-01). Set: Ryan
@@ -895,7 +960,14 @@ Id: R155b.
 
 12.5 **The look bench: bench a commit twice and keep the second run; a change differs where it is meant to and nowhere else;
 a new baseline is committed only when the Board accepts the change.** Why: the first run pays for shader warm-up (R162).
-Set: Board. Ids: R162c, program-07, skill-sv-02, skill-sv-03.
+Run twice in sequence with distinct, unused `LB_HOME` folders inside the enclosing job's attempt directory,
+for example `%OJ_OUT%\look_a` then `%OJ_OUT%\look_b`. The job's `opus_job_head.bat` relays that directory to the
+private relay (3.3a). The bench itself only auto-relays the default `%VT%\look_bench` or a run with `LB_FRESH=1`.
+If you put custom homes elsewhere, explicitly relay both and verify both copies on the private relay.
+Keep pins, rows, settings and fleet identical. Use separate sheet outputs and render each pin both times.
+Do not reuse a prior run or delete its cache. Check each pin's `commit.txt`, `bench_log.txt` and `bench.json` under
+both run directories. Keep both render logs and use the second result. A cache hit or internal warm-up does not
+count as a second render. Set: Board. Ids: R162c, program-07, skill-sv-02, skill-sv-03.
 
 12.6 **The player-path recording of Battles 1 to 3 is the acceptance check for visual and teaching changes.** Use
 `tools/pc/jobs/player_path.bat` on the shared installed build with a fresh, isolated profile and player defaults. Judge the change

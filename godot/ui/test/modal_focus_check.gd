@@ -169,11 +169,19 @@ func _run() -> void:
 	var rename_ink := rename.get_theme_color("font_color")
 	var rename_states := ["font_focus_color", "font_pressed_color", "font_hover_pressed_color"]
 	_check(rename_states.all(func(state): return rename.get_theme_color(state) == rename_ink),
-		"rename: focus, press and hover-press keep dark text on gold")
-	var rename_pressed := rename.get_theme_stylebox("pressed") as StyleBoxFlat
-	var pressed_lum := rename_pressed.bg_color.srgb_to_linear().get_luminance()
+		"rename: focus, press and hover-press keep bright text on UI-F2 obsidian")
+	var rename_pressed := rename.get_theme_stylebox("pressed")
+	var bg_col := Color("#12151a")
+	if rename_pressed is StyleBoxTexture and (rename_pressed as StyleBoxTexture).texture != null:
+		var img := (rename_pressed as StyleBoxTexture).texture.get_image()
+		if img != null and not img.is_empty():
+			bg_col = img.get_pixel(img.get_width() / 2, img.get_height() / 2)
+	elif rename_pressed is StyleBoxFlat:
+		bg_col = (rename_pressed as StyleBoxFlat).bg_color
+	var pressed_lum := bg_col.srgb_to_linear().get_luminance()
 	var ink_lum := rename_ink.srgb_to_linear().get_luminance()
-	_check((pressed_lum + 0.05) / (ink_lum + 0.05) >= 4.5, "rename: pressed gold keeps at least 4.5:1 contrast")
+	var cr := (maxf(pressed_lum, ink_lum) + 0.05) / (minf(pressed_lum, ink_lum) + 0.05)
+	_check(rename_pressed is StyleBoxTexture and cr >= 4.5, "rename: pressed UI-F2 primary keeps at least 4.5:1 contrast (%.2f:1)" % cr)
 	rn.edit.text = "Half typed"
 	rn.edit.caret_column = 4
 	var rk0: float = rn.k

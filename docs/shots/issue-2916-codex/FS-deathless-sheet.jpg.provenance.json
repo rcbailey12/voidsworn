@@ -1,0 +1,133 @@
+{
+  "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+  "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FS-deathless-sheet.jpg",
+  "date": "2026-12-04T12:59:56Z",
+  "sources": [
+    {
+      "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "28_D21_23__c26.png",
+      "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+      "source_dirty": true,
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T10:45:42Z",
+      "image_sha256": "47404d5a2078a038363da0080a2f0180e986a0c2c90ad99b64cc69f3ac1c0e90",
+      "sources": [
+        {
+          "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+          "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "28_D21_23.png",
+      "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+      "source_dirty": true,
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T10:45:42Z",
+      "image_sha256": "4370eaa5b25e8760bd36d81711fbf0f3487ec441659114b91b6786f4a7526e92",
+      "sources": [
+        {
+          "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+          "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    636,
+    720
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "48e8999f9646f91cbb6a07a6a8559ee118f37382f8e2ded7bab8b150d6a0cda4"
+  ],
+  "stamp_template_sha256": "0eab3de6b8d0c16852446f631c37f8a42f75074694ab3c6bbd4d4d9063df58f6",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABtElEQVR4nO3VMQqDUABEQQ0BQUhhmdr7n04Q7HKK/0Qyc4Bluzdv330aY1k/g5YB4Ine46av8xg3DgCP87r7AAD8C9EFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwCmxg94fgQTVioFPgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "e6aa5cf270ce2e22faf42899a9901b20eeab2a2b581e71c43d837d069e654ab0",
+  "issue": 2916,
+  "run": 2,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "deathless",
+  "ship": "D21_23",
+  "code": "FS-deathless",
+  "baseline": "2851 r6 surface pilot",
+  "generator": "OpenAI built-in imagegen input-image paint-over",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "native_base_sizes": [
+    [
+      1110,
+      455
+    ],
+    [
+      400,
+      240
+    ]
+  ],
+  "generated_image_sha256": "547bbaab35790dcaa2cff9aae0ac91bd7d14bb1d74464c7bc552c33fb99b4841",
+  "review_view": "before and after",
+  "camera_boxes": {
+    "before_cam26": [
+      37,
+      161,
+      672,
+      275
+    ],
+    "before_cam170": [
+      236,
+      496,
+      274,
+      126
+    ],
+    "after_cam26": [
+      749,
+      161,
+      672,
+      275
+    ],
+    "after_cam170": [
+      948,
+      496,
+      274,
+      126
+    ]
+  }
+}

@@ -10,7 +10,7 @@ Read the [screens playbook](../../docs/playbooks/screens.md) for layouts and pic
 ## 9. Screens and interface
 
 9.1 **One interface for the whole game: the ember orders sheet; lime is retired.** Words on a smooth darkening of the scene, no
-panels, square corners, one accent (ember #ff8a3a) for the next action, NEM red for the Nemesis only. Why: "The whole thing
+panels, square corners, one accent (ember #ff8a3a) for the next action, NEM red for the Hunter only (internal constant `NEM`, R575). Why: "The whole thing
 clearly reads as a Claude based UI." (R137); "the faction specific views went wayyyy too hard. We still need one specific UI
 for the game that is consistent." (R141); "Retire lime" (R191). Set: Ryan (R137, R141, R176, R191). Ids: R137b, R141, R149,
 R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md.
@@ -38,7 +38,8 @@ shield bars stay cyan". Ids: R3b, plan-02. See docs/playbooks/screens.md for the
 ship for a small readout, click to pin the full target card with called-shot picking on its silhouette, and close it with its
 close button, Esc, an empty-space click or a second click on the ship (Ryan, Dec 8 09:05 UTC: "H6b for enemy ship info but
 there should also be a way to click to close"). No circle or ring around the target (09:15 UTC). The bottom deck (your active
-ship only, split into separate pieces rather than one long bar) waits for Ryan's H7 pick (issue 3282 run 4).
+ship only) defaults to H8-1 and can collapse to H8-5. Remember the player's choice (issue 3282 run 5, build 3370).
+Both the H6-B target behavior (3350) and the deck (3370) stay on hold until after playtest. KEEL remains in game.
 
 9.6 **In battle, faction colour never touches names, plates, bars or panels; the enemy faction is its crest and plain name.**
 Why: one UI with faction colour only as a small accent (R141). Set: Board (R125). Ids: R125b, uistyle-06.

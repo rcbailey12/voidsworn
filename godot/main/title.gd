@@ -4,6 +4,7 @@ extends CanvasLayer
 const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (fonts, buttons, rows, sound)
 const SKY_READ := preload("res://render/sky_read.gd")
 
@@ -23,6 +24,9 @@ var first_label := ""   # the menu's first button, "Continue run" or "New run" (
 var settings_dim: ColorRect
 var toast_lbl: Label
 var _toast_t := 0.0
+var _menu_rules := {}
+var _hovered_btn: Button = null
+var _focused_btn: Button = null
 
 
 func s(v: float) -> int:
@@ -34,6 +38,7 @@ func _ready() -> void:
 	font_semi = Kit.medium_font()
 	font_goth = Brand.wordmark()  # the wordmark face, Michroma (R436 C28: Michroma is the wordmark only)
 	_build()
+	get_tree().process_frame.connect(_restore_menu_focus, CONNECT_ONE_SHOT)
 	_report.call_deferred()
 	# screenshot jobs: --title-open credits opens the Credits screen (main.gd opens Settings for --title-open settings)
 	if main != null and "args" in main and main.args.has("title-rebuild-test"):   # the rebuild a window resize triggers
@@ -58,6 +63,9 @@ const SHADE_SHOWN := 0.10    # once the battle is in: the veil carries the words
 var _veil: TextureRect
 
 func _build() -> void:
+	_menu_rules.clear()
+	_hovered_btn = null
+	_focused_btn = null
 	var vs := get_viewport().get_visible_rect().size
 	_built_vs = vs
 	k = UiScale.k_for(vs)
@@ -129,7 +137,10 @@ func _build() -> void:
 	menu.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	v.add_child(menu)
 	var camp: bool = main.has_campaign()
-	var saved := camp and _campaign_has_save()
+	# One read per build, including a resize or a return from campaign. Never pass the
+	# preview to new_run: the host loads the current slot again when the player clicks.
+	var summary := _save_summary() if camp else {}
+	var saved := camp and _campaign_has_save(summary)
 	var first: Button
 	if saved:
 		first = _button("Continue run", func() -> void: main.new_run({"continue": true}), true)
@@ -139,9 +150,22 @@ func _build() -> void:
 	first.custom_minimum_size = Vector2(s(340), s(56))
 	first.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	menu.add_child(first)
-	_menu_gap(10)
+	_focus_rule(first)
 	if saved:
+		if not summary["brokenRun"] and not summary.get("preview", "").is_empty():
+			var preview := Kit.label(summary["preview"], 19, k, GS.TEXT2, font, true, 390)
+			preview.name = "RunPreview"
+			menu.add_child(preview)
+		_menu_gap(6)
 		_menu_link("New run", func() -> void: main.new_run({}))
+	_menu_gap(6)
+	var divider := ColorRect.new()
+	divider.name = "RunDivider"
+	divider.color = GS.SHEET_HAIR
+	divider.custom_minimum_size.y = maxi(1, s(1))
+	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu.add_child(divider)
+	_menu_gap(6)
 	_menu_link("Quick battle", func() -> void: main.quick_battle_from_title())
 	if camp:
 		_menu_link("Progression", func() -> void: main.new_run({"screen": "legacy"}))
@@ -155,7 +179,7 @@ func _build() -> void:
 	_menu_link("Quit", func() -> void: main.quit_clean(), "back")
 	first.grab_focus.call_deferred()  # arrow keys, Enter and a controller work from the start
 	# The playtest notice (R1, Nov 1) reports whether every admiral, hull and variant is unlocked: a quiet line in the corner.
-	var pt := _playtest_on()
+	var pt: Variant = _playtest_on(summary) if camp else null
 	if pt != null:
 		var pl := Kit.label("Playtest: everything unlocked (all admirals, carriers, battleships and hull variants)" if pt else "Playtest unlocks are off: unlock admirals and hulls with renown", 17, k, GS.TEXT3, null, true, col_w / k)
 		pl.custom_minimum_size.x = col_w
@@ -184,6 +208,56 @@ func _build() -> void:
 	root.add_child(toast_lbl)
 
 
+# A stale Continue can return here before the previous host frees its focused page.
+# Restore focus after teardown only if no drawer or other control has taken it.
+func _restore_menu_focus() -> void:
+	if visible and get_viewport().gui_get_focus_owner() == null and settings_dim == null:
+		_focus_first(menu)
+
+
+func _sync_menu_accent() -> void:
+	var active: Button = null
+	if is_instance_valid(_hovered_btn) and _menu_rules.has(_hovered_btn):
+		active = _hovered_btn
+	elif is_instance_valid(_focused_btn) and _menu_rules.has(_focused_btn):
+		active = _focused_btn
+	for btn in _menu_rules:
+		if is_instance_valid(btn):
+			var rule: Control = _menu_rules[btn]
+			if is_instance_valid(rule):
+				rule.visible = (btn == active)
+
+
+func _focus_rule(b: Button) -> void:
+	var rule := ColorRect.new()
+	rule.name = "FocusRule"
+	rule.color = UiF2.EMBER
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rule.anchor_bottom = 1.0
+	rule.offset_left = -s(12)
+	rule.offset_right = -s(8)
+	rule.offset_top = s(4)
+	rule.offset_bottom = -s(4)
+	rule.hide()
+	b.add_child(rule)
+	_menu_rules[b] = rule
+	b.focus_entered.connect(func() -> void:
+		_focused_btn = b
+		_hovered_btn = null
+		_sync_menu_accent())
+	b.focus_exited.connect(func() -> void:
+		if _focused_btn == b:
+			_focused_btn = null
+		_sync_menu_accent())
+	b.mouse_entered.connect(func() -> void:
+		_hovered_btn = b
+		_sync_menu_accent())
+	b.mouse_exited.connect(func() -> void:
+		if _hovered_btn == b:
+			_hovered_btn = null
+		_sync_menu_accent())
+
+
 func _menu_link(t: String, cb: Callable, role := "link") -> Button:
 	var b := Kit.link(t, k, cb, 20)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -191,6 +265,7 @@ func _menu_link(t: String, cb: Callable, role := "link") -> Button:
 	if role == "back":
 		Kit.wire_sound(b, "back")
 	menu.add_child(b)
+	_focus_rule(b)
 	return b
 
 
@@ -229,23 +304,86 @@ func _title_text(w: float) -> String:
 	return best
 
 
-# the playtest switch as the campaign save has it (on unless the player switched it off; the real game defaults it on,
-# campaign_ui.gd); null when this build has no campaign
-func _playtest_on() -> Variant:
-	if main == null or not main.has_campaign():
-		return null
-	var on := true
-	# Issue 3000 (Astra QA-07): read the save the way the campaign loads it (campaign.gd _read_save), so a damaged main
-	# save that the campaign restores from its .bak shows the backup's switch here too.
+# Use the campaign's resolver for both the run and its profile, including backup recovery.
+func _save_summary() -> Dictionary:
 	var camp: GDScript = load("res://campaign/campaign.gd")
-	var d: Dictionary = camp._read_save(camp.SAVE_PATH)
+	var recovery := {}
+	var d: Dictionary = camp._read_save(camp.SAVE_PATH, recovery)
+	var on := true
 	if d.get("meta") is Dictionary and d["meta"].get("opts") is Dictionary and d["meta"]["opts"].has("playtestAll"):
 		on = bool(d["meta"]["opts"]["playtestAll"])
-	return on
+	var has_run: bool = camp._has_run(d.get("run"))
+	var broken: bool = camp.jt(d.get("brokenRun"))
+	return {"has_run": has_run, "brokenRun": broken,
+		"preview": _run_preview(d["run"], camp.TABLES_PATH) if has_run and not broken else "",
+		"used_backup": recovery.get("used_backup", false), "playtest": on}
 
 
-func _campaign_has_save() -> bool:
-	return main.campaign_has_save()
+# Keep only display names across resizes. The slot and its fleet are never cached.
+var _faction_names := {}
+
+func _load_faction_names(tables_path: String) -> Dictionary:
+	if _faction_names.is_empty() and FileAccess.file_exists(tables_path):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(tables_path))
+		if data is Dictionary and data.get("tables") is Dictionary:
+			var tables: Dictionary = data["tables"]
+			var factions = tables.get("FACTIONS")
+			if factions is Dictionary:
+				for id in factions:
+					if factions[id] is Dictionary:
+						_faction_names[id] = str(factions[id].get("n", "Fleet"))
+	return _faction_names
+
+
+func _playable_preview_run(run: Dictionary, fac_names: Dictionary) -> bool:
+	var fleet = run.get("fleet")
+	if not (fleet is Array) or (fleet as Array).is_empty():
+		return false
+	for ship in fleet:
+		if not (ship is Dictionary) or not (ship as Dictionary).has("uid"):
+			return false
+	var sector = run.get("sector")
+	if not (sector is int or sector is float):
+		return false
+	var map_d = run.get("map")
+	if not (map_d is Dictionary):
+		return false
+	var map_fac = (map_d as Dictionary).get("fac")
+	if not fac_names.is_empty() and not fac_names.has(map_fac):
+		return false
+	return true
+
+
+func _run_preview(run: Dictionary, tables_path: String) -> String:
+	var fleet = run.get("fleet")
+	if not (fleet is Array) or (fleet as Array).is_empty():
+		return ""
+	var fac_names := _load_faction_names(tables_path)
+	if not _playable_preview_run(run, fac_names):
+		return ""
+	var parts: PackedStringArray = []
+	var fac = run.get("fac")
+	if fac_names.has(fac):
+		parts.append(str(fac_names[fac]))
+	var sector = run.get("sector")
+	if (sector is float or sector is int) and int(sector) in [1, 2, 3, 4]:
+		parts.append("Sector " + ["", "I", "II", "III", "IV"][int(sector)])
+	var ships: int = (fleet as Array).size()
+	parts.append("%d ship%s" % [ships, "" if ships == 1 else "s"])
+	return "  ·  ".join(parts)
+
+
+# Standalone queries outside a build must see intervening writes (issue 3000).
+func _playtest_on(summary: Dictionary = {}) -> Variant:
+	if not summary.is_empty(): return summary["playtest"]
+	if main == null or not main.has_campaign(): return null
+	return _save_summary()["playtest"]
+
+
+func _campaign_has_save(summary: Dictionary = {}) -> bool:
+	if summary.is_empty(): return main.campaign_has_save()
+	# Match Campaign.has_saved_run: Continue also opens recovery for a broken run.
+	return summary["has_run"] or summary["brokenRun"]
 
 
 func _label(t: String, size: int, col: Color, f: Font) -> Label:
@@ -286,7 +424,7 @@ func _process(dt: float) -> void:
 
 # ---------------------------------------------------------------- settings (the game's options menu)
 
-func _dialog_box() -> StyleBoxFlat:
+func _dialog_box() -> StyleBox:
 	return Kit.sheet_box(k)
 
 
@@ -297,7 +435,7 @@ const SETTINGS_LAYOUT := [   # [section, column, rows]
 	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["slider", "Effects volume", "effects_volume"], ["slider", "Tactical cues volume", "tactical_volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
 	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["choice", "Battle deck", "battle_deck_collapsed"], ["toggle", "Teaching tips", "tips"]]],
 	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "World texture compression", "world_bc7"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
-	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"]]],
+	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"], ["choice", "Height lines", "height_lines_always"]]],
 ]
 const SETTINGS_CHOICES := {
 	"speed": [[1.0, "Normal"], [0.45, "Fast"]],
@@ -305,6 +443,8 @@ const SETTINGS_CHOICES := {
 	"ai": [["veteran", "Veteran"], ["standard", "Standard"]],
 	"ui_scale": [[0.9, "Small"], [1.0, "Normal"], [1.15, "Large"], [1.3, "Larger"]],
 	"shake": [[1.0, "Full"], [0.5, "Reduced"], [0.0, "Off"]],
+	# issue 3067 (Neon on PR 3084): the drop-line under a raised hull, hover only (today) or always
+	"height_lines_always": [[false, "On hover"], [true, "Always"]],
 	"cine": [["key", "Key moments"], ["all", "Every attack"], ["off", "Off"]],
 	"quality": [["max", "Max"], ["high", "High"], ["low", "Low"]],
 	"world_bc7": [[false, "Off"], [true, "BC7"]],
@@ -350,12 +490,13 @@ func _settings() -> void:
 	for key in SETTINGS_CHOICES:
 		for o in SETTINGS_CHOICES[key]:
 			texts.append(o[1])
-	_ctrl_w = maxf(Kit.fit_width(texts, k, 19), float(s(150)))
+	# Leave space for the forward marker even with small-window font rounding.
+	_ctrl_w = maxf(Kit.fit_width(texts, k, 19) + s(10), float(s(150)))
 	var vs := get_viewport().get_visible_rect().size
 	var dw := minf(float(s(1080)), vs.x - float(s(24)))
 	settings_panel = _drawer(dw, _settings_focus == "")   # a rebuild for a new UI scale does not slide in again
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", s(18))
+	v.add_theme_constant_override("separation", s(8))
 	settings_panel.add_child(v)
 	v.add_child(Kit.heading("Settings", 34, k))
 	# the columns scroll only if a window's shape leaves no room (a very narrow or very short window); the heading and
@@ -547,10 +688,31 @@ func _toggle(t: String, key: String) -> Control:
 		main.settings[key] = key != "brisk_camera"
 	var b := _button("On" if main.settings[key] else "Off")
 	b.set_meta("setting_key", key)
+	# Keep the whole row control clickable. The recessed switch is decorative.
+	var track := Panel.new()
+	track.name = "Switch"
+	track.add_theme_stylebox_override("panel", UiF2.trough_box(k, 0, 0))
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	track.offset_left = s(14)
+	track.offset_right = s(56)
+	track.offset_top = -s(10)
+	track.offset_bottom = s(10)
+	b.add_child(track)
+	var thumb := ColorRect.new()
+	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	thumb.size = Vector2(s(16), s(12))
+	track.add_child(thumb)
+	var sync := func() -> void:
+		var on := bool(main.settings[key])
+		b.text = "On" if on else "Off"
+		thumb.position = Vector2(s(22 if on else 4), s(4))
+		thumb.color = UiF2.EMBER if on else UiF2.STEEL_LIGHT
+	sync.call()
 	b.pressed.connect(func() -> void:
 		main.settings[key] = not bool(main.settings[key])
 		if key == "tips": load("res://ui/campaign/campaign_tips.gd").set_off(not main.settings[key])
-		b.text = "On" if main.settings[key] else "Off"
+		sync.call()
 		main.save_settings())
 	return Kit.row(t, b, k, _ctrl_w)
 
@@ -573,6 +735,15 @@ func _choice(t: String, key: String, opts: Array) -> Control:
 		return str(opts[0][1])
 	var b := _button(label_of.call())
 	b.set_meta("setting_key", key)
+	# One forward step per press, including the wrap back to the first option.
+	var next := Kit.label(">", 19, k, GS.TEXT2, Kit.mono_font(), false)
+	next.name = "NextChoice"
+	next.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	next.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	next.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	next.offset_right = -s(6)
+	next.offset_left = next.offset_right
+	b.add_child(next)
 	b.pressed.connect(func() -> void:
 		var i := 0
 		for j in opts.size():
@@ -603,6 +774,14 @@ func _slider(t: String, key: String, lo: float, hi: float) -> Control:
 	sl.value = float(main.settings[key])
 	sl.custom_minimum_size.y = s(24)
 	sl.add_theme_stylebox_override("focus", GS.focus_ring(k))
+	var row := Kit.row(t, sl, k, _ctrl_w)
+	var value := Kit.label("%d%%" % roundi(sl.value * 100), 19, k, GS.TEXT, Kit.mono_font(), false)
+	value.name = "VolumeValue"
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	value.custom_minimum_size.x = ceilf(Kit.mono_font().get_string_size("100%", HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x)
+	row.add_child(value)
+	row.move_child(value, 1)   # the track stays aligned with every other control
 	# issue 1559 item 23: a drag sets the volume live and saves once when it ends; a key or controller step saves at once
 	var dragging := [false]
 	sl.drag_started.connect(func() -> void: dragging[0] = true)
@@ -610,12 +789,13 @@ func _slider(t: String, key: String, lo: float, hi: float) -> Control:
 		dragging[0] = false
 		main.save_settings())
 	sl.value_changed.connect(func(x: float) -> void:
+		value.text = "%d%%" % roundi(x * 100)
 		main.settings[key] = x
 		if dragging[0]:
 			main.apply_volumes()
 		else:
 			main.save_settings())
-	return Kit.row(t, sl, k, _ctrl_w)
+	return row
 
 
 # main's decorative battle is ready behind the menu: the sky picture fades out over it, the shade stays for the menu

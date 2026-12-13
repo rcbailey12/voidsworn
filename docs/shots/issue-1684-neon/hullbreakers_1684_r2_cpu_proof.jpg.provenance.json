@@ -1,0 +1,38 @@
+{
+  "source_commit": "c28706f59c7c362c4a1f4b9b40fb168d68192055",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "hullbreakers_1684_r2_cpu_proof.jpg",
+  "date": "2026-12-10T02:35:37Z",
+  "sources": [
+    {
+      "source_commit": "c28706f59c7c362c4a1f4b9b40fb168d68192055",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "05a96d87d7a005fda5d69558b5119bf7fcd36103381d8a220b2269bfb2ed1a85"
+  ],
+  "stamp_template_sha256": "14b55743537971c11f08aac18ab054d91517036257c0401eaa841e34104f898d",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAAFH0lEQVR4nO3dy27cNhgGUJJS7HqVLtpFkWW76Pu/UdE+QlEknhFZkPzn7jgIiiLG5Bw4A0UXiuKInzgeWMrvf/wpdbm/tDIm65iTWms59/k1ldbab7/+/udff4wlsQL/XSnrx4//PD091v0+b/nx8env549lzbORt1xyKw/b0t+N8jzavfSNWqo5eb1qgd5o4+zd0ppyzWlLLaf20Fst99bb8phOz7Pt+8neemOmVGuuLZe+ca6lpbW/pF0pLae11pRqG11k7ij3TXrZufVScistlTr7Skqlzel02OrUX3Ira+37rTnVsaOU6xYrl/PVWj+QLaW01CX3OeNQ0jrK37dc96Wvv9TZdXshW0ktldzWXsO+09rXHfvqa7ZDE/V/a8r7VnZ9YX03jmUcUlpSr3wtqY5yejXnkfbalD6x1H5OjqLS1o9iFpuWtJ9nbB37GvWcu+7Lt3Fwa61rjfm7ZdRvHNrbcXoP+Da2+vTwWHc1pyXl5Xm3W8q7Pj2Cb5x58R7VMWemodcXW2Cez7Vf3kc3TrnnUY6UHB27jqCZ7XkMqjojY6bbTKszpzg7dv5p9uRDf+7l9VyMFJj7is3zIUPn/NhXj61TyYeiLnY3f8ax1avgGPl+LPP0em6m4dX8XuCsWz+1SuTd+MkjSUf8lVjxcqfH/x4rdizwYr+Hi8fttnNft1V9I/oFh2+ozjOp9LOllNZ6L06pX5nn7D5xefZE7z30HK9XLVDOul/k2+FykpY2w6hPl3zVnnPAmMrMiBl/qfapwzv04nBmzpiFnL81hzXPx32x/szEGNteljzr1hf2mVFcS2mf57jymDtjfHgcIM+jmwvj5Bl1SGM4epZip/Ouz8yp9Uvv2Ncp0eb47lDVuMbESO8ytfPh8PKhDr2oEawX5/h1mekza357AvENuUy608l3daU9W8frbQu85rz7fa4rzvlnQ7YvbPLSu/Oa8/WP0y+WfAjHiyC7rdtNIRft8GriXHxITzebvDjEu6nkl+d8rsy3loY+MgOc+B0iQBCIAEEgAgSBCBAEIkAQiABBIAIEgQgQBCJAEIgAQSACBIEIENa4Nex0eVOzS6ITuHMl7pJ90uKWZeNe2a3mktd+A+Jc3i1L3fWb4gLcpZGGp0w83Z8s51xKWZal1tpa27Ztt9s9PPQ7sAPcpasbxOZjLO73+1rrUvqTVR4ff5ix2Nrbu6MjwP99x+x17YtyWrZhv9/PD9GeMAV8d4G4bVtrrdbnZVlyyqWkdS09FvsD4QC+p0DsOZjzbrcrpbTaPylv27au6775XgW4T/3xtTcz+xjw06dPDw8Py7LMKFyWpbXtw4df2uFhZQB3Jr//8ecXF/SBYf/IXHPOS3m33/eBYc7jsZgA39VH5lrHc13HFynbth2+Ubl4UDfAPfH3JwBf9aD61/6kD+BOGCECBIEIEAQiwFf9DvHspg8XtwsDuCNGiABfN0I0KgTunxEiQBCIAEEgAgSBCBAEIkAQiABBIAIEgQgQBCJAEIgAQSACBIEIEAQiQBCIAEEgAgSBCBAEIkAQiABBIAIEgQgQBCJAEIgAQSACBIEIEAQiQBCIAEEgAgSBCBAEIkAQiABBIAIEgQgQBCJAEIgAQSACBIEIEAQiQBCIAEEgAgSBCBAEIkAQiABBIAIEgQgQBCJAEIgAQSACBIEIEAQiQBCIAEEgAgSBCBAEIkAQiABBIAIEgQgQBCJAEIgAQSACBIEIEAQiQBCIAEEgAqTpX6TLtXEBRRY5AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "e70f7022aed6ffb9738dd3aeabf3ed6d4466748f4d95e995ea1c546d66210076"
+}

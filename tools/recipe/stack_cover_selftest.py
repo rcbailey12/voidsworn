@@ -10,7 +10,8 @@ frame and the back wall) is a zone of the Hullbreaker stack, so it is painted an
 Run with the bpy venv's python:  python tools/recipe/stack_cover_selftest.py [faction]
 Stage 5 passes the ship's own kit folder (Artoo on PR 2431: another faction's stack must never stop a good ship's bake); with no
 faction it checks all six (the standing self-test).
-Issue 2878 also pins the ordinary Glasswright finish before any preview options are applied.
+Issue 2878 also pins the ordinary Glasswright finish before any preview options are applied, and issue 3018 run 3 the
+ordinary Chorus finish and grown shell on every Chorus recipe.
 """
 import importlib.util
 import os
@@ -56,6 +57,25 @@ for fac in FACTIONS:
         for ship in ('ithar_GP1.json', 'ithar_GS1.json'):
             with patch.dict(os.environ, {'R209_SHIP': ship}, clear=True):
                 check(S._look_variant() == 'G3s', f'{ship}: the ordinary Glasswright finish is G3s')
+    if fac == 'chorus':
+        # Issue 3018 run 3: the approved C1+A3b grown shell and satin stack are the Chorus default on every hull, with no
+        # switch. The B21_11 final bake on main 414b0fef built the old shell because the look was opt-in.
+        if KITS not in sys.path: sys.path.insert(0, KITS)
+        from chorus.armour_variants import active_variant
+        ships = sorted(f for f in os.listdir(os.path.join(HERE, 'ships')) if f.startswith('chorus_') and f.endswith('.json'))
+        check(len(ships) >= 6, f'chorus: {len(ships)} Chorus recipes found')
+        for ship in ships:
+            with patch.dict(os.environ, {'R209_SHIP': ship}, clear=True):
+                check(S._look_variant() == 'C1+A3b', f'{ship}: the ordinary Chorus finish is the C1+A3b satin stack')
+                check(active_variant() == 'C1+A3b', f'{ship}: the ordinary Chorus shell is the grown C1+A3b shell')
+            # A named comparison never reaches a production bake: it needs its private preview root.
+            with patch.dict(os.environ, {'R209_SHIP': ship, 'R209_LOOK_VARIANT': 'C0'}, clear=True):
+                try:
+                    S._look_variant()
+                    refused = False
+                except ValueError:
+                    refused = True
+                check(refused, f'{ship}: the old C0 shell is refused outside a private preview root')
     for z in S.GLOW:
         try:
             m = S.glow_material(z)

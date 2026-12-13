@@ -17,5 +17,34 @@ func _initialize() -> void:
 	C.set_playtest_all(false)
 	if C.playtestAll() or C.admiralOwned("malek"): bad.append("the player's off choice must override the default")
 	if C.META["admirals"].size() != 1 or C.META["unlocked"].size() != 0 or float(C.META["renown"]) != 0.0: bad.append("META underneath must be untouched")
+	C.seed_rng(3730)
+	C.META.renown = 1000
+	C.META.admirals.thorne = true
+	C.newRun("thorne", "ithar")
+	var cap = C.commandCap()
+	if cap != C.fleetCP() + 3: bad.append("Thorne starts with the fleet floor")
+	C.RUN = null; C.SAVED_RUN = null
+	C.ACT_buyLegacy("cmd1")
+	C.newRun("thorne", "ithar")
+	if C.commandCap() != cap + 2: bad.append("Command Authority I must add both points above Thorne's floor")
+	C.RUN = null; C.SAVED_RUN = null
+	for unlock in C.PLAYTEST_HULLS: C.META.unlocked[unlock] = true
+	var variants := {}
+	for id in C.HULL_VARIANTS:
+		var v = C.HULL_VARIANTS[id]
+		if v.has("arc"): continue
+		C.ACT_buyVariant(id)
+		var fac = C.HULLS[v.base].fac
+		if not variants.has(fac): variants[fac] = []
+		variants[fac].append(id)
+	if variants.size() != 6: bad.append("all six factions have purchasable variants")
+	for fac in variants:
+		var admiral = C.ADMIRALS.keys().filter(func(id): return C.ADMIRALS[id].fac == fac and C.admiralOwned(id))[0]
+		C.newRun(admiral, fac)
+		for yard in 64:
+			for hull in C.shipyardStock({}).hulls: variants[fac].erase(hull)
+			if variants[fac].is_empty(): break
+		if not variants[fac].is_empty(): bad.append("missing from normal " + fac + " stock: " + str(variants[fac]))
+		C.RUN = null; C.SAVED_RUN = null
 	print("playtest switch: " + ("PASS" if bad.is_empty() else "FAIL " + "; ".join(PackedStringArray(bad))))
 	quit(0 if bad.is_empty() else 1)
