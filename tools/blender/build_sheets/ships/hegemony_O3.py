@@ -148,11 +148,16 @@ def build(K):
                       y0 - 0.025, y1 + 0.025, z - RT / 2 - 0.025, z + RT / 2 + 0.025, 'hgrey2', ch=0.03, grp='hull')
                 K.box('O3_railcapband_%s%s%d' % (sn, lev, e > 0), (RX - 0.2) if e > 0 else -(RX - 0.14), (RX - 0.14) if e > 0 else -(RX - 0.2),
                       y0 - 0.012, y1 + 0.012, z - RT / 2 - 0.012, z + RT / 2 + 0.012, 'htrim', grp='hull')
-            # flush panels along the rail's outer face and its top (two module sizes), the joints dark
+            # flush panels on all four faces of the rail (two module sizes), the joints dark. Issue 3864: the rails are 29 percent of
+            # the relay's skin; with panels only on the outer face and top, and none either side of the cradle, their inner faces,
+            # bellies and middles were bare beam (albedo contrast 0.090, the panelled faces 0.12 to 0.14)
             yo = side * (RY + RW / 2)
-            for k, (xa, xb) in enumerate(((3.45, 2.2), (2.1, 1.25), (-1.25, -2.1), (-2.2, -3.45))):
+            yi = side * (RY - RW / 2)
+            for k, (xa, xb) in enumerate(((3.45, 2.2), (2.1, 1.25), (1.15, 0.3), (-0.4, -1.15), (-1.25, -2.1), (-2.2, -3.45))):
                 K.box('O3_railpanel_%s%s%d' % (sn, lev, k), xb, xa, min(yo, yo + side * 0.012), max(yo, yo + side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
                 K.box('O3_railtop_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z + RT / 2, z + RT / 2 + 0.01, 'hpanel', grp='hull')
+                K.box('O3_railin_%s%s%d' % (sn, lev, k), xb, xa, min(yi, yi - side * 0.012), max(yi, yi - side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
+                K.box('O3_railbelly_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z - RT / 2 - 0.01, z - RT / 2, 'hpanel', grp='hull')
             # the blue line: short implant-blue strips on the outer face, broken at the panels
             for k, x in enumerate((2.9, 1.6, -1.6, -2.9)):
                 K.strip('O3_blue_%s%s%d' % (sn, lev, k), [(x + 0.14, yo + side * 0.012, z), (x - 0.14, yo + side * 0.012, z)], w=0.04, t=0.014,
@@ -275,10 +280,23 @@ def build(K):
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.35
 
     # ---------- the flush panel grid, laid last so every mount has claimed its ground (keep-outs) ----------
+    # Issue 3864 (Colab review bake: albedo contrast 0.093 against the 0.130 floor): each mount keeps the panels off its own
+    # fitted footprint (the kit's plate_clear: half length along the ship, reach across it), not a sphere round its centre. The
+    # lens mount fills the whole forward face, so its sphere (r 1.57 round the face centre) reached back over the module's
+    # sides, deck and belly and took 758 of the 1,608 panel cells: half the module was bare clay skin with no seam.
+    clear = K.plate_clear()
+
     def keep(pc, hd):
         if abs(pc.y) > H - 0.05 and cx0 - 0.05 < pc.x < cx1 + 0.05:
             return True   # the cradle saddles
-        return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
+        m = hd * 0.6
+        for k in clear:
+            if len(k) == 2:
+                if (pc - k[0]).length < k[1] + m:
+                    return True
+            elif abs(pc.x - k[0].x) < k[2] + m and math.hypot(pc.y - k[0].y, pc.z - k[0].z) < k[3] + m:
+                return True
+        return False
     for nm_, rs_, spec in plate_jobs:
         acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True))
         for m_, (V_, F_) in acc.items():
