@@ -162,7 +162,7 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
     'fx_late_shader_tests', 'gpu_slots_tests',
     'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'job_bat_lint_tests',
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
-    'look_template_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
+    'look_template_check_tests', 'private_details_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
     'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
     'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
     'ui_spec_tests', 'vfx_bake_quality_lint_tests', 'weapon_match_tests', 'workflow_config_tests',
@@ -191,14 +191,16 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
   // on quiet runs, then a 300 s timeout on PR 3412; opus_job_slots_tests 587 s on PR 3085 and a 600 s timeout on PR 3381,
   // janitor_r505_tests 565 s on PR 3085, after the #3423 and #3431 fixtures; Dec 11 2026: relay_push_tests hit two
   // consecutive 300 s timeouts on PR 3645 under hosted full-suite pwsh load, and waiter_loop_tests hit 300 s
-  // alongside three other heavy fixtures on PR 3695). Give only these headroom on busy runners.
+  // alongside three other heavy fixtures on PR 3695; Dec 13 2026: relay_push_tests ran 509 to 544 s on main's full
+  // suite, then timed out at 600 s on c9248d20 and a5de1247 although it takes about 130 s on a quiet Linux box).
+  // Give only these headroom on busy runners.
   const hostedRunnerTimeouts = {
     'janitor_r455_tests.js': 600,
     'janitor_r505_tests.js': 900,
     'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 900,
     'r1_tests.js': 600,
-    'relay_push_tests.js': 600,
+    'relay_push_tests.js': 900,
     'runner_cleanup_tests.js': 600,
     'waiter_loop_tests.js': 600,
   };
@@ -232,6 +234,7 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
   add(OPUS + 'retired_names_lint.js', [], 'normal', 300, false, true); // #2339: live docs use current rules, seats and layouts
   add(OPUS + 'authored_fx_lint.js', [], 'normal', 300, true); // RULEBOOK 6.9a and 8.5a, authored effects and sound
   add(OPUS + 'look_template_check.js', [], 'normal', 300, true); // #3308: Ryan's bar on new or changed Neon reviews
+  add(OPUS + 'private_details_check.js', [], 'normal', 300, true, true); // #3831: no personal email, account line or private chat link under contrib/ and docs/ (public repo)
   add(OPUS + 'repo_media_warn.js', [], 'normal', 300, true); // #3396: warning-only media growth outside allowed roots
   add(OPUS + 'shader_pow_2092.js', [], 'normal', 300, false, true); // #2092: no shader pow(x, 2.0) on a base that can be negative (Vulkan undefined); write d * d
   add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
@@ -275,7 +278,9 @@ function selectionSkips(checks, list, planRows) {
   return skips;
 }
 
-// GitHub job 150448754301 (PR #3689), final table in seconds. Use one second for
+// GitHub jobs 151045550619 and 151045550631 (main ca8c524a, Dec 13 2026, last green full suite), final tables in
+// seconds; refresh from a green main full run when a shard's rows drift (the PR #3689 table had relay_push_tests at
+// 193 s against 509 s measured, which put five heavy pwsh rows on one shard). Use one second for
 // new or previously skipped rows until they have a measured time.
 // Assign the longest remaining row to the lighter runner. Equal times keep table
 // order, equal loads favor shard 1, and waived rows stay in the log at zero cost.

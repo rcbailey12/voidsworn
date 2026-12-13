@@ -1,5 +1,5 @@
 CHAIR SCREENING HEADER (Rey, Nov 6, 2026)
-Leg: Qwen writer leg (chat.qwen.ai, Qwen3.8-Max; Gate 1 selector verified before sending, Gate 2 header verified after generation; single response, no preference prompt; chat https://chat.qwen.ai/c/1dd2c7fc-0337-4ef3-95f9-1a1e92e0ff4a). Filed raw below; unlike the fx audit's truncated Qwen leg, this generation is complete across all 40 items in all three lenses plus disposition table, owner questions, and Not checked. Screening in the chair synthesis. Chair note: the leg uses British spellings (neighbours, honoured) in places; filed verbatim.
+Leg: Qwen writer leg (chat.qwen.ai, Qwen3.8-Max; Gate 1 selector verified before sending, Gate 2 header verified after generation; single response, no preference prompt; chat (private chat link removed)). Filed raw below; unlike the fx audit's truncated Qwen leg, this generation is complete across all 40 items in all three lenses plus disposition table, owner questions, and Not checked. Screening in the chair synthesis. Chair note: the leg uses British spellings (neighbours, honoured) in places; filed verbatim.
 
 --- BEGIN QWEN LEG (verbatim) ---
 

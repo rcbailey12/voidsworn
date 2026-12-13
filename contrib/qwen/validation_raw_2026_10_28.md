@@ -1,6 +1,6 @@
 # Qwen blind validation leg: learning-frame approaches and six faction cycles (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: https://chat.qwen.ai/c/72d476fb-77f6-47be-a8a5-b59b68aff95b
+Chair note: filed verbatim from the model's reply (Qwen3.8-Max, both model gates passed). Em dashes and en dashes normalized to hyphens per house rule; wording otherwise unchanged. Chat: (private chat link removed)
 
 # DESIGN VALIDATION REPORT
 

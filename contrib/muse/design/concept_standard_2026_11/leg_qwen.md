@@ -1,6 +1,6 @@
 # #398 leg: Qwen (writer)
 
-Run record: Nov 10, 2026 09:22-09:25 CST, cloud browser, chat https://chat.qwen.ai/c/59728966-6293-4866-b706-e56500255586. Both model gates passed (selector showed Qwen3.8-Max before sending; header still showed it after generation). Single reply, no parallel responses. PACK.md attached via the grant only.
+Run record: Nov 10, 2026 09:22-09:25 CST, cloud browser, chat (private chat link removed). Both model gates passed (selector showed Qwen3.8-Max before sending; header still showed it after generation). Single reply, no parallel responses. PACK.md attached via the grant only.
 
 Chair screening notes: a clean, complete leg. One catch: section 1 describes the side camera as "dead-level with the waterline plane" while its own section 4 bans naval contamination; the word is a leftover and the synthesis will not carry it. Its drift figures (5 to 15 percent proportions, colour breaks sliding 10 to 20 percent) are plausible general claims, not measurements from this trial; the synthesis uses the trial's own observed failures instead. Adopted in large part: the fail-list structure, the disagreement table (side for length and height, top for beam and lateral, three-quarter for surface), the engine-end TO BE DESIGNED flag, and the missing-feature rule.
 

@@ -1,6 +1,6 @@
 # #445 leg: DeepSeek (writer)
 
-Run: Nov 10, 2026 22:30-22:35 CST, chat.deepseek.com, DeepThink ON verified before and after, Search OFF verified before and after. Chat: https://chat.deepseek.com/a/chat/s/18ff7c16-0b73-4ea6-ab09-fe2dc50a677a
+Run: Nov 10, 2026 22:30-22:35 CST, chat.deepseek.com, DeepThink ON verified before and after, Search OFF verified before and after. Chat: (private chat link removed)
 
 Chair screening: complete for all eighteen variations, clean, no invented material. Two chair notes. (1) Its G6 maps the five mounts onto the lens rings themselves (front two rings are the forward pulsars, third ring the pulsar turret, plus one iris turret and one flak), with the bow lance as their focus rather than a sixth mount; the chair adopts this mapping because the brief's G6 text replaces the bow lens pair with the ring line, and Flash's alternative (bow lenses plus prow optic plus three bays) risks six-plus lens objects. (2) Its Chorus prompts put the spore pore field "along the upper centre line"; the grammar places the pore field along the upper flanks (C5 excepted, where the crown IS the spore organ per the brief). Chair prompts follow the grammar on C4 and C6, the brief on C5. Its H5 correctly keeps the turrets on the wedge with the rails aft carrying none, matching the brief against Flash's guard. The chair prompts are built on this leg with Flash's guards and the blind leg's escort absences folded in.
 

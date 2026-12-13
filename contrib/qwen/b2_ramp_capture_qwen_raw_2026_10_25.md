@@ -1,6 +1,6 @@
 # Raw return: B2 ramp and capture sanity check, Qwen, Oct 25, 2026
 
-Source: fresh Qwen chat 'Fleet Tactics Design Sanity Check' (https://chat.qwen.ai/c/ecbb03ce-0fc1-472b-8650-9e3110aa5179), run report: Qwen3.8-Max selected explicitly and verified, Thinking ON, Search ON, session already signed in, no other chat opened or referenced. Filed verbatim below; the working copy is reviews/b2_ramp_capture_qwen_2026_10_25.md.
+Source: fresh Qwen chat 'Fleet Tactics Design Sanity Check' (private chat link removed), run report: Qwen3.8-Max selected explicitly and verified, Thinking ON, Search ON, session already signed in, no other chat opened or referenced. Filed verbatim below; the working copy is reviews/b2_ramp_capture_qwen_2026_10_25.md.
 
 
 Below is a sanity check on your four questions. I only use the design context you gave. Citations are links plus full names of the games and articles.

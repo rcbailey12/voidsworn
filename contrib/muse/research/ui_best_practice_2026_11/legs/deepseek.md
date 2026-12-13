@@ -1,6 +1,6 @@
 # #292 stress-test leg: DeepSeek (DeepThink on, Search off, gate verified)
 
-Run Nov 8, 2026, 21:42-21:44 CST (browser-measured). Gate: DeepThink ON (pale blue), Search OFF, both re-verified after one toggle. Chat: https://chat.deepseek.com/a/chat/s/28cbdb9d-291d-4af2-be92-5bbffce0ff30
+Run Nov 8, 2026, 21:42-21:44 CST (browser-measured). Gate: DeepThink ON (pale blue), Search OFF, both re-verified after one toggle. Chat: (private chat link removed)
 
 CHAIR NOTE: this is the strongest stress leg of the job on its axis. Two chair flags: (1) its P4 roster arithmetic divides the 250 px WIDTH by 20 rows to get 12.5 px per row; the binding dimension is height (about 980 px usable, about 49 px per row), and the #271 stress_20_ships image already demonstrates the 20-ship fit at one line plus bars. The density caution stands in weaker form; the 12.5 px figure does not. (2) Its S6 proposal to fold the Nemesis panel into a top-bar crest chip conflicts with Ryan's R142 framing (the Nemesis panel heads the picked 2B column) and with the blind leg; the chair will rule on it in the synthesis rather than adopt it silently. Everything else is adopted or answered in the synthesis. Leg text verbatim below.
 

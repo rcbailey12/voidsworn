@@ -1,6 +1,6 @@
 # Argon review leg, graphics standards red team
 
-Gates: 4 Argon selected, Thinking High; picker and prompt bar read "Argon High" before sending and after completion (verified both times). Fresh chat: https://gemini.google.com/app/2a821422bc0a8c84. Four files attached (PACK.md, rey_blind.md, deepseek.md, qwen.md), prescribed message sent. Generation note: the first two attempts errored partway through section 5.2; the third completed in full and is the text filed here.
+Gates: 4 Argon selected, Thinking High; picker and prompt bar read "Argon High" before sending and after completion (verified both times). Fresh chat: (private chat link removed). Four files attached (PACK.md, rey_blind.md, deepseek.md, qwen.md), prescribed message sent. Generation note: the first two attempts errored partway through section 5.2; the third completed in full and is the text filed here.
 
 CHAIR SCREENING (Nov 6, 2026). Argon's decisive claims were chair-verified against PACK.md and the filed legs:
 - Qwen C4: PACK.md line 271 gives small craft 0.01 ms; Qwen wrote 0.03 ms and reclassified the ASSUMED tracking figures as a gpu.json pull. CONFIRMED fabrication on both counts.

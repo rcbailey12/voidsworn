@@ -11,7 +11,9 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | Slot | Weapon | Arc | Shots | Visible mounts (muzzles) |
 |---:|---|---|---:|---|
 | 0 | torp | F | 1 | R2 (3) |
-| 1 | scatter | S | 5 | S4 (2), S5 (2) |
+| 1 | scatter | T | 5 | S4 (2), S5 (2) |
+
+Slot 1 arc corrected by hand on Dec 13 2026 (issue 3751) from S to T, to match live `godot/rules/data/tables.json` c_reaver (torp F, scatter T), `tools/blender/build_sheets/ships/corsair_A19.py` (S4 and S5 slot T) and the stage 7 slot and arc check from PR 3699 (`tools/recipe/export_slots.py`). weapon_match.json, weapon_proof.json, fit.json and manifest.json in this folder still carry the old S record; they refresh on the next sheet build.
 
 | Check | Value |
 |---|---|
@@ -56,8 +58,8 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | PH1 | pipe run, 0.07 bore | 1 | 16.7 | 0.00 | -0.56 | - | - | picture | hydraulic feed between the two grabber pairs |
 | D1 | listening dish, 0.6 across | 1 | 17.8 | 0.55 | 0.43 | 30 deg off the bow to port, +22 elev | - | picture | the larger listening dish on the foredeck plate to port |
 | D2 | listening dish, 0.4 across | 1 | 86.9 | -0.30 | 0.66 | 55 deg off the bow to starboard, +18 elev | - | picture | the small dish on the stern block, starboard |
-| S4 | twin turret | 2 barrels | 37.9 | -0.05 | 0.58 | 35 deg off the bow to starboard, +4 elev | S scatter | picture | fore spine turret, resting to starboard |
-| S5 | twin turret | 2 barrels | 69.8 | -0.05 | 0.60 | 40 deg off the bow to starboard, +4 elev | S scatter | picture | aft spine turret |
+| S4 | twin turret | 2 barrels | 37.9 | -0.05 | 0.58 | 35 deg off the bow to starboard, +4 elev | T scatter | picture | fore spine turret, resting to starboard |
+| S5 | twin turret | 2 barrels | 69.8 | -0.05 | 0.60 | 40 deg off the bow to starboard, +4 elev | T scatter | picture | aft spine turret |
 | E1 | engine, bell 0.8 across | 1 | 99.9 | 0.00 | 0.08 | exhaust aft | - | picture | centre bell, the largest |
 | E2 | engine, bell 0.5 across | 1 | 99.9 | 0.62 | 0.42 | exhaust aft | - | picture | port upper bell |
 | E3 | engine, bell 0.6 across | 1 | 99.9 | -0.64 | -0.36 | exhaust aft | - | picture | starboard lower bell |
@@ -165,7 +167,7 @@ Written from the concept before modelling; ticked per blob-sweep cell (present, 
 - **Broader slab (issue 668, R239): every half-beam out by 0.3 from 2.55 aft (less toward the face), the foredeck plate, side block, stern block, spine blocks and every flank fitting with it; hull 2.36 across (was 1.76), hull length to beam 4.0 (was 5.4).** Ryan, Nov 13 2026: "a18 and a19 are much slimmer than concept. It's not a huge deal but it'd add some variety." The beauty reads a broad flat slab; the build moves toward it so the family varies in width, not only length. The wedge prow keeps its blunt point and the casemates their narrow face.
 - **The bow is an arrow-head from above: the broad flat bow plate runs from a blunt point 0.4 across to the full beam over the first third, overhanging a narrow bow face (1.24 across, 0.52 tall) that holds the two casemates; the hull's flanks widen back behind it.** the Board on round 1 (Nov 13, R233): the build had a blunt square bow; the picture's defining shape is the wedge prow (the concept sheet: 0.4 across at the tip, 1.3 just behind it, 2.1 by a third of the length). The face stays blunt and narrow, not a thin edge: the casemates need a face to sit in (designs.md).
 - **Every face is plated in courses at the hull's plate size (0.2 to 0.46), each course jointed on its own (a brick bond), patches laid over joints and offset patches over plates; upward faces stepped in terraces of one to three plate thicknesses.** the Board on round 1 (Nov 13): the faces read as big smooth grey planes with a few greebles; the concept is scrap brick, plates over plates on every face (R196, R197). Kit: the sheet kit's courses plating (kit.py, opt-in, issue 633).
-- **The whole scatter battery on the starboard side: two spine turrets resting to starboard.** data.js c_reaver: scatter S (one starboard battery); the picture's pods on both flanks and its foredeck guns have no other slot (R221).
+- **The whole scatter battery on the spine: two all-round turrets resting to starboard.** tables.json c_reaver: scatter T (one all-round battery; the sheet first read it as scatter S, a starboard battery, corrected Dec 13 2026 in issue 3751); the picture's pods on both flanks and its foredeck guns have no other slot (R221).
 - **One rocket casemate in the bow face (R2, the three short fat tubes); the long tube R1 and the three starboard flank casemates S1 to S3 cut.** R241 (Ryan, Nov 13 2026: "all ships should have weapons that match their actual weapons in game"; issue 676 weapon-match check): the mounts on one slot must match: a single long tube beside a three-tube cluster did not, and torp fires one shot a volley, so one launcher is the plain match; the casemates mixed one and two barrels and sizes on one slot, and sat fixed beside turning turrets. R241 is later than the Nov 12 ruling of two mismatched casemates in the bow face and replaces it; the starboard armour bricks stay.
 - **No rocket racks on the middle deck.** designs.md's two racks would be a second forward launcher; data.js gives one torp slot and the bow casemates fire it.
 - **Port flank: the side block carries one big pale Hegemony trophy plate, in three torn sheets bolted edge to edge.** designs.md (the trophy plate widening the port outline amidships) on the picture's side block.

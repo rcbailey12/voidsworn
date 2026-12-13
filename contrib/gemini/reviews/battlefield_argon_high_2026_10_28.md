@@ -1,6 +1,6 @@
 # Argon blind leg: battlefield and terrain audit (Oct 28, 2026)
 
-Chair note: filed verbatim from the model's reply (Gemini Argon High; chat https://gemini.google.com/app/33fa9117858113c2). Em dashes and en dashes normalized to hyphens per house rule; inline citation chips omitted as UI markers. Evidence pack: the Oct 28 battle program battlefield pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
+Chair note: filed verbatim from the model's reply (Gemini Argon High; chat (private chat link removed)). Em dashes and en dashes normalized to hyphens per house rule; inline citation chips omitted as UI markers. Evidence pack: the Oct 28 battle program battlefield pack (code slices pinned to main 264f441d). Method notes and screening live outside this file.
 
 1. Proof of Reading
 

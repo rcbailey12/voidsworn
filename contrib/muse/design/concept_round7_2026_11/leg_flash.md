@@ -1,6 +1,6 @@
 # #500 Flash IDEATION leg: concepts round 7
 
-Chair header: run Nov 11, 2026, 11:43 to 11:46 CST, gemini.google.com, session already signed in as Ryan Bailey, model confirmed Flash in the picker, all four files attached (PACK.md, C19_51.jpg, ithar_G13_beauty.jpg, hegemony_H9_beauty.jpg), reply complete in one pass. A Google security alert banner was present in the session; it is the known artifact of Rey's own sign-ins (same class as the Nov 10 alert Ryan confirmed was all Rey), not a new event. Filed verbatim below.
+Chair header: run Nov 11, 2026, 11:43 to 11:46 CST, gemini.google.com, session already signed in to the owner's account, model confirmed Flash in the picker, all four files attached (PACK.md, C19_51.jpg, ithar_G13_beauty.jpg, hegemony_H9_beauty.jpg), reply complete in one pass. A Google security alert banner was present in the session; it is the known artifact of Rey's own sign-ins (same class as the Nov 10 alert Ryan confirmed was all Rey), not a new event. Filed verbatim below.
 
 Chair note: third independent convergence on the same craft set (astrolabe rete and limb markings for G14, Guimard whiplash cames for G15, first-order Fresnel annular prisms for G16) and the same drift warning for the Hullbreaker (streamlining into a symmetrical bar). Flash adds one useful avoid for G14: no steampunk gear trains or dangling needles.
 

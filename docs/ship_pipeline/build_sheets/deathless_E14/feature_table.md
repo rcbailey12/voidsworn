@@ -11,6 +11,9 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | Slot | Weapon | Arc | Shots | Visible mounts (muzzles) |
 |---:|---|---|---:|---|
 | 0 | nlance | F | 3 | L1 (1) |
+| 1 | torp | F | 1 | TP1 (2) |
+
+Slot 1 added by hand on Dec 13 2026 (issue 3751) to match live `godot/rules/data/tables.json` d_jackal (nlance F, torp F) and the TP1 launcher `tools/blender/build_sheets/ships/deathless_E14.py` already builds (issue 1988). weapon_match.json above still holds the pre-TP1 record; it refreshes on the next sheet build (no Blender in this run).
 
 | Check | Value |
 |---|---|
@@ -47,7 +50,8 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | S3 | truss strut, 0.9 long | 1 | 20.0 | -0.70 | -0.70 | - | - | designed | truss spoke from the focus collar to the hoop, lower starboard |
 | S4 | truss strut, 0.9 long | 1 | 20.0 | 0.70 | -0.70 | - | - | designed | truss spoke from the focus collar to the hoop, lower port |
 | C1 | caged core of trapped light, 1.0 across | 1 | 29.0 | 0.00 | 0.00 | - | - | picture | the trapped light core behind the ring's centre, the spar and the gun heart entering its hub collars |
-| L1 | spinal projector (fixed) | 1 barrel | 15.3 | 0.00 | 0.00 | forward | F nlance | picture | the null lance (data.js nlance F, issue 784): one fixed spinal rail gun on the gun heart's face, firing forward through the ring's centre; its muzzle, a recessed aperture with a glowing lens and a green focus ring, is the ship's bow |
+| L1 | spinal projector (fixed) | 1 barrel | 15.3 | 0.00 | 0.00 | forward | F nlance | picture | the null lance (data.js nlance F, issue 784): one fixed spinal rail gun on the gun heart's face, firing forward through the ring's centre; its muzzle, a recessed aperture with a glowing lens and a violet focus ring, is the ship's bow |
+| TP1 | twin Shade torpedo bow launcher in a hull-fused carapace (one launcher, fixed forward) | 2 tubes | 19.9 | 0.00 | 1.02 | forward | F torp | designed | Shade torpedo salvo (data.js torp F, issue #1988, 1 shot: leaves either recessed tube in turn); seated on the gun heart focus collar firing forward through the open upright ring |
 | E1 | engine, bell 1.3 across | 1 | 99.7 | 0.00 | 0.00 | exhaust aft | - | picture | the broad eclipse ring of pale light at the stern, larger than the mote's, and round it the free halo ring of pale light the concept draws at the end of the body (R266); no flame |
 | Q1p | attitude thruster quad | 1 | 44.2 | 0.41 | -0.38 | - | - | designed | spar lower chamfer behind the core, firing down and out, clear of the ring |
 | Q2p | attitude thruster quad | 1 | 85.4 | 0.61 | -0.53 | - | - | designed | stern block lower chamfer, firing down and out |
@@ -82,7 +86,7 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | HL10 | running light | 1 | 14.3 | 0.90 | -1.56 | - | - | picture | a light on the hoop's inner face, shining into the ring's open middle |
 | HL11 | running light | 1 | 14.3 | 1.56 | -0.90 | - | - | picture | a light on the hoop's inner face, shining into the ring's open middle |
 
-Totals: 1 gun mounts with 1 barrels; 0 launcher tubes; 1 engines; 0 intakes; 0 dishes; 0 claws; 0 chains.
+Totals: 1 gun mounts with 1 barrels; 2 launcher tubes; 1 engines; 0 intakes; 0 dishes; 0 claws; 0 chains.
 No gun rests facing aft: every gun row above points forward or out to the side (yaw under 90 degrees).
 
 ## Colour zones (break stations from the side view; finish from the beauty)

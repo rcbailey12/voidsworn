@@ -1,6 +1,6 @@
 # Flash leg, issue 794 stage 3 Fleet (Gemini, Quick answers 3.5 Flash-Lite, verified in the picker before and after)
 
-Chat: https://gemini.google.com/app/d143d526bc58a9a2
+Chat: (private chat link removed)
 Ran Nov 15, 2026, 09:46 to 09:48 CST (runtime measured). Pack attached as design_pack_fleet.txt, file chip confirmed before the prompt was sent.
 
 ## Full answer, verbatim

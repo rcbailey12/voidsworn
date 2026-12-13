@@ -1,6 +1,6 @@
 # Faction lore review, round 4: Argon blind leg
 
-Reviewer: Gemini (Argon High, Google AI Pro, signed in as rcbailey12@gmail.com). Blind leg run Oct 26, 2026, 9:21-9:56 PM PDT (harness-measured). First chat attempt was lost when Gemini reported the conversation did not exist; the leg was rerun in a fresh chat with Argon High verified in both the picker and the prompt bar before sending, all three pack files attached (leg prompt, evidence pack, lore_bible_r4.md), no rate limit, no fallback model. Model text below is verbatim; interface citation chips are excluded, and browser agent method notes are recorded in the chair screening note, not here. One glitch is preserved as returned: a stray non-English fragment inside the neural lace alternatives line.
+Reviewer: Gemini (Argon High, Google AI Pro, signed in to the owner's account). Blind leg run Oct 26, 2026, 9:21-9:56 PM PDT (harness-measured). First chat attempt was lost when Gemini reported the conversation did not exist; the leg was rerun in a fresh chat with Argon High verified in both the picker and the prompt bar before sending, all three pack files attached (leg prompt, evidence pack, lore_bible_r4.md), no rate limit, no fallback model. Model text below is verbatim; interface citation chips are excluded, and browser agent method notes are recorded in the chair screening note, not here. One glitch is preserved as returned: a stray non-English fragment inside the neural lace alternatives line.
 
 ---
 

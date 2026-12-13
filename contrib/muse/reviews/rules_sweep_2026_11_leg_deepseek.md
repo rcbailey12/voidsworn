@@ -1,6 +1,6 @@
 # #495 DeepSeek WRITER leg: FINDINGS.md, all rows
 
-Chair header: run Nov 11, 2026, 11:09 to 11:18 CST, chat.deepseek.com, session already signed in as Ryan Bailey. Gates: DeepThink ON and Search OFF verified before sending (Search was on at open, runner turned it off, re-verified both) and both re-verified after the reply. Both files attached (PACK_DEEPSEEK.md, FINDINGS.md). Reply complete in one response, no continuation. Filed verbatim below.
+Chair header: run Nov 11, 2026, 11:09 to 11:18 CST, chat.deepseek.com, session already signed in to the owner's account. Gates: DeepThink ON and Search OFF verified before sending (Search was on at open, runner turned it off, re-verified both) and both re-verified after the reply. Both files attached (PACK_DEEPSEEK.md, FINDINGS.md). Reply complete in one response, no continuation. Filed verbatim below.
 
 Chair screening notes (not part of the leg): (1) Item 15 cites an "R233 capture round" for movement tuning. FINDINGS runs to R190; no R233 exists in the record. Treated as an invented reference: the R131 challenge stands on its own text, but nothing in the synthesis rests on R233. (2) All other row citations were spot-checked at chair against the local FINDINGS.md copy; the quotes used are short and match. (3) The leg's Part B largely converges with the blind Rey leg (seat contradictions, the Kimi correction, the nose-gun withdrawal), reached independently from FINDINGS alone.
 

@@ -1,0 +1,38 @@
+{
+	"covered_pixels": [
+		"iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAAAAXNSR0IArs4c6QAABQtJREFUeJzt3N2OHEkRhuEvIrN+evqH8a5ZL+IATrgeboB74HI5RCsZsTbL7tprz3RXZUbsQQ8gJOQZjMcjZt5HfVClamXG2aeozCwJAAAAAAAAAAAAAAAAwCP0xz/8/qFLAD5GeegCAHwkz3j5+vuHrgIAAAAAAAAAAAAAAAAAAOD/1W+eXz50CQCAp8GkQy0T53gAAJ/BobpFtsihmD90MQCAR26UMrNL27G6yR66HgDAIzdLKQ3FLuZRsvrQ9QAAHrNJklQkNzOz6oU1HgDAPRqkJlXTUMuyNnMjeAAA96hKh4vJpGEolvry2SXBAwC4Ry5ZRGZGarvZtNbY1QYAuEerFJG1lP32okVkJh0PAOB+mZQ9lPnFs0sZB0gBAPfMpS6demRbIzjHAwC4ZyaNUkiSBj6ZAwD4DL4+bIsUPfbb6aFrAQA8DZP068PuUHjTBgD4jIgdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/0y+00fKKh7BONAwB4nEbpcju5l6nWFvHT8fT2tP4vA9ZPVRkA4FF6cbk/X1yfju7+i818WtZTfvyA5dPUBQB4dIr0u199VWttrWXmaVlOSzPXfp7XtQ1u7aPih1dtAID/4MVht5vH1rq5tbX16JIyMzPdXZJ7qaW8fvP2uv93+UPwAAD+TZV+++L5+bpHl/Lq+ng8LqcWki73F7UUZZpZZpp7cXv95qerFnccn+ABAPzLl9t5v5nPoZKRmbm29f3V9dJv/nCOjZSKtNvN7mUzjaWUv3z3/R2zhzUeAMCNWeprm8dBUi1FZtfH45t3x54y3fwkpWRSStNYh1LNrbjv5+n6eLzLqg/BAwC4MZokuSvOrUsqMsfBL+ZxHKsrh1IyQlJKY7FxHDfzVL2Ym3k5bDbH03GNW8KHV20AAJn09X7TI9yLmblMyp45DcM0TZmRGRGZUvTIzN57pLabqUWYqXgdhnpuhf708tsPz8U5HgCAno2l93A3k0Vvcp/nyc2PxyXi+vLyoNTV9bWbJHNzMyvFh3HUuqxLK0O4m7ub/Na5CB4AeOq+GOs4jrX4si7ucnc3d/PWupSt9/1u9+79VWRa6rDbZ8ZpafM0HY/Hde3DUDebjaS7pI5Y4wGAJ86l54edlJGaxrHWelqXtvZSqpnc3d3//sMPbW2lePHSI0xWqre1TfO0mTf7/b61bu4ypfS3H99+eEY6HgB40r7azWbq0c9nQzOzuMv1j81righJvfdai5n1HpJGHyS5mZudlsXcTJYyU966r+1ObREA4FHamcZhKKWcP0lQhzoMNSLOtxFpbv98Ghmp7L33HpExDENKkTKZJDMz0zevXt06KR0PADxdZorIdW3jMERkW1f3myWYeZ4i4nRaMyMlM5vGKSNrtXOjY2YZcX5W3CT9+eVf35yWWydljQcAnqhB2o51u91IypSZ7bY7L54pd89MmW3meah1WRY3H4bB3Y+nUyqHOqRiXdr766thKJn5zbev3xxvTx3R8QDAk7UdfL/flVKlXopHqvcu02YzZ+a79+/V3M1a65l53jiQymVdJp9k1iMiYhzGzHz56rsf75Y6kn4Gpj3teylD8tUAAAAASUVORK5CYII="
+	],
+	"date": "2026-12-13T14:50:44Z",
+	"image_sha256": "45f7feb9bc5f5ae98462c437438c6bb9abb326da04c6a107ac72d1bcdcee257a",
+	"inputs": [],
+	"picture_name": "open_iron_cb1_41929307_off_c140.jpg",
+	"schema": 1,
+	"source_commit": "419293071a341599ddde784ee57b66cefa23bcd0",
+	"source_diff_sha256": "",
+	"source_dirty": false,
+	"source_dirty_files": {},
+	"sources": [
+		{
+			"source_commit": "419293071a341599ddde784ee57b66cefa23bcd0",
+			"source_diff_sha256": "",
+			"source_dirty": false,
+			"source_dirty_files": {},
+			"stage": "cloud direction check"
+		}
+	],
+	"stage": "cloud direction check",
+	"stamp_box": [
+		0,
+		982,
+		552,
+		1080
+	],
+	"stamp_template_sha256": "1fe1e0c8bfabd1df7c7d753de2b8b0ed7a794fd0975286aa00da3effe20ec258",
+	"strip_sha256": [
+		"46cfe1ad1e9074f9f796d32bda96fcf7a78cd770ca1ded1566fae45f5e565d7a"
+	],
+	"strip_size": [
+		552,
+		98
+	]
+}

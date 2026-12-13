@@ -1,6 +1,6 @@
 # Hydrogen leg, issue 3426 (Flash seat)
 # Model: Gemini Hydrogen, picker verified Hydrogen before and after.
-# Chat: https://gemini.google.com/app/485571d030ffe33c
+# Chat: (private chat link removed)
 # Received the pack brief (same text as all legs).
 
 1. Station Blocks a Shot That Looks Clear

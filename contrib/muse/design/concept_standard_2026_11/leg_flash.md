@@ -1,6 +1,6 @@
 # #398 leg: Flash (ideation)
 
-Run record: Nov 10, 2026 09:22-09:26 CST, cloud browser, Gemini 3.8 Flash per the picker, already signed in, no phone prompt. Chat: https://gemini.google.com/app/bf7081639164c3fa. PACK.md attached via the grant only. Ideation seat: leads, not evidence.
+Run record: Nov 10, 2026 09:22-09:26 CST, cloud browser, Gemini 3.8 Flash per the picker, already signed in, no phone prompt. Chat: (private chat link removed). PACK.md attached via the grant only. Ideation seat: leads, not evidence.
 
 Screened summary of the leg (full text in the chat at the link above):
 

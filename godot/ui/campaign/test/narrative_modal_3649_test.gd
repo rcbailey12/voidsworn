@@ -260,10 +260,29 @@ func _run() -> void:
 	var cradle_txt := _all_text(ui.page_box)
 	check(cradle_txt.contains("GROWTH CRADLE") and cradle_txt.contains("LEAVE GROWTH CRADLE"),
 		"Chorus shipyard screen shows GROWTH CRADLE and LEAVE GROWTH CRADLE")
-	check(cradle_txt.contains("BIO-SHIPS IN YOUR BIO-FLEET") and cradle_txt.contains("BIO-SHIPS TO GROW") and cradle_txt.contains("Grow bio-ship"),
-		"Chorus Growth Cradle uses Bio-fleet and bio-ship terminology")
-	check(not cradle_txt.to_lower().contains("shipyard") and not cradle_txt.to_lower().contains("spawning dock") and not cradle_txt.to_lower().contains("brood"),
-		"Chorus Growth Cradle contains zero shipyard, spawning dock, or brood")
+	# Shipyard R6 (issue 3352): the fleet sits on Growth Bay cards and the offers on the Bio-ship Broker tab.
+	check(cradle_txt.contains("GROWTH BAY") and cradle_txt.contains("BIO-SHIP BROKER") and cradle_txt.contains("GRAFT MARKET") and cradle_txt.to_lower().contains("regrow") and cradle_txt.contains("FIT GRAFT"),
+		"Chorus Growth Cradle tabs and orders use bio-ship, graft and regrowth terminology")
+	var cradle_yard: Node = null
+	for ch in ui.page_box.get_children():
+		if ch.has_method("_set_tab"): cradle_yard = ch
+	var broker_txt := ""
+	var market_txt := ""
+	if cradle_yard != null:
+		cradle_yard._set_tab("broker")
+		await settle()
+		broker_txt = _all_text(ui.page_box)
+		cradle_yard._set_tab("market")
+		await settle()
+		market_txt = _all_text(ui.page_box)
+		cradle_yard._set_tab("drydock")
+		await settle()
+	check(broker_txt.contains("BIO-SHIPS TO GROW") and broker_txt.contains("Grow for "),
+		"Chorus Bio-ship Broker lists BIO-SHIPS TO GROW with Grow orders")
+	for pair in [[cradle_txt, "Growth Bay"], [broker_txt, "Bio-ship Broker"], [market_txt, "Graft Market"]]:
+		var low := str(pair[0]).to_lower()
+		check(not low.contains("shipyard") and not low.contains("spawning dock") and not low.contains("brood") and not low.contains("refit"),
+			"Chorus %s tab contains zero shipyard, refit, spawning dock, or brood" % pair[1])
 
 	# 4d. Chorus eatCore modal
 	c.show_modal("eatCore", {"cores": [c.PATRONS.keys()[0]]}, [["eatCore", c.PATRONS.keys()[0], 1], ["refuseCoreEat", "", 1]])

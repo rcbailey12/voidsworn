@@ -58,9 +58,9 @@ Yes, unanimously, and the foreground V2 work strengthens it. Planets, asteroids,
 ## Council record
 
 - Rey blind leg: legs/issue-2156/leg_rey.md (written before the external legs, without reading Neon's backdrop review).
-- DeepSeek: legs/issue-2156/leg_deepseek.md. Chat: https://chat.deepseek.com/a/chat/s/6d87ebb8-dd67-41af-a0fa-dde72e0fc33f
-- Qwen (Qwen4-Max): legs/issue-2156/leg_qwen.md. Chat: https://chat.qwen.ai/c/36153a09-6018-464c-86aa-90b200e212b3
-- Gemini on Hydrogen (Flash seat): legs/issue-2156/leg_gemini.md. Chat: https://gemini.google.com/app/ac6dc7e537ff5d84
+- DeepSeek: legs/issue-2156/leg_deepseek.md. Chat: (private chat link removed)
+- Qwen (Qwen4-Max): legs/issue-2156/leg_qwen.md. Chat: (private chat link removed)
+- Gemini on Hydrogen (Flash seat): legs/issue-2156/leg_gemini.md. Chat: (private chat link removed)
 - Grok: legs/issue-2156/leg_grok.md (seat empty, bot wall).
 
 Not checked:

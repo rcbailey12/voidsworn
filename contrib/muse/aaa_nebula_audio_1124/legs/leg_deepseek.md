@@ -1,6 +1,6 @@
 # Leg: DeepSeek (DeepThink on, Search off), issue 2061
 
-Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified before sending and again after generation (Search had started ON and was clicked off). The first paste became a file chip; the browser used "Paste original" to restore plain text and verified no attachment before sending. Chat: "Nebula volume and ambience plan", https://chat.deepseek.com/a/chat/s/6092139c-6662-4fae-80c3-4e3e074755e6
+Gate record: New chat, account already signed in. DeepThink ON and Search OFF verified before sending and again after generation (Search had started ON and was clicked off). The first paste became a file chip; the browser used "Paste original" to restore plain text and verified no attachment before sending. Chat: "Nebula volume and ambience plan", (private chat link removed)
 Chair note: en dashes in the model's numeric ranges are normalized to hyphens in this copy to meet the repo's no-dash rule. Wording is otherwise verbatim.
 
 Response verbatim (dash-normalized):

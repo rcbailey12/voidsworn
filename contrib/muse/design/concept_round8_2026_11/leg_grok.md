@@ -1,6 +1,6 @@
 # Leg: Grok (ideation), issue #515
 
-Chair header: landed Nov 11, 2026 (browser task ran 13:44 to 13:47 CST, signed in as Ryan Bailey, no refusal, no rewording needed). Clean ideation leg, convergent with Flash: same per-ship risks (crystal patch reading as a fill, escort dropped or shrunk, style pass becoming a shape change on S9/E9/E10, G17 lenses reverting to bolted pods) and the same verdict, ithar_G17 hardest because the grown-lens change must survive both views. Its sheet guard (a true flat re-projection of the accepted beauty, escort only if the beauty carries one) is adopted as a chair rule for the prompts.
+Chair header: landed Nov 11, 2026 (browser task ran 13:44 to 13:47 CST, signed in to the owner's account, no refusal, no rewording needed). Clean ideation leg, convergent with Flash: same per-ship risks (crystal patch reading as a fill, escort dropped or shrunk, style pass becoming a shape change on S9/E9/E10, G17 lenses reverting to bolted pods) and the same verdict, ithar_G17 hardest because the grown-lens change must survive both views. Its sheet guard (a true flat re-projection of the accepted beauty, escort only if the beauty carries one) is adopted as a chair rule for the prompts.
 
 ---
 

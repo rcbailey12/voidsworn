@@ -1,4 +1,4 @@
-# Leg: Grok (grok.com, default mode; signed in via Continue with Google by Ryan in-browser after the first environment lost the earlier sign-in; Nov 13, 2026, 11:09-11:22 CST)
+# Leg: Grok (grok.com, default mode; signed in with the owner's Google account by Ryan in-browser after the first environment lost the earlier sign-in; Nov 13, 2026, 11:09-11:22 CST)
 
 (Worker note: the answer has no separate fleet-or-refinery-first paragraph.)
 

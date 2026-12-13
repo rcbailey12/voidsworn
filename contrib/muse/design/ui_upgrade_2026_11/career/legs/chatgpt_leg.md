@@ -1,6 +1,6 @@
 # ChatGPT leg, Career round (issue 794)
 
-Run Nov 15, 2026, about 10:33 to 10:41 CST. ChatGPT chat (not Work), GPT-6 at High thinking, picker verified before sending and after the answer finished. Chat: https://chatgpt.com/c/6af9df24-fba0-83ea-a491-732d344dfbcf
+Run Nov 15, 2026, about 10:33 to 10:41 CST. ChatGPT chat (not Work), GPT-6 at High thinking, picker verified before sending and after the answer finished. Chat: (private chat link removed)
 Pack: design_pack_career.txt. Answer below is verbatim.
 
 ---

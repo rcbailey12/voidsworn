@@ -1,4 +1,4 @@
-# Issue 935 leg: Grok (free grok.com, Fast mode, verified before submitting; signed in as Ryan Bailey; em and en dashes in the original normalized to hyphens per the repo no-dash rule)
+# Issue 935 leg: Grok (free grok.com, Fast mode, verified before submitting; signed in to the owner's account; em and en dashes in the original normalized to hyphens per the repo no-dash rule)
 
 # Glasswright (ithar) Paint Stack Spec
 

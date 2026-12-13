@@ -1,6 +1,6 @@
 # #429 leg: Flash (ideation seat), screened summary
 
-Run: Nov 10, 2026 21:17-21:21 CST, Gemini, picker "All-around help 3.8 Flash". No sign-in verification appeared. Chat: https://gemini.google.com/app/a0bcccdde2bea5c2
+Run: Nov 10, 2026 21:17-21:21 CST, Gemini, picker "All-around help 3.8 Flash". No sign-in verification appeared. Chat: (private chat link removed)
 
 Chair screening. This file is a summary; the full text lives in the chat above. Flash over-delivered: full sheet and beauty prompts for all eighteen variations, not just risks. The drafts are strong and mostly paste-ready (closed weapon sets with counts and places, proportions as numbers, sheet spec repeated correctly), and the chair prompts draw on them. Two errors caught and NOT carried:
 

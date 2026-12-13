@@ -15,5 +15,6 @@ assets/ships/*/
 !world/detail/mm_trial/*.png.import
 # Issue 3531: UI-F2 9-patch chrome PNGs require lossless compression and mipmaps disabled for crisp borders.
 !ui/theme/ui_f2/*.png.import
+!ui/theme/t3/*.png.import
 # Godot 4 regenerates .uid files; the repo does not track new ones.
 *.uid

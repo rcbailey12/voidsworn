@@ -3581,6 +3581,12 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"board":
 			var res := str(e["result"])
 			var who := _who(e["unit"])
+			if res == "lost":   # issue 3837: an on-board effect killed the target or the boarder before the crossing
+				if str(e.get("why", "")) == "boarder":
+					_log("%s is destroyed before its boarders can cross to %s." % [_name(e["unit"]), _name(e["target"])], who)
+				else:
+					_log("%s is destroyed before %s's boarders can cross." % [_name(e["target"]), _name(e["unit"])], who)
+				return
 			if res == "capture":
 				_log("Boarding parties from %s take %s. It now fights for %s." % [_name(e["unit"]), _name(e["target"]), "you" if _side(e["unit"]) == "player" else "the enemy"], who)
 				_float(e["target"], "Captured", Color("#ffb23e"), -30)

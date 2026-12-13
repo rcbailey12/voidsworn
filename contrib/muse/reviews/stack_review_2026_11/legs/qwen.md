@@ -1,6 +1,6 @@
 # Qwen leg (writer) - AI stack review, Nov 7, 2026
 
-- Chat: https://chat.qwen.ai/c/70ff991a-4665-4795-aa6a-d97a7cacb961
+- Chat: (private chat link removed)
 - Gates (confirmed by the runner): selector showed Qwen3.8-Max before sending; chat header still showed Qwen3.8-Max after generation. Single response generated (no parallel pair offered). No CAPTCHA.
 - Chair note: the leg's own header dates itself "8 Nov 2026"; the run happened Nov 7, 2026 (Chicago). Date slip only; content tracks the pack.
 - Filed verbatim below (dash-normalized by the chair).

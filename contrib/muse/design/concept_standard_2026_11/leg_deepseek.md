@@ -1,6 +1,6 @@
 # #398 leg: DeepSeek (writer)
 
-Run record: Nov 10, 2026 09:22-09:27 CST, cloud browser, signed out, DeepThink ON and Search OFF verified before and after sending. Chat: https://chat.deepseek.com/a/chat/s/2156ce84-8574-413c-a2f6-6bd4feb35190. PACK.md attached via the grant only.
+Run record: Nov 10, 2026 09:22-09:27 CST, cloud browser, signed out, DeepThink ON and Search OFF verified before and after sending. Chat: (private chat link removed). PACK.md attached via the grant only.
 
 Chair screening notes: a clean leg, closely tracked to the pack, no invented evidence. Adopted: the prow overhang definition (forward-most hull point to the forward end of the deck edge line, overhang 0 plus prow rake if the deck edge runs to the tip), the engine-end inset rule, far-side guns dashed in the side view, the traced-view fail rule, and "the winning view gives the number for judgement, but the sheet still fails until corrected." Its 1 percent dimension tolerance was not adopted (the chair sets 2 percent for generated sheets; dissent recorded in the synthesis notes).
 

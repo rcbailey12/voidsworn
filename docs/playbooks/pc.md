@@ -518,6 +518,17 @@ Both scans run after the existing cleanup steps and use the time left in the run
 the backup in progress, then logs the first backup it could not start. A live run saves that name in
 `janitor_resume.txt` so the next run starts there and wraps around after the other lanes.
 
+Both scans report candidate counts even when they remove nothing. The ship scan counts jobs with a marker
+but no repo separately and gives a reason for each checkout it keeps. Only backups older than the newest
+three in each lane are candidates. If the count is zero, check `lane_tools_refresh.txt` for earlier rotations.
+The report gives the count seen when a pause, free-space target, time cap or busy refresh lock stops a scan.
+It also says when the janitor skipped the run before scanning.
+
+For TEMP folders that another account owns or the janitor cannot read, the report lists the five owners with
+the most blocked folders and the ten largest folders by readable bytes. It gives the account name or ID when
+available and flags incomplete sizes. This read-only walk skips links, leaves permissions alone and adds
+nothing to the space freed.
+
 - A job with `ship_job_running.bat` and an `out\result.txt` ship receipt can lose only its plain `repo` clone on branch
   `shipjob`. The receipt must have a final PASS or FAIL and be untouched for more than 72 hours. Running processes,
   pending or running queue scripts, live waiters, locks, pause, links and the Board keep list protect the job.
@@ -643,6 +654,13 @@ labelled crops and contact sheet go to relay-2 on `pc-out-r547-<faction>-<MMDD>`
 hashes from before and after the run. Dated `fleet_review_MMDD` downloads keep their date on retries.
 For a green branch before merge, set `LB_TOOL_REF` to its checked head so
 the bench loads the version that supports Colab review exports.
+
+After Ryan's faction OK is recorded in #3245, the Board clears overlapping build copies and queues
+`publish_ship.bat "FULL_RUN_PATH" "SELECTION" COMMIT --colab-run` with the full bake SHA on main.
+Use a faction ID or a comma list of recipe IDs quoted in `cmd.exe`. Every selected ship must verify, even in a stopped run.
+The job backs up each hull, checks the install and refreshes the selected ships together. A failed import,
+an incomplete cache or a failed readback rolls back the whole selection before any ship is sealed.
+Find each undo in `build\godot\_replaced\CODE_<stamp>\UNDO_CODE.bat`. Station and Outpost need their separate production install.
 
 ### Tracked waiter daemon (issue 3517)
 

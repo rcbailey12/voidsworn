@@ -1,5 +1,5 @@
 > Qwen leg for issue 2414: BLOCKED on the Qwen4-Max daily limit, Nov 29, 2026 ~22:47 CST. No leg text exists.
-> Chat (keep this tab open to resume): https://chat.qwen.ai/c/56226e60-a8ca-40db-bb6a-26387c8653af
+> Chat (keep this tab open to resume): (private chat link removed)
 > Gate: Qwen4-Max verified in the selector before turn 1 and in the header after every generation through file 10. No substitution was made; the runner stopped per the two-gate rule when the limit hit.
 > What got in: turn 1 brief pasted verbatim + files 1-5 attached (death_table.json, death_table_check.js, deaths_and_hits.md, factions.md, plan_ship_exteriors.md), model acknowledged by name. Turn 2: file 6 attached, files 7-10 pasted as text (destruction_synthesis.md, destruct_v2.py, destruct_v2_selftest.py, destruct_v2_tests.js), model confirmed files 1-10 complete. Turn 3: file 11 (death_table_tests.js) pasted and visible, but no model reply: Qwen answered "You've reached today's Qwen4-Max limit. Upgrade your membership or switch to another model above to continue." Send is disabled; the notice persisted after reload.
 > Not delivered: files 12-15 (faction_looks.json, tables_excerpt.json, ships_destruct_v2_section.md, destruct_v2_wiring.md), the all-15 confirmation, the leg itself.

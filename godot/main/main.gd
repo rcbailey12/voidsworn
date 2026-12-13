@@ -28,7 +28,7 @@ const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 signal battle_done(result: Dictionary)
 
 var args := {}
-var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false}
+var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false, "colorblind": false}
 var title: CanvasLayer
 var battle: Node
 var campaign: Node
@@ -584,6 +584,12 @@ func _apply_settings() -> void:
 	WORLD_BAKE.bc7_enabled = settings.get("world_bc7", false) == true and world_bc7_available()
 	# issue 3067: "Always show height lines" (off: the drop-line under a raised hull shows only on hover, select or planning)
 	load("res://render/line_style.gd").always_drop = settings.get("height_lines_always", false) == true
+	# issue 1454 CB-1: colorblind mode gives the board's red and orange ring roles their own line shapes and safe colours
+	var colorblind: bool = settings.get("colorblind", false) == true
+	for b in [battle, showcase]:
+		if b != null and is_instance_valid(b) and "board" in b and b.board != null and is_instance_valid(b.board):
+			b.board.set_colorblind(colorblind)
+	load("res://render/board.gd").colorblind = colorblind
 	# the player's UI scale (R2, ui_spec.md 4.4): the Settings entry writes settings["ui_scale"], a missing key reads as 1.0
 	load("res://ui/ui_scale.gd").set_player(settings.get("ui_scale", 1.0))
 	# screenshot and capture jobs keep the window the command line asked for (--resolution), so every frame is one size

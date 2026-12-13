@@ -233,7 +233,7 @@ auto-merge command in 2.2.** Why: commit
 
 | Work | Seat | Why |
 |---|---|---|
-| Board: reviews, merges, specs, visual calls, picks put to Ryan | Board role (current occupant in HANDOFF.md section 0) | judgement is the bottleneck (R128, R194) |
+| Board: reviews, merges, specs, backlog plans and their ranking, visual calls, picks put to Ryan | Board role (current occupant in HANDOFF.md section 0); Muse may review a Board plan from outside, never write it (R580) | judgement is the bottleneck (R128, R194); "Can't you rank that plan, no muse? ... Muse should be outside reviews" (R580, Ryan Dec 13 2026) |
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026); the Blender runs that need the PC go to Codex lanes | Ryan picked Opus for Blender (R205); "yes opus for builds" (R557) |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus worker threads (R557) | Reserve Opus for the work that needs its judgement (R206, R242); Opus usage reset Dec 6 (R557) |
 | Well-specified code: rules, tests, scripts, screens to a spec | Small, exact, cheap fixes: DeepSeek V4.1 Flash workhorse on the PC until its API credit runs out (R519, R557); other well-specified code: Opus worker threads (R557) | "If not finish it out" (R557, Ryan Dec 6 2026 20:14 UTC); "yes opus for builds" (R557) |
@@ -388,6 +388,9 @@ review-01, review-02, review-03. PR reviews open with one verdict line naming th
 2.12 **Outside agents work in contrib/<agent>/; Muse may deliver low-code fixes (text, data, tests, tools, docs) as pull
 requests; a rules or data change is made in Godot only (3.1).** Why: "keep muse cooking" (R81); Godot is the only rules
 source since R405 (the browser twin is retired). Set: Ryan, Nov 2 (R81); Ryan, Nov 22 (R405). Ids: R81, agents-15, muse-06.
+Review records keep the model, settings and dates but never an account name or email, a sign-in line or a private web-chat
+link (write "the owner's account" and "(private chat link removed)"); `contrib/opus/tools/private_details_check.js` fails them
+under contrib/ and docs/. Why: the repo is public (Neon board audit Dec 13, issue 3831). Set: Board, Dec 13 2026.
 
 2.13 **A job's scope lists every folder its earlier runs touched, and every baked picture keeps its bake script in the repo.**
 Why: PR 327 merged without its bake scripts (R157). Set: Board.

@@ -1,6 +1,6 @@
 # Qwen leg, issue 201
 
-Gates: PASSED both ends. Gate 1: fresh chat defaulted to Qwen3.7-Plus; the runner selected Qwen3.8-Max and verified the selector showed it before attaching and before sending. An Access Verification slider appeared during the send attempt; after it was cleared, the runner re-verified the selector still showed Qwen3.8-Max and the pack was still attached. Gate 2: the chat header still showed Qwen3.8-Max after generation completed. Chat: https://chat.qwen.ai/c/1434d766-3047-45a4-a42e-f60bcb7f1e14. Filed raw below; multiplication dots lost in a few rendered formulas (for example "sqrt(200000.20.8)") are the chat rendering's, and the intended arithmetic is recoverable from the values given. Screening is in the chair synthesis.
+Gates: PASSED both ends. Gate 1: fresh chat defaulted to Qwen3.7-Plus; the runner selected Qwen3.8-Max and verified the selector showed it before attaching and before sending. An Access Verification slider appeared during the send attempt; after it was cleared, the runner re-verified the selector still showed Qwen3.8-Max and the pack was still attached. Gate 2: the chat header still showed Qwen3.8-Max after generation completed. Chat: (private chat link removed). Filed raw below; multiplication dots lost in a few rendered formulas (for example "sqrt(200000.20.8)") are the chat rendering's, and the intended arithmetic is recoverable from the values given. Screening is in the chair synthesis.
 
 ---
 
