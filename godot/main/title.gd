@@ -459,7 +459,8 @@ const SETTINGS_CHOICES := {
 	"fps_cap": [[0.0, "Off"], [60.0, "60"], [120.0, "120"], [144.0, "144"]],
 }
 const SLIDER_DEFAULTS := {"effects_volume": 1.0, "tactical_volume": 1.0}   # issue 2034: the mix as it was; the others start at 0.7
-const KEY_BINDINGS_TEXT := "Configure"
+const KEY_BINDINGS_TEXT := "View keys"   # says what it does until #1454 KEY-1 adds rebinding (Artoo on PR 3916)
+const KEY_TOPIC := "Keys"   # How to play's key list (campaign_ui.gd HELP)
 var _settings_focus := ""   # the setting whose control takes focus when the panel is rebuilt (the UI scale row)
 var _ctrl_w := 0.0
 # ST-4 rows are evenly spaced: the mock's 47 design px, closed up only as far as a window's height needs (Larger at 1080
@@ -841,7 +842,8 @@ func _slider(t: String, key: String, lo: float, hi: float, line := true) -> Cont
 
 
 # Key bindings (ST-4, at the foot of Battle): a value box that opens the key screen. Until #1454 KEY-1 builds the
-# rebinding screen behind it, it opens How to play, which lists every key; KEY-1 replaces open_key_bindings().
+# rebinding screen behind it, it reads View keys and opens How to play straight on its Keys topic; KEY-1 replaces
+# open_key_bindings() and the label.
 func _key_bindings(t: String, key: String, line := true) -> Control:
 	var b := Button.new()
 	b.text = KEY_BINDINGS_TEXT
@@ -854,7 +856,7 @@ func _key_bindings(t: String, key: String, line := true) -> Control:
 func open_key_bindings() -> void:
 	_close_settings()
 	if main != null and main.has_method("new_run"):
-		main.new_run({"screen": "help"})
+		main.new_run({"screen": "help", "help_topic": KEY_TOPIC})
 
 
 # main's decorative battle is ready behind the menu: the sky picture fades out over it, the shade stays for the menu
