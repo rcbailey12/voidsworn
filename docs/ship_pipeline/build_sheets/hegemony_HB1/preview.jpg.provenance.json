@@ -1,0 +1,57 @@
+{
+  "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "preview.jpg",
+  "date": "2026-12-13T22:09:16Z",
+  "sources": [
+    {
+      "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "preview.jpg",
+      "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "sheet built",
+      "date": "2026-12-13T22:09:12Z",
+      "image_sha256": "3ac980fab5fe84bf432b0e283e4d32a9f95710348b3c479185c4621c55a05b4f",
+      "sources": [
+        {
+          "source_commit": "fe375b9cd8b53f80deb8f1a116a2f78e79418f75",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "sheet built"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    671,
+    216,
+    720
+  ],
+  "strip_size": [
+    216,
+    49
+  ],
+  "strip_sha256": [
+    "7689ab2eccebbfc80ad03f9e567d9215b4bf7fc344781067941988473644b6ca"
+  ],
+  "stamp_template_sha256": "ab5b61db41e2e099d6d848ca71922db920b37247c354e32257665bfbce800eb7",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAANgAAAAxCAIAAAA3CfDwAAAAoElEQVR4nO3SMREAIBDAsAc9HP7lIYMOiYIOXefcgd/27wCYMSIRRiTBiCQYkQQjkmBEEoxIghFJMCIJRiTBiCQYkQQjkmBEEoxIghFJMCIJRiTBiCQYkQQjkmBEEoxIghFJMCIJRiTBiCQYkQQjkmBEEoxIghFJMCIJRiTBiCQYkQQjkmBEEoxIghFJMCIJRiTBiCQYkQQjkmBEEoxIwgNNIQDoNrRnPQAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "79ac70a8b746625d7de3c9934959e8b5f875c3ae9a13c2b67afe65f0ee2dc776"
+}

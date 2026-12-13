@@ -12,7 +12,7 @@
 //   1 job branch, no PR: a branch that auto_pr's branch policy covers (tools/ci/plan.js routes), whose tip commit is the head of no pull request
 //     on that branch in any state and whose issue has no open non-look build PR (tools/ci/pr_dedup.js, issue 3512), with a tip dated 15 minutes
 //     to 14 days ago (REST exposes commit time, not push time).
-//     Live mode confirms the tip is ahead of the default branch before reporting or dispatching it.
+//     Check merged heads too: a squash can leave the original tip ahead even after delivery.
 //   2 partial runs: <branch>-partial older than 24 hours whose full branch does not contain the partial tip.
 //   3 open PRs: green and untouched for 12 hours (waiting on a merge), red for 24 hours (waiting on a fix).
 //   4 job issues closed as done in the last 7 days that no merged pull request names.
@@ -27,7 +27,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const waiting = require('./waiting_work.js');
 const pcStatus = require('./pc_status_check.js');
-const { findOpenBuildPrForBranch } = require('../../../tools/ci/pr_dedup.js');
+const { findOpenBuildPrForBranch, parseIssueBranch, isReviewRecordArm } = require('../../../tools/ci/pr_dedup.js');
 
 const HOUR = 3600e3;
 const SEAT_PREFIX = /^(codex|work|opus|muse|neon|claude|deepseek|sonnet)\//;
@@ -64,8 +64,10 @@ const hrs = h => (h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
 
 // data: { branches: [{name, sha, date}], pulls: [{number, state, merged_at, updated_at, head, head_sha, title, checks}],
 //         issues: [{number, state_reason, closed_at, labels, title}], comments: [{issue, user, created_at, body}] }
-function analyze(data, patterns, now, containsPartial = () => false) {
+function analyze(data, patterns, now, containsPartial = () => false, defaultBranch = 'main') {
   const localPulls = data.pulls.filter(p => p.local_head !== false);
+  // Head repo can be null after deletion. An identical commit merged into main under any ref is delivered.
+  const mergedHeads = new Set(data.pulls.filter(p => p.merged_at && (!p.base || p.base === defaultBranch)).map(p => p.head_sha));
   const prHeads = new Set(localPulls.map(p => p.head + ':' + p.head_sha));
   const openHeads = new Set(localPulls.filter(p => p.state === 'open').map(p => p.head));
   const out = { noPr: [], unseen: [], partial: [], green: [], red: [], closedNoPr: [], afterMerge: [] };
@@ -80,7 +82,7 @@ function analyze(data, patterns, now, containsPartial = () => false) {
       if (!recovered) out.partial.push({ branch: b.name, age: a });
       continue;
     }
-    if (prHeads.has(b.name + ':' + b.sha) || openHeads.has(b.name)) continue;
+    if (mergedHeads.has(b.sha) || prHeads.has(b.name + ':' + b.sha) || openHeads.has(b.name)) continue;
     if (!Number.isFinite(a) || a < 0.25 || a > 14 * 24) continue;
     if (covered(patterns, b.name)) {
       if (!findOpenBuildPrForBranch(b.name, localPulls)) {
@@ -125,11 +127,13 @@ function report(r, now, dispatched) {
   if (r.pc) L.push(pcStatus.reportPc(r.pc), '');
   if (r.waiting || r.pc) L.push('# Done but not moving', '');
   const sec = (title, rows, fmt) => { L.push(`## ${title} (${rows.length})`, ''); for (const x of rows) L.push('- ' + fmt(x)); if (!rows.length) L.push('- none'); L.push(''); };
-  sec('Job branches with no pull request', o.noPr, x => `${x.branch} (${x.sha.slice(0, 8)}, tip ${hrs(x.age)} old)${dispatched.includes(x.branch) ? ': sent back through auto-pr' : ''}`);
+  sec('Job branches with no pull request', o.noPr, x => `${x.branch} (${x.sha.slice(0, 8)}, tip ${hrs(x.age)} old)${x.manual ? ': check by hand, this arm diverged and related work merged' : dispatched.includes(x.branch) ? ': sent back through auto-pr' : ''}`);
   sec('Seat branches auto-pr never sees (open a PR by hand or rename)', o.unseen, x => `${x.branch} (${x.sha.slice(0, 8)}, tip ${hrs(x.age)} old)`);
   sec('Partial runs nobody finished', o.partial, x => `${x.branch} (${hrs(x.age)} old)`);
-  sec('Green pull requests waiting on a merge', o.green, x => `#${x.pr} ${x.title} (untouched ${hrs(x.age)})`);
-  sec('Red pull requests waiting on a fix', o.red, x => `#${x.pr} ${x.title} (untouched ${hrs(x.age)})`);
+  // A held PR or an unresolved review must not also read as ready to merge.
+  const active = x => !r.waiting?.heldPrs.includes(x.pr) && !r.waiting?.needsFix.some(f => f.pr === x.pr);
+  sec('Green pull requests waiting on a merge', o.green.filter(active), x => `#${x.pr} ${x.title} (untouched ${hrs(x.age)})`);
+  sec('Red pull requests waiting on a fix', o.red.filter(active), x => `#${x.pr} ${x.title} (untouched ${hrs(x.age)})`);
   sec('Job issues closed as done with no merged pull request', o.closedNoPr, x => `#${x.issue} ${x.title} (closed ${hrs(x.age)} ago)`);
   sec('Comments posted after a merge', o.afterMerge, x => `#${x.pr} ${x.user} at ${x.at.slice(0, 16)}: ${x.first}`);
   return L.join('\n');
@@ -146,7 +150,7 @@ function fetchGithub(repo, now, request = gh) {
   if (!defaultBranch) throw new Error('Could not read the default branch for ' + repo);
   const refs = jsonLines(request(['api', `repos/${repo}/branches?per_page=100`, '--paginate', '--jq', '.[] | {name, sha: .commit.sha}']));
   const pulls = jsonLines(request(['api', `repos/${repo}/pulls?state=all&per_page=100&sort=updated&direction=desc`, '--paginate', '--jq',
-    `.[] | {number, state, merged_at, updated_at, head: .head.ref, head_sha: .head.sha, title, body, local_head: (((.head.repo.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})}`]));
+    `.[] | {number, state, merged_at, updated_at, created_at, head: .head.ref, head_sha: .head.sha, base: .base.ref, title, body, local_head: (((.head.repo.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})}`]));
   const patterns = branchPatterns(fs.readFileSync(autoPrPath, 'utf8'));
   const localPulls = pulls.filter(p => p.local_head);
   const coveredHeads = new Set(localPulls.map(p => p.head + ':' + (p.state === 'open' ? '' : p.head_sha)));
@@ -162,8 +166,9 @@ function fetchGithub(repo, now, request = gh) {
   }
   for (const p of pulls) {
     if (p.state !== 'open') continue;
-    p.checks = request(['api', `repos/${repo}/commits/${p.head_sha}/check-runs?check_name=All%20checks&filter=latest`,
-      '--jq', '[.check_runs[] | select(.app.slug == "github-actions")] | if length == 0 then "none" else (sort_by(.started_at, .id) | last | .conclusion // "pending") end']).trim();
+    const check = request(['api', `repos/${repo}/commits/${p.head_sha}/check-runs?check_name=All%20checks&filter=latest`,
+      '--jq', '[.check_runs[] | select(.app.slug == "github-actions")] | if length == 0 then "none" else (sort_by(.started_at, .id) | last | [.conclusion // "pending", .completed_at] | @tsv) end']).trim();
+    [p.checks, p.green_at] = check.split('\t');
   }
   const issues = jsonLines(request(['api', `repos/${repo}/issues?state=closed&since=${since}&per_page=100`, '--paginate', '--jq',
     '.[] | select(.pull_request == null) | {number, title, state, state_reason, closed_at, labels: [.labels[].name]}']));
@@ -177,11 +182,16 @@ function fetchGithub(repo, now, request = gh) {
     } catch {
       return false;
     }
-  });
+  }, defaultBranch);
   const base = encodeURIComponent(defaultBranch);
   const compare = x => {
-    const raw = request(['api', `repos/${repo}/compare/${base}...${x.sha}?per_page=1`, '--jq', '.ahead_by']).trim();
+    const [raw, status] = request(['api', `repos/${repo}/compare/${base}...${x.sha}?per_page=1`, '--jq', '[.ahead_by, .status] | @tsv']).trim().split('\t');
     if (!/^\d+$/.test(raw)) throw new Error('Could not check whether ' + x.branch + ' is ahead of ' + defaultBranch);
+    // A divergent side arm with no PR history may only be partly incorporated (#3757).
+    // Keep it visible. A new head on a known branch and independent look arms still get their PRs.
+    const arm = parseIssueBranch(x.branch)?.arm;
+    if (status === 'diverged' && arm && !isReviewRecordArm(arm) && !localPulls.some(p => p.head === x.branch) &&
+        pulls.some(p => p.merged_at && p.base === defaultBranch && parseIssueBranch(p.head)?.issue === x.issue)) x.manual = true;
     return Number(raw) > 0;
   };
   r.out.noPr = r.out.noPr.filter(compare);
@@ -195,8 +205,16 @@ function fetchGithub(repo, now, request = gh) {
 function dispatch(repo, defaultBranch, candidates, request = gh) {
   const sent = [];
   const failed = [];
-  for (const x of candidates.slice(0, 20)) {
+  for (const x of candidates.filter(x => !x.manual).slice(0, 20)) {
     try {
+      // The sweep takes minutes. Don't dispatch a moved branch or a tip delivered during the scan.
+      const head = request(['api', `repos/${repo}/commits/${encodeURIComponent(x.branch)}`, '--jq', '.sha']).trim();
+      if (head !== x.sha) continue;
+      const ahead = request(['api', `repos/${repo}/compare/${encodeURIComponent(defaultBranch)}...${head}?per_page=1`, '--jq', '.ahead_by']).trim();
+      if (!/^[1-9]\d*$/.test(ahead)) continue;
+      const merged = request(['api', `repos/${repo}/commits/${head}/pulls?per_page=100`, '--paginate', '--jq',
+        `.[] | select(.merged_at and .base.ref == ${JSON.stringify(defaultBranch)} and .head.sha == ${JSON.stringify(head)}) | .number`]);
+      if (merged.trim()) continue;
       // Run main's workflow. The orphaned branch may predate workflow_dispatch and must not supply its own workflow.
       request(['api', '-X', 'POST', `repos/${repo}/actions/workflows/auto_pr.yml/dispatches`,
         '-f', `ref=${defaultBranch}`, '-f', `inputs[branch]=${x.branch}`, '--silent']);

@@ -24,6 +24,9 @@ try {
   assert.strictEqual(scan([positive], { hard: [], word: ['relic'] }).length, 2);
   assert.strictEqual(scan([positive], { hard: [], word: ['relic'] }, { 'positive.js': ['relic'] }).length, 0);
   assert(patterns().hard.includes(retired));
+  const { word } = patterns();
+  for (const term of ['hyperdrive', 'relic', 'Nemesis', 'Sinking', 'Salvage rig']) assert(word.includes(term), term);
+  assert(!word.some(term => /[()]/.test(term)), 'vocabulary notes are not search terms');
   fs.writeFileSync(negative, 'const label = "the Hollow Sun";');
   assert(!patterns().hard.includes('the Hollow'));
   assert.deepStrictEqual(scan([negative], patterns()), []);

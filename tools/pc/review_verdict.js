@@ -42,7 +42,15 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes }, run = gh) {
     post(`repos/${REPO}/issues/${pr}/comments`, { body });
     return reason;
   }
-  if (!['MERGE', 'APPROVE'].includes(verdict)) return comment('Verdict posted without approval.');
+  // Keep Neon's exact verdict in the first line for the waiting-work list.
+  const approves = ['MERGE', 'APPROVE'].includes(verdict) || (reviewer === 'neon' && verdict === 'PASS');
+  if (!approves) {
+    const result = comment('Verdict posted without approval.');
+    if (verdict === 'FIX FIRST' && info.auto_merge) {
+      throw new Error('FIX FIRST posted. Auto-merge was already enabled. Alert the Board to turn it off immediately. Do not repost.');
+    }
+    return result;
+  }
   if (signoff === 'hold-for-ryan') return comment('Verdict posted without approval. Waiting for Ryan.');
   if (!eligible(info)) {
     return comment('Verdict posted without approval. Only ready, same-repo PRs into main can auto-merge here.');

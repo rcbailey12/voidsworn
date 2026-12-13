@@ -381,6 +381,7 @@ enforced by `contrib/opus/tools/overnight_export_tests.js`), and `tools/pc/jobs/
 and runs `janitor.ps1 --after-export` to clear stale candidate folders (PR #3734, issue 3727). The floor defaults
 to 30 GiB (`min_free_gb` in `work217/runner_settings.txt` overrides it). The waiter's `waiting_deps` default of 42 GB and the shift reserve in HANDOFF section 0 are separate
 checks (RULEBOOK 3.4).
+For a GPU job with no Godot checkout or slot, such as the Board's `lw_drive_plume` Blender re-bake (#3904), put `set "PC_SETUP_GIB=1"` on its own line in the job bat to book 1 GiB for setup. Use the job's actual size. A checkout or slot request with that declaration is refused.
 The RAM floor is 8 GiB after the admitted need, set by `ramFloorGb` for all PC launchers (R539).
 A job preparing to use the GPU reserves its admitted
 memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
@@ -659,6 +660,8 @@ saved export and the job prints which selected ships are missing. It rebuilds th
 copy of the installed fleet, then takes one true-pixel crop per hull at cameras 26 and 170. Each faction's
 labelled crops and contact sheet go to relay-2 on `pc-out-r547-<faction>-<MMDD>`, with both shared build manifest
 hashes from before and after the run. Dated `fleet_review_MMDD` downloads keep their date on retries.
+Each attempt keeps its own `<faction>-<first 12 hex of bench ID>` folder. Each verified upload prints `R547 RELAY <faction> <40-hex commit> <folder>` and saves the same line in the output's `relays.txt`.
+If upload fails, run `colab_review_bench.bat --resume "<failed bench home>"` within 24 hours to retry from the saved pictures without rendering again.
 For a green branch before merge, set `LB_TOOL_REF` to its checked head so
 the bench loads the version that supports Colab review exports.
 

@@ -522,6 +522,18 @@ def _call_args(text, start):
 
 # Issue 1567: save_png(image, path, stage) and save_jpg(image, path, quality, stage) have no default stage, so every call
 # names one. GDScript under godot/ fails to load without it; this also covers the scripts kept beside build sheets.
+ALIAS_RE = r'(?:const|var)\s+([A-Za-z_]\w*)\s*:?=?\s*(?:pre)?load\("res://tools/picture_provenance\.gd"\)'
+
+
+def uses_shared_writer(line, aliases):
+    """True when a save call on this line goes through picture_provenance.gd, by path or by a name the file binds to
+    it (const Provenance := preload("res://tools/picture_provenance.gd")). The alias form tripped the sweep twice on
+    Dec 13 (PRs 3873 and 3916) although it is the same shared writer."""
+    if 'picture_provenance.gd' in line:
+        return True
+    return any(re.search(r'\b' + re.escape(a) + r'\s*\.\s*save_(?:png|jpg)\s*\(', line) for a in aliases)
+
+
 def stage_unnamed_saves():
     missing = []
     files = subprocess.run(['git', '-C', str(ROOT), 'grep', '-l', 'picture_provenance.gd', '--', '*.gd'],
@@ -537,7 +549,7 @@ def stage_unnamed_saves():
 def unnamed_saves_in(text):
     # line numbers of shared writer calls in this GDScript text that do not pass every required argument
     found = []
-    aliases = re.findall(r'(?:const|var)\s+([A-Za-z_]\w*)\s*:?=?\s*(?:pre)?load\("res://tools/picture_provenance\.gd"\)', text)
+    aliases = re.findall(ALIAS_RE, text)
     receiver = r'(?:(?:pre)?load\("res://tools/picture_provenance\.gd"\)' + ''.join('|' + re.escape(a) + r'\b' for a in aliases) + ')'
     for m in re.finditer(receiver + r'\s*\.\s*save_(png|jpg)\s*\(', text):
         if len(_call_args(text, m.end())) < (3 if m.group(1) == 'png' else 4):
@@ -556,8 +568,10 @@ def checks(folder):
     for path in captures:
         if path.relative_to(ROOT).as_posix() in exceptions:
             continue  # Shared writer, game texture cache, and byte-for-byte loader fixture.
-        for number, line in enumerate(path.read_text(encoding='utf-8-sig').splitlines(), 1):
-            if re.search(r'\.save_(png|jpg)\(', line) and 'picture_provenance.gd' not in line:
+        text = path.read_text(encoding='utf-8-sig')
+        aliases = re.findall(ALIAS_RE, text)
+        for number, line in enumerate(text.splitlines(), 1):
+            if re.search(r'\.save_(png|jpg)\(', line) and not uses_shared_writer(line, aliases):
                 if path.name == 'station_check.gd' and '_mask.png' in line:
                     continue  # Numeric silhouette mask, never a review picture.
                 if path.relative_to(ROOT).as_posix() == 'godot/ui/battle/icons/make_silhouettes.gd' and '.save_png(OUTPUT.path_join(code + ".png"))' in line:
@@ -569,6 +583,10 @@ def checks(folder):
                 if path.relative_to(ROOT).as_posix() == 'godot/tools/ci/test/ship_pictures_export_check.gd' and 'jpg.save_jpg(project.path_join(FIXTURE_SHIP' in line:
                     continue  # 4x4 dummy hull textures seeded into the export fixture project (issue 3081), never a review picture.
                 unstamped_saves.append(str(path.relative_to(ROOT)) + ':' + str(number))
+    assert uses_shared_writer('\tif Provenance.save_png(img, p, stage, true) != OK:', ['Provenance'])
+    assert uses_shared_writer('\tpreload("res://tools/picture_provenance.gd").save_png(img, p, stage)', [])
+    assert not uses_shared_writer('\timg.save_png(p)', ['Provenance'])
+    assert not uses_shared_writer('\tif Other.save_png(img, p) != OK:', ['Provenance'])
     assert not unstamped_saves, 'capture saves bypass the shared stamp: ' + ', '.join(unstamped_saves)
     print('PASS capture save sweep: game, probes, recipe previews and tool captures use the shared writer')
     unnamed = stage_unnamed_saves()
