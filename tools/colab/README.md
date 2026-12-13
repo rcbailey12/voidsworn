@@ -40,17 +40,20 @@ A batch that stopped early (a strict **FAIL** or a stopped session) keeps its sa
 
 `tools/pc/publish_colab.py` takes the full main commit for the **publish** pin. A final run must match it exactly. Resolution tests are always refused, even with approval.
 
-Under R584 the Board can reuse a verified review bake after Ryan approves the views at cameras 26 and 170. Pass `--approval-ref https://github.com/rcbailey12/voidsworn/issues/3245#issuecomment-<id>` to the Python publisher. The current `publish_ship.bat` does not forward this option. The publisher reads the comment with `gh api` and checks that the repo owner recorded the OK for the **bake** pin and the selected ships. Put the following on its own line in that comment, replacing the placeholders.
+Under R584 the Board can reuse a verified review bake after Ryan approves the views at cameras 26 and 170. Pass `--approval-ref https://github.com/rcbailey12/voidsworn/issues/3245#issuecomment-<id>` after `publish_ship.bat ... --colab-run` or directly to the Python publisher. The publisher reads the comment with `gh api` and checks that the repo owner recorded the OK for the **bake** pin and the selected ships. Put the following on its own line in that comment, replacing the placeholders.
 
 ```text
 Ryan R547 OK <full bake SHA> <faction ID or comma-separated recipe IDs>
 ```
 
-The bake pin must be the publish pin or an earlier commit in its history. Each selected ship must be **CURRENT**, **CHECKS** or **PICTURES** at the publish pin. A missing OK, an unreadable comment or a single **REBAKE** stops the whole selection before any backup. The publish plan keeps both pins and the approval link.
+The bake pin must be the publish pin or an earlier commit in its history. Each selected ship must be **CURRENT**, **CHECKS** or **PICTURES** at the publish pin. A missing OK, an unreadable comment or a single unproved **REBAKE** stops the whole selection before any backup. The publish plan keeps both pins and the approval link.
 
 ## Which saved bakes a later fix makes stale
 
-The runner's resume fingerprint covers only a ship's recipe, build sheet and inventory, so a bake saved before a shared kit or pipeline fix still looks current. Before publishing or rebaking, run `python tools/colab/stale_bakes.py --pin <main sha> <run folders...>` (folders with `run_manifest.json`; without one, `label@<sha>=ship,ship`). It traces what feeds each saved ship from the runner's own steps at both pins (the step scripts and their imports, the ship's own files, its faction kit and the shared kit; selftests and docs never count) and prints **CURRENT**, **REBAKE** with the changed files, or **CHECKS** when only a check script changed. The last line lists the ships to rebake, ready for one fixed-ships folder. `--prove ship,ship` rebuilds those ships at both pins with the cloud proxy (512 px, 4 samples, export7; needs `BLENDER`) and calls an identical export **CURRENT (proved)**. `--why SHIP FILE` shows how a file reaches a ship. Self-test: `python tools/colab/stale_bakes_selftest.py`.
+The runner's resume fingerprint covers only a ship's recipe, build sheet and inventory, so a bake saved before a shared kit or pipeline fix still looks current. Before publishing or rebaking, run `python tools/colab/stale_bakes.py --pin <main sha> <run folders...>` (folders with `run_manifest.json`; without one, `label@<sha>=ship,ship`). It traces what feeds each saved ship from the runner's own steps at both pins (the step scripts and their imports, the ship's own files, its faction kit and the shared kit; selftests and docs never count) and prints **CURRENT**, **REBAKE** with the changed files, or **CHECKS** when only a check script changed. The summary lists ships to rebake. `--why SHIP FILE` shows how a file reaches a ship. Self-test: `python tools/colab/stale_bakes_selftest.py`.
+
+For a **REBAKE**, add `--prove <ships> --prove-res <pixels> --prove-samples <samples> --json proof.json` to the check above (requires `BLENDER`), then pass `--proof proof.json` with `--approval-ref` to the batch or Python publisher. Only a **CURRENT** export match at the ship's production settings for both pins counts. The default 512 px x4 proxy cannot clear a ship.
+The reviewed list in `stale_bakes.py` exempts only exact before and after source hashes for changes that preserve default bakes (PR #3883, `build` and `ship_steps`). The step lists are still compared.
 
 ## What runs
 

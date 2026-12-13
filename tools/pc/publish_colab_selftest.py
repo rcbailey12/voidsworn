@@ -10,6 +10,7 @@ from unittest.mock import call, patch
 PC = Path(__file__).resolve().parent
 sys.path[:0] = [str(PC), str(PC.parent / "colab")]
 import publish_colab as colab
+import stale_bakes
 from publish_colab import publish
 from colab_bake_selftest import bake, fixture_glb
 import manifest_merge as merge
@@ -80,8 +81,8 @@ class PublishTests(unittest.TestCase):
         return {str(p.relative_to(self.game)): p.read_bytes() for base in ("assets", "gen")
                 for p in (self.game / base).rglob("*") if p.is_file()}
 
-    def plan(self, selection="deathless", commit=PIN, approval_ref=None):
-        return colab.plan_publish(self.review, self.run, selection, self.recipes, commit, approval_ref)
+    def plan(self, selection="deathless", commit=PIN, approval_ref=None, proof=None):
+        return colab.plan_publish(self.review, self.run, selection, self.recipes, commit, approval_ref, proof=proof)
 
     def run_batch(self, plan, fail=None, cache_result=None, diagnostic=""):
         lock = merge.project_lock
@@ -202,6 +203,51 @@ class PublishTests(unittest.TestCase):
                 self.plan(commit=later, approval_ref=APPROVAL)
         self.assertFalse((self.game / "_replaced").exists())
         self.assertEqual(self.state(), self.before)
+
+    def test_rebake_needs_owner_ok_and_matching_production_proof(self):
+        path = self.run / "run_manifest.json"
+        bake.atomic_json(path, dict(bake.read(path), purpose="review"))
+        proof = self.work / "production proof.json"
+        later = "b" * 40
+        name = "deathless_E12"
+        prod = (8192, 64)
+        status, why = stale_bakes.prove_verdict([], prod, prod)
+        proxy_status, proxy_why = stale_bakes.prove_verdict([], (512, 4), prod)
+        row = dict(ship=name, pin=PIN, status=status, why=why)
+        report = dict(pin=later, rows=[row])
+        with (
+            patch.object(subprocess, "check_output", return_value=comment()) as github,
+            patch.object(colab, "load_module", return_value=stale_bakes),
+            patch.object(stale_bakes, "git", return_value=PIN),
+            patch.object(stale_bakes, "judge", return_value=("REBAKE", {})),
+            patch.object(stale_bakes, "production", return_value=prod) as production,
+        ):
+            for wrong in (dict(ship="deathless_E12_turreted"), dict(pin=later), dict(status="REBAKE"),
+                          dict(why=""), dict(status=proxy_status, why=proxy_why), dict(why=proxy_why),
+                          dict(why=why.replace("8192 px x64", "512 px x4")),
+                          dict(why=why.replace("8192", "4096")), dict(why=why.replace("x64", "x4"))):
+                bake.atomic_json(proof, dict(report, rows=[dict(row, **wrong)]))
+                with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "REBAKE"):
+                    self.run_batch(self.plan(name, later, APPROVAL, proof))
+            for bad_report in (dict(report, pin=PIN), dict(report, rows=[None]), dict(report, rows=[row, row])):
+                bake.atomic_json(proof, bad_report)
+                with self.subTest(report=bad_report), self.assertRaises(ValueError):
+                    self.run_batch(self.plan(name, later, APPROVAL, proof))
+            bake.atomic_json(proof, report)
+            with self.assertRaisesRegex(ValueError, "deathless_E12_turreted"):
+                self.run_batch(self.plan("deathless", later, APPROVAL, proof))
+            production.side_effect = lambda ship, rev: prod if rev == PIN else (4096, 64)
+            with self.assertRaises(ValueError):
+                self.run_batch(self.plan(name, later, APPROVAL, proof))
+            production.side_effect = None
+            github.return_value = comment("Still waiting for Ryan's OK")
+            with self.assertRaisesRegex(ValueError, "No Ryan R547 OK"):
+                self.run_batch(self.plan(name, later, APPROVAL, proof))
+            self.assertFalse((self.game / "_replaced").exists())
+            self.assertEqual(self.state(), self.before)
+            github.return_value = comment(f"Ryan R547 OK {PIN} {name}")
+            self.run_batch(self.plan(name, later, APPROVAL, proof))
+            self.assertEqual(self.refreshed, {TARGETS[name]})
 
     def test_resolution_test_refused_before_backup_or_install(self):
         path = self.run / "run_manifest.json"

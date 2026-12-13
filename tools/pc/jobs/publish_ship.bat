@@ -11,7 +11,7 @@ rem     GLB_SHA  the full sha256 of CODE.glb, from the job's export\CODE\CODE_ex
 rem   publish_ship.bat RUNDIR CODE COMMIT GLB_SHA --codex-export
 rem     RUNDIR   relative to voidsworn_test (for example board_b\issue-2483\exports\run10)
 rem     COMMIT   the full merged commit on main, not the Codex branch tip
-rem   publish_ship.bat "RUNDIR" "FACTION_OR_RECIPE_LIST" COMMIT --colab-run
+rem   publish_ship.bat "RUNDIR" "FACTION_OR_RECIPE_LIST" COMMIT --colab-run [--approval-ref URL] [--proof "FILE"]
 rem     Use the extracted run's full path. Quote comma lists. Only after the Board records Ryan's OK.
 rem
 rem What it does, in order. Any failure stops it; result.txt ends "all done PASS" or "all done FAILED: <step>".
@@ -48,15 +48,12 @@ if "%~4"=="--colab-run" (
   if "%~1"=="" exit /b 2
   if "%~2"=="" exit /b 2
   if "%~3"=="" exit /b 2
-  if "%~5"=="" if not "%~6"=="" exit /b 2
-  if not "%~5"=="" if not "%~5"=="--proof-copy" exit /b 2
-  if "%~5"=="--proof-copy" if "%~6"=="" exit /b 2
-  if "%~5"=="--proof-copy" set "PROOF_COPY=%~f6"
-  if not "%~7"=="" exit /b 2
+  set "COLAB_APPROVAL="
+  set "COLAB_PROOF="
   set "CODE=colab"
   set "JOB_DIR=Colab"
   set "COLAB_RUN=%~f1"
-  goto stamp
+  goto colab_options
 )
 set "CODEX_EXPORT="
 if "%~5"=="--codex-export" set "CODEX_EXPORT=1"
@@ -72,6 +69,25 @@ if errorlevel 1 (
   echo publish_ship.bat: %CODE% is not a hull code
   exit /b 2
 )
+goto stamp
+
+:colab_options
+if [%5]==[] goto stamp
+if "%~6"=="" exit /b 2
+if "%~5"=="--proof-copy" (
+  if defined PROOF_COPY exit /b 2
+  set "PROOF_COPY=%~f6"
+) else if "%~5"=="--approval-ref" (
+  if defined COLAB_APPROVAL exit /b 2
+  set COLAB_APPROVAL=--approval-ref "%~6"
+) else if "%~5"=="--proof" (
+  if defined COLAB_PROOF exit /b 2
+  set COLAB_PROOF=--proof "%~6"
+) else exit /b 2
+shift /5
+shift /5
+goto colab_options
+
 :stamp
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do set "STAMP=%%T"
@@ -278,7 +294,7 @@ set "B=%GAME%\_replaced\%CODE%_%STAMP%"
 call :undo > "%P%\undo_template.bat"
 set "CODE=colab"
 set "TMO_STEP=publish Colab selection"
-call "%TMO%" 21600 "%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe" -I -B -u "%COLAB_PC%\publish_colab.py" "%COLAB_RUN%" "%COLAB%" "%COMMIT%" "%GAME%" "%P%" "%STAMP%" "%V%\repo-mirror.git" "%GD%" "%TMO%" > "%P%\log_colab.txt" 2>&1
+call "%TMO%" 21600 "%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe" -I -B -u "%COLAB_PC%\publish_colab.py" "%COLAB_RUN%" "%COLAB%" "%COMMIT%" "%GAME%" "%P%" "%STAMP%" "%V%\repo-mirror.git" "%GD%" "%TMO%" %COLAB_APPROVAL% %COLAB_PROOF% > "%P%\log_colab.txt" 2>&1
 set EL=%ERRORLEVEL%
 type "%P%\log_colab.txt" >> "%RES%"
 if not "%EL%"=="0" set "FAILED=Colab publish (log_colab.txt)"

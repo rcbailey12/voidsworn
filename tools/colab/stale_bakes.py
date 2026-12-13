@@ -57,6 +57,15 @@ RUNNER = "tools/colab/colab_bake_runner.py"
 RUNNER_MODEL = {"python", "blender", "ship_steps", "station_steps", "run_steps", "build", "reference",
                 "sheet_sources", "Step"}
 RUNNER_PICTURES = {"contact_sheet"}
+# Exact SHA-256 transitions of runner_parts source, in bake -> publish order.
+# PR 3883: build forwards the optional size (default None), and ship_steps still
+# uses the recipe size or 4096 when unset. judge also compares both step lists.
+REVIEWED_DEFAULT_EDITS = {
+    ("build", "81091fb74087331b0b13c90cbf70c9d607d6f007ebee0e73c48c0acdad1f104b",
+              "c52334ee550389b9afa959e081baf59ce038a2c535cb5cbd596542a750fe0fa0"),
+    ("ship_steps", "dd3a88a1d1f483b253b2344b17da85a901b465414adac79700669ac42591ce80",
+                   "7f2728b1c929021941935b3295dd7d11e6bb555db47b7715a1ea790014d8d922"),
+}
 RANK = ("CURRENT", "CHECKS", "PICTURES", "REBAKE")
 
 
@@ -201,8 +210,15 @@ def runner_parts(rev):
 def runner_change(pin, target):
     """('model' | 'pictures' | None, names): what a runner edit between the pins can change in a saved bake."""
     a, b = runner_parts(pin), runner_parts(target)
+
+    def reviewed(name):
+        if name not in a or name not in b:
+            return False
+        return (name, hashlib.sha256(a[name].encode()).hexdigest(),
+                hashlib.sha256(b[name].encode()).hexdigest()) in REVIEWED_DEFAULT_EDITS
+
     names = sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))
-    model = [n for n in names if n in RUNNER_MODEL or n == "<module>"]
+    model = [n for n in names if n == "<module>" or (n in RUNNER_MODEL and not reviewed(n))]
     if model:
         return "model", model
     pictures = [n for n in names if n in RUNNER_PICTURES]
