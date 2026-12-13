@@ -34,7 +34,11 @@ For older pre-Dec 7 2026 relay branches, clone from `https://github.com/rcbailey
 
 Only the review Markdown (`contrib/neon/reviews/look_*.md` or `ear_*.md`, matching [LOOK_TEMPLATE.md](LOOK_TEMPLATE.md) and [RYANS_BAR.md](../../docs/RYANS_BAR.md)) and its committed crop or sheet evidence files belong in the worktree.
 
-Before pushing, run `node contrib/opus/tools/look_template_check.js` in the worktree and fix every FAIL it prints; CI runs the same check and a failing record cannot merge. The `## Ryan's bar` heading is exactly that (no suffix), every line reads `N. PASS: ...` or `N. FAIL: ...` (an item that does not show in these pictures is `PASS` with that note), and a group that does not apply is one `n/a` line. A later round (r2, r3) is its own file, `look_<id>_r<N>.md`, with its own Verdict line and full bar; never append it under an earlier record's bar.
+Before pushing, run `node contrib/opus/tools/look_template_check.js` in the worktree and fix every FAIL it prints; CI runs the same check and a failing record cannot merge. The template rules it checks:
+- The `## Ryan's bar` heading is exactly that, with no suffix.
+- Every bar line reads `N. PASS: ...` or `N. FAIL: ...`; an item that does not show in the evidence pictures is `PASS` with that note.
+- A group that does not apply is one `n/a` line in place of all its numbered lines.
+- A later round (r2, r3) is its own file, `look_<id>_r<N>.md`, with its own Verdict line and full bar; never append it under an earlier record's bar.
 
 Before pushing, also verify the worktree has no leftover untracked or ignored relay scratch:
 
