@@ -3069,6 +3069,10 @@ func _play_batch(bt: Dictionary) -> void:
 						"wid": str(e2.get("weapon_id", "")), "n": maxi((e2.get("shots", []) as Array).size(), 1)}
 					break
 		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
+		if e["t"] == "hit":
+			var hk := hit_echo(evs, i)
+			if hk >= 0:
+				echo_skip[hk] = true
 		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
@@ -5015,8 +5019,9 @@ static func volley_echoes(evs: Array, i: int, j: int) -> Dictionary:
 		var g: Dictionary = evs[k]
 		if g["t"] in DEATH_GROUP_BOUNDARIES:
 			break
-		if k >= j and g["t"] == "hit" and not g.get("shield_short", false):
-			break   # a later hit carries its own numbers
+		if k >= j and g["t"] == "hit" and not g.get("shield_short", false) and str(g.get("target")) == tgt:
+			break   # a later hit on this ship carries its own numbers (a splash on a neighbour does not end the search:
+			        # Artoo at f0b7f954, Arcs Warm sends the neighbour's hit before the target's summary)
 		if g["t"] == "float" and str(g.get("unit")) == tgt:
 			var kind := _echo_kind(g)
 			if want.has(kind):
@@ -5029,6 +5034,25 @@ static func volley_echoes(evs: Array, i: int, j: int) -> Dictionary:
 					want.erase(kind)
 		k += 1
 	return out
+
+
+# Issue 3775 (Artoo at f0b7f954): a hit played on its own (a splash on a neighbour, Arcs Warm) draws its number in
+# _float_hit, and the rules float the same "−N hull" over that ship right after it. Returns that float's index, or -1:
+# the first hull float over the hit's target with the rules' colour and lane and exactly this hit's hull, before the next
+# hit or foreground action. A quiet hit ("float": false) draws nothing, so its boon float stays.
+static func hit_echo(evs: Array, i: int) -> int:
+	var h: Dictionary = evs[i]
+	if not h.get("float", true) or h.get("target") == null or float(h.get("hull", 0.0)) <= 0.0:
+		return -1
+	var tgt := str(h["target"])
+	for k in range(i + 1, evs.size()):
+		var g: Dictionary = evs[k]
+		if g["t"] == "hit" or g["t"] in DEATH_GROUP_BOUNDARIES:
+			break
+		if g["t"] == "float" and str(g.get("unit")) == tgt and _echo_kind(g) == "hull" \
+				and absf(_echo_value(str(g.get("text", ""))) - float(h["hull"])) < 0.01:
+			return k
+	return -1
 
 
 static func _echo_kind(g: Dictionary) -> String:

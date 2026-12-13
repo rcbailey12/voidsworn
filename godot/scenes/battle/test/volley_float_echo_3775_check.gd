@@ -5,7 +5,9 @@ extends SceneTree
 # rest to _play_event) and counts every label over the target:
 #   volley 1: shield damage that ends in shield_down, so "Shields down" and the shield total ride in the fire group;
 #   volley 2: a critical hit ("Critical −N hull" in the scene, "−N hull" plus "Critical" from the rules);
-#   volleys 3 and 4: two real hits of the same size on the same ship, both of which must show.
+#   volleys 3 and 4: two real hits of the same size on the same ship, both of which must show;
+#   then an Arcs Warm Corona arc (Artoo at f0b7f954): its splash hit on a neighbour comes before the target's summary,
+#   so the target's number must still show once and the neighbour must show its own splash number once.
 # Every real number shows exactly once and no rules summary float shows on top of it.
 # Real battle scene on rules scenario s1, like battle_feedback_1481_check.gd.
 
@@ -71,6 +73,8 @@ func _run() -> void:
 	var foe: Dictionary = api.R.alive("enemy")[0]
 	me.merge({"q": 2, "r": 6, "facing": 0}, true)
 	foe.merge({"q": 5, "r": 6, "facing": 3}, true)
+	var nb: Dictionary = api.R.alive("enemy")[1]
+	nb.merge({"q": 6, "r": 6, "facing": 3}, true)   # next to the target, for the Arcs Warm splash
 	var b := Probe.new()
 	b.cine = "off"
 	b.follow = false
@@ -106,7 +110,7 @@ func _run() -> void:
 			evs.append_array(v)
 			break
 	if vols.size() < 4:
-		_check(false, "found a real volley matching volley 3's hull total")
+		_check(false, "a real volley matching volley 3's hull total turns up within 400 tries")
 		b.free()
 		_done()
 		return
@@ -149,5 +153,40 @@ func _run() -> void:
 		"each volley's hull total shows once, the critical in its own label, both real repeats kept (got %s)" % str(hulls))
 	_check(not over.has("Critical") and not over.has("−%d hull" % h2), "the rules' plain critical number and Critical callout do not show on top")
 	_check(over.size() == 5, "five labels in all over the target (got %d: %s)" % [over.size(), str(over)])
+
+	# Arcs Warm: a real Corona arc volley whose splash hits the neighbour inside the volley.
+	var n := str(nb["id"])
+	for x in [foe, nb]:
+		x["hp"] = 99999; x["maxHp"] = 99999; x["ev"] = 0; x["armor"] = 0; x["shp"] = 0.0; R.syncShields(x)
+		for s in x["sec"]:
+			x["sec"][s]["hp"] = 99999; x["sec"][s]["broken"] = false
+	var doom = R.mkWeapon("doom", "F", {}); doom["shots"] = 1; doom["fired"] = false; doom["cdLeft"] = 0; doom["off"] = 0
+	me["weapons"].append(doom); me["crit"] = -1000
+	R.B["tree"] = [{"k": "arcsWarm", "key": "t3775:arcsWarm", "n": 0.25}]; R.B["volleyMul"] = {"side": "player", "m": 1}
+	R.events.clear()
+	R.fireWeapon(me, me["weapons"].size() - 1, foe)
+	var av: Array = api.take_events()
+	R.B["tree"] = []; R.B["volleyMul"] = null; me["crit"] = 0
+	print("arcs warm stream: ", av.map(func(x): return str(x["t"]) + ("" if x["t"] != "float" else ":" + str(x["unit"]) + ":" + str(x["text"]))))
+	var th := 0.0
+	var nh := 0.0
+	var splash_at := -1
+	var sum_at := -1
+	for k in av.size():
+		var x: Dictionary = av[k]
+		if x["t"] == "hit" and str(x["target"]) == t: th += float(x["hull"])
+		if x["t"] == "hit" and str(x["target"]) == n:
+			nh += float(x["hull"]); splash_at = k
+		if x["t"] == "float" and str(x["unit"]) == t and str(x["text"]) == "−%d hull" % int(th): sum_at = k
+	_check(th > 0.0 and nh > 0.0 and splash_at >= 0 and splash_at < sum_at,
+		"the neighbour's splash hit comes inside the volley, before the target's summary (target %s, neighbour %s)" % [th, nh])
+	b.shown = []
+	await b._play_batch({"events": av, "view": api.view()})
+	await b.wait(3000.0)
+	var on_t: Array = b.shown.filter(func(r): return r["id"] == t).map(func(r): return r["text"])
+	var on_n: Array = b.shown.filter(func(r): return r["id"] == n).map(func(r): return r["text"])
+	print("labels over the target: ", on_t, " over the neighbour: ", on_n)
+	_check(on_t.filter(func(x): return str(x).ends_with(" hull")) == ["−%d hull" % int(th)], "the target's hull number shows once after the splash (got %s)" % str(on_t))
+	_check(on_n.filter(func(x): return str(x).ends_with(" hull")) == ["−%d hull" % int(nh)], "the neighbour shows its own splash number once (got %s)" % str(on_n))
 	b.free()
 	_done()
