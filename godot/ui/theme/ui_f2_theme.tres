@@ -494,29 +494,27 @@ texture_margin_top = 12.0
 texture_margin_right = 12.0
 texture_margin_bottom = 12.0
 
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_sbgrab"]
-content_margin_left = 4.0
+[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_gnxqc"]
+content_margin_left = 3.0
 content_margin_top = 6.0
-content_margin_right = 4.0
+content_margin_right = 3.0
 content_margin_bottom = 6.0
-bg_color = Color(0.9098039, 0.89411765, 0.8627451, 0.6)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+texture = ExtResource("5_cktx2")
+texture_margin_left = 16.0
+texture_margin_top = 12.0
+texture_margin_right = 12.0
+texture_margin_bottom = 12.0
 
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_sbgrabhl"]
-content_margin_left = 4.0
+[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_uthbh"]
+content_margin_left = 3.0
 content_margin_top = 6.0
-content_margin_right = 4.0
+content_margin_right = 3.0
 content_margin_bottom = 6.0
-bg_color = Color(0.9098039, 0.89411765, 0.8627451, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-
+texture = ExtResource("4_0t71p")
+texture_margin_left = 16.0
+texture_margin_top = 12.0
+texture_margin_right = 12.0
+texture_margin_bottom = 12.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_sbtrack"]
 content_margin_left = 4.0
@@ -647,7 +645,7 @@ UiF2Tooltip/base_type = &"PanelContainer"
 UiF2Tooltip/styles/panel = SubResource("StyleBoxTexture_7ueds")
 UiF2Trough/base_type = &"PanelContainer"
 UiF2Trough/styles/panel = SubResource("StyleBoxTexture_blbkr")
-VScrollBar/styles/grabber = SubResource("StyleBoxFlat_sbgrab")
-VScrollBar/styles/grabber_highlight = SubResource("StyleBoxFlat_sbgrabhl")
-VScrollBar/styles/grabber_pressed = SubResource("StyleBoxFlat_sbgrabhl")
+VScrollBar/styles/grabber = SubResource("StyleBoxTexture_gnxqc")
+VScrollBar/styles/grabber_highlight = SubResource("StyleBoxTexture_uthbh")
+VScrollBar/styles/grabber_pressed = SubResource("StyleBoxTexture_uthbh")
 VScrollBar/styles/scroll = SubResource("StyleBoxFlat_sbtrack")

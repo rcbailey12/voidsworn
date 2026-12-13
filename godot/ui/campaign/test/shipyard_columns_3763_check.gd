@@ -101,6 +101,9 @@ func _name(cn: Control) -> String:
 
 func _specs_whole(yard: Yard, tag: String) -> void:
 	var sc := yard.inspector_scroll
+	if sc == null or not is_instance_valid(sc):
+		check(false, "%s: the inspector scroll exists for the Full specs check" % tag)
+		return
 	var specs: Button = null
 	for n in sc.find_children("*", "Button", true, false):
 		var b := n as Button
@@ -129,6 +132,9 @@ func _tip(yard: Yard, tag: String) -> void:
 	var tr := card.get_global_rect()
 	for pair in [[yard.market_scroll, "market"], [yard.inspector_scroll, "inspector"]]:
 		var sc := pair[0] as ScrollContainer
+		if sc == null or not is_instance_valid(sc):
+			check(false, "%s: the %s scroll exists for the tip check" % [tag, pair[1]])
+			continue
 		check(not tr.grow(-1.0).intersects(sc.get_global_rect()), "%s: the repair tip clears the %s column" % [tag, pair[1]])
 
 
