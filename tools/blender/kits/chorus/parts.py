@@ -479,19 +479,42 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
             else:
                 BV_out.append((x, y, z))
         p.add('crater', 'mount', 'pit', (BV_out, BF))
-        # issue 3828 (Neon, Dec 13 review bake, C13 W2 seen from above): the crater's floor read as a stark black void. A wet
-        # mound of folded tissue now fills the floor, puckered into a small dark pore at its crown, so looking down the vent
-        # shows living tissue with depth, never a hole into nothing. The mound's skirt is buried in the crater wall.
-        xf = L * 1.0 - r * 1.17
-        FV, FF = blob(r * 0.17, r * 0.40, r * 0.40, centre=(xf, 0, 0), nu=22, nv=12, seed=seed + 61, amp=0.16)
-        p.add('craterf', 'mount', 'tissue', (FV, FF))
-        rf = random.Random(seed + 3828)   # its own stream: the knoll's folds and spines below keep their approved layout
-        for k in range(7):
-            a = 2 * math.pi * (k + rf.uniform(-0.2, 0.2)) / 7; ca, sa = math.cos(a), math.sin(a)
-            q = [Vector((xf + r * (0.12 + 0.03 * j), r * (0.30 - 0.08 * j) * ca, r * (0.30 - 0.08 * j) * sa)) for j in range(4)]
-            p.add('craterw%d' % k, 'mount', 'flesh2', tube(q, [r * 0.05, r * 0.045, r * 0.035, r * 0.02], n=5, flat=0.6))
-        PVf, PFf = pore(Vector((xf + r * 0.17, 0, 0)), Vector((1, 0, 0)), r * 0.07, n=8)
-        p.add('craterp', 'mount', 'maw', (PVf, PFf))
+        # issue 3828 (Neon, Dec 13 review bake, C13 W2 seen from above): the crater's floor read as a stark black void, and the
+        # first fix (a small mound with a bright cap and seven spokes) left a bare clay pit wall and a black crescent round it
+        # (Neon r1, look_3828_chorus_r1.md). The cup is now lined with folded wet tissue from just under the rim down to the
+        # floor, its outer face buried in the crater wall so no gap shows, and the folds gather unevenly into a dark sunken
+        # funnel pore set off the axis: looking down the vent shows living tissue drawing into a throat, never a hole into
+        # nothing and never a symmetric badge.
+        def cup_in(x):
+            ins = bp_cup[:5]
+            for (x0, r0), (x1, r1) in zip(ins, ins[1:]):
+                if x0 <= x <= x1:
+                    return r0 + (r1 - r0) * (x - x0) / (x1 - x0)
+            return ins[0][1] if x < ins[0][0] else ins[-1][1]
+        sk = (seed * 0.731) % (2 * math.pi)
+        off = (r * 0.11 * math.cos(sk), r * 0.11 * math.sin(sk))     # the funnel sits off the vent axis
+        def shaped(V, top, bot, fold=1.0, n_in=None):
+            # folds only pull the visible face inward (never through the crater wall); the buried outer face stays round
+            out = []
+            for k, (x, y, z) in enumerate(V):
+                f = min(1.0, max(0.0, (top - x) / (top - bot)))          # 0 at the lining's lip, 1 at the throat
+                a_ = math.atan2(z, y)
+                w_ = 0.5 + 0.5 * (0.6 * math.sin(5 * a_ + seed) + 0.4 * math.sin(8 * a_ - 2 * seed))
+                m_ = 1.0 - fold * f * 0.22 * w_ if (n_in is None or k < n_in) else 1.0
+                out.append((x, y * m_ + off[0] * f ** 1.5, z * m_ + off[1] * f ** 1.5))
+            return out
+        xt, xb = L * 1.0 - r * 0.30, L * 1.0 - r * 1.00
+        lin_in = [(xt, cup_in(xt) * 0.99), (L - r * 0.50, cup_in(L - r * 0.50) * 0.95), (L - r * 0.70, cup_in(L - r * 0.70) * 0.86),
+                  (L - r * 0.86, r * 0.40), (L - r * 0.95, r * 0.28), (xb, r * 0.21)]
+        lin_out = [(xb - r * 0.06, r * 0.24), (L - r * 1.0, cup_in(L - r * 1.0) * 1.03), (L - r * 0.64, cup_in(L - r * 0.64) * 1.03),
+                   (xt - r * 0.02, cup_in(xt) * 1.03)]
+        LV, LF = revolve(lin_in + lin_out, 48, closed=True)
+        p.add('craterf', 'mount', 'tissue', (shaped(LV, xt, xb - r * 0.12, n_in=len(lin_in) * 48), LF))
+        # the throat: a dark wet funnel that sinks out of the lining's folds (its rim tucked under them) to a small deep pore
+        fu_in = [(xb + r * 0.03, r * 0.23), (L - r * 1.05, r * 0.13), (L - r * 1.11, r * 0.075), (L - r * 1.20, r * 0.035), (L - r * 1.26, r * 0.012)]
+        fu_out = [(L - r * 1.24, r * 0.05), (L - r * 1.10, r * 0.12), (xb - r * 0.02, r * 0.27)]
+        UV_, UF_ = revolve(fu_in + fu_out, 36, closed=True)
+        p.add('craterp', 'mount', 'maw', (shaped(UV_, xt, xb - r * 0.12, fold=0.6, n_in=len(fu_in) * 36), UF_))
         for k in range(22):
             a = 2 * math.pi * (k + rp.uniform(-0.25, 0.25)) / 22
             ca, sa = math.cos(a), math.sin(a)
@@ -2243,6 +2266,37 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
         # issue 3828 (Neon, Dec 13): the amber blush read as flat ochre paint stripes (clay-sausage tubes, R523); the valleys are
         # the bladder's own darker hide between the gill bands now (flesh2), no colour band
         p.add('blush%d' % b, 'mount', 'flesh2', welt(pts, nrm, L * 0.05, bulge * 0.05, n=4))
+    # issue 3828 (Board, Dec 13): the sealed gills themselves. In each valley between the gill bands, fine closed gill lamellae run
+    # across the bladder: thin raised folds of hide with a dark wet slit sunk between each pair (sealed, nothing open), so the
+    # bladder carries the hull's grain instead of a smooth tube (the bladders were the craft's flattest skin, albedo 0.031)
+    for b in range(nb - 1):
+        a0_ = 0.12 + 0.74 * b / (nb - 1); a1_ = 0.12 + 0.74 * (b + 1) / (nb - 1)
+        nl_ = 7
+        for j in range(nl_):
+            a = a0_ + (a1_ - a0_) * (j + 0.5 + 0.5) / (nl_ + 1)
+            ths = [-math.pi * 0.42 + math.pi * 0.84 * i / 10 for i in range(11)]
+            pts = [S(a - 0.012 * th / math.pi + 0.004 * math.sin(3 * th + j + b), th) for th in ths]
+            nrm = [((q - Vector((q.x, 0, 0))).normalized() if (q - Vector((q.x, 0, 0))).length > 1e-9 else o_) for q in pts]
+            hh = [bulge * (0.07 + 0.03 * math.sin(2.3 * i + j)) for i in range(11)]
+            p.add('lamella%d_%d' % (b, j), 'mount', 'flesh', welt(pts, nrm, L * 0.010, hh, n=4))
+            if j < nl_ - 1:
+                a2 = a + (a1_ - a0_) * 0.5 / (nl_ + 1)
+                pts2 = [S(a2 - 0.012 * th / math.pi, th) for th in ths[1:-1]]
+                nrm2 = [((q - Vector((q.x, 0, 0))).normalized() if (q - Vector((q.x, 0, 0))).length > 1e-9 else o_) for q in pts2]
+                p.add('gillslit%d_%d' % (b, j), 'mount', 'maw', welt(pts2, nrm2, L * 0.005, bulge * 0.06, n=3))
+    # issue 3828 (Board, Dec 13: CS1BA2 albedo contrast 0.043 sat on the 0.040 floor; the bladders were the flattest skin at 0.031):
+    # breathing pores across the bladder's outer skin between the gill bands, small dark pits with soft lips (real geometry,
+    # never paint), in the craft's own scale
+    rpp = __import__('random').Random(57 + (side > 0))
+    PVb, PFb = [], []
+    for k in range(240):
+        a = rpp.uniform(0.08, 0.92); th = rpp.uniform(-math.pi * 0.62, math.pi * 0.62)
+        q = S(a, th); nq = (q - Vector((q.x, 0, 0)))
+        if nq.length < 1e-9:
+            continue
+        vv, ff = pore(q, nq.normalized(), w_ * rpp.uniform(0.045, 0.075), n=6)
+        o = len(PVb); PVb += vv; PFb += [tuple(x + o for x in f) for f in ff]
+    p.add('pores', 'mount', 'pore', (PVb, PFb))
     # the sphincter: the bladder's front closes in a puckered muscle knot (nothing open, no exposed fluid). Issue 3828 (Neon, Dec
     # 13 review bake): the old ring standing upright at the bladder's tip with six straight folds across it read as a small spoked
     # wagon wheel. Now a soft lumpy knot of the bladder's own tissue grown over its nose, shallow pucker creases lying on the

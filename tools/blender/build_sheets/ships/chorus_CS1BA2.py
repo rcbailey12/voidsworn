@@ -125,36 +125,89 @@ def build(K):
             q, nn = K.hpt(U(n), th_fn(n), out)
             pts.append(q); nrm.append(nn)
         return pts, nrm
+    import random
     if grown:
         # issue 3828 (Neon, Dec 13 review bake): the even, straight bone welt stood proud of the scutes like a glued-on dowel. The
         # bone line is now a broad low keel grown out of the shell: sunk into the skin, wider than it is tall, swelling and
-        # pinching at each vertebra (eleven knuckles), so it reads as the spine's own bone, never a stick laid on top.
-        nk = 66
-        pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2, out=-U(0.003), k=nk)
-        env = [math.sin(math.pi * (i / nk) ** 0.8) for i in range(nk + 1)]
-        knuckle = [0.5 + 0.5 * math.cos(2 * math.pi * 11 * i / nk) for i in range(nk + 1)]
-        wd = [U(0.014 + 0.020 * e) * (0.80 + 0.30 * kn) for e, kn in zip(env, knuckle)]
-        ht = [w_ * (0.20 + 0.12 * kn) for w_, kn in zip(wd, knuckle)]
+        # pinching at each vertebra. Neon r1 (look_3828_chorus_r1.md): the even sine beading read machined, so the vertebrae sit
+        # at uneven spacing with uneven swell, the line wanders a little off the centre, and its bow end thins into the fork.
+        kr = random.Random(38283)   # its own stream: the rest of the craft keeps its draws
+        nk = 96
+        verts_t, t = [], 0.03
+        while t < 0.97:
+            verts_t.append((t, kr.uniform(0.45, 1.0), kr.uniform(0.026, 0.044)))
+            t += kr.uniform(0.060, 0.115)
+        wob = [kr.uniform(-1, 1) for _ in range(5)]
+        def th_keel(n):
+            u = (n + 0.4) / 0.8
+            return math.pi / 2 + 0.012 * sum(w_ * math.sin(math.pi * (j + 1) * u + j) for j, w_ in enumerate(wob)) / 3
+        pts, nrm = ridge_pts(-0.4, 0.4, th_keel, out=-U(0.003), k=nk)
+        env = [math.sin(math.pi * min(1.0, (i / nk) ** 0.8 * 1.06)) ** 0.7 for i in range(nk + 1)]
+        knuckle = [min(1.0, sum(a_ * math.exp(-((i / nk - c_) / s_) ** 2) for c_, a_, s_ in verts_t)) for i in range(nk + 1)]
+        wd = [U(0.008 + 0.028 * e) * (0.75 + 0.45 * kn) for e, kn in zip(env, knuckle)]
+        ht = [w_ * (0.20 + 0.18 * kn) for w_, kn in zip(wd, knuckle)]
         K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, ht, n=8), 'bone', inv='spine', kind='welt', subs=['welt'])
+        # cut-in bone grain: thin dark seams that run along the keel's shoulders and break at the vertebrae, so the bone reads as
+        # grown in layers, never one smooth cast rod
+        GV, GF = [], []
+        for side in (1, -1):
+            for lane in (0.30, 0.62):
+                i = kr.randint(2, 8)
+                while i < nk - 6:
+                    j = min(nk - 2, i + kr.randint(7, 16))
+                    seg = range(i, j + 1)
+                    gp, gn = [], []
+                    for k in seg:
+                        n = -0.4 + 0.8 * k / nk
+                        off = side * (wd[k] / U(0.13)) * lane * 0.5
+                        q, nn = K.hpt(U(n), th_keel(n) + off, ht[k] * (1.0 - lane * lane) * 0.95 - U(0.003))
+                        gp.append(q); gn.append(nn)
+                    gw = [U(0.0016) * math.sin(math.pi * (m + 0.5) / len(gp)) + U(0.0004) for m in range(len(gp))]
+                    vv, ff = HP.welt(gp, gn, gw, [w_ * 0.35 for w_ in gw], n=4)
+                    o = len(GV); GV += vv; GF += [tuple(x + o for x in f) for f in ff]
+                    i = j + kr.randint(3, 9)
+        K.hull_detail('CS_spine_grain', (GV, GF), 'carapace_joint', inv='spine', kind='welt', subs=['welt'])
     else:
         pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2)
         wd = [U(0.012 + 0.012 * math.sin(math.pi * (i / 20) ** 0.8)) for i in range(21)]
         K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, [w_ * 0.45 for w_ in wd], n=6), 'bone', inv='spine', kind='welt', subs=['welt'])
     for side in (1, -1):
         # the fork: the bone line parts round the bow's last tenth and runs down to the tip, low and blunt, never a prong
-        pts, nrm = ridge_pts(0.4, 0.496, lambda n, s=side: math.pi / 2 - s * (0.18 + 4.5 * (n - 0.4)), k=10)
-        wf = [U(0.012 - 0.005 * i / 10) for i in range(11)]
-        K.hull_detail('CS_fork_%s' % ('p' if side > 0 else 's'), HP.welt(pts, nrm, wf, [w_ * 0.5 for w_ in wf], n=6), 'bone', inv='spine', kind='welt', subs=['welt'])
+        if grown:
+            # Neon r1: the fork butted onto the keel's end; it now rises out of the keel's thinning tip on the centre line and
+            # swells before it tapers to the bow, so keel and fork are one bone
+            pts, nrm = ridge_pts(0.37, 0.496, lambda n, s=side: math.pi / 2 - s * 0.612 * ((n - 0.37) / 0.126) ** 1.3, k=14)
+            wf = [U(0.012 * min(1.0, 0.45 + i / 5) - 0.005 * max(0.0, (i - 4) / 10)) for i in range(15)]
+            hf = [w_ * (0.22 + 0.25 * min(1.0, i / 5)) for i, w_ in enumerate(wf)]
+        else:
+            pts, nrm = ridge_pts(0.4, 0.496, lambda n, s=side: math.pi / 2 - s * (0.18 + 4.5 * (n - 0.4)), k=10)
+            wf = [U(0.012 - 0.005 * i / 10) for i in range(11)]
+            hf = [w_ * 0.5 for w_ in wf]
+        K.hull_detail('CS_fork_%s' % ('p' if side > 0 else 's'), HP.welt(pts, nrm, wf, hf, n=6), 'bone', inv='spine', kind='welt', subs=['welt'])
     # growth knuckles along the spine (the bone's growth lines)
     KV, KF = [], []
-    for n in (-0.3, -0.18, -0.06, 0.06, 0.18, 0.3):
-        q, nn = K.hpt(U(n), math.pi / 2, U(0.004))
-        ax = Vector((1, 0, 0))
-        # issue 3828: under C1+A3b the growth knuckles sit on the keel's crown (short swellings, never crossbars sticking out)
-        hw_ = U(0.007) if grown else U(0.016)
-        vv, ff = HP.welt([q - Vector((0, hw_, 0)), q, q + Vector((0, hw_, 0))], [nn] * 3, U(0.006), U(0.004), n=4)
-        o = len(KV); KV += vv; KF += [tuple(x + o for x in f) for f in ff]
-    K.hull_detail('CS_spine_growth', (KV, KF), 'chitin', inv='spine', kind='welt', subs=['welt'])
+    if grown:
+        # Neon r1: the six crossbars read as staples nailed across the keel. Under C1+A3b they are low lengthwise bone ridges
+        # that lie along the keel's flanks at uneven places and lengths, as if the bone had grown out over the shell there
+        for n0 in (-0.31, -0.17, -0.07, 0.07, 0.16, 0.29):
+            n0 += kr.uniform(-0.025, 0.025); ln = kr.uniform(0.04, 0.075); side = kr.choice((1, -1))
+            k_ = 10
+            rp_, rn_ = [], []
+            for m in range(k_ + 1):
+                n = n0 - ln / 2 + ln * m / k_
+                q, nn = K.hpt(U(n), math.pi / 2 + side * (0.17 + 0.03 * math.sin(math.pi * m / k_)), -U(0.002))
+                rp_.append(q); rn_.append(nn)
+            rw = [U(0.010) * math.sin(math.pi * (m + 0.4) / (k_ + 0.8)) ** 0.8 for m in range(k_ + 1)]
+            vv, ff = HP.welt(rp_, rn_, rw, [w_ * 0.30 for w_ in rw], n=6)
+            o = len(KV); KV += vv; KF += [tuple(x + o for x in f) for f in ff]
+        K.hull_detail('CS_spine_growth', (KV, KF), 'bone', inv='spine', kind='welt', subs=['welt'])
+    else:
+        for n in (-0.3, -0.18, -0.06, 0.06, 0.18, 0.3):
+            q, nn = K.hpt(U(n), math.pi / 2, U(0.004))
+            hw_ = U(0.016)
+            vv, ff = HP.welt([q - Vector((0, hw_, 0)), q, q + Vector((0, hw_, 0))], [nn] * 3, U(0.006), U(0.004), n=4)
+            o = len(KV); KV += vv; KF += [tuple(x + o for x in f) for f in ff]
+        K.hull_detail('CS_spine_growth', (KV, KF), 'chitin', inv='spine', kind='welt', subs=['welt'])
 
     # ---------------- the sense pores along the bow ridge (the concept's spots: the Chorus has no eyes) ----------------
     PV, PF = [], []
@@ -164,6 +217,24 @@ def build(K):
             q, nn = K.hpt(U(n), th, -U(0.0005))
             vv, ff = HP.pore(q, nn, U(0.0045 + 0.0012 * (i % 3)), n=7)
             o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
+    if grown:
+        # issue 3828 (Board, Dec 13: albedo contrast 0.043 on a 0.040 floor): a sparse field of small breathing pores over the
+        # flanks and belly at the craft's grain (the Chorus scale cue: pores, never lit dots), clear of the keel and the bladders
+        import random as _r
+        rpo = _r.Random(3828)
+        for side in (1, -1):
+            placed = 0
+            while placed < 420:
+                n = rpo.uniform(-0.40, 0.42)
+                th = rpo.uniform(-1.45, 1.35)
+                if abs(th - SAC['th']) < 0.30 and SAC['x1'] - 0.03 < n < SAC['x0'] + 0.03:
+                    continue   # the gill bladder's own socket
+                if th > 1.25:
+                    continue   # the keel
+                q, nn = K.hpt(U(n), th if side > 0 else math.pi - th, -U(0.0004))
+                vv, ff = HP.pore(q, nn, U(rpo.uniform(0.0026, 0.0042)), n=6)
+                o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
+                placed += 1
     K.hull_detail('CS_sense_pores', (PV, PF), 'pore', inv='sense_pores', kind='pore', subs=['rim', 'pit'])
 
     # ---------------- veins over the flanks and the belly, and fold rolls where the stern tapers ----------------
@@ -173,6 +244,36 @@ def build(K):
             pts, nrm = ridge_pts(n0, n1, lambda n, t0=th0, s=side: (math.pi / 2 - s * (math.pi / 2 - t0)) + 0.08 * math.sin(n * 23 + j), k=18)
             vv, ff = HP.welt(pts, nrm, U(0.004), U(0.0025), n=4)
             o = len(VV); VV += vv; VF += [tuple(x + o for x in f) for f in ff]
+    if grown:
+        # issue 3828 (Board, Dec 13: albedo contrast on the floor): the vein net the sheet's inventory names (vein, branch) grown
+        # out: three more trunks between the old ones and short tapering branches forking off every trunk, low dark vessels
+        # in the skin (never raised worms), so the hide carries the hull's grain
+        import random as _rv
+        rvn = _rv.Random(38281)
+        trunks = ((0.62, 0.3, -0.36), (-0.55, 0.25, -0.4), (-1.15, 0.12, -0.3), (0.12, 0.34, -0.34), (-0.22, 0.30, -0.38), (-0.85, 0.2, -0.36))
+        for side in (1, -1):
+            for j, (th0, n0, n1) in enumerate(trunks):
+                if j >= 3:
+                    pts, nrm = ridge_pts(n0, n1, lambda n, t0=th0, s=side: (math.pi / 2 - s * (math.pi / 2 - t0)) + 0.07 * math.sin(n * 19 + j), k=18)
+                    vv, ff = HP.welt(pts, nrm, U(0.0034), U(0.002), n=4)
+                    o = len(VV); VV += vv; VF += [tuple(x + o for x in f) for f in ff]
+                nb_ = 9
+                for b_ in range(nb_):
+                    nb0 = n0 + (n1 - n0) * (b_ + rvn.uniform(0.2, 0.8)) / nb_
+                    tb0 = th0 + 0.07 * math.sin(nb0 * 19 + j)
+                    dirn = rvn.choice((-1, 1)); ln = rvn.uniform(0.035, 0.07); dth = rvn.uniform(0.10, 0.22) * rvn.choice((-1, 1))
+                    if abs(tb0 + dth - SAC['th']) < 0.28 and SAC['x1'] < nb0 < SAC['x0']:
+                        dth = -dth
+                    pts, nrm = [], []
+                    for i_ in range(7):
+                        t_ = i_ / 6
+                        n_ = nb0 + dirn * ln * t_ * 0.6
+                        th_ = tb0 + dth * t_ + 0.03 * math.sin(t_ * 5 + b_)
+                        q, nn = K.hpt(U(n_), (math.pi / 2 - side * (math.pi / 2 - th_)), 0.0)
+                        pts.append(q); nrm.append(nn)
+                    wb = [U(0.0028 * (1 - 0.7 * i_ / 6)) for i_ in range(7)]
+                    vv, ff = HP.welt(pts, nrm, wb, [w_ * 0.55 for w_ in wb], n=4)
+                    o = len(VV); VV += vv; VF += [tuple(x + o for x in f) for f in ff]
     K.hull_detail('CS_veins', (VV, VF), 'vein', inv='veins', kind='vein', subs=['vein', 'branch'])
     FV, FF = [], []
     for side in (1, -1):
