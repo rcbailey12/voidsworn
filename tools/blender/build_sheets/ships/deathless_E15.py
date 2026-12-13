@@ -605,7 +605,44 @@ ROOT_PROFILE = ((-.07, 1.32, .36), (0, 1.20, .31), (.07, .86, .24), (.18, .62, .
                 (.66, .52, .16), (.82, .58, .17), (.93, .62, .14), (1.0, .62, .11))      # ends at b, inside the band
 
 
-def root_shoe(K, name, a, b, scale=1.0, wide_axis=(1, 0, 0)):
+def bury_in_host(ob, host_ob, root):
+    """Issue 3830 (Neon look_3830_eclipse_r1: the fore web tips came out through the hoop's belly): a straight lens web meeting
+    a curved band leaves its broad tips beyond the band's far skin. Any web vertex whose line from the web's own root crosses
+    the host twice (in and out again) moves back to the middle of the host's wall on that line, so the end stays sunk."""
+    import bpy
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = host_ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    M = host_ob.matrix_world
+    tree = BVHTree.FromPolygons([M @ v.co for v in me.vertices], [tuple(f.vertices) for f in me.polygons])
+    ev.to_mesh_clear()
+    Mi, Mo = ob.matrix_world.inverted(), ob.matrix_world
+    moved = 0
+    for v in ob.data.vertices:
+        p = Mo @ v.co
+        d = p - root
+        length = d.length
+        if length < 1e-6:
+            continue
+        d.normalize()
+        hits, o, gone = [], root.copy(), 0.0
+        while len(hits) < 2:
+            hit = tree.ray_cast(o, d, length - gone)[0]
+            if hit is None:
+                break
+            hits.append(hit)
+            gone = (hit - root).length + 1e-4
+            o = hit + d * 1e-4
+        if len(hits) == 2:
+            v.co = Mi @ ((hits[0] + hits[1]) * .5)
+            moved += 1
+    ob.data.update()
+    return moved
+
+
+def root_shoe(K, name, a, b, scale=1.0, wide_axis=(1, 0, 0), host=None):
     """A grown armour web from a (in the spine) to b (in the hoop or collar), widest at both roots."""
     from mathutils import Vector
 
@@ -632,6 +669,8 @@ def root_shoe(K, name, a, b, scale=1.0, wide_axis=(1, 0, 0)):
         rings.append(ring)
         along.append(q * run.length)
     ob = K.loft_rings(name, rings, 'shade2')
+    if host is not None:
+        print('%s: %d vertices sunk back inside %s' % (name, bury_in_host(ob, host, a), host.name))
     cut_relief(ob, relief)
     frame(ob, *ring_frame(rings, along))
     crisp(ob, angle=30)
@@ -734,10 +773,10 @@ def build(K):
         # the web's broad side lies along the band's own across direction where it lands, so its end stays inside the band
         th = -1.10 if side > 0 else math.pi + 1.10
         root_shoe(K, 'Fore root web ' + letter, (x(7.9), side*.80, -.30), guard(th, -.33, .14), scale=.85,
-                  wide_axis=across_axis(guard, th, -.33, .14))
+                  wide_axis=across_axis(guard, th, -.33, .14), host=hoop_ob)
         th = 1.06 if side > 0 else math.pi - 1.06
         root_shoe(K, 'Aft root shoe ' + letter, (x(14.92), side*.78, .18), guard(th, .32, .14),
-                  wide_axis=across_axis(guard, th, .32, .14))
+                  wide_axis=across_axis(guard, th, .32, .14), host=hoop_ob)
         th = -1.20 if side > 0 else -math.pi + 1.20
         root_shoe(K, 'Drive yoke web ' + letter, (x(17.9), side*.40, -.52), drive(th, 0, .08), scale=.62,
                   wide_axis=across_axis(drive, th, 0, .08))

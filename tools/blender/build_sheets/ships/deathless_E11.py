@@ -179,20 +179,39 @@ def build(K):
             z_ = max(z_, tier_z(x_, y_))
         return z_
 
+    # Issue 3830 (Neon look_3830_eclipse_r1: "smooth featureless clay cones on a ribbed deck"): the barbette's skin is cut, not
+    # painted. Three machined course grooves ring it at even heights and eight etched seams run up it (paired edge samples so
+    # each cut has crisp walls), the same cut-in language as the deck's ribs and E15's Gatehouse courses; the lip stays clean
+    # for the turret's foot. Kit band registers do not help here: the loft quads are smaller than one Gatehouse course.
+    BARB_GROOVES = (.27, .49, .71)          # course grooves, as a share of the barbette's height
+    BARB_SEAMS = 8                          # etched seams up the flanks
+    BARB_CUT, BARB_HALF = .034, .011        # groove depth and half width (sheet units, share of height for the courses)
+
     def teardrop_barbette(name, cx, z_top, r_top, rx_f, rx_a, ry, tail_taper=.40, n=48):
-        prof = ((0.00, 1.00, True), (0.02, 1.00, False), (0.16, 0.76, False), (0.34, 0.50, False),
-                (0.56, 0.27, False), (0.78, 0.10, False), (1.00, 0.00, False))
+        prof = [(0.00, 1.00, True, 0.), (0.02, 1.00, False, 0.), (0.16, 0.76, False, 0.), (0.34, 0.50, False, 0.),
+                (0.56, 0.27, False, 0.), (0.78, 0.10, False, 0.), (1.00, 0.00, False, 0.)]
+        fl_of = lambda sh: next(f0 + (f1 - f0) * (sh - s0) / (s1 - s0) for (s0, f0, _, _), (s1, f1, _, _) in zip(prof, prof[1:])
+                                if s0 <= sh <= s1)
+        for g in BARB_GROOVES:
+            prof += [(g - BARB_HALF, fl_of(g - BARB_HALF), False, 0.), (g, fl_of(g), False, BARB_CUT),
+                     (g + BARB_HALF, fl_of(g + BARB_HALF), False, 0.)]
+        prof.sort(key=lambda r: r[0])
+        seam_at = [math.pi / BARB_SEAMS + 2 * math.pi * k / BARB_SEAMS for k in range(BARB_SEAMS)]
+        angs = sorted([(2 * math.pi * j / n, 0) for j in range(n)] +
+                      [(a + e * .016, 1 if e == 0 else 0) for a in seam_at for e in (-1, 0, 1)])
         rings = []
-        for s_h, fl, buried in prof:
+        for s_h, fl, buried, cut in prof:
             rxf, rxa, ryt = (r_top + (r - r_top) * fl for r in (rx_f, rx_a, ry))
             ring = []
-            for j in range(n):
-                ang = 2 * math.pi * j / n
+            for ang, seam in angs:
                 c, sn = math.cos(ang), math.sin(ang)
+                d = cut + (BARB_CUT * .8 if seam and .04 < s_h < .9 else 0.)
                 if c >= 0:
-                    px, dy = cx + rxf * c, ryt * sn
+                    ex, ey = rxf * c, ryt * sn
                 else:
-                    px, dy = cx + rxa * c, ryt * (1 - tail_taper * fl * (-c) ** 1.32) * sn
+                    ex, ey = rxa * c, ryt * (1 - tail_taper * fl * (-c) ** 1.32) * sn
+                k = max(0., 1 - d / max(math.hypot(ex, ey), 1e-6))       # cut straight in toward the barbette's axis
+                px, dy = cx + ex * k, ey * k
                 zs = host_z(px, dy)
                 zt_ = zs - .14 if buried else min(z_top - .012, zs - .008) + (z_top - min(z_top - .012, zs - .008)) * s_h ** .85
                 ring.append((px, dy, zt_))
