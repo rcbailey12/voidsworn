@@ -8,7 +8,8 @@ extends SceneTree
 #   - any crystal cluster back in the game (Ryan scrapped them, Nov 22);
 #   (Fable M5, H1 on PR 1782) a facet distribution the shader thresholds were not tuned on; a kind's squeeze drawing a
 #   rock flatter than DRAWN_ASPECT; a kind's base albedo outside R420 band 3 (0.04 to 0.30 linear luminance);
-#   - (issue 3890) a rock material whose diffuse albedo does not follow the battle key back to the key it was judged under.
+#   - (issue 3890) a rock material whose diffuse albedo does not follow the battle key back to the key it was judged under,
+#     or whose fresh colour is not the V2 trim (V2 on) or exactly the Nov 23 colour (V2 off).
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const WR := preload("res://world/world_rocks.gd")
@@ -143,7 +144,19 @@ func _key_light() -> void:
 		var mk = m.get_shader_parameter("key_k")
 		_check(mk != null and absf(float(mk) - k) < 1e-4, "%s material key_k %s, want %.4f" % [kind, str(mk), k])
 	_check(WR.ROCK_SHADER.contains("ALBEDO = a * mix(key_k, 1.0, metal);"), "ROCK_SHADER no longer scales the diffuse albedo by key_k (metal reflectance kept)")
+	# the pale kinds' V2 trim (WR.V2_FRESH) reaches every material; with V2 off the Nov 23 colours come back exactly
 	var was := LOOK.v2_force
+	for v2 in [1, 0]:
+		LOOK.v2_force = v2
+		for kind in WR.KINDS:
+			var nov: Vector3 = WR.KINDS[kind]["fresh"]
+			var want: Vector3 = nov * float(WR.V2_FRESH.get(kind, 1.0)) if v2 == 1 else nov
+			var mf = WR.material(kind, {"haze_max": 0.0}).get_shader_parameter("fresh")
+			_check(mf is Vector3 and (mf as Vector3).is_equal_approx(want),
+				"%s fresh %s with V2 %s, want %s" % [kind, str(mf), "on" if v2 == 1 else "off", str(want)])
+		if v2 == 1:
+			_check(WR.fresh_of("ice").length() < (WR.KINDS["ice"]["fresh"] as Vector3).length() and WR.fresh_of("crystal").length() < (WR.KINDS["crystal"]["fresh"] as Vector3).length(),
+				"under V2 the ice belt and comet ice must sit below their Nov 23 colours (issue 3890)")
 	LOOK.v2_force = 0
 	_check(absf(WR.key_k() - 1.0) < 1e-6, "with Ship Look V2 off rocks must keep their judged albedo (key_k %.4f)" % WR.key_k())
 	LOOK.v2_force = was

@@ -342,17 +342,14 @@ void fragment() {
 
 # per kind: base albedo (linear), fresh fracture colour, shader kind, shape (shape_k), tone jitter and second tint.
 # Issue 1361: iron is cool gunmetal with nickel ridges, carbon charcoal, each with its own tint range (no shared tan).
-# Issue 3890: the ice belt's frost and clean ice and the comets' ice patches (both from "fresh") 0.7 of their Nov 23 value
-# (ice 0.6, 0.7, 0.8; comet 0.68, 0.72, 0.77), same blue-white hue: with key_k alone their sunlit faces still sat at the dark
-# ships' highlights (cloud bench, rock pixels p99 about 190 of 255 at camera 26); the done-when is clearly below them and
-# the HUD text. Ice stays the palest belt. Tuning values judged on the bench numbers (RULEBOOK 0.4).
+# Issue 3890: the colours here are the Nov 23 ones, the legacy look's; V2_FRESH trims the pale kinds under V2 (fresh_of()).
 const KINDS := {
 	"stone": {"base": Vector3(0.125, 0.098, 0.074), "fresh": Vector3(0.29, 0.245, 0.2), "k": 0, "shape": 0.0, "tone": 0.2, "tint": Vector3(1.08, 0.96, 0.84)},
 	"iron": {"base": Vector3(0.058, 0.061, 0.067), "fresh": Vector3(0.4, 0.395, 0.385), "k": 1, "shape": -0.35, "tone": 0.16, "tint": Vector3(0.94, 0.98, 1.06)},
 	"carbon": {"base": Vector3(0.042, 0.041, 0.04), "fresh": Vector3(0.1, 0.1, 0.104), "k": 2, "shape": -0.12, "tone": 0.22, "tint": Vector3(0.94, 0.96, 1.02)},
-	"ice": {"base": Vector3(0.07, 0.074, 0.084), "fresh": Vector3(0.42, 0.49, 0.56), "k": 3, "shape": 0.55, "tone": 0.16, "tint": Vector3(0.92, 1.0, 1.08)},
+	"ice": {"base": Vector3(0.07, 0.074, 0.084), "fresh": Vector3(0.6, 0.7, 0.8), "k": 3, "shape": 0.55, "tone": 0.16, "tint": Vector3(0.92, 1.0, 1.08)},
 	# the id stays "crystal" (rules and biomes use it); the look is ice comets since Ryan scrapped the crystals (Nov 22)
-	"crystal": {"base": Vector3(0.06, 0.062, 0.068), "fresh": Vector3(0.48, 0.5, 0.54), "k": 4, "shape": 0.3, "tone": 0.14, "tint": Vector3(0.94, 0.99, 1.06)},
+	"crystal": {"base": Vector3(0.06, 0.062, 0.068), "fresh": Vector3(0.68, 0.72, 0.77), "k": 4, "shape": 0.3, "tone": 0.14, "tint": Vector3(0.94, 0.99, 1.06)},
 }
 
 # Issue 1361: which scans each kind draws on, its most typical first (world.gd _pick weights the first ones double).
@@ -494,6 +491,19 @@ static func key_k() -> float:
 	return LOOK.KEY_ENERGY / maxf(LOOK.key_energy(), 0.001)
 
 
+# Issue 3890: under V2 the ice belt's frost and clean ice and the comets' ice patches (both drawn from "fresh") take 0.7 of
+# their Nov 23 colour, the same blue-white hue: with key_k alone their sunlit faces still sat at the dark ships' highlights
+# (cloud bench, rock pixels p99 about 190 of 255 at camera 26), and the done-when is clearly below them and the HUD text.
+# Ice stays the palest belt. A V2 correction (like key_k): VS_SHIP_LOOK_V2=0 keeps the Nov 23 colours exactly (Artoo on PR
+# 3915). Tuning values judged on the bench numbers (RULEBOOK 0.4).
+const V2_FRESH := {"ice": 0.7, "crystal": 0.7}
+
+
+static func fresh_of(kind: String) -> Vector3:
+	var f: Vector3 = (KINDS.get(kind, KINDS["stone"]) as Dictionary)["fresh"]
+	return f * float(V2_FRESH.get(kind, 1.0)) if LOOK.ship_look_v2_enabled() else f
+
+
 # One material per kind and look (the far layers share it, with their haze)
 static func material(kind: String, look: Dictionary) -> ShaderMaterial:
 	var K: Dictionary = KINDS.get(kind, KINDS["stone"])
@@ -502,7 +512,7 @@ static func material(kind: String, look: Dictionary) -> ShaderMaterial:
 	m.shader = sh
 	m.set_shader_parameter("kind", int(K["k"]))
 	m.set_shader_parameter("base", K["base"])
-	m.set_shader_parameter("fresh", K["fresh"])
+	m.set_shader_parameter("fresh", fresh_of(kind))
 	m.set_shader_parameter("shape_k", float(K.get("shape", 0.0)))
 	m.set_shader_parameter("tone_var", float(K.get("tone", 0.18)))
 	m.set_shader_parameter("tint_var", K.get("tint", Vector3.ONE))
