@@ -224,7 +224,7 @@ def build(K):
         K.vent('V3' + sn, (-1.05, side * 0.62, -H), (0, 0, -1), 0.3, 0.5, slats=4, inv='vents', note='belly heat louvre: the cooling plant\'s lower intake')
         K.hatch('H3' + sn, (0.72, side * 0.55, -H), (0, 0, -1), 0.24, 0.2, inv='hatches', note='belly access plate under the emitter')
         K.hatch('H4' + sn, (0.15, side * 0.6, H), (0, 0, 1), 0.2, 0.16, inv='hatches', note='small deck access plate over the relay core')
-        for i, x in enumerate((0.72, -1.05)):
+        for i, x in enumerate((0.72, -1.24)):   # r6 (Neon r2): the aft plate sits in the middle of its panel bay, not on a 4-panel corner
             K.hatch('H5%d%s' % (i, sn), (x, side * (H + 0.004), 0.0), (0, side, 0), 0.26, 0.16, inv='hatches', up=(0, 0, 1),
                     note='side access plate on the module face, between the rails')
 
@@ -289,7 +289,8 @@ def build(K):
     clear = K.plate_clear()
 
     def keep(pc, hd):
-        m = hd * 0.6   # the cell's half diagonal; along the ship a near-square cell reaches m / 1.41
+        m = hd * 0.6   # the cell's half diagonal; a near-square cell reaches m / 1.41 along each axis (r6: a box test per axis, so a
+        # small fitting no longer refuses a whole plate it does not touch)
         if hd < 0.2:
             return True   # never a quarter cell (Neon r1, R540): a fitting's margin is a half plate or flush bare skin, not ~0.1 tiles
         if any(abs(pc.x - b) < BAND_CLEAR for b in BANDS):
@@ -300,7 +301,7 @@ def build(K):
             if len(k) == 2:
                 if (pc - k[0]).length < k[1] + m:
                     return True
-            elif abs(pc.x - k[0].x) < k[2] + m / 1.41 and math.hypot(pc.y - k[0].y, pc.z - k[0].z) < k[3] + m:
+            elif abs(pc.x - k[0].x) < k[2] + m / 1.41 and abs(pc.y - k[0].y) < k[3] + m / 1.41 and abs(pc.z - k[0].z) < k[3] + m / 1.41:
                 return True
         return False
     # Issue 3864 r5: the Destroyer's machined panel finish (hegemony_H8.py): each plate's milled service slot and bolt seats are
@@ -308,7 +309,7 @@ def build(K):
     for nm_, rs_, spec in plate_jobs:
         floors = {}
         acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True), floor_faces=floors,
-                                    service_half_width=.062, line_returns=True, unit=0.75)
+                                    service_half_width=.062, unit=0.75)
         for m_, (V_, F_) in acc.items():
             if V_:
                 obj = K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
