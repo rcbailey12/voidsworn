@@ -504,8 +504,12 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	if vs_sq > 1.0:
 		tip_lines.append("Vs wings: %sx damage" % C.numstr(snappedf(vs_sq, 0.1)))
 	if kind == "flak":
-		tip_lines.append("Point defence: %d intercepts a round. Each downs a rocket or torpedo shot within %d hexes %d%% of the time, or fires this gun at a wing attacking within %d" % [
-			int(RS.PD_INTERCEPTS), max_range, int(round(float(RS.PD_INTERCEPT_CHANCE) * 100.0)), max_range])
+		# Artoo on PR 3873: the two point-defence uses measure range from different things (rules.gd rocketDefense and the
+		# wing intercept in the attack path), and only the wing volley always spends an intercept.
+		tip_lines.append("Point defence: %d intercepts a round." % int(RS.PD_INTERCEPTS))
+		tip_lines.append("  Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
+			max_range, int(round(float(RS.PD_INTERCEPT_CHANCE) * 100.0))])
+		tip_lines.append("  A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % max_range)
 	if vs_cap > 0.0 and vs_cap < 1.0:
 		tip_lines.append("Vs ships: %d%% damage" % int(round(vs_cap * 100.0)))
 	if reload_cd > 0:

@@ -32,6 +32,7 @@ var C := Campaign.new()
 var ui: CampaignUI
 var rules
 var fails := 0
+var pd_checked := 0   # how many flak hovers had their point-defence lines checked
 
 
 func _initialize() -> void:
@@ -72,6 +73,7 @@ func _run() -> void:
 	_check_stat_words()
 	_check_hull_line()
 	await _check_screen()
+	check(pd_checked > 0, "at least one test hull carries flak, so the point-defence lines were checked")
 
 	if fails == 0:
 		print("Issue 3352 shipyard rules text check: PASS")
@@ -99,9 +101,16 @@ func _check_weapon_words() -> void:
 			check(tip.contains("(always %d%% to %d%%)" % [int(rules.HIT_FLOOR), int(rules.HIT_CAP)]), "%s hover names the battle's hit limits" % tag)
 			check(not tip.contains("99%"), "%s hover never names 99%%" % tag)
 			if str(w["k"]) == "flak":
-				var pd := "Point defence: %d intercepts a round. Each downs a rocket or torpedo shot within %d hexes %d%% of the time" % [
-					int(rules.PD_INTERCEPTS), int(round(float(w["r"]))), int(round(float(rules.PD_INTERCEPT_CHANCE) * 100.0))]
-				check(tip.contains(pd), "%s point defence words use PD_INTERCEPTS and PD_INTERCEPT_CHANCE: %s" % [tag, _one_line(tip)])
+				var pd_head := "Point defence: %d intercepts a round." % int(rules.PD_INTERCEPTS)
+				# rockets: range is to the protected ship and a failed roll spends nothing (rules.rocketDefense)
+				var pd_rocket := "Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
+					int(round(float(w["r"]))), int(round(float(rules.PD_INTERCEPT_CHANCE) * 100.0))]
+				# wings: range is to the attacking wing and the volley always spends an intercept
+				var pd_wing := "A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % int(round(float(w["r"])))
+				check(tip.contains(pd_head), "%s point defence names PD_INTERCEPTS: %s" % [tag, _one_line(tip)])
+				check(tip.contains(pd_rocket), "%s rocket intercept words: protected-ship range, PD_INTERCEPT_CHANCE, misses free: %s" % [tag, _one_line(tip)])
+				check(tip.contains(pd_wing), "%s wing intercept words: attacking-wing range, spends one intercept: %s" % [tag, _one_line(tip)])
+				pd_checked += 1
 
 
 func _check_swivel_words() -> void:
