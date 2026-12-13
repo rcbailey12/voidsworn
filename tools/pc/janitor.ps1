@@ -1557,7 +1557,7 @@ function Get-ClosedJobProof($jobHome, $file, $mirror, $dryRun, [ref]$proofLock) 
       $blob = $tree["$($place.Leaf)/$rel"]
       $hash = Get-ClosedJobBlobHash $store $blob
       if ($hash -ne (Get-FileHash -LiteralPath $file.FullName -ErrorAction Stop).Hash) { throw 'relay bytes differ' }
-      return @{ Hash = $hash; Source = "pc-out-$($place.Branch) blob $blob" }
+      return @{ RelayHash = $hash; Source = "pc-out-$($place.Branch) blob $blob" }
     } catch {
       if ($proofLock.Value) { $proofLock.Value.Dispose(); $proofLock.Value = $null }
     }
@@ -1570,7 +1570,7 @@ function Get-ClosedJobProof($jobHome, $file, $mirror, $dryRun, [ref]$proofLock) 
   $rows = @($receipt.outputs | Where-Object { $_.path -is [string] -and $_.path -ceq $rel })
   if ($rows.Count -ne 1 -or $rows[0].rebuildable -isnot [bool] -or -not $rows[0].rebuildable -or
       $rows[0].sha256 -isnot [string] -or $rows[0].sha256 -notmatch '\A[0-9a-f]{64}\z') { return }
-  # Only main's live ancestry counts. A local pin or an unmerged PR branch cannot prove a rebuild.
+  # A merged pin and matching local bytes identify a receipt, but cannot prove a rebuild.
   if (-not $dryRun) { $proofLock.Value = Open-MirrorWriterLock $mirror }
   Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
   $origin = Get-OriginRelayUrl -Legacy
@@ -1578,14 +1578,19 @@ function Get-ClosedJobProof($jobHome, $file, $mirror, $dryRun, [ref]$proofLock) 
   if ($main.Code -ne 0 -or ($main.Lines -join "`n").Trim() -cnotmatch '\A([0-9a-f]{40})\trefs/heads/main\z') { return }
   $null = Read-CleanupGit @('--no-replace-objects','--git-dir',$mirror,'merge-base','--is-ancestor',$pin,$Matches[1])
   if ($gitExit -ne 0) { return }
-  return @{ Hash = $rows[0].sha256; Source = "rebuild from main commit $pin" }
+  if ($rows[0].sha256 -ne (Get-FileHash -LiteralPath $file.FullName -ErrorAction Stop).Hash) { return }
+  return @{ ReceiptPin = $pin }
 }
 function Remove-ClosedJobOutput($jobHome, $file, $issue, $mirror, $dryRun) {
   $proofLock = $null
   try {
     try { $proof = Get-ClosedJobProof $jobHome $file $mirror $dryRun ([ref]$proofLock) }
     catch { $proof = $null }
-    if (-not $proof) {
+    if ($proof.ReceiptPin) {
+      Log "would remove (receipt only, not proven): $($file.FullName) ($($file.Length) bytes, rebuild from $($proof.ReceiptPin))"
+      return
+    }
+    if (-not $proof.RelayHash) {
       Log "kept: no recovery proof $($file.FullName) ($($file.Length) bytes)"
       return
     }
@@ -1601,7 +1606,7 @@ function Remove-ProvenClosedJobOutput($file, $issue, $dryRun, $proof) {
   # Deny writers through the final hash and removal. Allow deletion by this process.
   $stream = [IO.File]::Open($item.FullName, 'Open', 'Read', 'Read, Delete')
   try {
-    if ($proof.Hash -ne (Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash) {
+    if ($proof.RelayHash -ne (Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash) {
       Log "kept: no recovery proof $($file.FullName) ($($file.Length) bytes)"
       return
     }

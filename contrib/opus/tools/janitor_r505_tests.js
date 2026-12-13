@@ -936,7 +936,9 @@ function checkClosedJobs() {
     else if (issue !== 3551) receipt(name, merged);
     return put(path.join(pc, name, 'big.blend'), 'rebuildable');
   };
-  const removed = [job('job3551_chorus', 3551), job('opus2910', 2910), job('board/issue-2964', 2964)];
+  const removed = [job('job3551_chorus', 3551), job('board/issue-2964', 2964)];
+  const receiptOnly = job('opus2910', 2910);
+  const receiptReport = `would remove (receipt only, not proven): ${receiptOnly} (${fs.statSync(receiptOnly).size} bytes, rebuild from ${merged})`;
   const evidence = ['proof.png', 'nested/proof.jpg', 'two/note.txt', 'one/note.txt', 'm.json', 'README.md', 'job.log'];
   for (const file of evidence) put(path.join(pc, 'job3551_chorus', file), file);
   const relay = path.join(fixture, 'closed-relay');
@@ -994,9 +996,12 @@ function checkClosedJobs() {
   fs.utimesSync(recentJob, twelveHours, twelveHours);
   const preview = ps(janitor, ['--dry-run'], opts);
   assert.match(preview, /would save 8 evidence files/);
-  assert(removed.every(exists) && !exists(path.join(saved, 'job3551_chorus')));
+  assert(removed.every(exists) && exists(receiptOnly) && !exists(path.join(saved, 'job3551_chorus')));
   const log = ps(janitor, ['--low-space'], opts);
   assert.match(log, /saved and verified 8 of 8 evidence files/);
+  assert(exists(receiptOnly), receiptOnly + '\n' + log);
+  assert(preview.includes(receiptReport), preview);
+  assert(log.includes(receiptReport), log);
   for (const file of unproved) {
     assert(exists(file), file + '\n' + log);
     assert(log.includes(`kept: no recovery proof ${file} (${fs.statSync(file).size} bytes)`), log);
