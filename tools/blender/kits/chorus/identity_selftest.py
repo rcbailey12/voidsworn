@@ -455,15 +455,25 @@ def check_material_scope():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ship = kit.Kit('scope_test', 1.)
     panel = ship.box('skin', 0, 1, 0, 1, 0, 1, 'flesh')
+    kit.MATS.setdefault('carapace', ((.056, .044, .026), 0.0))
+    shell = ship.box('shell', 0, 1, 0, 1, 1, 2, 'carapace')
     other = bpy.data.meshes.new('other_build')
     for mat in (panel.active_material, bpy.data.materials.new('unrelated')):
         mat.use_nodes = True
         mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = .75
         other.materials.append(mat)
+    other_ob = bpy.data.objects.new('other_build', other)
+    bpy.context.scene.collection.objects.link(other_ob)
+    # Issue 3779: an orphan mesh (the armour pass leaves the stock shell's) still counts as a material user; it must not
+    # make a copy, because the copy's name ('carapace.001') is no paint zone and bakes as plain 'flesh'.
+    orphan = bpy.data.meshes.new('orphan_shell')
+    orphan.materials.append(shell.active_material)
     identity._finish_materials(ship)
     check(panel.active_material.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value == 0
           and all(m.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value == .75 for m in other.materials),
           'Chorus zero metal leaves shared and unrelated materials untouched')
+    check(shell.active_material.name == 'carapace',
+          f'Chorus finish keeps the zone name with an orphan user (got {shell.active_material.name!r}, issue 3779)')
 
 
 def main():

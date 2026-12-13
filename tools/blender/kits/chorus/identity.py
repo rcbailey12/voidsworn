@@ -65,15 +65,22 @@ def _clamp(value, lo, hi):
 def _finish_materials(K):
     """Apply the Chorus finish only to this build, including its interior (R550)."""
     slots = {}
+    ours = set()
     for collection in (K.coll, K.cin):
         for ob in collection.objects:
+            ours.add(ob)
             for slot in ob.material_slots:
                 if slot.material:
                     slots.setdefault(slot.material, []).append(slot)
+    # Issue 3779: the material name is the paint zone (paint_stack falls back to 'flesh' for an unknown name), so a copy
+    # ('carapace.001') repainted the whole C13 shell as plain hide. Copy only when a live object outside this build shares
+    # the material; orphan meshes left by the armour pass and shared mesh data are not other builds.
+    others = {m for ob in bpy.data.objects if ob not in ours and ob.users_scene
+              for m in (s.material for s in ob.material_slots) if m}
     for mat, owned in slots.items():
         name = mat.name
         # kit.mat reuses named materials. Keep other builds' users on the original.
-        if mat.users > len(owned):
+        if mat in others:
             mat = mat.copy()
             for slot in owned:
                 slot.material = mat
