@@ -233,7 +233,7 @@ auto-merge command in 2.2.** Why: commit
 
 | Work | Seat | Why |
 |---|---|---|
-| Board: reviews, merges, specs, visual calls, picks put to Ryan | Board role (current occupant in HANDOFF.md section 0) | judgement is the bottleneck (R128, R194) |
+| Board: reviews, merges, specs, backlog plans and their ranking, visual calls, picks put to Ryan | Board role (current occupant in HANDOFF.md section 0); Muse may review a Board plan from outside, never write it (R580) | judgement is the bottleneck (R128, R194); "Can't you rank that plan, no muse? ... Muse should be outside reviews" (R580, Ryan Dec 13 2026) |
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026); the Blender runs that need the PC go to Codex lanes | Ryan picked Opus for Blender (R205); "yes opus for builds" (R557) |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus worker threads (R557) | Reserve Opus for the work that needs its judgement (R206, R242); Opus usage reset Dec 6 (R557) |
 | Well-specified code: rules, tests, scripts, screens to a spec | Small, exact, cheap fixes: DeepSeek V4.1 Flash workhorse on the PC until its API credit runs out (R519, R557); other well-specified code: Opus worker threads (R557) | "If not finish it out" (R557, Ryan Dec 6 2026 20:14 UTC); "yes opus for builds" (R557) |

@@ -73,8 +73,8 @@ one place panels are allowed: bevelled frames and recessed wells with real depth
 MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
 one row per weapon (arc glyph, big hit %, short bar and range on hover) and icon orders. KEEL remains in game.
 Ryan chose H8-1 with a button to collapse it to H8-5. Remember that choice (issue 3282 run 5, build 3370).
-Both 3350 and 3370 stay
-on hold until after playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
+3350 and 3370 run now (R580, Dec 13): they reach the playtest build once Ryan OKs the pictures, else they follow it; the UI
+never holds the playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
 shows a small readout next to it (hull, shield, your best hit %). Clicking pins
 the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
 by clicking a section on the silhouette; no circle or ring round the target). The pinned card closes with its own close button, Esc, a click on empty space or a
@@ -233,10 +233,11 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 - **Title, Loading and Career (`#3738`, PR `#3742`):** Continue suppresses broken or empty-fleet previews while keeping recovery reachable; Title ember accent tracks one active hovered or focused row; Career guards malformed or null profile and story fields across both Service Record and Medals at 90% to 130% scale.
 - **Core loop and Campaign screens (`#3733`, `#3739`, PRs `#3743`, `#3745`):** Sector 3 victory awards persistent meta progression (40 Renown, 12 Admiral Mastery XP, or 18 Shadow XP) instead of dead-end captain promotions; Debrief spotlights earned distinctions, unlock effects and targets; genuine combat defeats grant a participation floor (8 Renown / 2 XP, zero on Abandon); Admiral selection uses a dossier desk, and Fleet/Manifest/Event screens guard exhausted intel outcomes and 130% scale wrapping.
 
-### Post-playtest Tier 3 UI checks (Ryan, Dec 12 2026, R578)
+### Tier 3 UI checks (Ryan, Dec 12 2026, R578; hold lifted Dec 13, R580)
 
-On hold until after the playtest (issues 3350, 3352, 3370). When Tier 3 starts, every Tier 3 screen passes these five checks
-alongside R570 and the rest of this playbook:
+Tier 3 runs now (R580): battle HUD (3350, 3370), shipyard R6 (3352), campaign map D2 (3809), the shared Tier 3 kit (3808),
+debrief, admiral desk and Settings. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
+playtest, and it never holds it. Every Tier 3 screen passes these five checks alongside R570 and the rest of this playbook:
 
 1. **Three game-specific motion rules, all off under Reduce Motion.** Enter: a crisp mechanical lock-in or detent settle with a
    hairline ember scan rule, never a soft slide-and-fade. Respond: a recessed press on order wells, monospace fire-control
