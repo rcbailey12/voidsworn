@@ -640,9 +640,28 @@ def decal_atlas(res=1024, code=None):
 
 
 # ------------------------------------------------------------------------------------------------------------ the trim sheet
+# Issue 3825 (HB1 and HF1D detail fails, roughness spread 0.134 / 0.133 against the 0.140 floor): a Navy wing craft (sheet length
+# 1.6 or under) is mostly broad flat facets and stepped risers with no panel on them, one even sheen. Craft size lays the shared
+# stack's brushed finish in the roughness (rough_streak: streaks along the ship, fine across it), R558's brushed alloy. Larger
+# ships keep their finish exactly (rough_streak 0). Called from trim_sheet, the first thing the shared bake asks of this stack.
+CRAFT_FINISH = dict(max_length=1.6, rough_streak=.18, rough_streak_scale=12.0)
+
+
+def configure_size(length=None):
+    """Select the craft finish from the sheet length; reset before every bake."""
+    import bpy
+    length = float(bpy.context.scene.get('r209_length_world', 0) if length is None else length)
+    craft = 0 < length <= CRAFT_FINISH['max_length'] + 1e-6
+    LAYERS['rough_streak'] = CRAFT_FINISH['rough_streak'] if craft else 0.0
+    LAYERS['rough_streak_scale'] = CRAFT_FINISH['rough_streak_scale']
+    print('[3825] Navy finish size:', 'craft' if craft else 'ship', 'length', length, flush=True)
+    return craft
+
+
 def trim_sheet():
     """the faction's trim tiles, each RGBA in 0..1 (alpha is the tile's mask and height): drawn here (own work). Machining and
     handling marks: short straight strokes along the hull axis, few and light (hegemony.md 4: scuff .08); no rivets (flush)"""
+    configure_size()
     rng = np.random.default_rng(780)
     T = {}
     n = 512; m = np.zeros((n, n), np.float32)
