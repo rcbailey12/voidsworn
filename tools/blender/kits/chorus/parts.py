@@ -485,8 +485,9 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         xf = L * 1.0 - r * 1.17
         FV, FF = blob(r * 0.17, r * 0.40, r * 0.40, centre=(xf, 0, 0), nu=22, nv=12, seed=seed + 61, amp=0.16)
         p.add('craterf', 'mount', 'tissue', (FV, FF))
+        rf = random.Random(seed + 3828)   # its own stream: the knoll's folds and spines below keep their approved layout
         for k in range(7):
-            a = 2 * math.pi * (k + rp.uniform(-0.2, 0.2)) / 7; ca, sa = math.cos(a), math.sin(a)
+            a = 2 * math.pi * (k + rf.uniform(-0.2, 0.2)) / 7; ca, sa = math.cos(a), math.sin(a)
             q = [Vector((xf + r * (0.12 + 0.03 * j), r * (0.30 - 0.08 * j) * ca, r * (0.30 - 0.08 * j) * sa)) for j in range(4)]
             p.add('craterw%d' % k, 'mount', 'flesh2', tube(q, [r * 0.05, r * 0.045, r * 0.035, r * 0.02], n=5, flat=0.6))
         PVf, PFf = pore(Vector((xf + r * 0.17, 0, 0)), Vector((1, 0, 0)), r * 0.07, n=8)
@@ -566,6 +567,7 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         # irregular lobed opening about two thirds of the bore's old width, never a turned ring. They sit just inside the lip's
         # front (behind lane_from at 1.02 L), so the shot's lane and the hard point are unchanged.
         nl = kw.get('maw_lobes', 7)
+        rp = random.Random(seed + 3828)   # its own stream, so nothing drawn before it moves
         a0 = rp.uniform(0, 2 * math.pi)
         for k in range(nl):
             a = a0 + 2 * math.pi * (k + rp.uniform(-0.18, 0.18)) / nl
