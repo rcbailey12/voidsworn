@@ -253,13 +253,16 @@ def torpedo_body(fac, cls, ship_length):
     LAUNCH_PUSH; one ship-frame unit is drawn_length / ship_length world units."""
     path = os.path.join(REPO, 'godot/fx/munition_bodies', f'{fac}_torp.glb')
     if not os.path.exists(path): return None
-    g, blob = read_glb(path); WM, _ = world_matrices(g); V = []
+    g, blob = read_glb(path); WM, _ = world_matrices(g); V = []; F = []; base = 0
     for i, n in enumerate(g['nodes']):
         if 'mesh' in n:
             for pr in g['meshes'][n['mesh']]['primitives']:
+                if pr.get('mode', 4) != 4: continue
                 pos = accessor(g, blob, pr['attributes']['POSITION']).astype(np.float64); V.append(pos @ WM[i][:3, :3].T + WM[i][:3, 3])
+                idx = accessor(g, blob, pr['indices']).reshape(-1, 3).astype(np.int64) if 'indices' in pr else np.arange(len(pos)).reshape(-1, 3)
+                F.append(idx + base); base += len(pos)
     if not V: return None
-    V = np.concatenate(V); r = np.hypot(V[:, 1], V[:, 2])
+    V = np.concatenate(V); F = np.concatenate(F)
     accent = _gd_num(FXW_GD, r'if j != accent else ([\d.]+),\s*\n'); travel = accent * accent
     try: cap = _gd_num(FXW_GD, r'\nconst TORP_PULSE_CAP := ([\d.]+)')
     except ValueError: cap = travel
@@ -269,12 +272,30 @@ def torpedo_body(fac, cls, ship_length):
     S = L / ship_length
     rk = ka * min(cap, travel) * _gd_num(FXW_GD, r'const ROUND_SIZE := \{"torp": ([\d.]+)') / S
     slide = ka * travel * _gd_num(FXW_GD, r'const LAUNCH_PUSH := \{"torp": ([\d.]+)') / S
-    tail, nose, step = -V[:, 0].min(), V[:, 0].max(), .01
-    nb = int((tail + nose) / step) + 1; env = np.zeros(nb)
-    np.maximum.at(env, np.minimum(((V[:, 0] + tail) / step).astype(int), nb - 1), r)
+    body = body_envelope(V * rk, F, .01 * rk)
+    body.update(slide=slide, scale=rk, cap=cap, glb=os.path.relpath(path, REPO).replace(os.sep, '/'))
+    return body
+
+
+def body_envelope(V, F, step):
+    """the solid of revolution about +X that holds every face of a round (V vertices, F triangles): for each axial bin of
+    `step`, the largest distance from the axis of any face's part inside the bin. A face's part inside a slab is a convex
+    polygon whose farthest point from the axis is one of its corners: a vertex in the bin, or where an edge crosses one of the
+    bin's two planes, so the bound is exact for faces, not only vertices (Artoo on PR 3754: a long tapered face between two
+    vertex bins). Then widened by one bin each way, as torpsweep.py does."""
+    x0 = float(V[:, 0].min()); nb = int((V[:, 0].max() - x0) / step) + 1; env = np.zeros(nb)
+    bins = lambda x: np.clip(((x - x0) / step).astype(int), 0, nb - 1)
+    np.maximum.at(env, bins(V[:, 0]), np.hypot(V[:, 1], V[:, 2]))
+    E = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+    P, Q = V[E[:, 0]], V[E[:, 1]]
+    lo, hi = np.minimum(P[:, 0], Q[:, 0]), np.maximum(P[:, 0], Q[:, 0])
+    k0, k1 = np.floor((lo - x0) / step).astype(int) + 1, np.ceil((hi - x0) / step).astype(int) - 1
+    for e in np.nonzero(k1 >= k0)[0]:            # the edge crosses the planes x0 + k step, k0 <= k <= k1
+        k = np.arange(k0[e], k1[e] + 1); t = (x0 + k * step - P[e, 0]) / (Q[e, 0] - P[e, 0])
+        pt = P[e] + np.outer(t, Q[e] - P[e]); rr = np.hypot(pt[:, 1], pt[:, 2])
+        np.maximum.at(env, np.clip(k, 0, nb - 1), rr); np.maximum.at(env, np.clip(k - 1, 0, nb - 1), rr)
     env = np.array([env[max(i - 1, 0):i + 2].max() for i in range(nb)])
-    return dict(x0=-tail * rk, step=step * rk, env=env * rk, slide=slide, radius=float(r.max() * rk), scale=rk, cap=cap,
-                glb=os.path.relpath(path, REPO).replace(os.sep, '/'))
+    return dict(x0=x0, step=step, env=env, radius=float(env.max()))
 
 
 def _clip(poly, n, d):

@@ -11,6 +11,8 @@ broken copy must fail for its own reason:
   too_big     the recorded radius doubled                                    must FAIL (a face inside the recorded radius)
   in_front    the point moved 2 R out in front of the mouth                  must FAIL (the lip does not reach the exit plane)
   no_back     the closed back taken off                                      must FAIL (no throat upstream)
+  long_face   a round whose long tapered face runs between two vertex rings,  must FAIL (the envelope holds faces, not vertices)
+              built through body_envelope, against a hoop at radius 0.002
 It also loads the real Chorus torpedo body (godot/fx/munition_bodies/chorus_torp.glb) at Destroyer scale and checks that only a
 fixed forward torpedo can use the bore branch.
 Run:  python tools/recipe/open_bore_selftest.py
@@ -109,6 +111,25 @@ class OpenBore(unittest.TestCase):
 
     def test_no_back(self):
         self.check(run(bore(back=False)), False, 'no throat')
+
+    def test_long_face_body(self):
+        # Artoo on PR 3754: a round whose long tapered face runs between two rings of vertices (radius 0.001 at axial -0.05,
+        # 0.0095 at +0.01). Built through body_envelope, the envelope must hold the face (0.00383 at -0.03), not only the
+        # vertices (0.001), and a ship face at radius 0.002 there, behind the mouth, must fail the launch.
+        k = 8; t = np.linspace(0, 2 * np.pi, k, endpoint=False)
+        V = np.array([(-.05, .001 * np.cos(a), .001 * np.sin(a)) for a in t] + [(.01, .0095 * np.cos(a), .0095 * np.sin(a)) for a in t] +
+                     [(-.05, 0, 0), (.01, 0, 0)])
+        F = np.array([f for i in range(k) for f in ((i, (i + 1) % k, k + (i + 1) % k), (i, k + (i + 1) % k, k + i),
+                                                     (2 * k, (i + 1) % k, i), (2 * k + 1, k + i, k + (i + 1) % k))])
+        env = C.body_envelope(V, F, .001)
+        at = int((-.03 - env['x0']) / env['step'])
+        print('%s long-face envelope at axial -0.03: %.5f (face 0.00383)' % ('PASS' if env['env'][at] >= .00383 else 'FAIL', env['env'][at]))
+        self.assertGreaterEqual(env['env'][at], .00383)
+        body = dict(env, slide=20 * R, glb='long-face round')
+        hoop = np.array(band(ring(-.0305, .002), ring(-.0295, .002)))
+        res = C.open_bore(np.zeros(3), (1., 0., 0.), R, np.concatenate([bore(), hoop]), TOL, body, 30 * R)
+        self.check(res, False, 'drawn torpedo')
+        self.check(C.open_bore(np.zeros(3), (1., 0., 0.), R, bore(), TOL, body, 30 * R), True)
 
     def test_chorus_body(self):
         body = C.torpedo_body('chorus', 'Destroyer', 1.0)
