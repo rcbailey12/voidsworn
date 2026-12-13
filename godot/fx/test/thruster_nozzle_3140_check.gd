@@ -151,11 +151,11 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		and SH.SPRITE.contains("deep_coal") and SH.SPRITE.contains("ember_liner")
 		and not SH.SPRITE.contains("float coal = fbm"),
 		"SH.SPRITE samples authored RTX 5080 throat_atlas/throat_thick with zero procedural fbm coal shader")
-	_check(SH.RIBBON.contains("if (pstyle == 0)") and SH.RIBBON.contains("uniform sampler2D plume_atlas")
-		and SH.RIBBON.contains("uniform sampler2D plume_thick") and SH.RIBBON.contains("forge_orange")
+	_check(SH.RIBBON.contains("if (pstyle == 0)") and SH.RIBBON.contains("uniform sampler2D plume_fields")
+		and SH.RIBBON.contains("forge_orange")
 		and SH.RIBBON.contains("ember_red") and SH.RIBBON.contains("tip_soot") and SH.RIBBON.contains("sun_core")
 		and not SH.RIBBON.contains("float shock_wave = spow"),
-		"SH.RIBBON samples authored RTX 5080 plume_atlas/plume_thick with 4-stop forged-iron ramp and zero procedural shock_wave")
+		"SH.RIBBON samples the authored drive burn (plume_fields) with 4-stop forged-iron ramp and zero procedural shock_wave")
 
 	var specs := [
 		{"pos": Vector3(-0.5, 0.0, -0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
@@ -180,14 +180,16 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	_check(float(lay["throat_d"]) < r * 1.60 and not bool(lay["has_corona"]),
 		"Sunward throat stays strictly inside the dark iron bell rim (d=%.3f < 1.6*r=%.3f) with zero white corona"
 		% [float(lay["throat_d"]), r * 1.60])
-	_check(float(lay["w0"]) < r * 1.75 and float(lay["w1"]) < float(lay["w0"]),
-		"Sunward cruise plume stays bounded inside the circular bell diameter (w0=%.3f, w1=%.3f, 2r=%.3f)"
-		% [float(lay["w0"]), float(lay["w1"]), r * 2.0])
+	# Issue 3904: the ribbon is a strip round the authored flame; the visible flame root (flame_w) is what stays inside
+	# the bell.
+	_check(float(lay["flame_w"]) < r * 1.75 and float(lay["w1"]) < float(lay["w0"])
+		and is_equal_approx(float(lay["w0"]) * FX_SHIP.PLUME_FLAME_FRAC, float(lay["flame_w"])),
+		"Sunward cruise flame stays bounded inside the circular bell diameter (flame=%.3f, ribbon=%.3f, 2r=%.3f)"
+		% [float(lay["flame_w"]), float(lay["w0"]), r * 2.0])
 	_check(is_equal_approx(float(s._eng_mat.get_shader_parameter("throat_mode")), 1.0)
 		and s._eng_mat.get_shader_parameter("throat_atlas") is Texture2D
 		and s._eng_mat.get_shader_parameter("throat_thick") is Texture2D
-		and s._eng_rib_mat.get_shader_parameter("plume_atlas") is Texture2D
-		and s._eng_rib_mat.get_shader_parameter("plume_thick") is Texture2D,
+		and s._eng_rib_mat.get_shader_parameter("plume_fields") is Texture2D,
 		"Sunward engine core and plume materials activate throat_mode=1.0 and bind authored RTX 5080 textures")
 
 	# Parked state: zero external tail ribbon, zero flying embers, zero trail, banked amber throat glow on.
@@ -517,6 +519,92 @@ func _check_look_bench_rows() -> void:
 				cam_ints.append(int(c))
 			cams_ok = cam_ints.has(170) and cam_ints.has(26)
 		_check(has_row and cams_ok, "look_moments.json defines %s at cameras 170 and 26" % id)
+
+
+# Issue 3904: the cruise plume blew out white and strobed white/grey because it looped a one-shot torpedo puff; the
+# throat poked past the bell lip as a camera-facing disc. These pin the causes, not the look (the look is the bench).
+func _check_drive_burn_3904(world: Node3D, fx: FX) -> void:
+	# 1. The drive burn is its own authored, looping flipbook, and every frame carries the same energy (no strobe source).
+	var tex = load(FX.DRIVE_PLUME_FIELDS)
+	var img: Image = tex.get_image() if tex is Texture2D else null
+	_check(img != null and img.get_width() == img.get_height() and img.get_width() >= 1024,
+		"lw_drive_plume fields atlas loads as a square 4x4 flipbook (%s)" % (str(img.get_size()) if img != null else "missing"))
+	if img != null:
+		if img.is_compressed():
+			img.decompress()
+		var tile := img.get_width() / 4
+		var means: Array[Vector3] = []
+		var step := maxi(tile / 64, 1)
+		for f in 16:
+			var ox := (f % 4) * tile
+			var oy := (f / 4) * tile
+			var acc := Vector3.ZERO
+			var n := 0
+			for y in range(0, tile, step):
+				for x in range(0, tile, step):
+					var c := img.get_pixel(ox + x, oy + y)
+					acc += Vector3(c.r * c.r, c.g * c.g, c.b * c.b)
+					n += 1
+			means.append(acc / float(maxi(n, 1)))
+		var flat := true
+		var worst := 0.0
+		for ch in 3:
+			var lo := INF
+			var hi := 0.0
+			for m in means:
+				lo = minf(lo, m[ch])
+				hi = maxf(hi, m[ch])
+			worst = maxf(worst, hi / maxf(lo, 1e-6))
+			flat = flat and lo > 0.0005 and hi / lo < 1.25
+		_check(flat, "every drive-burn frame carries the same core, body and wash energy (worst frame ratio %.3f < 1.25)" % worst)
+	# 2. The ribbon reads all 16 frames and wraps 15 -> 0 (the bake loops), never the one-shot torpedo puff.
+	var frag := SH.RIBBON.get_slice("void fragment()", 1)
+	var plume_src := frag.get_slice("if (engine_plume && (k == 0 || k == 3)) {", 1).get_slice("} else if (k == 0 || k == 3) {", 0)
+	_check(plume_src.contains("* 16.0;") and plume_src.contains("mod(p0 + 1.0, 16.0)") and plume_src.contains("plume_fields")
+		and not plume_src.contains("plume_atlas") and not plume_src.contains("pt.r * 3.8")
+		and not plume_src.contains("float inner_core") and not plume_src.contains("exp(-xc"),
+		"every faction's main plume samples the looping authored burn (16 frames, seamless wrap), no torpedo puff, no code-drawn layers")
+	var fx_src := FileAccess.get_file_as_string("res://fx/fx.gd")
+	_check(not fx_src.contains("\"plume_atlas\"") and fx_src.contains("\"plume_fields\""),
+		"fx.gd binds the drive burn atlas, not lw_trail_exhaust_torp, to the main plume")
+	# 3. The throat is a card across the bore (aft-facing), deep in the bell, and its one-shot heat flipbook runs there
+	#    and back instead of snapping from frame 15 to 0.
+	_check(SH.SPRITE.contains("throat_card = throat_mode > 0.5;")
+		and SH.SPRITE.contains("vp = VIEW_MATRIX * vec4(c + (t1 * q.x + t2 * q.y) * size, 1.0);")
+		and SH.SPRITE.contains("float f_tri = fract(") and not SH.SPRITE.contains("float fi1 = mod(fi0 + 1.0, 16.0);"),
+		"SH.SPRITE throat is an aft-facing card with a there-and-back heat flipbook (no wrap snap)")
+	var specs := [
+		{"pos": Vector3(-0.5, 0.0, -0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
+			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
+	]
+	var rec := _build_fixture_ship(world, fx, "v16_3904", "voidsworn", 14.5, specs)
+	var s = rec["ship"]
+	var lay: Dictionary = s._nozzle_layout[0]
+	var nd: Vector3 = lay["d"]
+	var depth := -((lay["throat_p"] as Vector3) - (lay["p"] as Vector3)).dot(nd)
+	var recess := float(lay["recess"])
+	var td := float(lay["throat_d"])
+	_check(depth > recess * 0.7 and depth < recess and td < float(lay["r"]) * 1.5,
+		"throat card sits near the bell floor (depth %.3f of recess %.3f) and inside the bore (d=%.3f, r=%.3f)"
+		% [depth, recess, td, float(lay["r"])])
+	fx.remove_ship("v16_3904")
+	(rec["body"] as Node).free()
+	# 4. The stern rows exist, so the bench can look into the bells like shot9 (cam_az swings it toward the stern).
+	var raw := FileAccess.get_file_as_string("res://bench/look_moments.json")
+	var parsed: Variant = JSON.parse_string(raw)
+	var ids := {}
+	if parsed is Dictionary:
+		for row in (parsed as Dictionary).get("rows", []):
+			if row is Dictionary and row.has("id"):
+				ids[String(row["id"])] = row
+	var stern_ok := true
+	for id in ["t3904_V16_37_stern_parked", "t3904_V16_37_stern_cruise", "t3904_V17_37_stern_parked", "t3904_V17_37_stern_cruise"]:
+		stern_ok = stern_ok and ids.has(id) and float((ids[id] as Dictionary).get("cam_az", 0.0)) > 30.0
+	for fac in ["hegemony", "corsair", "chorus", "ithar", "deathless"]:
+		stern_ok = stern_ok and ids.has("t3904_%s_cruise" % fac) and ids.has("t3904_%s_stern_cruise" % fac)
+	var bench_src := FileAccess.get_file_as_string("res://bench/look_bench.gd")
+	_check(stern_ok and bench_src.contains("cam.a = -PI / 2.0 - _cam_az"),
+		"look_moments.json has the shot9 stern rows for V16_37 and V17_37 and one cruise ship per other faction")
 
 
 func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
@@ -1602,6 +1690,7 @@ func _run() -> void:
 	_check_exported_rcs_mouths_and_bob_lock(world, fx)
 	_check_actual_glb_rcs_regressions(world, fx)
 	_check_look_bench_rows()
+	_check_drive_burn_3904(world, fx)
 
 	fx.queue_free()
 	await process_frame

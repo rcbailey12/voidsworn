@@ -500,6 +500,7 @@ void vertex() {
 		// f^0.8), so distant and small effects read brighter without blowing out. Smoke, soot and gas have no floor (no haze).
 		float flo = 0.0;
 		bool throat_no_spin = false;
+		bool throat_card = false;
 		if (k == 24) { flo = %.1f; }
 		else if (k == 25 || k == 26) { flo = 24.0; }
 		else if (k == 0 || k == 17) { flo = %.1f; }
@@ -511,7 +512,18 @@ void vertex() {
 		else if (k == 1) { flo = 8.0; }
 		else if (k == 22) { flo = 6.0; }
 		else if (k == 19 || k == 21 || k == 38) { flo = 4.5; }
-		else if (k == 4 || k == 11) { flo = throat_mode > 0.5 ? 2.0 : 3.0; throat_no_spin = throat_mode > 0.5 && throat_style > 0.5; }
+		else if (k == 4 || k == 11) {
+			flo = throat_mode > 0.5 ? 2.0 : 3.0;
+			throat_no_spin = throat_mode > 0.5 && throat_style > 0.5;
+			// Issue 3904: an engine throat is a card across the bore, facing aft: a1.xyz carries the nozzle axis, not a
+			// velocity, so it never drifts.
+			throat_card = throat_mode > 0.5;
+			if (throat_card) {
+				c = (MODEL_MATRIX * vec4(a0.xyz, 1.0)).xyz;
+				vp = VIEW_MATRIX * vec4(c, 1.0);
+				vDepth = -vp.z;
+			}
+		}
 		if (wet_drop) { flo = 3.0; }
 		bool own = fpx > flo;
 		bool glob = k == 15 || k == 39; // Bio globs and acid droplets have the same vertex motion and floor response.
@@ -557,7 +569,18 @@ void vertex() {
 			float sn = sin(spin_a);
 			q = vec2(cs * VERTEX.x - sn * VERTEX.y, sn * VERTEX.x + cs * VERTEX.y);
 		}
-		vp.xy += q * size;
+		if (throat_card) {
+			// Lies in the nozzle's exit plane, deep in the bell: edge-on from the side (the bell hides it), in
+			// perspective from the stern (the bell walls frame it), never a camera-facing disc poking past the lip.
+			vec3 ax = snorm((MODEL_MATRIX * vec4(a1.xyz, 0.0)).xyz);
+			vec3 up_ref = abs(ax.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+			vec3 t1 = snorm(cross(ax, up_ref));
+			vec3 t2 = cross(ax, t1);
+			vp = VIEW_MATRIX * vec4(c + (t1 * q.x + t2 * q.y) * size, 1.0);
+			vDepth = -vp.z;
+		} else {
+			vp.xy += q * size;
+		}
 		if (a4.x < 0.0) {
 			// Clip the billboard as well as its centre: pixel floors can put its nose ahead of contact.
 			vec3 stop = (VIEW_MATRIX * MODEL_MATRIX * vec4(a0.xyz + a1.xyz * life, 1.0)).xyz;
@@ -666,9 +689,14 @@ void fragment() {
 			}
 			float bio_breath = (ts == 3) ? (0.88 + 0.12 * sin(scene_t * 3.4 + seed * 6.2831853)) : 1.0;
 			vec2 tuv = clamp(sp * (0.28 / bio_breath) + 0.5, vec2(0.01), vec2(0.99));
-			float f_phase = fract(scene_t * mix(0.14, 0.55, throat_burn) + seed) * 15.0;
+			// Issue 3904: lw_muzzle_heat is a one-shot heat bloom that fades frame by frame (mean heat 0.54 at frame 0 to
+			// 0.16 at frame 15). Wrapping 15 -> 0 snapped the throat from dim to 3x brighter once a loop; it now runs
+			// there and back over the brighter frames 0..7, and f_gain (measured from the atlas) holds its energy level.
+			float f_tri = fract(scene_t * mix(0.07, 0.27, throat_burn) + seed);
+			float f_phase = (1.0 - abs(f_tri * 2.0 - 1.0)) * 7.0;
 			float fi0 = floor(f_phase);
-			float fi1 = mod(fi0 + 1.0, 16.0);
+			float fi1 = min(fi0 + 1.0, 7.0);
+			float f_gain = 0.82 + 0.063 * f_phase;
 			vec2 uv0 = (vec2(mod(fi0, 4.0), floor(fi0 / 4.0)) + tuv) * 0.25;
 			vec2 uv1 = (vec2(mod(fi1, 4.0), floor(fi1 / 4.0)) + tuv) * 0.25;
 			float fb = fract(f_phase);
@@ -730,6 +758,9 @@ void fragment() {
 				base = throat_base;
 				add = furnace * I * fl;
 			}
+			// Issue 3904: at a full cruise burn the throat heart stays under the AgX shoulder (it clipped to a white
+			// disc at about 3x before) and holds one energy level through the flipbook.
+			add *= f_gain * mix(1.0, 0.55, throat_burn);
 		} else {
 			add = std_add;
 		}
@@ -1424,8 +1455,7 @@ render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shado
 uniform float gate = 1.0;
 uniform sampler2D kit_flow : filter_linear, repeat_enable;
 uniform sampler2D w2_flow : filter_linear, repeat_enable;
-uniform sampler2D plume_atlas : filter_linear, repeat_disable;
-uniform sampler2D plume_thick : filter_linear, repeat_disable;
+uniform sampler2D plume_fields : filter_linear_mipmap, repeat_disable;
 #ifdef NULL_LANCE
 uniform vec3 eclipse_sheath;
 uniform vec3 eclipse_core;
@@ -1470,7 +1500,11 @@ void vertex() {
 			p += (n1 * sin(s * 7.0 - scene_t * 1.3 + seed * 6.0) * 0.9 + n2 * sin(s * 5.0 - scene_t * 0.9 + seed * 3.0) * 0.7) * s * s * 2.2;
 		}
 		if (k == 0 || k == 3) {
-			p += (n1 * (vnoise(vec2(s * 6.0 - scene_t * 18.0, seed)) - 0.5) + n2 * (vnoise(vec2(s * 6.0 - scene_t * 17.0, seed + 3.0)) - 0.5)) * s * a3.x * 0.5;
+			// Issue 3904: a main drive only sways its tail gently; its turbulence is in the authored burn, and an 18 Hz
+			// whip of a ribbon now 1.7x wider would read as jitter.
+			float wob = engine_plume ? 0.10 : 0.5;
+			float wspd = engine_plume ? 6.0 : 18.0;
+			p += (n1 * (vnoise(vec2(s * 6.0 - scene_t * wspd, seed)) - 0.5) + n2 * (vnoise(vec2(s * 6.0 - scene_t * (wspd - 1.0), seed + 3.0)) - 0.5)) * s * s * a3.x * wob;
 		}
 		if (k == 6) {
 			// lightning: a jagged path that re-strikes every 70 ms, pinned at both ends
@@ -1648,63 +1682,78 @@ void fragment() {
 		vec3 colour = vec3(0.0);
 		bool custom_plume = false;
 		if (engine_plume && (k == 0 || k == 3)) {
-			// Issue 2042 item 3: layered main engine plume (bright core + Mach shimmer + turbulent mid + soft outer wash)
-			// with smooth nozzle-bell entry (no flat square edge at c60/c26) and faction palettes from faction_looks.json.
+			// Issue 3904 (RULEBOOK 6.9a): every faction's main drive samples ONE authored, seamlessly looping Cycles
+			// volume burn (lw_drive_plume, tools/blender/vfx/drive_plume_3904): R hot core with standing shock diamonds,
+			// G turbulent flame body, B cooling outer wash. The old Sunward path looped lw_trail_exhaust_torp, a
+			// one-shot torpedo launch puff (fireball, then grey smoke, then a hard wrap from frame 7 to 0), and drove its
+			// smoke density as white core at about 3x: that was the white wall and the white/grey strobe. Every frame
+			// of this burn carries the same energy, so phase never changes brightness, and the gains below keep the
+			// hottest core under the AgX shoulder at a full cruise burn instead of clipping it.
 			custom_plume = true;
 			int pstyle = int(plume_style + 0.5);
 			float tk = clamp(throttle_k, 0.15, 1.5);
-			float bell_in = smoothstep(0.0, 0.06 + x * 0.16, s);
-			float turbulence = fbm(vec2(s * 9.0 - scene_t * 9.5, vSide * 3.0 + seed));
-			float flow_fast = texture(kit_flow, vec2(fract(s * 3.0 - scene_t * 2.8 + seed), vSide * 0.5 + 0.5)).g;
-			float flow_slow = texture(kit_flow, vec2(fract(s * 2.0 - scene_t * 1.1 + seed), vSide * 0.5 + 0.5)).b;
-			float core_taper = mix(0.34, 0.07, spow(s, 0.72));
-			float xc = x / max(core_taper, 0.05);
-			float mach = pstyle == 3
-				? (0.85 + 0.25 * sin(s * 14.0 - scene_t * 7.0 + seed * 5.0))
-				: (0.78 + 0.44 * spow(0.5 + 0.5 * sin(s * 26.0 - scene_t * 14.0 + seed * 4.0), 3.0) * (1.0 - s));
-			float inner_core = exp(-xc * xc * 2.4) * spow(1.0 - s, 1.45) * bell_in * mix(1.0, mach, 1.0 - fx_calm * 0.7) * (0.72 + 0.55 * tk);
-			float mid_taper = mix(0.58, 0.16, spow(s, 0.85));
-			float xm = x / max(mid_taper, 0.08);
-			float mid_stream = exp(-xm * xm * 2.3) * spow(1.0 - s, 1.2) * smoothstep(0.18, 0.68, turbulence + 0.22) * bell_in;
-			float wash_taper = mix(0.95, 0.42, spow(s, 0.9));
-			float xw = x / max(wash_taper, 0.15);
-			float outer_wash = exp(-xw * xw * 2.5) * spow(1.0 - s, 1.35) * (0.45 + 0.55 * flow_fast) * bell_in * (0.38 + 0.24 * tk);
+			float burn = clamp(tk / 1.15, 0.0, 1.0);
+			// The texture spans the ribbon's true width; a far plume padded to its pixel floor keeps its true size.
+			float across = vSide * vPixels / max(vInfo2.y, 0.0001);
+			float inside = 1.0 - step(1.0, abs(across));
+			vec2 puv = clamp(vec2(0.5 + across * 0.5, s), vec2(0.004), vec2(0.996));
+			float loop_hz = mix(1.15, 2.35, burn) * (pstyle == 1 ? 1.25 : (pstyle == 3 ? 0.8 : 1.0));
+			float pf = fract(scene_t * loop_hz + seed * 7.13) * 16.0;
+			float p0 = floor(pf);
+			float p1 = mod(p0 + 1.0, 16.0);
+			vec4 f0 = texture(plume_fields, (vec2(mod(p0, 4.0), floor(p0 / 4.0)) + puv) * 0.25);
+			vec4 f1 = texture(plume_fields, (vec2(mod(p1, 4.0), floor(p1 / 4.0)) + puv) * 0.25);
+			vec4 fld = mix(f0, f1, pf - p0);
+			fld.rgb *= fld.rgb;   // stored as a square root for precision
+			float core_f = fld.r * inside;
+			float body_f = fld.g * inside;
+			float wash_f = fld.b * inside;
+			// A longer burn (cruise) reaches further down the authored plume before the tip thins out.
+			float reach = mix(0.78, 1.0, burn);
+			float tail = 1.0 - smoothstep(reach - 0.22, reach, s);
 			vec3 core_col = length(plume_core) > 0.001 ? plume_core : hot;
 			vec3 wash_col = length(plume_wash) > 0.001 ? plume_wash : tint;
-			if (pstyle == 4) {
-				vec3 prism = clamp(abs(fract(vSide * 0.35 + s * 0.5 - scene_t * 0.4 + seed + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-				wash_col = mix(wash_col, prism, smoothstep(0.25, 0.85, x) * 0.28);
-			} else if (pstyle == 3) {
-				outer_wash *= 0.8 + 0.35 * flow_slow;
-			}
 			float sputter = k == 3 ? mix(cough(scene_t - s * 0.2, seed), 0.8, fx_calm) : 1.0;
-			float plume_end = 1.0 - smoothstep(0.72, 1.0, s);
+			float kc = mix(0.55, 1.0, burn);
+			float kb = mix(0.62, 1.0, burn);
+			vec3 c_core = core_col; vec3 c_body = tint; vec3 c_wash = wash_col;
+			float g_core = 1.05; float g_body = 0.62; float g_wash = 0.30;
 			if (pstyle == 0) {
-				// Issue 3140 (RULEBOOK 6.9a): Sunward forged-iron combustion plume sampled from the RTX 5080 Mantaflow
-				// exhaust flipbook (hot white-gold core -> molten forge-orange sheath -> ember-red taper -> cooling soot tip).
-				vec2 puv = vec2(0.5 + vSide * 0.065, mix(0.525, 0.865, s));
-				float pf = fract(scene_t * mix(2.2, 4.4, clamp(tk * 0.65, 0.0, 1.0)) + seed) * 7.0;
-				float p0 = floor(pf);
-				float p1 = mod(p0 + 1.0, 8.0);
-				vec2 pv0 = (vec2(mod(p0, 4.0), floor(p0 / 4.0)) + puv) * 0.25;
-				vec2 pv1 = (vec2(mod(p1, 4.0), floor(p1 / 4.0)) + puv) * 0.25;
-				float pb = fract(pf);
-				vec4 pa = mix(texture(plume_atlas, pv0), texture(plume_atlas, pv1), pb);
-				vec4 pt = mix(texture(plume_thick, pv0), texture(plume_thick, pv1), pb);
-				float jet_body = pa.a * smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.74, 1.0, s));
-				float sun_core = clamp(pt.r * 3.8 + pa.r * pt.g * 0.85, 0.0, 1.4) * jet_body * (1.0 - smoothstep(0.18, 0.72, s)) * (0.78 + 0.52 * tk);
-				float sun_sheath = clamp(pt.g * 1.35, 0.0, 1.3) * jet_body * (0.68 + 0.42 * tk);
-				float sun_ember = clamp(pt.b * 1.45, 0.0, 1.2) * jet_body * (0.52 + 0.30 * tk);
-				float soot_tip = smoothstep(0.56, 0.96, s);
-				vec3 forge_orange = mix(tint, vec3(1.0, 0.44, 0.08), 0.52);
+				// Issue 3140/3904: Sunward forged-iron burn: white-gold core -> molten forge-orange body -> ember-red taper
+				// -> cooling soot tip. The body carries the colour; the core is a small hot heart, never a white slab.
+				float sun_core = core_f;
+				// AgX keeps orange rich only with green at about a quarter of red and almost no blue (cream past that).
+				vec3 forge_orange = mix(tint, vec3(1.0, 0.28, 0.035), 0.82);
 				vec3 ember_red = mix(wash_col, vec3(0.68, 0.13, 0.025), 0.55);
 				vec3 tip_soot = vec3(0.16, 0.04, 0.015);
-				vec3 sheath_col = mix(forge_orange, ember_red, smoothstep(0.22, 0.74, s));
-				vec3 outer_col = mix(ember_red, tip_soot, soot_tip);
-				colour = (core_col * sun_core * 1.65 + sheath_col * sun_sheath * 1.15 + outer_col * sun_ember * 0.95) * sputter;
-			} else {
-				colour = (core_col * inner_core * 1.65 + tint * mid_stream * (0.75 + 0.45 * flow_fast) + wash_col * outer_wash * 0.95) * sputter * plume_end;
+				float soot_tip = smoothstep(0.56, 0.96, s);
+				c_core = mix(core_col, forge_orange, 0.18);
+				c_body = mix(forge_orange, ember_red, smoothstep(0.22, 0.74, s));
+				c_wash = mix(ember_red, tip_soot, soot_tip);
+				core_f = sun_core;
+				g_core = 1.10; g_body = 0.66; g_wash = 0.34;
+			} else if (pstyle == 1) {
+				// Meridian ion spear: a tight blue-white core carries it; the turbulent body is only a faint cyan sheath.
+				g_core = 1.25; g_body = 0.26; g_wash = 0.16;
+				c_body = mix(tint, core_col, 0.35);
+			} else if (pstyle == 2) {
+				// Hullbreaker rough overburn: a smaller core, a heavier ragged orange body, a sooty wash.
+				g_core = 0.85; g_body = 0.74; g_wash = 0.30;
+				c_wash = mix(wash_col, vec3(0.10, 0.07, 0.05), smoothstep(0.35, 0.9, s));
+			} else if (pstyle == 3) {
+				// Chorus organic pulse: the whole burn breathes slowly (timing only; the shape stays authored).
+				float breath = 0.82 + 0.18 * sin(scene_t * 3.4 + seed * 6.2831853);
+				g_core = 0.90 * breath; g_body = 0.58 * breath; g_wash = 0.32;
+			} else if (pstyle == 4) {
+				// Glasswright crystal violet: the outer wash refracts into a faint prism at its edges.
+				vec3 prism = clamp(abs(fract(across * 0.35 + s * 0.5 - scene_t * 0.4 + seed + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+				c_wash = mix(wash_col, prism, smoothstep(0.25, 0.85, abs(across)) * 0.28);
+				g_core = 1.0; g_body = 0.48; g_wash = 0.30;
+			} else if (pstyle == 5) {
+				// Eclipse: violet only (R372), a clean core and a dim violet body.
+				g_core = 1.0; g_body = 0.50; g_wash = 0.26;
 			}
+			colour = (c_core * core_f * g_core * kc + c_body * body_f * g_body * kb + c_wash * wash_f * g_wash) * tail * sputter;
 		} else if (k == 0 || k == 3) {
 			// One-shot light shafts and tethers keep the original ribbon profile and lifetime envelope.
 			float turbulence = fbm(vec2(s * 9.0 - age * 8.0, vSide * 3.0 + seed));

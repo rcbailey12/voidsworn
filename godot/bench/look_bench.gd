@@ -113,6 +113,10 @@ var sfx: Node = null          # --sound only
 var death_audio: Node = null
 var _build_d_stub: Node = null   # only used when comparing Nova on a pre-2045 checkout
 var key_light: DirectionalLight3D = null
+# Issue 3904: a row may swing the camera round the ship ("cam_az": degrees from the broadside view toward the stern,
+# "cam_pitch": degrees from straight down, default 56), so a thruster row can look into the bells like Ryan's shot9.
+var _cam_az := 0.0
+var _cam_pitch := 0.98
 # Issue 3020 r2: the battle (battle.gd _process) sets the key's shadow reach each frame from the camera's distance and the
 # farthest board hex; the bench kept a fixed 600, so its cascades were up to twice as coarse as the game's (a likely part of
 # the sawtooth Neon saw on O1_37's grazing ridge in pc-out-3020r1). The bench has no board, so it takes the standard 30 x 22
@@ -599,8 +603,8 @@ func _unit(hp: float, sh: int) -> Dictionary:
 
 
 func _cam(focus: Vector3, r: float) -> void:
-	cam.a = -PI / 2.0
-	cam.b = 0.98
+	cam.a = -PI / 2.0 - _cam_az
+	cam.b = _cam_pitch
 	cam.r = r
 	cam.t = Vector3(focus.x, 0, focus.z)
 	cam.snap()
@@ -1232,6 +1236,8 @@ func _start_bench_turn(row: Dictionary) -> void:
 func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: String, keep := true) -> bool:
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
+	_cam_az = deg_to_rad(float(row.get("cam_az", 0.0)))
+	_cam_pitch = deg_to_rad(float(row.get("cam_pitch", rad_to_deg(0.98))))
 	_clear()
 	_reset_moment_probe()
 	var deadstar := bool(row.get("deadstar", false))
