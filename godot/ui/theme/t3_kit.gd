@@ -308,11 +308,10 @@ static func _halt(node: Control) -> void:
 	node.scale = Vector2.ONE
 
 
-static func _make_scan(node: Control, k: float) -> Control:
-	var scan := Control.new()
+# The scan rule is a Node2D, not a Control, so a container parent never re-fits it; it draws over the node's children.
+static func _make_scan(node: Control, k: float) -> Node2D:
+	var scan := Node2D.new()
 	scan.name = "T3Scan"
-	scan.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scan.size = Vector2(node.size.x, 1)
 	var core := float(maxi(1, px(SCAN_LINE, k)))
 	var halo := float(maxi(2, px(3, k)))
 	scan.draw.connect(func() -> void:
